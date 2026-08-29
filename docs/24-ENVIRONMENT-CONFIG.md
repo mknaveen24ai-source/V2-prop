@@ -622,7 +622,7 @@ but do not rely solely on naming heuristics for security.
 
 Recommended explicit variable:
 
-ALLOW_DESTRUCTIVE_TEST_DB=true
+ALLOW_DESTRUCTIVE_TEST_DATABASE=true
 
 only in test harness if destructive setup/teardown runs.
 

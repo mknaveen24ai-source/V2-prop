@@ -1,0 +1,260 @@
+import { randomUUID } from "node:crypto";
+import { Pool } from "pg";
+import { createDatabaseClient } from "../client/index.js";
+import { applyMigrations } from "../migrations/migrate.js";
+import type { DatabaseToolingConfig } from "@propfirm/config/database-tooling";
+import type { DatabaseClient } from "../client/index.js";
+import type { QueryResult, QueryResultRow } from "pg";
+
+const SAFE_TEST_DATABASE_NAME = /^[a-z][a-z0-9_]{0,33}_test$/;
+const SAFE_ISOLATED_DATABASE_NAME = /^[a-z][a-z0-9_]*_test_vitest_[a-f0-9]{16}$/;
+const PROTECTED_DATABASE_NAMES = new Set(["postgres", "template0", "template1"]);
+const destructiveAuthorizationBrand: unique symbol = Symbol("DestructiveTestDatabaseAuthorization");
+const isolatedDatabaseBrand: unique symbol = Symbol("IsolatedTestDatabase");
+
+interface DestructiveAuthorizationDetails {
+  readonly databaseUrl: string;
+}
+
+interface ParameterizedQueryExecutor {
+  query<Row extends QueryResultRow>(
+    text: string,
+    parameters: readonly unknown[],
+  ): Promise<QueryResult<Row>>;
+}
+
+interface CurrentDatabaseRow extends QueryResultRow {
+  readonly current_database: unknown;
+}
+
+const destructiveAuthorizations = new WeakMap<
+  DestructiveTestDatabaseAuthorization,
+  DestructiveAuthorizationDetails
+>();
+const isolatedDatabases = new WeakSet<IsolatedTestDatabase>();
+
+export interface DestructiveTestDatabaseAuthorization {
+  readonly [destructiveAuthorizationBrand]: true;
+}
+
+export interface IsolatedTestDatabaseOptions {
+  readonly authorization: DestructiveTestDatabaseAuthorization;
+  readonly migrationsFolder: string;
+}
+
+export interface IsolatedTestDatabase {
+  readonly [isolatedDatabaseBrand]: true;
+  readonly client: DatabaseClient;
+  readonly databaseName: string;
+  destroy(): Promise<void>;
+}
+
+export class UnsafeTestDatabaseError extends Error {
+  override readonly name = "UnsafeTestDatabaseError";
+}
+
+function parsePostgresUrl(databaseUrl: string): URL {
+  const parsed = new URL(databaseUrl);
+
+  if (parsed.protocol !== "postgres:" && parsed.protocol !== "postgresql:") {
+    throw new UnsafeTestDatabaseError("Test database URL must use PostgreSQL");
+  }
+
+  return parsed;
+}
+
+function databaseNameFromUrl(databaseUrl: URL): string {
+  return decodeURIComponent(databaseUrl.pathname.slice(1));
+}
+
+function assertSafeBaseTestDatabaseName(databaseName: string): void {
+  if (PROTECTED_DATABASE_NAMES.has(databaseName) || !SAFE_TEST_DATABASE_NAME.test(databaseName)) {
+    throw new UnsafeTestDatabaseError(
+      "Destructive database test tooling requires a dedicated database ending in _test",
+    );
+  }
+}
+
+function quoteGeneratedDatabaseName(databaseName: string): string {
+  if (!SAFE_ISOLATED_DATABASE_NAME.test(databaseName)) {
+    throw new UnsafeTestDatabaseError("Generated isolated test database name is unsafe");
+  }
+
+  return `"${databaseName}"`;
+}
+
+function authorizationDetails(
+  authorization: DestructiveTestDatabaseAuthorization,
+): DestructiveAuthorizationDetails {
+  const details = destructiveAuthorizations.get(authorization);
+
+  if (details === undefined) {
+    throw new UnsafeTestDatabaseError("Destructive test database authorization is invalid");
+  }
+
+  return details;
+}
+
+function assertFactoryCreatedDatabase(database: IsolatedTestDatabase): void {
+  if (!isolatedDatabases.has(database)) {
+    throw new UnsafeTestDatabaseError("Isolated test database capability is invalid");
+  }
+}
+
+export function authorizeDestructiveTestDatabase(
+  config: DatabaseToolingConfig,
+): DestructiveTestDatabaseAuthorization {
+  if (config.appEnv !== "test" || !config.allowDestructiveTestDatabase) {
+    throw new UnsafeTestDatabaseError(
+      "Destructive database test tooling requires APP_ENV=test and ALLOW_DESTRUCTIVE_TEST_DATABASE=true",
+    );
+  }
+
+  const databaseUrl = parsePostgresUrl(config.databaseUrl);
+  assertSafeBaseTestDatabaseName(databaseNameFromUrl(databaseUrl));
+
+  const authorization = Object.freeze({
+    [destructiveAuthorizationBrand]: true as const,
+  });
+  destructiveAuthorizations.set(authorization, { databaseUrl: config.databaseUrl });
+  return authorization;
+}
+
+export async function verifyCurrentDatabase(
+  executor: ParameterizedQueryExecutor,
+  expectedDatabaseName: string,
+): Promise<void> {
+  const result = await executor.query<CurrentDatabaseRow>(
+    "SELECT current_database() AS current_database",
+    [],
+  );
+  const currentDatabase = result.rows[0]?.current_database;
+
+  if (typeof currentDatabase !== "string" || currentDatabase !== expectedDatabaseName) {
+    throw new UnsafeTestDatabaseError(
+      `Current database does not match the authorized target: ${expectedDatabaseName}`,
+    );
+  }
+}
+
+async function dropIsolatedDatabase(
+  maintenancePool: Pool,
+  databaseName: string,
+  quotedDatabaseName: string,
+): Promise<void> {
+  if (!SAFE_ISOLATED_DATABASE_NAME.test(databaseName)) {
+    throw new UnsafeTestDatabaseError("Refusing to drop a non-isolated test database");
+  }
+
+  const maintenanceClient = await maintenancePool.connect();
+
+  try {
+    const executor: ParameterizedQueryExecutor = {
+      query<Row extends QueryResultRow>(
+        text: string,
+        parameters: readonly unknown[],
+      ): Promise<QueryResult<Row>> {
+        return maintenanceClient.query<Row>(text, [...parameters]);
+      },
+    };
+    await verifyCurrentDatabase(executor, "postgres");
+    await maintenanceClient.query(`DROP DATABASE ${quotedDatabaseName} WITH (FORCE)`);
+  } finally {
+    maintenanceClient.release();
+  }
+}
+
+export async function createIsolatedTestDatabase(
+  options: IsolatedTestDatabaseOptions,
+): Promise<IsolatedTestDatabase> {
+  const details = authorizationDetails(options.authorization);
+  const baseUrl = parsePostgresUrl(details.databaseUrl);
+  const baseDatabaseName = databaseNameFromUrl(baseUrl);
+  assertSafeBaseTestDatabaseName(baseDatabaseName);
+
+  const databaseName = `${baseDatabaseName}_vitest_${randomUUID().replaceAll("-", "").slice(0, 16)}`;
+  const quotedDatabaseName = quoteGeneratedDatabaseName(databaseName);
+  const maintenanceUrl = new URL(baseUrl);
+  maintenanceUrl.pathname = "/postgres";
+  const maintenanceDatabaseName = databaseNameFromUrl(maintenanceUrl);
+  const maintenancePool = new Pool({ connectionString: maintenanceUrl.toString(), max: 1 });
+
+  let client: DatabaseClient | undefined;
+  let databaseCreated = false;
+
+  try {
+    const maintenanceClient = await maintenancePool.connect();
+
+    try {
+      const executor: ParameterizedQueryExecutor = {
+        query<Row extends QueryResultRow>(
+          text: string,
+          parameters: readonly unknown[],
+        ): Promise<QueryResult<Row>> {
+          return maintenanceClient.query<Row>(text, [...parameters]);
+        },
+      };
+      await verifyCurrentDatabase(executor, maintenanceDatabaseName);
+      await maintenanceClient.query(`CREATE DATABASE ${quotedDatabaseName}`);
+    } finally {
+      maintenanceClient.release();
+    }
+    databaseCreated = true;
+
+    const isolatedUrl = new URL(baseUrl);
+    isolatedUrl.pathname = `/${databaseName}`;
+    client = createDatabaseClient({ databaseUrl: isolatedUrl.toString() });
+    await verifyCurrentDatabase(client, databaseName);
+    await applyMigrations({ database: client.db, migrationsFolder: options.migrationsFolder });
+  } catch (error: unknown) {
+    await client?.close();
+    if (databaseCreated) {
+      await dropIsolatedDatabase(maintenancePool, databaseName, quotedDatabaseName);
+    }
+    await maintenancePool.end();
+    throw error;
+  }
+
+  const readyClient = client;
+  const database: IsolatedTestDatabase = Object.freeze({
+    [isolatedDatabaseBrand]: true as const,
+    client: readyClient,
+    databaseName,
+    async destroy(): Promise<void> {
+      assertFactoryCreatedDatabase(database);
+
+      try {
+        await readyClient.close();
+      } finally {
+        try {
+          await dropIsolatedDatabase(maintenancePool, databaseName, quotedDatabaseName);
+        } finally {
+          await maintenancePool.end();
+        }
+      }
+    },
+  });
+  isolatedDatabases.add(database);
+  return database;
+}
+
+export async function resetDayThreeTables(database: IsolatedTestDatabase): Promise<void> {
+  assertFactoryCreatedDatabase(database);
+
+  const client = await database.client.pool.connect();
+
+  try {
+    const executor: ParameterizedQueryExecutor = {
+      query<Row extends QueryResultRow>(
+        text: string,
+        parameters: readonly unknown[],
+      ): Promise<QueryResult<Row>> {
+        return client.query<Row>(text, [...parameters]);
+      },
+    };
+    await verifyCurrentDatabase(executor, database.databaseName);
+    await client.query("TRUNCATE TABLE display_id_counters, idempotency_records, outbox_messages");
+  } finally {
+    client.release();
+  }
+}

@@ -4,3 +4,4 @@
 **/coverage
 docs
 pnpm-lock.yaml
+packages/database/src/migrations/meta

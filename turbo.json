@@ -33,6 +33,14 @@
     },
     "test": {
       "dependsOn": ["^build"],
+      "env": [
+        "ALLOW_DESTRUCTIVE_TEST_DATABASE",
+        "APP_ENV",
+        "DATABASE_URL",
+        "MIGRATION_DEPLOYMENT_CONTEXT",
+        "MIGRATION_MODE",
+        "NODE_ENV"
+      ],
       "inputs": ["$TURBO_DEFAULT$"],
       "outputs": []
     },

@@ -10,8 +10,25 @@
     }
   },
   "scripts": {
-    "build": "tsc -p tsconfig.json",
-    "lint": "eslint src --max-warnings 0",
+    "build": "tsc -p tsconfig.build.json",
+    "db:check": "drizzle-kit check --config=drizzle.config.ts",
+    "db:generate": "drizzle-kit generate --config=drizzle.config.ts",
+    "db:migrate": "pnpm --filter @propfirm/config build && tsx scripts/migrate.ts",
+    "prelint": "pnpm --filter @propfirm/config build",
+    "lint": "eslint src scripts drizzle.config.ts --max-warnings 0",
+    "test": "vitest run --exclude src/database.integration.test.ts",
+    "pretest:integration": "pnpm --filter @propfirm/config build",
+    "test:integration": "vitest run src/database.integration.test.ts",
+    "pretypecheck": "pnpm --filter @propfirm/config build",
     "typecheck": "tsc -p tsconfig.json --noEmit"
+  },
+  "dependencies": {
+    "drizzle-orm": "^0.45.2",
+    "pg": "^8.23.0"
+  },
+  "devDependencies": {
+    "@propfirm/config": "workspace:*",
+    "@types/pg": "^8.23.1",
+    "drizzle-kit": "^0.31.10"
   }
 }

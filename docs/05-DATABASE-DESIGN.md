@@ -3393,7 +3393,7 @@ Do not delete message until publication policy says it is safe.
 
 Recommended:
 
-(published_at, available_at, created_at)
+(available_at, created_at)
 
 Partial:
 

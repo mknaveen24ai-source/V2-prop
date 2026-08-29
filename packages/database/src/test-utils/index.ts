@@ -1,7 +1,7 @@
 export {
   authorizeDestructiveTestDatabase,
   createIsolatedTestDatabase,
-  resetDayThreeTables,
+  resetDatabaseTables,
   UnsafeTestDatabaseError,
   verifyCurrentDatabase,
 } from "./isolated-test-database.js";

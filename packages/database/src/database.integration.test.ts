@@ -5,7 +5,7 @@ import { allocateDisplayNumber } from "./operations/index.js";
 import {
   authorizeDestructiveTestDatabase,
   createIsolatedTestDatabase,
-  resetDayThreeTables,
+  resetDatabaseTables,
   verifyCurrentDatabase,
 } from "./test-utils/index.js";
 import { withTransaction } from "./transactions/index.js";
@@ -28,7 +28,7 @@ describe("PostgreSQL database foundation", () => {
 
   afterEach(async () => {
     if (testDatabase !== undefined) {
-      await resetDayThreeTables(testDatabase);
+      await resetDatabaseTables(testDatabase);
     }
   });
 
@@ -36,7 +36,7 @@ describe("PostgreSQL database foundation", () => {
     await testDatabase?.destroy();
   });
 
-  it("applies every migration to a fresh database and creates only the three Day 3 tables", async () => {
+  it("applies the fresh migration chain and preserves Day 3 while adding only Day 4 identity", async () => {
     const tables = await testDatabase.client.query<{ table_name: string }>(
       `SELECT table_name
          FROM information_schema.tables
@@ -50,7 +50,19 @@ describe("PostgreSQL database foundation", () => {
       "display_id_counters",
       "idempotency_records",
       "outbox_messages",
+      "trader_credentials",
+      "trader_profiles",
+      "trader_sessions",
+      "users",
     ]);
+
+    const appliedMigrations = await testDatabase.client.query<{ count: string }>(
+      `SELECT COUNT(*) AS count
+         FROM drizzle.__drizzle_migrations`,
+      [],
+    );
+
+    expect(appliedMigrations.rows[0]?.count).toBe("2");
 
     const index = await testDatabase.client.query<{ indexdef: string }>(
       `SELECT indexdef

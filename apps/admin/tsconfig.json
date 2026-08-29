@@ -1,8 +1,10 @@
 {
-  "extends": "../../packages/config/tsconfig.node.json",
+  "extends": "../../tsconfig.base.json",
   "compilerOptions": {
     "outDir": "./dist",
-    "rootDir": "./src"
+    "rootDir": "./src",
+    "composite": true,
+    "tsBuildInfoFile": "./.turbo/tsconfig.tsbuildinfo"
   },
   "include": ["src/**/*"]
 }

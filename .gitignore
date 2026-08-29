@@ -36,8 +36,8 @@ Thumbs.db
 # Test & Coverage
 coverage/
 .nyc_output/
+test-results/
+playwright-report/
 
-# Wine / MT5 local runtime artifacts
-mt5-data/
-*.exe
-*.wine/
+# Local runtime data
+tmp/

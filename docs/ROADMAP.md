@@ -738,12 +738,14 @@ commission ledger
 refund reversal
 payout request
 
-Tier Rules
+Tier Rules (Lifetime Qualifying Purchases)
 
-1–30    10%
-31–100  15%
-101–250 25%
-251+    35%
+1–50    10%
+51–200  15%
+201–500 25%
+501+    35%
+
+Admin override is a FULL REPLACEMENT RATE.
 
 19. Phase 16 — KYC
 
@@ -1168,19 +1170,28 @@ Test news restrictions again against real normalized data.
 
 Goal
 
-Replace mocks with production-compatible crypto provider.
+Implement locked BtcpayServerPaymentProvider for incoming payments, and separate PayoutProvider for outgoing payouts.
 
-Validate
+Incoming Payment (BTCPay Server):
+1. BtcpayServerPaymentProvider concrete adapter implementation
+2. Mock / adapter conformance test suite
+3. Staging BTCPay Store and wallet configuration
+4. Webhook handler with BTCPay-Sig HMAC verification
+5. Worker reconciliation queue (apps/worker/src/queues/payments/)
+6. USDT network/plugin validation in staging
+7. Production instance/store credentials and rotation runbook
 
-BTC
-USDT
-network support
-webhook signature
-confirmation/finality
-under/overpayment
-refund capability
-payout idempotency
-provider reconciliation
+Outgoing Payouts (PayoutProvider):
+1. Separate PayoutProvider interface implementation
+2. Payout idempotency and SUPER_ADMIN approval flow
+3. Payout status reconciliation and uncertainty handling
+
+Validate:
+- BTC (via BTCPay Greenfield API)
+- USDT (staging validation)
+- Webhook signature security
+- Under/overpayment to MISMATCH_REVIEW
+- Exactly-once Challenge fulfillment on CONFIRMED
 
 Do not hardcode unsupported networks.
 

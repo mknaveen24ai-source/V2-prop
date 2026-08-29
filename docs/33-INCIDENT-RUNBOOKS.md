@@ -807,30 +807,69 @@ Verify downstream effects.
 
 Never delete pending outbox rows merely to clear dashboard warnings.
 
-24. Incident — Payment Provider Outage
+24. Incident — Payment Provider Outage (BTCPay Server)
 
 Impact
 
-New challenge payments may not progress.
+New challenge payments may not progress; invoice creation fails.
 
 Response
 
 keep existing challenge accounts unaffected;
-
-show payment provider unavailable;
-
+show payment provider unavailable (PAYMENT_PROVIDER_UNAVAILABLE);
 do not fake payment confirmation;
-
 keep payment records durable;
-
-pause/disable new checkout if provider cannot create payment.
+pause/disable new checkout if BTCPay Server cannot create invoices.
 
 Recovery
 
-provider returns
-→ reconcile pending payment references
+BTCPay Server returns
+→ reconcile pending payment references via apps/worker/src/queues/payments/
 → process valid confirmed events idempotently
 → create missing challenge if required
+
+24A. Incident — BTCPay Webhook Delivery Failure
+
+Symptoms:
+Invoices are settled on BTCPay Server but PropFirm payments remain CONFIRMING.
+
+Response:
+1. Verify BTCPay Store webhook health and error logs in BTCPay Server admin.
+2. Trigger worker payment reconciliation to poll status of pending payments.
+3. Verify network/firewall route to POST /api/v1/webhooks/payments/btcpay.
+4. Once webhooks resume, deduplication ensures replayed events process safely.
+
+24B. Incident — BTCPay Signature Failure Spike
+
+Symptoms:
+Alert on btcpay_webhook_invalid_signature_total rate spike.
+
+Response:
+1. Check if BTCPAY_WEBHOOK_SECRET was rotated or misconfigured.
+2. Verify raw request body is not being mutated or pre-parsed by reverse proxy/middleware.
+3. Check for external replay attacks or unauthorized webhook injection attempts.
+4. If secret mismatch: update BTCPAY_WEBHOOK_SECRET with zero downtime and replay missed events.
+
+24C. Incident — Stuck CONFIRMING Payments
+
+Symptoms:
+Payment in CONFIRMING state exceeds configured age threshold.
+
+Response:
+1. Query BTCPay Greenfield API for the specific invoiceId.
+2. If invoice is InvoiceSettled on BTCPay: trigger manual reconciliation run to transition to CONFIRMED.
+3. If invoice is expired/invalid: transition to EXPIRED/FAILED.
+4. If under/overpaid: transition to MISMATCH_REVIEW.
+
+24D. Incident — Provider / Local State Mismatch
+
+Symptoms:
+Reconciliation reports mismatch between local database status and BTCPay status.
+
+Response:
+1. Never blindly overwrite local state if local is terminal (e.g. REFUNDED).
+2. For non-terminal payments: apply normalized BTCPay state via idempotent state machine transition.
+3. Log audit entry for reconciliation-driven state corrections.
 
 25. Incident — Duplicate Payment Webhook
 

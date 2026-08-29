@@ -238,7 +238,7 @@ RefreshSession
 EmailVerificationToken
 PasswordResetToken
 TwoFactorSecret
-TrustedDevice [if later required]
+TrustedDevice [FUTURE — NOT IMPLEMENTED AT LAUNCH]
 SecurityEvent
 
 Detailed rules belong in 07-AUTH-SECURITY.md.
@@ -483,16 +483,21 @@ Refund/reversal reverses related commission.
 
 10.4 AffiliateTierPolicy
 
-Pure policy based on attributed challenge purchases:
+Pure policy based on lifetime qualifying confirmed challenge purchases:
+- 1–50    → 10%
+- 51–200  → 15%
+- 201–500 → 25%
+- 501+    → 35%
 
-1–30    → 10%
-31–100  → 15%
-101–250 → 25%
-251+    → 35%
-
-Individual admin override supersedes tier default for applicable future calculations.
+Individual admin override is a FULL REPLACEMENT RATE and supersedes tier default for applicable calculations while active.
+Example: Tier 15%, Override 22% -> Effective 22% (NOT 15% + 22%).
 
 Historical commissions keep their original rate snapshot.
+Refund uses immutable compensating reversal.
+
+Unresolved items preserved as TBD:
+- Does a refunded purchase reduce lifetime tier count? (TBD)
+- Recovery treatment when commission was already PAID before source refund? (TBD)
 
 11. Challenge Context
 
@@ -1983,34 +1988,32 @@ Prize details remain admin-configurable.
 
 65.1 Certificate — Aggregate Root
 
-Types:
-
-CHALLENGE_PASSED
-FUNDED_TRADER
-PAYOUT
-COMPETITION_ACHIEVEMENT
+Types and Triggers:
+- CHALLENGE_PASSED: Final Challenge phase SUPER_ADMIN APPROVE
+- FUNDED_TRADER: KYC APPROVED + Funded Account ACTIVE
+- PAYOUT: Payout PAID
+- COMPETITION_ACHIEVEMENT: Finalized eligible REAL Competition achievement
 
 Properties:
-
-CertificateId
-UserId
-Type
-SourceType
-SourceId
-StorageObjectRef
-Status
-GeneratedAt
-RevokedAt?
+- CertificateId (UUID)
+- CertificateNumber (e.g. CERT-00000001, CERT-00000002...)
+- UserId
+- Type = CHALLENGE_PASSED | FUNDED_TRADER | PAYOUT | COMPETITION_ACHIEVEMENT
+- SourceType
+- SourceId
+- StorageObjectRef
+- Status = ACTIVE | REVOKED
+- GeneratedAt
+- RevokedAt?
+- RevokedByAdminId?
+- RevocationReason?
 
 Current launch behavior:
-
-downloadable only.
-
-no public verification service.
-
-no QR verification.
-
-Admin may regenerate/revoke according to later certificate spec.
+- Downloadable only.
+- Launch public certificate verification: DISABLED (no public verification page, API, public_hash, or QR).
+- Regenerate: reason required, audit required, NO fresh password/TOTP.
+- Revoke: reason required, confirmation required, fresh Admin password, fresh TOTP, audit required.
+- Certificate retention duration: TBD.
 
 66. Notification Context
 
@@ -2156,45 +2159,40 @@ Assignment history should be retained.
 72.1 TransparencyMetric
 
 Represents real platform-derived metric definition/read value.
+REAL DATA ONLY. Never include fake payouts, fake traders, fake testimonials, fake recent activity, or test/demo records.
 
-Examples:
+Metrics:
+- TOTAL_PAYOUTS
+- PAYOUTS_THIS_MONTH
+- FUNDED_TRADERS
+- CHALLENGES_PURCHASED
+- PASS_RATE
+- FUNDED_RATE
+- AVG_PAYOUT_PROCESSING_TIME
+- RESERVE_COVERAGE (formula TBD; numeric reserve coverage remains disabled until Finance/Legal approval)
+- RECENT_ACTIVITY
 
-TOTAL_PAYOUTS
-PAYOUTS_THIS_MONTH
-FUNDED_TRADERS
-CHALLENGES_PURCHASED
-PASS_RATE
-FUNDED_RATE
-AVG_PAYOUT_PROCESSING_TIME
-RESERVE_COVERAGE
-RECENT_ACTIVITY
-
-Derived from real data.
+Derived exclusively from real production records.
 
 73. TransparencyOverride
 
 Properties:
-
-OverrideId
-MetricKey
-AutomaticValueBefore
-OverrideValue
-Reason
-AdminId
-StartsAt
-ExpiresAt?
-RevertedAt?
-CreatedAt
+- OverrideId
+- MetricKey
+- AutomaticValueBefore
+- OverrideValue
+- Reason
+- AdminId (SUPER_ADMIN only)
+- StartsAt
+- ExpiresAt?
+- RevertedAt?
+- CreatedAt
 
 Rules:
-
-legitimate correction/maintenance only.
-
-always auditable.
-
-revert-to-auto supported.
-
-no fabricated hidden activity.
+- Legitimate technical/projection correction only.
+- Always strictly audited.
+- Revert-to-auto supported.
+- Zero fake/simulated records.
 
 74. Market Context
 

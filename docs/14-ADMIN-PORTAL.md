@@ -2115,37 +2115,36 @@ Admin can revert.
 
 104. Certificates
 
-Filters:
+Certificate Number format: CERT-00000001, CERT-00000002...
 
-User
-Type
-Source
-Generated date
-Status
+Filters:
+- User
+- Type (CHALLENGE_PASSED | FUNDED_TRADER | PAYOUT | COMPETITION_ACHIEVEMENT)
+- Source
+- Generated date
+- Status (ACTIVE | REVOKED)
 
 Actions:
+- Regenerate: Requires reason + audit; does NOT require fresh password/TOTP.
+- Revoke: Requires reason + confirmation + fresh Admin password + fresh TOTP + audit.
 
-Regenerate
-Revoke where supported
-
-No public verification management at launch.
+Public certificate verification management: DISABLED at launch (no public verification page, API, or QR).
 
 105. System Health
 
 Show:
-
-API
-Engine
-Worker
-PostgreSQL
-Redis
-Market Feed
-Payment Provider
-Payout Provider
-Email
-Storage
-Economic Calendar
-Queue Depths
+- API
+- Engine
+- Worker
+- PostgreSQL
+- Redis
+- Market Feed
+- Payment Provider (BTCPay Server)
+- Payout Provider (Separate - TBD)
+- Email Provider (Resend - delivery/suppression status)
+- Storage
+- Economic Calendar
+- Queue Depths
 
 106. System Health Layout
 

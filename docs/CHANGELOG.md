@@ -130,6 +130,42 @@ Do not use "pre-1.0" as an excuse to make undocumented behavior changes.
 
 5. Documentation Baseline
 
+[0.3.0-documentation-remediation-pass-1] - 2026-08-29
+
+Summary:
+Completed Pass 1 documentation remediation across PropFirm V2 specifications to align all domain rules, contracts, databases, security, and provider integrations with final locked decisions.
+
+Added & Changed:
+- Affiliate Tiers locked to lifetime qualifying purchases: 1–50 (10%), 51–200 (15%), 201–500 (25%), 501+ (35%). Admin override established as FULL REPLACEMENT RATE.
+- Certificates launched with public verification DISABLED. Number format CERT-00000001, CERT-00000002... Regenerate requires reason/audit (no fresh reauth); Revoke requires fresh Admin password + fresh TOTP + reason + audit.
+- Real cash Competition prize payouts strictly gated behind KYC APPROVED status. DEMO/TEST/SIMULATION participants excluded from real cash prizes.
+- EmailProvider locked to Resend (ResendEmailProvider) with payload validation, normalization, and internal contract encapsulation.
+- Notification Preferences launch rule locked: NO user notification preference center at launch. Operational email suppressions maintained separately.
+- TrustedDevice marked as FUTURE (not implemented at launch).
+- Swap financial accounting locked with explicit immutable ledger types SWAP_CHARGE and SWAP_CREDIT.
+- Challenge Reset P&L locked to net realized trading P&L of failed attempt after liquidation (realized trade P&L + commission + swap).
+- Funded Accounts explicitly confirmed to have NO Daily Loss limit at launch, with 2% static max drawdown and zero challenge-rule inheritance.
+- Coupons locked with PERCENTAGE/FIXED, mutual exclusion with affiliate codes, and immediate $0 challenge creation without crypto invoice.
+- Public Transparency locked to REAL DATA ONLY with numeric reserve coverage disabled (formula TBD).
+
+[0.2.0-btcpay-payment-provider-locked] - 2026-08-29
+
+Summary
+
+Locked BTCPay Server as the incoming Challenge PaymentProvider for PropFirm V2.
+Created dedicated provider integration specification (BTCPAY-SERVER-INTEGRATION.md).
+
+Added
+
+- Locked incoming PaymentProvider = BTCPay Server (Greenfield REST API).
+- Created BTCPAY-SERVER-INTEGRATION.md defining adapter boundary, invoice lifecycle, BTCPay-Sig HMAC webhook verification, idempotency, and reconciliation.
+- Added BtcpayServerPaymentProvider concrete adapter structure to packages/providers/src/payments/btcpay-server/.
+- Added canonical webhook route POST /api/v1/webhooks/payments/btcpay.
+- Added BTCPay operational metrics and incident response runbooks.
+- Added environment variable definitions (PAYMENT_PROVIDER=BTCPAY_SERVER, BTCPAY_BASE_URL, BTCPAY_STORE_ID, BTCPAY_API_KEY, BTCPAY_WEBHOOK_SECRET).
+- Clarified that BTCPay Server is NOT the outgoing PayoutProvider.
+- Explicitly maintained USDT BTCPay network/plugin as TBD until staging validation.
+
 [0.1.0-docs-baseline] - 2026-08-29
 
 Summary
@@ -521,12 +557,11 @@ Affiliates
 
 Added per-purchase attribution.
 
-Commission tiers:
-
-1–30    → 10%
-31–100  → 15%
-101–250 → 25%
-251+    → 35%
+Commission tiers (lifetime qualifying purchases):
+1–50    → 10%
+51–200  → 15%
+201–500 → 25%
+501+    → 35%
 
 Added:
 

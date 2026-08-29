@@ -767,17 +767,20 @@ dedicated optimized persistence.
 Keep core transactional DB protected.
 
 56. Payment Provider Scaling
+
 Challenge payments are low compared with tick volume.
 
 Priority:
 
 correctness;
-
 webhook idempotency;
-
 provider rate limits;
-
 reconciliation.
+
+Operational scaling considerations for BTCPay Server:
+- Webhook bursts: Process webhooks through durable deduplication; offload heavy post-confirmation workflows (challenge provisioning, email dispatch) to worker queues to return fast HTTP 200 to BTCPay.
+- Polling/reconciliation batching: Worker reconciliation queries must be bounded and batched to avoid overwhelming the BTCPay Greenfield API.
+- Provider rate limits: Honor configured rate limits on BTCPay instance; handle HTTP 429 with exponential backoff.
 
 No special distributed payment microservice needed initially.
 

@@ -47,6 +47,9 @@ Recommended:
 packages/providers/
 ├── market-data/
 ├── payments/
+│   ├── payment-provider.ts
+│   ├── mock/
+│   └── btcpay-server/
 ├── payouts/
 ├── kyc/
 ├── email/
@@ -395,10 +398,23 @@ Challenge purchase payment
 Challenge reset payment
 Funded reset payment
 
+Selected concrete adapter:
+
+BtcpayServerPaymentProvider
+└── Status: SELECTED
+└── API: BTCPay Server Greenfield REST API
+└── Production instance/store/credentials: PENDING
+
+Also available:
+
+MockPaymentProvider (development / CI / test)
+
+See BTCPAY-SERVER-INTEGRATION.md for full adapter specification.
+
 Supported settlement assets:
 
-BTC
-USDT
+BTC (via BTCPay Server)
+USDT (product-supported; exact BTCPay USDT integration/network TBD until staging)
 
 25. PaymentProvider Interface
 
@@ -425,6 +441,11 @@ FAILED
 REFUNDED
 
 Do not expose vendor raw status as business truth.
+
+BTCPay-specific mapping:
+
+InvoiceProcessing → CONFIRMING
+InvoiceSettled → CONFIRMED
 
 27. Payment Confirmation Count
 
@@ -465,7 +486,7 @@ No automatic refund.
 
 Webhook requirements:
 
-signature verification;
+signature verification (BTCPay Server uses BTCPay-Sig HMAC header);
 
 timestamp validation if supported;
 
@@ -692,33 +713,33 @@ or separate buckets for stronger policy isolation.
 
 48. EmailProvider
 
+Selected Provider: Resend (ResendEmailProvider)
+Status: SELECTED (production account/domain/API credentials PENDING)
+
 Used for:
-
-verify email;
-
-password reset;
-
-security alerts;
-
-challenge lifecycle;
-
-KYC;
-
-payout;
-
-competition;
-
-support;
-
-certificates.
+- verify email;
+- password reset;
+- security alerts;
+- challenge lifecycle;
+- KYC;
+- payout;
+- competition;
+- support;
+- certificates.
 
 49. EmailProvider Interface
 
 Conceptual:
-
 interface EmailProvider {
   send(input: SendEmailInput): Promise<EmailDeliveryResult>;
+  getHealth(): Promise<ProviderHealthResult>;
+  handleWebhook(rawPayload: unknown, headers: Record<string, string>): Promise<EmailWebhookEvent>;
 }
+
+Adapter Rules:
+- Raw Resend payload stops at adapter boundary (unknown -> provider validation -> normalization -> internal EmailProvider contract).
+- Resend webhook signature verification is handled inside the adapter.
+- Secrets (API key, webhook secret) must never leak into domain logs or error payloads.
 
 Templates are internal.
 

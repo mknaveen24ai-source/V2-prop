@@ -526,9 +526,20 @@ The mode cannot be changed later.
 
 14. Funded Risk Rules
 
-Funded accounts do not inherit challenge trading restrictions.
+FUNDED HAS NO DAILY LOSS LIMIT AT LAUNCH.
 
-Current funded risk rule:
+Funded accounts do not inherit challenge trading restrictions:
+- No daily loss limit
+- No 10-open-position limit
+- No scalping restriction
+- No news-trading restriction
+- No EA/bot restriction
+- No copy-trading restriction
+- No hedging restriction
+- No consistency rule
+- No 30-day phase deadline
+
+Canonical funded risk rule:
 
 2% STATIC MAX DRAWDOWN
 
@@ -870,21 +881,36 @@ Internal transaction references may be stored for reconciliation.
 
 No separate downloadable payout transaction receipt.
 
-21. Payout Certificates
+21. Certificates
 
-Generate a separate Payout Certificate for every successful PAID payout.
+Certificate number format:
+CERT-00000001
+CERT-00000002
+...
 
-Certificates are downloadable only.
+Launch public certificate verification:
+DISABLED
 
-No public verification page, public verification ID or QR verification at launch.
+Do NOT add:
+- public verification page
+- public verification API
+- public_hash
+- verification QR
 
-Other certificate types:
+Certificates are downloadable only from authenticated trader/admin portals.
 
-Challenge Passed
+Certificate Types and Triggers:
+1. Challenge Passed: Final Challenge phase SUPER_ADMIN APPROVE → CHALLENGE_PASSED certificate
+2. Funded Trader: KYC APPROVED + Funded Account ACTIVE → FUNDED_TRADER certificate
+3. Payout: Payout PAID → PAYOUT certificate
+4. Competition Achievement: Finalized eligible REAL Competition achievement → COMPETITION_ACHIEVEMENT certificate
 
-Funded Trader
+Certificate Administration:
+- Regenerate: reason required, audit required, NO fresh password/TOTP.
+- Revoke: reason required, confirmation required, fresh Admin password, fresh TOTP, audit required.
 
-Competition Winner/Achievement
+Certificate retention duration:
+TBD (preserved as unresolved).
 
 22. Challenge Payments
 
@@ -897,6 +923,22 @@ USDT
 A paid challenge account is created only after provider status = CONFIRMED.
 
 Do not hardcode blockchain confirmation counts; provider adapter owns confirmation/finality, expiry and provider transaction status.
+
+22.0 Incoming PaymentProvider
+
+Selected incoming PaymentProvider: BTCPay Server
+
+Production BTCPay instance/store/credentials: PENDING (not yet created).
+
+BTCPay Server is used for incoming Challenge, Challenge reset, and Funded reset
+payments via the BTCPay Greenfield API.
+
+BTCPay Server is NOT the outgoing PayoutProvider.
+
+Exact USDT BTCPay integration/network remains TBD until validated in staging.
+Do not invent or lock TRC20, ERC20, BEP20, or Liquid without explicit validation.
+
+See BTCPAY-SERVER-INTEGRATION.md for provider-specific implementation spec.
 
 22.1 Underpayment / Overpayment
 
@@ -980,27 +1022,32 @@ System-generated and custom affiliate-chosen codes supported.
 
 24.1 Tiers
 
-Attributed Challenge Purchases
+Tier count window:
+LIFETIME qualifying confirmed Affiliate purchases.
 
-Commission
+Qualifying Lifetime Purchases → Commission Rate:
+- 1–50 qualifying lifetime purchases → 10%
+- 51–200 qualifying lifetime purchases → 15%
+- 201–500 qualifying lifetime purchases → 25%
+- 501+ qualifying lifetime purchases → 35%
 
-1–30
+Admin Affiliate rate override:
+FULL REPLACEMENT RATE.
+Example:
+tier = 15%
+override = 22%
+effective = 22% (NOT 15% + 22%).
 
-10%
+Historical commission rate is snapshotted at time of commission recognition.
 
-31–100
+Commission recognition:
+Payment CONFIRMED + Challenge successfully created.
 
-15%
+Refund commission uses immutable compensating reversal.
 
-101–250
-
-25%
-
-251+
-
-35%
-
-Admin may override an individual affiliate’s rate.
+Unresolved Affiliate Items (preserved as TBD):
+- Does a refunded purchase reduce lifetime Affiliate tier count? (TBD)
+- Recovery treatment when Affiliate commission was already PAID before source purchase refund? (TBD)
 
 24.2 Fraud Prevention & Verification
 
@@ -1018,13 +1065,7 @@ Manual admin review and send.
 
 No auto-payout.
 
-Recommended commission lifecycle:
-
-Payment CONFIRMED
-AND challenge account CREATED
-→ commission earned
-
-Refunded/reversed purchase reverses related commission.
+Affiliate payouts remain separate from funded trader payouts.
 
 25. KYC
 
@@ -1088,6 +1129,23 @@ prize placements,
 reward packages.
 
 Rewards may include cash, free challenges, certificates/badges or combinations.
+
+Real cash Competition prize lifecycle:
+Competition FINALIZED
+→ REAL participant/winner
+→ prize entitlement
+→ KYC REQUIRED
+→ KYC APPROVED
+→ COMPETITION_PRIZE payout
+→ PayoutProvider
+→ PAID
+
+No real cash payout before KYC approval.
+
+TEST / DEMO / SIMULATION:
+never receive real cash prizes.
+
+Non-cash rewards do not automatically require KYC unless their own competition rule requires it.
 
 Real ranking uses real trades.
 
@@ -1372,27 +1430,32 @@ Do not fabricate testimonials or statistics.
 
 32. Public Transparency
 
+REAL DATA ONLY.
+
+Never publish:
+- fake payouts
+- fake users
+- fake trader count
+- fake recent activity
+- fake testimonials
+- fake reserve coverage
+- test/demo/simulation records
+
 Show real platform data for:
+- total payouts,
+- payouts this month,
+- funded traders,
+- challenges purchased,
+- pass rate,
+- funded rate,
+- average payout processing time,
+- recent payout/activity feed.
 
-total payouts,
+Admin correction allowed only for verified data/projection error and must be audited.
 
-payouts this month,
-
-funded traders,
-
-challenges purchased,
-
-pass rate,
-
-funded rate,
-
-average payout processing time,
-
-reserve coverage,
-
-recent payout/activity feed.
-
-Admin may temporarily correct/override for legitimate reasons only, with reason, operator, timestamp, optional expiry, revert-to-auto and audit log.
+Reserve coverage:
+formula TBD.
+Therefore public numeric reserve coverage remains disabled until Finance/Legal approve exact formula.
 
 33. Registration and Authentication
 
@@ -1575,7 +1638,11 @@ no Instant Funding,
 
 no crypto trading instruments,
 
-no public certificate verification,
+no public certificate verification (no public verification page, API, public_hash, or QR),
+
+no user notification preference center at launch,
+
+no TrustedDevice at launch (FUTURE),
 
 no payout TXID display to trader,
 

@@ -363,13 +363,17 @@ Commission participates in realized net P&L.
 21. Swap
 
 Source precedence:
-
-admin override
-else provider/broker
+- admin override
+- else provider/broker
 
 Worker/Engine applies swap at broker-defined roll time when the provider model requires simulated accrual.
 
-Swap affects balance/realized P&L and must be ledger/trade-account auditable.
+Swap Financial & Evidence Treatment:
+- Explicit immutable ledger event types: SWAP_CHARGE, SWAP_CREDIT.
+- Swap directly modifies Account Balance.
+- Swap contributes to net realized trading P&L.
+- Swap appears in position settlement, account reconciliation, and dispute evidence.
+- Never perform silent balance overwrites.
 
 22. Execution IDs
 

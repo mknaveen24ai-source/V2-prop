@@ -693,6 +693,7 @@ Provider categories:
 
 MarketDataProvider
 PaymentProvider
+PayoutProvider
 KycProvider
 EmailProvider
 StorageProvider
@@ -706,7 +707,22 @@ MarketDataProvider
 ├── Mt5DwxMarketDataProvider [later]
 └── CommercialFeedProvider [later]
 
+PaymentProvider
+├── MockPaymentProvider
+└── BtcpayServerPaymentProvider [SELECTED — incoming payments only — production config PENDING]
+
+PayoutProvider [separate from PaymentProvider — outgoing payouts — provider TBD]
+└── MockPayoutProvider
+
+EmailProvider
+├── MockEmailProvider
+└── ResendEmailProvider [SELECTED — production credentials PENDING]
+
 External provider payloads must be normalized before entering domain/application logic.
+
+Provider-specific types (BTCPay, Resend) stop at their respective adapter boundaries.
+They must not leak into domain entities, API DTOs, or frontend code.
+Raw Resend payload is normalized from unknown -> validated -> internal EmailProvider contract.
 
 6.4 packages/shared
 
@@ -1507,6 +1523,10 @@ Convert provider floats/strings at the boundary.
 
 29. Payment Provider Boundary
 
+Incoming PaymentProvider: BtcpayServerPaymentProvider (SELECTED)
+API: BTCPay Server Greenfield REST API
+Production instance/store/credentials: PENDING
+
 Payment domain sees normalized concepts such as:
 
 payment id
@@ -1526,15 +1546,23 @@ confirmation count,
 
 polling/webhooks,
 
-provider signatures,
+provider signatures (BTCPay-Sig HMAC),
 
 provider-specific status mapping.
+
+BTCPay state mapping:
+
+InvoiceProcessing → CONFIRMING
+InvoiceSettled → CONFIRMED
+
+InvoiceProcessing != CONFIRMED.
+Fulfillment only on CONFIRMED.
 
 Domain must not hardcode:
 
 BTC confirmation count,
 
-USDT chain specifics,
+USDT chain specifics (USDT BTCPay integration TBD until staging),
 
 provider webhook payload fields.
 
@@ -1586,21 +1614,22 @@ Production storage can later map to GCP object storage.
 
 32. Email / Notification Architecture
 
-Email sending is asynchronous.
+Email sending is asynchronous via ResendEmailProvider.
 
 Business transaction
 → outbox/domain event
 → Worker job
-→ EmailProvider
+→ EmailProvider (ResendEmailProvider)
 
 Do not block financial state transitions waiting for email delivery.
 
+Launch rule: NO user notification preference center.
+Do NOT create user_notification_preferences, notification preference API, or preferences page.
+Operational email suppression (hard bounce, spam complaint, provider suppression) is maintained in an operational suppression table.
+
 In-app notifications:
-
 persist notification record where appropriate,
-
 push via Socket.IO,
-
 worker/retry handles secondary delivery.
 
 33. Economic Calendar Architecture

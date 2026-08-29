@@ -1,26 +1,30 @@
 {
   "name": "propfirm-v2",
-  "version": "0.1.0",
+  "version": "0.0.0",
   "private": true,
-  "description": "Next-generation proprietary trading platform monorepo",
   "packageManager": "pnpm@11.24.0",
+  "engines": {
+    "node": "^20.19.0 || ^22.13.0 || >=24.0.0",
+    "pnpm": ">=11.0.0"
+  },
   "scripts": {
     "build": "turbo run build",
-    "dev": "turbo run dev",
+    "dev": "node --env-file-if-exists=.env ./node_modules/turbo/bin/turbo run dev",
+    "format": "prettier --write .",
+    "format:check": "prettier --check .",
     "lint": "turbo run lint",
-    "typecheck": "turbo run typecheck",
-    "test": "turbo run test",
-    "clean": "turbo run clean && rm -rf node_modules",
-    "format": "prettier --write \"**/*.{ts,tsx,md,json}\""
+    "test": "vitest run tests/boundaries && turbo run test",
+    "typecheck": "turbo run typecheck"
   },
   "devDependencies": {
+    "@eslint/js": "^10.0.1",
     "@types/node": "^22.13.5",
+    "eslint": "^10.0.1",
     "prettier": "^3.5.2",
+    "tsx": "^4.20.6",
     "turbo": "^2.4.4",
-    "typescript": "^5.7.3"
-  },
-  "engines": {
-    "node": ">=20.0.0",
-    "pnpm": ">=9.0.0"
+    "typescript": "^5.7.3",
+    "typescript-eslint": "^8.68.0",
+    "vitest": "^3.2.4"
   }
 }

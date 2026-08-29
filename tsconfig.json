@@ -1,8 +1,17 @@
 {
-  "extends": "./tsconfig.base.json",
-  "compilerOptions": {
-    "module": "NodeNext",
-    "moduleResolution": "NodeNext"
-  },
-  "include": ["packages/*/src", "apps/*/src"]
+  "files": [],
+  "references": [
+    { "path": "./packages/config" },
+    { "path": "./packages/contracts" },
+    { "path": "./packages/database" },
+    { "path": "./packages/providers" },
+    { "path": "./packages/shared" },
+    { "path": "./packages/ui" },
+    { "path": "./apps/admin" },
+    { "path": "./apps/api" },
+    { "path": "./apps/engine" },
+    { "path": "./apps/support" },
+    { "path": "./apps/web" },
+    { "path": "./apps/worker" }
+  ]
 }

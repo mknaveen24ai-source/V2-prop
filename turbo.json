@@ -3,26 +3,43 @@
   "tasks": {
     "build": {
       "dependsOn": ["^build"],
-      "outputs": ["dist/**", ".next/**", "!.next/cache/**"]
+      "inputs": ["$TURBO_DEFAULT$", "../../tsconfig.base.json"],
+      "outputs": ["dist/**"]
     },
-    "typecheck": {
+    "dev": {
       "dependsOn": ["^build"],
-      "outputs": []
+      "cache": false,
+      "env": [
+        "ADMIN_PORT",
+        "API_PORT",
+        "APP_ENV",
+        "APP_VERSION",
+        "DATABASE_URL",
+        "ENGINE_PORT",
+        "LOG_LEVEL",
+        "NEXT_PUBLIC_API_URL",
+        "NODE_ENV",
+        "PORT",
+        "REDIS_URL",
+        "SUPPORT_PORT",
+        "WEB_PORT"
+      ],
+      "persistent": true
     },
     "lint": {
       "dependsOn": ["^build"],
+      "inputs": ["$TURBO_DEFAULT$", "../../eslint.config.mjs"],
       "outputs": []
     },
     "test": {
       "dependsOn": ["^build"],
-      "outputs": ["coverage/**"]
+      "inputs": ["$TURBO_DEFAULT$"],
+      "outputs": []
     },
-    "dev": {
-      "cache": false,
-      "persistent": true
-    },
-    "clean": {
-      "cache": false
+    "typecheck": {
+      "dependsOn": ["^build"],
+      "inputs": ["$TURBO_DEFAULT$", "../../tsconfig.base.json"],
+      "outputs": []
     }
   }
 }

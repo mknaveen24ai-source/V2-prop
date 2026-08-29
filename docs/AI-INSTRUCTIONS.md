@@ -876,21 +876,34 @@ Coupon and affiliate code cannot be combined.
 57. Affiliates
 
 Attribution:
-
 per purchase code
 
 No permanent cookie ownership.
 
 Self-referral is currently allowed.
 
+Tier count window:
+LIFETIME qualifying confirmed Affiliate purchases
+
 Tier rates:
+1–50    10%
+51–200  15%
+201–500 25%
+501+    35%
 
-1–30    10%
-31–100  15%
-101–250 25%
-251+    35%
+Admin override:
+FULL REPLACEMENT RATE (e.g. tier 15%, override 22% -> effective 22%, NOT 15%+22%).
 
-Refund reverses commission.
+Commission recognition:
+Payment CONFIRMED + Challenge successfully created.
+
+Historical commission rate is snapshotted at creation.
+
+Refund reverses commission using immutable compensating reversal.
+
+Unresolved items preserved as TBD:
+- Does a refunded purchase reduce lifetime tier count? (TBD)
+- Recovery treatment when commission was already PAID before source refund? (TBD)
 
 58. KYC
 
@@ -1306,6 +1319,41 @@ SmsProvider
 EconomicCalendarProvider
 
 Raw provider types stop at adapter boundary.
+
+87A. Locked Provider Rule — Incoming PaymentProvider
+
+Incoming PaymentProvider = BTCPay Server (BtcpayServerPaymentProvider via Greenfield API).
+Status: SELECTED (production instance/store/credentials PENDING).
+
+Non-negotiable rules:
+- Do not replace BTCPay Server with Stripe, CoinPayments, Coinbase, or any other provider unless Product/Architecture documentation is formally updated.
+- Do not assume BTCPay Server is the outgoing PayoutProvider. Incoming payments and outgoing payouts use separate provider boundaries.
+- Exact USDT network/plugin remains TBD until explicitly validated in staging and locked. Do not invent TRC20, ERC20, BEP20, or Liquid networks.
+- Follow BTCPAY-SERVER-INTEGRATION.md for technical implementation rules.
+
+87B. Locked Provider Rule — EmailProvider
+
+EmailProvider = Resend (ResendEmailProvider).
+Status: SELECTED (production account/domain/API credentials PENDING).
+
+Non-negotiable rules:
+- Raw Resend payloads stop at the ResendEmailProvider adapter boundary (unknown → provider validation → normalization → internal EmailProvider contract).
+- Provider-specific webhook signature/authenticity verification belongs inside the Resend adapter.
+- Never log or expose Resend API keys, webhook secrets, or credentials.
+- Retain operational email suppression (hard bounce, spam complaint, provider suppression); this is NOT a user preference center.
+- Do NOT create a user notification preference center, user_notification_preferences table, or notification preferences API/page at launch.
+
+87C. Locked Launch Rules — Domain Specifics
+
+- Certificates: Launch public verification is DISABLED (no public page, API, public_hash, or QR). Numbers formatted CERT-00000001, CERT-00000002... Regenerate requires reason/audit (no fresh reauth); Revoke requires fresh Admin password + fresh TOTP + reason + audit. Retention duration is TBD.
+- Competition Cash Prizes: Real cash prize payout strictly requires KYC APPROVED. DEMO/TEST/SIMULATION never receive real cash prizes. Non-cash rewards do not automatically require KYC unless specified.
+- Funded Risk: FUNDED HAS NO DAILY LOSS LIMIT AT LAUNCH. Funded does not inherit challenge restrictions (10 open positions, scalping, news, EA/bots, copy trading, hedging, consistency, 30-day timer). Uses canonical 2% static max drawdown.
+- Swap: Uses explicit immutable ledger event types SWAP_CHARGE and SWAP_CREDIT. Alters balance, participates in net realized trading P&L, appears in dispute evidence. No silent overwrites.
+- Challenge Reset: ResetPnl = net realized trading P&L of the failed ChallengePhaseAttempt after mandatory liquidation/settlement (includes trade P&L, commission, swap). Pricing: ResetPnl <= 0 → base; ResetPnl > 0 → P1: 10× base, P2: 20× base, P3: 30× base.
+- Coupons: PERCENTAGE or FIXED; one per purchase; coupon OR affiliate code, never both; $0 checkout creates challenge immediately with no BTCPay invoice / blockchain transaction.
+- Transparency: REAL DATA ONLY. Never publish fake payouts, users, trader counts, recent activity, testimonials, or reserve coverage. Numeric reserve coverage remains disabled (formula TBD).
+- TrustedDevice: FUTURE — NOT IMPLEMENTED AT LAUNCH. No DB table, API, or frontend at launch.
+- Market Data: Zero synthetic/fake production ticks during feed outage. Reconnect, validate fresh quotes, reconcile, then READY.
 
 88. Provider Failure
 

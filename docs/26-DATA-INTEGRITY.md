@@ -1,309 +1,2643 @@
-
-/
-DATA-INTEGRITY.md
-
-
 26 — Data Integrity
-1. Objective
-No duplicate money movement, duplicate trade settlement, duplicate breach, silent balance mutation or invalid state transition.
+Project: PropFirm V2
+Status: Canonical system consistency, concurrency, idempotency and reconciliation specification
+Primary Durable Authority: PostgreSQL
+Live Trading Authority: One authoritative Engine owner per trading account
+External Truth: Provider state only through authenticated provider adapters + reconciliation
+Default Integrity Strategy: Explicit state machines + DB constraints + transactions + locks + idempotency + immutable evidence + reconciliation
+Authority: 01-PRODUCT-REQUIREMENTS.md → 04-BUSINESS-RULES.md → this document → implementation
+Related Docs: 02-ARCHITECTURE.md, 03-DOMAIN-MODEL.md, 05-DATABASE-DESIGN.md, 09-TRADING-ENGINE.md, 10-RISK-ENGINE.md, 12-PAYMENTS-PAYOUTS.md, 27-LEDGER-FINANCIAL-MODEL.md
 
+1. Objective
+PropFirm V2 must make the following states difficult or impossible to create:
+
+duplicate money movement
+duplicate trade settlement
+duplicate Challenge creation
+duplicate Funded creation
+duplicate payout
+duplicate refund
+duplicate affiliate commission
+duplicate breach liquidation
+duplicate scaling cycle
+duplicate next Challenge phase
+duplicate KYC approval side effects
+11th Challenge open position
+two active payout requests for one Funded account
+two authoritative Engine owners for one trading account
+silent balance mutation
+silent immutable-history rewrite
+invalid state transition
+cross-user ownership mismatch
+stale provider event moving state backwards
+half-committed multi-record operation
+lost outbox follow-up
+frontend-authoritative business state
 2. Golden Rule
 For critical mutation:
 
-authorize
-→ validate
-→ acquire transaction/lock
+authenticate
+→ authorize
+→ validate request
+→ establish idempotency identity
+→ acquire transaction / authoritative lock
 → re-read authoritative state
+→ verify resource version where needed
 → enforce invariant
-→ mutate
-→ ledger/audit/outbox
-→ commit
-→ side effects
-3. Idempotency
-Required for:
+→ perform state transition
+→ append ledger / audit / evidence / outbox
+→ update projections
+→ COMMIT
+→ perform external / asynchronous side effects
+→ reconcile
+Never:
 
-challenge order,
+read
+→ wait
+→ mutate based on stale read
+for a critical invariant.
 
-payment confirmation,
+3. Integrity Is Layered
+No single mechanism is enough.
 
-challenge creation,
+Use multiple layers:
 
-reset application,
+Type system
+DTO/schema validation
+Domain invariant
+Application/use-case validation
+Database constraint
+Transaction
+Lock/version
+Idempotency
+Immutable evidence
+Provider idempotency
+Reconciliation
+Monitoring
+4. Application Validation Is Not Enough
+A condition such as:
 
-payout request,
+if no active payout then create
+is unsafe without a database-backed invariant.
 
-payout processing/send/paid,
+Two concurrent requests can both pass the check.
 
-refund,
+5. Database Constraint Is Not Enough
+A unique constraint may prevent corruption, but application code still needs:
 
-balance adjustment,
+clear domain error
+transaction rollback
+idempotent retry
+correct user response
+6. Reconciliation Is Not a Substitute for Prevention
+Prefer preventing invalid state.
 
-scaling action,
+Reconciliation exists for:
 
-affiliate commission,
-
-breach.
-
-Durable idempotency record for financial operations.
-
-4. Database Locks
-Use PostgreSQL row locks where PostgreSQL owns truth.
+crashes
+provider ambiguity
+projection drift
+cross-process failures
+legacy/migration defects
+unexpected operational faults
+7. Integrity Ownership
+Every authoritative fact must have one primary owner.
 
 Examples:
 
+User / Challenge / KYC durable state
+→ API + PostgreSQL
+
+Live Orders / Positions / Equity / Risk
+→ Engine hot state
+
+Immutable financial ledger
+→ Financial domain + PostgreSQL
+
+Payment / payout provider truth
+→ provider adapter + durable normalized records
+
+Notifications
+→ notification subsystem, derived from domain state
+
+Browser state
+→ presentation only
+8. Durable Truth
+PostgreSQL is durable truth for:
+
+business lifecycle states
+executions
+settlements
+ledger
+payments
+payouts
+KYC decisions
+reviews
+audit
+provider operation records
+outbox
+9. Redis Is Not Durable Financial Truth
+Redis may hold:
+
+cache
+rate limits
+socket presence
+queue coordination
+temporary leases
+read models
+Do not make a critical invariant depend solely on Redis persistence.
+
+10. Browser Is Never Authority
+Browser must never decide:
+
+payment CONFIRMED
+payout eligibility
+payout PAID
+Challenge pass/fail
+KYC approval
+risk breach
+position count
+execution price
+scaling eligibility
+ledger amount
+11. External Provider Is Not Direct Domain State
+Provider payload:
+
+→ authenticate
+→ normalize
+→ validate
+→ dedupe
+→ apply domain transition
+Never map arbitrary provider JSON directly to database state.
+
+12. State Machines
+Every lifecycle with meaningful transitions should use explicit state machine rules.
+
+Examples:
+
+Payment
+Payout
+Challenge
+Challenge Phase
+KYC
+Funded
+Scaling
+Competition
+Support Ticket
+Provider Operation
+13. No Generic Status Setter
+Forbidden pattern:
+
+PATCH /resource/:id
+{
+  "status": "PAID"
+}
+for privileged lifecycle state.
+
+Use named actions.
+
+14. State Transition Validation
+Every transition checks:
+
+current state
+requested transition
+actor
+resource ownership
+business eligibility
+version/lock
+idempotency
+15. Terminal State Protection
+Terminal state cannot move backward because a late event arrives.
+
+Examples:
+
+PAYOUT PAID
+← must not become PROCESSING
+
+PAYMENT CONFIRMED
+← must not become CONFIRMING
+
+CHALLENGE FAILED
+← must not become ACTIVE
+
+KYC APPROVED
+← must not become UNDER_REVIEW
+unless a dedicated corrective workflow explicitly exists.
+
+16. Transition History
+Important decisions/transitions should retain:
+
+from state
+to state
+actor/source
+reason
+timestamp
+correlation
+through audit/domain-event history.
+
+17. Idempotency
+Required for critical operations including:
+
+Challenge order
+Payment confirmation
+Challenge creation
+Challenge reset
+Funded reset
+Payout request
+Payout approval
+Payout provider send
+Payout PAID finalization
+Refund
+Balance adjustment
+Scaling target claim
+Scaling payout finalization
+Scaling review decision
+Affiliate commission earning
+Affiliate commission reversal
+Affiliate payout
+Competition prize fulfillment
+Breach claim/finalization
+KYC decision side effects
+Challenge phase approval
+Provider webhook processing
+18. Durable Idempotency
+Financial/critical idempotency must survive:
+
+API restart
+worker restart
+process crash
+Redis loss
+network retry
+provider retry
+Therefore use durable PostgreSQL-backed identity where required.
+
+19. Client Idempotency Key
+For externally initiated critical mutations, use:
+
+Idempotency-Key
+where appropriate.
+
+20. Same Key, Same Payload
+Return/reuse the existing logical operation result.
+
+21. Same Key, Different Payload
+Reject:
+
+IDEMPOTENCY_CONFLICT
+Do not mutate previous operation.
+
+22. Idempotency Scope
+Key must be scoped safely.
+
+Example:
+
+actor/user
++
+operation type
++
+idempotency key
+so unrelated users do not collide.
+
+23. Deterministic Internal Idempotency
+Worker/domain actions may use deterministic keys such as:
+
+PAYMENT_CONFIRMED:<paymentId>
+AFFILIATE_COMMISSION:<challengeOrderId>
+SCALING_TARGET:<fundedId>:<generation>:<cycle>
+BREACH:<tradingAccountId>:<breachOperation>
+24. Provider Idempotency
+If provider supports an idempotency key:
+
+use it
+but do not rely on provider alone.
+
+Maintain local durable operation identity.
+
+25. Idempotency Retention
+Critical financial idempotency records should live long enough that retry cannot recreate a prior real-money action.
+
+Exact retention may vary by domain/legal requirements.
+
+26. Database Transactions
+Use PostgreSQL transaction when one business operation mutates multiple durable records that must commit together.
+
+27. Transaction Boundary Principle
+A transaction should protect one coherent consistency boundary.
+
+Do not create giant transactions spanning unrelated workflows.
+
+28. No External Network Call Inside Long DB Transaction
+Forbidden:
+
+BEGIN
+→ lock payout
+→ call blockchain provider for 15 seconds
+→ COMMIT
+29. External-Call Pattern
+Use:
+
+BEGIN
+→ create durable provider operation
+→ COMMIT
+
+worker
+→ external provider call
+
+BEGIN
+→ reconcile provider response
+→ transition state
+→ ledger/outbox
+→ COMMIT
+30. Row Locks
+Use PostgreSQL row locks where PostgreSQL owns truth.
+
+Typical:
+
 SELECT ... FOR UPDATE
-for:
+31. Row Lock Candidates
+Examples:
 
-funded account financial state,
+payment
+payout
+funded account
+Challenge phase
+coupon
+affiliate payout state
+KYC case
+scaling review
+financial transaction source
+32. Lock the Aggregate Root
+Prefer locking the entity whose invariant spans the mutation.
 
-payout,
+Example:
 
-payment,
+one active payout per FundedAccount
+→ lock FundedAccount / enforce unique partial index
+33. Lock Ordering
+Choose consistent lock order to reduce deadlocks.
 
-coupon usage,
+Recommended conceptual order:
 
-challenge phase progression.
+parent aggregate
+→ child operation
+→ financial source
+→ ledger/projection
+Exact table order belongs to implementation.
 
-Do not replace all correctness locks with Redis.
+34. Deadlock Handling
+Deadlocks can still occur.
 
-5. Optimistic Concurrency
+Use:
+
+short transactions
+consistent lock order
+bounded retry for safe transactions
+structured logging
+35. Optimistic Concurrency
 Mutable aggregates may have:
 
 version
-Update:
+36. Optimistic Update
+Conceptually:
 
-WHERE id = ? AND version = expected
-If 0 rows, reload/reject conflict.
+UPDATE ...
+SET ..., version = version + 1
+WHERE id = ?
+AND version = ?
+37. Optimistic Conflict
+If zero rows:
 
-Critical operations may still use row lock.
+reload
+→ re-evaluate
+→ return conflict / retry if safe
+38. Optimistic vs Pessimistic
+Use optimistic concurrency for:
 
-6. Payment Confirmation Transaction
+ordinary user/profile/config edits
+non-contentious aggregate updates
+Use row locks/stronger coordination for:
+
+money movement
+payout
+scaling
+Challenge phase progression
+coupon final use
+critical count constraints
+39. Database Constraints
+Database constraints are mandatory guardrails.
+
+Use:
+
+PRIMARY KEY
+FOREIGN KEY
+UNIQUE
+CHECK
+NOT NULL
+partial UNIQUE
+exclusion where justified
+40. Foreign Keys
+Protect ownership and source relationships.
+
+Examples:
+
+Payout → User
+Payout → FundedAccount
+ChallengePhase → Challenge
+TradingAccount → purpose owner
+LedgerEntry → source/financial transaction
+41. Unique Constraints
+Examples:
+
+normalized email
+public ID
+provider reference where globally/scoped unique
+one phase number per Challenge
+one commission per attributed purchase/type
+one KYC submission number per case
+one Competition REAL entry per user when rule enabled
+42. Partial Unique Constraints
+Use for conditional uniqueness.
+
+Example:
+
+one active payout per Funded account
+where active statuses are:
+
+REQUESTED
+UNDER_REVIEW
+APPROVED
+PROCESSING
+43. Check Constraints
+Examples:
+
+amount > 0
+approved_amount <= requested_amount
+scale_level BETWEEN 0 AND 5
+qualifying_payout_count BETWEEN 0 AND 2
+phase_number > 0
+percentage bounds where structurally valid
+44. No MAX()+1
+Forbidden for public/internal sequence:
+
+SELECT MAX(number)+1
+under concurrency.
+
+Use database sequence / atomic allocator.
+
+45. Public IDs
+Public display IDs have dedicated monotonic namespace.
+
+Internal PK remains opaque.
+
+Public ID collision is database-prevented.
+
+46. Ownership Integrity
+A resource must not be attachable to the wrong user through request tampering.
+
+47. Parent-Child Ownership
+Example:
+
+Trade
+→ TradingAccount
+→ User
+Server resolves parent ownership.
+
+Never trust submitted userId.
+
+48. Purpose Integrity
+TradingAccount purpose must match owner relation.
+
+Examples:
+
+CHALLENGE → ChallengePhase
+FUNDED → FundedAccount
+COMPETITION → CompetitionEntry
+49. No Mixed-Purpose Account
+A single TradingAccount cannot simultaneously represent:
+
+Challenge
+Funded
+Competition
+50. Challenge Lineage Integrity
+A Challenge owns the correct number/order of phases for its model.
+
+51. 1-Step Integrity
+Exactly one Challenge phase lineage.
+
+52. 2-Step Integrity
+Exactly:
+
+Phase 1
+Phase 2
+with no duplicate phase number.
+
+53. 3-Step Integrity
+Exactly:
+
+Phase 1
+Phase 2
+Phase 3
+with no duplicate phase number.
+
+54. Phase Activation Integrity
+A next phase is created/activated only after approved prior phase.
+
+55. Duplicate Phase Approval
+Concurrent/repeated Admin approve cannot create two next phases.
+
+56. Challenge Review Lock
+Review action locks:
+
+Challenge
+current Phase
+as needed.
+
+57. Challenge Pass Integrity
+Numerical completion alone does not transition to PASSED.
+
+Requires:
+
+PENDING_ADMIN_REVIEW
+→ SUPER_ADMIN APPROVE
+58. Challenge Failure Integrity
+Risk breach terminal failure cannot be overwritten by delayed completion evaluation.
+
+59. Challenge Reset Integrity
+One reset operation creates one new attempt lineage.
+
+Old attempt/history remains.
+
+60. Challenge Reset Suffix Integrity
+Reset display suffix increments atomically.
+
+No duplicate -R1.
+
+61. Day-1 Risk State Integrity
+At Challenge activation:
+
+DailyReference = StartingBalance
+DailyFloor = StartingBalance × 0.98
+must be initialized durably before/with ACTIVE state.
+
+62. Daily Risk Reset Integrity
+One reset per:
+
+TradingAccount
++
+BrokerTradingDay
+63. Daily Reset Uniqueness
+Database/state uniqueness prevents double midnight reset.
+
+64. Daily Reset Reference
+At broker midnight:
+
+DailyReference = max(EOD Balance, EOD Equity)
+65. Midnight Race
+Trade settlement and daily reset around broker midnight must use authoritative timestamps/trading-day assignment.
+
+Do not use browser date.
+
+66. Trailing Drawdown Integrity
+Challenge highest recorded Balance:
+
+never decreases
+under normal trade settlement.
+
+67. Highest Balance Update
+Use atomic max semantics:
+
+highestBalance = max(previousHighestBalance, settledBalance)
+68. Static Funded Baseline Integrity
+NON_SCALING:
+
+static DD reference = original funded starting balance
+Normal payout does not change it.
+
+69. Scaling Baseline Integrity
+SCALING:
+
+static DD reference = current approved scaling baseline
+changes only through approved scaling transition.
+
+70. Funded Mode Integrity
+Funded mode:
+
+NON_SCALING
+or
+SCALING
+is immutable after selection/activation.
+
+71. Funded Mode Constraint
+No generic update endpoint may switch mode.
+
+72. Funded Activation Integrity
+Funded activation requires:
+
+final Challenge approved
+KYC APPROVED
+mode selected
+according to Funded workflow.
+
+73. One Funded Lineage
+Repeated KYC approval/final Challenge worker retry must not create duplicate Funded account.
+
+74. KYC Case Integrity
+KYC submission version is immutable after submission.
+
+75. KYC Submission Number
+Unique per KYC case.
+
+76. KYC Review Integrity
+Admin decision references exact:
+
+case
+submission version
+77. Stale KYC Review
+If reviewer acts on old submission after newer one exists:
+
+reject conflict
+78. KYC Approval Side Effect
+Repeated KYC approval cannot create duplicate Funded activation.
+
+79. Payment Confirmation Transaction
+Canonical:
+
 BEGIN
-lock payment
-if already CONFIRMED → return prior result
-validate normalized provider event
-transition payment
-create challenge if absent
-create affiliate commission if eligible
-write audit/outbox
-COMMIT
-Unique constraints provide second line of defense.
+→ lock Payment
+→ if already CONFIRMED return prior result
+→ validate normalized provider event
+→ transition Payment
+→ complete Order
+→ create Challenge/reset exactly once
+→ create Affiliate commission if eligible
+→ ledger/audit/outbox
+→ COMMIT
+80. Payment Provider Event Uniqueness & Invariants
 
-7. Payout Request Transaction
-BEGIN
-lock funded/trading account
-check active payout uniqueness
-check flat positions/pending state through authoritative synchronized source
-check eligibility/baseline
-create payout
-write audit/outbox
-COMMIT
-Engine/API synchronization must prevent a trade from opening concurrently with a payout request. Exact cross-process lock protocol must be finalized before implementation.
+Payment invariants:
+- Provider reference uniqueness: (provider, provider_reference) index protects against duplicate invoice mapping.
+- Provider event idempotency: UNIQUE(provider, provider_event_id) ensures one BTCPay webhook event produces at most one state transition.
+- CONFIRMED fulfillment exactly once: Only provider InvoiceSettled → CONFIRMED triggers Challenge/reset fulfillment. InvoiceProcessing (CONFIRMING) must NEVER trigger fulfillment.
+- Missed webhook recovery: Background reconciliation queries BTCPay for stuck payments and missed webhooks, converging idempotently.
+- Restore reconciliation: Post-database-restore procedures must reconcile non-terminal payments with BTCPay before resuming traffic.
 
-Recommended: acquire authoritative account trading lock before final payout eligibility commit.
+81. Payment State Monotonicity
+Late:
 
-8. Payout Approval / Forfeiture
-BEGIN
-lock payout
-lock account
-verify state
-calculate approved/forfeit
-append ledger
-apply balance adjustment through financial service
-append review/audit
-transition payout
-outbox
-COMMIT
-No direct balance update outside this operation.
+DETECTED
+event cannot downgrade already:
 
-9. Payout Provider Send
-Use provider idempotency key if supported.
+CONFIRMED
+payment.
 
-If send result is ambiguous:
+82. Challenge Creation Basis
+A paid Challenge exists only from:
+
+CONFIRMED payment
+or:
+
+valid FREE/$0 completed order
+83. No Orphan Paid Challenge
+Reconciliation detects Challenge with neither valid confirmed payment nor valid free order.
+
+84. No Lost Confirmed Payment
+Reconciliation detects CONFIRMED payment without expected fulfillment.
+
+85. Mismatch Integrity
+Under/overpayment remains:
+
+MISMATCH_REVIEW
+until explicit Admin resolution.
+
+No automatic money movement.
+
+86. Refund Integrity
+Refund has one durable operation identity.
+
+87. Refund Amount Constraint
+Cannot exceed valid refundable amount.
+
+88. Refund Provider Ambiguity
+If provider response is uncertain:
+
+RECONCILIATION_REQUIRED / equivalent
+Do not resend blindly.
+
+89. Refund Affiliate Link
+If original purchase earned affiliate commission, refund reversal links to same source chain.
+
+90. Coupon Usage Integrity
+Within one transaction:
+
+lock/update coupon usage
+validate active/expiry/applicability
+validate user reuse
+create redemption unique to order
+complete order
+91. Coupon Check-Then-Increment Is Unsafe
+Forbidden:
+
+SELECT uses
+→ later UPDATE uses+1
+without atomic guard.
+
+92. Coupon Final Use Race
+If one usage remains and two requests race:
+
+one succeeds
+one fails
+93. Coupon Case-Insensitive Identity
+If codes are case-insensitive:
+
+normalize
++
+unique constraint
+94. Coupon + Affiliate Mutual Exclusion
+One Challenge purchase cannot apply both. Enforce in domain and storage representation.
+$0 coupon checkout creates challenge account immediately with no BTCPay invoice or fake payment record.
+
+95. Affiliate Attribution Integrity
+If no affiliate code at purchase:
+no commission. Do not add later silently.
+Tier evaluation uses LIFETIME qualifying confirmed purchases.
+Admin override is a FULL REPLACEMENT RATE.
+
+96. Affiliate Commission Uniqueness
+Unique logical source:
+ChallengeOrder + commission type.
+Commission recognized on payment CONFIRMED + challenge CREATED.
+
+97. Affiliate Tier Snapshot
+Commission record stores rate/tier used at earning time.
+Future tier changes do not rewrite historical snapshots.
+
+97A. Certificate Data Integrity
+- Sequential unique certificate number: CERT-00000001, CERT-00000002...
+- Downloadable artifact immutable once generated.
+- Public certificate verification is DISABLED at launch.
+- Revocation requires reason, confirmation, fresh Admin password, fresh TOTP, and audit.
+
+97B. Competition Cash Prize KYC Invariant
+- Cash prize payout strictly requires KYC APPROVED. No cash payout without KYC approval.
+
+97C. Swap Financial Invariant
+- SWAP_CHARGE and SWAP_CREDIT are immutable ledger event types.
+- Modifies account balance and net realized P&L with full auditability. No silent overwrites.
+
+97D. Resend Webhook Deduplication Invariant
+- Webhook events deduplicated by Resend event ID.
+- Operational email suppressions maintain atomic integrity.
+
+98. Affiliate Refund Reversal
+Compensating record.
+
+Never delete original commission.
+
+99. Affiliate Available Balance
+Must reconcile:
+
+earned
+- reversed
+- reserved/paid
+=
+available
+100. Affiliate Payout Race
+Refund reversal concurrent with payout approval must not pay unavailable commission.
+
+Lock/re-read available balance before final approval.
+
+101. Payout Request Transaction
+Canonical intention:
+
+establish authoritative trading lock
+→ BEGIN
+→ lock Funded/Trading account
+→ verify no active payout
+→ verify KYC/mode/account state
+→ verify flat positions/pending through synchronized Engine state
+→ calculate eligible settled amount
+→ create payout/reservation
+→ audit/outbox
+→ COMMIT
+102. Payout vs Trade Race
+Critical race:
+
+Payout eligibility sees 0 positions
++
+Trade opens immediately after
+must not produce an invalid payout.
+
+103. Cross-Process Account Lock Requirement
+The API and Engine must coordinate an authoritative account trading lock/fence around payout eligibility.
+
+The exact protocol is still:
+
+TBD
+104. Cross-Process Protocol Must Guarantee
+Whatever implementation is selected must guarantee:
+
+once payout eligibility enters critical section,
+no new trade can become accepted without seeing the lock
+
+or
+
+the payout transaction detects a later accepted trade and fails safely
+105. Possible Future Mechanisms
+Implementation options may include:
+
+Engine-owned account lock command + acknowledgement
+fencing generation/token
+durable desired-lock state + Engine acknowledgement
+single command serialization through Engine
+These are options, not yet canonical.
+
+106. Redis Lock Alone Is Insufficient
+A Redis mutex without Engine ownership/fencing and durable reconciliation does not guarantee trading correctness.
+
+107. Payout Active Uniqueness
+Database enforces:
+
+one active payout per FundedAccount
+108. Payout Active States
+Current active set:
+
+REQUESTED
+UNDER_REVIEW
+APPROVED
+PROCESSING
+109. Payout Destination Immutability
+After submission:
+
+asset
+network
+wallet
+cannot be changed.
+
+110. Destination DB Guard
+Application update API should not include immutable columns.
+
+Optional DB trigger/permission can add defense in depth.
+
+111. Payout Approval Integrity
+Admin may:
+
+approve exact
+or reduce
+but:
+
+approved <= requested
+112. Payout Forfeiture Integrity
+Reduction difference uses explicit:
+
+PAYOUT_FORFEITURE
+No silent Balance mutation.
+
+113. Payout KEEP Integrity
+Rejected KEEP:
+
+no forfeiture
+release reservation
+114. Payout FORFEIT Integrity
+Rejected FORFEIT:
+
+explicit ledger effect once
+115. Payout Debit Once
+Payout must not debit at APPROVED and again at PAID.
+
+116. Reservation Integrity
+If payout reservation exists:
+
+reservation
+!=
+final settled debit
+unless ledger model explicitly defines encumbrance entries.
+
+117. Provider Send Integrity
+Before provider call:
+
+durable provider operation exists
+118. Provider Send Idempotency
+Use:
+
+local durable operation identity
++
+provider idempotency key when supported
+119. Ambiguous Payout Send
+If timeout occurs after provider may have accepted transfer:
 
 PROCESSING / RECONCILIATION_REQUIRED
-Do not blindly send again.
+Do not send again blindly.
 
-10. Balance Adjustment
+120. PAID Integrity
+Payout may reach PAID only from verified normalized provider evidence/policy.
+
+121. Scaling Counter Integrity
+Only qualifying payout:
+
+PAID
+increments scaling counter.
+
+122. Duplicate PAID Event
+Cannot increment counter twice.
+
+123. Scaling Target Claim
+At live Equity target:
+
+claim scaling operation exactly once
+124. Scaling Target Identity
+Recommended logical key:
+
+FundedAccount
++
+ScalingGeneration
++
+Level
++
+Cycle
+125. Scaling Lock Sequence Integrity
+Once target claimed:
+
+block new trading
+cancel pending
+close positions
+settle
+remove overshoot explicitly
+process qualifying payout
+126. Scaling vs Late Trade Command
+A command already in flight when target is claimed must not reopen exposure after scaling lock.
+
+Engine account command serialization/fencing must resolve this deterministically.
+
+127. Scaling Overshoot Integrity
+Overshoot removed via explicit:
+
+SCALING_OVERSHOOT_RESET
+or canonical equivalent.
+
+No direct Balance overwrite.
+
+128. Scaling Shortfall Integrity
+If Equity reaches +2% but forced close settles below exact +2%:
+
+business treatment remains unresolved
+Do not fabricate money.
+
+129. Scaling Review Integrity
+Only when:
+
+qualifying payout count = 2/2
+may review become eligible.
+
+130. No Automatic Scaling
+Admin approval required.
+
+131. Scale Approval Transaction
+Canonical:
+
 BEGIN
-lock trading/funded account
-validate amount
-append adjustment + ledger
-apply balance
-do not change DD reference
-commit
-Risk Engine must re-evaluate resulting live state.
+→ lock FundedAccount / ScalingReview
+→ verify SCALING_REVIEW
+→ verify counter 2/2
+→ calculate next level <= 5
+→ calculate new baseline = previous × 2
+→ update approved baseline/reference
+→ reset counter 0/2
+→ create next generation/cycle
+→ ledger/audit/outbox as applicable
+→ COMMIT
+132. Scale Level Bounds
+0..5
+database/domain enforced.
+
+133. Final Level Integrity
+At level 5:
 
-If debit reaches floor → breach.
+no further size increase
+but +2% payout cycles continue under final split.
 
-11. Scale Approval
-BEGIN
-lock funded account/scaling review
-require review pending/eligible
-require counter 2/2
-calculate 2× size
-increment level <=5
-set new baseline/reference
-reset counter 0/2
-append scaling ledger/audit/outbox
-COMMIT
-No automatic scaling.
+134. Trading Command Identity
+Each mutating trading command needs stable identity.
 
-12. Challenge Review
-Lock phase/challenge.
+Examples:
 
-Approve can activate next phase only once.
+clientCommandId
+EngineCommandId
+135. Execution Identity
+Execution has unique:
 
-Unique phase/activation constraint prevents duplicate next phase.
+EngineExecutionId
+providerExecutionRef where applicable
+136. Duplicate Client Command
+Retry must return/reconcile original outcome.
 
-13. Coupon Usage
-Within transaction:
+Never open a second position.
 
-lock/update coupon usage atomically,
+137. Trade Settlement Atomicity
+Durable close settlement should consistently update:
 
-validate expiry/active/applicability,
+execution
+position quantity/state
+realized P&L
+Balance / ledger
+account event
+outbox
+within the appropriate transaction.
 
-validate per-user reuse,
+138. Partial Close Integrity
+Two partial-close commands cannot consume the same remaining quantity.
 
-create redemption unique to order.
+139. Position Quantity Invariant
+closed quantity
+<=
+open remaining quantity
+140. Position Terminal State
+Fully closed position cannot later receive a second close execution.
 
-Do not “check then later increment” outside transaction.
+141. Pending Order Integrity
+A pending order can execute once.
 
-14. Affiliate Commission
-Unique source:
+142. Cancel vs Trigger Race
+If cancellation and market trigger race:
 
-challenge_order_id / commission-type
-prevents duplicate earning.
+one authoritative Engine command/order state transition wins
+No both-cancelled-and-filled impossible state.
 
-Refund reversal uses compensating commission record/state, not deleting history.
+143. SL/TP Race
+SL/TP trigger and manual close race must serialize at position/account ownership boundary.
 
-15. Trade Execution
-Unique:
+144. Close-All Idempotency
+Repeated Close All cannot close same quantity twice.
 
-client command ID,
+145. Maximum Open Positions
+Challenge maximum:
 
-provider execution reference where applicable,
+10 simultaneous OPEN positions
+146. 11th Position Race
+Two concurrent opens when current count = 9:
 
-Engine execution ID.
+only one may create position 10
+147. Position Count Authority
+Engine owns hot count.
 
-Settlement must update execution + balance/position consistently.
+Commands serialize per account.
 
-16. Breach
-Claim breach before liquidation:
+Durable state reconciles after commit/restart.
 
-ACTIVE → BREACH_PROCESSING
-Only winner performs liquidation/finalization.
+148. Pending Order Count Rule
+Pending orders do not count until execution would open position.
 
-Crash during breach must be discoverable/reconciled.
+149. Pending Trigger Race at Position Limit
+If multiple pending orders trigger simultaneously near limit:
 
-17. Outbox
-Insert outbox in same transaction as state that requires asynchronous follow-up.
+account command serialization
+→ each execution checks current count
+→ only allowed executions open
+150. Engine Single Owner
+At initial topology:
 
-Worker publish is at-least-once.
+one active authoritative Engine owner per TradingAccount
+151. No Dual Engine Ownership
+Two Engine processes must never concurrently execute commands for same account.
 
-Consumers idempotent.
+152. Future Sharding
+If account sharding is added:
 
-18. Reconciliation
-Scheduled:
+fencing token
+lease generation
+owner identity
+reconciliation
+are mandatory.
 
-payments,
+153. Lease Alone Is Not Enough
+Expired old owner must be unable to commit after new owner takes over.
 
-payouts,
+Requires fencing at command/persistence boundary.
 
-ledger/balance,
+154. Engine Ownership Generation
+Future recommended concept:
 
-Engine positions,
+accountOwnerGeneration
+monotonically increases when ownership changes.
 
-provider refs,
+155. Stale Engine Commit
+Persistence rejects commit from stale ownership generation.
 
-outbox stuck,
+This is a future sharded/failover requirement.
 
-scaling state.
+156. Warm Standby
+Standby must not execute live commands until authoritative promotion/fencing succeeds.
 
-Reconciliation reports mismatch; automated repair only where explicitly safe.
+157. Engine Restart Integrity
+On restart:
 
-19. Immutability
-Append-only:
+load durable state
+rebuild hot indexes
+reconcile open positions/orders/risk
+load current configs
+establish market readiness
+only then accept trading
+158. Startup Already-Breached Risk
+If durable/current state is already at/below risk floor:
 
-ledger,
+reconcile/claim breach
+before normal trading resumes.
 
-audit,
+159. Startup Already-At-Scaling-Target
+If scaling account current Equity is already at/above target after reconstruction:
 
-executions,
+claim target operation idempotently
+according to Trading/Risk rules.
 
-review history,
+160. Breach Claim
+Before liquidation:
 
-important provider receipts.
+ACTIVE
+→ BREACH_PROCESSING
+or canonical breach-claim state.
 
-Corrections are new records.
+161. One Breach Winner
+Only one operation owns liquidation/finalization.
 
-20. Database Constraints
-Use constraints as guardrails:
+162. Multiple Breach Causes
+Multiple rule violations may be recorded as evidence.
 
-FK,
+They must not trigger multiple liquidation operations.
 
-UNIQUE,
+163. Duplicate Breach Tick
+Repeated ticks below floor:
 
-CHECK,
+one breach
+one liquidation
+164. Crash During Breach
+State must be discoverable.
 
-partial unique active payout,
+Restart resumes/reconciles liquidation.
 
-ownership-purpose checks,
+165. Breach Finalization
+Do not mark fully FAILED while positions remain inconsistently open unless lifecycle explicitly distinguishes processing/final state.
 
-scale-level bounds.
+166. Risk Projection Integrity
+Hot RiskState must reconcile to durable authoritative facts.
 
-Application validation alone is insufficient.
+167. Daily P&L Aggregate
+Derived from realized trade facts by broker day.
 
-21. Decimal Integrity
-NUMERIC DB,
+168. Consistency Aggregate
+Highest profitable day and total net profit are rebuildable from realized daily results.
 
-Decimal.js domain,
+169. Scalping Aggregate
+Scalping realized net-profit contribution is rebuildable from trade durations + realized net P&L.
 
-string API serialization,
+170. Aggregate Projection Drift
+If aggregate disagrees with source trades:
 
-documented rounding.
+rebuild aggregate
+Do not rewrite trades to match aggregate.
 
-TBD: exact per-asset rounding rules.
+171. Market Data Integrity
+Only accepted normalized fresh quotes enter Engine current quote.
 
-22. Time Integrity
-UTC timestamps,
+172. Late Tick
+Late/out-of-order tick must not silently move current quote backward.
 
-broker trading-day identifier,
+173. Duplicate Tick
+Duplicate quote event must not duplicate trade/risk consequences.
 
-provider timestamp retained,
+174. Stale Feed
+No new price-dependent execution from stale quote.
 
-no browser clock for risk.
+175. Feed Recovery
+Fresh quote after outage may cross many triggers.
 
-23. Audit Integrity
-Admin financial actions require:
+Engine processes crossing once under current state.
 
-actor,
+176. Symbol Spec Integrity
+Trade uses active versioned symbol spec/policy.
 
-target,
+Historical execution retains enough version/evidence for reconstruction.
 
-before,
+177. Config Snapshot Integrity
+Critical configurable business values should be snapshotted/versioned when later changes must not rewrite historical behavior.
 
-after,
+Examples:
 
-reason,
+Challenge rule version
+symbol spec
+commission override
+spread/slippage config
+scaling baseline
+payout request eligibility snapshot
+affiliate commission rate
+Competition rule version
+178. Config Update Atomicity
+Runtime must not see half-updated config.
 
-timestamp,
+Use:
 
-correlation.
+version
+validate full snapshot
+atomic publish/swap
+179. Config Effective Time
+If live config changes are supported:
 
-Audit failure should fail the critical transaction when audit is required as part of correctness.
+effectiveAt
+must be explicit where historical reconstruction needs it.
 
-24. Cross-Process Races
-Particularly test:
+180. No Retroactive Rule Rewrite
+Changing Admin config today does not rewrite yesterday's trade/commission/risk evidence.
 
-trade opens while payout request attempts,
+181. Ledger Integrity
+Committed ledger entries are immutable.
 
-second +2% target and late command,
+182. Balance Integrity
+Stored TradingAccount Balance must reconcile:
 
-duplicate breach ticks,
+Opening
++ credits
+- debits
+=
+Balance
+183. No Silent Balance Mutation
+All Balance-changing operations use traceable settlement/ledger source.
 
-admin debit concurrent with market tick,
+184. Ledger Entry Uniqueness
+One logical source effect posts once.
 
-Engine restart during liquidation.
+185. Ledger Correction
+Correction is compensating entry.
 
-Define ownership/lock protocol before production.
+Never UPDATE old committed amount.
+
+186. Payout Ledger Integrity
+One payout has at most one final payout debit logical effect.
+
+187. Scaling Ledger Integrity
+One scaling cycle has one:
+
+qualifying gross removal
+overshoot reset if applicable
+qualifying payout
+188. Affiliate Ledger Integrity
+One attributed purchase earns one logical commission record.
+
+189. Refund Ledger Integrity
+One provider refund operation posts one logical refund effect.
+
+190. Financial Currency Integrity
+Do not add:
+
+USD
++
+BTC
++
+USDT
+without explicit conversion.
+
+191. Decimal Integrity
+Use:
+
+PostgreSQL NUMERIC
+Decimal.js
+string API serialization
+documented rounding
+192. Per-Asset Rounding
+Exact per-asset/provider rounding rules remain:
+
+TBD / provider-specific
+Do not invent.
+
+193. Decimal Scale Constraints
+Database columns should choose adequate precision/scale for domain values.
+
+Do not use one arbitrary scale for all:
+
+prices
+lots
+USD
+BTC
+USDT
+rates
+percentages
+194. Rounding Once
+Prefer rounding at explicitly defined business/provider boundary.
+
+Avoid repeated round-trip rounding across layers.
+
+195. Comparison Precision
+Risk threshold comparisons use exact Decimal values at canonical scale.
+
+196. Time Integrity
+Store normal timestamps in:
+
+UTC
+197. Broker Day
+Challenge daily risk uses authoritative broker trading-day identifier.
+
+198. Browser Clock Forbidden
+Browser time cannot determine:
+
+Challenge expiry
+broker midnight
+daily reset
+news window
+provider finality
+payout SLA authority
+199. Provider Timestamp
+Retain provider timestamps where available.
+
+Also retain server receipt time when operationally useful.
+
+200. Clock Injection
+Use injected Clock abstraction for:
+
+expiry
+midnight reset
+timeouts
+tests
+scheduled jobs
+201. Deadline Race
+If an action occurs at exact Challenge deadline boundary, behavior must follow authoritative Challenge rule once defined.
+
+Do not let API/Engine use different interpretations.
+
+202. Scheduled Job Idempotency
+Every scheduled job assumes it may run:
+
+twice
+late
+after restart
+concurrently
+203. Midnight Risk Job
+Unique by:
+
+account + broker day
+204. Expiry Job
+Challenge expiry job re-reads state before transition.
+
+It must not expire an already terminal Challenge.
+
+205. Scaling Review Job
+If background transition creates review after 2/2:
+
+idempotent
+206. Outbox Pattern
+Insert outbox event in same PostgreSQL transaction as the state that requires asynchronous follow-up.
+
+207. Outbox Delivery
+Publisher is:
+
+at-least-once
+208. Consumer Requirement
+Consumers must be idempotent.
+
+209. Outbox Record
+Recommended fields:
+
+id
+eventType
+aggregateType
+aggregateId
+payload
+occurredAt
+createdAt
+publishedAt?
+attemptCount
+nextAttemptAt?
+210. Outbox Transaction
+Domain write and outbox insert:
+
+same transaction
+211. No "Commit Then Publish" Only
+Unsafe:
+
+COMMIT business state
+→ process crashes
+→ event never published
+Outbox closes this gap.
+
+212. No "Publish Then Commit" Only
+Unsafe:
+
+publish event
+→ DB rollback
+→ consumer sees event for state that never committed
+213. Outbox Worker Claim
+Workers should claim rows safely to prevent duplicate concurrent processing.
+
+At-least-once delivery remains expected.
+
+214. Consumer Dedupe
+Use:
+
+eventId
++
+consumer
+or domain-specific deterministic idempotency.
+
+215. Stuck Outbox
+Detect:
+
+old unpublished records
+high retry count
+216. Dead-Letter Behavior
+Repeated failure should be visible operationally.
+
+Do not silently drop critical event.
+
+217. Queue Is Not Source of Truth
+BullMQ job existence is not proof business state committed.
+
+Job is delivery mechanism.
+
+218. Worker Retry
+Worker assumes crash can happen:
+
+before side effect
+after side effect
+before state update
+after state update
+219. Side-Effect Operation Record
+For external side effects, persist durable operation state before call.
+
+220. Email/Notification Integrity
+Notification failure does not roll back financial/business state.
+
+221. Certificate Integrity
+Certificate generation failure does not roll back Payout PAID/Challenge approval.
+
+222. Notification Dedupe
+One source event creates one logical notification per recipient/type.
+
+223. Competition Registration Integrity
+If one REAL entry per Trader per Competition:
+
+UNIQUE(competition, user, REAL)
+or equivalent DB guard.
+
+224. Competition Capacity Race
+If one slot remains:
+
+one registration succeeds
+225. Competition Threshold Start
+Threshold crossing can start competition once.
+
+226. Competition Start Idempotency
+Two schedulers/Admin actions:
+
+one ACTIVE transition
+227. Competition End Idempotency
+Repeated end operation cannot:
+
+cancel pending twice
+close positions twice
+finalize twice
+228. Competition Finalization
+Requires all blocking settlement/reconciliation issues resolved according to Competition rules.
+
+229. Competition Ranking Projection
+Leaderboard is rebuildable from:
+
+authoritative account results
+rules
+DQ
+corrections
+230. Ranking Drift
+If cached rank differs:
+
+rebuild rank projection
+Do not edit trade history.
+
+231. Competition Prize Integrity
+Only:
+
+REAL
++
+eligible
++
+finalized winner
+may receive real prize.
+
+232. Test Participant Integrity
+TEST, DEMO, SIMULATION can never create real provider payout.
+
+233. Support Ticket Ownership Integrity
+Agent claim should be atomic.
+
+234. Support Claim Race
+Two agents claim same unowned ticket:
+
+one succeeds
+one receives conflict
+235. Support Reply Ownership
+Base Support Agent may reply only while assigned/authorized.
+
+236. Support Internal Note
+Internal note must never leak into Trader customer-message projection.
+
+237. Auth Session Integrity
+Session creation/revocation must be concurrency-safe.
+
+238. Session Limit
+If configurable max active sessions exists:
+
+parallel login
+must not exceed limit because of check-then-insert race.
+
+239. Refresh Rotation
+Refresh token rotation/reuse detection uses durable session generation/state.
+
+240. Refresh Replay
+Reused invalidated refresh secret cannot create second valid session generation.
+
+241. Password Reset
+Successful password reset revokes required sessions consistently.
+
+242. User Suspension
+Suspension revokes/invalidates sessions according to Auth policy.
+
+243. Socket Session Integrity
+Revoked session must not retain privileged long-lived socket indefinitely.
+
+244. RBAC Integrity
+Role/permission decision is server-side.
+
+245. Permission Grant Race
+Support permission revoke must invalidate cached permission promptly.
+
+246. Cross-Surface Token Integrity
+Trader token cannot call Admin/Support routes.
+
+Support token cannot call Admin routes.
+
+247. Audit Integrity
+Privileged financial/security/system actions require audit where specified.
+
+248. Audit Required Fields
+actor
+target
+action
+before
+after
+reason
+timestamp
+correlation
+as applicable.
+
+249. Audit in Same Transaction
+Where audit is required for correctness of a privileged DB mutation:
+
+business mutation
++
+audit
+commit together.
+
+250. Audit Failure
+If required audit cannot be written:
+
+critical transaction fails
+251. Audit Immutability
+Audit records are append-only.
+
+252. Immutable Record Classes
+Append-only/immutable under normal app behavior:
+
+ledger
+audit
+trade executions
+KYC review history
+Challenge review history
+payout review history
+provider receipts/evidence
+financial corrections
+253. Correction Principle
+Correct with:
+
+new compensating/correction record
+not history rewrite.
+
+254. Provider Receipt Integrity
+Important provider evidence retains:
+
+provider reference
+event ID
+normalized state
+timestamps
+payload hash/raw-safe reference where needed
+255. Provider Webhook Replay
+Duplicate provider webhook:
+
+no duplicate state transition
+no duplicate money
+256. Provider Event Ordering
+Late old provider event cannot move state backward.
+
+257. Provider Unknown Result
+Unknown external state creates reconciliation requirement.
+
+Do not guess success/failure.
+
+258. Reconciliation
+Reconciliation is a first-class subsystem.
+
+259. Reconciliation Domains
+At minimum:
+
+Payments
+Payouts
+Ledger vs Balance
+Affiliate Commission
+Engine Positions
+Pending Orders
+Risk State
+Provider Operations
+Outbox
+Scaling
+Challenge Phase Progression
+KYC → Funded gate
+Competition Prize fulfillment
+Notifications/Certificates where important
+260. Reconciliation Principle
+Compare:
+
+authoritative source A
+↔ authoritative/projection source B
+and classify mismatch.
+
+261. No Silent Auto-Repair
+Automated repair only where:
+
+deterministic
+rebuildable
+no business judgment
+no irreversible external side effect
+262. Safe Auto-Repair Examples
+Potentially safe:
+
+rebuild read projection from immutable source
+requeue missing notification
+requeue missing certificate
+mark outbox published after verified delivery record
+recompute derived aggregate
+only when exact rule is defined.
+
+263. Unsafe Auto-Repair Examples
+Do not automatically:
+
+send payout again
+refund again
+delete ledger mismatch
+change KYC decision
+change Challenge result
+invent provider confirmation
+manufacture scaling profit
+264. Reconciliation Issue Record
+Recommended:
+
+id
+scope
+resourceId
+checkType
+expected
+actual
+difference
+severity
+detectedAt
+status
+resolutionType
+resolvedAt
+resolvedBy
+evidence
+265. Reconciliation Status
+Recommended:
+
+OPEN
+INVESTIGATING
+RESOLVED
+IGNORED_FALSE_POSITIVE
+266. Severity
+Recommended:
+
+LOW
+MEDIUM
+HIGH
+CRITICAL
+267. Critical Integrity Examples
+possible duplicate payout
+PAID without provider evidence
+provider transfer exists twice
+ledger/balance mismatch
+two active Engine owners
+Challenge/Funded purpose mix
+non-real Competition participant paid
+268. Payment Reconciliation
+Check:
+
+provider state
+Payment state
+ChallengeOrder state
+Challenge/reset fulfillment
+affiliate commission
+refund
+269. Payout Reconciliation
+Check:
+
+Payout state
+reservation
+ledger debit
+provider transfer
+fee
+certificate
+notification
+scaling counter
+270. Ledger Reconciliation
+Check:
+
+opening
++ credits
+- debits
+=
+stored Balance
+271. Engine Position Reconciliation
+Compare durable:
+
+open positions
+pending orders
+with Engine hydrated/hot state after restart.
+
+272. Risk Reconciliation
+Rebuild:
+
+DailyReference
+DailyFloor
+HighestBalance
+Static baseline
+daily profit aggregates
+consistency
+scalping contribution
+warning counts
+from durable source where possible.
+
+273. Scaling Reconciliation
+Check:
+
+baseline
+level
+cycle
+target claim
+forced settlement state
+qualifying payout
+PAID counter
+review state
+274. KYC/Funded Reconciliation
+Detect:
+
+Funded ACTIVE while KYC != APPROVED
+KYC APPROVED + eligible lineage but duplicate Funded
+275. Challenge Phase Reconciliation
+Detect:
+
+duplicate phase
+phase skipped
+next phase active without prior approval
+Challenge PASSED without final review
+276. Affiliate Reconciliation
+Check:
+
+eligible attributed confirmed purchases
+earned commissions
+reversals
+payouts
+available amount
+277. Competition Reconciliation
+Check:
+
+entry
+Competition TradingAccount
+participant type
+final rank
+DQ
+PrizeAward
+real payout eligibility
+278. Outbox Reconciliation
+Detect domain state requiring event but missing/stuck outbox.
+
+Prefer transaction design that prevents missing event.
+
+279. Provider Reconciliation
+Use provider query/reference.
+
+Do not infer from local timeout alone.
+
+280. Reconciliation Frequency
+Use a mix of:
+
+event-driven immediate checks
+startup checks
+periodic targeted checks
+periodic full integrity scans
+Exact cadence is operational configuration.
+
+281. Startup Reconciliation
+Before service READY, reconcile required state.
+
+282. Engine Startup Gate
+Trading Engine not READY until critical:
+
+account state
+positions
+orders
+risk
+market data
+ownership
+are reconciled.
+
+283. Worker Startup
+Worker may resume pending provider/outbox operations idempotently.
+
+284. Migration Integrity
+Database migrations can break invariants if handled carelessly.
+
+285. Migration Rules
+Use:
+
+expand
+backfill
+verify
+switch
+contract
+for risky schema evolution.
+
+286. Do Not Edit Applied Production Migration
+Create new migration.
+
+287. Backfill Idempotency
+Backfill can restart without duplicating/corrupting data.
+
+288. Backfill Validation
+After backfill:
+
+count
+checksum/aggregate
+constraint validation
+reconciliation
+289. Adding NOT NULL
+For large tables:
+
+add nullable
+backfill
+validate
+add constraint
+or safe DB-specific equivalent.
+
+290. Adding Unique Constraint
+First detect/resolve existing duplicates through explicit migration process.
+
+Do not let deployment fail unpredictably in production.
+
+291. Destructive Migration
+Requires:
+
+backup
+restore plan
+data impact analysis
+approval
+292. Backup Integrity
+Backup is incomplete until restore has been tested.
+
+293. PITR
+Production PostgreSQL should use point-in-time recovery where supported.
+
+294. Restore Reconciliation
+After restore:
+
+ledger/balance
+payment/payout provider state
+Engine durable state
+outbox
+scaling
+must reconcile.
+
+295. External State After DB Restore
+Important:
+
+provider may contain transfers that occurred after restored DB timestamp
+Never resume outbound sends before provider reconciliation.
+
+296. Restore Safe Mode
+After major restore:
+
+disable risky external financial sends/trading as needed
+→ reconcile
+→ reopen safely
+Exact operational runbook belongs in Incident/Deployment docs.
+
+297. Cross-Process Races
+Must explicitly test.
+
+298. Race — Trade vs Payout
+new trade
+vs
+payout request
+299. Race — Scaling Target vs Late Command
+target claim
+vs
+order/close/modify command
+300. Race — Duplicate Breach Ticks
+two ticks cause same breach
+301. Race — Admin Debit vs Market Tick
+Admin Balance debit changes Equity/risk while Engine is processing market state.
+
+Must re-synchronize/risk-evaluate.
+
+302. Race — Engine Restart During Liquidation
+Breach/scaling close-all operation resumes safely.
+
+303. Race — Payout PAID vs Provider Webhook Duplicate
+One ledger debit/counter/certificate.
+
+304. Race — Refund vs Affiliate Payout
+Cannot withdraw commission that became reversed.
+
+305. Race — Coupon Final Use
+Usage cap not exceeded.
+
+306. Race — Challenge Review Double Click
+One next phase.
+
+307. Race — KYC Approval Double Click
+One Funded transition.
+
+308. Race — Competition Final Slot
+Capacity not exceeded.
+
+309. Race — Competition Finalize Double Click
+One winner/prize fulfillment set.
+
+310. Race — Support Ticket Claim
+One owner.
+
+311. Cross-Process Lock Protocol
+Must be defined before production for operations spanning:
+
+API durable state
++
+Engine hot trading ownership
+312. Required Protocol Properties
+Must provide:
+
+account identity
+operation identity
+lock reason
+lock generation / fence
+owner
+acknowledgement
+timeout policy
+recovery policy
+durable reconciliation
+The exact mechanism remains TBD.
+
+313. Lock Reasons
+Possible semantic reasons:
+
+PAYOUT
+BREACH
+SCALING_TARGET
+ADMIN_ADJUSTMENT
+EMERGENCY
+RECONCILIATION
+These are semantic states, not an endorsement of one protocol.
+
+314. Fencing
+A stale process must not regain ability to commit merely because its local lock object still exists.
+
+315. Lock Timeout
+Timeout cannot automatically mean:
+
+safe to trade
+if ownership/outcome is uncertain.
+
+Reconcile first.
+
+316. Lock Recovery
+After crash:
+
+read durable intended state
+query Engine ownership/state
+reconcile
+317. No Distributed Transaction Across Provider
+Do not attempt 2PC with blockchain/external provider.
+
+Use:
+
+durable operation
+idempotency
+state machine
+reconciliation
+318. Exactly-Once Reality
+Across distributed systems, design for:
+
+at-least-once delivery
++
+idempotent effect
+rather than assuming exactly-once transport.
+
+319. Invariant Registry
+Maintain a canonical integrity registry in docs/tests.
+
+Recommended fields:
+
+Invariant ID
+Description
+Owner
+Enforcement Layer
+Database Constraint?
+Lock?
+Idempotency?
+Reconciliation Check?
+Severity
+Tests
+320. Example Integrity IDs
+INT-PAYMENT-001
+INT-PAYOUT-001
+INT-TRADE-001
+INT-RISK-001
+INT-SCALE-001
+INT-KYC-001
+INT-AFF-001
+INT-COMP-001
+INT-LEDGER-001
+321. INT-LEDGER-001
+No committed TradingAccount Balance mutation without traceable financial source.
+Enforce with:
+
+application use cases
+ledger design
+restricted repository access
+reconciliation
+tests
+322. INT-PAYOUT-001
+At most one active payout per FundedAccount.
+Enforce with:
+
+partial unique index
+transaction
+application validation
+323. INT-PAYOUT-002
+Submitted payout destination is immutable.
+324. INT-PAYOUT-003
+One logical provider transfer at most once.
+325. INT-PAYMENT-001
+One paid/free Challenge order creates one Challenge lineage.
+326. INT-TRADE-001
+One client command cannot create duplicate execution.
+327. INT-TRADE-002
+Position remaining quantity cannot become negative.
+328. INT-TRADE-003
+Challenge cannot exceed 10 simultaneous open positions.
+329. INT-RISK-001
+One breach operation per account terminal breach event.
+330. INT-SCALE-001
+One scaling target claim per generation/cycle.
+331. INT-SCALE-002
+Scaling payout counter increments only on PAID qualifying payout.
+332. INT-KYC-001
+Funded activation requires KYC APPROVED.
+333. INT-AFF-001
+One eligible Challenge purchase earns one commission effect.
+334. INT-COMP-001
+Non-real Competition participant can never receive a real prize payout.
+335. Integrity Test Levels
+Every critical invariant should have:
+
+unit
+integration
+concurrency
+failure/restart
+reconciliation
+coverage where applicable.
+
+336. Property-Based Tests
+Useful for:
+
+money arithmetic
+state transitions
+position quantities
+ledger reconciliation
+risk thresholds
+sequence/ordering
+337. Fault Injection
+Test crashes at boundaries:
+
+before transaction
+after lock
+after state mutation before commit
+after commit before response
+after provider call before DB update
+during liquidation
+during finalization
+338. Retry Tests
+Every idempotent operation should be intentionally retried.
+
+339. Parallel Tests
+Run two/many parallel requests for race-prone operations.
+
+340. Database Constraint Tests
+Attempt invalid raw/integration inserts where feasible and verify constraint rejection.
+
+341. Reconciliation Tests
+Deliberately corrupt rebuildable projection and verify mismatch detection/rebuild.
+
+342. Immutable History Tests
+Verify normal repositories expose no update/delete for immutable records.
+
+343. Payment Tests
+duplicate webhook
+out-of-order webhook
+poll + webhook
+CONFIRMED twice
+challenge fulfillment once
+344. Payout Tests
+parallel requests
+double approval
+double send
+provider timeout
+duplicate PAID
+forfeiture
+wallet immutability
+345. Trade Tests
+duplicate command
+cancel vs trigger
+close vs SL
+two partial closes
+11th position
+restart
+346. Risk Tests
+duplicate breach
+midnight reset race
+restart below floor
+admin adjustment re-evaluation
+347. Scaling Tests
+two crossing ticks
+late trade command
+restart at target
+duplicate PAID
+2/2 review once
+overshoot
+shortfall unresolved
+348. KYC Tests
+resubmission version
+stale review
+double approve
+Funded one-time activation
+349. Affiliate Tests
+duplicate earning
+refund reversal
+payout race
+350. Competition Tests
+duplicate registration
+final capacity race
+threshold start race
+finalize twice
+test participant prize block
+351. Outbox Tests
+business commit + worker crash
+publish twice
+consumer dedupe
+stuck event
+352. Migration Tests
+Run:
+
+fresh migration
+upgrade migration
+backfill
+re-run safe backfill
+constraint validation
+rollback/restore where applicable
+353. Integrity CI
+Critical integrity integration tests block merge.
+
+354. Integrity Load Tests
+Concurrency invariants must hold under load, not only two-request unit tests.
+
+355. Integrity Observability
+Recommended metrics:
+
+integrity_conflicts_total
+idempotency_replays_total
+idempotency_conflicts_total
+db_deadlocks_total
+optimistic_conflicts_total
+reconciliation_issues_open
+reconciliation_issues_critical
+ledger_balance_mismatch_total
+provider_unknown_operations
+outbox_stuck_total
+engine_ownership_conflicts_total
+duplicate_provider_events_total
+356. Metric Labels
+Use low-cardinality:
+
+domain
+operation
+invariant
+severity
+result
+Do not label by user ID.
+
+357. Structured Integrity Logs
+Include:
+
+correlationId
+operationId
+idempotencyKey hash/reference
+aggregateId
+version
+lock/fence generation where relevant
+result
+conflict type
+358. Alerting
+Alert on:
+
+critical reconciliation issue
+possible duplicate payout/refund
+ledger mismatch
+two Engine owners
+provider unknown operation aging
+outbox backlog
+repeated deadlocks
+constraint violation spike
+359. Integrity Dashboard
+SUPER_ADMIN operational dashboard may show:
+
+Open Critical Issues
+Financial Reconciliation
+Engine Ownership
+Provider Unknowns
+Outbox Backlog
+Ledger Drift
+Scaling Drift
+Payment Fulfillment Drift
+360. No Admin "Fix Everything"
+Admin UI should present named repair actions only.
+
+No generic:
+
+force status
+set balance
+delete duplicate
+mark reconciled without evidence
+361. Repair Classification
+Every repair should be classified:
+
+REBUILD_PROJECTION
+RETRY_SAFE_SIDE_EFFECT
+COMPENSATING_CORRECTION
+MANUAL_BUSINESS_DECISION
+NO_ACTION_FALSE_POSITIVE
+362. Rebuild Projection
+Safe when immutable source truth is complete.
+
+363. Retry Safe Side Effect
+Examples:
+
+certificate
+notification
+read-model job
+not uncertain real-money send.
+
+364. Compensating Correction
+Used for wrong committed financial/business history where explicit correction policy exists.
+
+365. Manual Business Decision
+Used when source facts conflict and no deterministic rule chooses outcome.
+
+366. Integrity Incident Evidence
+Preserve:
+
+detected invariant
+affected resources
+before state
+current state
+provider evidence
+ledger evidence
+timeline
+actor/system
+resolution
+367. Data Retention
+Integrity evidence retention follows underlying domain/legal retention.
+
+Do not invent one global retention duration.
+
+368. Security
+Integrity mechanisms must not leak secrets.
+
+369. Idempotency Key Privacy
+Do not use raw sensitive token as idempotency key.
+
+370. Lock Information
+Do not expose internal fencing/ownership details to untrusted Trader clients.
+
+371. Error Handling
+Integrity conflict returns stable error.
+
+Examples:
+
+RESOURCE_VERSION_CONFLICT
+IDEMPOTENCY_CONFLICT
+ACTIVE_PAYOUT_EXISTS
+ACCOUNT_LOCKED
+STATE_CONFLICT
+372. Retryability
+Errors should indicate whether safe retry is possible where useful.
+
+373. 409 Conflict
+Use for state/version/idempotency conflicts where API contract chooses.
+
+374. Do Not Turn Constraint Error Into 500
+Map expected uniqueness/check violations to domain-safe errors.
+
+375. Unknown Constraint Error
+Log safely and fail closed.
+
+376. Integrity Acceptance Criteria — General
+Complete when:
+
+critical state machines are explicit;
+
+DB constraints back important invariants;
+
+financial operations use durable idempotency;
+
+critical multi-record writes use transactions;
+
+immutable history is append-only;
+
+reconciliation exists;
+
+frontend cannot mutate authority fields.
+
+377. Integrity Acceptance Criteria — Payment
+Complete when:
+
+duplicate provider events are harmless;
+
+CONFIRMED is monotonic;
+
+Challenge fulfillment occurs once;
+
+affiliate commission occurs once;
+
+mismatch never silently fulfills;
+
+refund is idempotent.
+
+378. Integrity Acceptance Criteria — Payout
+Complete when:
+
+one active payout exists per Funded account;
+
+trade-vs-payout race is solved by authoritative coordination;
+
+destination is immutable;
+
+approved never exceeds requested;
+
+final debit occurs once;
+
+provider uncertainty does not blind-resend;
+
+scaling counter increments once.
+
+379. Integrity Acceptance Criteria — Trading
+Complete when:
+
+commands are idempotent;
+
+one account has one active Engine owner;
+
+position quantities cannot be double-consumed;
+
+pending trigger executes once;
+
+11th Challenge position cannot open;
+
+close-all is idempotent;
+
+restart reconciles.
+
+380. Integrity Acceptance Criteria — Risk
+Complete when:
+
+daily state initializes correctly;
+
+midnight reset is once per broker day;
+
+highest Balance does not decrease;
+
+one breach owner liquidates;
+
+aggregate projections rebuild from source;
+
+restart detects already-breached state.
+
+381. Integrity Acceptance Criteria — Scaling
+Complete when:
+
+target claim is once per cycle;
+
+late command cannot reopen exposure after lock;
+
+forced settlement is restart-safe;
+
+overshoot is explicit;
+
+PAID counter is once;
+
+2/2 review is once;
+
+unresolved shortfall is not invented.
+
+382. Integrity Acceptance Criteria — Ledger
+Complete when:
+
+no direct Balance mutation exists outside named financial operations;
+
+immutable entries reconcile to stored Balance;
+
+corrections are compensating;
+
+currencies are separated;
+
+duplicate financial source cannot post twice.
+
+383. Integrity Acceptance Criteria — KYC
+Complete when:
+
+submission versions are immutable;
+
+stale review is rejected;
+
+duplicate approve is safe;
+
+Funded cannot activate without APPROVED KYC;
+
+approval retry cannot create duplicate Funded.
+
+384. Integrity Acceptance Criteria — Affiliate
+Complete when:
+
+commission earning is unique;
+
+historical rate is snapshotted;
+
+refund reversal preserves history;
+
+payout cannot consume reversed/unavailable commission.
+
+385. Integrity Acceptance Criteria — Competition
+Complete when:
+
+registration uniqueness/capacity is DB-safe;
+
+start/end/finalization are idempotent;
+
+ranking is rebuildable;
+
+test participants cannot receive real prize.
+
+386. Integrity Acceptance Criteria — Outbox
+Complete when:
+
+state + outbox commit atomically;
+
+publisher can retry;
+
+consumers dedupe;
+
+stuck events are visible;
+
+no critical event is silently dropped.
+
+387. Integrity Acceptance Criteria — Migration/Recovery
+Complete when:
+
+migrations preserve constraints;
+
+backfills are restartable;
+
+backup restore is tested;
+
+restored DB reconciles external provider state before risky operations resume.
+
+388. Explicit Non-Goals
+Do not introduce without architecture approval:
+
+distributed 2-phase commit with external providers
+Kafka purely for "exactly once"
+global Redis lock as sole financial guard
+database query per market tick
+generic Admin row editor
+silent automatic money correction
+hidden dual Engine ownership
+frontend-owned idempotency only
+389. Explicit TBDs
+Current unresolved integrity implementation details:
+
+exact API↔Engine cross-process trading-lock/fencing protocol
+exact future Engine sharding/fencing implementation
+exact per-asset/provider rounding rules
+exact Challenge deadline-vs-final-trade precedence if still unresolved
+exact simultaneous rare SL/TP ambiguity if provider data can produce it
+exact scaling Equity-trigger settlement shortfall treatment
+exact automatic reconciliation repair allowlist
+390. AI / Codex Rule — Re-Read Under Lock
+For critical mutation, do not trust pre-lock state.
+
+Re-read authoritative state after acquiring consistency boundary.
+
+391. AI / Codex Rule — No Check-Then-Act Race
+If an invariant can be violated by concurrency, enforce with:
+
+transaction
+lock/version
+DB constraint
+idempotency
+not only an if.
+
+392. AI / Codex Rule — No Redis-Only Money Lock
+Redis can coordinate, but PostgreSQL/domain/provider evidence must protect durable financial truth.
+
+393. AI / Codex Rule — No Silent Repair
+If immutable/source truth conflicts:
+
+report reconciliation issue
+unless deterministic repair is explicitly documented.
+
+394. AI / Codex Rule — No Blind Provider Retry
+Unknown real-money outcome:
+
+reconcile
+before retry.
+
+395. AI / Codex Rule — No Direct Balance Edit
+Every Balance mutation must have traceable financial source.
+
+396. AI / Codex Rule — No State Backward From Late Event
+Provider/worker events must respect current state machine.
+
+397. AI / Codex Rule — No Browser Authority
+Never trust browser-calculated:
+
+P&L
+Equity
+eligibility
+risk
+status
+provider confirmation
+as authoritative.
+
+398. AI / Codex Rule — Stop on Missing Cross-Process Semantics
+If implementation requires trade/payout/scaling/admin coordination and the selected fencing protocol is not defined:
+
+STOP
+report the required guarantee
+propose implementation options
+do not silently invent a weak lock
+399. Final Data Integrity Principle
+Every critical PropFirm V2 mutation should be explainable as:
+
+one authoritative owner
++
+one explicit state transition
++
+one concurrency boundary
++
+one idempotent operation identity
++
+database guardrails
++
+immutable evidence
++
+reconciliation
+The goal is not merely:
+
+"the happy path works"
+The goal is:
+
+retry works
+double-click works
+two requests race safely
+worker crashes safely
+provider times out safely
+Engine restarts safely
+database restores safely
+late events do not corrupt state
+financial history remains explainable
+When uncertainty remains:
+
+fail closed
+preserve evidence
+reconcile
+do not invent money/state
+PropFirm V2 integrity is considered correct only when the same logical action can be repeated, interrupted, raced and recovered without creating a second authoritative outcome.
+

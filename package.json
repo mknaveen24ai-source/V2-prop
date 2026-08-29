@@ -9,6 +9,10 @@
   },
   "scripts": {
     "build": "turbo run build",
+    "db:check": "pnpm --filter @propfirm/database db:check",
+    "db:generate": "pnpm --filter @propfirm/database db:generate",
+    "db:migrate": "pnpm --filter @propfirm/database db:migrate",
+    "db:test:integration": "pnpm --filter @propfirm/database test:integration",
     "dev": "node --env-file-if-exists=.env ./node_modules/turbo/bin/turbo run dev",
     "format": "prettier --write .",
     "format:check": "prettier --check .",

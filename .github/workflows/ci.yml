@@ -13,6 +13,27 @@ jobs:
   validate:
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_DB: propfirm_v2_test
+          POSTGRES_USER: propfirm_v2_test
+          POSTGRES_PASSWORD: propfirm_v2_test_only
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U propfirm_v2_test -d propfirm_v2_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      APP_ENV: test
+      NODE_ENV: test
+      ALLOW_DESTRUCTIVE_TEST_DATABASE: "true"
+      DATABASE_URL: postgresql://propfirm_v2_test:propfirm_v2_test_only@localhost:5432/propfirm_v2_test
+      MIGRATION_MODE: apply
+      MIGRATION_DEPLOYMENT_CONTEXT: test
     steps:
       - uses: actions/checkout@v4
 
@@ -45,3 +66,6 @@ jobs:
 
       - name: Test
         run: pnpm test
+
+      - name: Test database integration
+        run: pnpm db:test:integration

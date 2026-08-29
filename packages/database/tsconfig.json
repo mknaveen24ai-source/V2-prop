@@ -2,9 +2,9 @@
   "extends": "../../tsconfig.base.json",
   "compilerOptions": {
     "outDir": "./dist",
-    "rootDir": "./src",
+    "rootDir": ".",
     "composite": true,
     "tsBuildInfoFile": "./.turbo/tsconfig.tsbuildinfo"
   },
-  "include": ["src/**/*"]
+  "include": ["drizzle.config.ts", "scripts/**/*", "src/**/*"]
 }

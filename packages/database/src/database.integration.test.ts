@@ -1,0 +1,223 @@
+import { fileURLToPath } from "node:url";
+import { loadDatabaseToolingConfig } from "@propfirm/config/database-tooling";
+import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
+import { allocateDisplayNumber } from "./operations/index.js";
+import {
+  authorizeDestructiveTestDatabase,
+  createIsolatedTestDatabase,
+  resetDayThreeTables,
+  verifyCurrentDatabase,
+} from "./test-utils/index.js";
+import { withTransaction } from "./transactions/index.js";
+import type { IsolatedTestDatabase } from "./test-utils/index.js";
+
+const FIRST_ID = "018f47a4-7f2c-7b10-9f3b-62bba1aa0001";
+const AGGREGATE_ID = "018f47a4-7f2c-7b10-9f3b-62bba1aa0002";
+const migrationsFolder = fileURLToPath(new URL("./migrations", import.meta.url));
+
+describe("PostgreSQL database foundation", () => {
+  let testDatabase: IsolatedTestDatabase;
+
+  beforeAll(async () => {
+    const config = loadDatabaseToolingConfig();
+    testDatabase = await createIsolatedTestDatabase({
+      authorization: authorizeDestructiveTestDatabase(config),
+      migrationsFolder,
+    });
+  }, 30_000);
+
+  afterEach(async () => {
+    if (testDatabase !== undefined) {
+      await resetDayThreeTables(testDatabase);
+    }
+  });
+
+  afterAll(async () => {
+    await testDatabase?.destroy();
+  });
+
+  it("applies every migration to a fresh database and creates only the three Day 3 tables", async () => {
+    const tables = await testDatabase.client.query<{ table_name: string }>(
+      `SELECT table_name
+         FROM information_schema.tables
+        WHERE table_schema = 'public'
+          AND table_type = 'BASE TABLE'
+        ORDER BY table_name`,
+      [],
+    );
+
+    expect(tables.rows.map((row) => row.table_name)).toEqual([
+      "display_id_counters",
+      "idempotency_records",
+      "outbox_messages",
+    ]);
+
+    const index = await testDatabase.client.query<{ indexdef: string }>(
+      `SELECT indexdef
+         FROM pg_indexes
+        WHERE schemaname = 'public'
+          AND indexname = $1`,
+      ["outbox_messages_unpublished_idx"],
+    );
+
+    expect(index.rows[0]?.indexdef).toBe(
+      "CREATE INDEX outbox_messages_unpublished_idx ON public.outbox_messages USING btree (available_at, created_at) WHERE (published_at IS NULL)",
+    );
+  });
+
+  it("refuses destructive work when current_database() does not match", async () => {
+    await expect(
+      verifyCurrentDatabase(testDatabase.client, `${testDatabase.databaseName}_other`),
+    ).rejects.toThrow("Current database does not match the authorized target");
+  });
+
+  it("rejects duplicate display counter namespaces", async () => {
+    await testDatabase.client.query(
+      `INSERT INTO display_id_counters (namespace, next_value, updated_at)
+       VALUES ($1, $2, CURRENT_TIMESTAMP)`,
+      ["USER", "1"],
+    );
+
+    await expect(
+      testDatabase.client.query(
+        `INSERT INTO display_id_counters (namespace, next_value, updated_at)
+         VALUES ($1, $2, CURRENT_TIMESTAMP)`,
+        ["USER", "2"],
+      ),
+    ).rejects.toMatchObject({ code: "23505" });
+  });
+
+  it("allocates the current value and durably increments next_value", async () => {
+    await testDatabase.client.query(
+      `INSERT INTO display_id_counters (namespace, next_value, updated_at)
+       VALUES ($1, $2, CURRENT_TIMESTAMP)`,
+      ["FUNDED", "41"],
+    );
+
+    const allocated = await withTransaction(testDatabase.client.pool, (transaction) =>
+      allocateDisplayNumber(transaction, "FUNDED"),
+    );
+    const counter = await testDatabase.client.query<{ next_value: string }>(
+      "SELECT next_value FROM display_id_counters WHERE namespace = $1",
+      ["FUNDED"],
+    );
+
+    expect(allocated).toBe(41n);
+    expect(counter.rows[0]?.next_value).toBe("42");
+  });
+
+  it("serializes concurrent allocations without returning duplicate numbers", async () => {
+    await testDatabase.client.query(
+      `INSERT INTO display_id_counters (namespace, next_value, updated_at)
+       VALUES ($1, $2, CURRENT_TIMESTAMP)`,
+      ["CHALLENGE_2S", "100"],
+    );
+
+    const allocations = await Promise.all(
+      Array.from({ length: 8 }, () =>
+        withTransaction(testDatabase.client.pool, (transaction) =>
+          allocateDisplayNumber(transaction, "CHALLENGE_2S"),
+        ),
+      ),
+    );
+    const counter = await testDatabase.client.query<{ next_value: string }>(
+      "SELECT next_value FROM display_id_counters WHERE namespace = $1",
+      ["CHALLENGE_2S"],
+    );
+
+    expect([...allocations].sort((left, right) => Number(left - right))).toEqual([
+      100n,
+      101n,
+      102n,
+      103n,
+      104n,
+      105n,
+      106n,
+      107n,
+    ]);
+    expect(new Set(allocations).size).toBe(8);
+    expect(counter.rows[0]?.next_value).toBe("108");
+  });
+
+  it("enforces idempotency key uniqueness and the canonical status vocabulary", async () => {
+    const insertRecord = (status: string) =>
+      testDatabase.client.query(
+        `INSERT INTO idempotency_records (
+           scope, idempotency_key, request_fingerprint, status, created_at, updated_at
+         ) VALUES ($1, $2, $3, $4, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)`,
+        ["challenge-order", "request-1", "sha256:fixed", status],
+      );
+
+    await insertRecord("IN_PROGRESS");
+    await expect(insertRecord("COMPLETED")).rejects.toMatchObject({ code: "23505" });
+    await expect(
+      testDatabase.client.query(
+        `INSERT INTO idempotency_records (
+           scope, idempotency_key, request_fingerprint, status, created_at, updated_at
+         ) VALUES ($1, $2, $3, $4, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)`,
+        ["challenge-order", "request-2", "sha256:fixed", "UNKNOWN"],
+      ),
+    ).rejects.toMatchObject({ code: "23514" });
+  });
+
+  it("enforces outbox required fields and defaults attempt_count", async () => {
+    await testDatabase.client.query(
+      `INSERT INTO outbox_messages (
+         id, event_type, aggregate_type, aggregate_id, payload, created_at, available_at
+       ) VALUES ($1, $2, $3, $4, $5::jsonb, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)`,
+      [FIRST_ID, "challenge.created", "challenge", AGGREGATE_ID, '{"version":1}'],
+    );
+
+    const saved = await testDatabase.client.query<{ attempt_count: number }>(
+      "SELECT attempt_count FROM outbox_messages WHERE id = $1",
+      [FIRST_ID],
+    );
+    expect(saved.rows[0]?.attempt_count).toBe(0);
+
+    await expect(
+      testDatabase.client.query(
+        `INSERT INTO outbox_messages (
+           id, aggregate_type, aggregate_id, payload, created_at, available_at
+         ) VALUES ($1, $2, $3, $4::jsonb, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)`,
+        ["018f47a4-7f2c-7b10-9f3b-62bba1aa0003", "challenge", AGGREGATE_ID, '{"version":1}'],
+      ),
+    ).rejects.toMatchObject({ code: "23502" });
+  });
+
+  it("commits successful transaction callbacks", async () => {
+    await withTransaction(testDatabase.client.pool, async (transaction) => {
+      await transaction.query(
+        `INSERT INTO display_id_counters (namespace, next_value, updated_at)
+         VALUES ($1, $2, CURRENT_TIMESTAMP)`,
+        ["PAYMENT", "1"],
+      );
+    });
+
+    const result = await testDatabase.client.query<{ count: string }>(
+      "SELECT COUNT(*) FROM display_id_counters WHERE namespace = $1",
+      ["PAYMENT"],
+    );
+    expect(result.rows[0]?.count).toBe("1");
+  });
+
+  it("rolls back failed callbacks and propagates the original error", async () => {
+    const originalError = new Error("operation failed");
+
+    await expect(
+      withTransaction(testDatabase.client.pool, async (transaction) => {
+        await transaction.query(
+          `INSERT INTO display_id_counters (namespace, next_value, updated_at)
+           VALUES ($1, $2, CURRENT_TIMESTAMP)`,
+          ["PAYOUT", "1"],
+        );
+        throw originalError;
+      }),
+    ).rejects.toBe(originalError);
+
+    const result = await testDatabase.client.query<{ count: string }>(
+      "SELECT COUNT(*) FROM display_id_counters WHERE namespace = $1",
+      ["PAYOUT"],
+    );
+    expect(result.rows[0]?.count).toBe("0");
+  });
+});

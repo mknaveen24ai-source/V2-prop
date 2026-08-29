@@ -261,6 +261,18 @@ Version
 CreatedAt
 UpdatedAt
 
+Canonical statuses:
+
+ACTIVE
+INACTIVE
+RETIRED
+
+ACTIVE products are available for new challenge purchases.
+
+INACTIVE products are unavailable for new purchases, remain retained and may later be reactivated.
+
+RETIRED products are permanently unavailable for new purchases and remain retained for historical references.
+
 The current product ladder:
 
 $1K
@@ -324,19 +336,20 @@ Status
 CreatedAt
 UpdatedAt
 
-Suggested statuses:
+Canonical statuses:
 
 CREATED
 AWAITING_PAYMENT
 PAYMENT_CONFIRMED
-FREE_COMPLETED
 MISMATCH_REVIEW
 COMPLETED
 CANCELLED
 EXPIRED
 REFUNDED
 
-Exact order statuses may be refined in payment docs.
+A valid zero-dollar/free-coupon order ends as COMPLETED. FREE_COMPLETED is not a separate ChallengeOrder state.
+
+These are ChallengeOrder states. Payment-provider and Payment-record states remain separate.
 
 Invariants:
 
@@ -519,15 +532,20 @@ CreatedAt
 CompletedAt?
 FailedAt?
 
-Suggested high-level statuses:
+Canonical high-level statuses:
 
 PENDING_ACTIVATION
 ACTIVE
 PENDING_ADMIN_REVIEW
 HELD
+RESET_PENDING
 PASSED
 FAILED
 EXPIRED
+
+PAYMENT_PENDING is not a Challenge state.
+
+A Challenge is created only after confirmed payment or successful zero-dollar order completion, so it cannot occupy a pre-payment state.
 
 A Challenge owns phase sequencing.
 
@@ -562,22 +580,28 @@ ReviewStatus
 CompletedAt?
 FailedAt?
 
-Suggested states:
+Canonical states:
 
 PENDING
 ACTIVE
 PENDING_ADMIN_REVIEW
 HELD
+RESET_PENDING
 PASSED
 FAILED
 EXPIRED
-RESET
+
+PAYMENT_PENDING and RESET are not ChallengePhase states.
 
 Invariants:
 
 duration = 30 days from activation.
 
 phase expiration is automatic when deadline reached without successful completion.
+
+Deadline expiry produces EXPIRED, not FAILED.
+
+FAILED remains the terminal failure state for a qualifying breach or Admin rejection.
 
 phase cannot pass solely because numerical target was reached.
 
@@ -3271,6 +3295,8 @@ phase targets/rules version
 
 Historical challenge behavior must not mutate when admin edits future products.
 
+Every ChallengeOrder references exactly one ChallengeProduct and also retains an immutable product snapshot. The live product reference supplies identity/reference metadata; the snapshot supplies the purchased historical configuration. Later ChallengeProduct changes do not rewrite an existing order snapshot.
+
 121. Audit Reason
 
 Recommended value object:
@@ -3421,6 +3447,9 @@ ChallengeOrder 1 ── 0..1 CouponRedemption
 ChallengeOrder 1 ── 0..1 AffiliateAttribution
 Constraint: coupon and affiliate attribution mutually exclusive
 
+ChallengeProduct 1 ── * ChallengeOrder
+Constraint: every ChallengeOrder references exactly one ChallengeProduct and retains its immutable product snapshot
+
 Challenge 1 ── 1..3 ChallengePhase
 ChallengePhase 1 ── 1 TradingAccount
 
@@ -3468,8 +3497,15 @@ No step may be skipped by frontend manipulation.
 126. Core Lifecycle — Challenge Failure
 
 ChallengePhase ACTIVE
-→ qualifying breach / expiry / admin rejection
+→ qualifying breach / admin rejection
 → FAILED
+→ TradingAccount FAILED/read-only
+
+or:
+
+ChallengePhase ACTIVE
+→ deadline expiry
+→ EXPIRED
 → TradingAccount FAILED/read-only
 → trader may:
    - buy new challenge

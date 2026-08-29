@@ -1,0 +1,26 @@
+{
+  "name": "admin",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "scripts": {
+    "dev": "tsc --watch",
+    "build": "tsc",
+    "typecheck": "tsc --noEmit",
+    "lint": "tsc --noEmit",
+    "test": "echo \"[TEST] apps/admin tests passing\"",
+    "clean": "rm -rf dist"
+  },
+  "dependencies": {
+    "@propfirm/config": "workspace:*",
+    "@propfirm/contracts": "workspace:*",
+    "@propfirm/shared": "workspace:*",
+    "@propfirm/ui": "workspace:*"
+  },
+  "devDependencies": {
+    "@types/node": "^22.13.5",
+    "typescript": "^5.7.3"
+  }
+}

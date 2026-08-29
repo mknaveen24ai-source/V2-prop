@@ -1,0 +1,1302 @@
+CHANGELOG.md
+
+Project: PropFirm V2
+Purpose: Record meaningful changes to product behavior, architecture, database design, security, trading, risk, APIs, infrastructure, and documentation.
+
+This changelog is for PropFirm V2 only.
+
+Do not include unrelated V1 history unless an explicit V2 migration/import decision is made later.
+
+1. Format
+
+Use a Keep-a-Changelog-inspired structure:
+
+Added
+Changed
+Deprecated
+Removed
+Fixed
+Security
+Documentation
+
+Each release/version entry should have:
+
+Version
+Date
+Summary
+Detailed change categories
+Related ADRs / migrations / major docs
+
+2. Versioning
+
+Recommended semantic versioning:
+
+MAJOR.MINOR.PATCH
+
+Example:
+
+0.1.0
+0.2.0
+1.0.0
+1.0.1
+
+Interpretation:
+
+MAJOR
+
+Breaking product/API/data behavior.
+
+Examples:
+
+incompatible API contract;
+
+fundamental funded model change;
+
+major trading execution model change;
+
+irreversible architecture/data migration.
+
+MINOR
+
+Backward-compatible feature addition.
+
+Examples:
+
+competition feature;
+
+new analytics screen;
+
+new provider adapter;
+
+new admin workflow.
+
+PATCH
+
+Bug fix or low-impact compatible correction.
+
+Examples:
+
+validation fix;
+
+UI bug;
+
+retry bug;
+
+performance fix;
+
+documentation clarification.
+
+3. Pre-1.0 Development
+
+Before production launch:
+
+0.x.y
+
+may be used.
+
+Breaking changes can still occur, but they must be documented.
+
+Do not use "pre-1.0" as an excuse to make undocumented behavior changes.
+
+4. Entry Template
+
+## [0.2.0] - YYYY-MM-DD
+
+### Added
+
+- ...
+
+### Changed
+
+- ...
+
+### Fixed
+
+- ...
+
+### Security
+
+- ...
+
+### Documentation
+
+- ...
+
+### Related
+
+- ADR-XXXX
+- Migration: ...
+- Docs: ...
+
+5. Documentation Baseline
+
+[0.1.0-docs-baseline] - 2026-08-29
+
+Summary
+
+Established the first complete PropFirm V2 requirements and architecture documentation baseline.
+
+This release is primarily a specification/documentation milestone and is not equivalent to a production software release.
+
+Added
+
+Product Definition
+
+Defined PropFirm V2 as a clean new implementation.
+
+Established the trader portal, admin portal, and support workspace.
+
+Defined challenge, funded, payout, KYC, affiliate, coupon, competition, notification, and transparency workflows.
+
+Established the product documentation hierarchy.
+
+Challenge Products
+
+Added 1-Step challenge.
+
+Added 2-Step challenge.
+
+Added 3-Step challenge.
+
+Confirmed no Instant Funding product.
+
+Defined account sizes from $1K through $512K.
+
+Defined base challenge pricing as $1 per $1,000 account size.
+
+Challenge Targets
+
+Defined:
+
+1-Step
+P1 = 15%
+
+2-Step
+P1 = 7.5%
+P2 = 7.5%
+
+3-Step
+P1 = 6%
+P2 = 6%
+P3 = 6%
+
+Challenge Duration
+
+Added 30-day duration per phase.
+
+Confirmed no minimum trading days.
+
+Confirmed no separate inactivity rule.
+
+Challenge Daily Loss
+
+Added:
+
+Daily Loss = 2%
+
+On Day 1 prior to first 00:00 broker reset:
+Daily Reference = Starting Balance
+Daily Floor = Starting Balance × 98%
+
+Afterward at 00:00 broker reset:
+Daily Reference
+=
+max(EOD Balance, EOD Equity)
+
+Daily Floor
+=
+Daily Reference × 98%
+
+Broker/MT5 server day is authoritative.
+
+Breach occurs when live equity is equal to or below the floor.
+
+Challenge Maximum Drawdown
+
+Added:
+
+4% trailing drawdown
+
+Reference:
+
+Highest recorded BALANCE
+
+Floor trails upward.
+
+Floor never decreases.
+
+Floating equity can cause breach.
+
+Inclusive breach boundary.
+
+Challenge Consistency
+
+Added:
+
+20% consistency rule
+
+Formula:
+
+Highest Profitable Day
+/
+Total Net Profit
+× 100
+
+Pass requirement:
+
+<= 20%
+
+Challenge Review
+
+Added mandatory admin review after automatic eligibility.
+
+State concept:
+
+ACTIVE
+→ PENDING_ADMIN_REVIEW
+→ APPROVE / HOLD / REJECT
+
+Challenge progression is not automatic.
+
+Challenge Restrictions
+
+Added:
+
+weekend holding allowed;
+
+overnight holding allowed;
+
+EA/bots prohibited;
+
+copy trading prohibited;
+
+hedging prohibited;
+
+SL optional;
+
+TP optional;
+
+maximum 10 simultaneous open positions.
+
+Pending orders do not count toward the 10-open-position limit until execution.
+
+Scalping Rule
+
+Defined:
+
+holding time < 5 minutes
+→ scalping (trades held >= 5:00 minutes are non-scalping)
+
+Dilution Gate:
+
+At phase target review and EOD accounting, if >20% of total net profit is from scalping, notify the trader and keep the phase active until diluted to <= 20% before phase advancement can be approved.
+
+No scalping-only account failure.
+
+News Rule
+
+Added high-impact-news restriction.
+
+Window:
+
+5 minutes before
+through
+5 minutes after
+
+Restricted challenge actions include:
+
+opening;
+
+manual closing;
+
+SL/TP modification;
+
+pending-order placement;
+
+pending-order cancellation;
+
+pending-order execution.
+
+Existing SL/TP may still execute but counts as violation.
+
+Enforcement:
+
+1st violation → warning
+2nd violation → fail
+
+Challenge Reset
+
+Added paid reset of the failed phase.
+
+Pricing:
+
+Overall P&L <= 0
+→ base challenge price
+
+Positive overall P&L:
+Phase 1 → 10× base
+Phase 2 → 20× base
+Phase 3 → 30× base
+
+Added audited SUPER_ADMIN free reset for:
+
+gifts;
+
+giveaways;
+
+promotions;
+
+verified technical compensation.
+
+Funded Entry
+
+Added funded activation after:
+
+Final challenge approval
++
+KYC approval
+
+Trader permanently chooses:
+
+NON_SCALING
+or
+SCALING
+
+Non-Scaling Funded
+
+Added:
+
+Trader split = 100%
+Firm split = 0%
+
+No scaling.
+
+No payout cooldown.
+
+Minimum payout $50.
+
+Full or partial realized profit payout.
+
+Original payout baseline remains fixed.
+
+Scaling Funded
+
+Added:
+
++2% cycle target
+
+At target:
+
+account locks
+
+Qualifying payout:
+
+exact gross amount = 2% of baseline
+
+Two PAID qualifying payouts lead to scaling review.
+
+Added up to five doublings.
+
+Before final level:
+
+50% trader
+50% firm
+
+Final level:
+
+90% trader
+10% firm
+
+Funded Drawdown
+
+Added:
+
+2% static max drawdown
+
+Non-scaling reference:
+
+original funded starting balance
+
+Scaling reference:
+
+current approved scaling baseline
+
+Inclusive breach boundary.
+
+Funded Reset
+
+Added reset only for NON_SCALING funded account after breach.
+
+Price:
+
+1.5% of account size
+
+Scaling funded accounts cannot reset.
+
+Payout Workflow
+
+Added payout states:
+
+REQUESTED
+UNDER_REVIEW
+APPROVED
+PROCESSING
+PAID
+REJECTED
+CANCELLED
+
+Added:
+
+BTC/USDT payout rails;
+
+admin-configurable networks;
+
+one active payout per account;
+
+password re-entry;
+
+immutable payout destination after submission;
+
+no trader cancellation;
+
+admin reduction allowed;
+
+admin increase forbidden;
+
+KEEP/FORFEIT rejection model;
+
+firm-paid network fee;
+
+no trader-facing TXID;
+
+payout certificate after paid;
+
+admin-configurable payout SLA.
+
+Challenge Payments
+
+Added:
+
+BTC/USDT challenge payments;
+
+provider-normalized confirmation;
+
+challenge creation only after confirmed payment;
+
+mismatch review for under/overpayment;
+
+case-by-case refund;
+
+no hardcoded blockchain confirmation count.
+
+Coupons
+
+Added:
+
+percentage coupons;
+
+fixed coupons;
+
+usage limits;
+
+expiry;
+
+minimum purchase;
+
+size/model applicability;
+
+one-time/reusable user policy;
+
+100% discount support.
+
+Confirmed:
+
+Coupon
+OR
+Affiliate code
+
+not both.
+
+Affiliates
+
+Added per-purchase attribution.
+
+Commission tiers:
+
+1–30    → 10%
+31–100  → 15%
+101–250 → 25%
+251+    → 35%
+
+Added:
+
+custom affiliate code;
+
+admin rate override;
+
+self-referral allowed;
+
+commission reversal on refund;
+
+manual BTC/USDT affiliate payout;
+
+configurable payout threshold.
+
+KYC
+
+Added manual in-platform KYC after final challenge approval.
+
+Required:
+
+government ID;
+
+selfie;
+
+proof of address;
+
+DOB;
+
+residential address;
+
+country;
+
+phone.
+
+States:
+
+NOT_REQUIRED
+REQUIRED
+SUBMITTED
+UNDER_REVIEW
+RESUBMISSION_REQUIRED
+APPROVED
+REJECTED
+
+Funded activation blocked until approved.
+
+Fraud Intelligence
+
+Added dedicated SUPER_ADMIN Fraud / Risk Intelligence area.
+
+Signals include:
+
+shared IP;
+
+shared device/client ID;
+
+shared payout wallet;
+
+duplicate KYC identity signals;
+
+suspicious login patterns;
+
+linked accounts;
+
+affiliate patterns.
+
+Confirmed:
+
+fraud signal
+→ admin review
+
+not automatic guilt.
+
+Security Logging
+
+Added:
+
+login IP;
+
+user-agent;
+
+device/client ID;
+
+session ID;
+
+timestamps;
+
+login success/failure;
+
+fraud/security events.
+
+Security log retention is admin-configurable.
+
+Session Management
+
+Added admin-configurable maximum active trader sessions/devices.
+
+Trader Security page includes:
+
+active sessions;
+
+device/user-agent;
+
+IP;
+
+approximate location where available;
+
+login time;
+
+last active;
+
+logout current session;
+
+logout all sessions.
+
+Account Suspension
+
+Added suspension behavior:
+
+login disabled;
+
+trading disabled;
+
+payouts disabled;
+
+sessions revoked;
+
+historical data retained.
+
+Country Restrictions
+
+Added:
+
+allow all by default
++
+admin denylist
+
+subject to production legal/compliance review.
+
+Public IDs
+
+Added user display format:
+
+#000000001
+
+Added challenge account formats:
+
+1S000001
+
+2S1P000001
+2S2P000001
+
+3S1P000001
+3S2P000001
+3S3P000001
+
+Added funded format:
+
+F0000001
+
+Added challenge reset suffix:
+
+2S1P000001-R1
+
+Internal database PKs remain opaque IDs.
+
+Competitions
+
+Added free competitions.
+
+Added configurable:
+
+start mode;
+
+participant limit;
+
+starting balance;
+
+risk rules;
+
+ranking;
+
+prizes;
+
+disqualification;
+
+leaderboard.
+
+Added TEST/DEMO/SIMULATION labeling and exclusion from real prizes.
+
+Certificates
+
+Added:
+
+Challenge Passed;
+
+Funded Trader;
+
+Payout;
+
+Competition Achievement.
+
+No public QR/verification system at launch.
+
+Notifications
+
+Added in-app notification bell.
+
+Features:
+
+unread badge;
+
+mark read;
+
+mark all;
+
+deep links;
+
+lifecycle/security notifications.
+
+No standalone notification page required at launch.
+
+Transparency
+
+Added real-data public transparency metrics.
+
+No fake values/testimonials/activity.
+
+Admin corrections require audit.
+
+Platform Modes
+
+Added:
+
+NORMAL
+READ_ONLY
+TRADING_DISABLED
+MAINTENANCE
+
+Emergency Controls
+
+Added separate protected controls for:
+
+Disable new trading / pending execution
+Emergency close all positions
+
+Trading Execution
+
+Added provider-normalized bid/ask model.
+
+Added:
+
+admin-configurable slippage per symbol and execution category;
+
+live provider spread + optional admin markup;
+
+provider commission with admin per-symbol override;
+
+provider swap with admin override;
+
+immediate insufficient-margin rejection;
+
+crossing-based triggers;
+
+feed outage safety.
+
+Market Feed Outage
+
+Added rule:
+
+reject new orders
+preserve existing positions
+do not execute on stale/fabricated prices
+wait for feed recovery
+
+Manual Trade Correction
+
+Added correction model:
+
+original record
++
+correction/compensating record
++
+before/after
++
+reason
++
+actor
++
+audit
+
+Historical executions must never be silently edited.
+
+Architecture Added
+
+Monorepo
+
+Established:
+
+apps/web
+apps/admin
+apps/support
+apps/api
+apps/engine
+apps/worker
+
+packages/database
+packages/contracts
+packages/shared
+packages/ui
+packages/config
+packages/providers
+
+Backend
+
+Selected:
+
+NestJS
+
+for API.
+
+Trading Engine
+
+Selected separate plain-TypeScript Node Engine.
+
+Database
+
+Selected:
+
+PostgreSQL
+Drizzle
+pg/raw SQL for critical transactions
+
+Realtime
+
+Selected:
+
+Socket.IO
+
+Queue
+
+Selected:
+
+BullMQ
+
+Cache / Coordination
+
+Selected:
+
+Redis
+
+Validation
+
+Selected:
+
+Zod
+
+Decimal Arithmetic
+
+Selected:
+
+Decimal.js
+
+Frontend
+
+Selected:
+
+Next.js
+React
+Tailwind
+shadcn/ui
+Radix
+Motion
+
+Charts
+
+Selected:
+
+TradingView Lightweight Charts
+Recharts
+
+Logging
+
+Selected:
+
+Pino
+
+API Docs
+
+Selected:
+
+Swagger / OpenAPI
+
+Testing
+
+Selected:
+
+Vitest
+Supertest
+React Testing Library
+Playwright
+k6 / Artillery
+
+Infrastructure
+
+Selected:
+
+Docker
+Docker Compose
+Nginx
+GitHub Actions
+GCP
+
+Provider Architecture
+
+Added provider boundaries:
+
+MarketDataProvider
+PaymentProvider
+PayoutProvider
+KycProvider
+EmailProvider
+StorageProvider
+SmsProvider
+EconomicCalendarProvider
+
+Market Development
+
+Added deterministic mock market-data provider for development.
+
+Future MT5 path:
+
+MT5
+→ DWX/bridge
+→ provider adapter
+→ Engine
+
+MT5 hosted separately from application containers.
+
+Data Integrity
+
+Added:
+
+database constraints;
+
+transactions;
+
+row locks;
+
+idempotency;
+
+immutable ledger;
+
+immutable audit;
+
+transactional outbox;
+
+reconciliation;
+
+Decimal money.
+
+Engine State
+
+Added in-memory hot Engine state.
+
+Confirmed:
+
+No PostgreSQL read per tick
+
+Engine Ownership
+
+Added:
+
+one authoritative Engine owner per TradingAccount
+
+Future sharding requires fencing.
+
+Initial Capacity Target
+
+Added engineering target:
+
+~1,000 concurrent/logged-in users
+~10,000–25,000 open trades
+
+Requires load testing before production claims.
+
+Deployment
+
+Added V2-isolated Docker environment.
+
+Recommended local ports:
+
+web      3000
+admin    3001
+support  3002
+api      4000
+engine   4100
+postgres 5433
+redis    6380
+
+Database Backup
+
+Added:
+
+automated backups
++
+point-in-time recovery where supported
+
+Restore procedures must be tested.
+
+Security Added
+
+Mandatory SUPER_ADMIN 2FA.
+
+Separate trader/admin/support auth surfaces.
+
+Password hashing guidance.
+
+Session revocation.
+
+IP/device security logs.
+
+Rate limiting.
+
+secret management.
+
+provider webhook validation.
+
+KYC private object storage.
+
+payout destination immutability.
+
+security-event logging.
+
+fraud link analysis.
+
+admin critical-action re-authentication.
+
+Documentation Added
+
+The documentation set now includes:
+
+00-PROJECT-OVERVIEW.md
+01-PRODUCT-REQUIREMENTS.md
+02-ARCHITECTURE.md
+03-DOMAIN-MODEL.md
+04-BUSINESS-RULES.md
+05-DATABASE-DESIGN.md
+06-API-CONTRACTS.md
+07-AUTH-SECURITY.md
+08-RBAC-PERMISSIONS.md
+09-TRADING-ENGINE.md
+10-RISK-ENGINE.md
+11-CHALLENGE-RULES.md
+12-PAYMENTS-PAYOUTS.md
+13-KYC-COMPLIANCE.md
+14-ADMIN-PORTAL.md
+15-SUPPORT-WORKSPACE.md
+16-FRONTEND-UX.md
+17-DESIGN-SYSTEM.md
+18-CODING-STANDARDS.md
+19-REPOSITORY-MAP.md
+20-TESTING-STRATEGY.md
+21-ERROR-HANDLING.md
+22-OBSERVABILITY.md
+23-DEPLOYMENT-INFRA.md
+24-ENVIRONMENT-CONFIG.md
+25-REALTIME-EVENTS.md
+26-DATA-INTEGRITY.md
+27-LEDGER-FINANCIAL-MODEL.md
+28-MARKET-DATA.md
+29-COMPETITIONS.md
+30-NOTIFICATIONS.md
+31-PROVIDER-INTEGRATIONS.md
+32-PERFORMANCE-SCALING.md
+33-INCIDENT-RUNBOOKS.md
+34-ADR/README.md
+AI-INSTRUCTIONS.md
+BUSINESS-MODEL.md
+CHANGELOG.md
+ROADMAP.md
+
+Some files may still be pending physical creation depending on the current documentation workflow, but the document architecture is now defined.
+
+6. Changelog Rules for Future AI/Codex Work
+
+When AI changes behavior, it should determine whether the change belongs in this file.
+
+Add changelog entry when change affects:
+
+business rule;
+
+API;
+
+schema;
+
+security;
+
+permissions;
+
+payout/payment;
+
+challenge lifecycle;
+
+funded lifecycle;
+
+trading execution;
+
+risk logic;
+
+provider integration;
+
+deployment;
+
+operational behavior;
+
+user-visible feature.
+
+Do not add changelog entry for every formatting-only edit.
+
+7. Changelog + ADR
+
+If a change has an ADR:
+
+ADR records WHY
+CHANGELOG records WHAT CHANGED
+
+Both may be required.
+
+8. Changelog + Migration
+
+If schema changes:
+
+CHANGELOG
++
+database migration
++
+database documentation update
+
+9. Changelog + API
+
+If API contract changes:
+
+CHANGELOG
++
+06-API-CONTRACTS.md
++
+OpenAPI
++
+tests
+
+10. Changelog + Business Rule
+
+If product behavior changes:
+
+CHANGELOG
++
+01-PRODUCT-REQUIREMENTS.md
+or
+04-BUSINESS-RULES.md
++
+specialized document
++
+tests
+
+Do not update code only.
+
+11. Changelog + Security
+
+Security-relevant changes should use:
+
+### Security
+
+Examples:
+
+session hardening;
+
+2FA;
+
+permission fix;
+
+secret handling;
+
+webhook verification;
+
+fraud detection;
+
+KYC access control.
+
+12. Example Future Entry
+
+## [0.2.0] - 2026-09-15
+
+### Added
+
+- Added mock market-data provider scenario for feed disconnect/recovery.
+- Added account-level command serialization in Trading Engine.
+
+### Fixed
+
+- Fixed challenge position race that could allow two simultaneous commands to exceed 10 open positions.
+
+### Security
+
+- Added trusted-proxy validation for client IP extraction.
+
+### Documentation
+
+- Updated `09-TRADING-ENGINE.md`.
+- Updated `20-TESTING-STRATEGY.md`.
+
+### Related
+
+- ADR-0004
+- Migration: none
+
+13. Unreleased Section
+
+Maintain at top for work not yet released:
+
+## [Unreleased]
+
+### Added
+
+### Changed
+
+### Fixed
+
+### Security
+
+### Documentation
+
+Move entries into a version/date when released.
+
+14. Current Unreleased
+
+[Unreleased]
+
+Added
+
+Initial PropFirm V2 implementation work pending.
+
+Changed
+
+None yet.
+
+Fixed
+
+None yet.
+
+Security
+
+None yet.
+
+Documentation
+
+Documentation baseline established.
+
+Individual Markdown specifications being finalized one by one.
+
+15. Final Rule
+
+Never use the changelog to hide an incompatible change.
+
+If behavior changes materially:
+
+document it clearly
+update authoritative docs
+update tests
+update migration/API if needed
+
+The changelog should allow a developer or operator to understand how PropFirm V2 evolved over time without reverse-engineering Git history.

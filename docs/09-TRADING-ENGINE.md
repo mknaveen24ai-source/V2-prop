@@ -1,0 +1,604 @@
+09 — Trading Engine
+
+Runtime: Separate TypeScript service
+Authority: Server-side, deterministic, restart-reconcilable
+Primary rule: No PostgreSQL query per tick.
+
+1. Responsibilities
+
+Engine owns authoritative live:
+
+normalized market quotes;
+
+pending orders;
+
+open positions;
+
+execution;
+
+floating P&L;
+
+equity;
+
+risk hot state;
+
+SL/TP triggers;
+
+pending-order triggers;
+
+account trading locks;
+
+breach liquidation sequence.
+
+API owns non-tick business lifecycle.
+
+2. Runtime Pipeline
+
+MarketDataProvider
+→ normalize tick
+→ validate sequence/time
+→ update quote
+→ evaluate pending triggers
+→ evaluate SL/TP crossings
+→ apply executions
+→ update affected positions
+→ incremental P&L
+→ recompute affected account equity
+→ evaluate risk
+→ persist durable effects
+→ publish realtime updates
+
+3. Hot-State Model
+
+Per Engine:
+
+symbolQuotes: Map<Symbol, Quote>
+accounts: Map<AccountId, AccountRuntime>
+positionsByAccount
+positionsBySymbol
+pendingOrdersByAccount
+pendingOrdersBySymbol
+slIndex
+tpIndex
+riskThresholdIndex
+
+Avoid full scan of every account/position for each tick.
+
+4. Account Runtime
+
+TradingAccountRuntime
+- id
+- purpose
+- status
+- lockReason
+- balance
+- equity
+- floatingPnl
+- realizedPnl
+- ruleSnapshot
+- riskState
+- openPositionCount
+- positions
+- pendingOrders
+- version/sequence
+
+Reconstructable from durable state.
+
+5. Market Orders
+
+Execution sequence:
+
+authenticate command upstream
+→ ensure Engine owns account
+→ account ACTIVE/unlocked
+→ platform trading enabled
+→ feed healthy
+→ symbol tradable
+→ validate volume
+→ validate position limit
+→ calculate required margin
+→ reject if insufficient
+→ select executable bid/ask
+→ apply spread markup model
+→ apply configured MARKET slippage
+→ calculate commission
+→ persist execution/position
+→ update account
+→ emit result
+
+6. Bid/Ask
+
+Base provider quote:
+
+bid
+ask
+
+Buy market entry uses ask-side executable price.
+
+Sell market entry uses bid-side executable price.
+
+Long closing uses bid.
+
+Short closing uses ask.
+
+Admin spread markup may widen the provider spread before execution.
+
+7. Spread Markup
+
+Per symbol optional.
+
+Recommended calculation:
+
+markup = configured total additional spread in symbol points
+
+effectiveBid = providerBid - markup/2
+effectiveAsk = providerAsk + markup/2
+
+Record provider quote and applied markup on execution evidence.
+
+Never modify provider raw quote itself.
+
+8. Slippage
+
+Configurable per symbol and execution category:
+
+MARKET
+STOP_TRIGGER
+STOP_LOSS
+TAKE_PROFIT
+
+Recommended model:
+
+configured in symbol points/ticks;
+
+applied in adverse execution direction for deterministic simulation;
+
+zero allowed;
+
+version/snapshot configuration.
+
+Examples:
+
+BUY entry adverse slippage → higher fill
+SELL entry adverse slippage → lower fill
+
+Long stop-loss close adverse → lower fill
+Short stop-loss close adverse → higher fill
+
+Take-profit slippage semantics must remain documented and deterministic; recommended default is adverse relative to ideal trigger, never artificially beneficial unless explicitly configured.
+
+9. Limit Orders
+
+A buy limit triggers when executable market price crosses/reaches configured limit according to final execution spec.
+
+A sell limit likewise.
+
+Trigger detection uses crossing, not equality.
+
+After trigger:
+
+apply limit execution policy;
+
+validate account still executable;
+
+validate 10-position maximum;
+
+validate margin;
+
+fill or reject according to deterministic rule.
+
+10. Stop Orders
+
+Stop pending order:
+
+crossing-based trigger;
+
+categorized as STOP_TRIGGER slippage;
+
+pending-order execution during challenge restricted news window is prohibited and counts according to news rule.
+
+11. Position Limit
+
+Challenge:
+
+max open = 10
+
+Before an execution that would open a new position:
+
+if openPositionCount >= 10
+→ reject
+
+Concurrency must serialize account execution so two simultaneous commands cannot both observe 9 and create positions 10 and 11.
+
+12. Hedging Restriction
+
+Challenge hedging prohibited.
+
+Exact detection policy should at minimum prevent opposite-direction exposure on the same symbol within the same challenge account when such exposure constitutes hedging.
+
+Do not silently reuse this policy for funded accounts.
+
+13. Margin
+
+Use symbol specification + account leverage.
+
+Insufficient available margin:
+
+→ reject
+
+Final exact margin formula is documented alongside symbol/provider specifications.
+
+Never trust client-provided margin.
+
+14. SL/TP
+
+Optional.
+
+Modification validates:
+
+account active;
+
+position open;
+
+feed healthy if price-relative validation requires it;
+
+values valid for side/symbol;
+
+challenge news restriction when applicable.
+
+Trigger uses crossing detection.
+
+15. Partial Close
+
+Supported in terminal requirements.
+
+Partial close:
+
+volume > 0;
+
+volume < current position volume;
+
+symbol min/step valid;
+
+creates immutable execution;
+
+realizes proportional P&L;
+
+leaves remaining position.
+
+If provider/execution model cannot support arbitrary partial lots later, provider adapter must expose constraints.
+
+16. Close All
+
+Per-account user action.
+
+Must:
+
+take account execution lock;
+
+close positions using current executable prices;
+
+apply relevant commission/slippage;
+
+produce individual execution records;
+
+remain idempotent per command ID.
+
+17. Breach Liquidation
+
+Risk Engine initiates.
+
+claim breach
+→ account BREACH_PROCESSING
+→ reject commands
+→ cancel pending
+→ close open positions
+→ persist executions
+→ settle balance/equity
+→ finalize breach
+→ FAILED
+
+No duplicate liquidation.
+
+17.1 Scaling Target Liquidation Sequence
+
+Scaling +2% target evaluation uses EQUITY (Equity >= Baseline × 1.02).
+
+When Equity reaches/crosses Baseline × 1.02:
+→ claim target reached
+→ reject new trading commands
+→ cancel all pending orders
+→ market-close all open positions
+→ settle account balance
+→ remove any overshoot through explicit ledger adjustment
+→ process exactly 2% qualifying gross profit (qualifying payout becomes available)
+→ account locked from further trading
+
+18. Feed Outage
+
+When stale/disconnected:
+
+feedHealthy = false
+
+Then:
+
+reject new market-dependent orders;
+
+do not trigger new pending orders from stale last price;
+
+keep positions;
+
+no fabricated marks;
+
+mark account quote-derived UI as stale;
+
+wait for recovery.
+
+Do not emergency-liquidate merely because the feed is absent.
+
+19. Feed Recovery
+
+provider reconnect
+→ symbol metadata/quote validation
+→ sequence freshness
+→ reconcile active orders/positions
+→ refresh marks
+→ risk evaluation against fresh authoritative prices
+→ mark healthy
+
+A fresh price can legitimately reveal a breach after outage; process it normally.
+
+20. Commissions
+
+Source precedence:
+
+admin per-symbol override
+else provider/broker commission
+else configured zero/default
+
+Applied source/value snapshotted.
+
+Commission participates in realized net P&L.
+
+21. Swap
+
+Source precedence:
+
+admin override
+else provider/broker
+
+Worker/Engine applies swap at broker-defined roll time when the provider model requires simulated accrual.
+
+Swap affects balance/realized P&L and must be ledger/trade-account auditable.
+
+22. Execution IDs
+
+Every client command:
+
+clientCommandId
+
+unique per account.
+
+Every execution:
+
+internal execution ID;
+
+optional provider reference.
+
+Duplicate command returns prior result or deterministic duplicate response.
+
+23. Persistence
+
+A fill must not exist only in memory.
+
+Recommended transaction:
+
+lock account/version
+→ insert execution
+→ insert/update position
+→ update account settled balance/state
+→ ledger entry where applicable
+→ account event
+→ outbox
+→ commit
+
+Hot runtime updates only after or consistently coordinated with durable commit policy.
+
+24. In-Memory vs Durable
+
+In-memory only:
+
+current quote;
+
+trigger indexes;
+
+current floating marks;
+
+temporary subscription structures.
+
+Durable:
+
+orders;
+
+executions;
+
+open position state;
+
+settled balances;
+
+account status;
+
+breach;
+
+rule snapshot;
+
+important account events.
+
+25. Reconciliation
+
+Startup:
+
+load active accounts
+→ load rule snapshots
+→ load open positions
+→ load pending orders
+→ rebuild indexes
+→ load durable balance/risk state
+→ subscribe symbols
+→ wait for fresh quotes
+→ evaluate/reconcile
+→ READY
+
+Do not accept trading before READY.
+
+26. Engine Ownership
+
+Exactly one active authoritative owner per TradingAccount.
+
+Single Engine is acceptable initially.
+
+Future sharding:
+
+accountId → shard
+
+requires lease/epoch/fencing.
+
+27. Manual Trade Correction
+
+Do not UPDATE execution rows to new values.
+
+Verified technical correction:
+
+original execution
++ correction/compensating execution/account adjustment
++ audit
+
+Engine/read models recompute affected projections.
+
+28. Platform Modes
+
+NORMAL
+
+Normal trading.
+
+READ_ONLY
+
+No state-changing trader actions; existing Engine risk processing continues.
+
+TRADING_DISABLED
+
+Reject new orders and pending-order execution according to global control policy.
+
+Existing risk protection remains active.
+
+MAINTENANCE
+
+Trader trading commands unavailable; system operates only required safety/recovery processing.
+
+29. Emergency Disable New Trading
+
+Separate critical control.
+
+Effect:
+
+block new market orders;
+
+block new pending orders;
+
+block pending-order execution;
+
+keep existing positions;
+
+allow required risk/emergency system closes.
+
+30. Emergency Close All
+
+SUPER_ADMIN critical operation.
+
+Requirements:
+
+explicit reason;
+
+recent password + 2FA;
+
+global idempotency key;
+
+system audit;
+
+deterministic batch orchestration;
+
+do not double-close;
+
+record execution prices/evidence.
+
+31. Testing Scenarios
+
+Mandatory deterministic tests:
+
+market buy/sell;
+
+insufficient margin;
+
+9→10 position success;
+
+10→11 rejection;
+
+simultaneous commands at limit;
+
+SL jump across threshold;
+
+TP jump;
+
+pending stop gap;
+
+provider spread + markup;
+
+each slippage category;
+
+commission override;
+
+swap override;
+
+feed disconnect;
+
+recovery gap causing risk breach;
+
+close all idempotency;
+
+breach double-trigger;
+
+restart with open positions.
+
+32. Performance
+
+Engine should process every valid provider tick.
+
+Browser broadcast is separate and throttled.
+
+No JSON serialization-heavy global broadcast in hot loop.
+
+No PostgreSQL query per tick.
+
+33. Acceptance Criteria
+
+deterministic execution;
+
+admin-configurable slippage per symbol/category;
+
+provider spread + optional markup;
+
+provider commission/swap with override;
+
+margin rejection;
+
+crossing detection;
+
+position-limit concurrency safe;
+
+feed outage safe;
+
+persistent fills;
+
+restart reconciliation;
+
+breach idempotent.

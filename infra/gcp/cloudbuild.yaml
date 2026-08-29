@@ -1,0 +1,9 @@
+steps:
+  - name: 'node:22'
+    entrypoint: 'sh'
+    args:
+      - '-c'
+      - |
+        corepack enable
+        pnpm install --frozen-lockfile
+        pnpm turbo run build

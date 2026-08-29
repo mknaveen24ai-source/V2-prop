@@ -33,7 +33,10 @@ describe("PostgreSQL database foundation", () => {
   });
 
   afterAll(async () => {
-    await testDatabase?.destroy();
+    if (testDatabase !== undefined) {
+      await testDatabase.close();
+      await testDatabase.destroy();
+    }
   });
 
   it("applies the fresh migration chain through the Day 5 persistence foundation", async () => {

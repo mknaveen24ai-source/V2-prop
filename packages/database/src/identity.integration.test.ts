@@ -35,7 +35,10 @@ describe("PostgreSQL identity persistence", () => {
   });
 
   afterAll(async () => {
-    await testDatabase?.destroy();
+    if (testDatabase !== undefined) {
+      await testDatabase.close();
+      await testDatabase.destroy();
+    }
   });
 
   async function insertUser(

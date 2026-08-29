@@ -84,7 +84,10 @@ describe("PostgreSQL commerce and challenge persistence", () => {
   });
 
   afterAll(async () => {
-    await testDatabase?.destroy();
+    if (testDatabase !== undefined) {
+      await testDatabase.close();
+      await testDatabase.destroy();
+    }
   });
 
   async function insertUser(): Promise<void> {

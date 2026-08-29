@@ -46,6 +46,7 @@ export interface IsolatedTestDatabase {
   readonly [isolatedDatabaseBrand]: true;
   readonly client: DatabaseClient;
   readonly databaseName: string;
+  close(): Promise<void>;
   destroy(): Promise<void>;
 }
 
@@ -158,7 +159,7 @@ async function dropIsolatedDatabase(
       },
     };
     await verifyCurrentDatabase(executor, "postgres");
-    await maintenanceClient.query(`DROP DATABASE ${quotedDatabaseName} WITH (FORCE)`);
+    await maintenanceClient.query(`DROP DATABASE ${quotedDatabaseName}`);
   } finally {
     maintenanceClient.release();
   }
@@ -216,21 +217,38 @@ export async function createIsolatedTestDatabase(
   }
 
   const readyClient = client;
+  let clientClosed = false;
+  let databaseDestroyed = false;
   const database: IsolatedTestDatabase = Object.freeze({
     [isolatedDatabaseBrand]: true as const,
     client: readyClient,
     databaseName,
+    async close(): Promise<void> {
+      assertFactoryCreatedDatabase(database);
+
+      if (!clientClosed) {
+        await readyClient.close();
+        clientClosed = true;
+      }
+    },
     async destroy(): Promise<void> {
       assertFactoryCreatedDatabase(database);
 
+      if (!clientClosed) {
+        throw new UnsafeTestDatabaseError(
+          "Isolated test database client must be closed before database destruction",
+        );
+      }
+
+      if (databaseDestroyed) {
+        return;
+      }
+
       try {
-        await readyClient.close();
+        await dropIsolatedDatabase(maintenancePool, databaseName, quotedDatabaseName);
+        databaseDestroyed = true;
       } finally {
-        try {
-          await dropIsolatedDatabase(maintenancePool, databaseName, quotedDatabaseName);
-        } finally {
-          await maintenancePool.end();
-        }
+        await maintenancePool.end();
       }
     },
   });

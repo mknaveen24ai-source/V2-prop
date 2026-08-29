@@ -238,7 +238,7 @@ export async function createIsolatedTestDatabase(
   return database;
 }
 
-export async function resetDayThreeTables(database: IsolatedTestDatabase): Promise<void> {
+export async function resetDatabaseTables(database: IsolatedTestDatabase): Promise<void> {
   assertFactoryCreatedDatabase(database);
 
   const client = await database.client.pool.connect();
@@ -253,7 +253,16 @@ export async function resetDayThreeTables(database: IsolatedTestDatabase): Promi
       },
     };
     await verifyCurrentDatabase(executor, database.databaseName);
-    await client.query("TRUNCATE TABLE display_id_counters, idempotency_records, outbox_messages");
+    await client.query(
+      `TRUNCATE TABLE
+         trader_credentials,
+         trader_profiles,
+         trader_sessions,
+         users,
+         display_id_counters,
+         idempotency_records,
+         outbox_messages`,
+    );
   } finally {
     client.release();
   }

@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
   authorizeDestructiveTestDatabase,
   createIsolatedTestDatabase,
-  resetDayThreeTables,
+  resetDatabaseTables,
   UnsafeTestDatabaseError,
 } from "./index.js";
 import type { DestructiveTestDatabaseAuthorization, IsolatedTestDatabase } from "./index.js";
@@ -120,6 +120,6 @@ describe("isolated test database safety", () => {
   it("refuses reset with a structurally fabricated database capability", async () => {
     const fabricated = Object.freeze({}) as unknown as IsolatedTestDatabase;
 
-    await expect(resetDayThreeTables(fabricated)).rejects.toThrow(UnsafeTestDatabaseError);
+    await expect(resetDatabaseTables(fabricated)).rejects.toThrow(UnsafeTestDatabaseError);
   });
 });

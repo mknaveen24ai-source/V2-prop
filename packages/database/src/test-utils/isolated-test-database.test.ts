@@ -60,9 +60,10 @@ describe("isolated test database safety", () => {
     });
     maintenancePoolMocks.query.mockImplementation((text: string) =>
       Promise.resolve({
-        rows: text === "SELECT current_database() AS current_database"
-          ? [{ current_database: "postgres" }]
-          : [],
+        rows:
+          text === "SELECT current_database() AS current_database"
+            ? [{ current_database: "postgres" }]
+            : [],
       }),
     );
     maintenancePoolMocks.end.mockResolvedValue(undefined);

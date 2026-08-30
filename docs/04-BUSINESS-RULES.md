@@ -2118,9 +2118,9 @@ USDT
 
 PMT-002
 
-Challenge is created only after PaymentProvider normalized state:
-
-CONFIRMED
+A Challenge is created only from a ChallengeOrder whose status is COMPLETED. For paid purchases,
+the PaymentProvider normalized state must reach CONFIRMED before the ChallengeOrder transitions to
+COMPLETED; CONFIRMED alone is not sufficient Challenge creation authority.
 
 203. Confirmation Count
 
@@ -3616,7 +3616,7 @@ PASSED
 FAILED
 EXPIRED
 
-PAYMENT_PENDING is not a Challenge, ChallengePhase or ChallengePhaseAttempt state. A Challenge is created only after confirmed payment or successful zero-dollar order completion.
+PAYMENT_PENDING is not a Challenge, ChallengePhase or ChallengePhaseAttempt state. A Challenge is created only from a ChallengeOrder whose status is COMPLETED. For paid orders, Payment CONFIRMED precedes the order's transition to COMPLETED but is not itself sufficient Challenge creation authority. A valid zero-dollar order likewise authorizes creation only after the ChallengeOrder reaches COMPLETED.
 
 PENDING_ACTIVATION is a Challenge state, not a ChallengePhaseAttempt state. Attempt state follows the ChallengePhase lifecycle.
 

@@ -56,6 +56,15 @@ importers:
       '@propfirm/config':
         specifier: workspace:*
         version: link:../../packages/config
+      '@propfirm/contracts':
+        specifier: workspace:*
+        version: link:../../packages/contracts
+      '@propfirm/database':
+        specifier: workspace:*
+        version: link:../../packages/database
+      '@propfirm/shared':
+        specifier: workspace:*
+        version: link:../../packages/shared
       reflect-metadata:
         specifier: ^0.2.2
         version: 0.2.2

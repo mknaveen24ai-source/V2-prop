@@ -297,6 +297,7 @@ export async function resetDatabaseTables(database: IsolatedTestDatabase): Promi
          kyc_documents,
          kyc_submissions,
          kyc_cases,
+         challenge_review_requests,
          challenge_reviews,
          support_agent_permissions,
          support_credentials,

@@ -20,4 +20,16 @@ export type {
   PublicErrorEnvelope,
   PublicErrorMeta,
 } from "./errors/index.js";
-export type { CorrelationId, PayoutId, RequestId, TradingAccountId, UserId } from "./ids/index.js";
+export type {
+  ChallengeId,
+  ChallengeOrderId,
+  ChallengePhaseAttemptId,
+  ChallengePhaseId,
+  ChallengeProductId,
+  ChallengeReviewId,
+  CorrelationId,
+  PayoutId,
+  RequestId,
+  TradingAccountId,
+  UserId,
+} from "./ids/index.js";

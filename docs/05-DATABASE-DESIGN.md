@@ -1290,7 +1290,7 @@ completed_at timestamptz NULL
 failed_at timestamptz NULL
 version bigint NOT NULL DEFAULT 0
 
-PAYMENT_PENDING is not a Challenge status. A Challenge row is created only after confirmed payment or successful zero-dollar order completion.
+PAYMENT_PENDING is not a Challenge status. A Challenge is created only from a ChallengeOrder whose status is COMPLETED. For paid orders, Payment CONFIRMED precedes the order's transition to COMPLETED but is not itself sufficient Challenge creation authority. A valid zero-dollar order likewise authorizes creation only after the ChallengeOrder reaches COMPLETED.
 
 88. challenge_phases
 
@@ -5857,3 +5857,21 @@ Reconciliation
 Recoverability
 
 not merely by whether rows can be inserted.
+
+430. Day 14 Challenge Review Request Evidence
+
+Migration `0011_challenge-review-request-evidence.sql` adds exactly one application table, taking
+the current chain to twelve migrations and 61 application tables:
+
+challenge_review_requests
+
+challenge_phase_attempt_id uuid PRIMARY KEY FK challenge_phase_attempts(id) ON DELETE NO ACTION ON UPDATE NO ACTION
+eligibility_snapshot jsonb NOT NULL
+requested_at timestamptz NOT NULL -- application supplied; no DB default
+
+There is no separate ID, status, decision, Admin owner, version, update timestamp or completion
+timestamp. The primary key is the request identity and supplies the table's only physical index.
+No explicit secondary index or SQL immutability trigger is added. Normal repository behavior exposes
+insert/read only: it neither updates the snapshot nor deletes the row. Current review queue state
+continues to live on `challenge_phase_attempts.status`; `challenge_reviews` continues to hold
+append-only Admin decision history.

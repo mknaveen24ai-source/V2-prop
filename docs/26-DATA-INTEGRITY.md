@@ -2967,3 +2967,22 @@ preserve evidence
 reconcile
 do not invent money/state
 PropFirm V2 integrity is considered correct only when the same logical action can be repeated, interrupted, raced and recovered without creating a second authoritative outcome.
+
+400. Day 14 Challenge Lifecycle Integrity
+
+`challenge_review_requests` is the immutable one-row-per-attempt request-time eligibility evidence.
+Its attempt primary key prevents a second snapshot; application persistence has no update/delete
+surface. Queue state stays on the attempt and Admin history stays in `challenge_reviews`.
+
+Challenge lifecycle mutations serialize the exact Attempt, Phase, Challenge and TradingAccount in
+one transaction. Expected `challenge_phase_attempts.version`, `challenges.version` and
+`trading_accounts.version` values prevent review, progression, expiry and reset races from producing
+two successful outcomes. `UNIQUE(challenges.challenge_order_id)` prevents duplicate creation;
+`UNIQUE(challenge_id, phase_number)` prevents duplicate next phases; Admin review commands use the
+`CHALLENGE_ADMIN_REVIEW` idempotency scope and reject changed-payload reuse.
+
+Creation, review request, Admin decision, phase progression, expiry and authorized reset persist
+their canonical Challenge events to `outbox_messages` in the same transaction. They do not publish,
+deliver, close positions, settle trades or invent later-day risk/commerce/funded behavior. A reset
+retains FAILED history and the base public number, while EXPIRED remains ineligible. Exact
+execution/completion-versus-expiry precedence at the deadline remains a documented unresolved rule.

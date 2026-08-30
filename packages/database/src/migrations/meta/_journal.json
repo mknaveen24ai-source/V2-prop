@@ -43,6 +43,13 @@
       "when": 1788071116035,
       "tag": "0005_challenge-risk-enforcement-evidence",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1788076014404,
+      "tag": "0006_admin-identity-foundation",
+      "breakpoints": true
     }
   ]
 }

@@ -71,6 +71,17 @@ const HISTORICAL_MIGRATIONS: readonly HistoricalMigration[] = [
       sha256: "89ffab9cd75270eb21db5d122e382d07d2c559c03fccfbb178ac73a80a3e3e57",
     },
   },
+  {
+    generation: "0005",
+    sql: {
+      path: "0005_challenge-risk-enforcement-evidence.sql",
+      sha256: "07705bd85e4d383b0971401b115d0e618528a5c71a430027c5f7a7d493ded6d4",
+    },
+    snapshot: {
+      path: "meta/0005_snapshot.json",
+      sha256: "6605232b8b2b0cbdaa999bca957949804662f473075faa55b09285508459696f",
+    },
+  },
 ];
 
 async function sha256(path: string): Promise<string> {

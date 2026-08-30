@@ -1,4 +1,24 @@
 export {
+  adminCredentials,
+  type AdminCredential,
+  type NewAdminCredential,
+} from "./admin-credentials.js";
+export {
+  ADMIN_IDENTITY_STATUSES,
+  ADMIN_ROLES,
+  adminIdentities,
+  type AdminIdentity,
+  type AdminIdentityStatus,
+  type AdminRole,
+  type NewAdminIdentity,
+} from "./admin-identities.js";
+export { adminSessions, type AdminSession, type NewAdminSession } from "./admin-sessions.js";
+export {
+  adminTotpRecoveryCodes,
+  type AdminTotpRecoveryCode,
+  type NewAdminTotpRecoveryCode,
+} from "./admin-totp-recovery-codes.js";
+export {
   traderCredentials,
   type NewTraderCredential,
   type TraderCredential,

@@ -39,7 +39,7 @@ describe("PostgreSQL database foundation", () => {
     }
   });
 
-  it("applies the fresh migration chain through the Day 8 risk enforcement evidence slice", async () => {
+  it("applies the fresh migration chain through the Day 9 admin identity foundation", async () => {
     const tables = await testDatabase.client.query<{ table_name: string }>(
       `SELECT table_name
          FROM information_schema.tables
@@ -51,6 +51,10 @@ describe("PostgreSQL database foundation", () => {
 
     expect(tables.rows.map((row) => row.table_name)).toEqual([
       "account_events",
+      "admin_credentials",
+      "admin_identities",
+      "admin_sessions",
+      "admin_totp_recovery_codes",
       "challenge_daily_profit",
       "challenge_orders",
       "challenge_phase_attempts",
@@ -84,7 +88,7 @@ describe("PostgreSQL database foundation", () => {
       [],
     );
 
-    expect(appliedMigrations.rows[0]?.count).toBe("6");
+    expect(appliedMigrations.rows[0]?.count).toBe("7");
 
     const index = await testDatabase.client.query<{ indexdef: string }>(
       `SELECT indexdef

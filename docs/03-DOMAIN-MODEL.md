@@ -198,7 +198,9 @@ At launch there is exactly one admin account.
 
 Conceptual properties:
 
-UserId / AdminId
+AdminId
+Email
+DisplayName
 Role = SUPER_ADMIN
 TwoFactorEnabled
 Status
@@ -209,6 +211,8 @@ Important:
 do not authorize by hardcoded email.
 
 the one-admin rule is a product constraint, not an excuse for special-case code scattered everywhere.
+
+Admin persistence is isolated from Trader and Support authentication. The Day 9 foundation is exactly `admin_identities`, `admin_credentials`, `admin_sessions` and `admin_totp_recovery_codes`; password hashing, TOTP verification/encryption and session-rotation behavior remain Auth application concerns.
 
 5.4 SupportAgent
 
@@ -654,7 +658,7 @@ Attempt 1 uses the base public ID. Attempt 2 persists suffix `-R1`, attempt 3 pe
 Properties:
 
 ChallengeReviewId
-ChallengePhaseId
+ChallengePhaseAttemptId
 AdminId
 Decision = APPROVE | HOLD | REJECT
 Reason
@@ -666,7 +670,9 @@ Do not overwrite old review history.
 
 If multiple review actions occur, preserve each decision event/history.
 
-Challenge review remains a deferred domain and is not implemented by the Day 7 persistence slice.
+Each decision applies to one specific ChallengePhaseAttempt: the timed trading incarnation/reset lineage whose eligibility, risk and trading evidence was reviewed. It does not attach to the logical ChallengePhase, and dual phase/attempt ownership is forbidden.
+
+Challenge review physical persistence remains deferred and is not implemented by the Day 7, Day 8 or Day 9 persistence slices.
 
 12. Trading Account Model
 

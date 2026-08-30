@@ -1318,6 +1318,18 @@ The application/Risk Engine transaction owns opaque-key construction, news-windo
 
 Risk evidence supplements rather than replaces `account_events`, `outbox_messages`, audit records, orders, trade executions, daily risk states and drawdown states. Challenge reviews and optional trade-rule classifications remain deferred from Day 8.
 
+155D. Day 9 Admin Identity and Session Foundation Integrity Lock
+
+Day 9 adds exactly `admin_identities`, `admin_credentials`, `admin_sessions` and `admin_totp_recovery_codes` in migration `0006_admin-identity-foundation`. Admin is a separate SUPER_ADMIN trust domain and must not authenticate through Trader or Support identities, credentials or sessions.
+
+PostgreSQL is durable authority for Admin identity, credential, refresh-session and recovery-code metadata. Every Day 9 foreign key uses `ON DELETE NO ACTION ON UPDATE NO ACTION`, so deleting an Admin identity cannot cascade away credential, session or recovery-code history. Future administrative review actions reference `admin_identities(id)`.
+
+Admin role is exactly `SUPER_ADMIN`; identity status is exactly `ACTIVE`, `SUSPENDED` or `DEACTIVATED`. Required UUIDs and timestamps are application supplied, and `admin_sessions.idle_expires_at` is required. Password hashing, TOTP secret encryption/verification, recovery-code consumption, refresh rotation/reuse detection, expiry, revocation and token-version validation remain application/transaction responsibilities.
+
+The launch rule of one active SUPER_ADMIN remains a controlled-provisioning plus application/database-safe transaction invariant. Day 9 adds no trigger or singleton schema mechanism.
+
+A ChallengeReview decision applies to the exact `ChallengePhaseAttempt` whose timed trading incarnation/reset evidence was reviewed. Future persistence uses `challenge_phase_attempt_id`; append-only review history remains required, while physical `challenge_reviews` persistence stays deferred from Day 9.
+
 156. Warm Standby
 Standby must not execute live commands until authoritative promotion/fencing succeeds.
 

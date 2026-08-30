@@ -39,7 +39,7 @@ describe("PostgreSQL database foundation", () => {
     }
   });
 
-  it("applies the fresh migration chain through the Day 6 trading persistence foundation", async () => {
+  it("applies the fresh migration chain through the Day 7 core risk persistence foundation", async () => {
     const tables = await testDatabase.client.query<{ table_name: string }>(
       `SELECT table_name
          FROM information_schema.tables
@@ -50,11 +50,18 @@ describe("PostgreSQL database foundation", () => {
     );
 
     expect(tables.rows.map((row) => row.table_name)).toEqual([
+      "account_events",
+      "challenge_daily_profit",
       "challenge_orders",
+      "challenge_phase_attempts",
       "challenge_phases",
       "challenge_products",
+      "challenge_profit_aggregates",
+      "challenge_scalping_aggregates",
       "challenges",
+      "daily_risk_states",
       "display_id_counters",
+      "drawdown_states",
       "idempotency_records",
       "orders",
       "outbox_messages",
@@ -73,7 +80,7 @@ describe("PostgreSQL database foundation", () => {
       [],
     );
 
-    expect(appliedMigrations.rows[0]?.count).toBe("4");
+    expect(appliedMigrations.rows[0]?.count).toBe("5");
 
     const index = await testDatabase.client.query<{ indexdef: string }>(
       `SELECT indexdef

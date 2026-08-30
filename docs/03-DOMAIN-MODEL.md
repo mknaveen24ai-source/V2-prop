@@ -565,20 +565,22 @@ reset creates/restarts the allowed phase according to reset policy, not by editi
 
 11.2 ChallengePhase — Entity
 
+ChallengePhase is the logical phase. Timed trading incarnation and reset state belongs to its current ChallengePhaseAttempt.
+
 Properties:
 
 ChallengePhaseId
 ChallengeId
 PhaseNumber
-TradingAccountId
+CurrentTradingAccountId? [derived from the current attempt]
 RuleSnapshot
 ProfitTargetPercent
-StartedAt
-DeadlineAt
+CurrentStartedAt? [derived from the current attempt]
+CurrentDeadlineAt? [derived from the current attempt]
 Status
 ReviewStatus
-CompletedAt?
-FailedAt?
+CurrentCompletedAt? [derived from the current attempt]
+CurrentFailedAt? [derived from the current attempt]
 
 Canonical states:
 
@@ -607,6 +609,46 @@ phase cannot pass solely because numerical target was reached.
 
 review is required for every phase.
 
+Any equivalent ChallengePhase trading-account, timing, completion or failure property is a current-attempt view. It is not independent persistence truth, and Day 7 does not alter the physical `challenge_phases` table.
+
+11.2A ChallengePhaseAttempt — Entity
+
+Represents one isolated timed trading incarnation of a logical ChallengePhase, including each reset.
+
+Authoritative properties:
+
+ChallengePhaseAttemptId
+ChallengePhaseId
+TradingAccountId
+AttemptNumber
+PublicAccountId
+BasePublicNumber
+StartedAt?
+DeadlineAt?
+CompletedAt?
+FailedAt?
+FailureReason?
+Status
+
+Canonical states:
+
+PENDING
+ACTIVE
+PENDING_ADMIN_REVIEW
+HELD
+RESET_PENDING
+PASSED
+FAILED
+EXPIRED
+
+`PAYMENT_PENDING` and `PENDING_ACTIVATION` are not ChallengePhaseAttempt states. Attempt state follows the ChallengePhase lifecycle.
+
+Each attempt owns exactly one unique Challenge-purpose TradingAccount. Transactional creation later validates that the TradingAccount purpose is `CHALLENGE` and that its user matches the Challenge owner.
+
+`TradingAccount.PublicAccountId` is the canonical live trading-account identifier. `ChallengePhaseAttempt.PublicAccountId` is an immutable lineage copy and must equal it at attempt creation. `BasePublicNumber` is positive and is allocated by a sequence or atomic allocator, never `MAX()+1`.
+
+Attempt 1 uses the base public ID. Attempt 2 persists suffix `-R1`, attempt 3 persists `-R2`, and later resets continue the same rule. Previous attempts remain historical lineage.
+
 11.3 ChallengeReview — Entity / Decision Record
 
 Properties:
@@ -624,6 +666,8 @@ Do not overwrite old review history.
 
 If multiple review actions occur, preserve each decision event/history.
 
+Challenge review remains a deferred domain and is not implemented by the Day 7 persistence slice.
+
 12. Trading Account Model
 
 12.1 TradingAccount — Aggregate Root for Trade State
@@ -640,6 +684,7 @@ Properties:
 
 TradingAccountId
 UserId
+PublicAccountId
 AccountPurpose
 LifecycleOwnerReference? [introduced later through an explicit lifecycle link; not a Day 6 trading_accounts column]
 Currency
@@ -677,7 +722,7 @@ FUNDED → funded_account_instances.trading_account_id → TradingAccountId
 
 COMPETITION → competition_entries.trading_account_id → TradingAccountId
 
-Each lifecycle link is unique. Purpose/owner consistency becomes physically enforceable when its corresponding lifecycle-owner table/link is introduced. The Day 6 slice does not alter already-merged Day 5 tables.
+Each lifecycle link is unique and enforces one-to-one cardinality only. For the Day 7 Challenge link, transactional domain logic later validates `purpose = 'CHALLENGE'` and matching Challenge/TradingAccount user ownership; no trigger or polymorphic owner is introduced. The Day 6 slice does not alter already-merged Day 5 tables.
 
 Invariants:
 
@@ -885,9 +930,9 @@ Day 6 adds no PostgreSQL immutability trigger or privilege/grant model. Physical
 
 17. AccountEvent — Immutable Entity
 
-Useful for user/admin account timeline.
+Append-only, account-scoped operational history used for user/admin account timelines and recovery/read models.
 
-Examples:
+Non-exhaustive event-type examples:
 
 ACCOUNT_ACTIVATED
 ORDER_REJECTED
@@ -902,7 +947,11 @@ PAYOUT_COMPLETED
 SCALE_APPROVED
 BALANCE_ADJUSTED
 
-This is not a substitute for the financial ledger or audit log.
+The event type is intentionally extensible rather than a closed registry. Sequence is account-local, monotonically increasing, permits gaps, and is allocated within the serialized account/Engine transaction without `MAX(sequence)+1`. It is not a business idempotency key.
+
+Payload is a versioned application-contract envelope validated at the contracts/Zod boundary. Day 7 does not model source, category or payload version as separate physical columns.
+
+This is not a substitute for outbox messages, the financial ledger, audit records, trade executions or current risk state.
 
 18. Trading Value Objects
 
@@ -1014,6 +1063,8 @@ DailyReference
 DailyLossPercent
 DailyLossFloor
 CapturedAt
+
+TradingDay is the broker/MT5 server calendar day beginning at 00:00 broker/server time. It is not a UTC date, user-timezone date, API-server date, browser date or fixed-offset date; broker DST applies. Instant timestamps remain UTC.
 
 Formula:
 
@@ -1178,6 +1229,8 @@ ScalpingProfitPercent
 
 Evaluate only when total net profit is positive.
 
+When TotalRealizedNetProfit <= 0, ScalpingProfitPercent is undefined and represented as null. Scalping realized net profit and total net profit remain signed. When the denominator is positive, the percentage is required but may be negative or greater than 100; PostgreSQL does not clamp it or enforce the formula.
+
 Scalping Enforcement & Dilution Gate:
 
 At phase target eligibility review (and during EOD accounting), if ScalpingProfitPercent > 20%, the trader receives a notification and keeps the phase active, continuing to trade until the ratio is diluted to <= 20% before phase advancement can be approved.
@@ -1199,6 +1252,8 @@ TotalNetProfit
 
 ConsistencyPercent
 = HighestProfitableDayProfit / TotalNetProfit × 100
+
+TotalNetProfit remains signed and HighestProfitableDayProfit is non-negative. When TotalNetProfit <= 0, ConsistencyPercent is undefined and represented as null. When TotalNetProfit > 0, it is present and non-negative but is not capped at 100. PostgreSQL does not enforce the formula.
 
 Compliant:
 

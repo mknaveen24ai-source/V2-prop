@@ -200,9 +200,9 @@ Floating loss can trigger the breach.
 
 Broker server clock is authoritative.
 
-Recommended implementation default:
+Canonical implementation rule:
 
-Daily accounting and consistency boundaries use the same broker-server trading day.
+Daily accounting and consistency boundaries use the same broker/MT5 server calendar day beginning at 00:00 broker/server time. `broker_trading_day` is not the UTC date, user-timezone date, API-server local date, browser date or a fixed UTC-offset date.
 
 Admin balance adjustments affect live balance/equity immediately but do not rewrite a previously captured daily reference; the next reset captures the new state.
 
@@ -1505,14 +1505,16 @@ legal review of Terms, Privacy, Risk Disclosure and regional availability.
 
 Recommended challenge states:
 
-PAYMENT_PENDING
+PENDING_ACTIVATION
 ACTIVE
 PENDING_ADMIN_REVIEW
 HELD
+RESET_PENDING
 PASSED
 FAILED
 EXPIRED
-RESET_PENDING
+
+Challenge creation occurs only after confirmed payment or successful zero-dollar order completion. `PAYMENT_PENDING` is therefore not a Challenge state.
 
 Recommended KYC states:
 

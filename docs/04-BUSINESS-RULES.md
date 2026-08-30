@@ -4212,6 +4212,8 @@ TBD-007
 
 Primary breach-reason precedence when multiple challenge floors are crossed simultaneously should be defined if one reason must be displayed as canonical.
 
+This remains a future Risk Engine contract and must be resolved before live simultaneous-breach evaluation. It does not block the Day 8 persistence schema: one terminal breach is stored, `risk_breaches.rule_type` carries the application-selected primary identifier, evidence may retain all crossed rules, and SQL does not choose precedence.
+
 TBD-008
 
 Exact treatment of unusual Admin challenge-balance corrections against HighestBalance must follow the final correction/business policy and must not be guessed.

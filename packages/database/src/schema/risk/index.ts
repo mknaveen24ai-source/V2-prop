@@ -3,3 +3,7 @@ export * from "./challenge-profit-aggregates.js";
 export * from "./challenge-scalping-aggregates.js";
 export * from "./daily-risk-states.js";
 export * from "./drawdown-states.js";
+export * from "./economic-events.js";
+export * from "./news-rule-events.js";
+export * from "./risk-breaches.js";
+export * from "./risk-warnings.js";

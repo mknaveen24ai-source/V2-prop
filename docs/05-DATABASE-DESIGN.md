@@ -1303,6 +1303,8 @@ created_at timestamptz NOT NULL
 
 Challenge review remains deferred and is not implemented by Day 7.
 
+It also remains deferred from Day 8. The Domain Model currently identifies the review owner as `ChallengePhaseId`, while this database sketch identifies `challenge_phase_attempt_id`, and `admin_identities` does not yet exist. A later challenge-review/Admin persistence lock must resolve both prerequisites. Do not add `challenge_reviews` to Day 8.
+
 94. Current Review
 
 Current state belongs on the aggregate/attempt status.
@@ -1863,79 +1865,120 @@ Day 7 supplies persistence contracts only, not update services.
 
 Day 7 adds no triggers, role/grant enforcement or row-level security. Later repository/domain write surfaces enforce this semantic boundary until database-role hardening is introduced.
 
-130. Scalping Evidence
+130. Day 8 Physical Scope
 
-Individual trades already preserve:
+Day 8 adds exactly four tables in one later migration:
 
-opened_at
-closed_at
-net P&L
+economic_events
+risk_warnings
+news_rule_events
+risk_breaches
 
-A read-model/evidence link may additionally record classification if desired.
+Migration name:
 
-Example:
+0005_challenge-risk-enforcement-evidence
 
-trade_rule_classifications
+Expected after implementation:
 
-trade_execution_id uuid FK
-classification_type text
-classification_value text
-rule_version int
-created_at
-PRIMARY KEY(trade_execution_id, classification_type)
+6 migrations
+26 application tables
+4 Day 8 CREATE TABLE statements
 
-Only add if needed.
+No fifth Day 8 table is permitted.
 
-131. risk_warnings
+`challenge_reviews`, `trade_rule_classifications`, `economic_event_overrides` and `news_symbol_mappings` are deferred. Individual executions already preserve the timestamps and realized P&L required for scalping classification; `trade_rule_classifications` remains optional and is not required for Day 8 warning/news/breach authority.
 
-Append-oriented:
+131. Day 8 Common Identity, Time and Foreign-Key Policy
 
-id uuid PK
-trading_account_id uuid FK
+All Day 8 UUID primary keys are application supplied. All required timestamps are application supplied. Day 8 uses no implicit `gen_random_uuid()`, `uuid_generate_v4()`, `now()` or `CURRENT_TIMESTAMP` defaults. Nullable lifecycle timestamps remain nullable. Every instant is UTC `timestamptz`.
+
+Every real Day 8 foreign key uses `ON DELETE NO ACTION ON UPDATE NO ACTION`.
+
+The complete Day 8 foreign-key matrix is:
+
+risk_warnings.trading_account_id → trading_accounts.id NOT NULL
+news_rule_events.trading_account_id → trading_accounts.id NOT NULL
+news_rule_events.economic_event_id → economic_events.id NOT NULL
+news_rule_events.related_order_id → orders.id NULL
+news_rule_events.related_execution_id → trade_executions.id NULL
+risk_breaches.trading_account_id → trading_accounts.id NOT NULL
+
+Do not add attempt, challenge or user foreign keys to these four tables. The owning application/transaction validates that any related order or execution belongs to `trading_account_id`.
+
+132. economic_events — Exact Day 8 Contract
+
+One row is one normalized provider event:
+
+id uuid PK -- application supplied; no DB default
+provider text NOT NULL
+provider_event_id text NOT NULL
+title text NOT NULL
+currency text NOT NULL
+impact text NOT NULL
+scheduled_at timestamptz NOT NULL -- application supplied; no DB default
+status text NOT NULL
+source_payload_hash text NOT NULL
+created_at timestamptz NOT NULL -- application supplied; no DB default
+updated_at timestamptz NOT NULL -- application supplied; no DB default
+UNIQUE(provider, provider_event_id)
+
+`provider`, `currency`, `impact` and `status` are intentionally extensible TEXT registries with no closed Day 8 CHECK. Do not invent stable vocabularies merely for SQL constraints.
+
+This table is a mutable normalized provider projection. A provider correction may change `title`, `currency`, `impact`, `scheduled_at`, `status` or `source_payload_hash`. Such correction must never rewrite an already-persisted `news_rule_events` row.
+
+An automated/provider-normalized event table is valid before the deferred Admin-controlled `economic_event_overrides` and `news_symbol_mappings` domains exist.
+
+133. risk_warnings — Exact Day 8 Contract
+
+id uuid PK -- application supplied; no DB default
+trading_account_id uuid NOT NULL FK trading_accounts(id) ON DELETE NO ACTION ON UPDATE NO ACTION
 warning_type text NOT NULL
-warning_key text UNIQUE NOT NULL
+warning_key text NOT NULL UNIQUE
 evidence jsonb NOT NULL
-occurred_at timestamptz NOT NULL
+occurred_at timestamptz NOT NULL -- application supplied; no DB default
 cleared_at timestamptz NULL
 
-Warnings are not automatically breaches.
+`warning_type` is an intentionally extensible TEXT registry with no closed Day 8 CHECK. There is no status column.
 
-132. News Rule Events
+A warning is append-oriented historical evidence and is not automatically a breach. Only `cleared_at` may later transition from NULL to a timestamp through application logic. Day 8 adds no SQL transition rule. A cleared warning is retained, not deleted.
 
-Use a dedicated table instead of generic violation logic where clarity matters.
+134. news_rule_events — Exact Day 8 Contract
 
-news_rule_events
-
-id uuid PK
-trading_account_id uuid FK
-economic_event_id uuid FK
+id uuid PK -- application supplied; no DB default
+trading_account_id uuid NOT NULL FK trading_accounts(id) ON DELETE NO ACTION ON UPDATE NO ACTION
+economic_event_id uuid NOT NULL FK economic_events(id) ON DELETE NO ACTION ON UPDATE NO ACTION
 action_type text NOT NULL
-related_order_id uuid NULL
-related_execution_id uuid NULL
-violation_number int NOT NULL
-disposition WARNING|BREACH NOT NULL
+related_order_id uuid NULL FK orders(id) ON DELETE NO ACTION ON UPDATE NO ACTION
+related_execution_id uuid NULL FK trade_executions(id) ON DELETE NO ACTION ON UPDATE NO ACTION
+violation_number integer NOT NULL CHECK violation_number IN (1, 2)
+disposition text NOT NULL CHECK disposition IN ('WARNING', 'BREACH')
 evidence jsonb NOT NULL
-occurred_at timestamptz NOT NULL
-event_key text UNIQUE NOT NULL
+occurred_at timestamptz NOT NULL -- application supplied; no DB default
+event_key text NOT NULL UNIQUE
 
-133. News Violation Count
+`action_type` is an intentionally extensible TEXT registry with no closed Day 8 CHECK.
 
-Current challenge rule:
+The database additionally enforces:
 
-first logical violation → WARNING
-second logical violation → BREACH
+CHECK (
+  (violation_number = 1 AND disposition = 'WARNING')
+  OR
+  (violation_number = 2 AND disposition = 'BREACH')
+)
 
-Unique event_key prevents duplicate counting from repeated handlers.
+No third violation exists within one Challenge lifecycle under the current rule. A duplicate logical action must reuse/conflict on `event_key`; it must not increment the occurrence number.
 
-134. risk_breaches
+Both related entity links are optional. SQL does not require either or both. The application validates same-account ownership, relevance to `action_type`, and duplicate-action identity. Do not add a cross-table trigger.
 
-Append-oriented terminal evidence:
+`news_rule_events` is append-only occurrence evidence.
 
-id uuid PK
-trading_account_id uuid FK
-lifecycle_version bigint NOT NULL
-breach_key text UNIQUE NOT NULL
-profile_type CHALLENGE|FUNDED|COMPETITION NOT NULL
+135. risk_breaches — Exact Day 8 Contract
+
+id uuid PK -- application supplied; no DB default
+trading_account_id uuid NOT NULL FK trading_accounts(id) ON DELETE NO ACTION ON UPDATE NO ACTION
+lifecycle_version bigint NOT NULL CHECK lifecycle_version >= 1 -- no DB default
+breach_key text NOT NULL UNIQUE
+profile_type text NOT NULL CHECK profile_type IN ('CHALLENGE', 'FUNDED', 'COMPETITION')
 rule_type text NOT NULL
 threshold numeric(24,8) NULL
 reference_value numeric(24,8) NULL
@@ -1943,44 +1986,76 @@ observed_balance numeric(24,8) NOT NULL
 observed_equity numeric(24,8) NOT NULL
 previous_equity numeric(24,8) NULL
 evidence jsonb NOT NULL
-status CLAIMED|PROCESSING|FINALIZED|CORRECTED NOT NULL
-detected_at timestamptz NOT NULL
+status text NOT NULL CHECK status IN ('CLAIMED', 'PROCESSING', 'FINALIZED', 'CORRECTED')
+detected_at timestamptz NOT NULL -- application supplied; no DB default
 finalized_at timestamptz NULL
-created_at timestamptz NOT NULL
+created_at timestamptz NOT NULL -- application supplied; no DB default
 
-135. Breach Uniqueness
+`rule_type` is an intentionally extensible TEXT registry with no closed Day 8 CHECK.
 
-breach_key must identify one logical terminal breach.
+`lifecycle_version` is the application-supplied TradingAccount lifecycle generation/version for which the breach claim is made. It prevents evidence/idempotency confusion across separate logical account lifecycles or reset generations. Exact allocation is application owned and must never use `MAX()+1`.
 
-Do not rely only on timestamp.
+Every Day 8 risk-breach numeric uses PostgreSQL `numeric(24,8)` with Drizzle string mode, remains a TypeScript string at the persistence boundary, and uses Decimal when arithmetic is required. All five values are signed-capable and receive no `>= 0` CHECK. Do not use FLOAT, REAL, DOUBLE PRECISION or JavaScript Number conversion.
 
-Example logical input:
+Claim/evidence fields are append-oriented. Processing `status` and `finalized_at` may mutate only through the guarded lifecycle.
 
-account
-lifecycle version
-terminal operation
+136. Day 8 Opaque Keys and Evidence JSONB
 
-136. Multiple Breach Causes
+`warning_key`, `event_key` and `breach_key` are opaque, application-generated TEXT values. Each is NOT NULL and UNIQUE. PostgreSQL does not parse their format, derive them with `MAX()+1`, or encode their business meaning in a CHECK. Deterministic construction belongs to the future owning application/Risk Engine contract.
 
-If Daily Loss and Max DD are both crossed:
+`risk_warnings.evidence`, `news_rule_events.evidence` and `risk_breaches.evidence` are JSONB NOT NULL. Day 8 guarantees JSONB storage only. Evidence shape/version validation belongs to application boundary contracts using Zod.
 
-one liquidation operation
+Do not add speculative `evidence_version`, `payload_version`, `source` or `schema_version` columns. If later required, versioning may live inside the validated evidence envelope until a separate physical column is canonically justified.
 
-Evidence may record all satisfied thresholds.
+137. Simultaneous Breaches and Corrections
 
-Do not create duplicate account failures.
+If one Equity point crosses multiple applicable floors, one terminal breach workflow is claimed. `risk_breaches.rule_type` stores the application-selected primary rule identifier, while `risk_breaches.evidence` may retain every simultaneously crossed rule/threshold.
 
-137. Breach Correction
+Day 8 persistence does not choose primary-rule precedence. The future Risk Engine contract must resolve that precedence before live evaluation implementation. TBD-007 does not block this persistence schema, and SQL must not implement precedence.
 
-Never delete breach row.
+Never delete original breach evidence. Day 8 creates no correction table and implements no correction use case. A breach may later transition to `CORRECTED`, but a dedicated correction/audit workflow must be canonically defined before correction behavior is implemented.
 
-Verified technical correction adds:
+137A. Exact Day 8 Mutability Boundary
 
-correction record
-audit
-status/evidence linkage
+economic_events → mutable normalized provider projection
+risk_warnings → append-oriented history; only cleared_at may later mutate
+news_rule_events → append-only occurrence evidence
+risk_breaches → append-oriented claim/evidence; guarded status/finalized_at mutation
 
-according to incident/admin workflow.
+Day 8 has no DELETE-based history workflow and adds no triggers, RLS, role grants or privilege hardening.
+
+137B. Day 8 Database vs Application Authority
+
+The database owns:
+
+primary keys
+foreign keys and actions
+nullability
+uniqueness
+explicitly locked fixed vocabularies
+numeric precision
+JSONB storage type
+violation/disposition correspondence
+structural ranges
+exact physical indexes
+
+The owning application/Risk Engine transaction owns:
+
+warning_key/event_key/breach_key construction
+news symbol relevance
+restricted-window calculation
+same-account relationship checks
+first-vs-second violation atomicity
+one terminal breach claim
+simultaneous-rule evidence
+state transitions
+liquidation
+Challenge failure
+outbox/account-event emission
+evidence schema validation
+future correction workflow
+
+Risk evidence does not replace `account_events`, `outbox_messages`, audit records, `orders`, `trade_executions`, `daily_risk_states` or `drawdown_states`. Do not use a SQL trigger to own cross-table business rules.
 
 138. Funded Domain Tables
 
@@ -3274,11 +3349,16 @@ Templates cannot become authoritative account facts.
 
 238. Economic Calendar
 
-Core:
+Day 8 core:
 
 economic_events
+
+Deferred Admin-controlled domains:
+
 economic_event_overrides
 news_symbol_mappings
+
+The exact Day 8 `economic_events` contract is defined in section 132. The future sketches below do not authorize either deferred table in migration 0005.
 
 239. economic_events
 
@@ -4131,10 +4211,32 @@ This is the exact Day 6 index set. public_account_id UNIQUE supplies its own phy
 
 303. Risk Indexes
 
-risk_breaches(trading_account_id, detected_at DESC)
-risk_breaches(status, detected_at DESC)
-risk_warnings(trading_account_id, occurred_at DESC)
-news_rule_events(trading_account_id, occurred_at DESC)
+The exact Day 8 physical index set is:
+
+economic_events:
+PK(id)
+UNIQUE(provider, provider_event_id)
+non-unique (currency, scheduled_at)
+non-unique (impact, scheduled_at)
+non-unique (status, scheduled_at)
+
+risk_warnings:
+PK(id)
+UNIQUE(warning_key)
+non-unique (trading_account_id, occurred_at DESC)
+
+news_rule_events:
+PK(id)
+UNIQUE(event_key)
+non-unique (trading_account_id, occurred_at DESC)
+
+risk_breaches:
+PK(id)
+UNIQUE(breach_key)
+non-unique (trading_account_id, detected_at DESC)
+non-unique (status, detected_at DESC)
+
+No other Day 8 index is permitted. In particular, do not index `economic_event_id`, `related_order_id`, `related_execution_id`, `warning_type`, `rule_type` or `profile_type` in Day 8.
 
 `daily_risk_states(trading_account_id, broker_trading_day)` is already supplied by its Day 7 UNIQUE constraint; do not create a redundant descending index.
 

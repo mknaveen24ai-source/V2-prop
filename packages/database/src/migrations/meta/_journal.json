@@ -64,6 +64,13 @@
       "when": 1788084143343,
       "tag": "0008_manual-kyc-foundation",
       "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "7",
+      "when": 1788087460465,
+      "tag": "0009_funded-scaling-foundation",
+      "breakpoints": true
     }
   ]
 }

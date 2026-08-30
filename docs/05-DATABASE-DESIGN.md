@@ -2154,17 +2154,19 @@ Risk evidence does not replace `account_events`, `outbox_messages`, audit record
 
 138. Funded Domain Tables
 
-Recommended:
+Day 12 migration `0009_funded-scaling-foundation` creates exactly:
 
 funded_accounts
 funded_account_instances
 funded_mode_selections
-funded_resets
 scaling_progress
 scaling_generations
 scaling_cycles
 scaling_target_operations
 scaling_reviews
+
+These eight tables advance the chain to ten migrations and 48 application tables. `funded_resets`
+is deferred to Day 13 with its real payment relation.
 
 139. funded_accounts
 
@@ -2178,8 +2180,6 @@ public_number bigint UNIQUE NOT NULL
 mode NON_SCALING|SCALING NULL
 original_funded_size numeric(24,8) NOT NULL
 current_funded_size numeric(24,8) NOT NULL
-current_baseline numeric(24,8) NOT NULL
-scaling_level smallint NOT NULL DEFAULT 0 CHECK scaling_level BETWEEN 0 AND 5
 status text NOT NULL
 activated_at timestamptz NULL
 failed_at timestamptz NULL
@@ -2188,6 +2188,11 @@ updated_at timestamptz NOT NULL
 version bigint NOT NULL DEFAULT 0
 
 Mode may be null until immutable choice is made.
+
+The row is created only after final Challenge approval and KYC approval, with null mode and
+`PENDING_MODE_SELECTION`. `PENDING_KYC` is not a physical status. Status is checked to exactly
+`PENDING_MODE_SELECTION|PENDING_ACTIVATION|ACTIVE|PAYOUT_LOCKED|SCALING_REVIEW|HELD|FAILED|RESET_PENDING|CLOSED`.
+Current scale level and scaling baseline belong only to `scaling_progress`.
 
 140. Funded Mode Immutability
 
@@ -2233,18 +2238,8 @@ Do not invent one here.
 
 144. funded_resets
 
-id uuid PK
-funded_account_id uuid FK
-previous_instance_id uuid FK funded_account_instances(id)
-new_instance_id uuid FK funded_account_instances(id) NULL
-reset_price numeric(24,8) NOT NULL
-payment_id uuid FK payments(id) NULL
-status text NOT NULL
-idempotency_key text UNIQUE NOT NULL
-created_at timestamptz NOT NULL
-applied_at timestamptz NULL
-
-Only NON_SCALING.
+Not created in Day 12. Funded reset persistence is deferred to Day 13 so `payment_id` can have its
+real financial parent. Do not create an opaque or placeholder payment relation.
 
 145. Funded Reset Price
 
@@ -2265,10 +2260,12 @@ current_scale_level smallint NOT NULL CHECK current_scale_level BETWEEN 0 AND 5
 current_baseline numeric(24,8) NOT NULL
 generation_number int NOT NULL DEFAULT 1
 paid_qualifying_payout_count smallint NOT NULL DEFAULT 0
-status text NOT NULL
 updated_at timestamptz NOT NULL
 version bigint NOT NULL DEFAULT 0
 CHECK (paid_qualifying_payout_count BETWEEN 0 AND 2)
+
+There is no status column. `funded_accounts.status` owns global operational state, while
+`scaling_cycles.status` owns detailed cycle state.
 
 147. Scaling Generation
 
@@ -2298,7 +2295,7 @@ One qualifying-payout cycle:
 
 id uuid PK
 scaling_generation_id uuid FK
-cycle_number smallint NOT NULL CHECK cycle_number IN (1,2)
+cycle_number int NOT NULL CHECK cycle_number >= 1
 baseline numeric(24,8) NOT NULL
 target_profit_pct numeric(12,8) NOT NULL DEFAULT 2
 target_profit_amount numeric(24,8) NOT NULL
@@ -2307,9 +2304,12 @@ status text NOT NULL
 reached_at timestamptz NULL
 settled_at timestamptz NULL
 qualifying_gross_amount numeric(24,8) NULL
-qualifying_payout_id uuid NULL
 created_at timestamptz NOT NULL
 UNIQUE(scaling_generation_id, cycle_number)
+
+Cycle status and generation `end_reason` remain open text. Levels 0–4 are limited to two paid
+qualifying cycles by application logic; final level 5 continues with sequential cycle numbers above
+two. `qualifying_payout_id` is deferred until Day 13 creates the payout parent.
 
 150. Scaling Target Is Equity
 
@@ -2378,26 +2378,18 @@ from_level smallint NOT NULL
 from_size numeric(24,8) NOT NULL
 proposed_level smallint NOT NULL
 proposed_size numeric(24,8) NOT NULL
-decision APPROVE|HOLD|REJECT_CONTINUE|REJECT_BREACH NULL
-admin_id uuid FK admin_identities(id) NULL
-reason text NULL
+decision APPROVE|HOLD|REJECT_CONTINUE|REJECT_BREACH NOT NULL
+admin_id uuid FK admin_identities(id) NOT NULL
+reason text NOT NULL
 risk_snapshot jsonb NOT NULL
 created_at timestamptz NOT NULL
-decided_at timestamptz NULL
-version bigint NOT NULL DEFAULT 0
 
 155. Scaling Review Uniqueness
 
-Only one active review for a given generation.
-
-Use partial unique index such as:
-
-UNIQUE(generation_id)
-WHERE decision IS NULL
-
-if HOLD semantics are modeled outside decision.
-
-Exact status modeling should match domain state.
+`scaling_reviews` is append-oriented SUPER_ADMIN decision history, not a mutable pending-review
+aggregate. HOLD and a later terminal decision remain as separate rows for the same generation.
+Current queue/state is on `funded_accounts.status`; there is no generation uniqueness and no
+active-review partial unique index.
 
 156. Payment Domain
 
@@ -4384,12 +4376,24 @@ No other Day 8 index is permitted. In particular, do not index `economic_event_i
 
 304. Funded / Scaling Indexes
 
-funded_accounts(user_id, status)
-funded_accounts(mode, status)
-scaling_generations(funded_account_id, scale_level, generation_number)
-scaling_cycles(scaling_generation_id, cycle_number)
-scaling_target_operations(status, triggered_at)
-scaling_reviews(funded_account_id, created_at DESC)
+The exact Day 12 physical set contains 21 indexes:
+
+- `funded_accounts`: PK; UNIQUE source Challenge, public account ID and public number;
+  `funded_accounts_user_status_idx(user_id, status)`; and
+  `funded_accounts_mode_status_idx(mode, status)`.
+- `funded_mode_selections`: PK only.
+- `funded_account_instances`: PK; UNIQUE trading account; UNIQUE funded account and instance number.
+- `scaling_progress`: PK only.
+- `scaling_generations`: PK and UNIQUE funded account, scale level and generation number.
+- `scaling_cycles`: PK and UNIQUE generation and cycle number.
+- `scaling_target_operations`: PK; UNIQUE cycle; UNIQUE operation key; and
+  `scaling_target_operations_status_triggered_idx(status, triggered_at)`.
+- `scaling_reviews`: PK and
+  `scaling_reviews_funded_created_idx(funded_account_id, created_at DESC)`.
+
+All use BTREE with no predicate or expression. The generation and cycle UNIQUE constraints already
+supply their access paths; do not add duplicate explicit indexes. There is no instance-status,
+generation, admin, speculative FK or partial review index.
 
 305. Payment Indexes
 

@@ -39,7 +39,7 @@ describe("PostgreSQL database foundation", () => {
     }
   });
 
-  it("applies the fresh migration chain through the Day 11 persistence foundation", async () => {
+  it("applies the fresh migration chain through the Day 12 persistence foundation", async () => {
     const tables = await testDatabase.client.query<{ table_name: string }>(
       `SELECT table_name
          FROM information_schema.tables
@@ -68,6 +68,9 @@ describe("PostgreSQL database foundation", () => {
       "display_id_counters",
       "drawdown_states",
       "economic_events",
+      "funded_account_instances",
+      "funded_accounts",
+      "funded_mode_selections",
       "idempotency_records",
       "kyc_cases",
       "kyc_documents",
@@ -79,6 +82,11 @@ describe("PostgreSQL database foundation", () => {
       "positions",
       "risk_breaches",
       "risk_warnings",
+      "scaling_cycles",
+      "scaling_generations",
+      "scaling_progress",
+      "scaling_reviews",
+      "scaling_target_operations",
       "security_events",
       "support_agent_permissions",
       "support_agents",
@@ -98,7 +106,7 @@ describe("PostgreSQL database foundation", () => {
       [],
     );
 
-    expect(appliedMigrations.rows[0]?.count).toBe("9");
+    expect(appliedMigrations.rows[0]?.count).toBe("10");
 
     const index = await testDatabase.client.query<{ indexdef: string }>(
       `SELECT indexdef

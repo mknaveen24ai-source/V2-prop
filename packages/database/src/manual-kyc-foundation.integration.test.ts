@@ -159,7 +159,7 @@ describe("PostgreSQL Day 11 permanent manual KYC persistence", () => {
     );
   }
 
-  it("creates exactly four Day 11 tables and advances to nine migrations and 40 tables", async () => {
+  it("preserves exactly four Day 11 tables through the current migration chain", async () => {
     const tables = await testDatabase.client.query<{ table_name: string }>(
       `SELECT table_name
          FROM information_schema.tables
@@ -187,8 +187,8 @@ describe("PostgreSQL Day 11 permanent manual KYC persistence", () => {
       "kyc_submissions",
     ]);
     expect(tables.rows).toHaveLength(4);
-    expect(applicationTables.rows[0]?.count).toBe("40");
-    expect(migrations.rows[0]?.count).toBe("9");
+    expect(applicationTables.rows[0]?.count).toBe("48");
+    expect(migrations.rows[0]?.count).toBe("10");
   });
 
   it("matches the exact Day 11 column types, nullability, and defaults", async () => {

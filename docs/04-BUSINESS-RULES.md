@@ -1805,6 +1805,9 @@ increments the scaling payout count.
 
 Target reached, requested or approved does not increment it.
 
+At levels 0 through 4 this count is progression toward the next scaling review. At level 5 there
+is no level-6 progression counter or review.
+
 172. Scaling Review Trigger
 
 SCALE-015
@@ -1814,6 +1817,8 @@ After:
 2 PAID qualifying payouts
 
 the account enters scaling review.
+
+This trigger applies only before final scale level 5.
 
 173. Scaling Review Authority
 
@@ -1887,6 +1892,8 @@ Final-level account continues:
 exact 2% gross
 90/10 split
 return to baseline
+
+then the next positive sequential cycle begins. No level-6 review is created.
 
 180. Scaling Idempotency
 

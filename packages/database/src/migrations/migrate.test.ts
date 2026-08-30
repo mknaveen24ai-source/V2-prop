@@ -104,6 +104,17 @@ const HISTORICAL_MIGRATIONS: readonly HistoricalMigration[] = [
       sha256: "d3e103b4b872b9e11d0f8de9e0c30a94ac9a9a9d4d85b29c28ae98f8d4ef5812",
     },
   },
+  {
+    generation: "0008",
+    sql: {
+      path: "0008_manual-kyc-foundation.sql",
+      sha256: "7b572eba4075b4a97198b682b7a100c9c83bc57b697ed86445739de81af52b95",
+    },
+    snapshot: {
+      path: "meta/0008_snapshot.json",
+      sha256: "d12dffbfefa12606415db1fe7adb56ee6a23f5770db85dfe84923244654528f1",
+    },
+  },
 ];
 
 async function sha256(path: string): Promise<string> {
@@ -188,5 +199,27 @@ describe("Day 11 migration scope", () => {
       "kyc_reviews",
       "kyc_submissions",
     ]);
+  });
+});
+
+describe("Day 12 migration scope", () => {
+  it("contains exactly the eight locked CREATE TABLE statements", async () => {
+    const migration = await readFile(
+      new URL("0009_funded-scaling-foundation.sql", import.meta.url),
+      "utf8",
+    );
+
+    expect(migration.match(/CREATE TABLE/g)).toHaveLength(8);
+    expect([...migration.matchAll(/CREATE TABLE "([^"]+)"/g)].map((match) => match[1])).toEqual([
+      "funded_account_instances",
+      "funded_accounts",
+      "funded_mode_selections",
+      "scaling_cycles",
+      "scaling_generations",
+      "scaling_progress",
+      "scaling_reviews",
+      "scaling_target_operations",
+    ]);
+    expect(migration).not.toContain('CREATE TABLE "funded_resets"');
   });
 });

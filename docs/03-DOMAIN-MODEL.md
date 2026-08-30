@@ -1297,12 +1297,9 @@ Properties:
 FundedAccountId
 UserId
 SourceChallengeId
-TradingAccountId
 FundedMode
 OriginalFundedSize
 CurrentFundedSize
-CurrentBaseline
-ScalingLevel
 Status
 ActivatedAt
 FailedAt?
@@ -1318,7 +1315,9 @@ mode chosen before trading begins.
 
 mode is permanent.
 
-funded activation requires KYC approved.
+the funded lineage is created only after final Challenge approval and KYC approval.
+
+the new lineage begins with null mode and `PENDING_MODE_SELECTION`.
 
 funded size initially equals passed challenge size.
 
@@ -1328,9 +1327,8 @@ challenge restrictions do not automatically apply.
 
 32. Funded Account States
 
-Recommended:
+Persisted `funded_accounts` states:
 
-PENDING_KYC
 PENDING_MODE_SELECTION
 PENDING_ACTIVATION
 ACTIVE
@@ -1340,6 +1338,9 @@ HELD
 FAILED
 RESET_PENDING
 CLOSED
+
+`PENDING_KYC` is not a persisted funded-account state. Before KYC approval there is no
+`funded_accounts` row.
 
 Not every state applies to both modes.
 
@@ -1390,6 +1391,9 @@ restart from beginning
 
 Only Non-Scaling.
 
+This record is a Day 13 financial-persistence concern and is not created in Day 12; its payment
+relationship must not be represented by an opaque placeholder UUID.
+
 Properties:
 
 FundedResetId
@@ -1421,18 +1425,20 @@ Properties:
 FundedAccountId
 CurrentScaleLevel
 CurrentBaseline
-QualifyingPayoutCount
-CurrentCycle
-Status
+GenerationNumber
+PaidQualifyingPayoutCount
 
 Constraints:
 
 ScaleLevel: 0..5
-QualifyingPayoutCount: 0..2
+PaidQualifyingPayoutCount: 0..2
+
+`ScalingProgress` owns current scale level and baseline. `FundedAccount` does not duplicate these
+mutable fields, and progress has no status field; global lifecycle state remains on FundedAccount.
 
 At level 5:
 
-no additional scaling
+no additional scaling review, but sequential +2% payout cycles continue.
 
 37. Scaling Levels
 
@@ -1460,18 +1466,17 @@ Represents one 2% milestone cycle.
 Properties:
 
 CycleId
-FundedAccountId
-ScalingLevel
-CycleNumberAtLevel = 1 | 2
+ScalingGenerationId
+CycleNumber >= 1
 Baseline
 TargetProfitPercent = 2%
 TargetProfitAmount
-TargetBalance
+TargetEquity
 ReachedAt?
-QualifyingPayoutId?
+QualifyingGrossAmount?
 Status
 
-Suggested states:
+Cycle status remains open application-owned text in Day 12. Conceptual states may include:
 
 ACTIVE
 TARGET_REACHED
@@ -1493,6 +1498,10 @@ When Equity reaches/crosses Baseline × 1.02:
 → Process exactly 2% qualifying gross profit (qualifying payout request becomes available)
 
 No payout before target is reached and account is settled.
+
+At levels 0–4, application logic permits two paid qualifying cycles before review. Level 5 uses
+later sequential cycle numbers indefinitely. The payout pointer is deferred until payout
+persistence exists.
 
 39. Scaling Overshoot Treatment
 
@@ -1527,7 +1536,7 @@ Use explicit ledger adjustment for overshoot removal.
 
 Never silently overwrite balance.
 
-40. ScalingReview — Aggregate / Decision Record
+40. ScalingReview — Immutable Decision Record
 
 Properties:
 
@@ -1537,23 +1546,26 @@ FromScaleLevel
 FromSize
 ProposedScaleLevel
 ProposedSize
-Status
+Decision
 AdminId
 Reason
+RiskSnapshot
 CreatedAt
-DecidedAt?
 
-Statuses:
+Decisions:
 
-PENDING
+APPROVE
 HOLD
-APPROVED
-REJECTED_CONTINUE
-REJECTED_BREACH
+REJECT_CONTINUE
+REJECT_BREACH
+
+A row is appended only when a SUPER_ADMIN acts. Current review state remains on FundedAccount. A
+HOLD followed later by APPROVE produces two immutable decision rows for the same generation; there
+is no pending placeholder row or active-review partial uniqueness.
 
 Admin outcomes:
 
-APPROVED
+APPROVE
 
 create next 2× level,
 
@@ -1567,7 +1579,7 @@ HOLD
 
 account remains locked.
 
-REJECTED_CONTINUE
+REJECT_CONTINUE
 
 same size,
 
@@ -1577,7 +1589,7 @@ counter reset to 0/2,
 
 begin two new cycles.
 
-REJECTED_BREACH
+REJECT_BREACH
 
 funded account fails.
 

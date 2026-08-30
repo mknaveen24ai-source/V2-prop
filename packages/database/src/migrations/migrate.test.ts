@@ -82,6 +82,17 @@ const HISTORICAL_MIGRATIONS: readonly HistoricalMigration[] = [
       sha256: "6605232b8b2b0cbdaa999bca957949804662f473075faa55b09285508459696f",
     },
   },
+  {
+    generation: "0006",
+    sql: {
+      path: "0006_admin-identity-foundation.sql",
+      sha256: "6f88d5e02d8ea95ac59e9c00d7330caa79ad83d42f6cb750f3b551cdb3d99938",
+    },
+    snapshot: {
+      path: "meta/0006_snapshot.json",
+      sha256: "208df2f76c544656b2adb18252aa5a12b3170ae39039b4b2a6d554e0ca0735dc",
+    },
+  },
 ];
 
 async function sha256(path: string): Promise<string> {
@@ -131,4 +142,23 @@ describe("historical migration immutability", () => {
       });
     }
   }
+});
+
+describe("Day 10 migration scope", () => {
+  it("contains exactly the six locked CREATE TABLE statements", async () => {
+    const migration = await readFile(
+      new URL("0007_challenge-review-internal-identity.sql", import.meta.url),
+      "utf8",
+    );
+
+    expect(migration.match(/CREATE TABLE/g)).toHaveLength(6);
+    expect([...migration.matchAll(/CREATE TABLE "([^"]+)"/g)].map((match) => match[1])).toEqual([
+      "challenge_reviews",
+      "security_events",
+      "support_agent_permissions",
+      "support_agents",
+      "support_credentials",
+      "support_sessions",
+    ]);
+  });
 });

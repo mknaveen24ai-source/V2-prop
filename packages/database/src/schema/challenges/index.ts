@@ -6,6 +6,13 @@ export {
   type NewChallengePhaseAttempt,
 } from "./challenge-phase-attempts.js";
 export {
+  CHALLENGE_REVIEW_DECISIONS,
+  challengeReviews,
+  type ChallengeReview,
+  type ChallengeReviewDecision,
+  type NewChallengeReview,
+} from "./challenge-reviews.js";
+export {
   CHALLENGE_PHASE_STATUSES,
   challengePhases,
   type ChallengePhase,

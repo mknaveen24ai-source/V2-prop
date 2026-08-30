@@ -1330,6 +1330,45 @@ The launch rule of one active SUPER_ADMIN remains a controlled-provisioning plus
 
 A ChallengeReview decision applies to the exact `ChallengePhaseAttempt` whose timed trading incarnation/reset evidence was reviewed. Future persistence uses `challenge_phase_attempt_id`; append-only review history remains required, while physical `challenge_reviews` persistence stays deferred from Day 9.
 
+155E. Day 10 Challenge Review and Internal Identity Integrity Lock
+
+Day 10 adds exactly `challenge_reviews`, `support_agents`, `support_credentials`,
+`support_sessions`, `support_agent_permissions` and `security_events` in migration
+`0007_challenge-review-internal-identity`, taking the schema to eight migrations and 36 application
+tables.
+
+Challenge review ownership is exact: every review references one
+`challenge_phase_attempts(id)` and one `admin_identities(id)`, both with
+`ON DELETE NO ACTION ON UPDATE NO ACTION`. There is no logical-phase FK and no uniqueness on the
+attempt FK. Review records are append-oriented evidence, so later decisions create additional rows;
+current lifecycle state remains authoritative on `challenge_phase_attempts.status`. Nonblank reason,
+eligibility semantics, row locking, stale-state prevention and coordinated attempt transition are
+future application-transaction responsibilities. Day 10 adds no append-only trigger.
+
+Support is a third, isolated trust domain. Support credentials, sessions and permissions reference
+only `support_agents`; they never fall back to Trader users or Admin identities. Support identities
+have no role column, and the only status values are `ACTIVE`, `SUSPENDED` and `DEACTIVATED`.
+`support_agents.team_id` is nullable and intentionally has no foreign key until the later
+`support_teams` migration exists. No Day 10 behavior may depend on a valid team relation.
+
+`support_agent_permissions` is the current assignment set, uniquely identified by
+(`support_agent_id`, `permission_key`). Permission keys remain application-catalog TEXT. A nullable
+`granted_by_admin_id` is reserved for controlled bootstrap/system provisioning; normal runtime
+grants later retain the actor. Future revocation deletes the current assignment, while immutable
+grant/revoke history belongs in security/audit evidence.
+
+Security events are append-oriented authentication/security telemetry. `principal_id` and
+`session_id` deliberately have no foreign keys because they may identify a Trader, Admin or Support
+principal/session, or be NULL for unknown/unauthenticated activity. This telemetry-only
+polymorphism must not spread to ordinary domain relations. Retention is a later controlled
+operations concern, and Day 10 adds no history trigger or ordinary update/delete workflow.
+
+PostgreSQL owns the Day 10 keys, NO ACTION foreign keys, normalized-email and composite permission
+uniqueness, decision/status/principal-type checks, nullability, types, explicit defaults and exact
+14-index physical plan. Future application/domain transactions own review lifecycle and concurrency,
+password hashing, Support login and refresh behavior, permission validation/cache invalidation,
+security-event production and append-oriented use policies.
+
 156. Warm Standby
 Standby must not execute live commands until authoritative promotion/fencing succeeds.
 

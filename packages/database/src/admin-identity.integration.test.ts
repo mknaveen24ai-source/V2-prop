@@ -110,7 +110,7 @@ describe("PostgreSQL admin identity persistence", () => {
     );
   }
 
-  it("creates exactly the four Day 9 tables and advances the baseline to seven migrations and thirty tables", async () => {
+  it("preserves exactly the four Day 9 tables through the current migration chain", async () => {
     const dayNineTables = await testDatabase.client.query<{ table_name: string }>(
       `SELECT table_name
          FROM information_schema.tables
@@ -137,8 +137,8 @@ describe("PostgreSQL admin identity persistence", () => {
       "admin_sessions",
       "admin_totp_recovery_codes",
     ]);
-    expect(applicationTables.rows[0]?.count).toBe("30");
-    expect(migrations.rows[0]?.count).toBe("7");
+    expect(applicationTables.rows[0]?.count).toBe("36");
+    expect(migrations.rows[0]?.count).toBe("8");
   });
 
   it("matches the exact Day 9 column types, nullability, and defaults", async () => {

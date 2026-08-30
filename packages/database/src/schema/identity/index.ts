@@ -19,6 +19,35 @@ export {
   type NewAdminTotpRecoveryCode,
 } from "./admin-totp-recovery-codes.js";
 export {
+  SECURITY_EVENT_PRINCIPAL_TYPES,
+  securityEvents,
+  type NewSecurityEvent,
+  type SecurityEvent,
+  type SecurityEventPrincipalType,
+} from "./security-events.js";
+export {
+  supportAgentPermissions,
+  type NewSupportAgentPermission,
+  type SupportAgentPermission,
+} from "./support-agent-permissions.js";
+export {
+  SUPPORT_AGENT_STATUSES,
+  supportAgents,
+  type NewSupportAgent,
+  type SupportAgent,
+  type SupportAgentStatus,
+} from "./support-agents.js";
+export {
+  supportCredentials,
+  type NewSupportCredential,
+  type SupportCredential,
+} from "./support-credentials.js";
+export {
+  supportSessions,
+  type NewSupportSession,
+  type SupportSession,
+} from "./support-sessions.js";
+export {
   traderCredentials,
   type NewTraderCredential,
   type TraderCredential,

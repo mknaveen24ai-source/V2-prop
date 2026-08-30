@@ -137,8 +137,8 @@ describe("PostgreSQL admin identity persistence", () => {
       "admin_sessions",
       "admin_totp_recovery_codes",
     ]);
-    expect(applicationTables.rows[0]?.count).toBe("40");
-    expect(migrations.rows[0]?.count).toBe("9");
+    expect(applicationTables.rows[0]?.count).toBe("48");
+    expect(migrations.rows[0]?.count).toBe("10");
   });
 
   it("matches the exact Day 9 column types, nullability, and defaults", async () => {

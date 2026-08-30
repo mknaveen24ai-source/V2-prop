@@ -273,6 +273,14 @@ export async function resetDatabaseTables(database: IsolatedTestDatabase): Promi
     await verifyCurrentDatabase(executor, database.databaseName);
     await client.query(
       `TRUNCATE TABLE
+         scaling_reviews,
+         scaling_target_operations,
+         scaling_cycles,
+         scaling_generations,
+         scaling_progress,
+         funded_account_instances,
+         funded_mode_selections,
+         funded_accounts,
          kyc_reviews,
          kyc_documents,
          kyc_submissions,

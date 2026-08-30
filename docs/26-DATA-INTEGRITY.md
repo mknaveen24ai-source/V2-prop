@@ -692,6 +692,32 @@ The ten physical indexes are the four PK indexes; UNIQUE indexes on
 `kyc_documents(kyc_submission_id)` and `kyc_reviews(kyc_case_id, created_at DESC)`. No partial,
 expression, redundant submission-DESC or user-lifetime UNIQUE index is authorized.
 
+78B. Day 12 Funded and Scaling Persistence Integrity Lock
+
+Migration `0009_funded-scaling-foundation` adds exactly eight tables: `funded_accounts`,
+`funded_mode_selections`, `funded_account_instances`, `scaling_progress`, `scaling_generations`,
+`scaling_cycles`, `scaling_target_operations` and `scaling_reviews`. The final chain contains ten
+migrations and 48 application tables.
+
+A funded lineage exists only after final Challenge approval and KYC approval; one source Challenge
+can own only one funded lineage. Mode is nullable current state on `funded_accounts` and one-time
+selection evidence on `funded_mode_selections`. Funded TradingAccount lifecycle instances are
+explicit and unique. Existing `drawdown_states` supplies STATIC 2% funded risk state; funded daily
+loss persistence is not introduced.
+
+`scaling_progress` exclusively owns current scale level, baseline, generation number and the PAID
+qualifying-payout count toward the next pre-final review. Generations and positive sequential cycles
+preserve history. Targets are Equity, never Balance, and cycle numbers above two preserve indefinite
+level-5 +2% cycles without a level-6 review. Target operations are idempotent through UNIQUE cycle
+and operation key constraints. Review rows are append-oriented SUPER_ADMIN decision evidence, so a
+HOLD and later terminal action coexist; there is no pending row or partial review uniqueness.
+
+All 14 Day 12 foreign keys use `ON DELETE NO ACTION ON UPDATE NO ACTION`. PostgreSQL owns structural
+ranges, checks, nullability, uniqueness and exactly 21 BTREE indexes without predicates or
+expressions. Application transactions own eligibility, same-user checks, transitions, arithmetic,
+PAID-only progression and stale/terminal review serialization. `funded_resets`, payout linkage,
+payments, payouts and ledger relations remain deferred to Day 13 financial persistence.
+
 79. Payment Confirmation Transaction
 Canonical:
 

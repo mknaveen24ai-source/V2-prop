@@ -230,6 +230,12 @@ CreatedAt
 
 Support agent is not SUPER_ADMIN.
 
+Day 10 establishes the Support identity persistence foundation with exactly
+`support_agents`, `support_credentials`, `support_sessions` and
+`support_agent_permissions`. Support remains a separate trust domain from Trader and
+SUPER_ADMIN. Support teams and support-workspace persistence remain deferred; `team_id` is
+nullable and has no foreign key until the real `support_teams` table is introduced later.
+
 6. Authentication Supporting Entities
 
 These belong to the auth/security model, not the trading domain.
@@ -672,7 +678,10 @@ If multiple review actions occur, preserve each decision event/history.
 
 Each decision applies to one specific ChallengePhaseAttempt: the timed trading incarnation/reset lineage whose eligibility, risk and trading evidence was reviewed. It does not attach to the logical ChallengePhase, and dual phase/attempt ownership is forbidden.
 
-Challenge review physical persistence remains deferred and is not implemented by the Day 7, Day 8 or Day 9 persistence slices.
+Challenge review physical persistence is implemented in Day 10 as append-oriented history owned
+only by `ChallengePhaseAttempt`. Current operational state remains on
+`challenge_phase_attempts.status`; the persistence slice does not implement review service logic or
+database append-only triggers.
 
 12. Trading Account Model
 

@@ -50,6 +50,13 @@
       "when": 1788076014404,
       "tag": "0006_admin-identity-foundation",
       "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "7",
+      "when": 1788080858317,
+      "tag": "0007_challenge-review-internal-identity",
+      "breakpoints": true
     }
   ]
 }

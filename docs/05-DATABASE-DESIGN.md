@@ -856,6 +856,74 @@ financial audit
 trading history
 KYC regulatory history
 
+56A. Day 10 Challenge Review and Internal Identity Foundation Lock
+
+Day 10 persistence is exactly six tables: `challenge_reviews`, `support_agents`,
+`support_credentials`, `support_sessions`, `support_agent_permissions` and `security_events`. It
+adds only migration `0007_challenge-review-internal-identity`, taking the chain to eight migrations
+and 36 application tables.
+
+`challenge_reviews` has application-supplied UUID PK `id`, NOT NULL
+`challenge_phase_attempt_id` and `admin_id` foreign keys, decision TEXT constrained to `APPROVE`,
+`HOLD` or `REJECT`, NOT NULL `reason`, nullable `notes`, NOT NULL JSONB
+`eligibility_snapshot`, and application-supplied NOT NULL `created_at`. Both foreign keys use
+`ON DELETE NO ACTION ON UPDATE NO ACTION`. It belongs only to the exact
+`ChallengePhaseAttempt`; there is no `challenge_phase_id` or uniqueness on
+`challenge_phase_attempt_id`. Multiple review records preserve HOLD-to-APPROVE or HOLD-to-REJECT
+history. Current operational state remains on `challenge_phase_attempts.status`; append-oriented
+application behavior and review concurrency belong to later domain transactions, not Day 10
+triggers.
+
+`support_agents` has application-supplied UUID PK `id`, unique NOT NULL `email_normalized`, NOT
+NULL `email_original` and `display_name`, nullable UUID `team_id`, status TEXT constrained to
+`ACTIVE`, `SUSPENDED` or `DEACTIVATED`, `token_version` BIGINT NOT NULL DEFAULT 1,
+application-supplied NOT NULL `created_at` and `updated_at`, and `version` BIGINT NOT NULL DEFAULT
+0. It has no role column. `team_id` deliberately has no foreign key in Day 10 because
+`support_teams` belongs to a later Support Workspace slice.
+
+`support_credentials` uses `support_agent_id` as its UUID PK and NO ACTION foreign key to
+`support_agents(id)`, with NOT NULL `password_hash` plus application-supplied NOT NULL
+`password_changed_at`, `created_at` and `updated_at`. `support_sessions` has application-supplied
+UUID PK `id`; NOT NULL NO ACTION FK `support_agent_id`; nullable `device_id`; NOT NULL
+`refresh_family_id`, `refresh_secret_hash` and `token_version`; `rotation_counter` BIGINT NOT NULL
+DEFAULT 0; nullable `created_ip`, `last_ip` and `user_agent`; application-supplied NOT NULL
+`created_at`, `last_active_at` and `expires_at`; nullable `last_refresh_at`, `idle_expires_at`,
+`revoked_at` and `revoke_reason`; and `version` BIGINT NOT NULL DEFAULT 0. Support
+`idle_expires_at` intentionally differs from the Admin NOT NULL policy.
+
+`support_agent_permissions` stores current assignments with composite PK
+(`support_agent_id`, `permission_key`), application-supplied NOT NULL `granted_at`, and nullable
+`granted_by_admin_id`. Its Support and Admin foreign keys both use NO ACTION for delete and update.
+Permission keys remain extensible TEXT without an enum or closed CHECK. Deleting an assignment is
+future authorized revocation behavior; grant/revoke evidence belongs in security/audit history.
+
+`security_events` has application-supplied UUID PK `id`; principal type TEXT constrained to
+`TRADER`, `ADMIN` or `SUPPORT`; nullable polymorphic `principal_id` and `session_id` with no foreign
+keys; NOT NULL `event_type`; nullable `ip`, `device_id`, `user_agent` and `success`; NOT NULL JSONB
+`metadata` DEFAULT `'{}'::jsonb`; and application-supplied NOT NULL `created_at`. It has no
+`updated_at` or `version` and is append-oriented telemetry. The deliberate polymorphism is limited
+to security telemetry and requires no generic principal/session table or trigger.
+
+All required Day 10 UUIDs and timestamps are application supplied without UUID or current-time
+database defaults. The exact Day 10 physical index set, including PK/UNIQUE backing indexes, is 14:
+
+`challenge_reviews`: PK(id), (`challenge_phase_attempt_id`, `created_at` DESC)
+
+`support_agents`: PK(id), UNIQUE(email_normalized)
+
+`support_credentials`: PK(support_agent_id)
+
+`support_sessions`: PK(id), (`support_agent_id`, `revoked_at`, `expires_at`),
+(`refresh_family_id`), (`support_agent_id`, `last_active_at` DESC)
+
+`support_agent_permissions`: composite PK(`support_agent_id`, `permission_key`)
+
+`security_events`: PK(id), (`principal_type`, `principal_id`, `created_at` DESC), (`ip`,
+`created_at` DESC), (`device_id`, `created_at` DESC)
+
+The generic recommended security-event indexes for `session_id` and `event_type` remain guidance,
+but they are deferred from the exact Day 10 physical set until concrete query needs justify them.
+
 57. Challenge Product Tables
 
 Primary product configuration:
@@ -1327,9 +1395,10 @@ notes text NULL
 eligibility_snapshot jsonb NOT NULL
 created_at timestamptz NOT NULL
 
-Challenge review remains deferred and is not implemented by Day 7.
-
-It also remains deferred from Day 8 and Day 9. The canonical owner is the exact `ChallengePhaseAttempt` whose timed trading, eligibility and risk evidence was reviewed, so future physical persistence uses only `challenge_phase_attempt_id → challenge_phase_attempts(id)`. Do not add dual ChallengePhase/ChallengePhaseAttempt ownership, and do not create `challenge_reviews` in Day 9.
+Challenge review was deferred from Day 7, Day 8 and Day 9. Day 10 physically persists it with the
+exact `ChallengePhaseAttempt` as owner, using only
+`challenge_phase_attempt_id → challenge_phase_attempts(id)`. Dual
+ChallengePhase/ChallengePhaseAttempt ownership remains forbidden.
 
 94. Current Review
 

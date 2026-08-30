@@ -130,6 +130,28 @@ Do not use "pre-1.0" as an excuse to make undocumented behavior changes.
 
 5. Documentation Baseline
 
+[0.3.0-day15-challenge-risk-rules] - 2026-08-30
+
+Summary:
+Day 15 implemented the Challenge risk domain and durable application boundaries without adding a
+live Engine runtime or changing the database schema.
+
+Added & Changed:
+- Added transaction-bound Day-1 daily-risk and trailing-drawdown bootstrap for initial, next-phase
+  and authorized-reset activation, using the immutable rule snapshot's Decimal string values.
+- Added exact inclusive Daily Loss and maximum-drawdown evaluation, append-once authoritative
+  broker-day rollover, and optimistic settled-trade high-water updates.
+- Added lifecycle-wide terminal-risk claiming, `BREACH_PROCESSING` recovery, internal liquidation
+  completion proof boundary, atomic Challenge failure finalization, and only the durable
+  `RiskBreachClaimed` / `ChallengeFailed` outbox facts.
+- Preserved no-stale-price-breach behavior. Admin adjustment treatment of Challenge HighestBalance
+  remains unresolved, and pathological completion-vs-breach precedence remains deferred to Day 16.
+- Added no migrations and no tables; the baseline remains 12 migrations and 61 application tables.
+
+Related:
+- Migration: none
+- Docs: Challenge Rules and Risk Engine
+
 [0.3.0-day11-permanent-manual-kyc] - 2026-08-30
 
 Summary:

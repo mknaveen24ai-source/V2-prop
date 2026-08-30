@@ -8,9 +8,14 @@
     "dev": "tsx watch src/main.ts",
     "lint": "eslint src --max-warnings 0",
     "start": "node dist/main.js",
+    "test": "vitest run --exclude 'src/**/*.integration.test.ts'",
+    "pretest:integration": "pnpm --filter @propfirm/config build && pnpm --filter @propfirm/database build",
+    "test:integration": "vitest run src/modules/risk/infrastructure/drizzle-challenge-risk-persistence.integration.test.ts",
     "typecheck": "tsc -p tsconfig.json --noEmit"
   },
   "dependencies": {
-    "@propfirm/config": "workspace:*"
+    "@propfirm/config": "workspace:*",
+    "@propfirm/database": "workspace:*",
+    "@propfirm/shared": "workspace:*"
   }
 }

@@ -1,0 +1,636 @@
+import { randomUUID } from "node:crypto";
+import { decimalFromString } from "@propfirm/shared/decimal";
+import { withTransaction, type DatabaseClient, type DatabaseTransaction } from "@propfirm/database";
+import {
+  ChallengeRiskError,
+  type AppendDailyRiskStateResult,
+  type ChallengeBreachFinalizationResult,
+  type ChallengeDailyRiskStatePersistencePort,
+  type ChallengeLiquidationSettlementProof,
+  type ChallengeRiskBreachEvidence,
+  type ChallengeTerminalBreachPersistencePort,
+  type ChallengeTerminalBreachRecord,
+  type ChallengeTrailingDrawdownPersistencePort,
+  type ClaimChallengeTerminalBreachInput,
+  type ClaimChallengeTerminalBreachResult,
+  type DailyRiskStateRecord,
+  type RaiseTrailingHighInput,
+  type RecoverableChallengeBreach,
+  type TrailingDrawdownState,
+} from "../application/index.js";
+import { failureClassification, terminalRiskBreachKey } from "../domain/index.js";
+
+interface DailyRow extends Record<string, unknown> {
+  readonly id: string;
+  readonly trading_account_id: string;
+  readonly broker_trading_day: string;
+  readonly reference_balance: string;
+  readonly reference_equity: string;
+  readonly daily_reference: string;
+  readonly daily_floor: string;
+  readonly reference_source: "STARTING_BALANCE" | "EOD_MAX";
+  readonly captured_at: Date;
+  readonly rule_snapshot_version: number;
+}
+
+interface DrawdownRow extends Record<string, unknown> {
+  readonly trading_account_id: string;
+  readonly highest_balance: string;
+  readonly current_floor: string;
+  readonly rule_percent: string;
+  readonly updated_at: Date;
+  readonly version: string | bigint;
+}
+
+interface BreachRow extends Record<string, unknown> {
+  readonly id: string;
+  readonly trading_account_id: string;
+  readonly lifecycle_version: string | bigint;
+  readonly breach_key: string;
+  readonly rule_type: string;
+  readonly status: "CLAIMED" | "PROCESSING" | "FINALIZED" | "CORRECTED";
+  readonly evidence: ChallengeRiskBreachEvidence;
+  readonly detected_at: Date;
+  readonly finalized_at: Date | null;
+}
+
+interface LifecycleRow extends Record<string, unknown> {
+  readonly challenge_id: string;
+  readonly challenge_status: string;
+  readonly challenge_version: string | bigint;
+  readonly phase_id: string;
+  readonly phase_status: string;
+  readonly attempt_id: string;
+  readonly attempt_status: string;
+  readonly attempt_version: string | bigint;
+  readonly account_status: string;
+  readonly account_version: string | bigint;
+  readonly purpose: string;
+}
+
+interface RecoveryRow extends BreachRow, LifecycleRow {}
+
+const DAILY_SELECT = `
+SELECT id, trading_account_id, broker_trading_day::text AS broker_trading_day,
+       reference_balance, reference_equity, daily_reference, daily_floor, reference_source,
+       captured_at, rule_snapshot_version
+  FROM daily_risk_states`;
+
+const BREACH_SELECT = `
+SELECT id, trading_account_id, lifecycle_version, breach_key, rule_type, status, evidence,
+       detected_at, finalized_at
+  FROM risk_breaches`;
+
+const LIFECYCLE_SELECT = `
+SELECT c.id AS challenge_id, c.status AS challenge_status, c.version AS challenge_version,
+       p.id AS phase_id, p.status AS phase_status,
+       a.id AS attempt_id, a.status AS attempt_status, a.version AS attempt_version,
+       t.status AS account_status, t.version AS account_version, t.purpose
+  FROM trading_accounts t
+  JOIN challenge_phase_attempts a ON a.trading_account_id = t.id
+  JOIN challenge_phases p ON p.id = a.challenge_phase_id
+  JOIN challenges c ON c.id = p.challenge_id`;
+
+function toBigInt(value: string | bigint): bigint {
+  return typeof value === "bigint" ? value : BigInt(value);
+}
+
+function dailyRecord(row: DailyRow): DailyRiskStateRecord {
+  return {
+    id: row.id,
+    tradingAccountId: row.trading_account_id,
+    brokerTradingDay: row.broker_trading_day,
+    referenceBalance: row.reference_balance,
+    referenceEquity: row.reference_equity,
+    dailyReference: row.daily_reference,
+    dailyFloor: row.daily_floor,
+    referenceSource: row.reference_source,
+    capturedAt: row.captured_at,
+    ruleSnapshotVersion: row.rule_snapshot_version,
+  };
+}
+
+function sameMoney(left: string, right: string): boolean {
+  return decimalFromString(left).equals(decimalFromString(right));
+}
+
+function sameDailyEvidence(
+  existing: DailyRiskStateRecord,
+  proposed: DailyRiskStateRecord,
+): boolean {
+  return (
+    existing.tradingAccountId === proposed.tradingAccountId &&
+    existing.brokerTradingDay === proposed.brokerTradingDay &&
+    sameMoney(existing.referenceBalance, proposed.referenceBalance) &&
+    sameMoney(existing.referenceEquity, proposed.referenceEquity) &&
+    sameMoney(existing.dailyReference, proposed.dailyReference) &&
+    sameMoney(existing.dailyFloor, proposed.dailyFloor) &&
+    existing.referenceSource === proposed.referenceSource &&
+    existing.capturedAt.getTime() === proposed.capturedAt.getTime() &&
+    existing.ruleSnapshotVersion === proposed.ruleSnapshotVersion
+  );
+}
+
+function drawdownRecord(row: DrawdownRow): TrailingDrawdownState {
+  return {
+    tradingAccountId: row.trading_account_id,
+    highestBalance: row.highest_balance,
+    currentFloor: row.current_floor,
+    rulePercent: row.rule_percent,
+    updatedAt: row.updated_at,
+    version: toBigInt(row.version),
+  };
+}
+
+function breachRecord(row: BreachRow): ChallengeTerminalBreachRecord {
+  return {
+    riskBreachId: row.id,
+    tradingAccountId: row.trading_account_id,
+    lifecycleVersion: toBigInt(row.lifecycle_version),
+    breachKey: row.breach_key,
+    ruleType: row.rule_type,
+    status: row.status,
+    evidence: row.evidence,
+    detectedAt: row.detected_at,
+    finalizedAt: row.finalized_at,
+  };
+}
+
+function exactlySameRules(left: readonly string[], right: readonly string[]): boolean {
+  return left.length === right.length && left.every((value, index) => value === right[index]);
+}
+
+function validateOptionalTimestamp(value: string | undefined, field: string): void {
+  if (value === undefined) return;
+  try {
+    if (new Date(value).toISOString() !== value) throw new Error("Timestamp is not canonical");
+  } catch {
+    throw new ChallengeRiskError(
+      "CHALLENGE_BREACH_EVIDENCE_INVALID",
+      `${field} must be a canonical ISO timestamp`,
+    );
+  }
+}
+
+function validateClaim(input: ClaimChallengeTerminalBreachInput): void {
+  if (!exactlySameRules(input.evaluation.triggeredRuleIds, input.evidence.triggeredRuleIds)) {
+    throw new ChallengeRiskError(
+      "CHALLENGE_BREACH_EVIDENCE_INVALID",
+      "Breach evidence rule identifiers do not match the evaluation",
+    );
+  }
+  if (input.evidence.ruleSnapshotVersion < 1 || input.evidence.brokerTradingDay.length === 0) {
+    throw new ChallengeRiskError(
+      "CHALLENGE_BREACH_EVIDENCE_INVALID",
+      "Breach evidence requires a rule snapshot version and broker trading day",
+    );
+  }
+  decimalFromString(input.evidence.observedBalance);
+  decimalFromString(input.evidence.observedEquity);
+  if (input.evidence.previousEquity !== undefined) {
+    decimalFromString(input.evidence.previousEquity);
+  }
+  if (input.evidence.daily !== undefined) {
+    decimalFromString(input.evidence.daily.dailyReference);
+    decimalFromString(input.evidence.daily.dailyFloor);
+  }
+  if (input.evidence.drawdown !== undefined) {
+    decimalFromString(input.evidence.drawdown.highestBalance);
+    decimalFromString(input.evidence.drawdown.trailingFloor);
+  }
+  validateOptionalTimestamp(input.evidence.evaluationTimestamp, "evaluationTimestamp");
+  validateOptionalTimestamp(input.evidence.quoteTimestamp, "quoteTimestamp");
+  if (input.evaluation.type === "DAILY_LOSS" && input.evidence.daily === undefined) {
+    throw new ChallengeRiskError(
+      "CHALLENGE_BREACH_EVIDENCE_INVALID",
+      "Daily Loss evidence is required",
+    );
+  }
+  if (input.evaluation.type === "MAX_DRAWDOWN" && input.evidence.drawdown === undefined) {
+    throw new ChallengeRiskError(
+      "CHALLENGE_BREACH_EVIDENCE_INVALID",
+      "Maximum drawdown evidence is required",
+    );
+  }
+  if (
+    input.evaluation.type === "MULTIPLE" &&
+    (input.evidence.daily === undefined || input.evidence.drawdown === undefined)
+  ) {
+    throw new ChallengeRiskError(
+      "CHALLENGE_BREACH_EVIDENCE_INVALID",
+      "Multiple terminal-risk evidence requires both threshold states",
+    );
+  }
+}
+
+function thresholdColumns(input: ClaimChallengeTerminalBreachInput): {
+  readonly threshold: string | null;
+  readonly reference: string | null;
+} {
+  if (input.evaluation.type === "DAILY_LOSS") {
+    return {
+      threshold: input.evidence.daily?.dailyFloor ?? null,
+      reference: input.evidence.daily?.dailyReference ?? null,
+    };
+  }
+  if (input.evaluation.type === "MAX_DRAWDOWN") {
+    return {
+      threshold: input.evidence.drawdown?.trailingFloor ?? null,
+      reference: input.evidence.drawdown?.highestBalance ?? null,
+    };
+  }
+  return { threshold: null, reference: null };
+}
+
+async function existingBreach(
+  transaction: DatabaseTransaction,
+  where: string,
+  value: string,
+): Promise<BreachRow | undefined> {
+  const result = await transaction.query<BreachRow>(`${BREACH_SELECT} WHERE ${where} = $1`, [
+    value,
+  ]);
+  return result.rows[0];
+}
+
+async function appendOutbox(
+  transaction: DatabaseTransaction,
+  input: {
+    readonly eventType: "RiskBreachClaimed" | "ChallengeFailed";
+    readonly aggregateType: "RiskBreach" | "Challenge";
+    readonly aggregateId: string;
+    readonly payload: Record<string, unknown>;
+    readonly occurredAt: Date;
+  },
+): Promise<void> {
+  await transaction.query(
+    `INSERT INTO outbox_messages
+       (id, event_type, aggregate_type, aggregate_id, payload, created_at, available_at,
+        published_at, attempt_count)
+     VALUES ($1, $2, $3, $4, $5::jsonb, $6, $6, NULL, 0)`,
+    [
+      randomUUID(),
+      input.eventType,
+      input.aggregateType,
+      input.aggregateId,
+      JSON.stringify(input.payload),
+      input.occurredAt,
+    ],
+  );
+}
+
+export class DrizzleChallengeRiskPersistence
+  implements
+    ChallengeDailyRiskStatePersistencePort,
+    ChallengeTrailingDrawdownPersistencePort,
+    ChallengeTerminalBreachPersistencePort
+{
+  constructor(private readonly database: DatabaseClient) {}
+
+  appendCanonicalState(state: DailyRiskStateRecord): Promise<AppendDailyRiskStateResult> {
+    return withTransaction(this.database.pool, async (transaction) => {
+      const inserted = await transaction.query(
+        `INSERT INTO daily_risk_states
+           (id, trading_account_id, broker_trading_day, reference_balance, reference_equity,
+            daily_reference, daily_floor, reference_source, captured_at, rule_snapshot_version)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+         ON CONFLICT (trading_account_id, broker_trading_day) DO NOTHING`,
+        [
+          state.id,
+          state.tradingAccountId,
+          state.brokerTradingDay,
+          state.referenceBalance,
+          state.referenceEquity,
+          state.dailyReference,
+          state.dailyFloor,
+          state.referenceSource,
+          state.capturedAt,
+          state.ruleSnapshotVersion,
+        ],
+      );
+      const selected = await transaction.query<DailyRow>(
+        `${DAILY_SELECT} WHERE trading_account_id = $1 AND broker_trading_day = $2`,
+        [state.tradingAccountId, state.brokerTradingDay],
+      );
+      const row = selected.rows[0];
+      if (row === undefined) {
+        throw new ChallengeRiskError("DAILY_RISK_STATE_CONFLICT", "Daily risk state is missing");
+      }
+      const persisted = dailyRecord(row);
+      if (!sameDailyEvidence(persisted, state)) {
+        throw new ChallengeRiskError(
+          "DAILY_RISK_STATE_CONFLICT",
+          "Canonical daily risk evidence already exists with different values",
+        );
+      }
+      return { state: persisted, replayed: inserted.rowCount === 0 };
+    });
+  }
+
+  async loadTrailingState(tradingAccountId: string): Promise<TrailingDrawdownState> {
+    const result = await this.database.query<DrawdownRow>(
+      `SELECT trading_account_id, highest_balance, current_floor, rule_percent, updated_at, version
+         FROM drawdown_states
+        WHERE trading_account_id = $1 AND drawdown_type = 'TRAILING_BALANCE'`,
+      [tradingAccountId],
+    );
+    const row = result.rows[0];
+    if (row === undefined) {
+      throw new ChallengeRiskError(
+        "DRAWDOWN_STATE_NOT_FOUND",
+        "Trailing drawdown state is missing",
+      );
+    }
+    return drawdownRecord(row);
+  }
+
+  async raiseTrailingHigh(input: RaiseTrailingHighInput): Promise<TrailingDrawdownState | null> {
+    const result = await this.database.query<DrawdownRow>(
+      `UPDATE drawdown_states
+          SET highest_balance = $2, current_floor = $3, updated_at = $4, version = version + 1
+        WHERE trading_account_id = $1
+          AND drawdown_type = 'TRAILING_BALANCE'
+          AND version = $5
+          AND highest_balance < $2
+      RETURNING trading_account_id, highest_balance, current_floor, rule_percent, updated_at, version`,
+      [
+        input.tradingAccountId,
+        input.newHighestBalance,
+        input.newFloor,
+        input.settledAt,
+        input.expectedVersion.toString(),
+      ],
+    );
+    const row = result.rows[0];
+    return row === undefined ? null : drawdownRecord(row);
+  }
+
+  claim(input: ClaimChallengeTerminalBreachInput): Promise<ClaimChallengeTerminalBreachResult> {
+    validateClaim(input);
+    const breachKey = terminalRiskBreachKey(input.tradingAccountId, input.lifecycleVersion);
+    return withTransaction(this.database.pool, async (transaction) => {
+      const replay = await existingBreach(transaction, "breach_key", breachKey);
+      if (replay !== undefined) return { breach: breachRecord(replay), claimed: false };
+
+      const lifecycleResult = await transaction.query<LifecycleRow>(
+        `${LIFECYCLE_SELECT} WHERE t.id = $1 FOR UPDATE OF t, a, p, c`,
+        [input.tradingAccountId],
+      );
+      const lifecycle = lifecycleResult.rows[0];
+      if (lifecycle === undefined) {
+        throw new ChallengeRiskError(
+          "CHALLENGE_RISK_NOT_ELIGIBLE",
+          "Challenge account was not found",
+        );
+      }
+      if (lifecycle.account_status !== "ACTIVE") {
+        const claimed = await existingBreach(
+          transaction,
+          "trading_account_id",
+          input.tradingAccountId,
+        );
+        if (claimed !== undefined) return { breach: breachRecord(claimed), claimed: false };
+      }
+      if (
+        lifecycle.purpose !== "CHALLENGE" ||
+        lifecycle.account_status !== "ACTIVE" ||
+        lifecycle.attempt_status !== "ACTIVE" ||
+        lifecycle.phase_status !== "ACTIVE" ||
+        lifecycle.challenge_status !== "ACTIVE" ||
+        toBigInt(lifecycle.account_version) !== input.lifecycleVersion
+      ) {
+        throw new ChallengeRiskError(
+          "CHALLENGE_RISK_NOT_ELIGIBLE",
+          "Challenge lifecycle is not eligible for a terminal-risk claim",
+        );
+      }
+
+      const account = await transaction.query(
+        `UPDATE trading_accounts
+            SET status = 'BREACH_PROCESSING', lock_reason = 'CHALLENGE_TERMINAL_RISK',
+                updated_at = $3, version = version + 1
+          WHERE id = $1 AND status = 'ACTIVE' AND version = $2`,
+        [input.tradingAccountId, input.lifecycleVersion.toString(), input.detectedAt],
+      );
+      if (account.rowCount !== 1) {
+        throw new ChallengeRiskError(
+          "CHALLENGE_RISK_NOT_ELIGIBLE",
+          "Challenge account changed during terminal-risk claim",
+        );
+      }
+      const columns = thresholdColumns(input);
+      const classification = failureClassification(input.evaluation);
+      await transaction.query(
+        `INSERT INTO risk_breaches
+           (id, trading_account_id, lifecycle_version, breach_key, profile_type, rule_type,
+            threshold, reference_value, observed_balance, observed_equity, previous_equity,
+            evidence, status, detected_at, finalized_at, created_at)
+         VALUES ($1, $2, $3, $4, 'CHALLENGE', $5, $6, $7, $8, $9, $10,
+                 $11::jsonb, 'CLAIMED', $12, NULL, $12)`,
+        [
+          input.riskBreachId,
+          input.tradingAccountId,
+          input.lifecycleVersion.toString(),
+          breachKey,
+          classification,
+          columns.threshold,
+          columns.reference,
+          input.evidence.observedBalance,
+          input.evidence.observedEquity,
+          input.evidence.previousEquity ?? null,
+          JSON.stringify(input.evidence),
+          input.detectedAt,
+        ],
+      );
+      await appendOutbox(transaction, {
+        eventType: "RiskBreachClaimed",
+        aggregateType: "RiskBreach",
+        aggregateId: input.riskBreachId,
+        payload: {
+          riskBreachId: input.riskBreachId,
+          tradingAccountId: input.tradingAccountId,
+          lifecycleVersion: input.lifecycleVersion.toString(),
+          triggeredRuleIds: input.evaluation.triggeredRuleIds,
+          detectedAt: input.detectedAt.toISOString(),
+        },
+        occurredAt: input.detectedAt,
+      });
+      const inserted = await existingBreach(transaction, "id", input.riskBreachId);
+      if (inserted === undefined) {
+        throw new ChallengeRiskError("CHALLENGE_BREACH_NOT_FOUND", "Claimed breach is missing");
+      }
+      return { breach: breachRecord(inserted), claimed: true };
+    });
+  }
+
+  finalize(proof: ChallengeLiquidationSettlementProof): Promise<ChallengeBreachFinalizationResult> {
+    if (
+      proof.kind !== "CHALLENGE_LIQUIDATION_SETTLEMENT_PROOF" ||
+      proof.liquidationOperationId.trim().length === 0
+    ) {
+      throw new ChallengeRiskError(
+        "CHALLENGE_BREACH_FINALIZATION_CONFLICT",
+        "Internal liquidation settlement proof is invalid",
+      );
+    }
+    decimalFromString(proof.finalBalance);
+    decimalFromString(proof.finalEquity);
+
+    return withTransaction(this.database.pool, async (transaction) => {
+      const breachResult = await transaction.query<BreachRow>(
+        `${BREACH_SELECT} WHERE id = $1 FOR UPDATE`,
+        [proof.riskBreachId],
+      );
+      const breach = breachResult.rows[0];
+      if (breach === undefined || breach.trading_account_id !== proof.tradingAccountId) {
+        throw new ChallengeRiskError("CHALLENGE_BREACH_NOT_FOUND", "Risk breach was not found");
+      }
+      const lifecycleResult = await transaction.query<LifecycleRow>(
+        `${LIFECYCLE_SELECT} WHERE t.id = $1 FOR UPDATE OF t, a, p, c`,
+        [proof.tradingAccountId],
+      );
+      const lifecycle = lifecycleResult.rows[0];
+      if (lifecycle === undefined) {
+        throw new ChallengeRiskError(
+          "CHALLENGE_RISK_NOT_ELIGIBLE",
+          "Challenge lifecycle is missing",
+        );
+      }
+      if (breach.status === "FINALIZED") {
+        return {
+          breach: breachRecord(breach),
+          challengeId: lifecycle.challenge_id,
+          phaseId: lifecycle.phase_id,
+          attemptId: lifecycle.attempt_id,
+          finalized: false,
+        };
+      }
+      if (
+        !["CLAIMED", "PROCESSING"].includes(breach.status) ||
+        lifecycle.account_status !== "BREACH_PROCESSING" ||
+        lifecycle.attempt_status !== "ACTIVE" ||
+        lifecycle.phase_status !== "ACTIVE" ||
+        lifecycle.challenge_status !== "ACTIVE"
+      ) {
+        throw new ChallengeRiskError(
+          "CHALLENGE_BREACH_FINALIZATION_CONFLICT",
+          "Challenge breach lifecycle cannot be finalized from its current state",
+        );
+      }
+
+      const failureReason = breach.rule_type;
+      const account = await transaction.query(
+        `UPDATE trading_accounts
+            SET status = 'FAILED', lock_reason = $2, balance = $3, equity_snapshot = $4,
+                updated_at = $5, closed_at = $5, version = version + 1
+          WHERE id = $1 AND status = 'BREACH_PROCESSING' AND version = $6`,
+        [
+          proof.tradingAccountId,
+          failureReason,
+          proof.finalBalance,
+          proof.finalEquity,
+          proof.finalizedAt,
+          toBigInt(lifecycle.account_version).toString(),
+        ],
+      );
+      const attempt = await transaction.query(
+        `UPDATE challenge_phase_attempts
+            SET status = 'FAILED', failed_at = $2, failure_reason = $3, version = version + 1
+          WHERE id = $1 AND status = 'ACTIVE' AND version = $4`,
+        [
+          lifecycle.attempt_id,
+          proof.finalizedAt,
+          failureReason,
+          toBigInt(lifecycle.attempt_version).toString(),
+        ],
+      );
+      const phase = await transaction.query(
+        `UPDATE challenge_phases SET status = 'FAILED'
+          WHERE id = $1 AND status = 'ACTIVE'`,
+        [lifecycle.phase_id],
+      );
+      const challenge = await transaction.query(
+        `UPDATE challenges SET status = 'FAILED', failed_at = $2, version = version + 1
+          WHERE id = $1 AND status = 'ACTIVE' AND version = $3`,
+        [
+          lifecycle.challenge_id,
+          proof.finalizedAt,
+          toBigInt(lifecycle.challenge_version).toString(),
+        ],
+      );
+      const finalized = await transaction.query<BreachRow>(
+        `UPDATE risk_breaches SET status = 'FINALIZED', finalized_at = $2
+          WHERE id = $1 AND status IN ('CLAIMED', 'PROCESSING')
+        RETURNING id, trading_account_id, lifecycle_version, breach_key, rule_type, status,
+                  evidence, detected_at, finalized_at`,
+        [proof.riskBreachId, proof.finalizedAt],
+      );
+      if (
+        account.rowCount !== 1 ||
+        attempt.rowCount !== 1 ||
+        phase.rowCount !== 1 ||
+        challenge.rowCount !== 1 ||
+        finalized.rowCount !== 1
+      ) {
+        throw new ChallengeRiskError(
+          "CHALLENGE_BREACH_FINALIZATION_CONFLICT",
+          "Challenge lifecycle changed during breach finalization",
+        );
+      }
+      await appendOutbox(transaction, {
+        eventType: "ChallengeFailed",
+        aggregateType: "Challenge",
+        aggregateId: lifecycle.challenge_id,
+        payload: {
+          challengeId: lifecycle.challenge_id,
+          phaseId: lifecycle.phase_id,
+          attemptId: lifecycle.attempt_id,
+          tradingAccountId: proof.tradingAccountId,
+          riskBreachId: proof.riskBreachId,
+          failureClassification: failureReason,
+          failedAt: proof.finalizedAt.toISOString(),
+        },
+        occurredAt: proof.finalizedAt,
+      });
+      const finalizedRow = finalized.rows[0];
+      if (finalizedRow === undefined) {
+        throw new ChallengeRiskError("CHALLENGE_BREACH_NOT_FOUND", "Finalized breach is missing");
+      }
+      return {
+        breach: breachRecord(finalizedRow),
+        challengeId: lifecycle.challenge_id,
+        phaseId: lifecycle.phase_id,
+        attemptId: lifecycle.attempt_id,
+        finalized: true,
+      };
+    });
+  }
+
+  async findRecoverable(): Promise<readonly RecoverableChallengeBreach[]> {
+    const result = await this.database.query<RecoveryRow>(
+      `SELECT rb.id, rb.trading_account_id, rb.lifecycle_version, rb.breach_key,
+              rb.rule_type, rb.status, rb.evidence, rb.detected_at, rb.finalized_at,
+              c.id AS challenge_id, c.status AS challenge_status, c.version AS challenge_version,
+              p.id AS phase_id, p.status AS phase_status,
+              a.id AS attempt_id, a.status AS attempt_status, a.version AS attempt_version,
+              t.status AS account_status, t.version AS account_version, t.purpose
+         FROM trading_accounts t
+         JOIN challenge_phase_attempts a ON a.trading_account_id = t.id
+         JOIN challenge_phases p ON p.id = a.challenge_phase_id
+         JOIN challenges c ON c.id = p.challenge_id
+         JOIN risk_breaches rb ON rb.trading_account_id = t.id
+        WHERE t.purpose = 'CHALLENGE'
+          AND t.status = 'BREACH_PROCESSING'
+          AND rb.status IN ('CLAIMED', 'PROCESSING')
+        ORDER BY rb.detected_at, rb.id`,
+      [],
+    );
+    return result.rows.map((row) => ({
+      breach: breachRecord(row),
+      challengeId: row.challenge_id,
+      phaseId: row.phase_id,
+      attemptId: row.attempt_id,
+      accountVersion: toBigInt(row.account_version),
+    }));
+  }
+}

@@ -3104,3 +3104,29 @@ precedence remains unresolved. Expiry is EXPIRED, not FAILED, and EXPIRED is not
 for reset. An authorized reset applies only to a FAILED phase and creates a new attempt/account with
 the `-R(N-1)` suffix; pricing, payment and free-Admin authorization orchestration remain outside this
 lifecycle slice.
+
+238. Day 15 Challenge Risk Implementation Boundary
+
+Every Day 14 activation now transactionally inserts its Day-1 `daily_risk_states` and
+`drawdown_states` rows before the TradingAccount can commit ACTIVE. Values come from the immutable
+rule snapshot and authoritative starting Balance using Decimal arithmetic: Daily Loss is 2%,
+trailing maximum drawdown is 4%, and exact floor equality is a breach.
+
+Normal broker-day rollover is append-once and uses authoritative boundary evidence:
+`DailyReference = max(EOD Balance, EOD Equity)`. It follows an explicitly configured broker
+calendar with no timezone default. Replays with identical evidence are idempotent; changed evidence
+conflicts, and missing historical boundary evidence fails closed instead of substituting current
+Balance. Stale or unreconciled pricing cannot create a new price-dependent breach.
+
+Only settled trade Balance can invoke the monotonic Challenge high-water update. Floating profit
+does not move HighestBalance. Admin adjustment treatment of Challenge HighestBalance remains
+UNRESOLVED and is not implemented.
+
+A terminal observation claims one lifecycle-wide breach, transitions the TradingAccount to
+`BREACH_PROCESSING`, records all triggered canonical rule IDs, and writes `RiskBreachClaimed` in
+the same transaction. Restart recovery returns that non-finalized work without restoring ACTIVE.
+Day 15 defines an internal future-execution settlement proof boundary; it does not cancel orders,
+liquidate positions, or create fills. Valid proof atomically fails the TradingAccount, Attempt,
+Phase and Challenge, finalizes the RiskBreach, and writes `ChallengeFailed`.
+
+The exact pathological completion-vs-breach precedence remains UNRESOLVED and deferred to Day 16.

@@ -77,6 +77,12 @@ importers:
       '@propfirm/config':
         specifier: workspace:*
         version: link:../../packages/config
+      '@propfirm/database':
+        specifier: workspace:*
+        version: link:../../packages/database
+      '@propfirm/shared':
+        specifier: workspace:*
+        version: link:../../packages/shared
 
   apps/support:
     dependencies:

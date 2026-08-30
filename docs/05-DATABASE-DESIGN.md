@@ -835,18 +835,32 @@ challenge_phase_templates
 
 Historical purchases must reference immutable snapshots.
 
+For the Day 5 tables in sections 58, 64, 87 and 88:
+
+UUID primary keys are application supplied and have no database generation default.
+
+Required timestamps are application-supplied UTC instants and have no implicit now() default.
+
+Day 5 categorical and status fields use text plus CHECK constraints, not PostgreSQL native enums.
+
 58. challenge_products
 
-id uuid PK
-product_version int NOT NULL
-challenge_type ONE_STEP|TWO_STEP|THREE_STEP NOT NULL
+id uuid PK -- application supplied; no DB default
+product_version int NOT NULL CHECK product_version >= 1
+challenge_type text NOT NULL CHECK challenge_type IN ('ONE_STEP', 'TWO_STEP', 'THREE_STEP')
 account_size numeric(24,8) NOT NULL CHECK account_size > 0
 base_price numeric(24,8) NOT NULL CHECK base_price >= 0
-currency text NOT NULL
-status text NOT NULL
-created_at timestamptz NOT NULL
-updated_at timestamptz NOT NULL
+currency text NOT NULL CHECK currency = 'USD'
+status text NOT NULL CHECK status IN ('ACTIVE', 'INACTIVE', 'RETIRED')
+created_at timestamptz NOT NULL -- application supplied; no DB default
+updated_at timestamptz NOT NULL -- application supplied; no DB default
 UNIQUE(challenge_type, account_size, product_version)
+
+Product status meanings:
+
+ACTIVE = available for new challenge purchases
+INACTIVE = unavailable for new purchases, retained and may later be reactivated
+RETIRED = permanently unavailable for new purchases and retained for historical references
 
 59. Current Product Sizes
 
@@ -909,30 +923,38 @@ payments
 
 64. challenge_orders
 
-id uuid PK
+id uuid PK -- application supplied; no DB default
 public_order_id text UNIQUE NOT NULL
-user_id uuid FK users(id)
-challenge_product_id uuid FK challenge_products(id)
+user_id uuid NOT NULL FK users(id) ON DELETE NO ACTION ON UPDATE NO ACTION
+challenge_product_id uuid NOT NULL FK challenge_products(id) ON DELETE NO ACTION ON UPDATE NO ACTION
 product_snapshot jsonb NOT NULL
 base_amount numeric(24,8) NOT NULL CHECK base_amount >= 0
 discount_amount numeric(24,8) NOT NULL DEFAULT 0 CHECK discount_amount >= 0
 final_amount numeric(24,8) NOT NULL CHECK final_amount >= 0
-currency text NOT NULL
-code_application_type NONE|COUPON|AFFILIATE NOT NULL
-status text NOT NULL
-created_at timestamptz NOT NULL
-updated_at timestamptz NOT NULL
+currency text NOT NULL CHECK currency = 'USD'
+code_application_type text NOT NULL CHECK code_application_type IN ('NONE', 'COUPON', 'AFFILIATE')
+status text NOT NULL CHECK status IN ('CREATED', 'AWAITING_PAYMENT', 'PAYMENT_CONFIRMED', 'MISMATCH_REVIEW', 'COMPLETED', 'CANCELLED', 'EXPIRED', 'REFUNDED')
+created_at timestamptz NOT NULL -- application supplied; no DB default
+updated_at timestamptz NOT NULL -- application supplied; no DB default
 completed_at timestamptz NULL
 version bigint NOT NULL DEFAULT 0
 
+Many ChallengeOrders may reference one ChallengeProduct. Every ChallengeOrder must reference one ChallengeProduct and also retain product_snapshot.
+
+challenge_product_id is live identity/reference metadata. product_snapshot is the immutable purchased historical configuration. Updating a ChallengeProduct must not rewrite an existing order snapshot.
+
+USD is the launch challenge catalog/order pricing currency. BTC and USDT are payment assets and are separate from this pricing currency.
+
+A valid zero-dollar/free-coupon order uses status COMPLETED. FREE_COMPLETED is not a ChallengeOrder state.
+
+ChallengeOrder status vocabulary is separate from Payment/provider status vocabulary.
+
 65. Challenge Order Monetary Check
 
-Where possible:
+CHECK discount_amount <= base_amount
+CHECK final_amount = base_amount - discount_amount
 
-discount_amount <= base_amount
-final_amount = base_amount - discount_amount
-
-If financial rounding/config can make a direct CHECK brittle, enforce in domain + transaction and test aggressively.
+Both are canonical database CHECK constraints in addition to the inline nonnegative amount CHECK constraints.
 
 Never let final amount become negative.
 
@@ -1157,32 +1179,38 @@ challenge_reviews
 
 87. challenges
 
-id uuid PK
-user_id uuid FK users(id)
-challenge_order_id uuid FK challenge_orders(id) UNIQUE NOT NULL
-challenge_type text NOT NULL
+id uuid PK -- application supplied; no DB default
+user_id uuid NOT NULL FK users(id) ON DELETE NO ACTION ON UPDATE NO ACTION
+challenge_order_id uuid NOT NULL FK challenge_orders(id) ON DELETE NO ACTION ON UPDATE NO ACTION UNIQUE
+challenge_type text NOT NULL CHECK challenge_type IN ('ONE_STEP', 'TWO_STEP', 'THREE_STEP')
 original_account_size numeric(24,8) NOT NULL
-product_version int NOT NULL
-current_phase_number smallint NOT NULL
-status text NOT NULL
-created_at timestamptz NOT NULL
+product_version int NOT NULL CHECK product_version >= 1
+current_phase_number smallint NOT NULL CHECK current_phase_number BETWEEN 1 AND 3
+status text NOT NULL CHECK status IN ('PENDING_ACTIVATION', 'ACTIVE', 'PENDING_ADMIN_REVIEW', 'HELD', 'RESET_PENDING', 'PASSED', 'FAILED', 'EXPIRED')
+created_at timestamptz NOT NULL -- application supplied; no DB default
 completed_at timestamptz NULL
 failed_at timestamptz NULL
 version bigint NOT NULL DEFAULT 0
+
+PAYMENT_PENDING is not a Challenge status. A Challenge row is created only after confirmed payment or successful zero-dollar order completion.
 
 88. challenge_phases
 
 Logical phase definition within challenge:
 
-id uuid PK
-challenge_id uuid FK challenges(id)
-phase_number smallint NOT NULL
+id uuid PK -- application supplied; no DB default
+challenge_id uuid NOT NULL FK challenges(id) ON DELETE NO ACTION ON UPDATE NO ACTION
+phase_number smallint NOT NULL CHECK phase_number BETWEEN 1 AND 3
 rule_snapshot jsonb NOT NULL
 profit_target_pct numeric(12,8) NOT NULL
-status text NOT NULL
-created_at timestamptz NOT NULL
+status text NOT NULL CHECK status IN ('PENDING', 'ACTIVE', 'PENDING_ADMIN_REVIEW', 'HELD', 'RESET_PENDING', 'PASSED', 'FAILED', 'EXPIRED')
+created_at timestamptz NOT NULL -- application supplied; no DB default
 completed_at timestamptz NULL
 UNIQUE(challenge_id, phase_number)
+
+PAYMENT_PENDING and RESET are not ChallengePhase statuses.
+
+Deadline expiry produces EXPIRED, not FAILED. FAILED remains the terminal failure state for qualifying breach or Admin rejection behavior.
 
 A phase can have multiple reset attempts.
 
@@ -3927,6 +3955,8 @@ challenge_phases(challenge_id, phase_number)
 challenge_phase_attempts(challenge_phase_id, attempt_number DESC)
 challenge_phase_attempts(status, deadline_at)
 challenge_reviews(challenge_phase_attempt_id, created_at DESC)
+
+For the Day 5 tables, retain only indexes created by primary-key/unique constraints plus the explicitly documented challenges(user_id, status) and challenge_phases(challenge_id, phase_number) indexes above. Do not add other non-unique Day 5 operational indexes without concrete service/query-pattern justification.
 
 301. Challenge Admin Review Queue
 

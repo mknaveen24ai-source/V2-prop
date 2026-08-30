@@ -2147,7 +2147,7 @@ then:
 
 validate coupon
 → consume usage
-→ order FREE/COMPLETED
+→ order COMPLETED
 → create challenge immediately
 
 No blockchain payment required.
@@ -3529,22 +3529,66 @@ must be finalized.
 
 Technical implementation alone is not a claim of legal compliance.
 
-335. Canonical Challenge States
+335. Canonical Day 5 Commerce / Challenge States
 
 STATE-CH-001
 
-Recommended challenge/phase lifecycle vocabulary:
+ChallengeProduct:
 
-PAYMENT_PENDING
+ACTIVE
+INACTIVE
+RETIRED
+
+ACTIVE is available for new challenge purchases.
+
+INACTIVE is unavailable for new purchases, remains retained and may later be reactivated.
+
+RETIRED is permanently unavailable for new purchases and remains retained for historical references.
+
+ChallengeOrder:
+
+CREATED
+AWAITING_PAYMENT
+PAYMENT_CONFIRMED
+MISMATCH_REVIEW
+COMPLETED
+CANCELLED
+EXPIRED
+REFUNDED
+
+A valid zero-dollar/free-coupon ChallengeOrder ends as COMPLETED. FREE_COMPLETED is not a separate state.
+
+These ChallengeOrder states do not replace or alter the canonical Payment state vocabulary.
+
+Challenge:
+
+PENDING_ACTIVATION
 ACTIVE
 PENDING_ADMIN_REVIEW
 HELD
+RESET_PENDING
 PASSED
 FAILED
 EXPIRED
-RESET_PENDING
 
-Use domain-specific exact enum consistently.
+ChallengePhase:
+
+PENDING
+ACTIVE
+PENDING_ADMIN_REVIEW
+HELD
+RESET_PENDING
+PASSED
+FAILED
+EXPIRED
+
+PAYMENT_PENDING is not a Challenge or ChallengePhase state. A Challenge is created only after confirmed payment or successful zero-dollar order completion.
+
+RESET is not a ChallengePhase state; use RESET_PENDING where the lifecycle is awaiting reset processing.
+
+ChallengePhase deadline expiry produces EXPIRED, not FAILED. FAILED remains the terminal failure state for qualifying breach or Admin rejection behavior.
+
+Use these exact domain-specific vocabularies consistently. These definitions establish vocabulary and integrity; they do not implement state transitions.
 
 336. Canonical KYC States
 

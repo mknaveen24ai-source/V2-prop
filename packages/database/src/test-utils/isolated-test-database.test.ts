@@ -16,12 +16,28 @@ const maintenancePoolMocks = vi.hoisted(() => ({
   query: vi.fn(),
   release: vi.fn(),
 }));
+const isolatedClientMocks = vi.hoisted(() => ({
+  close: vi.fn(),
+  create: vi.fn(),
+  query: vi.fn(),
+}));
+const migrationMocks = vi.hoisted(() => ({
+  apply: vi.fn(),
+}));
 
 vi.mock("pg", () => ({
   Pool: class MockPool {
     readonly connect = maintenancePoolMocks.connect;
     readonly end = maintenancePoolMocks.end;
   },
+}));
+
+vi.mock("../client/index.js", () => ({
+  createDatabaseClient: isolatedClientMocks.create,
+}));
+
+vi.mock("../migrations/migrate.js", () => ({
+  applyMigrations: migrationMocks.apply,
 }));
 
 const TEST_TOOLING_ENVIRONMENT = {
@@ -42,7 +58,30 @@ describe("isolated test database safety", () => {
       query: maintenancePoolMocks.query,
       release: maintenancePoolMocks.release,
     });
+    maintenancePoolMocks.query.mockImplementation((text: string) =>
+      Promise.resolve({
+        rows:
+          text === "SELECT current_database() AS current_database"
+            ? [{ current_database: "postgres" }]
+            : [],
+      }),
+    );
     maintenancePoolMocks.end.mockResolvedValue(undefined);
+    isolatedClientMocks.close.mockResolvedValue(undefined);
+    isolatedClientMocks.create.mockImplementation((options: { readonly databaseUrl: string }) => {
+      const databaseName = decodeURIComponent(new URL(options.databaseUrl).pathname.slice(1));
+      isolatedClientMocks.query.mockResolvedValue({
+        rows: [{ current_database: databaseName }],
+      });
+
+      return {
+        close: isolatedClientMocks.close,
+        db: {},
+        pool: {},
+        query: isolatedClientMocks.query,
+      };
+    });
+    migrationMocks.apply.mockResolvedValue(undefined);
   });
 
   it("authorizes destructive tooling only when the explicit marker is true", () => {
@@ -114,6 +153,39 @@ describe("isolated test database safety", () => {
       [],
     );
     expect(maintenancePoolMocks.release).toHaveBeenCalledOnce();
+    expect(maintenancePoolMocks.end).toHaveBeenCalledOnce();
+  });
+
+  it("does not drop an isolated database until its application client is closed", async () => {
+    const authorization = authorizeDestructiveTestDatabase(
+      loadTestConfig({ ALLOW_DESTRUCTIVE_TEST_DATABASE: "true" }),
+    );
+    const database = await createIsolatedTestDatabase({
+      authorization,
+      migrationsFolder: "unused",
+    });
+
+    await expect(database.destroy()).rejects.toThrow(
+      "Isolated test database client must be closed before database destruction",
+    );
+    expect(
+      maintenancePoolMocks.query.mock.calls.some(([text]) =>
+        String(text).startsWith("DROP DATABASE"),
+      ),
+    ).toBe(false);
+
+    await database.close();
+    await database.destroy();
+
+    const dropCall = maintenancePoolMocks.query.mock.calls.find(([text]) =>
+      String(text).startsWith("DROP DATABASE"),
+    );
+    const dropCallOrder = maintenancePoolMocks.query.mock.invocationCallOrder.find(
+      (_, index) => maintenancePoolMocks.query.mock.calls[index] === dropCall,
+    );
+
+    expect(dropCall?.[0]).toBe(`DROP DATABASE "${database.databaseName}"`);
+    expect(isolatedClientMocks.close.mock.invocationCallOrder[0]).toBeLessThan(dropCallOrder ?? 0);
     expect(maintenancePoolMocks.end).toHaveBeenCalledOnce();
   });
 

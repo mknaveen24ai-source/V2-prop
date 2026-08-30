@@ -637,14 +637,22 @@ At launch:
 
 one active SUPER_ADMIN
 
+Day 9 physical policy:
+
+required UUID identifiers are application supplied with no database default
+
+required timestamps are application supplied with no database default
+
+role and status use TEXT + CHECK, not PostgreSQL native enums
+
 Schema:
 
 id uuid PK
 email_normalized text UNIQUE NOT NULL
 email_original text NOT NULL
 display_name text NOT NULL
-role text NOT NULL CHECK role = 'SUPER_ADMIN'
-status text NOT NULL
+role text NOT NULL CHECK role IN ('SUPER_ADMIN')
+status text NOT NULL CHECK status IN ('ACTIVE', 'SUSPENDED', 'DEACTIVATED')
 token_version bigint NOT NULL DEFAULT 1
 two_factor_enabled boolean NOT NULL DEFAULT false
 totp_secret_encrypted text NULL
@@ -666,7 +674,7 @@ If later multiple SUPER_ADMIN identities become allowed, update Product/RBAC doc
 
 44. admin_credentials
 
-admin_id uuid PK FK admin_identities(id)
+admin_id uuid PK FK admin_identities(id) ON DELETE NO ACTION ON UPDATE NO ACTION
 password_hash text NOT NULL
 password_changed_at timestamptz NOT NULL
 created_at timestamptz NOT NULL
@@ -677,11 +685,11 @@ updated_at timestamptz NOT NULL
 Same rotating-session pattern as Trader, but separate FK and storage:
 
 id uuid PK
-admin_id uuid FK admin_identities(id)
+admin_id uuid NOT NULL FK admin_identities(id) ON DELETE NO ACTION ON UPDATE NO ACTION
 device_id text NULL
 refresh_family_id uuid NOT NULL
 refresh_secret_hash text NOT NULL
-rotation_counter bigint NOT NULL
+rotation_counter bigint NOT NULL DEFAULT 0
 token_version bigint NOT NULL
 created_ip inet NULL
 last_ip inet NULL
@@ -698,13 +706,31 @@ version bigint NOT NULL DEFAULT 0
 46. admin_totp_recovery_codes
 
 id uuid PK
-admin_id uuid FK admin_identities(id)
+admin_id uuid NOT NULL FK admin_identities(id) ON DELETE NO ACTION ON UPDATE NO ACTION
 code_hash text UNIQUE NOT NULL
 created_at timestamptz NOT NULL
 used_at timestamptz NULL
 revoked_at timestamptz NULL
 
 Never store plaintext recovery codes.
+
+46A. Day 9 Admin Identity Foundation Lock
+
+Day 9 persistence is exactly four tables: `admin_identities`, `admin_credentials`, `admin_sessions` and `admin_totp_recovery_codes`. It adds only migration `0006_admin-identity-foundation`; Support identity, security-event and Admin re-authentication persistence remain deferred.
+
+All required UUIDs and required timestamps are application supplied. No UUID-generation or current-time database defaults are permitted. `admin_sessions.idle_expires_at` is intentionally NOT NULL because Admin session security is stricter than Trader session policy.
+
+The exact Day 9 physical index set, including PK/UNIQUE backing indexes, is:
+
+`admin_identities`: PK(id), UNIQUE(email_normalized)
+
+`admin_credentials`: PK(admin_id)
+
+`admin_sessions`: PK(id), (`admin_id`, `revoked_at`, `expires_at`), (`refresh_family_id`), (`admin_id`, `last_active_at` DESC)
+
+`admin_totp_recovery_codes`: PK(id), UNIQUE(code_hash), (`admin_id`, `used_at`, `revoked_at`)
+
+No other Day 9 indexes are authorized. The one-active-SUPER_ADMIN launch rule remains a controlled-provisioning and application/database-safe transaction invariant; Day 9 adds no singleton trigger or schema mechanism.
 
 47. TOTP Secret Storage
 
@@ -1303,7 +1329,7 @@ created_at timestamptz NOT NULL
 
 Challenge review remains deferred and is not implemented by Day 7.
 
-It also remains deferred from Day 8. The Domain Model currently identifies the review owner as `ChallengePhaseId`, while this database sketch identifies `challenge_phase_attempt_id`, and `admin_identities` does not yet exist. A later challenge-review/Admin persistence lock must resolve both prerequisites. Do not add `challenge_reviews` to Day 8.
+It also remains deferred from Day 8 and Day 9. The canonical owner is the exact `ChallengePhaseAttempt` whose timed trading, eligibility and risk evidence was reviewed, so future physical persistence uses only `challenge_phase_attempt_id → challenge_phase_attempts(id)`. Do not add dual ChallengePhase/ChallengePhaseAttempt ownership, and do not create `challenge_reviews` in Day 9.
 
 94. Current Review
 

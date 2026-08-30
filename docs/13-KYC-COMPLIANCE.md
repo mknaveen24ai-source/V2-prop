@@ -1,11 +1,11 @@
 13 — KYC & Compliance
 
 Project: PropFirm V2
-Launch Mode: Manual in-platform KYC
+Architecture: Permanent manual in-platform KYC
 KYC Trigger: Final challenge phase approved OR Competition real cash prize entitlement
 Funded Activation: Blocked until KYC = APPROVED
 Competition Cash Payout: Blocked until KYC = APPROVED
-Third-Party KYC Provider: Not required at launch
+External KYC Verification Provider: Forbidden unless Product Requirements is explicitly changed
 Primary Reviewer: SUPER_ADMIN
 Support Access: Status/context only by default; no raw documents
 Storage: Private StorageProvider objects + PostgreSQL metadata
@@ -26,7 +26,7 @@ support resubmission without destroying history
 surface duplicate-identity/fraud signals
 protect sensitive documents and PII
 create auditable Admin decisions
-support future KycProvider integration
+keep verification permanently inside the authenticated application/domain workflow
 avoid unnecessary KYC friction before a trader reaches Funded eligibility
 
 It must not become:
@@ -44,6 +44,14 @@ KYC begins only after:
 Final Challenge Phase
 → SUPER_ADMIN APPROVE
 → KYC REQUIRED
+
+or:
+
+Competition finalized
+→ REAL cash-prize entitlement
+→ KYC REQUIRED
+
+Competition KYC does not create, require or fabricate a Challenge.
 
 Rule:
 
@@ -126,11 +134,14 @@ RESUBMISSION_REQUIRED
 APPROVED
 REJECTED
 
-These states must remain synchronized with Domain Model, API Contracts and Database Design.
+`NOT_REQUIRED` is the derived read-model/domain absence state: no `kyc_cases` row exists. Persisted
+`kyc_cases.status` begins at `REQUIRED` and contains only the other six states. These semantics must
+remain synchronized with Domain Model, API Contracts and Database Design.
 
 9. NOT_REQUIRED
 
-Used before the Trader reaches final Challenge approval.
+Used before the Trader reaches final Challenge approval or a Competition REAL cash-prize
+entitlement. It is not physically stored on a KYC case.
 
 No KYC submission UI should be required.
 
@@ -260,17 +271,17 @@ expiry date where applicable
 date of birth
 name
 
-Do not store unnecessary extracted fields merely because OCR/provider can return them.
+Do not store unnecessary extracted fields merely because OCR tooling can return them.
 
 21. Selfie
 
 Selfie supports identity/liveness/manual visual comparison.
 
-At manual launch:
+In the permanent manual workflow:
 
 SUPER_ADMIN reviews selfie against identity document
 
-Do not claim automated biometric/liveness verification unless such a provider/tool is actually integrated.
+Do not claim automated biometric/liveness verification. The KYC decision remains manual.
 
 22. Proof of Address
 
@@ -372,7 +383,8 @@ Recommended submission snapshot:
 Case ID
 Submission Number
 User ID
-Source Challenge
+Trigger Type
+Source Challenge when Trigger Type = CHALLENGE
 Profile identity values
 DOB
 Address
@@ -666,7 +678,7 @@ High Risk / Fraud Linked
 Oldest First
 Recently Submitted
 
-At launch there is only one SUPER_ADMIN, so assignment may remain simple.
+Only `SUPER_ADMIN` may review, so assignment remains within that authority.
 
 61. Review Queue Columns
 
@@ -678,7 +690,7 @@ Country
 Submitted At
 Waiting Time
 Submission Number
-Source Challenge
+Trigger Type / Source Challenge when applicable
 KYC Status
 Duplicate Identity Flag
 Fraud Flag
@@ -698,7 +710,7 @@ Has Duplicate Signal
 Has Fraud Case
 Age Flag
 Document Type Missing
-Source Challenge Model
+Trigger Type / Source Challenge model
 Account Size
 Prior Resubmission
 Prior Rejection
@@ -1187,25 +1199,21 @@ subject to security/audit.
 
 107. No Other Admin Roles
 
-At launch there is no:
+There is no:
 
 KYC_ADMIN
 COMPLIANCE_OFFICER
 RISK_ADMIN
 
-role.
+role with KYC review authority.
 
 Only SUPER_ADMIN performs review.
 
-108. Future Role Expansion
+108. Review Authority Lock
 
-If operations later need specialized KYC reviewers:
-
-update Product/RBAC first
-define least-privilege permission set
-update audit model
-
-Do not silently add roles in code.
+Only `SUPER_ADMIN` may approve, reject or request KYC resubmission. `SUPPORT_AGENT` cannot review
+KYC and cannot read unrestricted raw KYC documents. Changing reviewer authority requires an
+explicit Product/RBAC decision before implementation.
 
 109. Age Policy
 
@@ -1321,8 +1329,6 @@ Possible future interface:
 
 ComplianceScreeningProvider
 
-or KycProvider extension.
-
 Must normalize:
 
 screening type
@@ -1344,81 +1350,55 @@ unless compliance policy explicitly defines automatic action.
 
 Do not add these statuses to Trader-facing UI unless a real process exists and legal/compliance approves messaging.
 
-123. KycProvider Boundary
+123. Permanent Manual KYC Boundary
 
-Maintain:
+KYC verification is permanently owned by the in-platform application/domain workflow. The
+`KycProvider` and `ManualKycProvider` concepts are forbidden, as are external KYC SDKs, provider
+applicant/session/result fields, provider webhooks, polling, provider reconciliation and provider
+secrets. Do not preserve vendor optionality.
 
-KycProvider
+124. Storage Boundary
 
-for future third-party integration.
+`StorageProvider` is not a KYC verification provider. It stores government-ID, selfie and
+proof-of-address files in private object storage. PostgreSQL stores encrypted PII, metadata and
+private object references only; never raw bytes, base64, public URLs or signed URLs.
 
-124. Manual Provider
+125. Manual Workflow
 
-Launch implementation may use:
+Trader finalizes a versioned evidence submission
+→ application places the case under review
+→ `SUPER_ADMIN` reads authorized private evidence
+→ one authoritative decision is appended for the exact submission
+→ application transaction updates current `kyc_cases` state.
 
-ManualKycProvider
+126. Manual Decision Authority
 
-or equivalent internal service abstraction.
+Only `SUPER_ADMIN` may `APPROVE`, `REJECT` or `REQUEST_RESUBMISSION`. The internal review reason is
+not returned to the Trader by default. Customer-facing explanations use `customer_safe_reason` and
+actionable `required_corrections`.
 
-It does not call an external vendor.
+127. Funded and Competition Authority
 
-125. Future KycProvider Interface
+Manual KYC approval clears only the relevant eligibility gate. It does not directly create or
+activate a Funded account, select a Funded mode or pay a Competition prize.
 
-Conceptual:
+128. No KYC Verification Webhook
 
-createApplicant()
-createVerificationSession()
-getVerificationResult()
-handleWebhook()
-getDocumentStatus()
+There is no KYC provider webhook, provider event deduplication or provider state mapping. Ordinary
+request idempotency, optimistic concurrency, audit and outbox rules still apply to the internal
+workflow.
 
-Exact interface depends on selected provider later.
+129. Review Race Safety
 
-126. Provider Normalization
+One finalized submission receives one authoritative review. A resubmission is a new immutable
+submission number and receives its own review. The future review transaction locks the case and
+rejects stale or duplicate decisions.
 
-External provider states must be mapped into platform-normalized KYC states/signals.
+130. Internal KYC System or Storage Outage
 
-Do not leak vendor-specific status throughout domain.
-
-127. Provider Is Not Final Funded Authority
-
-Even with a third-party provider:
-
-provider result
-→ platform KYC workflow
-→ platform funded gate
-
-Provider does not directly activate Funded.
-
-128. Provider Webhook Security
-
-If provider added:
-
-validate signature/token
-idempotency
-timestamp/replay protection where supported
-normalize event
-persist evidence
-
-129. Provider Duplicate Event
-
-Must not create duplicate:
-
-review
-state transition
-notification
-Funded activation
-
-130. Provider Outage
-
-If future KYC provider unavailable:
-
-do not fake approval
-do not lose submission
-surface provider state
-retry/reconcile
-
-Manual fallback requires explicit operational policy.
+Preserve approved state, do not fake approval, do not lose finalized submissions, fail private
+document access closed, surface temporary unavailability and reconcile database document references
+with private object storage after recovery.
 
 131. Data Protection
 
@@ -1612,11 +1592,9 @@ kyc_cases
 kyc_submissions
 kyc_documents
 kyc_reviews
-identity_link_signals
-fraud_case links
-audit_records
 
-Exact schema is owned by Database Design.
+Day 11 creates exactly these four application tables. Identity/fraud signals and general audit
+records are outside the Day 11 schema slice. Exact schema is owned by Database Design.
 
 149. kyc_cases
 
@@ -1624,14 +1602,17 @@ Conceptual fields:
 
 id
 userId
-sourceChallengeId
+triggerType
+sourceChallengeId nullable
 status
-requiredAt
 createdAt
 submittedAt
 reviewedAt
-currentSubmissionId
 version
+
+Persisted status excludes `NOT_REQUIRED`. The trigger/source CHECK requires CHALLENGE with an exact
+Challenge source or COMPETITION with no Challenge source. There is no `UNIQUE(userId)` lifetime
+cardinality constraint.
 
 150. kyc_submissions
 
@@ -1640,20 +1621,23 @@ Conceptual:
 id
 kycCaseId
 submissionNumber
-identity snapshot
-DOB protected
-address protected
-country
-phone protected
+firstNameEncrypted
+lastNameEncrypted
+dateOfBirthEncrypted
+residentialAddressEncrypted
+countryCode
+phoneEncrypted
 submittedAt
-schemaVersion
+
+All structured identity fields except normalized `countryCode` are opaque encrypted text at the
+database boundary. A row represents only a finalized immutable evidence snapshot.
 
 151. kyc_documents
 
 Conceptual:
 
 id
-submissionId
+kycSubmissionId
 documentType
 storageObjectRef
 contentType
@@ -1661,6 +1645,10 @@ sizeBytes
 checksum
 scanStatus
 uploadedAt
+
+Document type is exactly `GOVERNMENT_ID`, `SELFIE` or `PROOF_OF_ADDRESS`; size is positive. Multiple
+documents of one type are allowed. `scanStatus` remains open nullable text. `storageObjectRef` is a
+private reference, never a public/signed URL or raw file payload.
 
 152. kyc_reviews
 
@@ -1673,7 +1661,13 @@ adminId
 decision
 internalReason
 customerSafeReason
+requiredCorrections
 createdAt
+
+`UNIQUE(submissionId)` enforces one authoritative review for an exact submission. History across
+later submission versions remains append-oriented. `internalReason` is required and is not exposed
+to the Trader by default; `customerSafeReason` is nullable and `requiredCorrections` defaults to an
+empty JSON array. The application validates customer-safe reason/correction requirements.
 
 153. Identity-Link Signals
 
@@ -1786,7 +1780,7 @@ KYC_REJECTED
 
 163. KYC Required Notification
 
-After final Challenge approval:
+After final Challenge approval or Competition REAL cash-prize entitlement:
 
 in-app
 email
@@ -2173,6 +2167,7 @@ Name
 Email
 KYC Case ID
 Source Challenge ID
+Trigger Type
 
 Do not expose raw document number in broad search by default.
 
@@ -2247,7 +2242,7 @@ Never reuse Admin KYC DTO and hide fields in React.
 
 Important:
 
-one KYC case per qualifying funded lineage/user policy
+one current KYC case per lifecycle policy, enforced later by a locking application transaction
 submission numbers unique per case
 submitted version immutable
 document belongs to one submission
@@ -2258,7 +2253,8 @@ duplicate identity signal does not auto-ban
 
 216. One KYC Case Scope
 
-Current product appears user/final-challenge driven.
+Current product is user-driven and may be triggered by final Challenge approval or Competition REAL
+cash-prize entitlement.
 
 Exact rule for reusing one approved KYC across future funded accounts should be defined by Product/Compliance if not already explicit.
 
@@ -2299,7 +2295,7 @@ Mark as TBD.
 KYC reconciliation should verify:
 
 case current status
-current submission
+latest finalized submission
 review history
 document references
 Funded gate state
@@ -2753,7 +2749,7 @@ Complete when:
 
 KYC is not required at registration;
 
-KYC starts only after final Challenge approval;
+KYC starts only after final Challenge approval or Competition REAL cash-prize entitlement;
 
 required data matches Product Requirements;
 
@@ -2761,7 +2757,7 @@ Funded activation is impossible before KYC APPROVED;
 
 manual Admin review works;
 
-third-party KYC is not mandatory.
+permanent manual-only KYC contains no external verification provider.
 
 270. Acceptance Criteria — Lifecycle
 
@@ -2885,9 +2881,9 @@ KYC queue health is observable.
 
 277. Explicit Non-Goals at Launch
 
-Do not introduce without approval:
+Do not introduce without an explicit Product Requirements change:
 
-mandatory third-party KYC vendor
+external KYC verification provider
 automated face recognition database
 biometric identity graph
 automatic sanctions clearance without provider/process
@@ -2968,9 +2964,9 @@ Do not silently implement whichever is easier.
 
 282. Final KYC Principle
 
-The canonical launch flow is:
+The canonical permanent manual flow is:
 
-Final Challenge Approved
+Final Challenge Approved OR Competition REAL cash-prize entitlement
 → KYC REQUIRED
 → Trader Submits
 → Manual SUPER_ADMIN Review

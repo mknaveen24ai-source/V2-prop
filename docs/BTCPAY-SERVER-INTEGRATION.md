@@ -681,7 +681,8 @@ DEGRADED
 UNAVAILABLE
 UNKNOWN
 
-An Email/KYC provider failure does not determine BTCPay health and vice versa.
+An EmailProvider or internal KYC/private-storage failure does not determine BTCPay health and vice
+versa. KYC has no external verification-provider dependency.
 
 45. API Readiness
 

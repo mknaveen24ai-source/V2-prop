@@ -1984,6 +1984,10 @@ Exact upload flow depends on StorageProvider.
 
 140. KYC Case DTO
 
+Before KYC is required, no physical KYC case exists; the read model returns `NOT_REQUIRED`. A
+persisted case begins at `REQUIRED` and is triggered by final Challenge approval or a finalized
+Competition REAL cash-prize entitlement.
+
 {
   "data": {
     "status": "REQUIRED",
@@ -2996,7 +3000,8 @@ GET  /admin/kyc/:caseId/documents/:documentId/access
 
 {
   "decision": "REQUEST_RESUBMISSION",
-  "reason": "Proof of address is unreadable.",
+  "reason": "Internal review rationale not returned to the Trader by default.",
+  "customerSafeReason": "Please upload a readable proof of address.",
   "requiredCorrections": [
     "PROOF_OF_ADDRESS"
   ]
@@ -3007,6 +3012,10 @@ Supported decisions:
 APPROVE
 REJECT
 REQUEST_RESUBMISSION
+
+Only `SUPER_ADMIN` may perform this action. `reason` is internal review intelligence and must not
+appear in Trader DTOs by default. `customerSafeReason` is the Trader-safe explanation and
+`requiredCorrections` contains customer-actionable correction instructions where applicable.
 
 215. KYC Admin Filters
 
@@ -3938,7 +3947,9 @@ External providers use separate dedicated routes:
 POST /api/v1/webhooks/payments/btcpay
 POST /api/v1/webhooks/resend
 POST /webhooks/payouts/:provider
-POST /webhooks/kyc/:provider
+
+KYC has no provider webhook. Its permanent manual workflow uses authenticated Trader submission
+and `SUPER_ADMIN` review routes plus private `StorageProvider` document access.
 
 Canonical BTCPay Server inbound route:
 POST /api/v1/webhooks/payments/btcpay

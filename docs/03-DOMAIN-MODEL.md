@@ -1975,14 +1975,16 @@ Properties:
 
 KycCaseId
 UserId
-SourceChallengeId
+TriggerType = CHALLENGE | COMPETITION
+SourceChallengeId? (required for CHALLENGE; absent for COMPETITION)
 Status
+CreatedAt
 SubmittedAt?
 ReviewedAt?
+Version
 
-States:
+Persisted states:
 
-NOT_REQUIRED
 REQUIRED
 SUBMITTED
 UNDER_REVIEW
@@ -1992,11 +1994,20 @@ REJECTED
 
 Invariants:
 
-KYC required only after final challenge admin approval.
+`NOT_REQUIRED` is a derived API/read-model absence state: no `KycCase` is persisted before KYC is
+required.
+
+KYC becomes required after final Challenge approval or a finalized Competition REAL cash-prize
+entitlement. Competition KYC does not fabricate a Challenge source.
 
 funded activation blocked until APPROVED.
 
-review action is admin controlled.
+Competition REAL cash payout blocked until APPROVED.
+
+review action is controlled only by `SUPER_ADMIN`.
+
+current aggregate state is mutable through status, latest submitted/reviewed timestamps and
+optimistic Version; submission and review history remain separate.
 
 57. KycSubmission
 
@@ -2004,16 +2015,18 @@ Properties:
 
 KycSubmissionId
 KycCaseId
-DateOfBirth
-ResidentialAddress
-Country
-Phone
-GovernmentIdDocumentRef
-SelfieDocumentRef
-ProofOfAddressDocumentRef
+SubmissionNumber
+FirstNameEncrypted
+LastNameEncrypted
+DateOfBirthEncrypted
+ResidentialAddressEncrypted
+CountryCode
+PhoneEncrypted
 SubmittedAt
 
-Sensitive object data is stored through StorageProvider; DB keeps secure references + metadata.
+Documents are separate `KycDocument` rows with type, private StorageProvider object reference,
+content type, size, optional checksum/scan status and upload time. Multiple documents of the same
+type are valid.
 
 A resubmission creates a new submission/version rather than destroying historical review evidence.
 
@@ -2026,7 +2039,9 @@ KycCaseId
 SubmissionId
 AdminId
 Decision
-Reason
+Reason (internal rationale)
+CustomerSafeReason?
+RequiredCorrections
 CreatedAt
 
 Decision:
@@ -2034,6 +2049,9 @@ Decision:
 APPROVE
 REJECT
 REQUEST_RESUBMISSION
+
+One exact submission receives one authoritative review. A resubmission creates a new submission,
+which may receive its own review. Internal `Reason` is not returned to the Trader by default.
 
 59. Competition Context
 

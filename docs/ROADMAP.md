@@ -483,7 +483,6 @@ Create
 MarketDataProvider
 PaymentProvider
 PayoutProvider
-KycProvider
 EmailProvider
 StorageProvider
 SmsProvider
@@ -494,7 +493,6 @@ First Implementations
 MockMarketDataProvider
 MockPaymentProvider
 MockPayoutProvider
-ManualKycProvider
 MockEmailProvider
 Local/TestStorageProvider
 MockEconomicCalendarProvider
@@ -1660,11 +1658,14 @@ Possible future additions:
 
 secondary market provider
 secondary payout provider
-automated KYC provider
 SMS provider
 backup email provider
 
 Provider interfaces already prepare for this.
+
+KYC is intentionally excluded from provider expansion. Its permanent architecture is the
+in-platform manual workflow reviewed only by `SUPER_ADMIN`; `StorageProvider` continues to hold
+private document objects.
 
 63. Phase 60 — Additional Admin Roles
 
@@ -1761,7 +1762,7 @@ Kafka
 Elasticsearch
 Graph database
 Native mobile app
-Automatic KYC provider requirement
+External KYC verification provider (forbidden by the permanent manual KYC decision)
 Automatic fraud bans
 
 69. Suggested Milestone Groups

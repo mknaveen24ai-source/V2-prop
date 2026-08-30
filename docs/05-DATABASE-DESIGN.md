@@ -2862,7 +2862,14 @@ Do not perform these as unrelated writes.
 
 191. KYC Domain
 
-KYC data is sensitive.
+Day 11 permanent manual KYC persistence is exactly four tables in migration
+`0008_manual-kyc-foundation`: `kyc_cases`, `kyc_submissions`, `kyc_documents` and `kyc_reviews`.
+The migration chain contains nine migrations and 40 application tables after Day 11. These four
+tables have exactly seven `ON DELETE NO ACTION ON UPDATE NO ACTION` foreign keys and ten physical
+indexes (including PK and UNIQUE backing indexes).
+
+KYC is permanently manual-only. No KYC verification-provider fields or external-vendor persistence
+belong in this schema. KYC data is sensitive.
 
 Database stores:
 
@@ -2877,14 +2884,24 @@ not raw file blobs.
 
 id uuid PK
 user_id uuid FK users(id)
-source_challenge_id uuid FK challenges(id)
+trigger_type text NOT NULL CHECK CHALLENGE|COMPETITION
+source_challenge_id uuid NULL FK challenges(id)
 status text NOT NULL
 created_at timestamptz NOT NULL
 submitted_at timestamptz NULL
 reviewed_at timestamptz NULL
 version bigint NOT NULL DEFAULT 0
 
-Use one active case according to KYC lifecycle rules.
+Persisted statuses are exactly `REQUIRED`, `SUBMITTED`, `UNDER_REVIEW`,
+`RESUBMISSION_REQUIRED`, `APPROVED` and `REJECTED`. `NOT_REQUIRED` is the absence of a row and may
+exist only in a derived domain/API read model.
+
+The structural source CHECK requires CHALLENGE with a non-null exact Challenge source, or
+COMPETITION with a null Challenge source. Day 11 has no Competition parent table and does not
+invent an opaque Competition ID or fake Challenge.
+
+Do not add `UNIQUE(user_id)`. Application transactions later lock the relevant User/current-case
+creation boundary and enforce one current case according to lifecycle rules.
 
 193. kyc_submissions
 
@@ -2899,6 +2916,11 @@ country_code text NOT NULL
 phone_encrypted text NOT NULL
 submitted_at timestamptz NOT NULL
 UNIQUE(kyc_case_id, submission_number)
+CHECK(submission_number >= 1)
+
+Only finalized immutable evidence snapshots are stored. Resubmission appends the next case-local
+submission number; allocation is serialized by locking `kyc_cases`, never by an unprotected
+`MAX(...) + 1`.
 
 194. KYC Document Metadata
 
@@ -2916,11 +2938,16 @@ checksum text NULL
 scan_status text NULL
 uploaded_at timestamptz NOT NULL
 
+`document_type` is checked to `GOVERNMENT_ID|SELFIE|PROOF_OF_ADDRESS`; `size_bytes` must be greater
+than zero. Multiple documents of one type are allowed. `scan_status` remains open nullable text.
+
 195. No KYC BLOBs
 
-Do not store large KYC files in PostgreSQL bytea at launch.
+Do not store KYC files in PostgreSQL `bytea`, base64, public URLs, signed URLs or original payload
+columns.
 
-Use private object storage.
+Use private `StorageProvider` object references only. Original filenames must not become object
+keys.
 
 196. kyc_reviews
 
@@ -2932,7 +2959,27 @@ submission_id uuid FK
 admin_id uuid FK
 decision APPROVE|REJECT|REQUEST_RESUBMISSION NOT NULL
 reason text NOT NULL
+customer_safe_reason text NULL
+required_corrections jsonb NOT NULL DEFAULT '[]'::jsonb
 created_at timestamptz NOT NULL
+
+`UNIQUE(submission_id)` permits one authoritative decision for an exact finalized submission.
+`reason` is internal review rationale and is not exposed to the Trader by default;
+`customer_safe_reason` and `required_corrections` carry customer-actionable information. Review
+history is append-oriented across submission versions.
+
+All four UUID primary keys and all required timestamps are application supplied. No Day 11 UUID or
+timestamp has a database default. Apart from `kyc_cases.version = 0` and
+`kyc_reviews.required_corrections = []`, there are no Day 11 defaults and no triggers.
+
+The seven foreign keys are: `kyc_cases.user_id -> users.id`,
+`kyc_cases.source_challenge_id -> challenges.id`,
+`kyc_submissions.kyc_case_id -> kyc_cases.id`,
+`kyc_documents.kyc_submission_id -> kyc_submissions.id`,
+`kyc_reviews.kyc_case_id -> kyc_cases.id`,
+`kyc_reviews.submission_id -> kyc_submissions.id` and
+`kyc_reviews.admin_id -> admin_identities.id`. Every one uses `ON DELETE NO ACTION ON UPDATE NO
+ACTION`; there are no CASCADE actions or composite review foreign keys.
 
 197. KYC Duplicate Identity
 
@@ -4367,8 +4414,11 @@ Partial active payout index remains mandatory.
 
 kyc_cases(status, submitted_at)
 kyc_cases(user_id, created_at DESC)
-kyc_submissions(kyc_case_id, submission_number DESC)
 kyc_reviews(kyc_case_id, created_at DESC)
+
+The UNIQUE B-tree on `kyc_submissions(kyc_case_id, submission_number)` serves case lookup and a
+backward scan for the highest number, so Day 11 does not add a redundant DESC index. The remaining
+Day 11 explicit index is `kyc_documents(kyc_submission_id)`.
 
 308. Fraud Indexes
 
@@ -5730,7 +5780,7 @@ exact margin formula
 limit-order price-improvement policy
 exact USDT network
 exact crypto confirmation counts
-future KYC provider
+KYC verification-provider persistence (forbidden by the permanent manual-only product decision)
 future advanced cross-account hedging definition
 future public certificate verification
 

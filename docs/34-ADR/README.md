@@ -427,12 +427,17 @@ Examples:
 MarketDataProvider
 PaymentProvider
 PayoutProvider
-KycProvider
 EmailProvider
 StorageProvider
 EconomicCalendarProvider
 
 Do not bind business logic directly to provider SDK.
+
+The KYC-provider portion of the earlier provider-abstraction baseline is superseded by the permanent
+manual KYC product decision. KYC verification is an authenticated application/domain workflow
+reviewed only by `SUPER_ADMIN`; no KYC verification-provider interface, adapter, SDK, webhook,
+polling, reconciliation or provider configuration is authorized. `StorageProvider` remains an
+accepted boundary for private KYC document objects.
 
 18. Baseline Decision — Plain TypeScript Trading Engine
 

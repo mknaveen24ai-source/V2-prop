@@ -104,7 +104,7 @@ exact crypto confirmations;
 
 exact USDT network;
 
-KYC provider;
+external KYC verification provider (forbidden by the permanent manual KYC lock);
 
 exact provider fee;
 
@@ -1312,13 +1312,18 @@ Provider boundaries:
 MarketDataProvider
 PaymentProvider
 PayoutProvider
-KycProvider
 EmailProvider
 StorageProvider
 SmsProvider
 EconomicCalendarProvider
 
 Raw provider types stop at adapter boundary.
+
+KYC is permanently implemented as the in-platform manual workflow. Do not create a KYC
+verification-provider interface, adapter, webhook, polling/reconciliation path, provider selection
+variable or provider-specific persistence. This prohibition does not apply to `StorageProvider`,
+which stores private KYC document objects while PostgreSQL stores encrypted PII, metadata and
+private object references.
 
 87A. Locked Provider Rule — Incoming PaymentProvider
 

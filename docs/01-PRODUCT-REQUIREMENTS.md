@@ -1069,7 +1069,8 @@ Affiliate payouts remain separate from funded trader payouts.
 
 25. KYC
 
-After final phase approval:
+After final Challenge phase approval, or after a Competition is finalized with a REAL cash-prize
+entitlement:
 
 KYC_REQUIRED
 → SUBMITTED
@@ -1094,7 +1095,14 @@ country,
 
 phone.
 
-Manual in-platform admin review; no third-party KYC dependency required at launch.
+Manual in-platform KYC is the permanent KYC architecture. Only `SUPER_ADMIN` performs review.
+No external KYC verification provider is in current or future product scope unless this Product
+Requirements document is explicitly changed by a new user/product decision. For the current
+product, external KYC verification-provider support is forbidden.
+
+`StorageProvider` remains required for private government-ID, selfie and proof-of-address objects;
+it is not a KYC verification provider. PostgreSQL stores encrypted structured PII, document
+metadata and private storage references, never raw file bytes or permanent public/signed URLs.
 
 26. Competitions
 
@@ -1660,7 +1668,7 @@ no automatic funded scaling approval,
 
 no automatic payouts,
 
-no required third-party KYC provider,
+no external KYC verification provider,
 
 no Kubernetes/Kafka/Elasticsearch/premature microservices requirement.
 

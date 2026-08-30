@@ -694,7 +694,6 @@ Provider categories:
 MarketDataProvider
 PaymentProvider
 PayoutProvider
-KycProvider
 EmailProvider
 StorageProvider
 SmsProvider
@@ -723,6 +722,12 @@ External provider payloads must be normalized before entering domain/application
 Provider-specific types (BTCPay, Resend) stop at their respective adapter boundaries.
 They must not leak into domain entities, API DTOs, or frontend code.
 Raw Resend payload is normalized from unknown -> validated -> internal EmailProvider contract.
+
+KYC is not an external provider category. The API/application/domain workflow owns permanent
+manual KYC review, with `SUPER_ADMIN` as the only reviewer. `StorageProvider` remains an
+infrastructure boundary for private KYC document objects; PostgreSQL holds only encrypted PII,
+metadata and private object references. Do not introduce KYC vendor SDKs, adapters, webhooks,
+polling, provider reconciliation, provider secrets or provider fields.
 
 6.4 packages/shared
 
@@ -1566,13 +1571,10 @@ USDT chain specifics (USDT BTCPay integration TBD until staging),
 
 provider webhook payload fields.
 
-30. KYC Provider Boundary
+30. Permanent Manual KYC Boundary
 
-Initial implementation:
-
-Manual in-platform KYC
-
-Architecture still uses a KYC abstraction so a provider can be added later.
+KYC is a permanent in-platform manual application/domain workflow. There is no KYC verification
+provider abstraction and no future provider optionality.
 
 KYC file storage must not be stored as giant blobs in normal relational rows.
 
@@ -1587,6 +1589,8 @@ secure object reference,
 review status,
 
 audit events.
+
+Only `SUPER_ADMIN` may review. StorageProvider is not a KYC verification provider.
 
 31. Storage Provider
 

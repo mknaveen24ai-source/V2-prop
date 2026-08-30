@@ -13,8 +13,6 @@ one payment-provider SDK;
 
 one market-data vendor;
 
-one KYC vendor;
-
 one email vendor;
 
 one storage vendor;
@@ -32,7 +30,6 @@ Launch/future provider interfaces:
 MarketDataProvider
 PaymentProvider
 PayoutProvider
-KycProvider
 EmailProvider
 StorageProvider
 SmsProvider
@@ -51,7 +48,6 @@ packages/providers/
 │   ├── mock/
 │   └── btcpay-server/
 ├── payouts/
-├── kyc/
 ├── email/
 ├── storage/
 ├── sms/
@@ -601,49 +597,28 @@ reconcile provider reference
 
 before retrying.
 
-39. KycProvider
+39. Permanent Manual KYC Is Not a Provider
 
-Current launch mode is manual in-platform KYC.
+KYC verification is permanently an in-platform application/domain workflow reviewed only by
+`SUPER_ADMIN`. The `KycProvider` and `ManualKycProvider` concepts are forbidden. Do not create an
+external KYC SDK/adapter, applicant/session/result contract, status mapping, webhook, polling,
+provider reconciliation, provider secrets or provider persistence fields.
 
-Therefore the initial KycProvider may be:
+40. Manual KYC Responsibilities
 
-ManualKycProvider
+The authenticated application workflow owns finalized submission versioning, transition legality,
+review authorization, stale-decision protection, customer-safe reasons, audit and downstream
+eligibility gates. These are business rules, not provider normalization.
 
-Future third-party provider can replace/augment it.
+41. Manual KYC State
 
-40. KycProvider Responsibilities
-
-Normalize:
-
-submission result;
-
-verification state;
-
-provider case reference;
-
-document status;
-
-identity flags;
-
-review signals.
-
-Final funded activation remains an internal business decision.
-
-41. KYC Provider Status
-
-External status should map to internal:
-
-SUBMITTED
-UNDER_REVIEW
-RESUBMISSION_REQUIRED
-APPROVED
-REJECTED
-
-Do not let external provider directly set funded account active.
+The platform states are internal domain states. `NOT_REQUIRED` is the absence of a persisted case;
+persisted cases use `REQUIRED`, `SUBMITTED`, `UNDER_REVIEW`, `RESUBMISSION_REQUIRED`, `APPROVED` or
+`REJECTED`. No external status can set a KYC or Funded state.
 
 42. Duplicate Identity Signal
 
-If KYC provider detects likely duplicate identity:
+If the internal KYC/fraud workflow identifies a likely duplicate identity:
 
 → normalized fraud/identity signal
 → SUPER_ADMIN review
@@ -655,7 +630,7 @@ Do not automatically ban solely because provider reports similarity.
 Preferred design:
 
 StorageProvider stores document
-KycProvider receives secured document reference if needed
+application authorizes short-lived access for the manual `SUPER_ADMIN` review
 
 Avoid exposing permanent public URLs.
 
@@ -1266,9 +1241,9 @@ timeout before acceptance
 timeout after uncertain acceptance
 duplicate request
 
-82. Mock KYC Provider
+82. Manual KYC Workflow Test Double
 
-Must support:
+Application/domain tests may use internal workflow fixtures that support:
 
 approved
 rejected
@@ -1333,21 +1308,10 @@ logging redaction.
 
 87. KYC Privacy Review
 
-Before adding external KYC provider, explicitly document:
-
-data categories sent;
-
-storage location;
-
-provider retention;
-
-subprocessors;
-
-region;
-
-deletion policy;
-
-legal basis.
+The permanent manual architecture still requires explicit review of data categories collected,
+private storage location, retention, subprocessors used by `StorageProvider`, region, deletion
+policy, encryption, access authorization and legal basis. This review does not authorize an
+external KYC verification provider.
 
 88. Payment/Payout Compliance Review
 
@@ -1434,9 +1398,9 @@ payout provider knows transfer;
 
 platform stores payout lifecycle;
 
-KYC provider knows verification;
+manual KYC workflow owns verification decisions;
 
-platform stores KYC decision/history.
+platform stores KYC decision/history and private StorageProvider references.
 
 94. Provider Reference IDs
 

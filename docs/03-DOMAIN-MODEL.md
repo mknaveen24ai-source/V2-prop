@@ -555,7 +555,7 @@ EXPIRED
 
 PAYMENT_PENDING is not a Challenge state.
 
-A Challenge is created only after confirmed payment or successful zero-dollar order completion, so it cannot occupy a pre-payment state.
+A Challenge is created only from a ChallengeOrder whose status is COMPLETED. For paid orders, Payment CONFIRMED precedes the order's transition to COMPLETED but is not itself sufficient Challenge creation authority. A valid zero-dollar order likewise authorizes creation only after the ChallengeOrder reaches COMPLETED.
 
 A Challenge owns phase sequencing.
 
@@ -2819,9 +2819,10 @@ Examples that legitimately require a larger application transaction:
 Payment confirmation
 
 lock Payment
-→ transition CONFIRMED
+→ transition Payment to CONFIRMED
+→ transition ChallengeOrder to COMPLETED
 → create Challenge if absent
-→ create ledger/order effects
+→ create ledger effects
 → outbox event
 → commit
 
@@ -3708,6 +3709,7 @@ SupportTicket 1 ── * TicketAssignment
 User
 → ChallengeOrder
 → Payment CONFIRMED
+→ ChallengeOrder COMPLETED
 → Challenge created
 → Phase 1 ACTIVE
 → target/rules eligible
@@ -4352,3 +4354,20 @@ All external providers
 
 All frontend surfaces
 → projections/commands only, never authoritative business state
+
+154. Day 14 Challenge Lifecycle Foundation
+
+Challenge creation consumes a `COMPLETED` ChallengeOrder. `PAYMENT_CONFIRMED` alone is not
+creation authority; paid and zero-dollar flows both complete the order before Challenge creation.
+Only Phase 1 is created initially. A non-final Admin approval atomically creates and activates the
+next phase with a new TradingAccount while retaining the Challenge's original base public number.
+
+`ChallengeReviewRequest` is immutable request-time evidence owned one-to-one by the exact
+`ChallengePhaseAttempt`. It captures the server-generated eligibility snapshot before any Admin
+decision. Queue state remains on `ChallengePhaseAttempt.Status`; `ChallengeReview` remains the
+append-only decision history and copies the original request evidence into each later decision.
+
+HOLD leaves the attempt review-locked and may be followed directly by another review decision.
+Deadline expiry produces EXPIRED and is not currently reset-eligible. Reset applies only to a
+FAILED phase, creates a new attempt and TradingAccount, and preserves the phase/base-number lineage.
+The execution/completion-versus-expiry precedence at the exact deadline remains unresolved.

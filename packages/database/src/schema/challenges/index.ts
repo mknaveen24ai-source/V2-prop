@@ -13,6 +13,11 @@ export {
   type NewChallengeReview,
 } from "./challenge-reviews.js";
 export {
+  challengeReviewRequests,
+  type ChallengeReviewRequest,
+  type NewChallengeReviewRequest,
+} from "./challenge-review-requests.js";
+export {
   CHALLENGE_PHASE_STATUSES,
   challengePhases,
   type ChallengePhase,

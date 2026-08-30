@@ -78,6 +78,13 @@
       "when": 1788091519545,
       "tag": "0010_financial-persistence-closure",
       "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "7",
+      "when": 1788102923154,
+      "tag": "0011_challenge-review-request-evidence",
+      "breakpoints": true
     }
   ]
 }

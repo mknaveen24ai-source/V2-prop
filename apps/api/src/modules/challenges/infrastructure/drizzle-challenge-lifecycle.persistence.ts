@@ -1,0 +1,1081 @@
+import { randomUUID } from "node:crypto";
+import type { JsonObject } from "@propfirm/contracts/api";
+import type {
+  ChallengeId,
+  ChallengePhaseAttemptId,
+  ChallengePhaseId,
+  ChallengeReviewId,
+  TradingAccountId,
+} from "@propfirm/contracts/ids";
+import {
+  allocateDisplayNumber,
+  withTransaction,
+  type DatabaseClient,
+  type DatabaseTransaction,
+} from "@propfirm/database";
+import {
+  ADMIN_REJECTION_REASON,
+  DEADLINE_EXPIRY_REASON,
+  REVIEW_LOCK_REASON,
+  assertResetEligible,
+  assertReviewable,
+  challengeError,
+  phaseCount,
+  type AttemptStatus,
+  type ChallengeType,
+} from "../domain/index.js";
+import type {
+  ApplyResetPersistenceInput,
+  ChallengeActivationTransaction,
+  ChallengeLifecyclePersistencePort,
+  ChallengeLifecycleResult,
+  ChallengeReviewResult,
+  CreateChallengePersistenceInput,
+  ExpireAttemptPersistenceInput,
+  RequestPhaseReviewPersistenceInput,
+  SubmitReviewPersistenceInput,
+} from "../application/index.js";
+
+interface LifecycleRow extends Record<string, unknown> {
+  readonly challenge_id: string;
+  readonly phase_id: string;
+  readonly attempt_id: string;
+  readonly trading_account_id: string;
+  readonly challenge_status: string;
+  readonly phase_status: string;
+  readonly attempt_status: string;
+  readonly trading_account_status: string;
+  readonly challenge_type: ChallengeType;
+  readonly original_account_size: string;
+  readonly rule_snapshot: JsonObject;
+  readonly rule_snapshot_version: number;
+  readonly phase_number: number;
+  readonly attempt_number: number;
+  readonly base_public_number: string | bigint;
+  readonly public_account_id: string;
+  readonly started_at: Date;
+  readonly deadline_at: Date;
+  readonly challenge_version: string | bigint;
+  readonly attempt_version: string | bigint;
+  readonly account_version: string | bigint;
+}
+
+interface ReviewRequestRow extends Record<string, unknown> {
+  readonly eligibility_snapshot: JsonObject;
+}
+
+interface IdempotencyRow extends Record<string, unknown> {
+  readonly request_fingerprint: string;
+  readonly status: string;
+  readonly result_reference_id: string | null;
+  readonly response_snapshot: JsonObject | null;
+}
+
+interface ReviewReplayRow extends Record<string, unknown> {
+  readonly decision: "APPROVE" | "HOLD" | "REJECT";
+  readonly challenge_phase_attempt_id: string;
+}
+
+interface ExistingChallengeRow extends Record<string, unknown> {
+  readonly id: string;
+}
+
+interface OrderAuthorityRow extends Record<string, unknown> {
+  readonly status: string;
+  readonly user_id: string;
+}
+
+const activationTransactions = new WeakMap<ChallengeActivationTransaction, DatabaseTransaction>();
+
+function activationContext(transaction: DatabaseTransaction): ChallengeActivationTransaction {
+  const context = Object.freeze({ kind: "CHALLENGE_ACTIVATION_TRANSACTION" as const });
+  activationTransactions.set(context, transaction);
+  return context;
+}
+
+/** Infrastructure bridge for a future Day-15 transaction-bound risk bootstrap adapter. */
+export function databaseTransactionForChallengeActivation(
+  context: ChallengeActivationTransaction,
+): DatabaseTransaction {
+  const transaction = activationTransactions.get(context);
+  if (transaction === undefined) {
+    throw challengeError("STATE_CONFLICT", "Invalid Challenge activation transaction capability");
+  }
+  return transaction;
+}
+
+function toBigInt(value: string | bigint): bigint {
+  return typeof value === "bigint" ? value : BigInt(value);
+}
+
+function lifecycleResult(row: LifecycleRow): ChallengeLifecycleResult {
+  return {
+    challengeId: row.challenge_id as ChallengeId,
+    phaseId: row.phase_id as ChallengePhaseId,
+    attemptId: row.attempt_id as ChallengePhaseAttemptId,
+    tradingAccountId: row.trading_account_id as TradingAccountId,
+    challengeStatus: row.challenge_status,
+    phaseStatus: row.phase_status,
+    attemptStatus: row.attempt_status,
+    tradingAccountStatus: row.trading_account_status,
+    challengeType: row.challenge_type,
+    accountSize: row.original_account_size,
+    ruleSnapshot: row.rule_snapshot,
+    ruleSnapshotVersion: row.rule_snapshot_version,
+    phaseNumber: row.phase_number,
+    attemptNumber: row.attempt_number,
+    basePublicNumber: toBigInt(row.base_public_number),
+    publicAccountId: row.public_account_id,
+    startedAt: row.started_at,
+    deadlineAt: row.deadline_at,
+  };
+}
+
+function versions(row: LifecycleRow) {
+  return {
+    challenge: toBigInt(row.challenge_version),
+    attempt: toBigInt(row.attempt_version),
+    account: toBigInt(row.account_version),
+  };
+}
+
+const LIFECYCLE_SELECT = `
+SELECT c.id AS challenge_id,
+       p.id AS phase_id,
+       a.id AS attempt_id,
+       t.id AS trading_account_id,
+       c.status AS challenge_status,
+       p.status AS phase_status,
+       a.status AS attempt_status,
+       t.status AS trading_account_status,
+       c.challenge_type,
+       c.original_account_size,
+       p.rule_snapshot,
+       t.rule_snapshot_version,
+       p.phase_number,
+       a.attempt_number,
+       a.base_public_number,
+       a.public_account_id,
+       a.started_at,
+       a.deadline_at,
+       c.version AS challenge_version,
+       a.version AS attempt_version,
+       t.version AS account_version
+  FROM challenge_phase_attempts a
+  JOIN challenge_phases p ON p.id = a.challenge_phase_id
+  JOIN challenges c ON c.id = p.challenge_id
+  JOIN trading_accounts t ON t.id = a.trading_account_id`;
+
+async function loadLifecycle(
+  transaction: DatabaseTransaction,
+  attemptId: string,
+  lock: boolean,
+): Promise<LifecycleRow> {
+  const result = await transaction.query<LifecycleRow>(
+    `${LIFECYCLE_SELECT} WHERE a.id = $1${lock ? " FOR UPDATE OF a, p, c, t" : ""}`,
+    [attemptId],
+  );
+  const row = result.rows[0];
+  if (row === undefined) {
+    throw challengeError("CHALLENGE_NOT_FOUND", "Challenge attempt was not found");
+  }
+  return row;
+}
+
+async function loadCurrentLifecycleForChallenge(
+  transaction: DatabaseTransaction,
+  challengeId: string,
+): Promise<LifecycleRow> {
+  const result = await transaction.query<LifecycleRow>(
+    `${LIFECYCLE_SELECT}
+      WHERE c.id = $1 AND p.phase_number = c.current_phase_number
+      ORDER BY a.attempt_number DESC
+      LIMIT 1`,
+    [challengeId],
+  );
+  const row = result.rows[0];
+  if (row === undefined) {
+    throw challengeError("CHALLENGE_NOT_FOUND", "Challenge lifecycle is incomplete");
+  }
+  return row;
+}
+
+async function appendOutbox(
+  transaction: DatabaseTransaction,
+  eventType: string,
+  challengeId: string,
+  payload: JsonObject,
+  occurredAt: Date,
+): Promise<void> {
+  await transaction.query(
+    `INSERT INTO outbox_messages
+       (id, event_type, aggregate_type, aggregate_id, payload, created_at, available_at,
+        published_at, attempt_count)
+     VALUES ($1, $2, 'Challenge', $3, $4::jsonb, $5, $5, NULL, 0)`,
+    [randomUUID(), eventType, challengeId, JSON.stringify(payload), occurredAt],
+  );
+}
+
+async function insertPendingAttemptState(
+  transaction: DatabaseTransaction,
+  input: {
+    readonly userId: string;
+    readonly challengeId: string;
+    readonly phaseId: string;
+    readonly attemptId: string;
+    readonly tradingAccountId: string;
+    readonly phaseNumber: number;
+    readonly attemptNumber: number;
+    readonly accountSize: string;
+    readonly profitTargetPct: string;
+    readonly ruleSnapshot: JsonObject;
+    readonly ruleSnapshotVersion: number;
+    readonly basePublicNumber: bigint;
+    readonly publicAccountId: string;
+    readonly startedAt: Date;
+    readonly deadlineAt: Date;
+  },
+): Promise<void> {
+  await transaction.query(
+    `INSERT INTO challenge_phases
+       (id, challenge_id, phase_number, rule_snapshot, profit_target_pct, status, created_at)
+     VALUES ($1, $2, $3, $4::jsonb, $5, 'PENDING', $6)`,
+    [
+      input.phaseId,
+      input.challengeId,
+      input.phaseNumber,
+      JSON.stringify(input.ruleSnapshot),
+      input.profitTargetPct,
+      input.startedAt,
+    ],
+  );
+  await transaction.query(
+    `INSERT INTO trading_accounts
+       (id, user_id, public_account_id, purpose, currency, starting_balance, balance,
+        equity_snapshot, floating_pnl_snapshot, realized_pnl_snapshot, used_margin_snapshot,
+        status, lock_reason, rule_snapshot, rule_snapshot_version, created_at, updated_at, version)
+     VALUES ($1, $2, $3, 'CHALLENGE', 'USD', $4, $4, $4, 0, 0, 0,
+             'PENDING', NULL, $5::jsonb, $6, $7, $7, 0)`,
+    [
+      input.tradingAccountId,
+      input.userId,
+      input.publicAccountId,
+      input.accountSize,
+      JSON.stringify(input.ruleSnapshot),
+      input.ruleSnapshotVersion,
+      input.startedAt,
+    ],
+  );
+  await transaction.query(
+    `INSERT INTO challenge_phase_attempts
+       (id, challenge_phase_id, attempt_number, trading_account_id, public_account_id,
+        base_public_number, started_at, deadline_at, status, created_at, version)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 'PENDING', $7, 0)`,
+    [
+      input.attemptId,
+      input.phaseId,
+      input.attemptNumber,
+      input.tradingAccountId,
+      input.publicAccountId,
+      input.basePublicNumber.toString(),
+      input.startedAt,
+      input.deadlineAt,
+    ],
+  );
+  await transaction.query(
+    `INSERT INTO challenge_profit_aggregates
+       (challenge_phase_attempt_id, total_net_profit, highest_profitable_day,
+        consistency_pct, updated_at, version)
+     VALUES ($1, 0, 0, NULL, $2, 0)`,
+    [input.attemptId, input.startedAt],
+  );
+  await transaction.query(
+    `INSERT INTO challenge_scalping_aggregates
+       (challenge_phase_attempt_id, scalping_realized_net_profit, total_net_profit,
+        scalping_pct, completion_hold, updated_at, version)
+     VALUES ($1, 0, 0, NULL, false, $2, 0)`,
+    [input.attemptId, input.startedAt],
+  );
+}
+
+async function activatePendingAttempt(
+  transaction: DatabaseTransaction,
+  input: {
+    readonly phaseId: string;
+    readonly attemptId: string;
+    readonly tradingAccountId: string;
+    readonly activatedAt: Date;
+    readonly activatePhase?: boolean;
+  },
+): Promise<void> {
+  const account = await transaction.query(
+    `UPDATE trading_accounts
+        SET status = 'ACTIVE', activated_at = $2, updated_at = $2, version = version + 1
+      WHERE id = $1 AND status = 'PENDING' AND version = 0`,
+    [input.tradingAccountId, input.activatedAt],
+  );
+  const attempt = await transaction.query(
+    `UPDATE challenge_phase_attempts
+        SET status = 'ACTIVE', version = version + 1
+      WHERE id = $1 AND status = 'PENDING' AND version = 0`,
+    [input.attemptId],
+  );
+  const phase =
+    input.activatePhase === false
+      ? null
+      : await transaction.query(
+          `UPDATE challenge_phases SET status = 'ACTIVE' WHERE id = $1 AND status = 'PENDING'`,
+          [input.phaseId],
+        );
+  if (
+    account.rowCount !== 1 ||
+    attempt.rowCount !== 1 ||
+    (phase !== null && phase.rowCount !== 1)
+  ) {
+    throw challengeError("RESOURCE_VERSION_CONFLICT", "Challenge activation state changed");
+  }
+}
+
+function jsonDate(date: Date): string {
+  return date.toISOString();
+}
+
+function isUniqueViolation(error: unknown): error is { code: "23505" } {
+  return typeof error === "object" && error !== null && "code" in error && error.code === "23505";
+}
+
+export class DrizzleChallengeLifecyclePersistence implements ChallengeLifecyclePersistencePort {
+  constructor(private readonly database: DatabaseClient) {}
+
+  async createChallenge(input: CreateChallengePersistenceInput): Promise<ChallengeLifecycleResult> {
+    try {
+      return await withTransaction(this.database.pool, async (transaction) => {
+        const existing = await transaction.query<ExistingChallengeRow>(
+          "SELECT id FROM challenges WHERE challenge_order_id = $1",
+          [input.orderId],
+        );
+        const existingChallenge = existing.rows[0];
+        if (existingChallenge !== undefined) {
+          return lifecycleResult(
+            await loadCurrentLifecycleForChallenge(transaction, existingChallenge.id),
+          );
+        }
+
+        const authority = await transaction.query<OrderAuthorityRow>(
+          "SELECT status, user_id FROM challenge_orders WHERE id = $1 FOR UPDATE",
+          [input.orderId],
+        );
+        const order = authority.rows[0];
+        if (order === undefined) {
+          throw challengeError("CHALLENGE_NOT_FOUND", "ChallengeOrder was not found");
+        }
+        if (order.status !== "COMPLETED") {
+          throw challengeError(
+            "CHALLENGE_ORDER_NOT_COMPLETED",
+            "Challenge creation requires a COMPLETED ChallengeOrder",
+          );
+        }
+        if (order.user_id !== input.userId) {
+          throw challengeError(
+            "STATE_CONFLICT",
+            "ChallengeOrder user does not match Challenge owner",
+          );
+        }
+
+        const basePublicNumber = await allocateDisplayNumber(
+          transaction,
+          input.displayNumberNamespace,
+        );
+        const publicAccountId = input.publicIdForBaseNumber(basePublicNumber);
+        await transaction.query(
+          `INSERT INTO challenges
+             (id, user_id, challenge_order_id, challenge_type, original_account_size,
+              product_version, current_phase_number, status, created_at, version)
+           VALUES ($1, $2, $3, $4, $5, $6, 1, 'PENDING_ACTIVATION', $7, 0)`,
+          [
+            input.challengeId,
+            input.userId,
+            input.orderId,
+            input.challengeType,
+            input.accountSize,
+            input.productVersion,
+            input.createdAt,
+          ],
+        );
+        await insertPendingAttemptState(transaction, {
+          userId: input.userId,
+          challengeId: input.challengeId,
+          phaseId: input.phaseId,
+          attemptId: input.attemptId,
+          tradingAccountId: input.tradingAccountId,
+          phaseNumber: 1,
+          attemptNumber: 1,
+          accountSize: input.accountSize,
+          profitTargetPct: input.profitTargetPct,
+          ruleSnapshot: input.ruleSnapshot,
+          ruleSnapshotVersion: input.ruleSnapshotVersion,
+          basePublicNumber,
+          publicAccountId,
+          startedAt: input.createdAt,
+          deadlineAt: input.deadlineAt,
+        });
+
+        const pending = lifecycleResult(await loadLifecycle(transaction, input.attemptId, false));
+        await input.bootstrap(activationContext(transaction), pending);
+        await activatePendingAttempt(transaction, {
+          phaseId: input.phaseId,
+          attemptId: input.attemptId,
+          tradingAccountId: input.tradingAccountId,
+          activatedAt: input.createdAt,
+        });
+        const challenge = await transaction.query(
+          `UPDATE challenges
+              SET status = 'ACTIVE', version = version + 1
+            WHERE id = $1 AND status = 'PENDING_ACTIVATION' AND version = 0`,
+          [input.challengeId],
+        );
+        if (challenge.rowCount !== 1) {
+          throw challengeError("RESOURCE_VERSION_CONFLICT", "Challenge activation state changed");
+        }
+
+        await appendOutbox(
+          transaction,
+          "ChallengeCreated",
+          input.challengeId,
+          {
+            challengeId: input.challengeId,
+            orderId: input.orderId,
+            createdAt: jsonDate(input.createdAt),
+          },
+          input.createdAt,
+        );
+        await appendOutbox(
+          transaction,
+          "ChallengePhaseActivated",
+          input.challengeId,
+          {
+            challengeId: input.challengeId,
+            phaseId: input.phaseId,
+            attemptId: input.attemptId,
+            phaseNumber: 1,
+            attemptNumber: 1,
+            activatedAt: jsonDate(input.createdAt),
+          },
+          input.createdAt,
+        );
+        return lifecycleResult(await loadLifecycle(transaction, input.attemptId, false));
+      });
+    } catch (error: unknown) {
+      if (!isUniqueViolation(error)) throw error;
+      return withTransaction(this.database.pool, async (transaction) => {
+        const existing = await transaction.query<ExistingChallengeRow>(
+          "SELECT id FROM challenges WHERE challenge_order_id = $1",
+          [input.orderId],
+        );
+        const challenge = existing.rows[0];
+        if (challenge === undefined) throw error;
+        return lifecycleResult(await loadCurrentLifecycleForChallenge(transaction, challenge.id));
+      });
+    }
+  }
+
+  requestPhaseReview(input: RequestPhaseReviewPersistenceInput): Promise<ChallengeLifecycleResult> {
+    return withTransaction(this.database.pool, async (transaction) => {
+      const row = await loadLifecycle(transaction, input.attemptId, true);
+      const current = lifecycleResult(row);
+      const existing = await transaction.query<ReviewRequestRow>(
+        `SELECT eligibility_snapshot
+           FROM challenge_review_requests
+          WHERE challenge_phase_attempt_id = $1`,
+        [input.attemptId],
+      );
+      if (existing.rows[0] !== undefined) {
+        return current;
+      }
+      if (row.attempt_status !== "ACTIVE") {
+        throw challengeError(
+          "CHALLENGE_ATTEMPT_NOT_ACTIVE",
+          "Only an ACTIVE attempt may request review",
+        );
+      }
+
+      await transaction.query(
+        `INSERT INTO challenge_review_requests
+           (challenge_phase_attempt_id, eligibility_snapshot, requested_at)
+         VALUES ($1, $2::jsonb, $3)`,
+        [input.attemptId, JSON.stringify(input.eligibilitySnapshot), input.requestedAt],
+      );
+      const currentVersions = versions(row);
+      const attempt = await transaction.query(
+        `UPDATE challenge_phase_attempts
+            SET status = 'PENDING_ADMIN_REVIEW', version = version + 1
+          WHERE id = $1 AND status = 'ACTIVE' AND version = $2`,
+        [input.attemptId, currentVersions.attempt.toString()],
+      );
+      const phase = await transaction.query(
+        `UPDATE challenge_phases
+            SET status = 'PENDING_ADMIN_REVIEW'
+          WHERE id = $1 AND status = 'ACTIVE'`,
+        [row.phase_id],
+      );
+      const challenge = await transaction.query(
+        `UPDATE challenges
+            SET status = 'PENDING_ADMIN_REVIEW', version = version + 1
+          WHERE id = $1 AND status = 'ACTIVE' AND version = $2`,
+        [row.challenge_id, currentVersions.challenge.toString()],
+      );
+      const account = await transaction.query(
+        `UPDATE trading_accounts
+            SET status = 'LOCKED', lock_reason = $2, updated_at = $3, version = version + 1
+          WHERE id = $1 AND status = 'ACTIVE' AND version = $4`,
+        [
+          row.trading_account_id,
+          REVIEW_LOCK_REASON,
+          input.requestedAt,
+          currentVersions.account.toString(),
+        ],
+      );
+      if (
+        attempt.rowCount !== 1 ||
+        phase.rowCount !== 1 ||
+        challenge.rowCount !== 1 ||
+        account.rowCount !== 1
+      ) {
+        throw challengeError("RESOURCE_VERSION_CONFLICT", "Review request state changed");
+      }
+      await appendOutbox(
+        transaction,
+        "ChallengePhaseReviewRequested",
+        row.challenge_id,
+        {
+          challengeId: row.challenge_id,
+          phaseId: row.phase_id,
+          attemptId: row.attempt_id,
+          phaseNumber: row.phase_number,
+          attemptNumber: row.attempt_number,
+          requestedAt: jsonDate(input.requestedAt),
+        },
+        input.requestedAt,
+      );
+      return lifecycleResult(await loadLifecycle(transaction, input.attemptId, false));
+    });
+  }
+
+  submitReview(input: SubmitReviewPersistenceInput): Promise<ChallengeReviewResult> {
+    return withTransaction(this.database.pool, async (transaction) => {
+      const claimed = await transaction.query(
+        `INSERT INTO idempotency_records
+           (scope, idempotency_key, actor_type, actor_id, request_fingerprint, status,
+            created_at, updated_at)
+         VALUES ('CHALLENGE_ADMIN_REVIEW', $1, 'ADMIN', $2, $3, 'IN_PROGRESS', $4, $4)
+         ON CONFLICT (scope, idempotency_key) DO NOTHING`,
+        [input.idempotencyKey, input.adminId, input.requestFingerprint, input.reviewedAt],
+      );
+      if (claimed.rowCount === 0) {
+        const existing = await transaction.query<IdempotencyRow>(
+          `SELECT request_fingerprint, status, result_reference_id, response_snapshot
+             FROM idempotency_records
+            WHERE scope = 'CHALLENGE_ADMIN_REVIEW' AND idempotency_key = $1
+            FOR UPDATE`,
+          [input.idempotencyKey],
+        );
+        const record = existing.rows[0];
+        if (record === undefined || record.request_fingerprint !== input.requestFingerprint) {
+          throw challengeError("IDEMPOTENCY_CONFLICT", "Idempotency key payload differs");
+        }
+        if (record.status !== "COMPLETED" || record.result_reference_id === null) {
+          throw challengeError("STATE_CONFLICT", "Review idempotency operation is incomplete");
+        }
+        const review = await transaction.query<ReviewReplayRow>(
+          `SELECT decision, challenge_phase_attempt_id
+             FROM challenge_reviews
+            WHERE id = $1`,
+          [record.result_reference_id],
+        );
+        const replay = review.rows[0];
+        if (replay === undefined) {
+          throw challengeError("STATE_CONFLICT", "Review idempotency result is missing");
+        }
+        const responseAttemptId = record.response_snapshot?.["attemptId"];
+        return {
+          reviewId: record.result_reference_id as ChallengeReviewId,
+          lifecycle: lifecycleResult(
+            await loadLifecycle(
+              transaction,
+              typeof responseAttemptId === "string"
+                ? responseAttemptId
+                : replay.challenge_phase_attempt_id,
+              false,
+            ),
+          ),
+          decision: replay.decision,
+          replayed: true,
+        };
+      }
+
+      const row = await loadLifecycle(transaction, input.attemptId, true);
+      assertReviewable(row.attempt_status as AttemptStatus);
+      const evidence = await transaction.query<ReviewRequestRow>(
+        `SELECT eligibility_snapshot
+           FROM challenge_review_requests
+          WHERE challenge_phase_attempt_id = $1`,
+        [input.attemptId],
+      );
+      const request = evidence.rows[0];
+      if (request === undefined) {
+        throw challengeError(
+          "CHALLENGE_ATTEMPT_NOT_REVIEWABLE",
+          "Review request evidence is missing",
+        );
+      }
+      await transaction.query(
+        `INSERT INTO challenge_reviews
+           (id, challenge_phase_attempt_id, admin_id, decision, reason, notes,
+            eligibility_snapshot, created_at)
+         VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb, $8)`,
+        [
+          input.reviewId,
+          input.attemptId,
+          input.adminId,
+          input.decision,
+          input.reason,
+          input.notes ?? null,
+          JSON.stringify(request.eligibility_snapshot),
+          input.reviewedAt,
+        ],
+      );
+
+      if (input.decision === "HOLD") {
+        await this.applyReviewState(transaction, row, "HELD", input.reviewedAt, null);
+        await appendOutbox(
+          transaction,
+          "ChallengePhaseHeld",
+          row.challenge_id,
+          this.reviewEventPayload(row, input, false, "HELD"),
+          input.reviewedAt,
+        );
+      } else if (input.decision === "REJECT") {
+        await this.applyReviewState(
+          transaction,
+          row,
+          "FAILED",
+          input.reviewedAt,
+          ADMIN_REJECTION_REASON,
+        );
+        await appendOutbox(
+          transaction,
+          "ChallengePhaseRejected",
+          row.challenge_id,
+          this.reviewEventPayload(row, input, false, "FAILED"),
+          input.reviewedAt,
+        );
+      } else {
+        await this.applyApproval(transaction, row, input);
+      }
+
+      const resultingAttemptId =
+        input.decision === "APPROVE" && row.phase_number < phaseCount(row.challenge_type)
+          ? (await loadCurrentLifecycleForChallenge(transaction, row.challenge_id)).attempt_id
+          : row.attempt_id;
+      const result = lifecycleResult(await loadLifecycle(transaction, resultingAttemptId, false));
+      await transaction.query(
+        `UPDATE idempotency_records
+            SET status = 'COMPLETED', result_reference_type = 'ChallengeReview',
+                result_reference_id = $2, response_snapshot = $3::jsonb, updated_at = $4
+          WHERE scope = 'CHALLENGE_ADMIN_REVIEW' AND idempotency_key = $1
+            AND status = 'IN_PROGRESS'`,
+        [
+          input.idempotencyKey,
+          input.reviewId,
+          JSON.stringify({
+            reviewId: input.reviewId,
+            challengeId: result.challengeId,
+            attemptId: result.attemptId,
+            decision: input.decision,
+          }),
+          input.reviewedAt,
+        ],
+      );
+      return {
+        reviewId: input.reviewId,
+        lifecycle: result,
+        decision: input.decision,
+        replayed: false,
+      };
+    });
+  }
+
+  private reviewEventPayload(
+    row: LifecycleRow,
+    input: SubmitReviewPersistenceInput,
+    isFinalPhase: boolean,
+    challengeStatus: string,
+  ): JsonObject {
+    return {
+      challengeId: row.challenge_id,
+      phaseId: row.phase_id,
+      attemptId: row.attempt_id,
+      phaseNumber: row.phase_number,
+      isFinalPhase,
+      challengeStatus,
+      reviewedAt: jsonDate(input.reviewedAt),
+      ...(input.decision === "APPROVE" ? { approvedAt: jsonDate(input.reviewedAt) } : {}),
+      adminId: input.adminId,
+    };
+  }
+
+  private async applyReviewState(
+    transaction: DatabaseTransaction,
+    row: LifecycleRow,
+    status: "HELD" | "FAILED",
+    changedAt: Date,
+    failureReason: string | null,
+  ): Promise<void> {
+    const currentVersions = versions(row);
+    const attempt = await transaction.query(
+      `UPDATE challenge_phase_attempts
+          SET status = $2,
+              failed_at = CASE WHEN $2 = 'FAILED' THEN $3 ELSE failed_at END,
+              failure_reason = CASE WHEN $2 = 'FAILED' THEN $4 ELSE failure_reason END,
+              version = version + 1
+        WHERE id = $1 AND status IN ('PENDING_ADMIN_REVIEW', 'HELD') AND version = $5`,
+      [row.attempt_id, status, changedAt, failureReason, currentVersions.attempt.toString()],
+    );
+    const phase = await transaction.query(
+      `UPDATE challenge_phases SET status = $2
+        WHERE id = $1 AND status IN ('PENDING_ADMIN_REVIEW', 'HELD')`,
+      [row.phase_id, status],
+    );
+    const challenge = await transaction.query(
+      `UPDATE challenges
+          SET status = $2,
+              failed_at = CASE WHEN $2 = 'FAILED' THEN $3 ELSE failed_at END,
+              version = version + 1
+        WHERE id = $1 AND status IN ('PENDING_ADMIN_REVIEW', 'HELD') AND version = $4`,
+      [row.challenge_id, status, changedAt, currentVersions.challenge.toString()],
+    );
+    if (attempt.rowCount !== 1 || phase.rowCount !== 1 || challenge.rowCount !== 1) {
+      throw challengeError("RESOURCE_VERSION_CONFLICT", "Review state changed concurrently");
+    }
+  }
+
+  private async applyApproval(
+    transaction: DatabaseTransaction,
+    row: LifecycleRow,
+    input: SubmitReviewPersistenceInput,
+  ): Promise<void> {
+    const currentVersions = versions(row);
+    const attempt = await transaction.query(
+      `UPDATE challenge_phase_attempts
+          SET status = 'PASSED', completed_at = $2, version = version + 1
+        WHERE id = $1 AND status IN ('PENDING_ADMIN_REVIEW', 'HELD') AND version = $3`,
+      [row.attempt_id, input.reviewedAt, currentVersions.attempt.toString()],
+    );
+    const phase = await transaction.query(
+      `UPDATE challenge_phases
+          SET status = 'PASSED', completed_at = $2
+        WHERE id = $1 AND status IN ('PENDING_ADMIN_REVIEW', 'HELD')`,
+      [row.phase_id, input.reviewedAt],
+    );
+    if (attempt.rowCount !== 1 || phase.rowCount !== 1) {
+      throw challengeError("RESOURCE_VERSION_CONFLICT", "Approval state changed concurrently");
+    }
+
+    const finalPhase = row.phase_number === phaseCount(row.challenge_type);
+    if (finalPhase) {
+      const challenge = await transaction.query(
+        `UPDATE challenges
+            SET status = 'PASSED', completed_at = $2, version = version + 1
+          WHERE id = $1 AND status IN ('PENDING_ADMIN_REVIEW', 'HELD') AND version = $3`,
+        [row.challenge_id, input.reviewedAt, currentVersions.challenge.toString()],
+      );
+      if (challenge.rowCount !== 1) {
+        throw challengeError("RESOURCE_VERSION_CONFLICT", "Challenge approval state changed");
+      }
+      await appendOutbox(
+        transaction,
+        "ChallengePhaseApproved",
+        row.challenge_id,
+        this.reviewEventPayload(row, input, true, "PASSED"),
+        input.reviewedAt,
+      );
+      return;
+    }
+
+    const plan = input.nextPhasePlan(lifecycleResult(row));
+    const challenge = await transaction.query(
+      `UPDATE challenges
+          SET status = 'ACTIVE', current_phase_number = $2, version = version + 1
+        WHERE id = $1 AND status IN ('PENDING_ADMIN_REVIEW', 'HELD') AND version = $3`,
+      [row.challenge_id, plan.phaseNumber, currentVersions.challenge.toString()],
+    );
+    if (challenge.rowCount !== 1) {
+      throw challengeError("RESOURCE_VERSION_CONFLICT", "Challenge progression state changed");
+    }
+    await insertPendingAttemptState(transaction, {
+      userId: await this.challengeUserId(transaction, row.challenge_id),
+      challengeId: row.challenge_id,
+      phaseId: plan.phaseId,
+      attemptId: plan.attemptId,
+      tradingAccountId: plan.tradingAccountId,
+      phaseNumber: plan.phaseNumber,
+      attemptNumber: 1,
+      accountSize: row.original_account_size,
+      profitTargetPct: plan.profitTargetPct,
+      ruleSnapshot: row.rule_snapshot,
+      ruleSnapshotVersion: row.rule_snapshot_version,
+      basePublicNumber: toBigInt(row.base_public_number),
+      publicAccountId: plan.publicAccountId,
+      startedAt: plan.startedAt,
+      deadlineAt: plan.deadlineAt,
+    });
+    const pending = lifecycleResult(await loadLifecycle(transaction, plan.attemptId, false));
+    await plan.bootstrap(activationContext(transaction), pending);
+    await activatePendingAttempt(transaction, {
+      phaseId: plan.phaseId,
+      attemptId: plan.attemptId,
+      tradingAccountId: plan.tradingAccountId,
+      activatedAt: plan.startedAt,
+    });
+    await appendOutbox(
+      transaction,
+      "ChallengePhaseApproved",
+      row.challenge_id,
+      this.reviewEventPayload(row, input, false, "ACTIVE"),
+      input.reviewedAt,
+    );
+    await appendOutbox(
+      transaction,
+      "ChallengePhaseActivated",
+      row.challenge_id,
+      {
+        challengeId: row.challenge_id,
+        phaseId: plan.phaseId,
+        attemptId: plan.attemptId,
+        phaseNumber: plan.phaseNumber,
+        attemptNumber: 1,
+        activatedAt: jsonDate(plan.startedAt),
+      },
+      input.reviewedAt,
+    );
+  }
+
+  private async challengeUserId(
+    transaction: DatabaseTransaction,
+    challengeId: string,
+  ): Promise<string> {
+    const result = await transaction.query<{ user_id: string } & Record<string, unknown>>(
+      "SELECT user_id FROM challenges WHERE id = $1",
+      [challengeId],
+    );
+    const row = result.rows[0];
+    if (row === undefined) throw challengeError("CHALLENGE_NOT_FOUND", "Challenge was not found");
+    return row.user_id;
+  }
+
+  expireAttempt(input: ExpireAttemptPersistenceInput): Promise<ChallengeLifecycleResult> {
+    return withTransaction(this.database.pool, async (transaction) => {
+      const row = await loadLifecycle(transaction, input.attemptId, true);
+      if (row.attempt_status === "EXPIRED") return lifecycleResult(row);
+      if (row.attempt_status !== "ACTIVE") {
+        throw challengeError("CHALLENGE_ATTEMPT_NOT_ACTIVE", "Only an ACTIVE attempt may expire");
+      }
+      if (input.expiredAt.getTime() < row.deadline_at.getTime()) {
+        throw challengeError("CHALLENGE_NOT_ACTIVE", "Challenge deadline has not been reached");
+      }
+      const currentVersions = versions(row);
+      const attempt = await transaction.query(
+        `UPDATE challenge_phase_attempts
+            SET status = 'EXPIRED', failed_at = $2, failure_reason = $3, version = version + 1
+          WHERE id = $1 AND status = 'ACTIVE' AND version = $4`,
+        [
+          row.attempt_id,
+          input.expiredAt,
+          DEADLINE_EXPIRY_REASON,
+          currentVersions.attempt.toString(),
+        ],
+      );
+      const phase = await transaction.query(
+        "UPDATE challenge_phases SET status = 'EXPIRED' WHERE id = $1 AND status = 'ACTIVE'",
+        [row.phase_id],
+      );
+      const challenge = await transaction.query(
+        `UPDATE challenges
+            SET status = 'EXPIRED', failed_at = $2, version = version + 1
+          WHERE id = $1 AND status = 'ACTIVE' AND version = $3`,
+        [row.challenge_id, input.expiredAt, currentVersions.challenge.toString()],
+      );
+      const account = await transaction.query(
+        `UPDATE trading_accounts
+            SET status = 'LOCKED', lock_reason = $2, updated_at = $3, version = version + 1
+          WHERE id = $1 AND status = 'ACTIVE' AND version = $4`,
+        [
+          row.trading_account_id,
+          DEADLINE_EXPIRY_REASON,
+          input.expiredAt,
+          currentVersions.account.toString(),
+        ],
+      );
+      if (
+        attempt.rowCount !== 1 ||
+        phase.rowCount !== 1 ||
+        challenge.rowCount !== 1 ||
+        account.rowCount !== 1
+      ) {
+        throw challengeError("RESOURCE_VERSION_CONFLICT", "Expiry state changed concurrently");
+      }
+      await appendOutbox(
+        transaction,
+        "ChallengeExpired",
+        row.challenge_id,
+        {
+          challengeId: row.challenge_id,
+          phaseId: row.phase_id,
+          attemptId: row.attempt_id,
+          expiredAt: jsonDate(input.expiredAt),
+        },
+        input.expiredAt,
+      );
+      return lifecycleResult(await loadLifecycle(transaction, input.attemptId, false));
+    });
+  }
+
+  applyAuthorizedReset(input: ApplyResetPersistenceInput): Promise<ChallengeLifecycleResult> {
+    return withTransaction(this.database.pool, async (transaction) => {
+      const claimed = await transaction.query(
+        `INSERT INTO idempotency_records
+           (scope, idempotency_key, request_fingerprint, status, created_at, updated_at)
+         VALUES ('CHALLENGE_RESET_APPLY', $1, $2, 'IN_PROGRESS', $3, $3)
+         ON CONFLICT (scope, idempotency_key) DO NOTHING`,
+        [input.authorizationId, input.requestFingerprint, input.appliedAt],
+      );
+      if (claimed.rowCount === 0) {
+        const existing = await transaction.query<IdempotencyRow>(
+          `SELECT request_fingerprint, status, result_reference_id, response_snapshot
+             FROM idempotency_records
+            WHERE scope = 'CHALLENGE_RESET_APPLY' AND idempotency_key = $1
+            FOR UPDATE`,
+          [input.authorizationId],
+        );
+        const record = existing.rows[0];
+        if (record === undefined || record.request_fingerprint !== input.requestFingerprint) {
+          throw challengeError("IDEMPOTENCY_CONFLICT", "Reset authorization payload differs");
+        }
+        if (record.status !== "COMPLETED" || record.result_reference_id === null) {
+          throw challengeError("STATE_CONFLICT", "Reset idempotency operation is incomplete");
+        }
+        return lifecycleResult(await loadLifecycle(transaction, record.result_reference_id, false));
+      }
+
+      const row = await loadLifecycle(transaction, input.failedAttemptId, true);
+      assertResetEligible(row.attempt_status as AttemptStatus);
+      if (row.challenge_status !== "FAILED" || row.phase_status !== "FAILED") {
+        throw challengeError("CHALLENGE_RESET_NOT_ALLOWED", "FAILED phase is no longer resettable");
+      }
+      const plan = input.resetPlan(lifecycleResult(row));
+      const userId = await this.challengeUserId(transaction, row.challenge_id);
+      await transaction.query(
+        `INSERT INTO trading_accounts
+           (id, user_id, public_account_id, purpose, currency, starting_balance, balance,
+            equity_snapshot, floating_pnl_snapshot, realized_pnl_snapshot, used_margin_snapshot,
+            status, lock_reason, rule_snapshot, rule_snapshot_version, created_at, updated_at, version)
+         VALUES ($1, $2, $3, 'CHALLENGE', 'USD', $4, $4, $4, 0, 0, 0,
+                 'PENDING', NULL, $5::jsonb, $6, $7, $7, 0)`,
+        [
+          plan.tradingAccountId,
+          userId,
+          plan.publicAccountId,
+          row.original_account_size,
+          JSON.stringify(row.rule_snapshot),
+          row.rule_snapshot_version,
+          plan.startedAt,
+        ],
+      );
+      await transaction.query(
+        `INSERT INTO challenge_phase_attempts
+           (id, challenge_phase_id, attempt_number, trading_account_id, public_account_id,
+            base_public_number, started_at, deadline_at, status, created_at, version)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 'PENDING', $7, 0)`,
+        [
+          plan.attemptId,
+          row.phase_id,
+          row.attempt_number + 1,
+          plan.tradingAccountId,
+          plan.publicAccountId,
+          toBigInt(row.base_public_number).toString(),
+          plan.startedAt,
+          plan.deadlineAt,
+        ],
+      );
+      await transaction.query(
+        `INSERT INTO challenge_profit_aggregates
+           (challenge_phase_attempt_id, total_net_profit, highest_profitable_day,
+            consistency_pct, updated_at, version)
+         VALUES ($1, 0, 0, NULL, $2, 0)`,
+        [plan.attemptId, plan.startedAt],
+      );
+      await transaction.query(
+        `INSERT INTO challenge_scalping_aggregates
+           (challenge_phase_attempt_id, scalping_realized_net_profit, total_net_profit,
+            scalping_pct, completion_hold, updated_at, version)
+         VALUES ($1, 0, 0, NULL, false, $2, 0)`,
+        [plan.attemptId, plan.startedAt],
+      );
+      const pending = lifecycleResult(await loadLifecycle(transaction, plan.attemptId, false));
+      await plan.bootstrap(activationContext(transaction), pending);
+      await activatePendingAttempt(transaction, {
+        phaseId: row.phase_id,
+        attemptId: plan.attemptId,
+        tradingAccountId: plan.tradingAccountId,
+        activatedAt: plan.startedAt,
+        activatePhase: false,
+      });
+      const phase = await transaction.query(
+        "UPDATE challenge_phases SET status = 'ACTIVE' WHERE id = $1 AND status = 'FAILED'",
+        [row.phase_id],
+      );
+      const challenge = await transaction.query(
+        `UPDATE challenges SET status = 'ACTIVE', failed_at = NULL, version = version + 1
+          WHERE id = $1 AND status = 'FAILED' AND version = $2`,
+        [row.challenge_id, versions(row).challenge.toString()],
+      );
+      if (phase.rowCount !== 1 || challenge.rowCount !== 1) {
+        throw challengeError("RESOURCE_VERSION_CONFLICT", "Reset state changed concurrently");
+      }
+      await appendOutbox(
+        transaction,
+        "ChallengeResetApplied",
+        row.challenge_id,
+        {
+          challengeId: row.challenge_id,
+          phaseId: row.phase_id,
+          previousAttemptId: row.attempt_id,
+          attemptId: plan.attemptId,
+          attemptNumber: row.attempt_number + 1,
+          authorizationId: plan.authorizationId,
+          appliedAt: jsonDate(input.appliedAt),
+        },
+        input.appliedAt,
+      );
+      const result = lifecycleResult(await loadLifecycle(transaction, plan.attemptId, false));
+      await transaction.query(
+        `UPDATE idempotency_records
+            SET status = 'COMPLETED', result_reference_type = 'ChallengePhaseAttempt',
+                result_reference_id = $2, response_snapshot = $3::jsonb, updated_at = $4
+          WHERE scope = 'CHALLENGE_RESET_APPLY' AND idempotency_key = $1
+            AND status = 'IN_PROGRESS'`,
+        [
+          input.authorizationId,
+          plan.attemptId,
+          JSON.stringify({
+            challengeId: result.challengeId,
+            phaseId: result.phaseId,
+            attemptId: result.attemptId,
+          }),
+          input.appliedAt,
+        ],
+      );
+      return result;
+    });
+  }
+}

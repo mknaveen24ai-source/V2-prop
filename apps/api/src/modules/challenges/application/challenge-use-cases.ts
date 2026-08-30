@@ -1,0 +1,277 @@
+import { createHash } from "node:crypto";
+import type {
+  ChallengeId,
+  ChallengeOrderId,
+  ChallengePhaseAttemptId,
+  ChallengePhaseId,
+  ChallengeReviewId,
+  TradingAccountId,
+  UserId,
+} from "@propfirm/contracts/ids";
+import type { JsonObject } from "@propfirm/contracts/api";
+import type { Clock } from "@propfirm/shared/time";
+import {
+  assertResetEligible,
+  challengeError,
+  deadlineFrom,
+  displayNumberNamespace,
+  formatPublicAccountId,
+  phaseCount,
+  phaseTarget,
+  type AttemptStatus,
+  type ChallengeType,
+  type ReviewDecision,
+} from "../domain/index.js";
+import type {
+  ApplyResetPersistenceInput,
+  BrokerTradingDayPort,
+  ChallengeLifecyclePersistencePort,
+  ChallengeReviewResult,
+  ChallengeRiskBootstrapPort,
+  IdGenerator,
+  RequestPhaseReviewPersistenceInput,
+} from "./ports.js";
+
+function asId<Id extends string>(value: string): Id {
+  return value as Id;
+}
+
+function fingerprint(value: JsonObject): string {
+  return createHash("sha256").update(JSON.stringify(value)).digest("hex");
+}
+
+function requireText(value: string, field: string): void {
+  if (value.trim().length === 0) {
+    throw challengeError("STATE_CONFLICT", `${field} is required`);
+  }
+}
+
+export interface AuthorizedChallengeCreationSpec {
+  readonly orderId: ChallengeOrderId;
+  readonly orderStatus: string;
+  readonly userId: UserId;
+  readonly challengeType: ChallengeType;
+  readonly accountSize: string;
+  readonly productVersion: number;
+  readonly ruleSnapshot: JsonObject;
+  readonly ruleSnapshotVersion: number;
+}
+
+export class CreateChallengeUseCase {
+  constructor(
+    private readonly persistence: ChallengeLifecyclePersistencePort,
+    private readonly riskBootstrap: ChallengeRiskBootstrapPort,
+    private readonly brokerTradingDay: BrokerTradingDayPort,
+    private readonly clock: Clock,
+    private readonly ids: IdGenerator,
+  ) {}
+
+  async execute(spec: AuthorizedChallengeCreationSpec) {
+    if (spec.orderStatus !== "COMPLETED") {
+      throw challengeError(
+        "CHALLENGE_ORDER_NOT_COMPLETED",
+        "Challenge creation requires a COMPLETED ChallengeOrder",
+      );
+    }
+    if (spec.productVersion < 1 || spec.ruleSnapshotVersion < 1) {
+      throw challengeError("STATE_CONFLICT", "Product and rule snapshot versions must be positive");
+    }
+
+    const startedAt = this.clock.now();
+    const deadlineAt = deadlineFrom(startedAt);
+    const brokerTradingDay = await this.brokerTradingDay.forInstant(startedAt);
+    const challengeId = asId<ChallengeId>(this.ids.generate());
+    const phaseId = asId<ChallengePhaseId>(this.ids.generate());
+    const attemptId = asId<ChallengePhaseAttemptId>(this.ids.generate());
+    const tradingAccountId = asId<TradingAccountId>(this.ids.generate());
+
+    return this.persistence.createChallenge({
+      challengeId,
+      orderId: spec.orderId,
+      userId: spec.userId,
+      challengeType: spec.challengeType,
+      accountSize: spec.accountSize,
+      productVersion: spec.productVersion,
+      ruleSnapshot: spec.ruleSnapshot,
+      ruleSnapshotVersion: spec.ruleSnapshotVersion,
+      phaseId,
+      attemptId,
+      tradingAccountId,
+      createdAt: startedAt,
+      deadlineAt,
+      profitTargetPct: phaseTarget(spec.challengeType, 1),
+      displayNumberNamespace: displayNumberNamespace(spec.challengeType),
+      publicIdForBaseNumber: (base) => formatPublicAccountId(spec.challengeType, 1, base),
+      bootstrap: async (transaction, result) =>
+        this.riskBootstrap.bootstrap(transaction, {
+          tradingAccountId: result.tradingAccountId,
+          attemptId: result.attemptId,
+          accountSize: spec.accountSize,
+          ruleSnapshot: spec.ruleSnapshot,
+          ruleSnapshotVersion: spec.ruleSnapshotVersion,
+          brokerTradingDay,
+          activatedAt: startedAt,
+        }),
+    });
+  }
+}
+
+export class RequestPhaseReviewUseCase {
+  constructor(
+    private readonly persistence: ChallengeLifecyclePersistencePort,
+    private readonly clock: Clock,
+  ) {}
+
+  execute(input: Omit<RequestPhaseReviewPersistenceInput, "requestedAt">) {
+    return this.persistence.requestPhaseReview({ ...input, requestedAt: this.clock.now() });
+  }
+}
+
+export interface SubmitChallengeReviewInput {
+  readonly attemptId: ChallengePhaseAttemptId;
+  readonly adminId: string;
+  readonly decision: ReviewDecision;
+  readonly reason: string;
+  readonly notes?: string;
+  readonly idempotencyKey: string;
+}
+
+export class SubmitChallengeReviewUseCase {
+  constructor(
+    private readonly persistence: ChallengeLifecyclePersistencePort,
+    private readonly riskBootstrap: ChallengeRiskBootstrapPort,
+    private readonly brokerTradingDay: BrokerTradingDayPort,
+    private readonly clock: Clock,
+    private readonly ids: IdGenerator,
+  ) {}
+
+  async execute(input: SubmitChallengeReviewInput): Promise<ChallengeReviewResult> {
+    requireText(input.adminId, "adminId");
+    requireText(input.reason, "reason");
+    requireText(input.idempotencyKey, "idempotencyKey");
+    const reviewedAt = this.clock.now();
+    const brokerTradingDay = await this.brokerTradingDay.forInstant(reviewedAt);
+    const reviewId = asId<ChallengeReviewId>(this.ids.generate());
+    const request: JsonObject = {
+      attemptId: input.attemptId,
+      adminId: input.adminId,
+      decision: input.decision,
+      reason: input.reason,
+      ...(input.notes === undefined ? {} : { notes: input.notes }),
+    };
+
+    return this.persistence.submitReview({
+      ...input,
+      reviewId,
+      reviewedAt,
+      requestFingerprint: fingerprint(request),
+      nextPhasePlan: (current) => {
+        const nextPhaseNumber = current.phaseNumber + 1;
+        if (nextPhaseNumber > phaseCount(current.challengeType)) {
+          throw challengeError("STATE_CONFLICT", "Final phase has no next activation plan");
+        }
+        const phaseId = asId<ChallengePhaseId>(this.ids.generate());
+        const attemptId = asId<ChallengePhaseAttemptId>(this.ids.generate());
+        const tradingAccountId = asId<TradingAccountId>(this.ids.generate());
+        const publicAccountId = formatPublicAccountId(
+          current.challengeType,
+          nextPhaseNumber,
+          current.basePublicNumber,
+        );
+        const deadlineAt = deadlineFrom(reviewedAt);
+        return {
+          phaseId,
+          attemptId,
+          tradingAccountId,
+          phaseNumber: nextPhaseNumber,
+          profitTargetPct: phaseTarget(current.challengeType, nextPhaseNumber),
+          publicAccountId,
+          startedAt: reviewedAt,
+          deadlineAt,
+          bootstrap: async (transaction, result) =>
+            this.riskBootstrap.bootstrap(transaction, {
+              tradingAccountId: result.tradingAccountId,
+              attemptId: result.attemptId,
+              accountSize: current.accountSize,
+              ruleSnapshot: current.ruleSnapshot,
+              ruleSnapshotVersion: current.ruleSnapshotVersion,
+              brokerTradingDay,
+              activatedAt: reviewedAt,
+            }),
+        };
+      },
+    });
+  }
+}
+
+export class ExpireChallengeAttemptUseCase {
+  constructor(
+    private readonly persistence: ChallengeLifecyclePersistencePort,
+    private readonly clock: Clock,
+  ) {}
+
+  execute(attemptId: ChallengePhaseAttemptId) {
+    return this.persistence.expireAttempt({ attemptId, expiredAt: this.clock.now() });
+  }
+}
+
+export interface ApplyAuthorizedResetInput {
+  readonly failedAttemptId: ChallengePhaseAttemptId;
+  readonly authorizationId: string;
+}
+
+export class ApplyAuthorizedChallengeResetUseCase {
+  constructor(
+    private readonly persistence: ChallengeLifecyclePersistencePort,
+    private readonly riskBootstrap: ChallengeRiskBootstrapPort,
+    private readonly brokerTradingDay: BrokerTradingDayPort,
+    private readonly clock: Clock,
+    private readonly ids: IdGenerator,
+  ) {}
+
+  async execute(input: ApplyAuthorizedResetInput) {
+    requireText(input.authorizationId, "authorizationId");
+    const appliedAt = this.clock.now();
+    const brokerTradingDay = await this.brokerTradingDay.forInstant(appliedAt);
+    const persistenceInput: ApplyResetPersistenceInput = {
+      failedAttemptId: input.failedAttemptId,
+      authorizationId: input.authorizationId,
+      requestFingerprint: fingerprint({
+        failedAttemptId: input.failedAttemptId,
+        authorizationId: input.authorizationId,
+      }),
+      appliedAt,
+      resetPlan: (failed) => {
+        assertResetEligible(failed.attemptStatus as AttemptStatus);
+        const attemptNumber = failed.attemptNumber + 1;
+        const challengeType = failed.challengeType;
+        const attemptId = asId<ChallengePhaseAttemptId>(this.ids.generate());
+        const tradingAccountId = asId<TradingAccountId>(this.ids.generate());
+        return {
+          attemptId,
+          tradingAccountId,
+          publicAccountId: formatPublicAccountId(
+            challengeType,
+            failed.phaseNumber,
+            failed.basePublicNumber,
+            attemptNumber,
+          ),
+          startedAt: appliedAt,
+          deadlineAt: deadlineFrom(appliedAt),
+          authorizationId: input.authorizationId,
+          bootstrap: async (transaction, result) =>
+            this.riskBootstrap.bootstrap(transaction, {
+              tradingAccountId: result.tradingAccountId,
+              attemptId: result.attemptId,
+              accountSize: failed.accountSize,
+              ruleSnapshot: failed.ruleSnapshot,
+              ruleSnapshotVersion: failed.ruleSnapshotVersion,
+              brokerTradingDay,
+              activatedAt: appliedAt,
+            }),
+        };
+      },
+    };
+    return this.persistence.applyAuthorizedReset(persistenceInput);
+  }
+}

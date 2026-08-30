@@ -3085,3 +3085,22 @@ do not silently select a favorable interpretation
 stop
 resolve the rule
 then implement
+
+237. Day 14 Lifecycle Lock
+
+Challenge creation requires a `COMPLETED` ChallengeOrder. The order's immutable product snapshot is
+the historical rule/economic authority; a later-mutated product row is not. Initial creation makes
+only Phase 1 and allocates one type-scoped base public number. Later phases use a new TradingAccount
+and phase designator but reuse that base number.
+
+An ACTIVE attempt may enter review once. Its supplied server-generated eligibility snapshot is
+persisted before the Attempt, Phase and Challenge enter `PENDING_ADMIN_REVIEW`; the TradingAccount
+becomes LOCKED. APPROVE progresses or finally passes the Challenge, HOLD stays review-locked, and
+REJECT fails the same attempt without inventing RiskBreach evidence or closing positions.
+
+Each activation uses server time for `startedAt` and `deadlineAt = startedAt + 30 days`, plus the
+broker/MT5 calendar-day boundary supplied through an adapter. The exact final-execution-at-deadline
+precedence remains unresolved. Expiry is EXPIRED, not FAILED, and EXPIRED is not currently eligible
+for reset. An authorized reset applies only to a FAILED phase and creates a new attempt/account with
+the `-R(N-1)` suffix; pricing, payment and free-Admin authorization orchestration remain outside this
+lifecycle slice.

@@ -178,7 +178,7 @@ describe("PostgreSQL Day 12 funded account and scaling persistence", () => {
     );
   }
 
-  it("preserves exactly eight Day 12 tables through the 60-table, eleven-migration chain", async () => {
+  it("preserves exactly eight Day 12 tables through the current migration chain", async () => {
     const tables = await testDatabase.client.query<{ table_name: string }>(
       `SELECT table_name
          FROM information_schema.tables
@@ -199,8 +199,8 @@ describe("PostgreSQL Day 12 funded account and scaling persistence", () => {
     );
     expect(tables.rows.map((row) => row.table_name)).toEqual(DAY_12_TABLES);
     expect(tables.rows).toHaveLength(8);
-    expect(applicationTables.rows[0]?.count).toBe("60");
-    expect(migrations.rows[0]?.count).toBe("11");
+    expect(applicationTables.rows[0]?.count).toBe("61");
+    expect(migrations.rows[0]?.count).toBe("12");
   });
 
   it("matches every Day 12 column type, precision, nullability, and default", async () => {

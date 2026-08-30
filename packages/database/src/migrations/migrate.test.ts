@@ -126,6 +126,17 @@ const HISTORICAL_MIGRATIONS: readonly HistoricalMigration[] = [
       sha256: "a8c2dcb87e762720b5b09039eb49541b2f17f22d6c678519f7acbab469a0de92",
     },
   },
+  {
+    generation: "0010",
+    sql: {
+      path: "0010_financial-persistence-closure.sql",
+      sha256: "9d55b263f569a0246dcfd69ef85d4e78a7e51bd26f7d2a380209e03a75582d22",
+    },
+    snapshot: {
+      path: "meta/0010_snapshot.json",
+      sha256: "47ff3831537fbc79f7e289f510495ce397499541f63b81e5ae81905ca2bf1422",
+    },
+  },
 ];
 
 async function sha256(path: string): Promise<string> {
@@ -259,5 +270,21 @@ describe("Day 13 migration scope", () => {
       "payout_status_events",
       "refunds",
     ]);
+  });
+});
+
+describe("Day 14 migration scope", () => {
+  it("contains exactly the locked review-request evidence table", async () => {
+    const migration = await readFile(
+      new URL("0011_challenge-review-request-evidence.sql", import.meta.url),
+      "utf8",
+    );
+
+    expect(migration.match(/CREATE TABLE/g)).toHaveLength(1);
+    expect([...migration.matchAll(/CREATE TABLE "([^"]+)"/g)].map((match) => match[1])).toEqual([
+      "challenge_review_requests",
+    ]);
+    expect(migration.match(/FOREIGN KEY/g)).toHaveLength(1);
+    expect(migration).not.toContain("CREATE INDEX");
   });
 });

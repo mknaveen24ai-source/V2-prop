@@ -145,7 +145,7 @@ Never binary floating-point as financial authority.
 
 9. Currency Separation
 
-Trading balances are expected primarily in:
+Day 6 launch trading-account balances are denominated only in:
 
 USD
 
@@ -161,6 +161,20 @@ BTC quantity
 USDT quantity
 
 inside one ambiguous amount field.
+
+BTC and USDT payment/payout assets must not be persisted as trading-account currency.
+
+9A. Day 6 Trading Numeric Contract
+
+All authoritative Day 6 trading numerics use PostgreSQL numeric(24,8), cross the TypeScript boundary as decimal strings and use Decimal.js when arithmetic is implemented. FLOAT, REAL and DOUBLE are not authoritative trading storage.
+
+Trading-account checks are starting_balance > 0, used_margin_snapshot >= 0, rule_snapshot_version >= 1 and version >= 0. Balance, equity_snapshot, floating_pnl_snapshot and realized_pnl_snapshot remain signed so loss/negative trading state is representable.
+
+Order checks are requested_volume > 0; MARKET requested_price absent; LIMIT/STOP requested_price present and > 0; optional stop_loss/take_profit > 0; version >= 0.
+
+Position checks are initial_volume > 0; open_volume >= 0 and <= initial_volume; entry_price > 0; optional stop_loss/take_profit > 0; version >= 0; CLOSED requires open_volume = 0 and closed_at present.
+
+Execution checks are volume > 0; execution_price > 0; optional base execution price and raw/effective bid/ask > 0; spread_markup_points >= 0. Slippage points, commission, swap, gross realized P&L and net realized P&L remain signed.
 
 10. Financial Amount Model
 
@@ -1905,6 +1919,14 @@ in the same DB transaction where PostgreSQL owns settlement.
 218. Engine Settlement
 
 Trading Engine may calculate settlement hot path but durable close transaction must commit execution + ledger/balance coherently.
+
+218A. Day 6 Execution Evidence Immutability
+
+trade_executions is append-only. Normal application behavior must never update or delete historical executions; corrections create new records.
+
+Day 6 adds no PostgreSQL immutability trigger or privilege/grant model. Physical enforcement is deferred until dedicated migration/runtime database roles are introduced, while persistence/API surfaces must expose no execution update/delete operation.
+
+provider and provider_reference remain nullable. Day 6 adds no provider-reference uniqueness because no concrete trading-provider guarantee is selected; a future guarantee requires a new migration.
 
 219. Engine Failure After Calculation
 

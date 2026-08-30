@@ -1138,12 +1138,14 @@ per execution category
 
 EXEC-008
 
-Minimum separate categories:
+Canonical execution slippage categories:
 
 MARKET
-STOP
+STOP_TRIGGER
 STOP_LOSS
 TAKE_PROFIT
+
+STOP_TRIGGER is the only canonical identifier for stop-order trigger slippage. STOP is not an alias for this persisted category.
 
 107. Slippage Evidence
 

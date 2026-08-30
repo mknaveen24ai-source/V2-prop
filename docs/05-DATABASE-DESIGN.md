@@ -1221,7 +1221,7 @@ Each initial phase or paid/free reset is a separate attempt.
 id uuid PK
 challenge_phase_id uuid FK challenge_phases(id)
 attempt_number int NOT NULL CHECK attempt_number >= 1
-trading_account_id uuid FK trading_accounts(id) UNIQUE
+trading_account_id uuid FK trading_accounts(id) UNIQUE -- introduced by a later lifecycle-link migration; not by Day 5 or Day 6
 public_account_id text UNIQUE NOT NULL
 base_public_number bigint NOT NULL
 started_at timestamptz NULL
@@ -1305,33 +1305,43 @@ rule snapshot version
 Core tables:
 
 trading_accounts
-trading_account_owners / explicit lifecycle links
 orders
 positions
 trade_executions
 account_events
 
+The Day 6 persistence boundary contains only trading_accounts, orders, positions and trade_executions. Day 6 does not create a generic trading_account_owners table and does not add polymorphic owner_type/owner_id/reference_type/reference_id columns.
+
+For all four Day 6 tables, UUID primary keys and required timestamps are application supplied with no implicit database UUID or timestamp defaults. Explicit business defaults remain valid.
+
+All authoritative Day 6 numeric fields below use numeric(24,8). At the TypeScript boundary they remain decimal strings and use Decimal.js when arithmetic is later implemented. Do not use FLOAT, REAL or DOUBLE for authoritative trading values.
+
 97. trading_accounts
 
-id uuid PK
-user_id uuid FK users(id)
+id uuid PK -- application supplied; no DB default
+user_id uuid NOT NULL FK users(id) ON DELETE NO ACTION ON UPDATE NO ACTION
 public_account_id text UNIQUE NOT NULL
-purpose CHALLENGE|FUNDED|COMPETITION NOT NULL
-currency text NOT NULL
-starting_balance numeric(24,8) NOT NULL
+purpose text NOT NULL CHECK purpose IN ('CHALLENGE', 'FUNDED', 'COMPETITION')
+currency text NOT NULL CHECK currency = 'USD'
+starting_balance numeric(24,8) NOT NULL CHECK starting_balance > 0
 balance numeric(24,8) NOT NULL
 equity_snapshot numeric(24,8) NOT NULL
 floating_pnl_snapshot numeric(24,8) NOT NULL
 realized_pnl_snapshot numeric(24,8) NOT NULL
-used_margin_snapshot numeric(24,8) NOT NULL DEFAULT 0
-status text NOT NULL
+used_margin_snapshot numeric(24,8) NOT NULL DEFAULT 0 CHECK used_margin_snapshot >= 0
+status text NOT NULL CHECK status IN ('PENDING', 'ACTIVE', 'LOCKED', 'BREACH_PROCESSING', 'FAILED', 'CLOSED', 'ARCHIVED')
 lock_reason text NULL
 rule_snapshot jsonb NOT NULL
-rule_snapshot_version int NOT NULL
-created_at timestamptz NOT NULL
+rule_snapshot_version int NOT NULL CHECK rule_snapshot_version >= 1
+created_at timestamptz NOT NULL -- application supplied; no DB default
+updated_at timestamptz NOT NULL -- application supplied; no DB default
 activated_at timestamptz NULL
 closed_at timestamptz NULL
-version bigint NOT NULL DEFAULT 0
+version bigint NOT NULL DEFAULT 0 CHECK version >= 0
+
+balance, equity_snapshot, floating_pnl_snapshot and realized_pnl_snapshot are signed. Do not add nonnegative CHECK constraints to those fields.
+
+USD is the only launch trading-account denomination. BTC and USDT are payment/payout assets, not trading-account currencies.
 
 98. Balance vs Equity Snapshot
 
@@ -1345,24 +1355,29 @@ Open positions + executions + ledger/account events must allow reconciliation.
 
 99. Trading Account Purpose Relation
 
-Prefer explicit one-to-one links.
+Day 6 stores only user_id and purpose for ownership-related TradingAccount persistence.
 
-Examples:
+Canonical lifecycle ownership is introduced later through explicit one-to-one links:
 
-challenge_phase_attempts.trading_account_id
-funded_account_instances.trading_account_id
-competition_entries.trading_account_id
+CHALLENGE → challenge_phase_attempts.trading_account_id UNIQUE → trading_accounts(id)
+FUNDED → funded_account_instances.trading_account_id UNIQUE → trading_accounts(id)
+COMPETITION → competition_entries.trading_account_id UNIQUE → trading_accounts(id)
 
-Avoid ambiguous owner-type relations where possible.
+Do not alter already-merged Day 5 tables in the Day 6 schema slice. Purpose/owner consistency becomes physically enforceable when the corresponding lifecycle-owner table/link is introduced.
+
+Never add an ambiguous polymorphic owner relation.
+
+All Day 6 foreign keys use ON DELETE NO ACTION and ON UPDATE NO ACTION. Trading history must not cascade-delete.
 
 100. Trading Account Indexes
 
 (user_id, status)
 (purpose, status)
-(public_account_id)
 (status, updated_at)
 
 Active account queries should be index-supported.
+
+public_account_id UNIQUE supplies its physical unique index. Do not add a redundant non-unique public_account_id index.
 
 101. Engine Ownership Table
 
@@ -1392,26 +1407,36 @@ Old owner must be unable to commit after ownership transfer.
 
 orders
 
-id uuid PK
-trading_account_id uuid FK trading_accounts(id)
+id uuid PK -- application supplied; no DB default
+trading_account_id uuid NOT NULL FK trading_accounts(id) ON DELETE NO ACTION ON UPDATE NO ACTION
 client_command_id text NOT NULL
-order_type MARKET|LIMIT|STOP NOT NULL
-side BUY|SELL NOT NULL
+order_type text NOT NULL CHECK order_type IN ('MARKET', 'LIMIT', 'STOP')
+side text NOT NULL CHECK side IN ('BUY', 'SELL')
 symbol text NOT NULL
-requested_volume numeric(24,8) NOT NULL
+requested_volume numeric(24,8) NOT NULL CHECK requested_volume > 0
 requested_price numeric(24,8) NULL
-stop_loss numeric(24,8) NULL
-take_profit numeric(24,8) NULL
-status text NOT NULL
-created_at timestamptz NOT NULL
+stop_loss numeric(24,8) NULL CHECK (stop_loss IS NULL OR stop_loss > 0)
+take_profit numeric(24,8) NULL CHECK (take_profit IS NULL OR take_profit > 0)
+status text NOT NULL CHECK status IN ('PENDING', 'ACCEPTED', 'TRIGGERED', 'FILLED', 'CANCELLED', 'REJECTED', 'EXPIRED')
+created_at timestamptz NOT NULL -- application supplied; no DB default
 activated_at timestamptz NULL
 triggered_at timestamptz NULL
 filled_at timestamptz NULL
 cancelled_at timestamptz NULL
 rejected_at timestamptz NULL
 rejection_code text NULL
-version bigint NOT NULL DEFAULT 0
+version bigint NOT NULL DEFAULT 0 CHECK version >= 0
 UNIQUE(trading_account_id, client_command_id)
+
+CHECK (
+  (order_type = 'MARKET' AND requested_price IS NULL)
+  OR
+  (order_type IN ('LIMIT', 'STOP') AND requested_price IS NOT NULL AND requested_price > 0)
+)
+
+PARTIALLY_FILLED is not a Day 6 order status. Partial order fills are deferred until a selected execution model explicitly supports them and require a later canonical change/migration. PARTIAL_CLOSE remains a distinct execution type for an existing position.
+
+Day 6 adds no status/timestamp cross-column CHECK. Exact transition/timestamp consistency belongs to the later order state machine and Engine transaction.
 
 104. Command Idempotency
 
@@ -1421,7 +1446,7 @@ A repeated command returns/reconstructs the original outcome.
 
 105. Pending Order Indexes
 
-Recommended partial indexes:
+Canonical Day 6 partial indexes:
 
 (trading_account_id, created_at)
 WHERE status = 'PENDING'
@@ -1437,45 +1462,36 @@ DB indexes support recovery/inspection, not per-tick trigger search.
 
 positions
 
-id uuid PK
-trading_account_id uuid FK trading_accounts(id)
+id uuid PK -- application supplied; no DB default
+trading_account_id uuid NOT NULL FK trading_accounts(id) ON DELETE NO ACTION ON UPDATE NO ACTION
 symbol text NOT NULL
-side BUY|SELL NOT NULL
-initial_volume numeric(24,8) NOT NULL
-open_volume numeric(24,8) NOT NULL
-entry_price numeric(24,8) NOT NULL
-stop_loss numeric(24,8) NULL
-take_profit numeric(24,8) NULL
-opened_at timestamptz NOT NULL
+side text NOT NULL CHECK side IN ('BUY', 'SELL')
+initial_volume numeric(24,8) NOT NULL CHECK initial_volume > 0
+open_volume numeric(24,8) NOT NULL CHECK open_volume >= 0 CHECK open_volume <= initial_volume
+entry_price numeric(24,8) NOT NULL CHECK entry_price > 0
+stop_loss numeric(24,8) NULL CHECK (stop_loss IS NULL OR stop_loss > 0)
+take_profit numeric(24,8) NULL CHECK (take_profit IS NULL OR take_profit > 0)
+opened_at timestamptz NOT NULL -- application supplied; no DB default
 closed_at timestamptz NULL
-status OPEN|CLOSED NOT NULL
-version bigint NOT NULL DEFAULT 0
+status text NOT NULL CHECK status IN ('OPEN', 'CLOSING', 'CLOSED')
+version bigint NOT NULL DEFAULT 0 CHECK version >= 0
 
 107. Position Checks
 
-Examples:
+Canonical database CHECKs are defined with the table above.
 
-initial_volume > 0
-open_volume >= 0
-open_volume <= initial_volume
+Additionally:
 
-When:
+CHECK (status <> 'CLOSED' OR (open_volume = 0 AND closed_at IS NOT NULL))
 
-status = CLOSED
-
-application/domain should ensure:
-
-open_volume = 0
-closed_at IS NOT NULL
-
-Use DB CHECK if migration complexity is acceptable.
+Do not add a per-account/symbol UNIQUE constraint. Generic TradingAccount persistence permits multiple position rows for the same symbol. Challenge hedging prohibition is an Engine/domain risk rule and must not become generic persistence uniqueness because Funded and Competition policies can differ.
 
 108. Position Indexes
 
 (trading_account_id, status)
 (symbol, status)
 
-Useful partial:
+Canonical Day 6 partial index:
 
 (symbol)
 WHERE status = 'OPEN'
@@ -1500,23 +1516,23 @@ trade_executions
 
 Append-only.
 
-id uuid PK
-trading_account_id uuid FK trading_accounts(id)
-order_id uuid FK orders(id) NULL
-position_id uuid FK positions(id) NULL
-execution_type text NOT NULL
+id uuid PK -- application supplied; no DB default
+trading_account_id uuid NOT NULL FK trading_accounts(id) ON DELETE NO ACTION ON UPDATE NO ACTION
+order_id uuid NULL FK orders(id) ON DELETE NO ACTION ON UPDATE NO ACTION
+position_id uuid NULL FK positions(id) ON DELETE NO ACTION ON UPDATE NO ACTION
+execution_type text NOT NULL CHECK execution_type IN ('OPEN', 'CLOSE', 'PARTIAL_CLOSE', 'SL', 'TP', 'LIQUIDATION', 'PENDING_TRIGGER')
 symbol text NOT NULL
-side text NOT NULL
-volume numeric(24,8) NOT NULL
-raw_provider_bid numeric(24,8) NULL
-raw_provider_ask numeric(24,8) NULL
-effective_bid numeric(24,8) NULL
-effective_ask numeric(24,8) NULL
-spread_markup_points numeric(24,8) NOT NULL DEFAULT 0
-slippage_category text NULL
+side text NOT NULL CHECK side IN ('BUY', 'SELL')
+volume numeric(24,8) NOT NULL CHECK volume > 0
+raw_provider_bid numeric(24,8) NULL CHECK (raw_provider_bid IS NULL OR raw_provider_bid > 0)
+raw_provider_ask numeric(24,8) NULL CHECK (raw_provider_ask IS NULL OR raw_provider_ask > 0)
+effective_bid numeric(24,8) NULL CHECK (effective_bid IS NULL OR effective_bid > 0)
+effective_ask numeric(24,8) NULL CHECK (effective_ask IS NULL OR effective_ask > 0)
+spread_markup_points numeric(24,8) NOT NULL DEFAULT 0 CHECK spread_markup_points >= 0
+slippage_category text NULL CHECK (slippage_category IS NULL OR slippage_category IN ('MARKET', 'STOP_TRIGGER', 'STOP_LOSS', 'TAKE_PROFIT'))
 slippage_points numeric(24,8) NOT NULL DEFAULT 0
-base_execution_price numeric(24,8) NULL
-execution_price numeric(24,8) NOT NULL
+base_execution_price numeric(24,8) NULL CHECK (base_execution_price IS NULL OR base_execution_price > 0)
+execution_price numeric(24,8) NOT NULL CHECK execution_price > 0
 commission numeric(24,8) NOT NULL DEFAULT 0
 swap numeric(24,8) NOT NULL DEFAULT 0
 gross_realized_pnl numeric(24,8) NULL
@@ -1524,10 +1540,16 @@ net_realized_pnl numeric(24,8) NULL
 provider text NULL
 provider_reference text NULL
 provider_timestamp timestamptz NULL
-executed_at timestamptz NOT NULL
-created_at timestamptz NOT NULL
+executed_at timestamptz NOT NULL -- application supplied; no DB default
+created_at timestamptz NOT NULL -- application supplied; no DB default
 execution_config_version int NULL
 rule_snapshot_version int NULL
+
+slippage_points, commission, swap, gross_realized_pnl and net_realized_pnl are signed; do not add nonnegative CHECK constraints.
+
+ADMIN_CORRECTION is not a Day 6 execution type. It remains deferred until explicit correction behavior is designed.
+
+trading_account_id is mandatory. order_id and position_id are independently nullable. Day 6 adds no execution-type-specific cross-column CHECK requiring either or both; the later Engine/execution state machine enforces valid relation combinations.
 
 111. Execution Immutability
 
@@ -1538,17 +1560,15 @@ DELETE trade_executions
 
 Corrections use new records.
 
-112. Provider Execution Uniqueness
+Day 6 adds no PostgreSQL trigger or privilege/grant model. Physical role/grant enforcement is deferred until dedicated migration/runtime database roles are introduced. The persistence/API surface must not expose execution update/delete operations.
 
-Where provider guarantees globally unique execution ID:
+112. Provider Execution Reference
 
-UNIQUE(provider, provider_reference)
+Day 6 does not create provider-reference uniqueness because no concrete trading provider guarantee has been selected.
 
-Use partial uniqueness:
+provider and provider_reference remain nullable. Keep the canonical non-unique index on (provider, provider_reference).
 
-WHERE provider_reference IS NOT NULL
-
-if supported.
+When a future provider guarantees stable unique execution references, introduce the appropriate provider-scoped/partial UNIQUE rule through a new migration. Do not guess provider semantics.
 
 113. Execution Indexes
 
@@ -1930,11 +1950,11 @@ No second row.
 
 142. funded_account_instances
 
-Useful when funded reset creates a fresh trading account while preserving funded lineage.
+Canonical later lifecycle-owner table when funded reset creates a fresh trading account while preserving funded lineage. This table/link is not introduced by Day 6.
 
 id uuid PK
 funded_account_id uuid FK
-trading_account_id uuid FK trading_accounts(id) UNIQUE
+trading_account_id uuid FK trading_accounts(id) UNIQUE -- later lifecycle-owner link; not introduced by Day 6
 instance_number int NOT NULL
 status text NOT NULL
 started_at timestamptz NOT NULL
@@ -2833,7 +2853,7 @@ id uuid PK
 competition_id uuid FK
 user_id uuid FK users(id) NULL
 participant_type REAL|TEST|DEMO|SIMULATION NOT NULL
-trading_account_id uuid FK trading_accounts(id) UNIQUE NOT NULL
+trading_account_id uuid FK trading_accounts(id) UNIQUE NOT NULL -- later lifecycle-owner link; not introduced by Day 6
 status text NOT NULL
 joined_at timestamptz NOT NULL
 final_rank bigint NULL
@@ -3971,11 +3991,20 @@ on the canonical row containing review state.
 
 trading_accounts(user_id, status)
 trading_accounts(purpose, status)
+trading_accounts(status, updated_at)
 orders(trading_account_id, status, created_at DESC)
+orders(trading_account_id, created_at) WHERE status = 'PENDING'
+orders(symbol, requested_price) WHERE status = 'PENDING'
 positions(trading_account_id, status)
 positions(symbol, status)
+positions(symbol) WHERE status = 'OPEN'
 trade_executions(trading_account_id, executed_at DESC)
+trade_executions(order_id)
+trade_executions(position_id, executed_at)
 trade_executions(symbol, executed_at DESC)
+trade_executions(provider, provider_reference) -- non-unique
+
+This is the exact Day 6 index set. public_account_id UNIQUE supplies its own physical unique index. Do not create duplicate physical indexes when an entry is repeated in a table-specific section.
 
 303. Risk Indexes
 
@@ -4598,7 +4627,7 @@ execution immutable
 position close volume cannot exceed open volume
 position count concurrency-safe
 pending order does not become open position twice
-provider execution duplicate prevented where possible
+provider execution duplicate prevented when a future selected provider supplies a stable uniqueness guarantee; Day 6 adds no provider-reference uniqueness
 
 367. Risk Invariants
 
@@ -5167,7 +5196,7 @@ executions append-only;
 
 bid/ask/spread/slippage evidence preserved;
 
-duplicate provider executions preventable;
+duplicate provider executions preventable once a selected provider supplies a stable uniqueness guarantee; Day 6 defers provider-reference uniqueness;
 
 account events sequenced.
 

@@ -3631,6 +3631,14 @@ RESUBMISSION_REQUIRED
 APPROVED
 REJECTED
 
+`NOT_REQUIRED` is a derived read-model state represented by the absence of a persisted KYC case.
+Persisted KYC case status begins at `REQUIRED` and contains only the other six states. KYC becomes
+required through final Challenge approval or a finalized Competition REAL cash-prize entitlement.
+Competition KYC does not create or require a fake Challenge.
+
+KYC review is permanently manual and only `SUPER_ADMIN` may approve, reject or request
+resubmission. `SUPPORT_AGENT` cannot review KYC or read unrestricted raw KYC documents.
+
 337. Canonical Funded States
 
 STATE-FUND-001
@@ -3876,11 +3884,14 @@ Use provider interfaces for:
 MarketDataProvider
 PaymentProvider
 PayoutProvider
-KycProvider
 EmailProvider
 StorageProvider
 EconomicCalendarProvider
 SMSProvider where needed
+
+KYC verification is not a provider boundary. Do not create a KYC provider interface, adapter,
+vendor integration, webhook, polling/reconciliation flow or provider selection configuration.
+`StorageProvider` remains valid for private KYC evidence objects.
 
 363. Provider Normalization
 

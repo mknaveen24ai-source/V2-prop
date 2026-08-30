@@ -2305,13 +2305,17 @@ Deliberately create test-only mismatch and verify detection.
 
 293. KYC Timing
 
-KYC is not required at registration solely by Challenge flow.
+KYC is not required at registration. `NOT_REQUIRED` is a derived absence/read-model state and no
+physical KYC case exists before an authorized trigger.
 
 294. KYC Required
 
-After final Challenge approval:
+After final Challenge approval or Competition REAL cash-prize entitlement:
 
 REQUIRED
+
+Challenge cases require an exact Challenge source. Competition cases require no Challenge source
+and must not fabricate one.
 
 295. KYC Submission
 
@@ -2337,11 +2341,16 @@ No public object access.
 
 298. KYC Review
 
-Admin:
+Only SUPER_ADMIN:
 
 Approve
 Reject
 Request Resubmission
+
+The real PostgreSQL persistence suite verifies the exact four Day 11 tables, nine migrations, 40
+application tables, seven NO ACTION foreign keys, ten physical indexes, physical status/trigger
+checks, immutable version numbering structure, multiple documents of one type, and one review per
+exact submission. It also verifies no UUID/timestamp defaults and no BYTEA KYC document columns.
 
 299. KYC Resubmission
 
@@ -2986,12 +2995,15 @@ Test as applicable:
 MarketDataProvider
 PaymentProvider
 PayoutProvider
-KycProvider
 EmailProvider
 StorageProvider
 EconomicCalendarProvider
 
 SMS only if later enabled.
+
+KYC is not a provider conformance category. Test the permanent manual workflow through domain,
+authorization, persistence, private StorageProvider access and real PostgreSQL integration tests.
+There is no KYC adapter, provider status mapping or provider webhook to test.
 
 375. Provider Normalization
 

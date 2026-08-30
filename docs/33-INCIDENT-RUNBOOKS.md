@@ -1055,7 +1055,7 @@ create fraud signal
 
 Do not auto-ban or auto-reject solely from wallet reuse.
 
-33. Incident — KYC Provider / Manual KYC System Outage
+33. Incident — Internal KYC System / Private Object-Storage Outage
 
 Response
 
@@ -1069,9 +1069,9 @@ show temporary unavailability.
 
 Recovery
 
-restore storage/provider;
+restore the internal KYC application path and private object storage;
 
-reconcile pending submissions;
+reconcile PostgreSQL document references with private stored objects and pending submissions;
 
 ensure no duplicate review decision;
 

@@ -186,7 +186,7 @@ describe("PostgreSQL Day 10 challenge review and internal identity persistence",
     );
   }
 
-  it("creates exactly six Day 10 tables and advances to eight migrations and 36 tables", async () => {
+  it("preserves exactly six Day 10 tables through the nine-migration, 40-table chain", async () => {
     const dayTenTables = await testDatabase.client.query<{ table_name: string }>(
       `SELECT table_name
          FROM information_schema.tables
@@ -225,8 +225,8 @@ describe("PostgreSQL Day 10 challenge review and internal identity persistence",
       "support_sessions",
     ]);
     expect(dayTenTables.rows).toHaveLength(6);
-    expect(applicationTables.rows[0]?.count).toBe("36");
-    expect(migrations.rows[0]?.count).toBe("8");
+    expect(applicationTables.rows[0]?.count).toBe("40");
+    expect(migrations.rows[0]?.count).toBe("9");
   });
 
   it("matches the exact Day 10 column types, nullability, and defaults", async () => {

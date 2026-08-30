@@ -315,7 +315,9 @@ PAYOUT_PROVIDER
 EMAIL_PROVIDER
 STORAGE_PROVIDER
 ECONOMIC_CALENDAR_PROVIDER
-KYC_PROVIDER
+
+KYC verification has no provider-selection variable. The workflow is permanently manual and
+in-platform. `STORAGE_PROVIDER` remains valid for private KYC document storage.
 
 23. Runtime Engine Configuration
 
@@ -359,7 +361,6 @@ PAYOUT_PROVIDER
 EMAIL_PROVIDER
 STORAGE_PROVIDER
 ECONOMIC_CALENDAR_PROVIDER
-KYC_PROVIDER
 
 WEB_ORIGIN
 ADMIN_ORIGIN
@@ -957,15 +958,12 @@ Provider selected through typed config.
 
 Mock/test provider should support deterministic fixtures.
 
-86. KYC Provider
+86. Permanent Manual KYC Configuration
 
-Launch may be:
-
-manual
-
-with no external provider.
-
-Do not require third-party KYC secrets unless a provider is selected.
+There is no KYC verification-provider selection or external KYC secret. Do not add
+`KYC_PROVIDER`, vendor API keys, webhook secrets or provider endpoints. Existing internal
+`KYC_DATA_ENCRYPTION_KEY` and `STORAGE_PROVIDER` configuration remain valid for encrypted structured
+PII and private document objects.
 
 87. Service-Specific Validation
 
@@ -2403,7 +2401,6 @@ PAYOUT_PROVIDER=mock
 EMAIL_PROVIDER=local
 STORAGE_PROVIDER=local
 ECONOMIC_CALENDAR_PROVIDER=mock
-KYC_PROVIDER=manual
 
 # Resend Email Configuration (Production / Staging Placeholders)
 # EMAIL_PROVIDER=RESEND
@@ -3037,11 +3034,9 @@ If capability disabled, missing config is okay only when schema explicitly makes
 
 320. Capability Flags vs Provider Config
 
-Example:
-
-KYC_PROVIDER=manual
-
-means no external KYC API secret required.
+Permanent manual KYC is not a capability/provider-selection combination. No KYC verification
+provider variable or external KYC API secret exists; the API validates only the approved internal
+encryption and private-storage configuration it actually consumes.
 
 321. Unsupported Combination
 

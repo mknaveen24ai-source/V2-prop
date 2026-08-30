@@ -1980,7 +1980,6 @@ packages/providers/
 │   │   └── commercial/
 │   ├── payments/
 │   ├── payouts/
-│   ├── kyc/
 │   ├── email/
 │   │   ├── email-provider.ts
 │   │   ├── mock/
@@ -2038,11 +2037,13 @@ Funded/Affiliate payout rail adapters.
 
 Do not conflate payment and payout interfaces merely because both use crypto.
 
-205. KYC Provider
+205. Permanent Manual KYC Ownership
 
-Current manual KYC may not require external KYC provider.
-
-Keep interface only if implementation genuinely needs it.
+KYC verification is not a provider package/category. `apps/api/kyc/` owns the future authenticated
+application/domain workflow and `packages/database/src/schema/compliance/` owns the four-table Day
+11 persistence contract. Do not create a KYC provider interface, adapter, SDK, webhook, polling or
+provider configuration. `packages/providers/storage/` remains valid for private KYC document
+objects.
 
 206. Email Provider
 
@@ -5244,7 +5245,10 @@ critical DB-specific persistence remains easy to locate.
 
 Complete when:
 
-MarketData/Payment/Payout/KYC/Email/Storage/Economic Calendar boundaries are explicit;
+MarketData/Payment/Payout/Email/Storage/Economic Calendar boundaries are explicit;
+
+manual KYC remains an application/domain workflow and uses only the Storage boundary for private
+documents;
 
 raw SDK types stay inside adapter;
 

@@ -130,6 +130,30 @@ Do not use "pre-1.0" as an excuse to make undocumented behavior changes.
 
 5. Documentation Baseline
 
+[0.3.0-day11-permanent-manual-kyc] - 2026-08-30
+
+Summary:
+Day 11 added permanent manual KYC persistence and superseded all earlier KYC verification-provider
+optionality. Historical entries below remain unchanged as history; any historical `KycProvider`
+wording is not an active architecture recommendation.
+
+Added & Changed:
+- Added migration `0008_manual-kyc-foundation` with exactly `kyc_cases`, `kyc_submissions`,
+  `kyc_documents` and `kyc_reviews`, advancing the chain to nine migrations and 40 application
+  tables.
+- Locked manual review to `SUPER_ADMIN`, private document objects to `StorageProvider`, and
+  PostgreSQL to encrypted PII, metadata and private storage references.
+- Locked `NOT_REQUIRED` as an absence/read-model state, Challenge-or-Competition trigger semantics,
+  immutable finalized submissions, one review per exact submission, seven NO ACTION foreign keys
+  and ten physical indexes.
+- Removed active KYC verification-provider interfaces, selection variables, webhooks, polling,
+  reconciliation and vendor persistence from current architecture.
+
+Related:
+- Migration: `0008_manual-kyc-foundation`
+- Docs: Product Requirements, Domain Model, Database Design, API Contracts, KYC Compliance, Data
+  Integrity, Provider Integrations and related canonical references
+
 [0.3.0-documentation-remediation-pass-1] - 2026-08-29
 
 Summary:

@@ -659,6 +659,39 @@ reject conflict
 78. KYC Approval Side Effect
 Repeated KYC approval cannot create duplicate Funded activation.
 
+78A. Day 11 Permanent Manual KYC Integrity Lock
+
+Day 11 adds exactly `kyc_cases`, `kyc_submissions`, `kyc_documents` and `kyc_reviews` in migration
+`0008_manual-kyc-foundation`. KYC is permanently manual-only; only `SUPER_ADMIN` reviews it and
+there is no external KYC verification-provider boundary.
+
+`NOT_REQUIRED` means no persisted `kyc_cases` row. Persisted case status begins at `REQUIRED`.
+`trigger_type` is `CHALLENGE` or `COMPETITION`; a structural CHECK requires an exact non-null
+Challenge source for CHALLENGE and a null Challenge source for COMPETITION. No fake Challenge or
+speculative Competition parent/identifier is created.
+
+`kyc_cases` is mutable current aggregate state with optimistic `version`. Each finalized submission
+is a new case-local immutable evidence snapshot with `submission_number >= 1` and
+`UNIQUE(kyc_case_id, submission_number)`. One exact submission receives one authoritative review
+through `UNIQUE(submission_id)`; review history remains append-oriented across later submissions.
+
+PostgreSQL stores encrypted structured PII, metadata and private `StorageProvider` object references,
+never raw document bytes, base64, public URLs or signed URLs. All seven Day 11 foreign keys use
+`ON DELETE NO ACTION ON UPDATE NO ACTION`.
+
+PostgreSQL owns PKs, the seven FKs, required nullability, trigger/status/decision/document checks,
+submission numbering structure, submission/review uniqueness, allowed defaults and the exact ten
+physical indexes. Future locking application transactions own case eligibility/current-cardinality,
+transitions, latest-submission and cross-case review validation, encryption, document validation,
+review authorization, stale review protection, customer-safe reason/corrections shape, audit,
+private access and Funded/Competition eligibility effects.
+
+The ten physical indexes are the four PK indexes; UNIQUE indexes on
+`kyc_submissions(kyc_case_id, submission_number)` and `kyc_reviews(submission_id)`; plus
+`kyc_cases(status, submitted_at)`, `kyc_cases(user_id, created_at DESC)`,
+`kyc_documents(kyc_submission_id)` and `kyc_reviews(kyc_case_id, created_at DESC)`. No partial,
+expression, redundant submission-DESC or user-lifetime UNIQUE index is authorized.
+
 79. Payment Confirmation Transaction
 Canonical:
 

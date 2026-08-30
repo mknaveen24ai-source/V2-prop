@@ -93,6 +93,17 @@ const HISTORICAL_MIGRATIONS: readonly HistoricalMigration[] = [
       sha256: "208df2f76c544656b2adb18252aa5a12b3170ae39039b4b2a6d554e0ca0735dc",
     },
   },
+  {
+    generation: "0007",
+    sql: {
+      path: "0007_challenge-review-internal-identity.sql",
+      sha256: "e97be6b14cd767d9103272efd8a96bf4dcaa538f0d75efbb7b01d9e6640b426f",
+    },
+    snapshot: {
+      path: "meta/0007_snapshot.json",
+      sha256: "d3e103b4b872b9e11d0f8de9e0c30a94ac9a9a9d4d85b29c28ae98f8d4ef5812",
+    },
+  },
 ];
 
 async function sha256(path: string): Promise<string> {
@@ -159,6 +170,23 @@ describe("Day 10 migration scope", () => {
       "support_agents",
       "support_credentials",
       "support_sessions",
+    ]);
+  });
+});
+
+describe("Day 11 migration scope", () => {
+  it("contains exactly the four locked CREATE TABLE statements", async () => {
+    const migration = await readFile(
+      new URL("0008_manual-kyc-foundation.sql", import.meta.url),
+      "utf8",
+    );
+
+    expect(migration.match(/CREATE TABLE/g)).toHaveLength(4);
+    expect([...migration.matchAll(/CREATE TABLE "([^"]+)"/g)].map((match) => match[1])).toEqual([
+      "kyc_cases",
+      "kyc_documents",
+      "kyc_reviews",
+      "kyc_submissions",
     ]);
   });
 });

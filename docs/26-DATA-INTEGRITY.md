@@ -1026,7 +1026,8 @@ EngineCommandId
 Execution has unique:
 
 EngineExecutionId
-providerExecutionRef where applicable
+
+providerExecutionRef may be retained where applicable, but Day 6 does not make it unique because no concrete trading-provider guarantee is selected.
 136. Duplicate Client Command
 Retry must return/reconcile original outcome.
 
@@ -1123,6 +1124,104 @@ monotonically increases when ownership changes.
 Persistence rejects commit from stale ownership generation.
 
 This is a future sharded/failover requirement.
+
+155A. Day 6 Trading Persistence Ownership
+
+Day 6 creates no generic trading_account_owners table and no polymorphic owner_type/owner_id/reference_type/reference_id columns. trading_accounts persists user_id and purpose only for ownership-related state.
+
+Lifecycle ownership is introduced later through unique explicit links:
+
+CHALLENGE → challenge_phase_attempts.trading_account_id → trading_accounts.id
+FUNDED → funded_account_instances.trading_account_id → trading_accounts.id
+COMPETITION → competition_entries.trading_account_id → trading_accounts.id
+
+Purpose/owner consistency becomes physically enforceable when the corresponding lifecycle-owner table/link is introduced. Day 6 does not alter already-merged Day 5 tables.
+
+155B. Day 6 Trading Foreign Keys
+
+The canonical foreign-key matrix is:
+
+trading_accounts.user_id → users.id: NOT NULL, ON DELETE NO ACTION, ON UPDATE NO ACTION
+orders.trading_account_id → trading_accounts.id: NOT NULL, ON DELETE NO ACTION, ON UPDATE NO ACTION
+positions.trading_account_id → trading_accounts.id: NOT NULL, ON DELETE NO ACTION, ON UPDATE NO ACTION
+trade_executions.trading_account_id → trading_accounts.id: NOT NULL, ON DELETE NO ACTION, ON UPDATE NO ACTION
+trade_executions.order_id → orders.id: NULLABLE, ON DELETE NO ACTION, ON UPDATE NO ACTION
+trade_executions.position_id → positions.id: NULLABLE, ON DELETE NO ACTION, ON UPDATE NO ACTION
+
+No trading-history relationship cascades on delete.
+
+155C. Day 6 Trading Vocabularies
+
+Canonical trading-account purpose: CHALLENGE, FUNDED, COMPETITION.
+
+Canonical trading-account status: PENDING, ACTIVE, LOCKED, BREACH_PROCESSING, FAILED, CLOSED, ARCHIVED.
+
+Canonical order status: PENDING, ACCEPTED, TRIGGERED, FILLED, CANCELLED, REJECTED, EXPIRED. PARTIALLY_FILLED is deferred and is not a Day 6 status.
+
+Canonical position status: OPEN, CLOSING, CLOSED.
+
+Canonical order, position and execution side: BUY, SELL.
+
+Canonical execution type: OPEN, CLOSE, PARTIAL_CLOSE, SL, TP, LIQUIDATION, PENDING_TRIGGER. ADMIN_CORRECTION is deferred and is not a Day 6 execution type.
+
+Canonical non-null slippage category: MARKET, STOP_TRIGGER, STOP_LOSS, TAKE_PROFIT. STOP is not an alias for STOP_TRIGGER.
+
+These categorical fields use TEXT + CHECK. Launch trading-account currency is USD only; BTC and USDT remain payment/payout assets.
+
+155D. Day 6 Identity and Timestamp Defaults
+
+Day 6 UUID primary keys and required timestamps are application supplied. They have no implicit database UUID or timestamp defaults. Explicit used_margin_snapshot DEFAULT 0 and version DEFAULT 0 remain valid.
+
+155E. Day 6 Trading Numeric Integrity
+
+All authoritative Day 6 trading numerics use numeric(24,8) and cross the TypeScript boundary as decimal strings for Decimal.js arithmetic. FLOAT, REAL and DOUBLE are forbidden for these values.
+
+Trading-account checks: starting_balance > 0; used_margin_snapshot >= 0; rule_snapshot_version >= 1; version >= 0. Balance, equity snapshot, floating P&L snapshot and realized P&L snapshot remain signed.
+
+Order checks: requested_volume > 0; MARKET requested_price IS NULL; LIMIT/STOP requested_price IS NOT NULL and > 0; stop_loss/take_profit are NULL or > 0; version >= 0. Day 6 adds no status/timestamp cross-column CHECK.
+
+Position checks: initial_volume > 0; open_volume >= 0 and <= initial_volume; entry_price > 0; stop_loss/take_profit are NULL or > 0; version >= 0; CLOSED requires open_volume = 0 and closed_at IS NOT NULL.
+
+Execution checks: volume > 0; execution_price > 0; base execution price and raw/effective bid/ask are NULL or > 0; spread markup points >= 0. Slippage points, commission, swap, gross realized P&L and net realized P&L remain signed.
+
+155F. Day 6 Position Cardinality
+
+Generic TradingAccount persistence permits multiple position rows for the same symbol and adds no per-account/symbol UNIQUE constraint. Challenge hedging prohibition remains an Engine/domain risk rule because Funded and Competition policies may differ.
+
+155G. Day 6 Execution Relationships
+
+trade_executions.trading_account_id is mandatory. order_id and position_id are independently nullable. Day 6 adds no execution-type-specific cross-column CHECK; the later Engine/execution state machine enforces valid reference combinations.
+
+155H. Day 6 Provider References
+
+provider and provider_reference remain nullable. Day 6 creates no provider-reference uniqueness because no concrete trading-provider guarantee is selected. The (provider, provider_reference) index is non-unique. A future provider guarantee requires a new migration for the appropriate provider-scoped/partial UNIQUE rule.
+
+155I. Day 6 Trading Indexes
+
+Exact indexes:
+
+trading_accounts(user_id, status)
+trading_accounts(purpose, status)
+trading_accounts(status, updated_at)
+orders(trading_account_id, status, created_at DESC)
+orders(trading_account_id, created_at) WHERE status = 'PENDING'
+orders(symbol, requested_price) WHERE status = 'PENDING'
+positions(trading_account_id, status)
+positions(symbol, status)
+positions(symbol) WHERE status = 'OPEN'
+trade_executions(trading_account_id, executed_at DESC)
+trade_executions(order_id)
+trade_executions(position_id, executed_at)
+trade_executions(symbol, executed_at DESC)
+trade_executions(provider, provider_reference) -- non-unique
+
+public_account_id UNIQUE supplies its physical unique index. Repeated documentation entries must not create duplicate physical indexes.
+
+155J. Day 6 Execution Immutability
+
+trade_executions is append-only. Normal application behavior must never update or delete historical executions; corrections create new records.
+
+Day 6 adds no PostgreSQL trigger or privilege/grant model. Physical role/grant enforcement is deferred until dedicated migration/runtime database roles are introduced. Persistence/API surfaces must expose no execution update/delete operation.
 
 156. Warm Standby
 Standby must not execute live commands until authoritative promotion/fencing succeeds.
@@ -2640,4 +2739,3 @@ preserve evidence
 reconcile
 do not invent money/state
 PropFirm V2 integrity is considered correct only when the same logical action can be repeated, interrupted, raced and recovered without creating a second authoritative outcome.
-

@@ -641,7 +641,7 @@ Properties:
 TradingAccountId
 UserId
 AccountPurpose
-ReferenceId
+LifecycleOwnerReference? [introduced later through an explicit lifecycle link; not a Day 6 trading_accounts column]
 Currency
 StartingBalance
 Balance
@@ -659,7 +659,7 @@ CHALLENGE
 FUNDED
 COMPETITION
 
-The ReferenceId points conceptually to the lifecycle owner:
+The later lifecycle-owner link points to:
 
 ChallengePhaseId,
 
@@ -667,7 +667,17 @@ FundedAccountId,
 
 CompetitionEntryId.
 
-Recommended database design can use explicit nullable FKs or a typed association pattern; decide in 05-DATABASE-DESIGN.md.
+Day 6 persists only UserId and AccountPurpose for ownership-related TradingAccount state. It does not add a generic trading_account_owners table or polymorphic owner_type/owner_id/reference_type/reference_id columns.
+
+Lifecycle ownership is introduced later through explicit one-to-one links:
+
+CHALLENGE → challenge_phase_attempts.trading_account_id → TradingAccountId
+
+FUNDED → funded_account_instances.trading_account_id → TradingAccountId
+
+COMPETITION → competition_entries.trading_account_id → TradingAccountId
+
+Each lifecycle link is unique. Purpose/owner consistency becomes physically enforceable when its corresponding lifecycle-owner table/link is introduced. The Day 6 slice does not alter already-merged Day 5 tables.
 
 Invariants:
 
@@ -683,7 +693,7 @@ FAILED/LOCKED accounts reject new trading commands.
 
 13. Trading Account Status
 
-Recommended states:
+Canonical states:
 
 PENDING
 ACTIVE
@@ -705,6 +715,8 @@ BREACH_PROCESSING
 OTHER
 
 Avoid encoding every reason as a new global status.
+
+Launch TradingAccount currency is USD only. BTC and USDT remain payment/payout assets and are not trading-account denominations.
 
 14. Trading Order Context
 
@@ -738,18 +750,31 @@ Order sides:
 BUY
 SELL
 
-Suggested order states:
+Canonical Day 6 order states:
 
 PENDING
 ACCEPTED
 TRIGGERED
 FILLED
-PARTIALLY_FILLED [only if supported by execution model]
 CANCELLED
 REJECTED
 EXPIRED
 
-Do not add partial fill behavior unless the chosen execution model actually supports it.
+PARTIALLY_FILLED is not supported in Day 6. Partial order fills are deferred until a selected execution model explicitly supports them and require a later canonical change and migration. This does not affect PARTIAL_CLOSE of an existing position.
+
+Persistence invariants:
+
+RequestedVolume > 0.
+
+MARKET requires RequestedPrice absent.
+
+LIMIT and STOP require RequestedPrice > 0.
+
+StopLoss and TakeProfit are absent or > 0.
+
+Version >= 0.
+
+Status/timestamp cross-field consistency is deferred to the later order state machine and Engine transaction.
 
 15. Position — Entity
 
@@ -774,6 +799,11 @@ OPEN
 CLOSING
 CLOSED
 
+Side:
+
+BUY
+SELL
+
 Invariants:
 
 challenge account may have maximum 10 OPEN positions.
@@ -783,6 +813,20 @@ open-position count is authoritative in Engine.
 SL/TP are optional.
 
 position mutation follows validated execution rules.
+
+InitialVolume > 0.
+
+OpenVolume >= 0 and OpenVolume <= InitialVolume.
+
+EntryPrice > 0.
+
+StopLoss and TakeProfit are absent or > 0.
+
+Version >= 0.
+
+CLOSED requires OpenVolume = 0 and ClosedAt present.
+
+Generic TradingAccount persistence permits multiple positions for the same symbol. Challenge hedging prohibition remains an Engine/domain risk rule and is not generic position uniqueness.
 
 16. TradeExecution — Immutable Entity
 
@@ -803,7 +847,7 @@ RealizedPnl?
 ProviderReference?
 ExecutedAt
 
-Possible execution types:
+Canonical Day 6 execution types:
 
 OPEN
 CLOSE
@@ -812,11 +856,32 @@ SL
 TP
 LIQUIDATION
 PENDING_TRIGGER
-ADMIN_CORRECTION [only if explicitly supported later]
+
+ADMIN_CORRECTION is not a Day 6 execution type. It remains deferred until correction behavior is explicitly designed.
+
+Canonical execution side:
+
+BUY
+SELL
+
+Canonical non-null slippage categories:
+
+MARKET
+STOP_TRIGGER
+STOP_LOSS
+TAKE_PROFIT
+
+TradingAccountId is mandatory. OrderId and PositionId are independently optional; Day 6 adds no execution-type-specific relation CHECK. The later Engine/execution state machine enforces valid reference combinations.
+
+Volume and execution price are > 0. Optional provider/effective/base prices are > 0 when present. Spread markup points are >= 0. Slippage points, commission, swap, gross realized P&L and net realized P&L are signed.
+
+Provider and ProviderReference remain optional. Day 6 adds no provider-reference uniqueness because no concrete trading-provider uniqueness guarantee has been selected.
 
 Executions are immutable facts.
 
 Corrections should create correction records, not silently rewrite execution history.
+
+Day 6 adds no PostgreSQL immutability trigger or privilege/grant model. Physical role/grant enforcement is deferred until dedicated database roles are introduced; persistence/API surfaces must not expose execution update/delete operations.
 
 17. AccountEvent — Immutable Entity
 

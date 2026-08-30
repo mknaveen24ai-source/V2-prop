@@ -1964,6 +1964,8 @@ Consistency daily P&L aggregates are derived from realized trade facts.
 
 They are not separate money.
 
+`challenge_daily_profit.realized_net_pnl` contains only realized trading P&L after applicable trading costs. It excludes non-trading balance mutations, including deposits, credits, refunds, reset funding and manual balance adjustments. Executions and later ledger/account-adjustment records remain the authoritative evidence. Future explicit execution corrections may rebuild the projection; Day 7 does not decide unrelated ledger-correction behavior.
+
 225. Scalping Aggregate
 
 Scalping realized profit aggregate is analytical/risk projection.

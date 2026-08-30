@@ -1502,6 +1502,8 @@ Examples:
 
 Consistency and scalping holds must not be represented as FAILED.
 
+For Challenge progress/read models, `consistency.currentPercent` and `scalping.currentPercent` are nullable. They must be null when the corresponding total net profit is non-positive, because the ratio is undefined. When total net profit is positive the value is present. Consistency may exceed 100; scalping contribution may be negative or exceed 100. API/contracts validation must preserve these representable values rather than clamp them.
+
 107. Challenge Reset Order
 
 POST /challenge-phases/:phaseId/reset-order
@@ -3889,6 +3891,12 @@ Recommended:
   "occurredAt": "2026-08-29T10:00:00.123Z",
   "data": {}
 }
+
+284A. Durable Account-Event Contract
+
+The `account_events.payload` JSONB value is a versioned application-contract envelope validated at the later contracts/Zod boundary. `event_type` is intentionally extensible and must not be modeled as a closed API registry merely because Domain Model documents examples. Event sequence is account-local ordering, may contain gaps, and is not a request idempotency key.
+
+This durable account event is distinct from outbox delivery, realtime transport envelopes, audit records, ledger entries, executions and current risk state. Day 7 adds no separate `source`, `category` or `payloadVersion` physical fields.
 
 285. Snapshot + Event Model
 

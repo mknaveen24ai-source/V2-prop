@@ -1,4 +1,11 @@
 export {
+  CHALLENGE_PHASE_ATTEMPT_STATUSES,
+  challengePhaseAttempts,
+  type ChallengePhaseAttempt,
+  type ChallengePhaseAttemptStatus,
+  type NewChallengePhaseAttempt,
+} from "./challenge-phase-attempts.js";
+export {
   CHALLENGE_PHASE_STATUSES,
   challengePhases,
   type ChallengePhase,

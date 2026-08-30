@@ -286,7 +286,7 @@ describe("Day 6 trading persistence", () => {
     return new Map(result.rows.map((row) => [row.indexname, row.indexdef]));
   }
 
-  it("applies 0000 through 0003 and adds exactly the four Day 6 tables", async () => {
+  it("preserves exactly the four Day 6 tables through the current migration chain", async () => {
     const migrations = await testDatabase.client.query<{ count: string }>(
       "SELECT COUNT(*) AS count FROM drizzle.__drizzle_migrations",
       [],
@@ -305,8 +305,8 @@ describe("Day 6 trading persistence", () => {
         ["trading_accounts", "orders", "positions", "trade_executions"].includes(tableName),
       );
 
-    expect(migrations.rows[0]?.count).toBe("4");
-    expect(allTables.rows).toHaveLength(15);
+    expect(migrations.rows[0]?.count).toBe("5");
+    expect(allTables.rows).toHaveLength(22);
     expect(daySixTables).toEqual(["orders", "positions", "trade_executions", "trading_accounts"]);
   });
 

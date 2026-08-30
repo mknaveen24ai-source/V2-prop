@@ -29,6 +29,13 @@
       "when": 1788059063980,
       "tag": "0003_trading-foundation",
       "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1788066026907,
+      "tag": "0004_challenge-attempt-core-risk-foundation",
+      "breakpoints": true
     }
   ]
 }

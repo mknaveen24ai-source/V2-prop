@@ -1135,7 +1135,7 @@ CHALLENGE → challenge_phase_attempts.trading_account_id → trading_accounts.i
 FUNDED → funded_account_instances.trading_account_id → trading_accounts.id
 COMPETITION → competition_entries.trading_account_id → trading_accounts.id
 
-Purpose/owner consistency becomes physically enforceable when the corresponding lifecycle-owner table/link is introduced. Day 6 does not alter already-merged Day 5 tables.
+An explicit unique lifecycle link enforces one-to-one cardinality. It does not by itself enforce purpose or user ownership; for the Day 7 Challenge link those checks belong to later transactional domain logic. Day 6 does not alter already-merged Day 5 tables.
 
 155B. Day 6 Trading Foreign Keys
 
@@ -1222,6 +1222,65 @@ public_account_id UNIQUE supplies its physical unique index. Repeated documentat
 trade_executions is append-only. Normal application behavior must never update or delete historical executions; corrections create new records.
 
 Day 6 adds no PostgreSQL trigger or privilege/grant model. Physical role/grant enforcement is deferred until dedicated migration/runtime database roles are introduced. Persistence/API surfaces must expose no execution update/delete operation.
+
+155K. Day 7 Attempt Ownership and Lifecycle Integrity
+
+ChallengePhase is the logical phase. ChallengePhaseAttempt is each isolated timed trading incarnation/reset and owns `trading_account_id`, `attempt_number`, `public_account_id`, `base_public_number`, `started_at`, `deadline_at`, `completed_at`, `failed_at` and `failure_reason`. Equivalent ChallengePhase properties are derived current-attempt views; Day 7 does not alter `challenge_phases`.
+
+Exact attempt states are `PENDING`, `ACTIVE`, `PENDING_ADMIN_REVIEW`, `HELD`, `RESET_PENDING`, `PASSED`, `FAILED`, `EXPIRED`. `PAYMENT_PENDING` and `PENDING_ACTIVATION` are forbidden attempt statuses. Day 7 adds no cross-column status/timestamp CHECK; lifecycle consistency belongs to the later canonical state-machine transaction. Challenge review remains deferred.
+
+`challenge_phase_attempts.trading_account_id` is NOT NULL and UNIQUE, so one TradingAccount cannot belong to multiple attempts. Later transactional creation also validates purpose `CHALLENGE` and user ownership against the Challenge owner; Day 7 adds no trigger or polymorphic owner.
+
+`trading_accounts.public_account_id` is the canonical live ID and the attempt value is an immutable lineage copy. They are equal at creation by later transactional enforcement, not a trigger. `base_public_number > 0`; reset suffixes are persisted as base ID, `-R1`, `-R2`, and so on. Allocation must never use `MAX()+1`.
+
+155L. Exact Day 7 Foreign-Key Integrity
+
+Every relationship below is `NOT NULL ON DELETE NO ACTION ON UPDATE NO ACTION`:
+
+challenge_phase_attempts.challenge_phase_id → challenge_phases.id
+challenge_phase_attempts.trading_account_id → trading_accounts.id
+account_events.trading_account_id → trading_accounts.id
+daily_risk_states.trading_account_id → trading_accounts.id
+drawdown_states.trading_account_id → trading_accounts.id
+challenge_daily_profit.challenge_phase_attempt_id → challenge_phase_attempts.id
+challenge_profit_aggregates.challenge_phase_attempt_id → challenge_phase_attempts.id
+challenge_scalping_aggregates.challenge_phase_attempt_id → challenge_phase_attempts.id
+
+No Day 7 history relationship cascades on delete.
+
+155M. Day 7 Event and Daily-Grain Integrity
+
+`account_events` is append-only account-scoped operational history. `event_type` is extensible TEXT with no closed SQL CHECK. `payload` is a NOT NULL JSONB versioned application-contract envelope; `source`, `category` and `payload_version` are not physical Day 7 columns. Account events do not replace outbox messages, audit records, ledger entries, executions or risk state.
+
+Event sequence is BIGINT, at least 1 and unique per `(trading_account_id, sequence)`. It is account-local and monotonically increasing, permits gaps, and is not globally sequential or a business idempotency key. Allocate it inside the serialized account/Engine transaction without `MAX(sequence)+1`.
+
+`broker_trading_day` is the broker/MT5 server calendar day beginning at 00:00 broker/server time with broker DST respected. It is not a UTC, user-timezone, API-server, browser or fixed-offset date. Instant timestamps remain UTC `timestamptz`.
+
+`daily_risk_states` has exactly one immutable row per `(trading_account_id, broker_trading_day)`. `reference_source` uses TEXT + CHECK for `STARTING_BALANCE` or `EOD_MAX`; Day 7 adds no breach status, current equity, current P&L or challenge-attempt FK.
+
+155N. Day 7 Drawdown and Aggregate Integrity
+
+`drawdown_states.drawdown_type` uses TEXT + CHECK for `TRAILING_BALANCE` or `STATIC`. Trailing requires non-null `highest_balance` and null `reference_balance`; static requires non-null `reference_balance` and null `highest_balance`. Enforce `rule_percent > 0 AND rule_percent <= 100` and `version >= 0`. Do not enforce high-water-mark monotonicity in SQL. Day 7 initializes Challenge state as trailing; static remains structural support for later Funded use.
+
+`challenge_daily_profit` is unique per `(challenge_phase_attempt_id, broker_trading_day)`, with `trade_count >= 0` and `version >= 0`. Its signed realized net P&L includes only realized trading P&L after applicable costs, excluding deposits, credits, refunds, reset funding and manual balance adjustments. Executions and later ledger/account-adjustment records remain source evidence; future explicit execution corrections may rebuild the projection.
+
+For `challenge_profit_aggregates`, total net profit remains signed and highest profitable day is non-negative. Total net profit <= 0 requires null consistency percentage; total net profit > 0 requires a non-null, non-negative percentage. There is no 100% cap or SQL formula check.
+
+For `challenge_scalping_aggregates`, both profit values remain signed. Total net profit <= 0 requires null scalping percentage; total net profit > 0 requires a non-null percentage. A present percentage has no lower or upper SQL bound, and PostgreSQL does not enforce the formula.
+
+155O. Day 7 Defaults, Versions and Mutability
+
+All seven Day 7 tables use application-supplied UUID PK values and required UTC `timestamptz` values, without implicit UUID, `now()` or `CURRENT_TIMESTAMP` defaults. Nullable lifecycle timestamps remain nullable with no implicit default.
+
+Structural checks are: attempt number >= 1; base public number > 0; account-event sequence >= 1; daily-risk rule snapshot version >= 1; daily-profit trade count >= 0; and every Day 7 version >= 0. All version columns default to 0. Later mutable updates use optimistic comparison with the expected version and increment by one; Day 7 adds persistence only.
+
+The current attempt lifecycle row is mutable while previous/terminal attempts remain preserved lineage. Account events are immutable append-only records. Daily risk is immutable after capture. Drawdown is mutable current state. Daily profit, profit aggregate and scalping aggregate are mutable rebuildable projections.
+
+Day 7 adds no triggers, database role/grant enforcement or RLS. Repository/domain write surfaces later enforce these semantic boundaries until database-role hardening.
+
+155P. Exact Day 7 Index Integrity
+
+Use only PK/UNIQUE indexes implied by the documented table keys plus `challenge_phase_attempts(status, deadline_at)`. In particular, do not add `(challenge_phase_id, attempt_number DESC)`, a descending daily-risk duplicate, extra account-event indexes or speculative indexes. The unique `(challenge_phase_id, attempt_number)`, `(trading_account_id, sequence)`, `(trading_account_id, broker_trading_day)` and `(challenge_phase_attempt_id, broker_trading_day)` B-trees already serve their leading-column access paths.
 
 156. Warm Standby
 Standby must not execute live commands until authoritative promotion/fencing succeeds.

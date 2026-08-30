@@ -544,6 +544,8 @@ Floating loss can cause Daily Loss breach.
 
 RISK-CH-DL-007
 
+`broker_trading_day` is the broker/MT5 server calendar day whose boundary is 00:00 broker/server time. Broker DST is respected. It is not the UTC date, user-timezone date, API-server local date, browser date or a fixed UTC-offset date.
+
 Broker/MT5 server trading day is authoritative for:
 
 daily reset
@@ -676,6 +678,8 @@ grouped by authoritative broker trading day.
 
 Applicable trade costs/commissions are included according to the financial model.
 
+`challenge_daily_profit.realized_net_pnl` contains only realized trading P&L after applicable trading costs. Deposits, credits, refunds, reset funding and manual balance adjustments are excluded. Executions and later ledger/account-adjustment records remain the authoritative evidence; future explicit execution corrections may rebuild the projection without deciding unrelated ledger-correction policy here.
+
 56. Non-Positive Total Net Profit
 
 CONS-005
@@ -686,11 +690,15 @@ Total Net Profit <= 0
 
 do not divide by zero or return a false pass.
 
+The aggregate percentage is undefined and represented as null. Total Net Profit remains signed.
+
 57. Highest Profitable Day
 
 CONS-006
 
 Only a positive-profit broker day can become the numerator.
+
+The stored highest profitable day is non-negative. When Total Net Profit is positive, Consistency % is present and non-negative, with no 100% cap.
 
 58. Required Total Profit
 
@@ -840,6 +848,8 @@ SCALP-003
 
 Use realized net P&L consistent with challenge profit accounting.
 
+Scalping Realized Net Profit and Total Net Profit remain signed.
+
 74. Non-Positive Total Profit
 
 SCALP-004
@@ -851,6 +861,10 @@ Total Net Profit <=0
 the percentage is not considered a valid completion ratio.
 
 Do not divide by zero.
+
+The aggregate percentage is undefined and represented as null.
+
+When Total Net Profit is positive the percentage is present, but it is not constrained to 0–100: losing scalping realizations and denominator effects remain representable.
 
 75. Scalping Completion Rule
 
@@ -3584,7 +3598,20 @@ PASSED
 FAILED
 EXPIRED
 
-PAYMENT_PENDING is not a Challenge or ChallengePhase state. A Challenge is created only after confirmed payment or successful zero-dollar order completion.
+ChallengePhaseAttempt:
+
+PENDING
+ACTIVE
+PENDING_ADMIN_REVIEW
+HELD
+RESET_PENDING
+PASSED
+FAILED
+EXPIRED
+
+PAYMENT_PENDING is not a Challenge, ChallengePhase or ChallengePhaseAttempt state. A Challenge is created only after confirmed payment or successful zero-dollar order completion.
+
+PENDING_ACTIVATION is a Challenge state, not a ChallengePhaseAttempt state. Attempt state follows the ChallengePhase lifecycle.
 
 RESET is not a ChallengePhase state; use RESET_PENDING where the lifecycle is awaiting reset processing.
 

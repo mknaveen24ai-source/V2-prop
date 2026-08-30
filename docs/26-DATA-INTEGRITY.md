@@ -1282,6 +1282,42 @@ Day 7 adds no triggers, database role/grant enforcement or RLS. Repository/domai
 
 Use only PK/UNIQUE indexes implied by the documented table keys plus `challenge_phase_attempts(status, deadline_at)`. In particular, do not add `(challenge_phase_id, attempt_number DESC)`, a descending daily-risk duplicate, extra account-event indexes or speculative indexes. The unique `(challenge_phase_id, attempt_number)`, `(trading_account_id, sequence)`, `(trading_account_id, broker_trading_day)` and `(challenge_phase_attempt_id, broker_trading_day)` B-trees already serve their leading-column access paths.
 
+155Q. Day 8 Risk-Evidence Integrity Lock
+
+Day 8 persistence is exactly `economic_events`, `risk_warnings`, `news_rule_events` and `risk_breaches` in planned migration `0005_challenge-risk-enforcement-evidence`. It adds four CREATE TABLE statements, taking the expected chain to six migrations and 26 application tables. There is no fifth Day 8 table.
+
+All six real foreign keys are `ON DELETE NO ACTION ON UPDATE NO ACTION`: warning account; news account, economic event, optional related order and optional related execution; and breach account. Do not add direct attempt, challenge or user foreign keys. Same-account consistency and action relevance for optional related entities are transaction-owned.
+
+UUID primary keys and required UTC `timestamptz` values are application supplied with no implicit UUID or current-time defaults. `provider`, `currency`, `impact`, economic-event `status`, `warning_type`, `action_type` and `rule_type` remain extensible TEXT without closed Day 8 CHECK constraints.
+
+The warning, news-event and breach evidence values are JSONB NOT NULL storage. Zod application boundaries own their shape/version validation; Day 8 adds no evidence-version columns. Their opaque application keys are independently NOT NULL and UNIQUE and are never allocated with `MAX()+1`.
+
+155R. Day 8 News Occurrence Integrity
+
+Within one Challenge lifecycle, violation 1 corresponds only to `WARNING` and violation 2 corresponds only to `BREACH`; PostgreSQL enforces the two-value range, fixed disposition vocabulary and correspondence. A duplicate underlying prohibited action conflicts on the same `event_key` rather than becoming another occurrence.
+
+First-versus-second allocation is atomic application/Risk Engine work. SQL does not require either optional order/execution link and uses no cross-table trigger. Relevant high-impact Challenge news windows and symbol relevance remain application rules. Scalping remains a completion-dilution gate and has no warning-to-breach counter.
+
+`economic_events` is a mutable normalized provider projection. A provider correction may update its normalized values but must never rewrite an already-recorded news-rule occurrence. Admin economic-event overrides and news-symbol mappings remain deferred.
+
+155S. Day 8 Breach and History Integrity
+
+`risk_breaches.lifecycle_version` is application supplied, at least 1 and has no default. It separates logical TradingAccount lifecycles/reset generations. Breach money/evidence numerics are signed-capable `numeric(24,8)` values and remain TypeScript strings/Decimal values; SQL adds no non-negative checks.
+
+One set of simultaneously crossed rules produces one terminal breach claim and one liquidation workflow. The primary `rule_type` is selected by the future Risk Engine contract; evidence may retain all crossed rules. TBD-007 blocks live precedence logic, not the Day 8 persistence schema, and SQL owns no precedence.
+
+Original breach evidence is never deleted. Day 8 adds no correction table or correction use case. A future guarded workflow may transition status to `CORRECTED` only after its correction/audit contract is locked.
+
+Mutability is exact: economic events are mutable projections; warnings are append-oriented with only a later `cleared_at` mutation; news-rule events are append-only; breach claim/evidence fields are append-oriented while guarded processing status/finalized time may mutate. Day 8 adds no DELETE-based history workflow, trigger, RLS, role or grant hardening.
+
+155T. Day 8 Authority and Separation
+
+PostgreSQL owns structure: PKs, FKs/actions, nullability, uniqueness, explicitly fixed vocabularies, numeric precision, JSONB storage, news violation/disposition correspondence, structural ranges and the exact index set.
+
+The application/Risk Engine transaction owns opaque-key construction, news-window/symbol relevance, same-account link checks, occurrence allocation, the single breach claim, simultaneous evidence, state transitions, liquidation, Challenge failure, account-event/outbox emission, evidence validation and future correction behavior.
+
+Risk evidence supplements rather than replaces `account_events`, `outbox_messages`, audit records, orders, trade executions, daily risk states and drawdown states. Challenge reviews and optional trade-rule classifications remain deferred from Day 8.
+
 156. Warm Standby
 Standby must not execute live commands until authoritative promotion/fencing succeeds.
 

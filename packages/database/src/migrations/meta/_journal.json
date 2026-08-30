@@ -36,6 +36,13 @@
       "when": 1788066026907,
       "tag": "0004_challenge-attempt-core-risk-foundation",
       "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1788071116035,
+      "tag": "0005_challenge-risk-enforcement-evidence",
+      "breakpoints": true
     }
   ]
 }

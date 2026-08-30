@@ -1,6 +1,82 @@
+import { createHash } from "node:crypto";
+import { readFile } from "node:fs/promises";
 import { describe, expect, it, vi } from "vitest";
 import { runMigrationCommand } from "./migrate.js";
 import type { DatabaseToolingConfig } from "@propfirm/config/database-tooling";
+
+interface HistoricalMigrationArtifact {
+  readonly path: string;
+  readonly sha256: string;
+}
+
+interface HistoricalMigration {
+  readonly generation: string;
+  readonly sql: HistoricalMigrationArtifact;
+  readonly snapshot: HistoricalMigrationArtifact;
+}
+
+const HISTORICAL_MIGRATIONS: readonly HistoricalMigration[] = [
+  {
+    generation: "0000",
+    sql: {
+      path: "0000_database-foundation.sql",
+      sha256: "2739c13f3d75e5502677663f21140702cf044b721b5010a17a040edb3c52dacf",
+    },
+    snapshot: {
+      path: "meta/0000_snapshot.json",
+      sha256: "b05926bc3f14c106ba8d2a519f17fba9181f762a7a3ea93a91a748ffb09cbadb",
+    },
+  },
+  {
+    generation: "0001",
+    sql: {
+      path: "0001_identity-foundation.sql",
+      sha256: "94db5fbad90fef9d8cbba961a47a238a23a1c9fcffb39e8e7325133c11c9b96f",
+    },
+    snapshot: {
+      path: "meta/0001_snapshot.json",
+      sha256: "abdf0da35aa0582052b97abf42417081f8d2f52c0786c84305b25460da4ab38e",
+    },
+  },
+  {
+    generation: "0002",
+    sql: {
+      path: "0002_commerce-challenge-foundation.sql",
+      sha256: "9605945f913fd4210a396d2c78a945bcbea90e4b82d0e76bd641f242d6bf739e",
+    },
+    snapshot: {
+      path: "meta/0002_snapshot.json",
+      sha256: "5677685d9d060fe0df68356c8a11eea4c54451f107a6ec817a7f8acf95087f3d",
+    },
+  },
+  {
+    generation: "0003",
+    sql: {
+      path: "0003_trading-foundation.sql",
+      sha256: "04fb4ac9648414a29c21a679c5d50cd2150754d21411a68a2fe82b192fc7990d",
+    },
+    snapshot: {
+      path: "meta/0003_snapshot.json",
+      sha256: "5c3457938a8e27fd9e32a73897bc502961f87e4b0a42cd516b9b23915d2b4d26",
+    },
+  },
+  {
+    generation: "0004",
+    sql: {
+      path: "0004_challenge-attempt-core-risk-foundation.sql",
+      sha256: "b31f9f5c43140d2174bedaeec9a9f150f9fad7f7e5c5b2934096fcf2acb83f6b",
+    },
+    snapshot: {
+      path: "meta/0004_snapshot.json",
+      sha256: "89ffab9cd75270eb21db5d122e382d07d2c559c03fccfbb178ac73a80a3e3e57",
+    },
+  },
+];
+
+async function sha256(path: string): Promise<string> {
+  const contents = await readFile(new URL(path, import.meta.url));
+  return createHash("sha256").update(contents).digest("hex");
+}
 
 const BASE_CONFIG = {
   appEnv: "test",
@@ -27,4 +103,21 @@ describe("migration command mode", () => {
     ).resolves.toBe("applied");
     expect(apply).toHaveBeenCalledOnce();
   });
+});
+
+describe("historical migration immutability", () => {
+  for (const migration of HISTORICAL_MIGRATIONS) {
+    for (const [kind, artifact] of Object.entries({
+      sql: migration.sql,
+      snapshot: migration.snapshot,
+    })) {
+      it(`keeps ${migration.generation} ${kind} unchanged`, async () => {
+        const actual = await sha256(artifact.path);
+
+        expect(actual, `${migration.generation} ${kind} changed: ${artifact.path}`).toBe(
+          artifact.sha256,
+        );
+      });
+    }
+  }
 });

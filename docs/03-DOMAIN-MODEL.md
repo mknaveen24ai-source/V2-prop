@@ -1129,7 +1129,7 @@ ReferenceBalance = current approved scaling level baseline
 
 Within a level, reference does not trail.
 
-26. RiskBreach — Aggregate / Immutable Failure Record
+26. RiskBreach — Durable Aggregate / Preserved Failure Evidence
 
 Properties:
 
@@ -1161,6 +1161,10 @@ duplicate ticks cannot create duplicate failure/liquidation.
 
 breach record survives Engine restart.
 
+For the Day 8 persistence boundary, breach claim/evidence fields are append-oriented and the original evidence is never deleted. Guarded processing may later change only lifecycle state such as status/finalization time. `LifecycleVersion` is the application-supplied TradingAccount lifecycle generation/version and is at least 1; it prevents breach evidence/idempotency from crossing logical account lifecycles or reset generations.
+
+Day 8 does not define a breach-correction use case or correction record. A future canonically locked correction/audit workflow may mark a breach `CORRECTED` without erasing its original evidence.
+
 27. Warning / Violation Model
 
 27.1 RuleViolation
@@ -1182,6 +1186,8 @@ For challenge news:
 
 Do not model warning count as an unstructured JSON counter only.
 
+Day 8 stores warning history in `risk_warnings` and each logical news occurrence in `news_rule_events`. The first occurrence is `WARNING`, the second is `BREACH`, and duplicate handling of the same underlying action must reuse/conflict on its opaque event key rather than create another occurrence. A warning remains historical evidence after an application-owned clear transition.
+
 28. News Rule Domain Objects
 
 Recommended:
@@ -1190,6 +1196,8 @@ EconomicEvent
 EconomicEventOverride
 NewsSymbolMapping
 RestrictedNewsWindow
+
+Only `EconomicEvent` receives Day 8 persistence. `EconomicEventOverride` and `NewsSymbolMapping` remain deferred Admin-controlled domains.
 
 EconomicEvent:
 
@@ -1200,6 +1208,8 @@ Impact
 ScheduledAt
 Title
 Source
+
+The persisted EconomicEvent is a mutable normalized provider projection. Provider corrections may update normalized event fields but must not rewrite already-recorded news-rule occurrences.
 
 Only HIGH impact is restricted.
 

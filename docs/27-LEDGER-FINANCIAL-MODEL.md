@@ -827,13 +827,16 @@ reserve/lock approved amount
 
 Exact reservation model must be consistent.
 
-81. Recommended Reservation Entity
+81. Durable Reservation Capacity
 
-Prefer a separate durable:
+The current foundation persists payout reservation capacity on:
 
-PayoutReservation
+`payout_requests.reserved_gross_amount`
 
-or payout-state reservation fields rather than pretending a reservation is already a settled debit.
+There is no separate `payout_reservations` table. Reservation is not a settled ledger debit, and
+the exact timing remains intentionally unresolved. Future payout-domain implementation must first
+decide whether reservation is established at REQUESTED, APPROVED, or another canonically locked
+point, then update `reserved_gross_amount` transactionally at that selected point.
 
 82. Reservation Is Not Ledger Debit
 
@@ -2644,7 +2647,7 @@ financial_idempotency_conflicts_total
 financial_reconciliation_issues_open
 financial_reconciliation_mismatch_amount
 financial_corrections_total
-payout_reservations_active
+payout_reserved_gross_amount
 payout_ledger_post_failures_total
 affiliate_ledger_mismatches_total
 scaling_ledger_mismatches_total
@@ -3117,7 +3120,8 @@ reserve accounting definition
 
 Also unresolved unless another authoritative doc finalizes them:
 
-exact payout reservation/debit posting point
+exact request-versus-approval timing for setting/releasing `payout_requests.reserved_gross_amount`;
+the durable field exists in Day 13, but reservation is not a settled ledger debit
 affiliate negative-balance treatment after refund of already-paid commission
 accounting treatment of incoming overpayment held in mismatch review
 statutory treatment of scaling firm share

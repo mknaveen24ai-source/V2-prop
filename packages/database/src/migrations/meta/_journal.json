@@ -71,6 +71,13 @@
       "when": 1788087460465,
       "tag": "0009_funded-scaling-foundation",
       "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1788091519545,
+      "tag": "0010_financial-persistence-closure",
+      "breakpoints": true
     }
   ]
 }

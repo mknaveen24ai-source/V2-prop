@@ -115,6 +115,17 @@ const HISTORICAL_MIGRATIONS: readonly HistoricalMigration[] = [
       sha256: "d12dffbfefa12606415db1fe7adb56ee6a23f5770db85dfe84923244654528f1",
     },
   },
+  {
+    generation: "0009",
+    sql: {
+      path: "0009_funded-scaling-foundation.sql",
+      sha256: "39181b003fde02c8a4e0e4154765f3d41122a1750cc3505a5ef77bbf76a173b9",
+    },
+    snapshot: {
+      path: "meta/0009_snapshot.json",
+      sha256: "a8c2dcb87e762720b5b09039eb49541b2f17f22d6c678519f7acbab469a0de92",
+    },
+  },
 ];
 
 async function sha256(path: string): Promise<string> {
@@ -221,5 +232,32 @@ describe("Day 12 migration scope", () => {
       "scaling_target_operations",
     ]);
     expect(migration).not.toContain('CREATE TABLE "funded_resets"');
+  });
+});
+
+describe("Day 13 migration scope", () => {
+  it("contains exactly the twelve locked CREATE TABLE statements", async () => {
+    const migration = await readFile(
+      new URL("0010_financial-persistence-closure.sql", import.meta.url),
+      "utf8",
+    );
+
+    expect(migration.match(/CREATE TABLE/g)).toHaveLength(12);
+    expect(
+      [...migration.matchAll(/CREATE TABLE "([^"]+)"/g)].map((match) => match[1]).sort(),
+    ).toEqual([
+      "balance_adjustments",
+      "funded_resets",
+      "ledger_entries",
+      "ledger_transactions",
+      "payment_events",
+      "payment_mismatch_reviews",
+      "payments",
+      "payout_provider_transfers",
+      "payout_requests",
+      "payout_reviews",
+      "payout_status_events",
+      "refunds",
+    ]);
   });
 });

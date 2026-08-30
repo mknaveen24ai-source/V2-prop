@@ -3,6 +3,8 @@ export * from "./compliance/index.js";
 export * from "./commerce/index.js";
 export * from "./funded/index.js";
 export * from "./identity/index.js";
+export * from "./ledger/index.js";
 export * from "./operations/index.js";
+export * from "./payouts/index.js";
 export * from "./risk/index.js";
 export * from "./trading/index.js";

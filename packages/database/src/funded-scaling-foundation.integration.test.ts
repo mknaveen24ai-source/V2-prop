@@ -178,7 +178,7 @@ describe("PostgreSQL Day 12 funded account and scaling persistence", () => {
     );
   }
 
-  it("creates exactly eight Day 12 tables, 48 application tables, and ten migrations", async () => {
+  it("preserves exactly eight Day 12 tables through the 60-table, eleven-migration chain", async () => {
     const tables = await testDatabase.client.query<{ table_name: string }>(
       `SELECT table_name
          FROM information_schema.tables
@@ -197,17 +197,10 @@ describe("PostgreSQL Day 12 funded account and scaling persistence", () => {
       "SELECT COUNT(*) AS count FROM drizzle.__drizzle_migrations",
       [],
     );
-    const resets = await testDatabase.client.query<{ table_name: string }>(
-      `SELECT table_name FROM information_schema.tables
-        WHERE table_schema = 'public' AND table_name = 'funded_resets'`,
-      [],
-    );
-
     expect(tables.rows.map((row) => row.table_name)).toEqual(DAY_12_TABLES);
     expect(tables.rows).toHaveLength(8);
-    expect(applicationTables.rows[0]?.count).toBe("48");
-    expect(migrations.rows[0]?.count).toBe("10");
-    expect(resets.rows).toHaveLength(0);
+    expect(applicationTables.rows[0]?.count).toBe("60");
+    expect(migrations.rows[0]?.count).toBe("11");
   });
 
   it("matches every Day 12 column type, precision, nullability, and default", async () => {

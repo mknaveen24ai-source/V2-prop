@@ -1,0 +1,511 @@
+import { randomUUID } from "node:crypto";
+import { fileURLToPath } from "node:url";
+import { loadDatabaseToolingConfig } from "@propfirm/config/database-tooling";
+import {
+  authorizeDestructiveTestDatabase,
+  createIsolatedTestDatabase,
+  resetDatabaseTables,
+  type IsolatedTestDatabase,
+} from "@propfirm/database/test-utils";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import {
+  ApplyChallengeDailyRollover,
+  ClaimChallengeTerminalBreach,
+  FinalizeChallengeTerminalBreach,
+  FindRecoverableChallengeBreaches,
+  RecordSettledTradeBalanceForRisk,
+  type ChallengeRiskBreachEvidence,
+} from "../application/index.js";
+import {
+  CHALLENGE_DAILY_LOSS_RULE_ID,
+  CHALLENGE_MAX_DRAWDOWN_RULE_ID,
+  evaluateChallengeRisk,
+  type ChallengeBreachEvaluation,
+} from "../domain/index.js";
+import { DrizzleChallengeRiskPersistence } from "./drizzle-challenge-risk-persistence.js";
+
+const USER_ID = "50000000-0000-4000-8000-000000000001";
+const STARTED_AT = new Date("2026-08-30T10:00:00.000Z");
+const DETECTED_AT = new Date("2026-08-30T12:00:00.000Z");
+const FINALIZED_AT = new Date("2026-08-30T12:01:00.000Z");
+const migrationsFolder = fileURLToPath(
+  new URL("../../../../../../packages/database/src/migrations", import.meta.url),
+);
+
+interface SeededLifecycle {
+  readonly challengeId: string;
+  readonly phaseId: string;
+  readonly attemptId: string;
+  readonly tradingAccountId: string;
+  readonly lifecycleVersion: bigint;
+}
+
+function breachEvaluation(
+  type: "DAILY_LOSS" | "MAX_DRAWDOWN" | "MULTIPLE",
+): ChallengeBreachEvaluation {
+  const equity = type === "MULTIPLE" ? "95000" : type === "DAILY_LOSS" ? "97000" : "95500";
+  const result = evaluateChallengeRisk({
+    accountStatus: "ACTIVE",
+    liveEquity: equity,
+    dailyFloor: type === "MAX_DRAWDOWN" ? "95000" : "98000",
+    trailingFloor: type === "DAILY_LOSS" ? "96000" : "96000",
+    eligibility: "ELIGIBLE",
+  });
+  if (
+    result.type !== "DAILY_LOSS" &&
+    result.type !== "MAX_DRAWDOWN" &&
+    result.type !== "MULTIPLE"
+  ) {
+    throw new Error("Expected a breach evaluation");
+  }
+  return result;
+}
+
+function evidence(evaluation: ChallengeBreachEvaluation): ChallengeRiskBreachEvidence {
+  return {
+    triggeredRuleIds: evaluation.triggeredRuleIds,
+    ruleSnapshotVersion: 1,
+    brokerTradingDay: "2026-08-30",
+    observedBalance: "100000",
+    observedEquity:
+      evaluation.type === "MULTIPLE"
+        ? "95000"
+        : evaluation.type === "DAILY_LOSS"
+          ? "97000"
+          : "95500",
+    ...(evaluation.type === "MAX_DRAWDOWN"
+      ? {}
+      : { daily: { dailyReference: "100000", dailyFloor: "98000" } }),
+    ...(evaluation.type === "DAILY_LOSS"
+      ? {}
+      : { drawdown: { highestBalance: "100000", trailingFloor: "96000" } }),
+    previousEquity: "99000",
+    evaluationTimestamp: DETECTED_AT.toISOString(),
+    quoteTimestamp: DETECTED_AT.toISOString(),
+    correlationId: "day15-integration",
+  };
+}
+
+describe("Drizzle Challenge risk persistence against PostgreSQL", () => {
+  let testDatabase: IsolatedTestDatabase;
+  let persistence: DrizzleChallengeRiskPersistence;
+
+  beforeAll(async () => {
+    const config = loadDatabaseToolingConfig();
+    testDatabase = await createIsolatedTestDatabase({
+      authorization: authorizeDestructiveTestDatabase(config),
+      migrationsFolder,
+    });
+    persistence = new DrizzleChallengeRiskPersistence(testDatabase.client);
+  }, 30_000);
+
+  beforeEach(async () => {
+    await testDatabase.client.query(
+      `INSERT INTO users
+         (id, display_number, email_normalized, email_original, status, created_at, updated_at)
+       VALUES ($1, 150001, 'day15-risk@example.test', 'Day15-Risk@example.test',
+               'ACTIVE', $2, $2)`,
+      [USER_ID, STARTED_AT],
+    );
+  });
+
+  afterEach(async () => {
+    await resetDatabaseTables(testDatabase);
+  });
+
+  afterAll(async () => {
+    if (testDatabase !== undefined) {
+      await testDatabase.close();
+      await testDatabase.destroy();
+    }
+  });
+
+  async function seedLifecycle(label: string): Promise<SeededLifecycle> {
+    const productId = randomUUID();
+    const orderId = randomUUID();
+    const challengeId = randomUUID();
+    const phaseId = randomUUID();
+    const attemptId = randomUUID();
+    const tradingAccountId = randomUUID();
+    const snapshot = {
+      dailyLossPercent: "2.00000000",
+      maxDrawdownPercent: "4.00000000",
+      ruleSnapshotVersion: 1,
+    };
+    await testDatabase.client.query(
+      `INSERT INTO challenge_products
+         (id, product_version, challenge_type, account_size, base_price, currency, status,
+          created_at, updated_at)
+       VALUES ($1, 1, 'ONE_STEP', '100000', '100', 'USD', 'ACTIVE', $2, $2)`,
+      [productId, STARTED_AT],
+    );
+    await testDatabase.client.query(
+      `INSERT INTO challenge_orders
+         (id, public_order_id, user_id, challenge_product_id, product_snapshot, base_amount,
+          final_amount, currency, code_application_type, status, created_at, updated_at,
+          completed_at)
+       VALUES ($1, $2, $3, $4, $5::jsonb, '100', '100', 'USD', 'NONE', 'COMPLETED',
+               $6, $6, $6)`,
+      [orderId, `PF-D15-${label}`, USER_ID, productId, JSON.stringify(snapshot), STARTED_AT],
+    );
+    await testDatabase.client.query(
+      `INSERT INTO challenges
+         (id, user_id, challenge_order_id, challenge_type, original_account_size,
+          product_version, current_phase_number, status, created_at, version)
+       VALUES ($1, $2, $3, 'ONE_STEP', '100000', 1, 1, 'ACTIVE', $4, 1)`,
+      [challengeId, USER_ID, orderId, STARTED_AT],
+    );
+    await testDatabase.client.query(
+      `INSERT INTO challenge_phases
+         (id, challenge_id, phase_number, rule_snapshot, profit_target_pct, status, created_at)
+       VALUES ($1, $2, 1, $3::jsonb, '10', 'ACTIVE', $4)`,
+      [phaseId, challengeId, JSON.stringify(snapshot), STARTED_AT],
+    );
+    await testDatabase.client.query(
+      `INSERT INTO trading_accounts
+         (id, user_id, public_account_id, purpose, currency, starting_balance, balance,
+          equity_snapshot, floating_pnl_snapshot, realized_pnl_snapshot, used_margin_snapshot,
+          status, rule_snapshot, rule_snapshot_version, created_at, updated_at, activated_at,
+          version)
+       VALUES ($1, $2, $3, 'CHALLENGE', 'USD', '100000', '100000', '100000', '0', '0',
+               '0', 'ACTIVE', $4::jsonb, 1, $5, $5, $5, 1)`,
+      [tradingAccountId, USER_ID, `D15-${label}`, JSON.stringify(snapshot), STARTED_AT],
+    );
+    await testDatabase.client.query(
+      `INSERT INTO challenge_phase_attempts
+         (id, challenge_phase_id, attempt_number, trading_account_id, public_account_id,
+          base_public_number, started_at, deadline_at, status, created_at, version)
+       VALUES ($1, $2, 1, $3, $4, 150001, $5, $6, 'ACTIVE', $5, 1)`,
+      [
+        attemptId,
+        phaseId,
+        tradingAccountId,
+        `D15-${label}`,
+        STARTED_AT,
+        new Date("2026-09-29T10:00:00.000Z"),
+      ],
+    );
+    await testDatabase.client.query(
+      `INSERT INTO daily_risk_states
+         (id, trading_account_id, broker_trading_day, reference_balance, reference_equity,
+          daily_reference, daily_floor, reference_source, captured_at, rule_snapshot_version)
+       VALUES ($1, $2, '2026-08-30', '100000', '100000', '100000', '98000',
+               'STARTING_BALANCE', $3, 1)`,
+      [randomUUID(), tradingAccountId, STARTED_AT],
+    );
+    await testDatabase.client.query(
+      `INSERT INTO drawdown_states
+         (trading_account_id, drawdown_type, highest_balance, reference_balance, current_floor,
+          rule_percent, updated_at, version)
+       VALUES ($1, 'TRAILING_BALANCE', '100000', NULL, '96000', '4', $2, 0)`,
+      [tradingAccountId, STARTED_AT],
+    );
+    return { challengeId, phaseId, attemptId, tradingAccountId, lifecycleVersion: 1n };
+  }
+
+  it.each([
+    ["104000", "103000", "104000.00000000", "101920.00000000"],
+    ["104000", "105000", "105000.00000000", "102900.00000000"],
+  ] as const)(
+    "appends canonical EOD max rollover for Balance %s and Equity %s",
+    async (eodBalance, eodEquity, expectedReference, expectedFloor) => {
+      const seeded = await seedLifecycle(`ROLLOVER-${eodBalance}-${eodEquity}`);
+      const rollover = new ApplyChallengeDailyRollover(persistence);
+      const result = await rollover.execute({
+        tradingAccountId: seeded.tradingAccountId,
+        newBrokerTradingDay: "2026-08-31",
+        dailyLossPercent: "2",
+        ruleSnapshotVersion: 1,
+        boundarySnapshot: {
+          eodBalance,
+          eodEquity,
+          boundaryTimestamp: new Date("2026-08-30T21:00:00.000Z"),
+        },
+      });
+
+      expect(result.replayed).toBe(false);
+      expect(result.state).toEqual(
+        expect.objectContaining({
+          referenceBalance: `${eodBalance}.00000000`,
+          referenceEquity: `${eodEquity}.00000000`,
+          dailyReference: expectedReference,
+          dailyFloor: expectedFloor,
+          referenceSource: "EOD_MAX",
+        }),
+      );
+    },
+  );
+
+  it("replays identical rollover but rejects changed canonical evidence without overwrite", async () => {
+    const seeded = await seedLifecycle("ROLLOVER-REPLAY");
+    const rollover = new ApplyChallengeDailyRollover(persistence);
+    const command = {
+      tradingAccountId: seeded.tradingAccountId,
+      newBrokerTradingDay: "2026-08-31",
+      dailyLossPercent: "2",
+      ruleSnapshotVersion: 1,
+      boundarySnapshot: {
+        eodBalance: "104000",
+        eodEquity: "103000",
+        boundaryTimestamp: new Date("2026-08-30T21:00:00.000Z"),
+      },
+    };
+    await rollover.execute(command);
+    expect((await rollover.execute(command)).replayed).toBe(true);
+    await expect(
+      rollover.execute({
+        ...command,
+        boundarySnapshot: { ...command.boundarySnapshot, eodEquity: "105000" },
+      }),
+    ).rejects.toMatchObject({ code: "DAILY_RISK_STATE_CONFLICT" });
+    const row = await testDatabase.client.query<
+      { count: number; reference_equity: string } & Record<string, unknown>
+    >(
+      `SELECT COUNT(*) OVER ()::int AS count, reference_equity
+         FROM daily_risk_states
+        WHERE trading_account_id = $1 AND broker_trading_day = '2026-08-31'`,
+      [seeded.tradingAccountId],
+    );
+    expect(row.rows).toEqual([{ count: 1, reference_equity: "103000.00000000" }]);
+  });
+
+  it("fails closed when missed-boundary evidence is unavailable", async () => {
+    const seeded = await seedLifecycle("MISSING-BOUNDARY");
+    await expect(
+      new ApplyChallengeDailyRollover(persistence).execute({
+        tradingAccountId: seeded.tradingAccountId,
+        newBrokerTradingDay: "2026-08-31",
+        dailyLossPercent: "2",
+        ruleSnapshotVersion: 1,
+        boundarySnapshot: null,
+      }),
+    ).rejects.toMatchObject({ code: "MISSING_AUTHORITATIVE_BOUNDARY_EVIDENCE" });
+  });
+
+  it("raises the settled-trade high-water mark and never moves it down", async () => {
+    const seeded = await seedLifecycle("TRAILING");
+    const record = new RecordSettledTradeBalanceForRisk(persistence);
+    const raised = await record.execute({
+      tradingAccountId: seeded.tradingAccountId,
+      newSettledBalance: "110000",
+      settledAt: DETECTED_AT,
+      expectedDrawdownVersion: 0n,
+    });
+    const lower = await record.execute({
+      tradingAccountId: seeded.tradingAccountId,
+      newSettledBalance: "105000",
+      settledAt: FINALIZED_AT,
+      expectedDrawdownVersion: 1n,
+    });
+
+    expect(raised).toEqual(
+      expect.objectContaining({
+        highestBalance: "110000.00000000",
+        currentFloor: "105600.00000000",
+        version: 1n,
+      }),
+    );
+    expect(lower).toEqual(raised);
+  });
+
+  it("uses optimistic concurrency without a lost or downward settled high", async () => {
+    const seeded = await seedLifecycle("TRAILING-CONCURRENT");
+    const first = new RecordSettledTradeBalanceForRisk(persistence);
+    const second = new RecordSettledTradeBalanceForRisk(persistence);
+    await Promise.all([
+      first.execute({
+        tradingAccountId: seeded.tradingAccountId,
+        newSettledBalance: "110000",
+        settledAt: DETECTED_AT,
+        expectedDrawdownVersion: 0n,
+      }),
+      second.execute({
+        tradingAccountId: seeded.tradingAccountId,
+        newSettledBalance: "108000",
+        settledAt: DETECTED_AT,
+        expectedDrawdownVersion: 0n,
+      }),
+    ]);
+
+    expect(await persistence.loadTrailingState(seeded.tradingAccountId)).toEqual(
+      expect.objectContaining({
+        highestBalance: "110000.00000000",
+        currentFloor: "105600.00000000",
+      }),
+    );
+  });
+
+  it("does not mutate the settled high-water mark when floating Equity rises", async () => {
+    const seeded = await seedLifecycle("FLOATING-PROFIT");
+    const before = await persistence.loadTrailingState(seeded.tradingAccountId);
+    expect(
+      evaluateChallengeRisk({
+        accountStatus: "ACTIVE",
+        liveEquity: "120000",
+        dailyFloor: "98000",
+        trailingFloor: before.currentFloor,
+        eligibility: "ELIGIBLE",
+      }).type,
+    ).toBe("NO_BREACH");
+    expect(await persistence.loadTrailingState(seeded.tradingAccountId)).toEqual(before);
+  });
+
+  it.each([
+    ["two concurrent Daily claims", "DAILY_LOSS", "DAILY_LOSS"],
+    ["Daily and Maximum-DD concurrent claims", "DAILY_LOSS", "MAX_DRAWDOWN"],
+    ["two concurrent MULTIPLE claims", "MULTIPLE", "MULTIPLE"],
+  ] as const)(
+    "claims one lifecycle-wide terminal operation for %s",
+    async (_label, firstType, secondType) => {
+      const seeded = await seedLifecycle(`CLAIM-${firstType}-${secondType}`);
+      const claim = new ClaimChallengeTerminalBreach(persistence);
+      const firstEvaluation = breachEvaluation(firstType);
+      const secondEvaluation = breachEvaluation(secondType);
+      const results = await Promise.all([
+        claim.execute({
+          riskBreachId: randomUUID(),
+          tradingAccountId: seeded.tradingAccountId,
+          lifecycleVersion: seeded.lifecycleVersion,
+          evaluation: firstEvaluation,
+          evidence: evidence(firstEvaluation),
+          detectedAt: DETECTED_AT,
+        }),
+        claim.execute({
+          riskBreachId: randomUUID(),
+          tradingAccountId: seeded.tradingAccountId,
+          lifecycleVersion: seeded.lifecycleVersion,
+          evaluation: secondEvaluation,
+          evidence: evidence(secondEvaluation),
+          detectedAt: DETECTED_AT,
+        }),
+      ]);
+      const durable = await testDatabase.client.query<
+        { breaches: number; claimed_events: number; status: string } & Record<string, unknown>
+      >(
+        `SELECT t.status,
+              (SELECT COUNT(*)::int FROM risk_breaches rb
+                WHERE rb.trading_account_id = t.id) AS breaches,
+              (SELECT COUNT(*)::int FROM outbox_messages o
+                WHERE o.event_type = 'RiskBreachClaimed' AND o.aggregate_id IN
+                  (SELECT id FROM risk_breaches WHERE trading_account_id = t.id)) AS claimed_events
+         FROM trading_accounts t WHERE t.id = $1`,
+        [seeded.tradingAccountId],
+      );
+
+      expect(new Set(results.map((result) => result.breach.riskBreachId)).size).toBe(1);
+      expect(results.filter((result) => result.claimed)).toHaveLength(1);
+      expect(durable.rows).toEqual([
+        { status: "BREACH_PROCESSING", breaches: 1, claimed_events: 1 },
+      ]);
+    },
+  );
+
+  it("finalizes all Challenge lifecycle rows atomically and replays without duplicate outbox", async () => {
+    const seeded = await seedLifecycle("FINALIZE");
+    const evaluation = breachEvaluation("MULTIPLE");
+    const claimed = await new ClaimChallengeTerminalBreach(persistence).execute({
+      riskBreachId: randomUUID(),
+      tradingAccountId: seeded.tradingAccountId,
+      lifecycleVersion: seeded.lifecycleVersion,
+      evaluation,
+      evidence: evidence(evaluation),
+      detectedAt: DETECTED_AT,
+    });
+    const finalizer = new FinalizeChallengeTerminalBreach(persistence);
+    const proof = {
+      kind: "CHALLENGE_LIQUIDATION_SETTLEMENT_PROOF" as const,
+      riskBreachId: claimed.breach.riskBreachId,
+      tradingAccountId: seeded.tradingAccountId,
+      liquidationOperationId: "internal-liquidation-operation-1",
+      finalBalance: "94900",
+      finalEquity: "94900",
+      finalizedAt: FINALIZED_AT,
+    };
+    expect((await finalizer.execute(proof)).finalized).toBe(true);
+    expect((await finalizer.execute(proof)).finalized).toBe(false);
+
+    const row = await testDatabase.client.query<
+      {
+        account_status: string;
+        attempt_status: string;
+        breach_status: string;
+        challenge_status: string;
+        failed_events: number;
+        phase_status: string;
+      } & Record<string, unknown>
+    >(
+      `SELECT t.status AS account_status, a.status AS attempt_status, p.status AS phase_status,
+              c.status AS challenge_status, rb.status AS breach_status,
+              (SELECT COUNT(*)::int FROM outbox_messages o
+                WHERE o.event_type = 'ChallengeFailed' AND o.aggregate_id = c.id) AS failed_events
+         FROM trading_accounts t
+         JOIN challenge_phase_attempts a ON a.trading_account_id = t.id
+         JOIN challenge_phases p ON p.id = a.challenge_phase_id
+         JOIN challenges c ON c.id = p.challenge_id
+         JOIN risk_breaches rb ON rb.trading_account_id = t.id
+        WHERE t.id = $1`,
+      [seeded.tradingAccountId],
+    );
+    expect(row.rows).toEqual([
+      {
+        account_status: "FAILED",
+        attempt_status: "FAILED",
+        phase_status: "FAILED",
+        challenge_status: "FAILED",
+        breach_status: "FINALIZED",
+        failed_events: 1,
+      },
+    ]);
+  });
+
+  it("returns BREACH_PROCESSING work for recovery without restoring ACTIVE or duplicating breach", async () => {
+    const seeded = await seedLifecycle("RECOVERY");
+    const evaluation = breachEvaluation("DAILY_LOSS");
+    const claimed = await new ClaimChallengeTerminalBreach(persistence).execute({
+      riskBreachId: randomUUID(),
+      tradingAccountId: seeded.tradingAccountId,
+      lifecycleVersion: seeded.lifecycleVersion,
+      evaluation,
+      evidence: evidence(evaluation),
+      detectedAt: DETECTED_AT,
+    });
+    const recovery = new FindRecoverableChallengeBreaches(persistence);
+
+    const work = await recovery.execute();
+    expect(work).toHaveLength(1);
+    expect(work[0]?.challengeId).toBe(seeded.challengeId);
+    expect(work[0]?.phaseId).toBe(seeded.phaseId);
+    expect(work[0]?.attemptId).toBe(seeded.attemptId);
+    expect(work[0]?.breach.riskBreachId).toBe(claimed.breach.riskBreachId);
+    expect(work[0]?.breach.status).toBe("CLAIMED");
+    expect(await recovery.execute()).toHaveLength(1);
+    const durable = await testDatabase.client.query<
+      { breaches: number; status: string } & Record<string, unknown>
+    >(
+      `SELECT status,
+              (SELECT COUNT(*)::int FROM risk_breaches WHERE trading_account_id = $1) AS breaches
+         FROM trading_accounts WHERE id = $1`,
+      [seeded.tradingAccountId],
+    );
+    expect(durable.rows).toEqual([{ status: "BREACH_PROCESSING", breaches: 1 }]);
+  });
+
+  it("persists both canonical rule IDs for a simultaneous breach", async () => {
+    const seeded = await seedLifecycle("MULTIPLE-EVIDENCE");
+    const evaluation = breachEvaluation("MULTIPLE");
+    const claimed = await new ClaimChallengeTerminalBreach(persistence).execute({
+      riskBreachId: randomUUID(),
+      tradingAccountId: seeded.tradingAccountId,
+      lifecycleVersion: seeded.lifecycleVersion,
+      evaluation,
+      evidence: evidence(evaluation),
+      detectedAt: DETECTED_AT,
+    });
+
+    expect(claimed.breach.evidence.triggeredRuleIds).toEqual([
+      CHALLENGE_DAILY_LOSS_RULE_ID,
+      CHALLENGE_MAX_DRAWDOWN_RULE_ID,
+    ]);
+    expect(claimed.breach.ruleType).toBe("CHALLENGE_MULTIPLE_TERMINAL_RISK");
+  });
+});

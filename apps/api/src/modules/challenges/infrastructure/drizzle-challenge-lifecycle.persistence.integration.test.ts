@@ -30,6 +30,7 @@ import {
   databaseTransactionForChallengeActivation,
   DrizzleChallengeLifecyclePersistence,
 } from "./drizzle-challenge-lifecycle.persistence.js";
+import { DrizzleChallengeRiskBootstrap } from "./drizzle-challenge-risk-bootstrap.js";
 
 const USER_ID = "40000000-0000-4000-8000-000000000001";
 const ADMIN_ID = "40000000-0000-4000-8000-000000000002";
@@ -242,6 +243,8 @@ describe("Drizzle Challenge lifecycle persistence against PostgreSQL", () => {
     const ruleSnapshot = {
       challengeType,
       accountSize: ACCOUNT_SIZE,
+      dailyLossPercent: "2.00000000",
+      maxDrawdownPercent: "4.00000000",
       productVersion: 1,
       ruleSnapshotVersion: 1,
     };
@@ -366,6 +369,149 @@ describe("Drizzle Challenge lifecycle persistence against PostgreSQL", () => {
     );
     return result.rows.map((row) => row.event_type).sort();
   }
+
+  async function riskState(tradingAccountId: string) {
+    const result = await testDatabase.client.query<
+      {
+        broker_trading_day: string;
+        captured_at: Date;
+        current_floor: string;
+        daily_floor: string;
+        daily_reference: string;
+        drawdown_type: string;
+        highest_balance: string;
+        reference_balance: string;
+        reference_equity: string;
+        reference_source: string;
+        rule_percent: string;
+        rule_snapshot_version: number;
+        version: string;
+      } & Record<string, unknown>
+    >(
+      `SELECT d.broker_trading_day::text AS broker_trading_day, d.reference_balance,
+              d.reference_equity, d.daily_reference, d.daily_floor, d.reference_source,
+              d.captured_at, d.rule_snapshot_version, w.drawdown_type, w.highest_balance,
+              w.current_floor, w.rule_percent, w.version
+         FROM daily_risk_states d
+         JOIN drawdown_states w ON w.trading_account_id = d.trading_account_id
+        WHERE d.trading_account_id = $1`,
+      [tradingAccountId],
+    );
+    return result.rows;
+  }
+
+  function expectInitialRiskState(
+    rows: Awaited<ReturnType<typeof riskState>>,
+    capturedAt: Date = STARTED_AT,
+  ): void {
+    expect(rows).toEqual([
+      {
+        broker_trading_day: "2026-08-30",
+        reference_balance: ACCOUNT_SIZE,
+        reference_equity: ACCOUNT_SIZE,
+        daily_reference: ACCOUNT_SIZE,
+        daily_floor: "9800.00000000",
+        reference_source: "STARTING_BALANCE",
+        captured_at: capturedAt,
+        rule_snapshot_version: 1,
+        drawdown_type: "TRAILING_BALANCE",
+        highest_balance: ACCOUNT_SIZE,
+        current_floor: "9600.00000000",
+        rule_percent: "4.00000000",
+        version: "0",
+      },
+    ]);
+  }
+
+  it("bootstraps exact Day-1 daily and trailing state during initial activation", async () => {
+    const spec = await seedCompletedOrder("ONE_STEP", "DAY15-BOOTSTRAP");
+    const result = await createUseCase(new DrizzleChallengeRiskBootstrap()).execute(spec);
+
+    expectInitialRiskState(await riskState(result.tradingAccountId));
+  });
+
+  it("rolls back lifecycle activation when the concrete bootstrap snapshot is invalid", async () => {
+    const spec = await seedCompletedOrder("ONE_STEP", "DAY15-INVALID-BOOTSTRAP");
+    const invalid = {
+      ...spec,
+      ruleSnapshot: { maxDrawdownPercent: "4.00000000" },
+    };
+
+    await expect(
+      createUseCase(new DrizzleChallengeRiskBootstrap()).execute(invalid),
+    ).rejects.toThrow("dailyLossPercent is required");
+    expect(await lineageCounts(spec.orderId)).toEqual({
+      challenges: 0,
+      phases: 0,
+      attempts: 0,
+      trading_accounts: 0,
+      profit_aggregates: 0,
+      scalping_aggregates: 0,
+    });
+  });
+
+  it("bootstraps exact risk state during next-phase activation", async () => {
+    const spec = await seedCompletedOrder("TWO_STEP", "DAY15-NEXT-PHASE");
+    const bootstrap = new DrizzleChallengeRiskBootstrap();
+    const created = await createUseCase(bootstrap).execute(spec);
+    const persistence = new DrizzleChallengeLifecyclePersistence(testDatabase.client);
+    await new RequestPhaseReviewUseCase(persistence, new MutableClock(STARTED_AT)).execute({
+      attemptId: created.attemptId,
+      eligibilitySnapshot: { eligible: true },
+    });
+    const approved = await new SubmitChallengeReviewUseCase(
+      persistence,
+      bootstrap,
+      new StaticBrokerTradingDay(),
+      new MutableClock(STARTED_AT),
+      new RandomIdGenerator(),
+    ).execute({
+      attemptId: created.attemptId,
+      adminId: ADMIN_ID,
+      decision: "APPROVE",
+      reason: "Day 15 bootstrap test",
+      idempotencyKey: "day15-next-phase",
+    });
+
+    expectInitialRiskState(await riskState(approved.lifecycle.tradingAccountId));
+  });
+
+  it("bootstraps exact fresh risk state during authorized FAILED reset activation", async () => {
+    const spec = await seedCompletedOrder("ONE_STEP", "DAY15-RESET");
+    const bootstrap = new DrizzleChallengeRiskBootstrap();
+    const created = await createUseCase(bootstrap).execute(spec);
+    const persistence = new DrizzleChallengeLifecyclePersistence(testDatabase.client);
+    await new RequestPhaseReviewUseCase(persistence, new MutableClock(STARTED_AT)).execute({
+      attemptId: created.attemptId,
+      eligibilitySnapshot: { eligible: false },
+    });
+    await new SubmitChallengeReviewUseCase(
+      persistence,
+      bootstrap,
+      new StaticBrokerTradingDay(),
+      new MutableClock(STARTED_AT),
+      new RandomIdGenerator(),
+    ).execute({
+      attemptId: created.attemptId,
+      adminId: ADMIN_ID,
+      decision: "REJECT",
+      reason: "Day 15 reset setup",
+      idempotencyKey: "day15-reset-reject",
+    });
+    const resetAt = new Date("2026-08-31T10:00:00.000Z");
+    const reset = await new ApplyAuthorizedChallengeResetUseCase(
+      persistence,
+      bootstrap,
+      new StaticBrokerTradingDay(),
+      new MutableClock(resetAt),
+      new RandomIdGenerator(),
+    ).execute({
+      failedAttemptId: created.attemptId,
+      authorizationId: "day15-reset-authorization",
+    });
+
+    expectInitialRiskState(await riskState(reset.tradingAccountId), resetAt);
+  });
 
   it("creates and activates exactly one Phase 1 lineage with bootstrap state and outbox", async () => {
     const spec = await seedCompletedOrder("TWO_STEP", "CREATE");

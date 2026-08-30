@@ -17,6 +17,7 @@ export {
   type FundedModeSelection,
   type NewFundedModeSelection,
 } from "./funded-mode-selections.js";
+export { fundedResets, type FundedReset, type NewFundedReset } from "./funded-resets.js";
 export { scalingCycles, type NewScalingCycle, type ScalingCycle } from "./scaling-cycles.js";
 export {
   scalingGenerations,

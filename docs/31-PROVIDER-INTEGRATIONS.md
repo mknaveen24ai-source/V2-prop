@@ -422,6 +422,11 @@ interface PaymentProvider {
   verifyWebhook(input: WebhookInput): Promise<VerifiedPaymentEvent>;
 }
 
+The local Payment and unique application idempotency identity are inserted before
+`createPayment`. A timeout must reuse that logical operation identity. Provider instructions then
+populate nullable `provider_reference`, `network`, and `expected_asset_quantity`; the product USD
+price remains on the owning Challenge order or Funded reset.
+
 26. Payment Status Normalization
 
 External statuses map to:
@@ -577,8 +582,8 @@ Firm pays fee.
 
 Adapter should normalize:
 
-requested payout amount
-provider/network fee
+actual BTC/USDT transfer quantity
+provider/network fee quantity and asset
 provider transfer reference
 
 Do not reduce trader approved payout because fee changed.

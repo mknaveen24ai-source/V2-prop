@@ -716,7 +716,30 @@ All 14 Day 12 foreign keys use `ON DELETE NO ACTION ON UPDATE NO ACTION`. Postgr
 ranges, checks, nullability, uniqueness and exactly 21 BTREE indexes without predicates or
 expressions. Application transactions own eligibility, same-user checks, transitions, arithmetic,
 PAID-only progression and stale/terminal review serialization. `funded_resets`, payout linkage,
-payments, payouts and ledger relations remain deferred to Day 13 financial persistence.
+payments, payouts and ledger relations were deferred to the Day 13 financial-persistence closure.
+
+78C. Day 13 Financial Persistence Integrity Lock
+
+Migration `0010_financial-persistence-closure` adds exactly twelve tables and completes the
+dedicated Database Foundation milestone at eleven migrations and 60 application tables. Those
+tables contain exactly 23 `ON DELETE NO ACTION ON UPDATE NO ACTION` foreign keys and 48 physical
+BTREE indexes.
+
+Payment USD product price is separate from nullable provider-normalized BTC/USDT expected/received
+quantities. Day 13 payment ownership is explicit for CHALLENGE_PURCHASE and FUNDED_RESET;
+CHALLENGE_RESET waits for its real reset-order parent. Payment/provider/ledger operations have
+durable idempotency identities, and provider UNKNOWN outcomes must be reconciled before retry.
+
+Payout requests physically support only Funded Non-Scaling/Scaling owners. Durable
+`reserved_gross_amount` exists without deciding reservation timing or treating reservation as a
+settled debit. Partial uniqueness permits REJECTED/CANCELLED Scaling history and a later request,
+while preventing more than one active-or-PAID request for a cycle. Actual crypto transfer and fee
+quantities live on provider transfers, not the USD payout request.
+
+The ledger is append-oriented operational subledger evidence, not a statutory GL. Open application
+registries own transaction/source/scope/entry names; the database does not require debit totals to
+equal credit totals. Balance adjustments link one-to-one to a ledger transaction and preserve
+signed before/after balances.
 
 79. Payment Confirmation Transaction
 Canonical:

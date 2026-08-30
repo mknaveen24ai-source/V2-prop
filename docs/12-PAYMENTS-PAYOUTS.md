@@ -242,6 +242,10 @@ REFUNDED
 
 Payment record exists but no active provider instructions may yet be established.
 
+The application first inserts the local Payment with its unique `idempotency_key`, then calls the
+provider, then persists the returned reference/network/expected asset quantity and advances to
+AWAITING_PAYMENT. Provider-derived fields are therefore nullable in CREATED.
+
 17. AWAITING_PAYMENT
 
 Provider/payment destination has been created and Trader may send funds.
@@ -397,6 +401,10 @@ Challenge Reset Order
 
 not new unrelated Challenge purchase.
 
+`CHALLENGE_RESET` remains a canonical product flow, but Day 13 does not attach it to purchase
+`challenge_orders`. Physical reset-payment ownership is deferred until a canonical Challenge Reset
+Order parent exists. Day 13 Payment purposes are exactly CHALLENGE_PURCHASE and FUNDED_RESET.
+
 35. Reset Payment Confirmation
 
 Reset is created only after:
@@ -448,9 +456,14 @@ Do not calculate a conflicting browser expiry.
 
 41. Payment Amount
 
-Expected payment amount is snapshotted on order/payment creation.
+Product USD price and provider crypto quantity are separate authorities. Challenge purchase price
+is `challenge_orders.final_amount` in USD; Funded reset price is `funded_resets.reset_price` in USD.
+`payments.expected_asset_quantity` is the provider-normalized expected BTC/USDT quantity and may be
+NULL in CREATED before provider instructions exist. `payments.received_asset_quantity` is the
+provider-normalized effective received BTC/USDT quantity and remains NULL until detection.
 
-Do not silently alter amount after provider destination is issued.
+Do not use ambiguous physical `expected_amount`/`received_amount` columns or silently alter the
+provider quantity after instructions are issued.
 
 42. Price Change After Payment Created
 
@@ -738,6 +751,14 @@ AFFILIATE
 COMPETITION_PRIZE
 
 COMPETITION_PRIZE is included because the Competition specification now defines real cash prizes using the payout rail. Its eligibility remains separate from Funded payouts.
+
+Day 13 physical owner-supported `payout_requests` types are exactly FUNDED_NON_SCALING and
+FUNDED_SCALING. Affiliate and Competition Prize remain product/shared-rail types, but their rows are
+deferred until strong owner parents exist. No generic payout source UUID is permitted.
+
+For a Scaling cycle, the database allows historical REJECTED/CANCELLED requests followed by a new
+qualifying request. A partial unique index enforces one active-or-PAID request per cycle; it is not
+an unconditional `UNIQUE(scaling_cycle_id)`.
 
 70. Shared Rail, Separate Eligibility
 
@@ -1467,6 +1488,9 @@ PAY-017
 
 Record actual network/provider fee separately when available.
 
+The actual asset quantity and fee quantity/asset are persisted on
+`payout_provider_transfers`. `payout_requests` has no unit-ambiguous `network_fee_amount`.
+
 149. Provider Fee Unknown
 
 Do not fabricate fee.
@@ -2097,7 +2121,9 @@ correction
 
 210. Reservation Model
 
-If payout approval reserves funds before provider send, define explicit ledger/accounting reservation.
+`payout_requests.reserved_gross_amount` provides durable USD reservation capacity and defaults to
+zero. Exact request-versus-approval reservation timing is intentionally deferred to the payout
+domain workflow lock. A reservation is not a settled ledger debit.
 
 Do not double-debit at request + paid.
 

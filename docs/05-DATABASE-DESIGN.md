@@ -2238,8 +2238,23 @@ Do not invent one here.
 
 144. funded_resets
 
-Not created in Day 12. Funded reset persistence is deferred to Day 13 so `payment_id` can have its
-real financial parent. Do not create an opaque or placeholder payment relation.
+Created in Day 13 before `payments`:
+
+id uuid PK
+funded_account_id uuid FK funded_accounts(id) NOT NULL
+previous_instance_id uuid FK funded_account_instances(id) NOT NULL
+new_instance_id uuid FK funded_account_instances(id) NULL
+reset_price numeric(24,8) NOT NULL
+price_currency text NOT NULL CHECK price_currency = 'USD'
+status text NOT NULL
+idempotency_key text UNIQUE NOT NULL
+created_at timestamptz NOT NULL
+applied_at timestamptz NULL
+version bigint NOT NULL DEFAULT 0
+
+There is no `funded_resets.payment_id`. `payments.funded_reset_id` owns the one-way relation, so the
+reset request can exist first without an insertion cycle. Status remains open TEXT; application
+transactions enforce Non-Scaling eligibility and instance ownership.
 
 145. Funded Reset Price
 
@@ -2404,20 +2419,20 @@ refunds
 
 id uuid PK
 public_payment_id text UNIQUE NOT NULL
+idempotency_key text UNIQUE NOT NULL
 user_id uuid FK users(id)
 purpose text NOT NULL
 challenge_order_id uuid NULL
 funded_reset_id uuid NULL
-other_reference_id uuid NULL
 asset BTC|USDT NOT NULL
 network text NULL
-expected_amount numeric(24,8) NOT NULL
-received_amount numeric(24,8) NULL
+expected_asset_quantity numeric(24,8) NULL
+received_asset_quantity numeric(24,8) NULL
 status text NOT NULL                -- PropFirm canonical states
 provider text NOT NULL              -- e.g. BTCPAY_SERVER
 provider_reference text NULL        -- BTCPay invoiceId
 provider_status text NULL           -- raw provider status for reconciliation
-provider_metadata jsonb NULL        -- noncritical provider context (no secrets)
+provider_metadata jsonb NOT NULL DEFAULT '{}' -- noncritical provider context (no secrets)
 expires_at timestamptz NULL
 detected_at timestamptz NULL
 confirmed_at timestamptz NULL
@@ -2430,18 +2445,18 @@ Provider-neutrality rule: schema must not require columns specific to one provid
 BTCPay Server integrates via provider=BTCPAY_SERVER + provider_reference (invoiceId).
 Noncritical BTCPay metadata may live in provider_metadata; never store secrets there.
 
-Prefer explicit nullable purpose FKs over an unvalidated generic purpose_reference_id for major known payment purposes.
+Explicit purpose FKs are mandatory; there is no generic purpose/source UUID. Product USD price
+remains on `challenge_orders.final_amount`/`funded_resets.reset_price`, while the two quantity
+columns are provider-normalized BTC/USDT quantities. A local `CREATED` Payment exists before
+provider invoice creation, so provider reference, network and expected asset quantity are nullable.
 
 158. Payment Purpose Constraint
 
-Exactly one applicable purpose relation should be non-null.
-
-Example:
-
-CHALLENGE_ORDER
-FUNDED_RESET
-
-If future payment purposes expand, update schema deliberately.
+The Day 13 purpose vocabulary is exactly `CHALLENGE_PURCHASE` and `FUNDED_RESET`.
+`CHALLENGE_PURCHASE` requires only `challenge_order_id`; `FUNDED_RESET` requires only
+`funded_reset_id`. Both/neither is rejected. `CHALLENGE_RESET` remains a product flow but is not
+physical until a canonical Challenge Reset Order table exists; purchase `challenge_orders` cannot
+own reset payments.
 
 159. Payment Amount
 
@@ -2474,7 +2489,7 @@ In-memory-only deduplication is not acceptable for production.
 Append-oriented:
 
 id uuid PK
-payment_id uuid FK
+payment_id uuid FK NULL
 provider text NOT NULL
 provider_event_id text NOT NULL
 normalized_status text NOT NULL
@@ -2505,8 +2520,10 @@ payment_id uuid FK
 admin_id uuid FK
 decision text NOT NULL
 reason text NOT NULL
-expected_amount numeric(24,8) NOT NULL
-received_amount numeric(24,8) NOT NULL
+expected_asset_quantity numeric(24,8) NOT NULL
+received_asset_quantity numeric(24,8) NOT NULL
+asset BTC|USDT NOT NULL
+network text NULL
 created_at timestamptz NOT NULL
 
 Append-only review history.
@@ -2531,7 +2548,7 @@ until Admin workflow resolves it.
 
 id uuid PK
 payment_id uuid FK
-amount numeric(24,8) NOT NULL CHECK amount > 0
+asset_quantity numeric(24,8) NOT NULL CHECK asset_quantity > 0
 asset text NOT NULL
 network text NOT NULL
 status text NOT NULL
@@ -2539,19 +2556,19 @@ reason text NOT NULL
 admin_id uuid FK
 provider text NULL
 provider_reference text NULL
+provider_outcome_state PENDING|CONFIRMED|REJECTED|UNKNOWN NOT NULL
 idempotency_key text UNIQUE NOT NULL
 created_at timestamptz NOT NULL
 completed_at timestamptz NULL
+last_reconciled_at timestamptz NULL
 version bigint NOT NULL DEFAULT 0
 
 167. Payout Domain
 
-One payout rail supports:
-
-FUNDED
-AFFILIATE
-
-while preserving type-specific ownership.
+The shared product rail supports `FUNDED_NON_SCALING`, `FUNDED_SCALING`, `AFFILIATE` and
+`COMPETITION_PRIZE`. Day 13 physical persistence supports only the two Funded types because only
+their strong owner parents exist. Affiliate/Competition relations are added by their future domain
+migrations; opaque source UUIDs are forbidden.
 
 Tables:
 
@@ -2564,17 +2581,20 @@ payout_status_events
 
 id uuid PK
 public_payout_id text UNIQUE NOT NULL
+idempotency_key text UNIQUE NOT NULL
 user_id uuid FK users(id)
-funded_account_id uuid FK funded_accounts(id) NULL
-affiliate_id uuid FK affiliate_profiles(id) NULL
-payout_type FUNDED|AFFILIATE NOT NULL
+funded_account_id uuid FK funded_accounts(id) NOT NULL
+scaling_cycle_id uuid FK scaling_cycles(id) NULL
+payout_type FUNDED_NON_SCALING|FUNDED_SCALING NOT NULL
 requested_gross_amount numeric(24,8) NOT NULL
 eligible_gross_amount_snapshot numeric(24,8) NOT NULL
+eligibility_snapshot jsonb NOT NULL
+reserved_gross_amount numeric(24,8) NOT NULL DEFAULT 0
 approved_gross_amount numeric(24,8) NULL
 trader_net_amount numeric(24,8) NULL
 firm_share numeric(24,8) NULL
 forfeited_amount numeric(24,8) NOT NULL DEFAULT 0
-network_fee_amount numeric(24,8) NULL
+amount_currency text NOT NULL CHECK amount_currency = 'USD'
 split_trader_pct numeric(12,8) NULL
 split_firm_pct numeric(12,8) NULL
 asset BTC|USDT NOT NULL
@@ -2593,17 +2613,8 @@ version bigint NOT NULL DEFAULT 0
 
 169. Payout Ownership Check
 
-For FUNDED:
-
-funded_account_id NOT NULL
-affiliate_id NULL
-
-For AFFILIATE:
-
-affiliate_id NOT NULL
-funded_account_id NULL
-
-Use CHECK constraint.
+`FUNDED_NON_SCALING` requires `funded_account_id` and a NULL `scaling_cycle_id`.
+`FUNDED_SCALING` requires both. Application transactions validate mode and cycle ownership.
 
 170. Payout Wallet Immutability
 
@@ -2632,7 +2643,7 @@ Do not use plain raw wallet as fraud-link join key.
 Partial unique index:
 
 UNIQUE(funded_account_id)
-WHERE payout_type = 'FUNDED'
+WHERE payout_type IN ('FUNDED_NON_SCALING', 'FUNDED_SCALING')
 AND status IN (
   'REQUESTED',
   'UNDER_REVIEW',
@@ -2640,11 +2651,11 @@ AND status IN (
   'PROCESSING'
 )
 
-173. Affiliate Active Payout
+173. Scaling Cycle Retry Cardinality
 
-If affiliate payout business rules allow only one active request/profile, use an equivalent partial unique index.
-
-Do not assume without authoritative rule.
+Use partial uniqueness on `scaling_cycle_id` for statuses REQUESTED, UNDER_REVIEW, APPROVED,
+PROCESSING and PAID. REJECTED/CANCELLED history may be followed by a new request; once PAID exists,
+another qualifying request conflicts. Do not use unconditional cycle uniqueness.
 
 174. Payout Amount Checks
 
@@ -2679,7 +2690,8 @@ eligible_amount_snapshot numeric(24,8) NOT NULL
 approved_amount numeric(24,8) NULL
 forfeited_amount numeric(24,8) NULL
 profit_treatment KEEP|FORFEIT NULL
-reason text NOT NULL
+internal_reason text NOT NULL
+customer_safe_reason text NULL
 created_at timestamptz NOT NULL
 
 177. payout_status_events
@@ -2705,6 +2717,11 @@ provider_reference text NULL
 status text NOT NULL
 outcome_state CONFIRMED|REJECTED|UNKNOWN|PENDING NOT NULL
 request_fingerprint text NOT NULL
+asset_quantity numeric(24,8) NOT NULL
+asset BTC|USDT NOT NULL
+network text NOT NULL
+network_fee_quantity numeric(24,8) NULL
+network_fee_asset BTC|USDT NULL
 created_at timestamptz NOT NULL
 updated_at timestamptz NOT NULL
 last_reconciled_at timestamptz NULL
@@ -2727,7 +2744,7 @@ It must not be included in Trader API DTO.
 
 Firm pays network fee.
 
-Persist actual provider/network fee when known.
+Persist actual provider/network fee quantity/asset on `payout_provider_transfers` when known.
 
 Do not subtract it from trader payout unless business rules explicitly change.
 
@@ -2750,7 +2767,11 @@ transaction_type text NOT NULL
 source_type text NOT NULL
 source_id uuid NOT NULL
 idempotency_key text UNIQUE NOT NULL
+status PENDING|POSTED|REVERSED|FAILED NOT NULL
 description text NULL
+occurred_at timestamptz NOT NULL
+posted_at timestamptz NULL
+metadata jsonb NOT NULL DEFAULT '{}'
 created_at timestamptz NOT NULL
 
 184. ledger_entries
@@ -2761,9 +2782,9 @@ ledger_scope text NOT NULL
 account_id uuid NULL
 user_id uuid NULL
 entry_type text NOT NULL
-amount numeric(24,8) NOT NULL CHECK amount >= 0
-currency text NOT NULL
 direction DEBIT|CREDIT NOT NULL
+amount numeric(24,8) NOT NULL CHECK amount > 0
+currency text NOT NULL
 metadata jsonb NOT NULL DEFAULT '{}'
 created_at timestamptz NOT NULL
 
@@ -2780,7 +2801,9 @@ AFFILIATE
 PAYMENT
 PAYOUT
 
-Exact scope enum follows 27-LEDGER-FINANCIAL-MODEL.md.
+`ledger_scope` and `entry_type` are open TEXT application registries. Day 13 creates an immutable
+operational subledger, not a statutory GL or a mandatory double-entry engine; no SQL rule requires
+total debits to equal total credits.
 
 186. Important Ledger Entry Types
 

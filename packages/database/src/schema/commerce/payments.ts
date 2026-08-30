@@ -1,0 +1,117 @@
+import { sql } from "drizzle-orm";
+import {
+  bigint,
+  check,
+  index,
+  jsonb,
+  numeric,
+  pgTable,
+  text,
+  timestamp,
+  uniqueIndex,
+  uuid,
+} from "drizzle-orm/pg-core";
+import { fundedResets } from "../funded/funded-resets.js";
+import { users } from "../identity/users.js";
+import { challengeOrders } from "./challenge-orders.js";
+
+export const PAYMENT_PURPOSES = ["CHALLENGE_PURCHASE", "FUNDED_RESET"] as const;
+export const PAYMENT_ASSETS = ["BTC", "USDT"] as const;
+export const PAYMENT_STATUSES = [
+  "CREATED",
+  "AWAITING_PAYMENT",
+  "DETECTED",
+  "CONFIRMING",
+  "CONFIRMED",
+  "MISMATCH_REVIEW",
+  "EXPIRED",
+  "FAILED",
+  "REFUNDED",
+] as const;
+
+export type PaymentPurpose = (typeof PAYMENT_PURPOSES)[number];
+export type PaymentAsset = (typeof PAYMENT_ASSETS)[number];
+export type PaymentStatus = (typeof PAYMENT_STATUSES)[number];
+
+export const payments = pgTable(
+  "payments",
+  {
+    id: uuid("id").primaryKey(),
+    publicPaymentId: text("public_payment_id").notNull().unique(),
+    idempotencyKey: text("idempotency_key").notNull().unique(),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "no action", onUpdate: "no action" }),
+    purpose: text("purpose").$type<PaymentPurpose>().notNull(),
+    challengeOrderId: uuid("challenge_order_id").references(() => challengeOrders.id, {
+      onDelete: "no action",
+      onUpdate: "no action",
+    }),
+    fundedResetId: uuid("funded_reset_id").references(() => fundedResets.id, {
+      onDelete: "no action",
+      onUpdate: "no action",
+    }),
+    asset: text("asset").$type<PaymentAsset>().notNull(),
+    network: text("network"),
+    expectedAssetQuantity: numeric("expected_asset_quantity", {
+      precision: 24,
+      scale: 8,
+      mode: "string",
+    }),
+    receivedAssetQuantity: numeric("received_asset_quantity", {
+      precision: 24,
+      scale: 8,
+      mode: "string",
+    }),
+    status: text("status").$type<PaymentStatus>().notNull(),
+    provider: text("provider").notNull(),
+    providerReference: text("provider_reference"),
+    providerStatus: text("provider_status"),
+    providerMetadata: jsonb("provider_metadata")
+      .default(sql`'{}'::jsonb`)
+      .notNull(),
+    expiresAt: timestamp("expires_at", { withTimezone: true }),
+    detectedAt: timestamp("detected_at", { withTimezone: true }),
+    confirmedAt: timestamp("confirmed_at", { withTimezone: true }),
+    reconciledAt: timestamp("reconciled_at", { withTimezone: true }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull(),
+    version: bigint("version", { mode: "bigint" })
+      .default(sql`0`)
+      .notNull(),
+  },
+  (table) => [
+    uniqueIndex("payments_provider_reference_unique")
+      .on(table.provider, table.providerReference)
+      .where(sql`${table.providerReference} IS NOT NULL`),
+    index("payments_user_created_idx").on(table.userId, table.createdAt.desc()),
+    index("payments_status_created_idx").on(table.status, table.createdAt),
+    index("payments_challenge_order_idx").on(table.challengeOrderId),
+    index("payments_funded_reset_idx").on(table.fundedResetId),
+    check("payments_asset_check", sql`${table.asset} IN ('BTC', 'USDT')`),
+    check(
+      "payments_purpose_check",
+      sql`${table.purpose} IN ('CHALLENGE_PURCHASE', 'FUNDED_RESET')`,
+    ),
+    check(
+      "payments_status_check",
+      sql`${table.status} IN ('CREATED', 'AWAITING_PAYMENT', 'DETECTED', 'CONFIRMING', 'CONFIRMED', 'MISMATCH_REVIEW', 'EXPIRED', 'FAILED', 'REFUNDED')`,
+    ),
+    check(
+      "payments_expected_asset_quantity_check",
+      sql`${table.expectedAssetQuantity} IS NULL OR ${table.expectedAssetQuantity} > 0`,
+    ),
+    check(
+      "payments_received_asset_quantity_check",
+      sql`${table.receivedAssetQuantity} IS NULL OR ${table.receivedAssetQuantity} >= 0`,
+    ),
+    check("payments_version_check", sql`${table.version} >= 0`),
+    check(
+      "payments_purpose_relation_check",
+      sql`(${table.purpose} = 'CHALLENGE_PURCHASE' AND ${table.challengeOrderId} IS NOT NULL AND ${table.fundedResetId} IS NULL) OR (${table.purpose} = 'FUNDED_RESET' AND ${table.challengeOrderId} IS NULL AND ${table.fundedResetId} IS NOT NULL)`,
+    ),
+  ],
+);
+
+export type Payment = typeof payments.$inferSelect;
+export type NewPayment = typeof payments.$inferInsert;

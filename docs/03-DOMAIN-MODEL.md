@@ -1391,16 +1391,19 @@ restart from beginning
 
 Only Non-Scaling.
 
-This record is a Day 13 financial-persistence concern and is not created in Day 12; its payment
-relationship must not be represented by an opaque placeholder UUID.
+This record is created by Day 13 financial persistence. Its payment relationship is explicit and
+one-way: `Payment.fundedResetId` references the reset. `FundedReset` has no `paymentId`, avoiding a
+circular insertion dependency and allowing future policy to retain more than one payment attempt.
 
 Properties:
 
 FundedResetId
 FundedAccountId
-PreviousTradingAccountId
+PreviousInstanceId
+NewInstanceId?
 ResetPrice
-PaymentId?
+PriceCurrency = USD
+IdempotencyKey
 Status
 CreatedAt
 AppliedAt?
@@ -1623,27 +1626,40 @@ Before final level:
 Properties:
 
 PaymentId
+PublicPaymentId
+IdempotencyKey
 UserId
 Purpose
-PurposeReferenceId
+ChallengeOrderId?
+FundedResetId?
 Asset
 Network
-ExpectedAmount
-ReceivedAmount?
+ExpectedAssetQuantity?
+ReceivedAssetQuantity?
 Status
 Provider
 ProviderReference?
+ProviderStatus?
+ProviderMetadata
 ExpiresAt?
 CreatedAt
 ConfirmedAt?
 
-Purposes may include:
+The product payment rail includes:
 
 CHALLENGE_PURCHASE
 CHALLENGE_RESET
 FUNDED_RESET
 
-Do not infer unsupported additional purposes.
+Day 13 physical `Payment` ownership supports exactly `CHALLENGE_PURCHASE` through
+`challengeOrderId` and `FUNDED_RESET` through `fundedResetId`. `CHALLENGE_RESET` remains a
+canonical product flow, but its physical payment relation is deferred until a real Challenge Reset
+Order parent exists. A purchase `ChallengeOrder` must never stand in for that missing parent.
+
+Product USD price remains on the owning order/reset. `expectedAssetQuantity` and
+`receivedAssetQuantity` are provider-normalized BTC/USDT quantities. The expected quantity is
+nullable while a local `CREATED` Payment exists before provider instructions are durably
+established. These units must never be collapsed into one ambiguous amount.
 
 Statuses:
 
@@ -1673,8 +1689,8 @@ Properties:
 
 PaymentMismatchReviewId
 PaymentId
-ExpectedAmount
-ReceivedAmount
+ExpectedAssetQuantity
+ReceivedAssetQuantity
 Asset
 Network
 ProviderReference
@@ -1692,13 +1708,16 @@ Properties:
 
 RefundId
 PaymentId
-Amount
+AssetQuantity
 Asset
 Network
 Status
 Reason
 AdminId
+Provider?
 ProviderReference?
+ProviderOutcomeState = PENDING | CONFIRMED | REJECTED | UNKNOWN
+IdempotencyKey
 CreatedAt
 CompletedAt?
 
@@ -1711,15 +1730,21 @@ All refunds are case-by-case admin controlled.
 Properties:
 
 PayoutId
+PublicPayoutId
+IdempotencyKey
 UserId
-FundedAccountId? 
-AffiliateId?
+FundedAccountId
+ScalingCycleId?
 PayoutType
 RequestedGrossAmount
+EligibleGrossAmountSnapshot
+EligibilitySnapshot
+ReservedGrossAmount
 ApprovedGrossAmount?
 TraderNetAmount?
 FirmShare?
-FeeAmount?
+ForfeitedAmount
+AmountCurrency = USD
 Asset
 Network
 WalletAddress
@@ -1727,12 +1752,22 @@ Status
 RequestedAt
 PaidAt?
 
-Payout types:
+The shared product payout rail supports:
 
-FUNDED
 AFFILIATE
+COMPETITION_PRIZE
+FUNDED_NON_SCALING
+FUNDED_SCALING
 
-Keep funded payout rules and affiliate payout rules separate even if they share payment rails.
+Day 13 physical `PayoutRequest` rows support exactly `FUNDED_NON_SCALING` and `FUNDED_SCALING`,
+because only those strong owner parents currently exist. Affiliate and Competition Prize payout
+rows are deferred until their canonical parent relations exist. No opaque generic source UUID is a
+substitute. `reservedGrossAmount` is durable reservation capacity; the exact request-versus-
+approval reservation timing remains a payout-domain decision, and reservation is not a settled
+ledger debit.
+
+All request amounts are USD obligations/trading-balance amounts. `asset` and `network` select the
+outgoing rail; actual crypto quantity and fee quantity belong on `PayoutProviderTransfer`.
 
 46. Payout Destination — Value Object
 
@@ -1911,7 +1946,22 @@ No public verification ID/page/QR at launch.
 
 54. Ledger Context
 
-54.1 LedgerEntry — Immutable Entity
+54.1 LedgerTransaction — Operational Transaction Group
+
+Core properties:
+
+LedgerTransactionId
+TransactionType
+SourceType
+SourceId
+IdempotencyKey
+Status = PENDING | POSTED | REVERSED | FAILED
+OccurredAt
+PostedAt?
+Metadata
+CreatedAt
+
+54.2 LedgerEntry — Immutable Entity
 
 Core properties:
 
@@ -1922,9 +1972,7 @@ EntryType
 Amount
 Currency
 Direction
-SourceType
-SourceId
-IdempotencyKey
+LedgerTransactionId
 CreatedAt
 
 Suggested types:
@@ -1954,7 +2002,10 @@ source operation traceable.
 
 idempotency key unique where applicable.
 
-Detailed accounting direction belongs in 27-LEDGER-FINANCIAL-MODEL.md.
+The Day 13 ledger is an immutable operational subledger, not a statutory accounting general
+ledger. `ledgerScope`, `entryType`, `transactionType`, and `sourceType` remain open application
+registries. Day 13 does not impose a debit-equals-credit SQL rule. Detailed accounting direction
+belongs in 27-LEDGER-FINANCIAL-MODEL.md.
 
 55. BalanceAdjustment — Aggregate / Financial Command Record
 
@@ -1971,7 +2022,7 @@ AfterBalance
 Reason
 AdminId
 CreatedAt
-LedgerEntryId
+LedgerTransactionId
 
 Rule:
 
@@ -3617,7 +3668,7 @@ User 1 ── * Certificate
 User 1 ── * SupportTicket
 User 1 ── * Notification
 
-ChallengeOrder 1 ── 0..1 Payment
+ChallengeOrder 1 ── 0..* Payment attempts for CHALLENGE_PURCHASE
 ChallengeOrder 1 ── 0..1 CouponRedemption
 ChallengeOrder 1 ── 0..1 AffiliateAttribution
 Constraint: coupon and affiliate attribution mutually exclusive
@@ -3630,6 +3681,8 @@ ChallengePhase 1 ── 1 TradingAccount
 
 FundedAccount 1 ── 1 active TradingAccount lifecycle at a time
 FundedAccount 1 ── * PayoutRequest
+FundedAccount 1 ── * FundedReset
+FundedReset 1 ── 0..* Payment attempts for FUNDED_RESET
 Scaling FundedAccount 1 ── 1 ScalingProgress
 ScalingProgress 1 ── * ScalingPayoutCycle
 ScalingProgress 1 ── * ScalingReview

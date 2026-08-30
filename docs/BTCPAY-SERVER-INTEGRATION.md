@@ -488,22 +488,28 @@ Recommended generic fields:
 
 id
 user_id
-purchase/order reference
+purpose
+challenge_order_id or funded_reset_id
+idempotency_key
 provider
 provider_reference
 provider_status
 status
-expected_amount
-detected_amount
+expected_asset_quantity
+received_asset_quantity
 asset
 network
-provider_event / last event reference
 created_at
 detected_at
 confirmed_at
-expired_at
-failed_at
-metadata/evidence as appropriate
+expires_at
+provider_metadata
+
+The product USD price remains on the owning order/reset. The two quantity fields are normalized
+BTC/USDT quantities, and `expected_asset_quantity` is nullable while the local CREATED Payment
+exists before invoice/payment instructions are durably established. Do not collapse these units
+or attach CHALLENGE_RESET to a purchase `challenge_order_id`; reset-payment ownership waits for its
+canonical reset-order parent.
 
 Do not add one column per BTCPay response property unless queried/integrity-critical.
 

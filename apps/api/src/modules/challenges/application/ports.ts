@@ -23,6 +23,11 @@ export interface ChallengeActivationTransaction {
   readonly kind: "CHALLENGE_ACTIVATION_TRANSACTION";
 }
 
+/** Opaque capability for composing Challenge creation inside an owning database transaction. */
+export interface ChallengeCreationTransaction {
+  readonly kind: "CHALLENGE_CREATION_TRANSACTION";
+}
+
 export interface ChallengeRiskBootstrapInput {
   readonly tradingAccountId: TradingAccountId;
   readonly attemptId: ChallengePhaseAttemptId;
@@ -178,6 +183,13 @@ export interface ChallengeLifecyclePersistencePort {
   submitReview(input: SubmitReviewPersistenceInput): Promise<ChallengeReviewResult>;
   expireAttempt(input: ExpireAttemptPersistenceInput): Promise<ChallengeLifecycleResult>;
   applyAuthorizedReset(input: ApplyResetPersistenceInput): Promise<ChallengeLifecycleResult>;
+}
+
+export interface TransactionBoundChallengeCreationPersistencePort {
+  createChallengeInTransaction(
+    transaction: ChallengeCreationTransaction,
+    input: CreateChallengePersistenceInput,
+  ): Promise<ChallengeLifecycleResult>;
 }
 
 export interface ChallengeCompletionReviewPersistencePort {

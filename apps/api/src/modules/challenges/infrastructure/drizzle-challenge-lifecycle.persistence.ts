@@ -31,6 +31,7 @@ import {
 import type {
   ApplyResetPersistenceInput,
   ChallengeActivationTransaction,
+  ChallengeCreationTransaction,
   ChallengeLifecyclePersistencePort,
   ChallengeCompletionReviewPersistencePort,
   ChallengeLifecycleResult,
@@ -41,6 +42,7 @@ import type {
   RequestCompletionReviewPersistenceInput,
   CompletionReviewRequestResult,
   SubmitReviewPersistenceInput,
+  TransactionBoundChallengeCreationPersistencePort,
 } from "../application/index.js";
 
 interface LifecycleRow extends Record<string, unknown> {
@@ -124,11 +126,30 @@ interface OrderAuthorityRow extends Record<string, unknown> {
 }
 
 const activationTransactions = new WeakMap<ChallengeActivationTransaction, DatabaseTransaction>();
+const creationTransactions = new WeakMap<ChallengeCreationTransaction, DatabaseTransaction>();
 
 function activationContext(transaction: DatabaseTransaction): ChallengeActivationTransaction {
   const context = Object.freeze({ kind: "CHALLENGE_ACTIVATION_TRANSACTION" as const });
   activationTransactions.set(context, transaction);
   return context;
+}
+
+export function challengeCreationTransactionForDatabaseTransaction(
+  transaction: DatabaseTransaction,
+): ChallengeCreationTransaction {
+  const context = Object.freeze({ kind: "CHALLENGE_CREATION_TRANSACTION" as const });
+  creationTransactions.set(context, transaction);
+  return context;
+}
+
+function databaseTransactionForChallengeCreation(
+  context: ChallengeCreationTransaction,
+): DatabaseTransaction {
+  const transaction = creationTransactions.get(context);
+  if (transaction === undefined) {
+    throw challengeError("STATE_CONFLICT", "Invalid Challenge creation transaction capability");
+  }
+  return transaction;
 }
 
 /** Infrastructure bridge for a future Day-15 transaction-bound risk bootstrap adapter. */
@@ -462,128 +483,18 @@ function qualifyingExecutionAt(
 }
 
 export class DrizzleChallengeLifecyclePersistence
-  implements ChallengeLifecyclePersistencePort, ChallengeCompletionReviewPersistencePort
+  implements
+    ChallengeLifecyclePersistencePort,
+    ChallengeCompletionReviewPersistencePort,
+    TransactionBoundChallengeCreationPersistencePort
 {
   constructor(private readonly database: DatabaseClient) {}
 
   async createChallenge(input: CreateChallengePersistenceInput): Promise<ChallengeLifecycleResult> {
     try {
-      return await withTransaction(this.database.pool, async (transaction) => {
-        const existing = await transaction.query<ExistingChallengeRow>(
-          "SELECT id FROM challenges WHERE challenge_order_id = $1",
-          [input.orderId],
-        );
-        const existingChallenge = existing.rows[0];
-        if (existingChallenge !== undefined) {
-          return lifecycleResult(
-            await loadCurrentLifecycleForChallenge(transaction, existingChallenge.id),
-          );
-        }
-
-        const authority = await transaction.query<OrderAuthorityRow>(
-          "SELECT status, user_id FROM challenge_orders WHERE id = $1 FOR UPDATE",
-          [input.orderId],
-        );
-        const order = authority.rows[0];
-        if (order === undefined) {
-          throw challengeError("CHALLENGE_NOT_FOUND", "ChallengeOrder was not found");
-        }
-        if (order.status !== "COMPLETED") {
-          throw challengeError(
-            "CHALLENGE_ORDER_NOT_COMPLETED",
-            "Challenge creation requires a COMPLETED ChallengeOrder",
-          );
-        }
-        if (order.user_id !== input.userId) {
-          throw challengeError(
-            "STATE_CONFLICT",
-            "ChallengeOrder user does not match Challenge owner",
-          );
-        }
-
-        const basePublicNumber = await allocateDisplayNumber(
-          transaction,
-          input.displayNumberNamespace,
-        );
-        const publicAccountId = input.publicIdForBaseNumber(basePublicNumber);
-        await transaction.query(
-          `INSERT INTO challenges
-             (id, user_id, challenge_order_id, challenge_type, original_account_size,
-              product_version, current_phase_number, status, created_at, version)
-           VALUES ($1, $2, $3, $4, $5, $6, 1, 'PENDING_ACTIVATION', $7, 0)`,
-          [
-            input.challengeId,
-            input.userId,
-            input.orderId,
-            input.challengeType,
-            input.accountSize,
-            input.productVersion,
-            input.createdAt,
-          ],
-        );
-        await insertPendingAttemptState(transaction, {
-          userId: input.userId,
-          challengeId: input.challengeId,
-          phaseId: input.phaseId,
-          attemptId: input.attemptId,
-          tradingAccountId: input.tradingAccountId,
-          phaseNumber: 1,
-          attemptNumber: 1,
-          accountSize: input.accountSize,
-          profitTargetPct: input.profitTargetPct,
-          ruleSnapshot: input.ruleSnapshot,
-          ruleSnapshotVersion: input.ruleSnapshotVersion,
-          basePublicNumber,
-          publicAccountId,
-          startedAt: input.createdAt,
-          deadlineAt: input.deadlineAt,
-        });
-
-        const pending = lifecycleResult(await loadLifecycle(transaction, input.attemptId, false));
-        await input.bootstrap(activationContext(transaction), pending);
-        await activatePendingAttempt(transaction, {
-          phaseId: input.phaseId,
-          attemptId: input.attemptId,
-          tradingAccountId: input.tradingAccountId,
-          activatedAt: input.createdAt,
-        });
-        const challenge = await transaction.query(
-          `UPDATE challenges
-              SET status = 'ACTIVE', version = version + 1
-            WHERE id = $1 AND status = 'PENDING_ACTIVATION' AND version = 0`,
-          [input.challengeId],
-        );
-        if (challenge.rowCount !== 1) {
-          throw challengeError("RESOURCE_VERSION_CONFLICT", "Challenge activation state changed");
-        }
-
-        await appendOutbox(
-          transaction,
-          "ChallengeCreated",
-          input.challengeId,
-          {
-            challengeId: input.challengeId,
-            orderId: input.orderId,
-            createdAt: jsonDate(input.createdAt),
-          },
-          input.createdAt,
-        );
-        await appendOutbox(
-          transaction,
-          "ChallengePhaseActivated",
-          input.challengeId,
-          {
-            challengeId: input.challengeId,
-            phaseId: input.phaseId,
-            attemptId: input.attemptId,
-            phaseNumber: 1,
-            attemptNumber: 1,
-            activatedAt: jsonDate(input.createdAt),
-          },
-          input.createdAt,
-        );
-        return lifecycleResult(await loadLifecycle(transaction, input.attemptId, false));
-      });
+      return await withTransaction(this.database.pool, (transaction) =>
+        this.createChallengeWithTransaction(transaction, input),
+      );
     } catch (error: unknown) {
       if (!isUniqueViolation(error)) throw error;
       return withTransaction(this.database.pool, async (transaction) => {
@@ -596,6 +507,130 @@ export class DrizzleChallengeLifecyclePersistence
         return lifecycleResult(await loadCurrentLifecycleForChallenge(transaction, challenge.id));
       });
     }
+  }
+
+  createChallengeInTransaction(
+    context: ChallengeCreationTransaction,
+    input: CreateChallengePersistenceInput,
+  ): Promise<ChallengeLifecycleResult> {
+    return this.createChallengeWithTransaction(
+      databaseTransactionForChallengeCreation(context),
+      input,
+    );
+  }
+
+  private async createChallengeWithTransaction(
+    transaction: DatabaseTransaction,
+    input: CreateChallengePersistenceInput,
+  ): Promise<ChallengeLifecycleResult> {
+    const existing = await transaction.query<ExistingChallengeRow>(
+      "SELECT id FROM challenges WHERE challenge_order_id = $1",
+      [input.orderId],
+    );
+    const existingChallenge = existing.rows[0];
+    if (existingChallenge !== undefined) {
+      return lifecycleResult(
+        await loadCurrentLifecycleForChallenge(transaction, existingChallenge.id),
+      );
+    }
+
+    const authority = await transaction.query<OrderAuthorityRow>(
+      "SELECT status, user_id FROM challenge_orders WHERE id = $1 FOR UPDATE",
+      [input.orderId],
+    );
+    const order = authority.rows[0];
+    if (order === undefined) {
+      throw challengeError("CHALLENGE_NOT_FOUND", "ChallengeOrder was not found");
+    }
+    if (order.status !== "COMPLETED") {
+      throw challengeError(
+        "CHALLENGE_ORDER_NOT_COMPLETED",
+        "Challenge creation requires a COMPLETED ChallengeOrder",
+      );
+    }
+    if (order.user_id !== input.userId) {
+      throw challengeError("STATE_CONFLICT", "ChallengeOrder user does not match Challenge owner");
+    }
+
+    const basePublicNumber = await allocateDisplayNumber(transaction, input.displayNumberNamespace);
+    const publicAccountId = input.publicIdForBaseNumber(basePublicNumber);
+    await transaction.query(
+      `INSERT INTO challenges
+             (id, user_id, challenge_order_id, challenge_type, original_account_size,
+              product_version, current_phase_number, status, created_at, version)
+           VALUES ($1, $2, $3, $4, $5, $6, 1, 'PENDING_ACTIVATION', $7, 0)`,
+      [
+        input.challengeId,
+        input.userId,
+        input.orderId,
+        input.challengeType,
+        input.accountSize,
+        input.productVersion,
+        input.createdAt,
+      ],
+    );
+    await insertPendingAttemptState(transaction, {
+      userId: input.userId,
+      challengeId: input.challengeId,
+      phaseId: input.phaseId,
+      attemptId: input.attemptId,
+      tradingAccountId: input.tradingAccountId,
+      phaseNumber: 1,
+      attemptNumber: 1,
+      accountSize: input.accountSize,
+      profitTargetPct: input.profitTargetPct,
+      ruleSnapshot: input.ruleSnapshot,
+      ruleSnapshotVersion: input.ruleSnapshotVersion,
+      basePublicNumber,
+      publicAccountId,
+      startedAt: input.createdAt,
+      deadlineAt: input.deadlineAt,
+    });
+
+    const pending = lifecycleResult(await loadLifecycle(transaction, input.attemptId, false));
+    await input.bootstrap(activationContext(transaction), pending);
+    await activatePendingAttempt(transaction, {
+      phaseId: input.phaseId,
+      attemptId: input.attemptId,
+      tradingAccountId: input.tradingAccountId,
+      activatedAt: input.createdAt,
+    });
+    const challenge = await transaction.query(
+      `UPDATE challenges
+              SET status = 'ACTIVE', version = version + 1
+            WHERE id = $1 AND status = 'PENDING_ACTIVATION' AND version = 0`,
+      [input.challengeId],
+    );
+    if (challenge.rowCount !== 1) {
+      throw challengeError("RESOURCE_VERSION_CONFLICT", "Challenge activation state changed");
+    }
+
+    await appendOutbox(
+      transaction,
+      "ChallengeCreated",
+      input.challengeId,
+      {
+        challengeId: input.challengeId,
+        orderId: input.orderId,
+        createdAt: jsonDate(input.createdAt),
+      },
+      input.createdAt,
+    );
+    await appendOutbox(
+      transaction,
+      "ChallengePhaseActivated",
+      input.challengeId,
+      {
+        challengeId: input.challengeId,
+        phaseId: input.phaseId,
+        attemptId: input.attemptId,
+        phaseNumber: 1,
+        attemptNumber: 1,
+        activatedAt: jsonDate(input.createdAt),
+      },
+      input.createdAt,
+    );
+    return lifecycleResult(await loadLifecycle(transaction, input.attemptId, false));
   }
 
   requestPhaseReview(input: RequestPhaseReviewPersistenceInput): Promise<ChallengeLifecycleResult> {

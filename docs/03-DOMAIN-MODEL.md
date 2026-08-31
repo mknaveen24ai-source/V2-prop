@@ -467,7 +467,6 @@ AffiliateId
 ChallengeOrderId
 BuyerUserId
 CodeUsed
-CommissionRateSnapshot
 AttributedAt
 
 A challenge order has:
@@ -517,6 +516,21 @@ Example: Tier 15%, Override 22% -> Effective 22% (NOT 15% + 22%).
 
 Historical commissions keep their original rate snapshot.
 Refund uses immutable compensating reversal.
+
+10.5 Day 17 Commerce Implementation Boundary
+
+Day 17 persists Coupon ownership and immutable redemptions in `coupons`,
+`coupon_challenge_types`, `coupon_account_sizes` and `coupon_redemptions`. Affiliate identity and
+per-purchase attribution live in `affiliate_profiles`, `affiliate_codes` and
+`affiliate_attributions`; `affiliate_commissions` is persistence foundation only. Attribution does
+not snapshot a commission rate, increment the qualifying count, or create a commission. The rate is
+snapshotted later at commission recognition.
+
+Paid orders start in `CREATED` because Day 17 establishes no provider payment instructions. Public
+order identity is a distinct opaque UUID-style value, not a sequential counter. A valid zero-dollar
+Coupon order is `COMPLETED` and invokes the existing Day 14 Challenge creation primitive in the same
+PostgreSQL transaction as order creation, Coupon redemption, usage increment and outbox writes. It
+creates no Payment or ledger rows.
 
 Unresolved items preserved as TBD:
 - Does a refunded purchase reduce lifetime tier count? (TBD)

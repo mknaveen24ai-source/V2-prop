@@ -29,6 +29,8 @@ import type {
   ChallengeCompletionReviewPersistencePort,
   ChallengeReviewResult,
   ChallengeRiskBootstrapPort,
+  ChallengeCreationTransaction,
+  CreateChallengePersistenceInput,
   IdGenerator,
   RequestPhaseReviewPersistenceInput,
 } from "./ports.js";
@@ -68,6 +70,34 @@ export class CreateChallengeUseCase {
   ) {}
 
   async execute(spec: AuthorizedChallengeCreationSpec) {
+    return this.persistence.createChallenge(await this.buildPersistenceInput(spec));
+  }
+
+  async executeInTransaction(
+    transaction: ChallengeCreationTransaction,
+    spec: AuthorizedChallengeCreationSpec,
+  ) {
+    if (!("createChallengeInTransaction" in this.persistence)) {
+      throw challengeError(
+        "STATE_CONFLICT",
+        "Challenge persistence does not support transaction-bound creation",
+      );
+    }
+    const transactionBound = this.persistence as ChallengeLifecyclePersistencePort & {
+      createChallengeInTransaction(
+        transaction: ChallengeCreationTransaction,
+        input: Parameters<ChallengeLifecyclePersistencePort["createChallenge"]>[0],
+      ): ReturnType<ChallengeLifecyclePersistencePort["createChallenge"]>;
+    };
+    return transactionBound.createChallengeInTransaction(
+      transaction,
+      await this.buildPersistenceInput(spec),
+    );
+  }
+
+  private async buildPersistenceInput(
+    spec: AuthorizedChallengeCreationSpec,
+  ): Promise<CreateChallengePersistenceInput> {
     if (spec.orderStatus !== "COMPLETED") {
       throw challengeError(
         "CHALLENGE_ORDER_NOT_COMPLETED",
@@ -86,7 +116,7 @@ export class CreateChallengeUseCase {
     const attemptId = asId<ChallengePhaseAttemptId>(this.ids.generate());
     const tradingAccountId = asId<TradingAccountId>(this.ids.generate());
 
-    return this.persistence.createChallenge({
+    return {
       challengeId,
       orderId: spec.orderId,
       userId: spec.userId,
@@ -113,7 +143,7 @@ export class CreateChallengeUseCase {
           brokerTradingDay,
           activatedAt: startedAt,
         }),
-    });
+    };
   }
 }
 

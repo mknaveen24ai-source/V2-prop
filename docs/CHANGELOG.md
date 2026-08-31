@@ -130,6 +130,34 @@ Do not use "pre-1.0" as an excuse to make undocumented behavior changes.
 
 5. Documentation Baseline
 
+[0.3.0-day17-commerce-domain] - 2026-08-31
+
+Summary:
+Day 17 implemented the provider-independent Challenge Commerce domain, durable Coupon and Affiliate
+attribution persistence, and atomic zero-dollar Challenge creation.
+
+Added & Changed:
+- Added migration `0012_commerce-promotions-foundation` with exactly eight tables, advancing the
+  chain to 13 migrations and 69 application tables.
+- Added canonical Challenge product validation, eight-decimal Decimal pricing, opaque UUID-style
+  public order IDs, actor-scoped durable checkout idempotency and mutually exclusive Coupon or
+  Affiliate attribution.
+- Added Coupon row-locked consumption, immutable redemption snapshots, global-limit and
+  one-time-per-user concurrency authority, plus `ChallengeOrderCreated` and `CouponRedeemed` facts.
+- Added Affiliate profile/code/attribution persistence and the pure lifetime tier policy. Checkout
+  does not update qualifying purchase count or create commission records; recognition remains
+  deferred until confirmed payment and successful Challenge creation.
+- Refactored Day 14 mechanically to expose its existing Challenge creation primitive through an
+  opaque transaction capability. Zero-dollar Coupon order completion, redemption, usage update,
+  Challenge/risk bootstrap and outbox facts now commit or roll back together without a Payment.
+- Paid Day 17 orders begin in `CREATED`. A provider-independent internal handoff accepts only a
+  matching durable `CONFIRMED` `CHALLENGE_PURCHASE` Payment; payment-provider runtime, commission
+  recognition and ledger posting remain deferred.
+
+Related:
+- Migration: `0012_commerce-promotions-foundation`
+- Docs: Domain Model, Database Design, Affiliates and Coupons
+
 [0.3.0-day16-scalping-news-completion] - 2026-08-30
 
 Summary:

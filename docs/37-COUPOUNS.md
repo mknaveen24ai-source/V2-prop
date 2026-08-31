@@ -141,7 +141,7 @@ Then:
 
 validate coupon
 → consume usage atomically
-→ ChallengeOrder FREE/COMPLETED
+→ ChallengeOrder COMPLETED
 → create Challenge immediately
 
 No BTCPay invoice.
@@ -333,8 +333,8 @@ BEGIN
 → create redemption
 → increment usage projection
 → create ChallengeOrder price snapshot
-→ if final > 0 create Payment flow
-→ if final = 0 complete FREE order + create Challenge
+→ if final > 0 retain CREATED order for a later Payment-start flow
+→ if final = 0 complete order as COMPLETED + create Challenge
 → outbox
 → COMMIT
 
@@ -405,6 +405,17 @@ one redemption per order;
 one-time-per-user constraint/policy;
 
 immutable financial snapshot.
+
+29A. Day 17 Physical Implementation
+
+Migration `0012_commerce-promotions-foundation` implements `coupons`,
+`coupon_challenge_types`, `coupon_account_sizes` and `coupon_redemptions`. Applicability rows are
+always explicit. Coupon lookup/locking, validation, order insertion, immutable redemption,
+usage/version increment and outbox append occur in one PostgreSQL transaction.
+
+Paid Coupon orders begin in `CREATED`. A zero-dollar Coupon order is `COMPLETED`, creates no Payment,
+and reuses Day 14 Challenge creation in the same transaction. Its Challenge/risk bootstrap failure
+rolls back the order, redemption, Coupon usage and all related outbox facts.
 
 29. Coupon Correction
 
@@ -720,7 +731,7 @@ Test:
 100%/large fixed coupon
 → final 0
 → one redemption
-→ FREE/COMPLETED order
+→ COMPLETED zero-dollar order
 → no BTCPay invoice
 → one Challenge
 

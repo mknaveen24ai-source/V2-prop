@@ -3129,4 +3129,44 @@ Day 15 defines an internal future-execution settlement proof boundary; it does n
 liquidate positions, or create fills. Valid proof atomically fails the TradingAccount, Attempt,
 Phase and Challenge, finalizes the RiskBreach, and writes `ChallengeFailed`.
 
-The exact pathological completion-vs-breach precedence remains UNRESOLVED and deferred to Day 16.
+The exact pathological completion-vs-breach precedence remains UNRESOLVED.
+
+239. Day 16 Progress, News and Completion Implementation Boundary
+
+Challenge progress is projected only from settled closing `trade_executions` carrying authoritative
+`net_realized_pnl`. Admin adjustments, floating P&L and non-trading credits do not enter daily
+profit, consistency, scalping, or target calculations. The complete current broker-day projection
+is the source for total net profit and highest profitable day. Each partial close uses the
+position's original opening timestamp and its own execution timestamp and signed realized slice.
+
+Target authority is the persisted phase `profit_target_pct` applied to the starting balance. A
+target-reached attempt stays ACTIVE while consistency or scalping exceeds 20%; exact 20% is
+compliant. Percentage projections use PostgreSQL-compatible rounding at the canonical eight-decimal
+scale before persistence and gate evaluation. Undefined percentages never silently pass. One news
+warning is review evidence and does not numerically block completion.
+
+A completed settled-execution projection remains replayable from durable idempotency evidence after
+the lifecycle becomes non-ACTIVE. Changed authoritative evidence still conflicts, while a new,
+previously unapplied execution requires the current Challenge lifecycle and account to be ACTIVE.
+
+News actions are exactly `OPEN_TRADE`, `MANUAL_CLOSE`, `MODIFY_SL_TP`, `PLACE_PENDING`,
+`CANCEL_PENDING`, `PENDING_EXECUTION`, and `AUTOMATIC_SL_TP`. There is no `MODIFY_PENDING` or
+separate `PARTIAL_CLOSE` news category. HIGH events use inclusive `[T-5m,T+5m]`. The first logical
+violation is a warning; the second claims the Day 15 terminal lifecycle as `NEWS-010` atomically and
+waits for future liquidation/finalization. The shared claim input is discriminated: floor causes
+retain Day 15 threshold evidence, while `NEWS-010` requires canonical high-impact news evidence and
+always persists NULL threshold/reference values.
+
+Completion re-locks the current lifecycle, reloads projection/risk/news/order/position evidence,
+evaluates the pure policy, persists the first immutable `challenge_review_requests` snapshot, and
+reuses the Day 14 review transition and `ChallengePhaseReviewRequested`. Open positions and pending
+orders are evidence, not flatness blockers. Required daily-risk and trailing-drawdown state is
+runtime-validated; missing or malformed state rejects completion instead of producing an incomplete
+snapshot. An already durable terminal breach cannot be overwritten.
+
+Qualification clearly before the deadline may request review; clearly after cannot. Exact
+qualification at the deadline and exact simultaneous completion versus a new terminal breach remain
+UNRESOLVED and do not transition. An internal authoritative caller may supply the simultaneous new
+breach timestamp; Day 16 does not implement the live orchestration that discovers it. Admin
+adjustment treatment of Challenge HighestBalance and calendar-outage allow/deny also remain
+UNRESOLVED.

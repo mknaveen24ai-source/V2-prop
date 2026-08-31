@@ -1,0 +1,340 @@
+import { createHash, randomUUID } from "node:crypto";
+import { decimalFromString, decimalToString } from "@propfirm/shared/decimal";
+import { withTransaction, type DatabaseClient } from "@propfirm/database";
+import type { BrokerCalendarPort } from "../../risk/application/index.js";
+import type {
+  ChallengeSettledExecutionMetricsPersistencePort,
+  SettledExecutionMetricsResult,
+} from "../application/index.js";
+import {
+  classifyHoldingDuration,
+  consistencyPercentage,
+  requiredProfit,
+  scalpingCompletionHold,
+  scalpingPercentage,
+  targetReached,
+} from "../domain/index.js";
+
+const IDEMPOTENCY_SCOPE = "CHALLENGE_SETTLED_EXECUTION_METRICS";
+const REALIZATION_TYPES = new Set(["CLOSE", "PARTIAL_CLOSE", "SL", "TP"]);
+
+interface ExecutionRow extends Record<string, unknown> {
+  readonly execution_id: string;
+  readonly trading_account_id: string;
+  readonly execution_type: string;
+  readonly position_id: string | null;
+  readonly position_trading_account_id: string;
+  readonly symbol: string;
+  readonly volume: string;
+  readonly net_realized_pnl: string | null;
+  readonly executed_at: Date;
+  readonly position_opened_at: Date;
+  readonly attempt_id: string;
+  readonly account_status: string;
+  readonly account_purpose: string;
+  readonly starting_balance: string;
+  readonly profit_target_pct: string;
+}
+
+interface IdempotencyRow extends Record<string, unknown> {
+  readonly request_fingerprint: string;
+  readonly status: string;
+  readonly response_snapshot: Record<string, unknown> | null;
+}
+
+interface DailyRow extends Record<string, unknown> {
+  readonly id: string;
+  readonly broker_trading_day: string;
+  readonly realized_net_pnl: string;
+  readonly trade_count: string | bigint;
+  readonly version: string | bigint;
+}
+
+interface ScalpingRow extends Record<string, unknown> {
+  readonly scalping_realized_net_profit: string;
+}
+
+export type ChallengeSettledMetricsErrorCode =
+  | "SETTLED_EXECUTION_NOT_FOUND"
+  | "SETTLED_EXECUTION_NOT_REALIZED"
+  | "SETTLED_EXECUTION_NOT_ELIGIBLE"
+  | "IDEMPOTENCY_CONFLICT"
+  | "PROJECTION_STATE_MISSING";
+
+export class ChallengeSettledMetricsError extends Error {
+  constructor(
+    readonly code: ChallengeSettledMetricsErrorCode,
+    message: string,
+  ) {
+    super(message);
+    this.name = "ChallengeSettledMetricsError";
+  }
+}
+
+function fingerprint(row: ExecutionRow): string {
+  return createHash("sha256")
+    .update(
+      JSON.stringify({
+        executionId: row.execution_id,
+        tradingAccountId: row.trading_account_id,
+        executionType: row.execution_type,
+        positionId: row.position_id,
+        positionTradingAccountId: row.position_trading_account_id,
+        symbol: row.symbol,
+        volume: row.volume,
+        netRealizedPnl: row.net_realized_pnl,
+        executedAt: row.executed_at.toISOString(),
+        positionOpenedAt: row.position_opened_at.toISOString(),
+        attemptId: row.attempt_id,
+      }),
+    )
+    .digest("hex");
+}
+
+function replayResult(snapshot: Record<string, unknown> | null): SettledExecutionMetricsResult {
+  if (snapshot === null) {
+    throw new ChallengeSettledMetricsError(
+      "PROJECTION_STATE_MISSING",
+      "Idempotent result is missing",
+    );
+  }
+  return { ...(snapshot as unknown as SettledExecutionMetricsResult), replayed: true };
+}
+
+export class DrizzleChallengeSettledExecutionMetrics implements ChallengeSettledExecutionMetricsPersistencePort {
+  constructor(
+    private readonly database: DatabaseClient,
+    private readonly brokerCalendar: BrokerCalendarPort,
+  ) {}
+
+  apply(executionId: string): Promise<SettledExecutionMetricsResult> {
+    return withTransaction(this.database.pool, async (transaction) => {
+      const loaded = await transaction.query<ExecutionRow>(
+        `SELECT e.id AS execution_id, e.trading_account_id, e.execution_type, e.position_id,
+                e.symbol, e.volume, e.net_realized_pnl, e.executed_at,
+                pos.opened_at AS position_opened_at,
+                pos.trading_account_id AS position_trading_account_id, a.id AS attempt_id,
+                t.status AS account_status, t.purpose AS account_purpose,
+                t.starting_balance, p.profit_target_pct
+           FROM trade_executions e
+           JOIN positions pos ON pos.id = e.position_id
+           JOIN trading_accounts t ON t.id = e.trading_account_id
+           JOIN challenge_phase_attempts a ON a.trading_account_id = t.id
+           JOIN challenge_phases p ON p.id = a.challenge_phase_id
+          WHERE e.id = $1
+          FOR UPDATE OF t`,
+        [executionId],
+      );
+      const execution = loaded.rows[0];
+      if (execution === undefined) {
+        throw new ChallengeSettledMetricsError(
+          "SETTLED_EXECUTION_NOT_FOUND",
+          "Authoritative settled execution was not found",
+        );
+      }
+      const requestFingerprint = fingerprint(execution);
+      const found = await transaction.query<IdempotencyRow>(
+        `SELECT request_fingerprint, status, response_snapshot
+           FROM idempotency_records
+          WHERE scope = $1 AND idempotency_key = $2 FOR UPDATE`,
+        [IDEMPOTENCY_SCOPE, execution.execution_id],
+      );
+      const existing = found.rows[0];
+      if (existing !== undefined) {
+        if (existing.request_fingerprint !== requestFingerprint) {
+          throw new ChallengeSettledMetricsError(
+            "IDEMPOTENCY_CONFLICT",
+            "Execution evidence differs from the previously applied evidence",
+          );
+        }
+        if (existing.status !== "COMPLETED") {
+          throw new ChallengeSettledMetricsError(
+            "PROJECTION_STATE_MISSING",
+            "Settled execution projection is incomplete",
+          );
+        }
+        return replayResult(existing.response_snapshot);
+      }
+
+      if (!REALIZATION_TYPES.has(execution.execution_type) || execution.net_realized_pnl === null) {
+        throw new ChallengeSettledMetricsError(
+          "SETTLED_EXECUTION_NOT_REALIZED",
+          "Execution is not an authoritative closing realization",
+        );
+      }
+      if (execution.position_trading_account_id !== execution.trading_account_id) {
+        throw new ChallengeSettledMetricsError(
+          "SETTLED_EXECUTION_NOT_ELIGIBLE",
+          "Execution and parent position belong to different accounts",
+        );
+      }
+      if (execution.account_purpose !== "CHALLENGE" || execution.account_status !== "ACTIVE") {
+        throw new ChallengeSettledMetricsError(
+          "SETTLED_EXECUTION_NOT_ELIGIBLE",
+          "Challenge account is not ACTIVE",
+        );
+      }
+
+      decimalFromString(execution.net_realized_pnl);
+      await transaction.query(
+        `INSERT INTO idempotency_records
+           (scope, idempotency_key, actor_type, actor_id, request_fingerprint, status,
+            created_at, updated_at)
+         VALUES ($1, $2, 'SYSTEM', $3, $4, 'IN_PROGRESS', $5, $5)`,
+        [
+          IDEMPOTENCY_SCOPE,
+          execution.execution_id,
+          execution.trading_account_id,
+          requestFingerprint,
+          execution.executed_at,
+        ],
+      );
+      const brokerTradingDay = this.brokerCalendar.brokerTradingDay(execution.executed_at);
+      const classification = classifyHoldingDuration(
+        execution.position_opened_at,
+        execution.executed_at,
+      );
+      const currentDaily = await transaction.query<DailyRow>(
+        `SELECT id, broker_trading_day::text AS broker_trading_day, realized_net_pnl,
+                trade_count, version
+           FROM challenge_daily_profit
+          WHERE challenge_phase_attempt_id = $1 AND broker_trading_day = $2`,
+        [execution.attempt_id, brokerTradingDay],
+      );
+      const daily = currentDaily.rows[0];
+      const nextDailyProfit = decimalToString(
+        decimalFromString(daily?.realized_net_pnl ?? "0").plus(
+          decimalFromString(execution.net_realized_pnl),
+        ),
+      );
+      if (daily === undefined) {
+        await transaction.query(
+          `INSERT INTO challenge_daily_profit
+             (id, challenge_phase_attempt_id, broker_trading_day, realized_net_pnl,
+              trade_count, updated_at, version)
+           VALUES ($1, $2, $3, $4, 1, $5, 0)`,
+          [
+            randomUUID(),
+            execution.attempt_id,
+            brokerTradingDay,
+            nextDailyProfit,
+            execution.executed_at,
+          ],
+        );
+      } else {
+        await transaction.query(
+          `UPDATE challenge_daily_profit
+              SET realized_net_pnl = $2, trade_count = trade_count + 1,
+                  updated_at = $3, version = version + 1
+            WHERE id = $1`,
+          [daily.id, nextDailyProfit, execution.executed_at],
+        );
+      }
+
+      const allDays = await transaction.query<DailyRow>(
+        `SELECT id, broker_trading_day::text AS broker_trading_day, realized_net_pnl,
+                trade_count, version
+           FROM challenge_daily_profit
+          WHERE challenge_phase_attempt_id = $1`,
+        [execution.attempt_id],
+      );
+      let total = decimalFromString("0");
+      let highest = decimalFromString("0");
+      for (const row of allDays.rows) {
+        const value = decimalFromString(row.realized_net_pnl);
+        total = total.plus(value);
+        if (value.greaterThan(0) && value.greaterThan(highest)) highest = value;
+      }
+      const totalNetProfit = decimalToString(total);
+      const highestProfitableDay = decimalToString(highest);
+      const consistencyPct = consistencyPercentage(highestProfitableDay, totalNetProfit);
+
+      const scalpingState = await transaction.query<ScalpingRow>(
+        `SELECT scalping_realized_net_profit
+           FROM challenge_scalping_aggregates
+          WHERE challenge_phase_attempt_id = $1 FOR UPDATE`,
+        [execution.attempt_id],
+      );
+      const currentScalping = scalpingState.rows[0];
+      if (currentScalping === undefined) {
+        throw new ChallengeSettledMetricsError(
+          "PROJECTION_STATE_MISSING",
+          "Challenge scalping aggregate is missing",
+        );
+      }
+      const scalpingRealizedNetProfit = decimalToString(
+        decimalFromString(currentScalping.scalping_realized_net_profit).plus(
+          classification === "SCALPING" ? decimalFromString(execution.net_realized_pnl) : 0,
+        ),
+      );
+      const scalpingPct = scalpingPercentage(scalpingRealizedNetProfit, totalNetProfit);
+      const required = requiredProfit(execution.starting_balance, execution.profit_target_pct);
+      const completionHold = scalpingCompletionHold(
+        targetReached(totalNetProfit, required),
+        scalpingPct,
+      );
+
+      const profitUpdate = await transaction.query(
+        `UPDATE challenge_profit_aggregates
+            SET total_net_profit = $2, highest_profitable_day = $3, consistency_pct = $4,
+                updated_at = $5, version = version + 1
+          WHERE challenge_phase_attempt_id = $1`,
+        [
+          execution.attempt_id,
+          totalNetProfit,
+          highestProfitableDay,
+          consistencyPct,
+          execution.executed_at,
+        ],
+      );
+      const scalpingUpdate = await transaction.query(
+        `UPDATE challenge_scalping_aggregates
+            SET scalping_realized_net_profit = $2, total_net_profit = $3, scalping_pct = $4,
+                completion_hold = $5, updated_at = $6, version = version + 1
+          WHERE challenge_phase_attempt_id = $1`,
+        [
+          execution.attempt_id,
+          scalpingRealizedNetProfit,
+          totalNetProfit,
+          scalpingPct,
+          completionHold,
+          execution.executed_at,
+        ],
+      );
+      if (profitUpdate.rowCount !== 1 || scalpingUpdate.rowCount !== 1) {
+        throw new ChallengeSettledMetricsError(
+          "PROJECTION_STATE_MISSING",
+          "Challenge projection aggregates are missing",
+        );
+      }
+
+      const result: SettledExecutionMetricsResult = {
+        executionId: execution.execution_id,
+        attemptId: execution.attempt_id,
+        brokerTradingDay,
+        classification,
+        totalNetProfit,
+        highestProfitableDay,
+        consistencyPct,
+        scalpingRealizedNetProfit,
+        scalpingPct,
+        completionHold,
+        replayed: false,
+      };
+      await transaction.query(
+        `UPDATE idempotency_records
+            SET status = 'COMPLETED', result_reference_type = 'TRADE_EXECUTION',
+                result_reference_id = $3, response_snapshot = $4::jsonb, updated_at = $5
+          WHERE scope = $1 AND idempotency_key = $2 AND status = 'IN_PROGRESS'`,
+        [
+          IDEMPOTENCY_SCOPE,
+          execution.execution_id,
+          execution.execution_id,
+          JSON.stringify(result),
+          execution.executed_at,
+        ],
+      );
+      return result;
+    });
+  }
+}

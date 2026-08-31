@@ -130,6 +130,35 @@ Do not use "pre-1.0" as an excuse to make undocumented behavior changes.
 
 5. Documentation Baseline
 
+[0.3.0-day16-scalping-news-completion] - 2026-08-30
+
+Summary:
+Day 16 implemented settled Challenge profit/scalping/consistency projections, news warning and
+terminal-claim persistence, and atomic completion eligibility handoff without a schema change or
+live Engine runtime.
+
+Added & Changed:
+- Added execution-ID-idempotent, broker-calendar-aware projections with signed scalping P&L and
+  full daily recomputation of total profit and highest profitable day. Completed projection replay
+  remains valid after lifecycle transitions, while new operations still require ACTIVE state.
+- Normalized Challenge percentages to PostgreSQL's eight-decimal persistence scale before
+  compliance, completion-hold and persistence decisions.
+- Added pure HIGH-impact inclusive news-window/relevance evaluation, explicit unavailable state,
+  first-warning persistence and `ChallengeNewsWarningIssued`.
+- Extended the terminal cause boundary with `NEWS-010` and reused the Day 15 transaction-bound
+  lifecycle-wide claim through a validated discriminated cause for atomic second violations; Day 15
+  floor behavior and breach key remain unchanged.
+- Added API-owned completion revalidation and immutable evidence snapshot under Day 14 lifecycle
+  locks, including required risk-state validation and an internal authoritative same-boundary breach
+  fact. Open positions and pending orders are evidence, not flatness blockers.
+- Preserved unresolved exact deadline, simultaneous completion/new-breach, Admin HighestBalance
+  adjustment, and calendar-outage allow/deny rules.
+- Added no migrations and no tables; the baseline remains 12 migrations and 61 application tables.
+
+Related:
+- Migration: none
+- Docs: Challenge Rules, Risk Engine and Data Integrity
+
 [0.3.0-day15-challenge-risk-rules] - 2026-08-30
 
 Summary:

@@ -91,6 +91,25 @@ export interface RequestPhaseReviewPersistenceInput {
   readonly requestedAt: Date;
 }
 
+export interface RequestCompletionReviewPersistenceInput {
+  readonly attemptId: ChallengePhaseAttemptId;
+  readonly evaluatedAt: Date;
+  /** Internal authoritative boundary fact; never populated from a frontend request. */
+  readonly simultaneousNewTerminalBreachAt?: Date;
+}
+
+export type CompletionReviewRequestResult =
+  | {
+      readonly type: "REQUESTED" | "REPLAYED";
+      readonly lifecycle: ChallengeLifecycleResult;
+      readonly eligibilitySnapshot: JsonObject;
+    }
+  | {
+      readonly type: "NOT_ELIGIBLE";
+      readonly reasons: readonly string[];
+    }
+  | { readonly type: "UNRESOLVED_DEADLINE_TIE" | "UNRESOLVED_TERMINAL_BREACH_TIE" };
+
 export interface NextPhaseActivationPlan {
   readonly phaseId: ChallengePhaseId;
   readonly attemptId: ChallengePhaseAttemptId;
@@ -159,4 +178,10 @@ export interface ChallengeLifecyclePersistencePort {
   submitReview(input: SubmitReviewPersistenceInput): Promise<ChallengeReviewResult>;
   expireAttempt(input: ExpireAttemptPersistenceInput): Promise<ChallengeLifecycleResult>;
   applyAuthorizedReset(input: ApplyResetPersistenceInput): Promise<ChallengeLifecycleResult>;
+}
+
+export interface ChallengeCompletionReviewPersistencePort {
+  requestCompletionReview(
+    input: RequestCompletionReviewPersistenceInput,
+  ): Promise<CompletionReviewRequestResult>;
 }

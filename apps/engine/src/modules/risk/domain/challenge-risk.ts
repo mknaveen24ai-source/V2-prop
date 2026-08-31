@@ -2,10 +2,13 @@ import { decimalFromString, decimalToString } from "@propfirm/shared/decimal";
 
 export const CHALLENGE_DAILY_LOSS_RULE_ID = "RISK-CH-DL-005";
 export const CHALLENGE_MAX_DRAWDOWN_RULE_ID = "RISK-CH-MD-007";
+export const CHALLENGE_NEWS_RULE_ID = "NEWS-010";
 export const CHALLENGE_MULTIPLE_TERMINAL_RISK = "CHALLENGE_MULTIPLE_TERMINAL_RISK";
 
-export type ChallengeTerminalRuleId =
+export type ChallengeRiskFloorRuleId =
   typeof CHALLENGE_DAILY_LOSS_RULE_ID | typeof CHALLENGE_MAX_DRAWDOWN_RULE_ID;
+
+export type ChallengeTerminalRuleId = ChallengeRiskFloorRuleId | typeof CHALLENGE_NEWS_RULE_ID;
 
 export type RiskEvaluationEligibility = "ELIGIBLE" | "STALE_PRICE" | "UNRECONCILED_PRICE";
 

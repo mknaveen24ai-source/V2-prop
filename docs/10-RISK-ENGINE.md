@@ -2388,3 +2388,39 @@ preserve evidence
 reconcile
 
 The Risk Engine must be able to explain every warning, hold, breach and scaling lock from authoritative stored facts.
+
+191. Day 16 Settled Progress and News Boundary
+
+Day 16 consumes authoritative closing realizations from `trade_executions`; it does not settle
+executions or derive realized money. Each execution is applied once under the
+`CHALLENGE_SETTLED_EXECUTION_METRICS` idempotency scope and the Challenge TradingAccount lock.
+An already COMPLETED operation replays from its stored result even after review locking, breach
+processing, failure, or expiry, provided its authoritative fingerprint still matches. A previously
+unapplied execution still requires an eligible ACTIVE lifecycle and cannot add post-terminal
+completion progress.
+The broker day comes only from the configured BrokerCalendar. Daily profit is updated first, then
+total net profit and the highest positive current broker-day result are recomputed from the full
+daily projection, so a late same-day loss can lower a formerly high profitable day.
+
+Holding duration runs from the position's original `opened_at` to each realization's `executed_at`;
+less than five minutes is scalping and exactly five minutes is not. Scalping profit is a signed sum.
+Consistency and scalping percentages exist only while total net profit is positive and exact 20%
+is compliant. Both percentages are normalized with PostgreSQL-compatible rounding to the physical
+eight-decimal scale before compliance, hold, and persistence decisions. A greater scalping
+percentage is an ACTIVE completion hold, not a warning or failure.
+
+Only HIGH economic events are restricted in the inclusive five-minute window. Forex relevance
+uses normalized base/quote currencies; metals and indices require an explicit relevance adapter.
+Calendar-unavailable evaluation is explicit and does not choose allow or deny. The first logical
+account/attempt violation writes immutable news evidence, `NEWS_RESTRICTION_WARNING`, and
+`ChallengeNewsWarningIssued`. The second invokes the same lifecycle-wide Day 15 terminal-claim
+primitive inside that transaction with rule `NEWS-010`; the account becomes `BREACH_PROCESSING`,
+not immediately FAILED. The shared terminal primitive accepts a discriminated risk-floor or news
+cause and derives the canonical rule IDs and nullable threshold/reference columns from that cause.
+
+No tick ingestion, provider sync, order matching, liquidation, Redis, BullMQ, Socket.IO, or live
+Engine orchestration is part of this boundary. Exact completion versus a new terminal breach at
+the same authoritative boundary and calendar-outage allow/deny both remain UNRESOLVED. The internal
+completion boundary can carry an authoritative simultaneous-new-breach timestamp and returns the
+unresolved result without mutation when it equals the qualification timestamp; discovering both
+facts in live orchestration is not implemented by Day 16.

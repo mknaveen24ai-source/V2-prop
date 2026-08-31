@@ -26,6 +26,7 @@ import type {
   ApplyResetPersistenceInput,
   BrokerTradingDayPort,
   ChallengeLifecyclePersistencePort,
+  ChallengeCompletionReviewPersistencePort,
   ChallengeReviewResult,
   ChallengeRiskBootstrapPort,
   IdGenerator,
@@ -124,6 +125,24 @@ export class RequestPhaseReviewUseCase {
 
   execute(input: Omit<RequestPhaseReviewPersistenceInput, "requestedAt">) {
     return this.persistence.requestPhaseReview({ ...input, requestedAt: this.clock.now() });
+  }
+}
+
+export class RequestChallengeCompletionReviewUseCase {
+  constructor(
+    private readonly persistence: ChallengeCompletionReviewPersistencePort,
+    private readonly clock: Clock,
+  ) {}
+
+  execute(
+    attemptId: ChallengePhaseAttemptId,
+    boundaryFacts: { readonly simultaneousNewTerminalBreachAt?: Date } = {},
+  ) {
+    return this.persistence.requestCompletionReview({
+      attemptId,
+      evaluatedAt: this.clock.now(),
+      ...boundaryFacts,
+    });
   }
 }
 

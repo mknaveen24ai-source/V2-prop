@@ -2986,3 +2986,28 @@ their canonical Challenge events to `outbox_messages` in the same transaction. T
 deliver, close positions, settle trades or invent later-day risk/commerce/funded behavior. A reset
 retains FAILED history and the base public number, while EXPIRED remains ineligible. Exact
 execution/completion-versus-expiry precedence at the deadline remains a documented unresolved rule.
+
+401. Day 16 Challenge Projection and Completion Integrity
+
+Settled Challenge projections serialize on `trading_accounts` and use the execution ID as the
+deterministic idempotency key. The stored fingerprint covers authoritative execution, position and
+attempt evidence. A matching COMPLETED operation replays its stored result even after lifecycle
+locking or terminal transition; changed evidence conflicts, and a new operation still requires an
+ACTIVE lifecycle. Daily, profit and scalping rows commit together, with aggregate versions
+incremented under the same account lock. Percentage projections are rounded to the physical
+eight-decimal NUMERIC scale before their durable value and compliance/hold state are derived.
+
+News logical identity combines account, economic event, canonical action and stable action ID.
+`news_rule_events.event_key` is the durable replay guard. Account locking orders two distinct
+actions as warning then breach. Warning evidence and `ChallengeNewsWarningIssued` share one
+transaction; violation 2, RiskBreach and `RiskBreachClaimed` also share one transaction and the
+unchanged lifecycle-wide breach key. The transaction primitive derives its rule IDs and
+threshold/reference columns from a validated discriminated floor-risk or `NEWS-010` cause.
+
+Completion takes the Day 14 lifecycle locks and cannot transition `BREACH_PROCESSING` or FAILED
+state back to review. Current aggregates and durable terminal evidence are revalidated before the
+immutable review snapshot and lifecycle mutations commit. The attempt primary key preserves the
+first snapshot on replay. Required current daily and trailing risk rows are runtime-validated rather
+than serialized as nullable evidence. An authoritative same-boundary new-breach timestamp can yield
+the unresolved result without writes; live discovery/orchestration remains outside Day 16. No Day 16
+migration, schema, journal, or snapshot change is required.

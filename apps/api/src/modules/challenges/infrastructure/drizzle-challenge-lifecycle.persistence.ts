@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { decimalFromString } from "@propfirm/shared/decimal";
 import type { JsonObject } from "@propfirm/contracts/api";
 import type {
   ChallengeId,
@@ -20,6 +21,9 @@ import {
   assertResetEligible,
   assertReviewable,
   challengeError,
+  buildChallengeEligibilitySnapshot,
+  completionRequiredProfit,
+  evaluateChallengeCompletion,
   phaseCount,
   type AttemptStatus,
   type ChallengeType,
@@ -28,11 +32,14 @@ import type {
   ApplyResetPersistenceInput,
   ChallengeActivationTransaction,
   ChallengeLifecyclePersistencePort,
+  ChallengeCompletionReviewPersistencePort,
   ChallengeLifecycleResult,
   ChallengeReviewResult,
   CreateChallengePersistenceInput,
   ExpireAttemptPersistenceInput,
   RequestPhaseReviewPersistenceInput,
+  RequestCompletionReviewPersistenceInput,
+  CompletionReviewRequestResult,
   SubmitReviewPersistenceInput,
 } from "../application/index.js";
 
@@ -62,6 +69,37 @@ interface LifecycleRow extends Record<string, unknown> {
 
 interface ReviewRequestRow extends Record<string, unknown> {
   readonly eligibility_snapshot: JsonObject;
+}
+
+interface CompletionEvidenceRow extends Record<string, unknown> {
+  readonly starting_balance: string;
+  readonly settled_balance: string;
+  readonly equity: string;
+  readonly profit_target_pct: string;
+  readonly total_net_profit: string;
+  readonly highest_profitable_day: string;
+  readonly consistency_pct: string | null;
+  readonly profit_version: string | bigint;
+  readonly scalping_realized_net_profit: string;
+  readonly scalping_pct: string | null;
+  readonly completion_hold: boolean;
+  readonly scalping_version: string | bigint;
+  readonly broker_trading_day: string | null;
+  readonly daily_reference: string | null;
+  readonly daily_floor: string | null;
+  readonly highest_balance: string | null;
+  readonly trailing_floor: string | null;
+  readonly drawdown_version: string | bigint | null;
+  readonly news_warning_count: string;
+  readonly news_violation_count: string;
+  readonly terminal_breach_count: string;
+  readonly open_position_count: string;
+  readonly pending_order_count: string;
+}
+
+interface RealizationRow extends Record<string, unknown> {
+  readonly net_realized_pnl: string;
+  readonly executed_at: Date;
 }
 
 interface IdempotencyRow extends Record<string, unknown> {
@@ -344,7 +382,88 @@ function isUniqueViolation(error: unknown): error is { code: "23505" } {
   return typeof error === "object" && error !== null && "code" in error && error.code === "23505";
 }
 
-export class DrizzleChallengeLifecyclePersistence implements ChallengeLifecyclePersistencePort {
+async function transitionToPendingAdminReview(
+  transaction: DatabaseTransaction,
+  row: LifecycleRow,
+  eligibilitySnapshot: JsonObject,
+  requestedAt: Date,
+): Promise<ChallengeLifecycleResult> {
+  await transaction.query(
+    `INSERT INTO challenge_review_requests
+       (challenge_phase_attempt_id, eligibility_snapshot, requested_at)
+     VALUES ($1, $2::jsonb, $3)`,
+    [row.attempt_id, JSON.stringify(eligibilitySnapshot), requestedAt],
+  );
+  const currentVersions = versions(row);
+  const attempt = await transaction.query(
+    `UPDATE challenge_phase_attempts
+        SET status = 'PENDING_ADMIN_REVIEW', version = version + 1
+      WHERE id = $1 AND status = 'ACTIVE' AND version = $2`,
+    [row.attempt_id, currentVersions.attempt.toString()],
+  );
+  const phase = await transaction.query(
+    `UPDATE challenge_phases SET status = 'PENDING_ADMIN_REVIEW'
+      WHERE id = $1 AND status = 'ACTIVE'`,
+    [row.phase_id],
+  );
+  const challenge = await transaction.query(
+    `UPDATE challenges SET status = 'PENDING_ADMIN_REVIEW', version = version + 1
+      WHERE id = $1 AND status = 'ACTIVE' AND version = $2`,
+    [row.challenge_id, currentVersions.challenge.toString()],
+  );
+  const account = await transaction.query(
+    `UPDATE trading_accounts
+        SET status = 'LOCKED', lock_reason = $2, updated_at = $3, version = version + 1
+      WHERE id = $1 AND status = 'ACTIVE' AND version = $4`,
+    [row.trading_account_id, REVIEW_LOCK_REASON, requestedAt, currentVersions.account.toString()],
+  );
+  if (
+    attempt.rowCount !== 1 ||
+    phase.rowCount !== 1 ||
+    challenge.rowCount !== 1 ||
+    account.rowCount !== 1
+  ) {
+    throw challengeError("RESOURCE_VERSION_CONFLICT", "Review request state changed");
+  }
+  await appendOutbox(
+    transaction,
+    "ChallengePhaseReviewRequested",
+    row.challenge_id,
+    {
+      challengeId: row.challenge_id,
+      phaseId: row.phase_id,
+      attemptId: row.attempt_id,
+      phaseNumber: row.phase_number,
+      attemptNumber: row.attempt_number,
+      requestedAt: jsonDate(requestedAt),
+    },
+    requestedAt,
+  );
+  return lifecycleResult(await loadLifecycle(transaction, row.attempt_id, false));
+}
+
+function qualifyingExecutionAt(
+  rows: readonly RealizationRow[],
+  requiredProfit: string,
+): Date | null {
+  const required = decimalFromString(requiredProfit);
+  let running = decimalFromString("0");
+  let qualifyingAt: Date | null = null;
+  for (const row of rows) {
+    const before = running;
+    running = running.plus(decimalFromString(row.net_realized_pnl));
+    if (before.lessThan(required) && running.greaterThanOrEqualTo(required)) {
+      qualifyingAt = row.executed_at;
+    } else if (running.lessThan(required)) {
+      qualifyingAt = null;
+    }
+  }
+  return qualifyingAt;
+}
+
+export class DrizzleChallengeLifecyclePersistence
+  implements ChallengeLifecyclePersistencePort, ChallengeCompletionReviewPersistencePort
+{
   constructor(private readonly database: DatabaseClient) {}
 
   async createChallenge(input: CreateChallengePersistenceInput): Promise<ChallengeLifecycleResult> {
@@ -498,66 +617,172 @@ export class DrizzleChallengeLifecyclePersistence implements ChallengeLifecycleP
           "Only an ACTIVE attempt may request review",
         );
       }
-
-      await transaction.query(
-        `INSERT INTO challenge_review_requests
-           (challenge_phase_attempt_id, eligibility_snapshot, requested_at)
-         VALUES ($1, $2::jsonb, $3)`,
-        [input.attemptId, JSON.stringify(input.eligibilitySnapshot), input.requestedAt],
-      );
-      const currentVersions = versions(row);
-      const attempt = await transaction.query(
-        `UPDATE challenge_phase_attempts
-            SET status = 'PENDING_ADMIN_REVIEW', version = version + 1
-          WHERE id = $1 AND status = 'ACTIVE' AND version = $2`,
-        [input.attemptId, currentVersions.attempt.toString()],
-      );
-      const phase = await transaction.query(
-        `UPDATE challenge_phases
-            SET status = 'PENDING_ADMIN_REVIEW'
-          WHERE id = $1 AND status = 'ACTIVE'`,
-        [row.phase_id],
-      );
-      const challenge = await transaction.query(
-        `UPDATE challenges
-            SET status = 'PENDING_ADMIN_REVIEW', version = version + 1
-          WHERE id = $1 AND status = 'ACTIVE' AND version = $2`,
-        [row.challenge_id, currentVersions.challenge.toString()],
-      );
-      const account = await transaction.query(
-        `UPDATE trading_accounts
-            SET status = 'LOCKED', lock_reason = $2, updated_at = $3, version = version + 1
-          WHERE id = $1 AND status = 'ACTIVE' AND version = $4`,
-        [
-          row.trading_account_id,
-          REVIEW_LOCK_REASON,
-          input.requestedAt,
-          currentVersions.account.toString(),
-        ],
-      );
-      if (
-        attempt.rowCount !== 1 ||
-        phase.rowCount !== 1 ||
-        challenge.rowCount !== 1 ||
-        account.rowCount !== 1
-      ) {
-        throw challengeError("RESOURCE_VERSION_CONFLICT", "Review request state changed");
-      }
-      await appendOutbox(
+      return transitionToPendingAdminReview(
         transaction,
-        "ChallengePhaseReviewRequested",
-        row.challenge_id,
-        {
-          challengeId: row.challenge_id,
-          phaseId: row.phase_id,
-          attemptId: row.attempt_id,
-          phaseNumber: row.phase_number,
-          attemptNumber: row.attempt_number,
-          requestedAt: jsonDate(input.requestedAt),
-        },
+        row,
+        input.eligibilitySnapshot,
         input.requestedAt,
       );
-      return lifecycleResult(await loadLifecycle(transaction, input.attemptId, false));
+    });
+  }
+
+  requestCompletionReview(
+    input: RequestCompletionReviewPersistenceInput,
+  ): Promise<CompletionReviewRequestResult> {
+    return withTransaction(this.database.pool, async (transaction) => {
+      const row = await loadLifecycle(transaction, input.attemptId, true);
+      const existing = await transaction.query<ReviewRequestRow>(
+        `SELECT eligibility_snapshot FROM challenge_review_requests
+          WHERE challenge_phase_attempt_id = $1`,
+        [input.attemptId],
+      );
+      const replay = existing.rows[0];
+      if (replay !== undefined) {
+        return {
+          type: "REPLAYED",
+          lifecycle: lifecycleResult(row),
+          eligibilitySnapshot: replay.eligibility_snapshot,
+        };
+      }
+
+      const evidenceResult = await transaction.query<CompletionEvidenceRow>(
+        `SELECT t.starting_balance, t.balance AS settled_balance, t.equity_snapshot AS equity,
+                p.profit_target_pct, pa.total_net_profit, pa.highest_profitable_day,
+                pa.consistency_pct, pa.version AS profit_version,
+                sa.scalping_realized_net_profit, sa.scalping_pct, sa.completion_hold,
+                sa.version AS scalping_version,
+                dr.broker_trading_day::text AS broker_trading_day,
+                dr.daily_reference, dr.daily_floor,
+                dd.highest_balance, dd.current_floor AS trailing_floor,
+                dd.version AS drawdown_version,
+                (SELECT COUNT(*)::text FROM risk_warnings rw
+                  WHERE rw.trading_account_id = t.id
+                    AND rw.warning_type = 'NEWS_RESTRICTION_WARNING') AS news_warning_count,
+                (SELECT COUNT(*)::text FROM news_rule_events ne
+                  WHERE ne.trading_account_id = t.id) AS news_violation_count,
+                (SELECT COUNT(*)::text FROM risk_breaches rb
+                  WHERE rb.trading_account_id = t.id
+                    AND rb.status IN ('CLAIMED', 'PROCESSING', 'FINALIZED')) AS terminal_breach_count,
+                (SELECT COUNT(*)::text FROM positions pos
+                  WHERE pos.trading_account_id = t.id AND pos.status <> 'CLOSED') AS open_position_count,
+                (SELECT COUNT(*)::text FROM orders o
+                  WHERE o.trading_account_id = t.id AND o.status = 'PENDING') AS pending_order_count
+           FROM challenge_phase_attempts a
+           JOIN challenge_phases p ON p.id = a.challenge_phase_id
+           JOIN trading_accounts t ON t.id = a.trading_account_id
+           JOIN challenge_profit_aggregates pa ON pa.challenge_phase_attempt_id = a.id
+           JOIN challenge_scalping_aggregates sa ON sa.challenge_phase_attempt_id = a.id
+           LEFT JOIN LATERAL (
+             SELECT broker_trading_day, daily_reference, daily_floor
+               FROM daily_risk_states
+              WHERE trading_account_id = t.id
+              ORDER BY broker_trading_day DESC LIMIT 1
+           ) dr ON true
+           LEFT JOIN drawdown_states dd
+             ON dd.trading_account_id = t.id AND dd.drawdown_type = 'TRAILING_BALANCE'
+          WHERE a.id = $1`,
+        [input.attemptId],
+      );
+      const evidence = evidenceResult.rows[0];
+      if (evidence === undefined) {
+        throw challengeError("STATE_CONFLICT", "Challenge completion projections are incomplete");
+      }
+
+      const realizations = await transaction.query<RealizationRow>(
+        `SELECT net_realized_pnl, executed_at
+           FROM trade_executions
+          WHERE trading_account_id = $1
+            AND execution_type IN ('CLOSE', 'PARTIAL_CLOSE', 'SL', 'TP')
+            AND net_realized_pnl IS NOT NULL
+          ORDER BY executed_at, id`,
+        [row.trading_account_id],
+      );
+      const requiredProfit = completionRequiredProfit(
+        evidence.starting_balance,
+        evidence.profit_target_pct,
+      );
+      const qualifiedAt = qualifyingExecutionAt(realizations.rows, requiredProfit);
+      const terminalBreachExists = BigInt(evidence.terminal_breach_count) > 0n;
+      const mayEvaluateNewTerminalBreachTie =
+        !terminalBreachExists &&
+        row.challenge_status === "ACTIVE" &&
+        row.phase_status === "ACTIVE" &&
+        row.attempt_status === "ACTIVE" &&
+        row.trading_account_status === "ACTIVE";
+      const policy = evaluateChallengeCompletion({
+        challengeStatus: row.challenge_status,
+        phaseStatus: row.phase_status,
+        attemptStatus: row.attempt_status,
+        tradingAccountStatus: row.trading_account_status,
+        startingBalance: evidence.starting_balance,
+        profitTargetPct: evidence.profit_target_pct,
+        totalNetProfit: evidence.total_net_profit,
+        consistencyPct: evidence.consistency_pct,
+        scalpingPct: evidence.scalping_pct,
+        terminalBreachExists,
+        deadlineAt: row.deadline_at,
+        qualifyingExecutionAt: qualifiedAt,
+        ...(!mayEvaluateNewTerminalBreachTie || input.simultaneousNewTerminalBreachAt === undefined
+          ? {}
+          : { simultaneousNewTerminalBreachAt: input.simultaneousNewTerminalBreachAt }),
+      });
+      if (policy.type === "NOT_ELIGIBLE") {
+        return { type: "NOT_ELIGIBLE", reasons: policy.reasons };
+      }
+      if (policy.type !== "ELIGIBLE") return { type: policy.type };
+
+      const sourceVersions = versions(row);
+      const snapshot = buildChallengeEligibilitySnapshot({
+        challengeId: row.challenge_id,
+        phaseId: row.phase_id,
+        attemptId: row.attempt_id,
+        tradingAccountId: row.trading_account_id,
+        publicAccountId: row.public_account_id,
+        challengeType: row.challenge_type,
+        phaseNumber: row.phase_number,
+        attemptNumber: row.attempt_number,
+        ruleSnapshotVersion: row.rule_snapshot_version,
+        startingBalance: evidence.starting_balance,
+        settledBalance: evidence.settled_balance,
+        equity: evidence.equity,
+        totalNetProfit: evidence.total_net_profit,
+        profitTargetPct: evidence.profit_target_pct,
+        requiredProfit: policy.requiredProfit,
+        brokerTradingDay: evidence.broker_trading_day,
+        highestProfitableDay: evidence.highest_profitable_day,
+        consistencyPct: evidence.consistency_pct,
+        scalpingRealizedNetProfit: evidence.scalping_realized_net_profit,
+        scalpingPct: evidence.scalping_pct,
+        scalpingCompletionHold: evidence.completion_hold,
+        dailyReference: evidence.daily_reference,
+        dailyFloor: evidence.daily_floor,
+        highestBalance: evidence.highest_balance,
+        trailingFloor: evidence.trailing_floor,
+        newsWarningCount: evidence.news_warning_count,
+        newsViolationCount: evidence.news_violation_count,
+        terminalBreachExists,
+        openPositionCount: evidence.open_position_count,
+        pendingOrderCount: evidence.pending_order_count,
+        startedAt: row.started_at,
+        deadlineAt: row.deadline_at,
+        qualifyingExecutionAt: qualifiedAt,
+        evaluatedAt: input.evaluatedAt,
+        sourceVersions: {
+          challenge: sourceVersions.challenge,
+          attempt: sourceVersions.attempt,
+          account: sourceVersions.account,
+          profitAggregate: toBigInt(evidence.profit_version),
+          scalpingAggregate: toBigInt(evidence.scalping_version),
+          drawdown: evidence.drawdown_version === null ? null : toBigInt(evidence.drawdown_version),
+        },
+      });
+      const lifecycle = await transitionToPendingAdminReview(
+        transaction,
+        row,
+        snapshot,
+        input.evaluatedAt,
+      );
+      return { type: "REQUESTED", lifecycle, eligibilitySnapshot: snapshot };
     });
   }
 

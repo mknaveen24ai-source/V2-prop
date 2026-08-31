@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { loadDatabaseToolingConfig } from "@propfirm/config/database-tooling";
 import type { ChallengeOrderId, UserId } from "@propfirm/contracts/ids";
+import { withTransaction } from "@propfirm/database";
 import {
   authorizeDestructiveTestDatabase,
   createIsolatedTestDatabase,
@@ -14,6 +15,7 @@ import {
   ApplyAuthorizedChallengeResetUseCase,
   CreateChallengeUseCase,
   ExpireChallengeAttemptUseCase,
+  RequestChallengeCompletionReviewUseCase,
   RequestPhaseReviewUseCase,
   SubmitChallengeReviewUseCase,
 } from "../application/index.js";
@@ -1088,5 +1090,406 @@ describe("Drizzle Challenge lifecycle persistence against PostgreSQL", () => {
     expect(
       (await outboxTypes(created.challengeId)).filter((type) => type === "ChallengeResetApplied"),
     ).toHaveLength(0);
+  });
+
+  async function seedEligibleCompletion(label: string, executedAt: Date) {
+    const spec = await seedCompletedOrder("ONE_STEP", label);
+    const created = await createUseCase(new DrizzleChallengeRiskBootstrap()).execute(spec);
+    await testDatabase.client.query(
+      `UPDATE challenge_profit_aggregates
+          SET total_net_profit = '1500', highest_profitable_day = '300',
+              consistency_pct = '20', updated_at = $2, version = version + 1
+        WHERE challenge_phase_attempt_id = $1`,
+      [created.attemptId, executedAt],
+    );
+    await testDatabase.client.query(
+      `UPDATE challenge_scalping_aggregates
+          SET scalping_realized_net_profit = '300', total_net_profit = '1500',
+              scalping_pct = '20', completion_hold = false, updated_at = $2,
+              version = version + 1
+        WHERE challenge_phase_attempt_id = $1`,
+      [created.attemptId, executedAt],
+    );
+    const positionId = randomUUID();
+    await testDatabase.client.query(
+      `INSERT INTO positions
+         (id, trading_account_id, symbol, side, initial_volume, open_volume, entry_price,
+          opened_at, status, version)
+       VALUES ($1, $2, 'EURUSD', 'BUY', '1', '0.5', '1.1', $3, 'OPEN', 0)`,
+      [positionId, created.tradingAccountId, new Date(executedAt.getTime() - 300_000)],
+    );
+    await testDatabase.client.query(
+      `INSERT INTO trade_executions
+         (id, trading_account_id, position_id, execution_type, symbol, side, volume,
+          spread_markup_points, slippage_points, execution_price, commission, swap,
+          gross_realized_pnl, net_realized_pnl, executed_at, created_at)
+       VALUES ($1, $2, $3, 'PARTIAL_CLOSE', 'EURUSD', 'SELL', '0.5', 0, 0, '1.2', 0, 0,
+               '1500', '1500', $4, $4)`,
+      [randomUUID(), created.tradingAccountId, positionId, executedAt],
+    );
+    await testDatabase.client.query(
+      `INSERT INTO orders
+         (id, trading_account_id, client_command_id, order_type, side, symbol,
+          requested_volume, requested_price, status, created_at, version)
+       VALUES ($1, $2, $3, 'LIMIT', 'BUY', 'EURUSD', '0.1', '1.0', 'PENDING', $4, 0)`,
+      [randomUUID(), created.tradingAccountId, `pending-${label}`, STARTED_AT],
+    );
+    await testDatabase.client.query(
+      `INSERT INTO risk_warnings
+         (id, trading_account_id, warning_type, warning_key, evidence, occurred_at)
+       VALUES ($1, $2, 'NEWS_RESTRICTION_WARNING', $3, '{}'::jsonb, $4)`,
+      [randomUUID(), created.tradingAccountId, `warning-${label}`, STARTED_AT],
+    );
+    return created;
+  }
+
+  async function claimTerminalBreachForRace(
+    tradingAccountId: string,
+    detectedAt: Date,
+  ): Promise<void> {
+    await withTransaction(testDatabase.client.pool, async (transaction) => {
+      const lifecycle = await transaction.query<
+        {
+          account_version: string;
+          account_status: string;
+          attempt_status: string;
+          phase_status: string;
+          challenge_status: string;
+          balance: string;
+          equity: string;
+        } & Record<string, unknown>
+      >(
+        `SELECT t.version::text AS account_version, t.status AS account_status,
+                a.status AS attempt_status, p.status AS phase_status,
+                c.status AS challenge_status, t.balance, t.equity_snapshot AS equity
+           FROM trading_accounts t
+           JOIN challenge_phase_attempts a ON a.trading_account_id = t.id
+           JOIN challenge_phases p ON p.id = a.challenge_phase_id
+           JOIN challenges c ON c.id = p.challenge_id
+          WHERE t.id = $1
+          FOR UPDATE OF t, a, p, c`,
+        [tradingAccountId],
+      );
+      const row = lifecycle.rows[0];
+      if (
+        row === undefined ||
+        row.account_status !== "ACTIVE" ||
+        row.attempt_status !== "ACTIVE" ||
+        row.phase_status !== "ACTIVE" ||
+        row.challenge_status !== "ACTIVE"
+      ) {
+        throw new Error("Terminal breach lifecycle is no longer eligible");
+      }
+      const riskBreachId = randomUUID();
+      await transaction.query(
+        `UPDATE trading_accounts
+            SET status = 'BREACH_PROCESSING', lock_reason = 'CHALLENGE_TERMINAL_RISK',
+                updated_at = $2, version = version + 1
+          WHERE id = $1 AND status = 'ACTIVE' AND version = $3`,
+        [tradingAccountId, detectedAt, row.account_version],
+      );
+      await transaction.query(
+        `INSERT INTO risk_breaches
+           (id, trading_account_id, lifecycle_version, breach_key, profile_type, rule_type,
+            threshold, reference_value, observed_balance, observed_equity, previous_equity,
+            evidence, status, detected_at, finalized_at, created_at)
+         VALUES ($1, $2, $3, $4, 'CHALLENGE', 'NEWS-010', NULL, NULL, $5, $6, NULL,
+                 $7::jsonb, 'CLAIMED', $8, NULL, $8)`,
+        [
+          riskBreachId,
+          tradingAccountId,
+          row.account_version,
+          `${tradingAccountId}:${row.account_version}:CHALLENGE_TERMINAL_RISK`,
+          row.balance,
+          row.equity,
+          JSON.stringify({ causeType: "NEWS_RULE", triggeredRuleIds: ["NEWS-010"] }),
+          detectedAt,
+        ],
+      );
+      await transaction.query(
+        `INSERT INTO outbox_messages
+           (id, event_type, aggregate_type, aggregate_id, payload, created_at, available_at,
+            published_at, attempt_count)
+         VALUES ($1, 'RiskBreachClaimed', 'RiskBreach', $2, $3::jsonb, $4, $4, NULL, 0)`,
+        [
+          randomUUID(),
+          riskBreachId,
+          JSON.stringify({ riskBreachId, tradingAccountId }),
+          detectedAt,
+        ],
+      );
+    });
+  }
+
+  it("requests completion review atomically with immutable evidence and without flatness", async () => {
+    const executedAt = new Date(DEADLINE_AT.getTime() - 1);
+    const created = await seedEligibleCompletion("COMPLETION", executedAt);
+    const persistence = new DrizzleChallengeLifecyclePersistence(testDatabase.client);
+    const useCase = new RequestChallengeCompletionReviewUseCase(
+      persistence,
+      new MutableClock(new Date(DEADLINE_AT.getTime() + 60_000)),
+    );
+    const first = await useCase.execute(created.attemptId);
+    expect(first.type).toBe("REQUESTED");
+    if (first.type !== "REQUESTED") throw new Error("Expected completion review request");
+    expect(first.lifecycle).toMatchObject({
+      challengeStatus: "PENDING_ADMIN_REVIEW",
+      phaseStatus: "PENDING_ADMIN_REVIEW",
+      attemptStatus: "PENDING_ADMIN_REVIEW",
+      tradingAccountStatus: "LOCKED",
+    });
+    expect(first.eligibilitySnapshot).toMatchObject({
+      totalNetProfit: "1500.00000000",
+      requiredProfit: "1500",
+      consistencyPct: "20.00000000",
+      scalpingPct: "20.00000000",
+      newsWarningCount: "1",
+      newsViolationCount: "0",
+      openPositionCount: "1",
+      pendingOrderCount: "1",
+      qualifyingExecutionAt: executedAt.toISOString(),
+    });
+    const replay = await useCase.execute(created.attemptId);
+    expect(replay).toMatchObject({
+      type: "REPLAYED",
+      eligibilitySnapshot: first.eligibilitySnapshot,
+    });
+    expect(
+      (await outboxTypes(created.challengeId)).filter(
+        (event) => event === "ChallengePhaseReviewRequested",
+      ),
+    ).toHaveLength(1);
+  });
+
+  it("returns the exact deadline qualification tie without transitioning", async () => {
+    const created = await seedEligibleCompletion("DEADLINE-TIE", DEADLINE_AT);
+    const result = await new RequestChallengeCompletionReviewUseCase(
+      new DrizzleChallengeLifecyclePersistence(testDatabase.client),
+      new MutableClock(DEADLINE_AT),
+    ).execute(created.attemptId);
+    expect(result).toEqual({ type: "UNRESOLVED_DEADLINE_TIE" });
+    expect((await lifecycleRows(created.challengeId))[0]).toMatchObject({
+      challenge_status: "ACTIVE",
+      phase_status: "ACTIVE",
+      attempt_status: "ACTIVE",
+      account_status: "ACTIVE",
+    });
+  });
+
+  it("returns an authoritative completion/new-breach same-boundary tie without writes", async () => {
+    const boundary = new Date(DEADLINE_AT.getTime() - 1);
+    const created = await seedEligibleCompletion("BREACH-TIE", boundary);
+    const result = await new RequestChallengeCompletionReviewUseCase(
+      new DrizzleChallengeLifecyclePersistence(testDatabase.client),
+      new MutableClock(boundary),
+    ).execute(created.attemptId, { simultaneousNewTerminalBreachAt: boundary });
+    expect(result).toEqual({ type: "UNRESOLVED_TERMINAL_BREACH_TIE" });
+    expect((await lifecycleRows(created.challengeId))[0]).toMatchObject({
+      challenge_status: "ACTIVE",
+      phase_status: "ACTIVE",
+      attempt_status: "ACTIVE",
+      account_status: "ACTIVE",
+    });
+    const writes = await testDatabase.client.query<
+      { review_requests: string; review_outbox: string } & Record<string, unknown>
+    >(
+      `SELECT
+         (SELECT COUNT(*)::text FROM challenge_review_requests
+           WHERE challenge_phase_attempt_id = $1) AS review_requests,
+         (SELECT COUNT(*)::text FROM outbox_messages
+           WHERE aggregate_id = $2 AND event_type = 'ChallengePhaseReviewRequested') AS review_outbox`,
+      [created.attemptId, created.challengeId],
+    );
+    expect(writes.rows[0]).toEqual({ review_requests: "0", review_outbox: "0" });
+  });
+
+  it.each(["daily risk", "trailing drawdown"] as const)(
+    "rejects completion when required %s evidence is missing",
+    async (missing) => {
+      const created = await seedEligibleCompletion(
+        `MISSING-${missing === "daily risk" ? "DAILY" : "DRAWDOWN"}`,
+        new Date(DEADLINE_AT.getTime() - 1),
+      );
+      if (missing === "daily risk") {
+        await testDatabase.client.query(
+          "DELETE FROM daily_risk_states WHERE trading_account_id = $1",
+          [created.tradingAccountId],
+        );
+      } else {
+        await testDatabase.client.query(
+          "DELETE FROM drawdown_states WHERE trading_account_id = $1",
+          [created.tradingAccountId],
+        );
+      }
+      await expect(
+        new RequestChallengeCompletionReviewUseCase(
+          new DrizzleChallengeLifecyclePersistence(testDatabase.client),
+          new MutableClock(STARTED_AT),
+        ).execute(created.attemptId),
+      ).rejects.toMatchObject({ code: "CHALLENGE_COMPLETION_EVIDENCE_INCOMPLETE" });
+      const requests = await testDatabase.client.query<{ count: string } & Record<string, unknown>>(
+        "SELECT COUNT(*)::text AS count FROM challenge_review_requests WHERE challenge_phase_attempt_id = $1",
+        [created.attemptId],
+      );
+      expect(requests.rows[0]?.count).toBe("0");
+    },
+  );
+
+  it("cannot overwrite a terminal breach claim with completion", async () => {
+    const qualifyingAt = new Date(DEADLINE_AT.getTime() - 1);
+    const created = await seedEligibleCompletion("BREACH-WINS", qualifyingAt);
+    await testDatabase.client.query(
+      `UPDATE trading_accounts
+          SET status = 'BREACH_PROCESSING', lock_reason = 'CHALLENGE_TERMINAL_RISK',
+              version = version + 1
+        WHERE id = $1`,
+      [created.tradingAccountId],
+    );
+    await testDatabase.client.query(
+      `INSERT INTO risk_breaches
+         (id, trading_account_id, lifecycle_version, breach_key, profile_type, rule_type,
+          observed_balance, observed_equity, evidence, status, detected_at, created_at)
+       VALUES ($1, $2, 1, $3, 'CHALLENGE', 'NEWS-010', '10000', '10000', '{}'::jsonb,
+               'CLAIMED', $4, $4)`,
+      [
+        randomUUID(),
+        created.tradingAccountId,
+        `${created.tradingAccountId}:1:CHALLENGE_TERMINAL_RISK`,
+        STARTED_AT,
+      ],
+    );
+    const result = await new RequestChallengeCompletionReviewUseCase(
+      new DrizzleChallengeLifecyclePersistence(testDatabase.client),
+      new MutableClock(STARTED_AT),
+    ).execute(created.attemptId, { simultaneousNewTerminalBreachAt: qualifyingAt });
+    expect(result.type).toBe("NOT_ELIGIBLE");
+    if (result.type === "NOT_ELIGIBLE") {
+      expect(result.reasons).toEqual(
+        expect.arrayContaining(["ACCOUNT_NOT_ACTIVE", "TERMINAL_BREACH_EXISTS"]),
+      );
+    }
+    expect((await lifecycleRows(created.challengeId))[0]?.account_status).toBe("BREACH_PROCESSING");
+  });
+
+  it("keeps an established-breach/completion race in one coherent terminal state", async () => {
+    const executedAt = new Date(DEADLINE_AT.getTime() - 1);
+    const created = await seedEligibleCompletion("BREACH-COMPLETION-RACE", executedAt);
+    const barrier = new TwoPartyBarrier();
+    const completion = new RequestChallengeCompletionReviewUseCase(
+      new DrizzleChallengeLifecyclePersistence(testDatabase.client),
+      new MutableClock(executedAt),
+    );
+    await Promise.allSettled([
+      (async () => {
+        await barrier.arrive();
+        return completion.execute(created.attemptId);
+      })(),
+      (async () => {
+        await barrier.arrive();
+        return claimTerminalBreachForRace(created.tradingAccountId, executedAt);
+      })(),
+    ]);
+
+    const state = await testDatabase.client.query<
+      {
+        account_status: string;
+        attempt_status: string;
+        phase_status: string;
+        challenge_status: string;
+        review_count: string;
+        breach_count: string;
+      } & Record<string, unknown>
+    >(
+      `SELECT t.status AS account_status, a.status AS attempt_status,
+              p.status AS phase_status, c.status AS challenge_status,
+              (SELECT COUNT(*)::text FROM challenge_review_requests
+                WHERE challenge_phase_attempt_id = a.id) AS review_count,
+              (SELECT COUNT(*)::text FROM risk_breaches
+                WHERE trading_account_id = t.id) AS breach_count
+         FROM trading_accounts t
+         JOIN challenge_phase_attempts a ON a.trading_account_id = t.id
+         JOIN challenge_phases p ON p.id = a.challenge_phase_id
+         JOIN challenges c ON c.id = p.challenge_id
+        WHERE t.id = $1`,
+      [created.tradingAccountId],
+    );
+    const row = state.rows[0];
+    const reviewWon = {
+      account_status: "LOCKED",
+      attempt_status: "PENDING_ADMIN_REVIEW",
+      phase_status: "PENDING_ADMIN_REVIEW",
+      challenge_status: "PENDING_ADMIN_REVIEW",
+      review_count: "1",
+      breach_count: "0",
+    };
+    const breachWon = {
+      account_status: "BREACH_PROCESSING",
+      attempt_status: "ACTIVE",
+      phase_status: "ACTIVE",
+      challenge_status: "ACTIVE",
+      review_count: "0",
+      breach_count: "1",
+    };
+    expect([reviewWon, breachWon]).toContainEqual(row);
+  });
+
+  it("keeps completion/expiry concurrency in one coherent lifecycle state", async () => {
+    const created = await seedEligibleCompletion(
+      "COMPLETION-EXPIRY-RACE",
+      new Date(DEADLINE_AT.getTime() - 1),
+    );
+    const barrier = new TwoPartyBarrier();
+    const persistence = new DrizzleChallengeLifecyclePersistence(testDatabase.client);
+    const completion = new RequestChallengeCompletionReviewUseCase(
+      persistence,
+      new MutableClock(DEADLINE_AT),
+    );
+    const expiry = new ExpireChallengeAttemptUseCase(persistence, new MutableClock(DEADLINE_AT));
+    await Promise.allSettled([
+      (async () => {
+        await barrier.arrive();
+        return completion.execute(created.attemptId);
+      })(),
+      (async () => {
+        await barrier.arrive();
+        return expiry.execute(created.attemptId);
+      })(),
+    ]);
+
+    const row = (await lifecycleRows(created.challengeId))[0];
+    expect(row).toBeDefined();
+    expect(new Set([row?.challenge_status, row?.phase_status, row?.attempt_status])).toHaveLength(
+      1,
+    );
+    expect(["PENDING_ADMIN_REVIEW", "EXPIRED"]).toContain(row?.attempt_status);
+    expect(row?.account_status).toBe("LOCKED");
+    const facts = await testDatabase.client.query<
+      { review_count: string; review_outbox: string; expiry_outbox: string } & Record<
+        string,
+        unknown
+      >
+    >(
+      `SELECT
+         (SELECT COUNT(*)::text FROM challenge_review_requests
+           WHERE challenge_phase_attempt_id = $1) AS review_count,
+         (SELECT COUNT(*)::text FROM outbox_messages
+           WHERE aggregate_id = $2 AND event_type = 'ChallengePhaseReviewRequested') AS review_outbox,
+         (SELECT COUNT(*)::text FROM outbox_messages
+           WHERE aggregate_id = $2 AND event_type = 'ChallengeExpired') AS expiry_outbox`,
+      [created.attemptId, created.challengeId],
+    );
+    if (row?.attempt_status === "PENDING_ADMIN_REVIEW") {
+      expect(facts.rows[0]).toEqual({
+        review_count: "1",
+        review_outbox: "1",
+        expiry_outbox: "0",
+      });
+    } else {
+      expect(facts.rows[0]).toEqual({
+        review_count: "0",
+        review_outbox: "0",
+        expiry_outbox: "1",
+      });
+    }
   });
 });

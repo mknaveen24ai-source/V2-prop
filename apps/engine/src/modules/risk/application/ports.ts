@@ -1,4 +1,4 @@
-import type { ChallengeBreachEvaluation, ChallengeTerminalRuleId } from "../domain/index.js";
+import type { ChallengeBreachEvaluation, ChallengeRiskFloorRuleId } from "../domain/index.js";
 
 export interface AuthoritativeBrokerDayBoundarySnapshot {
   readonly eodBalance: string;
@@ -66,7 +66,7 @@ export interface ChallengeTrailingDrawdownPersistencePort {
 }
 
 export interface ChallengeRiskBreachEvidence {
-  readonly triggeredRuleIds: readonly ChallengeTerminalRuleId[];
+  readonly triggeredRuleIds: readonly ChallengeRiskFloorRuleId[];
   readonly ruleSnapshotVersion: number;
   readonly brokerTradingDay: string;
   readonly observedBalance: string;
@@ -85,6 +85,36 @@ export interface ChallengeRiskBreachEvidence {
   readonly correlationId?: string;
 }
 
+export interface ChallengeNewsBreachEvidence {
+  readonly causeType: "NEWS_RULE";
+  readonly triggeredRuleIds: readonly ["NEWS-010"];
+  readonly economicEventId: string;
+  readonly provider?: string;
+  readonly providerEventId?: string;
+  readonly title?: string;
+  readonly currency?: string;
+  readonly impact: "HIGH";
+  readonly scheduledAt: string;
+  readonly windowStart: string;
+  readonly windowEnd: string;
+  readonly actionType:
+    | "OPEN_TRADE"
+    | "MANUAL_CLOSE"
+    | "MODIFY_SL_TP"
+    | "PLACE_PENDING"
+    | "CANCEL_PENDING"
+    | "PENDING_EXECUTION"
+    | "AUTOMATIC_SL_TP";
+  readonly symbol?: string;
+  readonly logicalActionId: string;
+  readonly eventKey: string;
+  readonly occurredAt: string;
+  readonly violationNumber: 2;
+  readonly ruleSnapshotVersion: number;
+  readonly relatedOrderId?: string;
+  readonly relatedExecutionId?: string;
+}
+
 export interface ClaimChallengeTerminalBreachInput {
   readonly riskBreachId: string;
   readonly tradingAccountId: string;
@@ -101,7 +131,7 @@ export interface ChallengeTerminalBreachRecord {
   readonly breachKey: string;
   readonly ruleType: string;
   readonly status: "CLAIMED" | "PROCESSING" | "FINALIZED" | "CORRECTED";
-  readonly evidence: ChallengeRiskBreachEvidence;
+  readonly evidence: ChallengeRiskBreachEvidence | ChallengeNewsBreachEvidence;
   readonly detectedAt: Date;
   readonly finalizedAt: Date | null;
 }

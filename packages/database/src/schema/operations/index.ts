@@ -11,3 +11,10 @@ export {
   type NewIdempotencyRecord,
 } from "./idempotency-records.js";
 export { outboxMessages, type NewOutboxMessage, type OutboxMessage } from "./outbox-messages.js";
+export {
+  ABSOLUTE_ACCOUNT_CAP,
+  PLATFORM_LIMITS_SINGLETON_ID,
+  platformLimits,
+  type NewPlatformLimits,
+  type PlatformLimits,
+} from "./platform-limits.js";

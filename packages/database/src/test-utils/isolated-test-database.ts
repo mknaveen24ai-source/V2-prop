@@ -50,6 +50,20 @@ export interface IsolatedTestDatabase {
   destroy(): Promise<void>;
 }
 
+export interface ChallengeCheckoutFixtureInput {
+  readonly checkoutId?: string;
+  readonly userId: string;
+  readonly challengeProductId: string;
+  readonly productSnapshot: Readonly<Record<string, unknown>>;
+  readonly unitBaseAmount: string;
+  readonly unitDiscountAmount?: string;
+  readonly unitFinalAmount: string;
+  readonly codeApplicationType?: "NONE" | "COUPON" | "AFFILIATE";
+  readonly status?: "AWAITING_PAYMENT" | "COMPLETED" | "CANCELLED" | "EXPIRED" | "REFUNDED";
+  readonly createdAt: Date | string;
+  readonly completedAt?: Date | string | null;
+}
+
 export class UnsafeTestDatabaseError extends Error {
   override readonly name = "UnsafeTestDatabaseError";
 }
@@ -256,6 +270,47 @@ export async function createIsolatedTestDatabase(
   return database;
 }
 
+export async function insertChallengeCheckoutFixture(
+  database: IsolatedTestDatabase,
+  input: ChallengeCheckoutFixtureInput,
+): Promise<string> {
+  assertFactoryCreatedDatabase(database);
+  const checkoutId = input.checkoutId ?? randomUUID();
+  const discountAmount = input.unitDiscountAmount ?? "0.00000000";
+  const status = input.status ?? "COMPLETED";
+  const completedAt =
+    input.completedAt === undefined
+      ? status === "COMPLETED"
+        ? input.createdAt
+        : null
+      : input.completedAt;
+  await database.client.query(
+    `INSERT INTO challenge_checkouts
+       (id,public_checkout_id,user_id,challenge_product_id,product_snapshot,quantity,
+        unit_base_amount,unit_discount_amount,unit_final_amount,total_base_amount,
+        total_discount_amount,total_final_amount,currency,code_application_type,status,
+        idempotency_key,request_fingerprint,created_at,updated_at,completed_at,version)
+     VALUES ($1,$2,$3,$4,$5::jsonb,1,$6,$7,$8,$6,$7,$8,'USD',$9,$10,$11,$12,$13,$13,$14,0)`,
+    [
+      checkoutId,
+      randomUUID(),
+      input.userId,
+      input.challengeProductId,
+      JSON.stringify(input.productSnapshot),
+      input.unitBaseAmount,
+      discountAmount,
+      input.unitFinalAmount,
+      input.codeApplicationType ?? "NONE",
+      status,
+      `fixture:${checkoutId}`,
+      checkoutId.replaceAll("-", ""),
+      input.createdAt,
+      completedAt,
+    ],
+  );
+  return checkoutId;
+}
+
 export async function resetDatabaseTables(database: IsolatedTestDatabase): Promise<void> {
   assertFactoryCreatedDatabase(database);
 
@@ -334,6 +389,7 @@ export async function resetDatabaseTables(database: IsolatedTestDatabase): Promi
          challenge_phases,
          challenges,
          challenge_orders,
+         challenge_checkouts,
          challenge_products,
          trader_credentials,
          trader_profiles,
@@ -341,7 +397,14 @@ export async function resetDatabaseTables(database: IsolatedTestDatabase): Promi
          users,
          display_id_counters,
          idempotency_records,
-         outbox_messages`,
+         outbox_messages,
+         platform_limits`,
+    );
+    await client.query(
+      `INSERT INTO platform_limits
+         (id, max_active_challenges_per_user, max_funded_accounts_per_user,
+          updated_by_admin_id, updated_at, version)
+       VALUES (1, 10, 10, NULL, CURRENT_TIMESTAMP, 0)`,
     );
   } finally {
     client.release();

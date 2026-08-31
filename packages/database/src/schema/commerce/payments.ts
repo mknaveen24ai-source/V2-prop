@@ -13,7 +13,7 @@ import {
 } from "drizzle-orm/pg-core";
 import { fundedResets } from "../funded/funded-resets.js";
 import { users } from "../identity/users.js";
-import { challengeOrders } from "./challenge-orders.js";
+import { challengeCheckouts } from "./challenge-checkouts.js";
 
 export const PAYMENT_PURPOSES = ["CHALLENGE_PURCHASE", "FUNDED_RESET"] as const;
 export const PAYMENT_ASSETS = ["BTC", "USDT"] as const;
@@ -43,7 +43,7 @@ export const payments = pgTable(
       .notNull()
       .references(() => users.id, { onDelete: "no action", onUpdate: "no action" }),
     purpose: text("purpose").$type<PaymentPurpose>().notNull(),
-    challengeOrderId: uuid("challenge_order_id").references(() => challengeOrders.id, {
+    challengeCheckoutId: uuid("challenge_checkout_id").references(() => challengeCheckouts.id, {
       onDelete: "no action",
       onUpdate: "no action",
     }),
@@ -86,7 +86,9 @@ export const payments = pgTable(
       .where(sql`${table.providerReference} IS NOT NULL`),
     index("payments_user_created_idx").on(table.userId, table.createdAt.desc()),
     index("payments_status_created_idx").on(table.status, table.createdAt),
-    index("payments_challenge_order_idx").on(table.challengeOrderId),
+    uniqueIndex("payments_challenge_checkout_unique")
+      .on(table.challengeCheckoutId)
+      .where(sql`${table.purpose} = 'CHALLENGE_PURCHASE'`),
     index("payments_funded_reset_idx").on(table.fundedResetId),
     check("payments_asset_check", sql`${table.asset} IN ('BTC', 'USDT')`),
     check(
@@ -108,7 +110,7 @@ export const payments = pgTable(
     check("payments_version_check", sql`${table.version} >= 0`),
     check(
       "payments_purpose_relation_check",
-      sql`(${table.purpose} = 'CHALLENGE_PURCHASE' AND ${table.challengeOrderId} IS NOT NULL AND ${table.fundedResetId} IS NULL) OR (${table.purpose} = 'FUNDED_RESET' AND ${table.challengeOrderId} IS NULL AND ${table.fundedResetId} IS NOT NULL)`,
+      sql`(${table.purpose} = 'CHALLENGE_PURCHASE' AND ${table.challengeCheckoutId} IS NOT NULL AND ${table.fundedResetId} IS NULL) OR (${table.purpose} = 'FUNDED_RESET' AND ${table.challengeCheckoutId} IS NULL AND ${table.fundedResetId} IS NOT NULL)`,
     ),
   ],
 );

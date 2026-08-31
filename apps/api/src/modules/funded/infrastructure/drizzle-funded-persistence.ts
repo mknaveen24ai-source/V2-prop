@@ -92,6 +92,10 @@ interface CountRow extends Record<string, unknown> {
   readonly count: number;
 }
 
+interface FundedLimitRow extends Record<string, unknown> {
+  readonly max_funded_accounts_per_user: number;
+}
+
 interface ScalingProgressRow extends Record<string, unknown> {
   readonly funded_account_id: string;
   readonly current_scale_level: number;
@@ -421,7 +425,35 @@ async function validateActivationReplay(
 async function createFundedAccountInTransaction(
   transaction: DatabaseTransaction,
   input: CreateFundedAccountPersistenceInput,
+  authoritativeUserId: string,
 ): Promise<FundedAccountResult> {
+  const userLock = await transaction.query<{ id: string } & Record<string, unknown>>(
+    "SELECT id FROM users WHERE id = $1 FOR UPDATE",
+    [authoritativeUserId],
+  );
+  if (userLock.rows[0] === undefined) {
+    throw fundedError("FUNDED_SOURCE_CHALLENGE_NOT_FOUND", "Source Challenge owner was not found");
+  }
+  const limitsResult = await transaction.query<FundedLimitRow>(
+    "SELECT max_funded_accounts_per_user FROM platform_limits WHERE id = 1",
+    [],
+  );
+  const fundedCap = limitsResult.rows[0]?.max_funded_accounts_per_user;
+  if (fundedCap === undefined || limitsResult.rows.length !== 1) {
+    throw fundedError(
+      "FUNDED_PLATFORM_LIMITS_UNAVAILABLE",
+      "Authoritative platform limits are unavailable",
+    );
+  }
+  const activeFundedResult = await transaction.query<CountRow>(
+    `SELECT COUNT(*)::int AS count
+       FROM funded_accounts
+      WHERE user_id = $1
+        AND status IN ('PENDING_MODE_SELECTION','PENDING_ACTIVATION','ACTIVE','PAYOUT_LOCKED',
+                       'SCALING_REVIEW','HELD','RESET_PENDING')`,
+    [authoritativeUserId],
+  );
+  const activeFundedCount = activeFundedResult.rows[0]?.count ?? 0;
   const challengeResult = await transaction.query<ChallengeAuthorityRow>(
     `SELECT id, user_id, original_account_size, status
        FROM challenges
@@ -438,6 +470,9 @@ async function createFundedAccountInTransaction(
       "FUNDED_SOURCE_CHALLENGE_NOT_PASSED",
       "Funded creation requires a PASSED source Challenge",
     );
+  }
+  if (challenge.user_id !== authoritativeUserId) {
+    throw fundedError("FUNDED_OWNERSHIP_INTEGRITY_ERROR", "Source Challenge owner changed");
   }
 
   const kycResult = await transaction.query<KycAuthorityRow>(
@@ -487,6 +522,10 @@ async function createFundedAccountInTransaction(
       );
     }
     return fundedResult(existing);
+  }
+
+  if (activeFundedCount >= fundedCap) {
+    throw fundedError("FUNDED_ACCOUNT_CAPACITY_EXCEEDED", "Funded account capacity is full");
   }
 
   const publicNumber = await allocateDisplayNumber(transaction, FUNDED_DISPLAY_NUMBER_NAMESPACE);
@@ -1175,9 +1214,19 @@ export class DrizzleFundedPersistence
 {
   constructor(private readonly database: DatabaseClient) {}
 
-  createFundedAccount(input: CreateFundedAccountPersistenceInput): Promise<FundedAccountResult> {
+  async createFundedAccount(
+    input: CreateFundedAccountPersistenceInput,
+  ): Promise<FundedAccountResult> {
+    const owner = await this.database.query<{ user_id: string } & Record<string, unknown>>(
+      "SELECT user_id FROM challenges WHERE id = $1",
+      [input.sourceChallengeId],
+    );
+    const userId = owner.rows[0]?.user_id;
+    if (userId === undefined) {
+      throw fundedError("FUNDED_SOURCE_CHALLENGE_NOT_FOUND", "Source Challenge was not found");
+    }
     return withTransaction(this.database.pool, (transaction) =>
-      createFundedAccountInTransaction(transaction, input),
+      createFundedAccountInTransaction(transaction, input, userId),
     );
   }
 

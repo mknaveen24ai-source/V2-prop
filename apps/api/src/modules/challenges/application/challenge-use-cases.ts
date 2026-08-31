@@ -60,6 +60,11 @@ export interface AuthorizedChallengeCreationSpec {
   readonly ruleSnapshotVersion: number;
 }
 
+export interface PreparedChallengeCreationContext {
+  readonly startedAt: Date;
+  readonly brokerTradingDay: string;
+}
+
 export class CreateChallengeUseCase {
   constructor(
     private readonly persistence: ChallengeLifecyclePersistencePort,
@@ -73,9 +78,20 @@ export class CreateChallengeUseCase {
     return this.persistence.createChallenge(await this.buildPersistenceInput(spec));
   }
 
+  async prepareCreationContext(
+    instant: Date = this.clock.now(),
+  ): Promise<PreparedChallengeCreationContext> {
+    const startedAt = instant;
+    return Object.freeze({
+      startedAt,
+      brokerTradingDay: await this.brokerTradingDay.forInstant(startedAt),
+    });
+  }
+
   async executeInTransaction(
     transaction: ChallengeCreationTransaction,
     spec: AuthorizedChallengeCreationSpec,
+    preparedContext?: PreparedChallengeCreationContext,
   ) {
     if (!("createChallengeInTransaction" in this.persistence)) {
       throw challengeError(
@@ -91,12 +107,13 @@ export class CreateChallengeUseCase {
     };
     return transactionBound.createChallengeInTransaction(
       transaction,
-      await this.buildPersistenceInput(spec),
+      await this.buildPersistenceInput(spec, preparedContext),
     );
   }
 
   private async buildPersistenceInput(
     spec: AuthorizedChallengeCreationSpec,
+    preparedContext?: PreparedChallengeCreationContext,
   ): Promise<CreateChallengePersistenceInput> {
     if (spec.orderStatus !== "COMPLETED") {
       throw challengeError(
@@ -108,9 +125,10 @@ export class CreateChallengeUseCase {
       throw challengeError("STATE_CONFLICT", "Product and rule snapshot versions must be positive");
     }
 
-    const startedAt = this.clock.now();
+    const context = preparedContext ?? (await this.prepareCreationContext());
+    const startedAt = context.startedAt;
     const deadlineAt = deadlineFrom(startedAt);
-    const brokerTradingDay = await this.brokerTradingDay.forInstant(startedAt);
+    const brokerTradingDay = context.brokerTradingDay;
     const challengeId = asId<ChallengeId>(this.ids.generate());
     const phaseId = asId<ChallengePhaseId>(this.ids.generate());
     const attemptId = asId<ChallengePhaseAttemptId>(this.ids.generate());

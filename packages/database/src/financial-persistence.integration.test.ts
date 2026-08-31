@@ -4,6 +4,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from
 import {
   authorizeDestructiveTestDatabase,
   createIsolatedTestDatabase,
+  insertChallengeCheckoutFixture,
   resetDatabaseTables,
 } from "./test-utils/index.js";
 import type { IsolatedTestDatabase } from "./test-utils/index.js";
@@ -20,6 +21,7 @@ const INSTANCE_ID = testId(8);
 const GENERATION_ID = testId(9);
 const SCALING_CYCLE_ID = testId(10);
 const FUNDED_RESET_ID = testId(11);
+const CHECKOUT_ID = testId(12);
 const migrationsFolder = fileURLToPath(new URL("./migrations", import.meta.url));
 const DAY_13_TABLES = [
   "balance_adjustments",
@@ -74,13 +76,23 @@ describe("PostgreSQL Day 13 financial persistence closure", () => {
                  $2, $2)`,
       [PRODUCT_ID, CREATED_AT],
     );
+    await insertChallengeCheckoutFixture(testDatabase, {
+      checkoutId: CHECKOUT_ID,
+      userId: USER_ID,
+      challengeProductId: PRODUCT_ID,
+      productSnapshot: { version: 1 },
+      unitBaseAmount: "100.00000000",
+      unitFinalAmount: "100.00000000",
+      status: "AWAITING_PAYMENT",
+      createdAt: CREATED_AT,
+    });
     await testDatabase.client.query(
       `INSERT INTO challenge_orders (
-         id, public_order_id, user_id, challenge_product_id, product_snapshot, base_amount,
+         id, public_order_id, checkout_id, user_id, challenge_product_id, product_snapshot, base_amount,
          final_amount, currency, code_application_type, status, created_at, updated_at
-       ) VALUES ($1, 'PF-D13-ORDER-1', $2, $3, '{"version":1}'::jsonb, '100.00000000',
-                 '100.00000000', 'USD', 'NONE', 'CREATED', $4, $4)`,
-      [CHALLENGE_ORDER_ID, USER_ID, PRODUCT_ID, CREATED_AT],
+       ) VALUES ($1, 'PF-D13-ORDER-1', $2, $3, $4, '{"version":1}'::jsonb, '100.00000000',
+                 '100.00000000', 'USD', 'NONE', 'CREATED', $5, $5)`,
+      [CHALLENGE_ORDER_ID, CHECKOUT_ID, USER_ID, PRODUCT_ID, CREATED_AT],
     );
     await testDatabase.client.query(
       `INSERT INTO challenges (
@@ -171,7 +183,7 @@ describe("PostgreSQL Day 13 financial persistence closure", () => {
   }
 
   async function insertPayment(options?: {
-    readonly challengeOrderId?: string | null;
+    readonly challengeCheckoutId?: string | null;
     readonly fundedResetId?: string | null;
     readonly id?: string;
     readonly provider?: string;
@@ -182,7 +194,7 @@ describe("PostgreSQL Day 13 financial persistence closure", () => {
     const sequence = options?.sequence ?? 100;
     await testDatabase.client.query(
       `INSERT INTO payments (
-         id, public_payment_id, idempotency_key, user_id, purpose, challenge_order_id,
+         id, public_payment_id, idempotency_key, user_id, purpose, challenge_checkout_id,
          funded_reset_id, asset, status, provider, provider_reference, created_at, updated_at
        ) VALUES ($1, $2, $3, $4, $5, $6, $7, 'BTC', 'CREATED', $8, $9, $10, $10)`,
       [
@@ -191,7 +203,7 @@ describe("PostgreSQL Day 13 financial persistence closure", () => {
         `payment-key-${sequence}`,
         USER_ID,
         options?.purpose ?? "CHALLENGE_PURCHASE",
-        options?.challengeOrderId === undefined ? CHALLENGE_ORDER_ID : options.challengeOrderId,
+        options?.challengeCheckoutId === undefined ? CHECKOUT_ID : options.challengeCheckoutId,
         options?.fundedResetId ?? null,
         options?.provider ?? "TEST_PROVIDER",
         options?.providerReference ?? null,
@@ -397,7 +409,7 @@ describe("PostgreSQL Day 13 financial persistence closure", () => {
     );
   }
 
-  it("retains exactly 12 Day 13 tables within 69 application tables and 13 migrations", async () => {
+  it("retains exactly 12 Day 13 tables within 71 application tables and 14 migrations", async () => {
     const dayTables = await testDatabase.client.query<{ table_name: string }>(
       `SELECT table_name FROM information_schema.tables
         WHERE table_schema = 'public' AND table_name = ANY($1::text[])
@@ -428,8 +440,8 @@ describe("PostgreSQL Day 13 financial persistence closure", () => {
     );
 
     expect(dayTables.rows.map((row) => row.table_name)).toEqual(DAY_13_TABLES);
-    expect(allTables.rows[0]?.count).toBe("69");
-    expect(migrations.rows[0]?.count).toBe("13");
+    expect(allTables.rows[0]?.count).toBe("71");
+    expect(migrations.rows[0]?.count).toBe("14");
     expect(excluded.rows).toHaveLength(0);
   });
 
@@ -452,7 +464,6 @@ describe("PostgreSQL Day 13 financial persistence closure", () => {
       "idempotency_key",
       "user_id",
       "purpose",
-      "challenge_order_id",
       "funded_reset_id",
       "asset",
       "network",
@@ -470,6 +481,7 @@ describe("PostgreSQL Day 13 financial persistence closure", () => {
       "created_at",
       "updated_at",
       "version",
+      "challenge_checkout_id",
     ]);
     expect(
       columns.rows
@@ -514,7 +526,7 @@ describe("PostgreSQL Day 13 financial persistence closure", () => {
     await insertPayment({ sequence: 101 });
     await insertFundedReset();
     await insertPayment({
-      challengeOrderId: null,
+      challengeCheckoutId: null,
       fundedResetId: FUNDED_RESET_ID,
       purpose: "FUNDED_RESET",
       sequence: 102,
@@ -522,9 +534,11 @@ describe("PostgreSQL Day 13 financial persistence closure", () => {
     await expect(
       insertPayment({ purpose: "CHALLENGE_RESET", sequence: 103 }),
     ).rejects.toMatchObject({ code: "23514" });
-    await expect(insertPayment({ challengeOrderId: null, sequence: 104 })).rejects.toMatchObject({
-      code: "23514",
-    });
+    await expect(insertPayment({ challengeCheckoutId: null, sequence: 104 })).rejects.toMatchObject(
+      {
+        code: "23514",
+      },
+    );
     await expect(
       insertPayment({ fundedResetId: FUNDED_RESET_ID, sequence: 105 }),
     ).rejects.toMatchObject({ code: "23514" });
@@ -540,17 +554,24 @@ describe("PostgreSQL Day 13 financial persistence closure", () => {
   });
 
   it("deduplicates provider references within provider scope only", async () => {
-    await insertPayment({ providerReference: "invoice-1", sequence: 110 });
+    await insertFundedReset();
+    const fundedPayment = {
+      challengeCheckoutId: null,
+      fundedResetId: FUNDED_RESET_ID,
+      purpose: "FUNDED_RESET",
+    } as const;
+    await insertPayment({ ...fundedPayment, providerReference: "invoice-1", sequence: 110 });
     await expect(
-      insertPayment({ providerReference: "invoice-1", sequence: 111 }),
+      insertPayment({ ...fundedPayment, providerReference: "invoice-1", sequence: 111 }),
     ).rejects.toMatchObject({ code: "23505" });
     await insertPayment({
+      ...fundedPayment,
       provider: "OTHER_PROVIDER",
       providerReference: "invoice-1",
       sequence: 112,
     });
-    await insertPayment({ sequence: 113 });
-    await insertPayment({ sequence: 114 });
+    await insertPayment({ ...fundedPayment, sequence: 113 });
+    await insertPayment({ ...fundedPayment, sequence: 114 });
   });
 
   it("persists nullable-correlated payment events with safe metadata", async () => {
@@ -1130,7 +1151,7 @@ describe("PostgreSQL Day 13 financial persistence closure", () => {
     ).rejects.toMatchObject({ code: "23505" });
   });
 
-  it("has exactly the 23 locked NO ACTION foreign keys", async () => {
+  it("has exactly the 23 current NO ACTION foreign keys", async () => {
     const foreignKeys = await testDatabase.client.query<{
       child_column: string;
       child_table: string;
@@ -1174,7 +1195,7 @@ describe("PostgreSQL Day 13 financial persistence closure", () => {
       "payment_events.payment_id->payments.id",
       "payment_mismatch_reviews.admin_id->admin_identities.id",
       "payment_mismatch_reviews.payment_id->payments.id",
-      "payments.challenge_order_id->challenge_orders.id",
+      "payments.challenge_checkout_id->challenge_checkouts.id",
       "payments.funded_reset_id->funded_resets.id",
       "payments.user_id->users.id",
       "payout_provider_transfers.payout_id->payout_requests.id",
@@ -1193,7 +1214,7 @@ describe("PostgreSQL Day 13 financial persistence closure", () => {
     ).toBe(true);
   });
 
-  it("has exactly the 48 locked physical BTREE indexes with exact key ordering", async () => {
+  it("has exactly the 48 current physical BTREE indexes with exact key ordering", async () => {
     const indexes = await testDatabase.client.query<{
       columns: string[];
       expressions: string | null;
@@ -1256,10 +1277,10 @@ describe("PostgreSQL Day 13 financial persistence closure", () => {
         "payment_mismatch_reviews.PK:id",
         "payment_mismatch_reviews.payment_mismatch_reviews_payment_created_idx:payment_id,created_at DESC",
         "payments.PK:id",
+        "payments.UNIQUE:challenge_checkout_id",
         "payments.UNIQUE:idempotency_key",
         "payments.UNIQUE:provider,provider_reference",
         "payments.UNIQUE:public_payment_id",
-        "payments.payments_challenge_order_idx:challenge_order_id",
         "payments.payments_funded_reset_idx:funded_reset_id",
         "payments.payments_status_created_idx:status,created_at",
         "payments.payments_user_created_idx:user_id,created_at DESC",
@@ -1292,6 +1313,7 @@ describe("PostgreSQL Day 13 financial persistence closure", () => {
     );
     const partialIndexes = indexes.rows.filter((row) => row.predicate !== null);
     expect(partialIndexes.map((row) => row.index_name).sort()).toEqual([
+      "payments_challenge_checkout_unique",
       "payments_provider_reference_unique",
       "payout_requests_active_funded_account_unique",
       "payout_requests_active_paid_scaling_cycle_unique",

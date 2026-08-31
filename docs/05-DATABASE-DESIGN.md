@@ -2422,7 +2422,7 @@ public_payment_id text UNIQUE NOT NULL
 idempotency_key text UNIQUE NOT NULL
 user_id uuid FK users(id)
 purpose text NOT NULL
-challenge_order_id uuid NULL
+challenge_checkout_id uuid NULL
 funded_reset_id uuid NULL
 asset BTC|USDT NOT NULL
 network text NULL
@@ -2446,17 +2446,18 @@ BTCPay Server integrates via provider=BTCPAY_SERVER + provider_reference (invoic
 Noncritical BTCPay metadata may live in provider_metadata; never store secrets there.
 
 Explicit purpose FKs are mandatory; there is no generic purpose/source UUID. Product USD price
-remains on `challenge_orders.final_amount`/`funded_resets.reset_price`, while the two quantity
+remains on `challenge_checkouts.total_final_amount`/`funded_resets.reset_price`, while the two quantity
 columns are provider-normalized BTC/USDT quantities. A local `CREATED` Payment exists before
 provider invoice creation, so provider reference, network and expected asset quantity are nullable.
 
 158. Payment Purpose Constraint
 
 The Day 13 purpose vocabulary is exactly `CHALLENGE_PURCHASE` and `FUNDED_RESET`.
-`CHALLENGE_PURCHASE` requires only `challenge_order_id`; `FUNDED_RESET` requires only
+Post-0013 `CHALLENGE_PURCHASE` requires only `challenge_checkout_id`; `FUNDED_RESET` requires only
 `funded_reset_id`. Both/neither is rejected. `CHALLENGE_RESET` remains a product flow but is not
 physical until a canonical Challenge Reset Order table exists; purchase `challenge_orders` cannot
-own reset payments.
+own reset payments. The former `payments.challenge_order_id` is removed after the one-time 0013
+backfill, so new Challenge-purchase Payments cannot express dual order/checkout authority.
 
 159. Payment Amount
 
@@ -2471,7 +2472,7 @@ Provider-specific metadata belongs in normalized/provider event data.
 (provider, provider_reference)
 (status, created_at)
 (user_id, created_at DESC)
-(challenge_order_id)
+(challenge_checkout_id) UNIQUE WHERE purpose = 'CHALLENGE_PURCHASE'
 (funded_reset_id)
 
 Use partial uniqueness where provider reference uniqueness is guaranteed.
@@ -5896,3 +5897,15 @@ ledger state. Paid Challenge orders start in `CREATED`; the Day 17 confirmed-pay
 internal provider-independent boundary, not provider runtime. Zero-dollar completion reuses the Day
 14 transaction-bound Challenge creation primitive so Commerce and Challenge/risk/outbox state are
 atomic.
+
+## Migration 0013 — multi-account checkout capacity
+
+Migration 0013 yields 14 migrations/71 application tables. It adds singleton `platform_limits`
+(seed 10/10, CHECK 1–10) and `challenge_checkouts`. Historical orders receive synthetic quantity-one
+parents in a one-time data backfill; their existing `completed_at` values are preserved regardless of
+current order status. Historical Challenge-purchase Payments receive checkout links before the legacy
+order column is dropped. A partial unique index allows one Challenge-purchase Payment per checkout.
+After migration, every new ChallengeOrder must explicitly provide a non-null checkout FK, and
+Challenge-purchase Payment authority is checkout-only. No compatibility trigger or automatic
+checkout/payment rewrite remains. No Payment evidence is deleted; duplicates fail safely at index
+creation. There is no checkout display-number counter.

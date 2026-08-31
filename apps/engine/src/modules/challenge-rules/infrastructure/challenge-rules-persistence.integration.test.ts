@@ -5,6 +5,7 @@ import { withTransaction } from "@propfirm/database";
 import {
   authorizeDestructiveTestDatabase,
   createIsolatedTestDatabase,
+  insertChallengeCheckoutFixture,
   resetDatabaseTables,
   type IsolatedTestDatabase,
 } from "@propfirm/database/test-utils";
@@ -79,13 +80,29 @@ describe("Day 16 Challenge-rule persistence against PostgreSQL", () => {
        VALUES ($1, 1, $2, '100000', '100', 'USD', 'ACTIVE', $3, $3)`,
       [productId, challengeType, STARTED_AT],
     );
+    const checkoutId = await insertChallengeCheckoutFixture(testDatabase, {
+      userId: USER_ID,
+      challengeProductId: productId,
+      productSnapshot: snapshot,
+      unitBaseAmount: "100.00000000",
+      unitFinalAmount: "100.00000000",
+      createdAt: STARTED_AT,
+    });
     await testDatabase.client.query(
       `INSERT INTO challenge_orders
-         (id, public_order_id, user_id, challenge_product_id, product_snapshot, base_amount,
+         (id, public_order_id, checkout_id, user_id, challenge_product_id, product_snapshot, base_amount,
           final_amount, currency, code_application_type, status, created_at, updated_at, completed_at)
-       VALUES ($1, $2, $3, $4, $5::jsonb, '100', '100', 'USD', 'NONE', 'COMPLETED',
-               $6, $6, $6)`,
-      [orderId, `PF-D16-${label}`, USER_ID, productId, JSON.stringify(snapshot), STARTED_AT],
+       VALUES ($1, $2, $3, $4, $5, $6::jsonb, '100', '100', 'USD', 'NONE', 'COMPLETED',
+               $7, $7, $7)`,
+      [
+        orderId,
+        `PF-D16-${label}`,
+        checkoutId,
+        USER_ID,
+        productId,
+        JSON.stringify(snapshot),
+        STARTED_AT,
+      ],
     );
     await testDatabase.client.query(
       `INSERT INTO challenges

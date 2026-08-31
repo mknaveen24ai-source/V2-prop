@@ -1725,3 +1725,10 @@ Follow-up specifications include:
 40. Product-Requirements Completion
 
 This baseline is ready for the next specification layer because the product now has explicit challenge products, challenge risk formulas, phase progression, trading restrictions, funded-vs-challenge separation, funded scaling flow, payout rules, reset behavior, payment/KYC flow, admin authority, support boundaries and audit/data-integrity expectations.
+
+## Multi-account checkout and capacity
+
+Launch checkout supports 1–10 accounts of one Challenge product. `platform_limits` is the runtime
+authority for active Challenge and Funded caps; both default to 10 and Admin may configure only 1–10.
+One paid checkout owns one Payment/provider invoice; a zero-dollar checkout owns no Payment. Landing
+copy is "Buy up to 10 accounts in one checkout." Authenticated quantity and totals use server authority.

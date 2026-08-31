@@ -4,6 +4,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from
 import {
   authorizeDestructiveTestDatabase,
   createIsolatedTestDatabase,
+  insertChallengeCheckoutFixture,
   resetDatabaseTables,
 } from "./test-utils/index.js";
 import type { IsolatedTestDatabase } from "./test-utils/index.js";
@@ -49,13 +50,21 @@ describe("PostgreSQL Day 14 challenge review-request evidence", () => {
                $2, $2)`,
       [PRODUCT_ID, CREATED_AT],
     );
+    const checkoutId = await insertChallengeCheckoutFixture(testDatabase, {
+      userId: USER_ID,
+      challengeProductId: PRODUCT_ID,
+      productSnapshot: { version: 1 },
+      unitBaseAmount: "100.00000000",
+      unitFinalAmount: "100.00000000",
+      createdAt: CREATED_AT,
+    });
     await testDatabase.client.query(
       `INSERT INTO challenge_orders
-         (id, public_order_id, user_id, challenge_product_id, product_snapshot, base_amount,
+         (id, public_order_id, checkout_id, user_id, challenge_product_id, product_snapshot, base_amount,
           final_amount, currency, code_application_type, status, created_at, updated_at)
-       VALUES ($1, 'PF-D14-ORDER', $2, $3, '{"version":1}'::jsonb, '100.00000000',
-               '100.00000000', 'USD', 'NONE', 'COMPLETED', $4, $4)`,
-      [ORDER_ID, USER_ID, PRODUCT_ID, CREATED_AT],
+       VALUES ($1, 'PF-D14-ORDER', $2, $3, $4, '{"version":1}'::jsonb, '100.00000000',
+               '100.00000000', 'USD', 'NONE', 'COMPLETED', $5, $5)`,
+      [ORDER_ID, checkoutId, USER_ID, PRODUCT_ID, CREATED_AT],
     );
     await testDatabase.client.query(
       `INSERT INTO challenges
@@ -101,9 +110,9 @@ describe("PostgreSQL Day 14 challenge review-request evidence", () => {
       await testDatabase.close();
       await testDatabase.destroy();
     }
-  });
+  }, 30_000);
 
-  it("retains the Day 14 table within 13 migrations and 69 application tables", async () => {
+  it("retains the Day 14 table within 14 migrations and 71 application tables", async () => {
     const tables = await testDatabase.client.query<{ count: string }>(
       `SELECT COUNT(*) AS count
          FROM information_schema.tables
@@ -114,8 +123,8 @@ describe("PostgreSQL Day 14 challenge review-request evidence", () => {
       "SELECT COUNT(*) AS count FROM drizzle.__drizzle_migrations",
       [],
     );
-    expect(tables.rows[0]?.count).toBe("69");
-    expect(migrations.rows[0]?.count).toBe("13");
+    expect(tables.rows[0]?.count).toBe("71");
+    expect(migrations.rows[0]?.count).toBe("14");
   });
 
   it("has the exact three columns with JSONB/TIMESTAMPTZ, NOT NULL, and no defaults", async () => {

@@ -5082,3 +5082,10 @@ represent outcome uncertainty honestly
 reconcile before repeating financial/provider actions
 
 The API must make the correct behavior easy to use and unsafe behavior difficult to express
+
+## Multi-account checkout contract
+
+Creation accepts one product, integer quantity 1–10, one idempotency key, and at most one coupon or
+affiliate code. Response returns checkout/public identity, status, quantity, fixed-scale unit and
+total amounts, and N child identities. Paid fulfillment accepts the checkout and its single confirmed
+Payment and creates all N Challenges atomically. Capacity errors reject the whole request.

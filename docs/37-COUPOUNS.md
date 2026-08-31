@@ -760,3 +760,9 @@ last-use races are safe;
 historical redemption snapshot is immutable;
 
 API/Error/DB/Testing/Admin docs are aligned.
+
+## Multi-account coupon use
+
+Reusable coupons support 1–10, create N redemptions, and increment global usage by N atomically.
+One-time-per-user requires quantity 1. Decimal pricing is per unit then multiplied for totals. A
+zero-dollar bundle creates no Payment and commits every child/bootstrap/outbox fact or nothing.

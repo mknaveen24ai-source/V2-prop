@@ -6039,3 +6039,14 @@ provider-safe
 financially consistent
 
 under both expected operation and failure.
+
+## Multi-account and capacity coverage
+
+Assert 14 migrations/71 tables, 10/10 seed, accepted 1/10 and rejected 0/negative/11, and a true
+populated 0012-to-0013 upgrade preserving refunded `completed_at`, amounts, Payment evidence and
+Challenge lineage. Quantity-10 tests cover zero-dollar success, child-seven rollback, reusable-coupon
+remaining-limit rejection, N AffiliateAttributions plus replay, paid fulfillment plus replay, and paid
+child-seven rollback with confirmed Payment evidence retained. Corrupted child count, owner, product
+and unit economics must fail before partial fulfillment. Real PostgreSQL tests prove one winner for
+final Challenge/Funded slots and independence across Users. Day 14–18 remain regression gates; no
+JavaScript mutex substitutes for database concurrency.

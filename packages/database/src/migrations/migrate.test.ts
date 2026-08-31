@@ -148,6 +148,17 @@ const HISTORICAL_MIGRATIONS: readonly HistoricalMigration[] = [
       sha256: "388336bea1a4ff57078082c45b855c44c8c631a1aa22bb37bc2ac84f4ac85a6f",
     },
   },
+  {
+    generation: "0012",
+    sql: {
+      path: "0012_commerce-promotions-foundation.sql",
+      sha256: "7861fe9b463ed4a83060071cd7f6faa295f8605d63829897a0b707a588b521e5",
+    },
+    snapshot: {
+      path: "meta/0012_snapshot.json",
+      sha256: "470cc930d271e4dc19e355edadbe639466007c45f897e14214e8e3a4f0a1d94b",
+    },
+  },
 ];
 
 async function sha256(path: string): Promise<string> {
@@ -197,6 +208,28 @@ describe("historical migration immutability", () => {
       });
     }
   }
+});
+
+describe("multi-account checkout migration scope", () => {
+  it("creates only platform_limits and challenge_checkouts with safe historical backfill", async () => {
+    const migration = await readFile(
+      new URL("0013_multi-account-checkout-capacity.sql", import.meta.url),
+      "utf8",
+    );
+
+    expect([...migration.matchAll(/CREATE TABLE "([^"]+)"/g)].map((match) => match[1])).toEqual([
+      "challenge_checkouts",
+      "platform_limits",
+    ]);
+    expect(migration).toContain('INSERT INTO "platform_limits"');
+    expect(migration).toContain('FROM "challenge_orders" o');
+    expect(migration).toContain('UPDATE "payments" p');
+    expect(migration).toContain('CREATE UNIQUE INDEX "payments_challenge_checkout_unique"');
+    expect(migration).toContain('ALTER TABLE "payments" DROP COLUMN "challenge_order_id"');
+    expect(migration).not.toMatch(/CREATE\s+(?:OR\s+REPLACE\s+)?FUNCTION/i);
+    expect(migration).not.toMatch(/CREATE\s+TRIGGER/i);
+    expect(migration).not.toMatch(/DELETE FROM "?payments"?/i);
+  });
 });
 
 describe("Day 10 migration scope", () => {

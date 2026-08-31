@@ -7,6 +7,9 @@ import {
   assertCouponApplicable,
   buildProductSnapshot,
   calculateCouponPricing,
+  checkoutPricing,
+  assertCheckoutCapacity,
+  maxPurchasableNow,
   normalizePromotionCode,
 } from "./index.js";
 
@@ -136,6 +139,37 @@ describe("Coupon applicability", () => {
       assertCouponApplicable({ ...valid, reusePolicy: "REUSABLE", alreadyRedeemedByUser: true }),
     ).not.toThrow();
   });
+
+  it("calculates bundle totals from Decimal unit amounts", () => {
+    expect(checkoutPricing(calculateCouponPricing("16", "PERCENTAGE", "25"), 3)).toEqual({
+      unitBaseAmount: "16.00000000",
+      unitDiscountAmount: "4.00000000",
+      unitFinalAmount: "12.00000000",
+      baseAmount: "48.00000000",
+      discountAmount: "12.00000000",
+      finalAmount: "36.00000000",
+    });
+  });
+});
+
+describe("Checkout capacity policy", () => {
+  const facts = {
+    challengeCap: 5,
+    fundedCap: 3,
+    openChallengeCount: 2,
+    reservedChallengeSlots: 1,
+    activeFundedCount: 1,
+  };
+
+  it("takes the minimum of product, Challenge, and Funded availability", () => {
+    expect(maxPurchasableNow(facts)).toBe(2);
+    expect(() => assertCheckoutCapacity(2, facts)).not.toThrow();
+    expect(() => assertCheckoutCapacity(3, facts)).toThrow();
+  });
+
+  it.each([0, -1, 1.5, 11])("rejects invalid quantity %s", (quantity) => {
+    expect(() => assertCheckoutCapacity(quantity, facts)).toThrow();
+  });
 });
 
 describe("Affiliate tier policy", () => {
@@ -170,7 +204,7 @@ describe("Paid-order authority policy", () => {
         assertPaymentAuthorizesPaidOrder(
           status === undefined
             ? undefined
-            : { status, purpose: "CHALLENGE_PURCHASE", challengeOrderId: orderId },
+            : { status, purpose: "CHALLENGE_PURCHASE", challengeCheckoutId: orderId },
           orderId,
         ),
       ).toThrow();
@@ -180,13 +214,13 @@ describe("Paid-order authority policy", () => {
   it("rejects a wrong purpose or wrong order", () => {
     expect(() =>
       assertPaymentAuthorizesPaidOrder(
-        { status: "CONFIRMED", purpose: "FUNDED_RESET", challengeOrderId: null },
+        { status: "CONFIRMED", purpose: "FUNDED_RESET", challengeCheckoutId: null },
         orderId,
       ),
     ).toThrow();
     expect(() =>
       assertPaymentAuthorizesPaidOrder(
-        { status: "CONFIRMED", purpose: "CHALLENGE_PURCHASE", challengeOrderId: "other" },
+        { status: "CONFIRMED", purpose: "CHALLENGE_PURCHASE", challengeCheckoutId: "other" },
         orderId,
       ),
     ).toThrow();
@@ -195,7 +229,7 @@ describe("Paid-order authority policy", () => {
   it("accepts only matching CONFIRMED CHALLENGE_PURCHASE evidence", () => {
     expect(() =>
       assertPaymentAuthorizesPaidOrder(
-        { status: "CONFIRMED", purpose: "CHALLENGE_PURCHASE", challengeOrderId: orderId },
+        { status: "CONFIRMED", purpose: "CHALLENGE_PURCHASE", challengeCheckoutId: orderId },
         orderId,
       ),
     ).not.toThrow();

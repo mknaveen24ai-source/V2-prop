@@ -1,4 +1,11 @@
 export {
+  CHALLENGE_CHECKOUT_STATUSES,
+  challengeCheckouts,
+  type ChallengeCheckout,
+  type ChallengeCheckoutStatus,
+  type NewChallengeCheckout,
+} from "./challenge-checkouts.js";
+export {
   CHALLENGE_ORDER_STATUSES,
   CODE_APPLICATION_TYPES,
   challengeOrders,

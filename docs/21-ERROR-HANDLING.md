@@ -3590,3 +3590,9 @@ recoverable
 observable
 idempotent where required
 honest about uncertainty
+
+## Checkout capacity failures
+
+`CHECKOUT_QUANTITY_INVALID` rejects values outside integer 1–10. Capacity errors reject atomically
+before IDs or writes. Missing singleton limits fail closed without a hardcoded fallback.
+`COUPON_QUANTITY_INVALID` rejects one-time coupon bundles. A second Payment is a cardinality conflict.

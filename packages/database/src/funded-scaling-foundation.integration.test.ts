@@ -4,6 +4,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from
 import {
   authorizeDestructiveTestDatabase,
   createIsolatedTestDatabase,
+  insertChallengeCheckoutFixture,
   resetDatabaseTables,
 } from "./test-utils/index.js";
 import type { IsolatedTestDatabase } from "./test-utils/index.js";
@@ -88,13 +89,21 @@ describe("PostgreSQL Day 12 funded account and scaling persistence", () => {
                  $2, $2)`,
       [productId, CREATED_AT, sequence],
     );
+    const checkoutId = await insertChallengeCheckoutFixture(testDatabase, {
+      userId,
+      challengeProductId: productId,
+      productSnapshot: { version: 1 },
+      unitBaseAmount: "100.00000000",
+      unitFinalAmount: "100.00000000",
+      createdAt: CREATED_AT,
+    });
     await testDatabase.client.query(
       `INSERT INTO challenge_orders (
-         id, public_order_id, user_id, challenge_product_id, product_snapshot, base_amount,
+         id, public_order_id, checkout_id, user_id, challenge_product_id, product_snapshot, base_amount,
          final_amount, currency, code_application_type, status, created_at, updated_at
-       ) VALUES ($1, $2, $3, $4, '{"version":1}'::jsonb, '100.00000000',
-                 '100.00000000', 'USD', 'NONE', 'COMPLETED', $5, $5)`,
-      [orderId, `PF-D12-${sequence}`, userId, productId, CREATED_AT],
+       ) VALUES ($1, $2, $3, $4, $5, '{"version":1}'::jsonb, '100.00000000',
+                 '100.00000000', 'USD', 'NONE', 'COMPLETED', $6, $6)`,
+      [orderId, `PF-D12-${sequence}`, checkoutId, userId, productId, CREATED_AT],
     );
     await testDatabase.client.query(
       `INSERT INTO challenges (
@@ -199,8 +208,8 @@ describe("PostgreSQL Day 12 funded account and scaling persistence", () => {
     );
     expect(tables.rows.map((row) => row.table_name)).toEqual(DAY_12_TABLES);
     expect(tables.rows).toHaveLength(8);
-    expect(applicationTables.rows[0]?.count).toBe("69");
-    expect(migrations.rows[0]?.count).toBe("13");
+    expect(applicationTables.rows[0]?.count).toBe("71");
+    expect(migrations.rows[0]?.count).toBe("14");
   });
 
   it("matches every Day 12 column type, precision, nullability, and default", async () => {

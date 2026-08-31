@@ -289,8 +289,8 @@ A confirmed/received financial amount has been refunded through explicit provide
 Canonical:
 
 Payment CONFIRMED
-→ Challenge Order completes
-→ Challenge created exactly once
+→ ChallengeCheckout and all N child ChallengeOrders complete
+→ N Challenges are created exactly once
 
 Do not create Challenge at:
 
@@ -302,11 +302,12 @@ CONFIRMING
 Recommended:
 
 BEGIN
-→ lock Payment / ChallengeOrder
+→ lock User, Payment, ChallengeCheckout and child ChallengeOrders in stable ID order
 → verify CONFIRMED
+→ verify stored child count, owner, product and unit economics against the checkout
 → verify not already fulfilled
-→ create Challenge lineage
-→ create Phase 1 attempt/account
+→ create all N Challenge lineages
+→ create all N Phase 1 attempts/accounts
 → create ledger/accounting effects
 → affiliate commission if applicable
 → outbox
@@ -320,9 +321,7 @@ provider webhook
 worker retry
 manual reconciliation
 
-must produce:
-
-one Challenge
+must produce exactly the checkout quantity of Challenges with no duplicates.
 
 28. Challenge Price
 
@@ -3523,3 +3522,12 @@ When a financial edge case is not defined, especially the current Scaling Equity
 do not invent money
 resolve the business rule first
 then implement
+
+## Checkout payment cardinality
+
+A positive-total checkout has exactly one Payment/provider invoice; a zero-dollar completed checkout
+has zero Payments. A partial unique index rejects a second Challenge-purchase Payment. Terminal
+unsuccessful provider state ends the checkout and retry requires a new checkout. Payout concurrency
+remains one active request per FundedAccount, not per User. Challenge-purchase Payment authority is
+checkout-only; the legacy order relation exists only while 0013 performs its one-time historical
+backfill and is absent from the final schema.

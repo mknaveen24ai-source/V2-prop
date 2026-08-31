@@ -828,3 +828,9 @@ refund impact on lifetime count remains explicit TBD;
 payout uses separate outgoing PayoutProvider;
 
 all stale old tier ranges are removed from linked docs/tests.
+
+## Multi-account attribution
+
+Quantity N creates N child orders and N immutable AffiliateAttributions atomically. Replay duplicates
+none. Each child may later qualify as one purchase, so a bundle may later create N commissions; paid
+commission recognition remains future work.

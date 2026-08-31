@@ -3189,3 +3189,9 @@ and:
 server-authoritative behavior
 
 choose server authority.
+
+## Multi-account presentation
+
+Canonical copy is "Buy up to 10 accounts in one checkout." The one-product selector offers 1–10 but
+authenticated capacity may lower/block it. Show unit price, quantity, subtotal, discount, and total.
+One positive total proceeds to one invoice; zero completes without payment. Documentation only.

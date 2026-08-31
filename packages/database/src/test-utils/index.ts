@@ -1,6 +1,7 @@
 export {
   authorizeDestructiveTestDatabase,
   createIsolatedTestDatabase,
+  insertChallengeCheckoutFixture,
   resetDatabaseTables,
   UnsafeTestDatabaseError,
   verifyCurrentDatabase,
@@ -9,4 +10,5 @@ export type {
   DestructiveTestDatabaseAuthorization,
   IsolatedTestDatabase,
   IsolatedTestDatabaseOptions,
+  ChallengeCheckoutFixtureInput,
 } from "./isolated-test-database.js";

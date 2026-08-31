@@ -4,6 +4,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import {
   authorizeDestructiveTestDatabase,
   createIsolatedTestDatabase,
+  insertChallengeCheckoutFixture,
   resetDatabaseTables,
 } from "./test-utils/index.js";
 import type { IsolatedTestDatabase } from "./test-utils/index.js";
@@ -34,6 +35,7 @@ interface ProductValues {
 }
 
 interface OrderValues {
+  checkoutId?: string | null;
   id?: string;
   publicOrderId?: string;
   userId?: string | null;
@@ -125,17 +127,31 @@ describe("PostgreSQL commerce and challenge persistence", () => {
       challengeType: "TWO_STEP",
       productVersion: 1,
     };
+    const checkoutId =
+      values.checkoutId === undefined
+        ? await insertChallengeCheckoutFixture(testDatabase, {
+            userId: USER_ID,
+            challengeProductId: PRODUCT_ID,
+            productSnapshot: snapshot,
+            unitBaseAmount: "499.99000000",
+            unitDiscountAmount: "20.12500000",
+            unitFinalAmount: "479.86500000",
+            status: "AWAITING_PAYMENT",
+            createdAt: new Date(),
+          })
+        : values.checkoutId;
 
     await testDatabase.client.query(
       `INSERT INTO challenge_orders (
-         id, public_order_id, user_id, challenge_product_id, product_snapshot,
+         id, public_order_id, checkout_id, user_id, challenge_product_id, product_snapshot,
          base_amount, discount_amount, final_amount, currency, code_application_type,
          status, created_at, updated_at
-       ) VALUES ($1, $2, $3, $4, $5::jsonb, $6, $7, $8, $9, $10, $11,
+       ) VALUES ($1, $2, $3, $4, $5, $6::jsonb, $7, $8, $9, $10, $11, $12,
                  CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)`,
       [
         values.id ?? ORDER_ID,
         values.publicOrderId ?? "ORD-D5-0001",
+        checkoutId,
         values.userId === undefined ? USER_ID : values.userId,
         values.challengeProductId === undefined ? PRODUCT_ID : values.challengeProductId,
         JSON.stringify(snapshot),
@@ -316,6 +332,12 @@ describe("PostgreSQL commerce and challenge persistence", () => {
         is_nullable: "NO",
       },
       {
+        constraint_name: "challenge_orders_checkout_id_challenge_checkouts_id_fk",
+        delete_action: "NO ACTION",
+        update_action: "NO ACTION",
+        is_nullable: "NO",
+      },
+      {
         constraint_name: "challenge_orders_user_id_users_id_fk",
         delete_action: "NO ACTION",
         update_action: "NO ACTION",
@@ -434,13 +456,22 @@ describe("PostgreSQL commerce and challenge persistence", () => {
       challengeType: "TWO_STEP",
       productVersion: 1,
     };
+    const checkoutId = await insertChallengeCheckoutFixture(testDatabase, {
+      userId: USER_ID,
+      challengeProductId: PRODUCT_ID,
+      productSnapshot: snapshot,
+      unitBaseAmount: "499.99000000",
+      unitFinalAmount: "499.99000000",
+      status: "AWAITING_PAYMENT",
+      createdAt: new Date(),
+    });
     await testDatabase.client.query(
       `INSERT INTO challenge_orders (
-         id, public_order_id, user_id, challenge_product_id, product_snapshot,
+         id, public_order_id, checkout_id, user_id, challenge_product_id, product_snapshot,
          base_amount, final_amount, currency, code_application_type, status, created_at, updated_at
-       ) VALUES ($1, 'ORD-D5-DEFAULT', $2, $3, $4::jsonb, $5, $5, 'USD', 'NONE',
+       ) VALUES ($1, 'ORD-D5-DEFAULT', $2, $3, $4, $5::jsonb, $6, $6, 'USD', 'NONE',
                  'CREATED', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)`,
-      [ORDER_ID, USER_ID, PRODUCT_ID, JSON.stringify(snapshot), "499.99000000"],
+      [ORDER_ID, checkoutId, USER_ID, PRODUCT_ID, JSON.stringify(snapshot), "499.99000000"],
     );
     const saved = await testDatabase.client.query<{
       base_amount: string;
@@ -484,6 +515,10 @@ describe("PostgreSQL commerce and challenge persistence", () => {
     await expect(insertOrder({ challengeProductId: null })).rejects.toMatchObject({
       code: "23502",
     });
+    await expect(insertOrder({ checkoutId: MISSING_ORDER_ID })).rejects.toMatchObject({
+      code: "23503",
+    });
+    await expect(insertOrder({ checkoutId: null })).rejects.toMatchObject({ code: "23502" });
 
     const invalidOrders: OrderValues[] = [
       { status: "FREE_COMPLETED" },

@@ -12,14 +12,16 @@ import type {
   PaidOrderFulfillmentResult,
 } from "../application/index.js";
 import {
+  assertCheckoutCapacity,
   assertCouponApplicable,
   assertPaymentAuthorizesPaidOrder,
   buildProductSnapshot,
   calculateCouponPricing,
+  checkoutPricing,
   commerceError,
   priceWithoutDiscount,
   type ChallengeProductSnapshot,
-  type OrderPricing,
+  type CheckoutPricing,
 } from "../domain/index.js";
 
 interface IdempotencyRow extends Record<string, unknown> {
@@ -27,7 +29,6 @@ interface IdempotencyRow extends Record<string, unknown> {
   readonly status: string;
   readonly response_snapshot: JsonObject | null;
 }
-
 interface ProductRow extends Record<string, unknown> {
   readonly id: string;
   readonly product_version: number;
@@ -37,7 +38,6 @@ interface ProductRow extends Record<string, unknown> {
   readonly currency: string;
   readonly status: string;
 }
-
 interface CouponRow extends Record<string, unknown> {
   readonly id: string;
   readonly code_normalized: string;
@@ -52,108 +52,136 @@ interface CouponRow extends Record<string, unknown> {
   readonly reuse_policy: "ONE_TIME_PER_USER" | "REUSABLE";
   readonly version: string | bigint;
 }
-
 interface TextValueRow extends Record<string, unknown> {
   readonly value: string;
 }
-
 interface ExistsRow extends Record<string, unknown> {
   readonly exists: boolean;
 }
-
+interface CountRow extends Record<string, unknown> {
+  readonly count: number;
+}
+interface LimitsRow extends Record<string, unknown> {
+  readonly max_active_challenges_per_user: number;
+  readonly max_funded_accounts_per_user: number;
+}
 interface AffiliateRow extends Record<string, unknown> {
   readonly affiliate_code_id: string;
   readonly affiliate_id: string;
   readonly code_status: string;
   readonly profile_status: string;
 }
-
 interface PaymentAuthorityRow extends Record<string, unknown> {
   readonly status: string;
   readonly purpose: string;
-  readonly challenge_order_id: string | null;
+  readonly challenge_checkout_id: string | null;
 }
-
-interface OrderAuthorityRow extends Record<string, unknown> {
+interface CheckoutAuthorityRow extends Record<string, unknown> {
   readonly id: string;
   readonly user_id: string;
+  readonly challenge_product_id: string;
+  readonly quantity: number;
+  readonly unit_base_amount: string;
+  readonly unit_discount_amount: string;
+  readonly unit_final_amount: string;
   readonly status: string;
+  readonly total_final_amount: string;
+}
+interface ChildOrderRow extends Record<string, unknown> {
+  readonly id: string;
+  readonly public_order_id: string;
+  readonly checkout_id: string;
+  readonly user_id: string;
+  readonly challenge_product_id: string;
+  readonly base_amount: string;
+  readonly discount_amount: string;
   readonly final_amount: string;
+  readonly status: string;
   readonly product_snapshot: JsonObject;
+}
+interface UserRow extends Record<string, unknown> {
+  readonly id: string;
 }
 
 function bigintValue(value: string | bigint): bigint {
   return typeof value === "bigint" ? value : BigInt(value);
 }
 
-function productSnapshot(row: ProductRow, input: CreateChallengeOrderPersistenceInput) {
-  return buildProductSnapshot(
-    {
-      id: row.id,
-      productVersion: row.product_version,
-      challengeType: row.challenge_type,
-      accountSize: row.account_size,
-      basePrice: row.base_price,
-      currency: row.currency,
-      status: row.status,
-    },
-    input.ruleSnapshot,
-    input.ruleSnapshotVersion,
-  );
-}
-
 function parseChallengeSnapshot(value: unknown): ChallengeCreationResultSnapshot | undefined {
   if (value === undefined) return undefined;
-  if (value === null || typeof value !== "object" || Array.isArray(value)) {
+  if (value === null || typeof value !== "object" || Array.isArray(value))
     throw commerceError("STATE_CONFLICT", "Idempotency Challenge result is invalid");
-  }
   const row = value as Record<string, unknown>;
-  const fields = [
+  for (const field of [
     "challengeId",
     "challengeStatus",
     "phaseId",
     "attemptId",
     "tradingAccountId",
     "publicAccountId",
-  ] as const;
-  for (const field of fields) {
-    if (typeof row[field] !== "string") {
+  ] as const) {
+    if (typeof row[field] !== "string")
       throw commerceError("STATE_CONFLICT", "Idempotency Challenge result is incomplete");
-    }
   }
   return row as unknown as ChallengeCreationResultSnapshot;
 }
 
-function parseOrderResult(snapshot: JsonObject | null): ChallengeOrderCreationResult {
-  if (snapshot === null) {
-    throw commerceError("STATE_CONFLICT", "Idempotency response snapshot is missing");
-  }
-  const required = [
-    "orderId",
-    "publicOrderId",
+function parseCheckoutResult(snapshot: JsonObject | null): ChallengeOrderCreationResult {
+  if (snapshot === null || !Array.isArray(snapshot["orders"]))
+    throw commerceError("STATE_CONFLICT", "Checkout idempotency response snapshot is missing");
+  for (const field of [
+    "checkoutId",
+    "publicCheckoutId",
     "status",
-    "baseAmount",
-    "discountAmount",
-    "finalAmount",
+    "unitBaseAmount",
+    "unitDiscountAmount",
+    "unitFinalAmount",
+    "totalBaseAmount",
+    "totalDiscountAmount",
+    "totalFinalAmount",
     "currency",
     "promotionType",
-  ] as const;
-  for (const field of required) {
-    if (typeof snapshot[field] !== "string") {
-      throw commerceError("STATE_CONFLICT", "Idempotency response snapshot is incomplete");
-    }
+  ] as const) {
+    if (typeof snapshot[field] !== "string")
+      throw commerceError("STATE_CONFLICT", "Checkout idempotency response snapshot is incomplete");
   }
-  const challenge = parseChallengeSnapshot(snapshot["challenge"]);
+  if (typeof snapshot["quantity"] !== "number")
+    throw commerceError("STATE_CONFLICT", "Checkout quantity snapshot is invalid");
+  const orders = snapshot["orders"].map((value) => {
+    if (value === null || typeof value !== "object" || Array.isArray(value))
+      throw commerceError("STATE_CONFLICT", "Checkout child snapshot is invalid");
+    const row = value as Record<string, unknown>;
+    if (typeof row["orderId"] !== "string" || typeof row["publicOrderId"] !== "string")
+      throw commerceError("STATE_CONFLICT", "Checkout child snapshot is incomplete");
+    const challenge = parseChallengeSnapshot(row["challenge"]);
+    return Object.freeze({
+      orderId: row["orderId"] as ChallengeOrderId,
+      publicOrderId: row["publicOrderId"],
+      ...(challenge === undefined ? {} : { challenge }),
+    });
+  });
+  const first = orders[0];
+  if (first === undefined) throw commerceError("STATE_CONFLICT", "Checkout has no child snapshot");
   return Object.freeze({
-    orderId: snapshot["orderId"] as ChallengeOrderId,
-    publicOrderId: snapshot["publicOrderId"] as string,
-    status: snapshot["status"] as "CREATED" | "COMPLETED",
-    baseAmount: snapshot["baseAmount"] as string,
-    discountAmount: snapshot["discountAmount"] as string,
-    finalAmount: snapshot["finalAmount"] as string,
-    currency: snapshot["currency"] as "USD",
+    checkoutId: snapshot["checkoutId"] as string,
+    publicCheckoutId: snapshot["publicCheckoutId"] as string,
+    status: snapshot["status"] as "AWAITING_PAYMENT" | "COMPLETED",
+    quantity: snapshot["quantity"],
+    unitBaseAmount: snapshot["unitBaseAmount"] as string,
+    unitDiscountAmount: snapshot["unitDiscountAmount"] as string,
+    unitFinalAmount: snapshot["unitFinalAmount"] as string,
+    totalBaseAmount: snapshot["totalBaseAmount"] as string,
+    totalDiscountAmount: snapshot["totalDiscountAmount"] as string,
+    totalFinalAmount: snapshot["totalFinalAmount"] as string,
+    currency: "USD",
     promotionType: snapshot["promotionType"] as "NONE" | "COUPON" | "AFFILIATE",
-    ...(challenge === undefined ? {} : { challenge }),
+    orders,
+    orderId: first.orderId,
+    publicOrderId: first.publicOrderId,
+    baseAmount: snapshot["unitBaseAmount"] as string,
+    discountAmount: snapshot["unitDiscountAmount"] as string,
+    finalAmount: snapshot["totalFinalAmount"] as string,
+    ...(first.challenge === undefined ? {} : { challenge: first.challenge }),
   });
 }
 
@@ -167,10 +195,8 @@ async function appendOutbox(
   occurredAt: Date,
 ): Promise<void> {
   await transaction.query(
-    `INSERT INTO outbox_messages
-       (id, event_type, aggregate_type, aggregate_id, payload, created_at, available_at,
-        published_at, attempt_count)
-     VALUES ($1, $2, $3, $4, $5::jsonb, $6, $6, NULL, 0)`,
+    `INSERT INTO outbox_messages (id,event_type,aggregate_type,aggregate_id,payload,created_at,available_at,published_at,attempt_count)
+     VALUES ($1,$2,$3,$4,$5::jsonb,$6,$6,NULL,0)`,
     [id, eventType, aggregateType, aggregateId, JSON.stringify(payload), occurredAt],
   );
 }
@@ -202,9 +228,101 @@ function validateStoredProductSnapshot(value: JsonObject): ChallengeProductSnaps
     Array.isArray(value["ruleSnapshot"]) ||
     typeof value["ruleSnapshotVersion"] !== "number"
   ) {
-    throw commerceError("STATE_CONFLICT", "ChallengeOrder product snapshot is invalid");
+    throw commerceError("STATE_CONFLICT", "ChallengeCheckout product snapshot is invalid");
   }
   return value as ChallengeProductSnapshot;
+}
+
+async function lockUser(transaction: DatabaseTransaction, userId: string): Promise<void> {
+  const result = await transaction.query<UserRow>("SELECT id FROM users WHERE id = $1 FOR UPDATE", [
+    userId,
+  ]);
+  if (result.rows[0] === undefined) throw commerceError("USER_NOT_FOUND", "User was not found");
+}
+
+async function capacityFacts(transaction: DatabaseTransaction, userId: string) {
+  const limitsResult = await transaction.query<LimitsRow>(
+    "SELECT max_active_challenges_per_user,max_funded_accounts_per_user FROM platform_limits WHERE id = 1",
+    [],
+  );
+  const limits = limitsResult.rows[0];
+  if (limits === undefined || limitsResult.rows.length !== 1)
+    throw commerceError(
+      "PLATFORM_LIMITS_UNAVAILABLE",
+      "Authoritative platform limits are unavailable",
+    );
+  const challenges = await transaction.query<CountRow>(
+    "SELECT COUNT(*)::int AS count FROM challenges WHERE user_id=$1 AND status IN ('PENDING_ACTIVATION','ACTIVE','PENDING_ADMIN_REVIEW','HELD','RESET_PENDING')",
+    [userId],
+  );
+  const reservations = await transaction.query<CountRow>(
+    "SELECT COALESCE(SUM(quantity),0)::int AS count FROM challenge_checkouts WHERE user_id=$1 AND status='AWAITING_PAYMENT'",
+    [userId],
+  );
+  const funded = await transaction.query<CountRow>(
+    "SELECT COUNT(*)::int AS count FROM funded_accounts WHERE user_id=$1 AND status IN ('PENDING_MODE_SELECTION','PENDING_ACTIVATION','ACTIVE','PAYOUT_LOCKED','SCALING_REVIEW','HELD','RESET_PENDING')",
+    [userId],
+  );
+  return {
+    challengeCap: limits.max_active_challenges_per_user,
+    fundedCap: limits.max_funded_accounts_per_user,
+    openChallengeCount: challenges.rows[0]?.count ?? 0,
+    reservedChallengeSlots: reservations.rows[0]?.count ?? 0,
+    activeFundedCount: funded.rows[0]?.count ?? 0,
+  };
+}
+
+function productSnapshot(row: ProductRow, input: CreateChallengeOrderPersistenceInput) {
+  return buildProductSnapshot(
+    {
+      id: row.id,
+      productVersion: row.product_version,
+      challengeType: row.challenge_type,
+      accountSize: row.account_size,
+      basePrice: row.base_price,
+      currency: row.currency,
+      status: row.status,
+    },
+    input.ruleSnapshot,
+    input.ruleSnapshotVersion,
+  );
+}
+
+async function loadAndValidateCheckoutChildren(
+  transaction: DatabaseTransaction,
+  checkout: CheckoutAuthorityRow,
+): Promise<readonly ChildOrderRow[]> {
+  const result = await transaction.query<ChildOrderRow>(
+    `SELECT id,public_order_id,checkout_id,user_id,challenge_product_id,base_amount,
+            discount_amount,final_amount,status,product_snapshot
+       FROM challenge_orders
+      WHERE checkout_id=$1
+      ORDER BY id
+      FOR UPDATE`,
+    [checkout.id],
+  );
+  if (result.rows.length !== checkout.quantity) {
+    throw commerceError(
+      "STATE_CONFLICT",
+      "ChallengeCheckout child count does not match its persisted quantity",
+    );
+  }
+  for (const child of result.rows) {
+    if (
+      child.checkout_id !== checkout.id ||
+      child.user_id !== checkout.user_id ||
+      child.challenge_product_id !== checkout.challenge_product_id ||
+      child.base_amount !== checkout.unit_base_amount ||
+      child.discount_amount !== checkout.unit_discount_amount ||
+      child.final_amount !== checkout.unit_final_amount
+    ) {
+      throw commerceError(
+        "STATE_CONFLICT",
+        "ChallengeCheckout child does not match its authoritative checkout",
+      );
+    }
+  }
+  return result.rows;
 }
 
 export class DrizzleCommercePersistence
@@ -216,44 +334,36 @@ export class DrizzleCommercePersistence
     input: CreateChallengeOrderPersistenceInput,
   ): Promise<ChallengeOrderCreationResult> {
     return withTransaction(this.database.pool, async (transaction) => {
+      await lockUser(transaction, input.userId);
       const claimed = await transaction.query(
-        `INSERT INTO idempotency_records
-           (scope, idempotency_key, actor_type, actor_id, request_fingerprint, status,
-            created_at, updated_at)
-         VALUES ('CHALLENGE_ORDER_CREATE', $1, 'USER', $2, $3, 'IN_PROGRESS', $4, $4)
-         ON CONFLICT (scope, idempotency_key) DO NOTHING`,
+        `INSERT INTO idempotency_records (scope,idempotency_key,actor_type,actor_id,request_fingerprint,status,created_at,updated_at)
+         VALUES ('CHALLENGE_CHECKOUT_CREATE',$1,'USER',$2,$3,'IN_PROGRESS',$4,$4)
+         ON CONFLICT (scope,idempotency_key) DO NOTHING`,
         [input.idempotencyOperationKey, input.userId, input.requestFingerprint, input.createdAt],
       );
       if (claimed.rowCount === 0) {
         const replayResult = await transaction.query<IdempotencyRow>(
-          `SELECT request_fingerprint, status, response_snapshot
-             FROM idempotency_records
-            WHERE scope = 'CHALLENGE_ORDER_CREATE' AND idempotency_key = $1
-            FOR UPDATE`,
+          "SELECT request_fingerprint,status,response_snapshot FROM idempotency_records WHERE scope='CHALLENGE_CHECKOUT_CREATE' AND idempotency_key=$1 FOR UPDATE",
           [input.idempotencyOperationKey],
         );
         const replay = replayResult.rows[0];
-        if (replay === undefined || replay.request_fingerprint !== input.requestFingerprint) {
+        if (replay === undefined || replay.request_fingerprint !== input.requestFingerprint)
           throw commerceError("IDEMPOTENCY_CONFLICT", "Idempotency key payload differs");
-        }
-        if (replay.status !== "COMPLETED") {
+        if (replay.status !== "COMPLETED")
           throw commerceError("STATE_CONFLICT", "Checkout idempotency operation is incomplete");
-        }
-        return parseOrderResult(replay.response_snapshot);
+        return parseCheckoutResult(replay.response_snapshot);
       }
 
+      assertCheckoutCapacity(input.quantity, await capacityFacts(transaction, input.userId));
       const productResult = await transaction.query<ProductRow>(
-        `SELECT id, product_version, challenge_type, account_size, base_price, currency, status
-           FROM challenge_products
-          WHERE id = $1`,
+        "SELECT id,product_version,challenge_type,account_size,base_price,currency,status FROM challenge_products WHERE id=$1",
         [input.challengeProductId],
       );
       const product = productResult.rows[0];
-      if (product === undefined) {
+      if (product === undefined)
         throw commerceError("CHALLENGE_PRODUCT_NOT_FOUND", "Challenge product was not found");
-      }
       const snapshot = productSnapshot(product, input);
-      let pricing: OrderPricing = priceWithoutDiscount(snapshot.basePrice);
+      let unitPricing = priceWithoutDiscount(snapshot.basePrice);
       let promotionType: "NONE" | "COUPON" | "AFFILIATE" = "NONE";
       let coupon: CouponRow | undefined;
       let affiliate: AffiliateRow | undefined;
@@ -261,28 +371,26 @@ export class DrizzleCommercePersistence
       if (input.couponCodeNormalized !== null) {
         promotionType = "COUPON";
         const couponResult = await transaction.query<CouponRow>(
-          `SELECT id, code_normalized, discount_type, discount_value, minimum_purchase_amount,
-                  active, starts_at, expires_at, global_usage_limit, usage_count, reuse_policy,
-                  version
-             FROM coupons
-            WHERE code_normalized = $1
-            FOR UPDATE`,
+          "SELECT id,code_normalized,discount_type,discount_value,minimum_purchase_amount,active,starts_at,expires_at,global_usage_limit,usage_count,reuse_policy,version FROM coupons WHERE code_normalized=$1 FOR UPDATE",
           [input.couponCodeNormalized],
         );
         coupon = couponResult.rows[0];
         if (coupon === undefined) throw commerceError("COUPON_NOT_FOUND", "Coupon was not found");
+        if (coupon.reuse_policy === "ONE_TIME_PER_USER" && input.quantity !== 1)
+          throw commerceError(
+            "COUPON_QUANTITY_INVALID",
+            "One-time-per-user coupons require quantity 1",
+          );
         const types = await transaction.query<TextValueRow>(
-          "SELECT challenge_type AS value FROM coupon_challenge_types WHERE coupon_id = $1",
+          "SELECT challenge_type AS value FROM coupon_challenge_types WHERE coupon_id=$1",
           [coupon.id],
         );
         const sizes = await transaction.query<TextValueRow>(
-          "SELECT account_size::text AS value FROM coupon_account_sizes WHERE coupon_id = $1",
+          "SELECT account_size::text AS value FROM coupon_account_sizes WHERE coupon_id=$1",
           [coupon.id],
         );
         const prior = await transaction.query<ExistsRow>(
-          `SELECT EXISTS (
-             SELECT 1 FROM coupon_redemptions WHERE coupon_id = $1 AND user_id = $2
-           ) AS exists`,
+          "SELECT EXISTS (SELECT 1 FROM coupon_redemptions WHERE coupon_id=$1 AND user_id=$2) AS exists",
           [coupon.id, input.userId],
         );
         assertCouponApplicable({
@@ -291,7 +399,7 @@ export class DrizzleCommercePersistence
           expiresAt: coupon.expires_at,
           globalUsageLimit:
             coupon.global_usage_limit === null ? null : bigintValue(coupon.global_usage_limit),
-          usageCount: bigintValue(coupon.usage_count),
+          usageCount: bigintValue(coupon.usage_count) + BigInt(input.quantity - 1),
           reusePolicy: coupon.reuse_policy,
           minimumPurchaseAmount: coupon.minimum_purchase_amount,
           applicableChallengeTypes: types.rows.map((row) => row.value),
@@ -302,7 +410,7 @@ export class DrizzleCommercePersistence
           alreadyRedeemedByUser: prior.rows[0]?.exists ?? false,
           evaluatedAt: input.createdAt,
         });
-        pricing = calculateCouponPricing(
+        unitPricing = calculateCouponPricing(
           snapshot.basePrice,
           coupon.discount_type,
           coupon.discount_value,
@@ -310,202 +418,283 @@ export class DrizzleCommercePersistence
       } else if (input.affiliateCodeNormalized !== null) {
         promotionType = "AFFILIATE";
         const affiliateResult = await transaction.query<AffiliateRow>(
-          `SELECT c.id AS affiliate_code_id, c.affiliate_id, c.status AS code_status,
-                  p.status AS profile_status
-             FROM affiliate_codes c
-             JOIN affiliate_profiles p ON p.id = c.affiliate_id
-            WHERE c.code_normalized = $1
-            FOR SHARE OF c, p`,
+          "SELECT c.id AS affiliate_code_id,c.affiliate_id,c.status AS code_status,p.status AS profile_status FROM affiliate_codes c JOIN affiliate_profiles p ON p.id=c.affiliate_id WHERE c.code_normalized=$1 FOR SHARE OF c,p",
           [input.affiliateCodeNormalized],
         );
         affiliate = affiliateResult.rows[0];
-        if (affiliate === undefined) {
+        if (affiliate === undefined)
           throw commerceError("AFFILIATE_CODE_NOT_FOUND", "Affiliate code was not found");
-        }
-        if (affiliate.code_status !== "ACTIVE") {
+        if (affiliate.code_status !== "ACTIVE")
           throw commerceError("AFFILIATE_CODE_INACTIVE", "Affiliate code is inactive");
-        }
-        if (affiliate.profile_status !== "ACTIVE") {
+        if (affiliate.profile_status !== "ACTIVE")
           throw commerceError("AFFILIATE_PROFILE_INACTIVE", "Affiliate profile is inactive");
-        }
       }
 
+      const pricing: CheckoutPricing = checkoutPricing(unitPricing, input.quantity);
       const zeroDollar = pricing.finalAmount === "0.00000000";
-      const orderStatus = zeroDollar ? "COMPLETED" : "CREATED";
+      const checkoutStatus = zeroDollar ? "COMPLETED" : "AWAITING_PAYMENT";
       await transaction.query(
-        `INSERT INTO challenge_orders
-           (id, public_order_id, user_id, challenge_product_id, product_snapshot,
-            base_amount, discount_amount, final_amount, currency, code_application_type,
-            status, created_at, updated_at, completed_at, version)
-         VALUES ($1, $2, $3, $4, $5::jsonb, $6, $7, $8, 'USD', $9, $10, $11, $11, $12, 0)`,
+        `INSERT INTO challenge_checkouts (id,public_checkout_id,user_id,challenge_product_id,product_snapshot,quantity,unit_base_amount,unit_discount_amount,unit_final_amount,total_base_amount,total_discount_amount,total_final_amount,currency,code_application_type,status,idempotency_key,request_fingerprint,created_at,updated_at,completed_at,version)
+         VALUES ($1,$2,$3,$4,$5::jsonb,$6,$7,$8,$9,$10,$11,$12,'USD',$13,$14,$15,$16,$17,$17,$18,0)`,
         [
-          input.orderId,
-          input.publicOrderId,
+          input.checkoutId,
+          input.publicCheckoutId,
           input.userId,
           input.challengeProductId,
           JSON.stringify(snapshot),
+          input.quantity,
+          pricing.unitBaseAmount,
+          pricing.unitDiscountAmount,
+          pricing.unitFinalAmount,
           pricing.baseAmount,
           pricing.discountAmount,
           pricing.finalAmount,
           promotionType,
-          orderStatus,
+          checkoutStatus,
+          input.idempotencyOperationKey,
+          input.requestFingerprint,
           input.createdAt,
           zeroDollar ? input.createdAt : null,
         ],
       );
       await appendOutbox(
         transaction,
-        input.outboxMessageIds[0],
-        "ChallengeOrderCreated",
-        "ChallengeOrder",
-        input.orderId,
+        input.checkoutOutboxMessageId,
+        "ChallengeCheckoutCreated",
+        "ChallengeCheckout",
+        input.checkoutId,
         {
-          orderId: input.orderId,
-          publicOrderId: input.publicOrderId,
+          checkoutId: input.checkoutId,
+          publicCheckoutId: input.publicCheckoutId,
           userId: input.userId,
-          status: orderStatus,
+          quantity: input.quantity,
+          status: checkoutStatus,
           promotionType,
-          baseAmount: pricing.baseAmount,
-          discountAmount: pricing.discountAmount,
-          finalAmount: pricing.finalAmount,
+          totalFinalAmount: pricing.finalAmount,
           currency: "USD",
           createdAt: input.createdAt.toISOString(),
         },
         input.createdAt,
       );
 
-      if (coupon !== undefined) {
-        const snapshotPayload: JsonObject = {
-          couponId: coupon.id,
-          codeNormalized: coupon.code_normalized,
-          codeUsed: input.couponCodeUsed ?? coupon.code_normalized,
-          discountType: coupon.discount_type,
-          discountValue: coupon.discount_value,
-          minimumPurchaseAmount: coupon.minimum_purchase_amount,
-          reusePolicy: coupon.reuse_policy,
-          globalUsageLimit:
-            coupon.global_usage_limit === null
-              ? null
-              : bigintValue(coupon.global_usage_limit).toString(),
-          challengeType: snapshot.challengeType,
-          accountSize: snapshot.accountSize,
-          baseAmount: pricing.baseAmount,
-          discountAmount: pricing.discountAmount,
-          finalAmount: pricing.finalAmount,
-          couponVersion: bigintValue(coupon.version).toString(),
-          redeemedAt: input.createdAt.toISOString(),
-        };
+      for (const child of input.children) {
+        const orderStatus = zeroDollar ? "COMPLETED" : "AWAITING_PAYMENT";
         await transaction.query(
-          `INSERT INTO coupon_redemptions
-             (id, coupon_id, user_id, challenge_order_id, base_amount, discount_amount,
-              final_amount, coupon_snapshot, redeemed_at)
-           VALUES ($1, $2, $3, $4, $5, $6, $7, $8::jsonb, $9)`,
+          `INSERT INTO challenge_orders (id,public_order_id,checkout_id,user_id,challenge_product_id,product_snapshot,base_amount,discount_amount,final_amount,currency,code_application_type,status,created_at,updated_at,completed_at,version)
+           VALUES ($1,$2,$3,$4,$5,$6::jsonb,$7,$8,$9,'USD',$10,$11,$12,$12,$13,0)`,
           [
-            input.redemptionId,
-            coupon.id,
+            child.orderId,
+            child.publicOrderId,
+            input.checkoutId,
             input.userId,
-            input.orderId,
-            pricing.baseAmount,
-            pricing.discountAmount,
-            pricing.finalAmount,
-            JSON.stringify(snapshotPayload),
+            input.challengeProductId,
+            JSON.stringify(snapshot),
+            pricing.unitBaseAmount,
+            pricing.unitDiscountAmount,
+            pricing.unitFinalAmount,
+            promotionType,
+            orderStatus,
             input.createdAt,
+            zeroDollar ? input.createdAt : null,
           ],
         );
-        const consumed = await transaction.query(
-          `UPDATE coupons
-              SET usage_count = usage_count + 1, version = version + 1, updated_at = $2
-            WHERE id = $1
-              AND (global_usage_limit IS NULL OR usage_count < global_usage_limit)`,
-          [coupon.id, input.createdAt],
-        );
-        if (consumed.rowCount !== 1) {
-          throw commerceError("COUPON_USAGE_EXCEEDED", "Coupon global usage limit is exhausted");
-        }
         await appendOutbox(
           transaction,
-          input.outboxMessageIds[1],
-          "CouponRedeemed",
-          "Coupon",
-          coupon.id,
+          child.orderOutboxMessageId,
+          "ChallengeOrderCreated",
+          "ChallengeOrder",
+          child.orderId,
           {
-            couponId: coupon.id,
-            redemptionId: input.redemptionId,
-            orderId: input.orderId,
+            orderId: child.orderId,
+            checkoutId: input.checkoutId,
+            publicOrderId: child.publicOrderId,
             userId: input.userId,
+            status: orderStatus,
+            baseAmount: pricing.unitBaseAmount,
+            discountAmount: pricing.unitDiscountAmount,
+            finalAmount: pricing.unitFinalAmount,
+            currency: "USD",
+            createdAt: input.createdAt.toISOString(),
+          },
+          input.createdAt,
+        );
+
+        if (coupon !== undefined) {
+          const couponSnapshot: JsonObject = {
+            couponId: coupon.id,
+            codeNormalized: coupon.code_normalized,
+            codeUsed: input.couponCodeUsed ?? coupon.code_normalized,
+            discountType: coupon.discount_type,
+            discountValue: coupon.discount_value,
+            minimumPurchaseAmount: coupon.minimum_purchase_amount,
+            reusePolicy: coupon.reuse_policy,
+            challengeType: snapshot.challengeType,
+            accountSize: snapshot.accountSize,
+            baseAmount: pricing.unitBaseAmount,
+            discountAmount: pricing.unitDiscountAmount,
+            finalAmount: pricing.unitFinalAmount,
+            couponVersion: bigintValue(coupon.version).toString(),
             redeemedAt: input.createdAt.toISOString(),
-          },
-          input.createdAt,
-        );
-      }
-
-      if (affiliate !== undefined) {
-        await transaction.query(
-          `INSERT INTO affiliate_attributions
-             (id, affiliate_id, affiliate_code_id, challenge_order_id, buyer_user_id,
-              code_used, attributed_at)
-           VALUES ($1, $2, $3, $4, $5, $6, $7)`,
-          [
-            input.attributionId,
-            affiliate.affiliate_id,
-            affiliate.affiliate_code_id,
-            input.orderId,
-            input.userId,
-            input.affiliateCodeUsed ?? input.affiliateCodeNormalized,
+          };
+          await transaction.query(
+            "INSERT INTO coupon_redemptions (id,coupon_id,user_id,challenge_order_id,base_amount,discount_amount,final_amount,coupon_snapshot,redeemed_at) VALUES ($1,$2,$3,$4,$5,$6,$7,$8::jsonb,$9)",
+            [
+              child.redemptionId,
+              coupon.id,
+              input.userId,
+              child.orderId,
+              pricing.unitBaseAmount,
+              pricing.unitDiscountAmount,
+              pricing.unitFinalAmount,
+              JSON.stringify(couponSnapshot),
+              input.createdAt,
+            ],
+          );
+          await appendOutbox(
+            transaction,
+            child.promotionOutboxMessageId,
+            "CouponRedeemed",
+            "Coupon",
+            coupon.id,
+            {
+              couponId: coupon.id,
+              redemptionId: child.redemptionId,
+              orderId: child.orderId,
+              checkoutId: input.checkoutId,
+              userId: input.userId,
+              redeemedAt: input.createdAt.toISOString(),
+            },
             input.createdAt,
-          ],
-        );
-        await appendOutbox(
-          transaction,
-          input.outboxMessageIds[1],
-          "AffiliateAttributed",
-          "Affiliate",
-          affiliate.affiliate_id,
-          {
-            attributionId: input.attributionId,
-            affiliateId: affiliate.affiliate_id,
-            affiliateCodeId: affiliate.affiliate_code_id,
-            orderId: input.orderId,
-            buyerUserId: input.userId,
-            codeUsed: input.affiliateCodeUsed ?? input.affiliateCodeNormalized,
-            attributedAt: input.createdAt.toISOString(),
-          },
-          input.createdAt,
-        );
+          );
+        }
+        if (affiliate !== undefined) {
+          await transaction.query(
+            "INSERT INTO affiliate_attributions (id,affiliate_id,affiliate_code_id,challenge_order_id,buyer_user_id,code_used,attributed_at) VALUES ($1,$2,$3,$4,$5,$6,$7)",
+            [
+              child.attributionId,
+              affiliate.affiliate_id,
+              affiliate.affiliate_code_id,
+              child.orderId,
+              input.userId,
+              input.affiliateCodeUsed ?? input.affiliateCodeNormalized,
+              input.createdAt,
+            ],
+          );
+          await appendOutbox(
+            transaction,
+            child.promotionOutboxMessageId,
+            "AffiliateAttributed",
+            "Affiliate",
+            affiliate.affiliate_id,
+            {
+              attributionId: child.attributionId,
+              affiliateId: affiliate.affiliate_id,
+              affiliateCodeId: affiliate.affiliate_code_id,
+              orderId: child.orderId,
+              checkoutId: input.checkoutId,
+              buyerUserId: input.userId,
+              codeUsed: input.affiliateCodeUsed ?? input.affiliateCodeNormalized,
+              attributedAt: input.createdAt.toISOString(),
+            },
+            input.createdAt,
+          );
+        }
       }
 
-      const challenge = zeroDollar
-        ? await input.createChallenge(
-            challengeCreationTransactionForDatabaseTransaction(transaction),
-            challengeSpec(input.orderId, input.userId, snapshot),
-          )
-        : undefined;
+      if (coupon !== undefined) {
+        const consumed = await transaction.query(
+          "UPDATE coupons SET usage_count=usage_count+$2,version=version+1,updated_at=$3 WHERE id=$1 AND (global_usage_limit IS NULL OR usage_count+$2<=global_usage_limit)",
+          [coupon.id, input.quantity, input.createdAt],
+        );
+        if (consumed.rowCount !== 1)
+          throw commerceError("COUPON_USAGE_EXCEEDED", "Coupon global usage limit is exhausted");
+      }
+      const persistedCheckout: CheckoutAuthorityRow = {
+        id: input.checkoutId,
+        user_id: input.userId,
+        challenge_product_id: input.challengeProductId,
+        quantity: input.quantity,
+        unit_base_amount: pricing.unitBaseAmount,
+        unit_discount_amount: pricing.unitDiscountAmount,
+        unit_final_amount: pricing.unitFinalAmount,
+        status: checkoutStatus,
+        total_final_amount: pricing.finalAmount,
+      };
+      const authoritativeChildren = await loadAndValidateCheckoutChildren(
+        transaction,
+        persistedCheckout,
+      );
+      const orderResults: Array<{
+        orderId: ChallengeOrderId;
+        publicOrderId: string;
+        challenge?: ChallengeCreationResultSnapshot;
+      }> = [];
+      for (const child of authoritativeChildren) {
+        const challenge = zeroDollar
+          ? await input.createChallenge(
+              challengeCreationTransactionForDatabaseTransaction(transaction),
+              challengeSpec(
+                child.id,
+                child.user_id,
+                validateStoredProductSnapshot(child.product_snapshot),
+              ),
+            )
+          : undefined;
+        orderResults.push(
+          Object.freeze({
+            orderId: child.id as ChallengeOrderId,
+            publicOrderId: child.public_order_id,
+            ...(challenge === undefined ? {} : { challenge }),
+          }),
+        );
+      }
+      const firstOrder = orderResults[0];
+      if (firstOrder === undefined)
+        throw commerceError("STATE_CONFLICT", "Checkout has no child order");
       const result: ChallengeOrderCreationResult = Object.freeze({
-        orderId: input.orderId,
-        publicOrderId: input.publicOrderId,
-        status: orderStatus,
-        baseAmount: pricing.baseAmount,
-        discountAmount: pricing.discountAmount,
-        finalAmount: pricing.finalAmount,
+        checkoutId: input.checkoutId,
+        publicCheckoutId: input.publicCheckoutId,
+        status: checkoutStatus,
+        quantity: input.quantity,
+        unitBaseAmount: pricing.unitBaseAmount,
+        unitDiscountAmount: pricing.unitDiscountAmount,
+        unitFinalAmount: pricing.unitFinalAmount,
+        totalBaseAmount: pricing.baseAmount,
+        totalDiscountAmount: pricing.discountAmount,
+        totalFinalAmount: pricing.finalAmount,
         currency: "USD",
         promotionType,
-        ...(challenge === undefined ? {} : { challenge }),
+        orders: Object.freeze(orderResults),
+        orderId: firstOrder.orderId,
+        publicOrderId: firstOrder.publicOrderId,
+        baseAmount: pricing.unitBaseAmount,
+        discountAmount: pricing.unitDiscountAmount,
+        finalAmount: pricing.finalAmount,
+        ...(firstOrder.challenge === undefined ? {} : { challenge: firstOrder.challenge }),
       });
       await transaction.query(
-        `UPDATE idempotency_records
-            SET status = 'COMPLETED', result_reference_type = 'ChallengeOrder',
-                result_reference_id = $2, response_snapshot = $3::jsonb, updated_at = $4
-          WHERE scope = 'CHALLENGE_ORDER_CREATE' AND idempotency_key = $1`,
-        [input.idempotencyOperationKey, input.orderId, JSON.stringify(result), input.createdAt],
+        "UPDATE idempotency_records SET status='COMPLETED',result_reference_type='ChallengeCheckout',result_reference_id=$2,response_snapshot=$3::jsonb,updated_at=$4 WHERE scope='CHALLENGE_CHECKOUT_CREATE' AND idempotency_key=$1",
+        [input.idempotencyOperationKey, input.checkoutId, JSON.stringify(result), input.createdAt],
       );
       return result;
     });
   }
 
-  fulfillPaidOrder(input: FulfillPaidOrderPersistenceInput): Promise<PaidOrderFulfillmentResult> {
+  async fulfillPaidOrder(
+    input: FulfillPaidOrderPersistenceInput,
+  ): Promise<PaidOrderFulfillmentResult> {
+    const ownerResult = await this.database.query<UserRow>(
+      "SELECT user_id AS id FROM challenge_checkouts WHERE id=$1",
+      [input.checkoutId],
+    );
+    const userId = ownerResult.rows[0]?.id;
+    if (userId === undefined)
+      throw commerceError("CHALLENGE_CHECKOUT_NOT_FOUND", "ChallengeCheckout was not found");
     return withTransaction(this.database.pool, async (transaction) => {
+      await lockUser(transaction, userId);
+      await capacityFacts(transaction, userId);
       const paymentResult = await transaction.query<PaymentAuthorityRow>(
-        `SELECT status, purpose, challenge_order_id FROM payments WHERE id = $1 FOR UPDATE`,
+        "SELECT status,purpose,challenge_checkout_id FROM payments WHERE id=$1 FOR UPDATE",
         [input.paymentId],
       );
       const payment = paymentResult.rows[0];
@@ -515,42 +704,67 @@ export class DrizzleCommercePersistence
           : {
               status: payment.status,
               purpose: payment.purpose,
-              challengeOrderId: payment.challenge_order_id,
+              challengeCheckoutId: payment.challenge_checkout_id,
             },
-        input.orderId,
+        input.checkoutId,
       );
-      const orderResult = await transaction.query<OrderAuthorityRow>(
-        `SELECT id, user_id, status, final_amount, product_snapshot
-           FROM challenge_orders WHERE id = $1 FOR UPDATE`,
-        [input.orderId],
+      const checkoutResult = await transaction.query<CheckoutAuthorityRow>(
+        "SELECT id,user_id,challenge_product_id,quantity,unit_base_amount,unit_discount_amount,unit_final_amount,status,total_final_amount FROM challenge_checkouts WHERE id=$1 FOR UPDATE",
+        [input.checkoutId],
       );
-      const order = orderResult.rows[0];
-      if (order === undefined) {
-        throw commerceError("CHALLENGE_ORDER_NOT_FOUND", "ChallengeOrder was not found");
-      }
-      if (order.final_amount === "0.00000000") {
-        throw commerceError("CHALLENGE_ORDER_NOT_PAYABLE", "Zero-dollar order needs no Payment");
-      }
-      if (order.status !== "CREATED" && order.status !== "COMPLETED") {
-        throw commerceError("CHALLENGE_ORDER_STATE_INVALID", "ChallengeOrder cannot be fulfilled");
-      }
-      if (order.status === "CREATED") {
-        const completed = await transaction.query(
-          `UPDATE challenge_orders
-              SET status = 'COMPLETED', completed_at = $2, updated_at = $2, version = version + 1
-            WHERE id = $1 AND status = 'CREATED'`,
-          [input.orderId, input.fulfilledAt],
+      const checkout = checkoutResult.rows[0];
+      if (checkout === undefined)
+        throw commerceError("CHALLENGE_CHECKOUT_NOT_FOUND", "ChallengeCheckout was not found");
+      if (checkout.total_final_amount === "0.00000000")
+        throw commerceError(
+          "CHALLENGE_CHECKOUT_NOT_PAYABLE",
+          "Zero-dollar checkout needs no Payment",
         );
-        if (completed.rowCount !== 1) {
-          throw commerceError("RESOURCE_VERSION_CONFLICT", "ChallengeOrder state changed");
-        }
+      if (checkout.status !== "AWAITING_PAYMENT" && checkout.status !== "COMPLETED")
+        throw commerceError(
+          "CHALLENGE_CHECKOUT_STATE_INVALID",
+          "ChallengeCheckout cannot be fulfilled",
+        );
+      const children = await loadAndValidateCheckoutChildren(transaction, checkout);
+      const orders = [];
+      for (const order of children) {
+        if (order.status !== "AWAITING_PAYMENT" && order.status !== "COMPLETED")
+          throw commerceError("STATE_CONFLICT", "ChallengeCheckout child order is incompatible");
+        if (order.status === "AWAITING_PAYMENT")
+          await transaction.query(
+            "UPDATE challenge_orders SET status='COMPLETED',completed_at=$2,updated_at=$2,version=version+1 WHERE id=$1 AND status='AWAITING_PAYMENT'",
+            [order.id, input.fulfilledAt],
+          );
+        const challenge = await input.createChallenge(
+          challengeCreationTransactionForDatabaseTransaction(transaction),
+          challengeSpec(
+            order.id,
+            order.user_id,
+            validateStoredProductSnapshot(order.product_snapshot),
+          ),
+        );
+        orders.push(
+          Object.freeze({
+            orderId: order.id as ChallengeOrderId,
+            publicOrderId: order.public_order_id,
+            challenge,
+          }),
+        );
       }
-      const snapshot = validateStoredProductSnapshot(order.product_snapshot);
-      const challenge = await input.createChallenge(
-        challengeCreationTransactionForDatabaseTransaction(transaction),
-        challengeSpec(order.id, order.user_id, snapshot),
-      );
-      return Object.freeze({ orderId: input.orderId, status: "COMPLETED", challenge });
+      if (checkout.status === "AWAITING_PAYMENT")
+        await transaction.query(
+          "UPDATE challenge_checkouts SET status='COMPLETED',completed_at=$2,updated_at=$2,version=version+1 WHERE id=$1 AND status='AWAITING_PAYMENT'",
+          [input.checkoutId, input.fulfilledAt],
+        );
+      const firstOrder = orders[0];
+      if (firstOrder === undefined)
+        throw commerceError("STATE_CONFLICT", "Checkout has no child order");
+      return Object.freeze({
+        checkoutId: input.checkoutId,
+        status: "COMPLETED",
+        orders: Object.freeze(orders),
+        challenge: firstOrder.challenge,
+      });
     });
   }
 }

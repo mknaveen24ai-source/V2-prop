@@ -169,19 +169,41 @@ describe("Drizzle Funded persistence against PostgreSQL", () => {
       readonly kycUserId?: string;
     } = {},
   ) {
+    const checkoutId = randomUUID();
     const orderId = randomUUID();
     const challengeId = randomUUID();
     const ownerId = options.ownerId ?? USER_ID;
     await testDatabase.client.query(
+      `INSERT INTO challenge_checkouts
+         (id, public_checkout_id, user_id, challenge_product_id, product_snapshot, quantity,
+          unit_base_amount, unit_discount_amount, unit_final_amount, total_base_amount,
+          total_discount_amount, total_final_amount, currency, code_application_type, status,
+          idempotency_key, request_fingerprint, created_at, updated_at, completed_at, version)
+       VALUES ($1, $2, $3, $4, $5::jsonb, 1, '100.00000000', 0, '100.00000000',
+               '100.00000000', 0, '100.00000000', 'USD', 'NONE', 'COMPLETED', $6, $7,
+               $8, $8, $8, 0)`,
+      [
+        checkoutId,
+        randomUUID(),
+        ownerId,
+        seededProductId,
+        JSON.stringify({ schemaVersion: 1, accountSize: ACCOUNT_SIZE }),
+        `funded-fixture:${checkoutId}`,
+        checkoutId.replaceAll("-", ""),
+        NOW,
+      ],
+    );
+    await testDatabase.client.query(
       `INSERT INTO challenge_orders
-         (id, public_order_id, user_id, challenge_product_id, product_snapshot, base_amount,
+         (id, public_order_id, checkout_id, user_id, challenge_product_id, product_snapshot, base_amount,
           final_amount, currency, code_application_type, status, created_at, updated_at,
           completed_at)
-       VALUES ($1, $2, $3, $4, $5::jsonb, '100.00000000', '100.00000000', 'USD',
-               'NONE', 'COMPLETED', $6, $6, $6)`,
+       VALUES ($1, $2, $3, $4, $5, $6::jsonb, '100.00000000', '100.00000000', 'USD',
+               'NONE', 'COMPLETED', $7, $7, $7)`,
       [
         orderId,
         `PF-D18-${orderId}`,
+        checkoutId,
         ownerId,
         seededProductId,
         JSON.stringify({ schemaVersion: 1, accountSize: ACCOUNT_SIZE }),
@@ -419,6 +441,46 @@ describe("Drizzle Funded persistence against PostgreSQL", () => {
         [],
       );
       expect(counter.rows[0]?.value).toBe("2");
+    });
+
+    it("reads the configured Funded cap and allows one winner for the final slot", async () => {
+      await testDatabase.client.query(
+        "UPDATE platform_limits SET max_funded_accounts_per_user = 1 WHERE id = 1",
+        [],
+      );
+      const [firstChallenge, secondChallenge] = await Promise.all([
+        seedChallenge(),
+        seedChallenge(),
+      ]);
+      const outcomes = await Promise.allSettled([
+        createRoot(firstChallenge),
+        createRoot(secondChallenge),
+      ]);
+
+      expect(outcomes.filter((outcome) => outcome.status === "fulfilled")).toHaveLength(1);
+      expect(outcomes.filter((outcome) => outcome.status === "rejected")).toHaveLength(1);
+      expect(await count("funded_accounts")).toBe(1);
+      expect(await count("outbox_messages", "event_type = 'FundedAccountCreated'")).toBe(1);
+    });
+
+    it("allows different users to create roots under independent user locks", async () => {
+      await testDatabase.client.query(
+        "UPDATE platform_limits SET max_funded_accounts_per_user = 1 WHERE id = 1",
+        [],
+      );
+      const [firstChallenge, secondChallenge] = await Promise.all([
+        seedChallenge(),
+        seedChallenge({ ownerId: OTHER_USER_ID }),
+      ]);
+      const outcomes = await Promise.all([
+        createRoot(firstChallenge),
+        createRoot(secondChallenge),
+      ]);
+
+      expect(new Set(outcomes.map((outcome) => outcome.userId))).toEqual(
+        new Set([USER_ID, OTHER_USER_ID]),
+      );
+      expect(await count("funded_accounts")).toBe(2);
     });
   });
 

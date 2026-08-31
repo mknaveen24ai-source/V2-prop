@@ -60,10 +60,26 @@ class FailingBootstrap implements ChallengeRiskBootstrapPort {
   }
 }
 
+class FailingBootstrapOnCall implements ChallengeRiskBootstrapPort {
+  private calls = 0;
+
+  constructor(private readonly failingCall: number) {}
+
+  bootstrap(): Promise<void> {
+    this.calls += 1;
+    return this.calls === this.failingCall
+      ? Promise.reject(new Error(`forced bootstrap failure on child ${this.failingCall}`))
+      : Promise.resolve();
+  }
+}
+
 interface Counts extends Record<string, unknown> {
   readonly affiliate_attributions: number;
   readonly affiliate_commissions: number;
   readonly challenges: number;
+  readonly challenge_phases: number;
+  readonly challenge_phase_attempts: number;
+  readonly checkouts: number;
   readonly coupon_redemptions: number;
   readonly ledger_entries: number;
   readonly ledger_transactions: number;
@@ -211,10 +227,13 @@ describe("Day 17 Commerce persistence against PostgreSQL", () => {
     const result = await testDatabase.client.query<Counts>(
       `SELECT
          (SELECT COUNT(*)::int FROM challenge_orders) AS orders,
+         (SELECT COUNT(*)::int FROM challenge_checkouts) AS checkouts,
          (SELECT COUNT(*)::int FROM coupon_redemptions) AS coupon_redemptions,
          (SELECT COUNT(*)::int FROM affiliate_attributions) AS affiliate_attributions,
          (SELECT COUNT(*)::int FROM affiliate_commissions) AS affiliate_commissions,
          (SELECT COUNT(*)::int FROM challenges) AS challenges,
+         (SELECT COUNT(*)::int FROM challenge_phases) AS challenge_phases,
+         (SELECT COUNT(*)::int FROM challenge_phase_attempts) AS challenge_phase_attempts,
          (SELECT COUNT(*)::int FROM trading_accounts) AS trading_accounts,
          (SELECT COUNT(*)::int FROM payments) AS payments,
          (SELECT COUNT(*)::int FROM ledger_transactions) AS ledger_transactions,
@@ -227,7 +246,18 @@ describe("Day 17 Commerce persistence against PostgreSQL", () => {
     return row;
   }
 
-  it("creates one paid CREATED order under concurrent idempotent replay", async () => {
+  async function insertConfirmedPayment(checkoutId: string, paymentId = randomUUID()) {
+    await testDatabase.client.query(
+      `INSERT INTO payments
+         (id,public_payment_id,idempotency_key,user_id,purpose,challenge_checkout_id,asset,
+          status,provider,provider_metadata,confirmed_at,created_at,updated_at,version)
+       VALUES ($1,$2,$3,$4,'CHALLENGE_PURCHASE',$5,'BTC','CONFIRMED','TEST','{}',$6,$6,$6,0)`,
+      [paymentId, randomUUID(), randomUUID(), USER_ID, checkoutId, NOW],
+    );
+    return paymentId;
+  }
+
+  it("creates one paid AWAITING_PAYMENT checkout under concurrent idempotent replay", async () => {
     const { checkout } = useCases();
     const request = { userId: USER_ID, challengeProductId: PRODUCT_ID, idempotencyKey: "same" };
     const [first, second] = await Promise.all([
@@ -237,13 +267,18 @@ describe("Day 17 Commerce persistence against PostgreSQL", () => {
 
     expect(second).toEqual(first);
     expect(first).toMatchObject({
-      status: "CREATED",
+      status: "AWAITING_PAYMENT",
       baseAmount: "16.00000000",
       discountAmount: "0.00000000",
       finalAmount: "16.00000000",
       promotionType: "NONE",
     });
-    expect(await counts()).toMatchObject({ orders: 1, payments: 0, outbox_messages: 1 });
+    expect(await counts()).toMatchObject({
+      checkouts: 1,
+      orders: 1,
+      payments: 0,
+      outbox_messages: 2,
+    });
   });
 
   it("conflicts when the same actor/key changes product or promotion payload", async () => {
@@ -281,7 +316,7 @@ describe("Day 17 Commerce persistence against PostgreSQL", () => {
     >("SELECT coupon_snapshot FROM coupon_redemptions", []);
 
     expect(result).toMatchObject({
-      status: "CREATED",
+      status: "AWAITING_PAYMENT",
       discountAmount: "4.00000000",
       finalAmount: "12.00000000",
     });
@@ -295,7 +330,7 @@ describe("Day 17 Commerce persistence against PostgreSQL", () => {
     expect(await counts()).toMatchObject({
       coupon_redemptions: 1,
       payments: 0,
-      outbox_messages: 2,
+      outbox_messages: 3,
     });
   });
 
@@ -327,7 +362,7 @@ describe("Day 17 Commerce persistence against PostgreSQL", () => {
       challenges: 1,
       trading_accounts: 1,
       payments: 0,
-      outbox_messages: 4,
+      outbox_messages: 5,
     });
   });
 
@@ -419,6 +454,254 @@ describe("Day 17 Commerce persistence against PostgreSQL", () => {
     expect(await counts()).toMatchObject({ orders: 2, coupon_redemptions: 2 });
   });
 
+  it("creates a same-product paid bundle with Decimal unit and total pricing", async () => {
+    const { checkout } = useCases();
+    const result = await checkout.execute({
+      userId: USER_ID,
+      challengeProductId: PRODUCT_ID,
+      quantity: 3,
+      idempotencyKey: "paid-bundle",
+    });
+
+    expect(result).toMatchObject({
+      status: "AWAITING_PAYMENT",
+      quantity: 3,
+      unitBaseAmount: "16.00000000",
+      totalBaseAmount: "48.00000000",
+      totalFinalAmount: "48.00000000",
+    });
+    expect(result.orders).toHaveLength(3);
+    expect(new Set(result.orders.map((order) => order.publicOrderId)).size).toBe(3);
+    expect(await counts()).toMatchObject({ checkouts: 1, orders: 3, challenges: 0 });
+  });
+
+  it("allows exactly one Challenge-purchase Payment per paid checkout", async () => {
+    const { checkout } = useCases();
+    const result = await checkout.execute({
+      userId: USER_ID,
+      challengeProductId: PRODUCT_ID,
+      quantity: 2,
+      idempotencyKey: "payment-cardinality",
+    });
+    const insertPayment = (paymentId: string) =>
+      testDatabase.client.query(
+        `INSERT INTO payments
+           (id,public_payment_id,idempotency_key,user_id,purpose,challenge_checkout_id,
+            asset,status,provider,provider_metadata,created_at,updated_at,version)
+         VALUES ($1,$2,$3,$4,'CHALLENGE_PURCHASE',$5,'BTC','CREATED','TEST','{}',$6,$6,0)`,
+        [paymentId, randomUUID(), randomUUID(), USER_ID, result.checkoutId, NOW],
+      );
+
+    await insertPayment(randomUUID());
+    await expect(insertPayment(randomUUID())).rejects.toMatchObject({ code: "23505" });
+    expect((await counts()).payments).toBe(1);
+  });
+
+  it("atomically fulfills a zero-dollar REUSABLE bundle with N redemptions and Challenges", async () => {
+    const couponId = await seedCoupon();
+    const { checkout } = useCases();
+    const result = await checkout.execute({
+      userId: USER_ID,
+      challengeProductId: PRODUCT_ID,
+      quantity: 3,
+      idempotencyKey: "free-bundle",
+      couponCode: "WELCOME100",
+    });
+    const coupon = await testDatabase.client.query<
+      { usage_count: string } & Record<string, unknown>
+    >("SELECT usage_count FROM coupons WHERE id = $1", [couponId]);
+
+    expect(result.status).toBe("COMPLETED");
+    expect(result.orders).toHaveLength(3);
+    expect(result.orders.every((order) => order.challenge?.challengeStatus === "ACTIVE")).toBe(
+      true,
+    );
+    expect(coupon.rows[0]?.usage_count).toBe("3");
+    expect(await counts()).toMatchObject({
+      checkouts: 1,
+      orders: 3,
+      coupon_redemptions: 3,
+      challenges: 3,
+      payments: 0,
+      outbox_messages: 13,
+    });
+  });
+
+  it("atomically completes the maximum zero-dollar bundle with ten independent lineages", async () => {
+    const couponId = await seedCoupon();
+    const { checkout } = useCases();
+    const result = await checkout.execute({
+      userId: USER_ID,
+      challengeProductId: PRODUCT_ID,
+      quantity: 10,
+      idempotencyKey: "free-bundle-maximum",
+      couponCode: "WELCOME100",
+    });
+    const coupon = await testDatabase.client.query<
+      { usage_count: string } & Record<string, unknown>
+    >("SELECT usage_count FROM coupons WHERE id=$1", [couponId]);
+    const checkoutState = await testDatabase.client.query<
+      { awaiting_reservations: number; status: string } & Record<string, unknown>
+    >(
+      `SELECT status,
+              (SELECT COUNT(*)::int FROM challenge_checkouts
+                WHERE user_id=$2 AND status='AWAITING_PAYMENT') AS awaiting_reservations
+         FROM challenge_checkouts WHERE id=$1`,
+      [result.checkoutId, USER_ID],
+    );
+    const lineage = await testDatabase.client.query<
+      { challenges: number; distinct_orders: number } & Record<string, unknown>
+    >(
+      `SELECT COUNT(*)::int AS challenges,
+              COUNT(DISTINCT challenge_order_id)::int AS distinct_orders
+         FROM challenges`,
+      [],
+    );
+
+    expect(result.status).toBe("COMPLETED");
+    expect(result.orders).toHaveLength(10);
+    expect(new Set(result.orders.map((order) => order.orderId)).size).toBe(10);
+    expect(coupon.rows[0]?.usage_count).toBe("10");
+    expect(checkoutState.rows).toEqual([{ awaiting_reservations: 0, status: "COMPLETED" }]);
+    expect(lineage.rows).toEqual([{ challenges: 10, distinct_orders: 10 }]);
+    expect(await counts()).toMatchObject({
+      checkouts: 1,
+      orders: 10,
+      coupon_redemptions: 10,
+      challenges: 10,
+      challenge_phases: 10,
+      challenge_phase_attempts: 10,
+      trading_accounts: 10,
+      payments: 0,
+    });
+  });
+
+  it("rolls back the entire quantity-ten bundle when child seven bootstrap fails", async () => {
+    const couponId = await seedCoupon();
+    const { checkout } = useCases(new FailingBootstrapOnCall(7));
+    await expect(
+      checkout.execute({
+        userId: USER_ID,
+        challengeProductId: PRODUCT_ID,
+        quantity: 10,
+        idempotencyKey: "free-bundle-child-seven-rollback",
+        couponCode: "WELCOME100",
+      }),
+    ).rejects.toThrow("forced bootstrap failure on child 7");
+    const coupon = await testDatabase.client.query<
+      { usage_count: string } & Record<string, unknown>
+    >("SELECT usage_count FROM coupons WHERE id=$1", [couponId]);
+
+    expect(coupon.rows[0]?.usage_count).toBe("0");
+    expect(await counts()).toMatchObject({
+      checkouts: 0,
+      orders: 0,
+      coupon_redemptions: 0,
+      affiliate_attributions: 0,
+      challenges: 0,
+      challenge_phases: 0,
+      challenge_phase_attempts: 0,
+      trading_accounts: 0,
+      outbox_messages: 0,
+    });
+  });
+
+  it("rejects a quantity-five reusable coupon bundle when only four uses remain", async () => {
+    const couponId = await seedCoupon({ globalUsageLimit: 4n });
+    const { checkout } = useCases();
+    await expect(
+      checkout.execute({
+        userId: USER_ID,
+        challengeProductId: PRODUCT_ID,
+        quantity: 5,
+        idempotencyKey: "coupon-four-remaining",
+        couponCode: "WELCOME100",
+      }),
+    ).rejects.toMatchObject({ code: "COUPON_USAGE_EXCEEDED" });
+    const coupon = await testDatabase.client.query<
+      { usage_count: string } & Record<string, unknown>
+    >("SELECT usage_count FROM coupons WHERE id=$1", [couponId]);
+
+    expect(coupon.rows[0]?.usage_count).toBe("0");
+    expect(await counts()).toMatchObject({
+      checkouts: 0,
+      orders: 0,
+      coupon_redemptions: 0,
+      challenges: 0,
+    });
+  });
+
+  it("rejects quantity above one for ONE_TIME_PER_USER coupons without partial consumption", async () => {
+    const couponId = await seedCoupon({ reusePolicy: "ONE_TIME_PER_USER" });
+    const { checkout } = useCases();
+    await expect(
+      checkout.execute({
+        userId: USER_ID,
+        challengeProductId: PRODUCT_ID,
+        quantity: 2,
+        idempotencyKey: "one-time-bundle",
+        couponCode: "WELCOME100",
+      }),
+    ).rejects.toMatchObject({ code: "COUPON_QUANTITY_INVALID" });
+    const coupon = await testDatabase.client.query<
+      { usage_count: string } & Record<string, unknown>
+    >("SELECT usage_count FROM coupons WHERE id = $1", [couponId]);
+    expect(coupon.rows[0]?.usage_count).toBe("0");
+    expect(await counts()).toMatchObject({ checkouts: 0, orders: 0, coupon_redemptions: 0 });
+  });
+
+  it("reads the configured Challenge cap and serializes two requests for the final slot", async () => {
+    await testDatabase.client.query(
+      "UPDATE platform_limits SET max_active_challenges_per_user = 5 WHERE id = 1",
+      [],
+    );
+    const { checkout } = useCases();
+    await checkout.execute({
+      userId: USER_ID,
+      challengeProductId: PRODUCT_ID,
+      quantity: 4,
+      idempotencyKey: "reserve-four",
+    });
+    const outcomes = await Promise.allSettled([
+      checkout.execute({
+        userId: USER_ID,
+        challengeProductId: PRODUCT_ID,
+        idempotencyKey: "final-a",
+      }),
+      checkout.execute({
+        userId: USER_ID,
+        challengeProductId: PRODUCT_ID,
+        idempotencyKey: "final-b",
+      }),
+    ]);
+
+    expect(outcomes.filter((outcome) => outcome.status === "fulfilled")).toHaveLength(1);
+    expect(outcomes.filter((outcome) => outcome.status === "rejected")).toHaveLength(1);
+    expect(await counts()).toMatchObject({ checkouts: 2, orders: 5 });
+  });
+
+  it("does not serialize capacity changes for different users on one lock", async () => {
+    await testDatabase.client.query(
+      "UPDATE platform_limits SET max_active_challenges_per_user = 1 WHERE id = 1",
+      [],
+    );
+    const { checkout } = useCases();
+    const outcomes = await Promise.all([
+      checkout.execute({
+        userId: USER_ID,
+        challengeProductId: PRODUCT_ID,
+        idempotencyKey: "user-a",
+      }),
+      checkout.execute({
+        userId: SECOND_USER_ID,
+        challengeProductId: PRODUCT_ID,
+        idempotencyKey: "user-b",
+      }),
+    ]);
+    expect(outcomes).toHaveLength(2);
+    expect(await counts()).toMatchObject({ checkouts: 2, orders: 2 });
+  });
+
   it("creates one normalized self-referral attribution without pricing or commission effects", async () => {
     const { affiliateId } = await seedAffiliate();
     const { checkout } = useCases();
@@ -440,7 +723,7 @@ describe("Day 17 Commerce persistence against PostgreSQL", () => {
 
     expect(replay).toEqual(first);
     expect(first).toMatchObject({
-      status: "CREATED",
+      status: "AWAITING_PAYMENT",
       promotionType: "AFFILIATE",
       discountAmount: "0.00000000",
       finalAmount: "16.00000000",
@@ -451,7 +734,40 @@ describe("Day 17 Commerce persistence against PostgreSQL", () => {
       affiliate_commissions: 0,
       ledger_transactions: 0,
       ledger_entries: 0,
-      outbox_messages: 2,
+      outbox_messages: 3,
+    });
+  });
+
+  it("creates and replays ten child-level Affiliate attributions without replacement", async () => {
+    await seedAffiliate();
+    const { checkout } = useCases();
+    const request = {
+      userId: USER_ID,
+      challengeProductId: PRODUCT_ID,
+      quantity: 10,
+      idempotencyKey: "affiliate-maximum",
+      affiliateCode: "SELFREF",
+    } as const;
+    const first = await checkout.execute(request);
+    const replay = await checkout.execute(request);
+    const attributions = await testDatabase.client.query<
+      { challenge_order_id: string } & Record<string, unknown>
+    >("SELECT challenge_order_id FROM affiliate_attributions ORDER BY challenge_order_id", []);
+
+    expect(replay).toEqual(first);
+    expect(first.orders).toHaveLength(10);
+    expect(attributions.rows).toHaveLength(10);
+    expect(new Set(attributions.rows.map((row) => row.challenge_order_id)).size).toBe(10);
+    expect(new Set(attributions.rows.map((row) => row.challenge_order_id))).toEqual(
+      new Set(first.orders.map((order) => order.orderId)),
+    );
+    expect(await counts()).toMatchObject({
+      checkouts: 1,
+      orders: 10,
+      affiliate_attributions: 10,
+      affiliate_commissions: 0,
+      challenges: 0,
+      outbox_messages: 21,
     });
   });
 
@@ -514,12 +830,12 @@ describe("Day 17 Commerce persistence against PostgreSQL", () => {
       const paymentId = randomUUID();
       await testDatabase.client.query(
         `INSERT INTO payments
-           (id, public_payment_id, idempotency_key, user_id, purpose, challenge_order_id,
-            asset, status, provider, provider_metadata, created_at, updated_at, version)
+           (id, public_payment_id, idempotency_key, user_id, purpose,
+            challenge_checkout_id, asset, status, provider, provider_metadata, created_at, updated_at, version)
          VALUES ($1, $2, $3, $4, 'CHALLENGE_PURCHASE', $5, 'BTC', $6, 'TEST', '{}', $7, $7, 0)`,
-        [paymentId, randomUUID(), randomUUID(), USER_ID, order.orderId, status, NOW],
+        [paymentId, randomUUID(), randomUUID(), USER_ID, order.checkoutId, status, NOW],
       );
-      await expect(fulfill.execute(order.orderId, paymentId)).rejects.toMatchObject({
+      await expect(fulfill.execute(order.checkoutId, paymentId)).rejects.toMatchObject({
         code: "PAYMENT_NOT_CONFIRMED",
       });
       expect((await counts()).challenges).toBe(0);
@@ -536,17 +852,175 @@ describe("Day 17 Commerce persistence against PostgreSQL", () => {
     const paymentId = randomUUID();
     await testDatabase.client.query(
       `INSERT INTO payments
-         (id, public_payment_id, idempotency_key, user_id, purpose, challenge_order_id,
-          asset, status, provider, provider_metadata, confirmed_at, created_at, updated_at, version)
+         (id, public_payment_id, idempotency_key, user_id, purpose,
+          challenge_checkout_id, asset, status, provider, provider_metadata, confirmed_at, created_at, updated_at, version)
        VALUES ($1, $2, $3, $4, 'CHALLENGE_PURCHASE', $5, 'BTC', 'CONFIRMED', 'TEST', '{}',
                $6, $6, $6, 0)`,
-      [paymentId, randomUUID(), randomUUID(), USER_ID, order.orderId, NOW],
+      [paymentId, randomUUID(), randomUUID(), USER_ID, order.checkoutId, NOW],
     );
-    const result = await fulfill.execute(order.orderId, paymentId);
+    const result = await fulfill.execute(order.checkoutId, paymentId);
     expect(result.status).toBe("COMPLETED");
     expect(result.challenge.challengeStatus).toBe("ACTIVE");
     expect(await counts()).toMatchObject({ challenges: 1, affiliate_commissions: 0 });
   });
+
+  it("fulfills and idempotently replays one confirmed Payment for ten paid children", async () => {
+    const { checkout, fulfill } = useCases();
+    const created = await checkout.execute({
+      userId: USER_ID,
+      challengeProductId: PRODUCT_ID,
+      quantity: 10,
+      idempotencyKey: "paid-maximum",
+    });
+    const paymentId = await insertConfirmedPayment(created.checkoutId);
+
+    const first = await fulfill.execute(created.checkoutId, paymentId);
+    const replay = await fulfill.execute(created.checkoutId, paymentId);
+    const state = await testDatabase.client.query<
+      { completed_orders: number; status: string } & Record<string, unknown>
+    >(
+      `SELECT status,
+              (SELECT COUNT(*)::int FROM challenge_orders
+                WHERE checkout_id=$1 AND status='COMPLETED') AS completed_orders
+         FROM challenge_checkouts WHERE id=$1`,
+      [created.checkoutId],
+    );
+
+    expect(first.orders).toHaveLength(10);
+    expect(replay).toEqual(first);
+    expect(state.rows).toEqual([{ completed_orders: 10, status: "COMPLETED" }]);
+    expect(await counts()).toMatchObject({
+      checkouts: 1,
+      payments: 1,
+      orders: 10,
+      challenges: 10,
+      challenge_phases: 10,
+      challenge_phase_attempts: 10,
+      trading_accounts: 10,
+    });
+  });
+
+  it("rolls back paid child seven fulfillment while preserving confirmed Payment evidence", async () => {
+    const { checkout, fulfill } = useCases(new FailingBootstrapOnCall(7));
+    const created = await checkout.execute({
+      userId: USER_ID,
+      challengeProductId: PRODUCT_ID,
+      quantity: 10,
+      idempotencyKey: "paid-child-seven-rollback",
+    });
+    const paymentId = await insertConfirmedPayment(created.checkoutId);
+    const before = await counts();
+
+    await expect(fulfill.execute(created.checkoutId, paymentId)).rejects.toThrow(
+      "forced bootstrap failure on child 7",
+    );
+    const checkoutState = await testDatabase.client.query<
+      { awaiting_orders: number; completed_orders: number; status: string } & Record<
+        string,
+        unknown
+      >
+    >(
+      `SELECT status,
+              (SELECT COUNT(*)::int FROM challenge_orders
+                WHERE checkout_id=$1 AND status='AWAITING_PAYMENT') AS awaiting_orders,
+              (SELECT COUNT(*)::int FROM challenge_orders
+                WHERE checkout_id=$1 AND status='COMPLETED') AS completed_orders
+         FROM challenge_checkouts WHERE id=$1`,
+      [created.checkoutId],
+    );
+    const payment = await testDatabase.client.query<
+      { challenge_checkout_id: string; status: string } & Record<string, unknown>
+    >("SELECT challenge_checkout_id,status FROM payments WHERE id=$1", [paymentId]);
+    const after = await counts();
+
+    expect(checkoutState.rows).toEqual([
+      { awaiting_orders: 10, completed_orders: 0, status: "AWAITING_PAYMENT" },
+    ]);
+    expect(payment.rows).toEqual([
+      { challenge_checkout_id: created.checkoutId, status: "CONFIRMED" },
+    ]);
+    expect(after).toMatchObject({
+      payments: 1,
+      challenges: 0,
+      challenge_phases: 0,
+      challenge_phase_attempts: 0,
+      trading_accounts: 0,
+      outbox_messages: before.outbox_messages,
+    });
+  });
+
+  it("rejects paid fulfillment when stored child count differs from checkout quantity", async () => {
+    const { checkout, fulfill } = useCases();
+    const created = await checkout.execute({
+      userId: USER_ID,
+      challengeProductId: PRODUCT_ID,
+      quantity: 3,
+      idempotencyKey: "paid-child-count-integrity",
+    });
+    await testDatabase.client.query("DELETE FROM challenge_orders WHERE id=$1", [
+      created.orders[2]?.orderId,
+    ]);
+    const paymentId = await insertConfirmedPayment(created.checkoutId);
+
+    await expect(fulfill.execute(created.checkoutId, paymentId)).rejects.toMatchObject({
+      code: "STATE_CONFLICT",
+    });
+    const state = await testDatabase.client.query<
+      { awaiting_orders: number; status: string } & Record<string, unknown>
+    >(
+      `SELECT status,
+              (SELECT COUNT(*)::int FROM challenge_orders
+                WHERE checkout_id=$1 AND status='AWAITING_PAYMENT') AS awaiting_orders
+         FROM challenge_checkouts WHERE id=$1`,
+      [created.checkoutId],
+    );
+    expect(state.rows).toEqual([{ awaiting_orders: 2, status: "AWAITING_PAYMENT" }]);
+    expect((await counts()).challenges).toBe(0);
+  });
+
+  it.each(["user", "product", "economics"] as const)(
+    "rejects paid fulfillment when a child has mismatched %s authority",
+    async (mismatch) => {
+      const { checkout, fulfill } = useCases();
+      const created = await checkout.execute({
+        userId: USER_ID,
+        challengeProductId: PRODUCT_ID,
+        quantity: 2,
+        idempotencyKey: `paid-child-${mismatch}-integrity`,
+      });
+      const childId = created.orders[0]?.orderId;
+      if (mismatch === "user") {
+        await testDatabase.client.query("UPDATE challenge_orders SET user_id=$2 WHERE id=$1", [
+          childId,
+          SECOND_USER_ID,
+        ]);
+      } else if (mismatch === "product") {
+        const otherProductId = randomUUID();
+        await testDatabase.client.query(
+          `INSERT INTO challenge_products
+             (id,product_version,challenge_type,account_size,base_price,currency,status,
+              created_at,updated_at)
+           VALUES ($1,1,'ONE_STEP',32000,32,'USD','ACTIVE',$2,$2)`,
+          [otherProductId, NOW],
+        );
+        await testDatabase.client.query(
+          "UPDATE challenge_orders SET challenge_product_id=$2 WHERE id=$1",
+          [childId, otherProductId],
+        );
+      } else {
+        await testDatabase.client.query(
+          "UPDATE challenge_orders SET base_amount=15,discount_amount=0,final_amount=15 WHERE id=$1",
+          [childId],
+        );
+      }
+      const paymentId = await insertConfirmedPayment(created.checkoutId);
+
+      await expect(fulfill.execute(created.checkoutId, paymentId)).rejects.toMatchObject({
+        code: "STATE_CONFLICT",
+      });
+      expect((await counts()).challenges).toBe(0);
+    },
+  );
 
   it("rejects missing confirmed evidence and a confirmed Payment for another order", async () => {
     const { checkout, fulfill } = useCases();
@@ -562,19 +1036,19 @@ describe("Day 17 Commerce persistence against PostgreSQL", () => {
         idempotencyKey: "wrong-order-2",
       }),
     ]);
-    await expect(fulfill.execute(first.orderId, randomUUID())).rejects.toMatchObject({
+    await expect(fulfill.execute(first.checkoutId, randomUUID())).rejects.toMatchObject({
       code: "PAYMENT_NOT_CONFIRMED",
     });
     const paymentId = randomUUID();
     await testDatabase.client.query(
       `INSERT INTO payments
-         (id, public_payment_id, idempotency_key, user_id, purpose, challenge_order_id,
-          asset, status, provider, provider_metadata, confirmed_at, created_at, updated_at, version)
+         (id, public_payment_id, idempotency_key, user_id, purpose,
+          challenge_checkout_id, asset, status, provider, provider_metadata, confirmed_at, created_at, updated_at, version)
        VALUES ($1, $2, $3, $4, 'CHALLENGE_PURCHASE', $5, 'BTC', 'CONFIRMED', 'TEST', '{}',
                $6, $6, $6, 0)`,
-      [paymentId, randomUUID(), randomUUID(), USER_ID, first.orderId, NOW],
+      [paymentId, randomUUID(), randomUUID(), USER_ID, first.checkoutId, NOW],
     );
-    await expect(fulfill.execute(second.orderId, paymentId)).rejects.toMatchObject({
+    await expect(fulfill.execute(second.checkoutId, paymentId)).rejects.toMatchObject({
       code: "PAYMENT_ORDER_MISMATCH",
     });
     expect((await counts()).challenges).toBe(0);

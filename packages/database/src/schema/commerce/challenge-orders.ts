@@ -2,6 +2,7 @@ import { sql } from "drizzle-orm";
 import { bigint, check, jsonb, numeric, pgTable, text, timestamp, uuid } from "drizzle-orm/pg-core";
 import { challengeProducts } from "../challenges/challenge-products.js";
 import { users } from "../identity/users.js";
+import { challengeCheckouts } from "./challenge-checkouts.js";
 
 export const CHALLENGE_ORDER_STATUSES = [
   "CREATED",
@@ -23,6 +24,9 @@ export const challengeOrders = pgTable(
   {
     id: uuid("id").primaryKey(),
     publicOrderId: text("public_order_id").notNull().unique(),
+    checkoutId: uuid("checkout_id")
+      .notNull()
+      .references(() => challengeCheckouts.id, { onDelete: "no action", onUpdate: "no action" }),
     userId: uuid("user_id")
       .notNull()
       .references(() => users.id, { onDelete: "no action", onUpdate: "no action" }),

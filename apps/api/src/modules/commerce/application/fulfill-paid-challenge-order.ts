@@ -1,4 +1,3 @@
-import type { ChallengeOrderId } from "@propfirm/contracts/ids";
 import type { Clock } from "@propfirm/shared/time";
 import type { CreateChallengeUseCase } from "../../challenges/application/index.js";
 import type {
@@ -27,13 +26,24 @@ export class FulfillPaidChallengeOrderUseCase {
     private readonly clock: Clock,
   ) {}
 
-  execute(orderId: ChallengeOrderId, paymentId: string): Promise<PaidOrderFulfillmentResult> {
+  async execute(checkoutId: string, paymentId: string): Promise<PaidOrderFulfillmentResult> {
+    const preparedChallengeContext = await this.challengeCreation.prepareCreationContext(
+      this.clock.now(),
+    );
     return this.persistence.fulfillPaidOrder({
-      orderId,
+      checkoutId,
       paymentId,
-      fulfilledAt: this.clock.now(),
+      fulfilledAt: preparedChallengeContext.startedAt,
       createChallenge: async (transaction, spec) =>
-        challengeResult(await this.challengeCreation.executeInTransaction(transaction, spec)),
+        challengeResult(
+          await this.challengeCreation.executeInTransaction(
+            transaction,
+            spec,
+            preparedChallengeContext,
+          ),
+        ),
     });
   }
 }
+
+export { FulfillPaidChallengeOrderUseCase as FulfillPaidChallengeCheckoutUseCase };

@@ -1525,3 +1525,9 @@ provider health is observable;
 MT5 is isolated from application containers;
 
 external providers never become the sole business source of truth.
+
+## Multi-account provider boundary
+
+One paid checkout maps to one Payment and one provider invoice for the total. This branch does not
+call BTCPay. BrokerTradingDay lookup remains `NOT_TRANSACTION_SAFE`; bundle day evidence is resolved
+before the PostgreSQL transaction and passed to all N transaction-bound Challenge creations.

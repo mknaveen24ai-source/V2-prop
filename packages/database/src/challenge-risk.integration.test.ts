@@ -4,6 +4,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import {
   authorizeDestructiveTestDatabase,
   createIsolatedTestDatabase,
+  insertChallengeCheckoutFixture,
   resetDatabaseTables,
 } from "./test-utils/index.js";
 import type { IsolatedTestDatabase } from "./test-utils/index.js";
@@ -74,14 +75,22 @@ describe("Day 7 challenge attempt and core risk persistence", () => {
                  CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)`,
       [PRODUCT_ID],
     );
+    const checkoutId = await insertChallengeCheckoutFixture(testDatabase, {
+      userId: USER_ID,
+      challengeProductId: PRODUCT_ID,
+      productSnapshot: { version: 1 },
+      unitBaseAmount: "499.00000000",
+      unitFinalAmount: "499.00000000",
+      createdAt: new Date(),
+    });
     await testDatabase.client.query(
       `INSERT INTO challenge_orders (
-         id, public_order_id, user_id, challenge_product_id, product_snapshot, base_amount,
+         id, public_order_id, checkout_id, user_id, challenge_product_id, product_snapshot, base_amount,
          final_amount, currency, code_application_type, status, created_at, updated_at
-       ) VALUES ($1, 'ORD-D7-0001', $2, $3, '{"version":1}'::jsonb, '499.00000000',
+       ) VALUES ($1, 'ORD-D7-0001', $2, $3, $4, '{"version":1}'::jsonb, '499.00000000',
                  '499.00000000', 'USD', 'NONE', 'COMPLETED', CURRENT_TIMESTAMP,
                  CURRENT_TIMESTAMP)`,
-      [ORDER_ID, USER_ID, PRODUCT_ID],
+      [ORDER_ID, checkoutId, USER_ID, PRODUCT_ID],
     );
     await testDatabase.client.query(
       `INSERT INTO challenges (

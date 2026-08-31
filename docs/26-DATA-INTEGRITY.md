@@ -3011,3 +3011,12 @@ first snapshot on replay. Required current daily and trailing risk rows are runt
 than serialized as nullable evidence. An authoritative same-boundary new-breach timestamp can yield
 the unresolved result without writes; live discovery/orchestration remains outside Day 16. No Day 16
 migration, schema, journal, or snapshot change is required.
+
+## Multi-account serialization
+
+Every capacity transaction locks `users` first; `COUNT(*) ... FOR UPDATE` is not authority. Challenge
+usage is open states plus awaiting quantities. Funded active states include `RESET_PENDING`. Singleton
+limits enforce 1–10. Checkout, N orders/redemptions/attributions/Challenges/bootstrap/outbox commit or
+roll back together. Each paid checkout has at most one Payment. Migration compatibility is data-only:
+0013 backfills historical parents and Payment links once, then requires explicit checkout FKs, drops
+the legacy Payment order authority and leaves no compatibility trigger installed.

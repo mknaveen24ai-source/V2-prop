@@ -1644,7 +1644,7 @@ PublicPaymentId
 IdempotencyKey
 UserId
 Purpose
-ChallengeOrderId?
+ChallengeCheckoutId?
 FundedResetId?
 Asset
 Network
@@ -1665,10 +1665,11 @@ CHALLENGE_PURCHASE
 CHALLENGE_RESET
 FUNDED_RESET
 
-Day 13 physical `Payment` ownership supports exactly `CHALLENGE_PURCHASE` through
-`challengeOrderId` and `FUNDED_RESET` through `fundedResetId`. `CHALLENGE_RESET` remains a
+Post-0013 physical `Payment` ownership supports exactly `CHALLENGE_PURCHASE` through
+`challengeCheckoutId` and `FUNDED_RESET` through `fundedResetId`. `CHALLENGE_RESET` remains a
 canonical product flow, but its physical payment relation is deferred until a real Challenge Reset
-Order parent exists. A purchase `ChallengeOrder` must never stand in for that missing parent.
+Order parent exists. A purchase `ChallengeOrder` must never stand in for that missing parent, and the
+legacy Challenge-purchase order relation does not remain after its one-time migration backfill.
 
 Product USD price remains on the owning order/reset. `expectedAssetQuantity` and
 `receivedAssetQuantity` are provider-normalized BTC/USDT quantities. The expected quantity is
@@ -4424,3 +4425,12 @@ Scaling review persistence locks the Funded root, scaling progress and current g
 appends immutable `APPROVE`, `HOLD`, `REJECT_CONTINUE` or `REJECT_BREACH` history and performs the
 corresponding root/progress/generation/cycle/static-floor/instance/TradingAccount transition plus
 outbox atomically. Concurrent terminal decisions can advance or create a generation only once.
+
+## ChallengeCheckout and PlatformLimits
+
+`ChallengeCheckout` is the parent with opaque UUID public identity, one User/product snapshot,
+quantity 1–10, Decimal unit/totals, and N quantity-one ChallengeOrders. Only `AWAITING_PAYMENT`
+quantity reserves Challenge capacity. Paid cardinality is exactly one Payment; zero-dollar is zero.
+Every post-0013 ChallengeOrder explicitly references its checkout; there is no automatic synthesis
+trigger. Challenge-purchase Payments reference only the checkout. `PlatformLimits` is singleton
+identity 1, starts at 10/10, permits 1–10, and is effective authority.

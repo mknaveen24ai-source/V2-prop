@@ -1469,3 +1469,12 @@ update tests
 update migration/API if needed
 
 The changelog should allow a developer or operator to understand how PropFirm V2 evolved over time without reverse-engineering Git history.
+
+## 2026-08-31 — Multi-account checkout and capacity foundation
+
+- Added migration 0013 with physical `platform_limits` and `challenge_checkouts` (14/71 baseline).
+- Added 1–10 same-product bundles, Decimal totals, User-row locks, reservations, and Funded recheck.
+- Added one-time historical backfill with preserved timestamps/evidence, explicit post-0013 checkout
+  FKs, checkout-only Payment authority, and no permanent compatibility triggers.
+- Added one Payment/invoice, zero-dollar no-Payment, N coupon/affiliate facts, plus quantity-10,
+  child-seven rollback, true upgrade, concurrency, cardinality, and Day 14–18 regression gates.

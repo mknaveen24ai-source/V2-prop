@@ -27,24 +27,53 @@ export interface ChallengeCreationResultSnapshot {
   readonly publicAccountId: string;
 }
 
-export interface ChallengeOrderCreationResult {
+export interface ChallengeCheckoutChildResult {
   readonly orderId: ChallengeOrderId;
   readonly publicOrderId: string;
-  readonly status: "CREATED" | "COMPLETED";
-  readonly baseAmount: string;
-  readonly discountAmount: string;
-  readonly finalAmount: string;
+  readonly challenge?: ChallengeCreationResultSnapshot;
+}
+
+export interface ChallengeOrderCreationResult {
+  readonly checkoutId: string;
+  readonly publicCheckoutId: string;
+  readonly status: "AWAITING_PAYMENT" | "COMPLETED";
+  readonly quantity: number;
+  readonly unitBaseAmount: string;
+  readonly unitDiscountAmount: string;
+  readonly unitFinalAmount: string;
+  readonly totalBaseAmount: string;
+  readonly totalDiscountAmount: string;
+  readonly totalFinalAmount: string;
   readonly currency: "USD";
   readonly promotionType: "NONE" | "COUPON" | "AFFILIATE";
+  readonly orders: readonly ChallengeCheckoutChildResult[];
+  /** @deprecated Use orders[0].orderId. */
+  readonly orderId: ChallengeOrderId;
+  /** @deprecated Use orders[0].publicOrderId. */
+  readonly publicOrderId: string;
+  /** @deprecated Use unitBaseAmount. */
+  readonly baseAmount: string;
+  /** @deprecated Use unitDiscountAmount. */
+  readonly discountAmount: string;
+  /** @deprecated Use totalFinalAmount. */
+  readonly finalAmount: string;
+  /** @deprecated Use orders[0].challenge. */
   readonly challenge?: ChallengeCreationResultSnapshot;
 }
 
 export interface CreateChallengeOrderPersistenceInput {
-  readonly orderId: ChallengeOrderId;
-  readonly publicOrderId: string;
-  readonly redemptionId: string;
-  readonly attributionId: string;
-  readonly outboxMessageIds: readonly [string, string, string];
+  readonly checkoutId: string;
+  readonly publicCheckoutId: string;
+  readonly quantity: number;
+  readonly children: readonly {
+    readonly orderId: ChallengeOrderId;
+    readonly publicOrderId: string;
+    readonly redemptionId: string;
+    readonly attributionId: string;
+    readonly orderOutboxMessageId: string;
+    readonly promotionOutboxMessageId: string;
+  }[];
+  readonly checkoutOutboxMessageId: string;
   readonly userId: UserId;
   readonly challengeProductId: ChallengeProductId;
   readonly idempotencyOperationKey: string;
@@ -69,13 +98,15 @@ export interface CommerceOrderPersistencePort {
 }
 
 export interface PaidOrderFulfillmentResult {
-  readonly orderId: ChallengeOrderId;
+  readonly checkoutId: string;
   readonly status: "COMPLETED";
+  readonly orders: readonly ChallengeCheckoutChildResult[];
+  /** @deprecated Use orders[0].challenge. */
   readonly challenge: ChallengeCreationResultSnapshot;
 }
 
 export interface FulfillPaidOrderPersistenceInput {
-  readonly orderId: ChallengeOrderId;
+  readonly checkoutId: string;
   readonly paymentId: string;
   readonly fulfilledAt: Date;
   readonly createChallenge: (

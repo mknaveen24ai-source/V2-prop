@@ -4299,3 +4299,10 @@ resolve the authoritative rule
 then implement
 
 The business rules in this document define what the platform is allowed to do. Specialized documents define how each domain implements those rules without changing them.
+
+## Multi-account capacity rules
+
+Lock User first, read `platform_limits`, count open Challenges, sum awaiting quantities, and count
+active Funded roots. Purchasable quantity is the minimum of 10 and both remaining capacities.
+Reusable coupons consume/create N uses/redemptions; one-time-per-user requires quantity 1. Affiliate
+application creates N attributions. Funded conversion rechecks capacity before ID/insert/outbox.

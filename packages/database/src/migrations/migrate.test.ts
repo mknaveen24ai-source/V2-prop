@@ -137,6 +137,17 @@ const HISTORICAL_MIGRATIONS: readonly HistoricalMigration[] = [
       sha256: "47ff3831537fbc79f7e289f510495ce397499541f63b81e5ae81905ca2bf1422",
     },
   },
+  {
+    generation: "0011",
+    sql: {
+      path: "0011_challenge-review-request-evidence.sql",
+      sha256: "9284e66b72558927adacf3ddcd79b82fe69725ae6881fd48f326e98a35738a21",
+    },
+    snapshot: {
+      path: "meta/0011_snapshot.json",
+      sha256: "388336bea1a4ff57078082c45b855c44c8c631a1aa22bb37bc2ac84f4ac85a6f",
+    },
+  },
 ];
 
 async function sha256(path: string): Promise<string> {
@@ -286,5 +297,30 @@ describe("Day 14 migration scope", () => {
     ]);
     expect(migration.match(/FOREIGN KEY/g)).toHaveLength(1);
     expect(migration).not.toContain("CREATE INDEX");
+  });
+});
+
+describe("Day 17 migration scope", () => {
+  it("contains exactly the eight locked Commerce promotion tables", async () => {
+    const migration = await readFile(
+      new URL("0012_commerce-promotions-foundation.sql", import.meta.url),
+      "utf8",
+    );
+
+    expect(migration.match(/CREATE TABLE/g)).toHaveLength(8);
+    expect(
+      [...migration.matchAll(/CREATE TABLE "([^"]+)"/g)].map((match) => match[1]).sort(),
+    ).toEqual([
+      "affiliate_attributions",
+      "affiliate_codes",
+      "affiliate_commissions",
+      "affiliate_profiles",
+      "coupon_account_sizes",
+      "coupon_challenge_types",
+      "coupon_redemptions",
+      "coupons",
+    ]);
+    expect(migration.match(/FOREIGN KEY/g)).toHaveLength(17);
+    expect(migration).not.toContain("ON DELETE cascade");
   });
 });

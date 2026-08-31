@@ -472,6 +472,18 @@ AFFILIATE_COMMISSION_REVERSAL
 
 or equivalent compensating entry referencing original commission.
 
+31A. Day 17 Physical Implementation
+
+Migration `0012_commerce-promotions-foundation` implements `affiliate_profiles`, `affiliate_codes`,
+`affiliate_attributions` and the `affiliate_commissions` persistence foundation. Codes use trim plus
+uppercase normalization with global normalized uniqueness. Attribution is immutable per Challenge
+order, preserves the code used, permits self-referral and does not alter order pricing.
+
+Day 17 checkout does not increment `qualifying_purchase_count_projection`, insert a commission,
+snapshot a rate, post ledger entries or emit a commission-earned event. Recognition remains deferred
+until Payment is `CONFIRMED` and Challenge creation has succeeded. Refund effect on lifetime tier
+count and recovery of an already-paid commission remain the unresolved TBD items stated above.
+
 32. Tier Recognition Transaction
 
 Conceptual:

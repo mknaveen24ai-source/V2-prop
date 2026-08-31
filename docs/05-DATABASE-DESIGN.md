@@ -5875,3 +5875,24 @@ No explicit secondary index or SQL immutability trigger is added. Normal reposit
 insert/read only: it neither updates the snapshot nor deletes the row. Current review queue state
 continues to live on `challenge_phase_attempts.status`; `challenge_reviews` continues to hold
 append-only Admin decision history.
+
+431. Day 17 Commerce Promotions Foundation
+
+Migration `0012_commerce-promotions-foundation.sql` adds exactly eight application tables, taking
+the current chain to thirteen migrations and 69 application tables:
+
+`coupons`, `coupon_challenge_types`, `coupon_account_sizes`, `coupon_redemptions`,
+`affiliate_profiles`, `affiliate_codes`, `affiliate_attributions`, `affiliate_commissions`.
+
+Coupon and Affiliate codes use globally unique `code_normalized` values produced by trim plus
+uppercase. Coupon applicability is relational and explicit; an empty applicability relation never
+means all. Checkout locks the Coupon row before durable reuse/limit checks, redemption insertion and
+usage/version increment. `coupon_redemptions` and `affiliate_attributions` are append-oriented,
+one-per-order historical evidence. All new foreign keys use `NO ACTION`.
+
+`affiliate_commissions` supplies only the relational foundation for later recognition from a
+confirmed source Payment and created Challenge. Day 17 writes no commission, qualifying-count or
+ledger state. Paid Challenge orders start in `CREATED`; the Day 17 confirmed-payment handoff is an
+internal provider-independent boundary, not provider runtime. Zero-dollar completion reuses the Day
+14 transaction-bound Challenge creation primitive so Commerce and Challenge/risk/outbox state are
+atomic.

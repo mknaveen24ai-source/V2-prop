@@ -39,7 +39,7 @@ describe("PostgreSQL database foundation", () => {
     }
   });
 
-  it("applies the fresh migration chain through the Day 14 Challenge foundation", async () => {
+  it("applies the fresh migration chain through the Day 17 Commerce foundation", async () => {
     const tables = await testDatabase.client.query<{ table_name: string }>(
       `SELECT table_name
          FROM information_schema.tables
@@ -55,6 +55,10 @@ describe("PostgreSQL database foundation", () => {
       "admin_identities",
       "admin_sessions",
       "admin_totp_recovery_codes",
+      "affiliate_attributions",
+      "affiliate_codes",
+      "affiliate_commissions",
+      "affiliate_profiles",
       "balance_adjustments",
       "challenge_daily_profit",
       "challenge_orders",
@@ -66,6 +70,10 @@ describe("PostgreSQL database foundation", () => {
       "challenge_reviews",
       "challenge_scalping_aggregates",
       "challenges",
+      "coupon_account_sizes",
+      "coupon_challenge_types",
+      "coupon_redemptions",
+      "coupons",
       "daily_risk_states",
       "display_id_counters",
       "drawdown_states",
@@ -119,7 +127,7 @@ describe("PostgreSQL database foundation", () => {
       [],
     );
 
-    expect(appliedMigrations.rows[0]?.count).toBe("12");
+    expect(appliedMigrations.rows[0]?.count).toBe("13");
 
     const index = await testDatabase.client.query<{ indexdef: string }>(
       `SELECT indexdef

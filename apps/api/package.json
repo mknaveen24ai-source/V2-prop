@@ -10,7 +10,7 @@
     "start": "node dist/main.js",
     "test": "vitest run --exclude 'src/**/*.integration.test.ts'",
     "pretest:integration": "pnpm --filter @propfirm/config build && pnpm --filter @propfirm/database build",
-    "test:integration": "vitest run src/modules/challenges/infrastructure/drizzle-challenge-lifecycle.persistence.integration.test.ts",
+    "test:integration": "vitest run src/modules/challenges/infrastructure/drizzle-challenge-lifecycle.persistence.integration.test.ts src/modules/commerce/infrastructure/drizzle-commerce-persistence.integration.test.ts",
     "typecheck": "tsc -p tsconfig.json --noEmit"
   },
   "dependencies": {

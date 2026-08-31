@@ -85,6 +85,13 @@
       "when": 1788102923154,
       "tag": "0011_challenge-review-request-evidence",
       "breakpoints": true
+    },
+    {
+      "idx": 12,
+      "version": "7",
+      "when": 1788152705812,
+      "tag": "0012_commerce-promotions-foundation",
+      "breakpoints": true
     }
   ]
 }

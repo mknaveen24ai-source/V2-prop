@@ -1,0 +1,203 @@
+import { describe, expect, it } from "vitest";
+import {
+  CANONICAL_ACCOUNT_SIZES,
+  affiliateRatePolicy,
+  affiliateTierRate,
+  assertPaymentAuthorizesPaidOrder,
+  assertCouponApplicable,
+  buildProductSnapshot,
+  calculateCouponPricing,
+  normalizePromotionCode,
+} from "./index.js";
+
+const NOW = new Date("2026-08-31T10:00:00.000Z");
+const RULES = { dailyLossPercent: "2.00000000", maxDrawdownPercent: "4.00000000" };
+
+describe("Commerce code and Decimal pricing policies", () => {
+  it("normalizes promotion codes with trim plus uppercase", () => {
+    expect(normalizePromotionCode(" welcome25 ")).toBe("WELCOME25");
+    expect(normalizePromotionCode("WELCOME25")).toBe("WELCOME25");
+  });
+
+  it.each([
+    ["PERCENTAGE", "25", "100", "25.00000000", "75.00000000"],
+    ["PERCENTAGE", "100", "100", "100.00000000", "0.00000000"],
+    ["FIXED", "30", "100", "30.00000000", "70.00000000"],
+    ["FIXED", "130", "100", "100.00000000", "0.00000000"],
+    ["PERCENTAGE", "33.333333335", "3", "1.00000000", "2.00000000"],
+  ] as const)(
+    "%s discount %s on %s",
+    (discountType, discountValue, base, discountAmount, finalAmount) => {
+      expect(calculateCouponPricing(base, discountType, discountValue)).toEqual({
+        baseAmount: `${base}.00000000`,
+        discountAmount,
+        finalAmount,
+      });
+    },
+  );
+});
+
+describe("Challenge product authority", () => {
+  it.each(["ONE_STEP", "TWO_STEP", "THREE_STEP"] as const)(
+    "accepts every canonical size for %s at $1 per $1,000",
+    (challengeType) => {
+      for (const accountSize of CANONICAL_ACCOUNT_SIZES) {
+        const expected = (BigInt(accountSize.split(".")[0] ?? "0") / 1000n).toString();
+        expect(
+          buildProductSnapshot(
+            {
+              id: "10000000-0000-4000-8000-000000000001",
+              productVersion: 1,
+              challengeType,
+              accountSize,
+              basePrice: expected,
+              currency: "USD",
+              status: "ACTIVE",
+            },
+            RULES,
+            1,
+          ).basePrice,
+        ).toBe(`${expected}.00000000`);
+      }
+    },
+  );
+
+  it.each([
+    ["INACTIVE", "ONE_STEP", "1000", "1", "USD"],
+    ["RETIRED", "ONE_STEP", "1000", "1", "USD"],
+    ["ACTIVE", "INSTANT_FUNDING", "1000", "1", "USD"],
+    ["ACTIVE", "ONE_STEP", "5000", "5", "USD"],
+    ["ACTIVE", "ONE_STEP", "1000", "2", "USD"],
+    ["ACTIVE", "ONE_STEP", "1000", "1", "EUR"],
+  ])(
+    "rejects invalid product configuration %#",
+    (status, challengeType, accountSize, price, currency) => {
+      expect(() =>
+        buildProductSnapshot(
+          {
+            id: "10000000-0000-4000-8000-000000000001",
+            productVersion: 1,
+            challengeType,
+            accountSize,
+            basePrice: price,
+            currency,
+            status,
+          },
+          RULES,
+          1,
+        ),
+      ).toThrow();
+    },
+  );
+});
+
+describe("Coupon applicability", () => {
+  const valid = {
+    active: true,
+    startsAt: new Date("2026-08-01T00:00:00.000Z"),
+    expiresAt: new Date("2026-09-01T00:00:00.000Z"),
+    globalUsageLimit: 10n,
+    usageCount: 9n,
+    reusePolicy: "ONE_TIME_PER_USER" as const,
+    minimumPurchaseAmount: "10",
+    applicableChallengeTypes: ["ONE_STEP"],
+    applicableAccountSizes: ["16000"],
+    challengeType: "ONE_STEP" as const,
+    accountSize: "16000",
+    baseAmount: "16",
+    alreadyRedeemedByUser: false,
+    evaluatedAt: NOW,
+  };
+
+  it("accepts a fully applicable coupon", () => {
+    expect(() => assertCouponApplicable(valid)).not.toThrow();
+  });
+
+  it.each([
+    [{ active: false }, "COUPON_INACTIVE"],
+    [{ startsAt: new Date("2026-09-01T00:00:00.000Z") }, "COUPON_NOT_STARTED"],
+    [{ expiresAt: NOW }, "COUPON_EXPIRED"],
+    [{ applicableChallengeTypes: ["TWO_STEP"] }, "COUPON_NOT_APPLICABLE"],
+    [{ applicableAccountSizes: ["32000"] }, "COUPON_NOT_APPLICABLE"],
+    [{ minimumPurchaseAmount: "17" }, "COUPON_MINIMUM_NOT_MET"],
+    [{ alreadyRedeemedByUser: true }, "COUPON_ALREADY_REDEEMED"],
+    [{ usageCount: 10n }, "COUPON_USAGE_EXCEEDED"],
+  ] as const)("rejects invalid coupon policy %#", (change, code) => {
+    try {
+      assertCouponApplicable({ ...valid, ...change });
+      throw new Error("Expected coupon rejection");
+    } catch (error: unknown) {
+      expect(error).toMatchObject({ code });
+    }
+  });
+
+  it("allows repeated use for REUSABLE subject to the global limit", () => {
+    expect(() =>
+      assertCouponApplicable({ ...valid, reusePolicy: "REUSABLE", alreadyRedeemedByUser: true }),
+    ).not.toThrow();
+  });
+});
+
+describe("Affiliate tier policy", () => {
+  it.each([
+    [0, null],
+    [1, "10.00000000"],
+    [50, "10.00000000"],
+    [51, "15.00000000"],
+    [200, "15.00000000"],
+    [201, "25.00000000"],
+    [500, "25.00000000"],
+    [501, "35.00000000"],
+  ])("maps count %i to %s", (count, expected) => {
+    expect(affiliateTierRate(count)).toBe(expected);
+  });
+
+  it("uses an Admin override as a full replacement", () => {
+    expect(affiliateRatePolicy(51, "22.00000000")).toEqual({
+      tierRate: "15.00000000",
+      effectiveRate: "22.00000000",
+    });
+  });
+});
+
+describe("Paid-order authority policy", () => {
+  const orderId = "50000000-0000-4000-8000-000000000001";
+
+  it.each([undefined, "DETECTED", "CONFIRMING", "MISMATCH_REVIEW"])(
+    "rejects non-confirmed authority %s",
+    (status) => {
+      expect(() =>
+        assertPaymentAuthorizesPaidOrder(
+          status === undefined
+            ? undefined
+            : { status, purpose: "CHALLENGE_PURCHASE", challengeOrderId: orderId },
+          orderId,
+        ),
+      ).toThrow();
+    },
+  );
+
+  it("rejects a wrong purpose or wrong order", () => {
+    expect(() =>
+      assertPaymentAuthorizesPaidOrder(
+        { status: "CONFIRMED", purpose: "FUNDED_RESET", challengeOrderId: null },
+        orderId,
+      ),
+    ).toThrow();
+    expect(() =>
+      assertPaymentAuthorizesPaidOrder(
+        { status: "CONFIRMED", purpose: "CHALLENGE_PURCHASE", challengeOrderId: "other" },
+        orderId,
+      ),
+    ).toThrow();
+  });
+
+  it("accepts only matching CONFIRMED CHALLENGE_PURCHASE evidence", () => {
+    expect(() =>
+      assertPaymentAuthorizesPaidOrder(
+        { status: "CONFIRMED", purpose: "CHALLENGE_PURCHASE", challengeOrderId: orderId },
+        orderId,
+      ),
+    ).not.toThrow();
+  });
+});

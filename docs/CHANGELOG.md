@@ -130,6 +130,37 @@ Do not use "pre-1.0" as an excuse to make undocumented behavior changes.
 
 5. Documentation Baseline
 
+[0.3.0-day18-funded-domain] - 2026-08-31
+
+Summary:
+Day 18 implemented the internal Funded business/domain layer and PostgreSQL transaction boundaries
+without a migration or new table. The baseline remains 13 migrations and 69 application tables.
+
+Added & Changed:
+- Added authoritative Funded-root creation from one PASSED Challenge plus exactly one matching
+  APPROVED manual Challenge KYC case, using the dedicated atomic `FUNDED` display-number namespace,
+  natural Challenge replay and exactly-once `FundedAccountCreated` outbox persistence.
+- Added permanent `NON_SCALING` / `SCALING` mode selection, same-mode replay, different-mode
+  conflict, owner validation, root row locking and atomic `FundedModeSelected` history/state/outbox.
+- Added an internal, composable activation primitive that atomically creates the FUNDED
+  TradingAccount, initial active instance, immutable server-generated rule snapshot, one 2% STATIC
+  drawdown state, zero daily-risk rows, optional Scaling bootstrap and `FundedAccountActivated`.
+- Added pure Decimal policies for Funded static risk, Non-Scaling 100/0 split, $50 minimum, no
+  cooldown, original-principal profit baseline and 1.5% failed-account reset pricing. Reset payment,
+  replacement-instance creation and replacement public-ID semantics remain deferred.
+- Added pure Scaling level, target, split, exact qualifying-gross, overshoot, PAID-counter,
+  final-level cycle and target-operation-key policies. Live Equity target claim, order cancellation,
+  position closing, settlement, payout workflow and overshoot ledger adjustment remain deferred.
+- Added row-locked, append-only `APPROVE`, `HOLD`, `REJECT_CONTINUE` and `REJECT_BREACH` Scaling
+  review transactions with same-lineage activation, generation/cycle history, static-floor movement,
+  terminal failure, outbox facts, rollback proof and concurrent double-submit protection.
+- Day 18 writes no payout requests, ledger transactions, ledger entries or balance adjustments and
+  exposes no HTTP controller, Engine runtime, provider integration or external KYC boundary.
+
+Related:
+- Migration: none
+- Docs: Domain Model, Business Rules, KYC Compliance, Payments/Payouts and Database Design
+
 [0.3.0-day17-commerce-domain] - 2026-08-31
 
 Summary:

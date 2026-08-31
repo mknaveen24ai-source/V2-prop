@@ -4385,3 +4385,42 @@ HOLD leaves the attempt review-locked and may be followed directly by another re
 Deadline expiry produces EXPIRED and is not currently reset-eligible. Reset applies only to a
 FAILED phase, creates a new attempt and TradingAccount, and preserves the phase/base-number lineage.
 The execution/completion-versus-expiry precedence at the exact deadline remains unresolved.
+
+155. Day 18 Funded Domain Implementation Boundary
+
+Day 18 implements the Funded business layer against the existing Day 12/13 persistence. It adds no
+migration or table; the physical baseline remains 13 migrations and 69 application tables.
+
+The internal Funded-root primitive locks and reads one authoritative source Challenge, requires
+`PASSED`, and requires exactly one unambiguous `APPROVED` manual KYC case for the same user, same
+source Challenge and `CHALLENGE` trigger. The server derives owner, original/current size and the
+atomic `Fxxxxxxx` identity. Replay of the same source Challenge returns its one compatible root.
+
+Mode selection locks the Funded root, verifies owner, persists one immutable selection and moves
+`PENDING_MODE_SELECTION` to `PENDING_ACTIVATION`. Same-mode replay is safe; any different-mode
+selection is a conflict.
+
+Initial activation is an internal transaction-bound primitive. It creates one `FUNDED` USD
+TradingAccount and one ACTIVE instance using the Funded root public ID, an immutable server-generated
+rule snapshot, one 2% STATIC drawdown state and zero daily-risk rows. Scaling activation additionally
+creates level-zero progress, generation 1 and cycle 1. The root, activation evidence and outbox fact
+commit or roll back together.
+
+Funded risk on Day 18 is only the pure inclusive `LiveEquity <= StaticFloor` evaluator and bootstrap
+evidence. Live ticks, liquidation, pending-order cancellation and Engine orchestration remain
+deferred. Funded accounts inherit no Challenge daily-loss, trailing-drawdown, position, consistency,
+scalping, news, EA, copy, hedging or expiry rules.
+
+Non-Scaling policy owns the 100/0 split, $50 minimum, no cooldown, original funded-size payout
+baseline, settled-Balance profit calculation and failed-account 1.5% reset price. It does not create
+payouts, payments, ledger records or a replacement reset TradingAccount; paid-reset application and
+replacement public-ID semantics remain deferred.
+
+Scaling policy owns levels 0 through 5, multipliers 1/2/4/8/16/32, the live-Equity +2% target, exact
+2% qualifying gross, 50/50 split through level 4, 90/10 at level 5, the bounded future PAID-payout
+counter and repeating final-level cycle calculation. Live target claim and settlement are deferred.
+
+Scaling review persistence locks the Funded root, scaling progress and current generation. It
+appends immutable `APPROVE`, `HOLD`, `REJECT_CONTINUE` or `REJECT_BREACH` history and performs the
+corresponding root/progress/generation/cycle/static-floor/instance/TradingAccount transition plus
+outbox atomically. Concurrent terminal decisions can advance or create a generation only once.

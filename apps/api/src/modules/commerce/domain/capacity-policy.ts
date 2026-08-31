@@ -21,9 +21,15 @@ export function maxPurchasableNow(facts: CheckoutCapacityFacts): number {
 
 export function assertCheckoutCapacity(quantity: number, facts: CheckoutCapacityFacts): void {
   if (!Number.isInteger(quantity) || quantity < 1 || quantity > ABSOLUTE_CHECKOUT_QUANTITY_MAX) {
-    throw commerceError("CHECKOUT_QUANTITY_INVALID", "Checkout quantity must be an integer from 1 to 10");
+    throw commerceError(
+      "CHECKOUT_QUANTITY_INVALID",
+      "Checkout quantity must be an integer from 1 to 10",
+    );
   }
   if (quantity > maxPurchasableNow(facts)) {
-    throw commerceError("ACCOUNT_CAPACITY_EXCEEDED", "Requested quantity exceeds current account capacity");
+    throw commerceError(
+      "ACCOUNT_CAPACITY_EXCEEDED",
+      "Requested quantity exceeds current account capacity",
+    );
   }
 }

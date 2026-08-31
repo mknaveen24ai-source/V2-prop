@@ -78,7 +78,9 @@ export class CreateChallengeUseCase {
     return this.persistence.createChallenge(await this.buildPersistenceInput(spec));
   }
 
-  async prepareCreationContext(instant: Date = this.clock.now()): Promise<PreparedChallengeCreationContext> {
+  async prepareCreationContext(
+    instant: Date = this.clock.now(),
+  ): Promise<PreparedChallengeCreationContext> {
     const startedAt = instant;
     return Object.freeze({
       startedAt,

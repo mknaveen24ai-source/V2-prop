@@ -472,10 +472,7 @@ describe("Drizzle Funded persistence against PostgreSQL", () => {
         seedChallenge(),
         seedChallenge({ ownerId: OTHER_USER_ID }),
       ]);
-      const outcomes = await Promise.all([
-        createRoot(firstChallenge),
-        createRoot(secondChallenge),
-      ]);
+      const outcomes = await Promise.all([createRoot(firstChallenge), createRoot(secondChallenge)]);
 
       expect(new Set(outcomes.map((outcome) => outcome.userId))).toEqual(
         new Set([USER_ID, OTHER_USER_ID]),

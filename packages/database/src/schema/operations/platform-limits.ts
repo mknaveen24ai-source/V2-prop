@@ -16,7 +16,9 @@ export const platformLimits = pgTable(
       onUpdate: "no action",
     }),
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull(),
-    version: bigint("version", { mode: "bigint" }).default(sql`0`).notNull(),
+    version: bigint("version", { mode: "bigint" })
+      .default(sql`0`)
+      .notNull(),
   },
   (table) => [
     check("platform_limits_singleton_check", sql`${table.id} = 1`),

@@ -440,7 +440,10 @@ async function createFundedAccountInTransaction(
   );
   const fundedCap = limitsResult.rows[0]?.max_funded_accounts_per_user;
   if (fundedCap === undefined || limitsResult.rows.length !== 1) {
-    throw fundedError("FUNDED_PLATFORM_LIMITS_UNAVAILABLE", "Authoritative platform limits are unavailable");
+    throw fundedError(
+      "FUNDED_PLATFORM_LIMITS_UNAVAILABLE",
+      "Authoritative platform limits are unavailable",
+    );
   }
   const activeFundedResult = await transaction.query<CountRow>(
     `SELECT COUNT(*)::int AS count
@@ -1211,7 +1214,9 @@ export class DrizzleFundedPersistence
 {
   constructor(private readonly database: DatabaseClient) {}
 
-  async createFundedAccount(input: CreateFundedAccountPersistenceInput): Promise<FundedAccountResult> {
+  async createFundedAccount(
+    input: CreateFundedAccountPersistenceInput,
+  ): Promise<FundedAccountResult> {
     const owner = await this.database.query<{ user_id: string } & Record<string, unknown>>(
       "SELECT user_id FROM challenges WHERE id = $1",
       [input.sourceChallengeId],

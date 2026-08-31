@@ -31,7 +31,10 @@ export interface CheckoutPricing extends OrderPricing {
 
 export function checkoutPricing(unit: OrderPricing, quantity: number): CheckoutPricing {
   if (!Number.isInteger(quantity) || quantity < 1 || quantity > 10) {
-    throw commerceError("CHECKOUT_QUANTITY_INVALID", "Checkout quantity must be an integer from 1 to 10");
+    throw commerceError(
+      "CHECKOUT_QUANTITY_INVALID",
+      "Checkout quantity must be an integer from 1 to 10",
+    );
   }
   const multiplier = decimalFromString(quantity.toString());
   return Object.freeze({
@@ -39,8 +42,12 @@ export function checkoutPricing(unit: OrderPricing, quantity: number): CheckoutP
     unitDiscountAmount: unit.discountAmount,
     unitFinalAmount: unit.finalAmount,
     baseAmount: rounded(decimalFromString(unit.baseAmount).times(multiplier)).toFixed(MONEY_SCALE),
-    discountAmount: rounded(decimalFromString(unit.discountAmount).times(multiplier)).toFixed(MONEY_SCALE),
-    finalAmount: rounded(decimalFromString(unit.finalAmount).times(multiplier)).toFixed(MONEY_SCALE),
+    discountAmount: rounded(decimalFromString(unit.discountAmount).times(multiplier)).toFixed(
+      MONEY_SCALE,
+    ),
+    finalAmount: rounded(decimalFromString(unit.finalAmount).times(multiplier)).toFixed(
+      MONEY_SCALE,
+    ),
   });
 }
 

@@ -1,5 +1,5 @@
-export type AuthSurface = "TRADER" | "ADMIN";
-export type AuthRole = "TRADER" | "SUPER_ADMIN";
+export type AuthSurface = "TRADER" | "ADMIN" | "SUPPORT";
+export type AuthRole = "TRADER" | "SUPER_ADMIN" | "SUPPORT_AGENT";
 
 export interface SessionPrincipal {
   readonly subjectId: string;
@@ -30,5 +30,10 @@ export const AUTH_COOKIES = Object.freeze({
     access: "pf_admin_access",
     refresh: "pf_admin_refresh",
     preauth: "pf_admin_preauth",
+  }),
+  SUPPORT: Object.freeze({
+    access: "pf_support_access",
+    refresh: "pf_support_refresh",
+    csrf: "pf_support_csrf",
   }),
 });

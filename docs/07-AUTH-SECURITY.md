@@ -2931,3 +2931,13 @@ Rate counters execute as one Redis Lua operation: new counters are created with 
 no-TTL counters have expiry repaired before increment, and count plus TTL are returned together.
 Sensitive buckets combine route, IP and normalized account/session/pre-auth identity through a
 SHA-256 fingerprint; raw email and credential material never appears in Redis key text.
+
+## Day 24 Support authentication status
+
+Support now uses a third pairwise-distinct HS256 signing key and audience, `surface=SUPPORT`,
+`role=SUPPORT_AGENT`, Support-only access/refresh/CSRF cookies and the existing durable
+`support_sessions` authority. Its access default is 10 minutes and absolute session default is 12
+hours. Refresh uses the same PostgreSQL attempt-start, row-lock, current/previous classification and
+bounded evidence model as Trader/Admin. Invalid unrelated secrets do not revoke a family; stale
+concurrent previous credentials reject without revocation; a genuine later replay revokes only the
+affected Support refresh family and records Support security evidence.

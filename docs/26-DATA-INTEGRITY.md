@@ -3035,3 +3035,17 @@ unrelated INVALID secret never revokes a valid family. Admin recovery-code consu
 conditional one-row update. Redis stores only short-lived one-time Admin pre-auth and reauth
 coordination; durable session and principal authority remain PostgreSQL. Admin logout-all changes
 only Admin token/session state and cannot revoke Trader sessions.
+
+Support refresh now follows the same bounded PostgreSQL ordering model. Migration 0015 adds only the
+two nullable immediately-previous evidence columns to `support_sessions`, producing 16 migrations
+and no additional table. Support invalid-secret, stale-concurrent and genuine-later-replay outcomes
+have the same isolation properties and write Support-specific security evidence.
+
+Migration 0016 adds the dedicated `challenge_reset_orders` parent and the explicit
+`payments.challenge_reset_order_id` relation, producing 17 migrations and 74 application tables.
+One partial unique index serializes simultaneously valid reset orders per failed attempt; another
+ensures one normal Challenge-reset Payment per reset order. The Payment relation CHECK requires the
+single owner matching CHALLENGE_PURCHASE, CHALLENGE_RESET or FUNDED_RESET. Reset-order creation locks
+the latest attempt, accepts FAILED only, preserves the failed row, snapshots settled attempt-only
+ResetPnl and the computed USD price, and creates no replacement attempt before confirmed-payment
+fulfillment.

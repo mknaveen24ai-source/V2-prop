@@ -26,6 +26,7 @@ import {
   type AuthTokenDeliveryPort,
 } from "./shared/index.js";
 import { TraderAuthService, type RegisterInput } from "./trader/index.js";
+import { SupportAuthService } from "./support/index.js";
 
 const migrationsFolder = fileURLToPath(
   new URL("../../../../../packages/database/src/migrations", import.meta.url),
@@ -47,11 +48,12 @@ const REGISTER_INPUT = Object.freeze({
   acceptMarketing: false,
 }) satisfies RegisterInput;
 
-describe("Trader and Admin authentication persistence", () => {
+describe("Trader, Admin and Support authentication persistence", () => {
   let testDatabase: IsolatedTestDatabase;
   let clients: RuntimeClients;
   let trader: TraderAuthService;
   let admin: AdminAuthService;
+  let support: SupportAuthService;
   let nextTraderDisplayNumber = 1;
   const deliveredTokens: AuthTokenDeliveryMessage[] = [];
   const tokenDelivery: AuthTokenDeliveryPort = {
@@ -78,6 +80,7 @@ describe("Trader and Admin authentication persistence", () => {
     };
     trader = new TraderAuthService(clients, tokenDelivery);
     admin = new AdminAuthService(clients);
+    support = new SupportAuthService(clients);
   }, 30_000);
 
   afterEach(async () => {
@@ -173,13 +176,40 @@ describe("Trader and Admin authentication persistence", () => {
     return Object.freeze({ ...seeded, session, principal });
   }
 
+  async function seedSupport(input?: {
+    readonly status?: "ACTIVE" | "SUSPENDED" | "DEACTIVATED";
+    readonly permissions?: readonly string[];
+  }) {
+    const supportAgentId = randomUUID();
+    const email = `${supportAgentId}@support.example.test`;
+    const passwordHash = await hashPassword(PASSWORD, config.auth.argon2);
+    await testDatabase.client.query(
+      `INSERT INTO support_agents
+         (id,email_normalized,email_original,display_name,status,token_version,
+          created_at,updated_at,version)
+       VALUES ($1,$2,$2,'Test Support',$3,1,$4,$4,0)`,
+      [supportAgentId, email, input?.status ?? "ACTIVE", NOW],
+    );
+    await testDatabase.client.query(
+      `INSERT INTO support_credentials
+         (support_agent_id,password_hash,password_changed_at,created_at,updated_at)
+       VALUES ($1,$2,$3,$3,$3)`,
+      [supportAgentId, passwordHash, NOW],
+    );
+    for (const permission of input?.permissions ?? []) {
+      await testDatabase.client.query(
+        `INSERT INTO support_agent_permissions
+           (support_agent_id,permission_key,granted_at) VALUES ($1,$2,$3)`,
+        [supportAgentId, permission, NOW],
+      );
+    }
+    return Object.freeze({ supportAgentId, email });
+  }
+
   async function waitForBlockedRefreshes(
-    sessionTable: "trader_sessions" | "admin_sessions",
+    sessionTable: "trader_sessions" | "admin_sessions" | "support_sessions",
   ): Promise<void> {
-    const queryFragment =
-      sessionTable === "trader_sessions"
-        ? "%FROM trader_sessions session%"
-        : "%FROM admin_sessions session%";
+    const queryFragment = `%FROM ${sessionTable} session%`;
     for (let attempt = 0; attempt < 100; attempt += 1) {
       const blocked = await testDatabase.client.query<{ count: string }>(
         `SELECT COUNT(*) AS count
@@ -198,7 +228,7 @@ describe("Trader and Admin authentication persistence", () => {
   }
 
   async function runConcurrentRefreshes<Result>(
-    sessionTable: "trader_sessions" | "admin_sessions",
+    sessionTable: "trader_sessions" | "admin_sessions" | "support_sessions",
     sessionId: string,
     refresh: () => Promise<Result>,
   ): Promise<PromiseSettledResult<Result>[]> {
@@ -834,6 +864,134 @@ describe("Trader and Admin authentication persistence", () => {
     });
     await expect(trader.authenticate(traderSession.accessToken)).resolves.toMatchObject({
       surface: "TRADER",
+    });
+  });
+
+  it.each(["SUSPENDED", "DEACTIVATED"] as const)(
+    "denies %s Support principals with a generic login error",
+    async (status) => {
+      const seeded = await seedSupport({ status });
+      await expect(
+        support.login({ email: seeded.email, password: PASSWORD }),
+      ).rejects.toMatchObject({
+        code: "INVALID_CREDENTIALS",
+        message: "Invalid email or password",
+      });
+    },
+  );
+
+  it("creates a Support-only session and enforces default-deny assigned permissions", async () => {
+    const seeded = await seedSupport({ permissions: ["ticket.read"] });
+    const session = await support.login({
+      email: seeded.email,
+      password: PASSWORD,
+      deviceId: "support-browser",
+    });
+    const principal = await support.authenticate(session.accessToken);
+
+    expect(principal).toMatchObject({
+      subjectId: seeded.supportAgentId,
+      surface: "SUPPORT",
+      role: "SUPPORT_AGENT",
+    });
+    await expect(support.authorize(principal, "ticket.read")).resolves.toBeUndefined();
+    await expect(support.authorize(principal, "ticket.resolve")).rejects.toMatchObject({
+      code: "SUPPORT_PERMISSION_DENIED",
+    });
+    await expect(support.listSessions(principal)).resolves.toMatchObject([
+      { current: true, deviceId: "support-browser" },
+    ]);
+
+    await expect(trader.authenticate(session.accessToken)).rejects.toThrow();
+    await expect(admin.authenticate(session.accessToken)).rejects.toThrow();
+
+    await seedTrader({ email: "support-surface-trader@example.test" });
+    const traderSession = await trader.login({
+      email: "support-surface-trader@example.test",
+      password: PASSWORD,
+    });
+    await expect(support.authenticate(traderSession.accessToken)).rejects.toThrow();
+    const adminSession = await createAdminSession();
+    await expect(support.authenticate(adminSession.session.accessToken)).rejects.toThrow();
+  });
+
+  it("orders Support refresh generations and revokes only a genuine later replay", async () => {
+    const seeded = await seedSupport();
+    const first = await support.login({ email: seeded.email, password: PASSWORD });
+    const parsed = decodeRefreshCredential(first.refreshCredential);
+
+    await expect(
+      support.refresh(encodeRefreshCredential(parsed.sessionId, randomSecret())),
+    ).rejects.toMatchObject({ code: "SUPPORT_REFRESH_INVALID" });
+    const beforeRace = await testDatabase.client.query<{ revoked_at: Date | null }>(
+      "SELECT revoked_at FROM support_sessions WHERE id=$1",
+      [parsed.sessionId],
+    );
+    expect(beforeRace.rows[0]?.revoked_at).toBeNull();
+
+    const attempts = await runConcurrentRefreshes("support_sessions", parsed.sessionId, () =>
+      support.refresh(first.refreshCredential),
+    );
+    expect(attempts.filter((outcome) => outcome.status === "fulfilled")).toHaveLength(1);
+    expect(attempts.filter((outcome) => outcome.status === "rejected")).toHaveLength(1);
+    const winner = attempts.find((outcome) => outcome.status === "fulfilled");
+    if (winner?.status !== "fulfilled") throw new Error("Support refresh winner missing");
+
+    const afterRace = await testDatabase.client.query<{
+      revoked_at: Date | null;
+      replay_events: string;
+    }>(
+      `SELECT session.revoked_at,
+              (SELECT COUNT(*) FROM security_events
+                WHERE principal_type='SUPPORT' AND principal_id=$2
+                  AND event_type='SUPPORT_REFRESH_REUSE_DETECTED')::text AS replay_events
+         FROM support_sessions session WHERE session.id=$1`,
+      [parsed.sessionId, seeded.supportAgentId],
+    );
+    expect(afterRace.rows[0]).toEqual({ revoked_at: null, replay_events: "0" });
+
+    const nextWinner = await support.refresh(winner.value.refreshCredential);
+    await expect(support.authenticate(nextWinner.accessToken)).resolves.toMatchObject({
+      subjectId: seeded.supportAgentId,
+    });
+    await expect(support.refresh(winner.value.refreshCredential)).rejects.toMatchObject({
+      code: "SUPPORT_REFRESH_REUSE_DETECTED",
+    });
+    await expect(support.refresh(nextWinner.refreshCredential)).rejects.toMatchObject({
+      code: "SUPPORT_REFRESH_INVALID",
+    });
+    const replay = await testDatabase.client.query<{ revoked_at: Date | null; count: string }>(
+      `SELECT session.revoked_at,
+              (SELECT COUNT(*) FROM security_events
+                WHERE principal_type='SUPPORT' AND principal_id=$2
+                  AND event_type='SUPPORT_REFRESH_REUSE_DETECTED')::text AS count
+         FROM support_sessions session WHERE session.id=$1`,
+      [parsed.sessionId, seeded.supportAgentId],
+    );
+    expect(replay.rows[0]?.revoked_at).toBeInstanceOf(Date);
+    expect(replay.rows[0]?.count).toBe("1");
+  });
+
+  it("revokes Support sessions through logout, owned revoke, and logout-all", async () => {
+    const seeded = await seedSupport();
+    const first = await support.login({ email: seeded.email, password: PASSWORD });
+    const second = await support.login({ email: seeded.email, password: PASSWORD });
+    const firstPrincipal = await support.authenticate(first.accessToken);
+    const secondPrincipal = await support.authenticate(second.accessToken);
+    await support.revokeSession(firstPrincipal, secondPrincipal.sessionId);
+    await expect(support.authenticate(second.accessToken)).rejects.toMatchObject({
+      code: "SUPPORT_SESSION_INVALID",
+    });
+    await support.logout(firstPrincipal);
+    await expect(support.authenticate(first.accessToken)).rejects.toMatchObject({
+      code: "SUPPORT_SESSION_INVALID",
+    });
+
+    const third = await support.login({ email: seeded.email, password: PASSWORD });
+    const thirdPrincipal = await support.authenticate(third.accessToken);
+    await support.logoutAll(thirdPrincipal);
+    await expect(support.authenticate(third.accessToken)).rejects.toMatchObject({
+      code: "SUPPORT_SESSION_INVALID",
     });
   });
 });

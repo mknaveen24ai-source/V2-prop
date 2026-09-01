@@ -15,6 +15,13 @@ export {
   type NewChallengeOrder,
 } from "./challenge-orders.js";
 export {
+  CHALLENGE_RESET_ORDER_STATUSES,
+  challengeResetOrders,
+  type ChallengeResetOrder,
+  type ChallengeResetOrderStatus,
+  type NewChallengeResetOrder,
+} from "./challenge-reset-orders.js";
+export {
   PAYMENT_ASSETS,
   PAYMENT_PURPOSES,
   PAYMENT_STATUSES,

@@ -400,9 +400,10 @@ Challenge Reset Order
 
 not new unrelated Challenge purchase.
 
-`CHALLENGE_RESET` remains a canonical product flow, but Day 13 does not attach it to purchase
-`challenge_orders`. Physical reset-payment ownership is deferred until a canonical Challenge Reset
-Order parent exists. Day 13 Payment purposes are exactly CHALLENGE_PURCHASE and FUNDED_RESET.
+`CHALLENGE_RESET` never attaches to purchase `challenge_orders`. Migration 0016 supplies the
+dedicated `challenge_reset_orders` parent and explicit `payments.challenge_reset_order_id` relation.
+Current Payment purposes are exactly CHALLENGE_PURCHASE, CHALLENGE_RESET and FUNDED_RESET, with
+exactly one matching owner and at most one normal Payment per Challenge Reset Order.
 
 35. Reset Payment Confirmation
 

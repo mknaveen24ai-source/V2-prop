@@ -234,8 +234,8 @@ describe("PostgreSQL Day 10 challenge review and internal identity persistence",
       "support_sessions",
     ]);
     expect(dayTenTables.rows).toHaveLength(6);
-    expect(applicationTables.rows[0]?.count).toBe("73");
-    expect(migrations.rows[0]?.count).toBe("15");
+    expect(applicationTables.rows[0]?.count).toBe("74");
+    expect(migrations.rows[0]?.count).toBe("17");
   });
 
   it("matches the exact Day 10 column types, nullability, and defaults", async () => {
@@ -325,6 +325,8 @@ describe("PostgreSQL Day 10 challenge review and internal identity persistence",
       "support_sessions.revoked_at:timestamptz:YES:-",
       "support_sessions.revoke_reason:text:YES:-",
       "support_sessions.version:int8:NO:0",
+      "support_sessions.previous_refresh_secret_hash:text:YES:-",
+      "support_sessions.previous_refresh_rotated_at:timestamptz:YES:-",
     ]);
   });
 

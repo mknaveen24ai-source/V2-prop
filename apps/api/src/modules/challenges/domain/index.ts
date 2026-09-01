@@ -1,3 +1,4 @@
 export * from "./challenge-domain.js";
+export * from "./challenge-reset-pricing.js";
 export * from "./challenge-eligibility-snapshot.js";
 export * from "./completion-policy.js";

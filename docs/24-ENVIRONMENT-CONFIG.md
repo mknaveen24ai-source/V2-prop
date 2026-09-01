@@ -3441,3 +3441,8 @@ placeholder signing/encryption secrets and `COOKIE_SECURE=false`. JWT and TOTP k
 canonical base64; decoded JWT keys are at least 32 bytes, the AES-256-GCM key is exactly 32 bytes,
 and obvious repeated-byte/all-zero keys are rejected. Trader/Admin signing keys and audiences must
 both be distinct.
+
+Day 24 adds `SUPPORT_JWT_SECRET`, `SUPPORT_JWT_AUDIENCE`, `SUPPORT_ACCESS_TTL_SECONDS` and
+`SUPPORT_SESSION_TTL_SECONDS`. All three human-surface signing keys and audiences must be pairwise
+distinct, and production rejects the local Support placeholder. `BROKER_TIME_ZONE` is an explicit
+IANA timezone in production; local/test use UTC only when it is omitted.

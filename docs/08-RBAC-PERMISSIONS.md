@@ -4128,7 +4128,8 @@ SUPPORT_AGENT
 
 with explicit permissions, strict resource scopes and default-deny enforcement.
 
-Implementation note: Day 23 enables only the existing `SUPER_ADMIN` Admin trust domain. Admin JWTs
-carry `surface=ADMIN` and `role=SUPER_ADMIN`; Trader JWTs are denied by Admin verification and Admin
-JWTs are denied by Trader verification. Reauthentication scopes are a closed server-side literal
-allowlist and never an arbitrary client permission string. Support Auth remains unimplemented.
+Implementation note: Day 24 enables the existing `SUPPORT_AGENT` trust domain without adding a
+fourth role. Support JWTs carry `surface=SUPPORT` and `role=SUPPORT_AGENT`; Trader/Admin/Support JWTs
+are rejected across trust surfaces. Support authorization loads current permission assignments from
+`support_agent_permissions`, validates them against the server-side Support permission catalog and
+denies by default. Supervisor keys augment SUPPORT_AGENT and never grant SUPER_ADMIN authority.

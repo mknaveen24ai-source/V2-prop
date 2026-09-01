@@ -1,5 +1,4 @@
 import { randomUUID } from "node:crypto";
-import { decimalFromString } from "@propfirm/shared/decimal";
 import type { JsonObject } from "@propfirm/contracts/api";
 import type {
   ChallengeId,
@@ -25,6 +24,7 @@ import {
   completionRequiredProfit,
   evaluateChallengeCompletion,
   phaseCount,
+  qualifyingExecutionAt,
   type AttemptStatus,
   type ChallengeType,
 } from "../domain/index.js";
@@ -463,25 +463,6 @@ async function transitionToPendingAdminReview(
   return lifecycleResult(await loadLifecycle(transaction, row.attempt_id, false));
 }
 
-function qualifyingExecutionAt(
-  rows: readonly RealizationRow[],
-  requiredProfit: string,
-): Date | null {
-  const required = decimalFromString(requiredProfit);
-  let running = decimalFromString("0");
-  let qualifyingAt: Date | null = null;
-  for (const row of rows) {
-    const before = running;
-    running = running.plus(decimalFromString(row.net_realized_pnl));
-    if (before.lessThan(required) && running.greaterThanOrEqualTo(required)) {
-      qualifyingAt = row.executed_at;
-    } else if (running.lessThan(required)) {
-      qualifyingAt = null;
-    }
-  }
-  return qualifyingAt;
-}
-
 export class DrizzleChallengeLifecyclePersistence
   implements
     ChallengeLifecyclePersistencePort,
@@ -736,7 +717,13 @@ export class DrizzleChallengeLifecyclePersistence
         evidence.starting_balance,
         evidence.profit_target_pct,
       );
-      const qualifiedAt = qualifyingExecutionAt(realizations.rows, requiredProfit);
+      const qualifiedAt = qualifyingExecutionAt(
+        realizations.rows.map((realization) => ({
+          netRealizedPnl: realization.net_realized_pnl,
+          executedAt: realization.executed_at,
+        })),
+        requiredProfit,
+      );
       const terminalBreachExists = BigInt(evidence.terminal_breach_count) > 0n;
       const mayEvaluateNewTerminalBreachTie =
         !terminalBreachExists &&

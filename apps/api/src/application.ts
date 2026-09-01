@@ -26,6 +26,7 @@ export function configureApiApplication(
     .setVersion("1.0")
     .addCookieAuth("pf_trader_access", { type: "apiKey", in: "cookie" }, "trader")
     .addCookieAuth("pf_admin_access", { type: "apiKey", in: "cookie" }, "admin")
+    .addCookieAuth("pf_support_access", { type: "apiKey", in: "cookie" }, "support")
     .build();
   const openApi = SwaggerModule.createDocument(app, definition);
   SwaggerModule.setup(`${API_PREFIX}/docs`, app, openApi);

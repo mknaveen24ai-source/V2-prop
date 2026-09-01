@@ -39,7 +39,7 @@ describe("PostgreSQL database foundation", () => {
     }
   });
 
-  it("applies the fresh migration chain through the auth-token foundation", async () => {
+  it("applies the fresh canonical migration chain", async () => {
     const tables = await testDatabase.client.query<{ table_name: string }>(
       `SELECT table_name
          FROM information_schema.tables
@@ -67,6 +67,7 @@ describe("PostgreSQL database foundation", () => {
       "challenge_phases",
       "challenge_products",
       "challenge_profit_aggregates",
+      "challenge_reset_orders",
       "challenge_review_requests",
       "challenge_reviews",
       "challenge_scalping_aggregates",
@@ -131,7 +132,7 @@ describe("PostgreSQL database foundation", () => {
       [],
     );
 
-    expect(appliedMigrations.rows[0]?.count).toBe("15");
+    expect(appliedMigrations.rows[0]?.count).toBe("17");
 
     const index = await testDatabase.client.query<{ indexdef: string }>(
       `SELECT indexdef

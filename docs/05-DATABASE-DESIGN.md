@@ -2429,6 +2429,7 @@ idempotency_key text UNIQUE NOT NULL
 user_id uuid FK users(id)
 purpose text NOT NULL
 challenge_checkout_id uuid NULL
+challenge_reset_order_id uuid NULL
 funded_reset_id uuid NULL
 asset BTC|USDT NOT NULL
 network text NULL
@@ -2452,18 +2453,19 @@ BTCPay Server integrates via provider=BTCPAY_SERVER + provider_reference (invoic
 Noncritical BTCPay metadata may live in provider_metadata; never store secrets there.
 
 Explicit purpose FKs are mandatory; there is no generic purpose/source UUID. Product USD price
-remains on `challenge_checkouts.total_final_amount`/`funded_resets.reset_price`, while the two quantity
-columns are provider-normalized BTC/USDT quantities. A local `CREATED` Payment exists before
-provider invoice creation, so provider reference, network and expected asset quantity are nullable.
+remains on `challenge_checkouts.total_final_amount`/`challenge_reset_orders.reset_price`/
+`funded_resets.reset_price`, while the two quantity columns are provider-normalized BTC/USDT
+quantities. A local `CREATED` Payment exists before provider invoice creation, so provider reference,
+network and expected asset quantity are nullable.
 
 158. Payment Purpose Constraint
 
-The Day 13 purpose vocabulary is exactly `CHALLENGE_PURCHASE` and `FUNDED_RESET`.
-Post-0013 `CHALLENGE_PURCHASE` requires only `challenge_checkout_id`; `FUNDED_RESET` requires only
-`funded_reset_id`. Both/neither is rejected. `CHALLENGE_RESET` remains a product flow but is not
-physical until a canonical Challenge Reset Order table exists; purchase `challenge_orders` cannot
-own reset payments. The former `payments.challenge_order_id` is removed after the one-time 0013
-backfill, so new Challenge-purchase Payments cannot express dual order/checkout authority.
+The current purpose vocabulary is exactly `CHALLENGE_PURCHASE`, `CHALLENGE_RESET` and
+`FUNDED_RESET`. `CHALLENGE_PURCHASE` requires only `challenge_checkout_id`; `CHALLENGE_RESET`
+requires only `challenge_reset_order_id`; `FUNDED_RESET` requires only `funded_reset_id`. Every
+unrelated owner must be NULL. Purchase `challenge_orders` never own reset payments. The former
+`payments.challenge_order_id` was removed after the one-time 0013 backfill, so Challenge-purchase
+Payments cannot express dual order/checkout authority.
 
 159. Payment Amount
 
@@ -2479,6 +2481,7 @@ Provider-specific metadata belongs in normalized/provider event data.
 (status, created_at)
 (user_id, created_at DESC)
 (challenge_checkout_id) UNIQUE WHERE purpose = 'CHALLENGE_PURCHASE'
+(challenge_reset_order_id) UNIQUE WHERE purpose = 'CHALLENGE_RESET'
 (funded_reset_id)
 
 Use partial uniqueness where provider reference uniqueness is guaranteed.
@@ -5928,3 +5931,21 @@ uncommitted migration adds nullable `previous_refresh_secret_hash` and
 `previous_refresh_rotated_at` columns to `trader_sessions` and `admin_sessions`. Each live session
 therefore retains only the current hash plus the immediately previous hash and its PostgreSQL
 rotation time; older generations and every raw refresh secret remain absent.
+
+## Migration 0015 — Support refresh concurrency
+
+Migration `0015_support-refresh-concurrency.sql` adds only nullable
+`previous_refresh_secret_hash` and `previous_refresh_rotated_at` to `support_sessions`. The chain is
+therefore 16 migrations and remains 73 application tables. Support retains the same bounded current
+plus immediately-previous PostgreSQL refresh ordering evidence as Trader and Admin; no raw refresh
+secret, new identity/session table, trigger or compatibility workflow is introduced.
+
+## Migration 0016 — Challenge reset orders
+
+Migration `0016_challenge-reset-orders.sql` adds only `challenge_reset_orders` and the explicit
+nullable `payments.challenge_reset_order_id` owner. The chain is therefore 17 migrations and 74
+application tables. Each reset order retains the failed attempt, authoritative ResetPnl, computed USD
+price and optional fulfilled attempt. Partial uniqueness permits cancelled/expired/refunded history
+but allows only one simultaneously valid order for a failed attempt. Payment purpose checks require
+exactly one owner for `CHALLENGE_PURCHASE`, `CHALLENGE_RESET` or `FUNDED_RESET`, and one reset order
+can own at most one normal Payment. Purchase `challenge_orders` remain unrelated to reset payments.

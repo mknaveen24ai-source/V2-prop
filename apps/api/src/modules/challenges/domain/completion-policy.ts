@@ -18,6 +18,11 @@ export interface ChallengeCompletionPolicyInput {
   readonly simultaneousNewTerminalBreachAt?: Date;
 }
 
+export interface ChallengeProfitRealization {
+  readonly netRealizedPnl: string;
+  readonly executedAt: Date;
+}
+
 export type ChallengeCompletionPolicyResult =
   | { readonly type: "ELIGIBLE"; readonly requiredProfit: string }
   | {
@@ -34,6 +39,25 @@ export function completionRequiredProfit(startingBalance: string, profitTargetPc
   return decimalToString(
     decimalFromString(startingBalance).times(decimalFromString(profitTargetPct)).dividedBy(100),
   );
+}
+
+export function qualifyingExecutionAt(
+  realizations: readonly ChallengeProfitRealization[],
+  requiredProfit: string,
+): Date | null {
+  const required = decimalFromString(requiredProfit);
+  let running = decimalFromString("0");
+  let qualifyingAt: Date | null = null;
+  for (const realization of realizations) {
+    const before = running;
+    running = running.plus(decimalFromString(realization.netRealizedPnl));
+    if (before.lessThan(required) && running.greaterThanOrEqualTo(required)) {
+      qualifyingAt = realization.executedAt;
+    } else if (running.lessThan(required)) {
+      qualifyingAt = null;
+    }
+  }
+  return qualifyingAt;
 }
 
 function percentageCompliant(value: string | null): boolean {

@@ -1645,6 +1645,7 @@ IdempotencyKey
 UserId
 Purpose
 ChallengeCheckoutId?
+ChallengeResetOrderId?
 FundedResetId?
 Asset
 Network
@@ -1665,11 +1666,16 @@ CHALLENGE_PURCHASE
 CHALLENGE_RESET
 FUNDED_RESET
 
-Post-0013 physical `Payment` ownership supports exactly `CHALLENGE_PURCHASE` through
-`challengeCheckoutId` and `FUNDED_RESET` through `fundedResetId`. `CHALLENGE_RESET` remains a
-canonical product flow, but its physical payment relation is deferred until a real Challenge Reset
-Order parent exists. A purchase `ChallengeOrder` must never stand in for that missing parent, and the
-legacy Challenge-purchase order relation does not remain after its one-time migration backfill.
+Physical `Payment` ownership uses one purpose-specific parent relation:
+
+`CHALLENGE_PURCHASE` → `challenge_checkout_id`
+
+`CHALLENGE_RESET` → `challenge_reset_order_id`
+
+`FUNDED_RESET` → `funded_reset_id`
+
+Challenge reset payments MUST NOT use purchase `challenge_orders`. The legacy Challenge-purchase
+order relation does not remain after its one-time migration backfill.
 
 Product USD price remains on the owning order/reset. `expectedAssetQuantity` and
 `receivedAssetQuantity` are provider-normalized BTC/USDT quantities. The expected quantity is

@@ -91,7 +91,7 @@ describe("auth-token foundation migration", () => {
     if (pre0014Folder !== undefined) await rm(pre0014Folder, { recursive: true, force: true });
   });
 
-  it("upgrades populated 0013 to exactly 15 migrations and 73 tables without data loss", async () => {
+  it("upgrades populated 0013 to exactly 17 migrations and 74 tables without data loss", async () => {
     expect(beforeMigrationCount).toBe("14");
     expect(beforeTableCount).toBe("71");
 
@@ -108,8 +108,8 @@ describe("auth-token foundation migration", () => {
       [userId],
     );
 
-    expect(migrations.rows[0]?.count).toBe("15");
-    expect(tables.rows[0]?.count).toBe("73");
+    expect(migrations.rows[0]?.count).toBe("17");
+    expect(tables.rows[0]?.count).toBe("74");
     expect(preserved.rows[0]?.password_hash).toBe("argon2id:fixture");
   });
 
@@ -232,7 +232,7 @@ describe("auth-token foundation migration", () => {
     ]);
   });
 
-  it("adds nullable bounded previous-refresh ordering evidence to Trader and Admin sessions", async () => {
+  it("adds nullable bounded previous-refresh ordering evidence to all three human surfaces", async () => {
     const columns = await testDatabase.client.query<{
       table_name: string;
       column_name: string;
@@ -242,7 +242,7 @@ describe("auth-token foundation migration", () => {
       `SELECT table_name,column_name,is_nullable,data_type
          FROM information_schema.columns
         WHERE table_schema='public'
-          AND table_name IN ('trader_sessions','admin_sessions')
+          AND table_name IN ('trader_sessions','admin_sessions','support_sessions')
           AND column_name IN ('previous_refresh_secret_hash','previous_refresh_rotated_at')
         ORDER BY table_name,column_name`,
       [],
@@ -256,6 +256,18 @@ describe("auth-token foundation migration", () => {
       },
       {
         table_name: "admin_sessions",
+        column_name: "previous_refresh_secret_hash",
+        is_nullable: "YES",
+        data_type: "text",
+      },
+      {
+        table_name: "support_sessions",
+        column_name: "previous_refresh_rotated_at",
+        is_nullable: "YES",
+        data_type: "timestamp with time zone",
+      },
+      {
+        table_name: "support_sessions",
         column_name: "previous_refresh_secret_hash",
         is_nullable: "YES",
         data_type: "text",

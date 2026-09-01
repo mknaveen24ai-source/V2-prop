@@ -18,6 +18,33 @@ export interface BrokerTradingDayPort {
   forInstant(instant: Date): Promise<string>;
 }
 
+export interface CreateChallengeResetOrderPersistenceInput {
+  readonly resetOrderId: string;
+  readonly userId: string;
+  readonly phaseId: string;
+  readonly idempotencyOperationKey: string;
+  readonly createdAt: Date;
+}
+
+export interface CreateChallengeResetOrderResult {
+  readonly id: string;
+  readonly failedAttemptId: string;
+  readonly newAttemptId: string | null;
+  readonly resetPnl: string;
+  readonly resetPrice: string;
+  readonly priceCurrency: "USD";
+  readonly status: string;
+  readonly createdAt: string;
+  readonly appliedAt: string | null;
+  readonly replayed: boolean;
+}
+
+export interface ChallengeResetOrderPersistencePort {
+  createResetOrder(
+    input: CreateChallengeResetOrderPersistenceInput,
+  ): Promise<CreateChallengeResetOrderResult>;
+}
+
 /** Opaque transaction capability. Only a transaction-bound bootstrap adapter may consume it. */
 export interface ChallengeActivationTransaction {
   readonly kind: "CHALLENGE_ACTIVATION_TRANSACTION";

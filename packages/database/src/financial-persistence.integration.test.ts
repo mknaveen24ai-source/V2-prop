@@ -409,7 +409,7 @@ describe("PostgreSQL Day 13 financial persistence closure", () => {
     );
   }
 
-  it("retains exactly 12 Day 13 tables within 73 application tables and 15 migrations", async () => {
+  it("retains exactly 12 Day 13 tables within 74 application tables and 17 migrations", async () => {
     const dayTables = await testDatabase.client.query<{ table_name: string }>(
       `SELECT table_name FROM information_schema.tables
         WHERE table_schema = 'public' AND table_name = ANY($1::text[])
@@ -433,15 +433,14 @@ describe("PostgreSQL Day 13 financial persistence closure", () => {
           "payout_reservations",
           "financial_projections",
           "reconciliation_runs",
-          "challenge_reset_orders",
           "competition_prizes",
         ],
       ],
     );
 
     expect(dayTables.rows.map((row) => row.table_name)).toEqual(DAY_13_TABLES);
-    expect(allTables.rows[0]?.count).toBe("73");
-    expect(migrations.rows[0]?.count).toBe("15");
+    expect(allTables.rows[0]?.count).toBe("74");
+    expect(migrations.rows[0]?.count).toBe("17");
     expect(excluded.rows).toHaveLength(0);
   });
 
@@ -482,6 +481,7 @@ describe("PostgreSQL Day 13 financial persistence closure", () => {
       "updated_at",
       "version",
       "challenge_checkout_id",
+      "challenge_reset_order_id",
     ]);
     expect(
       columns.rows
@@ -1196,6 +1196,7 @@ describe("PostgreSQL Day 13 financial persistence closure", () => {
       "payment_mismatch_reviews.admin_id->admin_identities.id",
       "payment_mismatch_reviews.payment_id->payments.id",
       "payments.challenge_checkout_id->challenge_checkouts.id",
+      "payments.challenge_reset_order_id->challenge_reset_orders.id",
       "payments.funded_reset_id->funded_resets.id",
       "payments.user_id->users.id",
       "payout_provider_transfers.payout_id->payout_requests.id",
@@ -1208,13 +1209,13 @@ describe("PostgreSQL Day 13 financial persistence closure", () => {
       "refunds.admin_id->admin_identities.id",
       "refunds.payment_id->payments.id",
     ]);
-    expect(foreignKeys.rows).toHaveLength(23);
+    expect(foreignKeys.rows).toHaveLength(24);
     expect(
       foreignKeys.rows.every((row) => row.delete_action === "a" && row.update_action === "a"),
     ).toBe(true);
   });
 
-  it("has exactly the 48 current physical BTREE indexes with exact key ordering", async () => {
+  it("has exactly the 49 current physical BTREE indexes with exact key ordering", async () => {
     const indexes = await testDatabase.client.query<{
       columns: string[];
       expressions: string | null;
@@ -1278,6 +1279,7 @@ describe("PostgreSQL Day 13 financial persistence closure", () => {
         "payment_mismatch_reviews.payment_mismatch_reviews_payment_created_idx:payment_id,created_at DESC",
         "payments.PK:id",
         "payments.UNIQUE:challenge_checkout_id",
+        "payments.UNIQUE:challenge_reset_order_id",
         "payments.UNIQUE:idempotency_key",
         "payments.UNIQUE:provider,provider_reference",
         "payments.UNIQUE:public_payment_id",
@@ -1307,13 +1309,14 @@ describe("PostgreSQL Day 13 financial persistence closure", () => {
         "refunds.refunds_payment_created_idx:payment_id,created_at DESC",
       ].sort(),
     );
-    expect(indexes.rows).toHaveLength(48);
+    expect(indexes.rows).toHaveLength(49);
     expect(indexes.rows.every((row) => row.method === "btree" && row.expressions === null)).toBe(
       true,
     );
     const partialIndexes = indexes.rows.filter((row) => row.predicate !== null);
     expect(partialIndexes.map((row) => row.index_name).sort()).toEqual([
       "payments_challenge_checkout_unique",
+      "payments_challenge_reset_order_unique",
       "payments_provider_reference_unique",
       "payout_requests_active_funded_account_unique",
       "payout_requests_active_paid_scaling_cycle_unique",

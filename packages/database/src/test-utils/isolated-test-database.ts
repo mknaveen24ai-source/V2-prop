@@ -404,6 +404,7 @@ export async function resetDatabaseTables(database: IsolatedTestDatabase): Promi
          payment_mismatch_reviews,
          payment_events,
          payments,
+         challenge_reset_orders,
          payout_requests,
          ledger_transactions,
          funded_resets,

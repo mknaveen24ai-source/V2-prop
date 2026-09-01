@@ -18,6 +18,7 @@ const infrastructureEnvironmentSchema = baseEnvironmentSchema.extend({
 const positiveSeconds = z.coerce.number().int().positive();
 const localTraderSecret = "bG9jYWwtb25seS10cmFkZXItc2lnbmluZy1rZXktdjIhIQ==";
 const localAdminSecret = "bG9jYWwtb25seS1hZG1pbi1zaWduaW5nLWtleS12MiEhISE=";
+const localSupportSecret = "bG9jYWwtb25seS1zdXBwb3J0LXNpZ25pbmcta2V5LXYyISE=";
 const localTotpEncryptionKey = "bG9jYWwtb25seS1hZG1pbi10b3RwLWtleS12MiEhISE=";
 const canonicalBase64 = /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/;
 
@@ -41,15 +42,20 @@ const apiEnvironmentSchema = infrastructureEnvironmentSchema
     API_PORT: portSchema.default(LOCAL_PORTS.api),
     CORS_ALLOWED_ORIGINS: z.string().default("http://localhost:3000,http://localhost:3001"),
     TRUSTED_PROXY_HOPS: z.coerce.number().int().min(0).max(8).default(0),
+    BROKER_TIME_ZONE: z.string().trim().min(1).optional(),
     TRADER_JWT_SECRET: z.string().default(localTraderSecret),
     ADMIN_JWT_SECRET: z.string().default(localAdminSecret),
+    SUPPORT_JWT_SECRET: z.string().default(localSupportSecret),
     AUTH_JWT_ISSUER: z.string().min(1).default("propfirm-v2"),
     TRADER_JWT_AUDIENCE: z.string().min(1).default("propfirm-v2-trader"),
     ADMIN_JWT_AUDIENCE: z.string().min(1).default("propfirm-v2-admin"),
+    SUPPORT_JWT_AUDIENCE: z.string().min(1).default("propfirm-v2-support"),
     TRADER_ACCESS_TTL_SECONDS: positiveSeconds.default(900),
     TRADER_SESSION_TTL_SECONDS: positiveSeconds.default(2_592_000),
     ADMIN_ACCESS_TTL_SECONDS: positiveSeconds.default(300),
+    SUPPORT_ACCESS_TTL_SECONDS: positiveSeconds.default(600),
     ADMIN_SESSION_TTL_SECONDS: positiveSeconds.default(28_800),
+    SUPPORT_SESSION_TTL_SECONDS: positiveSeconds.default(43_200),
     ADMIN_IDLE_TTL_SECONDS: positiveSeconds.default(900),
     ADMIN_PREAUTH_TTL_SECONDS: positiveSeconds.default(300),
     ADMIN_REAUTH_TTL_SECONDS: positiveSeconds.default(300),
@@ -70,6 +76,7 @@ const apiEnvironmentSchema = infrastructureEnvironmentSchema
   .superRefine((value, context) => {
     const traderKey = decodeCanonicalBase64(value.TRADER_JWT_SECRET);
     const adminKey = decodeCanonicalBase64(value.ADMIN_JWT_SECRET);
+    const supportKey = decodeCanonicalBase64(value.SUPPORT_JWT_SECRET);
     const encryptionKey = decodeCanonicalBase64(value.ADMIN_TOTP_ENCRYPTION_KEY);
     if (
       traderKey === null ||
@@ -93,11 +100,33 @@ const apiEnvironmentSchema = infrastructureEnvironmentSchema
         message: "Admin JWT secret must be canonical base64 with at least 32 strong bytes",
       });
     }
+    if (
+      supportKey === null ||
+      supportKey.length < 32 ||
+      isObviousWeakKey(value.SUPPORT_JWT_SECRET, supportKey)
+    ) {
+      context.addIssue({
+        code: "custom",
+        path: ["SUPPORT_JWT_SECRET"],
+        message: "Support JWT secret must be canonical base64 with at least 32 strong bytes",
+      });
+    }
     if (traderKey !== null && adminKey !== null && traderKey.equals(adminKey)) {
       context.addIssue({
         code: "custom",
         path: ["ADMIN_JWT_SECRET"],
-        message: "Trader and Admin JWT secrets must be distinct",
+        message: "Trader, Admin and Support JWT secrets must be pairwise distinct",
+      });
+    }
+    if (
+      supportKey !== null &&
+      ((traderKey !== null && traderKey.equals(supportKey)) ||
+        (adminKey !== null && adminKey.equals(supportKey)))
+    ) {
+      context.addIssue({
+        code: "custom",
+        path: ["SUPPORT_JWT_SECRET"],
+        message: "Trader, Admin and Support JWT secrets must be pairwise distinct",
       });
     }
     if (
@@ -115,7 +144,17 @@ const apiEnvironmentSchema = infrastructureEnvironmentSchema
       context.addIssue({
         code: "custom",
         path: ["ADMIN_JWT_AUDIENCE"],
-        message: "Trader and Admin JWT audiences must be distinct",
+        message: "Trader, Admin and Support JWT audiences must be pairwise distinct",
+      });
+    }
+    if (
+      value.SUPPORT_JWT_AUDIENCE === value.TRADER_JWT_AUDIENCE ||
+      value.SUPPORT_JWT_AUDIENCE === value.ADMIN_JWT_AUDIENCE
+    ) {
+      context.addIssue({
+        code: "custom",
+        path: ["SUPPORT_JWT_AUDIENCE"],
+        message: "Trader, Admin and Support JWT audiences must be pairwise distinct",
       });
     }
     if (value.APP_ENV === "production" && value.COOKIE_SECURE === "false") {
@@ -125,10 +164,29 @@ const apiEnvironmentSchema = infrastructureEnvironmentSchema
         message: "Production authentication cookies must be Secure",
       });
     }
+    if (value.APP_ENV === "production" && value.BROKER_TIME_ZONE === undefined) {
+      context.addIssue({
+        code: "custom",
+        path: ["BROKER_TIME_ZONE"],
+        message: "Production requires an explicit broker IANA timezone",
+      });
+    }
+    if (value.BROKER_TIME_ZONE !== undefined) {
+      try {
+        new Intl.DateTimeFormat("en-US", { timeZone: value.BROKER_TIME_ZONE }).format(new Date(0));
+      } catch {
+        context.addIssue({
+          code: "custom",
+          path: ["BROKER_TIME_ZONE"],
+          message: "Broker timezone must be a valid IANA timezone",
+        });
+      }
+    }
     if (
       value.APP_ENV === "production" &&
       (value.TRADER_JWT_SECRET === localTraderSecret ||
         value.ADMIN_JWT_SECRET === localAdminSecret ||
+        value.SUPPORT_JWT_SECRET === localSupportSecret ||
         value.ADMIN_TOTP_ENCRYPTION_KEY === localTotpEncryptionKey)
     ) {
       context.addIssue({
@@ -161,6 +219,7 @@ export interface ApiConfig extends RuntimeConfig, InfrastructureConfig {
   readonly serviceName: "api";
   readonly port: number;
   readonly trustedProxyHops: number;
+  readonly brokerTimeZone: string;
   readonly corsAllowedOrigins: readonly string[];
   readonly cookies: Readonly<{ secure: boolean; csrfCookieName: string }>;
   readonly auth: Readonly<{
@@ -183,6 +242,12 @@ export interface ApiConfig extends RuntimeConfig, InfrastructureConfig {
       totpPeriodSeconds: number;
       totpDriftSteps: number;
       totpEncryptionKey: string;
+    }>;
+    support: Readonly<{
+      secret: string;
+      audience: string;
+      accessTtlSeconds: number;
+      sessionTtlSeconds: number;
     }>;
     emailVerificationTtlSeconds: number;
     passwordResetTtlSeconds: number;
@@ -224,6 +289,7 @@ export function loadApiConfig(environment?: RawEnvironment): ApiConfig {
     serviceName: "api",
     port: parsed.PORT ?? parsed.API_PORT,
     trustedProxyHops: parsed.TRUSTED_PROXY_HOPS,
+    brokerTimeZone: parsed.BROKER_TIME_ZONE ?? "UTC",
     corsAllowedOrigins: Object.freeze(
       parsed.CORS_ALLOWED_ORIGINS.split(",")
         .map((origin) => origin.trim())
@@ -256,6 +322,12 @@ export function loadApiConfig(environment?: RawEnvironment): ApiConfig {
         totpPeriodSeconds: parsed.ADMIN_TOTP_PERIOD_SECONDS,
         totpDriftSteps: parsed.ADMIN_TOTP_DRIFT_STEPS,
         totpEncryptionKey: parsed.ADMIN_TOTP_ENCRYPTION_KEY,
+      }),
+      support: Object.freeze({
+        secret: parsed.SUPPORT_JWT_SECRET,
+        audience: parsed.SUPPORT_JWT_AUDIENCE,
+        accessTtlSeconds: parsed.SUPPORT_ACCESS_TTL_SECONDS,
+        sessionTtlSeconds: parsed.SUPPORT_SESSION_TTL_SECONDS,
       }),
       emailVerificationTtlSeconds: parsed.EMAIL_VERIFICATION_TTL_SECONDS,
       passwordResetTtlSeconds: parsed.PASSWORD_RESET_TTL_SECONDS,

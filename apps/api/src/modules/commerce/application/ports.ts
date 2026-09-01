@@ -118,3 +118,51 @@ export interface FulfillPaidOrderPersistenceInput {
 export interface PaidOrderFulfillmentPersistencePort {
   fulfillPaidOrder(input: FulfillPaidOrderPersistenceInput): Promise<PaidOrderFulfillmentResult>;
 }
+
+export interface CommerceProductRecord {
+  readonly id: string;
+  readonly productVersion: number;
+  readonly challengeType: "ONE_STEP" | "TWO_STEP" | "THREE_STEP";
+  readonly accountSize: string;
+  readonly basePrice: string;
+  readonly currency: "USD";
+  readonly status: "ACTIVE";
+}
+
+export interface CommerceOrderRecord {
+  readonly id: string;
+  readonly publicOrderId: string;
+  readonly checkoutId: string;
+  readonly publicCheckoutId: string;
+  readonly challengeProductId: string;
+  readonly status: string;
+  readonly baseAmount: string;
+  readonly discountAmount: string;
+  readonly finalAmount: string;
+  readonly currency: "USD";
+  readonly quantity: number;
+  readonly createdAt: string;
+  readonly completedAt: string | null;
+}
+
+export interface CommerceReadPort {
+  listProducts(): Promise<readonly CommerceProductRecord[]>;
+  getProduct(productId: string): Promise<CommerceProductRecord>;
+  validateCoupon(input: {
+    readonly userId: string;
+    readonly productId: string;
+    readonly couponCode: string;
+    readonly evaluatedAt: Date;
+  }): Promise<Readonly<Record<string, unknown>>>;
+  validateAffiliate(input: {
+    readonly productId: string;
+    readonly affiliateCode: string;
+  }): Promise<Readonly<Record<string, unknown>>>;
+  listOrders(input: {
+    readonly userId: string;
+    readonly status?: string;
+    readonly from?: Date;
+    readonly to?: Date;
+  }): Promise<readonly CommerceOrderRecord[]>;
+  getOrder(userId: string, orderId: string): Promise<CommerceOrderRecord>;
+}

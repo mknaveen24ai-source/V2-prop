@@ -1,4 +1,5 @@
 import { NestFactory } from "@nestjs/core";
+import { loadApiConfig } from "@propfirm/config/server";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { AppModule } from "./app.module.js";
 import { API_PREFIX, configureApiApplication } from "./application.js";
@@ -25,6 +26,24 @@ const EXPECTED_AUTH_ROUTES = [
   "/api/v1/auth/sessions",
   "/api/v1/auth/sessions/{sessionId}",
   "/api/v1/auth/verify-email",
+  "/api/v1/challenge-orders",
+  "/api/v1/challenge-orders/{id}",
+  "/api/v1/challenge-phases/{phaseId}",
+  "/api/v1/challenge-phases/{phaseId}/progress",
+  "/api/v1/challenge-phases/{phaseId}/reset-order",
+  "/api/v1/challenge-products",
+  "/api/v1/challenge-products/{id}",
+  "/api/v1/challenges",
+  "/api/v1/challenges/{challengeId}",
+  "/api/v1/challenges/{challengeId}/phases",
+  "/api/v1/checkout/affiliate/validate",
+  "/api/v1/checkout/coupon/validate",
+  "/api/v1/support-agent/auth/login",
+  "/api/v1/support-agent/auth/logout",
+  "/api/v1/support-agent/auth/logout-all",
+  "/api/v1/support-agent/auth/refresh",
+  "/api/v1/support-agent/auth/sessions",
+  "/api/v1/support-agent/auth/sessions/{sessionId}",
 ];
 
 describe("live API foundation", () => {
@@ -43,7 +62,7 @@ describe("live API foundation", () => {
     if (app !== undefined) await app.close();
   });
 
-  it("uses only /api/v1 and publishes the complete Trader/Admin auth surface", async () => {
+  it("uses only /api/v1 and publishes the implemented auth, Commerce, and Challenge surfaces", async () => {
     expect(API_PREFIX).toBe("api/v1");
     expect(Object.keys(openApi.paths).sort()).toEqual(EXPECTED_AUTH_ROUTES);
 
@@ -106,6 +125,29 @@ describe("live API foundation", () => {
 
     expect(response.status).toBe(403);
     expect(body).toMatchObject({ error: { code: "ORIGIN_NOT_ALLOWED" } });
+  });
+
+  it("requires Trader authentication for Challenge reset orders", async () => {
+    const csrf = "reset-order-csrf-proof-0123456789abcdef";
+    const config = loadApiConfig();
+    const response = await fetch(
+      `${origin}/api/v1/challenge-phases/018f47a4-7f2c-7b10-9f3b-62bba1aa0001/reset-order`,
+      {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          origin: "http://localhost:3000",
+          cookie: `${config.cookies.csrfCookieName}=${csrf}`,
+          "x-csrf-token": csrf,
+          "idempotency-key": "unauthenticated-reset",
+        },
+        body: "{}",
+      },
+    );
+    expect(response.status).toBe(401);
+    await expect(response.json()).resolves.toMatchObject({
+      error: { code: "AUTHENTICATION_REQUIRED" },
+    });
   });
 
   it("serves the OpenAPI foundation below the canonical prefix", async () => {

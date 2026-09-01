@@ -5099,3 +5099,16 @@ logout/logout-all, forgot/reset password, and own-session list/revoke. The imple
 are password login, 2FA verification, refresh, logout/logout-all, session list/revoke, and scoped
 reauthentication. Browser access and refresh credentials are Secure HttpOnly cookies in production;
 normal responses do not return raw JWTs or refresh credentials.
+
+## Days 24–26 API implementation status
+
+Support authentication now implements the six canonical `/support-agent/auth/*` routes with a
+separate signing key, audience, surface claim, cookie and session namespace. Commerce exposes the
+public Challenge product list/detail plus Trader-owned coupon validation, Affiliate validation and
+ChallengeOrder create/list/detail routes. Challenge exposes Trader-owned list/detail, phase list,
+phase detail and phase progress reads. Challenge also exposes Trader-only
+`POST /api/v1/challenge-phases/:phaseId/reset-order`: Origin, CSRF, access-cookie ownership and a
+nonblank `Idempotency-Key` are required; cross-user access is concealed as 404. The request body is
+strictly empty. The server selects the latest FAILED attempt, computes settled attempt-only ResetPnl
+and the phase-specific price, then creates the dedicated reset order. It does not create the new
+attempt, TradingAccount or BTCPay invoice; fulfillment remains gated on a later confirmed Payment.

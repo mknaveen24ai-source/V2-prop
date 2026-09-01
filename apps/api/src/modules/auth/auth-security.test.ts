@@ -31,6 +31,14 @@ const ADMIN_DOMAIN = Object.freeze({
   role: "SUPER_ADMIN" as const,
   accessTtlSeconds: 300,
 });
+const SUPPORT_DOMAIN = Object.freeze({
+  secret: Buffer.from("support-test-signing-secret-32-bytes!").toString("base64"),
+  issuer: "propfirm-test",
+  audience: "propfirm-support-test",
+  surface: "SUPPORT" as const,
+  role: "SUPPORT_AGENT" as const,
+  accessTtlSeconds: 600,
+});
 
 describe("authentication security primitives", () => {
   it("stores passwords with Argon2id and verifies without plaintext persistence", async () => {
@@ -116,6 +124,29 @@ describe("authentication security primitives", () => {
     ).toBe(false);
     expect(registerSchema.safeParse({ ...valid, acceptTerms: false }).success).toBe(false);
     expect(registerSchema.safeParse({ ...valid, unexpected: true }).success).toBe(false);
+  });
+
+  it("issues a Support-only audience, surface, and role", async () => {
+    const support = new SurfaceJwtService(SUPPORT_DOMAIN);
+    const token = await support.sign({
+      subjectId: "40000000-0000-4000-8000-000000000001",
+      sessionId: "40000000-0000-4000-8000-000000000002",
+      tokenVersion: 2n,
+      jwtId: "40000000-0000-4000-8000-000000000003",
+    });
+
+    expect(decodeJwt(token)).toMatchObject({
+      aud: SUPPORT_DOMAIN.audience,
+      surface: "SUPPORT",
+      role: "SUPPORT_AGENT",
+      tokenVersion: "2",
+    });
+    await expect(support.verify(token)).resolves.toMatchObject({
+      surface: "SUPPORT",
+      role: "SUPPORT_AGENT",
+    });
+    await expect(new SurfaceJwtService(TRADER_DOMAIN).verify(token)).rejects.toThrow();
+    await expect(new SurfaceJwtService(ADMIN_DOMAIN).verify(token)).rejects.toThrow();
   });
 
   it("accepts only the explicit Admin reauth scope allowlist", () => {

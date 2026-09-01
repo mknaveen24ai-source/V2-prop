@@ -272,6 +272,27 @@ describe("auth-token foundation migration scope", () => {
   });
 });
 
+describe("Challenge reset-order migration scope", () => {
+  it("creates only the dedicated reset parent and explicit Payment owner", async () => {
+    const migration = await readFile(
+      new URL("0016_challenge-reset-orders.sql", import.meta.url),
+      "utf8",
+    );
+
+    expect([...migration.matchAll(/CREATE TABLE "([^"]+)"/g)].map((match) => match[1])).toEqual([
+      "challenge_reset_orders",
+    ]);
+    expect(migration).toContain('ADD COLUMN "challenge_reset_order_id" uuid');
+    expect(migration).toContain("'CHALLENGE_RESET'");
+    expect(migration).toContain(
+      'CREATE UNIQUE INDEX "challenge_reset_orders_valid_attempt_unique"',
+    );
+    expect(migration).toContain('CREATE UNIQUE INDEX "payments_challenge_reset_order_unique"');
+    expect(migration).not.toContain('ALTER TABLE "challenge_orders"');
+    expect(migration).not.toMatch(/source_type|source_id/i);
+  });
+});
+
 describe("Day 10 migration scope", () => {
   it("contains exactly the six locked CREATE TABLE statements", async () => {
     const migration = await readFile(

@@ -18,8 +18,10 @@ const PRODUCTION_ENVIRONMENT = {
   APP_ENV: "production",
   NODE_ENV: "production",
   COOKIE_SECURE: "true",
+  BROKER_TIME_ZONE: "America/New_York",
   TRADER_JWT_SECRET: encoded("production-trader-jwt-key-material-v1"),
   ADMIN_JWT_SECRET: encoded("production-admin-jwt-key-material-v1"),
+  SUPPORT_JWT_SECRET: encoded("production-support-jwt-key-material-v1"),
   ADMIN_TOTP_ENCRYPTION_KEY: encoded("production-admin-totp-key-v1!!!!"),
 } satisfies RawEnvironment;
 
@@ -71,6 +73,8 @@ describe("typed runtime configuration", () => {
     const auth = loadApiConfig(BASE_ENVIRONMENT).auth;
 
     expect(auth.trader.secret).not.toBe(auth.admin.secret);
+    expect(auth.support.secret).not.toBe(auth.trader.secret);
+    expect(auth.support.secret).not.toBe(auth.admin.secret);
     expect(auth.admin).toMatchObject({
       accessTtlSeconds: 300,
       sessionTtlSeconds: 28_800,
@@ -83,6 +87,11 @@ describe("typed runtime configuration", () => {
     });
     expect(Buffer.from(auth.trader.secret, "base64").length).toBeGreaterThanOrEqual(32);
     expect(Buffer.from(auth.admin.secret, "base64").length).toBeGreaterThanOrEqual(32);
+    expect(Buffer.from(auth.support.secret, "base64").length).toBeGreaterThanOrEqual(32);
+    expect(auth.support).toMatchObject({
+      accessTtlSeconds: 600,
+      sessionTtlSeconds: 43_200,
+    });
     expect(Buffer.from(auth.admin.totpEncryptionKey, "base64")).toHaveLength(32);
   });
 
@@ -102,6 +111,7 @@ describe("typed runtime configuration", () => {
         ...BASE_ENVIRONMENT,
         APP_ENV: "production",
         NODE_ENV: "production",
+        BROKER_TIME_ZONE: "America/New_York",
       }),
     ).toThrow("Invalid api configuration: authentication");
   });
@@ -113,8 +123,20 @@ describe("typed runtime configuration", () => {
       auth: {
         trader: { audience: "propfirm-v2-trader" },
         admin: { audience: "propfirm-v2-admin" },
+        support: { audience: "propfirm-v2-support" },
       },
     });
+  });
+
+  it("requires an explicit valid broker timezone in production", () => {
+    const { BROKER_TIME_ZONE: _omitted, ...withoutBrokerTimeZone } = PRODUCTION_ENVIRONMENT;
+    void _omitted;
+    expect(() => loadApiConfig(withoutBrokerTimeZone)).toThrow(
+      "Invalid api configuration: BROKER_TIME_ZONE",
+    );
+    expect(() =>
+      loadApiConfig({ ...PRODUCTION_ENVIRONMENT, BROKER_TIME_ZONE: "Not/A_Timezone" }),
+    ).toThrow("Invalid api configuration: BROKER_TIME_ZONE");
   });
 
   it.each([
@@ -127,6 +149,11 @@ describe("typed runtime configuration", () => {
       "weak Admin secret",
       { ADMIN_JWT_SECRET: Buffer.alloc(32, 9).toString("base64") },
       "ADMIN_JWT_SECRET",
+    ],
+    [
+      "weak Support secret",
+      { SUPPORT_JWT_SECRET: Buffer.alloc(32, 11).toString("base64") },
+      "SUPPORT_JWT_SECRET",
     ],
     [
       "short Trader secret",
@@ -143,6 +170,11 @@ describe("typed runtime configuration", () => {
       "ADMIN_JWT_SECRET",
     ],
     ["shared audience", { ADMIN_JWT_AUDIENCE: "propfirm-v2-trader" }, "ADMIN_JWT_AUDIENCE"],
+    [
+      "shared Support audience",
+      { SUPPORT_JWT_AUDIENCE: "propfirm-v2-admin" },
+      "SUPPORT_JWT_AUDIENCE",
+    ],
     [
       "malformed TOTP key",
       { ADMIN_TOTP_ENCRYPTION_KEY: "not-base64***" },

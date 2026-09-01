@@ -51,6 +51,27 @@ function loadTestConfig(overrides: TestEnvironment = {}) {
   return loadDatabaseToolingConfig({ ...TEST_TOOLING_ENVIRONMENT, ...overrides });
 }
 
+function deferred<T>() {
+  let resolve!: (value: T | PromiseLike<T>) => void;
+  let reject!: (reason?: unknown) => void;
+  const promise = new Promise<T>((resolvePromise, rejectPromise) => {
+    resolve = resolvePromise;
+    reject = rejectPromise;
+  });
+
+  return { promise, reject, resolve };
+}
+
+async function rejectionOf(promise: Promise<unknown>): Promise<unknown> {
+  try {
+    await promise;
+  } catch (error: unknown) {
+    return error;
+  }
+
+  throw new Error("Expected promise to reject");
+}
+
 describe("isolated test database safety", () => {
   beforeEach(() => {
     vi.resetAllMocks();
@@ -184,8 +205,394 @@ describe("isolated test database safety", () => {
       (_, index) => maintenancePoolMocks.query.mock.calls[index] === dropCall,
     );
 
-    expect(dropCall?.[0]).toBe(`DROP DATABASE "${database.databaseName}"`);
+    expect(dropCall?.[0]).toBe(`DROP DATABASE IF EXISTS "${database.databaseName}" WITH (FORCE)`);
     expect(isolatedClientMocks.close.mock.invocationCallOrder[0]).toBeLessThan(dropCallOrder ?? 0);
+    expect(maintenancePoolMocks.end).toHaveBeenCalledOnce();
+  });
+
+  it("makes repeated destruction idempotent after successful cleanup", async () => {
+    const authorization = authorizeDestructiveTestDatabase(
+      loadTestConfig({ ALLOW_DESTRUCTIVE_TEST_DATABASE: "true" }),
+    );
+    const database = await createIsolatedTestDatabase({
+      authorization,
+      migrationsFolder: "unused",
+    });
+
+    await database.close();
+    await database.destroy();
+    await database.destroy();
+
+    expect(
+      maintenancePoolMocks.query.mock.calls.filter(([text]) =>
+        String(text).startsWith("DROP DATABASE"),
+      ),
+    ).toHaveLength(1);
+    expect(maintenancePoolMocks.end).toHaveBeenCalledOnce();
+  });
+
+  it("makes sequential close calls idempotent", async () => {
+    const authorization = authorizeDestructiveTestDatabase(
+      loadTestConfig({ ALLOW_DESTRUCTIVE_TEST_DATABASE: "true" }),
+    );
+    const database = await createIsolatedTestDatabase({
+      authorization,
+      migrationsFolder: "unused",
+    });
+
+    await database.close();
+    await database.close();
+
+    expect(isolatedClientMocks.close).toHaveBeenCalledOnce();
+  });
+
+  it("coalesces concurrent close calls into the same underlying close", async () => {
+    const close = deferred<void>();
+    isolatedClientMocks.close.mockReturnValue(close.promise);
+    const authorization = authorizeDestructiveTestDatabase(
+      loadTestConfig({ ALLOW_DESTRUCTIVE_TEST_DATABASE: "true" }),
+    );
+    const database = await createIsolatedTestDatabase({
+      authorization,
+      migrationsFolder: "unused",
+    });
+
+    const firstClose = database.close();
+    const secondClose = database.close();
+
+    expect(firstClose).toBe(secondClose);
+    expect(isolatedClientMocks.close).not.toHaveBeenCalled();
+
+    close.resolve();
+    await Promise.all([firstClose, secondClose]);
+
+    expect(isolatedClientMocks.close).toHaveBeenCalledOnce();
+  });
+
+  it("retains a failed close promise without marking the client closed or retrying", async () => {
+    const closeError = new Error("pool close failed");
+    isolatedClientMocks.close.mockRejectedValue(closeError);
+    const authorization = authorizeDestructiveTestDatabase(
+      loadTestConfig({ ALLOW_DESTRUCTIVE_TEST_DATABASE: "true" }),
+    );
+    const database = await createIsolatedTestDatabase({
+      authorization,
+      migrationsFolder: "unused",
+    });
+
+    const firstClose = database.close();
+    const secondClose = database.close();
+    const results = await Promise.allSettled([firstClose, secondClose]);
+
+    expect(firstClose).toBe(secondClose);
+    expect(results).toEqual([
+      { status: "rejected", reason: closeError },
+      { status: "rejected", reason: closeError },
+    ]);
+    await expect(database.close()).rejects.toBe(closeError);
+    await expect(database.destroy()).rejects.toThrow(
+      "Isolated test database client must be closed before database destruction",
+    );
+    expect(isolatedClientMocks.close).toHaveBeenCalledOnce();
+  });
+
+  it("uses the client close promise when a connecting client fails without a remove event", async () => {
+    const connectionError = new Error("connection establishment failed");
+    const connect = vi.fn().mockRejectedValue(connectionError);
+    isolatedClientMocks.create.mockImplementation((options: { readonly databaseUrl: string }) => {
+      const databaseName = decodeURIComponent(new URL(options.databaseUrl).pathname.slice(1));
+      isolatedClientMocks.query.mockResolvedValue({
+        rows: [{ current_database: databaseName }],
+      });
+
+      return {
+        close: isolatedClientMocks.close,
+        db: {},
+        pool: { connect, totalCount: 1 },
+        query: isolatedClientMocks.query,
+      };
+    });
+    const authorization = authorizeDestructiveTestDatabase(
+      loadTestConfig({ ALLOW_DESTRUCTIVE_TEST_DATABASE: "true" }),
+    );
+    const database = await createIsolatedTestDatabase({
+      authorization,
+      migrationsFolder: "unused",
+    });
+
+    await expect(database.client.pool.connect()).rejects.toBe(connectionError);
+    await database.close();
+    await database.destroy();
+
+    expect(isolatedClientMocks.close).toHaveBeenCalledOnce();
+    expect(
+      maintenancePoolMocks.query.mock.calls.filter(([text]) =>
+        String(text).startsWith("DROP DATABASE"),
+      ),
+    ).toHaveLength(1);
+  });
+
+  it("rejects destroy while close is unresolved and never drops before close succeeds", async () => {
+    const close = deferred<void>();
+    isolatedClientMocks.close.mockReturnValue(close.promise);
+    const authorization = authorizeDestructiveTestDatabase(
+      loadTestConfig({ ALLOW_DESTRUCTIVE_TEST_DATABASE: "true" }),
+    );
+    const database = await createIsolatedTestDatabase({
+      authorization,
+      migrationsFolder: "unused",
+    });
+
+    const closePromise = database.close();
+    await expect(database.destroy()).rejects.toThrow(
+      "Isolated test database client must be closed before database destruction",
+    );
+
+    expect(
+      maintenancePoolMocks.query.mock.calls.some(([text]) =>
+        String(text).startsWith("DROP DATABASE"),
+      ),
+    ).toBe(false);
+
+    close.resolve();
+    await closePromise;
+    await database.destroy();
+
+    const dropCallOrder = maintenancePoolMocks.query.mock.invocationCallOrder.find((_, index) =>
+      String(maintenancePoolMocks.query.mock.calls[index]?.[0]).startsWith("DROP DATABASE"),
+    );
+    expect(isolatedClientMocks.close.mock.invocationCallOrder[0]).toBeLessThan(dropCallOrder ?? 0);
+  });
+
+  it("coalesces concurrent destruction into one cleanup operation", async () => {
+    const authorization = authorizeDestructiveTestDatabase(
+      loadTestConfig({ ALLOW_DESTRUCTIVE_TEST_DATABASE: "true" }),
+    );
+    const database = await createIsolatedTestDatabase({
+      authorization,
+      migrationsFolder: "unused",
+    });
+
+    await database.close();
+    const firstDestroy = database.destroy();
+    const secondDestroy = database.destroy();
+    await Promise.all([firstDestroy, secondDestroy]);
+
+    expect(firstDestroy).toBe(secondDestroy);
+    expect(
+      maintenancePoolMocks.query.mock.calls.filter(([text]) =>
+        String(text).startsWith("DROP DATABASE"),
+      ),
+    ).toHaveLength(1);
+    expect(maintenancePoolMocks.end).toHaveBeenCalledOnce();
+  });
+
+  it("treats an already-absent generated database as successful cleanup", async () => {
+    const authorization = authorizeDestructiveTestDatabase(
+      loadTestConfig({ ALLOW_DESTRUCTIVE_TEST_DATABASE: "true" }),
+    );
+    const database = await createIsolatedTestDatabase({
+      authorization,
+      migrationsFolder: "unused",
+    });
+    maintenancePoolMocks.query.mockImplementation((text: string) => {
+      if (text.startsWith("DROP DATABASE")) {
+        return Promise.reject(
+          Object.assign(new Error("database does not exist"), { code: "3D000" }),
+        );
+      }
+
+      return Promise.resolve({ rows: [{ current_database: "postgres" }] });
+    });
+
+    await database.close();
+    await expect(database.destroy()).resolves.toBeUndefined();
+    await expect(database.destroy()).resolves.toBeUndefined();
+
+    expect(maintenancePoolMocks.end).toHaveBeenCalledOnce();
+  });
+
+  it("continues to surface unrelated PostgreSQL cleanup errors", async () => {
+    const authorization = authorizeDestructiveTestDatabase(
+      loadTestConfig({ ALLOW_DESTRUCTIVE_TEST_DATABASE: "true" }),
+    );
+    const database = await createIsolatedTestDatabase({
+      authorization,
+      migrationsFolder: "unused",
+    });
+    const permissionError = Object.assign(new Error("permission denied"), { code: "42501" });
+    maintenancePoolMocks.query.mockImplementation((text: string) => {
+      if (text.startsWith("DROP DATABASE")) {
+        return Promise.reject(permissionError);
+      }
+
+      return Promise.resolve({ rows: [{ current_database: "postgres" }] });
+    });
+
+    await database.close();
+    await expect(database.destroy()).rejects.toBe(permissionError);
+    await expect(database.destroy()).rejects.toBe(permissionError);
+
+    expect(
+      maintenancePoolMocks.query.mock.calls.filter(([text]) =>
+        String(text).startsWith("DROP DATABASE"),
+      ),
+    ).toHaveLength(1);
+    expect(maintenancePoolMocks.end).toHaveBeenCalledOnce();
+  });
+
+  it("refuses DROP when the maintenance connection identity changes", async () => {
+    const authorization = authorizeDestructiveTestDatabase(
+      loadTestConfig({ ALLOW_DESTRUCTIVE_TEST_DATABASE: "true" }),
+    );
+    const database = await createIsolatedTestDatabase({
+      authorization,
+      migrationsFolder: "unused",
+    });
+    maintenancePoolMocks.query.mockResolvedValue({
+      rows: [{ current_database: "unexpected_maintenance_database" }],
+    });
+
+    await database.close();
+    await expect(database.destroy()).rejects.toThrow(
+      "Current database does not match the authorized target: postgres",
+    );
+
+    expect(
+      maintenancePoolMocks.query.mock.calls.some(([text]) =>
+        String(text).startsWith("DROP DATABASE"),
+      ),
+    ).toBe(false);
+    expect(maintenancePoolMocks.end).toHaveBeenCalledOnce();
+  });
+
+  it("preserves a creation failure when every cleanup stage succeeds", async () => {
+    const primaryError = new Error("migration failed");
+    migrationMocks.apply.mockRejectedValue(primaryError);
+    const authorization = authorizeDestructiveTestDatabase(
+      loadTestConfig({ ALLOW_DESTRUCTIVE_TEST_DATABASE: "true" }),
+    );
+
+    await expect(
+      createIsolatedTestDatabase({ authorization, migrationsFolder: "unused" }),
+    ).rejects.toBe(primaryError);
+
+    expect(isolatedClientMocks.close).toHaveBeenCalledOnce();
+    expect(
+      maintenancePoolMocks.query.mock.calls.filter(([text]) =>
+        String(text).startsWith("DROP DATABASE"),
+      ),
+    ).toHaveLength(1);
+    expect(maintenancePoolMocks.end).toHaveBeenCalledOnce();
+  });
+
+  it("preserves creation and client-close cleanup failures", async () => {
+    const primaryError = new Error("migration failed");
+    const closeError = new Error("client close failed");
+    migrationMocks.apply.mockRejectedValue(primaryError);
+    isolatedClientMocks.close.mockRejectedValue(closeError);
+    const authorization = authorizeDestructiveTestDatabase(
+      loadTestConfig({ ALLOW_DESTRUCTIVE_TEST_DATABASE: "true" }),
+    );
+
+    const error = await rejectionOf(
+      createIsolatedTestDatabase({ authorization, migrationsFolder: "unused" }),
+    );
+
+    expect(error).toBeInstanceOf(AggregateError);
+    expect((error as AggregateError).errors).toEqual([primaryError, closeError]);
+    expect(
+      maintenancePoolMocks.query.mock.calls.filter(([text]) =>
+        String(text).startsWith("DROP DATABASE"),
+      ),
+    ).toHaveLength(1);
+    expect(maintenancePoolMocks.end).toHaveBeenCalledOnce();
+  });
+
+  it("preserves creation and DROP cleanup failures", async () => {
+    const primaryError = new Error("migration failed");
+    const dropError = Object.assign(new Error("drop failed"), { code: "42501" });
+    migrationMocks.apply.mockRejectedValue(primaryError);
+    maintenancePoolMocks.query.mockImplementation((text: string) => {
+      if (text.startsWith("DROP DATABASE")) {
+        return Promise.reject(dropError);
+      }
+
+      return Promise.resolve({ rows: [{ current_database: "postgres" }] });
+    });
+    const authorization = authorizeDestructiveTestDatabase(
+      loadTestConfig({ ALLOW_DESTRUCTIVE_TEST_DATABASE: "true" }),
+    );
+
+    const error = await rejectionOf(
+      createIsolatedTestDatabase({ authorization, migrationsFolder: "unused" }),
+    );
+
+    expect(error).toBeInstanceOf(AggregateError);
+    expect((error as AggregateError).errors).toEqual([primaryError, dropError]);
+    expect(isolatedClientMocks.close).toHaveBeenCalledOnce();
+    expect(maintenancePoolMocks.end).toHaveBeenCalledOnce();
+  });
+
+  it("preserves creation and maintenance-pool cleanup failures", async () => {
+    const primaryError = new Error("migration failed");
+    const maintenanceCloseError = new Error("maintenance pool close failed");
+    migrationMocks.apply.mockRejectedValue(primaryError);
+    maintenancePoolMocks.end.mockRejectedValue(maintenanceCloseError);
+    const authorization = authorizeDestructiveTestDatabase(
+      loadTestConfig({ ALLOW_DESTRUCTIVE_TEST_DATABASE: "true" }),
+    );
+
+    const error = await rejectionOf(
+      createIsolatedTestDatabase({ authorization, migrationsFolder: "unused" }),
+    );
+
+    expect(error).toBeInstanceOf(AggregateError);
+    expect((error as AggregateError).errors).toEqual([primaryError, maintenanceCloseError]);
+    expect(isolatedClientMocks.close).toHaveBeenCalledOnce();
+    expect(
+      maintenancePoolMocks.query.mock.calls.filter(([text]) =>
+        String(text).startsWith("DROP DATABASE"),
+      ),
+    ).toHaveLength(1);
+  });
+
+  it("attempts every cleanup stage and preserves all failures after creation fails", async () => {
+    const primaryError = new Error("migration failed");
+    const closeError = new Error("client close failed");
+    const dropError = Object.assign(new Error("drop failed"), { code: "42501" });
+    const maintenanceCloseError = new Error("maintenance pool close failed");
+    migrationMocks.apply.mockRejectedValue(primaryError);
+    isolatedClientMocks.close.mockRejectedValue(closeError);
+    maintenancePoolMocks.query.mockImplementation((text: string) => {
+      if (text.startsWith("DROP DATABASE")) {
+        return Promise.reject(dropError);
+      }
+
+      return Promise.resolve({ rows: [{ current_database: "postgres" }] });
+    });
+    maintenancePoolMocks.end.mockRejectedValue(maintenanceCloseError);
+    const authorization = authorizeDestructiveTestDatabase(
+      loadTestConfig({ ALLOW_DESTRUCTIVE_TEST_DATABASE: "true" }),
+    );
+
+    const error = await rejectionOf(
+      createIsolatedTestDatabase({ authorization, migrationsFolder: "unused" }),
+    );
+
+    expect(error).toBeInstanceOf(AggregateError);
+    expect((error as AggregateError).errors).toEqual([
+      primaryError,
+      closeError,
+      dropError,
+      maintenanceCloseError,
+    ]);
+    expect(isolatedClientMocks.close).toHaveBeenCalledOnce();
+    expect(
+      maintenancePoolMocks.query.mock.calls.filter(([text]) =>
+        String(text).startsWith("DROP DATABASE"),
+      ),
+    ).toHaveLength(1);
     expect(maintenancePoolMocks.end).toHaveBeenCalledOnce();
   });
 

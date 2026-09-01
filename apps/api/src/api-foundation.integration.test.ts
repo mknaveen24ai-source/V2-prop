@@ -33,13 +33,15 @@ describe("live API foundation", () => {
   let origin: string;
 
   beforeAll(async () => {
-    app = await NestFactory.create(AppModule, { logger: false });
+    app = await NestFactory.create(AppModule, { abortOnError: false, logger: false });
     openApi = configureApiApplication(app);
     await app.listen(0, "127.0.0.1");
     origin = await app.getUrl();
   });
 
-  afterAll(async () => app.close());
+  afterAll(async () => {
+    if (app !== undefined) await app.close();
+  });
 
   it("uses only /api/v1 and publishes the complete Trader/Admin auth surface", async () => {
     expect(API_PREFIX).toBe("api/v1");

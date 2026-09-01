@@ -177,7 +177,7 @@ describe("isolated test database safety", () => {
     expect(maintenancePoolMocks.end).toHaveBeenCalledOnce();
   });
 
-  it("does not drop an isolated database until its application client is closed", async () => {
+  it("closes the application client before dropping without FORCE", async () => {
     const authorization = authorizeDestructiveTestDatabase(
       loadTestConfig({ ALLOW_DESTRUCTIVE_TEST_DATABASE: "true" }),
     );
@@ -205,7 +205,8 @@ describe("isolated test database safety", () => {
       (_, index) => maintenancePoolMocks.query.mock.calls[index] === dropCall,
     );
 
-    expect(dropCall?.[0]).toBe(`DROP DATABASE IF EXISTS "${database.databaseName}" WITH (FORCE)`);
+    expect(dropCall?.[0]).toBe(`DROP DATABASE IF EXISTS "${database.databaseName}"`);
+    expect(dropCall?.[0]).not.toContain("FORCE");
     expect(isolatedClientMocks.close.mock.invocationCallOrder[0]).toBeLessThan(dropCallOrder ?? 0);
     expect(maintenancePoolMocks.end).toHaveBeenCalledOnce();
   });
@@ -438,6 +439,38 @@ describe("isolated test database safety", () => {
         String(text).startsWith("DROP DATABASE"),
       ),
     ).toHaveLength(1);
+    expect(maintenancePoolMocks.end).toHaveBeenCalledOnce();
+  });
+
+  it("surfaces an active-database lifecycle error without forcing or retrying", async () => {
+    const authorization = authorizeDestructiveTestDatabase(
+      loadTestConfig({ ALLOW_DESTRUCTIVE_TEST_DATABASE: "true" }),
+    );
+    const database = await createIsolatedTestDatabase({
+      authorization,
+      migrationsFolder: "unused",
+    });
+    const activeDatabaseError = Object.assign(new Error("database is being accessed"), {
+      code: "55006",
+    });
+    maintenancePoolMocks.query.mockImplementation((text: string) => {
+      if (text.startsWith("DROP DATABASE")) {
+        return Promise.reject(activeDatabaseError);
+      }
+
+      return Promise.resolve({ rows: [{ current_database: "postgres" }] });
+    });
+
+    await database.close();
+    await expect(database.destroy()).rejects.toBe(activeDatabaseError);
+    await expect(database.destroy()).rejects.toBe(activeDatabaseError);
+
+    const dropCalls = maintenancePoolMocks.query.mock.calls.filter(([text]) =>
+      String(text).startsWith("DROP DATABASE"),
+    );
+    expect(dropCalls).toHaveLength(1);
+    expect(dropCalls[0]?.[0]).toBe(`DROP DATABASE IF EXISTS "${database.databaseName}"`);
+    expect(dropCalls[0]?.[0]).not.toContain("FORCE");
     expect(maintenancePoolMocks.end).toHaveBeenCalledOnce();
   });
 

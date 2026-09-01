@@ -552,24 +552,26 @@ describe("Day 6 trading persistence", () => {
 
   it("keeps the exact canonical set of optional non-FK Day 6 columns nullable", async () => {
     const columns = await testDatabase.client.query<{ table_name: string; column_name: string }>(
-      `SELECT columns.table_name, columns.column_name
-         FROM information_schema.columns AS columns
-        WHERE columns.table_schema = 'public'
-          AND columns.table_name = ANY($1::text[])
-          AND columns.is_nullable = 'YES'
+      `SELECT relation.relname AS table_name, attribute.attname AS column_name
+         FROM pg_catalog.pg_class AS relation
+         JOIN pg_catalog.pg_namespace AS namespace
+           ON namespace.oid = relation.relnamespace
+         JOIN pg_catalog.pg_attribute AS attribute
+           ON attribute.attrelid = relation.oid
+        WHERE namespace.nspname = 'public'
+          AND relation.relname = ANY($1::text[])
+          AND relation.relkind IN ('r', 'p')
+          AND attribute.attnum > 0
+          AND NOT attribute.attisdropped
+          AND NOT attribute.attnotnull
           AND NOT EXISTS (
             SELECT 1
-              FROM information_schema.table_constraints AS constraints
-              JOIN information_schema.key_column_usage AS keys
-                ON constraints.constraint_catalog = keys.constraint_catalog
-               AND constraints.constraint_schema = keys.constraint_schema
-               AND constraints.constraint_name = keys.constraint_name
-             WHERE constraints.constraint_type = 'FOREIGN KEY'
-               AND constraints.table_schema = columns.table_schema
-               AND constraints.table_name = columns.table_name
-               AND keys.column_name = columns.column_name
+              FROM pg_catalog.pg_constraint AS foreign_key
+             WHERE foreign_key.conrelid = relation.oid
+               AND foreign_key.contype = 'f'
+               AND attribute.attnum = ANY(foreign_key.conkey)
           )
-        ORDER BY columns.table_name, columns.ordinal_position`,
+        ORDER BY relation.relname, attribute.attnum`,
       [["trading_accounts", "orders", "positions", "trade_executions"]],
     );
 

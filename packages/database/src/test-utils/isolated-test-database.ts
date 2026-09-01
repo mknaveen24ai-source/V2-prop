@@ -182,7 +182,7 @@ async function dropIsolatedDatabase(
     };
     await verifyCurrentDatabase(executor, "postgres");
     try {
-      await maintenanceClient.query(`DROP DATABASE IF EXISTS ${quotedDatabaseName} WITH (FORCE)`);
+      await maintenanceClient.query(`DROP DATABASE IF EXISTS ${quotedDatabaseName}`);
     } catch (error: unknown) {
       if (!isMissingDatabaseError(error)) {
         throw error;

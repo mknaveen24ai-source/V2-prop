@@ -371,6 +371,8 @@ export async function resetDatabaseTables(database: IsolatedTestDatabase): Promi
          admin_sessions,
          admin_totp_recovery_codes,
          admin_identities,
+         email_verification_tokens,
+         password_reset_tokens,
          news_rule_events,
          risk_warnings,
          risk_breaches,

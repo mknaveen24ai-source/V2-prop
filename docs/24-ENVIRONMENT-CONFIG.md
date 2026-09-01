@@ -3430,3 +3430,14 @@ When a value is not yet defined:
 leave it TBD
 define it in the owning implementation/provider document
 validate it centrally once selected
+
+## Authentication runtime configuration
+
+The API configuration schema now centrally validates explicit CORS origins and proxy hops; distinct
+Trader/Admin signing secrets and audiences; access, session, Admin idle/pre-auth/reauth, verification,
+and reset TTLs; cookie security and CSRF name; Argon2id parameters; Admin active-session limit;
+TOTP period/drift; rate limits; and a 32-byte Admin TOTP encryption key. Production rejects local
+placeholder signing/encryption secrets and `COOKIE_SECURE=false`. JWT and TOTP key material must be
+canonical base64; decoded JWT keys are at least 32 bytes, the AES-256-GCM key is exactly 32 bytes,
+and obvious repeated-byte/all-zero keys are rejected. Trader/Admin signing keys and audiences must
+both be distinct.

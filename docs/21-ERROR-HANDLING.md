@@ -3596,3 +3596,11 @@ honest about uncertainty
 `CHECKOUT_QUANTITY_INVALID` rejects values outside integer 1–10. Capacity errors reject atomically
 before IDs or writes. Missing singleton limits fail closed without a hardcoded fallback.
 `COUPON_QUANTITY_INVALID` rejects one-time coupon bundles. A second Payment is a cardinality conflict.
+
+## API error boundary
+
+Every API error response now uses `{ error: { code, message, details? }, meta: { requestId } }` and
+returns `X-Request-Id`. Reusable public mappings distinguish validation, authentication, CSRF/Origin,
+rate-limit, security-coordination, conflict, and unknown failures. Unknown exceptions become a fixed
+internal error and never serialize stacks, SQL, constraint names, credentials, token material, TOTP
+secrets, or private KYC storage paths.

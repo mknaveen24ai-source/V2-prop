@@ -1478,3 +1478,19 @@ The changelog should allow a developer or operator to understand how PropFirm V2
   FKs, checkout-only Payment authority, and no permanent compatibility triggers.
 - Added one Payment/invoice, zero-dollar no-Payment, N coupon/affiliate facts, plus quantity-10,
   child-seven rollback, true upgrade, concurrency, cardinality, and Day 14–18 regression gates.
+
+## 2026-08-31 — Days 19–23 KYC, payout, API, and authentication foundation
+
+- Added pure manual-KYC and non-scaling payout lifecycle/eligibility/decision policies with immutable
+  evidence/destination boundaries and Decimal-safe future-ledger effects.
+- Added the `/api/v1` Nest foundation with request IDs, safe errors, Zod, allowlisted credentialed
+  CORS, CSRF/Origin protection, trusted proxy handling, graceful shutdown, and OpenAPI.
+- Added migration `0014_auth-token-foundation` with exactly two hashed-token tables, resulting in 15
+  migrations and 73 application tables; historical migrations 0000–0013 remain immutable.
+- Added complete Trader registration, verification, login, rotating refresh, logout/session, and
+  password-reset routes using Argon2id, cookie JWTs, durable revocation, security events, and outbox
+  notification boundaries.
+- Added separate SUPER_ADMIN password→one-time Redis preauth→TOTP/recovery authentication, strict
+  Admin sessions, rotating refresh, logout/session management, and scope-bound reauth proofs.
+- Added fresh/populated migration, concurrency, replay, fail-closed, cross-surface, HTTP-foundation,
+  and Day 14–18 regression coverage.

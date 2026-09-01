@@ -6042,7 +6042,8 @@ under both expected operation and failure.
 
 ## Multi-account and capacity coverage
 
-Assert 14 migrations/71 tables, 10/10 seed, accepted 1/10 and rejected 0/negative/11, and a true
+Assert the 0013 checkpoint at 14 migrations/71 tables, the final chain at 15/73, the 10/10 seed,
+accepted 1/10 and rejected 0/negative/11, and a true
 populated 0012-to-0013 upgrade preserving refunded `completed_at`, amounts, Payment evidence and
 Challenge lineage. Quantity-10 tests cover zero-dollar success, child-seven rollback, reusable-coupon
 remaining-limit rejection, N AffiliateAttributions plus replay, paid fulfillment plus replay, and paid
@@ -6050,3 +6051,14 @@ child-seven rollback with confirmed Payment evidence retained. Corrupted child c
 and unit economics must fail before partial fulfillment. Real PostgreSQL tests prove one winner for
 final Challenge/Funded slots and independence across Users. Day 14–18 remain regression gates; no
 JavaScript mutex substitutes for database concurrency.
+
+## Days 19–23 verification coverage
+
+The migration suite now asserts a fresh 0000→0014 chain and a genuinely populated 0013→0014
+upgrade at exactly 15 migrations/73 tables, while hashing every historical 0000–0013 SQL/snapshot
+artifact. Token-table tests cover columns, nullability, unique hashes, `NO ACTION` FKs, required
+fields, and concurrent single-use consumption. API tests cover the live prefix/OpenAPI route set,
+request IDs, safe Zod errors, CORS, CSRF/Origin, domain policy boundaries, Argon2/JWT/TOTP primitives,
+Trader auth lifecycle, Admin password-plus-2FA, Redis fail-closed behavior, recovery-code and refresh
+races, expiry/revocation/token-version checks, and scope-bound reauth proofs. Existing Day 14–18,
+multi-account, KYC, payout, Trader identity, and Admin identity PostgreSQL suites remain regressions.

@@ -3020,3 +3020,18 @@ limits enforce 1–10. Checkout, N orders/redemptions/attributions/Challenges/bo
 roll back together. Each paid checkout has at most one Payment. Migration compatibility is data-only:
 0013 backfills historical parents and Payment links once, then requires explicit checkout FKs, drops
 the legacy Payment order authority and leaves no compatibility trigger installed.
+
+## Authentication integrity
+
+Email-verification and password-reset consumption lock the token row and update only a currently
+usable, unconsumed hash. Verification resend supersedes earlier usable evidence. Password reset,
+credential replacement, User token-version increment, Trader session revocation, security evidence,
+and notification outbox fact commit in one PostgreSQL transaction.
+
+Trader and Admin refresh operations retain current plus immediately previous hashes. A conditional
+generation update gives concurrent CURRENT requests one winner; a stale loser cannot revoke the
+winner. A later PREVIOUS replay revokes the affected family and records security evidence, while an
+unrelated INVALID secret never revokes a valid family. Admin recovery-code consumption is a
+conditional one-row update. Redis stores only short-lived one-time Admin pre-auth and reauth
+coordination; durable session and principal authority remain PostgreSQL. Admin logout-all changes
+only Admin token/session state and cannot revoke Trader sessions.

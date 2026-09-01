@@ -19,6 +19,16 @@ export {
   type NewAdminTotpRecoveryCode,
 } from "./admin-totp-recovery-codes.js";
 export {
+  emailVerificationTokens,
+  type EmailVerificationToken,
+  type NewEmailVerificationToken,
+} from "./email-verification-tokens.js";
+export {
+  passwordResetTokens,
+  type NewPasswordResetToken,
+  type PasswordResetToken,
+} from "./password-reset-tokens.js";
+export {
   SECURITY_EVENT_PRINCIPAL_TYPES,
   securityEvents,
   type NewSecurityEvent,

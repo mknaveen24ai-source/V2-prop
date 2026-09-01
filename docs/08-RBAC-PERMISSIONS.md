@@ -4127,3 +4127,8 @@ SUPER_ADMIN
 SUPPORT_AGENT
 
 with explicit permissions, strict resource scopes and default-deny enforcement.
+
+Implementation note: Day 23 enables only the existing `SUPER_ADMIN` Admin trust domain. Admin JWTs
+carry `surface=ADMIN` and `role=SUPER_ADMIN`; Trader JWTs are denied by Admin verification and Admin
+JWTs are denied by Trader verification. Reauthentication scopes are a closed server-side literal
+allowlist and never an arbitrary client permission string. Support Auth remains unimplemented.

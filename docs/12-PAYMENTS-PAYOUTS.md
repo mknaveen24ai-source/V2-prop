@@ -3531,3 +3531,21 @@ unsuccessful provider state ends the checkout and retry requires a new checkout.
 remains one active request per FundedAccount, not per User. Challenge-purchase Payment authority is
 checkout-only; the legacy order relation exists only while 0013 performs its one-time historical
 backfill and is absent from the final schema.
+
+## Day 19 payout policy implementation
+
+Pure domain/application policies now enforce named payout transitions, one active request per
+FundedAccount, ACTIVE non-scaling Funded state, APPROVED KYC, no open positions or pending orders,
+password/destination confirmation, and the exact `$50.00000000` minimum. Non-scaling payout split is
+100% Trader/0% Firm with no cooldown; original starting-balance and static drawdown baselines are
+returned unchanged. Destination asset/network/normalized wallet become immutable at submission.
+Exact/reduced approval and explicit KEEP/FORFEIT rejection emit Decimal-safe future-ledger effects;
+no provider transfer, ledger phase, client qualifying amount, or Scaling formula duplication is
+implemented.
+
+Every approval, rejection and cancellation application command requires a nonblank SUPER_ADMIN
+identity and internal reason before mutation. Reduced approval, rejection and cancellation also
+require a separate customer-safe explanation. Amount, state, treatment and reason validation finish
+before the application crosses one atomic persistence boundary carrying immutable review identity,
+Admin, decision, requested/eligible/approved/forfeited evidence, timestamp, expected status and
+explicit financial effects. No payout provider send occurs at this boundary.

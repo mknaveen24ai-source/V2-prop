@@ -27,11 +27,21 @@ jobs:
           --health-interval 5s
           --health-timeout 5s
           --health-retries 10
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6380:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
     env:
       APP_ENV: test
       NODE_ENV: test
       ALLOW_DESTRUCTIVE_TEST_DATABASE: "true"
       DATABASE_URL: postgresql://propfirm_v2_test:propfirm_v2_test_only@localhost:5432/propfirm_v2_test
+      REDIS_URL: redis://localhost:6380
       MIGRATION_MODE: apply
       MIGRATION_DEPLOYMENT_CONTEXT: test
     steps:

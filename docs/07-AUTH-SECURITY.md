@@ -438,7 +438,8 @@ Old refresh credential must no longer be valid.
 
 29. Refresh Reuse Detection
 
-If an already-rotated refresh credential is reused:
+If an immediately previous refresh credential is presented by a request that began after its
+committed rotation:
 
 treat as possible token theft
 → revoke affected session/token family
@@ -447,13 +448,20 @@ treat as possible token theft
 
 Do not simply issue another token.
 
+PostgreSQL captures attempt start before row-lock contention and persists the consumed generation's
+rotation time. A previous credential from a request that began before or at that rotation is a stale
+concurrent loser and must reject without family revocation or a compromise event. Credentials that
+match neither current nor immediate previous evidence also reject without revocation.
+
 30. Refresh Transaction
 
 Refresh rotation must be atomic.
 
 Two simultaneous uses of the same refresh credential cannot both succeed.
 
-Use row lock/CAS/versioning/unique rotation semantics.
+Capture PostgreSQL attempt time before the session row lock, then use row locking and bounded
+previous-generation evidence. Do not use process-local clocks, grace windows, or in-memory locks to
+order refresh attempts across instances.
 
 31. Session Table
 
@@ -2200,7 +2208,11 @@ Cleanup/reconciliation path should exist.
 Two parallel refresh calls with same token:
 
 exactly one succeeds
-second is reuse/stale
+second is stale and rejects without revocation
+
+the winner's returned refresh credential remains usable
+
+a new request using the consumed credential after commit is replay and revokes only that family
 
 No two valid refresh children from one parent token.
 
@@ -2892,3 +2904,30 @@ do not expose secrets
 do not guess authorization
 
 Authentication must remain fast enough for normal platform use while being strict enough to protect trading, payouts, KYC data and SUPER_ADMIN controls.
+
+## Days 21–23 implementation status
+
+Trader and Admin now use distinct HS256 signing secrets, audiences, cookie namespaces, session
+tables, rate-limit namespaces, surface claims, and authorization checks. PostgreSQL remains session,
+revocation, expiry, and token-version authority. Refresh secrets and email/reset tokens are random
+256-bit-or-greater values stored only as SHA-256 hashes; passwords use centrally configured
+Argon2id. Each refresh transaction captures full-precision PostgreSQL `clock_timestamp()` before it
+waits on the authoritative session row lock. CURRENT rotates atomically and persists the same
+PostgreSQL clock domain as `previous_refresh_rotated_at`. An immediate-previous match is
+STALE_CONCURRENT_PREVIOUS when its attempt began before or at that rotation and rejects without
+revocation or replay evidence; it is GENUINE_LATER_REPLAY only when it began afterward, which revokes
+only that refresh family and records security evidence. INVALID matches neither retained generation
+and rejects without family revocation. The model is shared across API instances through PostgreSQL,
+and a new credential is not returned until the rotation transaction commits.
+
+Admin password verification creates only a purpose-bound one-time Redis pre-auth challenge. A full
+Admin session is created only after library-backed 6-digit/30-second TOTP or atomic recovery-code
+consumption. TOTP secrets use AES-256-GCM encryption at rest. Admin absolute/idle expiry, the small
+active-session limit, and short-lived session/scope/token-version-bound Redis reauth proofs fail
+closed when security coordination is unavailable. Cookie-authenticated mutations require both an
+allowlisted Origin and a double-submit CSRF proof.
+
+Rate counters execute as one Redis Lua operation: new counters are created with expiry, existing
+no-TTL counters have expiry repaired before increment, and count plus TTL are returned together.
+Sensitive buckets combine route, IP and normalized account/session/pre-auth identity through a
+SHA-256 fingerprint; raw email and credential material never appears in Redis key text.

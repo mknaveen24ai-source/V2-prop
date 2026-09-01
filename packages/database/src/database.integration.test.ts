@@ -39,7 +39,7 @@ describe("PostgreSQL database foundation", () => {
     }
   });
 
-  it("applies the fresh migration chain through the Day 17 Commerce foundation", async () => {
+  it("applies the fresh migration chain through the auth-token foundation", async () => {
     const tables = await testDatabase.client.query<{ table_name: string }>(
       `SELECT table_name
          FROM information_schema.tables
@@ -79,6 +79,7 @@ describe("PostgreSQL database foundation", () => {
       "display_id_counters",
       "drawdown_states",
       "economic_events",
+      "email_verification_tokens",
       "funded_account_instances",
       "funded_accounts",
       "funded_mode_selections",
@@ -93,6 +94,7 @@ describe("PostgreSQL database foundation", () => {
       "news_rule_events",
       "orders",
       "outbox_messages",
+      "password_reset_tokens",
       "payment_events",
       "payment_mismatch_reviews",
       "payments",
@@ -129,7 +131,7 @@ describe("PostgreSQL database foundation", () => {
       [],
     );
 
-    expect(appliedMigrations.rows[0]?.count).toBe("14");
+    expect(appliedMigrations.rows[0]?.count).toBe("15");
 
     const index = await testDatabase.client.query<{ indexdef: string }>(
       `SELECT indexdef

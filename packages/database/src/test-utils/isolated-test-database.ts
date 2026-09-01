@@ -27,6 +27,10 @@ interface CurrentDatabaseRow extends QueryResultRow {
   readonly current_database: unknown;
 }
 
+interface PostgreSqlError {
+  readonly code?: unknown;
+}
+
 const destructiveAuthorizations = new WeakMap<
   DestructiveTestDatabaseAuthorization,
   DestructiveAuthorizationDetails
@@ -152,6 +156,10 @@ export async function verifyCurrentDatabase(
   }
 }
 
+function isMissingDatabaseError(error: unknown): boolean {
+  return typeof error === "object" && error !== null && (error as PostgreSqlError).code === "3D000";
+}
+
 async function dropIsolatedDatabase(
   maintenancePool: Pool,
   databaseName: string,
@@ -173,7 +181,13 @@ async function dropIsolatedDatabase(
       },
     };
     await verifyCurrentDatabase(executor, "postgres");
-    await maintenanceClient.query(`DROP DATABASE ${quotedDatabaseName}`);
+    try {
+      await maintenanceClient.query(`DROP DATABASE IF EXISTS ${quotedDatabaseName}`);
+    } catch (error: unknown) {
+      if (!isMissingDatabaseError(error)) {
+        throw error;
+      }
+    }
   } finally {
     maintenanceClient.release();
   }
@@ -211,59 +225,104 @@ export async function createIsolatedTestDatabase(
       };
       await verifyCurrentDatabase(executor, maintenanceDatabaseName);
       await maintenanceClient.query(`CREATE DATABASE ${quotedDatabaseName}`);
+      databaseCreated = true;
     } finally {
       maintenanceClient.release();
     }
-    databaseCreated = true;
 
     const isolatedUrl = new URL(baseUrl);
     isolatedUrl.pathname = `/${databaseName}`;
     client = createDatabaseClient({ databaseUrl: isolatedUrl.toString() });
     await verifyCurrentDatabase(client, databaseName);
     await applyMigrations({ database: client.db, migrationsFolder: options.migrationsFolder });
-  } catch (error: unknown) {
-    await client?.close();
-    if (databaseCreated) {
-      await dropIsolatedDatabase(maintenancePool, databaseName, quotedDatabaseName);
+  } catch (primaryError: unknown) {
+    const cleanupErrors: unknown[] = [];
+
+    if (client !== undefined) {
+      try {
+        await client.close();
+      } catch (cleanupError: unknown) {
+        cleanupErrors.push(cleanupError);
+      }
     }
-    await maintenancePool.end();
-    throw error;
+
+    if (databaseCreated) {
+      try {
+        await dropIsolatedDatabase(maintenancePool, databaseName, quotedDatabaseName);
+      } catch (cleanupError: unknown) {
+        cleanupErrors.push(cleanupError);
+      }
+    }
+
+    try {
+      await maintenancePool.end();
+    } catch (cleanupError: unknown) {
+      cleanupErrors.push(cleanupError);
+    }
+
+    if (cleanupErrors.length > 0) {
+      throw new AggregateError(
+        [primaryError, ...cleanupErrors],
+        "Failed to create isolated test database and one or more cleanup stages also failed",
+        { cause: primaryError },
+      );
+    }
+
+    throw primaryError;
   }
 
   const readyClient = client;
   let clientClosed = false;
   let databaseDestroyed = false;
+  let closePromise: Promise<void> | undefined;
+  let destroyPromise: Promise<void> | undefined;
   const database: IsolatedTestDatabase = Object.freeze({
     [isolatedDatabaseBrand]: true as const,
     client: readyClient,
     databaseName,
-    async close(): Promise<void> {
+    close(): Promise<void> {
       assertFactoryCreatedDatabase(database);
 
-      if (!clientClosed) {
-        await readyClient.close();
-        clientClosed = true;
+      if (clientClosed) {
+        return Promise.resolve();
       }
+
+      closePromise ??= Promise.resolve()
+        .then(() => readyClient.close())
+        .then(() => {
+          clientClosed = true;
+        });
+
+      return closePromise;
     },
-    async destroy(): Promise<void> {
+    destroy(): Promise<void> {
       assertFactoryCreatedDatabase(database);
 
       if (!clientClosed) {
-        throw new UnsafeTestDatabaseError(
-          "Isolated test database client must be closed before database destruction",
+        return Promise.reject(
+          new UnsafeTestDatabaseError(
+            "Isolated test database client must be closed before database destruction",
+          ),
         );
       }
 
       if (databaseDestroyed) {
-        return;
+        return Promise.resolve();
       }
 
-      try {
-        await dropIsolatedDatabase(maintenancePool, databaseName, quotedDatabaseName);
-        databaseDestroyed = true;
-      } finally {
-        await maintenancePool.end();
+      if (destroyPromise === undefined) {
+        destroyPromise = (async (): Promise<void> => {
+          try {
+            await dropIsolatedDatabase(maintenancePool, databaseName, quotedDatabaseName);
+          } finally {
+            await maintenancePool.end();
+          }
+
+          databaseDestroyed = true;
+        })();
       }
+
+      return destroyPromise;
     },
   });
   isolatedDatabases.add(database);
@@ -371,6 +430,8 @@ export async function resetDatabaseTables(database: IsolatedTestDatabase): Promi
          admin_sessions,
          admin_totp_recovery_codes,
          admin_identities,
+         email_verification_tokens,
+         password_reset_tokens,
          news_rule_events,
          risk_warnings,
          risk_breaches,

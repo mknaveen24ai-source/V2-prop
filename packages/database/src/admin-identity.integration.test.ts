@@ -137,8 +137,8 @@ describe("PostgreSQL admin identity persistence", () => {
       "admin_sessions",
       "admin_totp_recovery_codes",
     ]);
-    expect(applicationTables.rows[0]?.count).toBe("71");
-    expect(migrations.rows[0]?.count).toBe("14");
+    expect(applicationTables.rows[0]?.count).toBe("73");
+    expect(migrations.rows[0]?.count).toBe("15");
   });
 
   it("matches the exact Day 9 column types, nullability, and defaults", async () => {
@@ -197,6 +197,8 @@ describe("PostgreSQL admin identity persistence", () => {
       "admin_sessions.revoked_at:timestamptz:YES:-",
       "admin_sessions.revoke_reason:text:YES:-",
       "admin_sessions.version:int8:NO:0",
+      "admin_sessions.previous_refresh_secret_hash:text:YES:-",
+      "admin_sessions.previous_refresh_rotated_at:timestamptz:YES:-",
       "admin_totp_recovery_codes.id:uuid:NO:-",
       "admin_totp_recovery_codes.admin_id:uuid:NO:-",
       "admin_totp_recovery_codes.code_hash:text:NO:-",
@@ -680,6 +682,8 @@ describe("PostgreSQL admin identity persistence", () => {
       deviceId: "admin-browser-1",
       refreshFamilyId: REFRESH_FAMILY_ID,
       refreshSecretHash: "sha256-schema-test-hash",
+      previousRefreshSecretHash: null,
+      previousRefreshRotatedAt: null,
       tokenVersion: 1n,
       createdIp: "203.0.113.10",
       lastIp: "2001:db8::10",
@@ -740,6 +744,8 @@ describe("PostgreSQL admin identity persistence", () => {
       deviceId: "admin-browser-1",
       refreshFamilyId: REFRESH_FAMILY_ID,
       refreshSecretHash: "sha256-schema-test-hash",
+      previousRefreshSecretHash: null,
+      previousRefreshRotatedAt: null,
       rotationCounter: 0n,
       tokenVersion: 1n,
       createdIp: "203.0.113.10",

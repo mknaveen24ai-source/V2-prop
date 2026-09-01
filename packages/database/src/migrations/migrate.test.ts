@@ -159,6 +159,17 @@ const HISTORICAL_MIGRATIONS: readonly HistoricalMigration[] = [
       sha256: "470cc930d271e4dc19e355edadbe639466007c45f897e14214e8e3a4f0a1d94b",
     },
   },
+  {
+    generation: "0013",
+    sql: {
+      path: "0013_multi-account-checkout-capacity.sql",
+      sha256: "1d7b9b61a2a476fc3fd918234d7e8313768494ac086570d243f96aa81d6044b1",
+    },
+    snapshot: {
+      path: "meta/0013_snapshot.json",
+      sha256: "2214ac0aa8d644d93f0723ffd850b99a4841de3db43dc6de785617d76af37846",
+    },
+  },
 ];
 
 async function sha256(path: string): Promise<string> {
@@ -229,6 +240,35 @@ describe("multi-account checkout migration scope", () => {
     expect(migration).not.toMatch(/CREATE\s+(?:OR\s+REPLACE\s+)?FUNCTION/i);
     expect(migration).not.toMatch(/CREATE\s+TRIGGER/i);
     expect(migration).not.toMatch(/DELETE FROM "?payments"?/i);
+  });
+});
+
+describe("auth-token foundation migration scope", () => {
+  it("creates exactly two token tables and adds only bounded previous-refresh evidence", async () => {
+    const migration = await readFile(
+      new URL("0014_auth-token-foundation.sql", import.meta.url),
+      "utf8",
+    );
+
+    expect([...migration.matchAll(/CREATE TABLE "([^"]+)"/g)].map((match) => match[1])).toEqual([
+      "email_verification_tokens",
+      "password_reset_tokens",
+    ]);
+    expect(migration.match(/CREATE TABLE/g)).toHaveLength(2);
+    expect(migration.match(/FOREIGN KEY/g)).toHaveLength(2);
+    expect(migration).toContain('UNIQUE("token_hash")');
+    expect(migration).not.toMatch(/DROP\s+(?:TABLE|COLUMN)/i);
+    expect(
+      [...migration.matchAll(/ALTER TABLE "([^"]+)" ADD COLUMN "([^"]+)"/g)].map((match) => [
+        match[1],
+        match[2],
+      ]),
+    ).toEqual([
+      ["trader_sessions", "previous_refresh_secret_hash"],
+      ["trader_sessions", "previous_refresh_rotated_at"],
+      ["admin_sessions", "previous_refresh_secret_hash"],
+      ["admin_sessions", "previous_refresh_rotated_at"],
+    ]);
   });
 });
 

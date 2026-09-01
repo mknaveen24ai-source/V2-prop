@@ -99,6 +99,13 @@
       "when": 1788170658951,
       "tag": "0013_multi-account-checkout-capacity",
       "breakpoints": true
+    },
+    {
+      "idx": 14,
+      "version": "7",
+      "when": 1788195772495,
+      "tag": "0014_auth-token-foundation",
+      "breakpoints": true
     }
   ]
 }

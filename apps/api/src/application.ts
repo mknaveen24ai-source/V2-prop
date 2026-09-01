@@ -1,0 +1,33 @@
+import type { INestApplication } from "@nestjs/common";
+import { DocumentBuilder, SwaggerModule, type OpenAPIObject } from "@nestjs/swagger";
+import { loadApiConfig, type ApiConfig } from "@propfirm/config/server";
+import { credentialedCorsOrigin } from "./platform/security/origin-csrf.js";
+
+export const API_PREFIX = "api/v1";
+
+export function configureApiApplication(
+  app: INestApplication,
+  config: ApiConfig = loadApiConfig(),
+): OpenAPIObject {
+  app.setGlobalPrefix(API_PREFIX);
+  app.enableShutdownHooks();
+  app.enableCors({
+    credentials: true,
+    origin(origin: string | undefined, callback: (error: Error | null, allow?: boolean) => void) {
+      callback(null, credentialedCorsOrigin(origin, config.corsAllowedOrigins));
+    },
+  });
+  const express = app.getHttpAdapter().getInstance() as {
+    set(name: string, value: number | boolean): void;
+  };
+  express.set("trust proxy", config.trustedProxyHops === 0 ? false : config.trustedProxyHops);
+  const definition = new DocumentBuilder()
+    .setTitle("Prop Firm V2 API")
+    .setVersion("1.0")
+    .addCookieAuth("pf_trader_access", { type: "apiKey", in: "cookie" }, "trader")
+    .addCookieAuth("pf_admin_access", { type: "apiKey", in: "cookie" }, "admin")
+    .build();
+  const openApi = SwaggerModule.createDocument(app, definition);
+  SwaggerModule.setup(`${API_PREFIX}/docs`, app, openApi);
+  return openApi;
+}

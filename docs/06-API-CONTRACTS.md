@@ -5089,3 +5089,13 @@ Creation accepts one product, integer quantity 1–10, one idempotency key, and 
 affiliate code. Response returns checkout/public identity, status, quantity, fixed-scale unit and
 total amounts, and N child identities. Paid fulfillment accepts the checkout and its single confirmed
 Payment and creates all N Challenges atomically. Capacity errors reject the whole request.
+
+## Implemented authentication API foundation
+
+The Nest API now exposes the canonical `/api/v1` prefix, safe request-ID/error envelopes, strict Zod
+request boundaries, credentialed allowlisted CORS, Origin/CSRF enforcement, and OpenAPI at
+`/api/v1/docs`. The implemented Trader routes are registration, verification/resend, login/refresh,
+logout/logout-all, forgot/reset password, and own-session list/revoke. The implemented Admin routes
+are password login, 2FA verification, refresh, logout/logout-all, session list/revoke, and scoped
+reauthentication. Browser access and refresh credentials are Secure HttpOnly cookies in production;
+normal responses do not return raw JWTs or refresh credentials.

@@ -12,6 +12,8 @@ export const traderSessions = pgTable(
     deviceId: text("device_id"),
     refreshFamilyId: uuid("refresh_family_id").notNull(),
     refreshSecretHash: text("refresh_secret_hash").notNull(),
+    previousRefreshSecretHash: text("previous_refresh_secret_hash"),
+    previousRefreshRotatedAt: timestamp("previous_refresh_rotated_at", { withTimezone: true }),
     rotationCounter: bigint("rotation_counter", { mode: "bigint" })
       .default(sql`0`)
       .notNull(),

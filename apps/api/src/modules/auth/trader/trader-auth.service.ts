@@ -1,0 +1,627 @@
+import { randomUUID } from "node:crypto";
+import { Inject, Injectable } from "@nestjs/common";
+import { loadApiConfig } from "@propfirm/config/server";
+import {
+  allocateDisplayNumber,
+  withTransaction,
+  type DatabaseTransaction,
+  type QueryResultRow,
+} from "@propfirm/database";
+import { RuntimeClients } from "../../../platform/infrastructure/runtime-clients.js";
+import type { SessionPrincipal } from "../../../platform/security/auth-surface.js";
+import {
+  assertRateLimit,
+  rateLimitFingerprint,
+  RedisSecurityCoordinator,
+} from "../../../platform/security/redis-security.js";
+import {
+  AUTH_TOKEN_DELIVERY,
+  constantTimeHashEqual,
+  decodeRefreshCredential,
+  encodeRefreshCredential,
+  hashPassword,
+  randomSecret,
+  secretHash,
+  SurfaceJwtService,
+  verifyPassword,
+  type AuthTokenDeliveryPort,
+} from "../shared/index.js";
+import type { LoginInput, RegisterInput, ResetPasswordInput } from "./trader-auth.schemas.js";
+
+interface LoginRow extends QueryResultRow {
+  readonly id: string;
+  readonly password_hash: string;
+  readonly status: string;
+  readonly token_version: string | bigint;
+  readonly email_verified_at: Date | null;
+}
+
+interface TraderSessionRow extends QueryResultRow {
+  readonly id: string;
+  readonly user_id: string;
+  readonly refresh_family_id: string;
+  readonly refresh_secret_hash: string;
+  readonly previous_refresh_secret_hash: string | null;
+  readonly previous_refresh_rotated_at: Date | null;
+  readonly previous_attempt_was_concurrent: boolean | null;
+  readonly rotation_counter: string | bigint;
+  readonly token_version: string | bigint;
+  readonly expires_at: Date;
+  readonly idle_expires_at: Date | null;
+  readonly revoked_at: Date | null;
+  readonly version: string | bigint;
+  readonly user_status: string;
+  readonly user_token_version: string | bigint;
+}
+
+export class TraderAuthError extends Error {
+  override readonly name = "TraderAuthError";
+
+  constructor(
+    readonly code: string,
+    message: string,
+  ) {
+    super(message);
+  }
+}
+
+function normalizeEmail(value: string): string {
+  return value.trim().toLowerCase();
+}
+
+function expiresAt(now: Date, seconds: number): Date {
+  return new Date(now.getTime() + seconds * 1000);
+}
+
+function asBigInt(value: string | bigint): bigint {
+  return typeof value === "bigint" ? value : BigInt(value);
+}
+
+async function securityEvent(
+  transaction: Pick<DatabaseTransaction, "query">,
+  input: {
+    readonly userId: string | null;
+    readonly sessionId: string | null;
+    readonly eventType: string;
+    readonly success: boolean;
+    readonly occurredAt: Date;
+  },
+): Promise<void> {
+  await transaction.query(
+    `INSERT INTO security_events
+       (id,principal_type,principal_id,session_id,event_type,success,metadata,created_at)
+     VALUES ($1,'TRADER',$2,$3,$4,$5,'{}'::jsonb,$6)`,
+    [randomUUID(), input.userId, input.sessionId, input.eventType, input.success, input.occurredAt],
+  );
+}
+
+@Injectable()
+export class TraderAuthService {
+  private readonly config = loadApiConfig();
+  private readonly jwt = new SurfaceJwtService({
+    secret: this.config.auth.trader.secret,
+    issuer: this.config.auth.issuer,
+    audience: this.config.auth.trader.audience,
+    surface: "TRADER",
+    role: "TRADER",
+    accessTtlSeconds: this.config.auth.trader.accessTtlSeconds,
+  });
+  private readonly dummyHashPromise = hashPassword(
+    "dummy-password-never-valid",
+    this.config.auth.argon2,
+  );
+
+  constructor(
+    @Inject(RuntimeClients) private readonly clients: RuntimeClients,
+    @Inject(AUTH_TOKEN_DELIVERY) private readonly tokenDelivery: AuthTokenDeliveryPort,
+  ) {}
+
+  async rateLimit(namespace: string, ...identities: readonly string[]): Promise<void> {
+    await this.clients.connect();
+    await assertRateLimit(
+      new RedisSecurityCoordinator(this.clients.redis),
+      `trader:${namespace}`,
+      rateLimitFingerprint(namespace, ...identities),
+      this.config.auth.rateLimit.maxAttempts,
+      this.config.auth.rateLimit.windowSeconds,
+    );
+  }
+
+  async register(input: RegisterInput): Promise<Readonly<{ accepted: true }>> {
+    const now = new Date();
+    const userId = randomUUID();
+    const tokenId = randomUUID();
+    const verificationSecret = randomSecret();
+    const verificationExpiresAt = expiresAt(now, this.config.auth.emailVerificationTtlSeconds);
+    const passwordHash = await hashPassword(input.password, this.config.auth.argon2);
+    try {
+      await withTransaction(this.clients.database.pool, async (transaction) => {
+        const displayNumber = await allocateDisplayNumber(transaction, "USER");
+        await transaction.query(
+          `INSERT INTO users
+             (id,display_number,email_normalized,email_original,status,created_at,updated_at,version)
+           VALUES ($1,$2,$3,$4,'ACTIVE',$5,$5,0)`,
+          [userId, displayNumber.toString(), normalizeEmail(input.email), input.email.trim(), now],
+        );
+        await transaction.query(
+          `INSERT INTO trader_profiles
+             (user_id,first_name,last_name,country_code,marketing_consent,terms_accepted_at,
+              privacy_accepted_at,risk_disclosure_accepted_at,created_at,updated_at)
+           VALUES ($1,$2,$3,$4,$5,$6,$6,$6,$6,$6)`,
+          [
+            userId,
+            input.firstName,
+            input.lastName,
+            input.country.toUpperCase(),
+            input.acceptMarketing,
+            now,
+          ],
+        );
+        await transaction.query(
+          `INSERT INTO trader_credentials
+             (user_id,password_hash,password_changed_at,created_at,updated_at)
+           VALUES ($1,$2,$3,$3,$3)`,
+          [userId, passwordHash, now],
+        );
+        await transaction.query(
+          `INSERT INTO email_verification_tokens
+             (id,user_id,token_hash,created_at,expires_at,consumed_at,superseded_at)
+           VALUES ($1,$2,$3,$4,$5,NULL,NULL)`,
+          [tokenId, userId, secretHash(verificationSecret), now, verificationExpiresAt],
+        );
+        await transaction.query(
+          `INSERT INTO outbox_messages
+             (id,event_type,aggregate_type,aggregate_id,payload,created_at,available_at,attempt_count)
+           VALUES ($1,'TraderEmailVerificationRequested','User',$2,$3::jsonb,$4,$4,0)`,
+          [randomUUID(), userId, JSON.stringify({ userId, tokenId }), now],
+        );
+      });
+    } catch (error: unknown) {
+      if (
+        typeof error === "object" &&
+        error !== null &&
+        "code" in error &&
+        error.code === "23505"
+      ) {
+        throw new TraderAuthError("EMAIL_ALREADY_REGISTERED", "Email is already registered");
+      }
+      throw error;
+    }
+    await this.tokenDelivery.deliver({
+      kind: "EMAIL_VERIFICATION",
+      recipientEmail: normalizeEmail(input.email),
+      secret: verificationSecret,
+      expiresAt: verificationExpiresAt,
+    });
+    return Object.freeze({ accepted: true });
+  }
+
+  async verifyEmail(secret: string): Promise<Readonly<{ verified: true }>> {
+    const now = new Date();
+    return withTransaction(this.clients.database.pool, async (transaction) => {
+      const token = await transaction.query<{ id: string; user_id: string } & QueryResultRow>(
+        `SELECT id,user_id FROM email_verification_tokens
+          WHERE token_hash=$1 AND consumed_at IS NULL AND superseded_at IS NULL AND expires_at>$2
+          FOR UPDATE`,
+        [secretHash(secret), now],
+      );
+      const row = token.rows[0];
+      if (row === undefined)
+        throw new TraderAuthError(
+          "VERIFICATION_TOKEN_INVALID",
+          "Verification token is invalid or expired",
+        );
+      const consumed = await transaction.query(
+        "UPDATE email_verification_tokens SET consumed_at=$2 WHERE id=$1 AND consumed_at IS NULL",
+        [row.id, now],
+      );
+      if (consumed.rowCount !== 1)
+        throw new TraderAuthError(
+          "VERIFICATION_TOKEN_INVALID",
+          "Verification token is invalid or expired",
+        );
+      await transaction.query(
+        "UPDATE users SET email_verified_at=COALESCE(email_verified_at,$2),updated_at=$2,version=version+1 WHERE id=$1",
+        [row.user_id, now],
+      );
+      await securityEvent(transaction, {
+        userId: row.user_id,
+        sessionId: null,
+        eventType: "EMAIL_VERIFIED",
+        success: true,
+        occurredAt: now,
+      });
+      return Object.freeze({ verified: true as const });
+    });
+  }
+
+  async resendVerification(email: string): Promise<Readonly<{ accepted: true }>> {
+    const user = await this.clients.database.query<
+      { id: string; email_verified_at: Date | null } & QueryResultRow
+    >("SELECT id,email_verified_at FROM users WHERE email_normalized=$1", [normalizeEmail(email)]);
+    const row = user.rows[0];
+    if (row === undefined || row.email_verified_at !== null)
+      return Object.freeze({ accepted: true });
+    const now = new Date();
+    const tokenId = randomUUID();
+    const secret = randomSecret();
+    const verificationExpiresAt = expiresAt(now, this.config.auth.emailVerificationTtlSeconds);
+    await withTransaction(this.clients.database.pool, async (transaction) => {
+      await transaction.query(
+        `UPDATE email_verification_tokens SET superseded_at=$2
+          WHERE user_id=$1 AND consumed_at IS NULL AND superseded_at IS NULL`,
+        [row.id, now],
+      );
+      await transaction.query(
+        `INSERT INTO email_verification_tokens
+           (id,user_id,token_hash,created_at,expires_at) VALUES ($1,$2,$3,$4,$5)`,
+        [tokenId, row.id, secretHash(secret), now, verificationExpiresAt],
+      );
+      await transaction.query(
+        `INSERT INTO outbox_messages
+           (id,event_type,aggregate_type,aggregate_id,payload,created_at,available_at,attempt_count)
+         VALUES ($1,'TraderEmailVerificationRequested','User',$2,$3::jsonb,$4,$4,0)`,
+        [randomUUID(), row.id, JSON.stringify({ userId: row.id, tokenId }), now],
+      );
+    });
+    await this.tokenDelivery.deliver({
+      kind: "EMAIL_VERIFICATION",
+      recipientEmail: normalizeEmail(email),
+      secret,
+      expiresAt: verificationExpiresAt,
+    });
+    return Object.freeze({ accepted: true });
+  }
+
+  async login(
+    input: LoginInput,
+  ): Promise<Readonly<{ accessToken: string; refreshCredential: string; expiresIn: number }>> {
+    const result = await this.clients.database.query<LoginRow>(
+      `SELECT users.id,users.status,users.token_version,users.email_verified_at,credentials.password_hash
+         FROM users JOIN trader_credentials credentials ON credentials.user_id=users.id
+        WHERE users.email_normalized=$1`,
+      [normalizeEmail(input.email)],
+    );
+    const row = result.rows[0];
+    const validPassword = await verifyPassword(
+      row?.password_hash ?? (await this.dummyHashPromise),
+      input.password,
+    ).catch(() => false);
+    if (row === undefined || !validPassword) {
+      await securityEvent(this.clients.database, {
+        userId: row?.id ?? null,
+        sessionId: null,
+        eventType: "TRADER_LOGIN_FAILED",
+        success: false,
+        occurredAt: new Date(),
+      });
+      throw new TraderAuthError("INVALID_CREDENTIALS", "Invalid email or password");
+    }
+    if (row.status !== "ACTIVE") {
+      await securityEvent(this.clients.database, {
+        userId: row.id,
+        sessionId: null,
+        eventType: "TRADER_LOGIN_BLOCKED",
+        success: false,
+        occurredAt: new Date(),
+      });
+      throw new TraderAuthError("INVALID_CREDENTIALS", "Invalid email or password");
+    }
+    if (row.email_verified_at === null)
+      throw new TraderAuthError("EMAIL_NOT_VERIFIED", "Email verification is required");
+    const session = await this.createSession(row.id, asBigInt(row.token_version), input.deviceId);
+    await securityEvent(this.clients.database, {
+      userId: row.id,
+      sessionId: decodeRefreshCredential(session.refreshCredential).sessionId,
+      eventType: "TRADER_LOGIN_SUCCEEDED",
+      success: true,
+      occurredAt: new Date(),
+    });
+    return session;
+  }
+
+  private async createSession(
+    userId: string,
+    tokenVersion: bigint,
+    deviceId?: string,
+  ): Promise<Readonly<{ accessToken: string; refreshCredential: string; expiresIn: number }>> {
+    const now = new Date();
+    const sessionId = randomUUID();
+    const familyId = randomUUID();
+    const refreshSecret = randomSecret();
+    await this.clients.database.query(
+      `INSERT INTO trader_sessions
+         (id,user_id,device_id,refresh_family_id,refresh_secret_hash,rotation_counter,token_version,
+          created_at,last_active_at,expires_at,version)
+       VALUES ($1,$2,$3,$4,$5,0,$6,$7,$7,$8,0)`,
+      [
+        sessionId,
+        userId,
+        deviceId ?? null,
+        familyId,
+        secretHash(refreshSecret),
+        tokenVersion.toString(),
+        now,
+        expiresAt(now, this.config.auth.trader.sessionTtlSeconds),
+      ],
+    );
+    const accessToken = await this.jwt.sign({
+      subjectId: userId,
+      sessionId,
+      tokenVersion,
+      jwtId: randomUUID(),
+      issuedAt: now,
+    });
+    return Object.freeze({
+      accessToken,
+      refreshCredential: encodeRefreshCredential(sessionId, refreshSecret),
+      expiresIn: this.config.auth.trader.accessTtlSeconds,
+    });
+  }
+
+  async refresh(
+    credential: string,
+  ): Promise<Readonly<{ accessToken: string; refreshCredential: string; expiresIn: number }>> {
+    const parsed = decodeRefreshCredential(credential);
+    const nextSecret = randomSecret();
+    const outcome = await withTransaction(this.clients.database.pool, async (transaction) => {
+      const attemptClock = await transaction.query<{ attempt_started_at: string } & QueryResultRow>(
+        "SELECT clock_timestamp()::text AS attempt_started_at",
+        [],
+      );
+      const attemptStartedAt = attemptClock.rows[0]?.attempt_started_at;
+      if (attemptStartedAt === undefined) return { kind: "INVALID" } as const;
+      const result = await transaction.query<TraderSessionRow>(
+        `SELECT session.*,users.status AS user_status,users.token_version AS user_token_version,
+                ($2::timestamptz <= session.previous_refresh_rotated_at)
+                  AS previous_attempt_was_concurrent
+           FROM trader_sessions session JOIN users ON users.id=session.user_id
+          WHERE session.id=$1
+          FOR UPDATE OF session`,
+        [parsed.sessionId, attemptStartedAt],
+      );
+      const session = result.rows[0];
+      if (session === undefined) return { kind: "INVALID" } as const;
+      const databaseClock = await transaction.query<
+        { database_now: Date; database_now_text: string } & QueryResultRow
+      >(
+        `SELECT database_now,database_now::text AS database_now_text
+           FROM (SELECT clock_timestamp() AS database_now) clock`,
+        [],
+      );
+      const databaseNow = databaseClock.rows[0];
+      if (databaseNow === undefined) return { kind: "INVALID" } as const;
+      const classification = constantTimeHashEqual(session.refresh_secret_hash, parsed.secret)
+        ? "CURRENT"
+        : session.previous_refresh_secret_hash !== null &&
+            constantTimeHashEqual(session.previous_refresh_secret_hash, parsed.secret)
+          ? "PREVIOUS"
+          : "INVALID";
+      if (classification === "INVALID") return { kind: "INVALID" } as const;
+      if (
+        session.revoked_at !== null ||
+        session.expires_at <= databaseNow.database_now ||
+        session.user_status !== "ACTIVE" ||
+        asBigInt(session.token_version) !== asBigInt(session.user_token_version)
+      ) {
+        return { kind: "INVALID" } as const;
+      }
+      if (classification === "PREVIOUS") {
+        if (session.previous_attempt_was_concurrent === true) {
+          return { kind: "STALE_CONCURRENT_PREVIOUS" } as const;
+        }
+        if (
+          session.previous_refresh_rotated_at === null ||
+          session.previous_attempt_was_concurrent === null
+        ) {
+          return { kind: "INVALID" } as const;
+        }
+        await transaction.query(
+          "UPDATE trader_sessions SET revoked_at=COALESCE(revoked_at,$2),revoke_reason='REFRESH_REUSE',version=version+1 WHERE refresh_family_id=$1 AND revoked_at IS NULL",
+          [session.refresh_family_id, databaseNow.database_now_text],
+        );
+        await securityEvent(transaction, {
+          userId: session.user_id,
+          sessionId: session.id,
+          eventType: "REFRESH_REUSE_DETECTED",
+          success: false,
+          occurredAt: databaseNow.database_now,
+        });
+        return { kind: "REUSE" } as const;
+      }
+      const rotated = await transaction.query(
+        `UPDATE trader_sessions session
+            SET previous_refresh_secret_hash=refresh_secret_hash,refresh_secret_hash=$2,
+                previous_refresh_rotated_at=$3::timestamptz,
+                rotation_counter=rotation_counter+1,last_refresh_at=$3::timestamptz,
+                last_active_at=$3::timestamptz,version=version+1
+          WHERE session.id=$1
+            AND session.refresh_secret_hash=$4
+            AND session.previous_refresh_secret_hash IS NOT DISTINCT FROM $5
+            AND session.revoked_at IS NULL
+            AND session.expires_at>$3::timestamptz
+            AND EXISTS (
+              SELECT 1 FROM users
+               WHERE users.id=session.user_id
+                 AND users.status='ACTIVE'
+                 AND users.token_version=session.token_version
+            )`,
+        [
+          session.id,
+          secretHash(nextSecret),
+          databaseNow.database_now_text,
+          session.refresh_secret_hash,
+          session.previous_refresh_secret_hash,
+        ],
+      );
+      if (rotated.rowCount !== 1) return { kind: "STALE" } as const;
+      return { kind: "SUCCESS", session } as const;
+    });
+    if (outcome.kind !== "SUCCESS") {
+      throw new TraderAuthError(
+        outcome.kind === "REUSE" ? "REFRESH_REUSE_DETECTED" : "REFRESH_INVALID",
+        "Refresh credential is invalid",
+      );
+    }
+    const tokenVersion = asBigInt(outcome.session.user_token_version);
+    const issuedAt = new Date();
+    return Object.freeze({
+      accessToken: await this.jwt.sign({
+        subjectId: outcome.session.user_id,
+        sessionId: outcome.session.id,
+        tokenVersion,
+        jwtId: randomUUID(),
+        issuedAt,
+      }),
+      refreshCredential: encodeRefreshCredential(outcome.session.id, nextSecret),
+      expiresIn: this.config.auth.trader.accessTtlSeconds,
+    });
+  }
+
+  async authenticate(accessToken: string): Promise<SessionPrincipal> {
+    const principal = await this.jwt.verify(accessToken);
+    const result = await this.clients.database.query<TraderSessionRow>(
+      `SELECT session.*,users.status AS user_status,users.token_version AS user_token_version
+         FROM trader_sessions session JOIN users ON users.id=session.user_id
+        WHERE session.id=$1 AND session.user_id=$2`,
+      [principal.sessionId, principal.subjectId],
+    );
+    const session = result.rows[0];
+    const now = new Date();
+    if (
+      session === undefined ||
+      session.revoked_at !== null ||
+      session.expires_at <= now ||
+      session.user_status !== "ACTIVE" ||
+      principal.tokenVersion !== asBigInt(session.token_version) ||
+      principal.tokenVersion !== asBigInt(session.user_token_version)
+    ) {
+      throw new TraderAuthError("SESSION_INVALID", "Authentication session is invalid");
+    }
+    return principal;
+  }
+
+  async logout(principal: SessionPrincipal): Promise<void> {
+    await this.clients.database.query(
+      "UPDATE trader_sessions SET revoked_at=COALESCE(revoked_at,CURRENT_TIMESTAMP),revoke_reason='LOGOUT',version=version+1 WHERE id=$1 AND user_id=$2",
+      [principal.sessionId, principal.subjectId],
+    );
+  }
+
+  async logoutAll(principal: SessionPrincipal): Promise<void> {
+    const now = new Date();
+    await withTransaction(this.clients.database.pool, async (transaction) => {
+      await transaction.query(
+        "UPDATE users SET token_version=token_version+1,updated_at=$2,version=version+1 WHERE id=$1",
+        [principal.subjectId, now],
+      );
+      await transaction.query(
+        "UPDATE trader_sessions SET revoked_at=COALESCE(revoked_at,$2),revoke_reason='LOGOUT_ALL',version=version+1 WHERE user_id=$1 AND revoked_at IS NULL",
+        [principal.subjectId, now],
+      );
+      await securityEvent(transaction, {
+        userId: principal.subjectId,
+        sessionId: principal.sessionId,
+        eventType: "LOGOUT_ALL",
+        success: true,
+        occurredAt: now,
+      });
+    });
+  }
+
+  async listSessions(principal: SessionPrincipal): Promise<readonly Record<string, unknown>[]> {
+    const result = await this.clients.database.query<QueryResultRow>(
+      `SELECT id,device_id,user_agent,created_ip::text,last_ip::text,created_at,last_active_at,
+              expires_at,revoked_at
+         FROM trader_sessions WHERE user_id=$1 ORDER BY last_active_at DESC`,
+      [principal.subjectId],
+    );
+    return Object.freeze(result.rows.map((row) => Object.freeze({ ...row })));
+  }
+
+  async revokeSession(principal: SessionPrincipal, sessionId: string): Promise<void> {
+    await this.clients.database.query(
+      "UPDATE trader_sessions SET revoked_at=COALESCE(revoked_at,CURRENT_TIMESTAMP),revoke_reason='USER_REVOKED',version=version+1 WHERE id=$1 AND user_id=$2",
+      [sessionId, principal.subjectId],
+    );
+  }
+
+  async forgotPassword(email: string): Promise<Readonly<{ accepted: true }>> {
+    const result = await this.clients.database.query<{ id: string } & QueryResultRow>(
+      "SELECT id FROM users WHERE email_normalized=$1",
+      [normalizeEmail(email)],
+    );
+    const user = result.rows[0];
+    if (user === undefined) return Object.freeze({ accepted: true });
+    const now = new Date();
+    const tokenId = randomUUID();
+    const secret = randomSecret();
+    const resetExpiresAt = expiresAt(now, this.config.auth.passwordResetTtlSeconds);
+    await withTransaction(this.clients.database.pool, async (transaction) => {
+      await transaction.query(
+        "INSERT INTO password_reset_tokens (id,user_id,token_hash,created_at,expires_at) VALUES ($1,$2,$3,$4,$5)",
+        [tokenId, user.id, secretHash(secret), now, resetExpiresAt],
+      );
+      await transaction.query(
+        `INSERT INTO outbox_messages
+           (id,event_type,aggregate_type,aggregate_id,payload,created_at,available_at,attempt_count)
+         VALUES ($1,'TraderPasswordResetRequested','User',$2,$3::jsonb,$4,$4,0)`,
+        [randomUUID(), user.id, JSON.stringify({ userId: user.id, tokenId }), now],
+      );
+    });
+    await this.tokenDelivery.deliver({
+      kind: "PASSWORD_RESET",
+      recipientEmail: normalizeEmail(email),
+      secret,
+      expiresAt: resetExpiresAt,
+    });
+    return Object.freeze({ accepted: true });
+  }
+
+  async resetPassword(input: ResetPasswordInput): Promise<Readonly<{ reset: true }>> {
+    const passwordHash = await hashPassword(input.password, this.config.auth.argon2);
+    const now = new Date();
+    return withTransaction(this.clients.database.pool, async (transaction) => {
+      const result = await transaction.query<{ id: string; user_id: string } & QueryResultRow>(
+        "SELECT id,user_id FROM password_reset_tokens WHERE token_hash=$1 AND consumed_at IS NULL AND expires_at>$2 FOR UPDATE",
+        [secretHash(input.token), now],
+      );
+      const token = result.rows[0];
+      if (token === undefined)
+        throw new TraderAuthError(
+          "PASSWORD_RESET_TOKEN_INVALID",
+          "Password reset token is invalid or expired",
+        );
+      await transaction.query(
+        "UPDATE password_reset_tokens SET consumed_at=$2 WHERE id=$1 AND consumed_at IS NULL",
+        [token.id, now],
+      );
+      await transaction.query(
+        "UPDATE trader_credentials SET password_hash=$2,password_changed_at=$3,updated_at=$3 WHERE user_id=$1",
+        [token.user_id, passwordHash, now],
+      );
+      await transaction.query(
+        "UPDATE users SET token_version=token_version+1,updated_at=$2,version=version+1 WHERE id=$1",
+        [token.user_id, now],
+      );
+      await transaction.query(
+        "UPDATE trader_sessions SET revoked_at=COALESCE(revoked_at,$2),revoke_reason='PASSWORD_RESET',version=version+1 WHERE user_id=$1 AND revoked_at IS NULL",
+        [token.user_id, now],
+      );
+      await securityEvent(transaction, {
+        userId: token.user_id,
+        sessionId: null,
+        eventType: "PASSWORD_RESET",
+        success: true,
+        occurredAt: now,
+      });
+      await transaction.query(
+        `INSERT INTO outbox_messages
+           (id,event_type,aggregate_type,aggregate_id,payload,created_at,available_at,attempt_count)
+         VALUES ($1,'TraderPasswordResetCompleted','User',$2,$3::jsonb,$4,$4,0)`,
+        [randomUUID(), token.user_id, JSON.stringify({ userId: token.user_id }), now],
+      );
+      return Object.freeze({ reset: true as const });
+    });
+  }
+}

@@ -1,4 +1,4 @@
-import type { z } from "zod";
+import { z } from "zod";
 import {
   ConfigurationError,
   LOCAL_PORTS,
@@ -15,10 +15,129 @@ const infrastructureEnvironmentSchema = baseEnvironmentSchema.extend({
   REDIS_URL: urlSchema,
 });
 
-const apiEnvironmentSchema = infrastructureEnvironmentSchema.extend({
-  PORT: portSchema.optional(),
-  API_PORT: portSchema.default(LOCAL_PORTS.api),
-});
+const positiveSeconds = z.coerce.number().int().positive();
+const localTraderSecret = "bG9jYWwtb25seS10cmFkZXItc2lnbmluZy1rZXktdjIhIQ==";
+const localAdminSecret = "bG9jYWwtb25seS1hZG1pbi1zaWduaW5nLWtleS12MiEhISE=";
+const localTotpEncryptionKey = "bG9jYWwtb25seS1hZG1pbi10b3RwLWtleS12MiEhISE=";
+const canonicalBase64 = /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/;
+
+function decodeCanonicalBase64(value: string): Buffer | null {
+  if (value.length === 0 || !canonicalBase64.test(value)) return null;
+  const decoded = Buffer.from(value, "base64");
+  return decoded.toString("base64") === value ? decoded : null;
+}
+
+function isObviousWeakKey(encoded: string, decoded: Buffer): boolean {
+  const encodedMaterial = encoded.replace(/=+$/, "");
+  return (
+    new Set(encodedMaterial).size <= 1 ||
+    (decoded.length > 0 && decoded.every((byte) => byte === decoded[0]))
+  );
+}
+
+const apiEnvironmentSchema = infrastructureEnvironmentSchema
+  .extend({
+    PORT: portSchema.optional(),
+    API_PORT: portSchema.default(LOCAL_PORTS.api),
+    CORS_ALLOWED_ORIGINS: z.string().default("http://localhost:3000,http://localhost:3001"),
+    TRUSTED_PROXY_HOPS: z.coerce.number().int().min(0).max(8).default(0),
+    TRADER_JWT_SECRET: z.string().default(localTraderSecret),
+    ADMIN_JWT_SECRET: z.string().default(localAdminSecret),
+    AUTH_JWT_ISSUER: z.string().min(1).default("propfirm-v2"),
+    TRADER_JWT_AUDIENCE: z.string().min(1).default("propfirm-v2-trader"),
+    ADMIN_JWT_AUDIENCE: z.string().min(1).default("propfirm-v2-admin"),
+    TRADER_ACCESS_TTL_SECONDS: positiveSeconds.default(900),
+    TRADER_SESSION_TTL_SECONDS: positiveSeconds.default(2_592_000),
+    ADMIN_ACCESS_TTL_SECONDS: positiveSeconds.default(300),
+    ADMIN_SESSION_TTL_SECONDS: positiveSeconds.default(28_800),
+    ADMIN_IDLE_TTL_SECONDS: positiveSeconds.default(900),
+    ADMIN_PREAUTH_TTL_SECONDS: positiveSeconds.default(300),
+    ADMIN_REAUTH_TTL_SECONDS: positiveSeconds.default(300),
+    ADMIN_MAX_ACTIVE_SESSIONS: z.coerce.number().int().positive().max(10).default(2),
+    ADMIN_TOTP_PERIOD_SECONDS: positiveSeconds.default(30),
+    ADMIN_TOTP_DRIFT_STEPS: z.coerce.number().int().min(0).max(2).default(1),
+    EMAIL_VERIFICATION_TTL_SECONDS: positiveSeconds.default(86_400),
+    PASSWORD_RESET_TTL_SECONDS: positiveSeconds.default(3_600),
+    COOKIE_SECURE: z.enum(["true", "false"]).optional(),
+    CSRF_COOKIE_NAME: z.string().min(1).default("pf_csrf"),
+    ARGON2_MEMORY_KIB: z.coerce.number().int().min(19_456).default(19_456),
+    ARGON2_TIME_COST: z.coerce.number().int().min(2).default(2),
+    ARGON2_PARALLELISM: z.coerce.number().int().min(1).max(16).default(1),
+    ADMIN_TOTP_ENCRYPTION_KEY: z.string().default(localTotpEncryptionKey),
+    AUTH_RATE_LIMIT_WINDOW_SECONDS: positiveSeconds.default(60),
+    AUTH_RATE_LIMIT_MAX_ATTEMPTS: z.coerce.number().int().positive().default(10),
+  })
+  .superRefine((value, context) => {
+    const traderKey = decodeCanonicalBase64(value.TRADER_JWT_SECRET);
+    const adminKey = decodeCanonicalBase64(value.ADMIN_JWT_SECRET);
+    const encryptionKey = decodeCanonicalBase64(value.ADMIN_TOTP_ENCRYPTION_KEY);
+    if (
+      traderKey === null ||
+      traderKey.length < 32 ||
+      isObviousWeakKey(value.TRADER_JWT_SECRET, traderKey)
+    ) {
+      context.addIssue({
+        code: "custom",
+        path: ["TRADER_JWT_SECRET"],
+        message: "Trader JWT secret must be canonical base64 with at least 32 strong bytes",
+      });
+    }
+    if (
+      adminKey === null ||
+      adminKey.length < 32 ||
+      isObviousWeakKey(value.ADMIN_JWT_SECRET, adminKey)
+    ) {
+      context.addIssue({
+        code: "custom",
+        path: ["ADMIN_JWT_SECRET"],
+        message: "Admin JWT secret must be canonical base64 with at least 32 strong bytes",
+      });
+    }
+    if (traderKey !== null && adminKey !== null && traderKey.equals(adminKey)) {
+      context.addIssue({
+        code: "custom",
+        path: ["ADMIN_JWT_SECRET"],
+        message: "Trader and Admin JWT secrets must be distinct",
+      });
+    }
+    if (
+      encryptionKey === null ||
+      encryptionKey.length !== 32 ||
+      isObviousWeakKey(value.ADMIN_TOTP_ENCRYPTION_KEY, encryptionKey)
+    ) {
+      context.addIssue({
+        code: "custom",
+        path: ["ADMIN_TOTP_ENCRYPTION_KEY"],
+        message: "Admin TOTP encryption key must be canonical base64 with 32 strong bytes",
+      });
+    }
+    if (value.TRADER_JWT_AUDIENCE === value.ADMIN_JWT_AUDIENCE) {
+      context.addIssue({
+        code: "custom",
+        path: ["ADMIN_JWT_AUDIENCE"],
+        message: "Trader and Admin JWT audiences must be distinct",
+      });
+    }
+    if (value.APP_ENV === "production" && value.COOKIE_SECURE === "false") {
+      context.addIssue({
+        code: "custom",
+        path: ["COOKIE_SECURE"],
+        message: "Production authentication cookies must be Secure",
+      });
+    }
+    if (
+      value.APP_ENV === "production" &&
+      (value.TRADER_JWT_SECRET === localTraderSecret ||
+        value.ADMIN_JWT_SECRET === localAdminSecret ||
+        value.ADMIN_TOTP_ENCRYPTION_KEY === localTotpEncryptionKey)
+    ) {
+      context.addIssue({
+        code: "custom",
+        path: ["authentication"],
+        message: "Production authentication secrets must be explicitly configured",
+      });
+    }
+  });
 
 const engineEnvironmentSchema = infrastructureEnvironmentSchema.extend({
   PORT: portSchema.optional(),
@@ -41,6 +160,35 @@ export interface InfrastructureConfig {
 export interface ApiConfig extends RuntimeConfig, InfrastructureConfig {
   readonly serviceName: "api";
   readonly port: number;
+  readonly trustedProxyHops: number;
+  readonly corsAllowedOrigins: readonly string[];
+  readonly cookies: Readonly<{ secure: boolean; csrfCookieName: string }>;
+  readonly auth: Readonly<{
+    issuer: string;
+    trader: Readonly<{
+      secret: string;
+      audience: string;
+      accessTtlSeconds: number;
+      sessionTtlSeconds: number;
+    }>;
+    admin: Readonly<{
+      secret: string;
+      audience: string;
+      accessTtlSeconds: number;
+      sessionTtlSeconds: number;
+      idleTtlSeconds: number;
+      preauthTtlSeconds: number;
+      reauthTtlSeconds: number;
+      maxActiveSessions: number;
+      totpPeriodSeconds: number;
+      totpDriftSteps: number;
+      totpEncryptionKey: string;
+    }>;
+    emailVerificationTtlSeconds: number;
+    passwordResetTtlSeconds: number;
+    argon2: Readonly<{ memoryKiB: number; timeCost: number; parallelism: number }>;
+    rateLimit: Readonly<{ windowSeconds: number; maxAttempts: number }>;
+  }>;
 }
 
 export interface EngineConfig extends RuntimeConfig, InfrastructureConfig {
@@ -75,6 +223,52 @@ export function loadApiConfig(environment?: RawEnvironment): ApiConfig {
     ...infrastructureConfig(parsed),
     serviceName: "api",
     port: parsed.PORT ?? parsed.API_PORT,
+    trustedProxyHops: parsed.TRUSTED_PROXY_HOPS,
+    corsAllowedOrigins: Object.freeze(
+      parsed.CORS_ALLOWED_ORIGINS.split(",")
+        .map((origin) => origin.trim())
+        .filter((origin) => origin.length > 0),
+    ),
+    cookies: Object.freeze({
+      secure:
+        parsed.COOKIE_SECURE === undefined
+          ? parsed.APP_ENV !== "local"
+          : parsed.COOKIE_SECURE === "true",
+      csrfCookieName: parsed.CSRF_COOKIE_NAME,
+    }),
+    auth: Object.freeze({
+      issuer: parsed.AUTH_JWT_ISSUER,
+      trader: Object.freeze({
+        secret: parsed.TRADER_JWT_SECRET,
+        audience: parsed.TRADER_JWT_AUDIENCE,
+        accessTtlSeconds: parsed.TRADER_ACCESS_TTL_SECONDS,
+        sessionTtlSeconds: parsed.TRADER_SESSION_TTL_SECONDS,
+      }),
+      admin: Object.freeze({
+        secret: parsed.ADMIN_JWT_SECRET,
+        audience: parsed.ADMIN_JWT_AUDIENCE,
+        accessTtlSeconds: parsed.ADMIN_ACCESS_TTL_SECONDS,
+        sessionTtlSeconds: parsed.ADMIN_SESSION_TTL_SECONDS,
+        idleTtlSeconds: parsed.ADMIN_IDLE_TTL_SECONDS,
+        preauthTtlSeconds: parsed.ADMIN_PREAUTH_TTL_SECONDS,
+        reauthTtlSeconds: parsed.ADMIN_REAUTH_TTL_SECONDS,
+        maxActiveSessions: parsed.ADMIN_MAX_ACTIVE_SESSIONS,
+        totpPeriodSeconds: parsed.ADMIN_TOTP_PERIOD_SECONDS,
+        totpDriftSteps: parsed.ADMIN_TOTP_DRIFT_STEPS,
+        totpEncryptionKey: parsed.ADMIN_TOTP_ENCRYPTION_KEY,
+      }),
+      emailVerificationTtlSeconds: parsed.EMAIL_VERIFICATION_TTL_SECONDS,
+      passwordResetTtlSeconds: parsed.PASSWORD_RESET_TTL_SECONDS,
+      argon2: Object.freeze({
+        memoryKiB: parsed.ARGON2_MEMORY_KIB,
+        timeCost: parsed.ARGON2_TIME_COST,
+        parallelism: parsed.ARGON2_PARALLELISM,
+      }),
+      rateLimit: Object.freeze({
+        windowSeconds: parsed.AUTH_RATE_LIMIT_WINDOW_SECONDS,
+        maxAttempts: parsed.AUTH_RATE_LIMIT_MAX_ATTEMPTS,
+      }),
+    }),
   });
 }
 

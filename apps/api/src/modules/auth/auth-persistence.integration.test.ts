@@ -1,0 +1,839 @@
+import { randomUUID } from "node:crypto";
+import { fileURLToPath } from "node:url";
+import { loadApiConfig } from "@propfirm/config/server";
+import { loadDatabaseToolingConfig } from "@propfirm/config/database-tooling";
+import {
+  authorizeDestructiveTestDatabase,
+  createIsolatedTestDatabase,
+  resetDatabaseTables,
+  type IsolatedTestDatabase,
+} from "@propfirm/database/test-utils";
+import { generate, generateSecret } from "otplib";
+import { createClient } from "redis";
+import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
+import type { RuntimeClients } from "../../platform/infrastructure/runtime-clients.js";
+import { RedisSecurityCoordinator } from "../../platform/security/redis-security.js";
+import { AdminAuthService } from "./admin/index.js";
+import {
+  encryptTotpSecret,
+  decodeRefreshCredential,
+  encodeRefreshCredential,
+  hashPassword,
+  randomSecret,
+  secretHash,
+  verifyPassword,
+  type AuthTokenDeliveryMessage,
+  type AuthTokenDeliveryPort,
+} from "./shared/index.js";
+import { TraderAuthService, type RegisterInput } from "./trader/index.js";
+
+const migrationsFolder = fileURLToPath(
+  new URL("../../../../../packages/database/src/migrations", import.meta.url),
+);
+const PASSWORD = "correct horse battery staple";
+const NEW_PASSWORD = "new correct horse battery staple";
+const NOW = new Date("2026-08-31T12:00:00.000Z");
+
+const REGISTER_INPUT = Object.freeze({
+  firstName: "Ada",
+  lastName: "Lovelace",
+  email: "Ada@Example.test",
+  country: "gb",
+  password: PASSWORD,
+  passwordConfirmation: PASSWORD,
+  acceptTerms: true,
+  acceptPrivacy: true,
+  acceptRiskDisclosure: true,
+  acceptMarketing: false,
+}) satisfies RegisterInput;
+
+describe("Trader and Admin authentication persistence", () => {
+  let testDatabase: IsolatedTestDatabase;
+  let clients: RuntimeClients;
+  let trader: TraderAuthService;
+  let admin: AdminAuthService;
+  let nextTraderDisplayNumber = 1;
+  const deliveredTokens: AuthTokenDeliveryMessage[] = [];
+  const tokenDelivery: AuthTokenDeliveryPort = {
+    deliver(message): Promise<void> {
+      deliveredTokens.push(message);
+      return Promise.resolve();
+    },
+  };
+  const redis = createClient({ url: "redis://localhost:6380" });
+  const config = loadApiConfig();
+
+  beforeAll(async () => {
+    const databaseConfig = loadDatabaseToolingConfig();
+    testDatabase = await createIsolatedTestDatabase({
+      authorization: authorizeDestructiveTestDatabase(databaseConfig),
+      migrationsFolder,
+    });
+    await redis.connect();
+    clients = {
+      database: testDatabase.client,
+      redis,
+      connect: () => Promise.resolve(),
+      onApplicationShutdown: () => Promise.resolve(),
+    };
+    trader = new TraderAuthService(clients, tokenDelivery);
+    admin = new AdminAuthService(clients);
+  }, 30_000);
+
+  afterEach(async () => {
+    await resetDatabaseTables(testDatabase);
+    nextTraderDisplayNumber = 1;
+    deliveredTokens.length = 0;
+  });
+
+  afterAll(async () => {
+    if (redis.isOpen) await redis.quit();
+    if (testDatabase !== undefined) {
+      await testDatabase.close();
+      await testDatabase.destroy();
+    }
+  });
+
+  async function seedDisplayCounter(): Promise<void> {
+    await testDatabase.client.query(
+      "INSERT INTO display_id_counters (namespace,next_value,updated_at) VALUES ('USER',1,$1)",
+      [NOW],
+    );
+  }
+
+  async function seedTrader(input?: {
+    readonly email?: string;
+    readonly status?: "ACTIVE" | "SUSPENDED" | "DEACTIVATED";
+    readonly verified?: boolean;
+  }): Promise<string> {
+    const userId = randomUUID();
+    const email = input?.email ?? `${userId}@example.test`;
+    const passwordHash = await hashPassword(PASSWORD, config.auth.argon2);
+    await testDatabase.client.query(
+      `INSERT INTO users
+         (id,display_number,email_normalized,email_original,email_verified_at,status,
+          token_version,created_at,updated_at,version)
+       VALUES ($1,$2,$3,$3,$4,$5,1,$6,$6,0)`,
+      [
+        userId,
+        nextTraderDisplayNumber++,
+        email.toLowerCase(),
+        input?.verified === false ? null : NOW,
+        input?.status ?? "ACTIVE",
+        NOW,
+      ],
+    );
+    await testDatabase.client.query(
+      `INSERT INTO trader_credentials
+         (user_id,password_hash,password_changed_at,created_at,updated_at)
+       VALUES ($1,$2,$3,$3,$3)`,
+      [userId, passwordHash, NOW],
+    );
+    return userId;
+  }
+
+  async function seedAdmin(recoveryCode?: string): Promise<{
+    readonly adminId: string;
+    readonly email: string;
+    readonly secret: string;
+  }> {
+    const adminId = randomUUID();
+    const email = `${adminId}@admin.example.test`;
+    const secret = generateSecret();
+    const passwordHash = await hashPassword(PASSWORD, config.auth.argon2);
+    await testDatabase.client.query(
+      `INSERT INTO admin_identities
+         (id,email_normalized,email_original,display_name,role,status,token_version,
+          two_factor_enabled,totp_secret_encrypted,created_at,updated_at,version)
+       VALUES ($1,$2,$2,'Test Admin','SUPER_ADMIN','ACTIVE',1,true,$3,$4,$4,0)`,
+      [adminId, email, encryptTotpSecret(secret, config.auth.admin.totpEncryptionKey), NOW],
+    );
+    await testDatabase.client.query(
+      `INSERT INTO admin_credentials
+         (admin_id,password_hash,password_changed_at,created_at,updated_at)
+       VALUES ($1,$2,$3,$3,$3)`,
+      [adminId, passwordHash, NOW],
+    );
+    if (recoveryCode !== undefined) {
+      await testDatabase.client.query(
+        `INSERT INTO admin_totp_recovery_codes (id,admin_id,code_hash,created_at)
+         VALUES ($1,$2,$3,$4)`,
+        [randomUUID(), adminId, secretHash(recoveryCode), NOW],
+      );
+    }
+    return Object.freeze({ adminId, email, secret });
+  }
+
+  async function createAdminSession() {
+    const seeded = await seedAdmin();
+    const challenge = await admin.login({ email: seeded.email, password: PASSWORD });
+    const code = await generate({ secret: seeded.secret });
+    const session = await admin.verifySecondFactor(challenge.preauthCredential, { code });
+    const principal = await admin.authenticate(session.accessToken);
+    return Object.freeze({ ...seeded, session, principal });
+  }
+
+  async function waitForBlockedRefreshes(
+    sessionTable: "trader_sessions" | "admin_sessions",
+  ): Promise<void> {
+    const queryFragment =
+      sessionTable === "trader_sessions"
+        ? "%FROM trader_sessions session%"
+        : "%FROM admin_sessions session%";
+    for (let attempt = 0; attempt < 100; attempt += 1) {
+      const blocked = await testDatabase.client.query<{ count: string }>(
+        `SELECT COUNT(*) AS count
+           FROM pg_stat_activity
+          WHERE datname=current_database()
+            AND pid<>pg_backend_pid()
+            AND state='active'
+            AND wait_event_type='Lock'
+            AND query LIKE $1`,
+        [queryFragment],
+      );
+      if (blocked.rows[0]?.count === "2") return;
+      await new Promise((resolve) => setTimeout(resolve, 25));
+    }
+    throw new Error(`Two ${sessionTable} refresh attempts did not reach the row lock`);
+  }
+
+  async function runConcurrentRefreshes<Result>(
+    sessionTable: "trader_sessions" | "admin_sessions",
+    sessionId: string,
+    refresh: () => Promise<Result>,
+  ): Promise<PromiseSettledResult<Result>[]> {
+    const blocker = await testDatabase.client.pool.connect();
+    let attempts: readonly Promise<Result>[] = [];
+    let committed = false;
+    try {
+      await blocker.query("BEGIN");
+      await blocker.query(`SELECT id FROM ${sessionTable} WHERE id=$1 FOR UPDATE`, [sessionId]);
+      attempts = [refresh(), refresh()];
+      await waitForBlockedRefreshes(sessionTable);
+      await blocker.query("COMMIT");
+      committed = true;
+      return await Promise.allSettled(attempts);
+    } catch (error: unknown) {
+      if (!committed) await blocker.query("ROLLBACK").catch(() => undefined);
+      await Promise.allSettled(attempts);
+      throw error;
+    } finally {
+      blocker.release();
+    }
+  }
+
+  it("registers atomically with normalized email, Argon2id, consents, token hash, and outbox", async () => {
+    await seedDisplayCounter();
+
+    await expect(trader.register(REGISTER_INPUT)).resolves.toEqual({ accepted: true });
+    const saved = await testDatabase.client.query<{
+      email_normalized: string;
+      country_code: string;
+      password_hash: string;
+      token_hash: string;
+      payload: unknown;
+    }>(
+      `SELECT users.email_normalized,profile.country_code,credential.password_hash,
+              token.token_hash,outbox.payload
+         FROM users
+         JOIN trader_profiles profile ON profile.user_id=users.id
+         JOIN trader_credentials credential ON credential.user_id=users.id
+         JOIN email_verification_tokens token ON token.user_id=users.id
+         JOIN outbox_messages outbox ON outbox.aggregate_id=users.id`,
+      [],
+    );
+    const row = saved.rows[0];
+    expect(row).toBeDefined();
+    expect(row?.email_normalized).toBe("ada@example.test");
+    expect(row?.country_code).toBe("GB");
+    expect(row?.password_hash).toMatch(/^\$argon2id\$/);
+    expect(row?.password_hash).not.toContain(PASSWORD);
+    expect(row?.token_hash).toMatch(/^[a-f0-9]{64}$/);
+    expect(JSON.stringify(row?.payload)).not.toContain(PASSWORD);
+    expect(deliveredTokens).toHaveLength(1);
+    expect(deliveredTokens[0]).toMatchObject({
+      kind: "EMAIL_VERIFICATION",
+      recipientEmail: "ada@example.test",
+    });
+    expect(secretHash(deliveredTokens[0]?.secret ?? "")).toBe(row?.token_hash);
+    expect(JSON.stringify(row?.payload)).not.toContain(deliveredTokens[0]?.secret ?? "missing");
+  });
+
+  it("serializes duplicate normalized-email registration so only one wins", async () => {
+    await seedDisplayCounter();
+    const duplicate = { ...REGISTER_INPUT, email: "  ADA@example.TEST " };
+    const outcomes = await Promise.allSettled([
+      trader.register(REGISTER_INPUT),
+      trader.register(duplicate),
+    ]);
+
+    expect(outcomes.filter((outcome) => outcome.status === "fulfilled")).toHaveLength(1);
+    expect(outcomes.filter((outcome) => outcome.status === "rejected")).toHaveLength(1);
+    const users = await testDatabase.client.query<{ count: string }>(
+      "SELECT COUNT(*) AS count FROM users",
+      [],
+    );
+    expect(users.rows[0]?.count).toBe("1");
+  });
+
+  it("atomically verifies email once and supersedes prior tokens on resend", async () => {
+    const userId = await seedTrader({ email: "verify@example.test", verified: false });
+    const firstSecret = "v".repeat(43);
+    await testDatabase.client.query(
+      `INSERT INTO email_verification_tokens
+         (id,user_id,token_hash,created_at,expires_at)
+       VALUES ($1,$2,$3,$4,$5)`,
+      [randomUUID(), userId, secretHash(firstSecret), NOW, new Date(Date.now() + 60_000)],
+    );
+
+    await expect(trader.verifyEmail(firstSecret)).resolves.toEqual({ verified: true });
+    await expect(trader.verifyEmail(firstSecret)).rejects.toMatchObject({
+      code: "VERIFICATION_TOKEN_INVALID",
+    });
+
+    await testDatabase.client.query("UPDATE users SET email_verified_at=NULL WHERE id=$1", [
+      userId,
+    ]);
+    const oldTokenId = randomUUID();
+    await testDatabase.client.query(
+      `INSERT INTO email_verification_tokens
+         (id,user_id,token_hash,created_at,expires_at)
+       VALUES ($1,$2,$3,$4,$5)`,
+      [oldTokenId, userId, secretHash("old".repeat(15)), NOW, new Date(Date.now() + 60_000)],
+    );
+    await expect(trader.resendVerification("VERIFY@example.test")).resolves.toEqual({
+      accepted: true,
+    });
+    const old = await testDatabase.client.query<{ superseded_at: Date | null }>(
+      "SELECT superseded_at FROM email_verification_tokens WHERE id=$1",
+      [oldTokenId],
+    );
+    expect(old.rows[0]?.superseded_at).toBeInstanceOf(Date);
+  });
+
+  it("keeps forgot-password enumeration-safe and reset single-use while revoking sessions", async () => {
+    const userId = await seedTrader({ email: "reset@example.test" });
+    await expect(trader.forgotPassword("missing@example.test")).resolves.toEqual({
+      accepted: true,
+    });
+    await expect(trader.forgotPassword("RESET@example.test")).resolves.toEqual({ accepted: true });
+
+    const login = await trader.login({ email: "reset@example.test", password: PASSWORD });
+    const resetSecret = "r".repeat(43);
+    await testDatabase.client.query(
+      `INSERT INTO password_reset_tokens (id,user_id,token_hash,created_at,expires_at)
+       VALUES ($1,$2,$3,$4,$5)`,
+      [randomUUID(), userId, secretHash(resetSecret), NOW, new Date(Date.now() + 60_000)],
+    );
+    await expect(
+      trader.resetPassword({
+        token: resetSecret,
+        password: NEW_PASSWORD,
+        passwordConfirmation: NEW_PASSWORD,
+      }),
+    ).resolves.toEqual({ reset: true });
+    await expect(
+      trader.resetPassword({
+        token: resetSecret,
+        password: NEW_PASSWORD,
+        passwordConfirmation: NEW_PASSWORD,
+      }),
+    ).rejects.toMatchObject({ code: "PASSWORD_RESET_TOKEN_INVALID" });
+    await expect(trader.authenticate(login.accessToken)).rejects.toMatchObject({
+      code: "SESSION_INVALID",
+    });
+    const credential = await testDatabase.client.query<{ password_hash: string }>(
+      "SELECT password_hash FROM trader_credentials WHERE user_id=$1",
+      [userId],
+    );
+    await expect(
+      verifyPassword(credential.rows[0]?.password_hash ?? "", NEW_PASSWORD),
+    ).resolves.toBe(true);
+  });
+
+  it.each(["SUSPENDED", "DEACTIVATED"] as const)(
+    "denies %s Traders with the same generic login error",
+    async (status) => {
+      const email = `${status.toLowerCase()}@example.test`;
+      await seedTrader({ email, status });
+      await expect(trader.login({ email, password: PASSWORD })).rejects.toMatchObject({
+        code: "INVALID_CREDENTIALS",
+        message: "Invalid email or password",
+      });
+    },
+  );
+
+  it("orders Trader refresh generations without letting a concurrent loser revoke the winner", async () => {
+    const firstUserId = await seedTrader({ email: "first@example.test" });
+    const first = await trader.login({ email: "first@example.test", password: PASSWORD });
+    const principal = await trader.authenticate(first.accessToken);
+    await expect(trader.listSessions(principal)).resolves.toHaveLength(1);
+
+    const sameUserSession = await trader.login({
+      email: "first@example.test",
+      password: PASSWORD,
+    });
+
+    const unrelatedUserId = await seedTrader({ email: "unrelated@example.test" });
+    const unrelated = await trader.login({ email: "unrelated@example.test", password: PASSWORD });
+    const unrelatedAdmin = await createAdminSession();
+    const parsed = decodeRefreshCredential(first.refreshCredential);
+    await expect(
+      trader.refresh(encodeRefreshCredential(parsed.sessionId, randomSecret())),
+    ).rejects.toMatchObject({ code: "REFRESH_INVALID" });
+
+    const attempts = await runConcurrentRefreshes("trader_sessions", parsed.sessionId, () =>
+      trader.refresh(first.refreshCredential),
+    );
+    expect(attempts.filter((outcome) => outcome.status === "fulfilled")).toHaveLength(1);
+    expect(attempts.filter((outcome) => outcome.status === "rejected")).toHaveLength(1);
+    const winner = attempts.find((outcome) => outcome.status === "fulfilled");
+    if (winner?.status !== "fulfilled") throw new Error("Trader refresh winner missing");
+
+    const afterConcurrency = await testDatabase.client.query<{
+      revoked_at: Date | null;
+      replay_events: string;
+    }>(
+      `SELECT session.revoked_at,
+              (SELECT COUNT(*) FROM security_events
+                WHERE principal_type='TRADER' AND principal_id=$2
+                  AND event_type='REFRESH_REUSE_DETECTED' AND success=false)::text AS replay_events
+         FROM trader_sessions session WHERE session.id=$1`,
+      [parsed.sessionId, firstUserId],
+    );
+    expect(afterConcurrency.rows[0]).toEqual({ revoked_at: null, replay_events: "0" });
+
+    const nextWinner = await trader.refresh(winner.value.refreshCredential);
+    await expect(trader.authenticate(nextWinner.accessToken)).resolves.toMatchObject({
+      subjectId: firstUserId,
+    });
+
+    await expect(trader.refresh(first.refreshCredential)).rejects.toMatchObject({
+      code: "REFRESH_INVALID",
+    });
+    const thirdWinner = await trader.refresh(nextWinner.refreshCredential);
+    const boundedEvidence = await testDatabase.client.query<{
+      previous_refresh_secret_hash: string | null;
+      previous_refresh_rotated_at: Date | null;
+      rotation_counter: string;
+      revoked_at: Date | null;
+    }>(
+      `SELECT previous_refresh_secret_hash,previous_refresh_rotated_at,
+              rotation_counter::text,revoked_at
+         FROM trader_sessions WHERE id=$1`,
+      [parsed.sessionId],
+    );
+    expect(boundedEvidence.rows[0]).toEqual({
+      previous_refresh_secret_hash: secretHash(
+        decodeRefreshCredential(nextWinner.refreshCredential).secret,
+      ),
+      previous_refresh_rotated_at: boundedEvidence.rows[0]?.previous_refresh_rotated_at,
+      rotation_counter: "3",
+      revoked_at: null,
+    });
+    expect(boundedEvidence.rows[0]?.previous_refresh_rotated_at).toBeInstanceOf(Date);
+
+    await expect(trader.refresh(nextWinner.refreshCredential)).rejects.toMatchObject({
+      code: "REFRESH_REUSE_DETECTED",
+    });
+    await expect(trader.refresh(thirdWinner.refreshCredential)).rejects.toMatchObject({
+      code: "REFRESH_INVALID",
+    });
+    const replayEvents = await testDatabase.client.query<{ count: string }>(
+      `SELECT COUNT(*) AS count FROM security_events
+        WHERE principal_type='TRADER' AND principal_id=$1
+          AND event_type='REFRESH_REUSE_DETECTED' AND success=false`,
+      [firstUserId],
+    );
+    expect(replayEvents.rows[0]?.count).toBe("1");
+    await expect(trader.refresh(sameUserSession.refreshCredential)).resolves.toHaveProperty(
+      "refreshCredential",
+    );
+    await expect(trader.refresh(unrelated.refreshCredential)).resolves.toHaveProperty(
+      "refreshCredential",
+    );
+    await expect(admin.refresh(unrelatedAdmin.session.refreshCredential)).resolves.toHaveProperty(
+      "refreshCredential",
+    );
+    expect(firstUserId).not.toBe(unrelatedUserId);
+
+    const secondUserId = await seedTrader({ email: "second@example.test" });
+    const foreignSession = randomUUID();
+    await testDatabase.client.query(
+      `INSERT INTO trader_sessions
+         (id,user_id,refresh_family_id,refresh_secret_hash,token_version,created_at,last_active_at,expires_at)
+       VALUES ($1,$2,$3,$4,1,$5,$5,$6)`,
+      [
+        foreignSession,
+        secondUserId,
+        randomUUID(),
+        secretHash("foreign".repeat(8)),
+        NOW,
+        new Date(Date.now() + 60_000),
+      ],
+    );
+    await trader.revokeSession(principal, foreignSession);
+    const foreign = await testDatabase.client.query<{ revoked_at: Date | null }>(
+      "SELECT revoked_at FROM trader_sessions WHERE id=$1 AND user_id=$2",
+      [foreignSession, secondUserId],
+    );
+    expect(foreign.rows[0]?.revoked_at).toBeNull();
+    expect(firstUserId).not.toBe(secondUserId);
+  });
+
+  it("invalidates Trader sessions on revocation, expiry, token-version change, logout, and logout-all", async () => {
+    const userId = await seedTrader({ email: "sessions@example.test" });
+    const first = await trader.login({ email: "sessions@example.test", password: PASSWORD });
+    const firstPrincipal = await trader.authenticate(first.accessToken);
+    await trader.logout(firstPrincipal);
+    await expect(trader.authenticate(first.accessToken)).rejects.toMatchObject({
+      code: "SESSION_INVALID",
+    });
+
+    const second = await trader.login({ email: "sessions@example.test", password: PASSWORD });
+    await testDatabase.client.query("UPDATE trader_sessions SET expires_at=$2 WHERE id=$1", [
+      (await trader.authenticate(second.accessToken)).sessionId,
+      new Date(Date.now() - 1000),
+    ]);
+    await expect(trader.authenticate(second.accessToken)).rejects.toMatchObject({
+      code: "SESSION_INVALID",
+    });
+
+    const third = await trader.login({ email: "sessions@example.test", password: PASSWORD });
+    const thirdPrincipal = await trader.authenticate(third.accessToken);
+    await testDatabase.client.query("UPDATE users SET token_version=token_version+1 WHERE id=$1", [
+      userId,
+    ]);
+    await expect(trader.authenticate(third.accessToken)).rejects.toMatchObject({
+      code: "SESSION_INVALID",
+    });
+    await testDatabase.client.query("UPDATE users SET token_version=token_version-1 WHERE id=$1", [
+      userId,
+    ]);
+    await trader.logoutAll(thirdPrincipal);
+    await expect(trader.authenticate(third.accessToken)).rejects.toMatchObject({
+      code: "SESSION_INVALID",
+    });
+  });
+
+  it("creates no Admin session after password alone and rejects wrong or replayed second factor", async () => {
+    const seeded = await seedAdmin();
+    const challenge = await admin.login({ email: seeded.email, password: PASSWORD });
+    const sessionsBefore = await testDatabase.client.query<{ count: string }>(
+      "SELECT COUNT(*) AS count FROM admin_sessions",
+      [],
+    );
+    expect(sessionsBefore.rows[0]?.count).toBe("0");
+
+    await expect(
+      admin.verifySecondFactor(challenge.preauthCredential, { code: "000000" }),
+    ).rejects.toMatchObject({ code: "ADMIN_SECOND_FACTOR_INVALID" });
+    await expect(
+      admin.verifySecondFactor(challenge.preauthCredential, { code: "000000" }),
+    ).rejects.toMatchObject({ code: "ADMIN_PREAUTH_INVALID" });
+
+    const expired = await admin.login({ email: seeded.email, password: PASSWORD });
+    await redis.set(
+      `admin:preauth:${secretHash(expired.preauthCredential)}`,
+      JSON.stringify({
+        sub: seeded.adminId,
+        purpose: "ADMIN_2FA",
+        jti: randomUUID(),
+        iat: 0,
+        exp: 0,
+        aud: `${config.auth.admin.audience}-2fa`,
+      }),
+      { EX: 60 },
+    );
+    await expect(
+      admin.verifySecondFactor(expired.preauthCredential, { code: "000000" }),
+    ).rejects.toMatchObject({ code: "ADMIN_PREAUTH_INVALID" });
+  });
+
+  it("creates an Admin session only after valid TOTP and rejects Trader JWTs", async () => {
+    const seeded = await seedAdmin();
+    const challenge = await admin.login({ email: seeded.email, password: PASSWORD });
+    const code = await generate({ secret: seeded.secret });
+    const session = await admin.verifySecondFactor(challenge.preauthCredential, { code });
+
+    await expect(admin.authenticate(session.accessToken)).resolves.toMatchObject({
+      surface: "ADMIN",
+      role: "SUPER_ADMIN",
+    });
+    await expect(
+      admin.verifySecondFactor(challenge.preauthCredential, { code }),
+    ).rejects.toMatchObject({ code: "ADMIN_PREAUTH_INVALID" });
+
+    await seedTrader({ email: "surface@example.test" });
+    const traderSession = await trader.login({ email: "surface@example.test", password: PASSWORD });
+    await expect(admin.authenticate(traderSession.accessToken)).rejects.toThrow();
+  });
+
+  it("consumes a recovery code once under concurrency", async () => {
+    const recoveryCode = "high-entropy-recovery-code-001";
+    const seeded = await seedAdmin(recoveryCode);
+    const [first, second] = await Promise.all([
+      admin.login({ email: seeded.email, password: PASSWORD }),
+      admin.login({ email: seeded.email, password: PASSWORD }),
+    ]);
+    const outcomes = await Promise.allSettled([
+      admin.verifySecondFactor(first.preauthCredential, { recoveryCode }),
+      admin.verifySecondFactor(second.preauthCredential, { recoveryCode }),
+    ]);
+
+    expect(outcomes.filter((outcome) => outcome.status === "fulfilled")).toHaveLength(1);
+    expect(outcomes.filter((outcome) => outcome.status === "rejected")).toHaveLength(1);
+    const used = await testDatabase.client.query<{ used_at: Date | null }>(
+      "SELECT used_at FROM admin_totp_recovery_codes WHERE admin_id=$1",
+      [seeded.adminId],
+    );
+    expect(used.rows[0]?.used_at).toBeInstanceOf(Date);
+  });
+
+  it("fails Admin preauth closed when Redis coordination is unavailable", async () => {
+    const seeded = await seedAdmin();
+    const unavailable = new AdminAuthService({
+      database: testDatabase.client,
+      redis: {
+        set: () => Promise.reject(new Error("redis unavailable")),
+      },
+      connect: () => Promise.resolve(),
+      onApplicationShutdown: () => Promise.resolve(),
+    } as unknown as RuntimeClients);
+
+    await expect(
+      unavailable.login({ email: seeded.email, password: PASSWORD }),
+    ).rejects.toMatchObject({ code: "SECURITY_COORDINATION_UNAVAILABLE" });
+  });
+
+  it("atomically creates, increments, and repairs Redis rate-limit TTLs", async () => {
+    const coordinator = new RedisSecurityCoordinator(redis);
+    const key = `rate:test:${randomUUID()}`;
+    const missingTtlKey = `rate:test:${randomUUID()}`;
+    try {
+      await expect(coordinator.increment(key, 60)).resolves.toEqual({
+        count: 1,
+        ttlSeconds: 60,
+      });
+      await expect(coordinator.increment(key, 60)).resolves.toMatchObject({ count: 2 });
+      expect(await redis.ttl(key)).toBeGreaterThan(0);
+
+      await redis.set(missingTtlKey, "3");
+      expect(await redis.ttl(missingTtlKey)).toBe(-1);
+      await expect(coordinator.increment(missingTtlKey, 60)).resolves.toEqual({
+        count: 4,
+        ttlSeconds: 60,
+      });
+      expect(await redis.ttl(missingTtlKey)).toBeGreaterThan(0);
+    } finally {
+      await redis.del([key, missingTtlKey]);
+    }
+  });
+
+  it("orders Admin refresh generations without letting a concurrent loser revoke the winner", async () => {
+    const created = await createAdminSession();
+    const sameAdminChallenge = await admin.login({ email: created.email, password: PASSWORD });
+    const sameAdminSession = await admin.verifySecondFactor(sameAdminChallenge.preauthCredential, {
+      code: await generate({ secret: created.secret }),
+    });
+    const unrelated = await createAdminSession();
+    await seedTrader({ email: "admin-isolation@example.test" });
+    const unrelatedTrader = await trader.login({
+      email: "admin-isolation@example.test",
+      password: PASSWORD,
+    });
+    const parsed = decodeRefreshCredential(created.session.refreshCredential);
+    await expect(
+      admin.refresh(encodeRefreshCredential(parsed.sessionId, randomSecret())),
+    ).rejects.toMatchObject({ code: "ADMIN_REFRESH_INVALID" });
+    const attempts = await runConcurrentRefreshes("admin_sessions", parsed.sessionId, () =>
+      admin.refresh(created.session.refreshCredential),
+    );
+    expect(attempts.filter((outcome) => outcome.status === "fulfilled")).toHaveLength(1);
+    expect(attempts.filter((outcome) => outcome.status === "rejected")).toHaveLength(1);
+    const winner = attempts.find((outcome) => outcome.status === "fulfilled");
+    if (winner?.status !== "fulfilled") throw new Error("Admin refresh winner missing");
+
+    const afterConcurrency = await testDatabase.client.query<{
+      revoked_at: Date | null;
+      replay_events: string;
+    }>(
+      `SELECT session.revoked_at,
+              (SELECT COUNT(*) FROM security_events
+                WHERE principal_type='ADMIN' AND principal_id=$2
+                  AND event_type='ADMIN_REFRESH_REUSE_DETECTED' AND success=false)::text
+                AS replay_events
+         FROM admin_sessions session WHERE session.id=$1`,
+      [parsed.sessionId, created.adminId],
+    );
+    expect(afterConcurrency.rows[0]).toEqual({ revoked_at: null, replay_events: "0" });
+
+    const nextWinner = await admin.refresh(winner.value.refreshCredential);
+    await expect(admin.authenticate(nextWinner.accessToken)).resolves.toMatchObject({
+      subjectId: created.adminId,
+    });
+
+    await expect(admin.refresh(created.session.refreshCredential)).rejects.toMatchObject({
+      code: "ADMIN_REFRESH_INVALID",
+    });
+    const thirdWinner = await admin.refresh(nextWinner.refreshCredential);
+    const boundedEvidence = await testDatabase.client.query<{
+      previous_refresh_secret_hash: string | null;
+      previous_refresh_rotated_at: Date | null;
+      rotation_counter: string;
+      revoked_at: Date | null;
+    }>(
+      `SELECT previous_refresh_secret_hash,previous_refresh_rotated_at,
+              rotation_counter::text,revoked_at
+         FROM admin_sessions WHERE id=$1`,
+      [parsed.sessionId],
+    );
+    expect(boundedEvidence.rows[0]).toEqual({
+      previous_refresh_secret_hash: secretHash(
+        decodeRefreshCredential(nextWinner.refreshCredential).secret,
+      ),
+      previous_refresh_rotated_at: boundedEvidence.rows[0]?.previous_refresh_rotated_at,
+      rotation_counter: "3",
+      revoked_at: null,
+    });
+    expect(boundedEvidence.rows[0]?.previous_refresh_rotated_at).toBeInstanceOf(Date);
+
+    await expect(admin.refresh(nextWinner.refreshCredential)).rejects.toMatchObject({
+      code: "ADMIN_REFRESH_REUSE_DETECTED",
+    });
+    await expect(admin.refresh(thirdWinner.refreshCredential)).rejects.toMatchObject({
+      code: "ADMIN_REFRESH_INVALID",
+    });
+    const replayEvents = await testDatabase.client.query<{ count: string }>(
+      `SELECT COUNT(*) AS count FROM security_events
+        WHERE principal_type='ADMIN' AND principal_id=$1
+          AND event_type='ADMIN_REFRESH_REUSE_DETECTED' AND success=false`,
+      [created.adminId],
+    );
+    expect(replayEvents.rows[0]?.count).toBe("1");
+    await expect(admin.refresh(sameAdminSession.refreshCredential)).resolves.toHaveProperty(
+      "refreshCredential",
+    );
+    await expect(admin.refresh(unrelated.session.refreshCredential)).resolves.toHaveProperty(
+      "refreshCredential",
+    );
+    await expect(trader.refresh(unrelatedTrader.refreshCredential)).resolves.toHaveProperty(
+      "refreshCredential",
+    );
+  });
+
+  it("enforces Admin idle, absolute, revoked, and token-version state", async () => {
+    const next = await createAdminSession();
+    await testDatabase.client.query("UPDATE admin_sessions SET idle_expires_at=$2 WHERE id=$1", [
+      next.principal.sessionId,
+      new Date(Date.now() - 1000),
+    ]);
+    await expect(admin.authenticate(next.session.accessToken)).rejects.toMatchObject({
+      code: "ADMIN_SESSION_INVALID",
+    });
+
+    const absolute = await createAdminSession();
+    await testDatabase.client.query("UPDATE admin_sessions SET expires_at=$2 WHERE id=$1", [
+      absolute.principal.sessionId,
+      new Date(Date.now() - 1000),
+    ]);
+    await expect(admin.authenticate(absolute.session.accessToken)).rejects.toMatchObject({
+      code: "ADMIN_SESSION_INVALID",
+    });
+
+    const revoked = await createAdminSession();
+    await admin.logout(revoked.principal);
+    await expect(admin.authenticate(revoked.session.accessToken)).rejects.toMatchObject({
+      code: "ADMIN_SESSION_INVALID",
+    });
+
+    const versioned = await createAdminSession();
+    await testDatabase.client.query(
+      "UPDATE admin_identities SET token_version=token_version+1 WHERE id=$1",
+      [versioned.adminId],
+    );
+    await expect(admin.authenticate(versioned.session.accessToken)).rejects.toMatchObject({
+      code: "ADMIN_SESSION_INVALID",
+    });
+  });
+
+  it("issues scope/session/version-bound one-time Admin reauth proofs and fails closed", async () => {
+    const created = await createAdminSession();
+    const code = await generate({ secret: created.secret });
+    await expect(
+      admin.reauthenticate(created.principal, {
+        password: "wrong password",
+        totpCode: code,
+        scope: "PAYOUT_PROVIDER_SEND",
+      }),
+    ).rejects.toMatchObject({ code: "ADMIN_REAUTH_INVALID" });
+    await expect(
+      admin.reauthenticate(created.principal, {
+        password: PASSWORD,
+        totpCode: "000000",
+        scope: "PAYOUT_PROVIDER_SEND",
+      }),
+    ).rejects.toMatchObject({ code: "ADMIN_REAUTH_INVALID" });
+
+    const crossScope = await admin.reauthenticate(created.principal, {
+      password: PASSWORD,
+      totpCode: code,
+      scope: "PAYOUT_PROVIDER_SEND",
+    });
+    await expect(
+      admin.consumeReauthProof(crossScope.proof, created.principal, "CERTIFICATE_REVOKE"),
+    ).rejects.toMatchObject({ code: "ADMIN_REAUTH_PROOF_INVALID" });
+
+    const valid = await admin.reauthenticate(created.principal, {
+      password: PASSWORD,
+      totpCode: code,
+      scope: "PAYOUT_PROVIDER_SEND",
+    });
+    await expect(
+      admin.consumeReauthProof(valid.proof, created.principal, "PAYOUT_PROVIDER_SEND"),
+    ).resolves.toBeUndefined();
+
+    const revoked = await admin.reauthenticate(created.principal, {
+      password: PASSWORD,
+      totpCode: code,
+      scope: "PAYOUT_PROVIDER_SEND",
+    });
+    await admin.logout(created.principal);
+    await expect(
+      admin.consumeReauthProof(revoked.proof, created.principal, "PAYOUT_PROVIDER_SEND"),
+    ).rejects.toMatchObject({ code: "ADMIN_REAUTH_PROOF_INVALID" });
+
+    const redisFailureSession = await createAdminSession();
+    const redisFailureCode = await generate({ secret: redisFailureSession.secret });
+    const unavailable = new AdminAuthService({
+      database: testDatabase.client,
+      redis: { set: () => Promise.reject(new Error("redis unavailable")) },
+      connect: () => Promise.resolve(),
+      onApplicationShutdown: () => Promise.resolve(),
+    } as unknown as RuntimeClients);
+    await expect(
+      unavailable.reauthenticate(redisFailureSession.principal, {
+        password: PASSWORD,
+        totpCode: redisFailureCode,
+        scope: "PAYOUT_PROVIDER_SEND",
+      }),
+    ).rejects.toMatchObject({ code: "SECURITY_COORDINATION_UNAVAILABLE" });
+  });
+
+  it("keeps Admin logout-all isolated from Trader sessions", async () => {
+    await seedTrader({ email: "isolated@example.test" });
+    const traderSession = await trader.login({
+      email: "isolated@example.test",
+      password: PASSWORD,
+    });
+    const created = await createAdminSession();
+
+    await admin.logoutAll(created.principal);
+    await expect(admin.authenticate(created.session.accessToken)).rejects.toMatchObject({
+      code: "ADMIN_SESSION_INVALID",
+    });
+    await expect(trader.authenticate(traderSession.accessToken)).resolves.toMatchObject({
+      surface: "TRADER",
+    });
+  });
+});

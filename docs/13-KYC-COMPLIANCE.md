@@ -3002,3 +3002,20 @@ update authoritative documentation
 then implement
 
 PropFirm V2 must never replace a missing legal decision with an AI-generated assumption.
+
+## Day 19 manual KYC policy implementation
+
+Pure domain/application policies now expose only named manual lifecycle actions for REQUIRED,
+SUBMITTED, UNDER_REVIEW, RESUBMISSION_REQUIRED, APPROVED, and REJECTED. `NOT_REQUIRED` remains a
+derived result and is rejected as persisted state. Submission evidence is completeness-checked and
+each resubmission creates a new immutable version rather than overwriting history. Internal review
+reason and customer-safe reason are distinct, and Trader-facing results omit internal reasoning.
+The storage boundary is a private `StorageProvider` port designed for authenticated, scoped,
+short-lived, auditable access; no cloud adapter, public permanent URL, biometric automation, provider
+SDK, automatic approval, or duplicate-signal auto-rejection is included.
+
+Decision commands validate the nonblank Admin identity, current-state transition, internal reason,
+customer-safe reason and action-specific corrections before any persistence mutation. REJECT and
+REQUEST_RESUBMISSION require a customer-safe reason; REQUEST_RESUBMISSION also requires at least one
+nonblank actionable correction. The immutable review and case transition cross one atomic
+persistence boundary, while Trader results keep internal and customer-safe reasoning separate.

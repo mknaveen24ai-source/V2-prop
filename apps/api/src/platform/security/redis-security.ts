@@ -1,0 +1,112 @@
+import { createHash } from "node:crypto";
+import type { RedisClientType } from "redis";
+
+export class SecurityCoordinationUnavailableError extends Error {
+  override readonly name = "SecurityCoordinationUnavailableError";
+  readonly code = "SECURITY_COORDINATION_UNAVAILABLE";
+}
+
+export interface SecurityCoordinator {
+  putOnce(key: string, value: string, ttlSeconds: number): Promise<void>;
+  consume(key: string): Promise<string | null>;
+  increment(key: string, ttlSeconds: number): Promise<RateCounter>;
+}
+
+export interface RateCounter {
+  readonly count: number;
+  readonly ttlSeconds: number;
+}
+
+const ATOMIC_RATE_INCREMENT = `
+local current = redis.call('GET', KEYS[1])
+if not current then
+  redis.call('SET', KEYS[1], 1, 'EX', ARGV[1])
+  return {1, tonumber(ARGV[1])}
+end
+local ttl = redis.call('TTL', KEYS[1])
+if ttl < 0 then
+  local repaired = redis.call('EXPIRE', KEYS[1], ARGV[1])
+  if repaired ~= 1 then
+    return redis.error_reply('rate limit TTL repair failed')
+  end
+  ttl = tonumber(ARGV[1])
+end
+local count = redis.call('INCR', KEYS[1])
+return {count, ttl}
+`;
+
+export class RedisSecurityCoordinator implements SecurityCoordinator {
+  constructor(private readonly redis: RedisClientType) {}
+
+  async putOnce(key: string, value: string, ttlSeconds: number): Promise<void> {
+    try {
+      const stored = await this.redis.set(key, value, { EX: ttlSeconds, NX: true });
+      if (stored !== "OK") throw new Error("Security coordination key already exists");
+    } catch (error: unknown) {
+      throw new SecurityCoordinationUnavailableError("Security coordination failed", {
+        cause: error,
+      });
+    }
+  }
+
+  async consume(key: string): Promise<string | null> {
+    try {
+      return await this.redis.getDel(key);
+    } catch (error: unknown) {
+      throw new SecurityCoordinationUnavailableError("Security coordination failed", {
+        cause: error,
+      });
+    }
+  }
+
+  async increment(key: string, ttlSeconds: number): Promise<RateCounter> {
+    try {
+      const result: unknown = await this.redis.eval(ATOMIC_RATE_INCREMENT, {
+        keys: [key],
+        arguments: [ttlSeconds.toString()],
+      });
+      if (
+        !Array.isArray(result) ||
+        result.length !== 2 ||
+        typeof result[0] !== "number" ||
+        typeof result[1] !== "number" ||
+        result[0] < 1 ||
+        result[1] < 0
+      ) {
+        throw new Error("Invalid Redis rate counter response");
+      }
+      return Object.freeze({ count: result[0], ttlSeconds: result[1] });
+    } catch (error: unknown) {
+      throw new SecurityCoordinationUnavailableError("Security coordination failed", {
+        cause: error,
+      });
+    }
+  }
+}
+
+export function rateLimitFingerprint(...identities: readonly string[]): string {
+  const hash = createHash("sha256");
+  for (const identity of identities) {
+    const normalized = identity.trim().toLowerCase();
+    hash.update(normalized.length.toString());
+    hash.update(":");
+    hash.update(normalized);
+    hash.update(";");
+  }
+  return hash.digest("hex");
+}
+
+export async function assertRateLimit(
+  coordinator: SecurityCoordinator,
+  namespace: string,
+  subject: string,
+  maximum: number,
+  windowSeconds: number,
+): Promise<void> {
+  const counter = await coordinator.increment(`rate:${namespace}:${subject}`, windowSeconds);
+  if (counter.count > maximum) {
+    const error = new Error("Rate limit exceeded") as Error & { code: string };
+    error.code = "RATE_LIMITED";
+    throw error;
+  }
+}

@@ -545,10 +545,11 @@ Never raw refresh credential.
 Refresh flow:
 
 BEGIN
+→ capture PostgreSQL `clock_timestamp()` as the refresh-attempt start
 → SELECT session FOR UPDATE
 → verify active / expiry / current rotation
 → compare refresh hash
-→ replace hash
+→ replace hash and record PostgreSQL rotation time for the consumed generation
 → increment rotation
 → update last_refresh_at
 → COMMIT
@@ -557,10 +558,15 @@ Two uses of the same refresh credential cannot both succeed.
 
 35. Refresh Reuse Evidence
 
-If an old refresh generation is reused:
+If the immediately previous refresh generation is presented by a request whose PostgreSQL attempt
+start is later than the persisted PostgreSQL rotation time:
 
 revoke session/family
 create security event
+
+A request that started before or at that rotation time is a stale concurrent loser: reject it
+without revocation or replay evidence. A secret matching neither current nor immediate previous
+evidence is invalid and also rejects without revocation.
 
 Historical refresh secrets should not be retained in plaintext.
 
@@ -5909,3 +5915,16 @@ After migration, every new ChallengeOrder must explicitly provide a non-null che
 Challenge-purchase Payment authority is checkout-only. No compatibility trigger or automatic
 checkout/payment rewrite remains. No Payment evidence is deleted; duplicates fail safely at index
 creation. There is no checkout display-number counter.
+
+## Migration 0014 — auth token foundation
+
+Migration `0014_auth-token-foundation.sql` adds exactly `email_verification_tokens` and
+`password_reset_tokens`, taking the chain to 15 migrations and 73 application tables. Both tables
+store only a unique cryptographic token hash, retain application-supplied creation/expiry timestamps,
+and reference `users` with `NO ACTION`. Email verification additionally records supersession.
+Consumption is an atomic application transition from an unconsumed row; no plaintext token, Admin
+pre-auth table, re-auth table, Support Auth table, trigger, or migration 0015 is introduced. The same
+uncommitted migration adds nullable `previous_refresh_secret_hash` and
+`previous_refresh_rotated_at` columns to `trader_sessions` and `admin_sessions`. Each live session
+therefore retains only the current hash plus the immediately previous hash and its PostgreSQL
+rotation time; older generations and every raw refresh secret remain absent.

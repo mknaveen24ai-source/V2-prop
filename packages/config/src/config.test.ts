@@ -12,6 +12,17 @@ const BASE_ENVIRONMENT = {
   REDIS_URL: "redis://localhost:6380",
 } satisfies RawEnvironment;
 
+const encoded = (value: string): string => Buffer.from(value, "utf8").toString("base64");
+const PRODUCTION_ENVIRONMENT = {
+  ...BASE_ENVIRONMENT,
+  APP_ENV: "production",
+  NODE_ENV: "production",
+  COOKIE_SECURE: "true",
+  TRADER_JWT_SECRET: encoded("production-trader-jwt-key-material-v1"),
+  ADMIN_JWT_SECRET: encoded("production-admin-jwt-key-material-v1"),
+  ADMIN_TOTP_ENCRYPTION_KEY: encoded("production-admin-totp-key-v1!!!!"),
+} satisfies RawEnvironment;
+
 const DATABASE_TOOLING_ENVIRONMENT = {
   APP_ENV: "local",
   DATABASE_URL: BASE_ENVIRONMENT.DATABASE_URL,
@@ -53,6 +64,104 @@ describe("typed runtime configuration", () => {
   it("rejects invalid infrastructure URLs", () => {
     expect(() => loadApiConfig({ ...BASE_ENVIRONMENT, DATABASE_URL: "not-a-url" })).toThrow(
       "Invalid api configuration: DATABASE_URL",
+    );
+  });
+
+  it("loads centralized authentication security defaults", () => {
+    const auth = loadApiConfig(BASE_ENVIRONMENT).auth;
+
+    expect(auth.trader.secret).not.toBe(auth.admin.secret);
+    expect(auth.admin).toMatchObject({
+      accessTtlSeconds: 300,
+      sessionTtlSeconds: 28_800,
+      idleTtlSeconds: 900,
+      preauthTtlSeconds: 300,
+      reauthTtlSeconds: 300,
+      maxActiveSessions: 2,
+      totpPeriodSeconds: 30,
+      totpDriftSteps: 1,
+    });
+    expect(Buffer.from(auth.trader.secret, "base64").length).toBeGreaterThanOrEqual(32);
+    expect(Buffer.from(auth.admin.secret, "base64").length).toBeGreaterThanOrEqual(32);
+    expect(Buffer.from(auth.admin.totpEncryptionKey, "base64")).toHaveLength(32);
+  });
+
+  it("rejects shared Trader/Admin signing credentials", () => {
+    expect(() =>
+      loadApiConfig({
+        ...BASE_ENVIRONMENT,
+        TRADER_JWT_SECRET: encoded("shared-signing-secret-that-is-long-enough"),
+        ADMIN_JWT_SECRET: encoded("shared-signing-secret-that-is-long-enough"),
+      }),
+    ).toThrow("Invalid api configuration: ADMIN_JWT_SECRET");
+  });
+
+  it("rejects local authentication placeholders in production", () => {
+    expect(() =>
+      loadApiConfig({
+        ...BASE_ENVIRONMENT,
+        APP_ENV: "production",
+        NODE_ENV: "production",
+      }),
+    ).toThrow("Invalid api configuration: authentication");
+  });
+
+  it("accepts a production configuration with distinct strong encoded keys and Secure cookies", () => {
+    expect(loadApiConfig(PRODUCTION_ENVIRONMENT)).toMatchObject({
+      appEnv: "production",
+      cookies: { secure: true },
+      auth: {
+        trader: { audience: "propfirm-v2-trader" },
+        admin: { audience: "propfirm-v2-admin" },
+      },
+    });
+  });
+
+  it.each([
+    [
+      "weak Trader secret",
+      { TRADER_JWT_SECRET: Buffer.alloc(32, 7).toString("base64") },
+      "TRADER_JWT_SECRET",
+    ],
+    [
+      "weak Admin secret",
+      { ADMIN_JWT_SECRET: Buffer.alloc(32, 9).toString("base64") },
+      "ADMIN_JWT_SECRET",
+    ],
+    [
+      "short Trader secret",
+      { TRADER_JWT_SECRET: Buffer.alloc(31, 7).toString("base64") },
+      "TRADER_JWT_SECRET",
+    ],
+    ["malformed Admin secret", { ADMIN_JWT_SECRET: "not-base64***" }, "ADMIN_JWT_SECRET"],
+    [
+      "shared Trader/Admin secret",
+      {
+        TRADER_JWT_SECRET: encoded("shared-production-signing-key-material"),
+        ADMIN_JWT_SECRET: encoded("shared-production-signing-key-material"),
+      },
+      "ADMIN_JWT_SECRET",
+    ],
+    ["shared audience", { ADMIN_JWT_AUDIENCE: "propfirm-v2-trader" }, "ADMIN_JWT_AUDIENCE"],
+    [
+      "malformed TOTP key",
+      { ADMIN_TOTP_ENCRYPTION_KEY: "not-base64***" },
+      "ADMIN_TOTP_ENCRYPTION_KEY",
+    ],
+    [
+      "short TOTP key",
+      { ADMIN_TOTP_ENCRYPTION_KEY: Buffer.alloc(31, 3).toString("base64") },
+      "ADMIN_TOTP_ENCRYPTION_KEY",
+    ],
+    [
+      "weak TOTP key",
+      { ADMIN_TOTP_ENCRYPTION_KEY: Buffer.alloc(32).toString("base64") },
+      "ADMIN_TOTP_ENCRYPTION_KEY",
+    ],
+    ["insecure cookie", { COOKIE_SECURE: "false" }, "COOKIE_SECURE"],
+  ] as const)("rejects production %s", (_label, change, path) => {
+    expect(() => loadApiConfig({ ...PRODUCTION_ENVIRONMENT, ...change })).toThrow(
+      `Invalid api configuration: ${path}`,
     );
   });
 

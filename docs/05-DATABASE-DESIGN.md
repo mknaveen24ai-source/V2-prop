@@ -781,7 +781,7 @@ email_normalized text UNIQUE NOT NULL
 email_original text NOT NULL
 display_name text NOT NULL
 team_id uuid NULL
-status text NOT NULL
+status ACTIVE|SUSPENDED|DEACTIVATED NOT NULL
 token_version bigint NOT NULL DEFAULT 1
 created_at timestamptz NOT NULL
 updated_at timestamptz NOT NULL
@@ -3347,7 +3347,7 @@ public_ticket_id text UNIQUE NOT NULL
 user_id uuid FK users(id)
 category text NOT NULL
 priority LOW|NORMAL|HIGH|URGENT NOT NULL
-status text NOT NULL
+status NEW|OPEN|WAITING_ON_CUSTOMER|WAITING_INTERNAL|ESCALATED|RESOLVED|CLOSED NOT NULL
 assigned_agent_id uuid FK support_agents(id) NULL
 team_id uuid FK support_teams(id) NULL
 subject text NOT NULL
@@ -3464,7 +3464,7 @@ created_at timestamptz NOT NULL
 
 id uuid PK
 ticket_id uuid FK
-target_type SUPER_ADMIN|SUPERVISOR|TEAM NOT NULL
+target_type SUPER_ADMIN NOT NULL
 target_key text NOT NULL
 reason text NOT NULL
 summary text NOT NULL

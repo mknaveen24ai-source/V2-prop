@@ -35,8 +35,27 @@ const DATABASE_TOOLING_ENVIRONMENT = {
 describe("typed runtime configuration", () => {
   it("loads canonical local ports for server runtimes", () => {
     expect(loadApiConfig(BASE_ENVIRONMENT).port).toBe(LOCAL_PORTS.api);
-    expect(loadEngineConfig(BASE_ENVIRONMENT).port).toBe(LOCAL_PORTS.engine);
+    expect(loadEngineConfig(BASE_ENVIRONMENT)).toMatchObject({
+      port: LOCAL_PORTS.engine,
+      instanceId: "engine-local",
+      ownershipMode: "SINGLE",
+    });
     expect(loadWorkerConfig(BASE_ENVIRONMENT).serviceName).toBe("worker");
+  });
+
+  it("requires an explicit Engine identity in production", () => {
+    expect(() => loadEngineConfig(PRODUCTION_ENVIRONMENT)).toThrow(
+      "Invalid engine configuration: ENGINE_INSTANCE_ID",
+    );
+    expect(
+      loadEngineConfig({ ...PRODUCTION_ENVIRONMENT, ENGINE_INSTANCE_ID: "engine-production-1" }),
+    ).toMatchObject({ instanceId: "engine-production-1", ownershipMode: "SINGLE" });
+  });
+
+  it("rejects an unimplemented Engine ownership mode", () => {
+    expect(() =>
+      loadEngineConfig({ ...BASE_ENVIRONMENT, ENGINE_OWNERSHIP_MODE: "SHARDED" }),
+    ).toThrow("Invalid engine configuration: ENGINE_OWNERSHIP_MODE");
   });
 
   it("exposes only public frontend configuration", () => {

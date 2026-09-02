@@ -3815,6 +3815,18 @@ If already owned:
 
 unless caller has supervisor override permission.
 
+Durable ownership and lifecycle behavior is locked as follows:
+
+- a new ticket is `NEW` with `assignedAgentId = null`;
+- claim assigns the caller and changes only `NEW` to `OPEN`;
+- release, transfer, reassign and override do not change lifecycle status;
+- override is a supervisor-permission operation and requires a reason;
+- escalation creates `support_escalations` evidence, changes status to `ESCALATED`, and does not
+  create an assignment action or change ownership;
+- resolve changes status to `RESOLVED`;
+- reopen accepts only `RESOLVED` or `CLOSED` and changes status to `OPEN`; there is no `REOPENED`
+  status.
+
 275. Internal Notes
 
 Support internal notes are not visible to Trader.

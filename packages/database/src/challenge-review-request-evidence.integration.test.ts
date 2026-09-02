@@ -112,7 +112,7 @@ describe("PostgreSQL Day 14 challenge review-request evidence", () => {
     }
   }, 30_000);
 
-  it("retains the Day 14 table within 17 migrations and 74 application tables", async () => {
+  it("retains the Day 14 table within 18 migrations and 80 application tables", async () => {
     const tables = await testDatabase.client.query<{ count: string }>(
       `SELECT COUNT(*) AS count
          FROM information_schema.tables
@@ -123,8 +123,8 @@ describe("PostgreSQL Day 14 challenge review-request evidence", () => {
       "SELECT COUNT(*) AS count FROM drizzle.__drizzle_migrations",
       [],
     );
-    expect(tables.rows[0]?.count).toBe("74");
-    expect(migrations.rows[0]?.count).toBe("17");
+    expect(tables.rows[0]?.count).toBe("80");
+    expect(migrations.rows[0]?.count).toBe("18");
   });
 
   it("has the exact three columns with JSONB/TIMESTAMPTZ, NOT NULL, and no defaults", async () => {

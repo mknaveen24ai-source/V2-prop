@@ -1,0 +1,202 @@
+import {
+  EngineHotState,
+  reconcileHydratedState,
+  type EngineReconciliationIssue,
+  type HydratedTradingAccount,
+} from "../domain/index.js";
+import type {
+  EngineHydrationRepository,
+  EngineOwnershipPort,
+  MarketDataReadinessPort,
+} from "./ports.js";
+import { AccountCommandSerializer } from "./account-command-serializer.js";
+
+export type EngineRuntimePhase =
+  | "STARTING"
+  | "ACQUIRING_OWNERSHIP"
+  | "OWNERSHIP_UNRESOLVED"
+  | "HYDRATING"
+  | "RECONCILING"
+  | "RECONCILIATION_FAILED"
+  | "WAITING_FOR_MARKET_DATA"
+  | "READY"
+  | "STOPPING"
+  | "STOPPED"
+  | "FAILED";
+
+export interface EngineRuntimeStatus {
+  readonly phase: EngineRuntimePhase;
+  readonly ready: boolean;
+  readonly instanceId: string;
+  readonly ownershipMode: "SINGLE";
+  readonly databaseHealthy: boolean;
+  readonly accountCount: number;
+  readonly positionCount: number;
+  readonly pendingOrderCount: number;
+  readonly symbolCount: number;
+  readonly reconciliationIssues: readonly EngineReconciliationIssue[];
+}
+
+export class EngineRuntimeUnavailableError extends Error {
+  override readonly name = "EngineRuntimeUnavailableError";
+  readonly code = "ENGINE_NOT_READY";
+}
+
+export class EngineRuntime {
+  #phase: EngineRuntimePhase = "STARTING";
+  #databaseHealthy = false;
+  #hotState: EngineHotState | null = null;
+  #reconciliationIssues: readonly EngineReconciliationIssue[] = Object.freeze([]);
+  #ownershipAcquired = false;
+  readonly #commands = new AccountCommandSerializer();
+  readonly #inFlightAccountCommands = new Set<Promise<void>>();
+  #stopPromise: Promise<EngineRuntimeStatus> | undefined;
+
+  constructor(
+    readonly instanceId: string,
+    private readonly repository: EngineHydrationRepository,
+    private readonly ownership: EngineOwnershipPort,
+    private readonly marketData: MarketDataReadinessPort,
+  ) {}
+
+  get hotState(): EngineHotState | null {
+    return this.#hotState;
+  }
+
+  status(): EngineRuntimeStatus {
+    return Object.freeze({
+      phase: this.#phase,
+      ready: this.#phase === "READY" && this.#databaseHealthy,
+      instanceId: this.instanceId,
+      ownershipMode: "SINGLE" as const,
+      databaseHealthy: this.#databaseHealthy,
+      accountCount: this.#hotState?.accountCount ?? 0,
+      positionCount: this.#hotState?.positionCount ?? 0,
+      pendingOrderCount: this.#hotState?.pendingOrderCount ?? 0,
+      symbolCount: this.#hotState?.symbols.length ?? 0,
+      reconciliationIssues: this.#reconciliationIssues,
+    });
+  }
+
+  executeAccountCommand<Result>(
+    accountId: string,
+    operation: (account: HydratedTradingAccount) => Promise<Result>,
+  ): Promise<Result> {
+    this.#assertAcceptingCommands();
+    const account = this.#hotState?.requireAccount(accountId);
+    if (account === undefined)
+      throw new EngineRuntimeUnavailableError("Engine hot state is absent");
+    const result = this.#commands.run(accountId, () => operation(account));
+    const settlement = result.then(
+      () => undefined,
+      () => undefined,
+    );
+    this.#inFlightAccountCommands.add(settlement);
+    void settlement.then(() => this.#inFlightAccountCommands.delete(settlement));
+    return result;
+  }
+
+  async start(): Promise<EngineRuntimeStatus> {
+    if (this.#phase !== "STARTING" && this.#phase !== "STOPPED") return this.status();
+    this.#stopPromise = undefined;
+    this.#phase = "ACQUIRING_OWNERSHIP";
+    try {
+      this.#ownershipAcquired = await this.ownership.acquire();
+      if (!this.#ownershipAcquired) {
+        this.#phase = "OWNERSHIP_UNRESOLVED";
+        return this.status();
+      }
+
+      this.#phase = "HYDRATING";
+      const snapshot = await this.repository.load();
+      this.#databaseHealthy = true;
+      this.#hotState = new EngineHotState(snapshot);
+
+      this.#phase = "RECONCILING";
+      this.#reconciliationIssues = reconcileHydratedState(snapshot);
+      if (this.#reconciliationIssues.length > 0) {
+        this.#phase = "RECONCILIATION_FAILED";
+        return this.status();
+      }
+
+      if (this.#hotState.accountCount > 0 && !this.marketData.isReady()) {
+        this.#phase = "WAITING_FOR_MARKET_DATA";
+        return this.status();
+      }
+
+      this.#phase = "READY";
+      return this.status();
+    } catch (error: unknown) {
+      this.#databaseHealthy = false;
+      this.#phase = "FAILED";
+      if (this.#ownershipAcquired) {
+        await this.ownership.release();
+        this.#ownershipAcquired = false;
+      }
+      throw error;
+    }
+  }
+
+  async refreshReadiness(): Promise<EngineRuntimeStatus> {
+    if (
+      this.#phase === "STOPPING" ||
+      this.#phase === "STOPPED" ||
+      this.#phase === "FAILED" ||
+      this.#phase === "OWNERSHIP_UNRESOLVED" ||
+      this.#phase === "RECONCILIATION_FAILED"
+    ) {
+      return this.status();
+    }
+    this.#databaseHealthy = await this.repository.ping();
+    if (!this.#databaseHealthy) return this.status();
+    if (
+      this.#phase === "WAITING_FOR_MARKET_DATA" &&
+      (this.#hotState?.accountCount ?? 0) > 0 &&
+      this.marketData.isReady()
+    ) {
+      this.#phase = "READY";
+    } else if (
+      this.#phase === "READY" &&
+      (this.#hotState?.accountCount ?? 0) > 0 &&
+      !this.marketData.isReady()
+    ) {
+      this.#phase = "WAITING_FOR_MARKET_DATA";
+    }
+    return this.status();
+  }
+
+  beginStopping(): EngineRuntimeStatus {
+    if (this.#phase !== "STOPPED") this.#phase = "STOPPING";
+    return this.status();
+  }
+
+  stop(): Promise<EngineRuntimeStatus> {
+    this.beginStopping();
+    this.#stopPromise ??= this.#finishStop();
+    return this.#stopPromise;
+  }
+
+  async #finishStop(): Promise<EngineRuntimeStatus> {
+    while (this.#inFlightAccountCommands.size > 0) {
+      await Promise.all([...this.#inFlightAccountCommands]);
+    }
+    if (this.#ownershipAcquired) {
+      await this.ownership.release();
+      this.#ownershipAcquired = false;
+    }
+    this.#databaseHealthy = false;
+    this.#hotState = null;
+    this.#phase = "STOPPED";
+    return this.status();
+  }
+
+  #assertAcceptingCommands(): void {
+    if (
+      this.#phase !== "READY" ||
+      !this.#databaseHealthy ||
+      ((this.#hotState?.accountCount ?? 0) > 0 && !this.marketData.isReady())
+    ) {
+      throw new EngineRuntimeUnavailableError("Engine is not ready to accept account commands");
+    }
+  }
+}

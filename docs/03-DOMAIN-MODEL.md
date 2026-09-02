@@ -2362,20 +2362,20 @@ URGENT
 
 69. Support Ticket States
 
-Recommended:
+Canonical durable lifecycle states:
 
 NEW
-UNASSIGNED
-CLAIMED
-IN_PROGRESS
-WAITING_CUSTOMER
+OPEN
+WAITING_ON_CUSTOMER
 WAITING_INTERNAL
 ESCALATED
 RESOLVED
-REOPENED
 CLOSED
 
-Exact UI queues can map onto these states.
+Unassigned/owned/claimed are ownership projections, not ticket statuses. Claiming a NEW ticket
+changes its status to OPEN; otherwise claim, release, transfer, reassign and override preserve the
+current lifecycle status. Reopening RESOLVED or CLOSED changes the status to OPEN; there is no
+REOPENED status.
 
 Ownership invariant:
 
@@ -2421,9 +2421,12 @@ CLAIM
 RELEASE
 TRANSFER
 REASSIGN
-ESCALATE
+OVERRIDE
 
 Assignment history should be retained.
+
+Escalation is not an assignment action. It creates durable Support escalation evidence and a ticket
+status event while preserving ownership unless a separate transfer occurs.
 
 72. Transparency Context
 

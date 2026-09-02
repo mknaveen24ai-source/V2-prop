@@ -197,10 +197,22 @@ const apiEnvironmentSchema = infrastructureEnvironmentSchema
     }
   });
 
-const engineEnvironmentSchema = infrastructureEnvironmentSchema.extend({
-  PORT: portSchema.optional(),
-  ENGINE_PORT: portSchema.default(LOCAL_PORTS.engine),
-});
+const engineEnvironmentSchema = infrastructureEnvironmentSchema
+  .extend({
+    PORT: portSchema.optional(),
+    ENGINE_PORT: portSchema.default(LOCAL_PORTS.engine),
+    ENGINE_INSTANCE_ID: z.string().trim().min(1).default("engine-local"),
+    ENGINE_OWNERSHIP_MODE: z.literal("SINGLE").default("SINGLE"),
+  })
+  .superRefine((value, context) => {
+    if (value.APP_ENV === "production" && value.ENGINE_INSTANCE_ID === "engine-local") {
+      context.addIssue({
+        code: "custom",
+        path: ["ENGINE_INSTANCE_ID"],
+        message: "Production requires an explicit Engine instance identity",
+      });
+    }
+  });
 
 export interface RuntimeConfig {
   readonly appEnv: AppEnvironment;
@@ -259,6 +271,8 @@ export interface ApiConfig extends RuntimeConfig, InfrastructureConfig {
 export interface EngineConfig extends RuntimeConfig, InfrastructureConfig {
   readonly serviceName: "engine";
   readonly port: number;
+  readonly instanceId: string;
+  readonly ownershipMode: "SINGLE";
 }
 
 export interface WorkerConfig extends RuntimeConfig, InfrastructureConfig {
@@ -356,6 +370,8 @@ export function loadEngineConfig(environment?: RawEnvironment): EngineConfig {
     ...infrastructureConfig(parsed),
     serviceName: "engine",
     port: parsed.PORT ?? parsed.ENGINE_PORT,
+    instanceId: parsed.ENGINE_INSTANCE_ID,
+    ownershipMode: parsed.ENGINE_OWNERSHIP_MODE,
   });
 }
 

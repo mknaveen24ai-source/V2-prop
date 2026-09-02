@@ -1,0 +1,65 @@
+import type { HydratedTradingAccount } from "./engine-hot-state.js";
+
+export function createHydratedAccountFixture(id: string): HydratedTradingAccount {
+  return {
+    id,
+    publicAccountId: `PF-${id}`,
+    purpose: "CHALLENGE",
+    status: "ACTIVE",
+    currency: "USD",
+    startingBalance: "100000",
+    balance: "100100",
+    equitySnapshot: "100125",
+    floatingPnlSnapshot: "25",
+    realizedPnlSnapshot: "100",
+    usedMarginSnapshot: "1000",
+    ruleSnapshot: { dailyLossPercent: "5" },
+    ruleSnapshotVersion: 1,
+    version: 2n,
+    nextEventSequence: 4n,
+    positions: [
+      {
+        id: `position-${id}`,
+        tradingAccountId: id,
+        symbol: "EURUSD",
+        side: "BUY",
+        openVolume: "1",
+        entryPrice: "1.1",
+        stopLoss: null,
+        takeProfit: null,
+        status: "OPEN",
+        version: 0n,
+      },
+    ],
+    pendingOrders: [
+      {
+        id: `order-${id}`,
+        tradingAccountId: id,
+        orderType: "LIMIT",
+        side: "SELL",
+        symbol: "GBPUSD",
+        requestedVolume: "1",
+        requestedPrice: "1.25",
+        stopLoss: null,
+        takeProfit: null,
+        version: 0n,
+      },
+    ],
+    dailyRiskState: {
+      brokerTradingDay: "2026-09-02",
+      referenceBalance: "100000",
+      referenceEquity: "100000",
+      dailyReference: "100000",
+      dailyFloor: "95000",
+      ruleSnapshotVersion: 1,
+    },
+    drawdownState: {
+      drawdownType: "TRAILING_BALANCE",
+      highestBalance: "100100",
+      referenceBalance: null,
+      currentFloor: "90090",
+      rulePercent: "10",
+      version: 1n,
+    },
+  };
+}

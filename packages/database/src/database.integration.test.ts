@@ -117,7 +117,13 @@ describe("PostgreSQL database foundation", () => {
       "support_agent_permissions",
       "support_agents",
       "support_credentials",
+      "support_escalations",
+      "support_messages",
       "support_sessions",
+      "support_teams",
+      "support_tickets",
+      "ticket_assignments",
+      "ticket_status_events",
       "trade_executions",
       "trader_credentials",
       "trader_profiles",
@@ -132,7 +138,7 @@ describe("PostgreSQL database foundation", () => {
       [],
     );
 
-    expect(appliedMigrations.rows[0]?.count).toBe("17");
+    expect(appliedMigrations.rows[0]?.count).toBe("18");
 
     const index = await testDatabase.client.query<{ indexdef: string }>(
       `SELECT indexdef

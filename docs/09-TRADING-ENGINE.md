@@ -606,3 +606,29 @@ persistent fills;
 restart reconciliation;
 
 breach idempotent.
+
+## Day 29 Engine runtime foundation
+
+The initial topology is one active Engine. At bootstrap it acquires one PostgreSQL session advisory
+lock scoped to the current database and retains that connection until draining completes. A second
+Engine cannot hydrate or become ready while the lock is held. This is the concrete single-Engine
+launch implementation; it is not shard ownership, a lease, an epoch or fencing. Any multi-active,
+standby-promotion or sharded topology still requires its later ADR and fencing boundary.
+
+Startup hydrates `ACTIVE`, `LOCKED` and `BREACH_PROCESSING` TradingAccounts in one read-only,
+repeatable-read transaction. The reconstructable hot aggregate includes the account and rule
+snapshot, newest durable daily-risk state, drawdown state, `OPEN`/`CLOSING` positions, `PENDING`
+orders, the next account-event sequence, and account/position/pending-order/symbol indexes. Normal
+hot-state lookup performs no PostgreSQL read. The runtime command boundary serializes work per
+TradingAccount and rechecks readiness when queued work reaches the front; draining or lost market
+readiness prevents that queued work from beginning.
+
+Before readiness, reconciliation validates balance plus floating P&L against stored Equity, required
+daily/drawdown state, risk-rule snapshot version, positive live position volume and unfinished
+`BREACH_PROCESSING` recovery. Any issue fails closed and is not repaired by inventing history.
+
+Day 29 does not connect a market provider, ingest ticks, subscribe symbols, accept orders, execute
+fills, run live risk or publish realtime events. Therefore an Engine with owned accounts remains
+`WAITING_FOR_MARKET_DATA` until the later market-data boundary supplies fresh/reconciled readiness.
+An empty Engine may become ready after ownership, hydration, reconciliation and PostgreSQL health
+all succeed.

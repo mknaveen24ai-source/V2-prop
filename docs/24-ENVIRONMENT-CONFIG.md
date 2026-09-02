@@ -3446,3 +3446,11 @@ Day 24 adds `SUPPORT_JWT_SECRET`, `SUPPORT_JWT_AUDIENCE`, `SUPPORT_ACCESS_TTL_SE
 `SUPPORT_SESSION_TTL_SECONDS`. All three human-surface signing keys and audiences must be pairwise
 distinct, and production rejects the local Support placeholder. `BROKER_TIME_ZONE` is an explicit
 IANA timezone in production; local/test use UTC only when it is omitted.
+
+## Day 29 Engine runtime configuration
+
+The selected launch implementation adds only `ENGINE_INSTANCE_ID` and
+`ENGINE_OWNERSHIP_MODE=SINGLE` to the existing Engine infrastructure configuration. Local/test may
+use `engine-local`; production must supply an explicit non-placeholder instance identity. Any other
+ownership mode is rejected because sharding, leases, standby promotion and fencing are not
+implemented. Configuration is parsed once and remains immutable.

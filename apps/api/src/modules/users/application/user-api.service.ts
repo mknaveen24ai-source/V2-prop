@@ -1,0 +1,405 @@
+import { randomUUID } from "node:crypto";
+import { Inject, Injectable } from "@nestjs/common";
+import { withTransaction, type QueryResultRow } from "@propfirm/database";
+import { RuntimeClients } from "../../../platform/infrastructure/runtime-clients.js";
+
+interface UserRow extends QueryResultRow {
+  readonly id: string;
+  readonly display_number: string | bigint;
+  readonly email_normalized: string;
+  readonly email_original: string;
+  readonly email_verified_at: Date | null;
+  readonly status: string;
+  readonly created_at: Date;
+  readonly updated_at: Date;
+  readonly version: string | bigint;
+  readonly first_name: string | null;
+  readonly last_name: string | null;
+  readonly country_code: string | null;
+  readonly marketing_consent: boolean | null;
+}
+
+interface SecurityEventRow extends QueryResultRow {
+  readonly event_type: string;
+  readonly success: boolean;
+  readonly created_at: Date;
+}
+
+interface AdminUserCountsRow extends QueryResultRow {
+  readonly accounts: string;
+  readonly challenges: string;
+  readonly funded: string;
+  readonly payments: string;
+  readonly payouts: string;
+  readonly support_tickets: string;
+  readonly active_sessions: string;
+}
+
+interface AdminUserSessionRow extends QueryResultRow {
+  readonly id: string;
+  readonly device_id: string | null;
+  readonly created_ip: string | null;
+  readonly last_ip: string | null;
+  readonly user_agent: string | null;
+  readonly approx_country: string | null;
+  readonly approx_region: string | null;
+  readonly created_at: Date;
+  readonly last_active_at: Date;
+  readonly last_refresh_at: Date | null;
+  readonly expires_at: Date;
+  readonly idle_expires_at: Date | null;
+  readonly revoked_at: Date | null;
+  readonly revoke_reason: string | null;
+}
+
+export class UserApiError extends Error {
+  override readonly name = "UserApiError";
+
+  constructor(
+    readonly code: string,
+    message: string,
+  ) {
+    super(message);
+  }
+}
+
+function userDto(row: UserRow) {
+  return Object.freeze({
+    id: row.id,
+    displayNumber: row.display_number.toString(),
+    email: row.email_original,
+    emailVerifiedAt: row.email_verified_at?.toISOString() ?? null,
+    status: row.status,
+    profile:
+      row.first_name === null
+        ? null
+        : Object.freeze({
+            firstName: row.first_name,
+            lastName: row.last_name,
+            countryCode: row.country_code,
+            marketingConsent: row.marketing_consent,
+          }),
+    createdAt: row.created_at.toISOString(),
+    updatedAt: row.updated_at.toISOString(),
+    version: row.version.toString(),
+  });
+}
+
+function securityEventDto(row: SecurityEventRow) {
+  return Object.freeze({
+    eventType: row.event_type,
+    success: row.success,
+    createdAt: row.created_at.toISOString(),
+  });
+}
+
+function adminUserCountsDto(row: AdminUserCountsRow | undefined) {
+  return Object.freeze({
+    accounts: Number(row?.accounts ?? 0),
+    challenges: Number(row?.challenges ?? 0),
+    funded: Number(row?.funded ?? 0),
+    payments: Number(row?.payments ?? 0),
+    payouts: Number(row?.payouts ?? 0),
+    supportTickets: Number(row?.support_tickets ?? 0),
+    activeSessions: Number(row?.active_sessions ?? 0),
+  });
+}
+
+function adminUserSessionDto(row: AdminUserSessionRow) {
+  return Object.freeze({
+    id: row.id,
+    deviceId: row.device_id,
+    createdIp: row.created_ip,
+    lastIp: row.last_ip,
+    userAgent: row.user_agent,
+    approxCountry: row.approx_country,
+    approxRegion: row.approx_region,
+    createdAt: row.created_at.toISOString(),
+    lastActiveAt: row.last_active_at.toISOString(),
+    lastRefreshAt: row.last_refresh_at?.toISOString() ?? null,
+    expiresAt: row.expires_at.toISOString(),
+    idleExpiresAt: row.idle_expires_at?.toISOString() ?? null,
+    revokedAt: row.revoked_at?.toISOString() ?? null,
+    revokeReason: row.revoke_reason,
+  });
+}
+
+const USER_SELECT = `SELECT users.id,users.display_number,users.email_normalized,users.email_original,
+  users.email_verified_at,users.status,users.created_at,users.updated_at,users.version,
+  profile.first_name,profile.last_name,profile.country_code,profile.marketing_consent
+ FROM users LEFT JOIN trader_profiles profile ON profile.user_id=users.id`;
+
+@Injectable()
+export class UserApiService {
+  constructor(@Inject(RuntimeClients) private readonly clients: RuntimeClients) {}
+
+  async me(userId: string) {
+    const user = await this.user(userId);
+    const counts = await this.clients.database.query<
+      {
+        trading_accounts: string;
+        active_challenges: string;
+        funded_accounts: string;
+        open_support_tickets: string;
+      } & QueryResultRow
+    >(
+      `SELECT
+        (SELECT COUNT(*) FROM trading_accounts WHERE user_id=$1)::text AS trading_accounts,
+        (SELECT COUNT(*) FROM challenges WHERE user_id=$1 AND status='ACTIVE')::text AS active_challenges,
+        (SELECT COUNT(*) FROM funded_accounts WHERE user_id=$1)::text AS funded_accounts,
+        (SELECT COUNT(*) FROM support_tickets WHERE user_id=$1 AND status NOT IN ('RESOLVED','CLOSED'))::text AS open_support_tickets`,
+      [userId],
+    );
+    const summary = counts.rows[0];
+    return Object.freeze({
+      ...userDto(user),
+      accountSummary: Object.freeze({
+        tradingAccounts: Number(summary?.trading_accounts ?? 0),
+        activeChallenges: Number(summary?.active_challenges ?? 0),
+        fundedAccounts: Number(summary?.funded_accounts ?? 0),
+        openSupportTickets: Number(summary?.open_support_tickets ?? 0),
+      }),
+    });
+  }
+
+  async profile(userId: string) {
+    return userDto(await this.user(userId));
+  }
+
+  async updateProfile(
+    userId: string,
+    input: {
+      readonly firstName?: string;
+      readonly lastName?: string;
+      readonly countryCode?: string;
+      readonly marketingConsent?: boolean;
+    },
+  ) {
+    const result = await this.clients.database.query<UserRow>(
+      `UPDATE trader_profiles profile SET
+          first_name=COALESCE($2,first_name),
+          last_name=COALESCE($3,last_name),
+          country_code=COALESCE($4,country_code),
+          marketing_consent=COALESCE($5,marketing_consent),
+          updated_at=$6
+        FROM users
+       WHERE profile.user_id=$1 AND users.id=profile.user_id
+       RETURNING users.id,users.display_number,users.email_normalized,users.email_original,
+                 users.email_verified_at,users.status,users.created_at,users.updated_at,users.version,
+                 profile.first_name,profile.last_name,profile.country_code,profile.marketing_consent`,
+      [
+        userId,
+        input.firstName ?? null,
+        input.lastName ?? null,
+        input.countryCode ?? null,
+        input.marketingConsent ?? null,
+        new Date(),
+      ],
+    );
+    const row = result.rows[0];
+    if (row === undefined) throw new UserApiError("USER_NOT_FOUND", "User was not found");
+    return userDto(row);
+  }
+
+  async security(userId: string) {
+    const [sessions, events] = await Promise.all([
+      this.clients.database.query<{ count: string } & QueryResultRow>(
+        `SELECT COUNT(*)::text AS count FROM trader_sessions
+          WHERE user_id=$1 AND revoked_at IS NULL AND expires_at>CURRENT_TIMESTAMP`,
+        [userId],
+      ),
+      this.clients.database.query<SecurityEventRow>(
+        `SELECT event_type,success,created_at FROM security_events
+          WHERE principal_type='TRADER' AND principal_id=$1
+          ORDER BY created_at DESC LIMIT 20`,
+        [userId],
+      ),
+    ]);
+    return Object.freeze({
+      activeSessionCount: Number(sessions.rows[0]?.count ?? 0),
+      recentSecurityEvents: Object.freeze(events.rows.map(securityEventDto)),
+    });
+  }
+
+  async listAdminUsers(input: {
+    readonly statuses?: readonly string[];
+    readonly country?: string;
+    readonly createdFrom?: Date;
+    readonly createdTo?: Date;
+    readonly funded?: boolean;
+    readonly affiliate?: boolean;
+    readonly openSupportTicket?: boolean;
+    readonly query?: string;
+    readonly limit: number;
+  }) {
+    const result = await this.clients.database.query<UserRow>(
+      `${USER_SELECT}
+       WHERE ($1::text[] IS NULL OR users.status=ANY($1))
+         AND ($2::text IS NULL OR profile.country_code=$2)
+         AND ($3::timestamptz IS NULL OR users.created_at >= $3)
+         AND ($4::timestamptz IS NULL OR users.created_at <= $4)
+         AND ($5::boolean IS NULL OR EXISTS (SELECT 1 FROM funded_accounts funded WHERE funded.user_id=users.id)=$5)
+         AND ($6::boolean IS NULL OR EXISTS (SELECT 1 FROM affiliate_profiles affiliate WHERE affiliate.user_id=users.id)=$6)
+         AND ($7::boolean IS NULL OR EXISTS (
+           SELECT 1 FROM support_tickets ticket WHERE ticket.user_id=users.id
+            AND ticket.status NOT IN ('RESOLVED','CLOSED'))=$7)
+         AND ($8::text IS NULL OR users.email_normalized ILIKE '%' || $8 || '%'
+              OR users.display_number::text=$8
+              OR profile.first_name ILIKE '%' || $8 || '%'
+              OR profile.last_name ILIKE '%' || $8 || '%')
+       ORDER BY users.created_at DESC,users.id DESC LIMIT $9`,
+      [
+        input.statuses ?? null,
+        input.country ?? null,
+        input.createdFrom ?? null,
+        input.createdTo ?? null,
+        input.funded ?? null,
+        input.affiliate ?? null,
+        input.openSupportTicket ?? null,
+        input.query ?? null,
+        input.limit,
+      ],
+    );
+    return Object.freeze(result.rows.map(userDto));
+  }
+
+  async adminUser(userId: string) {
+    const base = userDto(await this.user(userId));
+    const counts = await this.clients.database.query<AdminUserCountsRow>(
+      `SELECT
+        (SELECT COUNT(*) FROM trading_accounts WHERE user_id=$1)::text AS accounts,
+        (SELECT COUNT(*) FROM challenges WHERE user_id=$1)::text AS challenges,
+        (SELECT COUNT(*) FROM funded_accounts WHERE user_id=$1)::text AS funded,
+        (SELECT COUNT(*) FROM payments WHERE user_id=$1)::text AS payments,
+        (SELECT COUNT(*) FROM payout_requests WHERE user_id=$1)::text AS payouts,
+        (SELECT COUNT(*) FROM support_tickets WHERE user_id=$1)::text AS support_tickets,
+        (SELECT COUNT(*) FROM trader_sessions WHERE user_id=$1 AND revoked_at IS NULL
+          AND expires_at>CURRENT_TIMESTAMP)::text AS active_sessions`,
+      [userId],
+    );
+    return Object.freeze({ ...base, counts: adminUserCountsDto(counts.rows[0]) });
+  }
+
+  async adminUserSessions(userId: string) {
+    await this.user(userId);
+    const result = await this.clients.database.query<AdminUserSessionRow>(
+      `SELECT id,device_id,created_ip::text,last_ip::text,user_agent,approx_country,approx_region,
+              created_at,last_active_at,last_refresh_at,expires_at,idle_expires_at,revoked_at,revoke_reason
+         FROM trader_sessions WHERE user_id=$1 ORDER BY last_active_at DESC,id DESC`,
+      [userId],
+    );
+    return Object.freeze(result.rows.map(adminUserSessionDto));
+  }
+
+  async suspend(adminId: string, userId: string, reason: string) {
+    return this.changeStatus(adminId, userId, "SUSPENDED", reason);
+  }
+
+  async reactivate(adminId: string, userId: string, reason: string) {
+    return this.changeStatus(adminId, userId, "ACTIVE", reason);
+  }
+
+  async logoutAll(adminId: string, userId: string, reason: string) {
+    return withTransaction(this.clients.database.pool, async (transaction) => {
+      const locked = await transaction.query<{ token_version: string | bigint } & QueryResultRow>(
+        "SELECT token_version FROM users WHERE id=$1 FOR UPDATE",
+        [userId],
+      );
+      if (locked.rows[0] === undefined)
+        throw new UserApiError("USER_NOT_FOUND", "User was not found");
+      const now = new Date();
+      await transaction.query(
+        "UPDATE users SET token_version=token_version+1,updated_at=$2,version=version+1 WHERE id=$1",
+        [userId, now],
+      );
+      await transaction.query(
+        `UPDATE trader_sessions SET revoked_at=COALESCE(revoked_at,$2),
+                revoke_reason='ADMIN_LOGOUT_ALL',version=version+1
+          WHERE user_id=$1 AND revoked_at IS NULL`,
+        [userId, now],
+      );
+      await this.adminSecurityEvent(
+        transaction,
+        adminId,
+        userId,
+        "ADMIN_USER_LOGOUT_ALL",
+        reason,
+        now,
+      );
+      return Object.freeze({ userId, loggedOut: true });
+    });
+  }
+
+  private async user(userId: string): Promise<UserRow> {
+    const result = await this.clients.database.query<UserRow>(`${USER_SELECT} WHERE users.id=$1`, [
+      userId,
+    ]);
+    const row = result.rows[0];
+    if (row === undefined) throw new UserApiError("USER_NOT_FOUND", "User was not found");
+    return row;
+  }
+
+  private async changeStatus(
+    adminId: string,
+    userId: string,
+    status: "ACTIVE" | "SUSPENDED",
+    reason: string,
+  ) {
+    await withTransaction(this.clients.database.pool, async (transaction) => {
+      const locked = await transaction.query<{ status: string } & QueryResultRow>(
+        "SELECT status FROM users WHERE id=$1 FOR UPDATE",
+        [userId],
+      );
+      const user = locked.rows[0];
+      if (user === undefined) throw new UserApiError("USER_NOT_FOUND", "User was not found");
+      if (status === "ACTIVE" && user.status !== "SUSPENDED") {
+        throw new UserApiError("USER_STATE_INVALID", "Only suspended users can be reactivated");
+      }
+      const now = new Date();
+      await transaction.query(
+        `UPDATE users SET status=$2,token_version=token_version+1,updated_at=$3,version=version+1
+          WHERE id=$1`,
+        [userId, status, now],
+      );
+      if (status === "SUSPENDED") {
+        await transaction.query(
+          `UPDATE trader_sessions SET revoked_at=COALESCE(revoked_at,$2),
+                  revoke_reason='USER_SUSPENDED',version=version+1
+            WHERE user_id=$1 AND revoked_at IS NULL`,
+          [userId, now],
+        );
+      }
+      await this.adminSecurityEvent(
+        transaction,
+        adminId,
+        userId,
+        status === "SUSPENDED" ? "ADMIN_USER_SUSPENDED" : "ADMIN_USER_REACTIVATED",
+        reason,
+        now,
+      );
+    });
+    return this.adminUser(userId);
+  }
+
+  private async adminSecurityEvent(
+    transaction: Parameters<Parameters<typeof withTransaction>[1]>[0],
+    adminId: string,
+    userId: string,
+    eventType: string,
+    reason: string,
+    occurredAt: Date,
+  ): Promise<void> {
+    await transaction.query(
+      `INSERT INTO security_events
+         (id,principal_type,principal_id,event_type,success,metadata,created_at)
+       VALUES ($1,'TRADER',$2,$3,true,$4::jsonb,$5)`,
+      [
+        randomUUID(),
+        userId,
+        eventType,
+        JSON.stringify({ actorAdminId: adminId, reason }),
+        occurredAt,
+      ],
+    );
+  }
+}

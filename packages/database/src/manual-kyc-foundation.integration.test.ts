@@ -196,8 +196,8 @@ describe("PostgreSQL Day 11 permanent manual KYC persistence", () => {
       "kyc_submissions",
     ]);
     expect(tables.rows).toHaveLength(4);
-    expect(applicationTables.rows[0]?.count).toBe("74");
-    expect(migrations.rows[0]?.count).toBe("17");
+    expect(applicationTables.rows[0]?.count).toBe("80");
+    expect(migrations.rows[0]?.count).toBe("18");
   });
 
   it("matches the exact Day 11 column types, nullability, and defaults", async () => {

@@ -1,5 +1,6 @@
 import { sql } from "drizzle-orm";
 import { bigint, check, pgTable, text, timestamp, uuid } from "drizzle-orm/pg-core";
+import { supportTeams } from "../support/support-teams.js";
 
 export const SUPPORT_AGENT_STATUSES = ["ACTIVE", "SUSPENDED", "DEACTIVATED"] as const;
 
@@ -12,7 +13,10 @@ export const supportAgents = pgTable(
     emailNormalized: text("email_normalized").notNull().unique(),
     emailOriginal: text("email_original").notNull(),
     displayName: text("display_name").notNull(),
-    teamId: uuid("team_id"),
+    teamId: uuid("team_id").references(() => supportTeams.id, {
+      onDelete: "no action",
+      onUpdate: "no action",
+    }),
     status: text("status").$type<SupportAgentStatus>().notNull(),
     tokenVersion: bigint("token_version", { mode: "bigint" })
       .default(sql`1`)

@@ -1,0 +1,255 @@
+import { withTransaction, type DatabaseClient, type QueryResultRow } from "@propfirm/database";
+import type {
+  EngineHydrationRepository,
+  EngineHydrationSnapshot,
+  HydratedDailyRiskState,
+  HydratedDrawdownState,
+  HydratedPendingOrder,
+  HydratedPosition,
+  HydratedTradingAccount,
+} from "../index.js";
+
+interface AccountRow extends QueryResultRow {
+  readonly id: string;
+  readonly public_account_id: string;
+  readonly purpose: HydratedTradingAccount["purpose"];
+  readonly status: HydratedTradingAccount["status"];
+  readonly currency: "USD";
+  readonly starting_balance: string;
+  readonly balance: string;
+  readonly equity_snapshot: string;
+  readonly floating_pnl_snapshot: string;
+  readonly realized_pnl_snapshot: string;
+  readonly used_margin_snapshot: string;
+  readonly rule_snapshot: unknown;
+  readonly rule_snapshot_version: number;
+  readonly version: string;
+}
+
+interface PositionRow extends QueryResultRow {
+  readonly id: string;
+  readonly trading_account_id: string;
+  readonly symbol: string;
+  readonly side: HydratedPosition["side"];
+  readonly open_volume: string;
+  readonly entry_price: string;
+  readonly stop_loss: string | null;
+  readonly take_profit: string | null;
+  readonly status: HydratedPosition["status"];
+  readonly version: string;
+}
+
+interface OrderRow extends QueryResultRow {
+  readonly id: string;
+  readonly trading_account_id: string;
+  readonly order_type: HydratedPendingOrder["orderType"];
+  readonly side: HydratedPendingOrder["side"];
+  readonly symbol: string;
+  readonly requested_volume: string;
+  readonly requested_price: string;
+  readonly stop_loss: string | null;
+  readonly take_profit: string | null;
+  readonly version: string;
+}
+
+interface DailyRiskRow extends QueryResultRow {
+  readonly trading_account_id: string;
+  readonly broker_trading_day: string;
+  readonly reference_balance: string;
+  readonly reference_equity: string;
+  readonly daily_reference: string;
+  readonly daily_floor: string;
+  readonly rule_snapshot_version: number;
+}
+
+interface DrawdownRow extends QueryResultRow {
+  readonly trading_account_id: string;
+  readonly drawdown_type: HydratedDrawdownState["drawdownType"];
+  readonly highest_balance: string | null;
+  readonly reference_balance: string | null;
+  readonly current_floor: string;
+  readonly rule_percent: string;
+  readonly version: string;
+}
+
+interface EventSequenceRow extends QueryResultRow {
+  readonly trading_account_id: string;
+  readonly last_sequence: string;
+}
+
+interface PingRow extends QueryResultRow {
+  readonly healthy: number;
+}
+
+function groupByAccount<Row extends { readonly trading_account_id: string }>(
+  rows: readonly Row[],
+): Map<string, Row[]> {
+  const grouped = new Map<string, Row[]>();
+  for (const row of rows) {
+    const values = grouped.get(row.trading_account_id) ?? [];
+    values.push(row);
+    grouped.set(row.trading_account_id, values);
+  }
+  return grouped;
+}
+
+export class PostgresEngineHydrationRepository implements EngineHydrationRepository {
+  constructor(private readonly database: DatabaseClient) {}
+
+  async load(): Promise<EngineHydrationSnapshot> {
+    return withTransaction(this.database.pool, async (transaction) => {
+      await transaction.query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY", []);
+      const accountsResult = await transaction.query<AccountRow>(
+        `SELECT id, public_account_id, purpose, status, currency, starting_balance, balance,
+                equity_snapshot, floating_pnl_snapshot, realized_pnl_snapshot,
+                used_margin_snapshot, rule_snapshot, rule_snapshot_version, version
+           FROM trading_accounts
+          WHERE status IN ('ACTIVE', 'LOCKED', 'BREACH_PROCESSING')
+          ORDER BY id`,
+        [],
+      );
+      const accountIds = accountsResult.rows.map((row) => row.id);
+      if (accountIds.length === 0) {
+        return Object.freeze({ accounts: Object.freeze([]), hydratedAt: new Date() });
+      }
+
+      const positionsResult = await transaction.query<PositionRow>(
+        `SELECT id, trading_account_id, symbol, side, open_volume, entry_price,
+                    stop_loss, take_profit, status, version
+               FROM positions
+              WHERE trading_account_id = ANY($1::uuid[])
+                AND status IN ('OPEN', 'CLOSING')
+              ORDER BY trading_account_id, id`,
+        [accountIds],
+      );
+      const ordersResult = await transaction.query<OrderRow>(
+        `SELECT id, trading_account_id, order_type, side, symbol, requested_volume,
+                    requested_price, stop_loss, take_profit, version
+               FROM orders
+              WHERE trading_account_id = ANY($1::uuid[])
+                AND status = 'PENDING'
+              ORDER BY trading_account_id, id`,
+        [accountIds],
+      );
+      const dailyRiskResult = await transaction.query<DailyRiskRow>(
+        `SELECT DISTINCT ON (trading_account_id)
+                    trading_account_id, broker_trading_day::text, reference_balance,
+                    reference_equity, daily_reference, daily_floor, rule_snapshot_version
+               FROM daily_risk_states
+              WHERE trading_account_id = ANY($1::uuid[])
+              ORDER BY trading_account_id, broker_trading_day DESC`,
+        [accountIds],
+      );
+      const drawdownResult = await transaction.query<DrawdownRow>(
+        `SELECT trading_account_id, drawdown_type, highest_balance, reference_balance,
+                    current_floor, rule_percent, version
+               FROM drawdown_states
+              WHERE trading_account_id = ANY($1::uuid[])
+              ORDER BY trading_account_id`,
+        [accountIds],
+      );
+      const sequenceResult = await transaction.query<EventSequenceRow>(
+        `SELECT trading_account_id, MAX(sequence)::text AS last_sequence
+               FROM account_events
+              WHERE trading_account_id = ANY($1::uuid[])
+              GROUP BY trading_account_id`,
+        [accountIds],
+      );
+
+      const positions = groupByAccount(positionsResult.rows);
+      const orders = groupByAccount(ordersResult.rows);
+      const dailyRisk = new Map(dailyRiskResult.rows.map((row) => [row.trading_account_id, row]));
+      const drawdown = new Map(drawdownResult.rows.map((row) => [row.trading_account_id, row]));
+      const sequences = new Map(
+        sequenceResult.rows.map((row) => [row.trading_account_id, BigInt(row.last_sequence)]),
+      );
+
+      const accounts = accountsResult.rows.map((row): HydratedTradingAccount => {
+        const daily = dailyRisk.get(row.id);
+        const drawdownState = drawdown.get(row.id);
+        return Object.freeze({
+          id: row.id,
+          publicAccountId: row.public_account_id,
+          purpose: row.purpose,
+          status: row.status,
+          currency: row.currency,
+          startingBalance: row.starting_balance,
+          balance: row.balance,
+          equitySnapshot: row.equity_snapshot,
+          floatingPnlSnapshot: row.floating_pnl_snapshot,
+          realizedPnlSnapshot: row.realized_pnl_snapshot,
+          usedMarginSnapshot: row.used_margin_snapshot,
+          ruleSnapshot: row.rule_snapshot,
+          ruleSnapshotVersion: row.rule_snapshot_version,
+          version: BigInt(row.version),
+          nextEventSequence: (sequences.get(row.id) ?? 0n) + 1n,
+          positions: Object.freeze(
+            (positions.get(row.id) ?? []).map((position): HydratedPosition =>
+              Object.freeze({
+                id: position.id,
+                tradingAccountId: position.trading_account_id,
+                symbol: position.symbol,
+                side: position.side,
+                openVolume: position.open_volume,
+                entryPrice: position.entry_price,
+                stopLoss: position.stop_loss,
+                takeProfit: position.take_profit,
+                status: position.status,
+                version: BigInt(position.version),
+              }),
+            ),
+          ),
+          pendingOrders: Object.freeze(
+            (orders.get(row.id) ?? []).map((order): HydratedPendingOrder =>
+              Object.freeze({
+                id: order.id,
+                tradingAccountId: order.trading_account_id,
+                orderType: order.order_type,
+                side: order.side,
+                symbol: order.symbol,
+                requestedVolume: order.requested_volume,
+                requestedPrice: order.requested_price,
+                stopLoss: order.stop_loss,
+                takeProfit: order.take_profit,
+                version: BigInt(order.version),
+              }),
+            ),
+          ),
+          dailyRiskState:
+            daily === undefined
+              ? null
+              : Object.freeze({
+                  brokerTradingDay: daily.broker_trading_day,
+                  referenceBalance: daily.reference_balance,
+                  referenceEquity: daily.reference_equity,
+                  dailyReference: daily.daily_reference,
+                  dailyFloor: daily.daily_floor,
+                  ruleSnapshotVersion: daily.rule_snapshot_version,
+                } satisfies HydratedDailyRiskState),
+          drawdownState:
+            drawdownState === undefined
+              ? null
+              : Object.freeze({
+                  drawdownType: drawdownState.drawdown_type,
+                  highestBalance: drawdownState.highest_balance,
+                  referenceBalance: drawdownState.reference_balance,
+                  currentFloor: drawdownState.current_floor,
+                  rulePercent: drawdownState.rule_percent,
+                  version: BigInt(drawdownState.version),
+                } satisfies HydratedDrawdownState),
+        });
+      });
+
+      return Object.freeze({ accounts: Object.freeze(accounts), hydratedAt: new Date() });
+    });
+  }
+
+  async ping(): Promise<boolean> {
+    try {
+      const result = await this.database.query<PingRow>("SELECT 1 AS healthy", []);
+      return result.rows[0]?.healthy === 1;
+    } catch {
+      return false;
+    }
+  }
+}

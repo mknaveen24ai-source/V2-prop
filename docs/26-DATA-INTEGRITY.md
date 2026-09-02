@@ -1855,6 +1855,12 @@ Two agents claim same unowned ticket:
 
 one succeeds
 one receives conflict
+
+The PostgreSQL-authoritative claim assigns the winner and changes only `NEW` to `OPEN`. Release,
+transfer, supervisor reassign and reason-required supervisor override preserve lifecycle status.
+Escalation creates `support_escalations` plus a status event, never an `ESCALATE` assignment, and
+preserves ownership. Resolve moves to `RESOLVED`; reopen moves only `RESOLVED` or `CLOSED` to
+`OPEN`. There is no `REOPENED` status.
 235. Support Reply Ownership
 Base Support Agent may reply only while assigned/authorized.
 
@@ -3049,3 +3055,16 @@ single owner matching CHALLENGE_PURCHASE, CHALLENGE_RESET or FUNDED_RESET. Reset
 the latest attempt, accepts FAILED only, preserves the failed row, snapshots settled attempt-only
 ResetPnl and the computed USD price, and creates no replacement attempt before confirmed-payment
 fulfillment.
+
+## Day 29 Engine reconstruction integrity
+
+The launch Engine owns all operational TradingAccounts only after acquiring its current-database
+PostgreSQL advisory lock. Hydration is read-only and repeatable-read so account, position, pending
+order, risk and event-sequence state cannot be assembled from different committed snapshots.
+Rebuilt maps remain derived hot state; PostgreSQL remains restart authority.
+
+Readiness fails closed for duplicate in-memory ownership, inconsistent Equity snapshots, missing or
+wrong-version risk state, invalid live position volume, unresolved breach recovery, unavailable
+PostgreSQL or unavailable fresh market prerequisites. Day 29 makes no corrective writes and does not
+turn an incomplete recovery into ACTIVE state. Draining removes readiness before releasing the
+ownership lock and discarding hot state.

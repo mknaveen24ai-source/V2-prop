@@ -557,7 +557,7 @@ It does not grant extra business authority.
 
 37. Ticket Status Model
 
-Recommended operational states:
+Canonical durable lifecycle states:
 
 NEW
 OPEN
@@ -568,6 +568,12 @@ RESOLVED
 CLOSED
 
 Exact canonical enum must remain aligned with Domain/API contracts.
+
+There is no durable `REOPENED`, `UNASSIGNED`, `CLAIMED` or `IN_PROGRESS` ticket status. Those
+concepts are workflow/ownership projections. Claim changes only `NEW` to `OPEN`; release, transfer,
+reassign and override preserve status. Escalation changes status to `ESCALATED` without changing
+ownership, resolve changes status to `RESOLVED`, and reopen changes `RESOLVED` or `CLOSED` to
+`OPEN`.
 
 38. Ownership State
 

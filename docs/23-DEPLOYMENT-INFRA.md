@@ -3500,3 +3500,12 @@ backup/recovery path
 owner
 runbook
 tested failure behavior
+
+## Day 29 initial Engine deployment lock
+
+Deploy exactly one active Engine replica. Its PostgreSQL advisory lock makes an accidentally started
+second replica remain not-ready, but it does not provide automatic promotion, sharding or stale-owner
+fencing. Graceful termination first marks the Engine draining, stops accepting new HTTP traffic,
+releases the ownership lock, discards hot state and then closes the database pool. A later topology
+change requires an ADR and persistence-boundary fencing before more than one active Engine is
+authorized.

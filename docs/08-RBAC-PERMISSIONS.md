@@ -1400,6 +1400,11 @@ DENY / conflict
 
 unless supervisor override permission exists.
 
+Claim never silently overrides ownership. A new ticket becomes `OPEN` on successful claim; any
+other lifecycle status is preserved. Supervisor reassign and override are explicit ownership
+operations using `support.supervisor.reassign_any` and `support.supervisor.override_owner`;
+override requires a reason. Escalation is separate from assignment and does not change ownership.
+
 116. Support Release
 
 Permission:

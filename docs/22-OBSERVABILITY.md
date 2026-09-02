@@ -4339,3 +4339,11 @@ alert
 → verified recovery
 
 without guessing what happened.
+
+## Day 29 Engine health contract
+
+`GET /live` is a cheap process/event-loop response and does not query PostgreSQL or a provider.
+`GET /ready` returns 200 only in runtime phase `READY` with a successful bounded PostgreSQL probe;
+all startup, ownership, hydration, reconciliation, market-wait, failure and draining phases return
+503. `GET /version` exposes only service name and application version. Readiness responses expose the
+phase but no credentials, account identifiers or dependency versions.

@@ -895,6 +895,11 @@ describe("Trader, Admin and Support authentication persistence", () => {
       role: "SUPPORT_AGENT",
     });
     await expect(support.authorize(principal, "ticket.read")).resolves.toBeUndefined();
+    await expect(support.hasPermission(principal, "ticket.read")).resolves.toBe(true);
+    await expect(support.hasPermission(principal, "context.user.read")).resolves.toBe(false);
+    await expect(support.authorize(principal, "context.user.read")).rejects.toMatchObject({
+      code: "SUPPORT_PERMISSION_DENIED",
+    });
     await expect(support.authorize(principal, "ticket.resolve")).rejects.toMatchObject({
       code: "SUPPORT_PERMISSION_DENIED",
     });

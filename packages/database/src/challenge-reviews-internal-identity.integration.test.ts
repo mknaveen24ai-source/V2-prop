@@ -234,8 +234,8 @@ describe("PostgreSQL Day 10 challenge review and internal identity persistence",
       "support_sessions",
     ]);
     expect(dayTenTables.rows).toHaveLength(6);
-    expect(applicationTables.rows[0]?.count).toBe("74");
-    expect(migrations.rows[0]?.count).toBe("17");
+    expect(applicationTables.rows[0]?.count).toBe("80");
+    expect(migrations.rows[0]?.count).toBe("18");
   });
 
   it("matches the exact Day 10 column types, nullability, and defaults", async () => {
@@ -330,7 +330,7 @@ describe("PostgreSQL Day 10 challenge review and internal identity persistence",
     ]);
   });
 
-  it("uses exactly the six locked NO ACTION foreign keys and no telemetry or team foreign keys", async () => {
+  it("retains the six Day 10 NO ACTION foreign keys plus the later Support team foreign key", async () => {
     const foreignKeys = await testDatabase.client.query<{
       child_column: string;
       child_table: string;
@@ -390,6 +390,13 @@ describe("PostgreSQL Day 10 challenge review and internal identity persistence",
         child_table: "support_agent_permissions",
         child_column: "support_agent_id",
         parent_table: "support_agents",
+        confdeltype: "a",
+        confupdtype: "a",
+      },
+      {
+        child_table: "support_agents",
+        child_column: "team_id",
+        parent_table: "support_teams",
         confdeltype: "a",
         confupdtype: "a",
       },
@@ -529,7 +536,12 @@ describe("PostgreSQL Day 10 challenge review and internal identity persistence",
     ).rejects.toMatchObject({ code: "23514" });
   });
 
-  it("keeps team_id nullable and unconstrained and applies only locked Support agent defaults", async () => {
+  it("keeps team_id nullable, adds the later NO ACTION team relation, and retains agent defaults", async () => {
+    await testDatabase.client.query(
+      `INSERT INTO support_teams (id,name,active,created_at,updated_at)
+       VALUES ($1,'Day 27 Team',true,$2,$2)`,
+      [testId(140), CREATED_AT],
+    );
     await insertSupportAgent({ teamId: testId(140) });
     const agent = await testDatabase.client.query<{
       team_id: string | null;
@@ -539,6 +551,13 @@ describe("PostgreSQL Day 10 challenge review and internal identity persistence",
       SUPPORT_AGENT_ID,
     ]);
     expect(agent.rows[0]).toEqual({ team_id: testId(140), token_version: "1", version: "0" });
+    await expect(
+      insertSupportAgent({
+        id: testId(141),
+        emailNormalized: "missing-team@example.test",
+        teamId: testId(142),
+      }),
+    ).rejects.toMatchObject({ code: "23503" });
   });
 
   it("requires application-supplied Support UUID and timestamps and has no role column", async () => {

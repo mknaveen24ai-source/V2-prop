@@ -368,9 +368,16 @@ export class SupportAuthService {
   }
 
   async authorize(principal: SessionPrincipal, permission: SupportPermission): Promise<void> {
-    if (!SUPPORT_PERMISSION_CATALOG.has(permission)) {
+    if (!(await this.hasPermission(principal, permission))) {
       throw new SupportAuthError("SUPPORT_PERMISSION_DENIED", "Support permission is denied");
     }
+  }
+
+  async hasPermission(
+    principal: SessionPrincipal,
+    permission: SupportPermission,
+  ): Promise<boolean> {
+    if (!SUPPORT_PERMISSION_CATALOG.has(permission)) return false;
     const row = await this.clients.database.query<QueryResultRow>(
       `SELECT 1 FROM support_agent_permissions permission
          JOIN support_agents agent ON agent.id=permission.support_agent_id
@@ -381,9 +388,7 @@ export class SupportAuthService {
           AND session.token_version=$4 AND agent.token_version=$4`,
       [principal.subjectId, permission, principal.sessionId, principal.tokenVersion.toString()],
     );
-    if (row.rowCount !== 1) {
-      throw new SupportAuthError("SUPPORT_PERMISSION_DENIED", "Support permission is denied");
-    }
+    return row.rowCount === 1;
   }
 
   async logout(principal: SessionPrincipal): Promise<void> {

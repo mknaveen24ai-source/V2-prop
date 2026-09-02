@@ -1,0 +1,153 @@
+import { Body, Controller, Get, Param, Post, Query, Req } from "@nestjs/common";
+import { loadApiConfig } from "@propfirm/config/server";
+import { z } from "zod";
+import { ZodValidationPipe } from "../../../platform/http/zod-validation.pipe.js";
+import { AUTH_COOKIES } from "../../../platform/security/auth-surface.js";
+import { assertCsrf } from "../../../platform/security/origin-csrf.js";
+import { AdminAuthService } from "../../auth/admin/index.js";
+import { headerValue, parseCookies, type BrowserRequest } from "../../auth/shared/index.js";
+import { UserApiService } from "../application/user-api.service.js";
+import {
+  adminReasonSchema,
+  adminUserFiltersSchema,
+  adminUserSearchSchema,
+  type AdminReasonRequest,
+  type AdminUserFilters,
+  type AdminUserSearch,
+} from "./user-api.schemas.js";
+
+interface HttpRequest extends BrowserRequest {
+  readonly requestId?: string;
+}
+
+function envelope(request: HttpRequest, data: unknown) {
+  return Object.freeze({
+    data,
+    meta: Object.freeze({ requestId: request.requestId ?? "unknown" }),
+  });
+}
+
+@Controller("admin/users")
+export class AdminUsersController {
+  private readonly config = loadApiConfig();
+
+  constructor(
+    private readonly users: UserApiService,
+    private readonly adminAuth: AdminAuthService,
+  ) {}
+
+  private async principal(request: HttpRequest) {
+    const access = parseCookies(request.headers["cookie"])[AUTH_COOKIES.ADMIN.access];
+    if (access === undefined) throw new Error("AUTHENTICATION_REQUIRED");
+    return this.adminAuth.authenticate(access);
+  }
+
+  private assertMutation(request: HttpRequest): void {
+    const cookies = parseCookies(request.headers["cookie"]);
+    assertCsrf({
+      origin: headerValue(request.headers["origin"]),
+      allowedOrigins: this.config.corsAllowedOrigins,
+      cookieToken: cookies[this.config.cookies.csrfCookieName],
+      headerToken: headerValue(request.headers["x-csrf-token"]),
+    });
+  }
+
+  @Get()
+  async list(
+    @Query(new ZodValidationPipe(adminUserFiltersSchema)) filters: AdminUserFilters,
+    @Req() request: HttpRequest,
+  ) {
+    await this.principal(request);
+    return envelope(
+      request,
+      await this.users.listAdminUsers({
+        limit: filters.limit,
+        ...(filters.status === undefined ? {} : { statuses: [filters.status] }),
+        ...(filters.country === undefined ? {} : { country: filters.country }),
+        ...(filters.createdFrom === undefined ? {} : { createdFrom: filters.createdFrom }),
+        ...(filters.createdTo === undefined ? {} : { createdTo: filters.createdTo }),
+        ...(filters.funded === undefined ? {} : { funded: filters.funded }),
+        ...(filters.affiliate === undefined ? {} : { affiliate: filters.affiliate }),
+        ...(filters.openSupportTicket === undefined
+          ? {}
+          : { openSupportTicket: filters.openSupportTicket }),
+      }),
+    );
+  }
+
+  @Post("search")
+  async search(
+    @Body(new ZodValidationPipe(adminUserSearchSchema)) input: AdminUserSearch,
+    @Req() request: HttpRequest,
+  ) {
+    this.assertMutation(request);
+    await this.principal(request);
+    return envelope(
+      request,
+      await this.users.listAdminUsers({
+        limit: input.limit,
+        ...(input.query === undefined ? {} : { query: input.query }),
+        ...(input.statuses === undefined ? {} : { statuses: input.statuses }),
+        ...(input.country === undefined ? {} : { country: input.country }),
+        ...(input.createdFrom === undefined ? {} : { createdFrom: input.createdFrom }),
+        ...(input.createdTo === undefined ? {} : { createdTo: input.createdTo }),
+        ...(input.funded === undefined ? {} : { funded: input.funded }),
+        ...(input.affiliate === undefined ? {} : { affiliate: input.affiliate }),
+        ...(input.openSupportTicket === undefined
+          ? {}
+          : { openSupportTicket: input.openSupportTicket }),
+      }),
+    );
+  }
+
+  @Get(":id")
+  async detail(
+    @Param("id", new ZodValidationPipe(z.string().uuid())) id: string,
+    @Req() request: HttpRequest,
+  ) {
+    await this.principal(request);
+    return envelope(request, await this.users.adminUser(id));
+  }
+
+  @Post(":id/suspend")
+  async suspend(
+    @Param("id", new ZodValidationPipe(z.string().uuid())) id: string,
+    @Body(new ZodValidationPipe(adminReasonSchema)) input: AdminReasonRequest,
+    @Req() request: HttpRequest,
+  ) {
+    this.assertMutation(request);
+    const principal = await this.principal(request);
+    return envelope(request, await this.users.suspend(principal.subjectId, id, input.reason));
+  }
+
+  @Post(":id/reactivate")
+  async reactivate(
+    @Param("id", new ZodValidationPipe(z.string().uuid())) id: string,
+    @Body(new ZodValidationPipe(adminReasonSchema)) input: AdminReasonRequest,
+    @Req() request: HttpRequest,
+  ) {
+    this.assertMutation(request);
+    const principal = await this.principal(request);
+    return envelope(request, await this.users.reactivate(principal.subjectId, id, input.reason));
+  }
+
+  @Get(":id/sessions")
+  async sessions(
+    @Param("id", new ZodValidationPipe(z.string().uuid())) id: string,
+    @Req() request: HttpRequest,
+  ) {
+    await this.principal(request);
+    return envelope(request, await this.users.adminUserSessions(id));
+  }
+
+  @Post(":id/logout-all")
+  async logoutAll(
+    @Param("id", new ZodValidationPipe(z.string().uuid())) id: string,
+    @Body(new ZodValidationPipe(adminReasonSchema)) input: AdminReasonRequest,
+    @Req() request: HttpRequest,
+  ) {
+    this.assertMutation(request);
+    const principal = await this.principal(request);
+    return envelope(request, await this.users.logoutAll(principal.subjectId, id, input.reason));
+  }
+}

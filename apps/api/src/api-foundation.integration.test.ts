@@ -15,6 +15,13 @@ const EXPECTED_AUTH_ROUTES = [
   "/api/v1/admin/auth/sessions",
   "/api/v1/admin/auth/sessions/{sessionId}",
   "/api/v1/admin/auth/verify-2fa",
+  "/api/v1/admin/users",
+  "/api/v1/admin/users/search",
+  "/api/v1/admin/users/{id}",
+  "/api/v1/admin/users/{id}/logout-all",
+  "/api/v1/admin/users/{id}/reactivate",
+  "/api/v1/admin/users/{id}/sessions",
+  "/api/v1/admin/users/{id}/suspend",
   "/api/v1/auth/forgot-password",
   "/api/v1/auth/login",
   "/api/v1/auth/logout",
@@ -38,12 +45,31 @@ const EXPECTED_AUTH_ROUTES = [
   "/api/v1/challenges/{challengeId}/phases",
   "/api/v1/checkout/affiliate/validate",
   "/api/v1/checkout/coupon/validate",
+  "/api/v1/me",
+  "/api/v1/me/profile",
+  "/api/v1/me/security",
   "/api/v1/support-agent/auth/login",
   "/api/v1/support-agent/auth/logout",
   "/api/v1/support-agent/auth/logout-all",
   "/api/v1/support-agent/auth/refresh",
   "/api/v1/support-agent/auth/sessions",
   "/api/v1/support-agent/auth/sessions/{sessionId}",
+  "/api/v1/support-agent/queues",
+  "/api/v1/support-agent/tickets",
+  "/api/v1/support-agent/tickets/search",
+  "/api/v1/support-agent/tickets/{id}",
+  "/api/v1/support-agent/tickets/{id}/claim",
+  "/api/v1/support-agent/tickets/{id}/escalate",
+  "/api/v1/support-agent/tickets/{id}/internal-notes",
+  "/api/v1/support-agent/tickets/{id}/messages",
+  "/api/v1/support-agent/tickets/{id}/release",
+  "/api/v1/support-agent/tickets/{id}/reopen",
+  "/api/v1/support-agent/tickets/{id}/resolve",
+  "/api/v1/support-agent/tickets/{id}/transfer",
+  "/api/v1/support/tickets",
+  "/api/v1/support/tickets/{id}",
+  "/api/v1/support/tickets/{id}/messages",
+  "/api/v1/support/tickets/{id}/reopen",
 ];
 
 describe("live API foundation", () => {
@@ -62,7 +88,7 @@ describe("live API foundation", () => {
     if (app !== undefined) await app.close();
   });
 
-  it("uses only /api/v1 and publishes the implemented auth, Commerce, and Challenge surfaces", async () => {
+  it("uses only /api/v1 and publishes every implemented surface", async () => {
     expect(API_PREFIX).toBe("api/v1");
     expect(Object.keys(openApi.paths).sort()).toEqual(EXPECTED_AUTH_ROUTES);
 

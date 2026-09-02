@@ -170,6 +170,39 @@ const HISTORICAL_MIGRATIONS: readonly HistoricalMigration[] = [
       sha256: "2214ac0aa8d644d93f0723ffd850b99a4841de3db43dc6de785617d76af37846",
     },
   },
+  {
+    generation: "0014",
+    sql: {
+      path: "0014_auth-token-foundation.sql",
+      sha256: "f36ddf50e02567bd475501c80f1c89fc8cecbd025f4a7f091c62e56c1c0ec88b",
+    },
+    snapshot: {
+      path: "meta/0014_snapshot.json",
+      sha256: "70d15fdd9723b82acd8e6de66c7bb1be05c2412efe9f85ae50d20ef3e0fe2e12",
+    },
+  },
+  {
+    generation: "0015",
+    sql: {
+      path: "0015_support-refresh-concurrency.sql",
+      sha256: "e58bbd4d5b0cf91881ac8a73990a01ab11a0c0fda85b857a98ab7694f5c5f4f1",
+    },
+    snapshot: {
+      path: "meta/0015_snapshot.json",
+      sha256: "c40642be77ecb20b14e58e6e7498efa34649c8d9de0e3ccd28c66aa9c3af72e9",
+    },
+  },
+  {
+    generation: "0016",
+    sql: {
+      path: "0016_challenge-reset-orders.sql",
+      sha256: "d323601131d778a989abff7fbda321c47dfeb50b98db201172082a6476aeb40a",
+    },
+    snapshot: {
+      path: "meta/0016_snapshot.json",
+      sha256: "cab5b49f01397e8a79a693bf766a795c6ac9af30c251617f7688c31bf2d66d4f",
+    },
+  },
 ];
 
 async function sha256(path: string): Promise<string> {
@@ -240,6 +273,29 @@ describe("multi-account checkout migration scope", () => {
     expect(migration).not.toMatch(/CREATE\s+(?:OR\s+REPLACE\s+)?FUNCTION/i);
     expect(migration).not.toMatch(/CREATE\s+TRIGGER/i);
     expect(migration).not.toMatch(/DELETE FROM "?payments"?/i);
+  });
+});
+
+describe("Support workspace migration scope", () => {
+  it("creates exactly the six authorized Support tables", async () => {
+    const migration = await readFile(
+      new URL("0017_support-workspace-foundation.sql", import.meta.url),
+      "utf8",
+    );
+
+    expect(
+      [...migration.matchAll(/CREATE TABLE "([^"]+)"/g)].map((match) => match[1]).sort(),
+    ).toEqual([
+      "support_escalations",
+      "support_messages",
+      "support_teams",
+      "support_tickets",
+      "ticket_assignments",
+      "ticket_status_events",
+    ]);
+    expect(migration).not.toMatch(
+      /support_queues|saved_views|canned_replies|support_attachments|support_presence|support_analytics/,
+    );
   });
 });
 

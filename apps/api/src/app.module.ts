@@ -6,9 +6,18 @@ import { ChallengeModule } from "./modules/challenges/challenge.module.js";
 import { ApiErrorFilter } from "./platform/http/api-error.filter.js";
 import { RequestIdMiddleware } from "./platform/http/request-id.middleware.js";
 import { PlatformModule } from "./platform/platform.module.js";
+import { SupportModule } from "./modules/support/support.module.js";
+import { UsersModule } from "./modules/users/users.module.js";
 
 @Module({
-  imports: [PlatformModule, AuthModule, CommerceModule, ChallengeModule],
+  imports: [
+    PlatformModule,
+    AuthModule,
+    CommerceModule,
+    ChallengeModule,
+    SupportModule,
+    UsersModule,
+  ],
   providers: [{ provide: APP_FILTER, useClass: ApiErrorFilter }],
 })
 export class AppModule implements NestModule {

@@ -10,6 +10,11 @@ export interface EngineOwnershipPort {
   release(): Promise<void>;
 }
 
-export interface MarketDataReadinessPort {
+export interface EngineMarketDataPort {
+  start(requiredCanonicalSymbols: readonly string[]): Promise<void>;
   isReady(): boolean;
+  reconcile(): boolean;
+  onStateChange(handler: () => void): () => void;
+  stopAccepting(): void;
+  stop(): Promise<void>;
 }

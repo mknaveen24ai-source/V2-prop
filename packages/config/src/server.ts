@@ -16,6 +16,42 @@ const infrastructureEnvironmentSchema = baseEnvironmentSchema.extend({
 });
 
 const positiveSeconds = z.coerce.number().int().positive();
+const positiveMilliseconds = z.coerce.number().int().positive();
+const positiveDecimalString = z.string().regex(/^(?:0|[1-9]\d*)(?:\.\d+)?$/);
+const launchMarketDataSymbols = [
+  "EURUSD",
+  "GBPUSD",
+  "USDJPY",
+  "USDCHF",
+  "AUDUSD",
+  "USDCAD",
+  "NZDUSD",
+  "EURGBP",
+  "EURJPY",
+  "GBPJPY",
+  "EURCHF",
+  "EURCAD",
+  "EURAUD",
+  "GBPAUD",
+  "GBPCAD",
+  "GBPCHF",
+  "AUDJPY",
+  "AUDCAD",
+  "CADJPY",
+  "CHFJPY",
+  "XAUUSD",
+  "XAGUSD",
+  "US30",
+  "US500",
+  "NAS100",
+  "GER40",
+  "UK100",
+  "JP225",
+  "FRA40",
+  "AUS200",
+] as const;
+const launchMarketDataSymbolSet = new Set<string>(launchMarketDataSymbols);
+const defaultMarketDataSymbols = launchMarketDataSymbols.join(",");
 const localTraderSecret = "bG9jYWwtb25seS10cmFkZXItc2lnbmluZy1rZXktdjIhIQ==";
 const localAdminSecret = "bG9jYWwtb25seS1hZG1pbi1zaWduaW5nLWtleS12MiEhISE=";
 const localSupportSecret = "bG9jYWwtb25seS1zdXBwb3J0LXNpZ25pbmcta2V5LXYyISE=";
@@ -203,6 +239,18 @@ const engineEnvironmentSchema = infrastructureEnvironmentSchema
     ENGINE_PORT: portSchema.default(LOCAL_PORTS.engine),
     ENGINE_INSTANCE_ID: z.string().trim().min(1).default("engine-local"),
     ENGINE_OWNERSHIP_MODE: z.literal("SINGLE").default("SINGLE"),
+    MARKET_DATA_PROVIDER: z.enum(["mock", "biquote"]).optional(),
+    MARKET_DATA_SYMBOLS: z.string().default(defaultMarketDataSymbols),
+    BIQUOTE_HUB_URL: urlSchema.default("https://biquote.io/hubs/tick"),
+    BIQUOTE_BASE_URL: urlSchema.default("https://biquote.io"),
+    MARKET_DATA_STALE_FOREX_MS: positiveMilliseconds.default(30_000),
+    MARKET_DATA_STALE_METAL_MS: positiveMilliseconds.default(30_000),
+    MARKET_DATA_STALE_INDEX_MS: positiveMilliseconds.default(30_000),
+    MARKET_DATA_FUTURE_TOLERANCE_MS: positiveMilliseconds.default(5_000),
+    MARKET_DATA_INITIAL_RETRY_MS: positiveMilliseconds.default(1_000),
+    MARKET_DATA_MAX_RETRY_MS: positiveMilliseconds.default(30_000),
+    MARKET_DATA_MAX_SPREAD_BPS: positiveDecimalString.default("100"),
+    MARKET_DATA_MAX_JUMP_BPS: positiveDecimalString.default("1000"),
   })
   .superRefine((value, context) => {
     if (value.APP_ENV === "production" && value.ENGINE_INSTANCE_ID === "engine-local") {
@@ -210,6 +258,44 @@ const engineEnvironmentSchema = infrastructureEnvironmentSchema
         code: "custom",
         path: ["ENGINE_INSTANCE_ID"],
         message: "Production requires an explicit Engine instance identity",
+      });
+    }
+    if (
+      (value.APP_ENV === "staging" || value.APP_ENV === "production") &&
+      value.MARKET_DATA_PROVIDER === undefined
+    ) {
+      context.addIssue({
+        code: "custom",
+        path: ["MARKET_DATA_PROVIDER"],
+        message: "Staging and production require an explicit market-data provider",
+      });
+    }
+    if (value.APP_ENV === "production" && value.MARKET_DATA_PROVIDER === "mock") {
+      context.addIssue({
+        code: "custom",
+        path: ["MARKET_DATA_PROVIDER"],
+        message: "Production cannot use the mock market-data provider",
+      });
+    }
+    const configuredSymbols = value.MARKET_DATA_SYMBOLS.split(",").map((symbol) => symbol.trim());
+    if (
+      configuredSymbols.length === 0 ||
+      configuredSymbols.some(
+        (symbol) => symbol.length === 0 || !launchMarketDataSymbolSet.has(symbol),
+      ) ||
+      new Set(configuredSymbols).size !== configuredSymbols.length
+    ) {
+      context.addIssue({
+        code: "custom",
+        path: ["MARKET_DATA_SYMBOLS"],
+        message: "Market-data symbols must be a unique subset of the launch registry",
+      });
+    }
+    if (value.MARKET_DATA_INITIAL_RETRY_MS > value.MARKET_DATA_MAX_RETRY_MS) {
+      context.addIssue({
+        code: "custom",
+        path: ["MARKET_DATA_INITIAL_RETRY_MS"],
+        message: "Initial retry delay cannot exceed the maximum retry delay",
       });
     }
   });
@@ -273,6 +359,21 @@ export interface EngineConfig extends RuntimeConfig, InfrastructureConfig {
   readonly port: number;
   readonly instanceId: string;
   readonly ownershipMode: "SINGLE";
+  readonly marketData: Readonly<{
+    provider: "mock" | "biquote";
+    symbols: readonly string[];
+    staleAfterMillisecondsByAssetClass: Readonly<{
+      FOREX: number;
+      METAL: number;
+      INDEX: number;
+    }>;
+    futureToleranceMilliseconds: number;
+    initialRetryMilliseconds: number;
+    maximumRetryMilliseconds: number;
+    maximumSpreadBasisPoints: string;
+    maximumJumpBasisPoints: string;
+    biquote: Readonly<{ hubUrl: string; baseUrl: string }>;
+  }>;
 }
 
 export interface WorkerConfig extends RuntimeConfig, InfrastructureConfig {
@@ -372,6 +473,24 @@ export function loadEngineConfig(environment?: RawEnvironment): EngineConfig {
     port: parsed.PORT ?? parsed.ENGINE_PORT,
     instanceId: parsed.ENGINE_INSTANCE_ID,
     ownershipMode: parsed.ENGINE_OWNERSHIP_MODE,
+    marketData: Object.freeze({
+      provider: parsed.MARKET_DATA_PROVIDER ?? "mock",
+      symbols: Object.freeze(parsed.MARKET_DATA_SYMBOLS.split(",").map((symbol) => symbol.trim())),
+      staleAfterMillisecondsByAssetClass: Object.freeze({
+        FOREX: parsed.MARKET_DATA_STALE_FOREX_MS,
+        METAL: parsed.MARKET_DATA_STALE_METAL_MS,
+        INDEX: parsed.MARKET_DATA_STALE_INDEX_MS,
+      }),
+      futureToleranceMilliseconds: parsed.MARKET_DATA_FUTURE_TOLERANCE_MS,
+      initialRetryMilliseconds: parsed.MARKET_DATA_INITIAL_RETRY_MS,
+      maximumRetryMilliseconds: parsed.MARKET_DATA_MAX_RETRY_MS,
+      maximumSpreadBasisPoints: parsed.MARKET_DATA_MAX_SPREAD_BPS,
+      maximumJumpBasisPoints: parsed.MARKET_DATA_MAX_JUMP_BPS,
+      biquote: Object.freeze({
+        hubUrl: parsed.BIQUOTE_HUB_URL,
+        baseUrl: parsed.BIQUOTE_BASE_URL,
+      }),
+    }),
   });
 }
 

@@ -529,7 +529,7 @@ specification
 
 not raw MT5/vendor formats.
 
-25. Baseline Decision — MT5 Isolation
+25. Baseline Decision — MT5 Isolation (SUPERSEDED as launch selection)
 
 Future MT5 environment:
 
@@ -544,6 +544,10 @@ MT5
 → adapter
 → Engine
 
+This remains an optional future adapter architecture. Day 30 supersedes MT5/DWX as the selected
+initial live market-data provider; the historical isolation requirement still applies if that
+alternative is ever implemented.
+
 26. Baseline Decision — Mock Market Data First
 
 Development begins with deterministic mock provider.
@@ -557,6 +561,29 @@ test Engine;
 no dependency on MT5 during core development;
 
 easier CI.
+
+26.1 Day 30 Decision — BiQuote Selected for Initial Live Market Data
+
+Status: ACCEPTED. Supersedes MT5/DWX as the planned launch market-data provider.
+
+Selected flow:
+
+BiQuote
+→ SignalR
+→ BiQuoteMarketDataProvider
+→ MarketDataProvider
+→ NormalizedTick
+→ Engine
+
+Reasons: server-side streaming, TypeScript-compatible integration, no required MT5 terminal, no
+Wine runtime, no separate Windows feed host, lower launch operating complexity and replacement
+behind the existing MarketDataProvider abstraction. MockMarketDataProvider remains deterministic
+for local/CI. CommercialFeedProvider and Mt5DwxMarketDataProvider remain future alternatives.
+
+Consequences: the Engine requires outbound HTTPS/SignalR access to `biquote.io`; provider aliases and
+payloads terminate in `packages/providers`; browser-direct BiQuote access is forbidden. Commercial
+prop-firm use, trader display/redistribution terms, rate/subscription policy, pricing and SLA/support
+must be verified contractually before production readiness is claimed.
 
 27. Baseline Decision — GCP Deployment
 

@@ -277,9 +277,9 @@ Long-running or asynchronous tasks should not unnecessarily block API requests.
 Initial market-data architecture:
 
 ```text
-MT5
- ↓
-DWX-style Bridge
+BiQuote
+ ↓ SignalR
+BiQuoteMarketDataProvider
  ↓
 MarketDataProvider
  ↓
@@ -288,15 +288,15 @@ Price Normalization
 Trading Engine
 ```
 
-MT5 will not be installed during the initial project scaffolding phase.
-
-Development can use a mock market-data provider.
+Development and CI use the deterministic MockMarketDataProvider. The selected initial live provider
+is BiQuote, connected server-side from the Engine over SignalR.
 
 The market-data system must use provider abstractions.
 
-The Trading Engine must not depend directly on MT5-specific implementation details.
+The Trading Engine must not depend directly on BiQuote/SignalR implementation details.
 
-This allows a different commercial market-data provider to replace MT5/DWX later.
+This allows a CommercialFeedProvider or optional future Mt5DwxMarketDataProvider to replace BiQuote
+without changing Engine domain behavior. Browser applications never connect directly to BiQuote.
 
 ---
 
@@ -586,21 +586,16 @@ Web / Admin / Support / API
 PostgreSQL / Redis / Workers
 ```
 
-Trading infrastructure is kept separately:
+Selected live market-data connectivity is kept server-side:
 
 ```text
-Linux Trading VM
-    ↓
-Wine
-    ↓
-MT5
-    ↓
-DWX-style Bridge
-    ↓
 Trading Engine
+    ↓ outbound HTTPS / SignalR
+BiQuote
 ```
 
-MT5 must not be bundled inside normal frontend/API containers.
+No MT5 terminal, Wine runtime, DWX bridge or separate Windows feed host is required for the selected
+launch path. An isolated MT5/DWX host remains only an optional future adapter deployment.
 
 Detailed deployment requirements are documented in:
 

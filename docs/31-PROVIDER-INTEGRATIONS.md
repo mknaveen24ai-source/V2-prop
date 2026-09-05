@@ -19,7 +19,7 @@ one storage vendor;
 
 one economic-calendar API;
 
-one MT5/DWX implementation.
+one BiQuote/SignalR or optional MT5/DWX implementation.
 
 The domain interacts through stable internal provider interfaces.
 
@@ -43,6 +43,12 @@ Recommended:
 
 packages/providers/
 ├── market-data/
+│   ├── market-data-provider.ts
+│   ├── normalized-tick.ts
+│   ├── symbol-registry.ts
+│   ├── mock/
+│   ├── biquote/
+│   └── commercial/ [future]
 ├── payments/
 │   ├── payment-provider.ts
 │   ├── mock/
@@ -300,6 +306,10 @@ XAUUSD
 
 Mapping belongs in provider/config layer.
 
+The generic MarketDataProvider boundary accepts canonical V2 symbols for subscribe/unsubscribe and
+reports canonical desired/active subscriptions. Each concrete adapter owns its explicit two-way
+provider map. MockMarketDataProvider uses canonical symbols directly and does not know BiQuote aliases.
+
 19. Market Symbol Specification
 
 Normalize:
@@ -328,27 +338,43 @@ commission;
 
 swap.
 
-20. MT5 / DWX Integration
+20. BiQuote Market Data Integration
 
-Future production path:
+Selected initial live path:
 
-MT5
-→ DWX / bridge
-→ MT5 MarketDataProvider Adapter
-→ normalized market/execution data
+BiQuote
+→ SignalR (`@microsoft/signalr`)
+→ BiQuoteMarketDataProvider
+→ normalized market data
 → Engine
 
-MT5 itself should run on a separate trading host.
+The documented hub is `https://biquote.io/hubs/tick`. It exposes `ReceiveTick`, `Subscribe`,
+`Unsubscribe`, `GetLatestTick` and `GetSubscriptions`; the adapter uses the streaming, subscription
+and subscription-reconciliation parts of that contract. Provider payloads and aliases terminate
+inside `packages/providers`. No browser or API DTO consumes a BiQuote payload.
 
-21. MT5 Isolation
+For BiQuote, canonical NAS100/GER40/FRA40 subscriptions become USTEC/DE30/FR40 only on SignalR wire
+calls. GetSubscriptions and ReceiveTick values are mapped back to canonical symbols before public
+provider status or NormalizedTick delivery. Future adapters supply their own mappings without Engine
+or canonical-registry changes.
 
-Do not run:
+21. BiQuote Connection and Recovery
 
-MT5 + Wine
+Engine startup connects automatically when `MARKET_DATA_PROVIDER=biquote`. SignalR automatic
+reconnect is enabled, while initial connection failures use bounded backoff. Every new feed instance
+re-establishes the idempotent desired subscription set, waits for fresh required quotes and passes
+Engine reconciliation before READY.
 
-inside the web/API/worker containers.
+22. BiQuote Contract Boundary
 
-Recommended:
+Public read endpoints are documented as requiring no API key. BiQuote does not document a guaranteed
+provider sequence, commercial prop-firm usage rights, quote redistribution rights or an SLA. These
+facts must remain unknown until contractually verified; technical access is not commercial approval.
+
+23. Optional MT5 / DWX Alternative
+
+An Mt5DwxMarketDataProvider may be implemented later behind the same contract. If selected, use an
+isolated dedicated VM/VPS and authenticated bridge:
 
 Dedicated VM/VPS
 → MT5
@@ -356,7 +382,9 @@ Dedicated VM/VPS
 → restricted network connection
 → Engine/provider adapter
 
-22. MT5 Credentials
+MT5 credentials remain secret and are not sent to browsers or logged.
+
+23.1 MT5 Credentials
 
 MT5 account credentials:
 
@@ -368,7 +396,7 @@ never logged;
 
 restricted to trading integration host/service.
 
-23. MT5 Recovery
+23.2 MT5 Recovery
 
 Adapter must handle:
 
@@ -1522,7 +1550,9 @@ secrets are protected;
 
 provider health is observable;
 
-MT5 is isolated from application containers;
+BiQuote transport types remain isolated from domain/application contracts;
+
+any optional MT5 runtime is isolated from application containers;
 
 external providers never become the sole business source of truth.
 

@@ -310,6 +310,13 @@ session security settings
 Examples:
 
 MARKET_DATA_PROVIDER
+MARKET_DATA_SYMBOLS
+BIQUOTE_HUB_URL
+BIQUOTE_BASE_URL
+MARKET_DATA_STALE_FOREX_MS
+MARKET_DATA_STALE_METAL_MS
+MARKET_DATA_STALE_INDEX_MS
+MARKET_DATA_FUTURE_TOLERANCE_MS
 PAYMENT_PROVIDER
 PAYOUT_PROVIDER
 EMAIL_PROVIDER
@@ -784,7 +791,11 @@ PAYMENT_PROVIDER_WEBHOOK_SECRET
 
 PAYOUT_PROVIDER_API_KEY
 
-MARKET_DATA_PROVIDER_ENDPOINT
+BIQUOTE_HUB_URL
+BIQUOTE_BASE_URL
+MARKET_DATA_SYMBOLS
+
+# Optional future authenticated providers only; BiQuote public reads currently require no key.
 MARKET_DATA_PROVIDER_USERNAME
 MARKET_DATA_PROVIDER_PASSWORD
 
@@ -802,11 +813,8 @@ Conceptually:
 MARKET_DATA_PROVIDER=mock
 → no real provider credential required
 
-MARKET_DATA_PROVIDER=mt5-dwx
-→ bridge config required
-
-MARKET_DATA_PROVIDER=commercial
-→ commercial provider credentials required
+MARKET_DATA_PROVIDER=biquote
+→ BIQUOTE_HUB_URL and BIQUOTE_BASE_URL are validated URLs; no API key is currently required
 
 69. Invalid Provider Combination
 
@@ -825,14 +833,14 @@ A service should not require credentials for a provider it does not use.
 Canonical names/concepts:
 
 MockMarketDataProvider
-Mt5DwxMarketDataProvider
+BiQuoteMarketDataProvider
 CommercialFeedProvider
+Mt5DwxMarketDataProvider (optional future)
 
 Actual env enum may use normalized IDs such as:
 
 mock
-mt5-dwx
-commercial
+biquote
 
 72. Production Mock Market Data Guard
 
@@ -846,9 +854,34 @@ Default production policy:
 
 reject
 
+72.1 Day 30 Market-Data Configuration
+
+Local/test defaults to `MARKET_DATA_PROVIDER=mock`. Staging and production must explicitly select a
+provider; production rejects mock and selects `biquote` for the initial live path.
+
+```text
+MARKET_DATA_PROVIDER=biquote
+BIQUOTE_HUB_URL=https://biquote.io/hubs/tick
+BIQUOTE_BASE_URL=https://biquote.io
+MARKET_DATA_SYMBOLS=EURUSD,GBPUSD,USDJPY,USDCHF,AUDUSD,USDCAD,NZDUSD,EURGBP,EURJPY,GBPJPY,EURCHF,EURCAD,EURAUD,GBPAUD,GBPCAD,GBPCHF,AUDJPY,AUDCAD,CADJPY,CHFJPY,XAUUSD,XAGUSD,US30,US500,NAS100,GER40,UK100,JP225,FRA40,AUS200
+MARKET_DATA_STALE_FOREX_MS=30000
+MARKET_DATA_STALE_METAL_MS=30000
+MARKET_DATA_STALE_INDEX_MS=30000
+MARKET_DATA_FUTURE_TOLERANCE_MS=5000
+MARKET_DATA_INITIAL_RETRY_MS=1000
+MARKET_DATA_MAX_RETRY_MS=30000
+MARKET_DATA_MAX_SPREAD_BPS=100
+MARKET_DATA_MAX_JUMP_BPS=1000
+```
+
+The URLs are non-secret. Do not add `BIQUOTE_API_KEY` unless the official contract changes.
+The three staleness values are independently tunable operational configuration for FOREX, METAL and
+INDEX symbols. All default to 30 seconds initially; production tuning is not a hardcoded business
+rule. `MARKET_DATA_STALE_AFTER_MS` is not part of the Day 30 configuration contract.
+
 73. MT5 Credentials
 
-Future MT5 config may include:
+Optional future MT5 config may include:
 
 bridge endpoint/path
 account/login

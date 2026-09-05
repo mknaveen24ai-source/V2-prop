@@ -2121,7 +2121,7 @@ Do not reveal internal fraud signal details.
 Do not surface:
 
 BTCPay Greenfield API error body
-DWX socket ECONNRESET
+BiQuote SignalR transport connection error
 Cloud SQL connection string
 
 Normalize all provider errors through internal ProviderError categories:

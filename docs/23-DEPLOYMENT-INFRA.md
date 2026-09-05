@@ -8,7 +8,7 @@ Deployment Model: Separately deployable frontend surfaces + API + Engine + Worke
 Durable Truth: PostgreSQL
 Ephemeral/Queue/Realtime Coordination: Redis
 Object Storage: Private cloud object storage
-Trading Host: Separate MT5/Wine/DWX host when real MT5 integration is enabled
+Live Market Data: Engine outbound HTTPS/SignalR connection to BiQuote
 Primary Principle: Prefer operational simplicity, isolation and recoverability over infrastructure complexity.
 Related Docs: 02-ARCHITECTURE.md, 22-OBSERVABILITY.md, 24-ENVIRONMENT-CONFIG.md, 25-REALTIME-EVENTS.md, 26-DATA-INTEGRITY.md, 31-PROVIDER-INTEGRATIONS.md, 32-PERFORMANCE-SCALING.md, 33-INCIDENT-RUNBOOKS.md
 
@@ -34,7 +34,7 @@ secret management
 worker queues
 Trading Engine deployment
 future Engine HA
-MT5/DWX isolation
+BiQuote egress and optional future MT5/DWX isolation
 CI/CD
 database migrations
 rollbacks
@@ -57,7 +57,7 @@ Kafka
 Elasticsearch
 premature read replicas
 premature Engine sharding
-a final MT5 bridge host architecture before provider integration
+an optional future MT5 bridge host architecture
 
 2. Infrastructure Philosophy
 
@@ -101,9 +101,13 @@ Reverse Proxy / Load Balancer
 Secret Store
 Observability backend
 
-Later:
+Selected live provider connectivity:
 
-Separate MT5/Wine/DWX trading host
+Engine outbound HTTPS/SignalR to `biquote.io`
+
+Optional later:
+
+Separate MT5/Wine/DWX trading host for an optional adapter only
 
 4. Runtime Unit Ownership
 
@@ -261,7 +265,7 @@ Object Storage
 Secrets
 → managed secret store
 
-MT5
+Optional MT5/DWX adapter (when enabled)
 → separate trading VM/VPS when enabled
 
 14. Why Engine Is Different
@@ -518,7 +522,7 @@ PostgreSQL
 Redis
 Engine internal control transport
 Worker internal dependencies
-MT5 bridge
+optional future MT5 bridge
 provider credentials/endpoints where possible
 
 36. No Public PostgreSQL
@@ -533,9 +537,10 @@ Production Redis must not be directly internet-accessible.
 
 Engine internal control/health transport should not be publicly reachable unless explicitly secured/required.
 
-39. No Public MT5 Bridge
+39. No Public Provider Ingress
 
-MT5/DWX bridge should accept traffic only from trusted Engine/provider-adapter infrastructure.
+The selected BiQuote path is outbound-only from Engine. Any optional future MT5/DWX bridge should
+accept traffic only from trusted Engine/provider-adapter infrastructure.
 
 40. Reverse Proxy / Load Balancer
 
@@ -1164,11 +1169,12 @@ CPU > 70%
 
 without account ownership/sharding.
 
-120. MT5 Host
+120. Optional MT5 Host
 
-MT5 is a separate deployment unit when enabled.
+MT5 is a separate deployment unit only if the optional Mt5DwxMarketDataProvider is enabled. It is
+not required for the selected BiQuote launch path.
 
-121. MT5 Architecture
+121. Optional MT5 Architecture
 
 Conceptual:
 
@@ -1708,9 +1714,10 @@ Inject only to services that require secret.
 
 Outgoing payout provider credentials should be available only to the authorized execution worker/service.
 
-190. MT5 Secret
+190. Optional MT5 Secret
 
-Only Engine/trading host/provider adapter.
+When the optional adapter is enabled, its credentials are available only to the Engine/trading
+host/provider adapter.
 
 191. DB Migration Secret
 
@@ -1724,7 +1731,7 @@ JWT signing-key rotation
 encryption-key rotation
 provider credential rotation
 DB credential rotation
-MT5 credential rotation
+optional MT5 credential rotation when enabled
 
 193. Secret Version
 
@@ -2625,7 +2632,7 @@ Do not apply to:
 
 Engine
 Redis/PostgreSQL required for active system
-MT5
+an optional MT5 host when enabled
 
 without understanding consequences.
 
@@ -2695,7 +2702,7 @@ scheduled jobs
 Initial region should consider:
 
 target users
-provider/MT5 location
+selected provider and, if enabled, optional MT5 location
 database latency
 GCP availability
 cost
@@ -2709,9 +2716,10 @@ TBD
 
 Prefer API/Engine/DB/Redis in low-latency network proximity.
 
-329. MT5 Region
+329. Optional MT5 Region
 
-Trading host should have low-latency reliable connectivity to broker/provider and Engine.
+If an MT5 adapter is enabled, its trading host should have low-latency reliable connectivity to
+broker/provider and Engine.
 
 Exact location depends on broker/server.
 
@@ -2779,7 +2787,7 @@ to prevent disk exhaustion.
 
 338. Persistent Disks
 
-For self-managed DB/Redis/MT5:
+For self-managed DB/Redis and any enabled optional MT5 host:
 
 persistent disks
 snapshots
@@ -2908,7 +2916,7 @@ risk breach recovery
 scaling recovery
 feed reconciliation
 
-356. Production Checklist — MT5
+356. Conditional Production Checklist — Optional MT5
 
 If enabled:
 
@@ -2982,7 +2990,7 @@ Redis outage
 Engine crash
 market-data outage
 provider payout uncertainty
-MT5 outage
+MT5 outage if the optional adapter is enabled
 KYC storage incident
 security incident
 deployment rollback
@@ -3066,7 +3074,7 @@ Complete when:
 
 only intended public endpoints are internet-accessible;
 
-DB/Redis/Engine/MT5 are private;
+DB/Redis/Engine and any enabled optional MT5 host are private;
 
 TLS is mandatory;
 
@@ -3184,9 +3192,9 @@ no dual active ownership;
 
 future HA requires fencing/ADR.
 
-375. Acceptance — MT5
+375. Conditional Acceptance — Optional MT5
 
-Complete when:
+Applies only if MT5/DWX is later selected as an alternate provider. Complete when:
 
 separate host;
 
@@ -3306,8 +3314,8 @@ CPU/memory sizing
 autoscaling thresholds
 WAF/CDN choice
 DNS/domain
-final MT5 OS/VM provider
-MT5 bridge protocol
+final MT5 OS/VM provider, only if the optional adapter is enabled
+MT5 bridge protocol, only if the optional adapter is enabled
 provider egress/IP allowlist requirements
 data-residency constraints
 log-retention periods
@@ -3452,7 +3460,7 @@ Engine
 → MarketDataProvider
 → Trading provider/MT5 bridge when enabled
 
-MT5
+Optional MT5/DWX adapter, when enabled
 → Separate private trading host
 
 Scaling path:

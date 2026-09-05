@@ -4,6 +4,17 @@ import { afterEach, describe, expect, it } from "vitest";
 import { EngineRuntime } from "../application/index.js";
 import { createEngineHealthHandler } from "./engine-health-handler.js";
 
+function marketData(ready: boolean) {
+  return {
+    start: () => Promise.resolve(),
+    isReady: () => ready,
+    reconcile: () => ready,
+    onStateChange: () => () => undefined,
+    stopAccepting: () => undefined,
+    stop: () => Promise.resolve(),
+  };
+}
+
 describe("Engine health endpoints", () => {
   let server: Server | undefined;
 
@@ -32,7 +43,7 @@ describe("Engine health endpoints", () => {
         ping: () => Promise.resolve(true),
       },
       { acquire: () => Promise.resolve(false), release: () => Promise.resolve() },
-      { isReady: () => false },
+      marketData(false),
     );
     await runtime.start();
     const baseUrl = await serve(runtime);
@@ -57,7 +68,7 @@ describe("Engine health endpoints", () => {
         ping: () => Promise.resolve(true),
       },
       { acquire: () => Promise.resolve(true), release: () => Promise.resolve() },
-      { isReady: () => false },
+      marketData(true),
     );
     await runtime.start();
     const baseUrl = await serve(runtime);

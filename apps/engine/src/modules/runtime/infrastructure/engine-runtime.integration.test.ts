@@ -17,6 +17,17 @@ const migrationsFolder = fileURLToPath(
 );
 const NOW = new Date("2026-09-02T12:00:00.000Z");
 
+function readyMarketData() {
+  return {
+    start: () => Promise.resolve(),
+    isReady: () => true,
+    reconcile: () => true,
+    onStateChange: () => () => undefined,
+    stopAccepting: () => undefined,
+    stop: () => Promise.resolve(),
+  };
+}
+
 describe("Day 29 Engine runtime against PostgreSQL", () => {
   let testDatabase: IsolatedTestDatabase;
 
@@ -136,7 +147,7 @@ describe("Day 29 Engine runtime against PostgreSQL", () => {
       "engine-integration",
       repository,
       new PostgresSingleEngineOwnership(testDatabase.client),
-      { isReady: () => true },
+      readyMarketData(),
     );
     expect(await runtime.start()).toMatchObject({
       phase: "READY",
@@ -167,7 +178,7 @@ describe("Day 29 Engine runtime against PostgreSQL", () => {
       "engine-draining-owner",
       repository,
       new PostgresSingleEngineOwnership(testDatabase.client),
-      { isReady: () => true },
+      readyMarketData(),
     );
     await runtime.start();
     let finishCommand: (() => void) | undefined;
@@ -185,7 +196,7 @@ describe("Day 29 Engine runtime against PostgreSQL", () => {
       "engine-blocked-during-drain",
       repository,
       new PostgresSingleEngineOwnership(testDatabase.client),
-      { isReady: () => true },
+      readyMarketData(),
     );
     expect(await blockedRuntime.start()).toMatchObject({
       phase: "OWNERSHIP_UNRESOLVED",
@@ -200,7 +211,7 @@ describe("Day 29 Engine runtime against PostgreSQL", () => {
       "engine-successor-after-drain",
       repository,
       new PostgresSingleEngineOwnership(testDatabase.client),
-      { isReady: () => true },
+      readyMarketData(),
     );
     expect(await successorRuntime.start()).toMatchObject({ phase: "READY", ready: true });
     await successorRuntime.stop();

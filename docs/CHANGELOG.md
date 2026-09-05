@@ -1494,3 +1494,17 @@ The changelog should allow a developer or operator to understand how PropFirm V2
   Admin sessions, rotating refresh, logout/session management, and scope-bound reauth proofs.
 - Added fresh/populated migration, concurrency, replay, fail-closed, cross-surface, HTTP-foundation,
   and Day 14–18 regression coverage.
+
+## 2026-09-03 — Day 30 market data and BiQuote provider selection
+
+- Changed the selected initial live market-data provider from the planned MT5/DWX path to BiQuote
+  over SignalR while retaining the provider-neutral MarketDataProvider abstraction.
+- Added BiQuoteMarketDataProvider, deterministic MockMarketDataProvider, strict provider-boundary
+  normalization, desired-subscription recovery, an in-memory QuoteStore and Day 29 readiness/shutdown
+  integration. MT5/DWX is now an optional future adapter.
+- Locked the launch trading universe to 30 canonical symbols: 20 Forex, 2 Metals and 8 Indices, with
+  explicit BiQuote aliases for NAS100/USTEC, GER40/DE30 and FRA40/FR40.
+- Added no migration and no raw-tick persistence. Normal tick processing uses neither PostgreSQL nor
+  Redis. Broker trading-day and `BROKER_TIME_ZONE` semantics are unchanged by provider timestamps.
+- Added a pre-production gate for commercial prop-firm usage, authenticated-trader display,
+  redistribution, provider rate/subscription policy, permanent pricing and SLA/support verification.

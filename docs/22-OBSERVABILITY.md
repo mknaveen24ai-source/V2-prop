@@ -3153,6 +3153,12 @@ Simulate Engine not-ready in staging.
 
 Use MockMarketDataProvider stale/disconnect scenario.
 
+Day 30 market-data telemetry also exposes provider connection/reconnect/disconnect state, received,
+normalized and rejected provider tick counts, Engine accepted/rejected/duplicate/out-of-order/stale
+counts, unknown symbols, abnormal-spread flags, abnormal-jump flags, desired/active subscriptions and
+per-symbol LIVE/DEGRADED/STALE/DISCONNECTED state. Healthy ticks are not logged at INFO. BiQuote
+transport errors remain server-side and are normalized into feed state rather than exposed to Trader.
+
 320. Payout Provider Alert Test
 
 Use sandbox/mock provider timeout/UNKNOWN scenario.

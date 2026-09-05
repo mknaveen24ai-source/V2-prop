@@ -632,3 +632,21 @@ fills, run live risk or publish realtime events. Therefore an Engine with owned 
 `WAITING_FOR_MARKET_DATA` until the later market-data boundary supplies fresh/reconciled readiness.
 An empty Engine may become ready after ownership, hydration, reconciliation and PostgreSQL health
 all succeed.
+
+## Day 30 market-data integration
+
+Day 30 satisfies the Day 29 readiness seam with EngineMarketData. After ownership and hydration, the
+Engine starts the configured provider, establishes the configured launch subscriptions, accepts only
+validated normalized ticks into an in-memory QuoteStore and requires fresh current-feed quotes for
+symbols referenced by hydrated open positions or pending orders. Globally enabled but unused symbols
+do not block readiness merely because their market is inactive.
+
+BiQuote is the selected initial live adapter; local/test defaults remain deterministic mock. Provider
+disconnect or reconnect clears market readiness. Reconnect transport alone is insufficient: current
+feed-instance quotes for every required symbol and the explicit reconciliation boundary are required
+before READY returns. Normal accepted ticks do not query or write PostgreSQL or Redis.
+
+Shutdown changes readiness to STOPPING synchronously, rejects new provider events, disconnects the
+provider, drains accepted tick work and account commands, and releases advisory ownership only after
+that authoritative work is complete. Day 30 does not implement orders, fills, position mutation,
+live risk processing or realtime/browser fanout.

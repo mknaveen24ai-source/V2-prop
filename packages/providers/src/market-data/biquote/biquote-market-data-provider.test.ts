@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import { createLaunchSymbolRegistry } from "../symbol-registry.js";
 import { BiQuoteMarketDataProvider } from "./biquote-market-data-provider.js";
 import { BiQuoteMappingError, mapBiQuoteTick } from "./biquote-mapper.js";
+import { createBiQuoteSymbolMap } from "./biquote-symbol-map.js";
 import type { BiQuoteHubConnection } from "./signalr-connection.js";
 
 class FixedClock implements Clock {
@@ -101,7 +102,7 @@ describe("BiQuote market-data adapter", () => {
   it("connects idempotently, registers ReceiveTick once and manages desired subscriptions", async () => {
     const { connection, provider } = createProvider();
     expect(connection.tickHandlers).toHaveLength(1);
-    await provider.subscribe(["EURUSD", "EURUSD", "USTEC"]);
+    await provider.subscribe(["EURUSD", "EURUSD", "NAS100", "GER40", "FRA40"]);
     await provider.connect();
     await provider.connect();
     await provider.subscribe(["EURUSD"]);
@@ -112,15 +113,20 @@ describe("BiQuote market-data adapter", () => {
     expect(provider.status()).toMatchObject({
       connectionState: "CONNECTED",
       feedInstanceId: "feed-1",
-      desiredSubscriptions: ["EURUSD", "USTEC"],
-      activeSubscriptions: ["EURUSD", "USTEC"],
+      desiredSubscriptions: ["EURUSD", "FRA40", "GER40", "NAS100"],
+      activeSubscriptions: ["EURUSD", "FRA40", "GER40", "NAS100"],
+    });
+    expect(connection.invocations.find(({ method }) => method === "Subscribe")).toEqual({
+      method: "Subscribe",
+      arguments: [["EURUSD", "FR40", "DE30", "USTEC"]],
     });
 
-    await provider.unsubscribe(["EURUSD"]);
+    await provider.unsubscribe(["NAS100", "GER40", "FRA40"]);
     expect(connection.invocations.at(-1)).toEqual({
       method: "Unsubscribe",
-      arguments: [["EURUSD"]],
+      arguments: [["USTEC", "DE30", "FR40"]],
     });
+    expect(provider.status().desiredSubscriptions).toEqual(["EURUSD"]);
   });
 
   it("maps provider aliases, preserves decimal strings and keeps provider fields out", async () => {
@@ -129,7 +135,7 @@ describe("BiQuote market-data adapter", () => {
     provider.onTick((tick) => {
       ticks.push(tick);
     });
-    await provider.subscribe(["USTEC"]);
+    await provider.subscribe(["NAS100"]);
     await provider.connect();
     connection.emit({
       symbol: "USTEC",
@@ -183,7 +189,7 @@ describe("BiQuote market-data adapter", () => {
 
   it("re-subscribes after reconnect without duplicate listeners and disconnects cleanly", async () => {
     const { connection, provider } = createProvider();
-    await provider.subscribe(["EURUSD", "USTEC"]);
+    await provider.subscribe(["EURUSD", "NAS100"]);
     await provider.connect();
     connection.subscriptions.clear();
     connection.reconnectingHandler?.();
@@ -195,7 +201,7 @@ describe("BiQuote market-data adapter", () => {
     expect(provider.status()).toMatchObject({
       connectionState: "CONNECTED",
       feedInstanceId: "feed-2",
-      activeSubscriptions: ["EURUSD", "USTEC"],
+      activeSubscriptions: ["EURUSD", "NAS100"],
     });
     expect(provider.status().statistics.reconnects).toBe(1);
 
@@ -262,14 +268,26 @@ describe("BiQuote market-data adapter", () => {
     await provider.disconnect();
     expect(provider.status().connectionState).toBe("DISCONNECTED");
   });
+
+  it("rejects provider-native aliases at the canonical subscription boundary", async () => {
+    const { connection, provider } = createProvider();
+
+    await expect(provider.subscribe(["USTEC"])).rejects.toMatchObject({
+      code: "UNKNOWN_CANONICAL_SYMBOL",
+    });
+    expect(provider.status().desiredSubscriptions).toEqual([]);
+    expect(connection.invocations).toEqual([]);
+  });
 });
 
 describe("BiQuote mapper", () => {
   it("requires an ISO provider timestamp and positive finite numeric syntax at the boundary", () => {
+    const registry = createLaunchSymbolRegistry();
     expect(() =>
       mapBiQuoteTick(
         { symbol: "EURUSD", bid: Number.NaN, ask: 1.2, timestamp: "not-a-date" },
-        createLaunchSymbolRegistry(),
+        registry,
+        createBiQuoteSymbolMap(registry),
         new FixedClock(),
         "feed-1",
       ),

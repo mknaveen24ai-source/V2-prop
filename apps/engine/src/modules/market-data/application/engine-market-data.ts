@@ -55,7 +55,6 @@ export interface EngineMarketDataOptions {
   readonly clock: Clock;
   readonly initialRetryMilliseconds: number;
   readonly maximumRetryMilliseconds: number;
-  readonly staleAfterMilliseconds: number;
   readonly scheduler?: MarketDataScheduler;
   readonly onAcceptedTick?: (quote: AcceptedQuote) => void | Promise<void>;
 }
@@ -63,7 +62,6 @@ export interface EngineMarketDataOptions {
 export class EngineMarketData {
   readonly #scheduler: MarketDataScheduler;
   readonly #configuredCanonicalSymbols: readonly string[];
-  readonly #configuredProviderSymbols: readonly string[];
   readonly #stateHandlers = new Set<() => void>();
   readonly #inFlightAcceptedTicks = new Set<Promise<void>>();
   readonly #rejections = new Map<TickRejectionReason, number>();
@@ -84,14 +82,12 @@ export class EngineMarketData {
   constructor(private readonly options: EngineMarketDataOptions) {
     this.#scheduler = options.scheduler ?? systemMarketDataScheduler;
     this.#configuredCanonicalSymbols = Object.freeze([...options.configuredCanonicalSymbols]);
-    this.#configuredProviderSymbols = Object.freeze(
-      this.#configuredCanonicalSymbols.map((symbol) => {
-        const entry = options.registry.getByCanonical(symbol);
-        if (entry === undefined || !entry.enabled)
-          throw new Error(`Unknown market-data symbol: ${symbol}`);
-        return entry.providerSymbol;
-      }),
-    );
+    for (const symbol of this.#configuredCanonicalSymbols) {
+      const entry = options.registry.getByCanonical(symbol);
+      if (entry === undefined || !entry.enabled) {
+        throw new Error(`Unknown market-data symbol: ${symbol}`);
+      }
+    }
     options.provider.onTick((tick) => this.#receiveTick(tick));
     options.provider.onStateChange((status) => this.#handleProviderState(status.connectionState));
   }
@@ -103,7 +99,7 @@ export class EngineMarketData {
     this.#requiredSymbols = Object.freeze([...new Set(requiredCanonicalSymbols)].sort());
     this.#reconciled = false;
     this.#processingHealthy = true;
-    await this.options.provider.subscribe(this.#configuredProviderSymbols);
+    await this.options.provider.subscribe(this.#configuredCanonicalSymbols);
     await this.#connectWithRecovery();
   }
 
@@ -250,17 +246,19 @@ export class EngineMarketData {
     const provider = this.options.provider.status();
     if (provider.connectionState !== "CONNECTED" || provider.feedInstanceId === null) return;
     const now = this.options.clock.now().getTime();
-    let delay = this.options.staleAfterMilliseconds + 1;
+    let delay: number | undefined;
     for (const symbol of this.#requiredSymbols) {
       const quote = this.options.quoteStore.get(symbol);
       if (quote === undefined || quote.feedInstanceId !== provider.feedInstanceId) continue;
       const received = Date.parse(quote.receivedTimestamp);
       if (!Number.isFinite(received)) continue;
-      delay = Math.min(
-        delay,
-        Math.max(1, received + this.options.staleAfterMilliseconds + 1 - now),
+      const symbolDelay = Math.max(
+        1,
+        received + this.options.quoteStore.staleAfterMillisecondsFor(symbol) + 1 - now,
       );
+      delay = delay === undefined ? symbolDelay : Math.min(delay, symbolDelay);
     }
+    if (delay === undefined) return;
     this.#freshnessTask = this.#scheduler.schedule(delay, () => {
       this.#freshnessTask = undefined;
       if (!this.#canReconcile()) {
@@ -281,11 +279,9 @@ export class EngineMarketData {
     const feedInstanceId = provider.feedInstanceId;
     const active = new Set(provider.activeSubscriptions);
     return this.#requiredSymbols.every((symbol) => {
-      const mapping = this.options.registry.getByCanonical(symbol);
       const quote = this.options.quoteStore.get(symbol);
       return (
-        mapping !== undefined &&
-        active.has(mapping.providerSymbol) &&
+        active.has(symbol) &&
         quote?.qualityFlags.includes("ABNORMAL_SPREAD") === false &&
         this.options.quoteStore.isFresh(symbol, this.options.clock.now(), feedInstanceId)
       );

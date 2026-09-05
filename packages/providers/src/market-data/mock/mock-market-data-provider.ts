@@ -43,8 +43,8 @@ export class MockMarketDataProvider implements MarketDataProvider {
     return Promise.resolve();
   }
 
-  subscribe(providerSymbols: readonly string[]): Promise<void> {
-    for (const symbol of providerSymbols) {
+  subscribe(canonicalSymbols: readonly string[]): Promise<void> {
+    for (const symbol of canonicalSymbols) {
       this.#desired.add(symbol);
       if (this.#connectionState === "CONNECTED") this.#active.add(symbol);
     }
@@ -52,8 +52,8 @@ export class MockMarketDataProvider implements MarketDataProvider {
     return Promise.resolve();
   }
 
-  unsubscribe(providerSymbols: readonly string[]): Promise<void> {
-    for (const symbol of providerSymbols) {
+  unsubscribe(canonicalSymbols: readonly string[]): Promise<void> {
+    for (const symbol of canonicalSymbols) {
       this.#desired.delete(symbol);
       this.#active.delete(symbol);
     }
@@ -85,7 +85,7 @@ export class MockMarketDataProvider implements MarketDataProvider {
   async emitTick(tick: Omit<NormalizedTick, "providerId" | "feedInstanceId">): Promise<void> {
     if (
       this.#connectionState !== "CONNECTED" ||
-      !this.#active.has(tick.rawSymbol) ||
+      !this.#active.has(tick.symbol) ||
       this.#feedInstanceId === null
     ) {
       return;

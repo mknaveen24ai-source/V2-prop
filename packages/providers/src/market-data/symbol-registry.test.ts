@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  BIQUOTE_LAUNCH_SYMBOLS,
+  CANONICAL_LAUNCH_SYMBOLS,
   createLaunchSymbolRegistry,
   SymbolRegistryError,
 } from "./symbol-registry.js";
@@ -38,7 +38,7 @@ const EXACT_SYMBOLS = [
   "AUS200",
 ] as const;
 
-describe("BiQuote launch symbol registry", () => {
+describe("canonical launch symbol registry", () => {
   it("contains exactly the locked 20 Forex, 2 Metal and 8 Index symbols", () => {
     const registry = createLaunchSymbolRegistry();
     expect(registry.entries.map((entry) => entry.canonicalSymbol)).toEqual(EXACT_SYMBOLS);
@@ -47,39 +47,37 @@ describe("BiQuote launch symbol registry", () => {
     expect(registry.entries.filter((entry) => entry.assetClass === "METAL")).toHaveLength(2);
     expect(registry.entries.filter((entry) => entry.assetClass === "INDEX")).toHaveLength(8);
     expect(registry.entries.some((entry) => entry.canonicalSymbol.includes("BTC"))).toBe(false);
-    expect(registry.getByCanonical("NAS100")?.providerSymbol).toBe("USTEC");
-    expect(registry.getByCanonical("GER40")?.providerSymbol).toBe("DE30");
-    expect(registry.getByCanonical("FRA40")?.providerSymbol).toBe("FR40");
+    expect(registry.getByCanonical("NAS100")).toEqual({
+      canonicalSymbol: "NAS100",
+      assetClass: "INDEX",
+      enabled: true,
+    });
+    expect(registry.entries.every((entry) => !("providerSymbol" in entry))).toBe(true);
   });
 
   it.each([
-    ["duplicate canonical", [...BIQUOTE_LAUNCH_SYMBOLS.slice(0, -1), BIQUOTE_LAUNCH_SYMBOLS[0]]],
     [
-      "ambiguous provider alias",
-      BIQUOTE_LAUNCH_SYMBOLS.map((entry, index) =>
-        index === 1
-          ? { ...entry, providerSymbol: BIQUOTE_LAUNCH_SYMBOLS[0]?.providerSymbol }
-          : entry,
-      ),
+      "duplicate canonical",
+      [...CANONICAL_LAUNCH_SYMBOLS.slice(0, -1), CANONICAL_LAUNCH_SYMBOLS[0]],
     ],
-    ["missing symbol", BIQUOTE_LAUNCH_SYMBOLS.slice(0, -1)],
+    ["missing symbol", CANONICAL_LAUNCH_SYMBOLS.slice(0, -1)],
     [
       "extra symbol",
       [
-        ...BIQUOTE_LAUNCH_SYMBOLS.slice(0, -1),
-        { ...BIQUOTE_LAUNCH_SYMBOLS[29], canonicalSymbol: "BTCUSD" },
+        ...CANONICAL_LAUNCH_SYMBOLS.slice(0, -1),
+        { ...CANONICAL_LAUNCH_SYMBOLS[29], canonicalSymbol: "BTCUSD" },
       ],
     ],
     [
       "unknown asset class",
-      BIQUOTE_LAUNCH_SYMBOLS.map((entry, index) =>
+      CANONICAL_LAUNCH_SYMBOLS.map((entry, index) =>
         index === 0 ? { ...entry, assetClass: "CRYPTO" } : entry,
       ),
     ],
     [
-      "invalid provider alias",
-      BIQUOTE_LAUNCH_SYMBOLS.map((entry, index) =>
-        index === 0 ? { ...entry, providerSymbol: "EUR/USD" } : entry,
+      "invalid canonical symbol",
+      CANONICAL_LAUNCH_SYMBOLS.map((entry, index) =>
+        index === 0 ? { ...entry, canonicalSymbol: "EUR/USD" } : entry,
       ),
     ],
   ] as const)("rejects %s", (_label, entries) => {

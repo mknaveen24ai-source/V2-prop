@@ -10,6 +10,7 @@ import type {
 import type { LaunchSymbolRegistry } from "../symbol-registry.js";
 import { BiQuoteMappingError, mapBiQuoteTick } from "./biquote-mapper.js";
 import { biquoteSubscriptionsSchema } from "./biquote-schemas.js";
+import { createBiQuoteSymbolMap, type BiQuoteSymbolMap } from "./biquote-symbol-map.js";
 import {
   createBiQuoteHubConnection,
   type BiQuoteHubConnection,
@@ -22,6 +23,7 @@ export interface BiQuoteMarketDataProviderOptions {
   readonly clock: Clock;
   readonly connectionFactory?: BiQuoteHubConnectionFactory;
   readonly feedInstanceIdFactory?: () => string;
+  readonly symbolMap?: BiQuoteSymbolMap;
 }
 
 export class BiQuoteMarketDataProvider implements MarketDataProvider {
@@ -31,6 +33,7 @@ export class BiQuoteMarketDataProvider implements MarketDataProvider {
   readonly #tickHandlers = new Set<MarketDataTickHandler>();
   readonly #stateHandlers = new Set<MarketDataStateHandler>();
   readonly #feedInstanceIdFactory: () => string;
+  readonly #symbolMap: BiQuoteSymbolMap;
   #connectionState: MarketDataConnectionState = "DISCONNECTED";
   #feedInstanceId: string | null = null;
   #transportStarted = false;
@@ -50,6 +53,7 @@ export class BiQuoteMarketDataProvider implements MarketDataProvider {
   constructor(private readonly options: BiQuoteMarketDataProviderOptions) {
     this.#connection = (options.connectionFactory ?? createBiQuoteHubConnection)(options.hubUrl);
     this.#feedInstanceIdFactory = options.feedInstanceIdFactory ?? randomUUID;
+    this.#symbolMap = options.symbolMap ?? createBiQuoteSymbolMap(options.registry);
     this.#connection.on("ReceiveTick", (payload) => this.#handleTick(payload));
     this.#connection.onreconnecting(() => {
       if (this.#disconnectRequested) return;
@@ -118,7 +122,7 @@ export class BiQuoteMarketDataProvider implements MarketDataProvider {
     const subscribed = [...this.#active];
     if (this.#transportStarted && subscribed.length > 0) {
       try {
-        await this.#connection.invoke("Unsubscribe", subscribed);
+        await this.#connection.invoke("Unsubscribe", this.#toProviderSymbols(subscribed));
       } catch {
         // Transport shutdown still proceeds; no stale active subscription is trusted locally.
       }
@@ -129,21 +133,25 @@ export class BiQuoteMarketDataProvider implements MarketDataProvider {
     this.#setState("DISCONNECTED");
   }
 
-  async subscribe(providerSymbols: readonly string[]): Promise<void> {
-    const added = [...new Set(providerSymbols)].filter((symbol) => !this.#desired.has(symbol));
+  async subscribe(canonicalSymbols: readonly string[]): Promise<void> {
+    const requested = [...new Set(canonicalSymbols)];
+    this.#toProviderSymbols(requested);
+    const added = requested.filter((symbol) => !this.#desired.has(symbol));
     for (const symbol of added) this.#desired.add(symbol);
     if (this.#connectionState === "CONNECTED" && added.length > 0) {
-      await this.#connection.invoke("Subscribe", added);
+      await this.#connection.invoke("Subscribe", this.#toProviderSymbols(added));
       for (const symbol of added) this.#active.add(symbol);
     }
     this.#emitState();
   }
 
-  async unsubscribe(providerSymbols: readonly string[]): Promise<void> {
-    const removed = [...new Set(providerSymbols)].filter((symbol) => this.#desired.has(symbol));
+  async unsubscribe(canonicalSymbols: readonly string[]): Promise<void> {
+    const requested = [...new Set(canonicalSymbols)];
+    this.#toProviderSymbols(requested);
+    const removed = requested.filter((symbol) => this.#desired.has(symbol));
     for (const symbol of removed) this.#desired.delete(symbol);
     if (this.#connectionState === "CONNECTED" && removed.length > 0) {
-      await this.#connection.invoke("Unsubscribe", removed);
+      await this.#connection.invoke("Unsubscribe", this.#toProviderSymbols(removed));
     }
     for (const symbol of removed) this.#active.delete(symbol);
     this.#emitState();
@@ -194,13 +202,18 @@ export class BiQuoteMarketDataProvider implements MarketDataProvider {
     this.#active.clear();
     const desired = [...this.#desired].sort();
     try {
-      if (desired.length > 0) await this.#connection.invoke("Subscribe", desired);
+      if (desired.length > 0) {
+        await this.#connection.invoke("Subscribe", this.#toProviderSymbols(desired));
+      }
       if (!this.#isCurrentLifecycle(generation)) return;
       const rawSubscriptions = await this.#connection.invoke("GetSubscriptions");
       if (!this.#isCurrentLifecycle(generation)) return;
       const subscriptions = biquoteSubscriptionsSchema.parse(rawSubscriptions);
-      for (const symbol of subscriptions) {
-        if (this.#desired.has(symbol)) this.#active.add(symbol);
+      for (const providerSymbol of subscriptions) {
+        const canonicalSymbol = this.#symbolMap.toCanonical(providerSymbol);
+        if (canonicalSymbol !== undefined && this.#desired.has(canonicalSymbol)) {
+          this.#active.add(canonicalSymbol);
+        }
       }
       if (desired.some((symbol) => !this.#active.has(symbol))) {
         throw new Error("BiQuote did not confirm all desired subscriptions");
@@ -223,10 +236,11 @@ export class BiQuoteMarketDataProvider implements MarketDataProvider {
       const tick = mapBiQuoteTick(
         payload,
         this.options.registry,
+        this.#symbolMap,
         this.options.clock,
         this.#feedInstanceId,
       );
-      if (!this.#active.has(tick.rawSymbol)) {
+      if (!this.#active.has(tick.symbol)) {
         this.#statistics.ticksRejected += 1;
         return;
       }
@@ -255,6 +269,17 @@ export class BiQuoteMarketDataProvider implements MarketDataProvider {
 
   #isCurrentLifecycle(generation: number): boolean {
     return !this.#disconnectRequested && generation === this.#lifecycleGeneration;
+  }
+
+  #toProviderSymbols(canonicalSymbols: readonly string[]): string[] {
+    return canonicalSymbols.map((canonicalSymbol) => {
+      const entry = this.options.registry.getByCanonical(canonicalSymbol);
+      const providerSymbol = this.#symbolMap.toProvider(canonicalSymbol);
+      if (entry === undefined || !entry.enabled || providerSymbol === undefined) {
+        throw new BiQuoteMappingError("UNKNOWN_CANONICAL_SYMBOL");
+      }
+      return providerSymbol;
+    });
   }
 
   #emitState(): void {

@@ -1977,7 +1977,7 @@ packages/providers/
 │   │   ├── normalized-tick.ts
 │   │   ├── symbol-registry.ts
 │   │   ├── mock/
-│   │   ├── biquote/
+│   │   ├── biquote/              # adapter, SignalR transport and BiQuote-only symbol mapping
 │   │   ├── commercial/ [future]
 │   │   └── mt5-dwx/ [optional future]
 │   ├── payments/
@@ -2003,6 +2003,9 @@ MockMarketDataProvider
 Selected live:
 
 BiQuoteMarketDataProvider
+
+The shared MarketDataProvider contract and canonical launch registry use canonical V2 symbols only.
+Concrete adapters own provider-native mappings; MockMarketDataProvider has no BiQuote alias knowledge.
 
 Future/optional:
 
@@ -3334,6 +3337,10 @@ apps/worker/exports
 Shared BiQuote adapter:
 
 packages/providers/src/market-data/biquote
+
+This directory owns BiQuote-specific two-way symbol aliases and transport calls. The provider-neutral
+launch registry remains in `packages/providers/src/market-data/symbol-registry.ts`; Engine integration
+must not import or reproduce BiQuote aliases.
 
 Engine integration/composition:
 

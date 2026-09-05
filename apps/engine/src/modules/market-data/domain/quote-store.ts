@@ -24,7 +24,7 @@ export type QuoteAcceptanceResult =
 
 export interface QuoteStorePolicy {
   readonly canonicalSymbols: readonly string[];
-  readonly staleAfterMilliseconds: number;
+  readonly staleAfterMillisecondsBySymbol: Readonly<Record<string, number>>;
   readonly futureToleranceMilliseconds: number;
   readonly maximumSpreadBasisPoints: string;
   readonly maximumJumpBasisPoints: string;
@@ -37,12 +37,26 @@ function parseTimestamp(value: string): number | null {
 
 export class QuoteStore {
   readonly #canonicalSymbols: ReadonlySet<string>;
+  readonly #staleAfterMillisecondsBySymbol: ReadonlyMap<string, number>;
   readonly #quotes = new Map<string, AcceptedQuote>();
   readonly #maximumSpreadBasisPoints;
   readonly #maximumJumpBasisPoints;
 
   constructor(private readonly policy: QuoteStorePolicy) {
     this.#canonicalSymbols = new Set(policy.canonicalSymbols);
+    this.#staleAfterMillisecondsBySymbol = new Map(
+      policy.canonicalSymbols.map((symbol) => {
+        const staleAfterMilliseconds = policy.staleAfterMillisecondsBySymbol[symbol];
+        if (
+          staleAfterMilliseconds === undefined ||
+          !Number.isInteger(staleAfterMilliseconds) ||
+          staleAfterMilliseconds <= 0
+        ) {
+          throw new Error(`Missing positive staleness threshold for ${symbol}`);
+        }
+        return [symbol, staleAfterMilliseconds] as const;
+      }),
+    );
     this.#maximumSpreadBasisPoints = decimalFromString(policy.maximumSpreadBasisPoints);
     this.#maximumJumpBasisPoints = decimalFromString(policy.maximumJumpBasisPoints);
   }
@@ -55,6 +69,14 @@ export class QuoteStore {
     return this.#quotes.size;
   }
 
+  staleAfterMillisecondsFor(symbol: string): number {
+    const staleAfterMilliseconds = this.#staleAfterMillisecondsBySymbol.get(symbol);
+    if (staleAfterMilliseconds === undefined) {
+      throw new Error(`Unknown market-data symbol: ${symbol}`);
+    }
+    return staleAfterMilliseconds;
+  }
+
   isFresh(symbol: string, now: Date, feedInstanceId: string): boolean {
     const quote = this.#quotes.get(symbol);
     if (quote === undefined || quote.feedInstanceId !== feedInstanceId) return false;
@@ -62,7 +84,7 @@ export class QuoteStore {
     return (
       received !== null &&
       now.getTime() >= received - this.policy.futureToleranceMilliseconds &&
-      now.getTime() - received <= this.policy.staleAfterMilliseconds
+      now.getTime() - received <= this.staleAfterMillisecondsFor(symbol)
     );
   }
 
@@ -97,8 +119,9 @@ export class QuoteStore {
       return { accepted: false, reason: "FUTURE_TIMESTAMP" };
     }
     if (
-      now.getTime() - receivedTime > this.policy.staleAfterMilliseconds ||
-      (providerTime !== null && receivedTime - providerTime > this.policy.staleAfterMilliseconds)
+      now.getTime() - receivedTime > this.staleAfterMillisecondsFor(tick.symbol) ||
+      (providerTime !== null &&
+        receivedTime - providerTime > this.staleAfterMillisecondsFor(tick.symbol))
     ) {
       return { accepted: false, reason: "STALE" };
     }

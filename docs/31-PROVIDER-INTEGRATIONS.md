@@ -306,6 +306,10 @@ XAUUSD
 
 Mapping belongs in provider/config layer.
 
+The generic MarketDataProvider boundary accepts canonical V2 symbols for subscribe/unsubscribe and
+reports canonical desired/active subscriptions. Each concrete adapter owns its explicit two-way
+provider map. MockMarketDataProvider uses canonical symbols directly and does not know BiQuote aliases.
+
 19. Market Symbol Specification
 
 Normalize:
@@ -348,6 +352,11 @@ The documented hub is `https://biquote.io/hubs/tick`. It exposes `ReceiveTick`, 
 `Unsubscribe`, `GetLatestTick` and `GetSubscriptions`; the adapter uses the streaming, subscription
 and subscription-reconciliation parts of that contract. Provider payloads and aliases terminate
 inside `packages/providers`. No browser or API DTO consumes a BiQuote payload.
+
+For BiQuote, canonical NAS100/GER40/FRA40 subscriptions become USTEC/DE30/FR40 only on SignalR wire
+calls. GetSubscriptions and ReceiveTick values are mapped back to canonical symbols before public
+provider status or NormalizedTick delivery. Future adapters supply their own mappings without Engine
+or canonical-registry changes.
 
 21. BiQuote Connection and Recovery
 

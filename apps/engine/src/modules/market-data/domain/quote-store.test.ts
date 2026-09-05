@@ -4,10 +4,16 @@ import { QuoteStore } from "./quote-store.js";
 
 const NOW = new Date("2026-09-03T12:00:00.000Z");
 
-function store() {
+function store(
+  staleAfterMillisecondsBySymbol: Readonly<Record<string, number>> = {
+    EURUSD: 30_000,
+    XAUUSD: 30_000,
+    NAS100: 30_000,
+  },
+) {
   return new QuoteStore({
-    canonicalSymbols: ["EURUSD", "XAUUSD"],
-    staleAfterMilliseconds: 30_000,
+    canonicalSymbols: ["EURUSD", "XAUUSD", "NAS100"],
+    staleAfterMillisecondsBySymbol,
     futureToleranceMilliseconds: 5_000,
     maximumSpreadBasisPoints: "100",
     maximumJumpBasisPoints: "1000",
@@ -175,5 +181,51 @@ describe("Quote store", () => {
       accepted: true,
       quote: { qualityFlags: ["ABNORMAL_SPREAD", "ABNORMAL_JUMP"] },
     });
+  });
+
+  it("uses independent Forex, Metal and Index thresholds for acceptance and freshness", () => {
+    const quotes = store({ EURUSD: 10_000, XAUUSD: 20_000, NAS100: 40_000 });
+
+    expect(
+      quotes.accept(
+        tick({
+          symbol: "EURUSD",
+          providerTimestamp: "2026-09-03T11:59:49.999Z",
+          receivedTimestamp: "2026-09-03T11:59:49.999Z",
+        }),
+        NOW,
+      ),
+    ).toEqual({ accepted: false, reason: "STALE" });
+    expect(
+      quotes.accept(
+        tick({
+          symbol: "XAUUSD",
+          rawSymbol: "XAUUSD",
+          bid: "2000",
+          ask: "2000.1",
+          providerTimestamp: "2026-09-03T11:59:40.000Z",
+          receivedTimestamp: "2026-09-03T11:59:40.000Z",
+        }),
+        NOW,
+      ),
+    ).toMatchObject({ accepted: true });
+    expect(
+      quotes.accept(
+        tick({
+          symbol: "NAS100",
+          rawSymbol: "NAS100",
+          bid: "20000",
+          ask: "20000.1",
+          providerTimestamp: "2026-09-03T11:59:20.000Z",
+          receivedTimestamp: "2026-09-03T11:59:20.000Z",
+        }),
+        NOW,
+      ),
+    ).toMatchObject({ accepted: true });
+
+    expect(quotes.isFresh("XAUUSD", NOW, "feed-1")).toBe(true);
+    expect(quotes.isFresh("NAS100", NOW, "feed-1")).toBe(true);
+    expect(quotes.isFresh("XAUUSD", new Date(NOW.getTime() + 1), "feed-1")).toBe(false);
+    expect(quotes.isFresh("NAS100", new Date(NOW.getTime() + 1), "feed-1")).toBe(false);
   });
 });

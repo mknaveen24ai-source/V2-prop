@@ -100,11 +100,18 @@ function createMarketData(
   clock: MutableClock,
   scheduler = new FakeScheduler(),
   onAcceptedTick?: () => void | Promise<void>,
+  staleAfterMillisecondsByAssetClass = { FOREX: 30_000, METAL: 30_000, INDEX: 30_000 },
 ) {
   const registry = createLaunchSymbolRegistry();
+  const staleAfterMillisecondsBySymbol = Object.fromEntries(
+    registry.entries.map((entry) => [
+      entry.canonicalSymbol,
+      staleAfterMillisecondsByAssetClass[entry.assetClass],
+    ]),
+  );
   const quoteStore = new QuoteStore({
     canonicalSymbols: registry.entries.map((entry) => entry.canonicalSymbol),
-    staleAfterMilliseconds: 30_000,
+    staleAfterMillisecondsBySymbol,
     futureToleranceMilliseconds: 5_000,
     maximumSpreadBasisPoints: "100",
     maximumJumpBasisPoints: "1000",
@@ -121,7 +128,6 @@ function createMarketData(
       scheduler,
       initialRetryMilliseconds: 1_000,
       maximumRetryMilliseconds: 8_000,
-      staleAfterMilliseconds: 30_000,
       ...(onAcceptedTick === undefined ? {} : { onAcceptedTick }),
     }),
   };
@@ -167,6 +173,27 @@ describe("Engine market-data lifecycle", () => {
     clock.advance(30_001);
     expect(marketData.isReady()).toBe(false);
     expect(marketData.status().symbolStates).toMatchObject({ EURUSD: "STALE", XAUUSD: "STALE" });
+  });
+
+  it("keeps alias-sensitive subscriptions, readiness and Mock ticks canonical", async () => {
+    const clock = new MutableClock();
+    const provider = new MockMarketDataProvider();
+    const { marketData, quoteStore } = createMarketData(provider, clock);
+    await marketData.start(["NAS100", "GER40", "FRA40"]);
+
+    expect(provider.status().desiredSubscriptions).toContain("NAS100");
+    expect(provider.status().desiredSubscriptions).not.toEqual(
+      expect.arrayContaining(["USTEC", "DE30", "FR40"]),
+    );
+    await emit(provider, clock, "NAS100", "20000", "20000.1");
+    await emit(provider, clock, "GER40", "18000", "18000.1");
+    await emit(provider, clock, "FRA40", "8000", "8000.1");
+
+    expect(quoteStore.get("NAS100")?.symbol).toBe("NAS100");
+    expect(marketData.reconcile()).toBe(true);
+    expect(marketData.status().provider.activeSubscriptions).not.toEqual(
+      expect.arrayContaining(["USTEC", "DE30", "FR40"]),
+    );
   });
 
   it("keeps symbol health independent and requires fresh current-feed quotes after reconnect", async () => {
@@ -249,6 +276,34 @@ describe("Engine market-data lifecycle", () => {
     clock.advance(10_001);
     scheduler.runNext();
     expect(marketData.isReady()).toBe(false);
+  });
+
+  it("schedules freshness using each required symbol's asset-class threshold", async () => {
+    const clock = new MutableClock();
+    const provider = new MockMarketDataProvider();
+    const scheduler = new FakeScheduler();
+    const { marketData } = createMarketData(provider, clock, scheduler, undefined, {
+      FOREX: 10_000,
+      METAL: 20_000,
+      INDEX: 40_000,
+    });
+    await marketData.start(["EURUSD", "XAUUSD", "NAS100"]);
+    await emit(provider, clock, "EURUSD");
+    clock.advance(2_000);
+    await emit(provider, clock, "XAUUSD", "2000", "2000.1");
+    await emit(provider, clock, "NAS100", "20000", "20000.1");
+    expect(marketData.reconcile()).toBe(true);
+
+    const freshness = scheduler.tasks.find((task) => !task.cancelled);
+    expect(freshness?.delay).toBe(8_001);
+    clock.advance(8_001);
+    scheduler.runNext();
+    expect(marketData.isReady()).toBe(false);
+    expect(marketData.status().symbolStates).toMatchObject({
+      EURUSD: "STALE",
+      XAUUSD: "LIVE",
+      NAS100: "LIVE",
+    });
   });
 
   it("backs off initial connection failure and cancels retries during stop", async () => {

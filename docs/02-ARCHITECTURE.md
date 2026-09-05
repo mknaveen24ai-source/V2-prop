@@ -1094,13 +1094,15 @@ Example concept:
 interface MarketDataProvider {
 connect(): Promise<void>;
 disconnect(): Promise<void>;
-subscribe(symbols: string[]): Promise<void>;
-unsubscribe(symbols: string[]): Promise<void>;
+subscribe(canonicalSymbols: readonly string[]): Promise<void>;
+unsubscribe(canonicalSymbols: readonly string[]): Promise<void>;
 onTick(handler: (tick: NormalizedTick) => void): void;
 getSymbolSpecs(symbol: string): Promise<SymbolSpecs>;
 }
 
-The exact interface belongs in provider/contracts code.
+The exact interface belongs in provider/contracts code. Desired and active subscription status also
+uses canonical V2 symbols. Provider-native aliases are translated only inside each concrete adapter;
+the Engine and MockMarketDataProvider never subscribe with BiQuote aliases.
 
 Normalized tick should include enough information for deterministic execution, e.g.:
 
@@ -1150,9 +1152,10 @@ BiQuote
 → normalized market events
 → Engine
 
-The Engine owns the outbound server-side connection, desired subscriptions, freshness and recovery.
-No browser-direct provider access is allowed. A CommercialFeedProvider or isolated MT5/DWX adapter
-may be added later behind the same MarketDataProvider contract.
+The Engine owns the outbound server-side connection, canonical desired subscriptions, freshness and
+recovery. BiQuoteMarketDataProvider alone maps those canonical subscriptions to and from BiQuote wire
+aliases. No browser-direct provider access is allowed. A CommercialFeedProvider or isolated MT5/DWX
+adapter may be added later behind the same MarketDataProvider contract with its own mapping.
 
 Do not:
 

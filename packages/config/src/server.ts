@@ -243,7 +243,9 @@ const engineEnvironmentSchema = infrastructureEnvironmentSchema
     MARKET_DATA_SYMBOLS: z.string().default(defaultMarketDataSymbols),
     BIQUOTE_HUB_URL: urlSchema.default("https://biquote.io/hubs/tick"),
     BIQUOTE_BASE_URL: urlSchema.default("https://biquote.io"),
-    MARKET_DATA_STALE_AFTER_MS: positiveMilliseconds.default(30_000),
+    MARKET_DATA_STALE_FOREX_MS: positiveMilliseconds.default(30_000),
+    MARKET_DATA_STALE_METAL_MS: positiveMilliseconds.default(30_000),
+    MARKET_DATA_STALE_INDEX_MS: positiveMilliseconds.default(30_000),
     MARKET_DATA_FUTURE_TOLERANCE_MS: positiveMilliseconds.default(5_000),
     MARKET_DATA_INITIAL_RETRY_MS: positiveMilliseconds.default(1_000),
     MARKET_DATA_MAX_RETRY_MS: positiveMilliseconds.default(30_000),
@@ -360,7 +362,11 @@ export interface EngineConfig extends RuntimeConfig, InfrastructureConfig {
   readonly marketData: Readonly<{
     provider: "mock" | "biquote";
     symbols: readonly string[];
-    staleAfterMilliseconds: number;
+    staleAfterMillisecondsByAssetClass: Readonly<{
+      FOREX: number;
+      METAL: number;
+      INDEX: number;
+    }>;
     futureToleranceMilliseconds: number;
     initialRetryMilliseconds: number;
     maximumRetryMilliseconds: number;
@@ -470,7 +476,11 @@ export function loadEngineConfig(environment?: RawEnvironment): EngineConfig {
     marketData: Object.freeze({
       provider: parsed.MARKET_DATA_PROVIDER ?? "mock",
       symbols: Object.freeze(parsed.MARKET_DATA_SYMBOLS.split(",").map((symbol) => symbol.trim())),
-      staleAfterMilliseconds: parsed.MARKET_DATA_STALE_AFTER_MS,
+      staleAfterMillisecondsByAssetClass: Object.freeze({
+        FOREX: parsed.MARKET_DATA_STALE_FOREX_MS,
+        METAL: parsed.MARKET_DATA_STALE_METAL_MS,
+        INDEX: parsed.MARKET_DATA_STALE_INDEX_MS,
+      }),
       futureToleranceMilliseconds: parsed.MARKET_DATA_FUTURE_TOLERANCE_MS,
       initialRetryMilliseconds: parsed.MARKET_DATA_INITIAL_RETRY_MS,
       maximumRetryMilliseconds: parsed.MARKET_DATA_MAX_RETRY_MS,

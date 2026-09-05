@@ -26,8 +26,8 @@ export type MarketDataStateHandler = (status: MarketDataProviderStatus) => void;
 export interface MarketDataProvider {
   connect(): Promise<void>;
   disconnect(): Promise<void>;
-  subscribe(providerSymbols: readonly string[]): Promise<void>;
-  unsubscribe(providerSymbols: readonly string[]): Promise<void>;
+  subscribe(canonicalSymbols: readonly string[]): Promise<void>;
+  unsubscribe(canonicalSymbols: readonly string[]): Promise<void>;
   onTick(handler: MarketDataTickHandler): () => void;
   onStateChange(handler: MarketDataStateHandler): () => void;
   status(): MarketDataProviderStatus;

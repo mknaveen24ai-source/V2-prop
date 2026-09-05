@@ -30,9 +30,17 @@ const marketDataProvider =
         clock,
       })
     : new MockMarketDataProvider();
+const staleAfterMillisecondsBySymbol = Object.freeze(
+  Object.fromEntries(
+    symbolRegistry.entries.map((entry) => [
+      entry.canonicalSymbol,
+      config.marketData.staleAfterMillisecondsByAssetClass[entry.assetClass],
+    ]),
+  ),
+);
 const quoteStore = new QuoteStore({
   canonicalSymbols: symbolRegistry.entries.map((entry) => entry.canonicalSymbol),
-  staleAfterMilliseconds: config.marketData.staleAfterMilliseconds,
+  staleAfterMillisecondsBySymbol,
   futureToleranceMilliseconds: config.marketData.futureToleranceMilliseconds,
   maximumSpreadBasisPoints: config.marketData.maximumSpreadBasisPoints,
   maximumJumpBasisPoints: config.marketData.maximumJumpBasisPoints,
@@ -45,7 +53,6 @@ const marketData = new EngineMarketData({
   clock,
   initialRetryMilliseconds: config.marketData.initialRetryMilliseconds,
   maximumRetryMilliseconds: config.marketData.maximumRetryMilliseconds,
-  staleAfterMilliseconds: config.marketData.staleAfterMilliseconds,
 });
 const runtime = new EngineRuntime(
   config.instanceId,

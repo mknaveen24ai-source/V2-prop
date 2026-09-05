@@ -301,7 +301,9 @@ describe("Engine runtime lifecycle", () => {
       configuredCanonicalSymbols: registry.entries.map((entry) => entry.canonicalSymbol),
       quoteStore: new QuoteStore({
         canonicalSymbols: registry.entries.map((entry) => entry.canonicalSymbol),
-        staleAfterMilliseconds: 30_000,
+        staleAfterMillisecondsBySymbol: Object.fromEntries(
+          registry.entries.map((entry) => [entry.canonicalSymbol, 30_000]),
+        ),
         futureToleranceMilliseconds: 5_000,
         maximumSpreadBasisPoints: "100",
         maximumJumpBasisPoints: "1000",
@@ -309,7 +311,6 @@ describe("Engine runtime lifecycle", () => {
       clock,
       initialRetryMilliseconds: 1_000,
       maximumRetryMilliseconds: 30_000,
-      staleAfterMilliseconds: 30_000,
     });
     const runtime = new EngineRuntime(
       "engine-no-db-per-tick",
@@ -364,7 +365,9 @@ describe("Engine runtime lifecycle", () => {
       configuredCanonicalSymbols: registry.entries.map((entry) => entry.canonicalSymbol),
       quoteStore: new QuoteStore({
         canonicalSymbols: registry.entries.map((entry) => entry.canonicalSymbol),
-        staleAfterMilliseconds: 30_000,
+        staleAfterMillisecondsBySymbol: Object.fromEntries(
+          registry.entries.map((entry) => [entry.canonicalSymbol, 30_000]),
+        ),
         futureToleranceMilliseconds: 5_000,
         maximumSpreadBasisPoints: "100",
         maximumJumpBasisPoints: "1000",
@@ -372,7 +375,6 @@ describe("Engine runtime lifecycle", () => {
       clock,
       initialRetryMilliseconds: 1_000,
       maximumRetryMilliseconds: 30_000,
-      staleAfterMilliseconds: 30_000,
       onAcceptedTick: async () => {
         acceptedCount += 1;
         if (acceptedCount > 2) await tickGate;

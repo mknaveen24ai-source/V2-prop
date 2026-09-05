@@ -42,7 +42,11 @@ describe("typed runtime configuration", () => {
       ownershipMode: "SINGLE",
       marketData: {
         provider: "mock",
-        staleAfterMilliseconds: 30_000,
+        staleAfterMillisecondsByAssetClass: {
+          FOREX: 30_000,
+          METAL: 30_000,
+          INDEX: 30_000,
+        },
         futureToleranceMilliseconds: 5_000,
       },
     });
@@ -79,6 +83,17 @@ describe("typed runtime configuration", () => {
       },
     });
     expect(config.marketData.symbols).toHaveLength(30);
+  });
+
+  it("loads independently tunable market-data staleness thresholds by asset class", () => {
+    expect(
+      loadEngineConfig({
+        ...BASE_ENVIRONMENT,
+        MARKET_DATA_STALE_FOREX_MS: "10000",
+        MARKET_DATA_STALE_METAL_MS: "20000",
+        MARKET_DATA_STALE_INDEX_MS: "40000",
+      }).marketData.staleAfterMillisecondsByAssetClass,
+    ).toEqual({ FOREX: 10_000, METAL: 20_000, INDEX: 40_000 });
   });
 
   it("requires an explicit non-mock production provider and validates symbol config", () => {

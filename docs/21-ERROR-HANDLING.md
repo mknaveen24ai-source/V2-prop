@@ -3604,3 +3604,14 @@ returns `X-Request-Id`. Reusable public mappings distinguish validation, authent
 rate-limit, security-coordination, conflict, and unknown failures. Unknown exceptions become a fixed
 internal error and never serialize stacks, SQL, constraint names, credentials, token material, TOTP
 secrets, or private KYC storage paths.
+
+## Day 31 Orders error boundary
+
+The internal order application boundary uses the existing canonical concepts:
+`ENGINE_UNAVAILABLE`, `ACCOUNT_NOT_ACTIVE`/`ACCOUNT_LOCKED`, `SYMBOL_NOT_TRADABLE`,
+`FEED_UNAVAILABLE`, `INVALID_ORDER`, `IDEMPOTENCY_KEY_CONFLICT`, `ORDER_NOT_FOUND` and
+`ORDER_NOT_PENDING`. Identical `clientCommandId` replay returns the durable order; a different
+semantic payload returns `IDEMPOTENCY_KEY_CONFLICT`, even while current market data is unavailable.
+Only genuinely new commands require current runtime/feed readiness. PostgreSQL/provider
+implementation errors are normalized to typed safe failures and never escape as raw driver,
+Drizzle, BiQuote or SignalR data.

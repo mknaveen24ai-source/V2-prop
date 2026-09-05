@@ -34,6 +34,7 @@ export interface EngineRuntimeStatus {
   readonly accountCount: number;
   readonly positionCount: number;
   readonly pendingOrderCount: number;
+  readonly acceptedOrderCount: number;
   readonly symbolCount: number;
   readonly reconciliationIssues: readonly EngineReconciliationIssue[];
 }
@@ -82,6 +83,7 @@ export class EngineRuntime {
       accountCount: this.#hotState?.accountCount ?? 0,
       positionCount: this.#hotState?.positionCount ?? 0,
       pendingOrderCount: this.#hotState?.pendingOrderCount ?? 0,
+      acceptedOrderCount: this.#hotState?.acceptedOrderCount ?? 0,
       symbolCount: this.#hotState?.symbols.length ?? 0,
       reconciliationIssues: this.#reconciliationIssues,
     });
@@ -92,10 +94,40 @@ export class EngineRuntime {
     operation: (account: HydratedTradingAccount) => Promise<Result>,
   ): Promise<Result> {
     this.#assertAcceptingCommands();
-    const account = this.#hotState?.requireAccount(accountId);
-    if (account === undefined)
-      throw new EngineRuntimeUnavailableError("Engine hot state is absent");
-    const result = this.#commands.run(accountId, () => operation(account));
+    return this.#executeSerializedAccountCommand(accountId, () => {
+      this.#assertAcceptingCommands();
+      const account = this.#hotState?.requireAccount(accountId);
+      if (account === undefined) {
+        throw new EngineRuntimeUnavailableError("Engine hot state is absent");
+      }
+      return operation(account);
+    });
+  }
+
+  executeReplaySafeAccountCommand<Result>(
+    accountId: string,
+    operation: (
+      account: HydratedTradingAccount,
+      assertReadyForNewCommand: () => void,
+    ) => Promise<Result>,
+  ): Promise<Result> {
+    this.#assertReplayAvailable();
+    return this.#executeSerializedAccountCommand(accountId, () => {
+      this.#assertReplayAvailable();
+      const account = this.#hotState?.requireAccount(accountId);
+      if (account === undefined) {
+        throw new EngineRuntimeUnavailableError("Engine hot state is absent");
+      }
+      return operation(account, () => this.#assertAcceptingCommands());
+    });
+  }
+
+  #executeSerializedAccountCommand<Result>(
+    accountId: string,
+    operation: () => Promise<Result>,
+  ): Promise<Result> {
+    this.#hotState?.requireAccount(accountId);
+    const result = this.#commands.run(accountId, operation);
     const settlement = result.then(
       () => undefined,
       () => undefined,
@@ -103,6 +135,15 @@ export class EngineRuntime {
     this.#inFlightAccountCommands.add(settlement);
     void settlement.then(() => this.#inFlightAccountCommands.delete(settlement));
     return result;
+  }
+
+  synchronizeMarketDataRequirements(): void {
+    const hotState = this.#hotState;
+    if (hotState === null) throw new EngineRuntimeUnavailableError("Engine hot state is absent");
+    this.marketData.updateRequiredSymbols(hotState.symbols);
+    if (this.#phase === "READY" && !this.marketData.isReady()) {
+      this.#phase = "WAITING_FOR_MARKET_DATA";
+    }
   }
 
   async start(): Promise<EngineRuntimeStatus> {
@@ -203,6 +244,16 @@ export class EngineRuntime {
   #assertAcceptingCommands(): void {
     if (this.#phase !== "READY" || !this.#databaseHealthy || !this.marketData.isReady()) {
       throw new EngineRuntimeUnavailableError("Engine is not ready to accept account commands");
+    }
+  }
+
+  #assertReplayAvailable(): void {
+    if (
+      (this.#phase !== "READY" && this.#phase !== "WAITING_FOR_MARKET_DATA") ||
+      !this.#databaseHealthy ||
+      !this.#ownershipAcquired
+    ) {
+      throw new EngineRuntimeUnavailableError("Engine cannot safely serve durable replay");
     }
   }
 }

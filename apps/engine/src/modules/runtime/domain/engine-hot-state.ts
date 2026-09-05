@@ -28,6 +28,19 @@ export interface HydratedPendingOrder {
   readonly version: bigint;
 }
 
+export interface HydratedAcceptedOrder {
+  readonly id: string;
+  readonly tradingAccountId: string;
+  readonly orderType: "MARKET";
+  readonly side: "BUY" | "SELL";
+  readonly symbol: string;
+  readonly requestedVolume: string;
+  readonly requestedPrice: null;
+  readonly stopLoss: string | null;
+  readonly takeProfit: string | null;
+  readonly version: bigint;
+}
+
 export interface HydratedDailyRiskState {
   readonly brokerTradingDay: string;
   readonly referenceBalance: string;
@@ -64,6 +77,7 @@ export interface HydratedTradingAccount {
   readonly nextEventSequence: bigint;
   readonly positions: readonly HydratedPosition[];
   readonly pendingOrders: readonly HydratedPendingOrder[];
+  readonly acceptedOrders: readonly HydratedAcceptedOrder[];
   readonly dailyRiskState: HydratedDailyRiskState | null;
   readonly drawdownState: HydratedDrawdownState | null;
 }
@@ -77,7 +91,12 @@ export class EngineHotStateError extends Error {
   override readonly name = "EngineHotStateError";
 
   constructor(
-    readonly code: "DUPLICATE_ACCOUNT_OWNER" | "ACCOUNT_NOT_OWNED",
+    readonly code:
+      | "DUPLICATE_ACCOUNT_OWNER"
+      | "ACCOUNT_NOT_OWNED"
+      | "DUPLICATE_PENDING_ORDER"
+      | "PENDING_ORDER_ACCOUNT_MISMATCH"
+      | "DUPLICATE_ACCEPTED_ORDER",
     message: string,
   ) {
     super(message);
@@ -88,7 +107,12 @@ export class EngineHotState {
   readonly hydratedAt: Date;
   readonly #accounts = new Map<string, HydratedTradingAccount>();
   readonly #positionAccount = new Map<string, string>();
-  readonly #pendingOrderAccount = new Map<string, string>();
+  readonly #pendingOrders = new Map<string, HydratedPendingOrder>();
+  readonly #pendingOrdersByAccount = new Map<string, Map<string, HydratedPendingOrder>>();
+  readonly #pendingOrdersBySymbol = new Map<string, Map<string, HydratedPendingOrder>>();
+  readonly #acceptedOrders = new Map<string, HydratedAcceptedOrder>();
+  readonly #acceptedOrdersByAccount = new Map<string, Map<string, HydratedAcceptedOrder>>();
+  readonly #acceptedOrdersBySymbol = new Map<string, Map<string, HydratedAcceptedOrder>>();
   readonly #symbolAccounts = new Map<string, Set<string>>();
 
   constructor(snapshot: EngineHydrationSnapshot) {
@@ -101,13 +125,17 @@ export class EngineHotState {
         );
       }
       this.#accounts.set(account.id, account);
+      this.#pendingOrdersByAccount.set(account.id, new Map());
+      this.#acceptedOrdersByAccount.set(account.id, new Map());
       for (const position of account.positions) {
         this.#positionAccount.set(position.id, account.id);
         this.#indexSymbol(position.symbol, account.id);
       }
       for (const order of account.pendingOrders) {
-        this.#pendingOrderAccount.set(order.id, account.id);
-        this.#indexSymbol(order.symbol, account.id);
+        this.#indexPendingOrder(order);
+      }
+      for (const order of account.acceptedOrders) {
+        this.#indexAcceptedOrder(order);
       }
     }
   }
@@ -121,7 +149,11 @@ export class EngineHotState {
   }
 
   get pendingOrderCount(): number {
-    return this.#pendingOrderAccount.size;
+    return this.#pendingOrders.size;
+  }
+
+  get acceptedOrderCount(): number {
+    return this.#acceptedOrders.size;
   }
 
   get symbols(): readonly string[] {
@@ -148,7 +180,108 @@ export class EngineHotState {
   }
 
   accountIdForPendingOrder(orderId: string): string | undefined {
-    return this.#pendingOrderAccount.get(orderId);
+    return this.#pendingOrders.get(orderId)?.tradingAccountId;
+  }
+
+  getPendingOrder(orderId: string): HydratedPendingOrder | undefined {
+    return this.#pendingOrders.get(orderId);
+  }
+
+  pendingOrdersForAccount(accountId: string): readonly HydratedPendingOrder[] {
+    return Object.freeze([...(this.#pendingOrdersByAccount.get(accountId)?.values() ?? [])]);
+  }
+
+  pendingOrdersForSymbol(symbol: string): readonly HydratedPendingOrder[] {
+    return Object.freeze([...(this.#pendingOrdersBySymbol.get(symbol)?.values() ?? [])]);
+  }
+
+  getAcceptedOrder(orderId: string): HydratedAcceptedOrder | undefined {
+    return this.#acceptedOrders.get(orderId);
+  }
+
+  acceptedOrdersForAccount(accountId: string): readonly HydratedAcceptedOrder[] {
+    return Object.freeze([...(this.#acceptedOrdersByAccount.get(accountId)?.values() ?? [])]);
+  }
+
+  acceptedOrdersForSymbol(symbol: string): readonly HydratedAcceptedOrder[] {
+    return Object.freeze([...(this.#acceptedOrdersBySymbol.get(symbol)?.values() ?? [])]);
+  }
+
+  outstandingAcceptedOrders(): readonly HydratedAcceptedOrder[] {
+    // Day 31 reconstructs durable ACCEPTED MARKET intent; Day 32 consumes it into execution.
+    return Object.freeze([...this.#acceptedOrders.values()]);
+  }
+
+  addPendingOrder(order: HydratedPendingOrder): void {
+    const account = this.requireAccount(order.tradingAccountId);
+    const existing = this.#pendingOrders.get(order.id);
+    if (existing !== undefined) {
+      if (existing === order || this.#samePendingOrder(existing, order)) return;
+      throw new EngineHotStateError(
+        "DUPLICATE_PENDING_ORDER",
+        `Pending order ${order.id} already exists with different state`,
+      );
+    }
+
+    this.#indexPendingOrder(order);
+    this.#accounts.set(
+      account.id,
+      Object.freeze({
+        ...account,
+        pendingOrders: Object.freeze([...account.pendingOrders, order]),
+      }),
+    );
+  }
+
+  addAcceptedOrder(order: HydratedAcceptedOrder): void {
+    const account = this.requireAccount(order.tradingAccountId);
+    const existing = this.#acceptedOrders.get(order.id);
+    if (existing !== undefined) {
+      if (existing === order || this.#sameAcceptedOrder(existing, order)) return;
+      throw new EngineHotStateError(
+        "DUPLICATE_ACCEPTED_ORDER",
+        `Accepted order ${order.id} already exists with different state`,
+      );
+    }
+
+    this.#indexAcceptedOrder(order);
+    this.#accounts.set(
+      account.id,
+      Object.freeze({
+        ...account,
+        acceptedOrders: Object.freeze([...account.acceptedOrders, order]),
+      }),
+    );
+  }
+
+  removePendingOrder(orderId: string, accountId: string): HydratedPendingOrder | undefined {
+    const order = this.#pendingOrders.get(orderId);
+    if (order === undefined) return undefined;
+    if (order.tradingAccountId !== accountId) {
+      throw new EngineHotStateError(
+        "PENDING_ORDER_ACCOUNT_MISMATCH",
+        `Pending order ${orderId} does not belong to trading account ${accountId}`,
+      );
+    }
+
+    this.#pendingOrders.delete(orderId);
+    this.#pendingOrdersByAccount.get(accountId)?.delete(orderId);
+    const symbolOrders = this.#pendingOrdersBySymbol.get(order.symbol);
+    symbolOrders?.delete(orderId);
+    if (symbolOrders?.size === 0) this.#pendingOrdersBySymbol.delete(order.symbol);
+
+    const account = this.requireAccount(accountId);
+    this.#accounts.set(
+      accountId,
+      Object.freeze({
+        ...account,
+        pendingOrders: Object.freeze(
+          account.pendingOrders.filter((pendingOrder) => pendingOrder.id !== orderId),
+        ),
+      }),
+    );
+    this.#removeSymbolOwnerIfUnused(order.symbol, accountId);
+    return order;
   }
 
   accountIdsForSymbol(symbol: string): readonly string[] {
@@ -159,5 +292,90 @@ export class EngineHotState {
     const owners = this.#symbolAccounts.get(symbol) ?? new Set<string>();
     owners.add(accountId);
     this.#symbolAccounts.set(symbol, owners);
+  }
+
+  #indexPendingOrder(order: HydratedPendingOrder): void {
+    if (this.#pendingOrders.has(order.id)) {
+      throw new EngineHotStateError(
+        "DUPLICATE_PENDING_ORDER",
+        `Pending order ${order.id} was hydrated more than once`,
+      );
+    }
+    this.#pendingOrders.set(order.id, order);
+    const accountOrders =
+      this.#pendingOrdersByAccount.get(order.tradingAccountId) ??
+      new Map<string, HydratedPendingOrder>();
+    accountOrders.set(order.id, order);
+    this.#pendingOrdersByAccount.set(order.tradingAccountId, accountOrders);
+    const symbolOrders =
+      this.#pendingOrdersBySymbol.get(order.symbol) ?? new Map<string, HydratedPendingOrder>();
+    symbolOrders.set(order.id, order);
+    this.#pendingOrdersBySymbol.set(order.symbol, symbolOrders);
+    this.#indexSymbol(order.symbol, order.tradingAccountId);
+  }
+
+  #removeSymbolOwnerIfUnused(symbol: string, accountId: string): void {
+    const account = this.requireAccount(accountId);
+    const stillUsedByPosition = account.positions.some((position) => position.symbol === symbol);
+    const stillUsedByPendingOrder = this.pendingOrdersForSymbol(symbol).some(
+      (order) => order.tradingAccountId === accountId,
+    );
+    const stillUsedByAcceptedOrder = this.acceptedOrdersForSymbol(symbol).some(
+      (order) => order.tradingAccountId === accountId,
+    );
+    if (stillUsedByPosition || stillUsedByPendingOrder || stillUsedByAcceptedOrder) return;
+    const owners = this.#symbolAccounts.get(symbol);
+    owners?.delete(accountId);
+    if (owners?.size === 0) this.#symbolAccounts.delete(symbol);
+  }
+
+  #samePendingOrder(left: HydratedPendingOrder, right: HydratedPendingOrder): boolean {
+    return (
+      left.id === right.id &&
+      left.tradingAccountId === right.tradingAccountId &&
+      left.orderType === right.orderType &&
+      left.side === right.side &&
+      left.symbol === right.symbol &&
+      left.requestedVolume === right.requestedVolume &&
+      left.requestedPrice === right.requestedPrice &&
+      left.stopLoss === right.stopLoss &&
+      left.takeProfit === right.takeProfit &&
+      left.version === right.version
+    );
+  }
+
+  #indexAcceptedOrder(order: HydratedAcceptedOrder): void {
+    if (this.#acceptedOrders.has(order.id)) {
+      throw new EngineHotStateError(
+        "DUPLICATE_ACCEPTED_ORDER",
+        `Accepted order ${order.id} was hydrated more than once`,
+      );
+    }
+    this.#acceptedOrders.set(order.id, order);
+    const accountOrders =
+      this.#acceptedOrdersByAccount.get(order.tradingAccountId) ??
+      new Map<string, HydratedAcceptedOrder>();
+    accountOrders.set(order.id, order);
+    this.#acceptedOrdersByAccount.set(order.tradingAccountId, accountOrders);
+    const symbolOrders =
+      this.#acceptedOrdersBySymbol.get(order.symbol) ?? new Map<string, HydratedAcceptedOrder>();
+    symbolOrders.set(order.id, order);
+    this.#acceptedOrdersBySymbol.set(order.symbol, symbolOrders);
+    this.#indexSymbol(order.symbol, order.tradingAccountId);
+  }
+
+  #sameAcceptedOrder(left: HydratedAcceptedOrder, right: HydratedAcceptedOrder): boolean {
+    return (
+      left.id === right.id &&
+      left.tradingAccountId === right.tradingAccountId &&
+      left.orderType === right.orderType &&
+      left.side === right.side &&
+      left.symbol === right.symbol &&
+      left.requestedVolume === right.requestedVolume &&
+      left.requestedPrice === right.requestedPrice &&
+      left.stopLoss === right.stopLoss &&
+      left.takeProfit === right.takeProfit &&
+      left.version === right.version
+    );
   }
 }

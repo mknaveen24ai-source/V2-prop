@@ -11,6 +11,7 @@ import { describe, expect, it } from "vitest";
 import { QuoteStore } from "../domain/index.js";
 import {
   EngineMarketData,
+  TradableQuoteUnavailableError,
   type MarketDataScheduler,
   type ScheduledTask,
 } from "./engine-market-data.js";
@@ -152,6 +153,57 @@ async function emit(
 }
 
 describe("Engine market-data lifecycle", () => {
+  it("requires a fresh safe current-feed quote for the exact requested canonical symbol", async () => {
+    const clock = new MutableClock();
+    const provider = new MockMarketDataProvider();
+    const { marketData } = createMarketData(provider, clock);
+    await marketData.start([]);
+    expect(marketData.reconcile()).toBe(true);
+
+    expect(() => marketData.requireTradableQuote("NAS100")).toThrowError(
+      TradableQuoteUnavailableError,
+    );
+    await emit(provider, clock, "EURUSD");
+    expect(() => marketData.requireTradableQuote("NAS100")).toThrowError(
+      TradableQuoteUnavailableError,
+    );
+
+    await emit(provider, clock, "NAS100", "20000", "20000.1");
+    expect(marketData.requireTradableQuote("NAS100")).toMatchObject({
+      symbol: "NAS100",
+      feedInstanceId: "mock-1",
+    });
+    clock.advance(30_001);
+    expect(() => marketData.requireTradableQuote("NAS100")).toThrowError(
+      TradableQuoteUnavailableError,
+    );
+
+    provider.simulateRecovering();
+    expect(() => marketData.requireTradableQuote("NAS100")).toThrowError(
+      TradableQuoteUnavailableError,
+    );
+    provider.simulateReconnect();
+    expect(() => marketData.requireTradableQuote("NAS100")).toThrowError(
+      TradableQuoteUnavailableError,
+    );
+  });
+
+  it("rejects unsafe spread state at the order quote seam", async () => {
+    const clock = new MutableClock();
+    const provider = new MockMarketDataProvider();
+    const { marketData } = createMarketData(provider, clock);
+    await marketData.start([]);
+    await emit(provider, clock, "EURUSD", "1", "1.02");
+
+    try {
+      marketData.requireTradableQuote("EURUSD");
+      expect.fail("abnormal spread must not be tradable");
+    } catch (error: unknown) {
+      expect(error).toBeInstanceOf(TradableQuoteUnavailableError);
+      expect((error as TradableQuoteUnavailableError).reason).toBe("UNSAFE_SPREAD");
+    }
+  });
+
   it("requires fresh quotes only for symbols used by hydrated positions/orders", async () => {
     const clock = new MutableClock();
     const provider = new MockMarketDataProvider();

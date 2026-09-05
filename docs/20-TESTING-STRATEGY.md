@@ -6065,3 +6065,20 @@ request IDs, safe Zod errors, CORS, CSRF/Origin, domain policy boundaries, Argon
 Trader auth lifecycle, Admin password-plus-2FA, Redis fail-closed behavior, recovery-code and refresh
 races, expiry/revocation/token-version checks, and scope-bound reauth proofs. Existing Day 14–18,
 multi-account, KYC, payout, Trader identity, and Admin identity PostgreSQL suites remain regressions.
+
+## Day 31 Orders verification coverage
+
+Deterministic domain/application tests cover MARKET/LIMIT/STOP structure, decimal failures,
+canonical-symbol enforcement, requested-symbol quote absence/staleness/disconnect/degraded spread,
+same-payload replay, conflicting command reuse, account serialization, independent accounts,
+durable-before-hot failure behavior and idempotent pending cancellation. Queued commands recheck
+runtime and requested-symbol readiness when they reach the front. Replay-safe serialized tests also
+prove that stale/disconnected market data cannot block identical durable replay or conflict
+detection, while a new command remains rejected.
+
+The isolated PostgreSQL suite proves canonical initial rows, the account/client-command unique race,
+single-version cancellation, rollback, zero Position/TradeExecution creation and restart hydration.
+Restart coverage verifies distinct pending and accepted-MARKET recovery indexes, accepted-order Day
+32 discovery, required-symbol market wait and same-row replay after explicit reconciliation returns
+READY. Production-wired feed recovery coverage proves stale pending replay without a second row. No
+test wires live tick triggering or fills in Day 31.

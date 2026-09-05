@@ -45,6 +45,7 @@ export function createHydratedAccountFixture(id: string): HydratedTradingAccount
         version: 0n,
       },
     ],
+    acceptedOrders: [],
     dailyRiskState: {
       brokerTradingDay: "2026-09-02",
       referenceBalance: "100000",

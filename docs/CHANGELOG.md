@@ -1508,3 +1508,19 @@ The changelog should allow a developer or operator to understand how PropFirm V2
   Redis. Broker trading-day and `BROKER_TIME_ZONE` semantics are unchanged by provider timestamps.
 - Added a pre-production gate for commercial prop-firm usage, authenticated-trader display,
   redistribution, provider rate/subscription policy, permanent pricing and SLA/support verification.
+
+## 2026-09-05 — Day 31 Engine orders
+
+- Added the internal Engine orders domain/application/PostgreSQL boundary for canonical
+  MARKET/LIMIT/STOP intake, Decimal-safe validation, per-account serialization and exact
+  `clientCommandId` replay/conflict behavior.
+- Added requested-symbol current-feed quote enforcement even when global Engine readiness does not
+  require that symbol; provider aliases remain confined to the adapter boundary.
+- Added durable pending-order creation/cancellation with account/symbol hot indexes, version-safe
+  idempotent cancellation, dynamic required-symbol coordination and restart reconstruction tests.
+- Made durable replay/conflict lookup market-data-independent inside the existing per-account
+  serializer, while preserving full readiness checks for new commands and shutdown drain safety.
+- Added restart-reconstructable accepted-MARKET ID/account/symbol indexes and a Day 32 discovery
+  seam; accepted symbols now participate in required-market-data readiness without executing fills.
+- MARKET stops at `ACCEPTED`; LIMIT/STOP stop at `PENDING`. No Position, TradeExecution, fill,
+  live-risk, realtime or frontend behavior was added. No migration was added.

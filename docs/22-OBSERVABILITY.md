@@ -4353,3 +4353,10 @@ without guessing what happened.
 all startup, ownership, hydration, reconciliation, market-wait, failure and draining phases return
 503. `GET /version` exposes only service name and application version. Readiness responses expose the
 phase but no credentials, account identifiers or dependency versions.
+
+## Day 31 Orders observability
+
+The internal order service exposes bounded process statistics for created orders, rejected
+commands, pending orders created, pending orders cancelled and duplicate commands. These counters
+carry no account/order/client-command labels and are not durable business truth. Day 31 adds no
+per-tick logs, traces, PostgreSQL work, Redis work or telemetry exporter dependency.

@@ -2041,3 +2041,18 @@ correct data
 must exist before the platform can be considered production-ready.
 
 The frontend can be polished continuously, but it must never become the source of truth for business behavior.
+
+## Day 31 implementation checkpoint — Orders only
+
+The Engine now owns internal MARKET/LIMIT/STOP command validation, per-account serialized durable
+order creation, exact `clientCommandId` replay/conflict behavior, requested-canonical-symbol quote
+safety, pending account/symbol indexes, cancellation and restart reconstruction. Durable replay is
+served inside the account serializer even when market data is unavailable; new commands remain
+fully gated. MARKET ends at `ACCEPTED` and its outstanding intent is restart-reconstructed in
+separate accepted-order indexes for Day 32 discovery; LIMIT and STOP end at `PENDING`. All active
+position/pending/accepted symbol references participate in readiness. The existing
+18-migration/80-table schema is unchanged.
+
+Day 32 remains responsible for accepted/pending execution, Position and TradeExecution creation,
+bid/ask pricing, spread/slippage/commission/margin and final fill-time risk checks. Days 33–34 live
+risk, realtime and frontend work are also not part of this checkpoint.

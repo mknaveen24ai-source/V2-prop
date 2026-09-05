@@ -5510,3 +5510,20 @@ who owns it?
 what may it import?
 what must it not know?
 how is it tested?
+
+## Day 31 Orders placement
+
+`apps/engine/src/modules/orders/domain` owns provider-neutral order command validation and the
+Day 31 state-transition policy. `application` owns serialized placement/cancellation, idempotent
+replay and hot-state coordination through ports. Durable replay enters the existing per-account
+serializer before market-data readiness, while new commands pass the full runtime/feed gate inside
+that same queue. `infrastructure` owns the PostgreSQL implementation against the existing `orders`
+table. Shared runtime hot state keeps distinct pending-order and outstanding accepted-MARKET
+representations indexed by account and symbol; market-data exposes only a canonical
+`requireTradableQuote(symbol)` seam, never QuoteStore, BiQuote or SignalR internals.
+
+No public trader transport is added in Day 31. MARKET orders stop at `ACCEPTED`, LIMIT/STOP orders
+stop at `PENDING`, and execution/positions remain the Day 32 module boundary.
+Startup reconstructs outstanding `ACCEPTED` MARKET intent for Day 32 discovery without executing or
+removing it, and its symbols participate in market-data readiness alongside positions and pending
+orders.

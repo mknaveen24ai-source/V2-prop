@@ -505,7 +505,7 @@ Business code has zero direct dependency on real vendor SDKs.
 
 Goal
 
-Make the Engine completely testable before MT5.
+Make the Engine completely testable before live provider integration.
 
 Mock Scenarios
 
@@ -1223,21 +1223,22 @@ bounce handling;
 
 rate limits.
 
-40. Phase 37 — MT5 / DWX Integration
+40. Phase 37 — BiQuote Live Market Data Integration
 
 Goal
 
-Replace/augment mock market provider with MT5/DWX provider.
+Add the selected BiQuoteMarketDataProvider while retaining the deterministic mock provider and the
+generic MarketDataProvider boundary.
 
 Host
 
-Separate trading VM/VPS
+Engine server-side outbound SignalR connection
 
 Flow
 
-MT5
-→ DWX
-→ adapter
+BiQuote
+→ SignalR
+→ BiQuote adapter
 → normalized market data
 → Engine
 
@@ -1256,6 +1257,9 @@ sessions;
 commission;
 
 swap;
+
+No browser-direct provider connection. MT5/DWX remains an optional future adapter and is not launch
+infrastructure.
 
 timestamps;
 
@@ -1460,9 +1464,9 @@ reverse proxy/load balancer
 monitoring
 secrets
 
-Later/alongside:
+Provider connectivity:
 
-MT5/DWX host
+Engine outbound HTTPS/SignalR to BiQuote
 
 52. Phase 49 — Production Migration / Seed
 
@@ -1812,7 +1816,7 @@ Start with:
 9. Build challenge account lifecycle
 10. Build auth/session foundation
 
-Do not start MT5 yet.
+Do not start a live provider in the first development sprint.
 
 71. Recommended Second Development Sprint
 
@@ -1873,7 +1877,7 @@ Do not start MT5 yet.
 3. Real storage
 4. Real email
 5. Economic calendar
-6. MT5/DWX integration
+6. BiQuote live market-data integration
 7. Observability
 8. Performance testing
 9. Incident drills
@@ -2004,7 +2008,7 @@ COMPETITIONS
 ↓
 REAL PROVIDERS
 ↓
-MT5
+OPTIONAL FUTURE MT5/DWX ADAPTER
 ↓
 OBSERVABILITY
 ↓

@@ -213,7 +213,7 @@ A provider replacement must not require rewriting domain logic.
                                       │
                          ┌────────────▼─────────────────┐
                          │ MarketDataProvider           │
-                         │ Mock → MT5/DWX → other feed  │
+                         │ Mock / BiQuote / future feed │
                          └──────────────────────────────┘
 
        ┌─────────────────────┐           ┌─────────────────────┐
@@ -703,8 +703,9 @@ Initial examples:
 
 MarketDataProvider
 ├── MockMarketDataProvider
-├── Mt5DwxMarketDataProvider [later]
-└── CommercialFeedProvider [later]
+├── BiQuoteMarketDataProvider [selected live]
+├── CommercialFeedProvider [future]
+└── Mt5DwxMarketDataProvider [optional future]
 
 PaymentProvider
 ├── MockPaymentProvider
@@ -1110,7 +1111,8 @@ providerTimestamp
 receivedTimestamp
 sequence/provider-id if available
 
-Do not pass raw MT5/DWX payload structures throughout the Engine.
+Do not pass raw BiQuote/SignalR payload structures throughout the Engine. The adapter validates and
+maps them to provider-neutral NormalizedTick values first.
 
 15. Development Market Data
 
@@ -1138,17 +1140,19 @@ delayed/out-of-order tick testing.
 
 MT5 is not required on the developer workstation for normal application development.
 
-16. Future MT5 Integration
+16. Selected Live BiQuote Integration
 
-Later production integration:
+Initial live integration:
 
-MT5
-→ DWX / bridge
-→ Mt5DwxMarketDataProvider
+BiQuote
+→ SignalR
+→ BiQuoteMarketDataProvider
 → normalized market events
 → Engine
 
-MT5/Wine should run on a separate trading VM/VPS/service host.
+The Engine owns the outbound server-side connection, desired subscriptions, freshness and recovery.
+No browser-direct provider access is allowed. A CommercialFeedProvider or isolated MT5/DWX adapter
+may be added later behind the same MarketDataProvider contract.
 
 Do not:
 
@@ -2043,8 +2047,8 @@ Private services
 ├── PostgreSQL
 └── Redis
 
-Separate Trading VM/VPS
-└── MT5 + Wine + DWX/bridge [later]
+Outbound provider connection
+└── engine → HTTPS/SignalR → biquote.io
 
 Exact managed GCP services may change based on cost/credits and operational simplicity.
 
@@ -2114,7 +2118,7 @@ Worker,
 
 provider credentials,
 
-MT5/DWX bridge.
+optional future MT5/DWX bridge.
 
 Admin UI may be public over HTTPS but protected by strong authentication and rate limiting.
 
@@ -2878,7 +2882,7 @@ separate Engine
 separate Worker
 real payment providers
 economic calendar provider
-separate MT5/DWX trading host when enabled
+outbound BiQuote SignalR connectivity from Engine
 
 Stage 4 — Scale Only When Proven Necessary
 
@@ -2961,7 +2965,7 @@ Use this order after architecture approval:
 17. Real provider integrations
 18. Production deployment/reconciliation hardening
 
-Do not start real MT5 integration before the Mock provider + Engine/Risk rule suite is deterministic.
+Do not start live provider integration before the Mock provider + Engine/Risk rule suite is deterministic.
 
 81. Relationship to Later Documents
 

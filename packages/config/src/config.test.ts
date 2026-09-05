@@ -23,6 +23,7 @@ const PRODUCTION_ENVIRONMENT = {
   ADMIN_JWT_SECRET: encoded("production-admin-jwt-key-material-v1"),
   SUPPORT_JWT_SECRET: encoded("production-support-jwt-key-material-v1"),
   ADMIN_TOTP_ENCRYPTION_KEY: encoded("production-admin-totp-key-v1!!!!"),
+  MARKET_DATA_PROVIDER: "biquote",
 } satisfies RawEnvironment;
 
 const DATABASE_TOOLING_ENVIRONMENT = {
@@ -39,6 +40,11 @@ describe("typed runtime configuration", () => {
       port: LOCAL_PORTS.engine,
       instanceId: "engine-local",
       ownershipMode: "SINGLE",
+      marketData: {
+        provider: "mock",
+        staleAfterMilliseconds: 30_000,
+        futureToleranceMilliseconds: 5_000,
+      },
     });
     expect(loadWorkerConfig(BASE_ENVIRONMENT).serviceName).toBe("worker");
   });
@@ -56,6 +62,46 @@ describe("typed runtime configuration", () => {
     expect(() =>
       loadEngineConfig({ ...BASE_ENVIRONMENT, ENGINE_OWNERSHIP_MODE: "SHARDED" }),
     ).toThrow("Invalid engine configuration: ENGINE_OWNERSHIP_MODE");
+  });
+
+  it("loads explicit BiQuote configuration and the exact launch universe", () => {
+    const config = loadEngineConfig({
+      ...BASE_ENVIRONMENT,
+      MARKET_DATA_PROVIDER: "biquote",
+      BIQUOTE_HUB_URL: "https://market.example.test/hubs/tick",
+      BIQUOTE_BASE_URL: "https://market.example.test",
+    });
+    expect(config.marketData).toMatchObject({
+      provider: "biquote",
+      biquote: {
+        hubUrl: "https://market.example.test/hubs/tick",
+        baseUrl: "https://market.example.test",
+      },
+    });
+    expect(config.marketData.symbols).toHaveLength(30);
+  });
+
+  it("requires an explicit non-mock production provider and validates symbol config", () => {
+    expect(() =>
+      loadEngineConfig({
+        ...PRODUCTION_ENVIRONMENT,
+        ENGINE_INSTANCE_ID: "engine-production-1",
+        MARKET_DATA_PROVIDER: undefined,
+      }),
+    ).toThrow("Invalid engine configuration: MARKET_DATA_PROVIDER");
+    expect(() =>
+      loadEngineConfig({
+        ...PRODUCTION_ENVIRONMENT,
+        ENGINE_INSTANCE_ID: "engine-production-1",
+        MARKET_DATA_PROVIDER: "mock",
+      }),
+    ).toThrow("Invalid engine configuration: MARKET_DATA_PROVIDER");
+    expect(() =>
+      loadEngineConfig({ ...BASE_ENVIRONMENT, MARKET_DATA_SYMBOLS: "EURUSD,EURUSD" }),
+    ).toThrow("Invalid engine configuration: MARKET_DATA_SYMBOLS");
+    expect(() =>
+      loadEngineConfig({ ...BASE_ENVIRONMENT, MARKET_DATA_SYMBOLS: "EURUSD,BTCUSD" }),
+    ).toThrow("Invalid engine configuration: MARKET_DATA_SYMBOLS");
   });
 
   it("exposes only public frontend configuration", () => {

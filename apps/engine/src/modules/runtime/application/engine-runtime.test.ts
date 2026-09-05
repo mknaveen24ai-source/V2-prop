@@ -1,14 +1,18 @@
 import { describe, expect, it } from "vitest";
+import { createLaunchSymbolRegistry, MockMarketDataProvider } from "@propfirm/providers";
+import { SystemClock } from "@propfirm/shared/time";
+import { EngineMarketData, QuoteStore } from "../../market-data/index.js";
 import { createHydratedAccountFixture } from "../domain/engine-hot-state.fixture.js";
 import { EngineRuntime, EngineRuntimeUnavailableError } from "./engine-runtime.js";
 import type {
   EngineHydrationRepository,
+  EngineMarketDataPort,
   EngineOwnershipPort,
-  MarketDataReadinessPort,
 } from "./ports.js";
 
 class RepositoryStub implements EngineHydrationRepository {
   loadCount = 0;
+  pingCount = 0;
   healthy = true;
 
   constructor(private readonly accounts = [createHydratedAccountFixture("account-1")]) {}
@@ -19,6 +23,7 @@ class RepositoryStub implements EngineHydrationRepository {
   }
 
   ping() {
+    this.pingCount += 1;
     return Promise.resolve(this.healthy);
   }
 }
@@ -40,11 +45,40 @@ class OwnershipStub implements EngineOwnershipPort {
   }
 }
 
-class MarketDataStub implements MarketDataReadinessPort {
+class MarketDataStub implements EngineMarketDataPort {
   ready = false;
+  readonly requiredSymbols: string[] = [];
+  stopAcceptingCount = 0;
+  stopCount = 0;
+  stateHandler: (() => void) | undefined;
+
+  start(requiredSymbols: readonly string[]) {
+    this.requiredSymbols.push(...requiredSymbols);
+    return Promise.resolve();
+  }
 
   isReady() {
     return this.ready;
+  }
+
+  reconcile() {
+    return this.ready;
+  }
+
+  onStateChange(handler: () => void) {
+    this.stateHandler = handler;
+    return () => {
+      this.stateHandler = undefined;
+    };
+  }
+
+  stopAccepting() {
+    this.stopAcceptingCount += 1;
+  }
+
+  stop() {
+    this.stopCount += 1;
+    return Promise.resolve();
   }
 }
 
@@ -65,6 +99,7 @@ describe("Engine runtime lifecycle", () => {
     });
     expect(runtime.hotState?.requireAccount("account-1").balance).toBe("100100");
     expect(runtime.hotState?.accountIdsForSymbol("EURUSD")).toEqual(["account-1"]);
+    expect(marketData.requiredSymbols).toEqual(["EURUSD", "GBPUSD"]);
     expect(repository.loadCount).toBe(1);
 
     marketData.ready = true;
@@ -74,14 +109,21 @@ describe("Engine runtime lifecycle", () => {
     expect(repository.loadCount).toBe(1);
   });
 
-  it("becomes ready without market data when there are no owned accounts", async () => {
+  it("requires a connected market provider even when there are no owned accounts", async () => {
+    const marketData = new MarketDataStub();
     const runtime = new EngineRuntime(
       "engine-empty",
       new RepositoryStub([]),
       new OwnershipStub(),
-      new MarketDataStub(),
+      marketData,
     );
-    expect(await runtime.start()).toMatchObject({ phase: "READY", ready: true, accountCount: 0 });
+    expect(await runtime.start()).toMatchObject({
+      phase: "WAITING_FOR_MARKET_DATA",
+      ready: false,
+      accountCount: 0,
+    });
+    marketData.ready = true;
+    expect(await runtime.refreshReadiness()).toMatchObject({ phase: "READY", ready: true });
   });
 
   it("fails closed when ownership is held by another Engine", async () => {
@@ -150,6 +192,8 @@ describe("Engine runtime lifecycle", () => {
     await command;
     expect(await stopped).toMatchObject({ phase: "STOPPED", ready: false });
     expect(ownership.releaseCount).toBe(1);
+    expect(marketData.stopAcceptingCount).toBeGreaterThan(0);
+    expect(marketData.stopCount).toBe(1);
     expect(runtime.hotState).toBeNull();
     expect(events).toEqual([
       "command-started",
@@ -244,5 +288,145 @@ describe("Engine runtime lifecycle", () => {
     await expect(second).resolves.toBe("second");
     expect(events).toEqual(["first-start", "first-end", "second-start"]);
     await stopped;
+  });
+
+  it("does not query the hydration repository for each accepted market tick", async () => {
+    const repository = new RepositoryStub();
+    const provider = new MockMarketDataProvider();
+    const registry = createLaunchSymbolRegistry();
+    const clock = new SystemClock();
+    const marketData = new EngineMarketData({
+      provider,
+      registry,
+      configuredCanonicalSymbols: registry.entries.map((entry) => entry.canonicalSymbol),
+      quoteStore: new QuoteStore({
+        canonicalSymbols: registry.entries.map((entry) => entry.canonicalSymbol),
+        staleAfterMilliseconds: 30_000,
+        futureToleranceMilliseconds: 5_000,
+        maximumSpreadBasisPoints: "100",
+        maximumJumpBasisPoints: "1000",
+      }),
+      clock,
+      initialRetryMilliseconds: 1_000,
+      maximumRetryMilliseconds: 30_000,
+      staleAfterMilliseconds: 30_000,
+    });
+    const runtime = new EngineRuntime(
+      "engine-no-db-per-tick",
+      repository,
+      new OwnershipStub(),
+      marketData,
+    );
+    await runtime.start();
+    const receivedTimestamp = clock.now().toISOString();
+    for (const [symbol, bid, ask] of [
+      ["EURUSD", "1.1", "1.1001"],
+      ["GBPUSD", "1.3", "1.3001"],
+    ] as const) {
+      await provider.emitTick({
+        symbol,
+        rawSymbol: symbol,
+        bid,
+        ask,
+        providerTimestamp: receivedTimestamp,
+        receivedTimestamp,
+      });
+    }
+    await new Promise<void>((resolve) => queueMicrotask(resolve));
+    await runtime.refreshReadiness();
+    expect(runtime.status().ready).toBe(true);
+    const pingCountBeforeNormalTick = repository.pingCount;
+
+    await provider.emitTick({
+      symbol: "EURUSD",
+      rawSymbol: "EURUSD",
+      bid: "1.1002",
+      ask: "1.1003",
+      providerTimestamp: receivedTimestamp,
+      receivedTimestamp,
+    });
+    await new Promise<void>((resolve) => queueMicrotask(resolve));
+    expect(repository.pingCount).toBe(pingCountBeforeNormalTick);
+    expect(repository.loadCount).toBe(1);
+    await runtime.stop();
+  });
+
+  it("holds ownership until accepted market-data work drains and rejects later provider events", async () => {
+    const provider = new MockMarketDataProvider();
+    const registry = createLaunchSymbolRegistry();
+    const clock = new SystemClock();
+    let acceptedCount = 0;
+    let releaseTick: (() => void) | undefined;
+    const tickGate = new Promise<void>((resolve) => (releaseTick = resolve));
+    const marketData = new EngineMarketData({
+      provider,
+      registry,
+      configuredCanonicalSymbols: registry.entries.map((entry) => entry.canonicalSymbol),
+      quoteStore: new QuoteStore({
+        canonicalSymbols: registry.entries.map((entry) => entry.canonicalSymbol),
+        staleAfterMilliseconds: 30_000,
+        futureToleranceMilliseconds: 5_000,
+        maximumSpreadBasisPoints: "100",
+        maximumJumpBasisPoints: "1000",
+      }),
+      clock,
+      initialRetryMilliseconds: 1_000,
+      maximumRetryMilliseconds: 30_000,
+      staleAfterMilliseconds: 30_000,
+      onAcceptedTick: async () => {
+        acceptedCount += 1;
+        if (acceptedCount > 2) await tickGate;
+      },
+    });
+    const ownership = new OwnershipStub();
+    const runtime = new EngineRuntime(
+      "engine-market-drain",
+      new RepositoryStub(),
+      ownership,
+      marketData,
+    );
+    await runtime.start();
+    const initialTimestamp = clock.now().toISOString();
+    for (const [symbol, bid, ask] of [
+      ["EURUSD", "1.1", "1.1001"],
+      ["GBPUSD", "1.3", "1.3001"],
+    ] as const) {
+      await provider.emitTick({
+        symbol,
+        rawSymbol: symbol,
+        bid,
+        ask,
+        providerTimestamp: initialTimestamp,
+        receivedTimestamp: initialTimestamp,
+      });
+    }
+    await new Promise<void>((resolve) => queueMicrotask(resolve));
+    await runtime.refreshReadiness();
+    expect(runtime.status().ready).toBe(true);
+
+    await provider.emitTick({
+      symbol: "EURUSD",
+      rawSymbol: "EURUSD",
+      bid: "1.1002",
+      ask: "1.1003",
+      providerTimestamp: initialTimestamp,
+      receivedTimestamp: initialTimestamp,
+    });
+    const stopped = runtime.stop();
+    await Promise.resolve();
+    expect(ownership.releaseCount).toBe(0);
+    await provider.emitTick({
+      symbol: "GBPUSD",
+      rawSymbol: "GBPUSD",
+      bid: "1.3002",
+      ask: "1.3003",
+      providerTimestamp: initialTimestamp,
+      receivedTimestamp: initialTimestamp,
+    });
+    expect(acceptedCount).toBe(3);
+
+    releaseTick?.();
+    await stopped;
+    expect(ownership.releaseCount).toBe(1);
   });
 });

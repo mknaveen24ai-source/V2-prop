@@ -1566,7 +1566,7 @@ with one clear owner.
 
 147. Engine Provider Boundary
 
-Raw MT5/DWX/commercial feed type stops before core Engine domain.
+Raw BiQuote/SignalR, optional MT5/DWX and commercial-feed types stop before core Engine domain.
 
 148. apps/worker Purpose
 
@@ -1975,9 +1975,11 @@ packages/providers/
 │   ├── market-data/
 │   │   ├── market-data-provider.ts
 │   │   ├── normalized-tick.ts
+│   │   ├── symbol-registry.ts
 │   │   ├── mock/
-│   │   ├── mt5-dwx/
-│   │   └── commercial/
+│   │   ├── biquote/
+│   │   ├── commercial/ [future]
+│   │   └── mt5-dwx/ [optional future]
 │   ├── payments/
 │   ├── payouts/
 │   ├── email/
@@ -1994,14 +1996,18 @@ packages/providers/
 
 202. Market Data Providers
 
-Initial:
+Local/test:
 
 MockMarketDataProvider
 
-Future:
+Selected live:
 
-Mt5DwxMarketDataProvider
+BiQuoteMarketDataProvider
+
+Future/optional:
+
 CommercialFeedProvider
+Mt5DwxMarketDataProvider
 
 203. Payment Provider
 
@@ -3323,20 +3329,20 @@ apps/api/support
 apps/worker/certificates
 apps/worker/exports
 
-355. MT5 Placement
+355. Selected Market-Data Placement
 
-Shared adapter:
+Shared BiQuote adapter:
 
-packages/providers/market-data/mt5-dwx
+packages/providers/src/market-data/biquote
 
 Engine integration/composition:
 
-apps/engine/providers
-apps/engine/market-data
+apps/engine/src/modules/market-data
 
 Deployment:
 
-infra/
+Engine outbound HTTPS/SignalR to biquote.io. An optional future MT5/DWX adapter would use an isolated
+host under infrastructure ownership.
 
 Separate external host not inside repo app runtime.
 
@@ -3758,9 +3764,9 @@ apps/api/payouts/domain imports provider SDK
 
 apps/web imports packages/database
 
-410. Forbidden Pattern — Direct MT5 in API Controller
+410. Forbidden Pattern — Direct Provider in API Controller
 
-controller talks to DWX/MT5 directly
+controller talks to BiQuote/SignalR or DWX/MT5 directly
 
 411. Forbidden Pattern — Business Rule in Worker Callback
 

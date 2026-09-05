@@ -2,6 +2,13 @@ import { createServer } from "node:http";
 import { loadEngineConfig } from "@propfirm/config/server";
 import { createDatabaseClient } from "@propfirm/database";
 import {
+  BiQuoteMarketDataProvider,
+  createLaunchSymbolRegistry,
+  MockMarketDataProvider,
+} from "@propfirm/providers";
+import { SystemClock } from "@propfirm/shared/time";
+import { EngineMarketData, QuoteStore } from "./modules/market-data/index.js";
+import {
   createEngineHealthHandler,
   EngineRuntime,
   PostgresEngineHydrationRepository,
@@ -13,12 +20,38 @@ const database = createDatabaseClient({
   databaseUrl: config.database.url,
   pool: { max: 8 },
 });
+const clock = new SystemClock();
+const symbolRegistry = createLaunchSymbolRegistry();
+const marketDataProvider =
+  config.marketData.provider === "biquote"
+    ? new BiQuoteMarketDataProvider({
+        hubUrl: config.marketData.biquote.hubUrl,
+        registry: symbolRegistry,
+        clock,
+      })
+    : new MockMarketDataProvider();
+const quoteStore = new QuoteStore({
+  canonicalSymbols: symbolRegistry.entries.map((entry) => entry.canonicalSymbol),
+  staleAfterMilliseconds: config.marketData.staleAfterMilliseconds,
+  futureToleranceMilliseconds: config.marketData.futureToleranceMilliseconds,
+  maximumSpreadBasisPoints: config.marketData.maximumSpreadBasisPoints,
+  maximumJumpBasisPoints: config.marketData.maximumJumpBasisPoints,
+});
+const marketData = new EngineMarketData({
+  provider: marketDataProvider,
+  registry: symbolRegistry,
+  configuredCanonicalSymbols: config.marketData.symbols,
+  quoteStore,
+  clock,
+  initialRetryMilliseconds: config.marketData.initialRetryMilliseconds,
+  maximumRetryMilliseconds: config.marketData.maximumRetryMilliseconds,
+  staleAfterMilliseconds: config.marketData.staleAfterMilliseconds,
+});
 const runtime = new EngineRuntime(
   config.instanceId,
   new PostgresEngineHydrationRepository(database),
   new PostgresSingleEngineOwnership(database),
-  // Day 30 owns provider connection, symbol subscription and fresh-quote readiness.
-  { isReady: () => false },
+  marketData,
 );
 
 const server = createServer(

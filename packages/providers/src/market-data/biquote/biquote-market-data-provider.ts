@@ -1,0 +1,264 @@
+import { randomUUID } from "node:crypto";
+import type { Clock } from "@propfirm/shared/time";
+import type {
+  MarketDataConnectionState,
+  MarketDataProvider,
+  MarketDataProviderStatus,
+  MarketDataStateHandler,
+  MarketDataTickHandler,
+} from "../market-data-provider.js";
+import type { LaunchSymbolRegistry } from "../symbol-registry.js";
+import { BiQuoteMappingError, mapBiQuoteTick } from "./biquote-mapper.js";
+import { biquoteSubscriptionsSchema } from "./biquote-schemas.js";
+import {
+  createBiQuoteHubConnection,
+  type BiQuoteHubConnection,
+  type BiQuoteHubConnectionFactory,
+} from "./signalr-connection.js";
+
+export interface BiQuoteMarketDataProviderOptions {
+  readonly hubUrl: string;
+  readonly registry: LaunchSymbolRegistry;
+  readonly clock: Clock;
+  readonly connectionFactory?: BiQuoteHubConnectionFactory;
+  readonly feedInstanceIdFactory?: () => string;
+}
+
+export class BiQuoteMarketDataProvider implements MarketDataProvider {
+  readonly #connection: BiQuoteHubConnection;
+  readonly #desired = new Set<string>();
+  readonly #active = new Set<string>();
+  readonly #tickHandlers = new Set<MarketDataTickHandler>();
+  readonly #stateHandlers = new Set<MarketDataStateHandler>();
+  readonly #feedInstanceIdFactory: () => string;
+  #connectionState: MarketDataConnectionState = "DISCONNECTED";
+  #feedInstanceId: string | null = null;
+  #transportStarted = false;
+  #disconnectRequested = false;
+  #lifecycleGeneration = 0;
+  #connectPromise: Promise<void> | undefined;
+  #disconnectPromise: Promise<void> | undefined;
+  #statistics = {
+    ticksReceived: 0,
+    ticksNormalized: 0,
+    ticksRejected: 0,
+    unknownSymbols: 0,
+    disconnects: 0,
+    reconnects: 0,
+  };
+
+  constructor(private readonly options: BiQuoteMarketDataProviderOptions) {
+    this.#connection = (options.connectionFactory ?? createBiQuoteHubConnection)(options.hubUrl);
+    this.#feedInstanceIdFactory = options.feedInstanceIdFactory ?? randomUUID;
+    this.#connection.on("ReceiveTick", (payload) => this.#handleTick(payload));
+    this.#connection.onreconnecting(() => {
+      if (this.#disconnectRequested) return;
+      this.#active.clear();
+      this.#setState("RECOVERING");
+    });
+    this.#connection.onreconnected(() => {
+      if (this.#disconnectRequested) return;
+      this.#statistics.reconnects += 1;
+      this.#feedInstanceId = this.#feedInstanceIdFactory();
+      void this.#restoreSubscriptions(this.#lifecycleGeneration).catch(() => undefined);
+    });
+    this.#connection.onclose(() => {
+      this.#transportStarted = false;
+      this.#active.clear();
+      if (!this.#disconnectRequested) this.#statistics.disconnects += 1;
+      this.#setState("DISCONNECTED");
+    });
+  }
+
+  connect(): Promise<void> {
+    if (this.#connectionState === "CONNECTED") return Promise.resolve();
+    if (this.#disconnectPromise !== undefined) {
+      return this.#disconnectPromise.then(() => this.connect());
+    }
+    if (this.#connectPromise !== undefined) return this.#connectPromise;
+    this.#disconnectRequested = false;
+    const generation = ++this.#lifecycleGeneration;
+    const pending = this.#connect(generation);
+    this.#connectPromise = pending;
+    void pending.then(
+      () => {
+        if (this.#connectPromise === pending) this.#connectPromise = undefined;
+      },
+      () => {
+        if (this.#connectPromise === pending) this.#connectPromise = undefined;
+      },
+    );
+    return pending;
+  }
+
+  disconnect(): Promise<void> {
+    if (this.#disconnectPromise !== undefined) return this.#disconnectPromise;
+    this.#disconnectRequested = true;
+    this.#lifecycleGeneration += 1;
+    const pendingConnect = this.#connectPromise;
+    const pending = this.#disconnect(pendingConnect);
+    this.#disconnectPromise = pending;
+    void pending.then(
+      () => {
+        if (this.#disconnectPromise === pending) this.#disconnectPromise = undefined;
+      },
+      () => {
+        if (this.#disconnectPromise === pending) this.#disconnectPromise = undefined;
+      },
+    );
+    return pending;
+  }
+
+  async #disconnect(pendingConnect: Promise<void> | undefined): Promise<void> {
+    try {
+      await pendingConnect;
+    } catch {
+      // A failed pending start is already quiescent; explicit shutdown still completes below.
+    }
+    const subscribed = [...this.#active];
+    if (this.#transportStarted && subscribed.length > 0) {
+      try {
+        await this.#connection.invoke("Unsubscribe", subscribed);
+      } catch {
+        // Transport shutdown still proceeds; no stale active subscription is trusted locally.
+      }
+    }
+    this.#active.clear();
+    if (this.#transportStarted) await this.#connection.stop();
+    this.#transportStarted = false;
+    this.#setState("DISCONNECTED");
+  }
+
+  async subscribe(providerSymbols: readonly string[]): Promise<void> {
+    const added = [...new Set(providerSymbols)].filter((symbol) => !this.#desired.has(symbol));
+    for (const symbol of added) this.#desired.add(symbol);
+    if (this.#connectionState === "CONNECTED" && added.length > 0) {
+      await this.#connection.invoke("Subscribe", added);
+      for (const symbol of added) this.#active.add(symbol);
+    }
+    this.#emitState();
+  }
+
+  async unsubscribe(providerSymbols: readonly string[]): Promise<void> {
+    const removed = [...new Set(providerSymbols)].filter((symbol) => this.#desired.has(symbol));
+    for (const symbol of removed) this.#desired.delete(symbol);
+    if (this.#connectionState === "CONNECTED" && removed.length > 0) {
+      await this.#connection.invoke("Unsubscribe", removed);
+    }
+    for (const symbol of removed) this.#active.delete(symbol);
+    this.#emitState();
+  }
+
+  onTick(handler: MarketDataTickHandler): () => void {
+    this.#tickHandlers.add(handler);
+    return () => this.#tickHandlers.delete(handler);
+  }
+
+  onStateChange(handler: MarketDataStateHandler): () => void {
+    this.#stateHandlers.add(handler);
+    return () => this.#stateHandlers.delete(handler);
+  }
+
+  status(): MarketDataProviderStatus {
+    return Object.freeze({
+      providerId: "biquote",
+      connectionState: this.#connectionState,
+      feedInstanceId: this.#feedInstanceId,
+      desiredSubscriptions: Object.freeze([...this.#desired].sort()),
+      activeSubscriptions: Object.freeze([...this.#active].sort()),
+      statistics: Object.freeze({ ...this.#statistics }),
+    });
+  }
+
+  async #connect(generation: number): Promise<void> {
+    this.#setState(this.#transportStarted ? "RECOVERING" : "CONNECTING");
+    try {
+      if (!this.#transportStarted) {
+        await this.#connection.start();
+        this.#transportStarted = true;
+        if (!this.#isCurrentLifecycle(generation)) return;
+        this.#feedInstanceId = this.#feedInstanceIdFactory();
+      }
+      if (!this.#isCurrentLifecycle(generation)) return;
+      await this.#restoreSubscriptions(generation);
+    } catch (error: unknown) {
+      this.#active.clear();
+      if (!this.#isCurrentLifecycle(generation)) return;
+      this.#setState("DISCONNECTED");
+      throw error;
+    }
+  }
+
+  async #restoreSubscriptions(generation = this.#lifecycleGeneration): Promise<void> {
+    if (!this.#isCurrentLifecycle(generation)) return;
+    this.#active.clear();
+    const desired = [...this.#desired].sort();
+    try {
+      if (desired.length > 0) await this.#connection.invoke("Subscribe", desired);
+      if (!this.#isCurrentLifecycle(generation)) return;
+      const rawSubscriptions = await this.#connection.invoke("GetSubscriptions");
+      if (!this.#isCurrentLifecycle(generation)) return;
+      const subscriptions = biquoteSubscriptionsSchema.parse(rawSubscriptions);
+      for (const symbol of subscriptions) {
+        if (this.#desired.has(symbol)) this.#active.add(symbol);
+      }
+      if (desired.some((symbol) => !this.#active.has(symbol))) {
+        throw new Error("BiQuote did not confirm all desired subscriptions");
+      }
+      this.#setState("CONNECTED");
+    } catch (error: unknown) {
+      if (!this.#isCurrentLifecycle(generation)) return;
+      this.#setState("RECOVERING");
+      throw error;
+    }
+  }
+
+  #handleTick(payload: unknown): void {
+    this.#statistics.ticksReceived += 1;
+    if (this.#connectionState !== "CONNECTED" || this.#feedInstanceId === null) {
+      this.#statistics.ticksRejected += 1;
+      return;
+    }
+    try {
+      const tick = mapBiQuoteTick(
+        payload,
+        this.options.registry,
+        this.options.clock,
+        this.#feedInstanceId,
+      );
+      if (!this.#active.has(tick.rawSymbol)) {
+        this.#statistics.ticksRejected += 1;
+        return;
+      }
+      this.#statistics.ticksNormalized += 1;
+      for (const handler of this.#tickHandlers) {
+        try {
+          void Promise.resolve(handler(tick)).catch(() => {
+            this.#statistics.ticksRejected += 1;
+          });
+        } catch {
+          this.#statistics.ticksRejected += 1;
+        }
+      }
+    } catch (error: unknown) {
+      this.#statistics.ticksRejected += 1;
+      if (error instanceof BiQuoteMappingError && error.code === "UNKNOWN_PROVIDER_SYMBOL") {
+        this.#statistics.unknownSymbols += 1;
+      }
+    }
+  }
+
+  #setState(state: MarketDataConnectionState): void {
+    this.#connectionState = state;
+    this.#emitState();
+  }
+
+  #isCurrentLifecycle(generation: number): boolean {
+    return !this.#disconnectRequested && generation === this.#lifecycleGeneration;
+  }
+
+  #emitState(): void {
+    const status = this.status();
+    for (const handler of this.#stateHandlers) handler(status);
+  }
+}

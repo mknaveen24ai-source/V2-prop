@@ -5178,30 +5178,33 @@ failure scenarios
 
 before live credentials.
 
-644. MT5/DWX Test Stage
+644. BiQuote Market-Data Test Stage
 
-Before real integration:
+Mandatory CI path:
 
 MockMarketDataProvider suite
-→ bridge sandbox/test account
+→ BiQuote adapter with fake SignalR boundary
 → controlled staging
 → production
 
-645. MT5 Host Recovery Test
+Mandatory tests never contact `biquote.io` and require no internet, MT5 terminal or DWX bridge.
+An explicitly enabled live BiQuote smoke test may validate current staging connectivity separately.
 
-Rebuild/restart host.
+645. Provider Recovery Test
+
+Restart/reconnect the selected provider boundary.
 
 Verify adapter/Engine reconciliation.
 
-646. MT5 Disconnect
+646. Market Provider Disconnect
 
-Bridge loss:
+SignalR/provider loss:
 
 feed unhealthy
 new market-dependent trading blocked
 positions preserved
 
-647. MT5 Duplicate Execution Evidence
+647. Optional MT5 Duplicate Execution Evidence
 
 Provider reconciliation must detect duplicate/inconsistent external events.
 

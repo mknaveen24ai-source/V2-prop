@@ -6,8 +6,8 @@ import {
 } from "../domain/index.js";
 import type {
   EngineHydrationRepository,
+  EngineMarketDataPort,
   EngineOwnershipPort,
-  MarketDataReadinessPort,
 } from "./ports.js";
 import { AccountCommandSerializer } from "./account-command-serializer.js";
 
@@ -18,6 +18,7 @@ export type EngineRuntimePhase =
   | "HYDRATING"
   | "RECONCILING"
   | "RECONCILIATION_FAILED"
+  | "STARTING_MARKET_DATA"
   | "WAITING_FOR_MARKET_DATA"
   | "READY"
   | "STOPPING"
@@ -56,8 +57,16 @@ export class EngineRuntime {
     readonly instanceId: string,
     private readonly repository: EngineHydrationRepository,
     private readonly ownership: EngineOwnershipPort,
-    private readonly marketData: MarketDataReadinessPort,
-  ) {}
+    private readonly marketData: EngineMarketDataPort,
+  ) {
+    marketData.onStateChange(() => {
+      if (this.#phase === "WAITING_FOR_MARKET_DATA" || this.#phase === "READY") {
+        void this.refreshReadiness().catch(() => {
+          this.#databaseHealthy = false;
+        });
+      }
+    });
+  }
 
   get hotState(): EngineHotState | null {
     return this.#hotState;
@@ -119,7 +128,9 @@ export class EngineRuntime {
         return this.status();
       }
 
-      if (this.#hotState.accountCount > 0 && !this.marketData.isReady()) {
+      this.#phase = "STARTING_MARKET_DATA";
+      await this.marketData.start(this.#hotState.symbols);
+      if (!this.marketData.reconcile()) {
         this.#phase = "WAITING_FOR_MARKET_DATA";
         return this.status();
       }
@@ -130,6 +141,8 @@ export class EngineRuntime {
       this.#databaseHealthy = false;
       this.#phase = "FAILED";
       if (this.#ownershipAcquired) {
+        this.marketData.stopAccepting();
+        await this.marketData.stop();
         await this.ownership.release();
         this.#ownershipAcquired = false;
       }
@@ -143,30 +156,26 @@ export class EngineRuntime {
       this.#phase === "STOPPED" ||
       this.#phase === "FAILED" ||
       this.#phase === "OWNERSHIP_UNRESOLVED" ||
-      this.#phase === "RECONCILIATION_FAILED"
+      this.#phase === "RECONCILIATION_FAILED" ||
+      this.#phase === "STARTING_MARKET_DATA"
     ) {
       return this.status();
     }
     this.#databaseHealthy = await this.repository.ping();
     if (!this.#databaseHealthy) return this.status();
-    if (
-      this.#phase === "WAITING_FOR_MARKET_DATA" &&
-      (this.#hotState?.accountCount ?? 0) > 0 &&
-      this.marketData.isReady()
-    ) {
+    if (this.#phase === "WAITING_FOR_MARKET_DATA" && this.marketData.reconcile()) {
       this.#phase = "READY";
-    } else if (
-      this.#phase === "READY" &&
-      (this.#hotState?.accountCount ?? 0) > 0 &&
-      !this.marketData.isReady()
-    ) {
+    } else if (this.#phase === "READY" && !this.marketData.isReady()) {
       this.#phase = "WAITING_FOR_MARKET_DATA";
     }
     return this.status();
   }
 
   beginStopping(): EngineRuntimeStatus {
-    if (this.#phase !== "STOPPED") this.#phase = "STOPPING";
+    if (this.#phase !== "STOPPED") {
+      this.#phase = "STOPPING";
+      this.marketData.stopAccepting();
+    }
     return this.status();
   }
 
@@ -180,6 +189,7 @@ export class EngineRuntime {
     while (this.#inFlightAccountCommands.size > 0) {
       await Promise.all([...this.#inFlightAccountCommands]);
     }
+    await this.marketData.stop();
     if (this.#ownershipAcquired) {
       await this.ownership.release();
       this.#ownershipAcquired = false;
@@ -191,11 +201,7 @@ export class EngineRuntime {
   }
 
   #assertAcceptingCommands(): void {
-    if (
-      this.#phase !== "READY" ||
-      !this.#databaseHealthy ||
-      ((this.#hotState?.accountCount ?? 0) > 0 && !this.marketData.isReady())
-    ) {
+    if (this.#phase !== "READY" || !this.#databaseHealthy || !this.marketData.isReady()) {
       throw new EngineRuntimeUnavailableError("Engine is not ready to accept account commands");
     }
   }

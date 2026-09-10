@@ -82,6 +82,7 @@ interface ExecutionInput {
   slippagePoints?: string;
   baseExecutionPrice?: string | null;
   executionPrice?: string;
+  requiredMargin?: string | null;
   commission?: string;
   swap?: string;
   grossRealizedPnl?: string | null;
@@ -206,12 +207,12 @@ describe("Day 6 trading persistence", () => {
       `INSERT INTO trade_executions (
          id, trading_account_id, order_id, position_id, execution_type, symbol, side, volume,
          raw_provider_bid, raw_provider_ask, effective_bid, effective_ask, spread_markup_points,
-         slippage_category, slippage_points, base_execution_price, execution_price, commission,
-         swap, gross_realized_pnl, net_realized_pnl, provider, provider_reference,
+         slippage_category, slippage_points, base_execution_price, execution_price, required_margin,
+         commission, swap, gross_realized_pnl, net_realized_pnl, provider, provider_reference,
          executed_at, created_at
        ) VALUES (
          $1, $2, $3, $4, $5, 'EURUSD', $6, $7, $8, $9, $10, $11, $12, $13,
-         $14, $15, $16, $17, $18, $19, $20, $21, $22, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP
+         $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP
        )`,
       [
         input.id ?? EXECUTION_ID,
@@ -230,6 +231,7 @@ describe("Day 6 trading persistence", () => {
         input.slippagePoints ?? "-0.00000006",
         input.baseExecutionPrice === undefined ? "1.12345007" : input.baseExecutionPrice,
         input.executionPrice ?? "1.12344008",
+        input.requiredMargin === undefined ? null : input.requiredMargin,
         input.commission ?? "-2.12345678",
         input.swap ?? "-1.12345678",
         input.grossRealizedPnl === undefined ? "-10.12345678" : input.grossRealizedPnl,
@@ -305,7 +307,7 @@ describe("Day 6 trading persistence", () => {
         ["trading_accounts", "orders", "positions", "trade_executions"].includes(tableName),
       );
 
-    expect(migrations.rows[0]?.count).toBe("18");
+    expect(migrations.rows[0]?.count).toBe("19");
     expect(allTables.rows).toHaveLength(80);
     expect(daySixTables).toEqual(["orders", "positions", "trade_executions", "trading_accounts"]);
   });
@@ -350,6 +352,7 @@ describe("Day 6 trading persistence", () => {
       "trade_executions.swap",
       "trade_executions.gross_realized_pnl",
       "trade_executions.net_realized_pnl",
+      "trade_executions.required_margin",
       "trading_accounts.starting_balance",
       "trading_accounts.balance",
       "trading_accounts.equity_snapshot",
@@ -601,6 +604,7 @@ describe("Day 6 trading persistence", () => {
       "trade_executions.provider_timestamp",
       "trade_executions.execution_config_version",
       "trade_executions.rule_snapshot_version",
+      "trade_executions.required_margin",
       "trading_accounts.lock_reason",
       "trading_accounts.activated_at",
       "trading_accounts.closed_at",
@@ -946,7 +950,7 @@ describe("Day 6 trading persistence", () => {
     await insertUser();
     await insertTradingAccount();
     await insertExecution();
-    await insertExecution({ id: testId(401) });
+    await insertExecution({ id: testId(401), requiredMargin: "3333.33333334" });
 
     const executions = await testDatabase.client.query<{
       order_id: string | null;
@@ -961,6 +965,7 @@ describe("Day 6 trading persistence", () => {
       slippage_points: string;
       base_execution_price: string;
       execution_price: string;
+      required_margin: string | null;
       commission: string;
       swap: string;
       gross_realized_pnl: string;
@@ -968,7 +973,7 @@ describe("Day 6 trading persistence", () => {
     }>(
       `SELECT order_id, position_id, volume, raw_provider_bid, raw_provider_ask,
               effective_bid, effective_ask, spread_markup_points, slippage_category,
-              slippage_points, base_execution_price, execution_price, commission, swap,
+              slippage_points, base_execution_price, execution_price, required_margin, commission, swap,
               gross_realized_pnl, net_realized_pnl
          FROM trade_executions
         WHERE provider = 'MOCK'
@@ -991,11 +996,16 @@ describe("Day 6 trading persistence", () => {
       slippage_points: "-0.00000006",
       base_execution_price: "1.12345007",
       execution_price: "1.12344008",
+      required_margin: null,
       commission: "-2.12345678",
       swap: "-1.12345678",
       gross_realized_pnl: "-10.12345678",
       net_realized_pnl: "-13.37037034",
     });
+    expect(executions.rows.map((execution) => execution.required_margin)).toEqual([
+      null,
+      "3333.33333334",
+    ]);
   });
 
   it("enforces execution relations, exact vocabularies, and positive-only numeric fields", async () => {
@@ -1035,6 +1045,7 @@ describe("Day 6 trading persistence", () => {
     });
     await expect(invalid({ baseExecutionPrice: "0" })).rejects.toMatchObject({ code: "23514" });
     await expect(invalid({ executionPrice: "0" })).rejects.toMatchObject({ code: "23514" });
+    await expect(invalid({ requiredMargin: "0" })).rejects.toMatchObject({ code: "23514" });
 
     const checks = await checkDefinitions("trade_executions");
     expect([...checks.keys()]).toEqual([
@@ -1045,6 +1056,7 @@ describe("Day 6 trading persistence", () => {
       "trade_executions_execution_type_check",
       "trade_executions_raw_provider_ask_check",
       "trade_executions_raw_provider_bid_check",
+      "trade_executions_required_margin_check",
       "trade_executions_side_check",
       "trade_executions_slippage_category_check",
       "trade_executions_spread_markup_points_check",

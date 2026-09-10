@@ -8,6 +8,7 @@ import type {
   HydratedPendingOrder,
   HydratedPosition,
   HydratedTradingAccount,
+  HydratedTriggeredOrder,
 } from "../index.js";
 
 interface AccountRow extends QueryResultRow {
@@ -50,7 +51,7 @@ interface OrderRow extends QueryResultRow {
   readonly requested_price: string | null;
   readonly stop_loss: string | null;
   readonly take_profit: string | null;
-  readonly status: "PENDING" | "ACCEPTED";
+  readonly status: "PENDING" | "ACCEPTED" | "TRIGGERED";
   readonly version: string;
 }
 
@@ -129,7 +130,8 @@ export class PostgresEngineHydrationRepository implements EngineHydrationReposit
                     requested_price, stop_loss, take_profit, status, version
                FROM orders
               WHERE trading_account_id = ANY($1::uuid[])
-                AND (status = 'PENDING' OR (status = 'ACCEPTED' AND order_type = 'MARKET'))
+                AND (status = 'PENDING' OR (status = 'ACCEPTED' AND order_type = 'MARKET')
+                     OR (status = 'TRIGGERED' AND order_type IN ('LIMIT', 'STOP')))
               ORDER BY trading_account_id, id`,
         [accountIds],
       );
@@ -210,6 +212,30 @@ export class PostgresEngineHydrationRepository implements EngineHydrationReposit
                   order.requested_price === null
                 ) {
                   throw new Error(`Pending order ${order.id} has invalid durable state`);
+                }
+                return Object.freeze({
+                  id: order.id,
+                  tradingAccountId: order.trading_account_id,
+                  orderType: order.order_type,
+                  side: order.side,
+                  symbol: order.symbol,
+                  requestedVolume: order.requested_volume,
+                  requestedPrice: order.requested_price,
+                  stopLoss: order.stop_loss,
+                  takeProfit: order.take_profit,
+                  version: BigInt(order.version),
+                });
+              }),
+          ),
+          triggeredOrders: Object.freeze(
+            (orders.get(row.id) ?? [])
+              .filter((order) => order.status === "TRIGGERED")
+              .map((order): HydratedTriggeredOrder => {
+                if (
+                  (order.order_type !== "LIMIT" && order.order_type !== "STOP") ||
+                  order.requested_price === null
+                ) {
+                  throw new Error(`Triggered order ${order.id} has invalid durable state`);
                 }
                 return Object.freeze({
                   id: order.id,

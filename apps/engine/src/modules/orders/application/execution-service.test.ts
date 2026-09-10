@@ -56,6 +56,20 @@ class MemoryExecutionPersistence implements OpeningExecutionPersistencePort {
     if (this.outcome === "ALREADY_FILLED") {
       return Promise.resolve({
         outcome: "ALREADY_FILLED",
+        position: {
+          id: "durable-position",
+          tradingAccountId: input.accountId,
+          symbol: "NAS100",
+          side: this.side,
+          initialVolume: "2",
+          openVolume: "2",
+          entryPrice: "99",
+          stopLoss: null,
+          takeProfit: null,
+          openedAt: NOW,
+          status: "OPEN",
+          version: 0n,
+        },
         order: {
           id: input.orderId,
           accountId: input.accountId,
@@ -184,6 +198,13 @@ function harness(
   let synchronizeCalls = 0;
   const runtime = {
     hotState,
+    executeAcceptedTickAccountCommand<Result>(
+      _capability: unknown,
+      accountId: string,
+      operation: (account: HydratedTradingAccount) => Promise<Result>,
+    ) {
+      return operation(hotState.requireAccount(accountId));
+    },
     executeAccountCommand<Result>(
       accountId: string,
       operation: (account: HydratedTradingAccount) => Promise<Result>,
@@ -366,22 +387,19 @@ describe("MARKET execution application service", () => {
     "1e2",
     "1E2",
     "1e-8",
-  ])(
-    "rejects an available policy with unusable required margin %s",
-    async (requiredMargin) => {
-      const test = harness({ requiredMargin });
-      await expectCode(
-        test.service.execute({ accountId: "account-1", orderId: test.order.id }),
-        "MARGIN_UNAVAILABLE",
-      );
-      expect(test.persistence.inputs).toEqual([]);
-      expect(test.hotState.addedPositions).toEqual([]);
-      expect(test.hotState.getAcceptedOrder(test.order.id)).toEqual(test.order);
-      expect(test.hotState.positionCount).toBe(0);
-      expect(test.synchronizeCalls()).toBe(0);
-      expect(test.events).toEqual(["quote", "policy"]);
-    },
-  );
+  ])("rejects an available policy with unusable required margin %s", async (requiredMargin) => {
+    const test = harness({ requiredMargin });
+    await expectCode(
+      test.service.execute({ accountId: "account-1", orderId: test.order.id }),
+      "MARGIN_UNAVAILABLE",
+    );
+    expect(test.persistence.inputs).toEqual([]);
+    expect(test.hotState.addedPositions).toEqual([]);
+    expect(test.hotState.getAcceptedOrder(test.order.id)).toEqual(test.order);
+    expect(test.hotState.positionCount).toBe(0);
+    expect(test.synchronizeCalls()).toBe(0);
+    expect(test.events).toEqual(["quote", "policy"]);
+  });
 
   it.each([
     ["0.00000001", "0.00000001"],
@@ -459,7 +477,7 @@ describe("MARKET execution application service", () => {
       id: "generated-2",
       entryPrice: "102.25",
     });
-    expect(test.hotState.addedPositions[0]).toBe(test.persistence.lastPosition);
+    expect(test.hotState.addedPositions[0]).toEqual(test.persistence.lastPosition);
     expect(test.hotState.pendingOrdersForSymbol("NAS100")).toEqual([sameSymbolPending]);
     expect(test.hotState.symbols).toContain("NAS100");
     expect(test.hotState.requireAccount("account-2")).toBe(unrelatedAccount);
@@ -500,17 +518,28 @@ describe("MARKET execution application service", () => {
     expect(test.synchronizeCalls()).toBe(0);
   });
 
-  it("returns a safe no-op for an already-filled durable order", async () => {
+  it("reconciles the existing durable position for an already-filled order", async () => {
     const test = harness();
     test.persistence.outcome = "ALREADY_FILLED";
     await expect(
       test.service.execute({ accountId: "account-1", orderId: test.order.id }),
     ).resolves.toEqual({ outcome: "ALREADY_PROCESSED", orderId: test.order.id });
-    expect(test.hotState.getAcceptedOrder(test.order.id)).toEqual(test.order);
-    expect(test.hotState.positionCount).toBe(0);
+    expect(test.hotState.getAcceptedOrder(test.order.id)).toBeUndefined();
+    expect(test.hotState.positionCount).toBe(1);
+    expect(test.hotState.requireAccount("account-1").positions[0]).toMatchObject({
+      id: "durable-position",
+      entryPrice: "99",
+    });
     expect(test.persistence.inputs).toHaveLength(1);
-    expect(test.events).toEqual(["quote", "policy", "persist"]);
-    expect(test.synchronizeCalls()).toBe(0);
+    expect(test.events).toEqual([
+      "quote",
+      "policy",
+      "persist",
+      "add-position",
+      "remove-accepted",
+      "synchronize",
+    ]);
+    expect(test.synchronizeCalls()).toBe(1);
   });
 
   it("uses the per-account serializer and re-checks account execution state", async () => {

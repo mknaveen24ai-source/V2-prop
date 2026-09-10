@@ -1,8 +1,4 @@
-import {
-  decimalFromString,
-  decimalToString,
-  type DecimalValue,
-} from "@propfirm/shared/decimal";
+import { decimalFromString, decimalToString, type DecimalValue } from "@propfirm/shared/decimal";
 import type { OrderSide } from "./order.js";
 
 export interface ExecutionPricingInput {
@@ -11,6 +7,7 @@ export interface ExecutionPricingInput {
   readonly spreadMarkupPoints: string;
   readonly side: OrderSide;
   readonly adverseSlippagePoints: string;
+  readonly limitPrice?: string;
 }
 
 export interface ExecutionPricing {
@@ -61,7 +58,9 @@ function positiveDecimal(value: string, field: string) {
     return decimalToString(decimal);
   } catch (error: unknown) {
     if (error instanceof ExecutionPricingValidationError) throw error;
-    throw new ExecutionPricingValidationError(`${field} must be a canonical positive decimal string`);
+    throw new ExecutionPricingValidationError(
+      `${field} must be a canonical positive decimal string`,
+    );
   }
 }
 
@@ -88,10 +87,7 @@ function nonNegativeDecimal(value: string, field: string) {
 export function calculateExecutionPricing(input: ExecutionPricingInput): ExecutionPricing {
   const providerBidString = positiveDecimal(input.providerBid, "providerBid");
   const providerAskString = positiveDecimal(input.providerAsk, "providerAsk");
-  const spreadMarkupString = nonNegativeDecimal(
-    input.spreadMarkupPoints,
-    "spreadMarkupPoints",
-  );
+  const spreadMarkupString = nonNegativeDecimal(input.spreadMarkupPoints, "spreadMarkupPoints");
   const adverseSlippageString = nonNegativeDecimal(
     input.adverseSlippagePoints,
     "adverseSlippagePoints",
@@ -101,11 +97,14 @@ export function calculateExecutionPricing(input: ExecutionPricingInput): Executi
     providerAskString,
     spreadMarkupString,
     adverseSlippageString,
+    ...(input.limitPrice === undefined ? [] : [positiveDecimal(input.limitPrice, "limitPrice")]),
   ]);
   const providerBid = new PricingDecimal(providerBidString);
   const providerAsk = new PricingDecimal(providerAskString);
   if (providerAsk.lessThan(providerBid)) {
-    throw new ExecutionPricingValidationError("providerAsk must be greater than or equal to providerBid");
+    throw new ExecutionPricingValidationError(
+      "providerAsk must be greater than or equal to providerBid",
+    );
   }
   const spreadMarkup = new PricingDecimal(spreadMarkupString);
   const adverseSlippage = new PricingDecimal(adverseSlippageString);
@@ -114,13 +113,22 @@ export function calculateExecutionPricing(input: ExecutionPricingInput): Executi
   const effectiveBid = providerBid.minus(halfMarkup);
   const effectiveAsk = providerAsk.plus(halfMarkup);
   if (!effectiveBid.greaterThan(0)) {
-    throw new ExecutionPricingValidationError("spreadMarkupPoints produces a non-positive effectiveBid");
+    throw new ExecutionPricingValidationError(
+      "spreadMarkupPoints produces a non-positive effectiveBid",
+    );
   }
-  const baseExecutionPrice = input.side === "BUY" ? effectiveAsk : effectiveBid;
-  const executionPrice =
+  let baseExecutionPrice = input.side === "BUY" ? effectiveAsk : effectiveBid;
+  let executionPrice =
     input.side === "BUY"
       ? baseExecutionPrice.plus(adverseSlippage)
       : baseExecutionPrice.minus(adverseSlippage);
+  if (input.limitPrice !== undefined) {
+    const limit = new PricingDecimal(positiveDecimal(input.limitPrice, "limitPrice"));
+    const worse = (value: DecimalValue) =>
+      input.side === "BUY" ? value.greaterThan(limit) : value.lessThan(limit);
+    if (worse(baseExecutionPrice)) baseExecutionPrice = limit;
+    if (worse(executionPrice)) executionPrice = limit;
+  }
   if (!executionPrice.greaterThan(0)) {
     throw new ExecutionPricingValidationError(
       "adverseSlippagePoints produces a non-positive executionPrice",

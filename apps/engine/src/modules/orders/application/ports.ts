@@ -1,6 +1,8 @@
 import type { Clock } from "@propfirm/shared/time";
 import type {
   HydratedAcceptedOrder,
+  HydratedExecutableOrder,
+  HydratedTriggeredOrder,
   HydratedPendingOrder,
   HydratedPosition,
   HydratedTradingAccount,
@@ -44,7 +46,7 @@ export interface OrderPersistencePort {
 export interface PersistOpeningExecutionInput {
   readonly orderId: string;
   readonly accountId: string;
-  readonly expectedOrderStatus: "ACCEPTED" | "PENDING";
+  readonly expectedOrderStatus: "ACCEPTED" | "TRIGGERED" | "PENDING";
   readonly executionId: string;
   readonly positionId: string;
   readonly rawProviderBid: string;
@@ -79,13 +81,13 @@ export interface OpeningPositionRecord {
   readonly stopLoss: string | null;
   readonly takeProfit: string | null;
   readonly openedAt: Date;
-  readonly status: "OPEN";
+  readonly status: "OPEN" | "CLOSING" | "CLOSED";
   readonly version: bigint;
 }
 
 export type PersistOpeningExecutionResult = Readonly<
   | { outcome: "FILLED"; order: OrderRecord; position: OpeningPositionRecord }
-  | { outcome: "ALREADY_FILLED"; order: OrderRecord }
+  | { outcome: "ALREADY_FILLED"; order: OrderRecord; position: OpeningPositionRecord }
   | { outcome: "NOT_FOUND" }
   | { outcome: "ACCOUNT_MISMATCH" }
   | { outcome: "STATUS_MISMATCH" }
@@ -101,6 +103,12 @@ export interface OpeningExecutionPersistencePort {
 }
 
 export interface OrderHotStatePort {
+  addTriggeredOrder(order: HydratedTriggeredOrder): void;
+  getTriggeredOrder(orderId: string): HydratedTriggeredOrder | undefined;
+  removeTriggeredOrder(orderId: string, accountId: string): void;
+  outstandingTriggeredOrders(): readonly HydratedTriggeredOrder[];
+  triggeredOrdersForSymbol(symbol: string): readonly HydratedTriggeredOrder[];
+  acceptedOrdersForSymbol(symbol: string): readonly HydratedAcceptedOrder[];
   addPendingOrder(order: HydratedPendingOrder): void;
   addAcceptedOrder(order: HydratedAcceptedOrder): void;
   addPosition(position: HydratedPosition): void;
@@ -114,6 +122,11 @@ export interface OrderHotStatePort {
 
 export interface OrderRuntimePort {
   readonly hotState: OrderHotStatePort | null;
+  executeAcceptedTickAccountCommand<Result>(
+    capability: unknown,
+    accountId: string,
+    operation: (account: HydratedTradingAccount) => Promise<Result>,
+  ): Promise<Result>;
   executeAccountCommand<Result>(
     accountId: string,
     operation: (account: HydratedTradingAccount) => Promise<Result>,
@@ -161,7 +174,8 @@ export type MarketExecutionPolicyDecision = Readonly<
 export interface MarketExecutionPolicyPort {
   resolveMarketExecutionPolicy(
     account: HydratedTradingAccount,
-    order: HydratedAcceptedOrder,
+    order: HydratedExecutableOrder,
+    quote: MarketExecutionQuote,
   ): MarketExecutionPolicyDecision | Promise<MarketExecutionPolicyDecision>;
 }
 
@@ -175,11 +189,20 @@ export interface MarketExecutionServiceDependencies {
 }
 
 export interface AcceptedMarketExecutionPort {
-  execute(command: Readonly<{ accountId: string; orderId: string }>): Promise<unknown>;
+  execute(
+    command: Readonly<{ accountId: string; orderId: string }>,
+    capability?: unknown,
+  ): Promise<unknown>;
 }
 
 export interface ExecutionRecoveryRuntimePort {
-  readonly hotState: Pick<OrderHotStatePort, "outstandingAcceptedOrders"> | null;
+  readonly hotState: Pick<
+    OrderHotStatePort,
+    | "outstandingAcceptedOrders"
+    | "outstandingTriggeredOrders"
+    | "acceptedOrdersForSymbol"
+    | "triggeredOrdersForSymbol"
+  > | null;
   status(): Readonly<{ ready: boolean }>;
   onReady(handler: () => void | Promise<void>): () => void;
 }
@@ -187,6 +210,7 @@ export interface ExecutionRecoveryRuntimePort {
 export interface ExecutionRecoveryServiceDependencies {
   readonly runtime: ExecutionRecoveryRuntimePort;
   readonly executionService: AcceptedMarketExecutionPort;
+  readonly concurrency?: number;
 }
 
 export interface TriggerPendingOrderInput {
@@ -212,7 +236,7 @@ export interface PendingTriggerPersistencePort {
 export interface PendingTriggerRuntimePort {
   readonly hotState: Pick<
     OrderHotStatePort,
-    "getPendingOrder" | "pendingOrdersForSymbol" | "removePendingOrder"
+    "getPendingOrder" | "pendingOrdersForSymbol" | "removePendingOrder" | "addTriggeredOrder"
   > | null;
   status(): Readonly<{ ready: boolean }>;
   executeAcceptedTickAccountCommand<Result>(

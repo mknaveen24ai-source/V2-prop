@@ -97,6 +97,9 @@ export class PendingTriggerService {
           if (persisted.outcome === "VERSION_MISMATCH") {
             throw new Error("Durable pending order version does not match Engine hot state");
           }
+          if (persisted.outcome === "TRIGGERED" || persisted.outcome === "ALREADY_TRIGGERED") {
+            hotState.addTriggeredOrder({ ...current, version: persisted.order.version });
+          }
           hotState.removePendingOrder(current.id, current.tradingAccountId);
           this.dependencies.runtime.synchronizeMarketDataRequirements();
           return persisted.outcome === "TRIGGERED" ? "TRIGGERED" : "NO_LONGER_PENDING";

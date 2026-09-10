@@ -127,6 +127,13 @@
       "when": 1788328031433,
       "tag": "0017_support-workspace-foundation",
       "breakpoints": true
+    },
+    {
+      "idx": 18,
+      "version": "7",
+      "when": 1789023342339,
+      "tag": "0018_opening-execution-margin",
+      "breakpoints": true
     }
   ]
 }

@@ -12,6 +12,15 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import type { OrderStatus } from "../domain/index.js";
 import type { PersistOpeningExecutionInput } from "../application/index.js";
 import { PostgresExecutionPersistence } from "./postgres-execution-persistence.js";
+import { PostgresOrderPersistence } from "./postgres-order-persistence.js";
+import {
+  PostgresEngineHydrationRepository,
+  PostgresSingleEngineOwnership,
+} from "../../runtime/infrastructure/index.js";
+import { EngineRuntime } from "../../runtime/application/index.js";
+import { MarketExecutionService } from "../application/execution-service.js";
+import { ExecutionRecoveryService } from "../application/execution-recovery-service.js";
+import { InternalExecutionPolicy } from "../application/internal-execution-policy.js";
 
 const migrationsFolder = fileURLToPath(
   new URL("../../../../../../packages/database/src/migrations", import.meta.url),
@@ -210,6 +219,164 @@ describe("opening execution persistence against PostgreSQL", () => {
     url.pathname = `/${testDatabase.databaseName}`;
     return createDatabaseClient({ databaseUrl: url.toString(), pool: { max: 4, options } });
   }
+
+  async function recoveryRuntime(loseResponse = false) {
+    await testDatabase.client.query(
+      `INSERT INTO daily_risk_states (id, trading_account_id, broker_trading_day, reference_balance, reference_equity, daily_reference, daily_floor, reference_source, captured_at, rule_snapshot_version)
+       SELECT gen_random_uuid(), id, '2026-09-06', '100000', '100000', '100000', '95000', 'STARTING_BALANCE', $1, rule_snapshot_version FROM trading_accounts`,
+      [NOW],
+    );
+    await testDatabase.client.query(
+      `INSERT INTO drawdown_states (trading_account_id, drawdown_type, highest_balance, reference_balance, current_floor, rule_percent, updated_at, version)
+       SELECT id, 'TRAILING_BALANCE', '100000', NULL, '90000', '10', $1, 0 FROM trading_accounts`,
+      [NOW],
+    );
+    const runtime = new EngineRuntime(
+      `execution-repair-${randomUUID()}`,
+      new PostgresEngineHydrationRepository(testDatabase.client),
+      new PostgresSingleEngineOwnership(testDatabase.client),
+      {
+        start: () => Promise.resolve(),
+        updateRequiredSymbols: () => undefined,
+        isReady: () => true,
+        reconcile: () => true,
+        onStateChange: () => () => undefined,
+        stopAccepting: () => undefined,
+        stop: () => Promise.resolve(),
+      },
+    );
+    let lost = false;
+    const marketData = {
+      requireTradableQuote: (symbol: string) => ({
+        symbol,
+        bid: "19999",
+        ask: "20000",
+        providerId: "canonical",
+        providerTimestamp: NOW.toISOString(),
+      }),
+    };
+    const service = new MarketExecutionService({
+      runtime,
+      persistence: {
+        persistOpeningExecution: async (input) => {
+          const result = await persistence.persistOpeningExecution(input);
+          if (loseResponse && !lost && result.outcome === "FILLED") {
+            lost = true;
+            throw new Error("Commit response lost before hot mutation");
+          }
+          return result;
+        },
+      },
+      marketData,
+      policy: new InternalExecutionPolicy(marketData, {
+        spreadMarkupPoints: "0",
+        adverseSlippagePoints: "0",
+        commission: "0",
+        maxOpenPositions: 10,
+      }),
+      clock: { now: () => new Date(NOW) },
+      createId: randomUUID,
+    });
+    const recovery = new ExecutionRecoveryService({ runtime, executionService: service });
+    return { runtime, recovery, service };
+  }
+
+  it.each(["LIMIT", "STOP"] as const)(
+    "hydrates and recovers durable TRIGGERED %s after restart exactly once",
+    async (type) => {
+      const orderId = await insertOrder({ type });
+      await new PostgresOrderPersistence(testDatabase.client).triggerPending({
+        accountId,
+        orderId,
+        expectedVersion: 0n,
+        triggeredAt: NOW,
+      });
+      const test = await recoveryRuntime();
+      try {
+        await expect(test.runtime.start()).resolves.toMatchObject({ phase: "READY" });
+        expect(test.runtime.hotState?.getTriggeredOrder(orderId)).toMatchObject({
+          orderType: type,
+          version: 1n,
+        });
+        await expect(test.recovery.recover()).resolves.toEqual({
+          attempted: 1,
+          completed: 1,
+          retryable: 0,
+        });
+        await test.recovery.recover();
+        expect(await durableCounts()).toEqual({ positions: "1", executions: "1" });
+        await expectOrderState(orderId, "FILLED", "2");
+        expect(test.runtime.hotState?.getTriggeredOrder(orderId)).toBeUndefined();
+        expect(test.runtime.hotState?.positionCount).toBe(1);
+        const evidence = await testDatabase.client.query(
+          "SELECT required_margin FROM trade_executions WHERE order_id = $1",
+          [orderId],
+        );
+        expect(evidence.rows[0]?.["required_margin"]).toBe("5000.00000000");
+      } finally {
+        await test.runtime.stop();
+      }
+    },
+  );
+
+  it.each(["MARKET", "STOP"] as const)(
+    "repairs hot state on %s unknown-commit retry without another process restart",
+    async (type) => {
+      const orderId = await insertOrder({ type });
+      if (type === "STOP")
+        await new PostgresOrderPersistence(testDatabase.client).triggerPending({
+          accountId,
+          orderId,
+          expectedVersion: 0n,
+          triggeredAt: NOW,
+        });
+      const test = await recoveryRuntime(true);
+      try {
+        await test.runtime.start();
+        await expect(test.recovery.recover()).resolves.toMatchObject({
+          completed: 0,
+          retryable: 1,
+        });
+        expect(test.runtime.hotState?.positionCount).toBe(0);
+        const evidence = await testDatabase.client.query(
+          "SELECT position_id FROM trade_executions WHERE order_id = $1",
+          [orderId],
+        );
+        await expect(test.recovery.recover()).resolves.toMatchObject({
+          completed: 1,
+          retryable: 0,
+        });
+        expect(test.runtime.hotState?.requireAccount(accountId).positions[0]?.id).toBe(
+          evidence.rows[0]?.["position_id"],
+        );
+        expect(test.runtime.hotState?.outstandingAcceptedOrders()).toHaveLength(0);
+        expect(test.runtime.hotState?.outstandingTriggeredOrders()).toHaveLength(0);
+        expect(await durableCounts()).toEqual({ positions: "1", executions: "1" });
+      } finally {
+        await test.runtime.stop();
+      }
+    },
+  );
+
+  it("serializes duplicate TRIGGERED fills and a racing trigger replay", async () => {
+    const orderId = await insertOrder({ type: "STOP" });
+    const trigger = new PostgresOrderPersistence(testDatabase.client);
+    await trigger.triggerPending({ accountId, orderId, expectedVersion: 0n, triggeredAt: NOW });
+    const results = await Promise.all([
+      persistence.persistOpeningExecution(execution(orderId, { expectedOrderStatus: "TRIGGERED" })),
+      persistence.persistOpeningExecution(execution(orderId, { expectedOrderStatus: "TRIGGERED" })),
+      trigger.triggerPending({ accountId, orderId, expectedVersion: 0n, triggeredAt: NOW }),
+    ]);
+    expect(
+      results
+        .slice(0, 2)
+        .map((result) => result.outcome)
+        .sort(),
+    ).toEqual(["ALREADY_FILLED", "FILLED"]);
+    expect(["ALREADY_TRIGGERED", "NOT_PENDING"]).toContain(results[2]?.outcome);
+    expect(await durableCounts()).toEqual({ positions: "1", executions: "1" });
+    await expectOrderState(orderId, "FILLED", "2");
+  });
 
   it("atomically fills an ACCEPTED MARKET order with one OPEN position and execution evidence", async () => {
     const orderId = await insertOrder();
@@ -542,7 +709,11 @@ describe("opening execution persistence against PostgreSQL", () => {
     try {
       await expect(
         new PostgresExecutionPersistence(restarted).persistOpeningExecution(input),
-      ).resolves.toEqual({ outcome: "ALREADY_FILLED", order: filled.order });
+      ).resolves.toEqual({
+        outcome: "ALREADY_FILLED",
+        order: filled.order,
+        position: filled.position,
+      });
       await testDatabase.client.query(
         "UPDATE trading_accounts SET status = 'LOCKED' WHERE id = $1",
         [accountId],
@@ -551,7 +722,11 @@ describe("opening execution persistence against PostgreSQL", () => {
         new PostgresExecutionPersistence(restarted).persistOpeningExecution(
           execution(input.orderId),
         ),
-      ).resolves.toEqual({ outcome: "ALREADY_FILLED", order: filled.order });
+      ).resolves.toEqual({
+        outcome: "ALREADY_FILLED",
+        order: filled.order,
+        position: filled.position,
+      });
       await expect(
         persistence.persistOpeningExecution({ ...input, accountId: secondAccountId }),
       ).resolves.toEqual({ outcome: "ACCOUNT_MISMATCH" });

@@ -34,6 +34,32 @@ const DATABASE_TOOLING_ENVIRONMENT = {
 } satisfies RawEnvironment;
 
 describe("typed runtime configuration", () => {
+  it("loads explicit execution cost configuration without Number conversion of prices", () => {
+    expect(
+      loadEngineConfig({
+        ...BASE_ENVIRONMENT,
+        EXECUTION_SPREAD_MARKUP_POINTS: "0.02",
+        EXECUTION_ADVERSE_SLIPPAGE_POINTS: "0.01",
+        EXECUTION_COMMISSION: "1.25",
+        EXECUTION_MAX_OPEN_POSITIONS: "6",
+      }).execution,
+    ).toEqual({
+      spreadMarkupPoints: "0.02",
+      adverseSlippagePoints: "0.01",
+      commission: "1.25",
+      maxOpenPositions: 6,
+    });
+    for (const field of [
+      "EXECUTION_SPREAD_MARKUP_POINTS",
+      "EXECUTION_ADVERSE_SLIPPAGE_POINTS",
+      "EXECUTION_COMMISSION",
+      "EXECUTION_MAX_OPEN_POSITIONS",
+    ]) {
+      expect(() => loadEngineConfig({ ...BASE_ENVIRONMENT, [field]: "-1" })).toThrow(
+        ConfigurationError,
+      );
+    }
+  });
   it("loads canonical local ports for server runtimes", () => {
     expect(loadApiConfig(BASE_ENVIRONMENT).port).toBe(LOCAL_PORTS.api);
     expect(loadEngineConfig(BASE_ENVIRONMENT)).toMatchObject({

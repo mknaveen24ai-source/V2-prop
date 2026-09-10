@@ -41,6 +41,9 @@ export interface HydratedAcceptedOrder {
   readonly version: bigint;
 }
 
+export type HydratedTriggeredOrder = HydratedPendingOrder;
+export type HydratedExecutableOrder = HydratedAcceptedOrder | HydratedTriggeredOrder;
+
 export interface HydratedDailyRiskState {
   readonly brokerTradingDay: string;
   readonly referenceBalance: string;
@@ -78,6 +81,7 @@ export interface HydratedTradingAccount {
   readonly positions: readonly HydratedPosition[];
   readonly pendingOrders: readonly HydratedPendingOrder[];
   readonly acceptedOrders: readonly HydratedAcceptedOrder[];
+  readonly triggeredOrders?: readonly HydratedTriggeredOrder[];
   readonly dailyRiskState: HydratedDailyRiskState | null;
   readonly drawdownState: HydratedDrawdownState | null;
 }
@@ -113,6 +117,8 @@ export class EngineHotState {
   readonly #pendingOrdersByAccount = new Map<string, Map<string, HydratedPendingOrder>>();
   readonly #pendingOrdersBySymbol = new Map<string, Map<string, HydratedPendingOrder>>();
   readonly #acceptedOrders = new Map<string, HydratedAcceptedOrder>();
+  readonly #triggeredOrders = new Map<string, HydratedTriggeredOrder>();
+  readonly #triggeredOrdersBySymbol = new Map<string, Map<string, HydratedTriggeredOrder>>();
   readonly #acceptedOrdersByAccount = new Map<string, Map<string, HydratedAcceptedOrder>>();
   readonly #acceptedOrdersBySymbol = new Map<string, Map<string, HydratedAcceptedOrder>>();
   readonly #symbolAccounts = new Map<string, Set<string>>();
@@ -138,6 +144,9 @@ export class EngineHotState {
       }
       for (const order of account.acceptedOrders) {
         this.#indexAcceptedOrder(order);
+      }
+      for (const order of account.triggeredOrders ?? []) {
+        this.#indexTriggeredOrder(order);
       }
     }
   }
@@ -214,6 +223,80 @@ export class EngineHotState {
     return Object.freeze([...this.#acceptedOrders.values()]);
   }
 
+  getTriggeredOrder(orderId: string): HydratedTriggeredOrder | undefined {
+    return this.#triggeredOrders.get(orderId);
+  }
+
+  outstandingTriggeredOrders(): readonly HydratedTriggeredOrder[] {
+    return Object.freeze([...this.#triggeredOrders.values()]);
+  }
+
+  triggeredOrdersForSymbol(symbol: string): readonly HydratedTriggeredOrder[] {
+    return Object.freeze([...(this.#triggeredOrdersBySymbol.get(symbol)?.values() ?? [])]);
+  }
+
+  addTriggeredOrder(order: HydratedTriggeredOrder): void {
+    const account = this.requireAccount(order.tradingAccountId);
+    const existing = this.#triggeredOrders.get(order.id);
+    if (existing !== undefined) {
+      if (this.#samePendingOrder(existing, order)) return;
+      throw new EngineHotStateError(
+        "DUPLICATE_PENDING_ORDER",
+        `Triggered order ${order.id} conflicts`,
+      );
+    }
+    this.#indexTriggeredOrder(order);
+    this.#accounts.set(
+      account.id,
+      Object.freeze({
+        ...account,
+        triggeredOrders: Object.freeze([...(account.triggeredOrders ?? []), order]),
+      }),
+    );
+  }
+
+  removeTriggeredOrder(orderId: string, accountId: string): void {
+    const order = this.#triggeredOrders.get(orderId);
+    if (order === undefined) return;
+    if (order.tradingAccountId !== accountId) {
+      throw new EngineHotStateError(
+        "PENDING_ORDER_ACCOUNT_MISMATCH",
+        "Triggered order owner mismatch",
+      );
+    }
+    const account = this.requireAccount(accountId);
+    this.#triggeredOrders.delete(orderId);
+    const symbolOrders = this.#triggeredOrdersBySymbol.get(order.symbol);
+    symbolOrders?.delete(orderId);
+    if (symbolOrders?.size === 0) this.#triggeredOrdersBySymbol.delete(order.symbol);
+    this.#accounts.set(
+      accountId,
+      Object.freeze({
+        ...account,
+        triggeredOrders: Object.freeze(
+          (account.triggeredOrders ?? []).filter((item) => item.id !== orderId),
+        ),
+      }),
+    );
+    this.#removeSymbolOwnerIfUnused(order.symbol, accountId);
+  }
+
+  #indexTriggeredOrder(order: HydratedTriggeredOrder): void {
+    if (this.#triggeredOrders.has(order.id)) {
+      throw new EngineHotStateError(
+        "DUPLICATE_PENDING_ORDER",
+        `Duplicate triggered order ${order.id}`,
+      );
+    }
+    this.requireAccount(order.tradingAccountId);
+    this.#triggeredOrders.set(order.id, Object.freeze({ ...order }));
+    const symbolOrders =
+      this.#triggeredOrdersBySymbol.get(order.symbol) ?? new Map<string, HydratedTriggeredOrder>();
+    symbolOrders.set(order.id, order);
+    this.#triggeredOrdersBySymbol.set(order.symbol, symbolOrders);
+    this.#indexSymbol(order.symbol, order.tradingAccountId);
+  }
+
   addPendingOrder(order: HydratedPendingOrder): void {
     const account = this.requireAccount(order.tradingAccountId);
     const existing = this.#pendingOrders.get(order.id);
@@ -239,8 +322,14 @@ export class EngineHotState {
     const account = this.requireAccount(position.tradingAccountId);
     const existingAccountId = this.#positionAccount.get(position.id);
     if (existingAccountId !== undefined) {
-      const existing = this.#accounts.get(existingAccountId)?.positions.find((item) => item.id === position.id);
-      if (existing === position || (existing !== undefined && this.#samePosition(existing, position))) return;
+      const existing = this.#accounts
+        .get(existingAccountId)
+        ?.positions.find((item) => item.id === position.id);
+      if (
+        existing === position ||
+        (existing !== undefined && this.#samePosition(existing, position))
+      )
+        return;
       throw new EngineHotStateError("DUPLICATE_POSITION", `Position ${position.id} already exists`);
     }
     const storedPosition = Object.freeze({ ...position });
@@ -372,7 +461,16 @@ export class EngineHotState {
     const stillUsedByAcceptedOrder = this.acceptedOrdersForSymbol(symbol).some(
       (order) => order.tradingAccountId === accountId,
     );
-    if (stillUsedByPosition || stillUsedByPendingOrder || stillUsedByAcceptedOrder) return;
+    const stillUsedByTriggeredOrder = this.triggeredOrdersForSymbol(symbol).some(
+      (order) => order.tradingAccountId === accountId,
+    );
+    if (
+      stillUsedByPosition ||
+      stillUsedByPendingOrder ||
+      stillUsedByAcceptedOrder ||
+      stillUsedByTriggeredOrder
+    )
+      return;
     const owners = this.#symbolAccounts.get(symbol);
     owners?.delete(accountId);
     if (owners?.size === 0) this.#symbolAccounts.delete(symbol);

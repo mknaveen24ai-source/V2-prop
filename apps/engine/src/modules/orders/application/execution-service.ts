@@ -55,7 +55,10 @@ export class MarketExecutionError extends Error {
 export class MarketExecutionService {
   constructor(private readonly dependencies: MarketExecutionServiceDependencies) {}
 
-  async execute(command: ExecuteAcceptedMarketOrderCommand): Promise<MarketExecutionResult> {
+  async execute(
+    command: ExecuteAcceptedMarketOrderCommand,
+    capability?: unknown,
+  ): Promise<MarketExecutionResult> {
     try {
       if (command.accountId.trim().length === 0 || command.orderId.trim().length === 0) {
         throw new MarketExecutionError(
@@ -63,10 +66,16 @@ export class MarketExecutionService {
           "accountId and orderId are required",
         );
       }
-      return await this.dependencies.runtime.executeAccountCommand(
-        command.accountId,
-        async (account) => this.#executeSerialized(command, account),
-      );
+      const operation = async (account: HydratedTradingAccount) =>
+        this.#executeSerialized(command, account);
+      if (capability !== undefined) {
+        return await this.dependencies.runtime.executeAcceptedTickAccountCommand(
+          capability,
+          command.accountId,
+          operation,
+        );
+      }
+      return await this.dependencies.runtime.executeAccountCommand(command.accountId, operation);
     } catch (error: unknown) {
       throw this.#normalizeFailure(error);
     }
@@ -81,7 +90,8 @@ export class MarketExecutionService {
     if (hotState === null) {
       throw new MarketExecutionError("ENGINE_UNAVAILABLE", "Engine hot state is unavailable");
     }
-    const order = hotState.getAcceptedOrder(command.orderId);
+    const order =
+      hotState.getAcceptedOrder(command.orderId) ?? hotState.getTriggeredOrder(command.orderId);
     if (order === undefined || order.tradingAccountId !== command.accountId) {
       throw new MarketExecutionError(
         "ACCEPTED_ORDER_NOT_FOUND",
@@ -113,6 +123,7 @@ export class MarketExecutionService {
     const policyDecision = await this.dependencies.policy.resolveMarketExecutionPolicy(
       account,
       order,
+      quote,
     );
     if (!policyDecision.available) {
       throw new MarketExecutionError(
@@ -129,6 +140,7 @@ export class MarketExecutionService {
       spreadMarkupPoints: policyDecision.policy.spreadMarkupPoints,
       side: order.side,
       adverseSlippagePoints: policyDecision.policy.adverseSlippagePoints,
+      ...(order.orderType === "LIMIT" ? { limitPrice: order.requestedPrice } : {}),
     });
     const executionId = this.dependencies.createId();
     const positionId = this.dependencies.createId();
@@ -136,7 +148,7 @@ export class MarketExecutionService {
     const persisted = await this.dependencies.persistence.persistOpeningExecution({
       orderId: order.id,
       accountId: order.tradingAccountId,
-      expectedOrderStatus: "ACCEPTED",
+      expectedOrderStatus: order.orderType === "MARKET" ? "ACCEPTED" : "TRIGGERED",
       executionId,
       positionId,
       rawProviderBid: quote.bid,
@@ -144,7 +156,12 @@ export class MarketExecutionService {
       effectiveBid: pricing.effectiveBid,
       effectiveAsk: pricing.effectiveAsk,
       spreadMarkupPoints: policyDecision.policy.spreadMarkupPoints,
-      slippageCategory: "MARKET",
+      slippageCategory:
+        order.orderType === "STOP"
+          ? "STOP_TRIGGER"
+          : order.orderType === "MARKET"
+            ? "MARKET"
+            : null,
       slippagePoints: policyDecision.policy.adverseSlippagePoints,
       baseExecutionPrice: pricing.baseExecutionPrice,
       executionPrice: pricing.executionPrice,
@@ -160,14 +177,18 @@ export class MarketExecutionService {
       },
     });
 
+    if (persisted.outcome !== "FILLED" && persisted.outcome !== "ALREADY_FILLED")
+      this.#throwRejected(persisted);
+
+    if (persisted.position.status !== "CLOSED") {
+      hotState.addPosition({ ...persisted.position, status: persisted.position.status });
+    }
+    hotState.removeAcceptedOrder(order.id, order.tradingAccountId);
+    hotState.removeTriggeredOrder(order.id, order.tradingAccountId);
+    this.dependencies.runtime.synchronizeMarketDataRequirements();
     if (persisted.outcome === "ALREADY_FILLED") {
       return Object.freeze({ outcome: "ALREADY_PROCESSED", orderId: order.id });
     }
-    if (persisted.outcome !== "FILLED") this.#throwRejected(persisted);
-
-    hotState.addPosition(persisted.position);
-    hotState.removeAcceptedOrder(order.id, order.tradingAccountId);
-    this.dependencies.runtime.synchronizeMarketDataRequirements();
     return Object.freeze({
       outcome: "EXECUTED",
       orderId: order.id,

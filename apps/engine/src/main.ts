@@ -11,6 +11,7 @@ import { SystemClock } from "@propfirm/shared/time";
 import { EngineMarketData, QuoteStore } from "./modules/market-data/index.js";
 import {
   ExecutionRecoveryService,
+  InternalExecutionPolicy,
   MarketExecutionService,
   PendingTriggerService,
   PostgresExecutionPersistence,
@@ -63,6 +64,7 @@ const marketData = new EngineMarketData({
   maximumRetryMilliseconds: config.marketData.maximumRetryMilliseconds,
   onAcceptedTick: async (quote, capability) => {
     await pendingTriggerService.onAcceptedTick(quote, capability);
+    await executionRecovery.recoverAcceptedTick(quote.symbol, capability);
   },
 });
 const runtime = new EngineRuntime(
@@ -75,12 +77,7 @@ const marketExecution = new MarketExecutionService({
   runtime,
   persistence: new PostgresExecutionPersistence(database),
   marketData,
-  policy: {
-    resolveMarketExecutionPolicy: () => ({
-      available: false,
-      reason: "REQUIRED_MARGIN_UNAVAILABLE",
-    }),
-  },
+  policy: new InternalExecutionPolicy(marketData, config.execution),
   clock,
   createId: randomUUID,
 });

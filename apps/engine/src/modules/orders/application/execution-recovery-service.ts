@@ -1,4 +1,5 @@
 import type { ExecutionRecoveryServiceDependencies } from "./ports.js";
+import type { HydratedExecutableOrder } from "../../runtime/domain/index.js";
 
 export interface ExecutionRecoveryResult {
   readonly attempted: number;
@@ -9,8 +10,20 @@ export interface ExecutionRecoveryResult {
 export class ExecutionRecoveryService {
   #unsubscribe: (() => void) | undefined;
   #inFlight: Promise<ExecutionRecoveryResult> | undefined;
+  readonly #concurrency: number;
+  readonly #activeOrders = new Set<string>();
 
-  constructor(private readonly dependencies: ExecutionRecoveryServiceDependencies) {}
+  constructor(private readonly dependencies: ExecutionRecoveryServiceDependencies) {
+    // Production pool has eight connections; ownership holds one for its lifetime.
+    this.#concurrency = dependencies.concurrency ?? 7;
+    if (
+      !Number.isSafeInteger(this.#concurrency) ||
+      this.#concurrency < 1 ||
+      this.#concurrency > 8
+    ) {
+      throw new Error("Execution recovery concurrency must be an integer between 1 and 8");
+    }
+  }
 
   start(): void {
     if (this.#unsubscribe !== undefined) return;
@@ -36,6 +49,19 @@ export class ExecutionRecoveryService {
     return operation;
   }
 
+  recoverAcceptedTick(symbol: string, capability: unknown): Promise<ExecutionRecoveryResult> {
+    const hotState = this.dependencies.runtime.hotState;
+    return this.#drain(
+      hotState === null
+        ? []
+        : [
+            ...hotState.acceptedOrdersForSymbol(symbol),
+            ...hotState.triggeredOrdersForSymbol(symbol),
+          ],
+      capability,
+    );
+  }
+
   async #recoverReadyBacklog(): Promise<ExecutionRecoveryResult> {
     if (!this.dependencies.runtime.status().ready) {
       return Object.freeze({ attempted: 0, completed: 0, retryable: 0 });
@@ -44,27 +70,51 @@ export class ExecutionRecoveryService {
     if (hotState === null) {
       return Object.freeze({ attempted: 0, completed: 0, retryable: 0 });
     }
-    const backlog = [...hotState.outstandingAcceptedOrders()];
+    const backlog = [
+      ...hotState.outstandingAcceptedOrders(),
+      ...hotState.outstandingTriggeredOrders(),
+    ];
+    return this.#drain(backlog);
+  }
+
+  async #drain(
+    backlog: readonly HydratedExecutableOrder[],
+    capability?: unknown,
+  ): Promise<ExecutionRecoveryResult> {
     let completed = 0;
     let retryable = 0;
-    await Promise.all(
-      backlog.map(async (order) => {
-        if (!this.dependencies.runtime.status().ready) {
+    let next = 0;
+    const worker = async () => {
+      while (next < backlog.length) {
+        const order = backlog[next++];
+        if (order === undefined) return;
+        if (this.#activeOrders.size >= this.#concurrency || this.#activeOrders.has(order.id)) {
           retryable += 1;
-          return;
+          continue;
         }
+        if (capability === undefined && !this.dependencies.runtime.status().ready) {
+          retryable += 1;
+          continue;
+        }
+        this.#activeOrders.add(order.id);
         try {
-          await this.dependencies.executionService.execute({
-            accountId: order.tradingAccountId,
-            orderId: order.id,
-          });
+          await this.dependencies.executionService.execute(
+            {
+              accountId: order.tradingAccountId,
+              orderId: order.id,
+            },
+            capability,
+          );
           completed += 1;
         } catch {
-          // Quote, margin and persistence failures leave the durable ACCEPTED order retryable.
+          // Failures leave the durable execution backlog retryable.
           retryable += 1;
+        } finally {
+          this.#activeOrders.delete(order.id);
         }
-      }),
-    );
+      }
+    };
+    await Promise.all(Array.from({ length: Math.min(this.#concurrency, backlog.length) }, worker));
     return Object.freeze({ attempted: backlog.length, completed, retryable });
   }
 }

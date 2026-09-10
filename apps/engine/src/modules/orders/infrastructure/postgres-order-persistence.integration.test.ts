@@ -130,16 +130,21 @@ describe("Day 31 order persistence against PostgreSQL", () => {
       new PostgresSingleEngineOwnership(testDatabase.client),
       readyMarketData(),
     );
-    await runtime.start();
-    const service = new OrderService({
-      runtime,
-      persistence: new PostgresOrderPersistence(testDatabase.client),
-      marketData: { requireTradableQuote: (symbol) => ({ symbol }) },
-      symbolRegistry: createLaunchSymbolRegistry(),
-      clock: new FixedClock(),
-      createId: randomUUID,
-    });
-    return { runtime, service };
+    try {
+      await runtime.start();
+      const service = new OrderService({
+        runtime,
+        persistence: new PostgresOrderPersistence(testDatabase.client),
+        marketData: { requireTradableQuote: (symbol) => ({ symbol }) },
+        symbolRegistry: createLaunchSymbolRegistry(),
+        clock: new FixedClock(),
+        createId: randomUUID,
+      });
+      return { runtime, service };
+    } catch (error: unknown) {
+      await runtime.stop();
+      throw error;
+    }
   }
 
   function productionMarketData() {
@@ -174,26 +179,31 @@ describe("Day 31 order persistence against PostgreSQL", () => {
       new PostgresSingleEngineOwnership(testDatabase.client),
       market.marketData,
     );
-    await runtime.start();
-    await market.provider.emitTick({
-      symbol: "NAS100",
-      rawSymbol: "NAS100",
-      bid: "20000",
-      ask: "20000.1",
-      providerTimestamp: NOW.toISOString(),
-      receivedTimestamp: NOW.toISOString(),
-    });
-    await new Promise<void>((resolve) => queueMicrotask(resolve));
-    await runtime.refreshReadiness();
-    const service = new OrderService({
-      runtime,
-      persistence: new PostgresOrderPersistence(testDatabase.client),
-      marketData: market.marketData,
-      symbolRegistry: market.registry,
-      clock: market.clock,
-      createId: randomUUID,
-    });
-    return { ...market, runtime, service };
+    try {
+      await runtime.start();
+      await market.provider.emitTick({
+        symbol: "NAS100",
+        rawSymbol: "NAS100",
+        bid: "20000",
+        ask: "20000.1",
+        providerTimestamp: NOW.toISOString(),
+        receivedTimestamp: NOW.toISOString(),
+      });
+      await new Promise<void>((resolve) => queueMicrotask(resolve));
+      await runtime.refreshReadiness();
+      const service = new OrderService({
+        runtime,
+        persistence: new PostgresOrderPersistence(testDatabase.client),
+        marketData: market.marketData,
+        symbolRegistry: market.registry,
+        clock: market.clock,
+        createId: randomUUID,
+      });
+      return { ...market, runtime, service };
+    } catch (error: unknown) {
+      await runtime.stop();
+      throw error;
+    }
   }
 
   it("persists MARKET, LIMIT and STOP in canonical initial states without executions or positions", async () => {
@@ -522,15 +532,20 @@ describe("Day 31 order persistence against PostgreSQL", () => {
 
   it("restarts from a durable pending order and waits for its current-feed quote", async () => {
     const initial = await startedService();
-    const pending = await initial.service.place(
-      command(accountId, {
-        clientCommandId: "restart-pending",
-        orderType: "STOP",
-        symbol: "NAS100",
-        requestedPrice: "20500",
-      }),
-    );
-    await initial.runtime.stop();
+    const pending = await (async () => {
+      try {
+        return await initial.service.place(
+          command(accountId, {
+            clientCommandId: "restart-pending",
+            orderType: "STOP",
+            symbol: "NAS100",
+            requestedPrice: "20500",
+          }),
+        );
+      } finally {
+        await initial.runtime.stop();
+      }
+    })();
 
     const registry = createLaunchSymbolRegistry();
     const provider = new MockMarketDataProvider();
@@ -605,13 +620,19 @@ describe("Day 31 order persistence against PostgreSQL", () => {
       requestedVolume: "1.0",
     });
     const initial = await startedProductionService(`orders-accepted-initial-${randomUUID()}`);
-    const accepted = await initial.service.place(original);
-    expect(accepted.status).toBe("ACCEPTED");
-    expect(initial.runtime.hotState?.getAcceptedOrder(accepted.id)).toMatchObject({
-      symbol: "NAS100",
-      orderType: "MARKET",
-    });
-    await initial.runtime.stop();
+    const accepted = await (async () => {
+      try {
+        const result = await initial.service.place(original);
+        expect(result.status).toBe("ACCEPTED");
+        expect(initial.runtime.hotState?.getAcceptedOrder(result.id)).toMatchObject({
+          symbol: "NAS100",
+          orderType: "MARKET",
+        });
+        return result;
+      } finally {
+        await initial.runtime.stop();
+      }
+    })();
 
     const market = productionMarketData();
     const restarted = new EngineRuntime(

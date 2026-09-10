@@ -8,6 +8,7 @@ import { MarketExecutionService } from "./execution-service.js";
 import {
   OrderPersistenceFailure,
   type OpeningExecutionPersistencePort,
+  type OpeningPositionRecord,
   type PersistOpeningExecutionInput,
   type PersistOpeningExecutionResult,
 } from "./ports.js";
@@ -40,6 +41,7 @@ function account(id: string, acceptedOrders: readonly HydratedAcceptedOrder[]) {
 
 class RecoveryPersistence implements OpeningExecutionPersistencePort {
   readonly durableOrders = new Set<string>();
+  readonly durablePositions = new Map<string, OpeningPositionRecord>();
   readonly failedOrders = new Set<string>();
   readonly lostCommitResponses = new Set<string>();
   readonly attempts: string[] = [];
@@ -64,9 +66,24 @@ class RecoveryPersistence implements OpeningExecutionPersistencePort {
         return {
           outcome: "ALREADY_FILLED",
           order: this.#filledOrder(input),
+          position: this.durablePositions.get(input.orderId)!,
         };
       }
       this.durableOrders.add(input.orderId);
+      this.durablePositions.set(input.orderId, {
+        id: input.positionId,
+        tradingAccountId: input.accountId,
+        symbol: "NAS100",
+        side: "BUY",
+        initialVolume: "1",
+        openVolume: "1",
+        entryPrice: input.executionPrice,
+        stopLoss: null,
+        takeProfit: null,
+        openedAt: input.executedAt,
+        status: "OPEN",
+        version: 0n,
+      });
       if (this.lostCommitResponses.delete(input.orderId)) {
         throw new OrderPersistenceFailure("Injected lost commit response");
       }
@@ -204,6 +221,62 @@ function harness(
 }
 
 describe("ACCEPTED MARKET execution recovery", () => {
+  it("bounds a large multi-account backlog to the available production pool capacity", async () => {
+    const test = harness(
+      Array.from({ length: 100 }, (_, index) => accepted(`order-${index}`, `account-${index}`)),
+    );
+    try {
+      await test.runtime.start();
+      expect(test.persistence.maxGlobalConcurrency).toBe(7);
+      expect(test.persistence.durableOrders.size).toBe(100);
+      expect(test.runtime.hotState?.outstandingAcceptedOrders()).toEqual([]);
+    } finally {
+      await test.runtime.stop();
+    }
+  });
+
+  it("honors a lower worker limit and rejects invalid limits", async () => {
+    const test = harness(
+      Array.from({ length: 20 }, (_, index) => accepted(`order-${index}`, `account-${index}`)),
+      false,
+    );
+    await test.runtime.start();
+    test.recovery.stop();
+    let active = 0;
+    let maximum = 0;
+    const executionService = {
+      execute: async () => {
+        active += 1;
+        maximum = Math.max(maximum, active);
+        await new Promise<void>((resolve) => setImmediate(resolve));
+        active -= 1;
+      },
+    };
+    try {
+      for (const concurrency of [0, -1, 9, 1.5, NaN]) {
+        expect(
+          () =>
+            new ExecutionRecoveryService({ runtime: test.runtime, executionService, concurrency }),
+        ).toThrow();
+      }
+      test.setMarketReady(true);
+      await test.runtime.refreshReadiness();
+      const recovery = new ExecutionRecoveryService({
+        runtime: test.runtime,
+        executionService,
+        concurrency: 2,
+      });
+      await expect(recovery.recover()).resolves.toEqual({
+        attempted: 20,
+        completed: 20,
+        retryable: 0,
+      });
+      expect(maximum).toBe(2);
+    } finally {
+      await test.runtime.stop();
+    }
+  });
+
   it("is a no-op when no ACCEPTED orders are outstanding", async () => {
     const test = harness([]);
     await test.runtime.start();
@@ -311,10 +384,12 @@ describe("ACCEPTED MARKET execution recovery", () => {
 
   it("treats an already-filled persistence replay as a no-op without duplicate durability", async () => {
     const test = harness([accepted("order-1")]);
-    test.persistence.durableOrders.add("order-1");
+    test.persistence.lostCommitResponses.add("order-1");
     await test.runtime.start();
+    await test.recovery.recover();
     expect(test.persistence.durableOrders.size).toBe(1);
-    expect(test.runtime.hotState?.outstandingAcceptedOrders()).toHaveLength(1);
+    expect(test.runtime.hotState?.outstandingAcceptedOrders()).toHaveLength(0);
+    expect(test.runtime.hotState?.positionCount).toBe(1);
     await test.runtime.stop();
   });
 

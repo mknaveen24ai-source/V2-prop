@@ -1,0 +1,815 @@
+import { randomUUID } from "node:crypto";
+import { fileURLToPath } from "node:url";
+import { createDatabaseClient } from "@propfirm/database";
+import { loadDatabaseToolingConfig } from "@propfirm/config/database-tooling";
+import {
+  authorizeDestructiveTestDatabase,
+  createIsolatedTestDatabase,
+  resetDatabaseTables,
+  type IsolatedTestDatabase,
+} from "@propfirm/database/test-utils";
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import type { OrderStatus } from "../domain/index.js";
+import type { PersistOpeningExecutionInput } from "../application/index.js";
+import { PostgresExecutionPersistence } from "./postgres-execution-persistence.js";
+
+const migrationsFolder = fileURLToPath(
+  new URL("../../../../../../packages/database/src/migrations", import.meta.url),
+);
+const NOW = new Date("2026-09-06T12:00:00.000Z");
+
+describe("opening execution persistence against PostgreSQL", () => {
+  let testDatabase: IsolatedTestDatabase;
+  let accountId: string;
+  let secondAccountId: string;
+  let persistence: PostgresExecutionPersistence;
+
+  beforeAll(async () => {
+    const config = loadDatabaseToolingConfig();
+    testDatabase = await createIsolatedTestDatabase({
+      authorization: authorizeDestructiveTestDatabase(config),
+      migrationsFolder,
+    });
+  }, 30_000);
+
+  beforeEach(async () => {
+    await resetDatabaseTables(testDatabase);
+    const userId = randomUUID();
+    accountId = randomUUID();
+    secondAccountId = randomUUID();
+    await testDatabase.client.query(
+      `INSERT INTO users
+         (id, display_number, email_normalized, email_original, status, created_at, updated_at)
+       VALUES ($1, 320003, 'execution@example.test', 'execution@example.test', 'ACTIVE', $2, $2)`,
+      [userId, NOW],
+    );
+    await testDatabase.client.query(
+      `INSERT INTO trading_accounts
+         (id, user_id, public_account_id, purpose, currency, starting_balance, balance,
+          equity_snapshot, floating_pnl_snapshot, realized_pnl_snapshot, used_margin_snapshot,
+          status, rule_snapshot, rule_snapshot_version, created_at, updated_at, activated_at, version)
+       VALUES
+         ($1, $3, 'PF-D32-ONE', 'CHALLENGE', 'USD', '100000', '100000', '100000', '0', '0',
+          '0', 'ACTIVE', '{}'::jsonb, 7, $4, $4, $4, 0),
+         ($2, $3, 'PF-D32-TWO', 'CHALLENGE', 'USD', '100000', '100000', '100000', '0', '0',
+          '0', 'ACTIVE', '{}'::jsonb, 8, $4, $4, $4, 0)`,
+      [accountId, secondAccountId, userId, NOW],
+    );
+    persistence = new PostgresExecutionPersistence(testDatabase.client);
+  });
+
+  afterAll(async () => {
+    if (testDatabase !== undefined) {
+      await testDatabase.close();
+      await testDatabase.destroy();
+    }
+  }, 30_000);
+
+  async function insertOrder(
+    overrides: Partial<{
+      id: string;
+      accountId: string;
+      type: "MARKET" | "LIMIT" | "STOP";
+      side: "BUY" | "SELL";
+      symbol: string;
+      status: OrderStatus;
+    }> = {},
+  ) {
+    const id = overrides.id ?? randomUUID();
+    const type = overrides.type ?? "MARKET";
+    await testDatabase.client.query(
+      `INSERT INTO orders
+         (id, trading_account_id, client_command_id, order_type, side, symbol, requested_volume,
+          requested_price, stop_loss, take_profit, status, created_at, version)
+       VALUES ($1, $2, $3, $4, $5, $6, '2.5', $7, '19000', '22000', $8, $9, 0)`,
+      [
+        id,
+        overrides.accountId ?? accountId,
+        randomUUID(),
+        type,
+        overrides.side ?? "BUY",
+        overrides.symbol ?? "NAS100",
+        type === "MARKET" ? null : "20000",
+        overrides.status ?? (type === "MARKET" ? "ACCEPTED" : "PENDING"),
+        NOW,
+      ],
+    );
+    return id;
+  }
+
+  function execution(
+    orderId: string,
+    overrides: Partial<PersistOpeningExecutionInput> = {},
+  ): PersistOpeningExecutionInput {
+    return {
+      orderId,
+      accountId,
+      expectedOrderStatus: "ACCEPTED",
+      executionId: randomUUID(),
+      positionId: randomUUID(),
+      rawProviderBid: "20000",
+      rawProviderAsk: "20000.2",
+      effectiveBid: "19999.95",
+      effectiveAsk: "20000.25",
+      spreadMarkupPoints: "0.1",
+      slippageCategory: "MARKET",
+      slippagePoints: "0.05",
+      baseExecutionPrice: "20000.25",
+      executionPrice: "20000.3",
+      commission: "2.5",
+      swap: "0",
+      provider: "mock-provider",
+      providerTimestamp: NOW,
+      executedAt: NOW,
+      requiredMargin: "1000",
+      policy: { maxOpenPositions: 10, hedgingRestricted: true },
+      ...overrides,
+    };
+  }
+
+  async function insertPosition(
+    side: "BUY" | "SELL",
+    symbol = "NAS100",
+    status: "OPEN" | "CLOSING" | "CLOSED" = "OPEN",
+  ) {
+    await testDatabase.client.query(
+      `INSERT INTO positions
+         (id, trading_account_id, symbol, side, initial_volume, open_volume, entry_price,
+          opened_at, status, version, closed_at)
+       VALUES ($1, $2, $3, $4, '1', CASE WHEN $6 = 'CLOSED' THEN 0 ELSE 1 END,
+               '20000', $5, $6, 0, CASE WHEN $6 = 'CLOSED' THEN $5::timestamptz ELSE NULL END)`,
+      [randomUUID(), accountId, symbol, side, NOW, status],
+    );
+  }
+
+  async function durableCounts() {
+    const result = await testDatabase.client.query<{
+      positions: string;
+      executions: string;
+    }>(
+      `SELECT (SELECT COUNT(*) FROM positions)::text AS positions,
+              (SELECT COUNT(*) FROM trade_executions)::text AS executions`,
+      [],
+    );
+    return result.rows[0];
+  }
+
+  async function expectOrderState(id: string, status: OrderStatus, version: string) {
+    const result = await testDatabase.client.query(
+      `SELECT status, version FROM orders WHERE id = $1`,
+      [id],
+    );
+    expect(result.rows[0]).toEqual({ status, version });
+  }
+
+  async function waitForBlockedFills(count: number, table = "trading_accounts") {
+    await expect
+      .poll(
+        async () => {
+          const result = await testDatabase.client.query<{ count: string }>(
+            `SELECT count(*)::text AS count FROM pg_stat_activity
+          WHERE datname = current_database() AND wait_event_type = 'Lock'
+            AND query LIKE $1`,
+            [`%FROM ${table}%FOR UPDATE%`],
+          );
+          return Number(result.rows[0]?.count);
+        },
+        { timeout: 3000, interval: 10 },
+      )
+      .toBe(count);
+  }
+
+  async function contend(
+    inputs: readonly PersistOpeningExecutionInput[],
+    beforeRelease?: () => Promise<void>,
+    target = persistence,
+  ) {
+    const blocker = await testDatabase.client.pool.connect();
+    await blocker.query("BEGIN");
+    await blocker.query("SELECT id FROM trading_accounts WHERE id = $1 FOR UPDATE", [accountId]);
+    // All calls reach the locked account before release; no timing-based race assumption.
+    const results = Promise.allSettled(
+      inputs.map((input) => target.persistOpeningExecution(input)),
+    );
+    try {
+      await waitForBlockedFills(inputs.length);
+      await beforeRelease?.();
+    } finally {
+      await blocker.query("ROLLBACK");
+      blocker.release();
+      await results;
+    }
+    return (await results).map((result) => {
+      if (result.status === "rejected") throw result.reason;
+      return result.value;
+    });
+  }
+
+  function independentDatabase(options?: string) {
+    const url = new URL(loadDatabaseToolingConfig().databaseUrl);
+    url.pathname = `/${testDatabase.databaseName}`;
+    return createDatabaseClient({ databaseUrl: url.toString(), pool: { max: 4, options } });
+  }
+
+  it("atomically fills an ACCEPTED MARKET order with one OPEN position and execution evidence", async () => {
+    const orderId = await insertOrder();
+    const input = execution(orderId);
+    const result = await persistence.persistOpeningExecution(input);
+    expect(result).toMatchObject({
+      outcome: "FILLED",
+      order: { id: orderId, status: "FILLED", version: 1n, filledAt: NOW },
+      position: {
+        id: input.positionId,
+        initialVolume: "2.50000000",
+        openVolume: "2.50000000",
+        entryPrice: "20000.30000000",
+        stopLoss: "19000.00000000",
+        takeProfit: "22000.00000000",
+        status: "OPEN",
+      },
+    });
+    const evidence = await testDatabase.client.query<{
+      execution_type: string;
+      order_id: string;
+      position_id: string;
+      raw_provider_bid: string;
+      effective_ask: string;
+      spread_markup_points: string;
+      slippage_category: string;
+      slippage_points: string;
+      base_execution_price: string;
+      execution_price: string;
+      commission: string;
+      swap: string;
+      provider: string;
+      provider_timestamp: Date;
+      rule_snapshot_version: number;
+      gross_realized_pnl: string | null;
+      net_realized_pnl: string | null;
+    }>(`SELECT * FROM trade_executions WHERE order_id = $1`, [orderId]);
+    expect(evidence.rows[0]).toMatchObject({
+      execution_type: "OPEN",
+      order_id: orderId,
+      position_id: input.positionId,
+      id: input.executionId,
+      trading_account_id: accountId,
+      symbol: "NAS100",
+      side: "BUY",
+      volume: "2.50000000",
+      raw_provider_bid: "20000.00000000",
+      raw_provider_ask: "20000.20000000",
+      effective_bid: "19999.95000000",
+      effective_ask: "20000.25000000",
+      spread_markup_points: "0.10000000",
+      slippage_category: "MARKET",
+      slippage_points: "0.05000000",
+      base_execution_price: "20000.25000000",
+      execution_price: "20000.30000000",
+      commission: "2.50000000",
+      swap: "0.00000000",
+      provider: "mock-provider",
+      provider_timestamp: NOW,
+      executed_at: NOW,
+      created_at: NOW,
+      rule_snapshot_version: 7,
+      gross_realized_pnl: null,
+      net_realized_pnl: null,
+    });
+    expect(evidence.rows).toHaveLength(1);
+    if (result.outcome !== "FILLED") throw new Error("Expected a fill");
+    const storedOrder = await testDatabase.client.query<
+      Record<string, unknown> & { version: string }
+    >(`SELECT * FROM orders WHERE id = $1`, [orderId]);
+    const storedPosition = await testDatabase.client.query<
+      Record<string, unknown> & { version: string }
+    >(`SELECT * FROM positions WHERE id = $1`, [input.positionId]);
+    const order = storedOrder.rows[0];
+    const position = storedPosition.rows[0];
+    if (order === undefined || position === undefined) throw new Error("Missing durable fill");
+    expect(result.order).toEqual({
+      id: order?.["id"],
+      accountId: order?.["trading_account_id"],
+      clientCommandId: order?.["client_command_id"],
+      orderType: order?.["order_type"],
+      side: order?.["side"],
+      symbol: order?.["symbol"],
+      requestedVolume: order?.["requested_volume"],
+      requestedPrice: order?.["requested_price"],
+      stopLoss: order?.["stop_loss"],
+      takeProfit: order?.["take_profit"],
+      status: order?.["status"],
+      createdAt: order?.["created_at"],
+      activatedAt: order?.["activated_at"],
+      triggeredAt: order?.["triggered_at"],
+      filledAt: order?.["filled_at"],
+      cancelledAt: order?.["cancelled_at"],
+      rejectedAt: order?.["rejected_at"],
+      rejectionCode: order?.["rejection_code"],
+      version: BigInt(order?.["version"]),
+    });
+    expect(result.position).toEqual({
+      id: position?.["id"],
+      tradingAccountId: position?.["trading_account_id"],
+      symbol: position?.["symbol"],
+      side: position?.["side"],
+      initialVolume: position?.["initial_volume"],
+      openVolume: position?.["open_volume"],
+      entryPrice: position?.["entry_price"],
+      stopLoss: position?.["stop_loss"],
+      takeProfit: position?.["take_profit"],
+      openedAt: position?.["opened_at"],
+      status: position?.["status"],
+      version: BigInt(position?.["version"]),
+    });
+    expect(await durableCounts()).toEqual({ positions: "1", executions: "1" });
+  });
+
+  it.each(["LIMIT", "STOP"] as const)(
+    "leaves PENDING %s execution to its later canonical contract",
+    async (type) => {
+      const orderId = await insertOrder({ type });
+      const result = await persistence.persistOpeningExecution(
+        execution(orderId, { expectedOrderStatus: "PENDING", slippageCategory: "STOP_TRIGGER" }),
+      );
+      expect(result).toEqual({ outcome: "STATUS_MISMATCH" });
+      expect(await durableCounts()).toEqual({ positions: "0", executions: "0" });
+      await expectOrderState(orderId, "PENDING", "0");
+    },
+  );
+
+  it("rolls back position insertion when later execution insertion fails", async () => {
+    const orderId = await insertOrder();
+    await expect(
+      persistence.persistOpeningExecution(execution(orderId, { executionId: "not-a-uuid" })),
+    ).rejects.toMatchObject({ name: "OrderPersistenceFailure", cause: { code: "22P02" } });
+    expect(await durableCounts()).toEqual({ positions: "0", executions: "0" });
+    const order = await testDatabase.client.query<{ status: string; version: string }>(
+      `SELECT status, version FROM orders WHERE id = $1`,
+      [orderId],
+    );
+    expect(order.rows[0]).toEqual({ status: "ACCEPTED", version: "0" });
+  });
+
+  it("makes retry and concurrent execution exactly once", async () => {
+    const orderId = await insertOrder();
+    const [first, second] = await contend([execution(orderId), execution(orderId)]);
+    expect([first?.outcome, second?.outcome].sort()).toEqual(["ALREADY_FILLED", "FILLED"]);
+    expect(await persistence.persistOpeningExecution(execution(orderId))).toMatchObject({
+      outcome: "ALREADY_FILLED",
+    });
+    expect(await durableCounts()).toEqual({ positions: "1", executions: "1" });
+  });
+
+  it("rejects inactive accounts, ownership mismatches and order status mismatches safely", async () => {
+    const inactiveOrder = await insertOrder();
+    await testDatabase.client.query(`UPDATE trading_accounts SET status = 'LOCKED' WHERE id = $1`, [
+      accountId,
+    ]);
+    await expect(
+      persistence.persistOpeningExecution(execution(inactiveOrder)),
+    ).resolves.toMatchObject({
+      outcome: "ACCOUNT_INACTIVE",
+    });
+    await testDatabase.client.query(`UPDATE trading_accounts SET status = 'ACTIVE' WHERE id = $1`, [
+      accountId,
+    ]);
+    const mismatchOrder = await insertOrder();
+    await expect(
+      persistence.persistOpeningExecution(execution(mismatchOrder, { accountId: secondAccountId })),
+    ).resolves.toMatchObject({ outcome: "ACCOUNT_MISMATCH" });
+    const cancelledOrder = await insertOrder({ status: "CANCELLED" });
+    await expect(
+      persistence.persistOpeningExecution(execution(cancelledOrder)),
+    ).resolves.toMatchObject({ outcome: "STATUS_MISMATCH" });
+    expect(await durableCounts()).toEqual({ positions: "0", executions: "0" });
+  });
+
+  it("enforces the position boundary and resolved hedging policy", async () => {
+    for (let count = 0; count < 9; count += 1) await insertPosition("BUY", `SYM${count}`);
+    const tenth = await insertOrder({ symbol: "EURUSD" });
+    await expect(persistence.persistOpeningExecution(execution(tenth))).resolves.toMatchObject({
+      outcome: "FILLED",
+    });
+    const eleventh = await insertOrder({ symbol: "GBPUSD" });
+    await expect(persistence.persistOpeningExecution(execution(eleventh))).resolves.toMatchObject({
+      outcome: "POSITION_LIMIT_REACHED",
+    });
+  });
+
+  it("enforces resolved challenge hedging while allowing the same direction", async () => {
+    await insertPosition("SELL");
+    const restricted = await insertOrder({ side: "BUY" });
+    await expect(persistence.persistOpeningExecution(execution(restricted))).resolves.toMatchObject(
+      {
+        outcome: "HEDGING_RESTRICTED",
+      },
+    );
+    const sameDirection = await insertOrder({ side: "SELL" });
+    await expect(
+      persistence.persistOpeningExecution(execution(sameDirection)),
+    ).resolves.toMatchObject({
+      outcome: "FILLED",
+    });
+    const allowed = await insertOrder({ side: "BUY" });
+    await expect(
+      persistence.persistOpeningExecution(
+        execution(allowed, { policy: { maxOpenPositions: 10, hedgingRestricted: false } }),
+      ),
+    ).resolves.toMatchObject({ outcome: "FILLED" });
+  });
+
+  it("serializes competing fills at the last position slot even with a repeatable-read connection default", async () => {
+    const database = independentDatabase("-c default_transaction_isolation=repeatable\\ read");
+    try {
+      const isolation = await database.query("SHOW default_transaction_isolation", []);
+      expect(isolation.rows[0]?.["default_transaction_isolation"]).toBe("repeatable read");
+      await insertPosition("BUY", "EURUSD");
+      const inputs = [execution(await insertOrder()), execution(await insertOrder())].map(
+        (input) => ({
+          ...input,
+          policy: { maxOpenPositions: 2, hedgingRestricted: true },
+        }),
+      );
+      const results = await contend(inputs, undefined, new PostgresExecutionPersistence(database));
+      expect(results.map((result) => result.outcome).sort()).toEqual([
+        "FILLED",
+        "POSITION_LIMIT_REACHED",
+      ]);
+      expect(await durableCounts()).toEqual({ positions: "2", executions: "1" });
+      for (const [index, result] of results.entries()) {
+        const input = inputs[index];
+        if (input === undefined) throw new Error("Missing input");
+        await expectOrderState(
+          input.orderId,
+          result.outcome === "FILLED" ? "FILLED" : "ACCEPTED",
+          result.outcome === "FILLED" ? "1" : "0",
+        );
+      }
+    } finally {
+      await database.close();
+    }
+  });
+
+  it("serializes opposite-side challenge fills so only one creates exposure", async () => {
+    const inputs = [
+      execution(await insertOrder({ side: "BUY" })),
+      execution(await insertOrder({ side: "SELL" })),
+    ];
+    const results = await contend(inputs);
+    expect(results.map((result) => result.outcome).sort()).toEqual([
+      "FILLED",
+      "HEDGING_RESTRICTED",
+    ]);
+    expect(await durableCounts()).toEqual({ positions: "1", executions: "1" });
+  });
+
+  it("rejects concurrent opposite-side fills against existing challenge exposure", async () => {
+    await insertPosition("BUY", "EURUSD");
+    const inputs = [
+      execution(await insertOrder({ side: "SELL", symbol: "EURUSD" })),
+      execution(await insertOrder({ side: "SELL", symbol: "EURUSD" })),
+    ];
+    const results = await contend(inputs);
+    expect(results.map((result) => result.outcome)).toEqual([
+      "HEDGING_RESTRICTED",
+      "HEDGING_RESTRICTED",
+    ]);
+    expect(await durableCounts()).toEqual({ positions: "1", executions: "0" });
+  });
+
+  it("allows unrelated account execution while another account has overlapping blocked fills", async () => {
+    const firstOrder = await insertOrder();
+    const otherOrder = await insertOrder({ accountId: secondAccountId });
+    const results = await contend([execution(firstOrder), execution(firstOrder)], async () => {
+      await expect(
+        persistence.persistOpeningExecution(execution(otherOrder, { accountId: secondAccountId })),
+      ).resolves.toMatchObject({ outcome: "FILLED" });
+      await expectOrderState(firstOrder, "ACCEPTED", "0");
+      expect(await durableCounts()).toEqual({ positions: "1", executions: "1" });
+    });
+    expect(results.map((result) => result.outcome).sort()).toEqual(["ALREADY_FILLED", "FILLED"]);
+    expect(await durableCounts()).toEqual({ positions: "2", executions: "2" });
+  });
+
+  it("observes an account status change committed while execution waits for the account lock", async () => {
+    const orderId = await insertOrder();
+    const blocker = await testDatabase.client.pool.connect();
+    await blocker.query("BEGIN");
+    await blocker.query("UPDATE trading_accounts SET status = 'LOCKED' WHERE id = $1", [accountId]);
+    const result = persistence.persistOpeningExecution(execution(orderId));
+    const settled = Promise.allSettled([result]);
+    try {
+      await waitForBlockedFills(1);
+      await blocker.query("COMMIT");
+      await expect(result).resolves.toEqual({ outcome: "ACCOUNT_INACTIVE" });
+    } finally {
+      await blocker.query("ROLLBACK");
+      blocker.release();
+      await settled;
+    }
+    await expectOrderState(orderId, "ACCEPTED", "0");
+    expect(await durableCounts()).toEqual({ positions: "0", executions: "0" });
+  });
+
+  it("locks the order and rechecks its status after a competing order update", async () => {
+    const orderId = await insertOrder();
+    const blocker = await testDatabase.client.pool.connect();
+    await blocker.query("BEGIN");
+    await blocker.query(
+      "UPDATE orders SET status = 'REJECTED', version = version + 1 WHERE id = $1",
+      [orderId],
+    );
+    const result = persistence.persistOpeningExecution(execution(orderId));
+    const settled = Promise.allSettled([result]);
+    try {
+      await waitForBlockedFills(1, "orders");
+      await blocker.query("COMMIT");
+      await expect(result).resolves.toEqual({ outcome: "STATUS_MISMATCH" });
+    } finally {
+      await blocker.query("ROLLBACK");
+      blocker.release();
+      await settled;
+    }
+    await expectOrderState(orderId, "REJECTED", "1");
+    expect(await durableCounts()).toEqual({ positions: "0", executions: "0" });
+  });
+
+  it("replays the exact durable order after success through a fresh database client", async () => {
+    const input = execution(await insertOrder());
+    const filled = await persistence.persistOpeningExecution(input);
+    if (filled.outcome !== "FILLED") throw new Error("Expected a fill");
+    const restarted = independentDatabase();
+    try {
+      await expect(
+        new PostgresExecutionPersistence(restarted).persistOpeningExecution(input),
+      ).resolves.toEqual({ outcome: "ALREADY_FILLED", order: filled.order });
+      await testDatabase.client.query(
+        "UPDATE trading_accounts SET status = 'LOCKED' WHERE id = $1",
+        [accountId],
+      );
+      await expect(
+        new PostgresExecutionPersistence(restarted).persistOpeningExecution(
+          execution(input.orderId),
+        ),
+      ).resolves.toEqual({ outcome: "ALREADY_FILLED", order: filled.order });
+      await expect(
+        persistence.persistOpeningExecution({ ...input, accountId: secondAccountId }),
+      ).resolves.toEqual({ outcome: "ACCOUNT_MISMATCH" });
+    } finally {
+      await restarted.close();
+    }
+    await expectOrderState(input.orderId, "FILLED", "1");
+    expect(await durableCounts()).toEqual({ positions: "1", executions: "1" });
+  });
+
+  it("recognizes a committed fill after the commit response is lost and the client restarts", async () => {
+    const database = independentDatabase();
+    const connection = await database.pool.connect();
+    let loseCommitResponse = true;
+    connection.query = new Proxy(connection.query.bind(connection), {
+      apply(target, receiver, args: unknown[]) {
+        const response = Reflect.apply(target, receiver, args) as Promise<unknown>;
+        if (args[0] === "COMMIT" && loseCommitResponse) {
+          loseCommitResponse = false;
+          return response.then(() => {
+            throw new Error("Injected lost commit response");
+          });
+        }
+        return response;
+      },
+    });
+    connection.release();
+    const input = execution(await insertOrder());
+    try {
+      await expect(
+        new PostgresExecutionPersistence(database).persistOpeningExecution(input),
+      ).rejects.toMatchObject({
+        name: "OrderPersistenceFailure",
+        cause: { message: "Injected lost commit response" },
+      });
+    } finally {
+      await database.close();
+    }
+    const restarted = independentDatabase();
+    try {
+      await expect(
+        new PostgresExecutionPersistence(restarted).persistOpeningExecution(
+          execution(input.orderId),
+        ),
+      ).resolves.toMatchObject({
+        outcome: "ALREADY_FILLED",
+        order: { id: input.orderId, version: 1n },
+      });
+    } finally {
+      await restarted.close();
+    }
+    expect(await durableCounts()).toEqual({ positions: "1", executions: "1" });
+    const evidence = await testDatabase.client.query(
+      "SELECT id, position_id FROM trade_executions WHERE order_id = $1",
+      [input.orderId],
+    );
+    expect(evidence.rows).toEqual([{ id: input.executionId, position_id: input.positionId }]);
+    await expectOrderState(input.orderId, "FILLED", "1");
+  });
+
+  it("rolls back both inserts when the final FILLED transition fails, then permits retry", async () => {
+    const input = execution(await insertOrder());
+    await testDatabase.client.query(
+      `CREATE FUNCTION reject_test_fill() RETURNS trigger LANGUAGE plpgsql AS $$
+      BEGIN RAISE EXCEPTION 'Injected final update failure'; END $$`,
+      [],
+    );
+    await testDatabase.client.query(
+      `CREATE TRIGGER reject_test_fill BEFORE UPDATE ON orders
+      FOR EACH ROW WHEN (NEW.status = 'FILLED') EXECUTE FUNCTION reject_test_fill()`,
+      [],
+    );
+    try {
+      await expect(persistence.persistOpeningExecution(input)).rejects.toMatchObject({
+        name: "OrderPersistenceFailure",
+        cause: { code: "P0001" },
+      });
+      expect(await durableCounts()).toEqual({ positions: "0", executions: "0" });
+      await expectOrderState(input.orderId, "ACCEPTED", "0");
+    } finally {
+      await testDatabase.client.query("DROP TRIGGER reject_test_fill ON orders", []);
+      await testDatabase.client.query("DROP FUNCTION reject_test_fill()", []);
+    }
+    await expect(persistence.persistOpeningExecution(input)).resolves.toMatchObject({
+      outcome: "FILLED",
+    });
+    expect(await durableCounts()).toEqual({ positions: "1", executions: "1" });
+  });
+
+  it.each(["PENDING", "TRIGGERED", "CANCELLED", "REJECTED", "EXPIRED"] as const)(
+    "rejects MARKET status %s",
+    async (status) => {
+      const orderId = await insertOrder({ status });
+      await expect(persistence.persistOpeningExecution(execution(orderId))).resolves.toEqual({
+        outcome: "STATUS_MISMATCH",
+      });
+      await expectOrderState(orderId, status, "0");
+      expect(await durableCounts()).toEqual({ positions: "0", executions: "0" });
+    },
+  );
+
+  it.each(["PENDING", "LOCKED", "BREACH_PROCESSING", "FAILED", "CLOSED", "ARCHIVED"])(
+    "rejects account status %s",
+    async (status) => {
+      const orderId = await insertOrder();
+      await testDatabase.client.query("UPDATE trading_accounts SET status = $2 WHERE id = $1", [
+        accountId,
+        status,
+      ]);
+      await expect(persistence.persistOpeningExecution(execution(orderId))).resolves.toEqual({
+        outcome: "ACCOUNT_INACTIVE",
+      });
+      await expectOrderState(orderId, "ACCEPTED", "0");
+      expect(await durableCounts()).toEqual({ positions: "0", executions: "0" });
+    },
+  );
+
+  it("returns NOT_FOUND without durable effects", async () => {
+    await expect(persistence.persistOpeningExecution(execution(randomUUID()))).resolves.toEqual({
+      outcome: "NOT_FOUND",
+    });
+    expect(await durableCounts()).toEqual({ positions: "0", executions: "0" });
+  });
+
+  it("excludes pending orders and CLOSED positions from exposure", async () => {
+    await insertOrder({ type: "LIMIT", side: "SELL" });
+    await insertOrder({ type: "STOP", side: "SELL" });
+    await insertPosition("SELL", "NAS100", "CLOSED");
+    await expect(
+      persistence.persistOpeningExecution(
+        execution(await insertOrder(), {
+          policy: { maxOpenPositions: 1, hedgingRestricted: true },
+        }),
+      ),
+    ).resolves.toMatchObject({ outcome: "FILLED" });
+    expect(await durableCounts()).toEqual({ positions: "2", executions: "1" });
+  });
+
+  it("includes CLOSING positions in the position limit and hedging exposure", async () => {
+    await insertPosition("SELL", "NAS100", "CLOSING");
+    const input = execution(await insertOrder());
+    await expect(
+      persistence.persistOpeningExecution({
+        ...input,
+        policy: { maxOpenPositions: 1, hedgingRestricted: true },
+      }),
+    ).resolves.toEqual({ outcome: "POSITION_LIMIT_REACHED" });
+    await expect(persistence.persistOpeningExecution(input)).resolves.toEqual({
+      outcome: "HEDGING_RESTRICTED",
+    });
+    expect(await durableCounts()).toEqual({ positions: "1", executions: "0" });
+  });
+
+  it("does not apply challenge hedging restrictions to FUNDED accounts", async () => {
+    await testDatabase.client.query(
+      "UPDATE trading_accounts SET purpose = 'FUNDED' WHERE id = $1",
+      [accountId],
+    );
+    await insertPosition("SELL");
+    await expect(
+      persistence.persistOpeningExecution(execution(await insertOrder())),
+    ).resolves.toMatchObject({ outcome: "FILLED" });
+    expect(await durableCounts()).toEqual({ positions: "2", executions: "1" });
+  });
+
+  it("preserves all 24 decimal digits without Number conversion", async () => {
+    const orderId = await insertOrder();
+    const exact = "9999999999999999.12345678";
+    await testDatabase.client.query("UPDATE orders SET requested_volume = $2 WHERE id = $1", [
+      orderId,
+      exact,
+    ]);
+    const input = execution(orderId, {
+      rawProviderBid: exact,
+      rawProviderAsk: exact,
+      effectiveBid: exact,
+      effectiveAsk: exact,
+      baseExecutionPrice: exact,
+      executionPrice: exact,
+      commission: `-${exact}`,
+    });
+    await expect(persistence.persistOpeningExecution(input)).resolves.toMatchObject({
+      outcome: "FILLED",
+      position: { entryPrice: exact, initialVolume: exact, openVolume: exact },
+    });
+    const evidence = await testDatabase.client.query(
+      "SELECT volume, raw_provider_bid, raw_provider_ask, effective_bid, effective_ask, base_execution_price, execution_price, commission FROM trade_executions WHERE order_id = $1",
+      [orderId],
+    );
+    expect(evidence.rows[0]).toEqual({
+      volume: exact,
+      raw_provider_bid: exact,
+      raw_provider_ask: exact,
+      effective_bid: exact,
+      effective_ask: exact,
+      base_execution_price: exact,
+      execution_price: exact,
+      commission: `-${exact}`,
+    });
+  });
+
+  it.each([
+    "rawProviderBid",
+    "rawProviderAsk",
+    "effectiveBid",
+    "effectiveAsk",
+    "spreadMarkupPoints",
+    "slippagePoints",
+    "baseExecutionPrice",
+    "executionPrice",
+    "commission",
+    "swap",
+  ] as const)("rejects %s precision PostgreSQL would round", async (field) => {
+    const input = execution(await insertOrder(), { [field]: "1.123456789" });
+    await expect(persistence.persistOpeningExecution(input)).rejects.toMatchObject({
+      name: "OrderPersistenceFailure",
+    });
+    await expectOrderState(input.orderId, "ACCEPTED", "0");
+    expect(await durableCounts()).toEqual({ positions: "0", executions: "0" });
+  });
+
+  it.each([undefined, "", "-1", "NaN", 1000])(
+    "fails closed for unavailable or noncanonical margin %s",
+    async (requiredMargin) => {
+      const input = execution(await insertOrder(), { requiredMargin: requiredMargin as string });
+      await expect(persistence.persistOpeningExecution(input)).rejects.toMatchObject({
+        name: "OrderPersistenceFailure",
+      });
+      expect(await durableCounts()).toEqual({ positions: "0", executions: "0" });
+    },
+  );
+
+  it("does not mutate settled balances, P&L, margin snapshots or settlement records", async () => {
+    const before = await testDatabase.client.query("SELECT * FROM trading_accounts WHERE id = $1", [
+      accountId,
+    ]);
+    await expect(
+      persistence.persistOpeningExecution(execution(await insertOrder())),
+    ).resolves.toMatchObject({ outcome: "FILLED" });
+    const after = await testDatabase.client.query("SELECT * FROM trading_accounts WHERE id = $1", [
+      accountId,
+    ]);
+    expect(after.rows).toEqual(before.rows);
+    const records = await testDatabase.client.query(
+      `SELECT
+      (SELECT count(*) FROM ledger_entries)::text AS ledger_entries,
+      (SELECT count(*) FROM ledger_transactions)::text AS ledger_transactions,
+      (SELECT count(*) FROM payout_requests)::text AS payouts,
+      (SELECT count(*) FROM balance_adjustments)::text AS adjustments,
+      (SELECT count(*) FROM outbox_messages)::text AS outbox`,
+      [],
+    );
+    expect(records.rows[0]).toEqual({
+      ledger_entries: "0",
+      ledger_transactions: "0",
+      payouts: "0",
+      adjustments: "0",
+      outbox: "0",
+    });
+  });
+});

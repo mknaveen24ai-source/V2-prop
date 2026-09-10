@@ -96,7 +96,9 @@ export class EngineHotStateError extends Error {
       | "ACCOUNT_NOT_OWNED"
       | "DUPLICATE_PENDING_ORDER"
       | "PENDING_ORDER_ACCOUNT_MISMATCH"
-      | "DUPLICATE_ACCEPTED_ORDER",
+      | "DUPLICATE_ACCEPTED_ORDER"
+      | "DUPLICATE_POSITION"
+      | "ACCEPTED_ORDER_ACCOUNT_MISMATCH",
     message: string,
   ) {
     super(message);
@@ -233,6 +235,26 @@ export class EngineHotState {
     );
   }
 
+  addPosition(position: HydratedPosition): void {
+    const account = this.requireAccount(position.tradingAccountId);
+    const existingAccountId = this.#positionAccount.get(position.id);
+    if (existingAccountId !== undefined) {
+      const existing = this.#accounts.get(existingAccountId)?.positions.find((item) => item.id === position.id);
+      if (existing === position || (existing !== undefined && this.#samePosition(existing, position))) return;
+      throw new EngineHotStateError("DUPLICATE_POSITION", `Position ${position.id} already exists`);
+    }
+    const storedPosition = Object.freeze({ ...position });
+    this.#positionAccount.set(storedPosition.id, storedPosition.tradingAccountId);
+    this.#indexSymbol(storedPosition.symbol, storedPosition.tradingAccountId);
+    this.#accounts.set(
+      account.id,
+      Object.freeze({
+        ...account,
+        positions: Object.freeze([...account.positions, storedPosition]),
+      }),
+    );
+  }
+
   addAcceptedOrder(order: HydratedAcceptedOrder): void {
     const account = this.requireAccount(order.tradingAccountId);
     const existing = this.#acceptedOrders.get(order.id);
@@ -281,6 +303,33 @@ export class EngineHotState {
       }),
     );
     this.#removeSymbolOwnerIfUnused(order.symbol, accountId);
+    return order;
+  }
+
+  removeAcceptedOrder(orderId: string, accountId?: string): HydratedAcceptedOrder | undefined {
+    const order = this.#acceptedOrders.get(orderId);
+    if (order === undefined) return undefined;
+    if (accountId !== undefined && order.tradingAccountId !== accountId) {
+      throw new EngineHotStateError(
+        "ACCEPTED_ORDER_ACCOUNT_MISMATCH",
+        `Accepted order ${orderId} does not belong to trading account ${accountId}`,
+      );
+    }
+    const ownerId = order.tradingAccountId;
+    this.#acceptedOrders.delete(orderId);
+    this.#acceptedOrdersByAccount.get(ownerId)?.delete(orderId);
+    const symbolOrders = this.#acceptedOrdersBySymbol.get(order.symbol);
+    symbolOrders?.delete(orderId);
+    if (symbolOrders?.size === 0) this.#acceptedOrdersBySymbol.delete(order.symbol);
+    const account = this.requireAccount(ownerId);
+    this.#accounts.set(
+      ownerId,
+      Object.freeze({
+        ...account,
+        acceptedOrders: Object.freeze(account.acceptedOrders.filter((item) => item.id !== orderId)),
+      }),
+    );
+    this.#removeSymbolOwnerIfUnused(order.symbol, ownerId);
     return order;
   }
 
@@ -340,6 +389,21 @@ export class EngineHotState {
       left.requestedPrice === right.requestedPrice &&
       left.stopLoss === right.stopLoss &&
       left.takeProfit === right.takeProfit &&
+      left.version === right.version
+    );
+  }
+
+  #samePosition(left: HydratedPosition, right: HydratedPosition): boolean {
+    return (
+      left.id === right.id &&
+      left.tradingAccountId === right.tradingAccountId &&
+      left.symbol === right.symbol &&
+      left.side === right.side &&
+      left.openVolume === right.openVolume &&
+      left.entryPrice === right.entryPrice &&
+      left.stopLoss === right.stopLoss &&
+      left.takeProfit === right.takeProfit &&
+      left.status === right.status &&
       left.version === right.version
     );
   }

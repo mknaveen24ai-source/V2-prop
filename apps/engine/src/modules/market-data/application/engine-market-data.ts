@@ -77,7 +77,7 @@ export interface EngineMarketDataOptions {
   readonly initialRetryMilliseconds: number;
   readonly maximumRetryMilliseconds: number;
   readonly scheduler?: MarketDataScheduler;
-  readonly onAcceptedTick?: (quote: AcceptedQuote) => void | Promise<void>;
+  readonly onAcceptedTick?: (quote: AcceptedQuote, capability: object) => void | Promise<void>;
 }
 
 export class EngineMarketData {
@@ -85,6 +85,7 @@ export class EngineMarketData {
   readonly #configuredCanonicalSymbols: readonly string[];
   readonly #stateHandlers = new Set<() => void>();
   readonly #inFlightAcceptedTicks = new Set<Promise<void>>();
+  readonly #activeTickCapabilities = new WeakSet<object>();
   readonly #rejections = new Map<TickRejectionReason, number>();
   #requiredSymbols: readonly string[] = Object.freeze([]);
   #accepting = false;
@@ -189,6 +190,15 @@ export class EngineMarketData {
   isReady(): boolean {
     if (!this.#canReconcile()) this.#reconciled = false;
     return this.#reconciled;
+  }
+
+  isReadyForAcceptedTick(capability: unknown): boolean {
+    return (
+      typeof capability === "object" &&
+      capability !== null &&
+      this.#activeTickCapabilities.has(capability) &&
+      this.#hasHealthyMarketData()
+    );
   }
 
   reconcile(): boolean {
@@ -304,7 +314,15 @@ export class EngineMarketData {
     if (result.quote.qualityFlags.includes("ABNORMAL_SPREAD")) this.#abnormalSpreads += 1;
     if (result.quote.qualityFlags.includes("ABNORMAL_JUMP")) this.#abnormalJumps += 1;
     const work = Promise.resolve()
-      .then(async () => this.options.onAcceptedTick?.(result.quote))
+      .then(async () => {
+        const capability = Object.freeze({});
+        this.#activeTickCapabilities.add(capability);
+        try {
+          await this.options.onAcceptedTick?.(result.quote, capability);
+        } finally {
+          this.#activeTickCapabilities.delete(capability);
+        }
+      })
       .catch(() => {
         this.#processingFailures += 1;
         this.#processingHealthy = false;
@@ -349,9 +367,11 @@ export class EngineMarketData {
   }
 
   #canReconcile(): boolean {
-    if (!this.#accepting || !this.#processingHealthy || this.#inFlightAcceptedTicks.size > 0) {
-      return false;
-    }
+    return this.#inFlightAcceptedTicks.size === 0 && this.#hasHealthyMarketData();
+  }
+
+  #hasHealthyMarketData(): boolean {
+    if (!this.#accepting || !this.#processingHealthy) return false;
     const provider = this.options.provider.status();
     if (provider.connectionState !== "CONNECTED" || provider.feedInstanceId === null) return false;
     const feedInstanceId = provider.feedInstanceId;

@@ -405,6 +405,94 @@ describe("Day 31 order persistence against PostgreSQL", () => {
     }
   });
 
+  it("durably triggers a pending order once with one version advance", async () => {
+    const persistence = new PostgresOrderPersistence(testDatabase.client);
+    const created = await persistence.createOrReplay({
+      id: randomUUID(),
+      command: {
+        accountId,
+        clientCommandId: "trigger-once",
+        orderType: "STOP",
+        side: "BUY",
+        symbol: "NAS100",
+        requestedVolume: "1",
+        requestedPrice: "20500",
+        stopLoss: null,
+        takeProfit: null,
+      },
+      status: "PENDING",
+      createdAt: NOW,
+    });
+    const input = {
+      accountId,
+      orderId: created.order.id,
+      expectedVersion: 0n,
+      triggeredAt: NOW,
+    };
+    await expect(persistence.triggerPending(input)).resolves.toMatchObject({
+      outcome: "TRIGGERED",
+      order: { status: "TRIGGERED", triggeredAt: NOW, version: 1n },
+    });
+    await expect(persistence.triggerPending(input)).resolves.toMatchObject({
+      outcome: "ALREADY_TRIGGERED",
+      order: { status: "TRIGGERED", triggeredAt: NOW, version: 1n },
+    });
+    const stored = await testDatabase.client.query<{
+      status: string;
+      version: string;
+      triggered_at: Date | null;
+    }>(`SELECT status, version, triggered_at FROM orders WHERE id = $1`, [created.order.id]);
+    expect(stored.rows[0]).toEqual({ status: "TRIGGERED", version: "1", triggered_at: NOW });
+  });
+
+  it("resolves a concurrent cancel-versus-trigger race to one durable state", async () => {
+    const persistence = new PostgresOrderPersistence(testDatabase.client);
+    const created = await persistence.createOrReplay({
+      id: randomUUID(),
+      command: {
+        accountId,
+        clientCommandId: "cancel-trigger-race",
+        orderType: "LIMIT",
+        side: "BUY",
+        symbol: "NAS100",
+        requestedVolume: "1",
+        requestedPrice: "19000",
+        stopLoss: null,
+        takeProfit: null,
+      },
+      status: "PENDING",
+      createdAt: NOW,
+    });
+    const [triggered, cancelled] = await Promise.all([
+      persistence.triggerPending({
+        accountId,
+        orderId: created.order.id,
+        expectedVersion: 0n,
+        triggeredAt: NOW,
+      }),
+      persistence.cancelPending(accountId, created.order.id, NOW),
+    ]);
+    const successfulTransitions = [triggered.outcome, cancelled.outcome].filter(
+      (outcome) => outcome === "TRIGGERED" || outcome === "CANCELLED",
+    );
+    expect(successfulTransitions).toHaveLength(1);
+    const stored = await testDatabase.client.query<{
+      status: "TRIGGERED" | "CANCELLED";
+      version: string;
+      triggered_at: Date | null;
+      cancelled_at: Date | null;
+    }>(`SELECT status, version, triggered_at, cancelled_at FROM orders WHERE id = $1`, [
+      created.order.id,
+    ]);
+    expect(stored.rows[0]?.version).toBe("1");
+    expect(
+      [stored.rows[0]?.triggered_at, stored.rows[0]?.cancelled_at].filter(Boolean),
+    ).toHaveLength(1);
+    expect(stored.rows[0]?.status).toBe(
+      triggered.outcome === "TRIGGERED" ? "TRIGGERED" : "CANCELLED",
+    );
+  });
+
   it("rolls back a failed insert without leaving an order row", async () => {
     const persistence = new PostgresOrderPersistence(testDatabase.client);
     await expect(

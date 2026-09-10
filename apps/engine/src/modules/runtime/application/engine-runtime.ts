@@ -52,6 +52,7 @@ export class EngineRuntime {
   #ownershipAcquired = false;
   readonly #commands = new AccountCommandSerializer();
   readonly #inFlightAccountCommands = new Set<Promise<void>>();
+  readonly #readyHandlers = new Set<() => void | Promise<void>>();
   #stopPromise: Promise<EngineRuntimeStatus> | undefined;
 
   constructor(
@@ -71,6 +72,11 @@ export class EngineRuntime {
 
   get hotState(): EngineHotState | null {
     return this.#hotState;
+  }
+
+  onReady(handler: () => void | Promise<void>): () => void {
+    this.#readyHandlers.add(handler);
+    return () => this.#readyHandlers.delete(handler);
   }
 
   status(): EngineRuntimeStatus {
@@ -96,6 +102,22 @@ export class EngineRuntime {
     this.#assertAcceptingCommands();
     return this.#executeSerializedAccountCommand(accountId, () => {
       this.#assertAcceptingCommands();
+      const account = this.#hotState?.requireAccount(accountId);
+      if (account === undefined) {
+        throw new EngineRuntimeUnavailableError("Engine hot state is absent");
+      }
+      return operation(account);
+    });
+  }
+
+  executeAcceptedTickAccountCommand<Result>(
+    capability: unknown,
+    accountId: string,
+    operation: (account: HydratedTradingAccount) => Promise<Result>,
+  ): Promise<Result> {
+    this.#assertAcceptedTickCommandReady(capability);
+    return this.#executeSerializedAccountCommand(accountId, () => {
+      this.#assertAcceptedTickCommandReady(capability);
       const account = this.#hotState?.requireAccount(accountId);
       if (account === undefined) {
         throw new EngineRuntimeUnavailableError("Engine hot state is absent");
@@ -177,6 +199,7 @@ export class EngineRuntime {
       }
 
       this.#phase = "READY";
+      await this.#notifyReady();
       return this.status();
     } catch (error: unknown) {
       this.#databaseHealthy = false;
@@ -206,6 +229,7 @@ export class EngineRuntime {
     if (!this.#databaseHealthy) return this.status();
     if (this.#phase === "WAITING_FOR_MARKET_DATA" && this.marketData.reconcile()) {
       this.#phase = "READY";
+      await this.#notifyReady();
     } else if (this.#phase === "READY" && !this.marketData.isReady()) {
       this.#phase = "WAITING_FOR_MARKET_DATA";
     }
@@ -247,6 +271,19 @@ export class EngineRuntime {
     }
   }
 
+  #assertAcceptedTickCommandReady(capability: unknown): void {
+    if (
+      (this.#phase !== "READY" && this.#phase !== "WAITING_FOR_MARKET_DATA") ||
+      !this.#databaseHealthy ||
+      !this.#ownershipAcquired ||
+      this.marketData.isReadyForAcceptedTick?.(capability) !== true
+    ) {
+      throw new EngineRuntimeUnavailableError(
+        "Engine is not ready to process an accepted market tick",
+      );
+    }
+  }
+
   #assertReplayAvailable(): void {
     if (
       (this.#phase !== "READY" && this.#phase !== "WAITING_FOR_MARKET_DATA") ||
@@ -255,5 +292,11 @@ export class EngineRuntime {
     ) {
       throw new EngineRuntimeUnavailableError("Engine cannot safely serve durable replay");
     }
+  }
+
+  async #notifyReady(): Promise<void> {
+    await Promise.allSettled(
+      [...this.#readyHandlers].map((handler) => Promise.resolve().then(handler)),
+    );
   }
 }

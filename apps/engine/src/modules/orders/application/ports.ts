@@ -2,10 +2,12 @@ import type { Clock } from "@propfirm/shared/time";
 import type {
   HydratedAcceptedOrder,
   HydratedPendingOrder,
+  HydratedPosition,
   HydratedTradingAccount,
 } from "../../runtime/domain/index.js";
 import type {
   Day31InitialOrderStatus,
+  OrderSide,
   OrderRecord,
   ValidatedPlaceOrderCommand,
 } from "../domain/index.js";
@@ -39,10 +41,75 @@ export interface OrderPersistencePort {
   ): Promise<CancelPendingOrderPersistenceResult>;
 }
 
+export interface PersistOpeningExecutionInput {
+  readonly orderId: string;
+  readonly accountId: string;
+  readonly expectedOrderStatus: "ACCEPTED" | "PENDING";
+  readonly executionId: string;
+  readonly positionId: string;
+  readonly rawProviderBid: string;
+  readonly rawProviderAsk: string;
+  readonly effectiveBid: string;
+  readonly effectiveAsk: string;
+  readonly spreadMarkupPoints: string;
+  readonly slippageCategory: "MARKET" | "STOP_TRIGGER" | null;
+  readonly slippagePoints: string;
+  readonly baseExecutionPrice: string;
+  readonly executionPrice: string;
+  readonly commission: string;
+  readonly swap: string;
+  readonly provider: string;
+  readonly providerTimestamp: Date;
+  readonly executedAt: Date;
+  readonly requiredMargin: string;
+  readonly policy: Readonly<{
+    maxOpenPositions: number;
+    hedgingRestricted: boolean;
+  }>;
+}
+
+export interface OpeningPositionRecord {
+  readonly id: string;
+  readonly tradingAccountId: string;
+  readonly symbol: string;
+  readonly side: OrderSide;
+  readonly initialVolume: string;
+  readonly openVolume: string;
+  readonly entryPrice: string;
+  readonly stopLoss: string | null;
+  readonly takeProfit: string | null;
+  readonly openedAt: Date;
+  readonly status: "OPEN";
+  readonly version: bigint;
+}
+
+export type PersistOpeningExecutionResult = Readonly<
+  | { outcome: "FILLED"; order: OrderRecord; position: OpeningPositionRecord }
+  | { outcome: "ALREADY_FILLED"; order: OrderRecord }
+  | { outcome: "NOT_FOUND" }
+  | { outcome: "ACCOUNT_MISMATCH" }
+  | { outcome: "STATUS_MISMATCH" }
+  | { outcome: "ACCOUNT_INACTIVE" }
+  | { outcome: "POSITION_LIMIT_REACHED" }
+  | { outcome: "HEDGING_RESTRICTED" }
+>;
+
+export interface OpeningExecutionPersistencePort {
+  persistOpeningExecution(
+    input: PersistOpeningExecutionInput,
+  ): Promise<PersistOpeningExecutionResult>;
+}
+
 export interface OrderHotStatePort {
   addPendingOrder(order: HydratedPendingOrder): void;
   addAcceptedOrder(order: HydratedAcceptedOrder): void;
+  addPosition(position: HydratedPosition): void;
+  getPendingOrder(orderId: string): HydratedPendingOrder | undefined;
+  pendingOrdersForSymbol(symbol: string): readonly HydratedPendingOrder[];
+  getAcceptedOrder(orderId: string): HydratedAcceptedOrder | undefined;
   removePendingOrder(orderId: string, accountId: string): HydratedPendingOrder | undefined;
+  removeAcceptedOrder(orderId: string, accountId?: string): HydratedAcceptedOrder | undefined;
+  outstandingAcceptedOrders(): readonly HydratedAcceptedOrder[];
 }
 
 export interface OrderRuntimePort {
@@ -63,6 +130,107 @@ export interface OrderRuntimePort {
 
 export interface OrderMarketDataPort {
   requireTradableQuote(symbol: string): unknown;
+}
+
+export interface MarketExecutionQuote {
+  readonly symbol: string;
+  readonly bid: string;
+  readonly ask: string;
+  readonly providerId: string;
+  readonly providerTimestamp: string | null;
+}
+
+export interface MarketExecutionMarketDataPort {
+  requireTradableQuote(symbol: string): MarketExecutionQuote;
+}
+
+export interface MarketExecutionPolicy {
+  readonly maxOpenPositions: number;
+  readonly hedgingRestricted: boolean;
+  readonly spreadMarkupPoints: string;
+  readonly adverseSlippagePoints: string;
+  readonly commission: string;
+  readonly requiredMargin: string;
+}
+
+export type MarketExecutionPolicyDecision = Readonly<
+  | { available: true; policy: MarketExecutionPolicy }
+  | { available: false; reason: "REQUIRED_MARGIN_UNAVAILABLE" }
+>;
+
+export interface MarketExecutionPolicyPort {
+  resolveMarketExecutionPolicy(
+    account: HydratedTradingAccount,
+    order: HydratedAcceptedOrder,
+  ): MarketExecutionPolicyDecision | Promise<MarketExecutionPolicyDecision>;
+}
+
+export interface MarketExecutionServiceDependencies {
+  readonly runtime: OrderRuntimePort;
+  readonly persistence: OpeningExecutionPersistencePort;
+  readonly marketData: MarketExecutionMarketDataPort;
+  readonly policy: MarketExecutionPolicyPort;
+  readonly clock: Clock;
+  readonly createId: () => string;
+}
+
+export interface AcceptedMarketExecutionPort {
+  execute(command: Readonly<{ accountId: string; orderId: string }>): Promise<unknown>;
+}
+
+export interface ExecutionRecoveryRuntimePort {
+  readonly hotState: Pick<OrderHotStatePort, "outstandingAcceptedOrders"> | null;
+  status(): Readonly<{ ready: boolean }>;
+  onReady(handler: () => void | Promise<void>): () => void;
+}
+
+export interface ExecutionRecoveryServiceDependencies {
+  readonly runtime: ExecutionRecoveryRuntimePort;
+  readonly executionService: AcceptedMarketExecutionPort;
+}
+
+export interface TriggerPendingOrderInput {
+  readonly accountId: string;
+  readonly orderId: string;
+  readonly expectedVersion: bigint;
+  readonly triggeredAt: Date;
+}
+
+export type TriggerPendingOrderPersistenceResult = Readonly<
+  | { outcome: "TRIGGERED"; order: OrderRecord }
+  | { outcome: "ALREADY_TRIGGERED"; order: OrderRecord }
+  | { outcome: "NOT_PENDING"; order: OrderRecord }
+  | { outcome: "VERSION_MISMATCH"; order: OrderRecord }
+  | { outcome: "NOT_FOUND" }
+  | { outcome: "ACCOUNT_MISMATCH" }
+>;
+
+export interface PendingTriggerPersistencePort {
+  triggerPending(input: TriggerPendingOrderInput): Promise<TriggerPendingOrderPersistenceResult>;
+}
+
+export interface PendingTriggerRuntimePort {
+  readonly hotState: Pick<
+    OrderHotStatePort,
+    "getPendingOrder" | "pendingOrdersForSymbol" | "removePendingOrder"
+  > | null;
+  status(): Readonly<{ ready: boolean }>;
+  executeAcceptedTickAccountCommand<Result>(
+    capability: unknown,
+    accountId: string,
+    operation: (account: HydratedTradingAccount) => Promise<Result>,
+  ): Promise<Result>;
+  executeAccountCommand<Result>(
+    accountId: string,
+    operation: (account: HydratedTradingAccount) => Promise<Result>,
+  ): Promise<Result>;
+  synchronizeMarketDataRequirements(): void;
+}
+
+export interface PendingTriggerServiceDependencies {
+  readonly runtime: PendingTriggerRuntimePort;
+  readonly persistence: PendingTriggerPersistencePort;
+  readonly clock: Clock;
 }
 
 export interface OrderSymbolRegistryPort {

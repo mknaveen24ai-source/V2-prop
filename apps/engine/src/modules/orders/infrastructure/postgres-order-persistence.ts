@@ -9,8 +9,11 @@ import {
   OrderPersistenceFailure,
   type CancelPendingOrderPersistenceResult,
   type OrderPersistencePort,
+  type PendingTriggerPersistencePort,
   type PersistOrderInput,
   type PersistOrderResult,
+  type TriggerPendingOrderInput,
+  type TriggerPendingOrderPersistenceResult,
 } from "../application/ports.js";
 
 interface OrderRow extends QueryResultRow {
@@ -78,7 +81,9 @@ async function selectByCommand(
   return row === undefined ? undefined : mapOrder(row);
 }
 
-export class PostgresOrderPersistence implements OrderPersistencePort {
+export class PostgresOrderPersistence
+  implements OrderPersistencePort, PendingTriggerPersistencePort
+{
   constructor(private readonly database: DatabaseClient) {}
 
   async findByCommand(
@@ -185,6 +190,57 @@ export class PostgresOrderPersistence implements OrderPersistencePort {
       });
     } catch {
       throw new OrderPersistenceFailure("Unable to durably cancel pending order");
+    }
+  }
+
+  async triggerPending(
+    input: TriggerPendingOrderInput,
+  ): Promise<TriggerPendingOrderPersistenceResult> {
+    if (!(input.triggeredAt instanceof Date) || !Number.isFinite(input.triggeredAt.getTime())) {
+      throw new OrderPersistenceFailure("triggeredAt must be a valid Date");
+    }
+    try {
+      return await withTransaction(this.database.pool, async (transaction) => {
+        const selected = await transaction.query<OrderRow>(
+          `SELECT ${ORDER_COLUMNS}
+             FROM orders
+            WHERE id = $1
+            FOR UPDATE`,
+          [input.orderId],
+        );
+        const row = selected.rows[0];
+        if (row === undefined) return Object.freeze({ outcome: "NOT_FOUND" as const });
+        if (row.trading_account_id !== input.accountId) {
+          return Object.freeze({ outcome: "ACCOUNT_MISMATCH" as const });
+        }
+        if (row.status === "TRIGGERED") {
+          return Object.freeze({ outcome: "ALREADY_TRIGGERED" as const, order: mapOrder(row) });
+        }
+        if (row.status !== "PENDING") {
+          return Object.freeze({ outcome: "NOT_PENDING" as const, order: mapOrder(row) });
+        }
+        if (BigInt(row.version) !== input.expectedVersion) {
+          return Object.freeze({ outcome: "VERSION_MISMATCH" as const, order: mapOrder(row) });
+        }
+
+        const updated = await transaction.query<OrderRow>(
+          `UPDATE orders
+              SET status = 'TRIGGERED', triggered_at = $3, version = version + 1
+            WHERE id = $1 AND trading_account_id = $2 AND status = 'PENDING' AND version = $4
+            RETURNING ${ORDER_COLUMNS}`,
+          [input.orderId, input.accountId, input.triggeredAt, row.version],
+        );
+        const triggered = updated.rows[0];
+        if (triggered === undefined) {
+          throw new Error("Locked pending order could not be triggered at its current version");
+        }
+        return Object.freeze({ outcome: "TRIGGERED" as const, order: mapOrder(triggered) });
+      });
+    } catch (error: unknown) {
+      if (error instanceof OrderPersistenceFailure) throw error;
+      throw new OrderPersistenceFailure("Unable to durably trigger pending order", {
+        cause: error,
+      });
     }
   }
 }

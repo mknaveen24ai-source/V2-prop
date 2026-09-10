@@ -7,6 +7,7 @@ import { createEngineHealthHandler } from "./engine-health-handler.js";
 function marketData(ready: boolean) {
   return {
     start: () => Promise.resolve(),
+    updateRequiredSymbols: () => undefined,
     isReady: () => ready,
     reconcile: () => ready,
     onStateChange: () => () => undefined,

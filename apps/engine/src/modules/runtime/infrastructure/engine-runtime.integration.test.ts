@@ -20,6 +20,7 @@ const NOW = new Date("2026-09-02T12:00:00.000Z");
 function readyMarketData() {
   return {
     start: () => Promise.resolve(),
+    updateRequiredSymbols: () => undefined,
     isReady: () => true,
     reconcile: () => true,
     onStateChange: () => () => undefined,

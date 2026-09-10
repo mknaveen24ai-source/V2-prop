@@ -12,7 +12,9 @@ export interface EngineOwnershipPort {
 
 export interface EngineMarketDataPort {
   start(requiredCanonicalSymbols: readonly string[]): Promise<void>;
+  updateRequiredSymbols(requiredCanonicalSymbols: readonly string[]): void;
   isReady(): boolean;
+  isReadyForAcceptedTick?(capability: unknown): boolean;
   reconcile(): boolean;
   onStateChange(handler: () => void): () => void;
   stopAccepting(): void;

@@ -1,0 +1,246 @@
+import {
+  withTransaction,
+  type DatabaseClient,
+  type DatabaseTransaction,
+  type QueryResultRow,
+} from "@propfirm/database";
+import type { OrderRecord, OrderStatus, OrderType, OrderSide } from "../domain/index.js";
+import {
+  OrderPersistenceFailure,
+  type CancelPendingOrderPersistenceResult,
+  type OrderPersistencePort,
+  type PendingTriggerPersistencePort,
+  type PersistOrderInput,
+  type PersistOrderResult,
+  type TriggerPendingOrderInput,
+  type TriggerPendingOrderPersistenceResult,
+} from "../application/ports.js";
+
+interface OrderRow extends QueryResultRow {
+  readonly id: string;
+  readonly trading_account_id: string;
+  readonly client_command_id: string;
+  readonly order_type: OrderType;
+  readonly side: OrderSide;
+  readonly symbol: string;
+  readonly requested_volume: string;
+  readonly requested_price: string | null;
+  readonly stop_loss: string | null;
+  readonly take_profit: string | null;
+  readonly status: OrderStatus;
+  readonly created_at: Date;
+  readonly activated_at: Date | null;
+  readonly triggered_at: Date | null;
+  readonly filled_at: Date | null;
+  readonly cancelled_at: Date | null;
+  readonly rejected_at: Date | null;
+  readonly rejection_code: string | null;
+  readonly version: string;
+}
+
+const ORDER_COLUMNS = `id, trading_account_id, client_command_id, order_type, side, symbol,
+  requested_volume, requested_price, stop_loss, take_profit, status, created_at, activated_at,
+  triggered_at, filled_at, cancelled_at, rejected_at, rejection_code, version`;
+
+function mapOrder(row: OrderRow): OrderRecord {
+  return Object.freeze({
+    id: row.id,
+    accountId: row.trading_account_id,
+    clientCommandId: row.client_command_id,
+    orderType: row.order_type,
+    side: row.side,
+    symbol: row.symbol,
+    requestedVolume: row.requested_volume,
+    requestedPrice: row.requested_price,
+    stopLoss: row.stop_loss,
+    takeProfit: row.take_profit,
+    status: row.status,
+    createdAt: row.created_at,
+    activatedAt: row.activated_at,
+    triggeredAt: row.triggered_at,
+    filledAt: row.filled_at,
+    cancelledAt: row.cancelled_at,
+    rejectedAt: row.rejected_at,
+    rejectionCode: row.rejection_code,
+    version: BigInt(row.version),
+  });
+}
+
+async function selectByCommand(
+  transaction: DatabaseTransaction,
+  accountId: string,
+  clientCommandId: string,
+): Promise<OrderRecord | undefined> {
+  const result = await transaction.query<OrderRow>(
+    `SELECT ${ORDER_COLUMNS}
+       FROM orders
+      WHERE trading_account_id = $1 AND client_command_id = $2`,
+    [accountId, clientCommandId],
+  );
+  const row = result.rows[0];
+  return row === undefined ? undefined : mapOrder(row);
+}
+
+export class PostgresOrderPersistence
+  implements OrderPersistencePort, PendingTriggerPersistencePort
+{
+  constructor(private readonly database: DatabaseClient) {}
+
+  async findByCommand(
+    accountId: string,
+    clientCommandId: string,
+  ): Promise<OrderRecord | undefined> {
+    try {
+      const result = await this.database.query<OrderRow>(
+        `SELECT ${ORDER_COLUMNS}
+           FROM orders
+          WHERE trading_account_id = $1 AND client_command_id = $2`,
+        [accountId, clientCommandId],
+      );
+      const row = result.rows[0];
+      return row === undefined ? undefined : mapOrder(row);
+    } catch {
+      throw new OrderPersistenceFailure("Unable to recover order command outcome");
+    }
+  }
+
+  async createOrReplay(input: PersistOrderInput): Promise<PersistOrderResult> {
+    try {
+      return await withTransaction(this.database.pool, async (transaction) => {
+        const inserted = await transaction.query<OrderRow>(
+          `INSERT INTO orders
+             (id, trading_account_id, client_command_id, order_type, side, symbol,
+              requested_volume, requested_price, stop_loss, take_profit, status, created_at, version)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, 0)
+           ON CONFLICT (trading_account_id, client_command_id) DO NOTHING
+           RETURNING ${ORDER_COLUMNS}`,
+          [
+            input.id,
+            input.command.accountId,
+            input.command.clientCommandId,
+            input.command.orderType,
+            input.command.side,
+            input.command.symbol,
+            input.command.requestedVolume,
+            input.command.requestedPrice,
+            input.command.stopLoss,
+            input.command.takeProfit,
+            input.status,
+            input.createdAt,
+          ],
+        );
+        const created = inserted.rows[0];
+        if (created !== undefined) {
+          return Object.freeze({ outcome: "CREATED", order: mapOrder(created) });
+        }
+
+        const replay = await selectByCommand(
+          transaction,
+          input.command.accountId,
+          input.command.clientCommandId,
+        );
+        if (replay === undefined) {
+          throw new Error("Order idempotency conflict did not expose a durable row");
+        }
+        return Object.freeze({ outcome: "REPLAY", order: replay });
+      });
+    } catch {
+      throw new OrderPersistenceFailure("Unable to durably create or replay order");
+    }
+  }
+
+  async cancelPending(
+    accountId: string,
+    orderId: string,
+    cancelledAt: Date,
+  ): Promise<CancelPendingOrderPersistenceResult> {
+    try {
+      return await withTransaction(this.database.pool, async (transaction) => {
+        const selected = await transaction.query<OrderRow>(
+          `SELECT ${ORDER_COLUMNS}
+             FROM orders
+            WHERE id = $1
+            FOR UPDATE`,
+          [orderId],
+        );
+        const row = selected.rows[0];
+        if (row === undefined) return Object.freeze({ outcome: "NOT_FOUND" as const });
+        if (row.trading_account_id !== accountId) {
+          return Object.freeze({ outcome: "ACCOUNT_MISMATCH" as const });
+        }
+        if (row.status === "CANCELLED") {
+          return Object.freeze({ outcome: "ALREADY_CANCELLED" as const, order: mapOrder(row) });
+        }
+        if (row.status !== "PENDING") {
+          return Object.freeze({ outcome: "NOT_PENDING" as const });
+        }
+
+        const updated = await transaction.query<OrderRow>(
+          `UPDATE orders
+              SET status = 'CANCELLED', cancelled_at = $3, version = version + 1
+            WHERE id = $1 AND trading_account_id = $2 AND status = 'PENDING' AND version = $4
+            RETURNING ${ORDER_COLUMNS}`,
+          [orderId, accountId, cancelledAt, row.version],
+        );
+        const cancelled = updated.rows[0];
+        if (cancelled === undefined) {
+          throw new Error("Locked pending order could not be cancelled at its current version");
+        }
+        return Object.freeze({ outcome: "CANCELLED" as const, order: mapOrder(cancelled) });
+      });
+    } catch {
+      throw new OrderPersistenceFailure("Unable to durably cancel pending order");
+    }
+  }
+
+  async triggerPending(
+    input: TriggerPendingOrderInput,
+  ): Promise<TriggerPendingOrderPersistenceResult> {
+    if (!(input.triggeredAt instanceof Date) || !Number.isFinite(input.triggeredAt.getTime())) {
+      throw new OrderPersistenceFailure("triggeredAt must be a valid Date");
+    }
+    try {
+      return await withTransaction(this.database.pool, async (transaction) => {
+        const selected = await transaction.query<OrderRow>(
+          `SELECT ${ORDER_COLUMNS}
+             FROM orders
+            WHERE id = $1
+            FOR UPDATE`,
+          [input.orderId],
+        );
+        const row = selected.rows[0];
+        if (row === undefined) return Object.freeze({ outcome: "NOT_FOUND" as const });
+        if (row.trading_account_id !== input.accountId) {
+          return Object.freeze({ outcome: "ACCOUNT_MISMATCH" as const });
+        }
+        if (row.status === "TRIGGERED") {
+          return Object.freeze({ outcome: "ALREADY_TRIGGERED" as const, order: mapOrder(row) });
+        }
+        if (row.status !== "PENDING") {
+          return Object.freeze({ outcome: "NOT_PENDING" as const, order: mapOrder(row) });
+        }
+        if (BigInt(row.version) !== input.expectedVersion) {
+          return Object.freeze({ outcome: "VERSION_MISMATCH" as const, order: mapOrder(row) });
+        }
+
+        const updated = await transaction.query<OrderRow>(
+          `UPDATE orders
+              SET status = 'TRIGGERED', triggered_at = $3, version = version + 1
+            WHERE id = $1 AND trading_account_id = $2 AND status = 'PENDING' AND version = $4
+            RETURNING ${ORDER_COLUMNS}`,
+          [input.orderId, input.accountId, input.triggeredAt, row.version],
+        );
+        const triggered = updated.rows[0];
+        if (triggered === undefined) {
+          throw new Error("Locked pending order could not be triggered at its current version");
+        }
+        return Object.freeze({ outcome: "TRIGGERED" as const, order: mapOrder(triggered) });
+      });
+    } catch (error: unknown) {
+      if (error instanceof OrderPersistenceFailure) throw error;
+      throw new OrderPersistenceFailure("Unable to durably trigger pending order", {
+        cause: error,
+      });
+    }
+  }
+}

@@ -80,6 +80,8 @@ export const tradeExecutions = pgTable(
       scale: 8,
       mode: "string",
     }).notNull(),
+    // Opening margin evidence; legacy and non-opening executions may be null.
+    requiredMargin: numeric("required_margin", { precision: 24, scale: 8, mode: "string" }),
     commission: numeric("commission", { precision: 24, scale: 8, mode: "string" })
       .default(sql`0`)
       .notNull(),
@@ -145,6 +147,10 @@ export const tradeExecutions = pgTable(
       sql`${table.baseExecutionPrice} IS NULL OR ${table.baseExecutionPrice} > 0`,
     ),
     check("trade_executions_execution_price_check", sql`${table.executionPrice} > 0`),
+    check(
+      "trade_executions_required_margin_check",
+      sql`${table.requiredMargin} IS NULL OR ${table.requiredMargin} > 0`,
+    ),
   ],
 );
 

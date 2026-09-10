@@ -57,6 +57,10 @@ class MarketDataStub implements EngineMarketDataPort {
     return Promise.resolve();
   }
 
+  updateRequiredSymbols(requiredSymbols: readonly string[]) {
+    this.requiredSymbols.splice(0, this.requiredSymbols.length, ...requiredSymbols);
+  }
+
   isReady() {
     return this.ready;
   }
@@ -124,6 +128,85 @@ describe("Engine runtime lifecycle", () => {
     });
     marketData.ready = true;
     expect(await runtime.refreshReadiness()).toMatchObject({ phase: "READY", ready: true });
+  });
+
+  it("fails readiness synchronously when changed hot requirements are not market-ready", async () => {
+    const marketData = new MarketDataStub();
+    marketData.ready = true;
+    const runtime = new EngineRuntime(
+      "engine-requirements",
+      new RepositoryStub(),
+      new OwnershipStub(),
+      marketData,
+    );
+    await runtime.start();
+    expect(runtime.status().ready).toBe(true);
+
+    marketData.ready = false;
+    runtime.synchronizeMarketDataRequirements();
+    expect(runtime.status()).toMatchObject({ phase: "WAITING_FOR_MARKET_DATA", ready: false });
+    await runtime.stop();
+  });
+
+  it("serves replay-safe serialized work while market data is unavailable but keeps new work gated", async () => {
+    const marketData = new MarketDataStub();
+    marketData.ready = true;
+    const runtime = new EngineRuntime(
+      "engine-replay-safe",
+      new RepositoryStub(),
+      new OwnershipStub(),
+      marketData,
+    );
+    await runtime.start();
+    marketData.ready = false;
+    runtime.synchronizeMarketDataRequirements();
+    expect(runtime.status()).toMatchObject({ phase: "WAITING_FOR_MARKET_DATA", ready: false });
+
+    await expect(
+      runtime.executeReplaySafeAccountCommand("account-1", (account) =>
+        Promise.resolve(account.id),
+      ),
+    ).resolves.toBe("account-1");
+    await expect(
+      runtime.executeReplaySafeAccountCommand("account-1", (_account, assertReadyForNewCommand) => {
+        assertReadyForNewCommand();
+        return Promise.resolve("new");
+      }),
+    ).rejects.toThrowError(EngineRuntimeUnavailableError);
+    await runtime.stop();
+  });
+
+  it("uses the same per-account queue for normal and replay-safe commands", async () => {
+    const marketData = new MarketDataStub();
+    marketData.ready = true;
+    const runtime = new EngineRuntime(
+      "engine-shared-command-queue",
+      new RepositoryStub(),
+      new OwnershipStub(),
+      marketData,
+    );
+    await runtime.start();
+    const events: string[] = [];
+    let release: (() => void) | undefined;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const normal = runtime.executeAccountCommand("account-1", async () => {
+      events.push("normal-start");
+      await gate;
+      events.push("normal-end");
+    });
+    const replay = runtime.executeReplaySafeAccountCommand("account-1", () => {
+      events.push("replay-start");
+      return Promise.resolve();
+    });
+
+    await Promise.resolve();
+    expect(events).toEqual(["normal-start"]);
+    release?.();
+    await Promise.all([normal, replay]);
+    expect(events).toEqual(["normal-start", "normal-end", "replay-start"]);
+    await runtime.stop();
   });
 
   it("fails closed when ownership is held by another Engine", async () => {
@@ -253,7 +336,7 @@ describe("Engine runtime lifecycle", () => {
     await runtime.stop();
   });
 
-  it("serializes commands per account and completes work accepted before STOPPING", async () => {
+  it("serializes commands per account and rechecks queued work before it begins", async () => {
     const marketData = new MarketDataStub();
     marketData.ready = true;
     const runtime = new EngineRuntime(
@@ -285,8 +368,8 @@ describe("Engine runtime lifecycle", () => {
     const stopped = runtime.stop();
     unblock?.();
     await expect(first).resolves.toBe("first");
-    await expect(second).resolves.toBe("second");
-    expect(events).toEqual(["first-start", "first-end", "second-start"]);
+    await expect(second).rejects.toThrowError(EngineRuntimeUnavailableError);
+    expect(events).toEqual(["first-start", "first-end"]);
     await stopped;
   });
 

@@ -1,4 +1,5 @@
 import { createServer } from "node:http";
+import { randomUUID } from "node:crypto";
 import { loadEngineConfig } from "@propfirm/config/server";
 import { createDatabaseClient } from "@propfirm/database";
 import {
@@ -8,6 +9,14 @@ import {
 } from "@propfirm/providers";
 import { SystemClock } from "@propfirm/shared/time";
 import { EngineMarketData, QuoteStore } from "./modules/market-data/index.js";
+import {
+  ExecutionRecoveryService,
+  InternalExecutionPolicy,
+  MarketExecutionService,
+  PendingTriggerService,
+  PostgresExecutionPersistence,
+  PostgresOrderPersistence,
+} from "./modules/orders/index.js";
 import {
   createEngineHealthHandler,
   EngineRuntime,
@@ -53,6 +62,10 @@ const marketData = new EngineMarketData({
   clock,
   initialRetryMilliseconds: config.marketData.initialRetryMilliseconds,
   maximumRetryMilliseconds: config.marketData.maximumRetryMilliseconds,
+  onAcceptedTick: async (quote, capability) => {
+    await pendingTriggerService.onAcceptedTick(quote, capability);
+    await executionRecovery.recoverAcceptedTick(quote.symbol, capability);
+  },
 });
 const runtime = new EngineRuntime(
   config.instanceId,
@@ -60,6 +73,24 @@ const runtime = new EngineRuntime(
   new PostgresSingleEngineOwnership(database),
   marketData,
 );
+const marketExecution = new MarketExecutionService({
+  runtime,
+  persistence: new PostgresExecutionPersistence(database),
+  marketData,
+  policy: new InternalExecutionPolicy(marketData, config.execution),
+  clock,
+  createId: randomUUID,
+});
+const executionRecovery = new ExecutionRecoveryService({
+  runtime,
+  executionService: marketExecution,
+});
+const pendingTriggerService = new PendingTriggerService({
+  runtime,
+  persistence: new PostgresOrderPersistence(database),
+  clock,
+});
+executionRecovery.start();
 
 const server = createServer(
   createEngineHealthHandler(runtime, {
@@ -81,6 +112,7 @@ function closeServer(): Promise<void> {
 
 function shutdown(): Promise<void> {
   shutdownPromise ??= (async () => {
+    executionRecovery.stop();
     runtime.beginStopping();
     await closeServer();
     await runtime.stop();

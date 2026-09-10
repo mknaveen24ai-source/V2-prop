@@ -1,0 +1,708 @@
+import { randomUUID } from "node:crypto";
+import { fileURLToPath } from "node:url";
+import { loadDatabaseToolingConfig } from "@propfirm/config/database-tooling";
+import {
+  authorizeDestructiveTestDatabase,
+  createIsolatedTestDatabase,
+  resetDatabaseTables,
+  type IsolatedTestDatabase,
+} from "@propfirm/database/test-utils";
+import { createLaunchSymbolRegistry, MockMarketDataProvider } from "@propfirm/providers";
+import type { Clock } from "@propfirm/shared/time";
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { EngineMarketData, QuoteStore } from "../../market-data/index.js";
+import { EngineRuntime } from "../../runtime/application/index.js";
+import {
+  PostgresEngineHydrationRepository,
+  PostgresSingleEngineOwnership,
+} from "../../runtime/infrastructure/index.js";
+import { OrderCommandError, OrderService } from "../application/index.js";
+import type { PlaceOrderCommand } from "../domain/index.js";
+import { PostgresOrderPersistence } from "./postgres-order-persistence.js";
+
+const migrationsFolder = fileURLToPath(
+  new URL("../../../../../../packages/database/src/migrations", import.meta.url),
+);
+const NOW = new Date("2026-09-05T12:00:00.000Z");
+
+class FixedClock implements Clock {
+  #now = new Date(NOW);
+
+  now() {
+    return new Date(this.#now);
+  }
+
+  advance(milliseconds: number) {
+    this.#now = new Date(this.#now.getTime() + milliseconds);
+  }
+}
+
+function readyMarketData() {
+  return {
+    start: () => Promise.resolve(),
+    updateRequiredSymbols: () => undefined,
+    isReady: () => true,
+    reconcile: () => true,
+    onStateChange: () => () => undefined,
+    stopAccepting: () => undefined,
+    stop: () => Promise.resolve(),
+  };
+}
+
+function command(accountId: string, overrides: Partial<PlaceOrderCommand> = {}): PlaceOrderCommand {
+  return {
+    accountId,
+    clientCommandId: randomUUID(),
+    orderType: "MARKET",
+    side: "BUY",
+    symbol: "NAS100",
+    requestedVolume: "1",
+    ...overrides,
+  };
+}
+
+describe("Day 31 order persistence against PostgreSQL", () => {
+  let testDatabase: IsolatedTestDatabase;
+  let accountId: string;
+  let secondAccountId: string;
+
+  beforeAll(async () => {
+    const config = loadDatabaseToolingConfig();
+    testDatabase = await createIsolatedTestDatabase({
+      authorization: authorizeDestructiveTestDatabase(config),
+      migrationsFolder,
+    });
+  }, 30_000);
+
+  beforeEach(async () => {
+    await resetDatabaseTables(testDatabase);
+    const userId = randomUUID();
+    accountId = randomUUID();
+    secondAccountId = randomUUID();
+    await testDatabase.client.query(
+      `INSERT INTO users
+         (id, display_number, email_normalized, email_original, status, created_at, updated_at)
+       VALUES ($1, 310001, 'orders@example.test', 'orders@example.test', 'ACTIVE', $2, $2)`,
+      [userId, NOW],
+    );
+    await testDatabase.client.query(
+      `INSERT INTO trading_accounts
+         (id, user_id, public_account_id, purpose, currency, starting_balance, balance,
+          equity_snapshot, floating_pnl_snapshot, realized_pnl_snapshot, used_margin_snapshot,
+          status, rule_snapshot, rule_snapshot_version, created_at, updated_at, activated_at, version)
+       VALUES
+         ($1, $3, 'PF-D31-ONE', 'CHALLENGE', 'USD', '100000', '100000', '100000', '0', '0',
+          '0', 'ACTIVE', '{"dailyLossPercent":"5"}'::jsonb, 1, $4, $4, $4, 0),
+         ($2, $3, 'PF-D31-TWO', 'CHALLENGE', 'USD', '100000', '100000', '100000', '0', '0',
+          '0', 'ACTIVE', '{"dailyLossPercent":"5"}'::jsonb, 1, $4, $4, $4, 0)`,
+      [accountId, secondAccountId, userId, NOW],
+    );
+    for (const id of [accountId, secondAccountId]) {
+      await testDatabase.client.query(
+        `INSERT INTO daily_risk_states
+           (id, trading_account_id, broker_trading_day, reference_balance, reference_equity,
+            daily_reference, daily_floor, reference_source, captured_at, rule_snapshot_version)
+         VALUES ($1, $2, '2026-09-05', '100000', '100000', '100000', '95000',
+                 'STARTING_BALANCE', $3, 1)`,
+        [randomUUID(), id, NOW],
+      );
+      await testDatabase.client.query(
+        `INSERT INTO drawdown_states
+           (trading_account_id, drawdown_type, highest_balance, reference_balance,
+            current_floor, rule_percent, updated_at, version)
+         VALUES ($1, 'TRAILING_BALANCE', '100000', NULL, '90000', '10', $2, 0)`,
+        [id, NOW],
+      );
+    }
+  });
+
+  afterAll(async () => {
+    if (testDatabase !== undefined) {
+      await testDatabase.close();
+      await testDatabase.destroy();
+    }
+  }, 30_000);
+
+  async function startedService() {
+    const runtime = new EngineRuntime(
+      `orders-${randomUUID()}`,
+      new PostgresEngineHydrationRepository(testDatabase.client),
+      new PostgresSingleEngineOwnership(testDatabase.client),
+      readyMarketData(),
+    );
+    try {
+      await runtime.start();
+      const service = new OrderService({
+        runtime,
+        persistence: new PostgresOrderPersistence(testDatabase.client),
+        marketData: { requireTradableQuote: (symbol) => ({ symbol }) },
+        symbolRegistry: createLaunchSymbolRegistry(),
+        clock: new FixedClock(),
+        createId: randomUUID,
+      });
+      return { runtime, service };
+    } catch (error: unknown) {
+      await runtime.stop();
+      throw error;
+    }
+  }
+
+  function productionMarketData() {
+    const registry = createLaunchSymbolRegistry();
+    const provider = new MockMarketDataProvider();
+    const clock = new FixedClock();
+    const marketData = new EngineMarketData({
+      provider,
+      registry,
+      configuredCanonicalSymbols: registry.entries.map((entry) => entry.canonicalSymbol),
+      quoteStore: new QuoteStore({
+        canonicalSymbols: registry.entries.map((entry) => entry.canonicalSymbol),
+        staleAfterMillisecondsBySymbol: Object.fromEntries(
+          registry.entries.map((entry) => [entry.canonicalSymbol, 30_000]),
+        ),
+        futureToleranceMilliseconds: 5_000,
+        maximumSpreadBasisPoints: "100",
+        maximumJumpBasisPoints: "1000",
+      }),
+      clock,
+      initialRetryMilliseconds: 1_000,
+      maximumRetryMilliseconds: 30_000,
+    });
+    return { registry, provider, clock, marketData };
+  }
+
+  async function startedProductionService(instanceId: string) {
+    const market = productionMarketData();
+    const runtime = new EngineRuntime(
+      instanceId,
+      new PostgresEngineHydrationRepository(testDatabase.client),
+      new PostgresSingleEngineOwnership(testDatabase.client),
+      market.marketData,
+    );
+    try {
+      await runtime.start();
+      await market.provider.emitTick({
+        symbol: "NAS100",
+        rawSymbol: "NAS100",
+        bid: "20000",
+        ask: "20000.1",
+        providerTimestamp: NOW.toISOString(),
+        receivedTimestamp: NOW.toISOString(),
+      });
+      await new Promise<void>((resolve) => queueMicrotask(resolve));
+      await runtime.refreshReadiness();
+      const service = new OrderService({
+        runtime,
+        persistence: new PostgresOrderPersistence(testDatabase.client),
+        marketData: market.marketData,
+        symbolRegistry: market.registry,
+        clock: market.clock,
+        createId: randomUUID,
+      });
+      return { ...market, runtime, service };
+    } catch (error: unknown) {
+      await runtime.stop();
+      throw error;
+    }
+  }
+
+  it("persists MARKET, LIMIT and STOP in canonical initial states without executions or positions", async () => {
+    const { runtime, service } = await startedService();
+    try {
+      const marketBuy = await service.place(
+        command(accountId, { clientCommandId: "market-buy", side: "BUY" }),
+      );
+      const marketSell = await service.place(
+        command(accountId, { clientCommandId: "market-sell", side: "SELL" }),
+      );
+      const limit = await service.place(
+        command(accountId, {
+          clientCommandId: "limit",
+          orderType: "LIMIT",
+          requestedPrice: "19950.25",
+        }),
+      );
+      const stop = await service.place(
+        command(accountId, {
+          clientCommandId: "stop",
+          orderType: "STOP",
+          requestedPrice: "20100.5",
+        }),
+      );
+
+      expect([marketBuy.status, marketSell.status]).toEqual(["ACCEPTED", "ACCEPTED"]);
+      expect([limit.status, stop.status]).toEqual(["PENDING", "PENDING"]);
+      const rows = await testDatabase.client.query<{
+        client_command_id: string;
+        requested_price: string | null;
+        status: string;
+      }>(
+        `SELECT client_command_id, requested_price, status
+           FROM orders
+          WHERE trading_account_id = $1
+          ORDER BY client_command_id`,
+        [accountId],
+      );
+      expect(rows.rows).toEqual([
+        { client_command_id: "limit", requested_price: "19950.25000000", status: "PENDING" },
+        { client_command_id: "market-buy", requested_price: null, status: "ACCEPTED" },
+        { client_command_id: "market-sell", requested_price: null, status: "ACCEPTED" },
+        { client_command_id: "stop", requested_price: "20100.50000000", status: "PENDING" },
+      ]);
+      const counts = await testDatabase.client.query<{
+        positions: string;
+        executions: string;
+      }>(
+        `SELECT (SELECT COUNT(*) FROM positions)::text AS positions,
+                (SELECT COUNT(*) FROM trade_executions)::text AS executions`,
+        [],
+      );
+      expect(counts.rows[0]).toEqual({ positions: "0", executions: "0" });
+    } finally {
+      await runtime.stop();
+    }
+  });
+
+  it("replays an identical concurrent command once and rejects conflicting payload reuse", async () => {
+    const { runtime, service } = await startedService();
+    try {
+      const repeated = command(accountId, {
+        clientCommandId: "same-command",
+        orderType: "LIMIT",
+        requestedPrice: "19900",
+      });
+      const [first, second] = await Promise.all([service.place(repeated), service.place(repeated)]);
+      expect(second.id).toBe(first.id);
+      const count = await testDatabase.client.query<{ count: string }>(
+        `SELECT COUNT(*)::text AS count FROM orders
+          WHERE trading_account_id = $1 AND client_command_id = $2`,
+        [accountId, repeated.clientCommandId],
+      );
+      expect(count.rows[0]?.count).toBe("1");
+
+      try {
+        await service.place({ ...repeated, requestedVolume: "2" });
+        expect.fail("conflicting command reuse must fail");
+      } catch (error: unknown) {
+        expect(error).toBeInstanceOf(OrderCommandError);
+        expect((error as OrderCommandError).code).toBe("IDEMPOTENCY_KEY_CONFLICT");
+      }
+    } finally {
+      await runtime.stop();
+    }
+  });
+
+  it("replays a durable pending order through the runtime serializer after the feed becomes unavailable", async () => {
+    const started = await startedProductionService(`orders-stale-replay-${randomUUID()}`);
+    const original = command(accountId, {
+      clientCommandId: "stale-pending-replay",
+      orderType: "STOP",
+      requestedPrice: "20500",
+      requestedVolume: "1.0",
+    });
+    try {
+      const first = await started.service.place(original);
+      expect(first.status).toBe("PENDING");
+      expect(started.runtime.status()).toMatchObject({ phase: "READY", ready: true });
+      started.provider.simulateRecovering();
+      expect(await started.runtime.refreshReadiness()).toMatchObject({
+        phase: "WAITING_FOR_MARKET_DATA",
+        ready: false,
+      });
+
+      await expect(
+        started.service.place({ ...original, requestedVolume: "1.000" }),
+      ).resolves.toMatchObject({ id: first.id, status: "PENDING" });
+      await expect(
+        started.service.place({ ...original, requestedVolume: "2" }),
+      ).rejects.toMatchObject({ code: "IDEMPOTENCY_KEY_CONFLICT" });
+      await expect(
+        started.service.place({ ...original, clientCommandId: "new-during-recovery" }),
+      ).rejects.toMatchObject({ code: "ENGINE_UNAVAILABLE" });
+
+      const count = await testDatabase.client.query<{ count: string }>(
+        `SELECT COUNT(*)::text AS count
+           FROM orders
+          WHERE trading_account_id = $1`,
+        [accountId],
+      );
+      expect(count.rows[0]?.count).toBe("1");
+    } finally {
+      await started.runtime.stop();
+    }
+  });
+
+  it("replays a durable LIMIT order after its required quote becomes stale", async () => {
+    const started = await startedProductionService(`orders-stale-limit-${randomUUID()}`);
+    const original = command(accountId, {
+      clientCommandId: "stale-limit-replay",
+      orderType: "LIMIT",
+      requestedPrice: "19900",
+      requestedVolume: "1.0",
+    });
+    try {
+      const first = await started.service.place(original);
+      expect(first.status).toBe("PENDING");
+      started.clock.advance(30_001);
+      expect(await started.runtime.refreshReadiness()).toMatchObject({
+        phase: "WAITING_FOR_MARKET_DATA",
+        ready: false,
+      });
+
+      await expect(
+        started.service.place({ ...original, requestedVolume: "1.000" }),
+      ).resolves.toMatchObject({ id: first.id, status: "PENDING" });
+      const count = await testDatabase.client.query<{ count: string }>(
+        `SELECT COUNT(*)::text AS count
+           FROM orders
+          WHERE trading_account_id = $1 AND client_command_id = $2`,
+        [accountId, original.clientCommandId],
+      );
+      expect(count.rows[0]?.count).toBe("1");
+    } finally {
+      await started.runtime.stop();
+    }
+  });
+
+  it("uses the database unique constraint as final protection for a repository race", async () => {
+    const persistence = new PostgresOrderPersistence(testDatabase.client);
+    const repeated = command(accountId, {
+      clientCommandId: "repository-race",
+      orderType: "STOP",
+      requestedPrice: "20500",
+    });
+    const input = {
+      command: {
+        ...repeated,
+        requestedPrice: "20500",
+        stopLoss: null,
+        takeProfit: null,
+      },
+      status: "PENDING" as const,
+      createdAt: NOW,
+    };
+    const [first, second] = await Promise.all([
+      persistence.createOrReplay({ ...input, id: randomUUID() }),
+      persistence.createOrReplay({ ...input, id: randomUUID() }),
+    ]);
+    expect([first.outcome, second.outcome].sort()).toEqual(["CREATED", "REPLAY"]);
+    expect(first.order.id).toBe(second.order.id);
+  });
+
+  it("persists idempotent cancellation with one version advance", async () => {
+    const { runtime, service } = await startedService();
+    try {
+      const pending = await service.place(
+        command(accountId, {
+          clientCommandId: "cancel-me",
+          orderType: "LIMIT",
+          requestedPrice: "19000",
+        }),
+      );
+      const first = await service.cancel({ accountId, orderId: pending.id });
+      const replay = await service.cancel({ accountId, orderId: pending.id });
+      expect(first).toMatchObject({ status: "CANCELLED", version: 1n, cancelledAt: NOW });
+      expect(replay).toMatchObject({ status: "CANCELLED", version: 1n, cancelledAt: NOW });
+      const stored = await testDatabase.client.query<{
+        status: string;
+        version: string;
+        cancelled_at: Date | null;
+      }>(`SELECT status, version, cancelled_at FROM orders WHERE id = $1`, [pending.id]);
+      expect(stored.rows[0]).toEqual({ status: "CANCELLED", version: "1", cancelled_at: NOW });
+      expect(runtime.hotState?.pendingOrderCount).toBe(0);
+    } finally {
+      await runtime.stop();
+    }
+  });
+
+  it("durably triggers a pending order once with one version advance", async () => {
+    const persistence = new PostgresOrderPersistence(testDatabase.client);
+    const created = await persistence.createOrReplay({
+      id: randomUUID(),
+      command: {
+        accountId,
+        clientCommandId: "trigger-once",
+        orderType: "STOP",
+        side: "BUY",
+        symbol: "NAS100",
+        requestedVolume: "1",
+        requestedPrice: "20500",
+        stopLoss: null,
+        takeProfit: null,
+      },
+      status: "PENDING",
+      createdAt: NOW,
+    });
+    const input = {
+      accountId,
+      orderId: created.order.id,
+      expectedVersion: 0n,
+      triggeredAt: NOW,
+    };
+    await expect(persistence.triggerPending(input)).resolves.toMatchObject({
+      outcome: "TRIGGERED",
+      order: { status: "TRIGGERED", triggeredAt: NOW, version: 1n },
+    });
+    await expect(persistence.triggerPending(input)).resolves.toMatchObject({
+      outcome: "ALREADY_TRIGGERED",
+      order: { status: "TRIGGERED", triggeredAt: NOW, version: 1n },
+    });
+    const stored = await testDatabase.client.query<{
+      status: string;
+      version: string;
+      triggered_at: Date | null;
+    }>(`SELECT status, version, triggered_at FROM orders WHERE id = $1`, [created.order.id]);
+    expect(stored.rows[0]).toEqual({ status: "TRIGGERED", version: "1", triggered_at: NOW });
+  });
+
+  it("resolves a concurrent cancel-versus-trigger race to one durable state", async () => {
+    const persistence = new PostgresOrderPersistence(testDatabase.client);
+    const created = await persistence.createOrReplay({
+      id: randomUUID(),
+      command: {
+        accountId,
+        clientCommandId: "cancel-trigger-race",
+        orderType: "LIMIT",
+        side: "BUY",
+        symbol: "NAS100",
+        requestedVolume: "1",
+        requestedPrice: "19000",
+        stopLoss: null,
+        takeProfit: null,
+      },
+      status: "PENDING",
+      createdAt: NOW,
+    });
+    const [triggered, cancelled] = await Promise.all([
+      persistence.triggerPending({
+        accountId,
+        orderId: created.order.id,
+        expectedVersion: 0n,
+        triggeredAt: NOW,
+      }),
+      persistence.cancelPending(accountId, created.order.id, NOW),
+    ]);
+    const successfulTransitions = [triggered.outcome, cancelled.outcome].filter(
+      (outcome) => outcome === "TRIGGERED" || outcome === "CANCELLED",
+    );
+    expect(successfulTransitions).toHaveLength(1);
+    const stored = await testDatabase.client.query<{
+      status: "TRIGGERED" | "CANCELLED";
+      version: string;
+      triggered_at: Date | null;
+      cancelled_at: Date | null;
+    }>(`SELECT status, version, triggered_at, cancelled_at FROM orders WHERE id = $1`, [
+      created.order.id,
+    ]);
+    expect(stored.rows[0]?.version).toBe("1");
+    expect(
+      [stored.rows[0]?.triggered_at, stored.rows[0]?.cancelled_at].filter(Boolean),
+    ).toHaveLength(1);
+    expect(stored.rows[0]?.status).toBe(
+      triggered.outcome === "TRIGGERED" ? "TRIGGERED" : "CANCELLED",
+    );
+  });
+
+  it("rolls back a failed insert without leaving an order row", async () => {
+    const persistence = new PostgresOrderPersistence(testDatabase.client);
+    await expect(
+      persistence.createOrReplay({
+        id: randomUUID(),
+        command: {
+          accountId: randomUUID(),
+          clientCommandId: "missing-account",
+          orderType: "MARKET",
+          side: "BUY",
+          symbol: "NAS100",
+          requestedVolume: "1",
+          requestedPrice: null,
+          stopLoss: null,
+          takeProfit: null,
+        },
+        status: "ACCEPTED",
+        createdAt: NOW,
+      }),
+    ).rejects.toMatchObject({ name: "OrderPersistenceFailure" });
+    const count = await testDatabase.client.query<{ count: string }>(
+      `SELECT COUNT(*)::text AS count FROM orders`,
+      [],
+    );
+    expect(count.rows[0]?.count).toBe("0");
+  });
+
+  it("restarts from a durable pending order and waits for its current-feed quote", async () => {
+    const initial = await startedService();
+    const pending = await (async () => {
+      try {
+        return await initial.service.place(
+          command(accountId, {
+            clientCommandId: "restart-pending",
+            orderType: "STOP",
+            symbol: "NAS100",
+            requestedPrice: "20500",
+          }),
+        );
+      } finally {
+        await initial.runtime.stop();
+      }
+    })();
+
+    const registry = createLaunchSymbolRegistry();
+    const provider = new MockMarketDataProvider();
+    const clock = new FixedClock();
+    const quoteStore = new QuoteStore({
+      canonicalSymbols: registry.entries.map((entry) => entry.canonicalSymbol),
+      staleAfterMillisecondsBySymbol: Object.fromEntries(
+        registry.entries.map((entry) => [entry.canonicalSymbol, 30_000]),
+      ),
+      futureToleranceMilliseconds: 5_000,
+      maximumSpreadBasisPoints: "100",
+      maximumJumpBasisPoints: "1000",
+    });
+    const marketData = new EngineMarketData({
+      provider,
+      registry,
+      configuredCanonicalSymbols: registry.entries.map((entry) => entry.canonicalSymbol),
+      quoteStore,
+      clock,
+      initialRetryMilliseconds: 1_000,
+      maximumRetryMilliseconds: 30_000,
+    });
+    const restarted = new EngineRuntime(
+      "orders-restart",
+      new PostgresEngineHydrationRepository(testDatabase.client),
+      new PostgresSingleEngineOwnership(testDatabase.client),
+      marketData,
+    );
+    try {
+      expect(await restarted.start()).toMatchObject({
+        phase: "WAITING_FOR_MARKET_DATA",
+        ready: false,
+        pendingOrderCount: 1,
+      });
+      expect(restarted.hotState?.getPendingOrder(pending.id)).toMatchObject({
+        symbol: "NAS100",
+        orderType: "STOP",
+      });
+      expect(restarted.hotState?.pendingOrdersForSymbol("NAS100")).toHaveLength(1);
+      expect(marketData.status().requiredSymbols).toEqual(["NAS100"]);
+
+      await provider.emitTick({
+        symbol: "NAS100",
+        rawSymbol: "NAS100",
+        bid: "20000",
+        ask: "20000.1",
+        providerTimestamp: NOW.toISOString(),
+        receivedTimestamp: NOW.toISOString(),
+      });
+      await new Promise<void>((resolve) => queueMicrotask(resolve));
+      expect(marketData.reconcile()).toBe(true);
+      expect(await restarted.refreshReadiness()).toMatchObject({ phase: "READY", ready: true });
+      const counts = await testDatabase.client.query<{
+        positions: string;
+        executions: string;
+      }>(
+        `SELECT (SELECT COUNT(*) FROM positions)::text AS positions,
+                (SELECT COUNT(*) FROM trade_executions)::text AS executions`,
+        [],
+      );
+      expect(counts.rows[0]).toEqual({ positions: "0", executions: "0" });
+    } finally {
+      await restarted.stop();
+    }
+  });
+
+  it("restarts with an outstanding accepted MARKET intent without executing it", async () => {
+    const original = command(accountId, {
+      clientCommandId: "restart-accepted-market",
+      orderType: "MARKET",
+      symbol: "NAS100",
+      requestedVolume: "1.0",
+    });
+    const initial = await startedProductionService(`orders-accepted-initial-${randomUUID()}`);
+    const accepted = await (async () => {
+      try {
+        const result = await initial.service.place(original);
+        expect(result.status).toBe("ACCEPTED");
+        expect(initial.runtime.hotState?.getAcceptedOrder(result.id)).toMatchObject({
+          symbol: "NAS100",
+          orderType: "MARKET",
+        });
+        return result;
+      } finally {
+        await initial.runtime.stop();
+      }
+    })();
+
+    const market = productionMarketData();
+    const restarted = new EngineRuntime(
+      `orders-accepted-restart-${randomUUID()}`,
+      new PostgresEngineHydrationRepository(testDatabase.client),
+      new PostgresSingleEngineOwnership(testDatabase.client),
+      market.marketData,
+    );
+    try {
+      expect(await restarted.start()).toMatchObject({
+        phase: "WAITING_FOR_MARKET_DATA",
+        ready: false,
+        pendingOrderCount: 0,
+        acceptedOrderCount: 1,
+      });
+      expect(restarted.hotState?.pendingOrdersForSymbol("NAS100")).toEqual([]);
+      expect(restarted.hotState?.getAcceptedOrder(accepted.id)).toMatchObject({
+        symbol: "NAS100",
+        orderType: "MARKET",
+      });
+      expect(restarted.hotState?.acceptedOrdersForAccount(accountId)).toHaveLength(1);
+      expect(restarted.hotState?.acceptedOrdersForSymbol("NAS100")).toHaveLength(1);
+      expect(restarted.hotState?.outstandingAcceptedOrders()).toHaveLength(1);
+      expect(market.marketData.status().requiredSymbols).toEqual(["NAS100"]);
+
+      const beforeQuote = await testDatabase.client.query<{
+        positions: string;
+        executions: string;
+      }>(
+        `SELECT (SELECT COUNT(*) FROM positions)::text AS positions,
+                (SELECT COUNT(*) FROM trade_executions)::text AS executions`,
+        [],
+      );
+      expect(beforeQuote.rows[0]).toEqual({ positions: "0", executions: "0" });
+
+      await market.provider.emitTick({
+        symbol: "NAS100",
+        rawSymbol: "NAS100",
+        bid: "20000",
+        ask: "20000.1",
+        providerTimestamp: NOW.toISOString(),
+        receivedTimestamp: NOW.toISOString(),
+      });
+      await new Promise<void>((resolve) => queueMicrotask(resolve));
+      expect(await restarted.refreshReadiness()).toMatchObject({ phase: "READY", ready: true });
+      expect(restarted.hotState?.getAcceptedOrder(accepted.id)).toBeDefined();
+
+      const restartedService = new OrderService({
+        runtime: restarted,
+        persistence: new PostgresOrderPersistence(testDatabase.client),
+        marketData: market.marketData,
+        symbolRegistry: market.registry,
+        clock: market.clock,
+        createId: randomUUID,
+      });
+      await expect(restartedService.place(original)).resolves.toMatchObject({ id: accepted.id });
+      const afterReplay = await testDatabase.client.query<{
+        orders: string;
+        positions: string;
+        executions: string;
+      }>(
+        `SELECT (SELECT COUNT(*) FROM orders WHERE trading_account_id = $1)::text AS orders,
+                (SELECT COUNT(*) FROM positions)::text AS positions,
+                (SELECT COUNT(*) FROM trade_executions)::text AS executions`,
+        [accountId],
+      );
+      expect(afterReplay.rows[0]).toEqual({ orders: "1", positions: "0", executions: "0" });
+      expect(restarted.hotState?.getAcceptedOrder(accepted.id)).toBeDefined();
+    } finally {
+      await restarted.stop();
+    }
+  });
+});

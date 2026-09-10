@@ -239,6 +239,15 @@ const engineEnvironmentSchema = infrastructureEnvironmentSchema
     ENGINE_PORT: portSchema.default(LOCAL_PORTS.engine),
     ENGINE_INSTANCE_ID: z.string().trim().min(1).default("engine-local"),
     ENGINE_OWNERSHIP_MODE: z.literal("SINGLE").default("SINGLE"),
+    EXECUTION_SPREAD_MARKUP_POINTS: positiveDecimalString.default("0"),
+    EXECUTION_ADVERSE_SLIPPAGE_POINTS: positiveDecimalString.default("0"),
+    EXECUTION_COMMISSION: positiveDecimalString.default("0"),
+    EXECUTION_MAX_OPEN_POSITIONS: z.coerce
+      .number()
+      .int()
+      .positive()
+      .max(Number.MAX_SAFE_INTEGER)
+      .default(10),
     MARKET_DATA_PROVIDER: z.enum(["mock", "biquote"]).optional(),
     MARKET_DATA_SYMBOLS: z.string().default(defaultMarketDataSymbols),
     BIQUOTE_HUB_URL: urlSchema.default("https://biquote.io/hubs/tick"),
@@ -359,6 +368,12 @@ export interface EngineConfig extends RuntimeConfig, InfrastructureConfig {
   readonly port: number;
   readonly instanceId: string;
   readonly ownershipMode: "SINGLE";
+  readonly execution: Readonly<{
+    spreadMarkupPoints: string;
+    adverseSlippagePoints: string;
+    commission: string;
+    maxOpenPositions: number;
+  }>;
   readonly marketData: Readonly<{
     provider: "mock" | "biquote";
     symbols: readonly string[];
@@ -473,6 +488,12 @@ export function loadEngineConfig(environment?: RawEnvironment): EngineConfig {
     port: parsed.PORT ?? parsed.ENGINE_PORT,
     instanceId: parsed.ENGINE_INSTANCE_ID,
     ownershipMode: parsed.ENGINE_OWNERSHIP_MODE,
+    execution: Object.freeze({
+      spreadMarkupPoints: parsed.EXECUTION_SPREAD_MARKUP_POINTS,
+      adverseSlippagePoints: parsed.EXECUTION_ADVERSE_SLIPPAGE_POINTS,
+      commission: parsed.EXECUTION_COMMISSION,
+      maxOpenPositions: parsed.EXECUTION_MAX_OPEN_POSITIONS,
+    }),
     marketData: Object.freeze({
       provider: parsed.MARKET_DATA_PROVIDER ?? "mock",
       symbols: Object.freeze(parsed.MARKET_DATA_SYMBOLS.split(",").map((symbol) => symbol.trim())),

@@ -25,6 +25,27 @@ export const systemMarketDataScheduler: MarketDataScheduler = {
 
 export type SymbolMarketDataState = "LIVE" | "DEGRADED" | "STALE" | "DISCONNECTED";
 
+export type TradableQuoteUnavailableReason =
+  | "UNKNOWN_OR_DISABLED_SYMBOL"
+  | "NOT_ACCEPTING"
+  | "PROVIDER_NOT_CONNECTED"
+  | "SUBSCRIPTION_INACTIVE"
+  | "CURRENT_FEED_QUOTE_MISSING"
+  | "QUOTE_STALE"
+  | "UNSAFE_SPREAD"
+  | "PROCESSING_UNHEALTHY";
+
+export class TradableQuoteUnavailableError extends Error {
+  override readonly name = "TradableQuoteUnavailableError";
+
+  constructor(
+    readonly symbol: string,
+    readonly reason: TradableQuoteUnavailableReason,
+  ) {
+    super(`A tradable current-feed quote is unavailable for ${symbol}`);
+  }
+}
+
 export interface EngineMarketDataStatistics {
   readonly ticksAccepted: number;
   readonly ticksRejected: number;
@@ -56,7 +77,7 @@ export interface EngineMarketDataOptions {
   readonly initialRetryMilliseconds: number;
   readonly maximumRetryMilliseconds: number;
   readonly scheduler?: MarketDataScheduler;
-  readonly onAcceptedTick?: (quote: AcceptedQuote) => void | Promise<void>;
+  readonly onAcceptedTick?: (quote: AcceptedQuote, capability: object) => void | Promise<void>;
 }
 
 export class EngineMarketData {
@@ -64,6 +85,7 @@ export class EngineMarketData {
   readonly #configuredCanonicalSymbols: readonly string[];
   readonly #stateHandlers = new Set<() => void>();
   readonly #inFlightAcceptedTicks = new Set<Promise<void>>();
+  readonly #activeTickCapabilities = new WeakSet<object>();
   readonly #rejections = new Map<TickRejectionReason, number>();
   #requiredSymbols: readonly string[] = Object.freeze([]);
   #accepting = false;
@@ -108,9 +130,75 @@ export class EngineMarketData {
     return () => this.#stateHandlers.delete(handler);
   }
 
+  requireTradableQuote(symbol: string): AcceptedQuote {
+    const registryEntry = this.options.registry.getByCanonical(symbol);
+    if (
+      registryEntry === undefined ||
+      !registryEntry.enabled ||
+      !this.#configuredCanonicalSymbols.includes(symbol)
+    ) {
+      throw new TradableQuoteUnavailableError(symbol, "UNKNOWN_OR_DISABLED_SYMBOL");
+    }
+    if (!this.#accepting) {
+      throw new TradableQuoteUnavailableError(symbol, "NOT_ACCEPTING");
+    }
+    if (!this.#processingHealthy) {
+      throw new TradableQuoteUnavailableError(symbol, "PROCESSING_UNHEALTHY");
+    }
+
+    const provider = this.options.provider.status();
+    if (provider.connectionState !== "CONNECTED" || provider.feedInstanceId === null) {
+      throw new TradableQuoteUnavailableError(symbol, "PROVIDER_NOT_CONNECTED");
+    }
+    if (!provider.activeSubscriptions.includes(symbol)) {
+      throw new TradableQuoteUnavailableError(symbol, "SUBSCRIPTION_INACTIVE");
+    }
+
+    const quote = this.options.quoteStore.get(symbol);
+    if (quote === undefined || quote.feedInstanceId !== provider.feedInstanceId) {
+      throw new TradableQuoteUnavailableError(symbol, "CURRENT_FEED_QUOTE_MISSING");
+    }
+    if (
+      !this.options.quoteStore.isFresh(symbol, this.options.clock.now(), provider.feedInstanceId)
+    ) {
+      throw new TradableQuoteUnavailableError(symbol, "QUOTE_STALE");
+    }
+    if (quote.qualityFlags.includes("ABNORMAL_SPREAD")) {
+      throw new TradableQuoteUnavailableError(symbol, "UNSAFE_SPREAD");
+    }
+    return quote;
+  }
+
+  updateRequiredSymbols(requiredCanonicalSymbols: readonly string[]): void {
+    const required = [...new Set(requiredCanonicalSymbols)].sort();
+    for (const symbol of required) {
+      const entry = this.options.registry.getByCanonical(symbol);
+      if (
+        entry === undefined ||
+        !entry.enabled ||
+        !this.#configuredCanonicalSymbols.includes(symbol)
+      ) {
+        throw new Error(`Unknown required market-data symbol: ${symbol}`);
+      }
+    }
+    this.#requiredSymbols = Object.freeze(required);
+    if (this.#reconciled && !this.#canReconcile()) this.#reconciled = false;
+    this.#scheduleFreshnessCheck();
+    this.#emitState();
+  }
+
   isReady(): boolean {
     if (!this.#canReconcile()) this.#reconciled = false;
     return this.#reconciled;
+  }
+
+  isReadyForAcceptedTick(capability: unknown): boolean {
+    return (
+      typeof capability === "object" &&
+      capability !== null &&
+      this.#activeTickCapabilities.has(capability) &&
+      this.#hasHealthyMarketData()
+    );
   }
 
   reconcile(): boolean {
@@ -226,7 +314,15 @@ export class EngineMarketData {
     if (result.quote.qualityFlags.includes("ABNORMAL_SPREAD")) this.#abnormalSpreads += 1;
     if (result.quote.qualityFlags.includes("ABNORMAL_JUMP")) this.#abnormalJumps += 1;
     const work = Promise.resolve()
-      .then(async () => this.options.onAcceptedTick?.(result.quote))
+      .then(async () => {
+        const capability = Object.freeze({});
+        this.#activeTickCapabilities.add(capability);
+        try {
+          await this.options.onAcceptedTick?.(result.quote, capability);
+        } finally {
+          this.#activeTickCapabilities.delete(capability);
+        }
+      })
       .catch(() => {
         this.#processingFailures += 1;
         this.#processingHealthy = false;
@@ -271,9 +367,11 @@ export class EngineMarketData {
   }
 
   #canReconcile(): boolean {
-    if (!this.#accepting || !this.#processingHealthy || this.#inFlightAcceptedTicks.size > 0) {
-      return false;
-    }
+    return this.#inFlightAcceptedTicks.size === 0 && this.#hasHealthyMarketData();
+  }
+
+  #hasHealthyMarketData(): boolean {
+    if (!this.#accepting || !this.#processingHealthy) return false;
     const provider = this.options.provider.status();
     if (provider.connectionState !== "CONNECTED" || provider.feedInstanceId === null) return false;
     const feedInstanceId = provider.feedInstanceId;

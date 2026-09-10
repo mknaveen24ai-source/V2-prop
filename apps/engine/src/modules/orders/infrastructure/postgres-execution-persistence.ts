@@ -1,0 +1,324 @@
+import { withTransaction, type DatabaseClient, type QueryResultRow } from "@propfirm/database";
+import { decimalFromString, decimalToString } from "@propfirm/shared/decimal";
+import type { OrderRecord, OrderSide, OrderStatus, OrderType } from "../domain/index.js";
+import {
+  OrderPersistenceFailure,
+  type OpeningExecutionPersistencePort,
+  type OpeningPositionRecord,
+  type PersistOpeningExecutionInput,
+  type PersistOpeningExecutionResult,
+} from "../application/ports.js";
+
+interface OrderRow extends QueryResultRow {
+  readonly id: string;
+  readonly trading_account_id: string;
+  readonly client_command_id: string;
+  readonly order_type: OrderType;
+  readonly side: OrderSide;
+  readonly symbol: string;
+  readonly requested_volume: string;
+  readonly requested_price: string | null;
+  readonly stop_loss: string | null;
+  readonly take_profit: string | null;
+  readonly status: OrderStatus;
+  readonly created_at: Date;
+  readonly activated_at: Date | null;
+  readonly triggered_at: Date | null;
+  readonly filled_at: Date | null;
+  readonly cancelled_at: Date | null;
+  readonly rejected_at: Date | null;
+  readonly rejection_code: string | null;
+  readonly version: string;
+}
+
+interface AccountRow extends QueryResultRow {
+  readonly status: string;
+  readonly purpose: string;
+  readonly rule_snapshot_version: number;
+}
+
+interface CountRow extends QueryResultRow {
+  readonly count: string;
+}
+
+interface PositionRow extends QueryResultRow {
+  readonly id: string;
+  readonly trading_account_id: string;
+  readonly symbol: string;
+  readonly side: OrderSide;
+  readonly initial_volume: string;
+  readonly open_volume: string;
+  readonly entry_price: string;
+  readonly stop_loss: string | null;
+  readonly take_profit: string | null;
+  readonly opened_at: Date;
+  readonly status: "OPEN" | "CLOSING" | "CLOSED";
+  readonly version: string;
+}
+
+const ORDER_COLUMNS = `id, trading_account_id, client_command_id, order_type, side, symbol,
+  requested_volume, requested_price, stop_loss, take_profit, status, created_at, activated_at,
+  triggered_at, filled_at, cancelled_at, rejected_at, rejection_code, version`;
+
+function mapOrder(row: OrderRow): OrderRecord {
+  return Object.freeze({
+    id: row.id,
+    accountId: row.trading_account_id,
+    clientCommandId: row.client_command_id,
+    orderType: row.order_type,
+    side: row.side,
+    symbol: row.symbol,
+    requestedVolume: row.requested_volume,
+    requestedPrice: row.requested_price,
+    stopLoss: row.stop_loss,
+    takeProfit: row.take_profit,
+    status: row.status,
+    createdAt: row.created_at,
+    activatedAt: row.activated_at,
+    triggeredAt: row.triggered_at,
+    filledAt: row.filled_at,
+    cancelledAt: row.cancelled_at,
+    rejectedAt: row.rejected_at,
+    rejectionCode: row.rejection_code,
+    version: BigInt(row.version),
+  });
+}
+
+function mapPosition(row: PositionRow): OpeningPositionRecord {
+  return Object.freeze({
+    id: row.id,
+    tradingAccountId: row.trading_account_id,
+    symbol: row.symbol,
+    side: row.side,
+    initialVolume: row.initial_volume,
+    openVolume: row.open_volume,
+    entryPrice: row.entry_price,
+    stopLoss: row.stop_loss,
+    takeProfit: row.take_profit,
+    openedAt: row.opened_at,
+    status: row.status,
+    version: BigInt(row.version),
+  });
+}
+
+function canonical(value: string, field: string, minimum: "positive" | "non-negative" | "any") {
+  try {
+    if (typeof value !== "string") throw new Error();
+    const parsed = decimalFromString(value);
+    if (minimum === "positive" && !parsed.greaterThan(0)) throw new Error();
+    if (minimum === "non-negative" && parsed.isNegative()) throw new Error();
+    const normalized = decimalToString(parsed);
+    const [integer = "", fraction = ""] = normalized.replace(/^-/, "").split(".");
+    if (integer.length > 16 || fraction.length > 8) throw new Error();
+    return normalized;
+  } catch {
+    throw new OrderPersistenceFailure(`${field} must be a canonical ${minimum} numeric(24,8)`);
+  }
+}
+
+function validated(input: PersistOpeningExecutionInput) {
+  if (!Number.isSafeInteger(input.policy.maxOpenPositions) || input.policy.maxOpenPositions <= 0) {
+    throw new OrderPersistenceFailure("maxOpenPositions must be a positive safe integer");
+  }
+  if (typeof input.policy.hedgingRestricted !== "boolean") {
+    throw new OrderPersistenceFailure("hedgingRestricted must be a resolved boolean");
+  }
+  if (input.provider.trim().length === 0) {
+    throw new OrderPersistenceFailure("provider is required");
+  }
+  for (const [field, date] of [
+    ["providerTimestamp", input.providerTimestamp],
+    ["executedAt", input.executedAt],
+  ] as const) {
+    if (!(date instanceof Date) || !Number.isFinite(date.getTime())) {
+      throw new OrderPersistenceFailure(`${field} must be a valid Date`);
+    }
+  }
+  return {
+    rawProviderBid: canonical(input.rawProviderBid, "rawProviderBid", "positive"),
+    rawProviderAsk: canonical(input.rawProviderAsk, "rawProviderAsk", "positive"),
+    effectiveBid: canonical(input.effectiveBid, "effectiveBid", "positive"),
+    effectiveAsk: canonical(input.effectiveAsk, "effectiveAsk", "positive"),
+    spreadMarkupPoints: canonical(input.spreadMarkupPoints, "spreadMarkupPoints", "non-negative"),
+    slippagePoints: canonical(input.slippagePoints, "slippagePoints", "non-negative"),
+    baseExecutionPrice: canonical(input.baseExecutionPrice, "baseExecutionPrice", "positive"),
+    executionPrice: canonical(input.executionPrice, "executionPrice", "positive"),
+    commission: canonical(input.commission, "commission", "any"),
+    swap: canonical(input.swap, "swap", "any"),
+    requiredMargin: canonical(input.requiredMargin, "requiredMargin", "positive"),
+  };
+}
+
+export class PostgresExecutionPersistence implements OpeningExecutionPersistencePort {
+  constructor(private readonly database: DatabaseClient) {}
+
+  async persistOpeningExecution(
+    input: PersistOpeningExecutionInput,
+  ): Promise<PersistOpeningExecutionResult> {
+    const values = validated(input);
+    try {
+      return await withTransaction(this.database.pool, async (transaction) => {
+        // Account -> order. READ COMMITTED sees preceding fills after waiting for the account lock.
+        await transaction.query("SET TRANSACTION ISOLATION LEVEL READ COMMITTED", []);
+        const selectedAccount = await transaction.query<AccountRow>(
+          `SELECT status, purpose, rule_snapshot_version
+             FROM trading_accounts
+            WHERE id = $1
+            FOR UPDATE`,
+          [input.accountId],
+        );
+        const account = selectedAccount.rows[0];
+        const selected = await transaction.query<OrderRow>(
+          `SELECT ${ORDER_COLUMNS} FROM orders WHERE id = $1 FOR UPDATE`,
+          [input.orderId],
+        );
+        const order = selected.rows[0];
+        if (order === undefined) return Object.freeze({ outcome: "NOT_FOUND" as const });
+        if (order.trading_account_id !== input.accountId) {
+          return Object.freeze({ outcome: "ACCOUNT_MISMATCH" as const });
+        }
+        if (order.status === "FILLED") {
+          const existing = await transaction.query<PositionRow>(
+            `SELECT p.* FROM positions p JOIN trade_executions e ON e.position_id = p.id AND e.trading_account_id = p.trading_account_id
+              WHERE e.order_id = $1 AND e.trading_account_id = $2 AND e.execution_type = 'OPEN'`,
+            [order.id, input.accountId],
+          );
+          if (existing.rows.length !== 1 || existing.rows[0] === undefined)
+            throw new Error("Filled order must identify exactly one opening position");
+          return Object.freeze({
+            outcome: "ALREADY_FILLED" as const,
+            order: mapOrder(order),
+            position: mapPosition(existing.rows[0]),
+          });
+        }
+        if (!(
+          (order.order_type === "MARKET" &&
+            input.expectedOrderStatus === "ACCEPTED" &&
+            order.status === "ACCEPTED") ||
+          ((order.order_type === "LIMIT" || order.order_type === "STOP") &&
+            input.expectedOrderStatus === "TRIGGERED" &&
+            order.status === "TRIGGERED")
+        )) {
+          return Object.freeze({ outcome: "STATUS_MISMATCH" as const });
+        }
+
+        if (account === undefined || account.status !== "ACTIVE") {
+          return Object.freeze({ outcome: "ACCOUNT_INACTIVE" as const });
+        }
+
+        if (
+          order.order_type === "LIMIT" &&
+          (order.requested_price === null ||
+            (order.side === "BUY"
+              ? decimalFromString(values.executionPrice).greaterThan(order.requested_price)
+              : decimalFromString(values.executionPrice).lessThan(order.requested_price)))
+        ) {
+          throw new OrderPersistenceFailure("LIMIT fill would violate its requested price");
+        }
+
+        const count = await transaction.query<CountRow>(
+          `SELECT COUNT(*)::text AS count
+             FROM positions
+            WHERE trading_account_id = $1 AND status IN ('OPEN', 'CLOSING')`,
+          [input.accountId],
+        );
+        if (count.rows[0] === undefined) throw new Error("Position count returned no row");
+        if (BigInt(count.rows[0].count) >= BigInt(input.policy.maxOpenPositions)) {
+          return Object.freeze({ outcome: "POSITION_LIMIT_REACHED" as const });
+        }
+        if (account.purpose === "CHALLENGE" && input.policy.hedgingRestricted) {
+          const opposite = order.side === "BUY" ? "SELL" : "BUY";
+          const hedge = await transaction.query<QueryResultRow>(
+            `SELECT id FROM positions
+              WHERE trading_account_id = $1 AND symbol = $2 AND side = $3
+                AND status IN ('OPEN', 'CLOSING')
+              LIMIT 1`,
+            [input.accountId, order.symbol, opposite],
+          );
+          if (hedge.rows[0] !== undefined) {
+            return Object.freeze({ outcome: "HEDGING_RESTRICTED" as const });
+          }
+        }
+
+        const insertedPosition = await transaction.query<PositionRow>(
+          `INSERT INTO positions
+             (id, trading_account_id, symbol, side, initial_volume, open_volume, entry_price,
+              stop_loss, take_profit, opened_at, status, version)
+           VALUES ($1, $2, $3, $4, $5, $5, $6, $7, $8, $9, 'OPEN', 0)
+           RETURNING id, trading_account_id, symbol, side, initial_volume, open_volume, entry_price,
+                     stop_loss, take_profit, opened_at, status, version`,
+          [
+            input.positionId,
+            input.accountId,
+            order.symbol,
+            order.side,
+            order.requested_volume,
+            values.executionPrice,
+            order.stop_loss,
+            order.take_profit,
+            input.executedAt,
+          ],
+        );
+        const position = insertedPosition.rows[0];
+        if (position === undefined) throw new Error("Position insert returned no row");
+
+        await transaction.query(
+          `INSERT INTO trade_executions
+             (id, trading_account_id, order_id, position_id, execution_type, symbol, side, volume,
+              raw_provider_bid, raw_provider_ask, effective_bid, effective_ask, spread_markup_points,
+              slippage_category, slippage_points, base_execution_price, execution_price, commission,
+              swap, provider, provider_timestamp, executed_at, created_at, rule_snapshot_version, required_margin)
+           VALUES
+             ($1, $2, $3, $4, 'OPEN', $5, $6, $7, $8, $9, $10, $11, $12, $13, $14,
+              $15, $16, $17, $18, $19, $20, $21, $21, $22, $23)`,
+          [
+            input.executionId,
+            input.accountId,
+            order.id,
+            input.positionId,
+            order.symbol,
+            order.side,
+            order.requested_volume,
+            values.rawProviderBid,
+            values.rawProviderAsk,
+            values.effectiveBid,
+            values.effectiveAsk,
+            values.spreadMarkupPoints,
+            input.slippageCategory,
+            values.slippagePoints,
+            values.baseExecutionPrice,
+            values.executionPrice,
+            values.commission,
+            values.swap,
+            input.provider,
+            input.providerTimestamp,
+            input.executedAt,
+            account.rule_snapshot_version,
+            values.requiredMargin,
+          ],
+        );
+
+        const updated = await transaction.query<OrderRow>(
+          `UPDATE orders
+              SET status = 'FILLED', filled_at = $2, version = version + 1
+            WHERE id = $1 AND status = $3 AND version = $4
+            RETURNING ${ORDER_COLUMNS}`,
+          [order.id, input.executedAt, input.expectedOrderStatus, order.version],
+        );
+        const filled = updated.rows[0];
+        if (filled === undefined)
+          throw new Error("Locked order could not be filled at its current version");
+        return Object.freeze({
+          outcome: "FILLED" as const,
+          order: mapOrder(filled),
+          position: mapPosition(position),
+        });
+      });
+    } catch (error: unknown) {
+      if (error instanceof OrderPersistenceFailure) throw error;
+      throw new OrderPersistenceFailure("Unable to atomically persist opening execution", {
+        cause: error,
+      });
+    }
+  }
+}

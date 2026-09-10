@@ -1,0 +1,2 @@
+ALTER TABLE "trade_executions" ADD COLUMN "required_margin" numeric(24, 8);--> statement-breakpoint
+ALTER TABLE "trade_executions" ADD CONSTRAINT "trade_executions_required_margin_check" CHECK ("trade_executions"."required_margin" IS NULL OR "trade_executions"."required_margin" > 0);

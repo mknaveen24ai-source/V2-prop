@@ -409,7 +409,7 @@ describe("PostgreSQL Day 13 financial persistence closure", () => {
     );
   }
 
-  it("retains exactly 12 Day 13 tables within 80 application tables and 18 migrations", async () => {
+  it("retains exactly 12 Day 13 tables within 80 application tables and 19 migrations", async () => {
     const dayTables = await testDatabase.client.query<{ table_name: string }>(
       `SELECT table_name FROM information_schema.tables
         WHERE table_schema = 'public' AND table_name = ANY($1::text[])
@@ -440,7 +440,7 @@ describe("PostgreSQL Day 13 financial persistence closure", () => {
 
     expect(dayTables.rows.map((row) => row.table_name)).toEqual(DAY_13_TABLES);
     expect(allTables.rows[0]?.count).toBe("80");
-    expect(migrations.rows[0]?.count).toBe("18");
+    expect(migrations.rows[0]?.count).toBe("19");
     expect(excluded.rows).toHaveLength(0);
   });
 

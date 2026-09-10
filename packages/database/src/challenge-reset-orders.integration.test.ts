@@ -130,7 +130,7 @@ describe("Challenge reset order persistence contract", () => {
       "SELECT column_name FROM information_schema.columns WHERE table_schema='public' AND table_name='challenge_reset_orders' ORDER BY ordinal_position",
       [],
     );
-    expect(migrations.rows[0]?.count).toBe("18");
+    expect(migrations.rows[0]?.count).toBe("19");
     expect(tables.rows[0]?.count).toBe("80");
     expect(columns.rows.map((row) => row.column_name)).toEqual([
       "id",

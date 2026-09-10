@@ -650,3 +650,33 @@ Shutdown changes readiness to STOPPING synchronously, rejects new provider event
 provider, drains accepted tick work and account commands, and releases advisory ownership only after
 that authoritative work is complete. Day 30 does not implement orders, fills, position mutation,
 live risk processing or realtime/browser fanout.
+
+## Day 31 Orders
+
+Day 31 adds the internal Engine order-command and lifecycle boundary under
+`apps/engine/src/modules/orders`. Pure domain code validates canonical decimal-string commands and
+owns only creation to `ACCEPTED`/`PENDING` plus `PENDING → CANCELLED`. Application code runs every
+mutation through the existing per-account serializer. Placement performs the durable
+`clientCommandId` replay/conflict lookup inside that serializer before market-data readiness; only a
+genuinely new command then passes the full runtime, account, requested-symbol and feed gates.
+Application hot state is updated only after PostgreSQL commits. Infrastructure code uses the
+existing `orders` table and creates no migration.
+
+Initial states are deliberately bounded: `MARKET → ACCEPTED`; `LIMIT → PENDING`; and
+`STOP → PENDING`. Day 31 creates no Position or TradeExecution and does not calculate a fill,
+bid/ask selection, spread markup, slippage, commission, margin or P&L. Live pending triggering and
+all accepted-order execution belong to Day 32.
+
+Day 31 durably records and restart-hydrates outstanding `ACCEPTED` MARKET intent into dedicated
+accepted-order ID/account/symbol indexes. It never mixes that intent into pending indexes or treats
+it as filled. The outstanding-accepted-order accessor is the Day 32 consumption seam; Day 32 remains
+responsible for the authoritative execution/position transaction.
+
+Engine-global READY is not proof that an unused requested symbol is safe. Every new MARKET, LIMIT or
+STOP command also requires that exact enabled canonical launch symbol to have an active canonical
+subscription, a connected provider with a current feed instance, and a fresh accepted current-feed
+quote without `ABNORMAL_SPREAD`. Provider aliases such as USTEC, DE30 and FR40 never enter order
+identity. A newly committed pending or accepted MARKET order is added to its distinct account/symbol
+hot indexes and to the runtime market-data required-symbol set. Positions, pending orders and
+outstanding accepted MARKET orders all retain their symbol references; restart hydration
+reconstructs the same state before READY.

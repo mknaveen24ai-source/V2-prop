@@ -5,3 +5,5 @@ allowBuilds:
   "@scarf/scarf": false
   argon2: true
   esbuild: true
+overrides:
+  multer: 2.3.0

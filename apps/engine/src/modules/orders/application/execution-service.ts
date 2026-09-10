@@ -2,7 +2,11 @@ import { TradableQuoteUnavailableError } from "../../market-data/application/ind
 import { EngineRuntimeUnavailableError } from "../../runtime/application/index.js";
 import { EngineHotStateError, type HydratedTradingAccount } from "../../runtime/domain/index.js";
 import { decimalFromString, decimalToString } from "@propfirm/shared/decimal";
-import { calculateExecutionPricing, ExecutionPricingValidationError } from "../domain/index.js";
+import {
+  calculateExecutionPricing,
+  ExecutionPricingValidationError,
+  LimitOrderUnmarketableError,
+} from "../domain/index.js";
 import {
   OrderPersistenceFailure,
   type MarketExecutionServiceDependencies,
@@ -35,6 +39,7 @@ export type MarketExecutionErrorCode =
   | "ACCEPTED_ORDER_NOT_FOUND"
   | "FEED_UNAVAILABLE"
   | "MARGIN_UNAVAILABLE"
+  | "LIMIT_UNMARKETABLE"
   | "EXECUTION_CONFIGURATION_INVALID"
   | "POSITION_LIMIT_REACHED"
   | "HEDGING_RESTRICTED"
@@ -253,6 +258,9 @@ export class MarketExecutionService {
     }
     if (error instanceof ExecutionPricingValidationError) {
       return new MarketExecutionError("EXECUTION_CONFIGURATION_INVALID", error.message);
+    }
+    if (error instanceof LimitOrderUnmarketableError) {
+      return new MarketExecutionError("LIMIT_UNMARKETABLE", error.message);
     }
     if (error instanceof OrderPersistenceFailure) {
       return new MarketExecutionError("PERSISTENCE_FAILURE", "Execution persistence failed safely");

@@ -4,7 +4,10 @@ import type {
   HydratedTradingAccount,
 } from "../../runtime/domain/index.js";
 import { symbolSpecification, USD_CONVERSIONS } from "../domain/symbol-specification.js";
-import { calculateExecutionPricing } from "../domain/execution-pricing.js";
+import {
+  calculateExecutionPricing,
+  LimitOrderUnmarketableError,
+} from "../domain/execution-pricing.js";
 import type {
   MarketExecutionMarketDataPort,
   MarketExecutionPolicyDecision,
@@ -119,7 +122,8 @@ export class InternalExecutionPolicy implements MarketExecutionPolicyPort {
           requiredMargin,
         },
       };
-    } catch {
+    } catch (error: unknown) {
+      if (error instanceof LimitOrderUnmarketableError) throw error;
       return { available: false, reason: "REQUIRED_MARGIN_UNAVAILABLE" };
     }
   }

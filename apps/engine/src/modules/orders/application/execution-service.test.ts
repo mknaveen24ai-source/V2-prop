@@ -373,6 +373,39 @@ describe("MARKET execution application service", () => {
   });
 
   it.each([
+    ["BUY", "100", "101"],
+    ["SELL", "99", "100"],
+  ] as const)(
+    "leaves an unmarketable triggered %s LIMIT retryable without persistence",
+    async (side, quoteBid, quoteAsk) => {
+      const test = harness({
+        side,
+        quoteBid,
+        quoteAsk,
+        spreadMarkupPoints: "0",
+      });
+      test.hotState.removeAcceptedOrder(test.order.id, test.order.tradingAccountId);
+      const triggeredOrder = Object.freeze({
+        ...test.order,
+        orderType: "LIMIT" as const,
+        requestedPrice: "100",
+        version: 1n,
+      });
+      test.hotState.addTriggeredOrder(triggeredOrder);
+
+      await expectCode(
+        test.service.execute({ accountId: "account-1", orderId: triggeredOrder.id }),
+        "LIMIT_UNMARKETABLE",
+      );
+      expect(test.persistence.inputs).toEqual([]);
+      expect(test.hotState.getTriggeredOrder(triggeredOrder.id)).toEqual(triggeredOrder);
+      expect(test.hotState.positionCount).toBe(0);
+      expect(test.synchronizeCalls()).toBe(0);
+      expect(test.events).toEqual(["remove-accepted", "quote", "policy"]);
+    },
+  );
+
+  it.each([
     "0",
     "0000",
     "0000.00000000",

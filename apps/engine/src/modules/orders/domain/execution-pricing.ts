@@ -21,6 +21,14 @@ export class ExecutionPricingValidationError extends Error {
   override readonly name = "ExecutionPricingValidationError";
 }
 
+export class LimitOrderUnmarketableError extends Error {
+  override readonly name = "LimitOrderUnmarketableError";
+
+  constructor() {
+    super("LIMIT order is not marketable at the current effective price");
+  }
+}
+
 type PricingDecimalConstructor = new (value: string) => DecimalValue;
 
 interface DecimalCloneFactory {
@@ -117,7 +125,7 @@ export function calculateExecutionPricing(input: ExecutionPricingInput): Executi
       "spreadMarkupPoints produces a non-positive effectiveBid",
     );
   }
-  let baseExecutionPrice = input.side === "BUY" ? effectiveAsk : effectiveBid;
+  const baseExecutionPrice = input.side === "BUY" ? effectiveAsk : effectiveBid;
   let executionPrice =
     input.side === "BUY"
       ? baseExecutionPrice.plus(adverseSlippage)
@@ -126,7 +134,7 @@ export function calculateExecutionPricing(input: ExecutionPricingInput): Executi
     const limit = new PricingDecimal(positiveDecimal(input.limitPrice, "limitPrice"));
     const worse = (value: DecimalValue) =>
       input.side === "BUY" ? value.greaterThan(limit) : value.lessThan(limit);
-    if (worse(baseExecutionPrice)) baseExecutionPrice = limit;
+    if (worse(baseExecutionPrice)) throw new LimitOrderUnmarketableError();
     if (worse(executionPrice)) executionPrice = limit;
   }
   if (!executionPrice.greaterThan(0)) {

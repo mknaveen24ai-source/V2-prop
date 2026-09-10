@@ -12,8 +12,17 @@ import type { OrderRecord } from "../domain/index.js";
 
 const NOW = new Date("2026-09-10T12:00:00Z");
 
-function pipeline(symbol: string, type: "MARKET" | "LIMIT" | "STOP" = "MARKET") {
+function pipeline(
+  symbol: string,
+  type: "MARKET" | "LIMIT" | "STOP" = "MARKET",
+  options: Readonly<{
+    executionPolicyAvailable?: boolean;
+    initialStatus?: "PENDING" | "TRIGGERED";
+  }> = {},
+) {
   let now = new Date(NOW);
+  let executionPolicyAvailable = options.executionPolicyAvailable ?? true;
+  const initialStatus = type === "MARKET" ? "ACCEPTED" : (options.initialStatus ?? "PENDING");
   const clock = { now: () => new Date(now) };
   const provider = new MockMarketDataProvider();
   const registry = createLaunchSymbolRegistry();
@@ -30,7 +39,7 @@ function pipeline(symbol: string, type: "MARKET" | "LIMIT" | "STOP" = "MARKET") 
     requestedPrice: type === "MARKET" ? null : "100",
     stopLoss: null,
     takeProfit: null,
-    status: type === "MARKET" ? "ACCEPTED" : "PENDING",
+    status: initialStatus,
     createdAt: NOW,
     activatedAt: null,
     triggeredAt: null,
@@ -38,7 +47,7 @@ function pipeline(symbol: string, type: "MARKET" | "LIMIT" | "STOP" = "MARKET") 
     cancelledAt: null,
     rejectedAt: null,
     rejectionCode: null,
-    version: 0n,
+    version: initialStatus === "TRIGGERED" ? 1n : 0n,
   };
   const hotOrder = {
     id: order.id,
@@ -48,7 +57,7 @@ function pipeline(symbol: string, type: "MARKET" | "LIMIT" | "STOP" = "MARKET") 
     requestedVolume: order.requestedVolume,
     stopLoss: null,
     takeProfit: null,
-    version: 0n,
+    version: initialStatus === "TRIGGERED" ? 1n : 0n,
   };
   const marketData = new EngineMarketData({
     provider,
@@ -85,7 +94,13 @@ function pipeline(symbol: string, type: "MARKET" | "LIMIT" | "STOP" = "MARKET") 
                   ? [{ ...hotOrder, orderType: "MARKET", requestedPrice: null }]
                   : [],
               pendingOrders:
-                type === "MARKET" ? [] : [{ ...hotOrder, orderType: type, requestedPrice: "100" }],
+                type !== "MARKET" && initialStatus === "PENDING"
+                  ? [{ ...hotOrder, orderType: type, requestedPrice: "100" }]
+                  : [],
+              triggeredOrders:
+                type !== "MARKET" && initialStatus === "TRIGGERED"
+                  ? [{ ...hotOrder, orderType: type, requestedPrice: "100" }]
+                  : [],
             },
           ],
           hydratedAt: NOW,
@@ -96,15 +111,21 @@ function pipeline(symbol: string, type: "MARKET" | "LIMIT" | "STOP" = "MARKET") 
     marketData,
   );
   let nextId = 0;
+  const internalPolicy = new InternalExecutionPolicy(marketData, {
+    spreadMarkupPoints: "0",
+    adverseSlippagePoints: "0.25",
+    commission: "0",
+    maxOpenPositions: 10,
+  });
   const service = new MarketExecutionService({
     runtime,
     marketData,
-    policy: new InternalExecutionPolicy(marketData, {
-      spreadMarkupPoints: "0",
-      adverseSlippagePoints: "0.25",
-      commission: "0",
-      maxOpenPositions: 10,
-    }),
+    policy: {
+      resolveMarketExecutionPolicy: (account, executableOrder, quote) =>
+        executionPolicyAvailable
+          ? internalPolicy.resolveMarketExecutionPolicy(account, executableOrder, quote)
+          : { available: false, reason: "REQUIRED_MARGIN_UNAVAILABLE" },
+    },
     clock,
     createId: () => `id-${++nextId}`,
     persistence: {
@@ -151,6 +172,9 @@ function pipeline(symbol: string, type: "MARKET" | "LIMIT" | "STOP" = "MARKET") 
     marketData,
     inputs,
     triggerCount: () => triggerCount,
+    setExecutionPolicyAvailable: (available: boolean) => {
+      executionPolicyAvailable = available;
+    },
     advance: (milliseconds: number) => {
       now = new Date(now.getTime() + milliseconds);
     },
@@ -215,6 +239,57 @@ describe("production policy and execution through accepted canonical ticks", () 
       await test.emit("GER40", "19999", "20000");
       expect(test.inputs).toHaveLength(0);
       expect(test.runtime.hotState?.outstandingAcceptedOrders()).toHaveLength(1);
+    } finally {
+      await test.runtime.stop();
+    }
+  });
+
+  it("keeps a triggered LIMIT retryable until concurrent marketable ticks execute it once", async () => {
+    const test = pipeline("US30", "LIMIT", { executionPolicyAvailable: false });
+    try {
+      await test.runtime.start();
+      await test.emit("US30", "98", "99");
+      expect(test.triggerCount()).toBe(1);
+      expect(test.inputs).toHaveLength(0);
+      expect(test.runtime.hotState?.outstandingTriggeredOrders()).toHaveLength(1);
+
+      test.setExecutionPolicyAvailable(true);
+      await test.emit("US30", "100", "101");
+      await test.emit("US30", "100.5", "101.5");
+      expect(test.inputs).toHaveLength(0);
+      expect(test.runtime.hotState?.outstandingTriggeredOrders()).toHaveLength(1);
+
+      const firstRetry = test.emit("US30", "98.5", "99.5");
+      test.advance(1);
+      const concurrentRetry = test.emit("US30", "98.75", "99.75");
+      await Promise.all([firstRetry, concurrentRetry]);
+      expect(test.inputs).toHaveLength(1);
+      expect(test.inputs[0]).toMatchObject({
+        expectedOrderStatus: "TRIGGERED",
+      });
+      expect(["99.5", "99.75"]).toContain(test.inputs[0]?.baseExecutionPrice);
+      expect(["99.75", "100"]).toContain(test.inputs[0]?.executionPrice);
+      expect(test.runtime.hotState?.outstandingTriggeredOrders()).toHaveLength(0);
+      expect(test.runtime.hotState?.positionCount).toBe(1);
+    } finally {
+      await test.runtime.stop();
+    }
+  });
+
+  it("recovers a restarted unmarketable triggered LIMIT exactly once after re-entry", async () => {
+    const test = pipeline("US30", "LIMIT", { initialStatus: "TRIGGERED" });
+    try {
+      await test.runtime.start();
+      await test.emit("US30", "100", "101");
+      expect(test.inputs).toHaveLength(0);
+      expect(test.triggerCount()).toBe(0);
+      expect(test.runtime.hotState?.outstandingTriggeredOrders()).toHaveLength(1);
+
+      await test.emit("US30", "98.5", "99.5");
+      await test.emit("US30", "98.75", "99.75");
+      expect(test.inputs).toHaveLength(1);
+      expect(test.runtime.hotState?.outstandingTriggeredOrders()).toHaveLength(0);
+      expect(test.runtime.hotState?.positionCount).toBe(1);
     } finally {
       await test.runtime.stop();
     }

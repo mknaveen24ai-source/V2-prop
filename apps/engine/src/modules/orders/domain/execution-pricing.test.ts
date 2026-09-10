@@ -1,8 +1,5 @@
 import { describe, expect, it } from "vitest";
-import {
-  calculateExecutionPricing,
-  ExecutionPricingValidationError,
-} from "./execution-pricing.js";
+import { calculateExecutionPricing, ExecutionPricingValidationError } from "./execution-pricing.js";
 
 describe("execution pricing", () => {
   it("selects the effective ask for a market buy and applies adverse slippage upward", () => {
@@ -98,7 +95,10 @@ describe("execution pricing", () => {
     ["negative slippage", { adverseSlippagePoints: "-0.1" }],
     ["malformed slippage", { adverseSlippagePoints: "1e-2" }],
     ["markup producing a non-positive bid", { providerBid: "1", spreadMarkupPoints: "2" }],
-    ["slippage producing a non-positive sell execution", { side: "SELL" as const, adverseSlippagePoints: "101" }],
+    [
+      "slippage producing a non-positive sell execution",
+      { side: "SELL" as const, adverseSlippagePoints: "101" },
+    ],
   ])("rejects %s", (_label, overrides) => {
     expect(() =>
       calculateExecutionPricing({

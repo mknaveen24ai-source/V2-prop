@@ -12,11 +12,7 @@ function emptyAccount(id: string) {
   return { ...account(id), positions: [], pendingOrders: [], acceptedOrders: [] };
 }
 
-function position(
-  id: string,
-  tradingAccountId = "account-1",
-  symbol = "EURUSD",
-): HydratedPosition {
+function position(id: string, tradingAccountId = "account-1", symbol = "EURUSD"): HydratedPosition {
   return {
     ...account(tradingAccountId).positions[0]!,
     id,
@@ -87,7 +83,10 @@ describe("Engine hot state", () => {
   });
 
   it("rejects a conflicting Position ID without corrupting hot state", () => {
-    const state = new EngineHotState({ accounts: [emptyAccount("account-1")], hydratedAt: new Date() });
+    const state = new EngineHotState({
+      accounts: [emptyAccount("account-1")],
+      hydratedAt: new Date(),
+    });
     const original = position("position-1");
     state.addPosition(original);
 
@@ -105,7 +104,10 @@ describe("Engine hot state", () => {
   });
 
   it("owns an immutable Position copy so caller mutation cannot desynchronize indexes", () => {
-    const state = new EngineHotState({ accounts: [emptyAccount("account-1")], hydratedAt: new Date() });
+    const state = new EngineHotState({
+      accounts: [emptyAccount("account-1")],
+      hydratedAt: new Date(),
+    });
     const callerOwnedPosition = { ...position("position-1") };
     state.addPosition(callerOwnedPosition);
 
@@ -181,7 +183,10 @@ describe("Engine hot state", () => {
   });
 
   it("preserves a required symbol through mixed Position, pending and accepted state", () => {
-    const state = new EngineHotState({ accounts: [emptyAccount("account-1")], hydratedAt: new Date() });
+    const state = new EngineHotState({
+      accounts: [emptyAccount("account-1")],
+      hydratedAt: new Date(),
+    });
     const accepted = acceptedOrder("accepted");
     const pending = pendingOrder("pending");
     const openPosition = position("position");
@@ -264,7 +269,12 @@ describe("Engine hot state", () => {
   });
 
   it("keeps a symbol required while any pending, accepted or position reference remains", () => {
-    const hydrated = { ...account("account-1"), positions: [], pendingOrders: [], acceptedOrders: [] };
+    const hydrated = {
+      ...account("account-1"),
+      positions: [],
+      pendingOrders: [],
+      acceptedOrders: [],
+    };
     const state = new EngineHotState({ accounts: [hydrated], hydratedAt: new Date() });
     const accepted = {
       id: "accepted-order",

@@ -31,33 +31,82 @@ describe("pending order triggers", () => {
   it.each([
     [
       "BUY LIMIT",
-      trigger({ currentQuote: { bid: "102", ask: "103" }, requestedPrice: "101", previousQuote: { bid: "103", ask: "104" } }),
-      trigger({ currentQuote: { bid: "100", ask: "101" }, requestedPrice: "101", previousQuote: { bid: "102", ask: "103" } }),
+      trigger({
+        currentQuote: { bid: "102", ask: "103" },
+        requestedPrice: "101",
+        previousQuote: { bid: "103", ask: "104" },
+      }),
+      trigger({
+        currentQuote: { bid: "100", ask: "101" },
+        requestedPrice: "101",
+        previousQuote: { bid: "102", ask: "103" },
+      }),
     ],
     [
       "SELL LIMIT",
-      trigger({ orderType: "LIMIT", side: "SELL", currentQuote: { bid: "99", ask: "100" }, requestedPrice: "100", previousQuote: { bid: "98", ask: "99" } }),
-      trigger({ orderType: "LIMIT", side: "SELL", currentQuote: { bid: "100", ask: "101" }, requestedPrice: "100", previousQuote: { bid: "99", ask: "100" } }),
+      trigger({
+        orderType: "LIMIT",
+        side: "SELL",
+        currentQuote: { bid: "99", ask: "100" },
+        requestedPrice: "100",
+        previousQuote: { bid: "98", ask: "99" },
+      }),
+      trigger({
+        orderType: "LIMIT",
+        side: "SELL",
+        currentQuote: { bid: "100", ask: "101" },
+        requestedPrice: "100",
+        previousQuote: { bid: "99", ask: "100" },
+      }),
     ],
     [
       "BUY STOP",
-      trigger({ orderType: "STOP", currentQuote: { bid: "99", ask: "100" }, requestedPrice: "101", previousQuote: { bid: "98", ask: "99" } }),
-      trigger({ orderType: "STOP", currentQuote: { bid: "100", ask: "101" }, requestedPrice: "101", previousQuote: { bid: "99", ask: "100" } }),
+      trigger({
+        orderType: "STOP",
+        currentQuote: { bid: "99", ask: "100" },
+        requestedPrice: "101",
+        previousQuote: { bid: "98", ask: "99" },
+      }),
+      trigger({
+        orderType: "STOP",
+        currentQuote: { bid: "100", ask: "101" },
+        requestedPrice: "101",
+        previousQuote: { bid: "99", ask: "100" },
+      }),
     ],
     [
       "SELL STOP",
-      trigger({ orderType: "STOP", side: "SELL", currentQuote: { bid: "101", ask: "102" }, requestedPrice: "100", previousQuote: { bid: "102", ask: "103" } }),
-      trigger({ orderType: "STOP", side: "SELL", currentQuote: { bid: "100", ask: "101" }, requestedPrice: "100", previousQuote: { bid: "101", ask: "102" } }),
+      trigger({
+        orderType: "STOP",
+        side: "SELL",
+        currentQuote: { bid: "101", ask: "102" },
+        requestedPrice: "100",
+        previousQuote: { bid: "102", ask: "103" },
+      }),
+      trigger({
+        orderType: "STOP",
+        side: "SELL",
+        currentQuote: { bid: "100", ask: "101" },
+        requestedPrice: "100",
+        previousQuote: { bid: "101", ask: "102" },
+      }),
     ],
-  ] as const)("detects %s crossing and rejects non-crossing state", (_label, nonCrossing, crossing) => {
-    expect(hasPendingOrderCrossedTrigger(nonCrossing)).toBe(false);
-    expect(hasPendingOrderCrossedTrigger(crossing)).toBe(true);
-  });
+  ] as const)(
+    "detects %s crossing and rejects non-crossing state",
+    (_label, nonCrossing, crossing) => {
+      expect(hasPendingOrderCrossedTrigger(nonCrossing)).toBe(false);
+      expect(hasPendingOrderCrossedTrigger(crossing)).toBe(true);
+    },
+  );
 
   it("permits startup/recovery evaluation already beyond a trigger with no previous quote", () => {
     expect(
       hasPendingOrderCrossedTrigger(
-        trigger({ orderType: "STOP", currentQuote: { bid: "102", ask: "103" }, requestedPrice: "101" }),
+        trigger({
+          orderType: "STOP",
+          currentQuote: { bid: "102", ask: "103" },
+          requestedPrice: "101",
+        }),
       ),
     ).toBe(true);
   });

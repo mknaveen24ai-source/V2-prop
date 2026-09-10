@@ -168,13 +168,10 @@ describe("Engine runtime lifecycle", () => {
       ),
     ).resolves.toBe("account-1");
     await expect(
-      runtime.executeReplaySafeAccountCommand(
-        "account-1",
-        (_account, assertReadyForNewCommand) => {
-          assertReadyForNewCommand();
-          return Promise.resolve("new");
-        },
-      ),
+      runtime.executeReplaySafeAccountCommand("account-1", (_account, assertReadyForNewCommand) => {
+        assertReadyForNewCommand();
+        return Promise.resolve("new");
+      }),
     ).rejects.toThrowError(EngineRuntimeUnavailableError);
     await runtime.stop();
   });

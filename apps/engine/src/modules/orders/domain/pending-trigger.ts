@@ -36,15 +36,25 @@ function parsedInput(input: PendingTriggerInput) {
   const currentBid = positiveDecimal(input.currentQuote.bid, "currentQuote.bid");
   const currentAsk = positiveDecimal(input.currentQuote.ask, "currentQuote.ask");
   if (currentAsk.lessThan(currentBid)) {
-    throw new PendingTriggerValidationError("currentQuote.ask must be greater than or equal to currentQuote.bid");
+    throw new PendingTriggerValidationError(
+      "currentQuote.ask must be greater than or equal to currentQuote.bid",
+    );
   }
   if (input.previousQuote === undefined) {
-    return { requestedPrice, currentBid, currentAsk, previousBid: undefined, previousAsk: undefined };
+    return {
+      requestedPrice,
+      currentBid,
+      currentAsk,
+      previousBid: undefined,
+      previousAsk: undefined,
+    };
   }
   const previousBid = positiveDecimal(input.previousQuote.bid, "previousQuote.bid");
   const previousAsk = positiveDecimal(input.previousQuote.ask, "previousQuote.ask");
   if (previousAsk.lessThan(previousBid)) {
-    throw new PendingTriggerValidationError("previousQuote.ask must be greater than or equal to previousQuote.bid");
+    throw new PendingTriggerValidationError(
+      "previousQuote.ask must be greater than or equal to previousQuote.bid",
+    );
   }
   return { requestedPrice, currentBid, currentAsk, previousBid, previousAsk };
 }

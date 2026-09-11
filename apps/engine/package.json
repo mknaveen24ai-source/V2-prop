@@ -17,6 +17,10 @@
     "@propfirm/config": "workspace:*",
     "@propfirm/database": "workspace:*",
     "@propfirm/providers": "workspace:*",
-    "@propfirm/shared": "workspace:*"
+    "@propfirm/shared": "workspace:*",
+    "ws": "^8.21.3"
+  },
+  "devDependencies": {
+    "@types/ws": "^8.18.1"
   }
 }

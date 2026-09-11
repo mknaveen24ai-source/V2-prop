@@ -1,6 +1,10 @@
+import { pnlDependencySymbols } from "@propfirm/shared/trading";
+
 export const ENGINE_OWNED_ACCOUNT_STATUSES = ["ACTIVE", "LOCKED", "BREACH_PROCESSING"] as const;
 
 export type EngineOwnedAccountStatus = (typeof ENGINE_OWNED_ACCOUNT_STATUSES)[number];
+
+export type LiveRiskAvailability = "AVAILABLE" | "UNAVAILABLE";
 
 export interface HydratedPosition {
   readonly id: string;
@@ -9,6 +13,7 @@ export interface HydratedPosition {
   readonly side: "BUY" | "SELL";
   readonly openVolume: string;
   readonly entryPrice: string;
+  readonly requiredMargin: string | null;
   readonly stopLoss: string | null;
   readonly takeProfit: string | null;
   readonly status: "OPEN" | "CLOSING";
@@ -64,6 +69,7 @@ export interface HydratedDrawdownState {
 
 export interface HydratedTradingAccount {
   readonly id: string;
+  readonly userId: string;
   readonly publicAccountId: string;
   readonly purpose: "CHALLENGE" | "FUNDED" | "COMPETITION";
   readonly status: EngineOwnedAccountStatus;
@@ -74,6 +80,9 @@ export interface HydratedTradingAccount {
   readonly floatingPnlSnapshot: string;
   readonly realizedPnlSnapshot: string;
   readonly usedMarginSnapshot: string;
+  readonly freeMarginSnapshot: string;
+  readonly riskAvailability: LiveRiskAvailability;
+  readonly riskAsOf: string | null;
   readonly ruleSnapshot: unknown;
   readonly ruleSnapshotVersion: number;
   readonly version: bigint;
@@ -102,6 +111,7 @@ export class EngineHotStateError extends Error {
       | "PENDING_ORDER_ACCOUNT_MISMATCH"
       | "DUPLICATE_ACCEPTED_ORDER"
       | "DUPLICATE_POSITION"
+      | "POSITION_ACCOUNT_MISMATCH"
       | "ACCEPTED_ORDER_ACCOUNT_MISMATCH",
     message: string,
   ) {
@@ -112,6 +122,7 @@ export class EngineHotStateError extends Error {
 export class EngineHotState {
   readonly hydratedAt: Date;
   readonly #accounts = new Map<string, HydratedTradingAccount>();
+  readonly #accountsByUser = new Map<string, Set<string>>();
   readonly #positionAccount = new Map<string, string>();
   readonly #pendingOrders = new Map<string, HydratedPendingOrder>();
   readonly #pendingOrdersByAccount = new Map<string, Map<string, HydratedPendingOrder>>();
@@ -122,6 +133,7 @@ export class EngineHotState {
   readonly #acceptedOrdersByAccount = new Map<string, Map<string, HydratedAcceptedOrder>>();
   readonly #acceptedOrdersBySymbol = new Map<string, Map<string, HydratedAcceptedOrder>>();
   readonly #symbolAccounts = new Map<string, Set<string>>();
+  readonly #riskAccountsBySymbol = new Map<string, Set<string>>();
 
   constructor(snapshot: EngineHydrationSnapshot) {
     this.hydratedAt = new Date(snapshot.hydratedAt);
@@ -133,11 +145,15 @@ export class EngineHotState {
         );
       }
       this.#accounts.set(account.id, account);
+      const userAccounts = this.#accountsByUser.get(account.userId) ?? new Set<string>();
+      userAccounts.add(account.id);
+      this.#accountsByUser.set(account.userId, userAccounts);
       this.#pendingOrdersByAccount.set(account.id, new Map());
       this.#acceptedOrdersByAccount.set(account.id, new Map());
       for (const position of account.positions) {
         this.#positionAccount.set(position.id, account.id);
         this.#indexSymbol(position.symbol, account.id);
+        this.#indexPositionRisk(position);
       }
       for (const order of account.pendingOrders) {
         this.#indexPendingOrder(order);
@@ -168,7 +184,9 @@ export class EngineHotState {
   }
 
   get symbols(): readonly string[] {
-    return Object.freeze([...this.#symbolAccounts.keys()].sort());
+    return Object.freeze(
+      [...new Set([...this.#symbolAccounts.keys(), ...this.#riskAccountsBySymbol.keys()])].sort(),
+    );
   }
 
   getAccount(accountId: string): HydratedTradingAccount | undefined {
@@ -184,6 +202,10 @@ export class EngineHotState {
       );
     }
     return account;
+  }
+
+  accountIdsForUser(userId: string): readonly string[] {
+    return Object.freeze([...(this.#accountsByUser.get(userId) ?? [])].sort());
   }
 
   accountIdForPosition(positionId: string): string | undefined {
@@ -335,6 +357,7 @@ export class EngineHotState {
     const storedPosition = Object.freeze({ ...position });
     this.#positionAccount.set(storedPosition.id, storedPosition.tradingAccountId);
     this.#indexSymbol(storedPosition.symbol, storedPosition.tradingAccountId);
+    this.#indexPositionRisk(storedPosition);
     this.#accounts.set(
       account.id,
       Object.freeze({
@@ -342,6 +365,127 @@ export class EngineHotState {
         positions: Object.freeze([...account.positions, storedPosition]),
       }),
     );
+  }
+
+  updatePosition(position: HydratedPosition): void {
+    const ownerId = this.#positionAccount.get(position.id);
+    if (ownerId === undefined) {
+      this.addPosition(position);
+      return;
+    }
+    if (ownerId !== position.tradingAccountId) {
+      throw new EngineHotStateError(
+        "POSITION_ACCOUNT_MISMATCH",
+        `Position ${position.id} does not belong to trading account ${position.tradingAccountId}`,
+      );
+    }
+    const account = this.requireAccount(ownerId);
+    const existing = account.positions.find((item) => item.id === position.id);
+    if (existing === undefined) {
+      throw new EngineHotStateError("DUPLICATE_POSITION", `Position ${position.id} is not indexed`);
+    }
+    if (this.#samePosition(existing, position)) return;
+
+    const storedPosition = Object.freeze({ ...position });
+    this.#accounts.set(
+      ownerId,
+      Object.freeze({
+        ...account,
+        positions: Object.freeze(
+          account.positions.map((item) => (item.id === storedPosition.id ? storedPosition : item)),
+        ),
+      }),
+    );
+    this.#indexSymbol(storedPosition.symbol, ownerId);
+    this.#indexPositionRisk(storedPosition);
+    this.#removeSymbolOwnerIfUnused(existing.symbol, ownerId);
+    for (const dependency of pnlDependencySymbols(existing.symbol)) {
+      this.#removeRiskOwnerIfUnused(dependency, ownerId);
+    }
+  }
+
+  removePosition(positionId: string, accountId: string): HydratedPosition | undefined {
+    const ownerId = this.#positionAccount.get(positionId);
+    if (ownerId === undefined) return undefined;
+    if (ownerId !== accountId) {
+      throw new EngineHotStateError(
+        "POSITION_ACCOUNT_MISMATCH",
+        `Position ${positionId} does not belong to trading account ${accountId}`,
+      );
+    }
+    const account = this.requireAccount(accountId);
+    const position = account.positions.find((item) => item.id === positionId);
+    if (position === undefined) {
+      throw new EngineHotStateError("DUPLICATE_POSITION", `Position ${positionId} is not indexed`);
+    }
+    this.#positionAccount.delete(positionId);
+    this.#accounts.set(
+      accountId,
+      Object.freeze({
+        ...account,
+        positions: Object.freeze(account.positions.filter((item) => item.id !== positionId)),
+      }),
+    );
+    this.#removeSymbolOwnerIfUnused(position.symbol, accountId);
+    for (const dependency of pnlDependencySymbols(position.symbol)) {
+      this.#removeRiskOwnerIfUnused(dependency, accountId);
+    }
+    return position;
+  }
+
+  updateAccountRiskSnapshot(
+    accountId: string,
+    snapshot: Readonly<{
+      floatingPnl: string;
+      equity: string;
+      usedMargin: string;
+      freeMargin: string;
+    }>,
+    evaluatedAt: Date,
+  ): HydratedTradingAccount {
+    if (!Number.isFinite(evaluatedAt.getTime())) {
+      throw new TypeError("Live-risk evaluation timestamp must be valid");
+    }
+    const account = this.requireAccount(accountId);
+    const updated = Object.freeze({
+      ...account,
+      floatingPnlSnapshot: snapshot.floatingPnl,
+      equitySnapshot: snapshot.equity,
+      usedMarginSnapshot: snapshot.usedMargin,
+      freeMarginSnapshot: snapshot.freeMargin,
+      riskAvailability: "AVAILABLE" as const,
+      riskAsOf: evaluatedAt.toISOString(),
+    });
+    this.#accounts.set(accountId, updated);
+    return updated;
+  }
+
+  updateAccountDailyRiskState(
+    accountId: string,
+    dailyRiskState: HydratedDailyRiskState,
+  ): HydratedTradingAccount {
+    const account = this.requireAccount(accountId);
+    const updated = Object.freeze({
+      ...account,
+      dailyRiskState: Object.freeze({ ...dailyRiskState }),
+    });
+    this.#accounts.set(accountId, updated);
+    return updated;
+  }
+
+  updateAccountStatus(
+    accountId: string,
+    status: EngineOwnedAccountStatus,
+    version?: bigint,
+  ): HydratedTradingAccount {
+    const account = this.requireAccount(accountId);
+    const updated = Object.freeze({
+      ...account,
+      status,
+      version: version ?? account.version + 1n,
+    });
+    this.#accounts.set(accountId, updated);
+    return updated;
   }
 
   addAcceptedOrder(order: HydratedAcceptedOrder): void {
@@ -426,10 +570,22 @@ export class EngineHotState {
     return Object.freeze([...(this.#symbolAccounts.get(symbol) ?? [])].sort());
   }
 
+  riskAccountIdsForSymbol(symbol: string): readonly string[] {
+    return Object.freeze([...(this.#riskAccountsBySymbol.get(symbol) ?? [])].sort());
+  }
+
   #indexSymbol(symbol: string, accountId: string): void {
     const owners = this.#symbolAccounts.get(symbol) ?? new Set<string>();
     owners.add(accountId);
     this.#symbolAccounts.set(symbol, owners);
+  }
+
+  #indexPositionRisk(position: HydratedPosition): void {
+    for (const symbol of pnlDependencySymbols(position.symbol)) {
+      const owners = this.#riskAccountsBySymbol.get(symbol) ?? new Set<string>();
+      owners.add(position.tradingAccountId);
+      this.#riskAccountsBySymbol.set(symbol, owners);
+    }
   }
 
   #indexPendingOrder(order: HydratedPendingOrder): void {
@@ -476,6 +632,18 @@ export class EngineHotState {
     if (owners?.size === 0) this.#symbolAccounts.delete(symbol);
   }
 
+  #removeRiskOwnerIfUnused(symbol: string, accountId: string): void {
+    const account = this.requireAccount(accountId);
+    if (
+      account.positions.some((position) => pnlDependencySymbols(position.symbol).includes(symbol))
+    ) {
+      return;
+    }
+    const owners = this.#riskAccountsBySymbol.get(symbol);
+    owners?.delete(accountId);
+    if (owners?.size === 0) this.#riskAccountsBySymbol.delete(symbol);
+  }
+
   #samePendingOrder(left: HydratedPendingOrder, right: HydratedPendingOrder): boolean {
     return (
       left.id === right.id &&
@@ -499,6 +667,7 @@ export class EngineHotState {
       left.side === right.side &&
       left.openVolume === right.openVolume &&
       left.entryPrice === right.entryPrice &&
+      left.requiredMargin === right.requiredMargin &&
       left.stopLoss === right.stopLoss &&
       left.takeProfit === right.takeProfit &&
       left.status === right.status &&

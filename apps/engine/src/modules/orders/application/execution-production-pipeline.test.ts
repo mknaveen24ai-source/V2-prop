@@ -142,6 +142,7 @@ function pipeline(
             initialVolume: "1",
             openVolume: "1",
             entryPrice: input.executionPrice,
+            requiredMargin: input.requiredMargin,
             stopLoss: null,
             takeProfit: null,
             status: "OPEN",

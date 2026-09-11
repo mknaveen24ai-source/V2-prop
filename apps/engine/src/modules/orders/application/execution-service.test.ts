@@ -64,6 +64,7 @@ class MemoryExecutionPersistence implements OpeningExecutionPersistencePort {
           initialVolume: "2",
           openVolume: "2",
           entryPrice: "99",
+          requiredMargin: input.requiredMargin,
           stopLoss: null,
           takeProfit: null,
           openedAt: NOW,
@@ -102,6 +103,7 @@ class MemoryExecutionPersistence implements OpeningExecutionPersistencePort {
       initialVolume: "2",
       openVolume: "2",
       entryPrice: input.executionPrice,
+      requiredMargin: input.requiredMargin,
       stopLoss: "19000",
       takeProfit: "22000",
       openedAt: input.executedAt,
@@ -580,14 +582,16 @@ describe("MARKET execution application service", () => {
     await active.service.execute({ accountId: "account-1", orderId: active.order.id });
     expect(active.serializerCalls()).toBe(1);
 
-    const inactive = harness({ accountStatus: "LOCKED" });
-    await expectCode(
-      inactive.service.execute({ accountId: "account-1", orderId: inactive.order.id }),
-      "ACCOUNT_NOT_ACTIVE",
-    );
-    expect(inactive.serializerCalls()).toBe(1);
-    expect(inactive.quoteChecks).toEqual([]);
-    expect(inactive.persistence.inputs).toEqual([]);
+    for (const accountStatus of ["LOCKED", "BREACH_PROCESSING"] as const) {
+      const inactive = harness({ accountStatus });
+      await expectCode(
+        inactive.service.execute({ accountId: "account-1", orderId: inactive.order.id }),
+        "ACCOUNT_NOT_ACTIVE",
+      );
+      expect(inactive.serializerCalls()).toBe(1);
+      expect(inactive.quoteChecks).toEqual([]);
+      expect(inactive.persistence.inputs).toEqual([]);
+    }
   });
 
   it("normalizes unknown failures without leaking mutation", async () => {

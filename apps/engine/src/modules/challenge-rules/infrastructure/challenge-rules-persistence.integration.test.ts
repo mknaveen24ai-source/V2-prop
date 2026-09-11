@@ -60,7 +60,7 @@ describe("Day 16 Challenge-rule persistence against PostgreSQL", () => {
       await testDatabase.close();
       await testDatabase.destroy();
     }
-  });
+  }, 30_000);
 
   async function seedLifecycle(
     label: string,

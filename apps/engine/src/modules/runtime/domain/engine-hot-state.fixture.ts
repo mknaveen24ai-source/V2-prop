@@ -3,6 +3,7 @@ import type { HydratedTradingAccount } from "./engine-hot-state.js";
 export function createHydratedAccountFixture(id: string): HydratedTradingAccount {
   return {
     id,
+    userId: `user-${id}`,
     publicAccountId: `PF-${id}`,
     purpose: "CHALLENGE",
     status: "ACTIVE",
@@ -13,6 +14,9 @@ export function createHydratedAccountFixture(id: string): HydratedTradingAccount
     floatingPnlSnapshot: "25",
     realizedPnlSnapshot: "100",
     usedMarginSnapshot: "1000",
+    freeMarginSnapshot: "99125",
+    riskAvailability: "AVAILABLE",
+    riskAsOf: "2026-09-02T12:00:00.000Z",
     ruleSnapshot: { dailyLossPercent: "5" },
     ruleSnapshotVersion: 1,
     version: 2n,
@@ -25,6 +29,7 @@ export function createHydratedAccountFixture(id: string): HydratedTradingAccount
         side: "BUY",
         openVolume: "1",
         entryPrice: "1.1",
+        requiredMargin: "1000",
         stopLoss: null,
         takeProfit: null,
         status: "OPEN",

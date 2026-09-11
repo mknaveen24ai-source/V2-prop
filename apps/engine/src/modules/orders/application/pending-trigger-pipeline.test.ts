@@ -171,8 +171,8 @@ function gate() {
   return { promise, release };
 }
 
-async function emit(provider: MockMarketDataProvider, bid: string, ask: string): Promise<void> {
-  await provider.emitTick({
+function startEmit(provider: MockMarketDataProvider, bid: string, ask: string): Promise<void> {
+  return provider.emitTick({
     symbol: "EURUSD",
     rawSymbol: "EURUSD",
     bid,
@@ -180,6 +180,10 @@ async function emit(provider: MockMarketDataProvider, bid: string, ask: string):
     providerTimestamp: NOW.toISOString(),
     receivedTimestamp: NOW.toISOString(),
   });
+}
+
+async function emit(provider: MockMarketDataProvider, bid: string, ask: string): Promise<void> {
+  await startEmit(provider, bid, ask);
   await new Promise<void>((resolve) => setImmediate(resolve));
 }
 
@@ -188,7 +192,8 @@ describe("production pending-trigger pipeline", () => {
     const held = gate();
     const test = pipeline(() => held.promise);
     await test.runtime.start();
-    await emit(test.provider, "1.2", "1.21");
+    const tick = startEmit(test.provider, "1.2", "1.21");
+    await expect.poll(() => test.capabilities.length).toBe(1);
     const capability = test.capabilities[0];
     expect(test.marketData.isReadyForAcceptedTick(capability)).toBe(true);
     test.marketData.updateRequiredSymbols(["EURUSD", "NAS100"]);
@@ -206,6 +211,7 @@ describe("production pending-trigger pipeline", () => {
       ),
     ).toThrowError(EngineRuntimeUnavailableError);
     held.release();
+    await tick;
     await test.runtime.stop();
   });
 
@@ -215,8 +221,10 @@ describe("production pending-trigger pipeline", () => {
     const other = pipeline(() => held.promise);
     await test.runtime.start();
     await other.runtime.start();
-    await emit(test.provider, "1.2", "1.21");
-    await emit(other.provider, "1.2", "1.21");
+    const tick = startEmit(test.provider, "1.2", "1.21");
+    const otherTick = startEmit(other.provider, "1.2", "1.21");
+    await expect.poll(() => test.capabilities.length).toBe(1);
+    await expect.poll(() => other.capabilities.length).toBe(1);
     try {
       for (const invalid of [undefined, null, {}, 1, "capability", other.capabilities[0]]) {
         expect(() =>
@@ -232,28 +240,34 @@ describe("production pending-trigger pipeline", () => {
       ).resolves.toBe("valid");
     } finally {
       held.release();
+      await Promise.all([tick, otherTick]);
       await Promise.all([test.runtime.stop(), other.runtime.stop()]);
     }
   });
 
-  it("keeps concurrent capabilities independent and expires each without leaking privilege", async () => {
+  it("keeps ordered tick capabilities independent and expires each without leaking privilege", async () => {
     const gates = [gate(), gate()];
     let index = 0;
     const test = pipeline(() => gates[index++]!.promise);
     await test.runtime.start();
-    await emit(test.provider, "1.2", "1.21");
-    await emit(test.provider, "1.22", "1.23");
-    const [a, b] = test.capabilities;
-    expect(a).not.toBe(b);
+    const first = startEmit(test.provider, "1.2", "1.21");
+    const second = startEmit(test.provider, "1.22", "1.23");
+    await expect.poll(() => test.capabilities.length).toBe(1);
+    const a = test.capabilities[0];
     expect(test.marketData.isReadyForAcceptedTick(a)).toBe(true);
-    expect(test.marketData.isReadyForAcceptedTick(b)).toBe(true);
+    expect(test.marketData.status().statistics.acceptedTickQueueDepth).toBe(2);
+
     gates[0]!.release();
     await expect.poll(() => test.marketData.isReadyForAcceptedTick(a)).toBe(false);
+    await expect.poll(() => test.capabilities.length).toBe(2);
+    const b = test.capabilities[1];
+    expect(a).not.toBe(b);
     expect(test.marketData.isReadyForAcceptedTick(b)).toBe(true);
     expect(() =>
       test.runtime.executeAcceptedTickAccountCommand(a, "account-1", () => Promise.resolve()),
     ).toThrowError(EngineRuntimeUnavailableError);
     gates[1]!.release();
+    await Promise.all([first, second]);
     await expect.poll(() => test.marketData.isReadyForAcceptedTick(b)).toBe(false);
     expect(test.marketData.isReadyForAcceptedTick(a)).toBe(false);
     expect(() =>
@@ -275,7 +289,9 @@ describe("production pending-trigger pipeline", () => {
     ]) {
       const test = pipeline(callback);
       await test.runtime.start();
-      await emit(test.provider, "1.09", "1.1");
+      await expect(startEmit(test.provider, "1.09", "1.1")).rejects.toThrow(
+        /sync failure|async failure/,
+      );
       expect(test.marketData.status().statistics.processingFailures).toBe(1);
       expect(test.callbackErrors).toHaveLength(1);
       expect(test.marketData.isReadyForAcceptedTick(test.capabilities[0])).toBe(false);
@@ -294,7 +310,8 @@ describe("production pending-trigger pipeline", () => {
     const commandGate = gate();
     const test = pipeline(() => callbackGate.promise);
     await test.runtime.start();
-    await emit(test.provider, "1.2", "1.21");
+    const tick = startEmit(test.provider, "1.2", "1.21");
+    await expect.poll(() => test.capabilities.length).toBe(1);
     const capability = test.capabilities[0];
     const entered = gate();
     const first = test.runtime.executeAcceptedTickAccountCommand(capability, "account-1", () => {
@@ -311,6 +328,7 @@ describe("production pending-trigger pipeline", () => {
     await new Promise<void>((resolve) => setImmediate(resolve));
     expect(secondRan).toBe(false);
     callbackGate.release();
+    await tick;
     await expect.poll(() => test.marketData.isReadyForAcceptedTick(capability)).toBe(false);
     commandGate.release();
     await first;
@@ -323,12 +341,14 @@ describe("production pending-trigger pipeline", () => {
     const test = pipeline();
     await test.runtime.start();
     const blocked = test.persistence.block();
-    await emit(test.provider, "1.09", "1.1");
+    const first = startEmit(test.provider, "1.09", "1.1");
     await blocked.entered;
-    await emit(test.provider, "1.08", "1.09");
+    const second = startEmit(test.provider, "1.08", "1.09");
+    await Promise.resolve();
     expect(test.persistence.calls).toHaveLength(1);
     expect(test.runtime.hotState?.getPendingOrder(pendingOrder.id)).toEqual(pendingOrder);
     blocked.release();
+    await Promise.all([first, second]);
     await expect
       .poll(() => test.runtime.hotState?.getPendingOrder(pendingOrder.id))
       .toBeUndefined();
@@ -341,7 +361,7 @@ describe("production pending-trigger pipeline", () => {
     await test.runtime.start();
     await emit(test.provider, "1.2", "1.21");
     const blocked = test.persistence.block();
-    await emit(test.provider, "1.09", "1.1");
+    const tick = startEmit(test.provider, "1.09", "1.1");
     await blocked.entered;
     try {
       expect.soft(test.marketData.isReady()).toBe(false);
@@ -350,6 +370,7 @@ describe("production pending-trigger pipeline", () => {
         .toThrowError(EngineRuntimeUnavailableError);
     } finally {
       blocked.release();
+      await tick;
       await test.runtime.stop();
     }
   });
@@ -436,7 +457,9 @@ describe("production pending-trigger pipeline", () => {
     await expect.poll(() => test.runtime.status().ready).toBe(true);
     test.persistence.fail = true;
 
-    await emit(test.provider, "1.09", "1.1");
+    await expect(startEmit(test.provider, "1.09", "1.1")).rejects.toBeInstanceOf(
+      OrderPersistenceFailure,
+    );
     await expect.poll(() => test.marketData.status().statistics.processingFailures).toBe(1);
     await expect.poll(() => test.runtime.status().phase).toBe("WAITING_FOR_MARKET_DATA");
     expect(test.persistence.calls).toHaveLength(1);
@@ -454,22 +477,20 @@ describe("production pending-trigger pipeline", () => {
     await expect.poll(() => test.runtime.status().ready).toBe(true);
     const blocked = test.persistence.block();
 
-    await emit(test.provider, "1.09", "1.1");
+    const tick = startEmit(test.provider, "1.09", "1.1");
     await blocked.entered;
     const stopped = test.runtime.stop();
     expect(test.runtime.status()).toMatchObject({ phase: "STOPPING", ready: false });
     expect(test.ownership.releaseCount).toBe(0);
-    expect(() =>
-      test.runtime.executeAcceptedTickAccountCommand(test.capabilities.at(-1), "account-1", () =>
-        Promise.resolve(),
-      ),
-    ).toThrowError(EngineRuntimeUnavailableError);
+    expect(test.marketData.isReadyForAcceptedTick(test.capabilities.at(-1))).toBe(true);
     expect(() =>
       test.runtime.executeAccountCommand("account-1", () => Promise.resolve()),
     ).toThrowError(EngineRuntimeUnavailableError);
 
     blocked.release();
+    await tick;
     await expect(stopped).resolves.toMatchObject({ phase: "STOPPED", ready: false });
+    expect(test.marketData.isReadyForAcceptedTick(test.capabilities.at(-1))).toBe(false);
     expect(test.persistence.calls).toHaveLength(1);
     expect(test.ownership.releaseCount).toBe(1);
     expect(test.callbackErrors).toEqual([]);

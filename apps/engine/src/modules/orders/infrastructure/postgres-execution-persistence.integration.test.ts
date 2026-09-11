@@ -411,6 +411,7 @@ describe("opening execution persistence against PostgreSQL", () => {
       provider: string;
       provider_timestamp: Date;
       rule_snapshot_version: number;
+      required_margin: string;
       gross_realized_pnl: string | null;
       net_realized_pnl: string | null;
     }>(`SELECT * FROM trade_executions WHERE order_id = $1`, [orderId]);
@@ -439,6 +440,7 @@ describe("opening execution persistence against PostgreSQL", () => {
       executed_at: NOW,
       created_at: NOW,
       rule_snapshot_version: 7,
+      required_margin: "1000.00000000",
       gross_realized_pnl: null,
       net_realized_pnl: null,
     });
@@ -482,6 +484,7 @@ describe("opening execution persistence against PostgreSQL", () => {
       initialVolume: position?.["initial_volume"],
       openVolume: position?.["open_volume"],
       entryPrice: position?.["entry_price"],
+      requiredMargin: evidence.rows[0]?.required_margin,
       stopLoss: position?.["stop_loss"],
       takeProfit: position?.["take_profit"],
       openedAt: position?.["opened_at"],

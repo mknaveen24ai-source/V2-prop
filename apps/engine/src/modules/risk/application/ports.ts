@@ -1,4 +1,12 @@
 import type { ChallengeBreachEvaluation, ChallengeRiskFloorRuleId } from "../domain/index.js";
+import type { Clock } from "@propfirm/shared/time";
+import type { AcceptedQuote } from "../../market-data/domain/index.js";
+import type {
+  EngineOwnedAccountStatus,
+  HydratedDailyRiskState,
+  HydratedTradingAccount,
+} from "../../runtime/domain/index.js";
+import type { LiveAccountRiskSnapshot } from "../domain/index.js";
 
 export interface AuthoritativeBrokerDayBoundarySnapshot {
   readonly eodBalance: string;
@@ -175,4 +183,56 @@ export interface ChallengeTerminalBreachPersistencePort {
 
 export interface BrokerCalendarPort {
   brokerTradingDay(instant: Date): string;
+}
+
+export interface LiveRiskHotStatePort {
+  riskAccountIdsForSymbol(symbol: string): readonly string[];
+  requireAccount(accountId: string): HydratedTradingAccount;
+  updateAccountRiskSnapshot(
+    accountId: string,
+    snapshot: LiveAccountRiskSnapshot,
+    evaluatedAt: Date,
+  ): HydratedTradingAccount;
+  updateAccountDailyRiskState(
+    accountId: string,
+    state: HydratedDailyRiskState,
+  ): HydratedTradingAccount;
+  updateAccountStatus(
+    accountId: string,
+    status: EngineOwnedAccountStatus,
+    version?: bigint,
+  ): HydratedTradingAccount;
+}
+
+export interface LiveRiskRuntimePort {
+  readonly hotState: LiveRiskHotStatePort | null;
+  executeAcceptedTickAccountCommand<Result>(
+    capability: unknown,
+    accountId: string,
+    operation: (account: HydratedTradingAccount) => Promise<Result>,
+  ): Promise<Result>;
+}
+
+export interface LiveRiskMarketDataPort {
+  requireTradableQuote(symbol: string): Pick<AcceptedQuote, "symbol" | "bid" | "ask">;
+}
+
+export interface LiveRiskBreachClaimPort {
+  execute(input: ClaimChallengeTerminalBreachInput): Promise<ClaimChallengeTerminalBreachResult>;
+}
+
+export interface LiveRiskDailyRolloverPort {
+  execute(input: ApplyChallengeDailyRolloverInput): Promise<AppendDailyRiskStateResult>;
+}
+
+export interface LiveRiskServiceDependencies {
+  readonly runtime: LiveRiskRuntimePort;
+  readonly marketData: LiveRiskMarketDataPort;
+  readonly brokerCalendar: BrokerCalendarPort;
+  readonly dailyRollover: LiveRiskDailyRolloverPort;
+  readonly breachClaim: LiveRiskBreachClaimPort;
+  readonly clock: Clock;
+  readonly createId: () => string;
+  readonly concurrency?: number;
+  readonly maximumDeferredEvaluations?: number;
 }

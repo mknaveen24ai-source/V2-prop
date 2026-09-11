@@ -60,6 +60,72 @@ function pendingOrder(
 }
 
 describe("Engine hot state", () => {
+  it("rebuilds and maintains position-only live-risk dependencies", () => {
+    const eurGbp = position("eur-gbp", "account-1", "EURGBP");
+    const usdJpy = position("usd-jpy", "account-2", "USDJPY");
+    const state = new EngineHotState({
+      accounts: [
+        { ...emptyAccount("account-1"), positions: [eurGbp] },
+        { ...emptyAccount("account-2"), positions: [usdJpy] },
+      ],
+      hydratedAt: new Date(),
+    });
+
+    expect(state.riskAccountIdsForSymbol("EURGBP")).toEqual(["account-1"]);
+    expect(state.riskAccountIdsForSymbol("GBPUSD")).toEqual(["account-1"]);
+    expect(state.riskAccountIdsForSymbol("USDJPY")).toEqual(["account-2"]);
+    expect(state.symbols).toEqual(["EURGBP", "GBPUSD", "USDJPY"]);
+
+    const ger40 = position("ger40", "account-1", "GER40");
+    state.addPosition(ger40);
+    state.addPosition({ ...ger40 });
+    expect(state.riskAccountIdsForSymbol("GER40")).toEqual(["account-1"]);
+    expect(state.riskAccountIdsForSymbol("EURUSD")).toEqual(["account-1"]);
+
+    state.updatePosition({ ...eurGbp, symbol: "JP225", version: 1n });
+    expect(state.riskAccountIdsForSymbol("EURGBP")).toEqual([]);
+    expect(state.riskAccountIdsForSymbol("GBPUSD")).toEqual([]);
+    expect(state.riskAccountIdsForSymbol("JP225")).toEqual(["account-1"]);
+    expect(state.riskAccountIdsForSymbol("USDJPY")).toEqual(["account-1", "account-2"]);
+
+    expect(state.removePosition(ger40.id, "account-1")).toEqual(ger40);
+    expect(state.riskAccountIdsForSymbol("GER40")).toEqual([]);
+    expect(state.riskAccountIdsForSymbol("EURUSD")).toEqual([]);
+  });
+
+  it("updates live account values and durable status without disturbing ownership indexes", () => {
+    const state = new EngineHotState({
+      accounts: [account("account-1")],
+      hydratedAt: new Date(),
+    });
+
+    expect(state.accountIdsForUser("user-account-1")).toEqual(["account-1"]);
+    const risk = state.updateAccountRiskSnapshot(
+      "account-1",
+      {
+        floatingPnl: "-1500.25",
+        equity: "98600.75",
+        usedMargin: "1000",
+        freeMargin: "97600.75",
+      },
+      new Date("2026-09-03T12:00:00.000Z"),
+    );
+    expect(risk).toMatchObject({
+      floatingPnlSnapshot: "-1500.25",
+      equitySnapshot: "98600.75",
+      usedMarginSnapshot: "1000",
+      freeMarginSnapshot: "97600.75",
+      riskAvailability: "AVAILABLE",
+      riskAsOf: "2026-09-03T12:00:00.000Z",
+    });
+    expect(Object.isFrozen(risk)).toBe(true);
+
+    const breached = state.updateAccountStatus("account-1", "BREACH_PROCESSING", 3n);
+    expect(breached).toMatchObject({ status: "BREACH_PROCESSING", version: 3n });
+    expect(state.accountIdsForUser("user-account-1")).toEqual(["account-1"]);
+    expect(state.riskAccountIdsForSymbol("EURUSD")).toEqual(["account-1"]);
+  });
+
   it("adds positions idempotently without destroying indexes or counts", () => {
     const hydrated = emptyAccount("account-1");
     const state = new EngineHotState({ accounts: [hydrated], hydratedAt: new Date() });

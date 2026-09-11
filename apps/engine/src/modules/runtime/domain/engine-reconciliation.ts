@@ -7,6 +7,7 @@ export type EngineReconciliationIssueCode =
   | "DAILY_RISK_STATE_MISSING"
   | "DRAWDOWN_STATE_MISSING"
   | "POSITION_STATE_INVALID"
+  | "POSITION_REQUIRED_MARGIN_MISSING"
   | "RISK_RULE_VERSION_MISMATCH";
 
 export interface EngineReconciliationIssue {
@@ -41,6 +42,16 @@ function reconcileAccount(account: HydratedTradingAccount): EngineReconciliation
     if (!decimalFromString(position.openVolume).greaterThan(0)) {
       issues.push({
         code: "POSITION_STATE_INVALID",
+        tradingAccountId: account.id,
+        entityId: position.id,
+      });
+    }
+    if (
+      position.requiredMargin === null ||
+      !decimalFromString(position.requiredMargin).greaterThan(0)
+    ) {
+      issues.push({
+        code: "POSITION_REQUIRED_MARGIN_MISSING",
         tradingAccountId: account.id,
         entityId: position.id,
       });

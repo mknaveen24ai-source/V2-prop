@@ -23,6 +23,13 @@ export const systemMarketDataScheduler: MarketDataScheduler = {
   },
 };
 
+export const DEFAULT_MAXIMUM_ACCEPTED_TICK_QUEUE = 1_024;
+const MAXIMUM_ACCEPTED_TICK_QUEUE = 65_536;
+
+export class AcceptedTickQueueOverflowError extends Error {
+  override readonly name = "AcceptedTickQueueOverflowError";
+}
+
 export type SymbolMarketDataState = "LIVE" | "DEGRADED" | "STALE" | "DISCONNECTED";
 
 export type TradableQuoteUnavailableReason =
@@ -56,11 +63,17 @@ export interface EngineMarketDataStatistics {
   readonly abnormalSpreads: number;
   readonly abnormalJumps: number;
   readonly processingFailures: number;
+  readonly acceptedTickQueueDepth: number;
+  readonly acceptedTickQueueLimit: number;
+  readonly acceptedTickQueueHighWaterMark: number;
+  readonly acceptedTickQueueOverflows: number;
+  readonly acceptedTickProcessingLimit: 1;
 }
 
 export interface EngineMarketDataStatus {
   readonly provider: MarketDataProviderStatus;
   readonly accepting: boolean;
+  readonly processingHealthy: boolean;
   readonly ready: boolean;
   readonly reconciled: boolean;
   readonly requiredSymbols: readonly string[];
@@ -77,14 +90,24 @@ export interface EngineMarketDataOptions {
   readonly initialRetryMilliseconds: number;
   readonly maximumRetryMilliseconds: number;
   readonly scheduler?: MarketDataScheduler;
+  readonly maximumAcceptedTickQueue?: number;
   readonly onAcceptedTick?: (quote: AcceptedQuote, capability: object) => void | Promise<void>;
 }
+
+interface QueuedAcceptedTick {
+  readonly tick: NormalizedTick;
+  readonly resolve: () => void;
+  readonly reject: (error: unknown) => void;
+}
+
+type OverflowRecoveryState = "NONE" | "DRAINING" | "DISCONNECTING" | "CONNECTING";
 
 export class EngineMarketData {
   readonly #scheduler: MarketDataScheduler;
   readonly #configuredCanonicalSymbols: readonly string[];
+  readonly #maximumAcceptedTickQueue: number;
   readonly #stateHandlers = new Set<() => void>();
-  readonly #inFlightAcceptedTicks = new Set<Promise<void>>();
+  readonly #acceptedTickQueue: QueuedAcceptedTick[] = [];
   readonly #activeTickCapabilities = new WeakSet<object>();
   readonly #rejections = new Map<TickRejectionReason, number>();
   #requiredSymbols: readonly string[] = Object.freeze([]);
@@ -98,11 +121,29 @@ export class EngineMarketData {
   #abnormalSpreads = 0;
   #abnormalJumps = 0;
   #processingFailures = 0;
+  #acceptedTickQueueHighWaterMark = 0;
+  #acceptedTickQueueOverflows = 0;
+  #acceptedTickActive = false;
+  #acceptedTickDispatcher: Promise<void> | undefined;
+  #lifecycleOperation: Promise<void> | undefined;
+  #disconnectAfterDispatch = false;
   #processingHealthy = true;
+  #overflowRecoveryState: OverflowRecoveryState = "NONE";
+  #overflowRecoveryOperationActive = false;
+  #shutdownRequested = false;
   #lastEmittedStateKey: string | undefined;
 
   constructor(private readonly options: EngineMarketDataOptions) {
     this.#scheduler = options.scheduler ?? systemMarketDataScheduler;
+    this.#maximumAcceptedTickQueue =
+      options.maximumAcceptedTickQueue ?? DEFAULT_MAXIMUM_ACCEPTED_TICK_QUEUE;
+    if (
+      !Number.isSafeInteger(this.#maximumAcceptedTickQueue) ||
+      this.#maximumAcceptedTickQueue < 1 ||
+      this.#maximumAcceptedTickQueue > MAXIMUM_ACCEPTED_TICK_QUEUE
+    ) {
+      throw new Error("Accepted-tick queue limit must be an integer between 1 and 65536");
+    }
     this.#configuredCanonicalSymbols = Object.freeze([...options.configuredCanonicalSymbols]);
     for (const symbol of this.#configuredCanonicalSymbols) {
       const entry = options.registry.getByCanonical(symbol);
@@ -117,10 +158,13 @@ export class EngineMarketData {
   async start(requiredCanonicalSymbols: readonly string[]): Promise<void> {
     if (this.#started) return;
     this.#started = true;
+    this.#shutdownRequested = false;
     this.#accepting = true;
     this.#requiredSymbols = Object.freeze([...new Set(requiredCanonicalSymbols)].sort());
     this.#reconciled = false;
     this.#processingHealthy = true;
+    this.#overflowRecoveryState = "NONE";
+    this.#disconnectAfterDispatch = false;
     await this.options.provider.subscribe(this.#configuredCanonicalSymbols);
     await this.#connectWithRecovery();
   }
@@ -139,10 +183,10 @@ export class EngineMarketData {
     ) {
       throw new TradableQuoteUnavailableError(symbol, "UNKNOWN_OR_DISABLED_SYMBOL");
     }
-    if (!this.#accepting) {
+    if (!this.#accepting && !this.#acceptedTickActive) {
       throw new TradableQuoteUnavailableError(symbol, "NOT_ACCEPTING");
     }
-    if (!this.#processingHealthy) {
+    if (!this.#processingHealthy && !this.#acceptedTickActive) {
       throw new TradableQuoteUnavailableError(symbol, "PROCESSING_UNHEALTHY");
     }
 
@@ -165,6 +209,29 @@ export class EngineMarketData {
     }
     if (quote.qualityFlags.includes("ABNORMAL_SPREAD")) {
       throw new TradableQuoteUnavailableError(symbol, "UNSAFE_SPREAD");
+    }
+    return quote;
+  }
+
+  latestAcceptedQuote(symbol: string): AcceptedQuote | undefined {
+    const entry = this.options.registry.getByCanonical(symbol);
+    if (
+      entry === undefined ||
+      !entry.enabled ||
+      !this.#configuredCanonicalSymbols.includes(symbol)
+    ) {
+      return undefined;
+    }
+    const provider = this.options.provider.status();
+    const quote = this.options.quoteStore.get(symbol);
+    if (
+      provider.connectionState !== "CONNECTED" ||
+      provider.feedInstanceId === null ||
+      quote === undefined ||
+      quote.feedInstanceId !== provider.feedInstanceId ||
+      !this.options.quoteStore.isFresh(symbol, this.options.clock.now(), provider.feedInstanceId)
+    ) {
+      return undefined;
     }
     return quote;
   }
@@ -197,7 +264,7 @@ export class EngineMarketData {
       typeof capability === "object" &&
       capability !== null &&
       this.#activeTickCapabilities.has(capability) &&
-      this.#hasHealthyMarketData()
+      this.#hasHealthyMarketData(false, true)
     );
   }
 
@@ -225,13 +292,16 @@ export class EngineMarketData {
     return Object.freeze({
       provider,
       accepting: this.#accepting,
+      processingHealthy: this.#processingHealthy,
       ready: this.isReady(),
       reconciled: this.#reconciled,
       requiredSymbols: this.#requiredSymbols,
       symbolStates: Object.freeze(symbolStates),
       statistics: Object.freeze({
         ticksAccepted: this.#ticksAccepted,
-        ticksRejected: [...this.#rejections.values()].reduce((sum, count) => sum + count, 0),
+        ticksRejected:
+          [...this.#rejections.values()].reduce((sum, count) => sum + count, 0) +
+          this.#acceptedTickQueueOverflows,
         ticksDuplicate: this.#rejections.get("DUPLICATE") ?? 0,
         ticksOutOfOrder: this.#rejections.get("OUT_OF_ORDER") ?? 0,
         ticksStale: this.#rejections.get("STALE") ?? 0,
@@ -239,11 +309,17 @@ export class EngineMarketData {
         abnormalSpreads: this.#abnormalSpreads,
         abnormalJumps: this.#abnormalJumps,
         processingFailures: this.#processingFailures,
+        acceptedTickQueueDepth: this.#acceptedTickQueueDepth(),
+        acceptedTickQueueLimit: this.#maximumAcceptedTickQueue,
+        acceptedTickQueueHighWaterMark: this.#acceptedTickQueueHighWaterMark,
+        acceptedTickQueueOverflows: this.#acceptedTickQueueOverflows,
+        acceptedTickProcessingLimit: 1,
       }),
     });
   }
 
   stopAccepting(): void {
+    this.#shutdownRequested = true;
     this.#accepting = false;
     this.#reconciled = false;
     this.#retryTask?.cancel();
@@ -255,16 +331,20 @@ export class EngineMarketData {
 
   async stop(): Promise<void> {
     this.stopAccepting();
+    await this.#acceptedTickDispatcher;
     await this.options.provider.disconnect();
-    while (this.#inFlightAcceptedTicks.size > 0) {
-      await Promise.all([...this.#inFlightAcceptedTicks]);
-    }
+    await this.#lifecycleOperation;
+    await this.options.provider.disconnect();
+    this.#overflowRecoveryState = "NONE";
+    this.#overflowRecoveryOperationActive = false;
     this.#started = false;
   }
 
   async #connectWithRecovery(): Promise<void> {
+    if (this.#shutdownRequested || !this.#started) return;
     try {
       await this.options.provider.connect();
+      if (this.#shutdownRequested || !this.#started) return;
       this.#retryAttempt = 0;
     } catch {
       this.#scheduleRetry();
@@ -272,7 +352,16 @@ export class EngineMarketData {
   }
 
   #scheduleRetry(): void {
-    if (!this.#accepting || this.#retryTask !== undefined) return;
+    if (
+      this.#shutdownRequested ||
+      !this.#started ||
+      this.#retryTask !== undefined ||
+      this.#overflowRecoveryOperationActive ||
+      this.#overflowRecoveryState === "DRAINING" ||
+      (!this.#accepting && this.#overflowRecoveryState === "NONE")
+    ) {
+      return;
+    }
     const delay = Math.min(
       this.options.initialRetryMilliseconds * 2 ** this.#retryAttempt,
       this.options.maximumRetryMilliseconds,
@@ -280,8 +369,26 @@ export class EngineMarketData {
     this.#retryAttempt += 1;
     this.#retryTask = this.#scheduler.schedule(delay, () => {
       this.#retryTask = undefined;
-      void this.#connectWithRecovery();
+      this.#launchLifecycleOperation(() =>
+        this.#overflowRecoveryState === "NONE"
+          ? this.#connectWithRecovery()
+          : this.#recoverProviderAfterOverflow(),
+      );
     });
+  }
+
+  #launchLifecycleOperation(operation: () => Promise<void>): void {
+    if (this.#lifecycleOperation !== undefined || this.#shutdownRequested) return;
+    const pending = operation();
+    this.#lifecycleOperation = pending;
+    void pending.then(
+      () => {
+        if (this.#lifecycleOperation === pending) this.#lifecycleOperation = undefined;
+      },
+      () => {
+        if (this.#lifecycleOperation === pending) this.#lifecycleOperation = undefined;
+      },
+    );
   }
 
   #handleProviderState(state: MarketDataConnectionState): void {
@@ -295,16 +402,36 @@ export class EngineMarketData {
     this.#emitState();
   }
 
-  #receiveTick(tick: NormalizedTick): void {
-    if (!this.#accepting) return;
+  #receiveTick(tick: NormalizedTick): Promise<void> {
+    if (!this.#accepting) return Promise.resolve();
     const provider = this.options.provider.status();
     if (
       provider.connectionState !== "CONNECTED" ||
       provider.providerId !== tick.providerId ||
       provider.feedInstanceId !== tick.feedInstanceId
     ) {
-      return;
+      return Promise.resolve();
     }
+    if (this.#acceptedTickQueueDepth() >= this.#maximumAcceptedTickQueue) {
+      const error = new AcceptedTickQueueOverflowError(
+        `Accepted-tick queue capacity ${this.#maximumAcceptedTickQueue} was exhausted`,
+      );
+      this.#acceptedTickQueueOverflows += 1;
+      this.#beginOverflowRecovery();
+      return Promise.reject(error);
+    }
+    const completion = new Promise<void>((resolve, reject) => {
+      this.#acceptedTickQueue.push(Object.freeze({ tick, resolve, reject }));
+    });
+    this.#acceptedTickQueueHighWaterMark = Math.max(
+      this.#acceptedTickQueueHighWaterMark,
+      this.#acceptedTickQueueDepth(),
+    );
+    this.#ensureAcceptedTickDispatcher();
+    return completion;
+  }
+
+  async #processAcceptedTick(tick: NormalizedTick): Promise<void> {
     const result = this.options.quoteStore.accept(tick, this.options.clock.now());
     if (!result.accepted) {
       this.#rejections.set(result.reason, (this.#rejections.get(result.reason) ?? 0) + 1);
@@ -313,27 +440,136 @@ export class EngineMarketData {
     this.#ticksAccepted += 1;
     if (result.quote.qualityFlags.includes("ABNORMAL_SPREAD")) this.#abnormalSpreads += 1;
     if (result.quote.qualityFlags.includes("ABNORMAL_JUMP")) this.#abnormalJumps += 1;
-    const work = Promise.resolve()
-      .then(async () => {
-        const capability = Object.freeze({});
-        this.#activeTickCapabilities.add(capability);
-        try {
-          await this.options.onAcceptedTick?.(result.quote, capability);
-        } finally {
-          this.#activeTickCapabilities.delete(capability);
-        }
-      })
-      .catch(() => {
+    const capability = Object.freeze({});
+    this.#activeTickCapabilities.add(capability);
+    try {
+      await this.options.onAcceptedTick?.(result.quote, capability);
+    } finally {
+      this.#activeTickCapabilities.delete(capability);
+    }
+  }
+
+  #ensureAcceptedTickDispatcher(): void {
+    if (this.#acceptedTickDispatcher !== undefined) return;
+    const dispatcher = this.#drainAcceptedTicks();
+    this.#acceptedTickDispatcher = dispatcher;
+    void dispatcher.then(
+      () => this.#finishAcceptedTickDispatcher(dispatcher),
+      () => this.#finishAcceptedTickDispatcher(dispatcher),
+    );
+  }
+
+  async #drainAcceptedTicks(): Promise<void> {
+    while (this.#acceptedTickQueue.length > 0) {
+      const item = this.#acceptedTickQueue.shift();
+      if (item === undefined) break;
+      this.#acceptedTickActive = true;
+      try {
+        await this.#processAcceptedTick(item.tick);
+        item.resolve();
+      } catch (error: unknown) {
         this.#processingFailures += 1;
-        this.#processingHealthy = false;
-        this.#reconciled = false;
-      });
-    this.#inFlightAcceptedTicks.add(work);
-    void work.finally(() => {
-      this.#inFlightAcceptedTicks.delete(work);
-      this.#scheduleFreshnessCheck();
+        item.reject(error);
+        this.#failClosed(error);
+        break;
+      } finally {
+        this.#acceptedTickActive = false;
+      }
+    }
+    if (this.#disconnectAfterDispatch) {
+      try {
+        await this.options.provider.disconnect();
+      } catch {
+        // Processing is already failed closed; lifecycle shutdown may retry disconnect.
+      }
+    } else if (this.#overflowRecoveryState === "DRAINING") {
+      this.#launchLifecycleOperation(() => this.#recoverProviderAfterOverflow());
+    }
+  }
+
+  #finishAcceptedTickDispatcher(dispatcher: Promise<void>): void {
+    if (this.#acceptedTickDispatcher !== dispatcher) return;
+    this.#acceptedTickDispatcher = undefined;
+    if (this.#acceptedTickQueue.length > 0) {
+      this.#ensureAcceptedTickDispatcher();
+      return;
+    }
+    this.#scheduleFreshnessCheck();
+    this.#emitState();
+  }
+
+  #beginOverflowRecovery(): void {
+    this.#accepting = false;
+    this.#processingHealthy = false;
+    this.#reconciled = false;
+    this.#overflowRecoveryState = "DRAINING";
+    this.#retryTask?.cancel();
+    this.#retryTask = undefined;
+    this.#freshnessTask?.cancel();
+    this.#freshnessTask = undefined;
+    this.#emitState();
+  }
+
+  async #recoverProviderAfterOverflow(): Promise<void> {
+    if (
+      this.#shutdownRequested ||
+      !this.#started ||
+      this.#overflowRecoveryState === "NONE" ||
+      this.#overflowRecoveryOperationActive
+    ) {
+      return;
+    }
+    this.#overflowRecoveryOperationActive = true;
+    try {
+      if (
+        this.#overflowRecoveryState === "DRAINING" ||
+        this.#overflowRecoveryState === "DISCONNECTING"
+      ) {
+        this.#overflowRecoveryState = "DISCONNECTING";
+        try {
+          await this.options.provider.disconnect();
+        } catch {
+          return;
+        }
+      }
+      if (this.#shutdownRequested || !this.#started) return;
+      this.#overflowRecoveryState = "CONNECTING";
+      try {
+        await this.options.provider.connect();
+      } catch {
+        return;
+      }
+      if (this.#shutdownRequested || !this.#started) return;
+      this.#retryAttempt = 0;
+      this.#overflowRecoveryState = "NONE";
+      this.#processingHealthy = true;
+      this.#accepting = true;
+      this.#reconciled = false;
       this.#emitState();
-    });
+    } finally {
+      this.#overflowRecoveryOperationActive = false;
+      if (!this.#shutdownRequested && this.#started && this.#overflowRecoveryState !== "NONE") {
+        this.#scheduleRetry();
+      }
+    }
+  }
+
+  #failClosed(error: unknown): void {
+    this.#accepting = false;
+    this.#processingHealthy = false;
+    this.#reconciled = false;
+    this.#overflowRecoveryState = "NONE";
+    this.#disconnectAfterDispatch = true;
+    this.#retryTask?.cancel();
+    this.#retryTask = undefined;
+    this.#freshnessTask?.cancel();
+    this.#freshnessTask = undefined;
+    for (const queued of this.#acceptedTickQueue.splice(0)) queued.reject(error);
+    this.#emitState();
+  }
+
+  #acceptedTickQueueDepth(): number {
+    return this.#acceptedTickQueue.length + (this.#acceptedTickActive ? 1 : 0);
   }
 
   #scheduleFreshnessCheck(): void {
@@ -367,11 +603,14 @@ export class EngineMarketData {
   }
 
   #canReconcile(): boolean {
-    return this.#inFlightAcceptedTicks.size === 0 && this.#hasHealthyMarketData();
+    return this.#acceptedTickQueueDepth() === 0 && this.#hasHealthyMarketData();
   }
 
-  #hasHealthyMarketData(): boolean {
-    if (!this.#accepting || !this.#processingHealthy) return false;
+  #hasHealthyMarketData(requireAccepting = true, allowUnhealthyActiveTick = false): boolean {
+    if (requireAccepting && !this.#accepting) return false;
+    if (!this.#processingHealthy && !(allowUnhealthyActiveTick && this.#acceptedTickActive)) {
+      return false;
+    }
     const provider = this.options.provider.status();
     if (provider.connectionState !== "CONNECTED" || provider.feedInstanceId === null) return false;
     const feedInstanceId = provider.feedInstanceId;

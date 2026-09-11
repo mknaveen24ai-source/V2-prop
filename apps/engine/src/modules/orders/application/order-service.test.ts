@@ -456,11 +456,19 @@ describe("Day 31 order application service", () => {
     await test.runtime.stop();
   });
 
-  it("rejects locked accounts before persistence", async () => {
-    const test = await harness([account("account-1", "LOCKED")]);
-    test.quotes.allowed.add("NAS100");
-    await expectCode(test.service.place(marketCommand()), "ACCOUNT_LOCKED");
-    expect(test.persistence.orders.size).toBe(0);
-    await test.runtime.stop();
-  });
+  it.each(["LOCKED", "BREACH_PROCESSING"] as const)(
+    "rejects %s accounts before persistence",
+    async (status) => {
+      const test = await harness([
+        account("account-1", status === "BREACH_PROCESSING" ? "ACTIVE" : status),
+      ]);
+      if (status === "BREACH_PROCESSING") {
+        test.runtime.hotState?.updateAccountStatus("account-1", status);
+      }
+      test.quotes.allowed.add("NAS100");
+      await expectCode(test.service.place(marketCommand()), "ACCOUNT_LOCKED");
+      expect(test.persistence.orders.size).toBe(0);
+      await test.runtime.stop();
+    },
+  );
 });

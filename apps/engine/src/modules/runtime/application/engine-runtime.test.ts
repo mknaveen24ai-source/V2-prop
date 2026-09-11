@@ -225,6 +225,10 @@ describe("Engine runtime lifecycle", () => {
       status: "BREACH_PROCESSING" as const,
       dailyRiskState: null,
       drawdownState: null,
+      positions: createHydratedAccountFixture("account-risk").positions.map((position) => ({
+        ...position,
+        requiredMargin: null,
+      })),
     };
     const runtime = new EngineRuntime(
       "engine-invalid",
@@ -239,6 +243,7 @@ describe("Engine runtime lifecycle", () => {
       "BREACH_RECOVERY_REQUIRED",
       "DAILY_RISK_STATE_MISSING",
       "DRAWDOWN_STATE_MISSING",
+      "POSITION_REQUIRED_MARGIN_MISSING",
     ]);
   });
 
@@ -435,6 +440,114 @@ describe("Engine runtime lifecycle", () => {
     await runtime.stop();
   });
 
+  it("[overflow recovery] rejects trading until fresh post-recovery market data restores runtime readiness", async () => {
+    const repository = new RepositoryStub();
+    const provider = new MockMarketDataProvider();
+    const registry = createLaunchSymbolRegistry();
+    const clock = new SystemClock();
+    let activeGate: Promise<void> | undefined;
+    const marketData = new EngineMarketData({
+      provider,
+      registry,
+      configuredCanonicalSymbols: registry.entries.map((entry) => entry.canonicalSymbol),
+      quoteStore: new QuoteStore({
+        canonicalSymbols: registry.entries.map((entry) => entry.canonicalSymbol),
+        staleAfterMillisecondsBySymbol: Object.fromEntries(
+          registry.entries.map((entry) => [entry.canonicalSymbol, 30_000]),
+        ),
+        futureToleranceMilliseconds: 5_000,
+        maximumSpreadBasisPoints: "100",
+        maximumJumpBasisPoints: "1000",
+      }),
+      clock,
+      initialRetryMilliseconds: 1_000,
+      maximumRetryMilliseconds: 30_000,
+      maximumAcceptedTickQueue: 1,
+      onAcceptedTick: async () => {
+        const gate = activeGate;
+        if (gate !== undefined) await gate;
+      },
+    });
+    const runtime = new EngineRuntime(
+      "engine-overflow-recovery",
+      repository,
+      new OwnershipStub(),
+      marketData,
+    );
+    await runtime.start();
+    const initialTimestamp = clock.now().toISOString();
+    for (const [symbol, bid, ask] of [
+      ["EURUSD", "1.1", "1.1001"],
+      ["GBPUSD", "1.3", "1.3001"],
+    ] as const) {
+      await provider.emitTick({
+        symbol,
+        rawSymbol: symbol,
+        bid,
+        ask,
+        providerTimestamp: initialTimestamp,
+        receivedTimestamp: initialTimestamp,
+      });
+    }
+    await runtime.refreshReadiness();
+    expect(runtime.status()).toMatchObject({ phase: "READY", ready: true });
+
+    let release: (() => void) | undefined;
+    activeGate = new Promise<void>((resolve) => (release = resolve));
+    const admitted = provider.emitTick({
+      symbol: "EURUSD",
+      rawSymbol: "EURUSD",
+      bid: "1.1002",
+      ask: "1.1003",
+      providerTimestamp: initialTimestamp,
+      receivedTimestamp: initialTimestamp,
+    });
+    await Promise.resolve();
+    await expect(
+      provider.emitTick({
+        symbol: "EURUSD",
+        rawSymbol: "EURUSD",
+        bid: "9",
+        ask: "9.1",
+        providerTimestamp: initialTimestamp,
+        receivedTimestamp: initialTimestamp,
+      }),
+    ).rejects.toThrow("capacity 1 was exhausted");
+    await expect.poll(() => runtime.status().phase).toBe("WAITING_FOR_MARKET_DATA");
+    expect(() =>
+      runtime.executeAccountCommand("account-1", () => Promise.resolve("unsafe")),
+    ).toThrowError(EngineRuntimeUnavailableError);
+
+    activeGate = undefined;
+    release?.();
+    await admitted;
+    await expect.poll(() => provider.status().feedInstanceId).toBe("mock-2");
+    expect(await runtime.refreshReadiness()).toMatchObject({
+      phase: "WAITING_FOR_MARKET_DATA",
+      ready: false,
+    });
+
+    const recoveredTimestamp = clock.now().toISOString();
+    for (const [symbol, bid, ask] of [
+      ["EURUSD", "1.2", "1.2001"],
+      ["GBPUSD", "1.4", "1.4001"],
+    ] as const) {
+      await provider.emitTick({
+        symbol,
+        rawSymbol: symbol,
+        bid,
+        ask,
+        providerTimestamp: recoveredTimestamp,
+        receivedTimestamp: recoveredTimestamp,
+      });
+    }
+    await expect.poll(() => runtime.status().ready).toBe(true);
+    await expect(
+      runtime.executeAccountCommand("account-1", (account) => Promise.resolve(account.id)),
+    ).resolves.toBe("account-1");
+    await runtime.stop();
+  });
+
   it("holds ownership until accepted market-data work drains and rejects later provider events", async () => {
     const provider = new MockMarketDataProvider();
     const registry = createLaunchSymbolRegistry();
@@ -489,7 +602,7 @@ describe("Engine runtime lifecycle", () => {
     await runtime.refreshReadiness();
     expect(runtime.status().ready).toBe(true);
 
-    await provider.emitTick({
+    const inFlightTick = provider.emitTick({
       symbol: "EURUSD",
       rawSymbol: "EURUSD",
       bid: "1.1002",
@@ -497,6 +610,7 @@ describe("Engine runtime lifecycle", () => {
       providerTimestamp: initialTimestamp,
       receivedTimestamp: initialTimestamp,
     });
+    await Promise.resolve();
     const stopped = runtime.stop();
     await Promise.resolve();
     expect(ownership.releaseCount).toBe(0);
@@ -511,7 +625,7 @@ describe("Engine runtime lifecycle", () => {
     expect(acceptedCount).toBe(3);
 
     releaseTick?.();
-    await stopped;
+    await Promise.all([inFlightTick, stopped]);
     expect(ownership.releaseCount).toBe(1);
   });
 });

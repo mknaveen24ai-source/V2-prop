@@ -8,7 +8,7 @@ import {
   MockMarketDataProvider,
 } from "@propfirm/providers";
 import { SystemClock } from "@propfirm/shared/time";
-import { EngineMarketData, QuoteStore } from "./modules/market-data/index.js";
+import { AcceptedTickPipeline, EngineMarketData, QuoteStore } from "./modules/market-data/index.js";
 import {
   ExecutionRecoveryService,
   InternalExecutionPolicy,
@@ -23,6 +23,19 @@ import {
   PostgresEngineHydrationRepository,
   PostgresSingleEngineOwnership,
 } from "./modules/runtime/index.js";
+import {
+  ApplyChallengeDailyRollover,
+  ClaimChallengeTerminalBreach,
+  ConfiguredBrokerCalendar,
+  DrizzleChallengeRiskPersistence,
+  LiveRiskService,
+} from "./modules/risk/index.js";
+import {
+  EngineRealtimeSnapshotSource,
+  PostgresTraderRealtimeAuthenticator,
+  TraderRealtimeBroadcaster,
+  TraderRealtimeServer,
+} from "./modules/realtime/index.js";
 
 const config = loadEngineConfig();
 const database = createDatabaseClient({
@@ -63,8 +76,7 @@ const marketData = new EngineMarketData({
   initialRetryMilliseconds: config.marketData.initialRetryMilliseconds,
   maximumRetryMilliseconds: config.marketData.maximumRetryMilliseconds,
   onAcceptedTick: async (quote, capability) => {
-    await pendingTriggerService.onAcceptedTick(quote, capability);
-    await executionRecovery.recoverAcceptedTick(quote.symbol, capability);
+    await acceptedTickPipeline.onAcceptedTick(quote, capability);
   },
 });
 const runtime = new EngineRuntime(
@@ -90,6 +102,16 @@ const pendingTriggerService = new PendingTriggerService({
   persistence: new PostgresOrderPersistence(database),
   clock,
 });
+const challengeRiskPersistence = new DrizzleChallengeRiskPersistence(database);
+const liveRiskService = new LiveRiskService({
+  runtime,
+  marketData,
+  brokerCalendar: new ConfiguredBrokerCalendar(config.brokerTimeZone),
+  dailyRollover: new ApplyChallengeDailyRollover(challengeRiskPersistence),
+  breachClaim: new ClaimChallengeTerminalBreach(challengeRiskPersistence),
+  clock,
+  createId: randomUUID,
+});
 executionRecovery.start();
 
 const server = createServer(
@@ -98,6 +120,36 @@ const server = createServer(
     appVersion: config.appVersion,
   }),
 );
+const realtimeBroadcaster = new TraderRealtimeBroadcaster(
+  new EngineRealtimeSnapshotSource(runtime, marketData),
+  {
+    maximumBufferedBytes: config.realtime.maximumBufferedBytes,
+    maximumCriticalQueueBytes: config.realtime.maximumCriticalQueueBytes,
+    maximumCriticalFrames: config.realtime.maximumCriticalFrames,
+    maximumLossyFrames: config.realtime.maximumLossyFrames,
+  },
+);
+const realtimeServer = new TraderRealtimeServer({
+  server,
+  authenticator: new PostgresTraderRealtimeAuthenticator(database, runtime, clock, {
+    secret: config.auth.trader.secret,
+    issuer: config.auth.issuer,
+    audience: config.auth.trader.audience,
+  }),
+  broadcaster: realtimeBroadcaster,
+  symbolRegistry,
+  path: config.realtime.path,
+  authTimeoutMilliseconds: config.realtime.authTimeoutMilliseconds,
+  heartbeatIntervalMilliseconds: config.realtime.heartbeatIntervalMilliseconds,
+  maximumInboundBytes: config.realtime.maximumInboundBytes,
+});
+const acceptedTickPipeline = new AcceptedTickPipeline({
+  pendingTriggers: pendingTriggerService,
+  executionRecovery,
+  liveRisk: liveRiskService,
+  realtime: realtimeBroadcaster,
+});
+realtimeServer.start();
 let shutdownPromise: Promise<void> | undefined;
 
 function closeServer(): Promise<void> {
@@ -114,9 +166,22 @@ function shutdown(): Promise<void> {
   shutdownPromise ??= (async () => {
     executionRecovery.stop();
     runtime.beginStopping();
-    await closeServer();
-    await runtime.stop();
-    await database.close();
+    const failures: unknown[] = [];
+    for (const operation of [
+      () => realtimeServer.stop(),
+      () => closeServer(),
+      () => runtime.stop(),
+      () => database.close(),
+    ]) {
+      try {
+        await operation();
+      } catch (error: unknown) {
+        failures.push(error);
+      }
+    }
+    if (failures.length > 0) {
+      throw new AggregateError(failures, "Engine shutdown did not complete cleanly");
+    }
   })();
   return shutdownPromise;
 }
@@ -131,7 +196,12 @@ process.once("SIGINT", handleSignal);
 process.once("SIGTERM", handleSignal);
 
 server.listen(config.port, () => {
-  void runtime.start().catch(() => {
+  void runtime.start().catch(async () => {
     process.exitCode = 1;
+    try {
+      await shutdown();
+    } catch {
+      process.exitCode = 1;
+    }
   });
 });

@@ -251,10 +251,10 @@ export class EngineRuntime {
   }
 
   async #finishStop(): Promise<EngineRuntimeStatus> {
+    await this.marketData.stop();
     while (this.#inFlightAccountCommands.size > 0) {
       await Promise.all([...this.#inFlightAccountCommands]);
     }
-    await this.marketData.stop();
     if (this.#ownershipAcquired) {
       await this.ownership.release();
       this.#ownershipAcquired = false;
@@ -273,7 +273,9 @@ export class EngineRuntime {
 
   #assertAcceptedTickCommandReady(capability: unknown): void {
     if (
-      (this.#phase !== "READY" && this.#phase !== "WAITING_FOR_MARKET_DATA") ||
+      (this.#phase !== "READY" &&
+        this.#phase !== "WAITING_FOR_MARKET_DATA" &&
+        this.#phase !== "STOPPING") ||
       !this.#databaseHealthy ||
       !this.#ownershipAcquired ||
       this.marketData.isReadyForAcceptedTick?.(capability) !== true

@@ -1,4 +1,5 @@
 import { withTransaction, type DatabaseClient, type QueryResultRow } from "@propfirm/database";
+import { decimalFromString, decimalToString } from "@propfirm/shared/decimal";
 import type {
   EngineHydrationRepository,
   EngineHydrationSnapshot,
@@ -13,6 +14,7 @@ import type {
 
 interface AccountRow extends QueryResultRow {
   readonly id: string;
+  readonly user_id: string;
   readonly public_account_id: string;
   readonly purpose: HydratedTradingAccount["purpose"];
   readonly status: HydratedTradingAccount["status"];
@@ -35,6 +37,8 @@ interface PositionRow extends QueryResultRow {
   readonly side: HydratedPosition["side"];
   readonly open_volume: string;
   readonly entry_price: string;
+  readonly required_margin: string | null;
+  readonly opening_execution_count: string;
   readonly stop_loss: string | null;
   readonly take_profit: string | null;
   readonly status: HydratedPosition["status"];
@@ -103,7 +107,7 @@ export class PostgresEngineHydrationRepository implements EngineHydrationReposit
     return withTransaction(this.database.pool, async (transaction) => {
       await transaction.query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY", []);
       const accountsResult = await transaction.query<AccountRow>(
-        `SELECT id, public_account_id, purpose, status, currency, starting_balance, balance,
+        `SELECT id, user_id, public_account_id, purpose, status, currency, starting_balance, balance,
                 equity_snapshot, floating_pnl_snapshot, realized_pnl_snapshot,
                 used_margin_snapshot, rule_snapshot, rule_snapshot_version, version
            FROM trading_accounts
@@ -117,12 +121,21 @@ export class PostgresEngineHydrationRepository implements EngineHydrationReposit
       }
 
       const positionsResult = await transaction.query<PositionRow>(
-        `SELECT id, trading_account_id, symbol, side, open_volume, entry_price,
-                    stop_loss, take_profit, status, version
-               FROM positions
-              WHERE trading_account_id = ANY($1::uuid[])
-                AND status IN ('OPEN', 'CLOSING')
-              ORDER BY trading_account_id, id`,
+        `SELECT p.id, p.trading_account_id, p.symbol, p.side, p.open_volume, p.entry_price,
+                    p.stop_loss, p.take_profit, p.status, p.version,
+                    opening.required_margin, opening.opening_execution_count
+               FROM positions p
+               LEFT JOIN LATERAL (
+                 SELECT MIN(e.required_margin) AS required_margin,
+                        COUNT(*)::text AS opening_execution_count
+                   FROM trade_executions e
+                  WHERE e.position_id = p.id
+                    AND e.trading_account_id = p.trading_account_id
+                    AND e.execution_type = 'OPEN'
+               ) opening ON TRUE
+              WHERE p.trading_account_id = ANY($1::uuid[])
+                AND p.status IN ('OPEN', 'CLOSING')
+              ORDER BY p.trading_account_id, p.id`,
         [accountIds],
       );
       const ordersResult = await transaction.query<OrderRow>(
@@ -173,6 +186,7 @@ export class PostgresEngineHydrationRepository implements EngineHydrationReposit
         const drawdownState = drawdown.get(row.id);
         return Object.freeze({
           id: row.id,
+          userId: row.user_id,
           publicAccountId: row.public_account_id,
           purpose: row.purpose,
           status: row.status,
@@ -183,6 +197,13 @@ export class PostgresEngineHydrationRepository implements EngineHydrationReposit
           floatingPnlSnapshot: row.floating_pnl_snapshot,
           realizedPnlSnapshot: row.realized_pnl_snapshot,
           usedMarginSnapshot: row.used_margin_snapshot,
+          freeMarginSnapshot: decimalToString(
+            decimalFromString(row.equity_snapshot).minus(
+              decimalFromString(row.used_margin_snapshot),
+            ),
+          ),
+          riskAvailability: "UNAVAILABLE",
+          riskAsOf: null,
           ruleSnapshot: row.rule_snapshot,
           ruleSnapshotVersion: row.rule_snapshot_version,
           version: BigInt(row.version),
@@ -196,6 +217,8 @@ export class PostgresEngineHydrationRepository implements EngineHydrationReposit
                 side: position.side,
                 openVolume: position.open_volume,
                 entryPrice: position.entry_price,
+                requiredMargin:
+                  position.opening_execution_count === "1" ? position.required_margin : null,
                 stopLoss: position.stop_loss,
                 takeProfit: position.take_profit,
                 status: position.status,

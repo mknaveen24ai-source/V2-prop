@@ -1,13 +1,6 @@
-export type AuthSurface = "TRADER" | "ADMIN" | "SUPPORT";
-export type AuthRole = "TRADER" | "SUPER_ADMIN" | "SUPPORT_AGENT";
+import type { AuthRole, AuthSurface, SessionPrincipal } from "@propfirm/shared/auth";
 
-export interface SessionPrincipal {
-  readonly subjectId: string;
-  readonly sessionId: string;
-  readonly surface: AuthSurface;
-  readonly role: AuthRole;
-  readonly tokenVersion: bigint;
-}
+export type { AuthRole, AuthSurface, SessionPrincipal } from "@propfirm/shared/auth";
 
 export class SurfaceAuthorizationError extends Error {
   override readonly name = "SurfaceAuthorizationError";

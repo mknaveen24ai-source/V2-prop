@@ -8,6 +8,10 @@
       "types": "./dist/index.d.ts",
       "default": "./dist/index.js"
     },
+    "./auth": {
+      "types": "./dist/auth/index.d.ts",
+      "default": "./dist/auth/index.js"
+    },
     "./decimal": {
       "types": "./dist/decimal/index.d.ts",
       "default": "./dist/decimal/index.js"
@@ -23,6 +27,10 @@
     "./time": {
       "types": "./dist/time/index.d.ts",
       "default": "./dist/time/index.js"
+    },
+    "./trading": {
+      "types": "./dist/trading/index.d.ts",
+      "default": "./dist/trading/index.js"
     }
   },
   "scripts": {
@@ -32,6 +40,7 @@
     "typecheck": "tsc -p tsconfig.json --noEmit"
   },
   "dependencies": {
-    "decimal.js": "^10.6.0"
+    "decimal.js": "^10.6.0",
+    "jose": "^6.2.10"
   }
 }

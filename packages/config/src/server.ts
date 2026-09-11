@@ -239,6 +239,27 @@ const engineEnvironmentSchema = infrastructureEnvironmentSchema
     ENGINE_PORT: portSchema.default(LOCAL_PORTS.engine),
     ENGINE_INSTANCE_ID: z.string().trim().min(1).default("engine-local"),
     ENGINE_OWNERSHIP_MODE: z.literal("SINGLE").default("SINGLE"),
+    BROKER_TIME_ZONE: z.string().trim().min(1).optional(),
+    TRADER_JWT_SECRET: z.string().default(localTraderSecret),
+    AUTH_JWT_ISSUER: z.string().min(1).default("propfirm-v2"),
+    TRADER_JWT_AUDIENCE: z.string().min(1).default("propfirm-v2-trader"),
+    REALTIME_AUTH_TIMEOUT_MS: positiveMilliseconds.default(5_000),
+    REALTIME_HEARTBEAT_INTERVAL_MS: positiveMilliseconds.default(30_000),
+    REALTIME_MAX_INBOUND_BYTES: z.coerce.number().int().positive().max(1_048_576).default(16_384),
+    REALTIME_MAX_BUFFERED_BYTES: z.coerce
+      .number()
+      .int()
+      .positive()
+      .max(67_108_864)
+      .default(1_048_576),
+    REALTIME_MAX_CRITICAL_QUEUE_BYTES: z.coerce
+      .number()
+      .int()
+      .positive()
+      .max(16_777_216)
+      .default(262_144),
+    REALTIME_MAX_CRITICAL_FRAMES: z.coerce.number().int().positive().max(1_024).default(64),
+    REALTIME_MAX_LOSSY_FRAMES: z.coerce.number().int().positive().max(1_024).default(64),
     EXECUTION_SPREAD_MARKUP_POINTS: positiveDecimalString.default("0"),
     EXECUTION_ADVERSE_SLIPPAGE_POINTS: positiveDecimalString.default("0"),
     EXECUTION_COMMISSION: positiveDecimalString.default("0"),
@@ -262,12 +283,49 @@ const engineEnvironmentSchema = infrastructureEnvironmentSchema
     MARKET_DATA_MAX_JUMP_BPS: positiveDecimalString.default("1000"),
   })
   .superRefine((value, context) => {
+    const traderKey = decodeCanonicalBase64(value.TRADER_JWT_SECRET);
+    if (
+      traderKey === null ||
+      traderKey.length < 32 ||
+      isObviousWeakKey(value.TRADER_JWT_SECRET, traderKey)
+    ) {
+      context.addIssue({
+        code: "custom",
+        path: ["TRADER_JWT_SECRET"],
+        message: "Trader JWT secret must be canonical base64 with at least 32 strong bytes",
+      });
+    }
+    if (value.APP_ENV === "production" && value.TRADER_JWT_SECRET === localTraderSecret) {
+      context.addIssue({
+        code: "custom",
+        path: ["TRADER_JWT_SECRET"],
+        message: "Production trader JWT secret must be explicitly configured",
+      });
+    }
     if (value.APP_ENV === "production" && value.ENGINE_INSTANCE_ID === "engine-local") {
       context.addIssue({
         code: "custom",
         path: ["ENGINE_INSTANCE_ID"],
         message: "Production requires an explicit Engine instance identity",
       });
+    }
+    if (value.APP_ENV === "production" && value.BROKER_TIME_ZONE === undefined) {
+      context.addIssue({
+        code: "custom",
+        path: ["BROKER_TIME_ZONE"],
+        message: "Production requires an explicit broker IANA timezone",
+      });
+    }
+    if (value.BROKER_TIME_ZONE !== undefined) {
+      try {
+        new Intl.DateTimeFormat("en-US", { timeZone: value.BROKER_TIME_ZONE }).format(new Date(0));
+      } catch {
+        context.addIssue({
+          code: "custom",
+          path: ["BROKER_TIME_ZONE"],
+          message: "Broker timezone must be a valid IANA timezone",
+        });
+      }
     }
     if (
       (value.APP_ENV === "staging" || value.APP_ENV === "production") &&
@@ -368,6 +426,21 @@ export interface EngineConfig extends RuntimeConfig, InfrastructureConfig {
   readonly port: number;
   readonly instanceId: string;
   readonly ownershipMode: "SINGLE";
+  readonly brokerTimeZone: string;
+  readonly auth: Readonly<{
+    issuer: string;
+    trader: Readonly<{ secret: string; audience: string }>;
+  }>;
+  readonly realtime: Readonly<{
+    path: "/realtime";
+    authTimeoutMilliseconds: number;
+    heartbeatIntervalMilliseconds: number;
+    maximumInboundBytes: number;
+    maximumBufferedBytes: number;
+    maximumCriticalQueueBytes: number;
+    maximumCriticalFrames: number;
+    maximumLossyFrames: number;
+  }>;
   readonly execution: Readonly<{
     spreadMarkupPoints: string;
     adverseSlippagePoints: string;
@@ -488,6 +561,24 @@ export function loadEngineConfig(environment?: RawEnvironment): EngineConfig {
     port: parsed.PORT ?? parsed.ENGINE_PORT,
     instanceId: parsed.ENGINE_INSTANCE_ID,
     ownershipMode: parsed.ENGINE_OWNERSHIP_MODE,
+    brokerTimeZone: parsed.BROKER_TIME_ZONE ?? "UTC",
+    auth: Object.freeze({
+      issuer: parsed.AUTH_JWT_ISSUER,
+      trader: Object.freeze({
+        secret: parsed.TRADER_JWT_SECRET,
+        audience: parsed.TRADER_JWT_AUDIENCE,
+      }),
+    }),
+    realtime: Object.freeze({
+      path: "/realtime",
+      authTimeoutMilliseconds: parsed.REALTIME_AUTH_TIMEOUT_MS,
+      heartbeatIntervalMilliseconds: parsed.REALTIME_HEARTBEAT_INTERVAL_MS,
+      maximumInboundBytes: parsed.REALTIME_MAX_INBOUND_BYTES,
+      maximumBufferedBytes: parsed.REALTIME_MAX_BUFFERED_BYTES,
+      maximumCriticalQueueBytes: parsed.REALTIME_MAX_CRITICAL_QUEUE_BYTES,
+      maximumCriticalFrames: parsed.REALTIME_MAX_CRITICAL_FRAMES,
+      maximumLossyFrames: parsed.REALTIME_MAX_LOSSY_FRAMES,
+    }),
     execution: Object.freeze({
       spreadMarkupPoints: parsed.EXECUTION_SPREAD_MARKUP_POINTS,
       adverseSlippagePoints: parsed.EXECUTION_ADVERSE_SLIPPAGE_POINTS,

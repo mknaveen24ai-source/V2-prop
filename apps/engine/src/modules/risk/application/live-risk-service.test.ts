@@ -1,0 +1,455 @@
+import { randomUUID } from "node:crypto";
+import { describe, expect, it } from "vitest";
+import type { AcceptedQuote } from "../../market-data/domain/index.js";
+import { AccountCommandSerializer } from "../../runtime/application/index.js";
+import { EngineRuntimeUnavailableError } from "../../runtime/application/index.js";
+import { createHydratedAccountFixture } from "../../runtime/domain/engine-hot-state.fixture.js";
+import { EngineHotState, type HydratedTradingAccount } from "../../runtime/domain/index.js";
+import { dailyReference, riskFloor } from "../domain/index.js";
+import type {
+  ApplyChallengeDailyRolloverInput,
+  AppendDailyRiskStateResult,
+  ChallengeTerminalBreachRecord,
+  ClaimChallengeTerminalBreachInput,
+  ClaimChallengeTerminalBreachResult,
+  LiveRiskRuntimePort,
+} from "./ports.js";
+import { LiveRiskService } from "./live-risk-service.js";
+
+const NOW = new Date("2026-09-07T12:00:00.000Z");
+
+function quote(symbol: string, bid: string, ask = bid): AcceptedQuote {
+  return Object.freeze({
+    symbol,
+    bid,
+    ask,
+    providerTimestamp: NOW.toISOString(),
+    receivedTimestamp: NOW.toISOString(),
+    providerId: "authoritative-feed",
+    feedInstanceId: "feed-1",
+    rawSymbol: symbol,
+    normalizedSequence: 1n,
+    qualityFlags: Object.freeze([]),
+  });
+}
+
+function account(id: string, symbol = "EURUSD"): HydratedTradingAccount {
+  const base = createHydratedAccountFixture(id);
+  return {
+    ...base,
+    positions: [{ ...base.positions[0]!, symbol }],
+  };
+}
+
+class SerializedRuntimeStub implements LiveRiskRuntimePort {
+  readonly #serializer = new AccountCommandSerializer();
+  active = 0;
+  maximumActive = 0;
+  delayMilliseconds = 0;
+  available = true;
+
+  constructor(readonly hotState: EngineHotState) {}
+
+  executeAcceptedTickAccountCommand<Result>(
+    _capability: unknown,
+    accountId: string,
+    operation: (account: HydratedTradingAccount) => Promise<Result>,
+  ): Promise<Result> {
+    if (!this.available) {
+      return Promise.reject(new EngineRuntimeUnavailableError("temporarily unavailable"));
+    }
+    return this.#serializer.run(accountId, async () => {
+      this.active += 1;
+      this.maximumActive = Math.max(this.maximumActive, this.active);
+      try {
+        if (this.delayMilliseconds > 0) {
+          await new Promise((resolve) => setTimeout(resolve, this.delayMilliseconds));
+        }
+        return await operation(this.hotState.requireAccount(accountId));
+      } finally {
+        this.active -= 1;
+      }
+    });
+  }
+}
+
+class BreachClaimStub {
+  readonly inputs: ClaimChallengeTerminalBreachInput[] = [];
+  failure: Error | undefined;
+  delayMilliseconds = 0;
+
+  async execute(
+    input: ClaimChallengeTerminalBreachInput,
+  ): Promise<ClaimChallengeTerminalBreachResult> {
+    this.inputs.push(input);
+    if (this.delayMilliseconds > 0) {
+      await new Promise((resolve) => setTimeout(resolve, this.delayMilliseconds));
+    }
+    if (this.failure !== undefined) throw this.failure;
+    const breach: ChallengeTerminalBreachRecord = {
+      riskBreachId: input.riskBreachId,
+      tradingAccountId: input.tradingAccountId,
+      lifecycleVersion: input.lifecycleVersion,
+      breachKey: `${input.tradingAccountId}:${input.lifecycleVersion}:CHALLENGE_TERMINAL_RISK`,
+      ruleType: input.evaluation.type,
+      status: "CLAIMED",
+      evidence: input.evidence,
+      detectedAt: input.detectedAt,
+      finalizedAt: null,
+    };
+    return { breach, claimed: true };
+  }
+}
+
+class DailyRolloverStub {
+  readonly inputs: ApplyChallengeDailyRolloverInput[] = [];
+  failure: Error | undefined;
+  delayMilliseconds = 0;
+
+  async execute(input: ApplyChallengeDailyRolloverInput): Promise<AppendDailyRiskStateResult> {
+    this.inputs.push(input);
+    if (this.delayMilliseconds > 0) {
+      await new Promise((resolve) => setTimeout(resolve, this.delayMilliseconds));
+    }
+    if (this.failure !== undefined) throw this.failure;
+    const boundary = input.boundarySnapshot;
+    if (boundary === null) throw new Error("missing boundary");
+    const reference = dailyReference(boundary.eodBalance, boundary.eodEquity);
+    const dailyFloor = riskFloor(reference, input.dailyLossPercent);
+    return {
+      replayed: false,
+      state: {
+        id: `daily-${input.tradingAccountId}-${input.newBrokerTradingDay}`,
+        tradingAccountId: input.tradingAccountId,
+        brokerTradingDay: input.newBrokerTradingDay,
+        referenceBalance: boundary.eodBalance,
+        referenceEquity: boundary.eodEquity,
+        dailyReference: reference,
+        dailyFloor,
+        referenceSource: "EOD_MAX",
+        capturedAt: boundary.boundaryTimestamp,
+        ruleSnapshotVersion: input.ruleSnapshotVersion,
+      },
+    };
+  }
+}
+
+function harness(
+  accounts: readonly HydratedTradingAccount[],
+  concurrency = 4,
+  maximumDeferredEvaluations?: number,
+) {
+  const hotState = new EngineHotState({ accounts, hydratedAt: NOW });
+  const runtime = new SerializedRuntimeStub(hotState);
+  const breachClaim = new BreachClaimStub();
+  const dailyRollover = new DailyRolloverStub();
+  const brokerCalendar = { currentDay: "2026-09-02" };
+  const currentQuotes = new Map<string, AcceptedQuote>([
+    ["EURUSD", quote("EURUSD", "1.1", "1.1001")],
+    ["EURGBP", quote("EURGBP", "1.1", "1.1001")],
+    ["GBPUSD", quote("GBPUSD", "1.25", "1.26")],
+  ]);
+  const service = new LiveRiskService({
+    runtime,
+    breachClaim,
+    dailyRollover,
+    brokerCalendar: { brokerTradingDay: () => brokerCalendar.currentDay },
+    concurrency,
+    ...(maximumDeferredEvaluations === undefined ? {} : { maximumDeferredEvaluations }),
+    clock: { now: () => new Date(NOW) },
+    createId: randomUUID,
+    marketData: {
+      requireTradableQuote: (symbol) => {
+        const value = currentQuotes.get(symbol);
+        if (value === undefined) throw new Error(`missing ${symbol}`);
+        return value;
+      },
+    },
+  });
+  return { breachClaim, brokerCalendar, currentQuotes, dailyRollover, hotState, runtime, service };
+}
+
+describe("LiveRiskService", () => {
+  it("updates authoritative hot values in memory and performs no durable write without breach", async () => {
+    const test = harness([account("account-1")]);
+    const result = await test.service.onAcceptedTick(quote("EURUSD", "1.11", "1.12"), {});
+
+    expect(result).toMatchObject({ affectedAccounts: 1, evaluatedAccounts: 1 });
+    expect(result.updates[0]).toMatchObject({
+      accountId: "account-1",
+      status: "ACTIVE",
+      snapshot: {
+        floatingPnl: "1000",
+        equity: "101100",
+        usedMargin: "1000",
+        freeMargin: "100100",
+      },
+    });
+    expect(test.hotState.requireAccount("account-1")).toMatchObject({
+      floatingPnlSnapshot: "1000",
+      equitySnapshot: "101100",
+      usedMarginSnapshot: "1000",
+      freeMarginSnapshot: "100100",
+      riskAvailability: "AVAILABLE",
+      riskAsOf: "2026-09-07T12:00:00.000Z",
+    });
+    expect(test.breachClaim.inputs).toEqual([]);
+  });
+
+  it("durably claims the first terminal breach once and then reconciles hot status", async () => {
+    const test = harness([account("account-1")]);
+    test.breachClaim.delayMilliseconds = 5;
+    const breached = quote("EURUSD", "1.04", "1.041");
+
+    const [first, second] = await Promise.all([
+      test.service.onAcceptedTick(breached, {}),
+      test.service.onAcceptedTick({ ...breached, normalizedSequence: 2n }, {}),
+    ]);
+
+    expect(test.breachClaim.inputs).toHaveLength(1);
+    expect(test.breachClaim.inputs[0]).toMatchObject({
+      tradingAccountId: "account-1",
+      lifecycleVersion: 2n,
+      evidence: {
+        observedBalance: "100100",
+        observedEquity: "94100",
+        previousEquity: "100125",
+        brokerTradingDay: "2026-09-02",
+      },
+    });
+    expect(test.hotState.requireAccount("account-1")).toMatchObject({
+      status: "BREACH_PROCESSING",
+      version: 3n,
+    });
+    expect([...first.updates, ...second.updates].filter((update) => update.breach)).toHaveLength(1);
+  });
+
+  it("does not falsely change hot status when the durable claim fails", async () => {
+    const test = harness([account("account-1")]);
+    test.breachClaim.failure = new Error("database unavailable");
+
+    await expect(test.service.onAcceptedTick(quote("EURUSD", "1.04", "1.041"), {})).rejects.toThrow(
+      "database unavailable",
+    );
+    expect(test.hotState.requireAccount("account-1")).toMatchObject({
+      status: "ACTIVE",
+      version: 2n,
+      equitySnapshot: "94100",
+    });
+  });
+
+  it("uses the conversion dependency once per account and never scans unrelated accounts", async () => {
+    const eurGbp = account("account-1", "EURGBP");
+    const unrelated = account("account-2", "EURUSD");
+    const test = harness([eurGbp, unrelated]);
+    const result = await test.service.onAcceptedTick(quote("GBPUSD", "1.25", "1.26"), {});
+
+    expect(result).toMatchObject({ affectedAccounts: 1, evaluatedAccounts: 1 });
+    expect(result.updates.map((update) => update.accountId)).toEqual(["account-1"]);
+    expect(test.hotState.requireAccount("account-2").equitySnapshot).toBe("100125");
+  });
+
+  it("bounds account fanout concurrency without dropping affected accounts", async () => {
+    const accounts = Array.from({ length: 12 }, (_, index) => account(`account-${index + 1}`));
+    const test = harness(accounts, 3);
+    test.runtime.delayMilliseconds = 2;
+    const result = await test.service.onAcceptedTick(quote("EURUSD", "1.1", "1.1001"), {});
+
+    expect(result).toMatchObject({ affectedAccounts: 12, evaluatedAccounts: 12 });
+    expect(test.runtime.maximumActive).toBeLessThanOrEqual(3);
+  });
+
+  it("suspends risk evaluation for an accepted quote with an unsafe spread", async () => {
+    const test = harness([account("account-1")]);
+    const unsafe = {
+      ...quote("EURUSD", "1", "1.2"),
+      qualityFlags: ["ABNORMAL_SPREAD" as const],
+    };
+
+    await expect(test.service.onAcceptedTick(unsafe, {})).resolves.toMatchObject({
+      affectedAccounts: 1,
+      evaluatedAccounts: 0,
+    });
+    expect(test.hotState.requireAccount("account-1").equitySnapshot).toBe("100125");
+    expect(test.breachClaim.inputs).toEqual([]);
+  });
+
+  it("retains temporarily unavailable evaluations and later catches a transient breach", async () => {
+    const test = harness([account("account-1")]);
+    test.runtime.available = false;
+
+    await expect(
+      test.service.onAcceptedTick(quote("EURUSD", "1.04", "1.041"), {}),
+    ).resolves.toMatchObject({ affectedAccounts: 1, evaluatedAccounts: 0 });
+    expect(test.service.deferredEvaluationCount).toBe(1);
+    expect(test.breachClaim.inputs).toEqual([]);
+
+    test.runtime.available = true;
+    const recovered = await test.service.onAcceptedTick(quote("EURUSD", "1.1", "1.101"), {});
+
+    expect(recovered).toMatchObject({ affectedAccounts: 1, evaluatedAccounts: 2 });
+    expect(recovered.updates[0]?.breach).toBeDefined();
+    expect(test.breachClaim.inputs).toHaveLength(1);
+    expect(test.service.deferredEvaluationCount).toBe(0);
+    expect(test.hotState.requireAccount("account-1").status).toBe("BREACH_PROCESSING");
+  });
+
+  it("fails closed instead of growing the deferred evaluation queue without bound", async () => {
+    const test = harness([account("account-1"), account("account-2")], 2, 1);
+    test.runtime.available = false;
+
+    await expect(test.service.onAcceptedTick(quote("EURUSD", "1.1", "1.101"), {})).rejects.toThrow(
+      "Deferred live-risk evaluation capacity was exhausted",
+    );
+    expect(test.service.deferredEvaluationCount).toBe(1);
+  });
+
+  it("[broker-day fix] performs no rollover persistence call while the broker trading day already matches", async () => {
+    const test = harness([account("account-1")]);
+
+    await test.service.onAcceptedTick(quote("EURUSD", "1.11", "1.12"), {});
+    await test.service.onAcceptedTick(
+      { ...quote("EURUSD", "1.12", "1.13"), normalizedSequence: 2n },
+      {},
+    );
+
+    expect(test.dailyRollover.inputs).toEqual([]);
+  });
+
+  it("[broker-day fix] rolls to the current broker day before evaluation and uses the new reference and floor", async () => {
+    const stale = account("account-1");
+    const test = harness([
+      {
+        ...stale,
+        dailyRiskState: { ...stale.dailyRiskState!, dailyFloor: "90000" },
+      },
+    ]);
+    test.brokerCalendar.currentDay = "2026-09-07";
+
+    await test.service.onAcceptedTick(quote("EURUSD", "1.04", "1.041"), {});
+
+    expect(test.dailyRollover.inputs).toHaveLength(1);
+    expect(test.dailyRollover.inputs[0]).toMatchObject({
+      tradingAccountId: "account-1",
+      newBrokerTradingDay: "2026-09-07",
+      boundarySnapshot: {
+        eodBalance: "100100",
+        eodEquity: "100125",
+        boundaryTimestamp: NOW,
+      },
+    });
+    expect(test.hotState.requireAccount("account-1").dailyRiskState).toMatchObject({
+      brokerTradingDay: "2026-09-07",
+      dailyReference: "100125",
+      dailyFloor: "95118.75",
+    });
+    expect(test.breachClaim.inputs[0]?.evidence).toMatchObject({
+      brokerTradingDay: "2026-09-07",
+      daily: { dailyReference: "100125", dailyFloor: "95118.75" },
+    });
+  });
+
+  it("[broker-day fix] does not let a stale previous-day floor create a false daily-loss breach", async () => {
+    const stale = account("account-1");
+    const test = harness([
+      {
+        ...stale,
+        dailyRiskState: { ...stale.dailyRiskState!, dailyFloor: "100000" },
+      },
+    ]);
+    test.brokerCalendar.currentDay = "2026-09-07";
+
+    const result = await test.service.onAcceptedTick(quote("EURUSD", "1.089", "1.09"), {});
+
+    expect(result.updates[0]).toMatchObject({ status: "ACTIVE", snapshot: { equity: "99000" } });
+    expect(test.breachClaim.inputs).toEqual([]);
+    expect(test.hotState.requireAccount("account-1").status).toBe("ACTIVE");
+  });
+
+  it("[broker-day fix] does not let a stale previous-day floor hide a real daily-loss breach", async () => {
+    const stale = account("account-1");
+    const test = harness([
+      {
+        ...stale,
+        dailyRiskState: { ...stale.dailyRiskState!, dailyFloor: "90000" },
+      },
+    ]);
+    test.brokerCalendar.currentDay = "2026-09-07";
+
+    const result = await test.service.onAcceptedTick(quote("EURUSD", "1.039", "1.04"), {});
+
+    expect(result.updates[0]).toMatchObject({
+      status: "BREACH_PROCESSING",
+      snapshot: { equity: "94000" },
+    });
+    expect(test.breachClaim.inputs).toHaveLength(1);
+    expect(test.breachClaim.inputs[0]?.evaluation.type).toBe("DAILY_LOSS");
+  });
+
+  it("[broker-day fix] serializes concurrent dependency-symbol ticks into one rollover transition", async () => {
+    const test = harness([account("account-1", "EURGBP")]);
+    test.brokerCalendar.currentDay = "2026-09-07";
+    test.dailyRollover.delayMilliseconds = 5;
+
+    await Promise.all([
+      test.service.onAcceptedTick(quote("EURGBP", "1.1", "1.1001"), {}),
+      test.service.onAcceptedTick(
+        { ...quote("GBPUSD", "1.25", "1.26"), normalizedSequence: 2n },
+        {},
+      ),
+    ]);
+
+    expect(test.dailyRollover.inputs).toHaveLength(1);
+    expect(test.hotState.requireAccount("account-1").dailyRiskState?.brokerTradingDay).toBe(
+      "2026-09-07",
+    );
+  });
+
+  it("[broker-day fix] fails closed before live evaluation when rollover persistence fails", async () => {
+    const test = harness([account("account-1")]);
+    test.brokerCalendar.currentDay = "2026-09-07";
+    test.dailyRollover.failure = new Error("rollover persistence unavailable");
+
+    await expect(test.service.onAcceptedTick(quote("EURUSD", "1.04", "1.041"), {})).rejects.toThrow(
+      "rollover persistence unavailable",
+    );
+
+    expect(test.breachClaim.inputs).toEqual([]);
+    expect(test.hotState.requireAccount("account-1")).toMatchObject({
+      status: "ACTIVE",
+      equitySnapshot: "100125",
+      riskAsOf: "2026-09-02T12:00:00.000Z",
+      dailyRiskState: { brokerTradingDay: "2026-09-02" },
+    });
+  });
+
+  it("[broker-day fix] rolls hydrated previous-day state on the first relevant tick after restart", async () => {
+    const test = harness([account("account-1")]);
+    test.brokerCalendar.currentDay = "2026-09-07";
+
+    await test.service.onAcceptedTick(quote("EURUSD", "1.1", "1.1001"), {});
+
+    expect(test.dailyRollover.inputs).toHaveLength(1);
+    expect(test.hotState.requireAccount("account-1").dailyRiskState).toMatchObject({
+      brokerTradingDay: "2026-09-07",
+      dailyReference: "100125",
+    });
+  });
+
+  it("[broker-day fix] writes once on the actual day transition and not on later same-day ticks", async () => {
+    const test = harness([account("account-1")]);
+    test.brokerCalendar.currentDay = "2026-09-07";
+
+    await test.service.onAcceptedTick(quote("EURUSD", "1.1", "1.1001"), {});
+    await test.service.onAcceptedTick(
+      { ...quote("EURUSD", "1.101", "1.102"), normalizedSequence: 2n },
+      {},
+    );
+    await test.service.onAcceptedTick(
+      { ...quote("EURUSD", "1.102", "1.103"), normalizedSequence: 3n },
+      {},
+    );
+
+    expect(test.dailyRollover.inputs).toHaveLength(1);
+  });
+});

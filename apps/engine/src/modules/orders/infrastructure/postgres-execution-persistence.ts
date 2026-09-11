@@ -41,6 +41,10 @@ interface CountRow extends QueryResultRow {
   readonly count: string;
 }
 
+interface RequiredMarginRow extends QueryResultRow {
+  readonly required_margin: string;
+}
+
 interface PositionRow extends QueryResultRow {
   readonly id: string;
   readonly trading_account_id: string;
@@ -49,6 +53,7 @@ interface PositionRow extends QueryResultRow {
   readonly initial_volume: string;
   readonly open_volume: string;
   readonly entry_price: string;
+  readonly required_margin?: string | null;
   readonly stop_loss: string | null;
   readonly take_profit: string | null;
   readonly opened_at: Date;
@@ -84,7 +89,14 @@ function mapOrder(row: OrderRow): OrderRecord {
   });
 }
 
-function mapPosition(row: PositionRow): OpeningPositionRecord {
+function mapPosition(
+  row: PositionRow,
+  requiredMargin = row.required_margin,
+): OpeningPositionRecord {
+  if (requiredMargin === null || requiredMargin === undefined) {
+    throw new OrderPersistenceFailure("Opening position required margin is unavailable");
+  }
+  canonical(requiredMargin, "requiredMargin", "positive");
   return Object.freeze({
     id: row.id,
     tradingAccountId: row.trading_account_id,
@@ -93,6 +105,7 @@ function mapPosition(row: PositionRow): OpeningPositionRecord {
     initialVolume: row.initial_volume,
     openVolume: row.open_volume,
     entryPrice: row.entry_price,
+    requiredMargin,
     stopLoss: row.stop_loss,
     takeProfit: row.take_profit,
     openedAt: row.opened_at,
@@ -179,7 +192,7 @@ export class PostgresExecutionPersistence implements OpeningExecutionPersistence
         }
         if (order.status === "FILLED") {
           const existing = await transaction.query<PositionRow>(
-            `SELECT p.* FROM positions p JOIN trade_executions e ON e.position_id = p.id AND e.trading_account_id = p.trading_account_id
+            `SELECT p.*, e.required_margin FROM positions p JOIN trade_executions e ON e.position_id = p.id AND e.trading_account_id = p.trading_account_id
               WHERE e.order_id = $1 AND e.trading_account_id = $2 AND e.execution_type = 'OPEN'`,
             [order.id, input.accountId],
           );
@@ -262,7 +275,7 @@ export class PostgresExecutionPersistence implements OpeningExecutionPersistence
         const position = insertedPosition.rows[0];
         if (position === undefined) throw new Error("Position insert returned no row");
 
-        await transaction.query(
+        const insertedExecution = await transaction.query<RequiredMarginRow>(
           `INSERT INTO trade_executions
              (id, trading_account_id, order_id, position_id, execution_type, symbol, side, volume,
               raw_provider_bid, raw_provider_ask, effective_bid, effective_ask, spread_markup_points,
@@ -270,7 +283,8 @@ export class PostgresExecutionPersistence implements OpeningExecutionPersistence
               swap, provider, provider_timestamp, executed_at, created_at, rule_snapshot_version, required_margin)
            VALUES
              ($1, $2, $3, $4, 'OPEN', $5, $6, $7, $8, $9, $10, $11, $12, $13, $14,
-              $15, $16, $17, $18, $19, $20, $21, $21, $22, $23)`,
+              $15, $16, $17, $18, $19, $20, $21, $21, $22, $23)
+           RETURNING required_margin`,
           [
             input.executionId,
             input.accountId,
@@ -297,6 +311,10 @@ export class PostgresExecutionPersistence implements OpeningExecutionPersistence
             values.requiredMargin,
           ],
         );
+        const persistedRequiredMargin = insertedExecution.rows[0]?.required_margin;
+        if (persistedRequiredMargin === undefined) {
+          throw new Error("Opening execution insert returned no required margin");
+        }
 
         const updated = await transaction.query<OrderRow>(
           `UPDATE orders
@@ -311,7 +329,7 @@ export class PostgresExecutionPersistence implements OpeningExecutionPersistence
         return Object.freeze({
           outcome: "FILLED" as const,
           order: mapOrder(filled),
-          position: mapPosition(position),
+          position: mapPosition(position, persistedRequiredMargin),
         });
       });
     } catch (error: unknown) {

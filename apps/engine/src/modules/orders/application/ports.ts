@@ -78,6 +78,7 @@ export interface OpeningPositionRecord {
   readonly initialVolume: string;
   readonly openVolume: string;
   readonly entryPrice: string;
+  readonly requiredMargin: string;
   readonly stopLoss: string | null;
   readonly takeProfit: string | null;
   readonly openedAt: Date;

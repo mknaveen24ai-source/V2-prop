@@ -101,6 +101,13 @@ describe("Day 29 Engine runtime against PostgreSQL", () => {
       [positionId, activeAccountId, NOW],
     );
     await testDatabase.client.query(
+      `INSERT INTO trade_executions
+         (id, trading_account_id, position_id, execution_type, symbol, side, volume,
+          execution_price, required_margin, executed_at, created_at)
+       VALUES ($1, $2, $3, 'OPEN', 'EURUSD', 'BUY', '1', '1.10000', '2750', $4, $4)`,
+      [randomUUID(), activeAccountId, positionId, NOW],
+    );
+    await testDatabase.client.query(
       `INSERT INTO orders
          (id, trading_account_id, client_command_id, order_type, side, symbol, requested_volume,
           requested_price, status, created_at, version)
@@ -114,7 +121,7 @@ describe("Day 29 Engine runtime against PostgreSQL", () => {
        VALUES ($1, $2, 3, 'RuntimeFixture', '{}'::jsonb, $3, $3)`,
       [randomUUID(), activeAccountId, NOW],
     );
-    return { activeAccountId, archivedAccountId, positionId, orderId };
+    return { userId, activeAccountId, archivedAccountId, positionId, orderId };
   }
 
   it("hydrates only operational accounts and rebuilds durable hot state", async () => {
@@ -125,7 +132,10 @@ describe("Day 29 Engine runtime against PostgreSQL", () => {
     expect(snapshot.accounts).toHaveLength(1);
     expect(snapshot.accounts[0]).toMatchObject({
       id: ids.activeAccountId,
+      userId: ids.userId,
       status: "ACTIVE",
+      riskAvailability: "UNAVAILABLE",
+      riskAsOf: null,
       ruleSnapshotVersion: 2,
       version: 7n,
       nextEventSequence: 4n,
@@ -135,6 +145,7 @@ describe("Day 29 Engine runtime against PostgreSQL", () => {
     expect(snapshot.accounts[0]?.positions[0]).toMatchObject({
       id: ids.positionId,
       openVolume: "0.75000000",
+      requiredMargin: "2750.00000000",
       version: 4n,
     });
     expect(snapshot.accounts[0]?.pendingOrders[0]).toMatchObject({

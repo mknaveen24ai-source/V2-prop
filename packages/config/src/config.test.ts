@@ -66,6 +66,7 @@ describe("typed runtime configuration", () => {
       port: LOCAL_PORTS.engine,
       instanceId: "engine-local",
       ownershipMode: "SINGLE",
+      brokerTimeZone: "UTC",
       marketData: {
         provider: "mock",
         staleAfterMillisecondsByAssetClass: {
@@ -79,6 +80,29 @@ describe("typed runtime configuration", () => {
     expect(loadWorkerConfig(BASE_ENVIRONMENT).serviceName).toBe("worker");
   });
 
+  it("loads bounded Engine trader-realtime defaults and validates overrides", () => {
+    expect(loadEngineConfig(BASE_ENVIRONMENT).realtime).toEqual({
+      path: "/realtime",
+      authTimeoutMilliseconds: 5_000,
+      heartbeatIntervalMilliseconds: 30_000,
+      maximumInboundBytes: 16_384,
+      maximumBufferedBytes: 1_048_576,
+      maximumCriticalQueueBytes: 262_144,
+      maximumCriticalFrames: 64,
+      maximumLossyFrames: 64,
+    });
+    expect(
+      loadEngineConfig({
+        ...BASE_ENVIRONMENT,
+        REALTIME_AUTH_TIMEOUT_MS: "2500",
+        REALTIME_MAX_LOSSY_FRAMES: "30",
+      }).realtime,
+    ).toMatchObject({ authTimeoutMilliseconds: 2_500, maximumLossyFrames: 30 });
+    expect(() =>
+      loadEngineConfig({ ...BASE_ENVIRONMENT, REALTIME_MAX_INBOUND_BYTES: "0" }),
+    ).toThrow(ConfigurationError);
+  });
+
   it("requires an explicit Engine identity in production", () => {
     expect(() => loadEngineConfig(PRODUCTION_ENVIRONMENT)).toThrow(
       "Invalid engine configuration: ENGINE_INSTANCE_ID",
@@ -86,6 +110,20 @@ describe("typed runtime configuration", () => {
     expect(
       loadEngineConfig({ ...PRODUCTION_ENVIRONMENT, ENGINE_INSTANCE_ID: "engine-production-1" }),
     ).toMatchObject({ instanceId: "engine-production-1", ownershipMode: "SINGLE" });
+  });
+
+  it("loads and validates the Engine broker timezone", () => {
+    expect(
+      loadEngineConfig({ ...BASE_ENVIRONMENT, BROKER_TIME_ZONE: "America/New_York" }),
+    ).toMatchObject({ brokerTimeZone: "America/New_York" });
+    expect(() =>
+      loadEngineConfig({ ...BASE_ENVIRONMENT, BROKER_TIME_ZONE: "Not/A_Timezone" }),
+    ).toThrow("Invalid engine configuration: BROKER_TIME_ZONE");
+    const { BROKER_TIME_ZONE: _omitted, ...withoutBrokerTimeZone } = PRODUCTION_ENVIRONMENT;
+    void _omitted;
+    expect(() =>
+      loadEngineConfig({ ...withoutBrokerTimeZone, ENGINE_INSTANCE_ID: "engine-production-1" }),
+    ).toThrow("Invalid engine configuration: BROKER_TIME_ZONE");
   });
 
   it("rejects an unimplemented Engine ownership mode", () => {

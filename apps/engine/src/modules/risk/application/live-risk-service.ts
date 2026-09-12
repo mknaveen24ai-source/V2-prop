@@ -24,6 +24,8 @@ export interface LiveRiskAccountUpdate {
   readonly accountId: string;
   readonly publicAccountId: string;
   readonly status: HydratedTradingAccount["status"];
+  readonly balance: string;
+  readonly riskAsOf: string;
   readonly snapshot: LiveAccountRiskSnapshot;
   readonly breach?: ChallengeTerminalBreachRecord;
 }
@@ -176,6 +178,8 @@ export class LiveRiskService {
         accountId: currentAccount.id,
         publicAccountId: currentAccount.publicAccountId,
         status: currentAccount.status,
+        balance: currentAccount.balance,
+        riskAsOf: evaluatedAt.toISOString(),
         snapshot,
       });
     }
@@ -198,6 +202,8 @@ export class LiveRiskService {
         accountId: currentAccount.id,
         publicAccountId: currentAccount.publicAccountId,
         status: currentAccount.status,
+        balance: currentAccount.balance,
+        riskAsOf: evaluatedAt.toISOString(),
         snapshot,
       });
     }
@@ -219,6 +225,8 @@ export class LiveRiskService {
       accountId: currentAccount.id,
       publicAccountId: currentAccount.publicAccountId,
       status: breachedAccount.status,
+      balance: currentAccount.balance,
+      riskAsOf: evaluatedAt.toISOString(),
       snapshot,
       breach,
     });

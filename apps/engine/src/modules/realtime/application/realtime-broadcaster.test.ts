@@ -126,6 +126,8 @@ function riskUpdate(account: HydratedTradingAccount): LiveRiskAccountUpdate {
     accountId: account.id,
     publicAccountId: account.publicAccountId,
     status: account.status,
+    balance: account.balance,
+    riskAsOf: account.riskAsOf ?? NOW.toISOString(),
     snapshot: {
       floatingPnl: account.floatingPnlSnapshot,
       equity: account.equitySnapshot,
@@ -152,6 +154,8 @@ function breachUpdate(account: HydratedTradingAccount): LiveRiskAccountUpdate {
     accountId: account.id,
     publicAccountId: account.publicAccountId,
     status: "BREACH_PROCESSING",
+    balance: account.balance,
+    riskAsOf: account.riskAsOf ?? NOW.toISOString(),
     snapshot: {
       floatingPnl: account.floatingPnlSnapshot,
       equity: account.equitySnapshot,
@@ -390,7 +394,7 @@ describe("TraderRealtimeBroadcaster", () => {
     });
   });
 
-  it("[freshness fix] publishes explicit unavailable risk and later fresh authoritative recovery", () => {
+  it("[freshness fix] keeps an unready reconnect snapshot unavailable but publishes a fresh current-tick update", () => {
     const source = new SourceStub();
     const account = createHydratedAccountFixture("account-1");
     source.accounts.set(account.id, account);
@@ -402,23 +406,39 @@ describe("TraderRealtimeBroadcaster", () => {
     const realtime = broadcaster(source);
     realtime.registerClient("client", socket, [account.id]);
 
-    realtime.publishAccountRisk(breachUpdate(account));
-    source.freshness.set(account.id, {
-      riskAvailability: "AVAILABLE",
-      riskAsOf: "2026-09-08T12:00:00.000Z",
+    realtime.sendSnapshot("client");
+    realtime.publishAccountRisk({
+      ...riskUpdate(account),
+      riskAsOf: NOW.toISOString(),
+      snapshot: {
+        floatingPnl: "-10",
+        equity: "99990",
+        usedMargin: "3333.33333334",
+        freeMargin: "96656.66666666",
+      },
     });
-    realtime.publishAccountRisk(breachUpdate(account));
 
     expect(frames(socket)[0]).toMatchObject({
-      type: "ACCOUNT_RISK",
-      account: { riskAvailability: "UNAVAILABLE", equity: null },
+      type: "SNAPSHOT",
+      accounts: [
+        {
+          riskAvailability: "UNAVAILABLE",
+          equity: null,
+          floatingPnl: null,
+          usedMargin: null,
+          freeMargin: null,
+        },
+      ],
     });
     expect(frames(socket)[1]).toMatchObject({
       type: "ACCOUNT_RISK",
       account: {
         riskAvailability: "AVAILABLE",
         riskAsOf: "2026-09-08T12:00:00.000Z",
-        equity: "100125",
+        floatingPnl: "-10",
+        equity: "99990",
+        usedMargin: "3333.33333334",
+        freeMargin: "96656.66666666",
       },
     });
     expect(
@@ -584,22 +604,28 @@ describe("TraderRealtimeBroadcaster", () => {
     ]);
   });
 
-  it("[account-risk lossless] preserves ACCOUNT_RISK then RISK_BREACH publication order", () => {
+  it("[account-risk lossless] preserves ACCOUNT_RISK then ACCOUNT_STATUS then RISK_BREACH publication order", () => {
     const source = new SourceStub();
     const socket = new SocketStub();
     socket.autoComplete = false;
     const realtime = broadcasterWithBounds(source);
-    const account = withEquity(createHydratedAccountFixture("account-1"), "94000");
+    const account: HydratedTradingAccount = {
+      ...withEquity(createHydratedAccountFixture("account-1"), "94000"),
+      status: "BREACH_PROCESSING",
+    };
     source.accounts.set(account.id, account);
     realtime.registerClient("client", socket, [account.id]);
     const breached = breachUpdate(account);
 
     realtime.publishAccountRisk(breached);
+    realtime.publishAccountStatus(account.id);
     realtime.publishRiskBreach(breached);
+    socket.completeNext();
     socket.completeNext();
 
     expect(frames(socket)).toMatchObject([
       { type: "ACCOUNT_RISK", account: { equity: "94000" } },
+      { type: "ACCOUNT_STATUS", status: "BREACH_PROCESSING" },
       { type: "RISK_BREACH", riskBreachId: "breach-1" },
     ]);
   });

@@ -8,6 +8,7 @@ import {
   resetDatabaseTables,
   type IsolatedTestDatabase,
 } from "@propfirm/database/test-utils";
+import { createLaunchSymbolRegistry, MockMarketDataProvider } from "@propfirm/providers";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import type { OrderStatus } from "../domain/index.js";
 import type { PersistOpeningExecutionInput } from "../application/index.js";
@@ -21,6 +22,23 @@ import { EngineRuntime } from "../../runtime/application/index.js";
 import { MarketExecutionService } from "../application/execution-service.js";
 import { ExecutionRecoveryService } from "../application/execution-recovery-service.js";
 import { InternalExecutionPolicy } from "../application/internal-execution-policy.js";
+import { PendingTriggerService } from "../application/pending-trigger-service.js";
+import { AcceptedTickPipeline, EngineMarketData, QuoteStore } from "../../market-data/index.js";
+import {
+  ApplyChallengeDailyRollover,
+  ClaimChallengeTerminalBreach,
+  LiveRiskService,
+} from "../../risk/application/index.js";
+import {
+  ConfiguredBrokerCalendar,
+  DrizzleChallengeRiskPersistence,
+} from "../../risk/infrastructure/index.js";
+import {
+  EngineRealtimeSnapshotSource,
+  TraderRealtimeBroadcaster,
+  type TraderRealtimeSocket,
+} from "../../realtime/application/index.js";
+import type { TraderRealtimeServerFrame } from "../../realtime/domain/index.js";
 
 const migrationsFolder = fileURLToPath(
   new URL("../../../../../../packages/database/src/migrations", import.meta.url),
@@ -318,6 +336,272 @@ describe("opening execution persistence against PostgreSQL", () => {
       }
     },
   );
+
+  it("carries one pending LIMIT through PostgreSQL execution, hot risk, realtime, replay, and restart", async () => {
+    await testDatabase.client.query(
+      `UPDATE trading_accounts
+          SET rule_snapshot = '{"dailyLossPercent":"5"}'::jsonb,
+              rule_snapshot_version = 7
+        WHERE id = ANY($1::uuid[])`,
+      [[accountId, secondAccountId]],
+    );
+    await testDatabase.client.query(
+      `INSERT INTO daily_risk_states
+         (id, trading_account_id, broker_trading_day, reference_balance, reference_equity,
+          daily_reference, daily_floor, reference_source, captured_at, rule_snapshot_version)
+       SELECT gen_random_uuid(), id, '2026-09-06', '100000', '100000', '100000', '95000',
+              'STARTING_BALANCE', $1, rule_snapshot_version
+         FROM trading_accounts`,
+      [NOW],
+    );
+    await testDatabase.client.query(
+      `INSERT INTO drawdown_states
+         (trading_account_id, drawdown_type, highest_balance, reference_balance, current_floor,
+          rule_percent, updated_at, version)
+       SELECT id, 'TRAILING_BALANCE', '100000', NULL, '90000', '10', $1, 0
+         FROM trading_accounts`,
+      [NOW],
+    );
+    const orderId = await insertOrder({ type: "LIMIT", symbol: "EURUSD" });
+    await testDatabase.client.query(
+      `UPDATE orders
+          SET requested_volume = '1', requested_price = '1.0001', stop_loss = NULL,
+              take_profit = NULL
+        WHERE id = $1`,
+      [orderId],
+    );
+
+    const clock = { now: () => new Date(NOW) };
+    const provider = new MockMarketDataProvider();
+    const registry = createLaunchSymbolRegistry();
+    const acceptedTicks: { current?: AcceptedTickPipeline } = {};
+    const marketData = new EngineMarketData({
+      provider,
+      registry,
+      configuredCanonicalSymbols: registry.entries.map((entry) => entry.canonicalSymbol),
+      quoteStore: new QuoteStore({
+        canonicalSymbols: registry.entries.map((entry) => entry.canonicalSymbol),
+        staleAfterMillisecondsBySymbol: Object.fromEntries(
+          registry.entries.map((entry) => [entry.canonicalSymbol, 30_000]),
+        ),
+        futureToleranceMilliseconds: 5_000,
+        maximumSpreadBasisPoints: "100",
+        maximumJumpBasisPoints: "1000",
+      }),
+      clock,
+      initialRetryMilliseconds: 1_000,
+      maximumRetryMilliseconds: 30_000,
+      onAcceptedTick: (quote, capability) => {
+        if (acceptedTicks.current === undefined)
+          throw new Error("Accepted-tick pipeline is unavailable");
+        return acceptedTicks.current.onAcceptedTick(quote, capability);
+      },
+    });
+    const runtime = new EngineRuntime(
+      `day35-unified-${randomUUID()}`,
+      new PostgresEngineHydrationRepository(testDatabase.client),
+      new PostgresSingleEngineOwnership(testDatabase.client),
+      marketData,
+    );
+    const executionService = new MarketExecutionService({
+      runtime,
+      persistence: new PostgresExecutionPersistence(testDatabase.client),
+      marketData,
+      policy: new InternalExecutionPolicy(marketData, {
+        spreadMarkupPoints: "0",
+        adverseSlippagePoints: "0",
+        commission: "0",
+        maxOpenPositions: 10,
+      }),
+      clock,
+      createId: randomUUID,
+    });
+    const executionRecovery = new ExecutionRecoveryService({ runtime, executionService });
+    const pendingTriggers = new PendingTriggerService({
+      runtime,
+      persistence: new PostgresOrderPersistence(testDatabase.client),
+      clock,
+    });
+    const riskPersistence = new DrizzleChallengeRiskPersistence(testDatabase.client);
+    const liveRisk = new LiveRiskService({
+      runtime,
+      marketData,
+      brokerCalendar: new ConfiguredBrokerCalendar("UTC"),
+      dailyRollover: new ApplyChallengeDailyRollover(riskPersistence),
+      breachClaim: new ClaimChallengeTerminalBreach(riskPersistence),
+      clock,
+      createId: randomUUID,
+    });
+    const realtimeFrames: string[] = [];
+    const socket: TraderRealtimeSocket = {
+      readyState: 1,
+      bufferedAmount: 0,
+      send(data, callback): void {
+        realtimeFrames.push(data);
+        callback?.();
+      },
+      close: () => undefined,
+      terminate: () => undefined,
+    };
+    const realtime = new TraderRealtimeBroadcaster(
+      new EngineRealtimeSnapshotSource(runtime, marketData),
+      {
+        maximumBufferedBytes: 65_536,
+        maximumCriticalQueueBytes: 65_536,
+        maximumCriticalFrames: 8,
+        maximumLossyFrames: 4,
+      },
+    );
+    acceptedTicks.current = new AcceptedTickPipeline({
+      pendingTriggers,
+      executionRecovery,
+      liveRisk,
+      realtime,
+    });
+    const emit = async (bid: string, ask: string): Promise<void> => {
+      await provider.emitTick({
+        symbol: "EURUSD",
+        rawSymbol: "EURUSD",
+        bid,
+        ask,
+        providerTimestamp: NOW.toISOString(),
+        receivedTimestamp: NOW.toISOString(),
+      });
+      await new Promise<void>((resolve) => setImmediate(resolve));
+    };
+    let durablePositionId: string | undefined;
+
+    executionRecovery.start();
+    try {
+      await expect(runtime.start()).resolves.toMatchObject({
+        phase: "WAITING_FOR_MARKET_DATA",
+        ready: false,
+      });
+      await emit("1.0002", "1.0003");
+      await expect.poll(() => runtime.status().ready).toBe(true);
+      expect(runtime.hotState?.getPendingOrder(orderId)).toMatchObject({
+        orderType: "LIMIT",
+        requestedPrice: "1.00010000",
+      });
+
+      realtime.registerClient("day35-client", socket, [accountId]);
+      await emit("1", "1.0001");
+
+      const durableOrder = await testDatabase.client.query<{
+        status: string;
+        version: string;
+        triggered_at: Date | null;
+        filled_at: Date | null;
+      }>("SELECT status, version, triggered_at, filled_at FROM orders WHERE id = $1", [orderId]);
+      expect(durableOrder.rows).toEqual([
+        { status: "FILLED", version: "2", triggered_at: NOW, filled_at: NOW },
+      ]);
+      const durableFill = await testDatabase.client.query<{
+        position_id: string;
+        entry_price: string;
+        open_volume: string;
+        required_margin: string;
+        execution_price: string;
+      }>(
+        `SELECT p.id AS position_id, p.entry_price, p.open_volume,
+                e.required_margin, e.execution_price
+           FROM positions p
+           JOIN trade_executions e ON e.position_id = p.id
+          WHERE p.trading_account_id = $1 AND e.order_id = $2`,
+        [accountId, orderId],
+      );
+      expect(durableFill.rows).toEqual([
+        {
+          position_id: durableFill.rows[0]?.position_id,
+          entry_price: "1.00010000",
+          open_volume: "1.00000000",
+          required_margin: "3333.33333334",
+          execution_price: "1.00010000",
+        },
+      ]);
+      durablePositionId = durableFill.rows[0]?.position_id;
+      expect(durablePositionId).toBeDefined();
+      expect(await durableCounts()).toEqual({ positions: "1", executions: "1" });
+
+      const liveAccount = runtime.hotState?.requireAccount(accountId);
+      expect(liveAccount?.positions).toEqual([
+        expect.objectContaining({
+          id: durablePositionId,
+          entryPrice: "1.00010000",
+          openVolume: "1.00000000",
+          requiredMargin: "3333.33333334",
+          status: "OPEN",
+        }),
+      ]);
+      expect(liveAccount).toMatchObject({
+        floatingPnlSnapshot: "-10",
+        equitySnapshot: "99990",
+        usedMarginSnapshot: "3333.33333334",
+        freeMarginSnapshot: "96656.66666666",
+        riskAvailability: "AVAILABLE",
+        riskAsOf: NOW.toISOString(),
+      });
+      const emittedFrames = realtimeFrames.map(
+        (frame) => JSON.parse(frame) as unknown as TraderRealtimeServerFrame,
+      );
+      expect(emittedFrames).toHaveLength(1);
+      expect(emittedFrames[0]).toMatchObject({
+        type: "ACCOUNT_RISK",
+        account: {
+          publicAccountId: "PF-D32-ONE",
+          status: "ACTIVE",
+          riskAvailability: "AVAILABLE",
+          riskAsOf: NOW.toISOString(),
+          floatingPnl: "-10",
+          equity: "99990",
+          usedMargin: "3333.33333334",
+          freeMargin: "96656.66666666",
+        },
+      });
+
+      await emit("0.9999", "1");
+      expect(await durableCounts()).toEqual({ positions: "1", executions: "1" });
+      await expectOrderState(orderId, "FILLED", "2");
+      expect(runtime.hotState?.requireAccount(accountId).positions).toHaveLength(1);
+    } finally {
+      realtime.removeClient("day35-client");
+      executionRecovery.stop();
+      await runtime.stop();
+    }
+
+    const restartedRuntime = new EngineRuntime(
+      `day35-restart-${randomUUID()}`,
+      new PostgresEngineHydrationRepository(testDatabase.client),
+      new PostgresSingleEngineOwnership(testDatabase.client),
+      {
+        start: () => Promise.resolve(),
+        updateRequiredSymbols: () => undefined,
+        isReady: () => true,
+        reconcile: () => true,
+        onStateChange: () => () => undefined,
+        stopAccepting: () => undefined,
+        stop: () => Promise.resolve(),
+      },
+    );
+    try {
+      await expect(restartedRuntime.start()).resolves.toMatchObject({
+        phase: "READY",
+        ready: true,
+      });
+      expect(restartedRuntime.hotState?.requireAccount(accountId).positions).toEqual([
+        expect.objectContaining({
+          id: durablePositionId,
+          requiredMargin: "3333.33333334",
+          status: "OPEN",
+        }),
+      ]);
+      expect(restartedRuntime.hotState?.outstandingAcceptedOrders()).toHaveLength(0);
+      expect(restartedRuntime.hotState?.outstandingTriggeredOrders()).toHaveLength(0);
+      expect(await durableCounts()).toEqual({ positions: "1", executions: "1" });
+    } finally {
+      await restartedRuntime.stop();
+    }
+  });
 
   it.each(["MARKET", "STOP"] as const)(
     "repairs hot state on %s unknown-commit retry without another process restart",

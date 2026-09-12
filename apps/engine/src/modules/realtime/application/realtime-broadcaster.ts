@@ -179,12 +179,20 @@ export class TraderRealtimeBroadcaster {
   publishAccountRisk(update: LiveRiskAccountUpdate): void {
     const clients = this.#clientsByAccount.get(update.accountId);
     if (clients === undefined || clients.size === 0) return;
-    const account = this.source.account(update.accountId);
-    if (account === undefined) return;
     const serialized = this.#serialize({
       v: TRADER_REALTIME_PROTOCOL_VERSION,
       type: "ACCOUNT_RISK",
-      account: this.#accountSnapshot(account),
+      account: Object.freeze({
+        publicAccountId: update.publicAccountId,
+        status: update.status,
+        balance: update.balance,
+        riskAvailability: "AVAILABLE",
+        riskAsOf: update.riskAsOf,
+        equity: update.snapshot.equity,
+        floatingPnl: update.snapshot.floatingPnl,
+        usedMargin: update.snapshot.usedMargin,
+        freeMargin: update.snapshot.freeMargin,
+      }),
     });
     for (const clientId of clients) {
       const state = this.#clients.get(clientId);

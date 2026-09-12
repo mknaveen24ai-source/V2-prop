@@ -20,6 +20,8 @@ const BREACH_UPDATE: LiveRiskAccountUpdate = {
   accountId: "account-1",
   publicAccountId: "PF-1",
   status: "BREACH_PROCESSING",
+  balance: "100000",
+  riskAsOf: "2026-09-08T12:00:00.000Z",
   snapshot: {
     floatingPnl: "-6000",
     equity: "94000",

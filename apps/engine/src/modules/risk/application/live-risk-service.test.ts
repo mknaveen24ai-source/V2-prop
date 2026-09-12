@@ -178,6 +178,8 @@ describe("LiveRiskService", () => {
     expect(result.updates[0]).toMatchObject({
       accountId: "account-1",
       status: "ACTIVE",
+      balance: "100100",
+      riskAsOf: "2026-09-07T12:00:00.000Z",
       snapshot: {
         floatingPnl: "1000",
         equity: "101100",
@@ -247,6 +249,19 @@ describe("LiveRiskService", () => {
     expect(result).toMatchObject({ affectedAccounts: 1, evaluatedAccounts: 1 });
     expect(result.updates.map((update) => update.accountId)).toEqual(["account-1"]);
     expect(test.hotState.requireAccount("account-2").equitySnapshot).toBe("100125");
+  });
+
+  it("fails closed without an update when a required conversion quote is missing", async () => {
+    const test = harness([account("account-1", "EURGBP")]);
+    test.currentQuotes.delete("GBPUSD");
+
+    await expect(test.service.onAcceptedTick(quote("EURGBP", "1.1", "1.1001"), {})).rejects.toThrow(
+      "Authoritative quote is unavailable for GBPUSD",
+    );
+    expect(test.hotState.requireAccount("account-1")).toMatchObject({
+      equitySnapshot: "100125",
+      riskAsOf: "2026-09-02T12:00:00.000Z",
+    });
   });
 
   it("bounds account fanout concurrency without dropping affected accounts", async () => {

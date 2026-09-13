@@ -68,6 +68,9 @@ importers:
       '@propfirm/database':
         specifier: workspace:*
         version: link:../../packages/database
+      '@propfirm/providers':
+        specifier: workspace:*
+        version: link:../../packages/providers
       '@propfirm/shared':
         specifier: workspace:*
         version: link:../../packages/shared

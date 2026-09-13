@@ -3,8 +3,13 @@ import { loadApiConfig } from "@propfirm/config/server";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { AppModule } from "./app.module.js";
 import { API_PREFIX, configureApiApplication } from "./application.js";
+import { ProcessBtcPayWebhookUseCase } from "./modules/commerce/application/index.js";
+import { BtcPayWebhookController } from "./modules/commerce/presentation/btcpay-webhook.controller.js";
 import type { INestApplication } from "@nestjs/common";
 import type { OpenAPIObject } from "@nestjs/swagger";
+
+// Vitest's source transform does not emit TypeScript constructor metadata.
+Reflect.defineMetadata("design:paramtypes", [ProcessBtcPayWebhookUseCase], BtcPayWebhookController);
 
 const EXPECTED_AUTH_ROUTES = [
   "/api/v1/admin/auth/login",
@@ -33,6 +38,8 @@ const EXPECTED_AUTH_ROUTES = [
   "/api/v1/auth/sessions",
   "/api/v1/auth/sessions/{sessionId}",
   "/api/v1/auth/verify-email",
+  "/api/v1/challenge-checkouts/{checkoutId}/payment",
+  "/api/v1/challenge-checkouts/{checkoutId}/payments",
   "/api/v1/challenge-orders",
   "/api/v1/challenge-orders/{id}",
   "/api/v1/challenge-phases/{phaseId}",
@@ -70,6 +77,7 @@ const EXPECTED_AUTH_ROUTES = [
   "/api/v1/support/tickets/{id}",
   "/api/v1/support/tickets/{id}/messages",
   "/api/v1/support/tickets/{id}/reopen",
+  "/api/v1/webhooks/payments/btcpay",
 ];
 
 describe("live API foundation", () => {
@@ -78,7 +86,11 @@ describe("live API foundation", () => {
   let origin: string;
 
   beforeAll(async () => {
-    app = await NestFactory.create(AppModule, { abortOnError: false, logger: false });
+    app = await NestFactory.create(AppModule, {
+      abortOnError: false,
+      logger: false,
+      rawBody: true,
+    });
     openApi = configureApiApplication(app);
     await app.listen(0, "127.0.0.1");
     origin = await app.getUrl();
@@ -151,6 +163,25 @@ describe("live API foundation", () => {
 
     expect(response.status).toBe(403);
     expect(body).toMatchObject({ error: { code: "ORIGIN_NOT_ALLOWED" } });
+  });
+
+  it("keeps ordinary JSON parsing active with raw-body preservation and leaves webhook auth provider-only", async () => {
+    const ordinary = await fetch(`${origin}/api/v1/auth/register`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({}),
+    });
+    expect(ordinary.status).toBe(400);
+
+    const webhook = await fetch(`${origin}/api/v1/webhooks/payments/btcpay`, {
+      method: "POST",
+      headers: { "content-type": "application/json", "btcpay-sig": "invalid" },
+      body: JSON.stringify({}),
+    });
+    expect(webhook.status).not.toBe(401);
+    await expect(webhook.json()).resolves.toMatchObject({
+      error: { code: "PAYMENT_WEBHOOK_INVALID" },
+    });
   });
 
   it("requires Trader authentication for Challenge reset orders", async () => {

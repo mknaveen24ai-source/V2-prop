@@ -24,6 +24,12 @@ const PRODUCTION_ENVIRONMENT = {
   SUPPORT_JWT_SECRET: encoded("production-support-jwt-key-material-v1"),
   ADMIN_TOTP_ENCRYPTION_KEY: encoded("production-admin-totp-key-v1!!!!"),
   MARKET_DATA_PROVIDER: "biquote",
+  PAYMENT_PROVIDER: "btcpay",
+  BTCPAY_URL: "https://payments.example.test",
+  BTCPAY_STORE_ID: "production-store",
+  BTCPAY_API_KEY: "production-api-key",
+  BTCPAY_WEBHOOK_SECRET: "production-webhook-secret",
+  ENABLED_PAYMENT_NETWORKS: "BTC:BITCOIN_MAINNET,USDT:TRON_TRC20,USDT:POLYGON_POS",
 } satisfies RawEnvironment;
 
 const DATABASE_TOOLING_ENVIRONMENT = {
@@ -34,6 +40,83 @@ const DATABASE_TOOLING_ENVIRONMENT = {
 } satisfies RawEnvironment;
 
 describe("typed runtime configuration", () => {
+  it("loads production BTCPay configuration with exact documented network mappings", () => {
+    expect(loadApiConfig(PRODUCTION_ENVIRONMENT).payment).toEqual({
+      provider: "btcpay",
+      enabledNetworks: ["BTC:BITCOIN_MAINNET", "USDT:TRON_TRC20", "USDT:POLYGON_POS"],
+      paymentMethodIds: {
+        "BTC:BITCOIN_MAINNET": "BTC-CHAIN",
+        "USDT:TRON_TRC20": "USDT-TRON",
+        "USDT:POLYGON_POS": "USDT-Polygon",
+        "USDT:BSC_BEP20": null,
+      },
+      requestTimeoutMilliseconds: 10_000,
+      webhookMaximumBodyBytes: 65_536,
+      btcPay: {
+        baseUrl: "https://payments.example.test",
+        storeId: "production-store",
+        apiKey: "production-api-key",
+        webhookSecret: "production-webhook-secret",
+      },
+    });
+  });
+
+  it.each(["BTCPAY_URL", "BTCPAY_STORE_ID", "BTCPAY_API_KEY", "BTCPAY_WEBHOOK_SECRET"])(
+    "requires %s whenever BTCPay mode is selected",
+    (field) => {
+      expect(() => loadApiConfig({ ...PRODUCTION_ENVIRONMENT, [field]: undefined })).toThrow(
+        `Invalid api configuration: ${field}`,
+      );
+    },
+  );
+
+  it("allows deterministic mock payments in test and rejects mock in production", () => {
+    expect(
+      loadApiConfig({ ...BASE_ENVIRONMENT, APP_ENV: "test", NODE_ENV: "test" }).payment.provider,
+    ).toBe("mock");
+    expect(() => loadApiConfig({ ...PRODUCTION_ENVIRONMENT, PAYMENT_PROVIDER: "mock" })).toThrow(
+      "Invalid api configuration: PAYMENT_PROVIDER",
+    );
+  });
+
+  it("requires explicit production networks and validates the canonical unique registry", () => {
+    expect(() =>
+      loadApiConfig({ ...PRODUCTION_ENVIRONMENT, ENABLED_PAYMENT_NETWORKS: undefined }),
+    ).toThrow("Invalid api configuration: ENABLED_PAYMENT_NETWORKS");
+    for (const networks of ["USDT:ETHEREUM", "BTC:BITCOIN_MAINNET,BTC:BITCOIN_MAINNET", ""]) {
+      expect(() =>
+        loadApiConfig({ ...BASE_ENVIRONMENT, ENABLED_PAYMENT_NETWORKS: networks }),
+      ).toThrow("Invalid api configuration: ENABLED_PAYMENT_NETWORKS");
+    }
+  });
+
+  it("keeps BSC disabled without an explicit verified provider method ID", () => {
+    const disabled = loadApiConfig({
+      ...BASE_ENVIRONMENT,
+      ENABLED_PAYMENT_NETWORKS: "USDT:BSC_BEP20",
+    }).payment;
+    expect(disabled.enabledNetworks).toEqual([]);
+    expect(disabled.paymentMethodIds["USDT:BSC_BEP20"]).toBeNull();
+
+    const enabled = loadApiConfig({
+      ...BASE_ENVIRONMENT,
+      ENABLED_PAYMENT_NETWORKS: "USDT:BSC_BEP20",
+      BTCPAY_BSC_BEP20_PAYMENT_METHOD_ID: "verified-provider-bsc-id",
+    }).payment;
+    expect(enabled.enabledNetworks).toEqual(["USDT:BSC_BEP20"]);
+    expect(enabled.paymentMethodIds["USDT:BSC_BEP20"]).toBe("verified-provider-bsc-id");
+  });
+
+  it("bounds the BTCPay request timeout at ten seconds", () => {
+    expect(
+      loadApiConfig({ ...BASE_ENVIRONMENT, BTCPAY_REQUEST_TIMEOUT_MS: "2500" }).payment
+        .requestTimeoutMilliseconds,
+    ).toBe(2_500);
+    expect(() =>
+      loadApiConfig({ ...BASE_ENVIRONMENT, BTCPAY_REQUEST_TIMEOUT_MS: "10001" }),
+    ).toThrow("Invalid api configuration: BTCPAY_REQUEST_TIMEOUT_MS");
+  });
+
   it("loads explicit execution cost configuration without Number conversion of prices", () => {
     expect(
       loadEngineConfig({

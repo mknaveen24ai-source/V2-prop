@@ -5,5 +5,7 @@ allowBuilds:
   "@scarf/scarf": false
   argon2: true
   esbuild: true
+minimumReleaseAgeExclude:
+  - tailwind-merge@3.7.0
 overrides:
   multer: 2.3.0

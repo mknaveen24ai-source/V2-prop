@@ -1,0 +1,6 @@
+ALTER TABLE "payment_mismatch_reviews" DROP CONSTRAINT "payment_mismatch_reviews_expected_asset_quantity_check";--> statement-breakpoint
+ALTER TABLE "payment_mismatch_reviews" DROP CONSTRAINT "payment_mismatch_reviews_received_asset_quantity_check";--> statement-breakpoint
+ALTER TABLE "payment_mismatch_reviews" ALTER COLUMN "expected_asset_quantity" DROP NOT NULL;--> statement-breakpoint
+ALTER TABLE "payment_mismatch_reviews" ALTER COLUMN "received_asset_quantity" DROP NOT NULL;--> statement-breakpoint
+ALTER TABLE "payment_mismatch_reviews" ADD CONSTRAINT "payment_mismatch_reviews_expected_asset_quantity_check" CHECK ("payment_mismatch_reviews"."expected_asset_quantity" IS NULL OR "payment_mismatch_reviews"."expected_asset_quantity" > 0);--> statement-breakpoint
+ALTER TABLE "payment_mismatch_reviews" ADD CONSTRAINT "payment_mismatch_reviews_received_asset_quantity_check" CHECK ("payment_mismatch_reviews"."received_asset_quantity" IS NULL OR "payment_mismatch_reviews"."received_asset_quantity" >= 0);

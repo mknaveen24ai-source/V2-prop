@@ -16,12 +16,14 @@ import {
   DrizzleChallengeRiskBootstrap,
 } from "../challenges/infrastructure/index.js";
 import {
+  AdminPaymentReviewUseCases,
   CommerceApiUseCases,
   CreateChallengeOrderUseCase,
   FulfillPaidChallengeOrderUseCase,
   GetChallengePaymentStatusUseCase,
   InitiateChallengePaymentUseCase,
   ProcessBtcPayWebhookUseCase,
+  type AdminPaymentReviewPersistencePort,
   type PaymentPersistencePort,
 } from "./application/index.js";
 import type { PaymentNetworkPolicy } from "./domain/index.js";
@@ -31,6 +33,7 @@ import {
   DrizzleCommerceReadPersistence,
   DrizzlePaymentPersistence,
 } from "./infrastructure/index.js";
+import { AdminPaymentApiController } from "./presentation/admin-payment-api.controller.js";
 import { BtcPayWebhookController } from "./presentation/btcpay-webhook.controller.js";
 import { CommerceApiController } from "./presentation/commerce-api.controller.js";
 import { PaymentApiController } from "./presentation/payment-api.controller.js";
@@ -52,7 +55,12 @@ function challengeCreation(clients: RuntimeClients) {
 
 @Module({
   imports: [AuthModule],
-  controllers: [CommerceApiController, PaymentApiController, BtcPayWebhookController],
+  controllers: [
+    CommerceApiController,
+    PaymentApiController,
+    AdminPaymentApiController,
+    BtcPayWebhookController,
+  ],
   providers: [
     {
       provide: PAYMENT_PROVIDER,
@@ -98,6 +106,28 @@ function challengeCreation(clients: RuntimeClients) {
         new FulfillPaidChallengeOrderUseCase(
           new DrizzleCommercePersistence(clients.database),
           challengeCreation(clients),
+          new SystemClock(),
+        ),
+    },
+    {
+      provide: AdminPaymentReviewUseCases,
+      inject: [
+        PAYMENT_PERSISTENCE,
+        PAYMENT_PROVIDER,
+        FulfillPaidChallengeOrderUseCase,
+        PAYMENT_POLICY,
+      ],
+      useFactory: (
+        persistence: AdminPaymentReviewPersistencePort,
+        provider: PaymentProvider,
+        fulfillment: FulfillPaidChallengeOrderUseCase,
+        policy: PaymentNetworkPolicy,
+      ) =>
+        new AdminPaymentReviewUseCases(
+          persistence,
+          provider,
+          fulfillment,
+          policy,
           new SystemClock(),
         ),
     },

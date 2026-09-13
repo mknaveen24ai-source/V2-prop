@@ -4,6 +4,7 @@ import type { Clock } from "@propfirm/shared/time";
 import { commerceError } from "../domain/commerce-domain.js";
 import {
   invoiceBindingMismatch,
+  paymentMethodEvidence,
   settlementEvidenceMismatch,
   settlementAuthority,
   targetStatusForBtcPayEvent,
@@ -75,19 +76,33 @@ export class ProcessBtcPayWebhookUseCase {
     let receivedAssetQuantity: string | null = null;
     let providerPaymentMethodId: string | null = null;
 
+    let authoritativeLateSettlement = false;
     if (event.type === "InvoiceSettled" && bindingMismatch === null) {
-      const evidenceMismatch = settlementEvidenceMismatch(event);
-      if (evidenceMismatch !== null) {
-        effectiveTarget = "MISMATCH_REVIEW";
-        mismatchReason = evidenceMismatch;
+      const methods = await this.provider.getInvoicePaymentMethods(invoice.id);
+      if (payment.status === "EXPIRED") {
+        effectiveTarget = "EXPIRED";
+        mismatchReason = null;
+        if (invoice.status === "Settled") {
+          try {
+            const evidence = paymentMethodEvidence(methods, this.policy, {
+              requireReceivedFunds: true,
+              preferredPaymentMethodId: payment.providerPaymentMethodId,
+            });
+            effectiveTarget = "MISMATCH_REVIEW";
+            mismatchReason = "LATE_PAYMENT";
+            expectedAssetQuantity = evidence.expectedAssetQuantity;
+            receivedAssetQuantity = evidence.receivedAssetQuantity;
+            providerPaymentMethodId = evidence.paymentMethodId;
+            authoritativeLateSettlement = true;
+          } catch {
+            // An expired payment remains terminal unless current evidence proves actual funds.
+          }
+        }
       } else {
-        const authority = settlementAuthority(
-          invoice,
-          await this.provider.getInvoicePaymentMethods(invoice.id),
-          payment.providerPaymentMethodId,
-        );
-        effectiveTarget = authority.targetStatus;
-        mismatchReason = authority.reason;
+        const authority = settlementAuthority(invoice, methods, payment.providerPaymentMethodId);
+        const evidenceMismatch = settlementEvidenceMismatch(event);
+        effectiveTarget = evidenceMismatch === null ? authority.targetStatus : "MISMATCH_REVIEW";
+        mismatchReason = evidenceMismatch ?? authority.reason;
         expectedAssetQuantity = authority.expectedAssetQuantity;
         receivedAssetQuantity = authority.receivedAssetQuantity;
         providerPaymentMethodId = authority.paymentMethodId;
@@ -105,6 +120,7 @@ export class ProcessBtcPayWebhookUseCase {
       mismatchReason,
       manuallyMarked: event.manuallyMarked,
       overPaid: event.overPaid,
+      authoritativeLateSettlement,
       appliedAt: this.clock.now(),
     });
     if (applied.alreadyProcessed) return;

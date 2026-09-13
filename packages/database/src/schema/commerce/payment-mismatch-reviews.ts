@@ -19,12 +19,12 @@ export const paymentMismatchReviews = pgTable(
       precision: 24,
       scale: 8,
       mode: "string",
-    }).notNull(),
+    }),
     receivedAssetQuantity: numeric("received_asset_quantity", {
       precision: 24,
       scale: 8,
       mode: "string",
-    }).notNull(),
+    }),
     asset: text("asset").notNull(),
     network: text("network"),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull(),
@@ -36,11 +36,11 @@ export const paymentMismatchReviews = pgTable(
     ),
     check(
       "payment_mismatch_reviews_expected_asset_quantity_check",
-      sql`${table.expectedAssetQuantity} > 0`,
+      sql`${table.expectedAssetQuantity} IS NULL OR ${table.expectedAssetQuantity} > 0`,
     ),
     check(
       "payment_mismatch_reviews_received_asset_quantity_check",
-      sql`${table.receivedAssetQuantity} >= 0`,
+      sql`${table.receivedAssetQuantity} IS NULL OR ${table.receivedAssetQuantity} >= 0`,
     ),
     check("payment_mismatch_reviews_asset_check", sql`${table.asset} IN ('BTC', 'USDT')`),
   ],

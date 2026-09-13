@@ -2,6 +2,8 @@ import { describe, expect, it } from "vitest";
 import {
   invoiceBindingMismatch,
   nextPaymentStatus,
+  nextPaymentStatusWithEvidence,
+  paymentMethodEvidence,
   providerPaymentMethodFor,
   settlementEvidenceMismatch,
   settlementAuthority,
@@ -65,6 +67,15 @@ describe("Day 36 payment state policy", () => {
     expect(nextPaymentStatus("REFUNDED", "DETECTED")).toBe("REFUNDED");
   });
 
+  it("allows only authoritative EXPIRED to mismatch-review late routing", () => {
+    expect(nextPaymentStatusWithEvidence("EXPIRED", "MISMATCH_REVIEW", false)).toBe("EXPIRED");
+    expect(nextPaymentStatusWithEvidence("EXPIRED", "MISMATCH_REVIEW", true)).toBe(
+      "MISMATCH_REVIEW",
+    );
+    expect(nextPaymentStatusWithEvidence("FAILED", "MISMATCH_REVIEW", true)).toBe("FAILED");
+    expect(nextPaymentStatusWithEvidence("CONFIRMED", "MISMATCH_REVIEW", true)).toBe("CONFIRMED");
+  });
+
   it("advances normal states monotonically", () => {
     expect(nextPaymentStatus("CREATED", "AWAITING_PAYMENT")).toBe("AWAITING_PAYMENT");
     expect(nextPaymentStatus("AWAITING_PAYMENT", "CONFIRMING")).toBe("CONFIRMING");
@@ -103,6 +114,54 @@ describe("Day 36 payment state policy", () => {
 });
 
 describe("authoritative settlement policy", () => {
+  it("extracts exact recognized payment evidence without JavaScript Number money", () => {
+    expect(
+      paymentMethodEvidence(
+        [{ paymentMethodId: "USDT-TRON", due: "1.25", paid: "14.75" }],
+        policy,
+        { requireReceivedFunds: true, preferredPaymentMethodId: "BTC-CHAIN" },
+      ),
+    ).toEqual({
+      paymentMethodId: "USDT-TRON",
+      asset: "USDT",
+      network: "TRON_TRC20",
+      expectedAssetQuantity: "16",
+      receivedAssetQuantity: "14.75",
+    });
+  });
+
+  it("blocks absent funds, disabled methods, ambiguous methods and excess precision", () => {
+    expect(() =>
+      paymentMethodEvidence([{ paymentMethodId: "BTC-CHAIN", due: "0.1", paid: "0" }], policy, {
+        requireReceivedFunds: true,
+        preferredPaymentMethodId: "BTC-CHAIN",
+      }),
+    ).toThrow("Authoritative received funds are not proven");
+    expect(() =>
+      paymentMethodEvidence([{ paymentMethodId: "USDT-BSC", due: "0", paid: "1" }], policy, {
+        requireReceivedFunds: true,
+        preferredPaymentMethodId: "USDT-BSC",
+      }),
+    ).toThrow("not uniquely recognized");
+    expect(() =>
+      paymentMethodEvidence(
+        [
+          { paymentMethodId: "BTC-CHAIN", due: "0", paid: "1" },
+          { paymentMethodId: "USDT-TRON", due: "0", paid: "1" },
+        ],
+        policy,
+        { requireReceivedFunds: true, preferredPaymentMethodId: "BTC-CHAIN" },
+      ),
+    ).toThrow("span multiple payment methods");
+    expect(() =>
+      paymentMethodEvidence(
+        [{ paymentMethodId: "BTC-CHAIN", due: "0", paid: "0.123456789" }],
+        policy,
+        { requireReceivedFunds: true, preferredPaymentMethodId: "BTC-CHAIN" },
+      ),
+    ).toThrow("quantities are invalid");
+  });
+
   it("requires explicit safe webhook settlement evidence", () => {
     expect(settlementEvidenceMismatch({ manuallyMarked: false, overPaid: false })).toBeNull();
     expect(settlementEvidenceMismatch({ manuallyMarked: true, overPaid: false })).toBe(

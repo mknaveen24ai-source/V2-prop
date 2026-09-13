@@ -270,8 +270,8 @@ describe("PostgreSQL Day 13 financial persistence closure", () => {
 
   async function insertMismatchReview(options: {
     readonly asset?: string;
-    readonly expectedQuantity?: string;
-    readonly receivedQuantity?: string;
+    readonly expectedQuantity?: string | null;
+    readonly receivedQuantity?: string | null;
     readonly sequence: number;
   }): Promise<void> {
     await testDatabase.client.query(
@@ -283,8 +283,8 @@ describe("PostgreSQL Day 13 financial persistence closure", () => {
         testId(options.sequence),
         testId(122),
         ADMIN_ID,
-        options.expectedQuantity ?? "1.00000000",
-        options.receivedQuantity ?? "0.00000000",
+        options.expectedQuantity === undefined ? "1.00000000" : options.expectedQuantity,
+        options.receivedQuantity === undefined ? "0.00000000" : options.receivedQuantity,
         options.asset ?? "BTC",
         CREATED_AT,
       ],
@@ -409,7 +409,7 @@ describe("PostgreSQL Day 13 financial persistence closure", () => {
     );
   }
 
-  it("retains exactly 12 Day 13 tables within 80 application tables and 19 migrations", async () => {
+  it("retains exactly 12 Day 13 tables within 80 application tables and 20 migrations", async () => {
     const dayTables = await testDatabase.client.query<{ table_name: string }>(
       `SELECT table_name FROM information_schema.tables
         WHERE table_schema = 'public' AND table_name = ANY($1::text[])
@@ -440,7 +440,7 @@ describe("PostgreSQL Day 13 financial persistence closure", () => {
 
     expect(dayTables.rows.map((row) => row.table_name)).toEqual(DAY_13_TABLES);
     expect(allTables.rows[0]?.count).toBe("80");
-    expect(migrations.rows[0]?.count).toBe("19");
+    expect(migrations.rows[0]?.count).toBe("20");
     expect(excluded.rows).toHaveLength(0);
   });
 
@@ -605,6 +605,7 @@ describe("PostgreSQL Day 13 financial persistence closure", () => {
     await insertPayment({ sequence: 122 });
     await insertMismatchReview({ asset: "BTC", sequence: 123 });
     await insertMismatchReview({ asset: "USDT", sequence: 124 });
+    await insertMismatchReview({ expectedQuantity: null, receivedQuantity: null, sequence: 128 });
 
     await expect(
       insertMismatchReview({ expectedQuantity: "0", sequence: 125 }),
@@ -616,13 +617,50 @@ describe("PostgreSQL Day 13 financial persistence closure", () => {
       code: "23514",
     });
 
-    const history = await testDatabase.client.query<{ asset: string; decision: string }>(
-      "SELECT asset, decision FROM payment_mismatch_reviews ORDER BY id",
+    const columns = await testDatabase.client.query<{
+      column_name: string;
+      is_nullable: "NO" | "YES";
+    }>(
+      `SELECT column_name,is_nullable FROM information_schema.columns
+        WHERE table_schema='public' AND table_name='payment_mismatch_reviews'
+          AND column_name IN ('expected_asset_quantity','received_asset_quantity')
+        ORDER BY column_name`,
+      [],
+    );
+    expect(columns.rows).toEqual([
+      { column_name: "expected_asset_quantity", is_nullable: "YES" },
+      { column_name: "received_asset_quantity", is_nullable: "YES" },
+    ]);
+
+    const history = await testDatabase.client.query<{
+      asset: string;
+      decision: string;
+      expected_asset_quantity: string | null;
+      received_asset_quantity: string | null;
+    }>(
+      `SELECT asset,decision,expected_asset_quantity,received_asset_quantity
+         FROM payment_mismatch_reviews ORDER BY id`,
       [],
     );
     expect(history.rows).toEqual([
-      { asset: "BTC", decision: "ANY_FUTURE_DECISION" },
-      { asset: "USDT", decision: "ANY_FUTURE_DECISION" },
+      {
+        asset: "BTC",
+        decision: "ANY_FUTURE_DECISION",
+        expected_asset_quantity: "1.00000000",
+        received_asset_quantity: "0.00000000",
+      },
+      {
+        asset: "USDT",
+        decision: "ANY_FUTURE_DECISION",
+        expected_asset_quantity: "1.00000000",
+        received_asset_quantity: "0.00000000",
+      },
+      {
+        asset: "BTC",
+        decision: "ANY_FUTURE_DECISION",
+        expected_asset_quantity: null,
+        received_asset_quantity: null,
+      },
     ]);
   });
 

@@ -41,6 +41,14 @@ export interface PaymentSettlementAuthority {
   readonly paymentMethodId: string | null;
 }
 
+export interface PaymentMethodEvidence {
+  readonly paymentMethodId: string;
+  readonly asset: PaymentAsset;
+  readonly network: PaymentNetwork;
+  readonly expectedAssetQuantity: string;
+  readonly receivedAssetQuantity: string;
+}
+
 export function settlementEvidenceMismatch(event: {
   readonly manuallyMarked: boolean | undefined;
   readonly overPaid: boolean | undefined;
@@ -102,6 +110,17 @@ const progress = new Map<string, number>([
 ]);
 
 export function nextPaymentStatus(current: string, target: PaymentTargetStatus): string {
+  return nextPaymentStatusWithEvidence(current, target, false);
+}
+
+export function nextPaymentStatusWithEvidence(
+  current: string,
+  target: PaymentTargetStatus,
+  authoritativeLateSettlement: boolean,
+): string {
+  if (current === "EXPIRED" && target === "MISMATCH_REVIEW" && authoritativeLateSettlement) {
+    return "MISMATCH_REVIEW";
+  }
   if (
     current === "CONFIRMED" ||
     current === "MISMATCH_REVIEW" ||
@@ -147,6 +166,104 @@ export function invoiceBindingMismatch(
 function safeQuantity(value: string): string | null {
   const match = /^(?:0|[1-9]\d*)(?:\.(\d+))?$/.exec(value);
   return match !== null && (match[1]?.length ?? 0) <= 8 ? value : null;
+}
+
+function recognizedPaymentSelection(
+  policy: PaymentNetworkPolicy,
+  paymentMethodId: string,
+): Readonly<{ asset: PaymentAsset; network: PaymentNetwork }> {
+  const matches = Object.entries(policy.paymentMethodIds).filter(
+    ([key, configuredId]) =>
+      policy.enabledNetworks.includes(key) && configuredId === paymentMethodId,
+  );
+  if (matches.length !== 1) {
+    throw commerceError(
+      "PAYMENT_REVIEW_METHOD_UNRECOGNIZED",
+      "Authoritative payment method is not uniquely recognized",
+    );
+  }
+  const [key] = matches[0] ?? [];
+  const [asset, network] = key?.split(":") ?? [];
+  if (
+    (asset !== "BTC" && asset !== "USDT") ||
+    (network !== "BITCOIN_MAINNET" &&
+      network !== "TRON_TRC20" &&
+      network !== "POLYGON_POS" &&
+      network !== "BSC_BEP20")
+  ) {
+    throw commerceError(
+      "PAYMENT_REVIEW_METHOD_UNRECOGNIZED",
+      "Authoritative payment method mapping is invalid",
+    );
+  }
+  return Object.freeze({ asset, network });
+}
+
+export function paymentMethodEvidence(
+  methods: readonly InvoicePaymentMethod[],
+  policy: PaymentNetworkPolicy,
+  input: {
+    readonly requireReceivedFunds: boolean;
+    readonly preferredPaymentMethodId: string;
+  },
+): PaymentMethodEvidence {
+  const parsed = methods.map((method) => {
+    if (method.paid === null || method.due === null) return null;
+    try {
+      return Object.freeze({
+        method,
+        paid: decimalFromString(method.paid),
+        due: decimalFromString(method.due),
+      });
+    } catch {
+      throw commerceError("PAYMENT_PROVIDER_BAD_RESPONSE", "BTCPay payment amount is invalid");
+    }
+  });
+  const positive = parsed.filter(
+    (value): value is NonNullable<typeof value> => value !== null && value.paid.greaterThan(0),
+  );
+  if (positive.length > 1) {
+    throw commerceError(
+      "PAYMENT_REVIEW_FUNDS_AMBIGUOUS",
+      "Authoritative funds span multiple payment methods",
+    );
+  }
+  const selected =
+    positive[0] ??
+    parsed.find(
+      (value): value is NonNullable<typeof value> =>
+        value !== null && value.method.paymentMethodId === input.preferredPaymentMethodId,
+    );
+  if (selected === undefined || (input.requireReceivedFunds && !selected.paid.greaterThan(0))) {
+    throw commerceError(
+      "PAYMENT_REVIEW_FUNDS_UNPROVEN",
+      "Authoritative received funds are not proven",
+    );
+  }
+  if (selected.paid.lessThan(0)) {
+    throw commerceError("PAYMENT_PROVIDER_BAD_RESPONSE", "BTCPay paid amount is invalid");
+  }
+  const expected = selected.paid.plus(selected.due);
+  const expectedAssetQuantity = safeQuantity(decimalToString(expected));
+  const receivedAssetQuantity = safeQuantity(selected.method.paid ?? "");
+  if (
+    !expected.greaterThan(0) ||
+    expectedAssetQuantity === null ||
+    receivedAssetQuantity === null
+  ) {
+    throw commerceError(
+      "PAYMENT_REVIEW_EVIDENCE_INVALID",
+      "Authoritative payment quantities are invalid",
+    );
+  }
+  const selection = recognizedPaymentSelection(policy, selected.method.paymentMethodId);
+  return Object.freeze({
+    paymentMethodId: selected.method.paymentMethodId,
+    asset: selection.asset,
+    network: selection.network,
+    expectedAssetQuantity,
+    receivedAssetQuantity,
+  });
 }
 
 export function settlementAuthority(

@@ -254,6 +254,32 @@ describe("historical migration immutability", () => {
   }
 });
 
+describe("payment review nullable evidence migration scope", () => {
+  it("only makes the two mismatch-review quantity columns nullable with bounded checks", async () => {
+    const migration = await readFile(
+      new URL("0019_payment-review-nullable-evidence.sql", import.meta.url),
+      "utf8",
+    );
+
+    expect(migration).toContain(
+      'ALTER TABLE "payment_mismatch_reviews" ALTER COLUMN "expected_asset_quantity" DROP NOT NULL',
+    );
+    expect(migration).toContain(
+      'ALTER TABLE "payment_mismatch_reviews" ALTER COLUMN "received_asset_quantity" DROP NOT NULL',
+    );
+    expect(migration).toContain(
+      'CHECK ("payment_mismatch_reviews"."expected_asset_quantity" IS NULL OR "payment_mismatch_reviews"."expected_asset_quantity" > 0)',
+    );
+    expect(migration).toContain(
+      'CHECK ("payment_mismatch_reviews"."received_asset_quantity" IS NULL OR "payment_mismatch_reviews"."received_asset_quantity" >= 0)',
+    );
+    expect([...migration.matchAll(/ALTER TABLE "([^"]+)"/g)].map((match) => match[1])).toEqual(
+      Array.from({ length: 6 }, () => "payment_mismatch_reviews"),
+    );
+    expect(migration).not.toMatch(/(?:INSERT|UPDATE|DELETE|CREATE TABLE|DROP TABLE|DROP COLUMN)/i);
+  });
+});
+
 describe("multi-account checkout migration scope", () => {
   it("creates only platform_limits and challenge_checkouts with safe historical backfill", async () => {
     const migration = await readFile(

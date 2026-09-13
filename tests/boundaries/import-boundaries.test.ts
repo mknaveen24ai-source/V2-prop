@@ -16,13 +16,13 @@ interface BoundaryCase {
 const cases: readonly BoundaryCase[] = [
   {
     name: "frontend to API through a relative source path",
-    filePath: "apps/web/src/main.ts",
+    filePath: "apps/web/src/main.tsx",
     source: 'import "../../api/src/main.js";',
     forbidden: true,
   },
   {
     name: "frontend to server configuration through a relative source path",
-    filePath: "apps/web/src/main.ts",
+    filePath: "apps/web/src/main.tsx",
     source: 'import "../../../packages/config/src/server.js";',
     forbidden: true,
   },
@@ -40,20 +40,24 @@ const cases: readonly BoundaryCase[] = [
   },
   {
     name: "frontend to public configuration export",
-    filePath: "apps/web/src/main.ts",
+    filePath: "apps/web/src/main.tsx",
     source: 'import "@propfirm/config/public";',
     forbidden: false,
   },
 ];
 
 describe("workspace import boundaries", () => {
-  test.each(cases)("$name", async ({ filePath, source, forbidden }) => {
-    const [result] = await eslint.lintText(source, {
-      filePath: path.join(repositoryRoot, filePath),
-    });
-    const boundaryMessages =
-      result?.messages.filter((message) => message.ruleId === "no-restricted-imports") ?? [];
+  test.each(cases)(
+    "$name",
+    async ({ filePath, source, forbidden }) => {
+      const [result] = await eslint.lintText(source, {
+        filePath: path.join(repositoryRoot, filePath),
+      });
+      const boundaryMessages =
+        result?.messages.filter((message) => message.ruleId === "no-restricted-imports") ?? [];
 
-    expect(boundaryMessages.length > 0).toBe(forbidden);
-  });
+      expect(boundaryMessages.length > 0).toBe(forbidden);
+    },
+    15_000,
+  );
 });

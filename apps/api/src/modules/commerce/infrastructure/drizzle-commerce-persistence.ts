@@ -1,6 +1,8 @@
+import { randomUUID } from "node:crypto";
 import type { JsonObject } from "@propfirm/contracts/api";
 import type { ChallengeOrderId, UserId } from "@propfirm/contracts/ids";
 import { withTransaction, type DatabaseClient, type DatabaseTransaction } from "@propfirm/database";
+import { decimalFromString } from "@propfirm/shared/decimal";
 import { challengeCreationTransactionForDatabaseTransaction } from "../../challenges/infrastructure/index.js";
 import type {
   ChallengeCreationResultSnapshot,
@@ -15,6 +17,7 @@ import {
   assertCheckoutCapacity,
   assertCouponApplicable,
   assertPaymentAuthorizesPaidOrder,
+  affiliateRatePolicy,
   buildProductSnapshot,
   calculateCouponPricing,
   checkoutPricing,
@@ -101,6 +104,23 @@ interface ChildOrderRow extends Record<string, unknown> {
 }
 interface UserRow extends Record<string, unknown> {
   readonly id: string;
+}
+
+interface AffiliateRecognitionRow extends Record<string, unknown> {
+  readonly attribution_id: string;
+  readonly affiliate_id: string;
+  readonly buyer_user_id: string;
+  readonly affiliate_user_id: string;
+  readonly qualifying_purchase_count_projection: string | bigint;
+  readonly commission_override_pct: string | null;
+  readonly override_effective_at: Date | null;
+}
+
+interface AffiliateCommissionRow extends Record<string, unknown> {
+  readonly affiliate_id: string;
+  readonly challenge_order_id: string;
+  readonly source_payment_id: string;
+  readonly source_challenge_id: string;
 }
 
 function bigintValue(value: string | bigint): bigint {
@@ -238,6 +258,113 @@ async function lockUser(transaction: DatabaseTransaction, userId: string): Promi
     userId,
   ]);
   if (result.rows[0] === undefined) throw commerceError("USER_NOT_FOUND", "User was not found");
+}
+
+async function recognizeAffiliateCommission(
+  transaction: DatabaseTransaction,
+  input: {
+    readonly order: ChildOrderRow;
+    readonly paymentId: string;
+    readonly challengeId: string;
+    readonly recognizedAt: Date;
+  },
+): Promise<void> {
+  const attributionResult = await transaction.query<AffiliateRecognitionRow>(
+    `SELECT attribution.id AS attribution_id,attribution.affiliate_id,
+            attribution.buyer_user_id,profile.user_id AS affiliate_user_id,
+            profile.qualifying_purchase_count_projection,profile.commission_override_pct,
+            profile.override_effective_at
+       FROM affiliate_attributions attribution
+       JOIN affiliate_profiles profile ON profile.id=attribution.affiliate_id
+      WHERE attribution.challenge_order_id=$1
+      FOR UPDATE OF attribution,profile`,
+    [input.order.id],
+  );
+  const attribution = attributionResult.rows[0];
+  if (attribution === undefined) return;
+  if (attribution.buyer_user_id === attribution.affiliate_user_id) return;
+
+  const existingResult = await transaction.query<AffiliateCommissionRow>(
+    `SELECT affiliate_id,challenge_order_id,source_payment_id,source_challenge_id
+       FROM affiliate_commissions
+      WHERE attribution_id=$1`,
+    [attribution.attribution_id],
+  );
+  const existing = existingResult.rows[0];
+  if (existing !== undefined) {
+    if (
+      existing.affiliate_id !== attribution.affiliate_id ||
+      existing.challenge_order_id !== input.order.id ||
+      existing.source_payment_id !== input.paymentId ||
+      existing.source_challenge_id !== input.challengeId
+    ) {
+      throw commerceError(
+        "AFFILIATE_COMMISSION_STATE_CONFLICT",
+        "Affiliate commission authority is inconsistent",
+      );
+    }
+    return;
+  }
+
+  const qualifyingPurchaseCount =
+    bigintValue(attribution.qualifying_purchase_count_projection) + 1n;
+  const overrideRate =
+    attribution.commission_override_pct !== null &&
+    attribution.override_effective_at !== null &&
+    attribution.override_effective_at <= input.recognizedAt
+      ? attribution.commission_override_pct
+      : null;
+  const rates = affiliateRatePolicy(qualifyingPurchaseCount, overrideRate);
+  if (rates.tierRate === null || rates.effectiveRate === null) {
+    throw commerceError("AFFILIATE_COUNT_INVALID", "Affiliate recognition count is invalid");
+  }
+  const commissionAmount = decimalFromString(input.order.final_amount)
+    .times(decimalFromString(rates.effectiveRate))
+    .dividedBy(100)
+    .toDecimalPlaces(8, 4)
+    .toFixed(8);
+  const inserted = await transaction.query(
+    `INSERT INTO affiliate_commissions
+       (id,affiliate_id,challenge_order_id,attribution_id,source_payment_id,
+        source_challenge_id,qualifying_purchase_count_snapshot,tier_rate,
+        override_rate_snapshot,applied_rate,commission_basis,commission_amount,
+        currency,recognized_at,created_at)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,'USD',$13,$13)
+     ON CONFLICT (attribution_id) DO NOTHING`,
+    [
+      randomUUID(),
+      attribution.affiliate_id,
+      input.order.id,
+      attribution.attribution_id,
+      input.paymentId,
+      input.challengeId,
+      qualifyingPurchaseCount,
+      rates.tierRate,
+      overrideRate,
+      rates.effectiveRate,
+      input.order.final_amount,
+      commissionAmount,
+      input.recognizedAt,
+    ],
+  );
+  if (inserted.rowCount !== 1) {
+    throw commerceError(
+      "AFFILIATE_COMMISSION_STATE_CONFLICT",
+      "Affiliate commission changed during fulfillment",
+    );
+  }
+  const projected = await transaction.query(
+    `UPDATE affiliate_profiles
+        SET qualifying_purchase_count_projection=$2,updated_at=$3,version=version+1
+      WHERE id=$1`,
+    [attribution.affiliate_id, qualifyingPurchaseCount, input.recognizedAt],
+  );
+  if (projected.rowCount !== 1) {
+    throw commerceError(
+      "AFFILIATE_COMMISSION_STATE_CONFLICT",
+      "Affiliate commission projection update failed",
+    );
+  }
 }
 
 async function capacityFacts(transaction: DatabaseTransaction, userId: string) {
@@ -743,6 +870,12 @@ export class DrizzleCommercePersistence
             validateStoredProductSnapshot(order.product_snapshot),
           ),
         );
+        await recognizeAffiliateCommission(transaction, {
+          order,
+          paymentId: input.paymentId,
+          challengeId: challenge.challengeId,
+          recognizedAt: input.fulfilledAt,
+        });
         orders.push(
           Object.freeze({
             orderId: order.id as ChallengeOrderId,

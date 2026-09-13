@@ -76,6 +76,7 @@ export interface ApplyPaymentEventInput {
   readonly mismatchReason: string | null;
   readonly manuallyMarked: boolean | undefined;
   readonly overPaid: boolean | undefined;
+  readonly authoritativeLateSettlement?: boolean;
   readonly appliedAt: Date;
 }
 

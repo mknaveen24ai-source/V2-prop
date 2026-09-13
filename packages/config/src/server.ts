@@ -18,6 +18,15 @@ const infrastructureEnvironmentSchema = baseEnvironmentSchema.extend({
 const positiveSeconds = z.coerce.number().int().positive();
 const positiveMilliseconds = z.coerce.number().int().positive();
 const positiveDecimalString = z.string().regex(/^(?:0|[1-9]\d*)(?:\.\d+)?$/);
+const paymentNetworkKeys = [
+  "BTC:BITCOIN_MAINNET",
+  "USDT:TRON_TRC20",
+  "USDT:POLYGON_POS",
+  "USDT:BSC_BEP20",
+] as const;
+type PaymentNetworkKey = (typeof paymentNetworkKeys)[number];
+const paymentNetworkKeySet = new Set<string>(paymentNetworkKeys);
+const defaultNonProductionPaymentNetworks = paymentNetworkKeys.slice(0, 3).join(",");
 const launchMarketDataSymbols = [
   "EURUSD",
   "GBPUSD",
@@ -108,6 +117,14 @@ const apiEnvironmentSchema = infrastructureEnvironmentSchema
     ADMIN_TOTP_ENCRYPTION_KEY: z.string().default(localTotpEncryptionKey),
     AUTH_RATE_LIMIT_WINDOW_SECONDS: positiveSeconds.default(60),
     AUTH_RATE_LIMIT_MAX_ATTEMPTS: z.coerce.number().int().positive().default(10),
+    PAYMENT_PROVIDER: z.enum(["mock", "btcpay"]).default("mock"),
+    BTCPAY_URL: urlSchema.optional(),
+    BTCPAY_STORE_ID: z.string().trim().min(1).optional(),
+    BTCPAY_API_KEY: z.string().trim().min(1).optional(),
+    BTCPAY_WEBHOOK_SECRET: z.string().min(1).optional(),
+    BTCPAY_REQUEST_TIMEOUT_MS: positiveMilliseconds.max(10_000).default(10_000),
+    ENABLED_PAYMENT_NETWORKS: z.string().optional(),
+    BTCPAY_BSC_BEP20_PAYMENT_METHOD_ID: z.string().trim().min(1).optional(),
   })
   .superRefine((value, context) => {
     const traderKey = decodeCanonicalBase64(value.TRADER_JWT_SECRET);
@@ -230,6 +247,56 @@ const apiEnvironmentSchema = infrastructureEnvironmentSchema
         path: ["authentication"],
         message: "Production authentication secrets must be explicitly configured",
       });
+    }
+    if (value.APP_ENV === "production" && value.PAYMENT_PROVIDER === "mock") {
+      context.addIssue({
+        code: "custom",
+        path: ["PAYMENT_PROVIDER"],
+        message: "Production cannot use the mock payment provider",
+      });
+    }
+    if (value.APP_ENV === "production" && value.ENABLED_PAYMENT_NETWORKS === undefined) {
+      context.addIssue({
+        code: "custom",
+        path: ["ENABLED_PAYMENT_NETWORKS"],
+        message: "Production payment networks must be explicitly configured",
+      });
+    }
+    if (value.ENABLED_PAYMENT_NETWORKS !== undefined) {
+      const networks = value.ENABLED_PAYMENT_NETWORKS.split(",").map((entry) => entry.trim());
+      if (
+        networks.length === 0 ||
+        networks.some((entry) => entry.length === 0 || !paymentNetworkKeySet.has(entry)) ||
+        new Set(networks).size !== networks.length
+      ) {
+        context.addIssue({
+          code: "custom",
+          path: ["ENABLED_PAYMENT_NETWORKS"],
+          message: "Payment networks must be a unique subset of the canonical registry",
+        });
+      }
+    }
+    if (
+      value.PAYMENT_PROVIDER === "btcpay" &&
+      (value.BTCPAY_URL === undefined ||
+        value.BTCPAY_STORE_ID === undefined ||
+        value.BTCPAY_API_KEY === undefined ||
+        value.BTCPAY_WEBHOOK_SECRET === undefined)
+    ) {
+      for (const field of [
+        ["BTCPAY_URL", value.BTCPAY_URL],
+        ["BTCPAY_STORE_ID", value.BTCPAY_STORE_ID],
+        ["BTCPAY_API_KEY", value.BTCPAY_API_KEY],
+        ["BTCPAY_WEBHOOK_SECRET", value.BTCPAY_WEBHOOK_SECRET],
+      ] as const) {
+        if (field[1] === undefined) {
+          context.addIssue({
+            code: "custom",
+            path: [field[0]],
+            message: "BTCPay configuration is required",
+          });
+        }
+      }
     }
   });
 
@@ -419,6 +486,19 @@ export interface ApiConfig extends RuntimeConfig, InfrastructureConfig {
     argon2: Readonly<{ memoryKiB: number; timeCost: number; parallelism: number }>;
     rateLimit: Readonly<{ windowSeconds: number; maxAttempts: number }>;
   }>;
+  readonly payment: Readonly<{
+    provider: "mock" | "btcpay";
+    enabledNetworks: readonly PaymentNetworkKey[];
+    paymentMethodIds: Readonly<Record<PaymentNetworkKey, string | null>>;
+    requestTimeoutMilliseconds: number;
+    webhookMaximumBodyBytes: number;
+    btcPay: Readonly<{
+      baseUrl: string | null;
+      storeId: string | null;
+      apiKey: string | null;
+      webhookSecret: string | null;
+    }>;
+  }>;
 }
 
 export interface EngineConfig extends RuntimeConfig, InfrastructureConfig {
@@ -487,6 +567,15 @@ export function loadApiConfig(environment?: RawEnvironment): ApiConfig {
   }
 
   const parsed = result.data;
+  const requestedPaymentNetworks = (
+    parsed.ENABLED_PAYMENT_NETWORKS ?? defaultNonProductionPaymentNetworks
+  )
+    .split(",")
+    .map((entry) => entry.trim()) as PaymentNetworkKey[];
+  const bscMethodId = parsed.BTCPAY_BSC_BEP20_PAYMENT_METHOD_ID ?? null;
+  const enabledPaymentNetworks = requestedPaymentNetworks.filter(
+    (network) => network !== "USDT:BSC_BEP20" || bscMethodId !== null,
+  );
   return Object.freeze({
     ...infrastructureConfig(parsed),
     serviceName: "api",
@@ -542,6 +631,24 @@ export function loadApiConfig(environment?: RawEnvironment): ApiConfig {
       rateLimit: Object.freeze({
         windowSeconds: parsed.AUTH_RATE_LIMIT_WINDOW_SECONDS,
         maxAttempts: parsed.AUTH_RATE_LIMIT_MAX_ATTEMPTS,
+      }),
+    }),
+    payment: Object.freeze({
+      provider: parsed.PAYMENT_PROVIDER,
+      enabledNetworks: Object.freeze(enabledPaymentNetworks),
+      paymentMethodIds: Object.freeze({
+        "BTC:BITCOIN_MAINNET": "BTC-CHAIN",
+        "USDT:TRON_TRC20": "USDT-TRON",
+        "USDT:POLYGON_POS": "USDT-Polygon",
+        "USDT:BSC_BEP20": bscMethodId,
+      }),
+      requestTimeoutMilliseconds: parsed.BTCPAY_REQUEST_TIMEOUT_MS,
+      webhookMaximumBodyBytes: 65_536,
+      btcPay: Object.freeze({
+        baseUrl: parsed.BTCPAY_URL ?? null,
+        storeId: parsed.BTCPAY_STORE_ID ?? null,
+        apiKey: parsed.BTCPAY_API_KEY ?? null,
+        webhookSecret: parsed.BTCPAY_WEBHOOK_SECRET ?? null,
       }),
     }),
   });

@@ -6,7 +6,7 @@ import { configureApiApplication } from "./application.js";
 
 export async function bootstrap(): Promise<void> {
   const config = loadApiConfig();
-  const app = await NestFactory.create(AppModule);
+  const app = await NestFactory.create(AppModule, { rawBody: true });
   configureApiApplication(app, config);
   await app.listen(config.port);
 }

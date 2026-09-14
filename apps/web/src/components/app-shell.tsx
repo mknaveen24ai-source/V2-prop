@@ -135,7 +135,7 @@ export function AppShell({ children }: AppShellProps) {
                 </div>
               </SheetContent>
             </Sheet>
-            <Brand compact />
+            <Brand size="md" variant="mark" />
             <span className="truncate text-sm font-semibold">Trader workspace</span>
           </div>
           <div className="hidden min-w-0 lg:block">

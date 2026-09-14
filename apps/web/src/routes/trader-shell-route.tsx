@@ -15,8 +15,14 @@ import { Skeleton } from "@propfirm/ui/components/skeleton";
 import { AppShell } from "../components/app-shell";
 import { ContentContainer } from "../components/content-container";
 import { PageHeader } from "../components/page-header";
+import { useDocumentMeta } from "../hooks/use-document-meta";
 
 export function TraderShellRoute() {
+  useDocumentMeta(
+    "Trader Workspace — PIPZORA",
+    "View the PIPZORA trader workspace foundation and its planned account areas.",
+  );
+
   return (
     <AppShell>
       <ContentContainer className="flex flex-col gap-8 py-8 sm:py-10">

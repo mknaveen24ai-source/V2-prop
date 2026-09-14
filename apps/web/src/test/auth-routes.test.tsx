@@ -44,6 +44,29 @@ describe("public trader auth routes", () => {
     vi.stubEnv("NEXT_PUBLIC_API_URL", "https://api.example.test");
   });
 
+  it.each([
+    ["/login", "Login — PIPZORA"],
+    ["/register", "Create Account — PIPZORA"],
+    ["/verify-email", "Verify Email — PIPZORA"],
+    ["/forgot-password", "Reset Access — PIPZORA"],
+    ["/reset-password", "Reset Password — PIPZORA"],
+  ])("renders shared PIPZORA identity and metadata on %s", (path, title) => {
+    vi.stubGlobal("fetch", vi.fn<typeof fetch>());
+    renderRoutes(path);
+
+    expect(screen.getByRole("link", { name: "PIPZORA home" })).toHaveTextContent("PIPZORA");
+    const overview = screen.getByRole("complementary", {
+      name: "Secure account access overview",
+    });
+    expect(overview).toHaveTextContent("PIPZORAFUND TRADERS FURTHER");
+    expect(overview.querySelector('[data-pipzora-brand="lockup"]')).toHaveAttribute(
+      "aria-hidden",
+      "true",
+    );
+    expect(document.title).toBe(title);
+    expect(document.body).not.toHaveTextContent(/[®™]/);
+  });
+
   it("submits login to the real contract and routes successful auth to /app", async () => {
     const user = userEvent.setup();
     const fetchSpy = vi.fn<typeof fetch>().mockResolvedValue(success("authenticated"));

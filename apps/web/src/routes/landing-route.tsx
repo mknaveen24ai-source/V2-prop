@@ -11,6 +11,7 @@ import {
 import { Link } from "react-router-dom";
 import { Badge } from "@propfirm/ui/components/badge";
 import { Button } from "@propfirm/ui/components/button";
+import { PipzoraBrand } from "@propfirm/ui/brand";
 import {
   Card,
   CardContent,
@@ -76,8 +77,8 @@ function SectionHeading({
 
 export function LandingRoute() {
   useDocumentMeta(
-    "PropFirm V2 | Structured trading challenges",
-    "Explore structured trading challenges, transparent rule visibility, and secure trader access.",
+    "PIPZORA — Fund Traders Further",
+    "Explore PIPZORA, a prop trading platform for structured trading challenges, clear rules, and risk visibility.",
   );
 
   return (
@@ -94,6 +95,7 @@ export function LandingRoute() {
         <section className="landing-hero relative">
           <ContentContainer className="grid items-center gap-14 py-16 sm:py-20 lg:grid-cols-[minmax(0,0.88fr)_minmax(28rem,1.12fr)] lg:gap-16 lg:py-24 xl:py-28">
             <div className="landing-intro flex max-w-[46rem] flex-col items-start gap-8">
+              <PipzoraBrand decorative size="xl" variant="lockup" />
               <Badge variant="outline">Structured trading challenges</Badge>
               <div className="flex flex-col gap-6">
                 <h1 className="text-display max-w-[10ch]">Trade the plan. See every limit.</h1>

@@ -80,7 +80,7 @@ export function PublicHeader({ variant = "landing" }: PublicHeaderProps) {
                 </SheetTrigger>
                 <SheetContent>
                   <SheetHeader>
-                    <SheetTitle>Navigate PropFirm</SheetTitle>
+                    <SheetTitle>Navigate PIPZORA</SheetTitle>
                     <SheetDescription>
                       Explore the platform or continue to secure trader access.
                     </SheetDescription>

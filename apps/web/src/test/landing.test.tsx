@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -58,6 +58,9 @@ describe("public landing", () => {
       screen.getByRole("heading", { level: 1, name: "Trade the plan. See every limit." }),
     ).toBeInTheDocument();
     expect(screen.getByRole("navigation", { name: "Public navigation" })).toBeInTheDocument();
+    expect(
+      within(screen.getByRole("banner")).getByRole("link", { name: "PIPZORA home" }),
+    ).toHaveTextContent("PIPZORA");
     expect(screen.getByRole("link", { name: "Explore challenges" })).toHaveAttribute(
       "href",
       "#challenges",
@@ -65,7 +68,11 @@ describe("public landing", () => {
     expect(
       screen.getByRole("heading", { level: 2, name: /live challenge catalog/i }),
     ).toBeInTheDocument();
-    expect(screen.getByRole("contentinfo")).toBeInTheDocument();
+    const footer = screen.getByRole("contentinfo");
+    expect(within(footer).getByRole("link", { name: "PIPZORA home" })).toHaveTextContent("PIPZORA");
+    expect(footer).toHaveTextContent("FUND TRADERS FURTHER");
+    expect(document.title).toBe("PIPZORA — Fund Traders Further");
+    expect(document.body).not.toHaveTextContent(/[®™]/);
     await screen.findByText("No challenges are currently available");
   });
 
@@ -83,7 +90,7 @@ describe("public landing", () => {
     expect(
       screen.getByRole("navigation", { name: "Mobile public navigation" }),
     ).toBeInTheDocument();
-    expect(screen.getByRole("heading", { name: "Navigate PropFirm" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Navigate PIPZORA" })).toBeInTheDocument();
   });
 
   it("keeps the landing compatible with dark and light themes", async () => {
@@ -98,6 +105,9 @@ describe("public landing", () => {
     await user.click(screen.getByRole("button", { name: "Switch to light theme" }));
     expect(document.documentElement).toHaveAttribute("data-theme", "light");
     expect(screen.getByRole("heading", { level: 1 })).toBeVisible();
+    expect(
+      within(screen.getByRole("banner")).getByRole("link", { name: "PIPZORA home" }),
+    ).toBeVisible();
   });
 
   it("shows challenge-product loading state", () => {

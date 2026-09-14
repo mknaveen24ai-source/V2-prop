@@ -13,6 +13,7 @@
   ],
   "exports": {
     ".": "./src/index.ts",
+    "./brand": "./src/brand/pipzora-brand.tsx",
     "./globals.css": "./src/styles/globals.css",
     "./lib/utils": "./src/lib/utils.ts",
     "./theme": "./src/theme/theme-provider.tsx",

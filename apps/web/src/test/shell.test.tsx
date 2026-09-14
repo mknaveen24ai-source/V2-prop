@@ -20,6 +20,9 @@ describe("frontend shells", () => {
   it("renders desktop and mobile trader navigation with planned areas disabled", () => {
     renderRoute(<TraderShellRoute />);
 
+    expect(screen.getAllByRole("link", { name: "PIPZORA home" })).toHaveLength(2);
+    expect(document.querySelector('[data-pipzora-brand="wordmark"]')).toHaveTextContent("PIPZORA");
+    expect(document.querySelector('[data-pipzora-brand="mark"]')).toBeInTheDocument();
     expect(
       screen.getByRole("heading", { level: 1, name: "Dashboard foundation" }),
     ).toBeInTheDocument();
@@ -27,5 +30,7 @@ describe("frontend shells", () => {
     expect(screen.getByRole("button", { name: "Open navigation" })).toBeInTheDocument();
     expect(screen.getByText("Trading").closest("span[aria-disabled='true']")).toBeInTheDocument();
     expect(screen.getByText("No action wired")).toBeDisabled();
+    expect(document.title).toBe("Trader Workspace — PIPZORA");
+    expect(document.body).not.toHaveTextContent(/[®™]/);
   });
 });

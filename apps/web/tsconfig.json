@@ -10,6 +10,7 @@
     "paths": {
       "@propfirm/ui/components": ["../../packages/ui/src/components"],
       "@propfirm/ui/components/*": ["../../packages/ui/src/components/*"],
+      "@propfirm/ui/brand": ["../../packages/ui/src/brand/pipzora-brand.tsx"],
       "@propfirm/ui/lib": ["../../packages/ui/src/lib"],
       "@propfirm/ui/lib/*": ["../../packages/ui/src/lib/*"],
       "@propfirm/ui/theme": ["../../packages/ui/src/theme/theme-provider.tsx"],

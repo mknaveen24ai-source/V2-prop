@@ -13,7 +13,7 @@ export function PublicFooter() {
     <footer className="border-t border-border bg-background-secondary">
       <ContentContainer className="grid gap-10 py-10 sm:grid-cols-[1fr_auto] sm:items-end lg:py-14">
         <div className="flex max-w-md flex-col items-start gap-4">
-          <Brand />
+          <Brand size="md" variant="lockup" />
           <p className="text-sm leading-6 text-foreground-secondary text-pretty">
             Structured trading challenges, transparent rule visibility, and protected trader access
             in one focused platform.
@@ -37,7 +37,6 @@ export function PublicFooter() {
               Trader login
             </Link>
           </nav>
-          <p className="text-caption text-muted-foreground">© 2026 PropFirm V2</p>
         </div>
       </ContentContainer>
     </footer>

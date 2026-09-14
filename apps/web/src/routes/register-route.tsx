@@ -99,8 +99,8 @@ export function RegisterRoute() {
   const [pending, setPending] = useState(false);
 
   useDocumentMeta(
-    "Create trader account | PropFirm V2",
-    "Register a PropFirm V2 trader account and continue to email verification.",
+    "Create Account — PIPZORA",
+    "Create a PIPZORA trader account and continue to email verification.",
   );
 
   function updateCheck(key: keyof RegistrationChecks, checked: boolean): void {

@@ -25,8 +25,8 @@ export function ResetPasswordRoute() {
   const [complete, setComplete] = useState(false);
 
   useDocumentMeta(
-    "Reset password | PropFirm V2",
-    "Set a new password using a secure PropFirm V2 password reset link.",
+    "Reset Password — PIPZORA",
+    "Set a new password using a secure PIPZORA password reset link.",
   );
 
   function handleSubmit(event: React.FormEvent<HTMLFormElement>): void {

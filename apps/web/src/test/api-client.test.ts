@@ -1,4 +1,9 @@
-import { ApiClientError, createApiClient, normalizeApiError } from "../lib/api-client";
+import {
+  ApiClientError,
+  createApiClient,
+  getPublicApiBaseUrl,
+  normalizeApiError,
+} from "../lib/api-client";
 import { describe, expect, it, vi } from "vitest";
 
 function jsonResponse(body: unknown, init: ResponseInit = {}): Response {
@@ -11,6 +16,51 @@ function jsonResponse(body: unknown, init: ResponseInit = {}): Response {
 }
 
 describe("browser API client", () => {
+  it("normalizes an explicit public API base and its trailing slashes", () => {
+    expect(getPublicApiBaseUrl("https://api.example.test///")).toBe("https://api.example.test");
+  });
+
+  it("falls back to same-origin when the build-time API base is missing", () => {
+    vi.stubEnv("NEXT_PUBLIC_API_URL", "");
+
+    expect(getPublicApiBaseUrl()).toBe("");
+  });
+
+  it("uses root-relative same-origin requests when the public API base is absent", async () => {
+    const fetchSpy = vi.fn<typeof fetch>();
+    fetchSpy.mockResolvedValue(jsonResponse({ data: { authenticated: true } }, { status: 200 }));
+    const client = createApiClient({
+      baseUrl: getPublicApiBaseUrl(""),
+      fetchImplementation: fetchSpy,
+      readCookies: () => "pf_csrf=same-origin-proof",
+    });
+
+    await client.request("/api/v1/auth/login", {
+      method: "POST",
+      json: { email: "trader@example.test", password: "valid-shaped-password" },
+    });
+
+    expect(fetchSpy).toHaveBeenCalledWith(
+      "/api/v1/auth/login",
+      expect.objectContaining({
+        credentials: "include",
+        method: "POST",
+        body: JSON.stringify({
+          email: "trader@example.test",
+          password: "valid-shaped-password",
+        }),
+      }),
+    );
+    const request = fetchSpy.mock.calls[0]?.[1];
+    expect(new Headers(request?.headers).get("x-csrf-token")).toBe("same-origin-proof");
+  });
+
+  it("rejects non-HTTP public API schemes", () => {
+    expect(() => getPublicApiBaseUrl("javascript:alert(1)")).toThrow(
+      "NEXT_PUBLIC_API_URL must use HTTP or HTTPS",
+    );
+  });
+
   it("includes credentials and omits CSRF for GET requests", async () => {
     const fetchSpy = vi.fn<typeof fetch>();
     fetchSpy.mockResolvedValue(jsonResponse({ data: { ready: true } }, { status: 200 }));

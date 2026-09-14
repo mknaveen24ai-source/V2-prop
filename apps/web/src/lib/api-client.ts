@@ -125,18 +125,20 @@ export function readCookie(name: string, cookieSource: string): string | undefin
 }
 
 function normalizeBaseUrl(value: string): string {
-  const url = new URL(value);
+  const configuredValue = value.trim();
+  if (configuredValue === "") return "";
+
+  const url = new URL(configuredValue);
   if (url.protocol !== "http:" && url.protocol !== "https:") {
     throw new Error("NEXT_PUBLIC_API_URL must use HTTP or HTTPS");
   }
-  return url.href.replace(/\/$/, "");
+  return url.href.replace(/\/+$/, "");
 }
 
-export function getPublicApiBaseUrl(value = import.meta.env.NEXT_PUBLIC_API_URL): string {
-  if (value === undefined || value.trim() === "") {
-    throw new Error("NEXT_PUBLIC_API_URL is required");
-  }
-  return normalizeBaseUrl(value);
+export function getPublicApiBaseUrl(
+  value: string | undefined = import.meta.env.NEXT_PUBLIC_API_URL,
+): string {
+  return normalizeBaseUrl(value ?? "");
 }
 
 export function createApiClient({

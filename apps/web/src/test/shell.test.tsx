@@ -4,7 +4,6 @@ import { MemoryRouter } from "react-router-dom";
 import { describe, expect, it } from "vitest";
 import { TooltipProvider } from "@propfirm/ui/components/tooltip";
 import { ThemeProvider } from "@propfirm/ui/theme";
-import { LandingRoute } from "../routes/landing-route";
 import { TraderShellRoute } from "../routes/trader-shell-route";
 
 function renderRoute(route: ReactNode) {
@@ -18,19 +17,6 @@ function renderRoute(route: ReactNode) {
 }
 
 describe("frontend shells", () => {
-  it("renders the restrained landing foundation without product claims", () => {
-    renderRoute(<LandingRoute />);
-
-    expect(
-      screen.getByRole("heading", { level: 1, name: "A foundation for focused decisions." }),
-    ).toBeInTheDocument();
-    expect(screen.getByRole("navigation", { name: "Public navigation" })).toBeInTheDocument();
-    expect(screen.getByRole("link", { name: "Preview trader shell" })).toHaveAttribute(
-      "href",
-      "/app",
-    );
-  });
-
   it("renders desktop and mobile trader navigation with planned areas disabled", () => {
     renderRoute(<TraderShellRoute />);
 

@@ -4,6 +4,12 @@
 @source "../";
 @source "../../../../packages/ui/src";
 
+:root {
+  --landing-grid-line: color-mix(in srgb, var(--border) 58%, transparent);
+  --landing-metal-wash: color-mix(in srgb, var(--metallic) 9%, transparent);
+  --landing-surface-wash: color-mix(in srgb, var(--surface-elevated) 76%, transparent);
+}
+
 @layer components {
   .brand-mark {
     position: relative;
@@ -60,5 +66,166 @@
     content: "";
     background: var(--metallic);
     opacity: 0.22;
+  }
+
+  .landing-hero::before {
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    content: "";
+    background-image:
+      linear-gradient(to right, var(--landing-grid-line) 1px, transparent 1px),
+      linear-gradient(to bottom, var(--landing-grid-line) 1px, transparent 1px);
+    background-size: 4rem 4rem;
+    mask-image: linear-gradient(to bottom, rgb(0 0 0 / 0.5), transparent 82%);
+    opacity: 0.34;
+  }
+
+  .landing-hero::after {
+    position: absolute;
+    inset: 4rem -20% auto 48%;
+    height: 32rem;
+    pointer-events: none;
+    content: "";
+    background: radial-gradient(circle, var(--landing-metal-wash), transparent 68%);
+  }
+
+  .landing-hero > * {
+    position: relative;
+    z-index: 1;
+  }
+
+  .hero-preview::after,
+  .final-cta::after {
+    position: absolute;
+    pointer-events: none;
+    content: "";
+  }
+
+  .hero-preview::after {
+    inset: 0;
+    border-radius: inherit;
+    box-shadow: inset 0 1px 0 color-mix(in srgb, var(--metallic) 18%, transparent);
+  }
+
+  .preview-chart {
+    background-image:
+      linear-gradient(to right, var(--landing-grid-line) 1px, transparent 1px),
+      linear-gradient(to bottom, var(--landing-grid-line) 1px, transparent 1px);
+    background-size: 2.5rem 2.5rem;
+  }
+
+  .preview-grid-line {
+    fill: none;
+    stroke: var(--border);
+    stroke-width: 1;
+    vector-effect: non-scaling-stroke;
+  }
+
+  .preview-chart-line {
+    fill: none;
+    stroke: var(--metallic);
+    stroke-linecap: round;
+    stroke-linejoin: round;
+    stroke-width: 2;
+    vector-effect: non-scaling-stroke;
+  }
+
+  .preview-risk-rail {
+    background: linear-gradient(to bottom, var(--metallic), var(--border));
+  }
+
+  .process-grid > li:first-child {
+    background: var(--landing-surface-wash);
+  }
+
+  .risk-axis {
+    background-image: linear-gradient(to bottom, transparent, var(--landing-metal-wash));
+  }
+
+  .final-cta::after {
+    inset: -5rem -4rem -5rem auto;
+    width: min(42vw, 36rem);
+    background-image:
+      linear-gradient(to right, var(--landing-grid-line) 1px, transparent 1px),
+      linear-gradient(to bottom, var(--landing-grid-line) 1px, transparent 1px);
+    background-size: 3rem 3rem;
+    transform: rotate(-8deg);
+    opacity: 0.56;
+  }
+
+  .auth-context {
+    background:
+      linear-gradient(135deg, transparent 52%, var(--landing-metal-wash)),
+      var(--background-secondary);
+  }
+
+  .auth-context::before {
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    content: "";
+    background-image:
+      linear-gradient(to right, var(--landing-grid-line) 1px, transparent 1px),
+      linear-gradient(to bottom, var(--landing-grid-line) 1px, transparent 1px);
+    background-size: 4rem 4rem;
+    mask-image: linear-gradient(120deg, transparent 8%, rgb(0 0 0 / 0.74), transparent 92%);
+    opacity: 0.5;
+  }
+
+  .auth-rail::before {
+    position: absolute;
+    inset: 1rem auto 1rem 0.72rem;
+    width: 1px;
+    content: "";
+    background: linear-gradient(to bottom, var(--metallic), var(--border));
+  }
+
+  .landing-intro {
+    animation: landing-enter 520ms var(--ease-out) both;
+  }
+
+  .hero-preview.landing-intro {
+    animation-delay: 90ms;
+  }
+
+  @media (hover: hover) {
+    .challenge-product-card {
+      transition:
+        transform var(--duration-standard) var(--ease-out),
+        border-color var(--duration-standard) var(--ease-out);
+    }
+
+    .challenge-product-card:hover {
+      border-color: var(--border-strong);
+      transform: translateY(-0.125rem);
+    }
+  }
+}
+
+@keyframes landing-enter {
+  from {
+    opacity: 0;
+    transform: translateY(0.75rem);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .landing-intro {
+    animation: foundation-fade-in 150ms var(--ease-out) both;
+  }
+
+  .challenge-product-card:hover {
+    transform: none;
+  }
+
+  [data-slot="sheet-overlay"][data-state="closed"],
+  [data-slot="sheet-content"][data-state="closed"],
+  [data-slot="skeleton"] {
+    animation: none;
   }
 }

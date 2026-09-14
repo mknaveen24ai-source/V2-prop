@@ -75,6 +75,8 @@
   --obsidian-primary-hover: #10734f;
   --obsidian-primary-foreground: #ffffff;
   --obsidian-mint: #bcebd6;
+  --obsidian-danger: #b4232e;
+  --obsidian-danger-foreground: #ffffff;
 
   --status-success: #22c77a;
   --status-success-foreground: #07150e;
@@ -170,8 +172,8 @@
   --mint: var(--obsidian-mint);
   --success: var(--status-success);
   --success-foreground: var(--status-success-foreground);
-  --danger: var(--status-danger);
-  --danger-foreground: var(--status-danger-foreground);
+  --danger: var(--obsidian-danger);
+  --danger-foreground: var(--obsidian-danger-foreground);
   --warning: var(--status-warning);
   --warning-foreground: var(--status-warning-foreground);
   --info: var(--status-info);

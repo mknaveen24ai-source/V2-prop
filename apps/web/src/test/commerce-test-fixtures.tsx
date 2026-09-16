@@ -1,0 +1,180 @@
+import { render, type RenderResult } from "@testing-library/react";
+import type { ReactElement } from "react";
+import { MemoryRouter, Route, Routes } from "react-router-dom";
+import { vi } from "vitest";
+import { TooltipProvider } from "@propfirm/ui/components/tooltip";
+import { ThemeProvider } from "@propfirm/ui/theme";
+import { ChallengeCatalogRoute } from "../routes/challenge-catalog-route";
+import { ChallengeCheckoutRoute } from "../routes/challenge-checkout-route";
+import { PaymentStatusRoute } from "../routes/payment-status-route";
+
+export const PRODUCT_ID = "77d335d7-2502-43e7-9df9-cba98779e63b";
+export const CHECKOUT_ID = "36000000-0000-4000-8000-00000000000a";
+export const INTERNAL_CHECKOUT_ID = "36000000-0000-4000-8000-00000000000c";
+export const ORDER_ID = "46000000-0000-4000-8000-000000000001";
+export const PUBLIC_ORDER_ID = "ORDER-1042";
+export const PAYMENT_ID = "payment-public-1042";
+
+export const trader = Object.freeze({
+  displayNumber: "1042",
+  email: "avery@example.test",
+  status: "ACTIVE",
+  profile: {
+    firstName: "Avery",
+    lastName: "Stone",
+    countryCode: "IN",
+  },
+  accountSummary: {
+    tradingAccounts: 2,
+    activeChallenges: 1,
+    fundedAccounts: 0,
+    openSupportTickets: 1,
+  },
+});
+
+export const product = Object.freeze({
+  id: PRODUCT_ID,
+  model: "TWO_STEP",
+  productVersion: 3,
+  accountSize: "16000.00000000",
+  basePrice: "16.00000000",
+  currency: "USD",
+  dailyLossPercent: "2.00000000",
+  maxDrawdownPercent: "4.00000000",
+  phaseDurationDays: 30,
+  phases: [
+    { phase: 1, profitTargetPercent: "7.50000000" },
+    { phase: 2, profitTargetPercent: "5.00000000" },
+  ],
+  active: true,
+});
+
+export const order = Object.freeze({
+  id: ORDER_ID,
+  publicOrderId: PUBLIC_ORDER_ID,
+  checkoutId: INTERNAL_CHECKOUT_ID,
+  publicCheckoutId: CHECKOUT_ID,
+  challengeProductId: PRODUCT_ID,
+  status: "AWAITING_PAYMENT",
+  baseAmount: "16.00000000",
+  discountAmount: "0.00000000",
+  finalAmount: "16.00000000",
+  currency: "USD",
+  quantity: 1,
+  createdAt: "2026-09-15T12:00:00.000Z",
+  completedAt: null,
+});
+
+export const orderCreation = Object.freeze({
+  checkoutId: INTERNAL_CHECKOUT_ID,
+  publicCheckoutId: CHECKOUT_ID,
+  status: "AWAITING_PAYMENT",
+  quantity: 1,
+  unitBaseAmount: "16.00000000",
+  unitDiscountAmount: "0.00000000",
+  unitFinalAmount: "16.00000000",
+  totalBaseAmount: "16.00000000",
+  totalDiscountAmount: "0.00000000",
+  totalFinalAmount: "16.00000000",
+  currency: "USD",
+  promotionType: "NONE",
+  orders: [{ orderId: ORDER_ID, publicOrderId: PUBLIC_ORDER_ID }],
+  orderId: ORDER_ID,
+  publicOrderId: PUBLIC_ORDER_ID,
+  baseAmount: "16.00000000",
+  discountAmount: "0.00000000",
+  finalAmount: "16.00000000",
+});
+
+export function payment(status = "AWAITING_PAYMENT") {
+  return {
+    paymentId: PAYMENT_ID,
+    checkoutId: CHECKOUT_ID,
+    status,
+    asset: "BTC",
+    network: "BITCOIN_MAINNET",
+    providerStatus: status === "CONFIRMED" ? "Settled" : "New",
+    checkoutLink: "https://payments.example.test/i/secure-payment",
+    expiresAt: "2026-09-15T13:00:00.000Z",
+  };
+}
+
+export function jsonResponse(body: unknown, init: ResponseInit = {}): Response {
+  const headers = new Headers(init.headers);
+  headers.set("content-type", "application/json");
+  return new Response(JSON.stringify(body), { ...init, headers });
+}
+
+export function success(data: unknown): Response {
+  return jsonResponse({ data, meta: { requestId: "commerce-test" } });
+}
+
+export function failure(status: number, code: string, message = "Request failed"): Response {
+  return jsonResponse(
+    { error: { code, message }, meta: { requestId: "commerce-error" } },
+    { status },
+  );
+}
+
+type MockRoute = Response | ((input: RequestInfo | URL, init?: RequestInit) => Promise<Response>);
+
+function requestUrl(input: RequestInfo | URL): string {
+  if (typeof input === "string") return input;
+  if (input instanceof URL) return input.href;
+  return input.url;
+}
+
+function cloneRoute(route: Response): Response {
+  return route.clone();
+}
+
+export function installCommerceFetch(overrides: Readonly<Record<string, MockRoute>> = {}) {
+  const routes: Record<string, MockRoute> = {
+    "GET /api/v1/me": success(trader),
+    "GET /api/v1/challenge-products": success([product]),
+    ["GET /api/v1/challenge-products/" + PRODUCT_ID]: success(product),
+    ["GET /api/v1/challenge-orders/" + PUBLIC_ORDER_ID]: success(order),
+    "GET /api/v1/challenge-orders": success([order]),
+    ["GET /api/v1/challenge-checkouts/" + CHECKOUT_ID + "/payment"]: failure(
+      404,
+      "PAYMENT_NOT_FOUND",
+    ),
+    "POST /api/v1/challenge-orders": success(orderCreation),
+    ...overrides,
+  };
+
+  const fetchSpy = vi.fn<typeof fetch>().mockImplementation(async (input, init) => {
+    const url = new URL(requestUrl(input), "https://web.example.test");
+    const method = init?.method ?? "GET";
+    const route = routes[method + " " + url.pathname];
+    if (route === undefined) throw new Error("Unmocked request: " + method + " " + url.pathname);
+    return route instanceof Response ? cloneRoute(route) : route(input, init);
+  });
+  vi.stubGlobal("fetch", fetchSpy);
+  return fetchSpy;
+}
+
+function CommerceRoutes(): ReactElement {
+  return (
+    <Routes>
+      <Route path="/app" element={<h1>Trader dashboard destination</h1>} />
+      <Route path="/app/challenges" element={<ChallengeCatalogRoute />} />
+      <Route path="/app/challenges/:productId/checkout" element={<ChallengeCheckoutRoute />} />
+      <Route path="/app/checkouts/:checkoutId" element={<PaymentStatusRoute />} />
+      <Route path="/login" element={<h1>Login destination</h1>} />
+      <Route path="/" element={<h1 id="support">Support destination</h1>} />
+    </Routes>
+  );
+}
+
+export function renderCommerceRoute(initialEntry: string): RenderResult {
+  return render(
+    <ThemeProvider>
+      <TooltipProvider>
+        <MemoryRouter initialEntries={[initialEntry]}>
+          <CommerceRoutes />
+        </MemoryRouter>
+      </TooltipProvider>
+    </ThemeProvider>,
+  );
+}

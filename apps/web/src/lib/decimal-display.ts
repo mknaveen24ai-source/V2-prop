@@ -15,3 +15,32 @@ export function groupDecimalString(value: string): string {
 export function formatCurrencyDecimal(value: string, currency: string): string {
   return `${currency} ${groupDecimalString(value)}`;
 }
+
+export function formatCurrencyForDisplay(value: string, currency: string): string {
+  return `${currency} ${formatDecimalForDisplay(value)}`;
+}
+
+export function formatDecimalForDisplay(value: string, minimumFractionDigits = 2): string {
+  const match = DECIMAL_STRING_PATTERN.exec(value);
+  if (match === null) return value;
+
+  const sign = match[1] ?? "";
+  const integer = match[2] ?? "";
+  const rawFraction = (match[3] ?? "").slice(1);
+  let fraction = rawFraction;
+
+  while (fraction.length > minimumFractionDigits && fraction.endsWith("0")) {
+    fraction = fraction.slice(0, -1);
+  }
+
+  fraction = fraction.padEnd(minimumFractionDigits, "0");
+  const groupedInteger = integer.replace(/\B(?=(\d{3})+(?!\d))/g, ",");
+
+  return fraction.length === 0
+    ? `${sign}${groupedInteger}`
+    : `${sign}${groupedInteger}.${fraction}`;
+}
+
+export function formatPercentDecimal(value: string): string {
+  return `${formatDecimalForDisplay(value, 0)}%`;
+}

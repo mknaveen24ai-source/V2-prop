@@ -8,6 +8,8 @@
   --landing-grid-line: color-mix(in srgb, var(--border) 58%, transparent);
   --landing-metal-wash: color-mix(in srgb, var(--metallic) 9%, transparent);
   --landing-surface-wash: color-mix(in srgb, var(--surface-elevated) 76%, transparent);
+  --dashboard-rule: color-mix(in srgb, var(--metallic) 14%, transparent);
+  --commerce-rule: color-mix(in srgb, var(--metallic) 12%, transparent);
 }
 
 @layer components {
@@ -147,6 +149,119 @@
     background: linear-gradient(to bottom, var(--metallic), var(--border));
   }
 
+  .dashboard-canvas {
+    position: relative;
+    isolation: isolate;
+  }
+
+  .dashboard-canvas::before {
+    position: absolute;
+    inset: 0 1rem auto;
+    z-index: -1;
+    height: 10rem;
+    pointer-events: none;
+    content: "";
+    background-image: linear-gradient(to right, var(--dashboard-rule) 1px, transparent 1px);
+    background-size: 4rem 100%;
+    mask-image: linear-gradient(to bottom, rgb(0 0 0 / 0.65), transparent);
+    opacity: 0.32;
+  }
+
+  .dashboard-context-band {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 1rem;
+    align-items: end;
+    padding: 1rem;
+    border: 1px solid var(--border);
+    border-inline-start: 2px solid var(--brand);
+    border-radius: var(--radius-control);
+    background: var(--background-secondary);
+  }
+
+  .risk-envelope {
+    position: relative;
+    overflow: hidden;
+  }
+
+  .risk-envelope::before {
+    position: absolute;
+    inset: 1.25rem auto 1.25rem 0;
+    width: 2px;
+    content: "";
+    background: var(--brand);
+  }
+
+  .risk-fact {
+    display: flex;
+    min-width: 0;
+    gap: 0.75rem;
+    padding: 1rem;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-control);
+    background: var(--background-secondary);
+  }
+
+  .dashboard-enter {
+    animation: foundation-fade-in var(--duration-standard) var(--ease-out) both;
+  }
+
+  .commerce-canvas {
+    position: relative;
+    isolation: isolate;
+  }
+
+  .commerce-canvas::before {
+    position: absolute;
+    inset: 0 1rem auto;
+    z-index: -1;
+    height: 12rem;
+    pointer-events: none;
+    content: "";
+    background-image: linear-gradient(to right, var(--commerce-rule) 1px, transparent 1px);
+    background-size: 4rem 100%;
+    mask-image: linear-gradient(to bottom, rgb(0 0 0 / 0.62), transparent);
+    opacity: 0.34;
+  }
+
+  .commerce-account-band {
+    display: flex;
+    min-width: 0;
+    flex-direction: column;
+    gap: 0.35rem;
+    padding: 1rem;
+    border: 1px solid var(--border);
+    border-inline-start: 2px solid var(--brand);
+    border-radius: var(--radius-control);
+    background: var(--background-secondary);
+  }
+
+  .payment-state-mark {
+    display: flex;
+    width: 2.5rem;
+    height: 2.5rem;
+    flex: 0 0 auto;
+    align-items: center;
+    justify-content: center;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-control);
+    background: var(--background-secondary);
+  }
+
+  .payment-state-mark > svg {
+    width: 1.125rem;
+    height: 1.125rem;
+  }
+
+  .settlement-rail {
+    padding: 1rem;
+    border: 1px solid var(--border);
+    border-inline-start: 2px solid var(--metallic);
+    border-radius: var(--radius-control);
+    background: var(--background-secondary);
+    color: var(--foreground);
+  }
+
   .landing-intro {
     animation: landing-enter 520ms var(--ease-out) both;
   }
@@ -160,6 +275,17 @@
       transition:
         transform var(--duration-standard) var(--ease-out),
         border-color var(--duration-standard) var(--ease-out);
+    }
+
+    .commerce-product-card {
+      transition:
+        transform var(--duration-standard) var(--ease-out),
+        border-color var(--duration-standard) var(--ease-out);
+    }
+
+    .commerce-product-card:hover {
+      border-color: var(--border-strong);
+      transform: translateY(-0.125rem);
     }
 
     .challenge-product-card:hover {
@@ -189,9 +315,34 @@
     transform: none;
   }
 
+  .commerce-product-card:hover {
+    transform: none;
+  }
+
+  .dashboard-enter {
+    animation-duration: var(--duration-fast);
+  }
+
   [data-slot="sheet-overlay"][data-state="closed"],
   [data-slot="sheet-content"][data-state="closed"],
   [data-slot="skeleton"] {
     animation: none;
+  }
+}
+
+@media (max-width: 30rem) {
+  .dashboard-context-band {
+    grid-template-columns: minmax(0, 1fr);
+    align-items: start;
+  }
+
+  .dashboard-context-band > :last-child {
+    text-align: start;
+  }
+}
+
+@layer utilities {
+  .overflow-wrap-anywhere {
+    overflow-wrap: anywhere;
   }
 }

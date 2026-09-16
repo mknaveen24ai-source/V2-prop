@@ -33,6 +33,7 @@
   --color-danger-foreground: var(--danger-foreground);
   --color-warning: var(--warning);
   --color-warning-foreground: var(--warning-foreground);
+  --color-warning-text: var(--warning-text);
   --color-info: var(--info);
   --color-info-foreground: var(--info-foreground);
   --font-sans: var(--font-family-sans);
@@ -80,6 +81,7 @@
   --obsidian-mint: #bcebd6;
   --obsidian-danger: #b4232e;
   --obsidian-danger-foreground: #ffffff;
+  --obsidian-warning-text: #765700;
 
   --status-success: #22c77a;
   --status-success-foreground: #07150e;
@@ -141,6 +143,7 @@
   --danger-foreground: var(--status-danger-foreground);
   --warning: var(--status-warning);
   --warning-foreground: var(--status-warning-foreground);
+  --warning-text: var(--status-warning);
   --info: var(--status-info);
   --info-foreground: var(--status-info-foreground);
   --surface-shadow-card: inset 0 1px 0 rgb(255 255 255 / 0.035), 0 0 0 1px rgb(0 0 0 / 0.28);
@@ -181,6 +184,7 @@
   --danger-foreground: var(--obsidian-danger-foreground);
   --warning: var(--status-warning);
   --warning-foreground: var(--status-warning-foreground);
+  --warning-text: var(--obsidian-warning-text);
   --info: var(--status-info);
   --info-foreground: var(--status-info-foreground);
   --surface-shadow-card:

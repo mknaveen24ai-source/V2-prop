@@ -129,6 +129,17 @@ export async function listChallengeProducts(
   return Object.freeze(response["data"].map(parseChallengeProduct));
 }
 
+export async function getChallengeProduct(
+  productId: string,
+  client: ApiClient = createPublicApiClient(),
+): Promise<ChallengeProduct> {
+  const response = await client.request<unknown>(
+    `/api/v1/challenge-products/${encodeURIComponent(productId)}`,
+  );
+  if (!isRecord(response)) throw invalidResponse();
+  return parseChallengeProduct(response["data"]);
+}
+
 export async function loginTrader(
   input: LoginTraderInput,
   client: ApiClient = createPublicApiClient(),

@@ -4,6 +4,7 @@ import {
   HeadphonesIcon,
   MenuIcon,
   PanelLeftIcon,
+  ShieldCheckIcon,
   TrophyIcon,
 } from "lucide-react";
 import { useEffect, useRef, type ComponentType, type ReactNode } from "react";
@@ -50,7 +51,9 @@ const navigationItems: readonly NavigationItem[] = [
   { label: "Challenges", icon: TrophyIcon, to: "/app/challenges" },
   { label: "Accounts", icon: CircleUserRoundIcon, to: "/app#accounts" },
   { label: "Trading", icon: PanelLeftIcon },
-  { label: "Support", icon: HeadphonesIcon, to: "/#support" },
+  { label: "Profile", icon: CircleUserRoundIcon, to: "/app/profile" },
+  { label: "Security", icon: ShieldCheckIcon, to: "/app/profile/security" },
+  { label: "Support", icon: HeadphonesIcon, to: "/app/support" },
 ];
 
 const navigationLinkClasses =
@@ -73,7 +76,13 @@ function Navigation({
               ? pathname === "/app"
               : item.label === "Challenges"
                 ? pathname.startsWith("/app/challenges") || pathname.startsWith("/app/checkouts")
-                : false;
+                : item.label === "Profile"
+                  ? pathname === "/app/profile"
+                  : item.label === "Security"
+                    ? pathname.startsWith("/app/profile/security")
+                    : item.label === "Support"
+                      ? pathname.startsWith("/app/support")
+                      : false;
           return (
             <li key={item.label}>
               {item.to === undefined ? (
@@ -209,7 +218,8 @@ export function AppShell({
                 <SheetHeader>
                   <SheetTitle>Trader navigation</SheetTitle>
                   <SheetDescription>
-                    Move between authenticated dashboard, challenge, and checkout areas.
+                    Move between authenticated dashboard, challenge, profile, security, and support
+                    areas.
                   </SheetDescription>
                 </SheetHeader>
                 <Separator />

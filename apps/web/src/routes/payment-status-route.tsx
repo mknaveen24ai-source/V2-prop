@@ -804,7 +804,7 @@ function PaymentStatusCard({
         ) : null}
         {payment.status === "MISMATCH_REVIEW" ? (
           <Button asChild variant="outline">
-            <Link to="/#support">
+            <Link to="/app/support/new?category=PAYMENT">
               <HeadphonesIcon data-icon="inline-start" aria-hidden="true" />
               Contact support
             </Link>
@@ -848,7 +848,7 @@ function ClosedOrderState({ order }: { readonly order: ChallengeOrder }) {
       <CardFooter className="flex-wrap">
         {review ? (
           <Button asChild variant="outline">
-            <Link to="/#support">Contact support</Link>
+            <Link to="/app/support/new?category=PAYMENT">Contact support</Link>
           </Button>
         ) : (
           <Button asChild>

@@ -10,6 +10,7 @@
   --landing-surface-wash: color-mix(in srgb, var(--surface-elevated) 76%, transparent);
   --dashboard-rule: color-mix(in srgb, var(--metallic) 14%, transparent);
   --commerce-rule: color-mix(in srgb, var(--metallic) 12%, transparent);
+  --account-rule: color-mix(in srgb, var(--metallic) 14%, transparent);
 }
 
 @layer components {
@@ -222,6 +223,51 @@
     background-size: 4rem 100%;
     mask-image: linear-gradient(to bottom, rgb(0 0 0 / 0.62), transparent);
     opacity: 0.34;
+  }
+
+  .account-canvas {
+    position: relative;
+    isolation: isolate;
+  }
+
+  .account-canvas::before {
+    position: absolute;
+    inset: 0 1rem auto;
+    z-index: -1;
+    height: 11rem;
+    pointer-events: none;
+    content: "";
+    background-image: linear-gradient(to right, var(--account-rule) 1px, transparent 1px);
+    background-size: 4rem 100%;
+    mask-image: linear-gradient(to bottom, rgb(0 0 0 / 0.6), transparent);
+    opacity: 0.3;
+  }
+
+  .account-trust-rail {
+    position: relative;
+    padding-inline-start: 1.25rem;
+  }
+
+  .account-trust-rail::before {
+    position: absolute;
+    inset-block: 0;
+    inset-inline-start: 0;
+    width: 2px;
+    content: "";
+    background: linear-gradient(to bottom, var(--brand), var(--metallic) 22%, var(--border) 82%);
+  }
+
+  .support-thread {
+    position: relative;
+  }
+
+  .support-thread::before {
+    position: absolute;
+    inset-block: 1rem;
+    inset-inline-start: 1.08rem;
+    width: 1px;
+    content: "";
+    background: var(--border-strong);
   }
 
   .commerce-account-band {

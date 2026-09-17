@@ -18,12 +18,24 @@ function stableCode(value: unknown): string | null {
 
 function statusForCode(code: string): number {
   if (code === "RATE_LIMITED") return HttpStatus.TOO_MANY_REQUESTS;
-  if (code === "SECURITY_COORDINATION_UNAVAILABLE") return HttpStatus.SERVICE_UNAVAILABLE;
+  if (
+    code === "SECURITY_COORDINATION_UNAVAILABLE" ||
+    code === "ENGINE_UNAVAILABLE" ||
+    code === "FEED_UNAVAILABLE" ||
+    code === "PERSISTENCE_FAILURE"
+  ) {
+    return HttpStatus.SERVICE_UNAVAILABLE;
+  }
   if (code.endsWith("_NOT_FOUND")) return HttpStatus.NOT_FOUND;
   if (code.includes("PERMISSION_DENIED") || code.includes("SURFACE_DENIED")) {
     return HttpStatus.FORBIDDEN;
   }
-  if (code === "IDEMPOTENCY_KEY_REQUIRED" || code.endsWith("_QUANTITY_INVALID")) {
+  if (
+    code === "IDEMPOTENCY_KEY_REQUIRED" ||
+    code === "INVALID_ORDER" ||
+    code === "SYMBOL_NOT_TRADABLE" ||
+    code.endsWith("_QUANTITY_INVALID")
+  ) {
     return HttpStatus.BAD_REQUEST;
   }
   if (code === "ORIGIN_NOT_ALLOWED" || code === "CSRF_VALIDATION_FAILED") {
@@ -31,6 +43,8 @@ function statusForCode(code: string): number {
   }
   if (
     code.includes("AUTHENTICATION") ||
+    code === "REALTIME_TICKET_INVALID" ||
+    code === "REALTIME_TICKET_SESSION_INVALID" ||
     code.includes("CREDENTIAL") ||
     code.includes("SESSION") ||
     code.includes("JWT") ||

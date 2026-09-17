@@ -19,6 +19,10 @@
     "./ids": {
       "types": "./dist/ids/index.d.ts",
       "default": "./dist/ids/index.js"
+    },
+    "./trading": {
+      "types": "./dist/trading/index.d.ts",
+      "default": "./dist/trading/index.js"
     }
   },
   "scripts": {

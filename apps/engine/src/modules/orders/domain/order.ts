@@ -90,6 +90,7 @@ function positiveOrderDecimal(value: unknown, field: string): string {
   const [integerPart = "", fractionalPart = ""] = normalized.split(".");
   if (
     fractionalPart.length > MAX_NUMERIC_SCALE ||
+    integerPart.length > MAX_NUMERIC_PRECISION - MAX_NUMERIC_SCALE ||
     integerPart.length + fractionalPart.length > MAX_NUMERIC_PRECISION
   ) {
     throw new OrderValidationError(`${field} exceeds numeric(24,8)`);

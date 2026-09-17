@@ -29,6 +29,7 @@ export interface TraderRealtimeServerOptions {
   readonly broadcaster: TraderRealtimeBroadcaster;
   readonly symbolRegistry: LaunchSymbolRegistry;
   readonly path: string;
+  readonly allowedOrigins: readonly string[];
   readonly authTimeoutMilliseconds: number;
   readonly heartbeatIntervalMilliseconds: number;
   readonly maximumInboundBytes: number;
@@ -50,9 +51,10 @@ export class TraderRealtimeServer {
       !Number.isSafeInteger(options.heartbeatIntervalMilliseconds) ||
       options.heartbeatIntervalMilliseconds < 1 ||
       !Number.isSafeInteger(options.maximumInboundBytes) ||
-      options.maximumInboundBytes < 1
+      options.maximumInboundBytes < 1 ||
+      options.allowedOrigins.length === 0
     ) {
-      throw new Error("Realtime connection limits must be positive safe integers");
+      throw new Error("Realtime connection limits and allowed origins must be configured");
     }
     this.#createClientId = options.createClientId ?? randomUUID;
     this.#webSocketServer = new WebSocketServer({
@@ -126,6 +128,15 @@ export class TraderRealtimeServer {
     }
     if (pathname !== this.options.path) {
       socket.destroy();
+      return;
+    }
+    const origin = request.headers.origin;
+    if (typeof origin !== "string" || !this.options.allowedOrigins.includes(origin)) {
+      try {
+        socket.write("HTTP/1.1 403 Forbidden\r\nConnection: close\r\nContent-Length: 0\r\n\r\n");
+      } finally {
+        socket.destroy();
+      }
       return;
     }
     this.#webSocketServer.handleUpgrade(request, socket, head, (webSocket) => {

@@ -15,6 +15,7 @@ import type { TraderRealtimeRiskFreshness } from "../domain/index.js";
 import { TraderRealtimeServer } from "./trader-realtime-server.js";
 
 const NOW = new Date("2026-09-08T12:00:00.000Z");
+const ALLOWED_ORIGIN = "http://localhost:3000";
 
 function text(data: RawData): string {
   if (Array.isArray(data)) return Buffer.concat(data).toString("utf8");
@@ -152,6 +153,7 @@ async function harness(
     broadcaster,
     symbolRegistry: createLaunchSymbolRegistry(),
     path: "/realtime",
+    allowedOrigins: [ALLOWED_ORIGIN],
     authTimeoutMilliseconds,
     heartbeatIntervalMilliseconds,
     maximumInboundBytes,
@@ -173,8 +175,8 @@ async function harness(
   return value;
 }
 
-async function connect(url: string, autoPong = true): Promise<Inbox> {
-  const socket = new WebSocket(url, { autoPong });
+async function connect(url: string, autoPong = true, origin = ALLOWED_ORIGIN): Promise<Inbox> {
+  const socket = new WebSocket(url, { autoPong, origin });
   const inbox = new Inbox(socket);
   await once(socket, "open");
   return inbox;
@@ -249,6 +251,21 @@ describe("TraderRealtimeServer", () => {
     expect(await timedOut.next("ERROR")).toMatchObject({ code: "AUTH_TIMEOUT" });
     await timedOut.closed;
     await closeHarness(timeoutTest);
+  });
+
+  it("rejects a missing or unauthorized browser Origin before WebSocket authentication", async () => {
+    const test = await harness();
+    for (const options of [{}, { origin: "https://evil.example" }]) {
+      const socket = new WebSocket(`${test.url}/realtime`, options);
+      socket.on("error", () => undefined);
+      const [, response] = (await once(socket, "unexpected-response")) as [
+        unknown,
+        { statusCode: number },
+      ];
+      expect(response.statusCode).toBe(403);
+    }
+    expect(test.realtime.connectionCount).toBe(0);
+    await closeHarness(test);
   });
 
   it("rejects malformed and oversized frames without leaking connections", async () => {

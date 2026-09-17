@@ -47,7 +47,10 @@ interface ApiClientOptions {
 }
 
 export interface ApiClient {
-  request<ResponseBody>(path: string, options?: ApiRequestOptions): Promise<ResponseBody>;
+  readonly request: <ResponseBody>(
+    path: string,
+    options?: ApiRequestOptions,
+  ) => Promise<ResponseBody>;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {

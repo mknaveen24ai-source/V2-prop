@@ -697,7 +697,7 @@ function DashboardActions() {
         </a>
       </Button>
       <Button asChild variant="ghost" size="sm">
-        <Link to="/#support">
+        <Link to="/app/support">
           <HeadphonesIcon data-icon="inline-start" aria-hidden="true" />
           Support
         </Link>

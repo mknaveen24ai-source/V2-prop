@@ -183,7 +183,7 @@ describe("authoritative challenge payment status", () => {
     expect(screen.getByText(/Do not submit another payment/)).toBeVisible();
     expect(screen.getByRole("link", { name: "Contact support" })).toHaveAttribute(
       "href",
-      "/#support",
+      "/app/support/new?category=PAYMENT",
     );
     expect(
       screen.queryByRole("button", { name: /approve|reject|force confirm|mark paid/i }),

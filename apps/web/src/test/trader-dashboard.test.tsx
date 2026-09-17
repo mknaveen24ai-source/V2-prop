@@ -472,7 +472,7 @@ describe("authenticated trader dashboard", () => {
     expect(screen.getByRole("link", { name: "View account" })).toHaveAttribute("href", "#accounts");
     expect(
       screen.getAllByRole("link", { name: "Support" }).map((link) => link.getAttribute("href")),
-    ).toEqual(["/#support", "/#support"]);
+    ).toEqual(["/app/support", "/app/support"]);
     expect(document.body).not.toHaveTextContent(
       /recent trades|equity curve|order entry|EURUSD|XAUUSD/i,
     );

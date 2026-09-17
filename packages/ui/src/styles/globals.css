@@ -349,6 +349,28 @@
   }
 }
 
+@keyframes foundation-dialog-in {
+  from {
+    opacity: 0;
+    transform: translate(-50%, -50%) scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: translate(-50%, -50%) scale(1);
+  }
+}
+
+@keyframes foundation-dialog-out {
+  from {
+    opacity: 1;
+    transform: translate(-50%, -50%) scale(1);
+  }
+  to {
+    opacity: 0;
+    transform: translate(-50%, -50%) scale(0.96);
+  }
+}
+
 [data-slot="skeleton"] {
   animation: foundation-skeleton 1.8s var(--ease-out) infinite;
 }
@@ -374,6 +396,22 @@
   animation: foundation-sheet-out-right var(--duration-fast) var(--ease-out);
 }
 
+[data-slot="alert-dialog-overlay"][data-state="open"] {
+  animation: foundation-fade-in var(--duration-standard) var(--ease-out);
+}
+
+[data-slot="alert-dialog-overlay"][data-state="closed"] {
+  animation: foundation-fade-out var(--duration-fast) var(--ease-out);
+}
+
+[data-slot="alert-dialog-content"][data-state="open"] {
+  animation: foundation-dialog-in var(--duration-standard) var(--ease-out);
+}
+
+[data-slot="alert-dialog-content"][data-state="closed"] {
+  animation: foundation-dialog-out var(--duration-fast) var(--ease-out);
+}
+
 @media (prefers-reduced-motion: reduce) {
   html {
     scroll-behavior: auto;
@@ -388,6 +426,14 @@
   }
 
   [data-slot="sheet-content"][data-side="right"][data-state="closed"] {
+    animation: foundation-fade-out var(--duration-fast) var(--ease-out);
+  }
+
+  [data-slot="alert-dialog-content"][data-state="open"] {
+    animation: foundation-fade-in var(--duration-fast) var(--ease-out);
+  }
+
+  [data-slot="alert-dialog-content"][data-state="closed"] {
     animation: foundation-fade-out var(--duration-fast) var(--ease-out);
   }
 

@@ -24,6 +24,23 @@ const PaymentStatusRoute = lazy(() =>
     default: module.PaymentStatusRoute,
   })),
 );
+const ProfileRoute = lazy(() =>
+  import("../routes/profile-route").then((module) => ({ default: module.ProfileRoute })),
+);
+const SecurityRoute = lazy(() =>
+  import("../routes/security-route").then((module) => ({ default: module.SecurityRoute })),
+);
+const SupportRoute = lazy(() =>
+  import("../routes/support-route").then((module) => ({ default: module.SupportRoute })),
+);
+const SupportNewRoute = lazy(() =>
+  import("../routes/support-new-route").then((module) => ({ default: module.SupportNewRoute })),
+);
+const SupportTicketRoute = lazy(() =>
+  import("../routes/support-ticket-route").then((module) => ({
+    default: module.SupportTicketRoute,
+  })),
+);
 
 function CommerceRouteFallback() {
   return (
@@ -51,6 +68,11 @@ export function App() {
       <Route path="/forgot-password" element={<ForgotPasswordRoute />} />
       <Route path="/reset-password" element={<ResetPasswordRoute />} />
       <Route path="/app" element={<TraderShellRoute />} />
+      <Route path="/app/profile" element={commerceRoute(<ProfileRoute />)} />
+      <Route path="/app/profile/security" element={commerceRoute(<SecurityRoute />)} />
+      <Route path="/app/support" element={commerceRoute(<SupportRoute />)} />
+      <Route path="/app/support/new" element={commerceRoute(<SupportNewRoute />)} />
+      <Route path="/app/support/:ticketId" element={commerceRoute(<SupportTicketRoute />)} />
       <Route path="/app/challenges" element={commerceRoute(<ChallengeCatalogRoute />)} />
       <Route
         path="/app/challenges/:productId/checkout"

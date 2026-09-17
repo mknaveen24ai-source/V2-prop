@@ -19,6 +19,7 @@
     "./theme": "./src/theme/theme-provider.tsx",
     "./theme-toggle": "./src/theme/theme-toggle.tsx",
     "./components/alert": "./src/components/alert.tsx",
+    "./components/alert-dialog": "./src/components/alert-dialog.tsx",
     "./components/badge": "./src/components/badge.tsx",
     "./components/button": "./src/components/button.tsx",
     "./components/card": "./src/components/card.tsx",
@@ -29,9 +30,11 @@
     "./components/input-group": "./src/components/input-group.tsx",
     "./components/label": "./src/components/label.tsx",
     "./components/separator": "./src/components/separator.tsx",
+    "./components/select": "./src/components/select.tsx",
     "./components/sheet": "./src/components/sheet.tsx",
     "./components/skeleton": "./src/components/skeleton.tsx",
     "./components/spinner": "./src/components/spinner.tsx",
+    "./components/textarea": "./src/components/textarea.tsx",
     "./components/tooltip": "./src/components/tooltip.tsx"
   },
   "scripts": {

@@ -22,6 +22,9 @@ const PRODUCTION_ENVIRONMENT = {
   TRADER_JWT_SECRET: encoded("production-trader-jwt-key-material-v1"),
   ADMIN_JWT_SECRET: encoded("production-admin-jwt-key-material-v1"),
   SUPPORT_JWT_SECRET: encoded("production-support-jwt-key-material-v1"),
+  INTERNAL_SERVICE_AUTH_SECRET: encoded("production-internal-service-key-v1"),
+  ENGINE_INTERNAL_URL: "https://engine.internal.example",
+  API_INTERNAL_URL: "https://api.internal.example/api/v1",
   ADMIN_TOTP_ENCRYPTION_KEY: encoded("production-admin-totp-key-v1!!!!"),
   MARKET_DATA_PROVIDER: "biquote",
   PAYMENT_PROVIDER: "btcpay",
@@ -166,6 +169,7 @@ describe("typed runtime configuration", () => {
   it("loads bounded Engine trader-realtime defaults and validates overrides", () => {
     expect(loadEngineConfig(BASE_ENVIRONMENT).realtime).toEqual({
       path: "/realtime",
+      allowedOrigins: ["http://localhost:3000", "http://localhost:3001"],
       authTimeoutMilliseconds: 5_000,
       heartbeatIntervalMilliseconds: 30_000,
       maximumInboundBytes: 16_384,
@@ -184,6 +188,25 @@ describe("typed runtime configuration", () => {
     expect(() =>
       loadEngineConfig({ ...BASE_ENVIRONMENT, REALTIME_MAX_INBOUND_BYTES: "0" }),
     ).toThrow(ConfigurationError);
+  });
+
+  it("loads bounded internal transport and short-lived realtime ticket defaults", () => {
+    expect(loadApiConfig(BASE_ENVIRONMENT)).toMatchObject({
+      internal: {
+        engineBaseUrl: "http://127.0.0.1:4100",
+        requestTimeoutMilliseconds: 2_000,
+      },
+      realtime: { ticketTtlSeconds: 30 },
+    });
+    expect(loadEngineConfig(BASE_ENVIRONMENT)).toMatchObject({
+      internal: {
+        apiBaseUrl: "http://127.0.0.1:4000/api/v1",
+        requestTimeoutMilliseconds: 2_000,
+      },
+    });
+    expect(() => loadApiConfig({ ...BASE_ENVIRONMENT, REALTIME_TICKET_TTL_SECONDS: "61" })).toThrow(
+      "Invalid api configuration: REALTIME_TICKET_TTL_SECONDS",
+    );
   });
 
   it("requires an explicit Engine identity in production", () => {

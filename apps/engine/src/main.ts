@@ -13,9 +13,11 @@ import {
   ExecutionRecoveryService,
   InternalExecutionPolicy,
   MarketExecutionService,
+  OrderService,
   PendingTriggerService,
   PostgresExecutionPersistence,
   PostgresOrderPersistence,
+  createEngineTradingIngressHandler,
 } from "./modules/orders/index.js";
 import {
   createEngineHealthHandler,
@@ -32,7 +34,8 @@ import {
 } from "./modules/risk/index.js";
 import {
   EngineRealtimeSnapshotSource,
-  PostgresTraderRealtimeAuthenticator,
+  ApiRealtimeTicketVerifier,
+  TraderRealtimeTicketAuthenticator,
   TraderRealtimeBroadcaster,
   TraderRealtimeServer,
 } from "./modules/realtime/index.js";
@@ -93,13 +96,22 @@ const marketExecution = new MarketExecutionService({
   clock,
   createId: randomUUID,
 });
+const orderPersistence = new PostgresOrderPersistence(database);
+const orderService = new OrderService({
+  runtime,
+  persistence: orderPersistence,
+  marketData,
+  symbolRegistry,
+  clock,
+  createId: randomUUID,
+});
 const executionRecovery = new ExecutionRecoveryService({
   runtime,
   executionService: marketExecution,
 });
 const pendingTriggerService = new PendingTriggerService({
   runtime,
-  persistence: new PostgresOrderPersistence(database),
+  persistence: orderPersistence,
   clock,
 });
 const challengeRiskPersistence = new DrizzleChallengeRiskPersistence(database);
@@ -114,31 +126,44 @@ const liveRiskService = new LiveRiskService({
 });
 executionRecovery.start();
 
-const server = createServer(
-  createEngineHealthHandler(runtime, {
-    serviceName: config.serviceName,
-    appVersion: config.appVersion,
-  }),
-);
-const realtimeBroadcaster = new TraderRealtimeBroadcaster(
-  new EngineRealtimeSnapshotSource(runtime, marketData),
-  {
-    maximumBufferedBytes: config.realtime.maximumBufferedBytes,
-    maximumCriticalQueueBytes: config.realtime.maximumCriticalQueueBytes,
-    maximumCriticalFrames: config.realtime.maximumCriticalFrames,
-    maximumLossyFrames: config.realtime.maximumLossyFrames,
-  },
-);
+const realtimeSnapshotSource = new EngineRealtimeSnapshotSource(runtime, marketData);
+const healthHandler = createEngineHealthHandler(runtime, {
+  serviceName: config.serviceName,
+  appVersion: config.appVersion,
+});
+const tradingIngressHandler = createEngineTradingIngressHandler({
+  runtime,
+  orders: orderService,
+  snapshots: realtimeSnapshotSource,
+  internalAuthSecret: config.internal.authSecret,
+});
+const server = createServer((request, response) => {
+  if (request.url?.startsWith("/internal/v1/trading/") === true) {
+    tradingIngressHandler(request, response);
+    return;
+  }
+  healthHandler(request, response);
+});
+const realtimeBroadcaster = new TraderRealtimeBroadcaster(realtimeSnapshotSource, {
+  maximumBufferedBytes: config.realtime.maximumBufferedBytes,
+  maximumCriticalQueueBytes: config.realtime.maximumCriticalQueueBytes,
+  maximumCriticalFrames: config.realtime.maximumCriticalFrames,
+  maximumLossyFrames: config.realtime.maximumLossyFrames,
+});
 const realtimeServer = new TraderRealtimeServer({
   server,
-  authenticator: new PostgresTraderRealtimeAuthenticator(database, runtime, clock, {
-    secret: config.auth.trader.secret,
-    issuer: config.auth.issuer,
-    audience: config.auth.trader.audience,
-  }),
+  authenticator: new TraderRealtimeTicketAuthenticator(
+    new ApiRealtimeTicketVerifier({
+      apiBaseUrl: config.internal.apiBaseUrl,
+      authSecret: config.internal.authSecret,
+      requestTimeoutMilliseconds: config.internal.requestTimeoutMilliseconds,
+    }),
+    runtime,
+  ),
   broadcaster: realtimeBroadcaster,
   symbolRegistry,
   path: config.realtime.path,
+  allowedOrigins: config.realtime.allowedOrigins,
   authTimeoutMilliseconds: config.realtime.authTimeoutMilliseconds,
   heartbeatIntervalMilliseconds: config.realtime.heartbeatIntervalMilliseconds,
   maximumInboundBytes: config.realtime.maximumInboundBytes,

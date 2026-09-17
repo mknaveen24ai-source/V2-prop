@@ -119,7 +119,7 @@ describe("Drizzle Challenge risk persistence against PostgreSQL", () => {
       await testDatabase.close();
       await testDatabase.destroy();
     }
-  });
+  }, 30_000);
 
   async function seedLifecycle(label: string): Promise<SeededLifecycle> {
     const productId = randomUUID();

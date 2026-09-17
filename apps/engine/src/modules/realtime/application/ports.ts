@@ -19,6 +19,10 @@ export interface TraderRealtimeAuthenticatorPort {
   authenticate(token: string): Promise<TraderRealtimeAuthentication>;
 }
 
+export interface TraderRealtimeTicketVerifierPort {
+  consume(ticket: string): Promise<Readonly<{ userId: string }>>;
+}
+
 export interface TraderRealtimeStateSourcePort {
   account(accountId: string): HydratedTradingAccount | undefined;
   riskFreshness(accountId: string): TraderRealtimeRiskFreshness;
@@ -31,11 +35,4 @@ export interface TraderRealtimeRuntimePort {
     getAccount(accountId: string): HydratedTradingAccount | undefined;
     accountIdsForUser(userId: string): readonly string[];
   }> | null;
-}
-
-export interface TraderRealtimeSessionQueryPort {
-  query<Row extends Record<string, unknown>>(
-    text: string,
-    parameters: readonly unknown[],
-  ): Promise<{ readonly rows: Row[] }>;
 }

@@ -8,6 +8,8 @@ import { RequestIdMiddleware } from "./platform/http/request-id.middleware.js";
 import { PlatformModule } from "./platform/platform.module.js";
 import { SupportModule } from "./modules/support/support.module.js";
 import { UsersModule } from "./modules/users/users.module.js";
+import { RealtimeAuthModule } from "./modules/realtime/realtime-auth.module.js";
+import { TradingModule } from "./modules/trading/trading.module.js";
 
 @Module({
   imports: [
@@ -17,6 +19,8 @@ import { UsersModule } from "./modules/users/users.module.js";
     ChallengeModule,
     SupportModule,
     UsersModule,
+    RealtimeAuthModule,
+    TradingModule,
   ],
   providers: [{ provide: APP_FILTER, useClass: ApiErrorFilter }],
 })

@@ -40,6 +40,7 @@ describe("Day 31 order domain", () => {
     ["zero stop loss", { ...validMarketOrder, stopLoss: "0" }],
     ["negative take profit", { ...validMarketOrder, takeProfit: "-1" }],
     ["excess scale", { ...validMarketOrder, requestedVolume: "0.000000001" }],
+    ["excess integer digits", { ...validMarketOrder, requestedVolume: "10000000000000000" }],
     ["empty command ID", { ...validMarketOrder, clientCommandId: "  " }],
   ])("rejects %s", (_label, command) => {
     expect(() => validatePlaceOrderCommand(command)).toThrow();

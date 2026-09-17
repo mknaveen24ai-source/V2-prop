@@ -65,6 +65,9 @@ const localTraderSecret = "bG9jYWwtb25seS10cmFkZXItc2lnbmluZy1rZXktdjIhIQ==";
 const localAdminSecret = "bG9jYWwtb25seS1hZG1pbi1zaWduaW5nLWtleS12MiEhISE=";
 const localSupportSecret = "bG9jYWwtb25seS1zdXBwb3J0LXNpZ25pbmcta2V5LXYyISE=";
 const localTotpEncryptionKey = "bG9jYWwtb25seS1hZG1pbi10b3RwLWtleS12MiEhISE=";
+const localInternalServiceSecret = "bG9jYWwtb25seS1pbnRlcm5hbC1zZXJ2aWNlLWtleS12MSEh";
+const localEngineInternalUrl = "http://127.0.0.1:4100";
+const localApiInternalUrl = "http://127.0.0.1:4000/api/v1";
 const canonicalBase64 = /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/;
 
 function decodeCanonicalBase64(value: string): Buffer | null {
@@ -95,6 +98,10 @@ const apiEnvironmentSchema = infrastructureEnvironmentSchema
     TRADER_JWT_AUDIENCE: z.string().min(1).default("propfirm-v2-trader"),
     ADMIN_JWT_AUDIENCE: z.string().min(1).default("propfirm-v2-admin"),
     SUPPORT_JWT_AUDIENCE: z.string().min(1).default("propfirm-v2-support"),
+    ENGINE_INTERNAL_URL: urlSchema.default(localEngineInternalUrl),
+    INTERNAL_SERVICE_AUTH_SECRET: z.string().default(localInternalServiceSecret),
+    INTERNAL_REQUEST_TIMEOUT_MS: positiveMilliseconds.max(10_000).default(2_000),
+    REALTIME_TICKET_TTL_SECONDS: positiveSeconds.max(60).default(30),
     TRADER_ACCESS_TTL_SECONDS: positiveSeconds.default(900),
     TRADER_SESSION_TTL_SECONDS: positiveSeconds.default(2_592_000),
     ADMIN_ACCESS_TTL_SECONDS: positiveSeconds.default(300),
@@ -131,6 +138,7 @@ const apiEnvironmentSchema = infrastructureEnvironmentSchema
     const adminKey = decodeCanonicalBase64(value.ADMIN_JWT_SECRET);
     const supportKey = decodeCanonicalBase64(value.SUPPORT_JWT_SECRET);
     const encryptionKey = decodeCanonicalBase64(value.ADMIN_TOTP_ENCRYPTION_KEY);
+    const internalServiceKey = decodeCanonicalBase64(value.INTERNAL_SERVICE_AUTH_SECRET);
     if (
       traderKey === null ||
       traderKey.length < 32 ||
@@ -193,6 +201,17 @@ const apiEnvironmentSchema = infrastructureEnvironmentSchema
         message: "Admin TOTP encryption key must be canonical base64 with 32 strong bytes",
       });
     }
+    if (
+      internalServiceKey === null ||
+      internalServiceKey.length < 32 ||
+      isObviousWeakKey(value.INTERNAL_SERVICE_AUTH_SECRET, internalServiceKey)
+    ) {
+      context.addIssue({
+        code: "custom",
+        path: ["INTERNAL_SERVICE_AUTH_SECRET"],
+        message: "Internal service secret must be canonical base64 with at least 32 strong bytes",
+      });
+    }
     if (value.TRADER_JWT_AUDIENCE === value.ADMIN_JWT_AUDIENCE) {
       context.addIssue({
         code: "custom",
@@ -246,6 +265,17 @@ const apiEnvironmentSchema = infrastructureEnvironmentSchema
         code: "custom",
         path: ["authentication"],
         message: "Production authentication secrets must be explicitly configured",
+      });
+    }
+    if (
+      value.APP_ENV === "production" &&
+      (value.INTERNAL_SERVICE_AUTH_SECRET === localInternalServiceSecret ||
+        value.ENGINE_INTERNAL_URL === localEngineInternalUrl)
+    ) {
+      context.addIssue({
+        code: "custom",
+        path: ["internalServices"],
+        message: "Production internal service authentication and routing must be explicit",
       });
     }
     if (value.APP_ENV === "production" && value.PAYMENT_PROVIDER === "mock") {
@@ -310,6 +340,10 @@ const engineEnvironmentSchema = infrastructureEnvironmentSchema
     TRADER_JWT_SECRET: z.string().default(localTraderSecret),
     AUTH_JWT_ISSUER: z.string().min(1).default("propfirm-v2"),
     TRADER_JWT_AUDIENCE: z.string().min(1).default("propfirm-v2-trader"),
+    CORS_ALLOWED_ORIGINS: z.string().default("http://localhost:3000,http://localhost:3001"),
+    API_INTERNAL_URL: urlSchema.default(localApiInternalUrl),
+    INTERNAL_SERVICE_AUTH_SECRET: z.string().default(localInternalServiceSecret),
+    INTERNAL_REQUEST_TIMEOUT_MS: positiveMilliseconds.max(10_000).default(2_000),
     REALTIME_AUTH_TIMEOUT_MS: positiveMilliseconds.default(5_000),
     REALTIME_HEARTBEAT_INTERVAL_MS: positiveMilliseconds.default(30_000),
     REALTIME_MAX_INBOUND_BYTES: z.coerce.number().int().positive().max(1_048_576).default(16_384),
@@ -351,6 +385,7 @@ const engineEnvironmentSchema = infrastructureEnvironmentSchema
   })
   .superRefine((value, context) => {
     const traderKey = decodeCanonicalBase64(value.TRADER_JWT_SECRET);
+    const internalServiceKey = decodeCanonicalBase64(value.INTERNAL_SERVICE_AUTH_SECRET);
     if (
       traderKey === null ||
       traderKey.length < 32 ||
@@ -367,6 +402,28 @@ const engineEnvironmentSchema = infrastructureEnvironmentSchema
         code: "custom",
         path: ["TRADER_JWT_SECRET"],
         message: "Production trader JWT secret must be explicitly configured",
+      });
+    }
+    if (
+      internalServiceKey === null ||
+      internalServiceKey.length < 32 ||
+      isObviousWeakKey(value.INTERNAL_SERVICE_AUTH_SECRET, internalServiceKey)
+    ) {
+      context.addIssue({
+        code: "custom",
+        path: ["INTERNAL_SERVICE_AUTH_SECRET"],
+        message: "Internal service secret must be canonical base64 with at least 32 strong bytes",
+      });
+    }
+    if (
+      value.APP_ENV === "production" &&
+      (value.INTERNAL_SERVICE_AUTH_SECRET === localInternalServiceSecret ||
+        value.API_INTERNAL_URL === localApiInternalUrl)
+    ) {
+      context.addIssue({
+        code: "custom",
+        path: ["internalServices"],
+        message: "Production internal service authentication and routing must be explicit",
       });
     }
     if (value.APP_ENV === "production" && value.ENGINE_INSTANCE_ID === "engine-local") {
@@ -454,6 +511,12 @@ export interface ApiConfig extends RuntimeConfig, InfrastructureConfig {
   readonly brokerTimeZone: string;
   readonly corsAllowedOrigins: readonly string[];
   readonly cookies: Readonly<{ secure: boolean; csrfCookieName: string }>;
+  readonly internal: Readonly<{
+    engineBaseUrl: string;
+    authSecret: string;
+    requestTimeoutMilliseconds: number;
+  }>;
+  readonly realtime: Readonly<{ ticketTtlSeconds: number }>;
   readonly auth: Readonly<{
     issuer: string;
     trader: Readonly<{
@@ -507,12 +570,18 @@ export interface EngineConfig extends RuntimeConfig, InfrastructureConfig {
   readonly instanceId: string;
   readonly ownershipMode: "SINGLE";
   readonly brokerTimeZone: string;
+  readonly internal: Readonly<{
+    apiBaseUrl: string;
+    authSecret: string;
+    requestTimeoutMilliseconds: number;
+  }>;
   readonly auth: Readonly<{
     issuer: string;
     trader: Readonly<{ secret: string; audience: string }>;
   }>;
   readonly realtime: Readonly<{
     path: "/realtime";
+    allowedOrigins: readonly string[];
     authTimeoutMilliseconds: number;
     heartbeatIntervalMilliseconds: number;
     maximumInboundBytes: number;
@@ -594,6 +663,12 @@ export function loadApiConfig(environment?: RawEnvironment): ApiConfig {
           : parsed.COOKIE_SECURE === "true",
       csrfCookieName: parsed.CSRF_COOKIE_NAME,
     }),
+    internal: Object.freeze({
+      engineBaseUrl: parsed.ENGINE_INTERNAL_URL.replace(/\/$/, ""),
+      authSecret: parsed.INTERNAL_SERVICE_AUTH_SECRET,
+      requestTimeoutMilliseconds: parsed.INTERNAL_REQUEST_TIMEOUT_MS,
+    }),
+    realtime: Object.freeze({ ticketTtlSeconds: parsed.REALTIME_TICKET_TTL_SECONDS }),
     auth: Object.freeze({
       issuer: parsed.AUTH_JWT_ISSUER,
       trader: Object.freeze({
@@ -669,6 +744,11 @@ export function loadEngineConfig(environment?: RawEnvironment): EngineConfig {
     instanceId: parsed.ENGINE_INSTANCE_ID,
     ownershipMode: parsed.ENGINE_OWNERSHIP_MODE,
     brokerTimeZone: parsed.BROKER_TIME_ZONE ?? "UTC",
+    internal: Object.freeze({
+      apiBaseUrl: parsed.API_INTERNAL_URL.replace(/\/$/, ""),
+      authSecret: parsed.INTERNAL_SERVICE_AUTH_SECRET,
+      requestTimeoutMilliseconds: parsed.INTERNAL_REQUEST_TIMEOUT_MS,
+    }),
     auth: Object.freeze({
       issuer: parsed.AUTH_JWT_ISSUER,
       trader: Object.freeze({
@@ -678,6 +758,11 @@ export function loadEngineConfig(environment?: RawEnvironment): EngineConfig {
     }),
     realtime: Object.freeze({
       path: "/realtime",
+      allowedOrigins: Object.freeze(
+        parsed.CORS_ALLOWED_ORIGINS.split(",")
+          .map((origin) => origin.trim())
+          .filter((origin) => origin.length > 0),
+      ),
       authTimeoutMilliseconds: parsed.REALTIME_AUTH_TIMEOUT_MS,
       heartbeatIntervalMilliseconds: parsed.REALTIME_HEARTBEAT_INTERVAL_MS,
       maximumInboundBytes: parsed.REALTIME_MAX_INBOUND_BYTES,

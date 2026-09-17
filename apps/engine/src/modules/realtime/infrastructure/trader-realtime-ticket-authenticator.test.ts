@@ -1,0 +1,76 @@
+import { describe, expect, it } from "vitest";
+import { createHydratedAccountFixture } from "../../runtime/domain/engine-hot-state.fixture.js";
+import { EngineHotState } from "../../runtime/domain/index.js";
+import { TraderRealtimeTicketAuthenticator } from "./trader-realtime-ticket-authenticator.js";
+
+const USER_ID = "20000000-0000-4000-8000-000000000001";
+
+function harness() {
+  let ready = true;
+  const owner = { ...createHydratedAccountFixture("account-1"), userId: USER_ID };
+  const other = {
+    ...createHydratedAccountFixture("account-2"),
+    userId: "30000000-0000-4000-8000-000000000001",
+  };
+  const hotState = new EngineHotState({ accounts: [owner, other], hydratedAt: new Date() });
+  const consumed = new Set<string>();
+  let consumeCount = 0;
+  const authenticator = new TraderRealtimeTicketAuthenticator(
+    {
+      consume(ticket) {
+        consumeCount += 1;
+        if (ticket !== "valid-ticket" || consumed.has(ticket)) {
+          return Promise.reject(new Error("ticket rejected"));
+        }
+        consumed.add(ticket);
+        return Promise.resolve({ userId: USER_ID });
+      },
+    },
+    { status: () => ({ ready }), hotState },
+  );
+  return {
+    authenticator,
+    consumeCount: () => consumeCount,
+    setReady: (value: boolean) => {
+      ready = value;
+    },
+  };
+}
+
+describe("TraderRealtimeTicketAuthenticator", () => {
+  it("consumes a valid ticket and derives only the trader's Engine-owned accounts", async () => {
+    const test = harness();
+
+    await expect(test.authenticator.authenticate("valid-ticket")).resolves.toEqual({
+      userId: USER_ID,
+      accountIds: ["account-1"],
+    });
+  });
+
+  it("rejects ticket replay", async () => {
+    const test = harness();
+
+    await expect(test.authenticator.authenticate("valid-ticket")).resolves.toBeDefined();
+    await expect(test.authenticator.authenticate("valid-ticket")).rejects.toMatchObject({
+      code: "TRADER_REALTIME_AUTH_FAILED",
+    });
+  });
+
+  it("fails closed without consuming a ticket while authoritative Engine state is unavailable", async () => {
+    const test = harness();
+    test.setReady(false);
+
+    await expect(test.authenticator.authenticate("valid-ticket")).rejects.toMatchObject({
+      code: "TRADER_REALTIME_AUTH_FAILED",
+    });
+    expect(test.consumeCount()).toBe(0);
+  });
+
+  it("rejects invalid or expired tickets returned by the API verifier", async () => {
+    const test = harness();
+
+    await expect(test.authenticator.authenticate("expired-ticket")).rejects.toMatchObject({
+      code: "TRADER_REALTIME_AUTH_FAILED",
+    });
+  });
+});

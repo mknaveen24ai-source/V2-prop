@@ -1,0 +1,141 @@
+import { Body, Controller, Get, Headers, HttpCode, Param, Post, Query, Req } from "@nestjs/common";
+import { loadApiConfig } from "@propfirm/config/server";
+import { z } from "zod";
+import { ZodValidationPipe } from "../../../platform/http/zod-validation.pipe.js";
+import { AUTH_COOKIES } from "../../../platform/security/auth-surface.js";
+import { assertCsrf } from "../../../platform/security/origin-csrf.js";
+import { headerValue, parseCookies, type BrowserRequest } from "../../auth/shared/index.js";
+import { TraderAuthService } from "../../auth/trader/index.js";
+import { TradingService } from "../application/trading.service.js";
+import {
+  orderListQuerySchema,
+  placeOrderSchema,
+  publicTradingAccountIdSchema,
+  type OrderListQuery,
+  type PlaceOrderRequest,
+} from "./trading.schemas.js";
+
+interface HttpRequest extends BrowserRequest {
+  readonly requestId?: string;
+}
+
+function envelope(request: HttpRequest, data: unknown) {
+  return Object.freeze({
+    data,
+    meta: Object.freeze({ requestId: request.requestId ?? "unknown" }),
+  });
+}
+
+@Controller("trading")
+export class TradingController {
+  private readonly config = loadApiConfig();
+
+  constructor(
+    private readonly trading: TradingService,
+    private readonly auth: TraderAuthService,
+  ) {}
+
+  private async principal(request: HttpRequest) {
+    const access = parseCookies(request.headers["cookie"])[AUTH_COOKIES.TRADER.access];
+    if (access === undefined) throw new Error("AUTHENTICATION_REQUIRED");
+    return this.auth.authenticate(access);
+  }
+
+  private assertMutation(request: HttpRequest): void {
+    const cookies = parseCookies(request.headers["cookie"]);
+    assertCsrf({
+      origin: headerValue(request.headers["origin"]),
+      allowedOrigins: this.config.corsAllowedOrigins,
+      cookieToken: cookies[this.config.cookies.csrfCookieName],
+      headerToken: headerValue(request.headers["x-csrf-token"]),
+    });
+  }
+
+  @Get("accounts")
+  async accounts(@Req() request: HttpRequest) {
+    const principal = await this.principal(request);
+    return envelope(request, await this.trading.listAccounts(principal.subjectId));
+  }
+
+  @Get("symbols")
+  async symbols(@Req() request: HttpRequest) {
+    await this.principal(request);
+    return envelope(request, this.trading.listSymbols());
+  }
+
+  @Get("accounts/:accountId/snapshot")
+  async snapshot(
+    @Param("accountId", new ZodValidationPipe(publicTradingAccountIdSchema)) accountId: string,
+    @Req() request: HttpRequest,
+  ) {
+    const principal = await this.principal(request);
+    return envelope(request, await this.trading.snapshot(principal.subjectId, accountId));
+  }
+
+  @Post("accounts/:accountId/orders")
+  @HttpCode(202)
+  async place(
+    @Param("accountId", new ZodValidationPipe(publicTradingAccountIdSchema)) accountId: string,
+    @Body(new ZodValidationPipe(placeOrderSchema)) input: PlaceOrderRequest,
+    @Headers("idempotency-key") idempotencyKey: string | undefined,
+    @Req() request: HttpRequest,
+  ) {
+    this.assertMutation(request);
+    const principal = await this.principal(request);
+    if (idempotencyKey === undefined || !/^[A-Za-z0-9._:-]{1,128}$/.test(idempotencyKey)) {
+      throw new Error("IDEMPOTENCY_KEY_REQUIRED");
+    }
+    return envelope(
+      request,
+      await this.trading.place({
+        userId: principal.subjectId,
+        publicAccountId: accountId,
+        clientCommandId: idempotencyKey,
+        orderType: input.orderType,
+        side: input.side,
+        symbol: input.symbol,
+        requestedVolume: input.requestedVolume,
+        ...(input.requestedPrice === undefined ? {} : { requestedPrice: input.requestedPrice }),
+        ...(input.stopLoss === undefined ? {} : { stopLoss: input.stopLoss }),
+        ...(input.takeProfit === undefined ? {} : { takeProfit: input.takeProfit }),
+      }),
+    );
+  }
+
+  @Get("accounts/:accountId/orders")
+  async orders(
+    @Param("accountId", new ZodValidationPipe(publicTradingAccountIdSchema)) accountId: string,
+    @Query(new ZodValidationPipe(orderListQuerySchema)) query: OrderListQuery,
+    @Req() request: HttpRequest,
+  ) {
+    const principal = await this.principal(request);
+    return envelope(
+      request,
+      await this.trading.listOrders(principal.subjectId, accountId, {
+        limit: query.limit,
+        ...(query.status === undefined ? {} : { status: query.status }),
+      }),
+    );
+  }
+
+  @Post("accounts/:accountId/orders/:orderId/cancel")
+  @HttpCode(200)
+  async cancel(
+    @Param("accountId", new ZodValidationPipe(publicTradingAccountIdSchema)) accountId: string,
+    @Param("orderId", new ZodValidationPipe(z.string().uuid())) orderId: string,
+    @Req() request: HttpRequest,
+  ) {
+    this.assertMutation(request);
+    const principal = await this.principal(request);
+    return envelope(request, await this.trading.cancel(principal.subjectId, accountId, orderId));
+  }
+
+  @Get("accounts/:accountId/positions")
+  async positions(
+    @Param("accountId", new ZodValidationPipe(publicTradingAccountIdSchema)) accountId: string,
+    @Req() request: HttpRequest,
+  ) {
+    const principal = await this.principal(request);
+    return envelope(request, await this.trading.listPositions(principal.subjectId, accountId));
+  }
+}

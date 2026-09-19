@@ -364,7 +364,7 @@ export function TradingTerminalRoute() {
             <div className="grid min-w-0 gap-3 md:grid-cols-[minmax(0,1fr)_18rem] lg:grid-cols-[minmax(0,1fr)_17rem]">
               <div
                 className={cn(
-                  "min-w-0 gap-3 md:flex md:flex-col lg:grid lg:grid-cols-[12rem_minmax(0,1fr)]",
+                  "min-w-0 grid-cols-[minmax(0,1fr)] gap-3 md:flex md:flex-col xl:grid xl:grid-cols-[12rem_minmax(0,1fr)]",
                   mobileSection === "market" ? "grid" : "hidden",
                 )}
               >
@@ -378,6 +378,7 @@ export function TradingTerminalRoute() {
                   entry={symbolEntry}
                   store={realtimeStore}
                   connection={connection.state}
+                  onHistoryError={normalizeSessionError}
                 />
               </div>
               <div className={cn("md:block", mobileSection === "trade" ? "block" : "hidden")}>

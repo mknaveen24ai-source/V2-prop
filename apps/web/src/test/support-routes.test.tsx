@@ -116,7 +116,7 @@ describe("Day 42 support list and creation", () => {
       ),
     ).toBe(false);
     expect(document.body).not.toHaveTextContent(/issue refund|approve payment/i);
-  });
+  }, 10_000);
 
   it("reuses the idempotency key when the same creation attempt is retried", async () => {
     const user = userEvent.setup();

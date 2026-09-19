@@ -18,6 +18,9 @@ function stableCode(value: unknown): string | null {
 
 function statusForCode(code: string): number {
   if (code === "RATE_LIMITED") return HttpStatus.TOO_MANY_REQUESTS;
+  if (code === "PROVIDER_TIMEOUT") return HttpStatus.GATEWAY_TIMEOUT;
+  if (code === "PROVIDER_UNAVAILABLE") return HttpStatus.BAD_GATEWAY;
+  if (code === "VALIDATION_FAILED") return HttpStatus.BAD_REQUEST;
   if (
     code === "SECURITY_COORDINATION_UNAVAILABLE" ||
     code === "ENGINE_UNAVAILABLE" ||

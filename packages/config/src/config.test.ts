@@ -27,6 +27,7 @@ const PRODUCTION_ENVIRONMENT = {
   API_INTERNAL_URL: "https://api.internal.example/api/v1",
   ADMIN_TOTP_ENCRYPTION_KEY: encoded("production-admin-totp-key-v1!!!!"),
   MARKET_DATA_PROVIDER: "biquote",
+  BIQUOTE_BASE_URL: "https://biquote.example.test",
   PAYMENT_PROVIDER: "btcpay",
   BTCPAY_URL: "https://payments.example.test",
   BTCPAY_STORE_ID: "production-store",
@@ -362,6 +363,7 @@ describe("typed runtime configuration", () => {
         APP_ENV: "production",
         NODE_ENV: "production",
         BROKER_TIME_ZONE: "America/New_York",
+        BIQUOTE_BASE_URL: "https://biquote.example.test",
       }),
     ).toThrow("Invalid api configuration: authentication");
   });

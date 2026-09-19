@@ -7,6 +7,17 @@ import { ThemeProvider } from "@propfirm/ui/theme";
 import { TradingTerminalRoute } from "../routes/trading-terminal-route";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
+vi.mock("lightweight-charts", () => ({
+  CandlestickSeries: {},
+  createChart: () => ({
+    addSeries: () => ({ setData: vi.fn(), update: vi.fn(), applyOptions: vi.fn() }),
+    applyOptions: vi.fn(),
+    resize: vi.fn(),
+    remove: vi.fn(),
+    timeScale: () => ({ fitContent: vi.fn() }),
+  }),
+}));
+
 const ACCOUNT_ID = "PF-TRADING-ACCOUNT-1042";
 const ORDER_ID = "10000000-0000-4000-8000-000000000001";
 
@@ -162,8 +173,11 @@ type MockRoute =
   Response | ((input: RequestInfo | URL, init?: RequestInit) => Response | Promise<Response>);
 
 function requestPath(input: RequestInfo | URL): string {
-  const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
-  return new URL(url, "https://web.example.test").pathname;
+  return new URL(requestUrl(input), "https://web.example.test").pathname;
+}
+
+function requestUrl(input: RequestInfo | URL): string {
+  return typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
 }
 
 function requestJson(init: RequestInit | undefined): unknown {
@@ -173,10 +187,33 @@ function requestJson(init: RequestInit | undefined): unknown {
 
 function installFetch(overrides: Readonly<Record<string, MockRoute>> = {}) {
   const accountBase = "/api/v1/trading/accounts/" + ACCOUNT_ID;
+  const history = (input: RequestInfo | URL) => {
+    const url = new URL(
+      typeof input === "string" ? input : input instanceof URL ? input.href : input.url,
+      "https://web.example.test",
+    );
+    const symbol = url.pathname.split("/").at(-2);
+    return success({
+      symbol,
+      interval: url.searchParams.get("interval"),
+      bars: [
+        {
+          openTime: "2026-09-18T07:00:00.000Z",
+          open: "1.1234",
+          high: "1.1245",
+          low: "1.123",
+          close: "1.1241",
+          isOpen: false,
+        },
+      ],
+    });
+  };
   const routes: Record<string, MockRoute> = {
     "GET /api/v1/me": success(trader),
     "GET /api/v1/trading/accounts": success([account]),
     "GET /api/v1/trading/symbols": success(symbols),
+    "GET /api/v1/trading/symbols/EURUSD/bars": history,
+    "GET /api/v1/trading/symbols/XAUUSD/bars": history,
     ["GET " + accountBase + "/snapshot"]: success(snapshot),
     ["GET " + accountBase + "/orders"]: success([pendingOrder]),
     ["GET " + accountBase + "/positions"]: success([position]),
@@ -269,6 +306,35 @@ beforeEach(() => {
 });
 
 describe("Day 44 trading terminal", () => {
+  it("loads 300 authoritative candles and changes the timeframe without changing live quotes", async () => {
+    const fetchSpy = installFetch();
+    renderTerminal();
+    await connectRealtime();
+    await screen.findByLabelText("Latest historical candle");
+    await waitFor(() =>
+      expect(screen.getByLabelText("Latest historical candle")).toHaveTextContent(
+        "EURUSD 1h. Candle opened",
+      ),
+    );
+    expect(
+      fetchSpy.mock.calls.some(([input]) =>
+        requestUrl(input).includes("/symbols/EURUSD/bars?interval=1h&limit=300"),
+      ),
+    ).toBe(true);
+    await userEvent.click(screen.getByRole("button", { name: "5m" }));
+    await waitFor(() =>
+      expect(screen.getByLabelText("Latest historical candle")).toHaveTextContent(
+        "EURUSD 5m. Candle opened",
+      ),
+    );
+    expect(
+      fetchSpy.mock.calls.some(([input]) =>
+        requestUrl(input).includes("/symbols/EURUSD/bars?interval=5m&limit=300"),
+      ),
+    ).toBe(true);
+    expect(screen.getAllByText("1.12345678").length).toBeGreaterThan(0);
+  });
+
   it("renders the authenticated loading state without fake trading values", () => {
     installFetch({ "GET /api/v1/me": () => new Promise<Response>(() => undefined) });
     renderTerminal();

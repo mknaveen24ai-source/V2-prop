@@ -1,4 +1,4 @@
-import { EXPECTED_CANONICAL_SYMBOLS } from "@propfirm/providers";
+import { EXPECTED_CANONICAL_SYMBOLS, HISTORICAL_BAR_INTERVALS } from "@propfirm/providers";
 import { z } from "zod";
 
 const decimalString = z
@@ -60,3 +60,12 @@ export const orderListQuerySchema = z
 
 export type PlaceOrderRequest = z.infer<typeof placeOrderSchema>;
 export type OrderListQuery = z.infer<typeof orderListQuerySchema>;
+
+export const historicalSymbolSchema = z.enum(EXPECTED_CANONICAL_SYMBOLS);
+export const historicalBarsQuerySchema = z
+  .object({
+    interval: z.enum(HISTORICAL_BAR_INTERVALS).default("1h"),
+    limit: z.coerce.number().int().min(1).max(1000).default(300),
+  })
+  .strict();
+export type HistoricalBarsRequestQuery = z.infer<typeof historicalBarsQuerySchema>;

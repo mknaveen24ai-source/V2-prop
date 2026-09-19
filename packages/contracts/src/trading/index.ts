@@ -30,6 +30,23 @@ export type CanonicalTradingSymbol =
   | "FRA40"
   | "AUS200";
 
+export type HistoricalBarInterval = "1m" | "5m" | "15m" | "30m" | "1h" | "4h" | "1d";
+
+export interface TraderHistoricalBar {
+  readonly openTime: string;
+  readonly open: string;
+  readonly high: string;
+  readonly low: string;
+  readonly close: string;
+  readonly isOpen: boolean;
+}
+
+export interface TraderHistoricalBars {
+  readonly symbol: CanonicalTradingSymbol;
+  readonly interval: HistoricalBarInterval;
+  readonly bars: readonly TraderHistoricalBar[];
+}
+
 export type TraderOrderType = "MARKET" | "LIMIT" | "STOP";
 export type TraderOrderSide = "BUY" | "SELL";
 export type TraderOrderStatus =
@@ -202,6 +219,8 @@ export type TraderRealtimeServerFrame =
 export const TRADER_TRADING_API = Object.freeze({
   accounts: "/api/v1/trading/accounts",
   symbols: "/api/v1/trading/symbols",
+  bars: (symbol: CanonicalTradingSymbol) =>
+    `/api/v1/trading/symbols/${encodeURIComponent(symbol)}/bars`,
   realtimeTicket: "/api/v1/realtime/ticket",
   websocket: "/realtime",
   snapshot: (publicAccountId: string) =>

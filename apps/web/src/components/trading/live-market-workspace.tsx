@@ -1,11 +1,14 @@
 import { Clock3Icon, RadioTowerIcon } from "lucide-react";
-import type { TraderSymbolCatalogEntry } from "@propfirm/contracts/trading";
+import * as React from "react";
+import type { HistoricalBarInterval, TraderSymbolCatalogEntry } from "@propfirm/contracts/trading";
 import { Badge } from "@propfirm/ui/components/badge";
 import { Card, CardContent, CardHeader, CardTitle } from "@propfirm/ui/components/card";
 import { useTradingQuote } from "../../hooks/use-trading-realtime";
 import { formatDecimalForDisplay } from "../../lib/decimal-display";
 import { formatDateTime } from "../../lib/date-display";
 import type { TradingConnectionState, TradingRealtimeStore } from "../../lib/trading-realtime";
+import { HistoricalChartPane } from "./historical-chart-pane";
+import { TimeframeSelector } from "./timeframe-selector";
 
 function QuoteValue({
   label,
@@ -28,14 +31,17 @@ export function LiveMarketWorkspace({
   entry,
   store,
   connection,
+  onHistoryError,
 }: {
   readonly entry: TraderSymbolCatalogEntry;
   readonly store: TradingRealtimeStore;
   readonly connection: TradingConnectionState;
+  readonly onHistoryError: (error: unknown) => void;
 }) {
   const quote = useTradingQuote(store, entry.symbol);
+  const [interval, setInterval] = React.useState<HistoricalBarInterval>("1h");
   return (
-    <Card className="min-h-0 gap-4 py-4">
+    <Card className="min-h-0 min-w-0 gap-4 py-4">
       <CardHeader className="terminal-instrument-rail gap-1 px-4">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div>
@@ -51,6 +57,21 @@ export function LiveMarketWorkspace({
         </div>
       </CardHeader>
       <CardContent className="flex flex-col gap-4 px-4">
+        <div className="min-w-0 border-b border-border pb-4">
+          <div className="mb-2 flex flex-wrap items-baseline justify-between gap-1">
+            <h3 className="text-sm font-semibold">Historical candles</h3>
+            <span className="text-caption text-muted-foreground">BiQuote history</span>
+          </div>
+          <TimeframeSelector value={interval} onChange={setInterval} />
+          <div className="mt-3">
+            <HistoricalChartPane
+              key={`${entry.symbol}:${interval}`}
+              symbol={entry.symbol}
+              interval={interval}
+              onError={onHistoryError}
+            />
+          </div>
+        </div>
         <dl className="grid grid-cols-2 gap-2">
           <QuoteValue label="Bid" value={quote?.bid} />
           <QuoteValue label="Ask" value={quote?.ask} />

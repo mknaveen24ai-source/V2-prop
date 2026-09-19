@@ -89,6 +89,7 @@ const EXPECTED_AUTH_ROUTES = [
   "/api/v1/trading/accounts/{accountId}/positions",
   "/api/v1/trading/accounts/{accountId}/snapshot",
   "/api/v1/trading/symbols",
+  "/api/v1/trading/symbols/{symbol}/bars",
   "/api/v1/webhooks/payments/btcpay",
 ];
 

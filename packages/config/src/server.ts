@@ -124,6 +124,10 @@ const apiEnvironmentSchema = infrastructureEnvironmentSchema
     ADMIN_TOTP_ENCRYPTION_KEY: z.string().default(localTotpEncryptionKey),
     AUTH_RATE_LIMIT_WINDOW_SECONDS: positiveSeconds.default(60),
     AUTH_RATE_LIMIT_MAX_ATTEMPTS: z.coerce.number().int().positive().default(10),
+    BIQUOTE_BASE_URL: urlSchema.optional(),
+    BIQUOTE_HISTORY_REQUEST_TIMEOUT_MS: positiveMilliseconds.max(10_000).default(5_000),
+    TRADING_HISTORY_RATE_LIMIT_WINDOW_SECONDS: positiveSeconds.default(60),
+    TRADING_HISTORY_RATE_LIMIT_MAX_ATTEMPTS: z.coerce.number().int().positive().default(60),
     PAYMENT_PROVIDER: z.enum(["mock", "btcpay"]).default("mock"),
     BTCPAY_URL: urlSchema.optional(),
     BTCPAY_STORE_ID: z.string().trim().min(1).optional(),
@@ -241,6 +245,13 @@ const apiEnvironmentSchema = infrastructureEnvironmentSchema
         code: "custom",
         path: ["BROKER_TIME_ZONE"],
         message: "Production requires an explicit broker IANA timezone",
+      });
+    }
+    if (value.APP_ENV === "production" && value.BIQUOTE_BASE_URL === undefined) {
+      context.addIssue({
+        code: "custom",
+        path: ["BIQUOTE_BASE_URL"],
+        message: "Production requires an explicit BiQuote history URL",
       });
     }
     if (value.BROKER_TIME_ZONE !== undefined) {
@@ -517,6 +528,11 @@ export interface ApiConfig extends RuntimeConfig, InfrastructureConfig {
     requestTimeoutMilliseconds: number;
   }>;
   readonly realtime: Readonly<{ ticketTtlSeconds: number }>;
+  readonly history: Readonly<{
+    baseUrl: string;
+    requestTimeoutMilliseconds: number;
+    rateLimit: Readonly<{ windowSeconds: number; maxAttempts: number }>;
+  }>;
   readonly auth: Readonly<{
     issuer: string;
     trader: Readonly<{
@@ -669,6 +685,14 @@ export function loadApiConfig(environment?: RawEnvironment): ApiConfig {
       requestTimeoutMilliseconds: parsed.INTERNAL_REQUEST_TIMEOUT_MS,
     }),
     realtime: Object.freeze({ ticketTtlSeconds: parsed.REALTIME_TICKET_TTL_SECONDS }),
+    history: Object.freeze({
+      baseUrl: (parsed.BIQUOTE_BASE_URL ?? "https://biquote.io").replace(/\/$/, ""),
+      requestTimeoutMilliseconds: parsed.BIQUOTE_HISTORY_REQUEST_TIMEOUT_MS,
+      rateLimit: Object.freeze({
+        windowSeconds: parsed.TRADING_HISTORY_RATE_LIMIT_WINDOW_SECONDS,
+        maxAttempts: parsed.TRADING_HISTORY_RATE_LIMIT_MAX_ATTEMPTS,
+      }),
+    }),
     auth: Object.freeze({
       issuer: parsed.AUTH_JWT_ISSUER,
       trader: Object.freeze({

@@ -21,32 +21,47 @@ interface PublicHeaderProps {
 }
 
 const publicLinks = [
-  ["Challenges", "#challenges"],
+  ["Programs", "#programs"],
   ["Platform", "#platform"],
-  ["How it works", "#how-it-works"],
-  ["Support", "#support"],
+  ["Rules", "#rules"],
+  ["About", "#about"],
+  ["FAQ", "#faq"],
 ] as const;
 
 export function PublicHeader({ variant = "landing" }: PublicHeaderProps) {
   const isAuth = variant === "auth";
 
   return (
-    <header className="sticky top-0 z-40 border-b border-border bg-background">
-      <ContentContainer className="flex h-16 items-center justify-between gap-3">
+    <header
+      className={
+        isAuth ? "sticky top-0 z-40 border-b border-border bg-background" : "landing-header"
+      }
+    >
+      <ContentContainer
+        className={cn(
+          "flex items-center justify-between gap-3",
+          isAuth ? "h-16" : "landing-header-inner",
+        )}
+      >
         <Brand />
 
         {isAuth ? null : (
-          <nav aria-label="Public navigation" className="hidden items-center gap-1 lg:flex">
+          <nav
+            aria-label="Public navigation"
+            className="landing-desktop-nav hidden items-center gap-1 lg:flex"
+          >
             {publicLinks.map(([label, href]) => (
-              <Button key={href} asChild variant="ghost" size="sm">
-                <a href={href}>{label}</a>
-              </Button>
+              <a key={href} className="landing-nav-link" href={href}>
+                {label}
+              </a>
             ))}
           </nav>
         )}
 
         <div className="flex items-center gap-1">
-          <ThemeToggle />
+          <span className={isAuth ? "" : "landing-theme-control"}>
+            <ThemeToggle />
+          </span>
           {isAuth ? (
             <Button asChild variant="outline" className="hidden sm:inline-flex">
               <Link to="/">
@@ -56,15 +71,12 @@ export function PublicHeader({ variant = "landing" }: PublicHeaderProps) {
             </Button>
           ) : (
             <>
-              <Button asChild variant="ghost" className="hidden sm:inline-flex">
-                <Link to="/login">Log in</Link>
-              </Button>
-              <Button asChild className="hidden sm:inline-flex">
-                <Link to="/register">
-                  Get started
-                  <ArrowRightIcon data-icon="inline-end" aria-hidden="true" />
-                </Link>
-              </Button>
+              <Link to="/login" className="landing-login hidden sm:inline-flex">
+                Log in
+              </Link>
+              <a href="#programs" className="landing-header-cta hidden sm:inline-flex">
+                View Programs <ArrowRightIcon aria-hidden="true" />
+              </a>
 
               <Sheet>
                 <SheetTrigger asChild>
@@ -72,7 +84,7 @@ export function PublicHeader({ variant = "landing" }: PublicHeaderProps) {
                     type="button"
                     size="icon"
                     variant="outline"
-                    className="lg:hidden"
+                    className="landing-menu-trigger lg:hidden"
                     aria-label="Open navigation"
                   >
                     <MenuIcon aria-hidden="true" />
@@ -90,7 +102,7 @@ export function PublicHeader({ variant = "landing" }: PublicHeaderProps) {
                       <SheetClose key={href} asChild>
                         <a
                           href={href}
-                          className="flex min-h-11 items-center rounded-md px-3 text-sm font-semibold text-foreground-secondary outline-none transition-[color,background-color] duration-150 hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+                          className="flex min-h-11 items-center px-3 text-base font-semibold text-foreground-secondary outline-none transition-colors hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
                         >
                           {label}
                         </a>
@@ -107,10 +119,10 @@ export function PublicHeader({ variant = "landing" }: PublicHeaderProps) {
                       </Link>
                     </SheetClose>
                     <SheetClose asChild>
-                      <Link to="/register" className={cn(buttonVariants(), "w-full")}>
-                        Get started
+                      <a href="#programs" className={cn(buttonVariants(), "w-full")}>
+                        View Programs
                         <ArrowRightIcon data-icon="inline-end" aria-hidden="true" />
-                      </Link>
+                      </a>
                     </SheetClose>
                   </SheetFooter>
                 </SheetContent>

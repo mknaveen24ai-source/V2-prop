@@ -54,24 +54,23 @@ describe("public landing", () => {
 
     renderLanding();
 
-    expect(
-      screen.getByRole("heading", { level: 1, name: "Trade the plan. See every limit." }),
-    ).toBeInTheDocument();
+    expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent(
+      "A HIGHERSTANDARDFOR TRADERS.",
+    );
     expect(screen.getByRole("navigation", { name: "Public navigation" })).toBeInTheDocument();
     expect(
       within(screen.getByRole("banner")).getByRole("link", { name: "PIPZORA home" }),
     ).toHaveTextContent("PIPZORA");
-    expect(screen.getByRole("link", { name: "Explore challenges" })).toHaveAttribute(
-      "href",
-      "#challenges",
-    );
     expect(
-      screen.getByRole("heading", { level: 2, name: /live challenge catalog/i }),
+      within(screen.getByRole("banner")).getByRole("link", { name: "View Programs" }),
+    ).toHaveAttribute("href", "#programs");
+    expect(
+      screen.getByRole("heading", { level: 2, name: /find your starting point/i }),
     ).toBeInTheDocument();
     const footer = screen.getByRole("contentinfo");
     expect(within(footer).getByRole("link", { name: "PIPZORA home" })).toHaveTextContent("PIPZORA");
-    expect(footer).toHaveTextContent("FUND TRADERS FURTHER");
-    expect(document.title).toBe("PIPZORA — Fund Traders Further");
+    expect(footer).toHaveTextContent("Clear objectives.");
+    expect(document.title).toBe("PIPZORA — A Higher Standard for Traders");
     expect(document.body).not.toHaveTextContent(/[®™]/);
     await screen.findByText("No challenges are currently available");
   });
@@ -91,6 +90,23 @@ describe("public landing", () => {
       screen.getByRole("navigation", { name: "Mobile public navigation" }),
     ).toBeInTheDocument();
     expect(screen.getByRole("heading", { name: "Navigate PIPZORA" })).toBeInTheDocument();
+  });
+
+  it("expands a factual FAQ answer and exposes its state", async () => {
+    const user = userEvent.setup();
+    vi.stubGlobal(
+      "fetch",
+      vi
+        .fn<typeof fetch>()
+        .mockResolvedValue(jsonResponse({ data: [], meta: { requestId: "faq" } })),
+    );
+    renderLanding();
+
+    const question = screen.getByRole("button", { name: "Where can I see the loss limits?" });
+    expect(question).toHaveAttribute("aria-expanded", "false");
+    await user.click(question);
+    expect(question).toHaveAttribute("aria-expanded", "true");
+    expect(screen.getByText(/daily loss and maximum drawdown limits/i)).toBeVisible();
   });
 
   it("keeps the landing compatible with dark and light themes", async () => {

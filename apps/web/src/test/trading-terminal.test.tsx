@@ -1,0 +1,795 @@
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { MemoryRouter, Route, Routes } from "react-router-dom";
+import type { TraderRealtimeServerFrame } from "@propfirm/contracts/trading";
+import { TooltipProvider } from "@propfirm/ui/components/tooltip";
+import { ThemeProvider } from "@propfirm/ui/theme";
+import { TradingTerminalRoute } from "../routes/trading-terminal-route";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+const ACCOUNT_ID = "PF-TRADING-ACCOUNT-1042";
+const ORDER_ID = "10000000-0000-4000-8000-000000000001";
+
+const trader = Object.freeze({
+  displayNumber: "1042",
+  email: "avery@example.test",
+  status: "ACTIVE",
+  profile: { firstName: "Avery", lastName: "Stone", countryCode: "IN" },
+  accountSummary: {
+    tradingAccounts: 1,
+    activeChallenges: 1,
+    fundedAccounts: 0,
+    openSupportTickets: 0,
+  },
+});
+
+const account = Object.freeze({
+  publicAccountId: ACCOUNT_ID,
+  purpose: "CHALLENGE",
+  status: "ACTIVE",
+  currency: "USD",
+  accountSize: "100000.00000000",
+  context: {
+    kind: "CHALLENGE",
+    challengeId: "20000000-0000-4000-8000-000000000001",
+    challengeType: "TWO_STEP",
+    challengeStatus: "ACTIVE",
+    phaseNumber: 1,
+    attemptNumber: 1,
+  },
+  capabilities: {
+    orderTypes: ["MARKET", "LIMIT", "STOP"],
+    cancelPendingOrder: true,
+    closePosition: false,
+    partialClose: false,
+  },
+});
+
+const symbols = Object.freeze([
+  {
+    symbol: "EURUSD",
+    assetClass: "FOREX",
+    enabled: true,
+    orderTypes: ["MARKET", "LIMIT", "STOP"],
+  },
+  {
+    symbol: "XAUUSD",
+    assetClass: "METAL",
+    enabled: true,
+    orderTypes: ["MARKET", "LIMIT", "STOP"],
+  },
+]);
+
+const snapshot = Object.freeze({
+  publicAccountId: ACCOUNT_ID,
+  purpose: "CHALLENGE",
+  status: "ACTIVE",
+  currency: "USD",
+  accountSize: "100000.00000000",
+  balance: "100000.00000000",
+  realizedPnl: "0.00000000",
+  riskAvailability: "UNAVAILABLE",
+  riskAsOf: null,
+  equity: null,
+  floatingPnl: null,
+  usedMargin: null,
+  freeMargin: null,
+});
+
+const pendingOrder = Object.freeze({
+  id: ORDER_ID,
+  clientCommandId: "pending-command",
+  orderType: "LIMIT",
+  side: "BUY",
+  symbol: "EURUSD",
+  requestedVolume: "1.00000000",
+  requestedPrice: "1.12000000",
+  stopLoss: null,
+  takeProfit: null,
+  status: "PENDING",
+  createdAt: "2026-09-18T08:00:00.000Z",
+  activatedAt: null,
+  triggeredAt: null,
+  filledAt: null,
+  cancelledAt: null,
+  rejectedAt: null,
+  rejectionCode: null,
+  version: "1",
+});
+
+const acceptedOrder = Object.freeze({
+  ...pendingOrder,
+  clientCommandId: "00000000-0000-4000-8000-000000000001",
+  orderType: "MARKET",
+  requestedPrice: null,
+  status: "ACCEPTED",
+  activatedAt: "2026-09-18T08:01:00.000Z",
+});
+
+const position = Object.freeze({
+  id: "30000000-0000-4000-8000-000000000001",
+  symbol: "EURUSD",
+  side: "BUY",
+  initialVolume: "1.00000000",
+  openVolume: "1.00000000",
+  entryPrice: "1.12100000",
+  requiredMargin: "100.00000000",
+  stopLoss: null,
+  takeProfit: null,
+  openedAt: "2026-09-18T08:02:00.000Z",
+  status: "OPEN",
+  version: "1",
+});
+
+const realtimeAccount = Object.freeze({
+  publicAccountId: ACCOUNT_ID,
+  status: "ACTIVE",
+  balance: "100000.00000000",
+  riskAvailability: "AVAILABLE",
+  riskAsOf: "2026-09-18T08:03:00.000Z",
+  equity: "100010.00000000",
+  floatingPnl: "10.00000000",
+  usedMargin: "100.00000000",
+  freeMargin: "99910.00000000",
+});
+
+const quote = Object.freeze({
+  symbol: "EURUSD",
+  bid: "1.12345678",
+  ask: "1.12355678",
+  providerTimestamp: "2026-09-18T08:03:00.000Z",
+  engineTimestamp: "2026-09-18T08:03:00.010Z",
+  sequence: "84",
+});
+
+function success(data: unknown): Response {
+  return new Response(JSON.stringify({ data, meta: { requestId: "day44-test" } }), {
+    headers: { "content-type": "application/json" },
+  });
+}
+
+function failure(status: number, code: string): Response {
+  return new Response(
+    JSON.stringify({
+      error: { code, message: "Request failed" },
+      meta: { requestId: "error" },
+    }),
+    { status, headers: { "content-type": "application/json" } },
+  );
+}
+
+type MockRoute =
+  Response | ((input: RequestInfo | URL, init?: RequestInit) => Response | Promise<Response>);
+
+function requestPath(input: RequestInfo | URL): string {
+  const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+  return new URL(url, "https://web.example.test").pathname;
+}
+
+function requestJson(init: RequestInit | undefined): unknown {
+  if (typeof init?.body !== "string") throw new Error("Expected a JSON request body");
+  return JSON.parse(init.body) as unknown;
+}
+
+function installFetch(overrides: Readonly<Record<string, MockRoute>> = {}) {
+  const accountBase = "/api/v1/trading/accounts/" + ACCOUNT_ID;
+  const routes: Record<string, MockRoute> = {
+    "GET /api/v1/me": success(trader),
+    "GET /api/v1/trading/accounts": success([account]),
+    "GET /api/v1/trading/symbols": success(symbols),
+    ["GET " + accountBase + "/snapshot"]: success(snapshot),
+    ["GET " + accountBase + "/orders"]: success([pendingOrder]),
+    ["GET " + accountBase + "/positions"]: success([position]),
+    "POST /api/v1/realtime/ticket": success({ ticket: "opaque-ticket-1", expiresIn: 30 }),
+    ["POST " + accountBase + "/orders"]: success(acceptedOrder),
+    ["POST " + accountBase + "/orders/" + ORDER_ID + "/cancel"]: success({
+      ...pendingOrder,
+      status: "CANCELLED",
+      cancelledAt: "2026-09-18T08:04:00.000Z",
+    }),
+    ...overrides,
+  };
+  const fetchSpy = vi.fn<typeof fetch>().mockImplementation(async (input, init) => {
+    const key = (init?.method ?? "GET") + " " + requestPath(input);
+    const route = routes[key];
+    if (route === undefined) throw new Error("Unmocked request: " + key);
+    return route instanceof Response ? route.clone() : route(input, init);
+  });
+  vi.stubGlobal("fetch", fetchSpy);
+  return fetchSpy;
+}
+
+class FakeBrowserSocket {
+  static instances: FakeBrowserSocket[] = [];
+  static readonly OPEN = 1;
+  readyState = 0;
+  onopen: ((event: Event) => void) | null = null;
+  onmessage: ((event: MessageEvent<unknown>) => void) | null = null;
+  onclose: ((event: CloseEvent) => void) | null = null;
+  onerror: ((event: Event) => void) | null = null;
+  readonly sent: string[] = [];
+
+  constructor(readonly url: string) {
+    FakeBrowserSocket.instances.push(this);
+  }
+
+  send(data: string): void {
+    this.sent.push(data);
+  }
+
+  close(): void {
+    this.readyState = 3;
+  }
+
+  open(): void {
+    this.readyState = 1;
+    this.onopen?.(new Event("open"));
+  }
+
+  message(frame: TraderRealtimeServerFrame): void {
+    this.onmessage?.(new MessageEvent("message", { data: JSON.stringify(frame) }));
+  }
+}
+
+function renderTerminal() {
+  return render(
+    <ThemeProvider>
+      <TooltipProvider>
+        <MemoryRouter initialEntries={["/app/trading"]}>
+          <Routes>
+            <Route path="/app/trading" element={<TradingTerminalRoute />} />
+            <Route path="/login" element={<h1>Login destination</h1>} />
+          </Routes>
+        </MemoryRouter>
+      </TooltipProvider>
+    </ThemeProvider>,
+  );
+}
+
+async function connectRealtime(): Promise<FakeBrowserSocket> {
+  await waitFor(() => expect(FakeBrowserSocket.instances).toHaveLength(1));
+  const socket = FakeBrowserSocket.instances[0];
+  if (socket === undefined) throw new Error("Expected realtime socket");
+  act(() => {
+    socket.open();
+    socket.message({ v: 1, type: "AUTH_OK", accounts: [ACCOUNT_ID] });
+    socket.message({ v: 1, type: "SNAPSHOT", accounts: [realtimeAccount], quotes: [] });
+    socket.message({ v: 1, type: "SNAPSHOT", accounts: [realtimeAccount], quotes: [quote] });
+  });
+  return socket;
+}
+
+beforeEach(() => {
+  FakeBrowserSocket.instances = [];
+  vi.stubEnv("NEXT_PUBLIC_API_URL", "https://api.example.test");
+  vi.stubEnv("NEXT_PUBLIC_REALTIME_URL", "wss://realtime.example.test/realtime");
+  vi.stubGlobal("WebSocket", FakeBrowserSocket);
+  vi.spyOn(crypto, "randomUUID").mockReturnValue("00000000-0000-4000-8000-000000000001");
+  document.cookie = "pf_csrf=day44-csrf-proof; path=/";
+});
+
+describe("Day 44 trading terminal", () => {
+  it("renders the authenticated loading state without fake trading values", () => {
+    installFetch({ "GET /api/v1/me": () => new Promise<Response>(() => undefined) });
+    renderTerminal();
+
+    expect(screen.getByLabelText("Loading trading terminal")).toHaveAttribute("aria-busy", "true");
+    expect(document.body).not.toHaveTextContent(/NaN|undefined/);
+  });
+
+  it("renders the real catalog, quote, account risk, and read-only records", async () => {
+    installFetch();
+    renderTerminal();
+    await connectRealtime();
+
+    expect(
+      await screen.findByRole("heading", { name: "Authoritative market workspace" }),
+    ).toBeVisible();
+    expect(screen.getByRole("link", { name: "Trading" })).toHaveAttribute("aria-current", "page");
+    expect(screen.getAllByText("EURUSD").length).toBeGreaterThan(0);
+    expect(screen.getAllByText("1.12345678").length).toBeGreaterThan(0);
+    expect(screen.getAllByText("1.12355678").length).toBeGreaterThan(0);
+    expect(screen.getByText("USD 100,010.00")).toBeVisible();
+    expect(screen.getByText("Available")).toBeVisible();
+    expect(document.querySelector("canvas")).not.toBeInTheDocument();
+    expect(document.body).not.toHaveTextContent(/spread|session high|session low/i);
+
+    await userEvent.click(screen.getByRole("tab", { name: "Positions" }));
+    expect(screen.getByText("1.121")).toBeVisible();
+    expect(screen.queryByRole("button", { name: /close|partial/i })).not.toBeInTheDocument();
+  });
+
+  it("renders truthful empty and unavailable states", async () => {
+    installFetch({ "GET /api/v1/trading/accounts": success([]) });
+    const view = renderTerminal();
+    expect(await screen.findByRole("heading", { name: "No trading accounts" })).toBeVisible();
+    view.unmount();
+
+    installFetch();
+    renderTerminal();
+    expect(
+      await screen.findByRole("heading", { name: "Authoritative market workspace" }),
+    ).toBeVisible();
+    expect(screen.getByText("Quote unavailable")).toBeVisible();
+    expect(screen.getAllByText("—").length).toBeGreaterThan(0);
+    expect(await screen.findByText("Waiting for risk snapshot")).toBeVisible();
+  });
+
+  it("renders a recoverable bootstrap network error without invented values", async () => {
+    installFetch({
+      "GET /api/v1/trading/accounts": () => {
+        throw new TypeError("Offline");
+      },
+    });
+    renderTerminal();
+
+    expect(await screen.findByText("Trading terminal unavailable")).toBeVisible();
+    expect(screen.getByRole("button", { name: "Retry terminal load" })).toBeVisible();
+    expect(document.body).not.toHaveTextContent(/NaN|undefined/);
+  });
+
+  it("submits MARKET once and never presents ACCEPTED as FILLED", async () => {
+    const user = userEvent.setup();
+    const fetchSpy = installFetch();
+    renderTerminal();
+    await connectRealtime();
+
+    await user.type(screen.getByLabelText("Volume"), "1.25000000");
+    await user.click(screen.getByRole("button", { name: "Place Buy MARKET Order" }));
+
+    expect(
+      await screen.findByText(/Order accepted by Engine\. Awaiting execution state\./),
+    ).toBeVisible();
+    expect(screen.queryByText("Trade filled")).not.toBeInTheDocument();
+    const orderCall = fetchSpy.mock.calls.find(
+      ([input, init]) =>
+        requestPath(input).endsWith("/" + ACCOUNT_ID + "/orders") && init?.method === "POST",
+    );
+    expect(requestJson(orderCall?.[1])).toEqual({
+      orderType: "MARKET",
+      side: "BUY",
+      symbol: "EURUSD",
+      requestedVolume: "1.25000000",
+    });
+    const headers = new Headers(orderCall?.[1]?.headers);
+    expect(headers.get("idempotency-key")).toBe("00000000-0000-4000-8000-000000000001");
+    expect(headers.get("x-csrf-token")).toBe("day44-csrf-proof");
+  });
+
+  it.each(["LIMIT", "STOP"] as const)(
+    "submits %s with requested price, SELL, stop loss, and take profit",
+    async (orderType) => {
+      const user = userEvent.setup();
+      const fetchSpy = installFetch();
+      renderTerminal();
+      await connectRealtime();
+
+      await user.click(screen.getByRole("button", { name: "SELL" }));
+      await user.click(screen.getByRole("combobox", { name: "Order type" }));
+      await user.click(await screen.findByRole("option", { name: orderType }));
+      await user.type(screen.getByLabelText("Volume"), "2.00000000");
+      await user.type(screen.getByLabelText("Requested price"), "1.12000000");
+      await user.type(screen.getByLabelText("Stop loss"), "1.10000000");
+      await user.type(screen.getByLabelText("Take profit"), "1.20000000");
+      await user.click(screen.getByRole("button", { name: `Place Sell ${orderType} Order` }));
+
+      await screen.findByText(/Order accepted by Engine\. Awaiting execution state\./);
+      const orderCall = fetchSpy.mock.calls.find(
+        ([input, init]) =>
+          requestPath(input).endsWith("/" + ACCOUNT_ID + "/orders") && init?.method === "POST",
+      );
+      expect(requestJson(orderCall?.[1])).toEqual({
+        orderType,
+        side: "SELL",
+        symbol: "EURUSD",
+        requestedVolume: "2.00000000",
+        requestedPrice: "1.12000000",
+        stopLoss: "1.10000000",
+        takeProfit: "1.20000000",
+      });
+    },
+  );
+
+  it("blocks ordinary resubmission and retries an uncertain command with the same identity", async () => {
+    const user = userEvent.setup();
+    const randomUuidSpy = vi.spyOn(crypto, "randomUUID");
+    let placementCalls = 0;
+    const accountBase = "/api/v1/trading/accounts/" + ACCOUNT_ID;
+    const fetchSpy = installFetch({
+      ["POST " + accountBase + "/orders"]: () => {
+        placementCalls += 1;
+        if (placementCalls === 1) throw new TypeError("Network uncertainty");
+        return success(acceptedOrder);
+      },
+    });
+    renderTerminal();
+    await connectRealtime();
+
+    await user.type(screen.getByLabelText("Volume"), "1.00000000");
+    await user.click(screen.getByRole("button", { name: "Place Buy MARKET Order" }));
+    expect(await screen.findByRole("button", { name: "Retry same order" })).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "BUY" }));
+    expect(screen.getByRole("button", { name: "Retry same order" })).toBeVisible();
+    const blockedPlace = screen.getByRole("button", { name: "Edit to place a new order" });
+    expect(blockedPlace).toBeDisabled();
+    const form = blockedPlace.closest("form");
+    if (form === null) throw new Error("Expected the order form");
+    fireEvent.submit(form);
+    expect(placementCalls).toBe(1);
+    expect(randomUuidSpy).toHaveBeenCalledTimes(1);
+
+    await user.click(screen.getByRole("button", { name: "Retry same order" }));
+    expect(
+      await screen.findByText(/Order accepted by Engine\. Awaiting execution state\./),
+    ).toBeVisible();
+
+    const calls = fetchSpy.mock.calls.filter(
+      ([input, init]) =>
+        requestPath(input).endsWith("/" + ACCOUNT_ID + "/orders") && init?.method === "POST",
+    );
+    expect(calls).toHaveLength(2);
+    expect(calls[0]?.[1]?.body).toBe(calls[1]?.[1]?.body);
+    expect(new Headers(calls[0]?.[1]?.headers).get("idempotency-key")).toBe(
+      new Headers(calls[1]?.[1]?.headers).get("idempotency-key"),
+    );
+  });
+
+  it("follows the existing session convention when order placement returns 401", async () => {
+    const user = userEvent.setup();
+    const accountBase = "/api/v1/trading/accounts/" + ACCOUNT_ID;
+    installFetch({
+      ["POST " + accountBase + "/orders"]: failure(401, "AUTHENTICATION_REQUIRED"),
+    });
+    renderTerminal();
+    await connectRealtime();
+
+    await user.type(screen.getByLabelText("Volume"), "1.00000000");
+    await user.click(screen.getByRole("button", { name: "Place Buy MARKET Order" }));
+
+    expect(await screen.findByRole("heading", { name: "Login destination" })).toBeVisible();
+  });
+
+  it("invalidates uncertain retry after a financial edit and gives the new command a new key", async () => {
+    const user = userEvent.setup();
+    vi.spyOn(crypto, "randomUUID")
+      .mockReset()
+      .mockReturnValueOnce("00000000-0000-4000-8000-000000000001")
+      .mockReturnValueOnce("00000000-0000-4000-8000-000000000002");
+    let placementCalls = 0;
+    const accountBase = "/api/v1/trading/accounts/" + ACCOUNT_ID;
+    const fetchSpy = installFetch({
+      ["POST " + accountBase + "/orders"]: () => {
+        placementCalls += 1;
+        if (placementCalls === 1) throw new TypeError("Network uncertainty");
+        return success(acceptedOrder);
+      },
+    });
+    renderTerminal();
+    await connectRealtime();
+
+    const volume = screen.getByLabelText("Volume");
+    await user.type(volume, "1.00000000");
+    await user.click(screen.getByRole("button", { name: "Place Buy MARKET Order" }));
+    expect(await screen.findByRole("button", { name: "Retry same order" })).toBeVisible();
+    await user.clear(volume);
+    await user.type(volume, "2.00000000");
+    expect(screen.queryByRole("button", { name: "Retry same order" })).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Place Buy MARKET Order" }));
+    await screen.findByText(/Order accepted by Engine\. Awaiting execution state\./);
+
+    const calls = fetchSpy.mock.calls.filter(
+      ([input, init]) =>
+        requestPath(input).endsWith("/" + ACCOUNT_ID + "/orders") && init?.method === "POST",
+    );
+    expect(calls).toHaveLength(2);
+    expect(new Headers(calls[0]?.[1]?.headers).get("idempotency-key")).toBe(
+      "00000000-0000-4000-8000-000000000001",
+    );
+    expect(new Headers(calls[1]?.[1]?.headers).get("idempotency-key")).toBe(
+      "00000000-0000-4000-8000-000000000002",
+    );
+    expect(requestJson(calls[1]?.[1])).toMatchObject({ requestedVolume: "2.00000000" });
+  });
+
+  it("invalidates uncertain retry after a command identity edit", async () => {
+    const user = userEvent.setup();
+    vi.spyOn(crypto, "randomUUID")
+      .mockReset()
+      .mockReturnValueOnce("00000000-0000-4000-8000-000000000001")
+      .mockReturnValueOnce("00000000-0000-4000-8000-000000000002");
+    let placementCalls = 0;
+    const accountBase = "/api/v1/trading/accounts/" + ACCOUNT_ID;
+    const fetchSpy = installFetch({
+      ["POST " + accountBase + "/orders"]: () => {
+        placementCalls += 1;
+        if (placementCalls === 1) throw new TypeError("Network uncertainty");
+        return success({ ...acceptedOrder, side: "SELL" });
+      },
+    });
+    renderTerminal();
+    await connectRealtime();
+
+    await user.type(screen.getByLabelText("Volume"), "1.00000000");
+    await user.click(screen.getByRole("button", { name: "Place Buy MARKET Order" }));
+    expect(await screen.findByRole("button", { name: "Retry same order" })).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "SELL" }));
+    expect(screen.queryByRole("button", { name: "Retry same order" })).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Place Sell MARKET Order" }));
+    await screen.findByText(/Order accepted by Engine\. Awaiting execution state\./);
+
+    const calls = fetchSpy.mock.calls.filter(
+      ([input, init]) =>
+        requestPath(input).endsWith("/" + ACCOUNT_ID + "/orders") && init?.method === "POST",
+    );
+    expect(calls).toHaveLength(2);
+    expect(new Headers(calls[1]?.[1]?.headers).get("idempotency-key")).toBe(
+      "00000000-0000-4000-8000-000000000002",
+    );
+    expect(requestJson(calls[1]?.[1])).toMatchObject({ side: "SELL" });
+  });
+
+  it("keeps a newer polling result when the older initial request resolves last", async () => {
+    let orderCalls = 0;
+    let resolveInitialOrders: ((response: Response) => void) | undefined;
+    const accountBase = "/api/v1/trading/accounts/" + ACCOUNT_ID;
+    installFetch({
+      ["GET " + accountBase + "/orders"]: () => {
+        orderCalls += 1;
+        if (orderCalls === 1) {
+          return new Promise<Response>((resolve) => {
+            resolveInitialOrders = resolve;
+          });
+        }
+        return success([acceptedOrder]);
+      },
+    });
+    const intervalSpy = vi.spyOn(window, "setInterval");
+    vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
+    renderTerminal();
+    await waitFor(() => expect(orderCalls).toBe(1));
+
+    const registration = intervalSpy.mock.calls.find((call) => call[1] === 5000);
+    if (registration === undefined || typeof registration[0] !== "function") {
+      throw new Error("Expected a five-second polling callback");
+    }
+    act(() => registration[0]());
+    await waitFor(() => expect(orderCalls).toBe(2));
+    expect(await screen.findByText("ACCEPTED")).toBeVisible();
+
+    resolveInitialOrders?.(success([pendingOrder]));
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(screen.getByText("ACCEPTED")).toBeVisible();
+    expect(screen.queryByText("PENDING")).not.toBeInTheDocument();
+  });
+
+  it("keeps mutation revalidation when an older poll resolves afterward", async () => {
+    const user = userEvent.setup();
+    let orderCalls = 0;
+    let resolvePollOrders: ((response: Response) => void) | undefined;
+    const accountBase = "/api/v1/trading/accounts/" + ACCOUNT_ID;
+    installFetch({
+      ["GET " + accountBase + "/orders"]: () => {
+        orderCalls += 1;
+        if (orderCalls === 1) return success([pendingOrder]);
+        if (orderCalls === 2) {
+          return new Promise<Response>((resolve) => {
+            resolvePollOrders = resolve;
+          });
+        }
+        return success([acceptedOrder]);
+      },
+    });
+    const intervalSpy = vi.spyOn(window, "setInterval");
+    vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
+    renderTerminal();
+    expect(await screen.findByText("PENDING")).toBeVisible();
+    await connectRealtime();
+
+    const registration = intervalSpy.mock.calls.find((call) => call[1] === 5000);
+    if (registration === undefined || typeof registration[0] !== "function") {
+      throw new Error("Expected a five-second polling callback");
+    }
+    act(() => registration[0]());
+    await waitFor(() => expect(orderCalls).toBe(2));
+
+    await user.type(screen.getByLabelText("Volume"), "1.00000000");
+    await user.click(screen.getByRole("button", { name: "Place Buy MARKET Order" }));
+    await waitFor(() => expect(orderCalls).toBe(3));
+    await waitFor(() => expect(screen.queryByText("PENDING")).not.toBeInTheDocument());
+    expect(screen.getAllByText("ACCEPTED").length).toBeGreaterThan(0);
+
+    resolvePollOrders?.(success([pendingOrder]));
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(screen.queryByText("PENDING")).not.toBeInTheDocument();
+    expect(screen.getAllByText("ACCEPTED").length).toBeGreaterThan(0);
+  });
+
+  it("ignores a late response from the previously selected account", async () => {
+    const user = userEvent.setup();
+    const secondAccountId = "PF-TRADING-ACCOUNT-2048";
+    const secondAccount = Object.freeze({
+      ...account,
+      publicAccountId: secondAccountId,
+      context: Object.freeze({
+        ...account.context,
+        challengeId: "20000000-0000-4000-8000-000000000002",
+      }),
+    });
+    const secondSnapshot = Object.freeze({ ...snapshot, publicAccountId: secondAccountId });
+    let resolveFirstAccountOrders: ((response: Response) => void) | undefined;
+    const firstBase = "/api/v1/trading/accounts/" + ACCOUNT_ID;
+    const secondBase = "/api/v1/trading/accounts/" + secondAccountId;
+    installFetch({
+      "GET /api/v1/trading/accounts": success([account, secondAccount]),
+      ["GET " + firstBase + "/orders"]: () =>
+        new Promise<Response>((resolve) => {
+          resolveFirstAccountOrders = resolve;
+        }),
+      ["GET " + secondBase + "/snapshot"]: success(secondSnapshot),
+      ["GET " + secondBase + "/orders"]: success([acceptedOrder]),
+      ["GET " + secondBase + "/positions"]: success([position]),
+    });
+    renderTerminal();
+
+    const selectors = await screen.findAllByRole("combobox", { name: "Trading account" });
+    const selector = selectors[0];
+    if (selector === undefined) throw new Error("Expected a trading-account selector");
+    await user.click(selector);
+    await user.click(await screen.findByRole("option", { name: new RegExp(secondAccountId) }));
+    expect(await screen.findByText("ACCEPTED")).toBeVisible();
+    expect(screen.getAllByText(secondAccountId).length).toBeGreaterThan(0);
+
+    resolveFirstAccountOrders?.(success([pendingOrder]));
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(screen.getByText("ACCEPTED")).toBeVisible();
+    expect(screen.queryByText("PENDING")).not.toBeInTheDocument();
+  });
+
+  it("cancels a pending order and revalidates authoritative records", async () => {
+    const user = userEvent.setup();
+    const fetchSpy = installFetch();
+    renderTerminal();
+    await connectRealtime();
+    await screen.findByText("PENDING");
+
+    await user.click(screen.getByRole("button", { name: "Cancel" }));
+    await waitFor(() =>
+      expect(
+        fetchSpy.mock.calls.some(
+          ([input, init]) =>
+            requestPath(input).endsWith("/" + ORDER_ID + "/cancel") && init?.method === "POST",
+        ),
+      ).toBe(true),
+    );
+    await waitFor(() => {
+      const orderListCalls = fetchSpy.mock.calls.filter(
+        ([input, init]) =>
+          requestPath(input).endsWith("/" + ACCOUNT_ID + "/orders") && init?.method === "GET",
+      );
+      expect(orderListCalls.length).toBeGreaterThan(1);
+    });
+  });
+
+  it("renders a risk breach and disables new commands", async () => {
+    installFetch();
+    renderTerminal();
+    const socket = await connectRealtime();
+    act(() => {
+      socket.message({
+        v: 1,
+        type: "RISK_BREACH",
+        publicAccountId: ACCOUNT_ID,
+        status: "BREACH_PROCESSING",
+        riskBreachId: "risk-breach-1",
+        triggeredRuleIds: ["RULE-DAILY-1"],
+        detectedAt: "2026-09-18T08:05:00.000Z",
+      });
+    });
+
+    expect(screen.getByText("Trading risk breach is processing")).toBeVisible();
+    expect(screen.getByText(/RULE-DAILY-1/)).toBeVisible();
+    expect(screen.getByRole("button", { name: "Place Buy MARKET Order" })).toBeDisabled();
+    expect(screen.getByText(/authoritative account status is BREACH_PROCESSING/i)).toBeVisible();
+  });
+
+  it("disables new commands for an authoritative locked account state", async () => {
+    installFetch();
+    renderTerminal();
+    const socket = await connectRealtime();
+    act(() => {
+      socket.message({
+        v: 1,
+        type: "ACCOUNT_STATUS",
+        publicAccountId: ACCOUNT_ID,
+        status: "LOCKED",
+      });
+    });
+
+    expect(screen.getByRole("button", { name: "Place Buy MARKET Order" })).toBeDisabled();
+    expect(screen.getByText(/authoritative account status is LOCKED/i)).toBeVisible();
+  });
+
+  it("polls at five seconds without overlap, stays visibility-aware, and aborts on unmount", async () => {
+    let orderCalls = 0;
+    let positionCalls = 0;
+    let resolveOrders: ((response: Response) => void) | undefined;
+    let resolvePositions: ((response: Response) => void) | undefined;
+    const outstanding = { signal: null as AbortSignal | null };
+    const accountBase = "/api/v1/trading/accounts/" + ACCOUNT_ID;
+    installFetch({
+      ["GET " + accountBase + "/orders"]: (_input, init) => {
+        orderCalls += 1;
+        if (orderCalls === 1) return success([pendingOrder]);
+        outstanding.signal = init?.signal ?? null;
+        return new Promise<Response>((resolve) => {
+          resolveOrders = resolve;
+        });
+      },
+      ["GET " + accountBase + "/positions"]: () => {
+        positionCalls += 1;
+        if (positionCalls === 1) return success([position]);
+        return new Promise<Response>((resolve) => {
+          resolvePositions = resolve;
+        });
+      },
+    });
+    const intervalSpy = vi.spyOn(window, "setInterval");
+    const visibilitySpy = vi.spyOn(document, "visibilityState", "get");
+    visibilitySpy.mockReturnValue("visible");
+    const view = renderTerminal();
+    await screen.findByText("PENDING");
+
+    const registration = intervalSpy.mock.calls.find((call) => call[1] === 5000);
+    if (registration === undefined || typeof registration[0] !== "function") {
+      throw new Error("Expected a five-second polling callback");
+    }
+    const poll = registration[0];
+    visibilitySpy.mockReturnValue("hidden");
+    await act(async () => {
+      poll();
+      await Promise.resolve();
+    });
+    expect(orderCalls).toBe(1);
+    expect(positionCalls).toBe(1);
+
+    visibilitySpy.mockReturnValue("visible");
+    await act(async () => {
+      poll();
+      poll();
+      await Promise.resolve();
+    });
+    expect(orderCalls).toBe(2);
+    expect(positionCalls).toBe(2);
+    expect(outstanding.signal?.aborted).toBe(false);
+
+    view.unmount();
+    expect(outstanding.signal?.aborted).toBe(true);
+    resolveOrders?.(success([acceptedOrder]));
+    resolvePositions?.(success([position]));
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    await act(async () => {
+      poll();
+      await Promise.resolve();
+    });
+    expect(orderCalls).toBe(2);
+    expect(positionCalls).toBe(2);
+  });
+
+  it("redirects a definitive session 401", async () => {
+    installFetch({ "GET /api/v1/me": failure(401, "AUTHENTICATION_REQUIRED") });
+    renderTerminal();
+    expect(await screen.findByRole("heading", { name: "Login destination" })).toBeVisible();
+  });
+});

@@ -476,6 +476,6 @@ describe("authenticated trader dashboard", () => {
     expect(document.body).not.toHaveTextContent(
       /recent trades|equity curve|order entry|EURUSD|XAUUSD/i,
     );
-    expect(screen.getByText("Trading").closest("[aria-disabled='true']")).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Trading" })).toHaveAttribute("href", "/app/trading");
   });
 });

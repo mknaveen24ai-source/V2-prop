@@ -3,7 +3,7 @@
   "tasks": {
     "build": {
       "dependsOn": ["^build"],
-      "env": ["NEXT_PUBLIC_API_URL"],
+      "env": ["NEXT_PUBLIC_API_URL", "NEXT_PUBLIC_REALTIME_URL"],
       "inputs": ["$TURBO_DEFAULT$", "../../tsconfig.base.json"],
       "outputs": ["dist/**"]
     },
@@ -51,6 +51,7 @@
         "BIQUOTE_BASE_URL",
         "BIQUOTE_HUB_URL",
         "NEXT_PUBLIC_API_URL",
+        "NEXT_PUBLIC_REALTIME_URL",
         "NODE_ENV",
         "PORT",
         "REDIS_URL",

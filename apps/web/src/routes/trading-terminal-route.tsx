@@ -1,0 +1,426 @@
+import * as React from "react";
+import { AlertTriangleIcon, RadioTowerIcon, RefreshCwIcon } from "lucide-react";
+import { useNavigate } from "react-router-dom";
+import type {
+  CanonicalTradingSymbol,
+  PlaceTraderOrderRequest,
+  TraderAccountRiskSnapshot,
+  TraderOrder,
+  TraderPosition,
+  TraderSymbolCatalogEntry,
+  TraderTradingAccount,
+} from "@propfirm/contracts/trading";
+import { Alert, AlertDescription, AlertTitle } from "@propfirm/ui/components/alert";
+import { Button } from "@propfirm/ui/components/button";
+import {
+  Empty,
+  EmptyDescription,
+  EmptyHeader,
+  EmptyMedia,
+  EmptyTitle,
+} from "@propfirm/ui/components/empty";
+import { Skeleton } from "@propfirm/ui/components/skeleton";
+import { cn } from "@propfirm/ui/lib/utils";
+import { AccountStrip } from "../components/trading/account-strip";
+import { LiveMarketWorkspace } from "../components/trading/live-market-workspace";
+import { OrderTicket } from "../components/trading/order-ticket";
+import { PositionsOrdersPanel } from "../components/trading/positions-orders-panel";
+import { RiskAlertPanel } from "../components/trading/risk-alert-panel";
+import { SymbolWatchlist } from "../components/trading/symbol-watchlist";
+import { TerminalHeader } from "../components/trading/terminal-header";
+import { TradingAccountSelector } from "../components/trading/trading-account-selector";
+import { useTradingConnection, useTradingRealtime } from "../hooks/use-trading-realtime";
+import { useDocumentMeta } from "../hooks/use-document-meta";
+import {
+  cancelTraderOrder,
+  getTradingAccountSnapshot,
+  listTraderOrders,
+  listTraderPositions,
+  listTradingAccounts,
+  listTradingSymbols,
+  placeTraderOrder,
+} from "../lib/trading-api";
+import {
+  Day42AppShell,
+  useSessionAwareError,
+  useTraderSession,
+  type RouteResource,
+} from "./day42-route-utils";
+
+type MobileSection = "market" | "trade" | "records";
+
+interface TerminalBootstrap {
+  readonly accounts: readonly TraderTradingAccount[];
+  readonly symbols: readonly TraderSymbolCatalogEntry[];
+}
+
+function TradingTerminalSkeleton() {
+  return (
+    <div className="p-3 sm:p-4 lg:p-5" aria-label="Loading trading terminal" aria-busy="true">
+      <div className="flex flex-col gap-4">
+        <Skeleton className="h-16 w-full max-w-2xl" />
+        <Skeleton className="h-28 w-full" />
+        <div className="grid gap-3 md:grid-cols-[minmax(0,1fr)_18rem]">
+          <Skeleton className="h-[34rem] w-full" />
+          <Skeleton className="h-[34rem] w-full" />
+        </div>
+        <Skeleton className="h-64 w-full" />
+      </div>
+    </div>
+  );
+}
+
+function BootstrapError({ onRetry }: { readonly onRetry: () => void }) {
+  return (
+    <div className="p-4 sm:p-6">
+      <Alert variant="destructive" className="mx-auto max-w-3xl">
+        <AlertTriangleIcon aria-hidden="true" />
+        <AlertTitle>Trading terminal unavailable</AlertTitle>
+        <AlertDescription>
+          Trading accounts or the canonical symbol catalog could not be loaded. No market or account
+          values were substituted.
+          <Button type="button" variant="outline" size="sm" className="mt-3" onClick={onRetry}>
+            <RefreshCwIcon data-icon="inline-start" aria-hidden="true" />
+            Retry terminal load
+          </Button>
+        </AlertDescription>
+      </Alert>
+    </div>
+  );
+}
+
+function TradingTerminalEmpty({ kind }: { readonly kind: "accounts" | "symbols" }) {
+  return (
+    <div className="p-4 sm:p-6">
+      <Empty className="mx-auto min-h-72 max-w-3xl bg-card">
+        <EmptyHeader>
+          <EmptyMedia variant="icon">
+            <RadioTowerIcon aria-hidden="true" />
+          </EmptyMedia>
+          <EmptyTitle>
+            <h2>{kind === "accounts" ? "No trading accounts" : "No enabled symbols"}</h2>
+          </EmptyTitle>
+          <EmptyDescription>
+            {kind === "accounts"
+              ? "The trading API returned no account context for this trader."
+              : "The canonical symbol catalog returned no enabled launch symbols."}
+          </EmptyDescription>
+        </EmptyHeader>
+      </Empty>
+    </div>
+  );
+}
+
+export function TradingTerminalRoute() {
+  useDocumentMeta(
+    "Trading Terminal — PIPZORA",
+    "Use the authenticated PIPZORA trading terminal with Engine-authoritative state.",
+  );
+  const navigate = useNavigate();
+  const normalizeSessionError = useSessionAwareError();
+  const { session, retry: retrySession } = useTraderSession();
+  const [bootstrapVersion, retryBootstrap] = React.useReducer((value: number) => value + 1, 0);
+  const revalidateSelectedRef = React.useRef<() => void>(() => undefined);
+  const selectedRequestGenerationRef = React.useRef(0);
+  const [bootstrap, setBootstrap] = React.useState<RouteResource<TerminalBootstrap>>({
+    status: "loading",
+  });
+  const [selectedAccountId, setSelectedAccountId] = React.useState<string | null>(null);
+  const [selectedSymbol, setSelectedSymbol] = React.useState<CanonicalTradingSymbol | null>(null);
+  const [snapshot, setSnapshot] = React.useState<RouteResource<TraderAccountRiskSnapshot>>({
+    status: "loading",
+  });
+  const [orders, setOrders] = React.useState<RouteResource<readonly TraderOrder[]>>({
+    status: "loading",
+  });
+  const [positions, setPositions] = React.useState<RouteResource<readonly TraderPosition[]>>({
+    status: "loading",
+  });
+  const [mobileSection, setMobileSection] = React.useState<MobileSection>("market");
+  const refreshSelected = React.useCallback(() => revalidateSelectedRef.current(), []);
+
+  React.useEffect(() => {
+    if (session.status !== "ready") return;
+    let active = true;
+    setBootstrap({ status: "loading" });
+    void Promise.all([listTradingAccounts(), listTradingSymbols()])
+      .then(([accounts, catalog]) => {
+        if (!active) return;
+        const symbols = catalog.filter((entry) => entry.enabled);
+        setBootstrap({ status: "ready", data: Object.freeze({ accounts, symbols }) });
+        setSelectedAccountId((current) => {
+          if (current !== null && accounts.some((account) => account.publicAccountId === current)) {
+            return current;
+          }
+          return accounts[0]?.publicAccountId ?? null;
+        });
+        setSelectedSymbol((current) => {
+          if (current !== null && symbols.some((entry) => entry.symbol === current)) return current;
+          return symbols[0]?.symbol ?? null;
+        });
+      })
+      .catch((error: unknown) => {
+        if (!active) return;
+        const apiError = normalizeSessionError(error);
+        if (apiError !== null) setBootstrap({ status: "error", error: apiError });
+      });
+    return () => {
+      active = false;
+    };
+  }, [bootstrapVersion, normalizeSessionError, session.status]);
+
+  React.useEffect(() => {
+    if (session.status !== "ready" || selectedAccountId === null) return;
+    const accountId = selectedAccountId;
+    let active = true;
+    let activeRequest: Readonly<{
+      controller: AbortController;
+      generation: number;
+      reason: "initial" | "poll" | "revalidate";
+    }> | null = null;
+
+    const refresh = async (reason: "initial" | "poll" | "revalidate") => {
+      if (!active) return;
+      if (reason === "poll" && activeRequest?.reason === "poll") return;
+      if (reason === "poll" && activeRequest?.reason === "revalidate") return;
+
+      activeRequest?.controller.abort();
+      const controller = new AbortController();
+      const generation = selectedRequestGenerationRef.current + 1;
+      selectedRequestGenerationRef.current = generation;
+      activeRequest = Object.freeze({ controller, generation, reason });
+
+      if (reason !== "poll") {
+        setSnapshot({ status: "loading" });
+        setOrders({ status: "loading" });
+        setPositions({ status: "loading" });
+      }
+
+      const [snapshotResult, orderResult, positionResult] = await Promise.allSettled([
+        getTradingAccountSnapshot(accountId, undefined, controller.signal),
+        listTraderOrders(accountId, { signal: controller.signal }),
+        listTraderPositions(accountId, undefined, controller.signal),
+      ]);
+      if (!active || generation !== selectedRequestGenerationRef.current) return;
+
+      if (snapshotResult.status === "fulfilled") {
+        setSnapshot({ status: "ready", data: snapshotResult.value });
+      } else {
+        const error = normalizeSessionError(snapshotResult.reason);
+        if (error !== null) setSnapshot({ status: "error", error });
+      }
+      if (orderResult.status === "fulfilled") {
+        setOrders({ status: "ready", data: orderResult.value });
+      } else {
+        const error = normalizeSessionError(orderResult.reason);
+        if (error !== null) setOrders({ status: "error", error });
+      }
+      if (positionResult.status === "fulfilled") {
+        setPositions({ status: "ready", data: positionResult.value });
+      } else {
+        const error = normalizeSessionError(positionResult.reason);
+        if (error !== null) setPositions({ status: "error", error });
+      }
+
+      if (activeRequest?.generation === generation) activeRequest = null;
+    };
+
+    const revalidate = () => void refresh("revalidate");
+    revalidateSelectedRef.current = revalidate;
+    void refresh("initial");
+
+    const poll = () => {
+      if (document.visibilityState === "visible") void refresh("poll");
+    };
+
+    const timer = window.setInterval(poll, 5000);
+    const onVisibilityChange = poll;
+    document.addEventListener("visibilitychange", onVisibilityChange);
+    return () => {
+      active = false;
+      selectedRequestGenerationRef.current += 1;
+      if (revalidateSelectedRef.current === revalidate) {
+        revalidateSelectedRef.current = () => undefined;
+      }
+      window.clearInterval(timer);
+      activeRequest?.controller.abort();
+      document.removeEventListener("visibilitychange", onVisibilityChange);
+    };
+  }, [normalizeSessionError, selectedAccountId, session.status]);
+
+  const enabledSymbols = React.useMemo(
+    () => (bootstrap.status === "ready" ? bootstrap.data.symbols.map((entry) => entry.symbol) : []),
+    [bootstrap],
+  );
+  const realtimeEnabled =
+    session.status === "ready" &&
+    bootstrap.status === "ready" &&
+    bootstrap.data.accounts.length > 0 &&
+    enabledSymbols.length > 0;
+  const onRealtimeSessionExpired = React.useCallback(() => {
+    void navigate("/login", { replace: true });
+  }, [navigate]);
+  const onRealtimeReady = React.useCallback((reconnected: boolean) => {
+    if (reconnected) refreshSelected();
+  }, []);
+  const realtimeStore = useTradingRealtime({
+    enabled: realtimeEnabled,
+    symbols: enabledSymbols,
+    onSessionExpired: onRealtimeSessionExpired,
+    onReady: onRealtimeReady,
+  });
+  const connection = useTradingConnection(realtimeStore);
+
+  async function handlePlace(
+    publicAccountId: string,
+    input: PlaceTraderOrderRequest,
+    idempotencyKey: string,
+  ): Promise<TraderOrder> {
+    try {
+      const order = await placeTraderOrder(publicAccountId, input, idempotencyKey);
+      refreshSelected();
+      return order;
+    } catch (error: unknown) {
+      throw normalizeSessionError(error) ?? error;
+    }
+  }
+
+  async function handleCancel(orderId: string): Promise<void> {
+    if (selectedAccountId === null) return;
+    try {
+      await cancelTraderOrder(selectedAccountId, orderId);
+      refreshSelected();
+    } catch (error: unknown) {
+      throw normalizeSessionError(error) ?? error;
+    }
+  }
+
+  let content: React.ReactNode;
+  if (session.status === "loading" || bootstrap.status === "loading") {
+    content = <TradingTerminalSkeleton />;
+  } else if (bootstrap.status === "error") {
+    content = <BootstrapError onRetry={retryBootstrap} />;
+  } else if (bootstrap.data.accounts.length === 0) {
+    content = <TradingTerminalEmpty kind="accounts" />;
+  } else if (bootstrap.data.symbols.length === 0) {
+    content = <TradingTerminalEmpty kind="symbols" />;
+  } else {
+    const account =
+      bootstrap.data.accounts.find((item) => item.publicAccountId === selectedAccountId) ??
+      bootstrap.data.accounts[0];
+    const symbolEntry =
+      bootstrap.data.symbols.find((entry) => entry.symbol === selectedSymbol) ??
+      bootstrap.data.symbols[0];
+    if (account === undefined || symbolEntry === undefined) {
+      content = <TradingTerminalSkeleton />;
+    } else {
+      content = (
+        <div className="terminal-canvas p-3 sm:p-4 lg:p-5">
+          <div className="mx-auto flex w-full max-w-[112rem] flex-col gap-3">
+            <div className="flex flex-col gap-3 rounded-lg border border-border bg-card p-4 shadow-card sm:p-5">
+              <TerminalHeader state={connection.state} />
+              <TradingAccountSelector
+                accounts={bootstrap.data.accounts}
+                selectedAccountId={account.publicAccountId}
+                onSelect={setSelectedAccountId}
+              />
+            </div>
+
+            <RiskAlertPanel publicAccountId={account.publicAccountId} store={realtimeStore} />
+            <AccountStrip
+              publicAccountId={account.publicAccountId}
+              resource={snapshot}
+              store={realtimeStore}
+            />
+
+            <div
+              className="grid grid-cols-3 gap-1 rounded-lg border border-border bg-card p-1.5 md:hidden"
+              aria-label="Terminal workspace"
+            >
+              {(
+                [
+                  ["market", "Market"],
+                  ["trade", "Trade"],
+                  ["records", "Positions & Orders"],
+                ] as const
+              ).map(([value, label]) => (
+                <button
+                  key={value}
+                  type="button"
+                  aria-pressed={mobileSection === value}
+                  onClick={() => setMobileSection(value)}
+                  className={cn(
+                    "min-h-11 rounded-md px-2 text-caption font-semibold outline-none transition-[color,background-color] duration-150 focus-visible:ring-2 focus-visible:ring-ring",
+                    mobileSection === value
+                      ? "bg-accent text-foreground"
+                      : "text-muted-foreground hover:text-foreground",
+                  )}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+
+            <div className="grid min-w-0 gap-3 md:grid-cols-[minmax(0,1fr)_18rem] lg:grid-cols-[minmax(0,1fr)_17rem]">
+              <div
+                className={cn(
+                  "min-w-0 gap-3 md:flex md:flex-col lg:grid lg:grid-cols-[12rem_minmax(0,1fr)]",
+                  mobileSection === "market" ? "grid" : "hidden",
+                )}
+              >
+                <SymbolWatchlist
+                  symbols={bootstrap.data.symbols}
+                  selectedSymbol={symbolEntry.symbol}
+                  onSelect={setSelectedSymbol}
+                  store={realtimeStore}
+                />
+                <LiveMarketWorkspace
+                  entry={symbolEntry}
+                  store={realtimeStore}
+                  connection={connection.state}
+                />
+              </div>
+              <div className={cn("md:block", mobileSection === "trade" ? "block" : "hidden")}>
+                <OrderTicket
+                  accounts={bootstrap.data.accounts}
+                  selectedAccountId={account.publicAccountId}
+                  onSelectAccount={setSelectedAccountId}
+                  symbols={bootstrap.data.symbols}
+                  selectedSymbol={symbolEntry.symbol}
+                  onSelectSymbol={setSelectedSymbol}
+                  connection={connection.state}
+                  store={realtimeStore}
+                  onPlace={handlePlace}
+                />
+              </div>
+              <div
+                className={cn(
+                  "min-w-0 md:col-span-2 md:block",
+                  mobileSection === "records" ? "block" : "hidden",
+                )}
+              >
+                <PositionsOrdersPanel
+                  account={account}
+                  orders={orders}
+                  positions={positions}
+                  onRefresh={refreshSelected}
+                  onCancel={handleCancel}
+                />
+              </div>
+            </div>
+          </div>
+        </div>
+      );
+    }
+  }
+
+  return (
+    <Day42AppShell
+      sectionLabel="Authenticated trading terminal"
+      session={session}
+      onRetrySession={retrySession}
+    >
+      {content}
+    </Day42AppShell>
+  );
+}

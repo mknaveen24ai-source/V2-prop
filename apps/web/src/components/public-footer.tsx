@@ -1,44 +1,56 @@
 import { Link } from "react-router-dom";
 import { Brand } from "./brand";
-import { ContentContainer } from "./content-container";
 
-const footerLinks = [
-  ["Platform", "#platform"],
-  ["Challenges", "#challenges"],
-  ["Support", "#support"],
+const footerGroups = [
+  {
+    title: "Explore",
+    links: [
+      ["Programs", "#programs"],
+      ["Platform", "#platform"],
+      ["How it works", "#how-it-works"],
+    ],
+  },
+  {
+    title: "Pipzora",
+    links: [
+      ["Principles", "#about"],
+      ["Program rules", "#rules"],
+      ["Questions", "#faq"],
+    ],
+  },
 ] as const;
 
 export function PublicFooter() {
   return (
-    <footer className="border-t border-border bg-background-secondary">
-      <ContentContainer className="grid gap-10 py-10 sm:grid-cols-[1fr_auto] sm:items-end lg:py-14">
-        <div className="flex max-w-md flex-col items-start gap-4">
-          <Brand size="md" variant="lockup" />
-          <p className="text-sm leading-6 text-foreground-secondary text-pretty">
-            Structured trading challenges, transparent rule visibility, and protected trader access
-            in one focused platform.
-          </p>
-        </div>
-        <div className="flex flex-col items-start gap-5 sm:items-end">
-          <nav aria-label="Footer navigation" className="flex flex-wrap gap-x-6 gap-y-3">
-            {footerLinks.map(([label, href]) => (
-              <a
-                key={href}
-                href={href}
-                className="min-h-11 content-center text-sm font-medium text-foreground-secondary underline-offset-4 transition-colors duration-150 hover:text-foreground hover:underline"
-              >
-                {label}
-              </a>
-            ))}
-            <Link
-              to="/login"
-              className="min-h-11 content-center text-sm font-medium text-foreground-secondary underline-offset-4 transition-colors duration-150 hover:text-foreground hover:underline"
-            >
-              Trader login
-            </Link>
+    <footer className="landing-footer">
+      <div className="landing-container">
+        <div className="landing-footer-grid">
+          <div className="landing-footer-brand">
+            <Brand size="md" variant="lockup" />
+            <p>Clear objectives. A focused trading experience. Progress with intention.</p>
+          </div>
+          {footerGroups.map((group) => (
+            <nav key={group.title} aria-label={group.title + " footer links"}>
+              <h2>{group.title}</h2>
+              {group.links.map(([label, href]) => (
+                <a key={href} href={href}>
+                  {label}
+                </a>
+              ))}
+            </nav>
+          ))}
+          <nav aria-label="Account footer links">
+            <h2>Account</h2>
+            <Link to="/login">Log in</Link>
+            <Link to="/register">Create account</Link>
           </nav>
         </div>
-      </ContentContainer>
+        <div className="landing-footer-bottom">
+          <span>© {new Date().getFullYear()} PIPZORA</span>
+          <span>Trading programs with published objectives and risk limits.</span>
+          <a href="#main-content">Back to top ↑</a>
+        </div>
+      </div>
     </footer>
   );
 }

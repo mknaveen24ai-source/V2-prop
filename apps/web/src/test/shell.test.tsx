@@ -17,7 +17,7 @@ function renderRoute(route: ReactNode) {
 }
 
 describe("frontend shells", () => {
-  it("renders the authenticated shell skeleton with trading explicitly unavailable", () => {
+  it("renders the authenticated shell skeleton with trading navigation available", () => {
     vi.stubGlobal(
       "fetch",
       vi.fn<typeof fetch>(() => new Promise<Response>(() => undefined)),
@@ -30,7 +30,7 @@ describe("frontend shells", () => {
     expect(screen.getByLabelText("Loading trader dashboard")).toBeInTheDocument();
     expect(screen.getByRole("navigation", { name: "Trader navigation" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Open navigation" })).toBeInTheDocument();
-    expect(screen.getByText("Trading").closest("span[aria-disabled='true']")).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Trading" })).toHaveAttribute("href", "/app/trading");
     expect(document.title).toBe("Trader Dashboard — PIPZORA");
     expect(document.body).not.toHaveTextContent(/[®™]/);
   });

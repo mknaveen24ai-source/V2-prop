@@ -11,6 +11,7 @@
   --dashboard-rule: color-mix(in srgb, var(--metallic) 14%, transparent);
   --commerce-rule: color-mix(in srgb, var(--metallic) 12%, transparent);
   --account-rule: color-mix(in srgb, var(--metallic) 14%, transparent);
+  --terminal-rule: color-mix(in srgb, var(--metallic) 12%, transparent);
 }
 
 @layer components {
@@ -228,6 +229,38 @@
   .account-canvas {
     position: relative;
     isolation: isolate;
+  }
+
+  .terminal-canvas {
+    position: relative;
+    isolation: isolate;
+  }
+
+  .terminal-canvas::before {
+    position: absolute;
+    inset: 0 1rem auto;
+    z-index: -1;
+    height: 9rem;
+    pointer-events: none;
+    content: "";
+    background-image: linear-gradient(to right, var(--terminal-rule) 1px, transparent 1px);
+    background-size: 3rem 100%;
+    mask-image: linear-gradient(to bottom, rgb(0 0 0 / 0.54), transparent);
+    opacity: 0.28;
+  }
+
+  .terminal-instrument-rail {
+    position: relative;
+    padding-inline-start: 1.25rem;
+  }
+
+  .terminal-instrument-rail::before {
+    position: absolute;
+    inset-block: 0;
+    inset-inline-start: 0;
+    width: 2px;
+    content: "";
+    background: var(--brand);
   }
 
   .account-canvas::before {

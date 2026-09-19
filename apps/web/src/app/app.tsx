@@ -41,6 +41,11 @@ const SupportTicketRoute = lazy(() =>
     default: module.SupportTicketRoute,
   })),
 );
+const TradingTerminalRoute = lazy(() =>
+  import("../routes/trading-terminal-route").then((module) => ({
+    default: module.TradingTerminalRoute,
+  })),
+);
 
 function CommerceRouteFallback() {
   return (
@@ -73,6 +78,7 @@ export function App() {
       <Route path="/app/support" element={commerceRoute(<SupportRoute />)} />
       <Route path="/app/support/new" element={commerceRoute(<SupportNewRoute />)} />
       <Route path="/app/support/:ticketId" element={commerceRoute(<SupportTicketRoute />)} />
+      <Route path="/app/trading" element={commerceRoute(<TradingTerminalRoute />)} />
       <Route path="/app/challenges" element={commerceRoute(<ChallengeCatalogRoute />)} />
       <Route
         path="/app/challenges/:productId/checkout"

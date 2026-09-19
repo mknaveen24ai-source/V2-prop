@@ -18,6 +18,7 @@
     "typecheck": "tsc -p tsconfig.json --noEmit"
   },
   "dependencies": {
+    "@propfirm/contracts": "workspace:*",
     "@propfirm/ui": "workspace:*",
     "lucide-react": "1.45.0",
     "react": "19.3.0",

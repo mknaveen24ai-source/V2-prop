@@ -1,0 +1,436 @@
+import { TRADER_TRADING_API } from "@propfirm/contracts/trading";
+import type {
+  CanonicalTradingSymbol,
+  PlaceTraderOrderRequest,
+  TraderAccountContext,
+  TraderAccountRiskSnapshot,
+  TraderOrder,
+  TraderOrderSide,
+  TraderOrderStatus,
+  TraderOrderType,
+  TraderPosition,
+  TraderRealtimeTicket,
+  TraderSymbolCatalogEntry,
+  TraderTradingAccount,
+} from "@propfirm/contracts/trading";
+import { ApiClientError, createPublicApiClient, type ApiClient } from "./api-client";
+
+export const CANONICAL_TRADING_SYMBOLS = Object.freeze([
+  "EURUSD",
+  "GBPUSD",
+  "USDJPY",
+  "USDCHF",
+  "AUDUSD",
+  "USDCAD",
+  "NZDUSD",
+  "EURGBP",
+  "EURJPY",
+  "GBPJPY",
+  "EURCHF",
+  "EURCAD",
+  "EURAUD",
+  "GBPAUD",
+  "GBPCAD",
+  "GBPCHF",
+  "AUDJPY",
+  "AUDCAD",
+  "CADJPY",
+  "CHFJPY",
+  "XAUUSD",
+  "XAGUSD",
+  "US30",
+  "US500",
+  "NAS100",
+  "GER40",
+  "UK100",
+  "JP225",
+  "FRA40",
+  "AUS200",
+] as const satisfies readonly CanonicalTradingSymbol[]);
+
+const SYMBOLS = new Set<string>(CANONICAL_TRADING_SYMBOLS);
+const ORDER_TYPES = new Set<TraderOrderType>(["MARKET", "LIMIT", "STOP"]);
+const ORDER_SIDES = new Set<TraderOrderSide>(["BUY", "SELL"]);
+const ORDER_STATUSES = new Set<TraderOrderStatus>([
+  "PENDING",
+  "ACCEPTED",
+  "TRIGGERED",
+  "FILLED",
+  "CANCELLED",
+  "REJECTED",
+  "EXPIRED",
+]);
+const ACCOUNT_STATUSES = new Set(["ACTIVE", "LOCKED", "BREACH_PROCESSING"] as const);
+const ASSET_CLASSES = new Set(["FOREX", "METAL", "INDEX"] as const);
+const PURPOSES = new Set(["CHALLENGE", "FUNDED", "COMPETITION"] as const);
+const RISK_AVAILABILITY = new Set(["AVAILABLE", "UNAVAILABLE"] as const);
+const POSITION_STATUSES = new Set(["OPEN", "CLOSING"] as const);
+const IDEMPOTENCY_KEY_PATTERN = /^[A-Za-z0-9._:-]{1,128}$/;
+const DECIMAL_PATTERN = /^-?(?:0|[1-9]\d{0,15})(?:\.\d{1,8})?$/;
+
+function invalidResponse(): ApiClientError {
+  return new ApiClientError({
+    status: 200,
+    code: "INVALID_RESPONSE",
+    message: "The service returned an invalid response.",
+    validation: undefined,
+  });
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function record(value: unknown): Record<string, unknown> {
+  if (!isRecord(value)) throw invalidResponse();
+  return value;
+}
+
+function envelopeData(value: unknown): unknown {
+  return record(value)["data"];
+}
+
+function stringValue(value: unknown): string {
+  if (typeof value !== "string" || value.length === 0) throw invalidResponse();
+  return value;
+}
+
+function stringField(value: Record<string, unknown>, key: string): string {
+  return stringValue(value[key]);
+}
+
+function nullableStringField(value: Record<string, unknown>, key: string): string | null {
+  const field = value[key];
+  return field === null ? null : stringValue(field);
+}
+
+function nullableNumberField(value: Record<string, unknown>, key: string): number | null {
+  const field = value[key];
+  if (field === null) return null;
+  if (typeof field !== "number" || !Number.isSafeInteger(field) || field < 1) {
+    throw invalidResponse();
+  }
+  return field;
+}
+
+function enumValue<Value extends string>(value: unknown, values: ReadonlySet<Value>): Value {
+  if (typeof value !== "string" || !values.has(value as Value)) throw invalidResponse();
+  return value as Value;
+}
+
+function decimalField(value: Record<string, unknown>, key: string): string {
+  const field = stringField(value, key);
+  if (!DECIMAL_PATTERN.test(field)) throw invalidResponse();
+  return field;
+}
+
+function nullableDecimalField(value: Record<string, unknown>, key: string): string | null {
+  const field = value[key];
+  if (field === null) return null;
+  const parsed = stringValue(field);
+  if (!DECIMAL_PATTERN.test(parsed)) throw invalidResponse();
+  return parsed;
+}
+
+function symbolValue(value: unknown): CanonicalTradingSymbol {
+  const symbol = stringValue(value);
+  if (!SYMBOLS.has(symbol)) throw invalidResponse();
+  return symbol as CanonicalTradingSymbol;
+}
+
+function orderTypeValue(value: unknown): TraderOrderType {
+  return enumValue(value, ORDER_TYPES);
+}
+
+function parseOrderTypes(value: unknown): readonly TraderOrderType[] {
+  if (!Array.isArray(value)) throw invalidResponse();
+  return Object.freeze(value.map(orderTypeValue));
+}
+
+function parseAccountContext(value: unknown): TraderAccountContext {
+  const context = record(value);
+  const kind = enumValue(context["kind"], PURPOSES);
+  if (kind === "CHALLENGE") {
+    return Object.freeze({
+      kind,
+      challengeId: nullableStringField(context, "challengeId"),
+      challengeType: nullableStringField(context, "challengeType"),
+      challengeStatus: nullableStringField(context, "challengeStatus"),
+      phaseNumber: nullableNumberField(context, "phaseNumber"),
+      attemptNumber: nullableNumberField(context, "attemptNumber"),
+    });
+  }
+  if (kind === "FUNDED") {
+    return Object.freeze({
+      kind,
+      fundedAccountId: nullableStringField(context, "fundedAccountId"),
+      mode: nullableStringField(context, "mode"),
+      status: nullableStringField(context, "status"),
+      fundedSize: nullableDecimalField(context, "fundedSize"),
+    });
+  }
+  return Object.freeze({ kind: "COMPETITION" });
+}
+
+export function parseTradingAccount(value: unknown): TraderTradingAccount {
+  const account = record(value);
+  const capabilities = record(account["capabilities"]);
+  if (
+    capabilities["cancelPendingOrder"] !== true ||
+    capabilities["closePosition"] !== false ||
+    capabilities["partialClose"] !== false
+  ) {
+    throw invalidResponse();
+  }
+  return Object.freeze({
+    publicAccountId: stringField(account, "publicAccountId"),
+    purpose: enumValue(account["purpose"], PURPOSES),
+    status: stringField(account, "status"),
+    currency: stringField(account, "currency"),
+    accountSize: decimalField(account, "accountSize"),
+    context: parseAccountContext(account["context"]),
+    capabilities: Object.freeze({
+      orderTypes: parseOrderTypes(capabilities["orderTypes"]),
+      cancelPendingOrder: true,
+      closePosition: false,
+      partialClose: false,
+    }),
+  });
+}
+
+export function parseSymbolCatalogEntry(value: unknown): TraderSymbolCatalogEntry {
+  const item = record(value);
+  const enabled = item["enabled"];
+  if (typeof enabled !== "boolean") throw invalidResponse();
+  return Object.freeze({
+    symbol: symbolValue(item["symbol"]),
+    assetClass: enumValue(item["assetClass"], ASSET_CLASSES),
+    enabled,
+    orderTypes: parseOrderTypes(item["orderTypes"]),
+  });
+}
+
+export function parseAccountRiskSnapshot(value: unknown): TraderAccountRiskSnapshot {
+  const snapshot = record(value);
+  const currency = stringField(snapshot, "currency");
+  if (currency !== "USD") throw invalidResponse();
+  return Object.freeze({
+    publicAccountId: stringField(snapshot, "publicAccountId"),
+    purpose: enumValue(snapshot["purpose"], PURPOSES),
+    status: enumValue(snapshot["status"], ACCOUNT_STATUSES),
+    currency,
+    accountSize: decimalField(snapshot, "accountSize"),
+    balance: decimalField(snapshot, "balance"),
+    realizedPnl: decimalField(snapshot, "realizedPnl"),
+    riskAvailability: enumValue(snapshot["riskAvailability"], RISK_AVAILABILITY),
+    riskAsOf: nullableStringField(snapshot, "riskAsOf"),
+    equity: nullableDecimalField(snapshot, "equity"),
+    floatingPnl: nullableDecimalField(snapshot, "floatingPnl"),
+    usedMargin: nullableDecimalField(snapshot, "usedMargin"),
+    freeMargin: nullableDecimalField(snapshot, "freeMargin"),
+  });
+}
+
+export function parseTraderOrder(value: unknown): TraderOrder {
+  const order = record(value);
+  return Object.freeze({
+    id: stringField(order, "id"),
+    clientCommandId: stringField(order, "clientCommandId"),
+    orderType: orderTypeValue(order["orderType"]),
+    side: enumValue(order["side"], ORDER_SIDES),
+    symbol: symbolValue(order["symbol"]),
+    requestedVolume: decimalField(order, "requestedVolume"),
+    requestedPrice: nullableDecimalField(order, "requestedPrice"),
+    stopLoss: nullableDecimalField(order, "stopLoss"),
+    takeProfit: nullableDecimalField(order, "takeProfit"),
+    status: enumValue(order["status"], ORDER_STATUSES),
+    createdAt: stringField(order, "createdAt"),
+    activatedAt: nullableStringField(order, "activatedAt"),
+    triggeredAt: nullableStringField(order, "triggeredAt"),
+    filledAt: nullableStringField(order, "filledAt"),
+    cancelledAt: nullableStringField(order, "cancelledAt"),
+    rejectedAt: nullableStringField(order, "rejectedAt"),
+    rejectionCode: nullableStringField(order, "rejectionCode"),
+    version: stringField(order, "version"),
+  });
+}
+
+export function parseTraderPosition(value: unknown): TraderPosition {
+  const position = record(value);
+  return Object.freeze({
+    id: stringField(position, "id"),
+    symbol: symbolValue(position["symbol"]),
+    side: enumValue(position["side"], ORDER_SIDES),
+    initialVolume: decimalField(position, "initialVolume"),
+    openVolume: decimalField(position, "openVolume"),
+    entryPrice: decimalField(position, "entryPrice"),
+    requiredMargin: nullableDecimalField(position, "requiredMargin"),
+    stopLoss: nullableDecimalField(position, "stopLoss"),
+    takeProfit: nullableDecimalField(position, "takeProfit"),
+    openedAt: stringField(position, "openedAt"),
+    status: enumValue(position["status"], POSITION_STATUSES),
+    version: stringField(position, "version"),
+  });
+}
+
+export function parseRealtimeTicket(value: unknown): TraderRealtimeTicket {
+  const ticket = record(value);
+  const expiresIn = ticket["expiresIn"];
+  if (typeof expiresIn !== "number" || !Number.isSafeInteger(expiresIn) || expiresIn < 1) {
+    throw invalidResponse();
+  }
+  return Object.freeze({ ticket: stringField(ticket, "ticket"), expiresIn });
+}
+
+function parseArray<Item>(value: unknown, parser: (entry: unknown) => Item): readonly Item[] {
+  if (!Array.isArray(value)) throw invalidResponse();
+  return Object.freeze(value.map(parser));
+}
+
+export function isPositiveOrderDecimal(value: string): boolean {
+  if (value !== value.trim() || !DECIMAL_PATTERN.test(value) || value.startsWith("-")) return false;
+  return value
+    .replace(".", "")
+    .split("")
+    .some((digit) => digit !== "0");
+}
+
+export async function listTradingAccounts(
+  client: ApiClient = createPublicApiClient(),
+): Promise<readonly TraderTradingAccount[]> {
+  return parseArray(
+    envelopeData(await client.request<unknown>(TRADER_TRADING_API.accounts)),
+    parseTradingAccount,
+  );
+}
+
+export async function listTradingSymbols(
+  client: ApiClient = createPublicApiClient(),
+): Promise<readonly TraderSymbolCatalogEntry[]> {
+  return parseArray(
+    envelopeData(await client.request<unknown>(TRADER_TRADING_API.symbols)),
+    parseSymbolCatalogEntry,
+  );
+}
+
+export async function getTradingAccountSnapshot(
+  publicAccountId: string,
+  client: ApiClient = createPublicApiClient(),
+  signal?: AbortSignal,
+): Promise<TraderAccountRiskSnapshot> {
+  return parseAccountRiskSnapshot(
+    envelopeData(
+      await client.request<unknown>(TRADER_TRADING_API.snapshot(publicAccountId), {
+        ...(signal === undefined ? {} : { signal }),
+      }),
+    ),
+  );
+}
+
+export async function listTraderOrders(
+  publicAccountId: string,
+  options: Readonly<{ limit?: number; status?: TraderOrderStatus; signal?: AbortSignal }> = {},
+  client: ApiClient = createPublicApiClient(),
+): Promise<readonly TraderOrder[]> {
+  if (
+    options.limit !== undefined &&
+    (!Number.isSafeInteger(options.limit) || options.limit < 1 || options.limit > 200)
+  ) {
+    throw new Error("limit must be an integer from 1 through 200");
+  }
+  const parameters = new URLSearchParams();
+  parameters.set("limit", String(options.limit ?? 100));
+  if (options.status !== undefined) parameters.set("status", options.status);
+  return parseArray(
+    envelopeData(
+      await client.request<unknown>(
+        `${TRADER_TRADING_API.orders(publicAccountId)}?${parameters.toString()}`,
+        options.signal === undefined ? {} : { signal: options.signal },
+      ),
+    ),
+    parseTraderOrder,
+  );
+}
+
+export async function listTraderPositions(
+  publicAccountId: string,
+  client: ApiClient = createPublicApiClient(),
+  signal?: AbortSignal,
+): Promise<readonly TraderPosition[]> {
+  return parseArray(
+    envelopeData(
+      await client.request<unknown>(TRADER_TRADING_API.positions(publicAccountId), {
+        ...(signal === undefined ? {} : { signal }),
+      }),
+    ),
+    parseTraderPosition,
+  );
+}
+
+export async function placeTraderOrder(
+  publicAccountId: string,
+  input: PlaceTraderOrderRequest,
+  idempotencyKey: string,
+  client: ApiClient = createPublicApiClient(),
+): Promise<TraderOrder> {
+  if (!IDEMPOTENCY_KEY_PATTERN.test(idempotencyKey)) {
+    throw new Error("A valid Idempotency-Key is required");
+  }
+  if (!isPositiveOrderDecimal(input.requestedVolume)) {
+    throw new Error("requestedVolume must be a positive canonical decimal string");
+  }
+  if (input.orderType !== "MARKET" && input.requestedPrice === undefined) {
+    throw new Error("requestedPrice is required for LIMIT and STOP orders");
+  }
+  if (input.orderType !== "MARKET" && !isPositiveOrderDecimal(input.requestedPrice ?? "")) {
+    throw new Error("requestedPrice must be a positive canonical decimal string");
+  }
+  if (input.stopLoss !== undefined && !isPositiveOrderDecimal(input.stopLoss)) {
+    throw new Error("stopLoss must be a positive canonical decimal string");
+  }
+  if (input.takeProfit !== undefined && !isPositiveOrderDecimal(input.takeProfit)) {
+    throw new Error("takeProfit must be a positive canonical decimal string");
+  }
+  const body: PlaceTraderOrderRequest = {
+    orderType: input.orderType,
+    side: input.side,
+    symbol: input.symbol,
+    requestedVolume: input.requestedVolume,
+    ...(input.orderType === "MARKET" ? {} : { requestedPrice: input.requestedPrice }),
+    ...(input.stopLoss === undefined ? {} : { stopLoss: input.stopLoss }),
+    ...(input.takeProfit === undefined ? {} : { takeProfit: input.takeProfit }),
+  };
+  return parseTraderOrder(
+    envelopeData(
+      await client.request<unknown>(TRADER_TRADING_API.orders(publicAccountId), {
+        method: "POST",
+        headers: { "Idempotency-Key": idempotencyKey },
+        json: body,
+      }),
+    ),
+  );
+}
+
+export async function cancelTraderOrder(
+  publicAccountId: string,
+  orderId: string,
+  client: ApiClient = createPublicApiClient(),
+): Promise<TraderOrder> {
+  return parseTraderOrder(
+    envelopeData(
+      await client.request<unknown>(TRADER_TRADING_API.cancelOrder(publicAccountId, orderId), {
+        method: "POST",
+      }),
+    ),
+  );
+}
+
+export async function issueRealtimeTicket(
+  client: ApiClient = createPublicApiClient(),
+): Promise<TraderRealtimeTicket> {
+  return parseRealtimeTicket(
+    envelopeData(
+      await client.request<unknown>(TRADER_TRADING_API.realtimeTicket, { method: "POST" }),
+    ),
+  );
+}

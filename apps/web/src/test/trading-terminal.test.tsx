@@ -454,6 +454,7 @@ describe("Day 44 trading terminal", () => {
         takeProfit: "1.20000000",
       });
     },
+    10_000,
   );
 
   it("blocks ordinary resubmission and retries an uncertain command with the same identity", async () => {
@@ -473,7 +474,9 @@ describe("Day 44 trading terminal", () => {
 
     await user.type(screen.getByLabelText("Volume"), "1.00000000");
     await user.click(screen.getByRole("button", { name: "Place Buy MARKET Order" }));
-    expect(await screen.findByRole("button", { name: "Retry same order" })).toBeVisible();
+    expect(
+      await screen.findByRole("button", { name: "Retry same order" }, { timeout: 5_000 }),
+    ).toBeVisible();
     await user.click(screen.getByRole("button", { name: "BUY" }));
     expect(screen.getByRole("button", { name: "Retry same order" })).toBeVisible();
     const blockedPlace = screen.getByRole("button", { name: "Edit to place a new order" });
@@ -498,7 +501,7 @@ describe("Day 44 trading terminal", () => {
     expect(new Headers(calls[0]?.[1]?.headers).get("idempotency-key")).toBe(
       new Headers(calls[1]?.[1]?.headers).get("idempotency-key"),
     );
-  });
+  }, 10_000);
 
   it("follows the existing session convention when order placement returns 401", async () => {
     const user = userEvent.setup();

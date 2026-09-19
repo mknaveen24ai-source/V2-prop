@@ -236,6 +236,34 @@
     isolation: isolate;
   }
 
+  .terminal-market-chart {
+    height: 280px;
+  }
+
+  @media (min-width: 400px) {
+    .terminal-market-chart {
+      height: 300px;
+    }
+  }
+
+  @media (min-width: 640px) {
+    .terminal-market-chart {
+      height: 380px;
+    }
+  }
+
+  @media (min-width: 1024px) {
+    .terminal-market-chart {
+      height: 480px;
+    }
+  }
+
+  @media (orientation: landscape) and (max-height: 420px) {
+    .terminal-market-chart {
+      height: 240px;
+    }
+  }
+
   .terminal-canvas::before {
     position: absolute;
     inset: 0 1rem auto;

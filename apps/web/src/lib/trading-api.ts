@@ -12,6 +12,9 @@ import type {
   TraderRealtimeTicket,
   TraderSymbolCatalogEntry,
   TraderTradingAccount,
+  HistoricalBarInterval,
+  TraderHistoricalBars,
+  TraderHistoricalBar,
 } from "@propfirm/contracts/trading";
 import { ApiClientError, createPublicApiClient, type ApiClient } from "./api-client";
 
@@ -49,6 +52,16 @@ export const CANONICAL_TRADING_SYMBOLS = Object.freeze([
 ] as const satisfies readonly CanonicalTradingSymbol[]);
 
 const SYMBOLS = new Set<string>(CANONICAL_TRADING_SYMBOLS);
+export const HISTORICAL_INTERVALS = Object.freeze([
+  "1m",
+  "5m",
+  "15m",
+  "30m",
+  "1h",
+  "4h",
+  "1d",
+] as const);
+const HISTORICAL_INTERVAL_SET = new Set<string>(HISTORICAL_INTERVALS);
 const ORDER_TYPES = new Set<TraderOrderType>(["MARKET", "LIMIT", "STOP"]);
 const ORDER_SIDES = new Set<TraderOrderSide>(["BUY", "SELL"]);
 const ORDER_STATUSES = new Set<TraderOrderStatus>([
@@ -88,6 +101,84 @@ function record(value: unknown): Record<string, unknown> {
 
 function envelopeData(value: unknown): unknown {
   return record(value)["data"];
+}
+
+export function parseHistoricalBars(value: unknown): TraderHistoricalBars {
+  const result = record(value);
+  const symbol = symbolValue(result["symbol"]);
+  const interval = result["interval"];
+  if (typeof interval !== "string" || !HISTORICAL_INTERVAL_SET.has(interval))
+    throw invalidResponse();
+  const source = result["bars"];
+  if (!Array.isArray(source)) throw invalidResponse();
+  let previous = "";
+  let openCount = 0;
+  const bars: TraderHistoricalBar[] = source.map((value: unknown, index: number) => {
+    const bar = record(value);
+    const openTime = stringField(bar, "openTime");
+    if (
+      !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/.test(openTime) ||
+      !Number.isFinite(Date.parse(openTime)) ||
+      new Date(openTime).toISOString() !== openTime ||
+      (previous !== "" && openTime <= previous)
+    )
+      throw invalidResponse();
+    previous = openTime;
+    const isOpen = bar["isOpen"];
+    if (typeof isOpen !== "boolean") throw invalidResponse();
+    if (isOpen) {
+      openCount += 1;
+      if (index !== source.length - 1) throw invalidResponse();
+    }
+    const open = decimalField(bar, "open");
+    const high = decimalField(bar, "high");
+    const low = decimalField(bar, "low");
+    const close = decimalField(bar, "close");
+    if ([open, high, low, close].some((price) => !isPositiveOrderDecimal(price)))
+      throw invalidResponse();
+    return Object.freeze({
+      openTime,
+      open,
+      high,
+      low,
+      close,
+      isOpen,
+    });
+  });
+  if (openCount > 1) throw invalidResponse();
+  return Object.freeze({
+    symbol,
+    interval: interval as HistoricalBarInterval,
+    bars: Object.freeze(bars),
+  });
+}
+
+export async function getHistoricalBars(
+  symbol: CanonicalTradingSymbol,
+  interval: HistoricalBarInterval,
+  limit: number,
+  signal?: AbortSignal,
+  client: ApiClient = createPublicApiClient(),
+): Promise<TraderHistoricalBars> {
+  if (
+    !SYMBOLS.has(symbol) ||
+    !HISTORICAL_INTERVAL_SET.has(interval) ||
+    !Number.isSafeInteger(limit) ||
+    limit < 1 ||
+    limit > 1000
+  )
+    throw new Error("Invalid history query");
+  const parameters = new URLSearchParams({ interval, limit: String(limit) });
+  const result = parseHistoricalBars(
+    envelopeData(
+      await client.request<unknown>(
+        `${TRADER_TRADING_API.bars(symbol)}?${parameters.toString()}`,
+        signal === undefined ? {} : { signal },
+      ),
+    ),
+  );
+  if (result.symbol !== symbol || result.interval !== interval) throw invalidResponse();
+  return result;
 }
 
 function stringValue(value: unknown): string {

@@ -1,10 +1,22 @@
 {
   "extends": "../../tsconfig.base.json",
   "compilerOptions": {
-    "outDir": "./dist",
-    "rootDir": "./src",
     "composite": true,
-    "tsBuildInfoFile": "./.turbo/tsconfig.tsbuildinfo"
+    "jsx": "react-jsx",
+    "lib": ["ES2022", "DOM", "DOM.Iterable"],
+    "module": "ESNext",
+    "moduleResolution": "Bundler",
+    "noEmit": true,
+    "paths": {
+      "@propfirm/ui/components": ["../../packages/ui/src/components"],
+      "@propfirm/ui/components/*": ["../../packages/ui/src/components/*"],
+      "@propfirm/ui/brand": ["../../packages/ui/src/brand/pipzora-brand.tsx"],
+      "@propfirm/ui/lib": ["../../packages/ui/src/lib"],
+      "@propfirm/ui/lib/*": ["../../packages/ui/src/lib/*"],
+      "@propfirm/ui/theme": ["../../packages/ui/src/theme/theme-provider.tsx"],
+      "@propfirm/ui/theme-toggle": ["../../packages/ui/src/theme/theme-toggle.tsx"]
+    },
+    "types": ["node", "vite/client", "vitest/globals", "@testing-library/jest-dom"]
   },
-  "include": ["src/**/*"]
+  "include": ["src/**/*", "vite.config.ts", "../../packages/ui/src/**/*"]
 }

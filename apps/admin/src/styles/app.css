@@ -1,0 +1,67 @@
+@import "tailwindcss" source(none);
+@import "@propfirm/ui/globals.css";
+
+@source "../";
+@source "../../../../packages/ui/src";
+
+@layer utilities {
+  .admin-break {
+    overflow-wrap: anywhere;
+  }
+  .admin-table-wrap {
+    max-width: 100%;
+    overflow-x: auto;
+  }
+  .admin-table {
+    min-width: 44rem;
+    width: 100%;
+    border-collapse: collapse;
+  }
+  .admin-table th {
+    text-align: left;
+    font-size: 0.75rem;
+    font-weight: 600;
+    color: var(--muted-foreground);
+  }
+  .admin-table th,
+  .admin-table td {
+    padding: 0.75rem;
+    border-bottom: 1px solid var(--border);
+    vertical-align: top;
+  }
+  .admin-table tbody tr:last-child td {
+    border-bottom: 0;
+  }
+  .admin-select {
+    display: block;
+    min-height: 2.75rem;
+    width: 100%;
+    border: 1px solid var(--border-strong);
+    border-radius: var(--radius-control);
+    background: var(--input);
+    padding: 0.5rem 0.75rem;
+    color: var(--foreground);
+    font-size: 0.875rem;
+  }
+  .admin-select:focus-visible {
+    outline: 2px solid var(--ring);
+    outline-offset: 2px;
+  }
+
+  @media (max-height: 420px) {
+    .admin-short-dialog {
+      gap: 0.625rem;
+      padding: 1rem;
+    }
+    .admin-short-dialog [data-slot="alert-dialog-header"] {
+      gap: 0.25rem;
+    }
+    .admin-short-dialog [data-slot="alert-dialog-description"] {
+      line-height: 1.25rem;
+    }
+    .admin-short-dialog textarea {
+      min-height: 4rem;
+      height: 4rem;
+    }
+  }
+}

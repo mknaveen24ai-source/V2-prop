@@ -60,6 +60,8 @@ This document provides a comprehensive technical reconnaissance of the Pipzora V
   Currently stores a single `challenge_product_id`. Must be refactored to support multiple order items.
 - **`packages/database/src/schema/commerce/challenge-reset-orders.ts`:**
   **Marked for deprecation.** Paid challenge resets are eliminated.
+- **`packages/database/src/schema/commerce/refunds.ts`:**
+  **LEGACY IMPLEMENTATION ARTIFACT.** The target product runtime enforces a global NO-REFUND invariant across all challenge purchases. Existing database tables (`refunds`), payment statuses (`REFUNDED`), and related refund permissions/services are legacy historical implementation artifacts and must NOT be interpreted as target runtime functionality. Implementation cleanup is deferred to a later controlled engineering block.
 - **`packages/database/src/schema/funded/funded-accounts.ts`:**
   `mode` column (`'NON_SCALING' | 'SCALING'`) and `PENDING_MODE_SELECTION` status must be deprecated in favor of the Universal Pipzora Funded specification.
 - **`packages/database/src/schema/funded/scaling-*.ts`:**
@@ -152,9 +154,11 @@ All 9 previously discovered implementation-blocking business decisions have been
 
 ### 7. Late Payment Confirmation After Reservation Expiry: RESOLVED
 - **Policy: OPERATIONAL MANUAL REVIEW:**
-  - If cryptocurrency payment confirms after the 10-minute reservation timer has expired and inventory was released, the platform must NOT automatically fulfill, auto-consume replacement units, oversell, duplicate fulfill, or auto-refund.
-  - The order enters an explicit operational **`MANUAL_REVIEW`** state for administrative inspection and resolution (manual discretionary allocation vs. audited refund).
-  - Provider webhook processing remains strictly idempotent.
+  - If cryptocurrency payment confirms after the 10-minute reservation timer has expired and inventory was released, the platform must NOT automatically fulfill, auto-consume replacement units, oversell, duplicate fulfill, reverse payment, or refund.
+  - The order enters an explicit operational **`MANUAL_REVIEW`** state for administrative inspection and resolution.
+  - **Permitted Outcomes:** (1) Manual discretionary fulfillment if valid inventory is explicitly allocated by admin; or (2) Keep manual review pending if inventory cannot currently be allocated.
+  - **Strict No-Refund Invariant:** ALL challenge purchases are final. There is NO refund outcome (no automatic refunds, no manual refunds, no BTCPay refund API, no blockchain reversals, no wallet/promo credits).
+  - Provider webhook processing remains strictly idempotent (no duplicate review cases, no duplicate challenges, no duplicate inventory consumption).
 
 ### 8. Live Rule Mutation Transition Semantics on Active Accounts: RESOLVED
 - **Policy: IMMEDIATELY EFFECTIVE:**

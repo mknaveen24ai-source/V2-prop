@@ -98,8 +98,12 @@ When checkout begins, the API executes an atomic database transaction across all
 ### 3.3 Post-Expiry Payment Confirmations (Manual Review)
 If cryptocurrency confirmation arrives after the 10-minute reservation timer has expired and the reserved inventory was released back to the pool:
 - The platform executes the canonical **`MANUAL_REVIEW`** operational policy (see Doc 46).
-- The system must **NOT** automatically fulfill challenge accounts into unallocated stock, auto-consume replacement units, oversell, duplicate fulfill, or automatically refund.
-- The order/payment enters `MANUAL_REVIEW` for authorized administrative resolution (manual allocation vs. audited refund). Webhook idempotency ensures repeated provider callbacks do not spawn duplicate review cases.
+- The system must **NOT** automatically fulfill challenge accounts into unallocated stock, auto-consume replacement units, oversell, duplicate fulfill, reverse payment, or refund.
+- The order/payment enters `MANUAL_REVIEW` for authorized administrative resolution:
+  1. **Manual Discretionary Fulfillment:** Admin explicitly allocates valid available/discretionary inventory and fulfills the paid challenge order.
+  2. **Keep Manual Review Pending:** If inventory cannot currently be allocated, the case remains in an auditable pending/manual-review state until an authorized inventory resolution is available.
+- **Strict No-Refund Invariant:** There is NO refund outcome. All challenge purchases are final; no automatic or manual refund workflows exist.
+- Webhook idempotency ensures repeated provider callbacks do not spawn duplicate review cases, duplicate inventory consumption, duplicate challenges, or financial reversals.
 
 ---
 

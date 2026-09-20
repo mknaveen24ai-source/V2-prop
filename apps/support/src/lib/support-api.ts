@@ -1,0 +1,364 @@
+import { supportClient, SupportApiError } from "./api-client";
+export { SupportApiError };
+
+const API = "/api/v1/support-agent";
+type RecordValue = Record<string, unknown>;
+function obj(value: unknown, name: string): RecordValue {
+  if (typeof value !== "object" || value === null || Array.isArray(value))
+    throw new SupportApiError(200, "INVALID_RESPONSE", `Invalid ${name} response.`);
+  return value as RecordValue;
+}
+function list<T>(value: unknown, name: string, parse: (value: unknown) => T): T[] {
+  if (!Array.isArray(value))
+    throw new SupportApiError(200, "INVALID_RESPONSE", `Invalid ${name} response.`);
+  return value.map(parse);
+}
+function string(value: unknown, name: string): string {
+  if (typeof value !== "string")
+    throw new SupportApiError(200, "INVALID_RESPONSE", `Invalid ${name} response.`);
+  return value;
+}
+function nullable(value: unknown, name: string): string | null {
+  return value === null ? null : string(value, name);
+}
+function boolean(value: unknown, name: string): boolean {
+  if (typeof value !== "boolean")
+    throw new SupportApiError(200, "INVALID_RESPONSE", `Invalid ${name} response.`);
+  return value;
+}
+
+export const STATUSES = [
+  "NEW",
+  "OPEN",
+  "WAITING_ON_CUSTOMER",
+  "WAITING_INTERNAL",
+  "ESCALATED",
+  "RESOLVED",
+  "CLOSED",
+] as const;
+export const CATEGORIES = [
+  "TRADING",
+  "CHALLENGE",
+  "ACCOUNT",
+  "KYC",
+  "PAYOUT",
+  "PAYMENT",
+  "COMPETITION",
+  "TECHNICAL",
+  "GENERAL",
+] as const;
+export const PRIORITIES = ["LOW", "NORMAL", "HIGH", "URGENT"] as const;
+export type TicketStatus = (typeof STATUSES)[number];
+export type TicketCategory = (typeof CATEGORIES)[number];
+export type TicketPriority = (typeof PRIORITIES)[number];
+export type QueueName =
+  "UNASSIGNED" | "MY" | "TEAM" | "WAITING" | "ESCALATED" | "URGENT" | "RESOLVED";
+export interface QueueCount {
+  queue: QueueName;
+  count: number;
+}
+export interface Ticket {
+  id: string;
+  publicTicketId: string;
+  userId: string | null;
+  category: TicketCategory;
+  priority: TicketPriority;
+  status: TicketStatus;
+  assignedAgentId: string | null;
+  teamId: string | null;
+  subject: string;
+  createdAt: string;
+  updatedAt: string;
+  resolvedAt: string | null;
+  closedAt: string | null;
+  version: string;
+}
+export interface Customer {
+  id: string;
+  displayNumber: string;
+  email: string;
+  status: string;
+  firstName: string | null;
+  lastName: string | null;
+  countryCode: string | null;
+}
+export interface TicketMessage {
+  id: string;
+  clientMessageId: string | null;
+  authorType: string;
+  authorId: string | null;
+  visibility: string;
+  body: string;
+  createdAt: string;
+}
+export interface Assignment {
+  id: string;
+  action: string;
+  fromAgentId: string | null;
+  toAgentId: string | null;
+  actorAgentId: string | null;
+  actorAdminId: string | null;
+  reason: string | null;
+  createdAt: string;
+}
+export interface StatusEvent {
+  id: string;
+  fromStatus: string | null;
+  toStatus: string;
+  actorType: string;
+  actorId: string | null;
+  reason: string | null;
+  createdAt: string;
+}
+export interface Escalation {
+  id: string;
+  targetType: string;
+  targetKey: string;
+  reason: string;
+  summary: string;
+  status: string;
+  createdByAgentId: string;
+  createdAt: string;
+  resolvedAt: string | null;
+  resolution: string | null;
+}
+export interface TicketDetail extends Ticket {
+  customer: Customer | null;
+  messages: TicketMessage[];
+  assignments: Assignment[];
+  statusEvents: StatusEvent[];
+  escalations: Escalation[];
+}
+export interface Session {
+  id: string;
+  current: boolean;
+  deviceId: string | null;
+  userAgent: string | null;
+  createdAt: string;
+  lastActiveAt: string;
+  expiresAt: string;
+  revokedAt: string | null;
+}
+export interface TicketFilters {
+  status?: TicketStatus;
+  category?: TicketCategory;
+  priority?: TicketPriority;
+  owner?: string;
+  userId?: string;
+  from?: string;
+  to?: string;
+  limit: number;
+}
+export interface SearchFilters {
+  query?: string;
+  status?: TicketStatus[];
+  category?: TicketCategory[];
+  priority?: TicketPriority[];
+  ownerId?: string;
+  userId?: string;
+  from?: string;
+  to?: string;
+  limit: number;
+}
+
+function ticket(value: unknown): Ticket {
+  const v = obj(value, "ticket");
+  return {
+    id: string(v["id"], "ticket ID"),
+    publicTicketId: string(v["publicTicketId"], "public ID"),
+    userId: nullable(v["userId"], "customer ID"),
+    category: string(v["category"], "category") as TicketCategory,
+    priority: string(v["priority"], "priority") as TicketPriority,
+    status: string(v["status"], "status") as TicketStatus,
+    assignedAgentId: nullable(v["assignedAgentId"], "owner ID"),
+    teamId: nullable(v["teamId"], "team ID"),
+    subject: string(v["subject"], "subject"),
+    createdAt: string(v["createdAt"], "created date"),
+    updatedAt: string(v["updatedAt"], "updated date"),
+    resolvedAt: nullable(v["resolvedAt"], "resolved date"),
+    closedAt: nullable(v["closedAt"], "closed date"),
+    version: string(v["version"], "version"),
+  };
+}
+const path = (id: string) => `${API}/tickets/${encodeURIComponent(id)}`;
+
+export async function login(email: string, password: string): Promise<void> {
+  const v = obj(
+    await supportClient.request(`${API}/auth/login`, {
+      method: "POST",
+      json: { email, password },
+      csrf: false,
+    }),
+    "login",
+  );
+  if (boolean(v["authenticated"], "authentication") !== true)
+    throw new SupportApiError(200, "INVALID_RESPONSE", "Login was not confirmed.");
+}
+export async function sessions(signal?: AbortSignal): Promise<Session[]> {
+  return list(
+    await supportClient.request(`${API}/auth/sessions`, { authenticated: true, signal }),
+    "sessions",
+    (value) => {
+      const v = obj(value, "session");
+      return {
+        id: string(v["id"], "session ID"),
+        current: boolean(v["current"], "current session"),
+        deviceId: nullable(v["deviceId"], "device"),
+        userAgent: nullable(v["userAgent"], "user agent"),
+        createdAt: string(v["createdAt"], "created date"),
+        lastActiveAt: string(v["lastActiveAt"], "activity date"),
+        expiresAt: string(v["expiresAt"], "expiry"),
+        revokedAt: nullable(v["revokedAt"], "revocation"),
+      };
+    },
+  );
+}
+export async function logout(): Promise<void> {
+  await supportClient.request(`${API}/auth/logout`, { method: "POST", authenticated: true });
+}
+export async function logoutAll(): Promise<void> {
+  await supportClient.request(`${API}/auth/logout-all`, { method: "POST", authenticated: true });
+}
+export async function revokeSession(id: string): Promise<void> {
+  await supportClient.request(`${API}/auth/sessions/${encodeURIComponent(id)}`, {
+    method: "DELETE",
+    authenticated: true,
+  });
+}
+export async function queues(signal?: AbortSignal): Promise<QueueCount[]> {
+  return list(
+    await supportClient.request(`${API}/queues`, { authenticated: true, signal }),
+    "queues",
+    (value) => {
+      const v = obj(value, "queue");
+      const count = v["count"];
+      if (typeof count !== "number" || !Number.isSafeInteger(count) || count < 0)
+        throw new SupportApiError(200, "INVALID_RESPONSE", "Invalid queue count.");
+      return { queue: string(v["queue"], "queue name") as QueueName, count };
+    },
+  );
+}
+export async function tickets(filters: TicketFilters, signal?: AbortSignal): Promise<Ticket[]> {
+  const params = new URLSearchParams({ limit: String(filters.limit) });
+  for (const key of ["status", "category", "priority", "owner", "userId", "from", "to"] as const)
+    if (filters[key]) params.set(key, filters[key]);
+  return list(
+    await supportClient.request(`${API}/tickets?${params}`, { authenticated: true, signal }),
+    "tickets",
+    ticket,
+  );
+}
+export async function searchTickets(
+  filters: SearchFilters,
+  signal?: AbortSignal,
+): Promise<Ticket[]> {
+  return list(
+    await supportClient.request(`${API}/tickets/search`, {
+      method: "POST",
+      json: filters,
+      authenticated: true,
+      signal,
+    }),
+    "search",
+    ticket,
+  );
+}
+export async function ticketDetail(id: string, signal?: AbortSignal): Promise<TicketDetail> {
+  const v = obj(
+    await supportClient.request(path(id), { authenticated: true, signal }),
+    "ticket detail",
+  );
+  const customer = v["customer"] === null ? null : obj(v["customer"], "customer");
+  return {
+    ...ticket(v),
+    customer:
+      customer === null
+        ? null
+        : {
+            id: string(customer["id"], "customer ID"),
+            displayNumber: string(customer["displayNumber"], "customer number"),
+            email: string(customer["email"], "email"),
+            status: string(customer["status"], "customer status"),
+            firstName: nullable(customer["firstName"], "first name"),
+            lastName: nullable(customer["lastName"], "last name"),
+            countryCode: nullable(customer["countryCode"], "country"),
+          },
+    messages: list(v["messages"], "messages", (value) => {
+      const m = obj(value, "message");
+      return {
+        id: string(m["id"], "message ID"),
+        clientMessageId: nullable(m["clientMessageId"], "client message ID"),
+        authorType: string(m["authorType"], "author type"),
+        authorId: nullable(m["authorId"], "author ID"),
+        visibility: string(m["visibility"], "visibility"),
+        body: string(m["body"], "message body"),
+        createdAt: string(m["createdAt"], "message date"),
+      };
+    }),
+    assignments: list(v["assignments"], "assignments", (value) => {
+      const a = obj(value, "assignment");
+      return {
+        id: string(a["id"], "assignment ID"),
+        action: string(a["action"], "action"),
+        fromAgentId: nullable(a["fromAgentId"], "former owner"),
+        toAgentId: nullable(a["toAgentId"], "new owner"),
+        actorAgentId: nullable(a["actorAgentId"], "actor agent"),
+        actorAdminId: nullable(a["actorAdminId"], "actor admin"),
+        reason: nullable(a["reason"], "reason"),
+        createdAt: string(a["createdAt"], "assignment date"),
+      };
+    }),
+    statusEvents: list(v["statusEvents"], "status events", (value) => {
+      const e = obj(value, "status event");
+      return {
+        id: string(e["id"], "event ID"),
+        fromStatus: nullable(e["fromStatus"], "former status"),
+        toStatus: string(e["toStatus"], "new status"),
+        actorType: string(e["actorType"], "actor type"),
+        actorId: nullable(e["actorId"], "actor ID"),
+        reason: nullable(e["reason"], "reason"),
+        createdAt: string(e["createdAt"], "event date"),
+      };
+    }),
+    escalations: list(v["escalations"], "escalations", (value) => {
+      const e = obj(value, "escalation");
+      return {
+        id: string(e["id"], "escalation ID"),
+        targetType: string(e["targetType"], "target type"),
+        targetKey: string(e["targetKey"], "target key"),
+        reason: string(e["reason"], "reason"),
+        summary: string(e["summary"], "summary"),
+        status: string(e["status"], "escalation status"),
+        createdByAgentId: string(e["createdByAgentId"], "agent ID"),
+        createdAt: string(e["createdAt"], "date"),
+        resolvedAt: nullable(e["resolvedAt"], "resolved date"),
+        resolution: nullable(e["resolution"], "resolution"),
+      };
+    }),
+  };
+}
+export type LifecycleAction = "claim" | "release" | "transfer" | "escalate" | "resolve" | "reopen";
+export async function lifecycle(
+  id: string,
+  action: LifecycleAction,
+  body: Record<string, unknown>,
+): Promise<void> {
+  await supportClient.request(`${path(id)}/${action}`, {
+    method: "POST",
+    json: body,
+    authenticated: true,
+  });
+}
+export async function sendMessage(
+  id: string,
+  message: string,
+  internal: boolean,
+  idempotencyKey: string,
+): Promise<void> {
+  await supportClient.request(`${path(id)}/${internal ? "internal-notes" : "messages"}`, {
+    method: "POST",
+    json: { message },
+    idempotencyKey,
+    authenticated: true,
+  });
+}

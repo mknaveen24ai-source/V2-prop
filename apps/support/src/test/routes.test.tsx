@@ -20,9 +20,15 @@ const mocks = vi.hoisted(() => ({
   searchTickets: vi.fn(),
   ticketDetail: vi.fn(),
   lifecycle: vi.fn(),
-  sendMessage: vi.fn<
-    (ticketId: string, message: string, internal: boolean, idempotencyKey: string) => Promise<void>
-  >(),
+  sendMessage:
+    vi.fn<
+      (
+        ticketId: string,
+        message: string,
+        internal: boolean,
+        idempotencyKey: string,
+      ) => Promise<void>
+    >(),
   revokeSession: vi.fn(),
   logout: vi.fn(),
   logoutAll: vi.fn(),

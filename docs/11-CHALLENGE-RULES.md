@@ -1,12 +1,25 @@
 11 — Challenge Rules
 
+> [!WARNING]
+> ## CANONICAL PRODUCT RESET — SUPERSEDED NOTICE
+> **Status: LEGACY / SUPERSEDED SPECIFICATION**
+> The challenge catalogue, account sizes ($1K–$512K), linear pricing ($1/1K), paid challenge resets, and scalping holding restrictions documented below represent the legacy pre-reset platform specification.
+>
+> **Authoritative Canonical Replacement:**
+> - **[44-PIPZORA-LABS-PRODUCT-CONTRACT.md](file:///home/prime24/prop firm/docs/44-PIPZORA-LABS-PRODUCT-CONTRACT.md):** Defines the canonical **24 Challenge Models**, $5K and $10K account sizes, universal pricing ($10 / $15), universal trailing drawdown lock, and the Universal Pipzora Funded standard.
+> - **[45-CHALLENGE-RISK-QUALIFICATION-CONTRACT.md](file:///home/prime24/prop firm/docs/45-CHALLENGE-RISK-QUALIFICATION-CONTRACT.md):** Defines closed-balance trailing daily loss, fully trailing overall drawdown, equity breach rules, model-specific green days/profitable days, and qualification auto-close.
+> - **[46-INVENTORY-AVAILABILITY-CONTRACT.md](file:///home/prime24/prop firm/docs/46-INVENTORY-AVAILABILITY-CONTRACT.md):** Defines model/size inventory windows and atomic reservations.
+> - **[47-BUNDLE-CHECKOUT-ORDER-CONTRACT.md](file:///home/prime24/prop firm/docs/47-BUNDLE-CHECKOUT-ORDER-CONTRACT.md):** Defines multi-account bundle checkout and 1:N order fulfillment.
+> - **[48-ADMIN-PRODUCT-CONFIGURATION-CONTRACT.md](file:///home/prime24/prop firm/docs/48-ADMIN-PRODUCT-CONFIGURATION-CONTRACT.md):** Defines mutable admin rules and audit history.
+> - **[49-PRODUCT-RESET-MIGRATION-IMPACT-MAP.md](file:///home/prime24/prop firm/docs/49-PRODUCT-RESET-MIGRATION-IMPACT-MAP.md):** Documents exact repository deltas and migration requirements.
+
 Project: PropFirm V2
 Domain: Challenge lifecycle, rules, risk, eligibility, review and reset
-Canonical Rule Authority: 04-BUSINESS-RULES.md
+Canonical Rule Authority: 44-PIPZORA-LABS-PRODUCT-CONTRACT.md & 45-CHALLENGE-RISK-QUALIFICATION-CONTRACT.md (Historical: 04-BUSINESS-RULES.md)
 Risk Implementation: 10-RISK-ENGINE.md
 Trading Implementation: 09-TRADING-ENGINE.md
 Payments: 12-PAYMENTS-PAYOUTS.md
-Purpose: Detailed operational specification for 1-Step, 2-Step and 3-Step challenge accounts without changing the canonical business rules.
+Purpose: Operational specification for challenge accounts (retained for historical context and non-conflicting operational details).
 
 1. Authority and Scope
 

@@ -1,9 +1,22 @@
 01 — Product Requirements
 
+> [!IMPORTANT]
+> ## CANONICAL PRODUCT RESET — SUPERSEDED NOTICE
+> **Status: CORE SPECIFICATION WITH CANONICAL PRODUCT RESET ADDITIONS**
+> Sections 3 (Challenge Products), 4 (Challenge Risk Rules), 5 (Challenge Consistency Rule), 7 (Challenge Trading Restrictions), 8 (Scalping Restriction), 9 (News Trading Restriction), 11 (Challenge Reset / Retry), 13 (Funded Account Creation), 14 (Funded Risk Rules), 16 (Non-Scaling Funded Reset), and 19 (Scaling Funded Program) describe the legacy pre-reset product architecture.
+>
+> **Authoritative Canonical Authority:**
+> - **[44-PIPZORA-LABS-PRODUCT-CONTRACT.md](file:///home/prime24/prop firm/docs/44-PIPZORA-LABS-PRODUCT-CONTRACT.md):** 24 Challenge Models, $5K and $10K sizes, universal pricing ($10 / $15), universal trailing drawdown, and Universal Pipzora Funded standard.
+> - **[45-CHALLENGE-RISK-QUALIFICATION-CONTRACT.md](file:///home/prime24/prop firm/docs/45-CHALLENGE-RISK-QUALIFICATION-CONTRACT.md):** Closed-balance trailing daily loss, fully trailing overall drawdown, equity breach, model gates, and qualification auto-close.
+> - **[46-INVENTORY-AVAILABILITY-CONTRACT.md](file:///home/prime24/prop firm/docs/46-INVENTORY-AVAILABILITY-CONTRACT.md):** Model/size inventory windows and real availability.
+> - **[47-BUNDLE-CHECKOUT-ORDER-CONTRACT.md](file:///home/prime24/prop firm/docs/47-BUNDLE-CHECKOUT-ORDER-CONTRACT.md):** Build Your Bundle and 1:N multi-account fulfillment.
+> - **[48-ADMIN-PRODUCT-CONFIGURATION-CONTRACT.md](file:///home/prime24/prop firm/docs/48-ADMIN-PRODUCT-CONFIGURATION-CONTRACT.md):** Mutable admin rules and audit history.
+> - **[49-PRODUCT-RESET-MIGRATION-IMPACT-MAP.md](file:///home/prime24/prop firm/docs/49-PRODUCT-RESET-MIGRATION-IMPACT-MAP.md):** Complete migration blueprint and resolved canonical business policies.
+
 Project: PropFirm V2
 Document: 01-PRODUCT-REQUIREMENTS.md
-Status: Product baseline for V2 implementation
-Source of truth: This document + later specialized /docs/* specifications
+Status: Product baseline for V2 implementation (Amended by Canonical Product Reset Docs 44–49)
+Source of truth: Canonical Docs 44–49 for Challenge/Funded/Inventory/Bundle/Admin Rules + this document for baseline platform architecture.
 Important: V1 is not a source of truth and must not be copied or inferred from unless explicitly requested.
 
 1. Product Definition

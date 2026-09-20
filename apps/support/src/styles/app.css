@@ -1,0 +1,62 @@
+@import "tailwindcss" source(none);
+@import "@propfirm/ui/globals.css";
+@source "../";
+@source "../../../../packages/ui/src";
+
+@layer utilities {
+  .support-link-button {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.5rem;
+    min-height: 2.75rem;
+    padding: 0.5rem 0.85rem;
+    border: 1px solid var(--border-strong);
+    border-radius: var(--radius-control);
+    font-size: 0.875rem;
+    font-weight: 600;
+  }
+  .support-link-button:hover {
+    background: var(--accent);
+  }
+  .support-select {
+    display: block;
+    min-height: 2.75rem;
+    width: 100%;
+    border: 1px solid var(--border-strong);
+    border-radius: var(--radius-control);
+    background: var(--input);
+    padding: 0.5rem 0.75rem;
+    color: var(--foreground);
+    font-size: 0.875rem;
+  }
+  .support-select:focus-visible {
+    outline: 2px solid var(--ring);
+    outline-offset: 2px;
+  }
+  .support-break {
+    overflow-wrap: anywhere;
+  }
+  .support-table {
+    width: 100%;
+    border-collapse: collapse;
+  }
+  .support-table th {
+    text-align: left;
+    font-size: 0.75rem;
+    font-weight: 600;
+    color: var(--muted-foreground);
+  }
+  .support-table td,
+  .support-table th {
+    padding: 0.85rem 1rem;
+    border-bottom: 1px solid var(--border);
+    vertical-align: top;
+  }
+  .support-table tbody tr:last-child td {
+    border-bottom: 0;
+  }
+  .support-table tbody tr:hover {
+    background: var(--accent);
+  }
+}

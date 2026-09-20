@@ -1,5 +1,15 @@
 12 — Payments & Payouts
 
+> [!IMPORTANT]
+> ## CANONICAL PRODUCT RESET — PAYMENTS & PAYOUTS UPDATE
+> **Status: COMMERCE & PAYOUT BASELINE WITH CANONICAL PRODUCT RESET OVERRIDES**
+> Payment structures in this document (single-product orders, legacy linear pricing, paid challenge/funded resets, and non-scaling 100/0 vs scaling 50/50 payout modes) are amended by the Pipzora Labs product reset.
+>
+> **Authoritative Canonical Authority:**
+> - **[44-PIPZORA-LABS-PRODUCT-CONTRACT.md](file:///home/prime24/prop firm/docs/44-PIPZORA-LABS-PRODUCT-CONTRACT.md):** Defines universal challenge pricing ($10 for 5K, $15 for 10K across all 24 models), no paid resets, no activation fees, and the Universal Pipzora Funded weekly tiered payout split (70% &rarr; 80% &rarr; 90% &rarr; 100%).
+> - **[47-BUNDLE-CHECKOUT-ORDER-CONTRACT.md](file:///home/prime24/prop firm/docs/47-BUNDLE-CHECKOUT-ORDER-CONTRACT.md):** Defines "Build Your Bundle" multi-account checkout (up to 10 accounts per order), atomic inventory reservation, 1:N order fulfillment, and payment idempotency.
+> - **[49-PRODUCT-RESET-MIGRATION-IMPACT-MAP.md](file:///home/prime24/prop firm/docs/49-PRODUCT-RESET-MIGRATION-IMPACT-MAP.md):** Documents exact commerce, order, and payout engine migration deltas.
+
 Project: PropFirm V2
 Challenge Payment Assets: BTC / USDT
 Payout Assets: BTC / USDT
@@ -10,7 +20,7 @@ Incoming PaymentProvider: BTCPay Server — SELECTED (production instance/store/
 Outgoing PayoutProvider: Separately selected — not BTCPay Server
 BTCPay Integration Spec: BTCPAY-SERVER-INTEGRATION.md
 Financial Authority: 27-LEDGER-FINANCIAL-MODEL.md
-Business Authority: 01-PRODUCT-REQUIREMENTS.md → 04-BUSINESS-RULES.md → this document
+Business Authority: Docs 44 & 47 (Product Reset) → 01-PRODUCT-REQUIREMENTS.md → 04-BUSINESS-RULES.md → this document
 Core Rules: PMT-*, PAY-*, PAY-NS-*, SCALE-*, AFF-*
 
 1. Purpose

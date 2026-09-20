@@ -1,9 +1,20 @@
 10 — Risk Engine
 
+> [!IMPORTANT]
+> ## CANONICAL PRODUCT RESET — RISK ENGINE UPDATE
+> **Status: RISK ENGINE BASELINE WITH CANONICAL PRODUCT RESET OVERRIDES**
+> Challenge risk calculations in this document (Section 4, Daily Loss broker-reset, 4% fixed trailing DD, and Section 8 scalping restrictions) are amended by the Pipzora Labs product reset.
+>
+> **Authoritative Canonical Authority:**
+> - **[45-CHALLENGE-RISK-QUALIFICATION-CONTRACT.md](file:///home/prime24/prop firm/docs/45-CHALLENGE-RISK-QUALIFICATION-CONTRACT.md):** Defines closed-balance trailing daily loss (00:00:00 UTC reset, intraday closed HWM), fully trailing overall drawdown (highest EOD closed balance, no start lock), real-time live equity breach, elimination of scalping restrictions, updated news restrictions (±3m), and qualification auto-close.
+> - **[44-PIPZORA-LABS-PRODUCT-CONTRACT.md](file:///home/prime24/prop firm/docs/44-PIPZORA-LABS-PRODUCT-CONTRACT.md):** Defines risk limits across all 24 canonical models and the Universal Pipzora Funded 2% static loss standard.
+> - **[48-ADMIN-PRODUCT-CONFIGURATION-CONTRACT.md](file:///home/prime24/prop firm/docs/48-ADMIN-PRODUCT-CONFIGURATION-CONTRACT.md):** Defines mutable risk rules and active account transition semantics.
+> - **[49-PRODUCT-RESET-MIGRATION-IMPACT-MAP.md](file:///home/prime24/prop firm/docs/49-PRODUCT-RESET-MIGRATION-IMPACT-MAP.md):** Documents exact Engine changes and resolved calculation policies.
+
 Application: apps/engine risk domain/module
 Runtime: Within/alongside the Trading Engine runtime
-Authority: Server-side authoritative live risk decisions
-Primary inputs: Hot account state + immutable/versioned rule snapshot + authoritative executable prices + broker/server time
+Authority: Server-side authoritative live risk decisions (Amended by Doc 45)
+Primary inputs: Hot account state + active/mutable rule config + authoritative executable prices + UTC time
 Primary rule: No PostgreSQL lookup per market tick
 Primary goal: Evaluate account risk deterministically, prevent invalid trading actions, produce auditable eligibility facts, and trigger exactly-once terminal/locking workflows when authoritative thresholds are reached.
 

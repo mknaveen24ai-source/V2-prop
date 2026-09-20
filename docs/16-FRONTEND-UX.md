@@ -1,5 +1,20 @@
 16 — Frontend UX
 
+> [!IMPORTANT]
+> ## CANONICAL PRODUCT RESET — FRONTEND UX UPDATE
+> **Status: FRONTEND UX BASELINE WITH CANONICAL PRODUCT RESET ADDITIONS**
+> The trader frontend specifications are updated to reflect the Pipzora Labs canonical product reset:
+> - **24-Model Challenge Catalogue:** Replaces legacy 3-card selector; models are grouped into 1-Step, 2-Step, and 3-Step; customer selects Model, Account Size ($5K or $10K), and Quantity. All models are Trailing Drawdown (zero static evaluation options).
+> - **Build Your Bundle UX:** Multi-item cart and checkout interface allowing combinations of up to 10 accounts with atomic reservations and a 10-minute timer.
+> - **Strict Scarcity Badges:** Real inventory badging ("Accounts Available", "Only X Left", "Limited Availability", "Sold Out", "Coming Soon", "Drop Ended") driven purely by actual backend allocation.
+> - **Universal Funded Dashboard:** Displays the 2% static breach floor ($4,900 for 5K, $9,800 for 10K) and weekly payout tier progression (70% &rarr; 80% &rarr; 90% &rarr; 100%).
+>
+> **Authoritative Canonical Authority:**
+> - **[44-PIPZORA-LABS-PRODUCT-CONTRACT.md](file:///home/prime24/prop firm/docs/44-PIPZORA-LABS-PRODUCT-CONTRACT.md):** Defines the 24 models and universal funded standard.
+> - **[46-INVENTORY-AVAILABILITY-CONTRACT.md](file:///home/prime24/prop firm/docs/46-INVENTORY-AVAILABILITY-CONTRACT.md):** Defines real inventory badging rules.
+> - **[47-BUNDLE-CHECKOUT-ORDER-CONTRACT.md](file:///home/prime24/prop firm/docs/47-BUNDLE-CHECKOUT-ORDER-CONTRACT.md):** Defines the Build Your Bundle interface.
+> - **[49-PRODUCT-RESET-MIGRATION-IMPACT-MAP.md](file:///home/prime24/prop firm/docs/49-PRODUCT-RESET-MIGRATION-IMPACT-MAP.md):** Documents web application migration requirements.
+
 Application: apps/web
 Primary surface: Public site + Trader Portal
 Design direction: PropFirm V2 Swiss / Minimal operational-fintech system

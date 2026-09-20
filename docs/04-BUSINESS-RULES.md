@@ -1,9 +1,22 @@
 04 — Business Rules
 
+> [!IMPORTANT]
+> ## CANONICAL PRODUCT RESET — SUPERSEDED NOTICE
+> **Status: BUSINESS RULE CATALOG WITH CANONICAL PRODUCT RESET OVERRIDES**
+> Rules regarding challenge catalogue (CH-001..CH-004), legacy account sizes ($1K–$512K), linear pricing ($1/1K), scalping holding time (SCALP-*), paid challenge resets (RESET-CH-*), paid funded resets (RESET-FD-*), funded scaling modes (SCALE-*), and immutable rule snapshots are superseded by the Pipzora Labs canonical product reset.
+>
+> **Authoritative Canonical Replacement:**
+> - **[44-PIPZORA-LABS-PRODUCT-CONTRACT.md](file:///home/prime24/prop firm/docs/44-PIPZORA-LABS-PRODUCT-CONTRACT.md):** 24 Challenge Models, $5K and $10K sizes, universal pricing ($10 / $15), universal trailing drawdown, and Universal Pipzora Funded standard.
+> - **[45-CHALLENGE-RISK-QUALIFICATION-CONTRACT.md](file:///home/prime24/prop firm/docs/45-CHALLENGE-RISK-QUALIFICATION-CONTRACT.md):** Closed-balance trailing daily loss, fully trailing overall drawdown, equity breach, model qualification gates, and qualification auto-close.
+> - **[46-INVENTORY-AVAILABILITY-CONTRACT.md](file:///home/prime24/prop firm/docs/46-INVENTORY-AVAILABILITY-CONTRACT.md):** Model/size inventory windows and real availability.
+> - **[47-BUNDLE-CHECKOUT-ORDER-CONTRACT.md](file:///home/prime24/prop firm/docs/47-BUNDLE-CHECKOUT-ORDER-CONTRACT.md):** Build Your Bundle (up to 10 accounts) and 1:N multi-account fulfillment.
+> - **[48-ADMIN-PRODUCT-CONFIGURATION-CONTRACT.md](file:///home/prime24/prop firm/docs/48-ADMIN-PRODUCT-CONFIGURATION-CONTRACT.md):** Mutable admin rules and audit history.
+> - **[49-PRODUCT-RESET-MIGRATION-IMPACT-MAP.md](file:///home/prime24/prop firm/docs/49-PRODUCT-RESET-MIGRATION-IMPACT-MAP.md):** Complete repository impact map and resolved canonical business policies.
+
 Project: PropFirm V2
-Status: Authoritative business-rule catalog
+Status: Authoritative business-rule catalog (Amended by Canonical Product Reset Docs 44–49)
 Purpose: Canonical source for product/business behavior that implementation, tests, Admin tooling, Support explanations and AI coding agents must follow
-Authority: 01-PRODUCT-REQUIREMENTS.md → 04-BUSINESS-RULES.md → specialized domain documents → 02-ARCHITECTURE.md / 03-DOMAIN-MODEL.md → code
+Authority: Docs 44–49 (Product Reset Authority) → 01-PRODUCT-REQUIREMENTS.md → 04-BUSINESS-RULES.md → specialized domain documents → 02-ARCHITECTURE.md / 03-DOMAIN-MODEL.md → code
 Primary rule: Do not invent business behavior that is not defined here or in a higher-authority document.
 
 1. How to Read This Document

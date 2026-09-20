@@ -130,17 +130,18 @@ When cryptocurrency or external payment confirmation arrives after the checkout 
   - Consume replacement inventory without authorization.
   - Enter an oversold condition.
   - Duplicate account fulfillment.
-  - Automatically issue an unauthorized refund.
+  - Refund or reverse the payment.
   - Discard the payment or ignore the confirmed transaction.
 
 - **Mandatory Workflow:**
   1. The order and payment transition immediately into an explicit operational **`MANUAL_REVIEW`** state.
   2. The incident is queued in the Admin Command Center with full ledger and payment evidence.
-  3. An authorized administrator manually inspects the case and executes one of two audited resolutions:
-     - **Manual Fulfillment:** Allocate discretionary administrative inventory and fulfill the challenge accounts.
-     - **Manual Refund:** Process an authorized on-chain cryptocurrency refund to the trader's confirmed destination wallet.
+  3. Authorized administration reviews the case. Permitted business outcomes:
+     - **Manual Discretionary Fulfillment:** Admin explicitly allocates valid available/discretionary inventory and fulfills the paid challenge order.
+     - **Keep Manual Review Pending:** If inventory cannot currently be allocated, the paid case remains in an auditable pending/manual-review state until an authorized inventory resolution is available.
+  4. **Strict No-Refund Invariant:** There is NO refund outcome. Pipzora V2 enforces a strict no-refund policy (all challenge purchases are final). The platform does not provide automatic refunds, manual refunds, BTCPay refund workflows, partial refunds, blockchain reversals, wallet credits, promotional credits, or vouchers.
 
-- **Idempotency Invariant:** Payment provider webhook processing remains strictly idempotent. Repeated callback arrivals must never spawn multiple review cases, duplicate transactions, or duplicate challenge accounts.
+- **Idempotency Invariant:** Payment provider webhook processing remains strictly idempotent. Repeated payment callbacks must never create duplicate review cases, duplicate inventory consumption, duplicate challenge accounts, or financial reversals.
 
 ---
 

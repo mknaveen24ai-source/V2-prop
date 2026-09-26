@@ -61,7 +61,7 @@ describe("multi-account checkout and platform limits foundation", () => {
     }
   });
 
-  it("applies 20 migrations with 80 application tables and launch limits of ten", async () => {
+  it("applies 31 migrations with 114 application tables and launch limits of ten", async () => {
     const tables = await testDatabase.client.query<{ count: string }>(
       "SELECT COUNT(*) AS count FROM information_schema.tables WHERE table_schema = 'public' AND table_type = 'BASE TABLE'",
       [],
@@ -81,8 +81,8 @@ describe("multi-account checkout and platform limits foundation", () => {
       [],
     );
 
-    expect(tables.rows[0]?.count).toBe("80");
-    expect(migrations.rows[0]?.count).toBe("20");
+    expect(tables.rows[0]?.count).toBe("114");
+    expect(migrations.rows[0]?.count).toBe("31");
     expect(limits.rows).toEqual([
       { id: 1, max_active_challenges_per_user: 10, max_funded_accounts_per_user: 10 },
     ]);
@@ -128,7 +128,10 @@ describe("multi-account checkout and platform limits foundation", () => {
          VALUES ($1,$2,$3,$4,'{}',10,0,10,'USD','NONE','CREATED',$5,$5)`,
         [randomUUID(), randomUUID(), userId, productId, NOW],
       ),
-    ).rejects.toMatchObject({ code: "23502" });
+    ).rejects.toMatchObject({
+      code: "23514",
+      constraint: "challenge_orders_source_relation_check",
+    });
 
     const legacyColumn = await testDatabase.client.query<
       { exists: boolean } & Record<string, unknown>
@@ -150,7 +153,9 @@ describe("multi-account checkout and platform limits foundation", () => {
       [],
     );
     expect(legacyColumn.rows[0]?.exists).toBe(false);
-    expect(triggers.rows).toEqual([]);
+    expect(triggers.rows).toEqual([
+      { trigger_name: "challenge_orders_competition_reward_authority" },
+    ]);
   });
 
   it("upgrades populated pre-0013 commerce history without losing evidence", async () => {
@@ -277,7 +282,7 @@ describe("multi-account checkout and platform limits foundation", () => {
       expect(payment.rows).toEqual([
         {
           challenge_checkout_id: checkoutId,
-          expected_asset_quantity: "0.01000000",
+          expected_asset_quantity: "0.010000000000000000",
           id: paymentId,
         },
       ]);

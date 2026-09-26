@@ -4,9 +4,21 @@ import type { AcceptedQuote } from "../../market-data/domain/index.js";
 import type {
   EngineOwnedAccountStatus,
   HydratedDailyRiskState,
+  HydratedDrawdownState,
   HydratedTradingAccount,
 } from "../../runtime/domain/index.js";
 import type { LiveAccountRiskSnapshot } from "../domain/index.js";
+
+export interface ActiveChallengeRule {
+  readonly ruleVersion: number;
+  readonly dailyLossPercent: string;
+  readonly overallLossPercent: string;
+}
+
+export interface ActiveChallengeRuleProvider {
+  current(account: HydratedTradingAccount): Promise<ActiveChallengeRule>;
+  invalidate(accountId?: string): void;
+}
 
 export interface AuthoritativeBrokerDayBoundarySnapshot {
   readonly eodBalance: string;
@@ -37,18 +49,12 @@ export interface DailyRiskStateRecord {
 
 export interface AppendDailyRiskStateResult {
   readonly state: DailyRiskStateRecord;
+  readonly drawdown: TrailingDrawdownState;
   readonly replayed: boolean;
 }
 
 export interface ChallengeDailyRiskStatePersistencePort {
   appendCanonicalState(state: DailyRiskStateRecord): Promise<AppendDailyRiskStateResult>;
-}
-
-export interface RecordSettledTradeBalanceInput {
-  readonly tradingAccountId: string;
-  readonly newSettledBalance: string;
-  readonly settledAt: Date;
-  readonly expectedDrawdownVersion: bigint;
 }
 
 export interface TrailingDrawdownState {
@@ -58,19 +64,6 @@ export interface TrailingDrawdownState {
   readonly rulePercent: string;
   readonly updatedAt: Date;
   readonly version: bigint;
-}
-
-export interface RaiseTrailingHighInput {
-  readonly tradingAccountId: string;
-  readonly newHighestBalance: string;
-  readonly newFloor: string;
-  readonly settledAt: Date;
-  readonly expectedVersion: bigint;
-}
-
-export interface ChallengeTrailingDrawdownPersistencePort {
-  loadTrailingState(tradingAccountId: string): Promise<TrailingDrawdownState>;
-  raiseTrailingHigh(input: RaiseTrailingHighInput): Promise<TrailingDrawdownState | null>;
 }
 
 export interface ChallengeRiskBreachEvidence {
@@ -112,12 +105,14 @@ export interface ChallengeNewsBreachEvidence {
     | "PLACE_PENDING"
     | "CANCEL_PENDING"
     | "PENDING_EXECUTION"
-    | "AUTOMATIC_SL_TP";
+    | "AUTOMATIC_SL_TP"
+    | "NEWS_WINDOW_ONSET";
   readonly symbol?: string;
   readonly logicalActionId: string;
   readonly eventKey: string;
   readonly occurredAt: string;
-  readonly violationNumber: 2;
+  readonly violationNumber: number;
+  readonly strikeLimit: number;
   readonly ruleSnapshotVersion: number;
   readonly relatedOrderId?: string;
   readonly relatedExecutionId?: string;
@@ -142,6 +137,96 @@ export interface ChallengeTerminalBreachRecord {
   readonly evidence: ChallengeRiskBreachEvidence | ChallengeNewsBreachEvidence;
   readonly detectedAt: Date;
   readonly finalizedAt: Date | null;
+}
+
+export interface FundedStaticBreachRecord {
+  readonly riskBreachId: string;
+  readonly tradingAccountId: string;
+  readonly lifecycleVersion: bigint;
+  readonly breachKey: string;
+  readonly ruleType: "FUNDED_STATIC_MAX_LOSS";
+  readonly status: "FINALIZED";
+  readonly evidence: {
+    readonly ruleSnapshotVersion: number;
+    readonly observedEquity: string;
+    readonly staticFloor: string;
+    readonly previousEquity: string;
+    readonly evaluationTimestamp: string;
+    readonly quoteTimestamp: string;
+  };
+  readonly detectedAt: Date;
+  readonly finalizedAt: Date;
+}
+
+export interface FundedStaticBreachPort {
+  claim(input: {
+    readonly riskBreachId: string;
+    readonly tradingAccountId: string;
+    readonly lifecycleVersion: bigint;
+    readonly ruleSnapshotVersion: number;
+    readonly observedEquity: string;
+    readonly staticFloor: string;
+    readonly previousEquity: string;
+    readonly evaluationTimestamp: Date;
+    readonly quoteTimestamp: Date;
+  }): Promise<FundedStaticBreachRecord>;
+}
+
+export interface CompetitionBreachRecord {
+  readonly riskBreachId: string;
+  readonly tradingAccountId: string;
+  readonly lifecycleVersion: bigint;
+  readonly breachKey: string;
+  readonly ruleType: "COMPETITION_DAILY_LOSS" | "COMPETITION_MAXIMUM_DRAWDOWN";
+  readonly status: "PROCESSING" | "FINALIZED";
+  readonly evidence: Readonly<{
+    ruleSnapshotVersion: number;
+    brokerTradingDay: string;
+    observedBalance: string;
+    observedEquity: string;
+    previousEquity: string;
+    dailyReference: string;
+    dailyFloor: string | null;
+    maximumDrawdownReference: string;
+    maximumDrawdownFloor: string | null;
+    evaluationTimestamp: string;
+    quoteTimestamp: string;
+  }>;
+  readonly detectedAt: Date;
+  readonly finalizedAt: Date | null;
+}
+
+export interface CompetitionRiskPort {
+  rollover(
+    input: Readonly<{
+      tradingAccountId: string;
+      brokerTradingDay: string;
+      referenceBalance: string;
+      referenceEquity: string;
+      dailyLossPercent: string;
+      ruleSnapshotVersion: number;
+      capturedAt: Date;
+    }>,
+  ): Promise<HydratedDailyRiskState>;
+  claim(
+    input: Readonly<{
+      riskBreachId: string;
+      tradingAccountId: string;
+      lifecycleVersion: bigint;
+      ruleSnapshotVersion: number;
+      ruleType: CompetitionBreachRecord["ruleType"];
+      brokerTradingDay: string;
+      observedBalance: string;
+      observedEquity: string;
+      previousEquity: string;
+      dailyReference: string;
+      dailyFloor: string | null;
+      maximumDrawdownReference: string;
+      maximumDrawdownFloor: string | null;
+      evaluationTimestamp: Date;
+      quoteTimestamp: Date;
+    }>,
+  ): Promise<CompetitionBreachRecord>;
 }
 
 export interface ClaimChallengeTerminalBreachResult {
@@ -186,6 +271,7 @@ export interface BrokerCalendarPort {
 }
 
 export interface LiveRiskHotStatePort {
+  readonly accountIds?: readonly string[];
   riskAccountIdsForSymbol(symbol: string): readonly string[];
   requireAccount(accountId: string): HydratedTradingAccount;
   updateAccountRiskSnapshot(
@@ -197,6 +283,10 @@ export interface LiveRiskHotStatePort {
     accountId: string,
     state: HydratedDailyRiskState,
   ): HydratedTradingAccount;
+  updateAccountDrawdownState(
+    accountId: string,
+    state: HydratedDrawdownState,
+  ): HydratedTradingAccount;
   updateAccountStatus(
     accountId: string,
     status: EngineOwnedAccountStatus,
@@ -206,6 +296,10 @@ export interface LiveRiskHotStatePort {
 
 export interface LiveRiskRuntimePort {
   readonly hotState: LiveRiskHotStatePort | null;
+  executeAccountCommand?<Result>(
+    accountId: string,
+    operation: (account: HydratedTradingAccount) => Promise<Result>,
+  ): Promise<Result>;
   executeAcceptedTickAccountCommand<Result>(
     capability: unknown,
     accountId: string,
@@ -231,8 +325,11 @@ export interface LiveRiskServiceDependencies {
   readonly brokerCalendar: BrokerCalendarPort;
   readonly dailyRollover: LiveRiskDailyRolloverPort;
   readonly breachClaim: LiveRiskBreachClaimPort;
+  readonly fundedBreachClaim?: FundedStaticBreachPort;
+  readonly competitionRisk?: CompetitionRiskPort;
   readonly clock: Clock;
   readonly createId: () => string;
+  readonly activeRules?: ActiveChallengeRuleProvider;
   readonly concurrency?: number;
   readonly maximumDeferredEvaluations?: number;
 }

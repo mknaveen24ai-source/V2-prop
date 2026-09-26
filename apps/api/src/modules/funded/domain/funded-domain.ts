@@ -1,11 +1,12 @@
 import type { ErrorCode } from "@propfirm/contracts/errors";
 
-export const FUNDED_MODES = ["NON_SCALING", "SCALING"] as const;
+export const FUNDED_MODES = ["NON_SCALING", "SCALING", "UNIVERSAL"] as const;
 export type FundedMode = (typeof FUNDED_MODES)[number];
 
 export const FUNDED_ACCOUNT_STATUSES = [
   "PENDING_MODE_SELECTION",
   "PENDING_ACTIVATION",
+  "FUNDED_ACTIVATION_PENDING",
   "ACTIVE",
   "PAYOUT_LOCKED",
   "SCALING_REVIEW",

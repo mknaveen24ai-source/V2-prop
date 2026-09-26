@@ -115,7 +115,6 @@ function pipeline(
     spreadMarkupPoints: "0",
     adverseSlippagePoints: "0.25",
     commission: "0",
-    maxOpenPositions: 10,
   });
   const service = new MarketExecutionService({
     runtime,

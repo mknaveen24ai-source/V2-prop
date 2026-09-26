@@ -25,3 +25,11 @@ export class ConfiguredBrokerCalendar implements BrokerCalendarPort {
     return `${year}-${month}-${day}`;
   }
 }
+
+/** Canonical UTC calendar for evaluation risk, day, week, and duration boundaries. */
+export class UtcEvaluationCalendar implements BrokerCalendarPort {
+  brokerTradingDay(instant: Date): string {
+    if (!Number.isFinite(instant.getTime())) throw new RangeError("Evaluation instant is invalid");
+    return instant.toISOString().slice(0, 10);
+  }
+}

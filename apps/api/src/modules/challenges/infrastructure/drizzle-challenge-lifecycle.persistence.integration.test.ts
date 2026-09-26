@@ -63,7 +63,7 @@ interface LifecycleDatabaseRow extends Record<string, unknown> {
   readonly challenge_id: string;
   readonly challenge_status: string;
   readonly currency: string;
-  readonly deadline_at: Date;
+  readonly deadline_at: Date | null;
   readonly equity_snapshot: string;
   readonly floating_pnl_snapshot: string;
   readonly phase_id: string;
@@ -72,7 +72,7 @@ interface LifecycleDatabaseRow extends Record<string, unknown> {
   readonly public_account_id: string;
   readonly realized_pnl_snapshot: string;
   readonly starting_balance: string;
-  readonly started_at: Date;
+  readonly started_at: Date | null;
   readonly trading_account_id: string;
   readonly trading_public_account_id: string;
   readonly used_margin_snapshot: string;
@@ -376,6 +376,15 @@ describe("Drizzle Challenge lifecycle persistence against PostgreSQL", () => {
       [challengeId],
     );
     return result.rows;
+  }
+
+  async function setFirstClosedTradeClock(attemptId: string): Promise<void> {
+    await testDatabase.client.query(
+      `UPDATE challenge_phase_attempts
+          SET started_at = $2, deadline_at = $3, version = version + 1
+        WHERE id = $1 AND status = 'ACTIVE' AND started_at IS NULL`,
+      [attemptId, STARTED_AT, DEADLINE_AT],
+    );
   }
 
   async function outboxTypes(challengeId: string): Promise<string[]> {
@@ -895,6 +904,7 @@ describe("Drizzle Challenge lifecycle persistence against PostgreSQL", () => {
   it("keeps review-request and expiry races transactionally consistent", async () => {
     const spec = await seedCompletedOrder("ONE_STEP", "REVIEW-EXPIRY-RACE");
     const created = await createUseCase(new RecordingBootstrap()).execute(spec);
+    await setFirstClosedTradeClock(created.attemptId);
     const barrier = new TwoPartyBarrier();
     const request = new RequestPhaseReviewUseCase(
       new DrizzleChallengeLifecyclePersistence(testDatabase.client),
@@ -949,6 +959,7 @@ describe("Drizzle Challenge lifecycle persistence against PostgreSQL", () => {
   it("expires and replays one real lifecycle without breach, failure, reset, or duplicate outbox", async () => {
     const spec = await seedCompletedOrder("ONE_STEP", "EXPIRY");
     const created = await createUseCase(new RecordingBootstrap()).execute(spec);
+    await setFirstClosedTradeClock(created.attemptId);
     const expire = new ExpireChallengeAttemptUseCase(
       new DrizzleChallengeLifecyclePersistence(testDatabase.client),
       new MutableClock(DEADLINE_AT),
@@ -1049,8 +1060,8 @@ describe("Drizzle Challenge lifecycle persistence against PostgreSQL", () => {
         floating_pnl_snapshot: "0.00000000",
         realized_pnl_snapshot: "0.00000000",
         used_margin_snapshot: "0.00000000",
-        started_at: new Date("2026-08-31T10:00:00.000Z"),
-        deadline_at: new Date("2026-09-30T10:00:00.000Z"),
+        started_at: null,
+        deadline_at: null,
       }),
     );
     expect(rows[1]?.trading_account_id).not.toBe(rows[0]?.trading_account_id);
@@ -1079,6 +1090,7 @@ describe("Drizzle Challenge lifecycle persistence against PostgreSQL", () => {
     const spec = await seedCompletedOrder("ONE_STEP", "EXPIRED-RESET");
     const bootstrap = new RecordingBootstrap();
     const created = await createUseCase(bootstrap).execute(spec);
+    await setFirstClosedTradeClock(created.attemptId);
     const persistence = new DrizzleChallengeLifecyclePersistence(testDatabase.client);
     await new ExpireChallengeAttemptUseCase(persistence, new MutableClock(DEADLINE_AT)).execute(
       created.attemptId,
@@ -1112,6 +1124,7 @@ describe("Drizzle Challenge lifecycle persistence against PostgreSQL", () => {
   async function seedEligibleCompletion(label: string, executedAt: Date) {
     const spec = await seedCompletedOrder("ONE_STEP", label);
     const created = await createUseCase(new DrizzleChallengeRiskBootstrap()).execute(spec);
+    await setFirstClosedTradeClock(created.attemptId);
     await testDatabase.client.query(
       `UPDATE challenge_profit_aggregates
           SET total_net_profit = '1500', highest_profitable_day = '300',

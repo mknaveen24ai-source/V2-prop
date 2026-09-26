@@ -16,13 +16,13 @@ export const paymentMismatchReviews = pgTable(
     decision: text("decision").notNull(),
     reason: text("reason").notNull(),
     expectedAssetQuantity: numeric("expected_asset_quantity", {
-      precision: 24,
-      scale: 8,
+      precision: 38,
+      scale: 18,
       mode: "string",
     }),
     receivedAssetQuantity: numeric("received_asset_quantity", {
-      precision: 24,
-      scale: 8,
+      precision: 38,
+      scale: 18,
       mode: "string",
     }),
     asset: text("asset").notNull(),
@@ -42,7 +42,7 @@ export const paymentMismatchReviews = pgTable(
       "payment_mismatch_reviews_received_asset_quantity_check",
       sql`${table.receivedAssetQuantity} IS NULL OR ${table.receivedAssetQuantity} >= 0`,
     ),
-    check("payment_mismatch_reviews_asset_check", sql`${table.asset} IN ('BTC', 'USDT')`),
+    check("payment_mismatch_reviews_asset_check", sql`${table.asset} IN ('CRYPTO', 'BTC', 'USDT')`),
   ],
 );
 

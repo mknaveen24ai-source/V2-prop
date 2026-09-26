@@ -17,6 +17,14 @@ export const NON_SCALING_MINIMUM_PAYOUT = "50.00000000";
 export const NON_SCALING_TRADER_SPLIT = "100.00000000";
 export const NON_SCALING_FIRM_SPLIT = "0.00000000";
 export const NON_SCALING_COOLDOWN = null;
+export const UNIVERSAL_PAYOUT_MINIMUM = "50.00000000";
+export const UNIVERSAL_PAYOUT_CYCLE_DAYS = 7;
+export const UNIVERSAL_TRADER_SPLITS = [
+  "70.00000000",
+  "80.00000000",
+  "90.00000000",
+  "100.00000000",
+] as const;
 
 export class PayoutDomainError extends Error {
   override readonly name = "PayoutDomainError";
@@ -143,6 +151,126 @@ export function assertNonScalingPayoutEligible(
     originalFundedStartingBalance: money(facts.originalFundedStartingBalance),
     staticDrawdownBaseline: money(facts.staticDrawdownBaseline),
     cooldown: NON_SCALING_COOLDOWN,
+  });
+}
+
+export interface UniversalPayoutFacts {
+  readonly fundedAccountStatus: string;
+  readonly fundedMode: string;
+  readonly kycStatus: string;
+  readonly currentBalance: string;
+  readonly startingBalance: string;
+  readonly requestedAmount: string;
+  readonly openPositionCount: number;
+  readonly pendingOrderCount: number;
+  readonly hasActivePayoutForFundedAccount: boolean;
+  readonly passwordReentryVerified: boolean;
+  readonly activatedAt: Date;
+  readonly paidPayoutCount: number;
+  readonly now: Date;
+}
+
+export interface UniversalPayoutEligibility {
+  readonly requestedGrossAmount: string;
+  readonly eligibleGrossAmount: string;
+  readonly traderNetAmount: string;
+  readonly firmShare: string;
+  readonly splitTraderPct: string;
+  readonly splitFirmPct: string;
+  readonly paidPayoutCountBefore: number;
+  readonly payoutNumber: number;
+  readonly cycleStartedAt: string;
+  readonly eligibleAt: string;
+}
+
+export function universalTraderSplit(paidPayoutCount: number): string {
+  if (!Number.isSafeInteger(paidPayoutCount) || paidPayoutCount < 0) {
+    throw payoutError("PAYOUT_TIER_INVALID", "Paid payout count is invalid");
+  }
+  return UNIVERSAL_TRADER_SPLITS[Math.min(paidPayoutCount, 3)] ?? "100.00000000";
+}
+
+export function universalPayoutAvailability(input: {
+  readonly currentBalance: string;
+  readonly startingBalance: string;
+  readonly activatedAt: Date;
+  readonly paidPayoutCount: number;
+  readonly now: Date;
+}) {
+  const currentBalance = decimalFromString(money(input.currentBalance));
+  const startingBalance = decimalFromString(money(input.startingBalance));
+  const eligibleProfit = currentBalance.minus(startingBalance);
+  if (!Number.isSafeInteger(input.paidPayoutCount) || input.paidPayoutCount < 0) {
+    throw payoutError("PAYOUT_TIER_INVALID", "Paid payout count is invalid");
+  }
+  const cycleStartedAt = new Date(
+    input.activatedAt.getTime() +
+      input.paidPayoutCount * UNIVERSAL_PAYOUT_CYCLE_DAYS * 24 * 60 * 60_000,
+  );
+  const eligibleAt = new Date(
+    cycleStartedAt.getTime() + UNIVERSAL_PAYOUT_CYCLE_DAYS * 24 * 60 * 60_000,
+  );
+  return Object.freeze({
+    eligibleGrossAmount: eligibleProfit.isPositive()
+      ? eligibleProfit.toDecimalPlaces(8).toFixed(8)
+      : "0.00000000",
+    cycleStartedAt: cycleStartedAt.toISOString(),
+    eligibleAt: eligibleAt.toISOString(),
+    cycleOpen: input.now.getTime() >= eligibleAt.getTime(),
+  });
+}
+
+export function assertUniversalPayoutEligible(
+  facts: UniversalPayoutFacts,
+): UniversalPayoutEligibility {
+  if (facts.fundedAccountStatus !== "ACTIVE") {
+    throw payoutError("PAYOUT_FUNDED_ACCOUNT_NOT_ACTIVE", "Funded account must be ACTIVE");
+  }
+  if (facts.fundedMode !== "UNIVERSAL") {
+    throw payoutError("PAYOUT_MODE_INVALID", "This policy applies only to Universal accounts");
+  }
+  if (facts.kycStatus !== "APPROVED") {
+    throw payoutError("PAYOUT_KYC_REQUIRED", "Approved KYC is required");
+  }
+  if (facts.openPositionCount !== 0) {
+    throw payoutError("PAYOUT_OPEN_POSITIONS", "Open positions block payout submission");
+  }
+  if (facts.pendingOrderCount !== 0) {
+    throw payoutError("PAYOUT_PENDING_ORDERS", "Pending orders block payout submission");
+  }
+  if (facts.hasActivePayoutForFundedAccount) {
+    throw payoutError("PAYOUT_ACTIVE_EXISTS", "This FundedAccount already has an active payout");
+  }
+  if (!facts.passwordReentryVerified) {
+    throw payoutError("PAYOUT_PASSWORD_REENTRY_REQUIRED", "Password re-entry is required");
+  }
+  const availability = universalPayoutAvailability(facts);
+  if (!availability.cycleOpen) {
+    throw payoutError("PAYOUT_CYCLE_NOT_OPEN", "The rolling seven-day payout cycle is not open");
+  }
+  const requested = decimalFromString(money(facts.requestedAmount));
+  const eligible = decimalFromString(availability.eligibleGrossAmount);
+  const minimum = decimalFromString(UNIVERSAL_PAYOUT_MINIMUM);
+  if (requested.lessThan(minimum) || eligible.lessThan(minimum)) {
+    throw payoutError("PAYOUT_MINIMUM_NOT_MET", "Minimum payout is 50.00000000 USD");
+  }
+  if (requested.greaterThan(eligible)) {
+    throw payoutError("PAYOUT_AMOUNT_EXCEEDS_ELIGIBLE", "Requested payout exceeds eligible profit");
+  }
+  const splitTraderPct = universalTraderSplit(facts.paidPayoutCount);
+  const traderNet = requested.mul(decimalFromString(splitTraderPct)).div(100);
+  const firmShare = requested.minus(traderNet);
+  return Object.freeze({
+    requestedGrossAmount: requested.toFixed(8),
+    eligibleGrossAmount: eligible.toFixed(8),
+    traderNetAmount: traderNet.toDecimalPlaces(8).toFixed(8),
+    firmShare: firmShare.toDecimalPlaces(8).toFixed(8),
+    splitTraderPct,
+    splitFirmPct: decimalFromString("100").minus(splitTraderPct).toFixed(8),
+    paidPayoutCountBefore: facts.paidPayoutCount,
+    payoutNumber: facts.paidPayoutCount + 1,
+    cycleStartedAt: availability.cycleStartedAt,
+    eligibleAt: availability.eligibleAt,
   });
 }
 

@@ -7,9 +7,11 @@ import {
   ExecutionPricingValidationError,
   LimitOrderUnmarketableError,
 } from "../domain/index.js";
+import { calculatePlannedLossAtStop } from "../../risk/domain/index.js";
 import {
   OrderPersistenceFailure,
   type MarketExecutionServiceDependencies,
+  type PersistOpeningExecutionInput,
   type PersistOpeningExecutionResult,
 } from "./ports.js";
 
@@ -43,6 +45,8 @@ export type MarketExecutionErrorCode =
   | "EXECUTION_CONFIGURATION_INVALID"
   | "POSITION_LIMIT_REACHED"
   | "HEDGING_RESTRICTED"
+  | "PLANNED_RISK_LIMIT_EXCEEDED"
+  | "NEWS_RESTRICTED"
   | "EXECUTION_REJECTED"
   | "PERSISTENCE_FAILURE";
 
@@ -125,6 +129,27 @@ export class MarketExecutionService {
       );
     }
 
+    try {
+      await this.dependencies.newsWindow?.enforce({
+        accountId: account.id,
+        symbol: order.symbol,
+        actionType: order.orderType === "MARKET" ? "OPEN_TRADE" : "PENDING_EXECUTION",
+        logicalActionId: order.id,
+        occurredAt: providerTimestamp,
+      });
+    } catch (error: unknown) {
+      if (
+        error instanceof Error &&
+        "code" in error &&
+        error.code === "NEWS_RESTRICTED" &&
+        "disposition" in error &&
+        error.disposition === "BREACH"
+      ) {
+        hotState.updateAccountStatus?.(account.id, "BREACH_PROCESSING");
+      }
+      throw error;
+    }
+
     const policyDecision = await this.dependencies.policy.resolveMarketExecutionPolicy(
       account,
       order,
@@ -150,6 +175,7 @@ export class MarketExecutionService {
     const executionId = this.dependencies.createId();
     const positionId = this.dependencies.createId();
     const executedAt = this.dependencies.clock.now();
+    const plannedRiskEvidence = this.#plannedRiskEvidence(account, order, pricing.executionPrice);
     const persisted = await this.dependencies.persistence.persistOpeningExecution({
       orderId: order.id,
       accountId: order.tradingAccountId,
@@ -176,6 +202,7 @@ export class MarketExecutionService {
       providerTimestamp,
       executedAt,
       requiredMargin,
+      ...(plannedRiskEvidence === undefined ? {} : { plannedRiskEvidence }),
       policy: {
         maxOpenPositions: policyDecision.policy.maxOpenPositions,
         hedgingRestricted: policyDecision.policy.hedgingRestricted,
@@ -202,6 +229,53 @@ export class MarketExecutionService {
       executionPrice: persisted.position.entryPrice,
       executedAt: new Date(persisted.position.openedAt),
     });
+  }
+
+  #plannedRiskEvidence(
+    account: HydratedTradingAccount,
+    order: {
+      readonly symbol: string;
+      readonly side: "BUY" | "SELL";
+      readonly requestedVolume: string;
+      readonly stopLoss: string | null;
+    },
+    executionPrice: string,
+  ): PersistOpeningExecutionInput["plannedRiskEvidence"] {
+    const snapshot = account.ruleSnapshot;
+    if (snapshot === null || typeof snapshot !== "object" || Array.isArray(snapshot))
+      return undefined;
+    const qualification = (snapshot as Record<string, unknown>)["qualification"];
+    if (
+      qualification === null ||
+      typeof qualification !== "object" ||
+      Array.isArray(qualification)
+    ) {
+      return undefined;
+    }
+    const specialRuleType = (qualification as Record<string, unknown>)["specialRuleType"];
+    if (specialRuleType !== "PRECISION_SCORE" && specialRuleType !== "AXIS_IDEA_RISK") {
+      return undefined;
+    }
+    if (order.stopLoss === null) {
+      if (specialRuleType === "AXIS_IDEA_RISK") {
+        throw new MarketExecutionError(
+          "EXECUTION_CONFIGURATION_INVALID",
+          "Axis positions require a valid configured stop loss",
+        );
+      }
+      return Object.freeze({ specialRuleType, plannedLoss: "0", validStopLoss: false });
+    }
+    const plannedLoss = calculatePlannedLossAtStop(
+      {
+        symbol: order.symbol,
+        side: order.side,
+        openVolume: order.requestedVolume,
+        entryPrice: executionPrice,
+      },
+      order.stopLoss,
+      (symbol) => this.dependencies.marketData.requireTradableQuote(symbol),
+    );
+    return Object.freeze({ specialRuleType, plannedLoss, validStopLoss: true });
   }
 
   #requirePositiveRequiredMargin(value: string): string {
@@ -242,6 +316,12 @@ export class MarketExecutionService {
     if (result.outcome === "HEDGING_RESTRICTED") {
       throw new MarketExecutionError("HEDGING_RESTRICTED", "Opposite-side exposure is restricted");
     }
+    if (result.outcome === "PLANNED_RISK_LIMIT_EXCEEDED") {
+      throw new MarketExecutionError(
+        "PLANNED_RISK_LIMIT_EXCEEDED",
+        "Combined planned risk for this trading idea exceeds the active limit",
+      );
+    }
     if (result.outcome === "ACCOUNT_INACTIVE") {
       throw new MarketExecutionError("ACCOUNT_NOT_ACTIVE", "Trading account is not active");
     }
@@ -267,6 +347,16 @@ export class MarketExecutionService {
     }
     if (error instanceof EngineRuntimeUnavailableError || error instanceof EngineHotStateError) {
       return new MarketExecutionError("ENGINE_UNAVAILABLE", "Engine cannot execute this order");
+    }
+    if (error instanceof Error && "code" in error && error.code === "NEWS_RESTRICTED") {
+      if ("disposition" in error && error.disposition === "BREACH") {
+        const accountId =
+          "accountId" in error && typeof error.accountId === "string" ? error.accountId : undefined;
+        if (accountId !== undefined) {
+          this.dependencies.runtime.hotState?.updateAccountStatus?.(accountId, "BREACH_PROCESSING");
+        }
+      }
+      return new MarketExecutionError("NEWS_RESTRICTED", error.message);
     }
     return new MarketExecutionError("ENGINE_UNAVAILABLE", "Market execution failed safely");
   }

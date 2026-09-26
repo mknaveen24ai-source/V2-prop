@@ -52,7 +52,7 @@ packages/providers/
 ├── payments/
 │   ├── payment-provider.ts
 │   ├── mock/
-│   └── btcpay-server/
+│   └── plisio/
 ├── payouts/
 ├── email/
 ├── storage/
@@ -416,42 +416,42 @@ Reconciliation is mandatory after reconnect.
 
 24. PaymentProvider
 
-Purpose:
-
-Challenge purchase payment
-Challenge reset payment
-Funded reset payment
+Purpose: paid Challenge purchase collection. Product Reset removes paid Challenge/Funded reset
+flows from the target runtime.
 
 Selected concrete adapter:
 
-BtcpayServerPaymentProvider
+PlisioPaymentProvider
 └── Status: SELECTED
-└── API: BTCPay Server Greenfield REST API
-└── Production instance/store/credentials: PENDING
+└── API: Plisio hosted-invoice and operations APIs
+└── Production shop/credentials/high-risk approval: PENDING
 
 Also available:
 
 MockPaymentProvider (development / CI / test)
 
-See BTCPAY-SERVER-INTEGRATION.md for full adapter specification.
+See `PLISIO-INTEGRATION.md` for the full adapter/operations specification.
 
 Supported settlement assets:
 
-BTC (via BTCPay Server)
-USDT (product-supported; exact BTCPay USDT integration/network TBD until staging)
+Only business-approved Plisio currencies/network identifiers enabled in the shop and, when set,
+`PLISIO_ALLOWED_PSYS_CIDS`.
 
 25. PaymentProvider Interface
 
 Conceptual:
 
-interface PaymentProvider {
-  createPayment(input: CreatePaymentInput): Promise<CreatePaymentResult>;
-  getPaymentStatus(reference: string): Promise<NormalizedPaymentStatus>;
-  verifyWebhook(input: WebhookInput): Promise<VerifiedPaymentEvent>;
+interface CryptoPaymentProvider {
+  createInvoice(input: CreatePaymentInvoiceInput): Promise<PaymentInvoice>;
+  getInvoice(transactionId: string): Promise<PaymentInvoice>;
+  findInvoiceByOrderNumber(orderId: string): Promise<PaymentInvoice | null>;
+  listSupportedCurrencies(fiatCurrency?: string): Promise<readonly SupportedPaymentCurrency[]>;
+  verifyCallback(rawBody: Buffer): PaymentCallbackEvent;
+  normalizeStatus(status: string): string;
 }
 
 The local Payment and unique application idempotency identity are inserted before
-`createPayment`. A timeout must reuse that logical operation identity. Provider instructions then
+`createInvoice`. A timeout must recover by order number before another create. Provider instructions then
 populate nullable `provider_reference`, `network`, and `expected_asset_quantity`; the product USD
 price remains on the owning Challenge order or Funded reset.
 
@@ -471,10 +471,12 @@ REFUNDED
 
 Do not expose vendor raw status as business truth.
 
-BTCPay-specific mapping:
+Plisio-specific mapping:
 
-InvoiceProcessing → CONFIRMING
-InvoiceSettled → CONFIRMED
+new → AWAITING_PAYMENT
+pending → DETECTED
+pending internal → CONFIRMING
+completed → CONFIRMED
 
 27. Payment Confirmation Count
 
@@ -515,7 +517,7 @@ No automatic refund.
 
 Webhook requirements:
 
-signature verification (BTCPay Server uses BTCPay-Sig HMAC header);
+signature verification (Plisio JSON `verify_hash`, HMAC-SHA1, constant-time comparison);
 
 timestamp validation if supported;
 
@@ -1559,5 +1561,5 @@ external providers never become the sole business source of truth.
 ## Multi-account provider boundary
 
 One paid checkout maps to one Payment and one provider invoice for the total. This branch does not
-call BTCPay. BrokerTradingDay lookup remains `NOT_TRANSACTION_SAFE`; bundle day evidence is resolved
+call Plisio. BrokerTradingDay lookup remains `NOT_TRANSACTION_SAFE`; bundle day evidence is resolved
 before the PostgreSQL transaction and passed to all N transaction-bound Challenge creations.

@@ -2431,13 +2431,13 @@ purpose text NOT NULL
 challenge_checkout_id uuid NULL
 challenge_reset_order_id uuid NULL
 funded_reset_id uuid NULL
-asset BTC|USDT NOT NULL
+asset CRYPTO|BTC|USDT NOT NULL
 network text NULL
-expected_asset_quantity numeric(24,8) NULL
-received_asset_quantity numeric(24,8) NULL
+expected_asset_quantity numeric(38,18) NULL
+received_asset_quantity numeric(38,18) NULL
 status text NOT NULL                -- PropFirm canonical states
-provider text NOT NULL              -- e.g. BTCPAY_SERVER
-provider_reference text NULL        -- BTCPay invoiceId
+provider text NOT NULL              -- PLISIO for new writes; legacy BTCPAY_SERVER may remain
+provider_reference text NULL        -- root provider transaction ID
 provider_status text NULL           -- raw provider status for reconciliation
 provider_metadata jsonb NOT NULL DEFAULT '{}' -- noncritical provider context (no secrets)
 expires_at timestamptz NULL
@@ -2448,9 +2448,9 @@ created_at timestamptz NOT NULL
 updated_at timestamptz NOT NULL
 version bigint NOT NULL DEFAULT 0
 
-Provider-neutrality rule: schema must not require columns specific to one provider.
-BTCPay Server integrates via provider=BTCPAY_SERVER + provider_reference (invoiceId).
-Noncritical BTCPay metadata may live in provider_metadata; never store secrets there.
+Provider-neutrality rule: schema must not require columns specific to one provider. New writes use
+`provider=PLISIO`; historical rows may retain `provider=BTCPAY_SERVER` and their original reference.
+Safe noncritical provider metadata may live in `provider_metadata`; never store secrets there.
 
 Explicit purpose FKs are mandatory; there is no generic purpose/source UUID. Product USD price
 remains on `challenge_checkouts.total_final_amount`/`challenge_reset_orders.reset_price`/
@@ -2486,12 +2486,12 @@ Provider-specific metadata belongs in normalized/provider event data.
 
 Use partial uniqueness where provider reference uniqueness is guaranteed.
 
-160A. BTCPay Provider Event Deduplication
+160A. Payment Provider Event Deduplication
 
 The payment_events table (section 161) provides durable deduplication of
 provider events via UNIQUE(provider, provider_event_id).
 
-This is mandatory for BTCPay webhook idempotency.
+This is mandatory for Plisio callback idempotency and legacy provider evidence.
 In-memory-only deduplication is not acceptable for production.
 
 161. payment_events

@@ -1,6 +1,11 @@
 import { EngineHotStateError } from "../../runtime/domain/index.js";
 import { EngineRuntimeUnavailableError } from "../../runtime/application/index.js";
 import { TradableQuoteUnavailableError } from "../../market-data/application/index.js";
+import { decimalFromString } from "@propfirm/shared/decimal";
+import {
+  assertCompetitionRuleSnapshot,
+  type CompetitionRuleSnapshot,
+} from "@propfirm/shared/competitions";
 import {
   initialOrderStatus,
   isDay31OrderTransitionAllowed,
@@ -12,6 +17,7 @@ import {
   type PlaceOrderCommand,
 } from "../domain/index.js";
 import { OrderPersistenceFailure, type OrderServiceDependencies } from "./ports.js";
+import { GlobalOrderHaltError } from "../infrastructure/postgres-order-persistence.js";
 
 export type OrderCommandErrorCode =
   | "ENGINE_UNAVAILABLE"
@@ -23,7 +29,9 @@ export type OrderCommandErrorCode =
   | "IDEMPOTENCY_KEY_CONFLICT"
   | "ORDER_NOT_FOUND"
   | "ORDER_NOT_PENDING"
-  | "PERSISTENCE_FAILURE";
+  | "NEWS_RESTRICTED"
+  | "PERSISTENCE_FAILURE"
+  | "GLOBAL_ORDER_HALT";
 
 export class OrderCommandError extends Error {
   override readonly name = "OrderCommandError";
@@ -87,6 +95,35 @@ export class OrderService {
 
           assertReadyForNewCommand();
           this.#requireActiveAccount(account.status);
+          if (account.purpose === "COMPETITION") {
+            let rules: CompetitionRuleSnapshot;
+            try {
+              rules = assertCompetitionRuleSnapshot(
+                account.ruleSnapshot as CompetitionRuleSnapshot,
+              );
+            } catch {
+              throw new OrderCommandError(
+                "ENGINE_UNAVAILABLE",
+                "Competition execution rules are unavailable",
+              );
+            }
+            if (!rules.allowedSymbols.includes(validated.symbol)) {
+              throw new OrderCommandError(
+                "SYMBOL_NOT_TRADABLE",
+                "Symbol is not enabled for this competition",
+              );
+            }
+            if (
+              decimalFromString(validated.requestedVolume).greaterThan(
+                decimalFromString(rules.maxLotSize),
+              )
+            ) {
+              throw new OrderCommandError(
+                "INVALID_ORDER",
+                "Order volume exceeds the competition limit",
+              );
+            }
+          }
           const symbol = this.dependencies.symbolRegistry.getByCanonical(validated.symbol);
           if (symbol === undefined || !symbol.enabled) {
             throw new OrderCommandError(
@@ -95,6 +132,29 @@ export class OrderService {
             );
           }
           this.dependencies.marketData.requireTradableQuote(validated.symbol);
+          try {
+            await this.dependencies.newsWindow?.enforce({
+              accountId: validated.accountId,
+              symbol: validated.symbol,
+              actionType: validated.orderType === "MARKET" ? "OPEN_TRADE" : "PLACE_PENDING",
+              logicalActionId: validated.clientCommandId,
+              occurredAt: this.dependencies.clock.now(),
+            });
+          } catch (error: unknown) {
+            if (
+              error instanceof Error &&
+              "code" in error &&
+              error.code === "NEWS_RESTRICTED" &&
+              "disposition" in error &&
+              error.disposition === "BREACH"
+            ) {
+              this.dependencies.runtime.hotState?.updateAccountStatus?.(
+                validated.accountId,
+                "BREACH_PROCESSING",
+              );
+            }
+            throw error;
+          }
 
           const persisted = await this.dependencies.persistence.createOrReplay({
             id: this.dependencies.createId(),
@@ -253,6 +313,19 @@ export class OrderService {
     }
     if (error instanceof OrderPersistenceFailure) {
       return new OrderCommandError("PERSISTENCE_FAILURE", "Order persistence failed safely");
+    }
+    if (error instanceof GlobalOrderHaltError) {
+      return new OrderCommandError("GLOBAL_ORDER_HALT", "New orders are globally halted");
+    }
+    if (error instanceof Error && "code" in error && error.code === "NEWS_RESTRICTED") {
+      if ("disposition" in error && error.disposition === "BREACH") {
+        const accountId =
+          "accountId" in error && typeof error.accountId === "string" ? error.accountId : undefined;
+        if (accountId !== undefined) {
+          this.dependencies.runtime.hotState?.updateAccountStatus?.(accountId, "BREACH_PROCESSING");
+        }
+      }
+      return new OrderCommandError("NEWS_RESTRICTED", error.message);
     }
     return new OrderCommandError("ENGINE_UNAVAILABLE", "Order command failed safely");
   }

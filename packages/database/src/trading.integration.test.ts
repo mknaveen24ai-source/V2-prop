@@ -113,7 +113,7 @@ describe("Day 6 trading persistence", () => {
       await testDatabase.close();
       await testDatabase.destroy();
     }
-  });
+  }, 30_000);
 
   async function insertUser(): Promise<void> {
     await testDatabase.client.query(
@@ -307,8 +307,8 @@ describe("Day 6 trading persistence", () => {
         ["trading_accounts", "orders", "positions", "trade_executions"].includes(tableName),
       );
 
-    expect(migrations.rows[0]?.count).toBe("20");
-    expect(allTables.rows).toHaveLength(80);
+    expect(migrations.rows[0]?.count).toBe("31");
+    expect(allTables.rows).toHaveLength(114);
     expect(daySixTables).toEqual(["orders", "positions", "trade_executions", "trading_accounts"]);
   });
 

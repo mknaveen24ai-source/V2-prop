@@ -59,6 +59,8 @@ export const orderListQuerySchema = z
   .strict();
 
 export type PlaceOrderRequest = z.infer<typeof placeOrderSchema>;
+export const closePositionSchema = z.object({ volume: decimalString }).strict();
+export type ClosePositionRequest = z.infer<typeof closePositionSchema>;
 export type OrderListQuery = z.infer<typeof orderListQuerySchema>;
 
 export const historicalSymbolSchema = z.enum(EXPECTED_CANONICAL_SYMBOLS);

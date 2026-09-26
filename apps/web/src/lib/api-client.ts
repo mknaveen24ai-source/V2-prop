@@ -1,9 +1,9 @@
 const TRADER_CSRF_COOKIE = "pf_csrf";
 const CSRF_HEADER = "x-csrf-token";
 const ERROR_CODE_PATTERN = /^[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)*$/;
-const MUTATION_METHODS = new Set(["POST", "PATCH", "DELETE"]);
+const MUTATION_METHODS = new Set(["POST", "PUT", "PATCH", "DELETE"]);
 
-type ApiMethod = "GET" | "POST" | "PATCH" | "DELETE";
+type ApiMethod = "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
 
 export interface ApiValidationIssue {
   readonly path: string;

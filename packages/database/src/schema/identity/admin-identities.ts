@@ -1,8 +1,8 @@
 import { sql } from "drizzle-orm";
 import { bigint, boolean, check, pgTable, text, timestamp, uuid } from "drizzle-orm/pg-core";
 
-export const ADMIN_ROLES = ["SUPER_ADMIN"] as const;
-export const ADMIN_IDENTITY_STATUSES = ["ACTIVE", "SUSPENDED", "DEACTIVATED"] as const;
+export const ADMIN_ROLES = ["ADMIN", "SUPER_ADMIN"] as const;
+export const ADMIN_IDENTITY_STATUSES = ["INVITED", "ACTIVE", "SUSPENDED", "DEACTIVATED"] as const;
 
 export type AdminRole = (typeof ADMIN_ROLES)[number];
 export type AdminIdentityStatus = (typeof ADMIN_IDENTITY_STATUSES)[number];
@@ -28,10 +28,10 @@ export const adminIdentities = pgTable(
       .notNull(),
   },
   (table) => [
-    check("admin_identities_role_check", sql`${table.role} IN ('SUPER_ADMIN')`),
+    check("admin_identities_role_check", sql`${table.role} IN ('ADMIN', 'SUPER_ADMIN')`),
     check(
       "admin_identities_status_check",
-      sql`${table.status} IN ('ACTIVE', 'SUSPENDED', 'DEACTIVATED')`,
+      sql`${table.status} IN ('INVITED', 'ACTIVE', 'SUSPENDED', 'DEACTIVATED')`,
     ),
   ],
 );

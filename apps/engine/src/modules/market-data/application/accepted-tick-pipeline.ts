@@ -8,6 +8,9 @@ export interface AcceptedTickPipelineDependencies {
   readonly executionRecovery: Readonly<{
     recoverAcceptedTick(symbol: string, capability: unknown): Promise<unknown>;
   }>;
+  readonly positionProtection?: Readonly<{
+    onAcceptedTick(quote: AcceptedQuote, capability: unknown): Promise<unknown>;
+  }>;
   readonly liveRisk: Readonly<{
     onAcceptedTick(quote: AcceptedQuote, capability: unknown): Promise<LiveRiskTickResult>;
   }>;
@@ -26,6 +29,7 @@ export class AcceptedTickPipeline {
   async onAcceptedTick(quote: AcceptedQuote, capability: unknown): Promise<void> {
     await this.dependencies.pendingTriggers.onAcceptedTick(quote, capability);
     await this.dependencies.executionRecovery.recoverAcceptedTick(quote.symbol, capability);
+    await this.dependencies.positionProtection?.onAcceptedTick(quote, capability);
     const risk = await this.dependencies.liveRisk.onAcceptedTick(quote, capability);
     for (const update of risk.updates) {
       this.#publish(() => this.dependencies.realtime.publishAccountRisk(update));

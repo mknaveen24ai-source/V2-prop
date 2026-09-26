@@ -10,8 +10,14 @@ import { databaseTransactionForChallengeActivation } from "./drizzle-challenge-l
 
 const ONE_HUNDRED = decimalFromString("100");
 
-function snapshotPercent(input: ChallengeRiskBootstrapInput, field: string): string {
-  const value = input.ruleSnapshot[field];
+function snapshotPercent(
+  input: ChallengeRiskBootstrapInput,
+  field: string,
+  legacyField?: string,
+): string {
+  const value =
+    input.ruleSnapshot[field] ??
+    (legacyField === undefined ? undefined : input.ruleSnapshot[legacyField]);
   if (typeof value !== "string") {
     throw challengeError("STATE_CONFLICT", `Challenge rule snapshot ${field} is required`);
   }
@@ -38,7 +44,7 @@ export class DrizzleChallengeRiskBootstrap implements ChallengeRiskBootstrapPort
   ): Promise<void> {
     const transaction = databaseTransactionForChallengeActivation(context);
     const dailyLossPercent = snapshotPercent(input, "dailyLossPercent");
-    const maxDrawdownPercent = snapshotPercent(input, "maxDrawdownPercent");
+    const maxDrawdownPercent = snapshotPercent(input, "overallLossPercent", "maxDrawdownPercent");
     const dailyFloor = floorFrom(input.accountSize, dailyLossPercent);
     const trailingFloor = floorFrom(input.accountSize, maxDrawdownPercent);
 

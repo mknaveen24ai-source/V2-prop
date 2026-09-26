@@ -1168,16 +1168,16 @@ Test news restrictions again against real normalized data.
 
 Goal
 
-Implement locked BtcpayServerPaymentProvider for incoming payments, and separate PayoutProvider for outgoing payouts.
+Implement locked `PlisioPaymentProvider` for incoming payments, and keep `PayoutProvider` separate for outgoing payouts.
 
-Incoming Payment (BTCPay Server):
-1. BtcpayServerPaymentProvider concrete adapter implementation
-2. Mock / adapter conformance test suite
-3. Staging BTCPay Store and wallet configuration
-4. Webhook handler with BTCPay-Sig HMAC verification
-5. Worker reconciliation queue (apps/worker/src/queues/payments/)
-6. USDT network/plugin validation in staging
-7. Production instance/store credentials and rotation runbook
+Incoming Payment (Plisio):
+1. Plisio hosted-invoice adapter and official-shape conformance suite
+2. HMAC-SHA1 JSON callback verification and durable replay protection
+3. Currency-switch invoice-family persistence
+4. Worker reconciliation, `CREATE_UNKNOWN` order search, and confirmed-fulfillment recovery
+5. Trader/Admin payment surfaces, analytics, and evidence-based provider health
+6. Production shop/dashboard, supported-currency, static-egress, secret-rotation, and high-risk approval checklist
+7. Historical BTCPay rows retained as read-only legacy history only
 
 Outgoing Payouts (PayoutProvider):
 1. Separate PayoutProvider interface implementation
@@ -1185,9 +1185,8 @@ Outgoing Payouts (PayoutProvider):
 3. Payout status reconciliation and uncertainty handling
 
 Validate:
-- BTC (via BTCPay Greenfield API)
-- USDT (staging validation)
-- Webhook signature security
+- business-approved currencies returned/enabled by Plisio
+- JSON callback signature security
 - Under/overpayment to MISMATCH_REVIEW
 - Exactly-once Challenge fulfillment on CONFIRMED
 

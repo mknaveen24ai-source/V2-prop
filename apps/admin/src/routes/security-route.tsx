@@ -135,7 +135,7 @@ export function SecurityRoute() {
         open={allOpen}
         onOpenChange={setAllOpen}
         title="Sign out all admin sessions"
-        description="This signs out every active session for your Super Admin identity, including this browser."
+        description="This signs out every active session for your Admin identity, including this browser."
         actionLabel="Sign out all sessions"
         onConfirm={signOutAll}
       />

@@ -44,3 +44,26 @@ export function formatDecimalForDisplay(value: string, minimumFractionDigits = 2
 export function formatPercentDecimal(value: string): string {
   return `${formatDecimalForDisplay(value, 0)}%`;
 }
+
+/** Exact display-only subtotal for catalog prices; checkout remains authoritative. */
+export function sumDecimalLineItems(
+  items: readonly Readonly<{ amount: string; quantity: number }>[],
+): string {
+  const parts = items.map(({ amount, quantity }) => {
+    const match = /^(0|[1-9]\d*)(?:\.(\d+))?$/.exec(amount);
+    if (match === null || !Number.isSafeInteger(quantity) || quantity < 0) {
+      throw new TypeError("Line items require a nonnegative decimal amount and whole quantity.");
+    }
+    return { integer: match[1]!, fraction: match[2] ?? "", quantity };
+  });
+  const scale = Math.max(2, ...parts.map((part) => part.fraction.length));
+  const multiplier = 10n ** BigInt(scale);
+  const units = parts.reduce(
+    (sum, part) =>
+      sum +
+      (BigInt(part.integer) * multiplier + BigInt(part.fraction.padEnd(scale, "0"))) *
+        BigInt(part.quantity),
+    0n,
+  );
+  return `${units / multiplier}.${(units % multiplier).toString().padStart(scale, "0")}`;
+}

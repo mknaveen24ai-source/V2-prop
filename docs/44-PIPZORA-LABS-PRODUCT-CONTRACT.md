@@ -56,7 +56,7 @@ Every challenge model offers exactly two account size options:
 - **INVARIANT-PRC-02:** Base evaluation price does not vary by step count, model difficulty, daily loss allowance, maximum drawdown allowance, or consistency requirement.
 - **INVARIANT-PRC-03:** Zero funded activation fee upon evaluation qualification.
 - **INVARIANT-PRC-04:** Zero paid reset fee. A breached evaluation account terminates permanently; retrying requires a new challenge purchase.
-- **INVARIANT-PRC-05 (Global No-Refund Policy):** **ALL CHALLENGE PURCHASES ARE FINAL.** Pipzora V2 enforces a strict, global no-refund policy across all products. The target platform provides NO automatic refunds, NO manual refunds, NO BTCPay refund workflows, NO pull payments refund API, NO partial refunds, NO excess-payment refunds, and NO blockchain refund transactions. No refund workflow exists in the target product runtime. Support disputes or payment discrepancies do not reverse challenge accounts, funded accounts, trading history, risk history, payment fulfillment, or affiliate recognition.
+- **INVARIANT-PRC-05 (Global No-Refund Policy):** **ALL CHALLENGE PURCHASES ARE FINAL.** Pipzora V2 enforces a strict, global no-refund policy across all products. The target platform provides NO automatic refunds, NO manual refunds, NO provider withdrawal/refund workflow, NO partial refunds, NO excess-payment refunds, and NO blockchain refund transactions. No refund workflow exists in the target product runtime. Support disputes or payment discrepancies do not reverse challenge accounts, funded accounts, trading history, risk history, payment fulfillment, or affiliate recognition.
 
 ---
 

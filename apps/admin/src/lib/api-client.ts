@@ -1,5 +1,5 @@
 const API_PREFIX = "/api/v1/admin/";
-const MUTATIONS = new Set(["POST", "PATCH", "DELETE"]);
+const MUTATIONS = new Set(["POST", "PUT", "PATCH", "DELETE"]);
 const ERROR_CODE = /^[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)*$/;
 
 export class AdminApiError extends Error {
@@ -14,12 +14,13 @@ export class AdminApiError extends Error {
   }
 }
 
-type Method = "GET" | "POST" | "PATCH" | "DELETE";
+type Method = "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
 export interface RequestOptions {
   readonly method?: Method;
   readonly json?: unknown;
   readonly signal?: AbortSignal | undefined;
   readonly authenticated?: boolean;
+  readonly headers?: Readonly<Record<string, string>>;
 }
 
 interface ClientOptions {
@@ -145,6 +146,12 @@ export function createAdminApiClient({
     }
     const method = options.method ?? "GET";
     const headers = new Headers();
+    for (const [name, value] of Object.entries(options.headers ?? {})) {
+      if (name.toLowerCase() !== "x-admin-reauth-proof") {
+        throw new Error("Unsupported Admin API header");
+      }
+      headers.set(name, value);
+    }
     if (options.json !== undefined) headers.set("content-type", "application/json");
     if (MUTATIONS.has(method)) {
       const csrf = readCsrfCookie(readCookies());

@@ -36,6 +36,7 @@ interface PositionRow extends QueryResultRow {
   readonly symbol: string;
   readonly side: HydratedPosition["side"];
   readonly open_volume: string;
+  readonly initial_volume: string;
   readonly entry_price: string;
   readonly required_margin: string | null;
   readonly opening_execution_count: string;
@@ -121,7 +122,7 @@ export class PostgresEngineHydrationRepository implements EngineHydrationReposit
       }
 
       const positionsResult = await transaction.query<PositionRow>(
-        `SELECT p.id, p.trading_account_id, p.symbol, p.side, p.open_volume, p.entry_price,
+        `SELECT p.id, p.trading_account_id, p.symbol, p.side, p.open_volume, p.initial_volume, p.entry_price,
                     p.stop_loss, p.take_profit, p.status, p.version,
                     opening.required_margin, opening.opening_execution_count
                FROM positions p
@@ -216,6 +217,7 @@ export class PostgresEngineHydrationRepository implements EngineHydrationReposit
                 symbol: position.symbol,
                 side: position.side,
                 openVolume: position.open_volume,
+                initialVolume: position.initial_volume,
                 entryPrice: position.entry_price,
                 requiredMargin:
                   position.opening_execution_count === "1" ? position.required_margin : null,

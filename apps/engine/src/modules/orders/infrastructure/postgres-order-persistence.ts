@@ -42,6 +42,10 @@ const ORDER_COLUMNS = `id, trading_account_id, client_command_id, order_type, si
   requested_volume, requested_price, stop_loss, take_profit, status, created_at, activated_at,
   triggered_at, filled_at, cancelled_at, rejected_at, rejection_code, version`;
 
+export class GlobalOrderHaltError extends Error {
+  override readonly name = "GlobalOrderHaltError";
+}
+
 function mapOrder(row: OrderRow): OrderRecord {
   return Object.freeze({
     id: row.id,
@@ -107,6 +111,20 @@ export class PostgresOrderPersistence
   async createOrReplay(input: PersistOrderInput): Promise<PersistOrderResult> {
     try {
       return await withTransaction(this.database.pool, async (transaction) => {
+        const previous = await selectByCommand(
+          transaction,
+          input.command.accountId,
+          input.command.clientCommandId,
+        );
+        if (previous !== undefined)
+          return Object.freeze({ outcome: "REPLAY" as const, order: previous });
+        const halt = await transaction.query<{ halted: boolean } & QueryResultRow>(
+          "SELECT halted FROM global_order_halt WHERE id=1 FOR SHARE",
+          [],
+        );
+        if (halt.rows[0] === undefined || halt.rows[0].halted) {
+          throw new GlobalOrderHaltError("New orders are globally halted");
+        }
         const inserted = await transaction.query<OrderRow>(
           `INSERT INTO orders
              (id, trading_account_id, client_command_id, order_type, side, symbol,
@@ -144,7 +162,8 @@ export class PostgresOrderPersistence
         }
         return Object.freeze({ outcome: "REPLAY", order: replay });
       });
-    } catch {
+    } catch (error: unknown) {
+      if (error instanceof GlobalOrderHaltError) throw error;
       throw new OrderPersistenceFailure("Unable to durably create or replay order");
     }
   }
@@ -190,6 +209,50 @@ export class PostgresOrderPersistence
       });
     } catch {
       throw new OrderPersistenceFailure("Unable to durably cancel pending order");
+    }
+  }
+
+  async cancelOutstandingForTerminalBreach(
+    accountId: string,
+    cancelledAt: Date,
+  ): Promise<
+    readonly Readonly<{
+      id: string;
+      previousStatus: "PENDING" | "ACCEPTED" | "TRIGGERED";
+    }>[]
+  > {
+    try {
+      const result = await withTransaction(this.database.pool, async (transaction) =>
+        transaction.query<
+          {
+            id: string;
+            previous_status: "PENDING" | "ACCEPTED" | "TRIGGERED";
+          } & QueryResultRow
+        >(
+          `WITH candidates AS (
+             SELECT id,status FROM orders
+              WHERE trading_account_id=$1 AND status IN ('PENDING','ACCEPTED','TRIGGERED')
+              FOR UPDATE
+           ), updated AS (
+             UPDATE orders target
+                SET status='CANCELLED',cancelled_at=$2,version=version+1
+               FROM candidates
+              WHERE target.id=candidates.id
+              RETURNING target.id,candidates.status AS previous_status
+           )
+           SELECT id,previous_status FROM updated ORDER BY id`,
+          [accountId, cancelledAt],
+        ),
+      );
+      return Object.freeze(
+        result.rows.map((row) =>
+          Object.freeze({ id: row.id, previousStatus: row.previous_status }),
+        ),
+      );
+    } catch (error: unknown) {
+      throw new OrderPersistenceFailure("Unable to cancel terminal-breach order backlog", {
+        cause: error,
+      });
     }
   }
 

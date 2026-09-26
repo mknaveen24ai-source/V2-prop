@@ -290,7 +290,6 @@ describe("opening execution persistence against PostgreSQL", () => {
         spreadMarkupPoints: "0",
         adverseSlippagePoints: "0",
         commission: "0",
-        maxOpenPositions: 10,
       }),
       clock: { now: () => new Date(NOW) },
       createId: randomUUID,
@@ -411,7 +410,6 @@ describe("opening execution persistence against PostgreSQL", () => {
         spreadMarkupPoints: "0",
         adverseSlippagePoints: "0",
         commission: "0",
-        maxOpenPositions: 10,
       }),
       clock,
       createId: randomUUID,
@@ -850,17 +848,31 @@ describe("opening execution persistence against PostgreSQL", () => {
     });
   });
 
-  it("enforces resolved challenge hedging while allowing the same direction", async () => {
+  it("does not apply a product position cap when the policy has no fixed limit", async () => {
+    for (let count = 0; count < 10; count += 1) await insertPosition("BUY", `SYM${count}`);
+    const order = await insertOrder();
+    await expect(
+      persistence.persistOpeningExecution(
+        execution(order, { policy: { maxOpenPositions: null, hedgingRestricted: false } }),
+      ),
+    ).resolves.toMatchObject({ outcome: "FILLED" });
+  });
+
+  it("allows challenge hedging and same-direction positions", async () => {
     await insertPosition("SELL");
-    const restricted = await insertOrder({ side: "BUY" });
-    await expect(persistence.persistOpeningExecution(execution(restricted))).resolves.toMatchObject(
-      {
-        outcome: "HEDGING_RESTRICTED",
-      },
-    );
+    const oppositeDirection = await insertOrder({ side: "BUY" });
+    await expect(
+      persistence.persistOpeningExecution(
+        execution(oppositeDirection, {
+          policy: { maxOpenPositions: null, hedgingRestricted: false },
+        }),
+      ),
+    ).resolves.toMatchObject({ outcome: "FILLED" });
     const sameDirection = await insertOrder({ side: "SELL" });
     await expect(
-      persistence.persistOpeningExecution(execution(sameDirection)),
+      persistence.persistOpeningExecution(
+        execution(sameDirection, { policy: { maxOpenPositions: null, hedgingRestricted: false } }),
+      ),
     ).resolves.toMatchObject({
       outcome: "FILLED",
     });

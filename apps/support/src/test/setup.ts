@@ -1,6 +1,9 @@
+vi.stubEnv("NEXT_PUBLIC_API_URL", "");
 import "@testing-library/jest-dom/vitest";
 import { cleanup } from "@testing-library/react";
 import { afterEach, beforeEach, vi } from "vitest";
+
+vi.stubEnv("NEXT_PUBLIC_API_URL", "");
 
 class ResizeObserverMock {
   observe(): void {}

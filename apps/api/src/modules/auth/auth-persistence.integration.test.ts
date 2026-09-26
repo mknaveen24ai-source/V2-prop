@@ -57,9 +57,9 @@ describe("Trader, Admin and Support authentication persistence", () => {
   let nextTraderDisplayNumber = 1;
   const deliveredTokens: AuthTokenDeliveryMessage[] = [];
   const tokenDelivery: AuthTokenDeliveryPort = {
-    deliver(message): Promise<void> {
+    prepare(message): string {
       deliveredTokens.push(message);
-      return Promise.resolve();
+      return "encrypted-fixture-message";
     },
   };
   const redis = createClient({ url: "redis://localhost:6380" });

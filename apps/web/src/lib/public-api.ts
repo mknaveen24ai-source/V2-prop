@@ -13,14 +13,24 @@ export interface ChallengeProductPhase {
 export interface ChallengeProduct {
   readonly id: string;
   readonly model: "ONE_STEP" | "TWO_STEP" | "THREE_STEP";
+  readonly modelId: string;
+  readonly modelName: string;
+  readonly modelNumber: number;
   readonly productVersion: number;
   readonly accountSize: string;
   readonly basePrice: string;
   readonly currency: "USD";
   readonly dailyLossPercent: string;
   readonly maxDrawdownPercent: string;
-  readonly phaseDurationDays: number;
+  readonly phaseDurationDays: number | null;
   readonly phases: readonly ChallengeProductPhase[];
+  readonly inventory: Readonly<{
+    mode: "LIMITED" | "UNLIMITED" | "UNAVAILABLE" | "CONFIGURATION_ERROR";
+    availableQuantity: number | null;
+    lowStock: boolean;
+    soldOut: boolean;
+    reservationDurationMinutes: number | null;
+  }>;
   readonly active: true;
 }
 
@@ -82,9 +92,17 @@ function numberField(record: Record<string, unknown>, key: string): number {
   return value;
 }
 
+function nullableNumberField(record: Record<string, unknown>, key: string): number | null {
+  const value = record[key];
+  if (value === null) return null;
+  if (typeof value !== "number" || !Number.isFinite(value)) throw invalidResponse();
+  return value;
+}
+
 function parseChallengeProduct(value: unknown): ChallengeProduct {
   if (!isRecord(value)) throw invalidResponse();
-  const model = value["model"];
+  const legacyModel = value["model"];
+  const model = value["structuralType"] ?? legacyModel;
   const currency = value["currency"];
   const active = value["active"];
   const rawPhases = value["phases"];
@@ -101,22 +119,81 @@ function parseChallengeProduct(value: unknown): ChallengeProduct {
   const phases = rawPhases.map((phase): ChallengeProductPhase => {
     if (!isRecord(phase)) throw invalidResponse();
     return Object.freeze({
-      phase: numberField(phase, "phase"),
+      phase:
+        "phaseNumber" in phase ? numberField(phase, "phaseNumber") : numberField(phase, "phase"),
       profitTargetPercent: stringField(phase, "profitTargetPercent"),
     });
   });
 
+  const legacyModelName =
+    model === "ONE_STEP"
+      ? "One-step evaluation"
+      : model === "TWO_STEP"
+        ? "Two-step evaluation"
+        : "Three-step evaluation";
+
   return Object.freeze({
     id: stringField(value, "id"),
     model,
+    modelId:
+      typeof value["modelId"] === "string" ? stringField(value, "modelId") : `LEGACY_${model}`,
+    modelName:
+      typeof value["modelName"] === "string" ? stringField(value, "modelName") : legacyModelName,
+    modelNumber: typeof value["modelNumber"] === "number" ? numberField(value, "modelNumber") : 0,
     productVersion: numberField(value, "productVersion"),
     accountSize: stringField(value, "accountSize"),
     basePrice: stringField(value, "basePrice"),
     currency,
     dailyLossPercent: stringField(value, "dailyLossPercent"),
-    maxDrawdownPercent: stringField(value, "maxDrawdownPercent"),
-    phaseDurationDays: numberField(value, "phaseDurationDays"),
+    maxDrawdownPercent:
+      typeof value["overallLossPercent"] === "string"
+        ? stringField(value, "overallLossPercent")
+        : stringField(value, "maxDrawdownPercent"),
+    phaseDurationDays:
+      "durationDays" in value
+        ? nullableNumberField(value, "durationDays")
+        : numberField(value, "phaseDurationDays"),
     phases: Object.freeze(phases),
+    inventory: (() => {
+      const rawInventory = value["inventory"];
+      if (!isRecord(rawInventory)) {
+        return Object.freeze({
+          mode: "UNLIMITED" as const,
+          availableQuantity: null,
+          lowStock: false,
+          soldOut: false,
+          reservationDurationMinutes: null,
+        });
+      }
+      const mode = rawInventory["mode"];
+      if (
+        mode !== "LIMITED" &&
+        mode !== "UNLIMITED" &&
+        mode !== "UNAVAILABLE" &&
+        mode !== "CONFIGURATION_ERROR"
+      ) {
+        throw invalidResponse();
+      }
+      const available = rawInventory["availableQuantity"];
+      const reservation = rawInventory["reservationDurationMinutes"];
+      if (
+        (available !== null &&
+          (typeof available !== "number" || !Number.isSafeInteger(available))) ||
+        (reservation !== null &&
+          (typeof reservation !== "number" || !Number.isSafeInteger(reservation))) ||
+        typeof rawInventory["lowStock"] !== "boolean" ||
+        typeof rawInventory["soldOut"] !== "boolean"
+      ) {
+        throw invalidResponse();
+      }
+      return Object.freeze({
+        mode,
+        availableQuantity: available,
+        lowStock: rawInventory["lowStock"],
+        soldOut: rawInventory["soldOut"],
+        reservationDurationMinutes: reservation,
+      });
+    })(),
     active,
   });
 }

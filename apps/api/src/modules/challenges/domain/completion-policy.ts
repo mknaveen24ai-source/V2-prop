@@ -1,6 +1,9 @@
 import { decimalFromString, decimalToString } from "@propfirm/shared/decimal";
 
-export const COMPLETION_PERCENTAGE_LIMIT = "20";
+import {
+  qualificationReasons,
+  type ChallengeQualificationInput,
+} from "./challenge-qualification.js";
 
 export interface ChallengeCompletionPolicyInput {
   readonly challengeStatus: string;
@@ -11,9 +14,12 @@ export interface ChallengeCompletionPolicyInput {
   readonly profitTargetPct: string;
   readonly totalNetProfit: string;
   readonly consistencyPct: string | null;
-  readonly scalpingPct: string | null;
+  readonly qualification?: Omit<
+    ChallengeQualificationInput,
+    "reachedProfitTarget" | "consistencyPct"
+  >;
   readonly terminalBreachExists: boolean;
-  readonly deadlineAt: Date;
+  readonly deadlineAt: Date | null;
   readonly qualifyingExecutionAt: Date | null;
   readonly simultaneousNewTerminalBreachAt?: Date;
 }
@@ -60,13 +66,6 @@ export function qualifyingExecutionAt(
   return qualifyingAt;
 }
 
-function percentageCompliant(value: string | null): boolean {
-  return (
-    value !== null &&
-    decimalFromString(value).lessThanOrEqualTo(decimalFromString(COMPLETION_PERCENTAGE_LIMIT))
-  );
-}
-
 export function evaluateChallengeCompletion(
   input: ChallengeCompletionPolicyInput,
 ): ChallengeCompletionPolicyResult {
@@ -77,8 +76,8 @@ export function evaluateChallengeCompletion(
 
   if (reached && input.qualifyingExecutionAt !== null) {
     const qualifyingTime = input.qualifyingExecutionAt.getTime();
-    const deadlineTime = input.deadlineAt.getTime();
-    if (qualifyingTime === deadlineTime) {
+    const deadlineTime = input.deadlineAt?.getTime();
+    if (deadlineTime !== undefined && qualifyingTime === deadlineTime) {
       return { type: "UNRESOLVED_DEADLINE_TIE", requiredProfit };
     }
     if (
@@ -98,12 +97,20 @@ export function evaluateChallengeCompletion(
   if (reached && input.qualifyingExecutionAt === null) {
     reasons.push("QUALIFYING_EXECUTION_MISSING");
   }
-  if (!percentageCompliant(input.consistencyPct)) reasons.push("CONSISTENCY_NOT_COMPLIANT");
-  if (!percentageCompliant(input.scalpingPct)) reasons.push("SCALPING_NOT_COMPLIANT");
+  if (input.qualification !== undefined) {
+    reasons.push(
+      ...qualificationReasons({
+        ...input.qualification,
+        reachedProfitTarget: reached,
+        consistencyPct: input.consistencyPct,
+      }),
+    );
+  }
   if (input.terminalBreachExists) reasons.push("TERMINAL_BREACH_EXISTS");
   if (
     reached &&
     input.qualifyingExecutionAt !== null &&
+    input.deadlineAt !== null &&
     input.qualifyingExecutionAt.getTime() > input.deadlineAt.getTime()
   ) {
     reasons.push("QUALIFIED_AFTER_DEADLINE");

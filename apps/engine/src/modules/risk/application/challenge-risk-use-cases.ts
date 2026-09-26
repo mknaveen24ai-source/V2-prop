@@ -1,16 +1,12 @@
 import { randomUUID } from "node:crypto";
-import { decimalFromString } from "@propfirm/shared/decimal";
 import { dailyReference, riskFloor } from "../domain/index.js";
 import type {
   ApplyChallengeDailyRolloverInput,
   AppendDailyRiskStateResult,
   ChallengeDailyRiskStatePersistencePort,
   ChallengeTerminalBreachPersistencePort,
-  ChallengeTrailingDrawdownPersistencePort,
   ClaimChallengeTerminalBreachInput,
-  RecordSettledTradeBalanceInput,
   RecoverableChallengeBreach,
-  TrailingDrawdownState,
   ChallengeLiquidationSettlementProof,
   ChallengeBreachFinalizationResult,
   ClaimChallengeTerminalBreachResult,
@@ -47,7 +43,18 @@ export class ApplyChallengeDailyRollover {
         "Authoritative EOD Balance, EOD Equity, and boundary timestamp are required",
       );
     }
-    const reference = dailyReference(boundary.eodBalance, boundary.eodEquity);
+    const expectedBoundary = `${input.newBrokerTradingDay}T00:00:00.000Z`;
+    if (
+      !/^\d{4}-\d{2}-\d{2}T00:00:00\.000Z$/.test(expectedBoundary) ||
+      !Number.isFinite(boundary.boundaryTimestamp.getTime()) ||
+      boundary.boundaryTimestamp.toISOString() !== expectedBoundary
+    ) {
+      throw new ChallengeRiskError(
+        "MISSING_AUTHORITATIVE_BOUNDARY_EVIDENCE",
+        "Daily rollover requires the exact 00:00 UTC boundary",
+      );
+    }
+    const reference = dailyReference(boundary.eodBalance);
     return this.persistence.appendCanonicalState({
       id: randomUUID(),
       tradingAccountId: input.tradingAccountId,
@@ -60,39 +67,6 @@ export class ApplyChallengeDailyRollover {
       capturedAt: boundary.boundaryTimestamp,
       ruleSnapshotVersion: input.ruleSnapshotVersion,
     });
-  }
-}
-
-export class RecordSettledTradeBalanceForRisk {
-  constructor(private readonly persistence: ChallengeTrailingDrawdownPersistencePort) {}
-
-  async execute(input: RecordSettledTradeBalanceInput): Promise<TrailingDrawdownState> {
-    let state = await this.persistence.loadTrailingState(input.tradingAccountId);
-    let expectedVersion = input.expectedDrawdownVersion;
-
-    for (let attempt = 0; attempt < 5; attempt += 1) {
-      if (
-        decimalFromString(input.newSettledBalance).lessThanOrEqualTo(
-          decimalFromString(state.highestBalance),
-        )
-      ) {
-        return state;
-      }
-      const raised = await this.persistence.raiseTrailingHigh({
-        tradingAccountId: input.tradingAccountId,
-        newHighestBalance: input.newSettledBalance,
-        newFloor: riskFloor(input.newSettledBalance, state.rulePercent),
-        settledAt: input.settledAt,
-        expectedVersion,
-      });
-      if (raised !== null) return raised;
-      state = await this.persistence.loadTrailingState(input.tradingAccountId);
-      expectedVersion = state.version;
-    }
-    throw new ChallengeRiskError(
-      "DRAWDOWN_VERSION_CONFLICT",
-      "Trailing drawdown state changed too many times",
-    );
   }
 }
 

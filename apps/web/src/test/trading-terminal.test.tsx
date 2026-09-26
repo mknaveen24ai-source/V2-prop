@@ -333,7 +333,7 @@ describe("Day 44 trading terminal", () => {
       ),
     ).toBe(true);
     expect(screen.getAllByText("1.12345678").length).toBeGreaterThan(0);
-  });
+  }, 15_000);
 
   it("renders the authenticated loading state without fake trading values", () => {
     installFetch({ "GET /api/v1/me": () => new Promise<Response>(() => undefined) });

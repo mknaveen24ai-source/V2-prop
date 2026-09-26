@@ -19,7 +19,27 @@ interface ProductRow extends QueryResultRow {
   readonly base_price: string;
   readonly currency: "USD";
   readonly status: "ACTIVE";
+  readonly challenge_model_id: string;
+  readonly model_code: string;
+  readonly model_number: number;
+  readonly model_name: string;
+  readonly model_rule_version_id: string;
 }
+
+interface InventoryWindowRow extends QueryResultRow {
+  readonly model_id: string;
+  readonly account_size: string;
+  readonly mode: "LIMITED" | "UNLIMITED";
+  readonly overlap_mode: "ADDITIVE" | "EXCLUSIVE";
+  readonly priority_rank: number | null;
+  readonly allocated_quantity: number | null;
+  readonly sold_quantity: number;
+  readonly reserved_quantity: number;
+  readonly reservation_duration_minutes: number;
+  readonly low_stock_threshold_percent: string;
+}
+
+type ProductInventory = CommerceProductRecord["inventory"];
 
 interface CouponRow extends QueryResultRow {
   readonly id: string;
@@ -49,9 +69,11 @@ interface OrderRow extends QueryResultRow {
   readonly quantity: number;
   readonly created_at: Date;
   readonly completed_at: Date | null;
+  readonly checkout_kind: "SINGLE" | "BUNDLE";
+  readonly reservation_expires_at: Date | null;
 }
 
-function product(row: ProductRow): CommerceProductRecord {
+function product(row: ProductRow, inventory: ProductInventory): CommerceProductRecord {
   return Object.freeze({
     id: row.id,
     productVersion: row.product_version,
@@ -60,6 +82,77 @@ function product(row: ProductRow): CommerceProductRecord {
     basePrice: row.base_price,
     currency: row.currency,
     status: row.status,
+    challengeModelId: row.challenge_model_id,
+    modelId: row.model_code,
+    modelNumber: row.model_number,
+    modelName: row.model_name,
+    modelRuleVersionId: row.model_rule_version_id,
+    inventory,
+  });
+}
+
+const unavailableInventory: ProductInventory = Object.freeze({
+  mode: "UNAVAILABLE",
+  availableQuantity: 0,
+  lowStock: false,
+  soldOut: true,
+  reservationDurationMinutes: null,
+});
+
+function inventoryForProduct(
+  productRow: ProductRow,
+  rows: readonly InventoryWindowRow[],
+): ProductInventory {
+  const matching = rows.filter(
+    (row) =>
+      row.model_id === productRow.challenge_model_id &&
+      Number(row.account_size) === Number(productRow.account_size),
+  );
+  const exclusives = matching.filter((row) => row.overlap_mode === "EXCLUSIVE");
+  let selected: readonly InventoryWindowRow[];
+  if (exclusives.length > 0) {
+    const priorities = exclusives.map((row) => row.priority_rank ?? Number.MAX_SAFE_INTEGER);
+    const winning = Math.min(...priorities);
+    selected = exclusives.filter((row) => row.priority_rank === winning);
+    if (selected.length !== 1) {
+      return Object.freeze({
+        mode: "CONFIGURATION_ERROR",
+        availableQuantity: 0,
+        lowStock: false,
+        soldOut: true,
+        reservationDurationMinutes: null,
+      });
+    }
+  } else {
+    selected = matching.filter((row) => row.overlap_mode === "ADDITIVE");
+  }
+  if (selected.length === 0) return unavailableInventory;
+  const reservationDurationMinutes = Math.min(
+    ...selected.map((row) => row.reservation_duration_minutes),
+  );
+  if (selected.some((row) => row.mode === "UNLIMITED")) {
+    return Object.freeze({
+      mode: "UNLIMITED",
+      availableQuantity: null,
+      lowStock: false,
+      soldOut: false,
+      reservationDurationMinutes,
+    });
+  }
+  const allocated = selected.reduce((sum, row) => sum + (row.allocated_quantity ?? 0), 0);
+  const available = selected.reduce(
+    (sum, row) => sum + (row.allocated_quantity ?? 0) - row.sold_quantity - row.reserved_quantity,
+    0,
+  );
+  const lowStockThreshold = Math.max(
+    ...selected.map((row) => Number(row.low_stock_threshold_percent)),
+  );
+  return Object.freeze({
+    mode: "LIMITED",
+    availableQuantity: available,
+    lowStock: available > 0 && allocated > 0 && (available / allocated) * 100 <= lowStockThreshold,
+    soldOut: available === 0,
+    reservationDurationMinutes,
   });
 }
 
@@ -76,6 +169,8 @@ function order(row: OrderRow): CommerceOrderRecord {
     finalAmount: row.final_amount,
     currency: row.currency,
     quantity: row.quantity,
+    checkoutKind: row.checkout_kind,
+    reservationExpiresAt: row.reservation_expires_at?.toISOString() ?? null,
     createdAt: row.created_at.toISOString(),
     completedAt: row.completed_at?.toISOString() ?? null,
   });
@@ -90,25 +185,61 @@ export class DrizzleCommerceReadPersistence implements CommerceReadPort {
 
   async listProducts(): Promise<readonly CommerceProductRecord[]> {
     const result = await this.database.query<ProductRow>(
-      `SELECT id,product_version,challenge_type,account_size::text,base_price::text,currency,status
-         FROM challenge_products WHERE status='ACTIVE'
-        ORDER BY challenge_type,account_size,product_version DESC`,
+      `SELECT products.id,products.product_version,products.challenge_type,
+              products.account_size::text,products.base_price::text,products.currency,
+              products.status,models.id AS challenge_model_id,models.model_code,
+              models.model_number,models.model_name,
+              versions.id AS model_rule_version_id
+         FROM challenge_products products
+         JOIN challenge_models models ON models.id=products.model_id AND models.status='ACTIVE'
+         JOIN challenge_model_rule_versions versions
+           ON versions.model_id=models.id AND versions.status='ACTIVE'
+          AND versions.effective_at <= clock_timestamp()
+        WHERE products.status='ACTIVE'
+        ORDER BY models.model_number,products.account_size`,
       [],
     );
-    return Object.freeze(result.rows.map(product));
+    const inventory = await this.activeInventoryWindows();
+    return Object.freeze(
+      result.rows.map((row) => product(row, inventoryForProduct(row, inventory))),
+    );
   }
 
   async getProduct(productId: string): Promise<CommerceProductRecord> {
     const result = await this.database.query<ProductRow>(
-      `SELECT id,product_version,challenge_type,account_size::text,base_price::text,currency,status
-         FROM challenge_products WHERE id=$1 AND status='ACTIVE'`,
+      `SELECT products.id,products.product_version,products.challenge_type,
+              products.account_size::text,products.base_price::text,products.currency,
+              products.status,models.id AS challenge_model_id,models.model_code,
+              models.model_number,models.model_name,
+              versions.id AS model_rule_version_id
+         FROM challenge_products products
+         JOIN challenge_models models ON models.id=products.model_id AND models.status='ACTIVE'
+         JOIN challenge_model_rule_versions versions
+           ON versions.model_id=models.id AND versions.status='ACTIVE'
+          AND versions.effective_at <= clock_timestamp()
+        WHERE products.id=$1 AND products.status='ACTIVE'`,
       [productId],
     );
     const row = result.rows[0];
     if (row === undefined) {
       throw commerceError("CHALLENGE_PRODUCT_NOT_FOUND", "Challenge product was not found");
     }
-    return product(row);
+    const inventory = await this.activeInventoryWindows();
+    return product(row, inventoryForProduct(row, inventory));
+  }
+
+  private async activeInventoryWindows(): Promise<readonly InventoryWindowRow[]> {
+    const result = await this.database.query<InventoryWindowRow>(
+      `SELECT model_id,account_size::text,mode,overlap_mode,priority_rank,allocated_quantity,
+              sold_quantity,reserved_quantity,reservation_duration_minutes,
+              low_stock_threshold_percent::text
+         FROM challenge_inventory_windows
+        WHERE status IN ('ACTIVE','SOLD_OUT') AND visibility='DISPLAYED'
+          AND start_at <= clock_timestamp() AND (end_at IS NULL OR end_at > clock_timestamp())
+        ORDER BY model_id,account_size,priority_rank NULLS LAST,start_at,id`,
+      [],
+    );
+    return result.rows;
   }
 
   async validateCoupon(input: {
@@ -199,9 +330,11 @@ export class DrizzleCommerceReadPersistence implements CommerceReadPort {
       `SELECT orders.id,orders.public_order_id,orders.checkout_id,
               checkout.public_checkout_id,orders.challenge_product_id,orders.status,
               orders.base_amount::text,orders.discount_amount::text,orders.final_amount::text,
-              orders.currency,checkout.quantity,orders.created_at,orders.completed_at
+              orders.currency,checkout.quantity,orders.created_at,orders.completed_at,
+              checkout.checkout_kind,reservation.expires_at AS reservation_expires_at
          FROM challenge_orders orders
          JOIN challenge_checkouts checkout ON checkout.id=orders.checkout_id
+         LEFT JOIN challenge_inventory_reservations reservation ON reservation.id=checkout.inventory_reservation_id
         WHERE orders.user_id=$1
           AND ($2::text IS NULL OR orders.status=$2)
           AND ($3::timestamptz IS NULL OR orders.created_at >= $3)
@@ -217,9 +350,11 @@ export class DrizzleCommerceReadPersistence implements CommerceReadPort {
       `SELECT orders.id,orders.public_order_id,orders.checkout_id,
               checkout.public_checkout_id,orders.challenge_product_id,orders.status,
               orders.base_amount::text,orders.discount_amount::text,orders.final_amount::text,
-              orders.currency,checkout.quantity,orders.created_at,orders.completed_at
+              orders.currency,checkout.quantity,orders.created_at,orders.completed_at,
+              checkout.checkout_kind,reservation.expires_at AS reservation_expires_at
          FROM challenge_orders orders
          JOIN challenge_checkouts checkout ON checkout.id=orders.checkout_id
+         LEFT JOIN challenge_inventory_reservations reservation ON reservation.id=checkout.inventory_reservation_id
         WHERE orders.user_id=$1 AND (orders.id::text=$2 OR orders.public_order_id=$2)`,
       [userId, orderId],
     );

@@ -2016,29 +2016,26 @@ Mt5DwxMarketDataProvider
 
 Challenge purchase/payment rail adapters.
 
-Selected: BtcpayServerPaymentProvider (production config PENDING)
+Selected: `PlisioPaymentProvider` (production config/approval PENDING)
 
 Location:
 
 packages/providers/src/payments/
 ├── payment-provider.ts
 ├── mock/
-└── btcpay-server/
-    ├── btcpay-server-payment-provider.ts
-    ├── btcpay-client.ts
-    ├── btcpay-schemas.ts
-    ├── btcpay-mapper.ts
-    ├── btcpay-errors.ts
-    ├── btcpay-webhook-verifier.ts
-    ├── btcpay-types.ts
-    └── __tests__/
+└── plisio/
+    ├── plisio-provider.ts
+    ├── plisio-client.ts
+    ├── plisio-schemas.ts
+    ├── plisio-callback.ts
+    └── *.test.ts
 
-Payment application business flow: apps/api/src/payments/
-Worker reconciliation: apps/worker/src/queues/payments/
+Payment application business flow: `apps/api/src/modules/commerce/`
+Worker reconciliation: `apps/worker/src/payment-reconciliation-worker.ts`
 
 Forbidden:
-  apps/api/src/btcpay/       (do not create provider shortcuts in application)
-  apps/web/src/lib/btcpay.ts (do not leak provider into frontend)
+  apps/api/src/plisio/       (do not create provider shortcuts in application)
+  apps/web/src/lib/plisio.ts (do not leak provider secrets/types into frontend)
 
 204. Payout Provider
 

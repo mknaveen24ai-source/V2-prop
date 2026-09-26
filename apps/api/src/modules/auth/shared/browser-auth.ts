@@ -29,15 +29,30 @@ export function headerValue(value: string | string[] | undefined): string | unde
   return typeof value === "string" ? value : value?.[0];
 }
 
-export function issueCsrf(response: BrowserResponse, cookieName: string, secure: boolean): string {
+export function issueCsrf(
+  response: BrowserResponse,
+  cookieName: string,
+  secure: boolean,
+  maxAgeSeconds: number = 2_592_000,
+): string {
   const token = randomSecret();
   response.cookie(cookieName, token, {
     secure,
     httpOnly: false,
     sameSite: "strict",
-    path: "/api/v1",
+    path: "/",
+    maxAge: maxAgeSeconds * 1000,
   });
   return token;
+}
+
+export function clearCsrf(response: BrowserResponse, cookieName: string, secure: boolean): void {
+  response.clearCookie(cookieName, {
+    secure,
+    httpOnly: false,
+    sameSite: "strict",
+    path: "/",
+  });
 }
 
 export function cookieOptions(

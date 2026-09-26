@@ -1,7 +1,8 @@
-import { useCallback, useRef, useState } from "react";
+import { useCallback, useRef, useState, type ReactNode } from "react";
 import { Link, useParams } from "react-router-dom";
 import { Button } from "@propfirm/ui/components/button";
 import { traderAction, traderDetail, traderSessions, type TraderSession } from "../lib/admin-api";
+import { traderJourney } from "../lib/insights-api";
 import { DateValue, FactGrid, Notice, ReasonDialog, ResourcePanel, Status } from "../components/ui";
 import { useResource } from "../hooks/use-resource";
 
@@ -34,6 +35,34 @@ function SessionDetails({ session }: { session: TraderSession }) {
   );
 }
 
+function JourneySection({
+  title,
+  count,
+  children,
+}: {
+  title: string;
+  count: number;
+  children: ReactNode;
+}) {
+  return (
+    <section className="min-w-0 space-y-3" aria-label={title}>
+      <h3 className="text-base font-semibold">
+        {title}{" "}
+        <span className="font-mono text-xs font-normal text-muted-foreground">{count} shown</span>
+      </h3>
+      {count ? (
+        <ul className="divide-y divide-border overflow-hidden rounded-lg border border-border bg-card">
+          {children}
+        </ul>
+      ) : (
+        <p className="rounded-lg border border-border bg-card p-4 text-sm text-muted-foreground">
+          No records.
+        </p>
+      )}
+    </section>
+  );
+}
+
 export function TraderDetailRoute() {
   const { id = "" } = useParams();
   const [action, setAction] = useState<"suspend" | "reactivate" | "logout-all" | null>(null);
@@ -42,6 +71,9 @@ export function TraderDetailRoute() {
   const detail = useResource(useCallback((signal: AbortSignal) => traderDetail(id, signal), [id]));
   const sessions = useResource(
     useCallback((signal: AbortSignal) => traderSessions(id, signal), [id]),
+  );
+  const journey = useResource(
+    useCallback((signal: AbortSignal) => traderJourney(id, signal), [id]),
   );
   async function submit(reason: string): Promise<boolean> {
     if (action === null) return false;
@@ -171,6 +203,174 @@ export function TraderDetailRoute() {
           </>
         )}
       </ResourcePanel>
+      <section aria-labelledby="journey-heading" className="space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h2 id="journey-heading" className="text-lg font-semibold">
+              Trader 360
+            </h2>
+            <p className="text-sm text-muted-foreground">
+              Recent lifecycle records and stored risk snapshots. Each section shows up to 20
+              records.
+            </p>
+          </div>
+          <Button variant="outline" onClick={journey.reload} disabled={journey.loading}>
+            Refresh activity
+          </Button>
+        </div>
+        <ResourcePanel loading={journey.loading} error={journey.error} onRetry={journey.reload}>
+          {journey.data && (
+            <div className="grid min-w-0 gap-6 xl:grid-cols-2">
+              <JourneySection title="Challenges" count={journey.data.challenges.length}>
+                {journey.data.challenges.map((item) => (
+                  <li key={item.id} className="flex flex-wrap justify-between gap-3 p-4 text-sm">
+                    <span>
+                      <span className="block font-medium">
+                        {item.modelName ?? "Legacy challenge"} · {item.accountSize} USD
+                      </span>
+                      <span className="mt-1 block text-xs text-muted-foreground">
+                        Phase {item.phase} · <DateValue value={item.createdAt} />
+                      </span>
+                    </span>
+                    <Status value={item.status} />
+                  </li>
+                ))}
+              </JourneySection>
+              <JourneySection title="Trading accounts" count={journey.data.accounts.length}>
+                {journey.data.accounts.map((item) => (
+                  <li key={item.id} className="space-y-2 p-4 text-sm">
+                    <div className="flex flex-wrap justify-between gap-2">
+                      <span className="font-mono font-medium">{item.publicAccountId}</span>
+                      <Status value={item.status} />
+                    </div>
+                    <p className="text-xs text-muted-foreground">
+                      {item.purpose} · {item.openPositions} open positions
+                    </p>
+                    <p className="font-mono text-xs tabular-nums">
+                      Balance {item.balance} · Equity {item.equity} · Realized P&amp;L{" "}
+                      {item.realizedPnl} USD
+                    </p>
+                    <p className="font-mono text-xs tabular-nums">
+                      Daily floor {item.dailyFloor ?? "—"} · Overall floor{" "}
+                      {item.overallFloor ?? "—"}
+                    </p>
+                    {item.riskCapturedAt && (
+                      <p className="text-xs text-muted-foreground">
+                        Daily floor captured <DateValue value={item.riskCapturedAt} />
+                      </p>
+                    )}
+                  </li>
+                ))}
+              </JourneySection>
+              <JourneySection title="Challenge orders" count={journey.data.orders.length}>
+                {journey.data.orders.map((item) => (
+                  <li key={item.id} className="flex flex-wrap justify-between gap-3 p-4 text-sm">
+                    <span>
+                      <span className="block font-mono font-medium">{item.publicOrderId}</span>
+                      <span className="mt-1 block text-xs text-muted-foreground">
+                        {item.quantity} account{item.quantity === 1 ? "" : "s"} ·{" "}
+                        <DateValue value={item.createdAt} />
+                      </span>
+                    </span>
+                    <span className="text-right">
+                      <Status value={item.status} />
+                      <span className="mt-1 block font-mono text-xs">
+                        {item.currency} {item.finalAmount}
+                      </span>
+                    </span>
+                  </li>
+                ))}
+              </JourneySection>
+              <JourneySection title="KYC cases" count={journey.data.kyc.length}>
+                {journey.data.kyc.map((item) => (
+                  <li key={item.id} className="flex flex-wrap justify-between gap-3 p-4 text-sm">
+                    <span>
+                      <Link
+                        to={`/kyc/${item.id}`}
+                        className="font-mono font-medium underline-offset-4 hover:underline"
+                      >
+                        {item.id}
+                      </Link>
+                      <span className="mt-1 block text-xs text-muted-foreground">
+                        {item.triggerType} · <DateValue value={item.createdAt} />
+                      </span>
+                    </span>
+                    <Status value={item.status} />
+                  </li>
+                ))}
+              </JourneySection>
+              <JourneySection title="Funded accounts" count={journey.data.funded.length}>
+                {journey.data.funded.map((item) => (
+                  <li key={item.id} className="flex flex-wrap justify-between gap-3 p-4 text-sm">
+                    <span>
+                      <span className="block font-mono font-medium">{item.publicAccountId}</span>
+                      <span className="mt-1 block text-xs text-muted-foreground">
+                        Size {item.size} USD · Activated <DateValue value={item.activatedAt} />
+                      </span>
+                      {item.inactivityDeadlineAt && (
+                        <span className="mt-1 block text-xs text-muted-foreground">
+                          Inactivity deadline <DateValue value={item.inactivityDeadlineAt} />
+                        </span>
+                      )}
+                    </span>
+                    <Status value={item.status} />
+                  </li>
+                ))}
+              </JourneySection>
+              <JourneySection title="Payout requests" count={journey.data.payouts.length}>
+                {journey.data.payouts.map((item) => (
+                  <li key={item.id} className="flex flex-wrap justify-between gap-3 p-4 text-sm">
+                    <span>
+                      <span className="block font-mono font-medium">{item.publicPayoutId}</span>
+                      <span className="mt-1 block text-xs text-muted-foreground">
+                        Requested <DateValue value={item.requestedAt} />
+                      </span>
+                    </span>
+                    <span className="text-right">
+                      <Status value={item.status} />
+                      <span className="mt-1 block font-mono text-xs">
+                        Gross {item.requestedGross} · Net {item.traderNet ?? "—"} USD
+                      </span>
+                    </span>
+                  </li>
+                ))}
+              </JourneySection>
+              <JourneySection title="Payments" count={journey.data.payments.length}>
+                {journey.data.payments.map((item) => (
+                  <li key={item.id} className="flex flex-wrap justify-between gap-3 p-4 text-sm">
+                    <span>
+                      <span className="block font-mono font-medium">{item.publicPaymentId}</span>
+                      <span className="mt-1 block text-xs text-muted-foreground">
+                        {item.purpose.replaceAll("_", " ")} · {item.asset} ·{" "}
+                        <DateValue value={item.createdAt} />
+                      </span>
+                    </span>
+                    <Status value={item.status} />
+                  </li>
+                ))}
+              </JourneySection>
+              <JourneySection title="Risk breaches" count={journey.data.breaches.length}>
+                {journey.data.breaches.map((item) => (
+                  <li key={item.id} className="flex flex-wrap justify-between gap-3 p-4 text-sm">
+                    <span>
+                      <span className="block font-medium">
+                        {item.ruleType.replaceAll("_", " ")}
+                      </span>
+                      <span className="mt-1 block font-mono text-xs text-muted-foreground">
+                        {item.publicAccountId} · Equity {item.observedEquity} USD
+                      </span>
+                      <span className="mt-1 block text-xs text-muted-foreground">
+                        <DateValue value={item.detectedAt} />
+                      </span>
+                    </span>
+                    <Status value={item.status} />
+                  </li>
+                ))}
+              </JourneySection>
+            </div>
+          )}
+        </ResourcePanel>
+      </section>
       <section aria-labelledby="sessions-heading" className="space-y-3">
         <div className="flex items-center justify-between gap-3">
           <h2 id="sessions-heading" className="text-lg font-semibold">

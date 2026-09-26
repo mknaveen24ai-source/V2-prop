@@ -49,7 +49,6 @@ const configuration = {
   spreadMarkupPoints: "0",
   adverseSlippagePoints: "0",
   commission: "0",
-  maxOpenPositions: 10,
 };
 
 describe("internal V2 execution margin policy", () => {
@@ -68,6 +67,16 @@ describe("internal V2 execution margin policy", () => {
     expect(
       policy.resolveMarketExecutionPolicy(account, order("USDJPY"), quote("USDJPY")),
     ).toMatchObject({ available: true, policy: { requiredMargin: "3333.33333334" } });
+  });
+
+  it("leaves challenge position count and same-account hedging unrestricted", () => {
+    const policy = new InternalExecutionPolicy({ requireTradableQuote: quote }, configuration);
+    expect(
+      policy.resolveMarketExecutionPolicy(account, order("EURUSD"), quote("EURUSD")),
+    ).toMatchObject({
+      available: true,
+      policy: { maxOpenPositions: null, hedgingRestricted: false },
+    });
   });
 
   it.each([

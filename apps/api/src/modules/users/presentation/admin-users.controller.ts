@@ -7,6 +7,7 @@ import { assertCsrf } from "../../../platform/security/origin-csrf.js";
 import { AdminAuthService } from "../../auth/admin/index.js";
 import { headerValue, parseCookies, type BrowserRequest } from "../../auth/shared/index.js";
 import { UserApiService } from "../application/user-api.service.js";
+import { AdminTraderJourneyService } from "../application/admin-trader-journey.service.js";
 import {
   adminReasonSchema,
   adminUserFiltersSchema,
@@ -34,12 +35,19 @@ export class AdminUsersController {
   constructor(
     private readonly users: UserApiService,
     private readonly adminAuth: AdminAuthService,
+    private readonly journey: AdminTraderJourneyService,
   ) {}
 
   private async principal(request: HttpRequest) {
     const access = parseCookies(request.headers["cookie"])[AUTH_COOKIES.ADMIN.access];
     if (access === undefined) throw new Error("AUTHENTICATION_REQUIRED");
     return this.adminAuth.authenticate(access);
+  }
+
+  private async authorizeTrader360(request: HttpRequest) {
+    const principal = await this.principal(request);
+    await this.adminAuth.authorize(principal, "TRADER_360_READ");
+    return principal;
   }
 
   private assertMutation(request: HttpRequest): void {
@@ -57,7 +65,7 @@ export class AdminUsersController {
     @Query(new ZodValidationPipe(adminUserFiltersSchema)) filters: AdminUserFilters,
     @Req() request: HttpRequest,
   ) {
-    await this.principal(request);
+    await this.authorizeTrader360(request);
     return envelope(
       request,
       await this.users.listAdminUsers({
@@ -81,7 +89,7 @@ export class AdminUsersController {
     @Req() request: HttpRequest,
   ) {
     this.assertMutation(request);
-    await this.principal(request);
+    await this.authorizeTrader360(request);
     return envelope(
       request,
       await this.users.listAdminUsers({
@@ -105,8 +113,18 @@ export class AdminUsersController {
     @Param("id", new ZodValidationPipe(z.string().uuid())) id: string,
     @Req() request: HttpRequest,
   ) {
-    await this.principal(request);
+    await this.authorizeTrader360(request);
     return envelope(request, await this.users.adminUser(id));
+  }
+
+  @Get(":id/journey")
+  async journeyDetail(
+    @Param("id", new ZodValidationPipe(z.string().uuid())) id: string,
+    @Req() request: HttpRequest,
+  ) {
+    await this.authorizeTrader360(request);
+    await this.users.adminUser(id);
+    return envelope(request, await this.journey.read(id));
   }
 
   @Post(":id/suspend")
@@ -117,6 +135,7 @@ export class AdminUsersController {
   ) {
     this.assertMutation(request);
     const principal = await this.principal(request);
+    this.adminAuth.authorizeSuperAdmin(principal);
     return envelope(request, await this.users.suspend(principal.subjectId, id, input.reason));
   }
 
@@ -128,6 +147,7 @@ export class AdminUsersController {
   ) {
     this.assertMutation(request);
     const principal = await this.principal(request);
+    this.adminAuth.authorizeSuperAdmin(principal);
     return envelope(request, await this.users.reactivate(principal.subjectId, id, input.reason));
   }
 
@@ -136,7 +156,7 @@ export class AdminUsersController {
     @Param("id", new ZodValidationPipe(z.string().uuid())) id: string,
     @Req() request: HttpRequest,
   ) {
-    await this.principal(request);
+    await this.authorizeTrader360(request);
     return envelope(request, await this.users.adminUserSessions(id));
   }
 
@@ -148,6 +168,7 @@ export class AdminUsersController {
   ) {
     this.assertMutation(request);
     const principal = await this.principal(request);
+    this.adminAuth.authorizeSuperAdmin(principal);
     return envelope(request, await this.users.logoutAll(principal.subjectId, id, input.reason));
   }
 }

@@ -144,7 +144,7 @@ validate coupon
 → ChallengeOrder COMPLETED
 → create Challenge immediately
 
-No BTCPay invoice.
+No Plisio invoice.
 
 No fake Payment CONFIRMED.
 
@@ -732,7 +732,7 @@ Test:
 → final 0
 → one redemption
 → COMPLETED zero-dollar order
-→ no BTCPay invoice
+→ no Plisio invoice
 → one Challenge
 
 50. Acceptance Criteria

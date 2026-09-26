@@ -1539,15 +1539,15 @@ raw provider response
 Forbidden:
 
 import type { MetaTraderTick } from "mt5-sdk";
-import type { InvoiceData } from "@btcpayserver/api";
+import type { PlisioOperationDto } from "@propfirm/providers/internal";
 
 inside Engine or API domain interface.
 
-BTCPay integration rule:
-raw BTCPay payload stops at adapter (packages/providers/src/payments/btcpay-server/)
+Plisio integration rule:
+raw Plisio payload stops at adapter (`packages/providers/src/payments/plisio/`)
 unknown → validate (Zod schema) → normalize (internal PaymentProvider contract)
 no provider types in domain
-no secrets (BTCPAY_API_KEY, BTCPAY_WEBHOOK_SECRET) in logs/frontend
+no `PLISIO_API_KEY` or credential-bearing URLs in logs/frontend/errors
 
 159. Provider Interface Location
 

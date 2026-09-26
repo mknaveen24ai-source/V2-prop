@@ -10,9 +10,11 @@ import { TradingService } from "../application/trading.service.js";
 import {
   orderListQuerySchema,
   placeOrderSchema,
+  closePositionSchema,
   publicTradingAccountIdSchema,
   type OrderListQuery,
   type PlaceOrderRequest,
+  type ClosePositionRequest,
 } from "./trading.schemas.js";
 
 interface HttpRequest extends BrowserRequest {
@@ -137,5 +139,31 @@ export class TradingController {
   ) {
     const principal = await this.principal(request);
     return envelope(request, await this.trading.listPositions(principal.subjectId, accountId));
+  }
+
+  @Post("accounts/:accountId/positions/:positionId/close")
+  @HttpCode(200)
+  async closePosition(
+    @Param("accountId", new ZodValidationPipe(publicTradingAccountIdSchema)) accountId: string,
+    @Param("positionId", new ZodValidationPipe(z.string().uuid())) positionId: string,
+    @Body(new ZodValidationPipe(closePositionSchema)) input: ClosePositionRequest,
+    @Headers("idempotency-key") idempotencyKey: string | undefined,
+    @Req() request: HttpRequest,
+  ) {
+    this.assertMutation(request);
+    const principal = await this.principal(request);
+    if (idempotencyKey === undefined || !/^[A-Za-z0-9._:-]{1,128}$/.test(idempotencyKey)) {
+      throw new Error("IDEMPOTENCY_KEY_REQUIRED");
+    }
+    return envelope(
+      request,
+      await this.trading.closePosition(
+        principal.subjectId,
+        accountId,
+        positionId,
+        idempotencyKey,
+        input.volume,
+      ),
+    );
   }
 }

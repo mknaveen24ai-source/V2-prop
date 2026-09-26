@@ -226,7 +226,11 @@ export class TraderRealtimeBroadcaster {
       publicAccountId: update.publicAccountId,
       status: "BREACH_PROCESSING",
       riskBreachId: update.breach.riskBreachId,
-      triggeredRuleIds: Object.freeze([...update.breach.evidence.triggeredRuleIds]),
+      triggeredRuleIds: Object.freeze(
+        "triggeredRuleIds" in update.breach.evidence
+          ? [...update.breach.evidence.triggeredRuleIds]
+          : ["FUNDED_STATIC_MAX_LOSS"],
+      ),
       detectedAt: update.breach.detectedAt.toISOString(),
     });
     for (const clientId of clients) {

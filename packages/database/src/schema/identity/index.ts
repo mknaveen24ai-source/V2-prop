@@ -12,6 +12,16 @@ export {
   type AdminRole,
   type NewAdminIdentity,
 } from "./admin-identities.js";
+export {
+  adminInvitations,
+  type AdminInvitation,
+  type NewAdminInvitation,
+} from "./admin-invitations.js";
+export {
+  adminPermissions,
+  type AdminPermission,
+  type NewAdminPermission,
+} from "./admin-permissions.js";
 export { adminSessions, type AdminSession, type NewAdminSession } from "./admin-sessions.js";
 export {
   adminTotpRecoveryCodes,

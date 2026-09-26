@@ -1327,14 +1327,16 @@ private object references.
 
 87A. Locked Provider Rule — Incoming PaymentProvider
 
-Incoming PaymentProvider = BTCPay Server (BtcpayServerPaymentProvider via Greenfield API).
-Status: SELECTED (production instance/store/credentials PENDING).
+Incoming PaymentProvider = Plisio (`PlisioPaymentProvider`, hosted invoice API).
+Status: SELECTED (production shop/credentials/high-risk approval PENDING).
 
 Non-negotiable rules:
-- Do not replace BTCPay Server with Stripe, CoinPayments, Coinbase, or any other provider unless Product/Architecture documentation is formally updated.
-- Do not assume BTCPay Server is the outgoing PayoutProvider. Incoming payments and outgoing payouts use separate provider boundaries.
-- Exact USDT network/plugin remains TBD until explicitly validated in staging and locked. Do not invent TRC20, ERC20, BEP20, or Liquid networks.
-- Follow BTCPAY-SERVER-INTEGRATION.md for technical implementation rules.
+- Do not replace Plisio with BTCPay Server, Stripe, CoinPayments, Coinbase, or another provider unless Product/Architecture documentation is formally updated.
+- Do not assume Plisio is the outgoing PayoutProvider. Incoming payments and outgoing payouts use separate provider boundaries.
+- Enable only business-approved Plisio currency/network identifiers confirmed through the shop and supported-currencies API; do not invent network support.
+- A client redirect is never payment authority. Only a verified `completed` callback or authenticated reconciliation result can confirm payment.
+- There is no automatic/Admin crypto refund or Plisio withdrawal workflow in the incoming-payment integration.
+- Follow `PLISIO-INTEGRATION.md` for the technical, dashboard, cutover, and recovery contract. `BTCPAY-SERVER-INTEGRATION.md` is a historical tombstone only.
 
 87B. Locked Provider Rule — EmailProvider
 
@@ -1355,7 +1357,7 @@ Non-negotiable rules:
 - Funded Risk: FUNDED HAS NO DAILY LOSS LIMIT AT LAUNCH. Funded does not inherit challenge restrictions (10 open positions, scalping, news, EA/bots, copy trading, hedging, consistency, 30-day timer). Uses canonical 2% static max drawdown.
 - Swap: Uses explicit immutable ledger event types SWAP_CHARGE and SWAP_CREDIT. Alters balance, participates in net realized trading P&L, appears in dispute evidence. No silent overwrites.
 - Challenge Reset: ResetPnl = net realized trading P&L of the failed ChallengePhaseAttempt after mandatory liquidation/settlement (includes trade P&L, commission, swap). Pricing: ResetPnl <= 0 → base; ResetPnl > 0 → P1: 10× base, P2: 20× base, P3: 30× base.
-- Coupons: PERCENTAGE or FIXED; one per purchase; coupon OR affiliate code, never both; $0 checkout creates challenge immediately with no BTCPay invoice / blockchain transaction.
+- Coupons: PERCENTAGE or FIXED; one per purchase; coupon OR affiliate code, never both; $0 checkout creates challenge immediately with no Plisio invoice / blockchain transaction.
 - Transparency: REAL DATA ONLY. Never publish fake payouts, users, trader counts, recent activity, testimonials, or reserve coverage. Numeric reserve coverage remains disabled (formula TBD).
 - TrustedDevice: FUTURE — NOT IMPLEMENTED AT LAUNCH. No DB table, API, or frontend at launch.
 - Market Data: Zero synthetic/fake production ticks during feed outage. Reconnect, validate fresh quotes, reconcile, then READY.

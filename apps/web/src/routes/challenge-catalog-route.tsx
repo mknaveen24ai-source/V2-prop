@@ -4,6 +4,7 @@ import {
   ArrowRightIcon,
   RefreshCwIcon,
   ShieldCheckIcon,
+  ShoppingBasketIcon,
   SlidersHorizontalIcon,
 } from "lucide-react";
 import { Link } from "react-router-dom";
@@ -48,6 +49,11 @@ function modelLabel(model: ChallengeProduct["model"]): string {
   return "Three-step";
 }
 
+function sizeLabel(size: string): string {
+  const integerPart = BigInt(size.split(".")[0] ?? "0");
+  return integerPart % 1000n === 0n ? `${integerPart / 1000n}K account` : `${size} account`;
+}
+
 function CatalogSkeleton() {
   return (
     <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3" aria-hidden="true">
@@ -72,19 +78,39 @@ function CatalogSkeleton() {
 }
 
 function ProductCard({ product }: { readonly product: ChallengeProduct }) {
+  const unavailable = product.inventory.soldOut || product.inventory.mode === "CONFIGURATION_ERROR";
   return (
     <Card className="commerce-product-card h-full overflow-hidden border-border-strong">
       <CardHeader>
         <div className="min-w-0">
           <CardTitle asChild>
-            <h2>{modelLabel(product.model)} evaluation</h2>
+            <h2>{product.modelName}</h2>
           </CardTitle>
           <CardDescription>Product version {product.productVersion}</CardDescription>
         </div>
         <CardAction>
-          <Badge variant="secondary">
-            {product.phases.length} {product.phases.length === 1 ? "phase" : "phases"}
-          </Badge>
+          <div className="flex flex-col items-end gap-2">
+            <Badge variant="secondary">
+              {product.phases.length} {product.phases.length === 1 ? "phase" : "phases"}
+            </Badge>
+            <Badge
+              variant={
+                product.inventory.soldOut
+                  ? "danger"
+                  : product.inventory.lowStock
+                    ? "warning"
+                    : "outline"
+              }
+            >
+              {product.inventory.mode === "UNLIMITED"
+                ? "Available"
+                : product.inventory.soldOut
+                  ? "Sold out"
+                  : product.inventory.availableQuantity === null
+                    ? "Unavailable"
+                    : `${product.inventory.availableQuantity} available`}
+            </Badge>
+          </div>
         </CardAction>
       </CardHeader>
       <CardContent className="flex flex-1 flex-col gap-5">
@@ -112,7 +138,11 @@ function ProductCard({ product }: { readonly product: ChallengeProduct }) {
           </div>
           <div className="col-span-2 flex items-center justify-between gap-4">
             <dt className="text-caption text-muted-foreground">Phase duration</dt>
-            <dd className="numeric text-sm font-semibold">{product.phaseDurationDays} days</dd>
+            <dd className="numeric text-sm font-semibold">
+              {product.phaseDurationDays === null
+                ? "No fixed limit"
+                : `${product.phaseDurationDays} days`}
+            </dd>
           </div>
         </dl>
         <Separator />
@@ -128,12 +158,18 @@ function ProductCard({ product }: { readonly product: ChallengeProduct }) {
         </ol>
       </CardContent>
       <CardFooter>
-        <Button asChild className="w-full">
-          <Link to={"/app/challenges/" + encodeURIComponent(product.id) + "/checkout"}>
-            Select this challenge
-            <ArrowRightIcon data-icon="inline-end" aria-hidden="true" />
-          </Link>
-        </Button>
+        {unavailable ? (
+          <Button className="w-full" disabled>
+            Not available
+          </Button>
+        ) : (
+          <Button asChild className="w-full">
+            <Link to={"/app/challenges/" + encodeURIComponent(product.id) + "/checkout"}>
+              Select this challenge
+              <ArrowRightIcon data-icon="inline-end" aria-hidden="true" />
+            </Link>
+          </Button>
+        )}
       </CardFooter>
     </Card>
   );
@@ -142,6 +178,7 @@ function ProductCard({ product }: { readonly product: ChallengeProduct }) {
 function ChallengeCatalog() {
   const [version, retry] = React.useReducer((value: number) => value + 1, 0);
   const [state, setState] = React.useState<CatalogState>({ status: "loading" });
+  const [selectedSize, setSelectedSize] = React.useState<string | null>(null);
 
   React.useEffect(() => {
     let active = true;
@@ -169,6 +206,19 @@ function ChallengeCatalog() {
       : state.status === "ready"
         ? String(state.products.length) + " challenge products loaded"
         : "Challenge catalog unavailable";
+  const sizes =
+    state.status === "ready"
+      ? [...new Set(state.products.map((product) => product.accountSize))].sort((a, b) =>
+          BigInt(a.split(".")[0] ?? "0") < BigInt(b.split(".")[0] ?? "0") ? -1 : 1,
+        )
+      : [];
+  const activeSize =
+    selectedSize !== null && sizes.includes(selectedSize) ? selectedSize : sizes[0];
+  const shownProducts =
+    state.status === "ready"
+      ? state.products.filter((product) => product.accountSize === activeSize)
+      : [];
+  const groups = ["ONE_STEP", "TWO_STEP", "THREE_STEP"] as const;
 
   return (
     <ContentContainer className="commerce-canvas flex flex-col gap-6 py-6 sm:gap-8 sm:py-8">
@@ -184,10 +234,18 @@ function ChallengeCatalog() {
         title="Choose your challenge"
         description="Compare the live evaluation rules returned by PIPZORA, then continue with one exact product configuration."
         aside={
-          <Badge variant="outline">
-            <ShieldCheckIcon aria-hidden="true" />
-            Authenticated catalog
-          </Badge>
+          <div className="flex flex-wrap items-center justify-end gap-2">
+            <Badge variant="outline">
+              <ShieldCheckIcon aria-hidden="true" />
+              Authenticated catalog
+            </Badge>
+            <Button asChild variant="outline">
+              <Link to="/app/bundles">
+                <ShoppingBasketIcon data-icon="inline-start" aria-hidden="true" />
+                Build a bundle
+              </Link>
+            </Button>
+          </div>
         }
       />
 
@@ -237,10 +295,54 @@ function ChallengeCatalog() {
       ) : null}
 
       {state.status === "ready" && state.products.length > 0 ? (
-        <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
-          {state.products.map((product) => (
-            <ProductCard key={product.id} product={product} />
-          ))}
+        <div className="space-y-8">
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border bg-card p-4">
+            <div>
+              <p className="text-sm font-semibold">Account size</p>
+              <p className="text-caption text-muted-foreground">
+                Switch between the sizes currently returned by PIPZORA.
+              </p>
+            </div>
+            <div className="flex flex-wrap gap-2" role="group" aria-label="Account size">
+              {sizes.map((size) => (
+                <Button
+                  key={size}
+                  type="button"
+                  variant={activeSize === size ? "default" : "outline"}
+                  aria-pressed={activeSize === size}
+                  onClick={() => setSelectedSize(size)}
+                >
+                  {sizeLabel(size)}
+                </Button>
+              ))}
+            </div>
+          </div>
+          {groups.map((group) => {
+            const products = shownProducts.filter((product) => product.model === group);
+            if (products.length === 0) return null;
+            return (
+              <section key={group} className="space-y-4" aria-labelledby={`catalog-${group}`}>
+                <div className="flex flex-wrap items-end justify-between gap-2 border-b border-border pb-3">
+                  <div>
+                    <p className="text-caption font-semibold uppercase tracking-[0.16em] text-brand">
+                      {modelLabel(group)} evaluation
+                    </p>
+                    <h2 id={`catalog-${group}`} className="mt-1 text-xl font-semibold">
+                      {modelLabel(group)} models
+                    </h2>
+                  </div>
+                  <Badge variant="outline">
+                    {products.length} {products.length === 1 ? "model" : "models"}
+                  </Badge>
+                </div>
+                <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
+                  {products.map((product) => (
+                    <ProductCard key={product.id} product={product} />
+                  ))}
+                </div>
+              </section>
+            );
+          })}
         </div>
       ) : null}
     </ContentContainer>

@@ -2,15 +2,18 @@ import { ApiClientError, createPublicApiClient, type ApiClient } from "./api-cli
 
 const DECIMAL_STRING_PATTERN = /^(?:0|[1-9]\d*)(?:\.\d+)?$/;
 
-export type PaymentAsset = "BTC" | "USDT";
-export type PaymentNetwork = "BITCOIN_MAINNET" | "TRON_TRC20" | "POLYGON_POS";
+export type PaymentAsset = "CRYPTO" | "BTC" | "USDT";
+export type PaymentNetwork =
+  "PLISIO_HOSTED" | "BITCOIN_MAINNET" | "TRON_TRC20" | "POLYGON_POS" | "BSC_BEP20";
 export type PaymentStatusValue =
   | "CREATED"
+  | "CREATE_UNKNOWN"
   | "AWAITING_PAYMENT"
   | "DETECTED"
   | "CONFIRMING"
   | "CONFIRMED"
   | "MISMATCH_REVIEW"
+  | "MANUAL_REVIEW"
   | "EXPIRED"
   | "FAILED"
   | "REFUNDED";
@@ -71,6 +74,8 @@ export interface ChallengeOrder {
   readonly finalAmount: string;
   readonly currency: "USD";
   readonly quantity: number;
+  readonly checkoutKind: "SINGLE" | "BUNDLE";
+  readonly reservationExpiresAt: string | null;
   readonly createdAt: string;
   readonly completedAt: string | null;
 }
@@ -79,8 +84,9 @@ export interface PaymentInitiation {
   readonly paymentId: string;
   readonly checkoutId: string;
   readonly status: PaymentStatusValue;
+  readonly provider: "PLISIO" | "BTCPAY_SERVER";
   readonly asset: PaymentAsset;
-  readonly network: PaymentNetwork;
+  readonly network: PaymentNetwork | null;
   readonly checkoutLink: string | null;
   readonly expiresAt: string | null;
 }
@@ -215,6 +221,11 @@ function parseOrder(value: unknown): ChallengeOrder {
     finalAmount: decimalField(item, "finalAmount"),
     currency: "USD",
     quantity: numberField(item, "quantity"),
+    checkoutKind: item["checkoutKind"] === "BUNDLE" ? "BUNDLE" : "SINGLE",
+    reservationExpiresAt:
+      item["reservationExpiresAt"] === undefined
+        ? null
+        : nullableStringField(item, "reservationExpiresAt"),
     createdAt: stringField(item, "createdAt"),
     completedAt: nullableStringField(item, "completedAt"),
   });
@@ -223,11 +234,13 @@ function parseOrder(value: unknown): ChallengeOrder {
 function paymentStatus(value: unknown): PaymentStatusValue {
   if (
     value !== "CREATED" &&
+    value !== "CREATE_UNKNOWN" &&
     value !== "AWAITING_PAYMENT" &&
     value !== "DETECTED" &&
     value !== "CONFIRMING" &&
     value !== "CONFIRMED" &&
     value !== "MISMATCH_REVIEW" &&
+    value !== "MANUAL_REVIEW" &&
     value !== "EXPIRED" &&
     value !== "FAILED" &&
     value !== "REFUNDED"
@@ -238,12 +251,19 @@ function paymentStatus(value: unknown): PaymentStatusValue {
 }
 
 function paymentAsset(value: unknown): PaymentAsset {
-  if (value !== "BTC" && value !== "USDT") throw invalidResponse();
+  if (value !== "CRYPTO" && value !== "BTC" && value !== "USDT") throw invalidResponse();
   return value;
 }
 
-function paymentNetwork(value: unknown): PaymentNetwork {
-  if (value !== "BITCOIN_MAINNET" && value !== "TRON_TRC20" && value !== "POLYGON_POS") {
+function paymentNetwork(value: unknown): PaymentNetwork | null {
+  if (value === null) return null;
+  if (
+    value !== "PLISIO_HOSTED" &&
+    value !== "BITCOIN_MAINNET" &&
+    value !== "TRON_TRC20" &&
+    value !== "POLYGON_POS" &&
+    value !== "BSC_BEP20"
+  ) {
     throw invalidResponse();
   }
   return value;
@@ -278,6 +298,14 @@ function parsePaymentInitiation(value: unknown): PaymentInitiation {
     paymentId: stringField(item, "paymentId"),
     checkoutId: stringField(item, "checkoutId"),
     status: paymentStatus(item["status"]),
+    provider:
+      item["provider"] === "PLISIO"
+        ? "PLISIO"
+        : item["provider"] === "BTCPAY_SERVER"
+          ? "BTCPAY_SERVER"
+          : (() => {
+              throw invalidResponse();
+            })(),
     asset: paymentAsset(item["asset"]),
     network: paymentNetwork(item["network"]),
     checkoutLink: checkoutLink(item),
@@ -344,12 +372,16 @@ export async function validateAffiliate(
 }
 
 export async function createChallengeOrder(
-  input: Readonly<{
-    challengeProductId: string;
-    quantity: 1;
-    couponCode?: string;
-    affiliateCode?: string;
-  }>,
+  input:
+    | Readonly<{
+        challengeProductId: string;
+        quantity: 1;
+        couponCode?: string;
+        affiliateCode?: string;
+      }>
+    | Readonly<{
+        items: readonly Readonly<{ challengeProductId: string; quantity: number }>[];
+      }>,
   idempotencyKey: string,
   client: ApiClient = createPublicApiClient(),
 ): Promise<ChallengeOrderCreationResult> {
@@ -385,7 +417,6 @@ export async function getChallengeOrder(
 
 export async function initiateChallengePayment(
   checkoutId: string,
-  input: Readonly<{ asset: PaymentAsset; network: PaymentNetwork }>,
   idempotencyKey: string,
   client: ApiClient = createPublicApiClient(),
 ): Promise<PaymentInitiation> {
@@ -394,7 +425,7 @@ export async function initiateChallengePayment(
     {
       method: "POST",
       headers: { "idempotency-key": idempotencyKey },
-      json: input,
+      json: {},
     },
   );
   return parsePaymentInitiation(envelopeData(response));

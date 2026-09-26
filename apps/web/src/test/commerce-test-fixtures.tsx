@@ -91,10 +91,11 @@ export function payment(status = "AWAITING_PAYMENT") {
     paymentId: PAYMENT_ID,
     checkoutId: CHECKOUT_ID,
     status,
-    asset: "BTC",
-    network: "BITCOIN_MAINNET",
-    providerStatus: status === "CONFIRMED" ? "Settled" : "New",
-    checkoutLink: "https://payments.example.test/i/secure-payment",
+    provider: "PLISIO",
+    asset: "CRYPTO",
+    network: "PLISIO_HOSTED",
+    providerStatus: status === "CONFIRMED" ? "completed" : "new",
+    checkoutLink: "https://plisio.net/invoice/secure-payment",
     expiresAt: "2026-09-15T13:00:00.000Z",
   };
 }

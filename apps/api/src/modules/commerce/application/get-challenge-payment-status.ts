@@ -8,6 +8,7 @@ export class GetChallengePaymentStatusUseCase {
     return Object.freeze({
       paymentId: payment.publicPaymentId,
       checkoutId: payment.publicCheckoutId,
+      provider: payment.provider,
       status: payment.status,
       asset: payment.asset,
       network: payment.network,

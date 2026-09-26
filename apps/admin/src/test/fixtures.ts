@@ -56,12 +56,16 @@ export const payment = {
   paymentId: "00000000-0000-4000-8000-000000000004",
   checkoutId: "00000000-0000-4000-8000-000000000005",
   userId: trader.id,
-  asset: "BTC",
-  network: "BTC",
+  provider: "PLISIO",
+  providerReference: "txn-123",
+  asset: "CRYPTO",
+  network: "PLISIO_HOSTED",
   expectedAssetQuantity: "0.000000000000000001",
   receivedAssetQuantity: "0.000000000000000000",
-  providerStatus: "Settled",
-  mismatchReason: "UNDERPAYMENT",
+  expectedUsdAmount: "100.000000000000000001",
+  currency: "USD",
+  providerStatus: "mismatch",
+  reviewReason: "AMOUNT_MISMATCH",
   status: "MISMATCH_REVIEW",
   createdAt: "2026-09-01T00:00:00.000Z",
   updatedAt: "2026-09-02T00:00:00.000Z",
@@ -69,10 +73,6 @@ export const payment = {
 
 export const paymentDetail = {
   ...payment,
-  provider: "BTCPAY_SERVER",
-  providerReference: "invoice-123",
-  expectedUsdAmount: "100.000000000000000001",
-  currency: "USD",
   checkoutStatus: "PENDING",
   orders: [
     {
@@ -80,23 +80,45 @@ export const paymentDetail = {
       status: "PENDING",
       finalAmount: "100.000000000000000001",
       currency: "USD",
+      createdAt: "2026-09-01T00:00:00.000Z",
+      completedAt: null,
     },
   ],
   events: [
     {
       providerEventId: "event-123",
-      eventType: "InvoiceSettled",
-      normalizedStatus: "Settled",
-      invoiceId: "invoice-123",
-      originalDeliveryId: null,
-      isRedelivery: false,
-      manuallyMarked: false,
-      overPaid: false,
+      normalizedStatus: "mismatch",
       receivedAt: "2026-09-02T00:00:00.000Z",
       processedAt: null,
     },
   ],
-  decision: null,
+  invoiceFamily: [
+    {
+      transactionId: "txn-123",
+      orderId: payment.paymentId,
+      parentTransactionId: null,
+      relationship: "ROOT",
+      providerStatus: "mismatch",
+      sourceAmount: "100.000000000000000001",
+      sourceCurrency: "USD",
+      cryptoAmount: "0.000000000000000001",
+      cryptoCurrency: "BTC",
+      receivedAmount: "0.000000000000000000",
+      switchId: null,
+      firstSeenAt: "2026-09-01T00:00:00.000Z",
+      lastSeenAt: "2026-09-02T00:00:00.000Z",
+    },
+  ],
+  reconciliationAttempts: [
+    {
+      trigger: "CALLBACK",
+      outcome: "SUCCEEDED",
+      providerStatus: "mismatch",
+      errorCode: null,
+      startedAt: "2026-09-02T00:00:00.000Z",
+      completedAt: "2026-09-02T00:00:00.000Z",
+    },
+  ],
 };
 
 export function ok(data: unknown): Response {
@@ -134,9 +156,9 @@ export function installFetch(handler: Handler): { calls: { url: URL; init: Reque
 export function defaultHandler(url: URL): Response {
   const path = url.pathname;
   if (path.endsWith("/auth/sessions")) return ok([adminSession]);
-  if (path.endsWith("/payments/reviews"))
+  if (path.endsWith("/payments"))
     return ok({ items: [payment], pagination: { limit: 50, offset: 0, hasMore: false } });
-  if (path.endsWith(`/payments/${payment.paymentId}/review`)) return ok(paymentDetail);
+  if (path.endsWith(`/payments/${payment.paymentId}`)) return ok(paymentDetail);
   if (path.endsWith(`/users/${trader.id}/sessions`)) return ok([traderSession]);
   if (path.endsWith(`/users/${trader.id}`)) return ok(traderDetail);
   if (path.endsWith("/users") || path.endsWith("/users/search")) return ok([trader]);

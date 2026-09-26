@@ -2120,7 +2120,7 @@ Do not reveal internal fraud signal details.
 
 Do not surface:
 
-BTCPay Greenfield API error body
+Plisio raw API error body or credential-bearing request URL
 BiQuote SignalR transport connection error
 Cloud SQL connection string
 

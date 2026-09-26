@@ -48,55 +48,47 @@ describe("authoritative challenge payment status", () => {
     vi.useRealTimers();
   });
 
-  it("initiates payment through PIPZORA and renders the safe BTCPay handoff", async () => {
+  it("initiates payment through PIPZORA and renders the safe Plisio handoff", async () => {
     const fetchSpy = installCommerceFetch({
       ["POST " + PAYMENT_START_PATH]: success(payment()),
     });
     const user = userEvent.setup();
     renderCommerceRoute(PAYMENT_ROUTE);
 
-    await user.click(await screen.findByRole("button", { name: "Continue to secure payment" }));
+    await user.click(
+      await screen.findByRole("button", { name: "Pay with crypto" }, { timeout: 5_000 }),
+    );
 
     expect(await screen.findByRole("heading", { name: "Awaiting payment" })).toBeVisible();
-    expect(screen.getByRole("link", { name: "Open secure payment" })).toHaveAttribute(
+    expect(screen.getByRole("link", { name: "Open Plisio checkout" })).toHaveAttribute(
       "href",
-      "https://payments.example.test/i/secure-payment",
+      "https://plisio.net/invoice/secure-payment",
     );
-    expect(screen.getByRole("link", { name: "Open secure payment" })).toHaveAttribute(
+    expect(screen.getByRole("link", { name: "Open Plisio checkout" })).toHaveAttribute(
       "rel",
       "noopener noreferrer",
     );
     const startCalls = callsFor(fetchSpy, "POST", PAYMENT_START_PATH);
     expect(startCalls).toHaveLength(1);
-    expect(startCalls[0]?.[1]?.body).toBe(
-      JSON.stringify({ asset: "BTC", network: "BITCOIN_MAINNET" }),
-    );
+    expect(startCalls[0]?.[1]?.body).toBe(JSON.stringify({}));
     const headers = new Headers(startCalls[0]?.[1]?.headers);
     expect(headers.get("x-csrf-token")).toBe("payment-csrf-proof");
     expect(headers.get("idempotency-key")).toMatch(/^payment-[0-9a-f-]{36}$/);
-  });
+  }, 15_000);
 
-  it("offers only the three production-verified asset and network pairs", async () => {
+  it("delegates crypto and network selection to the hosted checkout", async () => {
     const fetchSpy = installCommerceFetch({
-      ["POST " + PAYMENT_START_PATH]: success({
-        ...payment(),
-        asset: "USDT",
-        network: "TRON_TRC20",
-      }),
+      ["POST " + PAYMENT_START_PATH]: success(payment()),
     });
     const user = userEvent.setup();
     renderCommerceRoute(PAYMENT_ROUTE);
 
-    expect(await screen.findByRole("radio", { name: "Bitcoin mainnet" })).toBeChecked();
-    expect(screen.getByRole("radio", { name: "USDT on TRON" })).toBeEnabled();
-    expect(screen.getByRole("radio", { name: "USDT on Polygon" })).toBeEnabled();
-    const tron = await screen.findByDisplayValue("usdt-tron");
-    await user.click(tron);
-    await user.click(screen.getByRole("button", { name: "Continue to secure payment" }));
+    expect(await screen.findByText("Secure hosted checkout")).toBeVisible();
+    expect(screen.queryByRole("radio")).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Pay with crypto" }));
 
     const startCall = callsFor(fetchSpy, "POST", PAYMENT_START_PATH)[0];
-    expect(startCall?.[1]?.body).toBe(JSON.stringify({ asset: "USDT", network: "TRON_TRC20" }));
-    expect(document.body).not.toHaveTextContent(/BSC|BEP20|Binance Smart Chain/i);
+    expect(startCall?.[1]?.body).toBe(JSON.stringify({}));
   });
 
   it("reuses the same payment idempotency key after an initiation network failure", async () => {
@@ -108,7 +100,7 @@ describe("authoritative challenge payment status", () => {
     const user = userEvent.setup();
     renderCommerceRoute(PAYMENT_ROUTE);
 
-    const button = await screen.findByRole("button", { name: "Continue to secure payment" });
+    const button = await screen.findByRole("button", { name: "Pay with crypto" });
     await user.click(button);
     expect(await screen.findByText(/Retry will safely reuse this request/)).toBeVisible();
     await user.click(button);
@@ -225,7 +217,7 @@ describe("authoritative challenge payment status", () => {
     expect(
       screen.queryByRole("heading", { name: "Payment status temporarily unavailable" }),
     ).not.toBeInTheDocument();
-    expect(screen.queryByRole("link", { name: "Open secure payment" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: "Open Plisio checkout" })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /refund/i })).not.toBeInTheDocument();
     expect(screen.queryByRole("link", { name: /refund/i })).not.toBeInTheDocument();
     expect(fetchSpy.mock.calls.every(([, init]) => (init?.method ?? "GET") === "GET")).toBe(true);
@@ -248,7 +240,7 @@ describe("authoritative challenge payment status", () => {
 
     expect(await screen.findByRole("heading", { name: "Challenge activated" })).toBeVisible();
     expect(screen.getByText(/No additional payment handoff is required/)).toBeVisible();
-    expect(screen.queryByRole("link", { name: "Open secure payment" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: "Open Plisio checkout" })).not.toBeInTheDocument();
   });
 
   it("retains the last pending state through a transient polling network failure", async () => {
@@ -331,9 +323,7 @@ describe("authoritative challenge payment status", () => {
     ).toBeVisible();
     expect(screen.getByText(/No payment outcome was inferred/)).toBeVisible();
     expect(screen.queryByRole("heading", { name: "Payment failed" })).not.toBeInTheDocument();
-    expect(
-      screen.queryByRole("heading", { name: "Choose payment network" }),
-    ).not.toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "Pay with crypto" })).not.toBeInTheDocument();
   });
 
   it("keeps long order identities accessible without exposing provider credentials", async () => {
@@ -343,7 +333,7 @@ describe("authoritative challenge payment status", () => {
     expect(await screen.findByText(PUBLIC_ORDER_ID)).toBeVisible();
     expect((await screen.findAllByText(PAYMENT_ID))[0]).toBeVisible();
     expect(document.body).not.toHaveTextContent(/api key|webhook secret|store secret/i);
-    expect(screen.getByText("BTC · BTC on Bitcoin mainnet")).toBeVisible();
+    expect(screen.getByText("Plisio hosted crypto checkout")).toBeVisible();
     expect(PRODUCT_ID).toMatch(/[0-9a-f-]{36}/);
   });
 

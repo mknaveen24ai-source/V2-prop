@@ -1,5 +1,14 @@
 import { sql } from "drizzle-orm";
-import { bigint, check, index, pgTable, text, timestamp, uuid } from "drizzle-orm/pg-core";
+import {
+  bigint,
+  check,
+  index,
+  pgTable,
+  text,
+  timestamp,
+  uniqueIndex,
+  uuid,
+} from "drizzle-orm/pg-core";
 import { challenges } from "../challenges/challenges.js";
 import { users } from "../identity/users.js";
 
@@ -37,6 +46,9 @@ export const kycCases = pgTable(
       .notNull(),
   },
   (table) => [
+    uniqueIndex("kyc_cases_challenge_source_unique")
+      .on(table.sourceChallengeId)
+      .where(sql`${table.triggerType} = 'CHALLENGE'`),
     index("kyc_cases_status_submitted_idx").on(table.status, table.submittedAt),
     index("kyc_cases_user_created_idx").on(table.userId, table.createdAt.desc()),
     check(

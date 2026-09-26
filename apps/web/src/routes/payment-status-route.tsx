@@ -24,15 +24,6 @@ import {
   CardHeader,
   CardTitle,
 } from "@propfirm/ui/components/card";
-import {
-  Field,
-  FieldContent,
-  FieldDescription,
-  FieldGroup,
-  FieldLabel,
-  FieldLegend,
-  FieldSet,
-} from "@propfirm/ui/components/field";
 import { Separator } from "@propfirm/ui/components/separator";
 import { Skeleton } from "@propfirm/ui/components/skeleton";
 import { Spinner } from "@propfirm/ui/components/spinner";
@@ -50,9 +41,7 @@ import {
   listChallengeOrders,
   type ChallengeOrder,
   type ChallengePaymentStatus,
-  type PaymentAsset,
   type PaymentInitiation,
-  type PaymentNetwork,
   type PaymentStatusValue,
 } from "../lib/commerce-api";
 import { formatCurrencyForDisplay } from "../lib/decimal-display";
@@ -69,40 +58,11 @@ const PAYMENT_EXPIRY_FORMATTER = new Intl.DateTimeFormat("en", {
 const TERMINAL_PAYMENT_STATES = new Set<PaymentStatusValue>([
   "CONFIRMED",
   "MISMATCH_REVIEW",
+  "MANUAL_REVIEW",
   "EXPIRED",
   "FAILED",
   "REFUNDED",
 ]);
-
-const PAYMENT_METHODS: readonly Readonly<{
-  id: string;
-  asset: PaymentAsset;
-  network: PaymentNetwork;
-  name: string;
-  detail: string;
-}>[] = [
-  {
-    id: "btc-mainnet",
-    asset: "BTC",
-    network: "BITCOIN_MAINNET",
-    name: "Bitcoin mainnet",
-    detail: "BTC on Bitcoin mainnet",
-  },
-  {
-    id: "usdt-tron",
-    asset: "USDT",
-    network: "TRON_TRC20",
-    name: "USDT on TRON",
-    detail: "USDT on TRON (TRC20)",
-  },
-  {
-    id: "usdt-polygon",
-    asset: "USDT",
-    network: "POLYGON_POS",
-    name: "USDT on Polygon",
-    detail: "USDT on Polygon PoS",
-  },
-];
 
 type Resource<T> =
   | Readonly<{ status: "loading" }>
@@ -230,6 +190,10 @@ function useProduct(order: ChallengeOrder | null) {
       setState({ status: "loading" });
       return;
     }
+    if (order.checkoutKind === "BUNDLE") {
+      setState({ status: "loading" });
+      return;
+    }
     let active = true;
     setState({ status: "loading" });
     void getChallengeProduct(order.challengeProductId)
@@ -245,6 +209,34 @@ function useProduct(order: ChallengeOrder | null) {
   }, [order]);
 
   return state;
+}
+
+function ReservationClock({ expiresAt }: { readonly expiresAt: string }) {
+  const [now, setNow] = React.useState(() => Date.now());
+  React.useEffect(() => {
+    const timer = window.setInterval(() => setNow(Date.now()), 1000);
+    return () => window.clearInterval(timer);
+  }, []);
+  const remaining = Math.max(0, Math.ceil((new Date(expiresAt).getTime() - now) / 1000));
+  const valid = Number.isFinite(remaining);
+  const minutes = Math.floor(remaining / 60);
+  const seconds = remaining % 60;
+  return (
+    <div
+      className="rounded-md border border-border-strong bg-background-secondary p-3 text-sm"
+      role="status"
+      aria-live="off"
+    >
+      <p className="font-semibold">Inventory reservation</p>
+      <p className="mt-1 text-muted-foreground">
+        {!valid
+          ? "Expiry unavailable"
+          : remaining > 0
+            ? `${minutes}:${String(seconds).padStart(2, "0")} remaining · expires ${formatPaymentExpiry(expiresAt)}`
+            : "Reservation time has passed. Refresh the order and payment status for the authoritative outcome."}
+      </p>
+    </div>
+  );
 }
 
 function usePaymentPolling(checkoutId: string, enabled: boolean) {
@@ -362,14 +354,16 @@ function OrderSummaryCard({
           <div className="flex items-start justify-between gap-4">
             <dt className="text-muted-foreground">Challenge</dt>
             <dd className="text-right font-semibold">
-              {product.status === "ready"
-                ? modelLabel(product.data.model)
-                : product.status === "loading"
-                  ? "Loading…"
-                  : "Unavailable"}
+              {order.checkoutKind === "BUNDLE"
+                ? `${order.quantity} challenge accounts`
+                : product.status === "ready"
+                  ? modelLabel(product.data.model)
+                  : product.status === "loading"
+                    ? "Loading…"
+                    : "Unavailable"}
             </dd>
           </div>
-          {product.status === "ready" ? (
+          {order.checkoutKind !== "BUNDLE" && product.status === "ready" ? (
             <div className="flex items-start justify-between gap-4">
               <dt className="text-muted-foreground">Account size</dt>
               <dd className="numeric min-w-0 overflow-wrap-anywhere text-right font-semibold">
@@ -390,6 +384,11 @@ function OrderSummaryCard({
             </dd>
           </div>
         </dl>
+        {order.checkoutKind === "BUNDLE" &&
+        order.reservationExpiresAt !== null &&
+        order.status === "AWAITING_PAYMENT" ? (
+          <ReservationClock expiresAt={order.reservationExpiresAt} />
+        ) : null}
         <Separator />
         <div className="flex items-end justify-between gap-4">
           <span className="text-sm font-semibold">Amount due</span>
@@ -397,7 +396,7 @@ function OrderSummaryCard({
             {formatCurrencyForDisplay(order.finalAmount, order.currency)}
           </strong>
         </div>
-        {product.status === "error" ? (
+        {order.checkoutKind !== "BUNDLE" && product.status === "error" ? (
           <p className="text-caption text-muted-foreground">
             Product details are temporarily unavailable. Order totals are still authoritative.
           </p>
@@ -455,38 +454,28 @@ function PaymentMethodForm({
   readonly checkoutId: string;
   readonly onInitiated: (payment: PaymentInitiation) => void;
 }) {
-  const [selectedId, setSelectedId] = React.useState(PAYMENT_METHODS[0]?.id ?? "");
   const [submitting, setSubmitting] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
   const submitGuard = React.useRef(false);
   const operation = React.useRef<Readonly<{ signature: string; key: string }> | null>(null);
-  const selected = PAYMENT_METHODS.find((method) => method.id === selectedId);
 
   async function handleSubmit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (selected === undefined || submitGuard.current) return;
+    if (submitGuard.current) return;
     submitGuard.current = true;
     setSubmitting(true);
     setError(null);
 
     try {
-      const signature = [checkoutId, selected.asset, selected.network].join("|");
+      const signature = checkoutId;
       let idempotencyKey =
         operation.current?.signature === signature ? operation.current.key : undefined;
       if (idempotencyKey === undefined) {
         idempotencyKey = createCommerceIdempotencyKey("payment");
         operation.current = { signature, key: idempotencyKey };
       }
-      const payment = await initiateChallengePayment(
-        checkoutId,
-        { asset: selected.asset, network: selected.network },
-        idempotencyKey,
-      );
-      if (
-        payment.checkoutId !== checkoutId ||
-        payment.asset !== selected.asset ||
-        payment.network !== selected.network
-      ) {
+      const payment = await initiateChallengePayment(checkoutId, idempotencyKey);
+      if (payment.checkoutId !== checkoutId || payment.provider !== "PLISIO") {
         throw new Error("Payment response did not match the requested checkout.");
       }
       onInitiated(payment);
@@ -495,9 +484,7 @@ function PaymentMethodForm({
       setError(
         apiError.status === 0
           ? "The payment service could not be reached. Retry will safely reuse this request."
-          : apiError.code === "PAYMENT_METHOD_UNAVAILABLE"
-            ? "That payment network is unavailable for this checkout. Choose another network."
-            : "Payment could not be started. The order remains available for a safe retry.",
+          : "Payment could not be started. The order remains available for a safe retry.",
       );
     } finally {
       submitGuard.current = false;
@@ -509,55 +496,22 @@ function PaymentMethodForm({
     <Card className="border-border-strong">
       <CardHeader>
         <CardTitle asChild>
-          <h2>Choose payment network</h2>
+          <h2>Pay with crypto</h2>
         </CardTitle>
         <CardDescription>
-          The browser asks PIPZORA to create a BTCPay invoice. Provider credentials never enter this
-          page.
+          PIPZORA creates a secure Plisio checkout. Choose the supported coin and network on the
+          hosted payment page; provider credentials never enter this browser.
         </CardDescription>
       </CardHeader>
       <CardContent className="flex flex-col gap-4">
         <form id="payment-method-form" onSubmit={(event) => void handleSubmit(event)}>
-          <FieldSet disabled={submitting}>
-            <FieldLegend variant="label">Payment method</FieldLegend>
-            <FieldDescription>
-              Use the same asset and network shown here when you complete the provider checkout.
-            </FieldDescription>
-            <FieldGroup className="grid gap-3 sm:grid-cols-3">
-              {PAYMENT_METHODS.map((method) => (
-                <Field
-                  key={method.id}
-                  orientation="horizontal"
-                  className={cn(
-                    "relative min-h-24 cursor-pointer rounded-md border p-4 transition-[color,background-color,border-color] duration-150",
-                    selectedId === method.id
-                      ? "border-border-strong bg-accent"
-                      : "border-border bg-background-secondary",
-                  )}
-                >
-                  <input
-                    id={method.id}
-                    type="radio"
-                    name="paymentMethod"
-                    value={method.id}
-                    checked={selectedId === method.id}
-                    disabled={submitting}
-                    className="mt-0.5 size-4 shrink-0 accent-primary"
-                    onChange={() => {
-                      setSelectedId(method.id);
-                      setError(null);
-                    }}
-                  />
-                  <FieldContent>
-                    <FieldLabel htmlFor={method.id} className="after:absolute after:inset-0">
-                      {method.name}
-                    </FieldLabel>
-                    <FieldDescription>{method.detail}</FieldDescription>
-                  </FieldContent>
-                </Field>
-              ))}
-            </FieldGroup>
-          </FieldSet>
+          <div className="rounded-md border border-border bg-background-secondary p-4 text-sm">
+            <p className="font-semibold">Secure hosted checkout</p>
+            <p className="mt-1 text-muted-foreground">
+              Your order amount is fixed in USD. Plisio displays the currently available crypto
+              options and payment instructions.
+            </p>
+          </div>
         </form>
         {error === null ? null : (
           <Alert>
@@ -573,14 +527,14 @@ function PaymentMethodForm({
           form="payment-method-form"
           size="lg"
           className="w-full"
-          disabled={submitting || selected === undefined}
+          disabled={submitting}
         >
           {submitting ? (
             <Spinner data-icon="inline-start" />
           ) : (
             <WalletCardsIcon data-icon="inline-start" aria-hidden="true" />
           )}
-          {submitting ? "Starting secure payment…" : "Continue to secure payment"}
+          {submitting ? "Opening secure checkout…" : "Pay with crypto"}
         </Button>
       </CardFooter>
     </Card>
@@ -605,6 +559,14 @@ function statusPresentation(
           "The invoice is open. Complete payment with the provider, then keep this page available for backend status updates.",
         variant: "info",
         icon: Clock3Icon,
+      };
+    case "CREATE_UNKNOWN":
+      return {
+        title: "Payment setup is being reconciled",
+        description:
+          "The checkout creation result was interrupted. PIPZORA is checking Plisio before allowing any retry, so a duplicate invoice is not created.",
+        variant: "warning",
+        icon: RefreshCwIcon,
       };
     case "DETECTED":
       return {
@@ -632,6 +594,7 @@ function statusPresentation(
         icon: CheckCircle2Icon,
       };
     case "MISMATCH_REVIEW":
+    case "MANUAL_REVIEW":
       return {
         title: "Payment received — under review",
         description:
@@ -725,12 +688,11 @@ function PaymentStatusCard({
               </dd>
             </div>
             <div>
-              <dt className="text-caption text-muted-foreground">Network</dt>
+              <dt className="text-caption text-muted-foreground">Checkout</dt>
               <dd className="mt-1 text-sm font-semibold">
-                {payment.asset} ·{" "}
-                {PAYMENT_METHODS.find(
-                  (method) => method.asset === payment.asset && method.network === payment.network,
-                )?.detail ?? "Backend-selected network"}
+                {payment.provider === "PLISIO"
+                  ? "Plisio hosted crypto checkout"
+                  : `${payment.asset} · historical provider record`}
               </dd>
             </div>
             <div>
@@ -759,7 +721,7 @@ function PaymentStatusCard({
           </Alert>
         ) : null}
 
-        {payment.status === "MISMATCH_REVIEW" ? (
+        {payment.status === "MISMATCH_REVIEW" || payment.status === "MANUAL_REVIEW" ? (
           <Alert>
             <HeadphonesIcon aria-hidden="true" />
             <AlertTitle>Support can document the issue</AlertTitle>
@@ -779,7 +741,7 @@ function PaymentStatusCard({
               rel="noopener noreferrer"
               referrerPolicy="no-referrer"
             >
-              Open secure payment
+              Open Plisio checkout
               <ArrowUpRightIcon data-icon="inline-end" aria-hidden="true" />
             </a>
           </Button>
@@ -802,7 +764,7 @@ function PaymentStatusCard({
             </Button>
           )
         ) : null}
-        {payment.status === "MISMATCH_REVIEW" ? (
+        {payment.status === "MISMATCH_REVIEW" || payment.status === "MANUAL_REVIEW" ? (
           <Button asChild variant="outline">
             <Link to="/app/support/new?category=PAYMENT">
               <HeadphonesIcon data-icon="inline-start" aria-hidden="true" />
@@ -1032,7 +994,7 @@ export function PaymentStatusRoute() {
   const publicOrderId = searchParams.get("order");
   useDocumentMeta(
     "Payment Status — PIPZORA",
-    "Follow an authoritative PIPZORA challenge order and BTCPay payment status.",
+    "Follow an authoritative PIPZORA challenge order and Plisio payment status.",
   );
   return (
     <CommerceShell sectionLabel="Payment status">

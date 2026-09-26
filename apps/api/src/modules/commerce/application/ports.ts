@@ -4,6 +4,7 @@ import type {
   AuthorizedChallengeCreationSpec,
   ChallengeCreationTransaction,
 } from "../../challenges/application/index.js";
+import type { PaymentSettlementTransaction } from "./payment-settlement-transaction.js";
 
 export interface CommerceIdGenerator {
   generate(): string;
@@ -15,7 +16,7 @@ export interface ChallengeRuleSnapshotResult {
 }
 
 export interface ChallengeRuleSnapshotProvider {
-  current(): Promise<ChallengeRuleSnapshotResult>;
+  current(challengeProductId: string): Promise<ChallengeRuleSnapshotResult>;
 }
 
 export interface ChallengeCreationResultSnapshot {
@@ -30,6 +31,16 @@ export interface ChallengeCreationResultSnapshot {
 export interface ChallengeCheckoutChildResult {
   readonly orderId: ChallengeOrderId;
   readonly publicOrderId: string;
+  readonly challenge?: ChallengeCreationResultSnapshot;
+  readonly items?: readonly ChallengeOrderItemResult[];
+}
+
+export interface ChallengeOrderItemResult {
+  readonly orderItemId: string;
+  readonly itemIndex: number;
+  readonly challengeProductId: string;
+  readonly status: "PENDING" | "FULFILLED";
+  readonly unitFinalAmount: string;
   readonly challenge?: ChallengeCreationResultSnapshot;
 }
 
@@ -95,15 +106,51 @@ export interface CommerceOrderPersistencePort {
   createChallengeOrder(
     input: CreateChallengeOrderPersistenceInput,
   ): Promise<ChallengeOrderCreationResult>;
+  createBundleOrder(
+    input: CreateBundleOrderPersistenceInput,
+  ): Promise<ChallengeOrderCreationResult>;
 }
 
-export interface PaidOrderFulfillmentResult {
+export interface CreateBundleOrderPersistenceInput {
   readonly checkoutId: string;
-  readonly status: "COMPLETED";
-  readonly orders: readonly ChallengeCheckoutChildResult[];
-  /** @deprecated Use orders[0].challenge. */
-  readonly challenge: ChallengeCreationResultSnapshot;
+  readonly publicCheckoutId: string;
+  readonly orderId: ChallengeOrderId;
+  readonly publicOrderId: string;
+  readonly checkoutOutboxMessageId: string;
+  readonly orderOutboxMessageId: string;
+  readonly userId: UserId;
+  readonly idempotencyOperationKey: string;
+  readonly inventoryIdempotencyKey: string;
+  readonly requestFingerprint: string;
+  readonly createdAt: Date;
+  readonly lines: readonly {
+    readonly checkoutItemId: string;
+    readonly challengeProductId: ChallengeProductId;
+    readonly quantity: number;
+    readonly ruleSnapshot: JsonObject;
+    readonly ruleSnapshotVersion: number;
+    readonly orderItems: readonly { readonly orderItemId: string }[];
+  }[];
+  readonly createChallenge: (
+    transaction: ChallengeCreationTransaction,
+    spec: AuthorizedChallengeCreationSpec,
+  ) => Promise<ChallengeCreationResultSnapshot>;
 }
+
+export type PaidOrderFulfillmentResult =
+  | {
+      readonly checkoutId: string;
+      readonly status: "COMPLETED";
+      readonly orders: readonly ChallengeCheckoutChildResult[];
+      /** @deprecated Use orders[0].challenge. */
+      readonly challenge: ChallengeCreationResultSnapshot;
+    }
+  | {
+      readonly checkoutId: string;
+      readonly status: "MANUAL_REVIEW";
+      readonly orders: readonly ChallengeCheckoutChildResult[];
+      readonly challenge?: never;
+    };
 
 export interface FulfillPaidOrderPersistenceInput {
   readonly checkoutId: string;
@@ -117,6 +164,10 @@ export interface FulfillPaidOrderPersistenceInput {
 
 export interface PaidOrderFulfillmentPersistencePort {
   fulfillPaidOrder(input: FulfillPaidOrderPersistenceInput): Promise<PaidOrderFulfillmentResult>;
+  fulfillPaidOrderInTransaction(
+    transaction: PaymentSettlementTransaction,
+    input: FulfillPaidOrderPersistenceInput,
+  ): Promise<PaidOrderFulfillmentResult>;
 }
 
 export interface CommerceProductRecord {
@@ -127,6 +178,18 @@ export interface CommerceProductRecord {
   readonly basePrice: string;
   readonly currency: "USD";
   readonly status: "ACTIVE";
+  readonly challengeModelId: string;
+  readonly modelId: string;
+  readonly modelNumber: number;
+  readonly modelName: string;
+  readonly modelRuleVersionId: string;
+  readonly inventory: {
+    readonly mode: "LIMITED" | "UNLIMITED" | "UNAVAILABLE" | "CONFIGURATION_ERROR";
+    readonly availableQuantity: number | null;
+    readonly lowStock: boolean;
+    readonly soldOut: boolean;
+    readonly reservationDurationMinutes: number | null;
+  };
 }
 
 export interface CommerceOrderRecord {
@@ -141,6 +204,8 @@ export interface CommerceOrderRecord {
   readonly finalAmount: string;
   readonly currency: "USD";
   readonly quantity: number;
+  readonly checkoutKind?: "SINGLE" | "BUNDLE";
+  readonly reservationExpiresAt?: string | null;
   readonly createdAt: string;
   readonly completedAt: string | null;
 }

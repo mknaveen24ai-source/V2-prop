@@ -156,6 +156,23 @@ export class TradingService {
     return this.engine.cancel({ userId, accountId: account.id, orderId });
   }
 
+  async closePosition(
+    userId: string,
+    publicAccountId: string,
+    positionId: string,
+    clientCommandId: string,
+    volume: string,
+  ) {
+    const account = await this.#ownedAccount(userId, publicAccountId);
+    return this.engine.closePosition({
+      userId,
+      accountId: account.id,
+      positionId,
+      clientCommandId,
+      volume,
+    });
+  }
+
   async listOrders(
     userId: string,
     publicAccountId: string,
@@ -261,8 +278,8 @@ export class TradingService {
       capabilities: Object.freeze({
         orderTypes: Object.freeze(["MARKET", "LIMIT", "STOP"]),
         cancelPendingOrder: true,
-        closePosition: false,
-        partialClose: false,
+        closePosition: true,
+        partialClose: true,
       }),
     });
   }

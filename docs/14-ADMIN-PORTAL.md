@@ -2154,7 +2154,7 @@ Show:
 - PostgreSQL
 - Redis
 - Market Feed
-- Payment Provider (BTCPay Server)
+- Payment Provider (Plisio; historical BTCPay rows are read-only)
 - Payout Provider (Separate - TBD)
 - Email Provider (Resend - delivery/suppression status)
 - Storage

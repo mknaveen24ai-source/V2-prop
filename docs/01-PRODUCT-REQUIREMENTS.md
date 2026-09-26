@@ -939,19 +939,16 @@ Do not hardcode blockchain confirmation counts; provider adapter owns confirmati
 
 22.0 Incoming PaymentProvider
 
-Selected incoming PaymentProvider: BTCPay Server
+Selected incoming PaymentProvider: Plisio.
 
-Production BTCPay instance/store/credentials: PENDING (not yet created).
+Production Plisio shop/credentials/high-risk merchant approval: PENDING owner confirmation.
 
-BTCPay Server is used for incoming Challenge, Challenge reset, and Funded reset
-payments via the BTCPay Greenfield API.
+Plisio hosted invoices collect paid Challenge purchases only. Product Reset removes paid Challenge
+and Funded reset purchases. Plisio is not the outgoing PayoutProvider and no withdrawal/refund flow
+is implied.
 
-BTCPay Server is NOT the outgoing PayoutProvider.
-
-Exact USDT BTCPay integration/network remains TBD until validated in staging.
-Do not invent or lock TRC20, ERC20, BEP20, or Liquid without explicit validation.
-
-See BTCPAY-SERVER-INTEGRATION.md for provider-specific implementation spec.
+Enable only business-approved currency/network identifiers confirmed by the Plisio shop and current
+supported-currencies API. See `PLISIO-INTEGRATION.md` for the provider-specific contract.
 
 22.1 Underpayment / Overpayment
 

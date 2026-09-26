@@ -19,7 +19,8 @@ export class PendingTriggerService {
   constructor(private readonly dependencies: PendingTriggerServiceDependencies) {}
 
   async onAcceptedTick(
-    quote: Pick<AcceptedQuote, "symbol" | "bid" | "ask">,
+    quote: Pick<AcceptedQuote, "symbol" | "bid" | "ask"> &
+      Partial<Pick<AcceptedQuote, "providerTimestamp">>,
     capability: unknown,
   ): Promise<PendingTriggerTickResult> {
     const hotState = this.dependencies.runtime.hotState;
@@ -52,7 +53,13 @@ export class PendingTriggerService {
       if (this.#inFlightOrderIds.has(order.id)) continue;
       this.#inFlightOrderIds.add(order.id);
       attempts.push(
-        this.#trigger(order, capability)
+        this.#trigger(
+          order,
+          capability,
+          quote.providerTimestamp === null || quote.providerTimestamp === undefined
+            ? this.dependencies.clock.now()
+            : new Date(quote.providerTimestamp),
+        )
           .then((outcome) => {
             if (outcome !== "NOT_READY") previousQuotes.delete(order.id);
             return outcome;
@@ -76,7 +83,11 @@ export class PendingTriggerService {
     return this.#result(candidates.length, dispatched, triggered);
   }
 
-  async #trigger(order: HydratedPendingOrder, capability: unknown): Promise<TriggerAttemptOutcome> {
+  async #trigger(
+    order: HydratedPendingOrder,
+    capability: unknown,
+    occurredAt: Date,
+  ): Promise<TriggerAttemptOutcome> {
     try {
       return await this.dependencies.runtime.executeAcceptedTickAccountCommand(
         capability,
@@ -85,11 +96,29 @@ export class PendingTriggerService {
           const hotState = this.dependencies.runtime.hotState;
           const current = hotState?.getPendingOrder(order.id);
           if (hotState === null || current === undefined) return "NO_LONGER_PENDING";
+          if (!Number.isFinite(occurredAt.getTime())) return "NOT_READY";
+          try {
+            await this.dependencies.newsWindow?.enforce({
+              accountId: current.tradingAccountId,
+              symbol: current.symbol,
+              actionType: "PENDING_EXECUTION",
+              logicalActionId: current.id,
+              occurredAt,
+            });
+          } catch (error: unknown) {
+            if (error instanceof Error && "code" in error && error.code === "NEWS_RESTRICTED") {
+              if ("disposition" in error && error.disposition === "BREACH") {
+                hotState.updateAccountStatus?.(current.tradingAccountId, "BREACH_PROCESSING");
+              }
+              return "NOT_READY";
+            }
+            throw error;
+          }
           const persisted = await this.dependencies.persistence.triggerPending({
             accountId: current.tradingAccountId,
             orderId: current.id,
             expectedVersion: current.version,
-            triggeredAt: this.dependencies.clock.now(),
+            triggeredAt: occurredAt,
           });
           if (persisted.outcome === "NOT_FOUND" || persisted.outcome === "ACCOUNT_MISMATCH") {
             throw new Error("Durable pending order identity does not match Engine hot state");

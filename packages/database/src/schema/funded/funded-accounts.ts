@@ -3,10 +3,11 @@ import { bigint, check, index, numeric, pgTable, text, timestamp, uuid } from "d
 import { challenges } from "../challenges/challenges.js";
 import { users } from "../identity/users.js";
 
-export const FUNDED_MODES = ["NON_SCALING", "SCALING"] as const;
+export const FUNDED_MODES = ["NON_SCALING", "SCALING", "UNIVERSAL"] as const;
 export const FUNDED_ACCOUNT_STATUSES = [
   "PENDING_MODE_SELECTION",
   "PENDING_ACTIVATION",
+  "FUNDED_ACTIVATION_PENDING",
   "ACTIVE",
   "PAYOUT_LOCKED",
   "SCALING_REVIEW",
@@ -45,6 +46,8 @@ export const fundedAccounts = pgTable(
     }).notNull(),
     status: text("status").$type<FundedAccountStatus>().notNull(),
     activatedAt: timestamp("activated_at", { withTimezone: true }),
+    lastClosedTradeAt: timestamp("last_closed_trade_at", { withTimezone: true }),
+    inactivityDeadlineAt: timestamp("inactivity_deadline_at", { withTimezone: true }),
     failedAt: timestamp("failed_at", { withTimezone: true }),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull(),
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull(),
@@ -61,11 +64,11 @@ export const fundedAccounts = pgTable(
     check("funded_accounts_version_check", sql`${table.version} >= 0`),
     check(
       "funded_accounts_mode_check",
-      sql`${table.mode} IS NULL OR ${table.mode} IN ('NON_SCALING', 'SCALING')`,
+      sql`${table.mode} IS NULL OR ${table.mode} IN ('NON_SCALING', 'SCALING', 'UNIVERSAL')`,
     ),
     check(
       "funded_accounts_status_check",
-      sql`${table.status} IN ('PENDING_MODE_SELECTION', 'PENDING_ACTIVATION', 'ACTIVE', 'PAYOUT_LOCKED', 'SCALING_REVIEW', 'HELD', 'FAILED', 'RESET_PENDING', 'CLOSED')`,
+      sql`${table.status} IN ('PENDING_MODE_SELECTION', 'PENDING_ACTIVATION', 'FUNDED_ACTIVATION_PENDING', 'ACTIVE', 'PAYOUT_LOCKED', 'SCALING_REVIEW', 'HELD', 'FAILED', 'RESET_PENDING', 'CLOSED')`,
     ),
   ],
 );

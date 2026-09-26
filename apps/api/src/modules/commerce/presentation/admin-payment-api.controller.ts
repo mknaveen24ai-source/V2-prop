@@ -2,16 +2,25 @@ import { Body, Controller, Get, Param, Post, Query, Req } from "@nestjs/common";
 import { loadApiConfig } from "@propfirm/config/server";
 import { z } from "zod";
 import { ZodValidationPipe } from "../../../platform/http/zod-validation.pipe.js";
-import { assertSurface, AUTH_COOKIES } from "../../../platform/security/auth-surface.js";
+import { AUTH_COOKIES } from "../../../platform/security/auth-surface.js";
 import { assertCsrf } from "../../../platform/security/origin-csrf.js";
-import { AdminAuthService } from "../../auth/admin/index.js";
-import { headerValue, parseCookies, type BrowserRequest } from "../../auth/shared/index.js";
-import { AdminPaymentReviewUseCases } from "../application/index.js";
 import {
-  adminPaymentReviewDecisionSchema,
-  adminPaymentReviewFiltersSchema,
-  type AdminPaymentReviewDecisionRequest,
-  type AdminPaymentReviewFilters,
+  AdminAuthService,
+  assertAdminPrincipal,
+  type AdminPermission,
+} from "../../auth/admin/index.js";
+import { headerValue, parseCookies, type BrowserRequest } from "../../auth/shared/index.js";
+import {
+  AdminPaymentOperationsUseCases,
+  ManualBundleFulfillmentUseCase,
+} from "../application/index.js";
+import {
+  adminPaymentFiltersSchema,
+  adminPaymentReasonSchema,
+  manualInventoryFulfillmentSchema,
+  type AdminPaymentFiltersRequest,
+  type AdminPaymentReasonRequest,
+  type ManualInventoryFulfillmentRequest,
 } from "./admin-payment-api.schemas.js";
 
 interface HttpRequest extends BrowserRequest {
@@ -30,15 +39,17 @@ export class AdminPaymentApiController {
   private readonly config = loadApiConfig();
 
   constructor(
-    private readonly reviews: AdminPaymentReviewUseCases,
+    private readonly payments: AdminPaymentOperationsUseCases,
+    private readonly manualBundleFulfillment: ManualBundleFulfillmentUseCase,
     private readonly adminAuth: AdminAuthService,
   ) {}
 
-  private async principal(request: HttpRequest) {
+  private async principal(request: HttpRequest, permission: AdminPermission) {
     const access = parseCookies(request.headers["cookie"])[AUTH_COOKIES.ADMIN.access];
     if (access === undefined) throw new Error("AUTHENTICATION_REQUIRED");
     const principal = await this.adminAuth.authenticate(access);
-    assertSurface(principal, "ADMIN", "SUPER_ADMIN");
+    assertAdminPrincipal(principal);
+    await this.adminAuth.authorize(principal, permission);
     return principal;
   }
 
@@ -52,63 +63,90 @@ export class AdminPaymentApiController {
     });
   }
 
-  @Get("reviews")
-  async queue(
-    @Query(new ZodValidationPipe(adminPaymentReviewFiltersSchema))
-    filters: AdminPaymentReviewFilters,
+  @Get()
+  async list(
+    @Query(new ZodValidationPipe(adminPaymentFiltersSchema)) filters: AdminPaymentFiltersRequest,
     @Req() request: HttpRequest,
   ) {
-    await this.principal(request);
-    return envelope(request, await this.reviews.list(filters.limit, filters.offset));
-  }
-
-  @Get(":paymentId/review")
-  async detail(
-    @Param("paymentId", new ZodValidationPipe(z.string().uuid())) paymentId: string,
-    @Req() request: HttpRequest,
-  ) {
-    await this.principal(request);
-    return envelope(request, await this.reviews.detail(paymentId));
-  }
-
-  @Post(":paymentId/approve")
-  async approve(
-    @Param("paymentId", new ZodValidationPipe(z.string().uuid())) paymentId: string,
-    @Body(new ZodValidationPipe(adminPaymentReviewDecisionSchema))
-    input: AdminPaymentReviewDecisionRequest,
-    @Req() request: HttpRequest,
-  ) {
-    this.assertMutation(request);
-    const principal = await this.principal(request);
+    await this.principal(request, "PAYMENTS_READ");
     return envelope(
       request,
-      await this.reviews.approve({
-        publicPaymentId: paymentId,
-        adminId: principal.subjectId,
-        adminSessionId: principal.sessionId,
-        reason: input.reason,
-        requestId: request.requestId ?? "unknown",
+      await this.payments.list({
+        provider: filters.provider ?? null,
+        status: filters.status ?? null,
+        search: filters.search ?? null,
+        createdFrom: filters.createdFrom === undefined ? null : new Date(filters.createdFrom),
+        createdTo: filters.createdTo === undefined ? null : new Date(filters.createdTo),
+        limit: filters.limit,
+        offset: filters.offset,
       }),
     );
   }
 
-  @Post(":paymentId/reject")
-  async reject(
+  @Get(":paymentId")
+  async detail(
     @Param("paymentId", new ZodValidationPipe(z.string().uuid())) paymentId: string,
-    @Body(new ZodValidationPipe(adminPaymentReviewDecisionSchema))
-    input: AdminPaymentReviewDecisionRequest,
+    @Req() request: HttpRequest,
+  ) {
+    await this.principal(request, "PAYMENTS_READ");
+    return envelope(request, await this.payments.detail(paymentId));
+  }
+
+  @Post(":paymentId/reconcile")
+  async reconcile(
+    @Param("paymentId", new ZodValidationPipe(z.string().uuid())) paymentId: string,
     @Req() request: HttpRequest,
   ) {
     this.assertMutation(request);
-    const principal = await this.principal(request);
+    await this.principal(request, "PAYMENTS_REVIEW");
+    return envelope(request, await this.payments.reconcile(paymentId));
+  }
+
+  @Post(":paymentId/manual-review")
+  async manualReview(
+    @Param("paymentId", new ZodValidationPipe(z.string().uuid())) paymentId: string,
+    @Body(new ZodValidationPipe(adminPaymentReasonSchema)) input: AdminPaymentReasonRequest,
+    @Req() request: HttpRequest,
+  ) {
+    this.assertMutation(request);
+    const principal = await this.principal(request, "PAYMENTS_REVIEW");
     return envelope(
       request,
-      await this.reviews.reject({
+      await this.payments.keepInManualReview({
         publicPaymentId: paymentId,
         adminId: principal.subjectId,
         adminSessionId: principal.sessionId,
         reason: input.reason,
-        requestId: request.requestId ?? "unknown",
+      }),
+    );
+  }
+
+  @Post(":paymentId/retry-fulfillment")
+  async retryFulfillment(
+    @Param("paymentId", new ZodValidationPipe(z.string().uuid())) paymentId: string,
+    @Req() request: HttpRequest,
+  ) {
+    this.assertMutation(request);
+    await this.principal(request, "PAYMENTS_REVIEW");
+    return envelope(request, await this.payments.retryFulfillment(paymentId));
+  }
+
+  @Post(":paymentId/manual-inventory-fulfill")
+  async fulfillManualInventoryReview(
+    @Param("paymentId", new ZodValidationPipe(z.string().uuid())) paymentId: string,
+    @Body(new ZodValidationPipe(manualInventoryFulfillmentSchema))
+    input: ManualInventoryFulfillmentRequest,
+    @Req() request: HttpRequest,
+  ) {
+    this.assertMutation(request);
+    const principal = await this.principal(request, "PAYMENTS_REVIEW");
+    return envelope(
+      request,
+      await this.manualBundleFulfillment.execute({
+        publicPaymentId: paymentId,
+        adminId: principal.subjectId,
+        reason: input.reason,
+        allocatedAt: new Date(),
       }),
     );
   }

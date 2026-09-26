@@ -6,14 +6,28 @@ export {
   type NewChallengeCheckout,
 } from "./challenge-checkouts.js";
 export {
+  challengeCheckoutItems,
+  type ChallengeCheckoutItem,
+  type NewChallengeCheckoutItem,
+} from "./challenge-checkout-items.js";
+export {
+  CHALLENGE_ORDER_SOURCES,
   CHALLENGE_ORDER_STATUSES,
   CODE_APPLICATION_TYPES,
   challengeOrders,
   type ChallengeOrder,
+  type ChallengeOrderSource,
   type ChallengeOrderStatus,
   type CodeApplicationType,
   type NewChallengeOrder,
 } from "./challenge-orders.js";
+export {
+  CHALLENGE_ORDER_ITEM_STATUSES,
+  challengeOrderItems,
+  type ChallengeOrderItem,
+  type ChallengeOrderItemStatus,
+  type NewChallengeOrderItem,
+} from "./challenge-order-items.js";
 export {
   CHALLENGE_RESET_ORDER_STATUSES,
   challengeResetOrders,
@@ -33,6 +47,16 @@ export {
   type PaymentStatus,
 } from "./payments.js";
 export { paymentEvents, type NewPaymentEvent, type PaymentEvent } from "./payment-events.js";
+export {
+  paymentProviderInvoices,
+  type NewPaymentProviderInvoice,
+  type PaymentProviderInvoice,
+} from "./payment-provider-invoices.js";
+export {
+  paymentReconciliationAttempts,
+  type NewPaymentReconciliationAttempt,
+  type PaymentReconciliationAttempt,
+} from "./payment-reconciliation-attempts.js";
 export {
   paymentMismatchReviews,
   type NewPaymentMismatchReview,
@@ -95,3 +119,26 @@ export {
   type AffiliateCommission,
   type NewAffiliateCommission,
 } from "./affiliate-commissions.js";
+export {
+  INVENTORY_WINDOW_MODES,
+  INVENTORY_OVERLAP_MODES,
+  INVENTORY_WINDOW_STATUSES,
+  INVENTORY_VISIBILITIES,
+  challengeInventoryWindows,
+  type ChallengeInventoryWindow,
+  type InventoryWindowMode,
+  type InventoryOverlapMode,
+  type InventoryWindowStatus,
+  type InventoryVisibility,
+  type NewChallengeInventoryWindow,
+} from "./challenge-inventory-windows.js";
+export {
+  INVENTORY_RESERVATION_STATUSES,
+  challengeInventoryReservations,
+  challengeInventoryReservationItems,
+  type ChallengeInventoryReservation,
+  type ChallengeInventoryReservationItem,
+  type InventoryReservationStatus,
+  type NewChallengeInventoryReservation,
+  type NewChallengeInventoryReservationItem,
+} from "./challenge-inventory-reservations.js";

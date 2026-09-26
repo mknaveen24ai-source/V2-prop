@@ -16,10 +16,11 @@ function paymentPayload(overrides: Readonly<Record<string, unknown>> = {}) {
     paymentId: "payment-public-1042",
     checkoutId: CHECKOUT_ID,
     status: "AWAITING_PAYMENT",
-    asset: "BTC",
-    network: "BITCOIN_MAINNET",
-    providerStatus: "New",
-    checkoutLink: "https://payments.example.test/i/secure-payment",
+    provider: "PLISIO",
+    asset: "CRYPTO",
+    network: "PLISIO_HOSTED",
+    providerStatus: "new",
+    checkoutLink: "https://plisio.net/invoice/secure-payment",
     expiresAt: "2026-09-15T13:00:00.000Z",
     ...overrides,
   };
@@ -34,12 +35,7 @@ describe("challenge commerce response boundaries", () => {
     const client = clientReturning(paymentPayload({ checkoutLink }));
 
     await expect(
-      initiateChallengePayment(
-        CHECKOUT_ID,
-        { asset: "BTC", network: "BITCOIN_MAINNET" },
-        "payment-idempotency-key",
-        client,
-      ),
+      initiateChallengePayment(CHECKOUT_ID, "payment-idempotency-key", client),
     ).rejects.toMatchObject({ code: "INVALID_RESPONSE" });
   });
 
@@ -48,17 +44,12 @@ describe("challenge commerce response boundaries", () => {
     const client = clientReturning(paymentPayload({ checkoutLink }));
 
     await expect(
-      initiateChallengePayment(
-        CHECKOUT_ID,
-        { asset: "BTC", network: "BITCOIN_MAINNET" },
-        "payment-idempotency-key",
-        client,
-      ),
+      initiateChallengePayment(CHECKOUT_ID, "payment-idempotency-key", client),
     ).resolves.toMatchObject({ checkoutLink });
   });
 
   it("fails closed when payment status returns an unsupported network", async () => {
-    const client = clientReturning(paymentPayload({ network: "BSC_BEP20" }));
+    const client = clientReturning(paymentPayload({ network: "DOGE_NET" }));
 
     await expect(getChallengePaymentStatus(CHECKOUT_ID, {}, client)).rejects.toMatchObject({
       code: "INVALID_RESPONSE",

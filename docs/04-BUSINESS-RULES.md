@@ -4216,12 +4216,11 @@ unless Product Requirements are formally changed.
 
 TBD-002
 
-Incoming PaymentProvider: BTCPay Server — SELECTED.
-Production BTCPay instance/store/credentials: PENDING.
+Incoming PaymentProvider: Plisio — SELECTED.
+Production shop/credentials/high-risk approval: PENDING.
 
-Exact USDT BTCPay plugin/integration/network remains TBD until validated in staging.
-Do not invent or lock a USDT network (TRC20/ERC20/BEP20/Liquid) without
-explicit staging validation and product sign-off.
+Enable only exact Plisio currency/network identifiers validated through the shop, current API,
+staging, and Product sign-off. Do not invent network support.
 
 TBD-003
 

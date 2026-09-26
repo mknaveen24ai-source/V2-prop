@@ -1,6 +1,6 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { AlertCircleIcon, ArrowRightIcon, CheckCircle2Icon } from "lucide-react";
-import { Link, useSearchParams } from "react-router-dom";
+import { Link, useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import { Alert, AlertDescription, AlertTitle } from "@propfirm/ui/components/alert";
 import { Button } from "@propfirm/ui/components/button";
 import { Spinner } from "@propfirm/ui/components/spinner";
@@ -18,7 +18,14 @@ interface ResetErrors {
 
 export function ResetPasswordRoute() {
   const [searchParams] = useSearchParams();
-  const token = searchParams.get("token")?.trim() ?? "";
+  const location = useLocation();
+  const navigate = useNavigate();
+  const [token] = useState(
+    () =>
+      new URLSearchParams(location.hash.slice(1)).get("token")?.trim() ??
+      searchParams.get("token")?.trim() ??
+      "",
+  );
   const tokenValid = token.length >= 32 && token.length <= 512;
   const [errors, setErrors] = useState<ResetErrors>({});
   const [pending, setPending] = useState(false);
@@ -28,6 +35,10 @@ export function ResetPasswordRoute() {
     "Reset Password — PIPZORA",
     "Set a new password using a secure PIPZORA password reset link.",
   );
+
+  useEffect(() => {
+    if (token.length > 0) void navigate("/reset-password", { replace: true });
+  }, [navigate, token]);
 
   function handleSubmit(event: React.FormEvent<HTMLFormElement>): void {
     event.preventDefault();

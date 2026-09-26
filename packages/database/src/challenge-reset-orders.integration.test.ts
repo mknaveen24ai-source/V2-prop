@@ -103,7 +103,7 @@ describe("Challenge reset order persistence contract", () => {
       await testDatabase.close();
       await testDatabase.destroy();
     }
-  });
+  }, 30_000);
 
   async function insertReset(status = "AWAITING_PAYMENT", key = randomUUID()): Promise<string> {
     const id = randomUUID();
@@ -117,7 +117,7 @@ describe("Challenge reset order persistence contract", () => {
     return id;
   }
 
-  it("locks the 20-migration, 80-table schema and exact reset-order columns", async () => {
+  it("locks the 31-migration, 114-table schema and exact reset-order columns", async () => {
     const migrations = await testDatabase.client.query<{ count: string }>(
       "SELECT COUNT(*) AS count FROM drizzle.__drizzle_migrations",
       [],
@@ -130,8 +130,8 @@ describe("Challenge reset order persistence contract", () => {
       "SELECT column_name FROM information_schema.columns WHERE table_schema='public' AND table_name='challenge_reset_orders' ORDER BY ordinal_position",
       [],
     );
-    expect(migrations.rows[0]?.count).toBe("20");
-    expect(tables.rows[0]?.count).toBe("80");
+    expect(migrations.rows[0]?.count).toBe("31");
+    expect(tables.rows[0]?.count).toBe("114");
     expect(columns.rows.map((row) => row.column_name)).toEqual([
       "id",
       "failed_attempt_id",

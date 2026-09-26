@@ -77,7 +77,7 @@ describe("Challenge risk domain", () => {
   );
 
   it("selects the exact maximum EOD value", () => {
-    expect(dailyReference("104000", "103000")).toBe("104000");
-    expect(dailyReference("104000", "105000")).toBe("105000");
+    expect(dailyReference("104000")).toBe("104000");
+    expect(dailyReference("103000")).toBe("103000");
   });
 });

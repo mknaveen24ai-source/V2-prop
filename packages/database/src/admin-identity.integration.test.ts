@@ -137,8 +137,8 @@ describe("PostgreSQL admin identity persistence", () => {
       "admin_sessions",
       "admin_totp_recovery_codes",
     ]);
-    expect(applicationTables.rows[0]?.count).toBe("80");
-    expect(migrations.rows[0]?.count).toBe("20");
+    expect(applicationTables.rows[0]?.count).toBe("114");
+    expect(migrations.rows[0]?.count).toBe("31");
   });
 
   it("matches the exact Day 9 column types, nullability, and defaults", async () => {
@@ -312,18 +312,18 @@ describe("PostgreSQL admin identity persistence", () => {
     ).rejects.toMatchObject({ code: "23502" });
   });
 
-  it("accepts only SUPER_ADMIN as the admin role", async () => {
-    await expect(insertAdmin()).resolves.toBeUndefined();
+  it.each(["ADMIN", "SUPER_ADMIN"])("accepts the canonical %s admin role", async (role) => {
+    await expect(insertAdmin({ role })).resolves.toBeUndefined();
   });
 
-  it.each(["ADMIN", "TRADER", "SUPPORT_AGENT", "KYC_ADMIN", "INVALID_ROLE"])(
+  it.each(["TRADER", "SUPPORT_AGENT", "KYC_ADMIN", "INVALID_ROLE"])(
     "rejects the non-canonical %s admin role",
     async (role) => {
       await expect(insertAdmin({ role })).rejects.toMatchObject({ code: "23514" });
     },
   );
 
-  it.each(["ACTIVE", "SUSPENDED", "DEACTIVATED"])(
+  it.each(["INVITED", "ACTIVE", "SUSPENDED", "DEACTIVATED"])(
     "accepts the canonical %s admin status",
     async (status) => {
       await expect(insertAdmin({ status })).resolves.toBeUndefined();

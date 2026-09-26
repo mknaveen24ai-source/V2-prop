@@ -1,4 +1,4 @@
-export const NEWS_RESTRICTION_WINDOW_MS = 5 * 60 * 1_000;
+export const NEWS_RESTRICTION_WINDOW_MS = 3 * 60 * 1_000;
 
 export const NEWS_ACTION_TYPES = [
   "OPEN_TRADE",
@@ -8,6 +8,7 @@ export const NEWS_ACTION_TYPES = [
   "CANCEL_PENDING",
   "PENDING_EXECUTION",
   "AUTOMATIC_SL_TP",
+  "NEWS_WINDOW_ONSET",
 ] as const;
 
 export type NewsActionType = (typeof NEWS_ACTION_TYPES)[number];

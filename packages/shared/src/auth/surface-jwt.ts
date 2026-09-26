@@ -1,7 +1,7 @@
 import { SignJWT, jwtVerify } from "jose";
 
 export type AuthSurface = "TRADER" | "ADMIN" | "SUPPORT";
-export type AuthRole = "TRADER" | "SUPER_ADMIN" | "SUPPORT_AGENT";
+export type AuthRole = "TRADER" | "ADMIN" | "SUPER_ADMIN" | "SUPPORT_AGENT";
 
 export interface SessionPrincipal {
   readonly subjectId: string;
@@ -16,7 +16,7 @@ export interface JwtTrustDomain {
   readonly issuer: string;
   readonly audience: string;
   readonly surface: AuthSurface;
-  readonly role: AuthRole;
+  readonly role: AuthRole | readonly AuthRole[];
   readonly accessTtlSeconds: number;
 }
 
@@ -34,12 +34,17 @@ export class SurfaceJwtService {
     readonly tokenVersion: bigint;
     readonly jwtId: string;
     readonly issuedAt?: Date;
+    readonly role?: AuthRole;
   }): Promise<string> {
     const issuedAt = Math.floor((input.issuedAt ?? new Date()).getTime() / 1000);
+    const allowedRoles: readonly AuthRole[] =
+      typeof this.domain.role === "string" ? [this.domain.role] : this.domain.role;
+    const role = input.role ?? (allowedRoles.length === 1 ? allowedRoles[0] : undefined);
+    if (role === undefined || !allowedRoles.includes(role)) throw new Error("JWT_ROLE_INVALID");
     return new SignJWT({
       sid: input.sessionId,
       surface: this.domain.surface,
-      role: this.domain.role,
+      role,
       tokenVersion: input.tokenVersion.toString(),
     })
       .setProtectedHeader({ alg: "HS256", typ: "JWT" })
@@ -64,11 +69,14 @@ export class SurfaceJwtService {
       payload.sub === undefined ||
       typeof payload["sid"] !== "string" ||
       payload["surface"] !== this.domain.surface ||
-      payload["role"] !== this.domain.role ||
+      typeof payload["role"] !== "string" ||
       typeof payload["tokenVersion"] !== "string"
     ) {
       throw new Error("JWT_CLAIMS_INVALID");
     }
+    const allowedRoles: readonly AuthRole[] =
+      typeof this.domain.role === "string" ? [this.domain.role] : this.domain.role;
+    if (!allowedRoles.includes(payload["role"] as AuthRole)) throw new Error("JWT_CLAIMS_INVALID");
     let tokenVersion: bigint;
     try {
       tokenVersion = BigInt(payload["tokenVersion"]);
@@ -80,7 +88,7 @@ export class SurfaceJwtService {
       subjectId: payload.sub,
       sessionId: payload["sid"],
       surface: this.domain.surface,
-      role: this.domain.role,
+      role: payload["role"] as AuthRole,
       tokenVersion,
     });
   }

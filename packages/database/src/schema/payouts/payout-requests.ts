@@ -14,8 +14,14 @@ import {
 import { fundedAccounts } from "../funded/funded-accounts.js";
 import { scalingCycles } from "../funded/scaling-cycles.js";
 import { users } from "../identity/users.js";
+import { competitionPrizeAwards } from "../competitions/competitions.js";
 
-export const PAYOUT_TYPES = ["FUNDED_NON_SCALING", "FUNDED_SCALING"] as const;
+export const PAYOUT_TYPES = [
+  "FUNDED_NON_SCALING",
+  "FUNDED_SCALING",
+  "FUNDED_UNIVERSAL",
+  "COMPETITION_PRIZE",
+] as const;
 export const PAYOUT_STATUSES = [
   "REQUESTED",
   "UNDER_REVIEW",
@@ -41,13 +47,18 @@ export const payoutRequests = pgTable(
       .notNull()
       .references(() => users.id, { onDelete: "no action", onUpdate: "no action" }),
     payoutType: text("payout_type").$type<PayoutType>().notNull(),
-    fundedAccountId: uuid("funded_account_id")
-      .notNull()
-      .references(() => fundedAccounts.id, { onDelete: "no action", onUpdate: "no action" }),
+    fundedAccountId: uuid("funded_account_id").references(() => fundedAccounts.id, {
+      onDelete: "no action",
+      onUpdate: "no action",
+    }),
     scalingCycleId: uuid("scaling_cycle_id").references(() => scalingCycles.id, {
       onDelete: "no action",
       onUpdate: "no action",
     }),
+    competitionPrizeAwardId: uuid("competition_prize_award_id").references(
+      () => competitionPrizeAwards.id,
+      { onDelete: "no action", onUpdate: "no action" },
+    ),
     requestedGrossAmount: numeric("requested_gross_amount", {
       precision: 24,
       scale: 8,
@@ -111,13 +122,16 @@ export const payoutRequests = pgTable(
     uniqueIndex("payout_requests_active_funded_account_unique")
       .on(table.fundedAccountId)
       .where(
-        sql`${table.payoutType} IN ('FUNDED_NON_SCALING', 'FUNDED_SCALING') AND ${table.status} IN ('REQUESTED', 'UNDER_REVIEW', 'APPROVED', 'PROCESSING')`,
+        sql`${table.payoutType} IN ('FUNDED_NON_SCALING', 'FUNDED_SCALING', 'FUNDED_UNIVERSAL') AND ${table.status} IN ('REQUESTED', 'UNDER_REVIEW', 'APPROVED', 'PROCESSING')`,
       ),
     uniqueIndex("payout_requests_active_paid_scaling_cycle_unique")
       .on(table.scalingCycleId)
       .where(
         sql`${table.scalingCycleId} IS NOT NULL AND ${table.status} IN ('REQUESTED', 'UNDER_REVIEW', 'APPROVED', 'PROCESSING', 'PAID')`,
       ),
+    uniqueIndex("payout_requests_competition_prize_award_unique")
+      .on(table.competitionPrizeAwardId)
+      .where(sql`${table.competitionPrizeAwardId} IS NOT NULL`),
     index("payout_requests_user_requested_idx").on(table.userId, table.requestedAt.desc()),
     index("payout_requests_status_requested_idx").on(table.status, table.requestedAt),
     index("payout_requests_funded_requested_idx").on(
@@ -127,11 +141,11 @@ export const payoutRequests = pgTable(
     index("payout_requests_scaling_cycle_idx").on(table.scalingCycleId),
     check(
       "payout_requests_payout_type_check",
-      sql`${table.payoutType} IN ('FUNDED_NON_SCALING', 'FUNDED_SCALING')`,
+      sql`${table.payoutType} IN ('FUNDED_NON_SCALING', 'FUNDED_SCALING', 'FUNDED_UNIVERSAL', 'COMPETITION_PRIZE')`,
     ),
     check(
       "payout_requests_relation_check",
-      sql`(${table.payoutType} = 'FUNDED_NON_SCALING' AND ${table.fundedAccountId} IS NOT NULL AND ${table.scalingCycleId} IS NULL) OR (${table.payoutType} = 'FUNDED_SCALING' AND ${table.fundedAccountId} IS NOT NULL AND ${table.scalingCycleId} IS NOT NULL)`,
+      sql`(${table.payoutType} IN ('FUNDED_NON_SCALING', 'FUNDED_UNIVERSAL') AND ${table.fundedAccountId} IS NOT NULL AND ${table.scalingCycleId} IS NULL AND ${table.competitionPrizeAwardId} IS NULL) OR (${table.payoutType} = 'FUNDED_SCALING' AND ${table.fundedAccountId} IS NOT NULL AND ${table.scalingCycleId} IS NOT NULL AND ${table.competitionPrizeAwardId} IS NULL) OR (${table.payoutType} = 'COMPETITION_PRIZE' AND ${table.fundedAccountId} IS NULL AND ${table.scalingCycleId} IS NULL AND ${table.competitionPrizeAwardId} IS NOT NULL)`,
     ),
     check(
       "payout_requests_status_check",

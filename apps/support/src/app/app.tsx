@@ -10,6 +10,7 @@ import { QueuesRoute } from "../routes/queues-route";
 import { TicketsRoute } from "../routes/tickets-route";
 import { TicketDetailRoute } from "../routes/ticket-detail-route";
 import { SecurityRoute } from "../routes/security-route";
+import { SupportCompetitionsRoute } from "../routes/competitions-route";
 
 function AuthenticatedLayout() {
   const navigate = useNavigate();
@@ -18,7 +19,7 @@ function AuthenticatedLayout() {
       try {
         return await sessions(signal);
       } catch (error) {
-        if (error instanceof SupportApiError && error.status === 401)
+        if (error instanceof SupportApiError && (error.status === 401 || error.status === 403))
           void navigate("/login", { replace: true });
         throw error;
       }
@@ -56,6 +57,7 @@ export function App() {
         <Route path="/tickets" element={<TicketsRoute />} />
         <Route path="/tickets/:id" element={<TicketDetailRoute />} />
         <Route path="/security" element={<SecurityRoute />} />
+        <Route path="/competitions" element={<SupportCompetitionsRoute />} />
       </Route>
       <Route
         path="*"

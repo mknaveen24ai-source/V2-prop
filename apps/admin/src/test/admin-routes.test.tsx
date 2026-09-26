@@ -158,7 +158,7 @@ describe("dashboard", () => {
 
   it("shows partial endpoint failure without synthetic data", async () => {
     installFetch((url) =>
-      url.pathname.endsWith("/payments/reviews")
+      url.pathname.endsWith("/payments")
         ? fail(500, "ERROR", "Queue unavailable")
         : defaultHandler(url),
     );

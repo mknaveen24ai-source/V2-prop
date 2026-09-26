@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { AlertCircleIcon, CheckCircle2Icon, MailCheckIcon, SendIcon } from "lucide-react";
-import { Link, useSearchParams } from "react-router-dom";
+import { Link, useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import { Alert, AlertDescription, AlertTitle } from "@propfirm/ui/components/alert";
 import { Button } from "@propfirm/ui/components/button";
 import { Field, FieldError, FieldGroup, FieldLabel } from "@propfirm/ui/components/field";
@@ -25,7 +25,14 @@ type ResendState =
 
 export function VerifyEmailRoute() {
   const [searchParams] = useSearchParams();
-  const token = searchParams.get("token")?.trim() ?? "";
+  const location = useLocation();
+  const navigate = useNavigate();
+  const [token] = useState(
+    () =>
+      new URLSearchParams(location.hash.slice(1)).get("token")?.trim() ??
+      searchParams.get("token")?.trim() ??
+      "",
+  );
   const initialEmail = searchParams.get("email")?.trim() ?? "";
   const attemptedToken = useRef<string | undefined>(undefined);
   const [verification, setVerification] = useState<VerificationState>({ status: "waiting" });
@@ -36,6 +43,14 @@ export function VerifyEmailRoute() {
     "Verify Email — PIPZORA",
     "Verify the email attached to your PIPZORA trader account or request a fresh link.",
   );
+
+  useEffect(() => {
+    if (token.length > 0)
+      void navigate(
+        `/verify-email${initialEmail ? `?email=${encodeURIComponent(initialEmail)}` : ""}`,
+        { replace: true },
+      );
+  }, [initialEmail, navigate, token]);
 
   useEffect(() => {
     if (token.length === 0 || attemptedToken.current === token) return;

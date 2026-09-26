@@ -777,10 +777,10 @@ webhook idempotency;
 provider rate limits;
 reconciliation.
 
-Operational scaling considerations for BTCPay Server:
-- Webhook bursts: Process webhooks through durable deduplication; offload heavy post-confirmation workflows (challenge provisioning, email dispatch) to worker queues to return fast HTTP 200 to BTCPay.
-- Polling/reconciliation batching: Worker reconciliation queries must be bounded and batched to avoid overwhelming the BTCPay Greenfield API.
-- Provider rate limits: Honor configured rate limits on BTCPay instance; handle HTTP 429 with exponential backoff.
+Operational scaling considerations for Plisio:
+- Callback bursts: verify the bounded raw body first, then use durable fingerprint deduplication and idempotent fulfillment.
+- Polling/reconciliation: claim bounded batches with `FOR UPDATE SKIP LOCKED`, a claim TTL, maximum attempts, and exponential backoff so workers neither duplicate authority nor overwhelm Plisio operations APIs.
+- Provider rate limits: treat HTTP 429 and transient 5xx/transport errors as retryable without blindly repeating ambiguous invoice creation.
 
 No special distributed payment microservice needed initially.
 

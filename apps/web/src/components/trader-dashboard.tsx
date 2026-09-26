@@ -345,11 +345,7 @@ function ChallengeOverview({ challenge }: { readonly challenge: TraderChallengeD
       <CardFooter className="flex-wrap justify-between">
         <div className="flex flex-wrap gap-2">
           <Badge variant="outline">Review: {statusLabel(challenge.reviewStatus.status)}</Badge>
-          {challenge.resetAvailability.activeOrderStatus === null ? (
-            challenge.resetAvailability.available ? (
-              <Badge variant="warning">Reset eligible</Badge>
-            ) : null
-          ) : (
+          {challenge.resetAvailability.activeOrderStatus === null ? null : (
             <Badge variant="warning">
               Reset: {statusLabel(challenge.resetAvailability.activeOrderStatus)}
             </Badge>
@@ -496,8 +492,8 @@ function RiskSummary({ challenge }: { readonly challenge: TraderChallengeDetail 
               progress.dailyLoss.floor,
             )} · Reference ${formatDecimalForDisplay(progress.dailyLoss.reference)} · ${
               progress.dailyLoss.brokerDay === null
-                ? "Broker day not available"
-                : `Broker day ${progress.dailyLoss.brokerDay}`
+                ? "Trading day not available"
+                : `${progress.qualification === null ? "Broker day" : "UTC day"} ${progress.dailyLoss.brokerDay}`
             }`}
           />
         )}
@@ -523,7 +519,7 @@ function RiskSummary({ challenge }: { readonly challenge: TraderChallengeDetail 
               ? "Not available"
               : formatPercentDecimal(progress.consistency.currentPercent)
           }
-          detail={`Maximum ${formatPercentDecimal(progress.consistency.requiredMaximumPercent)} · ${
+          detail={`${progress.consistency.requiredMaximumPercent === null ? "No consistency cap" : `Maximum ${formatPercentDecimal(progress.consistency.requiredMaximumPercent)}`} · ${
             progress.consistency.compliant === null
               ? "Status unavailable"
               : progress.consistency.compliant
@@ -531,18 +527,20 @@ function RiskSummary({ challenge }: { readonly challenge: TraderChallengeDetail 
                 : "Above limit"
           }`}
         />
-        <RiskFact
-          icon={FlagIcon}
-          label="Scalping contribution"
-          value={
-            progress.scalping.currentPercent === null
-              ? "Not available"
-              : formatPercentDecimal(progress.scalping.currentPercent)
-          }
-          detail={`Maximum ${formatPercentDecimal(
-            progress.scalping.requiredMaximumPercent,
-          )} · ${progress.scalping.completionHold ? "Completion hold" : "No completion hold"}`}
-        />
+        {progress.qualification === null ? (
+          <RiskFact
+            icon={FlagIcon}
+            label="Scalping contribution"
+            value={
+              progress.scalping.currentPercent === null
+                ? "Not available"
+                : formatPercentDecimal(progress.scalping.currentPercent)
+            }
+            detail={`Maximum ${formatPercentDecimal(
+              progress.scalping.requiredMaximumPercent,
+            )} · ${progress.scalping.completionHold ? "Completion hold" : "No completion hold"}`}
+          />
+        ) : null}
       </CardContent>
       <Separator />
       <CardFooter className="flex-wrap justify-between">
@@ -559,6 +557,47 @@ function RiskSummary({ challenge }: { readonly challenge: TraderChallengeDetail 
           </span>
         )}
       </CardFooter>
+    </Card>
+  );
+}
+
+function QualificationSummary({ challenge }: { readonly challenge: TraderChallengeDetail }) {
+  const qualification = challenge.progressSummary?.qualification;
+  if (qualification === null || qualification === undefined) return null;
+  const items = [
+    ["Trading days", qualification.tradingDays, qualification.minimumTradingDays],
+    ["Profitable days", qualification.profitableDays, qualification.requiredProfitableDays],
+    ["Green days", qualification.greenDays, qualification.requiredGreenDays],
+    ["Profitable weeks", qualification.profitableWeeks, qualification.requiredProfitableWeeks],
+    ["Journey days", qualification.journeyTradingDays, qualification.journeyMinimumTradingDays],
+  ] as const;
+  return (
+    <Card id="qualification" className="scroll-mt-28">
+      <CardHeader>
+        <CardTitle asChild>
+          <h2>Qualification progress</h2>
+        </CardTitle>
+        <CardDescription>
+          Current closed-trade metrics against the active model rule.
+        </CardDescription>
+      </CardHeader>
+      <CardContent className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
+        {items.map(([label, actual, required]) => (
+          <Metric
+            key={label}
+            label={label}
+            value={`${actual} / ${required}`}
+            detail={actual >= required ? "Requirement met" : "More progress required"}
+          />
+        ))}
+        {qualification.precisionScore === null ? null : (
+          <Metric
+            label="Precision score"
+            value={`${qualification.precisionScore} / 100`}
+            detail="All 100 points are required"
+          />
+        )}
+      </CardContent>
     </Card>
   );
 }
@@ -815,6 +854,7 @@ export function TraderDashboard({
             <AccountOverview challenge={detail.data} />
           </div>
           <RiskSummary challenge={detail.data} />
+          <QualificationSummary challenge={detail.data} />
           <ChallengeCollection
             challenges={challenges.data}
             selectedChallengeId={selectedChallengeId}

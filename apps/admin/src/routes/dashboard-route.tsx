@@ -5,6 +5,7 @@ import { Button } from "@propfirm/ui/components/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@propfirm/ui/components/card";
 import { Input } from "@propfirm/ui/components/input";
 import { paymentReviews, sessions, traders } from "../lib/admin-api";
+import { adminOverview } from "../lib/insights-api";
 import { DateValue, ResourcePanel, Status } from "../components/ui";
 import { useResource } from "../hooks/use-resource";
 
@@ -18,6 +19,7 @@ export function DashboardRoute() {
     useCallback((signal: AbortSignal) => traders({ limit: 5 }, signal), []),
   );
   const security = useResource(useCallback((signal: AbortSignal) => sessions(signal), []));
+  const overview = useResource(useCallback((signal: AbortSignal) => adminOverview(signal), []));
   function submit(event: FormEvent) {
     event.preventDefault();
     void navigate(`/traders?q=${encodeURIComponent(search.trim())}`);
@@ -31,7 +33,7 @@ export function DashboardRoute() {
             Admin dashboard
           </h1>
           <p className="mt-2 text-sm text-muted-foreground">
-            Live queues and recent records from the admin API.
+            Live queues and operational counts from the admin API.
           </p>
         </div>
         <Link
@@ -41,6 +43,148 @@ export function DashboardRoute() {
           Session security <ArrowUpRight size={16} />
         </Link>
       </div>
+      <section aria-labelledby="command-center-heading" className="space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h2 id="command-center-heading" className="text-lg font-semibold">
+              Command center
+            </h2>
+            <p className="text-sm text-muted-foreground">
+              Counts reflect current stored states. Payments and payouts use USD.
+            </p>
+          </div>
+          <Button variant="outline" onClick={overview.reload} disabled={overview.loading}>
+            Refresh counts
+          </Button>
+        </div>
+        <ResourcePanel loading={overview.loading} error={overview.error} onRetry={overview.reload}>
+          {overview.data && (
+            <>
+              <div className="grid grid-cols-2 gap-3 xl:grid-cols-4">
+                {[
+                  {
+                    label: "Registered traders",
+                    value: overview.data.counts.registeredTraders,
+                    to: "/traders",
+                  },
+                  {
+                    label: "Active traders",
+                    value: overview.data.counts.activeTraders,
+                    to: "/traders",
+                  },
+                  {
+                    label: "Active challenges",
+                    value: overview.data.counts.activeChallenges,
+                  },
+                  {
+                    label: "Active funded",
+                    value: overview.data.counts.activeFunded,
+                    to: "/funded",
+                  },
+                  {
+                    label: "Challenge reviews",
+                    value: overview.data.counts.pendingChallengeReviews,
+                  },
+                  { label: "KYC queue", value: overview.data.counts.kycQueue, to: "/kyc" },
+                  {
+                    label: "Funded activation",
+                    value: overview.data.counts.fundedActivationPending,
+                    to: "/funded",
+                  },
+                  {
+                    label: "Payout queue",
+                    value: overview.data.counts.payoutQueue,
+                    to: "/payouts",
+                  },
+                  {
+                    label: "Payment reviews",
+                    value: overview.data.counts.manualPaymentReviews,
+                    to: "/payment-reviews",
+                  },
+                  {
+                    label: "Payment exceptions",
+                    value: overview.data.counts.paymentExceptions,
+                  },
+                  {
+                    label: "Low stock windows",
+                    value: overview.data.counts.inventoryLowStock,
+                    to: "/inventory",
+                  },
+                  {
+                    label: "Sold out windows",
+                    value: overview.data.counts.inventorySoldOut,
+                    to: "/inventory",
+                  },
+                  {
+                    label: "Active reservations",
+                    value: overview.data.counts.activeReservations,
+                    to: "/inventory",
+                  },
+                  {
+                    label: "Expired pending release",
+                    value: overview.data.counts.expiredReservationsPendingRelease,
+                    to: "/inventory",
+                  },
+                  { label: "Outbox pending", value: overview.data.counts.outboxPending },
+                  { label: "Outbox attempted", value: overview.data.counts.outboxRetrying },
+                  { label: "Breaches today UTC", value: overview.data.counts.breachesToday },
+                  { label: "Paid orders", value: overview.data.counts.paidOrders },
+                ].map((metric) => (
+                  <div
+                    key={metric.label}
+                    className="min-w-0 rounded-lg border border-border bg-card p-3 sm:p-4"
+                  >
+                    <p className="text-xs font-medium text-muted-foreground">{metric.label}</p>
+                    <p className="mt-2 font-mono text-2xl font-semibold tabular-nums">
+                      {metric.value.toLocaleString()}
+                    </p>
+                    {"to" in metric && metric.to && (
+                      <Link
+                        to={metric.to}
+                        className="mt-2 inline-block text-xs font-medium underline-offset-4 hover:underline"
+                      >
+                        Open records <ArrowUpRight size={12} className="inline" />
+                      </Link>
+                    )}
+                  </div>
+                ))}
+              </div>
+              <div className="grid gap-3 sm:grid-cols-3">
+                {[
+                  {
+                    label: "Gross settled challenge sales",
+                    value: overview.data.money.grossSettledSales,
+                    definition: overview.data.definitions["grossSettledSales"],
+                  },
+                  {
+                    label: "Payout gross requested",
+                    value: overview.data.money.payoutRequestedGross,
+                    definition: overview.data.definitions["payoutRequestedGross"],
+                  },
+                  {
+                    label: "Payout net paid",
+                    value: overview.data.money.payoutPaidNet,
+                    definition: overview.data.definitions["payoutPaidNet"],
+                  },
+                ].map((metric) => (
+                  <div key={metric.label} className="rounded-lg border border-border bg-card p-4">
+                    <p className="text-xs font-medium text-muted-foreground">{metric.label}</p>
+                    <p className="mt-2 font-mono text-xl font-semibold tabular-nums">
+                      USD {metric.value}
+                    </p>
+                    <p className="mt-2 text-xs text-muted-foreground">{metric.definition}</p>
+                  </div>
+                ))}
+              </div>
+              <p className="text-xs text-muted-foreground">
+                As of <DateValue value={overview.data.generatedAt} />. Active trader:{" "}
+                {overview.data.definitions["activeTraders"]}. Outbox attempted is part of outbox
+                pending.
+              </p>
+            </>
+          )}
+        </ResourcePanel>
+      </section>
       <form
         onSubmit={submit}
         className="flex flex-col gap-3 rounded-lg border border-border bg-card p-4 sm:flex-row sm:items-end"
@@ -90,7 +234,7 @@ export function DashboardRoute() {
                             {item.paymentId}
                           </span>
                           <span className="mt-1 block text-xs text-muted-foreground">
-                            {item.mismatchReason ?? "Reason unavailable"}
+                            {item.reviewReason ?? "No review reason"}
                           </span>
                         </span>
                         <Status value={item.status} />

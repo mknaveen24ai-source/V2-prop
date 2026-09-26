@@ -1,0 +1,584 @@
+import { adminClient, AdminApiError, normalizeBaseUrl } from "./api-client";
+
+const API = "/api/v1/admin";
+type RecordValue = Record<string, unknown>;
+const object = (value: unknown): RecordValue => {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) throw invalid();
+  return value as RecordValue;
+};
+const invalid = () =>
+  new AdminApiError(200, "INVALID_RESPONSE", "The service returned invalid operations data.");
+const text = (value: unknown): string => {
+  if (typeof value !== "string") throw invalid();
+  return value;
+};
+const optionalText = (value: unknown): string | null => (value === null ? null : text(value));
+const number = (value: unknown): number => {
+  if (typeof value !== "number" || !Number.isSafeInteger(value)) throw invalid();
+  return value;
+};
+const boolean = (value: unknown): boolean => {
+  if (typeof value !== "boolean") throw invalid();
+  return value;
+};
+const list = <T>(value: unknown, parse: (item: unknown) => T): T[] => {
+  if (!Array.isArray(value)) throw invalid();
+  return value.map(parse);
+};
+
+export interface ProductModel {
+  id: string;
+  code: string;
+  number: number;
+  name: string;
+  challengeType: string;
+  status: string;
+  activeRule: {
+    ruleVersion: number;
+    effectiveAt: string;
+    dailyLossPercent: string;
+    overallLossPercent: string;
+    consistencyPercent: string | null;
+    durationDays: number | null;
+    journeyMinimumTradingDays: number;
+    eaBotsAllowed: boolean;
+    scalpingAllowed: boolean;
+    swingAllowed: boolean;
+    overnightAllowed: boolean;
+    weekendAllowed: boolean;
+    copyTradingAllowed: boolean;
+    maximumOpenPositions: number | null;
+    newsWindowMinutes: number;
+    newsStrikeLimit: number;
+    phases: {
+      phaseNumber: number;
+      profitTargetPercent: string;
+      minimumTradingDays: number;
+      requiredProfitableDays: number;
+      requiredGreenDays: number;
+      qualifyingDayPercent: string | null;
+      requiredProfitableWeeks: number;
+      qualifyingWeekPercent: string | null;
+    }[];
+  };
+  products: { id: string; accountSize: string; basePrice: string; status: string }[];
+}
+export interface ProductAdministration {
+  models: ProductModel[];
+  auditHistory: {
+    id: string;
+    targetEntity: string;
+    attributeName: string;
+    reason: string;
+    ruleVersion: number;
+    effectiveAt: string;
+  }[];
+}
+export async function productAdministration(signal?: AbortSignal): Promise<ProductAdministration> {
+  const data = object(
+    await adminClient.request(`${API}/products`, { authenticated: true, signal }),
+  );
+  return {
+    models: list(data["models"], (raw) => {
+      const model = object(raw);
+      const rule = object(model["activeRule"]);
+      return {
+        id: text(model["id"]),
+        code: text(model["code"]),
+        number: number(model["number"]),
+        name: text(model["name"]),
+        challengeType: text(model["challengeType"]),
+        status: text(model["status"]),
+        activeRule: {
+          ruleVersion: number(rule["ruleVersion"]),
+          effectiveAt: text(rule["effectiveAt"]),
+          dailyLossPercent: text(rule["dailyLossPercent"]),
+          overallLossPercent: text(rule["overallLossPercent"]),
+          consistencyPercent: optionalText(rule["consistencyPercent"]),
+          durationDays: rule["durationDays"] === null ? null : number(rule["durationDays"]),
+          journeyMinimumTradingDays: number(rule["journeyMinimumTradingDays"]),
+          eaBotsAllowed: boolean(rule["eaBotsAllowed"]),
+          scalpingAllowed: boolean(rule["scalpingAllowed"]),
+          swingAllowed: boolean(rule["swingAllowed"]),
+          overnightAllowed: boolean(rule["overnightAllowed"]),
+          weekendAllowed: boolean(rule["weekendAllowed"]),
+          copyTradingAllowed: boolean(rule["copyTradingAllowed"]),
+          maximumOpenPositions:
+            rule["maximumOpenPositions"] === null ? null : number(rule["maximumOpenPositions"]),
+          newsWindowMinutes: number(rule["newsWindowMinutes"]),
+          newsStrikeLimit: number(rule["newsStrikeLimit"]),
+          phases: list(rule["phases"], (item) => {
+            const phase = object(item);
+            return {
+              phaseNumber: number(phase["phaseNumber"]),
+              profitTargetPercent: text(phase["profitTargetPercent"]),
+              minimumTradingDays: number(phase["minimumTradingDays"]),
+              requiredProfitableDays: number(phase["requiredProfitableDays"]),
+              requiredGreenDays: number(phase["requiredGreenDays"]),
+              qualifyingDayPercent: optionalText(phase["qualifyingDayPercent"]),
+              requiredProfitableWeeks: number(phase["requiredProfitableWeeks"]),
+              qualifyingWeekPercent: optionalText(phase["qualifyingWeekPercent"]),
+            };
+          }),
+        },
+        products: list(model["products"], (item) => {
+          const product = object(item);
+          return {
+            id: text(product["id"]),
+            accountSize: text(product["accountSize"]),
+            basePrice: text(product["basePrice"]),
+            status: text(product["status"]),
+          };
+        }),
+      };
+    }),
+    auditHistory: list(data["auditHistory"], (item) => {
+      const audit = object(item);
+      return {
+        id: text(audit["id"]),
+        targetEntity: text(audit["targetEntity"]),
+        attributeName: text(audit["attributeName"]),
+        reason: text(audit["reason"]),
+        ruleVersion: number(audit["ruleVersion"]),
+        effectiveAt: text(audit["effectiveAt"]),
+      };
+    }),
+  };
+}
+export async function publishProductRule(
+  modelId: string,
+  expectedRuleVersion: number,
+  reason: string,
+  patch: Record<string, unknown>,
+) {
+  return adminClient.request(`${API}/products/${encodeURIComponent(modelId)}/rules`, {
+    authenticated: true,
+    method: "POST",
+    json: { expectedRuleVersion, reason, patch },
+  });
+}
+
+export interface InventoryWindow {
+  id: string;
+  name: string;
+  modelId: string;
+  accountSize: string;
+  mode: string;
+  overlapMode: string;
+  priorityRank: number | null;
+  allocatedQuantity: number | null;
+  soldQuantity: number;
+  reservedQuantity: number;
+  remainingQuantity: number | null;
+  status: string;
+  visibility: string;
+  startAt: string;
+  endAt: string | null;
+  version: string;
+}
+export interface InventoryAdministration {
+  windows: InventoryWindow[];
+  reservations: {
+    id: string;
+    userId: string;
+    status: string;
+    expiresAt: string;
+    lineCount: number;
+    quantity: number;
+  }[];
+}
+export async function inventoryAdministration(
+  signal?: AbortSignal,
+): Promise<InventoryAdministration> {
+  const data = object(
+    await adminClient.request(`${API}/inventory`, { authenticated: true, signal }),
+  );
+  return {
+    windows: list(data["windows"], (item) => {
+      const row = object(item);
+      return {
+        id: text(row["id"]),
+        name: text(row["name"]),
+        modelId: text(row["modelId"]),
+        accountSize: text(row["accountSize"]),
+        mode: text(row["mode"]),
+        overlapMode: text(row["overlapMode"]),
+        priorityRank: row["priorityRank"] === null ? null : number(row["priorityRank"]),
+        allocatedQuantity:
+          row["allocatedQuantity"] === null ? null : number(row["allocatedQuantity"]),
+        soldQuantity: number(row["soldQuantity"]),
+        reservedQuantity: number(row["reservedQuantity"]),
+        remainingQuantity:
+          row["remainingQuantity"] === null ? null : number(row["remainingQuantity"]),
+        status: text(row["status"]),
+        visibility: text(row["visibility"]),
+        startAt: text(row["startAt"]),
+        endAt: optionalText(row["endAt"]),
+        version: text(row["version"]),
+      };
+    }),
+    reservations: list(data["reservations"], (item) => {
+      const row = object(item);
+      return {
+        id: text(row["id"]),
+        userId: text(row["userId"]),
+        status: text(row["status"]),
+        expiresAt: text(row["expiresAt"]),
+        lineCount: number(row["lineCount"]),
+        quantity: number(row["quantity"]),
+      };
+    }),
+  };
+}
+export async function createInventoryWindow(input: Record<string, unknown>) {
+  return adminClient.request(`${API}/inventory/windows`, {
+    authenticated: true,
+    method: "POST",
+    json: input,
+  });
+}
+export async function updateInventoryWindow(
+  id: string,
+  expectedVersion: string,
+  reason: string,
+  patch: Record<string, unknown>,
+) {
+  return adminClient.request(`${API}/inventory/windows/${encodeURIComponent(id)}`, {
+    authenticated: true,
+    method: "PATCH",
+    json: { expectedVersion, reason, patch },
+  });
+}
+
+export interface KycQueueItem {
+  caseId: string;
+  userId: string;
+  email: string;
+  status: string;
+  submissionNumber: number | null;
+  submittedAt: string | null;
+  version: string;
+}
+export async function kycQueue(signal?: AbortSignal): Promise<KycQueueItem[]> {
+  return list(await adminClient.request(`${API}/kyc`, { authenticated: true, signal }), (item) => {
+    const row = object(item);
+    return {
+      caseId: text(row["caseId"]),
+      userId: text(row["userId"]),
+      email: text(row["email"]),
+      status: text(row["status"]),
+      submissionNumber: row["submissionNumber"] === null ? null : number(row["submissionNumber"]),
+      submittedAt: optionalText(row["submittedAt"]),
+      version: text(row["version"]),
+    };
+  });
+}
+export interface KycCase {
+  caseId: string;
+  userId: string;
+  status: string;
+  version: string;
+  submissions: {
+    id: string;
+    submissionNumber: number;
+    firstName: string;
+    lastName: string;
+    dateOfBirth: string;
+    residentialAddress: string;
+    countryCode: string;
+    phone: string;
+    documents: {
+      id: string;
+      kind: string;
+      contentType: string;
+      sizeBytes: string;
+      validationStatus: string | null;
+    }[];
+  }[];
+  reviews: {
+    id: string;
+    decision: string;
+    internalReason: string;
+    customerSafeReason: string | null;
+    createdAt: string;
+  }[];
+}
+export async function kycDetail(caseId: string, signal?: AbortSignal): Promise<KycCase> {
+  const row = object(
+    await adminClient.request(`${API}/kyc/${encodeURIComponent(caseId)}`, {
+      authenticated: true,
+      signal,
+    }),
+  );
+  return {
+    caseId: text(row["caseId"]),
+    userId: text(row["userId"]),
+    status: text(row["status"]),
+    version: text(row["version"]),
+    submissions: list(row["submissions"], (item) => {
+      const submission = object(item);
+      return {
+        id: text(submission["id"]),
+        submissionNumber: number(submission["submissionNumber"]),
+        firstName: text(submission["firstName"]),
+        lastName: text(submission["lastName"]),
+        dateOfBirth: text(submission["dateOfBirth"]),
+        residentialAddress: text(submission["residentialAddress"]),
+        countryCode: text(submission["countryCode"]),
+        phone: text(submission["phone"]),
+        documents: list(submission["documents"], (document) => {
+          const value = object(document);
+          return {
+            id: text(value["id"]),
+            kind: text(value["kind"]),
+            contentType: text(value["contentType"]),
+            sizeBytes: text(value["sizeBytes"]),
+            validationStatus: optionalText(value["validationStatus"]),
+          };
+        }),
+      };
+    }),
+    reviews: list(row["reviews"], (item) => {
+      const review = object(item);
+      return {
+        id: text(review["id"]),
+        decision: text(review["decision"]),
+        internalReason: text(review["internalReason"]),
+        customerSafeReason: optionalText(review["customerSafeReason"]),
+        createdAt: text(review["createdAt"]),
+      };
+    }),
+  };
+}
+export async function startKycReview(caseId: string, expectedVersion: string) {
+  return adminClient.request(`${API}/kyc/${encodeURIComponent(caseId)}/start-review`, {
+    authenticated: true,
+    method: "POST",
+    json: { expectedVersion },
+  });
+}
+export async function decideKyc(
+  caseId: string,
+  input: {
+    expectedVersion: string;
+    action: "APPROVE" | "REJECT" | "REQUEST_RESUBMISSION";
+    internalReason: string;
+    customerSafeReason: string | null;
+    requiredCorrections: string[];
+  },
+) {
+  return adminClient.request(`${API}/kyc/${encodeURIComponent(caseId)}/decision`, {
+    authenticated: true,
+    method: "POST",
+    json: input,
+  });
+}
+export async function downloadKycDocument(documentId: string): Promise<void> {
+  const issued = object(
+    await adminClient.request(`${API}/kyc/documents/${encodeURIComponent(documentId)}/access`, {
+      authenticated: true,
+      method: "POST",
+    }),
+  );
+  const path = text(issued["url"]);
+  if (!/^\/api\/v1\/admin\/kyc\/document-access\/[A-Za-z0-9_-]+$/.test(path)) throw invalid();
+  const configured: unknown = import.meta.env["NEXT_PUBLIC_API_URL"];
+  const origin = normalizeBaseUrl(typeof configured === "string" ? configured : "");
+  const response = await fetch(`${origin}${path}`, { credentials: "include", cache: "no-store" });
+  if (!response.ok)
+    throw new AdminApiError(response.status, undefined, "Secure document access failed.");
+  const blob = await response.blob();
+  const href = URL.createObjectURL(blob);
+  try {
+    const link = document.createElement("a");
+    link.href = href;
+    link.download = `kyc-${documentId}`;
+    link.click();
+  } finally {
+    window.setTimeout(() => URL.revokeObjectURL(href), 60_000);
+  }
+}
+
+export interface FundedAccount {
+  fundedAccountId: string;
+  userId: string;
+  publicAccountId: string;
+  status: string;
+  originalFundedSize: string;
+  balance: string | null;
+  equity: string | null;
+  staticFloor: string | null;
+  inactivityDeadlineAt: string | null;
+  version: string;
+}
+export async function fundedAccounts(signal?: AbortSignal): Promise<FundedAccount[]> {
+  return list(
+    await adminClient.request(`${API}/funded`, { authenticated: true, signal }),
+    (item) => {
+      const row = object(item);
+      return {
+        fundedAccountId: text(row["fundedAccountId"]),
+        userId: text(row["userId"]),
+        publicAccountId: text(row["publicAccountId"]),
+        status: text(row["status"]),
+        originalFundedSize: text(row["originalFundedSize"]),
+        balance: optionalText(row["balance"]),
+        equity: optionalText(row["equity"]),
+        staticFloor: optionalText(row["staticFloor"]),
+        inactivityDeadlineAt: optionalText(row["inactivityDeadlineAt"]),
+        version: text(row["version"]),
+      };
+    },
+  );
+}
+export async function activateFunded(id: string, reason: string) {
+  return adminClient.request(`${API}/funded/${encodeURIComponent(id)}/activate`, {
+    authenticated: true,
+    method: "POST",
+    json: { reason },
+  });
+}
+
+export interface AdminPayout {
+  id: string;
+  publicPayoutId: string;
+  userId: string;
+  fundedAccountId: string;
+  status: string;
+  requestedGrossAmount: string;
+  requestedAt: string;
+  version: string;
+  splitTraderPct: string;
+}
+export async function payoutQueue(signal?: AbortSignal): Promise<AdminPayout[]> {
+  return list(
+    await adminClient.request(`${API}/payouts`, { authenticated: true, signal }),
+    (item) => {
+      const row = object(item);
+      return {
+        id: text(row["id"]),
+        publicPayoutId: text(row["publicPayoutId"]),
+        userId: text(row["userId"]),
+        fundedAccountId: text(row["fundedAccountId"]),
+        status: text(row["status"]),
+        requestedGrossAmount: text(row["requestedGrossAmount"]),
+        requestedAt: text(row["requestedAt"]),
+        version: text(row["version"]),
+        splitTraderPct: text(row["splitTraderPct"]),
+      };
+    },
+  );
+}
+export async function reauthenticatePayout(
+  scope: "PAYOUT_PROVIDER_SEND" | "PAYOUT_MARK_PAID",
+  password: string,
+  totpCode: string,
+): Promise<string> {
+  const value = object(
+    await adminClient.request(`${API}/auth/reauth`, {
+      authenticated: true,
+      method: "POST",
+      json: { scope, password, totpCode },
+    }),
+  );
+  if (value["reauthenticated"] !== true || value["scope"] !== scope) throw invalid();
+  return text(value["proof"]);
+}
+export async function transitionPayout(
+  id: string,
+  expectedVersion: string,
+  action: "START_REVIEW" | "APPROVE" | "REJECT" | "CANCEL" | "MARK_PROCESSING",
+  reason: string,
+  proof?: string,
+) {
+  return adminClient.request(`${API}/payouts/${encodeURIComponent(id)}/transition`, {
+    authenticated: true,
+    method: "POST",
+    json: { expectedVersion, action, reason },
+    ...(proof === undefined ? {} : { headers: { "x-admin-reauth-proof": proof } }),
+  });
+}
+export async function markPayoutPaid(
+  id: string,
+  input: {
+    expectedVersion: string;
+    provider: string;
+    providerReference: string;
+    providerIdempotencyKey: string;
+    assetQuantity: string;
+  },
+  proof: string,
+) {
+  return adminClient.request(`${API}/payouts/${encodeURIComponent(id)}/paid`, {
+    authenticated: true,
+    method: "POST",
+    json: input,
+    headers: { "x-admin-reauth-proof": proof },
+  });
+}
+export async function manualInventoryFulfill(paymentId: string, reason: string) {
+  return adminClient.request(
+    `${API}/payments/${encodeURIComponent(paymentId)}/manual-inventory-fulfill`,
+    { authenticated: true, method: "POST", json: { reason } },
+  );
+}
+
+export interface BundleOrder {
+  id: string;
+  publicOrderId: string;
+  userId: string;
+  status: string;
+  checkoutStatus: string;
+  finalAmount: string;
+  quantity: number;
+  createdAt: string;
+  completedAt: string | null;
+  publicPaymentId: string | null;
+  paymentStatus: string | null;
+  reservationId: string | null;
+  reservationExpiresAt: string | null;
+  items: {
+    index: number;
+    challengeProductId: string;
+    modelName: string | null;
+    accountSize: string;
+    unitFinalAmount: string;
+    status: string;
+    challengeId: string | null;
+  }[];
+}
+export async function bundleOrders(signal?: AbortSignal): Promise<BundleOrder[]> {
+  return list(
+    await adminClient.request(`${API}/bundles`, { authenticated: true, signal }),
+    (item) => {
+      const row = object(item);
+      return {
+        id: text(row["id"]),
+        publicOrderId: text(row["publicOrderId"]),
+        userId: text(row["userId"]),
+        status: text(row["status"]),
+        checkoutStatus: text(row["checkoutStatus"]),
+        finalAmount: text(row["finalAmount"]),
+        quantity: number(row["quantity"]),
+        createdAt: text(row["createdAt"]),
+        completedAt: optionalText(row["completedAt"]),
+        publicPaymentId: optionalText(row["publicPaymentId"]),
+        paymentStatus: optionalText(row["paymentStatus"]),
+        reservationId: optionalText(row["reservationId"]),
+        reservationExpiresAt: optionalText(row["reservationExpiresAt"]),
+        items: list(row["items"], (value) => {
+          const line = object(value);
+          return {
+            index: number(line["index"]),
+            challengeProductId: text(line["challengeProductId"]),
+            modelName: optionalText(line["modelName"]),
+            accountSize: text(line["accountSize"]),
+            unitFinalAmount: text(line["unitFinalAmount"]),
+            status: text(line["status"]),
+            challengeId: optionalText(line["challengeId"]),
+          };
+        }),
+      };
+    },
+  );
+}

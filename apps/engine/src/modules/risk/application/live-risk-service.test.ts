@@ -114,10 +114,18 @@ class DailyRolloverStub {
     if (this.failure !== undefined) throw this.failure;
     const boundary = input.boundarySnapshot;
     if (boundary === null) throw new Error("missing boundary");
-    const reference = dailyReference(boundary.eodBalance, boundary.eodEquity);
+    const reference = dailyReference(boundary.eodBalance);
     const dailyFloor = riskFloor(reference, input.dailyLossPercent);
     return {
       replayed: false,
+      drawdown: {
+        tradingAccountId: input.tradingAccountId,
+        highestBalance: boundary.eodBalance,
+        currentFloor: riskFloor(boundary.eodBalance, "4"),
+        rulePercent: "4",
+        updatedAt: boundary.boundaryTimestamp,
+        version: 1n,
+      },
       state: {
         id: `daily-${input.tradingAccountId}-${input.newBrokerTradingDay}`,
         tradingAccountId: input.tradingAccountId,
@@ -350,17 +358,17 @@ describe("LiveRiskService", () => {
       boundarySnapshot: {
         eodBalance: "100100",
         eodEquity: "100125",
-        boundaryTimestamp: NOW,
+        boundaryTimestamp: new Date("2026-09-07T00:00:00.000Z"),
       },
     });
     expect(test.hotState.requireAccount("account-1").dailyRiskState).toMatchObject({
       brokerTradingDay: "2026-09-07",
-      dailyReference: "100125",
-      dailyFloor: "95118.75",
+      dailyReference: "100100",
+      dailyFloor: "95095",
     });
     expect(test.breachClaim.inputs[0]?.evidence).toMatchObject({
       brokerTradingDay: "2026-09-07",
-      daily: { dailyReference: "100125", dailyFloor: "95118.75" },
+      daily: { dailyReference: "100100", dailyFloor: "95095" },
     });
   });
 
@@ -381,7 +389,7 @@ describe("LiveRiskService", () => {
     expect(test.hotState.requireAccount("account-1").status).toBe("ACTIVE");
   });
 
-  it("[broker-day fix] does not let a stale previous-day floor hide a real daily-loss breach", async () => {
+  it("[broker-day fix] applies both current daily and overall EOD floors", async () => {
     const stale = account("account-1");
     const test = harness([
       {
@@ -398,7 +406,7 @@ describe("LiveRiskService", () => {
       snapshot: { equity: "94000" },
     });
     expect(test.breachClaim.inputs).toHaveLength(1);
-    expect(test.breachClaim.inputs[0]?.evaluation.type).toBe("DAILY_LOSS");
+    expect(test.breachClaim.inputs[0]?.evaluation.type).toBe("MULTIPLE");
   });
 
   it("[broker-day fix] serializes concurrent dependency-symbol ticks into one rollover transition", async () => {
@@ -447,7 +455,7 @@ describe("LiveRiskService", () => {
     expect(test.dailyRollover.inputs).toHaveLength(1);
     expect(test.hotState.requireAccount("account-1").dailyRiskState).toMatchObject({
       brokerTradingDay: "2026-09-07",
-      dailyReference: "100125",
+      dailyReference: "100100",
     });
   });
 

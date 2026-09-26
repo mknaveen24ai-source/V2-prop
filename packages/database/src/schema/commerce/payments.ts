@@ -17,14 +17,16 @@ import { challengeCheckouts } from "./challenge-checkouts.js";
 import { challengeResetOrders } from "./challenge-reset-orders.js";
 
 export const PAYMENT_PURPOSES = ["CHALLENGE_PURCHASE", "CHALLENGE_RESET", "FUNDED_RESET"] as const;
-export const PAYMENT_ASSETS = ["BTC", "USDT"] as const;
+export const PAYMENT_ASSETS = ["CRYPTO", "BTC", "USDT"] as const;
 export const PAYMENT_STATUSES = [
   "CREATED",
+  "CREATE_UNKNOWN",
   "AWAITING_PAYMENT",
   "DETECTED",
   "CONFIRMING",
   "CONFIRMED",
   "MISMATCH_REVIEW",
+  "MANUAL_REVIEW",
   "EXPIRED",
   "FAILED",
   "REFUNDED",
@@ -59,13 +61,13 @@ export const payments = pgTable(
     asset: text("asset").$type<PaymentAsset>().notNull(),
     network: text("network"),
     expectedAssetQuantity: numeric("expected_asset_quantity", {
-      precision: 24,
-      scale: 8,
+      precision: 38,
+      scale: 18,
       mode: "string",
     }),
     receivedAssetQuantity: numeric("received_asset_quantity", {
-      precision: 24,
-      scale: 8,
+      precision: 38,
+      scale: 18,
       mode: "string",
     }),
     status: text("status").$type<PaymentStatus>().notNull(),
@@ -79,6 +81,14 @@ export const payments = pgTable(
     detectedAt: timestamp("detected_at", { withTimezone: true }),
     confirmedAt: timestamp("confirmed_at", { withTimezone: true }),
     reconciledAt: timestamp("reconciled_at", { withTimezone: true }),
+    lastProviderContactAt: timestamp("last_provider_contact_at", { withTimezone: true }),
+    nextReconciliationAt: timestamp("next_reconciliation_at", { withTimezone: true }),
+    reconciliationAttemptCount: bigint("reconciliation_attempt_count", { mode: "number" })
+      .default(0)
+      .notNull(),
+    reconciliationClaimId: uuid("reconciliation_claim_id"),
+    reconciliationClaimedAt: timestamp("reconciliation_claimed_at", { withTimezone: true }),
+    manualReviewReason: text("manual_review_reason"),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull(),
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull(),
     version: bigint("version", { mode: "bigint" })
@@ -91,6 +101,7 @@ export const payments = pgTable(
       .where(sql`${table.providerReference} IS NOT NULL`),
     index("payments_user_created_idx").on(table.userId, table.createdAt.desc()),
     index("payments_status_created_idx").on(table.status, table.createdAt),
+    index("payments_reconciliation_due_idx").on(table.nextReconciliationAt, table.status),
     uniqueIndex("payments_challenge_checkout_unique")
       .on(table.challengeCheckoutId)
       .where(sql`${table.purpose} = 'CHALLENGE_PURCHASE'`),
@@ -98,14 +109,14 @@ export const payments = pgTable(
       .on(table.challengeResetOrderId)
       .where(sql`${table.purpose} = 'CHALLENGE_RESET'`),
     index("payments_funded_reset_idx").on(table.fundedResetId),
-    check("payments_asset_check", sql`${table.asset} IN ('BTC', 'USDT')`),
+    check("payments_asset_check", sql`${table.asset} IN ('CRYPTO', 'BTC', 'USDT')`),
     check(
       "payments_purpose_check",
       sql`${table.purpose} IN ('CHALLENGE_PURCHASE', 'CHALLENGE_RESET', 'FUNDED_RESET')`,
     ),
     check(
       "payments_status_check",
-      sql`${table.status} IN ('CREATED', 'AWAITING_PAYMENT', 'DETECTED', 'CONFIRMING', 'CONFIRMED', 'MISMATCH_REVIEW', 'EXPIRED', 'FAILED', 'REFUNDED')`,
+      sql`${table.status} IN ('CREATED', 'CREATE_UNKNOWN', 'AWAITING_PAYMENT', 'DETECTED', 'CONFIRMING', 'CONFIRMED', 'MISMATCH_REVIEW', 'MANUAL_REVIEW', 'EXPIRED', 'FAILED', 'REFUNDED')`,
     ),
     check(
       "payments_expected_asset_quantity_check",
@@ -116,6 +127,14 @@ export const payments = pgTable(
       sql`${table.receivedAssetQuantity} IS NULL OR ${table.receivedAssetQuantity} >= 0`,
     ),
     check("payments_version_check", sql`${table.version} >= 0`),
+    check(
+      "payments_reconciliation_attempt_count_check",
+      sql`${table.reconciliationAttemptCount} >= 0`,
+    ),
+    check(
+      "payments_reconciliation_claim_check",
+      sql`(${table.reconciliationClaimId} IS NULL) = (${table.reconciliationClaimedAt} IS NULL)`,
+    ),
     check(
       "payments_purpose_relation_check",
       sql`(${table.purpose} = 'CHALLENGE_PURCHASE' AND ${table.challengeCheckoutId} IS NOT NULL AND ${table.challengeResetOrderId} IS NULL AND ${table.fundedResetId} IS NULL) OR (${table.purpose} = 'CHALLENGE_RESET' AND ${table.challengeCheckoutId} IS NULL AND ${table.challengeResetOrderId} IS NOT NULL AND ${table.fundedResetId} IS NULL) OR (${table.purpose} = 'FUNDED_RESET' AND ${table.challengeCheckoutId} IS NULL AND ${table.challengeResetOrderId} IS NULL AND ${table.fundedResetId} IS NOT NULL)`,

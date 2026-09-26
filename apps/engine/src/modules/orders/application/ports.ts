@@ -64,8 +64,13 @@ export interface PersistOpeningExecutionInput {
   readonly providerTimestamp: Date;
   readonly executedAt: Date;
   readonly requiredMargin: string;
+  readonly plannedRiskEvidence?: Readonly<{
+    specialRuleType: "PRECISION_SCORE" | "AXIS_IDEA_RISK";
+    plannedLoss: string;
+    validStopLoss: boolean;
+  }>;
   readonly policy: Readonly<{
-    maxOpenPositions: number;
+    maxOpenPositions: number | null;
     hedgingRestricted: boolean;
   }>;
 }
@@ -95,6 +100,7 @@ export type PersistOpeningExecutionResult = Readonly<
   | { outcome: "ACCOUNT_INACTIVE" }
   | { outcome: "POSITION_LIMIT_REACHED" }
   | { outcome: "HEDGING_RESTRICTED" }
+  | { outcome: "PLANNED_RISK_LIMIT_EXCEEDED" }
 >;
 
 export interface OpeningExecutionPersistencePort {
@@ -119,6 +125,23 @@ export interface OrderHotStatePort {
   removePendingOrder(orderId: string, accountId: string): HydratedPendingOrder | undefined;
   removeAcceptedOrder(orderId: string, accountId?: string): HydratedAcceptedOrder | undefined;
   outstandingAcceptedOrders(): readonly HydratedAcceptedOrder[];
+  updateAccountStatus?(
+    accountId: string,
+    status: "ACTIVE" | "LOCKED" | "BREACH_PROCESSING",
+    version?: bigint,
+  ): HydratedTradingAccount;
+}
+
+export interface NewsWindowGuardPort {
+  enforce(
+    input: Readonly<{
+      accountId: string;
+      symbol: string;
+      actionType: "OPEN_TRADE" | "PLACE_PENDING" | "PENDING_EXECUTION";
+      logicalActionId: string;
+      occurredAt: Date;
+    }>,
+  ): Promise<void>;
 }
 
 export interface OrderRuntimePort {
@@ -159,7 +182,7 @@ export interface MarketExecutionMarketDataPort {
 }
 
 export interface MarketExecutionPolicy {
-  readonly maxOpenPositions: number;
+  readonly maxOpenPositions: number | null;
   readonly hedgingRestricted: boolean;
   readonly spreadMarkupPoints: string;
   readonly adverseSlippagePoints: string;
@@ -187,6 +210,7 @@ export interface MarketExecutionServiceDependencies {
   readonly policy: MarketExecutionPolicyPort;
   readonly clock: Clock;
   readonly createId: () => string;
+  readonly newsWindow?: NewsWindowGuardPort;
 }
 
 export interface AcceptedMarketExecutionPort {
@@ -237,7 +261,11 @@ export interface PendingTriggerPersistencePort {
 export interface PendingTriggerRuntimePort {
   readonly hotState: Pick<
     OrderHotStatePort,
-    "getPendingOrder" | "pendingOrdersForSymbol" | "removePendingOrder" | "addTriggeredOrder"
+    | "getPendingOrder"
+    | "pendingOrdersForSymbol"
+    | "removePendingOrder"
+    | "addTriggeredOrder"
+    | "updateAccountStatus"
   > | null;
   status(): Readonly<{ ready: boolean }>;
   executeAcceptedTickAccountCommand<Result>(
@@ -256,6 +284,7 @@ export interface PendingTriggerServiceDependencies {
   readonly runtime: PendingTriggerRuntimePort;
   readonly persistence: PendingTriggerPersistencePort;
   readonly clock: Clock;
+  readonly newsWindow?: NewsWindowGuardPort;
 }
 
 export interface OrderSymbolRegistryPort {
@@ -269,6 +298,7 @@ export interface OrderServiceDependencies {
   readonly symbolRegistry: OrderSymbolRegistryPort;
   readonly clock: Clock;
   readonly createId: () => string;
+  readonly newsWindow?: NewsWindowGuardPort;
 }
 
 export class OrderPersistenceFailure extends Error {

@@ -758,10 +758,12 @@ BEGIN
 
 Payment invariants:
 - Provider reference uniqueness: (provider, provider_reference) index protects against duplicate invoice mapping.
-- Provider event idempotency: UNIQUE(provider, provider_event_id) ensures one BTCPay webhook event produces at most one state transition.
-- CONFIRMED fulfillment exactly once: Only provider InvoiceSettled → CONFIRMED triggers Challenge/reset fulfillment. InvoiceProcessing (CONFIRMING) must NEVER trigger fulfillment.
-- Missed webhook recovery: Background reconciliation queries BTCPay for stuck payments and missed webhooks, converging idempotently.
-- Restore reconciliation: Post-database-restore procedures must reconcile non-terminal payments with BTCPay before resuming traffic.
+- Provider event idempotency: `UNIQUE(provider, provider_event_id)` ensures one verified Plisio callback fingerprint produces at most one state transition.
+- CONFIRMED fulfillment exactly once: only a bound Plisio `completed` observation may produce `CONFIRMED`; new/pending/pending-internal and client redirects never fulfill.
+- Invoice-family identity: root, parent, child, and switch transaction IDs may converge only on their bound payment; cross-payment reuse fails closed.
+- Missed callback recovery: bounded background reconciliation queries Plisio transaction details/search and converges through the same settlement service.
+- Ambiguous create recovery: `CREATE_UNKNOWN` searches by immutable order number before any create retry.
+- Restore reconciliation: post-database-restore procedures reconcile non-terminal Plisio payments and confirmed-but-unfulfilled checkouts before resuming payment traffic.
 
 81. Payment State Monotonicity
 Late:
@@ -836,7 +838,7 @@ normalize
 unique constraint
 94. Coupon + Affiliate Mutual Exclusion
 One Challenge purchase cannot apply both. Enforce in domain and storage representation.
-$0 coupon checkout creates challenge account immediately with no BTCPay invoice or fake payment record.
+$0 coupon checkout creates challenge account immediately with no Plisio invoice or fake payment record.
 
 95. Affiliate Attribution Integrity
 If no affiliate code at purchase:

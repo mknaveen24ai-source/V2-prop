@@ -16,6 +16,15 @@ export function configureApiApplication(
     origin(origin: string | undefined, callback: (error: Error | null, allow?: boolean) => void) {
       callback(null, credentialedCorsOrigin(origin, config.corsAllowedOrigins));
     },
+    allowedHeaders: [
+      "content-type",
+      "x-csrf-token",
+      "idempotency-key",
+      "x-request-id",
+      "x-correlation-id",
+      "x-admin-reauth-proof",
+      "authorization",
+    ],
   });
   const express = app.getHttpAdapter().getInstance() as {
     set(name: string, value: number | boolean): void;

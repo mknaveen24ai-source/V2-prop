@@ -290,12 +290,16 @@ export interface PaymentSummary {
   paymentId: string;
   checkoutId: string;
   userId: string;
+  provider: string;
+  providerReference: string | null;
   asset: string;
-  network: string;
+  network: string | null;
   expectedAssetQuantity: string | null;
   receivedAssetQuantity: string | null;
+  expectedUsdAmount: string;
+  currency: string;
   providerStatus: string | null;
-  mismatchReason: string | null;
+  reviewReason: string | null;
   status: string;
   createdAt: string;
   updatedAt: string;
@@ -306,12 +310,16 @@ function paymentSummary(value: unknown): PaymentSummary {
     paymentId: str(v["paymentId"], "payment ID"),
     checkoutId: str(v["checkoutId"], "checkout ID"),
     userId: str(v["userId"], "trader ID"),
+    provider: str(v["provider"], "provider"),
+    providerReference: nullable(v["providerReference"], "provider reference"),
     asset: str(v["asset"], "asset"),
-    network: str(v["network"], "network"),
+    network: nullable(v["network"], "network"),
     expectedAssetQuantity: nullableDecimal(v["expectedAssetQuantity"], "expected quantity"),
     receivedAssetQuantity: nullableDecimal(v["receivedAssetQuantity"], "received quantity"),
+    expectedUsdAmount: decimal(v["expectedUsdAmount"], "USD amount"),
+    currency: str(v["currency"], "currency"),
     providerStatus: nullable(v["providerStatus"], "provider status"),
-    mismatchReason: nullable(v["mismatchReason"], "mismatch reason"),
+    reviewReason: nullable(v["reviewReason"], "review reason"),
     status: str(v["status"], "payment status"),
     createdAt: str(v["createdAt"], "created date"),
     updatedAt: str(v["updatedAt"], "updated date"),
@@ -325,9 +333,14 @@ export async function paymentReviews(
   limit = 50,
   offset = 0,
   signal?: AbortSignal,
+  filters: Readonly<{ provider?: string; status?: string; search?: string }> = {},
 ): Promise<PaymentPage> {
+  const query = new URLSearchParams({ limit: String(limit), offset: String(offset) });
+  if (filters.provider !== undefined) query.set("provider", filters.provider);
+  if (filters.status !== undefined) query.set("status", filters.status);
+  if (filters.search !== undefined) query.set("search", filters.search);
   const v = object(
-    await adminClient.request(`${API}/payments/reviews?limit=${limit}&offset=${offset}`, {
+    await adminClient.request(`${API}/payments?${query.toString()}`, {
       authenticated: true,
       signal,
     }),
@@ -346,54 +359,56 @@ export async function paymentReviews(
   };
 }
 export interface PaymentDetail extends PaymentSummary {
-  provider: string;
-  providerReference: string | null;
-  expectedUsdAmount: string;
-  currency: string;
   checkoutStatus: string;
-  orders: { orderId: string; status: string; finalAmount: string; currency: string }[];
+  orders: {
+    orderId: string;
+    status: string;
+    finalAmount: string;
+    currency: string;
+    createdAt: string;
+    completedAt: string | null;
+  }[];
   events: {
     providerEventId: string;
-    eventType: string | null;
     normalizedStatus: string;
-    invoiceId: string | null;
-    originalDeliveryId: string | null;
-    isRedelivery: boolean | null;
-    manuallyMarked: boolean | null;
-    overPaid: boolean | null;
     receivedAt: string;
     processedAt: string | null;
   }[];
-  decision: {
-    decision: string;
-    adminId: string;
-    reason: string;
-    expectedAssetQuantity: string | null;
-    receivedAssetQuantity: string | null;
-    asset: string;
-    network: string | null;
-    createdAt: string;
-  } | null;
-}
-function nullableBool(value: unknown, name: string): boolean | null {
-  return value === null ? null : bool(value, name);
+  invoiceFamily: {
+    transactionId: string;
+    orderId: string;
+    parentTransactionId: string | null;
+    relationship: string;
+    providerStatus: string;
+    sourceAmount: string | null;
+    sourceCurrency: string | null;
+    cryptoAmount: string | null;
+    cryptoCurrency: string | null;
+    receivedAmount: string | null;
+    switchId: string | null;
+    firstSeenAt: string;
+    lastSeenAt: string;
+  }[];
+  reconciliationAttempts: {
+    trigger: string;
+    outcome: string;
+    providerStatus: string | null;
+    errorCode: string | null;
+    startedAt: string;
+    completedAt: string;
+  }[];
 }
 export async function paymentDetail(id: string, signal?: AbortSignal): Promise<PaymentDetail> {
   const v = object(
-    await adminClient.request(`${API}/payments/${encodeURIComponent(id)}/review`, {
+    await adminClient.request(`${API}/payments/${encodeURIComponent(id)}`, {
       authenticated: true,
       signal,
     }),
     "payment review",
   );
-  const d = v["decision"] === null ? null : object(v["decision"], "decision");
-  if (str(v["paymentId"], "payment ID") !== id) throw invalid("payment review");
+  if (str(v["paymentId"], "payment ID") !== id) throw invalid("payment detail");
   return {
     ...paymentSummary(v),
-    provider: str(v["provider"], "provider"),
-    providerReference: nullable(v["providerReference"], "provider reference"),
-    expectedUsdAmount: decimal(v["expectedUsdAmount"], "USD amount"),
-    currency: str(v["currency"], "currency"),
     checkoutStatus: str(v["checkoutStatus"], "checkout status"),
     orders: array(v["orders"], "orders", (value) => {
       const o = object(value, "order");
@@ -402,74 +417,72 @@ export async function paymentDetail(id: string, signal?: AbortSignal): Promise<P
         status: str(o["status"], "order status"),
         finalAmount: decimal(o["finalAmount"], "order amount"),
         currency: str(o["currency"], "order currency"),
+        createdAt: str(o["createdAt"], "order creation date"),
+        completedAt: nullable(o["completedAt"], "order completion date"),
       };
     }),
     events: array(v["events"], "events", (value) => {
       const e = object(value, "event");
       return {
         providerEventId: str(e["providerEventId"], "event ID"),
-        eventType: nullable(e["eventType"], "event type"),
         normalizedStatus: str(e["normalizedStatus"], "event status"),
-        invoiceId: nullable(e["invoiceId"], "invoice ID"),
-        originalDeliveryId: nullable(e["originalDeliveryId"], "delivery ID"),
-        isRedelivery: nullableBool(e["isRedelivery"], "redelivery"),
-        manuallyMarked: nullableBool(e["manuallyMarked"], "manual mark"),
-        overPaid: nullableBool(e["overPaid"], "overpayment"),
         receivedAt: str(e["receivedAt"], "received date"),
         processedAt: nullable(e["processedAt"], "processed date"),
       };
     }),
-    decision:
-      d === null
-        ? null
-        : {
-            decision: str(d["decision"], "decision"),
-            adminId: str(d["adminId"], "admin ID"),
-            reason: str(d["reason"], "decision reason"),
-            expectedAssetQuantity: nullableDecimal(d["expectedAssetQuantity"], "expected quantity"),
-            receivedAssetQuantity: nullableDecimal(d["receivedAssetQuantity"], "received quantity"),
-            asset: str(d["asset"], "asset"),
-            network: nullable(d["network"], "network"),
-            createdAt: str(d["createdAt"], "decision date"),
-          },
-  };
-}
-export interface DecisionResult {
-  paymentId: string;
-  status: string;
-  decision: string;
-  reason: string;
-  decidedAt: string;
-  replayed: boolean;
-  fulfillment?: unknown;
-}
-export async function decidePayment(
-  id: string,
-  action: "approve" | "reject",
-  reason: string,
-): Promise<DecisionResult> {
-  const v = object(
-    await adminClient.request(`${API}/payments/${encodeURIComponent(id)}/${action}`, {
-      method: "POST",
-      json: { reason },
-      authenticated: true,
+    invoiceFamily: array(v["invoiceFamily"], "invoice family", (value) => {
+      const invoice = object(value, "provider invoice");
+      return {
+        transactionId: str(invoice["transactionId"], "transaction ID"),
+        orderId: str(invoice["orderId"], "provider order ID"),
+        parentTransactionId: nullable(invoice["parentTransactionId"], "parent transaction ID"),
+        relationship: str(invoice["relationship"], "invoice relationship"),
+        providerStatus: str(invoice["providerStatus"], "provider status"),
+        sourceAmount: nullableDecimal(invoice["sourceAmount"], "source amount"),
+        sourceCurrency: nullable(invoice["sourceCurrency"], "source currency"),
+        cryptoAmount: nullableDecimal(invoice["cryptoAmount"], "crypto amount"),
+        cryptoCurrency: nullable(invoice["cryptoCurrency"], "crypto currency"),
+        receivedAmount: nullableDecimal(invoice["receivedAmount"], "received amount"),
+        switchId: nullable(invoice["switchId"], "switch ID"),
+        firstSeenAt: str(invoice["firstSeenAt"], "first seen date"),
+        lastSeenAt: str(invoice["lastSeenAt"], "last seen date"),
+      };
     }),
-    "payment decision",
-  );
-  if (
-    str(v["paymentId"], "payment ID") !== id ||
-    str(v["status"], "decision status") !== (action === "approve" ? "CONFIRMED" : "FAILED") ||
-    str(v["decision"], "decision") !== (action === "approve" ? "APPROVED" : "REJECTED")
-  ) {
-    throw invalid("payment decision");
-  }
-  return {
-    paymentId: str(v["paymentId"], "payment ID"),
-    status: str(v["status"], "decision status"),
-    decision: str(v["decision"], "decision"),
-    reason: str(v["reason"], "reason"),
-    decidedAt: str(v["decidedAt"], "decision date"),
-    replayed: bool(v["replayed"], "replay status"),
-    ...(v["fulfillment"] === undefined ? {} : { fulfillment: v["fulfillment"] }),
+    reconciliationAttempts: array(
+      v["reconciliationAttempts"],
+      "reconciliation attempts",
+      (value) => {
+        const attempt = object(value, "reconciliation attempt");
+        return {
+          trigger: str(attempt["trigger"], "attempt trigger"),
+          outcome: str(attempt["outcome"], "attempt outcome"),
+          providerStatus: nullable(attempt["providerStatus"], "provider status"),
+          errorCode: nullable(attempt["errorCode"], "error code"),
+          startedAt: str(attempt["startedAt"], "attempt start"),
+          completedAt: str(attempt["completedAt"], "attempt completion"),
+        };
+      },
+    ),
   };
+}
+export async function reconcilePayment(id: string): Promise<void> {
+  await adminClient.request(`${API}/payments/${encodeURIComponent(id)}/reconcile`, {
+    method: "POST",
+    authenticated: true,
+  });
+}
+
+export async function keepPaymentInManualReview(id: string, reason: string): Promise<void> {
+  await adminClient.request(`${API}/payments/${encodeURIComponent(id)}/manual-review`, {
+    method: "POST",
+    json: { reason },
+    authenticated: true,
+  });
+}
+
+export async function retryPaymentFulfillment(id: string): Promise<void> {
+  await adminClient.request(`${API}/payments/${encodeURIComponent(id)}/retry-fulfillment`, {
+    method: "POST",
+    authenticated: true,
+  });
 }

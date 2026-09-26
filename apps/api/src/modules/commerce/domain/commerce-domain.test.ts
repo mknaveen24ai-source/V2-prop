@@ -41,6 +41,33 @@ describe("Commerce code and Decimal pricing policies", () => {
 });
 
 describe("Challenge product authority", () => {
+  it.each([
+    ["5000.00000000", "10.00000000"],
+    ["10000.00000000", "15.00000000"],
+  ])("accepts Pipzora %s at %s", (accountSize, basePrice) => {
+    expect(
+      buildProductSnapshot(
+        {
+          id: "10000000-0000-4000-8000-000000000001",
+          productVersion: 1,
+          challengeType: "ONE_STEP",
+          accountSize,
+          basePrice,
+          currency: "USD",
+          status: "ACTIVE",
+          modelId: "20000000-0000-4000-8000-000000000001",
+          modelRuleVersionId: "30000000-0000-4000-8000-000000000001",
+        },
+        {
+          challengeModelId: "20000000-0000-4000-8000-000000000001",
+          modelRuleVersionId: "30000000-0000-4000-8000-000000000001",
+          modelId: "PIPZORA_PULSE",
+        },
+        1,
+      ).basePrice,
+    ).toBe(basePrice);
+  });
+
   it.each(["ONE_STEP", "TWO_STEP", "THREE_STEP"] as const)(
     "accepts every canonical size for %s at $1 per $1,000",
     (challengeType) => {
@@ -69,7 +96,7 @@ describe("Challenge product authority", () => {
     ["INACTIVE", "ONE_STEP", "1000", "1", "USD"],
     ["RETIRED", "ONE_STEP", "1000", "1", "USD"],
     ["ACTIVE", "INSTANT_FUNDING", "1000", "1", "USD"],
-    ["ACTIVE", "ONE_STEP", "5000", "5", "USD"],
+    ["ACTIVE", "ONE_STEP", "6000", "6", "USD"],
     ["ACTIVE", "ONE_STEP", "1000", "2", "USD"],
     ["ACTIVE", "ONE_STEP", "1000", "1", "EUR"],
   ])(

@@ -9,7 +9,7 @@ import { paymentDetail as loadPaymentDetail, paymentReviews } from "../lib/admin
 import { fail, installFetch, ok, payment, paymentDetail } from "./fixtures";
 
 const protectedPath = "/api/v1/admin/auth/sessions";
-const paymentAction = `/api/v1/admin/payments/${payment.paymentId}/approve`;
+const paymentAction = `/api/v1/admin/payments/${payment.paymentId}/reconcile`;
 
 function failedResponse(status: number): Response {
   return fail(status, "TEST_ERROR", `HTTP ${status}`);
@@ -55,14 +55,14 @@ describe("admin API client", () => {
     for (const path of [
       "/api/v1/admin/auth/sessions",
       "/api/v1/admin/users?limit=50",
-      "/api/v1/admin/payments/reviews?limit=50&offset=0",
+      "/api/v1/admin/payments?limit=50&offset=0",
     ]) {
       await expect(client.request(path)).resolves.toEqual({});
     }
     expect(sent).toEqual([
       "https://api.example.test/api/v1/admin/auth/sessions",
       "https://api.example.test/api/v1/admin/users?limit=50",
-      "https://api.example.test/api/v1/admin/payments/reviews?limit=50&offset=0",
+      "https://api.example.test/api/v1/admin/payments?limit=50&offset=0",
     ]);
   });
 
@@ -282,7 +282,7 @@ describe("admin API client", () => {
     const fetcher = vi.fn((): Promise<Response> => Promise.reject(new TypeError("Network failed")));
     const client = createAdminApiClient({ fetchImplementation: fetcher });
     await expect(
-      client.request("/api/v1/admin/payments/123/approve", {
+      client.request("/api/v1/admin/payments/123/reconcile", {
         method: "POST",
         json: { reason: "reviewed" },
         authenticated: true,
@@ -335,22 +335,12 @@ describe("payment decimal payloads", () => {
     }
   });
 
-  it.each(malformed)("rejects malformed decision quantities: %s", async (value) => {
-    for (const field of ["expectedAssetQuantity", "receivedAssetQuantity"] as const) {
+  it.each(malformed)("rejects malformed invoice-family quantities: %s", async (value) => {
+    for (const field of ["cryptoAmount", "receivedAmount"] as const) {
       installFetch(() =>
         ok({
           ...paymentDetail,
-          decision: {
-            decision: "APPROVED",
-            adminId: "admin-1",
-            reason: "reviewed",
-            expectedAssetQuantity: "0",
-            receivedAssetQuantity: "0",
-            [field]: value,
-            asset: "BTC",
-            network: "BTC",
-            createdAt: "2026-09-19T12:00:00.000Z",
-          },
+          invoiceFamily: [{ ...paymentDetail.invoiceFamily[0], [field]: value }],
         }),
       );
       await expect(loadPaymentDetail(payment.paymentId)).rejects.toMatchObject({
@@ -359,9 +349,9 @@ describe("payment decimal payloads", () => {
     }
   });
 
-  it("preserves accepted decimals exactly across summary, detail, order, and decision", async () => {
+  it("preserves accepted decimals exactly across summary, detail, order, and invoice family", async () => {
     installFetch((url) =>
-      url.pathname.endsWith("/payments/reviews")
+      url.pathname.endsWith("/payments")
         ? ok({
             items: [
               { ...payment, expectedAssetQuantity: "0.00", receivedAssetQuantity: "16.00000000" },
@@ -374,16 +364,13 @@ describe("payment decimal payloads", () => {
             receivedAssetQuantity: "16.00000000",
             expectedUsdAmount: "123.45678901",
             orders: [{ ...paymentDetail.orders[0], finalAmount: "0" }],
-            decision: {
-              decision: "APPROVED",
-              adminId: "admin-1",
-              reason: "reviewed",
-              expectedAssetQuantity: "0",
-              receivedAssetQuantity: "123.45678901",
-              asset: "BTC",
-              network: "BTC",
-              createdAt: "2026-09-19T12:00:00.000Z",
-            },
+            invoiceFamily: [
+              {
+                ...paymentDetail.invoiceFamily[0],
+                cryptoAmount: "0",
+                receivedAmount: "123.45678901",
+              },
+            ],
           }),
     );
     const page = await paymentReviews();
@@ -397,13 +384,13 @@ describe("payment decimal payloads", () => {
       receivedAssetQuantity: "16.00000000",
       expectedUsdAmount: "123.45678901",
       orders: [{ finalAmount: "0" }],
-      decision: { expectedAssetQuantity: "0", receivedAssetQuantity: "123.45678901" },
+      invoiceFamily: [{ cryptoAmount: "0", receivedAmount: "123.45678901" }],
     });
   });
 
   it("accepts null only for nullable payment quantities", async () => {
     installFetch((url) =>
-      url.pathname.endsWith("/payments/reviews")
+      url.pathname.endsWith("/payments")
         ? ok({
             items: [{ ...payment, expectedAssetQuantity: null, receivedAssetQuantity: null }],
             pagination: { limit: 50, offset: 0, hasMore: false },
@@ -412,16 +399,9 @@ describe("payment decimal payloads", () => {
             ...paymentDetail,
             expectedAssetQuantity: null,
             receivedAssetQuantity: null,
-            decision: {
-              decision: "APPROVED",
-              adminId: "admin-1",
-              reason: "reviewed",
-              expectedAssetQuantity: null,
-              receivedAssetQuantity: null,
-              asset: "BTC",
-              network: "BTC",
-              createdAt: "2026-09-19T12:00:00.000Z",
-            },
+            invoiceFamily: [
+              { ...paymentDetail.invoiceFamily[0], cryptoAmount: null, receivedAmount: null },
+            ],
           }),
     );
     expect((await paymentReviews()).items[0]).toMatchObject({
@@ -431,7 +411,7 @@ describe("payment decimal payloads", () => {
     expect(await loadPaymentDetail(payment.paymentId)).toMatchObject({
       expectedAssetQuantity: null,
       receivedAssetQuantity: null,
-      decision: { expectedAssetQuantity: null, receivedAssetQuantity: null },
+      invoiceFamily: [{ cryptoAmount: null, receivedAmount: null }],
     });
   });
 });

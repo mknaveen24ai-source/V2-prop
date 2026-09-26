@@ -74,9 +74,23 @@ export interface ChallengeProgress {
   }>;
   readonly consistency: Readonly<{
     currentPercent: string | null;
-    requiredMaximumPercent: string;
+    requiredMaximumPercent: string | null;
     compliant: boolean | null;
   }>;
+  readonly qualification: Readonly<{
+    tradingDays: number;
+    minimumTradingDays: number;
+    profitableDays: number;
+    requiredProfitableDays: number;
+    greenDays: number;
+    requiredGreenDays: number;
+    profitableWeeks: number;
+    requiredProfitableWeeks: number;
+    journeyTradingDays: number;
+    journeyMinimumTradingDays: number;
+    specialRuleType: string;
+    precisionScore: number | null;
+  }> | null;
   readonly scalping: Readonly<{
     currentPercent: string | null;
     requiredMaximumPercent: string;
@@ -261,6 +275,10 @@ function parseProgress(value: unknown): ChallengeProgress {
   const progress = record(value);
   const target = recordField(progress, "target");
   const consistency = recordField(progress, "consistency");
+  const qualification =
+    progress["qualification"] === null || progress["qualification"] === undefined
+      ? null
+      : record(progress["qualification"]);
   const scalping = recordField(progress, "scalping");
   const completion = recordField(progress, "completion");
   const holdReasons = completion["holdReasons"];
@@ -281,9 +299,29 @@ function parseProgress(value: unknown): ChallengeProgress {
     }),
     consistency: Object.freeze({
       currentPercent: nullableStringField(consistency, "currentPercent"),
-      requiredMaximumPercent: stringField(consistency, "requiredMaximumPercent"),
+      requiredMaximumPercent: nullableStringField(consistency, "requiredMaximumPercent"),
       compliant: nullableBooleanField(consistency, "compliant"),
     }),
+    qualification:
+      qualification === null
+        ? null
+        : Object.freeze({
+            tradingDays: numberField(qualification, "tradingDays"),
+            minimumTradingDays: numberField(qualification, "minimumTradingDays"),
+            profitableDays: numberField(qualification, "profitableDays"),
+            requiredProfitableDays: numberField(qualification, "requiredProfitableDays"),
+            greenDays: numberField(qualification, "greenDays"),
+            requiredGreenDays: numberField(qualification, "requiredGreenDays"),
+            profitableWeeks: numberField(qualification, "profitableWeeks"),
+            requiredProfitableWeeks: numberField(qualification, "requiredProfitableWeeks"),
+            journeyTradingDays: numberField(qualification, "journeyTradingDays"),
+            journeyMinimumTradingDays: numberField(qualification, "journeyMinimumTradingDays"),
+            specialRuleType: stringField(qualification, "specialRuleType"),
+            precisionScore:
+              qualification["precisionScore"] === null
+                ? null
+                : numberField(recordField(qualification, "precisionScore"), "total"),
+          }),
     scalping: Object.freeze({
       currentPercent: nullableStringField(scalping, "currentPercent"),
       requiredMaximumPercent: stringField(scalping, "requiredMaximumPercent"),

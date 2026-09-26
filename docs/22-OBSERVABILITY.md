@@ -1088,32 +1088,28 @@ rate limits
 timeouts
 reconciliation mismatches
 
-100A. BTCPay Server Operational Metrics
+100A. Plisio Operational Metrics
 
-Concrete metrics for BtcpayServerPaymentProvider:
+Concrete real-data facts for `PlisioPaymentProvider`:
 
-btcpay_invoice_created_total (counter)
-btcpay_invoice_creation_latency_seconds (histogram)
-btcpay_webhook_received_total (counter)
-btcpay_webhook_invalid_signature_total (counter — alert threshold)
-btcpay_webhook_duplicate_total (counter)
-btcpay_invoices_processing_gauge (gauge — CONFIRMING age)
-btcpay_invoices_settled_total (counter)
-btcpay_invoices_expired_total (counter)
-btcpay_provider_error_total (counter by error category)
-btcpay_reconciliation_run_total (counter)
-btcpay_reconciliation_mismatch_total (counter — alert on sustained mismatch)
-btcpay_confirming_age_seconds (histogram — alert on stuck CONFIRMING)
-btcpay_confirmed_to_fulfillment_seconds (histogram)
+- invoices by provider status: new, pending, pending internal, completed, expired, error, cancelled;
+- create-unknown and definitive create failures;
+- callback verification failures and exact redeliveries;
+- invoice-family currency switches;
+- reconciliation recoveries, failures, attempt count, and due backlog;
+- manual-review and late-payment counts;
+- settlement rate, confirming age, and confirmed-to-fulfillment duration;
+- Plisio dependency health based on recent successful evidence, not configuration alone.
 
 Cardinality rule:
 Do not use invoiceId, paymentId, userId, or wallet as unbounded metrics labels.
 Logs may contain safe internal/provider references where permitted.
 
 Alerts:
-- Spike in btcpay_webhook_invalid_signature_total → security alert (webhook signature tampering)
-- Sustained high btcpay_confirming_age_seconds → stuck payment alert
-- btcpay_provider_error_total (UNAVAILABLE) rate > threshold → provider outage
+- spike in Plisio callback verification failures → security/configuration alert;
+- sustained old pending/confirming payments or due reconciliation backlog → stuck-payment alert;
+- create timeout/unknown or provider failure rate over threshold → provider outage alert;
+- confirmed payment with incomplete fulfillment → immediate financial recovery alert.
 
 101. Payment Mismatch Metrics
 

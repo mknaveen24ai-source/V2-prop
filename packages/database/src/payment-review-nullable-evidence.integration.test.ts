@@ -110,8 +110,8 @@ describe("payment review nullable evidence migration", () => {
       );
       expect(historical.rows).toEqual([
         {
-          expected_asset_quantity: "0.00200000",
-          received_asset_quantity: "0.00100000",
+          expected_asset_quantity: "0.002000000000000000",
+          received_asset_quantity: "0.001000000000000000",
         },
       ]);
 

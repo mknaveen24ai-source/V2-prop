@@ -68,17 +68,40 @@ export function buildFundedRuleSnapshot(facts: FundedRuleSnapshotFacts): JsonObj
     fundedMode: facts.mode,
     staticDrawdownPct: FUNDED_STATIC_DRAWDOWN_PCT,
     staticDrawdownReference:
-      facts.mode === "NON_SCALING"
+      facts.mode === "NON_SCALING" || facts.mode === "UNIVERSAL"
         ? "ORIGINAL_FUNDED_STARTING_BALANCE"
         : "CURRENT_APPROVED_SCALING_BASELINE",
     staticDrawdownFloor: fundedStaticFloor(referenceBaseline),
   };
 
-  if (facts.mode === "NON_SCALING") {
+  if (facts.mode === "NON_SCALING" || facts.mode === "UNIVERSAL") {
     return Object.freeze({
       ...common,
-      profitSplitTraderPct: "100.00000000",
-      profitSplitFirmPct: "0.00000000",
+      ...(facts.mode === "UNIVERSAL"
+        ? {
+            payoutSchedule: "ROLLING_7_DAY",
+            payoutSplitSequence: Object.freeze([
+              "70.00000000",
+              "80.00000000",
+              "90.00000000",
+              "100.00000000",
+            ]),
+            inactivityDays: 30,
+            eaBotsAllowed: false,
+            overnightAllowed: true,
+            weekendAllowed: true,
+            dailyLossRule: null,
+            trailingLossRule: null,
+            profitTarget: null,
+            maximumDurationDays: null,
+            consistencyRule: null,
+            paidResetAllowed: false,
+            minimumTradingDays: 0,
+          }
+        : {
+            profitSplitTraderPct: "100.00000000",
+            profitSplitFirmPct: "0.00000000",
+          }),
       minimumPayout: "50.00000000",
     });
   }
@@ -125,7 +148,7 @@ export function assertFundedRuleSnapshot(
     throw fundedError("FUNDED_RULE_SNAPSHOT_INVALID", "Funded static drawdown floor is invalid");
   }
   const expectedReference =
-    expectedMode === "NON_SCALING"
+    expectedMode === "NON_SCALING" || expectedMode === "UNIVERSAL"
       ? "ORIGINAL_FUNDED_STARTING_BALANCE"
       : "CURRENT_APPROVED_SCALING_BASELINE";
   if (snapshot["staticDrawdownReference"] !== expectedReference) {
@@ -138,7 +161,7 @@ export function assertFundedRuleSnapshot(
     ...(expectedMode === "SCALING" ? { currentScaleLevel: 0 } : {}),
   });
   for (const field of Object.keys(expected)) {
-    if (snapshot[field] !== expected[field]) {
+    if (JSON.stringify(snapshot[field]) !== JSON.stringify(expected[field])) {
       throw fundedError("FUNDED_RULE_SNAPSHOT_INVALID", `Funded rule snapshot ${field} is invalid`);
     }
   }

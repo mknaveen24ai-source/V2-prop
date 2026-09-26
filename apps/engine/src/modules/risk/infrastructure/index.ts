@@ -1,4 +1,8 @@
 export { ConfiguredBrokerCalendar } from "./configured-broker-calendar.js";
+export { UtcEvaluationCalendar } from "./configured-broker-calendar.js";
+export { DrizzleActiveChallengeRuleProvider } from "./drizzle-active-challenge-rule-provider.js";
+export { DrizzleFundedStaticRiskPersistence } from "./drizzle-funded-static-risk-persistence.js";
+export { DrizzleCompetitionRiskPersistence } from "./drizzle-competition-risk-persistence.js";
 export {
   DrizzleChallengeRiskPersistence,
   claimChallengeTerminalBreachInTransaction,

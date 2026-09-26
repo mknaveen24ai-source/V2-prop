@@ -93,10 +93,8 @@ export function riskFloor(reference: string, rulePercent: string): string {
   );
 }
 
-export function dailyReference(eodBalance: string, eodEquity: string): string {
-  const balance = decimalFromString(eodBalance);
-  const equity = decimalFromString(eodEquity);
-  return decimalToString(balance.greaterThanOrEqualTo(equity) ? balance : equity);
+export function dailyReference(closedBalance: string): string {
+  return decimalToString(decimalFromString(closedBalance));
 }
 
 export function terminalRiskBreachKey(tradingAccountId: string, lifecycleVersion: bigint): string {

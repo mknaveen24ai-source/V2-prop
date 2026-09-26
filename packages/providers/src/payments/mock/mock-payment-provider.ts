@@ -2,30 +2,26 @@ import { createHmac } from "node:crypto";
 import {
   PaymentProviderError,
   type CreatePaymentInvoiceInput,
-  type InvoicePaymentMethod,
+  type PaymentCallbackEvent,
   type PaymentInvoice,
   type PaymentProvider,
-  type PaymentWebhookEvent,
+  type SupportedPaymentCurrency,
 } from "../payment-provider.js";
-import { verifyBtcPayWebhook } from "../btcpay/btcpay-webhook.js";
+import { verifyPlisioCallback } from "../plisio/plisio-callback.js";
 
 export interface MockPaymentProviderOptions {
-  readonly storeId?: string;
-  readonly webhookSecret?: string;
+  readonly apiKey?: string;
 }
 
 export class MockPaymentProvider implements PaymentProvider {
-  readonly storeId: string;
-  readonly webhookSecret: string;
+  readonly apiKey: string;
   readonly createInputs: CreatePaymentInvoiceInput[] = [];
   private readonly invoices = new Map<string, PaymentInvoice>();
-  private readonly methods = new Map<string, readonly InvoicePaymentMethod[]>();
   private nextCreateError: PaymentProviderError | null = null;
   private nextGetError: PaymentProviderError | null = null;
 
   constructor(options: MockPaymentProviderOptions = {}) {
-    this.storeId = options.storeId ?? "mock-store";
-    this.webhookSecret = options.webhookSecret ?? "mock-webhook-secret";
+    this.apiKey = options.apiKey ?? "mock-plisio-secret";
   }
 
   createInvoice(input: CreatePaymentInvoiceInput): Promise<PaymentInvoice> {
@@ -35,71 +31,72 @@ export class MockPaymentProvider implements PaymentProvider {
     this.createInputs.push(input);
     const value: PaymentInvoice = Object.freeze({
       id: `mock-${input.orderId}`,
-      storeId: this.storeId,
       orderId: input.orderId,
       amount: input.amount,
       currency: input.currency,
-      status: "New",
-      additionalStatus: null,
-      checkoutLink: `https://payments.example.test/i/mock-${input.orderId}`,
+      status: "new",
+      checkoutLink: `https://payments.example.test/invoice/mock-${input.orderId}`,
       expiresAt: new Date("2030-01-01T00:00:00.000Z"),
-      manuallyMarked: false,
+      createdAt: new Date("2029-12-31T23:45:00.000Z"),
+      cryptoAmount: "0.001",
+      cryptoCurrency: "BTC",
+      receivedAmount: "0",
+      confirmations: 0,
+      parentId: null,
+      childIds: Object.freeze([]),
+      switchId: null,
     });
     this.invoices.set(value.id, value);
-    this.methods.set(
-      value.id,
-      Object.freeze([
-        Object.freeze({ paymentMethodId: input.providerPaymentMethodId, due: "1", paid: "0" }),
-      ]),
-    );
     return Promise.resolve(value);
   }
 
-  getInvoice(invoiceId: string): Promise<PaymentInvoice> {
+  getInvoice(transactionId: string): Promise<PaymentInvoice> {
     const error = this.nextGetError;
     this.nextGetError = null;
     if (error !== null) return Promise.reject(error);
-    const value = this.invoices.get(invoiceId);
+    const value = this.invoices.get(transactionId);
     return value === undefined
       ? Promise.reject(
           new PaymentProviderError(
             "PAYMENT_PROVIDER_NOT_FOUND",
-            "Mock invoice was not found",
+            "Mock transaction was not found",
             false,
           ),
         )
       : Promise.resolve(value);
   }
 
-  getInvoicePaymentMethods(invoiceId: string): Promise<readonly InvoicePaymentMethod[]> {
-    const value = this.methods.get(invoiceId);
-    return value === undefined
-      ? Promise.reject(
-          new PaymentProviderError(
-            "PAYMENT_PROVIDER_NOT_FOUND",
-            "Mock invoice payment methods were not found",
-            false,
-          ),
-        )
-      : Promise.resolve(value);
-  }
-
-  findInvoicesByOrderId(orderId: string): Promise<readonly PaymentInvoice[]> {
+  findInvoiceByOrderNumber(orderId: string): Promise<PaymentInvoice | null> {
     return Promise.resolve(
-      Object.freeze([...this.invoices.values()].filter((value) => value.orderId === orderId)),
+      [...this.invoices.values()].find((value) => value.orderId === orderId) ?? null,
     );
   }
 
-  verifyWebhook(rawBody: Buffer, signature: string | undefined): PaymentWebhookEvent {
-    return verifyBtcPayWebhook(rawBody, signature, this.webhookSecret);
+  listSupportedCurrencies(): Promise<readonly SupportedPaymentCurrency[]> {
+    return Promise.resolve(
+      Object.freeze([
+        Object.freeze({
+          id: "BTC",
+          name: "Bitcoin",
+          hidden: false,
+          maintenance: false,
+          minimum: "0.0001",
+          precision: 8,
+        }),
+      ]),
+    );
   }
 
-  putInvoice(value: PaymentInvoice, methods: readonly InvoicePaymentMethod[] = []): void {
+  verifyCallback(rawBody: Buffer): PaymentCallbackEvent {
+    return verifyPlisioCallback(rawBody, this.apiKey);
+  }
+
+  normalizeStatus(status: string): string {
+    return status.trim().toLowerCase().replaceAll("_", " ");
+  }
+
+  putInvoice(value: PaymentInvoice): void {
     this.invoices.set(value.id, Object.freeze({ ...value }));
-    this.methods.set(
-      value.id,
-      Object.freeze(methods.map((method) => Object.freeze({ ...method }))),
-    );
   }
 
   failNextCreate(error: PaymentProviderError): void {
@@ -110,7 +107,10 @@ export class MockPaymentProvider implements PaymentProvider {
     this.nextGetError = error;
   }
 
-  signature(rawBody: Buffer): string {
-    return `sha256=${createHmac("sha256", this.webhookSecret).update(rawBody).digest("hex")}`;
+  callbackBody(payload: Readonly<Record<string, unknown>>): Buffer {
+    const verifyHash = createHmac("sha1", this.apiKey)
+      .update(JSON.stringify(payload))
+      .digest("hex");
+    return Buffer.from(JSON.stringify({ ...payload, verify_hash: verifyHash }));
   }
 }

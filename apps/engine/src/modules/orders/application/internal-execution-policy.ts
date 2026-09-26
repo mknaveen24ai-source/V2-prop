@@ -1,4 +1,8 @@
 import { decimalFromString, type DecimalValue } from "@propfirm/shared/decimal";
+import {
+  assertCompetitionRuleSnapshot,
+  type CompetitionRuleSnapshot,
+} from "@propfirm/shared/competitions";
 import type {
   HydratedExecutableOrder,
   HydratedTradingAccount,
@@ -61,7 +65,6 @@ export interface InternalExecutionConfiguration {
   readonly spreadMarkupPoints: string;
   readonly adverseSlippagePoints: string;
   readonly commission: string;
-  readonly maxOpenPositions: number;
 }
 
 /** Applies the one authoritative rounding step at the numeric(24,8) boundary. */
@@ -87,9 +90,19 @@ export class InternalExecutionPolicy implements MarketExecutionPolicyPort {
       if (account.currency !== "USD" || account.status !== "ACTIVE")
         throw new Error("Account cannot execute");
       const specification = symbolSpecification(order.symbol);
+      const competitionRules =
+        account.purpose === "COMPETITION"
+          ? assertCompetitionRuleSnapshot(account.ruleSnapshot as CompetitionRuleSnapshot)
+          : null;
+      if (competitionRules !== null && !competitionRules.allowedSymbols.includes(order.symbol)) {
+        throw new Error("Symbol is not enabled for this competition");
+      }
       validatedQuote(quote, order.symbol);
       const volume = amount(order.requestedVolume);
       if (!volume.greaterThan(0)) throw new Error("Volume must be positive");
+      if (competitionRules !== null && volume.greaterThan(amount(competitionRules.maxLotSize))) {
+        throw new Error("Volume exceeds competition limit");
+      }
       const pricing = calculateExecutionPricing({
         providerBid: quote.bid,
         providerAsk: quote.ask,
@@ -108,17 +121,23 @@ export class InternalExecutionPolicy implements MarketExecutionPolicyPort {
       const usd = convertToUsd(notional, specification.notionalCurrency, (symbol) =>
         symbol === order.symbol ? quote : this.marketData.requireTradableQuote(symbol),
       );
-      const requiredMargin = quantizeRequiredMargin(usd.dividedBy(specification.leverage));
+      const leverage =
+        competitionRules === null
+          ? new MarginDecimal(specification.leverage.toString())
+          : amount(
+              competitionRules.leverageByAssetClass[specification.assetClass] ??
+                (() => {
+                  throw new Error("Competition leverage is unavailable for asset class");
+                })(),
+            );
+      const requiredMargin = quantizeRequiredMargin(usd.dividedBy(leverage));
       if (!amount(requiredMargin).greaterThan(0)) throw new Error("Margin must be positive");
       return {
         available: true,
         policy: {
           ...this.configuration,
-          maxOpenPositions:
-            account.purpose === "CHALLENGE"
-              ? Math.min(10, this.configuration.maxOpenPositions)
-              : this.configuration.maxOpenPositions,
-          hedgingRestricted: account.purpose === "CHALLENGE",
+          maxOpenPositions: competitionRules?.maxOpenPositions ?? null,
+          hedgingRestricted: competitionRules !== null && !competitionRules.hedgingAllowed,
           requiredMargin,
         },
       };

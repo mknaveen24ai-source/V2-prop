@@ -8,12 +8,11 @@ import type {
   TradingAccountId,
   UserId,
 } from "@propfirm/contracts/ids";
-import type { JsonObject } from "@propfirm/contracts/api";
+import type { JsonObject, JsonValue } from "@propfirm/contracts/api";
 import type { Clock } from "@propfirm/shared/time";
 import {
   assertResetEligible,
   challengeError,
-  deadlineFrom,
   displayNumberNamespace,
   formatPublicAccountId,
   phaseCount,
@@ -39,6 +38,10 @@ function asId<Id extends string>(value: string): Id {
   return value as Id;
 }
 
+function isJsonObject(value: JsonValue): value is JsonObject {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
 function fingerprint(value: JsonObject): string {
   return createHash("sha256").update(JSON.stringify(value)).digest("hex");
 }
@@ -51,6 +54,7 @@ function requireText(value: string, field: string): void {
 
 export interface AuthorizedChallengeCreationSpec {
   readonly orderId: ChallengeOrderId;
+  readonly orderItemId?: string;
   readonly orderStatus: string;
   readonly userId: UserId;
   readonly challengeType: ChallengeType;
@@ -58,6 +62,9 @@ export interface AuthorizedChallengeCreationSpec {
   readonly productVersion: number;
   readonly ruleSnapshot: JsonObject;
   readonly ruleSnapshotVersion: number;
+  readonly challengeModelId?: string;
+  readonly modelId?: string;
+  readonly modelRuleVersionId?: string;
 }
 
 export interface PreparedChallengeCreationContext {
@@ -126,8 +133,7 @@ export class CreateChallengeUseCase {
     }
 
     const context = preparedContext ?? (await this.prepareCreationContext());
-    const startedAt = context.startedAt;
-    const deadlineAt = deadlineFrom(startedAt);
+    const createdAt = context.startedAt;
     const brokerTradingDay = context.brokerTradingDay;
     const challengeId = asId<ChallengeId>(this.ids.generate());
     const phaseId = asId<ChallengePhaseId>(this.ids.generate());
@@ -137,6 +143,7 @@ export class CreateChallengeUseCase {
     return {
       challengeId,
       orderId: spec.orderId,
+      ...(spec.orderItemId === undefined ? {} : { orderItemId: spec.orderItemId }),
       userId: spec.userId,
       challengeType: spec.challengeType,
       accountSize: spec.accountSize,
@@ -146,9 +153,13 @@ export class CreateChallengeUseCase {
       phaseId,
       attemptId,
       tradingAccountId,
-      createdAt: startedAt,
-      deadlineAt,
-      profitTargetPct: phaseTarget(spec.challengeType, 1),
+      createdAt,
+      deadlineAt: null,
+      profitTargetPct: this.phaseTargetForSpec(spec, 1),
+      ...(spec.challengeModelId === undefined ? {} : { challengeModelId: spec.challengeModelId }),
+      ...(spec.modelRuleVersionId === undefined
+        ? {}
+        : { modelRuleVersionId: spec.modelRuleVersionId }),
       displayNumberNamespace: displayNumberNamespace(spec.challengeType),
       publicIdForBaseNumber: (base) => formatPublicAccountId(spec.challengeType, 1, base),
       bootstrap: async (transaction, result) =>
@@ -159,9 +170,22 @@ export class CreateChallengeUseCase {
           ruleSnapshot: spec.ruleSnapshot,
           ruleSnapshotVersion: spec.ruleSnapshotVersion,
           brokerTradingDay,
-          activatedAt: startedAt,
+          activatedAt: createdAt,
         }),
     };
+  }
+
+  private phaseTargetForSpec(spec: AuthorizedChallengeCreationSpec, phaseNumber: number): string {
+    const phases = spec.ruleSnapshot["phases"];
+    if (Array.isArray(phases)) {
+      const phaseRule = (phases as readonly JsonValue[]).find(
+        (value): value is JsonObject => isJsonObject(value) && value["phaseNumber"] === phaseNumber,
+      );
+      const target = phaseRule?.["profitTargetPercent"];
+      if (typeof target === "string") return target;
+      throw challengeError("STATE_CONFLICT", "Canonical phase rule is incomplete");
+    }
+    return phaseTarget(spec.challengeType, phaseNumber);
   }
 }
 
@@ -245,16 +269,19 @@ export class SubmitChallengeReviewUseCase {
           nextPhaseNumber,
           current.basePublicNumber,
         );
-        const deadlineAt = deadlineFrom(reviewedAt);
         return {
           phaseId,
           attemptId,
           tradingAccountId,
           phaseNumber: nextPhaseNumber,
-          profitTargetPct: phaseTarget(current.challengeType, nextPhaseNumber),
+          profitTargetPct: this.phaseTargetForSnapshot(
+            current.ruleSnapshot,
+            current.challengeType,
+            nextPhaseNumber,
+          ),
           publicAccountId,
-          startedAt: reviewedAt,
-          deadlineAt,
+          startedAt: null,
+          deadlineAt: null,
           bootstrap: async (transaction, result) =>
             this.riskBootstrap.bootstrap(transaction, {
               tradingAccountId: result.tradingAccountId,
@@ -268,6 +295,23 @@ export class SubmitChallengeReviewUseCase {
         };
       },
     });
+  }
+
+  private phaseTargetForSnapshot(
+    snapshot: JsonObject,
+    challengeType: ChallengeType,
+    phaseNumber: number,
+  ): string {
+    const phases = snapshot["phases"];
+    if (Array.isArray(phases)) {
+      const found = (phases as readonly JsonValue[]).find(
+        (value): value is JsonObject => isJsonObject(value) && value["phaseNumber"] === phaseNumber,
+      );
+      const target = found?.["profitTargetPercent"];
+      if (typeof target === "string") return target;
+      throw challengeError("STATE_CONFLICT", "Canonical next-phase rule is incomplete");
+    }
+    return phaseTarget(challengeType, phaseNumber);
   }
 }
 
@@ -323,8 +367,8 @@ export class ApplyAuthorizedChallengeResetUseCase {
             failed.basePublicNumber,
             attemptNumber,
           ),
-          startedAt: appliedAt,
-          deadlineAt: deadlineFrom(appliedAt),
+          startedAt: null,
+          deadlineAt: null,
           authorizationId: input.authorizationId,
           bootstrap: async (transaction, result) =>
             this.riskBootstrap.bootstrap(transaction, {

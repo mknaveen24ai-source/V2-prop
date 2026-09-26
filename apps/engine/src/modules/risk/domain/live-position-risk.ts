@@ -130,6 +130,33 @@ export function calculatePositionFloatingPnl(
   );
 }
 
+export function calculatePlannedLossAtStop(
+  position: Pick<HydratedPosition, "symbol" | "side" | "openVolume" | "entryPrice">,
+  stopLoss: string,
+  resolveQuote: (symbol: string) => AuthoritativeRiskQuote,
+): string {
+  const entry = amount(position.entryPrice, "position.entryPrice");
+  const stop = amount(stopLoss, "position.stopLoss");
+  const protectsLoss = position.side === "BUY" ? stop.lessThan(entry) : stop.greaterThan(entry);
+  if (!protectsLoss) {
+    throw new LiveRiskCalculationError(
+      "INVALID_POSITION",
+      "Configured stop loss must protect the loss side of the entry",
+    );
+  }
+  const pnl = calculatePositionFloatingPnl(position, (symbol) =>
+    symbol === position.symbol ? { symbol, bid: stopLoss, ask: stopLoss } : resolveQuote(symbol),
+  );
+  const loss = decimalFromString(pnl).negated();
+  if (!loss.isPositive()) {
+    throw new LiveRiskCalculationError(
+      "INVALID_POSITION",
+      "Configured stop loss has no planned loss",
+    );
+  }
+  return decimalToString(loss);
+}
+
 export function calculateLiveAccountRisk(
   account: Pick<HydratedTradingAccount, "balance" | "positions">,
   resolveQuote: (symbol: string) => AuthoritativeRiskQuote,
@@ -151,7 +178,13 @@ export function calculateLiveAccountRisk(
         `Opening required margin is invalid for position ${position.id}`,
       );
     }
-    usedMargin = usedMargin.plus(requiredMargin);
+    const remainingFraction =
+      position.initialVolume === undefined
+        ? amount("1", "position.remainingFraction")
+        : amount(position.openVolume, "position.openVolume").dividedBy(
+            amount(position.initialVolume, "position.initialVolume"),
+          );
+    usedMargin = usedMargin.plus(requiredMargin.times(remainingFraction));
   }
   const equity = amount(account.balance, "account.balance").plus(floatingPnl);
   return Object.freeze({

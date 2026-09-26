@@ -22,3 +22,8 @@ export {
   type NewKycReview,
 } from "./kyc-reviews.js";
 export { kycSubmissions, type KycSubmission, type NewKycSubmission } from "./kyc-submissions.js";
+export {
+  kycDocumentAccessTokens,
+  type KycDocumentAccessToken,
+  type NewKycDocumentAccessToken,
+} from "./kyc-document-access-tokens.js";

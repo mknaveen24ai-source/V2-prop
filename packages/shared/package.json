@@ -12,6 +12,18 @@
       "types": "./dist/auth/index.d.ts",
       "default": "./dist/auth/index.js"
     },
+    "./auth-email": {
+      "types": "./dist/auth-email/index.d.ts",
+      "default": "./dist/auth-email/index.js"
+    },
+    "./challenge-products": {
+      "types": "./dist/challenge-products/index.d.ts",
+      "default": "./dist/challenge-products/index.js"
+    },
+    "./competitions": {
+      "types": "./dist/competitions/index.d.ts",
+      "default": "./dist/competitions/index.js"
+    },
     "./decimal": {
       "types": "./dist/decimal/index.d.ts",
       "default": "./dist/decimal/index.js"

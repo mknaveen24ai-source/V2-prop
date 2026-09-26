@@ -27,12 +27,12 @@ const forex = {
 
 describe("Challenge news restrictions", () => {
   it.each([
-    [-300_001, "NOT_RESTRICTED"],
-    [-300_000, "RESTRICTED"],
+    [-180_001, "NOT_RESTRICTED"],
+    [-180_000, "RESTRICTED"],
     [0, "RESTRICTED"],
-    [300_000, "RESTRICTED"],
-    [300_001, "NOT_RESTRICTED"],
-  ] as const)("uses the inclusive five-minute window at %i", (offset, expected) => {
+    [180_000, "RESTRICTED"],
+    [180_001, "NOT_RESTRICTED"],
+  ] as const)("uses the inclusive three-minute window at %i", (offset, expected) => {
     expect(
       evaluateNewsRestriction({
         calendarAvailable: true,
@@ -99,6 +99,7 @@ describe("Challenge news restrictions", () => {
       "CANCEL_PENDING",
       "PENDING_EXECUTION",
       "AUTOMATIC_SL_TP",
+      "NEWS_WINDOW_ONSET",
     ]);
     expect(NEWS_ACTION_TYPES).not.toContain("MODIFY_PENDING");
   });

@@ -8,8 +8,17 @@ import { useResource } from "../hooks/use-resource";
 export function PaymentReviewsRoute() {
   const [limit, setLimit] = useState(50);
   const [offset, setOffset] = useState(0);
+  const [provider, setProvider] = useState("");
+  const [status, setStatus] = useState("");
+  const [search, setSearch] = useState("");
+  const [filters, setFilters] = useState<
+    Readonly<{ provider?: string; status?: string; search?: string }>
+  >({});
   const resource = useResource(
-    useCallback((signal: AbortSignal) => paymentReviews(limit, offset, signal), [limit, offset]),
+    useCallback(
+      (signal: AbortSignal) => paymentReviews(limit, offset, signal, filters),
+      [filters, limit, offset],
+    ),
   );
   const pagination = resource.data?.pagination;
   return (
@@ -17,11 +26,10 @@ export function PaymentReviewsRoute() {
       <div className="flex flex-wrap items-end justify-between gap-4">
         <div>
           <p className="text-sm font-medium text-foreground-secondary">Payment operations</p>
-          <h1 className="mt-1 text-2xl font-semibold tracking-tight sm:text-3xl">
-            Payment reviews
-          </h1>
+          <h1 className="mt-1 text-2xl font-semibold tracking-tight sm:text-3xl">Payment ledger</h1>
           <p className="mt-2 text-sm text-muted-foreground">
-            Mismatched settlements awaiting an explicit review decision.
+            Search provider evidence, reconciliation state, and fulfillment outcomes. No action here
+            can mark an unconfirmed payment as paid.
           </p>
         </div>
         <div className="space-y-2">
@@ -43,6 +51,60 @@ export function PaymentReviewsRoute() {
           </select>
         </div>
       </div>
+      <form
+        className="grid gap-3 rounded-lg border border-border bg-card p-4 sm:grid-cols-4"
+        onSubmit={(event) => {
+          event.preventDefault();
+          setOffset(0);
+          setFilters({
+            ...(provider === "" ? {} : { provider }),
+            ...(status === "" ? {} : { status }),
+            ...(search.trim() === "" ? {} : { search: search.trim() }),
+          });
+        }}
+      >
+        <label className="space-y-2 text-sm font-medium">
+          <span>Provider</span>
+          <select
+            className="admin-select w-full"
+            value={provider}
+            onChange={(event) => setProvider(event.target.value)}
+          >
+            <option value="">All providers</option>
+            <option value="PLISIO">Plisio</option>
+            <option value="BTCPAY_SERVER">BTCPay (historical)</option>
+          </select>
+        </label>
+        <label className="space-y-2 text-sm font-medium">
+          <span>Status</span>
+          <select
+            className="admin-select w-full"
+            value={status}
+            onChange={(event) => setStatus(event.target.value)}
+          >
+            <option value="">All statuses</option>
+            <option value="CREATE_UNKNOWN">Create unknown</option>
+            <option value="AWAITING_PAYMENT">Awaiting payment</option>
+            <option value="CONFIRMING">Confirming</option>
+            <option value="CONFIRMED">Confirmed</option>
+            <option value="MISMATCH_REVIEW">Mismatch review</option>
+            <option value="MANUAL_REVIEW">Manual review</option>
+            <option value="EXPIRED">Expired</option>
+            <option value="FAILED">Failed</option>
+          </select>
+        </label>
+        <label className="space-y-2 text-sm font-medium sm:col-span-2">
+          <span>Payment, provider, or trader ID</span>
+          <div className="flex gap-2">
+            <input
+              className="admin-input min-w-0 flex-1"
+              value={search}
+              onChange={(event) => setSearch(event.target.value)}
+            />
+            <Button type="submit">Search</Button>
+          </div>
+        </label>
+      </form>
       <ResourcePanel loading={resource.loading} error={resource.error} onRetry={resource.reload}>
         {resource.data?.items.length ? (
           <div className="admin-table-wrap rounded-lg border border-border bg-card">
@@ -51,9 +113,9 @@ export function PaymentReviewsRoute() {
                 <tr>
                   <th scope="col">Payment ID</th>
                   <th scope="col">Trader ID</th>
-                  <th scope="col">Mismatch</th>
-                  <th scope="col">Expected</th>
-                  <th scope="col">Received</th>
+                  <th scope="col">Provider</th>
+                  <th scope="col">Amount</th>
+                  <th scope="col">Review reason</th>
                   <th scope="col">Status</th>
                   <th scope="col">Updated</th>
                 </tr>
@@ -70,13 +132,16 @@ export function PaymentReviewsRoute() {
                       </Link>
                     </td>
                     <td className="admin-break max-w-48 font-mono text-xs">{item.userId}</td>
-                    <td>{item.mismatchReason ?? "Not provided"}</td>
-                    <td className="font-mono text-xs">
-                      {item.expectedAssetQuantity ?? "—"} {item.asset}
+                    <td>
+                      <div className="font-medium">{item.provider}</div>
+                      <div className="admin-break max-w-44 font-mono text-xs text-muted-foreground">
+                        {item.providerReference ?? "Not bound"}
+                      </div>
                     </td>
                     <td className="font-mono text-xs">
-                      {item.receivedAssetQuantity ?? "—"} {item.asset}
+                      {item.expectedUsdAmount} {item.currency}
                     </td>
+                    <td>{item.reviewReason ?? "—"}</td>
                     <td>
                       <Status value={item.status} />
                     </td>
@@ -90,14 +155,14 @@ export function PaymentReviewsRoute() {
           </div>
         ) : (
           <p className="rounded-lg border border-border bg-card p-6 text-sm text-muted-foreground">
-            No payment reviews on this page.
+            No payments match these filters.
           </p>
         )}
       </ResourcePanel>
       {pagination && (
         <div className="flex flex-wrap items-center justify-between gap-3">
           <p className="text-sm text-foreground-secondary">
-            Offset {pagination.offset}. Showing up to {pagination.limit} reviews.
+            Offset {pagination.offset}. Showing up to {pagination.limit} payments.
           </p>
           <div className="flex gap-2">
             <Button

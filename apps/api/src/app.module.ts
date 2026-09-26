@@ -10,6 +10,14 @@ import { SupportModule } from "./modules/support/support.module.js";
 import { UsersModule } from "./modules/users/users.module.js";
 import { RealtimeAuthModule } from "./modules/realtime/realtime-auth.module.js";
 import { TradingModule } from "./modules/trading/trading.module.js";
+import { ComplianceModule } from "./modules/compliance/compliance.module.js";
+import { FundedModule } from "./modules/funded/funded.module.js";
+import { PayoutsModule } from "./modules/payouts/payouts.module.js";
+import { AdminInsightsModule } from "./modules/admin-insights/admin-insights.module.js";
+import { AdminGovernanceModule } from "./modules/admin-governance/admin-governance.module.js";
+import { CompetitionModule } from "./modules/competitions/competition.module.js";
+import { AdminSystemHealthModule } from "./modules/admin-system-health/admin-system-health.module.js";
+import { AccountOperationsModule } from "./modules/account-operations/account-operations.module.js";
 
 @Module({
   imports: [
@@ -21,6 +29,14 @@ import { TradingModule } from "./modules/trading/trading.module.js";
     UsersModule,
     RealtimeAuthModule,
     TradingModule,
+    ComplianceModule,
+    FundedModule,
+    PayoutsModule,
+    AdminInsightsModule,
+    AdminGovernanceModule,
+    CompetitionModule,
+    AdminSystemHealthModule,
+    AccountOperationsModule,
   ],
   providers: [{ provide: APP_FILTER, useClass: ApiErrorFilter }],
 })

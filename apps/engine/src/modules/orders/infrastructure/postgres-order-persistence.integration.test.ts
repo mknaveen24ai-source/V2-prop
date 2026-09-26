@@ -705,4 +705,70 @@ describe("Day 31 order persistence against PostgreSQL", () => {
       await restarted.stop();
     }
   });
+
+  it("atomically cancels every outstanding order for a terminal breach", async () => {
+    const ids = {
+      pending: randomUUID(),
+      accepted: randomUUID(),
+      triggered: randomUUID(),
+      filled: randomUUID(),
+      otherAccount: randomUUID(),
+    };
+    for (const [status, id] of [
+      ["PENDING", ids.pending],
+      ["ACCEPTED", ids.accepted],
+      ["TRIGGERED", ids.triggered],
+      ["FILLED", ids.filled],
+    ] as const) {
+      await testDatabase.client.query(
+        `INSERT INTO orders
+           (id,trading_account_id,client_command_id,order_type,side,symbol,requested_volume,
+            requested_price,status,created_at,version)
+         VALUES ($1,$2,$3,'LIMIT','BUY','NAS100','1','19900',$4,$5,0)`,
+        [id, accountId, randomUUID(), status, NOW],
+      );
+    }
+    await testDatabase.client.query(
+      `INSERT INTO orders
+         (id,trading_account_id,client_command_id,order_type,side,symbol,requested_volume,
+          requested_price,status,created_at,version)
+       VALUES ($1,$2,$3,'LIMIT','BUY','NAS100','1','19900','PENDING',$4,0)`,
+      [ids.otherAccount, secondAccountId, randomUUID(), NOW],
+    );
+
+    const cancelledAt = new Date("2026-09-05T12:01:00.000Z");
+    const persistence = new PostgresOrderPersistence(testDatabase.client);
+    await expect(
+      persistence.cancelOutstandingForTerminalBreach(accountId, cancelledAt),
+    ).resolves.toEqual(
+      [
+        { id: ids.accepted, previousStatus: "ACCEPTED" },
+        { id: ids.pending, previousStatus: "PENDING" },
+        { id: ids.triggered, previousStatus: "TRIGGERED" },
+      ].sort((left, right) => left.id.localeCompare(right.id)),
+    );
+    await expect(
+      persistence.cancelOutstandingForTerminalBreach(accountId, cancelledAt),
+    ).resolves.toEqual([]);
+
+    const state = await testDatabase.client.query<
+      { id: string; status: string; cancelled_at: Date | null; version: string } & Record<
+        string,
+        unknown
+      >
+    >(
+      `SELECT id,status,cancelled_at,version::text FROM orders
+        WHERE id=ANY($1::uuid[]) ORDER BY id`,
+      [Object.values(ids)],
+    );
+    expect(state.rows).toEqual(
+      [
+        { id: ids.pending, status: "CANCELLED", cancelled_at: cancelledAt, version: "1" },
+        { id: ids.accepted, status: "CANCELLED", cancelled_at: cancelledAt, version: "1" },
+        { id: ids.triggered, status: "CANCELLED", cancelled_at: cancelledAt, version: "1" },
+        { id: ids.filled, status: "FILLED", cancelled_at: null, version: "0" },
+        { id: ids.otherAccount, status: "PENDING", cancelled_at: null, version: "0" },
+      ].sort((left, right) => left.id.localeCompare(right.id)),
+    );
+  });
 });

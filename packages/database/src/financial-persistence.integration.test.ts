@@ -409,7 +409,7 @@ describe("PostgreSQL Day 13 financial persistence closure", () => {
     );
   }
 
-  it("retains exactly 12 Day 13 tables within 80 application tables and 20 migrations", async () => {
+  it("retains exactly 12 Day 13 tables within 114 application tables and 31 migrations", async () => {
     const dayTables = await testDatabase.client.query<{ table_name: string }>(
       `SELECT table_name FROM information_schema.tables
         WHERE table_schema = 'public' AND table_name = ANY($1::text[])
@@ -439,8 +439,8 @@ describe("PostgreSQL Day 13 financial persistence closure", () => {
     );
 
     expect(dayTables.rows.map((row) => row.table_name)).toEqual(DAY_13_TABLES);
-    expect(allTables.rows[0]?.count).toBe("80");
-    expect(migrations.rows[0]?.count).toBe("20");
+    expect(allTables.rows[0]?.count).toBe("114");
+    expect(migrations.rows[0]?.count).toBe("31");
     expect(excluded.rows).toHaveLength(0);
   });
 
@@ -482,6 +482,12 @@ describe("PostgreSQL Day 13 financial persistence closure", () => {
       "version",
       "challenge_checkout_id",
       "challenge_reset_order_id",
+      "last_provider_contact_at",
+      "next_reconciliation_at",
+      "reconciliation_attempt_count",
+      "reconciliation_claim_id",
+      "reconciliation_claimed_at",
+      "manual_review_reason",
     ]);
     expect(
       columns.rows
@@ -646,14 +652,14 @@ describe("PostgreSQL Day 13 financial persistence closure", () => {
       {
         asset: "BTC",
         decision: "ANY_FUTURE_DECISION",
-        expected_asset_quantity: "1.00000000",
-        received_asset_quantity: "0.00000000",
+        expected_asset_quantity: "1.000000000000000000",
+        received_asset_quantity: "0.000000000000000000",
       },
       {
         asset: "USDT",
         decision: "ANY_FUTURE_DECISION",
-        expected_asset_quantity: "1.00000000",
-        received_asset_quantity: "0.00000000",
+        expected_asset_quantity: "1.000000000000000000",
+        received_asset_quantity: "0.000000000000000000",
       },
       {
         asset: "BTC",
@@ -723,11 +729,12 @@ describe("PostgreSQL Day 13 financial persistence closure", () => {
       sequence: 151,
       status: "REJECTED",
     });
-    for (const [offset, payoutType] of ["AFFILIATE", "COMPETITION_PRIZE"].entries()) {
-      await expect(
-        insertPayout({ payoutType, sequence: 152 + offset, status: "REJECTED" }),
-      ).rejects.toMatchObject({ code: "23514" });
-    }
+    await expect(
+      insertPayout({ payoutType: "AFFILIATE", sequence: 152, status: "REJECTED" }),
+    ).rejects.toMatchObject({ code: "23514" });
+    await expect(
+      insertPayout({ payoutType: "COMPETITION_PRIZE", sequence: 153, status: "REJECTED" }),
+    ).rejects.toMatchObject({ message: "COMPETITION_PRIZE_PAYOUT_NOT_ELIGIBLE" });
     await expect(
       insertPayout({ payoutType: "FUNDED_SCALING", sequence: 154, status: "REJECTED" }),
     ).rejects.toMatchObject({ code: "23514" });
@@ -1189,7 +1196,7 @@ describe("PostgreSQL Day 13 financial persistence closure", () => {
     ).rejects.toMatchObject({ code: "23505" });
   });
 
-  it("has exactly the 23 current NO ACTION foreign keys", async () => {
+  it("has exactly the 25 current NO ACTION foreign keys", async () => {
     const foreignKeys = await testDatabase.client.query<{
       child_column: string;
       child_table: string;
@@ -1238,6 +1245,7 @@ describe("PostgreSQL Day 13 financial persistence closure", () => {
       "payments.funded_reset_id->funded_resets.id",
       "payments.user_id->users.id",
       "payout_provider_transfers.payout_id->payout_requests.id",
+      "payout_requests.competition_prize_award_id->competition_prize_awards.id",
       "payout_requests.funded_account_id->funded_accounts.id",
       "payout_requests.scaling_cycle_id->scaling_cycles.id",
       "payout_requests.user_id->users.id",
@@ -1247,13 +1255,13 @@ describe("PostgreSQL Day 13 financial persistence closure", () => {
       "refunds.admin_id->admin_identities.id",
       "refunds.payment_id->payments.id",
     ]);
-    expect(foreignKeys.rows).toHaveLength(24);
+    expect(foreignKeys.rows).toHaveLength(25);
     expect(
       foreignKeys.rows.every((row) => row.delete_action === "a" && row.update_action === "a"),
     ).toBe(true);
   });
 
-  it("has exactly the 49 current physical BTREE indexes with exact key ordering", async () => {
+  it("has exactly the 51 current physical BTREE indexes with exact key ordering", async () => {
     const indexes = await testDatabase.client.query<{
       columns: string[];
       expressions: string | null;
@@ -1322,6 +1330,7 @@ describe("PostgreSQL Day 13 financial persistence closure", () => {
         "payments.UNIQUE:provider,provider_reference",
         "payments.UNIQUE:public_payment_id",
         "payments.payments_funded_reset_idx:funded_reset_id",
+        "payments.payments_reconciliation_due_idx:next_reconciliation_at,status",
         "payments.payments_status_created_idx:status,created_at",
         "payments.payments_user_created_idx:user_id,created_at DESC",
         "payout_provider_transfers.PK:id",
@@ -1329,6 +1338,7 @@ describe("PostgreSQL Day 13 financial persistence closure", () => {
         "payout_provider_transfers.UNIQUE:provider_idempotency_key",
         "payout_provider_transfers.payout_provider_transfers_outcome_reconcile_idx:outcome_state,last_reconciled_at",
         "payout_requests.PK:id",
+        "payout_requests.UNIQUE:competition_prize_award_id",
         "payout_requests.UNIQUE:funded_account_id",
         "payout_requests.UNIQUE:idempotency_key",
         "payout_requests.UNIQUE:public_payout_id",
@@ -1347,7 +1357,7 @@ describe("PostgreSQL Day 13 financial persistence closure", () => {
         "refunds.refunds_payment_created_idx:payment_id,created_at DESC",
       ].sort(),
     );
-    expect(indexes.rows).toHaveLength(49);
+    expect(indexes.rows).toHaveLength(51);
     expect(indexes.rows.every((row) => row.method === "btree" && row.expressions === null)).toBe(
       true,
     );
@@ -1358,6 +1368,7 @@ describe("PostgreSQL Day 13 financial persistence closure", () => {
       "payments_provider_reference_unique",
       "payout_requests_active_funded_account_unique",
       "payout_requests_active_paid_scaling_cycle_unique",
+      "payout_requests_competition_prize_award_unique",
     ]);
     expect(
       partialIndexes.find((row) => row.index_name === "payments_provider_reference_unique")

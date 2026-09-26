@@ -3,14 +3,25 @@ import { isInternalServiceAuthorized } from "@propfirm/shared/auth";
 import { realtimeAccountSnapshot } from "../../realtime/domain/index.js";
 import type { TraderRealtimeStateSourcePort } from "../../realtime/application/index.js";
 import type { EngineRuntime } from "../../runtime/application/index.js";
-import { OrderCommandError, type OrderService } from "../application/index.js";
+import {
+  OrderCommandError,
+  PositionCloseError,
+  type OrderService,
+  type PositionCloseService,
+} from "../application/index.js";
 import type { OrderRecord, PlaceOrderCommand } from "../domain/index.js";
+import {
+  AdminBalanceAdjustmentError,
+  type AdminBalanceAdjustmentService,
+} from "../application/admin-balance-adjustment-service.js";
 
 const DEFAULT_MAXIMUM_BODY_BYTES = 16_384;
 
 interface EngineTradingIngressDependencies {
   readonly runtime: Pick<EngineRuntime, "hotState" | "status">;
   readonly orders: Pick<OrderService, "place" | "cancel">;
+  readonly positions?: Pick<PositionCloseService, "close">;
+  readonly balanceAdjustments?: Pick<AdminBalanceAdjustmentService, "setBalance">;
   readonly snapshots: Pick<TraderRealtimeStateSourcePort, "riskFreshness">;
   readonly internalAuthSecret: string;
   readonly maximumBodyBytes?: number;
@@ -132,6 +143,8 @@ function orderErrorStatus(error: OrderCommandError): number {
   if (error.code === "ORDER_NOT_FOUND") return 404;
   if (error.code === "IDEMPOTENCY_KEY_CONFLICT" || error.code === "ORDER_NOT_PENDING") return 409;
   if (error.code === "ACCOUNT_NOT_ACTIVE" || error.code === "ACCOUNT_LOCKED") return 409;
+  if (error.code === "NEWS_RESTRICTED") return 409;
+  if (error.code === "GLOBAL_ORDER_HALT") return 409;
   return 503;
 }
 
@@ -188,7 +201,31 @@ export function createEngineTradingIngressHandler(
       );
     }
     const pathname = new URL(request.url ?? "", "http://engine.internal").pathname;
-    const input = commandEnvelope(await readJson(request, maximumBodyBytes));
+    const body = await readJson(request, maximumBodyBytes);
+    if (pathname === "/internal/v1/trading/admin/balance-adjust") {
+      if (dependencies.balanceAdjustments === undefined)
+        throw new EngineTradingIngressError(
+          "ENGINE_UNAVAILABLE",
+          503,
+          "Balance adjustment is unavailable",
+        );
+      const input = object(body);
+      const result = await dependencies.balanceAdjustments.setBalance({
+        accountId: requiredText(input, "accountId"),
+        adminId: requiredText(input, "adminId"),
+        adminSessionId: requiredText(input, "adminSessionId"),
+        breakGlassId: requiredText(input, "breakGlassId"),
+        governanceRequestId: requiredText(input, "governanceRequestId"),
+        targetBalance: requiredText(input, "targetBalance"),
+        expectedBalance: requiredText(input, "expectedBalance"),
+        reason: requiredText(input, "reason"),
+        requestId: requiredText(input, "requestId"),
+        idempotencyKey: requiredText(input, "idempotencyKey"),
+        ...(typeof input["reference"] === "string" ? { reference: input["reference"] } : {}),
+      });
+      return Object.freeze({ status: 200, data: result });
+    }
+    const input = commandEnvelope(body);
     const account = ownedAccount(input.userId, input.accountId);
 
     if (pathname === "/internal/v1/trading/orders") {
@@ -236,6 +273,26 @@ export function createEngineTradingIngressHandler(
       return Object.freeze({ status: 200, data: serializedOrder(order) });
     }
 
+    if (pathname === "/internal/v1/trading/positions/close") {
+      if (dependencies.positions === undefined) {
+        throw new EngineTradingIngressError(
+          "ENGINE_UNAVAILABLE",
+          503,
+          "Position close is unavailable",
+        );
+      }
+      const result = await dependencies.positions.close({
+        accountId: account.id,
+        positionId: requiredText(input, "positionId"),
+        clientCommandId: requiredText(input, "clientCommandId"),
+        volume: requiredText(input, "volume"),
+      });
+      return Object.freeze({
+        status: 200,
+        data: { ...result, positionVersion: result.positionVersion.toString() },
+      });
+    }
+
     if (pathname === "/internal/v1/trading/account-snapshot") {
       const snapshot = realtimeAccountSnapshot(
         account,
@@ -270,6 +327,24 @@ export function createEngineTradingIngressHandler(
           sendJson(response, orderErrorStatus(error), {
             error: { code: error.code, message: error.message },
           });
+          return;
+        }
+        if (error instanceof AdminBalanceAdjustmentError) {
+          sendJson(response, 409, { error: { code: error.code, message: error.message } });
+          return;
+        }
+        if (error instanceof PositionCloseError) {
+          const status =
+            error.code === "POSITION_NOT_FOUND"
+              ? 404
+              : error.code === "INVALID_CLOSE"
+                ? 422
+                : error.code === "PERSISTENCE_FAILURE" ||
+                    error.code === "ENGINE_UNAVAILABLE" ||
+                    error.code === "FEED_UNAVAILABLE"
+                  ? 503
+                  : 409;
+          sendJson(response, status, { error: { code: error.code, message: error.message } });
           return;
         }
         sendJson(response, 503, {

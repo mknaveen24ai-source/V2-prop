@@ -904,18 +904,23 @@ worker unless explicitly needed
 
 75. Payment Provider Config
 
-Selected incoming provider: PAYMENT_PROVIDER=BTCPAY_SERVER
+Selected incoming provider: `PAYMENT_PROVIDER=plisio`
 
 Environment definitions managed through packages/config:
 
-PAYMENT_PROVIDER=BTCPAY_SERVER
-BTCPAY_BASE_URL=              # Instance URL (e.g. https://btcpay.example.com) — PENDING
-BTCPAY_STORE_ID=              # BTCPay Store ID — PENDING
-BTCPAY_API_KEY=               # Greenfield API key (least-privilege) — PENDING
-BTCPAY_WEBHOOK_SECRET=        # Webhook HMAC signing secret — PENDING
+PAYMENT_PROVIDER=plisio
+PLISIO_BASE_URL=https://api.plisio.net/api/v1
+PLISIO_API_KEY=               # server secret — PENDING
+PLISIO_CALLBACK_URL=          # public HTTPS callback; adapter appends json=true
+PLISIO_SUCCESS_URL=           # Trader payment-status route
+PLISIO_FAILURE_URL=           # Trader payment-status route
+PLISIO_SOURCE_CURRENCY=USD
+PLISIO_EXPIRE_MINUTES=60
+PLISIO_ALLOWED_PSYS_CIDS=     # optional comma-separated shop-enabled provider IDs
+PLISIO_REQUEST_TIMEOUT_MS=10000
 
 When PAYMENT_PROVIDER=mock (development / CI / unit testing):
-BTCPAY_* variables are not required.
+PLISIO secret/URL variables are not required.
 
 Security rules:
 Never commit real credentials to Git, .env.example, README, docs, tests, frontend, or logs.
@@ -925,11 +930,11 @@ Never commit real credentials to Git, .env.example, README, docs, tests, fronten
 
 Production:
 
-live provider mode (PAYMENT_PROVIDER=BTCPAY_SERVER with validated credentials)
+live provider mode (`PAYMENT_PROVIDER=plisio` with validated credentials/shop approval)
 
 Staging/test:
 
-sandbox/mock (PAYMENT_PROVIDER=mock or staging BTCPay Store)
+sandbox/mock (`PAYMENT_PROVIDER=mock`) or a separately controlled Plisio staging shop
 
 where supported.
 

@@ -335,7 +335,13 @@ describe("PostgreSQL commerce and challenge persistence", () => {
         constraint_name: "challenge_orders_checkout_id_challenge_checkouts_id_fk",
         delete_action: "NO ACTION",
         update_action: "NO ACTION",
-        is_nullable: "NO",
+        is_nullable: "YES",
+      },
+      {
+        constraint_name: "challenge_orders_competition_prize_award_id_fkey",
+        delete_action: "NO ACTION",
+        update_action: "NO ACTION",
+        is_nullable: "YES",
       },
       {
         constraint_name: "challenge_orders_user_id_users_id_fk",
@@ -350,10 +356,28 @@ describe("PostgreSQL commerce and challenge persistence", () => {
         is_nullable: "NO",
       },
       {
+        constraint_name: "challenges_challenge_model_id_challenge_models_id_fk",
+        delete_action: "NO ACTION",
+        update_action: "NO ACTION",
+        is_nullable: "YES",
+      },
+      {
         constraint_name: "challenges_challenge_order_id_challenge_orders_id_fk",
         delete_action: "NO ACTION",
         update_action: "NO ACTION",
         is_nullable: "NO",
+      },
+      {
+        constraint_name: "challenges_challenge_order_item_id_challenge_order_items_id_fk",
+        delete_action: "NO ACTION",
+        update_action: "NO ACTION",
+        is_nullable: "YES",
+      },
+      {
+        constraint_name: "challenges_model_rule_version_id_challenge_model_rule_versions_",
+        delete_action: "NO ACTION",
+        update_action: "NO ACTION",
+        is_nullable: "YES",
       },
       {
         constraint_name: "challenges_user_id_users_id_fk",
@@ -445,7 +469,7 @@ describe("PostgreSQL commerce and challenge persistence", () => {
     for (const invalidProduct of invalidProducts) {
       await expect(insertProduct(invalidProduct)).rejects.toMatchObject({ code: "23514" });
     }
-    await expect(insertProduct({ id: OTHER_PRODUCT_ID })).rejects.toMatchObject({ code: "23505" });
+    await expect(insertProduct({ id: OTHER_PRODUCT_ID })).resolves.toBeUndefined();
   });
 
   it("persists exact order money, applies defaults, and keeps product snapshots immutable", async () => {
@@ -518,7 +542,10 @@ describe("PostgreSQL commerce and challenge persistence", () => {
     await expect(insertOrder({ checkoutId: MISSING_ORDER_ID })).rejects.toMatchObject({
       code: "23503",
     });
-    await expect(insertOrder({ checkoutId: null })).rejects.toMatchObject({ code: "23502" });
+    await expect(insertOrder({ checkoutId: null })).rejects.toMatchObject({
+      code: "23514",
+      constraint: "challenge_orders_source_relation_check",
+    });
 
     const invalidOrders: OrderValues[] = [
       { status: "FREE_COMPLETED" },

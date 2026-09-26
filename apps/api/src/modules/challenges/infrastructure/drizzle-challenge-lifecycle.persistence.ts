@@ -62,8 +62,8 @@ interface LifecycleRow extends Record<string, unknown> {
   readonly attempt_number: number;
   readonly base_public_number: string | bigint;
   readonly public_account_id: string;
-  readonly started_at: Date;
-  readonly deadline_at: Date;
+  readonly started_at: Date | null;
+  readonly deadline_at: Date | null;
   readonly challenge_version: string | bigint;
   readonly attempt_version: string | bigint;
   readonly account_version: string | bigint;
@@ -85,6 +85,27 @@ interface CompletionEvidenceRow extends Record<string, unknown> {
   readonly scalping_realized_net_profit: string;
   readonly scalping_pct: string | null;
   readonly completion_hold: boolean;
+  readonly consistency_limit_percent: string | null;
+  readonly minimum_trading_days: number;
+  readonly required_profitable_days: number;
+  readonly required_green_days: number;
+  readonly qualifying_day_percent: string | null;
+  readonly required_profitable_weeks: number;
+  readonly journey_minimum_trading_days: number;
+  readonly special_rule_type: "NONE" | "PRECISION_SCORE" | "AXIS_IDEA_RISK";
+  readonly active_rule_version_id: string | null;
+  readonly model_rule_version_id: string | null;
+  readonly trading_days: number;
+  readonly profitable_days: number;
+  readonly qualifying_days: number;
+  readonly profitable_weeks: number;
+  readonly journey_trading_days: number;
+  readonly average_planned_risk_percent: string | null;
+  readonly all_ideas_have_valid_stop_loss: boolean;
+  readonly worst_day_percent: string | null;
+  readonly precision_average_planned_risk_percent: string | null;
+  readonly precision_max_best_day_percent: string | null;
+  readonly precision_max_single_day_loss_percent: string | null;
   readonly scalping_version: string | bigint;
   readonly broker_trading_day: string | null;
   readonly daily_reference: string | null;
@@ -291,8 +312,9 @@ async function insertPendingAttemptState(
     readonly ruleSnapshotVersion: number;
     readonly basePublicNumber: bigint;
     readonly publicAccountId: string;
-    readonly startedAt: Date;
-    readonly deadlineAt: Date;
+    readonly createdAt: Date;
+    readonly startedAt: Date | null;
+    readonly deadlineAt: Date | null;
   },
 ): Promise<void> {
   await transaction.query(
@@ -305,7 +327,7 @@ async function insertPendingAttemptState(
       input.phaseNumber,
       JSON.stringify(input.ruleSnapshot),
       input.profitTargetPct,
-      input.startedAt,
+      input.createdAt,
     ],
   );
   await transaction.query(
@@ -322,14 +344,14 @@ async function insertPendingAttemptState(
       input.accountSize,
       JSON.stringify(input.ruleSnapshot),
       input.ruleSnapshotVersion,
-      input.startedAt,
+      input.createdAt,
     ],
   );
   await transaction.query(
     `INSERT INTO challenge_phase_attempts
        (id, challenge_phase_id, attempt_number, trading_account_id, public_account_id,
         base_public_number, started_at, deadline_at, status, created_at, version)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 'PENDING', $7, 0)`,
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 'PENDING', $9, 0)`,
     [
       input.attemptId,
       input.phaseId,
@@ -339,6 +361,7 @@ async function insertPendingAttemptState(
       input.basePublicNumber.toString(),
       input.startedAt,
       input.deadlineAt,
+      input.createdAt,
     ],
   );
   await transaction.query(
@@ -346,14 +369,14 @@ async function insertPendingAttemptState(
        (challenge_phase_attempt_id, total_net_profit, highest_profitable_day,
         consistency_pct, updated_at, version)
      VALUES ($1, 0, 0, NULL, $2, 0)`,
-    [input.attemptId, input.startedAt],
+    [input.attemptId, input.createdAt],
   );
   await transaction.query(
     `INSERT INTO challenge_scalping_aggregates
        (challenge_phase_attempt_id, scalping_realized_net_profit, total_net_profit,
         scalping_pct, completion_hold, updated_at, version)
      VALUES ($1, 0, 0, NULL, false, $2, 0)`,
-    [input.attemptId, input.startedAt],
+    [input.attemptId, input.createdAt],
   );
 }
 
@@ -480,8 +503,10 @@ export class DrizzleChallengeLifecyclePersistence
       if (!isUniqueViolation(error)) throw error;
       return withTransaction(this.database.pool, async (transaction) => {
         const existing = await transaction.query<ExistingChallengeRow>(
-          "SELECT id FROM challenges WHERE challenge_order_id = $1",
-          [input.orderId],
+          input.orderItemId === undefined
+            ? "SELECT id FROM challenges WHERE challenge_order_id = $1 AND challenge_order_item_id IS NULL"
+            : "SELECT id FROM challenges WHERE challenge_order_item_id = $1",
+          [input.orderItemId ?? input.orderId],
         );
         const challenge = existing.rows[0];
         if (challenge === undefined) throw error;
@@ -505,8 +530,10 @@ export class DrizzleChallengeLifecyclePersistence
     input: CreateChallengePersistenceInput,
   ): Promise<ChallengeLifecycleResult> {
     const existing = await transaction.query<ExistingChallengeRow>(
-      "SELECT id FROM challenges WHERE challenge_order_id = $1",
-      [input.orderId],
+      input.orderItemId === undefined
+        ? "SELECT id FROM challenges WHERE challenge_order_id = $1 AND challenge_order_item_id IS NULL"
+        : "SELECT id FROM challenges WHERE challenge_order_item_id = $1",
+      [input.orderItemId ?? input.orderId],
     );
     const existingChallenge = existing.rows[0];
     if (existingChallenge !== undefined) {
@@ -532,19 +559,32 @@ export class DrizzleChallengeLifecyclePersistence
     if (order.user_id !== input.userId) {
       throw challengeError("STATE_CONFLICT", "ChallengeOrder user does not match Challenge owner");
     }
+    if (input.orderItemId !== undefined) {
+      const item = await transaction.query<{ id: string } & Record<string, unknown>>(
+        "SELECT id FROM challenge_order_items WHERE id=$1 AND order_id=$2 FOR UPDATE",
+        [input.orderItemId, input.orderId],
+      );
+      if (item.rows[0] === undefined) {
+        throw challengeError("STATE_CONFLICT", "ChallengeOrderItem does not belong to the order");
+      }
+    }
 
     const basePublicNumber = await allocateDisplayNumber(transaction, input.displayNumberNamespace);
     const publicAccountId = input.publicIdForBaseNumber(basePublicNumber);
     await transaction.query(
       `INSERT INTO challenges
-             (id, user_id, challenge_order_id, challenge_type, original_account_size,
-              product_version, current_phase_number, status, created_at, version)
-           VALUES ($1, $2, $3, $4, $5, $6, 1, 'PENDING_ACTIVATION', $7, 0)`,
+             (id, user_id, challenge_order_id, challenge_order_item_id, challenge_type, challenge_model_id,
+              model_rule_version_id, original_account_size, product_version,
+              current_phase_number, status, created_at, version)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, 1, 'PENDING_ACTIVATION', $10, 0)`,
       [
         input.challengeId,
         input.userId,
         input.orderId,
+        input.orderItemId ?? null,
         input.challengeType,
+        input.challengeModelId ?? null,
+        input.modelRuleVersionId ?? null,
         input.accountSize,
         input.productVersion,
         input.createdAt,
@@ -564,7 +604,8 @@ export class DrizzleChallengeLifecyclePersistence
       ruleSnapshotVersion: input.ruleSnapshotVersion,
       basePublicNumber,
       publicAccountId,
-      startedAt: input.createdAt,
+      createdAt: input.createdAt,
+      startedAt: null,
       deadlineAt: input.deadlineAt,
     });
 
@@ -667,6 +708,48 @@ export class DrizzleChallengeLifecyclePersistence
                 pa.consistency_pct, pa.version AS profit_version,
                 sa.scalping_realized_net_profit, sa.scalping_pct, sa.completion_hold,
                 sa.version AS scalping_version,
+                CASE WHEN c.model_rule_version_id IS NULL THEN '20.00000000'
+                     ELSE rv.consistency_percent::text END AS consistency_limit_percent,
+                COALESCE(pr.minimum_trading_days,0) AS minimum_trading_days,
+                COALESCE(pr.required_profitable_days,0) AS required_profitable_days,
+                COALESCE(pr.required_green_days,0) AS required_green_days,
+                pr.qualifying_day_percent::text,
+                COALESCE(pr.required_profitable_weeks,0) AS required_profitable_weeks,
+                COALESCE(rv.journey_minimum_trading_days,0) AS journey_minimum_trading_days,
+                COALESCE(rv.special_rule_type,'NONE') AS special_rule_type,
+                rv.id AS active_rule_version_id,
+                c.model_rule_version_id,
+                rv.precision_average_planned_risk_percent::text,
+                rv.precision_max_best_day_percent::text,
+                rv.precision_max_single_day_loss_percent::text,
+                (SELECT COUNT(*)::int FROM challenge_daily_profit dp
+                  WHERE dp.challenge_phase_attempt_id=a.id) AS trading_days,
+                (SELECT COUNT(*)::int FROM challenge_daily_profit dp
+                  WHERE dp.challenge_phase_attempt_id=a.id AND dp.realized_net_pnl>0) AS profitable_days,
+                (SELECT COUNT(*)::int FROM challenge_daily_profit dp
+                  WHERE dp.challenge_phase_attempt_id=a.id
+                    AND pr.qualifying_day_percent IS NOT NULL
+                    AND dp.realized_net_pnl >= t.starting_balance*pr.qualifying_day_percent/100) AS qualifying_days,
+                (SELECT COUNT(*)::int FROM (
+                   SELECT date_trunc('week',dp.broker_trading_day::timestamp)
+                     FROM challenge_daily_profit dp
+                    WHERE dp.challenge_phase_attempt_id=a.id
+                    GROUP BY date_trunc('week',dp.broker_trading_day::timestamp)
+                   HAVING pr.qualifying_week_percent IS NOT NULL
+                      AND SUM(dp.realized_net_pnl)>=t.starting_balance*pr.qualifying_week_percent/100
+                 ) weeks) AS profitable_weeks,
+                (SELECT COUNT(DISTINCT jdp.broker_trading_day)::int
+                   FROM challenge_phases jp
+                   JOIN challenge_phase_attempts ja ON ja.challenge_phase_id=jp.id
+                   JOIN challenge_daily_profit jdp ON jdp.challenge_phase_attempt_id=ja.id
+                  WHERE jp.challenge_id=p.challenge_id) AS journey_trading_days,
+                (SELECT AVG(idea.planned_risk_percent)::text FROM challenge_trading_ideas idea
+                  WHERE idea.challenge_phase_attempt_id=a.id) AS average_planned_risk_percent,
+                COALESCE((SELECT BOOL_AND(idea.valid_stop_loss) FROM challenge_trading_ideas idea
+                  WHERE idea.challenge_phase_attempt_id=a.id),false) AS all_ideas_have_valid_stop_loss,
+                (SELECT (MIN(dp.realized_net_pnl)/t.starting_balance*100)::text
+                   FROM challenge_daily_profit dp
+                  WHERE dp.challenge_phase_attempt_id=a.id) AS worst_day_percent,
                 dr.broker_trading_day::text AS broker_trading_day,
                 dr.daily_reference, dr.daily_floor,
                 dd.highest_balance, dd.current_floor AS trailing_floor,
@@ -685,7 +768,12 @@ export class DrizzleChallengeLifecyclePersistence
                   WHERE o.trading_account_id = t.id AND o.status = 'PENDING') AS pending_order_count
            FROM challenge_phase_attempts a
            JOIN challenge_phases p ON p.id = a.challenge_phase_id
+           JOIN challenges c ON c.id=p.challenge_id
            JOIN trading_accounts t ON t.id = a.trading_account_id
+           LEFT JOIN challenge_model_rule_versions rv
+             ON rv.model_id=c.challenge_model_id AND rv.status='ACTIVE'
+            AND rv.effective_at <= clock_timestamp()
+           LEFT JOIN challenge_model_phase_rules pr ON pr.rule_version_id=rv.id AND pr.phase_number=p.phase_number
            JOIN challenge_profit_aggregates pa ON pa.challenge_phase_attempt_id = a.id
            JOIN challenge_scalping_aggregates sa ON sa.challenge_phase_attempt_id = a.id
            LEFT JOIN LATERAL (
@@ -725,6 +813,9 @@ export class DrizzleChallengeLifecyclePersistence
         requiredProfit,
       );
       const terminalBreachExists = BigInt(evidence.terminal_breach_count) > 0n;
+      if (evidence.model_rule_version_id !== null && evidence.active_rule_version_id === null) {
+        throw challengeError("STATE_CONFLICT", "Active challenge rule is unavailable");
+      }
       const mayEvaluateNewTerminalBreachTie =
         !terminalBreachExists &&
         row.challenge_status === "ACTIVE" &&
@@ -740,7 +831,28 @@ export class DrizzleChallengeLifecyclePersistence
         profitTargetPct: evidence.profit_target_pct,
         totalNetProfit: evidence.total_net_profit,
         consistencyPct: evidence.consistency_pct,
-        scalpingPct: evidence.scalping_pct,
+        qualification: {
+          consistencyLimitPercent: evidence.consistency_limit_percent,
+          tradingDays: evidence.trading_days,
+          profitableDays: evidence.profitable_days,
+          greenDays: evidence.qualifying_days,
+          qualifyingDays: evidence.qualifying_days,
+          profitableWeeks: evidence.profitable_weeks,
+          journeyTradingDays: evidence.journey_trading_days,
+          minimumTradingDays: evidence.minimum_trading_days,
+          requiredProfitableDays: evidence.required_profitable_days,
+          requiredGreenDays: evidence.required_green_days,
+          qualifyingDayPercent: evidence.qualifying_day_percent,
+          requiredProfitableWeeks: evidence.required_profitable_weeks,
+          journeyMinimumTradingDays: evidence.journey_minimum_trading_days,
+          specialRuleType: evidence.special_rule_type,
+          averagePlannedRiskPercent: evidence.average_planned_risk_percent,
+          allIdeasHaveValidStopLoss: evidence.all_ideas_have_valid_stop_loss,
+          worstDayPercent: evidence.worst_day_percent,
+          precisionAveragePlannedRiskPercentLimit: evidence.precision_average_planned_risk_percent,
+          precisionMaxBestDayPercent: evidence.precision_max_best_day_percent,
+          precisionMaxSingleDayLossPercent: evidence.precision_max_single_day_loss_percent,
+        },
         terminalBreachExists,
         deadlineAt: row.deadline_at,
         qualifyingExecutionAt: qualifiedAt,
@@ -752,6 +864,9 @@ export class DrizzleChallengeLifecyclePersistence
         return { type: "NOT_ELIGIBLE", reasons: policy.reasons };
       }
       if (policy.type !== "ELIGIBLE") return { type: policy.type };
+      if (row.started_at === null) {
+        return { type: "NOT_ELIGIBLE", reasons: ["EVALUATION_CLOCK_NOT_STARTED"] };
+      }
 
       const sourceVersions = versions(row);
       const snapshot = buildChallengeEligibilitySnapshot({
@@ -1039,6 +1154,15 @@ export class DrizzleChallengeLifecyclePersistence
       if (challenge.rowCount !== 1) {
         throw challengeError("RESOURCE_VERSION_CONFLICT", "Challenge approval state changed");
       }
+      await transaction.query(
+        `INSERT INTO kyc_cases
+           (id,user_id,trigger_type,source_challenge_id,status,created_at,submitted_at,
+            reviewed_at,version)
+         SELECT $1,user_id,'CHALLENGE',id,'REQUIRED',$2,NULL,NULL,0
+           FROM challenges WHERE id=$3
+         ON CONFLICT (source_challenge_id) WHERE trigger_type='CHALLENGE' DO NOTHING`,
+        [randomUUID(), input.reviewedAt, row.challenge_id],
+      );
       await appendOutbox(
         transaction,
         "ChallengePhaseApproved",
@@ -1073,6 +1197,7 @@ export class DrizzleChallengeLifecyclePersistence
       ruleSnapshotVersion: row.rule_snapshot_version,
       basePublicNumber: toBigInt(row.base_public_number),
       publicAccountId: plan.publicAccountId,
+      createdAt: input.reviewedAt,
       startedAt: plan.startedAt,
       deadlineAt: plan.deadlineAt,
     });
@@ -1082,7 +1207,7 @@ export class DrizzleChallengeLifecyclePersistence
       phaseId: plan.phaseId,
       attemptId: plan.attemptId,
       tradingAccountId: plan.tradingAccountId,
-      activatedAt: plan.startedAt,
+      activatedAt: input.reviewedAt,
     });
     await appendOutbox(
       transaction,
@@ -1101,7 +1226,7 @@ export class DrizzleChallengeLifecyclePersistence
         attemptId: plan.attemptId,
         phaseNumber: plan.phaseNumber,
         attemptNumber: 1,
-        activatedAt: jsonDate(plan.startedAt),
+        activatedAt: jsonDate(input.reviewedAt),
       },
       input.reviewedAt,
     );
@@ -1127,7 +1252,7 @@ export class DrizzleChallengeLifecyclePersistence
       if (row.attempt_status !== "ACTIVE") {
         throw challengeError("CHALLENGE_ATTEMPT_NOT_ACTIVE", "Only an ACTIVE attempt may expire");
       }
-      if (input.expiredAt.getTime() < row.deadline_at.getTime()) {
+      if (row.deadline_at === null || input.expiredAt.getTime() < row.deadline_at.getTime()) {
         throw challengeError("CHALLENGE_NOT_ACTIVE", "Challenge deadline has not been reached");
       }
       const currentVersions = versions(row);
@@ -1235,14 +1360,14 @@ export class DrizzleChallengeLifecyclePersistence
           row.original_account_size,
           JSON.stringify(row.rule_snapshot),
           row.rule_snapshot_version,
-          plan.startedAt,
+          input.appliedAt,
         ],
       );
       await transaction.query(
         `INSERT INTO challenge_phase_attempts
            (id, challenge_phase_id, attempt_number, trading_account_id, public_account_id,
             base_public_number, started_at, deadline_at, status, created_at, version)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 'PENDING', $7, 0)`,
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 'PENDING', $9, 0)`,
         [
           plan.attemptId,
           row.phase_id,
@@ -1252,6 +1377,7 @@ export class DrizzleChallengeLifecyclePersistence
           toBigInt(row.base_public_number).toString(),
           plan.startedAt,
           plan.deadlineAt,
+          input.appliedAt,
         ],
       );
       await transaction.query(
@@ -1259,14 +1385,14 @@ export class DrizzleChallengeLifecyclePersistence
            (challenge_phase_attempt_id, total_net_profit, highest_profitable_day,
             consistency_pct, updated_at, version)
          VALUES ($1, 0, 0, NULL, $2, 0)`,
-        [plan.attemptId, plan.startedAt],
+        [plan.attemptId, input.appliedAt],
       );
       await transaction.query(
         `INSERT INTO challenge_scalping_aggregates
            (challenge_phase_attempt_id, scalping_realized_net_profit, total_net_profit,
             scalping_pct, completion_hold, updated_at, version)
          VALUES ($1, 0, 0, NULL, false, $2, 0)`,
-        [plan.attemptId, plan.startedAt],
+        [plan.attemptId, input.appliedAt],
       );
       const pending = lifecycleResult(await loadLifecycle(transaction, plan.attemptId, false));
       await plan.bootstrap(activationContext(transaction), pending);
@@ -1274,7 +1400,7 @@ export class DrizzleChallengeLifecyclePersistence
         phaseId: row.phase_id,
         attemptId: plan.attemptId,
         tradingAccountId: plan.tradingAccountId,
-        activatedAt: plan.startedAt,
+        activatedAt: input.appliedAt,
         activatePhase: false,
       });
       const phase = await transaction.query(

@@ -18,15 +18,20 @@ const infrastructureEnvironmentSchema = baseEnvironmentSchema.extend({
 const positiveSeconds = z.coerce.number().int().positive();
 const positiveMilliseconds = z.coerce.number().int().positive();
 const positiveDecimalString = z.string().regex(/^(?:0|[1-9]\d*)(?:\.\d+)?$/);
-const paymentNetworkKeys = [
-  "BTC:BITCOIN_MAINNET",
-  "USDT:TRON_TRC20",
-  "USDT:POLYGON_POS",
-  "USDT:BSC_BEP20",
-] as const;
-type PaymentNetworkKey = (typeof paymentNetworkKeys)[number];
-const paymentNetworkKeySet = new Set<string>(paymentNetworkKeys);
-const defaultNonProductionPaymentNetworks = paymentNetworkKeys.slice(0, 3).join(",");
+const publicOriginSchema = z
+  .string()
+  .url()
+  .refine((value) => {
+    const url = new URL(value);
+    return (
+      (url.protocol === "http:" || url.protocol === "https:") &&
+      url.username === "" &&
+      url.password === "" &&
+      url.pathname === "/" &&
+      url.search === "" &&
+      url.hash === ""
+    );
+  }, "Must be a credential-free HTTP or HTTPS origin");
 const launchMarketDataSymbols = [
   "EURUSD",
   "GBPUSD",
@@ -65,6 +70,7 @@ const localTraderSecret = "bG9jYWwtb25seS10cmFkZXItc2lnbmluZy1rZXktdjIhIQ==";
 const localAdminSecret = "bG9jYWwtb25seS1hZG1pbi1zaWduaW5nLWtleS12MiEhISE=";
 const localSupportSecret = "bG9jYWwtb25seS1zdXBwb3J0LXNpZ25pbmcta2V5LXYyISE=";
 const localTotpEncryptionKey = "bG9jYWwtb25seS1hZG1pbi10b3RwLWtleS12MiEhISE=";
+const localAuthEmailEncryptionKey = "bG9jYWwtb25seS1hdXRoLWVtYWlsLWtleS12MiEhISE=";
 const localInternalServiceSecret = "bG9jYWwtb25seS1pbnRlcm5hbC1zZXJ2aWNlLWtleS12MSEh";
 const localEngineInternalUrl = "http://127.0.0.1:4100";
 const localApiInternalUrl = "http://127.0.0.1:4000/api/v1";
@@ -84,11 +90,19 @@ function isObviousWeakKey(encoded: string, decoded: Buffer): boolean {
   );
 }
 
+function isDedicatedAuthEmailKey(encoded: string | undefined): boolean {
+  if (encoded === undefined || encoded === localAuthEmailEncryptionKey) return false;
+  const decoded = decodeCanonicalBase64(encoded);
+  return decoded !== null && decoded.length === 32 && !isObviousWeakKey(encoded, decoded);
+}
+
 const apiEnvironmentSchema = infrastructureEnvironmentSchema
   .extend({
     PORT: portSchema.optional(),
     API_PORT: portSchema.default(LOCAL_PORTS.api),
-    CORS_ALLOWED_ORIGINS: z.string().default("http://localhost:3000,http://localhost:3001"),
+    CORS_ALLOWED_ORIGINS: z
+      .string()
+      .default("http://localhost:3000,http://localhost:3001,http://localhost:3002"),
     TRUSTED_PROXY_HOPS: z.coerce.number().int().min(0).max(8).default(0),
     BROKER_TIME_ZONE: z.string().trim().min(1).optional(),
     TRADER_JWT_SECRET: z.string().default(localTraderSecret),
@@ -116,6 +130,14 @@ const apiEnvironmentSchema = infrastructureEnvironmentSchema
     ADMIN_TOTP_DRIFT_STEPS: z.coerce.number().int().min(0).max(2).default(1),
     EMAIL_VERIFICATION_TTL_SECONDS: positiveSeconds.default(86_400),
     PASSWORD_RESET_TTL_SECONDS: positiveSeconds.default(3_600),
+    AUTH_EMAIL_PROVIDER: z.enum(["disabled", "resend"]).default("disabled"),
+    AUTH_EMAIL_FROM: z.string().email().optional(),
+    RESEND_API_KEY: z.string().trim().min(1).optional(),
+    AUTH_EMAIL_TIMEOUT_MS: positiveMilliseconds.max(10_000).default(5_000),
+    AUTH_EMAIL_ENCRYPTION_KEY_BASE64: z.string().optional(),
+    TRADER_APP_ORIGIN: publicOriginSchema.optional(),
+    ADMIN_APP_ORIGIN: publicOriginSchema.optional(),
+    SUPPORT_APP_ORIGIN: publicOriginSchema.optional(),
     COOKIE_SECURE: z.enum(["true", "false"]).optional(),
     CSRF_COOKIE_NAME: z.string().min(1).default("pf_csrf"),
     ARGON2_MEMORY_KIB: z.coerce.number().int().min(19_456).default(19_456),
@@ -128,14 +150,21 @@ const apiEnvironmentSchema = infrastructureEnvironmentSchema
     BIQUOTE_HISTORY_REQUEST_TIMEOUT_MS: positiveMilliseconds.max(10_000).default(5_000),
     TRADING_HISTORY_RATE_LIMIT_WINDOW_SECONDS: positiveSeconds.default(60),
     TRADING_HISTORY_RATE_LIMIT_MAX_ATTEMPTS: z.coerce.number().int().positive().default(60),
-    PAYMENT_PROVIDER: z.enum(["mock", "btcpay"]).default("mock"),
-    BTCPAY_URL: urlSchema.optional(),
-    BTCPAY_STORE_ID: z.string().trim().min(1).optional(),
-    BTCPAY_API_KEY: z.string().trim().min(1).optional(),
-    BTCPAY_WEBHOOK_SECRET: z.string().min(1).optional(),
-    BTCPAY_REQUEST_TIMEOUT_MS: positiveMilliseconds.max(10_000).default(10_000),
-    ENABLED_PAYMENT_NETWORKS: z.string().optional(),
-    BTCPAY_BSC_BEP20_PAYMENT_METHOD_ID: z.string().trim().min(1).optional(),
+    PAYMENT_PROVIDER: z.enum(["mock", "plisio"]).default("mock"),
+    PLISIO_BASE_URL: urlSchema.default("https://api.plisio.net/api/v1"),
+    PLISIO_API_KEY: z.string().trim().min(1).optional(),
+    PLISIO_CALLBACK_URL: urlSchema.optional(),
+    PLISIO_SUCCESS_URL: urlSchema.optional(),
+    PLISIO_FAILURE_URL: urlSchema.optional(),
+    PLISIO_SOURCE_CURRENCY: z.literal("USD").default("USD"),
+    PLISIO_EXPIRE_MINUTES: z.coerce.number().int().min(15).max(10_080).default(60),
+    PLISIO_ALLOWED_PSYS_CIDS: z.string().optional(),
+    PLISIO_REQUEST_TIMEOUT_MS: positiveMilliseconds.max(10_000).default(10_000),
+    PAYMENT_RECONCILIATION_BATCH_SIZE: z.coerce.number().int().positive().max(100).default(25),
+    PAYMENT_RECONCILIATION_STALE_SECONDS: positiveSeconds.default(120),
+    PAYMENT_RECONCILIATION_CLAIM_TTL_SECONDS: positiveSeconds.default(300),
+    PAYMENT_RECONCILIATION_MAX_ATTEMPTS: z.coerce.number().int().positive().max(100).default(12),
+    PAYMENT_RECONCILIATION_BASE_BACKOFF_SECONDS: positiveSeconds.default(60),
   })
   .superRefine((value, context) => {
     const traderKey = decodeCanonicalBase64(value.TRADER_JWT_SECRET);
@@ -240,6 +269,82 @@ const apiEnvironmentSchema = infrastructureEnvironmentSchema
         message: "Production authentication cookies must be Secure",
       });
     }
+    if (
+      (value.APP_ENV === "staging" || value.APP_ENV === "production") &&
+      value.AUTH_EMAIL_PROVIDER !== "resend"
+    ) {
+      context.addIssue({
+        code: "custom",
+        path: ["AUTH_EMAIL_PROVIDER"],
+        message: "Staging and production require auth email delivery",
+      });
+    }
+    if (value.AUTH_EMAIL_PROVIDER === "resend") {
+      if (value.AUTH_EMAIL_FROM === undefined) {
+        context.addIssue({
+          code: "custom",
+          path: ["AUTH_EMAIL_FROM"],
+          message: "Sender is required",
+        });
+      }
+      if (value.RESEND_API_KEY === undefined) {
+        context.addIssue({
+          code: "custom",
+          path: ["RESEND_API_KEY"],
+          message: "API key is required",
+        });
+      }
+    }
+    if (
+      value.AUTH_EMAIL_ENCRYPTION_KEY_BASE64 !== undefined &&
+      decodeCanonicalBase64(value.AUTH_EMAIL_ENCRYPTION_KEY_BASE64)?.length !== 32
+    ) {
+      context.addIssue({
+        code: "custom",
+        path: ["AUTH_EMAIL_ENCRYPTION_KEY_BASE64"],
+        message: "Auth email encryption key must be 32 canonical base64 bytes",
+      });
+    }
+    if (
+      (value.APP_ENV === "staging" || value.APP_ENV === "production") &&
+      !isDedicatedAuthEmailKey(value.AUTH_EMAIL_ENCRYPTION_KEY_BASE64)
+    ) {
+      context.addIssue({
+        code: "custom",
+        path: ["AUTH_EMAIL_ENCRYPTION_KEY_BASE64"],
+        message: "Staging and production require a dedicated auth email encryption key",
+      });
+    }
+    if (value.APP_ENV === "staging" || value.APP_ENV === "production") {
+      for (const field of [
+        "TRADER_APP_ORIGIN",
+        "ADMIN_APP_ORIGIN",
+        "SUPPORT_APP_ORIGIN",
+      ] as const) {
+        const origin = value[field];
+        if (origin === undefined || !origin.startsWith("https://")) {
+          context.addIssue({
+            code: "custom",
+            path: [field],
+            message: "Staging and production require an explicit HTTPS app origin",
+          });
+        }
+      }
+      const corsOrigins = value.CORS_ALLOWED_ORIGINS.split(",").map((origin) => origin.trim());
+      for (const field of [
+        "TRADER_APP_ORIGIN",
+        "ADMIN_APP_ORIGIN",
+        "SUPPORT_APP_ORIGIN",
+      ] as const) {
+        if (value[field] !== undefined && !corsOrigins.includes(value[field])) {
+          context.addIssue({
+            code: "custom",
+            path: ["CORS_ALLOWED_ORIGINS"],
+            message: `${field} must be allowed for browser mutations`,
+          });
+        }
+      }
+    }
     if (value.APP_ENV === "production" && value.BROKER_TIME_ZONE === undefined) {
       context.addIssue({
         code: "custom",
@@ -296,47 +401,56 @@ const apiEnvironmentSchema = infrastructureEnvironmentSchema
         message: "Production cannot use the mock payment provider",
       });
     }
-    if (value.APP_ENV === "production" && value.ENABLED_PAYMENT_NETWORKS === undefined) {
-      context.addIssue({
-        code: "custom",
-        path: ["ENABLED_PAYMENT_NETWORKS"],
-        message: "Production payment networks must be explicitly configured",
-      });
-    }
-    if (value.ENABLED_PAYMENT_NETWORKS !== undefined) {
-      const networks = value.ENABLED_PAYMENT_NETWORKS.split(",").map((entry) => entry.trim());
-      if (
-        networks.length === 0 ||
-        networks.some((entry) => entry.length === 0 || !paymentNetworkKeySet.has(entry)) ||
-        new Set(networks).size !== networks.length
-      ) {
-        context.addIssue({
-          code: "custom",
-          path: ["ENABLED_PAYMENT_NETWORKS"],
-          message: "Payment networks must be a unique subset of the canonical registry",
-        });
-      }
-    }
     if (
-      value.PAYMENT_PROVIDER === "btcpay" &&
-      (value.BTCPAY_URL === undefined ||
-        value.BTCPAY_STORE_ID === undefined ||
-        value.BTCPAY_API_KEY === undefined ||
-        value.BTCPAY_WEBHOOK_SECRET === undefined)
+      value.PAYMENT_PROVIDER === "plisio" &&
+      (value.PLISIO_API_KEY === undefined ||
+        value.PLISIO_CALLBACK_URL === undefined ||
+        value.PLISIO_SUCCESS_URL === undefined ||
+        value.PLISIO_FAILURE_URL === undefined)
     ) {
       for (const field of [
-        ["BTCPAY_URL", value.BTCPAY_URL],
-        ["BTCPAY_STORE_ID", value.BTCPAY_STORE_ID],
-        ["BTCPAY_API_KEY", value.BTCPAY_API_KEY],
-        ["BTCPAY_WEBHOOK_SECRET", value.BTCPAY_WEBHOOK_SECRET],
+        ["PLISIO_API_KEY", value.PLISIO_API_KEY],
+        ["PLISIO_CALLBACK_URL", value.PLISIO_CALLBACK_URL],
+        ["PLISIO_SUCCESS_URL", value.PLISIO_SUCCESS_URL],
+        ["PLISIO_FAILURE_URL", value.PLISIO_FAILURE_URL],
       ] as const) {
         if (field[1] === undefined) {
           context.addIssue({
             code: "custom",
             path: [field[0]],
-            message: "BTCPay configuration is required",
+            message: "Plisio configuration is required",
           });
         }
+      }
+    }
+    if (value.APP_ENV === "production" && value.PAYMENT_PROVIDER === "plisio") {
+      for (const field of [
+        ["PLISIO_BASE_URL", value.PLISIO_BASE_URL],
+        ["PLISIO_CALLBACK_URL", value.PLISIO_CALLBACK_URL],
+        ["PLISIO_SUCCESS_URL", value.PLISIO_SUCCESS_URL],
+        ["PLISIO_FAILURE_URL", value.PLISIO_FAILURE_URL],
+      ] as const) {
+        if (!field[1]?.startsWith("https://")) {
+          context.addIssue({
+            code: "custom",
+            path: [field[0]],
+            message: "Production Plisio URLs must use HTTPS",
+          });
+        }
+      }
+    }
+    if (value.PLISIO_ALLOWED_PSYS_CIDS !== undefined) {
+      const currencies = value.PLISIO_ALLOWED_PSYS_CIDS.split(",").map((entry) => entry.trim());
+      if (
+        currencies.length === 0 ||
+        currencies.some((entry) => !/^[A-Za-z0-9._-]+$/.test(entry)) ||
+        new Set(currencies).size !== currencies.length
+      ) {
+        context.addIssue({
+          code: "custom",
+          path: ["PLISIO_ALLOWED_PSYS_CIDS"],
+          message: "Plisio currency IDs must be a unique comma-separated list",
+        });
       }
     }
   });
@@ -351,7 +465,9 @@ const engineEnvironmentSchema = infrastructureEnvironmentSchema
     TRADER_JWT_SECRET: z.string().default(localTraderSecret),
     AUTH_JWT_ISSUER: z.string().min(1).default("propfirm-v2"),
     TRADER_JWT_AUDIENCE: z.string().min(1).default("propfirm-v2-trader"),
-    CORS_ALLOWED_ORIGINS: z.string().default("http://localhost:3000,http://localhost:3001"),
+    CORS_ALLOWED_ORIGINS: z
+      .string()
+      .default("http://localhost:3000,http://localhost:3001,http://localhost:3002"),
     API_INTERNAL_URL: urlSchema.default(localApiInternalUrl),
     INTERNAL_SERVICE_AUTH_SECRET: z.string().default(localInternalServiceSecret),
     INTERNAL_REQUEST_TIMEOUT_MS: positiveMilliseconds.max(10_000).default(2_000),
@@ -375,12 +491,6 @@ const engineEnvironmentSchema = infrastructureEnvironmentSchema
     EXECUTION_SPREAD_MARKUP_POINTS: positiveDecimalString.default("0"),
     EXECUTION_ADVERSE_SLIPPAGE_POINTS: positiveDecimalString.default("0"),
     EXECUTION_COMMISSION: positiveDecimalString.default("0"),
-    EXECUTION_MAX_OPEN_POSITIONS: z.coerce
-      .number()
-      .int()
-      .positive()
-      .max(Number.MAX_SAFE_INTEGER)
-      .default(10),
     MARKET_DATA_PROVIDER: z.enum(["mock", "biquote"]).optional(),
     MARKET_DATA_SYMBOLS: z.string().default(defaultMarketDataSymbols),
     BIQUOTE_HUB_URL: urlSchema.default("https://biquote.io/hubs/tick"),
@@ -502,6 +612,64 @@ const engineEnvironmentSchema = infrastructureEnvironmentSchema
     }
   });
 
+const workerEnvironmentSchema = infrastructureEnvironmentSchema
+  .extend({
+    API_INTERNAL_URL: urlSchema.default(localApiInternalUrl),
+    INTERNAL_SERVICE_AUTH_SECRET: z.string().default(localInternalServiceSecret),
+    INTERNAL_REQUEST_TIMEOUT_MS: positiveMilliseconds.max(10_000).default(2_000),
+    AUTH_EMAIL_PROVIDER: z.enum(["disabled", "resend"]).default("disabled"),
+    AUTH_EMAIL_FROM: z.string().email().optional(),
+    RESEND_API_KEY: z.string().trim().min(1).optional(),
+    AUTH_EMAIL_TIMEOUT_MS: positiveMilliseconds.max(10_000).default(5_000),
+    AUTH_EMAIL_ENCRYPTION_KEY_BASE64: z.string().optional(),
+    TRADER_APP_ORIGIN: publicOriginSchema.optional(),
+    ADMIN_APP_ORIGIN: publicOriginSchema.optional(),
+    PAYMENT_RECONCILIATION_INTERVAL_MS: positiveMilliseconds
+      .min(5_000)
+      .max(3_600_000)
+      .default(60_000),
+  })
+  .superRefine((value, context) => {
+    if (
+      value.AUTH_EMAIL_ENCRYPTION_KEY_BASE64 !== undefined &&
+      decodeCanonicalBase64(value.AUTH_EMAIL_ENCRYPTION_KEY_BASE64)?.length !== 32
+    ) {
+      context.addIssue({
+        code: "custom",
+        path: ["AUTH_EMAIL_ENCRYPTION_KEY_BASE64"],
+        message: "Auth email encryption key must be 32 canonical base64 bytes",
+      });
+    }
+    if (value.APP_ENV === "staging" || value.APP_ENV === "production") {
+      if (
+        value.AUTH_EMAIL_PROVIDER !== "resend" ||
+        !value.AUTH_EMAIL_FROM ||
+        !value.RESEND_API_KEY
+      ) {
+        context.addIssue({
+          code: "custom",
+          path: ["AUTH_EMAIL_PROVIDER"],
+          message: "Staging and production workers require auth email delivery",
+        });
+      }
+      if (!isDedicatedAuthEmailKey(value.AUTH_EMAIL_ENCRYPTION_KEY_BASE64)) {
+        context.addIssue({
+          code: "custom",
+          path: ["AUTH_EMAIL_ENCRYPTION_KEY_BASE64"],
+          message: "Staging and production workers require a dedicated auth email encryption key",
+        });
+      }
+      for (const field of ["TRADER_APP_ORIGIN", "ADMIN_APP_ORIGIN"] as const) {
+        if (!value[field]?.startsWith("https://"))
+          context.addIssue({
+            code: "custom",
+            path: [field],
+            message: "Staging and production require an explicit HTTPS app origin",
+          });
+      }
+    }
+  });
+
 export interface RuntimeConfig {
   readonly appEnv: AppEnvironment;
   readonly nodeEnv: NodeEnvironment;
@@ -528,6 +696,15 @@ export interface ApiConfig extends RuntimeConfig, InfrastructureConfig {
     requestTimeoutMilliseconds: number;
   }>;
   readonly realtime: Readonly<{ ticketTtlSeconds: number }>;
+  readonly authEmail: Readonly<{
+    provider: "disabled" | "resend";
+    from: string | null;
+    apiKey: string | null;
+    traderAppOrigin: string;
+    adminAppOrigin: string;
+    requestTimeoutMilliseconds: number;
+    encryptionKeyBase64: string;
+  }>;
   readonly history: Readonly<{
     baseUrl: string;
     requestTimeoutMilliseconds: number;
@@ -566,16 +743,25 @@ export interface ApiConfig extends RuntimeConfig, InfrastructureConfig {
     rateLimit: Readonly<{ windowSeconds: number; maxAttempts: number }>;
   }>;
   readonly payment: Readonly<{
-    provider: "mock" | "btcpay";
-    enabledNetworks: readonly PaymentNetworkKey[];
-    paymentMethodIds: Readonly<Record<PaymentNetworkKey, string | null>>;
+    provider: "mock" | "plisio";
+    sourceCurrency: "USD";
     requestTimeoutMilliseconds: number;
     webhookMaximumBodyBytes: number;
-    btcPay: Readonly<{
-      baseUrl: string | null;
-      storeId: string | null;
+    plisio: Readonly<{
+      baseUrl: string;
       apiKey: string | null;
-      webhookSecret: string | null;
+      callbackUrl: string | null;
+      successUrl: string | null;
+      failureUrl: string | null;
+      expireMinutes: number;
+      allowedPsysCids: readonly string[];
+    }>;
+    reconciliation: Readonly<{
+      batchSize: number;
+      staleAfterSeconds: number;
+      claimTtlSeconds: number;
+      maximumAttempts: number;
+      baseBackoffSeconds: number;
     }>;
   }>;
 }
@@ -610,7 +796,6 @@ export interface EngineConfig extends RuntimeConfig, InfrastructureConfig {
     spreadMarkupPoints: string;
     adverseSlippagePoints: string;
     commission: string;
-    maxOpenPositions: number;
   }>;
   readonly marketData: Readonly<{
     provider: "mock" | "biquote";
@@ -631,6 +816,13 @@ export interface EngineConfig extends RuntimeConfig, InfrastructureConfig {
 
 export interface WorkerConfig extends RuntimeConfig, InfrastructureConfig {
   readonly serviceName: "worker";
+  readonly authEmail: ApiConfig["authEmail"];
+  readonly internal: Readonly<{
+    apiBaseUrl: string;
+    authSecret: string;
+    requestTimeoutMilliseconds: number;
+  }>;
+  readonly paymentReconciliation: Readonly<{ intervalMilliseconds: number }>;
 }
 
 function infrastructureConfig(parsed: z.output<typeof infrastructureEnvironmentSchema>) {
@@ -652,15 +844,10 @@ export function loadApiConfig(environment?: RawEnvironment): ApiConfig {
   }
 
   const parsed = result.data;
-  const requestedPaymentNetworks = (
-    parsed.ENABLED_PAYMENT_NETWORKS ?? defaultNonProductionPaymentNetworks
-  )
+  const allowedPsysCids = (parsed.PLISIO_ALLOWED_PSYS_CIDS ?? "")
     .split(",")
-    .map((entry) => entry.trim()) as PaymentNetworkKey[];
-  const bscMethodId = parsed.BTCPAY_BSC_BEP20_PAYMENT_METHOD_ID ?? null;
-  const enabledPaymentNetworks = requestedPaymentNetworks.filter(
-    (network) => network !== "USDT:BSC_BEP20" || bscMethodId !== null,
-  );
+    .map((entry) => entry.trim())
+    .filter((entry) => entry.length > 0);
   return Object.freeze({
     ...infrastructureConfig(parsed),
     serviceName: "api",
@@ -685,6 +872,15 @@ export function loadApiConfig(environment?: RawEnvironment): ApiConfig {
       requestTimeoutMilliseconds: parsed.INTERNAL_REQUEST_TIMEOUT_MS,
     }),
     realtime: Object.freeze({ ticketTtlSeconds: parsed.REALTIME_TICKET_TTL_SECONDS }),
+    authEmail: Object.freeze({
+      provider: parsed.AUTH_EMAIL_PROVIDER,
+      from: parsed.AUTH_EMAIL_FROM ?? null,
+      apiKey: parsed.RESEND_API_KEY ?? null,
+      traderAppOrigin: parsed.TRADER_APP_ORIGIN ?? "http://localhost:3000",
+      adminAppOrigin: parsed.ADMIN_APP_ORIGIN ?? "http://localhost:3001",
+      requestTimeoutMilliseconds: parsed.AUTH_EMAIL_TIMEOUT_MS,
+      encryptionKeyBase64: parsed.AUTH_EMAIL_ENCRYPTION_KEY_BASE64 ?? localAuthEmailEncryptionKey,
+    }),
     history: Object.freeze({
       baseUrl: (parsed.BIQUOTE_BASE_URL ?? "https://biquote.io").replace(/\/$/, ""),
       requestTimeoutMilliseconds: parsed.BIQUOTE_HISTORY_REQUEST_TIMEOUT_MS,
@@ -734,20 +930,24 @@ export function loadApiConfig(environment?: RawEnvironment): ApiConfig {
     }),
     payment: Object.freeze({
       provider: parsed.PAYMENT_PROVIDER,
-      enabledNetworks: Object.freeze(enabledPaymentNetworks),
-      paymentMethodIds: Object.freeze({
-        "BTC:BITCOIN_MAINNET": "BTC-CHAIN",
-        "USDT:TRON_TRC20": "USDT-TRON",
-        "USDT:POLYGON_POS": "USDT-Polygon",
-        "USDT:BSC_BEP20": bscMethodId,
-      }),
-      requestTimeoutMilliseconds: parsed.BTCPAY_REQUEST_TIMEOUT_MS,
+      sourceCurrency: parsed.PLISIO_SOURCE_CURRENCY,
+      requestTimeoutMilliseconds: parsed.PLISIO_REQUEST_TIMEOUT_MS,
       webhookMaximumBodyBytes: 65_536,
-      btcPay: Object.freeze({
-        baseUrl: parsed.BTCPAY_URL ?? null,
-        storeId: parsed.BTCPAY_STORE_ID ?? null,
-        apiKey: parsed.BTCPAY_API_KEY ?? null,
-        webhookSecret: parsed.BTCPAY_WEBHOOK_SECRET ?? null,
+      plisio: Object.freeze({
+        baseUrl: parsed.PLISIO_BASE_URL,
+        apiKey: parsed.PLISIO_API_KEY ?? null,
+        callbackUrl: parsed.PLISIO_CALLBACK_URL ?? null,
+        successUrl: parsed.PLISIO_SUCCESS_URL ?? null,
+        failureUrl: parsed.PLISIO_FAILURE_URL ?? null,
+        expireMinutes: parsed.PLISIO_EXPIRE_MINUTES,
+        allowedPsysCids: Object.freeze(allowedPsysCids),
+      }),
+      reconciliation: Object.freeze({
+        batchSize: parsed.PAYMENT_RECONCILIATION_BATCH_SIZE,
+        staleAfterSeconds: parsed.PAYMENT_RECONCILIATION_STALE_SECONDS,
+        claimTtlSeconds: parsed.PAYMENT_RECONCILIATION_CLAIM_TTL_SECONDS,
+        maximumAttempts: parsed.PAYMENT_RECONCILIATION_MAX_ATTEMPTS,
+        baseBackoffSeconds: parsed.PAYMENT_RECONCILIATION_BASE_BACKOFF_SECONDS,
       }),
     }),
   });
@@ -799,7 +999,6 @@ export function loadEngineConfig(environment?: RawEnvironment): EngineConfig {
       spreadMarkupPoints: parsed.EXECUTION_SPREAD_MARKUP_POINTS,
       adverseSlippagePoints: parsed.EXECUTION_ADVERSE_SLIPPAGE_POINTS,
       commission: parsed.EXECUTION_COMMISSION,
-      maxOpenPositions: parsed.EXECUTION_MAX_OPEN_POSITIONS,
     }),
     marketData: Object.freeze({
       provider: parsed.MARKET_DATA_PROVIDER ?? "mock",
@@ -823,7 +1022,7 @@ export function loadEngineConfig(environment?: RawEnvironment): EngineConfig {
 }
 
 export function loadWorkerConfig(environment?: RawEnvironment): WorkerConfig {
-  const result = infrastructureEnvironmentSchema.safeParse(readRawEnvironment(environment));
+  const result = workerEnvironmentSchema.safeParse(readRawEnvironment(environment));
 
   if (!result.success) {
     throw new ConfigurationError("worker", result.error.issues);
@@ -833,5 +1032,22 @@ export function loadWorkerConfig(environment?: RawEnvironment): WorkerConfig {
   return Object.freeze({
     ...infrastructureConfig(parsed),
     serviceName: "worker",
+    authEmail: Object.freeze({
+      provider: parsed.AUTH_EMAIL_PROVIDER,
+      from: parsed.AUTH_EMAIL_FROM ?? null,
+      apiKey: parsed.RESEND_API_KEY ?? null,
+      traderAppOrigin: parsed.TRADER_APP_ORIGIN ?? "http://localhost:3000",
+      adminAppOrigin: parsed.ADMIN_APP_ORIGIN ?? "http://localhost:3001",
+      requestTimeoutMilliseconds: parsed.AUTH_EMAIL_TIMEOUT_MS,
+      encryptionKeyBase64: parsed.AUTH_EMAIL_ENCRYPTION_KEY_BASE64 ?? localAuthEmailEncryptionKey,
+    }),
+    internal: Object.freeze({
+      apiBaseUrl: parsed.API_INTERNAL_URL.replace(/\/$/, ""),
+      authSecret: parsed.INTERNAL_SERVICE_AUTH_SECRET,
+      requestTimeoutMilliseconds: parsed.INTERNAL_REQUEST_TIMEOUT_MS,
+    }),
+    paymentReconciliation: Object.freeze({
+      intervalMilliseconds: parsed.PAYMENT_RECONCILIATION_INTERVAL_MS,
+    }),
   });
 }

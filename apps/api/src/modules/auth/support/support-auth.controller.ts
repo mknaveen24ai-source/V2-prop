@@ -5,6 +5,7 @@ import { ZodValidationPipe } from "../../../platform/http/zod-validation.pipe.js
 import { AUTH_COOKIES } from "../../../platform/security/auth-surface.js";
 import { assertCsrf } from "../../../platform/security/origin-csrf.js";
 import {
+  clearCsrf,
   cookieOptions,
   headerValue,
   issueCsrf,
@@ -69,10 +70,7 @@ export class SupportAuthController {
     const options = cookieOptions(this.config.cookies.secure, 0);
     response.clearCookie(AUTH_COOKIES.SUPPORT.access, options);
     response.clearCookie(AUTH_COOKIES.SUPPORT.refresh, options);
-    response.clearCookie(AUTH_COOKIES.SUPPORT.csrf, {
-      ...options,
-      httpOnly: false,
-    });
+    clearCsrf(response, AUTH_COOKIES.SUPPORT.csrf, this.config.cookies.secure);
   }
 
   @Post("login")
@@ -92,9 +90,9 @@ export class SupportAuthController {
     @Req() request: HttpRequest,
     @Res({ passthrough: true }) response: BrowserResponse,
   ) {
-    this.assertMutation(request);
     const credential = parseCookies(request.headers["cookie"])[AUTH_COOKIES.SUPPORT.refresh];
     if (credential === undefined) throw new Error("SUPPORT_REFRESH_INVALID");
+    this.assertMutation(request);
     await this.auth.rateLimit("refresh", request.ip ?? "unknown", credential);
     const session = await this.auth.refresh(credential);
     this.setSession(response, session);

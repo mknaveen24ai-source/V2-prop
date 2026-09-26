@@ -77,6 +77,12 @@ function asBigInt(value: string | bigint): bigint {
   return typeof value === "bigint" ? value : BigInt(value);
 }
 
+async function acceptedRecoveryResponse(startedAt: number): Promise<Readonly<{ accepted: true }>> {
+  const remaining = 300 - (performance.now() - startedAt);
+  if (remaining > 0) await new Promise<void>((resolve) => setTimeout(resolve, remaining));
+  return Object.freeze({ accepted: true });
+}
+
 async function securityEvent(
   transaction: Pick<DatabaseTransaction, "query">,
   input: {
@@ -127,6 +133,21 @@ export class TraderAuthService {
     );
   }
 
+  async verifyPasswordReentry(userId: string, password: string): Promise<boolean> {
+    const selected = await this.clients.database.query<
+      { password_hash: string; status: string } & QueryResultRow
+    >(
+      `SELECT credential.password_hash,"user".status
+         FROM trader_credentials credential
+         JOIN users "user" ON "user".id=credential.user_id
+        WHERE credential.user_id=$1`,
+      [userId],
+    );
+    const row = selected.rows[0];
+    if (row === undefined || row.status !== "ACTIVE") return false;
+    return verifyPassword(row.password_hash, password).catch(() => false);
+  }
+
   async register(input: RegisterInput): Promise<Readonly<{ accepted: true }>> {
     const now = new Date();
     const userId = randomUUID();
@@ -173,7 +194,21 @@ export class TraderAuthService {
           `INSERT INTO outbox_messages
              (id,event_type,aggregate_type,aggregate_id,payload,created_at,available_at,attempt_count)
            VALUES ($1,'TraderEmailVerificationRequested','User',$2,$3::jsonb,$4,$4,0)`,
-          [randomUUID(), userId, JSON.stringify({ userId, tokenId }), now],
+          [
+            randomUUID(),
+            userId,
+            JSON.stringify({
+              userId,
+              tokenId,
+              encryptedMessage: this.tokenDelivery.prepare({
+                kind: "EMAIL_VERIFICATION",
+                recipientEmail: normalizeEmail(input.email),
+                secret: verificationSecret,
+                expiresAt: verificationExpiresAt,
+              }),
+            }),
+            now,
+          ],
         );
       });
     } catch (error: unknown) {
@@ -187,12 +222,6 @@ export class TraderAuthService {
       }
       throw error;
     }
-    await this.tokenDelivery.deliver({
-      kind: "EMAIL_VERIFICATION",
-      recipientEmail: normalizeEmail(input.email),
-      secret: verificationSecret,
-      expiresAt: verificationExpiresAt,
-    });
     return Object.freeze({ accepted: true });
   }
 
@@ -236,12 +265,13 @@ export class TraderAuthService {
   }
 
   async resendVerification(email: string): Promise<Readonly<{ accepted: true }>> {
+    const startedAt = performance.now();
     const user = await this.clients.database.query<
       { id: string; email_verified_at: Date | null } & QueryResultRow
     >("SELECT id,email_verified_at FROM users WHERE email_normalized=$1", [normalizeEmail(email)]);
     const row = user.rows[0];
     if (row === undefined || row.email_verified_at !== null)
-      return Object.freeze({ accepted: true });
+      return acceptedRecoveryResponse(startedAt);
     const now = new Date();
     const tokenId = randomUUID();
     const secret = randomSecret();
@@ -261,16 +291,24 @@ export class TraderAuthService {
         `INSERT INTO outbox_messages
            (id,event_type,aggregate_type,aggregate_id,payload,created_at,available_at,attempt_count)
          VALUES ($1,'TraderEmailVerificationRequested','User',$2,$3::jsonb,$4,$4,0)`,
-        [randomUUID(), row.id, JSON.stringify({ userId: row.id, tokenId }), now],
+        [
+          randomUUID(),
+          row.id,
+          JSON.stringify({
+            userId: row.id,
+            tokenId,
+            encryptedMessage: this.tokenDelivery.prepare({
+              kind: "EMAIL_VERIFICATION",
+              recipientEmail: normalizeEmail(email),
+              secret,
+              expiresAt: verificationExpiresAt,
+            }),
+          }),
+          now,
+        ],
       );
     });
-    await this.tokenDelivery.deliver({
-      kind: "EMAIL_VERIFICATION",
-      recipientEmail: normalizeEmail(email),
-      secret,
-      expiresAt: verificationExpiresAt,
-    });
-    return Object.freeze({ accepted: true });
+    return acceptedRecoveryResponse(startedAt);
   }
 
   async login(
@@ -547,12 +585,13 @@ export class TraderAuthService {
   }
 
   async forgotPassword(email: string): Promise<Readonly<{ accepted: true }>> {
+    const startedAt = performance.now();
     const result = await this.clients.database.query<{ id: string } & QueryResultRow>(
       "SELECT id FROM users WHERE email_normalized=$1",
       [normalizeEmail(email)],
     );
     const user = result.rows[0];
-    if (user === undefined) return Object.freeze({ accepted: true });
+    if (user === undefined) return acceptedRecoveryResponse(startedAt);
     const now = new Date();
     const tokenId = randomUUID();
     const secret = randomSecret();
@@ -566,16 +605,24 @@ export class TraderAuthService {
         `INSERT INTO outbox_messages
            (id,event_type,aggregate_type,aggregate_id,payload,created_at,available_at,attempt_count)
          VALUES ($1,'TraderPasswordResetRequested','User',$2,$3::jsonb,$4,$4,0)`,
-        [randomUUID(), user.id, JSON.stringify({ userId: user.id, tokenId }), now],
+        [
+          randomUUID(),
+          user.id,
+          JSON.stringify({
+            userId: user.id,
+            tokenId,
+            encryptedMessage: this.tokenDelivery.prepare({
+              kind: "PASSWORD_RESET",
+              recipientEmail: normalizeEmail(email),
+              secret,
+              expiresAt: resetExpiresAt,
+            }),
+          }),
+          now,
+        ],
       );
     });
-    await this.tokenDelivery.deliver({
-      kind: "PASSWORD_RESET",
-      recipientEmail: normalizeEmail(email),
-      secret,
-      expiresAt: resetExpiresAt,
-    });
-    return Object.freeze({ accepted: true });
+    return acceptedRecoveryResponse(startedAt);
   }
 
   async resetPassword(input: ResetPasswordInput): Promise<Readonly<{ reset: true }>> {

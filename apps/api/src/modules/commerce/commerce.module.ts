@@ -2,8 +2,8 @@ import { randomUUID } from "node:crypto";
 import { Module } from "@nestjs/common";
 import { loadApiConfig } from "@propfirm/config/server";
 import {
-  BtcPayPaymentProvider,
   MockPaymentProvider,
+  PlisioPaymentProvider,
   type PaymentProvider,
 } from "@propfirm/providers";
 import { SystemClock } from "@propfirm/shared/time";
@@ -11,30 +11,40 @@ import { RuntimeClients } from "../../platform/infrastructure/runtime-clients.js
 import { AuthModule } from "../auth/auth.module.js";
 import { CreateChallengeUseCase } from "../challenges/application/index.js";
 import {
-  ConfiguredBrokerTradingDay,
   DrizzleChallengeLifecyclePersistence,
   DrizzleChallengeRiskBootstrap,
+  UtcEvaluationTradingDay,
 } from "../challenges/infrastructure/index.js";
 import {
-  AdminPaymentReviewUseCases,
+  AdminPaymentOperationsUseCases,
   CommerceApiUseCases,
   CreateChallengeOrderUseCase,
   FulfillPaidChallengeOrderUseCase,
   GetChallengePaymentStatusUseCase,
   InitiateChallengePaymentUseCase,
-  ProcessBtcPayWebhookUseCase,
-  type AdminPaymentReviewPersistencePort,
+  PaymentSettlementService,
+  ProcessPlisioCallbackUseCase,
+  ReconcilePaymentsUseCase,
+  ManualBundleFulfillmentUseCase,
   type PaymentPersistencePort,
 } from "./application/index.js";
-import type { PaymentNetworkPolicy } from "./domain/index.js";
+import type { PaymentPolicy } from "./domain/index.js";
 import {
-  CanonicalChallengeRuleSnapshotProvider,
+  DrizzleActiveChallengeRuleResolver,
   DrizzleCommercePersistence,
   DrizzleCommerceReadPersistence,
   DrizzlePaymentPersistence,
+  DrizzleInventoryAdministration,
+  DrizzleProductAdministration,
+  DrizzleBundleAdministration,
+  ChallengeInventoryReservationReaper,
 } from "./infrastructure/index.js";
 import { AdminPaymentApiController } from "./presentation/admin-payment-api.controller.js";
-import { BtcPayWebhookController } from "./presentation/btcpay-webhook.controller.js";
+import { AdminInventoryApiController } from "./presentation/admin-inventory-api.controller.js";
+import { AdminProductApiController } from "./presentation/admin-product-api.controller.js";
+import { AdminBundleApiController } from "./presentation/admin-bundle-api.controller.js";
+import { InternalPaymentReconciliationController } from "./presentation/internal-payment-reconciliation.controller.js";
+import { PlisioCallbackController } from "./presentation/plisio-callback.controller.js";
 import { CommerceApiController } from "./presentation/commerce-api.controller.js";
 import { PaymentApiController } from "./presentation/payment-api.controller.js";
 
@@ -43,11 +53,10 @@ const PAYMENT_PERSISTENCE = Symbol("PAYMENT_PERSISTENCE");
 const PAYMENT_POLICY = Symbol("PAYMENT_POLICY");
 
 function challengeCreation(clients: RuntimeClients) {
-  const config = loadApiConfig();
   return new CreateChallengeUseCase(
     new DrizzleChallengeLifecyclePersistence(clients.database),
     new DrizzleChallengeRiskBootstrap(),
-    new ConfiguredBrokerTradingDay(config.brokerTimeZone),
+    new UtcEvaluationTradingDay(),
     new SystemClock(),
     { generate: randomUUID },
   );
@@ -57,11 +66,31 @@ function challengeCreation(clients: RuntimeClients) {
   imports: [AuthModule],
   controllers: [
     CommerceApiController,
+    AdminInventoryApiController,
+    AdminProductApiController,
+    AdminBundleApiController,
     PaymentApiController,
     AdminPaymentApiController,
-    BtcPayWebhookController,
+    PlisioCallbackController,
+    InternalPaymentReconciliationController,
   ],
   providers: [
+    ChallengeInventoryReservationReaper,
+    {
+      provide: DrizzleInventoryAdministration,
+      inject: [RuntimeClients],
+      useFactory: (clients: RuntimeClients) => new DrizzleInventoryAdministration(clients.database),
+    },
+    {
+      provide: DrizzleProductAdministration,
+      inject: [RuntimeClients],
+      useFactory: (clients: RuntimeClients) => new DrizzleProductAdministration(clients.database),
+    },
+    {
+      provide: DrizzleBundleAdministration,
+      inject: [RuntimeClients],
+      useFactory: (clients: RuntimeClients) => new DrizzleBundleAdministration(clients.database),
+    },
     {
       provide: PAYMENT_PROVIDER,
       useFactory: (): PaymentProvider => {
@@ -69,27 +98,37 @@ function challengeCreation(clients: RuntimeClients) {
         if (config.payment.provider === "mock") {
           return new MockPaymentProvider();
         }
-        const { baseUrl, storeId, apiKey, webhookSecret } = config.payment.btcPay;
-        if (baseUrl === null || storeId === null || apiKey === null || webhookSecret === null) {
-          throw new Error("BTCPAY_CONFIGURATION_INVALID");
-        }
-        return new BtcPayPaymentProvider({
+        const {
           baseUrl,
-          storeId,
           apiKey,
-          webhookSecret,
+          callbackUrl,
+          successUrl,
+          failureUrl,
+          expireMinutes,
+          allowedPsysCids,
+        } = config.payment.plisio;
+        if (apiKey === null || callbackUrl === null || successUrl === null || failureUrl === null) {
+          throw new Error("PLISIO_CONFIGURATION_INVALID");
+        }
+        return new PlisioPaymentProvider({
+          baseUrl,
+          apiKey,
+          callbackUrl,
+          successUrl,
+          failureUrl,
+          expireMinutes,
+          allowedPsysCids,
           timeoutMilliseconds: config.payment.requestTimeoutMilliseconds,
         });
       },
     },
     {
       provide: PAYMENT_POLICY,
-      useFactory: (): PaymentNetworkPolicy => {
+      useFactory: (): PaymentPolicy => {
         const config = loadApiConfig();
         return Object.freeze({
-          expectedStoreId: config.payment.btcPay.storeId ?? "mock-store",
-          enabledNetworks: config.payment.enabledNetworks,
-          paymentMethodIds: config.payment.paymentMethodIds,
+          sourceCurrency: config.payment.sourceCurrency,
+          reconciliationStaleSeconds: config.payment.reconciliation.staleAfterSeconds,
         });
       },
     },
@@ -110,24 +149,50 @@ function challengeCreation(clients: RuntimeClients) {
         ),
     },
     {
-      provide: AdminPaymentReviewUseCases,
-      inject: [
-        PAYMENT_PERSISTENCE,
-        PAYMENT_PROVIDER,
-        FulfillPaidChallengeOrderUseCase,
-        PAYMENT_POLICY,
-      ],
+      provide: ManualBundleFulfillmentUseCase,
+      inject: [RuntimeClients, FulfillPaidChallengeOrderUseCase],
+      useFactory: (clients: RuntimeClients, fulfillment: FulfillPaidChallengeOrderUseCase) =>
+        new ManualBundleFulfillmentUseCase(clients.database, fulfillment),
+    },
+    {
+      provide: PaymentSettlementService,
+      inject: [PAYMENT_PERSISTENCE, FulfillPaidChallengeOrderUseCase, PAYMENT_POLICY],
       useFactory: (
-        persistence: AdminPaymentReviewPersistencePort,
-        provider: PaymentProvider,
+        persistence: PaymentPersistencePort,
         fulfillment: FulfillPaidChallengeOrderUseCase,
-        policy: PaymentNetworkPolicy,
-      ) =>
-        new AdminPaymentReviewUseCases(
+        policy: PaymentPolicy,
+      ) => new PaymentSettlementService(persistence, fulfillment, policy, new SystemClock()),
+    },
+    {
+      provide: ReconcilePaymentsUseCase,
+      inject: [PAYMENT_PERSISTENCE, PAYMENT_PROVIDER, PaymentSettlementService],
+      useFactory: (
+        persistence: PaymentPersistencePort,
+        provider: PaymentProvider,
+        settlement: PaymentSettlementService,
+      ) => {
+        const config = loadApiConfig();
+        return new ReconcilePaymentsUseCase(
           persistence,
           provider,
+          settlement,
+          new SystemClock(),
+          config.payment.reconciliation,
+        );
+      },
+    },
+    {
+      provide: AdminPaymentOperationsUseCases,
+      inject: [PAYMENT_PERSISTENCE, ReconcilePaymentsUseCase, FulfillPaidChallengeOrderUseCase],
+      useFactory: (
+        persistence: PaymentPersistencePort,
+        reconciliation: ReconcilePaymentsUseCase,
+        fulfillment: FulfillPaidChallengeOrderUseCase,
+      ) =>
+        new AdminPaymentOperationsUseCases(
+          persistence,
+          reconciliation,
           fulfillment,
-          policy,
           new SystemClock(),
         ),
     },
@@ -137,7 +202,7 @@ function challengeCreation(clients: RuntimeClients) {
       useFactory: (
         persistence: PaymentPersistencePort,
         provider: PaymentProvider,
-        policy: PaymentNetworkPolicy,
+        policy: PaymentPolicy,
       ) =>
         new InitiateChallengePaymentUseCase(persistence, provider, policy, new SystemClock(), {
           generate: randomUUID,
@@ -150,33 +215,29 @@ function challengeCreation(clients: RuntimeClients) {
         new GetChallengePaymentStatusUseCase(persistence),
     },
     {
-      provide: ProcessBtcPayWebhookUseCase,
-      inject: [
-        PAYMENT_PERSISTENCE,
-        PAYMENT_PROVIDER,
-        FulfillPaidChallengeOrderUseCase,
-        PAYMENT_POLICY,
-      ],
+      provide: ProcessPlisioCallbackUseCase,
+      inject: [PAYMENT_PERSISTENCE, PAYMENT_PROVIDER, PaymentSettlementService],
       useFactory: (
         persistence: PaymentPersistencePort,
         provider: PaymentProvider,
-        fulfillment: FulfillPaidChallengeOrderUseCase,
-        policy: PaymentNetworkPolicy,
-      ) =>
-        new ProcessBtcPayWebhookUseCase(
+        settlement: PaymentSettlementService,
+      ) => {
+        const config = loadApiConfig();
+        return new ProcessPlisioCallbackUseCase(
           persistence,
           provider,
-          fulfillment,
-          policy,
+          settlement,
           new SystemClock(),
-        ),
+          config.payment.webhookMaximumBodyBytes,
+        );
+      },
     },
     {
       provide: CommerceApiUseCases,
       inject: [RuntimeClients],
       useFactory: (clients: RuntimeClients) => {
         const createChallenge = challengeCreation(clients);
-        const rules = new CanonicalChallengeRuleSnapshotProvider();
+        const rules = new DrizzleActiveChallengeRuleResolver(clients.database);
         return new CommerceApiUseCases(
           new DrizzleCommerceReadPersistence(clients.database),
           new CreateChallengeOrderUseCase(

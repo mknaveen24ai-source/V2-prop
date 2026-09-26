@@ -9,6 +9,8 @@ import {
   unique,
   uuid,
 } from "drizzle-orm/pg-core";
+import { challengeModels } from "./challenge-models.js";
+import { challengeModelRuleVersions } from "./challenge-model-rule-versions.js";
 
 export const CHALLENGE_TYPES = ["ONE_STEP", "TWO_STEP", "THREE_STEP"] as const;
 export const CHALLENGE_PRODUCT_STATUSES = ["ACTIVE", "INACTIVE", "RETIRED"] as const;
@@ -20,6 +22,17 @@ export const challengeProducts = pgTable(
   "challenge_products",
   {
     id: uuid("id").primaryKey(),
+    modelId: uuid("model_id").references(() => challengeModels.id, {
+      onDelete: "no action",
+      onUpdate: "no action",
+    }),
+    modelRuleVersionId: uuid("model_rule_version_id").references(
+      () => challengeModelRuleVersions.id,
+      {
+        onDelete: "no action",
+        onUpdate: "no action",
+      },
+    ),
     productVersion: integer("product_version").notNull(),
     challengeType: text("challenge_type").$type<ChallengeType>().notNull(),
     accountSize: numeric("account_size", { precision: 24, scale: 8, mode: "string" }).notNull(),
@@ -30,10 +43,14 @@ export const challengeProducts = pgTable(
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull(),
   },
   (table) => [
-    unique("challenge_products_type_size_version_unique").on(
-      table.challengeType,
+    unique("challenge_products_model_size_version_unique").on(
+      table.modelId,
       table.accountSize,
       table.productVersion,
+    ),
+    check(
+      "challenge_products_model_links_check",
+      sql`(${table.modelId} IS NULL AND ${table.modelRuleVersionId} IS NULL) OR (${table.modelId} IS NOT NULL AND ${table.modelRuleVersionId} IS NOT NULL)`,
     ),
     check("challenge_products_product_version_check", sql`${table.productVersion} >= 1`),
     check(

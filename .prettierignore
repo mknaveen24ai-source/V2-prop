@@ -2,6 +2,7 @@
 **/node_modules
 **/.turbo
 **/coverage
+.playwright-cli
 PropFirm-V2-Release-CI-Test-Reliability-Audit.docx
 docs
 pnpm-lock.yaml

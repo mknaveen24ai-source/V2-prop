@@ -387,6 +387,19 @@ export async function resetDatabaseTables(database: IsolatedTestDatabase): Promi
     await verifyCurrentDatabase(executor, database.databaseName);
     await client.query(
       `TRUNCATE TABLE
+         competition_audit_events,
+         competition_badges,
+         competition_certificates,
+         competition_corrections,
+         competition_disqualifications,
+         competition_entries,
+         competition_operations,
+         competition_prize_awards,
+         competition_rank_projections,
+         competition_reconciliation_issues,
+         competition_reward_definitions,
+         competition_rule_versions,
+         competitions,
          balance_adjustments,
          ledger_entries,
          affiliate_commissions,
@@ -416,12 +429,14 @@ export async function resetDatabaseTables(database: IsolatedTestDatabase): Promi
          funded_account_instances,
          funded_mode_selections,
          funded_accounts,
+         kyc_document_access_tokens,
          kyc_reviews,
          kyc_documents,
          kyc_submissions,
          kyc_cases,
          challenge_review_requests,
          challenge_reviews,
+         rule_audit_history,
          support_escalations,
          support_messages,
          ticket_assignments,
@@ -440,10 +455,13 @@ export async function resetDatabaseTables(database: IsolatedTestDatabase): Promi
          email_verification_tokens,
          password_reset_tokens,
          news_rule_events,
+         news_symbol_mappings,
          risk_warnings,
          risk_breaches,
          economic_events,
          challenge_daily_profit,
+         challenge_idea_position_evidence,
+         challenge_trading_ideas,
          challenge_profit_aggregates,
          challenge_scalping_aggregates,
          daily_risk_states,
@@ -456,9 +474,17 @@ export async function resetDatabaseTables(database: IsolatedTestDatabase): Promi
          trading_accounts,
          challenge_phases,
          challenges,
+         challenge_order_items,
+         challenge_checkout_items,
+         challenge_inventory_reservation_items,
+         challenge_inventory_reservations,
+         challenge_inventory_windows,
          challenge_orders,
          challenge_checkouts,
          challenge_products,
+         challenge_model_phase_rules,
+         challenge_model_rule_versions,
+         challenge_models,
          trader_credentials,
          trader_profiles,
          trader_sessions,
@@ -466,13 +492,21 @@ export async function resetDatabaseTables(database: IsolatedTestDatabase): Promi
          display_id_counters,
          idempotency_records,
          outbox_messages,
-         platform_limits`,
+         platform_limits CASCADE`,
     );
     await client.query(
       `INSERT INTO platform_limits
          (id, max_active_challenges_per_user, max_funded_accounts_per_user,
           updated_by_admin_id, updated_at, version)
        VALUES (1, 10, 10, NULL, CURRENT_TIMESTAMP, 0)`,
+    );
+    // TRUNCATE ... CASCADE removes this singleton through its Admin foreign keys.
+    await client.query(
+      `INSERT INTO global_order_halt (id,halted,changed_at)
+       VALUES (1,false,CURRENT_TIMESTAMP)
+       ON CONFLICT (id) DO UPDATE
+         SET halted=false,changed_at=EXCLUDED.changed_at,changed_by_admin_id=NULL,
+             break_glass_id=NULL,reason=NULL,last_idempotency_key=NULL`,
     );
   } finally {
     client.release();

@@ -28,12 +28,21 @@ const PRODUCTION_ENVIRONMENT = {
   ADMIN_TOTP_ENCRYPTION_KEY: encoded("production-admin-totp-key-v1!!!!"),
   MARKET_DATA_PROVIDER: "biquote",
   BIQUOTE_BASE_URL: "https://biquote.example.test",
-  PAYMENT_PROVIDER: "btcpay",
-  BTCPAY_URL: "https://payments.example.test",
-  BTCPAY_STORE_ID: "production-store",
-  BTCPAY_API_KEY: "production-api-key",
-  BTCPAY_WEBHOOK_SECRET: "production-webhook-secret",
-  ENABLED_PAYMENT_NETWORKS: "BTC:BITCOIN_MAINNET,USDT:TRON_TRC20,USDT:POLYGON_POS",
+  PAYMENT_PROVIDER: "plisio",
+  PLISIO_API_KEY: "production-api-key",
+  PLISIO_CALLBACK_URL: "https://api.example.test/api/v1/webhooks/payments/plisio",
+  PLISIO_SUCCESS_URL: "https://trader.example.test/checkout/success",
+  PLISIO_FAILURE_URL: "https://trader.example.test/checkout/failure",
+  PLISIO_ALLOWED_PSYS_CIDS: "BTC,USDT_TRX",
+  AUTH_EMAIL_PROVIDER: "resend",
+  AUTH_EMAIL_FROM: "security@example.test",
+  RESEND_API_KEY: "re_fixture_only",
+  AUTH_EMAIL_ENCRYPTION_KEY_BASE64: encoded("production-auth-email-key-v2!!!!"),
+  TRADER_APP_ORIGIN: "https://trader.example.test",
+  ADMIN_APP_ORIGIN: "https://admin.example.test",
+  SUPPORT_APP_ORIGIN: "https://support.example.test",
+  CORS_ALLOWED_ORIGINS:
+    "https://trader.example.test,https://admin.example.test,https://support.example.test",
 } satisfies RawEnvironment;
 
 const DATABASE_TOOLING_ENVIRONMENT = {
@@ -44,29 +53,78 @@ const DATABASE_TOOLING_ENVIRONMENT = {
 } satisfies RawEnvironment;
 
 describe("typed runtime configuration", () => {
-  it("loads production BTCPay configuration with exact documented network mappings", () => {
+  it("requires matching auth-email delivery configuration in production workers", () => {
+    expect(loadWorkerConfig(PRODUCTION_ENVIRONMENT).authEmail.provider).toBe("resend");
+    expect(() =>
+      loadWorkerConfig({ ...PRODUCTION_ENVIRONMENT, AUTH_EMAIL_ENCRYPTION_KEY_BASE64: undefined }),
+    ).toThrow("Invalid worker configuration: AUTH_EMAIL_ENCRYPTION_KEY_BASE64");
+    expect(() =>
+      loadWorkerConfig({ ...PRODUCTION_ENVIRONMENT, RESEND_API_KEY: undefined }),
+    ).toThrow("Invalid worker configuration: AUTH_EMAIL_PROVIDER");
+  });
+  it("requires a real auth delivery provider and secure app origins outside local/test", () => {
+    for (const field of [
+      "AUTH_EMAIL_PROVIDER",
+      "AUTH_EMAIL_FROM",
+      "RESEND_API_KEY",
+      "AUTH_EMAIL_ENCRYPTION_KEY_BASE64",
+      "TRADER_APP_ORIGIN",
+      "ADMIN_APP_ORIGIN",
+      "SUPPORT_APP_ORIGIN",
+    ]) {
+      expect(() => loadApiConfig({ ...PRODUCTION_ENVIRONMENT, [field]: undefined })).toThrow(
+        `Invalid api configuration: ${field}`,
+      );
+    }
+    expect(() =>
+      loadApiConfig({ ...PRODUCTION_ENVIRONMENT, TRADER_APP_ORIGIN: "http://trader.example.test" }),
+    ).toThrow("Invalid api configuration: TRADER_APP_ORIGIN");
+    expect(() =>
+      loadApiConfig({
+        ...PRODUCTION_ENVIRONMENT,
+        AUTH_EMAIL_ENCRYPTION_KEY_BASE64: Buffer.alloc(32, 1).toString("base64"),
+      }),
+    ).toThrow("Invalid api configuration: AUTH_EMAIL_ENCRYPTION_KEY_BASE64");
+    expect(() =>
+      loadApiConfig({
+        ...PRODUCTION_ENVIRONMENT,
+        ADMIN_APP_ORIGIN: "https://admin.example.test/path",
+      }),
+    ).toThrow("Invalid api configuration: ADMIN_APP_ORIGIN");
+    expect(loadApiConfig(PRODUCTION_ENVIRONMENT).authEmail).toMatchObject({
+      provider: "resend",
+      traderAppOrigin: "https://trader.example.test",
+      adminAppOrigin: "https://admin.example.test",
+    });
+  });
+
+  it("loads production Plisio configuration without exposing an API key to clients", () => {
     expect(loadApiConfig(PRODUCTION_ENVIRONMENT).payment).toEqual({
-      provider: "btcpay",
-      enabledNetworks: ["BTC:BITCOIN_MAINNET", "USDT:TRON_TRC20", "USDT:POLYGON_POS"],
-      paymentMethodIds: {
-        "BTC:BITCOIN_MAINNET": "BTC-CHAIN",
-        "USDT:TRON_TRC20": "USDT-TRON",
-        "USDT:POLYGON_POS": "USDT-Polygon",
-        "USDT:BSC_BEP20": null,
-      },
+      provider: "plisio",
+      sourceCurrency: "USD",
       requestTimeoutMilliseconds: 10_000,
       webhookMaximumBodyBytes: 65_536,
-      btcPay: {
-        baseUrl: "https://payments.example.test",
-        storeId: "production-store",
+      plisio: {
+        baseUrl: "https://api.plisio.net/api/v1",
         apiKey: "production-api-key",
-        webhookSecret: "production-webhook-secret",
+        callbackUrl: "https://api.example.test/api/v1/webhooks/payments/plisio",
+        successUrl: "https://trader.example.test/checkout/success",
+        failureUrl: "https://trader.example.test/checkout/failure",
+        expireMinutes: 60,
+        allowedPsysCids: ["BTC", "USDT_TRX"],
+      },
+      reconciliation: {
+        batchSize: 25,
+        staleAfterSeconds: 120,
+        claimTtlSeconds: 300,
+        maximumAttempts: 12,
+        baseBackoffSeconds: 60,
       },
     });
   });
 
-  it.each(["BTCPAY_URL", "BTCPAY_STORE_ID", "BTCPAY_API_KEY", "BTCPAY_WEBHOOK_SECRET"])(
-    "requires %s whenever BTCPay mode is selected",
+  it.each(["PLISIO_API_KEY", "PLISIO_CALLBACK_URL", "PLISIO_SUCCESS_URL", "PLISIO_FAILURE_URL"])(
+    "requires %s whenever Plisio mode is selected",
     (field) => {
       expect(() => loadApiConfig({ ...PRODUCTION_ENVIRONMENT, [field]: undefined })).toThrow(
         `Invalid api configuration: ${field}`,
@@ -83,42 +141,22 @@ describe("typed runtime configuration", () => {
     );
   });
 
-  it("requires explicit production networks and validates the canonical unique registry", () => {
-    expect(() =>
-      loadApiConfig({ ...PRODUCTION_ENVIRONMENT, ENABLED_PAYMENT_NETWORKS: undefined }),
-    ).toThrow("Invalid api configuration: ENABLED_PAYMENT_NETWORKS");
-    for (const networks of ["USDT:ETHEREUM", "BTC:BITCOIN_MAINNET,BTC:BITCOIN_MAINNET", ""]) {
+  it("validates an optional unique Plisio currency allowlist", () => {
+    for (const currencies of ["BTC,BTC", "BTC,USDT TRX", ""]) {
       expect(() =>
-        loadApiConfig({ ...BASE_ENVIRONMENT, ENABLED_PAYMENT_NETWORKS: networks }),
-      ).toThrow("Invalid api configuration: ENABLED_PAYMENT_NETWORKS");
+        loadApiConfig({ ...BASE_ENVIRONMENT, PLISIO_ALLOWED_PSYS_CIDS: currencies }),
+      ).toThrow("Invalid api configuration: PLISIO_ALLOWED_PSYS_CIDS");
     }
   });
 
-  it("keeps BSC disabled without an explicit verified provider method ID", () => {
-    const disabled = loadApiConfig({
-      ...BASE_ENVIRONMENT,
-      ENABLED_PAYMENT_NETWORKS: "USDT:BSC_BEP20",
-    }).payment;
-    expect(disabled.enabledNetworks).toEqual([]);
-    expect(disabled.paymentMethodIds["USDT:BSC_BEP20"]).toBeNull();
-
-    const enabled = loadApiConfig({
-      ...BASE_ENVIRONMENT,
-      ENABLED_PAYMENT_NETWORKS: "USDT:BSC_BEP20",
-      BTCPAY_BSC_BEP20_PAYMENT_METHOD_ID: "verified-provider-bsc-id",
-    }).payment;
-    expect(enabled.enabledNetworks).toEqual(["USDT:BSC_BEP20"]);
-    expect(enabled.paymentMethodIds["USDT:BSC_BEP20"]).toBe("verified-provider-bsc-id");
-  });
-
-  it("bounds the BTCPay request timeout at ten seconds", () => {
+  it("bounds the Plisio request timeout at ten seconds", () => {
     expect(
-      loadApiConfig({ ...BASE_ENVIRONMENT, BTCPAY_REQUEST_TIMEOUT_MS: "2500" }).payment
+      loadApiConfig({ ...BASE_ENVIRONMENT, PLISIO_REQUEST_TIMEOUT_MS: "2500" }).payment
         .requestTimeoutMilliseconds,
     ).toBe(2_500);
     expect(() =>
-      loadApiConfig({ ...BASE_ENVIRONMENT, BTCPAY_REQUEST_TIMEOUT_MS: "10001" }),
-    ).toThrow("Invalid api configuration: BTCPAY_REQUEST_TIMEOUT_MS");
+      loadApiConfig({ ...BASE_ENVIRONMENT, PLISIO_REQUEST_TIMEOUT_MS: "10001" }),
+    ).toThrow("Invalid api configuration: PLISIO_REQUEST_TIMEOUT_MS");
   });
 
   it("loads explicit execution cost configuration without Number conversion of prices", () => {
@@ -128,19 +166,16 @@ describe("typed runtime configuration", () => {
         EXECUTION_SPREAD_MARKUP_POINTS: "0.02",
         EXECUTION_ADVERSE_SLIPPAGE_POINTS: "0.01",
         EXECUTION_COMMISSION: "1.25",
-        EXECUTION_MAX_OPEN_POSITIONS: "6",
       }).execution,
     ).toEqual({
       spreadMarkupPoints: "0.02",
       adverseSlippagePoints: "0.01",
       commission: "1.25",
-      maxOpenPositions: 6,
     });
     for (const field of [
       "EXECUTION_SPREAD_MARKUP_POINTS",
       "EXECUTION_ADVERSE_SLIPPAGE_POINTS",
       "EXECUTION_COMMISSION",
-      "EXECUTION_MAX_OPEN_POSITIONS",
     ]) {
       expect(() => loadEngineConfig({ ...BASE_ENVIRONMENT, [field]: "-1" })).toThrow(
         ConfigurationError,
@@ -170,7 +205,7 @@ describe("typed runtime configuration", () => {
   it("loads bounded Engine trader-realtime defaults and validates overrides", () => {
     expect(loadEngineConfig(BASE_ENVIRONMENT).realtime).toEqual({
       path: "/realtime",
-      allowedOrigins: ["http://localhost:3000", "http://localhost:3001"],
+      allowedOrigins: ["http://localhost:3000", "http://localhost:3001", "http://localhost:3002"],
       authTimeoutMilliseconds: 5_000,
       heartbeatIntervalMilliseconds: 30_000,
       maximumInboundBytes: 16_384,
@@ -357,13 +392,14 @@ describe("typed runtime configuration", () => {
   });
 
   it("rejects local authentication placeholders in production", () => {
+    const localAuth = loadApiConfig(BASE_ENVIRONMENT).auth;
     expect(() =>
       loadApiConfig({
-        ...BASE_ENVIRONMENT,
-        APP_ENV: "production",
-        NODE_ENV: "production",
-        BROKER_TIME_ZONE: "America/New_York",
-        BIQUOTE_BASE_URL: "https://biquote.example.test",
+        ...PRODUCTION_ENVIRONMENT,
+        TRADER_JWT_SECRET: localAuth.trader.secret,
+        ADMIN_JWT_SECRET: localAuth.admin.secret,
+        SUPPORT_JWT_SECRET: localAuth.support.secret,
+        ADMIN_TOTP_ENCRYPTION_KEY: localAuth.admin.totpEncryptionKey,
       }),
     ).toThrow("Invalid api configuration: authentication");
   });

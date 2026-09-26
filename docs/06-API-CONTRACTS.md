@@ -3956,15 +3956,15 @@ Do not translate unknown into safe-to-retry without same command ID.
 
 External providers use separate dedicated routes:
 
-POST /api/v1/webhooks/payments/btcpay
+POST /api/v1/webhooks/payments/plisio
 POST /api/v1/webhooks/resend
 POST /webhooks/payouts/:provider
 
 KYC has no provider webhook. Its permanent manual workflow uses authenticated Trader submission
 and `SUPER_ADMIN` review routes plus private `StorageProvider` document access.
 
-Canonical BTCPay Server inbound route:
-POST /api/v1/webhooks/payments/btcpay
+Canonical Plisio inbound route:
+POST /api/v1/webhooks/payments/plisio?json=true
 
 Canonical Resend inbound route:
 POST /api/v1/webhooks/resend
@@ -3983,8 +3983,9 @@ event schema
 provider identity
 replay/idempotency
 
-For BTCPay Server: validate BTCPay-Sig HMAC header before any processing.
-Reject HTTP 400 immediately if signature is invalid.
+For Plisio JSON callbacks: remove `verify_hash`, HMAC-SHA1 the otherwise unmodified JSON object
+serialization with the server-only secret, and compare exact-length digests in constant time.
+Reject with HTTP 4xx immediately if signature or `ipn_type=invoice` validation fails.
 Do not mutate any state on invalid signature.
 
 No Trader/Admin JWT required.
@@ -4023,10 +4024,10 @@ payment confirmed
 
 according to associated order type.
 
-BTCPay state mapping:
+Plisio state mapping:
 
-InvoiceProcessing → CONFIRMING (not CONFIRMED, does NOT trigger fulfillment)
-InvoiceSettled → CONFIRMED (triggers fulfillment exactly once)
+`pending internal` → CONFIRMING (not CONFIRMED, does NOT trigger fulfillment)
+`completed` → CONFIRMED (triggers fulfillment exactly once)
 
 Do not fulfill Challenge while payment is DETECTING or CONFIRMING.
 
@@ -5123,4 +5124,4 @@ phase detail and phase progress reads. Challenge also exposes Trader-only
 nonblank `Idempotency-Key` are required; cross-user access is concealed as 404. The request body is
 strictly empty. The server selects the latest FAILED attempt, computes settled attempt-only ResetPnl
 and the phase-specific price, then creates the dedicated reset order. It does not create the new
-attempt, TradingAccount or BTCPay invoice; fulfillment remains gated on a later confirmed Payment.
+attempt, TradingAccount or Plisio invoice; fulfillment remains gated on a later confirmed Payment.

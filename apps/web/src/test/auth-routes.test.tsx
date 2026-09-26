@@ -175,7 +175,7 @@ describe("public trader auth routes", () => {
     const token = "v".repeat(32);
     const fetchSpy = vi.fn<typeof fetch>().mockResolvedValue(success("verified"));
     vi.stubGlobal("fetch", fetchSpy);
-    renderRoutes(`/verify-email?token=${token}`);
+    renderRoutes(`/verify-email#token=${token}`);
 
     expect(await screen.findByText("Email verified")).toBeVisible();
     expect(fetchSpy).toHaveBeenCalledWith(
@@ -229,7 +229,7 @@ describe("public trader auth routes", () => {
     const token = "r".repeat(32);
     const fetchSpy = vi.fn<typeof fetch>().mockResolvedValue(success("reset"));
     vi.stubGlobal("fetch", fetchSpy);
-    renderRoutes(`/reset-password?token=${token}`);
+    renderRoutes(`/reset-password#token=${token}`);
 
     await user.type(screen.getByLabelText("New password"), "a-new-secure-password");
     await user.type(screen.getByLabelText("Confirm new password"), "a-new-secure-password");

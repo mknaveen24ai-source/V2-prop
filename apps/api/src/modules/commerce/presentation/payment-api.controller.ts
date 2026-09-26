@@ -46,7 +46,7 @@ export class PaymentApiController {
   async start(
     @Param("checkoutId", new ZodValidationPipe(z.string().uuid())) checkoutId: string,
     @Body(new ZodValidationPipe(initiateChallengePaymentSchema))
-    input: InitiateChallengePaymentRequest,
+    _input: InitiateChallengePaymentRequest,
     @Headers("idempotency-key") idempotencyKey: string | undefined,
     @Req() request: HttpRequest,
   ) {
@@ -65,8 +65,6 @@ export class PaymentApiController {
         userId: principal.subjectId,
         publicCheckoutId: checkoutId,
         idempotencyKey,
-        asset: input.asset,
-        network: input.network,
       }),
     );
   }

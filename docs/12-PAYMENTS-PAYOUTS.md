@@ -17,9 +17,9 @@ Payout Assets: BTC / USDT
 Network Selection: Provider/Admin-configurable allowlist
 Outgoing Payout Authority: Manual SUPER_ADMIN approval
 Provider Boundaries: PaymentProvider (incoming), PayoutProvider (outgoing)
-Incoming PaymentProvider: BTCPay Server — SELECTED (production instance/store/credentials PENDING)
-Outgoing PayoutProvider: Separately selected — not BTCPay Server
-BTCPay Integration Spec: BTCPAY-SERVER-INTEGRATION.md
+Incoming PaymentProvider: Plisio — SELECTED (production shop/credentials/approval PENDING)
+Outgoing PayoutProvider: separately selected — not Plisio
+Incoming Integration Spec: `PLISIO-INTEGRATION.md`
 Financial Authority: 27-LEDGER-FINANCIAL-MODEL.md
 Business Authority: Docs 44 & 47 (Product Reset) → 01-PRODUCT-REQUIREMENTS.md → 04-BUSINESS-RULES.md → this document
 Core Rules: PMT-*, PAY-*, PAY-NS-*, SCALE-*, AFF-*
@@ -114,14 +114,14 @@ Example:
 Incoming:
 
 PaymentProvider
-→ BtcpayServerPaymentProvider (SELECTED)
-→ BTCPay Server (Greenfield API)
-→ Production instance/store/credentials: PENDING
+→ PlisioPaymentProvider (SELECTED)
+→ Plisio hosted-invoice/operations APIs
+→ Production shop/credentials/high-risk approval: PENDING
 
 Outgoing:
 
 PayoutProvider
-→ separately selected — not BTCPay Server
+→ separately selected — not Plisio
 
 A vendor may implement both, but domain interfaces remain conceptually separate.
 Do not conflate the incoming and outgoing provider merely because both use crypto.
@@ -138,16 +138,13 @@ provider-specific transaction semantics
 
 Providers normalize into platform states.
 
-BTCPay-specific types must not appear in domain code. Raw BTCPay payloads stop
-at the BtcpayServerPaymentProvider adapter boundary.
+Plisio-specific types must not appear in domain code. Raw Plisio payloads stop
+at the `PlisioPaymentProvider` adapter boundary.
 
-6A. BTCPay API
+6A. Plisio API
 
-Integration uses the BTCPay Server Greenfield REST API.
-
-Do not use the legacy BitPay-compatible API.
-
-See BTCPAY-SERVER-INTEGRATION.md for full adapter specification.
+Integration uses the current Plisio create-invoice, operations, transaction-details, currencies,
+and documented JSON callback contracts. See `PLISIO-INTEGRATION.md`.
 
 7. Provider Finality
 
@@ -696,25 +693,26 @@ receive
 
 Never trust unauthenticated provider callback.
 
-For BTCPay Server:
+For Plisio:
 
-Webhook endpoint: POST /api/v1/webhooks/payments/btcpay
-Signature header: BTCPay-Sig
-Verification: HMAC using BTCPAY_WEBHOOK_SECRET
+Callback endpoint: POST /api/v1/webhooks/payments/plisio?json=true
+Signature field: verify_hash
+Verification: HMAC-SHA1 over JSON.stringify of the unmodified object after removing verify_hash,
+using the server-only PLISIO_API_KEY and an exact-length constant-time comparison
 
 Required flow:
 
-receive raw body
-→ read BTCPay-Sig header
-→ verify HMAC signature
-→ reject (HTTP 400) if invalid — no further processing
-→ parse as unknown
+receive bounded raw body
+→ parse the unmodified JSON object
+→ remove verify_hash and verify HMAC-SHA1 before normalization
+→ reject (HTTP 4xx) if invalid — no further processing
 → validate schema
-→ dedupe by provider event ID (durable)
+→ require ipn_type=invoice
+→ dedupe by verified callback fingerprint (durable)
 → normalize
 → apply state transition transactionally
 
-Invalid BTCPay webhook must never mutate Payment, create Challenge, or create
+Invalid Plisio callback must never mutate Payment, create Challenge, or create
 Affiliate commission.
 
 65. Webhook Replay
@@ -725,7 +723,7 @@ event ID
 signature
 timestamp/replay protection where provider supports
 
-Duplicate BTCPay webhook delivery must not produce duplicate financial effects.
+Duplicate Plisio callback delivery must not produce duplicate financial effects.
 Deduplication must be durable (database unique constraint), not only in-memory.
 
 66. Raw Webhook Storage
@@ -744,7 +742,7 @@ If provider requires polling:
 
 bounded worker polling
 
-BTCPay reconciliation polling runs in apps/worker/src/queues/payments/.
+Plisio reconciliation runs in `PaymentReconciliationWorker` through the authenticated internal API.
 
 No browser-driven authoritative polling logic.
 
@@ -3429,14 +3427,14 @@ generic Admin money/status editor
 
 Locked:
 
-Incoming PaymentProvider: BTCPay Server — SELECTED
+Incoming PaymentProvider: Plisio — SELECTED
 
 Still unresolved/configurable:
 
 exact PayoutProvider
-exact BTC/USDT network allowlist (BTC: BTCPay-configured; USDT network: TBD until staging)
-BTCPay production instance/store/credentials (PENDING)
-BTCPay USDT plugin/network/finality (TBD until validated in staging)
+exact Plisio currency/network allowlist after shop/API/staging validation
+Plisio production shop/credentials/high-risk approval (PENDING)
+provider-specific network/finality behavior not yet production-validated
 provider-specific payout finality definition
 exact payout reservation/debit timing if Ledger doc has not locked it
 affiliate one-active-payout policy if not already defined

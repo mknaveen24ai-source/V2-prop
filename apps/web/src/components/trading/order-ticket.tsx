@@ -77,6 +77,9 @@ function uncertainOutcome(error: unknown): boolean {
 }
 
 function errorMessage(error: unknown): string {
+  if (error instanceof ApiClientError && error.code === "NEWS_RESTRICTED") {
+    return "Order blocked by the high-impact news rule. This attempt may have recorded a news strike; refresh the account status before trading again.";
+  }
   if (error instanceof ApiClientError) return error.message;
   return "The order command could not be submitted.";
 }

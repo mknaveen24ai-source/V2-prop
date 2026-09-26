@@ -25,6 +25,9 @@ interface LifecycleRow extends Record<string, unknown> {
   readonly balance: string;
   readonly equity_snapshot: string;
   readonly rule_snapshot_version: number;
+  readonly challenge_model_id: string | null;
+  readonly active_rule_version: number | null;
+  readonly news_strike_limit: number | null;
 }
 
 interface EventRow extends Record<string, unknown> {
@@ -40,7 +43,7 @@ interface EventRow extends Record<string, unknown> {
 interface ExistingViolationRow extends Record<string, unknown> {
   readonly id: string;
   readonly event_key: string;
-  readonly violation_number: 1 | 2;
+  readonly violation_number: number;
   readonly disposition: "WARNING" | "BREACH";
 }
 
@@ -56,11 +59,7 @@ export class ChallengeNewsViolationError extends Error {
 
 function logicalEventKey(input: RecordNewsViolationInput): string {
   return createHash("sha256")
-    .update(
-      [input.tradingAccountId, input.economicEventId, input.actionType, input.logicalActionId].join(
-        ":",
-      ),
-    )
+    .update([input.tradingAccountId, input.economicEventId].join(":"))
     .digest("hex");
 }
 
@@ -94,7 +93,7 @@ function toBigInt(value: string | bigint): bigint {
 export class DrizzleChallengeNewsViolationPersistence implements ChallengeNewsViolationPersistencePort {
   constructor(
     private readonly database: DatabaseClient,
-    private readonly relevance: NewsInstrumentRelevancePort,
+    private readonly relevance?: NewsInstrumentRelevancePort,
   ) {}
 
   record(input: RecordNewsViolationInput): Promise<RecordNewsViolationResult> {
@@ -104,14 +103,19 @@ export class DrizzleChallengeNewsViolationPersistence implements ChallengeNewsVi
         `SELECT a.id AS attempt_id, c.status AS challenge_status, p.status AS phase_status,
                 a.status AS attempt_status, t.status AS account_status,
                 t.purpose AS account_purpose, t.version AS account_version,
-                t.balance, t.equity_snapshot, t.rule_snapshot_version
+                t.balance, t.equity_snapshot, t.rule_snapshot_version,
+                c.challenge_model_id, rv.rule_version AS active_rule_version,
+                rv.news_strike_limit
            FROM trading_accounts t
            JOIN challenge_phase_attempts a ON a.trading_account_id = t.id
            JOIN challenge_phases p ON p.id = a.challenge_phase_id
            JOIN challenges c ON c.id = p.challenge_id
+           LEFT JOIN challenge_model_rule_versions rv
+             ON rv.model_id = c.challenge_model_id AND rv.status = 'ACTIVE'
+            AND rv.effective_at <= $2
           WHERE t.id = $1
           FOR UPDATE OF t, a, p, c`,
-        [input.tradingAccountId],
+        [input.tradingAccountId, input.occurredAt],
       );
       const lifecycle = lifecycleResult.rows[0];
       if (lifecycle === undefined) {
@@ -127,6 +131,20 @@ export class DrizzleChallengeNewsViolationPersistence implements ChallengeNewsVi
       );
       const replay = replayResult.rows[0];
       if (replay !== undefined) return recorded(replay, true);
+
+      const strikeLimit = lifecycle.challenge_model_id === null ? 2 : lifecycle.news_strike_limit;
+      if (
+        strikeLimit === null ||
+        !Number.isInteger(strikeLimit) ||
+        strikeLimit < 1 ||
+        strikeLimit > 10 ||
+        (lifecycle.challenge_model_id !== null && lifecycle.active_rule_version === null)
+      ) {
+        throw new ChallengeNewsViolationError(
+          "NEWS_LIFECYCLE_NOT_ELIGIBLE",
+          "Active challenge news rule is unavailable",
+        );
+      }
 
       if (
         lifecycle.account_purpose !== "CHALLENGE" ||
@@ -147,12 +165,24 @@ export class DrizzleChallengeNewsViolationPersistence implements ChallengeNewsVi
         [input.economicEventId],
       );
       const eventRow = eventResult.rows[0];
+      let mappedRelevant = false;
+      if (eventRow !== undefined && input.instrument.kind === "MAPPED") {
+        const mapped = await transaction.query(
+          `SELECT 1 FROM news_symbol_mappings
+            WHERE provider=$1 AND currency=$2 AND symbol=$3 AND active=true LIMIT 1`,
+          [eventRow.provider, eventRow.currency.toUpperCase(), input.instrument.symbol],
+        );
+        mappedRelevant = mapped.rowCount === 1;
+      }
       const evaluation = evaluateNewsRestriction({
         calendarAvailable: eventRow !== undefined,
         event: eventRow === undefined ? null : toEvent(eventRow),
         occurredAt: input.occurredAt,
         instrument: input.instrument,
-        mappedRelevance: this.relevance,
+        mappedRelevance: {
+          isRelevant: (currency, instrument) =>
+            mappedRelevant || this.relevance?.isRelevant(currency, instrument) === true,
+        },
       });
       if (evaluation.type === "CALENDAR_UNAVAILABLE") return evaluation;
       if (evaluation.type === "NOT_RESTRICTED") return evaluation;
@@ -165,6 +195,12 @@ export class DrizzleChallengeNewsViolationPersistence implements ChallengeNewsVi
         [input.tradingAccountId],
       );
       const count = BigInt(countResult.rows[0]?.violation_count ?? "0");
+      if (count >= BigInt(strikeLimit)) {
+        throw new ChallengeNewsViolationError(
+          "NEWS_LIFECYCLE_NOT_ELIGIBLE",
+          "Challenge news strike limit has already been reached",
+        );
+      }
       if (count > 0n) {
         const terminal = await transaction.query(
           `SELECT 1 FROM risk_breaches WHERE trading_account_id = $1 LIMIT 1`,
@@ -177,8 +213,8 @@ export class DrizzleChallengeNewsViolationPersistence implements ChallengeNewsVi
           );
         }
       }
-      const violationNumber = count === 0n ? 1 : 2;
-      const disposition = violationNumber === 1 ? "WARNING" : "BREACH";
+      const violationNumber = Number(count) + 1;
+      const disposition = violationNumber < strikeLimit ? "WARNING" : "BREACH";
       const newsRuleEventId = randomUUID();
       const evidence = {
         economicEventId: evaluation.event.id,
@@ -200,7 +236,8 @@ export class DrizzleChallengeNewsViolationPersistence implements ChallengeNewsVi
         eventKey,
         occurredAt: input.occurredAt.toISOString(),
         violationNumber,
-        ruleSnapshotVersion: lifecycle.rule_snapshot_version,
+        strikeLimit,
+        ruleSnapshotVersion: lifecycle.active_rule_version ?? lifecycle.rule_snapshot_version,
       };
       await transaction.query(
         `INSERT INTO news_rule_events
@@ -222,7 +259,7 @@ export class DrizzleChallengeNewsViolationPersistence implements ChallengeNewsVi
         ],
       );
 
-      if (violationNumber === 1) {
+      if (disposition === "WARNING") {
         const warningKey = `NEWS_RESTRICTION_WARNING:${eventKey}`;
         await transaction.query(
           `INSERT INTO risk_warnings
@@ -261,7 +298,6 @@ export class DrizzleChallengeNewsViolationPersistence implements ChallengeNewsVi
           causeType: "NEWS_RULE",
           triggeredRuleIds: [CHALLENGE_NEWS_RULE_ID],
           ...evidence,
-          violationNumber: 2,
         };
         await claimChallengeTerminalBreachInTransaction(transaction, {
           kind: "NEWS_RULE",

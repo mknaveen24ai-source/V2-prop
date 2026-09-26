@@ -12,7 +12,11 @@ import {
 } from "drizzle-orm/pg-core";
 import { tradingAccounts } from "../trading/trading-accounts.js";
 
-export const DAILY_RISK_REFERENCE_SOURCES = ["STARTING_BALANCE", "EOD_MAX"] as const;
+export const DAILY_RISK_REFERENCE_SOURCES = [
+  "STARTING_BALANCE",
+  "EOD_MAX",
+  "BROKER_DAY_START_BALANCE",
+] as const;
 
 export type DailyRiskReferenceSource = (typeof DAILY_RISK_REFERENCE_SOURCES)[number];
 
@@ -51,7 +55,7 @@ export const dailyRiskStates = pgTable(
     ),
     check(
       "daily_risk_states_reference_source_check",
-      sql`${table.referenceSource} IN ('STARTING_BALANCE', 'EOD_MAX')`,
+      sql`${table.referenceSource} IN ('STARTING_BALANCE', 'EOD_MAX', 'BROKER_DAY_START_BALANCE')`,
     ),
     check("daily_risk_states_rule_snapshot_version_check", sql`${table.ruleSnapshotVersion} >= 1`),
   ],

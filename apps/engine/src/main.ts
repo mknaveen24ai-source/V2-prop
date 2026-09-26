@@ -16,9 +16,16 @@ import {
   OrderService,
   PendingTriggerService,
   PostgresExecutionPersistence,
+  PostgresPositionClosePersistence,
+  PositionCloseService,
+  PositionProtectionService,
   PostgresOrderPersistence,
   createEngineTradingIngressHandler,
 } from "./modules/orders/index.js";
+import { AdminBalanceAdjustmentService } from "./modules/orders/application/admin-balance-adjustment-service.js";
+import { DrizzleChallengeSettledExecutionMetrics } from "./modules/challenge-rules/infrastructure/drizzle-settled-execution-metrics.js";
+import { DrizzleNewsWindowGuard } from "./modules/challenge-rules/infrastructure/drizzle-news-window-guard.js";
+import { NewsWindowOnsetService } from "./modules/challenge-rules/application/news-window-onset-service.js";
 import {
   createEngineHealthHandler,
   EngineRuntime,
@@ -27,11 +34,17 @@ import {
 } from "./modules/runtime/index.js";
 import {
   ApplyChallengeDailyRollover,
+  ChallengeBreachRecoveryService,
+  ChallengeRuleReevaluationService,
   ClaimChallengeTerminalBreach,
-  ConfiguredBrokerCalendar,
+  DrizzleActiveChallengeRuleProvider,
+  DrizzleFundedStaticRiskPersistence,
   DrizzleChallengeRiskPersistence,
+  UtcEvaluationCalendar,
   LiveRiskService,
+  DrizzleCompetitionRiskPersistence,
 } from "./modules/risk/index.js";
+import { CompetitionExecutionWorker } from "./modules/competitions/index.js";
 import {
   EngineRealtimeSnapshotSource,
   ApiRealtimeTicketVerifier,
@@ -82,12 +95,14 @@ const marketData = new EngineMarketData({
     await acceptedTickPipeline.onAcceptedTick(quote, capability);
   },
 });
+const hydrationRepository = new PostgresEngineHydrationRepository(database);
 const runtime = new EngineRuntime(
   config.instanceId,
-  new PostgresEngineHydrationRepository(database),
+  hydrationRepository,
   new PostgresSingleEngineOwnership(database),
   marketData,
 );
+const newsWindow = new DrizzleNewsWindowGuard(database);
 const marketExecution = new MarketExecutionService({
   runtime,
   persistence: new PostgresExecutionPersistence(database),
@@ -95,6 +110,7 @@ const marketExecution = new MarketExecutionService({
   policy: new InternalExecutionPolicy(marketData, config.execution),
   clock,
   createId: randomUUID,
+  newsWindow,
 });
 const orderPersistence = new PostgresOrderPersistence(database);
 const orderService = new OrderService({
@@ -104,6 +120,7 @@ const orderService = new OrderService({
   symbolRegistry,
   clock,
   createId: randomUUID,
+  newsWindow,
 });
 const executionRecovery = new ExecutionRecoveryService({
   runtime,
@@ -113,18 +130,70 @@ const pendingTriggerService = new PendingTriggerService({
   runtime,
   persistence: orderPersistence,
   clock,
+  newsWindow,
 });
 const challengeRiskPersistence = new DrizzleChallengeRiskPersistence(database);
+const activeChallengeRules = new DrizzleActiveChallengeRuleProvider(database);
+const brokerCalendar = new UtcEvaluationCalendar();
+const competitionRisk = new DrizzleCompetitionRiskPersistence(database);
 const liveRiskService = new LiveRiskService({
   runtime,
   marketData,
-  brokerCalendar: new ConfiguredBrokerCalendar(config.brokerTimeZone),
+  brokerCalendar,
+  activeRules: activeChallengeRules,
   dailyRollover: new ApplyChallengeDailyRollover(challengeRiskPersistence),
   breachClaim: new ClaimChallengeTerminalBreach(challengeRiskPersistence),
+  fundedBreachClaim: new DrizzleFundedStaticRiskPersistence(database),
+  competitionRisk,
   clock,
   createId: randomUUID,
 });
+const positionCloseService = new PositionCloseService(
+  runtime,
+  marketData,
+  liveRiskService,
+  new PostgresPositionClosePersistence(
+    database,
+    new DrizzleChallengeSettledExecutionMetrics(database, brokerCalendar),
+  ),
+  config.execution,
+);
+const positionProtectionService = new PositionProtectionService(runtime, positionCloseService);
+const newsWindowOnset = new NewsWindowOnsetService(
+  database,
+  runtime,
+  newsWindow,
+  positionCloseService,
+  clock,
+);
+const ruleReevaluation = new ChallengeRuleReevaluationService(
+  database,
+  runtime,
+  liveRiskService,
+  clock,
+);
+const breachRecovery = new ChallengeBreachRecoveryService(
+  runtime,
+  challengeRiskPersistence,
+  orderPersistence,
+  positionCloseService,
+  clock,
+);
+const competitionExecution = new CompetitionExecutionWorker(
+  database,
+  runtime,
+  hydrationRepository,
+  orderPersistence,
+  positionCloseService,
+  brokerCalendar,
+  clock,
+  config.instanceId,
+);
 executionRecovery.start();
+newsWindowOnset.start();
+ruleReevaluation.start();
+breachRecovery.start();
+competitionExecution.start();
 
 const realtimeSnapshotSource = new EngineRealtimeSnapshotSource(runtime, marketData);
 const healthHandler = createEngineHealthHandler(runtime, {
@@ -134,6 +203,13 @@ const healthHandler = createEngineHealthHandler(runtime, {
 const tradingIngressHandler = createEngineTradingIngressHandler({
   runtime,
   orders: orderService,
+  positions: positionCloseService,
+  balanceAdjustments: new AdminBalanceAdjustmentService(
+    database,
+    runtime,
+    marketData,
+    liveRiskService,
+  ),
   snapshots: realtimeSnapshotSource,
   internalAuthSecret: config.internal.authSecret,
 });
@@ -171,11 +247,40 @@ const realtimeServer = new TraderRealtimeServer({
 const acceptedTickPipeline = new AcceptedTickPipeline({
   pendingTriggers: pendingTriggerService,
   executionRecovery,
+  positionProtection: positionProtectionService,
   liveRisk: liveRiskService,
   realtime: realtimeBroadcaster,
 });
 realtimeServer.start();
 let shutdownPromise: Promise<void> | undefined;
+let dailyBoundaryTimer: ReturnType<typeof setTimeout> | undefined;
+
+function scheduleDailyBoundary(): void {
+  const now = new Date();
+  const boundary = new Date(
+    Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() + 1),
+  );
+  dailyBoundaryTimer = setTimeout(
+    () => {
+      if (!runtime.status().ready) {
+        if (shutdownPromise === undefined) scheduleDailyBoundary();
+        return;
+      }
+      void liveRiskService
+        .rollAllAccountsAtBoundary(boundary)
+        .catch(() => {
+          runtime.beginStopping();
+          process.exitCode = 1;
+        })
+        .finally(() => {
+          if (shutdownPromise === undefined) scheduleDailyBoundary();
+        });
+    },
+    Math.max(1, boundary.getTime() - now.getTime()),
+  );
+}
+
+scheduleDailyBoundary();
 
 function closeServer(): Promise<void> {
   if (!server.listening) return Promise.resolve();
@@ -189,6 +294,11 @@ function closeServer(): Promise<void> {
 
 function shutdown(): Promise<void> {
   shutdownPromise ??= (async () => {
+    if (dailyBoundaryTimer !== undefined) clearTimeout(dailyBoundaryTimer);
+    newsWindowOnset.stop();
+    ruleReevaluation.stop();
+    breachRecovery.stop();
+    competitionExecution.stop();
     executionRecovery.stop();
     runtime.beginStopping();
     const failures: unknown[] = [];

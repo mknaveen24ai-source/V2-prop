@@ -1,3 +1,3 @@
 export * from "./payment-provider.js";
-export * from "./btcpay/index.js";
 export * from "./mock/index.js";
+export * from "./plisio/index.js";

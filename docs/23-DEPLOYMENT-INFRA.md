@@ -2940,23 +2940,23 @@ no blind resend
 refund reconciliation
 network config
 
-357A. BTCPay Server Payment Dependency
+357A. Plisio Payment Dependency
 
-BTCPay Server is the selected external payment dependency for incoming challenge/reset payments.
-
-Production hosting topology:
-- Self-hosted BTCPay Server instance OR approved third-party BTCPay host (TBD — evaluate deployment/cost/security)
+Plisio is the selected external dependency for incoming challenge payments. It is not the payout,
+prize, affiliate, or refund provider.
 
 Before production launch, ensure:
-- TLS configured for BTCPay instance
-- BTCPay Store created and configured
-- BTC wallet setup and connected
-- Least-privilege API key (BTCPAY_API_KEY) generated
-- Webhook secret (BTCPAY_WEBHOOK_SECRET) registered in BTCPay Store for POST /api/v1/webhooks/payments/btcpay
-- Backup and recovery procedure for BTCPay database/wallet
-- Credential rotation runbook documented
-- BTCPay Server health monitoring and uptime alerting
-- USDT plugin/network integration validated in staging before live enablement
+- Plisio merchant/shop and high-risk business approval is explicitly confirmed by the owner;
+- `PAYMENT_PROVIDER=plisio` and all Plisio URLs use HTTPS;
+- the API key is injected server-side from the secret manager and restricted to stable API egress IPs;
+- Status URL is `/api/v1/webhooks/payments/plisio?json=true` and is publicly reachable;
+- success/failure URLs point to the Trader payment-status surface and have no settlement authority;
+- underpayment is disabled, shop-paid commission is confirmed, expiry matches runtime config, and only approved currencies are enabled;
+- HMAC-SHA1 JSON callback verification, replay protection, invoice-family switching, `CREATE_UNKNOWN` recovery, and reconciliation are tested;
+- callback, create, reconciliation backlog, settlement, and dependency-health alerts are enabled;
+- historical `BTCPAY_SERVER` rows remain read-only and no BTCPay runtime adapter/config/webhook remains.
+
+The complete setup and recovery contract is `PLISIO-INTEGRATION.md`.
 
 358. Production Checklist — KYC
 

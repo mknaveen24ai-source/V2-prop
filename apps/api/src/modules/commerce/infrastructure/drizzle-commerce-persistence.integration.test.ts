@@ -860,6 +860,7 @@ describe("Day 17 Commerce persistence against PostgreSQL", () => {
     );
     const result = await fulfill.execute(order.checkoutId, paymentId);
     expect(result.status).toBe("COMPLETED");
+    if (result.status !== "COMPLETED") throw new Error("Expected completed fulfillment");
     expect(result.challenge.challengeStatus).toBe("ACTIVE");
     expect(await counts()).toMatchObject({ challenges: 1, affiliate_commissions: 0 });
   });

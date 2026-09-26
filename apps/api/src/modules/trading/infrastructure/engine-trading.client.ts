@@ -8,11 +8,22 @@ const SAFE_ENGINE_CODES = new Set([
   "FEED_UNAVAILABLE",
   "IDEMPOTENCY_KEY_CONFLICT",
   "INVALID_ORDER",
+  "NEWS_RESTRICTED",
   "ORDER_NOT_FOUND",
   "ORDER_NOT_PENDING",
+  "POSITION_NOT_FOUND",
+  "POSITION_NOT_OPEN",
+  "INVALID_CLOSE",
   "PERSISTENCE_FAILURE",
   "SYMBOL_NOT_TRADABLE",
   "TRADING_ACCOUNT_NOT_FOUND",
+  "GLOBAL_ORDER_HALT",
+  "INVALID_TARGET_BALANCE",
+  "INVALID_BALANCE_COMMAND",
+  "BALANCE_UNCHANGED",
+  "GOVERNANCE_APPROVAL_REQUIRED",
+  "BREAK_GLASS_REQUIRED",
+  "BALANCE_PREVIEW_STALE",
 ]);
 
 export class EngineTradingClientError extends Error {
@@ -22,7 +33,9 @@ export class EngineTradingClientError extends Error {
     super(
       code === "ENGINE_UNAVAILABLE" || code === "PERSISTENCE_FAILURE"
         ? "The trading Engine is temporarily unavailable"
-        : "The trading command was rejected",
+        : code === "NEWS_RESTRICTED"
+          ? "Trading on this symbol is restricted during a high-impact news window"
+          : "The trading command was rejected",
     );
   }
 }
@@ -47,6 +60,12 @@ export interface EngineCancelOrderInput extends EngineCommandIdentity {
   readonly orderId: string;
 }
 
+export interface EngineClosePositionInput extends EngineCommandIdentity {
+  readonly positionId: string;
+  readonly clientCommandId: string;
+  readonly volume: string;
+}
+
 export class EngineTradingClient {
   private readonly config = loadApiConfig();
 
@@ -60,8 +79,28 @@ export class EngineTradingClient {
     return this.#post("/internal/v1/trading/orders/cancel", input);
   }
 
+  closePosition(input: EngineClosePositionInput): Promise<Readonly<Record<string, unknown>>> {
+    return this.#post("/internal/v1/trading/positions/close", input);
+  }
+
   snapshot(input: EngineCommandIdentity): Promise<Readonly<Record<string, unknown>>> {
     return this.#post("/internal/v1/trading/account-snapshot", input);
+  }
+
+  forceSetBalance(input: {
+    accountId: string;
+    adminId: string;
+    adminSessionId: string;
+    breakGlassId: string;
+    governanceRequestId: string;
+    targetBalance: string;
+    reason: string;
+    expectedBalance: string;
+    reference?: string;
+    requestId: string;
+    idempotencyKey: string;
+  }): Promise<Readonly<Record<string, unknown>>> {
+    return this.#post("/internal/v1/trading/admin/balance-adjust", input);
   }
 
   async #post(path: string, input: unknown): Promise<Readonly<Record<string, unknown>>> {

@@ -1,13 +1,32 @@
 import { lazy, Suspense, type ReactNode } from "react";
 import { Route, Routes } from "react-router-dom";
-import { ForgotPasswordRoute } from "../routes/forgot-password-route";
-import { LandingRoute } from "../routes/landing-route";
-import { LoginRoute } from "../routes/login-route";
 import { NotFoundRoute } from "../routes/not-found-route";
-import { RegisterRoute } from "../routes/register-route";
-import { ResetPasswordRoute } from "../routes/reset-password-route";
-import { TraderShellRoute } from "../routes/trader-shell-route";
-import { VerifyEmailRoute } from "../routes/verify-email-route";
+
+const LandingRoute = lazy(() =>
+  import("../routes/landing-route").then((module) => ({ default: module.LandingRoute })),
+);
+const LoginRoute = lazy(() =>
+  import("../routes/login-route").then((module) => ({ default: module.LoginRoute })),
+);
+const RegisterRoute = lazy(() =>
+  import("../routes/register-route").then((module) => ({ default: module.RegisterRoute })),
+);
+const VerifyEmailRoute = lazy(() =>
+  import("../routes/verify-email-route").then((module) => ({ default: module.VerifyEmailRoute })),
+);
+const ForgotPasswordRoute = lazy(() =>
+  import("../routes/forgot-password-route").then((module) => ({
+    default: module.ForgotPasswordRoute,
+  })),
+);
+const ResetPasswordRoute = lazy(() =>
+  import("../routes/reset-password-route").then((module) => ({
+    default: module.ResetPasswordRoute,
+  })),
+);
+const TraderShellRoute = lazy(() =>
+  import("../routes/trader-shell-route").then((module) => ({ default: module.TraderShellRoute })),
+);
 
 const ChallengeCatalogRoute = lazy(() =>
   import("../routes/challenge-catalog-route").then((module) => ({
@@ -46,45 +65,87 @@ const TradingTerminalRoute = lazy(() =>
     default: module.TradingTerminalRoute,
   })),
 );
+const BundleBuilderRoute = lazy(() =>
+  import("../routes/bundle-builder-route").then((module) => ({
+    default: module.BundleBuilderRoute,
+  })),
+);
+const KycRoute = lazy(() =>
+  import("../routes/kyc-route").then((module) => ({ default: module.KycRoute })),
+);
+const FundedRoute = lazy(() =>
+  import("../routes/funded-route").then((module) => ({ default: module.FundedRoute })),
+);
+const PayoutsRoute = lazy(() =>
+  import("../routes/payouts-route").then((module) => ({ default: module.PayoutsRoute })),
+);
+const CompetitionsRoute = lazy(() =>
+  import("../routes/competitions-route").then((module) => ({
+    default: module.CompetitionsRoute,
+  })),
+);
+const CompetitionDetailRoute = lazy(() =>
+  import("../routes/competition-detail-route").then((module) => ({
+    default: module.CompetitionDetailRoute,
+  })),
+);
+const CompetitionLeaderboardRoute = lazy(() =>
+  import("../routes/competition-leaderboard-route").then((module) => ({
+    default: module.CompetitionLeaderboardRoute,
+  })),
+);
 
-function CommerceRouteFallback() {
+function RouteFallback() {
   return (
     <div
       className="flex min-h-dvh items-center justify-center bg-background p-6 text-sm font-semibold text-foreground-secondary"
       role="status"
       aria-live="polite"
     >
-      Loading secure trader workspace…
+      Loading PIPZORA…
     </div>
   );
 }
 
-function commerceRoute(element: ReactNode) {
-  return <Suspense fallback={<CommerceRouteFallback />}>{element}</Suspense>;
+function deferredRoute(element: ReactNode) {
+  return <Suspense fallback={<RouteFallback />}>{element}</Suspense>;
 }
 
 export function App() {
   return (
     <Routes>
-      <Route path="/" element={<LandingRoute />} />
-      <Route path="/login" element={<LoginRoute />} />
-      <Route path="/register" element={<RegisterRoute />} />
-      <Route path="/verify-email" element={<VerifyEmailRoute />} />
-      <Route path="/forgot-password" element={<ForgotPasswordRoute />} />
-      <Route path="/reset-password" element={<ResetPasswordRoute />} />
-      <Route path="/app" element={<TraderShellRoute />} />
-      <Route path="/app/profile" element={commerceRoute(<ProfileRoute />)} />
-      <Route path="/app/profile/security" element={commerceRoute(<SecurityRoute />)} />
-      <Route path="/app/support" element={commerceRoute(<SupportRoute />)} />
-      <Route path="/app/support/new" element={commerceRoute(<SupportNewRoute />)} />
-      <Route path="/app/support/:ticketId" element={commerceRoute(<SupportTicketRoute />)} />
-      <Route path="/app/trading" element={commerceRoute(<TradingTerminalRoute />)} />
-      <Route path="/app/challenges" element={commerceRoute(<ChallengeCatalogRoute />)} />
+      <Route path="/" element={deferredRoute(<LandingRoute />)} />
+      <Route path="/login" element={deferredRoute(<LoginRoute />)} />
+      <Route path="/register" element={deferredRoute(<RegisterRoute />)} />
+      <Route path="/verify-email" element={deferredRoute(<VerifyEmailRoute />)} />
+      <Route path="/forgot-password" element={deferredRoute(<ForgotPasswordRoute />)} />
+      <Route path="/reset-password" element={deferredRoute(<ResetPasswordRoute />)} />
+      <Route path="/app" element={deferredRoute(<TraderShellRoute />)} />
+      <Route path="/app/profile" element={deferredRoute(<ProfileRoute />)} />
+      <Route path="/app/profile/security" element={deferredRoute(<SecurityRoute />)} />
+      <Route path="/app/support" element={deferredRoute(<SupportRoute />)} />
+      <Route path="/app/support/new" element={deferredRoute(<SupportNewRoute />)} />
+      <Route path="/app/support/:ticketId" element={deferredRoute(<SupportTicketRoute />)} />
+      <Route path="/app/trading" element={deferredRoute(<TradingTerminalRoute />)} />
+      <Route path="/app/challenges" element={deferredRoute(<ChallengeCatalogRoute />)} />
+      <Route path="/app/bundles" element={deferredRoute(<BundleBuilderRoute />)} />
+      <Route path="/app/kyc" element={deferredRoute(<KycRoute />)} />
+      <Route path="/app/funded" element={deferredRoute(<FundedRoute />)} />
+      <Route path="/app/payouts" element={deferredRoute(<PayoutsRoute />)} />
+      <Route path="/app/competitions" element={deferredRoute(<CompetitionsRoute />)} />
+      <Route
+        path="/app/competitions/:competitionId"
+        element={deferredRoute(<CompetitionDetailRoute />)}
+      />
+      <Route
+        path="/app/competitions/:competitionId/leaderboard"
+        element={deferredRoute(<CompetitionLeaderboardRoute />)}
+      />
       <Route
         path="/app/challenges/:productId/checkout"
-        element={commerceRoute(<ChallengeCheckoutRoute />)}
+        element={deferredRoute(<ChallengeCheckoutRoute />)}
       />
-      <Route path="/app/checkouts/:checkoutId" element={commerceRoute(<PaymentStatusRoute />)} />
+      <Route path="/app/checkouts/:checkoutId" element={deferredRoute(<PaymentStatusRoute />)} />
       <Route path="*" element={<NotFoundRoute />} />
     </Routes>
   );

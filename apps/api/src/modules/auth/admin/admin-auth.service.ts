@@ -28,6 +28,11 @@ import type {
   AdminReauthScope,
   AdminSecondFactorInput,
 } from "./admin-auth.schemas.js";
+import {
+  assertSuperAdmin,
+  authorizeAdminPermission,
+  type AdminPermission,
+} from "./admin-permissions.js";
 
 interface AdminLoginRow extends QueryResultRow {
   readonly id: string;
@@ -155,7 +160,7 @@ export class AdminAuthService {
     issuer: this.config.auth.issuer,
     audience: this.config.auth.admin.audience,
     surface: "ADMIN",
-    role: "SUPER_ADMIN",
+    role: ["ADMIN", "SUPER_ADMIN"],
     accessTtlSeconds: this.config.auth.admin.accessTtlSeconds,
   });
   private readonly dummyHashPromise = hashPassword(
@@ -204,7 +209,7 @@ export class AdminAuthService {
       admin === undefined ||
       !validPassword ||
       admin.status !== "ACTIVE" ||
-      admin.role !== "SUPER_ADMIN" ||
+      (admin.role !== "ADMIN" && admin.role !== "SUPER_ADMIN") ||
       !admin.two_factor_enabled ||
       admin.totp_secret_encrypted === null
     ) {
@@ -281,7 +286,7 @@ export class AdminAuthService {
       if (
         admin === undefined ||
         admin.status !== "ACTIVE" ||
-        admin.role !== "SUPER_ADMIN" ||
+        (admin.role !== "ADMIN" && admin.role !== "SUPER_ADMIN") ||
         !admin.two_factor_enabled ||
         admin.totp_secret_encrypted === null
       ) {
@@ -372,6 +377,7 @@ export class AdminAuthService {
         tokenVersion,
         jwtId: randomUUID(),
         issuedAt: now,
+        role: sessionData.admin.role as "ADMIN" | "SUPER_ADMIN",
       }),
       refreshCredential: encodeRefreshCredential(sessionData.sessionId, sessionData.refreshSecret),
       expiresIn: this.config.auth.admin.accessTtlSeconds,
@@ -475,7 +481,7 @@ export class AdminAuthService {
               SELECT 1 FROM admin_identities identity
                WHERE identity.id=session.admin_id
                  AND identity.status='ACTIVE'
-                 AND identity.role='SUPER_ADMIN'
+                 AND identity.role IN ('ADMIN','SUPER_ADMIN')
                  AND identity.token_version=session.token_version
             )`,
         [
@@ -505,6 +511,7 @@ export class AdminAuthService {
         tokenVersion,
         jwtId: randomUUID(),
         issuedAt,
+        role: outcome.session.admin_role as "ADMIN" | "SUPER_ADMIN",
       }),
       refreshCredential: encodeRefreshCredential(outcome.session.id, nextSecret),
       expiresIn: this.config.auth.admin.accessTtlSeconds,
@@ -517,7 +524,7 @@ export class AdminAuthService {
       session.expires_at > now &&
       session.idle_expires_at > now &&
       session.admin_status === "ACTIVE" &&
-      session.admin_role === "SUPER_ADMIN" &&
+      (session.admin_role === "ADMIN" || session.admin_role === "SUPER_ADMIN") &&
       asBigInt(session.token_version) === asBigInt(session.admin_token_version)
     );
   }
@@ -537,7 +544,8 @@ export class AdminAuthService {
       session === undefined ||
       !this.activeSession(session, now) ||
       principal.tokenVersion !== asBigInt(session.token_version) ||
-      principal.tokenVersion !== asBigInt(session.admin_token_version)
+      principal.tokenVersion !== asBigInt(session.admin_token_version) ||
+      principal.role !== session.admin_role
     ) {
       throw new AdminAuthError("ADMIN_SESSION_INVALID", "Admin session is invalid");
     }
@@ -556,6 +564,14 @@ export class AdminAuthService {
         WHERE id=$1 AND admin_id=$2`,
       [principal.sessionId, principal.subjectId],
     );
+  }
+
+  async authorize(principal: SessionPrincipal, permission: AdminPermission): Promise<void> {
+    await authorizeAdminPermission(this.clients.database, principal, permission);
+  }
+
+  authorizeSuperAdmin(principal: SessionPrincipal): void {
+    assertSuperAdmin(principal);
   }
 
   async logoutAll(principal: SessionPrincipal): Promise<void> {
@@ -693,9 +709,10 @@ export class AdminAuthService {
          JOIN admin_identities identity ON identity.id=session.admin_id
         WHERE session.id=$1 AND session.admin_id=$2 AND session.revoked_at IS NULL
           AND session.expires_at>CURRENT_TIMESTAMP AND session.idle_expires_at>CURRENT_TIMESTAMP
-          AND identity.status='ACTIVE' AND identity.role='SUPER_ADMIN'
+          AND identity.status='ACTIVE' AND identity.role IN ('ADMIN','SUPER_ADMIN')
+          AND identity.role=$4
           AND session.token_version=$3 AND identity.token_version=$3`,
-      [principal.sessionId, principal.subjectId, principal.tokenVersion.toString()],
+      [principal.sessionId, principal.subjectId, principal.tokenVersion.toString(), principal.role],
     );
     if (session.rowCount !== 1)
       throw new AdminAuthError("ADMIN_REAUTH_PROOF_INVALID", "Re-authentication proof is invalid");

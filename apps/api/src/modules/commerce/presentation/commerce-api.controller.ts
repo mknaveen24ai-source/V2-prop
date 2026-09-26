@@ -1,7 +1,6 @@
 import { Body, Controller, Get, Headers, Param, Post, Query, Req } from "@nestjs/common";
 import { loadApiConfig } from "@propfirm/config/server";
 import type { ChallengeProductId, UserId } from "@propfirm/contracts/ids";
-import { z } from "zod";
 import { ZodValidationPipe } from "../../../platform/http/zod-validation.pipe.js";
 import { AUTH_COOKIES } from "../../../platform/security/auth-surface.js";
 import { assertCsrf } from "../../../platform/security/origin-csrf.js";
@@ -18,6 +17,7 @@ import {
   type CouponValidationRequest,
   type CreateChallengeOrderRequest,
 } from "./commerce-api.schemas.js";
+import { postgresUuidSchema } from "./postgres-uuid.schema.js";
 
 interface HttpRequest extends BrowserRequest {
   readonly requestId?: string;
@@ -62,7 +62,7 @@ export class CommerceApiController {
 
   @Get("challenge-products/:id")
   async product(
-    @Param("id", new ZodValidationPipe(z.string().uuid())) id: string,
+    @Param("id", new ZodValidationPipe(postgresUuidSchema)) id: string,
     @Req() request: HttpRequest,
   ) {
     return envelope(request, await this.commerce.getProduct(id));
@@ -117,11 +117,20 @@ export class CommerceApiController {
       request,
       await this.commerce.createChallengeOrder({
         userId: principal.subjectId as UserId,
-        challengeProductId: input.challengeProductId as ChallengeProductId,
-        quantity: input.quantity,
         idempotencyKey,
-        ...(input.couponCode === undefined ? {} : { couponCode: input.couponCode }),
-        ...(input.affiliateCode === undefined ? {} : { affiliateCode: input.affiliateCode }),
+        ...("items" in input
+          ? {
+              items: input.items.map((item) => ({
+                challengeProductId: item.challengeProductId as ChallengeProductId,
+                quantity: item.quantity,
+              })),
+            }
+          : {
+              challengeProductId: input.challengeProductId as ChallengeProductId,
+              quantity: input.quantity,
+              ...(input.couponCode === undefined ? {} : { couponCode: input.couponCode }),
+              ...(input.affiliateCode === undefined ? {} : { affiliateCode: input.affiliateCode }),
+            }),
       }),
     );
   }

@@ -709,7 +709,7 @@ MarketDataProvider
 
 PaymentProvider
 ├── MockPaymentProvider
-└── BtcpayServerPaymentProvider [SELECTED — incoming payments only — production config PENDING]
+└── PlisioPaymentProvider [SELECTED — incoming payments only — production config PENDING]
 
 PayoutProvider [separate from PaymentProvider — outgoing payouts — provider TBD]
 └── MockPayoutProvider
@@ -720,7 +720,7 @@ EmailProvider
 
 External provider payloads must be normalized before entering domain/application logic.
 
-Provider-specific types (BTCPay, Resend) stop at their respective adapter boundaries.
+Provider-specific types (Plisio, Resend) stop at their respective adapter boundaries.
 They must not leak into domain entities, API DTOs, or frontend code.
 Raw Resend payload is normalized from unknown -> validated -> internal EmailProvider contract.
 
@@ -1535,9 +1535,9 @@ Convert provider floats/strings at the boundary.
 
 29. Payment Provider Boundary
 
-Incoming PaymentProvider: BtcpayServerPaymentProvider (SELECTED)
-API: BTCPay Server Greenfield REST API
-Production instance/store/credentials: PENDING
+Incoming PaymentProvider: `PlisioPaymentProvider` (SELECTED)
+API: Plisio hosted-invoice and operations APIs
+Production shop/credentials/high-risk approval: PENDING
 
 Payment domain sees normalized concepts such as:
 
@@ -1558,23 +1558,21 @@ confirmation count,
 
 polling/webhooks,
 
-provider signatures (BTCPay-Sig HMAC),
+provider signatures (Plisio JSON `verify_hash`, HMAC-SHA1),
 
 provider-specific status mapping.
 
-BTCPay state mapping:
+Plisio state mapping includes `new` → AWAITING_PAYMENT, `pending` → DETECTED,
+`pending internal` → CONFIRMING, and `completed` → CONFIRMED.
 
-InvoiceProcessing → CONFIRMING
-InvoiceSettled → CONFIRMED
-
-InvoiceProcessing != CONFIRMED.
+`pending internal` != CONFIRMED.
 Fulfillment only on CONFIRMED.
 
 Domain must not hardcode:
 
 BTC confirmation count,
 
-USDT chain specifics (USDT BTCPay integration TBD until staging),
+currency/network support not confirmed through current Plisio configuration,
 
 provider webhook payload fields.
 

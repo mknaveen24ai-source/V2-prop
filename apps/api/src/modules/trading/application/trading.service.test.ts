@@ -97,7 +97,7 @@ describe("TradingService authority boundaries", () => {
     expect(test.engine.place).not.toHaveBeenCalled();
   });
 
-  it("advertises supported cancellation and honestly disables unsupported position close", async () => {
+  it("advertises supported cancellation and authoritative full or partial position close", async () => {
     const test = harness([OWNED_ACCOUNT]);
 
     await expect(test.service.listAccounts("user-1")).resolves.toMatchObject([
@@ -106,8 +106,8 @@ describe("TradingService authority boundaries", () => {
         capabilities: {
           orderTypes: ["MARKET", "LIMIT", "STOP"],
           cancelPendingOrder: true,
-          closePosition: false,
-          partialClose: false,
+          closePosition: true,
+          partialClose: true,
         },
       },
     ]);

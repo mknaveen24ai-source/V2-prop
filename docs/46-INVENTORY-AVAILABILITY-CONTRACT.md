@@ -139,7 +139,7 @@ When cryptocurrency or external payment confirmation arrives after the checkout 
   3. Authorized administration reviews the case. Permitted business outcomes:
      - **Manual Discretionary Fulfillment:** Admin explicitly allocates valid available/discretionary inventory and fulfills the paid challenge order.
      - **Keep Manual Review Pending:** If inventory cannot currently be allocated, the paid case remains in an auditable pending/manual-review state until an authorized inventory resolution is available.
-  4. **Strict No-Refund Invariant:** There is NO refund outcome. Pipzora V2 enforces a strict no-refund policy (all challenge purchases are final). The platform does not provide automatic refunds, manual refunds, BTCPay refund workflows, partial refunds, blockchain reversals, wallet credits, promotional credits, or vouchers.
+  4. **Strict No-Refund Invariant:** There is NO refund outcome. Pipzora V2 enforces a strict no-refund policy (all challenge purchases are final). The platform does not provide automatic refunds, manual refunds, provider withdrawal/refund workflows, partial refunds, blockchain reversals, wallet credits, promotional credits, or vouchers.
 
 - **Idempotency Invariant:** Payment provider webhook processing remains strictly idempotent. Repeated payment callbacks must never create duplicate review cases, duplicate inventory consumption, duplicate challenge accounts, or financial reversals.
 

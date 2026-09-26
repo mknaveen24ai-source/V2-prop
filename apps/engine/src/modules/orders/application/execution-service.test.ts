@@ -181,6 +181,7 @@ function harness(
     adverseSlippagePoints?: string;
     failPositionAddition?: boolean;
     includeUnrelatedAccount?: boolean;
+    newsRestricted?: boolean;
   } = {},
 ) {
   const events: string[] = [];
@@ -274,6 +275,20 @@ function harness(
     },
     clock: { now: () => new Date(NOW) } satisfies Clock,
     createId: () => `generated-${++id}`,
+    ...(options.newsRestricted
+      ? {
+          newsWindow: {
+            enforce: () =>
+              Promise.reject(
+                Object.assign(new Error("restricted"), {
+                  code: "NEWS_RESTRICTED",
+                  disposition: "WARNING",
+                  accountId: "account-1",
+                }),
+              ),
+          },
+        }
+      : {}),
   });
   return {
     service,
@@ -292,6 +307,16 @@ async function expectCode(promise: Promise<unknown>, code: string) {
 }
 
 describe("MARKET execution application service", () => {
+  it("rechecks the news window at authoritative execution time", async () => {
+    const test = harness({ newsRestricted: true });
+    await expectCode(
+      test.service.execute({ accountId: "account-1", orderId: test.order.id }),
+      "NEWS_RESTRICTED",
+    );
+    expect(test.persistence.inputs).toEqual([]);
+    expect(test.hotState.getAcceptedOrder(test.order.id)).toEqual(test.order);
+  });
+
   it.each([
     ["BUY", "102", "102.25"],
     ["SELL", "99", "98.75"],

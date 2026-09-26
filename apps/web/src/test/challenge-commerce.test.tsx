@@ -247,7 +247,7 @@ describe("authenticated challenge catalog and checkout", () => {
 
     await user.click(await screen.findByRole("button", { name: "Continue to payment" }));
 
-    expect(await screen.findByRole("heading", { name: "Choose payment network" })).toBeVisible();
+    expect(await screen.findByRole("heading", { name: "Pay with crypto" })).toBeVisible();
     const orderCalls = callsFor(fetchSpy, "POST", "/api/v1/challenge-orders");
     expect(orderCalls).toHaveLength(1);
     const request = orderCalls[0]?.[1];
@@ -292,7 +292,7 @@ describe("authenticated challenge catalog and checkout", () => {
     await user.click(continueButton);
     expect(await screen.findByText(/Retry will safely reuse this request/)).toBeVisible();
     await user.click(continueButton);
-    expect(await screen.findByRole("heading", { name: "Choose payment network" })).toBeVisible();
+    expect(await screen.findByRole("heading", { name: "Pay with crypto" })).toBeVisible();
 
     const orderCalls = callsFor(fetchSpy, "POST", "/api/v1/challenge-orders");
     expect(orderCalls).toHaveLength(2);

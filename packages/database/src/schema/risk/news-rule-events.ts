@@ -57,10 +57,9 @@ export const newsRuleEvents = pgTable(
       table.occurredAt.desc(),
     ),
     check("news_rule_events_disposition_check", sql`${table.disposition} IN ('WARNING', 'BREACH')`),
-    check("news_rule_events_violation_number_check", sql`${table.violationNumber} IN (1, 2)`),
     check(
-      "news_rule_events_violation_disposition_check",
-      sql`(${table.violationNumber} = 1 AND ${table.disposition} = 'WARNING') OR (${table.violationNumber} = 2 AND ${table.disposition} = 'BREACH')`,
+      "news_rule_events_violation_number_check",
+      sql`${table.violationNumber} BETWEEN 1 AND 10`,
     ),
   ],
 );

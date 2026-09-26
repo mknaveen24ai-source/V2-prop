@@ -12,6 +12,7 @@ export interface HydratedPosition {
   readonly symbol: string;
   readonly side: "BUY" | "SELL";
   readonly openVolume: string;
+  readonly initialVolume?: string;
   readonly entryPrice: string;
   readonly requiredMargin: string | null;
   readonly stopLoss: string | null;
@@ -138,37 +139,46 @@ export class EngineHotState {
   constructor(snapshot: EngineHydrationSnapshot) {
     this.hydratedAt = new Date(snapshot.hydratedAt);
     for (const account of snapshot.accounts) {
-      if (this.#accounts.has(account.id)) {
-        throw new EngineHotStateError(
-          "DUPLICATE_ACCOUNT_OWNER",
-          `Trading account ${account.id} was hydrated more than once`,
-        );
-      }
-      this.#accounts.set(account.id, account);
-      const userAccounts = this.#accountsByUser.get(account.userId) ?? new Set<string>();
-      userAccounts.add(account.id);
-      this.#accountsByUser.set(account.userId, userAccounts);
-      this.#pendingOrdersByAccount.set(account.id, new Map());
-      this.#acceptedOrdersByAccount.set(account.id, new Map());
-      for (const position of account.positions) {
-        this.#positionAccount.set(position.id, account.id);
-        this.#indexSymbol(position.symbol, account.id);
-        this.#indexPositionRisk(position);
-      }
-      for (const order of account.pendingOrders) {
-        this.#indexPendingOrder(order);
-      }
-      for (const order of account.acceptedOrders) {
-        this.#indexAcceptedOrder(order);
-      }
-      for (const order of account.triggeredOrders ?? []) {
-        this.#indexTriggeredOrder(order);
-      }
+      this.addAccount(account);
     }
+  }
+
+  addAccount(account: HydratedTradingAccount): void {
+    if (this.#accounts.has(account.id)) {
+      throw new EngineHotStateError(
+        "DUPLICATE_ACCOUNT_OWNER",
+        `Trading account ${account.id} was hydrated more than once`,
+      );
+    }
+    const stored = Object.freeze({
+      ...account,
+      positions: Object.freeze([...account.positions]),
+      pendingOrders: Object.freeze([...account.pendingOrders]),
+      acceptedOrders: Object.freeze([...account.acceptedOrders]),
+      triggeredOrders: Object.freeze([...(account.triggeredOrders ?? [])]),
+    });
+    this.#accounts.set(stored.id, stored);
+    const userAccounts = this.#accountsByUser.get(stored.userId) ?? new Set<string>();
+    userAccounts.add(stored.id);
+    this.#accountsByUser.set(stored.userId, userAccounts);
+    this.#pendingOrdersByAccount.set(stored.id, new Map());
+    this.#acceptedOrdersByAccount.set(stored.id, new Map());
+    for (const position of stored.positions) {
+      this.#positionAccount.set(position.id, stored.id);
+      this.#indexSymbol(position.symbol, stored.id);
+      this.#indexPositionRisk(position);
+    }
+    for (const order of stored.pendingOrders) this.#indexPendingOrder(order);
+    for (const order of stored.acceptedOrders) this.#indexAcceptedOrder(order);
+    for (const order of stored.triggeredOrders) this.#indexTriggeredOrder(order);
   }
 
   get accountCount(): number {
     return this.#accounts.size;
+  }
+
+  get accountIds(): readonly string[] {
+    return Object.freeze([...this.#accounts.keys()]);
   }
 
   get positionCount(): number {
@@ -460,6 +470,22 @@ export class EngineHotState {
     return updated;
   }
 
+  updateAccountSettledBalance(
+    accountId: string,
+    balance: string,
+    realizedPnl: string,
+  ): HydratedTradingAccount {
+    const account = this.requireAccount(accountId);
+    const updated = Object.freeze({
+      ...account,
+      balance,
+      realizedPnlSnapshot: realizedPnl,
+      version: account.version + 1n,
+    });
+    this.#accounts.set(accountId, updated);
+    return updated;
+  }
+
   updateAccountDailyRiskState(
     accountId: string,
     dailyRiskState: HydratedDailyRiskState,
@@ -468,6 +494,19 @@ export class EngineHotState {
     const updated = Object.freeze({
       ...account,
       dailyRiskState: Object.freeze({ ...dailyRiskState }),
+    });
+    this.#accounts.set(accountId, updated);
+    return updated;
+  }
+
+  updateAccountDrawdownState(
+    accountId: string,
+    drawdownState: HydratedDrawdownState,
+  ): HydratedTradingAccount {
+    const account = this.requireAccount(accountId);
+    const updated = Object.freeze({
+      ...account,
+      drawdownState: Object.freeze({ ...drawdownState }),
     });
     this.#accounts.set(accountId, updated);
     return updated;
@@ -486,6 +525,27 @@ export class EngineHotState {
     });
     this.#accounts.set(accountId, updated);
     return updated;
+  }
+
+  removeAccount(accountId: string): HydratedTradingAccount | undefined {
+    const account = this.#accounts.get(accountId);
+    if (account === undefined) return undefined;
+    for (const order of [...account.pendingOrders]) this.removePendingOrder(order.id, accountId);
+    for (const order of [...account.acceptedOrders]) this.removeAcceptedOrder(order.id, accountId);
+    for (const order of [...(account.triggeredOrders ?? [])]) {
+      this.removeTriggeredOrder(order.id, accountId);
+    }
+    for (const position of [...this.requireAccount(accountId).positions]) {
+      this.removePosition(position.id, accountId);
+    }
+    const finalAccount = this.requireAccount(accountId);
+    this.#pendingOrdersByAccount.delete(accountId);
+    this.#acceptedOrdersByAccount.delete(accountId);
+    const userAccounts = this.#accountsByUser.get(finalAccount.userId);
+    userAccounts?.delete(accountId);
+    if (userAccounts?.size === 0) this.#accountsByUser.delete(finalAccount.userId);
+    this.#accounts.delete(accountId);
+    return finalAccount;
   }
 
   addAcceptedOrder(order: HydratedAcceptedOrder): void {

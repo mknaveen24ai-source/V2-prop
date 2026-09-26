@@ -1,14 +1,25 @@
 import type { AcceptedQuote } from "../../market-data/domain/index.js";
 import { decimalFromString } from "@propfirm/shared/decimal";
+import {
+  assertCompetitionRuleSnapshot,
+  evaluateCompetitionRisk,
+  type CompetitionRuleSnapshot,
+} from "@propfirm/shared/competitions";
 import { EngineRuntimeUnavailableError } from "../../runtime/application/index.js";
 import type { HydratedTradingAccount } from "../../runtime/domain/index.js";
 import {
   calculateLiveAccountRisk,
   evaluateChallengeRisk,
+  riskFloor,
   type ChallengeBreachEvaluation,
   type LiveAccountRiskSnapshot,
 } from "../domain/index.js";
-import type { ChallengeTerminalBreachRecord, LiveRiskServiceDependencies } from "./ports.js";
+import type {
+  ChallengeTerminalBreachRecord,
+  CompetitionBreachRecord,
+  FundedStaticBreachRecord,
+  LiveRiskServiceDependencies,
+} from "./ports.js";
 
 const DEFAULT_LIVE_RISK_CONCURRENCY = 32;
 const MAXIMUM_LIVE_RISK_CONCURRENCY = 1_024;
@@ -27,7 +38,8 @@ export interface LiveRiskAccountUpdate {
   readonly balance: string;
   readonly riskAsOf: string;
   readonly snapshot: LiveAccountRiskSnapshot;
-  readonly breach?: ChallengeTerminalBreachRecord;
+  readonly breach?:
+    ChallengeTerminalBreachRecord | FundedStaticBreachRecord | CompetitionBreachRecord;
 }
 
 export interface LiveRiskTickResult {
@@ -63,6 +75,54 @@ export class LiveRiskService {
 
   get deferredEvaluationCount(): number {
     return this.#deferredEvaluations.length;
+  }
+
+  async ensureDailyRiskForSettlement(
+    account: HydratedTradingAccount,
+    instant: Date,
+  ): Promise<HydratedTradingAccount> {
+    return this.#rolloverDailyRiskIfRequired(account, instant);
+  }
+
+  async evaluateSettledAccount(
+    accountId: string,
+    quote: AcceptedQuote | null,
+  ): Promise<LiveRiskAccountUpdate> {
+    const hotState = this.dependencies.runtime.hotState;
+    if (hotState === null) throw new EngineRuntimeUnavailableError("Engine hot state is absent");
+    return this.#evaluateAccount(hotState.requireAccount(accountId), quote);
+  }
+
+  async reevaluateAccountForPublishedRule(
+    accountId: string,
+    minimumRuleVersion: number,
+  ): Promise<LiveRiskAccountUpdate> {
+    if (!Number.isSafeInteger(minimumRuleVersion) || minimumRuleVersion < 1) {
+      throw new RangeError("Published challenge rule version is invalid");
+    }
+    if (this.dependencies.runtime.executeAccountCommand === undefined) {
+      throw new EngineRuntimeUnavailableError("Engine account reevaluation is unavailable");
+    }
+    this.dependencies.activeRules?.invalidate(accountId);
+    return this.dependencies.runtime.executeAccountCommand(accountId, async (account) =>
+      this.#evaluateAccount(account, null, minimumRuleVersion),
+    );
+  }
+
+  async rollAllAccountsAtBoundary(boundary: Date): Promise<void> {
+    const hotState = this.dependencies.runtime.hotState;
+    if (
+      hotState === null ||
+      hotState.accountIds === undefined ||
+      this.dependencies.runtime.executeAccountCommand === undefined
+    ) {
+      throw new EngineRuntimeUnavailableError("Engine account rollover is unavailable");
+    }
+    for (const accountId of hotState.accountIds) {
+      await this.dependencies.runtime.executeAccountCommand(accountId, async (account) => {
+        await this.#rolloverDailyRiskIfRequired(account, boundary);
+      });
+    }
   }
 
   async onAcceptedTick(quote: AcceptedQuote, capability: unknown): Promise<LiveRiskTickResult> {
@@ -158,7 +218,8 @@ export class LiveRiskService {
 
   async #evaluateAccount(
     account: HydratedTradingAccount,
-    acceptedQuote: AcceptedQuote,
+    acceptedQuote: AcceptedQuote | null,
+    minimumRuleVersion?: number,
   ): Promise<LiveRiskAccountUpdate> {
     const hotState = this.dependencies.runtime.hotState;
     if (hotState === null) throw new EngineRuntimeUnavailableError("Engine hot state is absent");
@@ -166,12 +227,117 @@ export class LiveRiskService {
     const currentAccount = await this.#rolloverDailyRiskIfRequired(account, brokerDayInstant);
     const previousEquity = currentAccount.equitySnapshot;
     const snapshot = calculateLiveAccountRisk(currentAccount, (symbol) =>
-      symbol === acceptedQuote.symbol
+      acceptedQuote !== null && symbol === acceptedQuote.symbol
         ? acceptedQuote
         : this.dependencies.marketData.requireTradableQuote(symbol),
     );
     const evaluatedAt = this.dependencies.clock.now();
     hotState.updateAccountRiskSnapshot(currentAccount.id, snapshot, evaluatedAt);
+
+    if (currentAccount.purpose === "FUNDED" && currentAccount.status === "ACTIVE") {
+      const drawdown = currentAccount.drawdownState;
+      if (drawdown === null || drawdown.drawdownType !== "STATIC") {
+        throw new Error(`Funded static risk state is unavailable for account ${currentAccount.id}`);
+      }
+      if (
+        decimalFromString(snapshot.equity).lessThanOrEqualTo(
+          decimalFromString(drawdown.currentFloor),
+        )
+      ) {
+        if (this.dependencies.fundedBreachClaim === undefined) {
+          throw new Error("Funded static breach persistence is unavailable");
+        }
+        const quoteTimestamp = new Date(
+          acceptedQuote?.providerTimestamp ?? acceptedQuote?.receivedTimestamp ?? evaluatedAt,
+        );
+        const breach = await this.dependencies.fundedBreachClaim.claim({
+          riskBreachId: this.dependencies.createId(),
+          tradingAccountId: currentAccount.id,
+          lifecycleVersion: currentAccount.version,
+          ruleSnapshotVersion: currentAccount.ruleSnapshotVersion,
+          observedEquity: snapshot.equity,
+          staticFloor: drawdown.currentFloor,
+          previousEquity,
+          evaluationTimestamp: evaluatedAt,
+          quoteTimestamp,
+        });
+        const breachedAccount = hotState.updateAccountStatus(
+          currentAccount.id,
+          "BREACH_PROCESSING",
+          breach.lifecycleVersion + 1n,
+        );
+        return Object.freeze({
+          accountId: currentAccount.id,
+          publicAccountId: currentAccount.publicAccountId,
+          status: breachedAccount.status,
+          balance: currentAccount.balance,
+          riskAsOf: evaluatedAt.toISOString(),
+          snapshot,
+          breach,
+        });
+      }
+    }
+
+    if (currentAccount.purpose === "COMPETITION" && currentAccount.status === "ACTIVE") {
+      const rules = assertCompetitionRuleSnapshot(
+        currentAccount.ruleSnapshot as CompetitionRuleSnapshot,
+      );
+      const daily = currentAccount.dailyRiskState;
+      const drawdown = currentAccount.drawdownState;
+      if (daily === null || drawdown === null || drawdown.drawdownType !== "STATIC") {
+        throw new Error(`Competition risk state is unavailable for account ${currentAccount.id}`);
+      }
+      const decision = evaluateCompetitionRisk({
+        startingBalance: currentAccount.startingBalance,
+        brokerDayStartBalance: daily.dailyReference,
+        equity: snapshot.equity,
+        rule: rules.risk,
+      });
+      if (decision.breached) {
+        if (this.dependencies.competitionRisk === undefined) {
+          throw new Error("Competition risk persistence is unavailable");
+        }
+        const ruleType =
+          decision.breachCode === "DAILY_LOSS"
+            ? "COMPETITION_DAILY_LOSS"
+            : "COMPETITION_MAXIMUM_DRAWDOWN";
+        const quoteTimestamp = new Date(
+          acceptedQuote?.providerTimestamp ?? acceptedQuote?.receivedTimestamp ?? evaluatedAt,
+        );
+        const breach = await this.dependencies.competitionRisk.claim({
+          riskBreachId: this.dependencies.createId(),
+          tradingAccountId: currentAccount.id,
+          lifecycleVersion: currentAccount.version,
+          ruleSnapshotVersion: currentAccount.ruleSnapshotVersion,
+          ruleType,
+          brokerTradingDay: daily.brokerTradingDay,
+          observedBalance: currentAccount.balance,
+          observedEquity: snapshot.equity,
+          previousEquity,
+          dailyReference: daily.dailyReference,
+          dailyFloor: rules.risk.maxDailyLossPercent === null ? null : daily.dailyFloor,
+          maximumDrawdownReference: currentAccount.startingBalance,
+          maximumDrawdownFloor:
+            rules.risk.maxDrawdownPercent === null ? null : drawdown.currentFloor,
+          evaluationTimestamp: evaluatedAt,
+          quoteTimestamp,
+        });
+        const breachedAccount = hotState.updateAccountStatus(
+          currentAccount.id,
+          "BREACH_PROCESSING",
+          breach.lifecycleVersion + 1n,
+        );
+        return Object.freeze({
+          accountId: currentAccount.id,
+          publicAccountId: currentAccount.publicAccountId,
+          status: breachedAccount.status,
+          balance: currentAccount.balance,
+          riskAsOf: evaluatedAt.toISOString(),
+          snapshot,
+          breach,
+        });
+      }
+    }
 
     if (currentAccount.purpose !== "CHALLENGE" || currentAccount.status !== "ACTIVE") {
       return Object.freeze({
@@ -186,11 +352,29 @@ export class LiveRiskService {
     if (currentAccount.dailyRiskState === null || currentAccount.drawdownState === null) {
       throw new Error(`Challenge risk state is unavailable for account ${currentAccount.id}`);
     }
+    const activeRule = await this.#activeRule(currentAccount);
+    if (minimumRuleVersion !== undefined && activeRule.ruleVersion < minimumRuleVersion) {
+      throw new Error(
+        `Published challenge rule ${minimumRuleVersion} is not active for account ${currentAccount.id}`,
+      );
+    }
+    const drawdownReference =
+      currentAccount.drawdownState.highestBalance ?? currentAccount.drawdownState.referenceBalance;
+    if (drawdownReference === null) {
+      throw new Error(
+        `Challenge drawdown reference is unavailable for account ${currentAccount.id}`,
+      );
+    }
+    const dailyFloor = riskFloor(
+      currentAccount.dailyRiskState.dailyReference,
+      activeRule.dailyLossPercent,
+    );
+    const trailingFloor = riskFloor(drawdownReference, activeRule.overallLossPercent);
     const evaluation = evaluateChallengeRisk({
       accountStatus: currentAccount.status,
       liveEquity: snapshot.equity,
-      dailyFloor: currentAccount.dailyRiskState.dailyFloor,
-      trailingFloor: currentAccount.drawdownState.currentFloor,
+      dailyFloor,
+      trailingFloor,
       eligibility: "ELIGIBLE",
     });
     if (
@@ -215,6 +399,9 @@ export class LiveRiskService {
       evaluation,
       acceptedQuote,
       evaluatedAt,
+      activeRule.ruleVersion,
+      dailyFloor,
+      trailingFloor,
     );
     const breachedAccount = hotState.updateAccountStatus(
       currentAccount.id,
@@ -236,7 +423,35 @@ export class LiveRiskService {
     account: HydratedTradingAccount,
     instant: Date,
   ): Promise<HydratedTradingAccount> {
-    if (account.purpose !== "CHALLENGE" || account.status !== "ACTIVE") return account;
+    if (account.status !== "ACTIVE") return account;
+    if (account.purpose === "COMPETITION") {
+      const daily = account.dailyRiskState;
+      if (daily === null) {
+        throw new Error(`Competition daily-risk state is unavailable for account ${account.id}`);
+      }
+      const brokerTradingDay = this.dependencies.brokerCalendar.brokerTradingDay(instant);
+      if (daily.brokerTradingDay === brokerTradingDay) return account;
+      if (brokerTradingDay < daily.brokerTradingDay) {
+        throw new Error(`Broker trading day moved backwards for account ${account.id}`);
+      }
+      if (this.dependencies.competitionRisk === undefined) {
+        throw new Error("Competition risk persistence is unavailable");
+      }
+      const rules = assertCompetitionRuleSnapshot(account.ruleSnapshot as CompetitionRuleSnapshot);
+      const state = await this.dependencies.competitionRisk.rollover({
+        tradingAccountId: account.id,
+        brokerTradingDay,
+        referenceBalance: account.balance,
+        referenceEquity: account.equitySnapshot,
+        dailyLossPercent: rules.risk.maxDailyLossPercent ?? "100",
+        ruleSnapshotVersion: account.ruleSnapshotVersion,
+        capturedAt: instant,
+      });
+      const hotState = this.dependencies.runtime.hotState;
+      if (hotState === null) throw new EngineRuntimeUnavailableError("Engine hot state is absent");
+      return hotState.updateAccountDailyRiskState(account.id, state);
+    }
+    if (account.purpose !== "CHALLENGE") return account;
     const daily = account.dailyRiskState;
     if (daily === null) {
       throw new Error(`Challenge daily-risk state is unavailable for account ${account.id}`);
@@ -246,21 +461,21 @@ export class LiveRiskService {
     if (brokerTradingDay < daily.brokerTradingDay) {
       throw new Error(`Broker trading day moved backwards for account ${account.id}`);
     }
-    const dailyLossPercent = this.#dailyLossPercent(account);
+    const activeRule = await this.#activeRule(account);
     const result = await this.dependencies.dailyRollover.execute({
       tradingAccountId: account.id,
       newBrokerTradingDay: brokerTradingDay,
-      dailyLossPercent,
-      ruleSnapshotVersion: account.ruleSnapshotVersion,
+      dailyLossPercent: activeRule.dailyLossPercent,
+      ruleSnapshotVersion: activeRule.ruleVersion,
       boundarySnapshot: {
         eodBalance: account.balance,
         eodEquity: account.equitySnapshot,
-        boundaryTimestamp: instant,
+        boundaryTimestamp: new Date(`${brokerTradingDay}T00:00:00.000Z`),
       },
     });
     const hotState = this.dependencies.runtime.hotState;
     if (hotState === null) throw new EngineRuntimeUnavailableError("Engine hot state is absent");
-    return hotState.updateAccountDailyRiskState(account.id, {
+    hotState.updateAccountDailyRiskState(account.id, {
       brokerTradingDay: result.state.brokerTradingDay,
       referenceBalance: result.state.referenceBalance,
       referenceEquity: result.state.referenceEquity,
@@ -268,19 +483,50 @@ export class LiveRiskService {
       dailyFloor: result.state.dailyFloor,
       ruleSnapshotVersion: result.state.ruleSnapshotVersion,
     });
+    return hotState.updateAccountDrawdownState(account.id, {
+      drawdownType: "TRAILING_BALANCE",
+      highestBalance: result.drawdown.highestBalance,
+      referenceBalance: null,
+      currentFloor: result.drawdown.currentFloor,
+      rulePercent: result.drawdown.rulePercent,
+      version: result.drawdown.version,
+    });
   }
 
-  #dailyLossPercent(account: HydratedTradingAccount): string {
+  async #activeRule(account: HydratedTradingAccount) {
+    if (this.dependencies.activeRules !== undefined) {
+      return this.dependencies.activeRules.current(account);
+    }
     const snapshot = account.ruleSnapshot;
     if (typeof snapshot !== "object" || snapshot === null || Array.isArray(snapshot)) {
       throw new Error(`Challenge rule snapshot is unavailable for account ${account.id}`);
     }
-    const value = (snapshot as Record<string, unknown>)["dailyLossPercent"];
-    if (typeof value !== "string" || value.length === 0) {
-      throw new Error(`Daily-loss percent is unavailable for account ${account.id}`);
+    const values = snapshot as Record<string, unknown>;
+    const daily =
+      values["dailyLossPercent"] ??
+      (account.dailyRiskState === null
+        ? undefined
+        : decimalFromString("100")
+            .minus(
+              decimalFromString(account.dailyRiskState.dailyFloor)
+                .dividedBy(account.dailyRiskState.dailyReference)
+                .times(100),
+            )
+            .toString());
+    const overall =
+      values["overallLossPercent"] ??
+      values["maxDrawdownPercent"] ??
+      account.drawdownState?.rulePercent;
+    if (typeof daily !== "string" || typeof overall !== "string") {
+      throw new Error(`Challenge risk percentages are unavailable for account ${account.id}`);
     }
-    decimalFromString(value);
-    return value;
+    decimalFromString(daily);
+    decimalFromString(overall);
+    return {
+      ruleVersion: account.ruleSnapshotVersion,
+      dailyLossPercent: daily,
+      overallLossPercent: overall,
+    };
   }
 
   async #claim(
@@ -288,8 +534,11 @@ export class LiveRiskService {
     previousEquity: string,
     snapshot: LiveAccountRiskSnapshot,
     evaluation: ChallengeBreachEvaluation,
-    acceptedQuote: AcceptedQuote,
+    acceptedQuote: AcceptedQuote | null,
     detectedAt: Date,
+    activeRuleVersion: number,
+    dailyFloor: string,
+    trailingFloor: string,
   ): Promise<ChallengeTerminalBreachRecord> {
     const daily = account.dailyRiskState;
     const drawdown = account.drawdownState;
@@ -301,7 +550,7 @@ export class LiveRiskService {
       throw new Error(`Challenge drawdown reference is unavailable for account ${account.id}`);
     }
     const quoteTimestamp = new Date(
-      acceptedQuote.providerTimestamp ?? acceptedQuote.receivedTimestamp,
+      acceptedQuote?.providerTimestamp ?? acceptedQuote?.receivedTimestamp ?? detectedAt,
     ).toISOString();
     const result = await this.dependencies.breachClaim.execute({
       riskBreachId: this.dependencies.createId(),
@@ -310,17 +559,17 @@ export class LiveRiskService {
       evaluation,
       evidence: {
         triggeredRuleIds: evaluation.triggeredRuleIds,
-        ruleSnapshotVersion: account.ruleSnapshotVersion,
+        ruleSnapshotVersion: activeRuleVersion,
         brokerTradingDay: daily.brokerTradingDay,
         observedBalance: account.balance,
         observedEquity: snapshot.equity,
         daily: {
           dailyReference: daily.dailyReference,
-          dailyFloor: daily.dailyFloor,
+          dailyFloor,
         },
         drawdown: {
           highestBalance: drawdownReference,
-          trailingFloor: drawdown.currentFloor,
+          trailingFloor,
         },
         previousEquity,
         evaluationTimestamp: detectedAt.toISOString(),

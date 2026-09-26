@@ -10,6 +10,7 @@ import type {
   OrderPersistencePort,
   PersistOrderInput,
   PersistOrderResult,
+  NewsWindowGuardPort,
 } from "./ports.js";
 import { OrderPersistenceFailure } from "./ports.js";
 import { OrderCommandError, OrderService } from "./order-service.js";
@@ -104,7 +105,7 @@ function account(id: string, status: HydratedTradingAccount["status"] = "ACTIVE"
   } satisfies HydratedTradingAccount;
 }
 
-async function harness(accounts = [account("account-1")]) {
+async function harness(accounts = [account("account-1")], newsWindow?: NewsWindowGuardPort) {
   const requiredSymbols: string[] = [];
   let runtimeReady = true;
   const runtime = new EngineRuntime(
@@ -138,6 +139,7 @@ async function harness(accounts = [account("account-1")]) {
     symbolRegistry: createLaunchSymbolRegistry(),
     clock: new FixedClock(),
     createId: () => `order-${nextId++}`,
+    ...(newsWindow === undefined ? {} : { newsWindow }),
   });
   return {
     runtime,
@@ -175,6 +177,36 @@ async function expectCode(promise: Promise<unknown>, code: string) {
 }
 
 describe("Day 31 order application service", () => {
+  it("enforces the server-side news window before a new order is persisted", async () => {
+    const calls: unknown[] = [];
+    const newsWindow: NewsWindowGuardPort = {
+      enforce: (input) => {
+        calls.push(input);
+        return Promise.reject(
+          Object.assign(new Error("restricted"), {
+            code: "NEWS_RESTRICTED",
+            disposition: "WARNING",
+            accountId: input.accountId,
+          }),
+        );
+      },
+    };
+    const test = await harness([account("account-1")], newsWindow);
+    test.quotes.allowed.add("NAS100");
+    await expectCode(test.service.place(marketCommand()), "NEWS_RESTRICTED");
+    expect(calls).toEqual([
+      {
+        accountId: "account-1",
+        symbol: "NAS100",
+        actionType: "OPEN_TRADE",
+        logicalActionId: "command-1",
+        occurredAt: NOW,
+      },
+    ]);
+    expect(test.persistence.orders.size).toBe(0);
+    await test.runtime.stop();
+  });
+
   it.each(["BUY", "SELL"] as const)(
     "accepts a valid MARKET %s without creating pending state",
     async (side) => {

@@ -67,6 +67,12 @@ describe("AcceptedTickPipeline", () => {
           return Promise.resolve();
         },
       },
+      positionProtection: {
+        onAcceptedTick: () => {
+          events.push("position-protection");
+          return Promise.resolve();
+        },
+      },
       liveRisk: {
         onAcceptedTick: async () => {
           events.push("risk-detected");
@@ -85,12 +91,18 @@ describe("AcceptedTickPipeline", () => {
 
     const processing = pipeline.onAcceptedTick(QUOTE, {});
     await new Promise<void>((resolve) => setImmediate(resolve));
-    expect(events).toEqual(["pending-triggers", "execution-recovery", "risk-detected"]);
+    expect(events).toEqual([
+      "pending-triggers",
+      "execution-recovery",
+      "position-protection",
+      "risk-detected",
+    ]);
     commit?.();
     await processing;
     expect(events).toEqual([
       "pending-triggers",
       "execution-recovery",
+      "position-protection",
       "risk-detected",
       "breach-committed",
       "account-risk",
@@ -104,6 +116,7 @@ describe("AcceptedTickPipeline", () => {
     const pipeline = new AcceptedTickPipeline({
       pendingTriggers: { onAcceptedTick: () => Promise.resolve() },
       executionRecovery: { recoverAcceptedTick: () => Promise.resolve() },
+      positionProtection: { onAcceptedTick: () => Promise.resolve() },
       liveRisk: {
         onAcceptedTick: () =>
           Promise.resolve({ affectedAccounts: 1, evaluatedAccounts: 1, updates: [BREACH_UPDATE] }),

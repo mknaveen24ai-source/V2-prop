@@ -1,0 +1,461 @@
+import { createHash, randomUUID } from "node:crypto";
+import { withTransaction, type DatabaseClient, type QueryResultRow } from "@propfirm/database";
+import { decimalFromString, decimalToString } from "@propfirm/shared/decimal";
+import type { DrizzleChallengeSettledExecutionMetrics } from "../../challenge-rules/infrastructure/drizzle-settled-execution-metrics.js";
+
+interface AccountRow extends QueryResultRow {
+  readonly status: string;
+  readonly purpose: string;
+  readonly balance: string;
+  readonly realized_pnl_snapshot: string;
+  readonly rule_snapshot_version: number;
+}
+
+interface PositionRow extends QueryResultRow {
+  readonly id: string;
+  readonly trading_account_id: string;
+  readonly symbol: string;
+  readonly side: "BUY" | "SELL";
+  readonly initial_volume: string;
+  readonly open_volume: string;
+  readonly entry_price: string;
+  readonly stop_loss: string | null;
+  readonly take_profit: string | null;
+  readonly opened_at: Date;
+  readonly status: "OPEN" | "CLOSING" | "CLOSED";
+  readonly version: string;
+}
+
+interface IdempotencyRow extends QueryResultRow {
+  readonly request_fingerprint: string;
+  readonly status: string;
+  readonly response_snapshot: Record<string, unknown> | null;
+}
+
+interface OpeningRow extends QueryResultRow {
+  readonly commission: string;
+  readonly required_margin: string;
+}
+
+interface DailyRow extends QueryResultRow {
+  readonly broker_trading_day: string;
+  readonly reference_balance: string;
+  readonly reference_equity: string;
+  readonly daily_reference: string;
+  readonly daily_floor: string;
+  readonly rule_snapshot_version: number;
+}
+
+export interface PositionCloseInput {
+  readonly accountId: string;
+  readonly positionId: string;
+  readonly clientCommandId: string;
+  readonly executionId: string;
+  readonly volume: string;
+  readonly grossRealizedPnl: string;
+  readonly expectedPositionVersion: bigint;
+  readonly expectedOpenVolume: string;
+  readonly rawProviderBid: string;
+  readonly rawProviderAsk: string;
+  readonly effectiveBid: string;
+  readonly effectiveAsk: string;
+  readonly spreadMarkupPoints: string;
+  readonly slippagePoints: string;
+  readonly baseExecutionPrice: string;
+  readonly executionPrice: string;
+  readonly closingCommission: string;
+  readonly provider: string;
+  readonly providerTimestamp: Date;
+  readonly executedAt: Date;
+  readonly reason?:
+    | "MANUAL"
+    | "STOP_LOSS"
+    | "TAKE_PROFIT"
+    | "NEWS_WINDOW"
+    | "BREACH_LIQUIDATION"
+    | "COMPETITION_END";
+}
+
+export interface PositionCloseResult {
+  readonly executionId: string;
+  readonly positionId: string;
+  readonly closedVolume: string;
+  readonly remainingVolume: string;
+  readonly positionVersion: bigint;
+  readonly balance: string;
+  readonly realizedPnl: string;
+  readonly netRealizedPnl: string;
+  readonly openingRequiredMargin: string;
+  readonly dailyRiskState: {
+    readonly brokerTradingDay: string;
+    readonly referenceBalance: string;
+    readonly referenceEquity: string;
+    readonly dailyReference: string;
+    readonly dailyFloor: string;
+    readonly ruleSnapshotVersion: number;
+  } | null;
+  readonly replayed: boolean;
+}
+
+export class PositionClosePersistenceError extends Error {
+  constructor(
+    readonly code:
+      | "POSITION_NOT_FOUND"
+      | "POSITION_NOT_OPEN"
+      | "INVALID_CLOSE"
+      | "IDEMPOTENCY_KEY_CONFLICT"
+      | "ACCOUNT_NOT_ACTIVE"
+      | "PERSISTENCE_FAILURE",
+    message: string,
+    options?: ErrorOptions,
+  ) {
+    super(message, options);
+    this.name = "PositionClosePersistenceError";
+  }
+}
+
+const SCOPE = "TRADING_POSITION_CLOSE";
+
+function money(value: string): string {
+  const parsed = decimalFromString(value);
+  if (!parsed.isFinite()) throw new Error("Invalid settlement amount");
+  return parsed.toDecimalPlaces(8).toFixed(8);
+}
+
+function replay(row: IdempotencyRow): PositionCloseResult {
+  if (row.status !== "COMPLETED" || row.response_snapshot === null) {
+    throw new PositionClosePersistenceError("PERSISTENCE_FAILURE", "Incomplete close replay");
+  }
+  const result = row.response_snapshot as unknown as Omit<
+    PositionCloseResult,
+    "positionVersion"
+  > & {
+    positionVersion: string;
+  };
+  return { ...result, positionVersion: BigInt(result.positionVersion), replayed: true };
+}
+
+export class PostgresPositionClosePersistence {
+  constructor(
+    private readonly database: DatabaseClient,
+    private readonly challengeMetrics: DrizzleChallengeSettledExecutionMetrics,
+  ) {}
+
+  async findReplay(
+    accountId: string,
+    clientCommandId: string,
+    positionId: string,
+    volume: string,
+    reason:
+      | "MANUAL"
+      | "STOP_LOSS"
+      | "TAKE_PROFIT"
+      | "NEWS_WINDOW"
+      | "BREACH_LIQUIDATION"
+      | "COMPETITION_END" = "MANUAL",
+  ): Promise<PositionCloseResult | undefined> {
+    const selected = await this.database.query<IdempotencyRow>(
+      `SELECT request_fingerprint,status,response_snapshot FROM idempotency_records
+        WHERE scope=$1 AND idempotency_key=$2`,
+      [SCOPE, `${accountId}:${clientCommandId}`],
+    );
+    const row = selected.rows[0];
+    if (row === undefined) return undefined;
+    const expected = createHash("sha256")
+      .update(JSON.stringify({ accountId, positionId, volume, reason }))
+      .digest("hex");
+    if (row.request_fingerprint !== expected) {
+      throw new PositionClosePersistenceError(
+        "IDEMPOTENCY_KEY_CONFLICT",
+        "Close command conflicts with its previous use",
+      );
+    }
+    return replay(row);
+  }
+
+  async close(input: PositionCloseInput): Promise<PositionCloseResult> {
+    const reason = input.reason ?? "MANUAL";
+    const fingerprint = createHash("sha256")
+      .update(
+        JSON.stringify({
+          accountId: input.accountId,
+          positionId: input.positionId,
+          volume: input.volume,
+          reason,
+        }),
+      )
+      .digest("hex");
+    const key = `${input.accountId}:${input.clientCommandId}`;
+    try {
+      return await withTransaction(this.database.pool, async (transaction) => {
+        const accountResult = await transaction.query<AccountRow>(
+          `SELECT status,purpose,balance,realized_pnl_snapshot,rule_snapshot_version
+             FROM trading_accounts WHERE id=$1 FOR UPDATE`,
+          [input.accountId],
+        );
+        const account = accountResult.rows[0];
+        if (account === undefined) {
+          throw new PositionClosePersistenceError("POSITION_NOT_FOUND", "Account was not found");
+        }
+        const previous = await transaction.query<IdempotencyRow>(
+          `SELECT request_fingerprint,status,response_snapshot FROM idempotency_records
+            WHERE scope=$1 AND idempotency_key=$2 FOR UPDATE`,
+          [SCOPE, key],
+        );
+        if (previous.rows[0] !== undefined) {
+          if (previous.rows[0].request_fingerprint !== fingerprint) {
+            throw new PositionClosePersistenceError(
+              "IDEMPOTENCY_KEY_CONFLICT",
+              "Close command conflicts with its previous use",
+            );
+          }
+          return replay(previous.rows[0]);
+        }
+        const systemLiquidation =
+          reason === "NEWS_WINDOW" ||
+          reason === "BREACH_LIQUIDATION" ||
+          reason === "COMPETITION_END";
+        if (
+          account.status !== "ACTIVE" &&
+          !(systemLiquidation && account.status === "BREACH_PROCESSING")
+        ) {
+          throw new PositionClosePersistenceError("ACCOUNT_NOT_ACTIVE", "Account is not active");
+        }
+        const selected = await transaction.query<PositionRow>(
+          `SELECT id,trading_account_id,symbol,side,initial_volume,open_volume,entry_price,
+                  stop_loss,take_profit,opened_at,status,version
+             FROM positions WHERE id=$1 FOR UPDATE`,
+          [input.positionId],
+        );
+        const position = selected.rows[0];
+        if (position === undefined || position.trading_account_id !== input.accountId) {
+          throw new PositionClosePersistenceError("POSITION_NOT_FOUND", "Position was not found");
+        }
+        if (
+          position.status !== "OPEN" ||
+          BigInt(position.version) !== input.expectedPositionVersion ||
+          !decimalFromString(position.open_volume).equals(input.expectedOpenVolume)
+        ) {
+          throw new PositionClosePersistenceError(
+            "POSITION_NOT_OPEN",
+            "Position changed before settlement",
+          );
+        }
+        const closingVolume = decimalFromString(input.volume);
+        if (!closingVolume.greaterThan(0) || closingVolume.greaterThan(position.open_volume)) {
+          throw new PositionClosePersistenceError(
+            "INVALID_CLOSE",
+            "Close volume exceeds open position",
+          );
+        }
+        const opening = await transaction.query<OpeningRow>(
+          `SELECT commission,required_margin FROM trade_executions
+            WHERE position_id=$1 AND trading_account_id=$2 AND execution_type='OPEN'`,
+          [position.id, input.accountId],
+        );
+        if (opening.rows.length !== 1 || opening.rows[0] === undefined) {
+          throw new PositionClosePersistenceError(
+            "PERSISTENCE_FAILURE",
+            "Opening execution evidence is missing",
+          );
+        }
+        const remaining = decimalFromString(position.open_volume).minus(closingVolume);
+        const closingCommission = decimalFromString(input.closingCommission);
+        const allocatedOpeningCommission = decimalFromString(opening.rows[0].commission)
+          .times(closingVolume)
+          .dividedBy(position.initial_volume);
+        const net = money(
+          decimalToString(
+            decimalFromString(input.grossRealizedPnl)
+              .minus(closingCommission)
+              .minus(allocatedOpeningCommission),
+          ),
+        );
+        const balance = money(decimalToString(decimalFromString(account.balance).plus(net)));
+        const realizedPnl = money(
+          decimalToString(decimalFromString(account.realized_pnl_snapshot).plus(net)),
+        );
+        const executionType =
+          reason === "STOP_LOSS"
+            ? "SL"
+            : reason === "TAKE_PROFIT"
+              ? "TP"
+              : remaining.equals(0)
+                ? "CLOSE"
+                : "PARTIAL_CLOSE";
+        const slippageCategory =
+          reason === "STOP_LOSS" ? "STOP_LOSS" : reason === "TAKE_PROFIT" ? "TAKE_PROFIT" : null;
+        const updatedPosition = await transaction.query<PositionRow>(
+          `UPDATE positions SET open_volume=$2,
+              status=CASE WHEN $2::numeric=0 THEN 'CLOSED' ELSE 'OPEN' END,
+              closed_at=CASE WHEN $2::numeric=0 THEN $3::timestamptz ELSE NULL END,
+              version=version+1 WHERE id=$1 RETURNING id,trading_account_id,symbol,side,
+              initial_volume,open_volume,entry_price,stop_loss,take_profit,opened_at,status,version`,
+          [position.id, money(decimalToString(remaining)), input.executedAt],
+        );
+        const updated = updatedPosition.rows[0];
+        if (updated === undefined) throw new Error("Position update returned no row");
+        await transaction.query(
+          `UPDATE trading_accounts SET balance=$2,realized_pnl_snapshot=$3,
+              equity_snapshot=equity_snapshot+$4::numeric,
+              updated_at=$5,version=version+1 WHERE id=$1`,
+          [input.accountId, balance, realizedPnl, net, input.executedAt],
+        );
+        await transaction.query(
+          `INSERT INTO trade_executions
+             (id,trading_account_id,position_id,execution_type,symbol,side,volume,
+              raw_provider_bid,raw_provider_ask,effective_bid,effective_ask,spread_markup_points,
+              slippage_category,slippage_points,base_execution_price,execution_price,commission,swap,
+              gross_realized_pnl,net_realized_pnl,provider,provider_timestamp,executed_at,
+              created_at,rule_snapshot_version,provider_reference)
+           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,0,
+                   $18,$19,$20,$21,$22,$22,$23,$24)`,
+          [
+            input.executionId,
+            input.accountId,
+            position.id,
+            executionType,
+            position.symbol,
+            position.side === "BUY" ? "SELL" : "BUY",
+            input.volume,
+            input.rawProviderBid,
+            input.rawProviderAsk,
+            input.effectiveBid,
+            input.effectiveAsk,
+            input.spreadMarkupPoints,
+            slippageCategory,
+            input.slippagePoints,
+            input.baseExecutionPrice,
+            input.executionPrice,
+            input.closingCommission,
+            money(input.grossRealizedPnl),
+            net,
+            input.provider,
+            input.providerTimestamp,
+            input.executedAt,
+            account.rule_snapshot_version,
+            input.clientCommandId,
+          ],
+        );
+        const terminalChallengeLiquidation =
+          account.purpose === "CHALLENGE" &&
+          account.status === "BREACH_PROCESSING" &&
+          systemLiquidation;
+        if (account.purpose === "CHALLENGE" && !terminalChallengeLiquidation) {
+          await this.challengeMetrics.applyInTransaction(transaction, input.executionId);
+        }
+        if (account.purpose === "FUNDED" && remaining.equals(0)) {
+          await transaction.query(
+            `UPDATE funded_accounts funded
+                SET last_closed_trade_at=$2,
+                    inactivity_deadline_at=$2::timestamptz + INTERVAL '30 days',
+                    updated_at=$2,version=version+1
+               FROM funded_account_instances instance
+              WHERE instance.funded_account_id=funded.id
+                AND instance.trading_account_id=$1
+                AND instance.status='ACTIVE'
+                AND funded.mode='UNIVERSAL' AND funded.status='ACTIVE'`,
+            [input.accountId, input.executedAt],
+          );
+        }
+        const sequenceResult = await transaction.query<{ next_sequence: string } & QueryResultRow>(
+          `SELECT (COALESCE(MAX(sequence),0)+1)::text AS next_sequence
+             FROM account_events WHERE trading_account_id=$1`,
+          [input.accountId],
+        );
+        const sequence = sequenceResult.rows[0]?.next_sequence ?? "1";
+        const eventPayload = {
+          executionId: input.executionId,
+          positionId: position.id,
+          executionType,
+          closedVolume: input.volume,
+          remainingVolume: updated.open_volume,
+          netRealizedPnl: net,
+          balance,
+          executedAt: input.executedAt.toISOString(),
+        };
+        await transaction.query(
+          `INSERT INTO account_events
+             (id,trading_account_id,sequence,event_type,payload,occurred_at,created_at)
+           VALUES ($1,$2,$3,'PositionSettlementRecorded',$4::jsonb,$5,$5)`,
+          [randomUUID(), input.accountId, sequence, JSON.stringify(eventPayload), input.executedAt],
+        );
+        await transaction.query(
+          `INSERT INTO outbox_messages
+             (id,event_type,aggregate_type,aggregate_id,payload,created_at,available_at,
+              published_at,attempt_count)
+           VALUES ($1,'PositionSettlementRecorded','TradeExecution',$2,$3::jsonb,$4,$4,NULL,0)`,
+          [randomUUID(), input.executionId, JSON.stringify(eventPayload), input.executedAt],
+        );
+        const daily =
+          account.purpose === "CHALLENGE"
+            ? (
+                await transaction.query<DailyRow>(
+                  `SELECT broker_trading_day::text AS broker_trading_day,reference_balance,
+                      reference_equity,daily_reference,daily_floor,rule_snapshot_version
+                 FROM daily_risk_states WHERE trading_account_id=$1
+                   AND broker_trading_day=($2::timestamptz AT TIME ZONE 'UTC')::date`,
+                  [input.accountId, input.executedAt],
+                )
+              ).rows[0]
+            : undefined;
+        if (
+          account.purpose === "CHALLENGE" &&
+          !terminalChallengeLiquidation &&
+          daily === undefined
+        ) {
+          throw new PositionClosePersistenceError(
+            "PERSISTENCE_FAILURE",
+            "Settled daily risk state is missing",
+          );
+        }
+        const result: PositionCloseResult = {
+          executionId: input.executionId,
+          positionId: position.id,
+          closedVolume: input.volume,
+          remainingVolume: updated.open_volume,
+          positionVersion: BigInt(updated.version),
+          balance,
+          realizedPnl,
+          netRealizedPnl: net,
+          openingRequiredMargin: opening.rows[0].required_margin,
+          dailyRiskState:
+            daily === undefined
+              ? null
+              : {
+                  brokerTradingDay: daily.broker_trading_day,
+                  referenceBalance: daily.reference_balance,
+                  referenceEquity: daily.reference_equity,
+                  dailyReference: daily.daily_reference,
+                  dailyFloor: daily.daily_floor,
+                  ruleSnapshotVersion: daily.rule_snapshot_version,
+                },
+          replayed: false,
+        };
+        await transaction.query(
+          `INSERT INTO idempotency_records
+            (scope,idempotency_key,actor_type,actor_id,request_fingerprint,status,
+             result_reference_type,result_reference_id,response_snapshot,created_at,updated_at)
+           VALUES ($1,$2,'SYSTEM',$3,$4,'COMPLETED','TRADE_EXECUTION',$5,$6::jsonb,$7,$7)`,
+          [
+            SCOPE,
+            key,
+            input.accountId,
+            fingerprint,
+            input.executionId,
+            JSON.stringify({ ...result, positionVersion: result.positionVersion.toString() }),
+            input.executedAt,
+          ],
+        );
+        return result;
+      });
+    } catch (error: unknown) {
+      if (error instanceof PositionClosePersistenceError) throw error;
+      throw new PositionClosePersistenceError(
+        "PERSISTENCE_FAILURE",
+        "Unable to settle position close",
+        { cause: error },
+      );
+    }
+  }
+}

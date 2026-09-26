@@ -1,4 +1,30 @@
 export {
+  CHALLENGE_MODEL_STATUSES,
+  challengeModels,
+  type ChallengeModel,
+  type ChallengeModelStatus,
+  type NewChallengeModel,
+} from "./challenge-models.js";
+export {
+  CHALLENGE_RULE_VERSION_STATUSES,
+  challengeModelRuleVersions,
+  type ChallengeModelRuleVersion,
+  type ChallengeRuleVersionStatus,
+  type NewChallengeModelRuleVersion,
+} from "./challenge-model-rule-versions.js";
+export {
+  challengeModelPhaseRules,
+  type ChallengeModelPhaseRule,
+  type NewChallengeModelPhaseRule,
+} from "./challenge-model-phase-rules.js";
+export {
+  RULE_AUDIT_SCOPES,
+  ruleAuditHistory,
+  type NewRuleAuditHistory,
+  type RuleAuditHistory,
+  type RuleAuditScope,
+} from "./rule-audit-history.js";
+export {
   CHALLENGE_PHASE_ATTEMPT_STATUSES,
   challengePhaseAttempts,
   type ChallengePhaseAttempt,

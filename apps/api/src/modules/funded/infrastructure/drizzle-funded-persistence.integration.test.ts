@@ -388,14 +388,16 @@ describe("Drizzle Funded persistence against PostgreSQL", () => {
     });
 
     it.each(["REJECTED", "UNDER_REVIEW", "APPROVED"])(
-      "fails closed when APPROVED and %s records ambiguously authorize one Challenge",
+      "physically rejects a second %s KYC case for the same Challenge",
       async (secondStatus) => {
         const challengeId = await seedChallenge();
-        await insertKyc(challengeId, USER_ID, secondStatus);
-        await expectRootCreationRejectedWithoutSideEffects(
-          challengeId,
-          "FUNDED_KYC_AUTHORITY_AMBIGUOUS",
-        );
+        await expect(insertKyc(challengeId, USER_ID, secondStatus)).rejects.toMatchObject({
+          code: "23505",
+          constraint: "kyc_cases_challenge_source_unique",
+        });
+        const root = await createRoot(challengeId);
+        expect(root.sourceChallengeId).toBe(challengeId);
+        expect(await count("funded_accounts")).toBe(1);
       },
     );
 

@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { withTransaction, type DatabaseClient, type QueryResultRow } from "@propfirm/database";
 import { decimalFromString, decimalToString } from "@propfirm/shared/decimal";
 import type { OrderRecord, OrderSide, OrderStatus, OrderType } from "../domain/index.js";
@@ -35,6 +36,19 @@ interface AccountRow extends QueryResultRow {
   readonly status: string;
   readonly purpose: string;
   readonly rule_snapshot_version: number;
+  readonly starting_balance: string;
+}
+
+interface SpecialRuleRow extends QueryResultRow {
+  readonly attempt_id: string;
+  readonly special_rule_type: "NONE" | "PRECISION_SCORE" | "AXIS_IDEA_RISK";
+  readonly axis_max_combined_planned_risk_percent: string | null;
+}
+
+interface ActiveIdeaRow extends QueryResultRow {
+  readonly id: string;
+  readonly planned_loss: string;
+  readonly open_exposure: string;
 }
 
 interface CountRow extends QueryResultRow {
@@ -130,7 +144,10 @@ function canonical(value: string, field: string, minimum: "positive" | "non-nega
 }
 
 function validated(input: PersistOpeningExecutionInput) {
-  if (!Number.isSafeInteger(input.policy.maxOpenPositions) || input.policy.maxOpenPositions <= 0) {
+  if (
+    input.policy.maxOpenPositions !== null &&
+    (!Number.isSafeInteger(input.policy.maxOpenPositions) || input.policy.maxOpenPositions <= 0)
+  ) {
     throw new OrderPersistenceFailure("maxOpenPositions must be a positive safe integer");
   }
   if (typeof input.policy.hedgingRestricted !== "boolean") {
@@ -174,7 +191,7 @@ export class PostgresExecutionPersistence implements OpeningExecutionPersistence
         // Account -> order. READ COMMITTED sees preceding fills after waiting for the account lock.
         await transaction.query("SET TRANSACTION ISOLATION LEVEL READ COMMITTED", []);
         const selectedAccount = await transaction.query<AccountRow>(
-          `SELECT status, purpose, rule_snapshot_version
+          `SELECT status, purpose, rule_snapshot_version, starting_balance
              FROM trading_accounts
             WHERE id = $1
             FOR UPDATE`,
@@ -229,17 +246,22 @@ export class PostgresExecutionPersistence implements OpeningExecutionPersistence
           throw new OrderPersistenceFailure("LIMIT fill would violate its requested price");
         }
 
-        const count = await transaction.query<CountRow>(
-          `SELECT COUNT(*)::text AS count
-             FROM positions
-            WHERE trading_account_id = $1 AND status IN ('OPEN', 'CLOSING')`,
-          [input.accountId],
-        );
-        if (count.rows[0] === undefined) throw new Error("Position count returned no row");
-        if (BigInt(count.rows[0].count) >= BigInt(input.policy.maxOpenPositions)) {
-          return Object.freeze({ outcome: "POSITION_LIMIT_REACHED" as const });
+        if (input.policy.maxOpenPositions !== null) {
+          const count = await transaction.query<CountRow>(
+            `SELECT COUNT(*)::text AS count
+               FROM positions
+              WHERE trading_account_id = $1 AND status IN ('OPEN', 'CLOSING')`,
+            [input.accountId],
+          );
+          if (count.rows[0] === undefined) throw new Error("Position count returned no row");
+          if (BigInt(count.rows[0].count) >= BigInt(input.policy.maxOpenPositions)) {
+            return Object.freeze({ outcome: "POSITION_LIMIT_REACHED" as const });
+          }
         }
-        if (account.purpose === "CHALLENGE" && input.policy.hedgingRestricted) {
+        if (
+          (account.purpose === "CHALLENGE" || account.purpose === "COMPETITION") &&
+          input.policy.hedgingRestricted
+        ) {
           const opposite = order.side === "BUY" ? "SELL" : "BUY";
           const hedge = await transaction.query<QueryResultRow>(
             `SELECT id FROM positions
@@ -250,6 +272,59 @@ export class PostgresExecutionPersistence implements OpeningExecutionPersistence
           );
           if (hedge.rows[0] !== undefined) {
             return Object.freeze({ outcome: "HEDGING_RESTRICTED" as const });
+          }
+        }
+
+        const specialRuleResult = await transaction.query<SpecialRuleRow>(
+          `SELECT attempts.id AS attempt_id,versions.special_rule_type,
+                  versions.axis_max_combined_planned_risk_percent::text
+             FROM challenge_phase_attempts attempts
+             JOIN challenge_phases phases ON phases.id=attempts.challenge_phase_id
+             JOIN challenges challenges ON challenges.id=phases.challenge_id
+             JOIN challenge_model_rule_versions versions
+               ON versions.model_id=challenges.challenge_model_id
+              AND versions.status='ACTIVE' AND versions.effective_at <= $2
+            WHERE attempts.trading_account_id=$1`,
+          [input.accountId, input.executedAt],
+        );
+        const specialRule = specialRuleResult.rows[0];
+        let activeIdea: ActiveIdeaRow | undefined;
+        let combinedPlannedLoss: string | undefined;
+        let combinedPlannedRiskPercent: string | undefined;
+        if (specialRule !== undefined && specialRule.special_rule_type !== "NONE") {
+          const evidence = input.plannedRiskEvidence;
+          if (
+            evidence === undefined ||
+            evidence.specialRuleType !== specialRule.special_rule_type
+          ) {
+            throw new OrderPersistenceFailure("Authoritative planned-risk evidence is required");
+          }
+          const plannedLoss = canonical(evidence.plannedLoss, "plannedLoss", "non-negative");
+          const ideaResult = await transaction.query<ActiveIdeaRow>(
+            `SELECT id,planned_loss::text,open_exposure::text
+               FROM challenge_trading_ideas
+              WHERE trading_account_id=$1 AND symbol=$2 AND direction=$3 AND status='ACTIVE'
+              FOR UPDATE`,
+            [input.accountId, order.symbol, order.side],
+          );
+          activeIdea = ideaResult.rows[0];
+          combinedPlannedLoss = decimalToString(
+            decimalFromString(activeIdea?.planned_loss ?? "0").plus(plannedLoss),
+          );
+          combinedPlannedRiskPercent = decimalToString(
+            decimalFromString(combinedPlannedLoss)
+              .dividedBy(decimalFromString(account.starting_balance))
+              .times(100),
+          );
+          if (
+            specialRule.special_rule_type === "AXIS_IDEA_RISK" &&
+            (specialRule.axis_max_combined_planned_risk_percent === null ||
+              !evidence.validStopLoss ||
+              decimalFromString(combinedPlannedRiskPercent).greaterThan(
+                specialRule.axis_max_combined_planned_risk_percent,
+              ))
+          ) {
+            return Object.freeze({ outcome: "PLANNED_RISK_LIMIT_EXCEEDED" as const });
           }
         }
 
@@ -274,6 +349,78 @@ export class PostgresExecutionPersistence implements OpeningExecutionPersistence
         );
         const position = insertedPosition.rows[0];
         if (position === undefined) throw new Error("Position insert returned no row");
+
+        if (
+          specialRule !== undefined &&
+          specialRule.special_rule_type !== "NONE" &&
+          input.plannedRiskEvidence !== undefined &&
+          combinedPlannedLoss !== undefined &&
+          combinedPlannedRiskPercent !== undefined
+        ) {
+          const ideaId = activeIdea?.id ?? randomUUID();
+          if (activeIdea === undefined) {
+            const sequenceResult = await transaction.query<
+              { next_lifecycle: number } & QueryResultRow
+            >(
+              `SELECT COALESCE(MAX(lifecycle_number),0)::int + 1 AS next_lifecycle
+                 FROM challenge_trading_ideas
+                WHERE trading_account_id=$1 AND symbol=$2 AND direction=$3`,
+              [input.accountId, order.symbol, order.side],
+            );
+            await transaction.query(
+              `INSERT INTO challenge_trading_ideas
+                 (id,challenge_phase_attempt_id,trading_account_id,symbol,direction,
+                  lifecycle_number,status,planned_loss,planned_risk_percent,valid_stop_loss,
+                  open_exposure,opened_at,closed_at,created_at,updated_at)
+               VALUES ($1,$2,$3,$4,$5,$6,'ACTIVE',$7,$8,$9,$10,$11,NULL,$11,$11)`,
+              [
+                ideaId,
+                specialRule.attempt_id,
+                input.accountId,
+                order.symbol,
+                order.side,
+                sequenceResult.rows[0]?.next_lifecycle ?? 1,
+                combinedPlannedLoss,
+                combinedPlannedRiskPercent,
+                input.plannedRiskEvidence.validStopLoss,
+                order.requested_volume,
+                input.executedAt,
+              ],
+            );
+          } else {
+            await transaction.query(
+              `UPDATE challenge_trading_ideas
+                  SET planned_loss=$2,planned_risk_percent=$3,
+                      valid_stop_loss=valid_stop_loss AND $4,
+                      open_exposure=open_exposure+$5,updated_at=$6
+                WHERE id=$1 AND status='ACTIVE'`,
+              [
+                ideaId,
+                combinedPlannedLoss,
+                combinedPlannedRiskPercent,
+                input.plannedRiskEvidence.validStopLoss,
+                order.requested_volume,
+                input.executedAt,
+              ],
+            );
+          }
+          await transaction.query(
+            `INSERT INTO challenge_idea_position_evidence
+               (id,trading_idea_id,position_id,entry_price,stop_loss,initial_volume,
+                planned_loss,captured_at)
+             VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`,
+            [
+              randomUUID(),
+              ideaId,
+              input.positionId,
+              values.executionPrice,
+              order.stop_loss,
+              order.requested_volume,
+              input.plannedRiskEvidence.plannedLoss,
+              input.executedAt,
+            ],
+          );
+        }
 
         const insertedExecution = await transaction.query<RequiredMarginRow>(
           `INSERT INTO trade_executions

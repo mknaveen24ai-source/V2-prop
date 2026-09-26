@@ -357,7 +357,7 @@ through the separate outgoing:
 
 PayoutProvider
 
-Do not route outgoing Affiliate payout through incoming BTCPay PaymentProvider by assumption.
+Do not route outgoing Affiliate payout through incoming Plisio PaymentProvider by assumption.
 
 23. Threshold
 

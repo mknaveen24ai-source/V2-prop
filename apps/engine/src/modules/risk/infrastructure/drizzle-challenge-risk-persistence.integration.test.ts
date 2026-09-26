@@ -14,7 +14,6 @@ import {
   ClaimChallengeTerminalBreach,
   FinalizeChallengeTerminalBreach,
   FindRecoverableChallengeBreaches,
-  RecordSettledTradeBalanceForRisk,
   type ChallengeRiskBreachEvidence,
 } from "../application/index.js";
 import {
@@ -222,7 +221,7 @@ describe("Drizzle Challenge risk persistence against PostgreSQL", () => {
 
   it.each([
     ["104000", "103000", "104000.00000000", "101920.00000000"],
-    ["104000", "105000", "105000.00000000", "102900.00000000"],
+    ["104000", "105000", "104000.00000000", "101920.00000000"],
   ] as const)(
     "appends canonical EOD max rollover for Balance %s and Equity %s",
     async (eodBalance, eodEquity, expectedReference, expectedFloor) => {
@@ -236,7 +235,7 @@ describe("Drizzle Challenge risk persistence against PostgreSQL", () => {
         boundarySnapshot: {
           eodBalance,
           eodEquity,
-          boundaryTimestamp: new Date("2026-08-30T21:00:00.000Z"),
+          boundaryTimestamp: new Date("2026-08-31T00:00:00.000Z"),
         },
       });
 
@@ -264,7 +263,7 @@ describe("Drizzle Challenge risk persistence against PostgreSQL", () => {
       boundarySnapshot: {
         eodBalance: "104000",
         eodEquity: "103000",
-        boundaryTimestamp: new Date("2026-08-30T21:00:00.000Z"),
+        boundaryTimestamp: new Date("2026-08-31T00:00:00.000Z"),
       },
     };
     await rollover.execute(command);
@@ -299,48 +298,67 @@ describe("Drizzle Challenge risk persistence against PostgreSQL", () => {
     ).rejects.toMatchObject({ code: "MISSING_AUTHORITATIVE_BOUNDARY_EVIDENCE" });
   });
 
-  it("raises the settled-trade high-water mark and never moves it down", async () => {
+  it("raises overall drawdown only from EOD closed balance and never moves it down", async () => {
     const seeded = await seedLifecycle("TRAILING");
-    const record = new RecordSettledTradeBalanceForRisk(persistence);
-    const raised = await record.execute({
+    const rollover = new ApplyChallengeDailyRollover(persistence);
+    const raised = await rollover.execute({
       tradingAccountId: seeded.tradingAccountId,
-      newSettledBalance: "110000",
-      settledAt: DETECTED_AT,
-      expectedDrawdownVersion: 0n,
+      newBrokerTradingDay: "2026-08-31",
+      dailyLossPercent: "2",
+      ruleSnapshotVersion: 1,
+      boundarySnapshot: {
+        eodBalance: "110000",
+        eodEquity: "120000",
+        boundaryTimestamp: new Date("2026-08-31T00:00:00.000Z"),
+      },
     });
-    const lower = await record.execute({
+    const lower = await rollover.execute({
       tradingAccountId: seeded.tradingAccountId,
-      newSettledBalance: "105000",
-      settledAt: FINALIZED_AT,
-      expectedDrawdownVersion: 1n,
+      newBrokerTradingDay: "2026-09-01",
+      dailyLossPercent: "2",
+      ruleSnapshotVersion: 1,
+      boundarySnapshot: {
+        eodBalance: "105000",
+        eodEquity: "125000",
+        boundaryTimestamp: new Date("2026-09-01T00:00:00.000Z"),
+      },
     });
 
-    expect(raised).toEqual(
+    expect(raised.drawdown).toEqual(
       expect.objectContaining({
         highestBalance: "110000.00000000",
         currentFloor: "105600.00000000",
         version: 1n,
       }),
     );
-    expect(lower).toEqual(raised);
+    expect(lower.drawdown).toEqual(raised.drawdown);
   });
 
-  it("uses optimistic concurrency without a lost or downward settled high", async () => {
+  it("serializes concurrent EOD boundaries without a lost or downward overall high", async () => {
     const seeded = await seedLifecycle("TRAILING-CONCURRENT");
-    const first = new RecordSettledTradeBalanceForRisk(persistence);
-    const second = new RecordSettledTradeBalanceForRisk(persistence);
+    const rollover = new ApplyChallengeDailyRollover(persistence);
     await Promise.all([
-      first.execute({
+      rollover.execute({
         tradingAccountId: seeded.tradingAccountId,
-        newSettledBalance: "110000",
-        settledAt: DETECTED_AT,
-        expectedDrawdownVersion: 0n,
+        newBrokerTradingDay: "2026-08-31",
+        dailyLossPercent: "2",
+        ruleSnapshotVersion: 1,
+        boundarySnapshot: {
+          eodBalance: "110000",
+          eodEquity: "110000",
+          boundaryTimestamp: new Date("2026-08-31T00:00:00.000Z"),
+        },
       }),
-      second.execute({
+      rollover.execute({
         tradingAccountId: seeded.tradingAccountId,
-        newSettledBalance: "108000",
-        settledAt: DETECTED_AT,
-        expectedDrawdownVersion: 0n,
+        newBrokerTradingDay: "2026-09-01",
+        dailyLossPercent: "2",
+        ruleSnapshotVersion: 1,
+        boundarySnapshot: {
+          eodBalance: "108000",
+          eodEquity: "108000",
+          boundaryTimestamp: new Date("2026-09-01T00:00:00.000Z"),
+        },
       }),
     ]);
 

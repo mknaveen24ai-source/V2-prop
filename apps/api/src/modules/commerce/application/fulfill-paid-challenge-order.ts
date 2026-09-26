@@ -5,6 +5,8 @@ import type {
   PaidOrderFulfillmentPersistencePort,
   PaidOrderFulfillmentResult,
 } from "./ports.js";
+import type { PaymentSettlementTransaction } from "./payment-settlement-transaction.js";
+import type { PreparedChallengeCreationContext } from "../../challenges/application/index.js";
 
 function challengeResult(
   result: Awaited<ReturnType<CreateChallengeUseCase["executeInTransaction"]>>,
@@ -27,9 +29,7 @@ export class FulfillPaidChallengeOrderUseCase {
   ) {}
 
   async execute(checkoutId: string, paymentId: string): Promise<PaidOrderFulfillmentResult> {
-    const preparedChallengeContext = await this.challengeCreation.prepareCreationContext(
-      this.clock.now(),
-    );
+    const preparedChallengeContext = await this.prepareTransactionBoundExecution();
     return this.persistence.fulfillPaidOrder({
       checkoutId,
       paymentId,
@@ -38,6 +38,31 @@ export class FulfillPaidChallengeOrderUseCase {
         challengeResult(
           await this.challengeCreation.executeInTransaction(
             transaction,
+            spec,
+            preparedChallengeContext,
+          ),
+        ),
+    });
+  }
+
+  prepareTransactionBoundExecution(): Promise<PreparedChallengeCreationContext> {
+    return this.challengeCreation.prepareCreationContext(this.clock.now());
+  }
+
+  executeInTransaction(
+    transaction: PaymentSettlementTransaction,
+    checkoutId: string,
+    paymentId: string,
+    preparedChallengeContext: PreparedChallengeCreationContext,
+  ): Promise<PaidOrderFulfillmentResult> {
+    return this.persistence.fulfillPaidOrderInTransaction(transaction, {
+      checkoutId,
+      paymentId,
+      fulfilledAt: preparedChallengeContext.startedAt,
+      createChallenge: async (challengeTransaction, spec) =>
+        challengeResult(
+          await this.challengeCreation.executeInTransaction(
+            challengeTransaction,
             spec,
             preparedChallengeContext,
           ),

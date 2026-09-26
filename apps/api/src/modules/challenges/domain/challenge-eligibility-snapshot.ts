@@ -43,7 +43,7 @@ export interface ChallengeEligibilitySnapshot extends JsonObject {
   readonly openPositionCount: string;
   readonly pendingOrderCount: string;
   readonly startedAt: string;
-  readonly deadlineAt: string;
+  readonly deadlineAt: string | null;
   readonly qualifyingExecutionAt: string;
   readonly evaluatedAt: string;
   readonly sourceVersions: ChallengeEligibilitySourceVersions;
@@ -81,7 +81,7 @@ export interface ChallengeEligibilitySnapshotInput {
   readonly openPositionCount: string;
   readonly pendingOrderCount: string;
   readonly startedAt: Date;
-  readonly deadlineAt: Date;
+  readonly deadlineAt: Date | null;
   readonly qualifyingExecutionAt: Date | null;
   readonly evaluatedAt: Date;
   readonly sourceVersions: {
@@ -184,7 +184,7 @@ export function buildChallengeEligibilitySnapshot(
     openPositionCount: count(input.openPositionCount, "openPositionCount"),
     pendingOrderCount: count(input.pendingOrderCount, "pendingOrderCount"),
     startedAt: isoTimestamp(input.startedAt, "startedAt"),
-    deadlineAt: isoTimestamp(input.deadlineAt, "deadlineAt"),
+    deadlineAt: input.deadlineAt === null ? null : isoTimestamp(input.deadlineAt, "deadlineAt"),
     qualifyingExecutionAt: isoTimestamp(input.qualifyingExecutionAt, "qualifyingExecutionAt"),
     evaluatedAt: isoTimestamp(input.evaluatedAt, "evaluatedAt"),
     sourceVersions,

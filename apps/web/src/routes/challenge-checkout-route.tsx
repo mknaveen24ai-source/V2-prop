@@ -369,7 +369,11 @@ function Checkout({ product }: { readonly product: ChallengeProduct }) {
                 </div>
                 <div className="flex flex-col gap-1">
                   <dt className="text-caption text-muted-foreground">Duration per phase</dt>
-                  <dd className="numeric font-semibold">{product.phaseDurationDays} days</dd>
+                  <dd className="numeric font-semibold">
+                    {product.phaseDurationDays === null
+                      ? "No fixed limit"
+                      : `${product.phaseDurationDays} days`}
+                  </dd>
                 </div>
               </dl>
             </CardContent>
@@ -511,7 +515,7 @@ function Checkout({ product }: { readonly product: ChallengeProduct }) {
                 <h2>Continue to payment</h2>
               </CardTitle>
               <CardDescription>
-                PIPZORA creates the order before presenting an available BTCPay handoff.
+                PIPZORA creates the order before presenting the secure Plisio hosted invoice.
               </CardDescription>
             </CardHeader>
             <CardContent className="flex flex-col gap-4">

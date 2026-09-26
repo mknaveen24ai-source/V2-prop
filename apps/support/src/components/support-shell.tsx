@@ -1,6 +1,6 @@
 import { useState, type ReactNode } from "react";
 import { Link, NavLink, useNavigate } from "react-router-dom";
-import { LayoutDashboard, LogOut, Menu, ShieldCheck, Ticket } from "lucide-react";
+import { LayoutDashboard, LogOut, Menu, ShieldCheck, Ticket, Trophy } from "lucide-react";
 import { PipzoraBrand } from "@propfirm/ui/brand";
 import { Button } from "@propfirm/ui/components/button";
 import {
@@ -19,6 +19,7 @@ import { Notice } from "./ui";
 const items = [
   { label: "Overview", path: "/", icon: LayoutDashboard },
   { label: "Tickets", path: "/tickets", icon: Ticket },
+  { label: "Competitions", path: "/competitions", icon: Trophy },
   { label: "Security", path: "/security", icon: ShieldCheck },
 ] as const;
 function Navigation({ onSelect }: { onSelect?: () => void }) {

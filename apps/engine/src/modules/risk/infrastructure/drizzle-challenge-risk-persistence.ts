@@ -11,17 +11,16 @@ import {
   type ChallengeRiskBreachEvidence,
   type ChallengeTerminalBreachPersistencePort,
   type ChallengeTerminalBreachRecord,
-  type ChallengeTrailingDrawdownPersistencePort,
   type ClaimChallengeTerminalBreachInput,
   type ClaimChallengeTerminalBreachResult,
   type DailyRiskStateRecord,
-  type RaiseTrailingHighInput,
   type RecoverableChallengeBreach,
   type TrailingDrawdownState,
 } from "../application/index.js";
 import {
   CHALLENGE_NEWS_RULE_ID,
   failureClassification,
+  riskFloor,
   terminalRiskBreachKey,
   type ChallengeBreachEvaluation,
 } from "../domain/index.js";
@@ -256,6 +255,7 @@ const NEWS_ACTION_TYPES = new Set<ChallengeNewsBreachEvidence["actionType"]>([
   "CANCEL_PENDING",
   "PENDING_EXECUTION",
   "AUTOMATIC_SL_TP",
+  "NEWS_WINDOW_ONSET",
 ]);
 
 function validateNewsEvidence(evidence: ChallengeNewsBreachEvidence): void {
@@ -263,7 +263,10 @@ function validateNewsEvidence(evidence: ChallengeNewsBreachEvidence): void {
     evidence.causeType !== "NEWS_RULE" ||
     !exactlySameRules(evidence.triggeredRuleIds, [CHALLENGE_NEWS_RULE_ID]) ||
     evidence.impact !== "HIGH" ||
-    evidence.violationNumber !== 2 ||
+    !Number.isInteger(evidence.strikeLimit) ||
+    evidence.strikeLimit < 1 ||
+    evidence.strikeLimit > 10 ||
+    evidence.violationNumber !== evidence.strikeLimit ||
     evidence.ruleSnapshotVersion < 1 ||
     !NEWS_ACTION_TYPES.has(evidence.actionType)
   ) {
@@ -527,15 +530,36 @@ export async function claimChallengeTerminalBreachInTransaction(
 }
 
 export class DrizzleChallengeRiskPersistence
-  implements
-    ChallengeDailyRiskStatePersistencePort,
-    ChallengeTrailingDrawdownPersistencePort,
-    ChallengeTerminalBreachPersistencePort
+  implements ChallengeDailyRiskStatePersistencePort, ChallengeTerminalBreachPersistencePort
 {
   constructor(private readonly database: DatabaseClient) {}
 
   appendCanonicalState(state: DailyRiskStateRecord): Promise<AppendDailyRiskStateResult> {
     return withTransaction(this.database.pool, async (transaction) => {
+      const drawdownResult = await transaction.query<DrawdownRow>(
+        `SELECT trading_account_id,highest_balance,current_floor,rule_percent,updated_at,version
+           FROM drawdown_states
+          WHERE trading_account_id=$1 AND drawdown_type='TRAILING_BALANCE'
+          FOR UPDATE`,
+        [state.tradingAccountId],
+      );
+      const drawdown = drawdownResult.rows[0];
+      if (
+        drawdown !== undefined &&
+        decimalFromString(state.referenceBalance).greaterThan(drawdown.highest_balance)
+      ) {
+        await transaction.query(
+          `UPDATE drawdown_states
+              SET highest_balance=$2,current_floor=$3,updated_at=$4,version=version+1
+            WHERE trading_account_id=$1 AND drawdown_type='TRAILING_BALANCE'`,
+          [
+            state.tradingAccountId,
+            state.referenceBalance,
+            riskFloor(state.referenceBalance, drawdown.rule_percent),
+            state.capturedAt,
+          ],
+        );
+      }
       const inserted = await transaction.query(
         `INSERT INTO daily_risk_states
            (id, trading_account_id, broker_trading_day, reference_balance, reference_equity,
@@ -570,7 +594,24 @@ export class DrizzleChallengeRiskPersistence
           "Canonical daily risk evidence already exists with different values",
         );
       }
-      return { state: persisted, replayed: inserted.rowCount === 0 };
+      const currentDrawdown = await transaction.query<DrawdownRow>(
+        `SELECT trading_account_id,highest_balance,current_floor,rule_percent,updated_at,version
+           FROM drawdown_states
+          WHERE trading_account_id=$1 AND drawdown_type='TRAILING_BALANCE'`,
+        [state.tradingAccountId],
+      );
+      const current = currentDrawdown.rows[0];
+      if (current === undefined) {
+        throw new ChallengeRiskError(
+          "DRAWDOWN_STATE_NOT_FOUND",
+          "Trailing drawdown state is missing",
+        );
+      }
+      return {
+        state: persisted,
+        drawdown: drawdownRecord(current),
+        replayed: inserted.rowCount === 0,
+      };
     });
   }
 
@@ -589,27 +630,6 @@ export class DrizzleChallengeRiskPersistence
       );
     }
     return drawdownRecord(row);
-  }
-
-  async raiseTrailingHigh(input: RaiseTrailingHighInput): Promise<TrailingDrawdownState | null> {
-    const result = await this.database.query<DrawdownRow>(
-      `UPDATE drawdown_states
-          SET highest_balance = $2, current_floor = $3, updated_at = $4, version = version + 1
-        WHERE trading_account_id = $1
-          AND drawdown_type = 'TRAILING_BALANCE'
-          AND version = $5
-          AND highest_balance < $2
-      RETURNING trading_account_id, highest_balance, current_floor, rule_percent, updated_at, version`,
-      [
-        input.tradingAccountId,
-        input.newHighestBalance,
-        input.newFloor,
-        input.settledAt,
-        input.expectedVersion.toString(),
-      ],
-    );
-    const row = result.rows[0];
-    return row === undefined ? null : drawdownRecord(row);
   }
 
   claim(input: ClaimChallengeTerminalBreachInput): Promise<ClaimChallengeTerminalBreachResult> {

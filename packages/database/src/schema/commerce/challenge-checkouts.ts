@@ -14,6 +14,7 @@ import {
 } from "drizzle-orm/pg-core";
 import { challengeProducts } from "../challenges/challenge-products.js";
 import { users } from "../identity/users.js";
+import { challengeInventoryReservations } from "./challenge-inventory-reservations.js";
 import type { CodeApplicationType } from "./challenge-orders.js";
 
 export const CHALLENGE_CHECKOUT_STATUSES = [
@@ -21,6 +22,7 @@ export const CHALLENGE_CHECKOUT_STATUSES = [
   "COMPLETED",
   "CANCELLED",
   "EXPIRED",
+  "MANUAL_REVIEW",
   "REFUNDED",
 ] as const;
 export type ChallengeCheckoutStatus = (typeof CHALLENGE_CHECKOUT_STATUSES)[number];
@@ -36,6 +38,11 @@ export const challengeCheckouts = pgTable(
     challengeProductId: uuid("challenge_product_id")
       .notNull()
       .references(() => challengeProducts.id),
+    inventoryReservationId: uuid("inventory_reservation_id").references(
+      () => challengeInventoryReservations.id,
+      { onDelete: "no action", onUpdate: "no action" },
+    ),
+    checkoutKind: text("checkout_kind").$type<"SINGLE" | "BUNDLE">().default("SINGLE").notNull(),
     productSnapshot: jsonb("product_snapshot").notNull(),
     quantity: integer("quantity").notNull(),
     unitBaseAmount: numeric("unit_base_amount", {
@@ -98,7 +105,7 @@ export const challengeCheckouts = pgTable(
     ),
     check(
       "challenge_checkouts_total_amounts_check",
-      sql`${table.totalBaseAmount} = ${table.unitBaseAmount} * ${table.quantity} AND ${table.totalDiscountAmount} = ${table.unitDiscountAmount} * ${table.quantity} AND ${table.totalFinalAmount} = ${table.unitFinalAmount} * ${table.quantity}`,
+      sql`(${table.checkoutKind}='SINGLE' AND ${table.totalBaseAmount} = ${table.unitBaseAmount} * ${table.quantity} AND ${table.totalDiscountAmount} = ${table.unitDiscountAmount} * ${table.quantity} AND ${table.totalFinalAmount} = ${table.unitFinalAmount} * ${table.quantity}) OR (${table.checkoutKind}='BUNDLE' AND ${table.totalBaseAmount} >= 0 AND ${table.totalDiscountAmount} >= 0 AND ${table.totalFinalAmount} = ${table.totalBaseAmount} - ${table.totalDiscountAmount})`,
     ),
     check("challenge_checkouts_currency_check", sql`${table.currency} = 'USD'`),
     check(
@@ -107,8 +114,9 @@ export const challengeCheckouts = pgTable(
     ),
     check(
       "challenge_checkouts_status_check",
-      sql`${table.status} IN ('AWAITING_PAYMENT', 'COMPLETED', 'CANCELLED', 'EXPIRED', 'REFUNDED')`,
+      sql`${table.status} IN ('AWAITING_PAYMENT', 'COMPLETED', 'CANCELLED', 'EXPIRED', 'MANUAL_REVIEW', 'REFUNDED')`,
     ),
+    check("challenge_checkouts_kind_check", sql`${table.checkoutKind} IN ('SINGLE','BUNDLE')`),
     check("challenge_checkouts_version_check", sql`${table.version} >= 0`),
   ],
 );

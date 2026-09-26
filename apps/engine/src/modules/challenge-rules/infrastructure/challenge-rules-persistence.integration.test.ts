@@ -19,6 +19,7 @@ import type { ChallengeNewsBreachEvidence } from "../../risk/application/index.j
 import { claimChallengeTerminalBreachInTransaction } from "../../risk/infrastructure/index.js";
 import { DrizzleChallengeNewsViolationPersistence } from "./drizzle-news-violation-persistence.js";
 import { DrizzleChallengeSettledExecutionMetrics } from "./drizzle-settled-execution-metrics.js";
+import { PostgresPositionClosePersistence } from "../../orders/infrastructure/postgres-position-close-persistence.js";
 
 const USER_ID = "60000000-0000-4000-8000-000000000001";
 const STARTED_AT = new Date("2026-08-30T10:00:00.000Z");
@@ -192,6 +193,378 @@ describe("Day 16 Challenge-rule persistence against PostgreSQL", () => {
     );
   }
 
+  it("settles partial and full closes atomically, starts the clock, and retains the intraday closed-balance high", async () => {
+    const lifecycle = await seedLifecycle("SETTLEMENT");
+    const positionId = randomUUID();
+    await testDatabase.client.query(
+      `UPDATE challenge_phase_attempts SET started_at=NULL,deadline_at=NULL WHERE id=$1`,
+      [lifecycle.attemptId],
+    );
+    await testDatabase.client.query(
+      `UPDATE challenge_phases SET rule_snapshot=rule_snapshot || '{"durationDays":30}'::jsonb WHERE id=$1`,
+      [lifecycle.phaseId],
+    );
+    await testDatabase.client.query(
+      `INSERT INTO positions
+         (id,trading_account_id,symbol,side,initial_volume,open_volume,entry_price,opened_at,status,version)
+       VALUES ($1,$2,'EURUSD','BUY','1','1','1.1',$3,'OPEN',0)`,
+      [positionId, lifecycle.tradingAccountId, STARTED_AT],
+    );
+    await testDatabase.client.query(
+      `INSERT INTO trade_executions
+         (id,trading_account_id,position_id,execution_type,symbol,side,volume,
+          spread_markup_points,slippage_points,execution_price,commission,swap,
+          executed_at,created_at,required_margin)
+       VALUES ($1,$2,$3,'OPEN','EURUSD','BUY','1',0,0,'1.1','2',0,$4,$4,'1000')`,
+      [randomUUID(), lifecycle.tradingAccountId, positionId, STARTED_AT],
+    );
+    const persistence = new PostgresPositionClosePersistence(
+      testDatabase.client,
+      new DrizzleChallengeSettledExecutionMetrics(testDatabase.client, {
+        brokerTradingDay: (instant) => instant.toISOString().slice(0, 10),
+      }),
+    );
+    const firstAt = new Date("2026-08-30T12:00:00.000Z");
+    const base = {
+      accountId: lifecycle.tradingAccountId,
+      positionId,
+      volume: "0.5",
+      expectedOpenVolume: "1",
+      expectedPositionVersion: 0n,
+      rawProviderBid: "1.102",
+      rawProviderAsk: "1.1021",
+      effectiveBid: "1.102",
+      effectiveAsk: "1.1021",
+      spreadMarkupPoints: "0",
+      slippagePoints: "0",
+      baseExecutionPrice: "1.102",
+      executionPrice: "1.102",
+      closingCommission: "1",
+      provider: "TEST",
+      providerTimestamp: firstAt,
+      executedAt: firstAt,
+    } as const;
+    const first = await persistence.close({
+      ...base,
+      clientCommandId: "close-1",
+      executionId: randomUUID(),
+      grossRealizedPnl: "100",
+    });
+    expect(first.netRealizedPnl).toBe("98.00000000");
+    expect(first.balance).toBe("100098.00000000");
+    expect(first.remainingVolume).toBe("0.50000000");
+    expect(first.dailyRiskState?.dailyReference).toBe("100098.00000000");
+    const replayed = await persistence.close({
+      ...base,
+      clientCommandId: "close-1",
+      executionId: randomUUID(),
+      grossRealizedPnl: "100",
+    });
+    expect(replayed.replayed).toBe(true);
+    expect(replayed.executionId).toBe(first.executionId);
+    const second = await persistence.close({
+      ...base,
+      clientCommandId: "close-2",
+      executionId: randomUUID(),
+      expectedOpenVolume: "0.5",
+      expectedPositionVersion: 1n,
+      grossRealizedPnl: "-50",
+      executedAt: new Date("2026-08-30T13:00:00.000Z"),
+    });
+    expect(second.balance).toBe("100046.00000000");
+    expect(second.remainingVolume).toBe("0.00000000");
+    expect(second.dailyRiskState?.dailyReference).toBe("100098.00000000");
+    const state = await testDatabase.client.query<
+      {
+        started_at: Date | null;
+        deadline_at: Date | null;
+        status: string;
+        open_volume: string;
+      } & Record<string, unknown>
+    >(
+      `SELECT attempt.started_at,attempt.deadline_at,position.status,position.open_volume
+         FROM challenge_phase_attempts attempt CROSS JOIN positions position
+        WHERE attempt.id=$1 AND position.id=$2`,
+      [lifecycle.attemptId, positionId],
+    );
+    expect(state.rows[0]?.started_at).toEqual(firstAt);
+    expect(state.rows[0]?.deadline_at).toEqual(new Date("2026-09-29T12:00:00.000Z"));
+    expect(state.rows[0]?.status).toBe("CLOSED");
+    expect(state.rows[0]?.open_volume).toBe("0.00000000");
+  });
+
+  it.each([
+    ["STOP_LOSS", "SL", "STOP_LOSS"],
+    ["TAKE_PROFIT", "TP", "TAKE_PROFIT"],
+  ] as const)(
+    "settles %s through the close transaction exactly once",
+    async (reason, executionType, slippageCategory) => {
+      const lifecycle = await seedLifecycle(`AUTO-${executionType}`);
+      const positionId = randomUUID();
+      const openedAt = new Date("2026-08-30T11:00:00.000Z");
+      const executedAt = new Date("2026-08-30T12:00:00.000Z");
+      await testDatabase.client.query(
+        `INSERT INTO positions
+           (id,trading_account_id,symbol,side,initial_volume,open_volume,entry_price,
+            stop_loss,take_profit,opened_at,status,version)
+         VALUES ($1,$2,'EURUSD','BUY','1','1','1.1','1.09','1.12',$3,'OPEN',0)`,
+        [positionId, lifecycle.tradingAccountId, openedAt],
+      );
+      await testDatabase.client.query(
+        `INSERT INTO trade_executions
+           (id,trading_account_id,position_id,execution_type,symbol,side,volume,
+            spread_markup_points,slippage_points,execution_price,commission,swap,
+            executed_at,created_at,required_margin)
+         VALUES ($1,$2,$3,'OPEN','EURUSD','BUY','1',0,0,'1.1','2',0,$4,$4,'1000')`,
+        [randomUUID(), lifecycle.tradingAccountId, positionId, openedAt],
+      );
+      const persistence = new PostgresPositionClosePersistence(
+        testDatabase.client,
+        new DrizzleChallengeSettledExecutionMetrics(testDatabase.client, {
+          brokerTradingDay: (instant) => instant.toISOString().slice(0, 10),
+        }),
+      );
+      const input = {
+        accountId: lifecycle.tradingAccountId,
+        positionId,
+        clientCommandId: `protection:${positionId}:0:${reason}`,
+        executionId: randomUUID(),
+        volume: "1",
+        grossRealizedPnl: reason === "STOP_LOSS" ? "-100" : "200",
+        expectedPositionVersion: 0n,
+        expectedOpenVolume: "1",
+        rawProviderBid: "1.09",
+        rawProviderAsk: "1.0902",
+        effectiveBid: "1.09",
+        effectiveAsk: "1.0902",
+        spreadMarkupPoints: "0",
+        slippagePoints: "0",
+        baseExecutionPrice: "1.09",
+        executionPrice: "1.09",
+        closingCommission: "1",
+        provider: "TEST",
+        providerTimestamp: executedAt,
+        executedAt,
+        reason,
+      } as const;
+      const settled = await persistence.close(input);
+      const replay = await persistence.close({ ...input, executionId: randomUUID() });
+      expect(replay).toMatchObject({ replayed: true, executionId: settled.executionId });
+
+      const evidence = await testDatabase.client.query<
+        {
+          execution_type: string;
+          slippage_category: string | null;
+          position_status: string;
+          settlement_events: string;
+          settlement_outbox: string;
+          balance: string;
+        } & Record<string, unknown>
+      >(
+        `SELECT execution.execution_type,execution.slippage_category,
+                position.status AS position_status,account.balance,
+                (SELECT COUNT(*)::text FROM account_events
+                  WHERE trading_account_id=$1 AND event_type='PositionSettlementRecorded') AS settlement_events,
+                (SELECT COUNT(*)::text FROM outbox_messages
+                  WHERE aggregate_id=execution.id AND event_type='PositionSettlementRecorded') AS settlement_outbox
+           FROM trade_executions execution
+           JOIN positions position ON position.id=execution.position_id
+           JOIN trading_accounts account ON account.id=execution.trading_account_id
+          WHERE execution.id=$2`,
+        [lifecycle.tradingAccountId, settled.executionId],
+      );
+      expect(evidence.rows[0]).toMatchObject({
+        execution_type: executionType,
+        slippage_category: slippageCategory,
+        position_status: "CLOSED",
+        settlement_events: "1",
+        settlement_outbox: "1",
+      });
+    },
+  );
+
+  it("settles terminal breach liquidation without reopening challenge qualification metrics", async () => {
+    const lifecycle = await seedLifecycle("BREACH-LIQUIDATION");
+    const positionId = randomUUID();
+    const openedAt = new Date("2026-08-30T11:00:00.000Z");
+    const liquidatedAt = new Date("2026-08-30T12:00:00.000Z");
+    await testDatabase.client.query(
+      `INSERT INTO positions
+         (id,trading_account_id,symbol,side,initial_volume,open_volume,entry_price,
+          opened_at,status,version)
+       VALUES ($1,$2,'EURUSD','BUY','1','1','1.1',$3,'OPEN',0)`,
+      [positionId, lifecycle.tradingAccountId, openedAt],
+    );
+    await testDatabase.client.query(
+      `INSERT INTO trade_executions
+         (id,trading_account_id,position_id,execution_type,symbol,side,volume,
+          spread_markup_points,slippage_points,execution_price,commission,swap,
+          executed_at,created_at,required_margin)
+       VALUES ($1,$2,$3,'OPEN','EURUSD','BUY','1',0,0,'1.1','2',0,$4,$4,'1000')`,
+      [randomUUID(), lifecycle.tradingAccountId, positionId, openedAt],
+    );
+    await testDatabase.client.query(
+      `UPDATE trading_accounts
+          SET status='BREACH_PROCESSING',lock_reason='CHALLENGE_TERMINAL_RISK',version=version+1
+        WHERE id=$1`,
+      [lifecycle.tradingAccountId],
+    );
+    const persistence = new PostgresPositionClosePersistence(
+      testDatabase.client,
+      new DrizzleChallengeSettledExecutionMetrics(testDatabase.client, {
+        brokerTradingDay: (instant) => instant.toISOString().slice(0, 10),
+      }),
+    );
+    const input = {
+      accountId: lifecycle.tradingAccountId,
+      positionId,
+      clientCommandId: `breach-liquidation:${positionId}`,
+      executionId: randomUUID(),
+      volume: "1",
+      grossRealizedPnl: "-100",
+      expectedPositionVersion: 0n,
+      expectedOpenVolume: "1",
+      rawProviderBid: "1.099",
+      rawProviderAsk: "1.0992",
+      effectiveBid: "1.099",
+      effectiveAsk: "1.0992",
+      spreadMarkupPoints: "0",
+      slippagePoints: "0",
+      baseExecutionPrice: "1.099",
+      executionPrice: "1.099",
+      closingCommission: "1",
+      provider: "TEST",
+      providerTimestamp: liquidatedAt,
+      executedAt: liquidatedAt,
+      reason: "BREACH_LIQUIDATION",
+    } as const;
+
+    const settled = await persistence.close(input);
+    const replayed = await persistence.close({ ...input, executionId: randomUUID() });
+    expect(settled).toMatchObject({
+      balance: "99897.00000000",
+      remainingVolume: "0.00000000",
+      dailyRiskState: null,
+      replayed: false,
+    });
+    expect(replayed).toMatchObject({ executionId: settled.executionId, replayed: true });
+    const evidence = await testDatabase.client.query<
+      {
+        account_status: string;
+        position_status: string;
+        qualification_rows: string;
+        settlement_events: string;
+      } & Record<string, unknown>
+    >(
+      `SELECT account.status AS account_status,position.status AS position_status,
+              (SELECT COUNT(*)::text FROM challenge_daily_profit
+                WHERE challenge_phase_attempt_id=$3) AS qualification_rows,
+              (SELECT COUNT(*)::text FROM account_events
+                WHERE trading_account_id=$1 AND event_type='PositionSettlementRecorded') AS settlement_events
+         FROM trading_accounts account
+         JOIN positions position ON position.trading_account_id=account.id
+        WHERE account.id=$1 AND position.id=$2`,
+      [lifecycle.tradingAccountId, positionId, lifecycle.attemptId],
+    );
+    expect(evidence.rows[0]).toEqual({
+      account_status: "BREACH_PROCESSING",
+      position_status: "CLOSED",
+      qualification_rows: "0",
+      settlement_events: "1",
+    });
+  });
+
+  it("serializes simultaneous manual and protective closes into one durable settlement", async () => {
+    const lifecycle = await seedLifecycle("CLOSE-RACE");
+    const positionId = randomUUID();
+    const openedAt = new Date("2026-08-30T11:00:00.000Z");
+    const executedAt = new Date("2026-08-30T12:00:00.000Z");
+    await testDatabase.client.query(
+      `INSERT INTO positions
+         (id,trading_account_id,symbol,side,initial_volume,open_volume,entry_price,
+          stop_loss,take_profit,opened_at,status,version)
+       VALUES ($1,$2,'EURUSD','BUY','1','1','1.1','1.09','1.12',$3,'OPEN',0)`,
+      [positionId, lifecycle.tradingAccountId, openedAt],
+    );
+    await testDatabase.client.query(
+      `INSERT INTO trade_executions
+         (id,trading_account_id,position_id,execution_type,symbol,side,volume,
+          spread_markup_points,slippage_points,execution_price,commission,swap,
+          executed_at,created_at,required_margin)
+       VALUES ($1,$2,$3,'OPEN','EURUSD','BUY','1',0,0,'1.1','2',0,$4,$4,'1000')`,
+      [randomUUID(), lifecycle.tradingAccountId, positionId, openedAt],
+    );
+    const persistence = new PostgresPositionClosePersistence(
+      testDatabase.client,
+      new DrizzleChallengeSettledExecutionMetrics(testDatabase.client, {
+        brokerTradingDay: (instant) => instant.toISOString().slice(0, 10),
+      }),
+    );
+    const base = {
+      accountId: lifecycle.tradingAccountId,
+      positionId,
+      volume: "1",
+      grossRealizedPnl: "100",
+      expectedPositionVersion: 0n,
+      expectedOpenVolume: "1",
+      rawProviderBid: "1.11",
+      rawProviderAsk: "1.1102",
+      effectiveBid: "1.11",
+      effectiveAsk: "1.1102",
+      spreadMarkupPoints: "0",
+      slippagePoints: "0",
+      baseExecutionPrice: "1.11",
+      executionPrice: "1.11",
+      closingCommission: "1",
+      provider: "TEST",
+      providerTimestamp: executedAt,
+      executedAt,
+    } as const;
+    const outcomes = await Promise.allSettled([
+      persistence.close({
+        ...base,
+        clientCommandId: "manual-race",
+        executionId: randomUUID(),
+        reason: "MANUAL",
+      }),
+      persistence.close({
+        ...base,
+        clientCommandId: `protection:${positionId}:0:STOP_LOSS`,
+        executionId: randomUUID(),
+        reason: "STOP_LOSS",
+      }),
+    ]);
+    expect(outcomes.filter((outcome) => outcome.status === "fulfilled")).toHaveLength(1);
+    expect(outcomes.filter((outcome) => outcome.status === "rejected")).toHaveLength(1);
+
+    const state = await testDatabase.client.query<
+      {
+        balance: string;
+        realized_pnl_snapshot: string;
+        close_count: string;
+        settlement_events: string;
+        settlement_outbox: string;
+      } & Record<string, unknown>
+    >(
+      `SELECT account.balance,account.realized_pnl_snapshot,
+              (SELECT COUNT(*)::text FROM trade_executions
+                WHERE trading_account_id=account.id AND execution_type IN ('CLOSE','SL')) AS close_count,
+              (SELECT COUNT(*)::text FROM account_events
+                WHERE trading_account_id=account.id AND event_type='PositionSettlementRecorded') AS settlement_events,
+              (SELECT COUNT(*)::text FROM outbox_messages
+                WHERE event_type='PositionSettlementRecorded') AS settlement_outbox
+         FROM trading_accounts account WHERE account.id=$1`,
+      [lifecycle.tradingAccountId],
+    );
+    expect(state.rows[0]).toEqual({
+      balance: "100097.00000000",
+      realized_pnl_snapshot: "97.00000000",
+      close_count: "1",
+      settlement_events: "1",
+      settlement_outbox: "1",
+    });
+  });
+
   async function projectionState(attemptId: string) {
     const result = await testDatabase.client.query<
       {
@@ -225,6 +598,45 @@ describe("Day 16 Challenge-rule persistence against PostgreSQL", () => {
     );
     return result.rows[0];
   }
+
+  it("starts the phase clock atomically at the earliest closed trade", async () => {
+    const lifecycle = await seedLifecycle("FIRST-CLOSE-CLOCK");
+    await testDatabase.client.query(
+      `UPDATE challenge_phase_attempts SET started_at=NULL,deadline_at=NULL WHERE id=$1`,
+      [lifecycle.attemptId],
+    );
+    await testDatabase.client.query(
+      `UPDATE challenge_phases
+          SET rule_snapshot='{"durationDays":30,"dailyLossPercent":"2"}'::jsonb
+        WHERE id=$1`,
+      [lifecycle.phaseId],
+    );
+    const earlierAt = new Date("2026-08-30T12:00:00.000Z");
+    const laterAt = new Date("2026-08-30T12:01:00.000Z");
+    const later = await seedExecution(lifecycle, "100", laterAt, 60_000);
+    const earlier = await seedExecution(lifecycle, "100", earlierAt, 60_000);
+    const before = await testDatabase.client.query<{
+      started_at: Date | null;
+      deadline_at: Date | null;
+    }>(`SELECT started_at,deadline_at FROM challenge_phase_attempts WHERE id=$1`, [
+      lifecycle.attemptId,
+    ]);
+    expect(before.rows[0]).toEqual({ started_at: null, deadline_at: null });
+
+    const apply = metrics();
+    await Promise.all([apply.execute(later), apply.execute(earlier)]);
+    const after = await testDatabase.client.query<{
+      started_at: Date | null;
+      deadline_at: Date | null;
+    }>(`SELECT started_at,deadline_at FROM challenge_phase_attempts WHERE id=$1`, [
+      lifecycle.attemptId,
+    ]);
+    expect(after.rows[0]).toEqual({
+      started_at: earlierAt,
+      deadline_at: new Date("2026-09-29T12:00:00.000Z"),
+    });
+    expect(await apply.execute(later)).toMatchObject({ replayed: true });
+  });
 
   it("applies an execution once and rejects changed authoritative evidence", async () => {
     const lifecycle = await seedLifecycle("IDEMPOTENCY");
@@ -398,9 +810,10 @@ describe("Day 16 Challenge-rule persistence against PostgreSQL", () => {
     return { attemptId, tradingAccountId };
   }
 
-  it("persists one warning and atomically claims NEWS-010 on the second action", async () => {
+  it("persists one warning per event and atomically claims NEWS-010 on the second event", async () => {
     const lifecycle = await seedLifecycle("NEWS");
     const economicEventId = await seedNewsEvent();
+    const secondEconomicEventId = await seedNewsEvent();
     const recorder = newsRecorder();
     const base = {
       tradingAccountId: lifecycle.tradingAccountId,
@@ -421,7 +834,13 @@ describe("Day 16 Challenge-rule persistence against PostgreSQL", () => {
       type: "RECORDED",
       replayed: true,
     });
-    const second = await recorder.execute({ ...base, logicalActionId: "command-2" });
+    const sameEvent = await recorder.execute({ ...base, logicalActionId: "command-2" });
+    expect(sameEvent).toMatchObject({ violationNumber: 1, disposition: "WARNING", replayed: true });
+    const second = await recorder.execute({
+      ...base,
+      economicEventId: secondEconomicEventId,
+      logicalActionId: "command-3",
+    });
     expect(second).toMatchObject({ violationNumber: 2, disposition: "BREACH" });
 
     const result = await testDatabase.client.query<
@@ -450,7 +869,88 @@ describe("Day 16 Challenge-rule persistence against PostgreSQL", () => {
     });
   });
 
-  it("orders two concurrent logical actions as warning then breach", async () => {
+  it("uses the active model strike limit for warning and breach evidence", async () => {
+    const lifecycle = await seedLifecycle("NEWS-MUTABLE");
+    const modelId = randomUUID();
+    const ruleVersionId = randomUUID();
+    await testDatabase.client.query(
+      `INSERT INTO challenge_models
+         (id,model_code,model_number,model_name,challenge_type,status,created_at,updated_at)
+       VALUES ($1,'PIPZORA_PULSE',1,'Pipzora Pulse','ONE_STEP','ACTIVE',$2,$2)`,
+      [modelId, STARTED_AT],
+    );
+    await testDatabase.client.query(
+      `INSERT INTO challenge_model_rule_versions
+         (id,model_id,rule_version,status,effective_at,daily_loss_percent,
+          overall_loss_percent,consistency_percent,duration_days,journey_minimum_trading_days,
+          special_rule_type,ea_bots_allowed,scalping_allowed,swing_allowed,overnight_allowed,
+          weekend_allowed,copy_trading_allowed,maximum_open_positions,news_provider,
+          news_impact,news_window_minutes,news_strike_limit,created_at)
+       VALUES ($1,$2,2,'ACTIVE',$3,2,4,20,30,0,'NONE',true,true,true,true,true,false,
+               10,'FOREX_FACTORY','HIGH',3,3,$3)`,
+      [ruleVersionId, modelId, STARTED_AT],
+    );
+    await testDatabase.client.query(
+      `UPDATE challenges SET challenge_model_id=$2,model_rule_version_id=$3 WHERE id=$1`,
+      [lifecycle.challengeId, modelId, ruleVersionId],
+    );
+    const economicEventId = await seedNewsEvent();
+    const secondEconomicEventId = await seedNewsEvent();
+    const thirdEconomicEventId = await seedNewsEvent();
+    const recorder = newsRecorder();
+    const base = {
+      tradingAccountId: lifecycle.tradingAccountId,
+      economicEventId,
+      actionType: "OPEN_TRADE" as const,
+      occurredAt: new Date("2026-08-30T14:30:00Z"),
+      instrument: {
+        kind: "FOREX" as const,
+        symbol: "EURUSD",
+        baseCurrency: "EUR",
+        quoteCurrency: "USD",
+      },
+    };
+    expect(await recorder.execute({ ...base, logicalActionId: "third-limit-1" })).toMatchObject({
+      violationNumber: 1,
+      disposition: "WARNING",
+    });
+    expect(
+      await recorder.execute({
+        ...base,
+        economicEventId: secondEconomicEventId,
+        logicalActionId: "third-limit-2",
+      }),
+    ).toMatchObject({
+      violationNumber: 2,
+      disposition: "WARNING",
+    });
+    expect(
+      await recorder.execute({
+        ...base,
+        economicEventId: thirdEconomicEventId,
+        logicalActionId: "third-limit-3",
+      }),
+    ).toMatchObject({
+      violationNumber: 3,
+      disposition: "BREACH",
+    });
+    const result = await testDatabase.client.query<
+      { warnings: string; evidence: { strikeLimit: number; ruleSnapshotVersion: number } } & Record<
+        string,
+        unknown
+      >
+    >(
+      `SELECT (SELECT COUNT(*)::text FROM risk_warnings WHERE trading_account_id=$1) AS warnings,
+              evidence FROM risk_breaches WHERE trading_account_id=$1`,
+      [lifecycle.tradingAccountId],
+    );
+    expect(result.rows[0]).toMatchObject({
+      warnings: "2",
+      evidence: { strikeLimit: 3, ruleSnapshotVersion: 2 },
+    });
+  });
+
+  it("coalesces two concurrent logical actions for one event into one warning", async () => {
     const lifecycle = await seedLifecycle("NEWS-RACE");
     const economicEventId = await seedNewsEvent();
     const recorder = newsRecorder();
@@ -472,7 +972,7 @@ describe("Day 16 Challenge-rule persistence against PostgreSQL", () => {
     ]);
     expect(
       results.map((result) => (result.type === "RECORDED" ? result.violationNumber : 0)).sort(),
-    ).toEqual([1, 2]);
+    ).toEqual([1, 1]);
 
     const state = await testDatabase.client.query<
       {
@@ -512,23 +1012,24 @@ describe("Day 16 Challenge-rule persistence against PostgreSQL", () => {
       [lifecycle.tradingAccountId],
     );
     expect(state.rows[0]).toEqual({
-      account_status: "BREACH_PROCESSING",
+      account_status: "ACTIVE",
       attempt_status: "ACTIVE",
       phase_status: "ACTIVE",
       challenge_status: "ACTIVE",
-      event_count: "2",
+      event_count: "1",
       warning_event_count: "1",
-      breach_event_count: "1",
+      breach_event_count: "0",
       warning_count: "1",
-      breach_count: "1",
+      breach_count: "0",
       warning_outbox_count: "1",
-      breach_outbox_count: "1",
+      breach_outbox_count: "0",
     });
   });
 
   it("rolls back the second news violation when the terminal claim fails", async () => {
     const lifecycle = await seedLifecycle("NEWS-ROLLBACK");
     const economicEventId = await seedNewsEvent();
+    const secondEconomicEventId = await seedNewsEvent();
     const recorder = newsRecorder();
     const base = {
       tradingAccountId: lifecycle.tradingAccountId,
@@ -555,9 +1056,13 @@ describe("Day 16 Challenge-rule persistence against PostgreSQL", () => {
       [],
     );
     try {
-      await expect(recorder.execute({ ...base, logicalActionId: "breach" })).rejects.toThrow(
-        "forced risk breach failure",
-      );
+      await expect(
+        recorder.execute({
+          ...base,
+          economicEventId: secondEconomicEventId,
+          logicalActionId: "breach",
+        }),
+      ).rejects.toThrow("forced risk breach failure");
     } finally {
       await testDatabase.client.query("DROP TRIGGER reject_test_risk_breach ON risk_breaches", []);
       await testDatabase.client.query("DROP FUNCTION reject_test_risk_breach()", []);
@@ -602,6 +1107,7 @@ describe("Day 16 Challenge-rule persistence against PostgreSQL", () => {
       eventKey: "invalid-event-key",
       occurredAt: "2026-08-30T14:30:00.000Z",
       violationNumber: 2,
+      strikeLimit: 2,
       ruleSnapshotVersion: 1,
     };
     await expect(

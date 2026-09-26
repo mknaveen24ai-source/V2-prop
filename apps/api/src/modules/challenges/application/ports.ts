@@ -90,24 +90,27 @@ export interface ChallengeLifecycleResult {
   readonly attemptNumber: number;
   readonly basePublicNumber: bigint;
   readonly publicAccountId: string;
-  readonly startedAt: Date;
-  readonly deadlineAt: Date;
+  readonly startedAt: Date | null;
+  readonly deadlineAt: Date | null;
 }
 
 export interface CreateChallengePersistenceInput {
   readonly challengeId: ChallengeId;
   readonly orderId: ChallengeOrderId;
+  readonly orderItemId?: string;
   readonly userId: UserId;
   readonly challengeType: ChallengeType;
   readonly accountSize: string;
   readonly productVersion: number;
   readonly ruleSnapshot: JsonObject;
   readonly ruleSnapshotVersion: number;
+  readonly challengeModelId?: string;
+  readonly modelRuleVersionId?: string;
   readonly phaseId: ChallengePhaseId;
   readonly attemptId: ChallengePhaseAttemptId;
   readonly tradingAccountId: TradingAccountId;
   readonly createdAt: Date;
-  readonly deadlineAt: Date;
+  readonly deadlineAt: Date | null;
   readonly profitTargetPct: string;
   readonly displayNumberNamespace: string;
   readonly publicIdForBaseNumber: (basePublicNumber: bigint) => string;
@@ -149,8 +152,8 @@ export interface NextPhaseActivationPlan {
   readonly phaseNumber: number;
   readonly profitTargetPct: string;
   readonly publicAccountId: string;
-  readonly startedAt: Date;
-  readonly deadlineAt: Date;
+  readonly startedAt: Date | null;
+  readonly deadlineAt: Date | null;
   readonly bootstrap: (
     transaction: ChallengeActivationTransaction,
     result: ChallengeLifecycleResult,
@@ -186,8 +189,8 @@ export interface ResetActivationPlan {
   readonly attemptId: ChallengePhaseAttemptId;
   readonly tradingAccountId: TradingAccountId;
   readonly publicAccountId: string;
-  readonly startedAt: Date;
-  readonly deadlineAt: Date;
+  readonly startedAt: Date | null;
+  readonly deadlineAt: Date | null;
   readonly authorizationId: string;
   readonly bootstrap: (
     transaction: ChallengeActivationTransaction,

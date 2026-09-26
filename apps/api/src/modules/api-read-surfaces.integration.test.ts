@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { loadDatabaseToolingConfig } from "@propfirm/config/database-tooling";
+import type { ChallengeProductId, UserId } from "@propfirm/contracts/ids";
 import {
   authorizeDestructiveTestDatabase,
   createIsolatedTestDatabase,
@@ -9,8 +10,18 @@ import {
   type IsolatedTestDatabase,
 } from "@propfirm/database/test-utils";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
-import { DrizzleChallengeReadPersistence } from "./challenges/infrastructure/index.js";
-import { DrizzleCommerceReadPersistence } from "./commerce/infrastructure/index.js";
+import { CreateChallengeUseCase } from "./challenges/application/index.js";
+import {
+  DrizzleChallengeLifecyclePersistence,
+  DrizzleChallengeReadPersistence,
+  DrizzleChallengeRiskBootstrap,
+} from "./challenges/infrastructure/index.js";
+import { CreateChallengeOrderUseCase } from "./commerce/application/index.js";
+import {
+  DrizzleActiveChallengeRuleResolver,
+  DrizzleCommercePersistence,
+  DrizzleCommerceReadPersistence,
+} from "./commerce/infrastructure/index.js";
 
 const migrationsFolder = fileURLToPath(
   new URL("../../../../packages/database/src/migrations", import.meta.url),
@@ -66,6 +77,19 @@ describe("Commerce and Challenge owned read surfaces", () => {
     return productId;
   }
 
+  async function canonicalProduct(): Promise<string> {
+    const result = await testDatabase.client.query<{ id: string } & Record<string, unknown>>(
+      `SELECT product.id FROM challenge_products product
+         JOIN challenge_models model ON model.id = product.model_id
+        WHERE model.model_code = 'PIPZORA_DELTA' AND product.account_size = 10000
+          AND product.status = 'ACTIVE'`,
+      [],
+    );
+    const id = result.rows[0]?.id;
+    if (id === undefined) throw new Error("Canonical Delta product is missing");
+    return id;
+  }
+
   async function seedOrder(userId: string, productId: string) {
     const checkoutId = await insertChallengeCheckoutFixture(testDatabase, {
       userId,
@@ -100,7 +124,7 @@ describe("Commerce and Challenge owned read surfaces", () => {
   it("returns active catalog, authoritative promotion validation, and owned orders only", async () => {
     const ownerId = await seedUser("owner@example.test");
     const otherId = await seedUser("other@example.test");
-    const productId = await seedProduct();
+    const productId = await canonicalProduct();
     const owned = await seedOrder(ownerId, productId);
     const foreign = await seedOrder(otherId, productId);
     const adminId = randomUUID();
@@ -124,7 +148,7 @@ describe("Commerce and Challenge owned read surfaces", () => {
       [couponId],
     );
     await testDatabase.client.query(
-      "INSERT INTO coupon_account_sizes (coupon_id,account_size) VALUES ($1,128000)",
+      "INSERT INTO coupon_account_sizes (coupon_id,account_size) VALUES ($1,10000)",
       [couponId],
     );
     const affiliateId = randomUUID();
@@ -141,9 +165,15 @@ describe("Commerce and Challenge owned read surfaces", () => {
       [randomUUID(), affiliateId, NOW],
     );
 
-    await expect(commerce.listProducts()).resolves.toMatchObject([
-      { id: productId, accountSize: "128000.00000000", basePrice: "100.00000000" },
-    ]);
+    const catalog = await commerce.listProducts();
+    expect(catalog).toHaveLength(48);
+    expect(catalog).toContainEqual(
+      expect.objectContaining({
+        id: productId,
+        accountSize: "10000.00000000",
+        basePrice: "15.00000000",
+      }),
+    );
     await expect(
       commerce.validateCoupon({
         userId: ownerId,
@@ -154,9 +184,9 @@ describe("Commerce and Challenge owned read surfaces", () => {
     ).resolves.toEqual({
       valid: true,
       code: "SAVE25",
-      baseAmount: "100.00000000",
-      discountAmount: "25.00000000",
-      finalAmount: "75.00000000",
+      baseAmount: "15.00000000",
+      discountAmount: "3.75000000",
+      finalAmount: "11.25000000",
     });
     await expect(
       commerce.validateAffiliate({ productId, affiliateCode: " alpha " }),
@@ -167,6 +197,78 @@ describe("Commerce and Challenge owned read surfaces", () => {
     await expect(commerce.getOrder(ownerId, foreign.orderId)).rejects.toMatchObject({
       code: "CHALLENGE_ORDER_NOT_FOUND",
     });
+
+    const activeRules = new DrizzleActiveChallengeRuleResolver(testDatabase.client);
+    expect((await activeRules.current(productId)).ruleSnapshotVersion).toBe(1);
+    const originalRule = (await commerce.getProduct(productId)).modelRuleVersionId;
+    const nextRule = randomUUID();
+    await testDatabase.client.query(
+      "UPDATE challenge_model_rule_versions SET status='SUPERSEDED' WHERE id=$1",
+      [originalRule],
+    );
+    await testDatabase.client.query(
+      `INSERT INTO challenge_model_rule_versions
+         (id,model_id,rule_version,status,effective_at,daily_loss_percent,
+          overall_loss_percent,consistency_percent,duration_days,journey_minimum_trading_days,
+          special_rule_type,precision_required_score,precision_average_planned_risk_percent,
+          precision_max_best_day_percent,precision_max_single_day_loss_percent,
+          axis_max_combined_planned_risk_percent,ea_bots_allowed,scalping_allowed,
+          swing_allowed,overnight_allowed,weekend_allowed,copy_trading_allowed,
+          maximum_open_positions,news_provider,news_impact,news_window_minutes,
+          news_strike_limit,created_at)
+       SELECT $2,model_id,rule_version+1,'ACTIVE',effective_at,3,
+              overall_loss_percent,consistency_percent,duration_days,journey_minimum_trading_days,
+              special_rule_type,precision_required_score,precision_average_planned_risk_percent,
+              precision_max_best_day_percent,precision_max_single_day_loss_percent,
+              axis_max_combined_planned_risk_percent,ea_bots_allowed,scalping_allowed,
+              swing_allowed,overnight_allowed,weekend_allowed,copy_trading_allowed,
+              maximum_open_positions,news_provider,news_impact,news_window_minutes,
+              news_strike_limit,$3
+         FROM challenge_model_rule_versions WHERE id=$1`,
+      [originalRule, nextRule, NOW],
+    );
+    await testDatabase.client.query(
+      `INSERT INTO challenge_model_phase_rules
+         (id,rule_version_id,phase_number,profit_target_percent,minimum_trading_days,
+          required_profitable_days,required_green_days,qualifying_day_percent,
+          required_profitable_weeks,qualifying_week_percent)
+       SELECT md5(id::text || $2::text)::uuid,$2::uuid,phase_number,profit_target_percent,
+              minimum_trading_days,required_profitable_days,required_green_days,
+              qualifying_day_percent,required_profitable_weeks,qualifying_week_percent
+         FROM challenge_model_phase_rules WHERE rule_version_id=$1`,
+      [originalRule, nextRule],
+    );
+    expect(await commerce.getProduct(productId)).toMatchObject({
+      modelRuleVersionId: nextRule,
+    });
+    expect(await commerce.listProducts()).toContainEqual(
+      expect.objectContaining({ id: productId, modelRuleVersionId: nextRule }),
+    );
+    expect(await activeRules.current(productId)).toMatchObject({
+      ruleSnapshotVersion: 2,
+      ruleSnapshot: { modelRuleVersionId: nextRule, dailyLossPercent: "3.00000000" },
+    });
+    const checkoutClock = { now: () => new Date("2026-09-21T01:00:00.000Z") };
+    const challengeCreation = new CreateChallengeUseCase(
+      new DrizzleChallengeLifecyclePersistence(testDatabase.client),
+      new DrizzleChallengeRiskBootstrap(),
+      { forInstant: () => Promise.resolve("2026-09-21") },
+      checkoutClock,
+      { generate: randomUUID },
+    );
+    const checkout = new CreateChallengeOrderUseCase(
+      new DrizzleCommercePersistence(testDatabase.client),
+      challengeCreation,
+      activeRules,
+      checkoutClock,
+      { generate: randomUUID },
+    );
+    const created = await checkout.execute({
+      userId: ownerId as UserId,
+      challengeProductId: productId as ChallengeProductId,
+      idempotencyKey: "active-rule-after-mutation",
+    });
+    expect(created.status).toBe("AWAITING_PAYMENT");
   });
 
   it("returns complete owned Challenge detail/progress data without internal review evidence", async () => {
@@ -360,7 +462,7 @@ describe("Commerce and Challenge owned read surfaces", () => {
         decision: "REJECT",
         reviewedAt: reviewedAt.toISOString(),
       },
-      resetAvailability: { available: true, activeOrderStatus: null },
+      resetAvailability: { available: false, activeOrderStatus: null },
     });
     expect(JSON.stringify(detail)).not.toMatch(
       /ruleSnapshot|eligibilitySnapshot|fraud-proof-secret|admin-note-secret|security-audit-secret/i,

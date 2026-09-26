@@ -326,11 +326,17 @@ describe("Day 8 challenge risk enforcement evidence persistence", () => {
     });
     await insertBreach({ id: testId(103), breachKey: "breach:1" });
 
+    await insertNewsEvent({
+      id: testId(104),
+      eventKey: "news:3",
+      violationNumber: 3,
+      disposition: "BREACH",
+    });
     await expect(
       insertNewsEvent({
-        id: testId(104),
-        eventKey: "news:3",
-        violationNumber: 3,
+        id: testId(109),
+        eventKey: "news:11",
+        violationNumber: 11,
         disposition: "BREACH",
       }),
     ).rejects.toMatchObject({ code: "23514" });
@@ -376,19 +382,17 @@ describe("Day 8 challenge risk enforcement evidence persistence", () => {
     { violationNumber: 1, disposition: "BREACH" },
     { violationNumber: 2, disposition: "WARNING" },
   ])(
-    "rejects violation $violationNumber with the invalid $disposition disposition",
+    "allows strike $violationNumber with $disposition under a mutable news limit",
     async ({ violationNumber, disposition }) => {
       await insertParents();
       await insertEconomicEvent();
 
-      await expect(
-        insertNewsEvent({
-          id: testId(110),
-          eventKey: `invalid-news:${violationNumber}:${disposition}`,
-          violationNumber,
-          disposition,
-        }),
-      ).rejects.toMatchObject({ code: "23514" });
+      await insertNewsEvent({
+        id: testId(110),
+        eventKey: `mutable-news:${violationNumber}:${disposition}`,
+        violationNumber,
+        disposition,
+      });
     },
   );
 

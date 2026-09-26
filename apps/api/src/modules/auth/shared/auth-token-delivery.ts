@@ -1,23 +1,28 @@
 import { Injectable } from "@nestjs/common";
+import { loadApiConfig } from "@propfirm/config/server";
+import { encryptAuthEmail } from "@propfirm/shared/auth-email";
 
 export const AUTH_TOKEN_DELIVERY = Symbol("AUTH_TOKEN_DELIVERY");
 
 export interface AuthTokenDeliveryMessage {
-  readonly kind: "EMAIL_VERIFICATION" | "PASSWORD_RESET";
+  readonly kind: "EMAIL_VERIFICATION" | "PASSWORD_RESET" | "ADMIN_INVITATION";
   readonly recipientEmail: string;
   readonly secret: string;
   readonly expiresAt: Date;
 }
 
 export interface AuthTokenDeliveryPort {
-  deliver(message: AuthTokenDeliveryMessage): Promise<void>;
+  prepare(message: AuthTokenDeliveryMessage): string;
 }
 
-/** Provider adapter placeholder for the explicitly deferred email-vendor phase. */
 @Injectable()
-export class DeferredAuthTokenDelivery implements AuthTokenDeliveryPort {
-  deliver(message: AuthTokenDeliveryMessage): Promise<void> {
-    void message;
-    return Promise.resolve();
+export class ConfiguredAuthTokenDelivery implements AuthTokenDeliveryPort {
+  private readonly config = loadApiConfig().authEmail;
+
+  prepare(message: AuthTokenDeliveryMessage): string {
+    return encryptAuthEmail(
+      { ...message, expiresAt: message.expiresAt.toISOString() },
+      this.config.encryptionKeyBase64,
+    );
   }
 }

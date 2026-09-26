@@ -95,7 +95,7 @@ class InMemoryPersistence implements ChallengeLifecyclePersistencePort {
       attemptNumber: 1,
       basePublicNumber: 421n,
       publicAccountId: input.publicIdForBaseNumber(421n),
-      startedAt: input.createdAt,
+      startedAt: null,
       deadlineAt: input.deadlineAt,
     };
     this.lifecycle = result;
@@ -230,7 +230,7 @@ class InMemoryPersistence implements ChallengeLifecyclePersistencePort {
     if (current.attemptStatus !== "ACTIVE") {
       return Promise.reject(challengeError("CHALLENGE_ATTEMPT_NOT_ACTIVE", "Not ACTIVE"));
     }
-    if (input.expiredAt < current.deadlineAt) {
+    if (current.deadlineAt === null || input.expiredAt < current.deadlineAt) {
       return Promise.reject(challengeError("CHALLENGE_NOT_ACTIVE", "Deadline not reached"));
     }
     this.lifecycle = {
@@ -348,8 +348,8 @@ describe("Challenge creation application flow", () => {
         attemptStatus: "ACTIVE",
         tradingAccountStatus: "ACTIVE",
       });
-      expect(result.startedAt).toEqual(new Date("2026-08-30T10:00:00.000Z"));
-      expect(result.deadlineAt).toEqual(new Date("2026-09-29T10:00:00.000Z"));
+      expect(result.startedAt).toBeNull();
+      expect(result.deadlineAt).toBeNull();
       expect(test.persistence.allocateCalls).toBe(1);
       expect(test.persistence.events).toEqual(["ChallengeCreated", "ChallengePhaseActivated"]);
       expect(test.bootstrapMock).toHaveBeenCalledOnce();
@@ -444,7 +444,7 @@ describe("Challenge review and progression application flow", () => {
       basePublicNumber: 421n,
       attemptStatus: "ACTIVE",
     });
-    expect(approved.lifecycle.deadlineAt).toEqual(new Date("2026-09-30T10:00:00.000Z"));
+    expect(approved.lifecycle.deadlineAt).toBeNull();
   });
 
   it("final approval passes Challenge without inventing funded, KYC, or completion events", async () => {
@@ -578,6 +578,11 @@ describe("Challenge expiry and reset boundaries", () => {
   it("rejects expiry before deadline, expires after it, and replays once", async () => {
     const test = harness();
     const created = await test.create.execute(test.spec);
+    test.persistence.lifecycle = {
+      ...test.persistence.lifecycle!,
+      startedAt: new Date("2026-08-30T10:00:00.000Z"),
+      deadlineAt: new Date("2026-09-29T10:00:00.000Z"),
+    };
     const expire = new ExpireChallengeAttemptUseCase(test.persistence, test.clock);
     test.clock.set(new Date("2026-09-28T10:00:00.000Z"));
     await expect(expire.execute(created.attemptId)).rejects.toMatchObject({

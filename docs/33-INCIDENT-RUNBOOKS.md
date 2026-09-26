@@ -807,7 +807,7 @@ Verify downstream effects.
 
 Never delete pending outbox rows merely to clear dashboard warnings.
 
-24. Incident — Payment Provider Outage (BTCPay Server)
+24. Incident — Payment Provider Outage (Plisio)
 
 Impact
 
@@ -819,36 +819,36 @@ keep existing challenge accounts unaffected;
 show payment provider unavailable (PAYMENT_PROVIDER_UNAVAILABLE);
 do not fake payment confirmation;
 keep payment records durable;
-pause/disable new checkout if BTCPay Server cannot create invoices.
+pause/disable new paid checkout if Plisio cannot create invoices.
 
 Recovery
 
-BTCPay Server returns
-→ reconcile pending payment references via apps/worker/src/queues/payments/
+Plisio returns
+→ reconcile pending/CREATE_UNKNOWN payment references through PaymentReconciliationWorker
 → process valid confirmed events idempotently
 → create missing challenge if required
 
-24A. Incident — BTCPay Webhook Delivery Failure
+24A. Incident — Plisio Callback Delivery Failure
 
 Symptoms:
-Invoices are settled on BTCPay Server but PropFirm payments remain CONFIRMING.
+Invoices are completed on Plisio but Pipzora payments remain CONFIRMING.
 
 Response:
-1. Verify BTCPay Store webhook health and error logs in BTCPay Server admin.
-2. Trigger worker payment reconciliation to poll status of pending payments.
-3. Verify network/firewall route to POST /api/v1/webhooks/payments/btcpay.
-4. Once webhooks resume, deduplication ensures replayed events process safely.
+1. Verify Plisio shop Status URL/delivery and provider transaction status.
+2. Trigger worker/Admin reconciliation to poll details/search for pending payments.
+3. Verify TLS/network route to POST /api/v1/webhooks/payments/plisio?json=true.
+4. Once callbacks resume, durable fingerprint deduplication makes replay safe.
 
-24B. Incident — BTCPay Signature Failure Spike
+24B. Incident — Plisio Signature Failure Spike
 
 Symptoms:
-Alert on btcpay_webhook_invalid_signature_total rate spike.
+Alert on Plisio callback verification failure rate spike.
 
 Response:
-1. Check if BTCPAY_WEBHOOK_SECRET was rotated or misconfigured.
-2. Verify raw request body is not being mutated or pre-parsed by reverse proxy/middleware.
+1. Check whether `PLISIO_API_KEY` was rotated or misconfigured in the secret manager/shop.
+2. Verify `json=true` and that the raw JSON body/property order reaches verification unchanged.
 3. Check for external replay attacks or unauthorized webhook injection attempts.
-4. If secret mismatch: update BTCPAY_WEBHOOK_SECRET with zero downtime and replay missed events.
+4. If the secret mismatches, rotate safely and recover missed states through authenticated reconciliation; never bypass HMAC.
 
 24C. Incident — Stuck CONFIRMING Payments
 
@@ -856,19 +856,19 @@ Symptoms:
 Payment in CONFIRMING state exceeds configured age threshold.
 
 Response:
-1. Query BTCPay Greenfield API for the specific invoiceId.
-2. If invoice is InvoiceSettled on BTCPay: trigger manual reconciliation run to transition to CONFIRMED.
+1. Query Plisio transaction details for the root transaction and any family children.
+2. If a bound invoice is `completed`: trigger safe reconciliation to transition to CONFIRMED.
 3. If invoice is expired/invalid: transition to EXPIRED/FAILED.
 4. If under/overpaid: transition to MISMATCH_REVIEW.
 
 24D. Incident — Provider / Local State Mismatch
 
 Symptoms:
-Reconciliation reports mismatch between local database status and BTCPay status.
+Reconciliation reports mismatch between local database status and Plisio status/identity.
 
 Response:
 1. Never blindly overwrite local state if local is terminal (e.g. REFUNDED).
-2. For non-terminal payments: apply normalized BTCPay state via idempotent state machine transition.
+2. For non-terminal payments: apply normalized, bound Plisio state via the idempotent settlement service.
 3. Log audit entry for reconciliation-driven state corrections.
 
 25. Incident — Duplicate Payment Webhook

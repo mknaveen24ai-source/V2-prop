@@ -36,7 +36,7 @@ export type RecordNewsViolationResult =
       readonly type: "RECORDED";
       readonly newsRuleEventId: string;
       readonly eventKey: string;
-      readonly violationNumber: 1 | 2;
+      readonly violationNumber: number;
       readonly disposition: "WARNING" | "BREACH";
       readonly replayed: boolean;
     };

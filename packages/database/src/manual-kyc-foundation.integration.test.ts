@@ -196,8 +196,8 @@ describe("PostgreSQL Day 11 permanent manual KYC persistence", () => {
       "kyc_submissions",
     ]);
     expect(tables.rows).toHaveLength(4);
-    expect(applicationTables.rows[0]?.count).toBe("80");
-    expect(migrations.rows[0]?.count).toBe("20");
+    expect(applicationTables.rows[0]?.count).toBe("114");
+    expect(migrations.rows[0]?.count).toBe("31");
   });
 
   it("matches the exact Day 11 column types, nullability, and defaults", async () => {
@@ -299,7 +299,7 @@ describe("PostgreSQL Day 11 permanent manual KYC persistence", () => {
 
   it("enforces trigger/source consistency while allowing multiple cases for one user", async () => {
     await insertCase();
-    await expect(insertCase({ id: testId(410) })).resolves.toBeUndefined();
+    await expect(insertCase({ id: testId(410) })).rejects.toMatchObject({ code: "23505" });
     await expect(
       insertCase({ id: testId(411), sourceChallengeId: null, triggerType: "CHALLENGE" }),
     ).rejects.toMatchObject({ code: "23514" });
@@ -336,7 +336,7 @@ describe("PostgreSQL Day 11 permanent manual KYC persistence", () => {
     });
 
     const secondCaseId = testId(423);
-    await insertCase({ id: secondCaseId });
+    await insertCase({ id: secondCaseId, sourceChallengeId: null, triggerType: "COMPETITION" });
     await expect(
       insertSubmission({ caseId: secondCaseId, id: testId(424), number: 1 }),
     ).resolves.toBeUndefined();
@@ -629,6 +629,7 @@ describe("PostgreSQL Day 11 permanent manual KYC persistence", () => {
       indexName: string,
       isUnique: boolean,
       keys: Array<{ column_name: string; direction: "ASC" | "DESC" }>,
+      predicate: string | null = null,
     ) => ({
       table_name: tableName,
       index_name: indexName,
@@ -636,13 +637,20 @@ describe("PostgreSQL Day 11 permanent manual KYC persistence", () => {
       attribute_count: keys.length,
       is_unique: isUnique,
       method: "btree",
-      predicate: null,
+      predicate,
       has_expressions: false,
       keys,
     });
 
-    expect(indexes.rows).toHaveLength(10);
+    expect(indexes.rows).toHaveLength(11);
     expect(indexes.rows).toEqual([
+      expected(
+        "kyc_cases",
+        "kyc_cases_challenge_source_unique",
+        true,
+        [{ column_name: "source_challenge_id", direction: "ASC" }],
+        "(trigger_type = 'CHALLENGE'::text)",
+      ),
       expected("kyc_cases", "kyc_cases_pkey", true, [{ column_name: "id", direction: "ASC" }]),
       expected("kyc_cases", "kyc_cases_status_submitted_idx", false, [
         { column_name: "status", direction: "ASC" },

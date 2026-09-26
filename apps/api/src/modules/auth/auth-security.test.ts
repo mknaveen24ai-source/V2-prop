@@ -149,6 +149,31 @@ describe("authentication security primitives", () => {
     await expect(new SurfaceJwtService(ADMIN_DOMAIN).verify(token)).rejects.toThrow();
   });
 
+  it("binds an Admin token to one allowlisted database role", async () => {
+    const admin = new SurfaceJwtService({ ...ADMIN_DOMAIN, role: ["ADMIN", "SUPER_ADMIN"] });
+    const token = await admin.sign({
+      subjectId: "50000000-0000-4000-8000-000000000001",
+      sessionId: "50000000-0000-4000-8000-000000000002",
+      tokenVersion: 1n,
+      jwtId: "50000000-0000-4000-8000-000000000003",
+      role: "ADMIN",
+    });
+
+    await expect(admin.verify(token)).resolves.toMatchObject({
+      surface: "ADMIN",
+      role: "ADMIN",
+    });
+    await expect(
+      admin.sign({
+        subjectId: "50000000-0000-4000-8000-000000000001",
+        sessionId: "50000000-0000-4000-8000-000000000002",
+        tokenVersion: 1n,
+        jwtId: "50000000-0000-4000-8000-000000000004",
+        role: "SUPPORT_AGENT",
+      }),
+    ).rejects.toThrow("JWT_ROLE_INVALID");
+  });
+
   it("accepts only the explicit Admin reauth scope allowlist", () => {
     expect(ADMIN_REAUTH_SCOPES).toContain("PAYOUT_PROVIDER_SEND");
     expect(

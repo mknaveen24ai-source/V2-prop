@@ -3,9 +3,13 @@ import {
   GaugeIcon,
   HeadphonesIcon,
   MenuIcon,
+  LandmarkIcon,
   PanelLeftIcon,
+  ShoppingBasketIcon,
   ShieldCheckIcon,
+  ShieldUserIcon,
   TrophyIcon,
+  WalletCardsIcon,
 } from "lucide-react";
 import { useEffect, useRef, type ComponentType, type ReactNode } from "react";
 import { Link, useLocation } from "react-router-dom";
@@ -49,8 +53,12 @@ interface NavigationItem {
 const navigationItems: readonly NavigationItem[] = [
   { label: "Dashboard", icon: GaugeIcon, to: "/app" },
   { label: "Challenges", icon: TrophyIcon, to: "/app/challenges" },
-  { label: "Accounts", icon: CircleUserRoundIcon, to: "/app#accounts" },
+  { label: "Competitions", icon: TrophyIcon, to: "/app/competitions" },
+  { label: "Bundles", icon: ShoppingBasketIcon, to: "/app/bundles" },
   { label: "Trading", icon: PanelLeftIcon, to: "/app/trading" },
+  { label: "KYC", icon: ShieldUserIcon, to: "/app/kyc" },
+  { label: "Funded", icon: LandmarkIcon, to: "/app/funded" },
+  { label: "Payouts", icon: WalletCardsIcon, to: "/app/payouts" },
   { label: "Profile", icon: CircleUserRoundIcon, to: "/app/profile" },
   { label: "Security", icon: ShieldCheckIcon, to: "/app/profile/security" },
   { label: "Support", icon: HeadphonesIcon, to: "/app/support" },
@@ -76,15 +84,25 @@ function Navigation({
               ? pathname === "/app"
               : item.label === "Challenges"
                 ? pathname.startsWith("/app/challenges") || pathname.startsWith("/app/checkouts")
-                : item.label === "Trading"
-                  ? pathname.startsWith("/app/trading")
-                  : item.label === "Profile"
-                    ? pathname === "/app/profile"
-                    : item.label === "Security"
-                      ? pathname.startsWith("/app/profile/security")
-                      : item.label === "Support"
-                        ? pathname.startsWith("/app/support")
-                        : false;
+                : item.label === "Competitions"
+                  ? pathname.startsWith("/app/competitions")
+                  : item.label === "Bundles"
+                    ? pathname.startsWith("/app/bundles")
+                    : item.label === "Trading"
+                      ? pathname.startsWith("/app/trading")
+                      : item.label === "KYC"
+                        ? pathname.startsWith("/app/kyc")
+                        : item.label === "Funded"
+                          ? pathname.startsWith("/app/funded")
+                          : item.label === "Payouts"
+                            ? pathname.startsWith("/app/payouts")
+                            : item.label === "Profile"
+                              ? pathname === "/app/profile"
+                              : item.label === "Security"
+                                ? pathname.startsWith("/app/profile/security")
+                                : item.label === "Support"
+                                  ? pathname.startsWith("/app/support")
+                                  : false;
           return (
             <li key={item.label}>
               {item.to === undefined ? (

@@ -1060,7 +1060,7 @@ One meaningful payment-instruction message is sufficient.
 
 Payment Notification Normalization Rule:
 All notifications must use normalized PropFirm states (AWAITING_PAYMENT, DETECTED, CONFIRMING, CONFIRMED, MISMATCH_REVIEW, EXPIRED, FAILED).
-Do not expose raw BTCPay Greenfield statuses (e.g. InvoiceProcessing, InvoiceSettled) or provider invoice IDs in user-facing notification text.
+Do not expose raw Plisio statuses, transaction IDs, callback fields, or provider internals in user-facing notification text.
 
 96. PAYMENT_DETECTED
 

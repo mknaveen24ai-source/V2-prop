@@ -27,6 +27,13 @@ function boolean(value: unknown, name: string): boolean {
   return value;
 }
 
+function nullableNumber(value: unknown, name: string): number | null {
+  if (value === null) return null;
+  if (typeof value !== "number" || !Number.isSafeInteger(value))
+    throw new SupportApiError(200, "INVALID_RESPONSE", `Invalid ${name} response.`);
+  return value;
+}
+
 export const STATUSES = [
   "NEW",
   "OPEN",
@@ -161,6 +168,35 @@ export interface SearchFilters {
   limit: number;
 }
 
+export interface CompetitionContext {
+  competitionId: string;
+  publicCompetitionId: string;
+  competitionTitle: string;
+  competitionStatus: string;
+  entryId: string | null;
+  publicEntryId: string | null;
+  publicAccountId: string | null;
+  participantType: string | null;
+  entryStatus: string | null;
+  registeredAt: string | null;
+  disqualifiedAt: string | null;
+  rank: number | null;
+  prizeRank: number | null;
+  prizeEligible: boolean | null;
+  score: string | null;
+  profitPercent: string | null;
+  netPnl: string | null;
+  maximumDrawdownPercent: string | null;
+  calculatedAt: string | null;
+  rankingConfig: unknown;
+  latestDisqualification: unknown;
+  correctionHistory: unknown;
+  recentTrades: unknown;
+  recentRiskEvents: unknown;
+  knownIncidents: unknown;
+  readOnly: true;
+}
+
 function ticket(value: unknown): Ticket {
   const v = obj(value, "ticket");
   return {
@@ -218,6 +254,53 @@ export async function logout(): Promise<void> {
 }
 export async function logoutAll(): Promise<void> {
   await supportClient.request(`${API}/auth/logout-all`, { method: "POST", authenticated: true });
+}
+
+export async function competitionContext(
+  field: "competitionId" | "entryId" | "publicId",
+  value: string,
+  signal?: AbortSignal,
+): Promise<CompetitionContext[]> {
+  const data = await supportClient.request(
+    `${API}/competitions?${encodeURIComponent(field)}=${encodeURIComponent(value)}`,
+    { authenticated: true, ...(signal === undefined ? {} : { signal }) },
+  );
+  return list(data, "competition context", (item) => {
+    const row = obj(item, "competition context");
+    const prizeEligible = row["prizeEligible"];
+    if (prizeEligible !== null && typeof prizeEligible !== "boolean")
+      throw new SupportApiError(200, "INVALID_RESPONSE", "Invalid prize eligibility response.");
+    if (row["readOnly"] !== true)
+      throw new SupportApiError(200, "INVALID_RESPONSE", "Competition context was not read-only.");
+    return {
+      competitionId: string(row["competitionId"], "competition ID"),
+      publicCompetitionId: string(row["publicCompetitionId"], "public competition ID"),
+      competitionTitle: string(row["competitionTitle"], "competition title"),
+      competitionStatus: string(row["competitionStatus"], "competition status"),
+      entryId: nullable(row["entryId"], "entry ID"),
+      publicEntryId: nullable(row["publicEntryId"], "public entry ID"),
+      publicAccountId: nullable(row["publicAccountId"], "public account ID"),
+      participantType: nullable(row["participantType"], "participant type"),
+      entryStatus: nullable(row["entryStatus"], "entry status"),
+      registeredAt: nullable(row["registeredAt"], "registration date"),
+      disqualifiedAt: nullable(row["disqualifiedAt"], "disqualification date"),
+      rank: nullableNumber(row["rank"], "rank"),
+      prizeRank: nullableNumber(row["prizeRank"], "prize rank"),
+      prizeEligible,
+      score: nullable(row["score"], "score"),
+      profitPercent: nullable(row["profitPercent"], "profit percent"),
+      netPnl: nullable(row["netPnl"], "net PnL"),
+      maximumDrawdownPercent: nullable(row["maximumDrawdownPercent"], "maximum drawdown"),
+      calculatedAt: nullable(row["calculatedAt"], "calculation date"),
+      rankingConfig: row["rankingConfig"],
+      latestDisqualification: row["latestDisqualification"],
+      correctionHistory: row["correctionHistory"],
+      recentTrades: row["recentTrades"],
+      recentRiskEvents: row["recentRiskEvents"],
+      knownIncidents: row["knownIncidents"],
+      readOnly: true,
+    };
+  });
 }
 export async function revokeSession(id: string): Promise<void> {
   await supportClient.request(`${API}/auth/sessions/${encodeURIComponent(id)}`, {

@@ -24,3 +24,11 @@ export class ConfiguredBrokerTradingDay implements BrokerTradingDayPort {
     return Promise.resolve(`${year}-${month}-${day}`);
   }
 }
+
+/** Canonical evaluation calendar. Commercial broker timezones never affect challenge metrics. */
+export class UtcEvaluationTradingDay implements BrokerTradingDayPort {
+  forInstant(instant: Date): Promise<string> {
+    if (!Number.isFinite(instant.getTime())) throw new RangeError("Evaluation instant is invalid");
+    return Promise.resolve(instant.toISOString().slice(0, 10));
+  }
+}

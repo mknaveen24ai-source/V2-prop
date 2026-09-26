@@ -5,6 +5,7 @@ import {
   challengeError,
   completionRequiredProfit,
   evaluateChallengeCompletion,
+  precisionScore,
   qualifyingExecutionAt,
 } from "../domain/index.js";
 
@@ -221,8 +222,7 @@ export class DrizzleChallengeReadPersistence implements ChallengeReadPort {
         reviewedAt: evidence.reviewed_at?.toISOString() ?? null,
       }),
       resetAvailability: Object.freeze({
-        available:
-          evidence.attempt_status === "FAILED" && evidence.active_reset_order_status === null,
+        available: false,
         activeOrderStatus: evidence.active_reset_order_status,
       }),
     });
@@ -313,6 +313,27 @@ export class DrizzleChallengeReadPersistence implements ChallengeReadPort {
         equity: string;
         total_net_profit: string | null;
         consistency_pct: string | null;
+        consistency_limit_percent: string | null;
+        active_rule_id: string | null;
+        canonical_model: boolean;
+        minimum_trading_days: number;
+        required_profitable_days: number;
+        required_green_days: number;
+        qualifying_day_percent: string | null;
+        required_profitable_weeks: number;
+        journey_minimum_trading_days: number;
+        special_rule_type: "NONE" | "PRECISION_SCORE" | "AXIS_IDEA_RISK";
+        precision_average_planned_risk_percent: string | null;
+        precision_max_best_day_percent: string | null;
+        precision_max_single_day_loss_percent: string | null;
+        trading_days: number;
+        profitable_days: number;
+        qualifying_days: number;
+        profitable_weeks: number;
+        journey_trading_days: number;
+        average_planned_risk_percent: string | null;
+        all_ideas_have_valid_stop_loss: boolean;
+        worst_day_percent: string | null;
         scalping_pct: string | null;
         completion_hold: boolean | null;
         daily_reference: string | null;
@@ -332,7 +353,50 @@ export class DrizzleChallengeReadPersistence implements ChallengeReadPort {
               account.status AS trading_account_status,attempt.started_at,attempt.deadline_at,
               phase.profit_target_pct::text,account.starting_balance::text,
               account.equity_snapshot::text AS equity,profit.total_net_profit::text,
-              profit.consistency_pct::text,scalping.scalping_pct::text,scalping.completion_hold,
+              profit.consistency_pct::text,
+              CASE WHEN challenge.model_rule_version_id IS NULL THEN '20.00000000'
+                   ELSE rule.consistency_percent::text END AS consistency_limit_percent,
+              rule.id AS active_rule_id,
+              challenge.model_rule_version_id IS NOT NULL AS canonical_model,
+              COALESCE(phase_rule.minimum_trading_days,0) AS minimum_trading_days,
+              COALESCE(phase_rule.required_profitable_days,0) AS required_profitable_days,
+              COALESCE(phase_rule.required_green_days,0) AS required_green_days,
+              phase_rule.qualifying_day_percent::text,
+              COALESCE(phase_rule.required_profitable_weeks,0) AS required_profitable_weeks,
+              COALESCE(rule.journey_minimum_trading_days,0) AS journey_minimum_trading_days,
+              COALESCE(rule.special_rule_type,'NONE') AS special_rule_type,
+              rule.precision_average_planned_risk_percent::text,
+              rule.precision_max_best_day_percent::text,
+              rule.precision_max_single_day_loss_percent::text,
+              (SELECT COUNT(*)::int FROM challenge_daily_profit day
+                WHERE day.challenge_phase_attempt_id=attempt.id) AS trading_days,
+              (SELECT COUNT(*)::int FROM challenge_daily_profit day
+                WHERE day.challenge_phase_attempt_id=attempt.id AND day.realized_net_pnl>0) AS profitable_days,
+              (SELECT COUNT(*)::int FROM challenge_daily_profit day
+                WHERE day.challenge_phase_attempt_id=attempt.id
+                  AND phase_rule.qualifying_day_percent IS NOT NULL
+                  AND day.realized_net_pnl >= account.starting_balance*phase_rule.qualifying_day_percent/100) AS qualifying_days,
+              (SELECT COUNT(*)::int FROM (
+                 SELECT date_trunc('week',day.broker_trading_day::timestamp)
+                   FROM challenge_daily_profit day
+                  WHERE day.challenge_phase_attempt_id=attempt.id
+                  GROUP BY date_trunc('week',day.broker_trading_day::timestamp)
+                 HAVING phase_rule.qualifying_week_percent IS NOT NULL
+                    AND SUM(day.realized_net_pnl)>=account.starting_balance*phase_rule.qualifying_week_percent/100
+               ) weeks) AS profitable_weeks,
+              (SELECT COUNT(DISTINCT day.broker_trading_day)::int
+                 FROM challenge_phases journey_phase
+                 JOIN challenge_phase_attempts journey_attempt ON journey_attempt.challenge_phase_id=journey_phase.id
+                 JOIN challenge_daily_profit day ON day.challenge_phase_attempt_id=journey_attempt.id
+                WHERE journey_phase.challenge_id=phase.challenge_id) AS journey_trading_days,
+              (SELECT AVG(idea.planned_risk_percent)::text FROM challenge_trading_ideas idea
+                WHERE idea.challenge_phase_attempt_id=attempt.id) AS average_planned_risk_percent,
+              COALESCE((SELECT BOOL_AND(idea.valid_stop_loss) FROM challenge_trading_ideas idea
+                WHERE idea.challenge_phase_attempt_id=attempt.id),false) AS all_ideas_have_valid_stop_loss,
+              (SELECT (MIN(day.realized_net_pnl)/account.starting_balance*100)::text
+                 FROM challenge_daily_profit day
+                WHERE day.challenge_phase_attempt_id=attempt.id) AS worst_day_percent,
+              scalping.scalping_pct::text,scalping.completion_hold,
               daily.daily_reference::text,daily.daily_floor::text,
               daily.broker_trading_day::text,daily.reference_source,
               drawdown.drawdown_type,
@@ -346,6 +410,11 @@ export class DrizzleChallengeReadPersistence implements ChallengeReadPort {
          FROM challenge_phase_attempts attempt
          JOIN challenge_phases phase ON phase.id=attempt.challenge_phase_id
          JOIN challenges challenge ON challenge.id=phase.challenge_id
+         LEFT JOIN challenge_model_rule_versions rule
+           ON rule.model_id=challenge.challenge_model_id AND rule.status='ACTIVE'
+          AND rule.effective_at <= clock_timestamp()
+         LEFT JOIN challenge_model_phase_rules phase_rule
+           ON phase_rule.rule_version_id=rule.id AND phase_rule.phase_number=phase.phase_number
          JOIN trading_accounts account ON account.id=attempt.trading_account_id
          LEFT JOIN challenge_profit_aggregates profit ON profit.challenge_phase_attempt_id=attempt.id
          LEFT JOIN challenge_scalping_aggregates scalping ON scalping.challenge_phase_attempt_id=attempt.id
@@ -368,7 +437,10 @@ export class DrizzleChallengeReadPersistence implements ChallengeReadPort {
     ).toFixed(8);
     const targetReached = decimalFromString(totalNetProfit).greaterThanOrEqualTo(requiredProfit);
     const equity = decimalFromString(row.equity);
-    const limit = decimalFromString("20.00000000");
+    const limit =
+      row.consistency_limit_percent === null
+        ? null
+        : decimalFromString(row.consistency_limit_percent);
     const realizations = await this.database.query<
       { net_realized_pnl: string; executed_at: Date } & QueryResultRow
     >(
@@ -387,8 +459,33 @@ export class DrizzleChallengeReadPersistence implements ChallengeReadPort {
       })),
       requiredProfit,
     );
+    const qualification =
+      row.canonical_model && row.active_rule_id !== null
+        ? ({
+            consistencyLimitPercent: row.consistency_limit_percent,
+            tradingDays: row.trading_days,
+            profitableDays: row.profitable_days,
+            greenDays: row.qualifying_days,
+            qualifyingDays: row.qualifying_days,
+            profitableWeeks: row.profitable_weeks,
+            journeyTradingDays: row.journey_trading_days,
+            minimumTradingDays: row.minimum_trading_days,
+            requiredProfitableDays: row.required_profitable_days,
+            requiredGreenDays: row.required_green_days,
+            qualifyingDayPercent: row.qualifying_day_percent,
+            requiredProfitableWeeks: row.required_profitable_weeks,
+            journeyMinimumTradingDays: row.journey_minimum_trading_days,
+            specialRuleType: row.special_rule_type,
+            averagePlannedRiskPercent: row.average_planned_risk_percent,
+            allIdeasHaveValidStopLoss: row.all_ideas_have_valid_stop_loss,
+            worstDayPercent: row.worst_day_percent,
+            precisionAveragePlannedRiskPercentLimit: row.precision_average_planned_risk_percent,
+            precisionMaxBestDayPercent: row.precision_max_best_day_percent,
+            precisionMaxSingleDayLossPercent: row.precision_max_single_day_loss_percent,
+          } as const)
+        : undefined;
     const completionPolicy =
-      row.deadline_at === null
+      row.started_at === null
         ? null
         : evaluateChallengeCompletion({
             challengeStatus: row.challenge_status,
@@ -399,7 +496,7 @@ export class DrizzleChallengeReadPersistence implements ChallengeReadPort {
             profitTargetPct: row.profit_target_pct,
             totalNetProfit,
             consistencyPct: row.consistency_pct,
-            scalpingPct: row.scalping_pct,
+            ...(qualification === undefined ? {} : { qualification }),
             terminalBreachExists: row.terminal_breach_exists,
             deadlineAt: row.deadline_at,
             qualifyingExecutionAt: qualifiedAt,
@@ -419,16 +516,40 @@ export class DrizzleChallengeReadPersistence implements ChallengeReadPort {
       }),
       consistency: Object.freeze({
         currentPercent: row.consistency_pct,
-        requiredMaximumPercent: "20.00000000",
+        requiredMaximumPercent: row.consistency_limit_percent,
         compliant:
-          row.consistency_pct === null
+          row.consistency_pct === null || limit === null
             ? null
             : decimalFromString(row.consistency_pct).lessThanOrEqualTo(limit),
       }),
+      qualification:
+        qualification === undefined
+          ? null
+          : Object.freeze({
+              tradingDays: qualification.tradingDays,
+              minimumTradingDays: qualification.minimumTradingDays,
+              profitableDays: qualification.profitableDays,
+              requiredProfitableDays: qualification.requiredProfitableDays,
+              greenDays: qualification.greenDays,
+              requiredGreenDays: qualification.requiredGreenDays,
+              profitableWeeks: qualification.profitableWeeks,
+              requiredProfitableWeeks: qualification.requiredProfitableWeeks,
+              journeyTradingDays: qualification.journeyTradingDays,
+              journeyMinimumTradingDays: qualification.journeyMinimumTradingDays,
+              specialRuleType: qualification.specialRuleType,
+              precisionScore:
+                qualification.specialRuleType === "PRECISION_SCORE"
+                  ? precisionScore({
+                      ...qualification,
+                      reachedProfitTarget: targetReached,
+                      consistencyPct: row.consistency_pct,
+                    })
+                  : null,
+            }),
       scalping: Object.freeze({
         currentPercent: row.scalping_pct,
         requiredMaximumPercent: "20.00000000",
-        completionHold: row.completion_hold ?? false,
+        completionHold: row.canonical_model ? false : (row.completion_hold ?? false),
       }),
       dailyLoss:
         row.daily_reference === null || row.daily_floor === null
@@ -454,10 +575,27 @@ export class DrizzleChallengeReadPersistence implements ChallengeReadPort {
       warnings: row.warning_count,
       completion: Object.freeze({
         targetReached,
-        eligibleForAdminReview: completionPolicy?.type === "ELIGIBLE",
+        eligibleForAdminReview:
+          completionPolicy?.type === "ELIGIBLE" &&
+          (!row.canonical_model || row.active_rule_id !== null) &&
+          (row.canonical_model || row.completion_hold !== true) &&
+          (row.canonical_model ||
+            row.consistency_pct === null ||
+            limit === null ||
+            decimalFromString(row.consistency_pct).lessThanOrEqualTo(limit)),
         holdReasons: Object.freeze([
-          ...(row.completion_hold === true ? ["SCALPING_CONTRIBUTION_ABOVE_LIMIT"] : []),
-          ...(row.consistency_pct !== null &&
+          ...(row.canonical_model && row.active_rule_id === null
+            ? ["ACTIVE_RULE_UNAVAILABLE"]
+            : []),
+          ...(row.canonical_model && completionPolicy?.type === "NOT_ELIGIBLE"
+            ? completionPolicy.reasons
+            : []),
+          ...(!row.canonical_model && row.completion_hold === true
+            ? ["SCALPING_CONTRIBUTION_ABOVE_LIMIT"]
+            : []),
+          ...(!row.canonical_model &&
+          row.consistency_pct !== null &&
+          limit !== null &&
           decimalFromString(row.consistency_pct).greaterThan(limit)
             ? ["CONSISTENCY_ABOVE_LIMIT"]
             : []),

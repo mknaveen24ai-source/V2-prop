@@ -1,5 +1,6 @@
 import type { JsonObject } from "@propfirm/contracts/api";
 import { decimalFromString } from "@propfirm/shared/decimal";
+import { PIPZORA_PRICES, type PipzoraAccountSize } from "@propfirm/shared/challenge-products";
 import {
   CANONICAL_ACCOUNT_SIZES,
   COMMERCE_CHALLENGE_TYPES,
@@ -16,6 +17,8 @@ export interface PersistedChallengeProduct {
   readonly basePrice: string;
   readonly currency: string;
   readonly status: string;
+  readonly modelId?: string | null;
+  readonly modelRuleVersionId?: string | null;
 }
 
 export interface ChallengeProductSnapshot extends JsonObject {
@@ -28,6 +31,9 @@ export interface ChallengeProductSnapshot extends JsonObject {
   readonly productVersion: number;
   readonly ruleSnapshot: JsonObject;
   readonly ruleSnapshotVersion: number;
+  readonly challengeModelId?: string;
+  readonly modelId?: string;
+  readonly modelRuleVersionId?: string;
 }
 
 export function buildProductSnapshot(
@@ -70,7 +76,26 @@ export function buildProductSnapshot(
     );
   }
 
-  const expectedPrice = decimalFromString(accountSize).dividedBy(1000).toFixed(8);
+  const canonicalModelId = ruleSnapshot["challengeModelId"];
+  const canonicalRuleVersionId = ruleSnapshot["modelRuleVersionId"];
+  const canonicalModelCode = ruleSnapshot["modelId"];
+  const isPipzoraProduct = product.modelId !== null && product.modelId !== undefined;
+  if (
+    isPipzoraProduct &&
+    (typeof canonicalModelId !== "string" ||
+      typeof canonicalRuleVersionId !== "string" ||
+      typeof canonicalModelCode !== "string" ||
+      canonicalModelId !== product.modelId ||
+      canonicalRuleVersionId !== product.modelRuleVersionId)
+  ) {
+    throw commerceError(
+      "CHALLENGE_PRODUCT_CONFIGURATION_INVALID",
+      "Challenge product and active model rule authority do not match",
+    );
+  }
+  const expectedPrice = isPipzoraProduct
+    ? PIPZORA_PRICES[accountSize as PipzoraAccountSize]
+    : decimalFromString(accountSize).dividedBy(1000).toFixed(8);
   const basePrice = monetaryAmount(product.basePrice);
   if (basePrice !== expectedPrice) {
     throw commerceError(
@@ -80,7 +105,7 @@ export function buildProductSnapshot(
   }
 
   return Object.freeze({
-    schemaVersion: 1,
+    schemaVersion: isPipzoraProduct ? 2 : 1,
     challengeProductId: product.id,
     challengeType: product.challengeType as CommerceChallengeType,
     accountSize,
@@ -89,5 +114,12 @@ export function buildProductSnapshot(
     productVersion: product.productVersion,
     ruleSnapshot: Object.freeze({ ...ruleSnapshot }),
     ruleSnapshotVersion,
+    ...(isPipzoraProduct
+      ? {
+          challengeModelId: canonicalModelId as string,
+          modelId: canonicalModelCode as string,
+          modelRuleVersionId: canonicalRuleVersionId as string,
+        }
+      : {}),
   });
 }

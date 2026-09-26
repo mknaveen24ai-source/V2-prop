@@ -1,6 +1,24 @@
 import { useState, type ReactNode } from "react";
 import { Link, NavLink, useNavigate } from "react-router-dom";
-import { LayoutDashboard, Menu, ShieldCheck, Users, WalletCards } from "lucide-react";
+import {
+  Boxes,
+  ClipboardCheck,
+  LayoutDashboard,
+  Menu,
+  Package,
+  Scale,
+  ScrollText,
+  ShieldCheck,
+  TrendingUp,
+  Users,
+  UserCog,
+  WalletCards,
+  Siren,
+  Trophy,
+  Activity,
+  HeartPulse,
+  Landmark,
+} from "lucide-react";
 import { PipzoraBrand } from "@propfirm/ui/brand";
 import { Button } from "@propfirm/ui/components/button";
 import {
@@ -18,8 +36,23 @@ import { Notice } from "./ui";
 const items = [
   { label: "Overview", path: "/", icon: LayoutDashboard },
   { label: "Traders", path: "/traders", icon: Users },
-  { label: "Payment reviews", path: "/payment-reviews", icon: WalletCards },
+  { label: "Trading accounts", path: "/accounts", icon: Landmark },
+  { label: "Payments", path: "/payment-reviews", icon: WalletCards },
+  { label: "Products", path: "/products", icon: Package },
+  { label: "Inventory", path: "/inventory", icon: Boxes },
+  { label: "Bundle orders", path: "/bundles", icon: Boxes },
+  { label: "Analytics", path: "/analytics", icon: Activity },
+  { label: "Model analytics", path: "/analytics/models", icon: TrendingUp },
+  { label: "KYC", path: "/kyc", icon: ClipboardCheck },
+  { label: "Funded", path: "/funded", icon: TrendingUp },
+  { label: "Payouts", path: "/payouts", icon: WalletCards },
+  { label: "Competitions", path: "/competitions", icon: Trophy },
+  { label: "System health", path: "/system-health", icon: HeartPulse },
   { label: "Security", path: "/security", icon: ShieldCheck },
+  { label: "Audit", path: "/audit", icon: ScrollText },
+  { label: "Admin users", path: "/admin-users", icon: UserCog },
+  { label: "Governance", path: "/governance", icon: Scale },
+  { label: "Break-glass", path: "/operations/break-glass", icon: Siren },
 ] as const;
 
 function Navigation({ onSelect }: { onSelect?: () => void }) {
@@ -73,9 +106,11 @@ export function AdminShell({ children }: { children: ReactNode }) {
             ADMIN
           </span>
         </Link>
-        <Navigation />
+        <div className="min-h-0 flex-1 overflow-y-auto pr-1">
+          <Navigation />
+        </div>
         <div className="mt-auto border-t border-border pt-4">
-          <p className="px-3 pb-2 text-xs text-muted-foreground">Super Admin workspace</p>
+          <p className="px-3 pb-2 text-xs text-muted-foreground">Admin operations workspace</p>
           <Button
             variant="ghost"
             className="w-full justify-start"
@@ -98,7 +133,7 @@ export function AdminShell({ children }: { children: ReactNode }) {
               <SheetContent side="right">
                 <SheetHeader>
                   <SheetTitle>Admin navigation</SheetTitle>
-                  <SheetDescription>PIPZORA Super Admin</SheetDescription>
+                  <SheetDescription>PIPZORA Admin</SheetDescription>
                 </SheetHeader>
                 <div className="px-4">
                   <Navigation onSelect={() => setMobileOpen(false)} />

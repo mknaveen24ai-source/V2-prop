@@ -72,7 +72,7 @@ Traders can assemble custom challenge bundles subject to platform boundaries:
     ▼                   ▼
 Rollback & Return    Atomically reserve all items
 Specific Shortage    Start 10-minute countdown timer
-No items held        Generate BTCPay invoice
+No items held        Generate Plisio invoice
                         │
              ┌──────────┴──────────┐
              ▼                     ▼
@@ -145,7 +145,7 @@ The repository's legacy single-product checkout model is replaced with a **1:N O
   - Breaching Account #1 has zero impact on Account #2.
   - Advancing Phase 1 on Account #1 has zero impact on Account #2.
   - Daily loss, overall trailing drawdown, consistency, and trading day counts are calculated strictly within each individual account boundary.
-- **INVARIANT-FUL-03 (Payment Idempotency):** The fulfillment handler is strictly idempotent. Repeated payment success webhooks (e.g. from BTCPay Server retries) verify existing fulfilled items and **never create duplicate challenge accounts or double-deduct inventory**.
+- **INVARIANT-FUL-03 (Payment Idempotency):** The fulfillment handler is strictly idempotent. Repeated verified callbacks or reconciliation observations verify existing fulfilled items and **never create duplicate challenge accounts or double-deduct inventory**.
 
 ---
 

@@ -1,0 +1,143 @@
+import { Body, Controller, Get, Param, Post, Req, StreamableFile } from "@nestjs/common";
+import { loadApiConfig } from "@propfirm/config/server";
+import { z } from "zod";
+import { ZodValidationPipe } from "../../../platform/http/zod-validation.pipe.js";
+import { AUTH_COOKIES } from "../../../platform/security/auth-surface.js";
+import { assertCsrf } from "../../../platform/security/origin-csrf.js";
+import {
+  AdminAuthService,
+  assertAdminPrincipal,
+  type AdminPermission,
+} from "../../auth/admin/index.js";
+import { headerValue, parseCookies, type BrowserRequest } from "../../auth/shared/index.js";
+import { DrizzleKycService } from "../infrastructure/index.js";
+import {
+  decideKycSchema,
+  startKycReviewSchema,
+  type DecideKycRequest,
+  type StartKycReviewRequest,
+} from "./kyc-api.schemas.js";
+
+interface HttpRequest extends BrowserRequest {
+  readonly requestId?: string;
+}
+
+@Controller("admin/kyc")
+export class AdminKycApiController {
+  private readonly config = loadApiConfig();
+
+  constructor(
+    private readonly kyc: DrizzleKycService,
+    private readonly adminAuth: AdminAuthService,
+  ) {}
+
+  private async principal(request: HttpRequest, permission: AdminPermission) {
+    const access = parseCookies(request.headers["cookie"])[AUTH_COOKIES.ADMIN.access];
+    if (access === undefined) throw new Error("AUTHENTICATION_REQUIRED");
+    const principal = await this.adminAuth.authenticate(access);
+    assertAdminPrincipal(principal);
+    await this.adminAuth.authorize(principal, permission);
+    return principal;
+  }
+
+  private assertMutation(request: HttpRequest): void {
+    const cookies = parseCookies(request.headers["cookie"]);
+    assertCsrf({
+      origin: headerValue(request.headers["origin"]),
+      allowedOrigins: this.config.corsAllowedOrigins,
+      cookieToken: cookies[this.config.cookies.csrfCookieName],
+      headerToken: headerValue(request.headers["x-csrf-token"]),
+    });
+  }
+
+  @Get()
+  async queue(@Req() request: HttpRequest) {
+    await this.principal(request, "KYC_READ");
+    return {
+      data: await this.kyc.adminQueue(),
+      meta: { requestId: request.requestId ?? "unknown" },
+    };
+  }
+
+  @Get(":caseId")
+  async detail(
+    @Param("caseId", new ZodValidationPipe(z.string().uuid())) caseId: string,
+    @Req() request: HttpRequest,
+  ) {
+    await this.principal(request, "KYC_READ");
+    return {
+      data: await this.kyc.adminDetail(caseId),
+      meta: { requestId: request.requestId ?? "unknown" },
+    };
+  }
+
+  @Post(":caseId/start-review")
+  async start(
+    @Param("caseId", new ZodValidationPipe(z.string().uuid())) caseId: string,
+    @Body(new ZodValidationPipe(startKycReviewSchema)) input: StartKycReviewRequest,
+    @Req() request: HttpRequest,
+  ) {
+    this.assertMutation(request);
+    await this.principal(request, "KYC_REVIEW");
+    return {
+      data: await this.kyc.startReview(caseId, input.expectedVersion, new Date()),
+      meta: { requestId: request.requestId ?? "unknown" },
+    };
+  }
+
+  @Post(":caseId/decision")
+  async decide(
+    @Param("caseId", new ZodValidationPipe(z.string().uuid())) caseId: string,
+    @Body(new ZodValidationPipe(decideKycSchema)) input: DecideKycRequest,
+    @Req() request: HttpRequest,
+  ) {
+    this.assertMutation(request);
+    const principal = await this.principal(request, "KYC_REVIEW");
+    return {
+      data: await this.kyc.decide({
+        caseId,
+        expectedVersion: input.expectedVersion,
+        adminId: principal.subjectId,
+        action: input.action,
+        internalReason: input.internalReason,
+        customerSafeReason: input.customerSafeReason,
+        requiredCorrections: input.requiredCorrections,
+        decidedAt: new Date(),
+      }),
+      meta: { requestId: request.requestId ?? "unknown" },
+    };
+  }
+
+  @Post("documents/:documentId/access")
+  async issueAccess(
+    @Param("documentId", new ZodValidationPipe(z.string().uuid())) documentId: string,
+    @Req() request: HttpRequest,
+  ) {
+    this.assertMutation(request);
+    const principal = await this.principal(request, "KYC_REVIEW");
+    return {
+      data: await this.kyc.issueDocumentAccess({
+        documentId,
+        adminId: principal.subjectId,
+        adminSessionId: principal.sessionId,
+        issuedAt: new Date(),
+      }),
+      meta: { requestId: request.requestId ?? "unknown" },
+    };
+  }
+
+  @Get("document-access/:token")
+  async readAccess(@Param("token") token: string, @Req() request: HttpRequest) {
+    const principal = await this.principal(request, "KYC_REVIEW");
+    const document = await this.kyc.readAuthorizedDocument({
+      token,
+      adminId: principal.subjectId,
+      adminSessionId: principal.sessionId,
+      readAt: new Date(),
+    });
+    return new StreamableFile(document.bytes, {
+      type: document.contentType,
+      disposition: `attachment; filename="${document.filename}"`,
+    });
+  }
+}

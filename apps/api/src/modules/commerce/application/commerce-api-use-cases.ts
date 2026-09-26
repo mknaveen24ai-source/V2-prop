@@ -1,11 +1,5 @@
-import { decimalFromString } from "@propfirm/shared/decimal";
-import { phaseTargets } from "../../challenges/domain/index.js";
 import type { ChallengeRuleSnapshotProvider, CommerceReadPort } from "./ports.js";
 import type { CreateChallengeOrderUseCase } from "./create-challenge-order.js";
-
-function percent(value: string): string {
-  return decimalFromString(value).toFixed(8);
-}
 
 export class CommerceApiUseCases {
   constructor(
@@ -15,19 +9,20 @@ export class CommerceApiUseCases {
   ) {}
 
   async listProducts() {
-    const [products, snapshot] = await Promise.all([
-      this.reads.listProducts(),
-      this.rules.current(),
-    ]);
+    const products = await this.reads.listProducts();
     return Object.freeze(
-      products.map((product) => this.productResponse(product, snapshot.ruleSnapshot)),
+      await Promise.all(
+        products.map(async (product) =>
+          this.productResponse(product, (await this.rules.current(product.id)).ruleSnapshot),
+        ),
+      ),
     );
   }
 
   async getProduct(productId: string) {
     const [product, snapshot] = await Promise.all([
       this.reads.getProduct(productId),
-      this.rules.current(),
+      this.rules.current(productId),
     ]);
     return this.productResponse(product, snapshot.ruleSnapshot);
   }
@@ -38,19 +33,27 @@ export class CommerceApiUseCases {
   ) {
     return Object.freeze({
       id: product.id,
-      model: product.challengeType,
+      model: product.modelId,
+      modelId: product.modelId,
+      modelNumber: product.modelNumber,
+      modelName: product.modelName,
+      structuralType: product.challengeType,
+      stepCount: rules["stepCount"],
       productVersion: product.productVersion,
       accountSize: product.accountSize,
       basePrice: product.basePrice,
       currency: product.currency,
+      inventory: product.inventory,
       dailyLossPercent: rules["dailyLossPercent"],
-      maxDrawdownPercent: rules["maxDrawdownPercent"],
-      phaseDurationDays: 30,
-      phases: Object.freeze(
-        phaseTargets(product.challengeType).map((target, index) =>
-          Object.freeze({ phase: index + 1, profitTargetPercent: percent(target) }),
-        ),
-      ),
+      overallLossPercent: rules["overallLossPercent"],
+      consistencyPercent: rules["consistencyPercent"],
+      durationDays: rules["durationDays"],
+      journeyMinimumTradingDays: rules["journeyMinimumTradingDays"],
+      qualification: rules["qualification"],
+      permissions: rules["permissions"],
+      news: rules["news"],
+      phases: rules["phases"],
+      activeRuleVersion: rules["ruleVersion"],
       active: true,
     });
   }

@@ -3057,10 +3057,10 @@ timeout
 
 Use MockPaymentProvider for all application-layer payment tests.
 
-380A. BtcpayServerPaymentProvider Conformance Suite
+380A. PlisioPaymentProvider Conformance Suite
 
-BtcpayServerPaymentProvider requires its own adapter conformance suite.
-Do not require a live BTCPay Server for unit/integration tests.
+`PlisioPaymentProvider` requires its own official-shape adapter conformance suite.
+Do not require live Plisio credentials for unit/integration tests.
 
 Required test cases:
 
@@ -3069,14 +3069,13 @@ create invoice — provider timeout
 create invoice — provider unavailable
 create invoice — provider invalid response
 
-webhook: valid BTCPay-Sig → accepted and processed
-webhook: invalid BTCPay-Sig → rejected, HTTP 400, no state mutation
-webhook: missing BTCPay-Sig → rejected, HTTP 400, no state mutation
-webhook: body tampered after signature computed → rejected
+callback: valid JSON verify_hash/HMAC-SHA1 → accepted and processed
+callback: invalid or missing verify_hash → rejected, HTTP 4xx, no state mutation
+callback: amount/status/order/body tampered after signature → rejected
 
-InvoiceProcessing → CONFIRMING → no Challenge created
-InvoiceSettled → CONFIRMED → Challenge created exactly once
-InvoiceSettled → CONFIRMED → second delivery → no duplicate Challenge
+pending internal → CONFIRMING → no Challenge created
+completed → CONFIRMED → Challenge created exactly once
+completed → second delivery → no duplicate Challenge
 
 underpayment → MISMATCH_REVIEW → no Challenge
 overpayment → MISMATCH_REVIEW → no Challenge
@@ -3088,9 +3087,9 @@ duplicate webhook delivery → idempotent → exactly one state transition
 missed webhook → reconciliation poll → CONFIRMED → Challenge created exactly once
 database restart/restore → reconcile non-terminal payments → correct state
 
-$0 coupon → no BTCPay invoice created → Challenge created immediately
+$0 coupon → no Plisio invoice created → Challenge created immediately
 
-No BTCPay raw types must appear in assertions or test fixtures for non-adapter tests.
+No Plisio raw types may appear in assertions or fixtures outside adapter/callback tests.
 
 Test:
 

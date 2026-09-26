@@ -94,7 +94,7 @@ export function LoginRoute() {
             </CardTitle>
             <CardDescription>
               {stage === "password"
-                ? "Use your Super Admin credentials."
+                ? "Use your Admin credentials."
                 : "Enter a code from your authenticator app or a recovery code."}
             </CardDescription>
           </CardHeader>

@@ -1,4 +1,4 @@
-import { Injectable } from "@nestjs/common";
+import { Inject, Injectable } from "@nestjs/common";
 import type { QueryResultRow } from "@propfirm/database";
 import { createLaunchSymbolRegistry } from "@propfirm/providers";
 import { RuntimeClients } from "../../../platform/infrastructure/runtime-clients.js";
@@ -103,8 +103,8 @@ export class TradingService {
   private readonly symbols = createLaunchSymbolRegistry();
 
   constructor(
-    private readonly clients: RuntimeClients,
-    private readonly engine: EngineTradingClient,
+    @Inject(RuntimeClients) private readonly clients: RuntimeClients,
+    @Inject(EngineTradingClient) private readonly engine: EngineTradingClient,
   ) {}
 
   async listAccounts(userId: string): Promise<readonly Readonly<Record<string, unknown>>[]> {

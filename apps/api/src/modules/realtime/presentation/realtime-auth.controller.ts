@@ -1,4 +1,4 @@
-import { Body, Controller, Header, Headers, HttpCode, Post, Req } from "@nestjs/common";
+import { Body, Controller, Header, Headers, HttpCode, Inject, Post, Req } from "@nestjs/common";
 import { loadApiConfig } from "@propfirm/config/server";
 import { isInternalServiceAuthorized } from "@propfirm/shared/auth";
 import { z } from "zod";
@@ -31,8 +31,8 @@ export class RealtimeAuthController {
   private readonly config = loadApiConfig();
 
   constructor(
-    private readonly auth: TraderAuthService,
-    private readonly tickets: RealtimeTicketService,
+    @Inject(TraderAuthService) private readonly auth: TraderAuthService,
+    @Inject(RealtimeTicketService) private readonly tickets: RealtimeTicketService,
   ) {}
 
   @Post("ticket")
@@ -58,7 +58,7 @@ export class RealtimeAuthController {
 export class InternalRealtimeTicketController {
   private readonly config = loadApiConfig();
 
-  constructor(private readonly tickets: RealtimeTicketService) {}
+  constructor(@Inject(RealtimeTicketService) private readonly tickets: RealtimeTicketService) {}
 
   @Post("consume")
   @HttpCode(200)

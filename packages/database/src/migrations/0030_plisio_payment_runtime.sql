@@ -88,4 +88,3 @@ CREATE TABLE payment_reconciliation_attempts (
 CREATE INDEX payment_reconciliation_attempts_payment_idx ON payment_reconciliation_attempts(payment_id,started_at DESC);
 --> statement-breakpoint
 CREATE INDEX payment_reconciliation_attempts_outcome_idx ON payment_reconciliation_attempts(outcome,started_at);
-

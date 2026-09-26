@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Headers, Param, Post, Query, Req } from "@nestjs/common";
+import { Body, Controller, Get, Headers, Inject, Param, Post, Query, Req } from "@nestjs/common";
 import { loadApiConfig } from "@propfirm/config/server";
 import type { ChallengeProductId, UserId } from "@propfirm/contracts/ids";
 import { ZodValidationPipe } from "../../../platform/http/zod-validation.pipe.js";
@@ -35,8 +35,8 @@ export class CommerceApiController {
   private readonly config = loadApiConfig();
 
   constructor(
-    private readonly commerce: CommerceApiUseCases,
-    private readonly traderAuth: TraderAuthService,
+    @Inject(CommerceApiUseCases) private readonly commerce: CommerceApiUseCases,
+    @Inject(TraderAuthService) private readonly traderAuth: TraderAuthService,
   ) {}
 
   private async principal(request: HttpRequest) {

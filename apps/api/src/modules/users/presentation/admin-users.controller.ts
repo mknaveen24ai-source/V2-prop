@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Param, Post, Query, Req } from "@nestjs/common";
+import { Body, Controller, Get, Inject, Param, Post, Query, Req } from "@nestjs/common";
 import { loadApiConfig } from "@propfirm/config/server";
 import { z } from "zod";
 import { ZodValidationPipe } from "../../../platform/http/zod-validation.pipe.js";
@@ -33,9 +33,9 @@ export class AdminUsersController {
   private readonly config = loadApiConfig();
 
   constructor(
-    private readonly users: UserApiService,
-    private readonly adminAuth: AdminAuthService,
-    private readonly journey: AdminTraderJourneyService,
+    @Inject(UserApiService) private readonly users: UserApiService,
+    @Inject(AdminAuthService) private readonly adminAuth: AdminAuthService,
+    @Inject(AdminTraderJourneyService) private readonly journey: AdminTraderJourneyService,
   ) {}
 
   private async principal(request: HttpRequest) {

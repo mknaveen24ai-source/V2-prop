@@ -63,7 +63,7 @@ export function cookieOptions(
     secure,
     httpOnly: true,
     sameSite: "strict",
-    path: "/api/v1",
+    path: "/",
     maxAge: maxAgeSeconds * 1000,
   });
 }

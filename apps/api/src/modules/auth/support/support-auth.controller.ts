@@ -1,4 +1,4 @@
-import { Body, Controller, Delete, Get, Param, Post, Req, Res } from "@nestjs/common";
+import { Body, Controller, Delete, Get, Inject, Param, Post, Req, Res } from "@nestjs/common";
 import { loadApiConfig } from "@propfirm/config/server";
 import { z } from "zod";
 import { ZodValidationPipe } from "../../../platform/http/zod-validation.pipe.js";
@@ -20,7 +20,7 @@ interface HttpRequest extends BrowserRequest {
   readonly requestId?: string;
 }
 
-function envelope(request: HttpRequest, data: unknown) {
+function envelope(request: HttpRequest, data: unknown): Readonly<Record<string, unknown>> {
   return Object.freeze({
     data,
     meta: Object.freeze({ requestId: request.requestId ?? "unknown" }),
@@ -31,7 +31,7 @@ function envelope(request: HttpRequest, data: unknown) {
 export class SupportAuthController {
   private readonly config = loadApiConfig();
 
-  constructor(private readonly auth: SupportAuthService) {}
+  constructor(@Inject(SupportAuthService) private readonly auth: SupportAuthService) {}
 
   private assertMutation(request: HttpRequest): void {
     const cookies = parseCookies(request.headers["cookie"]);

@@ -297,19 +297,21 @@ export class TraderRealtimeServer {
     } else {
       this.#sendDirectError(state.socket, code, message);
     }
+    this.#cleanup(state);
     try {
       state.socket.close(1007, "Invalid realtime frame");
     } catch {
-      this.#cleanup(state);
+      // The connection was detached before attempting the close handshake.
     }
   }
 
   #closeUnauthenticated(state: ConnectionState, code: string): void {
     this.#sendDirectError(state.socket, code, "Trader authentication is required");
+    this.#cleanup(state);
     try {
       state.socket.close(4401, "Trader authentication failed");
     } catch {
-      this.#cleanup(state);
+      // The connection was detached before attempting the close handshake.
     }
   }
 

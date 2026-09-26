@@ -1,4 +1,4 @@
-import { Controller, Get, Param, Query, Req } from "@nestjs/common";
+import { Controller, Get, Inject, Param, Query, Req } from "@nestjs/common";
 import { z } from "zod";
 import { parseCookies, type BrowserRequest } from "../../auth/shared/index.js";
 import { TraderAuthService } from "../../auth/trader/index.js";
@@ -21,8 +21,8 @@ function envelope(request: HttpRequest, data: unknown) {
 @Controller()
 export class ChallengeApiController {
   constructor(
-    private readonly challenges: ChallengeReadUseCases,
-    private readonly traderAuth: TraderAuthService,
+    @Inject(ChallengeReadUseCases) private readonly challenges: ChallengeReadUseCases,
+    @Inject(TraderAuthService) private readonly traderAuth: TraderAuthService,
   ) {}
 
   private async principal(request: HttpRequest) {

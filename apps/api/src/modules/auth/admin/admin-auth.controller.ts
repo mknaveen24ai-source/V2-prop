@@ -1,4 +1,4 @@
-import { Body, Controller, Delete, Get, Param, Post, Req, Res } from "@nestjs/common";
+import { Body, Controller, Delete, Get, Inject, Param, Post, Req, Res } from "@nestjs/common";
 import { loadApiConfig } from "@propfirm/config/server";
 import { z } from "zod";
 import { ZodValidationPipe } from "../../../platform/http/zod-validation.pipe.js";
@@ -38,7 +38,7 @@ function envelope(request: HttpRequest, data: unknown): Readonly<Record<string, 
 export class AdminAuthController {
   private readonly config = loadApiConfig();
 
-  constructor(private readonly auth: AdminAuthService) {}
+  constructor(@Inject(AdminAuthService) private readonly auth: AdminAuthService) {}
 
   private assertMutation(request: HttpRequest): void {
     const cookies = parseCookies(request.headers["cookie"]);

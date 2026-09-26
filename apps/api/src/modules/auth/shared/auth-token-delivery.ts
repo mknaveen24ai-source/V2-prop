@@ -17,7 +17,13 @@ export interface AuthTokenDeliveryPort {
 @Injectable()
 export class DeferredAuthTokenDelivery implements AuthTokenDeliveryPort {
   deliver(message: AuthTokenDeliveryMessage): Promise<void> {
-    void message;
+    const link =
+      message.kind === "EMAIL_VERIFICATION"
+        ? `http://localhost:3000/verify-email?token=${message.secret}`
+        : `http://localhost:3000/reset-password?token=${message.secret}`;
+    console.log(
+      `\n📧 [AUTH-DELIVERY] ${message.kind} -> ${message.recipientEmail}\n👉 Link: ${link}\n`,
+    );
     return Promise.resolve();
   }
 }

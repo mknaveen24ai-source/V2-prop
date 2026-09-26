@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { Injectable } from "@nestjs/common";
+import { Inject, Injectable } from "@nestjs/common";
 import { loadApiConfig } from "@propfirm/config/server";
 import { withTransaction, type DatabaseTransaction, type QueryResultRow } from "@propfirm/database";
 import { verify as verifyTotpToken } from "otplib";
@@ -163,7 +163,7 @@ export class AdminAuthService {
     this.config.auth.argon2,
   );
 
-  constructor(private readonly clients: RuntimeClients) {}
+  constructor(@Inject(RuntimeClients) private readonly clients: RuntimeClients) {}
 
   private async coordinator(): Promise<SecurityCoordinator> {
     await this.clients.connect();

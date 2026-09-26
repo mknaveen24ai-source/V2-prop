@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Headers, Param, Post, Query, Req } from "@nestjs/common";
+import { Body, Controller, Get, Headers, Inject, Param, Post, Query, Req } from "@nestjs/common";
 import { loadApiConfig } from "@propfirm/config/server";
 import { z } from "zod";
 import { parseCookies, type BrowserRequest } from "../../auth/shared/index.js";
@@ -31,9 +31,10 @@ export class ChallengeApiController {
   private readonly config = loadApiConfig();
 
   constructor(
-    private readonly challenges: ChallengeReadUseCases,
+    @Inject(ChallengeReadUseCases) private readonly challenges: ChallengeReadUseCases,
+    @Inject(CreateChallengeResetOrderUseCase)
     private readonly resetOrders: CreateChallengeResetOrderUseCase,
-    private readonly traderAuth: TraderAuthService,
+    @Inject(TraderAuthService) private readonly traderAuth: TraderAuthService,
   ) {}
 
   private async principal(request: HttpRequest) {

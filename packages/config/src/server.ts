@@ -88,7 +88,7 @@ const apiEnvironmentSchema = infrastructureEnvironmentSchema
   .extend({
     PORT: portSchema.optional(),
     API_PORT: portSchema.default(LOCAL_PORTS.api),
-    CORS_ALLOWED_ORIGINS: z.string().default("http://localhost:3000,http://localhost:3001"),
+    CORS_ALLOWED_ORIGINS: z.string().default("http://localhost:3000,http://localhost:3001,http://localhost:3002"),
     TRUSTED_PROXY_HOPS: z.coerce.number().int().min(0).max(8).default(0),
     BROKER_TIME_ZONE: z.string().trim().min(1).optional(),
     TRADER_JWT_SECRET: z.string().default(localTraderSecret),
@@ -351,7 +351,7 @@ const engineEnvironmentSchema = infrastructureEnvironmentSchema
     TRADER_JWT_SECRET: z.string().default(localTraderSecret),
     AUTH_JWT_ISSUER: z.string().min(1).default("propfirm-v2"),
     TRADER_JWT_AUDIENCE: z.string().min(1).default("propfirm-v2-trader"),
-    CORS_ALLOWED_ORIGINS: z.string().default("http://localhost:3000,http://localhost:3001"),
+    CORS_ALLOWED_ORIGINS: z.string().default("http://localhost:3000,http://localhost:3001,http://localhost:3002"),
     API_INTERNAL_URL: urlSchema.default(localApiInternalUrl),
     INTERNAL_SERVICE_AUTH_SECRET: z.string().default(localInternalServiceSecret),
     INTERNAL_REQUEST_TIMEOUT_MS: positiveMilliseconds.max(10_000).default(2_000),

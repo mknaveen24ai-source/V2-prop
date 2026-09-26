@@ -1,10 +1,11 @@
-import { Body, Controller, Delete, Get, Param, Post, Req, Res } from "@nestjs/common";
+import { Body, Controller, Delete, Get, Inject, Param, Post, Req, Res } from "@nestjs/common";
 import { loadApiConfig } from "@propfirm/config/server";
 import { z } from "zod";
 import { ZodValidationPipe } from "../../../platform/http/zod-validation.pipe.js";
 import { AUTH_COOKIES } from "../../../platform/security/auth-surface.js";
 import { assertCsrf } from "../../../platform/security/origin-csrf.js";
 import {
+  clearCsrf,
   cookieOptions,
   headerValue,
   issueCsrf,
@@ -12,14 +13,17 @@ import {
   type BrowserRequest,
   type BrowserResponse,
 } from "../shared/index.js";
-import { supportLoginSchema, type SupportLoginInput } from "./support-auth.schemas.js";
+import {
+  supportLoginSchema,
+  type SupportLoginInput,
+} from "./support-auth.schemas.js";
 import { SupportAuthService } from "./support-auth.service.js";
 
 interface HttpRequest extends BrowserRequest {
   readonly requestId?: string;
 }
 
-function envelope(request: HttpRequest, data: unknown) {
+function envelope(request: HttpRequest, data: unknown): Readonly<Record<string, unknown>> {
   return Object.freeze({
     data,
     meta: Object.freeze({ requestId: request.requestId ?? "unknown" }),
@@ -30,7 +34,7 @@ function envelope(request: HttpRequest, data: unknown) {
 export class SupportAuthController {
   private readonly config = loadApiConfig();
 
-  constructor(private readonly auth: SupportAuthService) {}
+  constructor(@Inject(SupportAuthService) private readonly auth: SupportAuthService) {}
 
   private assertMutation(request: HttpRequest): void {
     const cookies = parseCookies(request.headers["cookie"]);
@@ -69,10 +73,7 @@ export class SupportAuthController {
     const options = cookieOptions(this.config.cookies.secure, 0);
     response.clearCookie(AUTH_COOKIES.SUPPORT.access, options);
     response.clearCookie(AUTH_COOKIES.SUPPORT.refresh, options);
-    response.clearCookie(AUTH_COOKIES.SUPPORT.csrf, {
-      ...options,
-      httpOnly: false,
-    });
+    clearCsrf(response, AUTH_COOKIES.SUPPORT.csrf, this.config.cookies.secure);
   }
 
   @Post("login")
@@ -92,7 +93,6 @@ export class SupportAuthController {
     @Req() request: HttpRequest,
     @Res({ passthrough: true }) response: BrowserResponse,
   ) {
-    this.assertMutation(request);
     const credential = parseCookies(request.headers["cookie"])[AUTH_COOKIES.SUPPORT.refresh];
     if (credential === undefined) throw new Error("SUPPORT_REFRESH_INVALID");
     await this.auth.rateLimit("refresh", request.ip ?? "unknown", credential);

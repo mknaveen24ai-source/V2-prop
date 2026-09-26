@@ -1,4 +1,4 @@
-import { Controller, Headers, Post, Req } from "@nestjs/common";
+import { Controller, Headers, Inject, Post, Req } from "@nestjs/common";
 import { ProcessBtcPayWebhookUseCase } from "../application/index.js";
 
 interface RawWebhookRequest {
@@ -7,7 +7,9 @@ interface RawWebhookRequest {
 
 @Controller("webhooks/payments")
 export class BtcPayWebhookController {
-  constructor(private readonly webhook: ProcessBtcPayWebhookUseCase) {}
+  constructor(
+    @Inject(ProcessBtcPayWebhookUseCase) private readonly webhook: ProcessBtcPayWebhookUseCase,
+  ) {}
 
   @Post("btcpay")
   async receive(

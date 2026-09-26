@@ -35,9 +35,14 @@ export function issueCsrf(response: BrowserResponse, cookieName: string, secure:
     secure,
     httpOnly: false,
     sameSite: "strict",
-    path: "/api/v1",
+    path: "/",
+    maxAge: 30 * 24 * 60 * 60 * 1000,
   });
   return token;
+}
+
+export function clearCsrf(response: BrowserResponse, cookieName: string, secure: boolean): void {
+  response.clearCookie(cookieName, { secure, path: "/", sameSite: "strict" });
 }
 
 export function cookieOptions(
@@ -48,7 +53,7 @@ export function cookieOptions(
     secure,
     httpOnly: true,
     sameSite: "strict",
-    path: "/api/v1",
+    path: "/",
     maxAge: maxAgeSeconds * 1000,
   });
 }

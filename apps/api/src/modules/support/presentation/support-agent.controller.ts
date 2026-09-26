@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Headers, Param, Post, Query, Req } from "@nestjs/common";
+import { Body, Controller, Get, Headers, Inject, Param, Post, Query, Req } from "@nestjs/common";
 import { loadApiConfig } from "@propfirm/config/server";
 import { z } from "zod";
 import { ZodValidationPipe } from "../../../platform/http/zod-validation.pipe.js";
@@ -41,8 +41,8 @@ export class SupportAgentController {
   private readonly config = loadApiConfig();
 
   constructor(
-    private readonly support: SupportWorkspaceService,
-    private readonly supportAuth: SupportAuthService,
+    @Inject(SupportWorkspaceService) private readonly support: SupportWorkspaceService,
+    @Inject(SupportAuthService) private readonly supportAuth: SupportAuthService,
   ) {}
 
   private async authorize(request: HttpRequest, permission: SupportPermission) {

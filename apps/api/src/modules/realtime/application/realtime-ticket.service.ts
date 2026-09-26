@@ -1,4 +1,4 @@
-import { Injectable } from "@nestjs/common";
+import { Inject, Injectable } from "@nestjs/common";
 import { loadApiConfig } from "@propfirm/config/server";
 import type { QueryResultRow } from "@propfirm/database";
 import type { SessionPrincipal } from "@propfirm/shared/auth";
@@ -66,7 +66,7 @@ function parseStoredTicket(value: string): StoredRealtimeTicket {
 export class RealtimeTicketService {
   private readonly config = loadApiConfig();
 
-  constructor(private readonly clients: RuntimeClients) {}
+  constructor(@Inject(RuntimeClients) private readonly clients: RuntimeClients) {}
 
   async issue(principal: SessionPrincipal): Promise<
     Readonly<{

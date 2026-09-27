@@ -51,8 +51,8 @@ const account = Object.freeze({
   capabilities: {
     orderTypes: ["MARKET", "LIMIT", "STOP"],
     cancelPendingOrder: true,
-    closePosition: false,
-    partialClose: false,
+    closePosition: true,
+    partialClose: true,
   },
 });
 
@@ -306,7 +306,7 @@ beforeEach(() => {
 });
 
 describe("Day 44 trading terminal", () => {
-  it("loads 300 authoritative candles and changes the timeframe without changing live quotes", async () => {
+  it("loads a 1000-candle history window and changes the timeframe without changing live quotes", async () => {
     const fetchSpy = installFetch();
     renderTerminal();
     await connectRealtime();
@@ -318,7 +318,7 @@ describe("Day 44 trading terminal", () => {
     );
     expect(
       fetchSpy.mock.calls.some(([input]) =>
-        requestUrl(input).includes("/symbols/EURUSD/bars?interval=1h&limit=300"),
+        requestUrl(input).includes("/symbols/EURUSD/bars?interval=1h&limit=1000"),
       ),
     ).toBe(true);
     await userEvent.click(screen.getByRole("button", { name: "5m" }));
@@ -329,7 +329,7 @@ describe("Day 44 trading terminal", () => {
     );
     expect(
       fetchSpy.mock.calls.some(([input]) =>
-        requestUrl(input).includes("/symbols/EURUSD/bars?interval=5m&limit=300"),
+        requestUrl(input).includes("/symbols/EURUSD/bars?interval=5m&limit=1000"),
       ),
     ).toBe(true);
     expect(screen.getAllByText("1.12345678").length).toBeGreaterThan(0);

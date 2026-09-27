@@ -18,6 +18,7 @@ import type {
   ChallengeTerminalBreachRecord,
   CompetitionBreachRecord,
   FundedStaticBreachRecord,
+  ActiveChallengeRule,
   LiveRiskServiceDependencies,
 } from "./ports.js";
 
@@ -95,18 +96,22 @@ export class LiveRiskService {
 
   async reevaluateAccountForPublishedRule(
     accountId: string,
-    minimumRuleVersion: number,
+    rule: ActiveChallengeRule,
   ): Promise<LiveRiskAccountUpdate> {
-    if (!Number.isSafeInteger(minimumRuleVersion) || minimumRuleVersion < 1) {
+    if (!Number.isSafeInteger(rule.ruleVersion) || rule.ruleVersion < 1) {
       throw new RangeError("Published challenge rule version is invalid");
     }
     if (this.dependencies.runtime.executeAccountCommand === undefined) {
       throw new EngineRuntimeUnavailableError("Engine account reevaluation is unavailable");
     }
-    this.dependencies.activeRules?.invalidate(accountId);
-    return this.dependencies.runtime.executeAccountCommand(accountId, async (account) =>
-      this.#evaluateAccount(account, null, minimumRuleVersion),
-    );
+    decimalFromString(rule.dailyLossPercent);
+    decimalFromString(rule.overallLossPercent);
+    return this.dependencies.runtime.executeAccountCommand(accountId, async (account) => {
+      const hotState = this.dependencies.runtime.hotState;
+      if (hotState === null) throw new EngineRuntimeUnavailableError("Engine hot state is absent");
+      const updated = hotState.updateAccountRuleSnapshot(account.id, rule);
+      return this.#evaluateAccount(updated, null, rule.ruleVersion);
+    });
   }
 
   async rollAllAccountsAtBoundary(boundary: Date): Promise<void> {
@@ -352,7 +357,7 @@ export class LiveRiskService {
     if (currentAccount.dailyRiskState === null || currentAccount.drawdownState === null) {
       throw new Error(`Challenge risk state is unavailable for account ${currentAccount.id}`);
     }
-    const activeRule = await this.#activeRule(currentAccount);
+    const activeRule = this.#activeRule(currentAccount);
     if (minimumRuleVersion !== undefined && activeRule.ruleVersion < minimumRuleVersion) {
       throw new Error(
         `Published challenge rule ${minimumRuleVersion} is not active for account ${currentAccount.id}`,
@@ -461,7 +466,7 @@ export class LiveRiskService {
     if (brokerTradingDay < daily.brokerTradingDay) {
       throw new Error(`Broker trading day moved backwards for account ${account.id}`);
     }
-    const activeRule = await this.#activeRule(account);
+    const activeRule = this.#activeRule(account);
     const result = await this.dependencies.dailyRollover.execute({
       tradingAccountId: account.id,
       newBrokerTradingDay: brokerTradingDay,
@@ -493,10 +498,7 @@ export class LiveRiskService {
     });
   }
 
-  async #activeRule(account: HydratedTradingAccount) {
-    if (this.dependencies.activeRules !== undefined) {
-      return this.dependencies.activeRules.current(account);
-    }
+  #activeRule(account: HydratedTradingAccount) {
     const snapshot = account.ruleSnapshot;
     if (typeof snapshot !== "object" || snapshot === null || Array.isArray(snapshot)) {
       throw new Error(`Challenge rule snapshot is unavailable for account ${account.id}`);

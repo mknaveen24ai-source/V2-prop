@@ -61,6 +61,10 @@ export class EngineRuntime {
     private readonly ownership: EngineOwnershipPort,
     private readonly marketData: EngineMarketDataPort,
   ) {
+    ownership.onLoss?.(() => {
+      this.#databaseHealthy = false;
+      this.beginStopping();
+    });
     marketData.onStateChange(() => {
       if (this.#phase === "WAITING_FOR_MARKET_DATA" || this.#phase === "READY") {
         void this.refreshReadiness().catch(() => {
@@ -144,12 +148,49 @@ export class EngineRuntime {
     });
   }
 
+  addHydratedAccount(account: HydratedTradingAccount): Promise<boolean> {
+    this.#assertAcceptingCommands();
+    const result = this.#commands.run(account.id, () => {
+      this.#assertAcceptingCommands();
+      const hotState = this.#hotState;
+      if (hotState === null) {
+        throw new EngineRuntimeUnavailableError("Engine hot state is absent");
+      }
+      const existing = hotState.getAccount(account.id);
+      if (existing !== undefined) return Promise.resolve(false);
+      hotState.addAccount(account);
+      this.synchronizeMarketDataRequirements();
+      return Promise.resolve(true);
+    });
+    return this.#trackCommand(result);
+  }
+
+  removeHydratedAccount(accountId: string): Promise<boolean> {
+    this.#assertAcceptingCommands();
+    const result = this.#commands.run(accountId, () => {
+      this.#assertAcceptingCommands();
+      const hotState = this.#hotState;
+      if (hotState === null) {
+        throw new EngineRuntimeUnavailableError("Engine hot state is absent");
+      }
+      const removed = hotState.removeAccount(accountId);
+      if (removed === undefined) return Promise.resolve(false);
+      this.synchronizeMarketDataRequirements();
+      return Promise.resolve(true);
+    });
+    return this.#trackCommand(result);
+  }
+
   #executeSerializedAccountCommand<Result>(
     accountId: string,
     operation: () => Promise<Result>,
   ): Promise<Result> {
     this.#hotState?.requireAccount(accountId);
     const result = this.#commands.run(accountId, operation);
+    return this.#trackCommand(result);
+  }
+
+  #trackCommand<Result>(result: Promise<Result>): Promise<Result> {
     const settlement = result.then(
       () => undefined,
       () => undefined,

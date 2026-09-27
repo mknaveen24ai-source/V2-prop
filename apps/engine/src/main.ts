@@ -28,6 +28,7 @@ import { DrizzleNewsWindowGuard } from "./modules/challenge-rules/infrastructure
 import { NewsWindowOnsetService } from "./modules/challenge-rules/application/news-window-onset-service.js";
 import {
   createEngineHealthHandler,
+  EngineAccountLifecycleService,
   EngineRuntime,
   PostgresEngineHydrationRepository,
   PostgresSingleEngineOwnership,
@@ -37,7 +38,6 @@ import {
   ChallengeBreachRecoveryService,
   ChallengeRuleReevaluationService,
   ClaimChallengeTerminalBreach,
-  DrizzleActiveChallengeRuleProvider,
   DrizzleFundedStaticRiskPersistence,
   DrizzleChallengeRiskPersistence,
   UtcEvaluationCalendar,
@@ -133,14 +133,12 @@ const pendingTriggerService = new PendingTriggerService({
   newsWindow,
 });
 const challengeRiskPersistence = new DrizzleChallengeRiskPersistence(database);
-const activeChallengeRules = new DrizzleActiveChallengeRuleProvider(database);
 const brokerCalendar = new UtcEvaluationCalendar();
 const competitionRisk = new DrizzleCompetitionRiskPersistence(database);
 const liveRiskService = new LiveRiskService({
   runtime,
   marketData,
   brokerCalendar,
-  activeRules: activeChallengeRules,
   dailyRollover: new ApplyChallengeDailyRollover(challengeRiskPersistence),
   breachClaim: new ClaimChallengeTerminalBreach(challengeRiskPersistence),
   fundedBreachClaim: new DrizzleFundedStaticRiskPersistence(database),
@@ -179,6 +177,12 @@ const breachRecovery = new ChallengeBreachRecoveryService(
   positionCloseService,
   clock,
 );
+const accountLifecycle = new EngineAccountLifecycleService(
+  database,
+  runtime,
+  hydrationRepository,
+  clock,
+);
 const competitionExecution = new CompetitionExecutionWorker(
   database,
   runtime,
@@ -193,6 +197,7 @@ executionRecovery.start();
 newsWindowOnset.start();
 ruleReevaluation.start();
 breachRecovery.start();
+accountLifecycle.start();
 competitionExecution.start();
 
 const realtimeSnapshotSource = new EngineRealtimeSnapshotSource(runtime, marketData);
@@ -298,6 +303,7 @@ function shutdown(): Promise<void> {
     newsWindowOnset.stop();
     ruleReevaluation.stop();
     breachRecovery.stop();
+    accountLifecycle.stop();
     competitionExecution.stop();
     executionRecovery.stop();
     runtime.beginStopping();

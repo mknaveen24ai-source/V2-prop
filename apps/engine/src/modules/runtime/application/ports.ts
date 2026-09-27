@@ -8,6 +8,7 @@ export interface EngineHydrationRepository {
 export interface EngineOwnershipPort {
   acquire(): Promise<boolean>;
   release(): Promise<void>;
+  onLoss?(handler: (error: unknown) => void): () => void;
 }
 
 export interface EngineMarketDataPort {

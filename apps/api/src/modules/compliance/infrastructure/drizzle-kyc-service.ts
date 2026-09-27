@@ -37,6 +37,7 @@ interface KycSubmissionRow extends QueryResultRow {
 
 interface KycDocumentRow extends QueryResultRow {
   readonly id: string;
+  readonly kyc_submission_id: string;
   readonly document_type: KycDocumentKind;
   readonly storage_object_ref: string;
   readonly content_type: string;
@@ -348,13 +349,28 @@ export class DrizzleKycService {
          FROM kyc_submissions WHERE kyc_case_id=$1 ORDER BY submission_number DESC`,
       [caseId],
     );
+    const documents =
+      submissions.rows.length === 0
+        ? []
+        : (
+            await this.database.query<KycDocumentRow>(
+              `SELECT id,kyc_submission_id,document_type,storage_object_ref,content_type,
+                      size_bytes,checksum,scan_status,uploaded_at
+                 FROM kyc_documents
+                WHERE kyc_submission_id=ANY($1::uuid[])
+                ORDER BY kyc_submission_id,document_type`,
+              [submissions.rows.map((submission) => submission.id)],
+            )
+          ).rows;
+    const documentsBySubmission = new Map<string, KycDocumentRow[]>();
+    for (const document of documents) {
+      const grouped = documentsBySubmission.get(document.kyc_submission_id) ?? [];
+      grouped.push(document);
+      documentsBySubmission.set(document.kyc_submission_id, grouped);
+    }
     const responseSubmissions = [];
     for (const submission of submissions.rows) {
-      const documents = await this.database.query<KycDocumentRow>(
-        `SELECT id,document_type,storage_object_ref,content_type,size_bytes,checksum,scan_status,
-                uploaded_at FROM kyc_documents WHERE kyc_submission_id=$1 ORDER BY document_type`,
-        [submission.id],
-      );
+      const submissionDocuments = documentsBySubmission.get(submission.id) ?? [];
       responseSubmissions.push(
         Object.freeze({
           id: submission.id,
@@ -367,7 +383,7 @@ export class DrizzleKycService {
           phone: decrypt(submission.phone_encrypted),
           submittedAt: submission.submitted_at.toISOString(),
           documents: Object.freeze(
-            documents.rows.map((document) =>
+            submissionDocuments.map((document) =>
               Object.freeze({
                 id: document.id,
                 kind: document.document_type,

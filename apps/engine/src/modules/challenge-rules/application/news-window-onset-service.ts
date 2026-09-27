@@ -21,6 +21,7 @@ export interface NewsWindowOnsetResult {
  */
 export class NewsWindowOnsetService {
   #timer: ReturnType<typeof setInterval> | undefined;
+  #polling: Promise<NewsWindowOnsetResult> | undefined;
 
   constructor(
     private readonly database: DatabaseClient,
@@ -47,7 +48,18 @@ export class NewsWindowOnsetService {
     this.#timer = undefined;
   }
 
-  async poll(now = this.clock.now()): Promise<NewsWindowOnsetResult> {
+  poll(now = this.clock.now()): Promise<NewsWindowOnsetResult> {
+    if (this.#polling !== undefined) return this.#polling;
+    const operation = this.#poll(now);
+    this.#polling = operation;
+    const clear = () => {
+      if (this.#polling === operation) this.#polling = undefined;
+    };
+    void operation.then(clear, clear);
+    return operation;
+  }
+
+  async #poll(now: Date): Promise<NewsWindowOnsetResult> {
     if (!this.runtime.status().ready) return this.#result(0, 0, 0, 0);
     const window = await this.database.query<ActiveWindowRow>(
       `SELECT EXISTS (

@@ -31,6 +31,7 @@ class RepositoryStub implements EngineHydrationRepository {
 class OwnershipStub implements EngineOwnershipPort {
   acquired = true;
   releaseCount = 0;
+  lossHandler: ((error: unknown) => void) | undefined;
 
   constructor(private readonly onRelease?: () => void) {}
 
@@ -42,6 +43,13 @@ class OwnershipStub implements EngineOwnershipPort {
     this.releaseCount += 1;
     this.onRelease?.();
     return Promise.resolve();
+  }
+
+  onLoss(handler: (error: unknown) => void) {
+    this.lossHandler = handler;
+    return () => {
+      this.lossHandler = undefined;
+    };
   }
 }
 
@@ -128,6 +136,55 @@ describe("Engine runtime lifecycle", () => {
     });
     marketData.ready = true;
     expect(await runtime.refreshReadiness()).toMatchObject({ phase: "READY", ready: true });
+  });
+
+  it("fails closed immediately when the ownership connection is lost", async () => {
+    const ownership = new OwnershipStub();
+    const marketData = new MarketDataStub();
+    marketData.ready = true;
+    const runtime = new EngineRuntime(
+      "engine-ownership-loss",
+      new RepositoryStub(),
+      ownership,
+      marketData,
+    );
+    await runtime.start();
+    expect(runtime.status()).toMatchObject({ phase: "READY", ready: true });
+
+    ownership.lossHandler?.(new Error("ownership connection lost"));
+
+    expect(runtime.status()).toMatchObject({ phase: "STOPPING", ready: false });
+    expect(marketData.stopAcceptingCount).toBe(1);
+    expect(() =>
+      runtime.executeAccountCommand("account-1", () => Promise.resolve("unsafe")),
+    ).toThrowError(EngineRuntimeUnavailableError);
+    await runtime.stop();
+  });
+
+  it("adds a newly activated hydrated account without restarting", async () => {
+    const marketData = new MarketDataStub();
+    marketData.ready = true;
+    const runtime = new EngineRuntime(
+      "engine-lifecycle-sync",
+      new RepositoryStub([]),
+      new OwnershipStub(),
+      marketData,
+    );
+    await runtime.start();
+
+    await expect(
+      runtime.addHydratedAccount(createHydratedAccountFixture("account-new")),
+    ).resolves.toBe(true);
+    await expect(
+      runtime.addHydratedAccount(createHydratedAccountFixture("account-new")),
+    ).resolves.toBe(false);
+
+    expect(runtime.hotState?.accountIds).toEqual(["account-new"]);
+    expect(marketData.requiredSymbols).toEqual(["EURUSD", "GBPUSD"]);
+    await expect(runtime.removeHydratedAccount("account-new")).resolves.toBe(true);
+    await expect(runtime.removeHydratedAccount("account-new")).resolves.toBe(false);
+    expect(runtime.hotState?.accountIds).toEqual([]);
+    await runtime.stop();
   });
 
   it("fails readiness synchronously when changed hot requirements are not market-ready", async () => {

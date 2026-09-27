@@ -99,4 +99,32 @@ describe("NewsWindowOnsetService", () => {
     });
     expect(observe).not.toHaveBeenCalled();
   });
+
+  it("coalesces overlapping timer polls into one database query", async () => {
+    let release: (() => void) | undefined;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const query = vi.fn(async () => {
+      await gate;
+      return { rows: [{ active: false }], rowCount: 1 };
+    });
+    const service = new NewsWindowOnsetService(
+      { query } as unknown as DatabaseClient,
+      { status: () => ({ ready: true }), hotState: null } as unknown as EngineRuntime,
+      { observe: vi.fn() },
+      { close: vi.fn() },
+      { now: () => new Date(NOW) } satisfies Clock,
+    );
+
+    const first = service.poll();
+    const second = service.poll();
+    expect(second).toBe(first);
+    expect(query).toHaveBeenCalledTimes(1);
+    release?.();
+    await expect(Promise.all([first, second])).resolves.toHaveLength(2);
+
+    await service.poll();
+    expect(query).toHaveBeenCalledTimes(2);
+  });
 });

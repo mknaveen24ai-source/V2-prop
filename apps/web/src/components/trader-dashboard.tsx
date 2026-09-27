@@ -655,6 +655,7 @@ function ChallengeCollection({
                     type="button"
                     variant="outline"
                     size="sm"
+                    className="min-h-11 sm:min-h-10"
                     onClick={() => onSelect(challenge.id)}
                   >
                     View context
@@ -723,19 +724,19 @@ function EmptyDashboard({ tradingAccountCount }: { readonly tradingAccountCount:
 function DashboardActions() {
   return (
     <div className="flex flex-wrap gap-2" aria-label="Dashboard quick actions">
-      <Button asChild variant="secondary" size="sm">
+      <Button asChild variant="secondary" size="sm" className="min-h-11 sm:min-h-10">
         <a href="#challenges">
           <TrophyIcon data-icon="inline-start" aria-hidden="true" />
           View challenges
         </a>
       </Button>
-      <Button asChild variant="outline" size="sm">
+      <Button asChild variant="outline" size="sm" className="min-h-11 sm:min-h-10">
         <a href="#accounts">
           <CircleGaugeIcon data-icon="inline-start" aria-hidden="true" />
           View account
         </a>
       </Button>
-      <Button asChild variant="ghost" size="sm">
+      <Button asChild variant="ghost" size="sm" className="min-h-11 sm:min-h-10">
         <Link to="/app/support">
           <HeadphonesIcon data-icon="inline-start" aria-hidden="true" />
           Support

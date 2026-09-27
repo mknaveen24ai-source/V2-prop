@@ -71,6 +71,15 @@ class SerializedRuntimeStub implements LiveRiskRuntimePort {
       }
     });
   }
+
+  executeAccountCommand<Result>(
+    accountId: string,
+    operation: (account: HydratedTradingAccount) => Promise<Result>,
+  ): Promise<Result> {
+    return this.#serializer.run(accountId, () =>
+      operation(this.hotState.requireAccount(accountId)),
+    );
+  }
 }
 
 class BreachClaimStub {
@@ -204,6 +213,31 @@ describe("LiveRiskService", () => {
       riskAsOf: "2026-09-07T12:00:00.000Z",
     });
     expect(test.breachClaim.inputs).toEqual([]);
+  });
+
+  it("installs a published rule in hot state before reevaluating without a tick-path rule query", async () => {
+    const test = harness([account("account-1")]);
+    test.currentQuotes.set("EURUSD", quote("EURUSD", "1.0495", "1.05"));
+
+    const result = await test.service.reevaluateAccountForPublishedRule("account-1", {
+      ruleVersion: 2,
+      dailyLossPercent: "4",
+      overallLossPercent: "10",
+    });
+
+    expect(result.status).toBe("BREACH_PROCESSING");
+    expect(test.hotState.requireAccount("account-1")).toMatchObject({
+      ruleSnapshotVersion: 2,
+      ruleSnapshot: {
+        ruleVersion: 2,
+        dailyLossPercent: "4",
+        overallLossPercent: "10",
+      },
+    });
+    expect(test.breachClaim.inputs[0]?.evidence).toMatchObject({
+      ruleSnapshotVersion: 2,
+      daily: { dailyFloor: "96000" },
+    });
   });
 
   it("durably claims the first terminal breach once and then reconciles hot status", async () => {

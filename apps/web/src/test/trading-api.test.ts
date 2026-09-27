@@ -33,8 +33,8 @@ const account = Object.freeze({
   capabilities: {
     orderTypes: ["MARKET", "LIMIT", "STOP"],
     cancelPendingOrder: true,
-    closePosition: false,
-    partialClose: false,
+    closePosition: true,
+    partialClose: true,
   },
 });
 

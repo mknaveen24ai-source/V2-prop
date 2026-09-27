@@ -402,7 +402,7 @@
 .landing-header-inner {
   width: min(1600px, calc(100% - 2 * var(--lp-gutter)));
   max-width: 1600px;
-  height: 76px;
+  min-height: 76px;
   padding: 0;
 }
 .landing-header .landing-desktop-nav {
@@ -752,131 +752,6 @@
 .landing-programs {
   background: var(--lp-paper);
 }
-.landing-program-list {
-  border-top: 1px solid var(--lp-line);
-}
-.landing-program-row {
-  display: grid;
-  grid-template-columns: 60px minmax(0, 1fr) minmax(190px, 0.27fr);
-  gap: 20px;
-  padding: 32px 0;
-  border-bottom: 1px solid var(--lp-line);
-}
-.landing-program-row > .landing-row-number {
-  padding-top: 8px;
-}
-.landing-program-main h3 {
-  font-size: clamp(27px, 2.5vw, 40px);
-  font-weight: 600;
-  letter-spacing: -0.04em;
-  line-height: 1.1;
-}
-.landing-program-size {
-  margin-top: 8px;
-  color: var(--lp-secondary);
-  font-size: 16px;
-}
-.landing-program-facts {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 12px 24px;
-  margin-top: 28px;
-}
-.landing-program-facts > div {
-  display: flex;
-  gap: 8px;
-  font-size: 13px;
-  white-space: nowrap;
-}
-.landing-program-facts dt {
-  color: var(--lp-muted);
-}
-.landing-program-facts dd {
-  font-weight: 600;
-}
-.landing-program-action {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-end;
-}
-.landing-program-action > span {
-  color: var(--lp-muted);
-  font-size: 12px;
-}
-.landing-program-action strong {
-  margin-top: 4px;
-  font-size: clamp(20px, 2vw, 30px);
-  font-weight: 600;
-  letter-spacing: -0.035em;
-  white-space: nowrap;
-}
-.landing-program-action a {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  min-height: 44px;
-  margin-top: auto;
-  border-bottom: 1px solid var(--lp-ink);
-  color: var(--lp-ink);
-  font-size: 13px;
-  font-weight: 600;
-  text-decoration: none;
-}
-.landing-program-action svg {
-  width: 15px;
-  height: 15px;
-}
-.landing-catalog-state {
-  padding: 40px 0;
-  border-block: 1px solid var(--lp-line);
-}
-.landing-catalog-state h3 {
-  font-size: 25px;
-  font-weight: 600;
-  letter-spacing: -0.03em;
-}
-.landing-catalog-state p {
-  margin-top: 8px;
-  color: var(--lp-secondary);
-  line-height: 1.5;
-}
-.landing-catalog-state button {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  min-height: 44px;
-  margin-top: 20px;
-  border-bottom: 1px solid var(--lp-ink);
-  font-weight: 600;
-}
-.landing-catalog-state svg {
-  width: 15px;
-  height: 15px;
-}
-.landing-catalog-loading > div {
-  display: flex;
-  gap: 32px;
-  height: 132px;
-  align-items: center;
-  border-top: 1px solid var(--lp-line);
-}
-.landing-catalog-loading > div:last-child {
-  border-bottom: 1px solid var(--lp-line);
-}
-.landing-catalog-loading span {
-  display: block;
-  width: 12%;
-  height: 15px;
-  background: var(--lp-surface);
-}
-.landing-catalog-loading span:nth-child(2) {
-  width: 42%;
-  height: 26px;
-}
-.landing-catalog-loading span:nth-child(3) {
-  width: 18%;
-  margin-left: auto;
-}
 
 .landing-alpine {
   position: relative;
@@ -1123,9 +998,6 @@
   .landing-platform-intro {
     grid-template-columns: 2fr 6fr 4fr;
   }
-  .landing-program-facts {
-    gap: 10px 16px;
-  }
 }
 
 @media (max-width: 1023px) {
@@ -1167,7 +1039,7 @@
     --lp-gutter: 18px;
   }
   .landing-header-inner {
-    height: 64px;
+    min-height: 64px;
   }
   .landing-header .landing-login,
   .landing-header .landing-header-cta {
@@ -1191,6 +1063,8 @@
   .landing-hero-title {
     margin-top: 36px;
     font-size: clamp(48px, 11.1vw, 76px);
+    white-space: normal;
+    overflow-wrap: anywhere;
   }
   .landing-lead {
     max-width: 560px;
@@ -1280,23 +1154,6 @@
   .landing-feature-list li {
     padding: 16px 8px 16px 0;
   }
-  .landing-program-row {
-    grid-template-columns: 34px minmax(0, 1fr);
-    gap: 10px;
-    padding: 28px 0;
-  }
-  .landing-program-action {
-    grid-column: 2;
-    align-items: flex-start;
-    margin-top: 20px;
-  }
-  .landing-program-action a {
-    margin-top: 16px;
-  }
-  .landing-program-facts {
-    gap: 10px 18px;
-    margin-top: 20px;
-  }
   .landing-alpine {
     min-height: 490px;
   }
@@ -1365,14 +1222,11 @@
 
 @media (max-width: 410px) {
   .landing-hero-title {
-    font-size: 46px;
+    font-size: clamp(42px, 13vw, 46px);
   }
   .landing-hero-actions {
     align-items: flex-start;
     flex-direction: column;
-  }
-  .landing-program-facts > div {
-    flex-basis: 100%;
   }
 }
 

@@ -96,6 +96,12 @@ export interface HydratedTradingAccount {
   readonly drawdownState: HydratedDrawdownState | null;
 }
 
+export interface HydratedActiveChallengeRule {
+  readonly ruleVersion: number;
+  readonly dailyLossPercent: string;
+  readonly overallLossPercent: string;
+}
+
 export interface EngineHydrationSnapshot {
   readonly accounts: readonly HydratedTradingAccount[];
   readonly hydratedAt: Date;
@@ -507,6 +513,59 @@ export class EngineHotState {
     const updated = Object.freeze({
       ...account,
       drawdownState: Object.freeze({ ...drawdownState }),
+    });
+    this.#accounts.set(accountId, updated);
+    return updated;
+  }
+
+  updateAccountRuleSnapshot(
+    accountId: string,
+    rule: HydratedActiveChallengeRule,
+  ): HydratedTradingAccount {
+    if (!Number.isSafeInteger(rule.ruleVersion) || rule.ruleVersion < 1) {
+      throw new RangeError("Challenge rule version must be a positive safe integer");
+    }
+    const account = this.requireAccount(accountId);
+    if (account.purpose !== "CHALLENGE") {
+      throw new EngineHotStateError(
+        "ACCOUNT_NOT_OWNED",
+        `Trading account ${accountId} is not a challenge account`,
+      );
+    }
+    if (rule.ruleVersion < account.ruleSnapshotVersion) {
+      throw new RangeError("Challenge rule version cannot move backwards");
+    }
+    const currentSnapshot =
+      typeof account.ruleSnapshot === "object" &&
+      account.ruleSnapshot !== null &&
+      !Array.isArray(account.ruleSnapshot)
+        ? account.ruleSnapshot
+        : {};
+    if (rule.ruleVersion === account.ruleSnapshotVersion) {
+      const currentDaily = (currentSnapshot as Record<string, unknown>)["dailyLossPercent"];
+      const currentOverall =
+        (currentSnapshot as Record<string, unknown>)["overallLossPercent"] ??
+        (currentSnapshot as Record<string, unknown>)["maxDrawdownPercent"] ??
+        account.drawdownState?.rulePercent;
+      if (
+        (currentDaily !== undefined && currentDaily !== rule.dailyLossPercent) ||
+        (currentOverall !== undefined && currentOverall !== rule.overallLossPercent)
+      ) {
+        throw new Error(`Challenge rule ${rule.ruleVersion} conflicts for account ${accountId}`);
+      }
+      if (currentDaily === rule.dailyLossPercent && currentOverall === rule.overallLossPercent) {
+        return account;
+      }
+    }
+    const updated = Object.freeze({
+      ...account,
+      ruleSnapshot: Object.freeze({
+        ...currentSnapshot,
+        ruleVersion: rule.ruleVersion,
+        dailyLossPercent: rule.dailyLossPercent,
+        overallLossPercent: rule.overallLossPercent,
+      }),
+      ruleSnapshotVersion: rule.ruleVersion,
     });
     this.#accounts.set(accountId, updated);
     return updated;

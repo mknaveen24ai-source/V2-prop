@@ -12,6 +12,8 @@ describe("ChallengeRuleReevaluationService", () => {
       payload: {
         tradingAccountId: "57000000-0000-4000-8000-000000000002",
         ruleVersion: 4,
+        dailyLossPercent: "4",
+        overallLossPercent: "8",
       },
       attempt_count: 0,
     };
@@ -51,7 +53,11 @@ describe("ChallengeRuleReevaluationService", () => {
     );
 
     await expect(service.poll()).resolves.toEqual({ claimed: 1, completed: 1, deferred: 0 });
-    expect(reevaluateAccountForPublishedRule).toHaveBeenCalledWith(job.aggregate_id, 4);
+    expect(reevaluateAccountForPublishedRule).toHaveBeenCalledWith(job.aggregate_id, {
+      ruleVersion: 4,
+      dailyLossPercent: "4",
+      overallLossPercent: "8",
+    });
     expect(directQuery.mock.calls.some(([sql]) => String(sql).includes("SET published_at"))).toBe(
       true,
     );

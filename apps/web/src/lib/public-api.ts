@@ -8,6 +8,38 @@ export interface ApiEnvelope<Data> {
 export interface ChallengeProductPhase {
   readonly phase: number;
   readonly profitTargetPercent: string;
+  readonly minimumTradingDays: number | undefined;
+  readonly requiredProfitableDays: number | undefined;
+  readonly requiredGreenDays: number | undefined;
+  readonly qualifyingDayPercent: string | null | undefined;
+  readonly requiredProfitableWeeks: number | undefined;
+  readonly qualifyingWeekPercent: string | null | undefined;
+}
+
+export interface ChallengeProductQualification {
+  readonly specialRuleType: "NONE" | "PRECISION_SCORE" | "AXIS_IDEA_RISK";
+  readonly precisionRequiredScore: number | null;
+  readonly precisionAveragePlannedRiskPercent: string | null;
+  readonly precisionMaxBestDayPercent: string | null;
+  readonly precisionMaxSingleDayLossPercent: string | null;
+  readonly axisMaxCombinedPlannedRiskPercent: string | null;
+}
+
+export interface ChallengeProductPermissions {
+  readonly eaBotsAllowed: boolean;
+  readonly scalpingAllowed: boolean;
+  readonly swingAllowed: boolean;
+  readonly overnightAllowed: boolean;
+  readonly weekendAllowed: boolean;
+  readonly copyTradingAllowed: boolean;
+  readonly maximumOpenPositions: number | null;
+}
+
+export interface ChallengeProductNewsRules {
+  readonly provider: "FOREX_FACTORY";
+  readonly impact: "HIGH";
+  readonly windowMinutes: number;
+  readonly strikeLimit: number;
 }
 
 export interface ChallengeProduct {
@@ -22,7 +54,12 @@ export interface ChallengeProduct {
   readonly currency: "USD";
   readonly dailyLossPercent: string;
   readonly maxDrawdownPercent: string;
+  readonly consistencyPercent: string | null | undefined;
   readonly phaseDurationDays: number | null;
+  readonly journeyMinimumTradingDays: number | undefined;
+  readonly qualification: ChallengeProductQualification | undefined;
+  readonly permissions: ChallengeProductPermissions | undefined;
+  readonly news: ChallengeProductNewsRules | undefined;
   readonly phases: readonly ChallengeProductPhase[];
   readonly inventory: Readonly<{
     mode: "LIMITED" | "UNLIMITED" | "UNAVAILABLE" | "CONFIGURATION_ERROR";
@@ -99,6 +136,124 @@ function nullableNumberField(record: Record<string, unknown>, key: string): numb
   return value;
 }
 
+function booleanField(record: Record<string, unknown>, key: string): boolean {
+  const value = record[key];
+  if (typeof value !== "boolean") throw invalidResponse();
+  return value;
+}
+
+function nonNegativeIntegerField(record: Record<string, unknown>, key: string): number {
+  const value = record[key];
+  if (typeof value !== "number" || !Number.isSafeInteger(value) || value < 0) {
+    throw invalidResponse();
+  }
+  return value;
+}
+
+function positiveIntegerField(record: Record<string, unknown>, key: string): number {
+  const value = nonNegativeIntegerField(record, key);
+  if (value === 0) throw invalidResponse();
+  return value;
+}
+
+function optionalNonNegativeIntegerField(
+  record: Record<string, unknown>,
+  key: string,
+): number | undefined {
+  return key in record ? nonNegativeIntegerField(record, key) : undefined;
+}
+
+function optionalNullableStringField(
+  record: Record<string, unknown>,
+  key: string,
+): string | null | undefined {
+  if (!(key in record)) return undefined;
+  if (record[key] === null) return null;
+  return stringField(record, key);
+}
+
+function nullableStringField(record: Record<string, unknown>, key: string): string | null {
+  if (!(key in record)) throw invalidResponse();
+  const value = optionalNullableStringField(record, key);
+  if (value === undefined) throw invalidResponse();
+  return value;
+}
+
+function parseQualification(value: unknown): ChallengeProductQualification | undefined {
+  if (value === undefined) return undefined;
+  if (!isRecord(value)) throw invalidResponse();
+  const specialRuleType = value["specialRuleType"];
+  if (
+    specialRuleType !== "NONE" &&
+    specialRuleType !== "PRECISION_SCORE" &&
+    specialRuleType !== "AXIS_IDEA_RISK"
+  ) {
+    throw invalidResponse();
+  }
+  const precisionRequiredScore = value["precisionRequiredScore"];
+  if (
+    precisionRequiredScore !== null &&
+    (typeof precisionRequiredScore !== "number" ||
+      !Number.isSafeInteger(precisionRequiredScore) ||
+      precisionRequiredScore <= 0)
+  ) {
+    throw invalidResponse();
+  }
+  return Object.freeze({
+    specialRuleType,
+    precisionRequiredScore,
+    precisionAveragePlannedRiskPercent: nullableStringField(
+      value,
+      "precisionAveragePlannedRiskPercent",
+    ),
+    precisionMaxBestDayPercent: nullableStringField(value, "precisionMaxBestDayPercent"),
+    precisionMaxSingleDayLossPercent: nullableStringField(
+      value,
+      "precisionMaxSingleDayLossPercent",
+    ),
+    axisMaxCombinedPlannedRiskPercent: nullableStringField(
+      value,
+      "axisMaxCombinedPlannedRiskPercent",
+    ),
+  });
+}
+
+function parsePermissions(value: unknown): ChallengeProductPermissions | undefined {
+  if (value === undefined) return undefined;
+  if (!isRecord(value)) throw invalidResponse();
+  const maximumOpenPositions = value["maximumOpenPositions"];
+  if (
+    maximumOpenPositions !== null &&
+    (typeof maximumOpenPositions !== "number" ||
+      !Number.isSafeInteger(maximumOpenPositions) ||
+      maximumOpenPositions <= 0)
+  ) {
+    throw invalidResponse();
+  }
+  return Object.freeze({
+    eaBotsAllowed: booleanField(value, "eaBotsAllowed"),
+    scalpingAllowed: booleanField(value, "scalpingAllowed"),
+    swingAllowed: booleanField(value, "swingAllowed"),
+    overnightAllowed: booleanField(value, "overnightAllowed"),
+    weekendAllowed: booleanField(value, "weekendAllowed"),
+    copyTradingAllowed: booleanField(value, "copyTradingAllowed"),
+    maximumOpenPositions,
+  });
+}
+
+function parseNewsRules(value: unknown): ChallengeProductNewsRules | undefined {
+  if (value === undefined) return undefined;
+  if (!isRecord(value) || value["provider"] !== "FOREX_FACTORY" || value["impact"] !== "HIGH") {
+    throw invalidResponse();
+  }
+  return Object.freeze({
+    provider: "FOREX_FACTORY",
+    impact: "HIGH",
+    windowMinutes: positiveIntegerField(value, "windowMinutes"),
+    strikeLimit: positiveIntegerField(value, "strikeLimit"),
+  });
+}
+
 function parseChallengeProduct(value: unknown): ChallengeProduct {
   if (!isRecord(value)) throw invalidResponse();
   const legacyModel = value["model"];
@@ -122,6 +277,12 @@ function parseChallengeProduct(value: unknown): ChallengeProduct {
       phase:
         "phaseNumber" in phase ? numberField(phase, "phaseNumber") : numberField(phase, "phase"),
       profitTargetPercent: stringField(phase, "profitTargetPercent"),
+      minimumTradingDays: optionalNonNegativeIntegerField(phase, "minimumTradingDays"),
+      requiredProfitableDays: optionalNonNegativeIntegerField(phase, "requiredProfitableDays"),
+      requiredGreenDays: optionalNonNegativeIntegerField(phase, "requiredGreenDays"),
+      qualifyingDayPercent: optionalNullableStringField(phase, "qualifyingDayPercent"),
+      requiredProfitableWeeks: optionalNonNegativeIntegerField(phase, "requiredProfitableWeeks"),
+      qualifyingWeekPercent: optionalNullableStringField(phase, "qualifyingWeekPercent"),
     });
   });
 
@@ -149,10 +310,15 @@ function parseChallengeProduct(value: unknown): ChallengeProduct {
       typeof value["overallLossPercent"] === "string"
         ? stringField(value, "overallLossPercent")
         : stringField(value, "maxDrawdownPercent"),
+    consistencyPercent: optionalNullableStringField(value, "consistencyPercent"),
     phaseDurationDays:
       "durationDays" in value
         ? nullableNumberField(value, "durationDays")
-        : numberField(value, "phaseDurationDays"),
+        : nullableNumberField(value, "phaseDurationDays"),
+    journeyMinimumTradingDays: optionalNonNegativeIntegerField(value, "journeyMinimumTradingDays"),
+    qualification: parseQualification(value["qualification"]),
+    permissions: parsePermissions(value["permissions"]),
+    news: parseNewsRules(value["news"]),
     phases: Object.freeze(phases),
     inventory: (() => {
       const rawInventory = value["inventory"];

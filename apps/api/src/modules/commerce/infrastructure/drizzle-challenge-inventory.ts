@@ -521,25 +521,37 @@ export class DrizzleChallengeInventory {
     if (!Number.isSafeInteger(limit) || limit < 1 || limit > 1_000) {
       throw new ChallengeInventoryError("INVALID_INVENTORY_REQUEST", "Invalid reaper batch size");
     }
-    return withTransaction(this.database.pool, async (transaction) => {
-      const selected = await transaction.query<ReapReservationRow>(
-        `SELECT id,user_id,request_fingerprint,status,expires_at
+    return withTransaction(
+      this.database.pool,
+      async (transaction) => {
+        const selected = await transaction.query<ReapReservationRow>(
+          `SELECT id,user_id,request_fingerprint,status,expires_at
            FROM challenge_inventory_reservations
           WHERE status='ACTIVE' AND expires_at <= $1
           ORDER BY expires_at,id FOR UPDATE SKIP LOCKED LIMIT $2`,
-        [reapedAt, limit],
-      );
-      for (const reservation of selected.rows) {
-        const allocations = await loadAllocations(transaction, reservation.id);
-        for (const allocation of [...allocations].sort((a, b) =>
-          a.windowId.localeCompare(b.windowId),
-        )) {
+          [reapedAt, limit],
+        );
+        const allocationsByReservation = new Map<
+          string,
+          readonly InventoryReservationAllocation[]
+        >();
+        const windowIds = new Set<string>();
+        for (const reservation of selected.rows) {
+          const allocations = await loadAllocations(transaction, reservation.id);
+          allocationsByReservation.set(reservation.id, allocations);
+          for (const allocation of allocations) windowIds.add(allocation.windowId);
+        }
+        for (const windowId of [...windowIds].sort()) {
           await transaction.query(
             `SELECT id FROM challenge_inventory_windows WHERE id=$1 FOR UPDATE`,
-            [allocation.windowId],
+            [windowId],
           );
-          const updated = await transaction.query(
-            `UPDATE challenge_inventory_windows
+        }
+        for (const reservation of selected.rows) {
+          const allocations = allocationsByReservation.get(reservation.id) ?? [];
+          for (const allocation of allocations) {
+            const updated = await transaction.query(
+              `UPDATE challenge_inventory_windows
                 SET reserved_quantity=reserved_quantity-$2,
                     status=CASE
                       WHEN status='SOLD_OUT' AND (end_at IS NULL OR end_at>$3) THEN 'ACTIVE'
@@ -547,24 +559,32 @@ export class DrizzleChallengeInventory {
                     END,
                     updated_at=$3,version=version+1
               WHERE id=$1 AND reserved_quantity >= $2`,
-            [allocation.windowId, allocation.quantity, reapedAt],
-          );
-          if (updated.rowCount !== 1) throw new Error("Reserved inventory counter is inconsistent");
-        }
-        await transaction.query(
-          `UPDATE challenge_inventory_reservations
+              [allocation.windowId, allocation.quantity, reapedAt],
+            );
+            if (updated.rowCount !== 1)
+              throw new Error("Reserved inventory counter is inconsistent");
+          }
+          await transaction.query(
+            `UPDATE challenge_inventory_reservations
               SET status='EXPIRED',released_at=$2,updated_at=$2
             WHERE id=$1 AND status='ACTIVE'`,
-          [reservation.id, reapedAt],
-        );
-        await appendInventoryOutbox(transaction, {
-          eventType: "ChallengeInventoryReleased",
-          reservationId: reservation.id,
-          occurredAt: reapedAt,
-          payload: { reservationId: reservation.id, reason: "EXPIRED", allocations },
-        });
-      }
-      return selected.rows.length;
-    });
+            [reservation.id, reapedAt],
+          );
+          await appendInventoryOutbox(transaction, {
+            eventType: "ChallengeInventoryReleased",
+            reservationId: reservation.id,
+            occurredAt: reapedAt,
+            payload: { reservationId: reservation.id, reason: "EXPIRED", allocations },
+          });
+        }
+        return selected.rows.length;
+      },
+      {
+        maximumAttempts: 3,
+        initialRetryDelayMilliseconds: 25,
+        lockTimeoutMilliseconds: 2_000,
+        statementTimeoutMilliseconds: 15_000,
+      },
+    );
   }
 }

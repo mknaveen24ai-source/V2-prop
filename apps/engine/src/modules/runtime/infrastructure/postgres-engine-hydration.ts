@@ -27,6 +27,9 @@ interface AccountRow extends QueryResultRow {
   readonly used_margin_snapshot: string;
   readonly rule_snapshot: unknown;
   readonly rule_snapshot_version: number;
+  readonly active_rule_version: number | null;
+  readonly active_daily_loss_percent: string | null;
+  readonly active_overall_loss_percent: string | null;
   readonly version: string;
 }
 
@@ -105,16 +108,43 @@ export class PostgresEngineHydrationRepository implements EngineHydrationReposit
   constructor(private readonly database: DatabaseClient) {}
 
   async load(): Promise<EngineHydrationSnapshot> {
+    return this.#load(null);
+  }
+
+  async loadAccount(accountId: string): Promise<HydratedTradingAccount | null> {
+    const snapshot = await this.#load(accountId);
+    return snapshot.accounts[0] ?? null;
+  }
+
+  async #load(accountId: string | null): Promise<EngineHydrationSnapshot> {
     return withTransaction(this.database.pool, async (transaction) => {
       await transaction.query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY", []);
       const accountsResult = await transaction.query<AccountRow>(
-        `SELECT id, user_id, public_account_id, purpose, status, currency, starting_balance, balance,
-                equity_snapshot, floating_pnl_snapshot, realized_pnl_snapshot,
-                used_margin_snapshot, rule_snapshot, rule_snapshot_version, version
-           FROM trading_accounts
-          WHERE status IN ('ACTIVE', 'LOCKED', 'BREACH_PROCESSING')
-          ORDER BY id`,
-        [],
+        `SELECT account.id,account.user_id,account.public_account_id,account.purpose,
+                account.status,account.currency,account.starting_balance,account.balance,
+                account.equity_snapshot,account.floating_pnl_snapshot,
+                account.realized_pnl_snapshot,account.used_margin_snapshot,
+                account.rule_snapshot,account.rule_snapshot_version,account.version,
+                active_rule.rule_version AS active_rule_version,
+                active_rule.daily_loss_percent::text AS active_daily_loss_percent,
+                active_rule.overall_loss_percent::text AS active_overall_loss_percent
+           FROM trading_accounts account
+           LEFT JOIN LATERAL (
+             SELECT version.rule_version,version.daily_loss_percent,version.overall_loss_percent
+               FROM challenge_phase_attempts attempt
+               JOIN challenge_phases phase ON phase.id=attempt.challenge_phase_id
+               JOIN challenges challenge ON challenge.id=phase.challenge_id
+               JOIN challenge_model_rule_versions version
+                 ON version.model_id=challenge.challenge_model_id
+                AND version.status='ACTIVE' AND version.effective_at <= CURRENT_TIMESTAMP
+              WHERE attempt.trading_account_id=account.id AND account.purpose='CHALLENGE'
+              ORDER BY version.rule_version DESC
+              LIMIT 1
+           ) active_rule ON TRUE
+          WHERE account.status IN ('ACTIVE', 'LOCKED', 'BREACH_PROCESSING')
+            AND ($1::uuid IS NULL OR account.id=$1)
+          ORDER BY account.id`,
+        [accountId],
       );
       const accountIds = accountsResult.rows.map((row) => row.id);
       if (accountIds.length === 0) {
@@ -185,6 +215,25 @@ export class PostgresEngineHydrationRepository implements EngineHydrationReposit
       const accounts = accountsResult.rows.map((row): HydratedTradingAccount => {
         const daily = dailyRisk.get(row.id);
         const drawdownState = drawdown.get(row.id);
+        if (
+          row.active_rule_version !== null &&
+          (row.active_daily_loss_percent === null || row.active_overall_loss_percent === null)
+        ) {
+          throw new Error(`Active challenge rule is incomplete for account ${row.id}`);
+        }
+        const ruleSnapshot =
+          row.active_rule_version === null
+            ? row.rule_snapshot
+            : Object.freeze({
+                ...(typeof row.rule_snapshot === "object" &&
+                row.rule_snapshot !== null &&
+                !Array.isArray(row.rule_snapshot)
+                  ? row.rule_snapshot
+                  : {}),
+                ruleVersion: row.active_rule_version,
+                dailyLossPercent: row.active_daily_loss_percent,
+                overallLossPercent: row.active_overall_loss_percent,
+              });
         return Object.freeze({
           id: row.id,
           userId: row.user_id,
@@ -205,8 +254,8 @@ export class PostgresEngineHydrationRepository implements EngineHydrationReposit
           ),
           riskAvailability: "UNAVAILABLE",
           riskAsOf: null,
-          ruleSnapshot: row.rule_snapshot,
-          ruleSnapshotVersion: row.rule_snapshot_version,
+          ruleSnapshot,
+          ruleSnapshotVersion: row.active_rule_version ?? row.rule_snapshot_version,
           version: BigInt(row.version),
           nextEventSequence: (sequences.get(row.id) ?? 0n) + 1n,
           positions: Object.freeze(

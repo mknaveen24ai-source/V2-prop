@@ -6,34 +6,40 @@ import type { EconomicCalendarPersistence, EconomicCalendarProvider } from "./po
 export class PostgresEconomicCalendarPersistence implements EconomicCalendarPersistence {
   constructor(private readonly database: DatabaseClient) {}
   async upsert(events: readonly NormalizedEconomicEvent[], observedAt: Date): Promise<number> {
-    let changed = 0;
-    for (const event of events) {
-      const result = await this.database.query(
-        `INSERT INTO economic_events
+    if (events.length === 0) return 0;
+    const result = await this.database.query(
+      `INSERT INTO economic_events
            (id,provider,provider_event_id,title,currency,impact,scheduled_at,status,
             source_payload_hash,created_at,updated_at)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$10)
+         SELECT incoming.id,incoming.provider,incoming.provider_event_id,incoming.title,
+                incoming.currency,incoming.impact,incoming.scheduled_at,incoming.status,
+                incoming.source_payload_hash,$10,$10
+           FROM UNNEST(
+             $1::uuid[],$2::text[],$3::text[],$4::text[],$5::text[],$6::text[],
+             $7::timestamptz[],$8::text[],$9::text[]
+           ) AS incoming(
+             id,provider,provider_event_id,title,currency,impact,scheduled_at,status,
+             source_payload_hash
+           )
          ON CONFLICT (provider,provider_event_id) DO UPDATE
              SET title=EXCLUDED.title,currency=EXCLUDED.currency,impact=EXCLUDED.impact,
                  scheduled_at=EXCLUDED.scheduled_at,status=EXCLUDED.status,
                  source_payload_hash=EXCLUDED.source_payload_hash,updated_at=EXCLUDED.updated_at
            WHERE economic_events.source_payload_hash<>EXCLUDED.source_payload_hash`,
-        [
-          randomUUID(),
-          event.provider,
-          event.providerEventId,
-          event.title,
-          event.currency,
-          event.impact,
-          event.scheduledAt,
-          event.status,
-          event.sourcePayloadHash,
-          observedAt,
-        ],
-      );
-      changed += result.rowCount ?? 0;
-    }
-    return changed;
+      [
+        events.map(() => randomUUID()),
+        events.map((event) => event.provider),
+        events.map((event) => event.providerEventId),
+        events.map((event) => event.title),
+        events.map((event) => event.currency),
+        events.map((event) => event.impact),
+        events.map((event) => event.scheduledAt),
+        events.map((event) => event.status),
+        events.map((event) => event.sourcePayloadHash),
+        observedAt,
+      ],
+    );
+    return result.rowCount ?? 0;
   }
 }
 

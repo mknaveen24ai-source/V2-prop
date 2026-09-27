@@ -13,13 +13,26 @@ interface AdvisoryConnection {
     text: string,
     parameters: readonly unknown[],
   ): Promise<{ readonly rows: Row[] }>;
-  release(): void;
+  on(event: "error", handler: (error: Error) => void): void;
+  off(event: "error", handler: (error: Error) => void): void;
+  release(error?: Error): void;
 }
 
 export class PostgresSingleEngineOwnership {
   #connection: AdvisoryConnection | null = null;
+  readonly #lossHandlers = new Set<(error: unknown) => void>();
+  #connectionErrorHandler: ((error: Error) => void) | undefined;
+  #heartbeatTimer: ReturnType<typeof setInterval> | undefined;
+  #heartbeatInFlight = false;
 
-  constructor(private readonly database: DatabaseClient) {}
+  constructor(
+    private readonly database: DatabaseClient,
+    private readonly heartbeatMilliseconds = 1_000,
+  ) {
+    if (!Number.isSafeInteger(heartbeatMilliseconds) || heartbeatMilliseconds < 250) {
+      throw new RangeError("Engine ownership heartbeat must be at least 250 milliseconds");
+    }
+  }
 
   async acquire(): Promise<boolean> {
     if (this.#connection !== null) return true;
@@ -37,6 +50,22 @@ export class PostgresSingleEngineOwnership {
         return false;
       }
       this.#connection = connection;
+      const errorHandler = (error: Error) => {
+        if (this.#connection !== connection) return;
+        this.#connection = null;
+        this.#connectionErrorHandler = undefined;
+        if (this.#heartbeatTimer !== undefined) clearInterval(this.#heartbeatTimer);
+        this.#heartbeatTimer = undefined;
+        for (const handler of this.#lossHandlers) handler(error);
+        connection.release(error);
+      };
+      this.#connectionErrorHandler = errorHandler;
+      connection.on("error", errorHandler);
+      this.#heartbeatTimer = setInterval(
+        () => void this.#heartbeat(connection),
+        this.heartbeatMilliseconds,
+      );
+      this.#heartbeatTimer.unref?.();
       return true;
     } catch (error: unknown) {
       connection.release();
@@ -44,10 +73,19 @@ export class PostgresSingleEngineOwnership {
     }
   }
 
+  onLoss(handler: (error: unknown) => void): () => void {
+    this.#lossHandlers.add(handler);
+    return () => this.#lossHandlers.delete(handler);
+  }
+
   async release(): Promise<void> {
     const connection = this.#connection;
     if (connection === null) return;
     this.#connection = null;
+    if (this.#heartbeatTimer !== undefined) clearInterval(this.#heartbeatTimer);
+    this.#heartbeatTimer = undefined;
+    const errorHandler = this.#connectionErrorHandler;
+    this.#connectionErrorHandler = undefined;
     try {
       const result = await connection.query<AdvisoryUnlockRow>(
         `SELECT pg_advisory_unlock(
@@ -60,7 +98,28 @@ export class PostgresSingleEngineOwnership {
         throw new Error("Engine ownership advisory lock was not held by this connection");
       }
     } finally {
+      if (errorHandler !== undefined) connection.off("error", errorHandler);
       connection.release();
+    }
+  }
+
+  async #heartbeat(connection: AdvisoryConnection): Promise<void> {
+    if (this.#connection !== connection || this.#heartbeatInFlight) return;
+    this.#heartbeatInFlight = true;
+    try {
+      await connection.query("SELECT 1", []);
+    } catch (error: unknown) {
+      if (this.#connection !== connection) return;
+      this.#connection = null;
+      if (this.#heartbeatTimer !== undefined) clearInterval(this.#heartbeatTimer);
+      this.#heartbeatTimer = undefined;
+      const handler = this.#connectionErrorHandler;
+      this.#connectionErrorHandler = undefined;
+      if (handler !== undefined) connection.off("error", handler);
+      for (const lossHandler of this.#lossHandlers) lossHandler(error);
+      connection.release(error instanceof Error ? error : new Error("Engine ownership was lost"));
+    } finally {
+      this.#heartbeatInFlight = false;
     }
   }
 }

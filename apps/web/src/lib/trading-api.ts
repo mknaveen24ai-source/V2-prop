@@ -268,8 +268,8 @@ export function parseTradingAccount(value: unknown): TraderTradingAccount {
   const capabilities = record(account["capabilities"]);
   if (
     capabilities["cancelPendingOrder"] !== true ||
-    capabilities["closePosition"] !== false ||
-    capabilities["partialClose"] !== false
+    capabilities["closePosition"] !== true ||
+    capabilities["partialClose"] !== true
   ) {
     throw invalidResponse();
   }
@@ -283,8 +283,8 @@ export function parseTradingAccount(value: unknown): TraderTradingAccount {
     capabilities: Object.freeze({
       orderTypes: parseOrderTypes(capabilities["orderTypes"]),
       cancelPendingOrder: true,
-      closePosition: false,
-      partialClose: false,
+      closePosition: true,
+      partialClose: true,
     }),
   });
 }

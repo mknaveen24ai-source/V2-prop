@@ -14,17 +14,72 @@ function jsonResponse(body: unknown, init: ResponseInit = {}): Response {
 
 const product = {
   id: "77d335d7-2502-43e7-9df9-cba98779e63b",
-  model: "TWO_STEP",
+  model: "PIPZORA_DELTA",
+  modelId: "PIPZORA_DELTA",
+  modelName: "Pipzora Delta",
+  modelNumber: 9,
+  structuralType: "TWO_STEP",
+  stepCount: 2,
   productVersion: 3,
-  accountSize: "16000.00000000",
-  basePrice: "16.00000000",
+  accountSize: "10000.00000000",
+  basePrice: "15.00000000",
   currency: "USD",
+  inventory: {
+    mode: "UNLIMITED",
+    availableQuantity: null,
+    lowStock: false,
+    soldOut: false,
+    reservationDurationMinutes: 10,
+  },
   dailyLossPercent: "2.00000000",
-  maxDrawdownPercent: "4.00000000",
-  phaseDurationDays: 30,
+  overallLossPercent: "4.00000000",
+  consistencyPercent: "20.00000000",
+  durationDays: 30,
+  journeyMinimumTradingDays: 0,
+  qualification: {
+    specialRuleType: "NONE",
+    precisionRequiredScore: null,
+    precisionAveragePlannedRiskPercent: null,
+    precisionMaxBestDayPercent: null,
+    precisionMaxSingleDayLossPercent: null,
+    axisMaxCombinedPlannedRiskPercent: null,
+  },
+  permissions: {
+    eaBotsAllowed: true,
+    scalpingAllowed: true,
+    swingAllowed: true,
+    overnightAllowed: true,
+    weekendAllowed: true,
+    copyTradingAllowed: true,
+    maximumOpenPositions: null,
+  },
+  news: {
+    provider: "FOREX_FACTORY",
+    impact: "HIGH",
+    windowMinutes: 3,
+    strikeLimit: 2,
+  },
   phases: [
-    { phase: 1, profitTargetPercent: "7.50000000" },
-    { phase: 2, profitTargetPercent: "7.50000000" },
+    {
+      phaseNumber: 1,
+      profitTargetPercent: "7.50000000",
+      minimumTradingDays: 0,
+      requiredProfitableDays: 0,
+      requiredGreenDays: 0,
+      qualifyingDayPercent: null,
+      requiredProfitableWeeks: 0,
+      qualifyingWeekPercent: null,
+    },
+    {
+      phaseNumber: 2,
+      profitTargetPercent: "7.50000000",
+      minimumTradingDays: 0,
+      requiredProfitableDays: 0,
+      requiredGreenDays: 0,
+      qualifyingDayPercent: null,
+      requiredProfitableWeeks: 0,
+      qualifyingWeekPercent: null,
+    },
   ],
   active: true,
 } as const;
@@ -113,17 +168,21 @@ describe("public landing", () => {
     const user = userEvent.setup();
     vi.stubGlobal(
       "fetch",
-      vi.fn<typeof fetch>().mockResolvedValue(jsonResponse({ data: [], meta: { requestId: "3" } })),
+      vi
+        .fn<typeof fetch>()
+        .mockResolvedValue(jsonResponse({ data: [product], meta: { requestId: "3" } })),
     );
     renderLanding();
 
     expect(document.documentElement).toHaveAttribute("data-theme", "dark");
+    expect(await screen.findByRole("heading", { name: "Pipzora Delta" })).toBeVisible();
     await user.click(screen.getByRole("button", { name: "Switch to light theme" }));
     expect(document.documentElement).toHaveAttribute("data-theme", "light");
     expect(screen.getByRole("heading", { level: 1 })).toBeVisible();
     expect(
       within(screen.getByRole("banner")).getByRole("link", { name: "PIPZORA home" }),
     ).toBeVisible();
+    expect(screen.getByRole("heading", { name: "Pipzora Delta" })).toBeVisible();
   });
 
   it("shows challenge-product loading state", () => {
@@ -134,24 +193,80 @@ describe("public landing", () => {
   });
 
   it("renders only challenge-product fields returned by the API", async () => {
+    const user = userEvent.setup();
     const fetchSpy = vi
       .fn<typeof fetch>()
       .mockResolvedValue(jsonResponse({ data: [product], meta: { requestId: "4" } }));
     vi.stubGlobal("fetch", fetchSpy);
     renderLanding();
 
-    expect(
-      await screen.findByRole("heading", { level: 3, name: "Two-step challenge" }),
-    ).toBeVisible();
-    expect(screen.getByText("USD 16,000.00000000 account")).toBeVisible();
-    expect(screen.getByText("USD 16.00000000")).toBeVisible();
+    expect(await screen.findByRole("heading", { level: 3, name: "Pipzora Delta" })).toBeVisible();
+    expect(screen.getByText("USD 10,000.00")).toBeVisible();
+    expect(screen.getByText("USD 15.00")).toBeVisible();
+    expect(screen.getByText("Accounts available")).toBeVisible();
+    expect(screen.getByText("10-minute checkout hold.")).toBeVisible();
     expect(screen.getByText("2%", { selector: "dd" })).toBeVisible();
     expect(screen.getByText("4%", { selector: "dd" })).toBeVisible();
-    expect(screen.getAllByText("7.5% target")).toHaveLength(2);
+    expect(screen.getByText("≤ 20%", { selector: "dd" })).toBeVisible();
+    expect(screen.getAllByText("30 days")).toHaveLength(3);
+    expect(screen.getAllByText("7.5%")).toHaveLength(2);
+    expect(screen.getByText("Day-count gate")).toBeVisible();
+    await user.click(screen.getByText("All trading conditions"));
+    expect(
+      screen.getByText(
+        "EA / bots, Scalping, Swing trading, Overnight holding, Weekend holding, Copy trading",
+      ),
+    ).toBeVisible();
+    expect(
+      screen.getByText(/3 min before\/after via Forex Factory; breach after 2 strikes/i),
+    ).toBeVisible();
     expect(fetchSpy).toHaveBeenCalledWith(
       "https://api.example.test/api/v1/challenge-products",
       expect.objectContaining({ credentials: "include", method: "GET" }),
     );
+  });
+
+  it("shows model-specific phase timing and qualification gates", async () => {
+    const vector = {
+      ...product,
+      id: "77d335d7-2502-43e7-9df9-cba98779e632",
+      model: "PIPZORA_VECTOR",
+      modelId: "PIPZORA_VECTOR",
+      modelName: "Pipzora Vector",
+      modelNumber: 3,
+      structuralType: "ONE_STEP",
+      stepCount: 1,
+      consistencyPercent: "25.00000000",
+      durationDays: 45,
+      phases: [
+        {
+          phaseNumber: 1,
+          profitTargetPercent: "8.00000000",
+          minimumTradingDays: 20,
+          requiredProfitableDays: 0,
+          requiredGreenDays: 12,
+          qualifyingDayPercent: "0.30000000",
+          requiredProfitableWeeks: 0,
+          qualifyingWeekPercent: null,
+        },
+      ],
+    } as const;
+    vi.stubGlobal(
+      "fetch",
+      vi
+        .fn<typeof fetch>()
+        .mockResolvedValue(jsonResponse({ data: [vector], meta: { requestId: "rules" } })),
+    );
+    renderLanding();
+
+    const heading = await screen.findByRole("heading", { name: "Pipzora Vector" });
+    const card = heading.closest('[data-slot="card"]');
+    expect(card).not.toBeNull();
+    const rules = within(card as HTMLElement);
+    expect(rules.getByText("≤ 25%", { selector: "dd" })).toBeVisible();
+    expect(rules.getAllByText("45 days")).toHaveLength(2);
+    expect(rules.getByText("20", { selector: "strong" })).toBeVisible();
+    expect(rules.getByText("12 green days at ≥ 0.3%")).toBeVisible();
   });
 
   it("preserves monetary decimal strings beyond JavaScript's safe integer range", async () => {
@@ -172,8 +287,107 @@ describe("public landing", () => {
     );
     renderLanding();
 
-    expect(await screen.findByText("USD 9,007,199,254,740,993.00 account")).toBeVisible();
+    expect(await screen.findByText("USD 9,007,199,254,740,993.00")).toBeVisible();
     expect(screen.getByText("USD 9,007,199,254,740,993.10")).toBeVisible();
+  });
+
+  it("filters live cards by step count and canonical account size", async () => {
+    const user = userEvent.setup();
+    const pulse = {
+      ...product,
+      id: "77d335d7-2502-43e7-9df9-cba98779e631",
+      model: "PIPZORA_PULSE",
+      modelId: "PIPZORA_PULSE",
+      modelName: "Pipzora Pulse",
+      modelNumber: 1,
+      structuralType: "ONE_STEP",
+      stepCount: 1,
+      accountSize: "5000.00000000",
+      basePrice: "10.00000000",
+      phases: [{ phaseNumber: 1, profitTargetPercent: "15.00000000" }],
+    } as const;
+    const ascend = {
+      ...product,
+      id: "77d335d7-2502-43e7-9df9-cba98779e633",
+      model: "PIPZORA_ASCEND",
+      modelId: "PIPZORA_ASCEND",
+      modelName: "Pipzora Ascend",
+      modelNumber: 17,
+      structuralType: "THREE_STEP",
+      stepCount: 3,
+      phases: [
+        { phaseNumber: 1, profitTargetPercent: "6.00000000" },
+        { phaseNumber: 2, profitTargetPercent: "6.00000000" },
+        { phaseNumber: 3, profitTargetPercent: "6.00000000" },
+      ],
+    } as const;
+    vi.stubGlobal(
+      "fetch",
+      vi
+        .fn<typeof fetch>()
+        .mockResolvedValue(
+          jsonResponse({ data: [pulse, product, ascend], meta: { requestId: "filters" } }),
+        ),
+    );
+    renderLanding();
+
+    expect(await screen.findByText("3 of 3 challenge options shown")).toBeVisible();
+    await user.click(screen.getByRole("radio", { name: "1 step" }));
+    expect(screen.getByRole("heading", { name: "Pipzora Pulse" })).toBeVisible();
+    expect(screen.queryByRole("heading", { name: "Pipzora Delta" })).not.toBeInTheDocument();
+    expect(screen.getByText("1 of 3 challenge options shown")).toBeVisible();
+
+    await user.click(screen.getByRole("radio", { name: "All steps" }));
+    await user.click(screen.getByRole("radio", { name: "$10K" }));
+    expect(screen.getByRole("heading", { name: "Pipzora Delta" })).toBeVisible();
+    expect(screen.getByRole("heading", { name: "Pipzora Ascend" })).toBeVisible();
+    expect(screen.queryByRole("heading", { name: "Pipzora Pulse" })).not.toBeInTheDocument();
+    expect(screen.getByText("2 of 3 challenge options shown")).toBeVisible();
+  });
+
+  it("renders backend inventory states and disables unavailable cards", async () => {
+    const limited = {
+      ...product,
+      id: "77d335d7-2502-43e7-9df9-cba98779e634",
+      modelName: "Pipzora Delta Limited",
+      inventory: {
+        mode: "LIMITED",
+        availableQuantity: 3,
+        lowStock: true,
+        soldOut: false,
+        reservationDurationMinutes: 10,
+      },
+    } as const;
+    const soldOut = {
+      ...product,
+      id: "77d335d7-2502-43e7-9df9-cba98779e635",
+      modelName: "Pipzora Delta Sold Out",
+      inventory: {
+        mode: "LIMITED",
+        availableQuantity: 0,
+        lowStock: false,
+        soldOut: true,
+        reservationDurationMinutes: 10,
+      },
+    } as const;
+    vi.stubGlobal(
+      "fetch",
+      vi
+        .fn<typeof fetch>()
+        .mockResolvedValue(
+          jsonResponse({ data: [limited, soldOut], meta: { requestId: "inventory" } }),
+        ),
+    );
+    renderLanding();
+
+    expect(await screen.findByText("Only 3 left")).toBeVisible();
+    const soldOutHeading = screen.getByRole("heading", { name: "Pipzora Delta Sold Out" });
+    const soldOutCard = soldOutHeading.closest('[data-slot="card"]');
+    expect(soldOutCard).not.toBeNull();
+    expect(within(soldOutCard as HTMLElement).getByText("Sold out")).toBeVisible();
+    expect(
+      within(soldOutCard as HTMLElement).getByRole("button", { name: "Not available" }),
+    ).toBeDisabled();
   });
 
   it("renders a neutral empty catalog", async () => {

@@ -17,6 +17,15 @@ interface AccountStatusRow extends QueryResultRow {
 interface ReevaluationPayload {
   readonly tradingAccountId: string;
   readonly ruleVersion: number;
+  readonly ruleVersionId: string | null;
+  readonly dailyLossPercent: string | null;
+  readonly overallLossPercent: string | null;
+}
+
+interface RuleRow extends QueryResultRow {
+  readonly rule_version: number;
+  readonly daily_loss_percent: string;
+  readonly overall_loss_percent: string;
 }
 
 export interface ChallengeRuleReevaluationPollResult {
@@ -35,13 +44,19 @@ function payload(value: unknown): ReevaluationPayload {
     row["tradingAccountId"].length === 0 ||
     typeof row["ruleVersion"] !== "number" ||
     !Number.isSafeInteger(row["ruleVersion"]) ||
-    row["ruleVersion"] < 1
+    row["ruleVersion"] < 1 ||
+    (row["ruleVersionId"] !== undefined && typeof row["ruleVersionId"] !== "string") ||
+    (row["dailyLossPercent"] !== undefined && typeof row["dailyLossPercent"] !== "string") ||
+    (row["overallLossPercent"] !== undefined && typeof row["overallLossPercent"] !== "string")
   ) {
     throw new TypeError("Challenge rule reevaluation payload is invalid");
   }
   return {
     tradingAccountId: row["tradingAccountId"],
     ruleVersion: row["ruleVersion"],
+    ruleVersionId: row["ruleVersionId"] ?? null,
+    dailyLossPercent: row["dailyLossPercent"] ?? null,
+    overallLossPercent: row["overallLossPercent"] ?? null,
   };
 }
 
@@ -143,10 +158,8 @@ export class ChallengeRuleReevaluationService {
             throw new Error("Active account is absent from Engine hot state");
           }
         } else {
-          await this.risk.reevaluateAccountForPublishedRule(
-            input.tradingAccountId,
-            input.ruleVersion,
-          );
+          const rule = await this.#publishedRule(input);
+          await this.risk.reevaluateAccountForPublishedRule(input.tradingAccountId, rule);
         }
         const finished = await this.database.query(
           `UPDATE outbox_messages
@@ -171,5 +184,31 @@ export class ChallengeRuleReevaluationService {
       }
     }
     return Object.freeze({ claimed: jobs.length, completed, deferred });
+  }
+
+  async #publishedRule(input: ReevaluationPayload) {
+    if (input.dailyLossPercent !== null && input.overallLossPercent !== null) {
+      return Object.freeze({
+        ruleVersion: input.ruleVersion,
+        dailyLossPercent: input.dailyLossPercent,
+        overallLossPercent: input.overallLossPercent,
+      });
+    }
+    if (input.ruleVersionId === null) {
+      throw new TypeError("Published challenge rule values are absent from reevaluation payload");
+    }
+    const result = await this.database.query<RuleRow>(
+      `SELECT rule_version,daily_loss_percent::text,overall_loss_percent::text
+         FROM challenge_model_rule_versions
+        WHERE id=$1 AND rule_version=$2`,
+      [input.ruleVersionId, input.ruleVersion],
+    );
+    const row = result.rows[0];
+    if (row === undefined) throw new Error("Published challenge rule is unavailable");
+    return Object.freeze({
+      ruleVersion: row.rule_version,
+      dailyLossPercent: row.daily_loss_percent,
+      overallLossPercent: row.overall_loss_percent,
+    });
   }
 }

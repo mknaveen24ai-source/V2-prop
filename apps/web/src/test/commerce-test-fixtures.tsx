@@ -7,6 +7,7 @@ import { ThemeProvider } from "@propfirm/ui/theme";
 import { ChallengeCatalogRoute } from "../routes/challenge-catalog-route";
 import { ChallengeCheckoutRoute } from "../routes/challenge-checkout-route";
 import { PaymentStatusRoute } from "../routes/payment-status-route";
+import { FundedRoute } from "../routes/funded-route";
 
 export const PRODUCT_ID = "77d335d7-2502-43e7-9df9-cba98779e63b";
 export const CHECKOUT_ID = "36000000-0000-4000-8000-00000000000a";
@@ -162,6 +163,7 @@ function CommerceRoutes(): ReactElement {
       <Route path="/app/challenges" element={<ChallengeCatalogRoute />} />
       <Route path="/app/challenges/:productId/checkout" element={<ChallengeCheckoutRoute />} />
       <Route path="/app/checkouts/:checkoutId" element={<PaymentStatusRoute />} />
+      <Route path="/app/funded" element={<FundedRoute />} />
       <Route path="/login" element={<h1>Login destination</h1>} />
       <Route path="/" element={<h1 id="support">Support destination</h1>} />
     </Routes>

@@ -131,6 +131,7 @@ export function FundedRoute() {
           <div className="grid gap-5 xl:grid-cols-2">
             {state.accounts.map((account) => {
               const payout = state.eligibility[account.fundedAccountId];
+              const payoutExplanationId = `payout-unavailable-${account.fundedAccountId}`;
               return (
                 <Card key={account.fundedAccountId} className="border-border-strong">
                   <CardHeader>
@@ -206,9 +207,14 @@ export function FundedRoute() {
                         </Link>
                       </Button>
                     ) : (
-                      <Button type="button" disabled>
-                        Open payout workspace
-                      </Button>
+                      <div className="flex flex-col items-start gap-2">
+                        <Button type="button" aria-describedby={payoutExplanationId} disabled>
+                          Open payout workspace
+                        </Button>
+                        <p id={payoutExplanationId} className="text-caption text-muted-foreground">
+                          Payout workspace becomes available when this account is eligible.
+                        </p>
+                      </div>
                     )}
                     {account.tradingAccountId === null ? null : (
                       <Button asChild variant="outline">

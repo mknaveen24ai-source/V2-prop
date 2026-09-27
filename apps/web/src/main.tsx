@@ -4,6 +4,7 @@ import { BrowserRouter } from "react-router-dom";
 import { ThemeProvider } from "@propfirm/ui/theme";
 import { TooltipProvider } from "@propfirm/ui/components/tooltip";
 import { App } from "./app/app";
+import { AppErrorBoundary } from "./components/app-error-boundary";
 import "./styles/app.css";
 
 const rootElement = document.getElementById("root");
@@ -13,13 +14,15 @@ if (rootElement === null) {
 }
 
 createRoot(rootElement).render(
-  <StrictMode>
-    <ThemeProvider>
-      <TooltipProvider>
-        <BrowserRouter>
-          <App />
-        </BrowserRouter>
-      </TooltipProvider>
-    </ThemeProvider>
-  </StrictMode>,
+  <AppErrorBoundary>
+    <StrictMode>
+      <ThemeProvider>
+        <TooltipProvider>
+          <BrowserRouter>
+            <App />
+          </BrowserRouter>
+        </TooltipProvider>
+      </ThemeProvider>
+    </StrictMode>
+  </AppErrorBoundary>,
 );

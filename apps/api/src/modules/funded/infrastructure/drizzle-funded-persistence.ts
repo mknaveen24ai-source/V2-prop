@@ -1126,6 +1126,7 @@ async function submitScalingReviewInTransaction(
     account.id,
     {
       fundedAccountId: account.id,
+      tradingAccountId: activeInstance.trading_account_id,
       reviewId: plan.reviewId,
       generationId: resultingGenerationId,
       previousGenerationId: generation.id,

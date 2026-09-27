@@ -390,6 +390,8 @@ export class DrizzleProductAdministration {
               challengeModelId: modelId,
               ruleVersionId: nextId,
               ruleVersion: nextVersion,
+              dailyLossPercent: nextSnapshot.dailyLossPercent,
+              overallLossPercent: nextSnapshot.overallLossPercent,
               effectiveAt: effectiveAt.toISOString(),
             }),
             effectiveAt,

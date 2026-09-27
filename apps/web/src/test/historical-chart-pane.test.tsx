@@ -54,7 +54,7 @@ describe("historical chart polling", () => {
     const onError = vi.fn();
     render(<HistoricalChartPane symbol="EURUSD" interval="1h" onError={onError} />);
     await settle();
-    expect(mocks.getHistoricalBars.mock.calls[0]?.[2]).toBe(300);
+    expect(mocks.getHistoricalBars.mock.calls[0]?.[2]).toBe(1000);
     await act(async () => {
       await vi.advanceTimersByTimeAsync(10_000);
     });
@@ -78,7 +78,7 @@ describe("historical chart polling", () => {
     await act(async () => {
       await vi.advanceTimersByTimeAsync(1);
     });
-    expect(mocks.getHistoricalBars.mock.calls[4]?.[2]).toBe(300);
+    expect(mocks.getHistoricalBars.mock.calls[4]?.[2]).toBe(1000);
     expect(onError).not.toHaveBeenCalled();
   });
 

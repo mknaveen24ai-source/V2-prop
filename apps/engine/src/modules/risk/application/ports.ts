@@ -15,11 +15,6 @@ export interface ActiveChallengeRule {
   readonly overallLossPercent: string;
 }
 
-export interface ActiveChallengeRuleProvider {
-  current(account: HydratedTradingAccount): Promise<ActiveChallengeRule>;
-  invalidate(accountId?: string): void;
-}
-
 export interface AuthoritativeBrokerDayBoundarySnapshot {
   readonly eodBalance: string;
   readonly eodEquity: string;
@@ -287,6 +282,7 @@ export interface LiveRiskHotStatePort {
     accountId: string,
     state: HydratedDrawdownState,
   ): HydratedTradingAccount;
+  updateAccountRuleSnapshot(accountId: string, rule: ActiveChallengeRule): HydratedTradingAccount;
   updateAccountStatus(
     accountId: string,
     status: EngineOwnedAccountStatus,
@@ -329,7 +325,6 @@ export interface LiveRiskServiceDependencies {
   readonly competitionRisk?: CompetitionRiskPort;
   readonly clock: Clock;
   readonly createId: () => string;
-  readonly activeRules?: ActiveChallengeRuleProvider;
   readonly concurrency?: number;
   readonly maximumDeferredEvaluations?: number;
 }

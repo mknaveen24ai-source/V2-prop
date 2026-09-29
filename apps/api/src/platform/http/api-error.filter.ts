@@ -16,6 +16,74 @@ function stableCode(value: unknown): string | null {
   return typeof value === "string" && /^[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)*$/.test(value) ? value : null;
 }
 
+const PUBLIC_CODE_PREFIXES = [
+  "ACCOUNT_",
+  "ADMIN_",
+  "AFFILIATE_",
+  "AUTH_",
+  "AUTHENTICATION_",
+  "BREAK_GLASS_",
+  "CHALLENGE_",
+  "CHECKOUT_",
+  "COMPETITION_",
+  "COUPON_",
+  "CSRF_",
+  "EMAIL_",
+  "ENGINE_",
+  "FEED_",
+  "FUNDED_",
+  "IDEMPOTENCY_",
+  "INTERNAL_AUTHENTICATION_",
+  "INVENTORY_",
+  "JWT_",
+  "KYC_",
+  "NEWS_",
+  "ORDER_",
+  "ORIGIN_",
+  "PASSWORD_",
+  "PAYMENT_",
+  "PAYOUT_",
+  "PERMISSION_",
+  "POSITION_",
+  "PROVIDER_",
+  "RATE_",
+  "REALTIME_",
+  "RECONCILIATION_",
+  "REGISTRATION_",
+  "REQUEST_",
+  "SECURITY_COORDINATION_",
+  "SERVICE_",
+  "SESSION_",
+  "SUPPORT_",
+  "SYMBOL_",
+  "TOKEN_",
+  "TRADING_",
+  "USER_",
+  "VALIDATION_",
+] as const;
+
+function isKnownPublicCode(code: string): boolean {
+  return PUBLIC_CODE_PREFIXES.some((prefix) => code.startsWith(prefix));
+}
+
+function systemException(code: string) {
+  if (code === "ETIMEDOUT") {
+    return {
+      status: HttpStatus.GATEWAY_TIMEOUT,
+      code: "DEPENDENCY_TIMEOUT",
+      message: "A required dependency timed out",
+    } as const;
+  }
+  if (code === "ECONNREFUSED" || code === "ENOTFOUND") {
+    return {
+      status: HttpStatus.SERVICE_UNAVAILABLE,
+      code: "DEPENDENCY_UNAVAILABLE",
+      message: "A required dependency is unavailable",
+    } as const;
+  }
+  return null;
+}
+
 function statusForCode(code: string): number {
   if (code === "RATE_LIMITED") return HttpStatus.TOO_MANY_REQUESTS;
   if (code === "PROVIDER_TIMEOUT") return HttpStatus.GATEWAY_TIMEOUT;
@@ -69,9 +137,24 @@ function publicException(
     const response = error.getResponse();
     if (typeof response === "object" && response !== null && !Array.isArray(response)) {
       const row = response as Record<string, unknown>;
+      const code = stableCode(row["code"]);
+      if (code === null) {
+        return {
+          status: error.getStatus(),
+          code: "REQUEST_FAILED",
+          message: "Request failed",
+        };
+      }
+      if (!isKnownPublicCode(code)) {
+        return {
+          status: error.getStatus() >= 500 ? error.getStatus() : HttpStatus.INTERNAL_SERVER_ERROR,
+          code: "INTERNAL_ERROR",
+          message: "An unexpected error occurred",
+        };
+      }
       return {
         status: error.getStatus(),
-        code: stableCode(row["code"]) ?? "REQUEST_FAILED",
+        code,
         message: typeof row["message"] === "string" ? row["message"] : "Request failed",
         ...(row["details"] === undefined ? {} : { details: row["details"] }),
       };
@@ -81,6 +164,15 @@ function publicException(
   if (typeof error === "object" && error !== null && "code" in error) {
     const code = stableCode((error as { code?: unknown }).code);
     if (code !== null) {
+      const system = systemException(code);
+      if (system !== null) return system;
+      if (!isKnownPublicCode(code)) {
+        return {
+          status: HttpStatus.INTERNAL_SERVER_ERROR,
+          code: "INTERNAL_ERROR",
+          message: "An unexpected error occurred",
+        };
+      }
       return {
         status: statusForCode(code),
         code,
@@ -90,7 +182,7 @@ function publicException(
   }
   if (error instanceof Error) {
     const code = stableCode(error.message);
-    if (code !== null) {
+    if (code !== null && isKnownPublicCode(code)) {
       return { status: statusForCode(code), code, message: "Request could not be completed" };
     }
   }

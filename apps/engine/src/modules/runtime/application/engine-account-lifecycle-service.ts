@@ -11,7 +11,12 @@ interface LifecycleJobRow extends QueryResultRow {
     | "ChallengeFailed"
     | "FundedFailed"
     | "UniversalFundedFailed"
-    | "UniversalFundedInactivityFailed";
+    | "UniversalFundedInactivityFailed"
+    | "ChallengePhaseReviewRequested"
+    | "UniversalPayoutRequested"
+    | "UniversalPayoutREJECTED"
+    | "UniversalPayoutCANCELLED"
+    | "UniversalPayoutPaid";
   readonly payload: unknown;
   readonly attempt_count: number;
 }
@@ -47,6 +52,14 @@ function errorCode(error: unknown): string {
 const ACTIVATION_EVENTS = new Set<LifecycleJobRow["event_type"]>([
   "ChallengePhaseActivated",
   "FundedAccountActivated",
+]);
+
+const ACCOUNT_REHYDRATION_EVENTS = new Set<LifecycleJobRow["event_type"]>([
+  "ChallengePhaseReviewRequested",
+  "UniversalPayoutRequested",
+  "UniversalPayoutREJECTED",
+  "UniversalPayoutCANCELLED",
+  "UniversalPayoutPaid",
 ]);
 
 /** Synchronizes durable activation/removal events without waiting for an Engine restart. */
@@ -104,7 +117,9 @@ export class EngineAccountLifecycleService {
            FROM outbox_messages
           WHERE event_type IN (
             'ChallengePhaseActivated','FundedAccountActivated','ChallengeFailed','FundedFailed',
-            'UniversalFundedFailed','UniversalFundedInactivityFailed'
+            'UniversalFundedFailed','UniversalFundedInactivityFailed',
+            'ChallengePhaseReviewRequested','UniversalPayoutRequested','UniversalPayoutREJECTED',
+            'UniversalPayoutCANCELLED','UniversalPayoutPaid'
           )
             AND published_at IS NULL AND available_at <= $1
             AND (locked_at IS NULL OR locked_at < $1::timestamptz - interval '1 minute')
@@ -131,7 +146,14 @@ export class EngineAccountLifecycleService {
     for (const job of jobs) {
       try {
         const accountId = await this.#accountId(job);
-        if (ACTIVATION_EVENTS.has(job.event_type)) {
+        if (ACCOUNT_REHYDRATION_EVENTS.has(job.event_type)) {
+          const account = await this.hydration.loadAccount(accountId);
+          if (account === null) {
+            if (await this.runtime.removeHydratedAccount(accountId)) removed += 1;
+          } else if (await this.runtime.synchronizeHydratedAccount(account)) {
+            added += 1;
+          }
+        } else if (ACTIVATION_EVENTS.has(job.event_type)) {
           const account = await this.hydration.loadAccount(accountId);
           if (account !== null && (await this.runtime.addHydratedAccount(account))) added += 1;
         } else {
@@ -168,10 +190,29 @@ export class EngineAccountLifecycleService {
   async #accountId(job: LifecycleJobRow): Promise<string> {
     const payload = record(job.payload);
     if (typeof payload["tradingAccountId"] === "string") return payload["tradingAccountId"];
-    if (job.event_type === "ChallengePhaseActivated" && typeof payload["attemptId"] === "string") {
+    if (
+      (job.event_type === "ChallengePhaseActivated" ||
+        job.event_type === "ChallengePhaseReviewRequested") &&
+      typeof payload["attemptId"] === "string"
+    ) {
       const result = await this.database.query<AccountIdRow>(
         "SELECT trading_account_id FROM challenge_phase_attempts WHERE id=$1",
         [payload["attemptId"]],
+      );
+      const accountId = result.rows[0]?.trading_account_id;
+      if (accountId !== undefined) return accountId;
+    }
+    if (
+      job.event_type.startsWith("UniversalPayout") &&
+      typeof payload["fundedAccountId"] === "string"
+    ) {
+      const result = await this.database.query<AccountIdRow>(
+        `SELECT trading_account_id
+           FROM funded_account_instances
+          WHERE funded_account_id=$1 AND status='ACTIVE'
+          ORDER BY instance_number DESC
+          LIMIT 1`,
+        [payload["fundedAccountId"]],
       );
       const accountId = result.rows[0]?.trading_account_id;
       if (accountId !== undefined) return accountId;

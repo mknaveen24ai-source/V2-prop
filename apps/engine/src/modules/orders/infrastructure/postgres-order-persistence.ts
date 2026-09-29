@@ -46,6 +46,14 @@ export class GlobalOrderHaltError extends Error {
   override readonly name = "GlobalOrderHaltError";
 }
 
+export class AccountTradingAuthorityError extends Error {
+  override readonly name = "AccountTradingAuthorityError";
+
+  constructor(readonly reason: "NOT_ACTIVE" | "STALE_VERSION") {
+    super("Durable trading-account authority rejected new risk");
+  }
+}
+
 function mapOrder(row: OrderRow): OrderRecord {
   return Object.freeze({
     id: row.id,
@@ -118,6 +126,23 @@ export class PostgresOrderPersistence
         );
         if (previous !== undefined)
           return Object.freeze({ outcome: "REPLAY" as const, order: previous });
+        const authority = await transaction.query<
+          { status: string; version: string } & QueryResultRow
+        >(
+          `SELECT status,version::text
+             FROM trading_accounts
+            WHERE id=$1
+            FOR SHARE`,
+          [input.command.accountId],
+        );
+        const account = authority.rows[0];
+        if (account === undefined) throw new Error("Trading account authority row is missing");
+        if (account.status !== "ACTIVE") {
+          throw new AccountTradingAuthorityError("NOT_ACTIVE");
+        }
+        if (BigInt(account.version) !== input.expectedAccountVersion) {
+          throw new AccountTradingAuthorityError("STALE_VERSION");
+        }
         const halt = await transaction.query<{ halted: boolean } & QueryResultRow>(
           "SELECT halted FROM global_order_halt WHERE id=1 FOR SHARE",
           [],
@@ -163,7 +188,9 @@ export class PostgresOrderPersistence
         return Object.freeze({ outcome: "REPLAY", order: replay });
       });
     } catch (error: unknown) {
-      if (error instanceof GlobalOrderHaltError) throw error;
+      if (error instanceof GlobalOrderHaltError || error instanceof AccountTradingAuthorityError) {
+        throw error;
+      }
       throw new OrderPersistenceFailure("Unable to durably create or replay order");
     }
   }
@@ -264,6 +291,22 @@ export class PostgresOrderPersistence
     }
     try {
       return await withTransaction(this.database.pool, async (transaction) => {
+        const authority = await transaction.query<
+          { status: string; version: string } & QueryResultRow
+        >(
+          `SELECT status,version::text
+             FROM trading_accounts
+            WHERE id=$1
+            FOR SHARE`,
+          [input.accountId],
+        );
+        const account = authority.rows[0];
+        if (account === undefined || account.status !== "ACTIVE") {
+          return Object.freeze({ outcome: "ACCOUNT_INACTIVE" as const });
+        }
+        if (BigInt(account.version) !== input.expectedAccountVersion) {
+          return Object.freeze({ outcome: "ACCOUNT_STATE_STALE" as const });
+        }
         const selected = await transaction.query<OrderRow>(
           `SELECT ${ORDER_COLUMNS}
              FROM orders

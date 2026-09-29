@@ -263,6 +263,105 @@ describe("Day 31 order persistence against PostgreSQL", () => {
     }
   });
 
+  it.each(["PAYOUT_ACTIVE", "CHALLENGE_ADMIN_REVIEW"] as const)(
+    "rejects an immediate new order once the durable %s lock wins the account-row race",
+    async (lockReason) => {
+      const { runtime, service } = await startedService();
+      const transaction = await testDatabase.client.pool.connect();
+      try {
+        await transaction.query("BEGIN");
+        await transaction.query(
+          `UPDATE trading_accounts
+              SET status='LOCKED',lock_reason=$2,version=version+1,updated_at=$3
+            WHERE id=$1 AND status='ACTIVE'`,
+          [accountId, lockReason, NOW],
+        );
+        const attemptedOrder = service.place(
+          command(accountId, { clientCommandId: `lock-race-${lockReason}` }),
+        );
+        await transaction.query("COMMIT");
+
+        await expect(attemptedOrder).rejects.toMatchObject({ code: "ACCOUNT_LOCKED" });
+        const count = await testDatabase.client.query<{ count: string }>(
+          "SELECT COUNT(*)::text AS count FROM orders WHERE trading_account_id=$1",
+          [accountId],
+        );
+        expect(count.rows[0]?.count).toBe("0");
+        expect(runtime.hotState?.requireAccount(accountId).status).toBe("ACTIVE");
+      } finally {
+        if (!transaction.release) throw new Error("Database transaction cannot be released");
+        transaction.release();
+        await runtime.stop();
+      }
+    },
+  );
+
+  it("blocks stale pre-payout hot state until the post-payout account is rehydrated", async () => {
+    await testDatabase.client.query(
+      `UPDATE trading_accounts
+          SET balance='100500',equity_snapshot='100500'
+        WHERE id=$1`,
+      [accountId],
+    );
+    const { runtime, service } = await startedService();
+    try {
+      expect(runtime.hotState?.requireAccount(accountId).balance).toBe("100500.00000000");
+      await testDatabase.client.query(
+        `UPDATE trading_accounts
+            SET balance='100000',equity_snapshot='100000',status='ACTIVE',lock_reason=NULL,
+                version=version+2,updated_at=$2
+          WHERE id=$1`,
+        [accountId, NOW],
+      );
+
+      await expect(
+        service.place(command(accountId, { clientCommandId: "stale-after-payout" })),
+      ).rejects.toMatchObject({ code: "ENGINE_UNAVAILABLE" });
+      expect(runtime.hotState?.requireAccount(accountId).balance).toBe("100500.00000000");
+
+      const authoritative = await new PostgresEngineHydrationRepository(
+        testDatabase.client,
+      ).loadAccount(accountId);
+      if (authoritative === null) throw new Error("Post-payout account was not hydratable");
+      await expect(runtime.synchronizeHydratedAccount(authoritative)).resolves.toBe(true);
+      expect(runtime.hotState?.requireAccount(accountId)).toMatchObject({
+        balance: "100000.00000000",
+        equitySnapshot: "100000.00000000",
+        status: "ACTIVE",
+        version: 2n,
+      });
+      await expect(
+        service.place(command(accountId, { clientCommandId: "fresh-after-payout" })),
+      ).resolves.toMatchObject({ status: "ACCEPTED" });
+    } finally {
+      await runtime.stop();
+    }
+  });
+
+  it("hydrates a durable review lock after an Engine restart", async () => {
+    const initial = await startedService();
+    await initial.runtime.stop();
+    await testDatabase.client.query(
+      `UPDATE trading_accounts
+          SET status='LOCKED',lock_reason='CHALLENGE_ADMIN_REVIEW',version=version+1,updated_at=$2
+        WHERE id=$1`,
+      [accountId, NOW],
+    );
+
+    const restarted = await startedService();
+    try {
+      expect(restarted.runtime.hotState?.requireAccount(accountId)).toMatchObject({
+        status: "LOCKED",
+        version: 1n,
+      });
+      await expect(
+        restarted.service.place(command(accountId, { clientCommandId: "restart-locked" })),
+      ).rejects.toMatchObject({ code: "ACCOUNT_LOCKED" });
+    } finally {
+      await restarted.runtime.stop();
+    }
+  });
+
   it("replays an identical concurrent command once and rejects conflicting payload reuse", async () => {
     const { runtime, service } = await startedService();
     try {
@@ -378,6 +477,7 @@ describe("Day 31 order persistence against PostgreSQL", () => {
         stopLoss: null,
         takeProfit: null,
       },
+      expectedAccountVersion: 0n,
       status: "PENDING" as const,
       createdAt: NOW,
     };
@@ -430,6 +530,7 @@ describe("Day 31 order persistence against PostgreSQL", () => {
         stopLoss: null,
         takeProfit: null,
       },
+      expectedAccountVersion: 0n,
       status: "PENDING",
       createdAt: NOW,
     });
@@ -437,6 +538,7 @@ describe("Day 31 order persistence against PostgreSQL", () => {
       accountId,
       orderId: created.order.id,
       expectedVersion: 0n,
+      expectedAccountVersion: 0n,
       triggeredAt: NOW,
     };
     await expect(persistence.triggerPending(input)).resolves.toMatchObject({
@@ -470,6 +572,7 @@ describe("Day 31 order persistence against PostgreSQL", () => {
         stopLoss: null,
         takeProfit: null,
       },
+      expectedAccountVersion: 0n,
       status: "PENDING",
       createdAt: NOW,
     });
@@ -478,6 +581,7 @@ describe("Day 31 order persistence against PostgreSQL", () => {
         accountId,
         orderId: created.order.id,
         expectedVersion: 0n,
+        expectedAccountVersion: 0n,
         triggeredAt: NOW,
       }),
       persistence.cancelPending(accountId, created.order.id, NOW),
@@ -519,6 +623,7 @@ describe("Day 31 order persistence against PostgreSQL", () => {
           stopLoss: null,
           takeProfit: null,
         },
+        expectedAccountVersion: 0n,
         status: "ACCEPTED",
         createdAt: NOW,
       }),

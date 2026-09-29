@@ -37,7 +37,22 @@
     opacity: 0.22;
   }
 
+  /* Decorative pseudo-elements must never intercept clicks. */
+  :is(
+    .foundation-panel,
+    .risk-envelope,
+    .terminal-instrument-rail,
+    .account-trust-rail,
+    .support-thread,
+    .auth-rail
+  )::before,
+  .foundation-panel::after {
+    pointer-events: none;
+  }
+
   .auth-context {
+    position: relative;
+    isolation: isolate;
     background:
       linear-gradient(135deg, transparent 52%, var(--landing-metal-wash)),
       var(--background-secondary);
@@ -46,6 +61,7 @@
   .auth-context::before {
     position: absolute;
     inset: 0;
+    z-index: -1;
     pointer-events: none;
     content: "";
     background-image:
@@ -56,6 +72,11 @@
     opacity: 0.5;
   }
 
+  .auth-rail {
+    position: relative;
+    isolation: isolate;
+  }
+
   .auth-rail::before {
     position: absolute;
     inset: 1rem auto 1rem 0.72rem;
@@ -64,22 +85,64 @@
     background: linear-gradient(to bottom, var(--metallic), var(--border));
   }
 
-  .dashboard-canvas {
+  /* Shared canvas backdrop (dashboard / commerce / account / terminal). */
+  :is(.dashboard-canvas, .commerce-canvas, .account-canvas, .terminal-canvas) {
     position: relative;
     isolation: isolate;
   }
 
-  .dashboard-canvas::before {
+  :is(.dashboard-canvas, .commerce-canvas, .account-canvas, .terminal-canvas)::before {
     position: absolute;
     inset: 0 1rem auto;
     z-index: -1;
-    height: 10rem;
+    height: var(--canvas-h);
     pointer-events: none;
     content: "";
-    background-image: linear-gradient(to right, var(--dashboard-rule) 1px, transparent 1px);
-    background-size: 4rem 100%;
-    mask-image: linear-gradient(to bottom, rgb(0 0 0 / 0.65), transparent);
-    opacity: 0.32;
+    background-image: linear-gradient(to right, var(--canvas-rule) 1px, transparent 1px);
+    background-size: var(--canvas-step, 4rem) 100%;
+    mask-image: linear-gradient(to bottom, rgb(0 0 0 / var(--canvas-mask)), transparent);
+    opacity: var(--canvas-opacity);
+  }
+
+  .dashboard-canvas {
+    --canvas-h: 10rem;
+    --canvas-rule: var(--dashboard-rule);
+    --canvas-mask: 0.65;
+    --canvas-opacity: 0.32;
+  }
+
+  .commerce-canvas {
+    --canvas-h: 12rem;
+    --canvas-rule: var(--commerce-rule);
+    --canvas-mask: 0.62;
+    --canvas-opacity: 0.34;
+  }
+
+  .account-canvas {
+    --canvas-h: 11rem;
+    --canvas-rule: var(--account-rule);
+    --canvas-mask: 0.6;
+    --canvas-opacity: 0.3;
+  }
+
+  .terminal-canvas {
+    --canvas-h: 9rem;
+    --canvas-rule: var(--terminal-rule);
+    --canvas-mask: 0.54;
+    --canvas-opacity: 0.28;
+    --canvas-step: 3rem;
+  }
+
+  /* Shared card/band base. Per-class layout and accents follow. */
+  :is(.dashboard-context-band, .commerce-account-band, .settlement-rail, .risk-fact) {
+    padding: 1rem;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-control);
+    background: var(--background-secondary);
+  }
+
+  :is(.dashboard-context-band, .commerce-account-band) {
+    border-inline-start: 2px solid var(--brand);
   }
 
   .dashboard-context-band {
@@ -87,11 +150,6 @@
     grid-template-columns: minmax(0, 1fr) auto;
     gap: 1rem;
     align-items: end;
-    padding: 1rem;
-    border: 1px solid var(--border);
-    border-inline-start: 2px solid var(--brand);
-    border-radius: var(--radius-control);
-    background: var(--background-secondary);
   }
 
   .risk-envelope {
@@ -111,83 +169,20 @@
     display: flex;
     min-width: 0;
     gap: 0.75rem;
-    padding: 1rem;
-    border: 1px solid var(--border);
-    border-radius: var(--radius-control);
-    background: var(--background-secondary);
   }
 
   .dashboard-enter {
     animation: foundation-fade-in var(--duration-standard) var(--ease-out) both;
   }
 
-  .commerce-canvas {
-    position: relative;
-    isolation: isolate;
-  }
-
-  .commerce-canvas::before {
-    position: absolute;
-    inset: 0 1rem auto;
-    z-index: -1;
-    height: 12rem;
-    pointer-events: none;
-    content: "";
-    background-image: linear-gradient(to right, var(--commerce-rule) 1px, transparent 1px);
-    background-size: 4rem 100%;
-    mask-image: linear-gradient(to bottom, rgb(0 0 0 / 0.62), transparent);
-    opacity: 0.34;
-  }
-
-  .account-canvas {
-    position: relative;
-    isolation: isolate;
-  }
-
-  .terminal-canvas {
-    position: relative;
-    isolation: isolate;
-  }
-
   .terminal-market-chart {
-    height: 280px;
-  }
-
-  @media (min-width: 400px) {
-    .terminal-market-chart {
-      height: 300px;
-    }
-  }
-
-  @media (min-width: 640px) {
-    .terminal-market-chart {
-      height: 380px;
-    }
-  }
-
-  @media (min-width: 1024px) {
-    .terminal-market-chart {
-      height: 480px;
-    }
+    height: clamp(280px, 40vw + 120px, 480px);
   }
 
   @media (orientation: landscape) and (max-height: 420px) {
     .terminal-market-chart {
       height: 240px;
     }
-  }
-
-  .terminal-canvas::before {
-    position: absolute;
-    inset: 0 1rem auto;
-    z-index: -1;
-    height: 9rem;
-    pointer-events: none;
-    content: "";
-    background-image: linear-gradient(to right, var(--terminal-rule) 1px, transparent 1px);
-    background-size: 3rem 100%;
-    mask-image: linear-gradient(to bottom, rgb(0 0 0 / 0.54), transparent);
-    opacity: 0.28;
   }
 
   .terminal-instrument-rail {
@@ -202,19 +197,6 @@
     width: 2px;
     content: "";
     background: var(--brand);
-  }
-
-  .account-canvas::before {
-    position: absolute;
-    inset: 0 1rem auto;
-    z-index: -1;
-    height: 11rem;
-    pointer-events: none;
-    content: "";
-    background-image: linear-gradient(to right, var(--account-rule) 1px, transparent 1px);
-    background-size: 4rem 100%;
-    mask-image: linear-gradient(to bottom, rgb(0 0 0 / 0.6), transparent);
-    opacity: 0.3;
   }
 
   .account-trust-rail {
@@ -249,11 +231,6 @@
     min-width: 0;
     flex-direction: column;
     gap: 0.35rem;
-    padding: 1rem;
-    border: 1px solid var(--border);
-    border-inline-start: 2px solid var(--brand);
-    border-radius: var(--radius-control);
-    background: var(--background-secondary);
   }
 
   .payment-state-mark {
@@ -274,11 +251,7 @@
   }
 
   .settlement-rail {
-    padding: 1rem;
-    border: 1px solid var(--border);
     border-inline-start: 2px solid var(--metallic);
-    border-radius: var(--radius-control);
-    background: var(--background-secondary);
     color: var(--foreground);
   }
 
@@ -323,10 +296,9 @@
   }
 }
 
-@layer utilities {
-  .overflow-wrap-anywhere {
-    overflow-wrap: anywhere;
-  }
+/* Tailwind v4 custom utility: supports variants such as md:overflow-wrap-anywhere. */
+@utility overflow-wrap-anywhere {
+  overflow-wrap: anywhere;
 }
 
 /* Landing art direction is local to the public home route. */
@@ -339,6 +311,7 @@
   --lp-muted: #929b92;
   --lp-line: rgba(243, 241, 235, 0.16);
   --lp-signal: #21e27d;
+  --lp-focus: var(--lp-signal);
   --lp-gutter: clamp(20px, 4vw, 64px);
   background: var(--lp-paper);
   color: var(--lp-ink);
@@ -352,23 +325,36 @@
   --lp-surface: #e8e6df;
   --lp-ink: #0a0c0b;
   --lp-secondary: #474d47;
-  --lp-muted: #686c66;
+  --lp-muted: #5d625c;
   --lp-line: rgba(10, 12, 11, 0.16);
+  --lp-focus: #137445;
 }
 
-.landing-page *,
-.landing-page *::before,
-.landing-page *::after {
-  box-sizing: border-box;
+/* Always-dark bands keep the bright signal colour for focus rings. */
+.landing-page :is(.landing-platform, .landing-alpine, .landing-final) {
+  --lp-focus: var(--lp-signal);
 }
+
 .landing-page img {
   display: block;
+}
+.landing-page
+  :is(
+    figure,
+    .landing-hero-photo,
+    .landing-process-image,
+    .landing-platform-image,
+    .landing-alpine,
+    .landing-final,
+    .landing-trust-grid
+  )
+  img {
   width: 100%;
   height: 100%;
   object-fit: cover;
 }
 .landing-page :is(a, button):focus-visible {
-  outline: 2px solid var(--lp-signal);
+  outline: 2px solid var(--lp-focus);
   outline-offset: 4px;
 }
 .landing-page :is(section[id], main[id]) {
@@ -401,7 +387,6 @@
 }
 .landing-header-inner {
   width: min(1600px, calc(100% - 2 * var(--lp-gutter)));
-  max-width: 1600px;
   min-height: 76px;
   padding: 0;
 }
@@ -492,6 +477,14 @@
 [data-theme="light"] .landing-page .landing-kicker span:first-child {
   color: #176e42;
 }
+/* Always-dark bands: restore the bright numeral in light theme. */
+[data-theme="light"]
+  .landing-page
+  :is(.landing-platform, .landing-alpine, .landing-final)
+  .landing-kicker
+  span:first-child {
+  color: var(--lp-signal);
+}
 .landing-hero-grid,
 .landing-positioning-grid,
 .landing-process-grid,
@@ -520,7 +513,11 @@
   font-weight: 700;
   letter-spacing: -0.058em;
   line-height: 0.9;
-  white-space: nowrap;
+}
+@media (min-width: 1024px) {
+  .landing-hero-title {
+    white-space: nowrap;
+  }
 }
 .landing-hero-title span {
   display: block;
@@ -589,11 +586,22 @@
 .landing-section {
   padding-block: clamp(96px, 10vw, 160px);
 }
+/* Skip rendering work for offscreen sections. */
+.landing-section,
+.landing-footer {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 800px;
+}
 .landing-display,
 .landing-heading {
   font-weight: 700;
   letter-spacing: -0.055em;
   line-height: 0.91;
+}
+.landing-display,
+.landing-heading,
+.landing-hero-title span {
+  text-wrap: balance;
 }
 .landing-display {
   font-size: clamp(64px, 7vw, 116px);
@@ -749,10 +757,6 @@
   font-size: 11px;
 }
 
-.landing-programs {
-  background: var(--lp-paper);
-}
-
 .landing-alpine {
   position: relative;
   min-height: clamp(460px, 60vw, 850px);
@@ -889,9 +893,6 @@
   font-size: 16px;
   line-height: 1.6;
 }
-.landing-faq-answer[hidden] {
-  display: none;
-}
 
 .landing-final {
   position: relative;
@@ -992,9 +993,6 @@
 }
 
 @media (max-width: 1199px) {
-  .landing-hero-title {
-    font-size: clamp(52px, 5.15vw, 64px);
-  }
   .landing-platform-intro {
     grid-template-columns: 2fr 6fr 4fr;
   }
@@ -1015,7 +1013,7 @@
     min-height: 550px;
   }
   .landing-hero-title {
-    font-size: clamp(52px, 5.8vw, 63px);
+    font-size: clamp(52px, 5.15vw, 63px);
   }
   .landing-platform-intro {
     grid-template-columns: 1fr 2fr;
@@ -1025,6 +1023,9 @@
   }
   .landing-principle-grid {
     grid-template-columns: repeat(2, 1fr);
+  }
+  .landing-principle-grid > div:nth-child(odd) {
+    padding-left: 0;
   }
   .landing-principle-grid > div:nth-child(2) {
     border-right: 0;
@@ -1063,7 +1064,6 @@
   .landing-hero-title {
     margin-top: 36px;
     font-size: clamp(48px, 11.1vw, 76px);
-    white-space: normal;
     overflow-wrap: anywhere;
   }
   .landing-lead {

@@ -5,6 +5,10 @@ import { credentialedCorsOrigin } from "./platform/security/origin-csrf.js";
 
 export const API_PREFIX = "api/v1";
 
+export function apiDocumentationEnabled(config: Pick<ApiConfig, "appEnv">): boolean {
+  return config.appEnv !== "production";
+}
+
 export function configureApiApplication(
   app: INestApplication,
   config: ApiConfig = loadApiConfig(),
@@ -28,8 +32,10 @@ export function configureApiApplication(
   });
   const express = app.getHttpAdapter().getInstance() as {
     set(name: string, value: number | boolean): void;
+    disable(name: string): void;
   };
   express.set("trust proxy", config.trustedProxyHops === 0 ? false : config.trustedProxyHops);
+  express.disable("x-powered-by");
   const definition = new DocumentBuilder()
     .setTitle("Prop Firm V2 API")
     .setVersion("1.0")
@@ -38,6 +44,8 @@ export function configureApiApplication(
     .addCookieAuth("pf_support_access", { type: "apiKey", in: "cookie" }, "support")
     .build();
   const openApi = SwaggerModule.createDocument(app, definition);
-  SwaggerModule.setup(`${API_PREFIX}/docs`, app, openApi);
+  if (apiDocumentationEnabled(config)) {
+    SwaggerModule.setup(`${API_PREFIX}/docs`, app, openApi);
+  }
   return openApi;
 }

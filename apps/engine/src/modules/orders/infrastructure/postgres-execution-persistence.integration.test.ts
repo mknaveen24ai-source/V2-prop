@@ -306,6 +306,7 @@ describe("opening execution persistence against PostgreSQL", () => {
         accountId,
         orderId,
         expectedVersion: 0n,
+        expectedAccountVersion: 0n,
         triggeredAt: NOW,
       });
       const test = await recoveryRuntime();
@@ -610,6 +611,7 @@ describe("opening execution persistence against PostgreSQL", () => {
           accountId,
           orderId,
           expectedVersion: 0n,
+          expectedAccountVersion: 0n,
           triggeredAt: NOW,
         });
       const test = await recoveryRuntime(true);
@@ -643,11 +645,23 @@ describe("opening execution persistence against PostgreSQL", () => {
   it("serializes duplicate TRIGGERED fills and a racing trigger replay", async () => {
     const orderId = await insertOrder({ type: "STOP" });
     const trigger = new PostgresOrderPersistence(testDatabase.client);
-    await trigger.triggerPending({ accountId, orderId, expectedVersion: 0n, triggeredAt: NOW });
+    await trigger.triggerPending({
+      accountId,
+      orderId,
+      expectedVersion: 0n,
+      expectedAccountVersion: 0n,
+      triggeredAt: NOW,
+    });
     const results = await Promise.all([
       persistence.persistOpeningExecution(execution(orderId, { expectedOrderStatus: "TRIGGERED" })),
       persistence.persistOpeningExecution(execution(orderId, { expectedOrderStatus: "TRIGGERED" })),
-      trigger.triggerPending({ accountId, orderId, expectedVersion: 0n, triggeredAt: NOW }),
+      trigger.triggerPending({
+        accountId,
+        orderId,
+        expectedVersion: 0n,
+        expectedAccountVersion: 0n,
+        triggeredAt: NOW,
+      }),
     ]);
     expect(
       results

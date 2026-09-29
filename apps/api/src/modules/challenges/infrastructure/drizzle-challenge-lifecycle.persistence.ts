@@ -477,6 +477,7 @@ async function transitionToPendingAdminReview(
       challengeId: row.challenge_id,
       phaseId: row.phase_id,
       attemptId: row.attempt_id,
+      tradingAccountId: row.trading_account_id,
       phaseNumber: row.phase_number,
       attemptNumber: row.attempt_number,
       requestedAt: jsonDate(requestedAt),

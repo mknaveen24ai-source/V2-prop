@@ -165,6 +165,26 @@ export class EngineRuntime {
     return this.#trackCommand(result);
   }
 
+  synchronizeHydratedAccount(account: HydratedTradingAccount): Promise<boolean> {
+    this.#assertAcceptingCommands();
+    const result = this.#commands.run(account.id, () => {
+      this.#assertAcceptingCommands();
+      const hotState = this.#hotState;
+      if (hotState === null) {
+        throw new EngineRuntimeUnavailableError("Engine hot state is absent");
+      }
+      const existing = hotState.getAccount(account.id);
+      if (existing !== undefined && existing.version >= account.version) {
+        return Promise.resolve(false);
+      }
+      if (existing !== undefined) hotState.removeAccount(account.id);
+      hotState.addAccount(account);
+      this.synchronizeMarketDataRequirements();
+      return Promise.resolve(true);
+    });
+    return this.#trackCommand(result);
+  }
+
   removeHydratedAccount(accountId: string): Promise<boolean> {
     this.#assertAcceptingCommands();
     const result = this.#commands.run(accountId, () => {

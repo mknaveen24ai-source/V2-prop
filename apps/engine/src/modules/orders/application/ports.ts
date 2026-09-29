@@ -17,6 +17,7 @@ import type {
 export interface PersistOrderInput {
   readonly id: string;
   readonly command: ValidatedPlaceOrderCommand;
+  readonly expectedAccountVersion: bigint;
   readonly status: Day31InitialOrderStatus;
   readonly createdAt: Date;
 }
@@ -242,6 +243,7 @@ export interface TriggerPendingOrderInput {
   readonly accountId: string;
   readonly orderId: string;
   readonly expectedVersion: bigint;
+  readonly expectedAccountVersion: bigint;
   readonly triggeredAt: Date;
 }
 
@@ -250,6 +252,8 @@ export type TriggerPendingOrderPersistenceResult = Readonly<
   | { outcome: "ALREADY_TRIGGERED"; order: OrderRecord }
   | { outcome: "NOT_PENDING"; order: OrderRecord }
   | { outcome: "VERSION_MISMATCH"; order: OrderRecord }
+  | { outcome: "ACCOUNT_INACTIVE" }
+  | { outcome: "ACCOUNT_STATE_STALE" }
   | { outcome: "NOT_FOUND" }
   | { outcome: "ACCOUNT_MISMATCH" }
 >;

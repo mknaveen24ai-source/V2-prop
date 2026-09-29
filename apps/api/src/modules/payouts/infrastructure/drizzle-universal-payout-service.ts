@@ -412,6 +412,7 @@ export class DrizzleUniversalPayoutService {
         {
           payoutId,
           fundedAccountId: input.fundedAccountId,
+          tradingAccountId: account.trading_account_id,
           userId: input.userId,
           requestedGrossAmount: eligibility.requestedGrossAmount,
           payoutNumber: eligibility.payoutNumber,
@@ -712,6 +713,7 @@ export class DrizzleUniversalPayoutService {
         {
           payoutId: payout.id,
           fundedAccountId: payout.funded_account_id,
+          tradingAccountId: account.trading_account_id,
           paidPayoutNumber: paidCount + 1,
           nextTraderSplitPct: universalTraderSplit(paidCount + 1),
         },

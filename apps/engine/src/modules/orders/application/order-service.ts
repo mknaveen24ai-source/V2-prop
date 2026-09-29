@@ -17,7 +17,10 @@ import {
   type PlaceOrderCommand,
 } from "../domain/index.js";
 import { OrderPersistenceFailure, type OrderServiceDependencies } from "./ports.js";
-import { GlobalOrderHaltError } from "../infrastructure/postgres-order-persistence.js";
+import {
+  AccountTradingAuthorityError,
+  GlobalOrderHaltError,
+} from "../infrastructure/postgres-order-persistence.js";
 
 export type OrderCommandErrorCode =
   | "ENGINE_UNAVAILABLE"
@@ -159,6 +162,7 @@ export class OrderService {
           const persisted = await this.dependencies.persistence.createOrReplay({
             id: this.dependencies.createId(),
             command: validated,
+            expectedAccountVersion: account.version,
             status: initialOrderStatus(validated.orderType),
             createdAt: this.dependencies.clock.now(),
           });
@@ -316,6 +320,14 @@ export class OrderService {
     }
     if (error instanceof GlobalOrderHaltError) {
       return new OrderCommandError("GLOBAL_ORDER_HALT", "New orders are globally halted");
+    }
+    if (error instanceof AccountTradingAuthorityError) {
+      return error.reason === "NOT_ACTIVE"
+        ? new OrderCommandError("ACCOUNT_LOCKED", "Trading account is execution-locked")
+        : new OrderCommandError(
+            "ENGINE_UNAVAILABLE",
+            "Engine account state requires authoritative reconciliation",
+          );
     }
     if (error instanceof Error && "code" in error && error.code === "NEWS_RESTRICTED") {
       if ("disposition" in error && error.disposition === "BREACH") {

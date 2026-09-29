@@ -144,4 +144,67 @@ describe("EngineAccountLifecycleService", () => {
     expect(removeHydratedAccount).toHaveBeenCalledWith("account-failed");
     expect(loadAccount).toHaveBeenCalledWith("account-failed");
   });
+
+  it("rehydrates payout state once and treats duplicate or late events as idempotent", async () => {
+    const account = {
+      ...createHydratedAccountFixture("account-payout"),
+      status: "ACTIVE" as const,
+      balance: "10000",
+      equitySnapshot: "10000",
+      version: 4n,
+    };
+    const jobs = [
+      {
+        id: "event-payout-paid",
+        event_type: "UniversalPayoutPaid",
+        payload: { tradingAccountId: account.id },
+        attempt_count: 0,
+      },
+      {
+        id: "event-payout-requested-late",
+        event_type: "UniversalPayoutRequested",
+        payload: { tradingAccountId: account.id },
+        attempt_count: 0,
+      },
+    ];
+    const transactionQuery = vi.fn((sql: string) =>
+      Promise.resolve({
+        rows: sql.includes("FROM outbox_messages") ? jobs : [],
+        rowCount: sql.includes("FROM outbox_messages") ? jobs.length : 1,
+      }),
+    );
+    const database = {
+      pool: {
+        connect: vi.fn(() => Promise.resolve({ query: transactionQuery, release: vi.fn() })),
+      },
+      query: vi.fn(() => Promise.resolve({ rows: [], rowCount: 1 })),
+    } as unknown as DatabaseClient;
+    const synchronizeHydratedAccount = vi
+      .fn()
+      .mockResolvedValueOnce(true)
+      .mockResolvedValueOnce(false);
+    const service = new EngineAccountLifecycleService(
+      database,
+      {
+        instanceId: "engine-1",
+        status: () => ({ ready: true }),
+        synchronizeHydratedAccount,
+        addHydratedAccount: vi.fn(),
+        removeHydratedAccount: vi.fn(),
+      } as unknown as EngineRuntime,
+      { loadAccount: vi.fn().mockResolvedValue(account) },
+      { now: () => new Date(NOW) } satisfies Clock,
+    );
+
+    await expect(service.poll()).resolves.toEqual({
+      claimed: 2,
+      added: 1,
+      removed: 0,
+      completed: 2,
+      deferred: 0,
+    });
+    expect(synchronizeHydratedAccount).toHaveBeenCalledTimes(2);
+    expect(synchronizeHydratedAccount).toHaveBeenNthCalledWith(1, account);
+    expect(synchronizeHydratedAccount).toHaveBeenNthCalledWith(2, account);
+  });
 });

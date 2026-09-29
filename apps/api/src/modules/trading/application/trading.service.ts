@@ -70,6 +70,15 @@ export class TradingAccountNotFoundError extends Error {
   }
 }
 
+export class TradingAccountNotActiveError extends Error {
+  override readonly name = "TradingAccountNotActiveError";
+  readonly code = "ACCOUNT_NOT_ACTIVE";
+
+  constructor() {
+    super("Trading account is not active");
+  }
+}
+
 export interface PlaceTraderOrderInput {
   readonly userId: string;
   readonly publicAccountId: string;
@@ -137,6 +146,7 @@ export class TradingService {
 
   async place(input: PlaceTraderOrderInput) {
     const account = await this.#ownedAccount(input.userId, input.publicAccountId);
+    if (account.status !== "ACTIVE") throw new TradingAccountNotActiveError();
     return this.engine.place({
       userId: input.userId,
       accountId: account.id,

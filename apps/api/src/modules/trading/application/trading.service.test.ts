@@ -2,7 +2,11 @@ import type { DatabaseClient } from "@propfirm/database";
 import { describe, expect, it, vi } from "vitest";
 import type { RuntimeClients } from "../../../platform/infrastructure/runtime-clients.js";
 import type { EngineTradingClient } from "../infrastructure/engine-trading.client.js";
-import { TradingAccountNotFoundError, TradingService } from "./trading.service.js";
+import {
+  TradingAccountNotActiveError,
+  TradingAccountNotFoundError,
+  TradingService,
+} from "./trading.service.js";
 
 function database(rows: readonly Record<string, unknown>[]): DatabaseClient {
   return {
@@ -95,6 +99,39 @@ describe("TradingService authority boundaries", () => {
       }),
     ).rejects.toBeInstanceOf(TradingAccountNotFoundError);
     expect(test.engine.place).not.toHaveBeenCalled();
+  });
+
+  it.each(["LOCKED", "FAILED", "BREACH_PROCESSING", "CLOSED"])(
+    "rejects new exposure for a %s account before Engine ingress",
+    async (status) => {
+      const test = harness([{ ...OWNED_ACCOUNT, status }]);
+
+      await expect(
+        test.service.place({
+          userId: "user-1",
+          publicAccountId: "PF-1",
+          clientCommandId: `blocked-${status}`,
+          orderType: "MARKET",
+          side: "BUY",
+          symbol: "EURUSD",
+          requestedVolume: "1",
+        }),
+      ).rejects.toBeInstanceOf(TradingAccountNotActiveError);
+      expect(test.engine.place).not.toHaveBeenCalled();
+    },
+  );
+
+  it("continues to delegate risk-reducing commands to the Engine domain policy", async () => {
+    const test = harness([{ ...OWNED_ACCOUNT, status: "LOCKED" }]);
+
+    await expect(test.service.cancel("user-1", "PF-1", "order-1")).resolves.toMatchObject({
+      status: "CANCELLED",
+    });
+    expect(test.engine.cancel).toHaveBeenCalledWith({
+      userId: "user-1",
+      accountId: OWNED_ACCOUNT.id,
+      orderId: "order-1",
+    });
   });
 
   it("advertises supported cancellation and authoritative full or partial position close", async () => {

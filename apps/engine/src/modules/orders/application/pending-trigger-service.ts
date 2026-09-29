@@ -92,10 +92,11 @@ export class PendingTriggerService {
       return await this.dependencies.runtime.executeAcceptedTickAccountCommand(
         capability,
         order.tradingAccountId,
-        async () => {
+        async (account) => {
           const hotState = this.dependencies.runtime.hotState;
           const current = hotState?.getPendingOrder(order.id);
           if (hotState === null || current === undefined) return "NO_LONGER_PENDING";
+          if (account.status !== "ACTIVE") return "NOT_READY";
           if (!Number.isFinite(occurredAt.getTime())) return "NOT_READY";
           try {
             await this.dependencies.newsWindow?.enforce({
@@ -118,6 +119,7 @@ export class PendingTriggerService {
             accountId: current.tradingAccountId,
             orderId: current.id,
             expectedVersion: current.version,
+            expectedAccountVersion: account.version,
             triggeredAt: occurredAt,
           });
           if (persisted.outcome === "NOT_FOUND" || persisted.outcome === "ACCOUNT_MISMATCH") {
@@ -125,6 +127,12 @@ export class PendingTriggerService {
           }
           if (persisted.outcome === "VERSION_MISMATCH") {
             throw new Error("Durable pending order version does not match Engine hot state");
+          }
+          if (
+            persisted.outcome === "ACCOUNT_INACTIVE" ||
+            persisted.outcome === "ACCOUNT_STATE_STALE"
+          ) {
+            return "NOT_READY";
           }
           if (persisted.outcome === "TRIGGERED" || persisted.outcome === "ALREADY_TRIGGERED") {
             hotState.addTriggeredOrder({ ...current, version: persisted.order.version });

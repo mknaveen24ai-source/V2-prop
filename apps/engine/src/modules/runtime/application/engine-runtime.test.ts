@@ -187,6 +187,38 @@ describe("Engine runtime lifecycle", () => {
     await runtime.stop();
   });
 
+  it("replaces an account from authoritative hydration and ignores duplicate or stale versions", async () => {
+    const marketData = new MarketDataStub();
+    marketData.ready = true;
+    const runtime = new EngineRuntime(
+      "engine-account-rehydrate",
+      new RepositoryStub(),
+      new OwnershipStub(),
+      marketData,
+    );
+    await runtime.start();
+    const current = runtime.hotState?.requireAccount("account-1");
+    if (current === undefined) throw new Error("Fixture account is missing");
+    const locked = Object.freeze({
+      ...current,
+      status: "LOCKED" as const,
+      balance: "99500",
+      equitySnapshot: "99500",
+      version: current.version + 2n,
+    });
+
+    await expect(runtime.synchronizeHydratedAccount(locked)).resolves.toBe(true);
+    expect(runtime.hotState?.requireAccount("account-1")).toMatchObject({
+      status: "LOCKED",
+      balance: "99500",
+      version: locked.version,
+    });
+    await expect(runtime.synchronizeHydratedAccount(locked)).resolves.toBe(false);
+    await expect(runtime.synchronizeHydratedAccount(current)).resolves.toBe(false);
+    expect(runtime.hotState?.requireAccount("account-1").version).toBe(locked.version);
+    await runtime.stop();
+  });
+
   it("fails readiness synchronously when changed hot requirements are not market-ready", async () => {
     const marketData = new MarketDataStub();
     marketData.ready = true;

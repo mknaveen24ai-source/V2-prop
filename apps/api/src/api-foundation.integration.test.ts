@@ -12,6 +12,8 @@ import { SupportAuthService } from "./modules/auth/support/support-auth.service.
 import { SupportAuthController } from "./modules/auth/support/support-auth.controller.js";
 import type { INestApplication } from "@nestjs/common";
 import type { OpenAPIObject } from "@nestjs/swagger";
+import { HealthController } from "./modules/health/health.controller.js";
+import { HealthService } from "./modules/health/health.service.js";
 
 // Vitest's source transform does not emit TypeScript constructor metadata.
 Reflect.defineMetadata(
@@ -21,6 +23,7 @@ Reflect.defineMetadata(
 );
 Reflect.defineMetadata("design:paramtypes", [AdminAuthService], AdminAuthController);
 Reflect.defineMetadata("design:paramtypes", [SupportAuthService], SupportAuthController);
+Reflect.defineMetadata("design:paramtypes", [HealthService], HealthController);
 
 const EXPECTED_AUTH_ROUTES = [
   "/api/v1/admin/accounts",
@@ -137,6 +140,8 @@ const EXPECTED_AUTH_ROUTES = [
   "/api/v1/competitions/{competitionId}/register",
   "/api/v1/competitions/{competitionId}/rules",
   "/api/v1/funded",
+  "/api/v1/health/live",
+  "/api/v1/health/ready",
   "/api/v1/internal/competitions/awards/{awardId}/fulfill-free-challenge",
   "/api/v1/internal/payments/reconcile",
   "/api/v1/internal/realtime/tickets/consume",
@@ -392,5 +397,13 @@ describe("live API foundation", () => {
 
     expect(response.status).toBe(200);
     expect(body.openapi).toBe("3.0.0");
+  });
+
+  it("serves unauthenticated liveness without framework disclosure", async () => {
+    const response = await fetch(`${origin}/api/v1/health/live`);
+
+    expect(response.status).toBe(200);
+    await expect(response.json()).resolves.toEqual({ status: "alive" });
+    expect(response.headers.get("x-powered-by")).toBeNull();
   });
 });

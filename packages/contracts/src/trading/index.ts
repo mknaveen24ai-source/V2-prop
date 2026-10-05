@@ -230,4 +230,6 @@ export const TRADER_TRADING_API = Object.freeze({
     `/api/v1/trading/accounts/${encodeURIComponent(publicAccountId)}/orders/${encodeURIComponent(orderId)}/cancel`,
   positions: (publicAccountId: string) =>
     `/api/v1/trading/accounts/${encodeURIComponent(publicAccountId)}/positions`,
+  closePosition: (publicAccountId: string, positionId: string) =>
+    `/api/v1/trading/accounts/${encodeURIComponent(publicAccountId)}/positions/${encodeURIComponent(positionId)}/close`,
 });

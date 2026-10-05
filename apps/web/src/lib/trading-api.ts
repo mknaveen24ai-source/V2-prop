@@ -516,6 +516,65 @@ export async function cancelTraderOrder(
   );
 }
 
+/** Validation only; execution and remaining volume are authoritative on the Engine. */
+export function validatePositionCloseVolume(volume: string, openVolume: string): string | null {
+  if (!isPositiveOrderDecimal(volume)) {
+    return "Enter a positive decimal with up to 16 integer and 8 fractional digits.";
+  }
+  if (!isPositiveOrderDecimal(openVolume)) return "The position has no valid open volume.";
+  const units = (value: string): bigint => {
+    const [integer = "0", fraction = ""] = value.split(".");
+    return BigInt(integer + fraction.padEnd(8, "0"));
+  };
+  return units(volume) > units(openVolume)
+    ? "Close volume must not exceed the current open volume."
+    : null;
+}
+
+export interface TraderPositionCloseResult {
+  readonly executionId: string;
+  readonly positionId: string;
+  readonly closedVolume: string;
+  readonly remainingVolume: string;
+  readonly positionVersion: string;
+  readonly replayed: boolean;
+}
+
+export async function closeTraderPosition(
+  publicAccountId: string,
+  positionId: string,
+  volume: string,
+  idempotencyKey: string,
+  client: ApiClient = createPublicApiClient(),
+): Promise<TraderPositionCloseResult> {
+  if (!IDEMPOTENCY_KEY_PATTERN.test(idempotencyKey)) {
+    throw new Error("A valid Idempotency-Key is required");
+  }
+  if (!isPositiveOrderDecimal(volume)) {
+    throw new Error("volume must be a positive canonical decimal string");
+  }
+  const result = record(
+    envelopeData(
+      await client.request<unknown>(TRADER_TRADING_API.closePosition(publicAccountId, positionId), {
+        method: "POST",
+        headers: { "Idempotency-Key": idempotencyKey },
+        json: { volume },
+      }),
+    ),
+  );
+  if (result["positionId"] !== positionId || typeof result["replayed"] !== "boolean") {
+    throw invalidResponse();
+  }
+  return Object.freeze({
+    executionId: stringField(result, "executionId"),
+    positionId,
+    closedVolume: decimalField(result, "closedVolume"),
+    remainingVolume: decimalField(result, "remainingVolume"),
+    positionVersion: stringField(result, "positionVersion"),
+    replayed: result["replayed"],
+  });
+}
+
 export async function issueRealtimeTicket(
   client: ApiClient = createPublicApiClient(),
 ): Promise<TraderRealtimeTicket> {

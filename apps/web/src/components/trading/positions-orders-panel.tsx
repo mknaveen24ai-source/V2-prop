@@ -21,6 +21,7 @@ import { cn } from "@propfirm/ui/lib/utils";
 import { formatDateTime } from "../../lib/date-display";
 import { formatDecimalForDisplay } from "../../lib/decimal-display";
 import type { RouteResource } from "../../routes/day42-route-utils";
+import { PositionCloseDialog } from "./position-close-dialog";
 
 type Panel = "orders" | "positions";
 
@@ -142,7 +143,13 @@ function OrdersTable({
   );
 }
 
-function PositionsTable({ positions }: { readonly positions: readonly TraderPosition[] }) {
+function PositionsTable({
+  positions,
+  onClose,
+}: {
+  readonly positions: readonly TraderPosition[];
+  readonly onClose: (position: TraderPosition, trigger: HTMLButtonElement) => void;
+}) {
   if (positions.length === 0) {
     return (
       <Empty className="m-4 min-h-40">
@@ -175,6 +182,7 @@ function PositionsTable({ positions }: { readonly positions: readonly TraderPosi
               "TP",
               "Opened",
               "Status",
+              "Action",
             ].map((heading) => (
               <th key={heading} scope="col" className="whitespace-nowrap px-3 py-2.5 font-semibold">
                 {heading}
@@ -215,6 +223,18 @@ function PositionsTable({ positions }: { readonly positions: readonly TraderPosi
                   {position.status}
                 </Badge>
               </td>
+              <td className="px-3 py-3">
+                {position.status === "OPEN" ? (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={(event) => onClose(position, event.currentTarget)}
+                  >
+                    Close
+                  </Button>
+                ) : null}
+              </td>
             </tr>
           ))}
         </tbody>
@@ -229,16 +249,26 @@ export function PositionsOrdersPanel({
   positions,
   onRefresh,
   onCancel,
+  onClose,
 }: {
   readonly account: TraderTradingAccount;
   readonly orders: RouteResource<readonly TraderOrder[]>;
   readonly positions: RouteResource<readonly TraderPosition[]>;
   readonly onRefresh: () => void;
   readonly onCancel: (orderId: string) => Promise<void>;
+  readonly onClose: (
+    accountId: string,
+    positionId: string,
+    volume: string,
+    idempotencyKey: string,
+  ) => Promise<void>;
 }) {
   const [panel, setPanel] = React.useState<Panel>("orders");
   const [cancellingOrderId, setCancellingOrderId] = React.useState<string | null>(null);
   const [cancelError, setCancelError] = React.useState<string | null>(null);
+  const [closePosition, setClosePosition] = React.useState<TraderPosition | null>(null);
+  const [closeOpen, setCloseOpen] = React.useState(false);
+  const closeTrigger = React.useRef<HTMLButtonElement | null>(null);
 
   async function cancel(orderId: string): Promise<void> {
     setCancellingOrderId(orderId);
@@ -322,9 +352,29 @@ export function PositionsOrdersPanel({
             Positions are temporarily unavailable.
           </div>
         ) : (
-          <PositionsTable positions={positions.data} />
+          <PositionsTable
+            positions={positions.data}
+            onClose={(position, trigger) => {
+              closeTrigger.current = trigger;
+              setClosePosition(position);
+              setCloseOpen(true);
+            }}
+          />
         )}
       </CardContent>
+      <PositionCloseDialog
+        accountId={account.publicAccountId}
+        position={closePosition}
+        currentPosition={
+          positions.status === "ready"
+            ? positions.data.find((item) => item.id === closePosition?.id)
+            : undefined
+        }
+        open={closeOpen}
+        onOpenChange={setCloseOpen}
+        onClose={onClose}
+        returnFocus={() => closeTrigger.current?.isConnected && closeTrigger.current.focus()}
+      />
     </Card>
   );
 }

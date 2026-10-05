@@ -1571,8 +1571,7 @@ REST command surface:
 POST /trading-accounts/:accountId/orders
 POST /trading-accounts/:accountId/orders/:orderId/cancel
 POST /trading-accounts/:accountId/positions/:positionId/modify
-POST /trading-accounts/:accountId/positions/:positionId/close
-POST /trading-accounts/:accountId/positions/:positionId/partial-close
+POST /api/v1/trading/accounts/:accountId/positions/:positionId/close
 POST /trading-accounts/:accountId/positions/close-all
 
 112. Trading clientCommandId
@@ -1703,24 +1702,39 @@ Use null to remove SL/TP where allowed.
 
 122. Partial Close
 
-POST /trading-accounts/:accountId/positions/:positionId/partial-close
+POST /api/v1/trading/accounts/:accountId/positions/:positionId/close
+
+Requires authenticated trader cookies, existing origin/CSRF proof and an `Idempotency-Key`
+header matching `[A-Za-z0-9._:-]{1,128}`. `accountId` is the public account ID;
+`positionId` is a UUID. The API resolves ownership before calling the authoritative Engine.
 
 Request:
 
 {
-  "clientCommandId": "uuid",
   "volume": "0.50"
 }
 
+Volume is a positive canonical decimal string with at most 16 integer and 8 fractional
+digits, less than the current open volume for a partial close. The same route handles
+full close. No separate public partial-close endpoint is used by the terminal.
+
 123. Full Close
 
-POST /trading-accounts/:accountId/positions/:positionId/close
+POST /api/v1/trading/accounts/:accountId/positions/:positionId/close
 
 Request:
 
 {
-  "clientCommandId": "uuid"
+  "volume": "1.00000000"
 }
+
+Send the exact current `openVolume` and the same authentication/CSRF/idempotency headers
+as partial close. Response status is 200 with `{ data, meta: { requestId } }`; `data`
+contains `executionId`, `positionId`, `closedVolume`, `remainingVolume`,
+`positionVersion` (string), `balance`, `realizedPnl`, `netRealizedPnl`,
+`openingRequiredMargin`, `dailyRiskState` and `replayed` (boolean). Existing errors use
+`{ error: { code, message }, meta }`. Engine serialization and durable replay remain
+authoritative for stale positions and racing SL/TP, liquidation or manual closes.
 
 124. Close All
 

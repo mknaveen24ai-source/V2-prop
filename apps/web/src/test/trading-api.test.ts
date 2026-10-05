@@ -2,6 +2,8 @@ import type { ApiClient } from "../lib/api-client";
 import { createApiClient } from "../lib/api-client";
 import {
   cancelTraderOrder,
+  closeTraderPosition,
+  validatePositionCloseVolume,
   getTradingAccountSnapshot,
   issueRealtimeTicket,
   listTraderOrders,
@@ -124,6 +126,61 @@ function requestJson(init: RequestInit | undefined): unknown {
 }
 
 describe("trading REST client", () => {
+  it("closes through the existing route with exact volume, idempotency, cookies and CSRF", async () => {
+    const result = {
+      executionId: "execution-1",
+      positionId: position.id,
+      closedVolume: "0.25000000",
+      remainingVolume: "1.00000000",
+      positionVersion: "3",
+      replayed: false,
+    };
+    const fetchSpy = vi.fn<typeof fetch>().mockResolvedValue(response(result));
+    await expect(
+      closeTraderPosition(ACCOUNT_ID, position.id, "0.25000000", "close-1", apiClient(fetchSpy)),
+    ).resolves.toEqual(result);
+    const [url, init] = fetchSpy.mock.calls[0]!;
+    expect(requestUrl(url)).toBe(
+      `https://api.example.test/api/v1/trading/accounts/${ACCOUNT_ID}/positions/${position.id}/close`,
+    );
+    expect(init).toMatchObject({ method: "POST", credentials: "include" });
+    expect(requestJson(init)).toEqual({ volume: "0.25000000" });
+    const headers = new Headers(init?.headers);
+    expect(headers.get("idempotency-key")).toBe("close-1");
+    expect(headers.get("x-csrf-token")).toBe("trading-csrf-proof");
+  });
+
+  it.each(["0", "-1", "1e-2", "0.000000001", "10000000000000000", "01.0", " 0.5"])(
+    "rejects invalid close volume %s before fetching",
+    async (volume) => {
+      const fetchSpy = vi.fn<typeof fetch>();
+      await expect(
+        closeTraderPosition(ACCOUNT_ID, position.id, volume, "close-1", apiClient(fetchSpy)),
+      ).rejects.toThrow("volume must be a positive canonical decimal string");
+      expect(fetchSpy).not.toHaveBeenCalled();
+    },
+  );
+
+  it("requires a close idempotency key and validates the response", async () => {
+    const fetchSpy = vi
+      .fn<typeof fetch>()
+      .mockResolvedValue(response({ positionId: "wrong", replayed: false }));
+    await expect(
+      closeTraderPosition(ACCOUNT_ID, position.id, "1", "", apiClient(fetchSpy)),
+    ).rejects.toThrow("Idempotency-Key");
+    expect(fetchSpy).not.toHaveBeenCalled();
+    await expect(
+      closeTraderPosition(ACCOUNT_ID, position.id, "1", "close-1", apiClient(fetchSpy)),
+    ).rejects.toMatchObject({ code: "INVALID_RESPONSE" });
+  });
+
+  it("compares close volumes exactly at numeric(24,8) boundaries", () => {
+    expect(
+      validatePositionCloseVolume("9999999999999999.12345679", "9999999999999999.12345678"),
+    ).toBe("Close volume must not exceed the current open volume.");
+    expect(validatePositionCloseVolume("0.00000001", "0.00000001")).toBeNull();
+    expect(validatePositionCloseVolume("0.50000000", "0.5")).toBeNull();
+  });
   it("parses trading accounts from the authoritative envelope", async () => {
     const fetchSpy = vi.fn<typeof fetch>().mockResolvedValue(response([account]));
     await expect(listTradingAccounts(apiClient(fetchSpy))).resolves.toEqual([account]);

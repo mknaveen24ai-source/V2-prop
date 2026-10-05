@@ -343,7 +343,7 @@ describe("Day 44 trading terminal", () => {
     expect(document.body).not.toHaveTextContent(/NaN|undefined/);
   });
 
-  it("renders the real catalog, quote, account risk, and read-only records", async () => {
+  it("renders the real catalog, quote, account risk, and position close action", async () => {
     installFetch();
     renderTerminal();
     await connectRealtime();
@@ -362,8 +362,62 @@ describe("Day 44 trading terminal", () => {
 
     await userEvent.click(screen.getByRole("tab", { name: "Positions" }));
     expect(screen.getByText("1.121")).toBeVisible();
-    expect(screen.queryByRole("button", { name: /close|partial/i })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Close" })).toBeVisible();
   });
+
+  it.each(["full", "partial"] as const)(
+    "confirms a %s close and refreshes authoritative position volume",
+    async (mode) => {
+      const accountBase = `/api/v1/trading/accounts/${ACCOUNT_ID}`;
+      let closed = false;
+      const fetchSpy = installFetch({
+        ["GET " + accountBase + "/positions"]: () =>
+          success(
+            closed
+              ? mode === "full"
+                ? []
+                : [{ ...position, openVolume: "0.25000000", version: "2" }]
+              : [{ ...position, openVolume: "0.75000000" }],
+          ),
+        ["POST " + accountBase + "/positions/" + position.id + "/close"]: () => {
+          closed = true;
+          return success({
+            executionId: "execution-1",
+            positionId: position.id,
+            closedVolume: mode === "full" ? "0.75000000" : "0.50000000",
+            remainingVolume: mode === "full" ? "0.00000000" : "0.25000000",
+            positionVersion: "2",
+            replayed: false,
+          });
+        },
+      });
+      renderTerminal();
+      await screen.findByRole("tab", { name: "Positions" });
+      await userEvent.click(screen.getByRole("tab", { name: "Positions" }));
+      await userEvent.click(await screen.findByRole("button", { name: "Close" }));
+      expect(closed).toBe(false);
+      if (mode === "partial") {
+        await userEvent.click(screen.getByLabelText("Partial Close"));
+        await userEvent.type(screen.getByLabelText("Close volume"), "0.50000000");
+      }
+      await userEvent.click(screen.getByRole("button", { name: `Confirm ${mode} close` }));
+      await waitFor(() => expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument());
+      if (mode === "full") expect(await screen.findByText("No open positions")).toBeVisible();
+      else expect(await screen.findByText("0.25")).toBeVisible();
+      const closeCalls = fetchSpy.mock.calls.filter(
+        ([input, init]) =>
+          init?.method === "POST" &&
+          requestPath(input).endsWith("/positions/" + position.id + "/close"),
+      );
+      expect(closeCalls).toHaveLength(1);
+      expect(requestJson(closeCalls[0]?.[1])).toEqual({
+        volume: mode === "full" ? "0.75000000" : "0.50000000",
+      });
+      expect(new Headers(closeCalls[0]?.[1]?.headers).get("idempotency-key")).toBe(
+        "00000000-0000-4000-8000-000000000001",
+      );
+    },
+  );
 
   it("renders truthful empty and unavailable states", async () => {
     installFetch({ "GET /api/v1/trading/accounts": success([]) });

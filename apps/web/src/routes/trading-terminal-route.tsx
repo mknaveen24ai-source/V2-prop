@@ -33,6 +33,7 @@ import { useTradingConnection, useTradingRealtime } from "../hooks/use-trading-r
 import { useDocumentMeta } from "../hooks/use-document-meta";
 import {
   cancelTraderOrder,
+  closeTraderPosition,
   getTradingAccountSnapshot,
   listTraderOrders,
   listTraderPositions,
@@ -295,6 +296,21 @@ export function TradingTerminalRoute() {
     }
   }
 
+  async function handleClose(
+    publicAccountId: string,
+    positionId: string,
+    volume: string,
+    idempotencyKey: string,
+  ): Promise<void> {
+    try {
+      await closeTraderPosition(publicAccountId, positionId, volume, idempotencyKey);
+    } catch (error: unknown) {
+      throw normalizeSessionError(error) ?? error;
+    } finally {
+      refreshSelected();
+    }
+  }
+
   let content: React.ReactNode;
   if (session.status === "loading" || bootstrap.status === "loading") {
     content = <TradingTerminalSkeleton />;
@@ -401,11 +417,13 @@ export function TradingTerminalRoute() {
                 )}
               >
                 <PositionsOrdersPanel
+                  key={account.publicAccountId}
                   account={account}
                   orders={orders}
                   positions={positions}
                   onRefresh={refreshSelected}
                   onCancel={handleCancel}
+                  onClose={handleClose}
                 />
               </div>
             </div>

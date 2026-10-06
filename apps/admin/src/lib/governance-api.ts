@@ -44,6 +44,8 @@ export type AdminPermission =
   | "ANALYTICS_READ"
   | "KYC_READ"
   | "KYC_REVIEW"
+  | "CHALLENGE_REVIEW_READ"
+  | "CHALLENGE_REVIEW_DECIDE"
   | "PAYMENTS_READ"
   | "PAYMENTS_REVIEW"
   | "PRODUCTS_READ"
@@ -66,6 +68,8 @@ export const adminPermissions: readonly AdminPermission[] = [
   "ANALYTICS_READ",
   "KYC_READ",
   "KYC_REVIEW",
+  "CHALLENGE_REVIEW_READ",
+  "CHALLENGE_REVIEW_DECIDE",
   "PAYMENTS_READ",
   "PAYMENTS_REVIEW",
   "PRODUCTS_READ",

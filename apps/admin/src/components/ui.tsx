@@ -111,6 +111,7 @@ export function ReasonDialog({
   onConfirm,
   destructive = false,
   returnFocusRef,
+  initialReason = "",
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
@@ -120,16 +121,17 @@ export function ReasonDialog({
   onConfirm: (reason: string) => Promise<boolean>;
   destructive?: boolean;
   returnFocusRef?: RefObject<HTMLElement | null>;
+  initialReason?: string;
 }) {
-  const [reason, setReason] = useState("");
+  const [reason, setReason] = useState(initialReason);
   const [error, setError] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
   useEffect(() => {
     if (!open) {
-      setReason("");
+      setReason(initialReason);
       setError(null);
     }
-  }, [open]);
+  }, [open, initialReason]);
   async function submit() {
     const value = reason.trim();
     if (value.length < 1 || value.length > 2000) {

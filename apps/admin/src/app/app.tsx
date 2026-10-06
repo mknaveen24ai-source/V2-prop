@@ -1,3 +1,7 @@
+import {
+  ChallengeReviewsQueueRoute,
+  ChallengeReviewDetailRoute,
+} from "../routes/challenge-reviews-route";
 import { useCallback, useEffect } from "react";
 import { Outlet, Route, Routes, useNavigate } from "react-router-dom";
 import { AdminApiError, sessions } from "../lib/admin-api";
@@ -84,6 +88,8 @@ export function App() {
         <Route path="/security" element={<SecurityRoute />} />
         <Route path="/products" element={<ProductsRoute />} />
         <Route path="/inventory" element={<InventoryRoute />} />
+        <Route path="/challenge-reviews" element={<ChallengeReviewsQueueRoute />} />
+        <Route path="/challenge-reviews/:attemptId" element={<ChallengeReviewDetailRoute />} />
         <Route path="/kyc" element={<KycQueueRoute />} />
         <Route path="/kyc/:caseId" element={<KycDetailRoute />} />
         <Route path="/funded" element={<FundedRoute />} />

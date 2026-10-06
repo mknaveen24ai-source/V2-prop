@@ -63,7 +63,9 @@ const PUBLIC_CODE_PREFIXES = [
 ] as const;
 
 function isKnownPublicCode(code: string): boolean {
-  return PUBLIC_CODE_PREFIXES.some((prefix) => code.startsWith(prefix));
+  return (
+    code === "STATE_CONFLICT" || PUBLIC_CODE_PREFIXES.some((prefix) => code.startsWith(prefix))
+  );
 }
 
 function systemException(code: string) {

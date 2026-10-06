@@ -582,3 +582,153 @@ export async function bundleOrders(signal?: AbortSignal): Promise<BundleOrder[]>
     },
   );
 }
+
+export type ChallengeReviewDecision = "APPROVE" | "HOLD" | "REJECT";
+export interface ChallengeReviewRow {
+  attemptId: string;
+  challengeId: string;
+  publicAccountId: string;
+  challengeType: string;
+  accountSize: string;
+  userId: string;
+  traderName: string | null;
+  traderEmail: string;
+  status: string;
+  requestedAt: string;
+  totalNetProfit: string | null;
+  profitTargetPct: string | null;
+  consistencyPct: string | null;
+  settledBalance: string | null;
+}
+export interface ChallengeReviewPage {
+  items: ChallengeReviewRow[];
+  pagination: { limit: number; offset: number; hasMore: boolean };
+}
+export interface ChallengeReviewDetail extends ChallengeReviewRow {
+  version: string;
+  trader: { userId: string; name: string | null; email: string };
+  eligibilitySnapshot: Record<string, unknown>;
+  reviewHistory: {
+    reviewId: string;
+    decision: string;
+    adminId: string;
+    reason: string;
+    notes: string | null;
+    createdAt: string;
+  }[];
+}
+function parseChallengeReviewRow(value: unknown): ChallengeReviewRow {
+  const row = object(value);
+  return {
+    attemptId: text(row["attemptId"]),
+    challengeId: text(row["challengeId"]),
+    publicAccountId: text(row["publicAccountId"]),
+    challengeType: text(row["challengeType"]),
+    accountSize: text(row["accountSize"]),
+    userId: text(row["userId"]),
+    traderName: optionalText(row["traderName"]),
+    traderEmail: text(row["traderEmail"]),
+    status: text(row["status"]),
+    requestedAt: text(row["requestedAt"]),
+    totalNetProfit: optionalText(row["totalNetProfit"]),
+    profitTargetPct: optionalText(row["profitTargetPct"]),
+    consistencyPct: optionalText(row["consistencyPct"]),
+    settledBalance: optionalText(row["settledBalance"]),
+  };
+}
+export async function listChallengeReviews(
+  filters: {
+    status?: "PENDING_ADMIN_REVIEW" | "HELD";
+    search?: string;
+    limit: number;
+    offset: number;
+  },
+  signal?: AbortSignal,
+): Promise<ChallengeReviewPage> {
+  const query = new URLSearchParams({
+    limit: String(filters.limit),
+    offset: String(filters.offset),
+  });
+  if (filters.status) query.set("status", filters.status);
+  if (filters.search) query.set("search", filters.search);
+  const data = object(
+    await adminClient.request(`${API}/challenge-reviews?${query}`, { authenticated: true, signal }),
+  );
+  const pagination = object(data["pagination"]);
+  return {
+    items: list(data["items"], parseChallengeReviewRow),
+    pagination: {
+      limit: number(pagination["limit"]),
+      offset: number(pagination["offset"]),
+      hasMore: boolean(pagination["hasMore"]),
+    },
+  };
+}
+export async function getChallengeReviewDetail(
+  attemptId: string,
+  signal?: AbortSignal,
+): Promise<ChallengeReviewDetail> {
+  const data = object(
+    await adminClient.request(`${API}/challenge-reviews/${encodeURIComponent(attemptId)}`, {
+      authenticated: true,
+      signal,
+    }),
+  );
+  const trader = object(data["trader"]);
+  const snapshot = object(data["eligibilitySnapshot"]);
+  // Reject numeric financial evidence instead of rendering rounded values from an invalid response.
+  for (const key of [
+    "startingBalance",
+    "settledBalance",
+    "equity",
+    "totalNetProfit",
+    "profitTargetPct",
+    "requiredProfit",
+    "highestProfitableDay",
+    "consistencyPct",
+    "scalpingRealizedNetProfit",
+    "scalpingPct",
+    "dailyReference",
+    "dailyFloor",
+    "highestBalance",
+    "trailingFloor",
+  ]) {
+    if (snapshot[key] !== undefined && snapshot[key] !== null) text(snapshot[key]);
+  }
+  return {
+    ...parseChallengeReviewRow(data),
+    version: text(data["version"]),
+    trader: {
+      userId: text(trader["userId"]),
+      name: optionalText(trader["name"]),
+      email: text(trader["email"]),
+    },
+    eligibilitySnapshot: snapshot,
+    reviewHistory: list(data["reviewHistory"], (item) => {
+      const row = object(item);
+      return {
+        reviewId: text(row["reviewId"]),
+        decision: text(row["decision"]),
+        adminId: text(row["adminId"]),
+        reason: text(row["reason"]),
+        notes: optionalText(row["notes"]),
+        createdAt: text(row["createdAt"]),
+      };
+    }),
+  };
+}
+export async function submitChallengeReviewDecision(
+  attemptId: string,
+  input: {
+    decision: ChallengeReviewDecision;
+    reason: string;
+    notes?: string;
+    idempotencyKey: string;
+  },
+) {
+  return adminClient.request(`${API}/challenge-reviews/${encodeURIComponent(attemptId)}/decision`, {
+    method: "POST",
+    authenticated: true,
+    json: input,
+  });
+}

@@ -33,6 +33,7 @@ import {
   databaseTransactionForChallengeActivation,
   DrizzleChallengeLifecyclePersistence,
 } from "./drizzle-challenge-lifecycle.persistence.js";
+import { DrizzleChallengeReviewQueryPersistence } from "./drizzle-challenge-review-query.persistence.js";
 import { DrizzleChallengeRiskBootstrap } from "./drizzle-challenge-risk-bootstrap.js";
 
 const USER_ID = "40000000-0000-4000-8000-000000000001";
@@ -779,65 +780,78 @@ describe("Drizzle Challenge lifecycle persistence against PostgreSQL", () => {
     ).toHaveLength(1);
   });
 
-  it("approves a real non-final phase with the same base lineage and a new active account", async () => {
-    const spec = await seedCompletedOrder("TWO_STEP", "NON-FINAL");
-    const bootstrap = new RecordingBootstrap();
-    const created = await createUseCase(bootstrap).execute(spec);
-    const persistence = new DrizzleChallengeLifecyclePersistence(testDatabase.client);
-    await new RequestPhaseReviewUseCase(persistence, new MutableClock(STARTED_AT)).execute({
-      attemptId: created.attemptId,
-      eligibilitySnapshot: { eligible: true },
-    });
-    const approved = await new SubmitChallengeReviewUseCase(
-      persistence,
-      bootstrap,
-      new StaticBrokerTradingDay(),
-      new MutableClock(STARTED_AT),
-      new RandomIdGenerator(),
-    ).execute({
-      attemptId: created.attemptId,
-      adminId: ADMIN_ID,
-      decision: "APPROVE",
-      reason: "Phase 1 approved",
-      idempotencyKey: "approve-non-final",
-    });
+  it.each(["TWO_STEP", "THREE_STEP"] as const)(
+    "approves a historical %s non-final phase with the same base lineage and a new active account",
+    async (challengeType) => {
+      const spec = await seedCompletedOrder(challengeType, "NON-FINAL");
+      const bootstrap = new RecordingBootstrap();
+      const created = await createUseCase(bootstrap).execute(spec);
+      const persistence = new DrizzleChallengeLifecyclePersistence(testDatabase.client);
+      await new RequestPhaseReviewUseCase(persistence, new MutableClock(STARTED_AT)).execute({
+        attemptId: created.attemptId,
+        eligibilitySnapshot: { eligible: true },
+      });
+      const approved = await new SubmitChallengeReviewUseCase(
+        persistence,
+        bootstrap,
+        new StaticBrokerTradingDay(),
+        new MutableClock(STARTED_AT),
+        new RandomIdGenerator(),
+      ).execute({
+        attemptId: created.attemptId,
+        adminId: ADMIN_ID,
+        decision: "APPROVE",
+        reason: "Phase 1 approved",
+        idempotencyKey: "approve-non-final",
+      });
 
-    const rows = await lifecycleRows(created.challengeId);
-    expect(rows).toHaveLength(2);
-    expect(rows[0]).toEqual(
-      expect.objectContaining({
-        phase_number: 1,
-        phase_status: "PASSED",
-        attempt_status: "PASSED",
-        account_status: "LOCKED",
-        base_public_number: "421",
-        public_account_id: "2S1P000421",
-        trading_public_account_id: "2S1P000421",
-      }),
-    );
-    expect(rows[1]).toEqual(
-      expect.objectContaining({
-        challenge_status: "ACTIVE",
-        phase_number: 2,
-        phase_status: "ACTIVE",
-        attempt_number: 1,
-        attempt_status: "ACTIVE",
-        account_status: "ACTIVE",
-        base_public_number: "421",
-        public_account_id: "2S2P000421",
-        trading_public_account_id: "2S2P000421",
-      }),
-    );
-    expect(rows[1]?.trading_account_id).not.toBe(rows[0]?.trading_account_id);
-    expect(approved.lifecycle.phaseNumber).toBe(2);
-    expect(bootstrap.inputs).toHaveLength(2);
-    expect(
-      (await outboxTypes(created.challengeId)).filter((type) => type === "ChallengePhaseApproved"),
-    ).toHaveLength(1);
-    expect(
-      (await outboxTypes(created.challengeId)).filter((type) => type === "ChallengePhaseActivated"),
-    ).toHaveLength(2);
-  });
+      const historicalDetail = await new DrizzleChallengeReviewQueryPersistence(
+        testDatabase.client,
+      ).getAdminChallengeReviewDetail(created.attemptId);
+      expect(historicalDetail.eligibilitySnapshot).toEqual({ eligible: true });
+      expect(historicalDetail.totalNetProfit).toBeNull();
+      expect(historicalDetail.consistencyPct).toBeNull();
+      const rows = await lifecycleRows(created.challengeId);
+      expect(rows).toHaveLength(2);
+      expect(rows[0]).toEqual(
+        expect.objectContaining({
+          phase_number: 1,
+          phase_status: "PASSED",
+          attempt_status: "PASSED",
+          account_status: "LOCKED",
+          base_public_number: "421",
+          public_account_id: `${challengeType === "TWO_STEP" ? "2" : "3"}S1P000421`,
+          trading_public_account_id: `${challengeType === "TWO_STEP" ? "2" : "3"}S1P000421`,
+        }),
+      );
+      expect(rows[1]).toEqual(
+        expect.objectContaining({
+          challenge_status: "ACTIVE",
+          phase_number: 2,
+          phase_status: "ACTIVE",
+          attempt_number: 1,
+          attempt_status: "ACTIVE",
+          account_status: "ACTIVE",
+          base_public_number: "421",
+          public_account_id: `${challengeType === "TWO_STEP" ? "2" : "3"}S2P000421`,
+          trading_public_account_id: `${challengeType === "TWO_STEP" ? "2" : "3"}S2P000421`,
+        }),
+      );
+      expect(rows[1]?.trading_account_id).not.toBe(rows[0]?.trading_account_id);
+      expect(approved.lifecycle.phaseNumber).toBe(2);
+      expect(bootstrap.inputs).toHaveLength(2);
+      expect(
+        (await outboxTypes(created.challengeId)).filter(
+          (type) => type === "ChallengePhaseApproved",
+        ),
+      ).toHaveLength(1);
+      expect(
+        (await outboxTypes(created.challengeId)).filter(
+          (type) => type === "ChallengePhaseActivated",
+        ),
+      ).toHaveLength(2);
+    },
+  );
 
   it("allows only one real concurrent approval to create Phase 2", async () => {
     const spec = await seedCompletedOrder("TWO_STEP", "CONCURRENT-APPROVE");
@@ -1288,6 +1302,217 @@ describe("Drizzle Challenge lifecycle persistence against PostgreSQL", () => {
       (await outboxTypes(created.challengeId)).filter(
         (event) => event === "ChallengePhaseReviewRequested",
       ),
+    ).toHaveLength(1);
+  });
+
+  async function reviewableFixture(label: string, requestedAt: Date) {
+    const created = await seedEligibleCompletion(label, new Date(DEADLINE_AT.getTime() - 1));
+    const result = await new RequestChallengeCompletionReviewUseCase(
+      new DrizzleChallengeLifecyclePersistence(testDatabase.client),
+      new MutableClock(requestedAt),
+    ).execute(created.attemptId);
+    if (result.type !== "REQUESTED") throw new Error("Review fixture was not qualified");
+    return { created, snapshot: result.eligibilitySnapshot };
+  }
+
+  function adminReviewUseCase(reviewedAt = DEADLINE_AT) {
+    return new SubmitChallengeReviewUseCase(
+      new DrizzleChallengeLifecyclePersistence(testDatabase.client),
+      new DrizzleChallengeRiskBootstrap(),
+      new StaticBrokerTradingDay(),
+      new MutableClock(reviewedAt),
+      new RandomIdGenerator(),
+    );
+  }
+
+  it("projects Pending/Held FIFO evidence, literal searches, filters and pagination", async () => {
+    const first = await reviewableFixture("QUEUE-FIRST", DEADLINE_AT);
+    const second = await reviewableFixture("QUEUE-SECOND", new Date(DEADLINE_AT.getTime() + 1));
+    const active = await createUseCase(new DrizzleChallengeRiskBootstrap()).execute(
+      await seedCompletedOrder("ONE_STEP", "QUEUE-ACTIVE"),
+    );
+    await adminReviewUseCase().execute({
+      attemptId: first.created.attemptId,
+      adminId: ADMIN_ID,
+      decision: "HOLD",
+      reason: "Verify documentation",
+      idempotencyKey: randomUUID(),
+    });
+    const reads = new DrizzleChallengeReviewQueryPersistence(testDatabase.client);
+    const page = await reads.listAdminChallengeReviews({ limit: 1, offset: 0 });
+    expect(page.pagination).toEqual({ limit: 1, offset: 0, hasMore: true });
+    expect(page.items[0]).toMatchObject({
+      attemptId: first.created.attemptId,
+      status: "HELD",
+      accountSize: ACCOUNT_SIZE,
+      totalNetProfit: first.snapshot["totalNetProfit"],
+      profitTargetPct: first.snapshot["profitTargetPct"],
+      consistencyPct: first.snapshot["consistencyPct"],
+      settledBalance: first.snapshot["settledBalance"],
+    });
+    expect(
+      (await reads.listAdminChallengeReviews({ limit: 1, offset: 1 })).items[0]?.attemptId,
+    ).toBe(second.created.attemptId);
+    expect(
+      (
+        await reads.listAdminChallengeReviews({
+          limit: 25,
+          offset: 0,
+          status: "PENDING_ADMIN_REVIEW",
+        })
+      ).items.map((x) => x.attemptId),
+    ).toEqual([second.created.attemptId]);
+    expect(
+      (await reads.listAdminChallengeReviews({ limit: 25, offset: 0, status: "HELD" })).items.map(
+        (x) => x.attemptId,
+      ),
+    ).toEqual([first.created.attemptId]);
+    expect(
+      (
+        await reads.listAdminChallengeReviews({
+          limit: 25,
+          offset: 0,
+          search: "DAY14-LIFECYCLE@EXAMPLE.TEST",
+        })
+      ).items,
+    ).toHaveLength(2);
+    expect(
+      (
+        await reads.listAdminChallengeReviews({
+          limit: 25,
+          offset: 0,
+          search: second.created.publicAccountId,
+        })
+      ).items.map((x) => x.attemptId),
+    ).toEqual([second.created.attemptId]);
+    expect(
+      (await reads.listAdminChallengeReviews({ limit: 25, offset: 0, search: "%" })).items,
+    ).toEqual([]);
+    expect(
+      (await reads.listAdminChallengeReviews({ limit: 25, offset: 100 })).pagination.hasMore,
+    ).toBe(false);
+    await expect(reads.getAdminChallengeReviewDetail(active.attemptId)).rejects.toMatchObject({
+      code: "CHALLENGE_REVIEW_NOT_FOUND",
+    });
+    const detail = await reads.getAdminChallengeReviewDetail(first.created.attemptId);
+    expect(detail.eligibilitySnapshot).toEqual(first.snapshot);
+    expect(detail.reviewHistory).toEqual([
+      expect.objectContaining({
+        decision: "HOLD",
+        adminId: ADMIN_ID,
+        reason: "Verify documentation",
+        notes: null,
+      }),
+    ]);
+    expect(detail.version).toEqual(expect.any(String));
+    expect(detail.trader).toMatchObject({
+      userId: USER_ID,
+      email: "Day14-Lifecycle@example.test",
+      name: null,
+    });
+  });
+
+  it("approves held final One-Step, keeps accounts locked and creates one KYC case across replay", async () => {
+    const fixture = await reviewableFixture("ADMIN-FINAL", DEADLINE_AT);
+    const reviews = adminReviewUseCase();
+    await reviews.execute({
+      attemptId: fixture.created.attemptId,
+      adminId: ADMIN_ID,
+      decision: "HOLD",
+      reason: "Check evidence",
+      idempotencyKey: randomUUID(),
+    });
+    const request = {
+      attemptId: fixture.created.attemptId,
+      adminId: ADMIN_ID,
+      decision: "APPROVE" as const,
+      reason: "Verified",
+      notes: "Internal",
+      idempotencyKey: randomUUID(),
+    };
+    const approved = await adminReviewUseCase(new Date(DEADLINE_AT.getTime() + 1000)).execute(
+      request,
+    );
+    expect(approved.lifecycle).toMatchObject({
+      attemptStatus: "PASSED",
+      phaseStatus: "PASSED",
+      challengeStatus: "PASSED",
+      tradingAccountStatus: "LOCKED",
+    });
+    expect((await reviews.execute(request)).replayed).toBe(true);
+    const count = await testDatabase.client.query<{ count: string } & Record<string, unknown>>(
+      `SELECT COUNT(*)::text AS count FROM kyc_cases WHERE source_challenge_id=$1`,
+      [fixture.created.challengeId],
+    );
+    expect(count.rows[0]?.count).toBe("1");
+    const detail = await new DrizzleChallengeReviewQueryPersistence(
+      testDatabase.client,
+    ).getAdminChallengeReviewDetail(fixture.created.attemptId);
+    expect(detail.eligibilitySnapshot).toEqual(fixture.snapshot);
+    expect(detail.reviewHistory).toHaveLength(2);
+    expect(detail.reviewHistory[0]).toMatchObject({ decision: "APPROVE", notes: "Internal" });
+    expect(
+      (await outboxTypes(fixture.created.challengeId)).filter(
+        (x) => x === "ChallengePhaseApproved",
+      ),
+    ).toHaveLength(1);
+    await expect(
+      reviews.execute({ ...request, idempotencyKey: randomUUID(), decision: "REJECT" }),
+    ).rejects.toMatchObject({ code: "CHALLENGE_ATTEMPT_NOT_REVIEWABLE" });
+    await expect(reviews.execute({ ...request, reason: "Changed" })).rejects.toMatchObject({
+      code: "IDEMPOTENCY_CONFLICT",
+    });
+  });
+
+  it("rejects qualified review with ADMIN_REVIEW_REJECTED and prevents later approval", async () => {
+    const fixture = await reviewableFixture("ADMIN-REJECT", DEADLINE_AT);
+    const reviews = adminReviewUseCase();
+    const request = {
+      attemptId: fixture.created.attemptId,
+      adminId: ADMIN_ID,
+      decision: "REJECT" as const,
+      reason: "Qualification review rejected",
+      idempotencyKey: randomUUID(),
+    };
+    expect((await reviews.execute(request)).lifecycle).toMatchObject({
+      attemptStatus: "FAILED",
+      phaseStatus: "FAILED",
+      challengeStatus: "FAILED",
+      tradingAccountStatus: "LOCKED",
+    });
+    const row = await testDatabase.client.query(
+      `SELECT failure_reason FROM challenge_phase_attempts WHERE id=$1`,
+      [fixture.created.attemptId],
+    );
+    expect(row.rows[0]?.["failure_reason"]).toBe("ADMIN_REVIEW_REJECTED");
+    await expect(
+      reviews.execute({ ...request, decision: "APPROVE", idempotencyKey: randomUUID() }),
+    ).rejects.toMatchObject({ code: "CHALLENGE_ATTEMPT_NOT_REVIEWABLE" });
+  });
+
+  it("serializes conflicting approval/rejection into a single durable decision", async () => {
+    const fixture = await reviewableFixture("ADMIN-RACE", DEADLINE_AT);
+    const outcomes = await Promise.allSettled(
+      (["APPROVE", "REJECT"] as const).map((decision) =>
+        adminReviewUseCase().execute({
+          attemptId: fixture.created.attemptId,
+          adminId: ADMIN_ID,
+          decision,
+          reason: "Concurrent review",
+          idempotencyKey: randomUUID(),
+        }),
+      ),
+    );
+    expect(outcomes.filter((x) => x.status === "fulfilled")).toHaveLength(1);
+    const rejected = outcomes.filter((x) => x.status === "rejected");
+    expect(rejected).toHaveLength(1);
+    expect(rejected[0]?.reason).toMatchObject({ code: "CHALLENGE_ATTEMPT_NOT_REVIEWABLE" });
+    expect(
+      (
+        await new DrizzleChallengeReviewQueryPersistence(
+          testDatabase.client,
+        ).getAdminChallengeReviewDetail(fixture.created.attemptId)
+      ).reviewHistory,
     ).toHaveLength(1);
   });
 

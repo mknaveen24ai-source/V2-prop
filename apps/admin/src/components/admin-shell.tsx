@@ -43,6 +43,7 @@ const items = [
   { label: "Bundle orders", path: "/bundles", icon: Boxes },
   { label: "Analytics", path: "/analytics", icon: Activity },
   { label: "Model analytics", path: "/analytics/models", icon: TrendingUp },
+  { label: "Challenge Reviews", path: "/challenge-reviews", icon: ClipboardCheck },
   { label: "KYC", path: "/kyc", icon: ClipboardCheck },
   { label: "Funded", path: "/funded", icon: TrendingUp },
   { label: "Payouts", path: "/payouts", icon: WalletCards },

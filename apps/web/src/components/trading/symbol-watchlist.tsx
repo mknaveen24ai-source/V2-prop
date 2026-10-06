@@ -2,7 +2,7 @@ import * as React from "react";
 import type { CanonicalTradingSymbol, TraderSymbolCatalogEntry } from "@propfirm/contracts/trading";
 import { Badge } from "@propfirm/ui/components/badge";
 import { cn } from "@propfirm/ui/lib/utils";
-import { useTradingQuote } from "../../hooks/use-trading-realtime";
+import { useTradingQuote, useTradingQuoteFreshness } from "../../hooks/use-trading-realtime";
 import { formatDecimalForDisplay } from "../../lib/decimal-display";
 import type { TradingRealtimeStore } from "../../lib/trading-realtime";
 
@@ -27,6 +27,7 @@ const SymbolRow = React.memo(function SymbolRow({
   readonly onSelect: (symbol: CanonicalTradingSymbol) => void;
 }) {
   const quote = useTradingQuote(store, entry.symbol);
+  const fresh = useTradingQuoteFreshness(store, entry);
   return (
     <button
       type="button"
@@ -42,6 +43,11 @@ const SymbolRow = React.memo(function SymbolRow({
       <span className="col-span-2 flex min-w-0 items-center justify-between gap-2">
         <span className="truncate text-sm font-semibold text-foreground">{entry.symbol}</span>
         <span className="text-caption text-muted-foreground">{entry.assetClass}</span>
+        {!fresh && (
+          <span className="text-caption text-muted-foreground">
+            {quote === undefined ? "Unavailable" : "Stale"}
+          </span>
+        )}
       </span>
       <span className="numeric min-w-0 text-left text-caption">
         <span className="block text-muted-foreground">Bid</span>

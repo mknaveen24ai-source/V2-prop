@@ -18,12 +18,12 @@ export class TraderRealtimeTicketAuthenticator implements TraderRealtimeAuthenti
 
   async authenticate(ticket: string): Promise<TraderRealtimeAuthentication> {
     try {
-      if (!this.runtime.status().ready || this.runtime.hotState === null) {
+      if (!this.runtime.status().realtimeReady || this.runtime.hotState === null) {
         throw new Error("ENGINE_STATE_UNAVAILABLE");
       }
       const authentication = await this.verifier.consume(ticket);
       const hotState = this.runtime.hotState;
-      if (hotState === null || !this.runtime.status().ready) {
+      if (hotState === null || !this.runtime.status().realtimeReady) {
         throw new Error("ENGINE_STATE_UNAVAILABLE");
       }
       return Object.freeze({

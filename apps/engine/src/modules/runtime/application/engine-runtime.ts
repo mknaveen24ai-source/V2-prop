@@ -28,6 +28,7 @@ export type EngineRuntimePhase =
 export interface EngineRuntimeStatus {
   readonly phase: EngineRuntimePhase;
   readonly ready: boolean;
+  readonly realtimeReady: boolean;
   readonly instanceId: string;
   readonly ownershipMode: "SINGLE";
   readonly databaseHealthy: boolean;
@@ -87,6 +88,12 @@ export class EngineRuntime {
     return Object.freeze({
       phase: this.#phase,
       ready: this.#phase === "READY" && this.#databaseHealthy,
+      realtimeReady:
+        (this.#phase === "READY" || this.#phase === "WAITING_FOR_MARKET_DATA") &&
+        this.#databaseHealthy &&
+        this.#ownershipAcquired &&
+        this.#hotState !== null &&
+        this.#reconciliationIssues.length === 0,
       instanceId: this.instanceId,
       ownershipMode: "SINGLE" as const,
       databaseHealthy: this.#databaseHealthy,

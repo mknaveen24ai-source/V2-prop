@@ -104,6 +104,7 @@ describe("Engine runtime lifecycle", () => {
     expect(await runtime.start()).toMatchObject({
       phase: "WAITING_FOR_MARKET_DATA",
       ready: false,
+      realtimeReady: true,
       accountCount: 1,
       positionCount: 1,
       pendingOrderCount: 1,
@@ -113,11 +114,22 @@ describe("Engine runtime lifecycle", () => {
     expect(runtime.hotState?.accountIdsForSymbol("EURUSD")).toEqual(["account-1"]);
     expect(marketData.requiredSymbols).toEqual(["EURUSD", "GBPUSD"]);
     expect(repository.loadCount).toBe(1);
+    expect(() =>
+      runtime.executeAccountCommand("account-1", () => Promise.resolve("unsafe")),
+    ).toThrowError(EngineRuntimeUnavailableError);
 
     marketData.ready = true;
-    expect(await runtime.refreshReadiness()).toMatchObject({ phase: "READY", ready: true });
+    expect(await runtime.refreshReadiness()).toMatchObject({
+      phase: "READY",
+      ready: true,
+      realtimeReady: true,
+    });
     repository.healthy = false;
-    expect(await runtime.refreshReadiness()).toMatchObject({ phase: "READY", ready: false });
+    expect(await runtime.refreshReadiness()).toMatchObject({
+      phase: "READY",
+      ready: false,
+      realtimeReady: false,
+    });
     expect(repository.loadCount).toBe(1);
   });
 
@@ -153,7 +165,11 @@ describe("Engine runtime lifecycle", () => {
 
     ownership.lossHandler?.(new Error("ownership connection lost"));
 
-    expect(runtime.status()).toMatchObject({ phase: "STOPPING", ready: false });
+    expect(runtime.status()).toMatchObject({
+      phase: "STOPPING",
+      ready: false,
+      realtimeReady: false,
+    });
     expect(marketData.stopAcceptingCount).toBe(1);
     expect(() =>
       runtime.executeAccountCommand("account-1", () => Promise.resolve("unsafe")),
@@ -304,7 +320,11 @@ describe("Engine runtime lifecycle", () => {
     ownership.acquired = false;
     const runtime = new EngineRuntime("engine-loser", repository, ownership, new MarketDataStub());
 
-    expect(await runtime.start()).toMatchObject({ phase: "OWNERSHIP_UNRESOLVED", ready: false });
+    expect(await runtime.start()).toMatchObject({
+      phase: "OWNERSHIP_UNRESOLVED",
+      ready: false,
+      realtimeReady: false,
+    });
     expect(repository.loadCount).toBe(0);
   });
 
@@ -327,7 +347,11 @@ describe("Engine runtime lifecycle", () => {
     );
 
     const status = await runtime.start();
-    expect(status).toMatchObject({ phase: "RECONCILIATION_FAILED", ready: false });
+    expect(status).toMatchObject({
+      phase: "RECONCILIATION_FAILED",
+      ready: false,
+      realtimeReady: false,
+    });
     expect(status.reconciliationIssues.map((issue) => issue.code).sort()).toEqual([
       "BREACH_RECOVERY_REQUIRED",
       "DAILY_RISK_STATE_MISSING",
@@ -359,7 +383,11 @@ describe("Engine runtime lifecycle", () => {
       events.push("stopped");
       return status;
     });
-    expect(runtime.status()).toMatchObject({ phase: "STOPPING", ready: false });
+    expect(runtime.status()).toMatchObject({
+      phase: "STOPPING",
+      ready: false,
+      realtimeReady: false,
+    });
     expect(() => runtime.executeAccountCommand("account-1", () => Promise.resolve())).toThrowError(
       EngineRuntimeUnavailableError,
     );

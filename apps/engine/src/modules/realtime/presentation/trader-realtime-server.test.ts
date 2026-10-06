@@ -114,6 +114,7 @@ async function harness(
   authTimeoutMilliseconds = 100,
   maximumInboundBytes = 1_024,
   heartbeatIntervalMilliseconds = 1_000,
+  accountless = false,
 ) {
   const httpServer = createServer((_request, response) => {
     response.statusCode = 404;
@@ -147,7 +148,7 @@ async function harness(
     authenticator: {
       authenticate: (token) => {
         if (token !== "valid-token") return Promise.reject(new Error("invalid"));
-        return Promise.resolve({ userId: owner.userId, accountIds: [owner.id] });
+        return Promise.resolve({ userId: owner.userId, accountIds: accountless ? [] : [owner.id] });
       },
     },
     broadcaster,
@@ -193,6 +194,28 @@ afterEach(async () => {
 });
 
 describe("TraderRealtimeServer", () => {
+  it("upgrades an accountless trader socket and delivers canonical market quotes without private state", async () => {
+    const test = await harness(100, 1024, 1000, true);
+    const inbox = await connect(test.url + "/realtime");
+    inbox.socket.send(JSON.stringify({ v: 1, type: "AUTH", token: "valid-token" }));
+    expect(await inbox.next("AUTH_OK")).toMatchObject({ accounts: [] });
+    expect(await inbox.next("SNAPSHOT")).toMatchObject({ accounts: [], quotes: [] });
+    for (const symbol of ["EURUSD", "GBPUSD", "XAUUSD"]) {
+      const after = inbox.frames.length;
+      inbox.socket.send(JSON.stringify({ v: 1, type: "SUBSCRIBE", symbols: [symbol, symbol] }));
+      await inbox.next("SNAPSHOT", after);
+      const quote = { ...test.source.quotes.get("EURUSD")!, symbol };
+      test.broadcaster.publishQuote(quote);
+      expect(await inbox.next("QUOTE", after)).toMatchObject({
+        quote: { symbol, bid: "1.1", ask: "1.2" },
+      });
+    }
+    expect(
+      inbox.frames.every(
+        (frame) => frame.type !== "ACCOUNT_RISK" && frame.type !== "ACCOUNT_STATUS",
+      ),
+    ).toBe(true);
+  });
   it("authenticates before data, scopes accounts, and supports canonical idempotent subscriptions", async () => {
     const test = await harness();
     const inbox = await connect(`${test.url}/realtime`);

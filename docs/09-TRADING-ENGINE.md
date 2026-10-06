@@ -651,6 +651,21 @@ provider, drains accepted tick work and account commands, and releases advisory 
 that authoritative work is complete. Day 30 does not implement orders, fills, position mutation,
 live risk processing or realtime/browser fanout.
 
+## P0-003A quote connectivity readiness
+
+Engine runtime `realtimeReady` is independent of global execution `ready`.
+It requires acquired ownership, healthy database state, hydrated and reconciled hot
+state, and runtime phase READY or WAITING_FOR_MARKET_DATA. Starting, failed
+reconciliation, lost ownership/database health and stopping/stopped runtimes fail
+realtime authentication, including a second check after ticket consumption.
+
+An authenticated trader may receive healthy canonical symbol quotes even when
+unrelated required symbols leave execution waiting for market data, and even with
+zero owned accounts. Private account scope is still derived from that trader's
+Engine-owned accounts. Risk freshness and all execution, accepted-tick, recovery
+and liquidation readiness checks are unchanged; this flag never permits trading.
+The existing v1 AUTH/SUBSCRIBE/SNAPSHOT/QUOTE protocol remains in use.
+
 ## Day 31 Orders
 
 Day 31 adds the internal Engine order-command and lifecycle boundary under

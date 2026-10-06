@@ -129,6 +129,21 @@ describe("realtime runtime parser", () => {
     ).toBeNull();
   });
 
+  it("derives same-origin WS/WSS and rejects mixed content even with an explicit URL", () => {
+    expect(getPublicRealtimeUrl("", { protocol: "https:", host: "trader.example.test" })).toBe(
+      "wss://trader.example.test/realtime",
+    );
+    expect(getPublicRealtimeUrl("", { protocol: "http:", host: "localhost:3000" })).toBe(
+      "ws://localhost:3000/realtime",
+    );
+    expect(() =>
+      getPublicRealtimeUrl("ws://localhost:4100/realtime", {
+        protocol: "https:",
+        host: "trader.example.test",
+      }),
+    ).toThrow(/WSS/);
+  });
+
   it("accepts only credential-free ws/wss realtime URLs", () => {
     expect(getPublicRealtimeUrl("ws://localhost:4100/realtime")).toBe(
       "ws://localhost:4100/realtime",
@@ -136,9 +151,11 @@ describe("realtime runtime parser", () => {
     expect(getPublicRealtimeUrl("wss://realtime.example.test/realtime")).toBe(
       "wss://realtime.example.test/realtime",
     );
-    expect(() => getPublicRealtimeUrl("https://example.test/realtime")).toThrow(/WS or WSS/);
+    expect(() => getPublicRealtimeUrl("https://example.test/realtime")).toThrow(
+      /NEXT_PUBLIC_REALTIME_URL/,
+    );
     expect(() => getPublicRealtimeUrl("wss://example.test/realtime?ticket=secret")).toThrow(
-      /credential-free/,
+      /NEXT_PUBLIC_REALTIME_URL/,
     );
   });
 });
@@ -285,6 +302,58 @@ describe("native WebSocket lifecycle", () => {
     expect(ready).toHaveBeenNthCalledWith(1, false);
     expect(ready).toHaveBeenNthCalledWith(2, true);
     client.stop();
+  });
+
+  it("calls native browser timers without an incompatible client receiver", async () => {
+    vi.useFakeTimers();
+    const schedule = setTimeout;
+    const cancel = clearTimeout;
+    const assertNativeReceiver = (receiver: unknown) => {
+      if (receiver !== undefined && receiver !== globalThis)
+        throw new TypeError("Illegal invocation");
+    };
+    vi.stubGlobal("setTimeout", function (this: unknown, callback: () => void, delay: number) {
+      assertNativeReceiver(this);
+      return schedule(callback, delay);
+    });
+    vi.stubGlobal("clearTimeout", function (this: unknown, timer: ReturnType<typeof setTimeout>) {
+      assertNativeReceiver(this);
+      cancel(timer);
+    });
+    const sockets: FakeSocket[] = [];
+    const store = new TradingRealtimeStore();
+    const client = new TradingRealtimeClient({
+      url: "wss://realtime.example.test/realtime",
+      store,
+      random: () => 0.5,
+      requestTicket: () => Promise.resolve({ ticket: "valid", expiresIn: 30 }),
+      createSocket: () => {
+        const socket = new FakeSocket();
+        sockets.push(socket);
+        return socket;
+      },
+    });
+    client.start(["EURUSD"]);
+    await flushPromises();
+    const first = sockets[0]!;
+    first.open();
+    first.message({ v: 1, type: "AUTH_OK", accounts: [] });
+    first.message({ v: 1, type: "SNAPSHOT", accounts: [], quotes: [] });
+    first.serverClose();
+    expect(first.onmessage).toBeNull();
+    await vi.advanceTimersByTimeAsync(1000);
+    await flushPromises();
+    expect(sockets).toHaveLength(2);
+    const second = sockets[1]!;
+    second.open();
+    second.message({ v: 1, type: "AUTH_OK", accounts: [] });
+    second.message({ v: 1, type: "SNAPSHOT", accounts: [], quotes: [] });
+    expect(sentFrame(second, 1)).toMatchObject({ type: "SUBSCRIBE", symbols: ["EURUSD"] });
+    second.serverClose();
+    expect(() => client.stop()).not.toThrow();
+    await vi.advanceTimersByTimeAsync(30000);
+    expect(sockets).toHaveLength(2);
+    vi.unstubAllGlobals();
   });
 
   it("stops reconnecting after a definitive ticket 401", async () => {

@@ -18,6 +18,7 @@
     "typecheck": "tsc -p tsconfig.json --noEmit"
   },
   "dependencies": {
+    "@propfirm/config": "workspace:*",
     "@propfirm/contracts": "workspace:*",
     "@propfirm/ui": "workspace:*",
     "lightweight-charts": "5.2.1",

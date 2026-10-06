@@ -90,7 +90,7 @@ function BootstrapError({ onRetry }: { readonly onRetry: () => void }) {
   );
 }
 
-function TradingTerminalEmpty({ kind }: { readonly kind: "accounts" | "symbols" }) {
+function TradingTerminalEmpty() {
   return (
     <div className="p-4 sm:p-6">
       <Empty className="mx-auto min-h-72 max-w-3xl bg-card">
@@ -99,12 +99,10 @@ function TradingTerminalEmpty({ kind }: { readonly kind: "accounts" | "symbols" 
             <RadioTowerIcon aria-hidden="true" />
           </EmptyMedia>
           <EmptyTitle>
-            <h2>{kind === "accounts" ? "No trading accounts" : "No enabled symbols"}</h2>
+            <h2>No enabled symbols</h2>
           </EmptyTitle>
           <EmptyDescription>
-            {kind === "accounts"
-              ? "The trading API returned no account context for this trader."
-              : "The canonical symbol catalog returned no enabled launch symbols."}
+            The canonical symbol catalog returned no enabled launch symbols.
           </EmptyDescription>
         </EmptyHeader>
       </Empty>
@@ -253,11 +251,8 @@ export function TradingTerminalRoute() {
     () => (bootstrap.status === "ready" ? bootstrap.data.symbols.map((entry) => entry.symbol) : []),
     [bootstrap],
   );
-  const realtimeEnabled =
-    session.status === "ready" &&
-    bootstrap.status === "ready" &&
-    bootstrap.data.accounts.length > 0 &&
-    enabledSymbols.length > 0;
+  const canReceiveQuotes =
+    session.status === "ready" && bootstrap.status === "ready" && enabledSymbols.length > 0;
   const onRealtimeSessionExpired = React.useCallback(() => {
     void navigate("/login", { replace: true });
   }, [navigate]);
@@ -265,7 +260,7 @@ export function TradingTerminalRoute() {
     if (reconnected) refreshSelected();
   }, []);
   const realtimeStore = useTradingRealtime({
-    enabled: realtimeEnabled,
+    enabled: canReceiveQuotes,
     symbols: enabledSymbols,
     onSessionExpired: onRealtimeSessionExpired,
     onReady: onRealtimeReady,
@@ -316,10 +311,8 @@ export function TradingTerminalRoute() {
     content = <TradingTerminalSkeleton />;
   } else if (bootstrap.status === "error") {
     content = <BootstrapError onRetry={retryBootstrap} />;
-  } else if (bootstrap.data.accounts.length === 0) {
-    content = <TradingTerminalEmpty kind="accounts" />;
   } else if (bootstrap.data.symbols.length === 0) {
-    content = <TradingTerminalEmpty kind="symbols" />;
+    content = <TradingTerminalEmpty />;
   } else {
     const account =
       bootstrap.data.accounts.find((item) => item.publicAccountId === selectedAccountId) ??
@@ -327,7 +320,7 @@ export function TradingTerminalRoute() {
     const symbolEntry =
       bootstrap.data.symbols.find((entry) => entry.symbol === selectedSymbol) ??
       bootstrap.data.symbols[0];
-    if (account === undefined || symbolEntry === undefined) {
+    if (symbolEntry === undefined) {
       content = <TradingTerminalSkeleton />;
     } else {
       content = (
@@ -335,19 +328,29 @@ export function TradingTerminalRoute() {
           <div className="mx-auto flex w-full max-w-[112rem] flex-col gap-3">
             <div className="flex flex-col gap-3 rounded-lg border border-border bg-card p-4 shadow-card sm:p-5">
               <TerminalHeader state={connection.state} />
-              <TradingAccountSelector
-                accounts={bootstrap.data.accounts}
-                selectedAccountId={account.publicAccountId}
-                onSelect={setSelectedAccountId}
-              />
+              {account === undefined ? (
+                <p className="text-sm text-muted-foreground">
+                  No trading accounts. Live markets are available to browse.
+                </p>
+              ) : (
+                <TradingAccountSelector
+                  accounts={bootstrap.data.accounts}
+                  selectedAccountId={account.publicAccountId}
+                  onSelect={setSelectedAccountId}
+                />
+              )}
             </div>
 
-            <RiskAlertPanel publicAccountId={account.publicAccountId} store={realtimeStore} />
-            <AccountStrip
-              publicAccountId={account.publicAccountId}
-              resource={snapshot}
-              store={realtimeStore}
-            />
+            {account !== undefined && (
+              <>
+                <RiskAlertPanel publicAccountId={account.publicAccountId} store={realtimeStore} />
+                <AccountStrip
+                  publicAccountId={account.publicAccountId}
+                  resource={snapshot}
+                  store={realtimeStore}
+                />
+              </>
+            )}
 
             <div
               className="grid grid-cols-3 gap-1 rounded-lg border border-border bg-card p-1.5 md:hidden"
@@ -398,17 +401,33 @@ export function TradingTerminalRoute() {
                 />
               </div>
               <div className={cn("md:block", mobileSection === "trade" ? "block" : "hidden")}>
-                <OrderTicket
-                  accounts={bootstrap.data.accounts}
-                  selectedAccountId={account.publicAccountId}
-                  onSelectAccount={setSelectedAccountId}
-                  symbols={bootstrap.data.symbols}
-                  selectedSymbol={symbolEntry.symbol}
-                  onSelectSymbol={setSelectedSymbol}
-                  connection={connection.state}
-                  store={realtimeStore}
-                  onPlace={handlePlace}
-                />
+                {account === undefined ? (
+                  <Alert>
+                    <RadioTowerIcon aria-hidden="true" />
+                    <AlertTitle>Trading account required</AlertTitle>
+                    <AlertDescription>
+                      <p>
+                        Browse live quotes and charts. Select an eligible trading account to place
+                        orders.
+                      </p>
+                      <Button type="button" disabled className="mt-3 w-full">
+                        Place order
+                      </Button>
+                    </AlertDescription>
+                  </Alert>
+                ) : (
+                  <OrderTicket
+                    accounts={bootstrap.data.accounts}
+                    selectedAccountId={account.publicAccountId}
+                    onSelectAccount={setSelectedAccountId}
+                    symbols={bootstrap.data.symbols}
+                    selectedSymbol={symbolEntry.symbol}
+                    onSelectSymbol={setSelectedSymbol}
+                    connection={connection.state}
+                    store={realtimeStore}
+                    onPlace={handlePlace}
+                  />
+                )}
               </div>
               <div
                 className={cn(
@@ -416,15 +435,17 @@ export function TradingTerminalRoute() {
                   mobileSection === "records" ? "block" : "hidden",
                 )}
               >
-                <PositionsOrdersPanel
-                  key={account.publicAccountId}
-                  account={account}
-                  orders={orders}
-                  positions={positions}
-                  onRefresh={refreshSelected}
-                  onCancel={handleCancel}
-                  onClose={handleClose}
-                />
+                {account !== undefined && (
+                  <PositionsOrdersPanel
+                    key={account.publicAccountId}
+                    account={account}
+                    orders={orders}
+                    positions={positions}
+                    onRefresh={refreshSelected}
+                    onCancel={handleCancel}
+                    onClose={handleClose}
+                  />
+                )}
               </div>
             </div>
           </div>

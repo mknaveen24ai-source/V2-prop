@@ -30,7 +30,7 @@ import {
 } from "@propfirm/ui/components/select";
 import { Spinner } from "@propfirm/ui/components/spinner";
 import { cn } from "@propfirm/ui/lib/utils";
-import { useTradingAccountStatus } from "../../hooks/use-trading-realtime";
+import { useTradingAccount, useTradingAccountStatus } from "../../hooks/use-trading-realtime";
 import { ApiClientError } from "../../lib/api-client";
 import { isPositiveOrderDecimal } from "../../lib/trading-api";
 import type { TradingConnectionState, TradingRealtimeStore } from "../../lib/trading-realtime";
@@ -98,6 +98,7 @@ export function OrderTicket({
   const selectedAccount = accounts.find((account) => account.publicAccountId === selectedAccountId);
   const selectedEntry = symbols.find((entry) => entry.symbol === selectedSymbol);
   const realtimeStatus = useTradingAccountStatus(store, selectedAccountId);
+  const realtimeAccount = useTradingAccount(store, selectedAccountId);
   const [side, setSide] = React.useState<TraderOrderSide>("BUY");
   const [orderType, setOrderType] = React.useState<TraderOrderType>("MARKET");
   const [volume, setVolume] = React.useState("");
@@ -199,6 +200,7 @@ export function OrderTicket({
 
   function handleSubmit(event: React.FormEvent<HTMLFormElement>): void {
     event.preventDefault();
+    if (!canTrade) return;
     const nextErrors = validate();
     setErrors(nextErrors);
     if (Object.keys(nextErrors).length > 0) return;
@@ -224,10 +226,11 @@ export function OrderTicket({
   if (selectedAccount === undefined || selectedEntry === undefined) return null;
   const accountStatus = realtimeStatus ?? selectedAccount.status;
   const commandBlocked = accountStatus === "LOCKED" || accountStatus === "BREACH_PROCESSING";
+  const canTrade =
+    connection === "live" && !commandBlocked && realtimeAccount?.riskAvailability === "AVAILABLE";
   const disabled =
     submitting ||
-    connection !== "live" ||
-    commandBlocked ||
+    !canTrade ||
     pendingRetry !== null ||
     supportedOrderTypes.length === 0 ||
     !supportedOrderTypes.includes(orderType);
@@ -241,6 +244,11 @@ export function OrderTicket({
         <p className="text-caption text-muted-foreground">
           Submit one explicit command to the Engine.
         </p>
+        {!canTrade && !commandBlocked && (
+          <p className="text-caption text-muted-foreground">
+            Trading is unavailable until authoritative account risk is ready.
+          </p>
+        )}
       </CardHeader>
       <CardContent className="px-4">
         <form

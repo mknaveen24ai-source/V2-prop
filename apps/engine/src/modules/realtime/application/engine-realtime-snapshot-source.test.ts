@@ -19,7 +19,7 @@ function harness(value = account()) {
   const requested: string[] = [];
   const source = new EngineRealtimeSnapshotSource(
     {
-      status: () => ({ ready }),
+      status: () => ({ ready, realtimeReady: true }),
       hotState: {
         getAccount: (accountId) => (accountId === value.id ? value : undefined),
         accountIdsForUser: () => [value.id],

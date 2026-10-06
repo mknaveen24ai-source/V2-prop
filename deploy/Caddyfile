@@ -1,6 +1,9 @@
 # Each public app owns its cookies and forwards /api/v1 unchanged to the private API.
-# Set TRADER_HOST, ADMIN_HOST, SUPPORT_HOST, API_UPSTREAM, and the three *_DIST paths.
+# Set TRADER_HOST, ADMIN_HOST, SUPPORT_HOST, API_UPSTREAM, ENGINE_UPSTREAM, and the three *_DIST paths.
 {$TRADER_HOST} {
+	handle /realtime* {
+		reverse_proxy {$ENGINE_UPSTREAM}
+	}
 	handle /api/* {
 		reverse_proxy {$API_UPSTREAM}
 	}

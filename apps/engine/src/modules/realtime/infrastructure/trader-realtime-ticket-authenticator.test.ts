@@ -7,6 +7,7 @@ const USER_ID = "20000000-0000-4000-8000-000000000001";
 
 function harness() {
   let ready = true;
+  let realtimeReady = true;
   const owner = { ...createHydratedAccountFixture("account-1"), userId: USER_ID };
   const other = {
     ...createHydratedAccountFixture("account-2"),
@@ -26,13 +27,16 @@ function harness() {
         return Promise.resolve({ userId: USER_ID });
       },
     },
-    { status: () => ({ ready }), hotState },
+    { status: () => ({ ready, realtimeReady }), hotState },
   );
   return {
     authenticator,
     consumeCount: () => consumeCount,
     setReady: (value: boolean) => {
       ready = value;
+    },
+    setRealtimeReady: (value: boolean) => {
+      realtimeReady = value;
     },
   };
 }
@@ -58,7 +62,7 @@ describe("TraderRealtimeTicketAuthenticator", () => {
 
   it("fails closed without consuming a ticket while authoritative Engine state is unavailable", async () => {
     const test = harness();
-    test.setReady(false);
+    test.setRealtimeReady(false);
 
     await expect(test.authenticator.authenticate("valid-ticket")).rejects.toMatchObject({
       code: "TRADER_REALTIME_AUTH_FAILED",
@@ -70,6 +74,48 @@ describe("TraderRealtimeTicketAuthenticator", () => {
     const test = harness();
 
     await expect(test.authenticator.authenticate("expired-ticket")).rejects.toMatchObject({
+      code: "TRADER_REALTIME_AUTH_FAILED",
+    });
+  });
+
+  it("authenticates market subscriptions while unrelated required market data blocks execution", async () => {
+    const test = harness();
+    test.setReady(false);
+    await expect(test.authenticator.authenticate("valid-ticket")).resolves.toEqual({
+      userId: USER_ID,
+      accountIds: ["account-1"],
+    });
+  });
+
+  it("permits a valid trader with no owned accounts", async () => {
+    const authenticator = new TraderRealtimeTicketAuthenticator(
+      { consume: () => Promise.resolve({ userId: USER_ID }) },
+      {
+        status: () => ({ ready: false, realtimeReady: true }),
+        hotState: new EngineHotState({ accounts: [], hydratedAt: new Date() }),
+      },
+    );
+    await expect(authenticator.authenticate("valid-ticket")).resolves.toEqual({
+      userId: USER_ID,
+      accountIds: [],
+    });
+  });
+
+  it("rechecks realtime readiness after asynchronous ticket consumption", async () => {
+    let realtimeReady = true;
+    const authenticator = new TraderRealtimeTicketAuthenticator(
+      {
+        consume: () => {
+          realtimeReady = false;
+          return Promise.resolve({ userId: USER_ID });
+        },
+      },
+      {
+        status: () => ({ ready: true, realtimeReady }),
+        hotState: new EngineHotState({ accounts: [], hydratedAt: new Date() }),
+      },
+    );
+    await expect(authenticator.authenticate("valid-ticket")).rejects.toMatchObject({
       code: "TRADER_REALTIME_AUTH_FAILED",
     });
   });

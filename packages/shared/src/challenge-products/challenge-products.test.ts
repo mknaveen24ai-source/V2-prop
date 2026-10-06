@@ -12,9 +12,10 @@ describe("one-step catalog", () => {
     expect(PIPZORA_MODELS[0]).toMatchObject({
       modelId: "PIPZORA_ONE_STEP",
       challengeType: "ONE_STEP",
+      ruleVersion: 2,
       dailyLossPercent: "2.00000000",
       overallLossPercent: "4.00000000",
-      consistencyPercent: "50.00000000",
+      consistencyPercent: "40.00000000",
     });
     expect(PIPZORA_MODELS[0]?.phases).toHaveLength(1);
     expect(PIPZORA_MODELS[0]?.phases[0]?.profitTargetPercent).toBe("12.00000000");

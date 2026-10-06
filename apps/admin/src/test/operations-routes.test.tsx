@@ -48,11 +48,11 @@ describe("PIPZORA admin operations", () => {
               challengeType: "ONE_STEP",
               status: "ACTIVE",
               activeRule: {
-                ruleVersion: 1,
+                ruleVersion: 2,
                 effectiveAt: timestamp,
                 dailyLossPercent: "2.00000000",
                 overallLossPercent: "4.00000000",
-                consistencyPercent: "50.00000000",
+                consistencyPercent: "40.00000000",
                 durationDays: null,
                 journeyMinimumTradingDays: 0,
                 maximumOpenPositions: null,
@@ -90,16 +90,16 @@ describe("PIPZORA admin operations", () => {
           auditHistory: [],
         });
       if (url.pathname.endsWith(`/products/${modelId}/rules`))
-        return ok({ activeRule: { ruleVersion: 2 } });
+        return ok({ activeRule: { ruleVersion: 3 } });
       return fail(404, "NOT_FOUND", "Not found");
     });
     open("/products");
     expect(await screen.findByRole("heading", { name: "Pipzora One-Step" })).toBeInTheDocument();
     expect(screen.getByLabelText("Daily loss %")).toHaveValue("2.00000000");
     expect(screen.getByLabelText("Overall loss %")).toHaveValue("4.00000000");
-    expect(screen.getByLabelText("Consistency % (blank if none)")).toHaveValue("50.00000000");
+    expect(screen.getByLabelText("Consistency % (blank if none)")).toHaveValue("40.00000000");
     expect(screen.getByLabelText("Daily loss %")).toBeDisabled();
-    expect(screen.getByRole("button", { name: "Publish version 2" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Publish version 3" })).toBeDisabled();
     fireEvent.submit(screen.getByLabelText("Daily loss %").closest("form")!);
     expect(calls.some(({ url }) => url.pathname.endsWith(`/products/${modelId}/rules`))).toBe(
       false,

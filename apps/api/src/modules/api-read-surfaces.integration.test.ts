@@ -199,7 +199,7 @@ describe("Commerce and Challenge owned read surfaces", () => {
     });
 
     const activeRules = new DrizzleActiveChallengeRuleResolver(testDatabase.client);
-    expect((await activeRules.current(productId)).ruleSnapshotVersion).toBe(1);
+    expect((await activeRules.current(productId)).ruleSnapshotVersion).toBe(2);
     const originalRule = (await commerce.getProduct(productId)).modelRuleVersionId;
     const nextRule = randomUUID();
     await testDatabase.client.query(
@@ -250,11 +250,11 @@ describe("Commerce and Challenge owned read surfaces", () => {
       [originalRule],
     );
     expect(await activeRules.current(productId)).toMatchObject({
-      ruleSnapshotVersion: 1,
+      ruleSnapshotVersion: 2,
       ruleSnapshot: {
         dailyLossPercent: "2.00000000",
         overallLossPercent: "4.00000000",
-        consistencyPercent: "50.00000000",
+        consistencyPercent: "40.00000000",
       },
     });
     const checkoutClock = { now: () => new Date("2026-10-06T01:00:00.000Z") };
@@ -307,7 +307,7 @@ describe("Commerce and Challenge owned read surfaces", () => {
          (id,user_id,public_account_id,purpose,currency,starting_balance,balance,equity_snapshot,
           floating_pnl_snapshot,realized_pnl_snapshot,used_margin_snapshot,status,rule_snapshot,
           rule_snapshot_version,created_at,updated_at,activated_at,version)
-       VALUES ($1,$2,'2S1P000001','CHALLENGE','USD',100000,108000,107000,0,8000,0,'ACTIVE',
+       VALUES ($1,$2,'2S1P000001','CHALLENGE','USD',100000,108000,108000,0,8000,0,'ACTIVE',
                '{}'::jsonb,1,$3,$3,$3,0)`,
       [accountId, ownerId, NOW],
     );
@@ -365,8 +365,8 @@ describe("Commerce and Challenge owned read surfaces", () => {
       },
       consistency: { currentPercent: "12.50000000", compliant: true },
       scalping: { currentPercent: "10.00000000", completionHold: false },
-      dailyLoss: { remainingBuffer: "9000.00000000" },
-      maximumDrawdown: { remainingBuffer: "3320.00000000" },
+      dailyLoss: { remainingBuffer: "10000.00000000" },
+      maximumDrawdown: { remainingBuffer: "4320.00000000" },
       completion: { eligibleForAdminReview: true },
     });
 
@@ -394,7 +394,7 @@ describe("Commerce and Challenge owned read surfaces", () => {
     );
 
     await testDatabase.client.query(
-      "UPDATE challenge_profit_aggregates SET consistency_pct=25 WHERE challenge_phase_attempt_id=$1",
+      "UPDATE challenge_profit_aggregates SET consistency_pct=25,highest_profitable_day=2000 WHERE challenge_phase_attempt_id=$1",
       [attemptId],
     );
     await expect(challenges.progress(ownerId, phaseId)).resolves.toMatchObject({
@@ -405,7 +405,7 @@ describe("Commerce and Challenge owned read surfaces", () => {
       },
     });
     await testDatabase.client.query(
-      "UPDATE challenge_profit_aggregates SET consistency_pct=12.5 WHERE challenge_phase_attempt_id=$1",
+      "UPDATE challenge_profit_aggregates SET consistency_pct=12.5,highest_profitable_day=1000 WHERE challenge_phase_attempt_id=$1",
       [attemptId],
     );
 

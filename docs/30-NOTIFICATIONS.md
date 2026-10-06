@@ -1,5 +1,7 @@
 30 — Notifications
 
+Current qualification: [P0-004B](P0-004B-AUTO-QUALIFICATION.md). New One-Step v2 purchases use inclusive 40%; purchased v1 remains 50%. Historical Two/Three-Step rules remain captured. The equity target is evaluated only after authoritative settlement, with no open positions or pending orders.
+
 Current new-sale authority: [P0-002A](P0-002A-BUSINESS-MODEL.md). Historical-only examples do not define purchasable products.
 
 Project: PropFirm V2
@@ -1151,7 +1153,7 @@ Message must not say failed.
 
 Example message:
 
-Your profit target is reached, but consistency is still above the 50% completion limit. Your phase remains active.
+Your profit target is reached, but consistency is still above your purchased consistency completion limit (40% v2; 50% v1). Your phase remains active.
 
 104. SCALPING_COMPLETION_HOLD
 

@@ -1490,6 +1490,21 @@ After first rollover source may indicate normal EOD snapshot.
 
 106. Completion Hold DTO
 
+P0-004B challenge progress preserves `target.requiredNetProfit` and `target.currentNetProfit` and
+adds exact decimal strings `target.currentEquity` and `target.targetEquity`.
+`target.reached` and `completion.targetReached` compare persisted equity with
+`startingBalance + requiredProfit`, without rounding the target for comparison.
+Completion additionally requires settled equity, no open positions, no unfilled
+PENDING/ACCEPTED/TRIGGERED orders, and all captured qualification/risk gates.
+`consistency.requiredMaximumPercent` comes from the purchased version: 40% for new v2 One-Step
+accounts, 50% for v1, and unchanged historical Two/Three-Step rules.
+
+The authenticated Worker-only command is
+`POST /internal/challenges/attempts/:attemptId/evaluate-completion` under `/api/v1`.
+It requires configured internal Bearer authentication and rejects Browser Origin headers.
+It returns only `data.type` (`REQUESTED`, `REPLAYED`, `NOT_ELIGIBLE`, or the existing unresolved
+boundary results), delegating DB authority and immutable review evidence to the lifecycle use case.
+
 Examples:
 
 {

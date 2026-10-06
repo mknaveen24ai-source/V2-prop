@@ -282,10 +282,10 @@ export class PostgresExecutionPersistence implements OpeningExecutionPersistence
              JOIN challenge_phases phases ON phases.id=attempts.challenge_phase_id
              JOIN challenges challenges ON challenges.id=phases.challenge_id
              JOIN challenge_model_rule_versions versions
-               ON versions.model_id=challenges.challenge_model_id
-              AND versions.status='ACTIVE' AND versions.effective_at <= $2
+               ON versions.id=challenges.model_rule_version_id
+              AND versions.model_id=challenges.challenge_model_id
             WHERE attempts.trading_account_id=$1`,
-          [input.accountId, input.executedAt],
+          [input.accountId],
         );
         const specialRule = specialRuleResult.rows[0];
         let activeIdea: ActiveIdeaRow | undefined;

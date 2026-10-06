@@ -1,5 +1,7 @@
 # 48 — Admin product configuration
 
+Current qualification: [P0-004B](P0-004B-AUTO-QUALIFICATION.md). New One-Step v2 purchases use inclusive 40%; purchased v1 remains 50%. Historical Two/Three-Step rules remain captured. The equity target is evaluated only after authoritative settlement, with no open positions or pending orders.
+
 Current new-sale authority: [P0-002A](P0-002A-BUSINESS-MODEL.md). Historical-only examples do not define purchasable products.
 
 ONE STEP ONLY. New purchases offer exactly six products:
@@ -14,7 +16,7 @@ ONE STEP ONLY. New purchases offer exactly six products:
 | $200,000 | $400 |
 
 One evaluation has a 12% profit target, 2% daily DD with an EOD closed-balance/broker-day reference
-at 00:00 UTC, 4% TRAILING maximum DD with NO LOCK, and a 50% consistency completion gate.
+at 00:00 UTC, 4% TRAILING maximum DD with NO LOCK, and a 40% consistency completion gate for new v2 sales.
 Funded accounts have 2% daily DD at 00:00 UTC and 2% STATIC maximum DD from the funded starting
 balance (approved scaling baseline for historical scaling contracts). No challenge profit target
 applies after funding. Existing funded architecture has no ongoing consistency rule.

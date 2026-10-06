@@ -1,5 +1,7 @@
 20 — Testing Strategy
 
+Current qualification: [P0-004B](P0-004B-AUTO-QUALIFICATION.md). New One-Step v2 purchases use inclusive 40%; purchased v1 remains 50%. Historical Two/Three-Step rules remain captured. The equity target is evaluated only after authoritative settlement, with no open positions or pending orders.
+
 Current new-sale authority: [P0-002A](P0-002A-BUSINESS-MODEL.md). Historical-only examples do not define purchasable products.
 
 Project: PropFirm V2
@@ -544,7 +546,7 @@ Equity < baseline × 0.98
 
 Canonical gate:
 
-Highest Profitable Day / Total Net Profit × 100 <= 50%
+Highest Profitable Day / Total Net Profit × 100 <= purchased limit (40% v2; 50% v1)
 
 Tests:
 
@@ -592,7 +594,7 @@ ONE STEP ONLY. New purchases offer exactly six products:
 | $200,000 | $400 |
 
 One evaluation has a 12% profit target, 2% daily DD with an EOD closed-balance/broker-day reference
-at 00:00 UTC, 4% TRAILING maximum DD with NO LOCK, and a 50% consistency completion gate.
+at 00:00 UTC, 4% TRAILING maximum DD with NO LOCK, and a 40% consistency completion gate for new v2 sales.
 Funded accounts have 2% daily DD at 00:00 UTC and 2% STATIC maximum DD from the funded starting
 balance (approved scaling baseline for historical scaling contracts). No challenge profit target
 applies after funding. Existing funded architecture has no ongoing consistency rule.
@@ -1012,8 +1014,8 @@ without silently rewriting already-recorded violation history incorrectly.
 
 105. Consistency Rule
 
-Threshold: 50%. Formula: best profitable broker day / total net profit × 100, using exact realized net P&L.
-Equality passes. Above 50% holds completion; it does not itself breach or fail the account.
+Threshold: 40% for current new One-Step sales (v2); purchased v1 retains 50%. Formula: best profitable broker day / total net profit × 100, using exact realized net P&L.
+Equality passes. Above the purchased consistency limit holds completion; it does not itself breach or fail the account.
 
 106. Consistency Positive Profit
 
@@ -1031,7 +1033,7 @@ Losing days affect total net profit but are not Highest Profitable Day.
 
 Do not become Highest Profitable Day.
 
-110. Target Reached + consistency >50%
+110. Target Reached + consistency >40%
 
 Expected:
 
@@ -1041,7 +1043,7 @@ trader continues
 
 111. Consistency Dilution
 
-Additional profit may increase Total Net Profit enough to bring ratio to <=50%.
+Additional profit may increase Total Net Profit enough to bring ratio to <=40% for v2.
 
 Then completion gate may clear.
 
@@ -1049,7 +1051,7 @@ Then completion gate may clear.
 
 Test:
 
-Required Total Profit = Highest Profitable Day / 0.50
+Required Total Profit = Highest Profitable Day / 0.40 (v2; / 0.50 for purchased v1)
 
 113. Consistency Broker Day
 
@@ -1135,7 +1137,7 @@ Completion requires:
 
 target
 risk active/not failed
-consistency <=50%
+consistency <=40%
 scalping <=20
 deadline valid
 other completion gates
@@ -5723,7 +5725,7 @@ Daily Loss <= floor breach;
 
 4% trailing highest Balance;
 
-consistency <=50% completion gate;
+consistency <=40% completion gate;
 
 Historical scalping contract only: scalping <5m and <=20% completion gate;
 

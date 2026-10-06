@@ -22,9 +22,10 @@ import {
   challengeError,
   buildChallengeEligibilitySnapshot,
   completionRequiredProfit,
+  completionConsistencyPct,
   evaluateChallengeCompletion,
   phaseCount,
-  qualifyingExecutionAt,
+  completionSettlementAt,
   type AttemptStatus,
   type ChallengeType,
 } from "../domain/index.js";
@@ -93,7 +94,7 @@ interface CompletionEvidenceRow extends Record<string, unknown> {
   readonly required_profitable_weeks: number;
   readonly journey_minimum_trading_days: number;
   readonly special_rule_type: "NONE" | "PRECISION_SCORE" | "AXIS_IDEA_RISK";
-  readonly active_rule_version_id: string | null;
+  readonly purchased_rule_version_id: string | null;
   readonly model_rule_version_id: string | null;
   readonly trading_days: number;
   readonly profitable_days: number;
@@ -251,6 +252,16 @@ async function loadLifecycle(
   attemptId: string,
   lock: boolean,
 ): Promise<LifecycleRow> {
+  // Order entry and settlement serialize on the account. Use the same first lock
+  // for completion, expiry, and Admin review to avoid inverse lifecycle lock order.
+  if (lock) {
+    await transaction.query(
+      `SELECT t.id FROM challenge_phase_attempts a
+         JOIN trading_accounts t ON t.id=a.trading_account_id
+        WHERE a.id=$1 FOR UPDATE OF t`,
+      [attemptId],
+    );
+  }
   const result = await transaction.query<LifecycleRow>(
     `${LIFECYCLE_SELECT} WHERE a.id = $1${lock ? " FOR UPDATE OF a, p, c, t" : ""}`,
     [attemptId],
@@ -710,7 +721,7 @@ export class DrizzleChallengeLifecyclePersistence
                 pa.consistency_pct, pa.version AS profit_version,
                 sa.scalping_realized_net_profit, sa.scalping_pct, sa.completion_hold,
                 sa.version AS scalping_version,
-                CASE WHEN c.model_rule_version_id IS NULL THEN '20.00000000'
+                CASE WHEN c.model_rule_version_id IS NULL THEN COALESCE(p.rule_snapshot->>'consistencyPercent','20.00000000')
                      ELSE rv.consistency_percent::text END AS consistency_limit_percent,
                 COALESCE(pr.minimum_trading_days,0) AS minimum_trading_days,
                 COALESCE(pr.required_profitable_days,0) AS required_profitable_days,
@@ -719,7 +730,7 @@ export class DrizzleChallengeLifecyclePersistence
                 COALESCE(pr.required_profitable_weeks,0) AS required_profitable_weeks,
                 COALESCE(rv.journey_minimum_trading_days,0) AS journey_minimum_trading_days,
                 COALESCE(rv.special_rule_type,'NONE') AS special_rule_type,
-                rv.id AS active_rule_version_id,
+                rv.id AS purchased_rule_version_id,
                 c.model_rule_version_id,
                 rv.precision_average_planned_risk_percent::text,
                 rv.precision_max_best_day_percent::text,
@@ -767,14 +778,13 @@ export class DrizzleChallengeLifecyclePersistence
                 (SELECT COUNT(*)::text FROM positions pos
                   WHERE pos.trading_account_id = t.id AND pos.status <> 'CLOSED') AS open_position_count,
                 (SELECT COUNT(*)::text FROM orders o
-                  WHERE o.trading_account_id = t.id AND o.status = 'PENDING') AS pending_order_count
+                  WHERE o.trading_account_id = t.id AND o.status IN ('PENDING','ACCEPTED','TRIGGERED')) AS pending_order_count
            FROM challenge_phase_attempts a
            JOIN challenge_phases p ON p.id = a.challenge_phase_id
            JOIN challenges c ON c.id=p.challenge_id
            JOIN trading_accounts t ON t.id = a.trading_account_id
            LEFT JOIN challenge_model_rule_versions rv
-             ON rv.model_id=c.challenge_model_id AND rv.status='ACTIVE'
-            AND rv.effective_at <= clock_timestamp()
+             ON rv.id=c.model_rule_version_id AND rv.model_id=c.challenge_model_id
            LEFT JOIN challenge_model_phase_rules pr ON pr.rule_version_id=rv.id AND pr.phase_number=p.phase_number
            JOIN challenge_profit_aggregates pa ON pa.challenge_phase_attempt_id = a.id
            JOIN challenge_scalping_aggregates sa ON sa.challenge_phase_attempt_id = a.id
@@ -807,7 +817,7 @@ export class DrizzleChallengeLifecyclePersistence
         evidence.starting_balance,
         evidence.profit_target_pct,
       );
-      const qualifiedAt = qualifyingExecutionAt(
+      const qualifiedAt = completionSettlementAt(
         realizations.rows.map((realization) => ({
           netRealizedPnl: realization.net_realized_pnl,
           executedAt: realization.executed_at,
@@ -815,8 +825,12 @@ export class DrizzleChallengeLifecyclePersistence
         requiredProfit,
       );
       const terminalBreachExists = BigInt(evidence.terminal_breach_count) > 0n;
-      if (evidence.model_rule_version_id !== null && evidence.active_rule_version_id === null) {
-        throw challengeError("STATE_CONFLICT", "Active challenge rule is unavailable");
+      const consistencyPct =
+        evidence.consistency_pct === null
+          ? null
+          : completionConsistencyPct(evidence.highest_profitable_day, evidence.total_net_profit);
+      if (evidence.model_rule_version_id !== null && evidence.purchased_rule_version_id === null) {
+        throw challengeError("STATE_CONFLICT", "Purchased challenge rule is unavailable");
       }
       const mayEvaluateNewTerminalBreachTie =
         !terminalBreachExists &&
@@ -831,8 +845,12 @@ export class DrizzleChallengeLifecyclePersistence
         tradingAccountStatus: row.trading_account_status,
         startingBalance: evidence.starting_balance,
         profitTargetPct: evidence.profit_target_pct,
+        equity: evidence.equity,
+        settledBalance: evidence.settled_balance,
+        openPositionCount: evidence.open_position_count,
+        pendingOrderCount: evidence.pending_order_count,
         totalNetProfit: evidence.total_net_profit,
-        consistencyPct: evidence.consistency_pct,
+        consistencyPct,
         qualification: {
           consistencyLimitPercent: evidence.consistency_limit_percent,
           tradingDays: evidence.trading_days,
@@ -889,7 +907,7 @@ export class DrizzleChallengeLifecyclePersistence
         requiredProfit: policy.requiredProfit,
         brokerTradingDay: evidence.broker_trading_day,
         highestProfitableDay: evidence.highest_profitable_day,
-        consistencyPct: evidence.consistency_pct,
+        consistencyPct,
         scalpingRealizedNetProfit: evidence.scalping_realized_net_profit,
         scalpingPct: evidence.scalping_pct,
         scalpingCompletionHold: evidence.completion_hold,

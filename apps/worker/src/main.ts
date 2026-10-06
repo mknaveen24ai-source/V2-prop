@@ -11,6 +11,8 @@ import { CompetitionWorker } from "./competition-worker.js";
 import { FundedInactivityWorker } from "./funded-inactivity.js";
 import { AuthEmailWorker } from "./auth-email-worker.js";
 import { PaymentReconciliationWorker } from "./payment-reconciliation-worker.js";
+import { ChallengeCompletionWorker } from "./challenge-completion-worker.js";
+import { HttpChallengeCompletionApiClient } from "./challenge-completion-api.client.js";
 
 const config = loadWorkerConfig();
 const database = createDatabaseClient({ databaseUrl: config.database.url, pool: { max: 2 } });
@@ -46,6 +48,15 @@ const paymentReconciliation = new PaymentReconciliationWorker(
   config.paymentReconciliation.intervalMilliseconds,
 );
 paymentReconciliation.start();
+const challengeCompletion = new ChallengeCompletionWorker(
+  database,
+  new HttpChallengeCompletionApiClient(
+    config.internal.apiBaseUrl,
+    config.internal.authSecret,
+    config.internal.requestTimeoutMilliseconds,
+  ),
+);
+challengeCompletion.start();
 
 const keepAlive = setInterval(() => undefined, 60_000);
 
@@ -55,6 +66,7 @@ function shutdown(): void {
   competitions.stop();
   authEmail.stop();
   paymentReconciliation.stop();
+  challengeCompletion.stop();
   clearInterval(keepAlive);
   void database.close();
 }

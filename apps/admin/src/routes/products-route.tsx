@@ -442,7 +442,7 @@ export function ProductsRoute() {
                         <div className="flex flex-wrap items-center justify-between gap-3">
                           <p className="max-w-xl text-xs text-muted-foreground">
                             One-step business rules are fixed: 12% target, 2% daily DD at 00:00 UTC,
-                            4% trailing DD with no lock, and 50% consistency. Archived contracts
+                            4% trailing DD with no lock, and 40% consistency. Archived contracts
                             retain their original model rules.
                           </p>
                           <Button

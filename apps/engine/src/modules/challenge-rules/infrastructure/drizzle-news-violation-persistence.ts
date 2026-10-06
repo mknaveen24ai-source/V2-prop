@@ -111,11 +111,10 @@ export class DrizzleChallengeNewsViolationPersistence implements ChallengeNewsVi
            JOIN challenge_phases p ON p.id = a.challenge_phase_id
            JOIN challenges c ON c.id = p.challenge_id
            LEFT JOIN challenge_model_rule_versions rv
-             ON rv.model_id = c.challenge_model_id AND rv.status = 'ACTIVE'
-            AND rv.effective_at <= $2
+             ON rv.id = c.model_rule_version_id AND rv.model_id = c.challenge_model_id
           WHERE t.id = $1
           FOR UPDATE OF t, a, p, c`,
-        [input.tradingAccountId, input.occurredAt],
+        [input.tradingAccountId],
       );
       const lifecycle = lifecycleResult.rows[0];
       if (lifecycle === undefined) {

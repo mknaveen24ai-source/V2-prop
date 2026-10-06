@@ -1158,8 +1158,8 @@ describe("Drizzle Challenge lifecycle persistence against PostgreSQL", () => {
     await testDatabase.client.query(
       `INSERT INTO positions
          (id, trading_account_id, symbol, side, initial_volume, open_volume, entry_price,
-          opened_at, status, version)
-       VALUES ($1, $2, 'EURUSD', 'BUY', '1', '0.5', '1.1', $3, 'OPEN', 0)`,
+          opened_at, closed_at, status, version)
+       VALUES ($1, $2, 'EURUSD', 'BUY', '1', '0', '1.1', $3, $3, 'CLOSED', 0)`,
       [positionId, created.tradingAccountId, new Date(executedAt.getTime() - 300_000)],
     );
     await testDatabase.client.query(
@@ -1167,7 +1167,7 @@ describe("Drizzle Challenge lifecycle persistence against PostgreSQL", () => {
          (id, trading_account_id, position_id, execution_type, symbol, side, volume,
           spread_markup_points, slippage_points, execution_price, commission, swap,
           gross_realized_pnl, net_realized_pnl, executed_at, created_at)
-       VALUES ($1, $2, $3, 'PARTIAL_CLOSE', 'EURUSD', 'SELL', '0.5', 0, 0, '1.2', 0, 0,
+       VALUES ($1, $2, $3, 'CLOSE', 'EURUSD', 'SELL', '0.5', 0, 0, '1.2', 0, 0,
                '1500', '1500', $4, $4)`,
       [randomUUID(), created.tradingAccountId, positionId, executedAt],
     );
@@ -1175,7 +1175,7 @@ describe("Drizzle Challenge lifecycle persistence against PostgreSQL", () => {
       `INSERT INTO orders
          (id, trading_account_id, client_command_id, order_type, side, symbol,
           requested_volume, requested_price, status, created_at, version)
-       VALUES ($1, $2, $3, 'LIMIT', 'BUY', 'EURUSD', '0.1', '1.0', 'PENDING', $4, 0)`,
+       VALUES ($1, $2, $3, 'LIMIT', 'BUY', 'EURUSD', '0.1', '1.0', 'CANCELLED', $4, 0)`,
       [randomUUID(), created.tradingAccountId, `pending-${label}`, STARTED_AT],
     );
     await testDatabase.client.query(
@@ -1183,6 +1183,11 @@ describe("Drizzle Challenge lifecycle persistence against PostgreSQL", () => {
          (id, trading_account_id, warning_type, warning_key, evidence, occurred_at)
        VALUES ($1, $2, 'NEWS_RESTRICTION_WARNING', $3, '{}'::jsonb, $4)`,
       [randomUUID(), created.tradingAccountId, `warning-${label}`, STARTED_AT],
+    );
+    await testDatabase.client.query(
+      `UPDATE trading_accounts SET balance='11500',equity_snapshot='11500',
+          realized_pnl_snapshot='1500' WHERE id=$1`,
+      [created.tradingAccountId],
     );
     return created;
   }
@@ -1265,7 +1270,7 @@ describe("Drizzle Challenge lifecycle persistence against PostgreSQL", () => {
     });
   }
 
-  it("requests completion review atomically with immutable evidence and without flatness", async () => {
+  it("requests completion review atomically with immutable evidence and with flat-account safety", async () => {
     const executedAt = new Date(DEADLINE_AT.getTime() - 1);
     const created = await seedEligibleCompletion("COMPLETION", executedAt);
     const persistence = new DrizzleChallengeLifecyclePersistence(testDatabase.client);
@@ -1285,12 +1290,12 @@ describe("Drizzle Challenge lifecycle persistence against PostgreSQL", () => {
     expect(first.eligibilitySnapshot).toMatchObject({
       totalNetProfit: "1500.00000000",
       requiredProfit: "1500",
-      consistencyPct: "20.00000000",
+      consistencyPct: "20",
       scalpingPct: "20.00000000",
       newsWarningCount: "1",
       newsViolationCount: "0",
-      openPositionCount: "1",
-      pendingOrderCount: "1",
+      openPositionCount: "0",
+      pendingOrderCount: "0",
       qualifyingExecutionAt: executedAt.toISOString(),
     });
     const replay = await useCase.execute(created.attemptId);

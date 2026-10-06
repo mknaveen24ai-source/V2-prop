@@ -135,8 +135,8 @@ export class PostgresEngineHydrationRepository implements EngineHydrationReposit
                JOIN challenge_phases phase ON phase.id=attempt.challenge_phase_id
                JOIN challenges challenge ON challenge.id=phase.challenge_id
                JOIN challenge_model_rule_versions version
-                 ON version.model_id=challenge.challenge_model_id
-                AND version.status='ACTIVE' AND version.effective_at <= CURRENT_TIMESTAMP
+                 ON version.id=challenge.model_rule_version_id
+                AND version.model_id=challenge.challenge_model_id
               WHERE attempt.trading_account_id=account.id AND account.purpose='CHALLENGE'
               ORDER BY version.rule_version DESC
               LIMIT 1

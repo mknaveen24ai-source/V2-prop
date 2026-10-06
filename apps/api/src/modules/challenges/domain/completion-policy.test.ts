@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { evaluateChallengeCompletion } from "./completion-policy.js";
+import { completionSettlementAt, evaluateChallengeCompletion } from "./completion-policy.js";
 
 const deadlineAt = new Date("2026-09-29T10:00:00.000Z");
 
@@ -10,11 +10,14 @@ function eligibleInput(overrides: Record<string, unknown> = {}) {
     attemptStatus: "ACTIVE",
     tradingAccountStatus: "ACTIVE",
     startingBalance: "100000",
+    equity: "112000",
     profitTargetPct: "12",
     totalNetProfit: "12000",
-    consistencyPct: "50",
+    consistencyPct: "40",
+    openPositionCount: "0",
+    pendingOrderCount: "0",
     qualification: {
-      consistencyLimitPercent: "50",
+      consistencyLimitPercent: "40",
       tradingDays: 1,
       profitableDays: 1,
       greenDays: 0,
@@ -40,29 +43,36 @@ function eligibleInput(overrides: Record<string, unknown> = {}) {
 }
 
 describe("Challenge completion policy", () => {
-  it("accepts exact target and exact 50 percent boundaries", () => {
+  it("accepts exact equity target and exact 40 percent boundaries", () => {
     expect(evaluateChallengeCompletion(eligibleInput()).type).toBe("ELIGIBLE");
   });
 
-  it.each(["12000", "12000.00000001"])(
-    "qualifies at or above 12%% with profit %s",
-    (totalNetProfit) => {
-      expect(evaluateChallengeCompletion(eligibleInput({ totalNetProfit })).type).toBe("ELIGIBLE");
+  it.each(["111999.99999999", "112000", "112000.00000001"])(
+    "enforces the exact equity target at %s",
+    (equity) => {
+      const result = evaluateChallengeCompletion(eligibleInput({ equity }));
+      expect(result.type).toBe(equity === "111999.99999999" ? "NOT_ELIGIBLE" : "ELIGIBLE");
+      expect(result.requiredProfit).toBe("12000");
     },
   );
-  it.each(["49.99999999", "50", "50.00000001"])(
-    "enforces 50%% best-day consistency at %s",
+  it.each(["39.99999999", "40.00000000", "40.00000001", "50"])(
+    "enforces 40%% best-day consistency at %s without rounding",
     (consistencyPct) => {
       expect(evaluateChallengeCompletion(eligibleInput({ consistencyPct })).type).toBe(
-        consistencyPct === "50.00000001" ? "NOT_ELIGIBLE" : "ELIGIBLE",
+        consistencyPct === "40.00000001" || consistencyPct === "50" ? "NOT_ELIGIBLE" : "ELIGIBLE",
       );
     },
   );
 
   it.each([
-    [{ totalNetProfit: "11999.99999999" }, "PROFIT_TARGET_NOT_REACHED"],
-    [{ consistencyPct: "50.00000001" }, "CONSISTENCY_NOT_COMPLIANT"],
+    [{ equity: "111999.99999999" }, "PROFIT_TARGET_NOT_REACHED"],
+    [{ consistencyPct: "40.00000001" }, "CONSISTENCY_NOT_COMPLIANT"],
     [{ consistencyPct: null }, "CONSISTENCY_NOT_COMPLIANT"],
+    [{ totalNetProfit: "0" }, "CONSISTENCY_NOT_COMPLIANT"],
+    [{ totalNetProfit: "-1" }, "CONSISTENCY_NOT_COMPLIANT"],
+    [{ terminalBreachExists: true }, "TERMINAL_BREACH_EXISTS"],
+    [{ openPositionCount: "1" }, "OPEN_POSITIONS_REMAIN"],
+    [{ pendingOrderCount: "1" }, "PENDING_ORDERS_REMAIN"],
     [{ qualifyingExecutionAt: null }, "QUALIFYING_EXECUTION_MISSING"],
     [
       { tradingAccountStatus: "BREACH_PROCESSING", terminalBreachExists: true },
@@ -76,9 +86,47 @@ describe("Challenge completion policy", () => {
     if (result.type === "NOT_ELIGIBLE") expect(result.reasons).toContain(reason);
   });
 
-  it("does not include warning or flatness as policy inputs", () => {
-    expect(evaluateChallengeCompletion(eligibleInput()).type).toBe("ELIGIBLE");
+  it("uses equity rather than realized net profit as target authority", () => {
+    expect(evaluateChallengeCompletion(eligibleInput({ totalNetProfit: "10000" })).type).toBe(
+      "ELIGIBLE",
+    );
+    expect(
+      evaluateChallengeCompletion(eligibleInput({ equity: "111999", totalNetProfit: "13000" }))
+        .type,
+    ).toBe("NOT_ELIGIBLE");
   });
+
+  it.each(["112000.00000001", "112000.00000002"])(
+    "does not round a fractional equity target at %s",
+    (equity) => {
+      const result = evaluateChallengeCompletion(
+        eligibleInput({ startingBalance: "100000.00000001", equity }),
+      );
+      expect(result.requiredProfit).toBe("12000.0000000012");
+      expect(result.type).toBe(equity === "112000.00000001" ? "NOT_ELIGIBLE" : "ELIGIBLE");
+    },
+  );
+
+  it("retains settlement provenance even when realized profit has not crossed the target", () => {
+    const executionAt = new Date(deadlineAt.getTime() - 1);
+    expect(
+      completionSettlementAt([{ netRealizedPnl: "10000", executedAt: executionAt }], "12000"),
+    ).toEqual(executionAt);
+    expect(completionSettlementAt([], "12000")).toBeNull();
+  });
+
+  it.each(["49.99999999", "50.00000000", "50.00000001"])(
+    "retains v1's inclusive 50%% rule at %s",
+    (consistencyPct) => {
+      const result = evaluateChallengeCompletion(
+        eligibleInput({
+          consistencyPct,
+          qualification: { ...eligibleInput().qualification, consistencyLimitPercent: "50" },
+        }),
+      );
+      expect(result.type).toBe(consistencyPct === "50.00000001" ? "NOT_ELIGIBLE" : "ELIGIBLE");
+    },
+  );
 
   it("uses the model consistency threshold and never gates on scalping", () => {
     expect(
@@ -96,6 +144,18 @@ describe("Challenge completion policy", () => {
     expect(
       evaluateChallengeCompletion(eligibleInput({ qualifyingExecutionAt: deadlineAt })).type,
     ).toBe("UNRESOLVED_DEADLINE_TIE");
+  });
+
+  it.each([
+    { consistencyPct: "40.00000001" },
+    { terminalBreachExists: true },
+    { openPositionCount: "1" },
+    { pendingOrderCount: "1" },
+  ])("returns NOT_ELIGIBLE for a failed gate even at a deadline tie", (override) => {
+    expect(
+      evaluateChallengeCompletion(eligibleInput({ ...override, qualifyingExecutionAt: deadlineAt }))
+        .type,
+    ).toBe("NOT_ELIGIBLE");
   });
 
   it("rejects qualification clearly after the deadline", () => {

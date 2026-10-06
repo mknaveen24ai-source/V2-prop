@@ -101,6 +101,8 @@ function challengeDetail(
         requiredPercent: "7.50000000",
         requiredNetProfit: "7500.00000000",
         currentNetProfit: "4200.12500000",
+        currentEquity: "102400.50000000",
+        targetEquity: "107500.00000000",
         reached: false,
       },
       consistency: {
@@ -163,6 +165,8 @@ const detailB = challengeDetail(summaryB, {
       requiredPercent: "9.00000000",
       requiredNetProfit: "9000.00000000",
       currentNetProfit: "1000.00000000",
+      currentEquity: "101000.00000000",
+      targetEquity: "109000.00000000",
       reached: false,
     },
   },
@@ -283,7 +287,9 @@ describe("authenticated trader dashboard", () => {
     expect(await screen.findByRole("heading", { name: "Two-step challenge" })).toBeVisible();
     expect(screen.getByRole("heading", { name: "Account overview" })).toBeVisible();
     expect(screen.getByRole("heading", { name: "Risk envelope" })).toBeVisible();
-    expect(screen.getByText("4,200.125")).toBeVisible();
+    expect(screen.getByText("Current equity")).toBeVisible();
+    expect(screen.getByText("Target equity")).toBeVisible();
+    expect(screen.getByText("107,500.00")).toBeVisible();
     expect(screen.getAllByText("102,400.50").length).toBeGreaterThan(0);
 
     const identityCall = fetchSpy.mock.calls.find(([input]) =>
@@ -403,16 +409,35 @@ describe("authenticated trader dashboard", () => {
       accountSize: "900719925474099312345.12000000",
     });
     const exactDetail = challengeDetail(exactSummary);
-    exactDetail.progressSummary.target.currentNetProfit = "900719925474099312345.12345678";
+    exactDetail.progressSummary.target.currentEquity = "900719925474099312345.12345678";
     installFetch({
       "/api/v1/challenges": success([exactSummary]),
       [`/api/v1/challenges/${CHALLENGE_A}`]: success(exactDetail),
     });
     renderDashboard();
 
-    expect(await screen.findByText("900,719,925,474,099,312,345.12345678")).toBeVisible();
+    for (const value of await screen.findAllByText("900,719,925,474,099,312,345.12345678")) {
+      expect(value).toBeVisible();
+    }
     expect(screen.getAllByText("900,719,925,474,099,312,345.12").length).toBeGreaterThan(0);
   });
+
+  it.each(["50.00000000", "40.00000000"])(
+    "displays the purchased One-Step consistency limit %s",
+    async (limit) => {
+      const summary = challengeSummary(CHALLENGE_A, "1S1P001042", { model: "ONE_STEP" });
+      const detail = challengeDetail(summary);
+      detail.progressSummary.consistency.requiredMaximumPercent = limit;
+      installFetch({
+        "/api/v1/challenges": success([summary]),
+        [`/api/v1/challenges/${CHALLENGE_A}`]: success(detail),
+      });
+      renderDashboard();
+      expect(
+        await screen.findByText(`Maximum ${limit === "50.00000000" ? "50" : "40"}% · Compliant`),
+      ).toBeVisible();
+    },
+  );
 
   it("retains dashboard content across Midnight Platinum and Obsidian Mint themes", async () => {
     const user = userEvent.setup();

@@ -596,7 +596,9 @@ Position Limit
 
 Consistency
 
-50%
+40% for current v2 One-Step new sales; purchased v1 retains 50%.
+Qualification uses persisted settled equity at a flat-account boundary; see
+[P0-004B](P0-004B-AUTO-QUALIFICATION.md).
 
 Scalping
 

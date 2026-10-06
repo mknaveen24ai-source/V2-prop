@@ -1,5 +1,7 @@
 11 — Challenge Rules
 
+Current qualification: [P0-004B](P0-004B-AUTO-QUALIFICATION.md). New One-Step v2 purchases use inclusive 40%; purchased v1 remains 50%. Historical Two/Three-Step rules remain captured. The equity target is evaluated only after authoritative settlement, with no open positions or pending orders.
+
 Current new-sale authority: [P0-002A](P0-002A-BUSINESS-MODEL.md). Historical-only examples do not define purchasable products.
 
 > Current product authority: [P0-002A](P0-002A-BUSINESS-MODEL.md).
@@ -49,7 +51,7 @@ ONE STEP ONLY. New purchases offer exactly six products:
 | $200,000 | $400 |
 
 One evaluation has a 12% profit target, 2% daily DD with an EOD closed-balance/broker-day reference
-at 00:00 UTC, 4% TRAILING maximum DD with NO LOCK, and a 50% consistency completion gate.
+at 00:00 UTC, 4% TRAILING maximum DD with NO LOCK, and a 40% consistency completion gate for new v2 sales.
 Funded accounts have 2% daily DD at 00:00 UTC and 2% STATIC maximum DD from the funded starting
 balance (approved scaling baseline for historical scaling contracts). No challenge profit target
 applies after funding. Existing funded architecture has no ongoing consistency rule.
@@ -714,8 +716,8 @@ Do not substitute UI floating P&L unless the authoritative formula specifically 
 
 59. Consistency Threshold
 
-Threshold: 50%. Formula: best profitable broker day / total net profit × 100, using exact realized net P&L.
-Equality passes. Above 50% holds completion; it does not itself breach or fail the account.
+Threshold: 40% for current new One-Step sales (v2); purchased v1 retains 50%. Formula: best profitable broker day / total net profit × 100, using exact realized net P&L.
+Equality passes. Above the purchased consistency limit holds completion; it does not itself breach or fail the account.
 
 60. Consistency Formula
 
@@ -764,7 +766,7 @@ For explanation:
 
 RequiredTotalProfit
 =
-HighestProfitableDay / 0.50
+HighestProfitableDay / 0.40 (v2; / 0.50 for purchased v1)
 
 Rule:
 
@@ -781,19 +783,19 @@ Then:
 
 1,000 / 4,000 = 25%
 
-Compliant under the 50% one-step threshold.
+Compliant under the 40% current one-step threshold.
 
 Required total:
 
-1,000 / 0.50
+1,000 / 0.40
 =
-$2,000
+$2,500 (v2; v1 required $2,000)
 
 66. Target Reached but Consistency Fails
 
 If target reached while:
 
-consistency >50%
+consistency >40%
 
 then:
 
@@ -812,7 +814,7 @@ Additional profitable trading may increase Total Net Profit and reduce the ratio
 
 When:
 
-consistency <=50%
+consistency <=40%
 
 that completion blocker clears.
 
@@ -1443,7 +1445,7 @@ Challenge phase can become numerically eligible only when all applicable conditi
 At minimum:
 
 profit target reached
-consistency <=50%
+consistency <=40%
 Historical scalping contract only: scalping contribution <=20%
 no terminal breach
 not expired
@@ -1649,7 +1651,7 @@ Do not invent hidden failure categories.
 
 140. Consistency Is Not Failure
 
-consistency >50%
+consistency >40%
 
 at target:
 
@@ -2111,7 +2113,7 @@ No prior crossing observation is required.
 
 If target reached and:
 
-consistency >50%
+consistency >40%
 or
 Historical scalping contract only: ScalpingContribution >20%
 
@@ -2184,7 +2186,7 @@ Status                  NOT_REACHED
 Example:
 
 Current                 18.2%
-Required                <=50%
+Required                <= purchased limit (40% v2; 50% v1)
 Status                  COMPLIANT
 
 187. Challenge Progress — Scalping (Historical completion contract)
@@ -2407,7 +2409,7 @@ PENDING_ADMIN_REVIEW
 
 ACTIVE
 
-Target + consistency >50%
+Target + consistency >40%
 
 ACTIVE / completion hold
 
@@ -2484,7 +2486,7 @@ else if deadlineReached:
 else if !profitTargetReached:
     stayActive()
 
-else if consistencyPct > 50%:
+else if consistencyPct > purchasedConsistencyLimit:
     stayActive(CONSISTENCY_HOLD)
 
 else if scalpingPct > 20:
@@ -2549,7 +2551,9 @@ if TotalNetProfit <=0:
     compliant = false
 else:
     pct = HighestProfitableDay / TotalNetProfit ×100
-    compliant = pct <=50
+    compliant = pct <= purchasedConsistencyLimit
+
+purchasedConsistencyLimit = 40% for new v2 sales; 50% for purchased v1.
 
 208. Canonical Scalping Logic (Historical completion contract)
 
@@ -2621,14 +2625,14 @@ restart preserves high
 213. Consistency Tests
 
 TotalNetProfit <=0
-exact 50%
-below 50%
-above 50%
+exact 40% for v2
+below 40% for v2
+above 40% for v2
 losing day
 new highest profitable day
-target reached while >50%
+target reached while >40% for v2
 continued trading
-later dilution to <=50%
+later dilution to <=40% for v2
 
 214. Scalping Tests (Historical completion contract)
 
@@ -2803,9 +2807,9 @@ broker-day realized net P&L is used;
 
 formula is correct;
 
-exact 50% passes;
+exact 40% for v2 passes;
 
-target + >50% is completion hold;
+target + >40% for v2 is completion hold;
 
 no auto-fail;
 
@@ -3038,14 +3042,14 @@ The exact pathological completion-vs-breach precedence remains UNRESOLVED.
 
 Challenge progress is projected only from settled closing `trade_executions` carrying authoritative
 `net_realized_pnl`. Admin adjustments, floating P&L and non-trading credits do not enter daily
-profit, consistency, scalping, or target calculations. The complete current broker-day projection
+profit, consistency, or scalping calculations. The target uses persisted settled equity after the account is flat. The complete current broker-day projection
 is the source for total net profit and highest profitable day. Each partial close uses the
 position's original opening timestamp and its own execution timestamp and signed realized slice.
 
 Target authority is the persisted phase `profit_target_pct` applied to the starting balance. A
-target-reached attempt stays ACTIVE while consistency exceeds its configured threshold (50% for new one-step products); historical scalping gates retain their original threshold. Equality is
+target-reached attempt stays ACTIVE while consistency exceeds its configured threshold (40% for new v2 one-step products; purchased v1 retains 50%); historical scalping gates retain their original threshold. Equality is
 compliant. Percentage projections use PostgreSQL-compatible rounding at the canonical eight-decimal
-scale before persistence and gate evaluation. Undefined percentages never silently pass. One news
+scale before persistence. Completion uses the unrounded settled ratio for gate evaluation. Undefined percentages never silently pass. One news
 warning is review evidence and does not numerically block completion.
 
 A completed settled-execution projection remains replayable from durable idempotency evidence after
@@ -3063,7 +3067,7 @@ always persists NULL threshold/reference values.
 Completion re-locks the current lifecycle, reloads projection/risk/news/order/position evidence,
 evaluates the pure policy, persists the first immutable `challenge_review_requests` snapshot, and
 reuses the Day 14 review transition and `ChallengePhaseReviewRequested`. Open positions and pending
-orders are evidence, not flatness blockers. Required daily-risk and trailing-drawdown state is
+orders are explicit flatness blockers under P0-004B; completion requires zero of each. Required daily-risk and trailing-drawdown state is
 runtime-validated; missing or malformed state rejects completion instead of producing an incomplete
 snapshot. An already durable terminal breach cannot be overwritten.
 

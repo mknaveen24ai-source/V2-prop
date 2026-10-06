@@ -1,17 +1,8 @@
 01 — Product Requirements
 
-> [!IMPORTANT]
-> ## CANONICAL PRODUCT RESET — SUPERSEDED NOTICE
-> **Status: CORE SPECIFICATION WITH CANONICAL PRODUCT RESET ADDITIONS**
-> Sections 3 (Challenge Products), 4 (Challenge Risk Rules), 5 (Challenge Consistency Rule), 7 (Challenge Trading Restrictions), 8 (Scalping Restriction), 9 (News Trading Restriction), 11 (Challenge Reset / Retry), 13 (Funded Account Creation), 14 (Funded Risk Rules), 16 (Non-Scaling Funded Reset), and 19 (Scaling Funded Program) describe the legacy pre-reset product architecture.
->
-> **Authoritative Canonical Authority:**
-> - **[44-PIPZORA-LABS-PRODUCT-CONTRACT.md](file:///home/prime24/prop firm/docs/44-PIPZORA-LABS-PRODUCT-CONTRACT.md):** 24 Challenge Models, $5K and $10K sizes, universal pricing ($10 / $15), universal trailing drawdown, and Universal Pipzora Funded standard.
-> - **[45-CHALLENGE-RISK-QUALIFICATION-CONTRACT.md](file:///home/prime24/prop firm/docs/45-CHALLENGE-RISK-QUALIFICATION-CONTRACT.md):** Closed-balance trailing daily loss, fully trailing overall drawdown, equity breach, model gates, and qualification auto-close.
-> - **[46-INVENTORY-AVAILABILITY-CONTRACT.md](file:///home/prime24/prop firm/docs/46-INVENTORY-AVAILABILITY-CONTRACT.md):** Model/size inventory windows and real availability.
-> - **[47-BUNDLE-CHECKOUT-ORDER-CONTRACT.md](file:///home/prime24/prop firm/docs/47-BUNDLE-CHECKOUT-ORDER-CONTRACT.md):** Build Your Bundle and 1:N multi-account fulfillment.
-> - **[48-ADMIN-PRODUCT-CONFIGURATION-CONTRACT.md](file:///home/prime24/prop firm/docs/48-ADMIN-PRODUCT-CONFIGURATION-CONTRACT.md):** Mutable admin rules and audit history.
-> - **[49-PRODUCT-RESET-MIGRATION-IMPACT-MAP.md](file:///home/prime24/prop firm/docs/49-PRODUCT-RESET-MIGRATION-IMPACT-MAP.md):** Complete migration blueprint and resolved canonical business policies.
+> Current product authority: [P0-002A — One-step business model](P0-002A-BUSINESS-MODEL.md).
+> New sales use the six approved products; historical contracts retain their original rules.
+
 
 Project: PropFirm V2
 Document: 01-PRODUCT-REQUIREMENTS.md
@@ -33,7 +24,7 @@ Separate support-agent workspace.
 
 Real-time trading terminal.
 
-1-Step, 2-Step and 3-Step challenge products.
+One-step challenge products only.
 
 Funded accounts with optional scaling.
 
@@ -79,199 +70,35 @@ Support agents NEVER receive access to the Admin Portal (`apps/admin`) or privil
 
 3. Challenge Products
 
-3.1 Supported Challenge Types
+ONE STEP ONLY. New purchases offer exactly six products:
 
-Only:
+| Account size | Price (USD) |
+| --- | ---: |
+| $5,000 | $10 |
+| $10,000 | $20 |
+| $25,000 | $50 |
+| $50,000 | $100 |
+| $100,000 | $200 |
+| $200,000 | $400 |
 
-1-Step
+One evaluation has a 12% profit target, 2% daily DD with an EOD closed-balance/broker-day reference
+at 00:00 UTC, 4% TRAILING maximum DD with NO LOCK, and a 50% consistency completion gate.
+Funded accounts have 2% daily DD at 00:00 UTC and 2% STATIC maximum DD from the funded starting
+balance (approved scaling baseline for historical scaling contracts). No challenge profit target
+applies after funding. Existing funded architecture has no ongoing consistency rule.
 
-2-Step
-
-3-Step
-
-Instant Funding is not included.
-
-3.2 Account Sizes and Base Pricing
-
-Size
-
-Base Price
-
-$1K
-
-$1
-
-$2K
-
-$2
-
-$4K
-
-$4
-
-$8K
-
-$8
-
-$16K
-
-$16
-
-$32K
-
-$32
-
-$64K
-
-$64
-
-$128K
-
-$128
-
-$256K
-
-$256
-
-$512K
-
-$512
-
-Base Challenge Price = $1 per $1,000 account size
-
-The same base price applies to 1-Step, 2-Step and 3-Step challenges.
-
-3.3 Profit Targets
-
-1-Step
-
-Phase
-
-Target
-
-Phase 1
-
-15%
-
-2-Step
-
-Phase
-
-Target
-
-Phase 1
-
-7.5%
-
-Phase 2
-
-7.5%
-
-3-Step
-
-Phase
-
-Target
-
-Phase 1
-
-6%
-
-Phase 2
-
-6%
-
-Phase 3
-
-6%
 
 4. Challenge Risk Rules
 
-4.1 Daily Loss
+Current new-sale rules are defined in [P0-002A](P0-002A-BUSINESS-MODEL.md).
 
-Daily loss limit: 2%.
+Use the six fixed products and exact current rules in [P0-002A](P0-002A-BUSINESS-MODEL.md).
 
-At daily reset:
-Daily Reference = max(EOD Balance, EOD Equity)
-
-Daily Loss Floor
-= Daily Reference - (Daily Reference × 2%)
-
-Breach if:
-LIVE EQUITY <= Daily Loss Floor
-
-Rules:
-
-On Day 1 of account creation/activation (prior to the first 00:00 broker server reset):
-Daily Reference = Initial Starting Balance.
-Daily Floor = Starting Balance × 0.98.
-This remains until the first broker-server 00:00; afterward at each 00:00 reset use Daily Reference = max(EOD Balance, EOD Equity).
-
-Breach is inclusive.
-
-Floating loss can trigger the breach.
-
-Broker server clock is authoritative.
-
-Canonical implementation rule:
-
-Daily accounting and consistency boundaries use the same broker/MT5 server calendar day beginning at 00:00 broker/server time. `broker_trading_day` is not the UTC date, user-timezone date, API-server local date, browser date or a fixed UTC-offset date.
-
-Admin balance adjustments affect live balance/equity immediately but do not rewrite a previously captured daily reference; the next reset captures the new state.
-
-DST behavior follows broker-server time.
-
-4.2 Maximum Drawdown
-
-Challenge max drawdown: 4% trailing.
-
-The trailing reference is the highest recorded BALANCE.
-
-Highest Balance = running balance high-water mark
-
-Trailing Floor
-= Highest Balance - (Highest Balance × 4%)
-
-Breach if:
-LIVE EQUITY <= Trailing Floor
-
-Rules:
-
-Floor rises on new balance highs.
-
-Floor never moves backward.
-
-It does not stop at starting balance.
-
-Floating loss can breach the account.
-
-Breach is inclusive.
 
 5. Challenge Consistency Rule
 
-Threshold: 20%.
-
-Consistency %
-= Highest Profitable Day Profit / Total Net Profit × 100
-
-Compliant when:
-
-Consistency % <= 20%
-
-Equivalent:
-
-Required Total Profit
-= Highest Profitable Day Profit / 0.20
-
-Rules & Non-Breach Semantics:
-
-The Consistency Rule is strictly a Phase Completion Gate, NOT a live breach rule.
-
-An account is NEVER breached or failed simply for having Consistency % > 20% during trading.
-
-If the profit target is reached but Consistency % remains above 20%, the trader continues trading and distributing profits across subsequent trading days until Consistency % <= 20% is satisfied, provided no daily loss or max drawdown breach occurs within the 30-day phase deadline.
-
-Recommended default: a “day” is the MT5/broker-server trading day.
+Threshold: 50%. Formula: best profitable broker day / total net profit × 100, using exact realized net P&L.
+Equality passes. Above 50% holds completion; it does not itself breach or fail the account.
 
 6. Challenge Duration and Progression
 
@@ -281,7 +108,7 @@ Each phase lasts 30 days.
 
 Phase 1 starts when the challenge account is created/activated.
 
-Later phases start only after prior-phase admin approval and activation.
+New purchases have no later evaluation phase. Historical multi-phase contracts retain prior-phase approval/activation semantics.
 
 No minimum trading days.
 
@@ -297,7 +124,7 @@ Before admin review, the system verifies:
 
 profit target reached,
 
-20% consistency satisfied,
+50% consistency satisfied,
 
 daily-loss rule satisfied,
 
@@ -356,7 +183,7 @@ No platform max-lot restriction is currently defined.
 
 Recommended default: hard-reject any execution that would create an 11th open position. Log the attempt, but do not enter an invalid 11-position state.
 
-8. Scalping Restriction
+8. Scalping Restriction (Historical completion contract)
 
 A trade is scalping when:
 
@@ -373,7 +200,7 @@ Enforcement & Dilution Gate:
 
 Scalping is evaluated when profit target is reached (Phase Completion Review) and during EOD accounting.
 
-If profit target is reached but Scalping Profit % > 20%, the account is NOT failed. The trader receives a warning/notification and keeps the phase active, continuing to trade until the ratio is diluted to <= 20% before phase advancement can be approved.
+Historical scalping contract only: If profit target is reached but Scalping Profit % > 20%, the account is NOT failed. The trader receives a warning/notification and keeps the phase active, continuing to trade until the ratio is diluted to <= 20% before phase advancement can be approved.
 
 There is NO scalping-only account breach or failure.
 
@@ -539,44 +366,11 @@ The mode cannot be changed later.
 
 14. Funded Risk Rules
 
-FUNDED HAS NO DAILY LOSS LIMIT AT LAUNCH.
+Funded accounts have 2% daily DD at 00:00 UTC and 2% STATIC maximum DD from the funded starting
+balance (approved scaling baseline for historical scaling contracts). No challenge profit target
+applies after funding. Existing funded architecture has no ongoing consistency rule.
 
-Funded accounts do not inherit challenge trading restrictions:
-- No daily loss limit
-- No 10-open-position limit
-- No scalping restriction
-- No news-trading restriction
-- No EA/bot restriction
-- No copy-trading restriction
-- No hedging restriction
-- No consistency rule
-- No 30-day phase deadline
-
-Canonical funded risk rule:
-
-2% STATIC MAX DRAWDOWN
-
-For a non-scaling funded account:
-
-Static DD Floor
-= Original Funded Starting Balance × 98%
-
-Breach if:
-LIVE EQUITY <= Static DD Floor
-
-Rules:
-
-static,
-
-does not trail,
-
-does not reset after payouts,
-
-breach inclusive,
-
-floating loss can breach,
-
-no expiry.
+Other funded restrictions and payout policy remain unchanged.
 
 15. Admin Funded Balance Adjustments
 

@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { withTransaction, type DatabaseClient, type QueryResultRow } from "@propfirm/database";
+import { commerceError } from "../domain/index.js";
 import type { PublishChallengeRuleRequest } from "../presentation/admin-product-api.schemas.js";
 
 interface ModelRow extends QueryResultRow {
@@ -221,6 +222,8 @@ export class DrizzleProductAdministration {
       );
       const current = selected.rows[0];
       if (current === undefined) throw new Error("CHALLENGE_MODEL_NOT_FOUND");
+      if (current.model_code === "PIPZORA_ONE_STEP")
+        throw commerceError("CHALLENGE_RULE_CONFIGURATION_INVALID", "ONE_STEP_RULES_FIXED");
       if (current.rule_version !== input.expectedRuleVersion)
         throw new Error("STALE_CHALLENGE_RULE_VERSION");
       const phaseResult = await transaction.query<PhaseRow>(

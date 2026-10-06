@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { AcceptedQuote } from "../../market-data/domain/index.js";
 import { AccountCommandSerializer } from "../../runtime/application/index.js";
 import { EngineRuntimeUnavailableError } from "../../runtime/application/index.js";
@@ -13,6 +13,7 @@ import type {
   ClaimChallengeTerminalBreachInput,
   ClaimChallengeTerminalBreachResult,
   LiveRiskRuntimePort,
+  FundedStaticBreachPort,
 } from "./ports.js";
 import { LiveRiskService } from "./live-risk-service.js";
 
@@ -155,6 +156,7 @@ function harness(
   accounts: readonly HydratedTradingAccount[],
   concurrency = 4,
   maximumDeferredEvaluations?: number,
+  fundedBreachClaim?: FundedStaticBreachPort,
 ) {
   const hotState = new EngineHotState({ accounts, hydratedAt: NOW });
   const runtime = new SerializedRuntimeStub(hotState);
@@ -169,6 +171,7 @@ function harness(
   const service = new LiveRiskService({
     runtime,
     breachClaim,
+    ...(fundedBreachClaim === undefined ? {} : { fundedBreachClaim }),
     dailyRollover,
     brokerCalendar: { brokerTradingDay: () => brokerCalendar.currentDay },
     concurrency,
@@ -508,5 +511,119 @@ describe("LiveRiskService", () => {
     );
 
     expect(test.dailyRollover.inputs).toHaveLength(1);
+  });
+  describe("one-step funded tick risk", () => {
+    function fundedAccount(dailyFloor = "107800") {
+      const base = account("funded-1");
+      return {
+        ...base,
+        purpose: "FUNDED" as const,
+        balance: "110000",
+        version: 0n,
+        ruleSnapshot: { dailyLossPercent: "2.00000000", dailyReferenceMode: "EOD_CLOSED_BALANCE" },
+        dailyRiskState: {
+          ...base.dailyRiskState!,
+          brokerTradingDay: "2026-09-07",
+          dailyReference: "110000",
+          dailyFloor,
+        },
+        drawdownState: {
+          ...base.drawdownState!,
+          drawdownType: "STATIC" as const,
+          currentFloor: "98000",
+          referenceBalance: "100000",
+          rulePercent: "2",
+        },
+      };
+    }
+    function port() {
+      const claim = vi.fn<FundedStaticBreachPort["claim"]>().mockImplementation((input) =>
+        Promise.resolve({
+          ...input,
+          ruleType: input.ruleType ?? "FUNDED_STATIC_MAX_LOSS",
+          breachKey: "funded-1:FUNDED_TERMINAL_RISK",
+          status: "PROCESSING",
+          finalizedAt: null,
+          detectedAt: input.evaluationTimestamp,
+          evidence: {
+            ruleSnapshotVersion: input.ruleSnapshotVersion,
+            observedEquity: input.observedEquity,
+            staticFloor: input.staticFloor,
+            previousEquity: input.previousEquity,
+            evaluationTimestamp: input.evaluationTimestamp.toISOString(),
+            quoteTimestamp: input.quoteTimestamp.toISOString(),
+          },
+        }),
+      );
+      const rollover = vi
+        .fn<NonNullable<FundedStaticBreachPort["rollover"]>>()
+        .mockImplementation((input) =>
+          Promise.resolve({
+            brokerTradingDay: input.brokerTradingDay,
+            referenceBalance: input.referenceBalance,
+            referenceEquity: input.referenceEquity,
+            dailyReference: input.referenceBalance,
+            dailyFloor: riskFloor(input.referenceBalance, "2"),
+            ruleSnapshotVersion: input.ruleSnapshotVersion,
+          }),
+        );
+      return { claim, rollover };
+    }
+    it.each([
+      ["1.0780000000001", false],
+      ["1.078", true],
+      ["1.0779999999999", true],
+    ] as const)("checks daily floor inclusively on accepted bid %s", async (bid, breached) => {
+      const persistence = port();
+      const test = harness([fundedAccount()], 4, undefined, persistence);
+      const result = await test.service.onAcceptedTick(quote("EURUSD", bid), {});
+      expect(persistence.claim).toHaveBeenCalledTimes(breached ? 1 : 0);
+      expect(result.updates[0]?.status).toBe(breached ? "BREACH_PROCESSING" : "ACTIVE");
+      if (breached) expect(persistence.claim.mock.calls[0]?.[0].ruleType).toBe("FUNDED_DAILY_LOSS");
+      expect(test.hotState.requireAccount("funded-1").drawdownState?.currentFloor).toBe("98000");
+    });
+    it("rolls funded daily reference to UTC midnight once, retains static floor, and fails closed on persistence failure", async () => {
+      const persistence = port();
+      const base = fundedAccount();
+      const test = harness(
+        [{ ...base, dailyRiskState: { ...base.dailyRiskState, brokerTradingDay: "2026-09-06" } }],
+        4,
+        undefined,
+        persistence,
+      );
+      await test.service.onAcceptedTick(quote("EURUSD", "1.1"), {});
+      await test.service.onAcceptedTick(quote("EURUSD", "1.11"), {});
+      expect(persistence.rollover).toHaveBeenCalledTimes(1);
+      expect(persistence.rollover.mock.calls[0]?.[0]).toMatchObject({
+        brokerTradingDay: "2026-09-07",
+        capturedAt: new Date("2026-09-07T00:00:00Z"),
+      });
+      expect(test.hotState.requireAccount("funded-1").drawdownState?.currentFloor).toBe("98000");
+      const failure = port();
+      failure.rollover.mockRejectedValue(new Error("daily unavailable"));
+      const broken = harness(
+        [{ ...base, dailyRiskState: { ...base.dailyRiskState, brokerTradingDay: "2026-09-06" } }],
+        4,
+        undefined,
+        failure,
+      );
+      await expect(broken.service.onAcceptedTick(quote("EURUSD", "1.1"), {})).rejects.toThrow(
+        "daily unavailable",
+      );
+      expect(failure.claim).not.toHaveBeenCalled();
+    });
+    it("keeps old funded snapshots exempt from the new daily rule", async () => {
+      const persistence = port();
+      const base = fundedAccount();
+      const test = harness(
+        [{ ...base, ruleSnapshot: { staticDrawdownPct: "2.00000000" }, dailyRiskState: null }],
+        4,
+        undefined,
+        persistence,
+      );
+      await test.service.onAcceptedTick(quote("EURUSD", "1.078"), {});
+      expect(persistence.claim).not.toHaveBeenCalled();
+      expect(persistence.rollover).not.toHaveBeenCalled();
+    });
   });
 });

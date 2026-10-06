@@ -193,6 +193,33 @@ describe("Day 16 Challenge-rule persistence against PostgreSQL", () => {
     );
   }
 
+  it("keeps the one-step EOD daily reference fixed when profitable trades settle intraday", async () => {
+    const lifecycle = await seedLifecycle("ONE-STEP-EOD");
+    await testDatabase.client.query(
+      `UPDATE trading_accounts SET rule_snapshot=rule_snapshot || '{"dailyReferenceMode":"EOD_CLOSED_BALANCE","businessModel":"ONE_STEP_2026_10"}'::jsonb,balance=101000 WHERE id=$1`,
+      [lifecycle.tradingAccountId],
+    );
+    await testDatabase.client.query(
+      `INSERT INTO daily_risk_states (id,trading_account_id,broker_trading_day,reference_balance,reference_equity,daily_reference,daily_floor,reference_source,captured_at,rule_snapshot_version) VALUES ($1,$2,'2026-08-30',100000,100000,100000,98000,'STARTING_BALANCE',$3,1)`,
+      [randomUUID(), lifecycle.tradingAccountId, STARTED_AT],
+    );
+    const execution = await seedExecution(
+      lifecycle,
+      "1000",
+      new Date("2026-08-30T12:00:00Z"),
+      300000,
+    );
+    await metrics().execute(execution);
+    const daily = await testDatabase.client.query<{ daily_reference: string; daily_floor: string }>(
+      "SELECT daily_reference,daily_floor FROM daily_risk_states WHERE trading_account_id=$1",
+      [lifecycle.tradingAccountId],
+    );
+    expect(daily.rows[0]).toEqual({
+      daily_reference: "100000.00000000",
+      daily_floor: "98000.00000000",
+    });
+  });
+
   it("settles partial and full closes atomically, starts the clock, and retains the intraday closed-balance high", async () => {
     const lifecycle = await seedLifecycle("SETTLEMENT");
     const positionId = randomUUID();

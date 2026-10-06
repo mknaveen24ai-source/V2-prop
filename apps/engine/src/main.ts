@@ -135,13 +135,14 @@ const pendingTriggerService = new PendingTriggerService({
 const challengeRiskPersistence = new DrizzleChallengeRiskPersistence(database);
 const brokerCalendar = new UtcEvaluationCalendar();
 const competitionRisk = new DrizzleCompetitionRiskPersistence(database);
+const fundedRiskPersistence = new DrizzleFundedStaticRiskPersistence(database);
 const liveRiskService = new LiveRiskService({
   runtime,
   marketData,
   brokerCalendar,
   dailyRollover: new ApplyChallengeDailyRollover(challengeRiskPersistence),
   breachClaim: new ClaimChallengeTerminalBreach(challengeRiskPersistence),
-  fundedBreachClaim: new DrizzleFundedStaticRiskPersistence(database),
+  fundedBreachClaim: fundedRiskPersistence,
   competitionRisk,
   clock,
   createId: randomUUID,
@@ -177,6 +178,13 @@ const breachRecovery = new ChallengeBreachRecoveryService(
   positionCloseService,
   clock,
 );
+const fundedBreachRecovery = new ChallengeBreachRecoveryService(
+  runtime,
+  fundedRiskPersistence,
+  orderPersistence,
+  positionCloseService,
+  clock,
+);
 const accountLifecycle = new EngineAccountLifecycleService(
   database,
   runtime,
@@ -197,6 +205,7 @@ executionRecovery.start();
 newsWindowOnset.start();
 ruleReevaluation.start();
 breachRecovery.start();
+fundedBreachRecovery.start();
 accountLifecycle.start();
 competitionExecution.start();
 
@@ -303,6 +312,7 @@ function shutdown(): Promise<void> {
     newsWindowOnset.stop();
     ruleReevaluation.stop();
     breachRecovery.stop();
+    fundedBreachRecovery.stop();
     accountLifecycle.stop();
     competitionExecution.stop();
     executionRecovery.stop();

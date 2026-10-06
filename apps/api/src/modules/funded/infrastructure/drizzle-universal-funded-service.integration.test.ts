@@ -160,4 +160,52 @@ describe("Days 53-54 Universal Funded runtime", () => {
     );
     expect(count.rows[0]?.count).toBe(1);
   });
+  it("activates a new one-step source with daily 2% UTC risk, static 2%, and no funded target", async () => {
+    await database.client.query(
+      "UPDATE platform_limits SET max_funded_accounts_per_user=10 WHERE id=1",
+      [],
+    );
+    const challengeId = await seedPassedChallenge(),
+      phaseId = randomUUID(),
+      tradeId = randomUUID();
+    const rule = {
+      businessModel: "ONE_STEP_2026_10",
+      dailyLossPercent: "2.00000000",
+      maxDrawdownPercent: "4.00000000",
+    };
+    await database.client.query(
+      `INSERT INTO challenge_phases (id,challenge_id,phase_number,rule_snapshot,profit_target_pct,status,created_at) VALUES ($1,$2,1,$3::jsonb,12,'PASSED',$4)`,
+      [phaseId, challengeId, JSON.stringify(rule), NOW],
+    );
+    await database.client.query(
+      `INSERT INTO trading_accounts (id,user_id,public_account_id,purpose,currency,starting_balance,balance,equity_snapshot,floating_pnl_snapshot,realized_pnl_snapshot,used_margin_snapshot,status,rule_snapshot,rule_snapshot_version,created_at,updated_at,version) VALUES ($1,$2,$3,'CHALLENGE','USD',5000,5600,5600,0,600,0,'CLOSED',$4::jsonb,1,$5,$5,1)`,
+      [tradeId, USER_ID, `SOURCE-${tradeId}`, JSON.stringify(rule), NOW],
+    );
+    await database.client.query(
+      `INSERT INTO challenge_phase_attempts (id,challenge_phase_id,attempt_number,trading_account_id,public_account_id,base_public_number,status,created_at,version) VALUES ($1,$2,1,$3,$4,999001,'PASSED',$5,1)`,
+      [randomUUID(), phaseId, tradeId, `SOURCE-${tradeId}`, NOW],
+    );
+    const funded = await service.ensureForApprovedChallenge(challengeId, NOW);
+    const state = await database.client.query<{
+      rule_snapshot: Record<string, unknown>;
+      daily_floor: string;
+      current_floor: string;
+      broker_trading_day: string;
+    }>(
+      `SELECT trading.rule_snapshot,daily.daily_floor,drawdown.current_floor,daily.broker_trading_day::text FROM trading_accounts trading JOIN daily_risk_states daily ON daily.trading_account_id=trading.id JOIN drawdown_states drawdown ON drawdown.trading_account_id=trading.id WHERE trading.id=$1`,
+      [funded.tradingAccountId],
+    );
+    expect(state.rows[0]).toMatchObject({
+      daily_floor: "4900.00000000",
+      current_floor: "4900.00000000",
+      broker_trading_day: "2026-09-21",
+      rule_snapshot: {
+        dailyLossPercent: "2.00000000",
+        brokerTimeZone: "UTC",
+        profitTarget: null,
+        consistencyRule: null,
+        trailingLossRule: null,
+      },
+    });
+  });
 });

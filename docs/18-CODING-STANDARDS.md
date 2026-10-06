@@ -1,5 +1,7 @@
 18 — Coding Standards
 
+Current product/risk authority: [P0-002A](P0-002A-BUSINESS-MODEL.md). New sales have one evaluation; retained multi-phase and scalping-hold examples describe historical contracts only.
+
 Project: PropFirm V2
 Status: Canonical implementation, code-review and AI-development standard
 Language: Strict TypeScript
@@ -1688,7 +1690,7 @@ Variable naming must reflect this.
 
 Use:
 
-max(EOD Balance, EOD Equity)
+EOD closed balance (new one-step mode)
 
 at broker midnight.
 
@@ -2607,7 +2609,7 @@ Examples:
 breaches when equity equals daily-loss floor
 rejects 11th open challenge position
 does not move funded static floor after payout
-keeps challenge active when scalping contribution exceeds 20 percent at target
+Historical scalping contract only: keeps challenge active when scalping contribution exceeds 20 percent at target
 
 311. Test Structure
 

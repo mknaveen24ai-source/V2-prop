@@ -46,28 +46,20 @@ describe("authenticated challenge catalog and checkout", () => {
     renderCommerceRoute("/app/challenges");
 
     expect(await screen.findByRole("heading", { name: "Choose your challenge" })).toBeVisible();
-    expect(await screen.findByRole("heading", { name: "Two-step evaluation" })).toBeVisible();
-    expect(screen.getByText("USD 16,000.00")).toBeVisible();
-    expect(screen.getByText("USD 16.00 fee")).toBeVisible();
+    expect(await screen.findByRole("heading", { name: "One-step evaluation" })).toBeVisible();
+    expect(screen.getByText("USD 10,000.00")).toBeVisible();
+    expect(screen.getByText("USD 20.00 fee")).toBeVisible();
     expect(screen.getByText("2%")).toBeVisible();
-    expect(screen.getByText("4%")).toBeVisible();
-    expect(screen.getByText("7.5% target")).toBeVisible();
-    expect(screen.getByText("5% target")).toBeVisible();
+    expect(screen.getByText("4% trailing · no lock")).toBeVisible();
+    expect(screen.getByText("12% target")).toBeVisible();
+    expect(screen.queryByText("Phase 2")).not.toBeInTheDocument();
   });
 
-  it.each([
-    [0, "0 phases"],
-    [1, "1 phase"],
-    [2, "2 phases"],
-  ])("renders %i catalog phases as %s", async (phaseCount, label) => {
-    installCommerceFetch({
-      "GET /api/v1/challenge-products": success([
-        { ...product, phases: product.phases.slice(0, phaseCount) },
-      ]),
-    });
+  it("shows one evaluation without Phase 2 or Phase 3 marketing", async () => {
+    installCommerceFetch();
     renderCommerceRoute("/app/challenges");
-
-    expect(await screen.findByText(label)).toBeVisible();
+    expect(await screen.findByText("One evaluation")).toBeVisible();
+    expect(screen.queryByText(/Phase [23]/)).not.toBeInTheDocument();
   });
 
   it("renders an intentional empty catalog without placeholder products", async () => {
@@ -105,7 +97,7 @@ describe("authenticated challenge catalog and checkout", () => {
     expect(await screen.findByRole("heading", { name: "Configure checkout" })).toBeVisible();
     expect(document.activeElement).toHaveAttribute("id", "main-content");
     expect(screen.getByRole("heading", { name: "Selected challenge" })).toBeVisible();
-    expect(screen.getAllByText("USD 16,000.00").length).toBeGreaterThan(0);
+    expect(screen.getAllByText("USD 10,000.00").length).toBeGreaterThan(0);
     expect(document.title).toBe("Challenge Checkout — PIPZORA");
   });
 
@@ -170,7 +162,7 @@ describe("authenticated challenge catalog and checkout", () => {
     expect(
       screen.getByText("The order service sets the authoritative total after referral validation."),
     ).toBeVisible();
-    expect(screen.getAllByText("USD 16.00").length).toBeGreaterThan(0);
+    expect(screen.getAllByText("USD 20.00").length).toBeGreaterThan(0);
     expect(screen.queryByText(/commission/i)).not.toBeInTheDocument();
   });
 

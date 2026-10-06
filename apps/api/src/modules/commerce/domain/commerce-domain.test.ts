@@ -1,6 +1,5 @@
 import { describe, expect, it } from "vitest";
 import {
-  CANONICAL_ACCOUNT_SIZES,
   affiliateRatePolicy,
   affiliateTierRate,
   assertPaymentAuthorizesPaidOrder,
@@ -43,7 +42,11 @@ describe("Commerce code and Decimal pricing policies", () => {
 describe("Challenge product authority", () => {
   it.each([
     ["5000.00000000", "10.00000000"],
-    ["10000.00000000", "15.00000000"],
+    ["10000.00000000", "20.00000000"],
+    ["25000.00000000", "50.00000000"],
+    ["50000.00000000", "100.00000000"],
+    ["100000.00000000", "200.00000000"],
+    ["200000.00000000", "400.00000000"],
   ])("accepts Pipzora %s at %s", (accountSize, basePrice) => {
     expect(
       buildProductSnapshot(
@@ -61,40 +64,19 @@ describe("Challenge product authority", () => {
         {
           challengeModelId: "20000000-0000-4000-8000-000000000001",
           modelRuleVersionId: "30000000-0000-4000-8000-000000000001",
-          modelId: "PIPZORA_PULSE",
+          modelId: "PIPZORA_ONE_STEP",
         },
         1,
       ).basePrice,
     ).toBe(basePrice);
   });
 
-  it.each(["ONE_STEP", "TWO_STEP", "THREE_STEP"] as const)(
-    "accepts every canonical size for %s at $1 per $1,000",
-    (challengeType) => {
-      for (const accountSize of CANONICAL_ACCOUNT_SIZES) {
-        const expected = (BigInt(accountSize.split(".")[0] ?? "0") / 1000n).toString();
-        expect(
-          buildProductSnapshot(
-            {
-              id: "10000000-0000-4000-8000-000000000001",
-              productVersion: 1,
-              challengeType,
-              accountSize,
-              basePrice: expected,
-              currency: "USD",
-              status: "ACTIVE",
-            },
-            RULES,
-            1,
-          ).basePrice,
-        ).toBe(`${expected}.00000000`);
-      }
-    },
-  );
-
   it.each([
     ["INACTIVE", "ONE_STEP", "1000", "1", "USD"],
     ["RETIRED", "ONE_STEP", "1000", "1", "USD"],
+    ["ACTIVE", "TWO_STEP", "5000", "10", "USD"],
+    ["ACTIVE", "THREE_STEP", "5000", "10", "USD"],
+    ["ACTIVE", "ONE_STEP", "10000", "15", "USD"],
     ["ACTIVE", "INSTANT_FUNDING", "1000", "1", "USD"],
     ["ACTIVE", "ONE_STEP", "6000", "6", "USD"],
     ["ACTIVE", "ONE_STEP", "1000", "2", "USD"],

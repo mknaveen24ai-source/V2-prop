@@ -74,7 +74,7 @@ export interface CreateInventoryWindowInput {
   readonly reason: string;
   readonly name: string;
   readonly modelId: string;
-  readonly accountSize: "5000" | "10000";
+  readonly accountSize: "5000" | "10000" | "25000" | "50000" | "100000" | "200000";
   readonly mode: "LIMITED" | "UNLIMITED";
   readonly overlapMode: "ADDITIVE" | "EXCLUSIVE";
   readonly priorityRank: number | null;

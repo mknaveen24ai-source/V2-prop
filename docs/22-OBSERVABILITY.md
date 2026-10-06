@@ -1,5 +1,7 @@
 22 — Observability
 
+Current product/risk authority: [P0-002A](P0-002A-BUSINESS-MODEL.md). New sales have one evaluation; retained multi-phase and scalping-hold examples describe historical contracts only.
+
 Project: PropFirm V2
 Status: Canonical production observability, telemetry, health, alerting and operational diagnostics specification
 Structured Logging: Pino
@@ -1251,7 +1253,7 @@ Scalping is not a first-warning/second-failure violation counter.
 Track:
 
 scalping contribution %
-accounts above 20% completion threshold
+Historical scalping contract only: accounts above 20% completion threshold
 accounts currently held by scalping completion gate
 time from target reach to compliance
 realized scalping profit aggregate

@@ -59,6 +59,7 @@ export interface FundedRuleSnapshotFacts {
   readonly mode: FundedMode;
   readonly referenceBaseline: string;
   readonly currentScaleLevel?: number;
+  readonly dailyLossEnabled?: boolean;
 }
 
 export function buildFundedRuleSnapshot(facts: FundedRuleSnapshotFacts): JsonObject {
@@ -66,6 +67,13 @@ export function buildFundedRuleSnapshot(facts: FundedRuleSnapshotFacts): JsonObj
   const common: JsonObject = {
     schemaVersion: 1,
     fundedMode: facts.mode,
+    ...(facts.dailyLossEnabled === true
+      ? {
+          dailyLossPercent: "2.00000000",
+          dailyReferenceMode: "EOD_CLOSED_BALANCE",
+          brokerTimeZone: "UTC",
+        }
+      : {}),
     staticDrawdownPct: FUNDED_STATIC_DRAWDOWN_PCT,
     staticDrawdownReference:
       facts.mode === "NON_SCALING" || facts.mode === "UNIVERSAL"
@@ -90,7 +98,7 @@ export function buildFundedRuleSnapshot(facts: FundedRuleSnapshotFacts): JsonObj
             eaBotsAllowed: false,
             overnightAllowed: true,
             weekendAllowed: true,
-            dailyLossRule: null,
+            dailyLossRule: facts.dailyLossEnabled === true ? "EOD_CLOSED_BALANCE" : null,
             trailingLossRule: null,
             profitTarget: null,
             maximumDurationDays: null,
@@ -158,6 +166,7 @@ export function assertFundedRuleSnapshot(
   const expected = buildFundedRuleSnapshot({
     mode: expectedMode,
     referenceBaseline: expectedReferenceBaseline,
+    dailyLossEnabled: snapshot["dailyLossPercent"] !== undefined,
     ...(expectedMode === "SCALING" ? { currentScaleLevel: 0 } : {}),
   });
   for (const field of Object.keys(expected)) {

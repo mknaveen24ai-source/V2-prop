@@ -1,5 +1,7 @@
 20 — Testing Strategy
 
+Current new-sale authority: [P0-002A](P0-002A-BUSINESS-MODEL.md). Historical-only examples do not define purchasable products.
+
 Project: PropFirm V2
 Status: Canonical testing, verification, quality-gate and release-confidence specification
 Primary Goal: Deterministic proof of financial, trading, risk, security, state-machine and recovery behavior — not merely route coverage.
@@ -165,7 +167,7 @@ Good:
 breaches daily loss when Equity equals DailyFloor
 does not move Challenge DailyReference after intraday Admin credit
 does not increment scaling payout counter until payout is PAID
-keeps Challenge ACTIVE when scalping contribution is above 20% at target
+Historical scalping contract only: keeps Challenge ACTIVE when scalping contribution is above 20% at target
 
 Avoid:
 
@@ -542,19 +544,19 @@ Equity < baseline × 0.98
 
 Canonical gate:
 
-Highest Profitable Day / Total Net Profit × 100 <= 20%
+Highest Profitable Day / Total Net Profit × 100 <= 50%
 
 Tests:
 
-19.999%
+49.999%
 20.000%
-20.001%
+50.001%
 
-44. Scalping Contribution Boundary
+44. Scalping Contribution Boundary (Historical completion contract)
 
 Canonical:
 
-Realized Scalping Profit / Total Net Profit × 100 <= 20%
+Historical scalping contract only: Realized Scalping Profit / Total Net Profit × 100 <= 20%
 
 At target:
 
@@ -578,28 +580,28 @@ That behavior is obsolete.
 
 46. Challenge Models
 
-Test:
+ONE STEP ONLY. New purchases offer exactly six products:
 
-1-Step
-2-Step
-3-Step
+| Account size | Price (USD) |
+| --- | ---: |
+| $5,000 | $10 |
+| $10,000 | $20 |
+| $25,000 | $50 |
+| $50,000 | $100 |
+| $100,000 | $200 |
+| $200,000 | $400 |
 
-No Instant model.
+One evaluation has a 12% profit target, 2% daily DD with an EOD closed-balance/broker-day reference
+at 00:00 UTC, 4% TRAILING maximum DD with NO LOCK, and a 50% consistency completion gate.
+Funded accounts have 2% daily DD at 00:00 UTC and 2% STATIC maximum DD from the funded starting
+balance (approved scaling baseline for historical scaling contracts). No challenge profit target
+applies after funding. Existing funded architecture has no ongoing consistency rule.
+
 
 47. Challenge Sizes
 
-Canonical sizes:
+Use the six fixed products and exact current rules in [P0-002A](P0-002A-BUSINESS-MODEL.md).
 
-1k
-2k
-4k
-8k
-16k
-32k
-64k
-128k
-256k
-512k
 
 48. Challenge Size Parameterization
 
@@ -622,28 +624,12 @@ across all supported sizes.
 
 49. Challenge Base Pricing
 
-Test:
+Use the six fixed products and exact current rules in [P0-002A](P0-002A-BUSINESS-MODEL.md).
 
-$1 per $1k
-
-for each size.
 
 50. Challenge Profit Targets
 
-1-Step:
-
-15%
-
-2-Step:
-
-7.5%
-7.5%
-
-3-Step:
-
-6%
-6%
-6%
+Test 12% realized net profit immediately below, exactly at, and above target. Equality passes. No Phase 2 or Phase 3 is offered.
 
 51. Challenge Duration
 
@@ -700,7 +686,7 @@ DailyFloor = 98000
 
 At broker/MT5 server 00:00:
 
-DailyReference = max(EOD Balance, EOD Equity)
+DailyReference = EOD closed balance (new one-step mode)
 DailyFloor = DailyReference × 0.98
 
 58. Daily Reset — Balance Higher
@@ -1026,9 +1012,8 @@ without silently rewriting already-recorded violation history incorrectly.
 
 105. Consistency Rule
 
-Canonical:
-
-Highest Profitable Day / Total Net Profit × 100 <= 20%
+Threshold: 50%. Formula: best profitable broker day / total net profit × 100, using exact realized net P&L.
+Equality passes. Above 50% holds completion; it does not itself breach or fail the account.
 
 106. Consistency Positive Profit
 
@@ -1046,7 +1031,7 @@ Losing days affect total net profit but are not Highest Profitable Day.
 
 Do not become Highest Profitable Day.
 
-110. Target Reached + Consistency >20
+110. Target Reached + consistency >50%
 
 Expected:
 
@@ -1056,7 +1041,7 @@ trader continues
 
 111. Consistency Dilution
 
-Additional profit may increase Total Net Profit enough to bring ratio to <=20%.
+Additional profit may increase Total Net Profit enough to bring ratio to <=50%.
 
 Then completion gate may clear.
 
@@ -1064,7 +1049,7 @@ Then completion gate may clear.
 
 Test:
 
-Required Total Profit = Highest Profitable Day / 0.20
+Required Total Profit = Highest Profitable Day / 0.50
 
 113. Consistency Broker Day
 
@@ -1118,7 +1103,7 @@ remain ACTIVE
 not pass eligible
 continue trading
 
-121. Scalping Returns <=20
+121. Scalping Returns <=20 (Historical completion contract)
 
 Once ratio is:
 
@@ -1150,7 +1135,7 @@ Completion requires:
 
 target
 risk active/not failed
-consistency <=20
+consistency <=50%
 scalping <=20
 deadline valid
 other completion gates
@@ -1172,7 +1157,7 @@ trading locked
 
 according to Challenge specification.
 
-127. Review Approve
+127. Review Approve (Historical contracts only)
 
 Admin approval only.
 
@@ -1184,15 +1169,15 @@ KYC REQUIRED
 
 then Funded only after KYC APPROVED.
 
-129. 2-Step Phase 1 Approval
+129. 2-Step Phase 1 Approval (Historical contracts only)
 
 Creates/activates fresh phase account/state according to lifecycle.
 
-130. 2-Step Final Approval
+130. 2-Step Final Approval (Historical contracts only)
 
 KYC gate.
 
-131. 3-Step Progression
+131. 3-Step Progression (Historical contracts only)
 
 Each approved phase starts fresh required phase state/timer.
 
@@ -3823,7 +3808,7 @@ scalping completion
 time
 review state
 
-477. Scalping UI
+477. Scalping UI (Historical completion contract)
 
 At >20% target gate:
 
@@ -4017,15 +4002,15 @@ next phase/KYC
 
 501. Consistency Hold E2E
 
-Target reached but ratio >20:
+Target reached but ratio >50:
 
 remain active
 show required profit
 trade more
-ratio <=20
+ratio <=50
 review pending
 
-502. Scalping Hold E2E
+502. Scalping Hold E2E (Historical completion contract)
 
 Target reached but scalping >20:
 
@@ -5732,17 +5717,17 @@ Complete when tests prove:
 
 Day-1 DailyReference = StartingBalance;
 
-broker-midnight max(EOD Balance, EOD Equity);
+broker-midnight EOD closed balance (new one-step mode);
 
 Daily Loss <= floor breach;
 
 4% trailing highest Balance;
 
-consistency <=20% completion gate;
+consistency <=50% completion gate;
 
-scalping <5m and <=20% completion gate;
+Historical scalping contract only: scalping <5m and <=20% completion gate;
 
-scalping >20% does not fail;
+Historical scalping contract only: scalping >20% does not fail;
 
 news first warning / second failure;
 

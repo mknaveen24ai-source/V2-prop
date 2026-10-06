@@ -45,8 +45,7 @@ type CatalogState =
 
 function modelLabel(model: ChallengeProduct["model"]): string {
   if (model === "ONE_STEP") return "One-step";
-  if (model === "TWO_STEP") return "Two-step";
-  return "Three-step";
+  return "Historical";
 }
 
 function sizeLabel(size: string): string {
@@ -90,9 +89,7 @@ function ProductCard({ product }: { readonly product: ChallengeProduct }) {
         </div>
         <CardAction>
           <div className="flex flex-col items-end gap-2">
-            <Badge variant="secondary">
-              {product.phases.length} {product.phases.length === 1 ? "phase" : "phases"}
-            </Badge>
+            <Badge variant="secondary">One evaluation</Badge>
             <Badge
               variant={
                 product.inventory.soldOut
@@ -133,11 +130,11 @@ function ProductCard({ product }: { readonly product: ChallengeProduct }) {
           <div className="flex flex-col gap-1">
             <dt className="text-caption text-muted-foreground">Maximum drawdown</dt>
             <dd className="numeric text-sm font-semibold">
-              {formatPercentDecimal(product.maxDrawdownPercent)}
+              {formatPercentDecimal(product.maxDrawdownPercent)} trailing · no lock
             </dd>
           </div>
           <div className="col-span-2 flex items-center justify-between gap-4">
-            <dt className="text-caption text-muted-foreground">Phase duration</dt>
+            <dt className="text-caption text-muted-foreground">Evaluation duration</dt>
             <dd className="numeric text-sm font-semibold">
               {product.phaseDurationDays === null
                 ? "No fixed limit"
@@ -145,11 +142,17 @@ function ProductCard({ product }: { readonly product: ChallengeProduct }) {
             </dd>
           </div>
         </dl>
+        <p className="text-caption text-muted-foreground">
+          Daily reference resets at 00:00 UTC.
+          {product.consistencyPercent !== null && product.consistencyPercent !== undefined && (
+            <> Consistency ≤ {formatPercentDecimal(product.consistencyPercent)}.</>
+          )}
+        </p>
         <Separator />
         <ol className="flex flex-col gap-2" aria-label={modelLabel(product.model) + " targets"}>
           {product.phases.map((phase) => (
             <li key={phase.phase} className="flex items-center justify-between gap-4 text-sm">
-              <span className="text-foreground-secondary">Phase {phase.phase}</span>
+              <span className="text-foreground-secondary">Evaluation</span>
               <span className="numeric font-semibold">
                 {formatPercentDecimal(phase.profitTargetPercent)} target
               </span>
@@ -218,7 +221,7 @@ function ChallengeCatalog() {
     state.status === "ready"
       ? state.products.filter((product) => product.accountSize === activeSize)
       : [];
-  const groups = ["ONE_STEP", "TWO_STEP", "THREE_STEP"] as const;
+  const groups = ["ONE_STEP"] as const;
 
   return (
     <ContentContainer className="commerce-canvas flex flex-col gap-6 py-6 sm:gap-8 sm:py-8">

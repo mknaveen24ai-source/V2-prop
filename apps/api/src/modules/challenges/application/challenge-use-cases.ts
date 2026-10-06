@@ -38,7 +38,7 @@ function asId<Id extends string>(value: string): Id {
   return value as Id;
 }
 
-function isJsonObject(value: JsonValue): value is JsonObject {
+function isJsonObject(value: unknown): value is JsonObject {
   return value !== null && typeof value === "object" && !Array.isArray(value);
 }
 
@@ -132,6 +132,23 @@ export class CreateChallengeUseCase {
       throw challengeError("STATE_CONFLICT", "Product and rule snapshot versions must be positive");
     }
 
+    if (spec.ruleSnapshot["businessModel"] === "ONE_STEP_2026_10") {
+      const phases = spec.ruleSnapshot["phases"];
+      const phase: unknown = Array.isArray(phases) ? phases[0] : undefined;
+      if (
+        spec.challengeType !== "ONE_STEP" ||
+        !Array.isArray(phases) ||
+        phases.length !== 1 ||
+        !isJsonObject(phase) ||
+        phase["phaseNumber"] !== 1 ||
+        phase["profitTargetPercent"] !== "12.00000000"
+      ) {
+        throw challengeError(
+          "STATE_CONFLICT",
+          "New one-step purchases require exactly one evaluation",
+        );
+      }
+    }
     const context = preparedContext ?? (await this.prepareCreationContext());
     const createdAt = context.startedAt;
     const brokerTradingDay = context.brokerTradingDay;

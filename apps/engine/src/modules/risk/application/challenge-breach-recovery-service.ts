@@ -2,7 +2,7 @@ import type { Clock } from "@propfirm/shared/time";
 import type { PositionCloseService } from "../../orders/application/index.js";
 import type { PostgresOrderPersistence } from "../../orders/infrastructure/postgres-order-persistence.js";
 import type { EngineRuntime } from "../../runtime/application/index.js";
-import type { DrizzleChallengeRiskPersistence } from "../infrastructure/index.js";
+import type { ChallengeLiquidationSettlementProof } from "./ports.js";
 
 export interface ChallengeBreachRecoveryResult {
   readonly attempted: number;
@@ -21,10 +21,14 @@ export class ChallengeBreachRecoveryService {
 
   constructor(
     private readonly runtime: EngineRuntime,
-    private readonly breaches: Pick<
-      DrizzleChallengeRiskPersistence,
-      "findRecoverable" | "finalize"
-    >,
+    private readonly breaches: {
+      findRecoverable(): Promise<
+        readonly {
+          readonly breach: { readonly riskBreachId: string; readonly tradingAccountId: string };
+        }[]
+      >;
+      finalize(proof: ChallengeLiquidationSettlementProof): Promise<unknown>;
+    },
     private readonly orders: Pick<PostgresOrderPersistence, "cancelOutstandingForTerminalBreach">,
     private readonly positions: Pick<PositionCloseService, "close">,
     private readonly clock: Clock,

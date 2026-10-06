@@ -1,19 +1,8 @@
 14 — Admin Portal
 
-> [!IMPORTANT]
-> ## CANONICAL PRODUCT RESET — ADMIN PORTAL UPDATE
-> **Status: ADMIN PORTAL BASELINE WITH CANONICAL PRODUCT RESET ADDITIONS**
-> The admin architecture is updated to reflect the new Pipzora Labs product systems:
-> - **Mutable Admin Rules:** Previous immutable rule snapshot enforcement is superseded; authorized administrators can dynamically adjust product rules, risk limits, pricing, and availability, with changes impacting active accounts.
-> - **Challenge Inventory Dashboard:** Dedicated operational view (`/admin/inventory`) managing model and size allocations, sales windows, atomic reservations, and real stock indicators.
-> - **Product Configuration & Audit Ledger:** Dedicated management surface (`/admin/products`) maintaining an immutable audit log for every rule and configuration change.
-> - **Bundle Settings:** Admin controls governing "Build Your Bundle" checkout limits and item combinations.
->
-> **Authoritative Canonical Authority:**
-> - **[48-ADMIN-PRODUCT-CONFIGURATION-CONTRACT.md](file:///home/prime24/prop firm/docs/48-ADMIN-PRODUCT-CONFIGURATION-CONTRACT.md):** Defines mutable rules, audit history, and configuration scopes.
-> - **[46-INVENTORY-AVAILABILITY-CONTRACT.md](file:///home/prime24/prop firm/docs/46-INVENTORY-AVAILABILITY-CONTRACT.md):** Defines inventory controls and sales windows.
-> - **[47-BUNDLE-CHECKOUT-ORDER-CONTRACT.md](file:///home/prime24/prop firm/docs/47-BUNDLE-CHECKOUT-ORDER-CONTRACT.md):** Defines bundle settings and multi-item order inspection.
-> - **[49-PRODUCT-RESET-MIGRATION-IMPACT-MAP.md](file:///home/prime24/prop firm/docs/49-PRODUCT-RESET-MIGRATION-IMPACT-MAP.md):** Documents admin interface migration requirements.
+> Current product authority: [P0-002A — One-step business model](P0-002A-BUSINESS-MODEL.md).
+> New sales use the six approved products; historical contracts retain their original rules.
+
 
 Application: apps/admin
 Launch admin model: one SUPER_ADMIN
@@ -1386,8 +1375,8 @@ Evidence
 Example:
 
 Profit Target
-Required: 7.5%
-Actual: 8.1%
+Required: 12%
+Actual: 12.1%
 PASS
 
 This reduces manual interpretation errors.

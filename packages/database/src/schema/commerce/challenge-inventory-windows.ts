@@ -79,7 +79,10 @@ export const challengeInventoryWindows = pgTable(
       "challenge_inventory_windows_name_check",
       sql`length(trim(${table.name})) BETWEEN 1 AND 160`,
     ),
-    check("challenge_inventory_windows_size_check", sql`${table.accountSize} IN (5000,10000)`),
+    check(
+      "challenge_inventory_windows_size_check",
+      sql`${table.accountSize} IN (5000,10000,25000,50000,100000,200000)`,
+    ),
     check("challenge_inventory_windows_mode_check", sql`${table.mode} IN ('LIMITED','UNLIMITED')`),
     check(
       "challenge_inventory_windows_overlap_check",

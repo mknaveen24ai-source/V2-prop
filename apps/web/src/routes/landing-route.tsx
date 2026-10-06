@@ -11,7 +11,7 @@ const steps = [
   ["Trade within clear objectives", "Use the objectives and risk limits attached to your program."],
   [
     "Progress when objectives are met",
-    "Follow each phase and its account status in your workspace.",
+    "Follow your evaluation and its account status in your workspace.",
   ],
   ["Manage the funded stage", "Keep account and risk context visible as your status changes."],
 ] as const;
@@ -20,13 +20,13 @@ const principles = [
   ["Clarity", "Understand the objective before the first trade."],
   ["Discipline", "A repeatable process starts with defined rules."],
   ["Control", "Risk context stays visible instead of hidden."],
-  ["Progress", "Know which phase and objective comes next."],
+  ["Progress", "Track your evaluation objective and progress."],
 ] as const;
 
 const questions = [
   [
     "How does an evaluation work?",
-    "Choose an available program, then trade against its published phase objectives and risk limits. Your account workspace shows the current phase and progress.",
+    "Choose an available program, then trade against its published evaluation objective and risk limits. Your account workspace shows the evaluation progress.",
   ],
   [
     "Where can I see the loss limits?",
@@ -38,7 +38,7 @@ const questions = [
   ],
   [
     "Where can I review my account progress?",
-    "Sign in to the trader workspace to view your challenge, phase, account, and risk context.",
+    "Sign in to the trader workspace to view your challenge, account, and risk context.",
   ],
 ] as const;
 
@@ -323,8 +323,8 @@ export function LandingRoute() {
                 BEFORE YOU TRADE.
               </h2>
               <p className="landing-section-lead">
-                Program objectives, phase targets, and loss limits are shown alongside each
-                available evaluation. Review them before choosing a program.
+                Evaluation targets and loss limits are shown alongside each available evaluation.
+                Review them before choosing a program.
               </p>
               <ArrowLink href="#programs">Review program rules</ArrowLink>
             </div>

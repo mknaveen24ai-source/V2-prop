@@ -39,25 +39,26 @@ type ChallengeProductsState =
   | Readonly<{ status: "error"; message: string }>;
 
 type StepFilter = "ALL" | ChallengeProduct["model"];
-type SizeFilter = "ALL" | "5000" | "10000";
+type SizeFilter = "ALL" | "5000" | "10000" | "25000" | "50000" | "100000" | "200000";
 
 const STEP_FILTERS = [
-  { value: "ALL", label: "All steps" },
+  { value: "ALL", label: "One-step only" },
   { value: "ONE_STEP", label: "1 step" },
-  { value: "TWO_STEP", label: "2 step" },
-  { value: "THREE_STEP", label: "3 step" },
 ] as const satisfies readonly Readonly<{ value: StepFilter; label: string }>[];
 
 const SIZE_FILTERS = [
   { value: "ALL", label: "All sizes" },
   { value: "5000", label: "$5K" },
   { value: "10000", label: "$10K" },
+  { value: "25000", label: "$25K" },
+  { value: "50000", label: "$50K" },
+  { value: "100000", label: "$100K" },
+  { value: "200000", label: "$200K" },
 ] as const satisfies readonly Readonly<{ value: SizeFilter; label: string }>[];
 
 function stepLabel(model: ChallengeProduct["model"]): string {
   if (model === "ONE_STEP") return "1 step";
-  if (model === "TWO_STEP") return "2 step";
-  return "3 step";
+  return "Historical evaluation";
 }
 
 function wholeAccountSize(value: string): string | null {
@@ -340,7 +341,7 @@ function ChallengeProductCard({ product }: { readonly product: ChallengeProduct 
           <div className="flex items-baseline justify-between gap-2">
             <dt className="text-caption text-muted-foreground">Max drawdown</dt>
             <dd className="numeric shrink-0 text-sm font-semibold">
-              {formatPercentDecimal(product.maxDrawdownPercent)}
+              {formatPercentDecimal(product.maxDrawdownPercent)} trailing · no lock
             </dd>
           </div>
           <div className="flex items-baseline justify-between gap-2">
@@ -348,7 +349,7 @@ function ChallengeProductCard({ product }: { readonly product: ChallengeProduct 
             <dd className="numeric shrink-0 text-sm font-semibold">{consistencyRule(product)}</dd>
           </div>
           <div className="flex items-baseline justify-between gap-2">
-            <dt className="text-caption text-muted-foreground">Phase deadline</dt>
+            <dt className="text-caption text-muted-foreground">Evaluation deadline</dt>
             <dd className="numeric shrink-0 text-sm font-semibold">{phaseTime(product)}</dd>
           </div>
         </dl>
@@ -357,20 +358,18 @@ function ChallengeProductCard({ product }: { readonly product: ChallengeProduct 
 
         <div className="flex flex-col gap-2">
           <div className="flex items-center justify-between gap-4">
-            <p className="text-caption font-semibold text-foreground-secondary">Phase rules</p>
-            <span className="text-caption text-muted-foreground">
-              {product.phases.length} {product.phases.length === 1 ? "phase" : "phases"}
-            </span>
+            <p className="text-caption font-semibold text-foreground-secondary">Evaluation rules</p>
+            <span className="text-caption text-muted-foreground">One evaluation</span>
           </div>
           <ol
             className="divide-y divide-border rounded-md border border-border"
-            aria-label={`${product.modelName} phase rules`}
+            aria-label={`${product.modelName} evaluation rules`}
           >
             {phaseRules.map(({ phase, dayRequirement }) => (
               <li key={phase.phase} className="p-2.5">
                 <div className="grid grid-cols-4 gap-2">
                   <div className="flex min-w-0 flex-col gap-0.5">
-                    <span className="text-caption text-muted-foreground">Phase</span>
+                    <span className="text-caption text-muted-foreground">Evaluation</span>
                     <strong className="numeric text-sm">{phase.phase}</strong>
                   </div>
                   <div className="flex min-w-0 flex-col gap-0.5">
@@ -426,6 +425,7 @@ function ChallengeProductCard({ product }: { readonly product: ChallengeProduct 
           </dl>
         </div>
 
+        <p className="text-caption text-muted-foreground">Daily reference resets at 00:00 UTC.</p>
         <Separator />
         <TradingConditions product={product} />
       </CardContent>
@@ -582,6 +582,7 @@ export function ChallengeProducts() {
     state.status === "success"
       ? state.products.filter(
           (product) =>
+            product.model === "ONE_STEP" &&
             (stepFilter === "ALL" || product.model === stepFilter) &&
             matchesSize(product, sizeFilter),
         )

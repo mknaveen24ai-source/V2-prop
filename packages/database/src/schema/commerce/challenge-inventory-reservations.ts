@@ -86,7 +86,7 @@ export const challengeInventoryReservationItems = pgTable(
     index("challenge_inventory_reservation_items_reservation_idx").on(table.reservationId),
     check(
       "challenge_inventory_reservation_items_size_check",
-      sql`${table.accountSize} IN (5000,10000)`,
+      sql`${table.accountSize} IN (5000,10000,25000,50000,100000,200000)`,
     ),
     check("challenge_inventory_reservation_items_quantity_check", sql`${table.quantity} > 0`),
   ],

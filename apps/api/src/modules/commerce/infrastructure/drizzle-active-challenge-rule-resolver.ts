@@ -71,12 +71,16 @@ SELECT products.id AS product_id, models.id AS challenge_model_id, models.model_
          'qualifyingWeekPercent', phases.qualifying_week_percent::text
        ) ORDER BY phases.phase_number) AS phases
   FROM challenge_products products
-  JOIN challenge_models models ON models.id=products.model_id AND models.status='ACTIVE'
+  JOIN challenge_models models ON models.id=products.model_id AND models.status='ACTIVE' AND models.model_code='PIPZORA_ONE_STEP' AND models.challenge_type='ONE_STEP'
   JOIN challenge_model_rule_versions versions ON versions.model_id=models.id
     AND versions.status='ACTIVE' AND versions.effective_at <= clock_timestamp()
   JOIN challenge_model_phase_rules phases ON phases.rule_version_id=versions.id
  WHERE products.id=$1 AND products.status='ACTIVE'
  GROUP BY products.id, models.id, versions.id`;
+
+function isPhase(value: unknown): value is JsonObject {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
 
 function snapshot(row: RuleRow): ChallengeRuleSnapshotResult {
   if (!Array.isArray(row.phases)) {
@@ -86,6 +90,20 @@ function snapshot(row: RuleRow): ChallengeRuleSnapshotResult {
     row.challenge_type === "ONE_STEP" ? 1 : row.challenge_type === "TWO_STEP" ? 2 : 3;
   if (row.phases.length !== stepCount) {
     throw commerceError("CHALLENGE_RULE_CONFIGURATION_INVALID", "Challenge phase count is invalid");
+  }
+  const phase: unknown = row.phases[0];
+  if (
+    row.daily_loss_percent !== "2.00000000" ||
+    row.overall_loss_percent !== "4.00000000" ||
+    row.consistency_percent !== "50.00000000" ||
+    !isPhase(phase) ||
+    phase["phaseNumber"] !== 1 ||
+    phase["profitTargetPercent"] !== "12.00000000"
+  ) {
+    throw commerceError(
+      "CHALLENGE_RULE_CONFIGURATION_INVALID",
+      "Current one-step rules contradict the approved business model",
+    );
   }
   const qualification: JsonObject = Object.freeze({
     specialRuleType: row.special_rule_type,
@@ -97,6 +115,11 @@ function snapshot(row: RuleRow): ChallengeRuleSnapshotResult {
   });
   const ruleSnapshot: JsonObject = Object.freeze({
     schemaVersion: 2,
+    businessModel: "ONE_STEP_2026_10",
+    dailyReferenceMode: "EOD_CLOSED_BALANCE",
+    brokerTimeZone: "UTC",
+    maxDrawdownType: "TRAILING_BALANCE_REFERENCE",
+    maxDrawdownLock: false,
     challengeModelId: row.challenge_model_id,
     modelRuleVersionId: row.model_rule_version_id,
     modelId: row.model_code,

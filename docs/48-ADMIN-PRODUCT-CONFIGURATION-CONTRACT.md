@@ -1,53 +1,33 @@
-# 48 — Admin Product Configuration & Mutable Rules Contract
+# 48 — Admin product configuration
 
-**Document Version:** 2.0.0
-**Status:** CANONICAL TARGET CONTRACT (Authoritative Admin Configuration Baseline)
-**Implementation Status:** REQUIRED MIGRATION (Current codebase enforces immutable purchase-time snapshots)
-**Authority:** Overrides the legacy immutable rule snapshot enforcement architecture across `01-PRODUCT-REQUIREMENTS.md`, `04-BUSINESS-RULES.md`, `08-RBAC-PERMISSIONS.md`, and `14-ADMIN-PORTAL.md`.
+Current new-sale authority: [P0-002A](P0-002A-BUSINESS-MODEL.md). Historical-only examples do not define purchasable products.
 
----
+ONE STEP ONLY. New purchases offer exactly six products:
 
-## 1. Major Architectural Paradigm Shift: Admin Rules are Mutable
+| Account size | Price (USD) |
+| --- | ---: |
+| $5,000 | $10 |
+| $10,000 | $20 |
+| $25,000 | $50 |
+| $50,000 | $100 |
+| $100,000 | $200 |
+| $200,000 | $400 |
 
-The previous platform policy—stating that *"purchased accounts remain permanently and immutably pinned to their purchase-time rule version for the lifetime of the account"*—is **officially revoked and superseded**.
+One evaluation has a 12% profit target, 2% daily DD with an EOD closed-balance/broker-day reference
+at 00:00 UTC, 4% TRAILING maximum DD with NO LOCK, and a 50% consistency completion gate.
+Funded accounts have 2% daily DD at 00:00 UTC and 2% STATIC maximum DD from the funded starting
+balance (approved scaling baseline for historical scaling contracts). No challenge profit target
+applies after funding. Existing funded architecture has no ongoing consistency rule.
 
-### 1.1 Canonical Mutability Principle
-- **ADMIN RULES ARE MUTABLE.**
-- Authorized administrators (`SUPER_ADMIN`) possess the authority to dynamically adjust:
-  - Challenge model configurations (profit targets, minimum days, consistency ratios, duration caps).
-  - Live risk limits (daily loss percentages, overall drawdown allowances, leverage caps).
-  - Universal Pipzora Funded rules (funded static maximum loss floors, weekly payout parameters).
-  - Commercial terms (evaluation pricing, account size options, promotional rules).
-  - Macroeconomic news policies (window durations, strike limits).
-  - Inventory drops and sales window parameters.
-  - Bundle checkout capacity and combination toggles.
-- **Impact on Active Accounts:** Administrative modifications **MAY directly affect already-active trading and evaluation accounts** in real time, subject to administrative scope selection.
+Historical models, phase rows, public IDs, purchase snapshots, trades, and risk evidence remain
+readable and auditable. New sales use a separate `PIPZORA_ONE_STEP` model. Historical accounts still
+resolve their original model's active rule row; normalization must not change that row. Do not
+reinterpret old purchases, including paid orders still awaiting provisioning. Generic multi-phase
+storage and historical lifecycle support remain for existing contracts only.
 
----
-
-## 2. Purchase Snapshot vs. Live Enforcement
-
-To maintain legal, financial, and evidentiary compliance, the platform distinguishes between **Audit Evidence** and **Live Enforcement**:
-
-```
-+--------------------------------------------------------------------------------+
-|                         CHALLENGE ACCOUNT RULE CONTEXT                         |
-+------------------------------------+-------------------------------------------+
-|      HISTORICAL AUDIT EVIDENCE     |          LIVE ENGINE ENFORCEMENT          |
-|    (Purchase-Time Rule Snapshot)   |          (Mutable Admin Config)           |
-+------------------------------------+-------------------------------------------+
-| - Captured at order fulfillment.   | - Evaluated on every tick and EOD reset.  |
-| - Stored immutably in DB record.   | - References current active rule version. |
-| - Provides customer support proof. | - Updates dynamically when admin mutates. |
-| - NOT the live enforcement anchor. | - Governs live breach & pass decisions.   |
-+------------------------------------+-------------------------------------------+
-```
-
-### 2.1 Audit & Version Invariants
-- **INVARIANT-ADM-01 (Purchase Snapshot Retention):** Every challenge account and funded instance permanently retains its original purchase-time snapshot and rule version for historical evidence, dispute resolution, and contractual audit.
-- **INVARIANT-ADM-02 (Dynamic Enforcement):** The Trading and Risk Engines evaluate live accounts against the **Active Rule Configuration** designated by the administrator, rather than being permanently bound to the historical snapshot.
-
----
+Current one-step core business rules are fixed; rule publication for `PIPZORA_ONE_STEP` is rejected.
+Generic mutable-rule infrastructure remains for historical contracts. Normalization never publishes
+a new rule into an old model. Any separately authorized legacy mutation retains its audit requirements.
 
 ## 3. Comprehensive Rule Audit History
 
@@ -72,31 +52,6 @@ Each audit record captures:
 
 ---
 
-## 4. Live Rule Mutation & Effective-Time Semantics (Canonical Resolution)
-
-Administrative rule modifications affecting active accounts are **IMMEDIATELY EFFECTIVE** upon successful publication and commit by an authorized administrator. The legacy open decision regarding grace periods or delayed effective dates is officially resolved.
-
-### 4.1 Immediate Effective Timing
-- **Zero Propagation Delay:** There is no next-day delay, no end-of-day waiting boundary, no future-only restriction, and no immutable purchased-rule enforcement.
-- **Authoritative Timestamp:** Every administrative mutation persists an exact `effective_timestamp`.
-- **Prospective Forward Authority:** From `effective_timestamp` forward, the newly configured rule is the sole governing authority for all accounts within the affected scope.
-- **Historical Non-Retroactivity:** The system does **NOT** rewrite past trade executions, historical closed balances, or past daily snapshots as if the new rule had existed previously.
-- **Immediate State Evaluation & Breach:** Active accounts are evaluated against the new rule using their **CURRENT live equity and state**. If an active account's current equity or performance metrics violate the newly effective rule at `effective_timestamp` (e.g. daily loss limit lowered from 3% to 2% when the account is currently floating at -2.2% loss), normal authoritative risk evaluation **breaches the account immediately**.
-- **Deliberate & Audited:** This immediate breach behavior is canonical, deliberate, and fully audited.
-
-### 4.2 Comprehensive Audit History Requirement
-To preserve historical evidence and protect against arbitrary modifications, every rule change must durably record:
-1. `admin_id`: Authenticated identity of the administrator.
-2. `timestamp`: Exact UTC execution time.
-3. `effective_timestamp`: Exact moment enforcement activated.
-4. `target_entity` & `attribute_name`: Exact configuration parameter modified.
-5. `old_value` & `new_value`: Serialized before/after states.
-6. `affected_scope`: Clear enumeration of affected accounts (`ACTIVE_AND_FUTURE`, `FUTURE_ONLY`, or `SPECIFIC_ACCOUNTS`).
-7. `reason`: Plain-text administrative justification.
-8. `rule_version_id`: Monotonically incremented version number.
-
----
-
 ## 5. Platform Configuration Scopes & Default Settings
 
 The Admin Portal configuration center exposes dedicated controls across three primary operational domains:
@@ -105,7 +60,7 @@ The Admin Portal configuration center exposes dedicated controls across three pr
 - `bundle_checkout_enabled`: Boolean (Default: `TRUE`).
 - `max_accounts_per_order`: Integer `1..20` (Default: **10**).
 - `allow_same_model_multiple_qty`: Boolean (Default: `TRUE`).
-- `allow_mixed_models`: Boolean (Default: `TRUE`).
+- `allow_mixed_models`: Current catalog contains only the one-step model.
 - `allow_mixed_account_sizes`: Boolean (Default: `TRUE`).
 - `bundle_discount_percent`: Decimal (Default: **0.00%** / None).
 - `checkout_reservation_duration_minutes`: Integer `5..60` (Default: **10 minutes**).

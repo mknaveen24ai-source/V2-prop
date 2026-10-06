@@ -1,5 +1,7 @@
 # 46 — Challenge Inventory & Availability Contract
 
+Current new-sale authority: [P0-002A](P0-002A-BUSINESS-MODEL.md). Historical-only examples do not define purchasable products.
+
 **Document Version:** 2.0.0
 **Status:** CANONICAL TARGET CONTRACT (Authoritative Inventory Baseline)
 **Implementation Status:** REQUIRED MIGRATION (The repository currently has no dynamic inventory engine)
@@ -9,15 +11,15 @@
 
 ## 1. System Mission & Architectural Shift
 
-The Pipzora Labs inventory management subsystem governs the real-time availability, allocation, reservation, and sale of challenge evaluation accounts across the 24 canonical models.
+The Pipzora Labs inventory management subsystem governs the real-time availability, allocation, reservation, and sale of challenge evaluation accounts across the current one-step model.
 
 ### 1.1 Legacy Deletions & Canonical Refactoring
 1. **Removal of Global Caps:** There is no platform-wide global challenge sales cap.
 2. **Removal of Series Caps:** Caps per legacy "Series" are obsolete.
-3. **Removal of Drawdown-Type Dimension:** Because all 24 evaluation models use trailing drawdown exclusively, the `drawdown_type` inventory dimension (Static vs. Trailing) is **fully eliminated**.
+3. **Removal of Drawdown-Type Dimension:** Because the current one-step evaluation uses trailing drawdown, the `drawdown_type` inventory dimension (Static vs. Trailing) is **fully eliminated**.
 4. **Primary Inventory Granularity:** Inventory is allocated and tracked strictly per:
    $$\text{MODEL} \times \text{ACCOUNT SIZE}$$
-   *(e.g., PULSE 5K, PULSE 10K, DELTA 5K, DELTA 10K, etc.).*
+   *(One-step 5K, 10K, 25K, 50K, 100K, and 200K inventory lines.)*
 
 ---
 
@@ -30,7 +32,7 @@ Each sales window configuration contains:
 - `window_id`: Unique identifier (UUID).
 - `name`: Human-readable label (e.g., "September Pulse Launch Drop").
 - `model_id`: One of the 24 canonical challenge models.
-- `account_size`: `$5,000` or `$10,000`.
+- `account_size`: `$5,000`, `$10,000`, `$25,000`, `$50,000`, `$100,000`, or `$200,000`.
 - `mode`: `LIMITED` or `UNLIMITED`.
 - `allocated_quantity`: Total units made available (applies when mode is `LIMITED`).
 - `start_at`: ISO 8601 UTC timestamp when sales commence.

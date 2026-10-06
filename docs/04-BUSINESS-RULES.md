@@ -1,17 +1,8 @@
 04 — Business Rules
 
-> [!IMPORTANT]
-> ## CANONICAL PRODUCT RESET — SUPERSEDED NOTICE
-> **Status: BUSINESS RULE CATALOG WITH CANONICAL PRODUCT RESET OVERRIDES**
-> Rules regarding challenge catalogue (CH-001..CH-004), legacy account sizes ($1K–$512K), linear pricing ($1/1K), scalping holding time (SCALP-*), paid challenge resets (RESET-CH-*), paid funded resets (RESET-FD-*), funded scaling modes (SCALE-*), and immutable rule snapshots are superseded by the Pipzora Labs canonical product reset.
->
-> **Authoritative Canonical Replacement:**
-> - **[44-PIPZORA-LABS-PRODUCT-CONTRACT.md](file:///home/prime24/prop firm/docs/44-PIPZORA-LABS-PRODUCT-CONTRACT.md):** 24 Challenge Models, $5K and $10K sizes, universal pricing ($10 / $15), universal trailing drawdown, and Universal Pipzora Funded standard.
-> - **[45-CHALLENGE-RISK-QUALIFICATION-CONTRACT.md](file:///home/prime24/prop firm/docs/45-CHALLENGE-RISK-QUALIFICATION-CONTRACT.md):** Closed-balance trailing daily loss, fully trailing overall drawdown, equity breach, model qualification gates, and qualification auto-close.
-> - **[46-INVENTORY-AVAILABILITY-CONTRACT.md](file:///home/prime24/prop firm/docs/46-INVENTORY-AVAILABILITY-CONTRACT.md):** Model/size inventory windows and real availability.
-> - **[47-BUNDLE-CHECKOUT-ORDER-CONTRACT.md](file:///home/prime24/prop firm/docs/47-BUNDLE-CHECKOUT-ORDER-CONTRACT.md):** Build Your Bundle (up to 10 accounts) and 1:N multi-account fulfillment.
-> - **[48-ADMIN-PRODUCT-CONFIGURATION-CONTRACT.md](file:///home/prime24/prop firm/docs/48-ADMIN-PRODUCT-CONFIGURATION-CONTRACT.md):** Mutable admin rules and audit history.
-> - **[49-PRODUCT-RESET-MIGRATION-IMPACT-MAP.md](file:///home/prime24/prop firm/docs/49-PRODUCT-RESET-MIGRATION-IMPACT-MAP.md):** Complete repository impact map and resolved canonical business policies.
+> Current product authority: [P0-002A — One-step business model](P0-002A-BUSINESS-MODEL.md).
+> New sales use the six approved products; historical contracts retain their original rules.
+
 
 Project: PropFirm V2
 Status: Authoritative business-rule catalog (Amended by Canonical Product Reset Docs 44–49)
@@ -203,7 +194,7 @@ Format:
 
 Six numeric digits.
 
-12. 2-Step Challenge Public IDs
+12. 2-Step Challenge Public IDs (Historical contracts only)
 
 ID-004
 
@@ -217,7 +208,7 @@ Phase 2:
 
 Each phase receives a distinct public trading account ID.
 
-13. 3-Step Challenge Public IDs
+13. 3-Step Challenge Public IDs (Historical contracts only)
 
 ID-005
 
@@ -280,9 +271,7 @@ Use separate sequence namespaces for major public entity types.
 Do not use one global display-number sequence for:
 
 Users
-1-Step
-2-Step
-3-Step
+ONE STEP ONLY (historical types remain readable)
 Funded
 
 18. Atomic Public ID Allocation
@@ -313,76 +302,38 @@ Limits must be enforced atomically at account creation/activation.
 
 20. Challenge Models
 
-CH-001
+ONE STEP ONLY. New purchases offer exactly six products:
 
-Supported:
+| Account size | Price (USD) |
+| --- | ---: |
+| $5,000 | $10 |
+| $10,000 | $20 |
+| $25,000 | $50 |
+| $50,000 | $100 |
+| $100,000 | $200 |
+| $200,000 | $400 |
 
-1-Step
-2-Step
-3-Step
+One evaluation has a 12% profit target, 2% daily DD with an EOD closed-balance/broker-day reference
+at 00:00 UTC, 4% TRAILING maximum DD with NO LOCK, and a 50% consistency completion gate.
+Funded accounts have 2% daily DD at 00:00 UTC and 2% STATIC maximum DD from the funded starting
+balance (approved scaling baseline for historical scaling contracts). No challenge profit target
+applies after funding. Existing funded architecture has no ongoing consistency rule.
 
-Not supported at launch:
-
-Instant Funding
 
 21. Challenge Sizes
 
-CH-002
+Use the six fixed products and exact current rules in [P0-002A](P0-002A-BUSINESS-MODEL.md).
 
-Supported launch sizes:
 
-$1K
-$2K
-$4K
-$8K
-$16K
-$32K
-$64K
-$128K
-$256K
-$512K
 
 22. Challenge Base Pricing
 
-CH-003
+Use the six fixed products and exact current rules in [P0-002A](P0-002A-BUSINESS-MODEL.md).
 
-Base pricing:
-
-$1 per $1,000 account size
-
-Examples:
-
-$1K   → $1
-$2K   → $2
-$4K   → $4
-$8K   → $8
-$16K  → $16
-$32K  → $32
-$64K  → $64
-$128K → $128
-$256K → $256
-$512K → $512
-
-Same base price across 1-Step / 2-Step / 3-Step unless Product Requirements are later changed.
 
 23. Challenge Profit Targets
 
-CH-004
-
-1-Step:
-
-Phase 1 = 15%
-
-2-Step:
-
-Phase 1 = 7.5%
-Phase 2 = 7.5%
-
-3-Step:
-
-Phase 1 = 6%
-Phase 2 = 6%
-Phase 3 = 6%
+ONE STEP ONLY. Evaluation target = 12%. No later evaluation targets. Historical purchased targets remain.
 
 24. Challenge Phase Duration
 
@@ -520,13 +471,10 @@ The account must never trade with an undefined Daily Loss floor.
 
 37. Normal Daily Reference
 
-RISK-CH-DL-003
-
-At broker/MT5 server 00:00:
-
-DailyReference
-=
-max(EOD Balance, EOD Equity)
+New one-step challenge and funded daily DD = 2%. First-day reference = starting balance.
+At 00:00 UTC, capture EOD closed balance as the broker-day reference R; dailyFloor = R × 0.98.
+Keep this reference fixed until the next UTC rollover. Breach when live equity <= dailyFloor.
+Historical daily-reference modes remain under their original model contract.
 
 38. Daily Floor
 
@@ -557,7 +505,7 @@ Floating loss can cause Daily Loss breach.
 
 RISK-CH-DL-007
 
-`broker_trading_day` is the broker/MT5 server calendar day whose boundary is 00:00 broker/server time. Broker DST is respected. It is not the UTC date, user-timezone date, API-server local date, browser date or a fixed UTC-offset date.
+For new one-step contracts, `broker_trading_day` is the UTC calendar date beginning at 00:00 UTC. Historical configured calendars remain infrastructure only.
 
 Broker/MT5 server trading day is authoritative for:
 
@@ -567,11 +515,10 @@ day-based rule accounting
 
 42. Broker DST
 
-RISK-CH-DL-008
-
-If broker/server time changes due to DST, the rule follows broker/server clock.
-
-Do not hardcode permanent UTC offset.
+New one-step challenge and funded daily DD = 2%. First-day reference = starting balance.
+At 00:00 UTC, capture EOD closed balance as the broker-day reference R; dailyFloor = R × 0.98.
+Keep this reference fixed until the next UTC rollover. Breach when live equity <= dailyFloor.
+Historical daily-reference modes remain under their original model contract.
 
 43. Daily Reset Idempotency
 
@@ -658,9 +605,8 @@ Inclusive.
 
 52. Consistency Threshold
 
-CONS-001
-
-20%
+Threshold: 50%. Formula: best profitable broker day / total net profit × 100, using exact realized net P&L.
+Equality passes. Above 50% holds completion; it does not itself breach or fail the account.
 
 53. Consistency Formula
 
@@ -675,9 +621,8 @@ Total Net Profit
 
 54. Consistency Compliance
 
-CONS-003
-
-Consistency <= 20%
+Threshold: 50%. Formula: best profitable broker day / total net profit × 100, using exact realized net P&L.
+Equality passes. Above 50% holds completion; it does not itself breach or fail the account.
 
 55. Consistency Accounting Basis
 
@@ -721,24 +666,12 @@ For explanation:
 
 Required Total Profit
 =
-Highest Profitable Day / 0.20
+Highest Profitable Day / 0.50
 
-59. Target Reached but Consistency >20%
+59. Target Reached but consistency >50%
 
-CONS-008
-
-If target is reached and consistency is above 20%:
-
-DO NOT FAIL
-DO NOT PASS
-DO NOT SEND TO ADMIN REVIEW
-KEEP PHASE ACTIVE
-
-until:
-
-Consistency <=20%
-
-or deadline/breach/other terminal outcome occurs.
+Threshold: 50%. Formula: best profitable broker day / total net profit × 100, using exact realized net P&L.
+Equality passes. Above 50% holds completion; it does not itself breach or fail the account.
 
 60. Weekend Holding
 
@@ -879,23 +812,23 @@ The aggregate percentage is undefined and represented as null.
 
 When Total Net Profit is positive the percentage is present, but it is not constrained to 0–100: losing scalping realizations and denominator effects remain representable.
 
-75. Scalping Completion Rule
+75. Scalping Completion Rule (Historical completion contract)
 
 SCALP-005
 
 Required:
 
-Scalping Contribution <=20%
+Historical scalping contract only: Scalping Contribution <=20%
 
 for phase completion eligibility.
 
-76. Scalping Above 20%
+Historical scalping contract only: 76. Scalping Above 20%
 
 SCALP-006
 
 If target is reached but:
 
-Scalping Contribution >20%
+Historical scalping contract only: Scalping Contribution >20%
 
 then:
 
@@ -906,7 +839,7 @@ KEEP PHASE ACTIVE
 
 Trader may continue.
 
-77. Scalping Dilution
+77. Scalping Dilution (Historical completion contract)
 
 SCALP-007
 
@@ -914,7 +847,7 @@ Additional non-scalping realized profit may dilute the ratio.
 
 Once:
 
-Scalping Contribution <=20%
+Historical scalping contract only: Scalping Contribution <=20%
 
 the completion hold clears.
 
@@ -1386,7 +1319,7 @@ Exclude from ResetPnl:
 - technical compensation
 - non-trading balance adjustment
 
-126. Reset Pricing
+126. Reset Pricing (Historical contracts only)
 
 RESET-CH-004
 
@@ -1614,7 +1547,7 @@ RESET-F-002
 SCALING
 → no funded reset
 
-150. Funded Reset Price
+150. Funded Reset Price (Historical contracts only)
 
 RESET-F-003
 

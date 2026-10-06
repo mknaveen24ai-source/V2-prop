@@ -10,11 +10,11 @@ function eligibleInput(overrides: Record<string, unknown> = {}) {
     attemptStatus: "ACTIVE",
     tradingAccountStatus: "ACTIVE",
     startingBalance: "100000",
-    profitTargetPct: "15",
-    totalNetProfit: "15000",
-    consistencyPct: "20",
+    profitTargetPct: "12",
+    totalNetProfit: "12000",
+    consistencyPct: "50",
     qualification: {
-      consistencyLimitPercent: "20",
+      consistencyLimitPercent: "50",
       tradingDays: 1,
       profitableDays: 1,
       greenDays: 0,
@@ -40,13 +40,28 @@ function eligibleInput(overrides: Record<string, unknown> = {}) {
 }
 
 describe("Challenge completion policy", () => {
-  it("accepts exact target and exact 20 percent boundaries", () => {
+  it("accepts exact target and exact 50 percent boundaries", () => {
     expect(evaluateChallengeCompletion(eligibleInput()).type).toBe("ELIGIBLE");
   });
 
+  it.each(["12000", "12000.00000001"])(
+    "qualifies at or above 12%% with profit %s",
+    (totalNetProfit) => {
+      expect(evaluateChallengeCompletion(eligibleInput({ totalNetProfit })).type).toBe("ELIGIBLE");
+    },
+  );
+  it.each(["49.99999999", "50", "50.00000001"])(
+    "enforces 50%% best-day consistency at %s",
+    (consistencyPct) => {
+      expect(evaluateChallengeCompletion(eligibleInput({ consistencyPct })).type).toBe(
+        consistencyPct === "50.00000001" ? "NOT_ELIGIBLE" : "ELIGIBLE",
+      );
+    },
+  );
+
   it.each([
-    [{ totalNetProfit: "14999.99999999" }, "PROFIT_TARGET_NOT_REACHED"],
-    [{ consistencyPct: "20.00000001" }, "CONSISTENCY_NOT_COMPLIANT"],
+    [{ totalNetProfit: "11999.99999999" }, "PROFIT_TARGET_NOT_REACHED"],
+    [{ consistencyPct: "50.00000001" }, "CONSISTENCY_NOT_COMPLIANT"],
     [{ consistencyPct: null }, "CONSISTENCY_NOT_COMPLIANT"],
     [{ qualifyingExecutionAt: null }, "QUALIFYING_EXECUTION_MISSING"],
     [

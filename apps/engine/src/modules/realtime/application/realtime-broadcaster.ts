@@ -229,7 +229,7 @@ export class TraderRealtimeBroadcaster {
       triggeredRuleIds: Object.freeze(
         "triggeredRuleIds" in update.breach.evidence
           ? [...update.breach.evidence.triggeredRuleIds]
-          : ["FUNDED_STATIC_MAX_LOSS"],
+          : [update.breach.ruleType],
       ),
       detectedAt: update.breach.detectedAt.toISOString(),
     });

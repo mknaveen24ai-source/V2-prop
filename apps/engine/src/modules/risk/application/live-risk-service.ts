@@ -244,11 +244,18 @@ export class LiveRiskService {
       if (drawdown === null || drawdown.drawdownType !== "STATIC") {
         throw new Error(`Funded static risk state is unavailable for account ${currentAccount.id}`);
       }
-      if (
-        decimalFromString(snapshot.equity).lessThanOrEqualTo(
-          decimalFromString(drawdown.currentFloor),
-        )
-      ) {
+      const fundedSnapshot = currentAccount.ruleSnapshot as Record<string, unknown>;
+      const dailyEnabled = fundedSnapshot["dailyLossPercent"] === "2.00000000";
+      const daily = currentAccount.dailyRiskState;
+      if (dailyEnabled && daily === null) throw new Error("Funded daily risk state is unavailable");
+      const staticBreached = decimalFromString(snapshot.equity).lessThanOrEqualTo(
+        drawdown.currentFloor,
+      );
+      const dailyBreached =
+        dailyEnabled &&
+        daily !== null &&
+        decimalFromString(snapshot.equity).lessThanOrEqualTo(daily.dailyFloor);
+      if (staticBreached || dailyBreached) {
         if (this.dependencies.fundedBreachClaim === undefined) {
           throw new Error("Funded static breach persistence is unavailable");
         }
@@ -262,6 +269,10 @@ export class LiveRiskService {
           ruleSnapshotVersion: currentAccount.ruleSnapshotVersion,
           observedEquity: snapshot.equity,
           staticFloor: drawdown.currentFloor,
+          ruleType: staticBreached ? "FUNDED_STATIC_MAX_LOSS" : "FUNDED_DAILY_LOSS",
+          ...(dailyEnabled && daily !== null
+            ? { dailyFloor: daily.dailyFloor, dailyReference: daily.dailyReference }
+            : {}),
           previousEquity,
           evaluationTimestamp: evaluatedAt,
           quoteTimestamp,
@@ -269,7 +280,7 @@ export class LiveRiskService {
         const breachedAccount = hotState.updateAccountStatus(
           currentAccount.id,
           "BREACH_PROCESSING",
-          breach.lifecycleVersion + 1n,
+          currentAccount.version + 1n,
         );
         return Object.freeze({
           accountId: currentAccount.id,
@@ -451,6 +462,31 @@ export class LiveRiskService {
         dailyLossPercent: rules.risk.maxDailyLossPercent ?? "100",
         ruleSnapshotVersion: account.ruleSnapshotVersion,
         capturedAt: instant,
+      });
+      const hotState = this.dependencies.runtime.hotState;
+      if (hotState === null) throw new EngineRuntimeUnavailableError("Engine hot state is absent");
+      return hotState.updateAccountDailyRiskState(account.id, state);
+    }
+    if (
+      account.purpose === "FUNDED" &&
+      (account.ruleSnapshot as Record<string, unknown>)["dailyLossPercent"] === "2.00000000"
+    ) {
+      const daily = account.dailyRiskState;
+      if (daily === null) throw new Error("Funded daily risk state is unavailable");
+      const brokerTradingDay = instant.toISOString().slice(0, 10);
+      if (daily.brokerTradingDay === brokerTradingDay) return account;
+      if (daily.brokerTradingDay > brokerTradingDay)
+        throw new Error("Funded broker day moved backwards");
+      const persistence = this.dependencies.fundedBreachClaim;
+      if (persistence?.rollover === undefined)
+        throw new Error("Funded daily rollover persistence is unavailable");
+      const state = await persistence.rollover({
+        tradingAccountId: account.id,
+        brokerTradingDay,
+        referenceBalance: account.balance,
+        referenceEquity: account.equitySnapshot,
+        ruleSnapshotVersion: account.ruleSnapshotVersion,
+        capturedAt: new Date(`${brokerTradingDay}T00:00:00.000Z`),
       });
       const hotState = this.dependencies.runtime.hotState;
       if (hotState === null) throw new EngineRuntimeUnavailableError("Engine hot state is absent");

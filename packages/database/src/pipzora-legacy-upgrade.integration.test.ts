@@ -16,14 +16,14 @@ import {
 const migrationsFolder = fileURLToPath(new URL("./migrations", import.meta.url));
 const NOW = new Date("2026-09-19T12:00:00.000Z");
 
-async function prePipzoraMigrations(): Promise<string> {
+async function prePipzoraMigrations(count = 20): Promise<string> {
   const folder = await mkdtemp(join(tmpdir(), "propfirm-pre-pipzora-"));
   const metaFolder = join(folder, "meta");
   await mkdir(metaFolder);
   const journal = JSON.parse(
     await readFile(join(migrationsFolder, "meta", "_journal.json"), "utf8"),
   ) as { readonly entries: readonly { readonly tag: string }[] };
-  const entries = journal.entries.slice(0, 20);
+  const entries = journal.entries.slice(0, count);
   await writeFile(
     join(metaFolder, "_journal.json"),
     `${JSON.stringify({ ...journal, entries }, null, 2)}\n`,
@@ -37,7 +37,7 @@ async function prePipzoraMigrations(): Promise<string> {
 }
 
 describe("Pipzora migrations on populated legacy history", () => {
-  it("preserves product, checkout, order, challenge, and phase FKs while seeding 24 models and 48 SKUs once", async () => {
+  it("preserves product, checkout, order, challenge, and phase FKs while preserving 24 historical models and adding six one-step SKUs once", async () => {
     const oldFolder = await prePipzoraMigrations();
     let database: IsolatedTestDatabase | undefined;
     try {
@@ -132,12 +132,16 @@ describe("Pipzora migrations on populated legacy history", () => {
       }>(
         `SELECT (SELECT COUNT(*) FROM challenge_models)::text AS models,
                 (SELECT COUNT(*) FROM challenge_products WHERE model_id IS NOT NULL)::text AS skus,
-                (SELECT COUNT(*) FROM challenge_products WHERE model_id IS NOT NULL
+                (SELECT COUNT(*) FROM challenge_products WHERE status='ACTIVE'
                   AND NOT ((account_size=5000 AND base_price=10)
-                    OR (account_size=10000 AND base_price=15)))::text AS invalid_prices`,
+                    OR (account_size=10000 AND base_price=20)
+                    OR (account_size=25000 AND base_price=50)
+                    OR (account_size=50000 AND base_price=100)
+                    OR (account_size=100000 AND base_price=200)
+                    OR (account_size=200000 AND base_price=400)))::text AS invalid_prices`,
         [],
       );
-      expect(catalog.rows[0]).toEqual({ models: "24", skus: "48", invalid_prices: "0" });
+      expect(catalog.rows[0]).toEqual({ models: "25", skus: "54", invalid_prices: "0" });
       await expect(
         database.client.query(
           `UPDATE challenge_model_rule_versions versions
@@ -167,4 +171,45 @@ describe("Pipzora migrations on populated legacy history", () => {
       await rm(oldFolder, { recursive: true, force: true });
     }
   }, 30_000);
+  it("leaves every historical active rule and phase definition unchanged during normalization", async () => {
+    const folder = await prePipzoraMigrations(31);
+    let database: IsolatedTestDatabase | undefined;
+    try {
+      database = await createIsolatedTestDatabase({
+        authorization: authorizeDestructiveTestDatabase(loadDatabaseToolingConfig()),
+        migrationsFolder: folder,
+      });
+      const rules = await database.client.query(
+        "SELECT * FROM challenge_model_rule_versions ORDER BY id",
+        [],
+      );
+      const phases = await database.client.query(
+        "SELECT * FROM challenge_model_phase_rules ORDER BY id",
+        [],
+      );
+      await applyMigrations({ database: database.client.db, migrationsFolder });
+      const afterRules = await database.client.query(
+        "SELECT rule.* FROM challenge_model_rule_versions rule JOIN challenge_models model ON model.id=rule.model_id WHERE model.model_code<>'PIPZORA_ONE_STEP' ORDER BY rule.id",
+        [],
+      );
+      const afterPhases = await database.client.query(
+        "SELECT phase.* FROM challenge_model_phase_rules phase JOIN challenge_model_rule_versions rule ON rule.id=phase.rule_version_id JOIN challenge_models model ON model.id=rule.model_id WHERE model.model_code<>'PIPZORA_ONE_STEP' ORDER BY phase.id",
+        [],
+      );
+      expect(afterRules.rows).toEqual(rules.rows);
+      expect(afterPhases.rows).toEqual(phases.rows);
+      const active = await database.client.query(
+        "SELECT challenge_type,account_size::text,base_price::text FROM challenge_products WHERE status='ACTIVE' ORDER BY account_size",
+        [],
+      );
+      expect(active.rows).toHaveLength(6);
+      expect(active.rows.every((row) => row["challenge_type"] === "ONE_STEP")).toBe(true);
+    } finally {
+      if (database !== undefined) {
+        await database.close();
+        await database.destroy();
+      }
+      await rm(folder, { recursive: true, force: true });
+    }
+  }, 30000);
 });

@@ -1,5 +1,7 @@
 30 — Notifications
 
+Current new-sale authority: [P0-002A](P0-002A-BUSINESS-MODEL.md). Historical-only examples do not define purchasable products.
+
 Project: PropFirm V2
 Channels at Launch: In-App + Email
 Optional Provider Boundary: SMS exists as an abstraction but is not a locked launch channel
@@ -1149,13 +1151,13 @@ Message must not say failed.
 
 Example message:
 
-Your profit target is reached, but consistency is still above the 20% completion limit. Your phase remains active.
+Your profit target is reached, but consistency is still above the 50% completion limit. Your phase remains active.
 
 104. SCALPING_COMPLETION_HOLD
 
 Example:
 
-Your profit target is reached, but scalping-profit contribution is above the 20% completion limit. Your phase remains active.
+Historical scalping contract only: Your profit target is reached, but scalping-profit contribution is above the 20% completion limit. Your phase remains active.
 
 No warning/fail wording.
 
@@ -3181,7 +3183,7 @@ reset created
 
 Explicitly verify:
 
-scalping >20%
+Historical scalping contract only: scalping >20%
 → completion hold message
 
 and never:

@@ -81,12 +81,12 @@ describe("Commerce and Challenge owned read surfaces", () => {
     const result = await testDatabase.client.query<{ id: string } & Record<string, unknown>>(
       `SELECT product.id FROM challenge_products product
          JOIN challenge_models model ON model.id = product.model_id
-        WHERE model.model_code = 'PIPZORA_DELTA' AND product.account_size = 10000
+        WHERE model.model_code = 'PIPZORA_ONE_STEP' AND product.account_size = 10000
           AND product.status = 'ACTIVE'`,
       [],
     );
     const id = result.rows[0]?.id;
-    if (id === undefined) throw new Error("Canonical Delta product is missing");
+    if (id === undefined) throw new Error("Canonical one-step product is missing");
     return id;
   }
 
@@ -144,7 +144,7 @@ describe("Commerce and Challenge owned read surfaces", () => {
       [couponId, adminId, NOW],
     );
     await testDatabase.client.query(
-      "INSERT INTO coupon_challenge_types (coupon_id,challenge_type) VALUES ($1,'TWO_STEP')",
+      "INSERT INTO coupon_challenge_types (coupon_id,challenge_type) VALUES ($1,'ONE_STEP')",
       [couponId],
     );
     await testDatabase.client.query(
@@ -166,12 +166,12 @@ describe("Commerce and Challenge owned read surfaces", () => {
     );
 
     const catalog = await commerce.listProducts();
-    expect(catalog).toHaveLength(48);
+    expect(catalog).toHaveLength(6);
     expect(catalog).toContainEqual(
       expect.objectContaining({
         id: productId,
         accountSize: "10000.00000000",
-        basePrice: "15.00000000",
+        basePrice: "20.00000000",
       }),
     );
     await expect(
@@ -184,9 +184,9 @@ describe("Commerce and Challenge owned read surfaces", () => {
     ).resolves.toEqual({
       valid: true,
       code: "SAVE25",
-      baseAmount: "15.00000000",
-      discountAmount: "3.75000000",
-      finalAmount: "11.25000000",
+      baseAmount: "20.00000000",
+      discountAmount: "5.00000000",
+      finalAmount: "15.00000000",
     });
     await expect(
       commerce.validateAffiliate({ productId, affiliateCode: " alpha " }),
@@ -238,21 +238,30 @@ describe("Commerce and Challenge owned read surfaces", () => {
          FROM challenge_model_phase_rules WHERE rule_version_id=$1`,
       [originalRule, nextRule],
     );
-    expect(await commerce.getProduct(productId)).toMatchObject({
-      modelRuleVersionId: nextRule,
+    await expect(activeRules.current(productId)).rejects.toMatchObject({
+      code: "CHALLENGE_RULE_CONFIGURATION_INVALID",
     });
-    expect(await commerce.listProducts()).toContainEqual(
-      expect.objectContaining({ id: productId, modelRuleVersionId: nextRule }),
+    await testDatabase.client.query(
+      "UPDATE challenge_model_rule_versions SET status='SUPERSEDED' WHERE id=$1",
+      [nextRule],
+    );
+    await testDatabase.client.query(
+      "UPDATE challenge_model_rule_versions SET status='ACTIVE' WHERE id=$1",
+      [originalRule],
     );
     expect(await activeRules.current(productId)).toMatchObject({
-      ruleSnapshotVersion: 2,
-      ruleSnapshot: { modelRuleVersionId: nextRule, dailyLossPercent: "3.00000000" },
+      ruleSnapshotVersion: 1,
+      ruleSnapshot: {
+        dailyLossPercent: "2.00000000",
+        overallLossPercent: "4.00000000",
+        consistencyPercent: "50.00000000",
+      },
     });
-    const checkoutClock = { now: () => new Date("2026-09-21T01:00:00.000Z") };
+    const checkoutClock = { now: () => new Date("2026-10-06T01:00:00.000Z") };
     const challengeCreation = new CreateChallengeUseCase(
       new DrizzleChallengeLifecyclePersistence(testDatabase.client),
       new DrizzleChallengeRiskBootstrap(),
-      { forInstant: () => Promise.resolve("2026-09-21") },
+      { forInstant: () => Promise.resolve("2026-10-06") },
       checkoutClock,
       { generate: randomUUID },
     );

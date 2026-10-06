@@ -1,15 +1,8 @@
 12 — Payments & Payouts
 
-> [!IMPORTANT]
-> ## CANONICAL PRODUCT RESET — PAYMENTS & PAYOUTS UPDATE
-> **Status: COMMERCE & PAYOUT BASELINE WITH CANONICAL PRODUCT RESET OVERRIDES**
-> Payment structures in this document (single-product orders, legacy linear pricing, paid challenge/funded resets, non-scaling 100/0 vs scaling 50/50 payout modes, and legacy refund workflows) are amended by the Pipzora Labs product reset. All challenge purchases are final; no refund workflow exists in the target product runtime.
->
-> **Authoritative Canonical Authority:**
-> - **[44-PIPZORA-LABS-PRODUCT-CONTRACT.md](file:///home/prime24/prop firm/docs/44-PIPZORA-LABS-PRODUCT-CONTRACT.md):** Defines universal challenge pricing ($10 for 5K, $15 for 10K across all 24 models), no paid resets, no activation fees, global no-refund invariant (`INVARIANT-PRC-05`), and the Universal Pipzora Funded weekly tiered payout split (70% &rarr; 80% &rarr; 90% &rarr; 100%).
-> - **[46-INVENTORY-AVAILABILITY-CONTRACT.md](file:///home/prime24/prop firm/docs/46-INVENTORY-AVAILABILITY-CONTRACT.md):** Defines real inventory windows and the late payment manual review policy (no refunds).
-> - **[47-BUNDLE-CHECKOUT-ORDER-CONTRACT.md](file:///home/prime24/prop firm/docs/47-BUNDLE-CHECKOUT-ORDER-CONTRACT.md):** Defines "Build Your Bundle" multi-account checkout (up to 10 accounts per order), atomic inventory reservation, 1:N order fulfillment, and payment idempotency.
-> - **[49-PRODUCT-RESET-MIGRATION-IMPACT-MAP.md](file:///home/prime24/prop firm/docs/49-PRODUCT-RESET-MIGRATION-IMPACT-MAP.md):** Documents exact commerce, order, refund deprecation, and payout engine migration deltas.
+> Current product authority: [P0-002A — One-step business model](P0-002A-BUSINESS-MODEL.md).
+> New sales use the six approved products; historical contracts retain their original rules.
+
 
 Project: PropFirm V2
 Challenge Payment Assets: BTC / USDT

@@ -61,8 +61,7 @@ type ValidationState<T> =
 
 function modelLabel(model: ChallengeProduct["model"]): string {
   if (model === "ONE_STEP") return "One-step";
-  if (model === "TWO_STEP") return "Two-step";
-  return "Three-step";
+  return "Historical evaluation";
 }
 
 function isPromotionInvalid(error: unknown, prefix: "COUPON_" | "AFFILIATE_"): boolean {
@@ -364,11 +363,11 @@ function Checkout({ product }: { readonly product: ChallengeProduct }) {
                 <div className="flex flex-col gap-1">
                   <dt className="text-caption text-muted-foreground">Maximum drawdown</dt>
                   <dd className="numeric font-semibold">
-                    {formatPercentDecimal(product.maxDrawdownPercent)}
+                    {formatPercentDecimal(product.maxDrawdownPercent)} trailing · no lock
                   </dd>
                 </div>
                 <div className="flex flex-col gap-1">
-                  <dt className="text-caption text-muted-foreground">Duration per phase</dt>
+                  <dt className="text-caption text-muted-foreground">Evaluation duration</dt>
                   <dd className="numeric font-semibold">
                     {product.phaseDurationDays === null
                       ? "No fixed limit"

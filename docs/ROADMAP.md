@@ -1,5 +1,7 @@
 ROADMAP.md
 
+Current product/risk authority: [P0-002A](P0-002A-BUSINESS-MODEL.md). New sales have one evaluation; retained multi-phase and scalping-hold examples describe historical contracts only.
+
 Project: PropFirm V2
 Status: Implementation roadmap
 Purpose: Define the recommended build sequence for PropFirm V2 from clean repository foundation to production launch.
@@ -206,17 +208,10 @@ Required Public IDs
 User:
 #000000001
 
-1-Step:
+One-step:
 1S000001
 
-2-Step:
-2S1P000001
-2S2P000001
-
-3-Step:
-3S1P000001
-3S2P000001
-3S3P000001
+Historical multi-phase display IDs remain readable.
 
 Funded:
 F0000001
@@ -587,8 +582,8 @@ Daily Loss
 
 2%
 Day 1 pre-reset = starting balance
-afterward reference = max(EOD balance, EOD equity)
-broker midnight reset
+afterward reference = EOD closed balance
+00:00 UTC reset
 
 Trailing DD
 
@@ -601,7 +596,7 @@ Position Limit
 
 Consistency
 
-20%
+50%
 
 Scalping
 
@@ -667,7 +662,7 @@ reject
 
 Exit Criteria
 
-1-Step, 2-Step, 3-Step complete through final admin review using mock payment/market data.
+One-step evaluation completes through the separately authorized admin review lifecycle using mock payment/market data.
 
 16. Phase 13 — Challenge Payments
 

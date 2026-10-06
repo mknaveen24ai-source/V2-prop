@@ -34,6 +34,7 @@ interface ExecutionRow extends Record<string, unknown> {
   readonly profit_target_pct: string;
   readonly duration_days: number | null;
   readonly daily_loss_percent: string;
+  readonly daily_reference_mode: string | null;
   readonly active_rule_version_id: string | null;
   readonly model_rule_version_id: string | null;
 }
@@ -130,6 +131,7 @@ export class DrizzleChallengeSettledExecutionMetrics implements ChallengeSettled
                      ELSE NULLIF(p.rule_snapshot->>'durationDays','')::integer END AS duration_days,
                 COALESCE(rv.daily_loss_percent::text,
                          p.rule_snapshot->>'dailyLossPercent') AS daily_loss_percent,
+                t.rule_snapshot->>'dailyReferenceMode' AS daily_reference_mode,
                 c.model_rule_version_id, rv.id AS active_rule_version_id
            FROM trade_executions e
            JOIN positions pos ON pos.id = e.position_id
@@ -225,13 +227,16 @@ export class DrizzleChallengeSettledExecutionMetrics implements ChallengeSettled
       [execution.attempt_id, execution.executed_at, execution.duration_days],
     );
 
-    const dailyFloor = decimalToString(
-      decimalFromString(execution.settled_balance)
-        .times(decimalFromString("100").minus(execution.daily_loss_percent))
-        .dividedBy(100),
-    );
-    await transaction.query(
-      `INSERT INTO daily_risk_states
+    // New EOD contracts retain their captured reference throughout the broker day.
+    // Legacy models keep their intraday closed-balance ratchet.
+    if (execution.daily_reference_mode !== "EOD_CLOSED_BALANCE") {
+      const dailyFloor = decimalToString(
+        decimalFromString(execution.settled_balance)
+          .times(decimalFromString("100").minus(execution.daily_loss_percent))
+          .dividedBy(100),
+      );
+      await transaction.query(
+        `INSERT INTO daily_risk_states
            (id, trading_account_id, broker_trading_day, reference_balance, reference_equity,
             daily_reference, daily_floor, reference_source, captured_at, rule_snapshot_version)
          VALUES ($1,$2,$3,$4,$4,$4,$5,'EOD_MAX',$6,1)
@@ -242,15 +247,16 @@ export class DrizzleChallengeSettledExecutionMetrics implements ChallengeSettled
                  daily_floor = EXCLUDED.daily_floor,
                  captured_at = EXCLUDED.captured_at
            WHERE daily_risk_states.daily_reference < EXCLUDED.daily_reference`,
-      [
-        randomUUID(),
-        execution.trading_account_id,
-        brokerTradingDay,
-        execution.settled_balance,
-        dailyFloor,
-        execution.executed_at,
-      ],
-    );
+        [
+          randomUUID(),
+          execution.trading_account_id,
+          brokerTradingDay,
+          execution.settled_balance,
+          dailyFloor,
+          execution.executed_at,
+        ],
+      );
+    }
     await transaction.query(
       `UPDATE challenge_trading_ideas idea
             SET open_exposure = exposure.remaining_exposure,

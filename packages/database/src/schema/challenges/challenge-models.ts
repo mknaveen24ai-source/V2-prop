@@ -21,7 +21,7 @@ export const challengeModels = pgTable(
   (table) => [
     unique("challenge_models_model_code_unique").on(table.modelCode),
     unique("challenge_models_model_number_unique").on(table.modelNumber),
-    check("challenge_models_model_number_check", sql`${table.modelNumber} BETWEEN 1 AND 24`),
+    check("challenge_models_model_number_check", sql`${table.modelNumber} BETWEEN 1 AND 25`),
     check(
       "challenge_models_challenge_type_check",
       sql`${table.challengeType} IN ('ONE_STEP', 'TWO_STEP', 'THREE_STEP')`,

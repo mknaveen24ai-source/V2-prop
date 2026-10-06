@@ -122,11 +122,19 @@ export function ProductsRoute() {
   const [pending, setPending] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const selected =
-    resource.data?.models.find((model) => model.id === modelId) ?? resource.data?.models[0];
+    resource.data?.models.find((model) => model.id === modelId) ??
+    resource.data?.models.find((model) => model.status === "ACTIVE") ??
+    resource.data?.models[0];
 
   async function publish(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (selected === undefined || pending) return;
+    if (
+      selected === undefined ||
+      pending ||
+      selected.code === "PIPZORA_ONE_STEP" ||
+      selected.status !== "ACTIVE"
+    )
+      return;
     const values = new FormData(event.currentTarget);
     const reason = formText(values, "reason").trim();
     if (reason.length < 3) {
@@ -159,8 +167,7 @@ export function ProductsRoute() {
         <p className="text-sm font-medium text-foreground-secondary">Product authority</p>
         <h1 className="mt-1 text-2xl font-semibold tracking-tight sm:text-3xl">Challenge models</h1>
         <p className="mt-2 text-sm text-muted-foreground">
-          Twenty-four model definitions, their live rule versions, SKU prices, and immutable change
-          evidence.
+          One-step products and prices, with historical model rules and immutable change evidence.
         </p>
       </div>
       {notice && <Notice title="Rule publication">{notice}</Notice>}
@@ -237,198 +244,221 @@ export function ProductsRoute() {
                       onSubmit={(event) => void publish(event)}
                       className="space-y-5"
                     >
-                      <FieldGroup className="grid gap-4 sm:grid-cols-2">
-                        <RuleInput
-                          name="dailyLossPercent"
-                          label="Daily loss %"
-                          defaultValue={selected.activeRule.dailyLossPercent}
-                          required
-                          inputMode="decimal"
-                        />
-                        <RuleInput
-                          name="overallLossPercent"
-                          label="Overall loss %"
-                          defaultValue={selected.activeRule.overallLossPercent}
-                          required
-                          inputMode="decimal"
-                        />
-                        <RuleInput
-                          name="consistencyPercent"
-                          label="Consistency % (blank if none)"
-                          defaultValue={selected.activeRule.consistencyPercent ?? ""}
-                          inputMode="decimal"
-                        />
-                        <RuleInput
-                          name="durationDays"
-                          label="Duration days (blank if unlimited)"
-                          type="number"
-                          min="1"
-                          defaultValue={selected.activeRule.durationDays ?? ""}
-                        />
-                        <RuleInput
-                          name="journeyMinimumTradingDays"
-                          label="Journey minimum trading days"
-                          type="number"
-                          min="0"
-                          defaultValue={selected.activeRule.journeyMinimumTradingDays}
-                          required
-                        />
-                        <RuleInput
-                          name="maximumOpenPositions"
-                          label="Maximum open positions (blank if unlimited)"
-                          type="number"
-                          min="1"
-                          defaultValue={selected.activeRule.maximumOpenPositions ?? ""}
-                        />
-                      </FieldGroup>
-                      <FieldSet>
-                        <FieldLegend>Phase qualification</FieldLegend>
-                        <div className="grid gap-3 lg:grid-cols-3">
-                          {selected.activeRule.phases.map((phase) => (
-                            <FieldSet
-                              key={phase.phaseNumber}
-                              className="rounded-md border border-border p-4"
-                            >
-                              <FieldLegend variant="label">Phase {phase.phaseNumber}</FieldLegend>
-                              <FieldGroup className="gap-3">
-                                <RuleInput
-                                  name={`target-${phase.phaseNumber}`}
-                                  label="Profit target %"
-                                  defaultValue={phase.profitTargetPercent}
-                                  required
-                                  inputMode="decimal"
-                                />
-                                <RuleInput
-                                  name={`days-${phase.phaseNumber}`}
-                                  label="Minimum trading days"
-                                  type="number"
-                                  min="0"
-                                  defaultValue={phase.minimumTradingDays}
-                                  required
-                                />
-                                <RuleInput
-                                  name={`profitable-${phase.phaseNumber}`}
-                                  label="Profitable days"
-                                  type="number"
-                                  min="0"
-                                  defaultValue={phase.requiredProfitableDays}
-                                  required
-                                />
-                                <RuleInput
-                                  name={`green-${phase.phaseNumber}`}
-                                  label="Green days"
-                                  type="number"
-                                  min="0"
-                                  defaultValue={phase.requiredGreenDays}
-                                  required
-                                />
-                                <RuleInput
-                                  name={`qualifying-day-${phase.phaseNumber}`}
-                                  label="Qualifying day % (blank if none)"
-                                  defaultValue={phase.qualifyingDayPercent ?? ""}
-                                  inputMode="decimal"
-                                />
-                                <RuleInput
-                                  name={`weeks-${phase.phaseNumber}`}
-                                  label="Profitable weeks"
-                                  type="number"
-                                  min="0"
-                                  defaultValue={phase.requiredProfitableWeeks}
-                                  required
-                                />
-                                <RuleInput
-                                  name={`qualifying-week-${phase.phaseNumber}`}
-                                  label="Qualifying week % (blank if none)"
-                                  defaultValue={phase.qualifyingWeekPercent ?? ""}
-                                  inputMode="decimal"
-                                />
-                              </FieldGroup>
-                            </FieldSet>
-                          ))}
-                        </div>
-                      </FieldSet>
-                      <details className="rounded-md border border-border p-4">
-                        <summary className="cursor-pointer font-semibold">
-                          Trading permissions and news guard
-                        </summary>
-                        <FieldGroup className="mt-4 grid gap-4 sm:grid-cols-2">
+                      <fieldset
+                        disabled={
+                          selected.code === "PIPZORA_ONE_STEP" || selected.status !== "ACTIVE"
+                        }
+                        className="space-y-5"
+                      >
+                        <FieldGroup className="grid gap-4 sm:grid-cols-2">
                           <RuleInput
-                            name="newsWindowMinutes"
-                            label="News window minutes"
+                            name="dailyLossPercent"
+                            label="Daily loss %"
+                            defaultValue={selected.activeRule.dailyLossPercent}
+                            required
+                            inputMode="decimal"
+                          />
+                          <RuleInput
+                            name="overallLossPercent"
+                            label="Overall loss %"
+                            defaultValue={selected.activeRule.overallLossPercent}
+                            required
+                            inputMode="decimal"
+                          />
+                          <RuleInput
+                            name="consistencyPercent"
+                            label="Consistency % (blank if none)"
+                            defaultValue={selected.activeRule.consistencyPercent ?? ""}
+                            inputMode="decimal"
+                          />
+                          <RuleInput
+                            name="durationDays"
+                            label="Duration days (blank if unlimited)"
                             type="number"
                             min="1"
-                            max="60"
-                            defaultValue={selected.activeRule.newsWindowMinutes}
+                            defaultValue={selected.activeRule.durationDays ?? ""}
+                          />
+                          <RuleInput
+                            name="journeyMinimumTradingDays"
+                            label="Journey minimum trading days"
+                            type="number"
+                            min="0"
+                            defaultValue={selected.activeRule.journeyMinimumTradingDays}
                             required
                           />
                           <RuleInput
-                            name="newsStrikeLimit"
-                            label="News strike limit"
+                            name="maximumOpenPositions"
+                            label="Maximum open positions (blank if unlimited)"
                             type="number"
                             min="1"
-                            max="10"
-                            defaultValue={selected.activeRule.newsStrikeLimit}
-                            required
+                            defaultValue={selected.activeRule.maximumOpenPositions ?? ""}
                           />
                         </FieldGroup>
-                        <FieldSet className="mt-4">
-                          <FieldLegend variant="label">Allowed activity</FieldLegend>
-                          <FieldGroup className="grid gap-4 sm:grid-cols-2">
-                            <RuleCheckbox
-                              name="eaBotsAllowed"
-                              label="EA and bots"
-                              checked={selected.activeRule.eaBotsAllowed}
+                        <FieldSet>
+                          <FieldLegend>
+                            {selected.code === "PIPZORA_ONE_STEP"
+                              ? "Evaluation qualification"
+                              : "Historical phase qualification"}
+                          </FieldLegend>
+                          <div className="grid gap-3 lg:grid-cols-3">
+                            {selected.activeRule.phases.map((phase) => (
+                              <FieldSet
+                                key={phase.phaseNumber}
+                                className="rounded-md border border-border p-4"
+                              >
+                                <FieldLegend variant="label">
+                                  {selected.code === "PIPZORA_ONE_STEP"
+                                    ? "Evaluation"
+                                    : `Historical phase ${phase.phaseNumber}`}
+                                </FieldLegend>
+                                <FieldGroup className="gap-3">
+                                  <RuleInput
+                                    name={`target-${phase.phaseNumber}`}
+                                    label="Profit target %"
+                                    defaultValue={phase.profitTargetPercent}
+                                    required
+                                    inputMode="decimal"
+                                  />
+                                  <RuleInput
+                                    name={`days-${phase.phaseNumber}`}
+                                    label="Minimum trading days"
+                                    type="number"
+                                    min="0"
+                                    defaultValue={phase.minimumTradingDays}
+                                    required
+                                  />
+                                  <RuleInput
+                                    name={`profitable-${phase.phaseNumber}`}
+                                    label="Profitable days"
+                                    type="number"
+                                    min="0"
+                                    defaultValue={phase.requiredProfitableDays}
+                                    required
+                                  />
+                                  <RuleInput
+                                    name={`green-${phase.phaseNumber}`}
+                                    label="Green days"
+                                    type="number"
+                                    min="0"
+                                    defaultValue={phase.requiredGreenDays}
+                                    required
+                                  />
+                                  <RuleInput
+                                    name={`qualifying-day-${phase.phaseNumber}`}
+                                    label="Qualifying day % (blank if none)"
+                                    defaultValue={phase.qualifyingDayPercent ?? ""}
+                                    inputMode="decimal"
+                                  />
+                                  <RuleInput
+                                    name={`weeks-${phase.phaseNumber}`}
+                                    label="Profitable weeks"
+                                    type="number"
+                                    min="0"
+                                    defaultValue={phase.requiredProfitableWeeks}
+                                    required
+                                  />
+                                  <RuleInput
+                                    name={`qualifying-week-${phase.phaseNumber}`}
+                                    label="Qualifying week % (blank if none)"
+                                    defaultValue={phase.qualifyingWeekPercent ?? ""}
+                                    inputMode="decimal"
+                                  />
+                                </FieldGroup>
+                              </FieldSet>
+                            ))}
+                          </div>
+                        </FieldSet>
+                        <details className="rounded-md border border-border p-4">
+                          <summary className="cursor-pointer font-semibold">
+                            Trading permissions and news guard
+                          </summary>
+                          <FieldGroup className="mt-4 grid gap-4 sm:grid-cols-2">
+                            <RuleInput
+                              name="newsWindowMinutes"
+                              label="News window minutes"
+                              type="number"
+                              min="1"
+                              max="60"
+                              defaultValue={selected.activeRule.newsWindowMinutes}
+                              required
                             />
-                            <RuleCheckbox
-                              name="scalpingAllowed"
-                              label="Scalping"
-                              checked={selected.activeRule.scalpingAllowed}
-                            />
-                            <RuleCheckbox
-                              name="swingAllowed"
-                              label="Swing trading"
-                              checked={selected.activeRule.swingAllowed}
-                            />
-                            <RuleCheckbox
-                              name="overnightAllowed"
-                              label="Overnight positions"
-                              checked={selected.activeRule.overnightAllowed}
-                            />
-                            <RuleCheckbox
-                              name="weekendAllowed"
-                              label="Weekend positions"
-                              checked={selected.activeRule.weekendAllowed}
-                            />
-                            <RuleCheckbox
-                              name="copyTradingAllowed"
-                              label="Copy trading"
-                              checked={selected.activeRule.copyTradingAllowed}
+                            <RuleInput
+                              name="newsStrikeLimit"
+                              label="News strike limit"
+                              type="number"
+                              min="1"
+                              max="10"
+                              defaultValue={selected.activeRule.newsStrikeLimit}
+                              required
                             />
                           </FieldGroup>
-                        </FieldSet>
-                      </details>
-                      <Field>
-                        <FieldLabel htmlFor="rule-reason">Mutation reason</FieldLabel>
-                        <Textarea
-                          id="rule-reason"
-                          name="reason"
-                          minLength={3}
-                          maxLength={1000}
-                          required
-                          placeholder="Explain the rule change and its impact on active accounts"
-                        />
-                      </Field>
-                      <div className="flex flex-wrap items-center justify-between gap-3">
-                        <p className="max-w-xl text-xs text-muted-foreground">
-                          Publication changes the active rule immediately. Historical purchase
-                          snapshots remain unchanged.
-                        </p>
-                        <Button type="submit" disabled={pending}>
-                          {pending
-                            ? "Publishing…"
-                            : `Publish version ${selected.activeRule.ruleVersion + 1}`}
-                        </Button>
-                      </div>
+                          <FieldSet className="mt-4">
+                            <FieldLegend variant="label">Allowed activity</FieldLegend>
+                            <FieldGroup className="grid gap-4 sm:grid-cols-2">
+                              <RuleCheckbox
+                                name="eaBotsAllowed"
+                                label="EA and bots"
+                                checked={selected.activeRule.eaBotsAllowed}
+                              />
+                              <RuleCheckbox
+                                name="scalpingAllowed"
+                                label="Scalping"
+                                checked={selected.activeRule.scalpingAllowed}
+                              />
+                              <RuleCheckbox
+                                name="swingAllowed"
+                                label="Swing trading"
+                                checked={selected.activeRule.swingAllowed}
+                              />
+                              <RuleCheckbox
+                                name="overnightAllowed"
+                                label="Overnight positions"
+                                checked={selected.activeRule.overnightAllowed}
+                              />
+                              <RuleCheckbox
+                                name="weekendAllowed"
+                                label="Weekend positions"
+                                checked={selected.activeRule.weekendAllowed}
+                              />
+                              <RuleCheckbox
+                                name="copyTradingAllowed"
+                                label="Copy trading"
+                                checked={selected.activeRule.copyTradingAllowed}
+                              />
+                            </FieldGroup>
+                          </FieldSet>
+                        </details>
+                        <Field>
+                          <FieldLabel htmlFor="rule-reason">Mutation reason</FieldLabel>
+                          <Textarea
+                            id="rule-reason"
+                            name="reason"
+                            minLength={3}
+                            maxLength={1000}
+                            required
+                            placeholder="Explain the authorized configuration change"
+                          />
+                        </Field>
+                        <div className="flex flex-wrap items-center justify-between gap-3">
+                          <p className="max-w-xl text-xs text-muted-foreground">
+                            One-step business rules are fixed: 12% target, 2% daily DD at 00:00 UTC,
+                            4% trailing DD with no lock, and 50% consistency. Archived contracts
+                            retain their original model rules.
+                          </p>
+                          <Button
+                            type="submit"
+                            disabled={
+                              pending ||
+                              selected.code === "PIPZORA_ONE_STEP" ||
+                              selected.status !== "ACTIVE"
+                            }
+                          >
+                            {pending
+                              ? "Publishing…"
+                              : `Publish version ${selected.activeRule.ruleVersion + 1}`}
+                          </Button>
+                        </div>
+                      </fieldset>
                     </form>
                   </CardContent>
                 </Card>

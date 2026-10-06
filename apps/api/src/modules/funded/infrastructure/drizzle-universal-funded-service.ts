@@ -117,10 +117,32 @@ async function activate(
     throw fundedError("FUNDED_ACTIVATION_NOT_ALLOWED", "Funded account cannot be activated");
   }
   const balance = normalizeFundedDecimal(account.current_funded_size);
-  if (balance !== "5000.00000000" && balance !== "10000.00000000") {
-    throw fundedError("FUNDED_SIZE_INVALID", "Universal Funded supports only 5K and 10K");
+  if (
+    ![
+      "5000.00000000",
+      "10000.00000000",
+      "25000.00000000",
+      "50000.00000000",
+      "100000.00000000",
+      "200000.00000000",
+    ].includes(balance)
+  ) {
+    throw fundedError(
+      "FUNDED_SIZE_INVALID",
+      "Funded account size must be an approved one-step size",
+    );
   }
-  const ruleSnapshot = buildFundedRuleSnapshot({ mode: "UNIVERSAL", referenceBaseline: balance });
+  const source = await transaction.query<{ enabled: boolean } & QueryResultRow>(
+    `SELECT EXISTS (SELECT 1 FROM challenge_phases WHERE challenge_id=$1 AND rule_snapshot->>'businessModel'='ONE_STEP_2026_10')
+       OR EXISTS (SELECT 1 FROM challenges challenge JOIN challenge_models model ON model.id=challenge.challenge_model_id WHERE challenge.id=$1 AND model.model_code='PIPZORA_ONE_STEP') AS enabled`,
+    [account.source_challenge_id],
+  );
+  const dailyLossEnabled = source.rows[0]?.enabled === true;
+  const ruleSnapshot = buildFundedRuleSnapshot({
+    mode: "UNIVERSAL",
+    referenceBaseline: balance,
+    dailyLossEnabled,
+  });
   const tradingAccountId = randomUUID();
   const instanceId = randomUUID();
   const inactivityDeadline = new Date(activatedAt.getTime() + INACTIVITY_MILLISECONDS);
@@ -153,6 +175,22 @@ async function activate(
      VALUES ($1,'STATIC',NULL,$2,$3,'2.00000000',$4,0)`,
     [tradingAccountId, balance, fundedStaticFloor(balance), activatedAt],
   );
+  if (dailyLossEnabled) {
+    await transaction.query(
+      `INSERT INTO daily_risk_states
+         (id,trading_account_id,broker_trading_day,reference_balance,reference_equity,daily_reference,
+          daily_floor,reference_source,captured_at,rule_snapshot_version)
+       VALUES ($1,$2,$3,$4,$4,$4,$5,'STARTING_BALANCE',$6,2)`,
+      [
+        randomUUID(),
+        tradingAccountId,
+        activatedAt.toISOString().slice(0, 10),
+        balance,
+        fundedStaticFloor(balance),
+        activatedAt,
+      ],
+    );
+  }
   const updated = await transaction.query(
     `UPDATE funded_accounts SET status='ACTIVE',activated_at=$2,last_closed_trade_at=NULL,
             inactivity_deadline_at=$3,updated_at=$2,version=version+1

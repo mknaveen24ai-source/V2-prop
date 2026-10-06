@@ -118,7 +118,7 @@ describe("authoritative challenge payment status", () => {
     renderCommerceRoute(PAYMENT_ROUTE);
 
     expect(await screen.findByRole("heading", { name: "Awaiting payment" })).toBeVisible();
-    expect(screen.getAllByText("USD 16.00").length).toBeGreaterThan(0);
+    expect(screen.getAllByText("USD 20.00").length).toBeGreaterThan(0);
     expect(screen.queryByText("Payment failed")).not.toBeInTheDocument();
   });
 
@@ -229,8 +229,8 @@ describe("authoritative challenge payment status", () => {
       ["GET " + ORDER_PATH]: success({
         ...order,
         status: "COMPLETED",
-        baseAmount: "16.00000000",
-        discountAmount: "16.00000000",
+        baseAmount: "20.00000000",
+        discountAmount: "20.00000000",
         finalAmount: "0.00000000",
         completedAt: "2026-09-15T12:00:00.000Z",
       }),

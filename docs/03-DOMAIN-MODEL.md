@@ -1,5 +1,7 @@
 03 — Domain Model
 
+Current new-sale authority: [P0-002A](P0-002A-BUSINESS-MODEL.md). Historical-only examples do not define purchasable products.
+
 Project: PropFirm V2
 Document: 03-DOMAIN-MODEL.md
 Status: Domain-model baseline
@@ -1067,8 +1069,8 @@ dailyLossPercent = 2%
 maxDrawdownPercent = 4%
 maxDrawdownType = TRAILING_BALANCE_REFERENCE
 maxOpenPositions = 10
-consistencyPercent = 20%
-scalpingProfitPercentLimit = 20%
+consistencyPercent = 50%
+Historical scalping contract only: scalpingProfitPercentLimit = 20%
 minimumNonScalpHold = 5 minutes
 newsRestriction = enabled
 
@@ -1102,7 +1104,7 @@ DailyReference = StartingBalance
 DailyLossFloor = StartingBalance × 0.98
 
 This remains until the first broker-server 00:00; afterward at each 00:00 reset:
-DailyReference = max(EOD Balance, EOD Equity)
+DailyReference = EOD closed balance (new one-step mode)
 DailyLossFloor = DailyReference × 98%
 
 Breach:
@@ -1272,7 +1274,7 @@ When TotalRealizedNetProfit <= 0, ScalpingProfitPercent is undefined and represe
 
 Scalping Enforcement & Dilution Gate:
 
-At phase target eligibility review (and during EOD accounting), if ScalpingProfitPercent > 20%, the trader receives a notification and keeps the phase active, continuing to trade until the ratio is diluted to <= 20% before phase advancement can be approved.
+Historical scalping contract only: At phase target eligibility review (and during EOD accounting), if ScalpingProfitPercent > 20%, the trader receives a notification and keeps the phase active, continuing to trade until the ratio is diluted to <= 20% before phase advancement can be approved.
 
 There is NO scalping-only account breach or failure.
 
@@ -1296,7 +1298,7 @@ TotalNetProfit remains signed and HighestProfitableDayProfit is non-negative. Wh
 
 Compliant:
 
-<= 20%
+<= 50%
 
 Use broker-server trading day.
 
@@ -3870,7 +3872,7 @@ disabled identity cannot act normally.
 
 132. Invariant Catalog — Challenge
 
-only 1/2/3-step products.
+only one-step products for new sales; historical multi-phase contracts remain readable.
 
 phase count matches product type.
 
@@ -3890,7 +3892,7 @@ challenge failed history remains readable.
 
 daily loss = 2%.
 
-daily reference = max(EOD balance, EOD equity).
+daily reference = EOD closed balance (new one-step mode).
 
 reset uses broker trading day.
 
@@ -3902,7 +3904,7 @@ max-DD breach uses live equity <= floor.
 
 floor never moves backward.
 
-consistency <= 20%.
+consistency <= 50%.
 
 max open positions = 10.
 
@@ -3926,7 +3928,7 @@ TP optional.
 
 scalping < 5 minutes.
 
-scalping profit > 20% at target review = dilution gate (phase remains active to dilute <= 20%; no scalping-only failure).
+Historical scalping contract only: scalping profit > 20% at target review = dilution gate (phase remains active to dilute <= 20%; no scalping-only failure).
 
 high-impact news only.
 
@@ -4412,13 +4414,13 @@ selection is a conflict.
 
 Initial activation is an internal transaction-bound primitive. It creates one `FUNDED` USD
 TradingAccount and one ACTIVE instance using the Funded root public ID, an immutable server-generated
-rule snapshot, one 2% STATIC drawdown state and zero daily-risk rows. Scaling activation additionally
+rule snapshot, one 2% STATIC drawdown state. New one-step funded activation also seeds 2% daily-risk state with a 00:00 UTC boundary; historical contracts retain zero daily-risk rows. Scaling activation additionally
 creates level-zero progress, generation 1 and cycle 1. The root, activation evidence and outbox fact
 commit or roll back together.
 
 Funded risk on Day 18 is only the pure inclusive `LiveEquity <= StaticFloor` evaluator and bootstrap
 evidence. Live ticks, liquidation, pending-order cancellation and Engine orchestration remain
-deferred. Funded accounts inherit no Challenge daily-loss, trailing-drawdown, position, consistency,
+deferred in the historical Day 18 milestone. P0-002A uses Engine liquidation/recovery for funded risk. New one-step funded accounts have 2% daily loss at 00:00 UTC and 2% STATIC max DD, with no qualification target. Funded accounts do not inherit challenge trailing-drawdown, position, consistency,
 scalping, news, EA, copy, hedging or expiry rules.
 
 Non-Scaling policy owns the 100/0 split, $50 minimum, no cooldown, original funded-size payout

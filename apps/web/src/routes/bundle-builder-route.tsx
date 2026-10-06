@@ -219,10 +219,7 @@ export function BundleBuilderRoute() {
                       </Badge>
                     </CardHeader>
                     <CardContent className="flex items-center justify-between gap-4">
-                      <div className="text-caption text-muted-foreground">
-                        {product.phases.length} {product.phases.length === 1 ? "phase" : "phases"} ·
-                        backend totals remain authoritative
-                      </div>
+                      <div className="text-caption text-muted-foreground">One-step evaluation</div>
                       <div
                         className="flex items-center gap-2"
                         aria-label={`${product.modelName} quantity`}

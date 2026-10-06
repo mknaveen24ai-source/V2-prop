@@ -188,11 +188,16 @@ export function InventoryRoute() {
                         <label className="block space-y-1 text-sm">
                           Challenge model
                           <select name="modelId" className="admin-select" required>
-                            {products.data?.models.map((model) => (
-                              <option key={model.id} value={model.id}>
-                                {model.number} · {model.name}
-                              </option>
-                            ))}
+                            {products.data?.models
+                              .filter(
+                                (model) =>
+                                  model.status === "ACTIVE" && model.code === "PIPZORA_ONE_STEP",
+                              )
+                              .map((model) => (
+                                <option key={model.id} value={model.id}>
+                                  {model.number} · {model.name}
+                                </option>
+                              ))}
                           </select>
                         </label>
                         <label className="block space-y-1 text-sm">
@@ -200,6 +205,10 @@ export function InventoryRoute() {
                           <select name="accountSize" className="admin-select">
                             <option value="5000">$5,000</option>
                             <option value="10000">$10,000</option>
+                            <option value="25000">$25,000</option>
+                            <option value="50000">$50,000</option>
+                            <option value="100000">$100,000</option>
+                            <option value="200000">$200,000</option>
                           </select>
                         </label>
                       </>
@@ -308,7 +317,14 @@ export function InventoryRoute() {
                     <Button
                       type="submit"
                       className="w-full"
-                      disabled={pending || (!selected && !products.data?.models.length)}
+                      disabled={
+                        pending ||
+                        (!selected &&
+                          !products.data?.models.some(
+                            (model) =>
+                              model.status === "ACTIVE" && model.code === "PIPZORA_ONE_STEP",
+                          ))
+                      }
                     >
                       {pending ? "Saving…" : selected ? "Save versioned change" : "Create window"}
                     </Button>

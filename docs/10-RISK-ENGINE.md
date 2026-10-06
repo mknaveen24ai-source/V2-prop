@@ -1,15 +1,8 @@
 10 — Risk Engine
 
-> [!IMPORTANT]
-> ## CANONICAL PRODUCT RESET — RISK ENGINE UPDATE
-> **Status: RISK ENGINE BASELINE WITH CANONICAL PRODUCT RESET OVERRIDES**
-> Challenge risk calculations in this document (Section 4, Daily Loss broker-reset, 4% fixed trailing DD, and Section 8 scalping restrictions) are amended by the Pipzora Labs product reset.
->
-> **Authoritative Canonical Authority:**
-> - **[45-CHALLENGE-RISK-QUALIFICATION-CONTRACT.md](file:///home/prime24/prop firm/docs/45-CHALLENGE-RISK-QUALIFICATION-CONTRACT.md):** Defines closed-balance trailing daily loss (00:00:00 UTC reset, intraday closed HWM), fully trailing overall drawdown (highest EOD closed balance, no start lock), real-time live equity breach, elimination of scalping restrictions, updated news restrictions (±3m), and qualification auto-close.
-> - **[44-PIPZORA-LABS-PRODUCT-CONTRACT.md](file:///home/prime24/prop firm/docs/44-PIPZORA-LABS-PRODUCT-CONTRACT.md):** Defines risk limits across all 24 canonical models and the Universal Pipzora Funded 2% static loss standard.
-> - **[48-ADMIN-PRODUCT-CONFIGURATION-CONTRACT.md](file:///home/prime24/prop firm/docs/48-ADMIN-PRODUCT-CONFIGURATION-CONTRACT.md):** Defines mutable risk rules and active account transition semantics.
-> - **[49-PRODUCT-RESET-MIGRATION-IMPACT-MAP.md](file:///home/prime24/prop firm/docs/49-PRODUCT-RESET-MIGRATION-IMPACT-MAP.md):** Documents exact Engine changes and resolved calculation policies.
+> Current product authority: [P0-002A — One-step business model](P0-002A-BUSINESS-MODEL.md).
+> New sales use the six approved products; historical contracts retain their original rules.
+
 
 Application: apps/engine risk domain/module
 Runtime: Within/alongside the Trading Engine runtime
@@ -82,9 +75,9 @@ Challenge risk includes:
 
 2% daily loss
 4% trailing maximum drawdown
-20% consistency completion rule
+50% consistency completion rule
 <5 minute scalping classification
-<=20% scalping-profit contribution completion gate
+Historical scalping contract only: <=20% scalping-profit contribution completion gate
 high-impact news restriction
 10 simultaneous open-position maximum
 hedging restriction
@@ -96,29 +89,10 @@ Not every rule is evaluated on every tick.
 
 5. Funded Risk Profile
 
-FUNDED HAS NO DAILY LOSS LIMIT AT LAUNCH.
+Funded accounts have 2% daily DD at 00:00 UTC and 2% STATIC maximum DD from the funded starting
+balance (approved scaling baseline for historical scaling contracts). No challenge profit target
+applies after funding. Existing funded architecture has no ongoing consistency rule.
 
-Funded accounts do NOT inherit challenge restrictions:
-- No Daily Loss limit
-- No 10 open-position limit
-- No scalping restriction
-- No news-trading restriction
-- No EA/bot restriction
-- No copy-trading restriction
-- No hedging restriction
-- No consistency rule
-- No 30-day phase timer
-
-Funded canonical risk rule:
-2% static maximum drawdown
-
-Reference:
-
-NON_SCALING
-→ original funded starting balance
-
-SCALING
-→ current approved scaling baseline
 
 6. Competition Risk Profile
 
@@ -356,19 +330,10 @@ ruleSnapshotVersion
 
 19. Challenge Daily Loss
 
-Locked value:
-
-Daily Loss = 2%
-
-At normal broker-day rollover:
-
-DailyReference
-=
-max(EOD Balance, EOD Equity)
-
-DailyFloor
-=
-DailyReference × 0.98
+New one-step challenge and funded daily DD = 2%. First-day reference = starting balance.
+At 00:00 UTC, capture EOD closed balance as the broker-day reference R; dailyFloor = R × 0.98.
+Keep this reference fixed until the next UTC rollover. Breach when live equity <= dailyFloor.
+Historical daily-reference modes remain under their original model contract.
 
 20. Daily Loss Breach
 
@@ -379,25 +344,18 @@ Inclusive.
 
 21. Broker Day Authority
 
-Use:
-
-broker / MT5 server day
-
-not:
-
-browser day
-API server local day
-user timezone day
+New one-step challenge and funded daily DD = 2%. First-day reference = starting balance.
+At 00:00 UTC, capture EOD closed balance as the broker-day reference R; dailyFloor = R × 0.98.
+Keep this reference fixed until the next UTC rollover. Breach when live equity <= dailyFloor.
+Historical daily-reference modes remain under their original model contract.
 
 22. Broker Midnight
 
 Daily reset boundary:
 
-00:00 broker/MT5 server time
+00:00 UTC
 
-Broker DST behavior must be respected.
-
-Do not assume one permanent UTC offset.
+New one-step boundaries are exactly 00:00 UTC with no DST shift. Historical configured calendars remain available.
 
 23. Daily Reset Sequence
 
@@ -689,16 +647,8 @@ but do not become automatic challenge failure without an explicit rule.
 
 51. Consistency Rule
 
-Locked:
-
-Consistency <= 20%
-
-Formula:
-
-Highest Profitable Day
-/
-Total Net Profit
-× 100
+Threshold: 50%. Formula: best profitable broker day / total net profit × 100, using exact realized net P&L.
+Equality passes. Above 50% holds completion; it does not itself breach or fail the account.
 
 52. Consistency Source
 
@@ -749,7 +699,7 @@ totalNetProfit
 
 Pass:
 
-<=20%
+<=50%
 
 57. Required Total Profit
 
@@ -757,13 +707,13 @@ For explanation/UX:
 
 RequiredTotalProfit
 =
-HighestProfitableDay / 0.20
+HighestProfitableDay / 0.50
 
 58. Target Reached but Consistency Fails
 
 If target reached and:
 
-consistencyPct >20%
+consistencyPct >50%
 
 then:
 
@@ -810,16 +760,16 @@ second scalping violation → fail
 
 That is obsolete.
 
-63. Scalping Completion Gate
+63. Scalping Completion Gate (Historical completion contract)
 
 At phase target eligibility:
 
-if scalpingPct <=20%
+Historical scalping contract only: if scalpingPct <=20%
 → scalping condition satisfied
 
 If:
 
-scalpingPct >20%
+Historical scalping contract only: scalpingPct >20%
 
 then:
 
@@ -844,13 +794,13 @@ completion eligibility
 
 not a per-tick failure counter.
 
-65. Scalping Can Return to Compliance
+65. Scalping Can Return to Compliance (Historical completion contract)
 
 Additional non-scalping profit may lower the percentage.
 
 When:
 
-scalpingPct <=20%
+Historical scalping contract only: scalpingPct <=20%
 
 the completion hold clears.
 
@@ -982,10 +932,10 @@ Examples:
 News first occurrence
 → Rule Warning
 
-Consistency >20% at target
+consistency >50% at target
 → Completion Hold
 
-Scalping >20% at target
+Historical scalping contract only: Scalping >20% at target
 → Completion Hold
 
 Equity <= floor
@@ -1089,21 +1039,7 @@ Exact enum may differ.
 
 88. Challenge Targets
 
-Current locked defaults:
-
-1-Step
-15%
-
-2-Step
-7.5%
-7.5%
-
-3-Step
-6%
-6%
-6%
-
-Prefer using the snapshotted target value rather than hardcoding model tables deep in the risk loop.
+One evaluation target = 12%. No later evaluation targets. No funded challenge target. Historical targets remain.
 
 89. Profit Target Basis
 
@@ -1727,9 +1663,9 @@ Do not reopen trading.
 
 If target reached and:
 
-consistency >20%
+consistency >50%
 or
-scalping >20%
+Historical scalping contract only: scalping >20%
 
 restore completion hold.
 
@@ -2008,17 +1944,17 @@ pending trigger at 10 rejects
 166. Consistency Tests
 
 totalNetProfit <=0
-exact 20%
-19.999...%
-20.001...%
+exact 50%
+49.999...%
+50.001...%
 highest profitable day changes
 losing day
 broker-day grouping
 commission/cost inclusion
-target reached while >20%
-later dilution to <=20%
+target reached while >50%
+later dilution to <=50%
 
-167. Scalping Tests
+167. Scalping Tests (Historical completion contract)
 
 4m59.999s → scalping
 5m exactly → non-scalping
@@ -2027,7 +1963,7 @@ total profit <=0
 exact 20%
 above 20% at target → hold
 no warning/fail counter
-later non-scalping profit dilutes to <=20%
+Historical scalping contract only: later non-scalping profit dilutes to <=20%
 eligibility then clears
 
 168. News Tests
@@ -2115,7 +2051,7 @@ Trailing highestBalance never decreases
 Trailing floor never decreases
 Funded static floor unchanged by normal payout
 At most one terminal breach operation per lifecycle
-Scalping >20% never directly fails account
+Historical scalping contract only: Scalping >20% never directly fails account
 Completion review eligibility requires all completion gates
 No risk rule uses stale quote as fresh
 
@@ -2177,7 +2113,7 @@ Day-1 risk is seeded immediately;
 
 broker midnight reset is authoritative;
 
-formula uses max(EOD Balance, EOD Equity);
+new one-step formula uses EOD closed balance at 00:00 UTC;
 
 floor is 2% below reference;
 
@@ -2229,15 +2165,15 @@ realized net P&L used;
 
 broker-day grouping correct;
 
-20% threshold exact;
+50% threshold exact;
 
 divide-by-zero avoided;
 
-target reached while >20% becomes completion hold;
+target reached while >50% becomes completion hold;
 
 later dilution can restore eligibility.
 
-183. Acceptance Criteria — Scalping
+183. Acceptance Criteria — Scalping (Historical completion contract)
 
 Complete when:
 
@@ -2415,8 +2351,7 @@ daily projection, so a late same-day loss can lower a formerly high profitable d
 
 Holding duration runs from the position's original `opened_at` to each realization's `executed_at`;
 less than five minutes is scalping and exactly five minutes is not. Scalping profit is a signed sum.
-Consistency and scalping percentages exist only while total net profit is positive and exact 20%
-is compliant. Both percentages are normalized with PostgreSQL-compatible rounding to the physical
+Consistency and scalping percentages exist only while total net profit is positive. New one-step consistency is compliant at exactly 50%; historical scalping gates retain their original threshold. Both percentages are normalized with PostgreSQL-compatible rounding to the physical
 eight-decimal scale before compliance, hold, and persistence decisions. A greater scalping
 percentage is an ACTIVE completion hold, not a warning or failure.
 

@@ -32,7 +32,7 @@ function requestBody(init: RequestInit): Record<string, unknown> {
 }
 
 describe("PIPZORA admin operations", () => {
-  it("publishes a version-bound model rule with a reason and no local authority", async () => {
+  it("shows fixed current one-step rules without offering incompatible publication", async () => {
     document.cookie = "pf_csrf=operations-proof";
     const { calls } = installFetch((url, init) => {
       const auth = session(url);
@@ -42,17 +42,17 @@ describe("PIPZORA admin operations", () => {
           models: [
             {
               id: modelId,
-              code: "PIPZORA_01",
-              number: 1,
-              name: "Pulse",
+              code: "PIPZORA_ONE_STEP",
+              number: 25,
+              name: "Pipzora One-Step",
               challengeType: "ONE_STEP",
               status: "ACTIVE",
               activeRule: {
                 ruleVersion: 1,
                 effectiveAt: timestamp,
-                dailyLossPercent: "3.00000000",
-                overallLossPercent: "6.00000000",
-                consistencyPercent: null,
+                dailyLossPercent: "2.00000000",
+                overallLossPercent: "4.00000000",
+                consistencyPercent: "50.00000000",
                 durationDays: null,
                 journeyMinimumTradingDays: 0,
                 maximumOpenPositions: null,
@@ -67,7 +67,7 @@ describe("PIPZORA admin operations", () => {
                 phases: [
                   {
                     phaseNumber: 1,
-                    profitTargetPercent: "8.00000000",
+                    profitTargetPercent: "12.00000000",
                     minimumTradingDays: 0,
                     requiredProfitableDays: 0,
                     requiredGreenDays: 0,
@@ -94,24 +94,16 @@ describe("PIPZORA admin operations", () => {
       return fail(404, "NOT_FOUND", "Not found");
     });
     open("/products");
-    expect(await screen.findByRole("heading", { name: "Pulse" })).toBeInTheDocument();
-    fireEvent.change(screen.getByLabelText("Daily loss %"), { target: { value: "2.00000000" } });
-    fireEvent.change(screen.getByLabelText("Mutation reason"), {
-      target: { value: "Risk policy adjustment" },
-    });
-    fireEvent.click(screen.getByRole("button", { name: "Publish version 2" }));
-    await waitFor(() =>
-      expect(calls.some(({ url }) => url.pathname.endsWith(`/products/${modelId}/rules`))).toBe(
-        true,
-      ),
+    expect(await screen.findByRole("heading", { name: "Pipzora One-Step" })).toBeInTheDocument();
+    expect(screen.getByLabelText("Daily loss %")).toHaveValue("2.00000000");
+    expect(screen.getByLabelText("Overall loss %")).toHaveValue("4.00000000");
+    expect(screen.getByLabelText("Consistency % (blank if none)")).toHaveValue("50.00000000");
+    expect(screen.getByLabelText("Daily loss %")).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Publish version 2" })).toBeDisabled();
+    fireEvent.submit(screen.getByLabelText("Daily loss %").closest("form")!);
+    expect(calls.some(({ url }) => url.pathname.endsWith(`/products/${modelId}/rules`))).toBe(
+      false,
     );
-    const call = calls.find(({ url }) => url.pathname.endsWith(`/products/${modelId}/rules`));
-    expect(requestBody(call!.init)).toEqual({
-      expectedRuleVersion: 1,
-      reason: "Risk policy adjustment",
-      patch: { dailyLossPercent: "2.00000000" },
-    });
-    expect((call!.init.headers as Headers).get("x-csrf-token")).toBe("operations-proof");
   });
 
   it("shows exact bundle items and routes manual allocation to the payment authority", async () => {

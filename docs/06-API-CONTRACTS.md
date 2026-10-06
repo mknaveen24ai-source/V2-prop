@@ -1,5 +1,7 @@
 06 — API Contracts
 
+Current product/risk authority: [P0-002A](P0-002A-BUSINESS-MODEL.md). New sales have one evaluation; retained multi-phase and scalping-hold examples describe historical contracts only.
+
 
 Project: PropFirm V2
 Primary style: REST + Socket.IO realtime
@@ -5003,7 +5005,7 @@ Day-1 risk values can be returned;
 
 challenge progress exposes target/consistency/scalping/risk;
 
-scalping >20% completion state is HOLD, not automatic failure;
+Historical scalping contract only: scalping >20% completion state is HOLD, not automatic failure;
 
 admin review is explicit;
 

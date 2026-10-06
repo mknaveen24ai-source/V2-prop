@@ -1,5 +1,4 @@
 import type { JsonObject } from "@propfirm/contracts/api";
-import { decimalFromString } from "@propfirm/shared/decimal";
 import { PIPZORA_PRICES, type PipzoraAccountSize } from "@propfirm/shared/challenge-products";
 import {
   CANONICAL_ACCOUNT_SIZES,
@@ -44,7 +43,10 @@ export function buildProductSnapshot(
   if (product.status !== "ACTIVE") {
     throw commerceError("CHALLENGE_PRODUCT_NOT_ACTIVE", "Challenge product is not ACTIVE");
   }
-  if (!COMMERCE_CHALLENGE_TYPES.includes(product.challengeType as CommerceChallengeType)) {
+  if (
+    !COMMERCE_CHALLENGE_TYPES.includes(product.challengeType as CommerceChallengeType) ||
+    product.challengeType !== "ONE_STEP"
+  ) {
     throw commerceError(
       "CHALLENGE_PRODUCT_CONFIGURATION_INVALID",
       "Challenge product type is not supported",
@@ -85,6 +87,7 @@ export function buildProductSnapshot(
     (typeof canonicalModelId !== "string" ||
       typeof canonicalRuleVersionId !== "string" ||
       typeof canonicalModelCode !== "string" ||
+      canonicalModelCode !== "PIPZORA_ONE_STEP" ||
       canonicalModelId !== product.modelId ||
       canonicalRuleVersionId !== product.modelRuleVersionId)
   ) {
@@ -93,9 +96,7 @@ export function buildProductSnapshot(
       "Challenge product and active model rule authority do not match",
     );
   }
-  const expectedPrice = isPipzoraProduct
-    ? PIPZORA_PRICES[accountSize as PipzoraAccountSize]
-    : decimalFromString(accountSize).dividedBy(1000).toFixed(8);
+  const expectedPrice = PIPZORA_PRICES[accountSize as PipzoraAccountSize];
   const basePrice = monetaryAmount(product.basePrice);
   if (basePrice !== expectedPrice) {
     throw commerceError(
@@ -107,7 +108,7 @@ export function buildProductSnapshot(
   return Object.freeze({
     schemaVersion: isPipzoraProduct ? 2 : 1,
     challengeProductId: product.id,
-    challengeType: product.challengeType as CommerceChallengeType,
+    challengeType: product.challengeType,
     accountSize,
     basePrice,
     currency: "USD" as const,

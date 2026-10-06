@@ -1,5 +1,7 @@
 # 47 — Bundle Checkout & Order Fulfillment Contract
 
+Current new-sale authority: [P0-002A](P0-002A-BUSINESS-MODEL.md). Historical-only examples do not define purchasable products.
+
 **Document Version:** 2.0.0
 **Status:** CANONICAL TARGET CONTRACT (Authoritative Checkout & Order Baseline)
 **Implementation Status:** REQUIRED MIGRATION (Current system assumes single-product checkouts with 1:1 order-to-challenge mapping)
@@ -12,7 +14,7 @@
 Pipzora Labs provides a flexible **"Build Your Bundle"** checkout architecture allowing traders to purchase up to **10 challenge evaluation accounts in a single transaction**.
 
 ### 1.1 Key Principles
-1. **Single Checkout, Unified Payment:** A trader can combine any permitted mix of the 24 canonical models and sizes into one cart, producing one checkout session and one payment invoice.
+1. **Single Checkout, Unified Payment:** A trader can combine any permitted mix of the current one-step model and sizes into one cart, producing one checkout session and one payment invoice.
 2. **Atomic All-or-Nothing Reservation:** Checkout reserves all requested items across all inventory lines simultaneously. If any line has insufficient inventory, zero units are reserved.
 3. **1 Order &rarr; $N$ Independent Fulfillment Items:** One paid order creates $N$ distinct, independent challenge accounts. Accounts never share risk, drawdown, phase progress, or breach state.
 4. **Trailing Only (No Mixed Drawdowns):** Because all evaluation products are trailing drawdown, legacy concepts of "mixed drawdown types" or "drawdown selectors" are **completely eliminated**.
@@ -29,25 +31,25 @@ Traders can assemble custom challenge bundles subject to platform boundaries:
 +----+----------------------+--------------+----------+------------+-------------+
 | #  | Model Name           | Account Size | Quantity | Unit Price | Line Total  |
 +----+----------------------+--------------+----------+------------+-------------+
-| 01 | Pipzora Pulse        | $10,000      | 3        | $15.00     | $45.00      |
-| 02 | Pipzora Delta        | $5,000       | 2        | $10.00     | $20.00      |
-| 03 | Pipzora Ascend       | $10,000      | 3        | $15.00     | $45.00      |
-| 04 | Pipzora Vertex       | $5,000       | 2        | $10.00     | $20.00      |
+| 01 | Pipzora One-Step        | $10,000      | 3        | $20.00     | $60.00      |
+| 02 | Pipzora One-Step        | $5,000       | 2        | $10.00     | $20.00      |
+| 03 | Pipzora One-Step       | $10,000      | 3        | $20.00     | $60.00      |
+| 04 | Pipzora One-Step       | $5,000       | 2        | $10.00     | $20.00      |
 +----+----------------------+--------------+----------+------------+-------------+
-|    | TOTAL ACCOUNTS: 10   |              |          | DUE:       | $130.00 USD |
+|    | TOTAL ACCOUNTS: 10   |              |          | DUE:       | $160.00 USD |
 +----+----------------------+--------------+----------+------------+-------------+
 ```
 
 ### 2.1 Capacity Rules & Invariants
 - **INVARIANT-BND-01 (Order Cap):** The default maximum accounts per order is **10 challenge accounts**. This is independently admin-configurable from the funded account cap.
 - **INVARIANT-BND-02 (Permitted Combinations):** A bundle may contain:
-  - Different models (e.g. 1-Step, 2-Step, 3-Step mixed).
+  - One-step evaluations only; multiple account sizes may be combined.
   - Multiple copies of the same model.
-  - Mixed account sizes ($5K and $10K in the same order).
+  - Mixed account sizes (any of the six approved account sizes in the same order).
   - Identical account sizes repeated across different models.
 - **INVARIANT-BND-03 (Pricing Formula):** Total price is strictly linear by default:
   $$\text{Order Total} = \sum_{i=1}^{n} (\text{Unit Price}_i \times \text{Quantity}_i)$$
-  *(Where Unit Price = $10 for $5K; $15 for $10K. No active default bundle discount).*
+  *(Where Unit Price = $10 for $5K; $20 for $10K; see P0-002A for all six prices. No active default bundle discount).*
 
 ---
 

@@ -119,7 +119,7 @@ describe("Day 17 Commerce persistence against PostgreSQL", () => {
       `INSERT INTO challenge_products
          (id, product_version, challenge_type, account_size, base_price, currency, status,
           created_at, updated_at)
-       VALUES ($1, 1, 'ONE_STEP', 16000, 16, 'USD', 'ACTIVE', $2, $2)`,
+       VALUES ($1, 1, 'ONE_STEP', 10000, 20, 'USD', 'ACTIVE', $2, $2)`,
       [PRODUCT_ID, NOW],
     );
     await testDatabase.client.query(
@@ -198,7 +198,7 @@ describe("Day 17 Commerce persistence against PostgreSQL", () => {
       [id],
     );
     await testDatabase.client.query(
-      "INSERT INTO coupon_account_sizes (coupon_id, account_size) VALUES ($1, 16000)",
+      "INSERT INTO coupon_account_sizes (coupon_id, account_size) VALUES ($1, 10000)",
       [id],
     );
     return id;
@@ -268,9 +268,9 @@ describe("Day 17 Commerce persistence against PostgreSQL", () => {
     expect(second).toEqual(first);
     expect(first).toMatchObject({
       status: "AWAITING_PAYMENT",
-      baseAmount: "16.00000000",
+      baseAmount: "20.00000000",
       discountAmount: "0.00000000",
-      finalAmount: "16.00000000",
+      finalAmount: "20.00000000",
       promotionType: "NONE",
     });
     expect(await counts()).toMatchObject({
@@ -317,15 +317,15 @@ describe("Day 17 Commerce persistence against PostgreSQL", () => {
 
     expect(result).toMatchObject({
       status: "AWAITING_PAYMENT",
-      discountAmount: "4.00000000",
-      finalAmount: "12.00000000",
+      discountAmount: "5.00000000",
+      finalAmount: "15.00000000",
     });
     expect(coupon.rows[0]).toMatchObject({ usage_count: "1", version: "1" });
     expect(redemption.rows[0]?.coupon_snapshot).toMatchObject({
       couponId,
       codeNormalized: "WELCOME100",
-      baseAmount: "16.00000000",
-      finalAmount: "12.00000000",
+      baseAmount: "20.00000000",
+      finalAmount: "15.00000000",
     });
     expect(await counts()).toMatchObject({
       coupon_redemptions: 1,
@@ -466,9 +466,9 @@ describe("Day 17 Commerce persistence against PostgreSQL", () => {
     expect(result).toMatchObject({
       status: "AWAITING_PAYMENT",
       quantity: 3,
-      unitBaseAmount: "16.00000000",
-      totalBaseAmount: "48.00000000",
-      totalFinalAmount: "48.00000000",
+      unitBaseAmount: "20.00000000",
+      totalBaseAmount: "60.00000000",
+      totalFinalAmount: "60.00000000",
     });
     expect(result.orders).toHaveLength(3);
     expect(new Set(result.orders.map((order) => order.publicOrderId)).size).toBe(3);
@@ -726,7 +726,7 @@ describe("Day 17 Commerce persistence against PostgreSQL", () => {
       status: "AWAITING_PAYMENT",
       promotionType: "AFFILIATE",
       discountAmount: "0.00000000",
-      finalAmount: "16.00000000",
+      finalAmount: "20.00000000",
     });
     expect(profile.rows[0]?.qualifying_purchase_count_projection).toBe("0");
     expect(await counts()).toMatchObject({

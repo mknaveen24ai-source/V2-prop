@@ -50,7 +50,7 @@ describe("Day 57 product and bundle administration against PostgreSQL", () => {
 
   it("reads canonical models and publishes audited versioned rules without rewriting purchase snapshots", async () => {
     const before = await products.list();
-    expect(before.models).toHaveLength(24);
+    expect(before.models).toHaveLength(25);
     const current = before.models.find((model) => model.id === modelId);
     expect(current).toBeDefined();
     expect(current!.products).toHaveLength(2);
@@ -210,6 +210,26 @@ describe("Day 57 product and bundle administration against PostgreSQL", () => {
       [modelId, originalRuleId],
     );
     expect(snapshots.rows[0]?.count).toBe(2);
+  });
+
+  it("keeps the six current products fixed and historical models identifiable", async () => {
+    const models = (await products.list()).models;
+    const current = models.filter((model) => model.status === "ACTIVE");
+    expect(current).toHaveLength(1);
+    expect(current[0]?.code).toBe("PIPZORA_ONE_STEP");
+    expect(current[0]?.products).toHaveLength(6);
+    await expect(
+      products.publish(
+        current[0]!.id,
+        {
+          expectedRuleVersion: 1,
+          reason: "Attempt incompatible edit",
+          patch: { dailyLossPercent: "3.00000000" },
+        },
+        ADMIN_ID,
+        new Date(),
+      ),
+    ).rejects.toThrow("ONE_STEP_RULES_FIXED");
   });
 
   it("can read the empty bundle register without inventing orders", async () => {

@@ -1,17 +1,10 @@
 11 — Challenge Rules
 
-> [!WARNING]
-> ## CANONICAL PRODUCT RESET — SUPERSEDED NOTICE
-> **Status: LEGACY / SUPERSEDED SPECIFICATION**
-> The challenge catalogue, account sizes ($1K–$512K), linear pricing ($1/1K), paid challenge resets, and scalping holding restrictions documented below represent the legacy pre-reset platform specification.
->
-> **Authoritative Canonical Replacement:**
-> - **[44-PIPZORA-LABS-PRODUCT-CONTRACT.md](file:///home/prime24/prop firm/docs/44-PIPZORA-LABS-PRODUCT-CONTRACT.md):** Defines the canonical **24 Challenge Models**, $5K and $10K account sizes, universal pricing ($10 / $15), universal trailing drawdown lock, and the Universal Pipzora Funded standard.
-> - **[45-CHALLENGE-RISK-QUALIFICATION-CONTRACT.md](file:///home/prime24/prop firm/docs/45-CHALLENGE-RISK-QUALIFICATION-CONTRACT.md):** Defines closed-balance trailing daily loss, fully trailing overall drawdown, equity breach rules, model-specific green days/profitable days, and qualification auto-close.
-> - **[46-INVENTORY-AVAILABILITY-CONTRACT.md](file:///home/prime24/prop firm/docs/46-INVENTORY-AVAILABILITY-CONTRACT.md):** Defines model/size inventory windows and atomic reservations.
-> - **[47-BUNDLE-CHECKOUT-ORDER-CONTRACT.md](file:///home/prime24/prop firm/docs/47-BUNDLE-CHECKOUT-ORDER-CONTRACT.md):** Defines multi-account bundle checkout and 1:N order fulfillment.
-> - **[48-ADMIN-PRODUCT-CONFIGURATION-CONTRACT.md](file:///home/prime24/prop firm/docs/48-ADMIN-PRODUCT-CONFIGURATION-CONTRACT.md):** Defines mutable admin rules and audit history.
-> - **[49-PRODUCT-RESET-MIGRATION-IMPACT-MAP.md](file:///home/prime24/prop firm/docs/49-PRODUCT-RESET-MIGRATION-IMPACT-MAP.md):** Documents exact repository deltas and migration requirements.
+Current new-sale authority: [P0-002A](P0-002A-BUSINESS-MODEL.md). Historical-only examples do not define purchasable products.
+
+> Current product authority: [P0-002A](P0-002A-BUSINESS-MODEL.md).
+> ONE STEP ONLY; historical contracts retain their original model rules.
+
 
 Project: PropFirm V2
 Domain: Challenge lifecycle, rules, risk, eligibility, review and reset
@@ -44,124 +37,41 @@ new trading restrictions
 
 2. Supported Challenge Models
 
-Supported:
+ONE STEP ONLY. New purchases offer exactly six products:
 
-1-Step
-2-Step
-3-Step
+| Account size | Price (USD) |
+| --- | ---: |
+| $5,000 | $10 |
+| $10,000 | $20 |
+| $25,000 | $50 |
+| $50,000 | $100 |
+| $100,000 | $200 |
+| $200,000 | $400 |
 
-Not supported at launch:
+One evaluation has a 12% profit target, 2% daily DD with an EOD closed-balance/broker-day reference
+at 00:00 UTC, 4% TRAILING maximum DD with NO LOCK, and a 50% consistency completion gate.
+Funded accounts have 2% daily DD at 00:00 UTC and 2% STATIC maximum DD from the funded starting
+balance (approved scaling baseline for historical scaling contracts). No challenge profit target
+applies after funding. Existing funded architecture has no ongoing consistency rule.
 
-Instant Funding
-
-Rule:
-
-CH-001
 
 3. Supported Account Sizes
 
-Launch sizes:
+Use the six fixed products and exact current rules in [P0-002A](P0-002A-BUSINESS-MODEL.md).
 
-Account Size
-
-Base Price
-
-$1,000
-
-$1
-
-$2,000
-
-$2
-
-$4,000
-
-$4
-
-$8,000
-
-$8
-
-$16,000
-
-$16
-
-$32,000
-
-$32
-
-$64,000
-
-$64
-
-$128,000
-
-$128
-
-$256,000
-
-$256
-
-$512,000
-
-$512
-
-Pricing rule:
-
-$1 per $1,000 account size
-
-Same base price for:
-
-1-Step
-2-Step
-3-Step
-
-Rule:
-
-CH-002
-CH-003
 
 4. Profit Targets
 
-1-Step
-
-Phase 1 = 15%
-
-2-Step
-
-Phase 1 = 7.5%
-Phase 2 = 7.5%
-
-3-Step
-
-Phase 1 = 6%
-Phase 2 = 6%
-Phase 3 = 6%
-
-Rule:
-
-CH-004
+ONE STEP ONLY. One evaluation target = 12%; equality qualifies on realized net profit. Historical targets remain under their purchased contracts.
 
 5. Challenge Risk Summary
 
-Current Challenge profile:
+Current new-sale rules are defined in [P0-002A](P0-002A-BUSINESS-MODEL.md).
 
-Daily Loss               2%
-Maximum Drawdown          4% trailing highest settled Balance
-Consistency               <=20%
-Scalping Contribution     <=20% for completion
-Phase Duration            30 days
-Open Positions            max 10
-High-Impact News          T-5m through T+5m
-EA/Bots                    prohibited
-Copy Trading              prohibited
-Hedging                   prohibited
-Weekend Holding           allowed
-Overnight Holding         allowed
-SL                         optional
-TP                         optional
+Use the six fixed products and exact current rules in [P0-002A](P0-002A-BUSINESS-MODEL.md).
 
-6. Challenge Account Identity
+
+6. Challenge Account Identity (Historical contracts only)
 
 Each challenge phase receives its own public trading account ID.
 
@@ -177,7 +87,7 @@ Rule:
 
 ID-003
 
-8. 2-Step Account IDs
+8. 2-Step Account IDs (Historical contracts only)
 
 Phase 1:
 
@@ -191,7 +101,7 @@ Rule:
 
 ID-004
 
-9. 3-Step Account IDs
+9. 3-Step Account IDs (Historical contracts only)
 
 3S1P000001
 3S2P000001
@@ -201,7 +111,7 @@ Rule:
 
 ID-005
 
-10. Separate Phase Account
+10. Separate Phase Account (Historical contracts only)
 
 Each phase is a new TradingAccount.
 
@@ -368,7 +278,7 @@ do not activate
 
 Retry safely/idempotently.
 
-20. Phase Timer
+20. Phase Timer (Historical contracts only)
 
 Each phase:
 
@@ -383,7 +293,7 @@ At activation:
 startedAt = authoritative server timestamp
 deadlineAt = startedAt + 30 days
 
-21. Phase Timer Starts Per Phase
+21. Phase Timer Starts Per Phase (Historical contracts only)
 
 Phase 2/3 does not reuse Phase 1 start date.
 
@@ -392,7 +302,7 @@ Each newly approved phase receives:
 new startedAt
 new deadlineAt
 
-22. Phase Timer After Reset
+22. Phase Timer After Reset (Historical contracts only)
 
 A reset creates:
 
@@ -515,7 +425,7 @@ RISK-CH-DL-001
 
 At:
 
-00:00 broker/MT5 server time
+00:00 UTC
 
 not:
 
@@ -530,7 +440,7 @@ At broker day rollover:
 
 DailyReference
 =
-max(EOD Balance, EOD Equity)
+EOD closed balance (new one-step mode)
 
 Rule:
 
@@ -625,17 +535,13 @@ BAL-005
 
 At next broker reset:
 
-max(EOD Balance, EOD Equity)
+EOD closed balance (new one-step mode)
 
 naturally captures the adjusted state.
 
 43. Broker DST
 
-Broker/MT5 server DST behavior is authoritative.
-
-Do not hardcode:
-
-broker midnight = permanent UTC offset
+New one-step broker-day risk uses the UTC calendar with no DST shift. Historical configured calendar infrastructure remains available.
 
 Rule:
 
@@ -808,12 +714,8 @@ Do not substitute UI floating P&L unless the authoritative formula specifically 
 
 59. Consistency Threshold
 
-<=20%
-
-Rule:
-
-CONS-001
-CONS-003
+Threshold: 50%. Formula: best profitable broker day / total net profit × 100, using exact realized net P&L.
+Equality passes. Above 50% holds completion; it does not itself breach or fail the account.
 
 60. Consistency Formula
 
@@ -862,7 +764,7 @@ For explanation:
 
 RequiredTotalProfit
 =
-HighestProfitableDay / 0.20
+HighestProfitableDay / 0.50
 
 Rule:
 
@@ -879,19 +781,19 @@ Then:
 
 1,000 / 4,000 = 25%
 
-Not compliant.
+Compliant under the 50% one-step threshold.
 
 Required total:
 
-1,000 / 0.20
+1,000 / 0.50
 =
-$5,000
+$2,000
 
 66. Target Reached but Consistency Fails
 
 If target reached while:
 
-Consistency >20%
+consistency >50%
 
 then:
 
@@ -910,7 +812,7 @@ Additional profitable trading may increase Total Net Profit and reduce the ratio
 
 When:
 
-Consistency <=20%
+consistency <=50%
 
 that completion blocker clears.
 
@@ -947,7 +849,7 @@ Rule:
 
 SCALP-002
 
-71. Scalping Completion Threshold
+71. Scalping Completion Threshold (Historical completion contract)
 
 Required:
 
@@ -957,19 +859,19 @@ Rule:
 
 SCALP-005
 
-72. Scalping Is a Completion Gate
+72. Scalping Is a Completion Gate (Historical completion contract)
 
 Scalping contribution is not a warning counter.
 
 It is evaluated as a completion condition.
 
-73. Target Reached but Scalping >20%
+Historical scalping contract only: 73. Target Reached but Scalping >20%
 
 If:
 
 target reached
 AND
-ScalpingContribution >20%
+Historical scalping contract only: ScalpingContribution >20%
 
 then:
 
@@ -982,7 +884,7 @@ Rule:
 
 SCALP-006
 
-74. Scalping Dilution
+74. Scalping Dilution (Historical completion contract)
 
 Trader may continue trading.
 
@@ -1013,7 +915,7 @@ SCALP-008
 
 This is explicitly obsolete.
 
-76. Scalping Example
+76. Scalping Example (Historical completion contract)
 
 Current:
 
@@ -1541,8 +1443,8 @@ Challenge phase can become numerically eligible only when all applicable conditi
 At minimum:
 
 profit target reached
-consistency <=20%
-scalping contribution <=20%
+consistency <=50%
+Historical scalping contract only: scalping contribution <=20%
 no terminal breach
 not expired
 
@@ -1747,7 +1649,7 @@ Do not invent hidden failure categories.
 
 140. Consistency Is Not Failure
 
-Consistency >20%
+consistency >50%
 
 at target:
 
@@ -1755,9 +1657,9 @@ completion hold
 
 not failure.
 
-141. Scalping Contribution Is Not Failure
+141. Scalping Contribution Is Not Failure (Historical completion contract)
 
-ScalpingContribution >20%
+Historical scalping contract only: ScalpingContribution >20%
 
 at target:
 
@@ -1906,14 +1808,14 @@ Exclude:
 - technical compensation
 - non-trading balance adjustment
 
-153. Reset Price — ResetPnl <=0
+153. Reset Price — ResetPnl <=0 (Historical contracts only)
 
 Base Challenge Price
 
 Rule:
 RESET-CH-003
 
-154. Reset Price — ResetPnl >0
+154. Reset Price — ResetPnl >0 (Historical contracts only)
 
 Phase 1 → 10 × Base Price
 Phase 2 → 20 × Base Price
@@ -1922,7 +1824,7 @@ Phase 3 → 30 × Base Price
 Rule:
 RESET-CH-004
 
-155. Reset Examples
+155. Reset Examples (Historical contracts only)
 
 Base price:
 
@@ -2209,9 +2111,9 @@ No prior crossing observation is required.
 
 If target reached and:
 
-Consistency >20%
+consistency >50%
 or
-ScalpingContribution >20%
+Historical scalping contract only: ScalpingContribution >20%
 
 restore:
 
@@ -2273,8 +2175,8 @@ reset availability
 
 Example:
 
-Target                  7.5%
-Current Net Profit      6.8%
+Target                  12%
+Current Net Profit      11.8%
 Status                  NOT_REACHED
 
 186. Challenge Progress — Consistency
@@ -2282,10 +2184,10 @@ Status                  NOT_REACHED
 Example:
 
 Current                 18.2%
-Required                <=20%
+Required                <=50%
 Status                  COMPLIANT
 
-187. Challenge Progress — Scalping
+187. Challenge Progress — Scalping (Historical completion contract)
 
 Example:
 
@@ -2505,13 +2407,13 @@ PENDING_ADMIN_REVIEW
 
 ACTIVE
 
-Target + Consistency >20%
+Target + consistency >50%
 
 ACTIVE / completion hold
 
 ACTIVE
 
-Target + Scalping >20%
+Historical scalping contract only: Target + Scalping >20%
 
 ACTIVE / completion hold
 
@@ -2582,7 +2484,7 @@ else if deadlineReached:
 else if !profitTargetReached:
     stayActive()
 
-else if consistencyPct > 20:
+else if consistencyPct > 50%:
     stayActive(CONSISTENCY_HOLD)
 
 else if scalpingPct > 20:
@@ -2621,7 +2523,7 @@ if firstBrokerDayBeforeReset:
     DailyReference = StartingBalance
 
 else at broker rollover:
-    DailyReference = max(EOD Balance, EOD Equity)
+    DailyReference = EOD closed balance (new one-step mode)
 
 DailyFloor = DailyReference × 0.98
 
@@ -2647,9 +2549,9 @@ if TotalNetProfit <=0:
     compliant = false
 else:
     pct = HighestProfitableDay / TotalNetProfit ×100
-    compliant = pct <=20
+    compliant = pct <=50
 
-208. Canonical Scalping Logic
+208. Canonical Scalping Logic (Historical completion contract)
 
 duration <5m
 → classify as scalping
@@ -2719,16 +2621,16 @@ restart preserves high
 213. Consistency Tests
 
 TotalNetProfit <=0
-exact 20%
-below 20%
-above 20%
+exact 50%
+below 50%
+above 50%
 losing day
 new highest profitable day
-target reached while >20%
+target reached while >50%
 continued trading
-later dilution to <=20%
+later dilution to <=50%
 
-214. Scalping Tests
+214. Scalping Tests (Historical completion contract)
 
 4m59.999s = scalping
 5m exactly = non-scalping
@@ -2858,19 +2760,8 @@ many simultaneous challenge reviews
 
 224. Acceptance Criteria — Product
 
-Complete when:
+Use the six fixed products and exact current rules in [P0-002A](P0-002A-BUSINESS-MODEL.md).
 
-all 1/2/3-Step targets are correct;
-
-all supported sizes are correct;
-
-pricing is correct;
-
-every phase gets correct public ID;
-
-resets use correct suffix;
-
-no Instant Funding exists.
 
 225. Acceptance Criteria — Daily Risk
 
@@ -2878,7 +2769,7 @@ Complete when:
 
 Day-1 DailyReference exists immediately;
 
-broker rollover uses max(EOD Balance, EOD Equity);
+broker rollover uses EOD closed balance (new one-step mode);
 
 DailyFloor is exactly 2% below reference;
 
@@ -2912,15 +2803,15 @@ broker-day realized net P&L is used;
 
 formula is correct;
 
-exact 20% passes;
+exact 50% passes;
 
-target + >20% is completion hold;
+target + >50% is completion hold;
 
 no auto-fail;
 
 trader can dilute ratio.
 
-228. Acceptance Criteria — Scalping
+228. Acceptance Criteria — Scalping (Historical completion contract)
 
 Complete when:
 
@@ -3126,8 +3017,7 @@ rule snapshot and authoritative starting Balance using Decimal arithmetic: Daily
 trailing maximum drawdown is 4%, and exact floor equality is a breach.
 
 Normal broker-day rollover is append-once and uses authoritative boundary evidence:
-`DailyReference = max(EOD Balance, EOD Equity)`. It follows an explicitly configured broker
-calendar with no timezone default. Replays with identical evidence are idempotent; changed evidence
+`DailyReference = EOD closed balance (new one-step mode)`. New one-step contracts use the UTC calendar; historical configured calendar infrastructure remains available. Replays with identical evidence are idempotent; changed evidence
 conflicts, and missing historical boundary evidence fails closed instead of substituting current
 Balance. Stale or unreconciled pricing cannot create a new price-dependent breach.
 
@@ -3153,7 +3043,7 @@ is the source for total net profit and highest profitable day. Each partial clos
 position's original opening timestamp and its own execution timestamp and signed realized slice.
 
 Target authority is the persisted phase `profit_target_pct` applied to the starting balance. A
-target-reached attempt stays ACTIVE while consistency or scalping exceeds 20%; exact 20% is
+target-reached attempt stays ACTIVE while consistency exceeds its configured threshold (50% for new one-step products); historical scalping gates retain their original threshold. Equality is
 compliant. Percentage projections use PostgreSQL-compatible rounding at the canonical eight-decimal
 scale before persistence and gate evaluation. Undefined percentages never silently pass. One news
 warning is review evidence and does not numerically block completion.

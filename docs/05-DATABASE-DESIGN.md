@@ -1,5 +1,7 @@
 05 — Database Design
 
+Current new-sale authority: [P0-002A](P0-002A-BUSINESS-MODEL.md). Historical-only examples do not define purchasable products.
+
 Database: PostgreSQL
 ORM / Schema Tooling: Drizzle ORM + Drizzle migrations
 Critical SQL: pg / explicit parameterized SQL is allowed and expected for transactions, locking, concurrency-sensitive financial paths and performance-critical queries
@@ -1807,7 +1809,7 @@ This row must exist before account becomes safely tradeable.
 
 At broker 00:00:
 
-daily_reference = max(EOD Balance, EOD Equity)
+daily_reference = EOD closed balance (new one-step mode)
 daily_floor = daily_reference × 0.98
 reference_source = EOD_MAX
 
@@ -2262,7 +2264,7 @@ There is no `funded_resets.payment_id`. `payments.funded_reset_id` owns the one-
 reset request can exist first without an insertion cycle. Status remains open TEXT; application
 transactions enforce Non-Scaling eligibility and instance ownership.
 
-145. Funded Reset Price
+145. Funded Reset Price (Historical contracts only)
 
 Server computes:
 
@@ -5044,7 +5046,7 @@ one reset/day
 challenge highest balance never decreases normally
 funded static reference unchanged by normal payout
 breach claimed once
-scalping >20% does not itself create a scalping breach
+Historical scalping contract only: scalping >20% does not itself create a scalping breach
 scaling target uses Equity
 
 368. Auth Invariants

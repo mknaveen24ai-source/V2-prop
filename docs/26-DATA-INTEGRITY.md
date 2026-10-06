@@ -1,4 +1,6 @@
 26 — Data Integrity
+
+Current new-sale authority: [P0-002A](P0-002A-BUSINESS-MODEL.md). Historical-only examples do not define purchasable products.
 Project: PropFirm V2
 Status: Canonical system consistency, concurrency, idempotency and reconciliation specification
 Primary Durable Authority: PostgreSQL
@@ -524,14 +526,14 @@ A Challenge owns the correct number/order of phases for its model.
 51. 1-Step Integrity
 Exactly one Challenge phase lineage.
 
-52. 2-Step Integrity
+52. 2-Step Integrity (Historical contracts only)
 Exactly:
 
 Phase 1
 Phase 2
 with no duplicate phase number.
 
-53. 3-Step Integrity
+53. 3-Step Integrity (Historical contracts only)
 Exactly:
 
 Phase 1
@@ -591,7 +593,7 @@ Database/state uniqueness prevents double midnight reset.
 64. Daily Reset Reference
 At broker midnight:
 
-DailyReference = max(EOD Balance, EOD Equity)
+DailyReference = EOD closed balance (new one-step mode)
 65. Midnight Race
 Trade settlement and daily reset around broker midnight must use authoritative timestamps/trading-day assignment.
 
@@ -702,8 +704,7 @@ migrations and 48 application tables.
 A funded lineage exists only after final Challenge approval and KYC approval; one source Challenge
 can own only one funded lineage. Mode is nullable current state on `funded_accounts` and one-time
 selection evidence on `funded_mode_selections`. Funded TradingAccount lifecycle instances are
-explicit and unique. Existing `drawdown_states` supplies STATIC 2% funded risk state; funded daily
-loss persistence is not introduced.
+explicit and unique. Existing `drawdown_states` supplies STATIC 2% funded risk state; historical funded contracts retain their daily-rule configuration. New one-step funded accounts persist 2% daily risk in `daily_risk_states`, with 00:00 UTC EOD closed-balance rollover.
 
 `scaling_progress` exclusively owns current scale level, baseline, generation number and the PAID
 qualifying-payout count toward the next pre-final review. Generations and positive sequential cycles

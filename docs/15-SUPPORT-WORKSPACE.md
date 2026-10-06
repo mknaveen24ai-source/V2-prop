@@ -1,5 +1,7 @@
 15 — Support Workspace
 
+Current product/risk authority: [P0-002A](P0-002A-BUSINESS-MODEL.md). New sales have one evaluation; retained multi-phase and scalping-hold examples describe historical contracts only.
+
 Application: apps/support
 Audience: Support Agents and authorized Support Supervisors
 Authentication: Separate Support authentication/session surface
@@ -1375,7 +1377,7 @@ Show:
 Highest Profitable Day
 Total Net Profit
 Current %
-Required <=20%
+Required <=50%
 Required Total Profit
 
 Support should use server values, not recalculate manually.
@@ -1388,7 +1390,7 @@ Current rule:
 
 At target eligibility:
 
-scalping profit contribution >20%
+Historical scalping contract only: scalping profit contribution >20%
 → completion hold
 → trader continues
 → no automatic scalping-only failure
@@ -2951,7 +2953,7 @@ Support should use exact server facts and product terminology.
 
 Example:
 
-"Your phase is still active because the scalping-profit contribution is above the 20% completion limit."
+Historical scalping contract only: "Your phase is still active because the scalping-profit contribution is above the 20% completion limit."
 
 not:
 

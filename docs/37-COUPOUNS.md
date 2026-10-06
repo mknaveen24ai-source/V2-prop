@@ -167,9 +167,7 @@ final amount
 
 Admin may restrict to:
 
-1-Step
-2-Step
-3-Step
+ONE STEP ONLY (historical types remain readable)
 
 or a configured subset.
 

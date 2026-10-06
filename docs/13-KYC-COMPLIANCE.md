@@ -1,3 +1,5 @@
+Current product authority: [P0-002A](P0-002A-BUSINESS-MODEL.md). New purchases have one evaluation; multi-phase examples below concern historical contracts only.
+
 13 — KYC & Compliance
 
 Project: PropFirm V2

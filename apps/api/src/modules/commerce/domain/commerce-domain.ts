@@ -1,20 +1,7 @@
 import type { ErrorCode } from "@propfirm/contracts/errors";
 
 export const COMMERCE_CHALLENGE_TYPES = ["ONE_STEP", "TWO_STEP", "THREE_STEP"] as const;
-export const CANONICAL_ACCOUNT_SIZES = [
-  "1000.00000000",
-  "2000.00000000",
-  "4000.00000000",
-  "5000.00000000",
-  "8000.00000000",
-  "10000.00000000",
-  "16000.00000000",
-  "32000.00000000",
-  "64000.00000000",
-  "128000.00000000",
-  "256000.00000000",
-  "512000.00000000",
-] as const;
+export { PIPZORA_ACCOUNT_SIZES as CANONICAL_ACCOUNT_SIZES } from "@propfirm/shared/challenge-products";
 
 export type CommerceChallengeType = (typeof COMMERCE_CHALLENGE_TYPES)[number];
 export type PromotionType = "NONE" | "COUPON" | "AFFILIATE";

@@ -250,3 +250,27 @@ describe("Scaling review policy", () => {
     expect(decisions).toHaveLength(4);
   });
 });
+
+describe("one-step funded snapshot", () => {
+  it("enables UTC EOD daily 2% without a target, consistency or trailing maximum", () => {
+    const snapshot = buildFundedRuleSnapshot({
+      mode: "UNIVERSAL",
+      referenceBaseline: "100000",
+      dailyLossEnabled: true,
+    });
+    expect(snapshot).toMatchObject({
+      dailyLossPercent: "2.00000000",
+      dailyReferenceMode: "EOD_CLOSED_BALANCE",
+      brokerTimeZone: "UTC",
+      staticDrawdownFloor: "98000.00000000",
+      profitTarget: null,
+      consistencyRule: null,
+      trailingLossRule: null,
+    });
+  });
+  it("retains historical snapshots without introducing daily risk", () => {
+    const snapshot = buildFundedRuleSnapshot({ mode: "UNIVERSAL", referenceBaseline: "100000" });
+    expect(snapshot).not.toHaveProperty("dailyLossPercent");
+    expect(snapshot).toMatchObject({ dailyLossRule: null, staticDrawdownFloor: "98000.00000000" });
+  });
+});

@@ -22,6 +22,9 @@ import {
   evaluateChallengeRisk,
   type ChallengeBreachEvaluation,
 } from "../domain/index.js";
+import { PostgresPositionClosePersistence } from "../../orders/infrastructure/postgres-position-close-persistence.js";
+import { DrizzleChallengeSettledExecutionMetrics } from "../../challenge-rules/infrastructure/drizzle-settled-execution-metrics.js";
+import { DrizzleFundedStaticRiskPersistence } from "./drizzle-funded-static-risk-persistence.js";
 import { DrizzleChallengeRiskPersistence } from "./drizzle-challenge-risk-persistence.js";
 
 const USER_ID = "50000000-0000-4000-8000-000000000001";
@@ -332,6 +335,33 @@ describe("Drizzle Challenge risk persistence against PostgreSQL", () => {
       }),
     );
     expect(lower.drawdown).toEqual(raised.drawdown);
+    const higher = await rollover.execute({
+      tradingAccountId: seeded.tradingAccountId,
+      newBrokerTradingDay: "2026-09-02",
+      dailyLossPercent: "2",
+      ruleSnapshotVersion: 1,
+      boundarySnapshot: {
+        eodBalance: "120000",
+        eodEquity: "130000",
+        boundaryTimestamp: new Date("2026-09-02T00:00:00.000Z"),
+      },
+    });
+    expect(higher.drawdown).toMatchObject({
+      highestBalance: "120000.00000000",
+      currentFloor: "115200.00000000",
+    });
+    const declined = await rollover.execute({
+      tradingAccountId: seeded.tradingAccountId,
+      newBrokerTradingDay: "2026-09-03",
+      dailyLossPercent: "2",
+      ruleSnapshotVersion: 1,
+      boundarySnapshot: {
+        eodBalance: "118000",
+        eodEquity: "118000",
+        boundaryTimestamp: new Date("2026-09-03T00:00:00.000Z"),
+      },
+    });
+    expect(declined.drawdown).toEqual(higher.drawdown);
   });
 
   it("serializes concurrent EOD boundaries without a lost or downward overall high", async () => {
@@ -542,5 +572,210 @@ describe("Drizzle Challenge risk persistence against PostgreSQL", () => {
       CHALLENGE_MAX_DRAWDOWN_RULE_ID,
     ]);
     expect(claimed.breach.ruleType).toBe("CHALLENGE_MULTIPLE_TERMINAL_RISK");
+  });
+  describe("one-step funded risk persistence", () => {
+    async function seedFunded() {
+      const challenge = await seedLifecycle("FUNDED-SOURCE");
+      const accountId = randomUUID(),
+        fundedId = randomUUID();
+      await testDatabase.client.query(
+        `INSERT INTO funded_accounts (id,user_id,source_challenge_id,public_account_id,public_number,mode,original_funded_size,current_funded_size,status,created_at,updated_at) VALUES ($1,$2,$3,$4,910001,'UNIVERSAL',100000,100000,'ACTIVE',$5,$5)`,
+        [fundedId, USER_ID, challenge.challengeId, `FUNDED-${fundedId}`, STARTED_AT],
+      );
+      await testDatabase.client.query(
+        `INSERT INTO trading_accounts (id,user_id,public_account_id,purpose,currency,starting_balance,balance,equity_snapshot,floating_pnl_snapshot,realized_pnl_snapshot,used_margin_snapshot,status,rule_snapshot,rule_snapshot_version,created_at,updated_at,version) VALUES ($1,$2,$3,'FUNDED','USD',100000,100000,100000,0,0,0,'ACTIVE',$4::jsonb,1,$5,$5,0)`,
+        [
+          accountId,
+          USER_ID,
+          `FUNDED-TRADE-${accountId}`,
+          JSON.stringify({
+            dailyLossPercent: "2.00000000",
+            dailyReferenceMode: "EOD_CLOSED_BALANCE",
+            brokerTimeZone: "UTC",
+          }),
+          STARTED_AT,
+        ],
+      );
+      await testDatabase.client.query(
+        `INSERT INTO funded_account_instances (id,funded_account_id,trading_account_id,instance_number,status,started_at) VALUES ($1,$2,$3,1,'ACTIVE',$4)`,
+        [randomUUID(), fundedId, accountId, STARTED_AT],
+      );
+      await testDatabase.client.query(
+        `INSERT INTO drawdown_states (trading_account_id,drawdown_type,reference_balance,current_floor,rule_percent,updated_at,version) VALUES ($1,'STATIC',100000,98000,2,$2,0)`,
+        [accountId, STARTED_AT],
+      );
+      return {
+        accountId,
+        fundedId,
+        persistence: new DrizzleFundedStaticRiskPersistence(testDatabase.client),
+      };
+    }
+    it("captures 2% UTC EOD daily risk once without moving the static floor after profits", async () => {
+      const seeded = await seedFunded();
+      const input = {
+        tradingAccountId: seeded.accountId,
+        brokerTradingDay: "2026-08-31",
+        referenceBalance: "110000",
+        referenceEquity: "120000",
+        ruleSnapshotVersion: 1,
+        capturedAt: new Date("2026-08-31T00:00:00Z"),
+      };
+      const [first, replay] = await Promise.all([
+        seeded.persistence.rollover(input),
+        seeded.persistence.rollover(input),
+      ]);
+      expect(first).toEqual(replay);
+      expect(first).toMatchObject({
+        dailyReference: "110000.00000000",
+        dailyFloor: "107800.00000000",
+      });
+      const floor = await testDatabase.client.query<{ current_floor: string }>(
+        "SELECT current_floor FROM drawdown_states WHERE trading_account_id=$1",
+        [seeded.accountId],
+      );
+      expect(floor.rows[0]?.current_floor).toBe("98000.00000000");
+      await expect(
+        seeded.persistence.rollover({
+          ...input,
+          brokerTradingDay: "2026-09-01",
+          capturedAt: new Date("2026-09-01T00:00:01Z"),
+        }),
+      ).rejects.toThrow("FUNDED_DAILY_BOUNDARY_INVALID");
+    });
+
+    it("refuses failure with open funded exposure, settles liquidation once, then finalizes", async () => {
+      const seeded = await seedFunded(),
+        positionId = randomUUID();
+      await testDatabase.client.query(
+        `INSERT INTO positions (id,trading_account_id,symbol,side,initial_volume,open_volume,entry_price,opened_at,status,version) VALUES ($1,$2,'EURUSD','BUY',1,1,1.1,$3,'OPEN',0)`,
+        [positionId, seeded.accountId, STARTED_AT],
+      );
+      await testDatabase.client.query(
+        `INSERT INTO trade_executions (id,trading_account_id,position_id,execution_type,symbol,side,volume,spread_markup_points,slippage_points,execution_price,commission,swap,executed_at,created_at,required_margin) VALUES ($1,$2,$3,'OPEN','EURUSD','BUY',1,0,0,1.1,2,0,$4,$4,1000)`,
+        [randomUUID(), seeded.accountId, positionId, STARTED_AT],
+      );
+      const breach = await seeded.persistence.claim({
+        riskBreachId: randomUUID(),
+        tradingAccountId: seeded.accountId,
+        lifecycleVersion: 0n,
+        ruleSnapshotVersion: 1,
+        observedEquity: "98000",
+        staticFloor: "98000",
+        previousEquity: "100000",
+        evaluationTimestamp: DETECTED_AT,
+        quoteTimestamp: DETECTED_AT,
+      });
+      const proof = {
+        kind: "CHALLENGE_LIQUIDATION_SETTLEMENT_PROOF" as const,
+        riskBreachId: breach.riskBreachId,
+        tradingAccountId: seeded.accountId,
+        liquidationOperationId: `breach-liquidation:${breach.riskBreachId}`,
+        finalBalance: "100000",
+        finalEquity: "100000",
+        finalizedAt: FINALIZED_AT,
+      };
+      await expect(seeded.persistence.finalize(proof)).rejects.toThrow(
+        "FUNDED_LIQUIDATION_INCOMPLETE",
+      );
+      const closes = new PostgresPositionClosePersistence(
+        testDatabase.client,
+        new DrizzleChallengeSettledExecutionMetrics(testDatabase.client, {
+          brokerTradingDay: (instant) => instant.toISOString().slice(0, 10),
+        }),
+      );
+      const input = {
+        accountId: seeded.accountId,
+        positionId,
+        clientCommandId: `breach-liquidation:${breach.riskBreachId}:${positionId}`,
+        executionId: randomUUID(),
+        volume: "1",
+        grossRealizedPnl: "-2000",
+        expectedPositionVersion: 0n,
+        expectedOpenVolume: "1",
+        rawProviderBid: "1.08",
+        rawProviderAsk: "1.0801",
+        effectiveBid: "1.08",
+        effectiveAsk: "1.0801",
+        spreadMarkupPoints: "0",
+        slippagePoints: "0",
+        baseExecutionPrice: "1.08",
+        executionPrice: "1.08",
+        closingCommission: "1",
+        provider: "TEST",
+        providerTimestamp: FINALIZED_AT,
+        executedAt: FINALIZED_AT,
+        reason: "BREACH_LIQUIDATION" as const,
+      };
+      const settled = await closes.close(input);
+      expect(settled).toMatchObject({ balance: "97997.00000000", remainingVolume: "0.00000000" });
+      expect(await closes.close({ ...input, executionId: randomUUID() })).toMatchObject({
+        executionId: settled.executionId,
+        replayed: true,
+      });
+      await expect(
+        seeded.persistence.finalize({
+          ...proof,
+          finalBalance: settled.balance,
+          finalEquity: settled.balance,
+        }),
+      ).resolves.toMatchObject({ status: "FINALIZED" });
+    });
+    it.each(["FUNDED_DAILY_LOSS", "FUNDED_STATIC_MAX_LOSS"] as const)(
+      "claims %s concurrently once at the inclusive floor and finalizes after settlement",
+      async (ruleType) => {
+        const seeded = await seedFunded();
+        const floor = ruleType === "FUNDED_DAILY_LOSS" ? "107800" : "98000";
+        const input = {
+          riskBreachId: randomUUID(),
+          tradingAccountId: seeded.accountId,
+          lifecycleVersion: 0n,
+          ruleSnapshotVersion: 1,
+          ruleType,
+          observedEquity: floor,
+          staticFloor: "98000",
+          dailyFloor: "107800",
+          dailyReference: "110000",
+          previousEquity: "110000",
+          evaluationTimestamp: DETECTED_AT,
+          quoteTimestamp: DETECTED_AT,
+        };
+        await expect(
+          seeded.persistence.claim({
+            ...input,
+            observedEquity: ruleType === "FUNDED_DAILY_LOSS" ? "107800.00000001" : "98000.00000001",
+          }),
+        ).rejects.toThrow("FUNDED_BREACH_EVIDENCE_INVALID");
+        const [first, replay] = await Promise.all([
+          seeded.persistence.claim(input),
+          seeded.persistence.claim({ ...input, riskBreachId: randomUUID() }),
+        ]);
+        expect(first).toEqual(replay);
+        expect(first).toMatchObject({ status: "PROCESSING", ruleType, lifecycleVersion: 1n });
+        expect(await seeded.persistence.findRecoverable()).toHaveLength(1);
+        const proof = {
+          kind: "CHALLENGE_LIQUIDATION_SETTLEMENT_PROOF" as const,
+          riskBreachId: first.riskBreachId,
+          tradingAccountId: seeded.accountId,
+          liquidationOperationId: `breach-liquidation:${first.riskBreachId}`,
+          finalBalance: "100000",
+          finalEquity: "100000",
+          finalizedAt: FINALIZED_AT,
+        };
+        const finalized = await seeded.persistence.finalize(proof);
+        expect(finalized.status).toBe("FINALIZED");
+        expect(await seeded.persistence.finalize(proof)).toEqual(finalized);
+        expect(await seeded.persistence.findRecoverable()).toEqual([]);
+        const failed = await testDatabase.client.query<{ status: string }>(
+          "SELECT status FROM funded_accounts WHERE id=$1",
+          [seeded.fundedId],
+        );
+        expect(failed.rows[0]?.status).toBe("FAILED");
+        const outbox = await testDatabase.client.query<{ count: number }>(
+          "SELECT COUNT(*)::int AS count FROM outbox_messages WHERE event_type='UniversalFundedFailed'",
+          [],
+        );
+        expect(outbox.rows[0]?.count).toBe(1);
+      },
+    );
   });
 });

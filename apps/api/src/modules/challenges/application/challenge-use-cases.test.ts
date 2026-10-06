@@ -356,6 +356,45 @@ describe("Challenge creation application flow", () => {
     },
   );
 
+  it("creates the marked one-step contract with one 12% phase and one bootstrap", async () => {
+    const test = harness("ONE_STEP");
+    const rules = {
+      businessModel: "ONE_STEP_2026_10",
+      phases: [{ phaseNumber: 1, profitTargetPercent: "12.00000000" }],
+    };
+    const result = await test.create.execute({ ...test.spec, ruleSnapshot: rules });
+    expect(result.ruleSnapshot).toEqual(rules);
+    expect(result).toMatchObject({ phaseNumber: 1, attemptNumber: 1 });
+    expect(test.persistence.allocateCalls).toBe(1);
+    expect(test.bootstrapMock).toHaveBeenCalledOnce();
+  });
+  it.each([
+    ["ONE_STEP", []],
+    ["ONE_STEP", [{ phaseNumber: 1, profitTargetPercent: "15.00000000" }]],
+    [
+      "ONE_STEP",
+      [
+        { phaseNumber: 1, profitTargetPercent: "12.00000000" },
+        { phaseNumber: 2, profitTargetPercent: "12.00000000" },
+      ],
+    ],
+    ["TWO_STEP", [{ phaseNumber: 1, profitTargetPercent: "12.00000000" }]],
+    ["THREE_STEP", [{ phaseNumber: 1, profitTargetPercent: "12.00000000" }]],
+  ] as const)(
+    "rejects an incompatible marked purchase %# before allocating any account",
+    async (challengeType, phases) => {
+      const test = harness(challengeType);
+      await expect(
+        test.create.execute({
+          ...test.spec,
+          ruleSnapshot: { businessModel: "ONE_STEP_2026_10", phases },
+        }),
+      ).rejects.toMatchObject({ code: "STATE_CONFLICT" });
+      expect(test.persistence.allocateCalls).toBe(0);
+      expect(test.bootstrapMock).not.toHaveBeenCalled();
+    },
+  );
+
   it("rejects PAYMENT_CONFIRMED without calling persistence", async () => {
     const test = harness();
     await expect(

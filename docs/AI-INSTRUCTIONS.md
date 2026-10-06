@@ -1,5 +1,7 @@
 AI-INSTRUCTIONS.md
 
+Current new-sale authority: [P0-002A](P0-002A-BUSINESS-MODEL.md). Historical-only examples do not define purchasable products.
+
 Project: PropFirm V2
 Audience: Codex, ChatGPT, Gemini, Claude, IDE agents, coding assistants, automated reviewers
 Purpose: Define non-negotiable rules for AI-assisted development of PropFirm V2.
@@ -362,52 +364,37 @@ Do not allow temporary negative margin.
 
 22. Challenge Models
 
-Supported:
+ONE STEP ONLY. New purchases offer exactly six products:
 
-1-Step
-2-Step
-3-Step
+| Account size | Price (USD) |
+| --- | ---: |
+| $5,000 | $10 |
+| $10,000 | $20 |
+| $25,000 | $50 |
+| $50,000 | $100 |
+| $100,000 | $200 |
+| $200,000 | $400 |
 
-No Instant Funding.
+One evaluation has a 12% profit target, 2% daily DD with an EOD closed-balance/broker-day reference
+at 00:00 UTC, 4% TRAILING maximum DD with NO LOCK, and a 50% consistency completion gate.
+Funded accounts have 2% daily DD at 00:00 UTC and 2% STATIC maximum DD from the funded starting
+balance (approved scaling baseline for historical scaling contracts). No challenge profit target
+applies after funding. Existing funded architecture has no ongoing consistency rule.
+
 
 23. Challenge Sizes
 
-Supported sizes:
+Use the six fixed products and exact current rules in [P0-002A](P0-002A-BUSINESS-MODEL.md).
 
-1K
-2K
-4K
-8K
-16K
-32K
-64K
-128K
-256K
-512K
 
 24. Challenge Pricing
 
-Base price:
+Use the six fixed products and exact current rules in [P0-002A](P0-002A-BUSINESS-MODEL.md).
 
-$1 per $1,000 account size
-
-Applies to all challenge models.
 
 25. Challenge Targets
 
-1-Step:
-15%
-
-2-Step:
-7.5%
-7.5%
-
-3-Step:
-6%
-6%
-6%
-
-Do not derive alternative targets.
+ONE STEP ONLY. One evaluation profit target = 12%. No funded qualification target. Preserve historical snapshots.
 
 26. Challenge Duration
 
@@ -421,25 +408,10 @@ No separate inactivity rule.
 
 27. Challenge Daily Loss
 
-On Day 1 of challenge activation (prior to first 00:00 broker reset):
-Daily Reference = Starting Balance
-Daily Floor = Starting Balance × 98%
-
-This remains until the first broker-server 00:00; afterward at broker/MT5 server 00:00:
-
-Daily Reference
-=
-max(EOD Balance, EOD Equity)
-
-Daily Floor
-=
-Daily Reference × 98%
-
-Breach:
-
-LIVE EQUITY <= Daily Floor
-
-Inclusive.
+New one-step challenge and funded daily DD = 2%. First-day reference = starting balance.
+At 00:00 UTC, capture EOD closed balance as the broker-day reference R; dailyFloor = R × 0.98.
+Keep this reference fixed until the next UTC rollover. Breach when live equity <= dailyFloor.
+Historical daily-reference modes remain under their original model contract.
 
 28. Challenge Maximum Drawdown
 
@@ -465,24 +437,8 @@ It does not stop trailing at starting balance.
 
 29. Consistency
 
-20%
-
-Formula:
-
-Highest Profitable Day
-/
-Total Net Profit
-× 100
-
-Pass:
-
-<= 20%
-
-If profit target is reached while consistency is not compliant:
-
-continue trading
-
-until compliant, failed, or expired.
+Threshold: 50%. Formula: best profitable broker day / total net profit × 100, using exact realized net P&L.
+Equality passes. Above 50% holds completion; it does not itself breach or fail the account.
 
 30. Challenge Review
 
@@ -525,7 +481,7 @@ REJECT EXECUTION
 
 Do not create the position and then repair it.
 
-33. Scalping
+33. Scalping (Historical completion contract)
 
 Classification:
 
@@ -535,7 +491,7 @@ Dilution Gate:
 
 Evaluated when profit target is reached (Phase Completion Review) and during EOD accounting.
 
-If scalping profit contribution > 20% of total net profit, notify the trader and keep the phase active, continuing to trade until the ratio is diluted to <= 20% before phase advancement can be approved.
+Historical scalping contract only: If scalping profit contribution > 20% of total net profit, notify the trader and keep the phase active, continuing to trade until the ratio is diluted to <= 20% before phase advancement can be approved.
 
 There is NO scalping-only account failure.
 
@@ -636,23 +592,10 @@ Do not allow switching later.
 
 39. Funded Risk
 
-Funded:
+Funded accounts have 2% daily DD at 00:00 UTC and 2% STATIC maximum DD from the funded starting
+balance (approved scaling baseline for historical scaling contracts). No challenge profit target
+applies after funding. Existing funded architecture has no ongoing consistency rule.
 
-2% STATIC max drawdown
-
-Non-scaling reference:
-
-original funded starting balance
-
-Scaling reference:
-
-current approved scaling baseline
-
-Breach:
-
-equity <= 98% of reference
-
-Inclusive.
 
 40. Funded Payout — Non-Scaling
 
@@ -1005,7 +948,7 @@ unless country is in admin denylist.
 
 Production availability still requires legal/compliance review.
 
-66. Human Display IDs
+66. Human Display IDs (Historical contracts only)
 
 Canonical formats:
 
@@ -1033,7 +976,7 @@ Challenge reset:
 
 Internal database PK must remain opaque.
 
-67. Display ID Sequences
+67. Display ID Sequences (Historical contracts only)
 
 Use separate number sequences for:
 
@@ -1051,7 +994,7 @@ Do not use MAX(id)+1.
 
 Use transactional/sequence allocation.
 
-68. Challenge Phase Accounts
+68. Challenge Phase Accounts (Historical contracts only)
 
 Each challenge phase gets a separate TradingAccount/public account ID.
 
@@ -1354,7 +1297,7 @@ Non-negotiable rules:
 
 - Certificates: Launch public verification is DISABLED (no public page, API, public_hash, or QR). Numbers formatted CERT-00000001, CERT-00000002... Regenerate requires reason/audit (no fresh reauth); Revoke requires fresh Admin password + fresh TOTP + reason + audit. Retention duration is TBD.
 - Competition Cash Prizes: Real cash prize payout strictly requires KYC APPROVED. DEMO/TEST/SIMULATION never receive real cash prizes. Non-cash rewards do not automatically require KYC unless specified.
-- Funded Risk: FUNDED HAS NO DAILY LOSS LIMIT AT LAUNCH. Funded does not inherit challenge restrictions (10 open positions, scalping, news, EA/bots, copy trading, hedging, consistency, 30-day timer). Uses canonical 2% static max drawdown.
+- Funded Risk: New one-step funded accounts have 2% daily DD at 00:00 UTC. Funded does not inherit challenge restrictions (10 open positions, scalping, news, EA/bots, copy trading, hedging, consistency, 30-day timer). Uses canonical 2% static max drawdown.
 - Swap: Uses explicit immutable ledger event types SWAP_CHARGE and SWAP_CREDIT. Alters balance, participates in net realized trading P&L, appears in dispute evidence. No silent overwrites.
 - Challenge Reset: ResetPnl = net realized trading P&L of the failed ChallengePhaseAttempt after mandatory liquidation/settlement (includes trade P&L, commission, swap). Pricing: ResetPnl <= 0 → base; ResetPnl > 0 → P1: 10× base, P2: 20× base, P3: 30× base.
 - Coupons: PERCENTAGE or FIXED; one per purchase; coupon OR affiliate code, never both; $0 checkout creates challenge immediately with no Plisio invoice / blockchain transaction.

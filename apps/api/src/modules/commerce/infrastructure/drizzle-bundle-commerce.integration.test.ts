@@ -27,13 +27,14 @@ import {
 } from "../application/index.js";
 import { DrizzleActiveChallengeRuleResolver } from "./drizzle-active-challenge-rule-resolver.js";
 import { DrizzleChallengeInventory } from "./drizzle-challenge-inventory.js";
+import { DrizzleCommerceReadPersistence } from "./drizzle-commerce-read-persistence.js";
 import { DrizzleCommercePersistence } from "./drizzle-commerce-persistence.js";
 import { DrizzlePaymentPersistence } from "./drizzle-payment-persistence.js";
 
 const USER_ID = "49000000-0000-4000-8000-000000000001" as UserId;
 const ADMIN_ID = "49000000-0000-4000-8000-000000000002";
-const NOW = new Date("2026-09-20T08:00:00.000Z");
-const LATE = new Date("2026-09-20T08:11:00.000Z");
+const NOW = new Date("2026-10-06T08:00:00.000Z");
+const LATE = new Date("2026-10-06T08:11:00.000Z");
 const migrationsFolder = fileURLToPath(
   new URL("../../../../../../packages/database/src/migrations", import.meta.url),
 );
@@ -53,7 +54,7 @@ class RandomIds implements IdGenerator {
 
 class FixedBrokerDay implements BrokerTradingDayPort {
   forInstant(): Promise<string> {
-    return Promise.resolve("2026-09-20");
+    return Promise.resolve("2026-10-06");
   }
 }
 
@@ -114,10 +115,28 @@ describe("Day 49 mixed bundle checkout and fulfillment", () => {
         ORDER BY account_size,model_id`,
       [],
     );
-    const first = products.rows.find((product) => Number(product.account_size) === 5000);
-    const second = products.rows.find(
-      (product) => Number(product.account_size) === 10000 && product.model_id !== first?.model_id,
+    const publicCatalog = await new DrizzleCommerceReadPersistence(database.client).listProducts();
+    expect(publicCatalog.map((product) => [product.accountSize, product.basePrice])).toEqual([
+      ["5000.00000000", "10.00000000"],
+      ["10000.00000000", "20.00000000"],
+      ["25000.00000000", "50.00000000"],
+      ["50000.00000000", "100.00000000"],
+      ["100000.00000000", "200.00000000"],
+      ["200000.00000000", "400.00000000"],
+    ]);
+    expect(publicCatalog.every((product) => product.challengeType === "ONE_STEP")).toBe(true);
+    const retired = await database.client.query<{ id: string }>(
+      "SELECT id FROM challenge_products WHERE challenge_type='TWO_STEP' LIMIT 1",
+      [],
     );
+    await expect(
+      new DrizzleCommerceReadPersistence(database.client).getProduct(retired.rows[0]!.id),
+    ).rejects.toMatchObject({ code: "CHALLENGE_PRODUCT_NOT_FOUND" });
+    await expect(
+      new DrizzleActiveChallengeRuleResolver(database.client).current(retired.rows[0]!.id),
+    ).rejects.toMatchObject({ code: "CHALLENGE_RULE_CONFIGURATION_INVALID" });
+    const first = products.rows.find((product) => Number(product.account_size) === 5000);
+    const second = products.rows.find((product) => Number(product.account_size) === 10000);
     if (first === undefined || second === undefined) throw new Error("Canonical products missing");
 
     for (const [index, product] of [first, second].entries()) {
@@ -165,7 +184,7 @@ describe("Day 49 mixed bundle checkout and fulfillment", () => {
     });
     expect(created.orders).toHaveLength(1);
     expect(created.orders[0]?.items).toHaveLength(3);
-    expect(created.totalFinalAmount).toBe("35.00000000");
+    expect(created.totalFinalAmount).toBe("40.00000000");
     const lineage = await database.client.query<
       { orders: number; items: number; reserved: number } & Record<string, unknown>
     >(
@@ -253,6 +272,35 @@ describe("Day 49 mixed bundle checkout and fulfillment", () => {
       sold: 3,
       reserved: 0,
     });
+
+    const lineages = await database.client.query<{
+      phases: number;
+      attempts: number;
+      accounts: number;
+      invalid: number;
+    }>(
+      `SELECT
+      (SELECT COUNT(*)::int FROM challenge_phases) AS phases,
+      (SELECT COUNT(*)::int FROM challenge_phase_attempts) AS attempts,
+      (SELECT COUNT(*)::int FROM trading_accounts WHERE purpose='CHALLENGE') AS accounts,
+      (SELECT COUNT(*)::int FROM challenge_phases WHERE phase_number<>1 OR profit_target_pct<>12) AS invalid`,
+      [],
+    );
+    expect(lineages.rows[0]).toEqual({ phases: 3, attempts: 3, accounts: 3, invalid: 0 });
+    const rules = await database.client.query<{ rule_snapshot: Record<string, unknown> }>(
+      "SELECT rule_snapshot FROM trading_accounts WHERE purpose='CHALLENGE'",
+      [],
+    );
+    for (const row of rules.rows)
+      expect(row.rule_snapshot).toMatchObject({
+        businessModel: "ONE_STEP_2026_10",
+        dailyLossPercent: "2.00000000",
+        overallLossPercent: "4.00000000",
+        consistencyPercent: "50.00000000",
+        dailyReferenceMode: "EOD_CLOSED_BALANCE",
+        brokerTimeZone: "UTC",
+        maxDrawdownLock: false,
+      });
 
     const lateCheckout = await checkout.execute({
       userId: USER_ID,

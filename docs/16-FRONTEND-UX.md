@@ -1,19 +1,8 @@
 16 — Frontend UX
 
-> [!IMPORTANT]
-> ## CANONICAL PRODUCT RESET — FRONTEND UX UPDATE
-> **Status: FRONTEND UX BASELINE WITH CANONICAL PRODUCT RESET ADDITIONS**
-> The trader frontend specifications are updated to reflect the Pipzora Labs canonical product reset:
-> - **24-Model Challenge Catalogue:** Replaces legacy 3-card selector; models are grouped into 1-Step, 2-Step, and 3-Step; customer selects Model, Account Size ($5K or $10K), and Quantity. All models are Trailing Drawdown (zero static evaluation options).
-> - **Build Your Bundle UX:** Multi-item cart and checkout interface allowing combinations of up to 10 accounts with atomic reservations and a 10-minute timer.
-> - **Strict Scarcity Badges:** Real inventory badging ("Accounts Available", "Only X Left", "Limited Availability", "Sold Out", "Coming Soon", "Drop Ended") driven purely by actual backend allocation.
-> - **Universal Funded Dashboard:** Displays the 2% static breach floor ($4,900 for 5K, $9,800 for 10K) and weekly payout tier progression (70% &rarr; 80% &rarr; 90% &rarr; 100%).
->
-> **Authoritative Canonical Authority:**
-> - **[44-PIPZORA-LABS-PRODUCT-CONTRACT.md](file:///home/prime24/prop firm/docs/44-PIPZORA-LABS-PRODUCT-CONTRACT.md):** Defines the 24 models and universal funded standard.
-> - **[46-INVENTORY-AVAILABILITY-CONTRACT.md](file:///home/prime24/prop firm/docs/46-INVENTORY-AVAILABILITY-CONTRACT.md):** Defines real inventory badging rules.
-> - **[47-BUNDLE-CHECKOUT-ORDER-CONTRACT.md](file:///home/prime24/prop firm/docs/47-BUNDLE-CHECKOUT-ORDER-CONTRACT.md):** Defines the Build Your Bundle interface.
-> - **[49-PRODUCT-RESET-MIGRATION-IMPACT-MAP.md](file:///home/prime24/prop firm/docs/49-PRODUCT-RESET-MIGRATION-IMPACT-MAP.md):** Documents web application migration requirements.
+> Current product authority: [P0-002A — One-step business model](P0-002A-BUSINESS-MODEL.md).
+> New sales use the six approved products; historical contracts retain their original rules.
+
 
 Application: apps/web
 Primary surface: Public site + Trader Portal
@@ -212,7 +201,7 @@ Status
 Example:
 
 2S1P000421
-2-Step · Phase 1 · $100K · ACTIVE
+One-step · Evaluation · $100K · ACTIVE
 
 8. Account Selector Search
 
@@ -337,40 +326,28 @@ Each metric should show freshness where appropriate.
 
 15. Landing Challenge Plans
 
-Challenge plan selection should make comparison easy.
+ONE STEP ONLY. New purchases offer exactly six products:
 
-Controls:
+| Account size | Price (USD) |
+| --- | ---: |
+| $5,000 | $10 |
+| $10,000 | $20 |
+| $25,000 | $50 |
+| $50,000 | $100 |
+| $100,000 | $200 |
+| $200,000 | $400 |
 
-Model selector
-Account-size selector
-Price
-Target
-Daily Loss
-Max DD
-Duration
-Phases
+One evaluation has a 12% profit target, 2% daily DD with an EOD closed-balance/broker-day reference
+at 00:00 UTC, 4% TRAILING maximum DD with NO LOCK, and a 50% consistency completion gate.
+Funded accounts have 2% daily DD at 00:00 UTC and 2% STATIC maximum DD from the funded starting
+balance (approved scaling baseline for historical scaling contracts). No challenge profit target
+applies after funding. Existing funded architecture has no ongoing consistency rule.
 
-Avoid forcing users to open modal after modal to compare plans.
 
 16. Plan Comparison
 
-Recommended optional comparison table:
+Use the six fixed products and exact current rules in [P0-002A](P0-002A-BUSINESS-MODEL.md).
 
-1-Step
-2-Step
-3-Step
-
-Rows:
-
-Phases
-Targets
-Daily Loss
-Max DD
-Duration per phase
-Price
-Trading restrictions summary
-
-Business values come from authoritative product configuration.
 
 17. Authentication UX
 
@@ -493,9 +470,9 @@ Examples:
 
 Continue trading — target not reached
 
-Target reached — consistency must be <=20%
+Target reached — consistency must be <=50%
 
-Target reached — scalping contribution must be <=20%
+Historical scalping contract only: Target reached — scalping contribution must be <=20%
 
 Phase pending admin review
 
@@ -1323,7 +1300,7 @@ Highest Profitable Day / Total Net Profit
 Show:
 
 Current %
-Required <=20%
+Required <=50%
 Highest profitable day
 Current total net profit
 Required total profit to become compliant
@@ -2031,7 +2008,7 @@ Show:
 Highest profitable day
 Total net profit
 Current consistency %
-Required <=20%
+Required <=50%
 Required total profit to become compliant
 
 129. Scalping Analytics

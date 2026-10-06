@@ -3,7 +3,9 @@ import type {
   CanonicalTradingSymbol,
   TraderRealtimeAccountSnapshot,
   TraderRealtimeQuote,
+  TraderSymbolCatalogEntry,
 } from "@propfirm/contracts/trading";
+import { loadPublicRealtimeConfig } from "@propfirm/config/public";
 import {
   TradingRealtimeClient,
   TradingRealtimeStore,
@@ -93,6 +95,46 @@ export function useTradingQuote(
   );
   const getSnapshot = React.useCallback(() => store.getQuote(symbol), [store, symbol]);
   return React.useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
+}
+
+/** Display-only freshness. Engine quote validation remains authoritative. */
+export function useTradingQuoteFreshness(
+  store: TradingRealtimeStore,
+  entry: TraderSymbolCatalogEntry,
+): boolean {
+  const quote = useTradingQuote(store, entry.symbol);
+  const connection = useTradingConnection(store);
+  const [now, setNow] = React.useState(Date.now);
+  const maximumAge = React.useMemo(
+    () =>
+      loadPublicRealtimeConfig({
+        NEXT_PUBLIC_MARKET_DATA_STALE_FOREX_MS: import.meta.env
+          .NEXT_PUBLIC_MARKET_DATA_STALE_FOREX_MS,
+        NEXT_PUBLIC_MARKET_DATA_STALE_METAL_MS: import.meta.env
+          .NEXT_PUBLIC_MARKET_DATA_STALE_METAL_MS,
+        NEXT_PUBLIC_MARKET_DATA_STALE_INDEX_MS: import.meta.env
+          .NEXT_PUBLIC_MARKET_DATA_STALE_INDEX_MS,
+      }).staleMilliseconds[entry.assetClass],
+    [entry.assetClass],
+  );
+  const timestamp =
+    quote === undefined
+      ? NaN
+      : Math.min(
+          Date.parse(quote.engineTimestamp),
+          quote.providerTimestamp === null ? Infinity : Date.parse(quote.providerTimestamp),
+        );
+  React.useEffect(() => {
+    const current = Date.now();
+    setNow(current);
+    if (!Number.isFinite(timestamp)) return;
+    const remaining = timestamp + maximumAge - current;
+    if (remaining <= 0) return;
+    const timer = window.setTimeout(() => setNow(Date.now()), remaining);
+    return () => window.clearTimeout(timer);
+  }, [maximumAge, timestamp]);
+  const age = Math.max(now, Date.now()) - timestamp;
+  return connection.state === "live" && Number.isFinite(age) && age >= 0 && age < maximumAge;
 }
 
 export function useTradingAccount(

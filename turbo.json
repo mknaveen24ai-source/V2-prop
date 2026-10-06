@@ -3,7 +3,14 @@
   "tasks": {
     "build": {
       "dependsOn": ["^build"],
-      "env": ["NEXT_PUBLIC_API_URL", "NEXT_PUBLIC_REALTIME_URL"],
+      "env": [
+        "NEXT_PUBLIC_API_URL",
+        "NEXT_PUBLIC_REALTIME_URL",
+        "APP_ENV",
+        "NEXT_PUBLIC_MARKET_DATA_STALE_FOREX_MS",
+        "NEXT_PUBLIC_MARKET_DATA_STALE_METAL_MS",
+        "NEXT_PUBLIC_MARKET_DATA_STALE_INDEX_MS"
+      ],
       "inputs": ["$TURBO_DEFAULT$", "../../tsconfig.base.json"],
       "outputs": ["dist/**"]
     },
@@ -77,7 +84,10 @@
         "PORT",
         "REDIS_URL",
         "SUPPORT_PORT",
-        "WEB_PORT"
+        "WEB_PORT",
+        "NEXT_PUBLIC_MARKET_DATA_STALE_FOREX_MS",
+        "NEXT_PUBLIC_MARKET_DATA_STALE_METAL_MS",
+        "NEXT_PUBLIC_MARKET_DATA_STALE_INDEX_MS"
       ],
       "persistent": true
     },

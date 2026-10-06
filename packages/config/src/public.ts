@@ -8,6 +8,8 @@ import {
 import { readRawEnvironment } from "./raw-environment.js";
 import type { AppEnvironment, NodeEnvironment } from "./environment.js";
 import type { RawEnvironment } from "./raw-environment.js";
+import { loadPublicRealtimeConfig } from "./public-realtime.js";
+export { loadPublicRealtimeConfig } from "./public-realtime.js";
 
 const publicBaseSchema = baseEnvironmentSchema.extend({
   NEXT_PUBLIC_API_URL: urlSchema,
@@ -38,6 +40,7 @@ export interface PublicFrontendConfig {
 }
 
 export function loadWebConfig(environment?: RawEnvironment): PublicFrontendConfig {
+  loadPublicRealtimeConfig(readRawEnvironment(environment));
   const result = webEnvironmentSchema.safeParse(readRawEnvironment(environment));
 
   if (!result.success) {

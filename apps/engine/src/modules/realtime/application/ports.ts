@@ -30,7 +30,7 @@ export interface TraderRealtimeStateSourcePort {
 }
 
 export interface TraderRealtimeRuntimePort {
-  status(): Readonly<{ ready: boolean }>;
+  status(): Readonly<{ ready: boolean; realtimeReady: boolean }>;
   readonly hotState: Readonly<{
     getAccount(accountId: string): HydratedTradingAccount | undefined;
     accountIdsForUser(userId: string): readonly string[];

@@ -291,7 +291,18 @@ async function connectRealtime(): Promise<FakeBrowserSocket> {
     socket.open();
     socket.message({ v: 1, type: "AUTH_OK", accounts: [ACCOUNT_ID] });
     socket.message({ v: 1, type: "SNAPSHOT", accounts: [realtimeAccount], quotes: [] });
-    socket.message({ v: 1, type: "SNAPSHOT", accounts: [realtimeAccount], quotes: [quote] });
+    socket.message({
+      v: 1,
+      type: "SNAPSHOT",
+      accounts: [realtimeAccount],
+      quotes: [
+        {
+          ...quote,
+          providerTimestamp: new Date().toISOString(),
+          engineTimestamp: new Date().toISOString(),
+        },
+      ],
+    });
   });
   return socket;
 }
@@ -306,6 +317,78 @@ beforeEach(() => {
 });
 
 describe("Day 44 trading terminal", () => {
+  it("subscribes to live markets with zero accounts and cannot submit account commands", async () => {
+    const fetchSpy = installFetch({ "GET /api/v1/trading/accounts": success([]) });
+    renderTerminal();
+    expect(await screen.findByText("Trading account required")).toBeVisible();
+    await waitFor(() => expect(FakeBrowserSocket.instances).toHaveLength(1));
+    const socket = FakeBrowserSocket.instances[0]!;
+    act(() => {
+      socket.open();
+      socket.message({ v: 1, type: "AUTH_OK", accounts: [] });
+      socket.message({ v: 1, type: "SNAPSHOT", accounts: [], quotes: [] });
+      socket.message({
+        v: 1,
+        type: "QUOTE",
+        quote: {
+          ...quote,
+          providerTimestamp: new Date().toISOString(),
+          engineTimestamp: new Date().toISOString(),
+        },
+      });
+    });
+    expect(socket.sent.map((raw) => JSON.parse(raw) as unknown)).toEqual([
+      { v: 1, type: "AUTH", token: "opaque-ticket-1" },
+      { v: 1, type: "SUBSCRIBE", symbols: ["EURUSD", "XAUUSD"] },
+    ]);
+    expect(await screen.findByText("Live quote")).toBeVisible();
+    expect(screen.getByRole("button", { name: "Place order" })).toBeDisabled();
+    expect(screen.queryByRole("button", { name: /Close position/ })).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: /XAUUSD/ }).closest("button")!);
+    expect(await screen.findByRole("heading", { name: "XAUUSD" })).toBeVisible();
+    expect(await screen.findByLabelText("Latest historical candle")).toHaveTextContent("XAUUSD");
+    expect(
+      fetchSpy.mock.calls.filter(([input]) => requestPath(input).includes("/trading/accounts/")),
+    ).toHaveLength(0);
+    expect(
+      fetchSpy.mock.calls.filter(
+        ([input, init]) =>
+          init?.method === "POST" && requestPath(input).startsWith("/api/v1/trading/"),
+      ),
+    ).toHaveLength(0);
+  });
+
+  it("keeps healthy quotes visible while unavailable account risk blocks orders", async () => {
+    installFetch();
+    renderTerminal();
+    const socket = await connectRealtime();
+    act(() =>
+      socket.message({
+        v: 1,
+        type: "ACCOUNT_RISK",
+        account: {
+          ...realtimeAccount,
+          riskAvailability: "UNAVAILABLE",
+          riskAsOf: null,
+          equity: null,
+          floatingPnl: null,
+          usedMargin: null,
+          freeMargin: null,
+        },
+      }),
+    );
+    expect(screen.getByText("Live quote")).toBeVisible();
+    expect(screen.getByRole("button", { name: "Place Buy MARKET Order" })).toBeDisabled();
+  });
+
+  it("marks old symbol quotes stale on a live socket", async () => {
+    installFetch();
+    renderTerminal();
+    const socket = await connectRealtime();
+    act(() => socket.message({ v: 1, type: "QUOTE", quote }));
+    expect(screen.getByText("Quote stale")).toBeVisible();
+  });
+
   it("loads a 1000-candle history window and changes the timeframe without changing live quotes", async () => {
     const fetchSpy = installFetch();
     renderTerminal();
@@ -422,7 +505,7 @@ describe("Day 44 trading terminal", () => {
   it("renders truthful empty and unavailable states", async () => {
     installFetch({ "GET /api/v1/trading/accounts": success([]) });
     const view = renderTerminal();
-    expect(await screen.findByRole("heading", { name: "No trading accounts" })).toBeVisible();
+    expect(await screen.findByText("Trading account required")).toBeVisible();
     view.unmount();
 
     installFetch();

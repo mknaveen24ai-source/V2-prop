@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { loadDatabaseToolingConfig } from "./database-tooling.js";
 import { ConfigurationError, LOCAL_PORTS } from "./environment.js";
-import { loadWebConfig } from "./public.js";
+import { loadPublicRealtimeConfig, loadWebConfig } from "./public.js";
 import { loadApiConfig, loadEngineConfig, loadWorkerConfig } from "./server.js";
 import type { RawEnvironment } from "./raw-environment.js";
 
@@ -565,5 +565,65 @@ describe("typed runtime configuration", () => {
         MIGRATION_MODE: "deploy",
       }),
     ).toThrow("Invalid database tooling configuration: MIGRATION_MODE");
+  });
+});
+
+describe("public realtime configuration", () => {
+  it("defaults to same-origin and validates explicit local and secure deployment URLs", () => {
+    expect(loadPublicRealtimeConfig({}).url).toBe("");
+    expect(
+      loadPublicRealtimeConfig({ NEXT_PUBLIC_REALTIME_URL: "ws://localhost:4100/realtime" }).url,
+    ).toBe("ws://localhost:4100/realtime");
+    expect(
+      loadPublicRealtimeConfig({
+        APP_ENV: "production",
+        NEXT_PUBLIC_REALTIME_URL: "wss://trader.example.test/realtime",
+      }).url,
+    ).toBe("wss://trader.example.test/realtime");
+    expect(loadPublicRealtimeConfig({ APP_ENV: "production" }).url).toBe("");
+    for (const APP_ENV of ["staging", "production"]) {
+      expect(() =>
+        loadPublicRealtimeConfig({
+          APP_ENV,
+          NEXT_PUBLIC_REALTIME_URL: "ws://localhost:4100/realtime",
+        }),
+      ).toThrow(/WSS/);
+    }
+  });
+
+  it("rejects credentials, query strings, fragments, wrong paths and non-WebSocket URLs", () => {
+    for (const url of [
+      "https://trader.example.test/realtime",
+      "wss://user:secret@trader.example.test/realtime",
+      "wss://trader.example.test/realtime?ticket=secret",
+      "wss://trader.example.test/realtime#secret",
+      "wss://trader.example.test/other",
+      "invalid",
+    ]) {
+      expect(() => loadPublicRealtimeConfig({ NEXT_PUBLIC_REALTIME_URL: url })).toThrow(
+        /NEXT_PUBLIC_REALTIME_URL/,
+      );
+    }
+  });
+
+  it("keeps display freshness configurable per asset class and rejects invalid thresholds", () => {
+    expect(
+      loadPublicRealtimeConfig({ NEXT_PUBLIC_MARKET_DATA_STALE_METAL_MS: "5000" })
+        .staleMilliseconds,
+    ).toEqual({ FOREX: 30000, METAL: 5000, INDEX: 30000 });
+    expect(() => loadPublicRealtimeConfig({ NEXT_PUBLIC_MARKET_DATA_STALE_FOREX_MS: "0" })).toThrow(
+      /NEXT_PUBLIC_MARKET_DATA_STALE_FOREX_MS/,
+    );
+  });
+
+  it.each(["local", "test"])("preserves mock market data in %s", (APP_ENV) => {
+    expect(
+      loadEngineConfig({ ...BASE_ENVIRONMENT, APP_ENV, MARKET_DATA_PROVIDER: "mock" }).marketData
+        .provider,
+    ).toBe("mock");
+    expect(
+      loadEngineConfig({ ...BASE_ENVIRONMENT, APP_ENV, MARKET_DATA_PROVIDER: "biquote" }).marketData
+        .provider,
+    ).toBe("biquote");
   });
 });

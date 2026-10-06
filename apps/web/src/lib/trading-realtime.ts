@@ -4,6 +4,7 @@ import type {
   TraderRealtimeQuote,
   TraderRealtimeServerFrame,
 } from "@propfirm/contracts/trading";
+import { loadPublicRealtimeConfig } from "@propfirm/config/public";
 import { ApiClientError } from "./api-client";
 import { CANONICAL_TRADING_SYMBOLS, issueRealtimeTicket } from "./trading-api";
 
@@ -395,21 +396,16 @@ export class TradingRealtimeStore {
 
 export function getPublicRealtimeUrl(
   value: string | undefined = import.meta.env.NEXT_PUBLIC_REALTIME_URL,
+  page: Pick<Location, "protocol" | "host"> = window.location,
 ): string {
-  const configured = value?.trim() ?? "";
-  if (configured === "") throw new Error("NEXT_PUBLIC_REALTIME_URL is required");
-  const url = new URL(configured);
-  if (url.protocol !== "ws:" && url.protocol !== "wss:") {
-    throw new Error("NEXT_PUBLIC_REALTIME_URL must use WS or WSS");
-  }
-  if (
-    url.username !== "" ||
-    url.password !== "" ||
-    url.search !== "" ||
-    url.hash !== "" ||
-    url.pathname !== "/realtime"
-  ) {
-    throw new Error("NEXT_PUBLIC_REALTIME_URL must be a credential-free /realtime URL");
+  const configured = loadPublicRealtimeConfig({ NEXT_PUBLIC_REALTIME_URL: value }).url;
+  const url = new URL(
+    configured === ""
+      ? (page.protocol === "https:" ? "wss://" : "ws://") + page.host + "/realtime"
+      : configured,
+  );
+  if (page.protocol === "https:" && url.protocol === "ws:") {
+    throw new Error("NEXT_PUBLIC_REALTIME_URL must use WSS on an HTTPS page");
   }
   return url.href;
 }
@@ -464,8 +460,9 @@ export class TradingRealtimeClient {
     this.#requestTicket = options.requestTicket ?? issueRealtimeTicket;
     this.#createSocket = options.createSocket ?? ((url) => new WebSocket(url));
     this.#random = options.random ?? Math.random;
-    this.#setTimer = options.setTimer ?? setTimeout;
-    this.#clearTimer = options.clearTimer ?? clearTimeout;
+    this.#setTimer =
+      options.setTimer ?? ((callback, milliseconds) => setTimeout(callback, milliseconds));
+    this.#clearTimer = options.clearTimer ?? ((timer) => clearTimeout(timer));
     this.#onSessionExpired = options.onSessionExpired;
     this.#onReady = options.onReady;
   }
@@ -556,6 +553,10 @@ export class TradingRealtimeClient {
       };
       socket.onclose = () => {
         if (!this.#isCurrent(generation, socket)) return;
+        socket.onopen = null;
+        socket.onmessage = null;
+        socket.onclose = null;
+        socket.onerror = null;
         this.#socket = undefined;
         this.#authenticated = false;
         this.#awaitingInitialSnapshot = false;

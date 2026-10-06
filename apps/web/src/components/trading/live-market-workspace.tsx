@@ -3,7 +3,7 @@ import * as React from "react";
 import type { HistoricalBarInterval, TraderSymbolCatalogEntry } from "@propfirm/contracts/trading";
 import { Badge } from "@propfirm/ui/components/badge";
 import { Card, CardContent, CardHeader, CardTitle } from "@propfirm/ui/components/card";
-import { useTradingQuote } from "../../hooks/use-trading-realtime";
+import { useTradingQuote, useTradingQuoteFreshness } from "../../hooks/use-trading-realtime";
 import { formatDecimalForDisplay } from "../../lib/decimal-display";
 import { formatDateTime } from "../../lib/date-display";
 import type { TradingConnectionState, TradingRealtimeStore } from "../../lib/trading-realtime";
@@ -39,6 +39,7 @@ export function LiveMarketWorkspace({
   readonly onHistoryError: (error: unknown) => void;
 }) {
   const quote = useTradingQuote(store, entry.symbol);
+  const fresh = useTradingQuoteFreshness(store, entry);
   const [interval, setInterval] = React.useState<HistoricalBarInterval>("1h");
   return (
     <Card className="min-h-0 min-w-0 gap-4 py-4">
@@ -50,9 +51,13 @@ export function LiveMarketWorkspace({
             </CardTitle>
             <p className="mt-1 text-caption text-muted-foreground">{entry.assetClass}</p>
           </div>
-          <Badge variant={connection === "live" ? "success" : "outline"}>
+          <Badge variant={fresh ? "success" : "outline"}>
             <RadioTowerIcon aria-hidden="true" />
-            {connection === "live" ? "Live quote" : "Quote unavailable"}
+            {fresh
+              ? "Live quote"
+              : quote === undefined || connection !== "live"
+                ? "Quote unavailable"
+                : "Quote stale"}
           </Badge>
         </div>
       </CardHeader>

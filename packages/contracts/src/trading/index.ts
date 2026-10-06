@@ -134,6 +134,9 @@ export interface TraderTradingAccount {
 }
 
 export interface TraderSymbolCatalogEntry {
+  /** Static presentation metadata, independent of realtime quotes and order inputs. */
+  readonly digits: number;
+  readonly tickSize: string;
   readonly symbol: CanonicalTradingSymbol;
   readonly assetClass: "FOREX" | "METAL" | "INDEX";
   readonly enabled: boolean;

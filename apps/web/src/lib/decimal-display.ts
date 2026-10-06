@@ -67,3 +67,23 @@ export function sumDecimalLineItems(
   );
   return `${units / multiplier}.${(units % multiplier).toString().padStart(scale, "0")}`;
 }
+
+/** Exact fixed-digit, display-only rounding (half away from zero) using decimal strings. */
+export function formatPriceForDisplay(value: string, digits: number): string {
+  const match = DECIMAL_STRING_PATTERN.exec(value);
+  if (match === null || !Number.isInteger(digits) || digits < 0 || digits > 8) return value;
+  const sign = match[1] ?? "";
+  const integer = match[2] ?? "";
+  const fraction = (match[3] ?? "").slice(1);
+  const retained = fraction.slice(0, digits).padEnd(digits, "0");
+  let units = BigInt(`${integer}${retained}`);
+  if ((fraction[digits] ?? "0") >= "5") units += 1n;
+  const padded = units.toString().padStart(digits + 1, "0");
+  const rounded = digits === 0 ? padded : `${padded.slice(0, -digits)}.${padded.slice(-digits)}`;
+  return groupDecimalString(`${sign}${rounded}`);
+}
+
+/** Volume steps are independent of price ticks; retain nonzero fractional places. */
+export function formatVolumeForDisplay(value: string): string {
+  return formatDecimalForDisplay(value, 2);
+}

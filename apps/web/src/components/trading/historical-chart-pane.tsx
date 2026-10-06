@@ -14,10 +14,14 @@ const REFRESH_HISTORY_LIMIT = 2 as const;
 
 export function HistoricalChartPane({
   symbol,
+  digits,
+  tickSize,
   interval,
   onError,
 }: {
   readonly symbol: CanonicalTradingSymbol;
+  readonly digits: number;
+  readonly tickSize: string;
   readonly interval: HistoricalBarInterval;
   readonly onError: (error: unknown) => void;
 }) {
@@ -127,7 +131,9 @@ export function HistoricalChartPane({
           </Button>
         </div>
       )}
-      {fullBars.length > 0 && <MarketChart bars={fullBars} patch={patch} />}
+      {fullBars.length > 0 && (
+        <MarketChart digits={digits} tickSize={tickSize} bars={fullBars} patch={patch} />
+      )}
       {fullBars.length > 0 && (
         <p className="mt-1 text-right text-caption text-muted-foreground">
           Charts by{" "}

@@ -1,5 +1,6 @@
 import { Inject, Injectable } from "@nestjs/common";
 import type { QueryResultRow } from "@propfirm/database";
+import { symbolSpecification } from "@propfirm/shared/trading";
 import { createLaunchSymbolRegistry } from "@propfirm/providers";
 import { RuntimeClients } from "../../../platform/infrastructure/runtime-clients.js";
 import {
@@ -128,14 +129,17 @@ export class TradingService {
 
   listSymbols(): readonly Readonly<Record<string, unknown>>[] {
     return Object.freeze(
-      this.symbols.entries.map((entry) =>
-        Object.freeze({
+      this.symbols.entries.map((entry) => {
+        const { digits, tickSize } = symbolSpecification(entry.canonicalSymbol);
+        return Object.freeze({
+          digits,
+          tickSize,
           symbol: entry.canonicalSymbol,
           assetClass: entry.assetClass,
           enabled: entry.enabled,
           orderTypes: Object.freeze(["MARKET", "LIMIT", "STOP"]),
-        }),
-      ),
+        });
+      }),
     );
   }
 

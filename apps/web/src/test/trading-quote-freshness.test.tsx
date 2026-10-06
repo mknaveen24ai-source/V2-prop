@@ -26,8 +26,22 @@ describe("terminal symbol freshness", () => {
     render(
       <SymbolWatchlist
         symbols={[
-          { symbol: "EURUSD", assetClass: "FOREX", enabled: true, orderTypes: ["MARKET"] },
-          { symbol: "XAUUSD", assetClass: "METAL", enabled: true, orderTypes: ["MARKET"] },
+          {
+            symbol: "EURUSD",
+            assetClass: "FOREX",
+            digits: 5,
+            tickSize: "0.00001",
+            enabled: true,
+            orderTypes: ["MARKET"],
+          },
+          {
+            symbol: "XAUUSD",
+            assetClass: "METAL",
+            digits: 2,
+            tickSize: "0.01",
+            enabled: true,
+            orderTypes: ["MARKET"],
+          },
         ]}
         selectedSymbol="EURUSD"
         onSelect={() => undefined}

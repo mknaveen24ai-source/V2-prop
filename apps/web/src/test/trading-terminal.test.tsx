@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import type { TraderRealtimeServerFrame } from "@propfirm/contracts/trading";
@@ -60,12 +60,16 @@ const symbols = Object.freeze([
   {
     symbol: "EURUSD",
     assetClass: "FOREX",
+    digits: 5,
+    tickSize: "0.00001",
     enabled: true,
     orderTypes: ["MARKET", "LIMIT", "STOP"],
   },
   {
     symbol: "XAUUSD",
     assetClass: "METAL",
+    digits: 2,
+    tickSize: "0.01",
     enabled: true,
     orderTypes: ["MARKET", "LIMIT", "STOP"],
   },
@@ -317,6 +321,197 @@ beforeEach(() => {
 });
 
 describe("Day 44 trading terminal", () => {
+  const precisionCases = [
+    {
+      symbol: "EURUSD",
+      assetClass: "FOREX",
+      digits: 5,
+      tickSize: "0.00001",
+      bid: "1.08500",
+      ask: "1.08510",
+      displayBid: "1.08500",
+      displayAsk: "1.08510",
+    },
+    {
+      symbol: "GBPUSD",
+      assetClass: "FOREX",
+      digits: 5,
+      tickSize: "0.00001",
+      bid: "1.29415",
+      ask: "1.29420",
+      displayBid: "1.29415",
+      displayAsk: "1.29420",
+    },
+    {
+      symbol: "USDJPY",
+      assetClass: "FOREX",
+      digits: 3,
+      tickSize: "0.001",
+      bid: "149.300",
+      ask: "149.310",
+      displayBid: "149.300",
+      displayAsk: "149.310",
+    },
+    {
+      symbol: "XAUUSD",
+      assetClass: "METAL",
+      digits: 2,
+      tickSize: "0.01",
+      bid: "2650.40",
+      ask: "2650.50",
+      displayBid: "2,650.40",
+      displayAsk: "2,650.50",
+    },
+    {
+      symbol: "US30",
+      assetClass: "INDEX",
+      digits: 1,
+      tickSize: "0.1",
+      bid: "42000",
+      ask: "42001.1",
+      displayBid: "42,000.0",
+      displayAsk: "42,001.1",
+    },
+    {
+      symbol: "US500",
+      assetClass: "INDEX",
+      digits: 2,
+      tickSize: "0.01",
+      bid: "5700.5",
+      ask: "5700.6",
+      displayBid: "5,700.50",
+      displayAsk: "5,700.60",
+    },
+    {
+      symbol: "JP225",
+      assetClass: "INDEX",
+      digits: 0,
+      tickSize: "1",
+      bid: "38500.00000000",
+      ask: "38501.00000000",
+      displayBid: "38,500",
+      displayAsk: "38,501",
+    },
+  ] as const;
+  const precisionCatalog = precisionCases.map(({ symbol, assetClass, digits, tickSize }) => ({
+    symbol,
+    assetClass,
+    digits,
+    tickSize,
+    enabled: true,
+    orderTypes: ["MARKET", "LIMIT", "STOP"],
+  }));
+
+  it("uses each watchlist row and selected workspace symbol precision across switches", async () => {
+    const historyRoutes = Object.fromEntries(
+      precisionCases.map((entry) => [
+        `GET /api/v1/trading/symbols/${entry.symbol}/bars`,
+        success({ symbol: entry.symbol, interval: "1h", bars: [] }),
+      ]),
+    );
+    installFetch({ ...historyRoutes, "GET /api/v1/trading/symbols": success(precisionCatalog) });
+    renderTerminal();
+    const socket = await connectRealtime();
+    act(() => {
+      for (const entry of precisionCases)
+        socket.message({
+          v: 1,
+          type: "QUOTE",
+          quote: {
+            ...quote,
+            symbol: entry.symbol,
+            bid: entry.bid,
+            ask: entry.ask,
+            engineTimestamp: new Date().toISOString(),
+          },
+        });
+    });
+    for (const entry of precisionCases) {
+      const row = screen.getByRole("button", { name: new RegExp(entry.symbol) });
+      expect(row).toHaveTextContent(entry.displayBid);
+      expect(row).toHaveTextContent(entry.displayAsk);
+      await userEvent.click(row);
+      expect(screen.getByRole("heading", { name: entry.symbol })).toBeVisible();
+      expect(screen.getByText("Bid", { selector: "dt" }).nextElementSibling).toHaveTextContent(
+        entry.displayBid,
+      );
+      expect(screen.getByText("Ask", { selector: "dt" }).nextElementSibling).toHaveTextContent(
+        entry.displayAsk,
+      );
+    }
+  }, 15_000);
+
+  it("formats mixed-symbol orders and positions from their own catalog entries, with USD margin and separate volume", async () => {
+    const accountBase = "/api/v1/trading/accounts/" + ACCOUNT_ID;
+    installFetch({
+      "GET /api/v1/trading/symbols": success(precisionCatalog),
+      ["GET " + accountBase + "/orders"]: success(
+        precisionCases.map((entry, index) => ({
+          ...pendingOrder,
+          id: `order-${index}`,
+          symbol: entry.symbol,
+          requestedVolume: "0.50000000",
+          requestedPrice: entry.bid,
+          stopLoss: entry.bid,
+          takeProfit: entry.ask,
+        })),
+      ),
+      ["GET " + accountBase + "/positions"]: success(
+        precisionCases.map((entry, index) => ({
+          ...position,
+          id: `position-${index}`,
+          symbol: entry.symbol,
+          initialVolume: "1.00000000",
+          openVolume: "0.50000000",
+          entryPrice: entry.bid,
+          stopLoss: entry.bid,
+          takeProfit: entry.ask,
+        })),
+      ),
+    });
+    renderTerminal();
+    await screen.findByRole("table");
+    for (const entry of precisionCases) {
+      const row = within(screen.getByRole("table")).getByText(entry.symbol).closest("tr")!;
+      const cells = within(row).getAllByRole("cell");
+      expect(cells[3]).toHaveTextContent("0.50");
+      expect(cells[4]?.textContent).toBe(entry.displayBid);
+      expect(cells[5]?.textContent).toBe(entry.displayBid);
+      expect(cells[6]?.textContent).toBe(entry.displayAsk);
+    }
+    await userEvent.click(screen.getByRole("tab", { name: "Positions" }));
+    for (const entry of precisionCases) {
+      const row = within(screen.getByRole("table")).getByText(entry.symbol).closest("tr")!;
+      const cells = within(row).getAllByRole("cell");
+      expect(cells[2]?.textContent).toBe("1.00");
+      expect(cells[3]?.textContent).toBe("0.50");
+      expect(cells[4]?.textContent).toBe(entry.displayBid);
+      expect(cells[5]?.textContent).toBe("USD 100.00");
+      expect(cells[6]?.textContent).toBe(entry.displayBid);
+      expect(cells[7]?.textContent).toBe(entry.displayAsk);
+    }
+  }, 15_000);
+
+  it("shows an unavailable price when row metadata is missing instead of guessing precision", async () => {
+    const accountBase = "/api/v1/trading/accounts/" + ACCOUNT_ID;
+    installFetch({
+      ["GET " + accountBase + "/orders"]: success([
+        {
+          ...pendingOrder,
+          symbol: "USDJPY",
+          requestedPrice: "149.300",
+          stopLoss: "148.000",
+          takeProfit: "150.000",
+        },
+      ]),
+    });
+    renderTerminal();
+    const table = await screen.findByRole("table");
+    const cells = within(within(table).getByText("USDJPY").closest("tr")!).getAllByRole("cell");
+    expect(cells[3]?.textContent).toBe("1.00");
+    for (const index of [4, 5, 6]) expect(cells[index]?.textContent).toBe("—");
+  });
+
   it("subscribes to live markets with zero accounts and cannot submit account commands", async () => {
     const fetchSpy = installFetch({ "GET /api/v1/trading/accounts": success([]) });
     renderTerminal();
@@ -415,7 +610,7 @@ describe("Day 44 trading terminal", () => {
         requestUrl(input).includes("/symbols/EURUSD/bars?interval=5m&limit=1000"),
       ),
     ).toBe(true);
-    expect(screen.getAllByText("1.12345678").length).toBeGreaterThan(0);
+    expect(screen.getAllByText("1.12346").length).toBeGreaterThan(0);
   }, 15_000);
 
   it("renders the authenticated loading state without fake trading values", () => {
@@ -436,15 +631,15 @@ describe("Day 44 trading terminal", () => {
     ).toBeVisible();
     expect(screen.getByRole("link", { name: "Trading" })).toHaveAttribute("aria-current", "page");
     expect(screen.getAllByText("EURUSD").length).toBeGreaterThan(0);
-    expect(screen.getAllByText("1.12345678").length).toBeGreaterThan(0);
-    expect(screen.getAllByText("1.12355678").length).toBeGreaterThan(0);
+    expect(screen.getAllByText("1.12346").length).toBeGreaterThan(0);
+    expect(screen.getAllByText("1.12356").length).toBeGreaterThan(0);
     expect(screen.getByText("USD 100,010.00")).toBeVisible();
     expect(screen.getByText("Available")).toBeVisible();
     expect(document.querySelector("canvas")).not.toBeInTheDocument();
     expect(document.body).not.toHaveTextContent(/spread|session high|session low/i);
 
     await userEvent.click(screen.getByRole("tab", { name: "Positions" }));
-    expect(screen.getByText("1.121")).toBeVisible();
+    expect(screen.getByText("1.12100")).toBeVisible();
     expect(screen.getByRole("button", { name: "Close" })).toBeVisible();
   });
 
@@ -570,10 +765,10 @@ describe("Day 44 trading terminal", () => {
       await user.click(screen.getByRole("button", { name: "SELL" }));
       await user.click(screen.getByRole("combobox", { name: "Order type" }));
       await user.click(await screen.findByRole("option", { name: orderType }));
-      await user.type(screen.getByLabelText("Volume"), "2.00000000");
-      await user.type(screen.getByLabelText("Requested price"), "1.12000000");
-      await user.type(screen.getByLabelText("Stop loss"), "1.10000000");
-      await user.type(screen.getByLabelText("Take profit"), "1.20000000");
+      await user.type(screen.getByLabelText("Volume"), "2.50000000");
+      await user.type(screen.getByLabelText("Requested price"), "1.12345");
+      await user.type(screen.getByLabelText("Stop loss"), "1.10000001");
+      await user.type(screen.getByLabelText("Take profit"), "1.23456789");
       await user.click(screen.getByRole("button", { name: `Place Sell ${orderType} Order` }));
 
       await screen.findByText(/Order accepted by Engine\. Awaiting execution state\./);
@@ -585,10 +780,10 @@ describe("Day 44 trading terminal", () => {
         orderType,
         side: "SELL",
         symbol: "EURUSD",
-        requestedVolume: "2.00000000",
-        requestedPrice: "1.12000000",
-        stopLoss: "1.10000000",
-        takeProfit: "1.20000000",
+        requestedVolume: "2.50000000",
+        requestedPrice: "1.12345",
+        stopLoss: "1.10000001",
+        takeProfit: "1.23456789",
       });
     },
     10_000,

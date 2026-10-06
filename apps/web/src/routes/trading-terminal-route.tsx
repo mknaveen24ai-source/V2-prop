@@ -439,6 +439,7 @@ export function TradingTerminalRoute() {
                   <PositionsOrdersPanel
                     key={account.publicAccountId}
                     account={account}
+                    symbols={bootstrap.data.symbols}
                     orders={orders}
                     positions={positions}
                     onRefresh={refreshSelected}

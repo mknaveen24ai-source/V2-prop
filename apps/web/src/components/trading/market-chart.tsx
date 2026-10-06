@@ -28,7 +28,11 @@ function chartColors(element: HTMLElement) {
 export function MarketChart({
   bars,
   patch,
+  digits,
+  tickSize,
 }: {
+  readonly digits: number;
+  readonly tickSize: string;
   readonly bars: readonly TraderHistoricalBar[];
   readonly patch: ChartPatch | null;
 }) {
@@ -79,6 +83,17 @@ export function MarketChart({
       chart.remove();
     };
   }, []);
+
+  React.useEffect(() => {
+    seriesRef.current?.applyOptions({
+      priceFormat: {
+        type: "price",
+        precision: digits,
+        // Numeric conversion is confined to Lightweight Charts rendering.
+        minMove: Number(tickSize),
+      },
+    });
+  }, [digits, tickSize]);
 
   React.useEffect(() => {
     const series = seriesRef.current;

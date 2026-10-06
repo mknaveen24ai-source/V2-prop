@@ -291,10 +291,25 @@ export function parseTradingAccount(value: unknown): TraderTradingAccount {
 
 export function parseSymbolCatalogEntry(value: unknown): TraderSymbolCatalogEntry {
   const item = record(value);
+  const digits = item["digits"];
+  const tickSize = item["tickSize"];
+  // Prices use at most eight fractional places in the existing trading contract.
+  if (typeof digits !== "number" || !Number.isInteger(digits) || digits < 0 || digits > 8)
+    throw invalidResponse();
+  if (
+    typeof tickSize !== "string" ||
+    !DECIMAL_PATTERN.test(tickSize) ||
+    tickSize.startsWith("-") ||
+    !/[1-9]/.test(tickSize) ||
+    (tickSize.split(".")[1] ?? "").replace(/0+$/, "").length > digits
+  )
+    throw invalidResponse();
   const enabled = item["enabled"];
   if (typeof enabled !== "boolean") throw invalidResponse();
   return Object.freeze({
     symbol: symbolValue(item["symbol"]),
+    digits,
+    tickSize,
     assetClass: enumValue(item["assetClass"], ASSET_CLASSES),
     enabled,
     orderTypes: parseOrderTypes(item["orderTypes"]),

@@ -3,7 +3,7 @@ import type { CanonicalTradingSymbol, TraderSymbolCatalogEntry } from "@propfirm
 import { Badge } from "@propfirm/ui/components/badge";
 import { cn } from "@propfirm/ui/lib/utils";
 import { useTradingQuote, useTradingQuoteFreshness } from "../../hooks/use-trading-realtime";
-import { formatDecimalForDisplay } from "../../lib/decimal-display";
+import { formatPriceForDisplay } from "../../lib/decimal-display";
 import type { TradingRealtimeStore } from "../../lib/trading-realtime";
 
 type WatchlistFilter = "ALL" | TraderSymbolCatalogEntry["assetClass"];
@@ -52,13 +52,13 @@ const SymbolRow = React.memo(function SymbolRow({
       <span className="numeric min-w-0 text-left text-caption">
         <span className="block text-muted-foreground">Bid</span>
         <span className="block overflow-wrap-anywhere font-semibold text-foreground">
-          {quote === undefined ? "—" : formatDecimalForDisplay(quote.bid, 0)}
+          {quote === undefined ? "—" : formatPriceForDisplay(quote.bid, entry.digits)}
         </span>
       </span>
       <span className="numeric min-w-0 text-right text-caption">
         <span className="block text-muted-foreground">Ask</span>
         <span className="block overflow-wrap-anywhere font-semibold text-foreground">
-          {quote === undefined ? "—" : formatDecimalForDisplay(quote.ask, 0)}
+          {quote === undefined ? "—" : formatPriceForDisplay(quote.ask, entry.digits)}
         </span>
       </span>
     </button>

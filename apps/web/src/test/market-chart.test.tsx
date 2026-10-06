@@ -93,18 +93,26 @@ describe("MarketChart", () => {
     const view = render(
       <ThemeProvider>
         <SwitchTheme />
-        <MarketChart bars={bars} patch={null} />
+        <MarketChart digits={5} tickSize="0.00001" bars={bars} patch={null} />
       </ThemeProvider>,
     );
     expect(mocks.createChart).toHaveBeenCalledTimes(1);
     expect(mocks.createChart.mock.calls[0]?.[1]?.layout?.attributionLogo).toBe(true);
     expect(mocks.addSeries.mock.calls[0]?.[0]).toEqual({ type: "candlestick" });
+    expect(mocks.seriesApplyOptions).toHaveBeenCalledWith({
+      priceFormat: { type: "price", precision: 5, minMove: 0.00001 },
+    });
     expect(mocks.setData).toHaveBeenCalledTimes(1);
     expect(mocks.fitContent).toHaveBeenCalledTimes(1);
     view.rerender(
       <ThemeProvider>
         <SwitchTheme />
-        <MarketChart bars={bars} patch={{ sequence: 1, bars: [first, second] }} />
+        <MarketChart
+          digits={5}
+          tickSize="0.00001"
+          bars={bars}
+          patch={{ sequence: 1, bars: [first, second] }}
+        />
       </ThemeProvider>,
     );
     expect(mocks.update).toHaveBeenCalledTimes(2);
@@ -118,6 +126,23 @@ describe("MarketChart", () => {
     const optionsBeforeTheme = mocks.chartApplyOptions.mock.calls.length;
     fireEvent.click(screen.getByRole("button", { name: "Toggle theme" }));
     expect(mocks.chartApplyOptions.mock.calls.length).toBeGreaterThan(optionsBeforeTheme);
+    expect(mocks.createChart).toHaveBeenCalledTimes(1);
+    for (const [digits, tickSize, minMove] of [
+      [2, "0.01", 0.01],
+      [1, "0.1", 0.1],
+      [0, "1", 1],
+      [5, "0.00001", 0.00001],
+    ] as const) {
+      view.rerender(
+        <ThemeProvider>
+          <SwitchTheme />
+          <MarketChart digits={digits} tickSize={tickSize} bars={bars} patch={null} />
+        </ThemeProvider>,
+      );
+      expect(mocks.seriesApplyOptions).toHaveBeenLastCalledWith({
+        priceFormat: { type: "price", precision: digits, minMove },
+      });
+    }
     expect(mocks.createChart).toHaveBeenCalledTimes(1);
     view.unmount();
     expect(mocks.remove).toHaveBeenCalledTimes(1);

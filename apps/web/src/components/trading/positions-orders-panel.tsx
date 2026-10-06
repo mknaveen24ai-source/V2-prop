@@ -1,6 +1,8 @@
 import * as React from "react";
 import { ListOrderedIcon, RefreshCwIcon, WalletCardsIcon } from "lucide-react";
 import type {
+  CanonicalTradingSymbol,
+  TraderSymbolCatalogEntry,
   TraderOrder,
   TraderPosition,
   TraderTradingAccount,
@@ -19,9 +21,24 @@ import {
 import { Skeleton } from "@propfirm/ui/components/skeleton";
 import { cn } from "@propfirm/ui/lib/utils";
 import { formatDateTime } from "../../lib/date-display";
-import { formatDecimalForDisplay } from "../../lib/decimal-display";
+import {
+  formatPriceForDisplay,
+  formatVolumeForDisplay,
+  formatCurrencyForDisplay,
+} from "../../lib/decimal-display";
 import type { RouteResource } from "../../routes/day42-route-utils";
 import { PositionCloseDialog } from "./position-close-dialog";
+
+type SymbolCatalog = ReadonlyMap<CanonicalTradingSymbol, TraderSymbolCatalogEntry>;
+
+function rowPrice(
+  value: string | null,
+  symbol: CanonicalTradingSymbol,
+  catalog: SymbolCatalog,
+): string {
+  const entry = catalog.get(symbol);
+  return value === null || entry === undefined ? "—" : formatPriceForDisplay(value, entry.digits);
+}
 
 type Panel = "orders" | "positions";
 
@@ -46,11 +63,13 @@ function LoadingRows({ label }: { readonly label: string }) {
 
 function OrdersTable({
   orders,
+  catalog,
   canCancel,
   cancellingOrderId,
   onCancel,
 }: {
   readonly orders: readonly TraderOrder[];
+  readonly catalog: SymbolCatalog;
   readonly canCancel: boolean;
   readonly cancellingOrderId: string | null;
   readonly onCancel: (orderId: string) => void;
@@ -99,19 +118,15 @@ function OrdersTable({
               <td className="px-3 py-3 font-semibold">{order.symbol}</td>
               <td className="px-3 py-3">{order.side}</td>
               <td className="px-3 py-3">{order.orderType}</td>
+              <td className="numeric px-3 py-3">{formatVolumeForDisplay(order.requestedVolume)}</td>
               <td className="numeric px-3 py-3">
-                {formatDecimalForDisplay(order.requestedVolume, 0)}
+                {rowPrice(order.requestedPrice, order.symbol, catalog)}
               </td>
               <td className="numeric px-3 py-3">
-                {order.requestedPrice === null
-                  ? "—"
-                  : formatDecimalForDisplay(order.requestedPrice, 0)}
+                {rowPrice(order.stopLoss, order.symbol, catalog)}
               </td>
               <td className="numeric px-3 py-3">
-                {order.stopLoss === null ? "—" : formatDecimalForDisplay(order.stopLoss, 0)}
-              </td>
-              <td className="numeric px-3 py-3">
-                {order.takeProfit === null ? "—" : formatDecimalForDisplay(order.takeProfit, 0)}
+                {rowPrice(order.takeProfit, order.symbol, catalog)}
               </td>
               <td className="px-3 py-3">
                 <Badge variant={orderStatusVariant(order.status)}>{order.status}</Badge>
@@ -145,9 +160,11 @@ function OrdersTable({
 
 function PositionsTable({
   positions,
+  catalog,
   onClose,
 }: {
   readonly positions: readonly TraderPosition[];
+  readonly catalog: SymbolCatalog;
   readonly onClose: (position: TraderPosition, trigger: HTMLButtonElement) => void;
 }) {
   if (positions.length === 0) {
@@ -196,26 +213,22 @@ function PositionsTable({
               <td className="px-3 py-3 font-semibold">{position.symbol}</td>
               <td className="px-3 py-3">{position.side}</td>
               <td className="numeric px-3 py-3">
-                {formatDecimalForDisplay(position.initialVolume, 0)}
+                {formatVolumeForDisplay(position.initialVolume)}
               </td>
+              <td className="numeric px-3 py-3">{formatVolumeForDisplay(position.openVolume)}</td>
               <td className="numeric px-3 py-3">
-                {formatDecimalForDisplay(position.openVolume, 0)}
-              </td>
-              <td className="numeric px-3 py-3">
-                {formatDecimalForDisplay(position.entryPrice, 0)}
+                {rowPrice(position.entryPrice, position.symbol, catalog)}
               </td>
               <td className="numeric px-3 py-3">
                 {position.requiredMargin === null
                   ? "—"
-                  : formatDecimalForDisplay(position.requiredMargin, 0)}
+                  : formatCurrencyForDisplay(position.requiredMargin, "USD")}
               </td>
               <td className="numeric px-3 py-3">
-                {position.stopLoss === null ? "—" : formatDecimalForDisplay(position.stopLoss, 0)}
+                {rowPrice(position.stopLoss, position.symbol, catalog)}
               </td>
               <td className="numeric px-3 py-3">
-                {position.takeProfit === null
-                  ? "—"
-                  : formatDecimalForDisplay(position.takeProfit, 0)}
+                {rowPrice(position.takeProfit, position.symbol, catalog)}
               </td>
               <td className="whitespace-nowrap px-3 py-3">{formatDateTime(position.openedAt)}</td>
               <td className="px-3 py-3">
@@ -245,6 +258,7 @@ function PositionsTable({
 
 export function PositionsOrdersPanel({
   account,
+  symbols,
   orders,
   positions,
   onRefresh,
@@ -252,6 +266,7 @@ export function PositionsOrdersPanel({
   onClose,
 }: {
   readonly account: TraderTradingAccount;
+  readonly symbols: readonly TraderSymbolCatalogEntry[];
   readonly orders: RouteResource<readonly TraderOrder[]>;
   readonly positions: RouteResource<readonly TraderPosition[]>;
   readonly onRefresh: () => void;
@@ -263,6 +278,10 @@ export function PositionsOrdersPanel({
     idempotencyKey: string,
   ) => Promise<void>;
 }) {
+  const catalog = React.useMemo(
+    () => new Map(symbols.map((entry) => [entry.symbol, entry])),
+    [symbols],
+  );
   const [panel, setPanel] = React.useState<Panel>("orders");
   const [cancellingOrderId, setCancellingOrderId] = React.useState<string | null>(null);
   const [cancelError, setCancelError] = React.useState<string | null>(null);
@@ -340,6 +359,7 @@ export function PositionsOrdersPanel({
           ) : (
             <OrdersTable
               orders={orders.data}
+              catalog={catalog}
               canCancel={account.capabilities.cancelPendingOrder}
               cancellingOrderId={cancellingOrderId}
               onCancel={(orderId) => void cancel(orderId)}
@@ -354,6 +374,7 @@ export function PositionsOrdersPanel({
         ) : (
           <PositionsTable
             positions={positions.data}
+            catalog={catalog}
             onClose={(position, trigger) => {
               closeTrigger.current = trigger;
               setClosePosition(position);

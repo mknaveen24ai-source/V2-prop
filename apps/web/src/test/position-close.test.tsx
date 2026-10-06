@@ -44,6 +44,16 @@ function panel(
   const element = (positions: readonly TraderPosition[]) => (
     <PositionsOrdersPanel
       account={account}
+      symbols={[
+        {
+          symbol: "EURUSD",
+          assetClass: "FOREX",
+          digits: 5,
+          tickSize: "0.00001",
+          enabled: true,
+          orderTypes: ["MARKET"],
+        },
+      ]}
       orders={{ status: "ready", data: [] }}
       positions={{ status: "ready", data: positions }}
       onRefresh={onRefresh}

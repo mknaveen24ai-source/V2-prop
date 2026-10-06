@@ -52,9 +52,18 @@ describe("historical chart polling", () => {
       .mockResolvedValueOnce({ bars: [third] })
       .mockResolvedValueOnce({ bars: [finalFirst, second, third] });
     const onError = vi.fn();
-    render(<HistoricalChartPane symbol="EURUSD" interval="1h" onError={onError} />);
+    render(
+      <HistoricalChartPane
+        symbol="EURUSD"
+        digits={5}
+        tickSize="0.00001"
+        interval="1h"
+        onError={onError}
+      />,
+    );
     await settle();
     expect(mocks.getHistoricalBars.mock.calls[0]?.[2]).toBe(1000);
+    expect(mocks.chart.mock.lastCall?.[0]).toMatchObject({ digits: 5, tickSize: "0.00001" });
     await act(async () => {
       await vi.advanceTimersByTimeAsync(10_000);
     });
@@ -87,7 +96,15 @@ describe("historical chart polling", () => {
     mocks.getHistoricalBars
       .mockResolvedValueOnce({ bars: [first] })
       .mockRejectedValueOnce(new Error("provider down"));
-    render(<HistoricalChartPane symbol="EURUSD" interval="1h" onError={vi.fn()} />);
+    render(
+      <HistoricalChartPane
+        symbol="EURUSD"
+        digits={5}
+        tickSize="0.00001"
+        interval="1h"
+        onError={vi.fn()}
+      />,
+    );
     await settle();
     await act(async () => {
       await vi.advanceTimersByTimeAsync(10_000);
@@ -103,7 +120,15 @@ describe("historical chart polling", () => {
     vi.useFakeTimers();
     mocks.getHistoricalBars.mockResolvedValueOnce({ bars: [first] });
     const visibility = vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden");
-    const view = render(<HistoricalChartPane symbol="EURUSD" interval="1h" onError={vi.fn()} />);
+    const view = render(
+      <HistoricalChartPane
+        symbol="EURUSD"
+        digits={5}
+        tickSize="0.00001"
+        interval="1h"
+        onError={vi.fn()}
+      />,
+    );
     await settle();
     await act(async () => {
       await vi.advanceTimersByTimeAsync(20_000);
@@ -144,17 +169,32 @@ describe("historical chart polling", () => {
       .mockResolvedValueOnce({ bars: [second] });
     const onError = vi.fn();
     const view = render(
-      <HistoricalChartPane key="EURUSD:1h" symbol="EURUSD" interval="1h" onError={onError} />,
+      <HistoricalChartPane
+        key="EURUSD:1h"
+        symbol="EURUSD"
+        digits={5}
+        tickSize="0.00001"
+        interval="1h"
+        onError={onError}
+      />,
     );
     await settle();
     view.rerender(
-      <HistoricalChartPane key="XAUUSD:1h" symbol="XAUUSD" interval="1h" onError={onError} />,
+      <HistoricalChartPane
+        key="XAUUSD:1h"
+        symbol="XAUUSD"
+        digits={2}
+        tickSize="0.01"
+        interval="1h"
+        onError={onError}
+      />,
     );
     await settle();
     act(() => {
       resolveOld?.({ bars: [first] });
     });
     await settle();
+    expect(mocks.chart.mock.lastCall?.[0]).toMatchObject({ digits: 2, tickSize: "0.01" });
     expect(screen.getByLabelText("Latest historical candle")).toHaveTextContent(
       "XAUUSD 1h. Candle opened 2026-09-18T08:00:00.000Z",
     );

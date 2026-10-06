@@ -4,7 +4,7 @@ import type { HistoricalBarInterval, TraderSymbolCatalogEntry } from "@propfirm/
 import { Badge } from "@propfirm/ui/components/badge";
 import { Card, CardContent, CardHeader, CardTitle } from "@propfirm/ui/components/card";
 import { useTradingQuote, useTradingQuoteFreshness } from "../../hooks/use-trading-realtime";
-import { formatDecimalForDisplay } from "../../lib/decimal-display";
+import { formatPriceForDisplay } from "../../lib/decimal-display";
 import { formatDateTime } from "../../lib/date-display";
 import type { TradingConnectionState, TradingRealtimeStore } from "../../lib/trading-realtime";
 import { HistoricalChartPane } from "./historical-chart-pane";
@@ -13,7 +13,9 @@ import { TimeframeSelector } from "./timeframe-selector";
 function QuoteValue({
   label,
   value,
+  digits,
 }: {
+  readonly digits: number;
   readonly label: string;
   readonly value: string | undefined;
 }) {
@@ -21,7 +23,7 @@ function QuoteValue({
     <div className="min-w-0 rounded-md bg-background-secondary p-4">
       <dt className="text-caption font-semibold text-muted-foreground">{label}</dt>
       <dd className="numeric mt-2 whitespace-nowrap text-lg font-semibold tracking-[-0.025em] sm:text-2xl lg:text-lg xl:text-2xl">
-        {value === undefined ? "—" : formatDecimalForDisplay(value, 0)}
+        {value === undefined ? "—" : formatPriceForDisplay(value, digits)}
       </dd>
     </div>
   );
@@ -72,14 +74,16 @@ export function LiveMarketWorkspace({
             <HistoricalChartPane
               key={`${entry.symbol}:${interval}`}
               symbol={entry.symbol}
+              digits={entry.digits}
+              tickSize={entry.tickSize}
               interval={interval}
               onError={onHistoryError}
             />
           </div>
         </div>
         <dl className="grid grid-cols-2 gap-2">
-          <QuoteValue label="Bid" value={quote?.bid} />
-          <QuoteValue label="Ask" value={quote?.ask} />
+          <QuoteValue digits={entry.digits} label="Bid" value={quote?.bid} />
+          <QuoteValue digits={entry.digits} label="Ask" value={quote?.ask} />
         </dl>
         <div className="grid gap-3 border-t border-border pt-4 text-caption sm:grid-cols-2 lg:grid-cols-1 xl:grid-cols-2">
           <div className="flex min-w-0 gap-2">

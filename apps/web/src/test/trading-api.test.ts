@@ -11,6 +11,7 @@ import {
   listTradingAccounts,
   listTradingSymbols,
   parseTraderOrder,
+  parseSymbolCatalogEntry,
   placeTraderOrder,
 } from "../lib/trading-api";
 import { describe, expect, it, vi } from "vitest";
@@ -43,6 +44,8 @@ const account = Object.freeze({
 const symbol = Object.freeze({
   symbol: "EURUSD",
   assetClass: "FOREX",
+  digits: 5,
+  tickSize: "0.00001",
   enabled: true,
   orderTypes: ["MARKET", "LIMIT", "STOP"],
 });
@@ -194,6 +197,43 @@ describe("trading REST client", () => {
     await expect(listTradingSymbols(apiClient(fetchSpy))).rejects.toMatchObject({
       code: "INVALID_RESPONSE",
     });
+  });
+
+  it.each([
+    ["EURUSD", 5, "0.00001"],
+    ["USDJPY", 3, "0.001"],
+    ["XAUUSD", 2, "0.01"],
+    ["US30", 1, "0.1"],
+    ["JP225", 0, "1"],
+  ])("parses precision for %s without changing the tick string", (name, digits, tickSize) => {
+    expect(parseSymbolCatalogEntry({ ...symbol, symbol: name, digits, tickSize })).toMatchObject({
+      digits,
+      tickSize,
+    });
+  });
+  it("preserves exact padded tick strings", () => {
+    expect(parseSymbolCatalogEntry({ ...symbol, tickSize: "0.00001000" }).tickSize).toBe(
+      "0.00001000",
+    );
+  });
+  it.each([
+    { digits: undefined },
+    { digits: "5" },
+    { digits: -1 },
+    { digits: 1.5 },
+    { digits: 9 },
+    { digits: NaN },
+    { tickSize: undefined },
+    { tickSize: 0.00001 },
+    { tickSize: "0" },
+    { tickSize: "0.00000000" },
+    { tickSize: "-0.01" },
+    { tickSize: "1e-5" },
+    { tickSize: " 0.01" },
+    { tickSize: "0.000000001" },
+    { digits: 2, tickSize: "0.001" },
+  ])("rejects invalid precision metadata %j", (invalid) => {
+    expect(() => parseSymbolCatalogEntry({ ...symbol, ...invalid })).toThrow("invalid response");
   });
 
   it("preserves snapshot financial strings exactly", async () => {

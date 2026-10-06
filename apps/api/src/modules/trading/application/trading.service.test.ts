@@ -1,3 +1,5 @@
+import { CANONICAL_LAUNCH_SYMBOLS } from "@propfirm/providers";
+import { symbolSpecification } from "@propfirm/shared/trading";
 import type { DatabaseClient } from "@propfirm/database";
 import { describe, expect, it, vi } from "vitest";
 import type { RuntimeClients } from "../../../platform/infrastructure/runtime-clients.js";
@@ -52,6 +54,19 @@ describe("TradingService authority boundaries", () => {
     const symbols = test.service.listSymbols();
 
     expect(symbols).toHaveLength(30);
+    expect(symbols).toEqual(
+      CANONICAL_LAUNCH_SYMBOLS.map((entry) => {
+        const { digits, tickSize } = symbolSpecification(entry.canonicalSymbol);
+        return {
+          symbol: entry.canonicalSymbol,
+          assetClass: entry.assetClass,
+          enabled: entry.enabled,
+          orderTypes: ["MARKET", "LIMIT", "STOP"],
+          digits,
+          tickSize,
+        };
+      }),
+    );
     expect(symbols).toContainEqual(
       expect.objectContaining({ symbol: "NAS100", assetClass: "INDEX" }),
     );

@@ -1,9 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
+import type { RuntimeClients } from "../../../platform/infrastructure/runtime-clients.js";
+import type { EngineTradingClient } from "../infrastructure/engine-trading.client.js";
 import type { TraderAuthService } from "../../auth/trader/index.js";
-import {
-  TradingAccountNotFoundError,
-  type TradingService,
-} from "../application/trading.service.js";
+import { TradingAccountNotFoundError, TradingService } from "../application/trading.service.js";
 import { TradingController } from "./trading.controller.js";
 
 Object.assign(process.env, {
@@ -47,6 +46,33 @@ function harness() {
 }
 
 describe("TradingController", () => {
+  it("GET /trading/symbols exposes shared precision in the authenticated catalog envelope", async () => {
+    const service = new TradingService({} as RuntimeClients, {} as EngineTradingClient);
+    const auth = { authenticate: vi.fn().mockResolvedValue({ subjectId: "user-1" }) };
+    const controller = new TradingController(service, auth as unknown as TraderAuthService);
+    const result = await controller.symbols(REQUEST);
+    expect(auth.authenticate).toHaveBeenCalledWith("access-jwt");
+    expect(result.meta).toEqual({ requestId: "request-1" });
+    const data = result.data as readonly Record<string, unknown>[];
+    expect(data).toHaveLength(30);
+    for (const [symbol, assetClass, digits, tickSize] of [
+      ["EURUSD", "FOREX", 5, "0.00001"],
+      ["USDJPY", "FOREX", 3, "0.001"],
+      ["XAUUSD", "METAL", 2, "0.01"],
+      ["US30", "INDEX", 1, "0.1"],
+      ["JP225", "INDEX", 0, "1"],
+    ] as const) {
+      expect(data.find((entry) => entry["symbol"] === symbol)).toEqual({
+        symbol,
+        assetClass,
+        enabled: true,
+        orderTypes: ["MARKET", "LIMIT", "STOP"],
+        digits,
+        tickSize,
+      });
+    }
+  });
+
   it("rejects an unauthenticated order submission", async () => {
     const test = harness();
     const request = {

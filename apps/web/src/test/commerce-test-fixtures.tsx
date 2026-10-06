@@ -42,7 +42,7 @@ export const product = Object.freeze({
   currency: "USD",
   dailyLossPercent: "2.00000000",
   maxDrawdownPercent: "4.00000000",
-  consistencyPercent: "50.00000000",
+  consistencyPercent: "40.00000000",
   phaseDurationDays: 30,
   phases: [{ phase: 1, profitTargetPercent: "12.00000000" }],
   active: true,

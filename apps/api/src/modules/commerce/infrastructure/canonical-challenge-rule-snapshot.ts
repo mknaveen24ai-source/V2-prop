@@ -6,6 +6,7 @@ import type {
 const CURRENT_CHALLENGE_RULE_SNAPSHOT = Object.freeze({
   schemaVersion: 1,
   businessModel: "ONE_STEP_2026_10",
+  ruleVersion: 2,
   dailyReferenceMode: "EOD_CLOSED_BALANCE",
   brokerTimeZone: "UTC",
   maxDrawdownLock: false,
@@ -14,7 +15,7 @@ const CURRENT_CHALLENGE_RULE_SNAPSHOT = Object.freeze({
   maxDrawdownPercent: "4.00000000",
   maxDrawdownType: "TRAILING_BALANCE_REFERENCE",
   maxOpenPositions: 10,
-  consistencyPercent: "50.00000000",
+  consistencyPercent: "40.00000000",
   scalpingProfitPercentLimit: "20.00000000",
   minimumNonScalpHoldSeconds: 300,
   newsRestrictionEnabled: true,
@@ -30,7 +31,7 @@ export class CanonicalChallengeRuleSnapshotProvider implements ChallengeRuleSnap
   current(): Promise<ChallengeRuleSnapshotResult> {
     return Promise.resolve({
       ruleSnapshot: CURRENT_CHALLENGE_RULE_SNAPSHOT,
-      ruleSnapshotVersion: 1,
+      ruleSnapshotVersion: 2,
     });
   }
 }

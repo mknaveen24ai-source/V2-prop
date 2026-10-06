@@ -294,8 +294,8 @@ function ChallengeOverview({ challenge }: { readonly challenge: TraderChallengeD
         ) : (
           <div className="grid gap-4 sm:grid-cols-2">
             <Metric
-              label="Current net profit"
-              value={formatDecimalForDisplay(progress.target.currentNetProfit)}
+              label="Current equity"
+              value={formatDecimalForDisplay(progress.target.currentEquity)}
               detail={
                 progress.target.reached
                   ? "Backend status: target reached"
@@ -303,9 +303,9 @@ function ChallengeOverview({ challenge }: { readonly challenge: TraderChallengeD
               }
             />
             <Metric
-              label="Required net profit"
-              value={formatDecimalForDisplay(progress.target.requiredNetProfit)}
-              detail={`${formatPercentDecimal(progress.target.requiredPercent)} target`}
+              label="Target equity"
+              value={formatDecimalForDisplay(progress.target.targetEquity)}
+              detail={`${formatPercentDecimal(progress.target.requiredPercent)} target · Realized net profit ${formatDecimalForDisplay(progress.target.currentNetProfit)}`}
             />
           </div>
         )}
@@ -361,7 +361,7 @@ function ChallengeOverview({ challenge }: { readonly challenge: TraderChallengeD
 
 function AccountOverview({ challenge }: { readonly challenge: TraderChallengeDetail }) {
   const progress = challenge.progressSummary;
-  const equity = progress?.dailyLoss?.equity ?? progress?.maximumDrawdown?.equity;
+  const equity = progress?.target.currentEquity;
   return (
     <Card id="accounts" className="scroll-mt-28">
       <CardHeader>
@@ -578,7 +578,7 @@ function QualificationSummary({ challenge }: { readonly challenge: TraderChallen
           <h2>Qualification progress</h2>
         </CardTitle>
         <CardDescription>
-          Current closed-trade metrics against the active model rule.
+          Current closed-trade metrics against the purchased model rule.
         </CardDescription>
       </CardHeader>
       <CardContent className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">

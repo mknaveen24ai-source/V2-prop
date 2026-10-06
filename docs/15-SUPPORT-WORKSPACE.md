@@ -1,5 +1,7 @@
 15 — Support Workspace
 
+Current qualification: [P0-004B](P0-004B-AUTO-QUALIFICATION.md). New One-Step v2 purchases use inclusive 40%; purchased v1 remains 50%. Historical Two/Three-Step rules remain captured. The equity target is evaluated only after authoritative settlement, with no open positions or pending orders.
+
 Current product/risk authority: [P0-002A](P0-002A-BUSINESS-MODEL.md). New sales have one evaluation; retained multi-phase and scalping-hold examples describe historical contracts only.
 
 Application: apps/support
@@ -1377,7 +1379,7 @@ Show:
 Highest Profitable Day
 Total Net Profit
 Current %
-Required <=50%
+Required <= purchased limit (40% v2; 50% v1)
 Required Total Profit
 
 Support should use server values, not recalculate manually.

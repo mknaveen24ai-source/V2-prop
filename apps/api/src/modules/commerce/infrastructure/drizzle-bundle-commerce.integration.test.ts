@@ -287,6 +287,18 @@ describe("Day 49 mixed bundle checkout and fulfillment", () => {
       [],
     );
     expect(lineages.rows[0]).toEqual({ phases: 3, attempts: 3, accounts: 3, invalid: 0 });
+    const capturedVersions = await database.client.query<{ invalid: number }>(
+      `SELECT COUNT(*)::int AS invalid FROM challenges c
+         JOIN challenge_phases p ON p.challenge_id=c.id
+         JOIN challenge_phase_attempts a ON a.challenge_phase_id=p.id
+         JOIN trading_accounts t ON t.id=a.trading_account_id
+        WHERE c.model_rule_version_id<>md5('pipzora:rule:PIPZORA_ONE_STEP:2')::uuid
+           OR p.rule_snapshot->>'consistencyPercent'<>'40.00000000'
+           OR t.rule_snapshot->>'consistencyPercent'<>'40.00000000'
+           OR t.rule_snapshot_version<>2`,
+      [],
+    );
+    expect(capturedVersions.rows[0]?.invalid).toBe(0);
     const rules = await database.client.query<{ rule_snapshot: Record<string, unknown> }>(
       "SELECT rule_snapshot FROM trading_accounts WHERE purpose='CHALLENGE'",
       [],
@@ -296,7 +308,7 @@ describe("Day 49 mixed bundle checkout and fulfillment", () => {
         businessModel: "ONE_STEP_2026_10",
         dailyLossPercent: "2.00000000",
         overallLossPercent: "4.00000000",
-        consistencyPercent: "50.00000000",
+        consistencyPercent: "40.00000000",
         dailyReferenceMode: "EOD_CLOSED_BALANCE",
         brokerTimeZone: "UTC",
         maxDrawdownLock: false,

@@ -35,7 +35,7 @@ interface ExecutionRow extends Record<string, unknown> {
   readonly duration_days: number | null;
   readonly daily_loss_percent: string;
   readonly daily_reference_mode: string | null;
-  readonly active_rule_version_id: string | null;
+  readonly purchased_rule_version_id: string | null;
   readonly model_rule_version_id: string | null;
 }
 
@@ -132,7 +132,7 @@ export class DrizzleChallengeSettledExecutionMetrics implements ChallengeSettled
                 COALESCE(rv.daily_loss_percent::text,
                          p.rule_snapshot->>'dailyLossPercent') AS daily_loss_percent,
                 t.rule_snapshot->>'dailyReferenceMode' AS daily_reference_mode,
-                c.model_rule_version_id, rv.id AS active_rule_version_id
+                c.model_rule_version_id, rv.id AS purchased_rule_version_id
            FROM trade_executions e
            JOIN positions pos ON pos.id = e.position_id
            JOIN trading_accounts t ON t.id = e.trading_account_id
@@ -140,8 +140,7 @@ export class DrizzleChallengeSettledExecutionMetrics implements ChallengeSettled
            JOIN challenge_phases p ON p.id = a.challenge_phase_id
            JOIN challenges c ON c.id = p.challenge_id
            LEFT JOIN challenge_model_rule_versions rv
-             ON rv.model_id = c.challenge_model_id AND rv.status = 'ACTIVE'
-            AND rv.effective_at <= clock_timestamp()
+             ON rv.id = c.model_rule_version_id AND rv.model_id = c.challenge_model_id
           WHERE e.id = $1
           FOR UPDATE OF t`,
       [executionId],
@@ -153,10 +152,10 @@ export class DrizzleChallengeSettledExecutionMetrics implements ChallengeSettled
         "Authoritative settled execution was not found",
       );
     }
-    if (execution.model_rule_version_id !== null && execution.active_rule_version_id === null) {
+    if (execution.model_rule_version_id !== null && execution.purchased_rule_version_id === null) {
       throw new ChallengeSettledMetricsError(
         "PROJECTION_STATE_MISSING",
-        "Active challenge rule is unavailable",
+        "Purchased challenge rule is unavailable",
       );
     }
     const requestFingerprint = fingerprint(execution);
@@ -392,6 +391,32 @@ export class DrizzleChallengeSettledExecutionMetrics implements ChallengeSettled
         "Challenge projection aggregates are missing",
       );
     }
+
+    // With no market exposure, durable settled equity is exactly the settled balance.
+    // This runs inside position settlement's transaction, never from a quote frame.
+    await transaction.query(
+      `UPDATE trading_accounts t SET equity_snapshot=t.balance,floating_pnl_snapshot=0
+        WHERE t.id=$1 AND NOT EXISTS (
+          SELECT 1 FROM positions pos WHERE pos.trading_account_id=t.id AND pos.status<>'CLOSED'
+        )`,
+      [execution.trading_account_id],
+    );
+    await transaction.query(
+      `INSERT INTO outbox_messages
+         (id,event_type,aggregate_type,aggregate_id,payload,created_at,available_at,attempt_count)
+       VALUES ($1,'ChallengeSettlementEvaluated','ChallengePhaseAttempt',$2,$3::jsonb,$4,$4,0)`,
+      [
+        randomUUID(),
+        execution.attempt_id,
+        JSON.stringify({
+          attemptId: execution.attempt_id,
+          tradingAccountId: execution.trading_account_id,
+          executionId: execution.execution_id,
+          occurredAt: execution.executed_at.toISOString(),
+        }),
+        execution.executed_at,
+      ],
+    );
 
     const result: SettledExecutionMetricsResult = {
       executionId: execution.execution_id,

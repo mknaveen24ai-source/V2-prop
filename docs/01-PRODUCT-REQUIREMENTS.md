@@ -1,5 +1,7 @@
 01 — Product Requirements
 
+Current qualification: [P0-004B](P0-004B-AUTO-QUALIFICATION.md). New One-Step v2 purchases use inclusive 40%; purchased v1 remains 50%. Historical Two/Three-Step rules remain captured. The equity target is evaluated only after authoritative settlement, with no open positions or pending orders.
+
 > Current product authority: [P0-002A — One-step business model](P0-002A-BUSINESS-MODEL.md).
 > New sales use the six approved products; historical contracts retain their original rules.
 
@@ -82,7 +84,7 @@ ONE STEP ONLY. New purchases offer exactly six products:
 | $200,000 | $400 |
 
 One evaluation has a 12% profit target, 2% daily DD with an EOD closed-balance/broker-day reference
-at 00:00 UTC, 4% TRAILING maximum DD with NO LOCK, and a 50% consistency completion gate.
+at 00:00 UTC, 4% TRAILING maximum DD with NO LOCK, and a 40% consistency completion gate for new v2 sales.
 Funded accounts have 2% daily DD at 00:00 UTC and 2% STATIC maximum DD from the funded starting
 balance (approved scaling baseline for historical scaling contracts). No challenge profit target
 applies after funding. Existing funded architecture has no ongoing consistency rule.
@@ -97,8 +99,8 @@ Use the six fixed products and exact current rules in [P0-002A](P0-002A-BUSINESS
 
 5. Challenge Consistency Rule
 
-Threshold: 50%. Formula: best profitable broker day / total net profit × 100, using exact realized net P&L.
-Equality passes. Above 50% holds completion; it does not itself breach or fail the account.
+Threshold: 40% for current new One-Step sales (v2); purchased v1 retains 50%. Formula: best profitable broker day / total net profit × 100, using exact realized net P&L.
+Equality passes. Above the purchased consistency limit holds completion; it does not itself breach or fail the account.
 
 6. Challenge Duration and Progression
 
@@ -124,7 +126,7 @@ Before admin review, the system verifies:
 
 profit target reached,
 
-50% consistency satisfied,
+40% consistency satisfied for v2 (50% for purchased v1),
 
 daily-loss rule satisfied,
 

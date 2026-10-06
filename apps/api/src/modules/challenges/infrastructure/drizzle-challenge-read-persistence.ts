@@ -4,9 +4,11 @@ import type { ChallengeListInput, ChallengeReadPort } from "../application/index
 import {
   challengeError,
   completionRequiredProfit,
+  completionConsistencyPct,
+  completionTargetEquity,
   evaluateChallengeCompletion,
   precisionScore,
-  qualifyingExecutionAt,
+  completionSettlementAt,
 } from "../domain/index.js";
 
 interface ChallengeRow extends QueryResultRow {
@@ -310,11 +312,15 @@ export class DrizzleChallengeReadPersistence implements ChallengeReadPort {
         deadline_at: Date | null;
         profit_target_pct: string;
         starting_balance: string;
+        settled_balance: string;
         equity: string;
+        open_position_count: string;
+        pending_order_count: string;
         total_net_profit: string | null;
+        highest_profitable_day: string | null;
         consistency_pct: string | null;
         consistency_limit_percent: string | null;
-        active_rule_id: string | null;
+        purchased_rule_id: string | null;
         canonical_model: boolean;
         minimum_trading_days: number;
         required_profitable_days: number;
@@ -352,11 +358,17 @@ export class DrizzleChallengeReadPersistence implements ChallengeReadPort {
               phase.status AS phase_status,account.id AS trading_account_id,
               account.status AS trading_account_status,attempt.started_at,attempt.deadline_at,
               phase.profit_target_pct::text,account.starting_balance::text,
+              account.balance::text AS settled_balance,
               account.equity_snapshot::text AS equity,profit.total_net_profit::text,
+              profit.highest_profitable_day::text,
               profit.consistency_pct::text,
-              CASE WHEN challenge.model_rule_version_id IS NULL THEN '20.00000000'
+              (SELECT COUNT(*)::text FROM positions pos
+                WHERE pos.trading_account_id=account.id AND pos.status<>'CLOSED') AS open_position_count,
+              (SELECT COUNT(*)::text FROM orders o
+                WHERE o.trading_account_id=account.id AND o.status IN ('PENDING','ACCEPTED','TRIGGERED')) AS pending_order_count,
+              CASE WHEN challenge.model_rule_version_id IS NULL THEN COALESCE(phase.rule_snapshot->>'consistencyPercent','20.00000000')
                    ELSE rule.consistency_percent::text END AS consistency_limit_percent,
-              rule.id AS active_rule_id,
+              rule.id AS purchased_rule_id,
               challenge.model_rule_version_id IS NOT NULL AS canonical_model,
               COALESCE(phase_rule.minimum_trading_days,0) AS minimum_trading_days,
               COALESCE(phase_rule.required_profitable_days,0) AS required_profitable_days,
@@ -411,8 +423,7 @@ export class DrizzleChallengeReadPersistence implements ChallengeReadPort {
          JOIN challenge_phases phase ON phase.id=attempt.challenge_phase_id
          JOIN challenges challenge ON challenge.id=phase.challenge_id
          LEFT JOIN challenge_model_rule_versions rule
-           ON rule.model_id=challenge.challenge_model_id AND rule.status='ACTIVE'
-          AND rule.effective_at <= clock_timestamp()
+           ON rule.id=challenge.model_rule_version_id AND rule.model_id=challenge.challenge_model_id
          LEFT JOIN challenge_model_phase_rules phase_rule
            ON phase_rule.rule_version_id=rule.id AND phase_rule.phase_number=phase.phase_number
          JOIN trading_accounts account ON account.id=attempt.trading_account_id
@@ -432,11 +443,18 @@ export class DrizzleChallengeReadPersistence implements ChallengeReadPort {
     if (row === undefined)
       throw challengeError("CHALLENGE_NOT_FOUND", "Challenge phase was not found");
     const totalNetProfit = row.total_net_profit ?? "0.00000000";
-    const requiredProfit = decimalFromString(
-      completionRequiredProfit(row.starting_balance, row.profit_target_pct),
-    ).toFixed(8);
-    const targetReached = decimalFromString(totalNetProfit).greaterThanOrEqualTo(requiredProfit);
+    const consistencyPct =
+      row.consistency_pct === null || row.highest_profitable_day === null
+        ? null
+        : completionConsistencyPct(row.highest_profitable_day, totalNetProfit);
+    const exactRequiredProfit = completionRequiredProfit(
+      row.starting_balance,
+      row.profit_target_pct,
+    );
+    const requiredProfit = decimalFromString(exactRequiredProfit).toFixed(8);
+    const targetEquity = completionTargetEquity(row.starting_balance, exactRequiredProfit);
     const equity = decimalFromString(row.equity);
+    const targetReached = equity.greaterThanOrEqualTo(targetEquity);
     const limit =
       row.consistency_limit_percent === null
         ? null
@@ -452,15 +470,15 @@ export class DrizzleChallengeReadPersistence implements ChallengeReadPort {
         ORDER BY executed_at,id`,
       [row.trading_account_id],
     );
-    const qualifiedAt = qualifyingExecutionAt(
+    const qualifiedAt = completionSettlementAt(
       realizations.rows.map((realization) => ({
         netRealizedPnl: realization.net_realized_pnl,
         executedAt: realization.executed_at,
       })),
-      requiredProfit,
+      exactRequiredProfit,
     );
     const qualification =
-      row.canonical_model && row.active_rule_id !== null
+      row.canonical_model && row.purchased_rule_id !== null
         ? ({
             consistencyLimitPercent: row.consistency_limit_percent,
             tradingDays: row.trading_days,
@@ -494,8 +512,12 @@ export class DrizzleChallengeReadPersistence implements ChallengeReadPort {
             tradingAccountStatus: row.trading_account_status,
             startingBalance: row.starting_balance,
             profitTargetPct: row.profit_target_pct,
+            equity: row.equity,
+            settledBalance: row.settled_balance,
+            openPositionCount: row.open_position_count,
+            pendingOrderCount: row.pending_order_count,
             totalNetProfit,
-            consistencyPct: row.consistency_pct,
+            consistencyPct,
             ...(qualification === undefined ? {} : { qualification }),
             terminalBreachExists: row.terminal_breach_exists,
             deadlineAt: row.deadline_at,
@@ -512,15 +534,17 @@ export class DrizzleChallengeReadPersistence implements ChallengeReadPort {
         requiredPercent: row.profit_target_pct,
         requiredNetProfit: requiredProfit,
         currentNetProfit: totalNetProfit,
+        currentEquity: row.equity,
+        targetEquity,
         reached: targetReached,
       }),
       consistency: Object.freeze({
         currentPercent: row.consistency_pct,
         requiredMaximumPercent: row.consistency_limit_percent,
         compliant:
-          row.consistency_pct === null || limit === null
+          consistencyPct === null || limit === null
             ? null
-            : decimalFromString(row.consistency_pct).lessThanOrEqualTo(limit),
+            : decimalFromString(consistencyPct).lessThanOrEqualTo(limit),
       }),
       qualification:
         qualification === undefined
@@ -542,7 +566,7 @@ export class DrizzleChallengeReadPersistence implements ChallengeReadPort {
                   ? precisionScore({
                       ...qualification,
                       reachedProfitTarget: targetReached,
-                      consistencyPct: row.consistency_pct,
+                      consistencyPct,
                     })
                   : null,
             }),
@@ -577,15 +601,15 @@ export class DrizzleChallengeReadPersistence implements ChallengeReadPort {
         targetReached,
         eligibleForAdminReview:
           completionPolicy?.type === "ELIGIBLE" &&
-          (!row.canonical_model || row.active_rule_id !== null) &&
+          (!row.canonical_model || row.purchased_rule_id !== null) &&
           (row.canonical_model || row.completion_hold !== true) &&
           (row.canonical_model ||
-            row.consistency_pct === null ||
+            consistencyPct === null ||
             limit === null ||
-            decimalFromString(row.consistency_pct).lessThanOrEqualTo(limit)),
+            decimalFromString(consistencyPct).lessThanOrEqualTo(limit)),
         holdReasons: Object.freeze([
-          ...(row.canonical_model && row.active_rule_id === null
-            ? ["ACTIVE_RULE_UNAVAILABLE"]
+          ...(row.canonical_model && row.purchased_rule_id === null
+            ? ["PURCHASED_RULE_UNAVAILABLE"]
             : []),
           ...(row.canonical_model && completionPolicy?.type === "NOT_ELIGIBLE"
             ? completionPolicy.reasons
@@ -594,9 +618,9 @@ export class DrizzleChallengeReadPersistence implements ChallengeReadPort {
             ? ["SCALPING_CONTRIBUTION_ABOVE_LIMIT"]
             : []),
           ...(!row.canonical_model &&
-          row.consistency_pct !== null &&
+          consistencyPct !== null &&
           limit !== null &&
-          decimalFromString(row.consistency_pct).greaterThan(limit)
+          decimalFromString(consistencyPct).greaterThan(limit)
             ? ["CONSISTENCY_ABOVE_LIMIT"]
             : []),
         ]),

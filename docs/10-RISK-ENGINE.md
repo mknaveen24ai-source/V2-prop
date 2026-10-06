@@ -1,5 +1,7 @@
 10 — Risk Engine
 
+Current qualification: [P0-004B](P0-004B-AUTO-QUALIFICATION.md). New One-Step v2 purchases use inclusive 40%; purchased v1 remains 50%. Historical Two/Three-Step rules remain captured. The equity target is evaluated only after authoritative settlement, with no open positions or pending orders.
+
 > Current product authority: [P0-002A — One-step business model](P0-002A-BUSINESS-MODEL.md).
 > New sales use the six approved products; historical contracts retain their original rules.
 
@@ -75,7 +77,7 @@ Challenge risk includes:
 
 2% daily loss
 4% trailing maximum drawdown
-50% consistency completion rule
+40% consistency completion rule for v2 (purchased v1 retains 50%)
 <5 minute scalping classification
 Historical scalping contract only: <=20% scalping-profit contribution completion gate
 high-impact news restriction
@@ -647,8 +649,8 @@ but do not become automatic challenge failure without an explicit rule.
 
 51. Consistency Rule
 
-Threshold: 50%. Formula: best profitable broker day / total net profit × 100, using exact realized net P&L.
-Equality passes. Above 50% holds completion; it does not itself breach or fail the account.
+Threshold: 40% for current new One-Step sales (v2); purchased v1 retains 50%. Formula: best profitable broker day / total net profit × 100, using exact realized net P&L.
+Equality passes. Above the purchased consistency limit holds completion; it does not itself breach or fail the account.
 
 52. Consistency Source
 
@@ -699,7 +701,7 @@ totalNetProfit
 
 Pass:
 
-<=50%
+<= purchased limit (40% v2; 50% v1)
 
 57. Required Total Profit
 
@@ -707,13 +709,13 @@ For explanation/UX:
 
 RequiredTotalProfit
 =
-HighestProfitableDay / 0.50
+HighestProfitableDay / 0.40 (v2; / 0.50 for purchased v1)
 
 58. Target Reached but Consistency Fails
 
 If target reached and:
 
-consistencyPct >50%
+consistencyPct >40%
 
 then:
 
@@ -932,7 +934,7 @@ Examples:
 News first occurrence
 → Rule Warning
 
-consistency >50% at target
+consistency >40% at target
 → Completion Hold
 
 Historical scalping contract only: Scalping >20% at target
@@ -1663,7 +1665,7 @@ Do not reopen trading.
 
 If target reached and:
 
-consistency >50%
+consistency >40%
 or
 Historical scalping contract only: scalping >20%
 
@@ -1944,15 +1946,15 @@ pending trigger at 10 rejects
 166. Consistency Tests
 
 totalNetProfit <=0
-exact 50%
+exact 40% for v2
 49.999...%
 50.001...%
 highest profitable day changes
 losing day
 broker-day grouping
 commission/cost inclusion
-target reached while >50%
-later dilution to <=50%
+target reached while >40% for v2
+later dilution to <=40% for v2
 
 167. Scalping Tests (Historical completion contract)
 
@@ -2165,11 +2167,11 @@ realized net P&L used;
 
 broker-day grouping correct;
 
-50% threshold exact;
+40% v2 threshold exact;
 
 divide-by-zero avoided;
 
-target reached while >50% becomes completion hold;
+target reached while >40% for v2 becomes completion hold;
 
 later dilution can restore eligibility.
 
@@ -2351,8 +2353,7 @@ daily projection, so a late same-day loss can lower a formerly high profitable d
 
 Holding duration runs from the position's original `opened_at` to each realization's `executed_at`;
 less than five minutes is scalping and exactly five minutes is not. Scalping profit is a signed sum.
-Consistency and scalping percentages exist only while total net profit is positive. New one-step consistency is compliant at exactly 50%; historical scalping gates retain their original threshold. Both percentages are normalized with PostgreSQL-compatible rounding to the physical
-eight-decimal scale before compliance, hold, and persistence decisions. A greater scalping
+Consistency and scalping percentages exist only while total net profit is positive. Current v2 one-step consistency is compliant at exactly 40%; purchased v1 retains 50% and historical scalping gates retain their original threshold. Telemetry is persisted at the physical eight-decimal scale. Completion compares the unrounded settled consistency ratio against the purchased rule; rounded telemetry cannot decide eligibility. A greater scalping
 percentage is an ACTIVE completion hold, not a warning or failure.
 
 Only HIGH economic events are restricted in the inclusive five-minute window. Forex relevance

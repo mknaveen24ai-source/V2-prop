@@ -1,6 +1,7 @@
 # P0-002A — One-step business model
 
-Authoritative for new sales from the normalization migration. Supersedes obsolete challenge
+Historical v1 policy for sales from migration 0031 until migration 0032.
+[P0-004B](P0-004B-AUTO-QUALIFICATION.md) supersedes current qualification: v2 new sales use 40%, equity targets, and automatic review after flat settlement. Purchased v1 keeps its 50% rule. Supersedes obsolete challenge
 product and risk values in earlier specifications.
 
 ONE STEP ONLY. New purchases offer exactly six products:
@@ -49,7 +50,7 @@ The existing 30-day first-closed-trade clock and unrelated trading restrictions 
 
 Historical models, phase rows, public IDs, purchase snapshots, trades, and risk evidence remain
 readable and auditable. New sales use a separate `PIPZORA_ONE_STEP` model. Historical accounts still
-resolve their original model's active rule row; normalization must not change that row. Do not
+resolve their immutable purchased rule row by `model_rule_version_id`; normalization must not change that row. Do not
 reinterpret old purchases, including paid orders still awaiting provisioning. Generic multi-phase
 storage and historical lifecycle support remain for existing contracts only.
 

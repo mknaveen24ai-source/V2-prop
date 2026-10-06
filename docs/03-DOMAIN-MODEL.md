@@ -1,5 +1,7 @@
 03 — Domain Model
 
+Current qualification: [P0-004B](P0-004B-AUTO-QUALIFICATION.md). New One-Step v2 purchases use inclusive 40%; purchased v1 remains 50%. Historical Two/Three-Step rules remain captured. The equity target is evaluated only after authoritative settlement, with no open positions or pending orders.
+
 Current new-sale authority: [P0-002A](P0-002A-BUSINESS-MODEL.md). Historical-only examples do not define purchasable products.
 
 Project: PropFirm V2
@@ -1069,7 +1071,7 @@ dailyLossPercent = 2%
 maxDrawdownPercent = 4%
 maxDrawdownType = TRAILING_BALANCE_REFERENCE
 maxOpenPositions = 10
-consistencyPercent = 50%
+consistencyPercent = 40% (current v2; purchased v1 remains 50%)
 Historical scalping contract only: scalpingProfitPercentLimit = 20%
 minimumNonScalpHold = 5 minutes
 newsRestriction = enabled
@@ -1298,7 +1300,7 @@ TotalNetProfit remains signed and HighestProfitableDayProfit is non-negative. Wh
 
 Compliant:
 
-<= 50%
+<= purchased limit (40% v2; 50% v1)
 
 Use broker-server trading day.
 
@@ -3904,7 +3906,7 @@ max-DD breach uses live equity <= floor.
 
 floor never moves backward.
 
-consistency <= 50%.
+consistency <= 40%.
 
 max open positions = 10.
 

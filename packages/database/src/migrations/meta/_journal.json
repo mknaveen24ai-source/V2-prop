@@ -225,6 +225,13 @@
       "when": 1791259063317,
       "tag": "0031_one_step_business_model",
       "breakpoints": true
+    },
+    {
+      "idx": 32,
+      "version": "7",
+      "when": 1791259063318,
+      "tag": "0032_one_step_consistency_40",
+      "breakpoints": true
     }
   ]
 }

@@ -70,6 +70,8 @@ export interface ChallengeProgress {
     requiredPercent: string;
     requiredNetProfit: string;
     currentNetProfit: string;
+    currentEquity: string;
+    targetEquity: string;
     reached: boolean;
   }>;
   readonly consistency: Readonly<{
@@ -295,6 +297,8 @@ function parseProgress(value: unknown): ChallengeProgress {
       requiredPercent: stringField(target, "requiredPercent"),
       requiredNetProfit: stringField(target, "requiredNetProfit"),
       currentNetProfit: stringField(target, "currentNetProfit"),
+      currentEquity: stringField(target, "currentEquity"),
+      targetEquity: stringField(target, "targetEquity"),
       reached: booleanField(target, "reached"),
     }),
     consistency: Object.freeze({

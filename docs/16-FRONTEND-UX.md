@@ -1,5 +1,7 @@
 16 — Frontend UX
 
+Current qualification: [P0-004B](P0-004B-AUTO-QUALIFICATION.md). New One-Step v2 purchases use inclusive 40%; purchased v1 remains 50%. Historical Two/Three-Step rules remain captured. The equity target is evaluated only after authoritative settlement, with no open positions or pending orders.
+
 > Current product authority: [P0-002A — One-step business model](P0-002A-BUSINESS-MODEL.md).
 > New sales use the six approved products; historical contracts retain their original rules.
 
@@ -338,7 +340,7 @@ ONE STEP ONLY. New purchases offer exactly six products:
 | $200,000 | $400 |
 
 One evaluation has a 12% profit target, 2% daily DD with an EOD closed-balance/broker-day reference
-at 00:00 UTC, 4% TRAILING maximum DD with NO LOCK, and a 50% consistency completion gate.
+at 00:00 UTC, 4% TRAILING maximum DD with NO LOCK, and a 40% consistency completion gate for new v2 sales.
 Funded accounts have 2% daily DD at 00:00 UTC and 2% STATIC maximum DD from the funded starting
 balance (approved scaling baseline for historical scaling contracts). No challenge profit target
 applies after funding. Existing funded architecture has no ongoing consistency rule.
@@ -470,7 +472,7 @@ Examples:
 
 Continue trading — target not reached
 
-Target reached — consistency must be <=50%
+Target reached — consistency must be <= purchased limit (40% v2; 50% v1)
 
 Historical scalping contract only: Target reached — scalping contribution must be <=20%
 
@@ -1300,7 +1302,7 @@ Highest Profitable Day / Total Net Profit
 Show:
 
 Current %
-Required <=50%
+Required <= purchased limit (40% v2; 50% v1)
 Highest profitable day
 Current total net profit
 Required total profit to become compliant
@@ -2008,7 +2010,7 @@ Show:
 Highest profitable day
 Total net profit
 Current consistency %
-Required <=50%
+Required <= purchased limit (40% v2; 50% v1)
 Required total profit to become compliant
 
 129. Scalping Analytics

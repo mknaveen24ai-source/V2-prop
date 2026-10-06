@@ -162,6 +162,7 @@ describe("Admin challenge reviews", () => {
     open(`/challenge-reviews/${attemptId}`);
     await screen.findByText("Qualification evidence");
     expect(screen.getByText(snapshot.requiredProfit)).toBeInTheDocument();
+    expect(screen.getByText("Equity")).toBeVisible();
     expect(screen.getByText(snapshot.highestProfitableDay)).toBeInTheDocument();
     expect(screen.getByText("Check documents")).toBeInTheDocument();
     expect(screen.getByText("Internal history note")).toBeInTheDocument();

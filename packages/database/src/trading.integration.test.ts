@@ -115,6 +115,29 @@ describe("Day 6 trading persistence", () => {
     }
   }, 30_000);
 
+  it("leaves legacy close reasons nullable and constrains all future reasons", async () => {
+    const result = await testDatabase.client.query<{
+      is_nullable: string;
+      column_default: string | null;
+    }>(
+      "SELECT is_nullable,column_default FROM information_schema.columns WHERE table_name='trade_executions' AND column_name='close_reason'",
+      [],
+    );
+    expect(result.rows).toEqual([{ is_nullable: "YES", column_default: null }]);
+    const constraint = await testDatabase.client.query<{ definition: string }>(
+      "SELECT pg_get_constraintdef(oid) AS definition FROM pg_constraint WHERE conname='trade_executions_close_reason_check'",
+      [],
+    );
+    for (const reason of [
+      "MANUAL",
+      "STOP_LOSS",
+      "TAKE_PROFIT",
+      "BREACH_LIQUIDATION",
+      "NEWS_WINDOW",
+      "COMPETITION_END",
+    ])
+      expect(constraint.rows[0]?.definition).toContain(reason);
+  });
   async function insertUser(): Promise<void> {
     await testDatabase.client.query(
       `INSERT INTO users (
@@ -307,7 +330,7 @@ describe("Day 6 trading persistence", () => {
         ["trading_accounts", "orders", "positions", "trade_executions"].includes(tableName),
       );
 
-    expect(migrations.rows[0]?.count).toBe("33");
+    expect(migrations.rows[0]?.count).toBe("34");
     expect(allTables.rows).toHaveLength(114);
     expect(daySixTables).toEqual(["orders", "positions", "trade_executions", "trading_accounts"]);
   });
@@ -605,6 +628,7 @@ describe("Day 6 trading persistence", () => {
       "trade_executions.execution_config_version",
       "trade_executions.rule_snapshot_version",
       "trade_executions.required_margin",
+      "trade_executions.close_reason",
       "trading_accounts.lock_reason",
       "trading_accounts.activated_at",
       "trading_accounts.closed_at",
@@ -1050,6 +1074,7 @@ describe("Day 6 trading persistence", () => {
     const checks = await checkDefinitions("trade_executions");
     expect([...checks.keys()]).toEqual([
       "trade_executions_base_execution_price_check",
+      "trade_executions_close_reason_check",
       "trade_executions_effective_ask_check",
       "trade_executions_effective_bid_check",
       "trade_executions_execution_price_check",

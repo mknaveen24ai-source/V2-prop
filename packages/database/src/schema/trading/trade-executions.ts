@@ -22,6 +22,15 @@ export const EXECUTION_TYPES = [
   "LIQUIDATION",
   "PENDING_TRIGGER",
 ] as const;
+export const CLOSE_REASONS = [
+  "MANUAL",
+  "STOP_LOSS",
+  "TAKE_PROFIT",
+  "BREACH_LIQUIDATION",
+  "NEWS_WINDOW",
+  "COMPETITION_END",
+] as const;
+export type CloseReason = (typeof CLOSE_REASONS)[number];
 export const EXECUTION_SIDES = ["BUY", "SELL"] as const;
 export const SLIPPAGE_CATEGORIES = ["MARKET", "STOP_TRIGGER", "STOP_LOSS", "TAKE_PROFIT"] as const;
 
@@ -48,6 +57,7 @@ export const tradeExecutions = pgTable(
       onUpdate: "no action",
     }),
     executionType: text("execution_type").$type<ExecutionType>().notNull(),
+    closeReason: text("close_reason").$type<CloseReason>(),
     symbol: text("symbol").notNull(),
     side: text("side").$type<ExecutionSide>().notNull(),
     volume: numeric("volume", { precision: 24, scale: 8, mode: "string" }).notNull(),
@@ -118,6 +128,10 @@ export const tradeExecutions = pgTable(
     check(
       "trade_executions_execution_type_check",
       sql`${table.executionType} IN ('OPEN', 'CLOSE', 'PARTIAL_CLOSE', 'SL', 'TP', 'LIQUIDATION', 'PENDING_TRIGGER')`,
+    ),
+    check(
+      "trade_executions_close_reason_check",
+      sql`${table.closeReason} IS NULL OR ${table.closeReason} IN ('MANUAL', 'STOP_LOSS', 'TAKE_PROFIT', 'BREACH_LIQUIDATION', 'NEWS_WINDOW', 'COMPETITION_END')`,
     ),
     check("trade_executions_side_check", sql`${table.side} IN ('BUY', 'SELL')`),
     check("trade_executions_volume_check", sql`${table.volume} > 0`),

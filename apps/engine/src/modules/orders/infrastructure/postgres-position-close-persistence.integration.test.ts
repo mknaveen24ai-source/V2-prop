@@ -123,7 +123,7 @@ describe("position close provenance against PostgreSQL", () => {
 
   async function executionEvidence(executionId: string) {
     const result = await testDatabase.client.query<Record<string, unknown>>(
-      `SELECT execution_type,symbol,side,volume,raw_provider_bid,raw_provider_ask,
+      `SELECT close_reason,execution_type,symbol,side,volume,raw_provider_bid,raw_provider_ask,
               effective_bid,effective_ask,spread_markup_points,slippage_category,
               slippage_points,base_execution_price,execution_price,required_margin,
               commission,swap,gross_realized_pnl,net_realized_pnl,provider,
@@ -175,6 +175,7 @@ describe("position close provenance against PostgreSQL", () => {
     await persistence.close(input);
     expect(await executionEvidence(input.executionId)).toMatchObject({
       execution_type: executionType,
+      close_reason: reason,
       volume: volume === "1" ? "1.00000000" : "0.40000000",
       slippage_category:
         reason === "STOP_LOSS" ? "STOP_LOSS" : reason === "TAKE_PROFIT" ? "TAKE_PROFIT" : null,
@@ -208,7 +209,11 @@ describe("position close provenance against PostgreSQL", () => {
     const breachEvidence = await executionEvidence(breachInput.executionId);
 
     expect(manualEvidence).toMatchObject({ execution_type: "CLOSE" });
-    expect(breachEvidence).toEqual({ ...manualEvidence, execution_type: "LIQUIDATION" });
+    expect(breachEvidence).toEqual({
+      ...manualEvidence,
+      execution_type: "LIQUIDATION",
+      close_reason: "BREACH_LIQUIDATION",
+    });
     expect(breachEvidence).toMatchObject({
       base_execution_price: "1.08005000",
       execution_price: "1.08000000",

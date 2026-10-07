@@ -309,9 +309,9 @@ export class PostgresPositionClosePersistence {
               raw_provider_bid,raw_provider_ask,effective_bid,effective_ask,spread_markup_points,
               slippage_category,slippage_points,base_execution_price,execution_price,commission,swap,
               gross_realized_pnl,net_realized_pnl,provider,provider_timestamp,executed_at,
-              created_at,rule_snapshot_version,provider_reference)
+              created_at,rule_snapshot_version,provider_reference,close_reason)
            VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,0,
-                   $18,$19,$20,$21,$22,$22,$23,$24)`,
+                   $18,$19,$20,$21,$22,$22,$23,$24,$25)`,
           [
             input.executionId,
             input.accountId,
@@ -337,6 +337,7 @@ export class PostgresPositionClosePersistence {
             input.executedAt,
             account.rule_snapshot_version,
             input.clientCommandId,
+            reason,
           ],
         );
         const terminalChallengeLiquidation =
@@ -370,6 +371,7 @@ export class PostgresPositionClosePersistence {
           executionId: input.executionId,
           positionId: position.id,
           executionType,
+          closeReason: reason,
           closedVolume: input.volume,
           remainingVolume: updated.open_volume,
           netRealizedPnl: net,

@@ -451,7 +451,10 @@ describe("Trade History route", () => {
   it.each([
     ["TAKE_PROFIT", "Take profit"],
     ["STOP_LOSS", "Stop loss"],
-    ["LIQUIDATION", "Liquidation"],
+    ["BREACH_LIQUIDATION", "Liquidation"],
+    ["MANUAL", "Manual"],
+    ["NEWS_WINDOW", "News restriction"],
+    ["COMPETITION_END", "Competition end"],
   ] as const)(
     "renders final close reason %s independently of partial executions",
     async (closeReason, label) => {

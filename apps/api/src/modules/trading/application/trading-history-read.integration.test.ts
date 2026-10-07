@@ -457,7 +457,7 @@ describe("completed trader trade history (PostgreSQL)", () => {
   it.each([
     ["TP", "TAKE_PROFIT"],
     ["SL", "STOP_LOSS"],
-    ["LIQUIDATION", "LIQUIDATION"],
+    ["LIQUIDATION", "BREACH_LIQUIDATION"],
   ] as const)("derives %s as %s after a partial close", async (type, reason) => {
     const { userId, accountId } = await owner();
     await seedTrade(accountId, {
@@ -472,6 +472,40 @@ describe("completed trader trade history (PostgreSQL)", () => {
       closedVolume: "1.00000000",
     });
   });
+  it.each([
+    "MANUAL",
+    "STOP_LOSS",
+    "TAKE_PROFIT",
+    "BREACH_LIQUIDATION",
+    "NEWS_WINDOW",
+    "COMPETITION_END",
+  ] as const)(
+    "prefers immutable final business reason %s across partial closes",
+    async (reason) => {
+      const { userId, accountId } = await owner();
+      await seedTrade(accountId, {
+        closes: [
+          { type: "PARTIAL_CLOSE", volume: "0.4" },
+          { type: "CLOSE", volume: "0.6" },
+        ],
+      });
+      await database.client.query(
+        "UPDATE trade_executions SET close_reason=$2 WHERE trading_account_id=$1 AND execution_type='PARTIAL_CLOSE'",
+        [accountId, "NEWS_WINDOW"],
+      );
+      await database.client.query(
+        "UPDATE trade_executions SET close_reason=$2 WHERE trading_account_id=$1 AND execution_type='CLOSE'",
+        [accountId, reason],
+      );
+      const result = await list(userId);
+      expect(result.trades).toHaveLength(1);
+      expect(result.trades[0]).toMatchObject({
+        closeReason: reason,
+        executionCount: 3,
+        closedVolume: "1.00000000",
+      });
+    },
+  );
   it("orders executions and final reasons by executedAt and deterministic execution IDs", async () => {
     const { userId, accountId } = await owner();
     const low = "20000000-0000-4000-8000-000000000001";
@@ -492,7 +526,7 @@ describe("completed trader trade history (PostgreSQL)", () => {
       closes: [{ type: "LIQUIDATION", volume: "1", gross: "-500", net: "-506" }],
     });
     const trade = (await list(userId)).trades[0]!;
-    expect(trade.closeReason).toBe("LIQUIDATION");
+    expect(trade.closeReason).toBe("BREACH_LIQUIDATION");
     expect(trade.executions[1]!.executionType).toBe("LIQUIDATION");
   });
   it("returns empty history with pagination", async () => {

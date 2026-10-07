@@ -21,6 +21,13 @@ import type {
   HistoricalBarInterval,
   TraderHistoricalBars,
   TraderHistoricalBar,
+  TraderAnalytics,
+  TraderAnalyticsQuery,
+  TraderAnalyticsSummary,
+  TraderAnalyticsDirectionBreakdown,
+  TraderAnalyticsDailyPoint,
+  TraderAnalyticsSymbolPerformance,
+  TraderAnalyticsDayExtremum,
 } from "@propfirm/contracts/trading";
 import { ApiClientError, createPublicApiClient, type ApiClient } from "./api-client";
 
@@ -568,6 +575,209 @@ export async function listTraderTradeHistory(
   if (result.pagination.limit !== limit || result.pagination.offset !== offset)
     throw invalidResponse();
   return result;
+}
+
+function analyticsDate(value: unknown): string {
+  const date = stringValue(value);
+  if (
+    !/^\d{4}-\d{2}-\d{2}$/.test(date) ||
+    !Number.isFinite(Date.parse(`${date}T00:00:00.000Z`)) ||
+    new Date(`${date}T00:00:00.000Z`).toISOString().slice(0, 10) !== date
+  )
+    throw invalidResponse();
+  return date;
+}
+
+function analyticsCount(value: unknown): number {
+  return historyInteger(value, 0, Number.MAX_SAFE_INTEGER);
+}
+
+export function parseTraderAnalyticsDayExtremum(value: unknown): TraderAnalyticsDayExtremum {
+  const item = historyRecord(value, ["date", "netRealizedPnl"]);
+  return Object.freeze({
+    date: analyticsDate(item["date"]),
+    netRealizedPnl: historyDecimal(item["netRealizedPnl"]),
+  });
+}
+
+export function parseTraderAnalyticsSummary(value: unknown): TraderAnalyticsSummary {
+  const item = historyRecord(value, [
+    "netRealizedPnl",
+    "grossRealizedPnl",
+    "totalCommission",
+    "totalSwap",
+    "totalClosedTrades",
+    "winningTrades",
+    "losingTrades",
+    "breakevenTrades",
+    "winRate",
+    "averageWin",
+    "averageLoss",
+    "largestWin",
+    "largestLoss",
+    "profitFactor",
+    "expectancy",
+    "averageTradePnl",
+    "averageHoldingDurationSeconds",
+    "bestTradingDay",
+    "worstTradingDay",
+  ]);
+  return Object.freeze({
+    netRealizedPnl: historyDecimal(item["netRealizedPnl"]),
+    grossRealizedPnl: nullableHistoryDecimal(item["grossRealizedPnl"]),
+    totalCommission: historyDecimal(item["totalCommission"]),
+    totalSwap: historyDecimal(item["totalSwap"]),
+    totalClosedTrades: analyticsCount(item["totalClosedTrades"]),
+    winningTrades: analyticsCount(item["winningTrades"]),
+    losingTrades: analyticsCount(item["losingTrades"]),
+    breakevenTrades: analyticsCount(item["breakevenTrades"]),
+    winRate: nullableHistoryDecimal(item["winRate"]),
+    averageWin: nullableHistoryDecimal(item["averageWin"]),
+    averageLoss: nullableHistoryDecimal(item["averageLoss"]),
+    largestWin: nullableHistoryDecimal(item["largestWin"]),
+    largestLoss: nullableHistoryDecimal(item["largestLoss"]),
+    profitFactor: nullableHistoryDecimal(item["profitFactor"]),
+    expectancy: nullableHistoryDecimal(item["expectancy"]),
+    averageTradePnl: nullableHistoryDecimal(item["averageTradePnl"]),
+    averageHoldingDurationSeconds:
+      item["averageHoldingDurationSeconds"] === null
+        ? null
+        : analyticsCount(item["averageHoldingDurationSeconds"]),
+    bestTradingDay:
+      item["bestTradingDay"] === null
+        ? null
+        : parseTraderAnalyticsDayExtremum(item["bestTradingDay"]),
+    worstTradingDay:
+      item["worstTradingDay"] === null
+        ? null
+        : parseTraderAnalyticsDayExtremum(item["worstTradingDay"]),
+  });
+}
+
+export function parseTraderAnalyticsDirectionBreakdown(
+  value: unknown,
+): TraderAnalyticsDirectionBreakdown {
+  const item = historyRecord(value, [
+    "longTrades",
+    "shortTrades",
+    "longPnl",
+    "shortPnl",
+    "longWinRate",
+    "shortWinRate",
+  ]);
+  return Object.freeze({
+    longTrades: analyticsCount(item["longTrades"]),
+    shortTrades: analyticsCount(item["shortTrades"]),
+    longPnl: historyDecimal(item["longPnl"]),
+    shortPnl: historyDecimal(item["shortPnl"]),
+    longWinRate: nullableHistoryDecimal(item["longWinRate"]),
+    shortWinRate: nullableHistoryDecimal(item["shortWinRate"]),
+  });
+}
+
+export function parseTraderAnalyticsDailyPoint(value: unknown): TraderAnalyticsDailyPoint {
+  const item = historyRecord(value, [
+    "date",
+    "netRealizedPnl",
+    "grossRealizedPnl",
+    "tradeCount",
+    "winningTrades",
+    "losingTrades",
+    "breakevenTrades",
+  ]);
+  return Object.freeze({
+    date: analyticsDate(item["date"]),
+    netRealizedPnl: historyDecimal(item["netRealizedPnl"]),
+    grossRealizedPnl: nullableHistoryDecimal(item["grossRealizedPnl"]),
+    tradeCount: analyticsCount(item["tradeCount"]),
+    winningTrades: analyticsCount(item["winningTrades"]),
+    losingTrades: analyticsCount(item["losingTrades"]),
+    breakevenTrades: analyticsCount(item["breakevenTrades"]),
+  });
+}
+
+export function parseTraderAnalyticsSymbolPerformance(
+  value: unknown,
+): TraderAnalyticsSymbolPerformance {
+  const item = historyRecord(value, [
+    "symbol",
+    "tradeCount",
+    "winningTrades",
+    "losingTrades",
+    "breakevenTrades",
+    "netRealizedPnl",
+    "grossRealizedPnl",
+    "winRate",
+    "averageTradePnl",
+    "totalVolume",
+  ]);
+  return Object.freeze({
+    symbol: symbolValue(item["symbol"]),
+    tradeCount: analyticsCount(item["tradeCount"]),
+    winningTrades: analyticsCount(item["winningTrades"]),
+    losingTrades: analyticsCount(item["losingTrades"]),
+    breakevenTrades: analyticsCount(item["breakevenTrades"]),
+    netRealizedPnl: historyDecimal(item["netRealizedPnl"]),
+    grossRealizedPnl: nullableHistoryDecimal(item["grossRealizedPnl"]),
+    winRate: historyDecimal(item["winRate"]),
+    averageTradePnl: historyDecimal(item["averageTradePnl"]),
+    totalVolume: historyDecimal(item["totalVolume"]),
+  });
+}
+
+export function parseTraderAnalytics(value: unknown): TraderAnalytics {
+  const item = historyRecord(value, ["summary", "direction", "daily", "symbols"]);
+  const daily = parseArray(item["daily"], parseTraderAnalyticsDailyPoint);
+  const symbols = parseArray(item["symbols"], parseTraderAnalyticsSymbolPerformance);
+  if (
+    daily.some((point, index) => index > 0 && point.date <= daily[index - 1]!.date) ||
+    new Set(symbols.map((point) => point.symbol)).size !== symbols.length
+  )
+    throw invalidResponse();
+  return Object.freeze({
+    summary: parseTraderAnalyticsSummary(item["summary"]),
+    direction: parseTraderAnalyticsDirectionBreakdown(item["direction"]),
+    daily,
+    symbols,
+  });
+}
+
+export async function getTraderAnalytics(
+  publicAccountId: string,
+  options: Readonly<TraderAnalyticsQuery & { signal?: AbortSignal }> = {},
+  client: ApiClient = createPublicApiClient(),
+): Promise<TraderAnalytics> {
+  const parameters = new URLSearchParams();
+  if (options.symbol !== undefined) {
+    if (!SYMBOLS.has(options.symbol)) throw new Error("Invalid analytics symbol");
+    parameters.set("symbol", options.symbol);
+  }
+  for (const key of ["from", "to"] as const) {
+    const value = options[key];
+    if (value === undefined) continue;
+    if (
+      !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:\d{2})$/.test(value) ||
+      !Number.isFinite(Date.parse(value))
+    )
+      throw new Error("Invalid analytics date");
+    analyticsDate(value.slice(0, 10));
+    parameters.set(key, value);
+  }
+  if (
+    options.from !== undefined &&
+    options.to !== undefined &&
+    Date.parse(options.from) > Date.parse(options.to)
+  )
+    throw new Error("Invalid analytics date range");
+  const query = parameters.size === 0 ? "" : `?${parameters.toString()}`;
+  return parseTraderAnalytics(
+    envelopeData(
+      await client.request<unknown>(
+        `${TRADER_TRADING_API.analytics(publicAccountId)}${query}`,
+        options.signal === undefined ? {} : { signal: options.signal },
+      ),
+    ),
+  );
 }
 
 export function parseRealtimeTicket(value: unknown): TraderRealtimeTicket {

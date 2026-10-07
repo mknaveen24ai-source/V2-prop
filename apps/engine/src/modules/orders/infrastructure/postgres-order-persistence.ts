@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import {
   withTransaction,
   type DatabaseClient,
@@ -202,6 +203,11 @@ export class PostgresOrderPersistence
   ): Promise<CancelPendingOrderPersistenceResult> {
     try {
       return await withTransaction(this.database.pool, async (transaction) => {
+        // Match order entry, execution and completion's account-first lock order.
+        // Concurrent cancellations must not both overlook the final working order.
+        await transaction.query("SELECT id FROM trading_accounts WHERE id=$1 FOR UPDATE", [
+          accountId,
+        ]);
         const selected = await transaction.query<OrderRow>(
           `SELECT ${ORDER_COLUMNS}
              FROM orders
@@ -231,6 +237,44 @@ export class PostgresOrderPersistence
         const cancelled = updated.rows[0];
         if (cancelled === undefined) {
           throw new Error("Locked pending order could not be cancelled at its current version");
+        }
+
+        const attempt = await transaction.query<{ attempt_id: string } & QueryResultRow>(
+          `SELECT a.id AS attempt_id FROM challenge_phase_attempts a
+             JOIN trading_accounts t ON t.id=a.trading_account_id
+            WHERE a.trading_account_id=$1 AND a.status='ACTIVE' AND t.status='ACTIVE'`,
+          [accountId],
+        );
+        const activeAttempt = attempt.rows[0];
+        if (activeAttempt !== undefined) {
+          const remaining = await transaction.query<
+            { has_working_orders: boolean } & QueryResultRow
+          >(
+            `SELECT EXISTS (
+               SELECT 1 FROM orders WHERE trading_account_id=$1
+                 AND status IN ('PENDING','ACCEPTED','TRIGGERED')
+             ) AS has_working_orders`,
+            [accountId],
+          );
+          if (remaining.rows[0]?.has_working_orders === false) {
+            await transaction.query(
+              `INSERT INTO outbox_messages
+                 (id,event_type,aggregate_type,aggregate_id,payload,created_at,available_at,attempt_count)
+               VALUES ($1,'ChallengeOrderTerminalized','ChallengePhaseAttempt',$2,$3::jsonb,$4,$4,0)`,
+              [
+                randomUUID(),
+                activeAttempt.attempt_id,
+                JSON.stringify({
+                  attemptId: activeAttempt.attempt_id,
+                  tradingAccountId: accountId,
+                  orderId,
+                  terminalStatus: "CANCELLED",
+                  occurredAt: cancelledAt.toISOString(),
+                }),
+                cancelledAt,
+              ],
+            );
+          }
         }
         return Object.freeze({ outcome: "CANCELLED" as const, order: mapOrder(cancelled) });
       });

@@ -1557,3 +1557,7 @@ Six operational domains now pair exact server metrics with Recharts visualizatio
 ### P2-002 — Admin account access
 
 Added audited, CSRF-protected ACCOUNT_OPERATIONS_MANAGE lock/unlock operations with transaction-scoped idempotency and Engine outbox reload. Unlock releases only an Admin-origin lock, subject to durable lifecycle/breach guards. Positions, orders and monetary snapshots are preserved. Account detail displays captured purchased rules and a reason dialog with stable retry keys.
+
+### P2-003 — Funded activation dialog
+
+Replaced the browser prompt with an accessible reason dialog, 3–500 character validation, pending prevention and visible API errors. Existing funded activation, KYC/capacity validation and authoritative refresh semantics remain in use.

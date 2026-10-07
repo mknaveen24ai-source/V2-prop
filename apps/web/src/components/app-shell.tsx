@@ -1,4 +1,5 @@
 import {
+  ChartColumnIcon,
   CircleUserRoundIcon,
   GaugeIcon,
   HeadphonesIcon,
@@ -58,6 +59,7 @@ const navigationItems: readonly NavigationItem[] = [
   { label: "Bundles", icon: ShoppingBasketIcon, to: "/app/bundles" },
   { label: "Trading", icon: PanelLeftIcon, to: "/app/trading" },
   { label: "Trade History", icon: HistoryIcon, to: "/app/trade-history" },
+  { label: "Analytics", icon: ChartColumnIcon, to: "/app/analytics" },
   { label: "KYC", icon: ShieldUserIcon, to: "/app/kyc" },
   { label: "Funded", icon: LandmarkIcon, to: "/app/funded" },
   { label: "Payouts", icon: WalletCardsIcon, to: "/app/payouts" },
@@ -94,19 +96,21 @@ function Navigation({
                       ? pathname.startsWith("/app/trading")
                       : item.label === "Trade History"
                         ? pathname.startsWith("/app/trade-history")
-                        : item.label === "KYC"
-                          ? pathname.startsWith("/app/kyc")
-                          : item.label === "Funded"
-                            ? pathname.startsWith("/app/funded")
-                            : item.label === "Payouts"
-                              ? pathname.startsWith("/app/payouts")
-                              : item.label === "Profile"
-                                ? pathname === "/app/profile"
-                                : item.label === "Security"
-                                  ? pathname.startsWith("/app/profile/security")
-                                  : item.label === "Support"
-                                    ? pathname.startsWith("/app/support")
-                                    : false;
+                        : item.label === "Analytics"
+                          ? pathname === "/app/analytics"
+                          : item.label === "KYC"
+                            ? pathname.startsWith("/app/kyc")
+                            : item.label === "Funded"
+                              ? pathname.startsWith("/app/funded")
+                              : item.label === "Payouts"
+                                ? pathname.startsWith("/app/payouts")
+                                : item.label === "Profile"
+                                  ? pathname === "/app/profile"
+                                  : item.label === "Security"
+                                    ? pathname.startsWith("/app/profile/security")
+                                    : item.label === "Support"
+                                      ? pathname.startsWith("/app/support")
+                                      : false;
           return (
             <li key={item.label}>
               {item.to === undefined ? (
@@ -239,19 +243,19 @@ export function AppShell({
                 </Button>
               </SheetTrigger>
               <SheetContent>
-                <SheetHeader>
+                <SheetHeader className="shrink-0">
                   <SheetTitle>Trader navigation</SheetTitle>
                   <SheetDescription>
-                    Move between authenticated dashboard, trading, challenge, profile, security, and
-                    support areas.
+                    Move between authenticated dashboard, trading, analytics, challenge, profile,
+                    security, and support areas.
                   </SheetDescription>
                 </SheetHeader>
                 <Separator />
-                <div className="px-3 py-5">
+                <div className="min-h-0 flex-1 overflow-y-auto px-3 py-5">
                   <Navigation mobile pathname={pathname} />
                 </div>
                 {trader === undefined ? null : (
-                  <SheetFooter className="border-t border-border">
+                  <SheetFooter className="shrink-0 border-t border-border">
                     <TraderIdentity trader={trader} compact />
                   </SheetFooter>
                 )}

@@ -37,6 +37,51 @@ async function prePipzoraMigrations(count = 20): Promise<string> {
 }
 
 describe("Pipzora migrations on populated legacy history", () => {
+  it("adds close provenance without backfilling or changing historical execution evidence", async () => {
+    const oldFolder = await prePipzoraMigrations(33);
+    let database: IsolatedTestDatabase | undefined;
+    try {
+      database = await createIsolatedTestDatabase({
+        authorization: authorizeDestructiveTestDatabase(loadDatabaseToolingConfig()),
+        migrationsFolder: oldFolder,
+      });
+      const user = randomUUID();
+      const account = randomUUID();
+      const execution = randomUUID();
+      await database.client.query(
+        "INSERT INTO users(id,display_number,email_normalized,email_original,status,created_at,updated_at) VALUES($1,999001,'legacy-close@test.example','legacy-close@test.example','ACTIVE',$2,$2)",
+        [user, NOW],
+      );
+      await database.client.query(
+        "INSERT INTO trading_accounts(id,user_id,public_account_id,purpose,currency,starting_balance,balance,equity_snapshot,floating_pnl_snapshot,realized_pnl_snapshot,used_margin_snapshot,status,rule_snapshot,rule_snapshot_version,created_at,updated_at) VALUES($1,$2,'LEGACY-CLOSE','CHALLENGE','USD',5000,4900,4900,0,-100,0,'ACTIVE','{}',1,$3,$3)",
+        [account, user, NOW],
+      );
+      await database.client.query(
+        "INSERT INTO trade_executions(id,trading_account_id,execution_type,symbol,side,volume,execution_price,net_realized_pnl,executed_at,created_at) VALUES($1,$2,'CLOSE','EURUSD','SELL',1,1.1,-100,$3,$3)",
+        [execution, account, NOW],
+      );
+      const before = await database.client.query("SELECT * FROM trade_executions WHERE id=$1", [
+        execution,
+      ]);
+      await applyMigrations({ database: database.client.db, migrationsFolder });
+      await applyMigrations({ database: database.client.db, migrationsFolder });
+      const after = await database.client.query("SELECT * FROM trade_executions WHERE id=$1", [
+        execution,
+      ]);
+      expect(after.rows).toEqual([{ ...before.rows[0], close_reason: null }]);
+      await expect(
+        database.client.query("UPDATE trade_executions SET close_reason='UNKNOWN' WHERE id=$1", [
+          execution,
+        ]),
+      ).rejects.toMatchObject({ code: "23514" });
+    } finally {
+      if (database !== undefined) {
+        await database.close();
+        await database.destroy();
+      }
+      await rm(oldFolder, { recursive: true, force: true });
+    }
+  }, 30_000);
   it("preserves product, checkout, order, challenge, and phase FKs while preserving 24 historical models and adding six one-step SKUs once", async () => {
     const oldFolder = await prePipzoraMigrations();
     let database: IsolatedTestDatabase | undefined;

@@ -1,0 +1,2 @@
+ALTER TABLE "trade_executions" ADD COLUMN "close_reason" text;--> statement-breakpoint
+ALTER TABLE "trade_executions" ADD CONSTRAINT "trade_executions_close_reason_check" CHECK ("trade_executions"."close_reason" IS NULL OR "trade_executions"."close_reason" IN ('MANUAL', 'STOP_LOSS', 'TAKE_PROFIT', 'BREACH_LIQUIDATION', 'NEWS_WINDOW', 'COMPETITION_END'));

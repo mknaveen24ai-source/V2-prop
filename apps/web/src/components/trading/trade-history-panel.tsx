@@ -41,7 +41,9 @@ const closeReasonLabels = {
   MANUAL: "Manual",
   STOP_LOSS: "Stop loss",
   TAKE_PROFIT: "Take profit",
-  LIQUIDATION: "Liquidation",
+  BREACH_LIQUIDATION: "Liquidation",
+  NEWS_WINDOW: "News restriction",
+  COMPETITION_END: "Competition end",
 } as const;
 
 function price(value: string | null, symbol: CanonicalTradingSymbol, catalog: Catalog): string {

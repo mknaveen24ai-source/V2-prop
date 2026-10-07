@@ -41,7 +41,16 @@ const tradeSchema = z
     swap: decimal.nullable(),
     openedAt: z.string().datetime(),
     closedAt: z.string().datetime(),
-    closeReason: z.enum(["MANUAL", "STOP_LOSS", "TAKE_PROFIT", "LIQUIDATION"]).nullable(),
+    closeReason: z
+      .enum([
+        "MANUAL",
+        "STOP_LOSS",
+        "TAKE_PROFIT",
+        "BREACH_LIQUIDATION",
+        "NEWS_WINDOW",
+        "COMPETITION_END",
+      ])
+      .nullable(),
     executionCount: z.number().int().nonnegative(),
     executions: z.array(executionSchema),
   })
@@ -54,13 +63,13 @@ SELECT p.id, p.symbol, p.side, p.initial_volume::text, p.entry_price::text,
        p.opened_at, p.closed_at,
        fills.closed_volume, fills.average_exit_price,
        fills.gross_realized_pnl, fills.net_realized_pnl, fills.commission, fills.swap,
-       CASE fills.final_execution_type
+       COALESCE(fills.final_close_reason, CASE fills.final_execution_type
          WHEN 'CLOSE' THEN 'MANUAL'
          WHEN 'SL' THEN 'STOP_LOSS'
          WHEN 'TP' THEN 'TAKE_PROFIT'
-         WHEN 'LIQUIDATION' THEN 'LIQUIDATION'
+         WHEN 'LIQUIDATION' THEN 'BREACH_LIQUIDATION'
          ELSE NULL
-       END AS close_reason,
+       END) AS close_reason,
        fills.execution_count, fills.executions
   FROM (
     SELECT id, trading_account_id, symbol, side, initial_volume, entry_price, opened_at, closed_at
@@ -91,8 +100,11 @@ SELECT p.id, p.symbol, p.side, p.initial_volume::text, p.entry_price::text,
              ELSE NULL END AS net_realized_pnl,
            SUM(e.commission)::text AS commission, SUM(e.swap)::text AS swap,
            (ARRAY_AGG(e.execution_type ORDER BY e.executed_at DESC, e.id DESC)
-             FILTER (WHERE e.execution_type IN ('CLOSE', 'SL', 'TP', 'LIQUIDATION')))[1]
+             FILTER (WHERE e.execution_type IN ('CLOSE', 'PARTIAL_CLOSE', 'SL', 'TP', 'LIQUIDATION')))[1]
              AS final_execution_type,
+           (ARRAY_AGG(e.close_reason ORDER BY e.executed_at DESC, e.id DESC)
+             FILTER (WHERE e.execution_type IN ('CLOSE', 'PARTIAL_CLOSE', 'SL', 'TP', 'LIQUIDATION')))[1]
+             AS final_close_reason,
            COUNT(*)::integer AS execution_count,
            COALESCE(JSON_AGG(JSON_BUILD_OBJECT(
              'id', e.id,

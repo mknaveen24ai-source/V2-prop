@@ -1545,3 +1545,7 @@ The changelog should allow a developer or operator to understand how PropFirm V2
   seam; accepted symbols now participate in required-market-data readiness without executing fills.
 - MARKET stops at `ACCEPTED`; LIMIT/STOP stop at `PENDING`. No Position, TradeExecution, fill,
   live-risk, realtime or frontend behavior was added. No migration was added.
+
+## F1 — Exact system close provenance
+
+New position settlements retain the immutable business close reason separately from execution type. Trader history prefers the final settlement reason; legacy rows use execution-type fallbacks. Migration 0033 adds a nullable constrained column without historical backfill. Settlement amounts and idempotent replay are unchanged.

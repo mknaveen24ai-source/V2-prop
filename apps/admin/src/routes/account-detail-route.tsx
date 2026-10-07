@@ -12,6 +12,7 @@ import { DateValue, FactGrid, Notice, ReasonDialog, ResourcePanel, Status } from
 import { useResource } from "../hooks/use-resource";
 import {
   adminAccountDetail,
+  changeAccountStatus,
   previewAccountDeletion,
   type AccountDeletionPreview,
   type AccountDetail,
@@ -29,7 +30,7 @@ function RecordCard({
   children: ReactNode;
 }) {
   return (
-    <Card>
+    <Card className="min-w-0">
       <CardHeader>
         <CardTitle>{title}</CardTitle>
         <CardDescription>{description}</CardDescription>
@@ -264,6 +265,17 @@ export function AccountDetailRoute() {
     return true;
   }
 
+  const [statusAction, setStatusAction] = useState<"lock" | "unlock" | null>(null);
+  const statusButton = useRef<HTMLButtonElement | null>(null);
+  const command = useRef<{ reason: string; key: string } | null>(null);
+  async function changeStatus(reason: string): Promise<boolean> {
+    if (!statusAction) return false;
+    if (!command.current || command.current.reason !== reason)
+      command.current = { reason, key: crypto.randomUUID() };
+    await changeAccountStatus(id, statusAction, reason, command.current.key);
+    resource.reload();
+    return true;
+  }
   const detail = resource.data;
   return (
     <>
@@ -284,6 +296,21 @@ export function AccountDetailRoute() {
           </div>
           <div className="flex flex-wrap items-center gap-2">
             {detail ? <Status value={detail.account.status} /> : null}
+            {detail &&
+            (detail.account.status === "ACTIVE" ||
+              (detail.account.status === "LOCKED" &&
+                detail.account.lockReason?.startsWith("ADMIN_LOCK:"))) ? (
+              <Button
+                ref={statusButton}
+                variant="outline"
+                onClick={() => {
+                  command.current = null;
+                  setStatusAction(detail.account.status === "ACTIVE" ? "lock" : "unlock");
+                }}
+              >
+                {detail.account.status === "ACTIVE" ? "Lock account" : "Unlock account"}
+              </Button>
+            ) : null}
             <Button
               ref={previewButton}
               type="button"
@@ -297,9 +324,9 @@ export function AccountDetailRoute() {
         </div>
       </div>
 
-      <Notice title="Read authority only">
-        Account state, order cancellation, and position close controls are intentionally absent: the
-        current Admin API has no audited Engine command boundary for those operations.
+      <Notice title="Account access">
+        An Admin lock blocks new orders. Open positions and pending orders remain recorded. Unlock
+        requires an eligible Admin lock and an audited reason.
       </Notice>
 
       <ResourcePanel loading={resource.loading} error={resource.error} onRetry={resource.reload}>
@@ -350,6 +377,57 @@ export function AccountDetailRoute() {
               />
             </section>
 
+            <Card className="min-w-0">
+              <CardHeader>
+                <CardTitle>Purchased rules</CardTitle>
+                <CardDescription>Captured product terms for this account.</CardDescription>
+              </CardHeader>
+              <CardContent>
+                <FactGrid
+                  facts={[
+                    {
+                      label: "Account size",
+                      value: detail.purchasedRules?.accountSize ?? detail.account.startingBalance,
+                    },
+                    { label: "Product", value: detail.purchasedRules?.product },
+                    { label: "Product version", value: detail.purchasedRules?.productVersion },
+                    { label: "Rule version", value: detail.purchasedRules?.ruleVersion },
+                    {
+                      label: "Profit target",
+                      value:
+                        detail.purchasedRules?.profitTarget == null
+                          ? detail.account.purpose === "FUNDED"
+                            ? "Not applicable"
+                            : null
+                          : `${detail.purchasedRules.profitTarget}%`,
+                    },
+                    {
+                      label: "Daily DD",
+                      value:
+                        detail.purchasedRules?.dailyDrawdown == null
+                          ? null
+                          : `${detail.purchasedRules.dailyDrawdown}%`,
+                    },
+                    {
+                      label: "Max DD",
+                      value:
+                        detail.purchasedRules?.maxDrawdown == null
+                          ? null
+                          : `${detail.purchasedRules.maxDrawdown}%`,
+                    },
+                    {
+                      label: "Consistency",
+                      value:
+                        detail.purchasedRules?.consistency == null
+                          ? detail.account.purpose === "FUNDED"
+                            ? "Not applicable"
+                            : null
+                          : `${detail.purchasedRules.consistency}%`,
+                    },
+                  ]}
+                />
+              </CardContent>
+            </Card>
             <section aria-labelledby="durable-snapshot-heading" className="space-y-3">
               <div>
                 <h2 id="durable-snapshot-heading" className="text-lg font-semibold">
@@ -586,6 +664,22 @@ export function AccountDetailRoute() {
         ) : null}
       </ResourcePanel>
 
+      <ReasonDialog
+        open={statusAction !== null}
+        onOpenChange={(open) => {
+          if (!open) setStatusAction(null);
+        }}
+        title={statusAction === "unlock" ? "Unlock account" : "Lock account"}
+        description={
+          statusAction === "unlock"
+            ? "Restore new-order access for this eligible Admin lock. Record your reason."
+            : "Block new orders for this account. Open positions remain intact. Record your reason."
+        }
+        actionLabel={statusAction === "unlock" ? "Confirm unlock" : "Confirm lock"}
+        onConfirm={changeStatus}
+        minReasonLength={3}
+        returnFocusRef={statusButton}
+      />
       <ReasonDialog
         open={previewOpen}
         onOpenChange={setPreviewOpen}

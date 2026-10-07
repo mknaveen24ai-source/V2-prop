@@ -145,7 +145,10 @@ describe("EngineAccountLifecycleService", () => {
     expect(loadAccount).toHaveBeenCalledWith("account-failed");
   });
 
-  it("rehydrates payout state once and treats duplicate or late events as idempotent", async () => {
+  it.each([
+    ["UniversalPayoutPaid", "UniversalPayoutRequested"],
+    ["AdminAccountLocked", "AdminAccountUnlocked"],
+  ])("rehydrates %s and treats duplicate or late events as idempotent", async (first, second) => {
     const account = {
       ...createHydratedAccountFixture("account-payout"),
       status: "ACTIVE" as const,
@@ -156,13 +159,13 @@ describe("EngineAccountLifecycleService", () => {
     const jobs = [
       {
         id: "event-payout-paid",
-        event_type: "UniversalPayoutPaid",
+        event_type: first,
         payload: { tradingAccountId: account.id },
         attempt_count: 0,
       },
       {
         id: "event-payout-requested-late",
-        event_type: "UniversalPayoutRequested",
+        event_type: second,
         payload: { tradingAccountId: account.id },
         attempt_count: 0,
       },

@@ -10,6 +10,7 @@ vi.mock("@propfirm/config/server", () => ({
 import type { AdminAuthService } from "../auth/admin/index.js";
 import {
   accountDeletionPreviewSchema,
+  accountStatusMutationSchema,
   accountListFiltersSchema,
 } from "./account-operations.schemas.js";
 import { AccountOperationsController } from "./account-operations.controller.js";
@@ -29,6 +30,7 @@ const request = {
 
 function harness() {
   const accounts = {
+    changeStatus: vi.fn().mockResolvedValue({ accountId, status: "LOCKED" }),
     list: vi.fn().mockResolvedValue({ items: [], pagination: { limit: 50, offset: 0 } }),
     detail: vi.fn().mockResolvedValue({ account: { id: accountId } }),
     deletionPreview: vi.fn().mockResolvedValue({ previewOnly: true }),
@@ -117,5 +119,41 @@ describe("Admin account operations boundary", () => {
     expect(
       accountDeletionPreviewSchema.safeParse({ reason: "Data retention review" }).success,
     ).toBe(true);
+  });
+  it("requires management permission and CSRF for lock and unlock and forwards authenticated actor", async () => {
+    const test = harness();
+    const input = { reason: "Review requested", idempotencyKey: accountId };
+    await test.controller.lock(accountId, input, request);
+    expect(test.auth.authorize).toHaveBeenCalledWith(
+      expect.anything(),
+      "ACCOUNT_OPERATIONS_MANAGE",
+    );
+    expect(test.accounts.changeStatus).toHaveBeenCalledWith(
+      accountId,
+      "LOCK",
+      input,
+      expect.objectContaining({
+        actorId: "81000000-0000-4000-8000-000000000002",
+        sessionId: "81000000-0000-4000-8000-000000000003",
+        requestId: "request-1",
+      }),
+    );
+    const denied = harness();
+    denied.auth.authorize.mockRejectedValue(new Error("ADMIN_PERMISSION_DENIED"));
+    await expect(denied.controller.unlock(accountId, input, request)).rejects.toThrow(
+      "ADMIN_PERMISSION_DENIED",
+    );
+    expect(denied.accounts.changeStatus).not.toHaveBeenCalled();
+    const csrfMissing = harness();
+    await expect(
+      csrfMissing.controller.lock(accountId, input, {
+        headers: { cookie: "pf_admin_access=token" },
+      }),
+    ).rejects.toBeDefined();
+    expect(csrfMissing.accounts.changeStatus).not.toHaveBeenCalled();
+    expect(accountStatusMutationSchema.safeParse({ ...input, reason: "no" }).success).toBe(false);
+    expect(accountStatusMutationSchema.safeParse({ ...input, actorId: accountId }).success).toBe(
+      false,
+    );
   });
 });

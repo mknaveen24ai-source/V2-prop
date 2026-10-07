@@ -112,6 +112,7 @@ export function ReasonDialog({
   destructive = false,
   returnFocusRef,
   initialReason = "",
+  minReasonLength = 1,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
@@ -122,6 +123,7 @@ export function ReasonDialog({
   destructive?: boolean;
   returnFocusRef?: RefObject<HTMLElement | null>;
   initialReason?: string;
+  minReasonLength?: number;
 }) {
   const [reason, setReason] = useState(initialReason);
   const [error, setError] = useState<string | null>(null);
@@ -134,8 +136,8 @@ export function ReasonDialog({
   }, [open, initialReason]);
   async function submit() {
     const value = reason.trim();
-    if (value.length < 1 || value.length > 2000) {
-      setError("Enter a reason between 1 and 2000 characters.");
+    if (value.length < minReasonLength || value.length > 2000) {
+      setError(`Enter a reason between ${minReasonLength} and 2000 characters.`);
       return;
     }
     if (pending) return;

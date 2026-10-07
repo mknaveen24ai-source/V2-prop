@@ -25,6 +25,7 @@ describe("Admin scoped permissions", () => {
     expect(ADMIN_PERMISSIONS).toEqual(
       expect.arrayContaining([
         "ACCOUNT_OPERATIONS_READ",
+        "ACCOUNT_OPERATIONS_MANAGE",
         "ANALYTICS_READ",
         "KYC_READ",
         "KYC_REVIEW",

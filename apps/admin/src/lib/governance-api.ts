@@ -41,6 +41,7 @@ function pagination(value: unknown) {
 export type AdminPermission =
   | "TRADER_360_READ"
   | "ACCOUNT_OPERATIONS_READ"
+  | "ACCOUNT_OPERATIONS_MANAGE"
   | "ANALYTICS_READ"
   | "KYC_READ"
   | "KYC_REVIEW"
@@ -65,6 +66,7 @@ export type AdminPermission =
 export const adminPermissions: readonly AdminPermission[] = [
   "TRADER_360_READ",
   "ACCOUNT_OPERATIONS_READ",
+  "ACCOUNT_OPERATIONS_MANAGE",
   "ANALYTICS_READ",
   "KYC_READ",
   "KYC_REVIEW",

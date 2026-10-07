@@ -1,8 +1,12 @@
+import { randomUUID, createHash } from "node:crypto";
 import { Inject, Injectable } from "@nestjs/common";
 import { withTransaction, type DatabaseTransaction, type QueryResultRow } from "@propfirm/database";
 import { RuntimeClients } from "../../platform/infrastructure/runtime-clients.js";
 import { audit, type AdminActionContext } from "../admin-governance/admin-governance.service.js";
-import type { AccountListFilters } from "./account-operations.schemas.js";
+import type {
+  AccountListFilters,
+  AccountStatusMutationInput,
+} from "./account-operations.schemas.js";
 
 interface AccountRow extends QueryResultRow {
   readonly id: string;
@@ -18,6 +22,7 @@ interface AccountRow extends QueryResultRow {
   readonly used_margin_snapshot: string;
   readonly status: string;
   readonly lock_reason: string | null;
+  readonly rule_snapshot: unknown;
   readonly rule_snapshot_version: number;
   readonly created_at: Date;
   readonly updated_at: Date;
@@ -259,7 +264,7 @@ const ACCOUNT_SELECT = `
          account.starting_balance,account.balance,account.equity_snapshot,
          account.floating_pnl_snapshot,account.realized_pnl_snapshot,
          account.used_margin_snapshot,account.status,account.lock_reason,
-         account.rule_snapshot_version,account.created_at,account.updated_at,
+         account.rule_snapshot,account.rule_snapshot_version,account.created_at,account.updated_at,
          account.activated_at,account.closed_at,account.version,
          owner.email_original,profile.first_name,profile.last_name,profile.country_code
     FROM trading_accounts account
@@ -423,6 +428,116 @@ export function classifyDeletionPreview(
 export class AccountOperationsService {
   constructor(@Inject(RuntimeClients) private readonly clients: RuntimeClients) {}
 
+  async changeStatus(
+    accountId: string,
+    action: "LOCK" | "UNLOCK",
+    input: AccountStatusMutationInput,
+    context: AdminActionContext,
+    now = new Date(),
+  ) {
+    const reason = input.reason.trim();
+    if (reason.length < 3 || reason.length > 2000)
+      throw new AccountOperationsError(
+        "VALIDATION_FAILED",
+        "Enter a reason between 3 and 2000 characters",
+      );
+    const key = `${context.actorId}:${accountId}:${input.idempotencyKey}`;
+    const fingerprint = createHash("sha256")
+      .update(JSON.stringify({ accountId, action, reason }))
+      .digest("hex");
+    return withTransaction(this.clients.database.pool, async (transaction) => {
+      const selected = await transaction.query<
+        { status: string; lock_reason: string | null; version: string } & QueryResultRow
+      >("SELECT status,lock_reason,version::text FROM trading_accounts WHERE id=$1 FOR UPDATE", [
+        accountId,
+      ]);
+      const account = selected.rows[0];
+      if (!account)
+        throw new AccountOperationsError(
+          "TRADING_ACCOUNT_NOT_FOUND",
+          "Trading account was not found",
+        );
+      const previous = await transaction.query<
+        { request_fingerprint: string; response_snapshot: unknown } & QueryResultRow
+      >(
+        "SELECT request_fingerprint,response_snapshot FROM idempotency_records WHERE scope='ADMIN_ACCOUNT_STATUS' AND idempotency_key=$1 FOR UPDATE",
+        [key],
+      );
+      if (previous.rows[0]) {
+        if (previous.rows[0].request_fingerprint !== fingerprint)
+          throw new AccountOperationsError(
+            "IDEMPOTENCY_KEY_CONFLICT",
+            "Command key conflicts with its previous use",
+          );
+        return previous.rows[0].response_snapshot;
+      }
+      if (
+        action === "LOCK"
+          ? account.status !== "ACTIVE"
+          : account.status !== "LOCKED" || !account.lock_reason?.startsWith("ADMIN_LOCK:")
+      )
+        throw new AccountOperationsError(
+          "STATE_CONFLICT",
+          "Account is not eligible for this Admin lock operation",
+        );
+      if (action === "UNLOCK") {
+        const blocked = await transaction.query<{ blocked: boolean } & QueryResultRow>(
+          `SELECT
+          EXISTS (SELECT 1 FROM risk_breaches WHERE trading_account_id=$1 AND status<>'CORRECTED')
+          OR EXISTS (SELECT 1 FROM challenge_phase_attempts WHERE trading_account_id=$1 AND status<>'ACTIVE')
+          OR EXISTS (SELECT 1 FROM funded_account_instances i JOIN funded_accounts f ON f.id=i.funded_account_id WHERE i.trading_account_id=$1 AND (i.status<>'ACTIVE' OR f.status<>'ACTIVE')) AS blocked`,
+          [accountId],
+        );
+        if (blocked.rows[0]?.blocked !== false)
+          throw new AccountOperationsError(
+            "STATE_CONFLICT",
+            "An account lifecycle or breach lock prevents unlock",
+          );
+      }
+      const status = action === "LOCK" ? "LOCKED" : "ACTIVE";
+      const lockReason = action === "LOCK" ? `ADMIN_LOCK:${reason}` : null;
+      const updated = await transaction.query<{ version: string } & QueryResultRow>(
+        "UPDATE trading_accounts SET status=$2,lock_reason=$3,version=version+1,updated_at=$4 WHERE id=$1 RETURNING version::text",
+        [accountId, status, lockReason, now],
+      );
+      const response = { accountId, status, lockReason, version: updated.rows[0]!.version };
+      const eventType = action === "LOCK" ? "AdminAccountLocked" : "AdminAccountUnlocked";
+      const payload = {
+        tradingAccountId: accountId,
+        oldStatus: account.status,
+        status,
+        reason,
+        actorId: context.actorId,
+        sessionId: context.sessionId,
+        requestId: context.requestId,
+        occurredAt: now.toISOString(),
+      };
+      await transaction.query(
+        `INSERT INTO account_events(id,trading_account_id,sequence,event_type,payload,occurred_at,created_at)
+        SELECT $1,$2,COALESCE(MAX(sequence),0)+1,$3,$4::jsonb,$5,$5 FROM account_events WHERE trading_account_id=$2`,
+        [randomUUID(), accountId, eventType, JSON.stringify(payload), now],
+      );
+      await transaction.query(
+        "INSERT INTO outbox_messages(id,event_type,aggregate_type,aggregate_id,payload,created_at,available_at,attempt_count) VALUES($1,$2,'TradingAccount',$3,$4::jsonb,$5,$5,0)",
+        [randomUUID(), eventType, accountId, JSON.stringify(payload), now],
+      );
+      await audit(transaction, context, {
+        eventType,
+        targetType: "TRADING_ACCOUNT",
+        targetId: accountId,
+        reason,
+        before: account,
+        after: response,
+        occurredAt: now,
+      });
+      await transaction.query(
+        "INSERT INTO idempotency_records(scope,idempotency_key,actor_type,actor_id,request_fingerprint,status,response_snapshot,created_at,updated_at) VALUES('ADMIN_ACCOUNT_STATUS',$1,'ADMIN',$2,$3,'COMPLETED',$4::jsonb,$5,$5)",
+        [key, context.actorId, fingerprint, JSON.stringify(response), now],
+      );
+      return Object.freeze(response);
+    });
+  }
+
   async list(filters: AccountListFilters) {
     const result = await this.clients.database.query<AccountListRow>(
       `WITH selected AS (
@@ -493,6 +608,61 @@ export class AccountOperationsService {
       );
     }
 
+    const captured = await transaction.query<
+      {
+        model_code: string;
+        product_version: number;
+        rule_version: number;
+        profit_target_pct: string;
+        daily_loss_percent: string;
+        overall_loss_percent: string;
+        consistency_percent: string | null;
+      } & QueryResultRow
+    >(
+      `
+      SELECT m.model_code,c.product_version,v.rule_version,p.profit_target_pct,v.daily_loss_percent,v.overall_loss_percent,v.consistency_percent
+      FROM challenge_phase_attempts a JOIN challenge_phases p ON p.id=a.challenge_phase_id JOIN challenges c ON c.id=p.challenge_id
+      LEFT JOIN challenge_models m ON m.id=c.challenge_model_id LEFT JOIN challenge_model_rule_versions v ON v.id=c.model_rule_version_id AND v.model_id=c.challenge_model_id
+      WHERE a.trading_account_id=$1`,
+      [accountId],
+    );
+    const snapshot =
+      typeof account.rule_snapshot === "object" && account.rule_snapshot !== null
+        ? (account.rule_snapshot as Record<string, unknown>)
+        : {};
+    const percent = (value: unknown) =>
+      typeof value === "string" && /^(?:0|[1-9]\d*)(?:\.\d+)?$/.test(value) ? value : null;
+    const purchased = captured.rows[0];
+    const phases = Array.isArray(snapshot["phases"])
+      ? (snapshot["phases"] as Record<string, unknown>[])
+      : [];
+    const purchasedRules = Object.freeze({
+      accountSize: account.starting_balance,
+      productVersion: purchased?.product_version ?? null,
+      ruleVersion: purchased?.rule_version ?? account.rule_snapshot_version,
+      product:
+        purchased?.model_code ??
+        (typeof snapshot["businessModel"] === "string"
+          ? snapshot["businessModel"]
+          : typeof snapshot["fundedMode"] === "string"
+            ? snapshot["fundedMode"]
+            : null),
+      profitTarget:
+        account.purpose === "FUNDED"
+          ? null
+          : percent(purchased?.profit_target_pct ?? phases[0]?.["profitTargetPercent"]),
+      dailyDrawdown: percent(purchased?.daily_loss_percent ?? snapshot["dailyLossPercent"]),
+      maxDrawdown: percent(
+        purchased?.overall_loss_percent ??
+          snapshot["overallLossPercent"] ??
+          snapshot["maxDrawdownPercent"] ??
+          snapshot["staticDrawdownPct"],
+      ),
+      consistency:
+        account.purpose === "FUNDED"
+          ? null
+          : percent(purchased?.consistency_percent ?? snapshot["consistencyPercent"]),
+    });
     const counts = await transaction.query<AccountDependencyCounts>(ACCOUNT_COUNTS, [accountId]);
     const challenge = await transaction.query<ChallengeRelationRow>(
       `SELECT attempt.id AS attempt_id,attempt.attempt_number,attempt.status AS attempt_status,
@@ -597,6 +767,7 @@ export class AccountOperationsService {
     const fundedRelation = funded.rows[0];
     return Object.freeze({
       account: accountDto(account),
+      purchasedRules,
       counts: countRow(counts.rows[0]),
       relations: Object.freeze({
         challenge:

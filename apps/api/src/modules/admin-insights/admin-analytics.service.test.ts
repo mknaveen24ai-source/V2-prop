@@ -62,6 +62,7 @@ describe("Admin analytics catalog", () => {
       .mockResolvedValueOnce({ rows: [{}] })
       .mockResolvedValueOnce({ rows: [] })
       .mockResolvedValueOnce({ rows: [] })
+      .mockResolvedValueOnce({ rows: [] })
       .mockResolvedValueOnce({ rows: [] });
     const release = vi.fn();
     const connect = vi.fn().mockResolvedValue({ query, release });
@@ -85,12 +86,12 @@ describe("Admin analytics catalog", () => {
     ).toMatchObject({ value: null, status: "NOT_APPLICABLE" });
     expect(connect).toHaveBeenCalledOnce();
     expect(release).toHaveBeenCalledOnce();
-    expect(query).toHaveBeenCalledTimes(8);
+    expect(query).toHaveBeenCalledTimes(9);
     expect(query.mock.calls[0]?.[0]).toBe("BEGIN");
     expect(query.mock.calls[1]?.[0]).toBe(
       "SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY",
     );
-    expect(query.mock.calls[7]?.[0]).toBe("COMMIT");
+    expect(query.mock.calls[8]?.[0]).toBe("COMMIT");
     const from = new Date("2026-09-01T00:00:00.000Z");
     const to = new Date("2026-09-24T00:00:00.000Z");
     const now = new Date("2026-09-23T12:00:00.000Z");
@@ -111,6 +112,7 @@ describe("Admin analytics catalog", () => {
       .mockResolvedValueOnce({ rows: [] })
       .mockResolvedValueOnce({ rows: [] })
       .mockRejectedValueOnce(databaseFailure)
+      .mockResolvedValueOnce({ rows: [] })
       .mockResolvedValueOnce({ rows: [] });
     const release = vi.fn();
     const connect = vi.fn().mockResolvedValue({ query, release });

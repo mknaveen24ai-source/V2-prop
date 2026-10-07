@@ -1549,3 +1549,7 @@ The changelog should allow a developer or operator to understand how PropFirm V2
 ## F1 — Exact system close provenance
 
 New position settlements retain the immutable business close reason separately from execution type. Trader history prefers the final settlement reason; legacy rows use execution-type fallbacks. Migration 0033 adds a nullable constrained column without historical backfill. Settlement amounts and idempotent replay are unchanged.
+
+## P2-001 — Admin analytics dashboard
+
+Six operational domains now pair exact server metrics with Recharts visualizations and accessible exact-value tables. The existing metric ledger and CSV export remain available. Small dashboard projections extend the same repeatable-read query, including settled sales by purchased size and current payout stages. CONFIRMED is the repository settlement status; pending, failed, and unconfirmed payments do not contribute to revenue.

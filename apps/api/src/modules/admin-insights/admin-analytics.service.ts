@@ -132,6 +132,18 @@ WITH paid_orders AS (
    WHERE status IN ('CONSUMED','EXPIRED','RELEASED') AND updated_at >= $1 AND updated_at < $2
 )
 SELECT
+  (SELECT COUNT(*) FROM trade_executions WHERE execution_type='LIQUIDATION' AND executed_at >= $1 AND executed_at < $2)::text AS recorded_liquidations,
+  (SELECT COUNT(*) FROM trading_accounts WHERE created_at >= $1 AND created_at < $2)::text AS new_accounts,
+  (SELECT COUNT(*) FROM trading_accounts WHERE status='CLOSED')::text AS closed_accounts,
+  (SELECT COUNT(*) FROM trading_accounts WHERE status='FAILED')::text AS failed_accounts,
+  (SELECT COUNT(*) FROM challenges c JOIN challenge_orders o ON o.id=c.challenge_order_id WHERE o.source='PURCHASE' AND o.status='COMPLETED' AND c.created_at >= $1 AND c.created_at < $2 AND EXISTS (SELECT 1 FROM payments p WHERE p.challenge_checkout_id=o.checkout_id AND p.purpose='CHALLENGE_PURCHASE' AND p.status='CONFIRMED'))::text AS purchased_evaluations,
+  (SELECT COUNT(DISTINCT p.challenge_id) FROM challenge_phase_attempts a JOIN challenge_phases p ON p.id=a.challenge_phase_id WHERE a.started_at >= $1 AND a.started_at < $2)::text AS started_evaluations,
+  (SELECT COUNT(DISTINCT p.challenge_id) FROM challenge_phase_attempts a JOIN challenge_phases p ON p.id=a.challenge_phase_id JOIN trading_accounts t ON t.id=a.trading_account_id WHERE a.status IN ('ACTIVE','PENDING_ADMIN_REVIEW','HELD') AND t.equity_snapshot >= t.starting_balance*(1+p.profit_target_pct/100))::text AS target_reached_evaluations,
+  (SELECT COUNT(*) FROM payout_requests WHERE status='REQUESTED')::text AS payout_requested,
+  (SELECT COUNT(*) FROM payout_requests WHERE status='APPROVED')::text AS payout_approved,
+  (SELECT COUNT(*) FROM payout_requests WHERE status='PROCESSING')::text AS payout_processing,
+  (SELECT COUNT(*) FROM payout_requests WHERE status='PAID')::text AS payout_paid,
+  (SELECT COUNT(*) FROM payout_requests WHERE status='REJECTED')::text AS payout_rejected,
   (SELECT COUNT(*)::text FROM users) AS registered_traders,
   (SELECT COUNT(*)::text FROM users WHERE created_at >= $1 AND created_at < $2) AS new_traders,
   (SELECT COUNT(DISTINCT user_id)::text FROM trading_accounts WHERE status='ACTIVE') AS active_traders,
@@ -448,6 +460,21 @@ SELECT symbol,COUNT(*)::text AS closed_trades,COALESCE(SUM(net_pnl),0)::text AS 
        ROUND(100::numeric*COUNT(*) FILTER (WHERE net_pnl>0)/NULLIF(COUNT(*),0),2)::text AS win_rate
   FROM closed_trades GROUP BY symbol ORDER BY COUNT(*) DESC,symbol LIMIT 25`;
 
+const SALES_SIZE_QUERY = `
+WITH paid AS (
+ SELECT o.id,o.product_snapshot,o.final_amount FROM challenge_orders o
+ WHERE o.source='PURCHASE' AND o.status='COMPLETED' AND o.completed_at >= $1 AND o.completed_at < $2
+ AND EXISTS (SELECT 1 FROM payments p WHERE p.challenge_checkout_id=o.checkout_id AND p.purpose='CHALLENGE_PURCHASE' AND p.status='CONFIRMED')
+), units AS (
+ SELECT item.product_snapshot->>'accountSize' AS account_size,item.unit_final_amount AS amount
+ FROM paid JOIN challenge_order_items item ON item.order_id=paid.id AND item.status='FULFILLED'
+ UNION ALL
+ SELECT paid.product_snapshot->>'accountSize',paid.final_amount FROM paid
+ WHERE NOT EXISTS (SELECT 1 FROM challenge_order_items item WHERE item.order_id=paid.id)
+)
+SELECT account_size,COUNT(*)::text AS sales, SUM(amount)::text AS revenue
+FROM units GROUP BY account_size ORDER BY account_size NULLS LAST`;
+
 @Injectable()
 export class AdminAnalyticsService {
   constructor(@Inject(RuntimeClients) private readonly clients: RuntimeClients) {}
@@ -466,6 +493,9 @@ export class AdminAnalyticsService {
       );
       const trendResult = await transaction.query<TrendRow>(TREND_QUERY, windowParameters);
       const symbolResult = await transaction.query<SymbolRow>(SYMBOL_QUERY, windowParameters);
+      const sizeResult = await transaction.query<
+        { account_size: string | null; sales: string; revenue: string } & QueryResultRow
+      >(SALES_SIZE_QUERY, windowParameters);
       const raw: MetricRow = Object.assign(
         {},
         oneRow(coreResult, "CORE"),
@@ -504,6 +534,15 @@ export class AdminAnalyticsService {
           ),
         }),
         breakdowns: Object.freeze({
+          salesByAccountSize: Object.freeze(
+            sizeResult.rows.map((row) =>
+              Object.freeze({
+                accountSize: row.account_size,
+                sales: row.sales,
+                revenue: row.revenue,
+              }),
+            ),
+          ),
           tradingBySymbol: Object.freeze(
             symbolResult.rows.map((row) =>
               Object.freeze({

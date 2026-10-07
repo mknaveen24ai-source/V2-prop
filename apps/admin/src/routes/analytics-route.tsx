@@ -4,6 +4,7 @@ import { Link } from "react-router-dom";
 import { Badge } from "@propfirm/ui/components/badge";
 import { Button } from "@propfirm/ui/components/button";
 import { Input } from "@propfirm/ui/components/input";
+import { AnalyticsDashboard } from "../components/analytics-dashboard";
 import { ResourcePanel } from "../components/ui";
 import { useResource } from "../hooks/use-resource";
 import {
@@ -288,6 +289,8 @@ export function AnalyticsRoute() {
                 </time>
               </div>
             </section>
+
+            <AnalyticsDashboard analytics={resource.data} />
 
             <section aria-labelledby="metric-ledger-heading" className="space-y-3">
               <div className="flex flex-wrap items-end justify-between gap-3">

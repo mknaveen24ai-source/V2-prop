@@ -281,4 +281,29 @@ describe("Admin analytics against PostgreSQL", () => {
       support_payout_cases: "0",
     });
   });
+  it("shows account projections and excludes unconfirmed payments from all revenue views", async () => {
+    const filters = { from: "2026-09-01", to: "2026-09-03" };
+    const before = await service.read(filters, new Date("2026-09-03T12:00:00Z"));
+    expect(values(before)).toMatchObject({
+      new_accounts: "1",
+      closed_accounts: "0",
+      failed_accounts: "0",
+      recorded_liquidations: "0",
+    });
+    expect(before.breakdowns.salesByAccountSize).toEqual([
+      { accountSize: null, sales: "1", revenue: "80.00000000" },
+    ]);
+    await database.client.query(
+      "UPDATE payments SET status='CONFIRMING' WHERE challenge_checkout_id=$1",
+      [CHECKOUT_ID],
+    );
+    const after = await service.read(filters, new Date("2026-09-03T12:00:00Z"));
+    expect(values(after)).toMatchObject({
+      gross_settled_sales: "0",
+      paid_order_count: "0",
+      average_order_value: null,
+    });
+    expect(after.breakdowns.salesByAccountSize).toEqual([]);
+    expect(after.series.daily.every((row) => row.grossSettledSales === "0")).toBe(true);
+  });
 });

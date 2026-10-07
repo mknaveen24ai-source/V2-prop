@@ -37,7 +37,8 @@
     "./components/textarea": "./src/components/textarea.tsx",
     "./components/toggle": "./src/components/toggle.tsx",
     "./components/toggle-group": "./src/components/toggle-group.tsx",
-    "./components/tooltip": "./src/components/tooltip.tsx"
+    "./components/tooltip": "./src/components/tooltip.tsx",
+    "./components/tabs": "./src/components/tabs.tsx"
   },
   "scripts": {
     "build": "tsc -p tsconfig.json",

@@ -404,6 +404,7 @@ export interface AdminAnalytics {
     }[];
   };
   breakdowns: {
+    salesByAccountSize: { accountSize: string | null; sales: string; revenue: string }[];
     tradingBySymbol: {
       symbol: string;
       closedTrades: string;
@@ -526,6 +527,17 @@ export function parseAdminAnalytics(value: unknown): AdminAnalytics {
       }),
     },
     breakdowns: {
+      salesByAccountSize: (Array.isArray(breakdowns["salesByAccountSize"])
+        ? breakdowns["salesByAccountSize"]
+        : []
+      ).map((value: unknown) => {
+        const row = record(value);
+        return {
+          accountSize: row["accountSize"] === null ? null : decimal(row["accountSize"]),
+          sales: decimal(row["sales"]),
+          revenue: decimal(row["revenue"]),
+        };
+      }),
       tradingBySymbol: symbols.map((value: unknown) => {
         const row = record(value);
         return {

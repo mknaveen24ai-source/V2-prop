@@ -30,3 +30,8 @@ export const accountDeletionPreviewSchema = z
 
 export type AccountListFilters = z.infer<typeof accountListFiltersSchema>;
 export type AccountDeletionPreviewInput = z.infer<typeof accountDeletionPreviewSchema>;
+
+export const accountStatusMutationSchema = z
+  .object({ reason: z.string().trim().min(3).max(2000), idempotencyKey: z.string().uuid() })
+  .strict();
+export type AccountStatusMutationInput = z.infer<typeof accountStatusMutationSchema>;

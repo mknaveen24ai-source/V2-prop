@@ -1553,3 +1553,7 @@ New position settlements retain the immutable business close reason separately f
 ## P2-001 — Admin analytics dashboard
 
 Six operational domains now pair exact server metrics with Recharts visualizations and accessible exact-value tables. The existing metric ledger and CSV export remain available. Small dashboard projections extend the same repeatable-read query, including settled sales by purchased size and current payout stages. CONFIRMED is the repository settlement status; pending, failed, and unconfirmed payments do not contribute to revenue.
+
+### P2-002 — Admin account access
+
+Added audited, CSRF-protected ACCOUNT_OPERATIONS_MANAGE lock/unlock operations with transaction-scoped idempotency and Engine outbox reload. Unlock releases only an Admin-origin lock, subject to durable lifecycle/breach guards. Positions, orders and monetary snapshots are preserved. Account detail displays captured purchased rules and a reason dialog with stable retry keys.

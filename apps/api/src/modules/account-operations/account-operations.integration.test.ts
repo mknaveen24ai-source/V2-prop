@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { loadDatabaseToolingConfig } from "@propfirm/config/database-tooling";
 import {
@@ -214,5 +215,148 @@ describe("Admin account operations against PostgreSQL", () => {
     ).toMatchObject({
       rowCount: 1,
     });
+  });
+  it("serializes duplicate locks, preserves money and working orders, audits once, and replays without relocking", async () => {
+    const context = {
+      actorId,
+      actorRole: "SUPER_ADMIN" as const,
+      sessionId,
+      requestId: "lock-request",
+      correlationId: null,
+    };
+    const input = { reason: "Account review requested", idempotencyKey: randomUUID() };
+    const positionId = randomUUID();
+    await database.client.query(
+      "INSERT INTO positions(id,trading_account_id,symbol,side,initial_volume,open_volume,entry_price,status,opened_at) VALUES($1,$2,'EURUSD','BUY','0.1','0.1','1.1','OPEN',$3)",
+      [positionId, activeAccountId, now],
+    );
+    const before = await database.client.query(
+      "SELECT balance,equity_snapshot FROM trading_accounts WHERE id=$1",
+      [activeAccountId],
+    );
+    const results = await Promise.all([
+      service.changeStatus(activeAccountId, "LOCK", input, context, now),
+      service.changeStatus(activeAccountId, "LOCK", input, context, now),
+    ]);
+    expect(results[0]).toEqual(results[1]);
+    expect(results[0]).toMatchObject({ status: "LOCKED", version: "8" });
+    const events = await database.client.query(
+      "SELECT payload FROM account_events WHERE trading_account_id=$1 AND event_type='AdminAccountLocked'",
+      [activeAccountId],
+    );
+    expect(events.rows).toHaveLength(1);
+    expect(events.rows[0]).toMatchObject({
+      payload: { actorId, sessionId, requestId: "lock-request" },
+    });
+    expect(
+      (
+        await database.client.query(
+          "SELECT id FROM outbox_messages WHERE aggregate_id=$1 AND event_type='AdminAccountLocked'",
+          [activeAccountId],
+        )
+      ).rows,
+    ).toHaveLength(1);
+    expect(
+      (
+        await database.client.query(
+          "SELECT id FROM security_events WHERE event_type='AdminAccountLocked'",
+          [],
+        )
+      ).rows,
+    ).toHaveLength(1);
+    expect(
+      (
+        await database.client.query(
+          "SELECT balance,equity_snapshot FROM trading_accounts WHERE id=$1",
+          [activeAccountId],
+        )
+      ).rows,
+    ).toEqual(before.rows);
+    expect(
+      (
+        await database.client.query("SELECT status FROM orders WHERE trading_account_id=$1", [
+          activeAccountId,
+        ])
+      ).rows,
+    ).toEqual([{ status: "PENDING" }]);
+    expect(
+      (
+        await database.client.query(
+          "SELECT status,open_volume,version::text FROM positions WHERE id=$1",
+          [positionId],
+        )
+      ).rows,
+    ).toEqual([{ status: "OPEN", open_volume: "0.10000000", version: "0" }]);
+    await expect(
+      service.changeStatus(
+        activeAccountId,
+        "LOCK",
+        { ...input, reason: "Different command" },
+        context,
+      ),
+    ).rejects.toMatchObject({ code: "IDEMPOTENCY_KEY_CONFLICT" });
+    await expect(
+      service.changeStatus(
+        activeAccountId,
+        "UNLOCK",
+        { reason: "Review completed", idempotencyKey: randomUUID() },
+        context,
+        now,
+      ),
+    ).resolves.toMatchObject({ status: "ACTIVE", version: "9" });
+    await service.changeStatus(activeAccountId, "LOCK", input, context, now);
+    expect(
+      (
+        await database.client.query("SELECT status FROM trading_accounts WHERE id=$1", [
+          activeAccountId,
+        ])
+      ).rows,
+    ).toEqual([{ status: "ACTIVE" }]);
+  });
+  it("rejects terminal states, product locks, unresolved breaches, absent accounts, and invalid reasons", async () => {
+    const context = {
+      actorId,
+      actorRole: "SUPER_ADMIN" as const,
+      sessionId,
+      requestId: "guards",
+      correlationId: null,
+    };
+    const input = () => ({ reason: "Review complete", idempotencyKey: randomUUID() });
+    for (const status of ["PENDING", "FAILED", "CLOSED", "ARCHIVED", "BREACH_PROCESSING"]) {
+      await database.client.query("UPDATE trading_accounts SET status=$2 WHERE id=$1", [
+        pendingAccountId,
+        status,
+      ]);
+      await expect(
+        service.changeStatus(pendingAccountId, "UNLOCK", input(), context),
+      ).rejects.toMatchObject({ code: "STATE_CONFLICT" });
+      await expect(
+        service.changeStatus(pendingAccountId, "LOCK", input(), context),
+      ).rejects.toMatchObject({ code: "STATE_CONFLICT" });
+    }
+    await database.client.query(
+      "UPDATE trading_accounts SET status='LOCKED',lock_reason='REVIEW_PENDING' WHERE id=$1",
+      [pendingAccountId],
+    );
+    await expect(
+      service.changeStatus(pendingAccountId, "UNLOCK", input(), context),
+    ).rejects.toMatchObject({ code: "STATE_CONFLICT" });
+    await database.client.query(
+      "UPDATE trading_accounts SET lock_reason='ADMIN_LOCK:review' WHERE id=$1",
+      [pendingAccountId],
+    );
+    await database.client.query(
+      `INSERT INTO risk_breaches(id,trading_account_id,lifecycle_version,breach_key,profile_type,rule_type,observed_balance,observed_equity,evidence,status,detected_at,created_at) VALUES($1,$2,1,$3,'CHALLENGE','DAILY','5100','5000','{}','FINALIZED',$4,$4)`,
+      [randomUUID(), pendingAccountId, randomUUID(), now],
+    );
+    await expect(
+      service.changeStatus(pendingAccountId, "UNLOCK", input(), context),
+    ).rejects.toMatchObject({ code: "STATE_CONFLICT" });
+    await expect(
+      service.changeStatus(randomUUID(), "LOCK", input(), context),
+    ).rejects.toMatchObject({ code: "TRADING_ACCOUNT_NOT_FOUND" });
+    await expect(
+      service.changeStatus(activeAccountId, "LOCK", { ...input(), reason: "no" }, context),
+    ).rejects.toMatchObject({ code: "VALIDATION_FAILED" });
   });
 });

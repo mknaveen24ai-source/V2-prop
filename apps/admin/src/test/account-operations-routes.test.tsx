@@ -234,4 +234,50 @@ describe("Admin account operations routes", () => {
     });
     await expect(adminAccountDetail(accountId)).rejects.toMatchObject({ code: "INVALID_RESPONSE" });
   });
+  it("requires a reason, keeps a command key on error retry and refreshes authoritative status", async () => {
+    document.cookie = "pf_csrf=account-lock-proof";
+    let attempts = 0;
+    let locked = false;
+    const { calls } = installFetch((url) => {
+      if (url.pathname.endsWith("/lock")) {
+        attempts++;
+        if (attempts === 1) return fail(503, "UNAVAILABLE", "Try again");
+        locked = true;
+        return ok({ accountId, status: "LOCKED", version: "10" });
+      }
+      return ok(
+        detail({
+          account: {
+            ...account,
+            status: locked ? "LOCKED" : "ACTIVE",
+            lockReason: locked ? "ADMIN_LOCK:Review requested" : null,
+          },
+          purchasedRules: {
+            accountSize: "5000.00000000",
+            product: "UNIVERSAL",
+            productVersion: null,
+            ruleVersion: 1,
+            profitTarget: null,
+            dailyDrawdown: "2.00000000",
+            maxDrawdown: "2.00000000",
+            consistency: null,
+          },
+        }),
+      );
+    });
+    renderRoute(`/accounts/${accountId}`, "/accounts/:id", <AccountDetailRoute />);
+    fireEvent.click(await screen.findByRole("button", { name: "Lock account" }));
+    fireEvent.change(screen.getByLabelText(/Reason/), { target: { value: "no" } });
+    fireEvent.click(screen.getByRole("button", { name: "Confirm lock" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("3 and 2000");
+    expect(attempts).toBe(0);
+    fireEvent.change(screen.getByLabelText(/Reason/), { target: { value: "Review requested" } });
+    fireEvent.click(screen.getByRole("button", { name: "Confirm lock" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Try again");
+    fireEvent.click(screen.getByRole("button", { name: "Confirm lock" }));
+    expect(await screen.findByRole("button", { name: "Unlock account" })).toBeInTheDocument();
+    const commands = calls.filter(({ url }) => url.pathname.endsWith("/lock"));
+    expect(requestBody(commands[0]!.init)).toEqual(requestBody(commands[1]!.init));
+    expect(screen.getByText("Purchased rules")).toBeInTheDocument();
+  });
 });

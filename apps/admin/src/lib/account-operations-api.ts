@@ -160,6 +160,16 @@ export async function adminAccounts(
 
 export interface AccountDetail {
   account: AccountSummary;
+  purchasedRules: {
+    accountSize: string;
+    product: string | null;
+    productVersion: number | null;
+    ruleVersion: number;
+    profitTarget: string | null;
+    dailyDrawdown: string | null;
+    maxDrawdown: string | null;
+    consistency: string | null;
+  } | null;
   counts: AccountCounts;
   relations: {
     challenge: {
@@ -336,6 +346,7 @@ export async function adminAccountDetail(id: string, signal?: AbortSignal): Prom
   };
   return {
     account: accountSummary(data["account"]),
+    purchasedRules: data["purchasedRules"] == null ? null : purchasedRules(data["purchasedRules"]),
     counts: parsedCounts,
     relations: {
       challenge:
@@ -597,5 +608,45 @@ export async function previewAccountDeletion(
     },
     previewOnly: true,
     asOf: text(data["asOf"], "deletion preview date"),
+  };
+}
+
+function purchasedRules(value: unknown): NonNullable<AccountDetail["purchasedRules"]> {
+  const row = object(value, "purchased rules");
+  return {
+    accountSize: decimal(row["accountSize"], "account size"),
+    product: nullableText(row["product"], "product"),
+    productVersion:
+      row["productVersion"] === null ? null : integer(row["productVersion"], "product version"),
+    ruleVersion: integer(row["ruleVersion"], "rule version"),
+    profitTarget:
+      row["profitTarget"] === null ? null : decimal(row["profitTarget"], "profit target"),
+    dailyDrawdown:
+      row["dailyDrawdown"] === null ? null : decimal(row["dailyDrawdown"], "daily drawdown"),
+    maxDrawdown: row["maxDrawdown"] === null ? null : decimal(row["maxDrawdown"], "max drawdown"),
+    consistency: row["consistency"] === null ? null : decimal(row["consistency"], "consistency"),
+  };
+}
+
+export async function changeAccountStatus(
+  id: string,
+  action: "lock" | "unlock",
+  reason: string,
+  idempotencyKey: string,
+) {
+  const result = object(
+    await adminClient.request(`${API}/${encodeURIComponent(id)}/${action}`, {
+      authenticated: true,
+      method: "POST",
+      json: { reason, idempotencyKey },
+    }),
+    "account status result",
+  );
+  if (result["accountId"] !== id || result["status"] !== (action === "lock" ? "LOCKED" : "ACTIVE"))
+    throw invalid("account status result");
+  return {
+    accountId: id,
+    status: text(result["status"], "status"),
+    version: count(result["version"], "version"),
   };
 }

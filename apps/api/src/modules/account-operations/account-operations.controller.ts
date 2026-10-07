@@ -8,6 +8,8 @@ import { AdminAuthService } from "../auth/admin/index.js";
 import { headerValue, parseCookies, type BrowserRequest } from "../auth/shared/index.js";
 import {
   accountDeletionPreviewSchema,
+  accountStatusMutationSchema,
+  type AccountStatusMutationInput,
   accountListFiltersSchema,
   type AccountDeletionPreviewInput,
   type AccountListFilters,
@@ -34,11 +36,14 @@ export class AccountOperationsController {
     @Inject(AdminAuthService) private readonly auth: AdminAuthService,
   ) {}
 
-  private async principal(request: HttpRequest) {
+  private async principal(
+    request: HttpRequest,
+    permission: "ACCOUNT_OPERATIONS_READ" | "ACCOUNT_OPERATIONS_MANAGE" = "ACCOUNT_OPERATIONS_READ",
+  ) {
     const access = parseCookies(request.headers["cookie"])[AUTH_COOKIES.ADMIN.access];
     if (access === undefined) throw new Error("AUTHENTICATION_REQUIRED");
     const principal = await this.auth.authenticate(access);
-    await this.auth.authorize(principal, "ACCOUNT_OPERATIONS_READ");
+    await this.auth.authorize(principal, permission);
     return principal;
   }
 
@@ -68,6 +73,44 @@ export class AccountOperationsController {
   ) {
     await this.principal(request);
     return envelope(request, await this.accounts.detail(id));
+  }
+
+  @Post(":id/lock")
+  async lock(
+    @Param("id", new ZodValidationPipe(z.string().uuid())) id: string,
+    @Body(new ZodValidationPipe(accountStatusMutationSchema)) input: AccountStatusMutationInput,
+    @Req() request: HttpRequest,
+  ) {
+    return this.changeStatus(id, "LOCK", input, request);
+  }
+
+  @Post(":id/unlock")
+  async unlock(
+    @Param("id", new ZodValidationPipe(z.string().uuid())) id: string,
+    @Body(new ZodValidationPipe(accountStatusMutationSchema)) input: AccountStatusMutationInput,
+    @Req() request: HttpRequest,
+  ) {
+    return this.changeStatus(id, "UNLOCK", input, request);
+  }
+
+  private async changeStatus(
+    id: string,
+    action: "LOCK" | "UNLOCK",
+    input: AccountStatusMutationInput,
+    request: HttpRequest,
+  ) {
+    this.assertMutation(request);
+    const principal = await this.principal(request, "ACCOUNT_OPERATIONS_MANAGE");
+    return envelope(
+      request,
+      await this.accounts.changeStatus(id, action, input, {
+        actorId: principal.subjectId,
+        actorRole: principal.role === "SUPER_ADMIN" ? "SUPER_ADMIN" : "ADMIN",
+        sessionId: principal.sessionId,
+        requestId: request.requestId ?? "unknown",
+        correlationId: headerValue(request.headers["x-correlation-id"]) ?? null,
+      }),
+    );
   }
 
   @Post(":id/deletion-preview")

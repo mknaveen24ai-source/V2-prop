@@ -181,6 +181,7 @@ const EXPECTED_AUTH_ROUTES = [
   "/api/v1/support/tickets/{id}/messages",
   "/api/v1/support/tickets/{id}/reopen",
   "/api/v1/trading/accounts",
+  "/api/v1/trading/accounts/{accountId}/analytics",
   "/api/v1/trading/accounts/{accountId}/orders",
   "/api/v1/trading/accounts/{accountId}/orders/{orderId}/cancel",
   "/api/v1/trading/accounts/{accountId}/positions",

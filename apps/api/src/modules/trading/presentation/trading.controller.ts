@@ -24,7 +24,9 @@ import {
   closePositionSchema,
   publicTradingAccountIdSchema,
   tradeHistoryQuerySchema,
+  traderAnalyticsQuerySchema,
   type TradeHistoryQuery,
+  type TraderAnalyticsQuery,
   type OrderListQuery,
   type PlaceOrderRequest,
   type ClosePositionRequest,
@@ -168,6 +170,23 @@ export class TradingController {
         offset: query.offset,
         ...(query.symbol === undefined ? {} : { symbol: query.symbol }),
         ...(query.side === undefined ? {} : { side: query.side }),
+        ...(query.from === undefined ? {} : { from: query.from }),
+        ...(query.to === undefined ? {} : { to: query.to }),
+      }),
+    );
+  }
+
+  @Get("accounts/:accountId/analytics")
+  async analytics(
+    @Param("accountId", new ZodValidationPipe(publicTradingAccountIdSchema)) accountId: string,
+    @Query(new ZodValidationPipe(traderAnalyticsQuerySchema)) query: TraderAnalyticsQuery,
+    @Req() request: HttpRequest,
+  ) {
+    const principal = await this.principal(request);
+    return envelope(
+      request,
+      await this.trading.getAnalytics(principal.subjectId, accountId, {
+        ...(query.symbol === undefined ? {} : { symbol: query.symbol }),
         ...(query.from === undefined ? {} : { from: query.from }),
         ...(query.to === undefined ? {} : { to: query.to }),
       }),

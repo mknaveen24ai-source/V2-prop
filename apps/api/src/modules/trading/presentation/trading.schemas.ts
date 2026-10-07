@@ -112,6 +112,28 @@ export const tradeHistoryQuerySchema = z
   });
 export type TradeHistoryQuery = z.infer<typeof tradeHistoryQuerySchema>;
 
+export const traderAnalyticsQuerySchema = z
+  .object({
+    symbol: z.enum(EXPECTED_CANONICAL_SYMBOLS).optional(),
+    from: z.string().datetime({ offset: true }).optional(),
+    to: z.string().datetime({ offset: true }).optional(),
+  })
+  .strict()
+  .superRefine((input, context) => {
+    if (
+      input.from !== undefined &&
+      input.to !== undefined &&
+      invertedDateRange(input.from, input.to)
+    ) {
+      context.addIssue({
+        code: "custom",
+        path: ["from"],
+        message: "from must be before or equal to to",
+      });
+    }
+  });
+export type TraderAnalyticsQuery = z.infer<typeof traderAnalyticsQuerySchema>;
+
 export const historicalSymbolSchema = z.enum(EXPECTED_CANONICAL_SYMBOLS);
 export const historicalBarsQuerySchema = z
   .object({

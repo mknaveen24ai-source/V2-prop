@@ -1,8 +1,9 @@
 import { Module, type INestApplication } from "@nestjs/common";
 import { NestFactory } from "@nestjs/core";
+import { TRADER_TRADING_API, type TraderAnalytics } from "@propfirm/contracts/trading";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiErrorFilter } from "../../../platform/http/api-error.filter.js";
-import { tradeHistoryQuerySchema } from "./trading.schemas.js";
+import { tradeHistoryQuerySchema, traderAnalyticsQuerySchema } from "./trading.schemas.js";
 import type { RuntimeClients } from "../../../platform/infrastructure/runtime-clients.js";
 import type { EngineTradingClient } from "../infrastructure/engine-trading.client.js";
 import { TraderAuthService } from "../../auth/trader/index.js";
@@ -36,6 +37,7 @@ function harness() {
     cancel: vi.fn(),
     listPositions: vi.fn(),
     listTradeHistory: vi.fn(),
+    getAnalytics: vi.fn(),
   };
   const auth = {
     authenticate: vi.fn().mockResolvedValue({ subjectId: "user-1" }),
@@ -156,7 +158,7 @@ describe("TradingController trade history", () => {
   });
 });
 
-const httpTrading = { listTradeHistory: vi.fn() };
+const httpTrading = { listTradeHistory: vi.fn(), getAnalytics: vi.fn() };
 const httpAuth = { authenticate: vi.fn() };
 @Module({
   controllers: [TradingController],
@@ -278,5 +280,167 @@ describe("trade history HTTP boundary", () => {
   it("validates the public account route parameter", async () => {
     expect((await get("internal_uuid/trade-history")).status).toBe(400);
     expect(httpTrading.listTradeHistory).not.toHaveBeenCalled();
+  });
+});
+
+const ANALYTICS = {
+  summary: {
+    netRealizedPnl: "0.00000000",
+    grossRealizedPnl: "0.00000000",
+    totalCommission: "0.00000000",
+    totalSwap: "0.00000000",
+    totalClosedTrades: 0,
+    winningTrades: 0,
+    losingTrades: 0,
+    breakevenTrades: 0,
+    winRate: null,
+    averageWin: null,
+    averageLoss: null,
+    largestWin: null,
+    largestLoss: null,
+    profitFactor: null,
+    expectancy: null,
+    averageTradePnl: null,
+    averageHoldingDurationSeconds: null,
+    bestTradingDay: null,
+    worstTradingDay: null,
+  },
+  direction: {
+    longTrades: 0,
+    shortTrades: 0,
+    longPnl: "0.00000000",
+    shortPnl: "0.00000000",
+    longWinRate: null,
+    shortWinRate: null,
+  },
+  daily: [],
+  symbols: [],
+} as const satisfies TraderAnalytics;
+
+describe("TradingController analytics", () => {
+  it("authenticates, delegates every validated filter and preserves the standard response envelope", async () => {
+    const test = harness();
+    const query = traderAnalyticsQuerySchema.parse({
+      symbol: "XAUUSD",
+      from: "2026-10-01T08:00:00+05:30",
+      to: "2026-10-02T00:00:00Z",
+    });
+    test.trading.getAnalytics.mockResolvedValue(ANALYTICS);
+    expect(await test.controller.analytics("PF-1", query, REQUEST)).toEqual({
+      data: ANALYTICS,
+      meta: { requestId: "request-1" },
+    });
+    expect(test.auth.authenticate).toHaveBeenCalledExactlyOnceWith("access-jwt");
+    expect(test.trading.getAnalytics).toHaveBeenCalledExactlyOnceWith("user-1", "PF-1", query);
+  });
+
+  it("encodes the public account in the shared analytics route helper", () => {
+    expect(TRADER_TRADING_API.analytics("PF-1")).toBe("/api/v1/trading/accounts/PF-1/analytics");
+    expect(TRADER_TRADING_API.analytics("PF/A B")).toBe(
+      "/api/v1/trading/accounts/PF%2FA%20B/analytics",
+    );
+  });
+});
+
+describe("trader analytics HTTP boundary", () => {
+  let app: INestApplication;
+  let baseUrl: string;
+  beforeAll(async () => {
+    app = await NestFactory.create(HistoryHttpTestModule, { logger: false });
+    app.setGlobalPrefix("api/v1");
+    app.useGlobalFilters(new ApiErrorFilter());
+    await app.listen(0, "127.0.0.1");
+    baseUrl = await app.getUrl();
+  });
+  afterAll(async () => {
+    if (app !== undefined) await app.close();
+  });
+  beforeEach(() => {
+    httpAuth.authenticate.mockReset().mockResolvedValue({ subjectId: "user-1" });
+    httpTrading.getAnalytics.mockReset().mockResolvedValue(ANALYTICS);
+  });
+  async function get(query = "", account = "PF-1", authenticated = true) {
+    const response = await fetch(`${baseUrl}${TRADER_TRADING_API.analytics(account)}${query}`, {
+      headers: authenticated ? { cookie: "pf_trader_access=access-jwt" } : {},
+    });
+    const body: unknown = await response.json();
+    return { status: response.status, body };
+  }
+
+  it("serves authenticated analytics without CSRF or pagination in the standard envelope", async () => {
+    expect(await get()).toEqual({
+      status: 200,
+      body: { data: ANALYTICS, meta: { requestId: "unknown" } },
+    });
+    expect(httpTrading.getAnalytics).toHaveBeenCalledExactlyOnceWith("user-1", "PF-1", {});
+  });
+
+  it("returns 401 without reading analytics for missing or invalid trader sessions", async () => {
+    expect(await get("", "PF-1", false)).toMatchObject({
+      status: 401,
+      body: { error: { code: "AUTHENTICATION_REQUIRED" } },
+    });
+    expect(httpTrading.getAnalytics).not.toHaveBeenCalled();
+    httpAuth.authenticate.mockRejectedValue(new Error("SESSION_INVALID"));
+    expect(await get()).toMatchObject({
+      status: 401,
+      body: { error: { code: "SESSION_INVALID" } },
+    });
+    expect(httpTrading.getAnalytics).not.toHaveBeenCalled();
+  });
+
+  it.each(["PF-FOREIGN", "PF-MISSING"])("returns the same 404 for %s", async (account) => {
+    httpTrading.getAnalytics.mockRejectedValue(new TradingAccountNotFoundError());
+    expect(await get("", account)).toMatchObject({
+      status: 404,
+      body: { error: { code: "TRADING_ACCOUNT_NOT_FOUND" } },
+    });
+  });
+
+  it.each([
+    "symbol=EURUSD.PRO",
+    "symbol=USTEC",
+    "symbol=eurusd",
+    "symbol=",
+    "symbol=EURUSD&symbol=XAUUSD",
+    "limit=25",
+    "offset=0",
+    "side=BUY",
+    "search=gold",
+    "from=2026-10-01",
+    "from=2026-10-01T00:00:00",
+    "from=2026-02-30T00:00:00Z",
+    "from=",
+    "to=invalid",
+    "to=2026-10-01T00:00:00Z&to=2026-10-02T00:00:00Z",
+    "from=2026-10-02T00:00:00Z&to=2026-10-01T00:00:00Z",
+    "from=2026-10-01T00:00:00.000002Z&to=2026-10-01T00:00:00.000001Z",
+    "from=2026-10-01T05:30:00.000002%2B05:30&to=2026-10-01T00:00:00.000001Z",
+  ])("returns 400 before delegation for invalid strict query %s", async (query) => {
+    expect(await get(`?${query}`)).toMatchObject({
+      status: 400,
+      body: { error: { code: "VALIDATION_FAILED" } },
+    });
+    expect(httpTrading.getAnalytics).not.toHaveBeenCalled();
+  });
+
+  it.each(["internal_uuid", "00000000-0000-4000-8000-000000000001", "PF-MISSING"])(
+    "validates or resolves the public account parameter %s",
+    async (account) => {
+      httpTrading.getAnalytics.mockRejectedValue(new TradingAccountNotFoundError());
+      const expectedStatus = account === "internal_uuid" ? 400 : 404;
+      expect((await get("", account)).status).toBe(expectedStatus);
+      if (expectedStatus === 400) expect(httpTrading.getAnalytics).not.toHaveBeenCalled();
+    },
+  );
+
+  it("preserves ISO offsets and sub-millisecond bounds when forwarding valid filters", async () => {
+    const filters = {
+      symbol: "EURUSD",
+      from: "2026-10-01T05:30:00.000001+05:30",
+      to: "2026-10-01T00:00:00.0000010Z",
+    };
+    expect((await get(`?${new URLSearchParams(filters).toString()}`)).status).toBe(200);
+    expect(httpTrading.getAnalytics).toHaveBeenCalledExactlyOnceWith("user-1", "PF-1", filters);
   });
 });

@@ -8,7 +8,7 @@ interface SettlementTrigger extends QueryResultRow {
   readonly attempt_count: number;
 }
 
-/** Delivers durable settlement triggers; qualification and lifecycle mutations belong to the API. */
+/** Delivers durable completion triggers; qualification and lifecycle mutations belong to the API. */
 export class ChallengeCompletionWorker {
   #timer: ReturnType<typeof setInterval> | undefined;
   #running = false;
@@ -78,7 +78,8 @@ export class ChallengeCompletionWorker {
     return withTransaction(this.database.pool, async (transaction) => {
       const selected = await transaction.query<SettlementTrigger>(
         `SELECT id,payload,attempt_count FROM outbox_messages
-          WHERE event_type='ChallengeSettlementEvaluated' AND published_at IS NULL
+          WHERE event_type IN ('ChallengeSettlementEvaluated','ChallengeOrderTerminalized')
+            AND published_at IS NULL
             AND available_at <= $1
             AND (locked_at IS NULL OR locked_at < $1::timestamptz - interval '2 minutes')
           ORDER BY available_at,created_at,id FOR UPDATE SKIP LOCKED LIMIT 1`,

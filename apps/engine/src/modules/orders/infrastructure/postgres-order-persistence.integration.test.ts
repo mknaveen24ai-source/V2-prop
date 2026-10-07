@@ -4,6 +4,7 @@ import { loadDatabaseToolingConfig } from "@propfirm/config/database-tooling";
 import {
   authorizeDestructiveTestDatabase,
   createIsolatedTestDatabase,
+  insertChallengeCheckoutFixture,
   resetDatabaseTables,
   type IsolatedTestDatabase,
 } from "@propfirm/database/test-utils";
@@ -875,5 +876,272 @@ describe("Day 31 order persistence against PostgreSQL", () => {
         { id: ids.otherAccount, status: "PENDING", cancelled_at: null, version: "0" },
       ].sort((left, right) => left.id.localeCompare(right.id)),
     );
+  });
+  async function activeChallengeAttempt() {
+    const owner = await testDatabase.client.query<{ user_id: string }>(
+      "SELECT user_id FROM trading_accounts WHERE id=$1",
+      [accountId],
+    );
+    const userId = owner.rows[0]!.user_id;
+    const productId = randomUUID();
+    const purchaseId = randomUUID();
+    const challengeId = randomUUID();
+    const phaseId = randomUUID();
+    const attemptId = randomUUID();
+    await testDatabase.client.query(
+      `INSERT INTO challenge_products
+         (id,product_version,challenge_type,account_size,base_price,currency,status,created_at,updated_at)
+       VALUES ($1,1,'ONE_STEP',100000,200,'USD','ACTIVE',$2,$2)`,
+      [productId, NOW],
+    );
+    const checkoutId = await insertChallengeCheckoutFixture(testDatabase, {
+      userId,
+      challengeProductId: productId,
+      productSnapshot: {},
+      unitBaseAmount: "200",
+      unitFinalAmount: "200",
+      createdAt: NOW,
+    });
+    await testDatabase.client.query(
+      `INSERT INTO challenge_orders
+         (id,public_order_id,checkout_id,user_id,challenge_product_id,product_snapshot,
+          base_amount,final_amount,currency,code_application_type,status,created_at,updated_at)
+       VALUES ($1,$6,$2,$3,$4,'{}',200,200,'USD','NONE','COMPLETED',$5,$5)`,
+      [purchaseId, checkoutId, userId, productId, NOW, purchaseId],
+    );
+    await testDatabase.client.query(
+      `INSERT INTO challenges
+         (id,user_id,challenge_order_id,challenge_type,original_account_size,product_version,
+          current_phase_number,status,created_at)
+       VALUES ($1,$2,$3,'ONE_STEP',100000,1,1,'ACTIVE',$4)`,
+      [challengeId, userId, purchaseId, NOW],
+    );
+    await testDatabase.client.query(
+      `INSERT INTO challenge_phases
+         (id,challenge_id,phase_number,rule_snapshot,profit_target_pct,status,created_at)
+       VALUES ($1,$2,1,'{}',12,'ACTIVE',$3)`,
+      [phaseId, challengeId, NOW],
+    );
+    await testDatabase.client.query(
+      `INSERT INTO challenge_phase_attempts
+         (id,challenge_phase_id,attempt_number,trading_account_id,public_account_id,
+          base_public_number,status,created_at)
+       VALUES ($1,$2,1,$3,'PF-D31-ONE',310001,'ACTIVE',$4)`,
+      [attemptId, phaseId, accountId, NOW],
+    );
+    return attemptId;
+  }
+
+  async function pendingOrder() {
+    const result = await new PostgresOrderPersistence(testDatabase.client).createOrReplay({
+      id: randomUUID(),
+      command: {
+        accountId,
+        clientCommandId: randomUUID(),
+        orderType: "LIMIT",
+        side: "BUY",
+        symbol: "NAS100",
+        requestedVolume: "1",
+        requestedPrice: "19000",
+        stopLoss: null,
+        takeProfit: null,
+      },
+      expectedAccountVersion: 0n,
+      status: "PENDING",
+      createdAt: NOW,
+    });
+    return result.order;
+  }
+
+  async function terminalizationEvents() {
+    return (
+      await testDatabase.client.query<{
+        aggregate_type: string;
+        aggregate_id: string;
+        payload: Record<string, unknown>;
+        created_at: Date;
+        available_at: Date;
+      }>(
+        `SELECT aggregate_type,aggregate_id,payload,created_at,available_at FROM outbox_messages
+          WHERE event_type='ChallengeOrderTerminalized'`,
+        [],
+      )
+    ).rows;
+  }
+
+  it("P0-004C cancels the last challenge order and atomically emits provenance once", async () => {
+    const attemptId = await activeChallengeAttempt();
+    const pending = await pendingOrder();
+    const persistence = new PostgresOrderPersistence(testDatabase.client);
+    await expect(persistence.cancelPending(accountId, pending.id, NOW)).resolves.toMatchObject({
+      outcome: "CANCELLED",
+      order: { status: "CANCELLED", cancelledAt: NOW, version: 1n },
+    });
+    await expect(
+      persistence.cancelPending(accountId, pending.id, new Date(NOW.getTime() + 1_000)),
+    ).resolves.toMatchObject({ outcome: "ALREADY_CANCELLED", order: { version: 1n } });
+    const stored = await testDatabase.client.query<{
+      status: string;
+      version: string;
+      cancelled_at: Date;
+    }>("SELECT status,version::text,cancelled_at FROM orders WHERE id=$1", [pending.id]);
+    expect(stored.rows[0]).toEqual({ status: "CANCELLED", version: "1", cancelled_at: NOW });
+    expect(await terminalizationEvents()).toEqual([
+      {
+        aggregate_type: "ChallengePhaseAttempt",
+        aggregate_id: attemptId,
+        payload: {
+          attemptId,
+          tradingAccountId: accountId,
+          orderId: pending.id,
+          terminalStatus: "CANCELLED",
+          occurredAt: NOW.toISOString(),
+        },
+        created_at: NOW,
+        available_at: NOW,
+      },
+    ]);
+  });
+
+  it.each(["PENDING", "ACCEPTED", "TRIGGERED"])(
+    "P0-004C does not emit while another %s order remains",
+    async (status) => {
+      await activeChallengeAttempt();
+      const first = await pendingOrder();
+      const blocker = await pendingOrder();
+      await testDatabase.client.query("UPDATE orders SET status=$2 WHERE id=$1", [
+        blocker.id,
+        status,
+      ]);
+      await expect(
+        new PostgresOrderPersistence(testDatabase.client).cancelPending(accountId, first.id, NOW),
+      ).resolves.toMatchObject({ outcome: "CANCELLED" });
+      expect(await terminalizationEvents()).toEqual([]);
+    },
+  );
+
+  it.each(["FUNDED", "COMPETITION"])(
+    "P0-004C preserves %s cancellation without a challenge event",
+    async (purpose) => {
+      await testDatabase.client.query("UPDATE trading_accounts SET purpose=$2 WHERE id=$1", [
+        accountId,
+        purpose,
+      ]);
+      const pending = await pendingOrder();
+      await expect(
+        new PostgresOrderPersistence(testDatabase.client).cancelPending(accountId, pending.id, NOW),
+      ).resolves.toMatchObject({ outcome: "CANCELLED" });
+      expect(await terminalizationEvents()).toEqual([]);
+    },
+  );
+
+  it("P0-004C preserves cancellation when no challenge attempt exists", async () => {
+    const pending = await pendingOrder();
+    await expect(
+      new PostgresOrderPersistence(testDatabase.client).cancelPending(accountId, pending.id, NOW),
+    ).resolves.toMatchObject({ outcome: "CANCELLED" });
+    expect(await terminalizationEvents()).toEqual([]);
+  });
+
+  it.each(["attempt", "account"])(
+    "P0-004C does not emit when the %s is no longer ACTIVE",
+    async (authority) => {
+      const attemptId = await activeChallengeAttempt();
+      const pending = await pendingOrder();
+      if (authority === "attempt") {
+        await testDatabase.client.query(
+          "UPDATE challenge_phase_attempts SET status='FAILED' WHERE id=$1",
+          [attemptId],
+        );
+      } else {
+        await testDatabase.client.query("UPDATE trading_accounts SET status='LOCKED' WHERE id=$1", [
+          accountId,
+        ]);
+      }
+      await expect(
+        new PostgresOrderPersistence(testDatabase.client).cancelPending(accountId, pending.id, NOW),
+      ).resolves.toMatchObject({ outcome: "CANCELLED" });
+      expect(await terminalizationEvents()).toEqual([]);
+    },
+  );
+
+  it("P0-004C serializes simultaneous cancellations of the final two orders", async () => {
+    await activeChallengeAttempt();
+    const first = await pendingOrder();
+    const second = await pendingOrder();
+    const persistence = new PostgresOrderPersistence(testDatabase.client);
+    const results = await Promise.all([
+      persistence.cancelPending(accountId, first.id, NOW),
+      persistence.cancelPending(accountId, second.id, NOW),
+    ]);
+    expect(results.map((result) => result.outcome)).toEqual(["CANCELLED", "CANCELLED"]);
+    expect(await terminalizationEvents()).toHaveLength(1);
+  });
+
+  it("P0-004C emits once for concurrent duplicate cancellation commands", async () => {
+    await activeChallengeAttempt();
+    const pending = await pendingOrder();
+    const persistence = new PostgresOrderPersistence(testDatabase.client);
+    const results = await Promise.all([
+      persistence.cancelPending(accountId, pending.id, NOW),
+      persistence.cancelPending(accountId, pending.id, NOW),
+    ]);
+    expect(results.map((result) => result.outcome).sort()).toEqual([
+      "ALREADY_CANCELLED",
+      "CANCELLED",
+    ]);
+    expect(await terminalizationEvents()).toHaveLength(1);
+  });
+
+  it("P0-004C rolls cancellation back when outbox insertion fails", async () => {
+    await activeChallengeAttempt();
+    const pending = await pendingOrder();
+    await testDatabase.client.query(
+      `CREATE FUNCTION reject_order_terminalization_fixture() RETURNS trigger LANGUAGE plpgsql AS $$
+         BEGIN IF NEW.event_type='ChallengeOrderTerminalized' THEN RAISE EXCEPTION 'forced outbox failure'; END IF; RETURN NEW; END $$;
+       CREATE TRIGGER reject_order_terminalization_fixture BEFORE INSERT ON outbox_messages
+         FOR EACH ROW EXECUTE FUNCTION reject_order_terminalization_fixture()`,
+      [],
+    );
+    try {
+      await expect(
+        new PostgresOrderPersistence(testDatabase.client).cancelPending(accountId, pending.id, NOW),
+      ).rejects.toMatchObject({ name: "OrderPersistenceFailure" });
+      const stored = await testDatabase.client.query<{
+        status: string;
+        cancelled_at: Date | null;
+        version: string;
+      }>("SELECT status,cancelled_at,version::text FROM orders WHERE id=$1", [pending.id]);
+      expect(stored.rows[0]).toEqual({ status: "PENDING", cancelled_at: null, version: "0" });
+      expect(await terminalizationEvents()).toEqual([]);
+    } finally {
+      await testDatabase.client.query(
+        "DROP TRIGGER reject_order_terminalization_fixture ON outbox_messages; DROP FUNCTION reject_order_terminalization_fixture()",
+        [],
+      );
+    }
+  });
+
+  it("P0-004C preserves ownership validation without emitting an event", async () => {
+    await activeChallengeAttempt();
+    const pending = await pendingOrder();
+    await expect(
+      new PostgresOrderPersistence(testDatabase.client).cancelPending(
+        secondAccountId,
+        pending.id,
+        NOW,
+      ),
+    ).resolves.toEqual({ outcome: "ACCOUNT_MISMATCH" });
+    expect(await terminalizationEvents()).toEqual([]);
+  });
+
+  it("P0-004C does not emit from terminal breach mass cancellation", async () => {
+    await activeChallengeAttempt();
+    await pendingOrder();
+    await new PostgresOrderPersistence(testDatabase.client).cancelOutstandingForTerminalBreach(
+      accountId,
+      NOW,
+    );
+    expect(await terminalizationEvents()).toEqual([]);
   });
 });

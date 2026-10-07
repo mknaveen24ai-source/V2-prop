@@ -113,6 +113,7 @@ export function ReasonDialog({
   returnFocusRef,
   initialReason = "",
   minReasonLength = 1,
+  maxReasonLength = 2000,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
@@ -124,6 +125,7 @@ export function ReasonDialog({
   returnFocusRef?: RefObject<HTMLElement | null>;
   initialReason?: string;
   minReasonLength?: number;
+  maxReasonLength?: number;
 }) {
   const [reason, setReason] = useState(initialReason);
   const [error, setError] = useState<string | null>(null);
@@ -136,8 +138,8 @@ export function ReasonDialog({
   }, [open, initialReason]);
   async function submit() {
     const value = reason.trim();
-    if (value.length < minReasonLength || value.length > 2000) {
-      setError(`Enter a reason between ${minReasonLength} and 2000 characters.`);
+    if (value.length < minReasonLength || value.length > maxReasonLength) {
+      setError(`Enter a reason between ${minReasonLength} and ${maxReasonLength} characters.`);
       return;
     }
     if (pending) return;
@@ -179,7 +181,7 @@ export function ReasonDialog({
             id="action-reason"
             value={reason}
             onChange={(event) => setReason(event.target.value)}
-            maxLength={2000}
+            maxLength={maxReasonLength}
             aria-invalid={error !== null}
             aria-describedby={error ? "action-reason-error" : undefined}
             disabled={pending}

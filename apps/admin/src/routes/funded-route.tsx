@@ -1,4 +1,4 @@
-import { useCallback, useState } from "react";
+import { useCallback, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { Button } from "@propfirm/ui/components/button";
 import {
@@ -8,7 +8,7 @@ import {
   CardHeader,
   CardTitle,
 } from "@propfirm/ui/components/card";
-import { DateValue, Notice, ResourcePanel, Status } from "../components/ui";
+import { DateValue, Notice, ReasonDialog, ResourcePanel, Status } from "../components/ui";
 import { errorMessage, useResource } from "../hooks/use-resource";
 import { activateFunded, fundedAccounts } from "../lib/operations-api";
 
@@ -16,23 +16,18 @@ export function FundedRoute() {
   const resource = useResource(useCallback(fundedAccounts, []));
   const [pendingId, setPendingId] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
-  async function activate(id: string) {
-    if (pendingId) return;
-    const reason = window
-      .prompt("Reason for activating this capacity-held funded account:")
-      ?.trim();
-    if (!reason) return;
-    if (reason.length < 3 || reason.length > 500) {
-      setNotice("Reason must be 3–500 characters.");
-      return;
-    }
-    setPendingId(id);
+  const [activationId, setActivationId] = useState<string | null>(null);
+  const activationButton = useRef<HTMLButtonElement | null>(null);
+  async function activate(reason: string): Promise<boolean> {
+    if (!activationId || pendingId) return false;
+    setPendingId(activationId);
     setNotice(null);
     try {
-      await activateFunded(id, reason);
+      await activateFunded(activationId, reason);
       setNotice("Activation confirmed. Refreshing funded authority.");
+      return true;
     } catch (error) {
-      setNotice(`Activation not confirmed: ${errorMessage(error)} Refresh before retrying.`);
+      throw new Error(`Activation not confirmed: ${errorMessage(error)} Refresh before retrying.`);
     } finally {
       resource.reload();
       setPendingId(null);
@@ -126,7 +121,10 @@ export function FundedRoute() {
                             type="button"
                             size="sm"
                             disabled={pendingId !== null}
-                            onClick={() => void activate(account.fundedAccountId)}
+                            onClick={(event) => {
+                              activationButton.current = event.currentTarget;
+                              setActivationId(account.fundedAccountId);
+                            }}
                           >
                             {pendingId === account.fundedAccountId ? "Activating…" : "Activate"}
                           </Button>
@@ -143,6 +141,19 @@ export function FundedRoute() {
           </CardContent>
         </Card>
       </ResourcePanel>
+      <ReasonDialog
+        open={activationId !== null}
+        onOpenChange={(open) => {
+          if (!open) setActivationId(null);
+        }}
+        title="Activate funded account"
+        description="Activate this capacity-held funded account after server validation of KYC and capacity. Record the reason for activation."
+        actionLabel="Confirm activation"
+        onConfirm={activate}
+        minReasonLength={3}
+        maxReasonLength={500}
+        returnFocusRef={activationButton}
+      />
     </>
   );
 }

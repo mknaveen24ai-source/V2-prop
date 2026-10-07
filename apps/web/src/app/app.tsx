@@ -65,6 +65,9 @@ const TradingTerminalRoute = lazy(() =>
     default: module.TradingTerminalRoute,
   })),
 );
+const TradeHistoryRoute = lazy(() =>
+  import("../routes/trade-history-route").then((module) => ({ default: module.TradeHistoryRoute })),
+);
 const BundleBuilderRoute = lazy(() =>
   import("../routes/bundle-builder-route").then((module) => ({
     default: module.BundleBuilderRoute,
@@ -127,6 +130,7 @@ export function App() {
       <Route path="/app/support/new" element={deferredRoute(<SupportNewRoute />)} />
       <Route path="/app/support/:ticketId" element={deferredRoute(<SupportTicketRoute />)} />
       <Route path="/app/trading" element={deferredRoute(<TradingTerminalRoute />)} />
+      <Route path="/app/trade-history" element={deferredRoute(<TradeHistoryRoute />)} />
       <Route path="/app/challenges" element={deferredRoute(<ChallengeCatalogRoute />)} />
       <Route path="/app/bundles" element={deferredRoute(<BundleBuilderRoute />)} />
       <Route path="/app/kyc" element={deferredRoute(<KycRoute />)} />

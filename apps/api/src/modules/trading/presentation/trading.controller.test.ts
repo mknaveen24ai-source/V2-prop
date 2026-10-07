@@ -1,7 +1,11 @@
-import { describe, expect, it, vi } from "vitest";
+import { Module, type INestApplication } from "@nestjs/common";
+import { NestFactory } from "@nestjs/core";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { ApiErrorFilter } from "../../../platform/http/api-error.filter.js";
+import { tradeHistoryQuerySchema } from "./trading.schemas.js";
 import type { RuntimeClients } from "../../../platform/infrastructure/runtime-clients.js";
 import type { EngineTradingClient } from "../infrastructure/engine-trading.client.js";
-import type { TraderAuthService } from "../../auth/trader/index.js";
+import { TraderAuthService } from "../../auth/trader/index.js";
 import { TradingAccountNotFoundError, TradingService } from "../application/trading.service.js";
 import { TradingController } from "./trading.controller.js";
 
@@ -31,6 +35,7 @@ function harness() {
     listOrders: vi.fn(),
     cancel: vi.fn(),
     listPositions: vi.fn(),
+    listTradeHistory: vi.fn(),
   };
   const auth = {
     authenticate: vi.fn().mockResolvedValue({ subjectId: "user-1" }),
@@ -126,5 +131,152 @@ describe("TradingController", () => {
     await expect(test.controller.orders("FOREIGN", { limit: 100 }, REQUEST)).rejects.toMatchObject({
       code: "TRADING_ACCOUNT_NOT_FOUND",
     });
+  });
+});
+
+describe("TradingController trade history", () => {
+  it("authenticates and forwards public account context and the entire validated query in the standard envelope", async () => {
+    const test = harness();
+    const query = tradeHistoryQuerySchema.parse({
+      limit: "25",
+      offset: "50",
+      symbol: "XAUUSD",
+      side: "SELL",
+      from: "2026-10-01T08:00:00+05:30",
+      to: "2026-10-02T00:00:00Z",
+    });
+    const data = { trades: [], pagination: { limit: 25, offset: 50, hasMore: false } };
+    test.trading.listTradeHistory.mockResolvedValue(data);
+    expect(await test.controller.tradeHistory("PF-1", query, REQUEST)).toEqual({
+      data,
+      meta: { requestId: "request-1" },
+    });
+    expect(test.auth.authenticate).toHaveBeenCalledWith("access-jwt");
+    expect(test.trading.listTradeHistory).toHaveBeenCalledWith("user-1", "PF-1", query);
+  });
+});
+
+const httpTrading = { listTradeHistory: vi.fn() };
+const httpAuth = { authenticate: vi.fn() };
+@Module({
+  controllers: [TradingController],
+  providers: [
+    { provide: TradingService, useValue: httpTrading },
+    { provide: TraderAuthService, useValue: httpAuth },
+  ],
+})
+class HistoryHttpTestModule {}
+
+describe("trade history HTTP boundary", () => {
+  let app: INestApplication;
+  let baseUrl: string;
+  beforeAll(async () => {
+    app = await NestFactory.create(HistoryHttpTestModule, { logger: false });
+    app.setGlobalPrefix("api/v1");
+    app.useGlobalFilters(new ApiErrorFilter());
+    await app.listen(0, "127.0.0.1");
+    baseUrl = await app.getUrl();
+  });
+  afterAll(async () => {
+    if (app !== undefined) await app.close();
+  });
+  beforeEach(() => {
+    httpAuth.authenticate.mockReset().mockResolvedValue({ subjectId: "user-1" });
+    httpTrading.listTradeHistory
+      .mockReset()
+      .mockImplementation(
+        (_userId: string, _account: string, query: { limit: number; offset: number }) =>
+          Promise.resolve({ trades: [], pagination: { ...query, hasMore: false } }),
+      );
+  });
+  async function get(path = "PF-1/trade-history", authenticated = true) {
+    const response = await fetch(`${baseUrl}/api/v1/trading/accounts/${path}`, {
+      headers: authenticated ? { cookie: "pf_trader_access=access-jwt" } : {},
+    });
+    const body: unknown = await response.json();
+    return { status: response.status, body };
+  }
+  it("serves authenticated GET without CSRF, applying default pagination", async () => {
+    const response = await get();
+    expect(response).toEqual({
+      status: 200,
+      body: {
+        data: { trades: [], pagination: { limit: 25, offset: 0, hasMore: false } },
+        meta: { requestId: "unknown" },
+      },
+    });
+    expect(httpTrading.listTradeHistory).toHaveBeenCalledWith("user-1", "PF-1", {
+      limit: 25,
+      offset: 0,
+    });
+  });
+  it("returns 401 before history reads when the trader session is missing or invalid", async () => {
+    expect(await get(undefined, false)).toMatchObject({
+      status: 401,
+      body: { error: { code: "AUTHENTICATION_REQUIRED" } },
+    });
+    expect(httpTrading.listTradeHistory).not.toHaveBeenCalled();
+    httpAuth.authenticate.mockRejectedValue(new Error("SESSION_INVALID"));
+    expect(await get()).toMatchObject({
+      status: 401,
+      body: { error: { code: "SESSION_INVALID" } },
+    });
+    expect(httpTrading.listTradeHistory).not.toHaveBeenCalled();
+  });
+  it.each(["PF-OTHER-TRADER", "PF-MISSING"])("returns the same 404 for %s", async (accountId) => {
+    httpTrading.listTradeHistory.mockRejectedValue(new TradingAccountNotFoundError());
+    expect(await get(`${accountId}/trade-history`)).toMatchObject({
+      status: 404,
+      body: { error: { code: "TRADING_ACCOUNT_NOT_FOUND" } },
+    });
+  });
+  it.each([
+    "limit=101",
+    "limit=0",
+    "limit=1.5",
+    "limit=",
+    "limit=1&limit=2",
+    "offset=100001",
+    "offset=-1",
+    "offset=",
+    "symbol=EURUSD.PRO",
+    "symbol=USTEC",
+    "side=LONG",
+    "search=gold",
+    "closeReason=MANUAL",
+    "from=2026-10-01",
+    "from=2026-10-01T00:00:00",
+    "to=invalid",
+    "from=2026-10-02T00:00:00Z&to=2026-10-01T00:00:00Z",
+    "from=2026-10-01T00:00:00.000002Z&to=2026-10-01T00:00:00.000001Z",
+  ])("returns 400 for invalid strict query %s", async (query) => {
+    expect(await get(`PF-1/trade-history?${query}`)).toMatchObject({
+      status: 400,
+      body: { error: { code: "VALIDATION_FAILED" } },
+    });
+    expect(httpTrading.listTradeHistory).not.toHaveBeenCalled();
+  });
+  it("forwards all filters and bounded pagination without coercing financial values", async () => {
+    const query = new URLSearchParams({
+      limit: "100",
+      offset: "100000",
+      symbol: "EURUSD",
+      side: "BUY",
+      from: "2026-10-01T10:00:00+02:00",
+      to: "2026-10-02T10:00:00Z",
+    });
+    expect((await get(`PF-1/trade-history?${query.toString()}`)).status).toBe(200);
+    expect(httpTrading.listTradeHistory).toHaveBeenCalledWith("user-1", "PF-1", {
+      limit: 100,
+      offset: 100000,
+      symbol: "EURUSD",
+      side: "BUY",
+      from: "2026-10-01T10:00:00+02:00",
+      to: "2026-10-02T10:00:00Z",
+    });
+  });
+  it("validates the public account route parameter", async () => {
+    expect((await get("internal_uuid/trade-history")).status).toBe(400);
+    expect(httpTrading.listTradeHistory).not.toHaveBeenCalled();
   });
 });

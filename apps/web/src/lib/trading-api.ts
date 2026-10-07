@@ -12,6 +12,12 @@ import type {
   TraderRealtimeTicket,
   TraderSymbolCatalogEntry,
   TraderTradingAccount,
+  TraderCompletedTrade,
+  TraderTradeExecution,
+  TraderTradeExecutionType,
+  TraderTradeCloseReason,
+  TraderTradeHistory,
+  TraderTradeHistoryQuery,
   HistoricalBarInterval,
   TraderHistoricalBars,
   TraderHistoricalBar,
@@ -377,6 +383,191 @@ export function parseTraderPosition(value: unknown): TraderPosition {
     status: enumValue(position["status"], POSITION_STATUSES),
     version: stringField(position, "version"),
   });
+}
+
+const TRADE_EXECUTION_TYPES = new Set<TraderTradeExecutionType>([
+  "OPEN",
+  "CLOSE",
+  "PARTIAL_CLOSE",
+  "SL",
+  "TP",
+  "LIQUIDATION",
+]);
+const TRADE_CLOSE_REASONS = new Set<TraderTradeCloseReason>([
+  "MANUAL",
+  "STOP_LOSS",
+  "TAKE_PROFIT",
+  "LIQUIDATION",
+]);
+
+function historyRecord(value: unknown, keys: readonly string[]): Record<string, unknown> {
+  const result = record(value);
+  if (Object.keys(result).some((key) => !keys.includes(key))) throw invalidResponse();
+  return result;
+}
+
+function historyDecimal(value: unknown): string {
+  // SUM can exceed numeric(24,8); the weighted exit price can have more than 8 decimals.
+  const result = stringValue(value);
+  if (result.length > 128 || !/^-?(?:0|[1-9]\d*)(?:\.\d+)?$/.test(result)) throw invalidResponse();
+  return result;
+}
+
+function nullableHistoryDecimal(value: unknown): string | null {
+  return value === null ? null : historyDecimal(value);
+}
+
+function historyTimestamp(value: unknown): string {
+  const result = stringValue(value);
+  if (
+    !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/.test(result) ||
+    !Number.isFinite(Date.parse(result)) ||
+    new Date(result).toISOString() !== result
+  ) {
+    throw invalidResponse();
+  }
+  return result;
+}
+
+function historyInteger(value: unknown, minimum: number, maximum: number): number {
+  if (
+    typeof value !== "number" ||
+    !Number.isSafeInteger(value) ||
+    value < minimum ||
+    value > maximum
+  ) {
+    throw invalidResponse();
+  }
+  return value;
+}
+
+function parseTradeExecution(value: unknown): TraderTradeExecution {
+  const item = historyRecord(value, [
+    "id",
+    "executionType",
+    "side",
+    "volume",
+    "executionPrice",
+    "commission",
+    "swap",
+    "grossRealizedPnl",
+    "netRealizedPnl",
+    "executedAt",
+  ]);
+  const executionType = enumValue(item["executionType"], TRADE_EXECUTION_TYPES);
+  const grossRealizedPnl = nullableHistoryDecimal(item["grossRealizedPnl"]);
+  const netRealizedPnl = nullableHistoryDecimal(item["netRealizedPnl"]);
+  if (executionType === "OPEN" && (grossRealizedPnl !== null || netRealizedPnl !== null))
+    throw invalidResponse();
+  return Object.freeze({
+    id: stringField(item, "id"),
+    executionType,
+    side: enumValue(item["side"], ORDER_SIDES),
+    volume: historyDecimal(item["volume"]),
+    executionPrice: historyDecimal(item["executionPrice"]),
+    commission: historyDecimal(item["commission"]),
+    swap: historyDecimal(item["swap"]),
+    grossRealizedPnl,
+    netRealizedPnl,
+    executedAt: historyTimestamp(item["executedAt"]),
+  });
+}
+
+function parseCompletedTrade(value: unknown): TraderCompletedTrade {
+  const item = historyRecord(value, [
+    "tradeId",
+    "symbol",
+    "side",
+    "initialVolume",
+    "closedVolume",
+    "entryPrice",
+    "averageExitPrice",
+    "grossRealizedPnl",
+    "netRealizedPnl",
+    "commission",
+    "swap",
+    "openedAt",
+    "closedAt",
+    "closeReason",
+    "executionCount",
+    "executions",
+  ]);
+  const executions = parseArray(item["executions"], parseTradeExecution);
+  const executionCount = historyInteger(item["executionCount"], 0, Number.MAX_SAFE_INTEGER);
+  if (executions.length !== executionCount) throw invalidResponse();
+  return Object.freeze({
+    tradeId: stringField(item, "tradeId"),
+    symbol: symbolValue(item["symbol"]),
+    side: enumValue(item["side"], ORDER_SIDES),
+    initialVolume: historyDecimal(item["initialVolume"]),
+    closedVolume: nullableHistoryDecimal(item["closedVolume"]),
+    entryPrice: historyDecimal(item["entryPrice"]),
+    averageExitPrice: nullableHistoryDecimal(item["averageExitPrice"]),
+    grossRealizedPnl: nullableHistoryDecimal(item["grossRealizedPnl"]),
+    netRealizedPnl: nullableHistoryDecimal(item["netRealizedPnl"]),
+    commission: nullableHistoryDecimal(item["commission"]),
+    swap: nullableHistoryDecimal(item["swap"]),
+    openedAt: historyTimestamp(item["openedAt"]),
+    closedAt: historyTimestamp(item["closedAt"]),
+    closeReason:
+      item["closeReason"] === null ? null : enumValue(item["closeReason"], TRADE_CLOSE_REASONS),
+    executionCount,
+    executions,
+  });
+}
+
+export function parseTraderTradeHistory(value: unknown): TraderTradeHistory {
+  const result = historyRecord(value, ["trades", "pagination"]);
+  const pagination = historyRecord(result["pagination"], ["limit", "offset", "hasMore"]);
+  const limit = historyInteger(pagination["limit"], 1, 100);
+  const offset = historyInteger(pagination["offset"], 0, 100_000);
+  const hasMore = pagination["hasMore"];
+  const trades = parseArray(result["trades"], parseCompletedTrade);
+  if (
+    typeof hasMore !== "boolean" ||
+    trades.length > limit ||
+    (hasMore && trades.length !== limit)
+  ) {
+    throw invalidResponse();
+  }
+  return Object.freeze({ trades, pagination: Object.freeze({ limit, offset, hasMore }) });
+}
+
+export async function listTraderTradeHistory(
+  publicAccountId: string,
+  options: Readonly<Partial<TraderTradeHistoryQuery> & { signal?: AbortSignal }> = {},
+  client: ApiClient = createPublicApiClient(),
+): Promise<TraderTradeHistory> {
+  const limit = options.limit ?? 25;
+  const offset = options.offset ?? 0;
+  if (
+    !Number.isSafeInteger(limit) ||
+    limit < 1 ||
+    limit > 100 ||
+    !Number.isSafeInteger(offset) ||
+    offset < 0 ||
+    offset > 100_000 ||
+    (options.symbol !== undefined && !SYMBOLS.has(options.symbol)) ||
+    (options.side !== undefined && !ORDER_SIDES.has(options.side))
+  ) {
+    throw new Error("Invalid trade history query");
+  }
+  const parameters = new URLSearchParams({ limit: String(limit), offset: String(offset) });
+  if (options.symbol !== undefined) parameters.set("symbol", options.symbol);
+  if (options.side !== undefined) parameters.set("side", options.side);
+  if (options.from !== undefined) parameters.set("from", options.from);
+  if (options.to !== undefined) parameters.set("to", options.to);
+  const result = parseTraderTradeHistory(
+    envelopeData(
+      await client.request<unknown>(
+        `${TRADER_TRADING_API.tradeHistory(publicAccountId)}?${parameters.toString()}`,
+        options.signal === undefined ? {} : { signal: options.signal },
+      ),
+    ),
+  );
+  if (result.pagination.limit !== limit || result.pagination.offset !== offset)
+    throw invalidResponse();
+  return result;
 }
 
 export function parseRealtimeTicket(value: unknown): TraderRealtimeTicket {

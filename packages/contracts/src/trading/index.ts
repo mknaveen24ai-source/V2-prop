@@ -100,6 +100,60 @@ export interface TraderPosition {
   readonly version: string;
 }
 
+export type TraderTradeExecutionType =
+  "OPEN" | "CLOSE" | "PARTIAL_CLOSE" | "SL" | "TP" | "LIQUIDATION";
+export type TraderTradeCloseReason = "MANUAL" | "STOP_LOSS" | "TAKE_PROFIT" | "LIQUIDATION";
+
+export interface TraderTradeHistoryQuery {
+  readonly limit: number;
+  readonly offset: number;
+  readonly symbol?: CanonicalTradingSymbol;
+  readonly side?: TraderOrderSide;
+  /** Inclusive bounds on the position's closedAt, with an explicit timezone. */
+  readonly from?: string;
+  readonly to?: string;
+}
+
+export interface TraderTradeExecution {
+  readonly id: string;
+  readonly executionType: TraderTradeExecutionType;
+  readonly side: TraderOrderSide;
+  readonly volume: string;
+  readonly executionPrice: string;
+  readonly commission: string;
+  readonly swap: string;
+  readonly grossRealizedPnl: string | null;
+  readonly netRealizedPnl: string | null;
+  readonly executedAt: string;
+}
+
+/** One CLOSED position, with its immutable financial fills in execution order. */
+export interface TraderCompletedTrade {
+  readonly tradeId: string;
+  readonly symbol: CanonicalTradingSymbol;
+  readonly side: TraderOrderSide;
+  readonly initialVolume: string;
+  readonly closedVolume: string | null;
+  readonly entryPrice: string;
+  readonly averageExitPrice: string | null;
+  /** Incomplete legacy execution evidence is unavailable, never substituted with zero. */
+  readonly grossRealizedPnl: string | null;
+  readonly netRealizedPnl: string | null;
+  /** Total costs across OPEN and closing fills; net PnL already includes allocated costs. */
+  readonly commission: string | null;
+  readonly swap: string | null;
+  readonly openedAt: string;
+  readonly closedAt: string;
+  readonly closeReason: TraderTradeCloseReason | null;
+  readonly executionCount: number;
+  readonly executions: readonly TraderTradeExecution[];
+}
+
+export interface TraderTradeHistory {
+  readonly trades: readonly TraderCompletedTrade[];
+  readonly pagination: Readonly<{ limit: number; offset: number; hasMore: boolean }>;
+}
+
 export type TraderAccountContext =
   | Readonly<{
       kind: "CHALLENGE";
@@ -233,6 +287,8 @@ export const TRADER_TRADING_API = Object.freeze({
     `/api/v1/trading/accounts/${encodeURIComponent(publicAccountId)}/orders/${encodeURIComponent(orderId)}/cancel`,
   positions: (publicAccountId: string) =>
     `/api/v1/trading/accounts/${encodeURIComponent(publicAccountId)}/positions`,
+  tradeHistory: (publicAccountId: string) =>
+    `/api/v1/trading/accounts/${encodeURIComponent(publicAccountId)}/trade-history`,
   closePosition: (publicAccountId: string, positionId: string) =>
     `/api/v1/trading/accounts/${encodeURIComponent(publicAccountId)}/positions/${encodeURIComponent(positionId)}/close`,
 });

@@ -280,9 +280,11 @@ export class PostgresPositionClosePersistence {
             ? "SL"
             : reason === "TAKE_PROFIT"
               ? "TP"
-              : remaining.equals(0)
-                ? "CLOSE"
-                : "PARTIAL_CLOSE";
+              : reason === "BREACH_LIQUIDATION"
+                ? "LIQUIDATION"
+                : remaining.equals(0)
+                  ? "CLOSE"
+                  : "PARTIAL_CLOSE";
         const slippageCategory =
           reason === "STOP_LOSS" ? "STOP_LOSS" : reason === "TAKE_PROFIT" ? "TAKE_PROFIT" : null;
         const updatedPosition = await transaction.query<PositionRow>(

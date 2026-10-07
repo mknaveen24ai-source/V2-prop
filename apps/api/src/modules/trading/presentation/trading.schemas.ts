@@ -63,6 +63,55 @@ export const closePositionSchema = z.object({ volume: decimalString }).strict();
 export type ClosePositionRequest = z.infer<typeof closePositionSchema>;
 export type OrderListQuery = z.infer<typeof orderListQuerySchema>;
 
+// Only canonical whole-number query strings are coerced; arrays, blanks and booleans fail.
+const queryInteger = (minimum: number, maximum: number, fallback: number) =>
+  z
+    .union([
+      z.number(),
+      z
+        .string()
+        .regex(/^(?:0|[1-9]\d*)$/)
+        .transform(Number),
+    ])
+    .pipe(z.number().int().min(minimum).max(maximum))
+    .default(fallback);
+
+function invertedDateRange(from: string, to: string): boolean {
+  const fromMilliseconds = Date.parse(from);
+  const toMilliseconds = Date.parse(to);
+  if (fromMilliseconds !== toMilliseconds) return fromMilliseconds > toMilliseconds;
+  // Date.parse truncates sub-millisecond ISO precision; compare the fractions exactly on ties.
+  const fromFraction = /\.(\d+)/.exec(from)?.[1] ?? "";
+  const toFraction = /\.(\d+)/.exec(to)?.[1] ?? "";
+  const precision = Math.max(fromFraction.length, toFraction.length);
+  return fromFraction.padEnd(precision, "0") > toFraction.padEnd(precision, "0");
+}
+
+export const tradeHistoryQuerySchema = z
+  .object({
+    limit: queryInteger(1, 100, 25),
+    offset: queryInteger(0, 100_000, 0),
+    symbol: z.enum(EXPECTED_CANONICAL_SYMBOLS).optional(),
+    side: z.enum(["BUY", "SELL"]).optional(),
+    from: z.string().datetime({ offset: true }).optional(),
+    to: z.string().datetime({ offset: true }).optional(),
+  })
+  .strict()
+  .superRefine((input, context) => {
+    if (
+      input.from !== undefined &&
+      input.to !== undefined &&
+      invertedDateRange(input.from, input.to)
+    ) {
+      context.addIssue({
+        code: "custom",
+        path: ["from"],
+        message: "from must be before or equal to to",
+      });
+    }
+  });
+export type TradeHistoryQuery = z.infer<typeof tradeHistoryQuerySchema>;
+
 export const historicalSymbolSchema = z.enum(EXPECTED_CANONICAL_SYMBOLS);
 export const historicalBarsQuerySchema = z
   .object({

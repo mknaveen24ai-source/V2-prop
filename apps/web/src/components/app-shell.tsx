@@ -2,6 +2,7 @@ import {
   CircleUserRoundIcon,
   GaugeIcon,
   HeadphonesIcon,
+  HistoryIcon,
   MenuIcon,
   LandmarkIcon,
   PanelLeftIcon,
@@ -56,6 +57,7 @@ const navigationItems: readonly NavigationItem[] = [
   { label: "Competitions", icon: TrophyIcon, to: "/app/competitions" },
   { label: "Bundles", icon: ShoppingBasketIcon, to: "/app/bundles" },
   { label: "Trading", icon: PanelLeftIcon, to: "/app/trading" },
+  { label: "Trade History", icon: HistoryIcon, to: "/app/trade-history" },
   { label: "KYC", icon: ShieldUserIcon, to: "/app/kyc" },
   { label: "Funded", icon: LandmarkIcon, to: "/app/funded" },
   { label: "Payouts", icon: WalletCardsIcon, to: "/app/payouts" },
@@ -90,19 +92,21 @@ function Navigation({
                     ? pathname.startsWith("/app/bundles")
                     : item.label === "Trading"
                       ? pathname.startsWith("/app/trading")
-                      : item.label === "KYC"
-                        ? pathname.startsWith("/app/kyc")
-                        : item.label === "Funded"
-                          ? pathname.startsWith("/app/funded")
-                          : item.label === "Payouts"
-                            ? pathname.startsWith("/app/payouts")
-                            : item.label === "Profile"
-                              ? pathname === "/app/profile"
-                              : item.label === "Security"
-                                ? pathname.startsWith("/app/profile/security")
-                                : item.label === "Support"
-                                  ? pathname.startsWith("/app/support")
-                                  : false;
+                      : item.label === "Trade History"
+                        ? pathname.startsWith("/app/trade-history")
+                        : item.label === "KYC"
+                          ? pathname.startsWith("/app/kyc")
+                          : item.label === "Funded"
+                            ? pathname.startsWith("/app/funded")
+                            : item.label === "Payouts"
+                              ? pathname.startsWith("/app/payouts")
+                              : item.label === "Profile"
+                                ? pathname === "/app/profile"
+                                : item.label === "Security"
+                                  ? pathname.startsWith("/app/profile/security")
+                                  : item.label === "Support"
+                                    ? pathname.startsWith("/app/support")
+                                    : false;
           return (
             <li key={item.label}>
               {item.to === undefined ? (

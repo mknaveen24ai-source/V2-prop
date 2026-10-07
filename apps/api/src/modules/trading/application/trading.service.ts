@@ -1,8 +1,10 @@
 import { Inject, Injectable } from "@nestjs/common";
 import type { QueryResultRow } from "@propfirm/database";
+import type { TraderTradeHistory, TraderTradeHistoryQuery } from "@propfirm/contracts/trading";
 import { symbolSpecification } from "@propfirm/shared/trading";
 import { createLaunchSymbolRegistry } from "@propfirm/providers";
 import { RuntimeClients } from "../../../platform/infrastructure/runtime-clients.js";
+import { readTraderTradeHistory } from "../infrastructure/trade-history-read.persistence.js";
 import {
   EngineTradingClient,
   type EnginePlaceOrderInput,
@@ -260,6 +262,15 @@ export class TradingService {
     const account = result.rows[0];
     if (account === undefined) throw new TradingAccountNotFoundError();
     return account;
+  }
+
+  async listTradeHistory(
+    userId: string,
+    publicAccountId: string,
+    query: TraderTradeHistoryQuery,
+  ): Promise<TraderTradeHistory> {
+    const account = await this.#ownedAccount(userId, publicAccountId);
+    return readTraderTradeHistory(this.clients.database, account.id, query);
   }
 
   #accountContext(row: AccountRow): Readonly<Record<string, unknown>> {

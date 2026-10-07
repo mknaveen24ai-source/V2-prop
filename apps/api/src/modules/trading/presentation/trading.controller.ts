@@ -23,6 +23,8 @@ import {
   placeOrderSchema,
   closePositionSchema,
   publicTradingAccountIdSchema,
+  tradeHistoryQuerySchema,
+  type TradeHistoryQuery,
   type OrderListQuery,
   type PlaceOrderRequest,
   type ClosePositionRequest,
@@ -150,6 +152,26 @@ export class TradingController {
   ) {
     const principal = await this.principal(request);
     return envelope(request, await this.trading.listPositions(principal.subjectId, accountId));
+  }
+
+  @Get("accounts/:accountId/trade-history")
+  async tradeHistory(
+    @Param("accountId", new ZodValidationPipe(publicTradingAccountIdSchema)) accountId: string,
+    @Query(new ZodValidationPipe(tradeHistoryQuerySchema)) query: TradeHistoryQuery,
+    @Req() request: HttpRequest,
+  ) {
+    const principal = await this.principal(request);
+    return envelope(
+      request,
+      await this.trading.listTradeHistory(principal.subjectId, accountId, {
+        limit: query.limit,
+        offset: query.offset,
+        ...(query.symbol === undefined ? {} : { symbol: query.symbol }),
+        ...(query.side === undefined ? {} : { side: query.side }),
+        ...(query.from === undefined ? {} : { from: query.from }),
+        ...(query.to === undefined ? {} : { to: query.to }),
+      }),
+    );
   }
 
   @Post("accounts/:accountId/positions/:positionId/close")

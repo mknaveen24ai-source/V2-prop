@@ -1,10 +1,10 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { describe, expect, it } from "vitest";
 import { AnalyticsRoute } from "../routes/analytics-route";
 import { AdminApiError } from "../lib/api-client";
 import { adminAnalyticsCsv, parseAdminAnalytics } from "../lib/insights-api";
-import { installFetch, ok } from "./fixtures";
+import { installFetch, ok, fail } from "./fixtures";
 
 function metric(
   id: string,
@@ -87,7 +87,11 @@ describe("Admin analytics route", () => {
     expect(screen.getByText("No mapped view")).toBeInTheDocument();
 
     fireEvent.change(screen.getByLabelText("Analytics domain"), { target: { value: "RISK" } });
-    expect(screen.getByText("No data")).toBeInTheDocument();
+    expect(
+      within(screen.getByRole("region", { name: "Authoritative metric ledger" })).getByText(
+        "No data",
+      ),
+    ).toBeInTheDocument();
     expect(screen.getByRole("link", { name: /Open module/ })).toHaveAttribute(
       "href",
       "/traders?status=ACTIVE",
@@ -111,6 +115,72 @@ describe("Admin analytics route", () => {
     );
   });
 
+  it("switches all six dashboard domains while retaining exact source values and audit tools", async () => {
+    installFetch(() => ok(analytics));
+    render(
+      <MemoryRouter>
+        <AnalyticsRoute />
+      </MemoryRouter>,
+    );
+    const dashboard = await screen.findByRole("region", { name: "Business dashboard" });
+    for (const domain of [
+      "Revenue",
+      "Evaluation funnel",
+      "Trader performance",
+      "Risk",
+      "Payout",
+      "Platform",
+    ]) {
+      fireEvent.mouseDown(within(dashboard).getByRole("tab", { name: domain }), {
+        button: 0,
+        ctrlKey: false,
+      });
+      fireEvent.click(within(dashboard).getByRole("tab", { name: domain }));
+      expect(within(dashboard).getByRole("tab", { name: domain })).toHaveAttribute(
+        "aria-selected",
+        "true",
+      );
+    }
+    expect(screen.getByRole("heading", { name: "Metric ledger" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Export catalog" })).toBeEnabled();
+  });
+
+  it("shows loading, a visible error, and a working retry", async () => {
+    let succeed = false;
+    installFetch(() =>
+      succeed ? ok(analytics) : fail(503, "SERVICE_UNAVAILABLE", "Analytics unavailable"),
+    );
+    render(
+      <MemoryRouter>
+        <AnalyticsRoute />
+      </MemoryRouter>,
+    );
+    expect(screen.getByRole("status", { name: "Loading data" })).toBeInTheDocument();
+    expect(await screen.findByRole("alert")).toHaveTextContent("Analytics unavailable");
+    succeed = true;
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    expect(await screen.findByRole("region", { name: "Business dashboard" })).toBeInTheDocument();
+  });
+  it("renders explicit empty chart states without inventing revenue", async () => {
+    installFetch(() =>
+      ok({
+        ...analytics,
+        series: { daily: [] },
+        breakdowns: { tradingBySymbol: [], salesByAccountSize: [] },
+      }),
+    );
+    render(
+      <MemoryRouter>
+        <AnalyticsRoute />
+      </MemoryRouter>,
+    );
+    const dashboard = await screen.findByRole("region", { name: "Business dashboard" });
+    fireEvent.mouseDown(within(dashboard).getByRole("tab", { name: "Revenue" }), {
+      button: 0,
+      ctrlKey: false,
+    });
+    expect(within(dashboard).getAllByText("No data in this window")).toHaveLength(2);
+  });
   it("rejects a response whose declared metric count does not match its rows", () => {
     expect(() => parseAdminAnalytics({ ...analytics, metricCount: 99 })).toThrow(AdminApiError);
     expect(() =>

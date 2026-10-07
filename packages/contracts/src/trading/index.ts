@@ -154,6 +154,86 @@ export interface TraderTradeHistory {
   readonly pagination: Readonly<{ limit: number; offset: number; hasMore: boolean }>;
 }
 
+export interface TraderAnalyticsQuery {
+  readonly symbol?: CanonicalTradingSymbol;
+  /** Inclusive bounds on the position's closedAt, with an explicit timezone. */
+  readonly from?: string;
+  readonly to?: string;
+}
+
+export interface TraderAnalyticsDayExtremum {
+  /** UTC calendar date in YYYY-MM-DD format. */
+  readonly date: string;
+  readonly netRealizedPnl: string;
+}
+
+export interface TraderAnalyticsSummary {
+  readonly netRealizedPnl: string;
+  /** Null when any selected trade has incomplete legacy gross PnL evidence. */
+  readonly grossRealizedPnl: string | null;
+  readonly totalCommission: string;
+  readonly totalSwap: string;
+  readonly totalClosedTrades: number;
+  readonly winningTrades: number;
+  readonly losingTrades: number;
+  readonly breakevenTrades: number;
+  /** Percentage on a 0-100 scale, including breakeven trades in the denominator. */
+  readonly winRate: string | null;
+  readonly averageWin: string | null;
+  /** Signed negative average. */
+  readonly averageLoss: string | null;
+  readonly largestWin: string | null;
+  readonly largestLoss: string | null;
+  readonly profitFactor: string | null;
+  /** V1 expectancy and averageTradePnl both mean AVG(net PnL per closed position). */
+  readonly expectancy: string | null;
+  readonly averageTradePnl: string | null;
+  /** Mean closedAt - openedAt, rounded to the nearest whole second in PostgreSQL. */
+  readonly averageHoldingDurationSeconds: number | null;
+  readonly bestTradingDay: TraderAnalyticsDayExtremum | null;
+  readonly worstTradingDay: TraderAnalyticsDayExtremum | null;
+}
+
+export interface TraderAnalyticsDirectionBreakdown {
+  readonly longTrades: number;
+  readonly shortTrades: number;
+  readonly longPnl: string;
+  readonly shortPnl: string;
+  readonly longWinRate: string | null;
+  readonly shortWinRate: string | null;
+}
+
+export interface TraderAnalyticsDailyPoint {
+  readonly date: string;
+  readonly netRealizedPnl: string;
+  readonly grossRealizedPnl: string | null;
+  readonly tradeCount: number;
+  readonly winningTrades: number;
+  readonly losingTrades: number;
+  readonly breakevenTrades: number;
+}
+
+export interface TraderAnalyticsSymbolPerformance {
+  readonly symbol: CanonicalTradingSymbol;
+  readonly tradeCount: number;
+  readonly winningTrades: number;
+  readonly losingTrades: number;
+  readonly breakevenTrades: number;
+  readonly netRealizedPnl: string;
+  readonly grossRealizedPnl: string | null;
+  readonly winRate: string;
+  readonly averageTradePnl: string;
+  /** Closing volume only, across the selected completed positions. */
+  readonly totalVolume: string;
+}
+
+export interface TraderAnalytics {
+  readonly summary: TraderAnalyticsSummary;
+  readonly direction: TraderAnalyticsDirectionBreakdown;
+  readonly daily: readonly TraderAnalyticsDailyPoint[];
+  readonly symbols: readonly TraderAnalyticsSymbolPerformance[];
+}
+
 export type TraderAccountContext =
   | Readonly<{
       kind: "CHALLENGE";
@@ -289,6 +369,8 @@ export const TRADER_TRADING_API = Object.freeze({
     `/api/v1/trading/accounts/${encodeURIComponent(publicAccountId)}/positions`,
   tradeHistory: (publicAccountId: string) =>
     `/api/v1/trading/accounts/${encodeURIComponent(publicAccountId)}/trade-history`,
+  analytics: (publicAccountId: string) =>
+    `/api/v1/trading/accounts/${encodeURIComponent(publicAccountId)}/analytics`,
   closePosition: (publicAccountId: string, positionId: string) =>
     `/api/v1/trading/accounts/${encodeURIComponent(publicAccountId)}/positions/${encodeURIComponent(positionId)}/close`,
 });

@@ -1,10 +1,16 @@
 import { Inject, Injectable } from "@nestjs/common";
 import type { QueryResultRow } from "@propfirm/database";
-import type { TraderTradeHistory, TraderTradeHistoryQuery } from "@propfirm/contracts/trading";
+import type {
+  TraderAnalytics,
+  TraderAnalyticsQuery,
+  TraderTradeHistory,
+  TraderTradeHistoryQuery,
+} from "@propfirm/contracts/trading";
 import { symbolSpecification } from "@propfirm/shared/trading";
 import { createLaunchSymbolRegistry } from "@propfirm/providers";
 import { RuntimeClients } from "../../../platform/infrastructure/runtime-clients.js";
 import { readTraderTradeHistory } from "../infrastructure/trade-history-read.persistence.js";
+import { readTraderAnalytics } from "../infrastructure/trader-analytics-read.persistence.js";
 import {
   EngineTradingClient,
   type EnginePlaceOrderInput,
@@ -271,6 +277,15 @@ export class TradingService {
   ): Promise<TraderTradeHistory> {
     const account = await this.#ownedAccount(userId, publicAccountId);
     return readTraderTradeHistory(this.clients.database, account.id, query);
+  }
+
+  async getAnalytics(
+    userId: string,
+    publicAccountId: string,
+    query: TraderAnalyticsQuery,
+  ): Promise<TraderAnalytics> {
+    const account = await this.#ownedAccount(userId, publicAccountId);
+    return readTraderAnalytics(this.clients.database, account.id, query);
   }
 
   #accountContext(row: AccountRow): Readonly<Record<string, unknown>> {

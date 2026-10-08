@@ -15,11 +15,15 @@ import {
   type AdminBalanceAdjustmentService,
 } from "../application/admin-balance-adjustment-service.js";
 
+import { ProtectionModificationError } from "../domain/protection-modification.js";
+import type { ProtectionModificationService } from "../application/protection-modification-service.js";
+
 const DEFAULT_MAXIMUM_BODY_BYTES = 16_384;
 
 interface EngineTradingIngressDependencies {
   readonly runtime: Pick<EngineRuntime, "hotState" | "status">;
   readonly orders: Pick<OrderService, "place" | "cancel">;
+  readonly protection?: Pick<ProtectionModificationService, "modify">;
   readonly positions?: Pick<PositionCloseService, "close">;
   readonly balanceAdjustments?: Pick<AdminBalanceAdjustmentService, "setBalance">;
   readonly snapshots: Pick<TraderRealtimeStateSourcePort, "riskFreshness">;
@@ -273,6 +277,50 @@ export function createEngineTradingIngressHandler(
       return Object.freeze({ status: 200, data: serializedOrder(order) });
     }
 
+    if (pathname === "/internal/v1/trading/positions/protection") {
+      if (!dependencies.protection)
+        throw new EngineTradingIngressError(
+          "ENGINE_UNAVAILABLE",
+          503,
+          "Protection modification unavailable",
+        );
+      const allowed = new Set([
+        "userId",
+        "accountId",
+        "positionId",
+        "clientCommandId",
+        "stopLoss",
+        "takeProfit",
+      ]);
+      if (Object.keys(input).some((key) => !allowed.has(key)))
+        throw new EngineTradingIngressError(
+          "INVALID_INTERNAL_COMMAND",
+          400,
+          "Unexpected command fields",
+        );
+      const level = (key: string) => {
+        const value = input[key];
+        if (value !== undefined && value !== null && typeof value !== "string")
+          throw new EngineTradingIngressError(
+            "INVALID_INTERNAL_COMMAND",
+            400,
+            "Invalid protection price",
+          );
+        return value;
+      };
+      const stopLoss = level("stopLoss"),
+        takeProfit = level("takeProfit");
+      const result = await dependencies.protection.modify({
+        accountId: account.id,
+        userId: input.userId,
+        positionId: requiredText(input, "positionId"),
+        clientCommandId: requiredText(input, "clientCommandId"),
+        ...(stopLoss === undefined ? {} : { stopLoss }),
+        ...(takeProfit === undefined ? {} : { takeProfit }),
+      });
+      return { status: 200, data: result };
+    }
+
     if (pathname === "/internal/v1/trading/positions/close") {
       if (dependencies.positions === undefined) {
         throw new EngineTradingIngressError(
@@ -331,6 +379,18 @@ export function createEngineTradingIngressHandler(
         }
         if (error instanceof AdminBalanceAdjustmentError) {
           sendJson(response, 409, { error: { code: error.code, message: error.message } });
+          return;
+        }
+        if (error instanceof ProtectionModificationError) {
+          sendJson(
+            response,
+            error.code === "INVALID_PROTECTION"
+              ? 422
+              : error.code.endsWith("NOT_FOUND")
+                ? 404
+                : 409,
+            { error: { code: error.code, message: error.message } },
+          );
           return;
         }
         if (error instanceof PositionCloseError) {

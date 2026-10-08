@@ -372,6 +372,8 @@ export const TRADER_TRADING_API = Object.freeze({
     `/api/v1/trading/accounts/${encodeURIComponent(publicAccountId)}/trade-history`,
   analytics: (publicAccountId: string) =>
     `/api/v1/trading/accounts/${encodeURIComponent(publicAccountId)}/analytics`,
+  modifyProtection: (publicAccountId: string, positionId: string) =>
+    `/api/v1/trading/accounts/${encodeURIComponent(publicAccountId)}/positions/${encodeURIComponent(positionId)}/protection`,
   closePosition: (publicAccountId: string, positionId: string) =>
     `/api/v1/trading/accounts/${encodeURIComponent(publicAccountId)}/positions/${encodeURIComponent(positionId)}/close`,
 });

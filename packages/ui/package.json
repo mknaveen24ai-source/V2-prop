@@ -38,7 +38,8 @@
     "./components/toggle": "./src/components/toggle.tsx",
     "./components/toggle-group": "./src/components/toggle-group.tsx",
     "./components/tooltip": "./src/components/tooltip.tsx",
-    "./components/tabs": "./src/components/tabs.tsx"
+    "./components/tabs": "./src/components/tabs.tsx",
+    "./components/dialog": "./src/components/dialog.tsx"
   },
   "scripts": {
     "build": "tsc -p tsconfig.json",

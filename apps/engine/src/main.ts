@@ -22,6 +22,8 @@ import {
   PostgresOrderPersistence,
   createEngineTradingIngressHandler,
 } from "./modules/orders/index.js";
+import { ProtectionModificationService } from "./modules/orders/application/protection-modification-service.js";
+import { PostgresProtectionModification } from "./modules/orders/infrastructure/postgres-protection-modification.js";
 import { AdminBalanceAdjustmentService } from "./modules/orders/application/admin-balance-adjustment-service.js";
 import { DrizzleChallengeSettledExecutionMetrics } from "./modules/challenge-rules/infrastructure/drizzle-settled-execution-metrics.js";
 import { DrizzleNewsWindowGuard } from "./modules/challenge-rules/infrastructure/drizzle-news-window-guard.js";
@@ -218,6 +220,11 @@ const tradingIngressHandler = createEngineTradingIngressHandler({
   runtime,
   orders: orderService,
   positions: positionCloseService,
+  protection: new ProtectionModificationService(
+    runtime,
+    marketData,
+    new PostgresProtectionModification(database),
+  ),
   balanceAdjustments: new AdminBalanceAdjustmentService(
     database,
     runtime,

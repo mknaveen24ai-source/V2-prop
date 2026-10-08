@@ -34,6 +34,7 @@ import { useDocumentMeta } from "../hooks/use-document-meta";
 import {
   cancelTraderOrder,
   closeTraderPosition,
+  modifyTraderProtection,
   getTradingAccountSnapshot,
   listTraderOrders,
   listTraderPositions,
@@ -306,6 +307,21 @@ export function TradingTerminalRoute() {
     }
   }
 
+  async function handleProtection(
+    accountId: string,
+    positionId: string,
+    levels: { stopLoss?: string | null; takeProfit?: string | null },
+    key: string,
+  ): Promise<void> {
+    try {
+      await modifyTraderProtection(accountId, positionId, levels, key);
+    } catch (error: unknown) {
+      throw normalizeSessionError(error) ?? error;
+    } finally {
+      refreshSelected();
+    }
+  }
+
   let content: React.ReactNode;
   if (session.status === "loading" || bootstrap.status === "loading") {
     content = <TradingTerminalSkeleton />;
@@ -445,6 +461,7 @@ export function TradingTerminalRoute() {
                     onRefresh={refreshSelected}
                     onCancel={handleCancel}
                     onClose={handleClose}
+                    onModify={handleProtection}
                   />
                 )}
               </div>

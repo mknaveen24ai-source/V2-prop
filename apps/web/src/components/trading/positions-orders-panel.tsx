@@ -27,6 +27,7 @@ import {
   formatCurrencyForDisplay,
 } from "../../lib/decimal-display";
 import type { RouteResource } from "../../routes/day42-route-utils";
+import { PositionProtectionDialog } from "./position-protection-dialog";
 import { PositionCloseDialog } from "./position-close-dialog";
 
 type SymbolCatalog = ReadonlyMap<CanonicalTradingSymbol, TraderSymbolCatalogEntry>;
@@ -162,7 +163,10 @@ function PositionsTable({
   positions,
   catalog,
   onClose,
+  onProtection,
 }: {
+  readonly onProtection?:
+    ((position: TraderPosition, trigger: HTMLButtonElement) => void) | undefined;
   readonly positions: readonly TraderPosition[];
   readonly catalog: SymbolCatalog;
   readonly onClose: (position: TraderPosition, trigger: HTMLButtonElement) => void;
@@ -238,14 +242,26 @@ function PositionsTable({
               </td>
               <td className="px-3 py-3">
                 {position.status === "OPEN" ? (
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    onClick={(event) => onClose(position, event.currentTarget)}
-                  >
-                    Close
-                  </Button>
+                  <div className="flex flex-wrap gap-2">
+                    {onProtection ? (
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        onClick={(event) => onProtection(position, event.currentTarget)}
+                      >
+                        Edit protection
+                      </Button>
+                    ) : null}
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      onClick={(event) => onClose(position, event.currentTarget)}
+                    >
+                      Close
+                    </Button>
+                  </div>
                 ) : null}
               </td>
             </tr>
@@ -264,7 +280,14 @@ export function PositionsOrdersPanel({
   onRefresh,
   onCancel,
   onClose,
+  onModify,
 }: {
+  readonly onModify?: (
+    accountId: string,
+    positionId: string,
+    levels: { stopLoss?: string | null; takeProfit?: string | null },
+    key: string,
+  ) => Promise<void>;
   readonly account: TraderTradingAccount;
   readonly symbols: readonly TraderSymbolCatalogEntry[];
   readonly orders: RouteResource<readonly TraderOrder[]>;
@@ -285,6 +308,9 @@ export function PositionsOrdersPanel({
   const [panel, setPanel] = React.useState<Panel>("orders");
   const [cancellingOrderId, setCancellingOrderId] = React.useState<string | null>(null);
   const [cancelError, setCancelError] = React.useState<string | null>(null);
+  const [protectionPosition, setProtectionPosition] = React.useState<TraderPosition | null>(null);
+  const [protectionOpen, setProtectionOpen] = React.useState(false);
+  const protectionTrigger = React.useRef<HTMLButtonElement | null>(null);
   const [closePosition, setClosePosition] = React.useState<TraderPosition | null>(null);
   const [closeOpen, setCloseOpen] = React.useState(false);
   const closeTrigger = React.useRef<HTMLButtonElement | null>(null);
@@ -373,6 +399,15 @@ export function PositionsOrdersPanel({
           </div>
         ) : (
           <PositionsTable
+            onProtection={
+              onModify && account.status === "ACTIVE"
+                ? (position, trigger) => {
+                    setProtectionPosition(position);
+                    protectionTrigger.current = trigger;
+                    setProtectionOpen(true);
+                  }
+                : undefined
+            }
             positions={positions.data}
             catalog={catalog}
             onClose={(position, trigger) => {
@@ -383,6 +418,19 @@ export function PositionsOrdersPanel({
           />
         )}
       </CardContent>
+      {onModify ? (
+        <PositionProtectionDialog
+          accountId={account.publicAccountId}
+          position={protectionPosition}
+          symbol={protectionPosition ? catalog.get(protectionPosition.symbol) : undefined}
+          open={protectionOpen}
+          onOpenChange={setProtectionOpen}
+          onModify={onModify}
+          returnFocus={() => {
+            if (protectionTrigger.current?.isConnected) protectionTrigger.current.focus();
+          }}
+        />
+      ) : null}
       <PositionCloseDialog
         accountId={account.publicAccountId}
         position={closePosition}

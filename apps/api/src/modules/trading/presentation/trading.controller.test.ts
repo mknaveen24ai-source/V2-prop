@@ -3,7 +3,11 @@ import { NestFactory } from "@nestjs/core";
 import { TRADER_TRADING_API, type TraderAnalytics } from "@propfirm/contracts/trading";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiErrorFilter } from "../../../platform/http/api-error.filter.js";
-import { tradeHistoryQuerySchema, traderAnalyticsQuerySchema } from "./trading.schemas.js";
+import {
+  modifyProtectionSchema,
+  tradeHistoryQuerySchema,
+  traderAnalyticsQuerySchema,
+} from "./trading.schemas.js";
 import type { RuntimeClients } from "../../../platform/infrastructure/runtime-clients.js";
 import type { EngineTradingClient } from "../infrastructure/engine-trading.client.js";
 import { TraderAuthService } from "../../auth/trader/index.js";
@@ -29,6 +33,7 @@ const REQUEST = Object.freeze({
 
 function harness() {
   const trading = {
+    modifyProtection: vi.fn().mockResolvedValue({ positionId: "position-1" }),
     listAccounts: vi.fn(),
     listSymbols: vi.fn(),
     snapshot: vi.fn(),
@@ -53,6 +58,47 @@ function harness() {
 }
 
 describe("TradingController", () => {
+  it("protects modification with authentication, CSRF, command key and strict schema", async () => {
+    const test = harness();
+    await test.controller.modifyProtection(
+      "PF-1",
+      "position-1",
+      { stopLoss: null },
+      "modify-1",
+      REQUEST,
+    );
+    expect(test.trading.modifyProtection).toHaveBeenCalledWith(
+      "user-1",
+      "PF-1",
+      "position-1",
+      "modify-1",
+      { stopLoss: null },
+    );
+    await expect(
+      test.controller.modifyProtection(
+        "PF-1",
+        "position-1",
+        { takeProfit: "1.2" },
+        undefined,
+        REQUEST,
+      ),
+    ).rejects.toThrow("IDEMPOTENCY_KEY_REQUIRED");
+    const missing = harness();
+    await expect(
+      missing.controller.modifyProtection("PF-1", "position-1", { stopLoss: null }, "key", {
+        headers: { cookie: "pf_trader_access=access-jwt" },
+      }),
+    ).rejects.toBeDefined();
+    expect(missing.trading.modifyProtection).not.toHaveBeenCalled();
+    for (const input of [
+      {},
+      { stopLoss: 1.1 },
+      { stopLoss: "1e0" },
+      { stopLoss: "1.1", accountId: "foreign" },
+    ])
+      expect(modifyProtectionSchema.safeParse(input).success).toBe(false);
+  });
+
   it("GET /trading/symbols exposes shared precision in the authenticated catalog envelope", async () => {
     const service = new TradingService({} as RuntimeClients, {} as EngineTradingClient);
     const auth = { authenticate: vi.fn().mockResolvedValue({ subjectId: "user-1" }) };

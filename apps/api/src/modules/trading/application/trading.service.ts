@@ -195,6 +195,28 @@ export class TradingService {
     });
   }
 
+  async modifyProtection(
+    userId: string,
+    publicAccountId: string,
+    positionId: string,
+    clientCommandId: string,
+    levels: { stopLoss?: string | null; takeProfit?: string | null },
+  ) {
+    const account = await this.#ownedAccount(userId, publicAccountId);
+    const owned = await this.clients.database.query(
+      "SELECT id FROM positions WHERE id=$1 AND trading_account_id=$2",
+      [positionId, account.id],
+    );
+    if (owned.rows.length === 0) throw new TradingAccountNotFoundError();
+    return this.engine.modifyProtection({
+      userId,
+      accountId: account.id,
+      positionId,
+      clientCommandId,
+      ...levels,
+    });
+  }
+
   async listOrders(
     userId: string,
     publicAccountId: string,

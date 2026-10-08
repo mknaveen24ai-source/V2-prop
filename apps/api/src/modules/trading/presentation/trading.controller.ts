@@ -7,6 +7,7 @@ import {
   Inject,
   Param,
   Post,
+  Patch,
   Query,
   Req,
 } from "@nestjs/common";
@@ -22,6 +23,8 @@ import {
   orderListQuerySchema,
   placeOrderSchema,
   closePositionSchema,
+  modifyProtectionSchema,
+  type ModifyProtectionRequest,
   publicTradingAccountIdSchema,
   tradeHistoryQuerySchema,
   traderAnalyticsQuerySchema,
@@ -216,6 +219,26 @@ export class TradingController {
         idempotencyKey,
         input.volume,
       ),
+    );
+  }
+  @Patch("accounts/:accountId/positions/:positionId/protection")
+  async modifyProtection(
+    @Param("accountId", new ZodValidationPipe(publicTradingAccountIdSchema)) accountId: string,
+    @Param("positionId", new ZodValidationPipe(z.string().uuid())) positionId: string,
+    @Body(new ZodValidationPipe(modifyProtectionSchema)) input: ModifyProtectionRequest,
+    @Headers("idempotency-key") key: string | undefined,
+    @Req() request: HttpRequest,
+  ) {
+    this.assertMutation(request);
+    const principal = await this.principal(request);
+    if (key === undefined || !/^[A-Za-z0-9._:-]{1,128}$/.test(key))
+      throw new Error("IDEMPOTENCY_KEY_REQUIRED");
+    return envelope(
+      request,
+      await this.trading.modifyProtection(principal.subjectId, accountId, positionId, key, {
+        ...(input.stopLoss === undefined ? {} : { stopLoss: input.stopLoss }),
+        ...(input.takeProfit === undefined ? {} : { takeProfit: input.takeProfit }),
+      }),
     );
   }
 }

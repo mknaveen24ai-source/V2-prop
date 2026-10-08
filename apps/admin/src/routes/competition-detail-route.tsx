@@ -633,7 +633,7 @@ function Overview({
   );
 }
 
-function Participants({
+export function Participants({
   entries,
   competitionStatus,
   selectAction,

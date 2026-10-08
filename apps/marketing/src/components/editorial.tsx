@@ -1,0 +1,159 @@
+import type { ReactNode } from "react";
+import { Link } from "react-router-dom";
+import { ArrowUpRightIcon } from "lucide-react";
+import { Badge } from "@propfirm/ui/components/badge";
+import { Alert, AlertDescription, AlertTitle } from "@propfirm/ui/components/alert";
+import { cn } from "@propfirm/ui/lib/utils";
+import { EarlyAccessDialog } from "./early-access-dialog";
+
+export function PageIntro({
+  category,
+  title,
+  children,
+}: {
+  readonly category: string;
+  readonly title: string;
+  readonly children: ReactNode;
+}) {
+  return (
+    <section className="page-intro container">
+      <p className="section-label">{category}</p>
+      <h1>{title}</h1>
+      <div className="page-lead">{children}</div>
+    </section>
+  );
+}
+
+export function TextLink({ to, children }: { readonly to: string; readonly children: ReactNode }) {
+  return (
+    <Link className="text-link" to={to}>
+      {children}
+      <ArrowUpRightIcon aria-hidden="true" />
+    </Link>
+  );
+}
+
+export function Photo({
+  name,
+  alt,
+  hero = false,
+  className,
+}: {
+  readonly name: "hero" | "alpine" | "stairs" | "district" | "water";
+  readonly alt: string;
+  readonly hero?: boolean;
+  readonly className?: string;
+}) {
+  return (
+    <img
+      className={cn("editorial-photo", className)}
+      src={`/images/${name}-1280.webp`}
+      srcSet={[640, 960, 1280, 1600]
+        .map((width) => `/images/${name}-${width}.webp ${width}w`)
+        .join(", ")}
+      sizes="(max-width: 767px) 100vw, 55vw"
+      width="1672"
+      height="941"
+      alt={alt}
+      loading={hero ? "eager" : "lazy"}
+      fetchPriority={hero ? "high" : "auto"}
+      decoding="async"
+    />
+  );
+}
+
+export function ContactCta() {
+  return (
+    <section className="contact-cta">
+      <div className="container cta-grid">
+        <div>
+          <p className="section-label">Keep in touch</p>
+          <h2>
+            Be part of what
+            <br />
+            comes next.
+          </h2>
+          <p>Ask a question or express your interest in early access.</p>
+        </div>
+        <div className="cta-action">
+          <EarlyAccessDialog />
+          <TextLink to="/contact">Contact PIPZORA</TextLink>
+          <p className="secondary-copy">
+            Pre-launch. Your email app opens when you choose to send a request.
+          </p>
+        </div>
+      </div>
+    </section>
+  );
+}
+
+export function PrelaunchNotice() {
+  return (
+    <Alert className="notice" role="note">
+      <AlertTitle>Pre-launch — not publicly available</AlertTitle>
+      <AlertDescription>
+        The product is under development. This website is an introduction; it does not offer account
+        access, evaluation purchases or live trading.
+      </AlertDescription>
+    </Alert>
+  );
+}
+
+export function LegalNotice() {
+  return (
+    <Alert className="notice" role="note">
+      <AlertTitle>Draft — founder and legal confirmation required before publication</AlertTitle>
+      <AlertDescription>
+        This notice describes the current static website. Operator details, hosting practices and
+        any future commercial terms must be confirmed before public release.
+      </AlertDescription>
+    </Alert>
+  );
+}
+
+export function DevelopmentStatus() {
+  return (
+    <section className="section muted-section">
+      <div className="container editorial-grid">
+        <div>
+          <p className="section-label">Where we are</p>
+          <h2>
+            A product in
+            <br />
+            development.
+          </h2>
+          <p>Clear about the work today. Careful about the promises tomorrow.</p>
+        </div>
+        <div className="status-list">
+          <div>
+            <Badge variant="outline">In development</Badge>
+            <h3>Platform & analytics</h3>
+            <p>
+              Simulated order and position workflows, account risk context and closed-trade
+              analytics are part of the product in development. Public access has not launched.
+            </p>
+          </div>
+          <div>
+            <Badge variant="outline">Launch verification pending</Badge>
+            <h3>Evaluation operations</h3>
+            <p>
+              Current one-step rules are documented. Daily drawdown rollover, news-data coverage and
+              operational readiness still require launch verification.
+            </p>
+          </div>
+          <div>
+            <Badge variant="outline">Planned — not yet live</Badge>
+            <h3>AI-assisted explanations</h3>
+            <p>
+              Proposed post-trade summaries and support assistance.{" "}
+              <Link className="inline-link" to="/ai-roadmap">
+                Read the AI roadmap
+              </Link>
+              .
+            </p>
+          </div>
+        </div>
+      </div>
+    </section>
+  );
+}

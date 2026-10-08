@@ -1,0 +1,100 @@
+// Repository files are read only here; no backend package is imported or executed.
+import { readFileSync, readdirSync } from "node:fs";
+import { resolve } from "node:path";
+import { describe, it, expect } from "vitest";
+import { evaluationCatalog } from "../data/evaluation-catalog";
+import { publicPages, SITE_ORIGIN } from "../data/site";
+
+const app = process.cwd();
+const root = resolve(app, "../..");
+
+describe("static public contracts", () => {
+  it("matches the documented six-size current one-step contract and new-sale migration", () => {
+    const doc = readFileSync(resolve(root, "docs/44-PIPZORA-LABS-PRODUCT-CONTRACT.md"), "utf8");
+    const oldMigration = readFileSync(
+      resolve(root, "packages/database/src/migrations/0031_one_step_business_model.sql"),
+      "utf8",
+    );
+    const currentMigration = readFileSync(
+      resolve(root, "packages/database/src/migrations/0032_one_step_consistency_40.sql"),
+      "utf8",
+    );
+    const sizes = [...doc.matchAll(/^\| (\$[\d,]+) \| \$\d+ \|$/gm)].map((match) => match[1]);
+    expect(evaluationCatalog.tiers.map((tier) => tier.displaySize)).toEqual(sizes);
+    for (const tier of evaluationCatalog.tiers)
+      expect(oldMigration).toContain(`${tier.accountSize}.00000000`);
+    expect(doc).toContain("12% profit target, 2% daily DD");
+    expect(doc).toContain("4% TRAILING maximum DD with NO LOCK");
+    expect(doc).toContain("40% consistency completion gate for new v2 sales");
+    expect(currentMigration).toContain("overall_loss_percent,40.00000000");
+    expect(currentMigration).toContain("pipzora:rule:PIPZORA_ONE_STEP:2");
+    expect(evaluationCatalog.rules.map((rule) => rule.value)).toEqual([
+      "12%",
+      "2%",
+      "4% trailing",
+      "40%",
+    ]);
+  });
+
+  it("includes exactly the public routes in the sitemap and correct robots origin", () => {
+    const sitemap = readFileSync(resolve(app, "public/sitemap.xml"), "utf8");
+    expect([...sitemap.matchAll(/<loc>([^<]+)<\/loc>/g)].map((match) => match[1])).toEqual(
+      publicPages.map((page) => `${SITE_ORIGIN}${page.path}`),
+    );
+    expect(readFileSync(resolve(app, "public/robots.txt"), "utf8")).toContain(
+      `Sitemap: ${SITE_ORIGIN}/sitemap.xml`,
+    );
+    expect(readdirSync(resolve(app, "public"))).not.toContain("_redirects");
+  });
+
+  it("contains local responsive photography and the existing brand favicon", () => {
+    const files = readdirSync(resolve(app, "public/images"));
+    for (const name of ["hero", "alpine", "stairs", "district", "water"])
+      for (const width of [640, 960, 1280, 1600]) expect(files).toContain(`${name}-${width}.webp`);
+    expect(files).toHaveLength(20);
+    expect(readFileSync(resolve(app, "public/favicon.svg"), "utf8")).toBe(
+      readFileSync(resolve(root, "apps/web/public/favicon.svg"), "utf8"),
+    );
+  });
+
+  it("depends only on public UI and the lightweight frontend stack", () => {
+    const manifest = JSON.parse(readFileSync(resolve(app, "package.json"), "utf8")) as {
+      dependencies: Record<string, string>;
+    };
+    expect(Object.keys(manifest.dependencies).sort()).toEqual([
+      "@propfirm/ui",
+      "lucide-react",
+      "react",
+      "react-dom",
+      "react-router-dom",
+    ]);
+    const config = readFileSync(resolve(app, "vite.config.ts"), "utf8");
+    expect(config).toContain("envDir: false");
+    expect(config).not.toContain("loadEnv");
+  });
+
+  it("uses only local assets and no network, operational or secret references in client source", () => {
+    const sourceFiles = readdirSync(resolve(app, "src"), {
+      recursive: true,
+      withFileTypes: true,
+    }).filter(
+      (file) =>
+        file.isFile() && !file.parentPath.includes("/test") && /\.(ts|tsx|css)$/.test(file.name),
+    );
+    for (const file of sourceFiles) {
+      const source = readFileSync(resolve(file.parentPath, file.name), "utf8");
+      expect(source).not.toMatch(/\b(?:fetch|WebSocket|XMLHttpRequest|EventSource)\s*\(/);
+      expect(source).not.toMatch(
+        /@propfirm\/(?:api|engine|worker|database|providers|config)|api-client|process\.env|import\.meta\.env|\/api\/v1|\/realtime|(?:wss?|postgres(?:ql)?|redis):\/\//,
+      );
+      expect(source).not.toMatch(/DATABASE_URL|REDIS_URL|API_KEY|AUTH_SECRET|sk-ant-api/);
+    }
+  });
+
+  it("provides a reduced-motion style and keyboard skip link", () => {
+    const styles = readFileSync(resolve(app, "src/styles/marketing.css"), "utf8");
+    expect(styles).toContain("@media (prefers-reduced-motion: reduce)");
+    expect(styles).toContain("animation: none !important");
+    expect(readFileSync(resolve(app, "src/app.tsx"), "utf8")).toContain("Skip to content");
+  });
+});

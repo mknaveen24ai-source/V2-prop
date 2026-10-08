@@ -614,4 +614,39 @@ describe("Competition worker integration", () => {
       },
     ]);
   });
+  it("schedules start and end once when two Worker instances race", async () => {
+    const ids = [randomUUID(), randomUUID()];
+    for (const [index, id] of ids.entries())
+      await database.client.query(
+        `INSERT INTO competitions
+      (id,public_competition_id,slug,title,description,status,visibility,start_mode,registration_opens_at,registration_closes_at,scheduled_start_at,participant_threshold,duration_seconds,max_real_participants,real_participant_count,real_entries_per_user,eligibility_config,current_rule_version,rank_version,final_rank_validated,created_by_admin_id,created_at,updated_at,version)
+      SELECT $1,$2,$2,'Scheduled fixture','Concurrent schedule test','DRAFT','PUBLIC','FIXED_SCHEDULE',$3::timestamptz-interval '2 hours',$3::timestamptz-interval '1 hour',$3,NULL,3600,10,0,1,'{}',1,0,false,created_by_admin_id,$3,$3,0 FROM competitions ORDER BY created_at LIMIT 1`,
+        [id, `PZ-SCHEDULE-${index}`, NOW],
+      );
+    await database.client.query("UPDATE competitions SET status='REGISTRATION_OPEN' WHERE id=$1", [
+      ids[0],
+    ]);
+    await database.client.query(
+      "UPDATE competitions SET status='ACTIVE',starts_at=$2::timestamptz-interval '1 hour',ends_at=$2 WHERE id=$1",
+      [ids[1], NOW],
+    );
+    const port = {
+      fulfillFreeChallenge: () => Promise.reject(new Error("No reward work expected")),
+    };
+    const first = new CompetitionWorker(database.client, port);
+    const second = new CompetitionWorker(database.client, port);
+    await Promise.all([first.runOnce(NOW, 0), second.runOnce(NOW, 0)]);
+    await first.runOnce(NOW, 0);
+    const operations = await database.client.query(
+      "SELECT competition_id,operation_type,count(*)::integer AS count FROM competition_operations WHERE competition_id=ANY($1::uuid[]) AND operation_type IN ('START','END') GROUP BY competition_id,operation_type",
+      [ids],
+    );
+    expect(operations.rows).toEqual(
+      expect.arrayContaining([
+        { competition_id: ids[0], operation_type: "START", count: 1 },
+        { competition_id: ids[1], operation_type: "END", count: 1 },
+      ]),
+    );
+    expect(operations.rows).toHaveLength(2);
+  });
 });

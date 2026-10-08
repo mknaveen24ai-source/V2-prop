@@ -1565,3 +1565,7 @@ Replaced the browser prompt with an accessible reason dialog, 3–500 character 
 ### P2-004 — Position protection modification
 
 Added trader-owned PATCH protection commands through authenticated Engine ingress. Open ACTIVE positions support set, modify and removal, with exact executable bid/ask mark and symbol tick validation. Account/position locks, durable command replay, immutable old/new provenance and hot-state refresh preserve settlement authority. Terminal Edit protection uses a shadcn dialog, exact strings, symbol steps, visible errors and stable uncertain retry commands.
+
+### P2-005 — Competition coverage
+
+Added Admin permission/CSRF/reauth boundary tests, participant filter and action-window UI checks, PostgreSQL lifecycle/DQ/correction replay coverage, and concurrent scheduled START/END deduplication. Existing competition governance, ranking, finalization and reward implementations remain in use.

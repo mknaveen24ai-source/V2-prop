@@ -94,11 +94,8 @@ describe("Competition registration authority", () => {
     });
   }
 
-  it("serializes the last slot, replays registration, and isolates simulated accounts", async () => {
-    const first = await user(101);
-    const second = await user(102);
-    const third = await user(103);
-    const input = createCompetitionSchema.parse({
+  function createInput() {
+    return createCompetitionSchema.parse({
       slug: `capacity-${randomUUID()}`,
       title: "Capacity race competition",
       description: "An isolated competition registration and capacity test.",
@@ -147,6 +144,13 @@ describe("Competition registration authority", () => {
       },
       rewards: [],
     });
+  }
+
+  it("serializes the last slot, replays registration, and isolates simulated accounts", async () => {
+    const first = await user(101);
+    const second = await user(102);
+    const third = await user(103);
+    const input = createInput();
     const competition = await service.create(input, adminContext("competition-capacity-test"), NOW);
     await service.openRegistration(
       competition.id,
@@ -355,5 +359,137 @@ describe("Competition registration authority", () => {
     await service.join(await user(105), unlimited.id, randomUUID(), NOW);
     const unlimitedDetail = await service.detail(unlimited.id);
     expect(unlimitedDetail.capacity).toEqual({ maximum: null, registered: 2, remaining: null });
+  });
+  it("enforces lifecycle guards and deduplicates disqualification, correction and operation requests", async () => {
+    const competition = await service.create(
+      { ...createInput(), slug: `governance-${randomUUID()}` },
+      adminContext("governance-create"),
+      NOW,
+    );
+    for (const action of [
+      "START",
+      "END",
+      "FINALIZE",
+      "REBUILD_RANKING",
+      "FULFILL_REWARDS",
+      "RECONCILE",
+    ] as const) {
+      const confirmations = {
+        START: "START COMPETITION",
+        END: "END COMPETITION",
+        FINALIZE: "FINALIZE COMPETITION",
+        REBUILD_RANKING: "REBUILD RANKING",
+        FULFILL_REWARDS: "FULFILL REWARDS",
+        RECONCILE: "RECONCILE COMPETITION",
+      };
+      await expect(
+        service.enqueueAction(
+          competition.id,
+          action,
+          {
+            reason: "Verify lifecycle guards",
+            confirmation: confirmations[action],
+            idempotencyKey: randomUUID(),
+          },
+          adminContext("state-guard"),
+          NOW,
+        ),
+      ).rejects.toMatchObject({ code: "COMPETITION_STATE_CONFLICT" });
+    }
+    await service.openRegistration(
+      competition.id,
+      {
+        reason: "Open governance fixture",
+        confirmation: "OPEN REGISTRATION",
+        idempotencyKey: randomUUID(),
+      },
+      adminContext("open"),
+      NOW,
+    );
+    const participant = await user(106);
+    await service.join(participant, competition.id, randomUUID(), NOW);
+    const entries = await service.participants(competition.id);
+    expect(entries).toHaveLength(1);
+    const entryId = entries[0]?.["id"];
+    if (typeof entryId !== "string") throw new Error("Missing participant");
+    await database.client.query(
+      "UPDATE competitions SET status='ACTIVE',starts_at=$2,ends_at=$3 WHERE id=$1",
+      [competition.id, NOW, new Date(NOW.getTime() + 3600000)],
+    );
+    const dq = {
+      reason: "Corroborated policy evidence",
+      ruleCode: "RISK_POLICY",
+      evidence: { reference: "reviewed-evidence" },
+      confirmation: "DISQUALIFY ENTRY" as const,
+      idempotencyKey: randomUUID(),
+    };
+    const results = await Promise.all([
+      service.disqualify(competition.id, entryId, dq, adminContext("dq"), NOW),
+      service.disqualify(competition.id, entryId, dq, adminContext("dq"), NOW),
+    ]);
+    expect(results[0]).toEqual(results[1]);
+    expect(results[0]).toMatchObject({ status: "DISQUALIFIED" });
+    expect(
+      (
+        await database.client.query(
+          "SELECT id FROM competition_disqualifications WHERE entry_id=$1",
+          [entryId],
+        )
+      ).rows,
+    ).toHaveLength(1);
+    const correction = {
+      correctionType: "DQ_REVERSAL" as const,
+      correctedBalance: "100000.00000000",
+      correctedEquity: "100000.00000000",
+      correctedMaximumDrawdownPercent: "0.00000000",
+      reason: "Evidence review cleared trader",
+      impactAssessment: "Ranking must be rebuilt",
+      confirmation: "APPLY RANK CORRECTION" as const,
+      idempotencyKey: randomUUID(),
+    };
+    await expect(
+      service.correct(competition.id, entryId, correction, adminContext("correct"), NOW),
+    ).rejects.toMatchObject({ code: "COMPETITION_CORRECTION_WINDOW_CLOSED" });
+    await database.client.query("UPDATE competitions SET status='ENDED' WHERE id=$1", [
+      competition.id,
+    ]);
+    const corrected = await service.correct(
+      competition.id,
+      entryId,
+      correction,
+      adminContext("correct"),
+      NOW,
+    );
+    await service.correct(competition.id, entryId, correction, adminContext("correct"), NOW);
+    expect(corrected).toMatchObject({ status: "ENDED" });
+    expect(
+      (
+        await database.client.query("SELECT id FROM competition_corrections WHERE entry_id=$1", [
+          entryId,
+        ])
+      ).rows,
+    ).toHaveLength(1);
+    const action = {
+      reason: "Finalize reviewed ranking",
+      confirmation: "FINALIZE COMPETITION",
+      idempotencyKey: randomUUID(),
+    };
+    const operations = await Promise.all([
+      service.enqueueAction(competition.id, "FINALIZE", action, adminContext("finalize"), NOW),
+      service.enqueueAction(competition.id, "FINALIZE", action, adminContext("finalize"), NOW),
+    ]);
+    expect(operations[0]?.operationId).toEqual(operations[1]?.operationId);
+    await database.client.query("UPDATE competitions SET status='COMPLETED' WHERE id=$1", [
+      competition.id,
+    ]);
+    await expect(
+      service.correct(
+        competition.id,
+        entryId,
+        { ...correction, idempotencyKey: randomUUID() },
+        adminContext("late-correction"),
+        NOW,
+      ),
+    ).rejects.toMatchObject({ code: "COMPETITION_CORRECTION_WINDOW_CLOSED" });
   });
 });

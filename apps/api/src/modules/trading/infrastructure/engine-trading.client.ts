@@ -14,6 +14,7 @@ const SAFE_ENGINE_CODES = new Set([
   "POSITION_NOT_FOUND",
   "POSITION_NOT_OPEN",
   "INVALID_CLOSE",
+  "INVALID_PROTECTION",
   "PERSISTENCE_FAILURE",
   "SYMBOL_NOT_TRADABLE",
   "TRADING_ACCOUNT_NOT_FOUND",
@@ -81,6 +82,17 @@ export class EngineTradingClient {
 
   closePosition(input: EngineClosePositionInput): Promise<Readonly<Record<string, unknown>>> {
     return this.#post("/internal/v1/trading/positions/close", input);
+  }
+
+  modifyProtection(
+    input: EngineCommandIdentity & {
+      positionId: string;
+      clientCommandId: string;
+      stopLoss?: string | null;
+      takeProfit?: string | null;
+    },
+  ): Promise<Readonly<Record<string, unknown>>> {
+    return this.#post("/internal/v1/trading/positions/protection", input);
   }
 
   snapshot(input: EngineCommandIdentity): Promise<Readonly<Record<string, unknown>>> {

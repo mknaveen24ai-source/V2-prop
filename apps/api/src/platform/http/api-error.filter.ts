@@ -64,7 +64,9 @@ const PUBLIC_CODE_PREFIXES = [
 
 function isKnownPublicCode(code: string): boolean {
   return (
-    code === "STATE_CONFLICT" || PUBLIC_CODE_PREFIXES.some((prefix) => code.startsWith(prefix))
+    code === "STATE_CONFLICT" ||
+    code === "INVALID_PROTECTION" ||
+    PUBLIC_CODE_PREFIXES.some((prefix) => code.startsWith(prefix))
   );
 }
 
@@ -106,6 +108,7 @@ function statusForCode(code: string): number {
   if (
     code === "IDEMPOTENCY_KEY_REQUIRED" ||
     code === "INVALID_ORDER" ||
+    code === "INVALID_PROTECTION" ||
     code === "SYMBOL_NOT_TRADABLE" ||
     code.endsWith("_QUANTITY_INVALID")
   ) {

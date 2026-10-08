@@ -7,7 +7,7 @@ import {
   resetDatabaseTables,
   type IsolatedTestDatabase,
 } from "@propfirm/database/test-utils";
-import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import type { RuntimeClients } from "../../../platform/infrastructure/runtime-clients.js";
 import { TradingAccountNotFoundError, TradingService } from "../application/trading.service.js";
 import type { EngineTradingClient } from "./engine-trading.client.js";
@@ -131,5 +131,35 @@ describe("trader-owned trading read persistence", () => {
     await expect(service.listPositions(owner, "PF-FOREIGN")).rejects.toBeInstanceOf(
       TradingAccountNotFoundError,
     );
+  });
+  it("checks account and position ownership before forwarding protection modification", async () => {
+    const owner = await seedUser(1, "owner");
+    const other = await seedUser(2, "other");
+    const own = await seedAccount(owner, "PF-OWNER");
+    const foreign = await seedAccount(other, "PF-FOREIGN");
+    const owned = await seedTradingState(own, "owner");
+    const external = await seedTradingState(foreign, "other");
+    const modifyProtection = vi.fn().mockResolvedValue({ positionId: owned.positionId });
+    const mutation = new TradingService(
+      { database: testDatabase.client } as unknown as RuntimeClients,
+      { modifyProtection } as unknown as EngineTradingClient,
+    );
+    await expect(
+      mutation.modifyProtection(owner, "PF-FOREIGN", external.positionId, "key", {
+        stopLoss: null,
+      }),
+    ).rejects.toBeInstanceOf(TradingAccountNotFoundError);
+    await expect(
+      mutation.modifyProtection(owner, "PF-OWNER", external.positionId, "key", { stopLoss: null }),
+    ).rejects.toBeInstanceOf(TradingAccountNotFoundError);
+    expect(modifyProtection).not.toHaveBeenCalled();
+    await mutation.modifyProtection(owner, "PF-OWNER", owned.positionId, "key", { stopLoss: null });
+    expect(modifyProtection).toHaveBeenCalledWith({
+      userId: owner,
+      accountId: own,
+      positionId: owned.positionId,
+      clientCommandId: "key",
+      stopLoss: null,
+    });
   });
 });

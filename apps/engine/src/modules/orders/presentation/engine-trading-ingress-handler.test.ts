@@ -43,6 +43,7 @@ interface Harness {
   readonly origin: string;
   readonly place: ReturnType<typeof vi.fn>;
   readonly cancel: ReturnType<typeof vi.fn>;
+  readonly modify: ReturnType<typeof vi.fn>;
 }
 
 const active = new Set<Server>();
@@ -85,7 +86,17 @@ async function harness(): Promise<Harness> {
       version: 1n,
     }),
   );
+  const modify = vi
+    .fn()
+    .mockResolvedValue({
+      positionId: "position-1",
+      stopLoss: null,
+      takeProfit: "1.2",
+      positionVersion: "1",
+      replayed: false,
+    });
   const handler = createEngineTradingIngressHandler({
+    protection: { modify },
     runtime,
     orders: { place, cancel },
     snapshots: {
@@ -97,7 +108,7 @@ async function harness(): Promise<Harness> {
   active.add(server);
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
   const address = server.address() as AddressInfo;
-  return { server, origin: `http://127.0.0.1:${address.port}`, place, cancel };
+  return { server, origin: `http://127.0.0.1:${address.port}`, place, cancel, modify };
 }
 
 async function stop(server: Server): Promise<void> {
@@ -235,5 +246,33 @@ describe("Engine trading ingress", () => {
     expect(rejected.status).toBe(409);
     expect(await rejected.json()).toMatchObject({ error: { code: "ACCOUNT_LOCKED" } });
     await stop(test.server);
+  });
+});
+
+describe("protection ingress", () => {
+  it("authenticates and binds modification to account ownership", async () => {
+    const test = await harness();
+    const body = {
+      userId: USER_ID,
+      accountId: "account-1",
+      positionId: "position-1",
+      clientCommandId: "modify-1",
+      stopLoss: null,
+      takeProfit: "1.2",
+    };
+    const response = await post(test, "/internal/v1/trading/positions/protection", body);
+    expect(response.status).toBe(200);
+    expect(test.modify).toHaveBeenCalledWith(body);
+    const foreign = await post(test, "/internal/v1/trading/positions/protection", {
+      ...body,
+      userId: OTHER_USER_ID,
+    });
+    expect(foreign.status).toBe(404);
+    expect(test.modify).toHaveBeenCalledTimes(1);
+    const extra = await post(test, "/internal/v1/trading/positions/protection", {
+      ...body,
+      secret: "ignored",
+    });
+    expect(extra.status).toBe(400);
   });
 });

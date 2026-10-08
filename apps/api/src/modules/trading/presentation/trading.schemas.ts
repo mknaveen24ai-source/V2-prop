@@ -142,3 +142,14 @@ export const historicalBarsQuerySchema = z
   })
   .strict();
 export type HistoricalBarsRequestQuery = z.infer<typeof historicalBarsQuerySchema>;
+
+export const modifyProtectionSchema = z
+  .object({
+    stopLoss: decimalString.nullable().optional(),
+    takeProfit: decimalString.nullable().optional(),
+  })
+  .strict()
+  .refine((value) => value.stopLoss !== undefined || value.takeProfit !== undefined, {
+    message: "Supply at least one protection field",
+  });
+export type ModifyProtectionRequest = z.infer<typeof modifyProtectionSchema>;

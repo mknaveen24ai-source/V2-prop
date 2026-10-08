@@ -1002,3 +1002,31 @@ export async function issueRealtimeTicket(
     ),
   );
 }
+
+export async function modifyTraderProtection(
+  accountId: string,
+  positionId: string,
+  levels: { stopLoss?: string | null; takeProfit?: string | null },
+  idempotencyKey: string,
+  client: ApiClient = createPublicApiClient(),
+): Promise<void> {
+  if (!IDEMPOTENCY_KEY_PATTERN.test(idempotencyKey) || Object.keys(levels).length === 0)
+    throw new Error("Supply protection levels and a command key");
+  for (const value of Object.values(levels))
+    if (value !== null && !isPositiveOrderDecimal(value))
+      throw new Error("Protection prices must be positive canonical decimal strings");
+  const result = record(
+    envelopeData(
+      await client.request<unknown>(TRADER_TRADING_API.modifyProtection(accountId, positionId), {
+        method: "PATCH",
+        headers: { "Idempotency-Key": idempotencyKey },
+        json: levels,
+      }),
+    ),
+  );
+  if (result["positionId"] !== positionId || typeof result["replayed"] !== "boolean")
+    throw invalidResponse();
+  nullableDecimalField(result, "stopLoss");
+  nullableDecimalField(result, "takeProfit");
+  stringField(result, "positionVersion");
+}

@@ -23,6 +23,7 @@
     "./components/badge": "./src/components/badge.tsx",
     "./components/button": "./src/components/button.tsx",
     "./components/card": "./src/components/card.tsx",
+    "./components/chart": "./src/components/chart.tsx",
     "./components/checkbox": "./src/components/checkbox.tsx",
     "./components/empty": "./src/components/empty.tsx",
     "./components/field": "./src/components/field.tsx",
@@ -34,6 +35,7 @@
     "./components/sheet": "./src/components/sheet.tsx",
     "./components/skeleton": "./src/components/skeleton.tsx",
     "./components/spinner": "./src/components/spinner.tsx",
+    "./components/table": "./src/components/table.tsx",
     "./components/textarea": "./src/components/textarea.tsx",
     "./components/toggle": "./src/components/toggle.tsx",
     "./components/toggle-group": "./src/components/toggle-group.tsx",
@@ -51,6 +53,7 @@
     "clsx": "2.1.1",
     "lucide-react": "1.45.0",
     "radix-ui": "1.6.7",
+    "recharts": "3.8.0",
     "tailwind-merge": "3.7.0"
   },
   "devDependencies": {

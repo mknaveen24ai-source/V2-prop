@@ -11,7 +11,7 @@ import {
   CardHeader,
   CardTitle,
 } from "@propfirm/ui/components/card";
-import { ChartBoundary, ChartContainer, type ChartConfig } from "../ui/chart";
+import { ChartBoundary, ChartContainer, type ChartConfig } from "@propfirm/ui/components/chart";
 import { formatCurrencyForDisplay, formatPercentDecimal } from "../../lib/decimal-display";
 import { AnalyticsPnl } from "./analytics-kpi-grid";
 

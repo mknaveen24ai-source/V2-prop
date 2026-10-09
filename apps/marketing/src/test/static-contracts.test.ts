@@ -51,9 +51,38 @@ describe("static public contracts", () => {
     const files = readdirSync(resolve(app, "public/images"));
     for (const name of ["hero", "alpine", "stairs", "district", "water"])
       for (const width of [640, 960, 1280, 1600]) expect(files).toContain(`${name}-${width}.webp`);
-    expect(files).toHaveLength(20);
+    expect(files.filter((file) => file.endsWith(".webp"))).toHaveLength(20);
+    expect(files).toHaveLength(21);
+    expect(files).toContain("og-pipzora.png");
     expect(readFileSync(resolve(app, "public/favicon.svg"), "utf8")).toBe(
       readFileSync(resolve(root, "apps/web/public/favicon.svg"), "utf8"),
+    );
+  });
+
+  it("ships valid brand exports and references both favicon formats and the touch icon", () => {
+    for (const [file, width, height] of [
+      ["images/og-pipzora.png", 1200, 630],
+      ["apple-touch-icon.png", 180, 180],
+    ] as const) {
+      const png = readFileSync(resolve(app, "public", file));
+      expect(png.subarray(0, 8).toString("hex")).toBe("89504e470d0a1a0a");
+      expect(png.readUInt32BE(16)).toBe(width);
+      expect(png.readUInt32BE(20)).toBe(height);
+    }
+    const ico = readFileSync(resolve(app, "public/favicon.ico"));
+    expect(ico.readUInt16LE(0)).toBe(0);
+    expect(ico.readUInt16LE(2)).toBe(1);
+    expect(ico.readUInt16LE(4)).toBe(3);
+    expect([0, 1, 2].map((index) => [ico[6 + index * 16], ico[7 + index * 16]]).sort()).toEqual([
+      [16, 16],
+      [32, 32],
+      [48, 48],
+    ]);
+    const template = readFileSync(resolve(app, "index.html"), "utf8");
+    expect(template).toContain('href="/favicon.ico" sizes="16x16 32x32 48x48"');
+    expect(template).toContain('href="/favicon.svg" type="image/svg+xml"');
+    expect(template).toContain(
+      'rel="apple-touch-icon" href="/apple-touch-icon.png" sizes="180x180"',
     );
   });
 

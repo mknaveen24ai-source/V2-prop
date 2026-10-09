@@ -8,6 +8,6 @@ allowBuilds:
 minimumReleaseAgeExclude:
   - tailwind-merge@3.7.0
 overrides:
-  multer: 2.3.0
+  "@nestjs/swagger@11.4.7>js-yaml": 5.4.1
   qs: 6.16.0
   "@esbuild-kit/core-utils>esbuild": 0.25.12

@@ -9,7 +9,7 @@ import {
 } from "@propfirm/ui/components/card";
 import { Tabs, TabsList, TabsTrigger, TabsContent } from "@propfirm/ui/components/tabs";
 import { Empty, EmptyHeader, EmptyTitle, EmptyDescription } from "@propfirm/ui/components/empty";
-import { ChartContainer, ChartTooltip } from "./chart";
+import { ChartContainer, ChartTooltip } from "@propfirm/ui/components/chart";
 import type { AdminAnalytics, AdminAnalyticsMetric } from "../lib/insights-api";
 
 const domains = [

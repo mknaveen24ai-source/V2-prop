@@ -15,7 +15,7 @@ import {
   ChartTooltip,
   ChartTooltipContent,
   type ChartConfig,
-} from "../ui/chart";
+} from "@propfirm/ui/components/chart";
 import { toAnalyticsChartPoints } from "../../lib/chart-adapter";
 import { formatCurrencyForDisplay } from "../../lib/decimal-display";
 import { AnalyticsPnl } from "./analytics-kpi-grid";

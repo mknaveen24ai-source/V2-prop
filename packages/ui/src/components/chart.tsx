@@ -1,6 +1,6 @@
 // Adapted from the shadcn/ui radix-nova chart component.
 import * as React from "react";
-import { cn } from "@propfirm/ui/lib/utils";
+import { cn } from "../lib/utils.js";
 import * as RechartsPrimitive from "recharts";
 import type { TooltipValueType } from "recharts";
 

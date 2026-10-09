@@ -1,6 +1,24 @@
+import { mkdtemp, readFile, readdir, rm, stat } from "node:fs/promises";
+import { request as httpRequest, type IncomingMessage } from "node:http";
+import { createRequire } from "node:module";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import {
+  Body,
+  Controller,
+  Get,
+  Module,
+  Post,
+  Req,
+  UploadedFile,
+  UseInterceptors,
+} from "@nestjs/common";
 import { NestFactory } from "@nestjs/core";
+import { FileInterceptor } from "@nestjs/platform-express";
+import { ApiBody } from "@nestjs/swagger";
+import { loadApiConfig, type ApiConfig } from "@propfirm/config/server";
 import { PaymentProviderError } from "@propfirm/providers";
-import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { AppModule } from "./app.module.js";
 import { API_PREFIX, configureApiApplication } from "./application.js";
 import { ProcessPlisioCallbackUseCase } from "./modules/commerce/application/index.js";
@@ -14,6 +32,132 @@ import type { INestApplication } from "@nestjs/common";
 import type { OpenAPIObject } from "@nestjs/swagger";
 import { HealthController } from "./modules/health/health.controller.js";
 import { HealthService } from "./modules/health/health.service.js";
+import { ApiErrorFilter } from "./platform/http/api-error.filter.js";
+
+const require = createRequire(import.meta.url);
+// Resolve the actual transitive modules used by the adapter and Swagger.
+const swaggerRequire = createRequire(require.resolve("@nestjs/swagger/package.json"));
+const yaml = swaggerRequire("js-yaml") as { load(value: string): unknown };
+
+interface UploadFile {
+  filename: string;
+  path: string;
+  size: number;
+}
+
+interface UploadStorage {
+  _handleFile(
+    request: IncomingMessage,
+    file: UploadFile,
+    callback: (error: Error | null, info?: UploadFile) => void,
+  ): void;
+  _removeFile(
+    request: IncomingMessage,
+    file: UploadFile,
+    callback: (error: Error | null) => void,
+  ): void;
+}
+
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>((fulfill) => {
+    resolve = fulfill;
+  });
+  return { promise, resolve };
+}
+
+async function createSecurityFixture(
+  overrides: Partial<Pick<ApiConfig, "appEnv" | "trustedProxyHops">> = {},
+  storageFactory?: (directory: string) => UploadStorage,
+  observeRequest?: (request: IncomingMessage) => void,
+) {
+  const directory = await mkdtemp(join(tmpdir(), "pipzora-http-security-"));
+  let completedUploads = 0;
+  let completedJsonRequests = 0;
+
+  @Controller("security-fixture")
+  class SecurityFixtureController {
+    @Get("client-ip")
+    clientIp(@Req() request: { ip: string; ips: string[]; socket: { remoteAddress: string } }) {
+      return { ip: request.ip, ips: request.ips, remoteAddress: request.socket.remoteAddress };
+    }
+
+    @Post("echo")
+    @ApiBody({
+      schema: {
+        type: "object",
+        properties: { message: { type: "string" } },
+        required: ["message"],
+      },
+    })
+    echo(@Body() body: unknown) {
+      completedJsonRequests += 1;
+      return body;
+    }
+
+    @Post("upload")
+    @UseInterceptors(
+      FileInterceptor("document", {
+        dest: directory,
+        limits: { fileSize: 16, files: 1 },
+        ...(storageFactory === undefined ? {} : { storage: storageFactory(directory) }),
+      }),
+    )
+    upload(@UploadedFile() file: UploadFile) {
+      completedUploads += 1;
+      return { filename: file.filename, size: file.size };
+    }
+  }
+
+  @Module({ controllers: [SecurityFixtureController] })
+  class SecurityFixtureModule {}
+
+  const app = await NestFactory.create(SecurityFixtureModule, {
+    logger: false,
+    abortOnError: false,
+    rawBody: true,
+  });
+  try {
+    if (observeRequest !== undefined) {
+      app.use((request: IncomingMessage, _response: unknown, next: () => void) => {
+        observeRequest(request);
+        next();
+      });
+    }
+    app.useGlobalFilters(new ApiErrorFilter());
+    const document = configureApiApplication(app, {
+      ...loadApiConfig({
+        APP_ENV: "test",
+        NODE_ENV: "test",
+        DATABASE_URL: "postgresql://127.0.0.1/http_fixture_test",
+        REDIS_URL: "redis://127.0.0.1",
+      }),
+      ...overrides,
+    });
+    await app.listen(0, "127.0.0.1");
+    return {
+      app,
+      document,
+      directory,
+      origin: await app.getUrl(),
+      completedUploads: () => completedUploads,
+      completedJsonRequests: () => completedJsonRequests,
+    };
+  } catch (error) {
+    try {
+      await app.close();
+    } finally {
+      await rm(directory, { recursive: true, force: true });
+    }
+    throw error;
+  }
+}
+
+function multipart(field: string, contents: string) {
+  const form = new FormData();
+  form.append(field, new Blob([contents], { type: "text/plain" }), "fixture.txt");
+  return form;
+}
 
 // Vitest's source transform does not emit TypeScript constructor metadata.
 Reflect.defineMetadata(
@@ -260,6 +404,16 @@ describe("live API foundation", () => {
     expect(JSON.stringify(body)).not.toMatch(/stack|password_hash|constraint/i);
   });
 
+  it.each([
+    "/api/v1/auth/sessions",
+    "/api/v1/admin/auth/sessions",
+    "/api/v1/support-agent/auth/sessions",
+  ])("protects session listings at %s with the surface's access cookie", async (path) => {
+    const response = await fetch(`${origin}${path}`);
+    expect(response.status).toBe(401);
+    expect(await response.json()).toMatchObject({ error: { code: "AUTHENTICATION_REQUIRED" } });
+  });
+
   it("allows credentialed CORS only for configured origins", async () => {
     const allowed = await fetch(`${origin}/api/v1/auth/login`, {
       method: "OPTIONS",
@@ -404,11 +558,325 @@ describe("live API foundation", () => {
     expect(body.openapi).toBe("3.0.0");
   });
 
+  it("serializes the same application schema as OpenAPI JSON and YAML", async () => {
+    const jsonResponse = await fetch(`${origin}/api/v1/docs-json`);
+    const yamlResponse = await fetch(`${origin}/api/v1/docs-yaml`);
+    expect(jsonResponse.status).toBe(200);
+    expect(yamlResponse.status).toBe(200);
+    expect(yamlResponse.headers.get("content-type")).toContain("text/yaml");
+    const document: unknown = await jsonResponse.json();
+    expect(document).toEqual(JSON.parse(JSON.stringify(openApi)));
+    expect(yaml.load(await yamlResponse.text())).toEqual(document);
+  });
+
   it("serves unauthenticated liveness without framework disclosure", async () => {
     const response = await fetch(`${origin}/api/v1/health/live`);
 
     expect(response.status).toBe(200);
     await expect(response.json()).resolves.toEqual({ status: "alive" });
     expect(response.headers.get("x-powered-by")).toBeNull();
+  });
+});
+
+describe("dependency security HTTP regressions", () => {
+  const fixtures: Awaited<ReturnType<typeof createSecurityFixture>>[] = [];
+  async function fixture(
+    overrides: Partial<Pick<ApiConfig, "appEnv" | "trustedProxyHops">> = {},
+    storageFactory?: (directory: string) => UploadStorage,
+    observeRequest?: (request: IncomingMessage) => void,
+  ) {
+    const created = await createSecurityFixture(overrides, storageFactory, observeRequest);
+    fixtures.push(created);
+    return created;
+  }
+
+  afterEach(async () => {
+    for (const created of fixtures.splice(0)) {
+      try {
+        await created.app.close();
+      } finally {
+        await rm(created.directory, { recursive: true, force: true });
+      }
+      await expect(stat(created.directory)).rejects.toMatchObject({ code: "ENOENT" });
+    }
+  });
+
+  it("ignores forwarded IP headers with the default trusted-proxy configuration", async () => {
+    const created = await fixture();
+    const response = await fetch(`${created.origin}/api/v1/security-fixture/client-ip`, {
+      headers: {
+        "x-forwarded-for": "198.51.100.10, 203.0.113.20",
+        forwarded: 'for="[::ffff:192.0.2.99]"',
+        "x-real-ip": "192.0.2.99",
+      },
+    });
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({
+      ip: "127.0.0.1",
+      ips: [],
+      remoteAddress: "127.0.0.1",
+    });
+  });
+
+  it.each([
+    [0, "127.0.0.1", []],
+    [1, "203.0.113.20", ["203.0.113.20"]],
+    [2, "198.51.100.10", ["198.51.100.10", "203.0.113.20"]],
+  ] as const)(
+    "selects the existing client IP with %i trusted hops",
+    async (trustedProxyHops, ip, ips) => {
+      const created = await fixture({ trustedProxyHops });
+      const response = await fetch(`${created.origin}/api/v1/security-fixture/client-ip`, {
+        headers: { "x-forwarded-for": "198.51.100.10, 203.0.113.20" },
+      });
+      expect(response.status).toBe(200);
+      expect(await response.json()).toEqual({ ip, ips, remoteAddress: "127.0.0.1" });
+    },
+  );
+
+  it("ignores unrelated forwarding headers and untrusted entries beyond the numeric hop limit", async () => {
+    const created = await fixture({ trustedProxyHops: 1 });
+    const response = await fetch(`${created.origin}/api/v1/security-fixture/client-ip`, {
+      headers: {
+        "x-forwarded-for": "unknown, , 203.0.113.20",
+        forwarded: "for=192.0.2.99",
+        "x-real-ip": "192.0.2.99",
+      },
+    });
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({ ip: "203.0.113.20", ips: ["203.0.113.20"] });
+    const withoutForwardedFor = await fetch(`${created.origin}/api/v1/security-fixture/client-ip`, {
+      headers: { forwarded: "for=192.0.2.99", "x-real-ip": "192.0.2.99" },
+    });
+    expect(await withoutForwardedFor.json()).toMatchObject({ ip: "127.0.0.1", ips: [] });
+  });
+
+  it("stores a valid multipart upload at the configured size limit", async () => {
+    const created = await fixture();
+    const contents = "a".repeat(16);
+    const response = await fetch(`${created.origin}/api/v1/security-fixture/upload`, {
+      method: "POST",
+      body: multipart("document", contents),
+    });
+    expect(response.status).toBe(201);
+    const body = (await response.json()) as { filename: string; size: number };
+    expect(body.size).toBe(16);
+    expect(await readdir(created.directory)).toEqual([body.filename]);
+    expect(await readFile(join(created.directory, body.filename), "utf8")).toBe(contents);
+    expect(created.completedUploads()).toBe(1);
+  });
+
+  it("maps unexpected file fields to HTTP 400 without retaining files", async () => {
+    const created = await fixture();
+    const response = await fetch(`${created.origin}/api/v1/security-fixture/upload`, {
+      method: "POST",
+      body: multipart("unexpected", "fixture"),
+    });
+    expect(response.status).toBe(400);
+    expect(await response.json()).toMatchObject({ error: { code: "REQUEST_FAILED" } });
+    expect(await readdir(created.directory)).toEqual([]);
+    expect(created.completedUploads()).toBe(0);
+  });
+
+  it("enforces the multipart size limit with HTTP 413 and removes the partial file", async () => {
+    const created = await fixture();
+    const response = await fetch(`${created.origin}/api/v1/security-fixture/upload`, {
+      method: "POST",
+      body: multipart("document", "a".repeat(17)),
+    });
+    expect(response.status).toBe(413);
+    expect(await response.json()).toMatchObject({ error: { code: "REQUEST_FAILED" } });
+    expect(await readdir(created.directory)).toEqual([]);
+    expect(created.completedUploads()).toBe(0);
+  });
+
+  it.each([
+    ["multipart/form-data", "missing boundary"],
+    [
+      "multipart/form-data; boundary=fixture",
+      "--fixture\r\ninvalid header\r\n\r\nx\r\n--fixture--\r\n",
+    ],
+    [
+      "multipart/form-data; boundary=fixture",
+      '--fixture\r\nContent-Disposition: form-data; name="document"; filename="fixture.txt"\r\nContent-Type: text/plain\r\n\r\ntruncated',
+    ],
+  ])(
+    "rejects malformed multipart content (%s) with HTTP 400 and cleans up",
+    async (contentType, body) => {
+      const created = await fixture();
+      const response = await fetch(`${created.origin}/api/v1/security-fixture/upload`, {
+        method: "POST",
+        headers: { "content-type": contentType },
+        body,
+      });
+      expect(response.status).toBe(400);
+      expect(await response.json()).toMatchObject({ error: { code: "REQUEST_FAILED" } });
+      expect(await readdir(created.directory)).toEqual([]);
+      expect(created.completedUploads()).toBe(0);
+    },
+  );
+
+  it("removes a disk upload that finishes after an abort before filename assignment", async () => {
+    const filenameEntered = deferred<void>();
+    const bodyParsed = deferred<void>();
+    const requestAborted = deferred<void>();
+    const storageFinished = deferred<UploadFile | undefined>();
+    const fileRemoved = deferred<Error | null>();
+    const removedPaths: string[] = [];
+    let releaseFilename: (() => void) | undefined;
+    const adapterRequire = createRequire(require.resolve("@nestjs/platform-express/package.json"));
+    const multer = adapterRequire("multer") as {
+      diskStorage(options: {
+        destination: string;
+        filename(
+          request: IncomingMessage,
+          file: UploadFile,
+          callback: (error: Error | null, name: string) => void,
+        ): void;
+      }): UploadStorage;
+    };
+    const created = await fixture(
+      {},
+      (directory) => {
+        const disk = multer.diskStorage({
+          destination: directory,
+          filename(request, _file, callback) {
+            request.once("aborted", () => requestAborted.resolve(undefined));
+            releaseFilename = () => {
+              releaseFilename = undefined;
+              callback(null, "aborted.txt");
+            };
+            filenameEntered.resolve(undefined);
+          },
+        });
+        return {
+          _handleFile(request, file, callback) {
+            disk._handleFile(request, file, (error, info) => {
+              callback(error, info);
+              storageFinished.resolve(info);
+            });
+          },
+          _removeFile(request, file, callback) {
+            removedPaths.push(file.path);
+            disk._removeFile(request, file, (error) => {
+              callback(error);
+              fileRemoved.resolve(error);
+            });
+          },
+        };
+      },
+      (request) => {
+        let receivedBytes = 0;
+        request.on("data", (chunk: Buffer) => {
+          receivedBytes += chunk.length;
+          if (receivedBytes === Buffer.byteLength(partialBody)) {
+            // Notify after Multer has parsed every sent byte, including the file
+            // boundary. The filename callback remains gated until after abort.
+            setImmediate(() => bodyParsed.resolve(undefined));
+          }
+        });
+        // Let Multer's pipe start the flow so observing bytes cannot consume
+        // them before its asynchronous interceptor has attached the parser.
+        request.pause();
+      },
+    );
+    const partialBody = [
+      "--abort-fixture",
+      'Content-Disposition: form-data; name="document"; filename="fixture.txt"',
+      "Content-Type: text/plain",
+      "",
+      "fixture-body",
+      "--abort-fixture",
+      'Content-Disposition: form-data; name="pending"',
+      "",
+      "",
+    ].join("\r\n");
+    const request = httpRequest(`${created.origin}/api/v1/security-fixture/upload`, {
+      method: "POST",
+      headers: {
+        "content-type": "multipart/form-data; boundary=abort-fixture",
+        "content-length": Buffer.byteLength(partialBody) + 100,
+      },
+    });
+    const clientError = deferred<Error & { code?: string }>();
+    request.once("error", (error) => clientError.resolve(error));
+    try {
+      request.write(partialBody);
+      await Promise.all([filenameEntered.promise, bodyParsed.promise]);
+      request.destroy();
+      await requestAborted.promise;
+      expect(await readdir(created.directory)).toEqual([]);
+      expect(releaseFilename).toBeDefined();
+      releaseFilename?.();
+      const writtenFile = await storageFinished.promise;
+      expect(writtenFile).toMatchObject({ path: join(created.directory, "aborted.txt"), size: 12 });
+      expect(await fileRemoved.promise).toBeNull();
+      expect(removedPaths).toEqual([join(created.directory, "aborted.txt")]);
+      expect(await readdir(created.directory)).toEqual([]);
+      expect(created.completedUploads()).toBe(0);
+      expect((await clientError.promise).code).toBe("ECONNRESET");
+      const healthy = await fetch(`${created.origin}/api/v1/security-fixture/client-ip`);
+      expect(healthy.status).toBe(200);
+    } finally {
+      request.destroy();
+      releaseFilename?.();
+    }
+  });
+
+  it("preserves ordinary JSON request limits", async () => {
+    const created = await fixture();
+    const accepted = await fetch(`${created.origin}/api/v1/security-fixture/echo`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ message: "fixture" }),
+    });
+    expect(accepted.status).toBe(201);
+    expect(await accepted.json()).toEqual({ message: "fixture" });
+    const oversized = await fetch(`${created.origin}/api/v1/security-fixture/echo`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ message: "a".repeat(100 * 1024) }),
+    });
+    // The existing ApiErrorFilter maps body-parser's size error to HTTP 500
+    // under both adapter versions. Preserve that mapping and prove the body
+    // is rejected before the controller; changing it is outside this task.
+    expect(oversized.status).toBe(500);
+    expect(await oversized.json()).toMatchObject({ error: { code: "INTERNAL_ERROR" } });
+    expect(created.completedJsonRequests()).toBe(1);
+  });
+
+  it("preserves non-production documentation exposure and semantic JSON/YAML schemas", async () => {
+    const created = await fixture();
+    const jsonResponse = await fetch(`${created.origin}/api/v1/docs-json`);
+    const yamlResponse = await fetch(`${created.origin}/api/v1/docs-yaml`);
+    expect(jsonResponse.status).toBe(200);
+    expect(yamlResponse.status).toBe(200);
+    const document: unknown = await jsonResponse.json();
+    expect(document).toEqual(JSON.parse(JSON.stringify(created.document)));
+    expect(yaml.load(await yamlResponse.text())).toEqual(document);
+    expect(
+      created.document.paths["/api/v1/security-fixture/echo"]?.post?.requestBody,
+    ).toMatchObject({
+      content: {
+        "application/json": {
+          schema: { properties: { message: { type: "string" } }, required: ["message"] },
+        },
+      },
+    });
+    expect(Object.keys(created.document.components?.securitySchemes ?? {}).sort()).toEqual([
+      "admin",
+      "support",
+      "trader",
+    ]);
+  });
+
+  it("keeps Swagger UI, JSON, YAML and initialization routes disabled in production", async () => {
+    const created = await fixture({ appEnv: "production" });
+    for (const path of ["docs", "docs-json", "docs-yaml", "docs/swagger-ui-init.js"]) {
+      const response = await fetch(`${created.origin}/api/v1/${path}`);
+      expect(response.status).toBe(404);
+      expect(await response.json()).toMatchObject({ error: { code: "REQUEST_FAILED" } });
+    }
+    expect((await fetch(`${created.origin}/api/v1/security-fixture/client-ip`)).status).toBe(200);
   });
 });

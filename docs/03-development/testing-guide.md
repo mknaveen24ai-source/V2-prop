@@ -1,0 +1,59 @@
+# Testing guide
+
+**Status:** commands verified against package manifests and CI. Coverage presence is not a passing test run. DOCS-001 results are in the [implementation report](../10-reference/docs-001-implementation-report.md).
+
+## Checks by risk
+
+| Change                | Appropriate evidence                                                                                                                  |
+| --------------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
+| Markdown/skills       | Complete tracked + untracked scope, relative links/source paths, format, frontmatter, secret scan, protected-file and worktree hashes |
+| Policy or DTO         | Focused domain/schema tests and package typecheck                                                                                     |
+| Financial persistence | Isolated PostgreSQL tests covering replay, concurrency, locks and historical snapshots                                                |
+| API security          | Controller HTTP tests plus durable persistence/ownership evidence                                                                     |
+| Engine state/recovery | Domain/service tests plus runtime and financial PostgreSQL integration                                                                |
+| UI interaction        | Component tests and real browser QA for affected states/layouts                                                                       |
+| Release               | Required repository gates, migrations, deployment smoke/recovery and explicit release authorization                                   |
+
+## Repository commands
+
+```bash
+pnpm format:check
+pnpm lint
+pnpm typecheck
+pnpm build
+pnpm db:check
+pnpm test
+pnpm db:test:integration
+```
+
+Root `test` runs import-boundary tests before package tests. Root `db:test:integration` runs database, API, Engine and Worker integration scripts. The qualification harnesses under [tests/integration](../../tests/integration/) are separate and compose built app artifacts:
+
+```bash
+pnpm exec vitest run tests/integration/p0-004b-auto-qualification.integration.test.ts --hookTimeout=30000
+pnpm exec vitest run tests/integration/p0-004c-order-terminal-reevaluation.integration.test.ts --hookTimeout=30000
+pnpm exec tsc -p tests/integration/tsconfig.json --noEmit
+```
+
+Build first. A stale `@propfirm/contracts` output can masquerade as a missing feature export.
+
+## Database tests
+
+Use an isolated local database ending in `_test`, `APP_ENV=test`, `NODE_ENV=test`, `ALLOW_DESTRUCTIVE_TEST_DATABASE=true`, `MIGRATION_MODE=apply` and `MIGRATION_DEPLOYMENT_CONTEXT=test`; provide local Redis where the suite needs it. [Database test utilities](../../packages/database/src/test-utils/) enforce safeguards and may create/destroy independent databases. These commands write test databases; never run them against development/shared/production data.
+
+[CI](../../.github/workflows/ci.yml) provisions PostgreSQL 17 and Redis 7, installs frozen dependencies, audits dependencies, and runs format/lint/typecheck/build/schema/unit/integration gates. A source workflow is not proof that current CI is green.
+
+## Documentation formatting
+
+The existing [Prettier ignore file](../../.prettierignore) ignores `docs`. Explicit documentation checks must override that ignore path and name only authorized Markdown:
+
+```bash
+pnpm exec prettier --check --ignore-path /dev/null README.md apps/marketing/README.md docs .agents
+```
+
+On environments without `/dev/null`, use an empty temporary ignore file. Formatting writes must use an explicit changed-document allowlist. Do not run repository-wide `format` during a bounded docs task.
+
+## Reporting
+
+Record commands, date, environment and actual exit/results. Report NOT RUN for absent dependencies and NOT VERIFIED for unresolved required gates. Old baseline lint or integration reports are historical evidence until reproduced; do not silently repair unrelated application tests.
+
+Related: [development workflow](development-workflow.md), [local setup](local-setup.md), [current state](../11-roadmap/current-state.md).

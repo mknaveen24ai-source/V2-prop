@@ -8,6 +8,7 @@ import {
   type IsolatedTestDatabase,
 } from "@propfirm/database/test-utils";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { EngineAccountLifecycleService } from "../application/engine-account-lifecycle-service.js";
 import { EngineRuntime } from "../application/index.js";
 import { PostgresEngineHydrationRepository } from "./postgres-engine-hydration.js";
 import { PostgresSingleEngineOwnership } from "./postgres-engine-ownership.js";
@@ -227,5 +228,74 @@ describe("Day 29 Engine runtime against PostgreSQL", () => {
     );
     expect(await successorRuntime.start()).toMatchObject({ phase: "READY", ready: true });
     await successorRuntime.stop();
+  });
+  it("rehydrates a durable daily rollover event without losing positions or pending orders", async () => {
+    const ids = await seedRuntimeState();
+    const repository = new PostgresEngineHydrationRepository(testDatabase.client);
+    const runtime = new EngineRuntime(
+      "rollover-reload",
+      repository,
+      new PostgresSingleEngineOwnership(testDatabase.client),
+      readyMarketData(),
+    );
+    await runtime.start();
+    try {
+      await testDatabase.client.query(
+        "INSERT INTO daily_risk_states(id,trading_account_id,broker_trading_day,reference_balance,reference_equity,daily_reference,daily_floor,reference_source,captured_at,rule_snapshot_version) VALUES($1,$2,'2026-09-03',100100,100125,100100,95095,'EOD_MAX',$3,2)",
+        [randomUUID(), ids.activeAccountId, new Date("2026-09-03T00:00:00Z")],
+      );
+      await testDatabase.client.query("UPDATE trading_accounts SET version=version+1 WHERE id=$1", [
+        ids.activeAccountId,
+      ]);
+      await testDatabase.client.query(
+        "INSERT INTO outbox_messages(id,event_type,aggregate_type,aggregate_id,payload,created_at,available_at,attempt_count) VALUES($1,'DailyRiskRolledOver','TradingAccount',$2,$3::jsonb,$4,$4,0)",
+        [
+          randomUUID(),
+          ids.activeAccountId,
+          JSON.stringify({ tradingAccountId: ids.activeAccountId }),
+          NOW,
+        ],
+      );
+      const lifecycle = new EngineAccountLifecycleService(
+        testDatabase.client,
+        runtime,
+        repository,
+        { now: () => NOW },
+      );
+      expect(await lifecycle.poll()).toMatchObject({ claimed: 1, added: 1, completed: 1 });
+      expect(runtime.hotState?.requireAccount(ids.activeAccountId)).toMatchObject({
+        version: 8n,
+        dailyRiskState: {
+          brokerTradingDay: "2026-09-03",
+          dailyReference: "100100.00000000",
+          dailyFloor: "95095.00000000",
+        },
+        positions: [{ id: ids.positionId }],
+        pendingOrders: [{ id: ids.orderId }],
+      });
+      expect(await lifecycle.poll()).toMatchObject({ claimed: 0, completed: 0 });
+      await testDatabase.client.query(
+        "INSERT INTO outbox_messages(id,event_type,aggregate_type,aggregate_id,payload,created_at,available_at,attempt_count) VALUES($1,'DailyRiskRolledOver','TradingAccount',$2,$3::jsonb,$4,$4,0)",
+        [
+          randomUUID(),
+          ids.activeAccountId,
+          JSON.stringify({ tradingAccountId: ids.activeAccountId, utcDay: "2026-09-01" }),
+          NOW,
+        ],
+      );
+      expect(await lifecycle.poll()).toMatchObject({ claimed: 1, completed: 1 });
+      expect(runtime.hotState?.requireAccount(ids.activeAccountId)).toMatchObject({
+        version: 8n,
+        dailyRiskState: {
+          brokerTradingDay: "2026-09-03",
+          dailyReference: "100100.00000000",
+          dailyFloor: "95095.00000000",
+        },
+        positions: [{ id: ids.positionId }],
+        pendingOrders: [{ id: ids.orderId }],
+      });
+    } finally {
+      await runtime.stop();
+    }
   });
 });

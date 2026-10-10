@@ -105,6 +105,17 @@ describe("public routes and metadata", () => {
       "A better view of your process.",
     );
     await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    expect(screen.getByRole("main")).toHaveFocus();
+  });
+
+  it("restores menu-trigger focus when mobile navigation is dismissed without routing", async () => {
+    const user = userEvent.setup();
+    visit();
+    const trigger = screen.getByRole("button", { name: "Open navigation" });
+    await user.click(trigger);
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    expect(trigger).toHaveFocus();
   });
 
   it("makes all legal pages reachable from the footer", () => {

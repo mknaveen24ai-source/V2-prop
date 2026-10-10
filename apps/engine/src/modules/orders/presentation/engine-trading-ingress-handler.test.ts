@@ -86,15 +86,13 @@ async function harness(): Promise<Harness> {
       version: 1n,
     }),
   );
-  const modify = vi
-    .fn()
-    .mockResolvedValue({
-      positionId: "position-1",
-      stopLoss: null,
-      takeProfit: "1.2",
-      positionVersion: "1",
-      replayed: false,
-    });
+  const modify = vi.fn().mockResolvedValue({
+    positionId: "position-1",
+    stopLoss: null,
+    takeProfit: "1.2",
+    positionVersion: "1",
+    replayed: false,
+  });
   const handler = createEngineTradingIngressHandler({
     protection: { modify },
     runtime,

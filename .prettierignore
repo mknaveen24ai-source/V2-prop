@@ -7,3 +7,6 @@ PropFirm-V2-Release-CI-Test-Reliability-Audit.docx
 docs
 pnpm-lock.yaml
 packages/database/src/migrations/meta
+
+# Preserve upstream shadcn Skill documentation verbatim.
+/.agents/skills/shadcn/**/*.md

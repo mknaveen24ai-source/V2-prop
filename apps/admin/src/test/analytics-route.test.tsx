@@ -1,6 +1,7 @@
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { MemoryRouter } from "react-router-dom";
+import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { describe, expect, it } from "vitest";
+import { AnalyticsMetricRoute } from "../routes/analytics-metric-route";
 import { AnalyticsRoute } from "../routes/analytics-route";
 import { AdminApiError } from "../lib/api-client";
 import { adminAnalyticsCsv, parseAdminAnalytics } from "../lib/insights-api";
@@ -25,7 +26,8 @@ function metric(
     filters: ["from", "to"],
     exclusions: "Test and simulation records",
     freshness: "LIVE_QUERY",
-    drilldown: id === "gross_settled_sales" ? "/orders" : "/traders?status=ACTIVE",
+    drilldown:
+      id === "gross_settled_sales" ? "/orders?paymentStatus=CONFIRMED" : "/traders?status=ACTIVE",
     permission: "ANALYTICS_READ",
     emptyBehavior: "Returns NO_DATA when the cohort is empty.",
     nullStatus: "NO_DATA",
@@ -84,7 +86,12 @@ describe("Admin analytics route", () => {
     expect(screen.getByText("2 measures")).toBeInTheDocument();
     expect(screen.getAllByText("USD 123.45")).toHaveLength(2);
     expect(screen.getByText("durable_table")).toBeInTheDocument();
-    expect(screen.getByText("No mapped view")).toBeInTheDocument();
+    expect(
+      screen.getByRole("link", { name: "Open mapped view for Gross settled challenge sales" }),
+    ).toHaveAttribute(
+      "href",
+      "/analytics/metrics/gross_settled_sales?domain=EXECUTIVE&from=2026-09-01&to=2026-09-23",
+    );
 
     fireEvent.change(screen.getByLabelText("Analytics domain"), { target: { value: "RISK" } });
     expect(
@@ -92,9 +99,9 @@ describe("Admin analytics route", () => {
         "No data",
       ),
     ).toBeInTheDocument();
-    expect(screen.getByRole("link", { name: /Open module/ })).toHaveAttribute(
+    expect(screen.getByRole("link", { name: "Open mapped view for Win rate" })).toHaveAttribute(
       "href",
-      "/traders?status=ACTIVE",
+      "/analytics/metrics/trade_win_rate?domain=RISK&from=2026-09-01&to=2026-09-23",
     );
 
     fireEvent.change(screen.getByLabelText("From date (UTC)"), {
@@ -181,6 +188,73 @@ describe("Admin analytics route", () => {
     });
     expect(within(dashboard).getAllByText("No data in this window")).toHaveLength(2);
   });
+  it("renders a shareable evidence view for a metric without a live source module", async () => {
+    installFetch((url) => (url.pathname.endsWith("/insights/analytics") ? ok(analytics) : ok({})));
+    render(
+      <MemoryRouter
+        initialEntries={[
+          "/analytics/metrics/gross_settled_sales?domain=EXECUTIVE&from=2026-09-01&to=2026-09-23",
+        ]}
+      >
+        <Routes>
+          <Route path="/analytics/metrics/:metricId" element={<AnalyticsMetricRoute />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+
+    expect(
+      await screen.findByRole("heading", { name: "Gross settled challenge sales" }),
+    ).toBeInTheDocument();
+    expect(screen.getByText("Evidence view active")).toBeInTheDocument();
+    expect(screen.getByText("/orders?paymentStatus=CONFIRMED")).toBeInTheDocument();
+    expect(
+      screen.getByRole("region", { name: "Daily settled sales evidence" }),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: /Open source module/ })).not.toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Back to analytics" })).toHaveAttribute(
+      "href",
+      "/analytics?domain=EXECUTIVE&from=2026-09-01&to=2026-09-23",
+    );
+  });
+
+  it("offers the vetted source module from a mapped metric view", async () => {
+    installFetch((url) => (url.pathname.endsWith("/insights/analytics") ? ok(analytics) : ok({})));
+    render(
+      <MemoryRouter
+        initialEntries={[
+          "/analytics/metrics/trade_win_rate?domain=RISK&from=2026-09-01&to=2026-09-23",
+        ]}
+      >
+        <Routes>
+          <Route path="/analytics/metrics/:metricId" element={<AnalyticsMetricRoute />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+
+    expect(await screen.findByRole("heading", { name: "Win rate" })).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: /Open source module/ })).toHaveAttribute(
+      "href",
+      "/traders?status=ACTIVE",
+    );
+  });
+
+  it("shows an explicit not-found state for a stale metric URL", async () => {
+    installFetch((url) => (url.pathname.endsWith("/insights/analytics") ? ok(analytics) : ok({})));
+    render(
+      <MemoryRouter initialEntries={["/analytics/metrics/retired_metric"]}>
+        <Routes>
+          <Route path="/analytics/metrics/:metricId" element={<AnalyticsMetricRoute />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+
+    expect(await screen.findByRole("heading", { name: "Metric not found" })).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Open metric ledger" })).toHaveAttribute(
+      "href",
+      "/analytics?domain=EXECUTIVE&from=2026-09-01&to=2026-09-23",
+    );
+  });
+
   it("rejects a response whose declared metric count does not match its rows", () => {
     expect(() => parseAdminAnalytics({ ...analytics, metricCount: 99 })).toThrow(AdminApiError);
     expect(() =>

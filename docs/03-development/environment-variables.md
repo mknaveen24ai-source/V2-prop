@@ -1,0 +1,42 @@
+# Environment variables
+
+**Status:** names and defaults reviewed from source. No secret values are reproduced here. [Server schemas](../../packages/config/src/server.ts), [public configuration](../../packages/config/src/public.ts), [raw environment](../../packages/config/src/raw-environment.ts) and [database tooling](../../packages/config/src/database-tooling.ts) are the maintained authority.
+
+## Runtime groups
+
+| Scope                      | Names / role                                                                                                                                                                                                                                         |
+| -------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Common                     | `APP_ENV` (local/test/staging/production), `NODE_ENV`, `APP_VERSION`, `LOG_LEVEL`                                                                                                                                                                    |
+| Service ports              | `API_PORT`, `ENGINE_PORT`, `WEB_PORT`, `ADMIN_PORT`, `SUPPORT_PORT`; backend `PORT` override where schema supports it                                                                                                                                |
+| Durable/ephemeral services | `DATABASE_URL`, `REDIS_URL`                                                                                                                                                                                                                          |
+| Human auth                 | `TRADER_JWT_SECRET`, `ADMIN_JWT_SECRET`, `SUPPORT_JWT_SECRET`, `AUTH_JWT_ISSUER`, surface `*_JWT_AUDIENCE` and access/session TTL settings                                                                                                           |
+| Browser boundaries         | `CORS_ALLOWED_ORIGINS`, `TRUSTED_PROXY_HOPS`, `COOKIE_SECURE`, `CSRF_COOKIE_NAME`, `TRADER_APP_ORIGIN`, `ADMIN_APP_ORIGIN`, `SUPPORT_APP_ORIGIN`                                                                                                     |
+| Admin cryptography         | `ADMIN_TOTP_ENCRYPTION_KEY`, `ADMIN_TOTP_PERIOD_SECONDS`, `ADMIN_REAUTH_TTL_SECONDS`; related TTL/rate-limit/Argon2 fields in schema                                                                                                                 |
+| Private service commands   | `ENGINE_INTERNAL_URL`, `API_INTERNAL_URL`, `INTERNAL_SERVICE_AUTH_SECRET`, `INTERNAL_REQUEST_TIMEOUT_MS`, `REALTIME_TICKET_TTL_SECONDS`                                                                                                              |
+| Engine ownership           | `ENGINE_INSTANCE_ID`, `ENGINE_OWNERSHIP_MODE` (supported mode SINGLE)                                                                                                                                                                                |
+| Market data                | `MARKET_DATA_PROVIDER`, `MARKET_DATA_SYMBOLS`, `BIQUOTE_BASE_URL`, `BIQUOTE_HUB_URL`, `BROKER_TIME_ZONE`                                                                                                                                             |
+| Quote safety               | `MARKET_DATA_STALE_FOREX_MS`, `MARKET_DATA_STALE_METAL_MS`, `MARKET_DATA_STALE_INDEX_MS`, `MARKET_DATA_FUTURE_TOLERANCE_MS`, retry/spread/jump fields                                                                                                |
+| Execution                  | `EXECUTION_SPREAD_MARKUP_POINTS`, `EXECUTION_ADVERSE_SLIPPAGE_POINTS`, `EXECUTION_COMMISSION`                                                                                                                                                        |
+| History reads              | `BIQUOTE_HISTORY_REQUEST_TIMEOUT_MS`, `TRADING_HISTORY_RATE_LIMIT_WINDOW_SECONDS`, `TRADING_HISTORY_RATE_LIMIT_MAX_ATTEMPTS`                                                                                                                         |
+| Incoming payments          | `PAYMENT_PROVIDER` (mock/plisio), `PLISIO_BASE_URL`, `PLISIO_API_KEY`, `PLISIO_CALLBACK_URL`, `PLISIO_SUCCESS_URL`, `PLISIO_FAILURE_URL`, `PLISIO_SOURCE_CURRENCY`, `PLISIO_EXPIRE_MINUTES`, `PLISIO_ALLOWED_PSYS_CIDS`, `PLISIO_REQUEST_TIMEOUT_MS` |
+| Payment recovery           | `PAYMENT_RECONCILIATION_INTERVAL_MS`, `PAYMENT_RECONCILIATION_BATCH_SIZE`, `PAYMENT_RECONCILIATION_STALE_SECONDS`, `PAYMENT_RECONCILIATION_CLAIM_TTL_SECONDS`, `PAYMENT_RECONCILIATION_MAX_ATTEMPTS`, `PAYMENT_RECONCILIATION_BASE_BACKOFF_SECONDS`  |
+| Auth email                 | `AUTH_EMAIL_PROVIDER` (disabled/resend), `AUTH_EMAIL_FROM`, `RESEND_API_KEY`, `AUTH_EMAIL_TIMEOUT_MS`, `AUTH_EMAIL_ENCRYPTION_KEY_BASE64`                                                                                                            |
+| KYC/private payouts        | `KYC_PRIVATE_STORAGE_ROOT`, `KYC_DATA_ENCRYPTION_KEY_BASE64`, `PAYOUT_DESTINATION_ENCRYPTION_KEY_BASE64`                                                                                                                                             |
+| Calendar Worker            | `FOREX_FACTORY_FEED_URL`; ingestion starts only when configured                                                                                                                                                                                      |
+| Database tooling           | `MIGRATION_MODE` (check/apply), `MIGRATION_DEPLOYMENT_CONTEXT`, `ALLOW_DESTRUCTIVE_TEST_DATABASE`                                                                                                                                                    |
+
+Some variables, including KYC/payout storage keys and the calendar feed, are read directly by their module rather than all being validated by `loadApiConfig`. Check the consuming source and Turbo's explicit environment allowlist. Presence in `.env` does not guarantee a Turbo subprocess receives it.
+
+## Public configuration and marketing
+
+Operational frontend Vite configurations expose `VITE_*` and `NEXT_PUBLIC_*`. Current shared public names include `NEXT_PUBLIC_API_URL`, `NEXT_PUBLIC_REALTIME_URL` and `NEXT_PUBLIC_MARKET_DATA_STALE_*_MS`. These may contain only public origins/display staleness settings. Never prefix a private key, credential-bearing URL or service secret with either public prefix.
+
+Marketing uses `envDir: false` and `MARKETING_UNUSED_` and does not use operational environment variables. It builds static public content without database, Redis, payment or AI credentials.
+
+## Nonlocal validation and caveats
+
+Production config rejects local/weak auth keys, insecure cookies and unsuitable provider settings; staging/production require auth email delivery and HTTPS app origins. Runtime modules have additional storage/encryption requirements. Configuration validation is not secret rotation, network security or a deployed environment audit.
+
+Current evaluation risk uses UTC; historical/competition calendar settings are distinct. Do not change `BROKER_TIME_ZONE` to reinterpret purchased days.
+
+Validate configuration with the config package tests and selected boot tests. No credentials or production settings were changed in DOCS-001. Related: [secrets management](../09-security/secrets-management.md), [deployment](../08-infrastructure/deployment-overview.md).

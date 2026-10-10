@@ -1,6 +1,15 @@
 export const CONTACT_EMAIL = "founder@pipzora.online";
 export const EARLY_ACCESS_URL = `mailto:${CONTACT_EMAIL}?subject=${encodeURIComponent("PIPZORA early access request")}&body=${encodeURIComponent("Hello PIPZORA,\n\nI would like to hear about early access to the simulated trading platform.\n\nThank you.")}`;
 export const SITE_ORIGIN = "https://pipzora.online";
+export const SOCIAL_IMAGE = `${SITE_ORIGIN}/images/og-pipzora.png`;
+export const SOCIAL_IMAGE_ALT =
+  "PIPZORA — Simulated trading. Built around clarity. Pre-launch One-Step evaluations with virtual balances.";
+export const WEBSITE_JSON_LD = JSON.stringify({
+  "@context": "https://schema.org",
+  "@type": "WebSite",
+  name: "PIPZORA",
+  url: SITE_ORIGIN,
+});
 export const THEME_KEY = "pipzora-marketing-theme";
 
 export const publicPages = [

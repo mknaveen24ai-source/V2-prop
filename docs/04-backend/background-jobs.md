@@ -1,0 +1,29 @@
+# Background jobs and outbox
+
+**Status:** the [Worker entry](../../apps/worker/src/main.ts) starts the jobs below. Engine account-lifecycle consumption is a separate Engine process path. There is no scheduled daily-risk Worker wired into current main.
+
+| Job                                                                                                               | Actual work / authority                                                                                |
+| ----------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------ |
+| [Auth email](../../apps/worker/src/auth-email-worker.ts)                                                          | Claims encrypted durable auth-email payloads and sends through configured delivery                     |
+| [Payment reconciliation](../../apps/worker/src/payment-reconciliation-worker.ts)                                  | Calls authenticated API reconciliation; API owns payment/fulfillment decisions                         |
+| [Challenge completion](../../apps/worker/src/challenge-completion-worker.ts)                                      | Claims settlement/cancellation triggers and invokes API completion evaluation                          |
+| [Competition scheduling/rewards](../../apps/worker/src/competition-worker.ts)                                     | Scheduled lifecycle work; free-challenge awards use internal API client                                |
+| [Funded inactivity](../../apps/worker/src/funded-inactivity.ts)                                                   | Transactional 30-day inactivity failure/status events                                                  |
+| [Economic calendar](../../apps/worker/src/economic-calendar/)                                                     | Optional structured Forex Factory feed ingestion, every 15 minutes when configured                     |
+| [Engine account lifecycle](../../apps/engine/src/modules/runtime/application/engine-account-lifecycle-service.ts) | Adds/removes/rehydrates owned accounts after activation, failure, review, payout and Admin-lock events |
+
+## Challenge trigger handling
+
+`ChallengeSettlementEvaluated` and `ChallengeOrderTerminalized` contain provenance/attempt identity, not financial eligibility. The Worker claims unpublished supported events, uses a recoverable lease, calls `POST /api/v1/internal/challenges/attempts/:attemptId/evaluate-completion`, and acknowledges successful determinate outcomes.
+
+NOT_ELIGIBLE is a completed evaluation, not a failed transport. A later settlement/cancellation can create another trigger. Unresolved boundaries, auth/transport failures and lost claims retain retry behavior. The API locks and rereads durable authority before the one logical review transition.
+
+Cancellation emission covers manual pending cancellation when no working orders remain. REJECTED/EXPIRED enum values do not prove an expiration/rejection scheduler; this trigger must not be described as emitted by every order transition.
+
+## Configuration and supervision
+
+Worker requires database and internal API URL/secret/timeout. Auth email and reconciliation have their own config groups. `FOREX_FACTORY_FEED_URL` absence means the calendar scheduler is not started. The process has stop hooks, but timers and `published_at` fields alone do not prove deployed job supervision, alerts or exactly-once external delivery.
+
+Outbox writes must share the producer's transaction. Consumers must preserve supported event filters, claim owner, lease, stale recovery and idempotency. A generic consumer must not acknowledge events belonging to another service.
+
+Validate job claim/retry/lease and producer transaction paths using their focused and PostgreSQL tests. DOCS-001 started no Worker, sent no email and called no provider. Related: [data flow](../02-architecture/data-flow.md), [monitoring](../08-infrastructure/monitoring.md), [current state](../11-roadmap/current-state.md).

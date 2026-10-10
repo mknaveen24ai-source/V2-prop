@@ -1,5 +1,5 @@
 import { Link } from "react-router-dom";
-import { PageIntro, LegalNotice } from "../components/editorial";
+import { PageIntro, LegalNotice, LegalContents } from "../components/editorial";
 import { CONTACT_EMAIL } from "../data/site";
 
 export function TermsRoute() {
@@ -15,8 +15,22 @@ export function TermsRoute() {
         <LegalNotice />
       </div>
       <article className="legal-body container">
+        <LegalContents
+          label="Website terms contents"
+          sections={[
+            { id: "purpose-availability", label: "Purpose and availability" },
+            { id: "simulation-results", label: "Simulation and results" },
+            { id: "early-access-enquiries", label: "Early-access enquiries" },
+            { id: "product-information", label: "Product information" },
+            { id: "responsible-use", label: "Responsible use" },
+            { id: "commercial-details", label: "Commercial and legal details still required" },
+            { id: "privacy-contact", label: "Questions and privacy" },
+          ]}
+        />
         <section>
-          <h2>Purpose and availability</h2>
+          <h2 id="purpose-availability" tabIndex={-1}>
+            Purpose and availability
+          </h2>
           <p>
             This website introduces PIPZORA, a simulated trading platform in development. It
             provides no trader login, evaluation purchase, checkout or live brokerage service.
@@ -25,7 +39,9 @@ export function TermsRoute() {
           </p>
         </section>
         <section>
-          <h2>Simulation and results</h2>
+          <h2 id="simulation-results" tabIndex={-1}>
+            Simulation and results
+          </h2>
           <p>
             Account sizes describe virtual balances. Simulated execution and hypothetical results
             differ from real markets and do not guarantee trading success. Read the{" "}
@@ -34,15 +50,21 @@ export function TermsRoute() {
           </p>
         </section>
         <section>
-          <h2>Early-access enquiries</h2>
+          <h2 id="early-access-enquiries" tabIndex={-1}>
+            Early-access enquiries
+          </h2>
           <p>
-            Request Early Access opens an email draft. You decide whether to send it through your
-            email service. This site does not save enquiries, create an account, reserve an
-            evaluation or confirm a waitlist position. Access and responses are not guaranteed.
+            Early-access links open an email draft, and early-access buttons explain the email-only
+            enquiry flow. Open email draft opens your email app; Copy email address lets you use
+            webmail. You decide whether to send a message through your email service. This site does
+            not save enquiries, create an account, reserve an evaluation or confirm a waitlist
+            position. Access and responses are not guaranteed.
           </p>
         </section>
         <section>
-          <h2>Product information</h2>
+          <h2 id="product-information" tabIndex={-1}>
+            Product information
+          </h2>
           <p>
             The evaluation figures describe current documented new-sale configuration. Existing
             purchases retain their original rules. Future product availability and participation
@@ -54,14 +76,18 @@ export function TermsRoute() {
           </p>
         </section>
         <section>
-          <h2>Responsible use</h2>
+          <h2 id="responsible-use" tabIndex={-1}>
+            Responsible use
+          </h2>
           <p>
             Please use this information responsibly and avoid attempts to disrupt the website or
             misrepresent PIPZORA. The site contains no personalized investment advice.
           </p>
         </section>
         <section>
-          <h2>Commercial and legal details still required</h2>
+          <h2 id="commercial-details" tabIndex={-1}>
+            Commercial and legal details still required
+          </h2>
           <p>
             This draft establishes no purchase, refund, payout, arbitration or jurisdiction terms.
             The operator's legal identity, registered address, eligible territories, participation
@@ -71,7 +97,9 @@ export function TermsRoute() {
           <p>Publication of this draft is not a substitute for that review.</p>
         </section>
         <section>
-          <h2>Questions and privacy</h2>
+          <h2 id="privacy-contact" tabIndex={-1}>
+            Questions and privacy
+          </h2>
           <p>
             Contact <a href={`mailto:${CONTACT_EMAIL}`}>{CONTACT_EMAIL}</a>, subject to mailbox
             setup and delivery verification. See the{" "}

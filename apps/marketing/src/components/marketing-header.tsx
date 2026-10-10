@@ -55,7 +55,7 @@ export function MarketingHeader() {
         </nav>
         <div className="header-actions">
           <ThemeControl />
-          <div className="desktop-cta">
+          <div className="header-cta">
             <EarlyAccessDialog compact />
           </div>
           <Sheet open={open} onOpenChange={setOpen}>
@@ -69,7 +69,13 @@ export function MarketingHeader() {
                 <MenuIcon aria-hidden="true" />
               </Button>
             </SheetTrigger>
-            <SheetContent>
+            <SheetContent
+              onCloseAutoFocus={(event) => {
+                // RouteFocus has already moved focus to the destination content.
+                // Keep ordinary Escape/dismissal focus restoration on the menu trigger.
+                if (document.activeElement?.id === "main-content") event.preventDefault();
+              }}
+            >
               <SheetHeader>
                 <SheetTitle>Explore PIPZORA</SheetTitle>
                 <SheetDescription>Simulated trading, with clarity.</SheetDescription>

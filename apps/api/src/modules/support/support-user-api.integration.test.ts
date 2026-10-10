@@ -273,14 +273,19 @@ describe("Day 27 User/Admin/Support persistence", () => {
     );
 
     const sessionId = randomUUID();
-    await testDatabase.client.query(
+    const sessionExpiry = await testDatabase.client.query<{
+      expires_at: Date;
+      idle_expires_at: Date;
+    }>(
       `INSERT INTO trader_sessions
          (id,user_id,device_id,refresh_family_id,refresh_secret_hash,rotation_counter,token_version,
           created_ip,last_ip,user_agent,approx_country,approx_region,created_at,last_active_at,
           last_refresh_at,expires_at,idle_expires_at,version)
        VALUES ($1,$2,'browser',$3,'hash',0,1,'127.0.0.1','127.0.0.2','test-agent','IN',
-               'KA',$4,$4,$4,$5,$5,0)`,
-      [sessionId, userId, randomUUID(), NOW, new Date("2026-10-02T12:00:00.000Z")],
+               'KA',$4,$4,$4,CURRENT_TIMESTAMP + INTERVAL '1 day',
+               CURRENT_TIMESTAMP + INTERVAL '1 day',0)
+       RETURNING expires_at, idle_expires_at`,
+      [sessionId, userId, randomUUID(), NOW],
     );
     await testDatabase.client.query(
       `INSERT INTO security_events
@@ -318,8 +323,8 @@ describe("Day 27 User/Admin/Support persistence", () => {
         createdAt: NOW.toISOString(),
         lastActiveAt: NOW.toISOString(),
         lastRefreshAt: NOW.toISOString(),
-        expiresAt: "2026-10-02T12:00:00.000Z",
-        idleExpiresAt: "2026-10-02T12:00:00.000Z",
+        expiresAt: sessionExpiry.rows[0]!.expires_at.toISOString(),
+        idleExpiresAt: sessionExpiry.rows[0]!.idle_expires_at.toISOString(),
         revokedAt: null,
         revokeReason: null,
       },
@@ -492,15 +497,52 @@ describe("Day 27 User/Admin/Support persistence", () => {
     );
   });
 
+  it("counts only unrevoked unexpired sessions while retaining session history", async () => {
+    const activeId = randomUUID();
+    const expiredId = randomUUID();
+    const revokedId = randomUUID();
+    const sessions = await testDatabase.client.query<{
+      id: string;
+      expires_at: Date;
+      revoked_at: Date | null;
+    }>(
+      `INSERT INTO trader_sessions
+         (id,user_id,refresh_family_id,refresh_secret_hash,rotation_counter,token_version,
+          created_at,last_active_at,expires_at,revoked_at,version)
+       VALUES
+         ($1,$4,$5,'hash',0,1,$8,$8,CURRENT_TIMESTAMP + INTERVAL '1 day',NULL,0),
+         ($2,$4,$6,'hash',0,1,$8,$8,CURRENT_TIMESTAMP - INTERVAL '1 day',NULL,0),
+         ($3,$4,$7,'hash',0,1,$8,$8,CURRENT_TIMESTAMP + INTERVAL '1 day',$8,0)
+       RETURNING id, expires_at, revoked_at`,
+      [activeId, expiredId, revokedId, userId, randomUUID(), randomUUID(), randomUUID(), NOW],
+    );
+    expect((await users.security(userId)).activeSessionCount).toBe(1);
+    expect((await users.adminUser(userId)).counts.activeSessions).toBe(1);
+    const history = await users.adminUserSessions(userId);
+    expect(history.map((session) => session.id).sort()).toEqual(
+      [activeId, expiredId, revokedId].sort(),
+    );
+    for (const row of sessions.rows) {
+      expect(history.find((session) => session.id === row.id)).toMatchObject({
+        createdAt: NOW.toISOString(),
+        lastActiveAt: NOW.toISOString(),
+        expiresAt: row.expires_at.toISOString(),
+        revokedAt: row.revoked_at?.toISOString() ?? null,
+      });
+    }
+  });
+
   it("suspends and reactivates a Trader atomically while revoking active sessions", async () => {
     const sessionId = randomUUID();
     await testDatabase.client.query(
       `INSERT INTO trader_sessions
          (id,user_id,refresh_family_id,refresh_secret_hash,rotation_counter,token_version,
           created_at,last_active_at,expires_at,version)
-       VALUES ($1,$2,$3,'hash',0,1,$4,$4,$5,0)`,
-      [sessionId, userId, randomUUID(), NOW, new Date("2026-10-02T12:00:00.000Z")],
+       VALUES ($1,$2,$3,'hash',0,1,$4,$4,CURRENT_TIMESTAMP + INTERVAL '1 day',0)`,
+      [sessionId, userId, randomUUID(), NOW],
     );
+    expect((await users.security(userId)).activeSessionCount).toBe(1);
+    expect((await users.adminUser(userId)).counts.activeSessions).toBe(1);
     expect(await users.suspend(adminId, userId, "Verified security concern")).toMatchObject({
       status: "SUSPENDED",
     });
@@ -509,9 +551,12 @@ describe("Day 27 User/Admin/Support persistence", () => {
       [sessionId],
     );
     expect(revoked.rows[0]?.revoked_at).not.toBeNull();
+    expect((await users.security(userId)).activeSessionCount).toBe(0);
+    expect((await users.adminUser(userId)).counts.activeSessions).toBe(0);
     expect(await users.reactivate(adminId, userId, "Review completed")).toMatchObject({
       status: "ACTIVE",
     });
+    expect((await users.security(userId)).activeSessionCount).toBe(0);
     const events = await testDatabase.client.query<{ count: string }>(
       "SELECT COUNT(*)::text AS count FROM security_events WHERE principal_id=$1",
       [userId],

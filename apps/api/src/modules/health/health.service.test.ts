@@ -1,26 +1,27 @@
 import { ServiceUnavailableException } from "@nestjs/common";
 import type { DatabaseClient } from "@propfirm/database";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { RuntimeClients } from "../../platform/infrastructure/runtime-clients.js";
 import { HealthService } from "./health.service.js";
 
-function harness(input?: { database?: Error; redis?: Error }) {
+function harness(input?: { database?: unknown; redis?: unknown }) {
   const database = {
-    query:
-      input?.database === undefined
-        ? vi.fn().mockResolvedValue({ rows: [{ healthy: 1 }], rowCount: 1 })
-        : vi.fn().mockRejectedValue(input.database),
+    query: !Object.hasOwn(input ?? {}, "database")
+      ? vi.fn().mockResolvedValue({ rows: [{ healthy: 1 }], rowCount: 1 })
+      : vi.fn().mockRejectedValue(input?.database),
   } as unknown as DatabaseClient;
   const redis = {
-    ping:
-      input?.redis === undefined
-        ? vi.fn().mockResolvedValue("PONG")
-        : vi.fn().mockRejectedValue(input.redis),
+    ping: !Object.hasOwn(input ?? {}, "redis")
+      ? vi.fn().mockResolvedValue("PONG")
+      : vi.fn().mockRejectedValue(input?.redis),
   };
   return new HealthService({ database, redis } as unknown as RuntimeClients, 25);
 }
 
 describe("HealthService", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
   it("reports liveness without touching dependencies", () => {
     expect(harness().live()).toEqual({ status: "alive" });
   });
@@ -47,5 +48,60 @@ describe("HealthService", () => {
         /10\.0\.0\.4|5432|redis\.internal|ECONNREFUSED|ENOTFOUND/,
       );
     }
+  });
+  it.each([
+    ["Error", new Error("private dependency details")],
+    ["string", "private dependency details"],
+    ["null", null],
+    ["undefined", undefined],
+    [
+      "object",
+      {
+        toString: () => {
+          throw new Error("Must not stringify rejection");
+        },
+      },
+    ],
+  ])("sanitizes a %s rejection and clears the dependency timer", async (_name, rejection) => {
+    vi.useFakeTimers();
+    const toString =
+      typeof rejection === "object" && rejection !== null && !(rejection instanceof Error)
+        ? vi.spyOn(rejection, "toString")
+        : undefined;
+    const error = await harness({ database: rejection })
+      .ready()
+      .catch((failure: unknown) => failure);
+    expect(error).toBeInstanceOf(ServiceUnavailableException);
+    const exception = error as ServiceUnavailableException;
+    expect(exception.getStatus()).toBe(503);
+    expect(exception.getResponse()).toEqual({
+      code: "SERVICE_NOT_READY",
+      message: "Service is not ready",
+    });
+    expect(vi.getTimerCount()).toBe(0);
+    if (toString !== undefined) expect(toString).not.toHaveBeenCalled();
+  });
+
+  it("times out a pending dependency and handles its eventual settlement", async () => {
+    vi.useFakeTimers();
+    let resolveDependency!: () => void;
+    const operation = new Promise<void>((resolve) => {
+      resolveDependency = resolve;
+    });
+    const service = new HealthService(
+      { connect: () => operation } as unknown as RuntimeClients,
+      25,
+    );
+    const readiness = service.ready();
+    const assertion = expect(readiness).rejects.toMatchObject({
+      response: { code: "SERVICE_NOT_READY", message: "Service is not ready" },
+      status: 503,
+    });
+    await vi.advanceTimersByTimeAsync(25);
+    await assertion;
+    resolveDependency();
+    await operation;
+    await Promise.resolve();
+    expect(vi.getTimerCount()).toBe(0);
   });
 });

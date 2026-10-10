@@ -27,7 +27,9 @@ export function FundedRoute() {
       setNotice("Activation confirmed. Refreshing funded authority.");
       return true;
     } catch (error) {
-      throw new Error(`Activation not confirmed: ${errorMessage(error)} Refresh before retrying.`);
+      throw new Error(`Activation not confirmed: ${errorMessage(error)} Refresh before retrying.`, {
+        cause: error,
+      });
     } finally {
       resource.reload();
       setPendingId(null);

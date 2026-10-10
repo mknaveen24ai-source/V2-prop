@@ -10,7 +10,7 @@ import {
 } from "@propfirm/database/test-utils";
 import { createLaunchSymbolRegistry, MockMarketDataProvider } from "@propfirm/providers";
 import type { Clock } from "@propfirm/shared/time";
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { EngineMarketData, QuoteStore } from "../../market-data/index.js";
 import { EngineRuntime } from "../../runtime/application/index.js";
 import {
@@ -61,6 +61,179 @@ function command(accountId: string, overrides: Partial<PlaceOrderCommand> = {}):
     ...overrides,
   };
 }
+
+// This test-local helper keeps cleanup observable without replacing the race's primary failure.
+interface LockRaceConnection {
+  query(text: string, parameters?: unknown[]): Promise<unknown>;
+  release(discard?: boolean): void;
+}
+
+async function withLockRaceTransaction(
+  connect: () => Promise<LockRaceConnection>,
+  stopRuntime: () => Promise<unknown>,
+  operation: (transaction: LockRaceConnection, commit: () => Promise<void>) => Promise<void>,
+): Promise<void> {
+  let transaction: LockRaceConnection | undefined;
+  let transactionOpen = false;
+  let operationFailed = false;
+  let primaryError: unknown;
+  const errors = new Set<unknown>();
+
+  try {
+    transaction = await connect();
+    // A failed BEGIN can leave an uncertain transaction state; try rollback before reuse.
+    transactionOpen = true;
+    await transaction.query("BEGIN");
+    const connection = transaction;
+    await operation(connection, async () => {
+      await connection.query("COMMIT");
+      transactionOpen = false;
+    });
+  } catch (error: unknown) {
+    operationFailed = true;
+    primaryError = error;
+    errors.add(error);
+  }
+
+  let discard = false;
+  if (transaction !== undefined) {
+    if (transactionOpen) {
+      try {
+        await transaction.query("ROLLBACK");
+      } catch (error: unknown) {
+        discard = true;
+        errors.add(error);
+      }
+    }
+    try {
+      transaction.release(discard);
+    } catch (error: unknown) {
+      errors.add(error);
+    }
+  }
+  try {
+    await stopRuntime();
+  } catch (error: unknown) {
+    errors.add(error);
+  }
+
+  if (errors.size > 1) {
+    throw new AggregateError([...errors], "Account-lock race and cleanup failed", {
+      cause: operationFailed ? primaryError : [...errors][0],
+    });
+  }
+  if (errors.size === 1) throw [...errors][0];
+}
+
+function lockRaceCleanupHarness(failures: Record<string, Error> = {}) {
+  const calls: string[] = [];
+  const transaction = {
+    query: vi.fn((sql: string) => {
+      calls.push(sql);
+      return failures[sql] === undefined ? Promise.resolve() : Promise.reject(failures[sql]);
+    }),
+    release: vi.fn((discard?: boolean) => {
+      calls.push(discard ? "DISCARD" : "RELEASE");
+      if (failures["release"] !== undefined) throw failures["release"];
+    }),
+  };
+  const connect = vi.fn(() => {
+    calls.push("CONNECT");
+    return failures["connect"] === undefined
+      ? Promise.resolve(transaction)
+      : Promise.reject(failures["connect"]);
+  });
+  const stop = vi.fn(() => {
+    calls.push("STOP");
+    return failures["stop"] === undefined ? Promise.resolve() : Promise.reject(failures["stop"]);
+  });
+  return { calls, transaction, connect, stop };
+}
+
+describe("account-lock race cleanup", () => {
+  it("releases a committed transaction before stopping the runtime", async () => {
+    const h = lockRaceCleanupHarness();
+    await withLockRaceTransaction(h.connect, h.stop, async (_transaction, commit) => commit());
+    expect(h.calls).toEqual(["CONNECT", "BEGIN", "COMMIT", "RELEASE", "STOP"]);
+  });
+
+  it("stops the runtime when connection acquisition fails", async () => {
+    const failure = new Error("connect failed");
+    const h = lockRaceCleanupHarness({ connect: failure });
+    await expect(withLockRaceTransaction(h.connect, h.stop, vi.fn())).rejects.toBe(failure);
+    expect(h.calls).toEqual(["CONNECT", "STOP"]);
+  });
+
+  it.each(["BEGIN", "operation", "COMMIT"])(
+    "rolls back and releases after failure at %s",
+    async (stage) => {
+      const failure = new Error(stage);
+      const h = lockRaceCleanupHarness({ [stage]: failure });
+      await expect(
+        withLockRaceTransaction(h.connect, h.stop, async (_transaction, commit) => {
+          if (stage === "operation") throw failure;
+          await commit();
+        }),
+      ).rejects.toBe(failure);
+      expect(h.calls).toEqual([
+        "CONNECT",
+        "BEGIN",
+        ...(stage === "COMMIT" ? ["COMMIT"] : []),
+        "ROLLBACK",
+        "RELEASE",
+        "STOP",
+      ]);
+    },
+  );
+
+  it("preserves an assertion failure after commit without rolling back", async () => {
+    const failure = new Error("assertion failed");
+    const h = lockRaceCleanupHarness();
+    await expect(
+      withLockRaceTransaction(h.connect, h.stop, async (_transaction, commit) => {
+        await commit();
+        throw failure;
+      }),
+    ).rejects.toBe(failure);
+    expect(h.calls).toEqual(["CONNECT", "BEGIN", "COMMIT", "RELEASE", "STOP"]);
+  });
+
+  it("discards after rollback failure and preserves all failures in order", async () => {
+    const primary = new Error("operation failed");
+    const rollback = new Error("rollback failed");
+    const release = new Error("release failed");
+    const stop = new Error("shutdown failed");
+    const h = lockRaceCleanupHarness({ ROLLBACK: rollback, release, stop });
+    const result = withLockRaceTransaction(h.connect, h.stop, () => Promise.reject(primary));
+    await expect(result).rejects.toMatchObject({
+      cause: primary,
+      errors: [primary, rollback, release, stop],
+    });
+    await expect(result).rejects.toBeInstanceOf(AggregateError);
+    expect(h.calls).toEqual(["CONNECT", "BEGIN", "ROLLBACK", "DISCARD", "STOP"]);
+    expect(h.transaction.release).toHaveBeenCalledWith(true);
+  });
+
+  it.each(["release", "stop"])("reports a cleanup-only %s failure", async (stage) => {
+    const failure = new Error(stage);
+    const h = lockRaceCleanupHarness({ [stage]: failure });
+    await expect(
+      withLockRaceTransaction(h.connect, h.stop, async (_transaction, commit) => {
+        await commit();
+      }),
+    ).rejects.toBe(failure);
+    expect(h.calls).toEqual(["CONNECT", "BEGIN", "COMMIT", "RELEASE", "STOP"]);
+  });
+
+  it("does not duplicate an error raised by both operation and cleanup", async () => {
+    const failure = new Error("shared failure");
+    const h = lockRaceCleanupHarness({ stop: failure });
+    await expect(
+      withLockRaceTransaction(h.connect, h.stop, () => Promise.reject(failure)),
+    ).rejects.toBe(failure);
+    expect(h.calls).toEqual(["CONNECT", "BEGIN", "ROLLBACK", "RELEASE", "STOP"]);
+  });
+});
 
 describe("Day 31 order persistence against PostgreSQL", () => {
   let testDatabase: IsolatedTestDatabase;
@@ -268,32 +441,32 @@ describe("Day 31 order persistence against PostgreSQL", () => {
     "rejects an immediate new order once the durable %s lock wins the account-row race",
     async (lockReason) => {
       const { runtime, service } = await startedService();
-      const transaction = await testDatabase.client.pool.connect();
-      try {
-        await transaction.query("BEGIN");
-        await transaction.query(
-          `UPDATE trading_accounts
+      await withLockRaceTransaction(
+        () => testDatabase.client.pool.connect(),
+        () => runtime.stop(),
+        async (transaction, commit) => {
+          await transaction.query(
+            `UPDATE trading_accounts
               SET status='LOCKED',lock_reason=$2,version=version+1,updated_at=$3
             WHERE id=$1 AND status='ACTIVE'`,
-          [accountId, lockReason, NOW],
-        );
-        const attemptedOrder = service.place(
-          command(accountId, { clientCommandId: `lock-race-${lockReason}` }),
-        );
-        await transaction.query("COMMIT");
+            [accountId, lockReason, NOW],
+          );
+          const attemptedOrder = service.place(
+            command(accountId, { clientCommandId: `lock-race-${lockReason}` }),
+          );
+          // Observe immediately, including if COMMIT fails; retain the original promise for assertions.
+          void attemptedOrder.catch(() => undefined);
+          await commit();
 
-        await expect(attemptedOrder).rejects.toMatchObject({ code: "ACCOUNT_LOCKED" });
-        const count = await testDatabase.client.query<{ count: string }>(
-          "SELECT COUNT(*)::text AS count FROM orders WHERE trading_account_id=$1",
-          [accountId],
-        );
-        expect(count.rows[0]?.count).toBe("0");
-        expect(runtime.hotState?.requireAccount(accountId).status).toBe("ACTIVE");
-      } finally {
-        if (!transaction.release) throw new Error("Database transaction cannot be released");
-        transaction.release();
-        await runtime.stop();
-      }
+          await expect(attemptedOrder).rejects.toMatchObject({ code: "ACCOUNT_LOCKED" });
+          const count = await testDatabase.client.query<{ count: string }>(
+            "SELECT COUNT(*)::text AS count FROM orders WHERE trading_account_id=$1",
+            [accountId],
+          );
+          expect(count.rows[0]?.count).toBe("0");
+          expect(runtime.hotState?.requireAccount(accountId).status).toBe("ACTIVE");
+        },
+      );
     },
   );
 

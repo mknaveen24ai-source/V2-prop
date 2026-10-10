@@ -14,7 +14,13 @@ function within<T>(operation: Promise<T>, timeoutMilliseconds: number): Promise<
       },
       (error: unknown) => {
         clearTimeout(timeout);
-        reject(error);
+        reject(
+          error instanceof Error
+            ? error
+            : new Error(typeof error === "string" ? error : "HEALTH_DEPENDENCY_FAILURE", {
+                cause: error,
+              }),
+        );
       },
     );
   });

@@ -82,7 +82,7 @@ describe("Pipzora migrations on populated legacy history", () => {
       await rm(oldFolder, { recursive: true, force: true });
     }
   }, 30_000);
-  it("preserves product, checkout, order, challenge, and phase FKs while preserving 24 historical models and adding six one-step SKUs once", async () => {
+  it("aligns populated development One-Step policy while preserving FKs, financial evidence, and replay stability", async () => {
     const oldFolder = await prePipzoraMigrations();
     let database: IsolatedTestDatabase | undefined;
     try {
@@ -96,6 +96,9 @@ describe("Pipzora migrations on populated legacy history", () => {
       const orderId = randomUUID();
       const challengeId = randomUUID();
       const phaseId = randomUUID();
+      const accountId = randomUUID();
+      const executionId = randomUUID();
+      const transactionId = randomUUID();
       const productSnapshot = {
         schemaVersion: 1,
         legacyProduct: true,
@@ -143,33 +146,180 @@ describe("Pipzora migrations on populated legacy history", () => {
          VALUES ($1,$2,1,$3::jsonb,8,'ACTIVE',$4)`,
         [phaseId, challengeId, JSON.stringify(ruleSnapshot), NOW],
       );
+      await database.client.query(
+        `INSERT INTO trading_accounts
+           (id,user_id,public_account_id,purpose,currency,starting_balance,balance,
+            equity_snapshot,floating_pnl_snapshot,realized_pnl_snapshot,used_margin_snapshot,
+            status,rule_snapshot,rule_snapshot_version,created_at,updated_at)
+         VALUES ($1,$2,'LEGACY-PIPZORA-ACCOUNT','CHALLENGE','USD',100000,99900,
+                 99900,0,-100,0,'ACTIVE',$3::jsonb,1,$4,$4)`,
+        [accountId, userId, JSON.stringify(ruleSnapshot), NOW],
+      );
+      await database.client.query(
+        `INSERT INTO challenge_phase_attempts
+           (id,challenge_phase_id,attempt_number,trading_account_id,public_account_id,
+            base_public_number,status,created_at)
+         VALUES ($1,$2,1,$3,'LEGACY-PIPZORA-ACCOUNT',460019,'ACTIVE',$4)`,
+        [randomUUID(), phaseId, accountId, NOW],
+      );
+      await database.client.query(
+        `INSERT INTO trade_executions
+           (id,trading_account_id,execution_type,symbol,side,volume,execution_price,
+            net_realized_pnl,executed_at,created_at)
+         VALUES ($1,$2,'CLOSE','EURUSD','SELL',1,1.1,-100,$3,$3)`,
+        [executionId, accountId, NOW],
+      );
+      await database.client.query(
+        `INSERT INTO ledger_transactions
+           (id,transaction_type,source_type,source_id,idempotency_key,status,occurred_at,created_at)
+         VALUES ($1,'TRADE_CLOSE','TRADE_EXECUTION',$2,$3,'POSTED',$4,$4)`,
+        [transactionId, executionId, `legacy-close-${executionId}`, NOW],
+      );
+      await database.client.query(
+        `INSERT INTO ledger_entries
+           (id,ledger_transaction_id,ledger_scope,account_id,user_id,entry_type,
+            direction,amount,currency,created_at)
+         VALUES ($1,$2,'TRADING_ACCOUNT',$3,$4,'REALIZED_LOSS','DEBIT',100,'USD',$5)`,
+        [randomUUID(), transactionId, accountId, userId, NOW],
+      );
 
-      await applyMigrations({ database: database.client.db, migrationsFolder });
+      const client = database.client;
+      // Compare original columns; later migrations add purchase-source and bundle metadata.
+      const readFinancialEvidence = () =>
+        client.query(
+          `SELECT
+             (SELECT to_jsonb(o)-ARRAY['product_snapshot','source','competition_prize_award_id']
+                FROM challenge_orders o WHERE id=$1) AS orders,
+             (SELECT to_jsonb(c)-ARRAY['product_snapshot','inventory_reservation_id','checkout_kind']
+                FROM challenge_checkouts c WHERE id=$2) AS checkout,
+             (SELECT jsonb_build_object('starting_balance',starting_balance::text,
+                'balance',balance::text,'equity_snapshot',equity_snapshot::text,
+                'floating_pnl_snapshot',floating_pnl_snapshot::text,
+                'realized_pnl_snapshot',realized_pnl_snapshot::text,
+                'used_margin_snapshot',used_margin_snapshot::text)
+                FROM trading_accounts WHERE id=$3) AS balances,
+             (SELECT jsonb_agg(to_jsonb(e)-'close_reason' ORDER BY id)
+                FROM trade_executions e WHERE trading_account_id=$3) AS executions,
+             (SELECT jsonb_agg(to_jsonb(t) ORDER BY id)
+                FROM ledger_transactions t WHERE id=$4) AS transactions,
+             (SELECT jsonb_agg(to_jsonb(e) ORDER BY id)
+                FROM ledger_entries e WHERE ledger_transaction_id=$4) AS entries`,
+          [orderId, checkoutId, accountId, transactionId],
+        );
+      const beforeFinancialEvidence = await readFinancialEvidence();
       await applyMigrations({ database: database.client.db, migrationsFolder });
 
       const preserved = await database.client.query<{
-        readonly product_snapshot: typeof productSnapshot;
-        readonly rule_snapshot: typeof ruleSnapshot;
+        readonly product_snapshot: Record<string, unknown>;
+        readonly checkout_snapshot: Record<string, unknown>;
+        readonly rule_snapshot: Record<string, unknown>;
+        readonly account_snapshot: Record<string, unknown>;
         readonly model_id: string | null;
-        readonly challenge_model_id: string | null;
+        readonly challenge_model_id: string;
+        readonly model_rule_version_id: string;
+        readonly rule_version: number;
+        readonly model_code: string;
+        readonly profit_target_pct: string;
+        readonly canonical_consistency: string;
+        readonly canonical_daily_loss: string;
+        readonly canonical_overall_loss: string;
+        readonly canonical_target: string;
+        readonly original_account_size: string;
       }>(
-        `SELECT orders.product_snapshot,phase.rule_snapshot,products.model_id,
-                challenge.challenge_model_id
+        `SELECT orders.product_snapshot,checkout.product_snapshot AS checkout_snapshot,
+                phase.rule_snapshot,account.rule_snapshot AS account_snapshot,products.model_id,
+                challenge.challenge_model_id,challenge.model_rule_version_id,
+                versions.rule_version,models.model_code,phase.profit_target_pct::text,
+                versions.consistency_percent::text AS canonical_consistency,
+                versions.daily_loss_percent::text AS canonical_daily_loss,
+                versions.overall_loss_percent::text AS canonical_overall_loss,
+                policy_phase.profit_target_percent::text AS canonical_target,
+                challenge.original_account_size::text
            FROM challenge_orders orders
+           JOIN challenge_checkouts checkout ON checkout.id=orders.checkout_id
            JOIN challenge_products products ON products.id=orders.challenge_product_id
            JOIN challenges challenge ON challenge.challenge_order_id=orders.id
            JOIN challenge_phases phase ON phase.challenge_id=challenge.id
-          WHERE orders.id=$1 AND challenge.id=$2 AND phase.id=$3`,
-        [orderId, challengeId, phaseId],
+           JOIN challenge_phase_attempts attempt ON attempt.challenge_phase_id=phase.id
+           JOIN trading_accounts account ON account.id=attempt.trading_account_id
+           JOIN challenge_models models ON models.id=challenge.challenge_model_id
+           JOIN challenge_model_rule_versions versions
+             ON versions.id=challenge.model_rule_version_id AND versions.model_id=models.id
+           JOIN challenge_model_phase_rules policy_phase
+             ON policy_phase.rule_version_id=versions.id AND policy_phase.phase_number=phase.phase_number
+          WHERE orders.id=$1 AND challenge.id=$2 AND phase.id=$3 AND checkout.id=$4
+            AND products.id=$5 AND account.id=$6 AND orders.user_id=$7
+            AND checkout.user_id=$7 AND challenge.user_id=$7 AND account.user_id=$7
+            AND checkout.challenge_product_id=products.id
+            AND challenge.product_version=versions.rule_version
+            AND account.rule_snapshot_version=versions.rule_version`,
+        [orderId, challengeId, phaseId, checkoutId, productId, accountId, userId],
       );
-      expect(preserved.rows).toEqual([
-        {
-          product_snapshot: productSnapshot,
-          rule_snapshot: ruleSnapshot,
-          model_id: null,
-          challenge_model_id: null,
-        },
-      ]);
+      expect(preserved.rows).toHaveLength(1);
+      const migrated = preserved.rows[0]!;
+      expect(migrated).toMatchObject({
+        model_id: null,
+        model_code: "PIPZORA_ONE_STEP",
+        profit_target_pct: "12.00000000",
+        canonical_consistency: "35.00000000",
+        canonical_daily_loss: "2.00000000",
+        canonical_overall_loss: "4.00000000",
+        canonical_target: "12.00000000",
+        original_account_size: "100000.00000000",
+      });
+      const expectedPolicy = {
+        schemaVersion: 2,
+        businessModel: "ONE_STEP_2026_10",
+        modelId: "PIPZORA_ONE_STEP",
+        challengeModelId: migrated.challenge_model_id,
+        modelRuleVersionId: migrated.model_rule_version_id,
+        ruleVersion: migrated.rule_version,
+        challengeType: "ONE_STEP",
+        stepCount: 1,
+        consistencyPercent: "35.00000000",
+        dailyLossPercent: "2.00000000",
+        overallLossPercent: "4.00000000",
+        dailyReferenceMode: "EOD_CLOSED_BALANCE",
+        brokerTimeZone: "UTC",
+        maxDrawdownType: "TRAILING_BALANCE_REFERENCE",
+        maxDrawdownLock: false,
+        phases: [{ phaseNumber: 1, profitTargetPercent: "12.00000000" }],
+      };
+      expect(migrated.rule_snapshot).toMatchObject({
+        ...expectedPolicy,
+        legacyRules: true,
+        maxDrawdownPercent: "4",
+      });
+      expect(migrated.account_snapshot).toEqual(migrated.rule_snapshot);
+      expect(migrated.product_snapshot).toMatchObject({
+        ...productSnapshot,
+        modelId: "PIPZORA_ONE_STEP",
+        challengeModelId: migrated.challenge_model_id,
+        modelRuleVersionId: migrated.model_rule_version_id,
+        ruleSnapshotVersion: migrated.rule_version,
+        ruleSnapshot: expectedPolicy,
+      });
+      expect(migrated.checkout_snapshot).toEqual(migrated.product_snapshot);
+      expect(await readFinancialEvidence()).toEqual(beforeFinancialEvidence);
+
+      const readReplayState = () =>
+        client.query(
+          `SELECT
+             (SELECT jsonb_agg(to_jsonb(c) ORDER BY id) FROM challenges c) AS challenges,
+             (SELECT jsonb_agg(to_jsonb(p) ORDER BY id) FROM challenge_phases p) AS phases,
+             (SELECT jsonb_agg(to_jsonb(a) ORDER BY id) FROM trading_accounts a) AS accounts,
+             (SELECT jsonb_agg(to_jsonb(o) ORDER BY id) FROM challenge_orders o) AS orders,
+             (SELECT jsonb_agg(to_jsonb(c) ORDER BY id) FROM challenge_checkouts c) AS checkouts,
+             (SELECT jsonb_agg(to_jsonb(v) ORDER BY id) FROM challenge_model_rule_versions v) AS rules,
+             (SELECT jsonb_agg(to_jsonb(p) ORDER BY id) FROM challenge_model_phase_rules p) AS policy_phases,
+             (SELECT jsonb_agg(to_jsonb(p) ORDER BY id) FROM challenge_products p) AS products,
+             (SELECT jsonb_agg(to_jsonb(m) ORDER BY id) FROM drizzle.__drizzle_migrations m) AS migrations`,
+          [],
+        );
+      const beforeReplay = await readReplayState();
+      await applyMigrations({ database: database.client.db, migrationsFolder });
+      expect(await readReplayState()).toEqual(beforeReplay);
+      expect(await readFinancialEvidence()).toEqual(beforeFinancialEvidence);
       const catalog = await database.client.query<{
         readonly models: string;
         readonly skus: string;

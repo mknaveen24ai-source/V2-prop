@@ -169,3 +169,52 @@ packages/shared/src/challenge-products/index.ts
 tests/integration/p0-004b-auto-qualification.integration.test.ts
 tests/integration/p0-004c-order-terminal-reevaluation.integration.test.ts
 ```
+
+## P0-BR-002-CI-001 targeted CI regression repair — 2026-10-11
+
+The failed [GitHub Actions run 38135278211](https://github.com/mknaveen24ai-source/V2-prop/actions/runs/38135278211) ran against `de4cc6afb647c8c846854fee48a455e8c5b2a5f4`. Its `validate` / `Test database integration` step reported 205 passing and 15 failing database tests. The failed log confirms 14 full-chain assertions still expected 34 applied migrations although the canonical journal now contains 35 (0000–0034). The remaining failure expected a populated development One-Step challenge to have no model association and unchanged legacy snapshots, contradicting the explicitly approved 0034 policy replacement. These are obsolete test expectations.
+
+The repair changes those 14 full-chain assertions to 35 and updates six descriptions referring to that chain. Existing partial-chain counts, 114-table checks, schema assertions, catalog counts and historical non-One-Step checks remain intact. Existing conventions use explicit full-chain counts; no shared count abstraction was introduced.
+
+The populated upgrade fixture now includes a linked trading account/attempt, a historical close execution and posted ledger evidence. It checks the original product/checkout/order/challenge/phase records through their original IDs and user/product/account relationships; model/rule-version foreign keys resolve to `PIPZORA_ONE_STEP`; phase, account and fulfillment metadata agree on 35% consistency, 12% target, 2% EOD closed-balance daily loss and 4% trailing drawdown. Original purchase amounts, original account size, balances, execution fields and ledger records remain unchanged. Explicit meaningful policy fields replace the obsolete whole legacy snapshot expectation. Full observed rows are compared only for before/after financial preservation and migration-runner replay; replay leaves policy, versions, timestamps, catalog and migration journal unchanged.
+
+Production code, SQL, the canonical journal, approved rules and CI configuration are unchanged. The inherited local 0030 checksum discrepancy described above is unchanged and outside this repair.
+
+Validation used PostgreSQL 17 at `127.0.0.1:5433` with `DATABASE_URL=postgresql://propfirm_v2:propfirm_v2_local@127.0.0.1:5433/propfirm_v2_test`, Redis at `redis://127.0.0.1:6380`, and `APP_ENV=test NODE_ENV=test ALLOW_DESTRUCTIVE_TEST_DATABASE=true MIGRATION_MODE=apply MIGRATION_DEPLOYMENT_CONTEXT=test`. Repository utilities created/destroyed isolated `propfirm_v2_test_vitest_*` databases. The ordinary `propfirm_v2` development database was not reset or migrated.
+
+Executed commands:
+
+```bash
+# Integration commands used the test environment stated above.
+pnpm --filter @propfirm/database exec vitest run src/database.integration.test.ts src/pipzora-legacy-upgrade.integration.test.ts
+pnpm db:test:integration
+pnpm --filter @propfirm/database lint
+pnpm --filter @propfirm/database typecheck
+# Explicit changed-path formatting check; Markdown ignores overridden.
+git diff --name-only -z | xargs -0 pnpm exec prettier --check --ignore-path /dev/null
+git diff --check
+```
+
+Targeted result: PASS, 2 files / 12 tests. The complete `pnpm db:test:integration` command exited 0: Database 220/220 (19 files), API 308/308 (23 files), Engine 154/154 (8 files), Worker 7/7 (3 files), totaling 689 passing tests. Database package lint and typecheck, explicit Prettier checks on all 15 changed paths, report relative-link checks and `git diff --check`: PASS. Full root unit/build/audit gates were not rerun for this test/documentation-only repair. No remaining local repair-test blocker was found; new remote CI remains pending delivery. The inherited 0030 checksum issue remains a separate unresolved history issue. Integration output is retained outside the repository at `/tmp/p0-br-002-ci-001-integration.log`.
+
+Repair-only changed-file manifest (all modified, unstaged and uncommitted):
+
+```text
+docs/10-reference/p0-br-002-implementation-report.md
+packages/database/src/admin-identity.integration.test.ts
+packages/database/src/auth-token-foundation.integration.test.ts
+packages/database/src/challenge-reset-orders.integration.test.ts
+packages/database/src/challenge-review-request-evidence.integration.test.ts
+packages/database/src/challenge-reviews-internal-identity.integration.test.ts
+packages/database/src/commerce-promotions-foundation.integration.test.ts
+packages/database/src/database.integration.test.ts
+packages/database/src/financial-persistence.integration.test.ts
+packages/database/src/funded-scaling-foundation.integration.test.ts
+packages/database/src/manual-kyc-foundation.integration.test.ts
+packages/database/src/multi-account-checkout-capacity.integration.test.ts
+packages/database/src/pipzora-legacy-upgrade.integration.test.ts
+packages/database/src/support-workspace-foundation.integration.test.ts
+packages/database/src/trading.integration.test.ts
+```
+
+Git review base: `main`, HEAD `de4cc6afb647c8c846854fee48a455e8c5b2a5f4`; remote `origin/main` matched that SHA at preflight. No staging, commit or push is authorized in this implementation run. New GitHub CI validation awaits Antigravity review, CTO approval and Git delivery; local results do not establish remote CI success or resolve the inherited 0030 issue.

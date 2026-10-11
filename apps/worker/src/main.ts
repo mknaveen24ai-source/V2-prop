@@ -14,6 +14,8 @@ import { PaymentReconciliationWorker } from "./payment-reconciliation-worker.js"
 import { ChallengeCompletionWorker } from "./challenge-completion-worker.js";
 import { HttpChallengeCompletionApiClient } from "./challenge-completion-api.client.js";
 
+import {DailyRiskRolloverWorker} from "./daily-risk-rollover-worker.js";
+
 const config = loadWorkerConfig();
 const database = createDatabaseClient({ databaseUrl: config.database.url, pool: { max: 2 } });
 const feedUrl = process.env["FOREX_FACTORY_FEED_URL"];
@@ -58,9 +60,13 @@ const challengeCompletion = new ChallengeCompletionWorker(
 );
 challengeCompletion.start();
 
+const dailyRiskRollover=new DailyRiskRolloverWorker(database);
+dailyRiskRollover.start();
+
 const keepAlive = setInterval(() => undefined, 60_000);
 
 function shutdown(): void {
+  dailyRiskRollover.stop();
   scheduler?.stop();
   fundedInactivity.stop();
   competitions.stop();

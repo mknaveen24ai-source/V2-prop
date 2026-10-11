@@ -1,6 +1,6 @@
 # Evaluation rules
 
-**Status:** source-verified current new-sale contract: `PIPZORA_ONE_STEP`, model 25, rule version 2, one phase. Historical accounts resolve their purchased rules; the values here must not be imposed on them.
+**Status:** current development policy under P0-BR-002: `PIPZORA_ONE_STEP`, model 25, rule version 2, one phase. The platform is unlaunched. Migration 0034 applies the same current policy to existing One-Step development accounts, including retired-model accounts. No historical 40%/50% policy branch is maintained.
 
 ## Current rule values
 
@@ -11,7 +11,7 @@
 | Daily boundary                                            | 00:00 UTC                                                                                     |
 | Maximum loss allowance                                    | 4% of the trailing balance high-water reference                                               |
 | Trailing lock                                             | None                                                                                          |
-| Consistency                                               | At most 40%, inclusive                                                                        |
+| Consistency                                               | At most 35%, inclusive                                                                        |
 | Minimum trading/profitable/green days or profitable weeks | All required counts zero                                                                      |
 | Duration                                                  | 30 days; first-closed-trade clock retained                                                    |
 | Evaluation styles                                         | EA/bots, scalping, swing, overnight, weekend and copy trading allowed by captured permissions |
@@ -43,13 +43,13 @@ Settlement and final pending-order cancellation enqueue triggers. The Worker cal
 
 Captured current news policy selects Forex Factory HIGH-impact events, ±3 minutes, strike one warning and strike two breach. Runtime guards and ingestion exist, but complete fresh-calendar fail-closed coverage and production feed operation are not established. Read [risk management](../05-trading-engine/risk-management.md) before making a stronger claim.
 
-Purchased One-Step v1 retains inclusive 50% consistency. Earlier Two/Three-Step, day/week and special-rule contracts remain historical. Legacy scalping helpers do not create a new scalping cap for the current model. Evaluation `eaBotsAllowed: true` is separate from the Universal [funded snapshot](funded-rules.md), which captures `eaBotsAllowed: false`; that flag is not specified identically for every historical funded mode.
+One-Step development accounts use inclusive 35% consistency regardless of their previous version/model. Existing multi-phase storage is outside P0-BR-002. Legacy scalping helpers do not create a new scalping cap for the current model. Evaluation `eaBotsAllowed: true` is separate from the Universal [funded snapshot](funded-rules.md), which captures `eaBotsAllowed: false`.
 
 ## Sources and validation
 
 - [Shared rule definition](../../packages/shared/src/challenge-products/index.ts)
-- [0031](../../packages/database/src/migrations/0031_one_step_business_model.sql) and [0032](../../packages/database/src/migrations/0032_one_step_consistency_40.sql)
+- [Current policy migration 0034](../../packages/database/src/migrations/0034_development_business_rules.sql); earlier migrations remain unchanged for checksum integrity.
 - [Risk formulas](../../apps/engine/src/modules/risk/domain/challenge-risk.ts) and [rollover persistence](../../apps/engine/src/modules/risk/infrastructure/drizzle-challenge-risk-persistence.ts)
 - [Completion policy](../../apps/api/src/modules/challenges/domain/completion-policy.ts), [qualification policy](../../apps/api/src/modules/challenges/domain/challenge-qualification.ts), and [lifecycle persistence](../../apps/api/src/modules/challenges/infrastructure/drizzle-challenge-lifecycle.persistence.ts)
 
-Policy/unit and PostgreSQL coverage exist. Integration execution was not part of DOCS-001. Related: [funded rules](funded-rules.md), [current state](../11-roadmap/current-state.md).
+Executed P0-BR-002 validation and limitations are in the [implementation report](../10-reference/p0-br-002-implementation-report.md). Related: [funded rules](funded-rules.md), [current state](../11-roadmap/current-state.md).

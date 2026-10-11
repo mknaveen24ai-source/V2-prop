@@ -8,6 +8,7 @@ import { ChallengeCatalogRoute } from "../routes/challenge-catalog-route";
 import { ChallengeCheckoutRoute } from "../routes/challenge-checkout-route";
 import { PaymentStatusRoute } from "../routes/payment-status-route";
 import { FundedRoute } from "../routes/funded-route";
+import { PayoutsRoute } from "../routes/payouts-route";
 
 export const PRODUCT_ID = "77d335d7-2502-43e7-9df9-cba98779e63b";
 export const CHECKOUT_ID = "36000000-0000-4000-8000-00000000000a";
@@ -42,7 +43,7 @@ export const product = Object.freeze({
   currency: "USD",
   dailyLossPercent: "2.00000000",
   maxDrawdownPercent: "4.00000000",
-  consistencyPercent: "40.00000000",
+  consistencyPercent: "35.00000000",
   phaseDurationDays: 30,
   phases: [{ phase: 1, profitTargetPercent: "12.00000000" }],
   active: true,
@@ -162,6 +163,7 @@ function CommerceRoutes(): ReactElement {
       <Route path="/app/challenges/:productId/checkout" element={<ChallengeCheckoutRoute />} />
       <Route path="/app/checkouts/:checkoutId" element={<PaymentStatusRoute />} />
       <Route path="/app/funded" element={<FundedRoute />} />
+      <Route path="/app/payouts" element={<PayoutsRoute />} />
       <Route path="/login" element={<h1>Login destination</h1>} />
       <Route path="/" element={<h1 id="support">Support destination</h1>} />
     </Routes>

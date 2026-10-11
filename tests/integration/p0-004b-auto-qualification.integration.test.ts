@@ -9,7 +9,8 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 // This repository-level harness composes built applications through HTTP.
 // No application imports another application's source or reimplements qualification.
 import { loadDatabaseToolingConfig } from "../../packages/config/dist/database-tooling.js";
-import { withTransaction, type DatabaseClient } from "../../packages/database/dist/index.js";
+import type { DatabaseClient } from "../../packages/database/dist/index.js";
+import { applyMigrations } from "../../packages/database/dist/migrations/migrate.js";
 import {
   authorizeDestructiveTestDatabase,
   createIsolatedTestDatabase,
@@ -234,8 +235,8 @@ describe("P0-004B settlement, authenticated command, lifecycle, and migration ag
   async function evidence(
     account: ChallengeLifecycleResult,
     equity: string,
-    highest = "4000",
-    consistency: string | null = "40",
+    highest = "3500",
+    consistency: string | null = "35",
     total = "10000",
   ) {
     await database.client.query(
@@ -291,13 +292,13 @@ describe("P0-004B settlement, authenticated command, lifecycle, and migration ag
   };
 
   it.each([
-    ["below", "111999.99999999", "4000", "40", "NOT_ELIGIBLE"],
-    ["exact", "112000.00000000", "4000", "40", "REQUESTED"],
-    ["above", "112000.00000001", "4000", "40", "REQUESTED"],
-    ["39_99999999", "112500", "3999.999999", "39.99999999", "REQUESTED"],
-    ["40_00000001", "112500", "4000.000001", "40.00000001", "NOT_ELIGIBLE"],
+    ["below", "111999.99999999", "3500", "35", "NOT_ELIGIBLE"],
+    ["exact", "112000.00000000", "3500", "35", "REQUESTED"],
+    ["above", "112000.00000001", "3500", "35", "REQUESTED"],
+    ["34_99999999", "112500", "3499.999999", "34.99999999", "REQUESTED"],
+    ["35_00000001", "112500", "3500.000001", "35.00000001", "NOT_ELIGIBLE"],
     ["50", "112500", "5000", "50", "NOT_ELIGIBLE"],
-    ["rounded_above_40", "112500", "4000.0000001", "40.00000000", "NOT_ELIGIBLE"],
+    ["rounded_above_35", "112500", "3500.0000001", "35.00000000", "NOT_ELIGIBLE"],
   ])(
     "keeps exact equity/consistency boundary %s authoritative",
     async (label, equity, highest, consistency, expected) => {
@@ -486,14 +487,14 @@ describe("P0-004B settlement, authenticated command, lifecycle, and migration ag
     expect(await readings.progress(account.userId, account.phaseId)).toMatchObject({
       consistency: {
         currentPercent: "48.00000000",
-        requiredMaximumPercent: "40.00000000",
+        requiredMaximumPercent: "35.00000000",
         compliant: false,
       },
       completion: { eligibleForAdminReview: false },
     });
     for (const [pnl, at] of [
       ["1500", "2026-10-10T12:00:00Z"],
-      ["1500", "2026-10-11T12:00:00Z"],
+      ["3500", "2026-10-11T12:00:00Z"],
     ]) {
       const settlement = await settle(account, pnl!, new Date(at!));
       await settlement.persistence.close(settlement.input);
@@ -515,9 +516,9 @@ describe("P0-004B settlement, authenticated command, lifecycle, and migration ag
       type: "REPLAYED",
       eligibilitySnapshot: {
         startingBalance: "100000.00000000",
-        equity: "115500.00000000",
+        equity: "117500.00000000",
         requiredProfit: "12000",
-        totalNetProfit: "15500.00000000",
+        totalNetProfit: "17500.00000000",
         highestProfitableDay: "6000.00000000",
         openPositionCount: "0",
         pendingOrderCount: "0",
@@ -633,18 +634,19 @@ describe("P0-004B settlement, authenticated command, lifecycle, and migration ag
     });
   });
 
-  it("keeps purchased One-Step v1 at 50% after v2 is active", async () => {
+  it("applies 35% to existing One-Step v1 development rules", async () => {
     const account = await create("one-step-v1", await ruleFor(database.client, "ONE_STEP", 1));
     await evidence(account, "112500", "4800", "48");
     const progress = await new DrizzleChallengeReadPersistence(database.client).progress(
       account.userId,
       account.phaseId,
     );
-    expect(progress.consistency.requiredMaximumPercent).toBe("50.00000000");
-    expect(await client.evaluate(account.attemptId)).toBe("REQUESTED");
+    expect(progress.consistency.requiredMaximumPercent).toBe("35.00000000");
+    expect(await client.evaluate(account.attemptId)).toBe("NOT_ELIGIBLE");
+    expect(await state(account)).toEqual(active);
   });
 
-  it("publishes v2 catalog and resolves new-sale snapshots at 40%", async () => {
+  it("publishes v2 catalog and resolves new-sale snapshots at 35%", async () => {
     const rows = await database.client.query<{ id: string }>(
       `SELECT id FROM challenge_products WHERE status='ACTIVE' AND model_id=md5('pipzora:model:PIPZORA_ONE_STEP')::uuid ORDER BY account_size`,
       [],
@@ -655,7 +657,7 @@ describe("P0-004B settlement, authenticated command, lifecycle, and migration ag
         await new DrizzleActiveChallengeRuleResolver(database.client).current(product.id),
       ).toMatchObject({
         ruleSnapshotVersion: 2,
-        ruleSnapshot: { consistencyPercent: "40.00000000", ruleVersion: 2 },
+        ruleSnapshot: { consistencyPercent: "35.00000000", ruleVersion: 2 },
       });
       expect(
         await new DrizzleCommerceReadPersistence(database.client).getProduct(product.id),
@@ -666,7 +668,7 @@ describe("P0-004B settlement, authenticated command, lifecycle, and migration ag
     }
   });
 
-  it("upgrades a populated v1 database without rewriting any purchased One/Two/Three-Step evidence", async () => {
+  it("upgrades populated development One-Step accounts through the migration runner", async () => {
     const directory = await mkdtemp(join(tmpdir(), "p0-004b-migrations-"));
     await mkdir(join(directory, "meta"));
     const journal = JSON.parse(
@@ -688,30 +690,80 @@ describe("P0-004B settlement, authenticated command, lifecycle, and migration ag
         bought.push(
           await create(`upgrade-${type}`, await ruleFor(historical.client, type, 1), historical),
         );
+      const pulse = await historical.client.query<{
+        id: string;
+        model_id: string;
+        consistency_percent: string;
+      }>(
+        `SELECT v.id,v.model_id,v.consistency_percent::text FROM challenge_model_rule_versions v
+         JOIN challenge_models m ON m.id=v.model_id WHERE m.model_code='PIPZORA_PULSE' AND v.rule_version=1`,
+        [],
+      );
+      const retired = await create(
+        "upgrade-retired-pulse",
+        {
+          ...(await ruleFor(historical.client, "ONE_STEP", 1)),
+          ...pulse.rows[0]!,
+          model_code: "PIPZORA_PULSE",
+        },
+        historical,
+      );
+      bought.push(retired);
+      await historical.client.query(
+        "UPDATE challenge_phases SET profit_target_pct=15 WHERE id=$1",
+        [retired.phaseId],
+      );
       const capture = async () =>
         (
-          await historical!.client.query(
-            `SELECT c.model_rule_version_id,p.rule_snapshot AS phase,t.rule_snapshot AS account FROM challenges c JOIN challenge_phases p ON p.challenge_id=c.id JOIN challenge_phase_attempts a ON a.challenge_phase_id=p.id JOIN trading_accounts t ON t.id=a.trading_account_id ORDER BY c.id`,
+          await historical!.client.query<{
+            id: string;
+            challenge_type: string;
+            model_rule_version_id: string;
+            profit_target_pct: string;
+            phase: JsonObject;
+            account: JsonObject;
+            balance: string;
+            starting_balance: string;
+          }>(
+            `SELECT c.id,c.challenge_type,c.model_rule_version_id,p.profit_target_pct::text,p.rule_snapshot AS phase,t.rule_snapshot AS account,t.balance::text,t.starting_balance::text FROM challenges c JOIN challenge_phases p ON p.challenge_id=c.id JOIN challenge_phase_attempts a ON a.challenge_phase_id=p.id JOIN trading_accounts t ON t.id=a.trading_account_id ORDER BY c.id`,
             [],
           )
         ).rows;
       const before = await capture();
-      const migrationSql = await readFile(
-        join(migrationsFolder, "0032_one_step_consistency_40.sql"),
-        "utf8",
+      await applyMigrations({ database: historical.client.db, migrationsFolder });
+      const after = await capture();
+      expect(after.filter((row) => row["challenge_type"] !== "ONE_STEP")).toEqual(
+        before.filter((row) => row["challenge_type"] !== "ONE_STEP"),
       );
-      await withTransaction(historical.client.pool, (transaction) =>
-        transaction.query(migrationSql, []),
+      expect(after.map((row) => row["balance"])).toEqual(before.map((row) => row["balance"]));
+      expect(after.map((row) => row["starting_balance"])).toEqual(
+        before.map((row) => row["starting_balance"]),
       );
-      expect(await capture()).toEqual(before);
+      for (const row of after.filter((row) => row["challenge_type"] === "ONE_STEP")) {
+        expect(row).toMatchObject({
+          model_rule_version_id: (await ruleFor(historical.client)).id,
+          profit_target_pct: "12.00000000",
+          phase: {
+            consistencyPercent: "35.00000000",
+            brokerTimeZone: "UTC",
+            maxDrawdownLock: false,
+          },
+          account: { consistencyPercent: "35.00000000", businessModel: "ONE_STEP_2026_10" },
+        });
+      }
       for (const account of bought) {
         const progress = await new DrizzleChallengeReadPersistence(historical.client).progress(
           account.userId,
           account.phaseId,
         );
-        const captured = account.ruleSnapshot["consistencyPercent"];
+        const captured =
+          account.ruleSnapshot["challengeType"] === "ONE_STEP"
+            ? "35.00000000"
+            : account.ruleSnapshot["consistencyPercent"];
         expect(progress.consistency.requiredMaximumPercent).toBe(captured);
       }
+      await applyMigrations({ database: historical.client.db, migrationsFolder });
+      expect(await capture()).toEqual(after);
       const fresh = await create("upgrade-new-v2", await ruleFor(historical.client), historical);
       const linked = await historical.client.query(
         `SELECT c.model_rule_version_id,pr.minimum_trading_days,pr.profit_target_percent,rv.daily_loss_percent,rv.overall_loss_percent,p.rule_snapshot AS phase,t.rule_snapshot AS account
@@ -725,8 +777,8 @@ describe("P0-004B settlement, authenticated command, lifecycle, and migration ag
         profit_target_percent: "12.00000000",
         daily_loss_percent: "2.00000000",
         overall_loss_percent: "4.00000000",
-        phase: { ruleVersion: 2, consistencyPercent: "40.00000000" },
-        account: { ruleVersion: 2, consistencyPercent: "40.00000000" },
+        phase: { ruleVersion: 2, consistencyPercent: "35.00000000" },
+        account: { ruleVersion: 2, consistencyPercent: "35.00000000" },
       });
     } finally {
       if (historical !== undefined) {

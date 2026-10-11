@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { decimalFromString } from "@propfirm/shared/decimal";
 import {
   approvePayout,
   assertNonScalingPayoutEligible,
@@ -120,6 +121,7 @@ describe("Universal Funded payout policy", () => {
     kycStatus: "APPROVED",
     currentBalance: "5200.00000000",
     startingBalance: "5000.00000000",
+    originalFundedSize: "5000.00000000",
     requestedAmount: "100.00000000",
     openPositionCount: 0,
     pendingOrderCount: 0,
@@ -131,10 +133,13 @@ describe("Universal Funded payout policy", () => {
   } as const;
 
   it.each([
-    [0, "70.00000000"],
-    [1, "80.00000000"],
-    [2, "90.00000000"],
-    [3, "100.00000000"],
+    [0, "50.00000000"],
+    [1, "60.00000000"],
+    [2, "70.00000000"],
+    [3, "80.00000000"],
+    [4, "90.00000000"],
+    [5, "100.00000000"],
+    [6, "100.00000000"],
     [8, "100.00000000"],
   ])("uses the canonical split after %i paid payouts", (count, split) => {
     expect(universalTraderSplit(count)).toBe(split);
@@ -142,6 +147,8 @@ describe("Universal Funded payout policy", () => {
 
   it("opens exactly seven days after activation and never exposes principal", () => {
     expect(universalPayoutAvailability(facts)).toEqual({
+      minimumGrossAmount: "100.00000000",
+      minimumMet: true,
       eligibleGrossAmount: "200.00000000",
       cycleStartedAt: activatedAt.toISOString(),
       eligibleAt: now.toISOString(),
@@ -173,17 +180,17 @@ describe("Universal Funded payout policy", () => {
     expect(assertUniversalPayoutEligible(facts)).toMatchObject({
       requestedGrossAmount: "100.00000000",
       eligibleGrossAmount: "200.00000000",
-      traderNetAmount: "70.00000000",
-      firmShare: "30.00000000",
-      splitTraderPct: "70.00000000",
-      splitFirmPct: "30.00000000",
+      traderNetAmount: "50.00000000",
+      firmShare: "50.00000000",
+      splitTraderPct: "50.00000000",
+      splitFirmPct: "50.00000000",
       payoutNumber: 1,
     });
   });
 
   it.each([
     [{ now: new Date("2026-01-07T23:59:59.999Z") }, "PAYOUT_CYCLE_NOT_OPEN"],
-    [{ requestedAmount: "49.99999999" }, "PAYOUT_MINIMUM_NOT_MET"],
+    [{ requestedAmount: "99.99999999" }, "PAYOUT_MINIMUM_NOT_MET"],
     [{ requestedAmount: "200.00000001" }, "PAYOUT_AMOUNT_EXCEEDS_ELIGIBLE"],
     [{ openPositionCount: 1 }, "PAYOUT_OPEN_POSITIONS"],
     [{ pendingOrderCount: 1 }, "PAYOUT_PENDING_ORDERS"],
@@ -196,5 +203,48 @@ describe("Universal Funded payout policy", () => {
       captured = error;
     }
     expect(captured).toMatchObject({ code });
+  });
+
+  it.each([
+    ["5000", "100"],
+    ["10000", "200"],
+    ["25000", "500"],
+    ["50000", "1000"],
+    ["100000", "2000"],
+    ["200000", "4000"],
+  ])("enforces both gross minimums from original size %s", (size, minimum) => {
+    const exact = {
+      ...facts,
+      originalFundedSize: size,
+      currentBalance: decimalFromString(facts.startingBalance).plus(minimum).toFixed(8),
+      requestedAmount: minimum,
+    };
+    expect(assertUniversalPayoutEligible(exact).minimumGrossAmount).toBe(
+      decimalFromString(minimum).toFixed(8),
+    );
+    expect(() =>
+      assertUniversalPayoutEligible({
+        ...exact,
+        requestedAmount: decimalFromString(minimum).minus("0.00000001").toFixed(8),
+      }),
+    ).toThrow("Minimum gross payout");
+    expect(() =>
+      assertUniversalPayoutEligible({
+        ...exact,
+        currentBalance: decimalFromString(exact.currentBalance).minus("0.00000001").toFixed(8),
+      }),
+    ).toThrow("Minimum gross payout");
+  });
+
+  it.each([0, 1, 2, 3, 4, 5, 6, 20])("reconciles accounting after %i paid payouts", (count) => {
+    const payout = assertUniversalPayoutEligible({
+      ...facts,
+      requestedAmount: "100.00000001",
+      paidPayoutCount: count,
+      now: new Date(activatedAt.getTime() + (count + 1) * 7 * 86400000),
+    });
+    expect(decimalFromString(payout.traderNetAmount).plus(payout.firmShare).toFixed(8)).toBe(
+      payout.requestedGrossAmount,
+    );
   });
 });

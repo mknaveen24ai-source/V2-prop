@@ -8,6 +8,8 @@ DOCS-002 exact originals remain in preserved local Git at `5a1dfa07c7db5eee4e2f2
 
 Older One/Two/Three-Step catalogs and model-specific day/week/precision/idea-risk rules are historical. Migration 0020's definitions and subsequent purchased snapshots remain part of durable history. A current one-phase catalog does not justify dropping generic phase storage or rewriting old accounts.
 
+The following describes earlier development decisions; [P0-BR-002](p0-br-002-implementation-report.md) supersedes their One-Step consistency and Universal payout values for the unlaunched platform.
+
 0031 creates a separate `PIPZORA_ONE_STEP` model, retires old sale eligibility and introduces its v1 50% consistency contract. 0032 copies definitions to v2 at 40% and changes active sale-product pointers; it does not mutate v1 purchased values. Old paid orders awaiting fulfillment remain purchased contracts. Exact `model_rule_version_id` joins replace the old misleading “current active rule” language.
 
 Legacy fixed consistency/scalping helper percentages and holding-duration categories may still exist for historical policies. They must not be applied to current One-Step permissions. Current evaluation target authority is settled equity/flatness plus net-profit consistency/provenance; the earlier realized-target-only checkpoint is superseded.

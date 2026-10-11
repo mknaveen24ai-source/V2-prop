@@ -15,10 +15,10 @@ Current new sales: `PIPZORA_ONE_STEP` v2, exactly six base-price tiers. The exac
 | $200,000 | $400 |
 
 12% profit target, 2% daily DD from the captured closed-balance reference at 00:00 UTC;
-4% TRAILING maximum DD with NO LOCK; 40% consistency completion gate for new v2 sales.
+4% TRAILING maximum DD with NO LOCK; 35% consistency completion gate for all development One-Step accounts.
 
-Target alone does not pass an account: settled equity, exact purchased consistency, flat positions/working orders, terminal-breach/deadline guards and Admin review apply. Purchased v1 retains 50%; historical multi-phase/funded contracts retain their captured rules.
+Target alone does not pass an account: settled equity, exact consistency, flat positions/working orders, terminal-breach/deadline guards and Admin review apply. Above 35% blocks qualification and leaves the account ACTIVE and tradable. Universal payout tiers are 50%, 60%, 70%, 80%, 90%, then 100%, advancing only on PAID; minimum eligible/requested gross is 2% of original funded size.
 
-Source: [shared catalog](../packages/shared/src/challenge-products/index.ts), [0031](../packages/database/src/migrations/0031_one_step_business_model.sql), [0032](../packages/database/src/migrations/0032_one_step_consistency_40.sql), [completion policy](../apps/api/src/modules/challenges/domain/completion-policy.ts).
+Source: [shared catalog](../packages/shared/src/challenge-products/index.ts), [0034](../packages/database/src/migrations/0034_development_business_rules.sql), [completion policy](../apps/api/src/modules/challenges/domain/completion-policy.ts), [P0-BR-002 report](10-reference/p0-br-002-implementation-report.md).
 
 Old policy/draft/permission/funded details were consolidated in the canonical documents and [historical notes](10-reference/historical-design-notes.md). Source/runtime/production status and limitations remain explicit there. Do not delete this path without separately authorized updates to its callers.

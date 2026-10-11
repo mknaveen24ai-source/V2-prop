@@ -1,5 +1,7 @@
 # Local setup
 
+P0-BR-002 uses one current policy for the unlaunched development platform. Run the normal incremental migration command with `APP_ENV=local`, `MIGRATION_MODE=apply` and `MIGRATION_DEPLOYMENT_CONTEXT=local`. Migration 0034 updates current/existing One-Step development rules to 35%, including retired One-Step accounts, and aligns Universal payout snapshots. It does not reset the database or rewrite balances, executions, payments or ledger entries. Fresh databases apply migrations 0000-0034 in journal order. See the [implementation report](../10-reference/p0-br-002-implementation-report.md).
+
 **Status:** commands verified against manifests and configuration source. DOCS-001 did not install dependencies, start services or apply migrations.
 
 ## Prerequisites

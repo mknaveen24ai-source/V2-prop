@@ -7,6 +7,7 @@ import {
   type IsolatedTestDatabase,
 } from "@propfirm/database/test-utils";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { decimalFromString } from "@propfirm/shared/decimal";
 import { DrizzleUniversalFundedService } from "../../funded/infrastructure/index.js";
 import { DrizzleUniversalPayoutService } from "./drizzle-universal-payout-service.js";
 
@@ -111,11 +112,15 @@ describe("Day 55 Universal Funded payout persistence", () => {
     }
   });
 
-  function request(idempotencyKey: string, requestedAt = FIRST_REQUEST_AT) {
+  function request(
+    idempotencyKey: string,
+    requestedAt = FIRST_REQUEST_AT,
+    requestedAmount = "100.00000000",
+  ) {
     return payouts.request({
       userId: USER_ID,
       fundedAccountId,
-      requestedAmount: "100.00000000",
+      requestedAmount,
       destination: {
         asset: "USDT",
         network: "TRON_TRC20",
@@ -173,9 +178,9 @@ describe("Day 55 Universal Funded payout persistence", () => {
     expect(replay.id).toBe(first.id);
     expect(first).toMatchObject({
       status: "REQUESTED",
-      splitTraderPct: "70.00000000",
-      traderNetAmount: "70.00000000",
-      firmShare: "30.00000000",
+      splitTraderPct: "50.00000000",
+      traderNetAmount: "50.00000000",
+      firmShare: "50.00000000",
     });
     const paid = await pay(first, new Date("2026-09-16T09:00:00.000Z"));
     expect(paid.status).toBe("PAID");
@@ -238,13 +243,119 @@ describe("Day 55 Universal Funded payout persistence", () => {
       cycleOpen: true,
       cycleStartedAt: "2026-09-08T09:00:00.000Z",
       eligibleAt: "2026-09-15T09:00:00.000Z",
-      nextTraderSplitPct: "80.00000000",
+      nextTraderSplitPct: "60.00000000",
     });
     const second = await request("payout-request-2", new Date("2026-09-16T09:00:00.000Z"));
     expect(second).toMatchObject({
-      splitTraderPct: "80.00000000",
-      traderNetAmount: "80.00000000",
-      firmShare: "20.00000000",
+      splitTraderPct: "60.00000000",
+      traderNetAmount: "60.00000000",
+      firmShare: "40.00000000",
     });
+  });
+
+  it("enforces all six original-size minimums under the account lock", async () => {
+    const active = (await payouts.listForTrader(USER_ID)).find(
+      (payout) => payout.status === "REQUESTED",
+    )!;
+    await payouts.transition({
+      payoutId: active.id,
+      expectedVersion: BigInt(active.version),
+      adminId: ADMIN_ID,
+      action: "CANCEL",
+      reason: "Minimum boundary test",
+      at: FIRST_REQUEST_AT,
+    });
+    const now = new Date("2026-11-01T00:00:00Z");
+    for (const [size, minimum] of [
+      ["5000", "100"],
+      ["10000", "200"],
+      ["25000", "500"],
+      ["50000", "1000"],
+      ["100000", "2000"],
+      ["200000", "4000"],
+    ] as const) {
+      await database.client.query(
+        "UPDATE funded_accounts SET original_funded_size=$2 WHERE id=$1",
+        [fundedAccountId, size],
+      );
+      // Deliberately keep trading principal at 5K: the minimum must use original funded size.
+      await database.client.query(
+        "UPDATE trading_accounts SET balance=$2,equity_snapshot=$2 WHERE id=$1",
+        [tradingAccountId, decimalFromString("5000").plus(minimum).toFixed(8)],
+      );
+      const eligible = await payouts.eligibility(USER_ID, fundedAccountId, now);
+      expect(eligible.minimumGrossAmount).toBe(decimalFromString(minimum).toFixed(8));
+      expect(eligible.minimumMet).toBe(true);
+      await expect(
+        request(`below-${size}`, now, decimalFromString(minimum).minus("0.00000001").toFixed(8)),
+      ).rejects.toThrow("Minimum gross payout");
+      const exact = await request(`exact-${size}`, now, decimalFromString(minimum).toFixed(8));
+      expect(exact.eligibility["minimumGrossAmount"]).toBe(eligible.minimumGrossAmount);
+      await payouts.transition({
+        payoutId: exact.id,
+        expectedVersion: BigInt(exact.version),
+        adminId: ADMIN_ID,
+        action: "CANCEL",
+        reason: "Minimum boundary test",
+        at: now,
+      });
+      await database.client.query(
+        "UPDATE trading_accounts SET balance=balance-0.00000001,equity_snapshot=balance-0.00000001 WHERE id=$1",
+        [tradingAccountId],
+      );
+      expect((await payouts.eligibility(USER_ID, fundedAccountId, now)).minimumMet).toBe(false);
+      await expect(request(`profit-below-${size}`, now, minimum)).rejects.toThrow(
+        "Minimum gross payout",
+      );
+    }
+    await database.client.query(
+      "UPDATE funded_accounts SET original_funded_size=5000 WHERE id=$1",
+      [fundedAccountId],
+    );
+    await database.client.query(
+      "UPDATE trading_accounts SET balance=6000,equity_snapshot=6000 WHERE id=$1",
+      [tradingAccountId],
+    );
+  });
+
+  it("protects concurrent requests, advances six PAID tiers, and preserves static risk", async () => {
+    const now = new Date("2026-11-01T00:00:00Z");
+    const competing = await Promise.allSettled([
+      request("competing-a", now),
+      request("competing-b", now),
+    ]);
+    expect(competing.filter((result) => result.status === "fulfilled")).toHaveLength(1);
+    expect(competing.filter((result) => result.status === "rejected")).toHaveLength(1);
+    const first = competing.find((result) => result.status === "fulfilled");
+    if (first?.status !== "fulfilled") throw new Error("Expected one successful request");
+    let current = first.value;
+    for (const split of ["60", "70", "80", "90", "100", "100"]) {
+      expect(current.splitTraderPct).toBe(decimalFromString(split).toFixed(8));
+      const beforePaid = await payouts.eligibility(USER_ID, fundedAccountId, now);
+      expect(beforePaid.nextTraderSplitPct).toBe(current.splitTraderPct);
+      await pay(current, now);
+      const accounting = await database.client.query<{
+        debit: string;
+        credit: string;
+        baseline: string;
+        floor: string;
+      }>(
+        `SELECT SUM(e.amount) FILTER (WHERE e.direction='DEBIT')::text AS debit,
+                SUM(e.amount) FILTER (WHERE e.direction='CREDIT')::text AS credit,
+                t.starting_balance::text AS baseline,d.current_floor::text AS floor
+         FROM ledger_entries e JOIN ledger_transactions l ON l.id=e.ledger_transaction_id
+         JOIN trading_accounts t ON t.id=$2 JOIN drawdown_states d ON d.trading_account_id=t.id
+         WHERE l.source_id=$1 GROUP BY t.starting_balance,d.current_floor`,
+        [current.id, tradingAccountId],
+      );
+      expect(accounting.rows[0]).toEqual({
+        debit: "100.00000000",
+        credit: "100.00000000",
+        baseline: "5000.00000000",
+        floor: "4900.00000000",
+      });
+      if (split !== "100" || beforePaid.paidPayoutCount < 6)
+        current = await request(`tier-${beforePaid.paidPayoutCount + 2}`, now);
+    }
   });
 });

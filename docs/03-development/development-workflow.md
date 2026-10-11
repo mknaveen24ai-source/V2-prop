@@ -1,6 +1,10 @@
 # Development, review and Git workflow
 
-**Status:** bounded repository workflow. DOCS-002 is authorized for local Markdown implementation only, left unstaged/uncommitted in its task worktree. Antigravity post-review and CTO acceptance/publication authorization remain pending.
+**Current P0-BR-002 status:** implement/test/document on synchronized local `main`, then leave all changes unstaged and uncommitted for Antigravity independent review and CTO approval. No commit, push, merge, deployment or production change is authorized. The [implementation report](../10-reference/p0-br-002-implementation-report.md) records the exact manifest, local database effects, checks and blockers. After acceptance, recheck branch/remote HEAD and stage only the explicitly approved paths; pushing main also requires authorization for any triggered deployment.
+
+## Previous DOCS-002 workflow (historical)
+
+The following sections retain the earlier documentation-only task's boundaries and delivery instructions; they do not restrict the separately authorized P0-BR-002 implementation.
 
 ## Begin and preserve work
 

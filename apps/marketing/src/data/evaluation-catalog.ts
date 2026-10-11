@@ -13,7 +13,7 @@ export const evaluationCatalog = {
     { label: "Profit target", value: "12%", description: "Evaluation objective" },
     { label: "Daily drawdown", value: "2%", description: "Closed-balance daily reference" },
     { label: "Maximum drawdown", value: "4% trailing", description: "No trailing lock" },
-    { label: "Consistency", value: "40%", description: "Inclusive completion gate" },
+    { label: "Consistency", value: "35%", description: "Inclusive completion gate" },
   ],
   tiers: [
     { accountSize: "5000", displaySize: "$5,000" },

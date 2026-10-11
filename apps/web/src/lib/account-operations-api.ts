@@ -164,6 +164,8 @@ export interface PayoutEligibility {
   readonly nextPayoutNumber: number;
   readonly nextTraderSplitPct: string;
   readonly eligibleGrossAmount: string;
+  readonly minimumGrossAmount: string;
+  readonly minimumMet: boolean;
   readonly cycleStartedAt: string;
   readonly eligibleAt: string;
   readonly cycleOpen: boolean;
@@ -182,6 +184,8 @@ function payoutEligibility(value: unknown): PayoutEligibility {
     nextPayoutNumber: integer(item, "nextPayoutNumber"),
     nextTraderSplitPct: string(item, "nextTraderSplitPct"),
     eligibleGrossAmount: string(item, "eligibleGrossAmount"),
+    minimumGrossAmount: string(item, "minimumGrossAmount"),
+    minimumMet: boolean(item, "minimumMet"),
     cycleStartedAt: string(item, "cycleStartedAt"),
     eligibleAt: string(item, "eligibleAt"),
     cycleOpen: boolean(item, "cycleOpen"),

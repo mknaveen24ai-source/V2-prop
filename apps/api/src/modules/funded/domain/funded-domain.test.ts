@@ -252,6 +252,26 @@ describe("Scaling review policy", () => {
 });
 
 describe("one-step funded snapshot", () => {
+  it("uses original funded size for payout minimum independently of the risk reference", () => {
+    expect(
+      buildFundedRuleSnapshot({
+        mode: "UNIVERSAL",
+        referenceBaseline: "5000",
+        originalFundedSize: "10000",
+      }),
+    ).toMatchObject({
+      minimumPayout: "200.00000000",
+      minimumPayoutPercent: "2.00000000",
+      payoutSplitSequence: [
+        "50.00000000",
+        "60.00000000",
+        "70.00000000",
+        "80.00000000",
+        "90.00000000",
+        "100.00000000",
+      ],
+    });
+  });
   it("enables UTC EOD daily 2% without a target, consistency or trailing maximum", () => {
     const snapshot = buildFundedRuleSnapshot({
       mode: "UNIVERSAL",

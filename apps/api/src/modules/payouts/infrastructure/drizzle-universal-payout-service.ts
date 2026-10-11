@@ -26,6 +26,7 @@ interface AuthorityRow extends QueryResultRow {
   readonly trading_account_id: string;
   readonly trading_status: string;
   readonly starting_balance: string;
+  readonly original_funded_size: string;
   readonly balance: string;
 }
 
@@ -114,7 +115,7 @@ async function authority(
     `SELECT funded.id AS funded_account_id,funded.user_id,funded.mode,
             funded.status AS funded_status,funded.activated_at,
             instance.trading_account_id,trading.status AS trading_status,
-            trading.starting_balance::text,trading.balance::text
+            trading.starting_balance::text,trading.balance::text,funded.original_funded_size::text
        FROM funded_accounts funded
        JOIN funded_account_instances instance
          ON instance.funded_account_id=funded.id AND instance.status='ACTIVE'
@@ -230,6 +231,7 @@ export class DrizzleUniversalPayoutService {
     const availability = universalPayoutAvailability({
       currentBalance: account.balance,
       startingBalance: account.starting_balance,
+      originalFundedSize: account.original_funded_size,
       activatedAt: account.activated_at,
       paidPayoutCount: paidRow?.count ?? 0,
       now,
@@ -341,6 +343,7 @@ export class DrizzleUniversalPayoutService {
         kycStatus: fact.kyc_count === 1 ? "APPROVED" : "REQUIRED",
         currentBalance: account.balance,
         startingBalance: account.starting_balance,
+        originalFundedSize: account.original_funded_size,
         requestedAmount: input.requestedAmount,
         openPositionCount: fact.open_count,
         pendingOrderCount: fact.pending_count,
@@ -674,7 +677,7 @@ export class DrizzleUniversalPayoutService {
           payout.trader_net_amount,
         ],
       );
-      if (decimalFromString(payout.firm_share).isPositive()) {
+      if (decimalFromString(payout.firm_share).greaterThan(0)) {
         await transaction.query(
           `INSERT INTO ledger_entries
              (id,ledger_transaction_id,ledger_scope,account_id,user_id,entry_type,direction,

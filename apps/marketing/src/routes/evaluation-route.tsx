@@ -33,12 +33,18 @@ export function EvaluationRoute() {
             </p>
             <p>
               <strong>Consistency:</strong> the highest profitable day's share of total realized net
-              profit must be at or below 40% at completion. Qualification also requires settled
+              profit must be at or below 35% at completion. Qualification also requires settled
               trades and no open positions or pending orders.
             </p>
             <p>
-              <strong>Versioned rules:</strong> these figures describe current One-Step v2 new
-              sales. Historical purchases keep their original purchased rules and snapshots.
+              <strong>Development policy:</strong> all development One-Step accounts use these
+              current rules. Above-limit consistency keeps the account active for further trading.
+            </p>
+            <p>
+              <strong>Universal funded payouts:</strong> trader shares progress through 50%, 60%,
+              70%, 80%, 90% and 100%, advancing only after a payout is paid. Eligible and requested
+              gross profit must each reach 2% of the original funded size. Seven-day payout cycles
+              and funded risk, KYC and review requirements apply.
             </p>
           </div>
         </div>

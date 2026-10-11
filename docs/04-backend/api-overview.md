@@ -32,6 +32,8 @@ Controllers use Zod validation and request IDs. Success envelopes commonly conta
 
 Mutations require the selected route's CSRF, ownership/permission, reason and retry-key checks. Place/close/protection commands require `Idempotency-Key`; cancellation uses its own durable order-state handling. Do not impose an invented uniform endpoint or retry shape.
 
+P0-BR-002 current catalog/snapshots/progress expose inclusive 35% One-Step consistency. Universal payout eligibility returns `minimumGrossAmount` (2% of `funded_accounts.original_funded_size`) and `minimumMet`, plus the PAID-count trader tier (50/60/70/80/90/100%). The read projection is advisory; submission rereads original funded size and enforces both eligible and requested gross minimums under the account lock. See [payouts](../07-commerce/payout-processing.md) and the [implementation report](../10-reference/p0-br-002-implementation-report.md).
+
 Internal completion, payment reconciliation, ticket consumption and free-challenge reward routes use service authentication. They are not public browser escape hatches. `POST /api/v1/internal/payments/reconcile` rejects a supplied browser `Origin` as well as invalid internal authorization. The public `POST /api/v1/webhooks/payments/plisio` instead requires the retained raw Buffer and provider signature; it has Redis rate limits. See the canonical [Plisio](../07-commerce/plisio-integration.md) and [payment security](../09-security/payment-security.md) specifications for payment routes and boundaries.
 
 ## Validation and limitations

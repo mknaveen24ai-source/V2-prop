@@ -1,5 +1,9 @@
 # Changelog and migration history
 
+## P0-BR-002 - 2026-10-11
+
+Current development One-Step consistency is 35% inclusive, with 12% target, UTC EOD 2% daily loss and 4% trailing balance drawdown without a lock. Migration 0034 aligns existing One-Step development accounts (including retired models) and snapshots without resetting balances/trades/payments/ledger records. Universal trader shares are 50/60/70/80/90/100%, advancing only on PAID, with eligible/requested gross minimum equal to 2% of original funded size. Earlier 40%/50% One-Step and Universal payout values below are dated history. Implementation remains uncommitted for independent review; see the [report](p0-br-002-implementation-report.md).
+
 This is a source/migration history, not a list of deployed releases. Date labels copied from old milestone records are historical claims, not rerun verification.
 
 ## 2026-10-11 — DOCS-002 local implementation, awaiting review

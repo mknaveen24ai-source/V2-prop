@@ -141,6 +141,7 @@ async function activate(
   const ruleSnapshot = buildFundedRuleSnapshot({
     mode: "UNIVERSAL",
     referenceBaseline: balance,
+    originalFundedSize: account.original_funded_size,
     dailyLossEnabled,
   });
   const tradingAccountId = randomUUID();

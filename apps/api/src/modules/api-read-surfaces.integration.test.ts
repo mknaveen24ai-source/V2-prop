@@ -254,7 +254,7 @@ describe("Commerce and Challenge owned read surfaces", () => {
       ruleSnapshot: {
         dailyLossPercent: "2.00000000",
         overallLossPercent: "4.00000000",
-        consistencyPercent: "40.00000000",
+        consistencyPercent: "35.00000000",
       },
     });
     const checkoutClock = { now: () => new Date("2026-10-06T01:00:00.000Z") };

@@ -22,7 +22,7 @@ Authoritative source entry points:
 
 ## Invariants
 
-- Source/purchased durable contracts are implementation authority; source presence does not prove deployment. Distinguish current v2/40% from historical v1/50%.
+- Source/purchased durable contracts are implementation authority; source presence does not prove deployment. Current P0-BR-002 development policy uses 35% across One-Step accounts and six Universal PAID-count tiers with a 2% original-funded-size gross minimum. Earlier reports are dated historical evidence.
 - Inventory before deletion, write/verify replacements before removing originals, and keep unchanged non-doc callers compatible. Protected legal/audit/operational files remain unchanged.
 
 ## Working procedure

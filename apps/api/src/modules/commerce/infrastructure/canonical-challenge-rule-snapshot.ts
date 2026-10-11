@@ -15,7 +15,7 @@ const CURRENT_CHALLENGE_RULE_SNAPSHOT = Object.freeze({
   maxDrawdownPercent: "4.00000000",
   maxDrawdownType: "TRAILING_BALANCE_REFERENCE",
   maxOpenPositions: 10,
-  consistencyPercent: "40.00000000",
+  consistencyPercent: "35.00000000",
   scalpingProfitPercentLimit: "20.00000000",
   minimumNonScalpHoldSeconds: 300,
   newsRestrictionEnabled: true,

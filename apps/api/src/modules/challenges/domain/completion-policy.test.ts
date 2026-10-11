@@ -13,11 +13,11 @@ function eligibleInput(overrides: Record<string, unknown> = {}) {
     equity: "112000",
     profitTargetPct: "12",
     totalNetProfit: "12000",
-    consistencyPct: "40",
+    consistencyPct: "35",
     openPositionCount: "0",
     pendingOrderCount: "0",
     qualification: {
-      consistencyLimitPercent: "40",
+      consistencyLimitPercent: "35",
       tradingDays: 1,
       profitableDays: 1,
       greenDays: 0,
@@ -43,7 +43,7 @@ function eligibleInput(overrides: Record<string, unknown> = {}) {
 }
 
 describe("Challenge completion policy", () => {
-  it("accepts exact equity target and exact 40 percent boundaries", () => {
+  it("accepts exact equity target and exact 35 percent boundaries", () => {
     expect(evaluateChallengeCompletion(eligibleInput()).type).toBe("ELIGIBLE");
   });
 
@@ -55,18 +55,18 @@ describe("Challenge completion policy", () => {
       expect(result.requiredProfit).toBe("12000");
     },
   );
-  it.each(["39.99999999", "40.00000000", "40.00000001", "50"])(
-    "enforces 40%% best-day consistency at %s without rounding",
+  it.each(["34.99999999", "35.00000000", "35.00000001", "50"])(
+    "enforces 35%% best-day consistency at %s without rounding",
     (consistencyPct) => {
       expect(evaluateChallengeCompletion(eligibleInput({ consistencyPct })).type).toBe(
-        consistencyPct === "40.00000001" || consistencyPct === "50" ? "NOT_ELIGIBLE" : "ELIGIBLE",
+        consistencyPct === "35.00000001" || consistencyPct === "50" ? "NOT_ELIGIBLE" : "ELIGIBLE",
       );
     },
   );
 
   it.each([
     [{ equity: "111999.99999999" }, "PROFIT_TARGET_NOT_REACHED"],
-    [{ consistencyPct: "40.00000001" }, "CONSISTENCY_NOT_COMPLIANT"],
+    [{ consistencyPct: "35.00000001" }, "CONSISTENCY_NOT_COMPLIANT"],
     [{ consistencyPct: null }, "CONSISTENCY_NOT_COMPLIANT"],
     [{ totalNetProfit: "0" }, "CONSISTENCY_NOT_COMPLIANT"],
     [{ totalNetProfit: "-1" }, "CONSISTENCY_NOT_COMPLIANT"],
@@ -115,19 +115,6 @@ describe("Challenge completion policy", () => {
     expect(completionSettlementAt([], "12000")).toBeNull();
   });
 
-  it.each(["49.99999999", "50.00000000", "50.00000001"])(
-    "retains v1's inclusive 50%% rule at %s",
-    (consistencyPct) => {
-      const result = evaluateChallengeCompletion(
-        eligibleInput({
-          consistencyPct,
-          qualification: { ...eligibleInput().qualification, consistencyLimitPercent: "50" },
-        }),
-      );
-      expect(result.type).toBe(consistencyPct === "50.00000001" ? "NOT_ELIGIBLE" : "ELIGIBLE");
-    },
-  );
-
   it("uses the model consistency threshold and never gates on scalping", () => {
     expect(
       evaluateChallengeCompletion(
@@ -147,7 +134,7 @@ describe("Challenge completion policy", () => {
   });
 
   it.each([
-    { consistencyPct: "40.00000001" },
+    { consistencyPct: "35.00000001" },
     { terminalBreachExists: true },
     { openPositionCount: "1" },
     { pendingOrderCount: "1" },

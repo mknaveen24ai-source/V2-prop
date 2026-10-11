@@ -15,7 +15,7 @@
 
 These are base prices from the [shared catalog](../../packages/shared/src/challenge-products/index.ts) and [migration 0031](../../packages/database/src/migrations/0031_one_step_business_model.sql). Backend catalog, eligible coupons, inventory, and checkout snapshots determine the actual payable amount. Marketing currently displays sizes and risk values, not a live price/stock API.
 
-One-Step v2 uses 12% target, 2% daily drawdown, 4% trailing maximum drawdown without a lock, and inclusive 40% consistency. The [evaluation rules](evaluation-rules.md) specify reference formulas and completion gates. Source duration remains 30 days from the first closed trade; do not infer unlimited evaluation duration from the zero minimum-day counts.
+One-Step v2 uses 12% target, 2% daily drawdown, 4% trailing maximum drawdown without a lock, and inclusive 35% consistency. The [evaluation rules](evaluation-rules.md) specify reference formulas and completion gates. Source duration remains 30 days from the first closed trade; do not infer unlimited evaluation duration from the zero minimum-day counts.
 
 ## Commercial separation
 
@@ -27,6 +27,6 @@ Coupon applicability and affiliate attribution/rate policies exist. A full affil
 
 ## Historical purchases and limitations
 
-Migration 0031 retired sale eligibility for earlier models while retaining their rows and data. Migration 0032 added One-Step v2 instead of rewriting purchased v1. The purchased `model_rule_version_id` and order item snapshot must remain authoritative, including paid orders awaiting provisioning.
+The platform is unlaunched. P0-BR-002 applies current One-Step rules to existing development accounts and fulfillment snapshots through [migration 0034](../../packages/database/src/migrations/0034_development_business_rules.sql). Earlier migration files retain their checksums; no historical 40%/50% compatibility branch is added. Balances, trades, payments and ledger records are preserved.
 
 Validate prices and metadata through [catalog](../07-commerce/product-catalog.md) and [checkout](../07-commerce/checkout-bundles.md) coverage. DOCS-001 performed no real purchase or payout. See [no-refund behavior](../07-commerce/no-refund-policy.md) and [historical notes](../10-reference/historical-design-notes.md).

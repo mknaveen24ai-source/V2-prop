@@ -176,6 +176,9 @@ export function PayoutsRoute() {
   const selected = accounts.find((account) => account.fundedAccountId === fundedAccountId);
   const canRequest =
     eligibility !== null &&
+    eligibility.fundedAccountId === fundedAccountId &&
+    !eligibilityLoading &&
+    eligibility.minimumMet &&
     eligibility.cycleOpen &&
     eligibility.kycApproved &&
     !eligibility.hasActivePayout &&
@@ -294,9 +297,11 @@ export function PayoutsRoute() {
                           ? "An active payout already exists for this account."
                           : eligibility.openPositionCount > 0 || eligibility.pendingOrderCount > 0
                             ? "Close positions and remove pending orders before requesting."
-                            : !eligibility.cycleOpen
-                              ? `The next cycle opens ${date(eligibility.eligibleAt)}.`
-                              : "This account is not currently eligible."}
+                            : !eligibility.minimumMet
+                              ? `Eligible gross profit must reach ${formatCurrencyForDisplay(eligibility.minimumGrossAmount, "USD")}.`
+                              : !eligibility.cycleOpen
+                                ? `The next cycle opens ${date(eligibility.eligibleAt)}.`
+                                : "This account is not currently eligible."}
                       </AlertDescription>
                     </Alert>
                   ) : null}
@@ -366,11 +371,13 @@ export function PayoutsRoute() {
                         required
                         inputMode="decimal"
                         pattern="(?:0|[1-9][0-9]*)\.[0-9]{8}"
-                        placeholder="50.00000000"
+                        placeholder={eligibility?.minimumGrossAmount}
                         disabled={!canRequest}
                       />
                       <FieldDescription>
-                        Minimum 50.00000000 USD. No cap or safety buffer.
+                        {eligibility === null
+                          ? "Minimum gross payout: 2% of original funded size."
+                          : `Minimum gross payout: ${formatCurrencyForDisplay(eligibility.minimumGrossAmount, "USD")} (2% of original funded size).`}
                       </FieldDescription>
                     </Field>
                     <Field>

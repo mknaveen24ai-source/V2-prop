@@ -1,6 +1,6 @@
 # Database and migrations
 
-**Status:** PostgreSQL with Drizzle schemas and checked-in SQL migrations. At DOCS-002 base `5a1dfa07c7db5eee4e2f29d2f1410cbfa389f187` there are 113 `pgTable` definitions and 34 SQL migrations, 0000 through 0033. [Local Compose](../../docker-compose.yml) and [CI](../../.github/workflows/ci.yml) independently specify PostgreSQL **17-alpine** and Redis **7-alpine**. No production database version or deployed schema was verified.
+**Status:** PostgreSQL with Drizzle schemas and checked-in SQL migrations. P0-BR-002 retains 113 `pgTable` definitions and has 35 SQL migrations, 0000 through 0034. [Local Compose](../../docker-compose.yml) and [CI](../../.github/workflows/ci.yml) independently specify PostgreSQL **17-alpine** and Redis **7-alpine**. No production database version or deployed schema was verified.
 
 ## Schema map
 
@@ -30,9 +30,11 @@ Uniqueness/check constraints restrict identity and valid values. Signature, exac
 
 ## Migration history and historical contracts
 
-[Migration 0031](../../packages/database/src/migrations/0031_one_step_business_model.sql) creates a separate current model and retires sale eligibility, preserving old rows. [0032](../../packages/database/src/migrations/0032_one_step_consistency_40.sql) supersedes One-Step v1 for new sales and creates v2 with 40%, copying phase values. Purchased v1 remains 50%. [0033](../../packages/database/src/migrations/0033_system_close_provenance.sql) adds constrained nullable close provenance without inventing historical reasons.
+[Migration 0031](../../packages/database/src/migrations/0031_one_step_business_model.sql) creates a separate current model and retires sale eligibility, preserving old rows. [0032](../../packages/database/src/migrations/0032_one_step_consistency_40.sql) supersedes One-Step v1 for new sales and creates v2 with 40%, copying phase values. These are previous development-policy decisions, superseded by 0034. [0033](../../packages/database/src/migrations/0033_system_close_provenance.sql) adds constrained nullable close provenance without inventing historical reasons.
 
-Generic multi-phase schema, scaling, resets, refunds and old provider identities may remain for compatibility even when new-sale flows no longer select them. Never delete a table because a new catalog has one phase.
+[Migration 0034](../../packages/database/src/migrations/0034_development_business_rules.sql) updates existing One-Step rule rows to 35%, links all One-Step development challenges to current rules, aligns phase/trading/fulfillment snapshots and target/drawdown configuration, and updates Universal funded split/minimum snapshots. It creates no persistent table, new rule version, historical reader or financial backfill. Balances, executions, payments and ledger entries are not rewritten. Fresh initialization and populated upgrade use the same migration runner.
+
+Generic multi-phase schema, scaling, resets, refunds and old provider identities remain outside this policy task. Never delete a table because a new catalog has one phase.
 
 ## Tooling and validation
 

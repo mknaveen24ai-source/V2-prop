@@ -1,6 +1,10 @@
 import type { JsonObject } from "@propfirm/contracts/api";
 import { decimalFromString, type DecimalValue } from "@propfirm/shared/decimal";
 import { fundedError, type FundedMode } from "./funded-domain.js";
+import {
+  UNIVERSAL_TRADER_SPLITS,
+  universalMinimumGrossPayout,
+} from "../../payouts/domain/payout-policy.js";
 
 const DECIMAL_SCALE = 8;
 const ROUND_HALF_UP = 4;
@@ -59,6 +63,7 @@ export interface FundedRuleSnapshotFacts {
   readonly mode: FundedMode;
   readonly referenceBaseline: string;
   readonly currentScaleLevel?: number;
+  readonly originalFundedSize?: string;
   readonly dailyLossEnabled?: boolean;
 }
 
@@ -88,12 +93,11 @@ export function buildFundedRuleSnapshot(facts: FundedRuleSnapshotFacts): JsonObj
       ...(facts.mode === "UNIVERSAL"
         ? {
             payoutSchedule: "ROLLING_7_DAY",
-            payoutSplitSequence: Object.freeze([
-              "70.00000000",
-              "80.00000000",
-              "90.00000000",
-              "100.00000000",
-            ]),
+            payoutSplitSequence: Object.freeze([...UNIVERSAL_TRADER_SPLITS]),
+            minimumPayoutPercent: "2.00000000",
+            minimumPayout: universalMinimumGrossPayout(
+              facts.originalFundedSize ?? referenceBaseline,
+            ),
             inactivityDays: 30,
             eaBotsAllowed: false,
             overnightAllowed: true,
@@ -109,8 +113,8 @@ export function buildFundedRuleSnapshot(facts: FundedRuleSnapshotFacts): JsonObj
         : {
             profitSplitTraderPct: "100.00000000",
             profitSplitFirmPct: "0.00000000",
+            minimumPayout: "50.00000000",
           }),
-      minimumPayout: "50.00000000",
     });
   }
 

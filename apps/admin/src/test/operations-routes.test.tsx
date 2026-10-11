@@ -52,7 +52,7 @@ describe("PIPZORA admin operations", () => {
                 effectiveAt: timestamp,
                 dailyLossPercent: "2.00000000",
                 overallLossPercent: "4.00000000",
-                consistencyPercent: "40.00000000",
+                consistencyPercent: "35.00000000",
                 durationDays: null,
                 journeyMinimumTradingDays: 0,
                 maximumOpenPositions: null,
@@ -97,7 +97,7 @@ describe("PIPZORA admin operations", () => {
     expect(await screen.findByRole("heading", { name: "Pipzora One-Step" })).toBeInTheDocument();
     expect(screen.getByLabelText("Daily loss %")).toHaveValue("2.00000000");
     expect(screen.getByLabelText("Overall loss %")).toHaveValue("4.00000000");
-    expect(screen.getByLabelText("Consistency % (blank if none)")).toHaveValue("40.00000000");
+    expect(screen.getByLabelText("Consistency % (blank if none)")).toHaveValue("35.00000000");
     expect(screen.getByLabelText("Daily loss %")).toBeDisabled();
     expect(screen.getByRole("button", { name: "Publish version 3" })).toBeDisabled();
     fireEvent.submit(screen.getByLabelText("Daily loss %").closest("form")!);

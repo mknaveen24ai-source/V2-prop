@@ -422,22 +422,17 @@ describe("authenticated trader dashboard", () => {
     expect(screen.getAllByText("900,719,925,474,099,312,345.12").length).toBeGreaterThan(0);
   });
 
-  it.each(["50.00000000", "40.00000000"])(
-    "displays the purchased One-Step consistency limit %s",
-    async (limit) => {
-      const summary = challengeSummary(CHALLENGE_A, "1S1P001042", { model: "ONE_STEP" });
-      const detail = challengeDetail(summary);
-      detail.progressSummary.consistency.requiredMaximumPercent = limit;
-      installFetch({
-        "/api/v1/challenges": success([summary]),
-        [`/api/v1/challenges/${CHALLENGE_A}`]: success(detail),
-      });
-      renderDashboard();
-      expect(
-        await screen.findByText(`Maximum ${limit === "50.00000000" ? "50" : "40"}% · Compliant`),
-      ).toBeVisible();
-    },
-  );
+  it.each(["35.00000000"])("displays the current One-Step consistency limit %s", async (limit) => {
+    const summary = challengeSummary(CHALLENGE_A, "1S1P001042", { model: "ONE_STEP" });
+    const detail = challengeDetail(summary);
+    detail.progressSummary.consistency.requiredMaximumPercent = limit;
+    installFetch({
+      "/api/v1/challenges": success([summary]),
+      [`/api/v1/challenges/${CHALLENGE_A}`]: success(detail),
+    });
+    renderDashboard();
+    expect(await screen.findByText("Maximum 35% · Compliant")).toBeVisible();
+  });
 
   it("retains dashboard content across Midnight Platinum and Obsidian Mint themes", async () => {
     const user = userEvent.setup();

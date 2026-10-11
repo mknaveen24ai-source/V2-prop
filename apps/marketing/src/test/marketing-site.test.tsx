@@ -155,19 +155,25 @@ describe("evaluation and claim safety", () => {
     for (const tier of tiers) {
       const area = within(tier);
       expect(area.getByText("Pre-launch")).toBeInTheDocument();
-      for (const value of ["12%", "2%", "4% trailing", "40%"])
+      for (const value of ["12%", "2%", "4% trailing", "35%"])
         expect(area.getByText(value)).toBeInTheDocument();
       expect(area.getByRole("link")).toHaveAttribute("href", EARLY_ACCESS_URL);
     }
     expect(evaluationCatalog.ruleVersion).toBe(2);
     expect(
-      screen.getByText(/Historical purchases keep their original purchased rules/),
+      screen.getByText(/all development One-Step accounts use these current rules/),
     ).toBeInTheDocument();
     expect(
       screen.getByText(/Day-boundary rollover behavior still requires launch verification/),
     ).toBeInTheDocument();
     expect(screen.getByText("No trailing lock")).toBeInTheDocument();
-    expect(screen.queryByText(/two.step|three.step|50%/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/two.step|three.step/i)).not.toBeInTheDocument();
+    expect(
+      screen.getByText(/trader shares progress through 50%, 60%, 70%, 80%, 90% and 100%/),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(/gross profit must each reach 2% of the original funded size/),
+    ).toBeInTheDocument();
   });
 
   it("clearly labels the conceptual platform preview without fabricated trading data", () => {

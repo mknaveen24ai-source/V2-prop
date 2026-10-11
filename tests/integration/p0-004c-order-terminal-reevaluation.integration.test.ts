@@ -438,10 +438,10 @@ describe("P0-004C order terminalization, worker delivery, and qualification agai
   );
 
   it.each([
-    [1, "50.00000000", "REQUESTED"],
-    [2, "40.00000000", "NOT_ELIGIBLE"],
+    [1, "35.00000000", "NOT_ELIGIBLE"],
+    [2, "35.00000000", "NOT_ELIGIBLE"],
   ] as const)(
-    "uses purchased One-Step v%s authority for 45%% consistency",
+    "uses the current development policy for One-Step v%s at 45%% consistency",
     async (version, limit, result) => {
       const account = await create(`purchased-v${version.toString()}`, version);
       await evidence(account, "112500", "5625", "45");
@@ -457,8 +457,8 @@ describe("P0-004C order terminalization, worker delivery, and qualification agai
           .filter((delivery) => delivery.attemptId === account.attemptId)
           .map((delivery) => delivery.result),
       ).toEqual([result]);
-      expect(await state(account)).toEqual(version === 1 ? reviewed : active);
-      if (version === 2) await blockedBy(account, "CONSISTENCY_NOT_COMPLIANT");
+      expect(await state(account)).toEqual(active);
+      await blockedBy(account, "CONSISTENCY_NOT_COMPLIANT");
     },
   );
 

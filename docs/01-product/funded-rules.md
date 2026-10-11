@@ -16,9 +16,9 @@ New passed current evaluations use `UNIVERSAL` mode after approved KYC and an au
 | Overnight / weekend holding                               | Allowed by snapshot policy                      |
 | Paid resets                                               | Disallowed                                      |
 | Inactivity                                                | 30 days without a fully closed trade            |
-| Minimum gross payout                                      | $50                                             |
+| Minimum eligible and requested gross payout               | 2% of authoritative original funded size        |
 | Payout timing                                             | Activation-anchored 7-day cycles                |
-| Trader split                                              | 70%, 80%, 90%, then 100%                        |
+| Trader split                                              | 50%, 60%, 70%, 80%, 90%, then 100%              |
 
 These permission settings are policy metadata; enforcement against all external trading behaviors is not proven by their presence.
 
@@ -36,10 +36,10 @@ Activation starts an inactivity deadline. A fully closed funded position refresh
 
 Payout tier and clock are computed per funded account from its PAID payout count. For activation time `A` and count `n`, next eligibility time is `A + (n + 1) × 7 days`. It is not seven days from the actual last transfer date. Gross eligible profit is positive settled balance minus original starting balance.
 
-Approved KYC, ACTIVE funded status, flat positions/orders, no active payout, password re-entry, minimum amount and eligible-profit limits also apply. Both eligible gross profit and requested gross amount must reach $50; there is no separate $50 net-transfer minimum in this policy. At the first 70% tier, an eligible $50 gross request snapshots $35 trader net and $15 firm share. Payout submission locks funding and active trading. See [payout processing](../07-commerce/payout-processing.md) for mode selection, exact transitions and monetary settlement.
+Approved KYC, ACTIVE funded status, flat positions/orders, no active payout, password re-entry, minimum amount and eligible-profit limits also apply. Both eligible gross profit and requested gross amount must reach `funded_accounts.original_funded_size × 0.02`. For $5K/$10K/$25K/$50K/$100K/$200K accounts, minimums are $100/$200/$500/$1,000/$2,000/$4,000. The first $100 gross payout on a $5K account yields $50 trader net and $50 firm share. The sixth and every later payout use 100% trader share. Only PAID payouts advance tiers; requests, approvals, cancellations and rejections do not. Payout submission locks funding and active trading. See [payout processing](../07-commerce/payout-processing.md).
 
 ## Sources and validation
 
 Read [snapshot/static-risk policy](../../apps/api/src/modules/funded/domain/funded-static-risk-policy.ts), [universal funded service](../../apps/api/src/modules/funded/infrastructure/drizzle-universal-funded-service.ts), [funded risk persistence](../../apps/engine/src/modules/risk/infrastructure/drizzle-funded-static-risk-persistence.ts), [inactivity Worker](../../apps/worker/src/funded-inactivity.ts), and [payout policy](../../apps/api/src/modules/payouts/domain/payout-policy.ts).
 
-Funded and universal payout PostgreSQL tests exist; DOCS-001 did not run them. Related: [evaluation rules](evaluation-rules.md), [historical notes](../10-reference/historical-design-notes.md).
+Executed P0-BR-002 checks are in the [implementation report](../10-reference/p0-br-002-implementation-report.md). Related: [evaluation rules](evaluation-rules.md), [historical notes](../10-reference/historical-design-notes.md).

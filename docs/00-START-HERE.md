@@ -38,7 +38,7 @@ Executed DOCS-002 results are recorded only in its handoff report. Earlier repor
 
 Source, purchased rule versions, immutable purchase snapshots, and durable database evidence define implemented behavior. These docs explain that behavior. Report any conflict with an approved business requirement; documentation must never silently authorize a code or historical-contract change.
 
-New sales use One-Step v2 with 40% consistency. Purchased One-Step v1 keeps 50%; earlier multi-phase contracts keep their purchased rules. Financial calculations stay in deterministic backend services using Decimal and PostgreSQL NUMERIC. Browser number conversion is limited to visual chart coordinates.
+P0-BR-002 uses inclusive 35% consistency for current and existing One-Step development accounts. Universal payouts use six PAID-count tiers (50/60/70/80/90/100%) and a 2% original-funded-size gross minimum. See the [implementation report](10-reference/p0-br-002-implementation-report.md). Financial calculations stay in deterministic backend services using Decimal and PostgreSQL NUMERIC. Browser number conversion is limited to visual chart coordinates.
 
 The protected [third-party notices](../THIRD_PARTY_NOTICES.md), [release audit](../PropFirm-V2-Release-CI-Test-Reliability-Audit.docx), and [same-origin deployment guide](../deploy/SAME-ORIGIN-API.md) remain unchanged. The two old marketing-referenced paths are compatibility records, not competing specifications.
 

@@ -33,7 +33,7 @@ const product = {
   },
   dailyLossPercent: "2.00000000",
   overallLossPercent: "4.00000000",
-  consistencyPercent: "40.00000000",
+  consistencyPercent: "35.00000000",
   durationDays: 30,
   journeyMinimumTradingDays: 0,
   qualification: {
@@ -199,7 +199,7 @@ describe("public landing", () => {
     expect(screen.getByText("10-minute checkout hold.")).toBeVisible();
     expect(screen.getByText("2%", { selector: "dd" })).toBeVisible();
     expect(screen.getByText("4% trailing · no lock", { selector: "dd" })).toBeVisible();
-    expect(screen.getByText("≤ 40%", { selector: "dd" })).toBeVisible();
+    expect(screen.getByText("≤ 35%", { selector: "dd" })).toBeVisible();
     expect(screen.getAllByText("30 days")).toHaveLength(2);
     expect(screen.getAllByText("12%")).toHaveLength(1);
     expect(screen.getByText("Day-count gate")).toBeVisible();
@@ -218,7 +218,7 @@ describe("public landing", () => {
     );
   });
 
-  it("shows the single 12% evaluation and 40% consistency threshold", async () => {
+  it("shows the single 12% evaluation and 35% consistency threshold", async () => {
     vi.stubGlobal(
       "fetch",
       vi.fn<typeof fetch>().mockResolvedValue(jsonResponse({ data: [product] })),
@@ -226,7 +226,7 @@ describe("public landing", () => {
     renderLanding();
     const heading = await screen.findByRole("heading", { name: "Pipzora One-Step" });
     const card = within(heading.closest('[data-slot="card"]') as HTMLElement);
-    expect(card.getByText("≤ 40%", { selector: "dd" })).toBeVisible();
+    expect(card.getByText("≤ 35%", { selector: "dd" })).toBeVisible();
     expect(card.getByText("12%")).toBeVisible();
     expect(card.queryByText(/Phase [23]/)).not.toBeInTheDocument();
   });

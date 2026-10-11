@@ -4,7 +4,7 @@ This path remains for the unchanged marketing catalog source reference. Current 
 
 **IMPLEMENTED in source:** settlement and final pending-order cancellation emit transactional triggers; the Worker calls the authenticated internal completion API, which locks/rereads exact purchased rules, durable settled equity/profit, flatness, breach and deadline evidence. It creates one frozen review request, locks trading and enters PENDING_ADMIN_REVIEW when all gates pass. It does not automatically approve funding.
 
-New One-Step v2 uses inclusive 40% consistency from migration 0032; purchased v1 stays 50%. Exact target/consistency decisions must not use rounded UI telemetry. Above-limit accounts stay active for continued trading. Unresolved deadline/breach ties retain explicit handling.
+P0-BR-002 and migration 0034 replace the earlier development policy with inclusive 35% consistency for all One-Step development accounts. Exact target/consistency decisions must not use rounded UI telemetry. Above-limit accounts stay active for continued trading. Unresolved deadline/breach ties retain explicit handling. See the [current implementation report](10-reference/p0-br-002-implementation-report.md).
 
 Sources: [completion policy](../apps/api/src/modules/challenges/domain/completion-policy.ts), [lifecycle persistence](../apps/api/src/modules/challenges/infrastructure/drizzle-challenge-lifecycle.persistence.ts), [completion Worker](../apps/worker/src/challenge-completion-worker.ts), [integration harness](../tests/integration/p0-004b-auto-qualification.integration.test.ts).
 

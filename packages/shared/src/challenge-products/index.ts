@@ -139,7 +139,7 @@ function model(input: ModelInput): PipzoraModelRule {
   });
 }
 
-/** New sales only. Historical rules remain in their original database model rows. */
+/** Current development policy; existing One-Step accounts adopt the same rules. */
 export const PIPZORA_MODELS: readonly PipzoraModelRule[] = Object.freeze([
   model({
     id: "PIPZORA_ONE_STEP",
@@ -148,7 +148,7 @@ export const PIPZORA_MODELS: readonly PipzoraModelRule[] = Object.freeze([
     type: "ONE_STEP",
     daily: "2.00000000",
     overall: "4.00000000",
-    consistency: "40.00000000",
+    consistency: "35.00000000",
     duration: 30,
     phases: [{ target: "12.00000000" }],
   }),
@@ -180,7 +180,7 @@ export function validatePipzoraCatalogue(
     value.phases[0]?.profitTargetPercent !== "12.00000000" ||
     value.dailyLossPercent !== "2.00000000" ||
     value.overallLossPercent !== "4.00000000" ||
-    value.consistencyPercent !== "40.00000000"
+    value.consistencyPercent !== "35.00000000"
   ) {
     throw new RangeError("One-step business rules are invalid");
   }

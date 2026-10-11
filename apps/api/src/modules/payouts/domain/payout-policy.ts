@@ -17,9 +17,11 @@ export const NON_SCALING_MINIMUM_PAYOUT = "50.00000000";
 export const NON_SCALING_TRADER_SPLIT = "100.00000000";
 export const NON_SCALING_FIRM_SPLIT = "0.00000000";
 export const NON_SCALING_COOLDOWN = null;
-export const UNIVERSAL_PAYOUT_MINIMUM = "50.00000000";
+export const UNIVERSAL_PAYOUT_MINIMUM_PERCENT = "2.00000000";
 export const UNIVERSAL_PAYOUT_CYCLE_DAYS = 7;
 export const UNIVERSAL_TRADER_SPLITS = [
+  "50.00000000",
+  "60.00000000",
   "70.00000000",
   "80.00000000",
   "90.00000000",
@@ -160,6 +162,7 @@ export interface UniversalPayoutFacts {
   readonly kycStatus: string;
   readonly currentBalance: string;
   readonly startingBalance: string;
+  readonly originalFundedSize: string;
   readonly requestedAmount: string;
   readonly openPositionCount: number;
   readonly pendingOrderCount: number;
@@ -173,6 +176,7 @@ export interface UniversalPayoutFacts {
 export interface UniversalPayoutEligibility {
   readonly requestedGrossAmount: string;
   readonly eligibleGrossAmount: string;
+  readonly minimumGrossAmount: string;
   readonly traderNetAmount: string;
   readonly firmShare: string;
   readonly splitTraderPct: string;
@@ -187,12 +191,24 @@ export function universalTraderSplit(paidPayoutCount: number): string {
   if (!Number.isSafeInteger(paidPayoutCount) || paidPayoutCount < 0) {
     throw payoutError("PAYOUT_TIER_INVALID", "Paid payout count is invalid");
   }
-  return UNIVERSAL_TRADER_SPLITS[Math.min(paidPayoutCount, 3)] ?? "100.00000000";
+  return (
+    UNIVERSAL_TRADER_SPLITS[Math.min(paidPayoutCount, UNIVERSAL_TRADER_SPLITS.length - 1)] ??
+    "100.00000000"
+  );
+}
+
+export function universalMinimumGrossPayout(originalFundedSize: string): string {
+  const original = decimalFromString(originalFundedSize);
+  if (!original.greaterThan(0)) {
+    throw payoutError("PAYOUT_AMOUNT_INVALID", "Original funded size must be positive");
+  }
+  return original.times(UNIVERSAL_PAYOUT_MINIMUM_PERCENT).div(100).toFixed(8);
 }
 
 export function universalPayoutAvailability(input: {
   readonly currentBalance: string;
   readonly startingBalance: string;
+  readonly originalFundedSize: string;
   readonly activatedAt: Date;
   readonly paidPayoutCount: number;
   readonly now: Date;
@@ -200,6 +216,7 @@ export function universalPayoutAvailability(input: {
   const currentBalance = decimalFromString(money(input.currentBalance));
   const startingBalance = decimalFromString(money(input.startingBalance));
   const eligibleProfit = currentBalance.minus(startingBalance);
+  const minimumGrossAmount = universalMinimumGrossPayout(input.originalFundedSize);
   if (!Number.isSafeInteger(input.paidPayoutCount) || input.paidPayoutCount < 0) {
     throw payoutError("PAYOUT_TIER_INVALID", "Paid payout count is invalid");
   }
@@ -211,6 +228,8 @@ export function universalPayoutAvailability(input: {
     cycleStartedAt.getTime() + UNIVERSAL_PAYOUT_CYCLE_DAYS * 24 * 60 * 60_000,
   );
   return Object.freeze({
+    minimumGrossAmount,
+    minimumMet: eligibleProfit.greaterThanOrEqualTo(minimumGrossAmount),
     eligibleGrossAmount: eligibleProfit.isPositive()
       ? eligibleProfit.toDecimalPlaces(8).toFixed(8)
       : "0.00000000",
@@ -250,19 +269,23 @@ export function assertUniversalPayoutEligible(
   }
   const requested = decimalFromString(money(facts.requestedAmount));
   const eligible = decimalFromString(availability.eligibleGrossAmount);
-  const minimum = decimalFromString(UNIVERSAL_PAYOUT_MINIMUM);
+  const minimum = decimalFromString(availability.minimumGrossAmount);
   if (requested.lessThan(minimum) || eligible.lessThan(minimum)) {
-    throw payoutError("PAYOUT_MINIMUM_NOT_MET", "Minimum payout is 50.00000000 USD");
+    throw payoutError(
+      "PAYOUT_MINIMUM_NOT_MET",
+      `Minimum gross payout is ${availability.minimumGrossAmount} USD`,
+    );
   }
   if (requested.greaterThan(eligible)) {
     throw payoutError("PAYOUT_AMOUNT_EXCEEDS_ELIGIBLE", "Requested payout exceeds eligible profit");
   }
   const splitTraderPct = universalTraderSplit(facts.paidPayoutCount);
-  const traderNet = requested.mul(decimalFromString(splitTraderPct)).div(100);
+  const traderNet = requested.mul(decimalFromString(splitTraderPct)).div(100).toDecimalPlaces(8);
   const firmShare = requested.minus(traderNet);
   return Object.freeze({
     requestedGrossAmount: requested.toFixed(8),
     eligibleGrossAmount: eligible.toFixed(8),
+    minimumGrossAmount: availability.minimumGrossAmount,
     traderNetAmount: traderNet.toDecimalPlaces(8).toFixed(8),
     firmShare: firmShare.toDecimalPlaces(8).toFixed(8),
     splitTraderPct,

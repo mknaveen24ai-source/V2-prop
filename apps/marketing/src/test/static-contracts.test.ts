@@ -16,7 +16,7 @@ describe("static public contracts", () => {
       "utf8",
     );
     const currentMigration = readFileSync(
-      resolve(root, "packages/database/src/migrations/0032_one_step_consistency_40.sql"),
+      resolve(root, "packages/database/src/migrations/0034_development_business_rules.sql"),
       "utf8",
     );
     const sizes = [...doc.matchAll(/^\| (\$[\d,]+) \| \$\d+ \|$/gm)].map((match) => match[1]);
@@ -25,14 +25,13 @@ describe("static public contracts", () => {
       expect(oldMigration).toContain(`${tier.accountSize}.00000000`);
     expect(doc).toContain("12% profit target, 2% daily DD");
     expect(doc).toContain("4% TRAILING maximum DD with NO LOCK");
-    expect(doc).toContain("40% consistency completion gate for new v2 sales");
-    expect(currentMigration).toContain("overall_loss_percent,40.00000000");
-    expect(currentMigration).toContain("pipzora:rule:PIPZORA_ONE_STEP:2");
+    expect(doc).toContain("35% consistency completion gate for all development One-Step accounts");
+    expect(currentMigration).toContain("SET consistency_percent=35.00000000");
     expect(evaluationCatalog.rules.map((rule) => rule.value)).toEqual([
       "12%",
       "2%",
       "4% trailing",
-      "40%",
+      "35%",
     ]);
   });
 

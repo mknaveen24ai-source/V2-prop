@@ -15,7 +15,7 @@ describe("one-step catalog", () => {
       ruleVersion: 2,
       dailyLossPercent: "2.00000000",
       overallLossPercent: "4.00000000",
-      consistencyPercent: "40.00000000",
+      consistencyPercent: "35.00000000",
     });
     expect(PIPZORA_MODELS[0]?.phases).toHaveLength(1);
     expect(PIPZORA_MODELS[0]?.phases[0]?.profitTargetPercent).toBe("12.00000000");

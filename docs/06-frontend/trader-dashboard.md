@@ -1,5 +1,7 @@
 # Trader application and analytics
 
+P0-BR-002 displays the API's current 35% One-Step consistency threshold. The payout workspace displays `minimumGrossAmount` and the PAID-count tier from eligibility; `minimumMet=false` disables submission and explains the original-size 2% threshold. The browser does not calculate the financial minimum or payout share. See [current policy and verification](../10-reference/p0-br-002-implementation-report.md).
+
 **Status:** React 19.3.0, React Router 7.18.3 and Vite application with source routes and component tests. Public backend availability and current browser QA are not verified by DOCS-001.
 
 ## Routing and data

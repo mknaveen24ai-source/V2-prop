@@ -31,8 +31,10 @@ const payoutEligibility = Object.freeze({
   pendingOrderCount: 0,
   paidPayoutCount: 0,
   nextPayoutNumber: 1,
-  nextTraderSplitPct: "80.00000000",
-  eligibleGrossAmount: "100.00000000",
+  nextTraderSplitPct: "50.00000000",
+  eligibleGrossAmount: "200.00000000",
+  minimumGrossAmount: "200.00000000",
+  minimumMet: true,
   cycleStartedAt: "2026-09-01T08:00:00.000Z",
   eligibleAt: "2026-09-15T08:00:00.000Z",
   cycleOpen: true,
@@ -71,5 +73,31 @@ describe("funded account workspace", () => {
     expect(
       screen.queryByText("Payout workspace becomes available when this account is eligible."),
     ).not.toBeInTheDocument();
+  });
+});
+
+describe("current Universal payout policy", () => {
+  it.each([true, false])("uses the API gross minimum and availability: %s", async (minimumMet) => {
+    installCommerceFetch({
+      "GET /api/v1/funded": success([activeFundedAccount]),
+      "GET /api/v1/payouts": success([]),
+      "GET /api/v1/payouts/eligibility": success({ ...payoutEligibility, minimumMet }),
+    });
+    renderCommerceRoute(`/app/payouts?fundedAccountId=${activeFundedAccount.fundedAccountId}`);
+    const amount = await screen.findByLabelText("Gross profit amount");
+    expect(
+      await screen.findByText("Minimum gross payout: USD 200.00 (2% of original funded size)."),
+    ).toBeVisible();
+    expect(amount).toHaveAttribute("placeholder", "200.00000000");
+    const submit = screen.getByRole("button", { name: "Submit payout request" });
+    if (minimumMet) {
+      expect(amount).toBeEnabled();
+      expect(submit).toBeEnabled();
+      expect(screen.getByText("50%", { exact: true })).toBeVisible();
+    } else {
+      expect(amount).toBeDisabled();
+      expect(submit).toBeDisabled();
+      expect(screen.getByText("Eligible gross profit must reach USD 200.00.")).toBeVisible();
+    }
   });
 });

@@ -293,8 +293,8 @@ describe("Day 49 mixed bundle checkout and fulfillment", () => {
          JOIN challenge_phase_attempts a ON a.challenge_phase_id=p.id
          JOIN trading_accounts t ON t.id=a.trading_account_id
         WHERE c.model_rule_version_id<>md5('pipzora:rule:PIPZORA_ONE_STEP:2')::uuid
-           OR p.rule_snapshot->>'consistencyPercent'<>'40.00000000'
-           OR t.rule_snapshot->>'consistencyPercent'<>'40.00000000'
+           OR p.rule_snapshot->>'consistencyPercent'<>'35.00000000'
+           OR t.rule_snapshot->>'consistencyPercent'<>'35.00000000'
            OR t.rule_snapshot_version<>2`,
       [],
     );
@@ -308,7 +308,7 @@ describe("Day 49 mixed bundle checkout and fulfillment", () => {
         businessModel: "ONE_STEP_2026_10",
         dailyLossPercent: "2.00000000",
         overallLossPercent: "4.00000000",
-        consistencyPercent: "40.00000000",
+        consistencyPercent: "35.00000000",
         dailyReferenceMode: "EOD_CLOSED_BALANCE",
         brokerTimeZone: "UTC",
         maxDrawdownLock: false,

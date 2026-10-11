@@ -95,7 +95,7 @@ function snapshot(row: RuleRow): ChallengeRuleSnapshotResult {
   if (
     row.daily_loss_percent !== "2.00000000" ||
     row.overall_loss_percent !== "4.00000000" ||
-    row.consistency_percent !== "40.00000000" ||
+    row.consistency_percent !== "35.00000000" ||
     !isPhase(phase) ||
     phase["phaseNumber"] !== 1 ||
     phase["profitTargetPercent"] !== "12.00000000"

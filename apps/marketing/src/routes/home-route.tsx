@@ -16,7 +16,7 @@ const questions = [
   ],
   [
     "What does a one-step evaluation mean?",
-    "One evaluation phase with a 12% profit target, a 2% daily drawdown limit, a 4% trailing maximum drawdown without a lock, and an inclusive 40% consistency completion gate. These are the current documented rules for new sales.",
+    "One evaluation phase with a 12% profit target, a 2% daily drawdown limit, a 4% trailing maximum drawdown without a lock, and an inclusive 35% consistency completion gate. These are the current documented rules for new sales.",
   ],
   [
     "How can I request early access?",

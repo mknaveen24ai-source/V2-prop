@@ -39,7 +39,7 @@ export const publicPages = [
     label: "Evaluation",
     title: "One-Step Evaluation & Risk Rules — PIPZORA",
     description:
-      "Review six pre-launch evaluation sizes and current one-step rules: 12% target, 2% daily drawdown, 4% trailing drawdown and 40% consistency.",
+      "Review six pre-launch evaluation sizes and current one-step rules: 12% target, 2% daily drawdown, 4% trailing drawdown and 35% consistency.",
   },
   {
     path: "/analytics",

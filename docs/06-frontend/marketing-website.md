@@ -16,7 +16,7 @@ Development/preview default to localhost port 4174. [Build script](../../apps/ma
 
 ## Public content and design
 
-[Evaluation catalog](../../apps/marketing/src/data/evaluation-catalog.ts) is reviewed display data: six sizes and 12%/2%/4% trailing/40% rules with pre-launch availability. It does not fetch stock, calculate financial results or enable checkout. Legal pages are draft pre-launch website notices; they do not establish finalized paid-trading terms.
+[Evaluation catalog](../../apps/marketing/src/data/evaluation-catalog.ts) is reviewed display data: six sizes and 12%/2%/4% trailing/35% rules with pre-launch availability. It does not fetch stock, calculate financial results or enable checkout. Legal pages are draft pre-launch website notices; they do not establish finalized paid-trading terms.
 
 The app imports public primitives/brand from `@propfirm/ui`, has its own theme storage key `pipzora-marketing-theme`, responsive layouts, skip link and reduced-motion CSS. Local [image assets](../../apps/marketing/public/images/) include hero/alpine/stairs/district/water at four widths (20 WebP files), plus the multi-size ICO favicon, Apple touch icon and PNG OpenGraph image. No backend/client secret belongs in this bundle.
 

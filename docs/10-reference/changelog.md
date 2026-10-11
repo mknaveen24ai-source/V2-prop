@@ -1,5 +1,15 @@
 # Changelog and migration history
 
+## 2026-10-11 — P0-RISK-002C1-L1, local lock-order correction
+
+Explicit trading → funded → instance authority now precedes payout, scaling and funded-finalization domain locking. Payout replay reads no longer take an early payout lock, and cancellation unlocks only compatible payout-owned authority. Inactivity processes candidates individually, skips contention and revalidates the latest deadline/identity/status before atomic failure and event emission. Scaling review and activation replay use local trading-first discovery; concurrent initial activation retains bounded whole-transaction replay behavior.
+
+Local gates passed: 63 payout/funded PostgreSQL tests (including 12 blocker/concurrency tests), 38 affected Engine PostgreSQL tests, 91 focused policy/use-case tests, 9 Worker unit tests, 454 Engine unit tests on the bounded rerun, 5 boundary tests, API/Engine/Worker typechecks/builds/lint and explicit formatting/whitespace checks. The first Engine run's realtime failure is retained in the [combined report](p0-risk-002c1-implementation-report.md). Eleven paths remain unstaged/uncommitted on the same main SHA for Antigravity review. Migration 0035, balance journaling and rollover recovery are not implemented; no CI, deployment or production claim is made.
+
+## 2026-10-11 — P0-RISK-002C1, blocked implementation
+
+Stopped before migration 0035 under the lock-safety condition. A new isolated PostgreSQL query-level test reproduced a funded/trading deadlock (`40P01`) using settlement and payout authority lock queries, with observed waits, bounded timeouts and rollback preservation checks. The requested 002B-R1 design input was unavailable. No balance journal, schema, writer instrumentation, risk/READY change or rollover activation was implemented. Changes remain unstaged/uncommitted on main at `c4f89a554533c1118165c37bbc470fd429079156`. See the [blocked task report](p0-risk-002c1-implementation-report.md).
+
 ## P0-RISK-002 - 2026-10-11 - BLOCKED, partial safe fix
 
 Confirmed that delayed challenge/funded daily rollover supplied later hot balance/equity with a constructed UTC midnight and could skip missed dates. The balance-writer audit found no complete ordered historical boundary authority. Under the task's stop condition, remove the unsafe fallback and gate Engine startup/readiness, UTC day changes and newly hydrated active accounts on current daily state. Stale/missing evidence keeps the Engine globally non-ready and creates no synthetic daily records. Existing commands retain serialization and transactional drain behavior.

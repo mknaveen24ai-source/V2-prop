@@ -2,6 +2,7 @@ import { withTransaction, type DatabaseClient, type QueryResultRow } from "@prop
 
 interface ExpiredAccountRow extends QueryResultRow {
   readonly funded_account_id: string;
+  readonly instance_id: string;
   readonly trading_account_id: string;
   readonly user_id: string;
   readonly inactivity_deadline_at: Date;
@@ -30,57 +31,107 @@ export class FundedInactivityWorker {
     if (this.#running) return 0;
     this.#running = true;
     try {
-      return await withTransaction(this.database.pool, async (transaction) => {
-        const selected = await transaction.query<ExpiredAccountRow>(
-          `SELECT funded.id AS funded_account_id,instance.trading_account_id,funded.user_id,
-                  funded.inactivity_deadline_at
-             FROM funded_accounts funded
-             JOIN funded_account_instances instance
-               ON instance.funded_account_id=funded.id AND instance.status='ACTIVE'
-            WHERE funded.mode='UNIVERSAL' AND funded.status='ACTIVE'
-              AND funded.inactivity_deadline_at <= $1
-            ORDER BY funded.inactivity_deadline_at,funded.id
-            FOR UPDATE OF funded,instance SKIP LOCKED LIMIT $2`,
-          [now, limit],
-        );
-        for (const account of selected.rows) {
-          await transaction.query(
-            `UPDATE trading_accounts SET status='FAILED',lock_reason='FUNDED_INACTIVITY',
+      // Discovery has no row locks. Each candidate has its own transaction so a batch
+      // never holds one account's domain locks while acquiring another account.
+      const selected = await this.database.query<ExpiredAccountRow>(
+        `SELECT funded.id AS funded_account_id,instance.id AS instance_id,
+                instance.trading_account_id,funded.user_id,funded.inactivity_deadline_at
+           FROM funded_accounts funded
+           JOIN funded_account_instances instance
+             ON instance.funded_account_id=funded.id AND instance.status='ACTIVE'
+          WHERE funded.mode='UNIVERSAL' AND funded.status='ACTIVE'
+            AND funded.inactivity_deadline_at <= $1
+          ORDER BY funded.inactivity_deadline_at,funded.id LIMIT $2`,
+        [now, limit],
+      );
+      let failed = 0;
+      for (const candidate of selected.rows) {
+        failed += await withTransaction(
+          this.database.pool,
+          async (transaction) => {
+            const trading = await transaction.query(
+              "SELECT id FROM trading_accounts WHERE id=$1 FOR UPDATE SKIP LOCKED",
+              [candidate.trading_account_id],
+            );
+            if (trading.rowCount !== 1) return 0;
+            const funded = await transaction.query(
+              "SELECT id FROM funded_accounts WHERE id=$1 FOR UPDATE SKIP LOCKED",
+              [candidate.funded_account_id],
+            );
+            if (funded.rowCount !== 1) return 0;
+            const instance = await transaction.query(
+              "SELECT id FROM funded_account_instances WHERE id=$1 FOR UPDATE SKIP LOCKED",
+              [candidate.instance_id],
+            );
+            if (instance.rowCount !== 1) return 0;
+            // Re-read after all authoritative locks: settlement may have extended the deadline
+            // or a lifecycle operation may have replaced the discovered ACTIVE instance.
+            const current = await transaction.query<ExpiredAccountRow>(
+              `SELECT funded.id AS funded_account_id,instance.id AS instance_id,
+                    instance.trading_account_id,funded.user_id,funded.inactivity_deadline_at
+               FROM funded_accounts funded
+               JOIN funded_account_instances instance ON instance.funded_account_id=funded.id
+               JOIN trading_accounts trading ON trading.id=instance.trading_account_id
+              WHERE funded.id=$1 AND instance.id=$2 AND instance.trading_account_id=$3
+                AND instance.status='ACTIVE' AND funded.mode='UNIVERSAL' AND funded.status='ACTIVE'
+                AND funded.inactivity_deadline_at <= $4 AND trading.status='ACTIVE'
+                AND trading.purpose='FUNDED' AND trading.user_id=funded.user_id`,
+              [
+                candidate.funded_account_id,
+                candidate.instance_id,
+                candidate.trading_account_id,
+                now,
+              ],
+            );
+            const account = current.rows[0];
+            if (account === undefined) return 0;
+            const tradingUpdate = await transaction.query(
+              `UPDATE trading_accounts SET status='FAILED',lock_reason='FUNDED_INACTIVITY',
                     closed_at=$2,updated_at=$2,version=version+1
               WHERE id=$1 AND status='ACTIVE'`,
-            [account.trading_account_id, now],
-          );
-          await transaction.query(
-            `UPDATE funded_account_instances SET status='FAILED',ended_at=$2
-              WHERE trading_account_id=$1 AND status='ACTIVE'`,
-            [account.trading_account_id, now],
-          );
-          await transaction.query(
-            `UPDATE funded_accounts SET status='FAILED',failed_at=$2,updated_at=$2,
+              [account.trading_account_id, now],
+            );
+            const fundedUpdate = await transaction.query(
+              `UPDATE funded_accounts SET status='FAILED',failed_at=$2,updated_at=$2,
                     version=version+1 WHERE id=$1 AND status='ACTIVE'`,
-            [account.funded_account_id, now],
-          );
-          await transaction.query(
-            `INSERT INTO outbox_messages
+              [account.funded_account_id, now],
+            );
+            const instanceUpdate = await transaction.query(
+              `UPDATE funded_account_instances SET status='FAILED',ended_at=$2
+              WHERE id=$1 AND status='ACTIVE'`,
+              [account.instance_id, now],
+            );
+            if (
+              tradingUpdate.rowCount !== 1 ||
+              fundedUpdate.rowCount !== 1 ||
+              instanceUpdate.rowCount !== 1
+            ) {
+              throw new Error("FUNDED_INACTIVITY_STATE_CONFLICT");
+            }
+            await transaction.query(
+              `INSERT INTO outbox_messages
                (id,event_type,aggregate_type,aggregate_id,payload,created_at,available_at,
                 published_at,attempt_count)
              VALUES (gen_random_uuid(),'UniversalFundedInactivityFailed','FundedAccount',$1,
                      $2::jsonb,$3,$3,NULL,0)`,
-            [
-              account.funded_account_id,
-              JSON.stringify({
-                fundedAccountId: account.funded_account_id,
-                tradingAccountId: account.trading_account_id,
-                userId: account.user_id,
-                inactivityDeadlineAt: account.inactivity_deadline_at.toISOString(),
-                failedAt: now.toISOString(),
-              }),
-              now,
-            ],
-          );
-        }
-        return selected.rows.length;
-      });
+              [
+                account.funded_account_id,
+                JSON.stringify({
+                  fundedAccountId: account.funded_account_id,
+                  tradingAccountId: account.trading_account_id,
+                  userId: account.user_id,
+                  inactivityDeadlineAt: account.inactivity_deadline_at.toISOString(),
+                  failedAt: now.toISOString(),
+                }),
+                now,
+              ],
+            );
+            return 1;
+          },
+          { lockTimeoutMilliseconds: 1000, statementTimeoutMilliseconds: 5000 },
+        );
+      }
+      return failed;
     } finally {
       this.#running = false;
     }

@@ -19,6 +19,11 @@ const ACTIVE_PAYOUT_STATUSES = ["REQUESTED", "UNDER_REVIEW", "APPROVED", "PROCES
 
 interface AuthorityRow extends QueryResultRow {
   readonly funded_account_id: string;
+  readonly instance_id: string;
+  readonly instance_status: string;
+  readonly trading_user_id: string;
+  readonly purpose: string;
+  readonly lock_reason: string | null;
   readonly user_id: string;
   readonly mode: string | null;
   readonly funded_status: string;
@@ -106,26 +111,60 @@ function payoutResult(row: PayoutRow) {
   });
 }
 
+// Each lock is a separate statement: joined FOR UPDATE does not define acquisition order.
 async function authority(
   executor: Pick<DatabaseTransaction, "query">,
   fundedAccountId: string,
   lock: boolean,
+  allowEndedInstance = false,
 ): Promise<AuthorityRow> {
-  const selected = await executor.query<AuthorityRow>(
-    `SELECT funded.id AS funded_account_id,funded.user_id,funded.mode,
+  const select = `SELECT funded.id AS funded_account_id,funded.user_id,funded.mode,
             funded.status AS funded_status,funded.activated_at,
+            instance.id AS instance_id,instance.status AS instance_status,
             instance.trading_account_id,trading.status AS trading_status,
+            trading.user_id AS trading_user_id,trading.purpose,trading.lock_reason,
             trading.starting_balance::text,trading.balance::text,funded.original_funded_size::text
        FROM funded_accounts funded
-       JOIN funded_account_instances instance
-         ON instance.funded_account_id=funded.id AND instance.status='ACTIVE'
+       JOIN funded_account_instances instance ON instance.funded_account_id=funded.id
        JOIN trading_accounts trading ON trading.id=instance.trading_account_id
-      WHERE funded.id=$1${lock ? " FOR UPDATE OF funded,trading" : ""}`,
-    [fundedAccountId],
-  );
-  const row = selected.rows[0];
-  if (row === undefined) throw new Error("PAYOUT_FUNDED_ACCOUNT_NOT_FOUND");
+      WHERE funded.id=$1${allowEndedInstance ? "" : " AND instance.status='ACTIVE'"}
+      ORDER BY instance.instance_number DESC LIMIT 1`;
+  const discovered = (await executor.query<AuthorityRow>(select, [fundedAccountId])).rows[0];
+  if (discovered === undefined) throw new Error("PAYOUT_FUNDED_ACCOUNT_NOT_FOUND");
+  if (!lock) return discovered;
+  await executor.query("SELECT id FROM trading_accounts WHERE id=$1 FOR UPDATE", [
+    discovered.trading_account_id,
+  ]);
+  await executor.query("SELECT id FROM funded_accounts WHERE id=$1 FOR UPDATE", [fundedAccountId]);
+  await executor.query("SELECT id FROM funded_account_instances WHERE id=$1 FOR UPDATE", [
+    discovered.instance_id,
+  ]);
+  // Do not chase a replacement while holding the old account: abort and retry discovery.
+  const row = (await executor.query<AuthorityRow>(select, [fundedAccountId])).rows[0];
+  if (
+    row === undefined ||
+    row.instance_id !== discovered.instance_id ||
+    row.trading_account_id !== discovered.trading_account_id ||
+    row.user_id !== discovered.user_id ||
+    row.trading_user_id !== row.user_id ||
+    row.purpose !== "FUNDED"
+  )
+    throw new Error("PAYOUT_ACCOUNT_AUTHORITY_CHANGED");
   return row;
+}
+
+async function lockedPayout(transaction: DatabaseTransaction, payoutId: string) {
+  const discovered = await payoutById(transaction, payoutId);
+  // Ended instances allow cancellation/provider replay after breach without resurrecting it.
+  const account = await authority(transaction, discovered.funded_account_id, true, true);
+  const payout = await payoutById(transaction, payoutId, true);
+  if (
+    payout.funded_account_id !== account.funded_account_id ||
+    payout.user_id !== account.user_id
+  ) {
+    throw new Error("PAYOUT_ACCOUNT_AUTHORITY_CHANGED");
+  }
+  return { payout, account };
 }
 
 async function payoutById(
@@ -275,7 +314,7 @@ export class DrizzleUniversalPayoutService {
                 firm_share::text,split_trader_pct::text,split_firm_pct::text,asset,network,status,
                 requested_at,review_started_at,approved_at,processing_at,paid_at,rejected_at,
                 cancelled_at,version
-           FROM payout_requests WHERE idempotency_key=$1 FOR UPDATE`,
+           FROM payout_requests WHERE idempotency_key=$1`,
         [input.idempotencyKey],
       );
       const replayRow = replay.rows[0];
@@ -297,7 +336,7 @@ export class DrizzleUniversalPayoutService {
                 firm_share::text,split_trader_pct::text,split_firm_pct::text,asset,network,status,
                 requested_at,review_started_at,approved_at,processing_at,paid_at,rejected_at,
                 cancelled_at,version
-           FROM payout_requests WHERE idempotency_key=$1 FOR UPDATE`,
+           FROM payout_requests WHERE idempotency_key=$1`,
         [input.idempotencyKey],
       );
       const concurrentReplayRow = concurrentReplay.rows[0];
@@ -465,7 +504,7 @@ export class DrizzleUniversalPayoutService {
     readonly at: Date;
   }) {
     return withTransaction(this.database.pool, async (transaction) => {
-      const payout = await payoutById(transaction, input.payoutId, true);
+      const { payout, account } = await lockedPayout(transaction, input.payoutId);
       if (BigInt(payout.version) !== input.expectedVersion) throw new Error("PAYOUT_STALE_REVIEW");
       const transitions: Record<typeof input.action, readonly [string[], string]> = {
         START_REVIEW: [["REQUESTED"], "UNDER_REVIEW"],
@@ -529,7 +568,7 @@ export class DrizzleUniversalPayoutService {
         );
       }
       if (resultingStatus === "REJECTED" || resultingStatus === "CANCELLED") {
-        await this.unlockAccount(transaction, payout.funded_account_id, input.at);
+        await this.unlockAccount(transaction, account, input.at);
       }
       await appendStatusEvent(transaction, {
         payoutId: payout.id,
@@ -566,7 +605,7 @@ export class DrizzleUniversalPayoutService {
     readonly at: Date;
   }) {
     return withTransaction(this.database.pool, async (transaction) => {
-      const payout = await payoutById(transaction, input.payoutId, true);
+      const { payout, account } = await lockedPayout(transaction, input.payoutId);
       if (payout.status === "PAID") {
         const replay = await transaction.query<
           {
@@ -600,7 +639,7 @@ export class DrizzleUniversalPayoutService {
       if (BigInt(payout.version) !== input.expectedVersion || payout.status !== "PROCESSING") {
         throw new Error("PAYOUT_STALE_REVIEW");
       }
-      const account = await authority(transaction, payout.funded_account_id, true);
+      if (account.instance_status !== "ACTIVE") throw new Error("PAYOUT_FUNDED_ACCOUNT_NOT_FOUND");
       const snapshotPaidCount = Number(payout.eligibility_snapshot["paidPayoutCountBefore"]);
       const paidCountResult = await transaction.query<{ count: number } & QueryResultRow>(
         `SELECT COUNT(*)::int AS count FROM payout_requests
@@ -699,7 +738,7 @@ export class DrizzleUniversalPayoutService {
         [payout.id, input.at, input.expectedVersion.toString()],
       );
       if (updated.rowCount !== 1) throw new Error("PAYOUT_STALE_REVIEW");
-      await this.unlockAccount(transaction, payout.funded_account_id, input.at);
+      await this.unlockAccount(transaction, account, input.at);
       await appendStatusEvent(transaction, {
         payoutId: payout.id,
         fromStatus: "PROCESSING",
@@ -726,17 +765,23 @@ export class DrizzleUniversalPayoutService {
     });
   }
 
-  private async unlockAccount(transaction: DatabaseTransaction, fundedAccountId: string, at: Date) {
-    await transaction.query(
-      "UPDATE funded_accounts SET status='ACTIVE',updated_at=$2,version=version+1 WHERE id=$1 AND status='PAYOUT_LOCKED'",
-      [fundedAccountId, at],
-    );
+  private async unlockAccount(transaction: DatabaseTransaction, account: AuthorityRow, at: Date) {
+    // Authority is already locked. Never revive an account claimed by breach processing.
+    if (
+      account.funded_status !== "PAYOUT_LOCKED" ||
+      account.instance_status !== "ACTIVE" ||
+      account.trading_status !== "LOCKED" ||
+      account.lock_reason !== "PAYOUT_ACTIVE"
+    )
+      return;
     await transaction.query(
       `UPDATE trading_accounts SET status='ACTIVE',lock_reason=NULL,updated_at=$2,version=version+1
-        WHERE id=(SELECT trading_account_id FROM funded_account_instances
-                   WHERE funded_account_id=$1 AND status='ACTIVE')
-          AND status='LOCKED' AND lock_reason='PAYOUT_ACTIVE'`,
-      [fundedAccountId, at],
+        WHERE id=$1 AND status='LOCKED' AND lock_reason='PAYOUT_ACTIVE'`,
+      [account.trading_account_id, at],
+    );
+    await transaction.query(
+      "UPDATE funded_accounts SET status='ACTIVE',updated_at=$2,version=version+1 WHERE id=$1 AND status='PAYOUT_LOCKED'",
+      [account.funded_account_id, at],
     );
   }
 }

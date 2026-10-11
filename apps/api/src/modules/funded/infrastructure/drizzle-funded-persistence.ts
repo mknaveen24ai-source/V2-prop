@@ -254,6 +254,52 @@ async function loadModeSelection(
   return result.rows[0];
 }
 
+class FundedAuthorityChangedError extends Error {}
+
+// Local lifecycle authority helper; funded-only operations retain their existing loader.
+async function lockLifecycleAuthority(transaction: DatabaseTransaction, fundedAccountId: string) {
+  const discovered = await transaction.query<
+    { id: string; trading_account_id: string } & Record<string, unknown>
+  >(
+    "SELECT id,trading_account_id FROM funded_account_instances WHERE funded_account_id=$1 AND status='ACTIVE'",
+    [fundedAccountId],
+  );
+  if (discovered.rows.length > 1) {
+    throw fundedError(
+      "FUNDED_ACTIVE_INSTANCE_INTEGRITY_ERROR",
+      "Funded account has more than one ACTIVE instance",
+    );
+  }
+  const instance = discovered.rows[0];
+  if (instance !== undefined) {
+    await transaction.query("SELECT id FROM trading_accounts WHERE id=$1 FOR UPDATE", [
+      instance.trading_account_id,
+    ]);
+  }
+  const account = await loadFundedAccount(transaction, fundedAccountId, true);
+  const current = await transaction.query<
+    { id: string; trading_account_id: string } & Record<string, unknown>
+  >(
+    "SELECT id,trading_account_id FROM funded_account_instances WHERE funded_account_id=$1 AND status='ACTIVE'",
+    [fundedAccountId],
+  );
+  if (current.rows.length > 1) {
+    throw fundedError(
+      "FUNDED_ACTIVE_INSTANCE_INTEGRITY_ERROR",
+      "Funded account has more than one ACTIVE instance",
+    );
+  }
+  if (
+    current.rows[0]?.id !== instance?.id ||
+    current.rows[0]?.trading_account_id !== instance?.trading_account_id
+  ) {
+    throw new FundedAuthorityChangedError(
+      "Active instance changed during authority discovery; retry transaction",
+    );
+  }
+  return account;
+}
+
 async function loadActiveInstance(
   transaction: DatabaseTransaction,
   account: FundedAccountRow,
@@ -277,7 +323,7 @@ async function loadActiveInstance(
        JOIN trading_accounts t ON t.id = i.trading_account_id
       WHERE i.funded_account_id = $1 AND i.status = 'ACTIVE'
       ORDER BY i.instance_number
-      FOR UPDATE OF i, t`,
+      FOR UPDATE OF i`,
     [account.id],
   );
   if (result.rows.length > 1) {
@@ -637,7 +683,7 @@ async function activateFundedAccountInTransaction(
   transaction: DatabaseTransaction,
   input: ActivateFundedAccountPersistenceInput,
 ): Promise<FundedActivationResult> {
-  const account = await loadFundedAccount(transaction, input.fundedAccountId, true);
+  const account = await lockLifecycleAuthority(transaction, input.fundedAccountId);
   assertOwner(account, input.userId);
   const activeInstance = await loadActiveInstance(transaction, account);
   if (account.status === "ACTIVE") {
@@ -872,7 +918,8 @@ async function submitScalingReviewInTransaction(
   transaction: DatabaseTransaction,
   input: SubmitScalingReviewPersistenceInput,
 ): Promise<ScalingReviewResult> {
-  const account = await loadFundedAccount(transaction, input.fundedAccountId, true);
+  const account = await lockLifecycleAuthority(transaction, input.fundedAccountId);
+  const activeInstance = await loadActiveInstance(transaction, account);
   if (account.mode !== "SCALING") {
     throw fundedError("SCALING_MODE_REQUIRED", "Scaling review requires SCALING mode");
   }
@@ -890,7 +937,6 @@ async function submitScalingReviewInTransaction(
       "Funded current size differs from the approved scaling baseline",
     );
   }
-  const activeInstance = await loadActiveInstance(transaction, account);
   if (activeInstance === undefined || activeInstance.trading_status !== "ACTIVE") {
     throw fundedError(
       "FUNDED_ACTIVE_INSTANCE_INTEGRITY_ERROR",
@@ -1237,12 +1283,20 @@ export class DrizzleFundedPersistence
     );
   }
 
-  activateFundedAccount(
+  async activateFundedAccount(
     input: ActivateFundedAccountPersistenceInput,
   ): Promise<FundedActivationResult> {
-    return withTransaction(this.database.pool, (transaction) =>
-      activateFundedAccountInTransaction(transaction, input),
-    );
+    // Discovery changes happen before plan generation or writes. Retry the whole
+    // transaction so concurrent initial activation still returns its committed replay.
+    for (let attempt = 1; ; attempt += 1) {
+      try {
+        return await withTransaction(this.database.pool, (transaction) =>
+          activateFundedAccountInTransaction(transaction, input),
+        );
+      } catch (error: unknown) {
+        if (!(error instanceof FundedAuthorityChangedError) || attempt >= 3) throw error;
+      }
+    }
   }
 
   activateFundedAccountInTransaction(

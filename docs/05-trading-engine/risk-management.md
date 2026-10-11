@@ -47,3 +47,9 @@ Settlement and terminal-order events only trigger the API [completion policy](..
 Run Engine risk/runtime/settlement PostgreSQL tests and cross-application qualification tests against isolated databases. Margin affordability, cost accounting, calendar freshness, scheduled rollover and production recovery remain release gates until explicit evidence closes them.
 
 Related: [evaluation rules](../01-product/evaluation-rules.md), [funded rules](../01-product/funded-rules.md), [current state](../11-roadmap/current-state.md).
+
+## P0-RISK-002C1-L1 funded lock correction
+
+The retained legacy test confirms the original trading-first settlement versus funded-first payout deadlock. L1 aligns payout operations, inactivity failure, scaling review/activation replay and funded breach finalization to explicit trading → funded → instance authority locks. Funded finalization now locks each row separately and revalidates the current instance before failing it. Payout cancellation cannot revive BREACH_PROCESSING or FAILED authority. Settlement retains its existing account-first transaction and exact balance/cost accounting; the inactivity Worker skips an in-flight settlement and rechecks an extended deadline after discovery.
+
+Local evidence includes actual close/payout/Worker/finalization methods, provider replay and an actual PostgreSQL victim rollback/retry fixture. Scaling review is raced against controlled settlement SQL, and payout cancellation/rejection/PAID races use a settled close replay because payout creation requires flat exposure. See the [combined report](../10-reference/p0-risk-002c1-implementation-report.md) for results and limits. The balance journal remains unimplemented; P0-RISK-002A containment, READY behavior, daily/static/trailing formulas and archived P2-006 remain unchanged.

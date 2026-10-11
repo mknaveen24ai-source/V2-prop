@@ -16,6 +16,7 @@ import {
   SubmitScalingReviewUseCase,
   type FundedIdGenerator,
 } from "../application/index.js";
+import type { ScalingReviewResult } from "../application/ports.js";
 import { fundedStaticFloor, scalingSize, scalingTarget } from "../domain/index.js";
 import { DrizzleFundedPersistence } from "./drizzle-funded-persistence.js";
 
@@ -773,6 +774,63 @@ describe("Drizzle Funded persistence against PostgreSQL", () => {
   });
 
   describe("transaction-bound scaling reviews", () => {
+    it("scaling review waits for trading before taking funded authority during settlement", async () => {
+      const prepared = await prepareScalingReview();
+      const settlement = await testDatabase.client.pool.connect();
+      const probe = await testDatabase.client.pool.connect();
+      let pending: Promise<ScalingReviewResult> | undefined;
+      try {
+        await settlement.query("BEGIN");
+        await settlement.query("SET LOCAL statement_timeout='8s'");
+        await settlement.query("SELECT id FROM trading_accounts WHERE id=$1 FOR UPDATE", [
+          prepared.activation.tradingAccountId,
+        ]);
+        // Actual review business method versus a controlled settlement transaction.
+        pending = review(prepared.root.fundedAccountId, prepared.generationId, "HOLD");
+        const deadline = Date.now() + 3000;
+        let blocked = false;
+        while (Date.now() < deadline) {
+          const locks = await probe.query<{ blocked: boolean }>(
+            "SELECT EXISTS(SELECT 1 FROM pg_stat_activity WHERE datname=current_database() AND cardinality(pg_blocking_pids(pid))>0) AS blocked",
+          );
+          if (locks.rows[0]?.blocked === true) {
+            blocked = true;
+            break;
+          }
+          await new Promise((resolve) => setTimeout(resolve, 10));
+        }
+        expect(blocked).toBe(true);
+        // Review must not own funded while waiting for the locked trading row.
+        await probe.query("BEGIN");
+        await probe.query("SELECT id FROM funded_accounts WHERE id=$1 FOR UPDATE NOWAIT", [
+          prepared.root.fundedAccountId,
+        ]);
+        await probe.query("ROLLBACK");
+        await settlement.query(
+          "UPDATE trading_accounts SET balance=balance+50,equity_snapshot=equity_snapshot+50 WHERE id=$1",
+          [prepared.activation.tradingAccountId],
+        );
+        await settlement.query("UPDATE funded_accounts SET updated_at=$2 WHERE id=$1", [
+          prepared.root.fundedAccountId,
+          NOW,
+        ]);
+        await settlement.query("COMMIT");
+        expect(await pending).toMatchObject({ status: "HELD", decision: "HOLD" });
+        const trading = await testDatabase.client.query(
+          "SELECT balance::text,status FROM trading_accounts WHERE id=$1",
+          [prepared.activation.tradingAccountId],
+        );
+        expect(trading.rows[0]).toEqual({ balance: "100050.00000000", status: "ACTIVE" });
+        expect(await count("scaling_reviews", "decision='HOLD'")).toBe(1);
+      } finally {
+        await settlement.query("ROLLBACK");
+        await probe.query("ROLLBACK");
+        if (pending !== undefined) await pending;
+        settlement.release();
+        probe.release();
+      }
+    }, 15000);
+
     it.each([0, 1, 2, 3, 4])(
       "APPROVE advances level %i once, doubles size/baseline, resets the counter, and moves the STATIC floor",
       async (level) => {

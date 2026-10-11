@@ -202,7 +202,23 @@ export class DrizzleFundedStaticRiskPersistence implements FundedStaticBreachPor
     )
       throw new Error("FUNDED_LIQUIDATION_PROOF_INVALID");
     return withTransaction(this.database.pool, async (transaction) => {
-      // Same account-first lock order as claim and execution settlement.
+      // Canonical authority order: trading -> funded -> instance -> breach.
+      await transaction.query("SELECT id FROM trading_accounts WHERE id=$1 FOR UPDATE", [
+        proof.tradingAccountId,
+      ]);
+      const discovered = await transaction.query<
+        { funded_account_id: string; id: string } & QueryResultRow
+      >("SELECT id,funded_account_id FROM funded_account_instances WHERE trading_account_id=$1", [
+        proof.tradingAccountId,
+      ]);
+      const instance = discovered.rows[0];
+      if (instance === undefined) throw new Error("FUNDED_RISK_ACCOUNT_NOT_FOUND");
+      await transaction.query("SELECT id FROM funded_accounts WHERE id=$1 FOR UPDATE", [
+        instance.funded_account_id,
+      ]);
+      await transaction.query("SELECT id FROM funded_account_instances WHERE id=$1 FOR UPDATE", [
+        instance.id,
+      ]);
       const authority = await transaction.query<
         {
           status: string;
@@ -211,11 +227,12 @@ export class DrizzleFundedStaticRiskPersistence implements FundedStaticBreachPor
           funded_account_id: string;
         } & QueryResultRow
       >(
-        `SELECT trading.status,trading.balance,trading.equity_snapshot,instance.funded_account_id FROM trading_accounts trading JOIN funded_account_instances instance ON instance.trading_account_id=trading.id WHERE trading.id=$1 AND trading.purpose='FUNDED' FOR UPDATE OF trading,instance`,
+        `SELECT trading.status,trading.balance,trading.equity_snapshot,instance.funded_account_id FROM trading_accounts trading JOIN funded_account_instances instance ON instance.trading_account_id=trading.id WHERE trading.id=$1 AND trading.purpose='FUNDED'`,
         [proof.tradingAccountId],
       );
       const account = authority.rows[0];
-      if (account === undefined) throw new Error("FUNDED_RISK_ACCOUNT_NOT_FOUND");
+      if (account === undefined || account.funded_account_id !== instance.funded_account_id)
+        throw new Error("FUNDED_RISK_ACCOUNT_NOT_FOUND");
       const breaches = await transaction.query<ExistingRow>(
         `${SELECT} WHERE id=$1 AND trading_account_id=$2 AND profile_type='FUNDED' FOR UPDATE`,
         [proof.riskBreachId, proof.tradingAccountId],
@@ -223,6 +240,11 @@ export class DrizzleFundedStaticRiskPersistence implements FundedStaticBreachPor
       const breach = breaches.rows[0];
       if (breach === undefined) throw new Error("FUNDED_BREACH_NOT_FOUND");
       if (breach.status === "FINALIZED") return record(breach);
+      const active = await transaction.query<{ id: string } & QueryResultRow>(
+        "SELECT id FROM funded_account_instances WHERE funded_account_id=$1 AND status='ACTIVE'",
+        [instance.funded_account_id],
+      );
+      if (active.rows[0]?.id !== instance.id) throw new Error("FUNDED_LIQUIDATION_STATE_CONFLICT");
       if (
         account.status !== "BREACH_PROCESSING" ||
         !decimalFromString(account.balance).equals(proof.finalBalance) ||

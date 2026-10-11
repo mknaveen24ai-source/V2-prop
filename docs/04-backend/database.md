@@ -43,3 +43,9 @@ Generic multi-phase schema, scaling, resets, refunds and old provider identities
 Migration generation/application changes source/data and requires its own scope. Integration tests require an isolated test database and explicit destructive-test opt-in. DOCS-001 applied no migration and queried no production database.
 
 Related: [ledger](ledger-model.md), [historical notes](../10-reference/historical-design-notes.md), [testing guide](../03-development/testing-guide.md).
+
+## P0-RISK-002C1-L1 lock protocol; balance evidence still pending
+
+The original isolated PostgreSQL reproducer retains the confirmed settlement/payout `40P01` cycle. The L1 correction acquires existing authority in separate statements: `trading_accounts` → `funded_accounts` → current instance → payout, scaling or breach domain rows. Non-locking relationship discovery must be revalidated under those locks; stale discovery aborts the transaction rather than acquiring a replacement trading row while funded authority is held. Payout replay reads take no early payout lock. The inactivity Worker skips locked candidates and rechecks the current deadline, identity, ownership and statuses before its atomic failure/event transaction.
+
+Migration 0035 and the balance journal remain unimplemented. No schema, migration history, dedicated balance version or anchor was added; existing development accounts were not rewritten, backfilled or reset. The [combined implementation report](../10-reference/p0-risk-002c1-implementation-report.md) records exact production methods, isolated concurrency evidence and local gates. Finite tests do not certify every possible lock schedule or production recovery.

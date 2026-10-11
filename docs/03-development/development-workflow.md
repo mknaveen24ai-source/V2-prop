@@ -1,110 +1,52 @@
 # Development, review and Git workflow
 
-**Status:** repository workflow for bounded work. DOCS-001 is documentation-only, on an isolated worktree, with implementation left unstaged/uncommitted. Nothing below authorizes publication.
+**Status:** bounded repository workflow. DOCS-002 is authorized for local Markdown implementation only, left unstaged/uncommitted in its task worktree. Antigravity post-review and CTO acceptance/publication authorization remain pending.
 
 ## Begin and preserve work
 
-Record repository root, branch/HEAD, remote, index, tracked/untracked status, worktrees and recent commits. Read applicable agent instructions, inspect existing implementation and preserve user-owned changes. Never stash, reset, discard, overwrite or force-clean unrelated work.
+Record root, branch/HEAD/remotes, index, tracked/untracked status, worktrees and recent commits before changing anything. Preserve existing work and the requested base ancestry. A skill never authorizes fetching, switching branches, editing source or publishing when the task forbids it.
 
-For DOCS-001 the authorized allowlist is root README, docs Markdown, marketing README, repository SKILL.md files and the verified workspace rule. Application code, tests, schemas/migrations, manifests, lockfile, deployment files, environment templates, legal notices and the DOCX audit are protected from changes.
+For DOCS-002, the clean local main base is `5a1dfa07c7db5eee4e2f29d2f1410cbfa389f187`; its tracked tree matches recorded `origin/main` but it retains extra local preservation ancestry. The implementation worktree is `/home/prime24/pipzora-docs-002`, branch `task/docs-002-rebuild-delivery`. The original `/home/prime24/prop firm` worktree must remain unchanged. No fetch, pull or merge is part of implementation.
 
-Use an isolated branch/worktree when the task requires it. DOCS-001 was created from freshly fetched origin/main after confirming its requested branch/path did not exist. A pre-existing requested destination requires inspection and user guidance, not replacement.
+Allowed modifications: `README.md`, `docs/**/*.md`, `.agents/skills/**/SKILL.md`, `.agents/rules/*.md` and `apps/marketing/README.md`. Application/test/schema/migration/config/asset changes, dependencies, secrets, live services and hosting changes are outside this task. Preserve protected notices, the DOCX audit and same-origin guide, marketing compatibility paths and the blocked P2-006 archive.
 
-Implement a scoped concrete result → read-only Antigravity review → CTO acceptance → separately authorized Git actions. Source is implementation authority; historical purchased contracts remain immutable. Validation must match risk and report missing evidence.
+Never stash/reset/force-clean/discard unrelated work, overwrite an existing task destination, force-push or remove an unmerged branch. A pre-existing requested branch/path requires inspection and stopping under the DOCS-002 brief. Read source and immutable purchased contracts before changing claims; the current catalog never rewrites history.
 
-## DOCS-001 future commit and task-branch push
+## Review and release freeze
 
-**DO NOT EXECUTE NOW.** After Antigravity PASS, CTO acceptance and explicit authorization for the intended actions:
+Local implementation → read-only Antigravity post-review → CTO acceptance → explicit authorization for the intended Git actions. Do not stage, commit, push, create a PR, merge, deploy or alter DNS/Cloudflare merely because verification passes.
+
+The founder reports removing website hosting while retaining `pipzora.online`. This is external user-reported context; present Pages/DNS/Git integration state is unverified. A later branch push may trigger connected CI/previews; main publication may trigger builds/deployments if integrations remain. Verify those external settings only under separately authorized scope. Documentation-only changes are not a deployment waiver.
+
+## Future Git actions — do not execute now
+
+After review/acceptance and explicit action authorization, inspect the task tree and the complete approved manifest in the [DOCS-002 report](../10-reference/docs-002-implementation-report.md):
 
 ```bash
-cd /home/prime24/pipzora-docs-rebuild
+cd /home/prime24/pipzora-docs-002
 git branch --show-current
 git rev-parse HEAD
 git status --short
-git diff --check
 git diff --name-status
+git diff --check
 git ls-files --others --exclude-standard
 ```
 
-Compare the complete inventory, including untracked files, with the approved [implementation report](../10-reference/docs-001-implementation-report.md). Revalidate protected/non-documentation exclusions. Stage only the exact approved paths, including individual deletions:
+Stage only the exact approved Markdown paths, including approved deletions, after comparing the manifest and hashes with the accepted result. Inspect `git diff --cached --name-status` and `git diff --cached --check`; stop on divergence or unexpected paths. Do not use a whole-tree staging command.
+
+The proposed commit and task push, only when explicitly authorized, are:
 
 ```bash
-git add -- <exact-approved-document-path-1> <exact-approved-document-path-2>
-git diff --cached --name-status
-git diff --cached --check
-git status --short
-git commit -m "docs: rebuild PIPZORA documentation and agent skills"
-git push -u origin task/docs-001-complete-rebuild
+git commit -m "docs: consolidate source-accurate PIPZORA docs and Plisio integration (DOCS-002)"
+git push -u origin task/docs-002-rebuild-delivery
 ```
 
-Replace the placeholders with the reviewed complete file list. Do not stage broad `.agents` or repository content that may have changed since review. Stop if staged files/commits differ from acceptance.
+A task push is separate from permission to merge. Check configured automation/preview effects before publishing. A future PR description must explain the final documentation scope, baseline, full migration/deletion matrix, compatibility/preservation checks, executed results and unverified production facts. Never paste secrets or historical PASS counts as current results.
 
-Before task-branch push, verify whether Cloudflare previews are enabled and whether the founder permits them. Branch-push authorization is separate from main merge/production authorization.
+## Future main merge and cleanup
 
-## Optional draft PR
+Main merge requires separate founder authorization after acceptance and review of actual CI/preview/release gates. Verify original main remains clean, reviewed commits/manifests match, and no conflict or unexpected source path appears. Do not drop local preservation commits to simplify ancestry. Production deployment needs its own authorization.
 
-Only with PR authorization, write a literal body to a temporary file, then use `--body-file`:
+Worktree/branch cleanup requires its own scope and clean/merged evidence. Never delete uncommitted DOCS-002 work or convert blocked P2-006 source snapshots into active code. Keep financial/purchased/provider history through any approved Git delivery.
 
-```bash
-cat > /tmp/pipzora-docs-001-pr-body.md <<'PR_BODY'
-Documentation-only rebuild grounded in the reviewed main base.
-Includes navigation, historical migration mapping and 13 agent skills.
-Application code and protected records are unchanged.
-Production deployment is not authorized. Keep this PR in draft and unmerged.
-PR_BODY
-gh pr create --draft --base main --head task/docs-001-complete-rebuild \
-  --title "DOCS-001: Rebuild PIPZORA documentation and skills" \
-  --body-file /tmp/pipzora-docs-001-pr-body.md
-```
-
-If gh is unavailable, use the repository's GitHub “New pull request” page, choose base main/head task branch, paste the accepted description and select draft. Do not automatically mark ready.
-
-## Future main merge and production build
-
-**SEPARATE FOUNDER AUTHORIZATION REQUIRED. DO NOT EXECUTE NOW.** The required explicit release statement is `APPROVE DOCS-001 MERGE TO MAIN AND PRODUCTION BUILD`.
-
-Confirm Antigravity PASS, CTO acceptance, exact PR/commit/file inventory, no unexpected commits, fetched current main, release window and authorized build. Re-review changes needed to accommodate a newer main.
-
-Preferred approved PR workflow:
-
-```bash
-gh pr ready <PR_NUMBER>
-gh pr merge <PR_NUMBER> --merge
-```
-
-Confirm the merged SHA and monitor the actual Cloudflare production build/site under that release authorization.
-
-If the PR workflow is unavailable and local merge/push is explicitly authorized, find the actual main worktree:
-
-```bash
-git worktree list
-MAIN_WORKTREE="<VERIFIED_ABSOLUTE_MAIN_WORKTREE_PATH>"
-git -C "$MAIN_WORKTREE" status --short
-git -C "$MAIN_WORKTREE" branch --show-current
-git -C "$MAIN_WORKTREE" fetch origin main
-git -C "$MAIN_WORKTREE" merge --ff-only origin/main
-git -C "$MAIN_WORKTREE" merge --no-ff task/docs-001-complete-rebuild
-git -C "$MAIN_WORKTREE" push origin main
-```
-
-Before the fetch/merge commands, stop if main is dirty or the verified branch is not main. Stop for conflicts, unexpected commits or divergence. No force push, history rewrite, automatic conflict resolution or production deployment is authorized by a documentation task.
-
-## Cleanup after verified merge
-
-Only after merge verification and explicit cleanup permission, from a different worktree:
-
-```bash
-git worktree list
-git worktree remove <VERIFIED_CLEAN_DOCS_WORKTREE_PATH>
-git branch -d task/docs-001-complete-rebuild
-```
-
-Delete the remote task branch only with separate permission and verified merged status:
-
-```bash
-git push origin --delete task/docs-001-complete-rebuild
-```
-
-Never force-remove a dirty/unmerged worktree or delete the original P2-006 work.
-
-Related: [testing](testing-guide.md), [agent skills](agent-skills.md), [deployment freeze](../08-infrastructure/deployment-overview.md).
+Related: [testing](testing-guide.md), [agent skills](agent-skills.md), [deployment](../08-infrastructure/deployment-overview.md).

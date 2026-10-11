@@ -1,5 +1,7 @@
 # P0-004B — Automatic equity qualification to Admin Review
 
+> Retained historical contract text. Source and the immutable purchased rule/snapshot govern each account. For current new sales and permissions read [evaluation rules](../../01-product/evaluation-rules.md), [funded rules](../../01-product/funded-rules.md) and [payout policy by mode](../../07-commerce/payout-processing.md). Old proposals or checkpoints below are not current production proof.
+
 Current new One-Step sales use rule version 2 from migration `0032_one_step_consistency_40.sql`:
 12% target, inclusive 40% consistency, unchanged 2% daily DD, 4% trailing maximum DD without a
 lock, and zero minimum trading days. Migration 0031 and purchased v1's inclusive 50% consistency

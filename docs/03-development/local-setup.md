@@ -4,7 +4,7 @@
 
 ## Prerequisites
 
-Use pnpm 11.24.0 and a supported Node version from the [root manifest](../../package.json); Node 22 matching CI is a practical default. A Docker Compose-compatible runtime is needed for the supplied local PostgreSQL 17 and Redis 7 containers. Local ports are 3000/3001/3002 for web/Admin/Support, 4000 for API, 4100 for Engine, 5433 for PostgreSQL, 6380 for Redis, and 4174 for marketing.
+Use pnpm 11.24.0 and a supported Node version from the [root manifest](../../package.json); Node 22 matching CI is a practical default. A Docker Compose-compatible runtime is needed for the supplied `postgres:17-alpine` and `redis:7-alpine` containers. CI independently declares the same versions; no production database/Redis version was verified. Local ports are 3000/3001/3002 for web/Admin/Support, 4000 for API, 4100 for Engine, 5433 for PostgreSQL, 6380 for Redis, and 4174 for marketing.
 
 From a clean intended development checkout:
 

@@ -27,6 +27,12 @@
 
 Some variables, including KYC/payout storage keys and the calendar feed, are read directly by their module rather than all being validated by `loadApiConfig`. Check the consuming source and Turbo's explicit environment allowlist. Presence in `.env` does not guarantee a Turbo subprocess receives it.
 
+## Payment configuration and operation
+
+The canonical [Plisio configuration table](../07-commerce/plisio-integration.md#production-requirements-and-operational-evidence) records all invoice/reconciliation defaults and bounds. `PLISIO_API_KEY` stays in API server secret storage; the Worker calls the authenticated internal API and does not need that merchant key. Production rejects mock, missing Plisio credentials and non-HTTPS provider/callback/redirect URLs. Passing config does not prove merchant approval or live checkout.
+
+Callback raw-body retention, the fixed 65,536-byte use-case bound and the 300/60-second Redis limit are [implemented controls](../09-security/payment-security.md), not extra environment variables. No BTCPay runtime variable should be introduced for current incoming payments.
+
 ## Public configuration and marketing
 
 Operational frontend Vite configurations expose `VITE_*` and `NEXT_PUBLIC_*`. Current shared public names include `NEXT_PUBLIC_API_URL`, `NEXT_PUBLIC_REALTIME_URL` and `NEXT_PUBLIC_MARKET_DATA_STALE_*_MS`. These may contain only public origins/display staleness settings. Never prefix a private key, credential-bearing URL or service secret with either public prefix.

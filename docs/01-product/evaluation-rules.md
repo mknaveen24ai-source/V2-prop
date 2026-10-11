@@ -27,7 +27,7 @@ The trailing reference `H` is the highest captured closed-balance reference. The
 
 Live risk compares executable-side equity to both floors. Equality breaches: `equity <= daily floor` or `equity <= trailing floor`. Stale or unreconciled price evidence suspends risk evaluation rather than certifying an account safe.
 
-Current main performs rollover on live-risk paths using hydrated balance/equity with an exact midnight timestamp. That is not proof of an independently captured end-of-day record for silent accounts or arbitrary downtime. Scheduled durable rollover work in P2-006 remains unmerged; see [risk limitations](../05-trading-engine/risk-management.md).
+Current main performs rollover on live-risk paths using hydrated balance/equity with a constructed midnight timestamp. That is not proof of an independently captured end-of-day record for silent accounts or arbitrary downtime. The unfinished scheduled P2-006 Worker is preserved as [non-executable blocked source](../10-reference/blocked-development/p2-006/README.md); see [risk limitations](../05-trading-engine/risk-management.md).
 
 ## Completion and consistency
 
@@ -43,7 +43,7 @@ Settlement and final pending-order cancellation enqueue triggers. The Worker cal
 
 Captured current news policy selects Forex Factory HIGH-impact events, ±3 minutes, strike one warning and strike two breach. Runtime guards and ingestion exist, but complete fresh-calendar fail-closed coverage and production feed operation are not established. Read [risk management](../05-trading-engine/risk-management.md) before making a stronger claim.
 
-Purchased One-Step v1 retains inclusive 50% consistency. Earlier Two/Three-Step, day/week and special-rule contracts remain historical. Legacy scalping helpers do not create a new scalping cap for the current model.
+Purchased One-Step v1 retains inclusive 50% consistency. Earlier Two/Three-Step, day/week and special-rule contracts remain historical. Legacy scalping helpers do not create a new scalping cap for the current model. Evaluation `eaBotsAllowed: true` is separate from the Universal [funded snapshot](funded-rules.md), which captures `eaBotsAllowed: false`; that flag is not specified identically for every historical funded mode.
 
 ## Sources and validation
 

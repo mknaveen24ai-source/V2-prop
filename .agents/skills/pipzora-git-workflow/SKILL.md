@@ -10,7 +10,7 @@ Deliver the accepted tree without overwriting work or conflating task publicatio
 ## Read and locate authority
 
 - [03-development/development-workflow.md](../../../docs/03-development/development-workflow.md)
-- [10-reference/docs-001-implementation-report.md](../../../docs/10-reference/docs-001-implementation-report.md)
+- [10-reference/docs-002-implementation-report.md](../../../docs/10-reference/docs-002-implementation-report.md)
 - [08-infrastructure/deployment-overview.md](../../../docs/08-infrastructure/deployment-overview.md)
 
 Authoritative source entry points:
@@ -21,7 +21,7 @@ Authoritative source entry points:
 ## Invariants
 
 - Authorization is action-specific and persists across the session. Read-only preflight is allowed; a skill never grants commit/push/merge/deploy permission.
-- Preserve exact reviewed files/commits, index and all worktrees. DOCS-001 stays unstaged/uncommitted until review/acceptance and subsequent action authorization.
+- Preserve exact reviewed files/commits, index and all worktrees. DOCS-002 stays unstaged/uncommitted until Antigravity post-review, CTO acceptance and subsequent action authorization; preserve the clean local main base and its extra consolidated ancestry.
 
 ## Working procedure
 

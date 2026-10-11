@@ -1,5 +1,7 @@
 # 44 — Pipzora product contract
 
+> Retained historical contract text. Source and the immutable purchased rule/snapshot govern each account. For current new sales and permissions read [evaluation rules](../../01-product/evaluation-rules.md), [funded rules](../../01-product/funded-rules.md) and [payout policy by mode](../../07-commerce/payout-processing.md). Old proposals or checkpoints below are not current production proof.
+
 Current qualification: [P0-004B](P0-004B-AUTO-QUALIFICATION.md). New One-Step v2 purchases use inclusive 40%; purchased v1 remains 50%. Historical Two/Three-Step rules remain captured. The equity target is evaluated only after authoritative settlement, with no open positions or pending orders.
 
 ONE STEP ONLY. New purchases offer exactly six products:
@@ -146,8 +148,8 @@ Payout progression is tracked **per funded account instance**:
 
 Detailed technical specifications for related domains are defined in dedicated companion contracts:
 
-- [45-CHALLENGE-RISK-QUALIFICATION-CONTRACT.md](../../45-CHALLENGE-RISK-QUALIFICATION-CONTRACT.md): Closed-balance daily loss, fully trailing drawdown, equity breach, consistency formula, and scoring.
-- [46-INVENTORY-AVAILABILITY-CONTRACT.md](../../46-INVENTORY-AVAILABILITY-CONTRACT.md): Model and size inventory, sales windows, atomic reservations, and real availability indicators.
-- [47-BUNDLE-CHECKOUT-ORDER-CONTRACT.md](../../47-BUNDLE-CHECKOUT-ORDER-CONTRACT.md): Build Your Bundle, atomic multi-item cart reservation, 1:N order fulfillment, and payment idempotency.
-- [48-ADMIN-PRODUCT-CONFIGURATION-CONTRACT.md](../../48-ADMIN-PRODUCT-CONFIGURATION-CONTRACT.md): Mutable admin rules, live account impact, comprehensive rule audit history, and configuration scopes.
-- [49-PRODUCT-RESET-MIGRATION-IMPACT-MAP.md](../../49-PRODUCT-RESET-MIGRATION-IMPACT-MAP.md): Repository reconnaissance, file-by-file impact, and resolved canonical business policies.
+- [45-CHALLENGE-RISK-QUALIFICATION-CONTRACT.md](../../05-trading-engine/risk-management.md): Closed-balance daily loss, fully trailing drawdown, equity breach, consistency formula, and scoring.
+- [46-INVENTORY-AVAILABILITY-CONTRACT.md](../../07-commerce/product-catalog.md): Model and size inventory, sales windows, atomic reservations, and real availability indicators.
+- [47-BUNDLE-CHECKOUT-ORDER-CONTRACT.md](../../07-commerce/order-fulfillment.md): Build Your Bundle, atomic multi-item cart reservation, 1:N order fulfillment, and payment idempotency.
+- [48-ADMIN-PRODUCT-CONFIGURATION-CONTRACT.md](../../07-commerce/product-catalog.md): Mutable admin rules, live account impact, comprehensive rule audit history, and configuration scopes.
+- [49-PRODUCT-RESET-MIGRATION-IMPACT-MAP.md](../changelog.md): Repository reconnaissance, file-by-file impact, and resolved canonical business policies.

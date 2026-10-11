@@ -8,7 +8,7 @@
 
 Analytics covers users, challenge sales, funded accounts, payouts, affiliates and coupons with exact server metrics, Recharts projections, accessible values and CSV. A chart number is display-only. CONFIRMED payment settlement, not invoice creation, contributes to settled sales; gross sales must not be labelled profit.
 
-System health separates runtime/provider diagnostics, historical payments and durable queue/state indicators. A healthy Admin API request cannot prove Engine feed freshness, recoverability or a released deployment.
+System health separates runtime/provider diagnostics, historical payments and durable queue/state indicators. Plisio payment operations expose invoice-family/callback/reconciliation evidence, permissioned review/reconcile/retry and manual inventory handling as described in [payment processing](../07-commerce/payment-processing.md). Funded payout paid-recording uses a separate manual evidence pathway. A healthy Admin API request cannot prove merchant approval, Engine feed freshness, recoverability or a released deployment.
 
 ## Authorized operations
 

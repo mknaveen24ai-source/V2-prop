@@ -28,7 +28,7 @@ Authoritative source entry points:
 
 1. Record root, branch/HEAD, remotes, index, status and all worktrees. Read applicable instructions and the exact task allowlist.
 2. Use rg/rg --files to locate the owning application/module, then trace contracts, policy, persistence and tests. Inspect untracked files as well as tracked changes.
-3. For DOCS-001 use the dedicated documentation worktree and freshly fetched main base. If a requested branch/path already exists, inspect and seek guidance without replacing it.
+3. Use the task-specified worktree and base without discarding local preservation ancestry. DOCS-002 uses clean local main, forbids fetch/pull/merge during implementation, and requires stopping if its requested branch/path exists. Do not substitute an older remote base.
 
 ## Validation
 

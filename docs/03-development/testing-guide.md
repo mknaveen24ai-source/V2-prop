@@ -1,6 +1,6 @@
 # Testing guide
 
-**Status:** commands verified against package manifests and CI. Coverage presence is not a passing test run. DOCS-001 results are in the [implementation report](../10-reference/docs-001-implementation-report.md).
+**Status:** commands verified against package manifests and CI. Coverage presence is not a passing test run. Current documentation checks are in the [DOCS-002 report](../10-reference/docs-002-implementation-report.md); the [DOCS-001 report](../10-reference/docs-001-implementation-report.md) is historical.
 
 ## Checks by risk
 
@@ -47,10 +47,16 @@ Use an isolated local database ending in `_test`, `APP_ENV=test`, `NODE_ENV=test
 The existing [Prettier ignore file](../../.prettierignore) ignores `docs`. Explicit documentation checks must override that ignore path and name only authorized Markdown:
 
 ```bash
-pnpm exec prettier --check --ignore-path /dev/null README.md apps/marketing/README.md docs .agents
+pnpm exec prettier --check --ignore-path /dev/null README.md apps/marketing/README.md 'docs/**/*.md' '.agents/skills/pipzora-*/SKILL.md' '.agents/rules/*.md'
 ```
 
-On environments without `/dev/null`, use an empty temporary ignore file. Formatting writes must use an explicit changed-document allowlist. Do not run repository-wide `format` during a bounded docs task.
+On environments without `/dev/null`, use an empty temporary ignore file. The explicit PIPZORA glob preserves ignored upstream shadcn documentation/assets. Formatting writes must use an explicit changed-document allowlist; final verification uses CHECK mode. Do not run repository-wide `format` during a bounded docs task.
+
+## Payment and compatibility checks
+
+Use installed provider callback/client tests and focused API payment-policy/application tests for source-contract regressions when available. Durable changes need isolated payment/inventory/bundle/lifecycle PostgreSQL tests. A documentation task must not apply migrations or contact a live processor simply to obtain a pass. [Plisio](../07-commerce/plisio-integration.md#existing-test-entry-points) lists actual source test entry points; verify paths before execution.
+
+`pnpm --filter @propfirm/marketing test` covers the retained `docs/44-PIPZORA-LABS-PRODUCT-CONTRACT.md` table plus UI/static contracts. Preserve its exact six-row syntax and the marketing source-comment path `docs/P0-004B-AUTO-QUALIFICATION.md`; do not modify tests to accommodate deletions. If the task worktree lacks dependencies, do not install automatically; label missing checks NOT RUN and any baseline-checkout test evidence separately.
 
 ## Reporting
 

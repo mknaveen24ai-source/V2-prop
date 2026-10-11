@@ -22,4 +22,4 @@ Historical model/phase/product rows remain readable, with purchased `model_rule_
 
 Read [product/inventory controllers](../../apps/api/src/modules/commerce/presentation/), [inventory persistence](../../apps/api/src/modules/commerce/infrastructure/), [product snapshot](../../apps/api/src/modules/commerce/domain/product-snapshot.ts) and [commerce schema](../../packages/database/src/schema/commerce/).
 
-Catalog/inventory/coupon/checkout tests exist, including PostgreSQL reservation races. None were run for DOCS-001. Related: [checkout](checkout-bundles.md), [payments](payment-processing.md), [evaluation](../01-product/evaluation-rules.md).
+Catalog/inventory/coupon/checkout tests exist, including PostgreSQL reservation races. Test presence does not prove a current pass; see the [DOCS-002 handoff](../10-reference/docs-002-implementation-report.md). Related: [checkout](checkout-bundles.md), [fulfillment](order-fulfillment.md), [payments](payment-processing.md), [evaluation](../01-product/evaluation-rules.md).

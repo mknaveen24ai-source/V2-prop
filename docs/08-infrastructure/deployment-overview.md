@@ -1,16 +1,16 @@
 # Deployment overview
 
-**Status:** repository source describes static marketing hosting, local data containers and same-origin operational routing. It does not prove a running backend production deployment. DOCS-001 freezes publication and live settings.
+**Status:** repository source describes static marketing output, local data containers and same-origin operational routing. It does not prove any current production deployment. The founder reports removing website hosting while retaining `pipzora.online`; Pages/DNS/domain operation is externally unverified. DOCS-002 freezes publication and live settings.
 
 ## Two deployment domains
 
-Marketing compiles to static `apps/marketing/dist`. Founder-provided hosting context names Cloudflare Pages project `pipzora-marketing`, Git-connected production branch `main`, and domain `https://pipzora.online`. Actual Pages project/build/domain/preview settings require account-side verification. Source build scripts support the named output; they cannot prove dashboard settings.
+Marketing compiles to static `apps/marketing/dist`. Earlier founder-provided context named Cloudflare Pages project `pipzora-marketing`, production branch `main` and domain `https://pipzora.online`; the latest removal-of-hosting report prevents treating that record as current hosting proof. Actual project/build/domain/preview settings require account-side verification. Source scripts support the output, not dashboard state.
 
 API, Engine and Worker require persistent Node processes and PostgreSQL/private dependencies. Trader, Admin and Support builds require appropriate API/realtime routing and cookie origins. These services are not shown deployed on Cloudflare Pages by the marketing application.
 
 ## Repository definitions
 
-[Compose](../../docker-compose.yml) defines only local PostgreSQL 17 and Redis 7 containers, loopback ports and persistent volumes. It is not a full production app orchestration stack.
+[Compose](../../docker-compose.yml) defines only local `postgres:17-alpine` and `redis:7-alpine` containers, loopback ports and persistent volumes. [CI](../../.github/workflows/ci.yml) independently specifies the same images. Production database/Redis versions are unverified. Compose is not a full production app orchestration stack.
 
 [Deploy/Caddyfile](../../deploy/Caddyfile) routes each operational app host to API unchanged under `/api/*`; Trader additionally proxies `/realtime*` to Engine before SPA fallback. Required upstream/host/dist values are operator inputs. The protected [same-origin guide](../../deploy/SAME-ORIGIN-API.md) remains the operational reference and is unchanged.
 
@@ -20,6 +20,6 @@ No source-proven Hostinger service inventory, infrastructure-as-code deployment,
 
 Build/test/typecheck/schema/migration checks plus approved environment/secret/network/provider/storage/supervision and backup evidence are required for a backend release. A main merge may automatically rebuild marketing even if the diff contains only Markdown. Branch pushes may create previews.
 
-DOCS-001 has no commit/push/merge/deploy authorization. Review must remain on the isolated documentation worktree. Follow the [future Git procedure](../03-development/development-workflow.md) only after its distinct approval gates.
+DOCS-002 has no commit/push/merge/deploy authorization. Review remains on the isolated documentation worktree. Follow the [future Git procedure](../03-development/development-workflow.md) only after its distinct approval gates. For paid launch, independently prove [Plisio merchant/callback/recovery requirements](../07-commerce/plisio-integration.md#production-requirements-and-operational-evidence) and outgoing payout execution.
 
 Related: [backend deployment](backend-deployment.md), [marketing](../06-frontend/marketing-website.md), [monitoring](monitoring.md), [incidents](incident-runbooks.md).

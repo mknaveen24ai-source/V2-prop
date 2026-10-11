@@ -24,14 +24,14 @@ Authoritative source entry points:
 
 ## Invariants
 
-- Pages hosts static marketing output, not NestJS/Engine/PostgreSQL/Redis. Local Compose defines data services only.
+- Pages can host the static marketing artifact when configured; current hosting is externally unverified after the founder reported removing it while retaining the domain. Local Compose defines PostgreSQL 17 and Redis 7 data services only.
 - A main push/merge can trigger production even for docs; task pushes may trigger previews. Source settings do not prove dashboard ownership or deployed readiness.
 
 ## Working procedure
 
 1. Verify accepted SHA, task authorization, branch/worktree/status and actual operator topology before preparing actions.
 2. Complete the concrete reviewed build/config/routing/recovery evidence within scope. Never invent host/service units or copy local secrets into nonlocal environments.
-3. During DOCS-001 stop at documentation handoff. Later release requires accepted review plus explicit publication/production authorization and preview-setting verification where relevant.
+3. During documentation-only tasks such as DOCS-002 stop at the review handoff. Later release requires accepted review plus explicit publication/production authorization and preview-setting verification where relevant.
 
 ## Validation
 
@@ -39,7 +39,7 @@ Use existing build/output/health/routing checks only when in authorized scope. M
 
 ## Prohibited changes and common mistakes
 
-No deploy, DNS/Pages/Hostinger setting change, production env/migration/service action or main merge under DOCS-001. Do not alter the protected same-origin guide.
+No deploy, DNS/Pages/Hostinger setting change, production env/migration/service action or main merge under DOCS-002. Do not alter the protected same-origin guide.
 
 Common mistakes: Live marketing described as a live trading backend; SSR prerender renderer described as deployed Node server; branch push assumed harmless; archive listing called restore proof.
 

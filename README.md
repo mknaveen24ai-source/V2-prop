@@ -2,7 +2,7 @@
 
 PIPZORA is a simulated proprietary trading evaluation platform with a deterministic Trading Engine, durable PostgreSQL state, an authenticated NestJS API, background Workers and React/Vite applications.
 
-This README describes fetched main `1ad2f8f7bfa25104e459f427d10aeeee064b5842` (2026-10-10). Source features are not proof of public availability or production readiness. The public marketing site at [pipzora.online](https://pipzora.online) is separate from deployment of the trading backend.
+DOCS-002 describes clean local main `5a1dfa07c7db5eee4e2f29d2f1410cbfa389f187` (2026-10-11), preserving its consolidated local ancestry. Source features are not proof of public availability or production readiness. The founder reports removing website hosting while retaining `pipzora.online`; current DNS, Pages and domain operation are externally unverified. Marketing source is separate from the trading backend.
 
 ## Start here
 
@@ -38,14 +38,16 @@ Marketing runs independently with `pnpm --filter @propfirm/marketing dev` on por
 
 Current new sales are one-step evaluations: six sizes from $5K to $200K, base prices $10–$400, 12% target, 2% daily drawdown, 4% trailing maximum drawdown with no lock and inclusive **40% consistency**. [Evaluation rules](docs/01-product/evaluation-rules.md) explain UTC closed-balance references, duration, settled equity, flatness and Admin review. Purchased v1 retains 50%, and older multi-phase contracts keep their own rules.
 
-[Universal funded rules](docs/01-product/funded-rules.md) have separate static/daily loss and payout policies. Plisio is the current incoming-payment adapter; BTCPay records are historical. Financial decisions and text retain Decimal/NUMERIC string authority. AI coaching/support/analysis is [planned](docs/11-roadmap/future-ai-roadmap.md).
+[Universal funded rules](docs/01-product/funded-rules.md) have separate static/daily loss and [payout policies](docs/07-commerce/payout-processing.md): activation-anchored seven-day cycles, 70% → 80% → 90% → 100% trader tiers and a $50 eligible/requested **gross** minimum. Evaluation bots are permitted by their snapshot; Universal funded bots are disallowed by theirs. Financial decisions and text retain Decimal/NUMERIC string authority. AI coaching/support/analysis is [planned](docs/11-roadmap/future-ai-roadmap.md).
+
+**PLISIO — ACTIVE SOURCE IMPLEMENTATION / PRODUCTION OPERATION NOT VERIFIED.** Begin payment work with [Plisio integration](docs/07-commerce/plisio-integration.md), [payment security](docs/09-security/payment-security.md) and [order fulfillment](docs/07-commerce/order-fulfillment.md). [BTCPay history](docs/07-commerce/payment-provider-history.md) is retained without an active new-sale adapter. Plisio incoming payments do not send funded payouts or refunds.
 
 ## Verification and contribution
 
 Use `pnpm format:check`, `pnpm lint`, `pnpm typecheck`, `pnpm build`, `pnpm db:check`, `pnpm test` and isolated DB integration as appropriate. [The testing guide](docs/03-development/testing-guide.md) distinguishes source, focused tests, repository gates and production proof; documentation requires an explicit Prettier ignore override.
 
-Follow [the bounded review/Git workflow](docs/03-development/development-workflow.md). Preserve user changes and purchased history. DOCS-001 remains unstaged/uncommitted pending read-only Antigravity review and CTO acceptance; no commit/push/merge/deploy is authorized. A main merge can trigger a Cloudflare production build even for documentation.
+Follow [the bounded review/Git workflow](docs/03-development/development-workflow.md). Preserve user changes and purchased history. DOCS-001 is integrated into the source baseline; DOCS-002 remains unstaged/uncommitted on `task/docs-002-rebuild-delivery` pending Antigravity post-review and CTO acceptance. No commit/push/merge/deploy is authorized. Future publication can trigger connected CI/preview/production automation if it remains configured; external hosting state has not been verified.
 
-See [current state](docs/11-roadmap/current-state.md), [migration history](docs/10-reference/changelog.md), [the documentation migration matrix](docs/10-reference/documentation-inventory.md) and [the complete DOCS-001 handoff](docs/10-reference/docs-001-implementation-report.md).
+See [current state](docs/11-roadmap/current-state.md), [migration history](docs/10-reference/changelog.md), [the complete old-to-new migration matrix](docs/10-reference/documentation-inventory.md) and [the DOCS-002 handoff](docs/10-reference/docs-002-implementation-report.md). The [DOCS-001 handoff](docs/10-reference/docs-001-implementation-report.md) remains a dated historical record.
 
 Protected records: [third-party notices](THIRD_PARTY_NOTICES.md), [release audit](PropFirm-V2-Release-CI-Test-Reliability-Audit.docx), [same-origin deployment guide](deploy/SAME-ORIGIN-API.md).

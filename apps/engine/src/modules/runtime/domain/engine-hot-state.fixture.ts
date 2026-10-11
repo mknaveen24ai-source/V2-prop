@@ -1,6 +1,9 @@
 import type { HydratedTradingAccount } from "./engine-hot-state.js";
 
-export function createHydratedAccountFixture(id: string): HydratedTradingAccount {
+export function createHydratedAccountFixture(
+  id: string,
+  tradingDay = "2026-09-02",
+): HydratedTradingAccount {
   return {
     id,
     userId: `user-${id}`,
@@ -16,7 +19,7 @@ export function createHydratedAccountFixture(id: string): HydratedTradingAccount
     usedMarginSnapshot: "1000",
     freeMarginSnapshot: "99125",
     riskAvailability: "AVAILABLE",
-    riskAsOf: "2026-09-02T12:00:00.000Z",
+    riskAsOf: `${tradingDay}T12:00:00.000Z`,
     ruleSnapshot: { dailyLossPercent: "5" },
     ruleSnapshotVersion: 1,
     version: 2n,
@@ -52,7 +55,7 @@ export function createHydratedAccountFixture(id: string): HydratedTradingAccount
     ],
     acceptedOrders: [],
     dailyRiskState: {
-      brokerTradingDay: "2026-09-02",
+      brokerTradingDay: tradingDay,
       referenceBalance: "100000",
       referenceEquity: "100000",
       dailyReference: "100000",

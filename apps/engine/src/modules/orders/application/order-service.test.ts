@@ -97,7 +97,7 @@ class MemoryOrderPersistence implements OrderPersistencePort {
 
 function account(id: string, status: HydratedTradingAccount["status"] = "ACTIVE") {
   return {
-    ...createHydratedAccountFixture(id),
+    ...createHydratedAccountFixture(id, NOW.toISOString().slice(0, 10)),
     status,
     positions: [],
     pendingOrders: [],
@@ -127,6 +127,8 @@ async function harness(accounts = [account("account-1")], newsWindow?: NewsWindo
       },
       stop: () => Promise.resolve(),
     },
+
+    { now: () => new Date(NOW) },
   );
   await runtime.start();
   const persistence = new MemoryOrderPersistence();

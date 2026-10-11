@@ -15,7 +15,7 @@ import type {
   LiveRiskRuntimePort,
   FundedStaticBreachPort,
 } from "./ports.js";
-import { LiveRiskService } from "./live-risk-service.js";
+import { DailyRiskRecoveryRequiredError, LiveRiskService } from "./live-risk-service.js";
 
 const NOW = new Date("2026-09-07T12:00:00.000Z");
 
@@ -35,7 +35,7 @@ function quote(symbol: string, bid: string, ask = bid): AcceptedQuote {
 }
 
 function account(id: string, symbol = "EURUSD"): HydratedTradingAccount {
-  const base = createHydratedAccountFixture(id);
+  const base = createHydratedAccountFixture(id, NOW.toISOString().slice(0, 10));
   return {
     ...base,
     positions: [{ ...base.positions[0]!, symbol }],
@@ -261,7 +261,7 @@ describe("LiveRiskService", () => {
         observedBalance: "100100",
         observedEquity: "94100",
         previousEquity: "100125",
-        brokerTradingDay: "2026-09-02",
+        brokerTradingDay: "2026-09-07",
       },
     });
     expect(test.hotState.requireAccount("account-1")).toMatchObject({
@@ -305,7 +305,7 @@ describe("LiveRiskService", () => {
     );
     expect(test.hotState.requireAccount("account-1")).toMatchObject({
       equitySnapshot: "100125",
-      riskAsOf: "2026-09-02T12:00:00.000Z",
+      riskAsOf: "2026-09-07T12:00:00.000Z",
     });
   });
 
@@ -376,142 +376,143 @@ describe("LiveRiskService", () => {
     expect(test.dailyRollover.inputs).toEqual([]);
   });
 
-  it("[broker-day fix] rolls to the current broker day before evaluation and uses the new reference and floor", async () => {
-    const stale = account("account-1");
+  it.each([
+    ["normal midnight", "2026-09-08T00:00:00.000Z"],
+    ["four-hour delayed restart", "2026-09-08T04:00:00.000Z"],
+    ["48-hour downtime", "2026-09-09T12:00:00.000Z"],
+    ["weekend restart", "2026-09-14T04:00:00.000Z"],
+  ])(
+    "blocks %s without fabricating any boundary or skipping missing days",
+    async (_name, instant) => {
+      const test = harness([account("account-1")]);
+      const before = test.hotState.requireAccount("account-1");
+      await expect(test.service.rollAllAccountsAtBoundary(new Date(instant))).rejects.toMatchObject(
+        {
+          code: "MISSING_AUTHORITATIVE_BOUNDARY_EVIDENCE",
+          diagnostic: {
+            code: "DAILY_RISK_RECOVERY_REQUIRED",
+            tradingAccountId: "account-1",
+            latestTradingDay: "2026-09-07",
+            requiredTradingDay: instant.slice(0, 10),
+          },
+        },
+      );
+      expect(test.dailyRollover.inputs).toEqual([]);
+      expect(test.breachClaim.inputs).toEqual([]);
+      expect(test.hotState.requireAccount("account-1")).toBe(before);
+    },
+  );
+
+  it.each(["90000", "100000"])(
+    "never evaluates a stale daily floor %s against later equity",
+    async (dailyFloor) => {
+      const base = account("account-1");
+      const test = harness([
+        {
+          ...base,
+          dailyRiskState: { ...base.dailyRiskState!, brokerTradingDay: "2026-09-06", dailyFloor },
+        },
+      ]);
+      const before = test.hotState.requireAccount("account-1");
+      await expect(
+        test.service.onAcceptedTick(quote("EURUSD", "1.039", "1.04"), {}),
+      ).rejects.toBeInstanceOf(DailyRiskRecoveryRequiredError);
+      expect(test.dailyRollover.inputs).toEqual([]);
+      expect(test.breachClaim.inputs).toEqual([]);
+      expect(test.hotState.requireAccount("account-1")).toBe(before);
+    },
+  );
+
+  it("serializes concurrent ticks without writing an unverified rollover", async () => {
+    const base = account("account-1", "EURGBP");
     const test = harness([
       {
-        ...stale,
-        dailyRiskState: { ...stale.dailyRiskState!, dailyFloor: "90000" },
+        ...base,
+        dailyRiskState: { ...base.dailyRiskState!, brokerTradingDay: "2026-09-06" },
       },
     ]);
-    test.brokerCalendar.currentDay = "2026-09-07";
-
-    await test.service.onAcceptedTick(quote("EURUSD", "1.04", "1.041"), {});
-
-    expect(test.dailyRollover.inputs).toHaveLength(1);
-    expect(test.dailyRollover.inputs[0]).toMatchObject({
-      tradingAccountId: "account-1",
-      newBrokerTradingDay: "2026-09-07",
-      boundarySnapshot: {
-        eodBalance: "100100",
-        eodEquity: "100125",
-        boundaryTimestamp: new Date("2026-09-07T00:00:00.000Z"),
-      },
-    });
-    expect(test.hotState.requireAccount("account-1").dailyRiskState).toMatchObject({
-      brokerTradingDay: "2026-09-07",
-      dailyReference: "100100",
-      dailyFloor: "95095",
-    });
-    expect(test.breachClaim.inputs[0]?.evidence).toMatchObject({
-      brokerTradingDay: "2026-09-07",
-      daily: { dailyReference: "100100", dailyFloor: "95095" },
-    });
-  });
-
-  it("[broker-day fix] does not let a stale previous-day floor create a false daily-loss breach", async () => {
-    const stale = account("account-1");
-    const test = harness([
-      {
-        ...stale,
-        dailyRiskState: { ...stale.dailyRiskState!, dailyFloor: "100000" },
-      },
-    ]);
-    test.brokerCalendar.currentDay = "2026-09-07";
-
-    const result = await test.service.onAcceptedTick(quote("EURUSD", "1.089", "1.09"), {});
-
-    expect(result.updates[0]).toMatchObject({ status: "ACTIVE", snapshot: { equity: "99000" } });
-    expect(test.breachClaim.inputs).toEqual([]);
-    expect(test.hotState.requireAccount("account-1").status).toBe("ACTIVE");
-  });
-
-  it("[broker-day fix] applies both current daily and overall EOD floors", async () => {
-    const stale = account("account-1");
-    const test = harness([
-      {
-        ...stale,
-        dailyRiskState: { ...stale.dailyRiskState!, dailyFloor: "90000" },
-      },
-    ]);
-    test.brokerCalendar.currentDay = "2026-09-07";
-
-    const result = await test.service.onAcceptedTick(quote("EURUSD", "1.039", "1.04"), {});
-
-    expect(result.updates[0]).toMatchObject({
-      status: "BREACH_PROCESSING",
-      snapshot: { equity: "94000" },
-    });
-    expect(test.breachClaim.inputs).toHaveLength(1);
-    expect(test.breachClaim.inputs[0]?.evaluation.type).toBe("MULTIPLE");
-  });
-
-  it("[broker-day fix] serializes concurrent dependency-symbol ticks into one rollover transition", async () => {
-    const test = harness([account("account-1", "EURGBP")]);
-    test.brokerCalendar.currentDay = "2026-09-07";
-    test.dailyRollover.delayMilliseconds = 5;
-
-    await Promise.all([
+    const results = await Promise.allSettled([
       test.service.onAcceptedTick(quote("EURGBP", "1.1", "1.1001"), {}),
       test.service.onAcceptedTick(
         { ...quote("GBPUSD", "1.25", "1.26"), normalizedSequence: 2n },
         {},
       ),
     ]);
+    expect(
+      results.every(
+        (result) =>
+          result.status === "rejected" && result.reason instanceof DailyRiskRecoveryRequiredError,
+      ),
+    ).toBe(true);
+    expect(test.runtime.maximumActive).toBe(1);
+    expect(test.dailyRollover.inputs).toEqual([]);
+    expect(test.hotState.requireAccount("account-1").dailyRiskState?.brokerTradingDay).toBe(
+      "2026-09-06",
+    );
+  });
 
-    expect(test.dailyRollover.inputs).toHaveLength(1);
+  it("permits a same-day settlement check but blocks a post-midnight check before persistence", async () => {
+    const test = harness([account("account-1")]);
+    const current = test.hotState.requireAccount("account-1");
+    await expect(
+      test.service.ensureDailyRiskForSettlement(current, new Date("2026-09-07T23:59:59.999Z")),
+    ).resolves.toBe(current);
+    await expect(
+      test.service.ensureDailyRiskForSettlement(current, new Date("2026-09-08T00:00:00.000Z")),
+    ).rejects.toBeInstanceOf(DailyRiskRecoveryRequiredError);
+    expect(test.dailyRollover.inputs).toEqual([]);
+  });
+
+  it.each(["99000.00000001", "110000.12345678"])(
+    "does not backdate later settled or adjusted balance %s",
+    async (balance) => {
+      const base = account("account-1");
+      const test = harness([
+        {
+          ...base,
+          balance,
+          dailyRiskState: { ...base.dailyRiskState!, brokerTradingDay: "2026-09-06" },
+        },
+      ]);
+      const before = test.hotState.requireAccount("account-1");
+      await expect(test.service.evaluateSettledAccount("account-1", null)).rejects.toBeInstanceOf(
+        DailyRiskRecoveryRequiredError,
+      );
+      expect(test.dailyRollover.inputs).toEqual([]);
+      expect(test.hotState.requireAccount("account-1")).toBe(before);
+      expect(test.hotState.requireAccount("account-1").drawdownState).toEqual(base.drawdownState);
+    },
+  );
+
+  it("blocks a silent flat account and duplicate attempts without creating state", async () => {
+    const base = account("account-1");
+    const test = harness([{ ...base, positions: [], pendingOrders: [] }]);
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      await expect(
+        test.service.rollAllAccountsAtBoundary(new Date("2026-09-10T00:00:00Z")),
+      ).rejects.toBeInstanceOf(DailyRiskRecoveryRequiredError);
+    }
+    expect(test.dailyRollover.inputs).toEqual([]);
     expect(test.hotState.requireAccount("account-1").dailyRiskState?.brokerTradingDay).toBe(
       "2026-09-07",
     );
   });
 
-  it("[broker-day fix] fails closed before live evaluation when rollover persistence fails", async () => {
-    const test = harness([account("account-1")]);
-    test.brokerCalendar.currentDay = "2026-09-07";
-    test.dailyRollover.failure = new Error("rollover persistence unavailable");
-
-    await expect(test.service.onAcceptedTick(quote("EURUSD", "1.04", "1.041"), {})).rejects.toThrow(
-      "rollover persistence unavailable",
-    );
-
+  it.each([null, "2026-09-08"])("rejects missing or future risk day %s", async (day) => {
+    const base = account("account-1");
+    const test = harness([
+      {
+        ...base,
+        dailyRiskState: day === null ? null : { ...base.dailyRiskState!, brokerTradingDay: day },
+      },
+    ]);
+    await expect(test.service.onAcceptedTick(quote("EURUSD", "1.1"), {})).rejects.toMatchObject({
+      code: "MISSING_AUTHORITATIVE_BOUNDARY_EVIDENCE",
+    });
+    expect(test.dailyRollover.inputs).toEqual([]);
     expect(test.breachClaim.inputs).toEqual([]);
-    expect(test.hotState.requireAccount("account-1")).toMatchObject({
-      status: "ACTIVE",
-      equitySnapshot: "100125",
-      riskAsOf: "2026-09-02T12:00:00.000Z",
-      dailyRiskState: { brokerTradingDay: "2026-09-02" },
-    });
   });
 
-  it("[broker-day fix] rolls hydrated previous-day state on the first relevant tick after restart", async () => {
-    const test = harness([account("account-1")]);
-    test.brokerCalendar.currentDay = "2026-09-07";
-
-    await test.service.onAcceptedTick(quote("EURUSD", "1.1", "1.1001"), {});
-
-    expect(test.dailyRollover.inputs).toHaveLength(1);
-    expect(test.hotState.requireAccount("account-1").dailyRiskState).toMatchObject({
-      brokerTradingDay: "2026-09-07",
-      dailyReference: "100100",
-    });
-  });
-
-  it("[broker-day fix] writes once on the actual day transition and not on later same-day ticks", async () => {
-    const test = harness([account("account-1")]);
-    test.brokerCalendar.currentDay = "2026-09-07";
-
-    await test.service.onAcceptedTick(quote("EURUSD", "1.1", "1.1001"), {});
-    await test.service.onAcceptedTick(
-      { ...quote("EURUSD", "1.101", "1.102"), normalizedSequence: 2n },
-      {},
-    );
-    await test.service.onAcceptedTick(
-      { ...quote("EURUSD", "1.102", "1.103"), normalizedSequence: 3n },
-      {},
-    );
-
-    expect(test.dailyRollover.inputs).toHaveLength(1);
-  });
   describe("one-step funded tick risk", () => {
     function fundedAccount(dailyFloor = "107800") {
       const base = account("funded-1");
@@ -582,7 +583,7 @@ describe("LiveRiskService", () => {
       if (breached) expect(persistence.claim.mock.calls[0]?.[0].ruleType).toBe("FUNDED_DAILY_LOSS");
       expect(test.hotState.requireAccount("funded-1").drawdownState?.currentFloor).toBe("98000");
     });
-    it("rolls funded daily reference to UTC midnight once, retains static floor, and fails closed on persistence failure", async () => {
+    it("blocks stale funded daily risk without changing the original static baseline or floor", async () => {
       const persistence = port();
       const base = fundedAccount();
       const test = harness(
@@ -591,26 +592,19 @@ describe("LiveRiskService", () => {
         undefined,
         persistence,
       );
-      await test.service.onAcceptedTick(quote("EURUSD", "1.1"), {});
-      await test.service.onAcceptedTick(quote("EURUSD", "1.11"), {});
-      expect(persistence.rollover).toHaveBeenCalledTimes(1);
-      expect(persistence.rollover.mock.calls[0]?.[0]).toMatchObject({
-        brokerTradingDay: "2026-09-07",
-        capturedAt: new Date("2026-09-07T00:00:00Z"),
+      const before = test.hotState.requireAccount("funded-1");
+      for (let attempt = 0; attempt < 2; attempt += 1) {
+        await expect(
+          test.service.onAcceptedTick(quote("EURUSD", "1.1"), {}),
+        ).rejects.toBeInstanceOf(DailyRiskRecoveryRequiredError);
+      }
+      expect(persistence.rollover).not.toHaveBeenCalled();
+      expect(persistence.claim).not.toHaveBeenCalled();
+      expect(test.hotState.requireAccount("funded-1")).toBe(before);
+      expect(before.drawdownState).toMatchObject({
+        referenceBalance: "100000",
+        currentFloor: "98000",
       });
-      expect(test.hotState.requireAccount("funded-1").drawdownState?.currentFloor).toBe("98000");
-      const failure = port();
-      failure.rollover.mockRejectedValue(new Error("daily unavailable"));
-      const broken = harness(
-        [{ ...base, dailyRiskState: { ...base.dailyRiskState, brokerTradingDay: "2026-09-06" } }],
-        4,
-        undefined,
-        failure,
-      );
-      await expect(broken.service.onAcceptedTick(quote("EURUSD", "1.1"), {})).rejects.toThrow(
-        "daily unavailable",
-      );
-      expect(failure.claim).not.toHaveBeenCalled();
     });
     it("keeps old funded snapshots exempt from the new daily rule", async () => {
       const persistence = port();

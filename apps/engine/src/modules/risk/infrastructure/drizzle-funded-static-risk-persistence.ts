@@ -57,7 +57,10 @@ export class DrizzleFundedStaticRiskPersistence implements FundedStaticBreachPor
         account.rule_snapshot["dailyLossPercent"] !== "2.00000000"
       )
         throw new Error("FUNDED_DAILY_RISK_STATE_CONFLICT");
-      if (input.capturedAt.toISOString() !== `${input.brokerTradingDay}T00:00:00.000Z`)
+      if (
+        !Number.isFinite(input.capturedAt.getTime()) ||
+        input.capturedAt.toISOString() !== `${input.brokerTradingDay}T00:00:00.000Z`
+      )
         throw new Error("FUNDED_DAILY_BOUNDARY_INVALID");
       await transaction.query(
         `INSERT INTO daily_risk_states (id,trading_account_id,broker_trading_day,reference_balance,reference_equity,daily_reference,daily_floor,reference_source,captured_at,rule_snapshot_version)
@@ -80,14 +83,27 @@ export class DrizzleFundedStaticRiskPersistence implements FundedStaticBreachPor
           reference_equity: string;
           daily_reference: string;
           daily_floor: string;
+          reference_source: string;
+          captured_at: Date;
           rule_snapshot_version: number;
         } & QueryResultRow
       >(
-        `SELECT broker_trading_day::text,reference_balance::text,reference_equity::text,daily_reference::text,daily_floor::text,rule_snapshot_version FROM daily_risk_states WHERE trading_account_id=$1 AND broker_trading_day=$2`,
+        `SELECT broker_trading_day::text,reference_balance::text,reference_equity::text,daily_reference::text,daily_floor::text,reference_source,captured_at,rule_snapshot_version FROM daily_risk_states WHERE trading_account_id=$1 AND broker_trading_day=$2`,
         [input.tradingAccountId, input.brokerTradingDay],
       );
       const row = result.rows[0];
       if (row === undefined) throw new Error("FUNDED_DAILY_RISK_UNAVAILABLE");
+      if (
+        row.rule_snapshot_version !== input.ruleSnapshotVersion ||
+        row.reference_source !== "EOD_MAX" ||
+        row.captured_at.getTime() !== input.capturedAt.getTime() ||
+        !decimalFromString(row.reference_balance).equals(input.referenceBalance) ||
+        !decimalFromString(row.reference_equity).equals(input.referenceEquity) ||
+        !decimalFromString(row.daily_reference).equals(input.referenceBalance) ||
+        !decimalFromString(row.daily_floor).equals(riskFloor(input.referenceBalance, "2"))
+      ) {
+        throw new Error("FUNDED_DAILY_RISK_STATE_CONFLICT");
+      }
       return Object.freeze({
         brokerTradingDay: row.broker_trading_day,
         referenceBalance: row.reference_balance,

@@ -643,6 +643,99 @@ describe("Drizzle Challenge risk persistence against PostgreSQL", () => {
       ).rejects.toThrow("FUNDED_DAILY_BOUNDARY_INVALID");
     });
 
+    it.each([
+      { referenceBalance: "110000.00000001" },
+      { referenceEquity: "120000.00000001" },
+      { ruleSnapshotVersion: 2 },
+    ])(
+      "rejects a conflicting funded replay %j without changing durable evidence",
+      async (changed) => {
+        const seeded = await seedFunded();
+        const input = {
+          tradingAccountId: seeded.accountId,
+          brokerTradingDay: "2026-08-31",
+          referenceBalance: "110000",
+          referenceEquity: "120000",
+          ruleSnapshotVersion: 1,
+          capturedAt: new Date("2026-08-31T00:00:00Z"),
+        };
+        const first = await seeded.persistence.rollover(input);
+        await expect(seeded.persistence.rollover({ ...input, ...changed })).rejects.toThrow(
+          "FUNDED_DAILY_RISK_STATE_CONFLICT",
+        );
+        expect(
+          await seeded.persistence.rollover({ ...input, referenceBalance: "110000.00000000" }),
+        ).toEqual(first);
+        const state = await testDatabase.client.query(
+          "SELECT reference_balance,reference_equity,daily_reference,daily_floor FROM daily_risk_states WHERE trading_account_id=$1",
+          [seeded.accountId],
+        );
+        expect(state.rows).toEqual([
+          {
+            reference_balance: "110000.00000000",
+            reference_equity: "120000.00000000",
+            daily_reference: "110000.00000000",
+            daily_floor: "107800.00000000",
+          },
+        ]);
+        const drawdown = await testDatabase.client.query(
+          "SELECT reference_balance,current_floor,version::text FROM drawdown_states WHERE trading_account_id=$1",
+          [seeded.accountId],
+        );
+        expect(drawdown.rows).toEqual([
+          { reference_balance: "100000.00000000", current_floor: "98000.00000000", version: "0" },
+        ]);
+      },
+    );
+
+    it.each([
+      "reference_source='STARTING_BALANCE'",
+      "captured_at='2026-08-31T00:00:01Z'",
+      "daily_reference=110001",
+      "daily_floor=107801",
+    ])("rejects funded replay against conflicting persisted provenance %s", async (changed) => {
+      const seeded = await seedFunded();
+      const input = {
+        tradingAccountId: seeded.accountId,
+        brokerTradingDay: "2026-08-31",
+        referenceBalance: "110000",
+        referenceEquity: "120000",
+        ruleSnapshotVersion: 1,
+        capturedAt: new Date("2026-08-31T00:00:00Z"),
+      };
+      await seeded.persistence.rollover(input);
+      await testDatabase.client.query(
+        `UPDATE daily_risk_states SET ${changed} WHERE trading_account_id=$1`,
+        [seeded.accountId],
+      );
+      await expect(seeded.persistence.rollover(input)).rejects.toThrow(
+        "FUNDED_DAILY_RISK_STATE_CONFLICT",
+      );
+    });
+
+    it("serializes conflicting concurrent funded evidence so exactly one request succeeds", async () => {
+      const seeded = await seedFunded();
+      const input = {
+        tradingAccountId: seeded.accountId,
+        brokerTradingDay: "2026-08-31",
+        referenceBalance: "110000",
+        referenceEquity: "120000",
+        ruleSnapshotVersion: 1,
+        capturedAt: new Date("2026-08-31T00:00:00Z"),
+      };
+      const results = await Promise.allSettled([
+        seeded.persistence.rollover(input),
+        seeded.persistence.rollover({ ...input, referenceBalance: "111000" }),
+      ]);
+      expect(results.filter((result) => result.status === "fulfilled")).toHaveLength(1);
+      expect(results.filter((result) => result.status === "rejected")).toHaveLength(1);
+      const rows = await testDatabase.client.query(
+        "SELECT id FROM daily_risk_states WHERE trading_account_id=$1",
+        [seeded.accountId],
+      );
+      expect(rows.rows).toHaveLength(1);
+    });
+
     it("refuses failure with open funded exposure, settles liquidation once, then finalizes", async () => {
       const seeded = await seedFunded(),
         positionId = randomUUID();

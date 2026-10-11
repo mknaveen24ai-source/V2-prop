@@ -9,7 +9,19 @@ import {
 } from "@propfirm/database/test-utils";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { EngineAccountLifecycleService } from "../application/engine-account-lifecycle-service.js";
-import { EngineRuntime } from "../application/index.js";
+import { EngineRuntime, EngineRuntimeUnavailableError } from "../application/index.js";
+import { DrizzleChallengeSettledExecutionMetrics } from "../../challenge-rules/infrastructure/drizzle-settled-execution-metrics.js";
+import {
+  PostgresPositionClosePersistence,
+  type PositionCloseInput,
+} from "../../orders/infrastructure/postgres-position-close-persistence.js";
+import { LiveRiskService } from "../../risk/application/live-risk-service.js";
+import {
+  ApplyChallengeDailyRollover,
+  ClaimChallengeTerminalBreach,
+} from "../../risk/application/challenge-risk-use-cases.js";
+import { DrizzleChallengeRiskPersistence } from "../../risk/infrastructure/drizzle-challenge-risk-persistence.js";
+import { DrizzleFundedStaticRiskPersistence } from "../../risk/infrastructure/drizzle-funded-static-risk-persistence.js";
 import { PostgresEngineHydrationRepository } from "./postgres-engine-hydration.js";
 import { PostgresSingleEngineOwnership } from "./postgres-engine-ownership.js";
 
@@ -82,7 +94,7 @@ describe("Day 29 Engine runtime against PostgreSQL", () => {
        VALUES
          ($1, $3, '2026-09-01', '100000', '100000', '100000', '95000',
           'STARTING_BALANCE', $4, 1),
-         ($2, $3, '2026-09-02', '100100', '100125', '100125', '95125',
+         ($2, $3, '2026-09-02', '100100', '100125', '100100', '95095',
           'EOD_MAX', $4, 2)`,
       [randomUUID(), randomUUID(), activeAccountId, NOW],
     );
@@ -125,6 +137,332 @@ describe("Day 29 Engine runtime against PostgreSQL", () => {
     return { userId, activeAccountId, archivedAccountId, positionId, orderId };
   }
 
+  async function durableState(accountId: string) {
+    const statements = [
+      "SELECT * FROM trading_accounts WHERE id=$1",
+      "SELECT * FROM daily_risk_states WHERE trading_account_id=$1 ORDER BY broker_trading_day",
+      "SELECT * FROM drawdown_states WHERE trading_account_id=$1",
+      "SELECT * FROM account_events WHERE trading_account_id=$1 ORDER BY sequence",
+      "SELECT * FROM trade_executions WHERE trading_account_id=$1 ORDER BY id",
+      "SELECT * FROM outbox_messages ORDER BY id",
+      "SELECT * FROM balance_adjustments WHERE trading_account_id=$1 ORDER BY id",
+      "SELECT * FROM ledger_transactions ORDER BY id",
+      "SELECT * FROM ledger_entries ORDER BY id",
+    ];
+    return Promise.all(
+      statements.map(
+        async (sql) =>
+          (await testDatabase.client.query(sql, sql.includes("$1") ? [accountId] : [])).rows,
+      ),
+    );
+  }
+
+  async function makeFunded(accountId: string) {
+    await testDatabase.client.query(
+      `UPDATE trading_accounts SET purpose='FUNDED',rule_snapshot='{"dailyLossPercent":"2.00000000"}'::jsonb WHERE id=$1`,
+      [accountId],
+    );
+    await testDatabase.client.query(
+      "UPDATE drawdown_states SET drawdown_type='STATIC',highest_balance=NULL,reference_balance=100000,current_floor=98000,rule_percent=2 WHERE trading_account_id=$1",
+      [accountId],
+    );
+  }
+
+  function closeInput(
+    ids: Awaited<ReturnType<typeof seedRuntimeState>>,
+    executedAt: Date,
+  ): PositionCloseInput {
+    return {
+      accountId: ids.activeAccountId,
+      positionId: ids.positionId,
+      clientCommandId: `boundary-close:${randomUUID()}`,
+      executionId: randomUUID(),
+      volume: "0.75",
+      grossRealizedPnl: "250.12345678",
+      closingCommission: "0.00000001",
+      expectedPositionVersion: 4n,
+      expectedOpenVolume: "0.75",
+      rawProviderBid: "1.11",
+      rawProviderAsk: "1.1101",
+      effectiveBid: "1.11",
+      effectiveAsk: "1.1101",
+      spreadMarkupPoints: "0",
+      slippagePoints: "0",
+      baseExecutionPrice: "1.11",
+      executionPrice: "1.11",
+      provider: "BOUNDARY_TEST",
+      providerTimestamp: executedAt,
+      executedAt,
+    };
+  }
+
+  function closePersistence() {
+    return new PostgresPositionClosePersistence(
+      testDatabase.client,
+      new DrizzleChallengeSettledExecutionMetrics(testDatabase.client, {
+        brokerTradingDay: (instant) => instant.toISOString().slice(0, 10),
+      }),
+    );
+  }
+
+  it.each([
+    ["midnight with open exposure", "2026-09-03T00:00:00Z", false, false],
+    ["silent four-hour restart", "2026-09-03T04:00:00Z", true, false],
+    ["48-hour downtime", "2026-09-04T12:00:00Z", true, false],
+    ["weekend restart", "2026-09-07T04:00:00Z", true, false],
+    ["funded four-hour restart", "2026-09-03T04:00:00Z", true, true],
+  ] as const)(
+    "fails closed on %s, including duplicate restart, without changing durable financial state",
+    async (_name, instant, silent, funded) => {
+      const ids = await seedRuntimeState();
+      if (silent) {
+        await testDatabase.client.query("DELETE FROM orders WHERE trading_account_id=$1", [
+          ids.activeAccountId,
+        ]);
+        await testDatabase.client.query(
+          "DELETE FROM trade_executions WHERE trading_account_id=$1",
+          [ids.activeAccountId],
+        );
+        await testDatabase.client.query("DELETE FROM positions WHERE trading_account_id=$1", [
+          ids.activeAccountId,
+        ]);
+        await testDatabase.client.query(
+          "UPDATE trading_accounts SET equity_snapshot=balance,floating_pnl_snapshot=0,used_margin_snapshot=0 WHERE id=$1",
+          [ids.activeAccountId],
+        );
+      }
+      if (funded) await makeFunded(ids.activeAccountId);
+      const before = await durableState(ids.activeAccountId);
+      for (let attempt = 0; attempt < 2; attempt += 1) {
+        const runtime = new EngineRuntime(
+          "boundary-restart",
+          new PostgresEngineHydrationRepository(testDatabase.client),
+          new PostgresSingleEngineOwnership(testDatabase.client),
+          readyMarketData(),
+          { now: () => new Date(instant) },
+        );
+        try {
+          expect(await runtime.start()).toMatchObject({
+            phase: "RECONCILIATION_FAILED",
+            ready: false,
+            realtimeReady: false,
+            reconciliationIssues: [
+              {
+                code: "DAILY_RISK_RECOVERY_REQUIRED",
+                tradingAccountId: ids.activeAccountId,
+                latestTradingDay: "2026-09-02",
+                requiredTradingDay: instant.slice(0, 10),
+              },
+            ],
+          });
+          expect(() =>
+            runtime.executeAccountCommand(ids.activeAccountId, () => Promise.resolve()),
+          ).toThrow(EngineRuntimeUnavailableError);
+          expect(await runtime.refreshReadiness()).toMatchObject({
+            ready: false,
+            phase: "RECONCILIATION_FAILED",
+          });
+        } finally {
+          await runtime.stop();
+        }
+      }
+      expect(await durableState(ids.activeAccountId)).toEqual(before);
+    },
+  );
+
+  it.each(["2026-09-02T23:59:59.999Z", "2026-09-03T00:00:00.001Z"])(
+    "does not infer midnight from a persisted settlement timestamp %s",
+    async (instant) => {
+      const ids = await seedRuntimeState();
+      await makeFunded(ids.activeAccountId);
+      const input = closeInput(ids, new Date(instant));
+      const result = await closePersistence().close(input);
+      expect(result.balance).toBe("100350.12345677");
+      const before = await durableState(ids.activeAccountId);
+      const runtime = new EngineRuntime(
+        "after-delayed-settlement",
+        new PostgresEngineHydrationRepository(testDatabase.client),
+        new PostgresSingleEngineOwnership(testDatabase.client),
+        readyMarketData(),
+        { now: () => new Date("2026-09-03T04:00:00Z") },
+      );
+      try {
+        expect(await runtime.start()).toMatchObject({
+          phase: "RECONCILIATION_FAILED",
+          ready: false,
+        });
+        expect(runtime.hotState?.requireAccount(ids.activeAccountId).balance).toBe(result.balance);
+        expect(
+          runtime.hotState?.requireAccount(ids.activeAccountId).dailyRiskState?.brokerTradingDay,
+        ).toBe("2026-09-02");
+      } finally {
+        await runtime.stop();
+      }
+      expect(await durableState(ids.activeAccountId)).toEqual(before);
+    },
+  );
+
+  it("blocks when daily evidence is missing without inserting a replacement", async () => {
+    const ids = await seedRuntimeState();
+    await testDatabase.client.query("DELETE FROM daily_risk_states WHERE trading_account_id=$1", [
+      ids.activeAccountId,
+    ]);
+    const before = await durableState(ids.activeAccountId);
+    const runtime = new EngineRuntime(
+      "missing-daily-evidence",
+      new PostgresEngineHydrationRepository(testDatabase.client),
+      new PostgresSingleEngineOwnership(testDatabase.client),
+      readyMarketData(),
+      { now: () => new Date(NOW) },
+    );
+    try {
+      expect(await runtime.start()).toMatchObject({
+        phase: "RECONCILIATION_FAILED",
+        ready: false,
+        reconciliationIssues: [{ code: "DAILY_RISK_STATE_MISSING" }],
+      });
+    } finally {
+      await runtime.stop();
+    }
+    expect(await durableState(ids.activeAccountId)).toEqual(before);
+  });
+
+  it("does not backdate an existing after-midnight admin adjustment into the previous EOD reference", async () => {
+    const ids = await seedRuntimeState();
+    const adminId = randomUUID(),
+      ledgerId = randomUUID(),
+      adjustmentId = randomUUID();
+    const adjustedAt = new Date("2026-09-03T01:00:00Z");
+    // A historical adjustment fixture carries the existing writer's durable evidence shape.
+    await testDatabase.client.query(
+      "INSERT INTO admin_identities(id,email_normalized,email_original,display_name,role,status,created_at,updated_at) VALUES($1,'boundary-admin@example.test','boundary-admin@example.test','Boundary Admin','SUPER_ADMIN','ACTIVE',$2,$2)",
+      [adminId, NOW],
+    );
+    await testDatabase.client.query(
+      "INSERT INTO ledger_transactions(id,transaction_type,source_type,source_id,idempotency_key,status,occurred_at,posted_at,created_at) VALUES($1,'ADMIN_FORCE_BALANCE_ADJUSTMENT','BALANCE_ADJUSTMENT',$2,$3,'POSTED',$4,$4,$4)",
+      [ledgerId, adjustmentId, `boundary-adjustment:${adjustmentId}`, adjustedAt],
+    );
+    await testDatabase.client.query(
+      "INSERT INTO balance_adjustments(id,trading_account_id,ledger_transaction_id,direction,amount,before_balance,after_balance,reason,admin_id,created_at) VALUES($1,$2,$3,'CREDIT',10000,100100,110100,'Historical boundary fixture',$4,$5)",
+      [adjustmentId, ids.activeAccountId, ledgerId, adminId, adjustedAt],
+    );
+    await testDatabase.client.query(
+      "INSERT INTO ledger_entries(id,ledger_transaction_id,ledger_scope,account_id,user_id,entry_type,direction,amount,currency,created_at) VALUES($1,$2,'TRADING_ACCOUNT',$3,$4,'ADMIN_FORCE_BALANCE_ADJUSTMENT','CREDIT',10000,'USD',$5),($6,$2,'PLATFORM',NULL,NULL,'ADMIN_FORCE_BALANCE_COUNTERPARTY','DEBIT',10000,'USD',$5)",
+      [randomUUID(), ledgerId, ids.activeAccountId, ids.userId, adjustedAt, randomUUID()],
+    );
+    await testDatabase.client.query(
+      "UPDATE trading_accounts SET balance=balance+10000,equity_snapshot=equity_snapshot+10000,updated_at=$2,version=version+1 WHERE id=$1",
+      [ids.activeAccountId, adjustedAt],
+    );
+    const before = await durableState(ids.activeAccountId);
+    const runtime = new EngineRuntime(
+      "after-midnight-adjustment",
+      new PostgresEngineHydrationRepository(testDatabase.client),
+      new PostgresSingleEngineOwnership(testDatabase.client),
+      readyMarketData(),
+      { now: () => new Date("2026-09-03T04:00:00Z") },
+    );
+    try {
+      expect(await runtime.start()).toMatchObject({ phase: "RECONCILIATION_FAILED", ready: false });
+      expect(runtime.hotState?.requireAccount(ids.activeAccountId)).toMatchObject({
+        balance: "110100.00000000",
+        dailyRiskState: { brokerTradingDay: "2026-09-02", referenceBalance: "100100.00000000" },
+      });
+    } finally {
+      await runtime.stop();
+    }
+    expect(await durableState(ids.activeAccountId)).toEqual(before);
+  });
+
+  it("drains an account-locked settlement across midnight while rejecting rollover, without a sequence collision", async () => {
+    const ids = await seedRuntimeState();
+    await makeFunded(ids.activeAccountId);
+    let instant = new Date("2026-09-02T23:59:59.999Z");
+    const clock = { now: () => instant };
+    const runtime = new EngineRuntime(
+      "settlement-midnight-race",
+      new PostgresEngineHydrationRepository(testDatabase.client),
+      new PostgresSingleEngineOwnership(testDatabase.client),
+      readyMarketData(),
+      clock,
+    );
+    const persistence = new DrizzleChallengeRiskPersistence(testDatabase.client);
+    const liveRisk = new LiveRiskService({
+      runtime,
+      clock,
+      createId: randomUUID,
+      brokerCalendar: { brokerTradingDay: (date) => date.toISOString().slice(0, 10) },
+      dailyRollover: new ApplyChallengeDailyRollover(persistence),
+      breachClaim: new ClaimChallengeTerminalBreach(persistence),
+      fundedBreachClaim: new DrizzleFundedStaticRiskPersistence(testDatabase.client),
+      marketData: {
+        requireTradableQuote: () => {
+          throw new Error("No boundary price is required");
+        },
+      },
+    });
+    const blocker = await testDatabase.client.pool.connect();
+    let admitted: Promise<unknown> | undefined;
+    try {
+      expect(await runtime.start()).toMatchObject({ ready: true });
+      await blocker.query("BEGIN");
+      await blocker.query("SELECT id FROM trading_accounts WHERE id=$1 FOR UPDATE", [
+        ids.activeAccountId,
+      ]);
+      let entered = () => {};
+      const entry = new Promise<void>((resolve) => {
+        entered = resolve;
+      });
+      const input = closeInput(ids, instant);
+      admitted = runtime.executeAccountCommand(ids.activeAccountId, async () => {
+        entered();
+        const settled = await closePersistence().close(input);
+        runtime.hotState!.updateAccountSettledBalance(
+          ids.activeAccountId,
+          settled.balance,
+          settled.realizedPnl,
+        );
+        return settled;
+      });
+      await entry;
+      instant = new Date("2026-09-03T00:00:00Z");
+      await expect(liveRisk.rollAllAccountsAtBoundary(instant)).rejects.toBeInstanceOf(
+        EngineRuntimeUnavailableError,
+      );
+      await blocker.query("COMMIT");
+      await expect(admitted).resolves.toMatchObject({
+        balance: "100350.12345677",
+        replayed: false,
+      });
+      expect(runtime.status()).toMatchObject({ phase: "RECONCILIATION_FAILED", ready: false });
+      expect(runtime.hotState?.requireAccount(ids.activeAccountId)).toMatchObject({
+        balance: "100350.12345677",
+        dailyRiskState: { brokerTradingDay: "2026-09-02" },
+      });
+      const events = await testDatabase.client.query(
+        "SELECT sequence::text,event_type FROM account_events WHERE trading_account_id=$1 ORDER BY sequence",
+        [ids.activeAccountId],
+      );
+      expect(events.rows).toEqual([
+        { sequence: "3", event_type: "RuntimeFixture" },
+        { sequence: "4", event_type: "PositionSettlementRecorded" },
+      ]);
+      const days = await testDatabase.client.query(
+        "SELECT broker_trading_day::text FROM daily_risk_states WHERE trading_account_id=$1 ORDER BY broker_trading_day",
+        [ids.activeAccountId],
+      );
+      expect(days.rows).toEqual([
+        { broker_trading_day: "2026-09-01" },
+        { broker_trading_day: "2026-09-02" },
+      ]);
+    } finally {
+      await blocker.query("ROLLBACK");
+      blocker.release();
+      if (admitted !== undefined) await admitted;
+      await runtime.stop();
+    }
+  });
+
   it("hydrates only operational accounts and rebuilds durable hot state", async () => {
     const ids = await seedRuntimeState();
     const repository = new PostgresEngineHydrationRepository(testDatabase.client);
@@ -161,6 +499,8 @@ describe("Day 29 Engine runtime against PostgreSQL", () => {
       repository,
       new PostgresSingleEngineOwnership(testDatabase.client),
       readyMarketData(),
+
+      { now: () => new Date(NOW) },
     );
     expect(await runtime.start()).toMatchObject({
       phase: "READY",
@@ -192,6 +532,8 @@ describe("Day 29 Engine runtime against PostgreSQL", () => {
       repository,
       new PostgresSingleEngineOwnership(testDatabase.client),
       readyMarketData(),
+
+      { now: () => new Date(NOW) },
     );
     await runtime.start();
     let finishCommand: (() => void) | undefined;
@@ -210,6 +552,8 @@ describe("Day 29 Engine runtime against PostgreSQL", () => {
       repository,
       new PostgresSingleEngineOwnership(testDatabase.client),
       readyMarketData(),
+
+      { now: () => new Date(NOW) },
     );
     expect(await blockedRuntime.start()).toMatchObject({
       phase: "OWNERSHIP_UNRESOLVED",
@@ -225,11 +569,13 @@ describe("Day 29 Engine runtime against PostgreSQL", () => {
       repository,
       new PostgresSingleEngineOwnership(testDatabase.client),
       readyMarketData(),
+
+      { now: () => new Date(NOW) },
     );
     expect(await successorRuntime.start()).toMatchObject({ phase: "READY", ready: true });
     await successorRuntime.stop();
   });
-  it("rehydrates a durable daily rollover event without losing positions or pending orders", async () => {
+  it("rehydrates current-day durable daily rollover events without losing positions or pending orders", async () => {
     const ids = await seedRuntimeState();
     const repository = new PostgresEngineHydrationRepository(testDatabase.client);
     const runtime = new EngineRuntime(
@@ -237,13 +583,11 @@ describe("Day 29 Engine runtime against PostgreSQL", () => {
       repository,
       new PostgresSingleEngineOwnership(testDatabase.client),
       readyMarketData(),
+
+      { now: () => new Date(NOW) },
     );
     await runtime.start();
     try {
-      await testDatabase.client.query(
-        "INSERT INTO daily_risk_states(id,trading_account_id,broker_trading_day,reference_balance,reference_equity,daily_reference,daily_floor,reference_source,captured_at,rule_snapshot_version) VALUES($1,$2,'2026-09-03',100100,100125,100100,95095,'EOD_MAX',$3,2)",
-        [randomUUID(), ids.activeAccountId, new Date("2026-09-03T00:00:00Z")],
-      );
       await testDatabase.client.query("UPDATE trading_accounts SET version=version+1 WHERE id=$1", [
         ids.activeAccountId,
       ]);
@@ -266,7 +610,7 @@ describe("Day 29 Engine runtime against PostgreSQL", () => {
       expect(runtime.hotState?.requireAccount(ids.activeAccountId)).toMatchObject({
         version: 8n,
         dailyRiskState: {
-          brokerTradingDay: "2026-09-03",
+          brokerTradingDay: "2026-09-02",
           dailyReference: "100100.00000000",
           dailyFloor: "95095.00000000",
         },
@@ -287,7 +631,7 @@ describe("Day 29 Engine runtime against PostgreSQL", () => {
       expect(runtime.hotState?.requireAccount(ids.activeAccountId)).toMatchObject({
         version: 8n,
         dailyRiskState: {
-          brokerTradingDay: "2026-09-03",
+          brokerTradingDay: "2026-09-02",
           dailyReference: "100100.00000000",
           dailyFloor: "95095.00000000",
         },

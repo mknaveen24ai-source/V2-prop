@@ -87,7 +87,7 @@ function pipeline(
         Promise.resolve({
           accounts: [
             {
-              ...createHydratedAccountFixture("account-1"),
+              ...createHydratedAccountFixture("account-1", NOW.toISOString().slice(0, 10)),
               positions: [],
               acceptedOrders:
                 type === "MARKET"
@@ -109,6 +109,8 @@ function pipeline(
     },
     { acquire: () => Promise.resolve(true), release: () => Promise.resolve() },
     marketData,
+
+    { now: () => new Date(NOW) },
   );
   let nextId = 0;
   const internalPolicy = new InternalExecutionPolicy(marketData, {

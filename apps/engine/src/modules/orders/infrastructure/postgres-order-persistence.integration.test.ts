@@ -303,6 +303,8 @@ describe("Day 31 order persistence against PostgreSQL", () => {
       new PostgresEngineHydrationRepository(testDatabase.client),
       new PostgresSingleEngineOwnership(testDatabase.client),
       readyMarketData(),
+
+      { now: () => new Date(NOW) },
     );
     try {
       await runtime.start();
@@ -352,6 +354,8 @@ describe("Day 31 order persistence against PostgreSQL", () => {
       new PostgresEngineHydrationRepository(testDatabase.client),
       new PostgresSingleEngineOwnership(testDatabase.client),
       market.marketData,
+
+      { now: () => new Date(NOW) },
     );
     try {
       await runtime.start();
@@ -852,6 +856,8 @@ describe("Day 31 order persistence against PostgreSQL", () => {
       new PostgresEngineHydrationRepository(testDatabase.client),
       new PostgresSingleEngineOwnership(testDatabase.client),
       marketData,
+
+      { now: () => new Date(NOW) },
     );
     try {
       expect(await restarted.start()).toMatchObject({
@@ -919,6 +925,8 @@ describe("Day 31 order persistence against PostgreSQL", () => {
       new PostgresEngineHydrationRepository(testDatabase.client),
       new PostgresSingleEngineOwnership(testDatabase.client),
       market.marketData,
+
+      { now: () => new Date(NOW) },
     );
     try {
       expect(await restarted.start()).toMatchObject({

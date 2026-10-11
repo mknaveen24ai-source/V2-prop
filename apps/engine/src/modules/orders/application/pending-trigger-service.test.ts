@@ -34,7 +34,7 @@ function account(
   pendingOrders: readonly HydratedPendingOrder[],
 ): HydratedTradingAccount {
   return {
-    ...createHydratedAccountFixture(id),
+    ...createHydratedAccountFixture(id, NOW.toISOString().slice(0, 10)),
     positions: [],
     pendingOrders,
     acceptedOrders: [],
@@ -178,6 +178,8 @@ function harness(orders: readonly HydratedPendingOrder[]) {
     },
     { acquire: () => Promise.resolve(true), release: () => Promise.resolve() },
     marketData,
+
+    { now: () => new Date(NOW) },
   );
   const persistence = new MemoryPendingTriggerPersistence(orders);
   const service = new PendingTriggerService({

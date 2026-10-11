@@ -32,7 +32,7 @@ function accepted(id: string, accountId = "account-1", symbol = "NAS100"): Hydra
 
 function account(id: string, acceptedOrders: readonly HydratedAcceptedOrder[]) {
   return {
-    ...createHydratedAccountFixture(id),
+    ...createHydratedAccountFixture(id, NOW.toISOString().slice(0, 10)),
     positions: [],
     pendingOrders: [],
     acceptedOrders,
@@ -168,6 +168,8 @@ function harness(
       },
       stop: () => Promise.resolve(),
     },
+
+    { now: () => new Date(NOW) },
   );
   const unavailableQuotes = new Set<string>();
   const unavailableMargins = new Set<string>();

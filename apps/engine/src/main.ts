@@ -44,6 +44,7 @@ import {
   DrizzleChallengeRiskPersistence,
   UtcEvaluationCalendar,
   LiveRiskService,
+  DailyRiskRecoveryRequiredError,
   DrizzleCompetitionRiskPersistence,
 } from "./modules/risk/index.js";
 import { CompetitionExecutionWorker } from "./modules/competitions/index.js";
@@ -103,6 +104,7 @@ const runtime = new EngineRuntime(
   hydrationRepository,
   new PostgresSingleEngineOwnership(database),
   marketData,
+  clock,
 );
 const newsWindow = new DrizzleNewsWindowGuard(database);
 const marketExecution = new MarketExecutionService({
@@ -277,19 +279,21 @@ let shutdownPromise: Promise<void> | undefined;
 let dailyBoundaryTimer: ReturnType<typeof setTimeout> | undefined;
 
 function scheduleDailyBoundary(): void {
-  const now = new Date();
+  const now = clock.now();
   const boundary = new Date(
     Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() + 1),
   );
   dailyBoundaryTimer = setTimeout(
     () => {
       if (!runtime.status().ready) {
+        reportDailyRiskBlock();
         if (shutdownPromise === undefined) scheduleDailyBoundary();
         return;
       }
       void liveRiskService
         .rollAllAccountsAtBoundary(boundary)
-        .catch(() => {
+        .catch((error: unknown) => {
+          reportDailyRiskBlock(error);
           runtime.beginStopping();
           process.exitCode = 1;
         })
@@ -299,6 +303,19 @@ function scheduleDailyBoundary(): void {
     },
     Math.max(1, boundary.getTime() - now.getTime()),
   );
+}
+
+function reportDailyRiskBlock(error?: unknown): void {
+  const issues = runtime
+    .status()
+    .reconciliationIssues.filter(
+      (issue) =>
+        issue.code === "DAILY_RISK_RECOVERY_REQUIRED" || issue.code === "DAILY_RISK_STATE_MISSING",
+    );
+  if (error instanceof DailyRiskRecoveryRequiredError) issues.push(error.diagnostic);
+  if (issues.length > 0) {
+    console.error(JSON.stringify({ event: "DAILY_RISK_RECOVERY_BLOCKED", issues }));
+  }
 }
 
 scheduleDailyBoundary();
@@ -354,12 +371,15 @@ process.once("SIGINT", handleSignal);
 process.once("SIGTERM", handleSignal);
 
 server.listen(config.port, () => {
-  void runtime.start().catch(async () => {
-    process.exitCode = 1;
-    try {
-      await shutdown();
-    } catch {
+  void runtime
+    .start()
+    .then(() => reportDailyRiskBlock())
+    .catch(async () => {
       process.exitCode = 1;
-    }
-  });
+      try {
+        await shutdown();
+      } catch {
+        process.exitCode = 1;
+      }
+    });
 });

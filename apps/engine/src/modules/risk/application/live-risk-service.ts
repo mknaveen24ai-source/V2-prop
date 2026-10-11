@@ -6,7 +6,12 @@ import {
   type CompetitionRuleSnapshot,
 } from "@propfirm/shared/competitions";
 import { EngineRuntimeUnavailableError } from "../../runtime/application/index.js";
-import type { HydratedTradingAccount } from "../../runtime/domain/index.js";
+import {
+  reconcileDailyRiskTradingDay,
+  type EngineReconciliationIssue,
+  type HydratedTradingAccount,
+} from "../../runtime/domain/index.js";
+import { ChallengeRiskError } from "./challenge-risk-use-cases.js";
 import {
   calculateLiveAccountRisk,
   evaluateChallengeRisk,
@@ -30,6 +35,15 @@ interface LiveRiskEvaluation {
   readonly ordinal: bigint;
   readonly accountId: string;
   readonly quote: AcceptedQuote;
+}
+
+export class DailyRiskRecoveryRequiredError extends ChallengeRiskError {
+  constructor(readonly diagnostic: EngineReconciliationIssue) {
+    super(
+      "MISSING_AUTHORITATIVE_BOUNDARY_EVIDENCE",
+      "Authoritative UTC daily-risk boundary evidence is unavailable; recovery is required",
+    );
+  }
 }
 
 export interface LiveRiskAccountUpdate {
@@ -467,71 +481,9 @@ export class LiveRiskService {
       if (hotState === null) throw new EngineRuntimeUnavailableError("Engine hot state is absent");
       return hotState.updateAccountDailyRiskState(account.id, state);
     }
-    if (
-      account.purpose === "FUNDED" &&
-      (account.ruleSnapshot as Record<string, unknown>)["dailyLossPercent"] === "2.00000000"
-    ) {
-      const daily = account.dailyRiskState;
-      if (daily === null) throw new Error("Funded daily risk state is unavailable");
-      const brokerTradingDay = instant.toISOString().slice(0, 10);
-      if (daily.brokerTradingDay === brokerTradingDay) return account;
-      if (daily.brokerTradingDay > brokerTradingDay)
-        throw new Error("Funded broker day moved backwards");
-      const persistence = this.dependencies.fundedBreachClaim;
-      if (persistence?.rollover === undefined)
-        throw new Error("Funded daily rollover persistence is unavailable");
-      const state = await persistence.rollover({
-        tradingAccountId: account.id,
-        brokerTradingDay,
-        referenceBalance: account.balance,
-        referenceEquity: account.equitySnapshot,
-        ruleSnapshotVersion: account.ruleSnapshotVersion,
-        capturedAt: new Date(`${brokerTradingDay}T00:00:00.000Z`),
-      });
-      const hotState = this.dependencies.runtime.hotState;
-      if (hotState === null) throw new EngineRuntimeUnavailableError("Engine hot state is absent");
-      return hotState.updateAccountDailyRiskState(account.id, state);
-    }
-    if (account.purpose !== "CHALLENGE") return account;
-    const daily = account.dailyRiskState;
-    if (daily === null) {
-      throw new Error(`Challenge daily-risk state is unavailable for account ${account.id}`);
-    }
-    const brokerTradingDay = this.dependencies.brokerCalendar.brokerTradingDay(instant);
-    if (daily.brokerTradingDay === brokerTradingDay) return account;
-    if (brokerTradingDay < daily.brokerTradingDay) {
-      throw new Error(`Broker trading day moved backwards for account ${account.id}`);
-    }
-    const activeRule = this.#activeRule(account);
-    const result = await this.dependencies.dailyRollover.execute({
-      tradingAccountId: account.id,
-      newBrokerTradingDay: brokerTradingDay,
-      dailyLossPercent: activeRule.dailyLossPercent,
-      ruleSnapshotVersion: activeRule.ruleVersion,
-      boundarySnapshot: {
-        eodBalance: account.balance,
-        eodEquity: account.equitySnapshot,
-        boundaryTimestamp: new Date(`${brokerTradingDay}T00:00:00.000Z`),
-      },
-    });
-    const hotState = this.dependencies.runtime.hotState;
-    if (hotState === null) throw new EngineRuntimeUnavailableError("Engine hot state is absent");
-    hotState.updateAccountDailyRiskState(account.id, {
-      brokerTradingDay: result.state.brokerTradingDay,
-      referenceBalance: result.state.referenceBalance,
-      referenceEquity: result.state.referenceEquity,
-      dailyReference: result.state.dailyReference,
-      dailyFloor: result.state.dailyFloor,
-      ruleSnapshotVersion: result.state.ruleSnapshotVersion,
-    });
-    return hotState.updateAccountDrawdownState(account.id, {
-      drawdownType: "TRAILING_BALANCE",
-      highestBalance: result.drawdown.highestBalance,
-      referenceBalance: null,
-      currentFloor: result.drawdown.currentFloor,
-      rulePercent: result.drawdown.rulePercent,
-      version: result.drawdown.version,
-    });
+    const issue = reconcileDailyRiskTradingDay(account, instant.toISOString().slice(0, 10));
+    if (issue !== null) throw new DailyRiskRecoveryRequiredError(issue);
+    return account;
   }
 
   #activeRule(account: HydratedTradingAccount) {

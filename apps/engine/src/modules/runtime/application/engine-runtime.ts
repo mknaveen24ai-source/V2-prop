@@ -1,5 +1,7 @@
+import { SystemClock, type Clock } from "@propfirm/shared/time";
 import {
   EngineHotState,
+  reconcileDailyRiskTradingDay,
   reconcileHydratedState,
   type EngineReconciliationIssue,
   type HydratedTradingAccount,
@@ -51,6 +53,7 @@ export class EngineRuntime {
   #hotState: EngineHotState | null = null;
   #reconciliationIssues: readonly EngineReconciliationIssue[] = Object.freeze([]);
   #ownershipAcquired = false;
+  #validatedDailyRiskTradingDay: string | undefined;
   readonly #commands = new AccountCommandSerializer();
   readonly #inFlightAccountCommands = new Set<Promise<void>>();
   readonly #readyHandlers = new Set<() => void | Promise<void>>();
@@ -61,6 +64,7 @@ export class EngineRuntime {
     private readonly repository: EngineHydrationRepository,
     private readonly ownership: EngineOwnershipPort,
     private readonly marketData: EngineMarketDataPort,
+    private readonly clock: Clock = new SystemClock(),
   ) {
     ownership.onLoss?.(() => {
       this.#databaseHealthy = false;
@@ -85,6 +89,9 @@ export class EngineRuntime {
   }
 
   status(): EngineRuntimeStatus {
+    if (this.#phase === "READY" || this.#phase === "WAITING_FOR_MARKET_DATA") {
+      this.#validateDailyRiskTradingDay();
+    }
     return Object.freeze({
       phase: this.#phase,
       ready: this.#phase === "READY" && this.#databaseHealthy,
@@ -165,6 +172,7 @@ export class EngineRuntime {
       }
       const existing = hotState.getAccount(account.id);
       if (existing !== undefined) return Promise.resolve(false);
+      this.#assertHydratedDailyRiskTradingDay(account);
       hotState.addAccount(account);
       this.synchronizeMarketDataRequirements();
       return Promise.resolve(true);
@@ -184,6 +192,7 @@ export class EngineRuntime {
       if (existing !== undefined && existing.version >= account.version) {
         return Promise.resolve(false);
       }
+      this.#assertHydratedDailyRiskTradingDay(account);
       if (existing !== undefined) hotState.removeAccount(account.id);
       hotState.addAccount(account);
       this.synchronizeMarketDataRequirements();
@@ -253,7 +262,11 @@ export class EngineRuntime {
       this.#hotState = new EngineHotState(snapshot);
 
       this.#phase = "RECONCILING";
-      this.#reconciliationIssues = reconcileHydratedState(snapshot);
+      this.#validatedDailyRiskTradingDay = this.clock.now().toISOString().slice(0, 10);
+      this.#reconciliationIssues = reconcileHydratedState(
+        snapshot,
+        this.#validatedDailyRiskTradingDay,
+      );
       if (this.#reconciliationIssues.length > 0) {
         this.#phase = "RECONCILIATION_FAILED";
         return this.status();
@@ -261,6 +274,7 @@ export class EngineRuntime {
 
       this.#phase = "STARTING_MARKET_DATA";
       await this.marketData.start(this.#hotState.symbols);
+      if (!this.#validateDailyRiskTradingDay()) return this.status();
       if (!this.marketData.reconcile()) {
         this.#phase = "WAITING_FOR_MARKET_DATA";
         return this.status();
@@ -295,6 +309,7 @@ export class EngineRuntime {
     }
     this.#databaseHealthy = await this.repository.ping();
     if (!this.#databaseHealthy) return this.status();
+    if (!this.#validateDailyRiskTradingDay()) return this.status();
     if (this.#phase === "WAITING_FOR_MARKET_DATA" && this.marketData.reconcile()) {
       this.#phase = "READY";
       await this.#notifyReady();
@@ -334,12 +349,14 @@ export class EngineRuntime {
   }
 
   #assertAcceptingCommands(): void {
+    this.#assertDailyRiskTradingDay();
     if (this.#phase !== "READY" || !this.#databaseHealthy || !this.marketData.isReady()) {
       throw new EngineRuntimeUnavailableError("Engine is not ready to accept account commands");
     }
   }
 
   #assertAcceptedTickCommandReady(capability: unknown): void {
+    this.#assertDailyRiskTradingDay();
     if (
       (this.#phase !== "READY" &&
         this.#phase !== "WAITING_FOR_MARKET_DATA" &&
@@ -355,6 +372,7 @@ export class EngineRuntime {
   }
 
   #assertReplayAvailable(): void {
+    this.#assertDailyRiskTradingDay();
     if (
       (this.#phase !== "READY" && this.#phase !== "WAITING_FOR_MARKET_DATA") ||
       !this.#databaseHealthy ||
@@ -368,5 +386,46 @@ export class EngineRuntime {
     await Promise.allSettled(
       [...this.#readyHandlers].map((handler) => Promise.resolve().then(handler)),
     );
+  }
+
+  #assertHydratedDailyRiskTradingDay(account: HydratedTradingAccount): void {
+    const issue = reconcileDailyRiskTradingDay(
+      account,
+      this.clock.now().toISOString().slice(0, 10),
+    );
+    if (issue === null) return;
+    this.#blockDailyRisk([issue]);
+    throw new EngineRuntimeUnavailableError("Authoritative daily-risk recovery is required");
+  }
+
+  #assertDailyRiskTradingDay(): void {
+    if (!this.#validateDailyRiskTradingDay()) {
+      throw new EngineRuntimeUnavailableError("Authoritative daily-risk recovery is required");
+    }
+  }
+
+  #validateDailyRiskTradingDay(): boolean {
+    if (this.#reconciliationIssues.length > 0 || this.#hotState === null) return false;
+    const requiredTradingDay = this.clock.now().toISOString().slice(0, 10);
+    if (requiredTradingDay === this.#validatedDailyRiskTradingDay) return true;
+    this.#validatedDailyRiskTradingDay = requiredTradingDay;
+    const issues = this.#hotState.accountIds.flatMap((accountId) => {
+      const issue = reconcileDailyRiskTradingDay(
+        this.#hotState!.requireAccount(accountId),
+        requiredTradingDay,
+      );
+      return issue === null ? [] : [issue];
+    });
+    if (issues.length === 0) return true;
+    this.#blockDailyRisk(issues);
+    return false;
+  }
+
+  #blockDailyRisk(issues: readonly EngineReconciliationIssue[]): void {
+    this.#reconciliationIssues = Object.freeze([...this.#reconciliationIssues, ...issues]);
+    if (this.#phase !== "STOPPING" && this.#phase !== "STOPPED") {
+      this.#phase = "RECONCILIATION_FAILED";
+    }
+    this.marketData.stopAccepting();
   }
 }

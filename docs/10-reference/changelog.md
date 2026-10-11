@@ -1,5 +1,11 @@
 # Changelog and migration history
 
+## P0-RISK-002 - 2026-10-11 - BLOCKED, partial safe fix
+
+Confirmed that delayed challenge/funded daily rollover supplied later hot balance/equity with a constructed UTC midnight and could skip missed dates. The balance-writer audit found no complete ordered historical boundary authority. Under the task's stop condition, remove the unsafe fallback and gate Engine startup/readiness, UTC day changes and newly hydrated active accounts on current daily state. Stale/missing evidence keeps the Engine globally non-ready and creates no synthetic daily records. Existing commands retain serialization and transactional drain behavior.
+
+Funded persistence now rejects conflicting boundary replays under its account row lock, retaining the original static floor. Challenge EOD trailing semantics, 35% consistency and payout rules remain unchanged. The existing timer remains in the Engine; archived P2-006 is not activated. Local results: 454 Engine unit tests, 172 Engine PostgreSQL tests and 76 evaluation/payout policy tests passed; Engine build/typecheck/lint and schema metadata check passed. Historical balance resolution and actual missed-day reconstruction remain **NOT VERIFIED**. See the [single task report](p0-risk-002-implementation-report.md) for evidence, limitations and the required follow-up design. All task changes remain unstaged/uncommitted on main at base `199788752086eb06a7ed8b15502165e95707c06d`; no Git delivery or deployment is performed.
+
 ## P0-BR-002 - 2026-10-11
 
 Current development One-Step consistency is 35% inclusive, with 12% target, UTC EOD 2% daily loss and 4% trailing balance drawdown without a lock. Migration 0034 aligns existing One-Step development accounts (including retired models) and snapshots without resetting balances/trades/payments/ledger records. Universal trader shares are 50/60/70/80/90/100%, advancing only on PAID, with eligible/requested gross minimum equal to 2% of original funded size. Earlier 40%/50% One-Step and Universal payout values below are dated history. Implementation remains uncommitted for independent review; see the [report](p0-br-002-implementation-report.md).

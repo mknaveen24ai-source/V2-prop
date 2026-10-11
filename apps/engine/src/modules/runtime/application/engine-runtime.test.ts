@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { createLaunchSymbolRegistry, MockMarketDataProvider } from "@propfirm/providers";
 import { SystemClock } from "@propfirm/shared/time";
 import { EngineMarketData, QuoteStore } from "../../market-data/index.js";
@@ -95,11 +95,200 @@ class MarketDataStub implements EngineMarketDataPort {
 }
 
 describe("Engine runtime lifecycle", () => {
+  it.each([
+    ["four hours after midnight", "2026-09-03T04:00:00.000Z"],
+    ["48 hours offline", "2026-09-04T12:00:00.000Z"],
+    ["weekend restart", "2026-09-07T04:00:00.000Z"],
+    ["future daily state", "2026-09-01T12:00:00.000Z"],
+  ])("never reaches READY with a silent stale account: %s", async (_name, instant) => {
+    const account = { ...createHydratedAccountFixture("silent"), positions: [], pendingOrders: [] };
+    const marketData = new MarketDataStub();
+    marketData.ready = true;
+    const runtime = new EngineRuntime(
+      "risk-recovery",
+      new RepositoryStub([account]),
+      new OwnershipStub(),
+      marketData,
+      { now: () => new Date(instant) },
+    );
+    const readyHandler = vi.fn();
+    runtime.onReady(readyHandler);
+    expect(await runtime.start()).toMatchObject({
+      phase: "RECONCILIATION_FAILED",
+      ready: false,
+      realtimeReady: false,
+      reconciliationIssues: [
+        {
+          code: "DAILY_RISK_RECOVERY_REQUIRED",
+          tradingAccountId: "silent",
+          latestTradingDay: "2026-09-02",
+          requiredTradingDay: instant.slice(0, 10),
+        },
+      ],
+    });
+    expect(readyHandler).not.toHaveBeenCalled();
+    expect(marketData.requiredSymbols).toEqual([]);
+    expect(await runtime.refreshReadiness()).toMatchObject({
+      phase: "RECONCILIATION_FAILED",
+      ready: false,
+    });
+    expect(() => runtime.executeAccountCommand("silent", () => Promise.resolve())).toThrow(
+      EngineRuntimeUnavailableError,
+    );
+    expect(() =>
+      runtime.executeReplaySafeAccountCommand("silent", () => Promise.resolve()),
+    ).toThrow(EngineRuntimeUnavailableError);
+    await runtime.stop();
+  });
+
+  it("blocks a funded account with stale daily risk before market-data startup", async () => {
+    const account = {
+      ...createHydratedAccountFixture("funded"),
+      purpose: "FUNDED" as const,
+      ruleSnapshot: { dailyLossPercent: "2.00000000" },
+      drawdownState: {
+        drawdownType: "STATIC" as const,
+        highestBalance: null,
+        referenceBalance: "100000",
+        currentFloor: "98000",
+        rulePercent: "2",
+        version: 0n,
+      },
+    };
+    const marketData = new MarketDataStub();
+    marketData.ready = true;
+    const runtime = new EngineRuntime(
+      "funded-risk-recovery",
+      new RepositoryStub([account]),
+      new OwnershipStub(),
+      marketData,
+      { now: () => new Date("2026-09-03T04:00:00Z") },
+    );
+    expect(await runtime.start()).toMatchObject({ phase: "RECONCILIATION_FAILED", ready: false });
+    expect(runtime.hotState?.requireAccount("funded").drawdownState).toEqual(account.drawdownState);
+    await runtime.stop();
+  });
+
+  it("checks midnight again after awaited market-data startup before notifying READY", async () => {
+    let instant = new Date("2026-09-02T23:59:59.999Z");
+    const marketData = new MarketDataStub();
+    marketData.ready = true;
+    marketData.start = () => {
+      instant = new Date("2026-09-03T00:00:00Z");
+      return Promise.resolve();
+    };
+    const runtime = new EngineRuntime(
+      "slow-start",
+      new RepositoryStub(),
+      new OwnershipStub(),
+      marketData,
+      { now: () => instant },
+    );
+    const readyHandler = vi.fn();
+    runtime.onReady(readyHandler);
+    expect(await runtime.start()).toMatchObject({ phase: "RECONCILIATION_FAILED", ready: false });
+    expect(readyHandler).not.toHaveBeenCalled();
+    expect(marketData.stopAcceptingCount).toBe(1);
+    await runtime.stop();
+  });
+
+  it("revokes silent-account readiness at midnight without a tick or timer", async () => {
+    let instant = new Date("2026-09-02T23:59:59.999Z");
+    const marketData = new MarketDataStub();
+    marketData.ready = true;
+    const runtime = new EngineRuntime(
+      "silent-midnight",
+      new RepositoryStub(),
+      new OwnershipStub(),
+      marketData,
+      { now: () => instant },
+    );
+    expect(await runtime.start()).toMatchObject({ phase: "READY", ready: true });
+    instant = new Date("2026-09-03T00:00:00Z");
+    expect(runtime.status()).toMatchObject({
+      phase: "RECONCILIATION_FAILED",
+      ready: false,
+      realtimeReady: false,
+    });
+    expect(() =>
+      runtime.executeAcceptedTickAccountCommand({}, "account-1", () => Promise.resolve()),
+    ).toThrow(EngineRuntimeUnavailableError);
+    await runtime.stop();
+  });
+
+  it("rechecks queued commands at execution and drains an admitted settlement on shutdown", async () => {
+    let instant = new Date("2026-09-02T23:59:59.999Z");
+    const ownership = new OwnershipStub();
+    const marketData = new MarketDataStub();
+    marketData.ready = true;
+    const runtime = new EngineRuntime(
+      "queued-midnight",
+      new RepositoryStub(),
+      ownership,
+      marketData,
+      { now: () => instant },
+    );
+    await runtime.start();
+    let release = () => {};
+    let entered = () => {};
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const entry = new Promise<void>((resolve) => {
+      entered = resolve;
+    });
+    const admitted = runtime.executeAccountCommand("account-1", async () => {
+      entered();
+      await gate;
+    });
+    await entry;
+    const operation = vi.fn(() => Promise.resolve());
+    const queued = runtime.executeAccountCommand("account-1", operation);
+    const queuedResult = expect(queued).rejects.toBeInstanceOf(EngineRuntimeUnavailableError);
+    instant = new Date("2026-09-03T00:00:00Z");
+    release();
+    await admitted;
+    await queuedResult;
+    expect(operation).not.toHaveBeenCalled();
+    expect(ownership.releaseCount).toBe(0);
+    await runtime.stop();
+    expect(ownership.releaseCount).toBe(1);
+  });
+
+  it.each(["add", "synchronize"] as const)(
+    "rejects a stale newly hydrated account before %s changes hot state",
+    async (operation) => {
+      const marketData = new MarketDataStub();
+      marketData.ready = true;
+      const runtime = new EngineRuntime(
+        "stale-hydration",
+        new RepositoryStub(),
+        new OwnershipStub(),
+        marketData,
+        { now: () => new Date("2026-09-02T12:00:00Z") },
+      );
+      await runtime.start();
+      const id = operation === "add" ? "new-account" : "account-1";
+      const account = { ...createHydratedAccountFixture(id, "2026-09-01"), version: 10n };
+      const previous = runtime.hotState?.getAccount(id);
+      await expect(
+        operation === "add"
+          ? runtime.addHydratedAccount(account)
+          : runtime.synchronizeHydratedAccount(account),
+      ).rejects.toBeInstanceOf(EngineRuntimeUnavailableError);
+      expect(runtime.hotState?.getAccount(id)).toBe(previous);
+      expect(runtime.status()).toMatchObject({ phase: "RECONCILIATION_FAILED", ready: false });
+      await runtime.stop();
+    },
+  );
+
   it("hydrates once, serves hot indexes without database reads and gates on market data", async () => {
     const repository = new RepositoryStub();
     const ownership = new OwnershipStub();
     const marketData = new MarketDataStub();
-    const runtime = new EngineRuntime("engine-test", repository, ownership, marketData);
+    const runtime = new EngineRuntime("engine-test", repository, ownership, marketData, {
+      now: () => new Date("2026-09-02T12:00:00.000Z"),
+    });
 
     expect(await runtime.start()).toMatchObject({
       phase: "WAITING_FOR_MARKET_DATA",
@@ -140,6 +329,8 @@ describe("Engine runtime lifecycle", () => {
       new RepositoryStub([]),
       new OwnershipStub(),
       marketData,
+
+      { now: () => new Date("2026-09-02T12:00:00.000Z") },
     );
     expect(await runtime.start()).toMatchObject({
       phase: "WAITING_FOR_MARKET_DATA",
@@ -159,6 +350,8 @@ describe("Engine runtime lifecycle", () => {
       new RepositoryStub(),
       ownership,
       marketData,
+
+      { now: () => new Date("2026-09-02T12:00:00.000Z") },
     );
     await runtime.start();
     expect(runtime.status()).toMatchObject({ phase: "READY", ready: true });
@@ -185,6 +378,8 @@ describe("Engine runtime lifecycle", () => {
       new RepositoryStub([]),
       new OwnershipStub(),
       marketData,
+
+      { now: () => new Date("2026-09-02T12:00:00.000Z") },
     );
     await runtime.start();
 
@@ -211,6 +406,8 @@ describe("Engine runtime lifecycle", () => {
       new RepositoryStub(),
       new OwnershipStub(),
       marketData,
+
+      { now: () => new Date("2026-09-02T12:00:00.000Z") },
     );
     await runtime.start();
     const current = runtime.hotState?.requireAccount("account-1");
@@ -243,6 +440,8 @@ describe("Engine runtime lifecycle", () => {
       new RepositoryStub(),
       new OwnershipStub(),
       marketData,
+
+      { now: () => new Date("2026-09-02T12:00:00.000Z") },
     );
     await runtime.start();
     expect(runtime.status().ready).toBe(true);
@@ -261,6 +460,8 @@ describe("Engine runtime lifecycle", () => {
       new RepositoryStub(),
       new OwnershipStub(),
       marketData,
+
+      { now: () => new Date("2026-09-02T12:00:00.000Z") },
     );
     await runtime.start();
     marketData.ready = false;
@@ -289,6 +490,8 @@ describe("Engine runtime lifecycle", () => {
       new RepositoryStub(),
       new OwnershipStub(),
       marketData,
+
+      { now: () => new Date("2026-09-02T12:00:00.000Z") },
     );
     await runtime.start();
     const events: string[] = [];
@@ -318,7 +521,9 @@ describe("Engine runtime lifecycle", () => {
     const repository = new RepositoryStub();
     const ownership = new OwnershipStub();
     ownership.acquired = false;
-    const runtime = new EngineRuntime("engine-loser", repository, ownership, new MarketDataStub());
+    const runtime = new EngineRuntime("engine-loser", repository, ownership, new MarketDataStub(), {
+      now: () => new Date("2026-09-02T12:00:00.000Z"),
+    });
 
     expect(await runtime.start()).toMatchObject({
       phase: "OWNERSHIP_UNRESOLVED",
@@ -344,6 +549,8 @@ describe("Engine runtime lifecycle", () => {
       new RepositoryStub([invalid]),
       new OwnershipStub(),
       new MarketDataStub(),
+
+      { now: () => new Date("2026-09-02T12:00:00.000Z") },
     );
 
     const status = await runtime.start();
@@ -365,7 +572,9 @@ describe("Engine runtime lifecycle", () => {
     const ownership = new OwnershipStub(() => events.push("ownership-released"));
     const marketData = new MarketDataStub();
     marketData.ready = true;
-    const runtime = new EngineRuntime("engine-stop", new RepositoryStub(), ownership, marketData);
+    const runtime = new EngineRuntime("engine-stop", new RepositoryStub(), ownership, marketData, {
+      now: () => new Date("2026-09-02T12:00:00.000Z"),
+    });
     await runtime.start();
     let finishCommand: (() => void) | undefined;
     const commandGate = new Promise<void>((resolve) => {
@@ -422,6 +631,8 @@ describe("Engine runtime lifecycle", () => {
       new RepositoryStub(accounts),
       ownership,
       marketData,
+
+      { now: () => new Date("2026-09-02T12:00:00.000Z") },
     );
     await runtime.start();
     let finishFirst: (() => void) | undefined;
@@ -466,6 +677,8 @@ describe("Engine runtime lifecycle", () => {
       new RepositoryStub(),
       new OwnershipStub(),
       marketData,
+
+      { now: () => new Date("2026-09-02T12:00:00.000Z") },
     );
     await runtime.start();
     const events: string[] = [];
@@ -522,6 +735,8 @@ describe("Engine runtime lifecycle", () => {
       repository,
       new OwnershipStub(),
       marketData,
+
+      { now: () => new Date("2026-09-02T12:00:00.000Z") },
     );
     await runtime.start();
     const receivedTimestamp = clock.now().toISOString();
@@ -590,6 +805,8 @@ describe("Engine runtime lifecycle", () => {
       repository,
       new OwnershipStub(),
       marketData,
+
+      { now: () => new Date("2026-09-02T12:00:00.000Z") },
     );
     await runtime.start();
     const initialTimestamp = clock.now().toISOString();
@@ -699,6 +916,8 @@ describe("Engine runtime lifecycle", () => {
       new RepositoryStub(),
       ownership,
       marketData,
+
+      { now: () => new Date("2026-09-02T12:00:00.000Z") },
     );
     await runtime.start();
     const initialTimestamp = clock.now().toISOString();

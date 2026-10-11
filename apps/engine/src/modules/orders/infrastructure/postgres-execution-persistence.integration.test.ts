@@ -262,6 +262,8 @@ describe("opening execution persistence against PostgreSQL", () => {
         stopAccepting: () => undefined,
         stop: () => Promise.resolve(),
       },
+
+      { now: () => new Date(NOW) },
     );
     let lost = false;
     const marketData = {
@@ -402,6 +404,8 @@ describe("opening execution persistence against PostgreSQL", () => {
       new PostgresEngineHydrationRepository(testDatabase.client),
       new PostgresSingleEngineOwnership(testDatabase.client),
       marketData,
+
+      { now: () => new Date(NOW) },
     );
     const executionService = new MarketExecutionService({
       runtime,
@@ -581,6 +585,8 @@ describe("opening execution persistence against PostgreSQL", () => {
         stopAccepting: () => undefined,
         stop: () => Promise.resolve(),
       },
+
+      { now: () => new Date(NOW) },
     );
     try {
       await expect(restartedRuntime.start()).resolves.toMatchObject({

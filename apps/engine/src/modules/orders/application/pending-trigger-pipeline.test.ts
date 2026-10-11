@@ -146,7 +146,7 @@ function pipeline(callback?: (capability: object) => void | Promise<void>) {
         Promise.resolve({
           accounts: [
             {
-              ...createHydratedAccountFixture("account-1"),
+              ...createHydratedAccountFixture("account-1", NOW.toISOString().slice(0, 10)),
               positions: [],
               pendingOrders: [pendingOrder],
               acceptedOrders: [],
@@ -158,6 +158,8 @@ function pipeline(callback?: (capability: object) => void | Promise<void>) {
     },
     ownership,
     marketData,
+
+    { now: () => new Date(NOW) },
   );
   const pendingTriggerService = new PendingTriggerService({ runtime, persistence, clock });
   return { capabilities, callbackErrors, marketData, ownership, persistence, provider, runtime };

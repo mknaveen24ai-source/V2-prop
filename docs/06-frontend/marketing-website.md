@@ -1,0 +1,51 @@
+# Public marketing website
+
+**Status:** standalone React/Vite/TypeScript static application merged in inspected main. The founder supplies the live-domain/Pages details below. DOCS-001 made no hosting change, build submission or deployment. Backend production status is independent.
+
+## Architecture, routes and local use
+
+[App](../../apps/marketing/src/app.tsx), [page manifest](../../apps/marketing/src/data/site.ts) and route components define ten public routes: `/`, `/about`, `/platform`, `/evaluation`, `/analytics`, `/ai-roadmap`, `/contact`, `/privacy`, `/terms`, `/risk-disclosure`.
+
+```bash
+pnpm --filter @propfirm/marketing dev
+pnpm --filter @propfirm/marketing build
+pnpm --filter @propfirm/marketing preview -- --port 4174
+```
+
+Development/preview default to localhost port 4174. [Build script](../../apps/marketing/scripts/build.mjs) creates the Vite client bundle, temporarily builds an SSR renderer for prerendering, emits route HTML plus a genuine 404, generates CSP/security headers, removes the renderer and verifies static output. Final output is `apps/marketing/dist`, not a deployed Node SSR server. [Preview script](../../apps/marketing/scripts/preview.mjs) serves extensionless HTML and real 404 responses locally.
+
+## Public content and design
+
+[Evaluation catalog](../../apps/marketing/src/data/evaluation-catalog.ts) is reviewed display data: six sizes and 12%/2%/4% trailing/40% rules with pre-launch availability. It does not fetch stock, calculate financial results or enable checkout. Legal pages are draft pre-launch website notices; they do not establish finalized paid-trading terms.
+
+The app imports public primitives/brand from `@propfirm/ui`, has its own theme storage key `pipzora-marketing-theme`, responsive layouts, skip link and reduced-motion CSS. Local [image assets](../../apps/marketing/public/images/) include hero/alpine/stairs/district/water at four widths (20 WebP files), plus the shared brand favicon. No backend/client secret belongs in this bundle.
+
+Static metadata includes per-page titles/descriptions, canonical URLs and social metadata. [Robots](../../apps/marketing/public/robots.txt) and [sitemap](../../apps/marketing/public/sitemap.xml) use `https://pipzora.online`.
+
+## Contact and early access
+
+`founder@pipzora.online` is the current contact. Contact/early-access actions open a mailto draft for the visitor to review and send. The website does not submit/store waitlist requests, confirm delivery or guarantee an invitation.
+
+Founder-provided operations context says Cloudflare Email Routing forwards incoming mail to Gmail. This is inbound forwarding, not a standalone outbound business mailbox. Mailbox/DNS configuration and delivery were not independently verified; existing public copy still says delivery is unverified.
+
+## Hosting and production freeze
+
+| Setting                  | Recorded intended/current context         |
+| ------------------------ | ----------------------------------------- |
+| Domain                   | https://pipzora.online                    |
+| Cloudflare Pages project | pipzora-marketing                         |
+| GitHub repository        | mknaveen24ai-source/V2-prop               |
+| Production branch        | main                                      |
+| Repository build root    | Repository root                           |
+| Build command            | `pnpm --filter @propfirm/marketing build` |
+| Output directory         | `apps/marketing/dist`                     |
+
+Package scripts/output are source-verified. Pages settings, project ownership, GitHub installation, custom-domain ownership and branch-preview filters require account-side verification; repository files do not prove them. No verified owner identity or DNS control should be inferred from a domain string.
+
+A merge/push to main may trigger a Git-connected production build, including documentation-only changes. A task-branch push may trigger previews. DOCS-001 permits neither publication nor deployment now. Future branch pushes require review of preview behavior; production merge needs the founder's separate release authorization.
+
+## Validation and sources
+
+[Vite config](../../apps/marketing/vite.config.ts) disables root environment loading, forbids operational packages in output and turns off sourcemaps. [Output verifier](../../apps/marketing/scripts/verify-output.mjs) and [tests](../../apps/marketing/src/test/) check routes, content, local assets, dependency/network boundaries, CSP/404 and interactions.
+
+DOCS-001 did not claim a fresh marketing build/test run or Cloudflare dashboard verification. [Marketing README](../../apps/marketing/README.md) is the local entry point. Related: [deployment overview](../08-infrastructure/deployment-overview.md), [future AI](../11-roadmap/future-ai-roadmap.md).

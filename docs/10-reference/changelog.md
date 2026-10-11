@@ -1,0 +1,65 @@
+# Changelog and migration history
+
+This is a source/migration history, not a list of deployed releases. Date labels copied from old milestone records are historical claims, not rerun verification.
+
+## 2026-10-09 — DOCS-001, uncommitted review handoff
+
+Rebuilt developer/product/operations documentation against fetched main `27ea7d8466d40cf6207bb75cc9687e4ee891eead`; created repository agent skills and verified-format standards rule. Migrated old documentation through the [inventory matrix](documentation-inventory.md), keeping marketing compatibility references and all protected records.
+
+No source, business rule, migration, infrastructure, hosting, production website, commit, push or main merge is part of this implementation.
+
+## Recent main source work
+
+- LAUNCH-001: standalone static React/Vite marketing application merged into main; source output is separate from trading backend deployment.
+- P2-005: competition permission/CSRF/reauth, participant/action-window UI and PostgreSQL lifecycle/DQ/correction/replay/scheduled deduplication coverage.
+- P2-004: trader protection PATCH commands, exact tick/executable-side validation, durable replay and old/new provenance, terminal edit dialog.
+- P2-003: funded activation reason dialog with pending/error/authoritative-refresh behavior.
+- P2-002: Admin account lock/unlock with durable lifecycle guards, idempotency and Engine reload outbox.
+- P2-001: Admin analytics across six operational domains, exact tables/CSV and chart projections.
+- F1 and migration 0033: nullable constrained system close provenance; historical rows are not backfilled with invented reasons.
+- P1 history/analytics: CLOSED-position paging, execution aggregation and exact NUMERIC strings; Recharts uses display-only conversion.
+- P0-004C: final manual pending-order cancellation emits an API qualification trigger; Worker reuses completion policy.
+- P0-004B and migration 0032: One-Step v2 with inclusive 40%, purchased-rule joins, exact settled-equity/consistency/flatness qualification and frozen Admin review.
+- P0-004A: authenticated permissioned Admin review queue/detail/decisions.
+- P0-003: quote connectivity and execution readiness separated; symbol precision stays display-only.
+- P0-002A and migration 0031: separate One-Step new-sale normalization; existing contracts/history preserved.
+- P0-001: exact full/partial terminal manual close through authoritative Engine settlement.
+
+This list records source presence. It does not retroactively turn old acceptance notes into current green CI.
+
+## Durable migration sequence
+
+| Migrations | Retained rationale                                                                                                          |
+| ---------- | --------------------------------------------------------------------------------------------------------------------------- |
+| 0000–0003  | Database, identity, commerce/challenge and trading foundation                                                               |
+| 0004–0007  | Challenge attempt/core risk, breach evidence, Admin identity and internal review identity                                   |
+| 0008–0012  | Manual KYC, historical funded/scaling, financial closure, review evidence and promotions                                    |
+| 0013       | Multi-account checkout/capacity; preserve historical timestamps/evidence and checkout payment binding                       |
+| 0014–0017  | Hashed auth tokens, Support refresh concurrency, historical reset orders, Support workspace                                 |
+| 0018–0019  | Opening required-margin storage and nullable manual payment review evidence                                                 |
+| 0020–0021  | Product/challenge model-rule/inventory/bundle/universal funded runtime and qualification evidence                           |
+| 0022–0028  | Incremental schema expansion, governance and break-glass; inspect SQL/journal rather than infer intent from generated names |
+| 0029       | Competition tables/lifecycle/governance/rewards foundation                                                                  |
+| 0030       | Plisio invoice families, callback/reconciliation runtime; old BTCPay identities retained                                    |
+| 0031       | Separate model 25/current six sizes, base prices and One-Step v1 (50%); retire sale eligibility only                        |
+| 0032       | Copy v1 rules/phases to v2 with 40%, supersede sale v1, update active product version pointers                              |
+| 0033       | Nullable immutable close reason with allowed reason constraint                                                              |
+
+[Migration source](../../packages/database/src/migrations/) and [journal](../../packages/database/src/migrations/meta/_journal.json) are authoritative.
+
+## Older milestone context retained
+
+Old records dated 2026-08-31 describe checkout/capacity and manual-KYC/payout/auth foundations, including hashed token tables and durable session rotation. A 2026-09-03 entry selected BiQuote/SignalR over a planned MT5/DWX route and canonical 30-symbol launch mapping. A 2026-09-05 Day 31 record deliberately stopped at accepted/pending orders; current main later added fill/position/risk/realtime paths.
+
+The old P0-004B implementation report recorded focused local/DB successes and a NOT VERIFIED repository verdict due to two baseline lint findings. Those results were not rerun for DOCS-001. Its base/tree/command transcript remains recoverable from the inspected Git snapshot; do not present old counts as today's test result.
+
+## Retrieve exact previous records
+
+Before deletion, every old document existed at this task's base. Recover its exact historical contents without restoring the current worktree:
+
+```bash
+git show 27ea7d8466d40cf6207bb75cc9687e4ee891eead:docs/CHANGELOG.md
+git show 27ea7d8466d40cf6207bb75cc9687e4ee891eead:docs/P0-004B-IMPLEMENTATION-REPORT.md
+```
+
+See [historical design notes](historical-design-notes.md) for preserved plans, obsolete values and provider/contract rationale. No future release date or schema rollback is implied.

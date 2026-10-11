@@ -1,0 +1,27 @@
+# Admin dashboard
+
+**Status:** implemented source control plane. Every action remains subject to backend permissions and its route-specific security/lifecycle requirements.
+
+## Actual surfaces
+
+[Admin routing](../../apps/admin/src/app/app.tsx) defines login/invitation, overview, traders/detail, accounts/detail, payments/reviews, security, products, inventory, challenge review queue/detail, KYC queue/detail, funded activation, payouts, bundles, model analytics, analytics, system health, audit, Admin users, governance, break-glass/balance and competitions/detail.
+
+Analytics covers users, challenge sales, funded accounts, payouts, affiliates and coupons with exact server metrics, Recharts projections, accessible values and CSV. A chart number is display-only. CONFIRMED payment settlement, not invoice creation, contributes to settled sales; gross sales must not be labelled profit.
+
+System health separates runtime/provider diagnostics, historical payments and durable queue/state indicators. A healthy Admin API request cannot prove Engine feed freshness, recoverability or a released deployment.
+
+## Authorized operations
+
+Account lock/unlock is audited, CSRF-protected and idempotent. Unlock can release an Admin-origin lock only when durable lifecycle/breach guards allow it. Neither action erases positions, orders or money.
+
+Challenge review freezes purchased-rule/settlement/flatness evidence. Funded activation includes KYC/capacity checks and a reason dialog. Payment review/fulfillment retains late-payment inventory semantics. Payout transitions and PAID recording require the selected proof/reauth/version gates.
+
+Governance/four-eyes and break-glass controls are server rules. Deletion preview provides dependency/impact evidence; it is not an implemented erasure action. Bulk financial/lifecycle mutation is not established by this UI.
+
+## Sources and validation
+
+[Admin routes](../../apps/admin/src/routes/), [permissions](../../apps/api/src/modules/auth/admin/admin-permissions.ts), [insights](../../apps/api/src/modules/admin-insights/), [account operations](../../apps/api/src/modules/account-operations/) and [governance](../../apps/api/src/modules/admin-governance/) define scope.
+
+Admin UI and API/PostgreSQL tests exist. DOCS-001 did not rerun those gates or use privileged live actions. Keep reason, typed confirmation, reauth, pending/error and refresh behavior when changing these views.
+
+Related: [authorization](../04-backend/authorization.md), [monitoring](../08-infrastructure/monitoring.md), [design system](design-system.md).

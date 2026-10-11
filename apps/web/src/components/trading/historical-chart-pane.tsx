@@ -9,6 +9,9 @@ import { Button } from "@propfirm/ui/components/button";
 import { getHistoricalBars } from "../../lib/trading-api";
 import { MarketChart, type ChartPatch } from "./market-chart";
 
+const INITIAL_HISTORY_LIMIT = 1000 as const;
+const REFRESH_HISTORY_LIMIT = 2 as const;
+
 export function HistoricalChartPane({
   symbol,
   interval,
@@ -32,7 +35,7 @@ export function HistoricalChartPane({
     let active = true;
     let busy = false;
     let request: AbortController | null = null;
-    const load = async (limit: 300 | 2) => {
+    const load = async (limit: typeof INITIAL_HISTORY_LIMIT | typeof REFRESH_HISTORY_LIMIT) => {
       if (!active || busy) return;
       busy = true;
       const controller = new AbortController();
@@ -40,7 +43,7 @@ export function HistoricalChartPane({
       try {
         const response = await getHistoricalBars(symbol, interval, limit, controller.signal);
         if (!active) return;
-        if (limit === 300) {
+        if (limit === INITIAL_HISTORY_LIMIT) {
           latestRef.current = response.bars.at(-1) ?? null;
           setLatest(latestRef.current);
           setPatch(null);
@@ -80,15 +83,15 @@ export function HistoricalChartPane({
     };
     const loadFullAfterCurrent = () => {
       window.setTimeout(() => {
-        if (active) void load(300);
+        if (active) void load(INITIAL_HISTORY_LIMIT);
       }, 0);
     };
-    void load(300);
+    void load(INITIAL_HISTORY_LIMIT);
     const timer = window.setInterval(() => {
-      if (document.visibilityState === "visible") void load(2);
+      if (document.visibilityState === "visible") void load(REFRESH_HISTORY_LIMIT);
     }, 10_000);
     const onVisibilityChange = () => {
-      if (document.visibilityState === "visible") void load(2);
+      if (document.visibilityState === "visible") void load(REFRESH_HISTORY_LIMIT);
     };
     document.addEventListener("visibilitychange", onVisibilityChange);
     return () => {

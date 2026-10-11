@@ -27,6 +27,7 @@ import { BalanceAdjustmentRoute } from "../routes/balance-adjustment-route";
 import { CompetitionsRoute } from "../routes/competitions-route";
 import { CompetitionDetailRoute } from "../routes/competition-detail-route";
 import { AnalyticsRoute } from "../routes/analytics-route";
+import { AnalyticsMetricRoute } from "../routes/analytics-metric-route";
 import { SystemHealthRoute } from "../routes/system-health-route";
 import { AccountsRoute } from "../routes/accounts-route";
 import { AccountDetailRoute } from "../routes/account-detail-route";
@@ -90,6 +91,7 @@ export function App() {
         <Route path="/payouts" element={<PayoutsRoute />} />
         <Route path="/bundles" element={<BundlesRoute />} />
         <Route path="/analytics/models" element={<ModelAnalyticsRoute />} />
+        <Route path="/analytics/metrics/:metricId" element={<AnalyticsMetricRoute />} />
         <Route path="/analytics" element={<AnalyticsRoute />} />
         <Route path="/system-health" element={<SystemHealthRoute />} />
         <Route path="/audit" element={<AuditRoute />} />

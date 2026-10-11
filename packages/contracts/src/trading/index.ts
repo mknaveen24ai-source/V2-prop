@@ -128,9 +128,8 @@ export interface TraderTradingAccount {
   readonly capabilities: Readonly<{
     orderTypes: readonly TraderOrderType[];
     cancelPendingOrder: true;
-    /** Day 43: false because no authoritative Engine close command exists. */
-    closePosition: false;
-    partialClose: false;
+    closePosition: true;
+    partialClose: true;
   }>;
 }
 

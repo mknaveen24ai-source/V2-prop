@@ -1,6 +1,6 @@
-import { useCallback, useMemo, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
 import { ArrowUpRight, Database, Download, RefreshCw } from "lucide-react";
-import { Link } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
 import { Badge } from "@propfirm/ui/components/badge";
 import { Button } from "@propfirm/ui/components/button";
 import { Input } from "@propfirm/ui/components/input";
@@ -9,51 +9,16 @@ import { useResource } from "../hooks/use-resource";
 import {
   adminAnalytics,
   adminAnalyticsCsv,
+  type AdminAnalytics,
   type AdminAnalyticsGroup,
   type AdminAnalyticsMetric,
   type AdminMetricUnit,
 } from "../lib/insights-api";
-
-const groupLabels: Record<AdminAnalyticsGroup, string> = {
-  EXECUTIVE: "Executive",
-  CHALLENGE: "Challenges",
-  TRADING: "Trading",
-  RISK: "Risk",
-  AXIS: "Axis model",
-  NEWS: "News rules",
-  INVENTORY_BUNDLE: "Inventory & bundles",
-  PAYMENT: "Payments",
-  KYC: "KYC",
-  FUNDED: "Funded",
-  PAYOUT: "Payouts",
-  COMPETITION: "Competitions",
-  SUPPORT: "Support",
-  ADMIN_SECURITY: "Admin security",
-  OPERATIONS: "Operations",
-};
-
-const liveModules = new Set([
-  "/traders",
-  "/accounts",
-  "/payment-reviews",
-  "/products",
-  "/inventory",
-  "/kyc",
-  "/funded",
-  "/payouts",
-  "/competitions",
-  "/audit",
-  "/admin-users",
-  "/governance",
-  "/bundles",
-  "/system-health",
-]);
-
-function moduleTarget(drilldown: string | null): string | null {
-  if (drilldown === null) return null;
-  const base = drilldown.split("?", 1)[0];
-  return base !== undefined && liveModules.has(base) ? drilldown : null;
-}
+import {
+  analyticsGroupLabels,
+  analyticsMetricPath,
+  isAnalyticsGroup,
+} from "../lib/analytics-navigation";
 
 function metricValue(metric: AdminAnalyticsMetric) {
   if (metric.value === null)
@@ -77,7 +42,13 @@ function unitLabel(unit: AdminMetricUnit): string {
   return unit === "UNITS" ? "units" : unit.toLowerCase();
 }
 
-function MetricLedger({ metrics }: { metrics: readonly AdminAnalyticsMetric[] }) {
+function MetricLedger({
+  metrics,
+  window,
+}: {
+  metrics: readonly AdminAnalyticsMetric[];
+  window: AdminAnalytics["window"];
+}) {
   return (
     <div
       className="overflow-x-auto rounded-lg border border-border bg-card"
@@ -97,72 +68,66 @@ function MetricLedger({ metrics }: { metrics: readonly AdminAnalyticsMetric[] })
             <th scope="col" className="px-4 py-3 font-medium">
               Source and definition
             </th>
-            <th scope="col" className="w-32 px-4 py-3 font-medium">
-              Records
+            <th scope="col" className="w-36 px-4 py-3 font-medium">
+              Mapped view
             </th>
           </tr>
         </thead>
         <tbody className="divide-y divide-border">
-          {metrics.map((metric) => {
-            const target = moduleTarget(metric.drilldown);
-            return (
-              <tr key={metric.id} className="align-top hover:bg-accent/35">
-                <th scope="row" className="px-4 py-3 font-medium">
-                  {metric.name}
-                  <span className="mt-1 block font-mono text-[11px] font-normal text-muted-foreground">
-                    {metric.id} · {unitLabel(metric.unit)}
-                  </span>
-                </th>
-                <td className="px-4 py-3">{metricValue(metric)}</td>
-                <td className="px-4 py-3">
-                  <p>{metric.businessQuestion}</p>
-                  <details className="mt-2 text-xs text-muted-foreground">
-                    <summary className="cursor-pointer font-medium text-foreground-secondary outline-none focus-visible:ring-2 focus-visible:ring-ring">
-                      Audit definition
-                    </summary>
-                    <dl className="mt-2 grid gap-2 border-l border-border pl-3">
-                      <div>
-                        <dt className="font-semibold text-foreground-secondary">Formula</dt>
-                        <dd>{metric.formula}</dd>
-                      </div>
-                      <div>
-                        <dt className="font-semibold text-foreground-secondary">Source</dt>
-                        <dd className="font-mono">{metric.source}</dd>
-                      </div>
-                      <div>
-                        <dt className="font-semibold text-foreground-secondary">Date basis</dt>
-                        <dd>{metric.dateBasis}</dd>
-                      </div>
-                      <div>
-                        <dt className="font-semibold text-foreground-secondary">Timezone</dt>
-                        <dd>{metric.timezone}</dd>
-                      </div>
-                      <div>
-                        <dt className="font-semibold text-foreground-secondary">Exclusions</dt>
-                        <dd>{metric.exclusions}</dd>
-                      </div>
-                      <div>
-                        <dt className="font-semibold text-foreground-secondary">Empty state</dt>
-                        <dd>{metric.emptyBehavior}</dd>
-                      </div>
-                    </dl>
-                  </details>
-                </td>
-                <td className="px-4 py-3">
-                  {target === null ? (
-                    <span className="text-xs text-muted-foreground">No mapped view</span>
-                  ) : (
-                    <Link
-                      to={target}
-                      className="inline-flex min-h-11 items-center gap-1 text-xs font-semibold underline-offset-4 hover:underline"
-                    >
-                      Open module <ArrowUpRight size={13} aria-hidden="true" />
-                    </Link>
-                  )}
-                </td>
-              </tr>
-            );
-          })}
+          {metrics.map((metric) => (
+            <tr key={metric.id} className="align-top hover:bg-accent/35">
+              <th scope="row" className="px-4 py-3 font-medium">
+                {metric.name}
+                <span className="mt-1 block font-mono text-[11px] font-normal text-muted-foreground">
+                  {metric.id} · {unitLabel(metric.unit)}
+                </span>
+              </th>
+              <td className="px-4 py-3">{metricValue(metric)}</td>
+              <td className="px-4 py-3">
+                <p>{metric.businessQuestion}</p>
+                <details className="mt-2 text-xs text-muted-foreground">
+                  <summary className="cursor-pointer font-medium text-foreground-secondary outline-none focus-visible:ring-2 focus-visible:ring-ring">
+                    Audit definition
+                  </summary>
+                  <dl className="mt-2 grid gap-2 border-l border-border pl-3">
+                    <div>
+                      <dt className="font-semibold text-foreground-secondary">Formula</dt>
+                      <dd>{metric.formula}</dd>
+                    </div>
+                    <div>
+                      <dt className="font-semibold text-foreground-secondary">Source</dt>
+                      <dd className="font-mono">{metric.source}</dd>
+                    </div>
+                    <div>
+                      <dt className="font-semibold text-foreground-secondary">Date basis</dt>
+                      <dd>{metric.dateBasis}</dd>
+                    </div>
+                    <div>
+                      <dt className="font-semibold text-foreground-secondary">Timezone</dt>
+                      <dd>{metric.timezone}</dd>
+                    </div>
+                    <div>
+                      <dt className="font-semibold text-foreground-secondary">Exclusions</dt>
+                      <dd>{metric.exclusions}</dd>
+                    </div>
+                    <div>
+                      <dt className="font-semibold text-foreground-secondary">Empty state</dt>
+                      <dd>{metric.emptyBehavior}</dd>
+                    </div>
+                  </dl>
+                </details>
+              </td>
+              <td className="px-4 py-3">
+                <Link
+                  to={analyticsMetricPath(metric, window)}
+                  className="inline-flex min-h-11 items-center gap-1 text-xs font-semibold underline-offset-4 hover:underline focus-visible:ring-2 focus-visible:ring-ring"
+                  aria-label={`Open mapped view for ${metric.name}`}
+                >
+                  Open view <ArrowUpRight size={13} aria-hidden="true" />
+                </Link>
+              </td>
+            </tr>
+          ))}
         </tbody>
       </table>
     </div>
@@ -170,11 +135,30 @@ function MetricLedger({ metrics }: { metrics: readonly AdminAnalyticsMetric[] })
 }
 
 export function AnalyticsRoute() {
-  const [draftFrom, setDraftFrom] = useState("");
-  const [draftTo, setDraftTo] = useState("");
-  const [filters, setFilters] = useState<{ from?: string; to?: string }>({});
-  const [selectedGroup, setSelectedGroup] = useState<AdminAnalyticsGroup>("EXECUTIVE");
-  const load = useCallback((signal: AbortSignal) => adminAnalytics(filters, signal), [filters]);
+  const [params, setParams] = useSearchParams();
+  const from = params.get("from") ?? "";
+  const to = params.get("to") ?? "";
+  const requestedGroup = params.get("domain");
+  const selectedGroup: AdminAnalyticsGroup = isAnalyticsGroup(requestedGroup)
+    ? requestedGroup
+    : "EXECUTIVE";
+  const [draftFrom, setDraftFrom] = useState(from);
+  const [draftTo, setDraftTo] = useState(to);
+  useEffect(() => {
+    setDraftFrom(from);
+    setDraftTo(to);
+  }, [from, to]);
+  const load = useCallback(
+    (signal: AbortSignal) =>
+      adminAnalytics(
+        {
+          ...(from === "" ? {} : { from }),
+          ...(to === "" ? {} : { to }),
+        },
+        signal,
+      ),
+    [from, to],
+  );
   const resource = useResource(load);
   const selected = useMemo(
     () => resource.data?.groups.find((group) => group.id === selectedGroup),
@@ -183,10 +167,13 @@ export function AnalyticsRoute() {
 
   function applyWindow(event: FormEvent) {
     event.preventDefault();
-    setFilters({
-      ...(draftFrom === "" ? {} : { from: draftFrom }),
-      ...(draftTo === "" ? {} : { to: draftTo }),
-    });
+    const next = new URLSearchParams(params);
+    next.set("domain", selectedGroup);
+    if (draftFrom === "") next.delete("from");
+    else next.set("from", draftFrom);
+    if (draftTo === "") next.delete("to");
+    else next.set("to", draftTo);
+    setParams(next);
   }
 
   function exportCatalog() {
@@ -306,13 +293,15 @@ export function AnalyticsRoute() {
                     aria-label="Analytics domain"
                     className="admin-select"
                     value={selectedGroup}
-                    onChange={(event) =>
-                      setSelectedGroup(event.target.value as AdminAnalyticsGroup)
-                    }
+                    onChange={(event) => {
+                      const next = new URLSearchParams(params);
+                      next.set("domain", event.target.value);
+                      setParams(next, { replace: true });
+                    }}
                   >
                     {resource.data.groups.map((group) => (
                       <option key={group.id} value={group.id}>
-                        {groupLabels[group.id]} ({group.metrics.length})
+                        {analyticsGroupLabels[group.id]} ({group.metrics.length})
                       </option>
                     ))}
                   </select>
@@ -324,11 +313,13 @@ export function AnalyticsRoute() {
                     key={group.id}
                     variant={group.id === selectedGroup ? "default" : "outline"}
                   >
-                    {groupLabels[group.id]} · {group.metrics.length}
+                    {analyticsGroupLabels[group.id]} · {group.metrics.length}
                   </Badge>
                 ))}
               </div>
-              {selected && <MetricLedger metrics={selected.metrics} />}
+              {selected && (
+                <MetricLedger metrics={selected.metrics} window={resource.data.window} />
+              )}
             </section>
 
             <section aria-labelledby="daily-series-heading" className="space-y-3">

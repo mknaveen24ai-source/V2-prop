@@ -23,7 +23,7 @@ runbook, not a product roadmap: only routes and controls backed by current serve
 | Surface | Route | Permission | Implemented operator work |
 | --- | --- | --- | --- |
 | Command center | `/` | `ANALYTICS_READ` for operational measures | Current queues, counts, settled sales, payouts, and direct module links |
-| Business analytics | `/analytics` | `ANALYTICS_READ` | 150 live-query measures, UTC window filters, provenance ledger, daily series, symbol breakdown, spreadsheet-safe CSV |
+| Business analytics | `/analytics`, `/analytics/metrics/:metricId` | `ANALYTICS_READ` | 150 live-query measures, shareable mapped evidence views, UTC window filters, provenance ledger, daily series, symbol breakdown, spreadsheet-safe CSV |
 | Model analytics | `/analytics/models` | `ANALYTICS_READ` | Purchases, settled revenue, challenge outcomes, pass rates, and funded conversion by product model and size |
 | Traders / Trader 360 | `/traders`, `/traders/:id` | `TRADER_360_READ` | Search, filters, lifecycle history, suspend/reactivate, and session sign-out with reasons |
 | Trading accounts | `/accounts`, `/accounts/:id` | `ACCOUNT_OPERATIONS_READ` | Exact account state, owner/lifecycle relations, orders, positions, executions, risk evidence, event history, audit, and audited deletion preview |
@@ -100,8 +100,10 @@ timestamps or substituting zero.
 
 ## Deliberate limitations
 
-- Analytics links open only modules that exist. Catalog entries whose filtered record browser is not
-  implemented are labelled `No mapped view`; they are not dead links.
+- Every analytics catalog entry opens a shareable mapped evidence view that preserves its exact UTC
+  cohort, server value, source, formula, exclusions, and configured drill-down path. When the
+  configured operational module exists, that evidence view also offers a vetted source-module link;
+  unregistered module paths remain audit metadata and are never emitted as dead navigation.
 - Account creation, status changes, forced position closure, order cancellation, archival, and
   deletion are not exposed because no audited Admin-to-Engine command contract currently exists for
   them. The deletion endpoint and UI remain an audited, read-only dependency preview and cannot be

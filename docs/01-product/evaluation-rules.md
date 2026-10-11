@@ -1,0 +1,55 @@
+# Evaluation rules
+
+**Status:** source-verified current new-sale contract: `PIPZORA_ONE_STEP`, model 25, rule version 2, one phase. Historical accounts resolve their purchased rules; the values here must not be imposed on them.
+
+## Current rule values
+
+| Rule                                                      | New One-Step v2                                                                               |
+| --------------------------------------------------------- | --------------------------------------------------------------------------------------------- |
+| Profit target                                             | 12%                                                                                           |
+| Daily loss allowance                                      | 2% of the daily closed-balance reference                                                      |
+| Daily boundary                                            | 00:00 UTC                                                                                     |
+| Maximum loss allowance                                    | 4% of the trailing balance high-water reference                                               |
+| Trailing lock                                             | None                                                                                          |
+| Consistency                                               | At most 40%, inclusive                                                                        |
+| Minimum trading/profitable/green days or profitable weeks | All required counts zero                                                                      |
+| Duration                                                  | 30 days; first-closed-trade clock retained                                                    |
+| Evaluation styles                                         | EA/bots, scalping, swing, overnight, weekend and copy trading allowed by captured permissions |
+| Fixed open-position cap                                   | None in this model                                                                            |
+
+Permission flags are not proof of a released external bot integration or automatic abuse detection.
+
+## Drawdown formulas and actual path
+
+For daily reference `D`, the floor is `D × (1 − 0.02)`. Day one initializes from starting balance. Subsequent daily states use closed balance, not `max(balance, equity)`. The persisted source label `EOD_MAX` is legacy terminology; its name does not change the formula.
+
+The trailing reference `H` is the highest captured closed-balance reference. The rollover transaction advances it when the new closed balance exceeds the prior high water. The maximum-loss floor is `H × (1 − 0.04)`; it never locks at starting balance. This is not an intratick equity high-water formula.
+
+Live risk compares executable-side equity to both floors. Equality breaches: `equity <= daily floor` or `equity <= trailing floor`. Stale or unreconciled price evidence suspends risk evaluation rather than certifying an account safe.
+
+Current main performs rollover on live-risk paths using hydrated balance/equity with an exact midnight timestamp. That is not proof of an independently captured end-of-day record for silent accounts or arbitrary downtime. Scheduled durable rollover work in P2-006 remains unmerged; see [risk limitations](../05-trading-engine/risk-management.md).
+
+## Completion and consistency
+
+Required profit is `starting balance × 12 / 100`; target equity is starting balance plus required profit. The API compares durable equity inclusively against target equity. Flat-state settlement also requires equity to equal settled balance.
+
+Consistency is `highest profitable UTC day / total net realized profit × 100`, calculated from settled executions and compared without rounding for the decision. Nonpositive total net profit cannot qualify. A profitable day has positive aggregated net realized profit; losses contribute to total net profit. Current required day counts are zero, but historical models retain their own counts, qualifying thresholds, week rules, and special policies.
+
+The API also requires ACTIVE challenge/phase/attempt/account, no open positions, no orders in working states, no terminal breach, settlement provenance, and purchased duration/special-rule compliance. Above-limit consistency holds qualification while trading remains active. Exact deadline or simultaneous breach ties have explicit unresolved results.
+
+Settlement and final pending-order cancellation enqueue triggers. The Worker calls the internal API, which rereads and locks durable authority. An event never carries a binding eligibility result. Successful qualification creates one frozen review request, locks trading, and enters Admin review; it does not approve funding.
+
+## News and historical differences
+
+Captured current news policy selects Forex Factory HIGH-impact events, ±3 minutes, strike one warning and strike two breach. Runtime guards and ingestion exist, but complete fresh-calendar fail-closed coverage and production feed operation are not established. Read [risk management](../05-trading-engine/risk-management.md) before making a stronger claim.
+
+Purchased One-Step v1 retains inclusive 50% consistency. Earlier Two/Three-Step, day/week and special-rule contracts remain historical. Legacy scalping helpers do not create a new scalping cap for the current model.
+
+## Sources and validation
+
+- [Shared rule definition](../../packages/shared/src/challenge-products/index.ts)
+- [0031](../../packages/database/src/migrations/0031_one_step_business_model.sql) and [0032](../../packages/database/src/migrations/0032_one_step_consistency_40.sql)
+- [Risk formulas](../../apps/engine/src/modules/risk/domain/challenge-risk.ts) and [rollover persistence](../../apps/engine/src/modules/risk/infrastructure/drizzle-challenge-risk-persistence.ts)
+- [Completion policy](../../apps/api/src/modules/challenges/domain/completion-policy.ts), [qualification policy](../../apps/api/src/modules/challenges/domain/challenge-qualification.ts), and [lifecycle persistence](../../apps/api/src/modules/challenges/infrastructure/drizzle-challenge-lifecycle.persistence.ts)
+
+Policy/unit and PostgreSQL coverage exist. Integration execution was not part of DOCS-001. Related: [funded rules](funded-rules.md), [current state](../11-roadmap/current-state.md).

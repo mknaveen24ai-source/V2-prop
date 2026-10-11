@@ -51,7 +51,7 @@ export function Photo({
       srcSet={[640, 960, 1280, 1600]
         .map((width) => `/images/${name}-${width}.webp ${width}w`)
         .join(", ")}
-      sizes="(max-width: 767px) 100vw, 55vw"
+      sizes="(max-width: 767px) calc(100vw - 2.5rem), (max-width: 1456px) 55vw, 736px"
       width="1672"
       height="941"
       alt={alt}
@@ -155,5 +155,26 @@ export function DevelopmentStatus() {
         </div>
       </div>
     </section>
+  );
+}
+
+export function LegalContents({
+  label,
+  sections,
+}: {
+  readonly label: string;
+  readonly sections: ReadonlyArray<{ readonly id: string; readonly label: string }>;
+}) {
+  return (
+    <nav className="legal-contents" aria-label={label}>
+      <p>On this page</p>
+      <ul>
+        {sections.map((section) => (
+          <li key={section.id}>
+            <a href={`#${section.id}`}>{section.label}</a>
+          </li>
+        ))}
+      </ul>
+    </nav>
   );
 }

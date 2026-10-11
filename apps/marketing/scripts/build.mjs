@@ -27,23 +27,22 @@ try {
   const template = await readFile(resolve(output, "index.html"), "utf8");
   if (!template.includes("<!--route-head-->") || !template.includes("<!--route-content-->"))
     throw new Error("Prerender template markers are missing");
+  const inlineScripts = new Set();
   for (const route of [...paths, "/404"]) {
     const { head, content } = render(route);
     const file = resolve(output, route === "/" ? "index.html" : `${route.slice(1)}.html`);
     await mkdir(dirname(file), { recursive: true });
-    await writeFile(
-      file,
-      template
-        .replace("<!--route-head-->", head)
-        .replace("<!--route-content-->", content)
-        .replace('id="root"', 'id="root" data-prerendered="true"'),
-    );
+    const html = template
+      .replace("<!--route-head-->", head)
+      .replace("<!--route-content-->", content)
+      .replace('id="root"', 'id="root" data-prerendered="true"');
+    await writeFile(file, html);
+    for (const match of html.matchAll(/<script(?:\s[^>]*)?>([\s\S]*?)<\/script>/g)) {
+      if (match[1]) inlineScripts.add(match[1]);
+    }
   }
-  // Hash the actual emitted inline theme bootstrap rather than allowing inline JS broadly.
-  const scripts = [...template.matchAll(/<script(?:\s[^>]*)?>([\s\S]*?)<\/script>/g)]
-    .map((match) => match[1])
-    .filter(Boolean);
-  const hashes = scripts
+  // Allow only exact emitted theme/structured-data content, never arbitrary inline JS.
+  const hashes = [...inlineScripts]
     .map((script) => `'sha256-${createHash("sha256").update(script).digest("base64")}'`)
     .join(" ");
   const csp = `default-src 'self'; script-src 'self' ${hashes}; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'none'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'; form-action 'none'`;

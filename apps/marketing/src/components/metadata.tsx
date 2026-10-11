@@ -1,6 +1,12 @@
 import { useEffect, useRef } from "react";
 import { useLocation } from "react-router-dom";
-import { pageForPath, SITE_ORIGIN } from "../data/site";
+import {
+  pageForPath,
+  SITE_ORIGIN,
+  SOCIAL_IMAGE,
+  SOCIAL_IMAGE_ALT,
+  WEBSITE_JSON_LD,
+} from "../data/site";
 
 function routeMetadata(path: string) {
   const page = pageForPath(path);
@@ -16,25 +22,36 @@ function routeMetadata(path: string) {
     ["property", "og:title", title],
     ["property", "og:description", description],
     ["property", "og:url", url],
-    ["property", "og:image", `${SITE_ORIGIN}/images/hero-1280.webp`],
-    ["property", "og:image:alt", "Concrete architecture overlooking an alpine mountain range"],
+    ["property", "og:image", SOCIAL_IMAGE],
+    ["property", "og:image:alt", SOCIAL_IMAGE_ALT],
+    ["property", "og:image:type", "image/png"],
+    ["property", "og:image:width", "1200"],
+    ["property", "og:image:height", "630"],
     ["name", "twitter:card", "summary_large_image"],
     ["name", "twitter:title", title],
     ["name", "twitter:description", description],
-    ["name", "twitter:image", `${SITE_ORIGIN}/images/hero-1280.webp`],
+    ["name", "twitter:image", SOCIAL_IMAGE],
+    ["name", "twitter:image:alt", SOCIAL_IMAGE_ALT],
   ] as const;
-  return { title, url, entries };
+  return { title, canonicalUrl: page ? url : null, entries };
 }
 
 export function RouteHead({ path }: { readonly path: string }) {
-  const { title, url, entries } = routeMetadata(path);
+  const { title, canonicalUrl, entries } = routeMetadata(path);
   return (
     <>
       <title>{title}</title>
-      <link rel="canonical" href={url} />
+      {canonicalUrl ? <link rel="canonical" href={canonicalUrl} /> : null}
       {entries.map(([attribute, key, content]) => (
         <meta key={key} {...{ [attribute]: key }} content={content} />
       ))}
+      {canonicalUrl ? (
+        <script
+          id="website-structured-data"
+          type="application/ld+json"
+          dangerouslySetInnerHTML={{ __html: WEBSITE_JSON_LD }}
+        />
+      ) : null}
     </>
   );
 }
@@ -43,7 +60,7 @@ export function RouteHead({ path }: { readonly path: string }) {
 export function Metadata() {
   const { pathname } = useLocation();
   useEffect(() => {
-    const { title, url, entries } = routeMetadata(pathname);
+    const { title, canonicalUrl, entries } = routeMetadata(pathname);
     document.title = title;
     for (const [attribute, key, content] of entries) {
       let element = document.head.querySelector<HTMLMetaElement>(`meta[${attribute}="${key}"]`);
@@ -55,12 +72,25 @@ export function Metadata() {
       element.content = content;
     }
     let canonical = document.head.querySelector<HTMLLinkElement>('link[rel="canonical"]');
-    if (!canonical) {
-      canonical = document.createElement("link");
-      canonical.rel = "canonical";
-      document.head.append(canonical);
+    let structuredData = document.head.querySelector<HTMLScriptElement>("#website-structured-data");
+    if (canonicalUrl) {
+      if (!canonical) {
+        canonical = document.createElement("link");
+        canonical.rel = "canonical";
+        document.head.append(canonical);
+      }
+      canonical.href = canonicalUrl;
+      if (!structuredData) {
+        structuredData = document.createElement("script");
+        structuredData.id = "website-structured-data";
+        structuredData.type = "application/ld+json";
+        structuredData.textContent = WEBSITE_JSON_LD;
+        document.head.append(structuredData);
+      }
+    } else {
+      canonical?.remove();
+      structuredData?.remove();
     }
-    canonical.href = url;
   }, [pathname]);
   return null;
 }
@@ -76,7 +106,9 @@ export function RouteFocus() {
       if (!hash) return;
     }
     if (hash) {
-      document.getElementById(hash.slice(1))?.scrollIntoView();
+      const target = document.getElementById(hash.slice(1));
+      target?.focus({ preventScroll: true });
+      target?.scrollIntoView();
     } else {
       window.scrollTo({ top: 0, behavior: "instant" });
       document.getElementById("main-content")?.focus({ preventScroll: true });

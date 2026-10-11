@@ -1,5 +1,7 @@
 # Pipzora Admin operations coverage
 
+> GIT-UNIFY-001: metric evidence navigation is combined with main's existing six-domain AnalyticsDashboard. Current structured guidance: [Admin dashboard](06-frontend/admin-dashboard.md).
+
 This document describes the implemented Admin control plane and its authority boundaries. It is a
 runbook, not a product roadmap: only routes and controls backed by current server code are listed.
 
@@ -20,28 +22,28 @@ runbook, not a product roadmap: only routes and controls backed by current serve
 
 ## Admin surfaces
 
-| Surface | Route | Permission | Implemented operator work |
-| --- | --- | --- | --- |
-| Command center | `/` | `ANALYTICS_READ` for operational measures | Current queues, counts, settled sales, payouts, and direct module links |
-| Business analytics | `/analytics` | `ANALYTICS_READ` | 150 live-query measures, UTC window filters, provenance ledger, daily series, symbol breakdown, spreadsheet-safe CSV |
-| Model analytics | `/analytics/models` | `ANALYTICS_READ` | Purchases, settled revenue, challenge outcomes, pass rates, and funded conversion by product model and size |
-| Traders / Trader 360 | `/traders`, `/traders/:id` | `TRADER_360_READ` | Search, filters, lifecycle history, suspend/reactivate, and session sign-out with reasons |
-| Trading accounts | `/accounts`, `/accounts/:id` | `ACCOUNT_OPERATIONS_READ` | Exact account state, owner/lifecycle relations, orders, positions, executions, risk evidence, event history, audit, and audited deletion preview |
-| Payment review | `/payment-reviews`, `/payment-reviews/:id` | `PAYMENTS_READ`, `PAYMENTS_REVIEW` | Exception inspection and review decisions |
-| Challenge products | `/products` | `PRODUCTS_READ`, `PRODUCTS_MANAGE` | Product/rule inspection and controlled publication |
-| Inventory | `/inventory` | `INVENTORY_READ`, `INVENTORY_MANAGE` | Capacity windows, availability, low-stock/sold-out evidence, and supported window changes |
-| Bundle orders | `/bundles` | `BUNDLES_READ` | Bundle composition and fulfillment evidence |
-| KYC | `/kyc`, `/kyc/:id` | `KYC_READ`, `KYC_REVIEW` | Queue/detail review, document access, and supported review outcomes |
-| Funded accounts | `/funded` | `FUNDED_READ`, `FUNDED_MANAGE` | Activation/lifecycle queues and supported funded transitions |
-| Payouts | `/payouts` | `PAYOUTS_READ`, `PAYOUTS_MANAGE` | Review, approve/reject, processing, and paid transitions under server policy |
-| Competitions | `/competitions`, `/competitions/:id` | `COMPETITIONS_READ`, `COMPETITIONS_MANAGE` | Draft/create, registration/start/end/finalize/cancel, ranking reconciliation, reward retry, and participant correction/disqualification; privileged transitions retain Super Admin reauthentication |
-| System health | `/system-health` | `SYSTEM_HEALTH_READ` | Direct API, PostgreSQL, Engine readiness, and exact durable-outbox evidence |
-| Session security | `/security` | authenticated Admin | Session inspection and confirmed revocation/sign-out |
-| Audit | `/audit` | `AUDIT_READ` | Actor/action/entity/date/request filters over immutable security events |
-| Admin users | `/admin-users` | Super Admin | Invite, role/permission changes, disable/enable, and session revocation |
-| Governance | `/governance` | `GOVERNANCE_READ` plus privileged policy | Four-eyes requests and independent decisions |
-| Break glass | `/operations/break-glass` | Super Admin + reauthentication | Time-bounded emergency activation and global order-halt controls |
-| Balance correction | `/operations/break-glass/balance` | Active break glass + reauthentication/four eyes | Preview, approval request, and typed-confirmation execution |
+| Surface              | Route                                        | Permission                                      | Implemented operator work                                                                                                                                                                           |
+| -------------------- | -------------------------------------------- | ----------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Command center       | `/`                                          | `ANALYTICS_READ` for operational measures       | Current queues, counts, settled sales, payouts, and direct module links                                                                                                                             |
+| Business analytics   | `/analytics`, `/analytics/metrics/:metricId` | `ANALYTICS_READ`                                | 150 live-query measures, shareable mapped evidence views, UTC window filters, provenance ledger, daily series, symbol breakdown, spreadsheet-safe CSV                                               |
+| Model analytics      | `/analytics/models`                          | `ANALYTICS_READ`                                | Purchases, settled revenue, challenge outcomes, pass rates, and funded conversion by product model and size                                                                                         |
+| Traders / Trader 360 | `/traders`, `/traders/:id`                   | `TRADER_360_READ`                               | Search, filters, lifecycle history, suspend/reactivate, and session sign-out with reasons                                                                                                           |
+| Trading accounts     | `/accounts`, `/accounts/:id`                 | `ACCOUNT_OPERATIONS_READ`                       | Exact account state, owner/lifecycle relations, orders, positions, executions, risk evidence, event history, audit, and audited deletion preview                                                    |
+| Payment review       | `/payment-reviews`, `/payment-reviews/:id`   | `PAYMENTS_READ`, `PAYMENTS_REVIEW`              | Exception inspection and review decisions                                                                                                                                                           |
+| Challenge products   | `/products`                                  | `PRODUCTS_READ`, `PRODUCTS_MANAGE`              | Product/rule inspection and controlled publication                                                                                                                                                  |
+| Inventory            | `/inventory`                                 | `INVENTORY_READ`, `INVENTORY_MANAGE`            | Capacity windows, availability, low-stock/sold-out evidence, and supported window changes                                                                                                           |
+| Bundle orders        | `/bundles`                                   | `BUNDLES_READ`                                  | Bundle composition and fulfillment evidence                                                                                                                                                         |
+| KYC                  | `/kyc`, `/kyc/:id`                           | `KYC_READ`, `KYC_REVIEW`                        | Queue/detail review, document access, and supported review outcomes                                                                                                                                 |
+| Funded accounts      | `/funded`                                    | `FUNDED_READ`, `FUNDED_MANAGE`                  | Activation/lifecycle queues and supported funded transitions                                                                                                                                        |
+| Payouts              | `/payouts`                                   | `PAYOUTS_READ`, `PAYOUTS_MANAGE`                | Review, approve/reject, processing, and paid transitions under server policy                                                                                                                        |
+| Competitions         | `/competitions`, `/competitions/:id`         | `COMPETITIONS_READ`, `COMPETITIONS_MANAGE`      | Draft/create, registration/start/end/finalize/cancel, ranking reconciliation, reward retry, and participant correction/disqualification; privileged transitions retain Super Admin reauthentication |
+| System health        | `/system-health`                             | `SYSTEM_HEALTH_READ`                            | Direct API, PostgreSQL, Engine readiness, and exact durable-outbox evidence                                                                                                                         |
+| Session security     | `/security`                                  | authenticated Admin                             | Session inspection and confirmed revocation/sign-out                                                                                                                                                |
+| Audit                | `/audit`                                     | `AUDIT_READ`                                    | Actor/action/entity/date/request filters over immutable security events                                                                                                                             |
+| Admin users          | `/admin-users`                               | Super Admin                                     | Invite, role/permission changes, disable/enable, and session revocation                                                                                                                             |
+| Governance           | `/governance`                                | `GOVERNANCE_READ` plus privileged policy        | Four-eyes requests and independent decisions                                                                                                                                                        |
+| Break glass          | `/operations/break-glass`                    | Super Admin + reauthentication                  | Time-bounded emergency activation and global order-halt controls                                                                                                                                    |
+| Balance correction   | `/operations/break-glass/balance`            | Active break glass + reauthentication/four eyes | Preview, approval request, and typed-confirmation execution                                                                                                                                         |
 
 ## Analytics catalog
 
@@ -51,24 +53,24 @@ business question, exact formula, durable source, date basis, filters, exclusion
 permission, drill-down mapping, explicit `UTC` timezone metadata, and explicit empty-state
 semantics.
 
-| Domain | Measures |
-| --- | ---: |
-| Executive | 12 |
-| Challenge | 12 |
-| Trading | 22 |
-| Risk | 13 |
-| Axis model | 8 |
-| News rules | 4 |
-| Inventory and bundles | 12 |
-| Payments | 10 |
-| KYC | 11 |
-| Funded | 8 |
-| Payouts | 9 |
-| Competitions | 7 |
-| Support | 8 |
-| Admin security | 8 |
-| Operations | 6 |
-| **Total** | **150** |
+| Domain                | Measures |
+| --------------------- | -------: |
+| Executive             |       12 |
+| Challenge             |       12 |
+| Trading               |       22 |
+| Risk                  |       13 |
+| Axis model            |        8 |
+| News rules            |        4 |
+| Inventory and bundles |       12 |
+| Payments              |       10 |
+| KYC                   |       11 |
+| Funded                |        8 |
+| Payouts               |        9 |
+| Competitions          |        7 |
+| Support               |        8 |
+| Admin security        |        8 |
+| Operations            |        6 |
+| **Total**             |  **150** |
 
 Windowed measures use UTC `[fromInclusive, toExclusive)` boundaries. The default window is 30 UTC
 calendar days and the maximum is 366 days. Current-state measures say so in their `dateBasis` and do
@@ -100,8 +102,10 @@ timestamps or substituting zero.
 
 ## Deliberate limitations
 
-- Analytics links open only modules that exist. Catalog entries whose filtered record browser is not
-  implemented are labelled `No mapped view`; they are not dead links.
+- Every analytics catalog entry opens a shareable mapped evidence view that preserves its exact UTC
+  cohort, server value, source, formula, exclusions, and configured drill-down path. When the
+  configured operational module exists, that evidence view also offers a vetted source-module link;
+  unregistered module paths remain audit metadata and are never emitted as dead navigation.
 - Account creation, status changes, forced position closure, order cancellation, archival, and
   deletion are not exposed because no audited Admin-to-Engine command contract currently exists for
   them. The deletion endpoint and UI remain an audited, read-only dependency preview and cannot be

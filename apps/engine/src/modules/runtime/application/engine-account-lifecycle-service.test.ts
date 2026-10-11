@@ -148,7 +148,7 @@ describe("EngineAccountLifecycleService", () => {
   it.each([
     ["UniversalPayoutPaid", "UniversalPayoutRequested"],
     ["AdminAccountLocked", "AdminAccountUnlocked"],
-    ["DailyRiskRolledOver","DailyRiskRolledOver"],
+    ["DailyRiskRolledOver", "DailyRiskRolledOver"],
   ])("rehydrates %s and treats duplicate or late events as idempotent", async (first, second) => {
     const account = {
       ...createHydratedAccountFixture("account-payout"),

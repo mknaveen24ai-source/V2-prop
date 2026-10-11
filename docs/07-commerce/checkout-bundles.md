@@ -24,4 +24,6 @@ Read [create-order use case](../../apps/api/src/modules/commerce/application/cre
 
 Use isolated PostgreSQL tests for competing last stock, atomic mixed-size reservation, replay, expiry, paid-order binding and late-payment review. DOCS-001 created no checkout, invoice or reservation.
 
-Related: [catalog](product-catalog.md), [payment processing](payment-processing.md), [database](../04-backend/database.md).
+The [canonical fulfillment specification](order-fulfillment.md) distinguishes normal atomic payment settlement from the separate reservation, review-clearance and fulfillment transactions used by manual bundle recovery. It also documents zero-dollar orders and the SINGLE versus BUNDLE persisted shapes.
+
+Related: [catalog](product-catalog.md), [Plisio](plisio-integration.md), [payment processing](payment-processing.md), [database](../04-backend/database.md).

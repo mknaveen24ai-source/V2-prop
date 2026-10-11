@@ -2,7 +2,7 @@
 
 **Status:** HISTORICAL / PLANNED where stated. This consolidates unique relevant knowledge from superseded numbered design specifications. It is not a second current product specification.
 
-Exact original documents remain in Git at `27ea7d8466d40cf6207bb75cc9687e4ee891eead`. The [migration matrix](documentation-inventory.md) records each old path, purpose, accuracy, unique knowledge, source/reference dependency and destination. Use `git show <base>:<old-path>` for an original draft; do not treat it as current authority.
+DOCS-002 exact originals remain in preserved local Git at `5a1dfa07c7db5eee4e2f29d2f1410cbfa389f187`; DOCS-001 also recorded its earlier `27ea7d8466d40cf6207bb75cc9687e4ee891eead` snapshot. The [migration matrix](documentation-inventory.md) records each old path, purpose, accuracy, unique knowledge, source/reference dependency and destination. Use `git show <base>:<old-path>` for an original draft; do not treat it as current authority.
 
 ## Contract lineage
 
@@ -51,3 +51,17 @@ Legal/refund/KYC/security drafts are not approvals, certification or enforceable
 The previous P0-004B report's test counts, old branch SHA, reproduced lint findings and retry notes are historical reports, not DOCS-001 checks. The protected [release CI audit](../../PropFirm-V2-Release-CI-Test-Reliability-Audit.docx) remains untouched for its exact evidence. Current source/release gaps live in [current state](../11-roadmap/current-state.md).
 
 Related: [database](../04-backend/database.md), [changelog](changelog.md), [evaluation](../01-product/evaluation-rules.md), [funded](../01-product/funded-rules.md).
+
+## DOCS-002 reconciliation of legacy detail
+
+The original ingress contract's owned place/cancel/close/protection and one-use realtime ticket requirements live in the Engine order/realtime guides. Its private-service boundary remains distinct from browser authentication. The risk/qualification contract's closed-balance daily reference, unlocked trailing high water, inclusive equity breach and purchased-version flat-settlement gates live in evaluation/risk docs.
+
+Inventory/bundle/Admin-product drafts retain their useful reservation/window, independent-item, immutable-price/rule, late-payment and audit principles through catalog/checkout/fulfillment docs. Draft quantity ranges or mutable-rule claims do not override the implemented ten-item cap or fixed One-Step core. Historical reset impact maps preserve lineage and pending paid orders without offering current Universal paid resets.
+
+The detailed old Plisio guide was migrated into the canonical integration/security/fulfillment pages, including order-number recovery, JSON reserialization/HMAC, bounded invoice families, atomic normal settlement, manual stock review, strict-no-refund metadata, Admin health and unverified merchant setup intentions. DOCS-002 corrected its production-contract wording, validation ordering and manual-recovery atomicity claims. Historical setup ideas such as disabled underpayment tolerance, shop-paid commission, IP restrictions and white label remain unverified proposals rather than applied settings.
+
+The legacy environment draft mentioned Stripe as unselected and instructed against adding its config without selection; it did not establish an active integration or a documented rejection reason. Legacy agent instructions also listed alternate processors, including CoinPayments, as replacements requiring product/architecture approval. NOWPayments has no established runtime or proposal evidence in this review. The [provider history](../07-commerce/payment-provider-history.md) distinguishes those mentions from implementations.
+
+The P0-004B implementation report's original commands, integration counts, reproduced lint baseline and NOT VERIFIED verdict remain recoverable in the base. The final-pending-cancellation contract's `ChallengeOrderTerminalized` payload, account-before-order serialization, atomic outbox insertion, replay suppression and API-owned re-evaluation are preserved in [background jobs](../04-backend/background-jobs.md) and [order lifecycle](../05-trading-engine/order-lifecycle.md); REJECTED/EXPIRED remain future support boundaries, not an implemented generic scheduler.
+
+The founder-reported removal of hosting while retaining `pipzora.online` is external context from the DOCS-002 brief. It supersedes assumptions of current Pages operation without establishing a new DNS, hosting or domain fact. Source build architecture and old hosting records remain distinguishable.

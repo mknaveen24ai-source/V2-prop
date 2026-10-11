@@ -1,33 +1,24 @@
 # Incoming payment processing
 
-**Status:** Plisio is the selectable nonlocal incoming challenge-payment adapter; mock is for local/test. Historical BTCPAY_SERVER records remain readable. This task did not contact a payment provider or verify merchant approval.
+**PLISIO — ACTIVE SOURCE IMPLEMENTATION / PRODUCTION OPERATION NOT VERIFIED**
 
-## Provider and invoice lifecycle
+Plisio collects incoming challenge-purchase payments. The selectable local/test mock is not a production processor. Historical BTCPay identities remain readable; there is no active BTCPay invoice client or webhook in the current payment architecture. No provider was contacted or configured for DOCS-002.
 
-[Provider contract](../../packages/providers/src/payments/payment-provider.ts), [Plisio adapter](../../packages/providers/src/payments/plisio/) and [initiation use case](../../apps/api/src/modules/commerce/application/initiate-challenge-payment.ts) separate durable payment identity from remote invoice creation.
+## Canonical payment guide
 
-The persisted payment/public payment ID binds invoice `order_number`, exact expected USD amount/currency and provider transaction identity. Ambiguous create outcomes retain CREATE_UNKNOWN and recovery; never create a second unrelated invoice simply because a response timed out.
+| Need                                                                           | Maintained document                                    |
+| ------------------------------------------------------------------------------ | ------------------------------------------------------ |
+| Adapter, invoice creation, state machine, invoice families and reconciliation  | [Plisio integration](plisio-integration.md)            |
+| Raw-body/HMAC authentication, rate limits, replay, exact binding and secrets   | [Payment security](../09-security/payment-security.md) |
+| Purchased snapshots, transactional provisioning, inventory expiry and recovery | [Order fulfillment](order-fulfillment.md)              |
+| Current and historical provider classification                                 | [Provider history](payment-provider-history.md)        |
+| Outgoing funded/competition requests and paid evidence                         | [Payout processing](payout-processing.md)              |
+| Refund execution versus commercial/legal policy                                | [No-refund boundary](no-refund-policy.md)              |
 
-Current policy maps provider new/pending/pending-internal to awaiting/detected/confirming paths; completed requires validated exact invoice facts before CONFIRMED. Error, cancellation, expiry, over/underpayment, wrong identity/currency and late settlement use the implemented failure/review paths. Read [payment policy](../../apps/api/src/modules/commerce/domain/payment-policy.ts) for precise distinctions; provider spelling is not the durable status authority.
+Incoming payment identity is persisted before remote invoice creation. Ambiguous creation stays recoverable under the same public payment order number. Confirmation requires authenticated provider evidence, exact checkout USD amount/currency and invoice-family binding. Browser redirects do not authorize settlement.
 
-## Callback authenticity
+Normal confirmation and local paid-order fulfillment share one PostgreSQL transaction. Remote invoice calls and later Engine activation do not. Manual bundle inventory recovery has separate reservation, review-clearance and fulfillment transactions, with explicit retry points.
 
-The [callback verifier](../../packages/providers/src/payments/plisio/plisio-callback.ts) parses raw JSON, removes `verify_hash` without sorting keys, serializes the remaining object in received property order, computes HMAC-SHA1 with the API key, checks digest length and uses timing-safe comparison. It validates the invoice callback schema and records a raw-body fingerprint.
+Use [environment variables](../03-development/environment-variables.md) and the canonical integration configuration table for actual names/defaults. Merchant approval, usable live keys, callback TLS/reachability, currency/network/dashboard settings, production egress and alert delivery require independent operator evidence.
 
-Signed callbacks are evidence, not unconditional authorization to provision. [Callback use case](../../apps/api/src/modules/commerce/application/process-plisio-callback.ts) and [settlement](../../apps/api/src/modules/commerce/application/payment-settlement.ts) perform provider lookup/binding/status checks and durable replay/state handling. Conflicting totals/identities or unexplained child/switch/family facts must retain review/reconciliation behavior.
-
-## Recovery, fulfillment and historical records
-
-[API reconciliation](../../apps/api/src/modules/commerce/application/reconcile-payments.ts) handles stale/nonterminal/unknown creation with bounded claim/retry state. The Worker invokes this API under internal authentication. Confirmed payment and order fulfillment must remain idempotent and transactionally attributable.
-
-Late money does not silently consume released inventory. Manual payment review and manual inventory fulfillment are separate authorized actions with reasons/provenance. Existing BTCPay IDs/statuses are historical read support; there is no active BTCPay adapter, new invoice route or webhook.
-
-## Configuration and future operator checks
-
-Use the `PAYMENT_PROVIDER`, `PLISIO_*` and `PAYMENT_RECONCILIATION_*` groups from [environment reference](../03-development/environment-variables.md). The callback route is `/api/v1/webhooks/payments/plisio`; return URLs show authoritative status and cannot confirm payment.
-
-Retained operator planning: approved currencies/networks, underpayment tolerance disabled, shop-paid commission intent, callback JSON/TLS reachability, API egress restrictions, invoice expiry consistency and written merchant/high-risk approval require owner/provider verification before paid launch. These are unverified setup obligations, not settings DOCS-001 applied.
-
-Read [payment persistence](../../apps/api/src/modules/commerce/infrastructure/drizzle-payment-persistence.ts) and migration [0030](../../packages/database/src/migrations/0030_plisio_payment_runtime.sql). Provider unit, HTTP and PostgreSQL reconciliation/late-payment tests exist; this task ran no paid/live test.
-
-Related: [checkout](checkout-bundles.md), [no-refund behavior](no-refund-policy.md), [historical notes](../10-reference/historical-design-notes.md).
+Source entry points: [CommerceModule](../../apps/api/src/modules/commerce/commerce.module.ts), [payment policy](../../apps/api/src/modules/commerce/domain/payment-policy.ts), [payment persistence](../../apps/api/src/modules/commerce/infrastructure/drizzle-payment-persistence.ts), [provider interface](../../packages/providers/src/payments/payment-provider.ts) and [0030](../../packages/database/src/migrations/0030_plisio_payment_runtime.sql). Actual DOCS-002 checks and limitations are in the [handoff report](../10-reference/docs-002-implementation-report.md).

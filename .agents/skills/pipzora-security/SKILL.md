@@ -12,6 +12,7 @@ Preserve real trust and sensitive-data boundaries without inventing compliance c
 - [09-security/security-architecture.md](../../../docs/09-security/security-architecture.md)
 - [09-security/secrets-management.md](../../../docs/09-security/secrets-management.md)
 - [09-security/data-protection.md](../../../docs/09-security/data-protection.md)
+- [09-security/payment-security.md](../../../docs/09-security/payment-security.md)
 
 Authoritative source entry points:
 

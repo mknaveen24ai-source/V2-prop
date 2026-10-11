@@ -2,6 +2,14 @@
 
 This is a source/migration history, not a list of deployed releases. Date labels copied from old milestone records are historical claims, not rerun verification.
 
+## 2026-10-11 — DOCS-002 local implementation, awaiting review
+
+Reused integrated DOCS-001 from clean local main `5a1dfa07c7db5eee4e2f29d2f1410cbfa389f187`, preserving its consolidated ancestry. Added canonical Plisio, payment-security, order-fulfillment and provider-history specifications plus the payment integration skill. Reconciled exact callback serialization, normal versus manual settlement transactions, Universal seven-day gross/net payouts, evaluation/funded permissions, PostgreSQL 17 and founder-reported hosting removal.
+
+Migrated all 54 obsolete documents through the [complete disposition matrix](documentation-inventory.md), retaining required marketing paths, historical contract knowledge, protected hashes and the blocked rollover archive. Only Markdown changes are authorized. Results/manifests and NOT RUN operational checks are in the [DOCS-002 handoff](docs-002-implementation-report.md). No staging, commit, push, merge, provider setting or deployment is part of this handoff.
+
+The entries below record earlier task handoffs. Their uncommitted states and counts describe those dates; that source is now integrated into this task's local baseline.
+
 ## 2026-10-10 — GIT-UNIFY-001, uncommitted integration
 
 Based on verified main `1ad2f8f7bfa25104e459f427d10aeeee064b5842`, consolidate accepted marketing hardening, new documentation/agent guidance, Admin metric evidence routes and Engine lifecycle refresh. Preserve the newer dashboard, trading contracts and precision. Retain all 54 proposed legacy-document deletions and full shortened compatibility contracts. Preserve the unfinished rollover Worker outside executable startup with [documented blockers](blocked-development/p2-006/README.md). Original source worktrees remain untouched. No commit, push, merge or deployment is performed.

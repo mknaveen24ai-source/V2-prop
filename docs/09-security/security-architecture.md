@@ -14,7 +14,7 @@ API-to-Engine/internal Worker commands use configured service authentication and
 
 Keep exact Decimal/NUMERIC values, stable command replay, resource/version/lock checks, immutable settlement/purchase/risk evidence and transactional lifecycle effects. Admin mutation reasons, reauth and four-eyes controls apply where the selected source requires them.
 
-Plisio callback signatures must be verified on the raw JSON algorithm before provider binding/reconciliation. KYC selected fields and payout destinations use AES-256-GCM; private document access checks remain separate. Marketing forbids operational network/package/secret imports and emits static CSP/security headers.
+The canonical [payment security specification](payment-security.md) defines Plisio raw-buffer parsing/reserialization/HMAC verification, Redis callback limits, financial binding, replay and transaction controls. KYC selected fields and payout destinations use AES-256-GCM; private document access checks remain separate. Marketing forbids operational network/package/secret imports and emits static CSP/security headers.
 
 ## Known limits
 

@@ -32,7 +32,7 @@ Controllers use Zod validation and request IDs. Success envelopes commonly conta
 
 Mutations require the selected route's CSRF, ownership/permission, reason and retry-key checks. Place/close/protection commands require `Idempotency-Key`; cancellation uses its own durable order-state handling. Do not impose an invented uniform endpoint or retry shape.
 
-Internal completion, payment reconciliation, ticket consumption and free-challenge reward routes use service authentication. They are not public browser escape hatches.
+Internal completion, payment reconciliation, ticket consumption and free-challenge reward routes use service authentication. They are not public browser escape hatches. `POST /api/v1/internal/payments/reconcile` rejects a supplied browser `Origin` as well as invalid internal authorization. The public `POST /api/v1/webhooks/payments/plisio` instead requires the retained raw Buffer and provider signature; it has Redis rate limits. See the canonical [Plisio](../07-commerce/plisio-integration.md) and [payment security](../09-security/payment-security.md) specifications for payment routes and boundaries.
 
 ## Validation and limitations
 

@@ -20,6 +20,12 @@ NOT_ELIGIBLE is a completed evaluation, not a failed transport. A later settleme
 
 Cancellation emission covers manual pending cancellation when no working orders remain. REJECTED/EXPIRED enum values do not prove an expiration/rejection scheduler; this trigger must not be described as emitted by every order transition.
 
+## Plisio scheduling and claims
+
+The Worker starts reconciliation immediately and then every `PAYMENT_RECONCILIATION_INTERVAL_MS` (60,000 ms default), suppressing overlap within that process. API persistence claims due Plisio payments with `FOR UPDATE SKIP LOCKED`, a UUID/TTL and attempt cap; it reads/searches provider invoices outside the claim transaction and applies observations through the shared settlement path. Lost claims cannot commit fulfillment. Failure recording releases matching claims and schedules bounded exponential backoff. Confirmed-but-incomplete checkouts have a separate claim predicate; retries/exhaustion are described in [Plisio reconciliation](../07-commerce/plisio-integration.md#reconciliation-and-invoice-families).
+
+P2-006's proposed scheduled risk Worker remains [archived and blocked](../10-reference/blocked-development/p2-006/README.md). `DailyRiskRolledOver` Engine consumption can rehydrate committed authority but does not produce or authorize those daily states.
+
 ## Configuration and supervision
 
 Worker requires database and internal API URL/secret/timeout. Auth email and reconciliation have their own config groups. `FOREX_FACTORY_FEED_URL` absence means the calendar scheduler is not started. The process has stop hooks, but timers and `published_at` fields alone do not prove deployed job supervision, alerts or exactly-once external delivery.

@@ -1,5 +1,7 @@
 # DOCS-001 implementation report
 
+> Historical DOCS-001 handoff from 2026-10-09. Its branch, uncommitted status, deletion proposal and test counts describe that earlier task, not the current integrated base. DOCS-002 results and current dispositions are in [the current report](docs-002-implementation-report.md) and [migration matrix](documentation-inventory.md).
+
 ## A. Executive summary
 
 Complete source-grounded documentation rebuild for PIPZORA, with all 49 reviewed target documents, four justified evidence/history additions, 13 repository agent skills and one verified-format workspace rule. Four existing Markdown paths are rewritten and 54 superseded docs are individually removed after migration. The two retained compatibility paths keep unchanged marketing references/test expectations valid.
@@ -26,7 +28,7 @@ The original `/home/prime24/prop firm` at `e75ff64a63488a6c5dcda77e27db44c66f3f6
 - Modified Engine lifecycle service and its test.
 - Modified Engine runtime integration test.
 - Modified Worker main.
-- Untracked `apps/worker/src/daily-risk-rollover-worker.ts`.
+- Untracked historical Worker `daily-risk-rollover-worker.ts`; its current non-executable copy is [the blocked source snapshot](blocked-development/p2-006/apps/worker/src/daily-risk-rollover-worker.ts.txt).
 
 The Days46–47 worktree's existing ten modified/two untracked files, including its own Admin coverage doc, are also preserved. No stash/reset/discard/overwrite/worktree removal occurred. Detailed hash snapshots are temporary validation evidence under `/tmp`, not committed source.
 

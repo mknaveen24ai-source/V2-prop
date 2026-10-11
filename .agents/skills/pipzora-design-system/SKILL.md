@@ -37,7 +37,7 @@ Run relevant component/app checks and rendered light/dark, keyboard, reduced-mot
 
 ## Prohibited changes and common mistakes
 
-No unapproved dependency/component installation, notice/license change, branding invention, financial calculation or production appearance change during DOCS-001.
+No unapproved dependency/component installation, notice/license change, branding invention, financial calculation or production appearance change during documentation-only tasks such as DOCS-002.
 
 Common mistakes: Hard-coded theme colors bypassing tokens; small brand-green text with unreadable contrast; chart-only exact values; losing focus after dialog completion.
 

@@ -4,7 +4,7 @@
 
 ```mermaid
 flowchart LR
-  Public[Public visitor] --> Marketing[Marketing static files on Pages]
+  Public[Public visitor] --> Marketing[Static marketing artifact, hosting unverified]
   Trader[Trader browser] --> Proxy[Same-origin reverse proxy]
   Admin[Admin browser] --> Proxy
   Support[Support browser] --> Proxy

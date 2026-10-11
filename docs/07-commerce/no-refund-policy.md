@@ -20,4 +20,4 @@ If future approved work needs a refund/exception, define its commercial/legal au
 
 Inspect [provider interface](../../packages/providers/src/payments/payment-provider.ts), [commerce controllers](../../apps/api/src/modules/commerce/presentation/), [payment policy](../../apps/api/src/modules/commerce/domain/payment-policy.ts), [payment persistence](../../apps/api/src/modules/commerce/infrastructure/drizzle-payment-persistence.ts) and [refund schema](../../packages/database/src/schema/commerce/refunds.ts).
 
-DOCS-001 made no legal determination, changed no public copy and issued no refund/payment. Related: [payments](payment-processing.md), [payouts](payout-processing.md), [data protection](../09-security/data-protection.md).
+DOCS-002 made no legal determination, changed no public copy and issued no refund/payment. The [fulfillment specification](order-fulfillment.md) documents `strictNoRefund: true` in the late-inventory review event as technical metadata, not a legal conclusion. Related: [Plisio](plisio-integration.md), [provider history](payment-provider-history.md), [payouts](payout-processing.md), [data protection](../09-security/data-protection.md).

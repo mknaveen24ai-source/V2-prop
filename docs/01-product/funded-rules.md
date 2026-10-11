@@ -36,7 +36,7 @@ Activation starts an inactivity deadline. A fully closed funded position refresh
 
 Payout tier and clock are computed per funded account from its PAID payout count. For activation time `A` and count `n`, next eligibility time is `A + (n + 1) × 7 days`. It is not seven days from the actual last transfer date. Gross eligible profit is positive settled balance minus original starting balance.
 
-Approved KYC, ACTIVE account, flat positions/orders, no active payout, password re-entry, minimum amount and eligible-profit limits also apply. Payout submission locks the account. See [payout processing](../07-commerce/payout-processing.md) for status transitions and monetary settlement.
+Approved KYC, ACTIVE funded status, flat positions/orders, no active payout, password re-entry, minimum amount and eligible-profit limits also apply. Both eligible gross profit and requested gross amount must reach $50; there is no separate $50 net-transfer minimum in this policy. At the first 70% tier, an eligible $50 gross request snapshots $35 trader net and $15 firm share. Payout submission locks funding and active trading. See [payout processing](../07-commerce/payout-processing.md) for mode selection, exact transitions and monetary settlement.
 
 ## Sources and validation
 

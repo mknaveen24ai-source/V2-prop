@@ -22,6 +22,8 @@ Terminal breach claims enter BREACH_PROCESSING. Liquidation cancels working inte
 
 Inspect [server config](../../packages/config/src/server.ts) for ownership, provider, stale-data, execution costs, ports/internal auth and calendar settings. Do not change defaults to bypass readiness failures.
 
-Runtime/order/risk integration suites exist in the [Engine manifest](../../apps/engine/package.json). Current main has tick-driven daily rollover; unfinished scheduled P2-006 Engine/Worker work belongs to the original separate worktree and is not part of this base. Production supervision, feed failover, restore and throughput evidence remain unverified.
+Runtime/order/risk integration suites exist in the [Engine manifest](../../apps/engine/package.json). Current main has tick-driven daily rollover and the integrated `DailyRiskRolledOver` lifecycle consumer, which rereads durable state. The unfinished scheduled P2-006 Worker is preserved in the [blocked archive](../10-reference/blocked-development/p2-006/README.md) as `.txt`, outside executable startup. Its presence does not make scheduled rollover operational.
+
+System-close provenance is documented in [order lifecycle](order-lifecycle.md) and constrained by [0033](../../packages/database/src/migrations/0033_system_close_provenance.sql): MANUAL, STOP_LOSS, TAKE_PROFIT, BREACH_LIQUIDATION, NEWS_WINDOW and COMPETITION_END, with historical nulls retained. Production supervision, feed failover, restore and throughput evidence remain unverified.
 
 Related: [market data](market-data.md), [order lifecycle](order-lifecycle.md), [risk](risk-management.md), [realtime](realtime-protocol.md).

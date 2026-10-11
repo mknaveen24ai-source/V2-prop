@@ -1,6 +1,6 @@
 # Backend deployment preparation
 
-**Status:** source-supported preparation procedure; production rollout, process supervision, backup restore and smoke tests are **NOT TESTED** in DOCS-001. No production host/settings were accessed.
+**Status:** source-supported preparation procedure; production rollout, process supervision, backup restore and smoke tests are **NOT RUN / NOT VERIFIED** in DOCS-002. No production host/settings were accessed. Local Compose/CI use PostgreSQL 17 and Redis 7; production versions require independent verification.
 
 ## Before a separately approved release
 
@@ -8,7 +8,7 @@ Identify exact accepted commit, environment, verified host/service topology, rol
 
 Provision an isolated PostgreSQL/Redis environment, private Engine/API reachability, TLS reverse proxy, private KYC storage and approved provider egress/callback routing. Configure validated runtime values with independent nonlocal keys. Authentication email requires Resend configuration and shared API/Worker payload-encryption key. Complete the payment merchant and market/calendar provider evidence before enabling paid trading.
 
-[Server config](../../packages/config/src/server.ts) and module-specific key/storage readers must both be reviewed. Configuration passing does not prove topology or usable dependencies.
+[Server config](../../packages/config/src/server.ts) and module-specific key/storage readers must both be reviewed. Configuration passing does not prove topology or usable dependencies. Plisio is the active incoming source implementation with production operation unverified; its [production requirements](../07-commerce/plisio-integration.md#production-requirements-and-operational-evidence) and [security controls](../09-security/payment-security.md) are separate from outgoing payout evidence. P2-006 scheduled rollover remains [archived and blocked](../10-reference/blocked-development/p2-006/README.md), outside executable Worker startup.
 
 ## Build, migrations and process startup
 

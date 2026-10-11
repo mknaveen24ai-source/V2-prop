@@ -1,6 +1,6 @@
 # Public marketing website
 
-**Status:** standalone React/Vite/TypeScript static application merged in inspected main. The founder supplies the live-domain/Pages details below. DOCS-001 made no hosting change, build submission or deployment. Backend production status is independent.
+**Status:** standalone React 19.3.0 / React Router 7.18.3 / Vite 7.3.6 / TypeScript static source application, including integrated WEB-002–008 hardening. The founder reports removing website hosting while retaining `pipzora.online`; current DNS/Pages/domain operation is externally unverified. DOCS-002 changes documentation only. Backend production status is independent.
 
 ## Architecture, routes and local use
 
@@ -28,21 +28,21 @@ Static metadata includes per-page titles/descriptions, canonical URLs and social
 
 Founder-provided operations context says Cloudflare Email Routing forwards incoming mail to Gmail. This is inbound forwarding, not a standalone outbound business mailbox. Mailbox/DNS configuration and delivery were not independently verified; existing public copy still says delivery is unverified.
 
-## Hosting and production freeze
+## Historical hosting record and current release freeze
 
-| Setting                  | Recorded intended/current context         |
-| ------------------------ | ----------------------------------------- |
-| Domain                   | https://pipzora.online                    |
-| Cloudflare Pages project | pipzora-marketing                         |
-| GitHub repository        | mknaveen24ai-source/V2-prop               |
-| Production branch        | main                                      |
-| Repository build root    | Repository root                           |
-| Build command            | `pnpm --filter @propfirm/marketing build` |
-| Output directory         | `apps/marketing/dist`                     |
+| Setting                  | Historical/intended context; externally unverified |
+| ------------------------ | -------------------------------------------------- |
+| Domain                   | https://pipzora.online                             |
+| Cloudflare Pages project | pipzora-marketing                                  |
+| GitHub repository        | mknaveen24ai-source/V2-prop                        |
+| Production branch        | main                                               |
+| Repository build root    | Repository root                                    |
+| Build command            | `pnpm --filter @propfirm/marketing build`          |
+| Output directory         | `apps/marketing/dist`                              |
 
-Package scripts/output are source-verified. Pages settings, project ownership, GitHub installation, custom-domain ownership and branch-preview filters require account-side verification; repository files do not prove them. No verified owner identity or DNS control should be inferred from a domain string.
+Package scripts/output are source-verified. The founder's latest report of removing hosting supersedes any assumption that the historical Pages project remains active; retaining the domain does not establish DNS resolution, account ownership or HTTP availability. No hosting/DNS was inspected or changed. Pages settings, GitHub installation and preview filters require account-side verification under separately authorized scope.
 
-A merge/push to main may trigger a Git-connected production build, including documentation-only changes. A task-branch push may trigger previews. DOCS-001 permits neither publication nor deployment now. Future branch pushes require review of preview behavior; production merge needs the founder's separate release authorization.
+A merge/push to main may trigger a connected production build, including documentation-only changes, if integration remains configured. A task-branch push may trigger previews. DOCS-002 permits neither publication nor deployment. Future branch pushes require review of actual automation/preview behavior; main merge needs separate founder authorization.
 
 ## Validation and sources
 
@@ -52,4 +52,4 @@ DOCS-001 did not claim a fresh marketing build/test run or Cloudflare dashboard 
 
 ## Integrated WEB-002-008 hardening
 
-The consolidation includes accepted branding/icons/OpenGraph assets, responsive and reduced-motion refinements, keyboard/focus improvements, email-copy fallback with truthful unsent status, per-route metadata updates, generated exact-script CSP hashes and expanded hardening/static tests. The mailto-only pre-launch boundary remains intact. Local marketing build/output verification and 66 focused tests passed; hosted deployment, DNS, legal publication and mailbox delivery are unverified.
+The baseline includes branding/icons/OpenGraph assets, responsive and reduced-motion refinements, keyboard/focus improvements, email-copy fallback with truthful unsent status, per-route metadata updates, generated exact-script CSP hashes and expanded hardening/static tests. The mailto-only pre-launch boundary remains intact. Previous consolidation reports recorded local build/output verification and 66 tests; those are historical results, not a DOCS-002 build/browser pass. Current checks are in the [handoff](../10-reference/docs-002-implementation-report.md); hosted operation, DNS, legal publication and mailbox delivery remain unverified.

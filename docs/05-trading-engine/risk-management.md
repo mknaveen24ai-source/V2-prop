@@ -16,7 +16,7 @@ Evaluation daily floor is captured closed balance × 0.98. Trailing maximum floo
 
 [Current LiveRiskService](../../apps/engine/src/modules/risk/application/live-risk-service.ts) rolls days when risk processing observes a new day, supplying the current hydrated balance/equity and a constructed midnight timestamp. [Challenge persistence](../../apps/engine/src/modules/risk/infrastructure/drizzle-challenge-risk-persistence.ts) deduplicates canonical account/day states, checks conflicting evidence and advances the closed-balance trailing high water transactionally. Funded rollover has its own persistence path.
 
-There is no scheduled daily-risk Worker in current main. Exact boundary capture, silent accounts, startup/downtime catch-up and concurrency across scheduled consumers require the unfinished P2-006 work and its acceptance evidence. A timestamp formatted as midnight alone does not prove historical midnight balance capture.
+There is no scheduled daily-risk Worker in current main. Exact boundary capture, silent accounts, startup/downtime catch-up and concurrency across scheduled consumers require accepted new work and evidence. The unfinished P2-006 Worker and startup proposal are [preserved as non-executable `.txt` snapshots](../10-reference/blocked-development/p2-006/README.md); account/day uniqueness and a row lock alone do not prove event-sequence concurrency or restart recovery. The integrated Engine consumer rereads durable state without producing rollover authority. A timestamp formatted as midnight alone does not prove historical midnight balance capture.
 
 ## Terminal breach and recovery
 

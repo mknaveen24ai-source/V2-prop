@@ -1,58 +1,16 @@
-# Retained legacy specifications
+# Historical legacy specification recovery
 
-GIT-UNIFY-001 retains these 54 proposed deletions at their original paths, preserving technical detail and callers. Use the [structured documentation guide](../00-START-HERE.md) for current development. Legacy specifications mix historical contracts, requirements and implementation claims; retention does not change current policy or establish production readiness.
+DOCS-002 safely consolidates the 54 obsolete documents listed in the [complete migration matrix](documentation-inventory.md). Their original current-tree paths are removed after migrating relevant facts and checking callers/links. The existing structured documentation remains the current guide.
 
-- [00-PROJECT-OVERVIEW.md](../00-PROJECT-OVERVIEW.md)
-- [01-PRODUCT-REQUIREMENTS.md](../01-PRODUCT-REQUIREMENTS.md)
-- [02-ARCHITECTURE.md](../02-ARCHITECTURE.md)
-- [03-DOMAIN-MODEL.md](../03-DOMAIN-MODEL.md)
-- [04-BUSINESS-RULES.md](../04-BUSINESS-RULES.md)
-- [05-DATABASE-DESIGN.md](../05-DATABASE-DESIGN.md)
-- [06-API-CONTRACTS.md](../06-API-CONTRACTS.md)
-- [07-AUTH-SECURITY.md](../07-AUTH-SECURITY.md)
-- [08-RBAC-PERMISSIONS.md](../08-RBAC-PERMISSIONS.md)
-- [09-TRADING-ENGINE.md](../09-TRADING-ENGINE.md)
-- [10-RISK-ENGINE.md](../10-RISK-ENGINE.md)
-- [11-CHALLENGE-RULES.md](../11-CHALLENGE-RULES.md)
-- [12-PAYMENTS-PAYOUTS.md](../12-PAYMENTS-PAYOUTS.md)
-- [13-KYC-COMPLIANCE.md](../13-KYC-COMPLIANCE.md)
-- [14-ADMIN-PORTAL.md](../14-ADMIN-PORTAL.md)
-- [15-SUPPORT-WORKSPACE.md](../15-SUPPORT-WORKSPACE.md)
-- [16-FRONTEND-UX.md](../16-FRONTEND-UX.md)
-- [17-DESIGN-SYSTEM.md](../17-DESIGN-SYSTEM.md)
-- [18-CODING-STANDARDS.md](../18-CODING-STANDARDS.md)
-- [19-REPOSITORY-MAP.md](../19-REPOSITORY-MAP.md)
-- [20-TESTING-STRATEGY.md](../20-TESTING-STRATEGY.md)
-- [21-ERROR-HANDLING.md](../21-ERROR-HANDLING.md)
-- [22-OBSERVABILITY.md](../22-OBSERVABILITY.md)
-- [23-DEPLOYMENT-INFRA.md](../23-DEPLOYMENT-INFRA.md)
-- [24-ENVIRONMENT-CONFIG.md](../24-ENVIRONMENT-CONFIG.md)
-- [25-REALTIME-EVENTS.md](../25-REALTIME-EVENTS.md)
-- [26-DATA-INTEGRITY.md](../26-DATA-INTEGRITY.md)
-- [27-LEDGER-FINANCIAL-MODEL.md](../27-LEDGER-FINANCIAL-MODEL.md)
-- [28-MARKET-DATA.md](../28-MARKET-DATA.md)
-- [29-COMPETITIONS.md](../29-COMPETITIONS.md)
-- [30-NOTIFICATIONS.md](../30-NOTIFICATIONS.md)
-- [31-PROVIDER-INTEGRATIONS.md](../31-PROVIDER-INTEGRATIONS.md)
-- [32-PERFORMANCE-SCALING.md](../32-PERFORMANCE-SCALING.md)
-- [33-INCIDENT-RUNBOOKS.md](../33-INCIDENT-RUNBOOKS.md)
-- [README.md](../34-ADR/README.md)
-- [35-CERTIFICATES.md](../35-CERTIFICATES.md)
-- [36-AFFILIATES.md](../36-AFFILIATES.md)
-- [37-COUPOUNS.md](../37-COUPOUNS.md)
-- [38-UI-RULES-GUIDANCE.md](../38-UI-RULES-GUIDANCE.md)
-- [43-TRADING-INGRESS-REALTIME-CONTRACT.md](../43-TRADING-INGRESS-REALTIME-CONTRACT.md)
-- [45-CHALLENGE-RISK-QUALIFICATION-CONTRACT.md](../45-CHALLENGE-RISK-QUALIFICATION-CONTRACT.md)
-- [46-INVENTORY-AVAILABILITY-CONTRACT.md](../46-INVENTORY-AVAILABILITY-CONTRACT.md)
-- [47-BUNDLE-CHECKOUT-ORDER-CONTRACT.md](../47-BUNDLE-CHECKOUT-ORDER-CONTRACT.md)
-- [48-ADMIN-PRODUCT-CONFIGURATION-CONTRACT.md](../48-ADMIN-PRODUCT-CONFIGURATION-CONTRACT.md)
-- [49-PRODUCT-RESET-MIGRATION-IMPACT-MAP.md](../49-PRODUCT-RESET-MIGRATION-IMPACT-MAP.md)
-- [ADMIN-OPERATIONS-COVERAGE.md](../ADMIN-OPERATIONS-COVERAGE.md)
-- [AI-INSTRUCTIONS.md](../AI-INSTRUCTIONS.md)
-- [BTCPAY-SERVER-INTEGRATION.md](../BTCPAY-SERVER-INTEGRATION.md)
-- [CHANGELOG.md](../CHANGELOG.md)
-- [P0-002A-BUSINESS-MODEL.md](../P0-002A-BUSINESS-MODEL.md)
-- [P0-004B-IMPLEMENTATION-REPORT.md](../P0-004B-IMPLEMENTATION-REPORT.md)
-- [P0-004C-ORDER-TERMINALIZATION-REEVALUATION.md](../P0-004C-ORDER-TERMINALIZATION-REEVALUATION.md)
-- [PLISIO-INTEGRATION.md](../PLISIO-INTEGRATION.md)
-- [ROADMAP.md](../ROADMAP.md)
+Exact original bytes are retained in local Git at `5a1dfa07c7db5eee4e2f29d2f1410cbfa389f187`, including designs, code examples, acceptance transcripts and prior milestones. Read a historical file without restoring or overwriting the task worktree:
+
+```bash
+git show 5a1dfa07c7db5eee4e2f29d2f1410cbfa389f187:docs/02-ARCHITECTURE.md
+git show 5a1dfa07c7db5eee4e2f29d2f1410cbfa389f187:docs/PLISIO-INTEGRATION.md
+```
+
+The matrix lists every exact original path, relevant unique information, maintained replacement and disposition. Old documents mixed proposals/checkpoints/current facts; a recovered draft never overrides source or an immutable purchased contract. [Historical design notes](historical-design-notes.md) and [changelog](changelog.md) preserve the meaningful lineage.
+
+The two marketing compatibility paths and [full historical contracts](retained-contracts/README.md) remain in the current tree. The [blocked P2-006 archive](blocked-development/p2-006/README.md) remains byte-identical and non-executable. Protected notices, routing guidance and the binary release audit are unchanged.
+
+Current payment documentation is [Plisio](../07-commerce/plisio-integration.md), [payment security](../09-security/payment-security.md), [fulfillment](../07-commerce/order-fulfillment.md) and [provider history](../07-commerce/payment-provider-history.md). BTCPay is historical/deprecated, with original financial identities retained. Production operation is not verified by documentation migration.

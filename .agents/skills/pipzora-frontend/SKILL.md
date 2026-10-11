@@ -30,7 +30,7 @@ Authoritative source entry points:
 
 1. Record branch/worktree/status and identify the exact application/route. Read its actual API contract and shared primitives.
 2. Preserve session/ownership boundaries and loading/empty/error/pending states; prevent old requests/account selections from overwriting current state.
-3. Verify theme, keyboard focus, reduced motion and responsive layouts. Keep static marketing copy/source/hosting frozen in DOCS-001.
+3. Verify theme, keyboard focus, reduced motion and responsive layouts. During documentation-only tasks keep static marketing source and hosting frozen; modify only explicitly allowed README/docs files.
 
 ## Validation
 

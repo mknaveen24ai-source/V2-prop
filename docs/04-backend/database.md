@@ -1,6 +1,6 @@
 # Database and migrations
 
-**Status:** PostgreSQL with Drizzle schemas and checked-in SQL migrations. At the inspected base there are 113 `pgTable` definitions and migrations 0000 through 0033. Those are source counts, not a query of a deployed database.
+**Status:** PostgreSQL with Drizzle schemas and checked-in SQL migrations. At DOCS-002 base `5a1dfa07c7db5eee4e2f29d2f1410cbfa389f187` there are 113 `pgTable` definitions and 34 SQL migrations, 0000 through 0033. [Local Compose](../../docker-compose.yml) and [CI](../../.github/workflows/ci.yml) independently specify PostgreSQL **17-alpine** and Redis **7-alpine**. No production database version or deployed schema was verified.
 
 ## Schema map
 
@@ -16,11 +16,17 @@
 
 ## Precision, identity and concurrency
 
-Financial amounts commonly use `NUMERIC(24,8)` with Drizzle string mode. Percentage fields commonly use `NUMERIC(12,8)`. Do not convert query amounts to JavaScript numbers for decisions or financial text. Timestamps use timezone-aware types; date-only trading-day fields remain distinct.
+Financial amounts commonly use `NUMERIC(24,8)` with Drizzle string mode. Percentage fields commonly use `NUMERIC(12,8)`. Plisio crypto quantities use `NUMERIC(38,18)`; provider source USD amounts remain `NUMERIC(24,8)`. Do not convert query amounts to JavaScript numbers for decisions or financial text. Timestamps use timezone-aware types; date-only trading-day fields remain distinct.
 
 Internal UUIDs identify relations. [Display counters](../../packages/database/src/schema/operations/display-id-counters.ts) allocate public numbers atomically; avoid `MAX()+1`. Gaps are acceptable and public numbers are not ownership proof.
 
 [Transaction helpers](../../packages/database/src/) and domain persistence own lock order, uniqueness, optimistic versions and retry scope. A unique key is not a replacement for a transaction spanning balance, execution, ledger and outbox changes.
+
+## Payment schema and transactional authority
+
+[Payments](../../packages/database/src/schema/commerce/payments.ts) bind public/internal payment IDs, unique retry identity and purchase checkout, provider root reference, timestamps, safe metadata, reconciliation claims/counts and review reason. [Provider invoices](../../packages/database/src/schema/commerce/payment-provider-invoices.ts) retain unique provider transaction/family identity; [payment events](../../packages/database/src/schema/commerce/payment-events.ts) deduplicate verified-body fingerprints; [reconciliation attempts](../../packages/database/src/schema/commerce/payment-reconciliation-attempts.ts) retain outcome/error evidence. Migration [0030](../../packages/database/src/migrations/0030_plisio_payment_runtime.sql) adds Plisio runtime fields/tables and 18-place crypto precision while retaining historical provider/refund records.
+
+Uniqueness/check constraints restrict identity and valid values. Signature, exact USD binding, permitted transitions and multi-record settlement depend on application checks/locks. [Payment security](../09-security/payment-security.md) separates these controls; [fulfillment](../07-commerce/order-fulfillment.md) distinguishes normal shared settlement from multiple manual-recovery transactions.
 
 ## Migration history and historical contracts
 

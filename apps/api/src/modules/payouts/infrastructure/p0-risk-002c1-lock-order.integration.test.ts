@@ -105,8 +105,6 @@ describe("P0-RISK-002C1 legacy blocker evidence and canonical lock-order regress
     const settlement = await database.client.pool.connect();
     const payout = await database.client.pool.connect();
     const probe = await database.client.pool.connect();
-    let payoutAttempt:
-      Promise<{ readonly ok: true } | { readonly ok: false; readonly error: unknown }> | undefined;
     try {
       await settlement.query("BEGIN");
       await payout.query("BEGIN");
@@ -121,7 +119,7 @@ describe("P0-RISK-002C1 legacy blocker evidence and canonical lock-order regress
         [tradingAccountId],
       );
       // Preserved PRE-FIX joined authority query. No planner forcing.
-      payoutAttempt = payout
+      const payoutAttempt = payout
         .query(
           `SELECT funded.id AS funded_account_id,funded.user_id,funded.mode,
                 funded.status AS funded_status,funded.activated_at,
@@ -176,36 +174,46 @@ describe("P0-RISK-002C1 legacy blocker evidence and canonical lock-order regress
           () => ({ ok: true as const }),
           (error: unknown) => ({ ok: false as const, error }),
         );
-      // Deadlock detection aborts either participant; release its locks before waiting for the other.
-      const first = await Promise.race([
-        payoutAttempt.then((result) => ({ owner: payout, result })),
-        settlementAttempt.then((result) => ({ owner: settlement, result })),
-      ]);
-      expect(first.result).toMatchObject({ ok: false, error: { code: "40P01" } });
-      await first.owner.query("ROLLBACK");
+      // PostgreSQL aborts either victim and releases its locks; JS completion order can vary.
       const results = await Promise.all([payoutAttempt, settlementAttempt]);
-      expect(results.filter((result) => result.ok)).toHaveLength(1);
+      const failed = results.filter((result) => result.ok === false);
+      const succeeded = results.filter((result) => result.ok === true);
+      expect(failed).toHaveLength(1);
+      expect(succeeded).toHaveLength(1);
+      expect(failed[0]).toMatchObject({ ok: false, error: { code: "40P01" } });
     } finally {
-      await Promise.all([
-        settlement.query("ROLLBACK"),
-        payout.query("ROLLBACK"),
-        probe.query("ROLLBACK"),
-      ]);
-      if (payoutAttempt !== undefined) await payoutAttempt;
-      settlement.release();
-      payout.release();
-      probe.release();
+      try {
+        const rollbacks = await Promise.allSettled([
+          settlement.query("ROLLBACK"),
+          payout.query("ROLLBACK"),
+          probe.query("ROLLBACK"),
+        ]);
+        for (const rollback of rollbacks) {
+          expect(rollback).toMatchObject({ status: "fulfilled" });
+        }
+      } finally {
+        settlement.release();
+        payout.release();
+        probe.release();
+      }
     }
     const state = await database.client.query(
-      "SELECT balance::text,version::text FROM trading_accounts WHERE id=$1",
+      "SELECT balance::text,version::text,balance_version::text FROM trading_accounts WHERE id=$1",
       [tradingAccountId],
     );
-    expect(state.rows[0]).toEqual({ balance: "5000.00000000", version: "0" });
+    expect(state.rows[0]).toEqual({ balance: "5000.00000000", version: "0", balance_version: "0" });
     const fundedState = await database.client.query(
       "SELECT last_closed_trade_at,version::text FROM funded_accounts WHERE id=$1",
       [fundedAccountId],
     );
     expect(fundedState.rows[0]).toEqual({ last_closed_trade_at: null, version: "1" });
+    const journal = await database.client.query(
+      "SELECT source_type,balance_version::text,after_balance::text FROM balance_mutations WHERE trading_account_id=$1",
+      [tradingAccountId],
+    );
+    expect(journal.rows).toEqual([
+      { source_type: "INITIAL_ACCOUNT", balance_version: "0", after_balance: "5000.00000000" },
+    ]);
   }, 15_000);
   describe("canonical protocol using actual business methods", () => {
     const NOW = new Date("2026-10-11T09:00:00Z");

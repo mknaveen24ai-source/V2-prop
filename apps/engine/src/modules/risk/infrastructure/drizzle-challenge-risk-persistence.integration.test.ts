@@ -488,6 +488,23 @@ describe("Drizzle Challenge risk persistence against PostgreSQL", () => {
     };
     expect((await finalizer.execute(proof)).finalized).toBe(true);
     expect((await finalizer.execute(proof)).finalized).toBe(false);
+    expect(
+      (
+        await testDatabase.client.query(
+          `SELECT before_balance::text,delta::text,after_balance::text,source_event_id
+         FROM balance_mutations WHERE trading_account_id=$1
+          AND source_type='CHALLENGE_BREACH_FINALIZATION'`,
+          [proof.tradingAccountId],
+        )
+      ).rows,
+    ).toEqual([
+      {
+        before_balance: "100000.00000000",
+        delta: "-5100.00000000",
+        after_balance: "94900.00000000",
+        source_event_id: proof.riskBreachId,
+      },
+    ]);
 
     const row = await testDatabase.client.query<
       {

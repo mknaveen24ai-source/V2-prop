@@ -9,6 +9,10 @@ import {
 } from "@propfirm/database/test-utils";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { DrizzleChallengeSettledExecutionMetrics } from "../../challenge-rules/infrastructure/drizzle-settled-execution-metrics.js";
+import { AdminBalanceAdjustmentService } from "../application/admin-balance-adjustment-service.js";
+import type { EngineRuntime } from "../../runtime/application/index.js";
+import type { EngineMarketData } from "../../market-data/application/index.js";
+import type { LiveRiskService } from "../../risk/application/live-risk-service.js";
 import {
   PostgresPositionClosePersistence,
   type PositionCloseInput,
@@ -184,6 +188,173 @@ describe("position close provenance against PostgreSQL", () => {
       position_status: volume === "1" ? "CLOSED" : "OPEN",
       open_volume: volume === "1" ? "0.00000000" : "0.60000000",
     });
+    const evidence = await testDatabase.client.query(
+      `SELECT mutation.before_balance::text,mutation.delta::text,mutation.after_balance::text,
+              mutation.balance_version::text,mutation.source_event_id,
+              execution.net_realized_pnl::text
+         FROM balance_mutations mutation JOIN trade_executions execution
+           ON execution.id=mutation.source_event_id
+        WHERE mutation.trading_account_id=$1 AND mutation.source_type='TRADE_SETTLEMENT'`,
+      [input.accountId],
+    );
+    const net = volume === "1" ? "-2003.75000000" : "-802.25000000";
+    expect(evidence.rows).toEqual([
+      {
+        before_balance: "100000.00000000",
+        delta: net,
+        after_balance: volume === "1" ? "97996.25000000" : "99197.75000000",
+        balance_version: "1",
+        source_event_id: input.executionId,
+        net_realized_pnl: net,
+      },
+    ]);
+  });
+
+  it("journals a profitable close once across identical settlement replay", async () => {
+    const input = { ...(await seedPosition()), grossRealizedPnl: "50" };
+    await persistence.close(input);
+    await persistence.close(input);
+    const journal = await testDatabase.client.query(
+      "SELECT balance_version::text,before_balance::text,delta::text,after_balance::text FROM balance_mutations WHERE trading_account_id=$1 AND source_event_id=$2",
+      [input.accountId, input.executionId],
+    );
+    expect(journal.rows).toEqual([
+      {
+        balance_version: "1",
+        before_balance: "100000.00000000",
+        delta: "46.25000000",
+        after_balance: "100046.25000000",
+      },
+    ]);
+  });
+
+  it("does not consume a version on an exactly zero-net close", async () => {
+    const input = { ...(await seedPosition()), grossRealizedPnl: "3.75" };
+    await persistence.close(input);
+    expect(
+      (
+        await testDatabase.client.query(
+          "SELECT balance_version::text,balance::text FROM trading_accounts WHERE id=$1",
+          [input.accountId],
+        )
+      ).rows,
+    ).toEqual([{ balance_version: "0", balance: "100000.00000000" }]);
+    expect(
+      (
+        await testDatabase.client.query(
+          "SELECT source_type FROM balance_mutations WHERE trading_account_id=$1",
+          [input.accountId],
+        )
+      ).rows,
+    ).toEqual([{ source_type: "INITIAL_ACCOUNT" }]);
+  });
+
+  it("journals an approved Admin adjustment once and rejects a no-op without another version", async () => {
+    const { accountId } = await seedPosition();
+    const admin = randomUUID(),
+      approver = randomUUID(),
+      session = randomUUID(),
+      elevation = randomUUID(),
+      governance = randomUUID();
+    for (const id of [admin, approver])
+      await testDatabase.client.query(
+        "INSERT INTO admin_identities(id,email_normalized,email_original,display_name,role,status,created_at,updated_at) VALUES($1,$2,$2,'Balance admin','SUPER_ADMIN','ACTIVE',$3,$3)",
+        [id, `${id}@test.example`, OPENED_AT],
+      );
+    await testDatabase.client.query(
+      "INSERT INTO admin_sessions(id,admin_id,refresh_family_id,refresh_secret_hash,token_version,created_at,last_active_at,expires_at,idle_expires_at) VALUES($1,$2,$3,'fixture',1,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP+INTERVAL '5 minutes',CURRENT_TIMESTAMP+INTERVAL '5 minutes')",
+      [session, admin, randomUUID()],
+    );
+    await testDatabase.client.query(
+      "INSERT INTO admin_break_glass_sessions(id,admin_id,admin_session_id,reason,request_id,activated_at,expires_at) VALUES($1,$2,$3,'Journal integration proof','fixture',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP+INTERVAL '5 minutes')",
+      [elevation, admin, session],
+    );
+    async function approve(id: string) {
+      await testDatabase.client.query(
+        "INSERT INTO admin_governance_requests(id,requester_admin_id,approver_admin_id,action_type,target_type,target_id,reason,payload,status,execution_status,created_at) VALUES($1,$2,$3,'FORCE_SET_BALANCE','TRADING_ACCOUNT',$4,'Journal integration proof',$5::jsonb,'APPROVED','AWAITING_EXECUTION',CURRENT_TIMESTAMP)",
+        [id, admin, approver, accountId, JSON.stringify({ targetBalance: "100010.12345678" })],
+      );
+    }
+    await approve(governance);
+    // Runtime/market/risk ports isolate the durable Admin business method; SQL is real.
+    const hot = { balance: "100000.00000000", status: "ACTIVE", positions: [] };
+    const runtime = {
+      executeAccountCommand: async (
+        _id: string,
+        action: (account: typeof hot) => Promise<unknown>,
+      ) => action(hot),
+      hotState: {
+        requireAccount: () => hot,
+        updateAccountSettledBalance: (_id: string, balance: string) => {
+          hot.balance = balance;
+        },
+      },
+    } as unknown as EngineRuntime;
+    const service = new AdminBalanceAdjustmentService(
+      testDatabase.client,
+      runtime,
+      {} as EngineMarketData,
+      {
+        evaluateSettledAccount: () =>
+          Promise.resolve({
+            status: "AVAILABLE",
+            riskAsOf: EXECUTED_AT.toISOString(),
+          }),
+      } as unknown as LiveRiskService,
+    );
+    const command = {
+      accountId,
+      adminId: admin,
+      adminSessionId: session,
+      breakGlassId: elevation,
+      governanceRequestId: governance,
+      targetBalance: "100010.12345678",
+      expectedBalance: "100000.00000000",
+      reason: "Journal integration proof",
+      requestId: "fixture",
+      idempotencyKey: randomUUID(),
+    };
+    const first = await service.setBalance(command);
+    expect(first).toMatchObject({
+      before: "100000.00000000",
+      delta: "10.12345678",
+      after: "100010.12345678",
+      replay: false,
+    });
+    expect(await service.setBalance(command)).toMatchObject({ ...first, replay: true });
+    expect(
+      (
+        await testDatabase.client.query(
+          "SELECT before_balance::text,delta::text,after_balance::text,source_event_id FROM balance_mutations WHERE trading_account_id=$1 AND source_type='ADMIN_BALANCE_ADJUSTMENT'",
+          [accountId],
+        )
+      ).rows,
+    ).toEqual([
+      {
+        before_balance: "100000.00000000",
+        delta: "10.12345678",
+        after_balance: "100010.12345678",
+        source_event_id: first.adjustmentId,
+      },
+    ]);
+    const next = randomUUID();
+    await approve(next);
+    await expect(
+      service.setBalance({
+        ...command,
+        governanceRequestId: next,
+        expectedBalance: "100010.12345678",
+        idempotencyKey: randomUUID(),
+      }),
+    ).rejects.toMatchObject({ code: "BALANCE_UNCHANGED" });
+    expect(
+      (
+        await testDatabase.client.query(
+          "SELECT balance_version::text FROM trading_accounts WHERE id=$1",
+          [accountId],
+        )
+      ).rows,
+    ).toEqual([{ balance_version: "1" }]);
   });
 
   it("retains CLOSE when a full close omits its manual reason", async () => {

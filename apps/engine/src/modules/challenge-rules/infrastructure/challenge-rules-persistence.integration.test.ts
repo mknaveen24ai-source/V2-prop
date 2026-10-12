@@ -1,3 +1,4 @@
+import { queryBalanceFixture } from "@propfirm/database/test-utils";
 import { randomUUID } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { loadDatabaseToolingConfig } from "@propfirm/config/database-tooling";
@@ -195,7 +196,9 @@ describe("Day 16 Challenge-rule persistence against PostgreSQL", () => {
 
   it("keeps the one-step EOD daily reference fixed when profitable trades settle intraday", async () => {
     const lifecycle = await seedLifecycle("ONE-STEP-EOD");
-    await testDatabase.client.query(
+    await queryBalanceFixture(
+      testDatabase,
+      lifecycle.tradingAccountId,
       `UPDATE trading_accounts SET rule_snapshot=rule_snapshot || '{"dailyReferenceMode":"EOD_CLOSED_BALANCE","businessModel":"ONE_STEP_2026_10"}'::jsonb,balance=101000 WHERE id=$1`,
       [lifecycle.tradingAccountId],
     );

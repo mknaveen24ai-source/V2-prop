@@ -1,3 +1,4 @@
+import { queryBalanceFixture } from "@propfirm/database/test-utils";
 import { randomUUID } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { loadDatabaseToolingConfig } from "@propfirm/config/database-tooling";
@@ -228,6 +229,18 @@ describe("Drizzle Challenge lifecycle persistence against PostgreSQL", () => {
   });
 
   afterEach(async () => {
+    // Every committed production provisioning/replacement uses the same anchor policy.
+    const incomplete = await testDatabase.client.query(
+      `SELECT account.id FROM trading_accounts account
+        WHERE NOT public.trading_balance_history_complete(account.id)
+           OR NOT EXISTS (SELECT 1 FROM balance_mutations anchor
+                           WHERE anchor.trading_account_id=account.id
+                             AND anchor.source_type='INITIAL_ACCOUNT'
+                             AND anchor.balance_version=0 AND anchor.before_balance=0
+                             AND anchor.source_event_id=account.id)`,
+      [],
+    );
+    expect(incomplete.rows).toEqual([]);
     await resetDatabaseTables(testDatabase);
   });
 
@@ -1184,7 +1197,9 @@ describe("Drizzle Challenge lifecycle persistence against PostgreSQL", () => {
        VALUES ($1, $2, 'NEWS_RESTRICTION_WARNING', $3, '{}'::jsonb, $4)`,
       [randomUUID(), created.tradingAccountId, `warning-${label}`, STARTED_AT],
     );
-    await testDatabase.client.query(
+    await queryBalanceFixture(
+      testDatabase,
+      created.tradingAccountId,
       `UPDATE trading_accounts SET balance='11500',equity_snapshot='11500',
           realized_pnl_snapshot='1500' WHERE id=$1`,
       [created.tradingAccountId],

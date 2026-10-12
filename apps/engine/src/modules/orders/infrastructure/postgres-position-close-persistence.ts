@@ -1,5 +1,10 @@
 import { createHash, randomUUID } from "node:crypto";
-import { withTransaction, type DatabaseClient, type QueryResultRow } from "@propfirm/database";
+import {
+  setBalanceMutationSource,
+  withTransaction,
+  type DatabaseClient,
+  type QueryResultRow,
+} from "@propfirm/database";
 import { decimalFromString, decimalToString } from "@propfirm/shared/decimal";
 import type { DrizzleChallengeSettledExecutionMetrics } from "../../challenge-rules/infrastructure/drizzle-settled-execution-metrics.js";
 
@@ -297,6 +302,11 @@ export class PostgresPositionClosePersistence {
         );
         const updated = updatedPosition.rows[0];
         if (updated === undefined) throw new Error("Position update returned no row");
+        await setBalanceMutationSource(transaction, {
+          tradingAccountId: input.accountId,
+          sourceType: "TRADE_SETTLEMENT",
+          sourceEventId: input.executionId,
+        });
         await transaction.query(
           `UPDATE trading_accounts SET balance=$2,realized_pnl_snapshot=$3,
               equity_snapshot=equity_snapshot+$4::numeric,

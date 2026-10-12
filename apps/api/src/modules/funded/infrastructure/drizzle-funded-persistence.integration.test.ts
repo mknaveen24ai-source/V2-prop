@@ -143,6 +143,18 @@ describe("Drizzle Funded persistence against PostgreSQL", () => {
   });
 
   afterEach(async () => {
+    // Every committed production provisioning/replacement uses the same anchor policy.
+    const incomplete = await testDatabase.client.query(
+      `SELECT account.id FROM trading_accounts account
+        WHERE NOT public.trading_balance_history_complete(account.id)
+           OR NOT EXISTS (SELECT 1 FROM balance_mutations anchor
+                           WHERE anchor.trading_account_id=account.id
+                             AND anchor.source_type='INITIAL_ACCOUNT'
+                             AND anchor.balance_version=0 AND anchor.before_balance=0
+                             AND anchor.source_event_id=account.id)`,
+      [],
+    );
+    expect(incomplete.rows).toEqual([]);
     await resetDatabaseTables(testDatabase);
   });
 
@@ -806,6 +818,14 @@ describe("Drizzle Funded persistence against PostgreSQL", () => {
           prepared.root.fundedAccountId,
         ]);
         await probe.query("ROLLBACK");
+        // Synthetic settlement SQL retains the same connection and evidence protocol.
+        await settlement.query("SELECT set_config('pipzora.balance_mutation_source',$1,true)", [
+          JSON.stringify({
+            tradingAccountId: prepared.activation.tradingAccountId,
+            sourceType: "TRADE_SETTLEMENT",
+            sourceEventId: randomUUID(),
+          }),
+        ]);
         await settlement.query(
           "UPDATE trading_accounts SET balance=balance+50,equity_snapshot=equity_snapshot+50 WHERE id=$1",
           [prepared.activation.tradingAccountId],

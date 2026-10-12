@@ -1,6 +1,7 @@
 import { createCipheriv, createHash, randomBytes, randomUUID } from "node:crypto";
 import {
   allocateDisplayNumber,
+  setBalanceMutationSource,
   withTransaction,
   type DatabaseClient,
   type DatabaseTransaction,
@@ -725,6 +726,11 @@ export class DrizzleUniversalPayoutService {
           [randomUUID(), ledgerTransactionId, payout.firm_share, input.at],
         );
       }
+      await setBalanceMutationSource(transaction, {
+        tradingAccountId: account.trading_account_id,
+        sourceType: "FUNDED_PAYOUT",
+        sourceEventId: payout.id,
+      });
       const debited = await transaction.query(
         `UPDATE trading_accounts SET balance=balance-$2,equity_snapshot=equity_snapshot-$2,
                 updated_at=$3,version=version+1

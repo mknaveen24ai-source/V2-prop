@@ -1,6 +1,11 @@
 import { randomUUID } from "node:crypto";
 import { decimalFromString } from "@propfirm/shared/decimal";
-import { withTransaction, type DatabaseClient, type DatabaseTransaction } from "@propfirm/database";
+import {
+  setBalanceMutationSource,
+  withTransaction,
+  type DatabaseClient,
+  type DatabaseTransaction,
+} from "@propfirm/database";
 import {
   ChallengeRiskError,
   type AppendDailyRiskStateResult,
@@ -703,6 +708,11 @@ export class DrizzleChallengeRiskPersistence
       }
 
       const failureReason = breach.rule_type;
+      await setBalanceMutationSource(transaction, {
+        tradingAccountId: proof.tradingAccountId,
+        sourceType: "CHALLENGE_BREACH_FINALIZATION",
+        sourceEventId: proof.riskBreachId,
+      });
       const account = await transaction.query(
         `UPDATE trading_accounts
             SET status = 'FAILED', lock_reason = $2, balance = $3, equity_snapshot = $4,

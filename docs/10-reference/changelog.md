@@ -1,5 +1,11 @@
 # Changelog and migration history
 
+## 2026-10-12 — P0-RISK-002C1, local transactional balance evidence
+
+Implemented migration 0035, `balance_mutations`, dedicated balance versions, database-owned per-transition evidence and immutable provenance. Every new account receives an atomic creation anchor; existing rows remain explicitly unanchored without fabricated historical balances. Five production balance UPDATE sites supply existing business identities; the six provisioning INSERT sites share automatic anchoring. No financial formulas or accepted lock-order code were rewritten. Test fixtures use the same enforced protocol without disabling checks; exact schema-count assertions now include the new table/migration.
+
+Implementation, actual commands/counts, initial failures and final gates are recorded in the [C1 implementation report](p0-risk-002c1-implementation-report.md). Changes remain unstaged/uncommitted/unpushed on `main` at `0d24c346ed1cc7df684900f22168680036764c4b` for independent review. No ordinary development migration, reset, deployment, midnight rollover or startup recovery was performed. The entries below retain the previous local handoffs as historical evidence.
+
 ## 2026-10-11 — P0-RISK-002C1-L1, local lock-order correction
 
 Explicit trading → funded → instance authority now precedes payout, scaling and funded-finalization domain locking. Payout replay reads no longer take an early payout lock, and cancellation unlocks only compatible payout-owned authority. Inactivity processes candidates individually, skips contention and revalidates the latest deadline/identity/status before atomic failure and event emission. Scaling review and activation replay use local trading-first discovery; concurrent initial activation retains bounded whole-transaction replay behavior.

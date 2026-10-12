@@ -2,6 +2,8 @@ import { randomUUID } from "node:crypto";
 import { Pool } from "pg";
 import { createDatabaseClient } from "../client/index.js";
 import { applyMigrations } from "../migrations/migrate.js";
+import { setBalanceMutationSource } from "../operations/balance-mutation-source.js";
+import { withTransaction } from "../transactions/index.js";
 import type { DatabaseToolingConfig } from "@propfirm/config/database-tooling";
 import type { DatabaseClient } from "../client/index.js";
 import type { QueryResult, QueryResultRow } from "pg";
@@ -370,6 +372,26 @@ export async function insertChallengeCheckoutFixture(
   return checkoutId;
 }
 
+/** Synthetic fixture adjustment, never ordinary development data or business-method proof.
+ * Uses the real evidence protocol without disabling its triggers or constraints.
+ */
+export async function queryBalanceFixture<Row extends QueryResultRow>(
+  database: IsolatedTestDatabase,
+  accountId: string,
+  text: string,
+  parameters: readonly unknown[],
+): Promise<QueryResult<Row>> {
+  assertFactoryCreatedDatabase(database);
+  return withTransaction(database.client.pool, async (transaction) => {
+    await setBalanceMutationSource(transaction, {
+      tradingAccountId: accountId,
+      sourceType: "ADMIN_BALANCE_ADJUSTMENT",
+      sourceEventId: randomUUID(),
+    });
+    return transaction.query<Row>(text, parameters);
+  });
+}
+
 export async function resetDatabaseTables(database: IsolatedTestDatabase): Promise<void> {
   assertFactoryCreatedDatabase(database);
 
@@ -467,6 +489,7 @@ export async function resetDatabaseTables(database: IsolatedTestDatabase): Promi
          daily_risk_states,
          drawdown_states,
          account_events,
+         balance_mutations,
          challenge_phase_attempts,
          trade_executions,
          orders,

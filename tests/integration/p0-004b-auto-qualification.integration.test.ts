@@ -1,3 +1,4 @@
+import { queryBalanceFixture } from "../../packages/database/dist/test-utils/index.js";
 import "../../apps/api/node_modules/reflect-metadata/Reflect.js";
 import { randomUUID } from "node:crypto";
 import { readFile, mkdtemp, mkdir, readdir, symlink, writeFile, rm } from "node:fs/promises";
@@ -239,7 +240,9 @@ describe("P0-004B settlement, authenticated command, lifecycle, and migration ag
     consistency: string | null = "35",
     total = "10000",
   ) {
-    await database.client.query(
+    await queryBalanceFixture(
+      database,
+      account.tradingAccountId,
       `UPDATE trading_accounts SET balance=$2,equity_snapshot=$2,realized_pnl_snapshot=$3 WHERE id=$1`,
       [account.tradingAccountId, equity, total],
     );
@@ -340,7 +343,9 @@ describe("P0-004B settlement, authenticated command, lifecycle, and migration ag
     expect(below.completion.targetReached).toBe(false);
     expect(await client.evaluate(account.attemptId)).toBe("NOT_ELIGIBLE");
     expect(await state(account)).toEqual(active);
-    await database.client.query(
+    await queryBalanceFixture(
+      database,
+      account.tradingAccountId,
       `UPDATE trading_accounts SET balance=$2,equity_snapshot=$2 WHERE id=$1`,
       [account.tradingAccountId, "112000.00000002"],
     );
@@ -389,9 +394,12 @@ describe("P0-004B settlement, authenticated command, lifecycle, and migration ag
         [account.attemptId],
       );
     if (gate === "unsettled_equity")
-      await database.client.query(`UPDATE trading_accounts SET balance=100000 WHERE id=$1`, [
+      await queryBalanceFixture(
+        database,
         account.tradingAccountId,
-      ]);
+        `UPDATE trading_accounts SET balance=100000 WHERE id=$1`,
+        [account.tradingAccountId],
+      );
     expect(await client.evaluate(account.attemptId)).toBe("NOT_ELIGIBLE");
     expect(await state(account)).toEqual(active);
     const result = await completion.execute(account.attemptId);
@@ -524,7 +532,9 @@ describe("P0-004B settlement, authenticated command, lifecycle, and migration ag
         pendingOrderCount: "0",
       },
     });
-    await database.client.query(
+    await queryBalanceFixture(
+      database,
+      account.tradingAccountId,
       `UPDATE trading_accounts SET balance=999999,equity_snapshot=999999 WHERE id=$1`,
       [account.tradingAccountId],
     );

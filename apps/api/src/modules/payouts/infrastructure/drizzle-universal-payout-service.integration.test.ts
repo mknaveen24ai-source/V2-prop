@@ -1,3 +1,4 @@
+import { queryBalanceFixture } from "@propfirm/database/test-utils";
 import { randomUUID } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { loadDatabaseToolingConfig } from "@propfirm/config/database-tooling";
@@ -97,7 +98,9 @@ describe("Day 55 Universal Funded payout persistence", () => {
     ).ensureForApprovedChallenge(challengeId, ACTIVATED_AT);
     fundedAccountId = funded.fundedAccountId;
     tradingAccountId = funded.tradingAccountId ?? "";
-    await database.client.query(
+    await queryBalanceFixture(
+      database,
+      tradingAccountId,
       `UPDATE trading_accounts SET balance='5300.00000000',equity_snapshot='5300.00000000',
               realized_pnl_snapshot='300.00000000' WHERE id=$1`,
       [tradingAccountId],
@@ -226,6 +229,22 @@ describe("Day 55 Universal Funded payout persistence", () => {
          FROM trading_accounts WHERE id=$1`,
       [tradingAccountId],
     );
+    expect(
+      (
+        await database.client.query(
+          `SELECT before_balance::text,delta::text,after_balance::text,source_event_id
+         FROM balance_mutations WHERE trading_account_id=$1 AND source_type='FUNDED_PAYOUT'`,
+          [tradingAccountId],
+        )
+      ).rows,
+    ).toEqual([
+      {
+        before_balance: "5300.00000000",
+        delta: "-100.00000000",
+        after_balance: "5200.00000000",
+        source_event_id: first.id,
+      },
+    ]);
     expect(settled.rows[0]).toMatchObject({
       balance: "5200.00000000",
       paid_count: 1,
@@ -279,7 +298,9 @@ describe("Day 55 Universal Funded payout persistence", () => {
         [fundedAccountId, size],
       );
       // Deliberately keep trading principal at 5K: the minimum must use original funded size.
-      await database.client.query(
+      await queryBalanceFixture(
+        database,
+        tradingAccountId,
         "UPDATE trading_accounts SET balance=$2,equity_snapshot=$2 WHERE id=$1",
         [tradingAccountId, decimalFromString("5000").plus(minimum).toFixed(8)],
       );
@@ -299,7 +320,9 @@ describe("Day 55 Universal Funded payout persistence", () => {
         reason: "Minimum boundary test",
         at: now,
       });
-      await database.client.query(
+      await queryBalanceFixture(
+        database,
+        tradingAccountId,
         "UPDATE trading_accounts SET balance=balance-0.00000001,equity_snapshot=balance-0.00000001 WHERE id=$1",
         [tradingAccountId],
       );
@@ -312,7 +335,9 @@ describe("Day 55 Universal Funded payout persistence", () => {
       "UPDATE funded_accounts SET original_funded_size=5000 WHERE id=$1",
       [fundedAccountId],
     );
-    await database.client.query(
+    await queryBalanceFixture(
+      database,
+      tradingAccountId,
       "UPDATE trading_accounts SET balance=6000,equity_snapshot=6000 WHERE id=$1",
       [tradingAccountId],
     );

@@ -1,5 +1,10 @@
 import { randomUUID } from "node:crypto";
-import { withTransaction, type DatabaseClient, type QueryResultRow } from "@propfirm/database";
+import {
+  setBalanceMutationSource,
+  withTransaction,
+  type DatabaseClient,
+  type QueryResultRow,
+} from "@propfirm/database";
 import {
   assertCompetitionRuleSnapshot,
   type CompetitionRuleSnapshot,
@@ -557,6 +562,11 @@ export class CompetitionExecutionWorker {
               WHERE id=$1 AND status='PROCESSING'`,
             [breach.id, now],
           );
+          await setBalanceMutationSource(transaction, {
+            tradingAccountId: account.id,
+            sourceType: "COMPETITION_BREACH_FINALIZATION",
+            sourceEventId: breach.id,
+          });
           await transaction.query(
             `UPDATE trading_accounts SET status='LOCKED',lock_reason='COMPETITION_DISQUALIFIED',
                     balance=$2,equity_snapshot=$3,updated_at=$4,version=version+1

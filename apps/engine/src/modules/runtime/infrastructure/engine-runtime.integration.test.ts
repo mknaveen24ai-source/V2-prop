@@ -1,3 +1,4 @@
+import { queryBalanceFixture } from "@propfirm/database/test-utils";
 import { randomUUID } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { loadDatabaseToolingConfig } from "@propfirm/config/database-tooling";
@@ -350,7 +351,9 @@ describe("Day 29 Engine runtime against PostgreSQL", () => {
       "INSERT INTO ledger_entries(id,ledger_transaction_id,ledger_scope,account_id,user_id,entry_type,direction,amount,currency,created_at) VALUES($1,$2,'TRADING_ACCOUNT',$3,$4,'ADMIN_FORCE_BALANCE_ADJUSTMENT','CREDIT',10000,'USD',$5),($6,$2,'PLATFORM',NULL,NULL,'ADMIN_FORCE_BALANCE_COUNTERPARTY','DEBIT',10000,'USD',$5)",
       [randomUUID(), ledgerId, ids.activeAccountId, ids.userId, adjustedAt, randomUUID()],
     );
-    await testDatabase.client.query(
+    await queryBalanceFixture(
+      testDatabase,
+      ids.activeAccountId,
       "UPDATE trading_accounts SET balance=balance+10000,equity_snapshot=equity_snapshot+10000,updated_at=$2,version=version+1 WHERE id=$1",
       [ids.activeAccountId, adjustedAt],
     );

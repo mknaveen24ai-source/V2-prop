@@ -6,7 +6,7 @@ import {
   createIsolatedTestDatabase,
   type IsolatedTestDatabase,
 } from "@propfirm/database/test-utils";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterEach, afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { RuntimeClients } from "../../platform/infrastructure/runtime-clients.js";
 import { createCompetitionSchema } from "./competition.schemas.js";
 import { CompetitionService } from "./competition.service.js";
@@ -47,6 +47,21 @@ describe("Competition registration authority", () => {
       ],
     );
   }, 30_000);
+
+  afterEach(async () => {
+    // Every committed production provisioning/replacement uses the same anchor policy.
+    const incomplete = await database.client.query(
+      `SELECT account.id FROM trading_accounts account
+        WHERE NOT public.trading_balance_history_complete(account.id)
+           OR NOT EXISTS (SELECT 1 FROM balance_mutations anchor
+                           WHERE anchor.trading_account_id=account.id
+                             AND anchor.source_type='INITIAL_ACCOUNT'
+                             AND anchor.balance_version=0 AND anchor.before_balance=0
+                             AND anchor.source_event_id=account.id)`,
+      [],
+    );
+    expect(incomplete.rows).toEqual([]);
+  });
 
   afterAll(async () => {
     if (database !== undefined) {

@@ -1,5 +1,10 @@
 import { randomUUID } from "node:crypto";
-import { withTransaction, type DatabaseClient, type QueryResultRow } from "@propfirm/database";
+import {
+  setBalanceMutationSource,
+  withTransaction,
+  type DatabaseClient,
+  type QueryResultRow,
+} from "@propfirm/database";
 import { decimalFromString, decimalToString } from "@propfirm/shared/decimal";
 import type { EngineMarketData } from "../../market-data/application/index.js";
 import type { EngineRuntime } from "../../runtime/application/index.js";
@@ -236,6 +241,11 @@ export class AdminBalanceAdjustmentService {
             counterparty,
           ],
         );
+        await setBalanceMutationSource(transaction, {
+          tradingAccountId: command.accountId,
+          sourceType: "ADMIN_BALANCE_ADJUSTMENT",
+          sourceEventId: adjustmentId,
+        });
         await transaction.query(
           `UPDATE trading_accounts SET balance=$2,equity_snapshot=equity_snapshot+$3,
                   updated_at=$4,version=version+1 WHERE id=$1`,

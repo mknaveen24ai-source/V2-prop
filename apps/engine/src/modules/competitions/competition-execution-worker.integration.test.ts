@@ -32,6 +32,119 @@ describe("Competition Engine lifecycle replay against PostgreSQL", () => {
     }
   }, 30_000);
 
+  it.each(["104950.00000000", "105000.00000000"])(
+    "journals only a changed competition breach settlement to %s and replays without duplication",
+    async (settledBalance) => {
+      const admin = randomUUID(),
+        user = randomUUID(),
+        competition = randomUUID(),
+        accountId = randomUUID(),
+        entry = randomUUID(),
+        breach = randomUUID();
+      await database.client.query(
+        "INSERT INTO admin_identities(id,email_normalized,email_original,display_name,role,status,created_at,updated_at) VALUES($1,$2,$2,'Recovery fixture','SUPER_ADMIN','ACTIVE',$3,$3)",
+        [admin, `${admin}@test.example`, NOW],
+      );
+      await database.client.query(
+        "INSERT INTO users(id,display_number,email_normalized,email_original,status,created_at,updated_at) VALUES($1,$2,$3,$3,'ACTIVE',$4,$4)",
+        [user, settledBalance === "104950.00000000" ? 803 : 804, `${user}@test.example`, NOW],
+      );
+      await database.client.query(
+        `INSERT INTO competitions
+          (id,public_competition_id,slug,title,description,status,visibility,start_mode,
+           registration_opens_at,registration_closes_at,scheduled_start_at,duration_seconds,
+           real_participant_count,real_entries_per_user,eligibility_config,current_rule_version,
+           rank_version,final_rank_validated,created_by_admin_id,created_at,updated_at,version)
+         VALUES($1,$2,$3,'Recovery fixture','Isolated processing-breach fixture','DRAFT','PUBLIC',
+                'FIXED_SCHEDULE',$4,$5,$6,3600,1,1,'{}',1,0,false,$7,$6,$6,0)`,
+        [
+          competition,
+          `PZ-COMP-${competition}`,
+          `recovery-${competition}`,
+          new Date(NOW.getTime() - 2 * 86_400_000),
+          new Date(NOW.getTime() - 86_400_000),
+          NOW,
+          admin,
+        ],
+      );
+      await database.client.query(
+        `INSERT INTO trading_accounts
+          (id,user_id,public_account_id,purpose,currency,starting_balance,balance,equity_snapshot,
+           floating_pnl_snapshot,realized_pnl_snapshot,status,rule_snapshot,rule_snapshot_version,created_at,updated_at,version)
+         VALUES($1,$2,$3,'COMPETITION','USD',100000,105000,105000,0,5000,'BREACH_PROCESSING','{}',1,$4,$4,1)`,
+        [accountId, user, `PZ-CA-${accountId}`, NOW],
+      );
+      await database.client.query(
+        `INSERT INTO competition_entries
+          (id,public_entry_id,competition_id,user_id,trading_account_id,participant_type,status,
+           registration_sequence,public_alias,rule_version,registered_at,maximum_drawdown_percent,created_at,updated_at)
+         VALUES($1,$2,$3,$4,$5,'REAL','DISQUALIFIED',1,'Recovery fixture',1,$6,0,$6,$6)`,
+        [entry, `PZ-CE-${entry}`, competition, user, accountId, NOW],
+      );
+      await database.client.query(
+        "INSERT INTO risk_breaches(id,trading_account_id,lifecycle_version,breach_key,profile_type,rule_type,observed_balance,observed_equity,evidence,status,detected_at,created_at) VALUES($1,$2,1,$3,'COMPETITION','COMPETITION_MAX_DRAWDOWN',105000,90000,'{}','PROCESSING',$4,$4)",
+        [breach, accountId, `competition-recovery:${breach}`, NOW],
+      );
+      // The actual recovery method uses real SQL; hot state represents an already-flat
+      // settlement fixture. This does not certify provider execution or the full claim path.
+      const account = {
+        id: accountId,
+        balance: settledBalance,
+        equitySnapshot: settledBalance,
+        positions: [],
+      };
+      const runtime = {
+        status: () => ({ ready: true }),
+        hotState: {
+          getAccount: () => account,
+          requireAccount: () => account,
+          removeAccount: () => undefined,
+        },
+        synchronizeMarketDataRequirements: () => undefined,
+      } as unknown as ConstructorParameters<typeof CompetitionExecutionWorker>[1];
+      const worker = new CompetitionExecutionWorker(
+        database.client,
+        runtime,
+        {} as ConstructorParameters<typeof CompetitionExecutionWorker>[2],
+        { cancelOutstandingForTerminalBreach: () => Promise.resolve([]) },
+        {} as ConstructorParameters<typeof CompetitionExecutionWorker>[4],
+        { brokerTradingDay: () => "2026-09-24" },
+        { now: () => NOW },
+        "balance-evidence-recovery",
+      );
+      expect(await worker.runOnce()).toMatchObject({ breachesAttempted: 1, breachesFinalized: 1 });
+      expect(await worker.runOnce()).toMatchObject({ breachesAttempted: 0, breachesFinalized: 0 });
+      const rows = (
+        await database.client.query(
+          "SELECT before_balance::text,delta::text,after_balance::text,source_event_id FROM balance_mutations WHERE trading_account_id=$1 AND source_type='COMPETITION_BREACH_FINALIZATION'",
+          [accountId],
+        )
+      ).rows;
+      expect(rows).toEqual(
+        settledBalance === "105000.00000000"
+          ? []
+          : [
+              {
+                before_balance: "105000.00000000",
+                delta: "-50.00000000",
+                after_balance: settledBalance,
+                source_event_id: breach,
+              },
+            ],
+      );
+      expect(
+        (
+          await database.client.query(
+            "SELECT balance_version::text,public.trading_balance_history_complete(id) AS complete FROM trading_accounts WHERE id=$1",
+            [accountId],
+          )
+        ).rows,
+      ).toEqual([
+        { balance_version: settledBalance === "105000.00000000" ? "0" : "1", complete: true },
+      ]);
+    },
+  );
+
   it("ends once, cannot revert completion, and marks cancelled settlement once", async () => {
     const adminId = randomUUID();
     const userId = randomUUID();

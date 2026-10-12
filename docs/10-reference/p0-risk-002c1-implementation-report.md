@@ -1,5 +1,167 @@
 # P0-RISK-002C1 implementation report
 
+Date: 2026-10-12. Repository: `/home/prime24/prop firm`. Branch: `main`. Base HEAD and verified remote main: `0d24c346ed1cc7df684900f22168680036764c4b`.
+
+## Resumed C1 — transactional balance-evidence foundation
+
+### A. Implementation status — COMPLETE (local implementation and validation)
+
+Implemented the authorized evidence foundation using the delivered L1 lock protocol. All required local validation gates passed. CTO acceptance, Git delivery and deployment remain separate. No automatic UTC rollover, startup recovery, READY reconciliation, daily cutover column or `reference_equity` change is included.
+
+The first preflight found exactly the three unexpected migration draft files. On the user's explicit instruction, the tracked journal was restored and the two untracked artifacts removed. The subsequent branch/HEAD/advertised-remote/empty-index/clean-worktree preflight passed. Migration 0035 below was generated afresh from this clean baseline, not adopted from that discarded draft. The separate documentation worktree was not modified. The CTO's restated requirements supersede the earlier missing-002B-R1 stop condition; its absence was not treated as a new blocker.
+
+### B. Exact migration and schema changes
+
+[0035_balance_mutation_journal.sql](../../packages/database/src/migrations/0035_balance_mutation_journal.sql), its generated `0035_snapshot.json` and the appended index-35 journal entry extend the canonical sequence from 0000–0034 to 0000–0035. There are now 114 Drizzle table definitions and 115 runtime public tables (including the existing SQL-only `admin_operational_actions` table), verified by the exact schema inventory tests. Previous SQL/snapshots/journal entries remain unchanged.
+
+The migration adds `balance_mutations`, dedicated BIGINT `trading_accounts.balance_version` and `balance_history_status`. Existing accounts receive version zero and `LEGACY_UNANCHORED`; only the default for subsequent INSERTs becomes `ANCHORED`. No existing balance, principal, purpose, purchased snapshot, execution or ledger evidence is backfilled or rewritten. The migration installs three row triggers, their functions and a creation-history completeness predicate. These custom SQL contracts are appended to generated Drizzle schema SQL; the snapshot represents tables/columns/checks and does not represent the custom trigger functions.
+
+Only factory-created isolated PostgreSQL databases received this migration. The ordinary development database was neither queried nor migrated/reset. A populated isolated 0000–0034 database was upgraded twice to prove classification, data preservation and migration replay.
+
+### C. Complete authoritative balance-writer coverage
+
+Repository searches covered SQL `INSERT INTO trading_accounts`, `UPDATE trading_accounts`, balance assignment/arithmetic, Drizzle insert/update usage and database functions/triggers. Five current production balance UPDATE sites were found; each now sets its business source immediately before the original UPDATE, on the same transaction connection:
+
+| Writer                                                                                                                   | Journal source and preserved behavior                                                                                                                                                                                                                     |
+| ------------------------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| [Position close persistence](../../apps/engine/src/modules/orders/infrastructure/postgres-position-close-persistence.ts) | `TRADE_SETTLEMENT`, execution UUID. Full/partial/manual/SL/TP/liquidation/news/competition-end/forced closes use this shared writer. Exact net P&L, allocated opening commission, closing commission, event/outbox and replay semantics remain unchanged. |
+| [Admin adjustment](../../apps/engine/src/modules/orders/application/admin-balance-adjustment-service.ts)                 | `ADMIN_BALANCE_ADJUSTMENT`, adjustment UUID. Existing account lock, approval, break-glass, expected balance, Decimal computation, ledger and command replay remain authoritative.                                                                         |
+| [Universal PAID payout](../../apps/api/src/modules/payouts/infrastructure/drizzle-universal-payout-service.ts)           | `FUNDED_PAYOUT`, payout UUID. The approved gross amount is debited in the original provider/ledger/status transaction; principal protection and confirmed-provider replay are unchanged.                                                                  |
+| [Challenge breach finalization](../../apps/engine/src/modules/risk/infrastructure/drizzle-challenge-risk-persistence.ts) | `CHALLENGE_BREACH_FINALIZATION`, breach UUID. A changed final-balance assignment is journaled; an unchanged assignment consumes no mutation version. Existing proof/status/version/replay checks remain.                                                  |
+| [Competition breach finalization](../../apps/engine/src/modules/competitions/competition-execution-worker.ts)            | `COMPETITION_BREACH_FINALIZATION`, breach UUID. The existing recovery assignment is covered if it changes closed balance; unchanged settlement is a no-op for evidence.                                                                                   |
+
+Six production INSERT sites receive automatic `INITIAL_ACCOUNT` anchors from the same row trigger: two in [challenge lifecycle](../../apps/api/src/modules/challenges/infrastructure/drizzle-challenge-lifecycle.persistence.ts) (shared initial/new-phase creation and authorized failed reset), one in [Universal funded provisioning](../../apps/api/src/modules/funded/infrastructure/drizzle-universal-funded-service.ts), one in [funded activation](../../apps/api/src/modules/funded/infrastructure/drizzle-funded-persistence.ts), and two in [competition service](../../apps/api/src/modules/competitions/competition.service.ts) (real and test-participant accounts). Repeated activation and provisioning replay retain the existing account/anchor. No separate current competition replacement or funded reset-account INSERT writer was found beyond these sites; no new replacement product workflow was invented. Any subsequent authorized account INSERT is subject to the same database anchor trigger.
+
+Opening execution updates exposure/equity/general version rather than closed balance. Inactivity, funded static finalization, account lock/unlock and other status/equity-only writers consume no balance version. Competition correction changes ranking/final-entry projections, not `trading_accounts.balance`. Historical migrations run before 0035 and remain historical; no past writer was fabricated or retroactively instrumented.
+
+### D. Journal schema and versioning invariants
+
+Each entry has UUID ID/account/source-event identity, source type, account-specific BIGINT balance version, NUMERIC(24,8) before/delta/after, immutable history provenance and diagnostic `recorded_at`. Account/version and account/source-type/event UUID are separately unique. The database CHECK enforces `before_balance + delta = after_balance`; mutation versions must be positive with nonzero delta. Version-zero anchors require `INITIAL_ACCOUNT`, source UUID equal to account UUID, before zero and `ANCHORED` provenance.
+
+The general account `version` retains its original behavior. The dedicated balance version starts deterministically at zero and advances by one only for actual changes under the PostgreSQL account UPDATE lock. It is transactional rather than sequence-based: rollback restores the version and journal together. PostgreSQL numeric NaN is rejected. Journal timestamps are observations, never commit timestamps, authoritative ordering across accounts or proof of a UTC boundary.
+
+### E. Database trigger/integrity enforcement
+
+An immediate BEFORE account-row trigger rejects application changes to account identity, balance provenance or the dedicated version and computes the next version only when balance changes. The AFTER row trigger reads the exact OLD and NEW row images and inserts their evidence immediately in the same transaction. It never rereads only the final account row. Therefore two changes, including a return to the original balance, have separate exact evidence; a missing source on the second change rolls the first change back as well.
+
+[setBalanceMutationSource()](../../packages/database/src/operations/balance-mutation-source.ts) supplies only account/source-type/event identity via transaction-local `set_config`. It cannot supply financial amounts or versions. The account UPDATE consumes the context even for a no-op, preventing accidental reuse on a later transition. Missing/invalid account-bound identities and duplicate events reject; failed inserts roll back all original business writes. Pure business replay returns before this setter and causes no journal write.
+
+The journal's BEFORE trigger rejects ordinary INSERT and all UPDATE/DELETE, including tests run as table owner. Only nested trigger insertion is allowed. The append function is SECURITY DEFINER with fixed `pg_catalog, public` search path and qualified relations; PUBLIC execution of trigger functions and PUBLIC journal INSERT/UPDATE/DELETE/TRUNCATE privileges are revoked. Existing schema functions do not append to this journal outside the new account trigger.
+
+This is the database DML integrity boundary. DDL-capable owners/superusers can disable or replace triggers, truncate as owners or rewrite functions; these are trusted maintenance capabilities, not certified ordinary application access. Factory-created test resets include the new table and do not disable triggers or assertions. Generic source UUIDs are not polymorphic foreign keys to all domain tables; source authenticity, authorization and business replay stay in the existing domain writers. This milestone proves monetary transition completeness, not a new permission architecture or provider audit.
+
+### F. Concurrent settlement and payout safety
+
+No accepted L1 authority query, discovery/revalidation branch or Worker locking logic was reordered. Each production diff adds an import and the connection-local identity setter next to the original balance UPDATE. The trigger appends only account-scoped evidence, introducing no funded/instance/payout prelock. Account row serialization remains the financial ordering mechanism.
+
+All 12 original L1 regression tests pass with enforced evidence. Their barriers and `pg_blocking_pids()` observations remain; only synthetic fixture balance initialization was adapted. The added journal concurrency test uses independent connections, an observed second-writer wait, a 3-second observation deadline, 8-second SQL timeouts and a 15-second test limit. It proves additive 5000 → 5010 → 5030 with versions 1 and 2, exact chain linkage and no lost effect. Finite schedules do not prove global deadlock freedom. No new automatic business retry or external provider execution was introduced.
+
+### G. Provisioning anchors and legacy-account treatment
+
+An AFTER INSERT anchor is part of the original provisioning transaction, using the actual inserted balance. Starting principal, account purpose and rule snapshot are not transformed. Production lifecycle suites assert an anchor for every committed account before test cleanup, covering evaluation initial/next-phase/reset, Universal and historical funded activation, and real/test competition creation. Provisioning failure removes the account and anchor together.
+
+Existing rows receive no anchor or guessed historic entry. Their first future mutation starts at version one with exact currently observed before/after and `LEGACY_UNANCHORED` provenance. That provenance cannot be changed through ordinary UPDATE. `trading_balance_history_complete(uuid)` requires anchored classification, the version-zero anchor, complete account-version cardinality and a matching current final balance; the upgraded legacy fixture remains false after a new valid mutation. The predicate is not connected to Engine READY or daily recovery and cannot certify midnight states. No cleanup/reset decision is required for this non-destructive classification migration.
+
+### H. Actual commands, counts and failures
+
+PostgreSQL commands used `APP_ENV=test NODE_ENV=test ALLOW_DESTRUCTIVE_TEST_DATABASE=true MIGRATION_MODE=apply MIGRATION_DEPLOYMENT_CONTEXT=test`, with a local base URL naming `pipzora_risk_c1_test` at `127.0.0.1:5433` and local Redis at port 6380. Credentials are omitted. Factory utilities migrate, seed, close and destroy only random `_test_vitest_...` databases; the base name is an authorization namespace, not a reset target. No ordinary service restart was performed.
+
+| Command / check                                                                                                                                                                                                                           | Actual result                                                                                                                                                                                                                                             |
+| ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `pnpm --filter @propfirm/database exec drizzle-kit generate --config=drizzle.config.ts --name=balance_mutation_journal`                                                                                                                   | Generated 0035 and snapshot from the clean baseline; 114 schema tables. Custom trigger SQL was then appended.                                                                                                                                             |
+| `pnpm db:check`                                                                                                                                                                                                                           | PASS: migration metadata valid.                                                                                                                                                                                                                           |
+| `pnpm db:generate` after implementation                                                                                                                                                                                                   | PASS: no schema changes, nothing to migrate; no 0036 created.                                                                                                                                                                                             |
+| `pnpm db:test:integration`                                                                                                                                                                                                                | PASS: Database 20 files / 240 tests; API 24 files / 321 tests; Engine 8 files / 175 tests; Worker 3 files / 7 tests. 743 tests total.                                                                                                                     |
+| Final complete Engine integration manifest with `--maxWorkers=2 --hookTimeout=30000`                                                                                                                                                      | PASS: 8 files / 177 tests, including both subsequently added competition recovery assertions. Final combined package integration coverage is 745 tests; the root command above ran 743 before those two additions.                                        |
+| Focused API payout/lock/funded/challenge/competition command, six named paths, `--maxWorkers=2 --hookTimeout=30000`                                                                                                                       | PASS: 6 files / 93 tests; all 12 retained lock regressions included. Full API integration above also includes them.                                                                                                                                       |
+| Focused close + challenge/funded risk integration                                                                                                                                                                                         | PASS: 2 files / 41 tests. Includes actual Admin adjustment with stubbed runtime/risk ports and real SQL; it does not prove live risk/provider behavior.                                                                                                   |
+| Competition execution integration after added recovery cases                                                                                                                                                                              | PASS: 1 file / 4 tests. Actual `runOnce()` with explicit already-flat recovery fixtures; one exact -50 journal and one no-op, each replayed. This is not the full claim-to-provider lifecycle.                                                            |
+| Qualification HTTP/Worker harnesses: `pnpm exec vitest run tests/integration/p0-004b-auto-qualification.integration.test.ts tests/integration/p0-004c-order-terminal-reevaluation.integration.test.ts --maxWorkers=2 --hookTimeout=30000` | PASS: 2 files / 37 tests.                                                                                                                                                                                                                                 |
+| `pnpm test`                                                                                                                                                                                                                               | PASS on the complete rerun: 1,977 tests, including 5 boundaries, 79 Database unit, 503 API unit, 454 Engine unit, 9 Worker unit and all 513 Trader tests. Turbo: 18 successful tasks. Cached task evidence is identified in logs (16 on the final rerun). |
+| `pnpm --filter @propfirm/web exec vitest run --maxWorkers=2`                                                                                                                                                                              | PASS: 30 files / 513 tests before the successful full root rerun.                                                                                                                                                                                         |
+| `pnpm lint`, `pnpm typecheck`, `pnpm build`                                                                                                                                                                                               | PASS on final source: 19/19, 19/19 and 13/13 Turbo tasks respectively; unchanged package cache hits remain identified.                                                                                                                                    |
+| `pnpm exec tsc -p tests/integration/tsconfig.json --noEmit`                                                                                                                                                                               | PASS.                                                                                                                                                                                                                                                     |
+| `pnpm format:check`, explicit five-document/new-metadata formatting, relative links, manifest/whitespace and Git checks                                                                                                                   | PASS: root formatting plus explicit five-document/0035 metadata formatting, relative-link existence, exact manifest, historical migration preservation, tracked/untracked whitespace and empty-index/HEAD checks.                                         |
+
+The new journal suite contributes 20 tests: three purpose-specific anchors; exact two-transition and two-account histories; second-transition missing-source rollback; unjournaled/version-only rejection; no-op and consumed-context behavior; numeric NaN; null/empty/invalid source IDs; wrong account/source type; duplicate source; forged/orphan journal INSERT and UPDATE/DELETE tamper; rollback/same-source retry; provisioning rollback; concurrent writers; and populated legacy upgrade/replay.
+
+Initial failures are retained rather than hidden. The first focused journal run failed 18 tests because its new fixture reused one uncast parameter for UUID and text; explicit casts fixed the fixture, and the 18-test rerun passed before two more tests were added. The first build exposed duplicated `afterEach` imports in two modified suites; imports were corrected. The first full Database run had 11 failures / 227 passes, all stale exact table/migration/check inventories; these assertions were updated to the actual additions without relaxing checks. The first lint run rejected an async risk-port fixture with no await; it now returns `Promise.resolve`. The first separate harness typecheck could not resolve a root workspace package import; it was corrected to the harness's established built-artifact path. Its first execution then caught one remaining direct fixture balance UPDATE; that fixture was converted to the same isolated evidence helper, and all 37 harness tests passed.
+
+The first full root unit run failed five unchanged Trader tests: payment-status fulfillment navigation; support creation navigation, idempotency retry timeout and validation preservation; mixed-symbol terminal table rendering. All affected application financial unit suites passed. No frontend source/test was changed. The full bounded Trader rerun passed 513 tests, then the exact root command passed all 1,977. Scheduling sensitivity is possible but unproven; no baseline checkout reproduction was performed and the initial failure is not labeled an inherited baseline PASS.
+
+### I. Documentation changes
+
+Only the four requested canonical documents and this existing report changed. Database documents schema, triggers, source identity, anchor/provenance and DML limitations. Risk management preserves formulas and separates evidence from temporal recovery. Current state identifies the fresh base/local review state and preserves dated L1 history. Changelog records the local evidence milestone. The original C1/L1 report content remains below as historical evidence; its old unimplemented/uncommitted statements refer to those earlier handoffs.
+
+### J. Remaining recovery dependencies and limitations
+
+The journal is a prerequisite for later recovery, not authorization or proof of midnight reconstruction. Serialized UTC cutover, authoritative midnight boundary capture/effective ordering, chronological intermediate-day handling, legacy-account remediation, duplicate/restart behavior and event/outbox coordination require separate design, authorization, implementation and validation. No unknown historical equity was assigned. Diagnostic timestamps cannot sort commit order. P0-RISK-002A containment remains active; archived P2-006 stays inactive. Evaluation/funded risk percentages, consistency, target, payout minimum/splits/principal protection, commercial products and subscriptions remain unchanged.
+
+Database DML enforcement does not defend against privileged schema maintenance. Live provider transfer, deployment/runtime restart and production recovery were not exercised. Migration metadata is not deployed-schema proof. The finite concurrency results do not certify all repository lock families.
+
+### K. Exact changed-file manifest
+
+48 paths: 43 tracked modifications and five new untracked additions. All remain unstaged/uncommitted. The additional historical foundation-test diffs update exact migration/table inventories; fixture changes retain the same enforced evidence mechanism rather than bypassing it.
+
+- `apps/api/src/modules/challenges/infrastructure/drizzle-challenge-lifecycle.persistence.integration.test.ts`
+- `apps/api/src/modules/competitions/competition.integration.test.ts`
+- `apps/api/src/modules/funded/infrastructure/drizzle-funded-persistence.integration.test.ts`
+- `apps/api/src/modules/funded/infrastructure/drizzle-universal-funded-service.integration.test.ts`
+- `apps/api/src/modules/payouts/infrastructure/drizzle-universal-payout-service.integration.test.ts`
+- `apps/api/src/modules/payouts/infrastructure/drizzle-universal-payout-service.ts`
+- `apps/api/src/modules/payouts/infrastructure/p0-risk-002c1-lock-order.integration.test.ts`
+- `apps/engine/src/modules/challenge-rules/infrastructure/challenge-rules-persistence.integration.test.ts`
+- `apps/engine/src/modules/competitions/competition-execution-worker.integration.test.ts`
+- `apps/engine/src/modules/competitions/competition-execution-worker.ts`
+- `apps/engine/src/modules/orders/application/admin-balance-adjustment-service.ts`
+- `apps/engine/src/modules/orders/infrastructure/postgres-order-persistence.integration.test.ts`
+- `apps/engine/src/modules/orders/infrastructure/postgres-position-close-persistence.integration.test.ts`
+- `apps/engine/src/modules/orders/infrastructure/postgres-position-close-persistence.ts`
+- `apps/engine/src/modules/risk/infrastructure/drizzle-challenge-risk-persistence.integration.test.ts`
+- `apps/engine/src/modules/risk/infrastructure/drizzle-challenge-risk-persistence.ts`
+- `apps/engine/src/modules/runtime/infrastructure/engine-runtime.integration.test.ts`
+- `docs/04-backend/database.md`
+- `docs/05-trading-engine/risk-management.md`
+- `docs/10-reference/changelog.md`
+- `docs/10-reference/p0-risk-002c1-implementation-report.md`
+- `docs/11-roadmap/current-state.md`
+- `packages/database/src/admin-identity.integration.test.ts`
+- `packages/database/src/auth-token-foundation.integration.test.ts`
+- `packages/database/src/balance-mutations.integration.test.ts`
+- `packages/database/src/challenge-reset-orders.integration.test.ts`
+- `packages/database/src/challenge-review-request-evidence.integration.test.ts`
+- `packages/database/src/challenge-reviews-internal-identity.integration.test.ts`
+- `packages/database/src/commerce-promotions-foundation.integration.test.ts`
+- `packages/database/src/database.integration.test.ts`
+- `packages/database/src/financial-persistence.integration.test.ts`
+- `packages/database/src/funded-scaling-foundation.integration.test.ts`
+- `packages/database/src/manual-kyc-foundation.integration.test.ts`
+- `packages/database/src/migrations/0035_balance_mutation_journal.sql`
+- `packages/database/src/migrations/meta/0035_snapshot.json`
+- `packages/database/src/migrations/meta/_journal.json`
+- `packages/database/src/multi-account-checkout-capacity.integration.test.ts`
+- `packages/database/src/operations/balance-mutation-source.ts`
+- `packages/database/src/operations/index.ts`
+- `packages/database/src/schema/trading/balance-mutations.ts`
+- `packages/database/src/schema/trading/index.ts`
+- `packages/database/src/schema/trading/trading-accounts.ts`
+- `packages/database/src/support-workspace-foundation.integration.test.ts`
+- `packages/database/src/test-utils/index.ts`
+- `packages/database/src/test-utils/isolated-test-database.ts`
+- `packages/database/src/trading.integration.test.ts`
+- `tests/integration/p0-004b-auto-qualification.integration.test.ts`
+- `tests/integration/p0-004c-order-terminal-reevaluation.integration.test.ts`
+
+### L. Git branch, HEAD and delivery boundary
+
+`main` remains at `0d24c346ed1cc7df684900f22168680036764c4b`. The preflight advertised remote matched exactly after the authorized three-file cleanup. The index remains empty. No branch/stash/commit/push/merge, other-worktree modification, ordinary database migration/reset, service restart or deployment occurred. Final status, whitespace, name-status, untracked inventory and HEAD are checked against the manifest. Independent Antigravity review and CTO acceptance are next; Git delivery is not authorized.
+
+**READY FOR ANTIGRAVITY REVIEW** — evidence foundation only. CTO acceptance and Git delivery remain pending.
+
+## Historical C1/L1 report — preserved 2026-10-11 handoffs
+
+The dated content below describes the prior blocker and local L1 handoff. The current baseline and resumed implementation above supersede its pending-state statements.
+
 Date: 2026-10-11. Repository: `/home/prime24/prop firm`. Branch: `main`. Base HEAD and preflight remote main: `c4f89a554533c1118165c37bbc470fd429079156`.
 
 ## P0-RISK-002C1-L1-IMPL — canonical lock-order correction

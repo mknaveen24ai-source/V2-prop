@@ -1,3 +1,4 @@
+import { queryBalanceFixture } from "../../packages/database/dist/test-utils/index.js";
 import "../../apps/api/node_modules/reflect-metadata/Reflect.js";
 import { randomUUID } from "node:crypto";
 import { createServer, type Server } from "node:http";
@@ -240,7 +241,9 @@ describe("P0-004C order terminalization, worker delivery, and qualification agai
     consistency = "35",
     total = "12500",
   ) {
-    await database.client.query(
+    await queryBalanceFixture(
+      database,
+      account.tradingAccountId,
       `UPDATE trading_accounts SET balance=$2,equity_snapshot=$2,realized_pnl_snapshot=$3 WHERE id=$1`,
       [account.tradingAccountId, equity, total],
     );

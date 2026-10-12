@@ -2,6 +2,7 @@ export {
   authorizeDestructiveTestDatabase,
   createIsolatedTestDatabase,
   insertChallengeCheckoutFixture,
+  queryBalanceFixture,
   resetDatabaseTables,
   UnsafeTestDatabaseError,
   verifyCurrentDatabase,

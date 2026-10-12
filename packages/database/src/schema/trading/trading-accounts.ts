@@ -43,6 +43,14 @@ export const tradingAccounts = pgTable(
       mode: "string",
     }).notNull(),
     balance: numeric("balance", { precision: 24, scale: 8, mode: "string" }).notNull(),
+    // Maintained only by the balance-evidence row trigger, independently of version.
+    balanceVersion: bigint("balance_version", { mode: "bigint" })
+      .default(sql`0`)
+      .notNull(),
+    balanceHistoryStatus: text("balance_history_status")
+      .$type<"ANCHORED" | "LEGACY_UNANCHORED">()
+      .default("ANCHORED")
+      .notNull(),
     equitySnapshot: numeric("equity_snapshot", {
       precision: 24,
       scale: 8,
@@ -94,6 +102,11 @@ export const tradingAccounts = pgTable(
     ),
     check("trading_accounts_rule_snapshot_version_check", sql`${table.ruleSnapshotVersion} >= 1`),
     check("trading_accounts_version_check", sql`${table.version} >= 0`),
+    check("trading_accounts_balance_version_check", sql`${table.balanceVersion} >= 0`),
+    check(
+      "trading_accounts_balance_history_status_check",
+      sql`${table.balanceHistoryStatus} IN ('ANCHORED', 'LEGACY_UNANCHORED')`,
+    ),
   ],
 );
 

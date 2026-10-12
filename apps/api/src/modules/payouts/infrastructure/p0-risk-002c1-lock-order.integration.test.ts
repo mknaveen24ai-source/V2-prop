@@ -1,3 +1,4 @@
+import { queryBalanceFixture } from "@propfirm/database/test-utils";
 import { randomUUID } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { loadDatabaseToolingConfig } from "@propfirm/config/database-tooling";
@@ -311,7 +312,9 @@ describe("P0-RISK-002C1 legacy blocker evidence and canonical lock-order regress
       fundedAccountId = funded.fundedAccountId;
       tradingAccountId = funded.tradingAccountId ?? "";
       expect(tradingAccountId).not.toBe("");
-      await database.client.query(
+      await queryBalanceFixture(
+        database,
+        tradingAccountId,
         "UPDATE trading_accounts SET balance=5300,equity_snapshot=5300 WHERE id=$1",
         [tradingAccountId],
       );

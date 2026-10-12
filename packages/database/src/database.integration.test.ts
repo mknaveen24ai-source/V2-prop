@@ -65,6 +65,7 @@ describe("PostgreSQL database foundation", () => {
       "affiliate_commissions",
       "affiliate_profiles",
       "balance_adjustments",
+      "balance_mutations",
       "challenge_checkout_items",
       "challenge_checkouts",
       "challenge_daily_profit",
@@ -172,7 +173,7 @@ describe("PostgreSQL database foundation", () => {
       [],
     );
 
-    expect(appliedMigrations.rows[0]?.count).toBe("35");
+    expect(appliedMigrations.rows[0]?.count).toBe("36");
 
     const index = await testDatabase.client.query<{ indexdef: string }>(
       `SELECT indexdef

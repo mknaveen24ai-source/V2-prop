@@ -1,3 +1,4 @@
+import { queryBalanceFixture } from "@propfirm/database/test-utils";
 import { randomUUID } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { loadDatabaseToolingConfig } from "@propfirm/config/database-tooling";
@@ -475,7 +476,9 @@ describe("Day 31 order persistence against PostgreSQL", () => {
   );
 
   it("blocks stale pre-payout hot state until the post-payout account is rehydrated", async () => {
-    await testDatabase.client.query(
+    await queryBalanceFixture(
+      testDatabase,
+      accountId,
       `UPDATE trading_accounts
           SET balance='100500',equity_snapshot='100500'
         WHERE id=$1`,
@@ -484,7 +487,9 @@ describe("Day 31 order persistence against PostgreSQL", () => {
     const { runtime, service } = await startedService();
     try {
       expect(runtime.hotState?.requireAccount(accountId).balance).toBe("100500.00000000");
-      await testDatabase.client.query(
+      await queryBalanceFixture(
+        testDatabase,
+        accountId,
         `UPDATE trading_accounts
             SET balance='100000',equity_snapshot='100000',status='ACTIVE',lock_reason=NULL,
                 version=version+2,updated_at=$2

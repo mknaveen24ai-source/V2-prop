@@ -246,6 +246,13 @@
       "when": 1791676800000,
       "tag": "0034_development_business_rules",
       "breakpoints": true
+    },
+    {
+      "idx": 35,
+      "version": "7",
+      "when": 1791812447264,
+      "tag": "0035_balance_mutation_journal",
+      "breakpoints": true
     }
   ]
 }

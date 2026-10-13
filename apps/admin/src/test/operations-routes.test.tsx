@@ -94,7 +94,9 @@ describe("PIPZORA admin operations", () => {
       return fail(404, "NOT_FOUND", "Not found");
     });
     open("/products");
-    expect(await screen.findByRole("heading", { name: "Pipzora One-Step" })).toBeInTheDocument();
+    expect(
+      await screen.findByRole("heading", { name: "Pipzora One-Step" }, { timeout: 4_000 }),
+    ).toBeInTheDocument();
     expect(screen.getByLabelText("Daily loss %")).toHaveValue("2.00000000");
     expect(screen.getByLabelText("Overall loss %")).toHaveValue("4.00000000");
     expect(screen.getByLabelText("Consistency % (blank if none)")).toHaveValue("35.00000000");

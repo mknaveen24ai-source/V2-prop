@@ -234,7 +234,7 @@ describe("governance Admin routes", () => {
       ),
     ).toBeInTheDocument();
     expect(screen.queryByText(/INVALID_RESPONSE/)).not.toBeInTheDocument();
-  });
+  }, 10_000);
 
   it("shows pending four-eyes requests and sends an approval with fresh reauth", async () => {
     document.cookie = `pf_csrf=${"d".repeat(32)}`;

@@ -7,6 +7,8 @@ export interface PaymentIdGenerator {
 }
 
 export interface PaymentIntentRecord {
+  readonly purpose?: string;
+  readonly billingObligationId?: string | null;
   readonly id: string;
   readonly publicPaymentId: string;
   readonly publicCheckoutId: string;
@@ -43,6 +45,7 @@ export interface BindPaymentInvoiceInput {
   readonly paymentId: string;
   readonly invoice: PaymentInvoice;
   readonly boundAt: Date;
+  readonly claimId?: string;
   readonly nextReconciliationAt: Date;
 }
 
@@ -78,6 +81,7 @@ export interface ApplyProviderObservationInput {
     transaction: PaymentSettlementTransaction,
     checkoutId: string,
     paymentId: string,
+    verifiedAt?: Date,
   ) => Promise<unknown>;
 }
 

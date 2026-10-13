@@ -145,13 +145,13 @@ describe("public routes and metadata", () => {
 });
 
 describe("evaluation and claim safety", () => {
-  it("shows exactly six current virtual-balance tiers and reviewed rules", () => {
+  it("shows exactly five current virtual-balance tiers and reviewed rules", () => {
     visit("/evaluation");
     const tiers = screen.getAllByRole("region", { name: /simulated evaluation$/ });
-    expect(tiers).toHaveLength(6);
+    expect(tiers).toHaveLength(5);
     expect(
       tiers.map((tier) => within(tier).getByRole("heading", { level: 3 }).textContent),
-    ).toEqual(["$5,000", "$10,000", "$25,000", "$50,000", "$100,000", "$200,000"]);
+    ).toEqual(["$10,000", "$25,000", "$50,000", "$100,000", "$200,000"]);
     for (const tier of tiers) {
       const area = within(tier);
       expect(area.getByText("Pre-launch")).toBeInTheDocument();
@@ -169,7 +169,7 @@ describe("evaluation and claim safety", () => {
     expect(screen.getByText("No trailing lock")).toBeInTheDocument();
     expect(screen.queryByText(/two.step|three.step/i)).not.toBeInTheDocument();
     expect(
-      screen.getByText(/trader shares progress through 50%, 60%, 70%, 80%, 90% and 100%/),
+      screen.getByText(/trader shares progress through 60%, 70%, 80%, 90% and 100%/),
     ).toBeInTheDocument();
     expect(
       screen.getByText(/gross profit must each reach 2% of the original funded size/),

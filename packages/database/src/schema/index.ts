@@ -10,3 +10,4 @@ export * from "./payouts/index.js";
 export * from "./risk/index.js";
 export * from "./support/index.js";
 export * from "./trading/index.js";
+export * from "./billing/index.js";

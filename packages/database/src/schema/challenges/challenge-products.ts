@@ -33,6 +33,7 @@ export const challengeProducts = pgTable(
         onUpdate: "no action",
       },
     ),
+    billingKind: text("billing_kind").$type<"ONE_TIME" | "WEEKLY">().default("ONE_TIME").notNull(),
     productVersion: integer("product_version").notNull(),
     challengeType: text("challenge_type").$type<ChallengeType>().notNull(),
     accountSize: numeric("account_size", { precision: 24, scale: 8, mode: "string" }).notNull(),
@@ -47,6 +48,10 @@ export const challengeProducts = pgTable(
       table.modelId,
       table.accountSize,
       table.productVersion,
+    ),
+    check(
+      "challenge_products_billing_kind_check",
+      sql`${table.billingKind} IN ('ONE_TIME', 'WEEKLY')`,
     ),
     check(
       "challenge_products_model_links_check",

@@ -25,13 +25,16 @@ const activeFundedAccount = Object.freeze({
 const payoutEligibility = Object.freeze({
   fundedAccountId: activeFundedAccount.fundedAccountId,
   fundedAccountStatus: "ACTIVE",
+  paymentWindowOpen: true,
+  billingAllowed: true,
+  payoutProgression: ["60", "70", "80", "90", "100"],
   kycApproved: true,
   hasActivePayout: false,
   openPositionCount: 0,
   pendingOrderCount: 0,
   paidPayoutCount: 0,
   nextPayoutNumber: 1,
-  nextTraderSplitPct: "50.00000000",
+  nextTraderSplitPct: "60.00000000",
   eligibleGrossAmount: "200.00000000",
   minimumGrossAmount: "200.00000000",
   minimumMet: true,
@@ -93,7 +96,7 @@ describe("current Universal payout policy", () => {
     if (minimumMet) {
       expect(amount).toBeEnabled();
       expect(submit).toBeEnabled();
-      expect(screen.getByText("50%", { exact: true })).toBeVisible();
+      expect(screen.getByText("60%", { exact: true })).toBeVisible();
     } else {
       expect(amount).toBeDisabled();
       expect(submit).toBeDisabled();

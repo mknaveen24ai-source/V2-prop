@@ -83,6 +83,16 @@ export class TradingController {
     return envelope(request, this.trading.listSymbols());
   }
 
+  @Get("accounts/:accountId/entitlement")
+  async entitlement(
+    @Param("accountId", new ZodValidationPipe(publicTradingAccountIdSchema)) accountId: string,
+    @Query("symbol", new ZodValidationPipe(z.string().regex(/^[A-Z0-9]{3,20}$/))) symbol: string,
+    @Req() request: HttpRequest,
+  ) {
+    const p = await this.principal(request);
+    return envelope(request, await this.trading.entitlement(p.subjectId, accountId, symbol));
+  }
+
   @Get("accounts/:accountId/snapshot")
   async snapshot(
     @Param("accountId", new ZodValidationPipe(publicTradingAccountIdSchema)) accountId: string,

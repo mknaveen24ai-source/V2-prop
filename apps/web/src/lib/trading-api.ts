@@ -407,6 +407,7 @@ const TRADE_CLOSE_REASONS = new Set<TraderTradeCloseReason>([
   "BREACH_LIQUIDATION",
   "NEWS_WINDOW",
   "COMPETITION_END",
+  "FRIDAY_SESSION_CLOSE",
 ]);
 
 function historyRecord(value: unknown, keys: readonly string[]): Record<string, unknown> {

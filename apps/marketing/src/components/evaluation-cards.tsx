@@ -27,7 +27,7 @@ export function EvaluationRules() {
 
 export function EvaluationCards() {
   return (
-    <div className="evaluation-grid" aria-label="Six pre-launch evaluation tiers">
+    <div className="evaluation-grid" aria-label="Five weekly pre-launch evaluation tiers">
       {evaluationCatalog.tiers.map((tier) => (
         <Card
           key={tier.accountSize}
@@ -42,6 +42,7 @@ export function EvaluationCards() {
             <CardDescription>Virtual account balance · One step</CardDescription>
           </CardHeader>
           <CardContent>
+            <p>${BigInt(tier.weeklyFee.split(".")[0]!).toString()} per week</p>
             <dl className="tier-rules">
               {evaluationCatalog.rules.map((rule) => (
                 <div key={rule.label}>

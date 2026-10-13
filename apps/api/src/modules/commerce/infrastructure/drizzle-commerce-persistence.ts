@@ -45,6 +45,7 @@ interface ProductRow extends Record<string, unknown> {
   readonly challenge_type: string;
   readonly account_size: string;
   readonly base_price: string;
+  readonly billing_kind: "ONE_TIME" | "WEEKLY";
   readonly currency: string;
   readonly status: string;
   readonly model_id: string | null;
@@ -472,6 +473,7 @@ function productSnapshot(row: ProductRow, input: CreateChallengeOrderPersistence
       challengeType: row.challenge_type,
       accountSize: row.account_size,
       basePrice: row.base_price,
+      billingKind: row.billing_kind,
       currency: row.currency,
       status: row.status,
       modelId: row.model_id,
@@ -550,7 +552,7 @@ export class DrizzleCommercePersistence
 
       assertCheckoutCapacity(input.quantity, await capacityFacts(transaction, input.userId));
       const productResult = await transaction.query<ProductRow>(
-        "SELECT id,model_id,model_rule_version_id,product_version,challenge_type,account_size,base_price,currency,status FROM challenge_products WHERE id=$1 FOR SHARE",
+        "SELECT id,model_id,model_rule_version_id,product_version,challenge_type,account_size,base_price,billing_kind,currency,status FROM challenge_products WHERE id=$1 FOR SHARE",
         [input.challengeProductId],
       );
       const product = productResult.rows[0];
@@ -967,7 +969,7 @@ export class DrizzleCommercePersistence
         for (const line of input.lines) {
           const selected = await transaction.query<ProductRow>(
             `SELECT id,model_id,model_rule_version_id,product_version,challenge_type,account_size,
-                    base_price,currency,status
+                    base_price,billing_kind,currency,status
                FROM challenge_products WHERE id=$1 FOR SHARE`,
             [line.challengeProductId],
           );
@@ -997,6 +999,7 @@ export class DrizzleCommercePersistence
               challengeType: product.challenge_type,
               accountSize: product.account_size,
               basePrice: product.base_price,
+              billingKind: product.billing_kind,
               currency: product.currency,
               status: product.status,
               modelId: product.model_id,
@@ -1348,12 +1351,13 @@ export class DrizzleCommercePersistence
           validateStoredProductSnapshot(order.product_snapshot),
         ),
       );
-      await recognizeAffiliateCommission(transaction, {
-        order,
-        paymentId: input.paymentId,
-        challengeId: challenge.challengeId,
-        recognizedAt: input.fulfilledAt,
-      });
+      if (payment?.purpose !== "SUBSCRIPTION_PURCHASE")
+        await recognizeAffiliateCommission(transaction, {
+          order,
+          paymentId: input.paymentId,
+          challengeId: challenge.challengeId,
+          recognizedAt: input.fulfilledAt,
+        });
       orders.push(
         Object.freeze({
           orderId: order.id as ChallengeOrderId,

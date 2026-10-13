@@ -39,7 +39,7 @@ type ChallengeProductsState =
   | Readonly<{ status: "error"; message: string }>;
 
 type StepFilter = "ALL" | ChallengeProduct["model"];
-type SizeFilter = "ALL" | "5000" | "10000" | "25000" | "50000" | "100000" | "200000";
+type SizeFilter = "ALL" | "10000" | "25000" | "50000" | "100000" | "200000";
 
 const STEP_FILTERS = [
   { value: "ALL", label: "One-step only" },
@@ -48,7 +48,6 @@ const STEP_FILTERS = [
 
 const SIZE_FILTERS = [
   { value: "ALL", label: "All sizes" },
-  { value: "5000", label: "$5K" },
   { value: "10000", label: "$10K" },
   { value: "25000", label: "$25K" },
   { value: "50000", label: "$50K" },
@@ -213,7 +212,7 @@ function TradingConditions({ product }: { readonly product: ChallengeProduct }) 
           ["Scalping", product.permissions.scalpingAllowed],
           ["Swing trading", product.permissions.swingAllowed],
           ["Overnight holding", product.permissions.overnightAllowed],
-          ["Weekend holding", product.permissions.weekendAllowed],
+          ["Weekend trading", false],
           ["Copy trading", product.permissions.copyTradingAllowed],
         ] satisfies readonly (readonly [string, boolean])[]);
   const allowed = permissionEntries.filter(([, permitted]) => permitted).map(([label]) => label);
@@ -324,7 +323,7 @@ function ChallengeProductCard({ product }: { readonly product: ChallengeProduct 
             </strong>
           </div>
           <div className="flex flex-col items-end gap-0.5 text-right">
-            <span className="text-caption text-muted-foreground">Base fee</span>
+            <span className="text-caption text-muted-foreground">Weekly fee</span>
             <strong className="numeric text-sm">
               {formatCurrencyForDisplay(product.basePrice, product.currency)}
             </strong>
@@ -562,7 +561,11 @@ export function ChallengeProducts() {
 
     void listChallengeProducts()
       .then((products) => {
-        if (active) setState({ status: "success", products });
+        if (active)
+          setState({
+            status: "success",
+            products: products.filter((p) => wholeAccountSize(p.accountSize) !== "5000"),
+          });
       })
       .catch((error: unknown) => {
         if (!active) return;

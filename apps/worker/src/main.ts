@@ -1,3 +1,4 @@
+import { FridaySessionWorker } from "./friday-session-worker.js";
 import { loadWorkerConfig } from "@propfirm/config/server";
 import { createDatabaseClient } from "@propfirm/database";
 import {
@@ -58,6 +59,8 @@ const challengeCompletion = new ChallengeCompletionWorker(
 );
 challengeCompletion.start();
 
+const fridaySessions = new FridaySessionWorker(database);
+fridaySessions.start();
 const keepAlive = setInterval(() => undefined, 60_000);
 
 function shutdown(): void {
@@ -68,7 +71,7 @@ function shutdown(): void {
   paymentReconciliation.stop();
   challengeCompletion.stop();
   clearInterval(keepAlive);
-  void database.close();
+  void fridaySessions.stop().finally(() => database.close());
 }
 
 process.once("SIGINT", shutdown);

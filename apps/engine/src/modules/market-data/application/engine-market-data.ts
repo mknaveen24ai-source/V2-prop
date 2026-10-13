@@ -38,6 +38,7 @@ export type TradableQuoteUnavailableReason =
   | "PROVIDER_NOT_CONNECTED"
   | "SUBSCRIPTION_INACTIVE"
   | "CURRENT_FEED_QUOTE_MISSING"
+  | "MARKET_CLOSED"
   | "QUOTE_STALE"
   | "UNSAFE_SPREAD"
   | "PROCESSING_UNHEALTHY";
@@ -110,6 +111,7 @@ export class EngineMarketData {
   readonly #acceptedTickQueue: QueuedAcceptedTick[] = [];
   readonly #activeTickCapabilities = new WeakSet<object>();
   readonly #rejections = new Map<TickRejectionReason, number>();
+  readonly #providerClosures = new Map<string, string>();
   #requiredSymbols: readonly string[] = Object.freeze([]);
   #accepting = false;
   #started = false;
@@ -174,6 +176,12 @@ export class EngineMarketData {
     return () => this.#stateHandlers.delete(handler);
   }
 
+  quoteExpiresAt(quote: { symbol: string; receivedTimestamp?: string }): Date {
+    const received = Date.parse(quote.receivedTimestamp ?? "");
+    if (!Number.isFinite(received))
+      throw new TradableQuoteUnavailableError(quote.symbol, "QUOTE_STALE");
+    return new Date(received + this.options.quoteStore.staleAfterMillisecondsFor(quote.symbol) + 1);
+  }
   requireTradableQuote(symbol: string): AcceptedQuote {
     const registryEntry = this.options.registry.getByCanonical(symbol);
     if (
@@ -198,6 +206,8 @@ export class EngineMarketData {
       throw new TradableQuoteUnavailableError(symbol, "SUBSCRIPTION_INACTIVE");
     }
 
+    if (this.#providerClosures.get(symbol) === provider.feedInstanceId)
+      throw new TradableQuoteUnavailableError(symbol, "MARKET_CLOSED");
     const quote = this.options.quoteStore.get(symbol);
     if (quote === undefined || quote.feedInstanceId !== provider.feedInstanceId) {
       throw new TradableQuoteUnavailableError(symbol, "CURRENT_FEED_QUOTE_MISSING");
@@ -207,6 +217,8 @@ export class EngineMarketData {
     ) {
       throw new TradableQuoteUnavailableError(symbol, "QUOTE_STALE");
     }
+    if (quote.marketState !== undefined && quote.marketState !== "OPEN")
+      throw new TradableQuoteUnavailableError(symbol, "MARKET_CLOSED");
     if (quote.qualityFlags.includes("ABNORMAL_SPREAD")) {
       throw new TradableQuoteUnavailableError(symbol, "UNSAFE_SPREAD");
     }
@@ -412,6 +424,8 @@ export class EngineMarketData {
     ) {
       return Promise.resolve();
     }
+    if (tick.marketState === "CLOSED" || tick.marketState === "SUSPENDED")
+      this.#providerClosures.set(tick.symbol, tick.feedInstanceId);
     if (this.#acceptedTickQueueDepth() >= this.#maximumAcceptedTickQueue) {
       const error = new AcceptedTickQueueOverflowError(
         `Accepted-tick queue capacity ${this.#maximumAcceptedTickQueue} was exhausted`,
@@ -437,6 +451,8 @@ export class EngineMarketData {
       this.#rejections.set(result.reason, (this.#rejections.get(result.reason) ?? 0) + 1);
       return;
     }
+    if (tick.marketState === undefined || tick.marketState === "OPEN")
+      this.#providerClosures.delete(tick.symbol);
     this.#ticksAccepted += 1;
     if (result.quote.qualityFlags.includes("ABNORMAL_SPREAD")) this.#abnormalSpreads += 1;
     if (result.quote.qualityFlags.includes("ABNORMAL_JUMP")) this.#abnormalJumps += 1;

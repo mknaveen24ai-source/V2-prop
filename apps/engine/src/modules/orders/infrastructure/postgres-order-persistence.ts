@@ -1,6 +1,8 @@
 import { randomUUID } from "node:crypto";
 import {
   assertAccountDayWrite,
+  assertExposureEntitlement,
+  TradingEntitlementError,
   beginAccountTerminalReduction,
   withTransaction,
   type DatabaseClient,
@@ -153,7 +155,13 @@ export class PostgresOrderPersistence
         if (halt.rows[0] === undefined || halt.rows[0].halted) {
           throw new GlobalOrderHaltError("New orders are globally halted");
         }
+        await assertExposureEntitlement(transaction, input.command.accountId, input.command.symbol);
         await assertAccountDayWrite(transaction, input.command.accountId);
+        try {
+          input.validateQuote?.();
+        } catch {
+          throw new TradingEntitlementError("FEED_UNAVAILABLE");
+        }
         const inserted = await transaction.query<OrderRow>(
           `INSERT INTO orders
              (id, trading_account_id, client_command_id, order_type, side, symbol,
@@ -192,7 +200,11 @@ export class PostgresOrderPersistence
         return Object.freeze({ outcome: "REPLAY", order: replay });
       });
     } catch (error: unknown) {
-      if (error instanceof GlobalOrderHaltError || error instanceof AccountTradingAuthorityError) {
+      if (
+        error instanceof TradingEntitlementError ||
+        error instanceof GlobalOrderHaltError ||
+        error instanceof AccountTradingAuthorityError
+      ) {
         throw error;
       }
       throw new OrderPersistenceFailure("Unable to durably create or replay order");
@@ -390,6 +402,12 @@ export class PostgresOrderPersistence
           return Object.freeze({ outcome: "VERSION_MISMATCH" as const, order: mapOrder(row) });
         }
 
+        await assertExposureEntitlement(transaction, input.accountId, row.symbol);
+        try {
+          input.validateQuote?.();
+        } catch {
+          throw new TradingEntitlementError("FEED_UNAVAILABLE");
+        }
         const updated = await transaction.query<OrderRow>(
           `UPDATE orders
               SET status = 'TRIGGERED', triggered_at = $3, version = version + 1
@@ -404,7 +422,8 @@ export class PostgresOrderPersistence
         return Object.freeze({ outcome: "TRIGGERED" as const, order: mapOrder(triggered) });
       });
     } catch (error: unknown) {
-      if (error instanceof OrderPersistenceFailure) throw error;
+      if (error instanceof TradingEntitlementError || error instanceof OrderPersistenceFailure)
+        throw error;
       throw new OrderPersistenceFailure("Unable to durably trigger pending order", {
         cause: error,
       });

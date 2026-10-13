@@ -1,6 +1,8 @@
 import { randomUUID } from "node:crypto";
 import {
   assertAccountDayWrite,
+  assertExposureEntitlement,
+  TradingEntitlementError,
   withTransaction,
   type DatabaseClient,
   type QueryResultRow,
@@ -339,6 +341,22 @@ export class PostgresExecutionPersistence implements OpeningExecutionPersistence
           }
         }
 
+        await assertExposureEntitlement(transaction, input.accountId, order.symbol);
+        if (input.quoteValidUntil) {
+          const at = (
+            await transaction.query<{ at: Date } & QueryResultRow>(
+              "SELECT public.pipzora_risk_now() AS at",
+              [],
+            )
+          ).rows[0]!.at;
+          if (!Number.isFinite(input.quoteValidUntil.getTime()) || at >= input.quoteValidUntil)
+            throw new TradingEntitlementError("FEED_UNAVAILABLE");
+        }
+        try {
+          input.validateQuote?.();
+        } catch {
+          throw new TradingEntitlementError("FEED_UNAVAILABLE");
+        }
         const insertedPosition = await transaction.query<PositionRow>(
           `INSERT INTO positions
              (id, trading_account_id, symbol, side, initial_volume, open_volume, entry_price,
@@ -491,7 +509,8 @@ export class PostgresExecutionPersistence implements OpeningExecutionPersistence
         });
       });
     } catch (error: unknown) {
-      if (error instanceof OrderPersistenceFailure) throw error;
+      if (error instanceof TradingEntitlementError || error instanceof OrderPersistenceFailure)
+        throw error;
       throw new OrderPersistenceFailure("Unable to atomically persist opening execution", {
         cause: error,
       });

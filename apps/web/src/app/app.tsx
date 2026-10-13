@@ -1,5 +1,5 @@
 import { lazy, Suspense, type ReactNode } from "react";
-import { Route, Routes } from "react-router-dom";
+import { Route, Routes, Navigate } from "react-router-dom";
 import { NotFoundRoute } from "../routes/not-found-route";
 
 const LandingRoute = lazy(() =>
@@ -34,8 +34,8 @@ const ChallengeCatalogRoute = lazy(() =>
   })),
 );
 const ChallengeCheckoutRoute = lazy(() =>
-  import("../routes/challenge-checkout-route").then((module) => ({
-    default: module.ChallengeCheckoutRoute,
+  import("../routes/weekly-checkout-route").then((module) => ({
+    default: module.WeeklyCheckoutRoute,
   })),
 );
 const PaymentStatusRoute = lazy(() =>
@@ -71,10 +71,14 @@ const TradeHistoryRoute = lazy(() =>
 const AnalyticsRoute = lazy(() =>
   import("../routes/analytics-route").then((module) => ({ default: module.AnalyticsRoute })),
 );
-const BundleBuilderRoute = lazy(() =>
-  import("../routes/bundle-builder-route").then((module) => ({
-    default: module.BundleBuilderRoute,
-  })),
+const SubscriptionsRoute = lazy(() =>
+  import("../routes/subscriptions-route").then((m) => ({ default: m.SubscriptionsRoute })),
+);
+const BillingPaymentRoute = lazy(() =>
+  import("../routes/billing-payment-route").then((m) => ({ default: m.BillingPaymentRoute })),
+);
+const AffiliateRoute = lazy(() =>
+  import("../routes/affiliate-route").then((m) => ({ default: m.AffiliateRoute })),
 );
 const KycRoute = lazy(() =>
   import("../routes/kyc-route").then((module) => ({ default: module.KycRoute })),
@@ -136,7 +140,13 @@ export function App() {
       <Route path="/app/trade-history" element={deferredRoute(<TradeHistoryRoute />)} />
       <Route path="/app/analytics" element={deferredRoute(<AnalyticsRoute />)} />
       <Route path="/app/challenges" element={deferredRoute(<ChallengeCatalogRoute />)} />
-      <Route path="/app/bundles" element={deferredRoute(<BundleBuilderRoute />)} />
+      <Route path="/app/bundles" element={<Navigate to="/app/challenges" replace />} />
+      <Route path="/app/subscriptions" element={deferredRoute(<SubscriptionsRoute />)} />
+      <Route path="/app/affiliates" element={deferredRoute(<AffiliateRoute />)} />
+      <Route
+        path="/app/billing/payments/:paymentId"
+        element={deferredRoute(<BillingPaymentRoute />)}
+      />
       <Route path="/app/kyc" element={deferredRoute(<KycRoute />)} />
       <Route path="/app/funded" element={deferredRoute(<FundedRoute />)} />
       <Route path="/app/payouts" element={deferredRoute(<PayoutsRoute />)} />

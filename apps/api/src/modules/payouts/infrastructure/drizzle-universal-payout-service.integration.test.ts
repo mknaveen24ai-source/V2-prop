@@ -16,7 +16,7 @@ import { DrizzleUniversalPayoutService } from "./drizzle-universal-payout-servic
 const USER_ID = "55000000-0000-4000-8000-000000000001";
 const ADMIN_ID = "55000000-0000-4000-8000-000000000002";
 const ACTIVATED_AT = new Date("2026-09-01T09:00:00.000Z");
-const FIRST_REQUEST_AT = new Date("2026-09-08T09:00:00.000Z");
+const FIRST_REQUEST_AT = new Date("2026-09-12T09:00:00.000Z");
 const migrationsFolder = fileURLToPath(
   new URL("../../../../../../packages/database/src/migrations", import.meta.url),
 );
@@ -67,7 +67,7 @@ describe("Day 55 Universal Funded payout persistence", () => {
       [randomUUID(), ACTIVATED_AT],
     );
     const product = await database.client.query<{ id: string } & Record<string, unknown>>(
-      "SELECT id FROM challenge_products WHERE account_size=5000 AND status='ACTIVE' ORDER BY id LIMIT 1",
+      "SELECT id FROM challenge_products WHERE account_size=5000 AND billing_kind='ONE_TIME' ORDER BY id LIMIT 1",
       [],
     );
     const productId = product.rows[0]?.id;
@@ -193,9 +193,9 @@ describe("Day 55 Universal Funded payout persistence", () => {
     expect(replay.id).toBe(first.id);
     expect(first).toMatchObject({
       status: "REQUESTED",
-      splitTraderPct: "50.00000000",
-      traderNetAmount: "50.00000000",
-      firmShare: "50.00000000",
+      splitTraderPct: "60.00000000",
+      traderNetAmount: "60.00000000",
+      firmShare: "40.00000000",
     });
     const paid = await pay(first, new Date("2026-09-16T09:00:00.000Z"));
     expect(paid.status).toBe("PAID");
@@ -265,23 +265,23 @@ describe("Day 55 Universal Funded payout persistence", () => {
   });
 
   it("keeps the next cycle anchored to activation after a late payout", async () => {
-    await pay(await request("late-payout-anchor"), new Date("2026-09-16T09:00:00.000Z"));
+    await pay(await request("late-payout-anchor"), new Date("2026-09-19T09:00:00.000Z"));
     const eligible = await payouts.eligibility(
       USER_ID,
       fundedAccountId,
-      new Date("2026-09-16T09:00:00.000Z"),
+      new Date("2026-09-19T09:00:00.000Z"),
     );
     expect(eligible).toMatchObject({
       cycleOpen: true,
       cycleStartedAt: "2026-09-08T09:00:00.000Z",
       eligibleAt: "2026-09-15T09:00:00.000Z",
-      nextTraderSplitPct: "60.00000000",
+      nextTraderSplitPct: "70.00000000",
     });
-    const second = await request("payout-request-2", new Date("2026-09-16T09:00:00.000Z"));
+    const second = await request("payout-request-2", new Date("2026-09-19T09:00:00.000Z"));
     expect(second).toMatchObject({
-      splitTraderPct: "60.00000000",
-      traderNetAmount: "60.00000000",
-      firmShare: "40.00000000",
+      splitTraderPct: "70.00000000",
+      traderNetAmount: "70.00000000",
+      firmShare: "30.00000000",
     });
   });
 
@@ -357,7 +357,7 @@ describe("Day 55 Universal Funded payout persistence", () => {
     );
   });
 
-  it("protects concurrent requests, advances six PAID tiers, and preserves static risk", async () => {
+  it("protects concurrent requests, advances approved PAID tiers, and preserves static risk", async () => {
     await queryBalanceFixture(
       database,
       tradingAccountId,
@@ -375,7 +375,7 @@ describe("Day 55 Universal Funded payout persistence", () => {
     const first = competing.find((result) => result.status === "fulfilled");
     if (first?.status !== "fulfilled") throw new Error("Expected one successful request");
     let current = first.value;
-    for (const split of ["60", "70", "80", "90", "100", "100"]) {
+    for (const split of ["70", "80", "90", "100", "100", "100"]) {
       expect(current.splitTraderPct).toBe(decimalFromString(split).toFixed(8));
       const beforePaid = await payouts.eligibility(USER_ID, fundedAccountId, now);
       expect(beforePaid.nextTraderSplitPct).toBe(current.splitTraderPct);

@@ -5,6 +5,8 @@ export {
   queryBalanceFixture,
   resetDatabaseTables,
   setDatabaseRiskClock,
+  seedWeeklyTradingFixture,
+  promoteWeeklyTradingFixtureToFunded,
   UnsafeTestDatabaseError,
   verifyCurrentDatabase,
 } from "./isolated-test-database.js";

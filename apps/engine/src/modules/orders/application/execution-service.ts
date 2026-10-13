@@ -1,3 +1,4 @@
+import { TradingEntitlementError } from "@propfirm/database";
 import { TradableQuoteUnavailableError } from "../../market-data/application/index.js";
 import { EngineRuntimeUnavailableError } from "../../runtime/application/index.js";
 import { EngineHotStateError, type HydratedTradingAccount } from "../../runtime/domain/index.js";
@@ -48,7 +49,14 @@ export type MarketExecutionErrorCode =
   | "PLANNED_RISK_LIMIT_EXCEEDED"
   | "NEWS_RESTRICTED"
   | "EXECUTION_REJECTED"
-  | "PERSISTENCE_FAILURE";
+  | "PERSISTENCE_FAILURE"
+  | "BILLING_NOT_ENTITLED"
+  | "MARKET_CLOSED"
+  | "MARKET_SUSPENDED"
+  | "MARKET_SCHEDULE_UNAVAILABLE"
+  | "MARKET_SCHEDULE_STALE"
+  | "FRIDAY_CUTOFF"
+  | "TRADING_WEEKEND_CLOSED";
 
 export class MarketExecutionError extends Error {
   override readonly name = "MarketExecutionError";
@@ -176,7 +184,12 @@ export class MarketExecutionService {
     const positionId = this.dependencies.createId();
     const executedAt = this.dependencies.clock.now();
     const plannedRiskEvidence = this.#plannedRiskEvidence(account, order, pricing.executionPrice);
+    const quoteValidUntil = this.dependencies.marketData.quoteExpiresAt?.(quote);
     const persisted = await this.dependencies.persistence.persistOpeningExecution({
+      ...(quoteValidUntil ? { quoteValidUntil } : {}),
+      validateQuote: () => {
+        this.dependencies.marketData.requireTradableQuote(order.symbol);
+      },
       orderId: order.id,
       accountId: order.tradingAccountId,
       expectedOrderStatus: order.orderType === "MARKET" ? "ACCEPTED" : "TRIGGERED",
@@ -330,6 +343,8 @@ export class MarketExecutionService {
 
   #normalizeFailure(error: unknown): MarketExecutionError {
     if (error instanceof MarketExecutionError) return error;
+    if (error instanceof TradingEntitlementError)
+      return new MarketExecutionError(error.code as MarketExecutionErrorCode, error.message);
     if (error instanceof TradableQuoteUnavailableError) {
       return new MarketExecutionError(
         "FEED_UNAVAILABLE",

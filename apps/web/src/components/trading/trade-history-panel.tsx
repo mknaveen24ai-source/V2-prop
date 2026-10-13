@@ -43,6 +43,7 @@ const closeReasonLabels = {
   TAKE_PROFIT: "Take profit",
   BREACH_LIQUIDATION: "Liquidation",
   NEWS_WINDOW: "News restriction",
+  FRIDAY_SESSION_CLOSE: "Friday mandatory close",
   COMPETITION_END: "Competition end",
 } as const;
 

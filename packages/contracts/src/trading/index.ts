@@ -103,7 +103,13 @@ export interface TraderPosition {
 export type TraderTradeExecutionType =
   "OPEN" | "CLOSE" | "PARTIAL_CLOSE" | "SL" | "TP" | "LIQUIDATION";
 export type TraderTradeCloseReason =
-  "MANUAL" | "STOP_LOSS" | "TAKE_PROFIT" | "BREACH_LIQUIDATION" | "NEWS_WINDOW" | "COMPETITION_END";
+  | "MANUAL"
+  | "STOP_LOSS"
+  | "TAKE_PROFIT"
+  | "BREACH_LIQUIDATION"
+  | "NEWS_WINDOW"
+  | "COMPETITION_END"
+  | "FRIDAY_SESSION_CLOSE";
 
 export interface TraderTradeHistoryQuery {
   readonly limit: number;

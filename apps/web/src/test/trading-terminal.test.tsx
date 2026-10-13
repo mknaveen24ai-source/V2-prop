@@ -215,6 +215,21 @@ function installFetch(overrides: Readonly<Record<string, MockRoute>> = {}) {
   const routes: Record<string, MockRoute> = {
     "GET /api/v1/me": success(trader),
     "GET /api/v1/trading/accounts": success([account]),
+    ["GET " + accountBase + "/entitlement"]: success({
+      validUntil: "2099-10-13T00:00:00.000Z",
+      asOf: "2026-10-13T00:00:00.000Z",
+      exposureAllowed: true,
+      reason: null,
+      independentRiskStatus: "ACTIVE",
+      session: {
+        code: "MARKET_OPEN",
+        executable: true,
+        exposureAllowed: true,
+        mandatoryCloseAt: null,
+        fridayMarketCloseAt: null,
+      },
+      unresolvedClosures: [],
+    }),
     "GET /api/v1/trading/symbols": success(symbols),
     "GET /api/v1/trading/symbols/EURUSD/bars": history,
     "GET /api/v1/trading/symbols/XAUUSD/bars": history,

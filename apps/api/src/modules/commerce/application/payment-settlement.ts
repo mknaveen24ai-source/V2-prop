@@ -1,3 +1,4 @@
+import type { WeeklyBillingService } from "../../billing/weekly-billing-service.js";
 import type { PaymentInvoice } from "@propfirm/providers";
 import type { Clock } from "@propfirm/shared/time";
 import {
@@ -14,6 +15,7 @@ export class PaymentSettlementService {
     private readonly fulfillment: FulfillPaidChallengeOrderUseCase,
     private readonly policy: PaymentPolicy,
     private readonly clock: Clock,
+    private readonly billing?: WeeklyBillingService,
   ) {}
 
   async apply(input: {
@@ -33,7 +35,14 @@ export class PaymentSettlementService {
     }
 
     const mismatch = invoiceBindingMismatch(payment, input.invoice);
-    const providerDecision = plisioSettlementDecision(input.invoice, payment.status);
+    const providerDecision =
+      payment.billingObligationId && input.invoice.status.trim().toLowerCase() === "completed"
+        ? {
+            targetStatus: "CONFIRMED" as const,
+            mismatchReason: null,
+            authoritativeLateSettlement: true,
+          }
+        : plisioSettlementDecision(input.invoice, payment.status);
     const decision =
       mismatch === null
         ? providerDecision
@@ -43,6 +52,24 @@ export class PaymentSettlementService {
             authoritativeLateSettlement: false,
           };
     const appliedAt = this.clock.now();
+    // A recovered original invoice can bind validity before settlement; preserve the polling claim.
+    if (
+      payment.billingObligationId &&
+      payment.expiresAt === null &&
+      mismatch === null &&
+      input.invoice.expiresAt !== null &&
+      input.invoice.parentId === null
+    ) {
+      await this.persistence.bindPaymentInvoice({
+        paymentId: payment.id,
+        invoice: input.invoice,
+        boundAt: appliedAt,
+        nextReconciliationAt: new Date(
+          appliedAt.getTime() + this.policy.reconciliationStaleSeconds * 1000,
+        ),
+        ...(input.claimId === undefined ? {} : { claimId: input.claimId }),
+      });
+    }
     const active =
       decision.targetStatus === "AWAITING_PAYMENT" ||
       decision.targetStatus === "DETECTED" ||
@@ -67,13 +94,26 @@ export class PaymentSettlementService {
       ...(preparedFulfillment === null
         ? {}
         : {
-            fulfill: (transaction, checkoutId, paymentId) =>
-              this.fulfillment.executeInTransaction(
+            fulfill: async (transaction, checkoutId, paymentId, verifiedAt) => {
+              if (payment.billingObligationId) {
+                if (!this.billing) throw new Error("BILLING_FULFILLMENT_REQUIRED");
+                return this.billing.fulfillInTransaction(
+                  transaction,
+                  paymentId,
+                  input.invoice,
+                  appliedAt,
+                  this.fulfillment,
+                  preparedFulfillment,
+                  verifiedAt,
+                );
+              }
+              return this.fulfillment.executeInTransaction(
                 transaction,
                 checkoutId,
                 paymentId,
                 preparedFulfillment,
-              ),
+              );
+            },
           }),
     });
     return true;

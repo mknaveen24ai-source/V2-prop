@@ -16,6 +16,7 @@ export interface PersistedChallengeProduct {
   readonly basePrice: string;
   readonly currency: string;
   readonly status: string;
+  readonly billingKind?: "ONE_TIME" | "WEEKLY";
   readonly modelId?: string | null;
   readonly modelRuleVersionId?: string | null;
 }
@@ -96,7 +97,18 @@ export function buildProductSnapshot(
       "Challenge product and active model rule authority do not match",
     );
   }
-  const expectedPrice = PIPZORA_PRICES[accountSize as PipzoraAccountSize];
+  const historicalPrices: Readonly<Record<string, string>> = {
+    "5000.00000000": "10.00000000",
+    "10000.00000000": "20.00000000",
+    "25000.00000000": "50.00000000",
+    "50000.00000000": "100.00000000",
+    "100000.00000000": "200.00000000",
+    "200000.00000000": "400.00000000",
+  };
+  const expectedPrice =
+    product.billingKind === "WEEKLY"
+      ? PIPZORA_PRICES[accountSize as PipzoraAccountSize]
+      : historicalPrices[accountSize];
   const basePrice = monetaryAmount(product.basePrice);
   if (basePrice !== expectedPrice) {
     throw commerceError(

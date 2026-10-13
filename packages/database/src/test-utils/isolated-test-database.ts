@@ -408,6 +408,186 @@ export async function setDatabaseRiskClock(
   );
 }
 
+/** Explicit synthetic subscription/session evidence for legacy financial tests.
+ * Factory database only; preserves account balances, journals and purchased risk
+ * snapshots. Tests still exercise the production entitlement implementation. */
+export async function seedWeeklyTradingFixture(
+  database: IsolatedTestDatabase,
+  accountId: string,
+  at: Date,
+  symbols: readonly string[] = ["EURUSD", "GBPUSD", "NAS100"],
+): Promise<string> {
+  assertFactoryCreatedDatabase(database);
+  const account = (
+    await database.client.query<{
+      user_id: string;
+      purpose: string;
+      public_account_id: string;
+      starting_balance: string;
+    }>(
+      "SELECT user_id,purpose,public_account_id,starting_balance FROM trading_accounts WHERE id=$1",
+      [accountId],
+    )
+  ).rows[0]!;
+  const midnight = Date.UTC(at.getUTCFullYear(), at.getUTCMonth(), at.getUTCDate());
+  const start = new Date(midnight - ((at.getUTCDay() + 6) % 7) * 86400000),
+    end = new Date(start.getTime() + 7 * 86400000);
+  let challenge = (
+    await database.client.query<{ id: string }>(
+      "SELECT p.challenge_id AS id FROM challenge_phases p JOIN challenge_phase_attempts a ON a.challenge_phase_id=p.id WHERE a.trading_account_id=$1",
+      [accountId],
+    )
+  ).rows[0]?.id;
+  const funded = (
+    await database.client.query<{ id: string }>(
+      "SELECT funded_account_id AS id FROM funded_account_instances WHERE trading_account_id=$1",
+      [accountId],
+    )
+  ).rows[0]?.id;
+  let product = (
+    await database.client.query<{ id: string; base_price: string; account_size: string }>(
+      "SELECT id,base_price,account_size FROM challenge_products WHERE billing_kind='WEEKLY' AND account_size=100000 AND status='ACTIVE' LIMIT 1",
+      [],
+    )
+  ).rows[0]!;
+  if (!product) {
+    const id = randomUUID();
+    product = { id, base_price: "49.00000000", account_size: "100000.00000000" };
+    await database.client.query(
+      "INSERT INTO challenge_products(id,product_version,challenge_type,account_size,base_price,currency,status,billing_kind,created_at,updated_at) VALUES($1::uuid,1,'ONE_STEP',100000,49,'USD','ACTIVE','WEEKLY',$2,$2)",
+      [id, at],
+    );
+  }
+  const checkout = await insertChallengeCheckoutFixture(database, {
+    userId: account.user_id,
+    challengeProductId: product.id,
+    productSnapshot: { fixture: "weekly-entitlement" },
+    unitBaseAmount: product.base_price,
+    unitFinalAmount: product.base_price,
+    createdAt: at,
+  });
+  if (!challenge && !funded && account.purpose === "CHALLENGE") {
+    const order = randomUUID(),
+      phase = randomUUID();
+    challenge = randomUUID();
+    await database.client.query(
+      `INSERT INTO challenge_orders(id,public_order_id,checkout_id,user_id,challenge_product_id,product_snapshot,base_amount,final_amount,currency,code_application_type,status,created_at,updated_at) VALUES($1::uuid,$1::text,$2,$3,$4,'{}',$5,$5,'USD','NONE','COMPLETED',$6,$6)`,
+      [order, checkout, account.user_id, product.id, product.base_price, at],
+    );
+    await database.client.query(
+      `INSERT INTO challenges(id,user_id,challenge_order_id,challenge_type,original_account_size,product_version,current_phase_number,status,created_at) VALUES($1::uuid,$2,$3,'ONE_STEP',$4,1,1,'ACTIVE',$5)`,
+      [challenge, account.user_id, order, account.starting_balance, at],
+    );
+    await database.client.query(
+      `INSERT INTO challenge_phases(id,challenge_id,phase_number,rule_snapshot,profit_target_pct,status,created_at) SELECT $1::uuid,$2::uuid,1,rule_snapshot,12,'PENDING',$3::timestamptz FROM trading_accounts WHERE id=$4`,
+      [phase, challenge, at, accountId],
+    );
+    await database.client.query(
+      `INSERT INTO challenge_phase_attempts(id,challenge_phase_id,attempt_number,trading_account_id,public_account_id,base_public_number,status,created_at) VALUES($1::uuid,$2,1,$3,$4,1,'PENDING',$5)`,
+      [randomUUID(), phase, accountId, account.public_account_id, at],
+    );
+  }
+  await database.client.query(
+    "INSERT INTO challenge_profit_aggregates(challenge_phase_attempt_id,updated_at) SELECT id,$2 FROM challenge_phase_attempts WHERE trading_account_id=$1 ON CONFLICT DO NOTHING",
+    [accountId, at],
+  );
+  await database.client.query(
+    "INSERT INTO challenge_scalping_aggregates(challenge_phase_attempt_id,updated_at) SELECT id,$2 FROM challenge_phase_attempts WHERE trading_account_id=$1 ON CONFLICT DO NOTHING",
+    [accountId, at],
+  );
+  const id = randomUUID(),
+    obligation = randomUUID(),
+    payment = randomUUID();
+  await database.client.query(
+    `INSERT INTO weekly_subscriptions(id,user_id,initial_checkout_id,evaluation_challenge_id,funded_account_id,account_size,weekly_fee,unlock_fee,renewal_anchor,paid_through,billing_state,created_at,updated_at) VALUES($1::uuid,$2,$3,$4,$5,$6,$7,$7::numeric*3,$8,$9,'PAID',$10,$10)`,
+    [
+      id,
+      account.user_id,
+      checkout,
+      challenge ?? null,
+      funded ?? null,
+      product.account_size,
+      product.base_price,
+      start,
+      end,
+      at,
+    ],
+  );
+  await database.client.query(
+    `INSERT INTO billing_obligations(id,subscription_id,purpose,period_start,period_end,deadline,amount,commission_basis,state,idempotency_key,created_at,updated_at) VALUES($1::uuid,$2,'SUBSCRIPTION_PURCHASE',$3,$4,$3,$5,$5,'DUE',$1::text,$6,$6)`,
+    [obligation, id, start, end, product.base_price, at],
+  );
+  await database.client.query(
+    `INSERT INTO payments(id,public_payment_id,idempotency_key,user_id,purpose,challenge_checkout_id,billing_obligation_id,asset,network,status,provider,created_at,updated_at) VALUES($1::uuid,$1::text,$1::text,$2,'SUBSCRIPTION_PURCHASE',$3,$4,'CRYPTO','PLISIO_HOSTED','CONFIRMED','PLISIO',$5,$5)`,
+    [payment, account.user_id, checkout, obligation, at],
+  );
+  await database.client.query(
+    `INSERT INTO billing_periods(id,subscription_id,obligation_id,payment_id,period_start,period_end,created_at) VALUES($1::uuid,$2,$3,$4,$5,$6,$7)`,
+    [randomUUID(), id, obligation, payment, start, end, at],
+  );
+  await database.client.query(
+    "UPDATE billing_obligations SET state='SETTLED',settled_at=$2,settlement_identifier=$1::text WHERE id=$1",
+    [obligation, at],
+  );
+  for (const symbol of symbols) {
+    const close = new Date(start.getTime() + 5 * 86400000 - 3600000);
+    const document = {
+      symbol,
+      timeZone: "UTC",
+      authority: "ISOLATED TEST FIXTURE",
+      reference: "Synthetic dated session, never an operational schedule",
+      approvedBy: "TEST_ONLY",
+      verifiedAt: start.toISOString(),
+      validFrom: start.toISOString(),
+      validUntil: end.toISOString(),
+      suspended: false,
+      sessions: [
+        { opensAt: start.toISOString(), closesAt: close.toISOString(), fridayClose: true },
+      ],
+    };
+    await database.client.query(
+      "INSERT INTO instrument_session_schedules(id,symbol,document,verified_at) VALUES($1::uuid,$2,$3::jsonb,$4)",
+      [randomUUID(), symbol, JSON.stringify(document), start],
+    );
+  }
+  return id;
+}
+
+/** Test-only durable funded carryover, preserving the account's balance/rules/journal. */
+export async function promoteWeeklyTradingFixtureToFunded(
+  database: IsolatedTestDatabase,
+  accountId: string,
+  at: Date,
+): Promise<void> {
+  assertFactoryCreatedDatabase(database);
+  const source = (
+    await database.client.query<{ id: string; user_id: string; evaluation_challenge_id: string }>(
+      `SELECT s.id,s.user_id,s.evaluation_challenge_id FROM weekly_subscriptions s
+       JOIN challenge_phases p ON p.challenge_id=s.evaluation_challenge_id
+       JOIN challenge_phase_attempts a ON a.challenge_phase_id=p.id WHERE a.trading_account_id=$1`,
+      [accountId],
+    )
+  ).rows[0];
+  if (!source) throw new Error("Paid weekly evaluation fixture is required");
+  const funded = randomUUID();
+  await database.client.query(
+    `INSERT INTO funded_accounts(id,user_id,source_challenge_id,public_account_id,public_number,mode,original_funded_size,current_funded_size,status,activated_at,created_at,updated_at)
+     SELECT $1::uuid,$2::uuid,$3::uuid,$1::text,(SELECT COALESCE(max(public_number),0)+1 FROM funded_accounts),'UNIVERSAL',starting_balance,starting_balance,'ACTIVE',$4,$4,$4 FROM trading_accounts WHERE id=$5`,
+    [funded, source.user_id, source.evaluation_challenge_id, at, accountId],
+  );
+  await database.client.query(
+    "INSERT INTO funded_account_instances(id,funded_account_id,trading_account_id,instance_number,status,started_at) VALUES($1,$2,$3,1,'ACTIVE',$4)",
+    [randomUUID(), funded, accountId, at],
+  );
+  await database.client.query("UPDATE trading_accounts SET purpose='FUNDED' WHERE id=$1", [
+    accountId,
+  ]);
+  await database.client.query("UPDATE weekly_subscriptions SET funded_account_id=$2 WHERE id=$1", [
+    source.id,
+    funded,
+  ]);
+}
+
 export async function resetDatabaseTables(database: IsolatedTestDatabase): Promise<void> {
   assertFactoryCreatedDatabase(database);
 

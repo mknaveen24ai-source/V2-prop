@@ -1,3 +1,4 @@
+import { TradingEntitlementError } from "@propfirm/database";
 import type { AcceptedQuote } from "../../market-data/domain/index.js";
 import { EngineRuntimeUnavailableError } from "../../runtime/application/index.js";
 import type { HydratedPendingOrder } from "../../runtime/domain/index.js";
@@ -20,9 +21,11 @@ export class PendingTriggerService {
 
   async onAcceptedTick(
     quote: Pick<AcceptedQuote, "symbol" | "bid" | "ask"> &
-      Partial<Pick<AcceptedQuote, "providerTimestamp">>,
+      Partial<Pick<AcceptedQuote, "providerTimestamp" | "marketState">>,
     capability: unknown,
   ): Promise<PendingTriggerTickResult> {
+    if (quote.marketState !== undefined && quote.marketState !== "OPEN")
+      return this.#result(0, 0, 0);
     const hotState = this.dependencies.runtime.hotState;
     if (hotState === null) return this.#result(0, 0, 0);
 
@@ -121,6 +124,13 @@ export class PendingTriggerService {
             expectedVersion: current.version,
             expectedAccountVersion: account.version,
             triggeredAt: occurredAt,
+            ...(this.dependencies.marketData
+              ? {
+                  validateQuote: () => {
+                    this.dependencies.marketData!.requireTradableQuote(current.symbol);
+                  },
+                }
+              : {}),
           });
           if (persisted.outcome === "NOT_FOUND" || persisted.outcome === "ACCOUNT_MISMATCH") {
             throw new Error("Durable pending order identity does not match Engine hot state");
@@ -143,7 +153,11 @@ export class PendingTriggerService {
         },
       );
     } catch (error: unknown) {
-      if (error instanceof EngineRuntimeUnavailableError) return "NOT_READY";
+      if (
+        error instanceof TradingEntitlementError ||
+        error instanceof EngineRuntimeUnavailableError
+      )
+        return "NOT_READY";
       throw error;
     }
   }

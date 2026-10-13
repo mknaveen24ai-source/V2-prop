@@ -205,9 +205,7 @@ describe("public landing", () => {
     expect(screen.getByText("Day-count gate")).toBeVisible();
     await user.click(screen.getByText("All trading conditions"));
     expect(
-      screen.getByText(
-        "EA / bots, Scalping, Swing trading, Overnight holding, Weekend holding, Copy trading",
-      ),
+      screen.getByText("EA / bots, Scalping, Swing trading, Overnight holding, Copy trading"),
     ).toBeVisible();
     expect(
       screen.getByText(/3 min before\/after via Forex Factory; breach after 2 strikes/i),
@@ -260,11 +258,11 @@ describe("public landing", () => {
       id: "77d335d7-2502-43e7-9df9-cba98779e631",
       model: "PIPZORA_ONE_STEP",
       modelId: "PIPZORA_ONE_STEP",
-      modelName: "Pipzora One-Step 5K",
+      modelName: "Pipzora One-Step 25K",
       modelNumber: 25,
       structuralType: "ONE_STEP",
       stepCount: 1,
-      accountSize: "5000.00000000",
+      accountSize: "25000.00000000",
       basePrice: "10.00000000",
       phases: [{ phaseNumber: 1, profitTargetPercent: "12.00000000" }],
     } as const;
@@ -296,12 +294,12 @@ describe("public landing", () => {
     expect(await screen.findByText("2 of 3 challenge options shown")).toBeVisible();
     expect(screen.queryByRole("radio", { name: "2 steps" })).not.toBeInTheDocument();
     expect(screen.queryByRole("heading", { name: "Pipzora Ascend" })).not.toBeInTheDocument();
-    await user.click(screen.getByRole("radio", { name: "$5K" }));
-    expect(screen.getByRole("heading", { name: "Pipzora One-Step 5K" })).toBeVisible();
+    await user.click(screen.getByRole("radio", { name: "$25K" }));
+    expect(screen.getByRole("heading", { name: "Pipzora One-Step 25K" })).toBeVisible();
     expect(screen.getByText("1 of 3 challenge options shown")).toBeVisible();
     await user.click(screen.getByRole("radio", { name: "$10K" }));
     expect(screen.getByRole("heading", { name: "Pipzora One-Step" })).toBeVisible();
-    expect(screen.queryByRole("heading", { name: "Pipzora One-Step 5K" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "Pipzora One-Step 25K" })).not.toBeInTheDocument();
     expect(screen.getByText("1 of 3 challenge options shown")).toBeVisible();
   });
 

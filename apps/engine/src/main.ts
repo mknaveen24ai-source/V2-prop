@@ -1,3 +1,4 @@
+import { FridayCloseWorker } from "./modules/orders/application/friday-close-worker.js";
 import { createServer } from "node:http";
 import { randomUUID } from "node:crypto";
 import { loadEngineConfig } from "@propfirm/config/server";
@@ -139,6 +140,7 @@ const executionRecovery = new ExecutionRecoveryService({
   executionService: marketExecution,
 });
 const pendingTriggerService = new PendingTriggerService({
+  marketData,
   runtime,
   persistence: orderPersistence,
   clock,
@@ -169,6 +171,8 @@ const positionCloseService = new PositionCloseService(
   ),
   config.execution,
 );
+const fridayCloseWorker = new FridayCloseWorker(database, runtime, positionCloseService);
+fridayCloseWorker.start();
 const positionProtectionService = new PositionProtectionService(runtime, positionCloseService);
 const newsWindowOnset = new NewsWindowOnsetService(
   database,
@@ -344,6 +348,7 @@ function shutdown(): Promise<void> {
     accountLifecycle.stop();
     competitionExecution.stop();
     executionRecovery.stop();
+    await fridayCloseWorker.stop();
     runtime.beginStopping();
     const failures: unknown[] = [];
     for (const operation of [

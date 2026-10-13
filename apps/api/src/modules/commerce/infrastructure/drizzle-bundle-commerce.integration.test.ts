@@ -108,21 +108,26 @@ describe("Day 49 mixed bundle checkout and fulfillment", () => {
   });
 
   it("creates one order with mixed items, fulfills each once, and fail-closes late payment", async () => {
+    // Historical bundle regression uses retained one-time authority in this isolated fixture.
+    // Public TASK 01 sales cannot invoke this old purchase path.
+    await database.client.query(
+      "UPDATE challenge_products SET status='ACTIVE' WHERE billing_kind='ONE_TIME' AND account_size IN (5000,10000) AND model_id=(SELECT id FROM challenge_models WHERE model_code='PIPZORA_ONE_STEP')",
+      [],
+    );
     const products = await database.client.query<ProductFact>(
       `SELECT id,model_id,account_size::text
          FROM challenge_products
-        WHERE status='ACTIVE' AND model_id IS NOT NULL
+        WHERE status='ACTIVE' AND billing_kind='ONE_TIME' AND model_id IS NOT NULL
         ORDER BY account_size,model_id`,
       [],
     );
     const publicCatalog = await new DrizzleCommerceReadPersistence(database.client).listProducts();
     expect(publicCatalog.map((product) => [product.accountSize, product.basePrice])).toEqual([
-      ["5000.00000000", "10.00000000"],
-      ["10000.00000000", "20.00000000"],
-      ["25000.00000000", "50.00000000"],
-      ["50000.00000000", "100.00000000"],
-      ["100000.00000000", "200.00000000"],
-      ["200000.00000000", "400.00000000"],
+      ["10000.00000000", "9.00000000"],
+      ["25000.00000000", "19.00000000"],
+      ["50000.00000000", "29.00000000"],
+      ["100000.00000000", "49.00000000"],
+      ["200000.00000000", "99.00000000"],
     ]);
     expect(publicCatalog.every((product) => product.challengeType === "ONE_STEP")).toBe(true);
     const retired = await database.client.query<{ id: string }>(

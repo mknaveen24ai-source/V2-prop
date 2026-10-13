@@ -49,6 +49,7 @@ const tradeSchema = z
         "BREACH_LIQUIDATION",
         "NEWS_WINDOW",
         "COMPETITION_END",
+        "FRIDAY_SESSION_CLOSE",
       ])
       .nullable(),
     executionCount: z.number().int().nonnegative(),

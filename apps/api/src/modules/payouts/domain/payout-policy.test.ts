@@ -133,11 +133,11 @@ describe("Universal Funded payout policy", () => {
   } as const;
 
   it.each([
-    [0, "50.00000000"],
-    [1, "60.00000000"],
-    [2, "70.00000000"],
-    [3, "80.00000000"],
-    [4, "90.00000000"],
+    [0, "60.00000000"],
+    [1, "70.00000000"],
+    [2, "80.00000000"],
+    [3, "90.00000000"],
+    [4, "100.00000000"],
     [5, "100.00000000"],
     [6, "100.00000000"],
     [8, "100.00000000"],
@@ -180,10 +180,10 @@ describe("Universal Funded payout policy", () => {
     expect(assertUniversalPayoutEligible(facts)).toMatchObject({
       requestedGrossAmount: "100.00000000",
       eligibleGrossAmount: "200.00000000",
-      traderNetAmount: "50.00000000",
-      firmShare: "50.00000000",
-      splitTraderPct: "50.00000000",
-      splitFirmPct: "50.00000000",
+      traderNetAmount: "60.00000000",
+      firmShare: "40.00000000",
+      splitTraderPct: "60.00000000",
+      splitFirmPct: "40.00000000",
       payoutNumber: 1,
     });
   });

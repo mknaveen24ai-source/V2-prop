@@ -1,3 +1,4 @@
+import { useTradingEntitlement } from "../hooks/use-trading-entitlement";
 import * as React from "react";
 import { AlertTriangleIcon, RadioTowerIcon, RefreshCwIcon } from "lucide-react";
 import { useNavigate } from "react-router-dom";
@@ -127,6 +128,7 @@ export function TradingTerminalRoute() {
   });
   const [selectedAccountId, setSelectedAccountId] = React.useState<string | null>(null);
   const [selectedSymbol, setSelectedSymbol] = React.useState<CanonicalTradingSymbol | null>(null);
+  const entitlement = useTradingEntitlement(selectedAccountId, selectedSymbol);
   const [snapshot, setSnapshot] = React.useState<RouteResource<TraderAccountRiskSnapshot>>({
     status: "loading",
   });
@@ -432,17 +434,49 @@ export function TradingTerminalRoute() {
                     </AlertDescription>
                   </Alert>
                 ) : (
-                  <OrderTicket
-                    accounts={bootstrap.data.accounts}
-                    selectedAccountId={account.publicAccountId}
-                    onSelectAccount={setSelectedAccountId}
-                    symbols={bootstrap.data.symbols}
-                    selectedSymbol={symbolEntry.symbol}
-                    onSelectSymbol={setSelectedSymbol}
-                    connection={connection.state}
-                    store={realtimeStore}
-                    onPlace={handlePlace}
-                  />
+                  <div className="space-y-3">
+                    <Alert>
+                      <AlertTitle>Billing and instrument session</AlertTitle>
+                      <AlertDescription>
+                        {entitlement ? (
+                          <>
+                            <p>
+                              Independent risk: {entitlement.independentRiskStatus}. New exposure:{" "}
+                              {entitlement.exposureAllowed
+                                ? "Eligible at the backend snapshot"
+                                : "Blocked: " + entitlement.reason}
+                              .
+                            </p>
+                            <p>
+                              Session: {entitlement.session.code}. Friday cutoff:{" "}
+                              {entitlement.session.mandatoryCloseAt ?? "Schedule unavailable"}.
+                            </p>
+                            {entitlement.unresolvedClosures.length > 0 && (
+                              <p role="alert">
+                                {entitlement.unresolvedClosures.length} unresolved Friday position
+                                closures. Position-closing actions remain available subject to
+                                executable quotes and safety checks.
+                              </p>
+                            )}
+                          </>
+                        ) : (
+                          "Waiting for backend billing and session authority. New exposure is disabled."
+                        )}
+                      </AlertDescription>
+                    </Alert>
+                    <OrderTicket
+                      exposureAllowed={entitlement?.exposureAllowed === true}
+                      accounts={bootstrap.data.accounts}
+                      selectedAccountId={account.publicAccountId}
+                      onSelectAccount={setSelectedAccountId}
+                      symbols={bootstrap.data.symbols}
+                      selectedSymbol={symbolEntry.symbol}
+                      onSelectSymbol={setSelectedSymbol}
+                      connection={connection.state}
+                      store={realtimeStore}
+                      onPlace={handlePlace}
+                    />
+                  </div>
                 )}
               </div>
               <div

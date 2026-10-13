@@ -38,6 +38,95 @@ async function prePipzoraMigrations(count = 20): Promise<string> {
 }
 
 describe("Pipzora migrations on populated legacy history", () => {
+  it("0037 preserves populated 0036 purchased snapshots and risk journals, retires old sales and does not invent subscriptions", async () => {
+    const oldFolder = await prePipzoraMigrations(37);
+    let database: IsolatedTestDatabase | undefined;
+    try {
+      database = await createIsolatedTestDatabase({
+        authorization: authorizeDestructiveTestDatabase(loadDatabaseToolingConfig()),
+        migrationsFolder: oldFolder,
+      });
+      await setDatabaseRiskClock(database, NOW);
+      const user = randomUUID(),
+        account = randomUUID(),
+        checkout = randomUUID(),
+        payment = randomUUID();
+      const product = (
+        await database.client.query<{ id: string }>(
+          "SELECT id FROM challenge_products WHERE account_size=5000 AND status='ACTIVE' LIMIT 1",
+          [],
+        )
+      ).rows[0]!.id;
+      await database.client.query(
+        "INSERT INTO users(id,display_number,email_normalized,email_original,status,created_at,updated_at) VALUES($1,999037,$2,$2,'ACTIVE',$3,$3)",
+        [user, `${user}@legacy.test`, NOW],
+      );
+      await insertChallengeCheckoutFixture(database, {
+        checkoutId: checkout,
+        userId: user,
+        challengeProductId: product,
+        productSnapshot: {
+          accountSize: "5000.00000000",
+          basePrice: "10.00000000",
+          historical: true,
+        },
+        unitBaseAmount: "10.00000000",
+        unitFinalAmount: "10.00000000",
+        status: "COMPLETED",
+        createdAt: NOW,
+        completedAt: NOW,
+      });
+      await database.client.query(
+        "INSERT INTO payments(id,public_payment_id,idempotency_key,user_id,purpose,challenge_checkout_id,asset,status,provider,provider_reference,created_at,updated_at) VALUES($1,$2,$2,$3,'CHALLENGE_PURCHASE',$4,'CRYPTO','CONFIRMED','PLISIO',$2,$5,$5)",
+        [payment, randomUUID(), user, checkout, NOW],
+      );
+      await database.client.query(
+        `INSERT INTO trading_accounts(id,user_id,public_account_id,purpose,currency,starting_balance,balance,equity_snapshot,floating_pnl_snapshot,realized_pnl_snapshot,used_margin_snapshot,status,rule_snapshot,rule_snapshot_version,created_at,updated_at) VALUES($1,$2,$3,'CHALLENGE','USD',5000,5000,5000,0,0,0,'ACTIVE','{"dailyLossPercent":"2","overallLossPercent":"4"}',1,$4,$4)`,
+        [account, user, `LEGACY-037-${account}`, NOW],
+      );
+      const read = () =>
+        database!.client.query(
+          `SELECT (SELECT to_jsonb(a) FROM trading_accounts a WHERE id=$1) AS account,(SELECT jsonb_agg(to_jsonb(m) ORDER BY balance_version) FROM balance_mutations m WHERE trading_account_id=$1) AS journal,(SELECT to_jsonb(a) FROM account_day_authorities a WHERE trading_account_id=$1) AS day_authority,(SELECT to_jsonb(c) FROM challenge_checkouts c WHERE id=$2) AS checkout,(SELECT to_jsonb(p)-'billing_obligation_id' FROM payments p WHERE id=$3) AS payment`,
+          [account, checkout, payment],
+        );
+      const before = (await read()).rows;
+      await applyMigrations({ database: database.client.db, migrationsFolder });
+      expect((await read()).rows).toEqual(before);
+      expect((await database.client.query("SELECT id FROM weekly_subscriptions", [])).rows).toEqual(
+        [],
+      );
+      expect(
+        (
+          await database.client.query(
+            "SELECT account_size::text,base_price::text,billing_kind FROM challenge_products WHERE status='ACTIVE' ORDER BY challenge_products.account_size",
+            [],
+          )
+        ).rows,
+      ).toEqual([
+        { account_size: "10000.00000000", base_price: "9.00000000", billing_kind: "WEEKLY" },
+        { account_size: "25000.00000000", base_price: "19.00000000", billing_kind: "WEEKLY" },
+        { account_size: "50000.00000000", base_price: "29.00000000", billing_kind: "WEEKLY" },
+        { account_size: "100000.00000000", base_price: "49.00000000", billing_kind: "WEEKLY" },
+        { account_size: "200000.00000000", base_price: "99.00000000", billing_kind: "WEEKLY" },
+      ]);
+      expect(
+        (
+          await database.client.query("SELECT status FROM challenge_products WHERE id=$1", [
+            product,
+          ])
+        ).rows[0]?.["status"],
+      ).toBe("RETIRED");
+      await applyMigrations({ database: database.client.db, migrationsFolder });
+      expect((await read()).rows).toEqual(before);
+    } finally {
+      if (database) {
+        await database.close();
+        await database.destroy();
+      }
+      await rm(oldFolder, { recursive: true, force: true });
+    }
+  }, 30000);
+
   it("0036 preserves populated 0035 financial and daily history without inventing boundary, equity or version proof", async () => {
     const oldFolder = await prePipzoraMigrations(36);
     let database: IsolatedTestDatabase | undefined;
@@ -454,15 +543,14 @@ describe("Pipzora migrations on populated legacy history", () => {
         `SELECT (SELECT COUNT(*) FROM challenge_models)::text AS models,
                 (SELECT COUNT(*) FROM challenge_products WHERE model_id IS NOT NULL)::text AS skus,
                 (SELECT COUNT(*) FROM challenge_products WHERE status='ACTIVE'
-                  AND NOT ((account_size=5000 AND base_price=10)
-                    OR (account_size=10000 AND base_price=20)
-                    OR (account_size=25000 AND base_price=50)
-                    OR (account_size=50000 AND base_price=100)
-                    OR (account_size=100000 AND base_price=200)
-                    OR (account_size=200000 AND base_price=400)))::text AS invalid_prices`,
+                  AND NOT ((account_size=10000 AND base_price=9)
+                    OR (account_size=25000 AND base_price=19)
+                    OR (account_size=50000 AND base_price=29)
+                    OR (account_size=100000 AND base_price=49)
+                    OR (account_size=200000 AND base_price=99)))::text AS invalid_prices`,
         [],
       );
-      expect(catalog.rows[0]).toEqual({ models: "25", skus: "54", invalid_prices: "0" });
+      expect(catalog.rows[0]).toEqual({ models: "25", skus: "59", invalid_prices: "0" });
       await expect(
         database.client.query(
           `UPDATE challenge_model_rule_versions versions
@@ -520,10 +608,10 @@ describe("Pipzora migrations on populated legacy history", () => {
       expect(afterRules.rows).toEqual(rules.rows);
       expect(afterPhases.rows).toEqual(phases.rows);
       const active = await database.client.query(
-        "SELECT challenge_type,account_size::text,base_price::text FROM challenge_products WHERE status='ACTIVE' ORDER BY account_size",
+        "SELECT challenge_type,account_size::text,base_price::text FROM challenge_products WHERE status='ACTIVE' ORDER BY challenge_products.account_size",
         [],
       );
-      expect(active.rows).toHaveLength(6);
+      expect(active.rows).toHaveLength(5);
       expect(active.rows.every((row) => row["challenge_type"] === "ONE_STEP")).toBe(true);
     } finally {
       if (database !== undefined) {

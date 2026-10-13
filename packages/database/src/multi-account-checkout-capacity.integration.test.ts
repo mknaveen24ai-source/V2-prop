@@ -61,7 +61,7 @@ describe("multi-account checkout and platform limits foundation", () => {
     }
   });
 
-  it("applies 37 migrations with 118 application tables and launch limits of ten", async () => {
+  it("applies 38 migrations with 123 application tables and launch limits of ten", async () => {
     const tables = await testDatabase.client.query<{ count: string }>(
       "SELECT COUNT(*) AS count FROM information_schema.tables WHERE table_schema = 'public' AND table_type = 'BASE TABLE'",
       [],
@@ -81,8 +81,8 @@ describe("multi-account checkout and platform limits foundation", () => {
       [],
     );
 
-    expect(tables.rows[0]?.count).toBe("118");
-    expect(migrations.rows[0]?.count).toBe("37");
+    expect(tables.rows[0]?.count).toBe("127");
+    expect(migrations.rows[0]?.count).toBe("40");
     expect(limits.rows).toEqual([
       { id: 1, max_active_challenges_per_user: 10, max_funded_accounts_per_user: 10 },
     ]);
@@ -155,6 +155,8 @@ describe("multi-account checkout and platform limits foundation", () => {
     expect(legacyColumn.rows[0]?.exists).toBe(false);
     expect(triggers.rows).toEqual([
       { trigger_name: "challenge_orders_competition_reward_authority" },
+      { trigger_name: "payments_billing_guard" },
+      { trigger_name: "payments_weekly_checkout_guard" },
     ]);
   });
 

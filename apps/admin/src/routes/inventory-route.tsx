@@ -203,7 +203,6 @@ export function InventoryRoute() {
                         <label className="block space-y-1 text-sm">
                           Account size
                           <select name="accountSize" className="admin-select">
-                            <option value="5000">$5,000</option>
                             <option value="10000">$10,000</option>
                             <option value="25000">$25,000</option>
                             <option value="50000">$50,000</option>

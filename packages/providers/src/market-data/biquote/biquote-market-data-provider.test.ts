@@ -281,6 +281,27 @@ describe("BiQuote market-data adapter", () => {
 });
 
 describe("BiQuote mapper", () => {
+  it.each(["open", "closed", "suspended"] as const)(
+    "preserves provider market state %s",
+    (state) => {
+      const registry = createLaunchSymbolRegistry();
+      expect(
+        mapBiQuoteTick(
+          {
+            symbol: "EURUSD",
+            bid: 1.1,
+            ask: 1.1001,
+            timestamp: "2026-09-03T12:00:00Z",
+            marketState: state,
+          },
+          registry,
+          createBiQuoteSymbolMap(registry),
+          new FixedClock(),
+          "feed-state",
+        ),
+      ).toMatchObject({ marketState: state.toUpperCase() });
+    },
+  );
   it("requires an ISO provider timestamp and positive finite numeric syntax at the boundary", () => {
     const registry = createLaunchSymbolRegistry();
     expect(() =>

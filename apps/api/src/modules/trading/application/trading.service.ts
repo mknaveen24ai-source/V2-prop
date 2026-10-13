@@ -1,5 +1,12 @@
 import { Inject, Injectable } from "@nestjs/common";
-import type { QueryResultRow } from "@propfirm/database";
+import {
+  TradingEntitlementError,
+  readInstrumentSchedule,
+  instrumentSessionStatus,
+  assertExposureEntitlement,
+  withTransaction,
+  type QueryResultRow,
+} from "@propfirm/database";
 import type {
   TraderAnalytics,
   TraderAnalyticsQuery,
@@ -151,6 +158,56 @@ export class TradingService {
     );
   }
 
+  async entitlement(userId: string, publicAccountId: string, symbol: string) {
+    const account = await this.#ownedAccount(userId, publicAccountId);
+    return withTransaction(this.clients.database.pool, async (tx) => {
+      let reason: string | null = null;
+      try {
+        await assertExposureEntitlement(tx, account.id, symbol, userId);
+      } catch (e: unknown) {
+        if (e instanceof TradingEntitlementError) reason = e.code;
+        else throw e;
+      }
+      const at = (
+        await tx.query<{ at: Date } & QueryResultRow>("SELECT public.pipzora_risk_now() AS at", [])
+      ).rows[0]!.at;
+      const schedule = await readInstrumentSchedule(tx, symbol);
+      const session = instrumentSessionStatus(schedule, at);
+      const unresolved = await tx.query(
+        "SELECT position_id,symbol,state,last_error FROM friday_close_intents WHERE trading_account_id=$1 AND state='UNRESOLVED' ORDER BY mandatory_close_at DESC LIMIT 100",
+        [account.id],
+      );
+      const midnight = Date.UTC(at.getUTCFullYear(), at.getUTCMonth(), at.getUTCDate() + 1);
+      const boundaries = [
+        midnight,
+        new Date(schedule?.validUntil ?? at).getTime(),
+        ...(schedule?.sessions
+          .filter((s) => new Date(s.opensAt) <= at && new Date(s.closesAt) > at)
+          .map((s) => new Date(s.closesAt).getTime()) ?? []),
+        ...(session.mandatoryCloseAt && new Date(session.mandatoryCloseAt) > at
+          ? [new Date(session.mandatoryCloseAt).getTime()]
+          : []),
+      ];
+      const validUntil = new Date(
+        boundaries.every(Number.isFinite) ? Math.min(...boundaries) : at.getTime(),
+      ).toISOString();
+      const risk = (
+        await tx.query<{ status: string } & QueryResultRow>(
+          "SELECT status FROM trading_accounts WHERE id=$1",
+          [account.id],
+        )
+      ).rows[0]!.status;
+      return {
+        validUntil,
+        asOf: at.toISOString(),
+        exposureAllowed: reason === null,
+        reason,
+        independentRiskStatus: risk,
+        session,
+        unresolvedClosures: unresolved.rows,
+      };
+    });
+  }
   async snapshot(userId: string, publicAccountId: string) {
     const account = await this.#ownedAccount(userId, publicAccountId);
     return this.engine.snapshot({ userId, accountId: account.id });
@@ -159,6 +216,9 @@ export class TradingService {
   async place(input: PlaceTraderOrderInput) {
     const account = await this.#ownedAccount(input.userId, input.publicAccountId);
     if (account.status !== "ACTIVE") throw new TradingAccountNotActiveError();
+    await withTransaction(this.clients.database.pool, (tx) =>
+      assertExposureEntitlement(tx, account.id, input.symbol, input.userId),
+    );
     return this.engine.place({
       userId: input.userId,
       accountId: account.id,
@@ -208,6 +268,17 @@ export class TradingService {
       [positionId, account.id],
     );
     if (owned.rows.length === 0) throw new TradingAccountNotFoundError();
+    if (levels.stopLoss !== undefined)
+      await withTransaction(this.clients.database.pool, async (tx) => {
+        await tx.query("SELECT id FROM trading_accounts WHERE id=$1 FOR UPDATE", [account.id]);
+        const p = (
+          await tx.query<{ symbol: string; increasing: boolean } & QueryResultRow>(
+            `SELECT symbol,stop_loss IS NOT NULL AND ($3::numeric IS NULL OR (side='BUY' AND $3::numeric<stop_loss) OR (side='SELL' AND $3::numeric>stop_loss)) AS increasing FROM positions WHERE id=$1 AND trading_account_id=$2`,
+            [positionId, account.id, levels.stopLoss],
+          )
+        ).rows[0];
+        if (p?.increasing) await assertExposureEntitlement(tx, account.id, p.symbol, userId);
+      });
     return this.engine.modifyProtection({
       userId,
       accountId: account.id,

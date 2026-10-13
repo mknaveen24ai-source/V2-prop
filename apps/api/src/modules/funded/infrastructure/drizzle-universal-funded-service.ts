@@ -219,102 +219,168 @@ export class DrizzleUniversalFundedService {
   constructor(private readonly database: DatabaseClient) {}
 
   ensureForApprovedChallenge(sourceChallengeId: string, at: Date) {
-    return withTransaction(this.database.pool, async (transaction) => {
-      const challengeResult = await transaction.query<
-        {
-          id: string;
-          user_id: string;
-          original_account_size: string;
-          status: string;
-        } & QueryResultRow
-      >(
-        "SELECT id,user_id,original_account_size::text,status FROM challenges WHERE id=$1 FOR UPDATE",
-        [sourceChallengeId],
-      );
-      const challenge = challengeResult.rows[0];
-      if (challenge === undefined || challenge.status !== "PASSED") {
-        throw fundedError("FUNDED_SOURCE_CHALLENGE_NOT_PASSED", "Source Challenge is not PASSED");
-      }
-      await transaction.query("SELECT id FROM users WHERE id=$1 FOR UPDATE", [challenge.user_id]);
-      const kyc = await transaction.query<{ count: number } & QueryResultRow>(
-        `SELECT COUNT(*)::int AS count FROM kyc_cases
+    return withTransaction(
+      this.database.pool,
+      async (transaction) => {
+        // Existing subscription recovery locks financial authority before lifecycle parents.
+        const source = await transaction.query<
+          { user_id: string; trading_account_id: string | null } & QueryResultRow
+        >(
+          `SELECT c.user_id,a.trading_account_id FROM challenges c
+         LEFT JOIN challenge_phases p ON p.challenge_id=c.id
+         LEFT JOIN challenge_phase_attempts a ON a.challenge_phase_id=p.id
+         WHERE c.id=$1 ORDER BY a.started_at DESC,a.id DESC LIMIT 1`,
+          [sourceChallengeId],
+        );
+        const discovered = source.rows[0];
+        if (discovered?.trading_account_id)
+          await transaction.query("SELECT id FROM trading_accounts WHERE id=$1 FOR UPDATE", [
+            discovered.trading_account_id,
+          ]);
+        const existingAuthority = await transaction.query<
+          {
+            trading_account_id: string;
+            funded_account_id: string;
+            instance_id: string;
+          } & QueryResultRow
+        >(
+          `SELECT i.trading_account_id,f.id AS funded_account_id,i.id AS instance_id FROM funded_accounts f JOIN funded_account_instances i ON i.funded_account_id=f.id WHERE f.source_challenge_id=$1 ORDER BY i.instance_number DESC LIMIT 1`,
+          [sourceChallengeId],
+        );
+        const fundedAuthority = existingAuthority.rows[0];
+        if (fundedAuthority) {
+          await transaction.query("SELECT id FROM trading_accounts WHERE id=$1 FOR UPDATE", [
+            fundedAuthority.trading_account_id,
+          ]);
+          await transaction.query("SELECT id FROM funded_accounts WHERE id=$1 FOR UPDATE", [
+            fundedAuthority.funded_account_id,
+          ]);
+          await transaction.query(
+            "SELECT id FROM funded_account_instances WHERE id=$1 FOR UPDATE",
+            [fundedAuthority.instance_id],
+          );
+        }
+        if (discovered)
+          await transaction.query("SELECT id FROM users WHERE id=$1 FOR UPDATE", [
+            discovered.user_id,
+          ]);
+        const challengeResult = await transaction.query<
+          {
+            id: string;
+            user_id: string;
+            original_account_size: string;
+            status: string;
+          } & QueryResultRow
+        >(
+          "SELECT id,user_id,original_account_size::text,status FROM challenges WHERE id=$1 FOR UPDATE",
+          [sourceChallengeId],
+        );
+        const challenge = challengeResult.rows[0];
+        if (challenge === undefined || challenge.status !== "PASSED") {
+          throw fundedError("FUNDED_SOURCE_CHALLENGE_NOT_PASSED", "Source Challenge is not PASSED");
+        }
+        await transaction.query("SELECT id FROM users WHERE id=$1 FOR UPDATE", [challenge.user_id]);
+        const kyc = await transaction.query<{ count: number } & QueryResultRow>(
+          `SELECT COUNT(*)::int AS count FROM kyc_cases
           WHERE source_challenge_id=$1 AND user_id=$2 AND trigger_type='CHALLENGE'
             AND status='APPROVED'`,
-        [challenge.id, challenge.user_id],
-      );
-      if (kyc.rows[0]?.count !== 1) {
-        throw fundedError("FUNDED_KYC_NOT_APPROVED", "Approved Challenge KYC is required");
-      }
-      const existingResult = await transaction.query<UniversalAuthorityRow>(
-        `${UNIVERSAL_SELECT} WHERE funded.source_challenge_id=$1 FOR UPDATE OF funded`,
-        [challenge.id],
-      );
-      let account = existingResult.rows[0];
-      if (account === undefined) {
-        const cap = await fundedCap(transaction);
-        const count = await activeCount(transaction, challenge.user_id);
-        const publicNumber = await allocateDisplayNumber(transaction, "FUNDED");
-        const fundedAccountId = randomUUID();
-        const fundedSize = normalizeFundedDecimal(challenge.original_account_size);
-        const status = count >= cap ? "FUNDED_ACTIVATION_PENDING" : "PENDING_ACTIVATION";
-        await transaction.query(
-          `INSERT INTO funded_accounts
+          [challenge.id, challenge.user_id],
+        );
+        if (kyc.rows[0]?.count !== 1) {
+          throw fundedError("FUNDED_KYC_NOT_APPROVED", "Approved Challenge KYC is required");
+        }
+        const existingResult = await transaction.query<UniversalAuthorityRow>(
+          `${UNIVERSAL_SELECT} WHERE funded.source_challenge_id=$1`,
+          [challenge.id],
+        );
+        let account = existingResult.rows[0];
+        if (
+          account?.trading_account_id &&
+          (!fundedAuthority ||
+            account.trading_account_id !== fundedAuthority.trading_account_id ||
+            account.id !== fundedAuthority.funded_account_id)
+        ) {
+          throw Object.assign(new Error("SUBSCRIPTION_AUTHORITY_CHANGED"), { code: "40001" });
+        }
+        if (account && !account.trading_account_id)
+          await transaction.query("SELECT id FROM funded_accounts WHERE id=$1 FOR UPDATE", [
+            account.id,
+          ]);
+        if (account === undefined) {
+          const cap = await fundedCap(transaction);
+          const count = await activeCount(transaction, challenge.user_id);
+          const publicNumber = await allocateDisplayNumber(transaction, "FUNDED");
+          const fundedAccountId = randomUUID();
+          const fundedSize = normalizeFundedDecimal(challenge.original_account_size);
+          const status = count >= cap ? "FUNDED_ACTIVATION_PENDING" : "PENDING_ACTIVATION";
+          await transaction.query(
+            `INSERT INTO funded_accounts
              (id,user_id,source_challenge_id,public_account_id,public_number,mode,
               original_funded_size,current_funded_size,status,activated_at,last_closed_trade_at,
               inactivity_deadline_at,failed_at,created_at,updated_at,version)
            VALUES ($1,$2,$3,$4,$5,'UNIVERSAL',$6,$6,$7,NULL,NULL,NULL,NULL,$8,$8,0)`,
-          [
+            [
+              fundedAccountId,
+              challenge.user_id,
+              challenge.id,
+              formatFundedPublicAccountId(publicNumber),
+              publicNumber.toString(),
+              fundedSize,
+              status,
+              at,
+            ],
+          );
+          await appendOutbox(
+            transaction,
+            "UniversalFundedCreated",
             fundedAccountId,
-            challenge.user_id,
-            challenge.id,
-            formatFundedPublicAccountId(publicNumber),
-            publicNumber.toString(),
-            fundedSize,
-            status,
+            {
+              fundedAccountId,
+              sourceChallengeId: challenge.id,
+              userId: challenge.user_id,
+              status,
+              createdAt: at.toISOString(),
+            },
             at,
-          ],
-        );
-        await appendOutbox(
-          transaction,
-          "UniversalFundedCreated",
-          fundedAccountId,
-          {
-            fundedAccountId,
-            sourceChallengeId: challenge.id,
-            userId: challenge.user_id,
-            status,
-            createdAt: at.toISOString(),
-          },
-          at,
-        );
-        const inserted = await transaction.query<UniversalAuthorityRow>(
-          `${UNIVERSAL_SELECT} WHERE funded.id=$1 FOR UPDATE OF funded`,
-          [fundedAccountId],
-        );
-        account = inserted.rows[0];
-      }
-      if (account === undefined) throw new Error("Universal Funded insert returned no row");
-      if (account.mode !== "UNIVERSAL") {
-        return result(account);
-      }
-      if (account.status === "ACTIVE") return result(account);
-      if (
-        account.status === "PENDING_ACTIVATION" ||
-        account.status === "FUNDED_ACTIVATION_PENDING"
-      ) {
-        const cap = await fundedCap(transaction);
-        if ((await activeCount(transaction, account.user_id)) < cap) {
-          await activate(transaction, account, at);
+          );
+          const inserted = await transaction.query<UniversalAuthorityRow>(
+            `${UNIVERSAL_SELECT} WHERE funded.id=$1 FOR UPDATE OF funded`,
+            [fundedAccountId],
+          );
+          account = inserted.rows[0];
         }
-      }
-      const current = await transaction.query<UniversalAuthorityRow>(
-        `${UNIVERSAL_SELECT} WHERE funded.id=$1`,
-        [account.id],
-      );
-      const row = current.rows[0];
-      if (row === undefined) throw new Error("Universal Funded account disappeared");
-      return result(row);
-    });
+        if (account === undefined) throw new Error("Universal Funded insert returned no row");
+        if (account.mode !== "UNIVERSAL") {
+          return result(account);
+        }
+        // Carry the same subscription and original Monday anchor; no second fee or account.
+        await transaction.query(
+          `UPDATE weekly_subscriptions SET funded_account_id=$2,
+          billing_state=CASE WHEN billing_state='PAYMENT_REVIEW' THEN billing_state WHEN paid_through > $3 THEN 'PAID' ELSE 'FUNDED_LOCKED' END,
+          updated_at=$3,version=version+1
+         WHERE evaluation_challenge_id=$1 AND funded_account_id IS NULL`,
+          [sourceChallengeId, account.id, at],
+        );
+        if (account.status === "ACTIVE") return result(account);
+        if (
+          account.status === "PENDING_ACTIVATION" ||
+          account.status === "FUNDED_ACTIVATION_PENDING"
+        ) {
+          const cap = await fundedCap(transaction);
+          if ((await activeCount(transaction, account.user_id)) < cap) {
+            await activate(transaction, account, at);
+          }
+        }
+        const current = await transaction.query<UniversalAuthorityRow>(
+          `${UNIVERSAL_SELECT} WHERE funded.id=$1`,
+          [account.id],
+        );
+        const row = current.rows[0];
+        if (row === undefined) throw new Error("Universal Funded account disappeared");
+        return result(row);
+      },
+      { maximumAttempts: 3 },
+    );
   }
 
   activatePending(

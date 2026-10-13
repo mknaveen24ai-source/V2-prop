@@ -178,6 +178,8 @@ export function PayoutsRoute() {
     eligibility !== null &&
     eligibility.fundedAccountId === fundedAccountId &&
     !eligibilityLoading &&
+    eligibility.paymentWindowOpen &&
+    eligibility.billingAllowed &&
     eligibility.minimumMet &&
     eligibility.cycleOpen &&
     eligibility.kycApproved &&
@@ -189,8 +191,16 @@ export function PayoutsRoute() {
   return (
     <CommerceShell sectionLabel="Payout workspace">
       <ContentContainer className="flex flex-col gap-6 py-6 sm:gap-8 sm:py-8">
+        <p>
+          New eligible payout requests open Saturday–Sunday UTC. Trader shares: 60%, 70%, 80%, 90%,
+          then 100% for the fifth and all subsequent payouts. A billing lock prevents new requests;
+          historical and pending requests remain visible.
+        </p>
+        {eligibility && !eligibility.billingAllowed && (
+          <p role="alert">Payouts are billing locked. Review subscriptions and funded recovery.</p>
+        )}
         <PageHeader
-          title="Rolling payouts"
+          title="Weekly funded payouts"
           description="Eligibility is per funded account. Starting principal is never withdrawable."
           aside={<Badge variant="outline">7-day rolling cycle</Badge>}
         />

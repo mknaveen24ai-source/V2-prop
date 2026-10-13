@@ -5,6 +5,8 @@ import {
   authorizeDestructiveTestDatabase,
   createIsolatedTestDatabase,
   resetDatabaseTables,
+  seedWeeklyTradingFixture,
+  setDatabaseRiskClock,
   type IsolatedTestDatabase,
 } from "@propfirm/database/test-utils";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
@@ -33,6 +35,7 @@ describe("position protection PostgreSQL authority", () => {
   }, 30000);
   beforeEach(async () => {
     await resetDatabaseTables(db);
+    await setDatabaseRiskClock(db, now);
     accountId = randomUUID();
     userId = randomUUID();
     positionId = randomUUID();
@@ -48,6 +51,7 @@ describe("position protection PostgreSQL authority", () => {
       "INSERT INTO positions(id,trading_account_id,symbol,side,initial_volume,open_volume,entry_price,status,opened_at) VALUES($1,$2,'EURUSD','BUY',1,1,1.1,'OPEN',$3)",
       [positionId, accountId, now],
     );
+    await seedWeeklyTradingFixture(db, accountId, now, ["EURUSD"]);
   });
   afterAll(async () => {
     if (db) {

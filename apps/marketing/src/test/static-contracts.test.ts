@@ -9,6 +9,15 @@ const app = process.cwd();
 const root = resolve(app, "../..");
 
 describe("static public contracts", () => {
+  it("shows the five approved weekly prices", () => {
+    expect(evaluationCatalog.tiers.map((t) => t.weeklyFee)).toEqual([
+      "9.00000000",
+      "19.00000000",
+      "29.00000000",
+      "49.00000000",
+      "99.00000000",
+    ]);
+  });
   it("matches the documented six-size current one-step contract and new-sale migration", () => {
     const doc = readFileSync(resolve(root, "docs/44-PIPZORA-LABS-PRODUCT-CONTRACT.md"), "utf8");
     const oldMigration = readFileSync(
@@ -20,7 +29,9 @@ describe("static public contracts", () => {
       "utf8",
     );
     const sizes = [...doc.matchAll(/^\| (\$[\d,]+) \| \$\d+ \|$/gm)].map((match) => match[1]);
-    expect(evaluationCatalog.tiers.map((tier) => tier.displaySize)).toEqual(sizes);
+    expect(evaluationCatalog.tiers.map((tier) => tier.displaySize)).toEqual(
+      sizes.filter((size) => size !== "$5,000"),
+    );
     for (const tier of evaluationCatalog.tiers)
       expect(oldMigration).toContain(`${tier.accountSize}.00000000`);
     expect(doc).toContain("12% profit target, 2% daily DD");

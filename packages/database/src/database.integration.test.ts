@@ -64,9 +64,12 @@ describe("PostgreSQL database foundation", () => {
       "affiliate_attributions",
       "affiliate_codes",
       "affiliate_commissions",
+      "affiliate_customer_links",
       "affiliate_profiles",
       "balance_adjustments",
       "balance_mutations",
+      "billing_obligations",
+      "billing_periods",
       "challenge_checkout_items",
       "challenge_checkouts",
       "challenge_daily_profit",
@@ -111,12 +114,15 @@ describe("PostgreSQL database foundation", () => {
       "drawdown_states",
       "economic_events",
       "email_verification_tokens",
+      "friday_close_attempts",
+      "friday_close_intents",
       "funded_account_instances",
       "funded_accounts",
       "funded_mode_selections",
       "funded_resets",
       "global_order_halt",
       "idempotency_records",
+      "instrument_session_schedules",
       "kyc_cases",
       "kyc_document_access_tokens",
       "kyc_documents",
@@ -168,6 +174,9 @@ describe("PostgreSQL database foundation", () => {
       "trader_sessions",
       "trading_accounts",
       "users",
+      "weekly_affiliate_commissions",
+      "weekly_subscriptions",
+      "worker_heartbeats",
     ]);
 
     const appliedMigrations = await testDatabase.client.query<{ count: string }>(
@@ -176,7 +185,7 @@ describe("PostgreSQL database foundation", () => {
       [],
     );
 
-    expect(appliedMigrations.rows[0]?.count).toBe("37");
+    expect(appliedMigrations.rows[0]?.count).toBe("40");
 
     const index = await testDatabase.client.query<{ indexdef: string }>(
       `SELECT indexdef

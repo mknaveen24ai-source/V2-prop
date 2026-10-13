@@ -6,7 +6,7 @@ export function EvaluationRoute() {
     <>
       <PageIntro category="One-step evaluation" title="One objective. Published parameters.">
         <p>
-          Six virtual account sizes. One evaluation phase. A clear set of rules for the current
+          Five virtual account sizes. One evaluation phase. A clear set of rules for the current
           new-sale configuration.
         </p>
       </PageIntro>
@@ -41,10 +41,10 @@ export function EvaluationRoute() {
               current rules. Above-limit consistency keeps the account active for further trading.
             </p>
             <p>
-              <strong>Universal funded payouts:</strong> trader shares progress through 50%, 60%,
-              70%, 80%, 90% and 100%, advancing only after a payout is paid. Eligible and requested
-              gross profit must each reach 2% of the original funded size. Seven-day payout cycles
-              and funded risk, KYC and review requirements apply.
+              <strong>Universal funded payouts:</strong> trader shares progress through 60%, 70%,
+              80%, 90% and 100%, then 100% for subsequent payouts, advancing only after a payout is
+              paid. Eligible and requested gross profit must each reach 2% of the original funded
+              size. Seven-day payout cycles and funded risk, KYC and review requirements apply.
             </p>
           </div>
         </div>
@@ -62,6 +62,16 @@ export function EvaluationRoute() {
               available on this website.
             </p>
           </div>
+          <p>
+            Weekly-only subscriptions: purchase or renew Saturday–Sunday UTC. New evaluations begin
+            next Monday at 00:00 UTC. Funded billing recovery costs a flat 3× weekly fee and waives
+            missed weeks. Payment cannot clear risk restrictions.
+          </p>
+          <p>
+            Trade Monday–Friday in approved CFD sessions. All positions must close 15 minutes before
+            the instrument's Friday close. Cryptocurrency is a payment method only. New eligible
+            payout requests are available Saturday–Sunday UTC.
+          </p>
           <EvaluationCards />
           <p className="catalog-footnote">
             All tiers are pre-launch. Requesting information by email does not reserve an account or

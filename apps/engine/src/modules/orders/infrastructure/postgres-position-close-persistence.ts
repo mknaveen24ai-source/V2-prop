@@ -1,6 +1,8 @@
 import { createHash, randomUUID } from "node:crypto";
 import {
   assertAccountDayWrite,
+  readInstrumentSchedule,
+  instrumentSessionStatus,
   beginAccountTerminalReduction,
   setBalanceMutationSource,
   withTransaction,
@@ -54,6 +56,8 @@ interface DailyRow extends QueryResultRow {
 }
 
 export interface PositionCloseInput {
+  readonly validateQuote?: () => void;
+  readonly quoteValidUntil?: Date;
   readonly accountId: string;
   readonly positionId: string;
   readonly clientCommandId: string;
@@ -80,6 +84,7 @@ export interface PositionCloseInput {
     | "TAKE_PROFIT"
     | "NEWS_WINDOW"
     | "BREACH_LIQUIDATION"
+    | "FRIDAY_SESSION_CLOSE"
     | "COMPETITION_END";
 }
 
@@ -112,6 +117,7 @@ export class PositionClosePersistenceError extends Error {
       | "INVALID_CLOSE"
       | "IDEMPOTENCY_KEY_CONFLICT"
       | "ACCOUNT_NOT_ACTIVE"
+      | "FEED_UNAVAILABLE"
       | "PERSISTENCE_FAILURE",
     message: string,
     options?: ErrorOptions,
@@ -159,6 +165,7 @@ export class PostgresPositionClosePersistence {
       | "TAKE_PROFIT"
       | "NEWS_WINDOW"
       | "BREACH_LIQUIDATION"
+      | "FRIDAY_SESSION_CLOSE"
       | "COMPETITION_END" = "MANUAL",
   ): Promise<PositionCloseResult | undefined> {
     const selected = await this.database.query<IdempotencyRow>(
@@ -249,6 +256,54 @@ export class PostgresPositionClosePersistence {
           throw new PositionClosePersistenceError(
             "POSITION_NOT_OPEN",
             "Position changed before settlement",
+          );
+        }
+        if (reason === "FRIDAY_SESSION_CLOSE") {
+          await transaction.query("SELECT pg_advisory_xact_lock_shared(hashtext($1))", [
+            "session:" + position.symbol,
+          ]);
+          const schedule = await readInstrumentSchedule(transaction, position.symbol, true);
+          const now = (
+            await transaction.query<{ at: Date } & QueryResultRow>(
+              "SELECT public.pipzora_risk_now() AS at",
+              [],
+            )
+          ).rows[0]!.at;
+          const intent = await transaction.query(
+            `SELECT i.id FROM friday_close_intents i JOIN friday_close_attempts a ON a.intent_id=i.id WHERE a.command_id=$1 AND i.trading_account_id=$2 AND i.position_id=$3 AND a.volume=$4 AND i.mandatory_close_at<=$5 AND i.market_close_at>$5`,
+            [input.clientCommandId, input.accountId, input.positionId, input.volume, now],
+          );
+          const currentSession = instrumentSessionStatus(schedule, now);
+          if (
+            !intent.rowCount ||
+            !currentSession.executable ||
+            !currentSession.mandatoryCloseAt ||
+            now < new Date(currentSession.mandatoryCloseAt)
+          )
+            throw new PositionClosePersistenceError(
+              "FEED_UNAVAILABLE",
+              "Friday close is not executable in an authoritative session",
+            );
+        }
+        if (input.quoteValidUntil) {
+          const at = (
+            await transaction.query<{ at: Date } & QueryResultRow>(
+              "SELECT public.pipzora_risk_now() AS at",
+              [],
+            )
+          ).rows[0]!.at;
+          if (!Number.isFinite(input.quoteValidUntil.getTime()) || at >= input.quoteValidUntil)
+            throw new PositionClosePersistenceError(
+              "FEED_UNAVAILABLE",
+              "Quote expired while waiting for settlement",
+            );
+        }
+        try {
+          input.validateQuote?.();
+        } catch {
+          throw new PositionClosePersistenceError(
+            "FEED_UNAVAILABLE",
+            "Current provider quote is not executable",
           );
         }
         const closingVolume = decimalFromString(input.volume);

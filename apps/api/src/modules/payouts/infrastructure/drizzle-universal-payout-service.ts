@@ -1,3 +1,6 @@
+import { UNIVERSAL_TRADER_SPLITS } from "../domain/payout-policy.js";
+import { assertFundedBillingAllowsPayout } from "@propfirm/database";
+import { SystemClock, WeeklyBillingCalendar } from "@propfirm/shared/time";
 import { createCipheriv, createHash, randomBytes, randomUUID } from "node:crypto";
 import {
   allocateDisplayNumber,
@@ -277,7 +280,17 @@ export class DrizzleUniversalPayoutService {
       now,
     });
     const paidCount = paidRow?.count ?? 0;
+    let billingAllowed = true;
+    try {
+      await assertFundedBillingAllowsPayout(this.database, fundedAccountId, now);
+    } catch (e: unknown) {
+      if (e instanceof Error && e.message === "PAYOUT_BILLING_LOCKED") billingAllowed = false;
+      else throw e;
+    }
     return Object.freeze({
+      paymentWindowOpen: new WeeklyBillingCalendar(new SystemClock()).paymentWindowOpen(now),
+      billingAllowed,
+      payoutProgression: UNIVERSAL_TRADER_SPLITS,
       fundedAccountId,
       fundedAccountStatus: account.funded_status,
       tradingAccountStatus: account.trading_status,
@@ -350,6 +363,8 @@ export class DrizzleUniversalPayoutService {
         }
         return payoutResult(concurrentReplayRow);
       }
+      new WeeklyBillingCalendar(new SystemClock()).assertPaymentWindow(input.requestedAt);
+      await assertFundedBillingAllowsPayout(transaction, input.fundedAccountId, input.requestedAt);
       const facts = await transaction.query<
         {
           paid_count: number;

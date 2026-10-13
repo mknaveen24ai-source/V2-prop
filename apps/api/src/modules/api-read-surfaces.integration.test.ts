@@ -166,12 +166,12 @@ describe("Commerce and Challenge owned read surfaces", () => {
     );
 
     const catalog = await commerce.listProducts();
-    expect(catalog).toHaveLength(6);
+    expect(catalog).toHaveLength(5);
     expect(catalog).toContainEqual(
       expect.objectContaining({
         id: productId,
         accountSize: "10000.00000000",
-        basePrice: "20.00000000",
+        basePrice: "9.00000000",
       }),
     );
     await expect(
@@ -184,9 +184,9 @@ describe("Commerce and Challenge owned read surfaces", () => {
     ).resolves.toEqual({
       valid: true,
       code: "SAVE25",
-      baseAmount: "20.00000000",
-      discountAmount: "5.00000000",
-      finalAmount: "15.00000000",
+      baseAmount: "9.00000000",
+      discountAmount: "2.25000000",
+      finalAmount: "6.75000000",
     });
     await expect(
       commerce.validateAffiliate({ productId, affiliateCode: " alpha " }),

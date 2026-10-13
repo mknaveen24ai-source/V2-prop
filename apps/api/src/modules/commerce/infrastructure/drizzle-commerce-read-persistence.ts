@@ -12,6 +12,7 @@ import {
 } from "../domain/index.js";
 
 interface ProductRow extends QueryResultRow {
+  readonly billing_kind: "WEEKLY" | "ONE_TIME";
   readonly id: string;
   readonly product_version: number;
   readonly challenge_type: "ONE_STEP" | "TWO_STEP" | "THREE_STEP";
@@ -185,7 +186,7 @@ export class DrizzleCommerceReadPersistence implements CommerceReadPort {
 
   async listProducts(): Promise<readonly CommerceProductRecord[]> {
     const result = await this.database.query<ProductRow>(
-      `SELECT products.id,products.product_version,products.challenge_type,
+      `SELECT products.id,products.billing_kind,products.product_version,products.challenge_type,
               products.account_size::text,products.base_price::text,products.currency,
               products.status,models.id AS challenge_model_id,models.model_code,
               models.model_number,models.model_name,
@@ -195,19 +196,32 @@ export class DrizzleCommerceReadPersistence implements CommerceReadPort {
          JOIN challenge_model_rule_versions versions
            ON versions.model_id=models.id AND versions.status='ACTIVE'
           AND versions.effective_at <= clock_timestamp()
-        WHERE products.status='ACTIVE'
+        WHERE products.status='ACTIVE' AND products.billing_kind='WEEKLY'
         ORDER BY models.model_number,products.account_size`,
       [],
     );
     const inventory = await this.activeInventoryWindows();
     return Object.freeze(
-      result.rows.map((row) => product(row, inventoryForProduct(row, inventory))),
+      result.rows.map((row) =>
+        product(
+          row,
+          row.billing_kind === "WEEKLY"
+            ? Object.freeze({
+                mode: "UNLIMITED",
+                availableQuantity: null,
+                lowStock: false,
+                soldOut: false,
+                reservationDurationMinutes: null,
+              })
+            : inventoryForProduct(row, inventory),
+        ),
+      ),
     );
   }
 
   async getProduct(productId: string): Promise<CommerceProductRecord> {
     const result = await this.database.query<ProductRow>(
-      `SELECT products.id,products.product_version,products.challenge_type,
+      `SELECT products.id,products.billing_kind,products.product_version,products.challenge_type,
               products.account_size::text,products.base_price::text,products.currency,
               products.status,models.id AS challenge_model_id,models.model_code,
               models.model_number,models.model_name,
@@ -217,7 +231,7 @@ export class DrizzleCommerceReadPersistence implements CommerceReadPort {
          JOIN challenge_model_rule_versions versions
            ON versions.model_id=models.id AND versions.status='ACTIVE'
           AND versions.effective_at <= clock_timestamp()
-        WHERE products.id=$1 AND products.status='ACTIVE'`,
+        WHERE products.id=$1 AND products.status='ACTIVE' AND products.billing_kind='WEEKLY'`,
       [productId],
     );
     const row = result.rows[0];
@@ -225,7 +239,18 @@ export class DrizzleCommerceReadPersistence implements CommerceReadPort {
       throw commerceError("CHALLENGE_PRODUCT_NOT_FOUND", "Challenge product was not found");
     }
     const inventory = await this.activeInventoryWindows();
-    return product(row, inventoryForProduct(row, inventory));
+    return product(
+      row,
+      row.billing_kind === "WEEKLY"
+        ? Object.freeze({
+            mode: "UNLIMITED",
+            availableQuantity: null,
+            lowStock: false,
+            soldOut: false,
+            reservationDurationMinutes: null,
+          })
+        : inventoryForProduct(row, inventory),
+    );
   }
 
   private async activeInventoryWindows(): Promise<readonly InventoryWindowRow[]> {

@@ -1,5 +1,7 @@
+import type * as DatabaseModule from "@propfirm/database";
 import { CANONICAL_LAUNCH_SYMBOLS } from "@propfirm/providers";
 import { symbolSpecification } from "@propfirm/shared/trading";
+import { assertExposureEntitlement, TradingEntitlementError } from "@propfirm/database";
 import type { DatabaseClient } from "@propfirm/database";
 import { describe, expect, it, vi } from "vitest";
 import type { RuntimeClients } from "../../../platform/infrastructure/runtime-clients.js";
@@ -9,6 +11,22 @@ import {
   TradingAccountNotFoundError,
   TradingService,
 } from "./trading.service.js";
+
+vi.mock("@propfirm/database", async () => {
+  const actual = await vi.importActual<typeof DatabaseModule>("@propfirm/database");
+  return {
+    ...actual,
+    assertExposureEntitlement: vi.fn().mockResolvedValue(undefined),
+    withTransaction: vi.fn(
+      (pool: unknown, operation: (tx: DatabaseModule.DatabaseTransaction) => Promise<unknown>) => {
+        void pool;
+        return operation({
+          query: vi.fn().mockResolvedValue({ rows: [] }),
+        } as unknown as DatabaseModule.DatabaseTransaction);
+      },
+    ),
+  };
+});
 
 function database(rows: readonly Record<string, unknown>[]): DatabaseClient {
   return {
@@ -49,6 +67,24 @@ const OWNED_ACCOUNT = Object.freeze({
 });
 
 describe("TradingService authority boundaries", () => {
+  it("rejects unpaid exposure before forwarding to Engine", async () => {
+    const test = harness([OWNED_ACCOUNT]);
+    vi.mocked(assertExposureEntitlement).mockRejectedValueOnce(
+      new TradingEntitlementError("BILLING_NOT_ENTITLED"),
+    );
+    await expect(
+      test.service.place({
+        userId: "user-1",
+        publicAccountId: "PF-1",
+        clientCommandId: "billing-denied",
+        orderType: "MARKET",
+        side: "BUY",
+        symbol: "EURUSD",
+        requestedVolume: "1",
+      }),
+    ).rejects.toMatchObject({ code: "BILLING_NOT_ENTITLED" });
+    expect(test.engine.place).not.toHaveBeenCalled();
+  });
   it("publishes exactly the 30 canonical symbols without provider aliases", () => {
     const test = harness([]);
     const symbols = test.service.listSymbols();

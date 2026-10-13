@@ -1,4 +1,5 @@
 export interface NormalizedTick {
+  readonly marketState?: "OPEN" | "CLOSED" | "SUSPENDED";
   readonly symbol: string;
   readonly bid: string;
   readonly ask: string;

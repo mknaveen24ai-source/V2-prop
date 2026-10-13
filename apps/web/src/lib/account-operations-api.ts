@@ -154,6 +154,9 @@ export async function listFundedAccounts(
 }
 
 export interface PayoutEligibility {
+  readonly paymentWindowOpen: boolean;
+  readonly billingAllowed: boolean;
+  readonly payoutProgression: readonly string[];
   readonly fundedAccountId: string;
   readonly fundedAccountStatus: string;
   readonly kycApproved: boolean;
@@ -173,8 +176,17 @@ export interface PayoutEligibility {
 
 function payoutEligibility(value: unknown): PayoutEligibility {
   const item = record(value);
+  const progression = item["payoutProgression"];
+  if (
+    !Array.isArray(progression) ||
+    !progression.every((v) => typeof v === "string" && /^\d+(\.\d+)?$/.test(v))
+  )
+    throw invalid();
   return Object.freeze({
     fundedAccountId: string(item, "fundedAccountId"),
+    paymentWindowOpen: boolean(item, "paymentWindowOpen"),
+    billingAllowed: boolean(item, "billingAllowed"),
+    payoutProgression: progression as string[],
     fundedAccountStatus: string(item, "fundedAccountStatus"),
     kycApproved: boolean(item, "kycApproved"),
     hasActivePayout: boolean(item, "hasActivePayout"),

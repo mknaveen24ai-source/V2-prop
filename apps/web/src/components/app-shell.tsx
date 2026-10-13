@@ -56,7 +56,8 @@ const navigationItems: readonly NavigationItem[] = [
   { label: "Dashboard", icon: GaugeIcon, to: "/app" },
   { label: "Challenges", icon: TrophyIcon, to: "/app/challenges" },
   { label: "Competitions", icon: TrophyIcon, to: "/app/competitions" },
-  { label: "Bundles", icon: ShoppingBasketIcon, to: "/app/bundles" },
+  { label: "Subscriptions", icon: ShoppingBasketIcon, to: "/app/subscriptions" },
+  { label: "Affiliates", icon: ShoppingBasketIcon, to: "/app/affiliates" },
   { label: "Trading", icon: PanelLeftIcon, to: "/app/trading" },
   { label: "Trade History", icon: HistoryIcon, to: "/app/trade-history" },
   { label: "Analytics", icon: ChartColumnIcon, to: "/app/analytics" },
@@ -90,27 +91,30 @@ function Navigation({
                 ? pathname.startsWith("/app/challenges") || pathname.startsWith("/app/checkouts")
                 : item.label === "Competitions"
                   ? pathname.startsWith("/app/competitions")
-                  : item.label === "Bundles"
-                    ? pathname.startsWith("/app/bundles")
-                    : item.label === "Trading"
-                      ? pathname.startsWith("/app/trading")
-                      : item.label === "Trade History"
-                        ? pathname.startsWith("/app/trade-history")
-                        : item.label === "Analytics"
-                          ? pathname === "/app/analytics"
-                          : item.label === "KYC"
-                            ? pathname.startsWith("/app/kyc")
-                            : item.label === "Funded"
-                              ? pathname.startsWith("/app/funded")
-                              : item.label === "Payouts"
-                                ? pathname.startsWith("/app/payouts")
-                                : item.label === "Profile"
-                                  ? pathname === "/app/profile"
-                                  : item.label === "Security"
-                                    ? pathname.startsWith("/app/profile/security")
-                                    : item.label === "Support"
-                                      ? pathname.startsWith("/app/support")
-                                      : false;
+                  : item.label === "Subscriptions"
+                    ? pathname.startsWith("/app/subscriptions") ||
+                      pathname.startsWith("/app/billing")
+                    : item.label === "Affiliates"
+                      ? pathname.startsWith("/app/affiliates")
+                      : item.label === "Trading"
+                        ? pathname.startsWith("/app/trading")
+                        : item.label === "Trade History"
+                          ? pathname.startsWith("/app/trade-history")
+                          : item.label === "Analytics"
+                            ? pathname === "/app/analytics"
+                            : item.label === "KYC"
+                              ? pathname.startsWith("/app/kyc")
+                              : item.label === "Funded"
+                                ? pathname.startsWith("/app/funded")
+                                : item.label === "Payouts"
+                                  ? pathname.startsWith("/app/payouts")
+                                  : item.label === "Profile"
+                                    ? pathname === "/app/profile"
+                                    : item.label === "Security"
+                                      ? pathname.startsWith("/app/profile/security")
+                                      : item.label === "Support"
+                                        ? pathname.startsWith("/app/support")
+                                        : false;
           return (
             <li key={item.label}>
               {item.to === undefined ? (

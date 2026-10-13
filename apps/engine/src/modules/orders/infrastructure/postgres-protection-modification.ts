@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import {
   assertAccountDayWrite,
+  assertExposureEntitlement,
   withTransaction,
   type DatabaseClient,
   type QueryResultRow,
@@ -8,6 +9,7 @@ import {
 import {
   ProtectionModificationError,
   validateProtectionLevels,
+  protectionIncreasesRisk,
   type ModifyProtectionCommand,
   type ProtectionModificationResult,
 } from "../domain/protection-modification.js";
@@ -87,6 +89,8 @@ export class PostgresProtectionModification {
       if (position.status !== "OPEN")
         throw new ProtectionModificationError("POSITION_NOT_OPEN", "Position must be open");
       validateProtectionLevels(position.symbol, position.side, mark(position), command);
+      if (protectionIncreasesRisk(position, command.stopLoss))
+        await assertExposureEntitlement(tx, command.accountId, position.symbol, command.userId);
       const stopLoss = command.stopLoss === undefined ? position.stop_loss : command.stopLoss;
       const takeProfit =
         command.takeProfit === undefined ? position.take_profit : command.takeProfit;

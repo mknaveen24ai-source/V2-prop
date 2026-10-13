@@ -1,3 +1,4 @@
+import { TradingEntitlementError } from "@propfirm/database";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { isInternalServiceAuthorized } from "@propfirm/shared/auth";
 import { realtimeAccountSnapshot } from "../../realtime/domain/index.js";
@@ -378,6 +379,10 @@ export function createEngineTradingIngressHandler(
           return;
         }
         if (error instanceof AdminBalanceAdjustmentError) {
+          sendJson(response, 409, { error: { code: error.code, message: error.message } });
+          return;
+        }
+        if (error instanceof TradingEntitlementError) {
           sendJson(response, 409, { error: { code: error.code, message: error.message } });
           return;
         }

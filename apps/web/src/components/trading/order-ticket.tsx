@@ -42,6 +42,7 @@ interface RetryCommand {
 }
 
 interface OrderTicketProps {
+  readonly exposureAllowed?: boolean;
   readonly accounts: readonly TraderTradingAccount[];
   readonly selectedAccountId: string;
   readonly onSelectAccount: (publicAccountId: string) => void;
@@ -85,6 +86,7 @@ function errorMessage(error: unknown): string {
 }
 
 export function OrderTicket({
+  exposureAllowed = true,
   accounts,
   selectedAccountId,
   onSelectAccount,
@@ -200,7 +202,7 @@ export function OrderTicket({
 
   function handleSubmit(event: React.FormEvent<HTMLFormElement>): void {
     event.preventDefault();
-    if (!canTrade) return;
+    if (!canTrade || !exposureAllowed) return;
     const nextErrors = validate();
     setErrors(nextErrors);
     if (Object.keys(nextErrors).length > 0) return;
@@ -229,6 +231,7 @@ export function OrderTicket({
   const canTrade =
     connection === "live" && !commandBlocked && realtimeAccount?.riskAvailability === "AVAILABLE";
   const disabled =
+    !exposureAllowed ||
     submitting ||
     !canTrade ||
     pendingRetry !== null ||

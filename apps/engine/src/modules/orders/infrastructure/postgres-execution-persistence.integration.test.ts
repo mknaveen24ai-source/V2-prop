@@ -1,3 +1,7 @@
+import {
+  promoteWeeklyTradingFixtureToFunded,
+  seedWeeklyTradingFixture,
+} from "@propfirm/database/test-utils";
 import { setDatabaseRiskClock } from "@propfirm/database/test-utils";
 import { randomUUID } from "node:crypto";
 import { fileURLToPath } from "node:url";
@@ -44,7 +48,7 @@ import type { TraderRealtimeServerFrame } from "../../realtime/domain/index.js";
 const migrationsFolder = fileURLToPath(
   new URL("../../../../../../packages/database/src/migrations", import.meta.url),
 );
-const NOW = new Date("2026-09-06T12:00:00.000Z");
+const NOW = new Date("2026-09-07T12:00:00.000Z");
 
 describe("opening execution persistence against PostgreSQL", () => {
   let testDatabase: IsolatedTestDatabase;
@@ -84,6 +88,8 @@ describe("opening execution persistence against PostgreSQL", () => {
           '0', 'ACTIVE', '{"dailyLossPercent":"5"}'::jsonb, 8, $4, $4, $4, 0)`,
       [accountId, secondAccountId, userId, NOW],
     );
+    await seedWeeklyTradingFixture(testDatabase, accountId, NOW);
+    await seedWeeklyTradingFixture(testDatabase, secondAccountId, NOW);
     persistence = new PostgresExecutionPersistence(testDatabase.client);
   });
 
@@ -243,7 +249,7 @@ describe("opening execution persistence against PostgreSQL", () => {
   async function recoveryRuntime(loseResponse = false) {
     await testDatabase.client.query(
       `INSERT INTO daily_risk_states (id, trading_account_id, broker_trading_day, reference_balance, reference_equity, daily_reference, daily_floor, reference_source, captured_at, rule_snapshot_version)
-       SELECT gen_random_uuid(), id, '2026-09-06', '100000', '100000', '100000', '95000', 'STARTING_BALANCE', $1, rule_snapshot_version FROM trading_accounts`,
+       SELECT gen_random_uuid(), id, '2026-09-07', '100000', '100000', '100000', '95000', 'STARTING_BALANCE', $1, rule_snapshot_version FROM trading_accounts`,
       [NOW],
     );
     await testDatabase.client.query(
@@ -348,7 +354,7 @@ describe("opening execution persistence against PostgreSQL", () => {
       `INSERT INTO daily_risk_states
          (id, trading_account_id, broker_trading_day, reference_balance, reference_equity,
           daily_reference, daily_floor, reference_source, captured_at, rule_snapshot_version)
-       SELECT gen_random_uuid(), id, '2026-09-06', '100000', '100000', '100000', '95000',
+       SELECT gen_random_uuid(), id, '2026-09-07', '100000', '100000', '100000', '95000',
               'STARTING_BALANCE', $1, rule_snapshot_version
          FROM trading_accounts`,
       [NOW],
@@ -1197,10 +1203,7 @@ describe("opening execution persistence against PostgreSQL", () => {
   });
 
   it("does not apply challenge hedging restrictions to FUNDED accounts", async () => {
-    await testDatabase.client.query(
-      "UPDATE trading_accounts SET purpose = 'FUNDED' WHERE id = $1",
-      [accountId],
-    );
+    await promoteWeeklyTradingFixtureToFunded(testDatabase, accountId, NOW);
     await insertPosition("SELL");
     await expect(
       persistence.persistOpeningExecution(execution(await insertOrder())),

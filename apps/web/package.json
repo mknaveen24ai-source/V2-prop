@@ -14,7 +14,7 @@
     "lint": "eslint src vite.config.ts --max-warnings 0",
     "preview": "vite preview --host 127.0.0.1",
     "start": "vite preview --host 127.0.0.1",
-    "test": "vitest run",
+    "test": "vitest run --maxWorkers=4",
     "typecheck": "tsc -p tsconfig.json --noEmit"
   },
   "dependencies": {

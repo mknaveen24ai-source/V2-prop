@@ -13,7 +13,7 @@ export function assertPaymentAuthorizesPaidOrder(
   if (payment === undefined || payment.status !== "CONFIRMED") {
     throw commerceError("PAYMENT_NOT_CONFIRMED", "A durable CONFIRMED Payment is required");
   }
-  if (payment.purpose !== "CHALLENGE_PURCHASE") {
+  if (payment.purpose !== "CHALLENGE_PURCHASE" && payment.purpose !== "SUBSCRIPTION_PURCHASE") {
     throw commerceError("PAYMENT_PURPOSE_INVALID", "Payment purpose is not CHALLENGE_PURCHASE");
   }
   if (payment.challengeCheckoutId !== checkoutId) {

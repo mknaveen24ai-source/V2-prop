@@ -215,6 +215,50 @@ function emitWithoutWaiting(
 }
 
 describe("Engine market-data lifecycle", () => {
+  it("a duplicate last-price closure signal invalidates trading immediately", async () => {
+    const clock = new MutableClock(),
+      provider = new MockMarketDataProvider();
+    const { marketData } = createMarketData(provider, clock);
+    await marketData.start([]);
+    marketData.reconcile();
+    await emit(provider, clock, "EURUSD");
+    expect(marketData.requireTradableQuote("EURUSD").bid).toBe("1.1");
+    await provider.emitTick({
+      symbol: "EURUSD",
+      rawSymbol: "EURUSD",
+      bid: "1.1",
+      ask: "1.1001",
+      providerTimestamp: clock.now().toISOString(),
+      receivedTimestamp: clock.now().toISOString(),
+      marketState: "CLOSED",
+    });
+    expect(() => marketData.requireTradableQuote("EURUSD")).toThrow(TradableQuoteUnavailableError);
+    await marketData.stop();
+  });
+  it.each(["CLOSED", "SUSPENDED"] as const)(
+    "refuses executable quotes explicitly marked %s by the provider",
+    async (marketState) => {
+      const clock = new MutableClock(),
+        provider = new MockMarketDataProvider();
+      const { marketData } = createMarketData(provider, clock);
+      await marketData.start([]);
+      marketData.reconcile();
+      await provider.emitTick({
+        symbol: "EURUSD",
+        rawSymbol: "EURUSD",
+        bid: "1.1",
+        ask: "1.1001",
+        providerTimestamp: clock.now().toISOString(),
+        receivedTimestamp: clock.now().toISOString(),
+        marketState,
+      });
+      await flushLifecycle();
+      expect(() => marketData.requireTradableQuote("EURUSD")).toThrow(
+        TradableQuoteUnavailableError,
+      );
+      await marketData.stop();
+    },
+  );
   it("requires a fresh safe current-feed quote for the exact requested canonical symbol", async () => {
     const clock = new MutableClock();
     const provider = new MockMarketDataProvider();

@@ -38,6 +38,7 @@ const items = [
   { label: "Traders", path: "/traders", icon: Users },
   { label: "Trading accounts", path: "/accounts", icon: Landmark },
   { label: "Payments", path: "/payment-reviews", icon: WalletCards },
+  { label: "Billing & Friday", path: "/billing", icon: WalletCards },
   { label: "Products", path: "/products", icon: Package },
   { label: "Inventory", path: "/inventory", icon: Boxes },
   { label: "Bundle orders", path: "/bundles", icon: Boxes },

@@ -1,3 +1,4 @@
+import type { WeeklyBillingService } from "../../billing/weekly-billing-service.js";
 import { randomUUID } from "node:crypto";
 import type { JsonObject } from "@propfirm/contracts/api";
 import { withTransaction, type DatabaseClient, type DatabaseTransaction } from "@propfirm/database";
@@ -29,6 +30,8 @@ interface CheckoutRow extends Record<string, unknown> {
 }
 
 interface PaymentRow extends Record<string, unknown> {
+  readonly purpose: string;
+  readonly billing_obligation_id: string | null;
   readonly id: string;
   readonly public_payment_id: string;
   readonly public_checkout_id: string;
@@ -54,15 +57,19 @@ interface EventRow extends Record<string, unknown> {
   readonly payload_hash: string;
   readonly safe_metadata: JsonObject;
   readonly processed_at: Date | null;
+  readonly received_at: Date;
 }
 
 const PAYMENT_SELECT = `
-SELECT p.id,p.public_payment_id,p.challenge_checkout_id,p.user_id,p.asset,p.network,p.status,
+SELECT p.id,p.public_payment_id,p.purpose,p.billing_obligation_id,
+       COALESCE(p.challenge_checkout_id,o.id) AS challenge_checkout_id,p.user_id,p.asset,p.network,p.status,
        p.provider,p.provider_reference,p.provider_status,p.provider_metadata,p.expires_at,
        p.reconciliation_attempt_count,
-       c.public_checkout_id,c.total_final_amount,c.currency
+       COALESCE(c.public_checkout_id,o.id::text) AS public_checkout_id,
+       COALESCE(o.amount,c.total_final_amount) AS total_final_amount, COALESCE(c.currency,'USD') AS currency
   FROM payments p
-  JOIN challenge_checkouts c ON c.id=p.challenge_checkout_id`;
+  LEFT JOIN challenge_checkouts c ON c.id=p.challenge_checkout_id
+  LEFT JOIN billing_obligations o ON o.id=p.billing_obligation_id`;
 
 function stringMetadata(metadata: JsonObject, field: string): string | null {
   const value = metadata[field];
@@ -87,6 +94,8 @@ function paymentRecord(row: PaymentRow): PaymentIntentRecord {
     throw commerceError("PAYMENT_STATE_INVALID", "Payment network is invalid");
   }
   return Object.freeze({
+    purpose: row.purpose,
+    billingObligationId: row.billing_obligation_id,
     id: row.id,
     publicPaymentId: row.public_payment_id,
     publicCheckoutId: row.public_checkout_id,
@@ -127,14 +136,17 @@ function numericOrNull(value: string | null, scale: number): string | null {
 }
 
 export class DrizzlePaymentPersistence implements PaymentPersistencePort {
-  constructor(private readonly database: DatabaseClient) {}
+  constructor(
+    private readonly database: DatabaseClient,
+    private readonly billing?: WeeklyBillingService,
+  ) {}
 
   reservePaymentIntent(input: ReservePaymentIntentInput): Promise<ReservedPaymentIntent> {
     return withTransaction(this.database.pool, async (transaction) => {
       const checkoutResult = await transaction.query<CheckoutRow>(
-        `SELECT id,public_checkout_id,user_id,total_final_amount,currency,status
-           FROM challenge_checkouts
-          WHERE public_checkout_id=$1 AND user_id=$2
+        `SELECT c.id,c.public_checkout_id,c.user_id,c.total_final_amount,c.currency,c.status
+           FROM challenge_checkouts c
+          WHERE c.public_checkout_id=$1 AND c.user_id=$2
           FOR UPDATE`,
         [input.publicCheckoutId, input.userId],
       );
@@ -142,8 +154,13 @@ export class DrizzlePaymentPersistence implements PaymentPersistencePort {
       if (checkout === undefined) {
         throw commerceError("CHALLENGE_CHECKOUT_NOT_FOUND", "Challenge checkout was not found");
       }
+      const weekly = await transaction.query(
+        "SELECT s.id FROM weekly_subscriptions s WHERE s.initial_checkout_id=$1 UNION ALL SELECT p.id FROM challenge_products p JOIN challenge_checkouts c ON c.challenge_product_id=p.id WHERE c.id=$1 AND p.billing_kind='WEEKLY'",
+        [checkout.id],
+      );
+      if (weekly.rowCount) throw new Error("BILLING_PAYMENT_PURPOSE_REQUIRED");
       const prior = await transaction.query<PaymentRow>(
-        `${PAYMENT_SELECT} WHERE p.challenge_checkout_id=$1 AND p.purpose='CHALLENGE_PURCHASE' FOR UPDATE OF p,c`,
+        `${PAYMENT_SELECT} WHERE p.challenge_checkout_id=$1 AND p.purpose='CHALLENGE_PURCHASE' FOR UPDATE OF p`,
         [checkout.id],
       );
       const existing = prior.rows[0];
@@ -177,7 +194,7 @@ export class DrizzlePaymentPersistence implements PaymentPersistencePort {
         ],
       );
       const loaded = await transaction.query<PaymentRow>(
-        `${PAYMENT_SELECT} WHERE p.challenge_checkout_id=$1 AND p.purpose='CHALLENGE_PURCHASE' FOR UPDATE OF p,c`,
+        `${PAYMENT_SELECT} WHERE p.challenge_checkout_id=$1 AND p.purpose='CHALLENGE_PURCHASE' FOR UPDATE OF p`,
         [checkout.id],
       );
       const row = loaded.rows[0];
@@ -189,53 +206,72 @@ export class DrizzlePaymentPersistence implements PaymentPersistencePort {
   }
 
   bindPaymentInvoice(input: BindPaymentInvoiceInput): Promise<PaymentIntentRecord> {
-    return withTransaction(this.database.pool, async (transaction) => {
-      const row = await loadPayment(transaction, input.paymentId, true);
-      if (row.provider !== "PLISIO") {
-        throw commerceError(
-          "PAYMENT_PROVIDER_INVALID",
-          "Only Plisio payments can bind new invoices",
-        );
-      }
-      if (row.provider_reference !== null && row.provider_reference !== input.invoice.id) {
-        throw commerceError("PAYMENT_PROVIDER_BINDING_MISMATCH", "Payment invoice differs");
-      }
-      if (
-        row.public_payment_id !== input.invoice.orderId ||
-        input.invoice.amount === null ||
-        input.invoice.currency !== row.currency ||
-        !decimalFromString(row.total_final_amount).equals(decimalFromString(input.invoice.amount))
-      ) {
-        throw commerceError("PAYMENT_PROVIDER_BINDING_MISMATCH", "Payment invoice differs");
-      }
-      await this.upsertInvoice(transaction, row.id, input.invoice, input.boundAt);
-      const status = nextPaymentStatus(row.status, "AWAITING_PAYMENT");
-      await transaction.query(
-        `UPDATE payments
+    return withTransaction(
+      this.database.pool,
+      async (transaction) => {
+        await this.billing?.lockPaymentAuthority(transaction, input.paymentId);
+        const row = await loadPayment(transaction, input.paymentId, true);
+        if (row.billing_obligation_id && !this.billing)
+          throw new Error("BILLING_FULFILLMENT_REQUIRED");
+        if (
+          input.claimId !== undefined &&
+          (
+            await transaction.query(
+              "SELECT id FROM payments WHERE id=$1 AND reconciliation_claim_id=$2",
+              [row.id, input.claimId],
+            )
+          ).rowCount !== 1
+        )
+          throw new Error("PAYMENT_RECONCILIATION_CLAIM_LOST");
+        if (row.provider !== "PLISIO") {
+          throw commerceError(
+            "PAYMENT_PROVIDER_INVALID",
+            "Only Plisio payments can bind new invoices",
+          );
+        }
+        if (row.provider_reference !== null && row.provider_reference !== input.invoice.id) {
+          throw commerceError("PAYMENT_PROVIDER_BINDING_MISMATCH", "Payment invoice differs");
+        }
+        if (
+          row.public_payment_id !== input.invoice.orderId ||
+          input.invoice.amount === null ||
+          input.invoice.currency !== row.currency ||
+          !decimalFromString(row.total_final_amount).equals(decimalFromString(input.invoice.amount))
+        ) {
+          throw commerceError("PAYMENT_PROVIDER_BINDING_MISMATCH", "Payment invoice differs");
+        }
+        await this.billing?.bindInvoice(transaction, row.id, input.invoice, input.boundAt);
+        await this.upsertInvoice(transaction, row.id, input.invoice, input.boundAt);
+        const status = nextPaymentStatus(row.status, "AWAITING_PAYMENT");
+        await transaction.query(
+          `UPDATE payments
             SET provider_reference=$2,provider_status=$3,status=$4,expires_at=$5,
                 expected_asset_quantity=COALESCE($6,expected_asset_quantity),
                 provider_metadata=provider_metadata || $7::jsonb,last_provider_contact_at=$8,
-                next_reconciliation_at=$9,reconciliation_claim_id=NULL,reconciliation_claimed_at=NULL,
+                next_reconciliation_at=$9,reconciliation_claim_id=CASE WHEN $10::uuid IS NULL THEN NULL ELSE reconciliation_claim_id END,reconciliation_claimed_at=CASE WHEN $10::uuid IS NULL THEN NULL ELSE reconciliation_claimed_at END,
                 updated_at=$8,version=version+1
           WHERE id=$1`,
-        [
-          row.id,
-          input.invoice.id,
-          normalizePlisioStatus(input.invoice.status),
-          status,
-          input.invoice.expiresAt,
-          numericOrNull(input.invoice.cryptoAmount, 18),
-          JSON.stringify({
-            checkoutLink: input.invoice.checkoutLink,
-            invoiceOrderId: input.invoice.orderId,
-            cryptoCurrency: input.invoice.cryptoCurrency,
-          }),
-          input.boundAt,
-          input.nextReconciliationAt,
-        ],
-      );
-      return paymentRecord(await loadPayment(transaction, row.id, false));
-    });
+          [
+            row.id,
+            input.invoice.id,
+            normalizePlisioStatus(input.invoice.status),
+            status,
+            input.invoice.expiresAt,
+            numericOrNull(input.invoice.cryptoAmount, 18),
+            JSON.stringify({
+              checkoutLink: input.invoice.checkoutLink,
+              invoiceOrderId: input.invoice.orderId,
+              cryptoCurrency: input.invoice.cryptoCurrency,
+            }),
+            input.boundAt,
+            input.nextReconciliationAt,
+            input.claimId ?? null,
+          ],
+        );
+        return paymentRecord(await loadPayment(transaction, row.id, false));
+      },
+      { maximumAttempts: 3 },
+    );
   }
 
   async markCreateUnknown(paymentId: string, errorCode: string, at: Date): Promise<void> {
@@ -270,7 +306,7 @@ export class DrizzlePaymentPersistence implements PaymentPersistencePort {
 
   async getPaymentByPublicId(publicPaymentId: string): Promise<PaymentIntentRecord> {
     const result = await this.database.query<PaymentRow>(
-      `${PAYMENT_SELECT} WHERE p.public_payment_id=$1 AND p.purpose='CHALLENGE_PURCHASE'`,
+      `${PAYMENT_SELECT} WHERE p.public_payment_id=$1`,
       [publicPaymentId],
     );
     const row = result.rows[0];
@@ -284,7 +320,7 @@ export class DrizzlePaymentPersistence implements PaymentPersistencePort {
   ): Promise<PaymentIntentRecord | null> {
     const result = await this.database.query<PaymentRow>(
       `${PAYMENT_SELECT}
-        WHERE p.provider='PLISIO' AND p.purpose='CHALLENGE_PURCHASE'
+        WHERE p.provider='PLISIO' AND p.purpose IN ('CHALLENGE_PURCHASE','SUBSCRIPTION_PURCHASE','SUBSCRIPTION_RENEWAL','FUNDED_UNLOCK')
           AND (p.provider_reference=$1 OR p.public_payment_id=$2 OR EXISTS (
             SELECT 1 FROM payment_provider_invoices i
              WHERE i.payment_id=p.id AND i.provider='PLISIO' AND i.provider_transaction_id=$1
@@ -337,7 +373,7 @@ export class DrizzlePaymentPersistence implements PaymentPersistencePort {
         );
       }
       const result = await transaction.query<EventRow>(
-        `SELECT id,payment_id,provider_event_id,payload_hash,safe_metadata,processed_at
+        `SELECT id,payment_id,provider_event_id,payload_hash,safe_metadata,processed_at,received_at
            FROM payment_events WHERE provider='PLISIO' AND provider_event_id=$1 FOR UPDATE`,
         [input.fingerprint],
       );
@@ -356,101 +392,117 @@ export class DrizzlePaymentPersistence implements PaymentPersistencePort {
   }
 
   applyProviderObservation(input: ApplyProviderObservationInput): Promise<AppliedPaymentEvent> {
-    return withTransaction(this.database.pool, async (transaction) => {
-      let event: EventRow | null = null;
-      if (input.eventId !== null) {
-        const eventResult = await transaction.query<EventRow>(
-          `SELECT id,payment_id,provider_event_id,payload_hash,safe_metadata,processed_at
+    return withTransaction(
+      this.database.pool,
+      async (transaction) => {
+        await this.billing?.lockPaymentAuthority(transaction, input.paymentId);
+        let event: EventRow | null = null;
+        if (input.eventId !== null) {
+          const eventResult = await transaction.query<EventRow>(
+            `SELECT id,payment_id,provider_event_id,payload_hash,safe_metadata,processed_at,received_at
              FROM payment_events WHERE id=$1 AND provider='PLISIO' FOR UPDATE`,
-          [input.eventId],
-        );
-        event = eventResult.rows[0] ?? null;
-        if (event === null)
-          throw commerceError("PAYMENT_EVENT_INVALID", "Payment event is missing");
-      }
-      const row = await loadPayment(transaction, input.paymentId, true);
-      if (row.provider !== "PLISIO") {
-        throw commerceError("PAYMENT_PROVIDER_INVALID", "Historical providers are read-only");
-      }
-      if (
-        event?.payment_id !== null &&
-        event?.payment_id !== undefined &&
-        event.payment_id !== row.id
-      ) {
-        throw commerceError("PAYMENT_EVENT_CONFLICT", "Payment event is linked elsewhere");
-      }
-      if (event?.processed_at !== null && event?.processed_at !== undefined) {
-        return Object.freeze({
-          paymentId: row.id,
-          checkoutId: row.challenge_checkout_id,
-          status: row.status,
-          shouldFulfill: false,
-          alreadyProcessed: true,
-        });
-      }
-      const childAllowed =
-        row.provider_reference === null ||
-        row.provider_reference === input.invoice.id ||
-        input.invoice.parentId === row.provider_reference ||
-        input.invoice.switchId === row.provider_reference ||
-        (
-          await transaction.query(
-            `SELECT 1 FROM payment_provider_invoices
+            [input.eventId],
+          );
+          event = eventResult.rows[0] ?? null;
+          if (event === null)
+            throw commerceError("PAYMENT_EVENT_INVALID", "Payment event is missing");
+        }
+        const row = await loadPayment(transaction, input.paymentId, true);
+        if (row.billing_obligation_id && !this.billing)
+          throw new Error("BILLING_FULFILLMENT_REQUIRED");
+        if (row.provider !== "PLISIO") {
+          throw commerceError("PAYMENT_PROVIDER_INVALID", "Historical providers are read-only");
+        }
+        if (
+          event?.payment_id !== null &&
+          event?.payment_id !== undefined &&
+          event.payment_id !== row.id
+        ) {
+          throw commerceError("PAYMENT_EVENT_CONFLICT", "Payment event is linked elsewhere");
+        }
+        if (event?.processed_at !== null && event?.processed_at !== undefined) {
+          return Object.freeze({
+            paymentId: row.id,
+            checkoutId: row.challenge_checkout_id,
+            status: row.status,
+            shouldFulfill: false,
+            alreadyProcessed: true,
+          });
+        }
+        const childAllowed =
+          row.provider_reference === null ||
+          row.provider_reference === input.invoice.id ||
+          input.invoice.parentId === row.provider_reference ||
+          input.invoice.switchId === row.provider_reference ||
+          (
+            await transaction.query(
+              `SELECT 1 FROM payment_provider_invoices
             WHERE payment_id=$1 AND provider='PLISIO' AND provider_transaction_id=$2`,
-            [row.id, input.invoice.id],
-          )
-        ).rowCount === 1;
-      if (!childAllowed) {
-        throw commerceError("PAYMENT_PROVIDER_BINDING_MISMATCH", "Payment invoice family differs");
-      }
-      if (
-        row.public_payment_id !== input.invoice.orderId ||
-        input.invoice.amount === null ||
-        input.invoice.currency !== row.currency ||
-        !decimalFromString(row.total_final_amount).equals(decimalFromString(input.invoice.amount))
-      ) {
-        if (input.targetStatus === "CONFIRMED") {
+              [row.id, input.invoice.id],
+            )
+          ).rowCount === 1;
+        if (!childAllowed) {
           throw commerceError(
-            "PAYMENT_SETTLEMENT_NOT_AUTHORITATIVE",
-            "Completed Plisio payment identity is not authoritative",
+            "PAYMENT_PROVIDER_BINDING_MISMATCH",
+            "Payment invoice family differs",
           );
         }
-      }
-      if (
-        input.targetStatus === "CONFIRMED" &&
-        normalizePlisioStatus(input.invoice.status) !== "completed"
-      ) {
-        throw commerceError(
-          "PAYMENT_SETTLEMENT_NOT_AUTHORITATIVE",
-          "Only a completed Plisio invoice can confirm payment",
+        if (
+          row.public_payment_id !== input.invoice.orderId ||
+          input.invoice.amount === null ||
+          input.invoice.currency !== row.currency ||
+          !decimalFromString(row.total_final_amount).equals(decimalFromString(input.invoice.amount))
+        ) {
+          if (input.targetStatus === "CONFIRMED") {
+            throw commerceError(
+              "PAYMENT_SETTLEMENT_NOT_AUTHORITATIVE",
+              "Completed Plisio payment identity is not authoritative",
+            );
+          }
+        }
+        if (
+          input.targetStatus === "CONFIRMED" &&
+          normalizePlisioStatus(input.invoice.status) !== "completed"
+        ) {
+          throw commerceError(
+            "PAYMENT_SETTLEMENT_NOT_AUTHORITATIVE",
+            "Only a completed Plisio invoice can confirm payment",
+          );
+        }
+        await this.upsertInvoice(transaction, row.id, input.invoice, input.appliedAt);
+        const correction = await this.billing?.observeCorrection(
+          transaction,
+          row.id,
+          input.invoice,
+          input.appliedAt,
         );
-      }
-      await this.upsertInvoice(transaction, row.id, input.invoice, input.appliedAt);
-      const status = nextPaymentStatus(
-        row.status,
-        input.targetStatus,
-        input.authoritativeLateSettlement,
-      );
-      const shouldFulfill =
-        status === "CONFIRMED" && (row.status !== "CONFIRMED" || input.trigger !== "CALLBACK");
-      const expected = numericOrNull(input.invoice.cryptoAmount, 18);
-      const received = numericOrNull(input.invoice.receivedAmount, 18);
-      const providerMetadata = {
-        invoiceOrderId: input.invoice.orderId,
-        checkoutLink: input.invoice.checkoutLink,
-        cryptoCurrency: input.invoice.cryptoCurrency,
-        parentId: input.invoice.parentId,
-        childIds: input.invoice.childIds,
-        switchId: input.invoice.switchId,
-        confirmations: input.invoice.confirmations,
-        ...(input.mismatchReason === null ? {} : { mismatchReason: input.mismatchReason }),
-      };
-      await transaction.query(
-        `UPDATE payments
+        const status = correction
+          ? "MANUAL_REVIEW"
+          : row.billing_obligation_id !== null &&
+              (row.status === "EXPIRED" || row.status === "FAILED") &&
+              input.targetStatus === "CONFIRMED"
+            ? "CONFIRMED"
+            : nextPaymentStatus(row.status, input.targetStatus, input.authoritativeLateSettlement);
+        const shouldFulfill =
+          status === "CONFIRMED" && (row.status !== "CONFIRMED" || input.trigger !== "CALLBACK");
+        const expected = numericOrNull(input.invoice.cryptoAmount, 18);
+        const received = numericOrNull(input.invoice.receivedAmount, 18);
+        const providerMetadata = {
+          invoiceOrderId: input.invoice.orderId,
+          checkoutLink: input.invoice.checkoutLink,
+          cryptoCurrency: input.invoice.cryptoCurrency,
+          parentId: input.invoice.parentId,
+          childIds: input.invoice.childIds,
+          switchId: input.invoice.switchId,
+          confirmations: input.invoice.confirmations,
+          ...(input.mismatchReason === null ? {} : { mismatchReason: input.mismatchReason }),
+        };
+        await transaction.query(
+          `UPDATE payments
             SET provider_reference=COALESCE(provider_reference,$2),provider_status=$3,status=$4,
                 expected_asset_quantity=COALESCE($5,expected_asset_quantity),
                 received_asset_quantity=COALESCE($6,received_asset_quantity),
-                expires_at=COALESCE($7,expires_at),
+                expires_at=CASE WHEN billing_obligation_id IS NULL THEN COALESCE($7,expires_at) ELSE COALESCE(expires_at,$7) END,
                 detected_at=CASE WHEN $4 IN ('DETECTED','CONFIRMING','CONFIRMED') THEN COALESCE(detected_at,$8) ELSE detected_at END,
                 confirmed_at=CASE WHEN $4='CONFIRMED' THEN COALESCE(confirmed_at,$8) ELSE confirmed_at END,
                 reconciled_at=$8,last_provider_contact_at=$8,next_reconciliation_at=$9,
@@ -459,99 +511,109 @@ export class DrizzlePaymentPersistence implements PaymentPersistencePort {
                 manual_review_reason=$12,provider_metadata=provider_metadata || $13::jsonb,
                 updated_at=$8,version=version+1
           WHERE id=$1`,
-        [
-          row.id,
-          input.invoice.parentId ?? input.invoice.id,
-          normalizePlisioStatus(input.invoice.status),
-          status,
-          expected,
-          received,
-          input.invoice.expiresAt,
-          input.appliedAt,
-          input.nextReconciliationAt,
-          input.trigger,
-          input.claimId ?? null,
-          input.mismatchReason,
-          JSON.stringify(providerMetadata),
-        ],
-      );
-      if (event !== null) {
-        await transaction.query(
-          `UPDATE payment_events
+          [
+            row.id,
+            input.invoice.parentId ?? input.invoice.id,
+            normalizePlisioStatus(input.invoice.status),
+            status,
+            expected,
+            received,
+            input.invoice.expiresAt,
+            input.appliedAt,
+            input.nextReconciliationAt,
+            input.trigger,
+            input.claimId ?? null,
+            correction ? "BILLING_PROVIDER_CORRECTION_REVIEW_REQUIRED" : input.mismatchReason,
+            JSON.stringify(providerMetadata),
+          ],
+        );
+        if (event !== null) {
+          await transaction.query(
+            `UPDATE payment_events
               SET payment_id=$2,normalized_status=$3,
                   processed_at=COALESCE(processed_at,$4)
             WHERE id=$1`,
-          [event.id, row.id, status, input.appliedAt],
-        );
-      }
-      await transaction.query(
-        `INSERT INTO payment_reconciliation_attempts
+            [event.id, row.id, status, input.appliedAt],
+          );
+        }
+        await transaction.query(
+          `INSERT INTO payment_reconciliation_attempts
            (id,payment_id,provider,trigger,outcome,provider_status,error_code,safe_metadata,started_at,completed_at)
          VALUES ($1,$2,'PLISIO',$3,'SUCCEEDED',$4,NULL,$5::jsonb,$6,$6)`,
-        [
-          randomUUID(),
-          row.id,
-          input.trigger,
-          normalizePlisioStatus(input.invoice.status),
-          JSON.stringify({ transactionId: input.invoice.id, targetStatus: status }),
-          input.appliedAt,
-        ],
-      );
-      if ((row.status === "EXPIRED" || row.status === "FAILED") && status === "MISMATCH_REVIEW") {
-        await transaction.query(
-          `INSERT INTO security_events
-             (id,principal_type,principal_id,event_type,success,metadata,created_at)
-           VALUES ($1,'TRADER',$2,'PAYMENT_LATE_MOVED_TO_REVIEW',true,$3::jsonb,$4)`,
           [
             randomUUID(),
-            row.user_id,
-            JSON.stringify({
-              paymentId: row.public_payment_id,
-              oldStatus: row.status,
-              newStatus: "MISMATCH_REVIEW",
-              reason: input.mismatchReason,
-            }),
+            row.id,
+            input.trigger,
+            normalizePlisioStatus(input.invoice.status),
+            JSON.stringify({ transactionId: input.invoice.id, targetStatus: status }),
             input.appliedAt,
           ],
         );
-      }
-      if (shouldFulfill) {
-        if (input.fulfill === undefined) {
-          throw commerceError(
-            "PAYMENT_FULFILLMENT_REQUIRED",
-            "Confirmed payment requires transaction-bound fulfillment",
+        if ((row.status === "EXPIRED" || row.status === "FAILED") && status === "MISMATCH_REVIEW") {
+          await transaction.query(
+            `INSERT INTO security_events
+             (id,principal_type,principal_id,event_type,success,metadata,created_at)
+           VALUES ($1,'TRADER',$2,'PAYMENT_LATE_MOVED_TO_REVIEW',true,$3::jsonb,$4)`,
+            [
+              randomUUID(),
+              row.user_id,
+              JSON.stringify({
+                paymentId: row.public_payment_id,
+                oldStatus: row.status,
+                newStatus: "MISMATCH_REVIEW",
+                reason: input.mismatchReason,
+              }),
+              input.appliedAt,
+            ],
           );
         }
-        await input.fulfill(
-          paymentSettlementTransactionForDatabaseTransaction(transaction),
-          row.challenge_checkout_id,
-          row.id,
-        );
-      }
-      if (input.claimId !== undefined) {
-        const released = await transaction.query(
-          `UPDATE payments
+        if (shouldFulfill) {
+          if (input.fulfill === undefined) {
+            throw commerceError(
+              "PAYMENT_FULFILLMENT_REQUIRED",
+              "Confirmed payment requires transaction-bound fulfillment",
+            );
+          }
+          if (row.billing_obligation_id)
+            await input.fulfill(
+              paymentSettlementTransactionForDatabaseTransaction(transaction),
+              row.challenge_checkout_id,
+              row.id,
+              event?.received_at ?? input.appliedAt,
+            );
+          else
+            await input.fulfill(
+              paymentSettlementTransactionForDatabaseTransaction(transaction),
+              row.challenge_checkout_id,
+              row.id,
+            );
+        }
+        if (input.claimId !== undefined) {
+          const released = await transaction.query(
+            `UPDATE payments
               SET reconciliation_claim_id=NULL,reconciliation_claimed_at=NULL,
                   reconciliation_attempt_count=reconciliation_attempt_count+1,
                   updated_at=$3,version=version+1
             WHERE id=$1 AND provider='PLISIO' AND reconciliation_claim_id=$2`,
-          [row.id, input.claimId, input.appliedAt],
-        );
-        if (released.rowCount !== 1) {
-          throw commerceError(
-            "PAYMENT_RECONCILIATION_CLAIM_LOST",
-            "Payment claim is no longer authoritative",
+            [row.id, input.claimId, input.appliedAt],
           );
+          if (released.rowCount !== 1) {
+            throw commerceError(
+              "PAYMENT_RECONCILIATION_CLAIM_LOST",
+              "Payment claim is no longer authoritative",
+            );
+          }
         }
-      }
-      return Object.freeze({
-        paymentId: row.id,
-        checkoutId: row.challenge_checkout_id,
-        status,
-        shouldFulfill,
-        alreadyProcessed: false,
-      });
-    });
+        return Object.freeze({
+          paymentId: row.id,
+          checkoutId: row.challenge_checkout_id,
+          status,
+          shouldFulfill,
+          alreadyProcessed: false,
+        });
+      },
+      { maximumAttempts: 3 },
+    );
   }
 
   async markDeliveryProcessed(eventId: string, processedAt: Date): Promise<void> {
@@ -590,14 +652,15 @@ export class DrizzlePaymentPersistence implements PaymentPersistencePort {
       const candidates = await transaction.query<{ id: string } & Record<string, unknown>>(
         `SELECT p.id
            FROM payments p
-           JOIN challenge_checkouts c ON c.id=p.challenge_checkout_id
+           LEFT JOIN challenge_checkouts c ON c.id=p.challenge_checkout_id
+           LEFT JOIN billing_obligations o ON o.id=p.billing_obligation_id
           WHERE p.provider='PLISIO'
             AND p.reconciliation_attempt_count < $4
             AND (p.reconciliation_claim_id IS NULL OR p.reconciliation_claimed_at < $2)
             AND (
               (p.status IN ('CREATED','CREATE_UNKNOWN','AWAITING_PAYMENT','DETECTED','CONFIRMING')
                 AND COALESCE(p.next_reconciliation_at,p.updated_at) <= $1)
-              OR (p.status='CONFIRMED' AND c.status <> 'COMPLETED')
+              OR (p.status='CONFIRMED' AND (c.status <> 'COMPLETED' OR o.state='DUE'))
             )
           ORDER BY COALESCE(p.next_reconciliation_at,p.updated_at),p.id
           FOR UPDATE OF p SKIP LOCKED
@@ -666,11 +729,11 @@ export class DrizzlePaymentPersistence implements PaymentPersistencePort {
         updated_at: Date;
       } & Record<string, unknown>
     >(
-      `SELECT p.public_payment_id,c.public_checkout_id,p.user_id,p.provider,p.provider_reference,
+      `SELECT p.public_payment_id,COALESCE(c.public_checkout_id,o.id::text) AS public_checkout_id,p.user_id,p.provider,p.provider_reference,
               p.provider_status,p.status,p.asset,p.network,p.expected_asset_quantity,
-              p.received_asset_quantity,c.total_final_amount,c.currency,p.manual_review_reason,
+              p.received_asset_quantity,COALESCE(o.amount,c.total_final_amount) AS total_final_amount,COALESCE(c.currency,'USD') AS currency,p.manual_review_reason,
               p.created_at,p.updated_at
-         FROM payments p JOIN challenge_checkouts c ON c.id=p.challenge_checkout_id
+         FROM payments p LEFT JOIN challenge_checkouts c ON c.id=p.challenge_checkout_id LEFT JOIN billing_obligations o ON o.id=p.billing_obligation_id
         WHERE ($1::text IS NULL OR p.provider=$1)
           AND ($2::text IS NULL OR p.status=$2)
           AND ($3::text IS NULL OR p.public_payment_id ILIKE '%' || $3 || '%'
@@ -740,13 +803,13 @@ export class DrizzlePaymentPersistence implements PaymentPersistencePort {
           updated_at: Date;
         } & Record<string, unknown>
       >(
-        `SELECT p.id,p.public_payment_id,c.public_checkout_id,p.user_id,p.provider,p.provider_reference,
+        `SELECT p.id,p.public_payment_id,COALESCE(c.public_checkout_id,o.id::text) AS public_checkout_id,p.user_id,p.provider,p.provider_reference,
                 p.provider_status,p.status,p.asset,p.network,p.expected_asset_quantity,
-                p.received_asset_quantity,c.total_final_amount,c.currency,p.manual_review_reason,
+                p.received_asset_quantity,COALESCE(o.amount,c.total_final_amount) AS total_final_amount,COALESCE(c.currency,'USD') AS currency,p.manual_review_reason,
                 c.status AS checkout_status,
                 p.created_at,p.updated_at
-           FROM payments p JOIN challenge_checkouts c ON c.id=p.challenge_checkout_id
-          WHERE p.public_payment_id=$1 FOR SHARE OF p,c`,
+           FROM payments p LEFT JOIN challenge_checkouts c ON c.id=p.challenge_checkout_id LEFT JOIN billing_obligations o ON o.id=p.billing_obligation_id
+          WHERE p.public_payment_id=$1 FOR SHARE OF p`,
         [publicPaymentId],
       );
       const row = payment.rows[0];

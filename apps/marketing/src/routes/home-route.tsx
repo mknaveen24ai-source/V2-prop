@@ -214,7 +214,7 @@ export function HomeRoute() {
         <div className="container">
           <div className="section-heading">
             <div>
-              <p className="section-label">Six evaluation sizes</p>
+              <p className="section-label">Five evaluation sizes</p>
               <h2>
                 Find your
                 <br />

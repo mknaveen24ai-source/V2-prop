@@ -47,5 +47,8 @@ export function mapBiQuoteTick(
     providerId: "biquote",
     feedInstanceId,
     rawSymbol: parsed.data.symbol,
+    ...(parsed.data.marketState
+      ? { marketState: parsed.data.marketState.toUpperCase() as "OPEN" | "CLOSED" | "SUSPENDED" }
+      : {}),
   });
 }

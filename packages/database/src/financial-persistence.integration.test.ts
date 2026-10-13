@@ -409,7 +409,7 @@ describe("PostgreSQL Day 13 financial persistence closure", () => {
     );
   }
 
-  it("retains exactly 12 Day 13 tables within 118 application tables and 37 migrations", async () => {
+  it("retains exactly 12 Day 13 tables within 123 application tables and 38 migrations", async () => {
     const dayTables = await testDatabase.client.query<{ table_name: string }>(
       `SELECT table_name FROM information_schema.tables
         WHERE table_schema = 'public' AND table_name = ANY($1::text[])
@@ -439,8 +439,8 @@ describe("PostgreSQL Day 13 financial persistence closure", () => {
     );
 
     expect(dayTables.rows.map((row) => row.table_name)).toEqual(DAY_13_TABLES);
-    expect(allTables.rows[0]?.count).toBe("118");
-    expect(migrations.rows[0]?.count).toBe("37");
+    expect(allTables.rows[0]?.count).toBe("127");
+    expect(migrations.rows[0]?.count).toBe("40");
     expect(excluded.rows).toHaveLength(0);
   });
 
@@ -488,6 +488,7 @@ describe("PostgreSQL Day 13 financial persistence closure", () => {
       "reconciliation_claim_id",
       "reconciliation_claimed_at",
       "manual_review_reason",
+      "billing_obligation_id",
     ]);
     expect(
       columns.rows
@@ -1196,7 +1197,7 @@ describe("PostgreSQL Day 13 financial persistence closure", () => {
     ).rejects.toMatchObject({ code: "23505" });
   });
 
-  it("has exactly the 25 current NO ACTION foreign keys", async () => {
+  it("has exactly the 26 current NO ACTION foreign keys", async () => {
     const foreignKeys = await testDatabase.client.query<{
       child_column: string;
       child_table: string;
@@ -1240,6 +1241,7 @@ describe("PostgreSQL Day 13 financial persistence closure", () => {
       "payment_events.payment_id->payments.id",
       "payment_mismatch_reviews.admin_id->admin_identities.id",
       "payment_mismatch_reviews.payment_id->payments.id",
+      "payments.billing_obligation_id->billing_obligations.id",
       "payments.challenge_checkout_id->challenge_checkouts.id",
       "payments.challenge_reset_order_id->challenge_reset_orders.id",
       "payments.funded_reset_id->funded_resets.id",
@@ -1255,13 +1257,13 @@ describe("PostgreSQL Day 13 financial persistence closure", () => {
       "refunds.admin_id->admin_identities.id",
       "refunds.payment_id->payments.id",
     ]);
-    expect(foreignKeys.rows).toHaveLength(25);
+    expect(foreignKeys.rows).toHaveLength(26);
     expect(
       foreignKeys.rows.every((row) => row.delete_action === "a" && row.update_action === "a"),
     ).toBe(true);
   });
 
-  it("has exactly the 51 current physical BTREE indexes with exact key ordering", async () => {
+  it("has exactly the 52 current physical BTREE indexes with exact key ordering", async () => {
     const indexes = await testDatabase.client.query<{
       columns: string[];
       expressions: string | null;
@@ -1330,6 +1332,7 @@ describe("PostgreSQL Day 13 financial persistence closure", () => {
         "payments.UNIQUE:provider,provider_reference",
         "payments.UNIQUE:public_payment_id",
         "payments.payments_funded_reset_idx:funded_reset_id",
+        "payments.UNIQUE:billing_obligation_id",
         "payments.payments_reconciliation_due_idx:next_reconciliation_at,status",
         "payments.payments_status_created_idx:status,created_at",
         "payments.payments_user_created_idx:user_id,created_at DESC",
@@ -1357,12 +1360,13 @@ describe("PostgreSQL Day 13 financial persistence closure", () => {
         "refunds.refunds_payment_created_idx:payment_id,created_at DESC",
       ].sort(),
     );
-    expect(indexes.rows).toHaveLength(51);
+    expect(indexes.rows).toHaveLength(52);
     expect(indexes.rows.every((row) => row.method === "btree" && row.expressions === null)).toBe(
       true,
     );
     const partialIndexes = indexes.rows.filter((row) => row.predicate !== null);
     expect(partialIndexes.map((row) => row.index_name).sort()).toEqual([
+      "payments_billing_obligation_unique",
       "payments_challenge_checkout_unique",
       "payments_challenge_reset_order_unique",
       "payments_provider_reference_unique",

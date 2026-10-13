@@ -25,6 +25,16 @@ export class ProtectionModificationError extends Error {
     super(message);
   }
 }
+export function protectionIncreasesRisk(
+  position: { side: "BUY" | "SELL"; stop_loss: string | null },
+  stopLoss: string | null | undefined,
+): boolean {
+  if (stopLoss === undefined || position.stop_loss === null) return false;
+  if (stopLoss === null) return true;
+  return position.side === "BUY"
+    ? decimalFromString(stopLoss).lessThan(position.stop_loss)
+    : decimalFromString(stopLoss).greaterThan(position.stop_loss);
+}
 export function validateProtectionLevels(
   symbol: string,
   side: "BUY" | "SELL",

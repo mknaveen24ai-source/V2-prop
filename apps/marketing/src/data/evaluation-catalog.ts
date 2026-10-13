@@ -1,3 +1,4 @@
+import weeklyProducts from "./weekly-products.json";
 /**
  * Public display fixtures only. No eligibility, pricing or risk calculations.
  * Reviewed at e75ff64 against docs/44-PIPZORA-LABS-PRODUCT-CONTRACT.md,
@@ -15,12 +16,5 @@ export const evaluationCatalog = {
     { label: "Maximum drawdown", value: "4% trailing", description: "No trailing lock" },
     { label: "Consistency", value: "35%", description: "Inclusive completion gate" },
   ],
-  tiers: [
-    { accountSize: "5000", displaySize: "$5,000" },
-    { accountSize: "10000", displaySize: "$10,000" },
-    { accountSize: "25000", displaySize: "$25,000" },
-    { accountSize: "50000", displaySize: "$50,000" },
-    { accountSize: "100000", displaySize: "$100,000" },
-    { accountSize: "200000", displaySize: "$200,000" },
-  ],
+  tiers: weeklyProducts,
 } as const;

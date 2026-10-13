@@ -1,3 +1,7 @@
+import {
+  promoteWeeklyTradingFixtureToFunded,
+  seedWeeklyTradingFixture,
+} from "@propfirm/database/test-utils";
 import { setDatabaseRiskClock } from "@propfirm/database/test-utils";
 import { queryBalanceFixture } from "@propfirm/database/test-utils";
 import { randomUUID } from "node:crypto";
@@ -26,7 +30,7 @@ import { PostgresOrderPersistence } from "./postgres-order-persistence.js";
 const migrationsFolder = fileURLToPath(
   new URL("../../../../../../packages/database/src/migrations", import.meta.url),
 );
-const NOW = new Date("2026-09-05T12:00:00.000Z");
+const NOW = new Date("2026-09-07T12:00:00.000Z");
 
 class FixedClock implements Clock {
   #now = new Date(NOW);
@@ -279,7 +283,7 @@ describe("Day 31 order persistence against PostgreSQL", () => {
         `INSERT INTO daily_risk_states
            (id, trading_account_id, broker_trading_day, reference_balance, reference_equity,
             daily_reference, daily_floor, reference_source, captured_at, rule_snapshot_version)
-         VALUES ($1, $2, '2026-09-05', '100000', '100000', '100000', '95000',
+         VALUES ($1, $2, '2026-09-07', '100000', '100000', '100000', '95000',
                  'STARTING_BALANCE', $3, 1)`,
         [randomUUID(), id, NOW],
       );
@@ -291,6 +295,8 @@ describe("Day 31 order persistence against PostgreSQL", () => {
         [id, NOW],
       );
     }
+    await seedWeeklyTradingFixture(testDatabase, accountId, NOW);
+    await seedWeeklyTradingFixture(testDatabase, secondAccountId, NOW);
   });
 
   afterAll(async () => {
@@ -1030,7 +1036,7 @@ describe("Day 31 order persistence against PostgreSQL", () => {
       [ids.otherAccount, secondAccountId, randomUUID(), NOW],
     );
 
-    const cancelledAt = new Date("2026-09-05T12:01:00.000Z");
+    const cancelledAt = new Date("2026-09-07T12:01:00.000Z");
     const persistence = new PostgresOrderPersistence(testDatabase.client);
     await expect(
       persistence.cancelOutstandingForTerminalBreach(accountId, cancelledAt),
@@ -1066,6 +1072,13 @@ describe("Day 31 order persistence against PostgreSQL", () => {
     );
   });
   async function activeChallengeAttempt() {
+    const existing = (
+      await testDatabase.client.query<{ id: string }>(
+        "UPDATE challenge_phase_attempts SET status='ACTIVE' WHERE trading_account_id=$1 RETURNING id",
+        [accountId],
+      )
+    ).rows[0];
+    if (existing) return existing.id;
     const owner = await testDatabase.client.query<{ user_id: string }>(
       "SELECT user_id FROM trading_accounts WHERE id=$1",
       [accountId],
@@ -1211,10 +1224,13 @@ describe("Day 31 order persistence against PostgreSQL", () => {
   it.each(["FUNDED", "COMPETITION"])(
     "P0-004C preserves %s cancellation without a challenge event",
     async (purpose) => {
-      await testDatabase.client.query("UPDATE trading_accounts SET purpose=$2 WHERE id=$1", [
-        accountId,
-        purpose,
-      ]);
+      if (purpose === "FUNDED")
+        await promoteWeeklyTradingFixtureToFunded(testDatabase, accountId, NOW);
+      else
+        await testDatabase.client.query("UPDATE trading_accounts SET purpose=$2 WHERE id=$1", [
+          accountId,
+          purpose,
+        ]);
       const pending = await pendingOrder();
       await expect(
         new PostgresOrderPersistence(testDatabase.client).cancelPending(accountId, pending.id, NOW),

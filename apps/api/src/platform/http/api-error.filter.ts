@@ -23,6 +23,11 @@ const PUBLIC_CODE_PREFIXES = [
   "AUTH_",
   "AUTHENTICATION_",
   "BREAK_GLASS_",
+  "BILLING_",
+  "MARKET_",
+  "FRIDAY_",
+  "SUBSCRIPTION_",
+  "WEEKLY_",
   "CHALLENGE_",
   "CHECKOUT_",
   "COMPETITION_",
@@ -131,6 +136,13 @@ function statusForCode(code: string): number {
   ) {
     return HttpStatus.UNAUTHORIZED;
   }
+  if (
+    code.startsWith("MARKET_") ||
+    code === "FRIDAY_CUTOFF" ||
+    code === "TRADING_WEEKEND_CLOSED" ||
+    code === "BILLING_NOT_ENTITLED"
+  )
+    return HttpStatus.CONFLICT;
   if (code.includes("TOKEN_INVALID")) return HttpStatus.BAD_REQUEST;
   return HttpStatus.CONFLICT;
 }

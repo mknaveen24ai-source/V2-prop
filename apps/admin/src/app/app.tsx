@@ -33,6 +33,7 @@ import { CompetitionDetailRoute } from "../routes/competition-detail-route";
 import { AnalyticsRoute } from "../routes/analytics-route";
 import { AnalyticsMetricRoute } from "../routes/analytics-metric-route";
 import { SystemHealthRoute } from "../routes/system-health-route";
+import { BillingRoute } from "../routes/billing-route";
 import { AccountsRoute } from "../routes/accounts-route";
 import { AccountDetailRoute } from "../routes/account-detail-route";
 
@@ -87,6 +88,7 @@ export function App() {
         <Route path="/payment-reviews" element={<PaymentReviewsRoute />} />
         <Route path="/payment-reviews/:paymentId" element={<PaymentDetailRoute />} />
         <Route path="/security" element={<SecurityRoute />} />
+        <Route path="/billing" element={<BillingRoute />} />
         <Route path="/products" element={<ProductsRoute />} />
         <Route path="/inventory" element={<InventoryRoute />} />
         <Route path="/challenge-reviews" element={<ChallengeReviewsQueueRoute />} />

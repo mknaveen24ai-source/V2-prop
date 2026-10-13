@@ -1,3 +1,10 @@
+import { BillingReadService } from "../billing/billing-read-service.js";
+import { BillingViewsController } from "../billing/billing-views.controller.js";
+import { AdminBillingController } from "../billing/admin-billing.controller.js";
+import { WeeklyBillingCalendar } from "@propfirm/shared/time";
+import { WeeklyBillingService } from "../billing/weekly-billing-service.js";
+import { InitiateBillingPayment } from "../billing/initiate-billing-payment.js";
+import { BillingApiController } from "../billing/billing-api.controller.js";
 import { randomUUID } from "node:crypto";
 import { Module } from "@nestjs/common";
 import { loadApiConfig } from "@propfirm/config/server";
@@ -66,6 +73,9 @@ function challengeCreation(clients: RuntimeClients) {
   imports: [AuthModule],
   controllers: [
     CommerceApiController,
+    BillingApiController,
+    BillingViewsController,
+    AdminBillingController,
     AdminInventoryApiController,
     AdminProductApiController,
     AdminBundleApiController,
@@ -75,7 +85,44 @@ function challengeCreation(clients: RuntimeClients) {
     InternalPaymentReconciliationController,
   ],
   providers: [
+    {
+      provide: BillingReadService,
+      inject: [RuntimeClients, WeeklyBillingService],
+      useFactory: (clients: RuntimeClients, billing: WeeklyBillingService) =>
+        new BillingReadService(clients.database, billing),
+    },
     ChallengeInventoryReservationReaper,
+    {
+      provide: CreateChallengeOrderUseCase,
+      inject: [RuntimeClients],
+      useFactory: (clients: RuntimeClients) =>
+        new CreateChallengeOrderUseCase(
+          new DrizzleCommercePersistence(clients.database),
+          challengeCreation(clients),
+          new DrizzleActiveChallengeRuleResolver(clients.database),
+          new SystemClock(),
+          { generate: randomUUID },
+        ),
+    },
+    {
+      provide: WeeklyBillingService,
+      inject: [RuntimeClients, CreateChallengeOrderUseCase],
+      useFactory: (clients: RuntimeClients, orders: CreateChallengeOrderUseCase) =>
+        new WeeklyBillingService(
+          clients.database,
+          new WeeklyBillingCalendar(new SystemClock()),
+          orders,
+        ),
+    },
+    {
+      provide: InitiateBillingPayment,
+      inject: [WeeklyBillingService, PAYMENT_PERSISTENCE, PAYMENT_PROVIDER],
+      useFactory: (
+        billing: WeeklyBillingService,
+        persistence: PaymentPersistencePort,
+        provider: PaymentProvider,
+      ) => new InitiateBillingPayment(billing, persistence, provider),
+    },
     {
       provide: DrizzleInventoryAdministration,
       inject: [RuntimeClients],
@@ -96,7 +143,7 @@ function challengeCreation(clients: RuntimeClients) {
       useFactory: (): PaymentProvider => {
         const config = loadApiConfig();
         if (config.payment.provider === "mock") {
-          return new MockPaymentProvider();
+          return new MockPaymentProvider({ clock: new SystemClock() });
         }
         const {
           baseUrl,
@@ -134,9 +181,11 @@ function challengeCreation(clients: RuntimeClients) {
     },
     {
       provide: PAYMENT_PERSISTENCE,
-      inject: [RuntimeClients],
-      useFactory: (clients: RuntimeClients): PaymentPersistencePort =>
-        new DrizzlePaymentPersistence(clients.database),
+      inject: [RuntimeClients, WeeklyBillingService],
+      useFactory: (
+        clients: RuntimeClients,
+        billing: WeeklyBillingService,
+      ): PaymentPersistencePort => new DrizzlePaymentPersistence(clients.database, billing),
     },
     {
       provide: FulfillPaidChallengeOrderUseCase,
@@ -156,12 +205,19 @@ function challengeCreation(clients: RuntimeClients) {
     },
     {
       provide: PaymentSettlementService,
-      inject: [PAYMENT_PERSISTENCE, FulfillPaidChallengeOrderUseCase, PAYMENT_POLICY],
+      inject: [
+        PAYMENT_PERSISTENCE,
+        FulfillPaidChallengeOrderUseCase,
+        PAYMENT_POLICY,
+        WeeklyBillingService,
+      ],
       useFactory: (
         persistence: PaymentPersistencePort,
         fulfillment: FulfillPaidChallengeOrderUseCase,
         policy: PaymentPolicy,
-      ) => new PaymentSettlementService(persistence, fulfillment, policy, new SystemClock()),
+        billing: WeeklyBillingService,
+      ) =>
+        new PaymentSettlementService(persistence, fulfillment, policy, new SystemClock(), billing),
     },
     {
       provide: ReconcilePaymentsUseCase,
@@ -234,22 +290,13 @@ function challengeCreation(clients: RuntimeClients) {
     },
     {
       provide: CommerceApiUseCases,
-      inject: [RuntimeClients],
-      useFactory: (clients: RuntimeClients) => {
-        const createChallenge = challengeCreation(clients);
-        const rules = new DrizzleActiveChallengeRuleResolver(clients.database);
-        return new CommerceApiUseCases(
+      inject: [RuntimeClients, CreateChallengeOrderUseCase],
+      useFactory: (clients: RuntimeClients, orders: CreateChallengeOrderUseCase) =>
+        new CommerceApiUseCases(
           new DrizzleCommerceReadPersistence(clients.database),
-          new CreateChallengeOrderUseCase(
-            new DrizzleCommercePersistence(clients.database),
-            createChallenge,
-            rules,
-            new SystemClock(),
-            { generate: randomUUID },
-          ),
-          rules,
-        );
-      },
+          orders,
+          new DrizzleActiveChallengeRuleResolver(clients.database),
+        ),
     },
   ],
 })

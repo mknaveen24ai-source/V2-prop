@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { decimalFromString, decimalToString } from "@propfirm/shared/decimal";
+import { TradableQuoteUnavailableError } from "../../market-data/application/index.js";
 import type { EngineMarketData } from "../../market-data/application/index.js";
 import type { EngineRuntime } from "../../runtime/application/index.js";
 import type { LiveRiskService } from "../../risk/application/live-risk-service.js";
@@ -23,6 +24,7 @@ export interface ClosePositionCommand {
     | "TAKE_PROFIT"
     | "NEWS_WINDOW"
     | "BREACH_LIQUIDATION"
+    | "FRIDAY_SESSION_CLOSE"
     | "COMPETITION_END";
   readonly occurredAt?: Date;
 }
@@ -148,7 +150,12 @@ export class PositionCloseService {
         }
         if (command.reason !== "BREACH_LIQUIDATION")
           await this.liveRisk.ensureDailyRiskForSettlement(initialAccount, executedAt);
+        const quoteValidUntil = this.marketData.quoteExpiresAt?.(quote);
         const settled = await this.persistence.close({
+          ...(quoteValidUntil ? { quoteValidUntil } : {}),
+          validateQuote: () => {
+            this.marketData.requireTradableQuote(position.symbol);
+          },
           accountId: command.accountId,
           positionId: position.id,
           clientCommandId: command.clientCommandId,
@@ -175,6 +182,8 @@ export class PositionCloseService {
         return settled;
       } catch (error: unknown) {
         if (error instanceof PositionCloseError) throw error;
+        if (error instanceof TradableQuoteUnavailableError)
+          throw new PositionCloseError("FEED_UNAVAILABLE", "Executable quote is unavailable");
         if (error instanceof PositionClosePersistenceError) {
           throw new PositionCloseError(error.code, error.message, { cause: error });
         }

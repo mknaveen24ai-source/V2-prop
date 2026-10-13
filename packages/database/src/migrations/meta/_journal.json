@@ -260,6 +260,27 @@
       "when": 1791854862134,
       "tag": "0036_authoritative_utc_risk_fencing",
       "breakpoints": true
+    },
+    {
+      "idx": 37,
+      "version": "7",
+      "when": 1791878021159,
+      "tag": "0037_weekly_subscriptions",
+      "breakpoints": true
+    },
+    {
+      "idx": 38,
+      "version": "7",
+      "when": 1791897542243,
+      "tag": "0038_market_sessions_friday_closure",
+      "breakpoints": true
+    },
+    {
+      "idx": 39,
+      "version": "7",
+      "when": 1791900641587,
+      "tag": "0039_billing_worker_observability",
+      "breakpoints": true
     }
   ]
 }

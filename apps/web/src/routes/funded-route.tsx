@@ -91,6 +91,9 @@ export function FundedRoute() {
   return (
     <CommerceShell sectionLabel="Universal Funded accounts">
       <ContentContainer className="flex flex-col gap-6 py-6 sm:gap-8 sm:py-8">
+        <Link className="underline" to="/app/subscriptions">
+          Review weekly billing and funded unlocking
+        </Link>
         <PageHeader
           title="Universal Funded"
           description="Static risk, inactivity, and rolling payout data come directly from account authority."

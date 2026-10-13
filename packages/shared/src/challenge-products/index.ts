@@ -1,7 +1,6 @@
 import { decimalFromString } from "../decimal/index.js";
 
 export const PIPZORA_ACCOUNT_SIZES = [
-  "5000.00000000",
   "10000.00000000",
   "25000.00000000",
   "50000.00000000",
@@ -9,13 +8,29 @@ export const PIPZORA_ACCOUNT_SIZES = [
   "200000.00000000",
 ] as const;
 export const PIPZORA_PRICES = {
-  "5000.00000000": "10.00000000",
-  "10000.00000000": "20.00000000",
-  "25000.00000000": "50.00000000",
-  "50000.00000000": "100.00000000",
-  "100000.00000000": "200.00000000",
-  "200000.00000000": "400.00000000",
+  "10000.00000000": "9.00000000",
+  "25000.00000000": "19.00000000",
+  "50000.00000000": "29.00000000",
+  "100000.00000000": "49.00000000",
+  "200000.00000000": "99.00000000",
 } as const;
+export function weeklyProduct(accountSize: string, modelId = "PIPZORA_ONE_STEP") {
+  const parsed = decimalFromString(accountSize);
+  const size = parsed.toFixed(8);
+  if (!parsed.equals(size)) throw new Error("WEEKLY_PRODUCT_NOT_SALEABLE");
+  if (
+    modelId !== "PIPZORA_ONE_STEP" ||
+    !PIPZORA_ACCOUNT_SIZES.includes(size as PipzoraAccountSize)
+  ) {
+    throw new Error("WEEKLY_PRODUCT_NOT_SALEABLE");
+  }
+  const weeklyFee = PIPZORA_PRICES[size as PipzoraAccountSize];
+  return Object.freeze({
+    accountSize: size,
+    weeklyFee,
+    unlockFee: decimalFromString(weeklyFee).times(3).toFixed(8),
+  });
+}
 export const PIPZORA_MODEL_IDS = ["PIPZORA_ONE_STEP"] as const;
 export type PipzoraModelId = (typeof PIPZORA_MODEL_IDS)[number];
 export type PipzoraAccountSize = (typeof PIPZORA_ACCOUNT_SIZES)[number];

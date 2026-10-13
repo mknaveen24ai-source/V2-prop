@@ -11,12 +11,20 @@ import {
   uniqueIndex,
   uuid,
 } from "drizzle-orm/pg-core";
+import { billingObligations } from "../billing/subscriptions.js";
 import { fundedResets } from "../funded/funded-resets.js";
 import { users } from "../identity/users.js";
 import { challengeCheckouts } from "./challenge-checkouts.js";
 import { challengeResetOrders } from "./challenge-reset-orders.js";
 
-export const PAYMENT_PURPOSES = ["CHALLENGE_PURCHASE", "CHALLENGE_RESET", "FUNDED_RESET"] as const;
+export const PAYMENT_PURPOSES = [
+  "CHALLENGE_PURCHASE",
+  "CHALLENGE_RESET",
+  "FUNDED_RESET",
+  "SUBSCRIPTION_PURCHASE",
+  "SUBSCRIPTION_RENEWAL",
+  "FUNDED_UNLOCK",
+] as const;
 export const PAYMENT_ASSETS = ["CRYPTO", "BTC", "USDT"] as const;
 export const PAYMENT_STATUSES = [
   "CREATED",
@@ -58,6 +66,7 @@ export const payments = pgTable(
       onDelete: "no action",
       onUpdate: "no action",
     }),
+    billingObligationId: uuid("billing_obligation_id").references(() => billingObligations.id),
     asset: text("asset").$type<PaymentAsset>().notNull(),
     network: text("network"),
     expectedAssetQuantity: numeric("expected_asset_quantity", {
@@ -108,11 +117,14 @@ export const payments = pgTable(
     uniqueIndex("payments_challenge_reset_order_unique")
       .on(table.challengeResetOrderId)
       .where(sql`${table.purpose} = 'CHALLENGE_RESET'`),
+    uniqueIndex("payments_billing_obligation_unique")
+      .on(table.billingObligationId)
+      .where(sql`${table.billingObligationId} IS NOT NULL`),
     index("payments_funded_reset_idx").on(table.fundedResetId),
     check("payments_asset_check", sql`${table.asset} IN ('CRYPTO', 'BTC', 'USDT')`),
     check(
       "payments_purpose_check",
-      sql`${table.purpose} IN ('CHALLENGE_PURCHASE', 'CHALLENGE_RESET', 'FUNDED_RESET')`,
+      sql`${table.purpose} IN ('CHALLENGE_PURCHASE', 'CHALLENGE_RESET', 'FUNDED_RESET', 'SUBSCRIPTION_PURCHASE', 'SUBSCRIPTION_RENEWAL', 'FUNDED_UNLOCK')`,
     ),
     check(
       "payments_status_check",
@@ -137,7 +149,7 @@ export const payments = pgTable(
     ),
     check(
       "payments_purpose_relation_check",
-      sql`(${table.purpose} = 'CHALLENGE_PURCHASE' AND ${table.challengeCheckoutId} IS NOT NULL AND ${table.challengeResetOrderId} IS NULL AND ${table.fundedResetId} IS NULL) OR (${table.purpose} = 'CHALLENGE_RESET' AND ${table.challengeCheckoutId} IS NULL AND ${table.challengeResetOrderId} IS NOT NULL AND ${table.fundedResetId} IS NULL) OR (${table.purpose} = 'FUNDED_RESET' AND ${table.challengeCheckoutId} IS NULL AND ${table.challengeResetOrderId} IS NULL AND ${table.fundedResetId} IS NOT NULL)`,
+      sql`(${table.purpose} = 'CHALLENGE_PURCHASE' AND ${table.challengeCheckoutId} IS NOT NULL AND ${table.challengeResetOrderId} IS NULL AND ${table.fundedResetId} IS NULL AND ${table.billingObligationId} IS NULL) OR (${table.purpose} = 'CHALLENGE_RESET' AND ${table.challengeCheckoutId} IS NULL AND ${table.challengeResetOrderId} IS NOT NULL AND ${table.fundedResetId} IS NULL AND ${table.billingObligationId} IS NULL) OR (${table.purpose} = 'FUNDED_RESET' AND ${table.challengeCheckoutId} IS NULL AND ${table.challengeResetOrderId} IS NULL AND ${table.fundedResetId} IS NOT NULL AND ${table.billingObligationId} IS NULL) OR (${table.purpose} = 'SUBSCRIPTION_PURCHASE' AND ${table.challengeCheckoutId} IS NOT NULL AND ${table.billingObligationId} IS NOT NULL AND ${table.challengeResetOrderId} IS NULL AND ${table.fundedResetId} IS NULL) OR (${table.purpose} IN ('SUBSCRIPTION_RENEWAL','FUNDED_UNLOCK') AND ${table.challengeCheckoutId} IS NULL AND ${table.billingObligationId} IS NOT NULL AND ${table.challengeResetOrderId} IS NULL AND ${table.fundedResetId} IS NULL)`,
     ),
   ],
 );

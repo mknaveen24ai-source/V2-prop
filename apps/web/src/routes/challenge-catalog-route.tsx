@@ -117,7 +117,7 @@ function ProductCard({ product }: { readonly product: ChallengeProduct }) {
             {formatCurrencyForDisplay(product.accountSize, product.currency)}
           </strong>
           <span className="numeric overflow-wrap-anywhere text-sm font-semibold text-foreground-secondary">
-            {formatCurrencyForDisplay(product.basePrice, product.currency)} fee
+            {formatCurrencyForDisplay(product.basePrice, product.currency)} per week
           </span>
         </div>
         <dl className="grid grid-cols-2 gap-4">
@@ -188,7 +188,11 @@ function ChallengeCatalog() {
     setState({ status: "loading" });
     void listChallengeProducts()
       .then((products) => {
-        if (active) setState({ status: "ready", products });
+        if (active)
+          setState({
+            status: "ready",
+            products: products.filter((p) => BigInt(p.accountSize.split(".")[0] ?? "0") !== 5000n),
+          });
       })
       .catch((error: unknown) => {
         if (active) {
@@ -243,9 +247,9 @@ function ChallengeCatalog() {
               Authenticated catalog
             </Badge>
             <Button asChild variant="outline">
-              <Link to="/app/bundles">
+              <Link to="/app/subscriptions">
                 <ShoppingBasketIcon data-icon="inline-start" aria-hidden="true" />
-                Build a bundle
+                Manage subscriptions
               </Link>
             </Button>
           </div>

@@ -1,3 +1,4 @@
+import type { Clock } from "@propfirm/shared/time";
 import { createHmac } from "node:crypto";
 import {
   PaymentProviderError,
@@ -11,16 +12,19 @@ import { verifyPlisioCallback } from "../plisio/plisio-callback.js";
 
 export interface MockPaymentProviderOptions {
   readonly apiKey?: string;
+  readonly clock?: Clock;
 }
 
 export class MockPaymentProvider implements PaymentProvider {
   readonly apiKey: string;
   readonly createInputs: CreatePaymentInvoiceInput[] = [];
   private readonly invoices = new Map<string, PaymentInvoice>();
+  private readonly clock: Clock | undefined;
   private nextCreateError: PaymentProviderError | null = null;
   private nextGetError: PaymentProviderError | null = null;
 
   constructor(options: MockPaymentProviderOptions = {}) {
+    this.clock = options.clock;
     this.apiKey = options.apiKey ?? "mock-plisio-secret";
   }
 
@@ -36,8 +40,10 @@ export class MockPaymentProvider implements PaymentProvider {
       currency: input.currency,
       status: "new",
       checkoutLink: `https://payments.example.test/invoice/mock-${input.orderId}`,
-      expiresAt: new Date("2030-01-01T00:00:00.000Z"),
-      createdAt: new Date("2029-12-31T23:45:00.000Z"),
+      expiresAt: this.clock
+        ? new Date(this.clock.now().getTime() + 15 * 60_000)
+        : new Date("2030-01-01T00:00:00.000Z"),
+      createdAt: this.clock?.now() ?? new Date("2029-12-31T23:45:00.000Z"),
       cryptoAmount: "0.001",
       cryptoCurrency: "BTC",
       receivedAmount: "0",

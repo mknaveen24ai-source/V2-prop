@@ -29,6 +29,7 @@ export const CLOSE_REASONS = [
   "BREACH_LIQUIDATION",
   "NEWS_WINDOW",
   "COMPETITION_END",
+  "FRIDAY_SESSION_CLOSE",
 ] as const;
 export type CloseReason = (typeof CLOSE_REASONS)[number];
 export const EXECUTION_SIDES = ["BUY", "SELL"] as const;
@@ -131,7 +132,7 @@ export const tradeExecutions = pgTable(
     ),
     check(
       "trade_executions_close_reason_check",
-      sql`${table.closeReason} IS NULL OR ${table.closeReason} IN ('MANUAL', 'STOP_LOSS', 'TAKE_PROFIT', 'BREACH_LIQUIDATION', 'NEWS_WINDOW', 'COMPETITION_END')`,
+      sql`${table.closeReason} IS NULL OR ${table.closeReason} IN ('MANUAL', 'STOP_LOSS', 'TAKE_PROFIT', 'BREACH_LIQUIDATION', 'NEWS_WINDOW', 'COMPETITION_END', 'FRIDAY_SESSION_CLOSE')`,
     ),
     check("trade_executions_side_check", sql`${table.side} IN ('BUY', 'SELL')`),
     check("trade_executions_volume_check", sql`${table.volume} > 0`),

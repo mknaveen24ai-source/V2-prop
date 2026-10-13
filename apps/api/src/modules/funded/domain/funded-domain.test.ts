@@ -263,7 +263,6 @@ describe("one-step funded snapshot", () => {
       minimumPayout: "200.00000000",
       minimumPayoutPercent: "2.00000000",
       payoutSplitSequence: [
-        "50.00000000",
         "60.00000000",
         "70.00000000",
         "80.00000000",

@@ -5,7 +5,7 @@ import { vi } from "vitest";
 import { TooltipProvider } from "@propfirm/ui/components/tooltip";
 import { ThemeProvider } from "@propfirm/ui/theme";
 import { ChallengeCatalogRoute } from "../routes/challenge-catalog-route";
-import { ChallengeCheckoutRoute } from "../routes/challenge-checkout-route";
+import { WeeklyCheckoutRoute as ChallengeCheckoutRoute } from "../routes/weekly-checkout-route";
 import { PaymentStatusRoute } from "../routes/payment-status-route";
 import { FundedRoute } from "../routes/funded-route";
 import { PayoutsRoute } from "../routes/payouts-route";
@@ -39,7 +39,7 @@ export const product = Object.freeze({
   model: "ONE_STEP",
   productVersion: 3,
   accountSize: "10000.00000000",
-  basePrice: "20.00000000",
+  basePrice: "9.00000000",
   currency: "USD",
   dailyLossPercent: "2.00000000",
   maxDrawdownPercent: "4.00000000",
@@ -132,6 +132,14 @@ function cloneRoute(route: Response): Response {
 export function installCommerceFetch(overrides: Readonly<Record<string, MockRoute>> = {}) {
   const routes: Record<string, MockRoute> = {
     "GET /api/v1/me": success(trader),
+    "GET /api/v1/billing/dashboard": success({
+      asOf: "2026-10-17T12:00:00Z",
+      paymentWindowOpen: true,
+      nextPaymentWindow: { start: "2026-10-17T00:00:00Z", end: "2026-10-19T00:00:00Z" },
+      nextEligibleWeek: "2026-10-19T00:00:00Z",
+      subscriptions: [],
+      payments: [],
+    }),
     "GET /api/v1/challenge-products": success([product]),
     ["GET /api/v1/challenge-products/" + PRODUCT_ID]: success(product),
     ["GET /api/v1/challenge-orders/" + PUBLIC_ORDER_ID]: success(order),

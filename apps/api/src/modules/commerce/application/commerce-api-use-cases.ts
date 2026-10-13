@@ -1,3 +1,4 @@
+import { weeklyProduct } from "@propfirm/shared/challenge-products";
 import type { ChallengeRuleSnapshotProvider, CommerceReadPort } from "./ports.js";
 import type { CreateChallengeOrderUseCase } from "./create-challenge-order.js";
 
@@ -42,6 +43,8 @@ export class CommerceApiUseCases {
       productVersion: product.productVersion,
       accountSize: product.accountSize,
       basePrice: product.basePrice,
+      billingFrequency: "WEEKLY",
+      fundedUnlockFee: weeklyProduct(product.accountSize).unlockFee,
       currency: product.currency,
       inventory: product.inventory,
       dailyLossPercent: rules["dailyLossPercent"],
@@ -67,7 +70,9 @@ export class CommerceApiUseCases {
   }
 
   createChallengeOrder(input: Parameters<CreateChallengeOrderUseCase["execute"]>[0]) {
-    return this.createOrder.execute(input);
+    void this.createOrder;
+    void input;
+    return Promise.reject(new Error("WEEKLY_SUBSCRIPTION_PURCHASE_REQUIRED"));
   }
 
   listOrders(input: Parameters<CommerceReadPort["listOrders"]>[0]) {

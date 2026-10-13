@@ -15,6 +15,7 @@ import type {
 } from "../domain/index.js";
 
 export interface PersistOrderInput {
+  readonly validateQuote?: () => void;
   readonly id: string;
   readonly command: ValidatedPlaceOrderCommand;
   readonly expectedAccountVersion: bigint;
@@ -45,6 +46,8 @@ export interface OrderPersistencePort {
 }
 
 export interface PersistOpeningExecutionInput {
+  readonly validateQuote?: () => void;
+  readonly quoteValidUntil?: Date;
   readonly orderId: string;
   readonly accountId: string;
   readonly expectedOrderStatus: "ACCEPTED" | "TRIGGERED" | "PENDING";
@@ -171,6 +174,7 @@ export interface OrderMarketDataPort {
 }
 
 export interface MarketExecutionQuote {
+  readonly receivedTimestamp?: string;
   readonly symbol: string;
   readonly bid: string;
   readonly ask: string;
@@ -179,6 +183,7 @@ export interface MarketExecutionQuote {
 }
 
 export interface MarketExecutionMarketDataPort {
+  quoteExpiresAt?(quote: MarketExecutionQuote): Date;
   requireTradableQuote(symbol: string): MarketExecutionQuote;
 }
 
@@ -240,6 +245,7 @@ export interface ExecutionRecoveryServiceDependencies {
 }
 
 export interface TriggerPendingOrderInput {
+  readonly validateQuote?: () => void;
   readonly accountId: string;
   readonly orderId: string;
   readonly expectedVersion: bigint;
@@ -285,6 +291,7 @@ export interface PendingTriggerRuntimePort {
 }
 
 export interface PendingTriggerServiceDependencies {
+  readonly marketData?: OrderMarketDataPort;
   readonly runtime: PendingTriggerRuntimePort;
   readonly persistence: PendingTriggerPersistencePort;
   readonly clock: Clock;

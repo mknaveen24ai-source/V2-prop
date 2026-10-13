@@ -1,3 +1,4 @@
+import { TradingEntitlementError } from "@propfirm/database";
 import { EngineHotStateError } from "../../runtime/domain/index.js";
 import { EngineRuntimeUnavailableError } from "../../runtime/application/index.js";
 import { TradableQuoteUnavailableError } from "../../market-data/application/index.js";
@@ -34,7 +35,14 @@ export type OrderCommandErrorCode =
   | "ORDER_NOT_PENDING"
   | "NEWS_RESTRICTED"
   | "PERSISTENCE_FAILURE"
-  | "GLOBAL_ORDER_HALT";
+  | "GLOBAL_ORDER_HALT"
+  | "BILLING_NOT_ENTITLED"
+  | "MARKET_CLOSED"
+  | "MARKET_SUSPENDED"
+  | "MARKET_SCHEDULE_UNAVAILABLE"
+  | "MARKET_SCHEDULE_STALE"
+  | "FRIDAY_CUTOFF"
+  | "TRADING_WEEKEND_CLOSED";
 
 export class OrderCommandError extends Error {
   override readonly name = "OrderCommandError";
@@ -160,6 +168,9 @@ export class OrderService {
           }
 
           const persisted = await this.dependencies.persistence.createOrReplay({
+            validateQuote: () => {
+              this.dependencies.marketData.requireTradableQuote(validated.symbol);
+            },
             id: this.dependencies.createId(),
             command: validated,
             expectedAccountVersion: account.version,
@@ -303,6 +314,8 @@ export class OrderService {
 
   #normalizeFailure(error: unknown): OrderCommandError {
     if (error instanceof OrderCommandError) return error;
+    if (error instanceof TradingEntitlementError)
+      return new OrderCommandError(error.code as OrderCommandErrorCode, error.message);
     if (error instanceof OrderValidationError) {
       return new OrderCommandError("INVALID_ORDER", error.message);
     }

@@ -123,11 +123,35 @@ export class DrizzleCompetitionRiskPersistence implements CompetitionRiskPort {
            JOIN competition_entries entry ON entry.trading_account_id=account.id
            JOIN competitions competition ON competition.id=entry.competition_id
           WHERE account.id=$1 AND account.purpose='COMPETITION' AND competition.status='ACTIVE'
-          FOR UPDATE OF account,entry,competition`,
+          `,
         [input.tradingAccountId],
       );
       const authority = authorityResult.rows[0];
       if (authority === undefined) throw new Error("COMPETITION_RISK_ACCOUNT_NOT_FOUND");
+      await transaction.query("SELECT id FROM trading_accounts WHERE id=$1 FOR UPDATE", [
+        input.tradingAccountId,
+      ]);
+      await transaction.query("SELECT id FROM competitions WHERE id=$1 FOR UPDATE", [
+        authority.competition_id,
+      ]);
+      await transaction.query("SELECT id FROM competition_entries WHERE id=$1 FOR UPDATE", [
+        authority.entry_id,
+      ]);
+      const current = await transaction.query<
+        {
+          account_status: string;
+          account_version: string;
+          entry_status: string;
+          competition_status: string;
+        } & QueryResultRow
+      >(
+        `SELECT t.status AS account_status,t.version::text AS account_version,e.status AS entry_status,c.status AS competition_status
+          FROM trading_accounts t JOIN competition_entries e ON e.trading_account_id=t.id JOIN competitions c ON c.id=e.competition_id
+          WHERE t.id=$1 AND t.purpose='COMPETITION' AND e.id=$2 AND c.id=$3`,
+        [input.tradingAccountId, authority.entry_id, authority.competition_id],
+      );
+      const locked = current.rows[0];
+      if (locked === undefined) throw new Error("COMPETITION_RISK_RELATIONSHIP_CONFLICT");
       const breachKey = `${input.tradingAccountId}:${input.ruleType}:${input.brokerTradingDay}`;
       const existing = await transaction.query<ExistingBreachRow>(
         `SELECT id,trading_account_id,lifecycle_version,breach_key,rule_type,status,evidence,
@@ -138,9 +162,10 @@ export class DrizzleCompetitionRiskPersistence implements CompetitionRiskPort {
       const replay = existing.rows[0];
       if (replay !== undefined) return breachRecord(replay);
       if (
-        authority.account_status !== "ACTIVE" ||
-        authority.entry_status !== "ACTIVE" ||
-        BigInt(authority.account_version) !== input.lifecycleVersion
+        locked.account_status !== "ACTIVE" ||
+        locked.competition_status !== "ACTIVE" ||
+        locked.entry_status !== "ACTIVE" ||
+        BigInt(locked.account_version) !== input.lifecycleVersion
       ) {
         throw new Error("COMPETITION_RISK_STATE_CONFLICT");
       }

@@ -1,5 +1,11 @@
 # Changelog and migration history
 
+## 2026-10-13 — P0-RISK-002D local implementation for Antigravity review
+
+Implemented terminal account-first finalization locks, migration 0036 account-day fencing/captures/quotes, nullable legacy equity and explicit provenance, exact 00:00 UTC balance authority through a separately witnessed committed freeze, challenge/funded rollover and chronological restart recovery. Engine READY now requires continuous verified history and current OPEN physical day authority; competition risk policy stays independent. Capital-risk policy uncertainty and unrecoverable historical/equity evidence remain durably contained. Restricted terminal liquidation remains available without reopening trading.
+
+The [single consolidated report](p0-risk-002d-implementation-report.md) contains the 38-scenario mapping, actual validation inventory and exact changed-file manifest. All implementation changes remain unstaged/uncommitted/unpushed on `task/p0-risk-002d-complete-recovery` at unchanged HEAD `0a0a1a941a714dc684dabbdb006e0f8059d845df`. Migrations 0000–0035, prior financial tests and the separate docs worktree are preserved. No ordinary development/production migration, remote CI delivery or deployment was performed. Entries below describe earlier handoffs, not current Git status.
+
 ## 2026-10-12 — P0-RISK-002C1, local transactional balance evidence
 
 Implemented migration 0035, `balance_mutations`, dedicated balance versions, database-owned per-transition evidence and immutable provenance. Every new account receives an atomic creation anchor; existing rows remain explicitly unanchored without fabricated historical balances. Five production balance UPDATE sites supply existing business identities; the six provisioning INSERT sites share automatic anchoring. No financial formulas or accepted lock-order code were rewritten. Test fixtures use the same enforced protocol without disabling checks; exact schema-count assertions now include the new table/migration.
@@ -82,6 +88,9 @@ This list records source presence. It does not retroactively turn old acceptance
 | 0031       | Separate model 25/current six sizes, base prices and One-Step v1 (50%); retire sale eligibility only                        |
 | 0032       | Copy v1 rules/phases to v2 with 40%, supersede sale v1, update active product version pointers                              |
 | 0033       | Nullable immutable close reason with allowed reason constraint                                                              |
+| 0034       | Current development One-Step and Universal payout purchased policy                                                          |
+| 0035       | Immutable closed-balance mutation journal and dedicated balance version                                                     |
+| 0036       | Authoritative UTC account-day fencing, capture/quote evidence and explicit daily provenance                                 |
 
 [Migration source](../../packages/database/src/migrations/) and [journal](../../packages/database/src/migrations/meta/_journal.json) are authoritative.
 

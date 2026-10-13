@@ -10,3 +10,4 @@ export * from "./news-rule-events.js";
 export * from "./news-symbol-mappings.js";
 export * from "./risk-breaches.js";
 export * from "./risk-warnings.js";
+export * from "./account-day-authorities.js";

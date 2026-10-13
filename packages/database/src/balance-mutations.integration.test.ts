@@ -386,8 +386,17 @@ describe("transactionally enforced closed-balance evidence", () => {
       const before = (
         await legacy.client.query("SELECT * FROM trading_accounts WHERE id=$1", [account])
       ).rows[0];
-      await applyMigrations({ database: legacy.client.db, migrationsFolder });
-      await applyMigrations({ database: legacy.client.db, migrationsFolder });
+      const evidenceEntries = journal.entries.slice(0, 36);
+      await writeFile(
+        join(folder, "meta/_journal.json"),
+        JSON.stringify({ ...journal, entries: evidenceEntries }),
+      );
+      await copyFile(
+        join(migrationsFolder, `${evidenceEntries[35]!.tag}.sql`),
+        join(folder, `${evidenceEntries[35]!.tag}.sql`),
+      );
+      await applyMigrations({ database: legacy.client.db, migrationsFolder: folder });
+      await applyMigrations({ database: legacy.client.db, migrationsFolder: folder });
       expect(
         (await legacy.client.query("SELECT * FROM trading_accounts WHERE id=$1", [account]))
           .rows[0],

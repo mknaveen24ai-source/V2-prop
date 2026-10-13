@@ -31,6 +31,10 @@ interface AccountRow extends QueryResultRow {
   readonly active_daily_loss_percent: string | null;
   readonly active_overall_loss_percent: string | null;
   readonly version: string;
+  readonly day_starting_day: string | null;
+  readonly day_effective_day: string | null;
+  readonly day_status: string | null;
+  readonly day_history_issue: Record<string, unknown> | null;
 }
 
 interface PositionRow extends QueryResultRow {
@@ -67,7 +71,7 @@ interface DailyRiskRow extends QueryResultRow {
   readonly trading_account_id: string;
   readonly broker_trading_day: string;
   readonly reference_balance: string;
-  readonly reference_equity: string;
+  readonly reference_equity: string | null;
   readonly daily_reference: string;
   readonly daily_floor: string;
   readonly rule_snapshot_version: number;
@@ -127,8 +131,12 @@ export class PostgresEngineHydrationRepository implements EngineHydrationReposit
                 account.rule_snapshot,account.rule_snapshot_version,account.version,
                 active_rule.rule_version AS active_rule_version,
                 active_rule.daily_loss_percent::text AS active_daily_loss_percent,
-                active_rule.overall_loss_percent::text AS active_overall_loss_percent
+                active_rule.overall_loss_percent::text AS active_overall_loss_percent,
+                day.starting_day::text AS day_starting_day,day.effective_day::text AS day_effective_day,
+                day.status AS day_status,
+                public.account_day_history_issue(account.id,(public.pipzora_risk_now() AT TIME ZONE 'UTC')::date) AS day_history_issue
            FROM trading_accounts account
+           LEFT JOIN account_day_authorities day ON day.trading_account_id=account.id
            LEFT JOIN LATERAL (
              SELECT version.rule_version,version.daily_loss_percent,version.overall_loss_percent
                FROM challenge_phase_attempts attempt
@@ -236,6 +244,12 @@ export class PostgresEngineHydrationRepository implements EngineHydrationReposit
               });
         return Object.freeze({
           id: row.id,
+          dailyRiskAuthority: Object.freeze({
+            startingDay: row.day_starting_day,
+            effectiveDay: row.day_effective_day,
+            status: row.day_status ?? "MISSING",
+            historyIssue: row.day_history_issue,
+          }),
           userId: row.user_id,
           publicAccountId: row.public_account_id,
           purpose: row.purpose,

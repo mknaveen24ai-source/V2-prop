@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { decimalFromString } from "@propfirm/shared/decimal";
 import {
+  assertAccountDayWrite,
   setBalanceMutationSource,
   withTransaction,
   type DatabaseClient,
@@ -344,6 +345,43 @@ async function existingBreach(
   return result.rows[0];
 }
 
+/** Account -> challenge -> phase -> attempt -> breach. Discover without locks,
+ * lock each authority separately, then revalidate the complete relationship. */
+async function lockChallengeLifecycle(
+  transaction: DatabaseTransaction,
+  accountId: string,
+): Promise<LifecycleRow | undefined> {
+  await transaction.query("SELECT id FROM trading_accounts WHERE id=$1 FOR UPDATE", [accountId]);
+  const discovered = await transaction.query<LifecycleRow>(`${LIFECYCLE_SELECT} WHERE t.id=$1`, [
+    accountId,
+  ]);
+  if (discovered.rows.length > 1)
+    throw new ChallengeRiskError("CHALLENGE_RISK_NOT_ELIGIBLE", "Ambiguous challenge relationship");
+  const d = discovered.rows[0];
+  if (d === undefined) return undefined;
+  await transaction.query("SELECT id FROM challenges WHERE id=$1 FOR UPDATE", [d.challenge_id]);
+  await transaction.query("SELECT id FROM challenge_phases WHERE id=$1 FOR UPDATE", [d.phase_id]);
+  await transaction.query("SELECT id FROM challenge_phase_attempts WHERE id=$1 FOR UPDATE", [
+    d.attempt_id,
+  ]);
+  const locked = await transaction.query<LifecycleRow>(`${LIFECYCLE_SELECT} WHERE t.id=$1`, [
+    accountId,
+  ]);
+  const l = locked.rows[0];
+  if (
+    l === undefined ||
+    locked.rows.length !== 1 ||
+    l.challenge_id !== d.challenge_id ||
+    l.phase_id !== d.phase_id ||
+    l.attempt_id !== d.attempt_id
+  )
+    throw new ChallengeRiskError(
+      "CHALLENGE_RISK_NOT_ELIGIBLE",
+      "Challenge relationship changed during locking",
+    );
+  return l;
+}
+
 async function appendOutbox(
   transaction: DatabaseTransaction,
   input: {
@@ -452,11 +490,7 @@ export async function claimChallengeTerminalBreachInTransaction(
   const replay = await existingBreach(transaction, "breach_key", breachKey);
   if (replay !== undefined) return { breach: breachRecord(replay), claimed: false };
 
-  const lifecycleResult = await transaction.query<LifecycleRow>(
-    `${LIFECYCLE_SELECT} WHERE t.id = $1 FOR UPDATE OF t, a, p, c`,
-    [input.tradingAccountId],
-  );
-  const lifecycle = lifecycleResult.rows[0];
+  const lifecycle = await lockChallengeLifecycle(transaction, input.tradingAccountId);
   if (lifecycle === undefined) {
     throw new ChallengeRiskError("CHALLENGE_RISK_NOT_ELIGIBLE", "Challenge account was not found");
   }
@@ -541,6 +575,10 @@ export class DrizzleChallengeRiskPersistence
 
   appendCanonicalState(state: DailyRiskStateRecord): Promise<AppendDailyRiskStateResult> {
     return withTransaction(this.database.pool, async (transaction) => {
+      await transaction.query(
+        "SELECT id FROM trading_accounts WHERE id=$1 AND purpose='CHALLENGE' FOR UPDATE",
+        [state.tradingAccountId],
+      );
       const drawdownResult = await transaction.query<DrawdownRow>(
         `SELECT trading_account_id,highest_balance,current_floor,rule_percent,updated_at,version
            FROM drawdown_states
@@ -666,6 +704,12 @@ export class DrizzleChallengeRiskPersistence
     decimalFromString(proof.finalEquity);
 
     return withTransaction(this.database.pool, async (transaction) => {
+      const discovered = await transaction.query<BreachRow>(`${BREACH_SELECT} WHERE id=$1`, [
+        proof.riskBreachId,
+      ]);
+      if (discovered.rows[0]?.trading_account_id !== proof.tradingAccountId)
+        throw new ChallengeRiskError("CHALLENGE_BREACH_NOT_FOUND", "Risk breach was not found");
+      const lifecycle = await lockChallengeLifecycle(transaction, proof.tradingAccountId);
       const breachResult = await transaction.query<BreachRow>(
         `${BREACH_SELECT} WHERE id = $1 FOR UPDATE`,
         [proof.riskBreachId],
@@ -674,11 +718,6 @@ export class DrizzleChallengeRiskPersistence
       if (breach === undefined || breach.trading_account_id !== proof.tradingAccountId) {
         throw new ChallengeRiskError("CHALLENGE_BREACH_NOT_FOUND", "Risk breach was not found");
       }
-      const lifecycleResult = await transaction.query<LifecycleRow>(
-        `${LIFECYCLE_SELECT} WHERE t.id = $1 FOR UPDATE OF t, a, p, c`,
-        [proof.tradingAccountId],
-      );
-      const lifecycle = lifecycleResult.rows[0];
       if (lifecycle === undefined) {
         throw new ChallengeRiskError(
           "CHALLENGE_RISK_NOT_ELIGIBLE",
@@ -708,6 +747,21 @@ export class DrizzleChallengeRiskPersistence
       }
 
       const failureReason = breach.rule_type;
+      const exposure = await transaction.query(
+        "SELECT 1 FROM positions WHERE trading_account_id=$1 AND status IN ('OPEN','CLOSING') UNION ALL SELECT 1 FROM orders WHERE trading_account_id=$1 AND status IN ('PENDING','ACCEPTED','TRIGGERED') LIMIT 1",
+        [proof.tradingAccountId],
+      );
+      if (exposure.rowCount !== 0 || !sameMoney(proof.finalBalance, proof.finalEquity))
+        throw new ChallengeRiskError(
+          "CHALLENGE_BREACH_FINALIZATION_CONFLICT",
+          "Liquidation must prove flat settled financial authority",
+        );
+      const balance = await transaction.query<{ balance: string }>(
+        "SELECT balance::text FROM trading_accounts WHERE id=$1",
+        [proof.tradingAccountId],
+      );
+      if (!sameMoney(balance.rows[0]!.balance, proof.finalBalance))
+        await assertAccountDayWrite(transaction, proof.tradingAccountId, proof.finalizedAt);
       await setBalanceMutationSource(transaction, {
         tradingAccountId: proof.tradingAccountId,
         sourceType: "CHALLENGE_BREACH_FINALIZATION",

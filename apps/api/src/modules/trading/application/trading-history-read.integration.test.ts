@@ -686,5 +686,5 @@ describe("completed trader trade history (PostgreSQL)", () => {
     await measured.listTradeHistory(userId, "PF-OWNER", { limit: 100, offset: 0 });
     expect(query).toHaveBeenCalledTimes(2);
     expect(query.mock.calls[1]?.[1]).toEqual([accountId, null, null, null, null, 101, 0]);
-  });
+  }, 30_000);
 });

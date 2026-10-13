@@ -72,7 +72,9 @@ export class PositionCloseService {
     }
     const execute =
       capability === undefined
-        ? this.runtime.executeAccountCommand.bind(this.runtime)
+        ? command.reason === "BREACH_LIQUIDATION"
+          ? this.runtime.executeTerminalRecoveryAccountCommand.bind(this.runtime)
+          : this.runtime.executeAccountCommand.bind(this.runtime)
         : <Result>(
             accountId: string,
             operation: Parameters<EngineRuntime["executeAccountCommand"]>[1],
@@ -144,7 +146,8 @@ export class PositionCloseService {
         if (!Number.isFinite(executedAt.getTime())) {
           throw new PositionCloseError("INVALID_CLOSE", "Close timestamp is invalid");
         }
-        await this.liveRisk.ensureDailyRiskForSettlement(initialAccount, executedAt);
+        if (command.reason !== "BREACH_LIQUIDATION")
+          await this.liveRisk.ensureDailyRiskForSettlement(initialAccount, executedAt);
         const settled = await this.persistence.close({
           accountId: command.accountId,
           positionId: position.id,
@@ -191,6 +194,10 @@ export class PositionCloseService {
     if (hotState === null) {
       throw new PositionCloseError("ENGINE_UNAVAILABLE", "Engine hot state is unavailable");
     }
+    if (settled.replayed) {
+      await this.runtime.rehydrateSerializedAccount(account.id);
+      return;
+    }
     const currentAccount = hotState.requireAccount(account.id);
     if (
       currentAccount.balance !== settled.balance ||
@@ -198,7 +205,11 @@ export class PositionCloseService {
     ) {
       hotState.updateAccountSettledBalance(account.id, settled.balance, settled.realizedPnl);
     }
-    if (settled.dailyRiskState !== null) {
+    if (
+      settled.dailyRiskState !== null &&
+      (currentAccount.dailyRiskState === null ||
+        settled.dailyRiskState.brokerTradingDay >= currentAccount.dailyRiskState.brokerTradingDay)
+    ) {
       hotState.updateAccountDailyRiskState(account.id, settled.dailyRiskState);
     }
     const position = hotState

@@ -1,5 +1,8 @@
 import { randomUUID } from "node:crypto";
 import {
+  assertAccountDayWrite,
+  lockCompetitionTradingAccounts,
+  assertCompetitionAccountMembership,
   setBalanceMutationSource,
   withTransaction,
   type DatabaseClient,
@@ -124,11 +127,14 @@ export class CompetitionExecutionWorker {
 
   async #runOnce(): Promise<CompetitionExecutionRunResult> {
     if (!this.runtime.status().ready) {
+      const breaches = this.runtime.terminalRecoveryAvailable
+        ? await this.#recoverBreaches()
+        : { attempted: 0, finalized: 0 };
       return Object.freeze({
         operationsAttempted: 0,
         operationsSucceeded: 0,
-        breachesAttempted: 0,
-        breachesFinalized: 0,
+        breachesAttempted: breaches.attempted,
+        breachesFinalized: breaches.finalized,
       });
     }
     const breaches = await this.#recoverBreaches();
@@ -244,6 +250,7 @@ export class CompetitionExecutionWorker {
     const now = this.clock.now();
     const brokerTradingDay = this.brokerCalendar.brokerTradingDay(now);
     await withTransaction(this.database.pool, async (transaction) => {
+      const lockedAccountIds = await lockCompetitionTradingAccounts(transaction, competitionId);
       const result = await transaction.query<CompetitionRow>(
         `SELECT competition.id,competition.status,competition.duration_seconds,
                 competition.current_rule_version,rules.rule_snapshot
@@ -256,6 +263,7 @@ export class CompetitionExecutionWorker {
       );
       const competition = result.rows[0];
       if (competition === undefined) throw new Error("COMPETITION_NOT_FOUND");
+      await assertCompetitionAccountMembership(transaction, competitionId, lockedAccountIds);
       const rules = assertCompetitionRuleSnapshot(competition.rule_snapshot);
       if (competition.status === "ACTIVE") return;
       if (!["REGISTRATION_OPEN", "WAITING_FOR_START"].includes(competition.status)) {
@@ -366,11 +374,13 @@ export class CompetitionExecutionWorker {
   async #endCompetition(competitionId: string): Promise<void> {
     const now = this.clock.now();
     const accounts = await withTransaction(this.database.pool, async (transaction) => {
+      const lockedAccountIds = await lockCompetitionTradingAccounts(transaction, competitionId);
       const competition = await transaction.query<
         { status: string; ended_at: Date | null } & QueryResultRow
       >(`SELECT status,ended_at FROM competitions WHERE id=$1 FOR UPDATE`, [competitionId]);
       const current = competition.rows[0];
       if (current === undefined) throw new Error("COMPETITION_NOT_FOUND");
+      await assertCompetitionAccountMembership(transaction, competitionId, lockedAccountIds);
       const status = current.status;
       if (
         status === "ENDED" ||
@@ -428,11 +438,13 @@ export class CompetitionExecutionWorker {
       }
     }
     await withTransaction(this.database.pool, async (transaction) => {
+      const lockedAccountIds = await lockCompetitionTradingAccounts(transaction, competitionId);
       const competition = await transaction.query<
         { status: string; ended_at: Date | null } & QueryResultRow
       >(`SELECT status,ended_at FROM competitions WHERE id=$1 FOR UPDATE`, [competitionId]);
       const current = competition.rows[0];
       if (current === undefined) throw new Error("COMPETITION_NOT_FOUND");
+      await assertCompetitionAccountMembership(transaction, competitionId, lockedAccountIds);
       const status = current.status;
       if (
         status === "ENDED" ||
@@ -551,12 +563,54 @@ export class CompetitionExecutionWorker {
           });
         }
         const settled = hotState.requireAccount(account.id);
-        await withTransaction(this.database.pool, async (transaction) => {
+        const committed = await withTransaction(this.database.pool, async (transaction) => {
+          const authority = await transaction.query<
+            { status: string; purpose: string; balance: string } & QueryResultRow
+          >("SELECT status,purpose,balance::text FROM trading_accounts WHERE id=$1 FOR UPDATE", [
+            account.id,
+          ]);
+          const entry = await transaction.query<
+            { trading_account_id: string; competition_id: string; status: string } & QueryResultRow
+          >(
+            "SELECT trading_account_id,competition_id,status FROM competition_entries WHERE id=$1 FOR UPDATE",
+            [breach.entry_id],
+          );
+          const lockedBreach = await transaction.query<
+            { status: string; trading_account_id: string; profile_type: string } & QueryResultRow
+          >(
+            "SELECT status,trading_account_id,profile_type FROM risk_breaches WHERE id=$1 FOR UPDATE",
+            [breach.id],
+          );
+          if (
+            authority.rows[0]?.purpose !== "COMPETITION" ||
+            entry.rows[0]?.trading_account_id !== account.id ||
+            entry.rows[0].competition_id !== breach.competition_id ||
+            entry.rows[0].status !== "DISQUALIFIED" ||
+            lockedBreach.rows[0]?.trading_account_id !== account.id ||
+            lockedBreach.rows[0].profile_type !== "COMPETITION"
+          )
+            throw new Error("COMPETITION_BREACH_AUTHORITY_CONFLICT");
+          if (lockedBreach.rows[0].status === "FINALIZED") return false;
+          if (
+            authority.rows[0].status !== "BREACH_PROCESSING" ||
+            lockedBreach.rows[0].status !== "PROCESSING"
+          )
+            throw new Error("COMPETITION_BREACH_AUTHORITY_CONFLICT");
           const open = await transaction.query(
             `SELECT 1 FROM positions WHERE trading_account_id=$1 AND status IN ('OPEN','CLOSING') LIMIT 1`,
             [account.id],
           );
           if (open.rowCount !== 0) throw new Error("COMPETITION_BREACH_SETTLEMENT_INCOMPLETE");
+          const outstanding = await transaction.query(
+            "SELECT 1 FROM orders WHERE trading_account_id=$1 AND status IN ('PENDING','ACCEPTED','TRIGGERED') LIMIT 1",
+            [account.id],
+          );
+          if (outstanding.rowCount !== 0)
+            throw new Error("COMPETITION_BREACH_SETTLEMENT_INCOMPLETE");
+          if (!decimalFromString(settled.balance).equals(settled.equitySnapshot))
+            throw new Error("COMPETITION_BREACH_SETTLEMENT_INCOMPLETE");
+          if (!decimalFromString(authority.rows[0].balance).equals(settled.balance))
+            await assertAccountDayWrite(transaction, account.id, now);
           await transaction.query(
             `UPDATE risk_breaches SET status='FINALIZED',finalized_at=$2
               WHERE id=$1 AND status='PROCESSING'`,
@@ -593,10 +647,11 @@ export class CompetitionExecutionWorker {
               now,
             ],
           );
+          return true;
         });
         hotState.removeAccount(account.id);
         this.runtime.synchronizeMarketDataRequirements();
-        finalized += 1;
+        if (committed) finalized += 1;
       } catch {
         // Durable PROCESSING state is intentionally left for the next bounded retry.
       }

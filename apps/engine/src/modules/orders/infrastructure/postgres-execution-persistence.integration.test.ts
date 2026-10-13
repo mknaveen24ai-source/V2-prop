@@ -1,3 +1,4 @@
+import { setDatabaseRiskClock } from "@propfirm/database/test-utils";
 import { randomUUID } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { createDatabaseClient } from "@propfirm/database";
@@ -61,6 +62,7 @@ describe("opening execution persistence against PostgreSQL", () => {
 
   beforeEach(async () => {
     await resetDatabaseTables(testDatabase);
+    await setDatabaseRiskClock(testDatabase, NOW);
     const userId = randomUUID();
     accountId = randomUUID();
     secondAccountId = randomUUID();
@@ -77,9 +79,9 @@ describe("opening execution persistence against PostgreSQL", () => {
           status, rule_snapshot, rule_snapshot_version, created_at, updated_at, activated_at, version)
        VALUES
          ($1, $3, 'PF-D32-ONE', 'CHALLENGE', 'USD', '100000', '100000', '100000', '0', '0',
-          '0', 'ACTIVE', '{}'::jsonb, 7, $4, $4, $4, 0),
+          '0', 'ACTIVE', '{"dailyLossPercent":"5"}'::jsonb, 7, $4, $4, $4, 0),
          ($2, $3, 'PF-D32-TWO', 'CHALLENGE', 'USD', '100000', '100000', '100000', '0', '0',
-          '0', 'ACTIVE', '{}'::jsonb, 8, $4, $4, $4, 0)`,
+          '0', 'ACTIVE', '{"dailyLossPercent":"5"}'::jsonb, 8, $4, $4, $4, 0)`,
       [accountId, secondAccountId, userId, NOW],
     );
     persistence = new PostgresExecutionPersistence(testDatabase.client);
@@ -340,13 +342,8 @@ describe("opening execution persistence against PostgreSQL", () => {
   );
 
   it("carries one pending LIMIT through PostgreSQL execution, hot risk, realtime, replay, and restart", async () => {
-    await testDatabase.client.query(
-      `UPDATE trading_accounts
-          SET rule_snapshot = '{"dailyLossPercent":"5"}'::jsonb,
-              rule_snapshot_version = 7
-        WHERE id = ANY($1::uuid[])`,
-      [[accountId, secondAccountId]],
-    );
+    // Both purchased snapshots are seeded at account creation. Retain the
+    // foreign account's own version rather than rewriting its creation proof.
     await testDatabase.client.query(
       `INSERT INTO daily_risk_states
          (id, trading_account_id, broker_trading_day, reference_balance, reference_equity,
@@ -1008,7 +1005,7 @@ describe("opening execution persistence against PostgreSQL", () => {
     const result = persistence.persistOpeningExecution(execution(orderId));
     const settled = Promise.allSettled([result]);
     try {
-      await waitForBlockedFills(1, "orders");
+      await waitForBlockedFills(1);
       await blocker.query("COMMIT");
       await expect(result).resolves.toEqual({ outcome: "STATUS_MISMATCH" });
     } finally {

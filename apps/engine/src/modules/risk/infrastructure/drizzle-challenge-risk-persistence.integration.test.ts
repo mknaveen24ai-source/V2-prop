@@ -1,3 +1,4 @@
+import { setDatabaseRiskClock } from "@propfirm/database/test-utils";
 import { randomUUID } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { loadDatabaseToolingConfig } from "@propfirm/config/database-tooling";
@@ -26,6 +27,7 @@ import { PostgresPositionClosePersistence } from "../../orders/infrastructure/po
 import { DrizzleChallengeSettledExecutionMetrics } from "../../challenge-rules/infrastructure/drizzle-settled-execution-metrics.js";
 import { DrizzleFundedStaticRiskPersistence } from "./drizzle-funded-static-risk-persistence.js";
 import { DrizzleChallengeRiskPersistence } from "./drizzle-challenge-risk-persistence.js";
+import { PostgresUtcRiskBoundary } from "./postgres-utc-risk-boundary.js";
 
 const USER_ID = "50000000-0000-4000-8000-000000000001";
 const STARTED_AT = new Date("2026-08-30T10:00:00.000Z");
@@ -103,6 +105,7 @@ describe("Drizzle Challenge risk persistence against PostgreSQL", () => {
   }, 30_000);
 
   beforeEach(async () => {
+    await setDatabaseRiskClock(testDatabase, DETECTED_AT);
     await testDatabase.client.query(
       `INSERT INTO users
          (id, display_number, email_normalized, email_original, status, created_at, updated_at)
@@ -114,6 +117,7 @@ describe("Drizzle Challenge risk persistence against PostgreSQL", () => {
 
   afterEach(async () => {
     await resetDatabaseTables(testDatabase);
+    await setDatabaseRiskClock(testDatabase, DETECTED_AT);
   });
 
   afterAll(async () => {
@@ -539,6 +543,155 @@ describe("Drizzle Challenge risk persistence against PostgreSQL", () => {
       },
     ]);
   });
+
+  async function terminalFixture(label: string) {
+    const seeded = await seedLifecycle(label),
+      evaluation = breachEvaluation("MULTIPLE");
+    const claimed = await new ClaimChallengeTerminalBreach(persistence).execute({
+      riskBreachId: randomUUID(),
+      tradingAccountId: seeded.tradingAccountId,
+      lifecycleVersion: seeded.lifecycleVersion,
+      evaluation,
+      evidence: evidence(evaluation),
+      detectedAt: DETECTED_AT,
+    });
+    return {
+      seeded,
+      proof: {
+        kind: "CHALLENGE_LIQUIDATION_SETTLEMENT_PROOF" as const,
+        riskBreachId: claimed.breach.riskBreachId,
+        tradingAccountId: seeded.tradingAccountId,
+        liquidationOperationId: `terminal:${claimed.breach.riskBreachId}`,
+        finalBalance: "94900",
+        finalEquity: "94900",
+        finalizedAt: FINALIZED_AT,
+      },
+    };
+  }
+  async function waitForAccountWaiters(required: number) {
+    for (let i = 0; i < 200; i++) {
+      const r = await testDatabase.client.query<{ n: number }>(
+        "SELECT count(*)::int AS n FROM pg_stat_activity WHERE datname=current_database() AND wait_event_type='Lock' AND query LIKE '%trading_accounts%FOR UPDATE%'",
+        [],
+      );
+      if (r.rows[0]!.n >= required) return;
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+    throw new Error("ACCOUNT_LOCK_BARRIER_NOT_REACHED");
+  }
+  it("concurrent Challenge finalizers wait on trading authority before children and settle exactly once", async () => {
+    const { seeded, proof } = await terminalFixture("CONCURRENT-FINALIZE");
+    const blocker = await testDatabase.client.pool.connect(),
+      observer = await testDatabase.client.pool.connect();
+    let pending: Promise<Awaited<ReturnType<typeof persistence.finalize>>[]> | undefined;
+    try {
+      await blocker.query("BEGIN");
+      await blocker.query("SELECT id FROM trading_accounts WHERE id=$1 FOR UPDATE", [
+        seeded.tradingAccountId,
+      ]);
+      pending = Promise.all([persistence.finalize(proof), persistence.finalize(proof)]);
+      await waitForAccountWaiters(2);
+      await observer.query("BEGIN");
+      await observer.query("SELECT id FROM challenges WHERE id=$1 FOR UPDATE NOWAIT", [
+        seeded.challengeId,
+      ]);
+      await observer.query("SELECT id FROM challenge_phases WHERE id=$1 FOR UPDATE NOWAIT", [
+        seeded.phaseId,
+      ]);
+      await observer.query(
+        "SELECT id FROM challenge_phase_attempts WHERE id=$1 FOR UPDATE NOWAIT",
+        [seeded.attemptId],
+      );
+      await observer.query("SELECT id FROM risk_breaches WHERE id=$1 FOR UPDATE NOWAIT", [
+        proof.riskBreachId,
+      ]);
+      await observer.query("ROLLBACK");
+      await blocker.query("COMMIT");
+      const result = await pending;
+      expect(result.filter((r) => r.finalized)).toHaveLength(1);
+      expect(
+        (
+          await testDatabase.client.query(
+            `SELECT balance::text,balance_version::text,status,
+        (SELECT count(*)::int FROM outbox_messages WHERE aggregate_id=$2 AND event_type='ChallengeFailed') AS events,
+        (SELECT count(*)::int FROM balance_mutations WHERE trading_account_id=$1 AND source_type='CHALLENGE_BREACH_FINALIZATION') AS mutations
+        FROM trading_accounts WHERE id=$1`,
+            [seeded.tradingAccountId, seeded.challengeId],
+          )
+        ).rows[0],
+      ).toEqual({
+        balance: "94900.00000000",
+        balance_version: "1",
+        status: "FAILED",
+        events: 1,
+        mutations: 1,
+      });
+    } finally {
+      await blocker.query("ROLLBACK");
+      await observer.query("ROLLBACK");
+      await pending?.catch(() => undefined);
+      blocker.release();
+      observer.release();
+    }
+  }, 15_000);
+  it("Challenge finalization racing a committed freeze rolls back all lifecycle effects and retries in the verified day", async () => {
+    const { seeded, proof } = await terminalFixture("FENCE-FINALIZE");
+    const freezer = await testDatabase.client.pool.connect();
+    const boundary = new PostgresUtcRiskBoundary(testDatabase.client),
+      before = new Date("2026-08-30T23:58:01Z"),
+      after = new Date("2026-08-31T00:00:05Z");
+    let pending: ReturnType<typeof persistence.finalize> | undefined;
+    try {
+      await setDatabaseRiskClock(testDatabase, before);
+      await freezer.query("BEGIN");
+      const fence = (
+        await freezer.query<{ id: string }>("SELECT public.freeze_account_day($1) AS id", [
+          seeded.tradingAccountId,
+        ])
+      ).rows[0]!.id;
+      pending = persistence.finalize({ ...proof, finalizedAt: before });
+      const rejected = expect(pending).rejects.toThrow("ACCOUNT_DAY_FENCED");
+      await waitForAccountWaiters(1);
+      await freezer.query("COMMIT");
+      await rejected;
+      await testDatabase.client.query("SELECT public.witness_account_day_fence($1,$2)", [
+        seeded.tradingAccountId,
+        fence,
+      ]);
+      expect(
+        (
+          await testDatabase.client.query(
+            `SELECT t.balance::text,t.balance_version::text,t.status AS account_status,rb.status AS breach_status,
+        (SELECT count(*)::int FROM outbox_messages WHERE aggregate_id=$2 AND event_type='ChallengeFailed') AS events
+        FROM trading_accounts t JOIN risk_breaches rb ON rb.trading_account_id=t.id WHERE t.id=$1`,
+            [seeded.tradingAccountId, seeded.challengeId],
+          )
+        ).rows[0],
+      ).toEqual({
+        balance: "100000.00000000",
+        balance_version: "0",
+        account_status: "BREACH_PROCESSING",
+        breach_status: "CLAIMED",
+        events: 0,
+      });
+      await setDatabaseRiskClock(testDatabase, after);
+      await boundary.recoverAccount(seeded.tradingAccountId);
+      expect(
+        (
+          await testDatabase.client.query(
+            "SELECT reference_balance::text,provenance FROM daily_risk_states WHERE trading_account_id=$1 AND broker_trading_day='2026-08-31'",
+            [seeded.tradingAccountId],
+          )
+        ).rows[0],
+      ).toEqual({ reference_balance: "100000.00000000", provenance: "UTC_FENCE_VERIFIED" });
+      expect((await persistence.finalize({ ...proof, finalizedAt: after })).finalized).toBe(true);
+      expect((await persistence.finalize({ ...proof, finalizedAt: after })).finalized).toBe(false);
+    } finally {
+      await freezer.query("ROLLBACK");
+      await pending?.catch(() => undefined);
+      freezer.release();
+    }
+  }, 15_000);
 
   it("returns BREACH_PROCESSING work for recovery without restoring ACTIVE or duplicating breach", async () => {
     const seeded = await seedLifecycle("RECOVERY");

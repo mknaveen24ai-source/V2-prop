@@ -1,3 +1,4 @@
+import { setDatabaseRiskClock } from "@propfirm/database/test-utils";
 import { queryBalanceFixture } from "@propfirm/database/test-utils";
 import { randomUUID } from "node:crypto";
 import { fileURLToPath } from "node:url";
@@ -251,6 +252,7 @@ describe("Day 31 order persistence against PostgreSQL", () => {
 
   beforeEach(async () => {
     await resetDatabaseTables(testDatabase);
+    await setDatabaseRiskClock(testDatabase, NOW);
     const userId = randomUUID();
     accountId = randomUUID();
     secondAccountId = randomUUID();

@@ -262,11 +262,33 @@ async function loadLifecycle(
       [attemptId],
     );
   }
-  const result = await transaction.query<LifecycleRow>(
-    `${LIFECYCLE_SELECT} WHERE a.id = $1${lock ? " FOR UPDATE OF a, p, c, t" : ""}`,
-    [attemptId],
-  );
+  const discovery = await transaction.query<LifecycleRow>(`${LIFECYCLE_SELECT} WHERE a.id=$1`, [
+    attemptId,
+  ]);
+  const relation = discovery.rows[0];
+  if (lock && relation !== undefined) {
+    await transaction.query("SELECT id FROM challenges WHERE id=$1 FOR UPDATE", [
+      relation.challenge_id,
+    ]);
+    await transaction.query("SELECT id FROM challenge_phases WHERE id=$1 FOR UPDATE", [
+      relation.phase_id,
+    ]);
+    await transaction.query("SELECT id FROM challenge_phase_attempts WHERE id=$1 FOR UPDATE", [
+      attemptId,
+    ]);
+  }
+  const result = await transaction.query<LifecycleRow>(`${LIFECYCLE_SELECT} WHERE a.id = $1`, [
+    attemptId,
+  ]);
   const row = result.rows[0];
+  if (
+    lock &&
+    relation !== undefined &&
+    (row?.challenge_id !== relation.challenge_id ||
+      row.phase_id !== relation.phase_id ||
+      row.trading_account_id !== relation.trading_account_id)
+  )
+    throw new Error("CHALLENGE_LIFECYCLE_RELATIONSHIP_CONFLICT");
   if (row === undefined) {
     throw challengeError("CHALLENGE_NOT_FOUND", "Challenge attempt was not found");
   }

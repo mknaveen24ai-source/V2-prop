@@ -4,6 +4,7 @@ export {
   insertChallengeCheckoutFixture,
   queryBalanceFixture,
   resetDatabaseTables,
+  setDatabaseRiskClock,
   UnsafeTestDatabaseError,
   verifyCurrentDatabase,
 } from "./isolated-test-database.js";

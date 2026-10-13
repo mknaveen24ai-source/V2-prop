@@ -1,0 +1,1191 @@
+import { randomUUID } from "node:crypto";
+import { fileURLToPath } from "node:url";
+import { loadDatabaseToolingConfig } from "@propfirm/config/database-tooling";
+import {
+  setBalanceMutationSource,
+  withTransaction,
+  type DatabaseTransaction,
+} from "@propfirm/database";
+import {
+  authorizeDestructiveTestDatabase,
+  createIsolatedTestDatabase,
+  resetDatabaseTables,
+  setDatabaseRiskClock,
+  type IsolatedTestDatabase,
+} from "@propfirm/database/test-utils";
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { PostgresUtcRiskBoundary } from "./postgres-utc-risk-boundary.js";
+import {
+  PostgresEngineHydrationRepository,
+  PostgresSingleEngineOwnership,
+} from "../../runtime/infrastructure/index.js";
+import { EngineRuntime } from "../../runtime/application/index.js";
+import { PostgresExecutionPersistence } from "../../orders/infrastructure/postgres-execution-persistence.js";
+import {
+  PostgresPositionClosePersistence,
+  type PositionCloseInput,
+} from "../../orders/infrastructure/postgres-position-close-persistence.js";
+import { DrizzleChallengeSettledExecutionMetrics } from "../../challenge-rules/infrastructure/drizzle-settled-execution-metrics.js";
+import { PositionCloseService } from "../../orders/application/position-close-service.js";
+import type { PersistOpeningExecutionInput } from "../../orders/application/ports.js";
+
+const migrationsFolder = fileURLToPath(
+  new URL("../../../../../../packages/database/src/migrations", import.meta.url),
+);
+const INITIAL = new Date("2026-10-09T12:00:00.000Z");
+const FREEZE = new Date("2026-10-09T23:58:01.000Z");
+const MIDNIGHT = new Date("2026-10-10T00:00:00.000Z");
+const AFTER = new Date("2026-10-10T00:00:05.000Z");
+
+describe("P0-RISK-002D authoritative UTC fences and recovery against PostgreSQL", () => {
+  let db: IsolatedTestDatabase;
+  let service: PostgresUtcRiskBoundary;
+  let now = INITIAL;
+  let userNumber = 100000;
+  beforeAll(async () => {
+    db = await createIsolatedTestDatabase({
+      authorization: authorizeDestructiveTestDatabase(loadDatabaseToolingConfig()),
+      migrationsFolder,
+    });
+  }, 30_000);
+  beforeEach(async () => {
+    await resetDatabaseTables(db);
+    now = INITIAL;
+    await setDatabaseRiskClock(db, now);
+    service = new PostgresUtcRiskBoundary(db.client);
+  });
+  afterAll(async () => {
+    if (db !== undefined) {
+      await db.close();
+      await db.destroy();
+    }
+  }, 30_000);
+
+  async function clock(instant: Date) {
+    now = instant;
+    await setDatabaseRiskClock(db, instant);
+  }
+  async function seed(purpose: "CHALLENGE" | "FUNDED" | "COMPETITION" = "CHALLENGE") {
+    const user = randomUUID(),
+      id = randomUUID();
+    await db.client.query(
+      `INSERT INTO users(id,display_number,email_normalized,email_original,status,created_at,updated_at)
+      VALUES($1,$4,$2,$2,'ACTIVE',$3,$3)`,
+      [user, `${user}@risk.test`, now, ++userNumber],
+    );
+    await db.client.query(
+      `INSERT INTO trading_accounts(id,user_id,public_account_id,purpose,currency,starting_balance,balance,
+      equity_snapshot,floating_pnl_snapshot,realized_pnl_snapshot,used_margin_snapshot,status,rule_snapshot,rule_snapshot_version,created_at,updated_at,activated_at)
+      VALUES($1,$2,$3,$4,'USD',10000,10000,10000,0,0,0,'ACTIVE',$5::jsonb,1,$6,$6,$6)`,
+      [
+        id,
+        user,
+        `PF-${id}`,
+        purpose,
+        JSON.stringify({
+          dailyLossPercent: "2.00000000",
+          overallLossPercent: purpose === "FUNDED" ? "2.00000000" : "4.00000000",
+        }),
+        now,
+      ],
+    );
+    await db.client.query(
+      `INSERT INTO drawdown_states(trading_account_id,drawdown_type,highest_balance,reference_balance,current_floor,rule_percent,updated_at,version)
+      VALUES($1,$2,$3,$4,$5,$6,$7,0)`,
+      [
+        id,
+        purpose === "CHALLENGE" ? "TRAILING_BALANCE" : "STATIC",
+        purpose === "CHALLENGE" ? "10000" : null,
+        purpose === "CHALLENGE" ? null : "10000",
+        purpose === "CHALLENGE" ? "9600" : "9800",
+        purpose === "CHALLENGE" ? "4" : "2",
+        now,
+      ],
+    );
+    await service.recoverAccount(id);
+    return id;
+  }
+  async function mutate(
+    tx: DatabaseTransaction,
+    id: string,
+    delta: string,
+    type:
+      | "TRADE_SETTLEMENT"
+      | "ADMIN_BALANCE_ADJUSTMENT"
+      | "FUNDED_PAYOUT"
+      | "CHALLENGE_BREACH_FINALIZATION"
+      | "COMPETITION_BREACH_FINALIZATION" = "TRADE_SETTLEMENT",
+  ) {
+    await setBalanceMutationSource(tx, {
+      tradingAccountId: id,
+      sourceType: type,
+      sourceEventId: randomUUID(),
+    });
+    await tx.query(
+      "UPDATE trading_accounts SET balance=balance+$2,equity_snapshot=equity_snapshot+$2 WHERE id=$1",
+      [id, delta],
+    );
+  }
+  async function authority(id: string) {
+    return (
+      await db.client.query(
+        "SELECT *,effective_day::text,starting_day::text FROM account_day_authorities WHERE trading_account_id=$1",
+        [id],
+      )
+    ).rows[0]!;
+  }
+  async function states(id: string) {
+    return (
+      await db.client.query(
+        `SELECT broker_trading_day::text,reference_balance::text,reference_equity::text,daily_floor::text,
+    provenance,balance_version::text,equity_evidence,quote_evidence,boundary_capture_id FROM daily_risk_states WHERE trading_account_id=$1 ORDER BY broker_trading_day`,
+        [id],
+      )
+    ).rows;
+  }
+  async function freeze(id: string) {
+    await clock(FREEZE);
+    await service.recoverAccount(id);
+    expect((await authority(id))["witnessed_at"]).toEqual(FREEZE);
+  }
+  async function counts(id: string) {
+    return (
+      await db.client.query<{ captures: number; states: number; outbox: number }>(
+        `SELECT
+    (SELECT count(*)::int FROM risk_boundary_captures WHERE trading_account_id=$1) AS captures,
+    (SELECT count(*)::int FROM daily_risk_states WHERE trading_account_id=$1 AND provenance='UTC_FENCE_VERIFIED') AS states,
+    (SELECT count(*)::int FROM outbox_messages WHERE aggregate_id=$1 AND event_type='DailyRiskRolledOver') AS outbox`,
+        [id],
+      )
+    ).rows[0];
+  }
+  async function position(id: string, evidence = true) {
+    const pid = randomUUID();
+    await db.client.query(
+      `INSERT INTO positions(id,trading_account_id,symbol,side,initial_volume,open_volume,entry_price,opened_at,status,version)
+      VALUES($1,$2,'EURUSD','BUY',1,1,1.1,$3,'OPEN',0)`,
+      [pid, id, now],
+    );
+    if (evidence)
+      await db.client.query(
+        `INSERT INTO trade_executions(id,trading_account_id,position_id,execution_type,symbol,side,volume,execution_price,required_margin,executed_at,created_at)
+      VALUES($1,$2,$3,'OPEN','EURUSD','BUY',1,1.1,1000,$4,$4)`,
+        [randomUUID(), id, pid, now],
+      );
+    return pid;
+  }
+  async function quote(
+    overrides: Partial<Parameters<PostgresUtcRiskBoundary["recordAcceptedBoundaryQuote"]>[0]> = {},
+  ) {
+    return service.recordAcceptedBoundaryQuote({
+      symbol: "EURUSD",
+      bid: "1.11",
+      ask: "1.1101",
+      providerTimestamp: MIDNIGHT.toISOString(),
+      receivedTimestamp: MIDNIGHT.toISOString(),
+      providerId: "test-provider",
+      feedInstanceId: "test-feed",
+      rawSymbol: "EURUSD",
+      normalizedSequence: 1n,
+      qualityFlags: [],
+      ...overrides,
+    });
+  }
+  function runtime() {
+    return new EngineRuntime(
+      randomUUID(),
+      new PostgresEngineHydrationRepository(db.client),
+      new PostgresSingleEngineOwnership(db.client),
+      {
+        start: () => Promise.resolve(),
+        updateRequiredSymbols: () => undefined,
+        isReady: () => true,
+        reconcile: () => true,
+        onStateChange: () => () => undefined,
+        stopAccepting: () => undefined,
+        stop: () => Promise.resolve(),
+      },
+      { now: () => now },
+      service,
+    );
+  }
+
+  it("provisions a truthful creation-day exception with version-zero flat evidence", async () => {
+    const id = await seed();
+    expect(await states(id)).toMatchObject([
+      {
+        provenance: "PROVISIONING_VERIFIED",
+        balance_version: "0",
+        equity_evidence: "VERIFIED_FLAT",
+        reference_equity: "10000.00000000",
+      },
+    ]);
+    expect(
+      (
+        await db.client.query("SELECT public.account_day_history_issue($1,'2026-10-09') AS issue", [
+          id,
+        ])
+      ).rows[0],
+    ).toEqual({ issue: null });
+  });
+  it("captures exactly midnight balance from a committed, separately witnessed freeze even when durable capture is five seconds late", async () => {
+    const id = await seed();
+    await withTransaction(db.client.pool, (tx) => mutate(tx, id, "150"));
+    await freeze(id);
+    await clock(AFTER);
+    await service.recoverAccount(id);
+    expect(await states(id)).toMatchObject([
+      { provenance: "PROVISIONING_VERIFIED" },
+      {
+        reference_balance: "10150.00000000",
+        daily_floor: "9947.00000000",
+        balance_version: "1",
+        equity_evidence: "VERIFIED_FLAT",
+      },
+    ]);
+    const b = (
+      await db.client.query(
+        "SELECT boundary_at,captured_at,witnessed_at,fence_transaction,witness_transaction FROM risk_boundary_captures WHERE trading_account_id=$1",
+        [id],
+      )
+    ).rows[0]!;
+    expect(b["boundary_at"]).toEqual(MIDNIGHT);
+    expect(b["captured_at"]).toEqual(AFTER);
+    expect(b["witnessed_at"]).toEqual(FREEZE);
+    expect(b["fence_transaction"]).not.toEqual(b["witness_transaction"]);
+    expect(await counts(id)).toEqual({ captures: 1, states: 1, outbox: 1 });
+  });
+  it("rejects a same-transaction claimed commit witness", async () => {
+    const id = await seed();
+    await clock(FREEZE);
+    await expect(
+      withTransaction(db.client.pool, async (tx) => {
+        const f = await tx.query<{ f: string }>("SELECT public.freeze_account_day($1) AS f", [id]);
+        await tx.query("SELECT public.witness_account_day_fence($1,$2)", [id, f.rows[0]!.f]);
+      }),
+    ).rejects.toThrow("FENCE_COMMIT_NOT_OBSERVED");
+    expect((await authority(id))["fence_id"]).toBeNull();
+  });
+  it("a freeze committed after midnight cannot acquire a fabricated earlier witness", async () => {
+    const id = await seed();
+    await clock(FREEZE);
+    const tx = await db.client.pool.connect();
+    try {
+      await tx.query("BEGIN");
+      const f = await tx.query<{ f: string }>("SELECT public.freeze_account_day($1) AS f", [id]);
+      await clock(AFTER);
+      await tx.query("COMMIT");
+      const witnessed = await db.client.query(
+        "SELECT public.witness_account_day_fence($1,$2) AS ok",
+        [id, f.rows[0]!.f],
+      );
+      expect(witnessed.rows[0]).toEqual({ ok: false });
+      await service.recoverAccount(id);
+      expect(await counts(id)).toEqual({ captures: 0, states: 0, outbox: 0 });
+      expect((await authority(id))["status"]).toBe("BLOCKED");
+    } finally {
+      await tx.query("ROLLBACK");
+      tx.release();
+    }
+  });
+  it("a settlement started before midnight and committed after remains durable but its boundary is unproven", async () => {
+    const id = await seed();
+    const writer = await db.client.pool.connect();
+    try {
+      await writer.query("BEGIN");
+      await writer.query("SELECT set_config('pipzora.balance_mutation_source',$1,true)", [
+        JSON.stringify({
+          tradingAccountId: id,
+          sourceType: "TRADE_SETTLEMENT",
+          sourceEventId: randomUUID(),
+        }),
+      ]);
+      await writer.query("UPDATE trading_accounts SET balance=balance+10 WHERE id=$1", [id]);
+      await clock(FREEZE);
+      const recovery = service.recoverAccount(id);
+      await clock(AFTER);
+      await writer.query("COMMIT");
+      await recovery;
+      await service.recoverAccount(id);
+      expect(
+        (
+          await db.client.query(
+            "SELECT balance::text,balance_version::text FROM trading_accounts WHERE id=$1",
+            [id],
+          )
+        ).rows[0],
+      ).toEqual({ balance: "10010.00000000", balance_version: "1" });
+      expect(await counts(id)).toEqual({ captures: 0, states: 0, outbox: 0 });
+      expect((await authority(id))["status"]).toBe("BLOCKED");
+    } finally {
+      await writer.query("ROLLBACK");
+      writer.release();
+    }
+  });
+  it.each([
+    "TRADE_SETTLEMENT",
+    "ADMIN_BALANCE_ADJUSTMENT",
+    "FUNDED_PAYOUT",
+    "CHALLENGE_BREACH_FINALIZATION",
+    "COMPETITION_BREACH_FINALIZATION",
+  ] as const)("%s cannot slip behind a committed boundary fence", async (type) => {
+    const id = await seed(type === "FUNDED_PAYOUT" ? "FUNDED" : "CHALLENGE");
+    await freeze(id);
+    await expect(
+      withTransaction(db.client.pool, (tx) => mutate(tx, id, "-1", type)),
+    ).rejects.toThrow("ACCOUNT_DAY_FENCED");
+    expect(
+      (
+        await db.client.query(
+          "SELECT balance::text,balance_version::text FROM trading_accounts WHERE id=$1",
+          [id],
+        )
+      ).rows[0],
+    ).toEqual({ balance: "10000.00000000", balance_version: "0" });
+    await clock(AFTER);
+    await service.recoverAccount(id);
+    expect(await counts(id)).toEqual({ captures: 1, states: 1, outbox: 1 });
+  });
+  it("settlement queued behind boundary capture rejects instead of changing its execution day", async () => {
+    const id = await seed();
+    await freeze(id);
+    await clock(AFTER);
+    await service.recoverAccount(id);
+    await expect(
+      db.client.query("SELECT public.assert_account_day_write($1,$2)", [
+        id,
+        new Date("2026-10-09T23:57:00Z"),
+      ]),
+    ).rejects.toThrow("EXECUTION_DAY_CONFLICT");
+    expect(await counts(id)).toEqual({ captures: 1, states: 1, outbox: 1 });
+  });
+  it.each(["MARKET", "LIMIT"] as const)(
+    "actual %s opening/fill crossing midnight rolls back the position and execution",
+    async (type) => {
+      const id = await seed();
+      const oid = randomUUID();
+      await db.client.query(
+        `INSERT INTO orders(id,trading_account_id,client_command_id,order_type,side,symbol,requested_volume,requested_price,status,created_at,version)
+      VALUES($1,$2,$3,$4,'BUY','EURUSD',1,$5,$6,$7,0)`,
+        [
+          oid,
+          id,
+          oid,
+          type,
+          type === "MARKET" ? null : "1.2",
+          type === "MARKET" ? "ACCEPTED" : "TRIGGERED",
+          now,
+        ],
+      );
+      await freeze(id);
+      await clock(AFTER);
+      await service.recoverAccount(id);
+      const input: PersistOpeningExecutionInput = {
+        accountId: id,
+        orderId: oid,
+        expectedOrderStatus: type === "MARKET" ? "ACCEPTED" : "TRIGGERED",
+        executionId: randomUUID(),
+        positionId: randomUUID(),
+        rawProviderBid: "1.1",
+        rawProviderAsk: "1.1001",
+        effectiveBid: "1.1",
+        effectiveAsk: "1.1001",
+        spreadMarkupPoints: "0",
+        slippagePoints: "0",
+        slippageCategory: "MARKET",
+        baseExecutionPrice: "1.1001",
+        executionPrice: "1.1001",
+        commission: "0",
+        swap: "0",
+        provider: "test-provider",
+        providerTimestamp: INITIAL,
+        executedAt: INITIAL,
+        requiredMargin: "1000",
+        policy: { maxOpenPositions: 10, hedgingRestricted: false },
+      };
+      await expect(
+        new PostgresExecutionPersistence(db.client).persistOpeningExecution(input),
+      ).rejects.toThrow();
+      expect(
+        (
+          await db.client.query(
+            "SELECT (SELECT count(*)::int FROM positions WHERE trading_account_id=$1) AS positions,(SELECT count(*)::int FROM trade_executions WHERE trading_account_id=$1) AS executions",
+            [id],
+          )
+        ).rows[0],
+      ).toEqual({ positions: 0, executions: 0 });
+    },
+  );
+  it.each(["ADMIN_BALANCE_ADJUSTMENT", "FUNDED_PAYOUT"] as const)(
+    "%s retains the midnight baseline and durably blocks trading before a false loss breach",
+    async (type) => {
+      const id = await seed(type === "FUNDED_PAYOUT" ? "FUNDED" : "CHALLENGE");
+      await withTransaction(db.client.pool, (tx) => mutate(tx, id, "1000"));
+      await freeze(id);
+      await clock(AFTER);
+      await service.recoverAccount(id);
+      await withTransaction(db.client.pool, (tx) => mutate(tx, id, "-500", type));
+      expect((await states(id))[1]).toMatchObject({
+        reference_balance: "11000.00000000",
+        daily_floor: "10780.00000000",
+      });
+      expect((await authority(id))["blocked_reason"]).toBe("CAPITAL_MOVEMENT_POLICY_UNRESOLVED");
+      await expect(
+        db.client.query("SELECT public.assert_account_day_write($1)", [id]),
+      ).rejects.toThrow("ACCOUNT_DAY_FENCED");
+      const engine = runtime();
+      try {
+        expect((await engine.start()).phase).toBe("RECONCILIATION_FAILED");
+      } finally {
+        await engine.stop();
+      }
+      await clock(new Date("2026-10-10T23:58:01Z"));
+      await service.recoverAccount(id);
+      await clock(new Date("2026-10-11T00:00:05Z"));
+      await service.recoverAccount(id);
+      expect(await counts(id)).toEqual({ captures: 2, states: 2, outbox: 2 });
+      expect((await authority(id))["blocked_reason"]).toBe("CAPITAL_MOVEMENT_POLICY_UNRESOLVED");
+      await expect(
+        db.client.query("SELECT public.assert_account_day_write($1)", [id]),
+      ).rejects.toThrow("ACCOUNT_DAY_FENCED");
+    },
+  );
+  it("multiple balance mutations preserve every version and capture the last committed pre-freeze closed balance", async () => {
+    const id = await seed();
+    await withTransaction(db.client.pool, async (tx) => {
+      await mutate(tx, id, "10");
+      await mutate(tx, id, "20");
+      await mutate(tx, id, "-15");
+    });
+    await freeze(id);
+    await clock(AFTER);
+    await service.recoverAccount(id);
+    expect((await states(id))[1]).toMatchObject({
+      balance_version: "3",
+      reference_balance: "10015.00000000",
+    });
+    expect(
+      (
+        await db.client.query(
+          "SELECT count(*)::int AS n FROM balance_mutations WHERE trading_account_id=$1",
+          [id],
+        )
+      ).rows[0],
+    ).toEqual({ n: 4 });
+  });
+  it("evaluation trailing high water rises atomically and never moves downward", async () => {
+    const id = await seed();
+    await withTransaction(db.client.pool, (tx) => mutate(tx, id, "100"));
+    await freeze(id);
+    await clock(AFTER);
+    await service.recoverAccount(id);
+    expect(
+      (
+        await db.client.query(
+          "SELECT highest_balance::text,current_floor::text,version::text FROM drawdown_states WHERE trading_account_id=$1",
+          [id],
+        )
+      ).rows[0],
+    ).toEqual({ highest_balance: "10100.00000000", current_floor: "9696.00000000", version: "1" });
+    await withTransaction(db.client.pool, (tx) => mutate(tx, id, "-50"));
+    await clock(new Date("2026-10-10T23:58:01Z"));
+    await service.recoverAccount(id);
+    await clock(new Date("2026-10-11T00:00:05Z"));
+    await service.recoverAccount(id);
+    expect(
+      (
+        await db.client.query(
+          "SELECT highest_balance::text,current_floor::text,version::text FROM drawdown_states WHERE trading_account_id=$1",
+          [id],
+        )
+      ).rows[0],
+    ).toEqual({ highest_balance: "10100.00000000", current_floor: "9696.00000000", version: "1" });
+  });
+  it("funded rollover keeps original principal and the static maximum floor unchanged", async () => {
+    const id = await seed("FUNDED");
+    await withTransaction(db.client.pool, (tx) => mutate(tx, id, "300"));
+    await freeze(id);
+    await clock(AFTER);
+    await service.recoverAccount(id);
+    expect((await states(id))[1]).toMatchObject({
+      reference_balance: "10300.00000000",
+      daily_floor: "10094.00000000",
+    });
+    expect(
+      (
+        await db.client.query(
+          "SELECT reference_balance::text,current_floor::text,version::text FROM drawdown_states WHERE trading_account_id=$1",
+          [id],
+        )
+      ).rows[0],
+    ).toEqual({
+      reference_balance: "10000.00000000",
+      current_floor: "9800.00000000",
+      version: "0",
+    });
+  });
+  it.each([
+    ["CHALLENGE", "-401", "9599.00000000"],
+    ["FUNDED", "-201", "9799.00000000"],
+  ] as const)(
+    "%s verified rollover cannot restore READY after a loss committed without its terminal claim",
+    async (purpose, loss, balance) => {
+      const id = await seed(purpose);
+      await withTransaction(db.client.pool, (tx) => mutate(tx, id, loss));
+      await freeze(id);
+      await clock(AFTER);
+      await service.recoverAccount(id);
+      expect(await counts(id)).toEqual({ captures: 1, states: 1, outbox: 1 });
+      expect((await states(id))[1]).toMatchObject({
+        reference_balance: balance,
+        reference_equity: balance,
+        provenance: "UTC_FENCE_VERIFIED",
+      });
+      expect((await authority(id))["blocked_reason"]).toBe(
+        "BOUNDARY_BREACH_RECONCILIATION_REQUIRED",
+      );
+      const engine = runtime();
+      try {
+        expect((await engine.start()).phase).toBe("RECONCILIATION_FAILED");
+      } finally {
+        await engine.stop();
+      }
+      await service.recoverAccount(id);
+      expect(await counts(id)).toEqual({ captures: 1, states: 1, outbox: 1 });
+    },
+  );
+  it("verified open equity at the new daily floor remains contained for terminal breach reconciliation", async () => {
+    const id = await seed();
+    await position(id);
+    await freeze(id);
+    await clock(MIDNIGHT);
+    await quote({ bid: "1.098", ask: "1.0981" });
+    await clock(AFTER);
+    await service.recoverAccount(id);
+    expect((await states(id))[1]).toMatchObject({
+      reference_equity: "9800.00000000",
+      daily_floor: "9800.00000000",
+      equity_evidence: "VERIFIED_MARKET",
+    });
+    expect((await authority(id))["blocked_reason"]).toBe("BOUNDARY_BREACH_RECONCILIATION_REQUIRED");
+    const engine = runtime();
+    try {
+      expect((await engine.start()).ready).toBe(false);
+    } finally {
+      await engine.stop();
+    }
+  });
+
+  it("open exposure uses exact midnight executable quotes and persists truthful equity", async () => {
+    const id = await seed();
+    await position(id);
+    await freeze(id);
+    await clock(MIDNIGHT);
+    await quote();
+    await clock(AFTER);
+    await service.recoverAccount(id);
+    expect((await states(id))[1]).toMatchObject({
+      reference_balance: "10000.00000000",
+      reference_equity: "11000.00000000",
+      equity_evidence: "VERIFIED_MARKET",
+    });
+    expect((await counts(id))!.states).toBe(1);
+  });
+  it("open exposure without trustworthy quotes persists the closed-balance capture but no invented equity or daily state", async () => {
+    const id = await seed();
+    await position(id);
+    await freeze(id);
+    await clock(AFTER);
+    await service.recoverAccount(id);
+    expect(await counts(id)).toEqual({ captures: 1, states: 0, outbox: 0 });
+    expect((await authority(id))["blocked_reason"]).toBe("BOUNDARY_EQUITY_QUOTES_UNAVAILABLE");
+    expect((await authority(id))["diagnostic"]).toMatchObject({ equity: null });
+  });
+  it("a conflicting accepted midnight quote never overwrites evidence or restores READY", async () => {
+    const id = await seed();
+    await position(id);
+    await freeze(id);
+    await clock(MIDNIGHT);
+    expect(await quote()).toBe(false);
+    await clock(AFTER);
+    await service.recoverAccount(id);
+    const original = await states(id);
+    expect(await quote({ feedInstanceId: "reconnected-feed" })).toBe(false);
+    expect(await quote({ bid: "1.12", ask: "1.1201" })).toBe(true);
+    expect(
+      (await db.client.query("SELECT bid::text,ask::text,conflicted FROM risk_boundary_quotes", []))
+        .rows,
+    ).toEqual([{ bid: "1.11000000", ask: "1.11010000", conflicted: true }]);
+    expect(await states(id)).toEqual(original);
+    expect((await authority(id))["blocked_reason"]).toBe("BOUNDARY_QUOTE_CONFLICT");
+    const engine = runtime();
+    try {
+      expect((await engine.start()).ready).toBe(false);
+    } finally {
+      await engine.stop();
+    }
+  });
+  it("verified flat evidence cannot contain a null equity value", async () => {
+    const id = await seed();
+    await freeze(id);
+    await clock(AFTER);
+    const capture = (
+      await db.client.query<{ id: string }>(
+        "SELECT public.capture_account_day_boundary($1,'2026-10-10') AS id",
+        [id],
+      )
+    ).rows[0]!["id"];
+    await expect(
+      db.client.query(
+        `INSERT INTO daily_risk_states(id,trading_account_id,broker_trading_day,reference_balance,reference_equity,
+      daily_reference,daily_floor,reference_source,captured_at,rule_snapshot_version,provenance,balance_version,boundary_capture_id,equity_evidence)
+      VALUES($1,$2,'2026-10-10',10000,NULL,10000,9800,'EOD_MAX',$3,1,'UTC_FENCE_VERIFIED',0,$4,'VERIFIED_FLAT')`,
+        [randomUUID(), id, now, capture],
+      ),
+    ).rejects.toThrow();
+    expect(await counts(id)).toEqual({ captures: 1, states: 0, outbox: 0 });
+  });
+  it.each(["stale", "missing timestamp", "quality flagged"])(
+    "%s quotes cannot fabricate exact-boundary equity",
+    async (kind) => {
+      const id = await seed();
+      await position(id);
+      await freeze(id);
+      await clock(AFTER);
+      await quote(
+        kind === "stale"
+          ? { providerTimestamp: "2026-10-09T23:59:59.000Z" }
+          : kind === "missing timestamp"
+            ? { providerTimestamp: null }
+            : { qualityFlags: ["ABNORMAL_SPREAD"] },
+      );
+      await service.recoverAccount(id);
+      expect((await counts(id))!.states).toBe(0);
+    },
+  );
+  it("missing opening-execution/margin evidence blocks equity capture", async () => {
+    const id = await seed();
+    await position(id, false);
+    await freeze(id);
+    await clock(MIDNIGHT);
+    await quote();
+    await clock(AFTER);
+    await service.recoverAccount(id);
+    expect((await authority(id))["blocked_reason"]).toBe("BOUNDARY_POSITION_EVIDENCE_INVALID");
+    expect((await counts(id))!.states).toBe(0);
+  });
+  it("flat today cannot establish a missing historically exposed midnight", async () => {
+    const id = await seed();
+    const pid = await position(id);
+    await db.client.query(
+      "UPDATE positions SET status='CLOSED',open_volume=0,closed_at=$2 WHERE id=$1",
+      [pid, now],
+    );
+    await clock(AFTER);
+    await service.recoverAccount(id);
+    expect(await counts(id)).toEqual({ captures: 0, states: 0, outbox: 0 });
+    expect((await authority(id))["status"]).toBe("BLOCKED");
+  });
+  it("silent accounts are processed by the complete inventory", async () => {
+    const id = await seed();
+    await clock(FREEZE);
+    await service.recover();
+    await clock(AFTER);
+    await service.recover();
+    expect(await counts(id)).toEqual({ captures: 1, states: 1, outbox: 1 });
+  });
+  it.each([0, 4, 48, 72])(
+    "restart after %i hours recovers only continuously frozen flat history, including weekends",
+    async (hours) => {
+      const id = await seed();
+      await freeze(id);
+      await clock(new Date(AFTER.getTime() + hours * 3_600_000));
+      await new PostgresUtcRiskBoundary(db.client).recover();
+      const n = Math.floor(hours / 24) + 1;
+      expect(await counts(id)).toEqual({ captures: n, states: n, outbox: n });
+      expect((await authority(id))["status"]).toBe("OPEN");
+      const engine = runtime();
+      try {
+        expect((await engine.start()).ready).toBe(true);
+      } finally {
+        await engine.stop();
+      }
+    },
+  );
+  it("same-day Engine restart validates the provisioning exception without inventing prior days", async () => {
+    const id = await seed();
+    const first = runtime();
+    try {
+      expect((await first.start()).ready).toBe(true);
+    } finally {
+      await first.stop();
+    }
+    const second = runtime();
+    try {
+      expect((await second.start()).ready).toBe(true);
+    } finally {
+      await second.stop();
+    }
+    expect(await counts(id)).toEqual({ captures: 0, states: 0, outbox: 0 });
+  });
+  it("a valid current-day state cannot hide an unverified intermediate starting day", async () => {
+    const id = await seed(); // Inject a legacy historical row via a separately provisioned second account.
+    const second = await seed();
+    // The DDL-capable fixture owner deliberately simulates corrupted/migrated history.
+    await db.client.query(
+      "ALTER TABLE daily_risk_states DISABLE TRIGGER daily_risk_evidence_guard",
+      [],
+    );
+    try {
+      await db.client.query(
+        "UPDATE daily_risk_states SET provenance='LEGACY_UNVERIFIED',balance_version=NULL,equity_evidence='UNAVAILABLE' WHERE trading_account_id=$1",
+        [second],
+      );
+    } finally {
+      await db.client.query(
+        "ALTER TABLE daily_risk_states ENABLE TRIGGER daily_risk_evidence_guard",
+        [],
+      );
+    }
+    await clock(FREEZE);
+    await service.recover();
+    await clock(AFTER);
+    await service.recover();
+    expect((await counts(id))!.states).toBe(1);
+    expect((await counts(second))!.states).toBe(1);
+    expect((await authority(second))["blocked_reason"]).toBe("DAILY_RISK_HISTORY_GAP");
+    const engine = runtime();
+    try {
+      const status = await engine.start();
+      expect(status.phase).toBe("RECONCILIATION_FAILED");
+      expect(status.reconciliationIssues.some((i) => i.tradingAccountId === second)).toBe(true);
+    } finally {
+      await engine.stop();
+    }
+  });
+  it("duplicate concurrent boundary/recovery attempts create exactly one daily state and event", async () => {
+    const id = await seed();
+    await freeze(id);
+    await clock(AFTER);
+    await Promise.all([
+      new PostgresUtcRiskBoundary(db.client).recoverAccount(id),
+      new PostgresUtcRiskBoundary(db.client).recoverAccount(id),
+    ]);
+    expect(await counts(id)).toEqual({ captures: 1, states: 1, outbox: 1 });
+  });
+  it("crash before fence commit leaves no reusable witness", async () => {
+    const id = await seed();
+    await clock(FREEZE);
+    await expect(
+      withTransaction(db.client.pool, async (tx) => {
+        await tx.query<{ f: string }>("SELECT public.freeze_account_day($1)", [id]);
+        throw new Error("CRASH");
+      }),
+    ).rejects.toThrow("CRASH");
+    await clock(AFTER);
+    await service.recoverAccount(id);
+    expect(await counts(id)).toEqual({ captures: 0, states: 0, outbox: 0 });
+  });
+  it("crash after fence commit but before witness is safely unrecoverable after midnight", async () => {
+    const id = await seed();
+    await clock(FREEZE);
+    await withTransaction(db.client.pool, (tx) =>
+      tx.query<{ f: string }>("SELECT public.freeze_account_day($1)", [id]),
+    );
+    await clock(AFTER);
+    await service.recoverAccount(id);
+    expect((await counts(id))!.states).toBe(0);
+    expect((await authority(id))["status"]).toBe("BLOCKED");
+  });
+  it("database failure during capture rolls back state, high water and outbox, then exact retry recovers", async () => {
+    const id = await seed();
+    await withTransaction(db.client.pool, (tx) => mutate(tx, id, "100"));
+    await freeze(id);
+    await clock(AFTER);
+    await db.client.query(
+      `CREATE FUNCTION fail_boundary_test() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF NEW.provenance='UTC_FENCE_VERIFIED' THEN RAISE EXCEPTION 'INJECTED_DATABASE_FAILURE'; END IF; RETURN NEW; END $$`,
+      [],
+    );
+    await db.client.query(
+      "CREATE TRIGGER fail_boundary_test BEFORE INSERT ON daily_risk_states FOR EACH ROW EXECUTE FUNCTION fail_boundary_test()",
+      [],
+    );
+    try {
+      await expect(service.recoverAccount(id)).rejects.toThrow("INJECTED_DATABASE_FAILURE");
+      expect(await counts(id)).toEqual({ captures: 0, states: 0, outbox: 0 });
+      expect(
+        (
+          await db.client.query(
+            "SELECT highest_balance::text FROM drawdown_states WHERE trading_account_id=$1",
+            [id],
+          )
+        ).rows[0],
+      ).toEqual({ highest_balance: "10000.00000000" });
+    } finally {
+      await db.client.query("DROP TRIGGER fail_boundary_test ON daily_risk_states", []);
+      await db.client.query("DROP FUNCTION fail_boundary_test()", []);
+    }
+    await service.recoverAccount(id);
+    expect(await counts(id)).toEqual({ captures: 1, states: 1, outbox: 1 });
+  });
+  it("crash after daily state commit and before outbox consumption replays without a second event", async () => {
+    const id = await seed();
+    await freeze(id);
+    await clock(AFTER);
+    await service.recoverAccount(id);
+    await new PostgresUtcRiskBoundary(db.client).recoverAccount(id);
+    expect(await counts(id)).toEqual({ captures: 1, states: 1, outbox: 1 });
+    expect(
+      (
+        await db.client.query("SELECT published_at FROM outbox_messages WHERE aggregate_id=$1", [
+          id,
+        ])
+      ).rows[0],
+    ).toEqual({ published_at: null });
+  });
+  it("crash between daily-state COMMIT and fence release resumes the committed state exactly once", async () => {
+    const id = await seed();
+    await withTransaction(db.client.pool, (tx) => mutate(tx, id, "100"));
+    await freeze(id);
+    await clock(AFTER);
+    const original = (
+      await db.client.query<{ ddl: string }>(
+        "SELECT pg_get_functiondef('public.release_account_day(uuid,uuid,date)'::regprocedure) AS ddl",
+        [],
+      )
+    ).rows[0]!.ddl;
+    await db.client.query(
+      "CREATE OR REPLACE FUNCTION public.release_account_day(account_id uuid,expected_fence uuid,target_day date) RETURNS boolean LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'CRASH_AFTER_DAILY_COMMIT'; END $$",
+      [],
+    );
+    try {
+      await expect(service.recoverAccount(id)).rejects.toThrow("CRASH_AFTER_DAILY_COMMIT");
+      expect(await counts(id)).toEqual({ captures: 1, states: 1, outbox: 1 });
+      expect((await authority(id))["status"]).toBe("FROZEN");
+    } finally {
+      await db.client.query(original, []);
+    }
+    await new PostgresUtcRiskBoundary(db.client).recoverAccount(id);
+    expect(await counts(id)).toEqual({ captures: 1, states: 1, outbox: 1 });
+    expect((await authority(id))["status"]).toBe("OPEN");
+    expect(
+      (
+        await db.client.query(
+          "SELECT highest_balance::text,version::text FROM drawdown_states WHERE trading_account_id=$1",
+          [id],
+        )
+      ).rows[0],
+    ).toEqual({ highest_balance: "10100.00000000", version: "1" });
+  });
+  it("a failed account transaction does not hide partial batch completion, and retry creates no duplicates", async () => {
+    const ids = [await seed(), await seed()].sort();
+    const broken = ids[0]!,
+      healthy = ids[1]!;
+    await clock(FREEZE);
+    await service.recover();
+    await clock(AFTER);
+    await db.client.query(
+      `CREATE FUNCTION fail_batch_test() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF NEW.trading_account_id='${broken}'::uuid AND NEW.provenance='UTC_FENCE_VERIFIED' THEN RAISE EXCEPTION 'INJECTED_BATCH_FAILURE'; END IF; RETURN NEW; END $$`,
+      [],
+    );
+    await db.client.query(
+      "CREATE TRIGGER fail_batch_test BEFORE INSERT ON daily_risk_states FOR EACH ROW EXECUTE FUNCTION fail_batch_test()",
+      [],
+    );
+    try {
+      await expect(service.recover()).rejects.toThrow("UTC_BOUNDARY_BATCH_INCOMPLETE");
+      expect(await counts(broken)).toEqual({ captures: 0, states: 0, outbox: 0 });
+      expect((await authority(broken))["blocked_reason"]).toBe("BOUNDARY_TRANSACTION_FAILED");
+      expect(await counts(healthy)).toEqual({ captures: 1, states: 1, outbox: 1 });
+      expect((await authority(healthy))["status"]).toBe("OPEN");
+    } finally {
+      await db.client.query("DROP TRIGGER fail_batch_test ON daily_risk_states", []);
+      await db.client.query("DROP FUNCTION fail_batch_test()", []);
+    }
+    await service.recover();
+    expect(await counts(broken)).toEqual({ captures: 1, states: 1, outbox: 1 });
+    expect(await counts(healthy)).toEqual({ captures: 1, states: 1, outbox: 1 });
+  });
+  it("startup database failure retains global RECONCILIATION_FAILED and ownership for a safe full-batch retry", async () => {
+    const ids = [await seed(), await seed()].sort(),
+      broken = ids[0]!,
+      healthy = ids[1]!;
+    await clock(FREEZE);
+    await service.recover();
+    await clock(AFTER);
+    const engine = runtime();
+    await db.client.query(
+      `CREATE FUNCTION fail_startup_boundary_test() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF NEW.trading_account_id='${broken}'::uuid AND NEW.provenance='UTC_FENCE_VERIFIED' THEN RAISE EXCEPTION 'STARTUP_DATABASE_FAILURE'; END IF; RETURN NEW; END $$`,
+      [],
+    );
+    await db.client.query(
+      "CREATE TRIGGER fail_startup_boundary_test BEFORE INSERT ON daily_risk_states FOR EACH ROW EXECUTE FUNCTION fail_startup_boundary_test()",
+      [],
+    );
+    try {
+      try {
+        expect((await engine.start()).phase).toBe("RECONCILIATION_FAILED");
+        expect(engine.ownsRecoveryAuthority).toBe(true);
+        expect(await counts(broken)).toEqual({ captures: 0, states: 0, outbox: 0 });
+        expect(await counts(healthy)).toEqual({ captures: 1, states: 1, outbox: 1 });
+      } finally {
+        await db.client.query("DROP TRIGGER fail_startup_boundary_test ON daily_risk_states", []);
+        await db.client.query("DROP FUNCTION fail_startup_boundary_test()", []);
+      }
+      expect((await engine.reconcileDailyBoundary()).ready).toBe(true);
+      expect(await counts(broken)).toEqual({ captures: 1, states: 1, outbox: 1 });
+      expect(await counts(healthy)).toEqual({ captures: 1, states: 1, outbox: 1 });
+    } finally {
+      await engine.stop();
+    }
+  });
+
+  it("unproven day authority permits only terminal liquidation, with durable permanent containment and replay", async () => {
+    const id = await seed();
+    const pid = await position(id);
+    await db.client.query("UPDATE trading_accounts SET status='BREACH_PROCESSING' WHERE id=$1", [
+      id,
+    ]);
+    await freeze(id);
+    await clock(AFTER);
+    await service.recoverAccount(id);
+    const input: PositionCloseInput = {
+      accountId: id,
+      positionId: pid,
+      clientCommandId: `terminal:${pid}`,
+      executionId: randomUUID(),
+      volume: "1",
+      grossRealizedPnl: "-10",
+      expectedPositionVersion: 0n,
+      expectedOpenVolume: "1",
+      rawProviderBid: "1.0999",
+      rawProviderAsk: "1.1",
+      effectiveBid: "1.0999",
+      effectiveAsk: "1.1",
+      spreadMarkupPoints: "0",
+      slippagePoints: "0",
+      baseExecutionPrice: "1.0999",
+      executionPrice: "1.0999",
+      closingCommission: "0",
+      provider: "test-provider",
+      providerTimestamp: now,
+      executedAt: now,
+      reason: "BREACH_LIQUIDATION",
+    };
+    const engine = runtime(),
+      persistence = new PostgresPositionClosePersistence(
+        db.client,
+        new DrizzleChallengeSettledExecutionMetrics(db.client, {
+          brokerTradingDay: (at) => at.toISOString().slice(0, 10),
+        }),
+      );
+    try {
+      expect((await engine.start()).phase).toBe("RECONCILIATION_FAILED");
+      const settled = await engine.executeTerminalRecoveryAccountCommand(id, () =>
+        persistence.close(input),
+      );
+      expect(settled).toMatchObject({
+        balance: "9990.00000000",
+        remainingVolume: "0.00000000",
+        replayed: false,
+      });
+      expect(
+        await engine.executeTerminalRecoveryAccountCommand(id, () => persistence.close(input)),
+      ).toMatchObject({ replayed: true });
+      expect(() => engine.executeAccountCommand(id, () => Promise.resolve())).toThrow();
+    } finally {
+      await engine.stop();
+    }
+    expect((await authority(id))["blocked_reason"]).toBe("HISTORY_UNPROVEN_TERMINAL_REDUCTION");
+    expect(
+      (
+        await db.client.query(
+          `SELECT (SELECT count(*)::int FROM balance_mutations WHERE trading_account_id=$1 AND source_type='TRADE_SETTLEMENT') AS mutations,
+      (SELECT count(*)::int FROM trade_executions WHERE trading_account_id=$1 AND execution_type='LIQUIDATION') AS executions,
+      (SELECT count(*)::int FROM positions WHERE trading_account_id=$1 AND status='OPEN') AS open`,
+          [id],
+        )
+      ).rows[0],
+    ).toEqual({ mutations: 1, executions: 1, open: 0 });
+    await service.recoverAccount(id);
+    expect((await counts(id))!.states).toBe(0);
+    await expect(
+      withTransaction(db.client.pool, async (tx) => {
+        await tx.query("SELECT public.begin_account_terminal_reduction($1)", [id]);
+        await tx.query(
+          `INSERT INTO positions(id,trading_account_id,symbol,side,initial_volume,open_volume,entry_price,opened_at,status,version) VALUES($1,$2,'EURUSD','BUY',1,1,1.1,$3,'OPEN',0)`,
+          [randomUUID(), id, now],
+        );
+      }),
+    ).rejects.toThrow("TERMINAL_REDUCTION_ONLY");
+  });
+  it("a previous-day close replay returns its immutable response while hot state retains current balance and verified risk", async () => {
+    const id = await seed("FUNDED"),
+      pid = await position(id);
+    const persistence = new PostgresPositionClosePersistence(
+      db.client,
+      new DrizzleChallengeSettledExecutionMetrics(db.client, {
+        brokerTradingDay: (at) => at.toISOString().slice(0, 10),
+      }),
+    );
+    const input: PositionCloseInput = {
+      accountId: id,
+      positionId: pid,
+      clientCommandId: `old-close:${pid}`,
+      executionId: randomUUID(),
+      volume: "1",
+      grossRealizedPnl: "10",
+      expectedPositionVersion: 0n,
+      expectedOpenVolume: "1",
+      rawProviderBid: "1.1001",
+      rawProviderAsk: "1.1002",
+      effectiveBid: "1.1001",
+      effectiveAsk: "1.1002",
+      spreadMarkupPoints: "0",
+      slippagePoints: "0",
+      baseExecutionPrice: "1.1001",
+      executionPrice: "1.1001",
+      closingCommission: "0",
+      provider: "test-provider",
+      providerTimestamp: now,
+      executedAt: now,
+      reason: "MANUAL",
+    };
+    const settled = await persistence.close(input);
+    await freeze(id);
+    await clock(AFTER);
+    await service.recoverAccount(id);
+    await withTransaction(db.client.pool, (tx) => mutate(tx, id, "90"));
+    const engine = runtime();
+    const close = new PositionCloseService(
+      engine,
+      {} as ConstructorParameters<typeof PositionCloseService>[1],
+      {} as ConstructorParameters<typeof PositionCloseService>[2],
+      persistence,
+      { spreadMarkupPoints: "0", adverseSlippagePoints: "0", commission: "0" },
+    );
+    try {
+      expect((await engine.start()).ready).toBe(true);
+      const response = await close.close({
+        accountId: id,
+        positionId: pid,
+        clientCommandId: input.clientCommandId,
+        volume: "1",
+        reason: "MANUAL",
+        occurredAt: INITIAL,
+      });
+      expect(response).toEqual({ ...settled, replayed: true });
+      expect(engine.hotState!.requireAccount(id)).toMatchObject({
+        balance: "10100.00000000",
+        positions: [],
+        dailyRiskState: { brokerTradingDay: "2026-10-10", referenceBalance: "10010.00000000" },
+      });
+      expect(
+        (
+          await db.client.query(
+            "SELECT balance::text,balance_version::text FROM trading_accounts WHERE id=$1",
+            [id],
+          )
+        ).rows[0],
+      ).toEqual({ balance: "10100.00000000", balance_version: "2" });
+      expect(
+        (
+          await db.client.query(
+            "SELECT count(*)::int AS n FROM trade_executions WHERE trading_account_id=$1 AND execution_type='CLOSE'",
+            [id],
+          )
+        ).rows[0],
+      ).toEqual({ n: 1 });
+    } finally {
+      await engine.stop();
+    }
+  });
+  it("two Engine owners racing cannot both acquire temporal recovery authority", async () => {
+    await seed();
+    const a = runtime(),
+      b = runtime();
+    try {
+      const result = await Promise.all([a.start(), b.start()]);
+      expect(result.filter((s) => s.ready)).toHaveLength(1);
+      expect(result.filter((s) => s.phase === "OWNERSHIP_UNRESOLVED")).toHaveLength(1);
+    } finally {
+      await a.stop();
+      await b.stop();
+    }
+  });
+  it("a newly created account during recovery enters the next inventory with valid creation-day evidence", async () => {
+    const first = await seed();
+    await freeze(first);
+    await clock(AFTER);
+    await service.recover();
+    const added = await seed();
+    await service.recover();
+    expect((await states(added))[0]).toMatchObject({
+      broker_trading_day: "2026-10-10",
+      provenance: "PROVISIONING_VERIFIED",
+    });
+    expect((await authority(first))["status"]).toBe("OPEN");
+  });
+  it("conflicting legacy daily replay stays durable and blocks release", async () => {
+    const id = await seed();
+    await db.client.query(
+      `INSERT INTO daily_risk_states(id,trading_account_id,broker_trading_day,reference_balance,reference_equity,daily_reference,daily_floor,reference_source,captured_at,rule_snapshot_version)
+      VALUES($1,$2,'2026-10-10',9999,NULL,9999,9799.02,'EOD_MAX',$3,1)`,
+      [randomUUID(), id, now],
+    );
+    await freeze(id);
+    await clock(AFTER);
+    await service.recoverAccount(id);
+    expect((await authority(id))["blocked_reason"]).toBe("DAILY_STATE_REPLAY_CONFLICT");
+    expect((await counts(id))!.states).toBe(0);
+  });
+  it("one unresolved active account keeps the whole Engine contained", async () => {
+    await seed();
+    const unresolved = await seed();
+    await position(unresolved);
+    await clock(FREEZE);
+    await service.recover();
+    await clock(AFTER);
+    const engine = runtime();
+    try {
+      const status = await engine.start();
+      expect(status.ready).toBe(false);
+      expect(status.phase).toBe("RECONCILIATION_FAILED");
+      expect(() => engine.executeAccountCommand(unresolved, () => Promise.resolve())).toThrow();
+    } finally {
+      await engine.stop();
+    }
+  });
+  it("competition retains its risk reference but cannot bypass the shared physical UTC fence", async () => {
+    const id = await seed("COMPETITION");
+    await db.client.query(
+      `INSERT INTO daily_risk_states(id,trading_account_id,broker_trading_day,reference_balance,reference_equity,
+      daily_reference,daily_floor,reference_source,captured_at,rule_snapshot_version)
+      VALUES($1,$2,'2026-10-09',10000,10000,10000,9800,'BROKER_DAY_START_BALANCE',$3,1)`,
+      [randomUUID(), id, now],
+    );
+    const original = await states(id);
+    await freeze(id);
+    await clock(AFTER);
+    await service.recoverAccount(id);
+    expect(await states(id)).toEqual(original);
+    expect(await counts(id)).toEqual({ captures: 1, states: 0, outbox: 0 });
+    const first = runtime();
+    try {
+      expect((await first.start()).ready).toBe(true);
+    } finally {
+      await first.stop();
+    }
+    await clock(new Date("2026-10-11T00:00:05Z"));
+    const second = runtime();
+    try {
+      const status = await second.start();
+      expect(status.phase).toBe("RECONCILIATION_FAILED");
+      expect(status.reconciliationIssues.some((i) => i.tradingAccountId === id)).toBe(true);
+    } finally {
+      await second.stop();
+    }
+    expect(await states(id)).toEqual(original);
+    expect((await counts(id))!.captures).toBe(1);
+  });
+});

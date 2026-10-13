@@ -1,3 +1,4 @@
+import { setDatabaseRiskClock } from "@propfirm/database/test-utils";
 import { queryBalanceFixture } from "@propfirm/database/test-utils";
 import { randomUUID } from "node:crypto";
 import { fileURLToPath } from "node:url";
@@ -243,6 +244,11 @@ describe("P0-RISK-002C1 legacy blocker evidence and canonical lock-order regress
         finalize(input: Record<string, unknown>): Promise<{ status: string }>;
       };
     };
+    let boundaryModule: {
+      PostgresUtcRiskBoundary: new (client: DatabaseClient) => {
+        recoverAccount(id: string): Promise<void>;
+      };
+    };
 
     beforeAll(async () => {
       originalFundedId = fundedAccountId;
@@ -265,13 +271,17 @@ describe("P0-RISK-002C1 legacy blocker evidence and canonical lock-order regress
       breachModule = (await import(
         built("engine/dist/modules/risk/infrastructure/drizzle-funded-static-risk-persistence.js")
       )) as typeof breachModule;
+      boundaryModule = (await import(
+        built("engine/dist/modules/risk/infrastructure/postgres-utc-risk-boundary.js")
+      )) as typeof boundaryModule;
     });
 
     afterAll(() => {
       delete process.env["PAYOUT_DESTINATION_ENCRYPTION_KEY_BASE64"];
     });
 
-    beforeEach(async () => {
+    async function seedFundedFixture(dailyRule = false) {
+      await setDatabaseRiskClock(database, NOW);
       const checkoutId = randomUUID(),
         orderId = randomUUID(),
         challengeId = randomUUID();
@@ -310,6 +320,12 @@ describe("P0-RISK-002C1 legacy blocker evidence and canonical lock-order regress
          VALUES ($1,$2,'CHALLENGE',$3,'APPROVED',$4,$4,1)`,
         [randomUUID(), USER_ID, challengeId, ACTIVATED_AT],
       );
+      if (dailyRule)
+        await database.client.query(
+          `INSERT INTO challenge_phases(id,challenge_id,phase_number,rule_snapshot,profit_target_pct,status,created_at)
+        VALUES($1,$2,1,'{"businessModel":"ONE_STEP_2026_10","dailyLossPercent":"2.00000000","overallLossPercent":"4.00000000"}',12,'PASSED',$3)`,
+          [randomUUID(), challengeId, ACTIVATED_AT],
+        );
       // Retain old fixtures while freeing the user's active-account capacity for this fixture.
       await database.client.query("UPDATE funded_accounts SET status='FAILED' WHERE user_id=$1", [
         USER_ID,
@@ -327,6 +343,9 @@ describe("P0-RISK-002C1 legacy blocker evidence and canonical lock-order regress
         [tradingAccountId],
       );
       payouts = new DrizzleUniversalPayoutService(database.client);
+    }
+    beforeEach(async () => {
+      await seedFundedFixture();
     });
 
     function barrier() {
@@ -617,6 +636,133 @@ describe("P0-RISK-002C1 legacy blocker evidence and canonical lock-order regress
       },
       15000,
     );
+
+    it("P0-RISK-002D payout racing the fence rolls back, then gross debit preserves midnight reference and blocks unresolved capital risk", async () => {
+      await seedFundedFixture(true);
+      let payout = await payouts.request({
+        userId: USER_ID,
+        fundedAccountId,
+        requestedAmount: "300.00000000",
+        destination: {
+          asset: "USDT",
+          network: "TRON_TRC20",
+          wallet: "TWallet_Universal_123",
+          confirmWallet: "TWallet_Universal_123",
+        },
+        idempotencyKey: randomUUID(),
+        passwordReentryVerified: true,
+        requestedAt: NOW,
+      });
+      for (const action of ["START_REVIEW", "APPROVE", "MARK_PROCESSING"] as const) {
+        payout = await payouts.transition({
+          payoutId: payout.id,
+          expectedVersion: BigInt(payout.version),
+          adminId: ADMIN_ID,
+          action,
+          reason: "UTC fence regression",
+          at: NOW,
+        });
+      }
+      const boundary = new boundaryModule.PostgresUtcRiskBoundary(database.client);
+      await boundary.recoverAccount(tradingAccountId);
+      const freezer = await database.client.pool.connect(),
+        before = new Date("2026-10-11T23:58:01Z"),
+        after = new Date("2026-10-12T00:00:05Z");
+      const paidInput = {
+        payoutId: payout.id,
+        expectedVersion: BigInt(payout.version),
+        adminId: ADMIN_ID,
+        provider: "TEST",
+        providerReference: `midnight:${payout.id}`,
+        providerIdempotencyKey: `midnight-provider:${payout.id}`,
+        assetQuantity: "150",
+        at: before,
+      };
+      let pending: ReturnType<typeof payouts.markPaid> | undefined;
+      try {
+        await setDatabaseRiskClock(database, before);
+        await freezer.query("BEGIN");
+        const fence = (
+          await freezer.query<{ id: string }>("SELECT public.freeze_account_day($1) AS id", [
+            tradingAccountId,
+          ])
+        ).rows[0]!.id;
+        pending = payouts.markPaid(paidInput);
+        const rejected = expect(pending).rejects.toThrow("ACCOUNT_DAY_FENCED");
+        await waitBlocked();
+        await freezer.query("COMMIT");
+        await rejected;
+        expect(await state()).toMatchObject({
+          balance: "5300.00000000",
+          ledgers: 0,
+          funded_status: "PAYOUT_LOCKED",
+        });
+        expect(
+          (
+            await database.client.query("SELECT status FROM payout_requests WHERE id=$1", [
+              payout.id,
+            ])
+          ).rows[0],
+        ).toEqual({ status: "PROCESSING" });
+        await database.client.query("SELECT public.witness_account_day_fence($1,$2)", [
+          tradingAccountId,
+          fence,
+        ]);
+        await setDatabaseRiskClock(database, after);
+        await boundary.recoverAccount(tradingAccountId);
+        const completed = { ...paidInput, at: after };
+        expect((await payouts.markPaid(completed)).status).toBe("PAID");
+        expect((await payouts.markPaid(completed)).status).toBe("PAID");
+        expect(await state()).toMatchObject({
+          balance: "5000.00000000",
+          ledgers: 1,
+          funded_status: "ACTIVE",
+          trading_status: "ACTIVE",
+        });
+        expect(
+          (
+            await database.client.query(
+              "SELECT reference_balance::text,daily_floor::text,provenance FROM daily_risk_states WHERE trading_account_id=$1 AND broker_trading_day='2026-10-12'",
+              [tradingAccountId],
+            )
+          ).rows[0],
+        ).toEqual({
+          reference_balance: "5300.00000000",
+          daily_floor: "5194.00000000",
+          provenance: "UTC_FENCE_VERIFIED",
+        });
+        expect(
+          (
+            await database.client.query(
+              "SELECT before_balance::text,delta::text,after_balance::text,source_event_id FROM balance_mutations WHERE trading_account_id=$1 AND source_type='FUNDED_PAYOUT'",
+              [tradingAccountId],
+            )
+          ).rows,
+        ).toEqual([
+          {
+            before_balance: "5300.00000000",
+            delta: "-300.00000000",
+            after_balance: "5000.00000000",
+            source_event_id: payout.id,
+          },
+        ]);
+        expect(
+          (
+            await database.client.query(
+              "SELECT status,blocked_reason FROM account_day_authorities WHERE trading_account_id=$1",
+              [tradingAccountId],
+            )
+          ).rows[0],
+        ).toEqual({ status: "BLOCKED", blocked_reason: "CAPITAL_MOVEMENT_POLICY_UNRESOLVED" });
+        await expect(
+          database.client.query("SELECT public.assert_account_day_write($1)", [tradingAccountId]),
+        ).rejects.toThrow("ACCOUNT_DAY_FENCED");
+      } finally {
+        await freezer.query("ROLLBACK");
+        await pending?.catch(() => undefined);
+        freezer.release();
+      }
+    }, 15_000);
 
     it("rejects stale active-instance discovery then safely retries on the replacement", async () => {
       const discovered = barrier(),

@@ -2,12 +2,20 @@ import { randomUUID } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { loadDatabaseToolingConfig } from "@propfirm/config/database-tooling";
 import {
+  assertCompetitionAccountMembership,
+  lockCompetitionTradingAccounts,
+  withTransaction,
+} from "@propfirm/database";
+import {
   authorizeDestructiveTestDatabase,
   createIsolatedTestDatabase,
+  resetDatabaseTables,
+  setDatabaseRiskClock,
   type IsolatedTestDatabase,
 } from "@propfirm/database/test-utils";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { CompetitionExecutionWorker } from "./competition-execution-worker.js";
+import { PostgresUtcRiskBoundary } from "../risk/infrastructure/postgres-utc-risk-boundary.js";
 
 const migrationsFolder = fileURLToPath(
   new URL("../../../../../packages/database/src/migrations", import.meta.url),
@@ -24,6 +32,11 @@ describe("Competition Engine lifecycle replay against PostgreSQL", () => {
       migrationsFolder,
     });
   }, 30_000);
+
+  beforeEach(async () => {
+    await resetDatabaseTables(database);
+    await setDatabaseRiskClock(database, NOW);
+  });
 
   afterAll(async () => {
     if (database !== undefined) {
@@ -144,6 +157,285 @@ describe("Competition Engine lifecycle replay against PostgreSQL", () => {
       ]);
     },
   );
+
+  let recoveryUserNumber = 810000;
+  async function seedRecovery(settledBalance = "104950.00000000") {
+    const admin = randomUUID(),
+      user = randomUUID(),
+      competition = randomUUID(),
+      accountId = randomUUID(),
+      entry = randomUUID(),
+      breach = randomUUID();
+    await database.client.query(
+      "INSERT INTO admin_identities(id,email_normalized,email_original,display_name,role,status,created_at,updated_at) VALUES($1,$2,$2,'Recovery fixture','SUPER_ADMIN','ACTIVE',$3,$3)",
+      [admin, `${admin}@test.example`, NOW],
+    );
+    await database.client.query(
+      "INSERT INTO users(id,display_number,email_normalized,email_original,status,created_at,updated_at) VALUES($1,$2,$3,$3,'ACTIVE',$4,$4)",
+      [user, ++recoveryUserNumber, `${user}@test.example`, NOW],
+    );
+    await database.client.query(
+      `INSERT INTO competitions
+          (id,public_competition_id,slug,title,description,status,visibility,start_mode,
+           registration_opens_at,registration_closes_at,scheduled_start_at,duration_seconds,
+           real_participant_count,real_entries_per_user,eligibility_config,current_rule_version,
+           rank_version,final_rank_validated,created_by_admin_id,created_at,updated_at,version)
+         VALUES($1,$2,$3,'Recovery fixture','Isolated processing-breach fixture','DRAFT','PUBLIC',
+                'FIXED_SCHEDULE',$4,$5,$6,3600,1,1,'{}',1,0,false,$7,$6,$6,0)`,
+      [
+        competition,
+        `PZ-COMP-${competition}`,
+        `recovery-${competition}`,
+        new Date(NOW.getTime() - 2 * 86_400_000),
+        new Date(NOW.getTime() - 86_400_000),
+        NOW,
+        admin,
+      ],
+    );
+    await database.client.query(
+      `INSERT INTO trading_accounts
+          (id,user_id,public_account_id,purpose,currency,starting_balance,balance,equity_snapshot,
+           floating_pnl_snapshot,realized_pnl_snapshot,status,rule_snapshot,rule_snapshot_version,created_at,updated_at,version)
+         VALUES($1,$2,$3,'COMPETITION','USD',100000,105000,105000,0,5000,'BREACH_PROCESSING','{}',1,$4,$4,1)`,
+      [accountId, user, `PZ-CA-${accountId}`, NOW],
+    );
+    await database.client.query(
+      `INSERT INTO competition_entries
+          (id,public_entry_id,competition_id,user_id,trading_account_id,participant_type,status,
+           registration_sequence,public_alias,rule_version,registered_at,maximum_drawdown_percent,created_at,updated_at)
+         VALUES($1,$2,$3,$4,$5,'REAL','DISQUALIFIED',1,'Recovery fixture',1,$6,0,$6,$6)`,
+      [entry, `PZ-CE-${entry}`, competition, user, accountId, NOW],
+    );
+    await database.client.query(
+      "INSERT INTO risk_breaches(id,trading_account_id,lifecycle_version,breach_key,profile_type,rule_type,observed_balance,observed_equity,evidence,status,detected_at,created_at) VALUES($1,$2,1,$3,'COMPETITION','COMPETITION_MAX_DRAWDOWN',105000,90000,'{}','PROCESSING',$4,$4)",
+      [breach, accountId, `competition-recovery:${breach}`, NOW],
+    );
+    let instant = NOW;
+    const account = {
+      id: accountId,
+      balance: settledBalance,
+      equitySnapshot: settledBalance,
+      positions: [],
+    };
+    const runtime = {
+      status: () => ({ ready: false }),
+      terminalRecoveryAvailable: true,
+      hotState: {
+        getAccount: () => account,
+        requireAccount: () => account,
+        removeAccount: () => undefined,
+      },
+      synchronizeMarketDataRequirements: () => undefined,
+    } as unknown as ConstructorParameters<typeof CompetitionExecutionWorker>[1];
+    const worker = () =>
+      new CompetitionExecutionWorker(
+        database.client,
+        runtime,
+        {} as ConstructorParameters<typeof CompetitionExecutionWorker>[2],
+        { cancelOutstandingForTerminalBreach: () => Promise.resolve([]) },
+        {} as ConstructorParameters<typeof CompetitionExecutionWorker>[4],
+        { brokerTradingDay: () => instant.toISOString().slice(0, 10) },
+        { now: () => instant },
+        randomUUID(),
+      );
+    return {
+      accountId,
+      competition,
+      entry,
+      breach,
+      worker,
+      clock: async (value: Date) => {
+        instant = value;
+        await setDatabaseRiskClock(database, value);
+      },
+    };
+  }
+  async function waitForFinalizers(required: number) {
+    for (let i = 0; i < 200; i++) {
+      const r = await database.client.query<{ n: number }>(
+        "SELECT count(*)::int AS n FROM pg_stat_activity WHERE datname=current_database() AND wait_event_type='Lock' AND query LIKE '%trading_accounts%FOR UPDATE%'",
+        [],
+      );
+      if (r.rows[0]!.n >= required) return;
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+    throw new Error("ACCOUNT_LOCK_BARRIER_NOT_REACHED");
+  }
+  async function recoveryEvidence(accountId: string, competition: string) {
+    return (
+      await database.client.query(
+        `SELECT t.balance::text,t.balance_version::text,t.status,rb.status AS breach_status,
+      (SELECT count(*)::int FROM outbox_messages WHERE aggregate_id=$2 AND event_type='CompetitionDisqualificationSettled') AS events,
+      (SELECT count(*)::int FROM balance_mutations WHERE trading_account_id=$1 AND source_type='COMPETITION_BREACH_FINALIZATION') AS mutations
+      FROM trading_accounts t JOIN risk_breaches rb ON rb.trading_account_id=t.id WHERE t.id=$1`,
+        [accountId, competition],
+      )
+    ).rows[0];
+  }
+  it("newly committed Competition membership aborts stale discovery before taking a late account lock", async () => {
+    const f = await seedRecovery();
+    await database.client.query("DELETE FROM risk_breaches WHERE id=$1", [f.breach]);
+    await database.client.query("DELETE FROM competition_entries WHERE id=$1", [f.entry]);
+    const writer = await database.client.pool.connect();
+    let pending: Promise<void> | undefined;
+    try {
+      await writer.query("BEGIN");
+      await writer.query("SELECT id FROM competitions WHERE id=$1 FOR UPDATE", [f.competition]);
+      await writer.query(
+        `INSERT INTO competition_entries(id,public_entry_id,competition_id,user_id,trading_account_id,participant_type,status,
+        registration_sequence,public_alias,rule_version,registered_at,maximum_drawdown_percent,created_at,updated_at)
+        SELECT $1,$2,$3,user_id,id,'REAL','DISQUALIFIED',1,'Late membership',1,$4,0,$4,$4 FROM trading_accounts WHERE id=$5`,
+        [f.entry, `PZ-LATE-${f.entry}`, f.competition, NOW, f.accountId],
+      );
+      pending = withTransaction(database.client.pool, async (tx) => {
+        const locked = await lockCompetitionTradingAccounts(tx, f.competition);
+        expect(locked).toEqual([]);
+        await tx.query("SELECT id FROM competitions WHERE id=$1 FOR UPDATE", [f.competition]);
+        await assertCompetitionAccountMembership(tx, f.competition, locked);
+      });
+      const rejected = expect(pending).rejects.toThrow("COMPETITION_ACCOUNT_MEMBERSHIP_CHANGED");
+      let blocked = false;
+      for (let i = 0; i < 200; i++) {
+        const wait = await database.client.query<{ n: number }>(
+          "SELECT count(*)::int AS n FROM pg_stat_activity WHERE datname=current_database() AND wait_event_type='Lock' AND query LIKE '%FROM competitions%FOR UPDATE%'",
+          [],
+        );
+        if (wait.rows[0]!.n > 0) {
+          blocked = true;
+          break;
+        }
+        await new Promise((resolve) => setTimeout(resolve, 10));
+      }
+      expect(blocked).toBe(true);
+      await writer.query("COMMIT");
+      await rejected;
+      expect(
+        (
+          await database.client.query(
+            "SELECT balance::text,balance_version::text FROM trading_accounts WHERE id=$1",
+            [f.accountId],
+          )
+        ).rows[0],
+      ).toEqual({ balance: "105000.00000000", balance_version: "0" });
+      expect(
+        (
+          await database.client.query(
+            "SELECT count(*)::int AS n FROM competition_entries WHERE competition_id=$1",
+            [f.competition],
+          )
+        ).rows[0],
+      ).toEqual({ n: 1 });
+    } finally {
+      await writer.query("ROLLBACK");
+      await pending?.catch(() => undefined);
+      writer.release();
+    }
+  }, 15_000);
+
+  it("concurrent Competition finalizers lock account before entry/breach and commit one journal/event", async () => {
+    const f = await seedRecovery();
+    const blocker = await database.client.pool.connect(),
+      observer = await database.client.pool.connect();
+    let pending: Promise<Awaited<ReturnType<CompetitionExecutionWorker["runOnce"]>>[]> | undefined;
+    try {
+      await blocker.query("BEGIN");
+      await blocker.query("SELECT id FROM trading_accounts WHERE id=$1 FOR UPDATE", [f.accountId]);
+      pending = Promise.all([f.worker().runOnce(), f.worker().runOnce()]);
+      await waitForFinalizers(2);
+      await observer.query("BEGIN");
+      await observer.query("SELECT id FROM competition_entries WHERE id=$1 FOR UPDATE NOWAIT", [
+        f.entry,
+      ]);
+      await observer.query("SELECT id FROM risk_breaches WHERE id=$1 FOR UPDATE NOWAIT", [
+        f.breach,
+      ]);
+      await observer.query("ROLLBACK");
+      await blocker.query("COMMIT");
+      expect((await pending).reduce((n, r) => n + r.breachesFinalized, 0)).toBe(1);
+      expect(await recoveryEvidence(f.accountId, f.competition)).toEqual({
+        balance: "104950.00000000",
+        balance_version: "1",
+        status: "LOCKED",
+        breach_status: "FINALIZED",
+        events: 1,
+        mutations: 1,
+      });
+      expect(
+        (
+          await database.client.query(
+            "SELECT final_balance::text,final_equity::text,status,version::text FROM competition_entries WHERE id=$1",
+            [f.entry],
+          )
+        ).rows[0],
+      ).toEqual({
+        final_balance: "104950.00000000",
+        final_equity: "104950.00000000",
+        status: "DISQUALIFIED",
+        version: "1",
+      });
+    } finally {
+      await blocker.query("ROLLBACK");
+      await observer.query("ROLLBACK");
+      await pending?.catch(() => undefined);
+      blocker.release();
+      observer.release();
+    }
+  }, 15_000);
+  it("Competition finalization racing rollover preserves PROCESSING and retries only after verified cutover", async () => {
+    const f = await seedRecovery();
+    const freezer = await database.client.pool.connect(),
+      boundary = new PostgresUtcRiskBoundary(database.client);
+    let pending: ReturnType<CompetitionExecutionWorker["runOnce"]> | undefined;
+    try {
+      await f.clock(new Date("2026-09-24T23:58:01Z"));
+      await freezer.query("BEGIN");
+      const fence = (
+        await freezer.query<{ id: string }>("SELECT public.freeze_account_day($1) AS id", [
+          f.accountId,
+        ])
+      ).rows[0]!.id;
+      pending = f.worker().runOnce();
+      await waitForFinalizers(1);
+      await freezer.query("COMMIT");
+      expect(await pending).toMatchObject({ breachesAttempted: 1, breachesFinalized: 0 });
+      await database.client.query("SELECT public.witness_account_day_fence($1,$2)", [
+        f.accountId,
+        fence,
+      ]);
+      expect(await recoveryEvidence(f.accountId, f.competition)).toEqual({
+        balance: "105000.00000000",
+        balance_version: "0",
+        status: "BREACH_PROCESSING",
+        breach_status: "PROCESSING",
+        events: 0,
+        mutations: 0,
+      });
+      await f.clock(new Date("2026-09-25T00:00:05Z"));
+      await boundary.recoverAccount(f.accountId);
+      expect(
+        (
+          await database.client.query(
+            "SELECT closed_balance::text,balance_version::text FROM risk_boundary_captures WHERE trading_account_id=$1",
+            [f.accountId],
+          )
+        ).rows,
+      ).toEqual([{ closed_balance: "105000.00000000", balance_version: "0" }]);
+      expect(await f.worker().runOnce()).toMatchObject({ breachesFinalized: 1 });
+      expect(await f.worker().runOnce()).toMatchObject({ breachesAttempted: 0 });
+      expect(await recoveryEvidence(f.accountId, f.competition)).toEqual({
+        balance: "104950.00000000",
+        balance_version: "1",
+        status: "LOCKED",
+        breach_status: "FINALIZED",
+        events: 1,
+        mutations: 1,
+      });
+    } finally {
+      await freezer.query("ROLLBACK");
+      await pending?.catch(() => undefined);
+      freezer.release();
+    }
+  }, 15_000);
 
   it("ends once, cannot revert completion, and marks cancelled settlement once", async () => {
     const adminId = randomUUID();

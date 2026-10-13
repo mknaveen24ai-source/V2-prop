@@ -1,5 +1,10 @@
 import { randomUUID } from "node:crypto";
-import { withTransaction, type DatabaseClient, type QueryResultRow } from "@propfirm/database";
+import {
+  assertAccountDayWrite,
+  withTransaction,
+  type DatabaseClient,
+  type QueryResultRow,
+} from "@propfirm/database";
 import { decimalFromString, decimalToString } from "@propfirm/shared/decimal";
 import type { OrderRecord, OrderSide, OrderStatus, OrderType } from "../domain/index.js";
 import {
@@ -198,6 +203,12 @@ export class PostgresExecutionPersistence implements OpeningExecutionPersistence
           [input.accountId],
         );
         const account = selectedAccount.rows[0];
+        const replayOrder = await transaction.query<OrderRow>(
+          `SELECT ${ORDER_COLUMNS} FROM orders WHERE id=$1`,
+          [input.orderId],
+        );
+        if (replayOrder.rows[0]?.status !== "FILLED")
+          await assertAccountDayWrite(transaction, input.accountId, input.executedAt);
         const selected = await transaction.query<OrderRow>(
           `SELECT ${ORDER_COLUMNS} FROM orders WHERE id = $1 FOR UPDATE`,
           [input.orderId],

@@ -53,7 +53,7 @@ export type HydratedExecutableOrder = HydratedAcceptedOrder | HydratedTriggeredO
 export interface HydratedDailyRiskState {
   readonly brokerTradingDay: string;
   readonly referenceBalance: string;
-  readonly referenceEquity: string;
+  readonly referenceEquity: string | null;
   readonly dailyReference: string;
   readonly dailyFloor: string;
   readonly ruleSnapshotVersion: number;
@@ -69,6 +69,12 @@ export interface HydratedDrawdownState {
 }
 
 export interface HydratedTradingAccount {
+  readonly dailyRiskAuthority?: Readonly<{
+    startingDay: string | null;
+    effectiveDay: string | null;
+    status: string;
+    historyIssue: Readonly<Record<string, unknown>> | null;
+  }>;
   readonly id: string;
   readonly userId: string;
   readonly publicAccountId: string;

@@ -606,7 +606,7 @@ describe("LiveRiskService", () => {
         currentFloor: "98000",
       });
     });
-    it("keeps old funded snapshots exempt from the new daily rule", async () => {
+    it("contains legacy funded snapshots without verified daily authority", async () => {
       const persistence = port();
       const base = fundedAccount();
       const test = harness(
@@ -615,7 +615,9 @@ describe("LiveRiskService", () => {
         undefined,
         persistence,
       );
-      await test.service.onAcceptedTick(quote("EURUSD", "1.078"), {});
+      await expect(
+        test.service.onAcceptedTick(quote("EURUSD", "1.078"), {}),
+      ).rejects.toBeInstanceOf(DailyRiskRecoveryRequiredError);
       expect(persistence.claim).not.toHaveBeenCalled();
       expect(persistence.rollover).not.toHaveBeenCalled();
     });

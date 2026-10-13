@@ -188,7 +188,7 @@ describe("Engine runtime lifecycle", () => {
     runtime.onReady(readyHandler);
     expect(await runtime.start()).toMatchObject({ phase: "RECONCILIATION_FAILED", ready: false });
     expect(readyHandler).not.toHaveBeenCalled();
-    expect(marketData.stopAcceptingCount).toBe(1);
+    expect(marketData.stopAcceptingCount).toBe(0);
     await runtime.stop();
   });
 

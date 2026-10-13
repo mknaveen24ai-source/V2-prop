@@ -11,6 +11,10 @@ export interface EngineOwnershipPort {
   onLoss?(handler: (error: unknown) => void): () => void;
 }
 
+export interface EngineDailyRiskRecoveryPort {
+  recover(): Promise<void>;
+}
+
 export interface EngineMarketDataPort {
   start(requiredCanonicalSymbols: readonly string[]): Promise<void>;
   updateRequiredSymbols(requiredCanonicalSymbols: readonly string[]): void;

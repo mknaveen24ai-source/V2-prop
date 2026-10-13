@@ -1,8 +1,11 @@
 import { createHash, randomUUID } from "node:crypto";
 import { Injectable } from "@nestjs/common";
 import {
+  lockCompetitionTradingAccounts,
+  assertCompetitionAccountMembership,
   allocateDisplayNumber,
   withTransaction,
+  type DatabaseClient,
   type DatabaseTransaction,
   type QueryResultRow,
 } from "@propfirm/database";
@@ -313,11 +316,42 @@ async function appendAudit(
   );
 }
 
+/** Retry only a changed discovery set, from a rolled-back whole transaction.
+ * The membership check precedes domain/idempotency writes; no lower account
+ * lock is acquired while the parent is held. Other business/SQL errors retain
+ * their existing behavior. */
+async function withCompetitionTransaction<Result>(
+  pool: DatabaseClient["pool"],
+  operation: (transaction: DatabaseTransaction) => Promise<Result>,
+): Promise<Result> {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      return await withTransaction(pool, operation);
+    } catch (error: unknown) {
+      if (
+        attempt >= 3 ||
+        !(error instanceof Error) ||
+        error.message !== "COMPETITION_ACCOUNT_MEMBERSHIP_CHANGED"
+      )
+        throw error;
+    }
+  }
+}
+
 async function loadCompetition(
   transaction: Pick<DatabaseTransaction, "query">,
   idOrSlug: string,
   lock: boolean,
 ): Promise<CompetitionRow> {
+  let lockedAccountIds: readonly string[] = [];
+  if (lock) {
+    const identity = await transaction.query<{ id: string } & QueryResultRow>(
+      "SELECT id FROM competitions WHERE id::text=$1 OR slug=$1 OR public_competition_id=$1",
+      [idOrSlug],
+    );
+    if (identity.rows[0] !== undefined)
+      lockedAccountIds = await lockCompetitionTradingAccounts(transaction, identity.rows[0].id);
+  }
   const result = await transaction.query<CompetitionRow>(
     `${COMPETITION_SELECT} FROM competitions c
       WHERE (c.id::text=$1 OR c.slug=$1 OR c.public_competition_id=$1)
@@ -328,6 +362,7 @@ async function loadCompetition(
   if (row === undefined) {
     throw new CompetitionServiceError("COMPETITION_NOT_FOUND", "Competition was not found");
   }
+  if (lock) await assertCompetitionAccountMembership(transaction, row.id, lockedAccountIds);
   return row;
 }
 
@@ -336,6 +371,16 @@ async function loadEntry(
   entryId: string,
   lock: boolean,
 ): Promise<EntryRow> {
+  if (lock) {
+    const identity = await transaction.query<{ trading_account_id: string } & QueryResultRow>(
+      "SELECT trading_account_id FROM competition_entries WHERE id=$1",
+      [entryId],
+    );
+    if (identity.rows[0] !== undefined)
+      await transaction.query("SELECT id FROM trading_accounts WHERE id=$1 FOR UPDATE", [
+        identity.rows[0].trading_account_id,
+      ]);
+  }
   const result = await transaction.query<EntryRow>(
     `SELECT entry.*,account.public_account_id
        FROM competition_entries entry
@@ -683,7 +728,7 @@ export class CompetitionService {
   }
 
   async join(userId: string, idOrSlug: string, idempotencyKey: string, now = new Date()) {
-    return withTransaction(this.clients.database.pool, async (transaction) => {
+    return withCompetitionTransaction(this.clients.database.pool, async (transaction) => {
       const competition = await loadCompetition(transaction, idOrSlug, true);
       const scope = `COMPETITION_JOIN:${competition.id}`;
       const requestFingerprint = fingerprint({
@@ -909,7 +954,7 @@ export class CompetitionService {
     context: CompetitionAdminContext,
     now = new Date(),
   ) {
-    return withTransaction(this.clients.database.pool, async (transaction) => {
+    return withCompetitionTransaction(this.clients.database.pool, async (transaction) => {
       const competition = await loadCompetition(transaction, competitionId, true);
       if (!["DRAFT", "REGISTRATION_OPEN", "WAITING_FOR_START"].includes(competition.status)) {
         throw new CompetitionServiceError(
@@ -1058,12 +1103,14 @@ export class CompetitionService {
       );
     }
     const rules = assertCompetitionRuleSnapshot(input.ruleSnapshot);
-    const competitionId = await withTransaction(this.clients.database.pool, async (transaction) => {
-      const competitionId = randomUUID();
-      const publicNumber = await allocateDisplayNumber(transaction, "COMPETITION");
-      const publicCompetitionId = formatPublicId("PZ-COMP", publicNumber);
-      await transaction.query(
-        `INSERT INTO competitions
+    const competitionId = await withCompetitionTransaction(
+      this.clients.database.pool,
+      async (transaction) => {
+        const competitionId = randomUUID();
+        const publicNumber = await allocateDisplayNumber(transaction, "COMPETITION");
+        const publicCompetitionId = formatPublicId("PZ-COMP", publicNumber);
+        await transaction.query(
+          `INSERT INTO competitions
            (id,public_competition_id,slug,title,description,status,visibility,start_mode,
             registration_opens_at,registration_closes_at,scheduled_start_at,participant_threshold,
             duration_seconds,max_real_participants,real_participant_count,real_entries_per_user,
@@ -1071,70 +1118,71 @@ export class CompetitionService {
             created_by_admin_id,created_at,updated_at,version)
          VALUES ($1,$2,$3,$4,$5,'DRAFT','PUBLIC',$6,$7,$8,$9,$10,$11,$12,0,1,$13::jsonb,
                  1,0,false,$14,$15,$15,0)`,
-        [
-          competitionId,
-          publicCompetitionId,
-          input.slug,
-          input.title,
-          input.description,
-          input.startMode,
-          input.registrationOpensAt,
-          input.registrationClosesAt,
-          input.scheduledStartAt,
-          input.participantThreshold,
-          input.durationSeconds,
-          input.maxRealParticipants,
-          JSON.stringify(input.eligibility),
-          context.adminId,
-          now,
-        ],
-      );
-      await transaction.query(
-        `INSERT INTO competition_rule_versions
-           (id,competition_id,version,rule_snapshot,change_summary,created_by_admin_id,created_at)
-         VALUES ($1,$2,1,$3::jsonb,'Initial competition rules',$4,$5)`,
-        [randomUUID(), competitionId, JSON.stringify(rules), context.adminId, now],
-      );
-      for (const reward of input.rewards) {
-        await transaction.query(
-          `INSERT INTO competition_reward_definitions
-             (id,competition_id,placement_from,placement_to,reward_type,reward_config,
-              config_version,created_by_admin_id,created_at)
-           VALUES ($1,$2,$3,$4,$5,$6::jsonb,1,$7,$8)`,
           [
-            randomUUID(),
             competitionId,
-            reward.placementFrom,
-            reward.placementTo,
-            reward.rewardType,
-            JSON.stringify(reward.config),
+            publicCompetitionId,
+            input.slug,
+            input.title,
+            input.description,
+            input.startMode,
+            input.registrationOpensAt,
+            input.registrationClosesAt,
+            input.scheduledStartAt,
+            input.participantThreshold,
+            input.durationSeconds,
+            input.maxRealParticipants,
+            JSON.stringify(input.eligibility),
             context.adminId,
             now,
           ],
         );
-      }
-      await appendAudit(
-        transaction,
-        {
+        await transaction.query(
+          `INSERT INTO competition_rule_versions
+           (id,competition_id,version,rule_snapshot,change_summary,created_by_admin_id,created_at)
+         VALUES ($1,$2,1,$3::jsonb,'Initial competition rules',$4,$5)`,
+          [randomUUID(), competitionId, JSON.stringify(rules), context.adminId, now],
+        );
+        for (const reward of input.rewards) {
+          await transaction.query(
+            `INSERT INTO competition_reward_definitions
+             (id,competition_id,placement_from,placement_to,reward_type,reward_config,
+              config_version,created_by_admin_id,created_at)
+           VALUES ($1,$2,$3,$4,$5,$6::jsonb,1,$7,$8)`,
+            [
+              randomUUID(),
+              competitionId,
+              reward.placementFrom,
+              reward.placementTo,
+              reward.rewardType,
+              JSON.stringify(reward.config),
+              context.adminId,
+              now,
+            ],
+          );
+        }
+        await appendAudit(
+          transaction,
+          {
+            competitionId,
+            eventType: "COMPETITION_CREATED",
+            actorType: context.actorRole,
+            actorId: context.adminId,
+            after: { publicCompetitionId, ...input },
+            requestId: context.requestId,
+            correlationId: context.correlationId,
+          },
+          now,
+        );
+        await appendOutbox(
+          transaction,
+          "CompetitionCreated",
           competitionId,
-          eventType: "COMPETITION_CREATED",
-          actorType: context.actorRole,
-          actorId: context.adminId,
-          after: { publicCompetitionId, ...input },
-          requestId: context.requestId,
-          correlationId: context.correlationId,
-        },
-        now,
-      );
-      await appendOutbox(
-        transaction,
-        "CompetitionCreated",
-        competitionId,
-        { competitionId, publicCompetitionId, createdAt: now.toISOString() },
-        now,
-      );
-      return competitionId;
-    });
+          { competitionId, publicCompetitionId, createdAt: now.toISOString() },
+          now,
+        );
+        return competitionId;
+      },
+    );
     return this.detail(competitionId, true);
   }
 
@@ -1144,7 +1192,7 @@ export class CompetitionService {
     context: CompetitionAdminContext,
     now = new Date(),
   ) {
-    await withTransaction(this.clients.database.pool, async (transaction) => {
+    await withCompetitionTransaction(this.clients.database.pool, async (transaction) => {
       const current = await loadCompetition(transaction, competitionId, true);
       if (!["DRAFT", "REGISTRATION_OPEN", "WAITING_FOR_START"].includes(current.status)) {
         throw new CompetitionServiceError(
@@ -1268,7 +1316,7 @@ export class CompetitionService {
         "Typed confirmation does not match the action",
       );
     }
-    await withTransaction(this.clients.database.pool, async (transaction) => {
+    await withCompetitionTransaction(this.clients.database.pool, async (transaction) => {
       const competition = await loadCompetition(transaction, competitionId, true);
       if (competition.status !== "DRAFT") {
         throw new CompetitionServiceError(
@@ -1334,7 +1382,7 @@ export class CompetitionService {
         "Typed confirmation does not match the action",
       );
     }
-    return withTransaction(this.clients.database.pool, async (transaction) => {
+    return withCompetitionTransaction(this.clients.database.pool, async (transaction) => {
       const competition = await loadCompetition(transaction, competitionId, true);
       const allowed: Readonly<Record<typeof operationType, readonly string[]>> = {
         START: ["REGISTRATION_OPEN", "WAITING_FOR_START"],
@@ -1408,7 +1456,7 @@ export class CompetitionService {
         "Typed confirmation does not match the action",
       );
     }
-    await withTransaction(this.clients.database.pool, async (transaction) => {
+    await withCompetitionTransaction(this.clients.database.pool, async (transaction) => {
       const competition = await loadCompetition(transaction, competitionId, true);
       if (["COMPLETED", "CANCELLED"].includes(competition.status)) {
         throw new CompetitionServiceError(
@@ -1580,7 +1628,7 @@ export class CompetitionService {
     context: CompetitionAdminContext,
     now = new Date(),
   ) {
-    return withTransaction(this.clients.database.pool, async (transaction) => {
+    return withCompetitionTransaction(this.clients.database.pool, async (transaction) => {
       const competition = await loadCompetition(transaction, competitionId, true);
       const entry = await loadEntry(transaction, entryId, true);
       if (entry.competition_id !== competition.id) {
@@ -1687,7 +1735,7 @@ export class CompetitionService {
     context: CompetitionAdminContext,
     now = new Date(),
   ) {
-    return withTransaction(this.clients.database.pool, async (transaction) => {
+    return withCompetitionTransaction(this.clients.database.pool, async (transaction) => {
       const competition = await loadCompetition(transaction, competitionId, true);
       const entry = await loadEntry(transaction, entryId, true);
       if (entry.competition_id !== competition.id) {

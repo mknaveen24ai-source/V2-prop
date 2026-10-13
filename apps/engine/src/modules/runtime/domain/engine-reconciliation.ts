@@ -6,6 +6,7 @@ export type EngineReconciliationIssueCode =
   | "BREACH_RECOVERY_REQUIRED"
   | "DAILY_RISK_STATE_MISSING"
   | "DAILY_RISK_RECOVERY_REQUIRED"
+  | "DAILY_RISK_HISTORY_UNPROVEN"
   | "DRAWDOWN_STATE_MISSING"
   | "POSITION_STATE_INVALID"
   | "POSITION_REQUIRED_MARGIN_MISSING"
@@ -17,24 +18,44 @@ export interface EngineReconciliationIssue {
   readonly entityId?: string;
   readonly requiredTradingDay?: string;
   readonly latestTradingDay?: string | null;
+  readonly reason?: string;
+  readonly missingTradingDay?: string;
 }
 
-/** Freshness is a safety guard, not proof of a historical boundary balance. */
+/** Both provenance and continuous history are mandatory; freshness alone is insufficient. */
 export function reconcileDailyRiskTradingDay(
   account: HydratedTradingAccount,
   requiredTradingDay: string,
 ): EngineReconciliationIssue | null {
-  if (
-    account.status !== "ACTIVE" ||
-    account.purpose === "COMPETITION" ||
-    (account.purpose === "FUNDED" &&
-      (account.ruleSnapshot as Record<string, unknown> | null)?.["dailyLossPercent"] !==
-        "2.00000000")
-  ) {
+  if (account.status !== "ACTIVE") {
     return null;
   }
   const latestTradingDay = account.dailyRiskState?.brokerTradingDay ?? null;
-  if (latestTradingDay === requiredTradingDay) return null;
+  // Competition keeps its own risk-calendar/reference rules, but shares the
+  // physical balance/exposure fence. It cannot bypass unresolved day authority.
+  if (latestTradingDay === requiredTradingDay || account.purpose === "COMPETITION") {
+    const authority = account.dailyRiskAuthority;
+    if (
+      authority?.status === "OPEN" &&
+      authority.effectiveDay === requiredTradingDay &&
+      authority.startingDay !== null &&
+      authority.historyIssue === null
+    )
+      return null;
+    return Object.freeze({
+      code: "DAILY_RISK_HISTORY_UNPROVEN",
+      tradingAccountId: account.id,
+      requiredTradingDay,
+      latestTradingDay,
+      reason:
+        typeof authority?.historyIssue?.["reason"] === "string"
+          ? authority.historyIssue["reason"]
+          : "ACCOUNT_DAY_AUTHORITY_UNPROVEN",
+      ...(typeof authority?.historyIssue?.["day"] === "string"
+        ? { missingTradingDay: authority.historyIssue["day"] }
+        : {}),
+    });
+  }
   return Object.freeze({
     code: latestTradingDay === null ? "DAILY_RISK_STATE_MISSING" : "DAILY_RISK_RECOVERY_REQUIRED",
     tradingAccountId: account.id,

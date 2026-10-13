@@ -8,7 +8,6 @@ import {
 import { decimalFromString, decimalToString } from "@propfirm/shared/decimal";
 import type { EngineMarketData } from "../../market-data/application/index.js";
 import type { EngineRuntime } from "../../runtime/application/index.js";
-import type { LiveRiskService } from "../../risk/application/live-risk-service.js";
 
 export interface AdminBalanceCommand {
   readonly accountId: string;
@@ -66,7 +65,6 @@ export class AdminBalanceAdjustmentService {
     private readonly database: DatabaseClient,
     private readonly runtime: EngineRuntime,
     private readonly marketData: EngineMarketData,
-    private readonly liveRisk: LiveRiskService,
   ) {}
 
   async setBalance(command: AdminBalanceCommand) {
@@ -298,15 +296,18 @@ export class AdminBalanceAdjustmentService {
       if (hotState.requireAccount(command.accountId).balance !== settled.after) {
         hotState.updateAccountSettledBalance(command.accountId, settled.after, settled.realizedPnl);
       }
-      const risk = await this.liveRisk.evaluateSettledAccount(command.accountId, null);
+      // An administrative capital movement has no purchased intraday loss-offset
+      // contract. Its durable authority is blocked by the same balance trigger.
+      // Contain before evaluating the reduced equity against the old trading floor.
+      this.runtime.containCapitalMovement(command.accountId);
       return Object.freeze({
         adjustmentId: settled.adjustmentId,
         before: settled.before,
         delta: settled.delta,
         after: settled.after,
         replay: settled.replay,
-        riskStatus: risk.status,
-        riskAsOf: risk.riskAsOf,
+        riskStatus: "UNAVAILABLE" as const,
+        riskAsOf: null,
       });
     });
   }

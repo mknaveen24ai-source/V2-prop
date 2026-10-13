@@ -10,6 +10,7 @@ import {
   authorizeDestructiveTestDatabase,
   createIsolatedTestDatabase,
   insertChallengeCheckoutFixture,
+  setDatabaseRiskClock,
   type IsolatedTestDatabase,
 } from "./test-utils/index.js";
 
@@ -37,6 +38,131 @@ async function prePipzoraMigrations(count = 20): Promise<string> {
 }
 
 describe("Pipzora migrations on populated legacy history", () => {
+  it("0036 preserves populated 0035 financial and daily history without inventing boundary, equity or version proof", async () => {
+    const oldFolder = await prePipzoraMigrations(36);
+    let database: IsolatedTestDatabase | undefined;
+    try {
+      database = await createIsolatedTestDatabase({
+        authorization: authorizeDestructiveTestDatabase(loadDatabaseToolingConfig()),
+        migrationsFolder: oldFolder,
+      });
+      const user = randomUUID(),
+        account = randomUUID(),
+        daily = randomUUID();
+      await database.client.query(
+        "INSERT INTO users(id,display_number,email_normalized,email_original,status,created_at,updated_at) VALUES($1,999036,$2,$2,'ACTIVE',$3,$3)",
+        [user, `${user}@legacy.test`, NOW],
+      );
+      await database.client.query(
+        `INSERT INTO trading_accounts(id,user_id,public_account_id,purpose,currency,starting_balance,balance,equity_snapshot,
+        floating_pnl_snapshot,realized_pnl_snapshot,used_margin_snapshot,status,rule_snapshot,rule_snapshot_version,created_at,updated_at)
+        VALUES($1,$2,$3,'CHALLENGE','USD',10000,9900,9900,0,-100,0,'ACTIVE','{"dailyLossPercent":"2","overallLossPercent":"4"}',1,$4,$4)`,
+        [account, user, `LEGACY-036-${account}`, NOW],
+      );
+      await database.client.query(
+        `INSERT INTO daily_risk_states(id,trading_account_id,broker_trading_day,reference_balance,reference_equity,daily_reference,
+        daily_floor,reference_source,captured_at,rule_snapshot_version) VALUES($1,$2,'2026-09-19',10000,9980,10000,9800,'EOD_MAX',$3,1)`,
+        [daily, account, NOW],
+      );
+      const financial = await database.client.query(
+        "SELECT (SELECT to_jsonb(t) FROM trading_accounts t WHERE id=$1) AS account,(SELECT jsonb_agg(to_jsonb(m) ORDER BY balance_version) FROM balance_mutations m WHERE trading_account_id=$1) AS journal",
+        [account],
+      );
+      const original = await database.client.query(
+        "SELECT to_jsonb(s) AS state FROM daily_risk_states s WHERE id=$1",
+        [daily],
+      );
+      await applyMigrations({ database: database.client.db, migrationsFolder });
+      await setDatabaseRiskClock(database, NOW);
+      expect(
+        (
+          await database.client.query(
+            "SELECT (SELECT to_jsonb(t) FROM trading_accounts t WHERE id=$1) AS account,(SELECT jsonb_agg(to_jsonb(m) ORDER BY balance_version) FROM balance_mutations m WHERE trading_account_id=$1) AS journal",
+            [account],
+          )
+        ).rows,
+      ).toEqual(financial.rows);
+      expect(
+        (
+          await database.client.query(
+            "SELECT to_jsonb(s)-ARRAY['provenance','balance_version','boundary_capture_id','equity_evidence','quote_evidence'] AS state FROM daily_risk_states s WHERE id=$1",
+            [daily],
+          )
+        ).rows,
+      ).toEqual(original.rows);
+      expect(
+        (
+          await database.client.query(
+            "SELECT provenance,balance_version,boundary_capture_id,equity_evidence,quote_evidence,reference_equity::text FROM daily_risk_states WHERE id=$1",
+            [daily],
+          )
+        ).rows,
+      ).toEqual([
+        {
+          provenance: "LEGACY_UNVERIFIED",
+          balance_version: null,
+          boundary_capture_id: null,
+          equity_evidence: "UNAVAILABLE",
+          quote_evidence: null,
+          reference_equity: "9980.00000000",
+        },
+      ]);
+      expect(
+        (
+          await database.client.query(
+            "SELECT starting_day,effective_day,status,provisioning_balance,blocked_reason FROM account_day_authorities WHERE trading_account_id=$1",
+            [account],
+          )
+        ).rows,
+      ).toEqual([
+        {
+          starting_day: null,
+          effective_day: null,
+          status: "BLOCKED",
+          provisioning_balance: null,
+          blocked_reason: "LEGACY_BOUNDARY_HISTORY_UNPROVEN",
+        },
+      ]);
+      await expect(
+        database.client.query("SELECT public.assert_account_day_write($1)", [account]),
+      ).rejects.toThrow("ACCOUNT_DAY_FENCED");
+      expect(
+        (
+          await database.client.query(
+            "SELECT public.account_day_history_issue($1,'2026-09-19') AS issue",
+            [account],
+          )
+        ).rows,
+      ).toEqual([{ issue: { reason: "LEGACY_BOUNDARY_HISTORY_UNPROVEN", day: "2026-09-19" } }]);
+      const before = await database.client.query(
+        "SELECT (SELECT jsonb_agg(to_jsonb(a)) FROM account_day_authorities a) AS authority,(SELECT jsonb_agg(to_jsonb(s)) FROM daily_risk_states s) AS states",
+        [],
+      );
+      await applyMigrations({ database: database.client.db, migrationsFolder });
+      expect(
+        (
+          await database.client.query(
+            "SELECT (SELECT jsonb_agg(to_jsonb(a)) FROM account_day_authorities a) AS authority,(SELECT jsonb_agg(to_jsonb(s)) FROM daily_risk_states s) AS states",
+            [],
+          )
+        ).rows,
+      ).toEqual(before.rows);
+      expect(
+        (
+          await database.client.query(
+            "SELECT (SELECT count(*)::int FROM risk_boundary_captures) AS captures,(SELECT count(*)::int FROM risk_boundary_quotes) AS quotes",
+            [],
+          )
+        ).rows,
+      ).toEqual([{ captures: 0, quotes: 0 }]);
+    } finally {
+      if (database !== undefined) {
+        await database.close();
+        await database.destroy();
+      }
+      await rm(oldFolder, { recursive: true, force: true });
+    }
+  }, 30_000);
   it("adds close provenance without backfilling or changing historical execution evidence", async () => {
     const oldFolder = await prePipzoraMigrations(33);
     let database: IsolatedTestDatabase | undefined;

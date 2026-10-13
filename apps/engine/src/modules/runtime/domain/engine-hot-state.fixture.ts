@@ -6,6 +6,12 @@ export function createHydratedAccountFixture(
 ): HydratedTradingAccount {
   return {
     id,
+    dailyRiskAuthority: {
+      startingDay: tradingDay,
+      effectiveDay: tradingDay,
+      status: "OPEN",
+      historyIssue: null,
+    },
     userId: `user-${id}`,
     publicAccountId: `PF-${id}`,
     purpose: "CHALLENGE",

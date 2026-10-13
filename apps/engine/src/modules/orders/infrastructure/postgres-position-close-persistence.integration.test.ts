@@ -1,3 +1,4 @@
+import { setDatabaseRiskClock } from "@propfirm/database/test-utils";
 import { randomUUID } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { loadDatabaseToolingConfig } from "@propfirm/config/database-tooling";
@@ -12,7 +13,7 @@ import { DrizzleChallengeSettledExecutionMetrics } from "../../challenge-rules/i
 import { AdminBalanceAdjustmentService } from "../application/admin-balance-adjustment-service.js";
 import type { EngineRuntime } from "../../runtime/application/index.js";
 import type { EngineMarketData } from "../../market-data/application/index.js";
-import type { LiveRiskService } from "../../risk/application/live-risk-service.js";
+import { PostgresUtcRiskBoundary } from "../../risk/infrastructure/postgres-utc-risk-boundary.js";
 import {
   PostgresPositionClosePersistence,
   type PositionCloseInput,
@@ -44,6 +45,7 @@ describe("position close provenance against PostgreSQL", () => {
 
   beforeEach(async () => {
     await resetDatabaseTables(testDatabase);
+    await setDatabaseRiskClock(testDatabase, EXECUTED_AT);
     userId = randomUUID();
     await testDatabase.client.query(
       `INSERT INTO users
@@ -279,6 +281,7 @@ describe("position close provenance against PostgreSQL", () => {
     // Runtime/market/risk ports isolate the durable Admin business method; SQL is real.
     const hot = { balance: "100000.00000000", status: "ACTIVE", positions: [] };
     const runtime = {
+      containCapitalMovement: () => undefined,
       executeAccountCommand: async (
         _id: string,
         action: (account: typeof hot) => Promise<unknown>,
@@ -294,13 +297,6 @@ describe("position close provenance against PostgreSQL", () => {
       testDatabase.client,
       runtime,
       {} as EngineMarketData,
-      {
-        evaluateSettledAccount: () =>
-          Promise.resolve({
-            status: "AVAILABLE",
-            riskAsOf: EXECUTED_AT.toISOString(),
-          }),
-      } as unknown as LiveRiskService,
     );
     const command = {
       accountId,
@@ -314,6 +310,65 @@ describe("position close provenance against PostgreSQL", () => {
       requestId: "fixture",
       idempotencyKey: randomUUID(),
     };
+    // The actual approved Admin command queues behind account authority. A
+    // committed freeze rolls its adjustment, ledger and governance effects back.
+    const freezer = await testDatabase.client.pool.connect(),
+      boundary = new PostgresUtcRiskBoundary(testDatabase.client);
+    let adjustment: ReturnType<typeof service.setBalance> | undefined;
+    try {
+      await setDatabaseRiskClock(testDatabase, new Date("2026-10-07T23:58:01Z"));
+      await freezer.query("BEGIN");
+      const fence = (
+        await freezer.query<{ id: string }>("SELECT public.freeze_account_day($1) AS id", [
+          accountId,
+        ])
+      ).rows[0]!.id;
+      adjustment = service.setBalance(command);
+      const rejected = expect(adjustment).rejects.toThrow("ACCOUNT_DAY_FENCED");
+      let blocked = false;
+      for (let i = 0; i < 200; i++) {
+        const wait = await testDatabase.client.query<{ n: number }>(
+          "SELECT count(*)::int AS n FROM pg_stat_activity WHERE datname=current_database() AND wait_event_type='Lock' AND query LIKE '%trading_accounts%FOR UPDATE%'",
+          [],
+        );
+        if (wait.rows[0]!.n > 0) {
+          blocked = true;
+          break;
+        }
+        await new Promise((resolve) => setTimeout(resolve, 10));
+      }
+      expect(blocked).toBe(true);
+      await freezer.query("COMMIT");
+      await rejected;
+      expect(
+        (
+          await testDatabase.client.query(
+            `SELECT (SELECT count(*)::int FROM balance_adjustments WHERE trading_account_id=$1) AS adjustments,
+        (SELECT count(*)::int FROM ledger_transactions WHERE idempotency_key=$2) AS ledgers,
+        (SELECT execution_status FROM admin_governance_requests WHERE id=$3) AS governance`,
+            [accountId, `admin-force-balance:${command.idempotencyKey}`, governance],
+          )
+        ).rows[0],
+      ).toEqual({ adjustments: 0, ledgers: 0, governance: "AWAITING_EXECUTION" });
+      await testDatabase.client.query("SELECT public.witness_account_day_fence($1,$2)", [
+        accountId,
+        fence,
+      ]);
+      await setDatabaseRiskClock(testDatabase, new Date("2026-10-08T00:00:05Z"));
+      await boundary.recoverAccount(accountId);
+      expect(
+        (
+          await testDatabase.client.query(
+            "SELECT closed_balance::text,balance_version::text FROM risk_boundary_captures WHERE trading_account_id=$1",
+            [accountId],
+          )
+        ).rows,
+      ).toEqual([{ closed_balance: "100000.00000000", balance_version: "0" }]);
+    } finally {
+      await freezer.query("ROLLBACK");
+      await adjustment?.catch(() => undefined);
+      freezer.release();
+    }
     const first = await service.setBalance(command);
     expect(first).toMatchObject({
       before: "100000.00000000",

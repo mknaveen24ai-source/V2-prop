@@ -1,5 +1,10 @@
 import { createHash, randomUUID } from "node:crypto";
-import { withTransaction, type DatabaseClient, type QueryResultRow } from "@propfirm/database";
+import {
+  assertAccountDayWrite,
+  withTransaction,
+  type DatabaseClient,
+  type QueryResultRow,
+} from "@propfirm/database";
 import {
   ProtectionModificationError,
   validateProtectionLevels,
@@ -71,6 +76,7 @@ export class PostgresProtectionModification {
       }
       if (account.status !== "ACTIVE")
         throw new ProtectionModificationError("ACCOUNT_NOT_ACTIVE", "Account must be active");
+      await assertAccountDayWrite(tx, command.accountId);
       const positions = await tx.query<PositionRow>(
         "SELECT id,symbol,side,status,stop_loss,take_profit,version::text FROM positions WHERE id=$1 AND trading_account_id=$2 FOR UPDATE",
         [command.positionId, command.accountId],

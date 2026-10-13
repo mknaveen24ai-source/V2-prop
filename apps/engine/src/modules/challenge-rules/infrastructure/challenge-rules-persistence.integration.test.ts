@@ -1,3 +1,4 @@
+import { setDatabaseRiskClock } from "@propfirm/database/test-utils";
 import { queryBalanceFixture } from "@propfirm/database/test-utils";
 import { randomUUID } from "node:crypto";
 import { fileURLToPath } from "node:url";
@@ -47,6 +48,7 @@ describe("Day 16 Challenge-rule persistence against PostgreSQL", () => {
   }, 30_000);
 
   beforeEach(async () => {
+    await setDatabaseRiskClock(testDatabase, STARTED_AT);
     await testDatabase.client.query(
       `INSERT INTO users
          (id, display_number, email_normalized, email_original, status, created_at, updated_at)

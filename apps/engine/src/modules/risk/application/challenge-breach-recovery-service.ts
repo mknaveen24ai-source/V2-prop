@@ -63,7 +63,7 @@ export class ChallengeBreachRecoveryService {
   }
 
   async #recover(): Promise<ChallengeBreachRecoveryResult> {
-    if (!this.runtime.status().ready) {
+    if (!this.runtime.status().ready && !this.runtime.terminalRecoveryAvailable) {
       return Object.freeze({ attempted: 0, finalized: 0, retryable: 0 });
     }
     const backlog = await this.breaches.findRecoverable();

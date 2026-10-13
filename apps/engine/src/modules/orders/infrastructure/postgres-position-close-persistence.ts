@@ -1,5 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import {
+  assertAccountDayWrite,
+  beginAccountTerminalReduction,
   setBalanceMutationSource,
   withTransaction,
   type DatabaseClient,
@@ -220,6 +222,9 @@ export class PostgresPositionClosePersistence {
           reason === "NEWS_WINDOW" ||
           reason === "BREACH_LIQUIDATION" ||
           reason === "COMPETITION_END";
+        if (reason === "BREACH_LIQUIDATION" && account.status === "BREACH_PROCESSING")
+          await beginAccountTerminalReduction(transaction, input.accountId, input.executedAt);
+        else await assertAccountDayWrite(transaction, input.accountId, input.executedAt);
         if (
           account.status !== "ACTIVE" &&
           !(systemLiquidation && account.status === "BREACH_PROCESSING")

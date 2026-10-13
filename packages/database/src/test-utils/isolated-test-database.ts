@@ -372,7 +372,7 @@ export async function insertChallengeCheckoutFixture(
   return checkoutId;
 }
 
-/** Synthetic fixture adjustment, never ordinary development data or business-method proof.
+/** Synthetic trading-profit fixture, never ordinary development data or business-method proof.
  * Uses the real evidence protocol without disabling its triggers or constraints.
  */
 export async function queryBalanceFixture<Row extends QueryResultRow>(
@@ -385,11 +385,27 @@ export async function queryBalanceFixture<Row extends QueryResultRow>(
   return withTransaction(database.client.pool, async (transaction) => {
     await setBalanceMutationSource(transaction, {
       tradingAccountId: accountId,
-      sourceType: "ADMIN_BALANCE_ADJUSTMENT",
+      sourceType: "TRADE_SETTLEMENT",
       sourceEventId: randomUUID(),
     });
     return transaction.query<Row>(text, parameters);
   });
+}
+
+/** DDL-controlled fake database wall clock, only on factory-created test databases.
+ * Production SQL never reads a caller-set GUC or application timestamp as its clock.
+ */
+export async function setDatabaseRiskClock(
+  database: IsolatedTestDatabase,
+  instant: Date,
+): Promise<void> {
+  assertFactoryCreatedDatabase(database);
+  const iso = instant.toISOString();
+  await database.client.query(
+    `CREATE OR REPLACE FUNCTION public.pipzora_risk_now() RETURNS timestamptz
+    LANGUAGE sql VOLATILE SET search_path=pg_catalog,public AS $$ SELECT '${iso}'::timestamptz $$`,
+    [],
+  );
 }
 
 export async function resetDatabaseTables(database: IsolatedTestDatabase): Promise<void> {
@@ -486,7 +502,10 @@ export async function resetDatabaseTables(database: IsolatedTestDatabase): Promi
          challenge_trading_ideas,
          challenge_profit_aggregates,
          challenge_scalping_aggregates,
+         risk_boundary_quotes,
          daily_risk_states,
+         risk_boundary_captures,
+         account_day_authorities,
          drawdown_states,
          account_events,
          balance_mutations,

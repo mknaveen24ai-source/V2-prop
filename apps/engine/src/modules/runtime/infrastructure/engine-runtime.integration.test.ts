@@ -1,3 +1,4 @@
+import { setDatabaseRiskClock } from "@propfirm/database/test-utils";
 import { queryBalanceFixture } from "@propfirm/database/test-utils";
 import { randomUUID } from "node:crypto";
 import { fileURLToPath } from "node:url";
@@ -54,7 +55,10 @@ describe("Day 29 Engine runtime against PostgreSQL", () => {
     });
   }, 30_000);
 
-  beforeEach(async () => resetDatabaseTables(testDatabase));
+  beforeEach(async () => {
+    await resetDatabaseTables(testDatabase);
+    await setDatabaseRiskClock(testDatabase, NOW);
+  });
 
   afterAll(async () => {
     if (testDatabase !== undefined) {
@@ -63,7 +67,7 @@ describe("Day 29 Engine runtime against PostgreSQL", () => {
     }
   }, 30_000);
 
-  async function seedRuntimeState() {
+  async function seedRuntimeState(funded = false) {
     const userId = randomUUID();
     const activeAccountId = randomUUID();
     const archivedAccountId = randomUUID();
@@ -82,11 +86,18 @@ describe("Day 29 Engine runtime against PostgreSQL", () => {
           equity_snapshot, floating_pnl_snapshot, realized_pnl_snapshot, used_margin_snapshot,
           status, rule_snapshot, rule_snapshot_version, created_at, updated_at, activated_at, version)
        VALUES
-         ($1, $3, 'PF-D29-ACTIVE', 'CHALLENGE', 'USD', '100000', '100100', '100125', '25',
-          '100', '1000', 'ACTIVE', '{"dailyLossPercent":"5"}'::jsonb, 2, $4, $4, $4, 7),
+         ($1, $3, 'PF-D29-ACTIVE', $5, 'USD', '100000', '100100', '100125', '25',
+          '100', '1000', 'ACTIVE', $6::jsonb, 2, $4, $4, $4, 7),
          ($2, $3, 'PF-D29-ARCHIVED', 'CHALLENGE', 'USD', '100000', '100000', '100000', '0',
           '0', '0', 'ARCHIVED', '{"dailyLossPercent":"5"}'::jsonb, 1, $4, $4, $4, 1)`,
-      [activeAccountId, archivedAccountId, userId, NOW],
+      [
+        activeAccountId,
+        archivedAccountId,
+        userId,
+        NOW,
+        funded ? "FUNDED" : "CHALLENGE",
+        JSON.stringify({ dailyLossPercent: funded ? "2.00000000" : "5" }),
+      ],
     );
     await testDatabase.client.query(
       `INSERT INTO daily_risk_states
@@ -95,16 +106,24 @@ describe("Day 29 Engine runtime against PostgreSQL", () => {
        VALUES
          ($1, $3, '2026-09-01', '100000', '100000', '100000', '95000',
           'STARTING_BALANCE', $4, 1),
-         ($2, $3, '2026-09-02', '100100', '100125', '100100', '95095',
-          'EOD_MAX', $4, 2)`,
-      [randomUUID(), randomUUID(), activeAccountId, NOW],
+         ($2, $3, '2026-09-02', '100100', '100100', '100100', $5,
+          'STARTING_BALANCE', $4, 2)`,
+      [randomUUID(), randomUUID(), activeAccountId, NOW, funded ? "98098" : "95095"],
     );
     await testDatabase.client.query(
       `INSERT INTO drawdown_states
          (trading_account_id, drawdown_type, highest_balance, reference_balance,
           current_floor, rule_percent, updated_at, version)
-       VALUES ($1, 'TRAILING_BALANCE', '100100', NULL, '90090', '10', $2, 3)`,
-      [activeAccountId, NOW],
+       VALUES ($1, $3, $4, $5, $6, $7, $2, 3)`,
+      [
+        activeAccountId,
+        NOW,
+        funded ? "STATIC" : "TRAILING_BALANCE",
+        funded ? null : "100100",
+        funded ? "100000" : null,
+        funded ? "98000" : "90090",
+        funded ? "2" : "10",
+      ],
     );
     await testDatabase.client.query(
       `INSERT INTO positions
@@ -158,17 +177,6 @@ describe("Day 29 Engine runtime against PostgreSQL", () => {
     );
   }
 
-  async function makeFunded(accountId: string) {
-    await testDatabase.client.query(
-      `UPDATE trading_accounts SET purpose='FUNDED',rule_snapshot='{"dailyLossPercent":"2.00000000"}'::jsonb WHERE id=$1`,
-      [accountId],
-    );
-    await testDatabase.client.query(
-      "UPDATE drawdown_states SET drawdown_type='STATIC',highest_balance=NULL,reference_balance=100000,current_floor=98000,rule_percent=2 WHERE trading_account_id=$1",
-      [accountId],
-    );
-  }
-
   function closeInput(
     ids: Awaited<ReturnType<typeof seedRuntimeState>>,
     executedAt: Date,
@@ -215,7 +223,7 @@ describe("Day 29 Engine runtime against PostgreSQL", () => {
   ] as const)(
     "fails closed on %s, including duplicate restart, without changing durable financial state",
     async (_name, instant, silent, funded) => {
-      const ids = await seedRuntimeState();
+      const ids = await seedRuntimeState(funded);
       if (silent) {
         await testDatabase.client.query("DELETE FROM orders WHERE trading_account_id=$1", [
           ids.activeAccountId,
@@ -232,7 +240,6 @@ describe("Day 29 Engine runtime against PostgreSQL", () => {
           [ids.activeAccountId],
         );
       }
-      if (funded) await makeFunded(ids.activeAccountId);
       const before = await durableState(ids.activeAccountId);
       for (let attempt = 0; attempt < 2; attempt += 1) {
         const runtime = new EngineRuntime(
@@ -274,12 +281,11 @@ describe("Day 29 Engine runtime against PostgreSQL", () => {
   it.each(["2026-09-02T23:59:59.999Z", "2026-09-03T00:00:00.001Z"])(
     "does not infer midnight from a persisted settlement timestamp %s",
     async (instant) => {
-      const ids = await seedRuntimeState();
-      await makeFunded(ids.activeAccountId);
+      const ids = await seedRuntimeState(true);
       const input = closeInput(ids, new Date(instant));
-      const result = await closePersistence().close(input);
-      expect(result.balance).toBe("100350.12345677");
       const before = await durableState(ids.activeAccountId);
+      await setDatabaseRiskClock(testDatabase, new Date(instant));
+      await expect(closePersistence().close(input)).rejects.toThrow();
       const runtime = new EngineRuntime(
         "after-delayed-settlement",
         new PostgresEngineHydrationRepository(testDatabase.client),
@@ -292,7 +298,9 @@ describe("Day 29 Engine runtime against PostgreSQL", () => {
           phase: "RECONCILIATION_FAILED",
           ready: false,
         });
-        expect(runtime.hotState?.requireAccount(ids.activeAccountId).balance).toBe(result.balance);
+        expect(runtime.hotState?.requireAccount(ids.activeAccountId).balance).toBe(
+          "100100.00000000",
+        );
         expect(
           runtime.hotState?.requireAccount(ids.activeAccountId).dailyRiskState?.brokerTradingDay,
         ).toBe("2026-09-02");
@@ -305,9 +313,21 @@ describe("Day 29 Engine runtime against PostgreSQL", () => {
 
   it("blocks when daily evidence is missing without inserting a replacement", async () => {
     const ids = await seedRuntimeState();
-    await testDatabase.client.query("DELETE FROM daily_risk_states WHERE trading_account_id=$1", [
-      ids.activeAccountId,
-    ]);
+    // Explicit DDL fault injection simulates a missing verified row; ordinary DML cannot erase it.
+    await testDatabase.client.query(
+      "ALTER TABLE daily_risk_states DISABLE TRIGGER daily_risk_evidence_guard",
+      [],
+    );
+    try {
+      await testDatabase.client.query("DELETE FROM daily_risk_states WHERE trading_account_id=$1", [
+        ids.activeAccountId,
+      ]);
+    } finally {
+      await testDatabase.client.query(
+        "ALTER TABLE daily_risk_states ENABLE TRIGGER daily_risk_evidence_guard",
+        [],
+      );
+    }
     const before = await durableState(ids.activeAccountId);
     const runtime = new EngineRuntime(
       "missing-daily-evidence",
@@ -378,8 +398,7 @@ describe("Day 29 Engine runtime against PostgreSQL", () => {
   });
 
   it("drains an account-locked settlement across midnight while rejecting rollover, without a sequence collision", async () => {
-    const ids = await seedRuntimeState();
-    await makeFunded(ids.activeAccountId);
+    const ids = await seedRuntimeState(true);
     let instant = new Date("2026-09-02T23:59:59.999Z");
     const clock = { now: () => instant };
     const runtime = new EngineRuntime(
@@ -432,24 +451,19 @@ describe("Day 29 Engine runtime against PostgreSQL", () => {
       await expect(liveRisk.rollAllAccountsAtBoundary(instant)).rejects.toBeInstanceOf(
         EngineRuntimeUnavailableError,
       );
+      await setDatabaseRiskClock(testDatabase, instant);
       await blocker.query("COMMIT");
-      await expect(admitted).resolves.toMatchObject({
-        balance: "100350.12345677",
-        replayed: false,
-      });
+      await expect(admitted).rejects.toThrow();
       expect(runtime.status()).toMatchObject({ phase: "RECONCILIATION_FAILED", ready: false });
       expect(runtime.hotState?.requireAccount(ids.activeAccountId)).toMatchObject({
-        balance: "100350.12345677",
+        balance: "100100.00000000",
         dailyRiskState: { brokerTradingDay: "2026-09-02" },
       });
       const events = await testDatabase.client.query(
         "SELECT sequence::text,event_type FROM account_events WHERE trading_account_id=$1 ORDER BY sequence",
         [ids.activeAccountId],
       );
-      expect(events.rows).toEqual([
-        { sequence: "3", event_type: "RuntimeFixture" },
-        { sequence: "4", event_type: "PositionSettlementRecorded" },
-      ]);
+      expect(events.rows).toEqual([{ sequence: "3", event_type: "RuntimeFixture" }]);
       const days = await testDatabase.client.query(
         "SELECT broker_trading_day::text FROM daily_risk_states WHERE trading_account_id=$1 ORDER BY broker_trading_day",
         [ids.activeAccountId],
@@ -461,7 +475,7 @@ describe("Day 29 Engine runtime against PostgreSQL", () => {
     } finally {
       await blocker.query("ROLLBACK");
       blocker.release();
-      if (admitted !== undefined) await admitted;
+      if (admitted !== undefined) await admitted.catch(() => undefined);
       await runtime.stop();
     }
   });

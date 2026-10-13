@@ -201,7 +201,7 @@ describe("Day 7 challenge attempt and core risk persistence", () => {
       {
         table_name: "daily_risk_states",
         signature:
-          "id:uuid:NO,trading_account_id:uuid:NO,broker_trading_day:date:NO,reference_balance:numeric:NO,reference_equity:numeric:NO,daily_reference:numeric:NO,daily_floor:numeric:NO,reference_source:text:NO,captured_at:timestamp with time zone:NO,rule_snapshot_version:integer:NO",
+          "id:uuid:NO,trading_account_id:uuid:NO,broker_trading_day:date:NO,reference_balance:numeric:NO,reference_equity:numeric:YES,daily_reference:numeric:NO,daily_floor:numeric:NO,reference_source:text:NO,captured_at:timestamp with time zone:NO,rule_snapshot_version:integer:NO,provenance:text:NO,balance_version:bigint:YES,boundary_capture_id:uuid:YES,equity_evidence:text:NO,quote_evidence:jsonb:YES",
       },
       {
         table_name: "drawdown_states",
@@ -229,11 +229,13 @@ describe("Day 7 challenge attempt and core risk persistence", () => {
       { key: "challenge_scalping_aggregates.scalping_realized_net_profit", column_default: "0" },
       { key: "challenge_scalping_aggregates.total_net_profit", column_default: "0" },
       { key: "challenge_scalping_aggregates.version", column_default: "0" },
+      { key: "daily_risk_states.equity_evidence", column_default: "'UNAVAILABLE'::text" },
+      { key: "daily_risk_states.provenance", column_default: "'LEGACY_UNVERIFIED'::text" },
       { key: "drawdown_states.version", column_default: "0" },
     ]);
   });
 
-  it("records exact numeric precision and all eight required NO ACTION foreign keys", async () => {
+  it("records exact numeric precision and all nine required NO ACTION foreign keys", async () => {
     const numeric = await testDatabase.client.query<{
       key: string;
       numeric_precision: number;
@@ -350,6 +352,13 @@ describe("Day 7 challenge attempt and core risk persistence", () => {
         delete_rule: "NO ACTION",
         update_rule: "NO ACTION",
         is_nullable: "NO",
+      },
+      {
+        key: "daily_risk_states.boundary_capture_id",
+        foreign_table: "risk_boundary_captures",
+        delete_rule: "NO ACTION",
+        update_rule: "NO ACTION",
+        is_nullable: "YES",
       },
       {
         key: "daily_risk_states.trading_account_id",
@@ -471,6 +480,8 @@ describe("Day 7 challenge attempt and core risk persistence", () => {
       "challenge_profit_aggregates_version_check",
       "challenge_scalping_aggregates_percentage_check",
       "challenge_scalping_aggregates_version_check",
+      "daily_risk_states_evidence_check",
+      "daily_risk_states_provenance_check",
       "daily_risk_states_reference_source_check",
       "daily_risk_states_rule_snapshot_version_check",
       "drawdown_states_drawdown_type_check",

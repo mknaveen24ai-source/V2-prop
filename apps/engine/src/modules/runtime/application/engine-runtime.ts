@@ -10,6 +10,7 @@ import type {
   EngineHydrationRepository,
   EngineMarketDataPort,
   EngineOwnershipPort,
+  EngineDailyRiskRecoveryPort,
 } from "./ports.js";
 import { AccountCommandSerializer } from "./account-command-serializer.js";
 
@@ -58,6 +59,7 @@ export class EngineRuntime {
   readonly #inFlightAccountCommands = new Set<Promise<void>>();
   readonly #readyHandlers = new Set<() => void | Promise<void>>();
   #stopPromise: Promise<EngineRuntimeStatus> | undefined;
+  #dailyRecoveryPromise: Promise<EngineRuntimeStatus> | undefined;
 
   constructor(
     readonly instanceId: string,
@@ -65,6 +67,7 @@ export class EngineRuntime {
     private readonly ownership: EngineOwnershipPort,
     private readonly marketData: EngineMarketDataPort,
     private readonly clock: Clock = new SystemClock(),
+    private readonly dailyRiskRecovery?: EngineDailyRiskRecoveryPort,
   ) {
     ownership.onLoss?.(() => {
       this.#databaseHealthy = false;
@@ -81,6 +84,42 @@ export class EngineRuntime {
 
   get hotState(): EngineHotState | null {
     return this.#hotState;
+  }
+
+  get terminalRecoveryAvailable(): boolean {
+    return (
+      this.#ownershipAcquired &&
+      this.#databaseHealthy &&
+      this.#hotState !== null &&
+      (this.#phase === "READY" ||
+        this.#phase === "WAITING_FOR_MARKET_DATA" ||
+        this.#phase === "RECONCILIATION_FAILED")
+    );
+  }
+
+  get ownsRecoveryAuthority(): boolean {
+    return (
+      this.#ownershipAcquired &&
+      this.#phase !== "STOPPING" &&
+      this.#phase !== "STOPPED" &&
+      this.#phase !== "FAILED"
+    );
+  }
+
+  executeTerminalRecoveryAccountCommand<Result>(
+    accountId: string,
+    operation: (account: HydratedTradingAccount) => Promise<Result>,
+  ): Promise<Result> {
+    if (!this.terminalRecoveryAvailable)
+      throw new EngineRuntimeUnavailableError("Engine terminal recovery ownership is unavailable");
+    return this.#executeSerializedAccountCommand(accountId, () => {
+      const account = this.#hotState!.requireAccount(accountId);
+      if (!this.terminalRecoveryAvailable || account.status !== "BREACH_PROCESSING")
+        throw new EngineRuntimeUnavailableError(
+          "Only durable breach-processing authority can reduce terminal exposure",
+        );
+      return operation(account);
+    });
   }
 
   onReady(handler: () => void | Promise<void>): () => void {
@@ -245,6 +284,20 @@ export class EngineRuntime {
     }
   }
 
+  /** Used inside an already serialized replay command. The historical response
+   * remains immutable, while hot balances, positions and risk come from current
+   * database truth rather than an earlier execution's response snapshot. */
+  async rehydrateSerializedAccount(accountId: string): Promise<void> {
+    const snapshot = await this.repository.load();
+    const account = snapshot.accounts.find((a) => a.id === accountId);
+    if (account === undefined)
+      throw new EngineRuntimeUnavailableError("Replay account is no longer Engine-owned");
+    this.#assertHydratedDailyRiskTradingDay(account);
+    this.#hotState!.removeAccount(accountId);
+    this.#hotState!.addAccount(account);
+    this.synchronizeMarketDataRequirements();
+  }
+
   async start(): Promise<EngineRuntimeStatus> {
     if (this.#phase !== "STARTING" && this.#phase !== "STOPPED") return this.status();
     this.#stopPromise = undefined;
@@ -257,23 +310,43 @@ export class EngineRuntime {
       }
 
       this.#phase = "HYDRATING";
-      const snapshot = await this.repository.load();
+      let snapshot = await this.repository.load();
       this.#databaseHealthy = true;
       this.#hotState = new EngineHotState(snapshot);
 
       this.#phase = "RECONCILING";
+      let boundaryRecoveryFailed = false;
+      if (this.dailyRiskRecovery !== undefined) {
+        try {
+          await this.dailyRiskRecovery.recover();
+        } catch {
+          boundaryRecoveryFailed = true;
+        }
+        if (!this.#ownershipAcquired || this.status().phase === "STOPPING") return this.status();
+        snapshot = await this.repository.load();
+        this.#hotState = new EngineHotState(snapshot);
+      }
       this.#validatedDailyRiskTradingDay = this.clock.now().toISOString().slice(0, 10);
       this.#reconciliationIssues = reconcileHydratedState(
         snapshot,
         this.#validatedDailyRiskTradingDay,
       );
-      if (this.#reconciliationIssues.length > 0) {
+      if (boundaryRecoveryFailed && this.#reconciliationIssues.length === 0) {
+        this.#reconciliationIssues = snapshot.accounts.map((account) => ({
+          code: "DAILY_RISK_HISTORY_UNPROVEN" as const,
+          tradingAccountId: account.id,
+          reason: "UTC_BOUNDARY_BATCH_INCOMPLETE",
+        }));
+      }
+      if (boundaryRecoveryFailed || this.#reconciliationIssues.length > 0) {
         this.#phase = "RECONCILIATION_FAILED";
+        await this.marketData.start(this.#hotState.symbols);
         return this.status();
       }
 
       this.#phase = "STARTING_MARKET_DATA";
       await this.marketData.start(this.#hotState.symbols);
+      if (!this.#ownershipAcquired || this.status().phase === "STOPPING") return this.status();
       if (!this.#validateDailyRiskTradingDay()) return this.status();
       if (!this.marketData.reconcile()) {
         this.#phase = "WAITING_FOR_MARKET_DATA";
@@ -319,6 +392,78 @@ export class EngineRuntime {
     return this.status();
   }
 
+  /** Ownership remains held; admission closes before draining. Market observations
+   * stay available so exact boundary quotes can be recorded while writes are frozen. */
+  reconcileDailyBoundary(): Promise<EngineRuntimeStatus> {
+    if (
+      this.dailyRiskRecovery === undefined ||
+      !this.#ownershipAcquired ||
+      this.#phase === "STOPPING" ||
+      this.#phase === "STOPPED" ||
+      this.#phase === "FAILED"
+    ) {
+      return Promise.resolve(this.status());
+    }
+    this.#dailyRecoveryPromise ??= this.#recoverDailyBoundary().finally(() => {
+      this.#dailyRecoveryPromise = undefined;
+    });
+    return this.#dailyRecoveryPromise;
+  }
+
+  async #recoverDailyBoundary(): Promise<EngineRuntimeStatus> {
+    this.#phase = "RECONCILING";
+    await Promise.all([...this.#inFlightAccountCommands]);
+    if (!this.#ownershipAcquired || this.status().phase === "STOPPING") return this.status();
+    try {
+      await this.dailyRiskRecovery!.recover();
+      if (!this.#ownershipAcquired || this.status().phase === "STOPPING") return this.status();
+      const snapshot = await this.repository.load();
+      this.#hotState = new EngineHotState(snapshot);
+      this.#databaseHealthy = true;
+      this.#validatedDailyRiskTradingDay = this.clock.now().toISOString().slice(0, 10);
+      this.#reconciliationIssues = reconcileHydratedState(
+        snapshot,
+        this.#validatedDailyRiskTradingDay,
+      );
+      if (this.#reconciliationIssues.length !== 0) {
+        this.#phase = "RECONCILIATION_FAILED";
+        await this.marketData.start(this.#hotState.symbols);
+        return this.status();
+      }
+      this.#phase = "STARTING_MARKET_DATA";
+      await this.marketData.start(this.#hotState.symbols);
+      if (!this.#ownershipAcquired || this.status().phase === "STOPPING") return this.status();
+      this.#phase = this.marketData.reconcile() ? "READY" : "WAITING_FOR_MARKET_DATA";
+      if (this.#phase === "READY") await this.#notifyReady();
+      return this.status();
+    } catch (error: unknown) {
+      if (!this.#ownershipAcquired || this.status().phase === "STOPPING") return this.status();
+      this.#databaseHealthy = false;
+      this.#phase = "RECONCILIATION_FAILED";
+      throw error;
+    }
+  }
+
+  containCapitalMovement(accountId: string): void {
+    this.#blockDailyRisk([
+      {
+        code: "DAILY_RISK_HISTORY_UNPROVEN",
+        tradingAccountId: accountId,
+        reason: "CAPITAL_MOVEMENT_POLICY_UNRESOLVED",
+      },
+    ]);
+  }
+
+  containBoundaryQuoteConflict(symbol: string): void {
+    const issues =
+      this.#hotState?.accountIds.map((id) => ({
+        code: "DAILY_RISK_HISTORY_UNPROVEN" as const,
+        tradingAccountId: id,
+        reason: `BOUNDARY_QUOTE_CONFLICT:${symbol}`,
+      })) ?? [];
+    this.#blockDailyRisk(issues);
+  }
+
   beginStopping(): EngineRuntimeStatus {
     if (this.#phase !== "STOPPED") {
       this.#phase = "STOPPING";
@@ -338,6 +483,9 @@ export class EngineRuntime {
     while (this.#inFlightAccountCommands.size > 0) {
       await Promise.all([...this.#inFlightAccountCommands]);
     }
+    // Keep ownership until any already-running recovery transaction has ended.
+    // Its callback sees STOPPING and prevents further account/cutover work.
+    await this.#dailyRecoveryPromise?.catch(() => undefined);
     if (this.#ownershipAcquired) {
       await this.ownership.release();
       this.#ownershipAcquired = false;
@@ -426,6 +574,5 @@ export class EngineRuntime {
     if (this.#phase !== "STOPPING" && this.#phase !== "STOPPED") {
       this.#phase = "RECONCILIATION_FAILED";
     }
-    this.marketData.stopAccepting();
   }
 }

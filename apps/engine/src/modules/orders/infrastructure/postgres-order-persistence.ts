@@ -1,5 +1,7 @@
 import { randomUUID } from "node:crypto";
 import {
+  assertAccountDayWrite,
+  beginAccountTerminalReduction,
   withTransaction,
   type DatabaseClient,
   type DatabaseTransaction,
@@ -133,7 +135,7 @@ export class PostgresOrderPersistence
           `SELECT status,version::text
              FROM trading_accounts
             WHERE id=$1
-            FOR SHARE`,
+            FOR UPDATE`,
           [input.command.accountId],
         );
         const account = authority.rows[0];
@@ -151,6 +153,7 @@ export class PostgresOrderPersistence
         if (halt.rows[0] === undefined || halt.rows[0].halted) {
           throw new GlobalOrderHaltError("New orders are globally halted");
         }
+        await assertAccountDayWrite(transaction, input.command.accountId);
         const inserted = await transaction.query<OrderRow>(
           `INSERT INTO orders
              (id, trading_account_id, client_command_id, order_type, side, symbol,
@@ -226,6 +229,7 @@ export class PostgresOrderPersistence
         if (row.status !== "PENDING") {
           return Object.freeze({ outcome: "NOT_PENDING" as const });
         }
+        await assertAccountDayWrite(transaction, accountId);
 
         const updated = await transaction.query<OrderRow>(
           `UPDATE orders
@@ -293,8 +297,15 @@ export class PostgresOrderPersistence
     }>[]
   > {
     try {
-      const result = await withTransaction(this.database.pool, async (transaction) =>
-        transaction.query<
+      const result = await withTransaction(this.database.pool, async (transaction) => {
+        const authority = await transaction.query<{ status: string } & QueryResultRow>(
+          "SELECT status FROM trading_accounts WHERE id=$1 FOR UPDATE",
+          [accountId],
+        );
+        if (authority.rows[0]?.status === "BREACH_PROCESSING")
+          await beginAccountTerminalReduction(transaction, accountId);
+        else await assertAccountDayWrite(transaction, accountId);
+        return transaction.query<
           {
             id: string;
             previous_status: "PENDING" | "ACCEPTED" | "TRIGGERED";
@@ -313,8 +324,8 @@ export class PostgresOrderPersistence
            )
            SELECT id,previous_status FROM updated ORDER BY id`,
           [accountId, cancelledAt],
-        ),
-      );
+        );
+      });
       return Object.freeze(
         result.rows.map((row) =>
           Object.freeze({ id: row.id, previousStatus: row.previous_status }),
@@ -341,7 +352,7 @@ export class PostgresOrderPersistence
           `SELECT status,version::text
              FROM trading_accounts
             WHERE id=$1
-            FOR SHARE`,
+            FOR UPDATE`,
           [input.accountId],
         );
         const account = authority.rows[0];
@@ -351,6 +362,12 @@ export class PostgresOrderPersistence
         if (BigInt(account.version) !== input.expectedAccountVersion) {
           return Object.freeze({ outcome: "ACCOUNT_STATE_STALE" as const });
         }
+        const replayOrder = await transaction.query<OrderRow>(
+          `SELECT ${ORDER_COLUMNS} FROM orders WHERE id=$1`,
+          [input.orderId],
+        );
+        if (replayOrder.rows[0]?.status !== "TRIGGERED")
+          await assertAccountDayWrite(transaction, input.accountId);
         const selected = await transaction.query<OrderRow>(
           `SELECT ${ORDER_COLUMNS}
              FROM orders

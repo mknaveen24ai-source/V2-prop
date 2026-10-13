@@ -5,9 +5,10 @@ import { loadDatabaseToolingConfig } from "@propfirm/config/database-tooling";
 import {
   authorizeDestructiveTestDatabase,
   createIsolatedTestDatabase,
+  resetDatabaseTables,
   type IsolatedTestDatabase,
 } from "@propfirm/database/test-utils";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { decimalFromString } from "@propfirm/shared/decimal";
 import { DrizzleUniversalFundedService } from "../../funded/infrastructure/index.js";
 import { DrizzleUniversalPayoutService } from "./drizzle-universal-payout-service.js";
@@ -35,6 +36,12 @@ describe("Day 55 Universal Funded payout persistence", () => {
       migrationsFolder,
     });
     payouts = new DrizzleUniversalPayoutService(database.client);
+  }, 30_000);
+
+  beforeEach(async () => {
+    // Each policy scenario has a fresh authority; capital containment from a
+    // previous paid test cannot authorize synthetic trading profit in this one.
+    await resetDatabaseTables(database);
     await database.client.query(
       `INSERT INTO users
          (id,display_number,email_normalized,email_original,status,created_at,updated_at)
@@ -50,9 +57,14 @@ describe("Day 55 Universal Funded payout persistence", () => {
     );
     await database.client.query(
       `INSERT INTO display_id_counters(namespace,next_value,updated_at)
-       VALUES ('FUNDED',5501,$1)
+       VALUES ('FUNDED',5501,$1),('PAYOUT',5501,$1)
        ON CONFLICT(namespace) DO UPDATE SET next_value=EXCLUDED.next_value,updated_at=EXCLUDED.updated_at`,
       [ACTIVATED_AT],
+    );
+    await database.client.query(
+      `INSERT INTO challenge_products(id,product_version,challenge_type,account_size,base_price,currency,status,created_at,updated_at)
+      VALUES($1,1,'ONE_STEP',5000,10,'USD','ACTIVE',$2,$2)`,
+      [randomUUID(), ACTIVATED_AT],
     );
     const product = await database.client.query<{ id: string } & Record<string, unknown>>(
       "SELECT id FROM challenge_products WHERE account_size=5000 AND status='ACTIVE' ORDER BY id LIMIT 1",
@@ -253,6 +265,7 @@ describe("Day 55 Universal Funded payout persistence", () => {
   });
 
   it("keeps the next cycle anchored to activation after a late payout", async () => {
+    await pay(await request("late-payout-anchor"), new Date("2026-09-16T09:00:00.000Z"));
     const eligible = await payouts.eligibility(
       USER_ID,
       fundedAccountId,
@@ -273,6 +286,7 @@ describe("Day 55 Universal Funded payout persistence", () => {
   });
 
   it("enforces all six original-size minimums under the account lock", async () => {
+    await request("minimum-boundary-setup");
     const active = (await payouts.listForTrader(USER_ID)).find(
       (payout) => payout.status === "REQUESTED",
     )!;
@@ -344,6 +358,13 @@ describe("Day 55 Universal Funded payout persistence", () => {
   });
 
   it("protects concurrent requests, advances six PAID tiers, and preserves static risk", async () => {
+    await queryBalanceFixture(
+      database,
+      tradingAccountId,
+      "UPDATE trading_accounts SET balance=6000,equity_snapshot=6000 WHERE id=$1",
+      [tradingAccountId],
+    );
+    await pay(await request("paid-tier-anchor"), FIRST_REQUEST_AT);
     const now = new Date("2026-11-01T00:00:00Z");
     const competing = await Promise.allSettled([
       request("competing-a", now),

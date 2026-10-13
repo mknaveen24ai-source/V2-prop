@@ -48,6 +48,7 @@ import {
   DrizzleCompetitionRiskPersistence,
 } from "./modules/risk/index.js";
 import { CompetitionExecutionWorker } from "./modules/competitions/index.js";
+import { PostgresUtcRiskBoundary } from "./modules/risk/infrastructure/postgres-utc-risk-boundary.js";
 import {
   EngineRealtimeSnapshotSource,
   ApiRealtimeTicketVerifier,
@@ -62,6 +63,10 @@ const database = createDatabaseClient({
   pool: { max: 8 },
 });
 const clock = new SystemClock();
+const utcRiskBoundary: PostgresUtcRiskBoundary = new PostgresUtcRiskBoundary(
+  database,
+  (): boolean => runtime.ownsRecoveryAuthority,
+);
 const symbolRegistry = createLaunchSymbolRegistry();
 const marketDataProvider =
   config.marketData.provider === "biquote"
@@ -95,16 +100,19 @@ const marketData = new EngineMarketData({
   initialRetryMilliseconds: config.marketData.initialRetryMilliseconds,
   maximumRetryMilliseconds: config.marketData.maximumRetryMilliseconds,
   onAcceptedTick: async (quote, capability) => {
+    if (await utcRiskBoundary.recordAcceptedBoundaryQuote(quote))
+      runtime.containBoundaryQuoteConflict(quote.symbol);
     await acceptedTickPipeline.onAcceptedTick(quote, capability);
   },
 });
 const hydrationRepository = new PostgresEngineHydrationRepository(database);
-const runtime = new EngineRuntime(
+const runtime: EngineRuntime = new EngineRuntime(
   config.instanceId,
   hydrationRepository,
   new PostgresSingleEngineOwnership(database),
   marketData,
   clock,
+  utcRiskBoundary,
 );
 const newsWindow = new DrizzleNewsWindowGuard(database);
 const marketExecution = new MarketExecutionService({
@@ -227,12 +235,7 @@ const tradingIngressHandler = createEngineTradingIngressHandler({
     marketData,
     new PostgresProtectionModification(database),
   ),
-  balanceAdjustments: new AdminBalanceAdjustmentService(
-    database,
-    runtime,
-    marketData,
-    liveRiskService,
-  ),
+  balanceAdjustments: new AdminBalanceAdjustmentService(database, runtime, marketData),
   snapshots: realtimeSnapshotSource,
   internalAuthSecret: config.internal.authSecret,
 });
@@ -279,30 +282,29 @@ let shutdownPromise: Promise<void> | undefined;
 let dailyBoundaryTimer: ReturnType<typeof setTimeout> | undefined;
 
 function scheduleDailyBoundary(): void {
-  const now = clock.now();
-  const boundary = new Date(
-    Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() + 1),
-  );
-  dailyBoundaryTimer = setTimeout(
-    () => {
-      if (!runtime.status().ready) {
-        reportDailyRiskBlock();
+  dailyBoundaryTimer = setTimeout(() => {
+    const now = clock.now();
+    const boundary = new Date(
+      Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() + 1),
+    );
+    const status = runtime.status();
+    const required =
+      boundary.getTime() - now.getTime() <= 120_000 || status.phase === "RECONCILIATION_FAILED";
+    const operation = required ? runtime.reconcileDailyBoundary() : Promise.resolve(status);
+    void operation
+      .catch((error: unknown) => {
+        reportDailyRiskBlock(error);
+        console.error(
+          JSON.stringify({
+            event: "UTC_RISK_BOUNDARY_RETRY_REQUIRED",
+            reason: error instanceof Error ? error.message : "DATABASE_FAILURE",
+          }),
+        );
+      })
+      .finally(() => {
         if (shutdownPromise === undefined) scheduleDailyBoundary();
-        return;
-      }
-      void liveRiskService
-        .rollAllAccountsAtBoundary(boundary)
-        .catch((error: unknown) => {
-          reportDailyRiskBlock(error);
-          runtime.beginStopping();
-          process.exitCode = 1;
-        })
-        .finally(() => {
-          if (shutdownPromise === undefined) scheduleDailyBoundary();
-        });
-    },
-    Math.max(1, boundary.getTime() - now.getTime()),
-  );
+      });
+  }, 5_000);
 }
 
 function reportDailyRiskBlock(error?: unknown): void {
@@ -310,7 +312,9 @@ function reportDailyRiskBlock(error?: unknown): void {
     .status()
     .reconciliationIssues.filter(
       (issue) =>
-        issue.code === "DAILY_RISK_RECOVERY_REQUIRED" || issue.code === "DAILY_RISK_STATE_MISSING",
+        issue.code === "DAILY_RISK_RECOVERY_REQUIRED" ||
+        issue.code === "DAILY_RISK_STATE_MISSING" ||
+        issue.code === "DAILY_RISK_HISTORY_UNPROVEN",
     );
   if (error instanceof DailyRiskRecoveryRequiredError) issues.push(error.diagnostic);
   if (issues.length > 0) {

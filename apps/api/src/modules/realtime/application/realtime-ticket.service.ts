@@ -7,6 +7,16 @@ import { RuntimeClients } from "../../../platform/infrastructure/runtime-clients
 import { RedisSecurityCoordinator } from "../../../platform/security/redis-security.js";
 import { randomSecret, secretHash } from "../../auth/shared/index.js";
 
+export interface RealtimeSessionReference {
+  readonly userId: string;
+  readonly sessionId: string;
+  readonly tokenVersion: string;
+}
+
+export interface RealtimeSessionIdentity extends RealtimeSessionReference {
+  readonly sessionExpiresAt: string;
+}
+
 interface StoredRealtimeTicket {
   readonly v: 1;
   readonly subjectId: string;
@@ -17,6 +27,7 @@ interface StoredRealtimeTicket {
 
 interface ValidSessionRow extends QueryResultRow {
   readonly user_id: string;
+  readonly expires_at: Date;
 }
 
 export class RealtimeTicketError extends Error {
@@ -95,7 +106,7 @@ export class RealtimeTicketService {
     });
   }
 
-  async consume(ticket: string): Promise<Readonly<{ userId: string }>> {
+  async consume(ticket: string): Promise<RealtimeSessionIdentity> {
     if (!/^[A-Za-z0-9_-]{43}$/.test(ticket)) {
       throw new RealtimeTicketError("REALTIME_TICKET_INVALID", "Realtime ticket is invalid");
     }
@@ -110,8 +121,17 @@ export class RealtimeTicketService {
       );
     }
     const principal = parseStoredTicket(stored);
+    return this.validate({
+      userId: principal.subjectId,
+      sessionId: principal.sessionId,
+      tokenVersion: principal.tokenVersion,
+    });
+  }
+
+  async validate(identity: RealtimeSessionReference): Promise<RealtimeSessionIdentity> {
+    await this.clients.connect();
     const result = await this.clients.database.query<ValidSessionRow>(
-      `SELECT session.user_id
+      `SELECT session.user_id, session.expires_at
          FROM trader_sessions session
          JOIN users ON users.id = session.user_id
         WHERE session.id = $1
@@ -119,18 +139,18 @@ export class RealtimeTicketService {
           AND session.token_version = $3
           AND users.token_version = $3
           AND session.revoked_at IS NULL
-          AND session.expires_at > CURRENT_TIMESTAMP
+          AND session.expires_at > clock_timestamp()
           AND users.status = 'ACTIVE'`,
-      [principal.sessionId, principal.subjectId, principal.tokenVersion],
+      [identity.sessionId, identity.userId, identity.tokenVersion],
     );
     const session = result.rows[0];
-    if (session === undefined || session.user_id !== principal.subjectId) {
+    if (session === undefined || session.user_id !== identity.userId) {
       throw new RealtimeTicketError(
         "REALTIME_TICKET_SESSION_INVALID",
         "Realtime ticket session is invalid",
       );
     }
-    return Object.freeze({ userId: principal.subjectId });
+    return Object.freeze({ ...identity, sessionExpiresAt: session.expires_at.toISOString() });
   }
 
   #key(ticket: string): string {

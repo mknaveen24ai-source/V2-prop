@@ -10,17 +10,28 @@ export interface TraderRealtimeSocket {
   terminate(): void;
 }
 
-export interface TraderRealtimeAuthentication {
+export interface TraderRealtimeSessionReference {
   readonly userId: string;
+  readonly sessionId: string;
+  readonly tokenVersion: string;
+}
+
+export interface TraderRealtimeSessionIdentity extends TraderRealtimeSessionReference {
+  readonly sessionExpiresAt: string;
+}
+
+export interface TraderRealtimeAuthentication extends TraderRealtimeSessionIdentity {
   readonly accountIds: readonly string[];
 }
 
 export interface TraderRealtimeAuthenticatorPort {
   authenticate(token: string): Promise<TraderRealtimeAuthentication>;
+  validateSession(identity: TraderRealtimeSessionReference): Promise<TraderRealtimeSessionIdentity>;
 }
 
 export interface TraderRealtimeTicketVerifierPort {
-  consume(ticket: string): Promise<Readonly<{ userId: string }>>;
+  consume(ticket: string): Promise<TraderRealtimeSessionIdentity>;
+  validate(identity: TraderRealtimeSessionReference): Promise<TraderRealtimeSessionIdentity>;
 }
 
 export interface TraderRealtimeStateSourcePort {

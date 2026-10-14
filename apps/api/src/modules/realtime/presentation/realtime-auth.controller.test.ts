@@ -119,4 +119,28 @@ describe("InternalRealtimeTicketController", () => {
     ).rejects.toMatchObject({ code: "INTERNAL_AUTHENTICATION_FAILED" });
     expect(tickets.consume).toHaveBeenCalledTimes(1);
   });
+  it("allows only an authenticated non-browser Engine to validate live session authority", async () => {
+    const identity = { userId: "user-1", sessionId: "session-1", tokenVersion: "1" };
+    const tickets = {
+      validate: vi
+        .fn()
+        .mockResolvedValue({ ...identity, sessionExpiresAt: "2099-01-01T00:00:00.000Z" }),
+    };
+    const controller = new InternalRealtimeTicketController(
+      tickets as unknown as RealtimeTicketService,
+    );
+    const secret =
+      process.env["INTERNAL_SERVICE_AUTH_SECRET"] ??
+      "bG9jYWwtb25seS1pbnRlcm5hbC1zZXJ2aWNlLWtleS12MSEh";
+    await expect(controller.validate(identity, "Bearer wrong", undefined)).rejects.toMatchObject({
+      code: "INTERNAL_AUTHENTICATION_FAILED",
+    });
+    await expect(
+      controller.validate(identity, `Bearer ${secret}`, "https://browser.example"),
+    ).rejects.toMatchObject({ code: "INTERNAL_AUTHENTICATION_FAILED" });
+    expect(tickets.validate).not.toHaveBeenCalled();
+    await expect(
+      controller.validate(identity, `Bearer ${secret}`, undefined),
+    ).resolves.toMatchObject({ data: identity });
+  });
 });

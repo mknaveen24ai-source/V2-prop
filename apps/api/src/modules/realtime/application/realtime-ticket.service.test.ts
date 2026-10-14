@@ -43,7 +43,9 @@ function harness(validSession = true) {
         rowCount: validSession ? 1 : 0,
         oid: 0,
         fields: [],
-        rows: validSession ? [{ user_id: PRINCIPAL.subjectId }] : [],
+        rows: validSession
+          ? [{ user_id: PRINCIPAL.subjectId, expires_at: new Date("2099-01-01T00:00:00.000Z") }]
+          : [],
       }),
   } as unknown as DatabaseClient;
   const clients = {
@@ -76,6 +78,9 @@ describe("RealtimeTicketService", () => {
 
     await expect(test.service.consume(issued.ticket)).resolves.toEqual({
       userId: PRINCIPAL.subjectId,
+      sessionId: PRINCIPAL.sessionId,
+      tokenVersion: "3",
+      sessionExpiresAt: "2099-01-01T00:00:00.000Z",
     });
     await expect(test.service.consume(issued.ticket)).rejects.toMatchObject({
       code: "REALTIME_TICKET_INVALID",
@@ -95,6 +100,17 @@ describe("RealtimeTicketService", () => {
     });
     await expect(revoked.service.consume(issued.ticket)).rejects.toMatchObject({
       code: "REALTIME_TICKET_INVALID",
+    });
+  });
+  it("revalidates live durable session authority without issuing or consuming another ticket", async () => {
+    const identity = {
+      userId: PRINCIPAL.subjectId,
+      sessionId: PRINCIPAL.sessionId,
+      tokenVersion: "3",
+    };
+    await expect(harness().service.validate(identity)).resolves.toMatchObject(identity);
+    await expect(harness(false).service.validate(identity)).rejects.toMatchObject({
+      code: "REALTIME_TICKET_SESSION_INVALID",
     });
   });
 });

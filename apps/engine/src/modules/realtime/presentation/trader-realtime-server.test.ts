@@ -2,7 +2,7 @@ import { createServer, type Server } from "node:http";
 import { once } from "node:events";
 import { WebSocket, type RawData } from "ws";
 import { createLaunchSymbolRegistry } from "@propfirm/providers";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { AcceptedQuote } from "../../market-data/domain/index.js";
 import { createHydratedAccountFixture } from "../../runtime/domain/engine-hot-state.fixture.js";
 import type { HydratedTradingAccount } from "../../runtime/domain/index.js";
@@ -115,6 +115,8 @@ async function harness(
   maximumInboundBytes = 1_024,
   heartbeatIntervalMilliseconds = 1_000,
   accountless = false,
+  sessionValidationIntervalMilliseconds = 15000,
+  sessionExpiresAt = new Date(Date.now() + 60000).toISOString(),
 ) {
   const httpServer = createServer((_request, response) => {
     response.statusCode = 404;
@@ -143,13 +145,31 @@ async function harness(
     maximumCriticalFrames: 16,
     maximumLossyFrames: 32,
   });
+  const validateSession = vi.fn().mockImplementation((identity) => Promise.resolve(identity));
+  const authenticate = vi.fn((token: string) => {
+    if (!["valid-token", "valid-token-other", "valid-token-session2"].includes(token))
+      return Promise.reject(new Error("invalid"));
+    if (token === "valid-token-other")
+      return Promise.resolve({
+        userId: other.userId + "-other",
+        sessionId: "session-other",
+        tokenVersion: "1",
+        sessionExpiresAt,
+        accountIds: [other.id],
+      });
+    return Promise.resolve({
+      userId: owner.userId,
+      sessionId: token === "valid-token-session2" ? "session-owner2" : "session-owner",
+      tokenVersion: "1",
+      sessionExpiresAt,
+      accountIds: accountless ? [] : [owner.id],
+    });
+  });
   const realtime = new TraderRealtimeServer({
     server: httpServer,
     authenticator: {
-      authenticate: (token) => {
-        if (token !== "valid-token") return Promise.reject(new Error("invalid"));
-        return Promise.resolve({ userId: owner.userId, accountIds: accountless ? [] : [owner.id] });
-      },
+      authenticate,
+      validateSession,
     },
     broadcaster,
     symbolRegistry: createLaunchSymbolRegistry(),
@@ -158,6 +178,7 @@ async function harness(
     authTimeoutMilliseconds,
     heartbeatIntervalMilliseconds,
     maximumInboundBytes,
+    sessionValidationIntervalMilliseconds,
     createClientId: () => `client-${Math.random()}`,
   });
   realtime.start();
@@ -170,6 +191,8 @@ async function harness(
     realtime,
     broadcaster,
     source,
+    validateSession,
+    authenticate,
     url: `ws://127.0.0.1:${address.port}`,
   };
   activeHarnesses.add(value);
@@ -371,5 +394,255 @@ describe("TraderRealtimeServer", () => {
     expect(test.realtime.connectionCount).toBe(0);
     expect(test.broadcaster.clientCount).toBe(0);
     await closeHarness(test);
+  });
+  it("targets session revocation and immediately clears broadcaster subscriptions", async () => {
+    const test = await harness();
+    const first = await connect(test.url + "/realtime");
+    const second = await connect(test.url + "/realtime");
+    for (const inbox of [first, second]) {
+      inbox.socket.send(JSON.stringify({ v: 1, type: "AUTH", token: "valid-token" }));
+      await inbox.next("AUTH_OK");
+      inbox.socket.send(JSON.stringify({ v: 1, type: "SUBSCRIBE", symbols: ["EURUSD"] }));
+      await inbox.next("SNAPSHOT", 2);
+    }
+    const userId = test.source.accounts.get("account-owner")!.userId;
+    test.realtime.revoke("unrelated-user", "session-owner");
+    test.realtime.revoke(userId, "unrelated-session");
+    expect(test.broadcaster.clientCount).toBe(2);
+    test.realtime.revoke(userId, "session-owner");
+    expect(test.broadcaster.clientCount).toBe(0);
+    expect(test.realtime.connectionCount).toBe(0);
+    await Promise.all([first.closed, second.closed]);
+    const count = first.frames.length;
+    test.broadcaster.publishQuote(test.source.quotes.get("EURUSD")!);
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    expect(first.frames).toHaveLength(count);
+  });
+
+  it("enforces authoritative session expiration on an idle live socket", async () => {
+    const test = await harness(
+      100,
+      1024,
+      1000,
+      false,
+      100,
+      new Date(Date.now() + 80).toISOString(),
+    );
+    const inbox = await connect(test.url + "/realtime");
+    inbox.socket.send(JSON.stringify({ v: 1, type: "AUTH", token: "valid-token" }));
+    await inbox.next("AUTH_OK");
+    await inbox.closed;
+    expect(test.broadcaster.clientCount).toBe(0);
+    expect(test.realtime.connectionCount).toBe(0);
+  });
+
+  it("closes when a lost notification is discovered by fallback validation", async () => {
+    const test = await harness(100, 1024, 1000, false, 100);
+    test.validateSession.mockRejectedValue(new Error("durable session revoked"));
+    const inbox = await connect(test.url + "/realtime");
+    inbox.socket.send(JSON.stringify({ v: 1, type: "AUTH", token: "valid-token" }));
+    await inbox.next("AUTH_OK");
+    await inbox.closed;
+    expect(test.validateSession).toHaveBeenCalledOnce();
+    expect(test.broadcaster.clientCount).toBe(0);
+  });
+
+  it("blocks delivery while validation is outstanding and closes by the lease deadline", async () => {
+    const test = await harness(100, 1024, 1000, false, 100);
+    test.validateSession.mockImplementation(() => new Promise(() => undefined));
+    const inbox = await connect(test.url + "/realtime");
+    inbox.socket.send(JSON.stringify({ v: 1, type: "AUTH", token: "valid-token" }));
+    await inbox.next("AUTH_OK");
+    inbox.socket.send(JSON.stringify({ v: 1, type: "SUBSCRIBE", symbols: ["EURUSD"] }));
+    await inbox.next("SNAPSHOT", 2);
+    await vi.waitFor(() => expect(test.validateSession).toHaveBeenCalledOnce(), { interval: 5 });
+    const count = inbox.frames.filter((frame) => frame.type === "QUOTE").length;
+    test.broadcaster.publishQuote(test.source.quotes.get("EURUSD")!);
+    await inbox.closed;
+    expect(inbox.frames.filter((frame) => frame.type === "QUOTE")).toHaveLength(count);
+    expect(test.broadcaster.clientCount).toBe(0);
+  });
+
+  it("preserves other sessions and users on targeted revoke, then closes only the intended user on logout-all", async () => {
+    const test = await harness();
+    const first = await connect(test.url + "/realtime");
+    const sameUser = await connect(test.url + "/realtime");
+    const otherUser = await connect(test.url + "/realtime");
+    for (const [inbox, token] of [
+      [first, "valid-token"],
+      [sameUser, "valid-token-session2"],
+      [otherUser, "valid-token-other"],
+    ] as const) {
+      inbox.socket.send(JSON.stringify({ v: 1, type: "AUTH", token }));
+      await inbox.next("AUTH_OK");
+    }
+    const userId = test.source.accounts.get("account-owner")!.userId;
+    test.realtime.revoke(userId, "session-owner");
+    await first.closed;
+    expect(test.broadcaster.clientCount).toBe(2);
+    test.realtime.revoke(userId);
+    await sameUser.closed;
+    expect(test.broadcaster.clientCount).toBe(1);
+    otherUser.socket.send(JSON.stringify({ v: 1, type: "SUBSCRIBE", symbols: ["EURUSD"] }));
+    await otherUser.next("SNAPSHOT", 2);
+    test.broadcaster.publishQuote(test.source.quotes.get("EURUSD")!);
+    await otherUser.next("QUOTE");
+  });
+  it("cannot resurrect an authenticating socket after a concurrent revocation notification", async () => {
+    const test = await harness();
+    const identity = {
+      userId: test.source.accounts.get("account-owner")!.userId,
+      sessionId: "session-owner",
+      tokenVersion: "1",
+      sessionExpiresAt: new Date(Date.now() + 60000).toISOString(),
+      accountIds: ["account-owner"],
+    };
+    let resolveAuth!: (value: typeof identity) => void;
+    test.authenticate.mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          resolveAuth = resolve;
+        }),
+    );
+    const inbox = await connect(test.url + "/realtime");
+    inbox.socket.send(JSON.stringify({ v: 1, type: "AUTH", token: "valid-token" }));
+    await vi.waitFor(() => expect(test.authenticate).toHaveBeenCalledOnce(), { interval: 5 });
+    test.realtime.revoke(identity.userId, identity.sessionId);
+    resolveAuth(identity);
+    await inbox.closed;
+    expect(test.broadcaster.clientCount).toBe(0);
+    expect(
+      inbox.frames.some((frame) => frame.type === "AUTH_OK" || frame.type === "SNAPSHOT"),
+    ).toBe(false);
+  });
+
+  it("blocks an expired broadcaster delivery even before a delayed expiry timer executes", async () => {
+    const test = await harness(
+      100,
+      1024,
+      1000,
+      false,
+      15000,
+      new Date(Date.now() + 150).toISOString(),
+    );
+    const inbox = await connect(test.url + "/realtime");
+    inbox.socket.send(JSON.stringify({ v: 1, type: "AUTH", token: "valid-token" }));
+    await inbox.next("AUTH_OK");
+    inbox.socket.send(JSON.stringify({ v: 1, type: "SUBSCRIBE", symbols: ["EURUSD"] }));
+    await inbox.next("SNAPSHOT", 2);
+    // Deliberately keep the event loop busy across the session expiry boundary.
+    const until = Date.now() + 160;
+    while (Date.now() < until) {
+      /* delayed timers */
+    }
+    test.broadcaster.publishQuote(test.source.quotes.get("EURUSD")!);
+    expect(test.broadcaster.clientCount).toBe(0);
+    await inbox.closed;
+    expect(inbox.frames.some((frame) => frame.type === "QUOTE")).toBe(false);
+  });
+  it("allows an authenticating socket when concurrent revocation targets another session or user", async () => {
+    const test = await harness();
+    const identity = {
+      userId: test.source.accounts.get("account-owner")!.userId,
+      sessionId: "session-owner",
+      tokenVersion: "1",
+      sessionExpiresAt: new Date(Date.now() + 60000).toISOString(),
+      accountIds: ["account-owner"],
+    };
+    let resolveAuth!: (value: typeof identity) => void;
+    test.authenticate.mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          resolveAuth = resolve;
+        }),
+    );
+    const inbox = await connect(test.url + "/realtime");
+    inbox.socket.send(JSON.stringify({ v: 1, type: "AUTH", token: "valid-token" }));
+    await vi.waitFor(() => expect(test.authenticate).toHaveBeenCalledOnce(), { interval: 5 });
+    test.realtime.revoke(identity.userId, "another-session");
+    test.realtime.revoke("another-user");
+    resolveAuth(identity);
+    await inbox.next("AUTH_OK");
+    expect(test.broadcaster.clientCount).toBe(1);
+  });
+  it("preserves subscription intents while validation is pending and reconciles current risk/quotes on success", async () => {
+    const test = await harness(100, 1024, 1000, false, 1000);
+    let completeValidation!: () => void;
+    test.validateSession.mockImplementation(
+      (identity) =>
+        new Promise((resolve) => {
+          completeValidation = () => resolve(identity);
+        }),
+    );
+    const inbox = await connect(test.url + "/realtime");
+    inbox.socket.send(JSON.stringify({ v: 1, type: "AUTH", token: "valid-token" }));
+    await inbox.next("AUTH_OK");
+    inbox.socket.send(JSON.stringify({ v: 1, type: "SUBSCRIBE", symbols: ["EURUSD"] }));
+    await inbox.next("SNAPSHOT", 2);
+    await vi.waitFor(() => expect(test.validateSession).toHaveBeenCalledOnce(), { interval: 5 });
+    const before = inbox.frames.length;
+    const subscribe = vi.spyOn(test.broadcaster, "subscribe");
+    const unsubscribe = vi.spyOn(test.broadcaster, "unsubscribe");
+    inbox.socket.send(JSON.stringify({ v: 1, type: "UNSUBSCRIBE", symbols: ["EURUSD"] }));
+    inbox.socket.send(JSON.stringify({ v: 1, type: "SUBSCRIBE", symbols: ["GBPUSD"] }));
+    await vi.waitFor(
+      () => {
+        expect(subscribe).toHaveBeenCalledOnce();
+        expect(unsubscribe).toHaveBeenCalledOnce();
+      },
+      { interval: 5 },
+    );
+    const updated = {
+      ...test.source.accounts.get("account-owner")!,
+      balance: "100200",
+      equitySnapshot: "100225",
+    };
+    test.source.accounts.set(updated.id, updated);
+    const quote = {
+      ...test.source.quotes.get("EURUSD")!,
+      symbol: "GBPUSD",
+      bid: "1.3",
+      ask: "1.4",
+      normalizedSequence: 9n,
+    };
+    test.source.quotes.set("GBPUSD", quote);
+    test.broadcaster.publishAccountRisk({
+      accountId: updated.id,
+      publicAccountId: updated.publicAccountId,
+      status: updated.status,
+      balance: updated.balance,
+      riskAsOf: updated.riskAsOf!,
+      snapshot: {
+        floatingPnl: updated.floatingPnlSnapshot,
+        equity: updated.equitySnapshot,
+        usedMargin: updated.usedMarginSnapshot,
+        freeMargin: updated.freeMarginSnapshot,
+      },
+    });
+    test.broadcaster.publishQuote(quote);
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    expect(inbox.frames).toHaveLength(before);
+    completeValidation();
+    expect(await inbox.next("SNAPSHOT", before)).toMatchObject({
+      accounts: [{ balance: "100200", equity: "100225" }],
+      quotes: [{ symbol: "GBPUSD", bid: "1.3", ask: "1.4", sequence: "9" }],
+    });
+    const snapshot = inbox.frames.slice(before).find((frame) => frame.type === "SNAPSHOT");
+    expect(snapshot?.type === "SNAPSHOT" && snapshot.quotes.map((entry) => entry.symbol)).toEqual([
+      "GBPUSD",
+    ]);
+    expect(await inbox.next("ACCOUNT_RISK", before)).toMatchObject({
+      account: { balance: "100200", equity: "100225" },
+    });
+    expect(await inbox.next("QUOTE", before)).toMatchObject({
+      quote: { symbol: "GBPUSD", sequence: "9" },
+    });
+    const after = inbox.frames.length;
+    test.broadcaster.publishQuote(test.source.quotes.get("EURUSD")!);
+    test.broadcaster.publishQuote({ ...quote, normalizedSequence: 10n });
+    expect(await inbox.next("QUOTE", after)).toMatchObject({
+      quote: { symbol: "GBPUSD", sequence: "10" },
+    });
+    expect(inbox.frames.slice(before).some((frame) => frame.type === "ACCOUNT_RISK")).toBe(true);
   });
 });

@@ -304,6 +304,7 @@ const EXPECTED_AUTH_ROUTES = [
   "/api/v1/internal/competitions/awards/{awardId}/fulfill-free-challenge",
   "/api/v1/internal/payments/reconcile",
   "/api/v1/internal/realtime/tickets/consume",
+  "/api/v1/internal/realtime/tickets/validate",
   "/api/v1/kyc",
   "/api/v1/kyc/{caseId}/submissions",
   "/api/v1/me",

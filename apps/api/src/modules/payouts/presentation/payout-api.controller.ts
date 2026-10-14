@@ -106,6 +106,7 @@ export class TraderPayoutApiController {
     const passwordReentryVerified = await this.traderAuth.verifyPasswordReentry(
       principal.subjectId,
       input.password,
+      { ip: request.ip, sessionId: principal.sessionId },
     );
     return envelope(
       request,
@@ -131,6 +132,7 @@ export class TraderPayoutApiController {
     const passwordReentryVerified = await this.traderAuth.verifyPasswordReentry(
       principal.subjectId,
       input.password,
+      { ip: request.ip, sessionId: principal.sessionId },
     );
     return envelope(
       request,

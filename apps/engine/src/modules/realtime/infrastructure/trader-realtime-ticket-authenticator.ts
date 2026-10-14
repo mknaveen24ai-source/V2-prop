@@ -3,6 +3,8 @@ import type {
   TraderRealtimeAuthenticatorPort,
   TraderRealtimeRuntimePort,
   TraderRealtimeTicketVerifierPort,
+  TraderRealtimeSessionReference,
+  TraderRealtimeSessionIdentity,
 } from "../application/index.js";
 
 export class TraderRealtimeAuthenticationError extends Error {
@@ -16,6 +18,12 @@ export class TraderRealtimeTicketAuthenticator implements TraderRealtimeAuthenti
     private readonly runtime: TraderRealtimeRuntimePort,
   ) {}
 
+  validateSession(
+    identity: TraderRealtimeSessionReference,
+  ): Promise<TraderRealtimeSessionIdentity> {
+    return this.verifier.validate(identity);
+  }
+
   async authenticate(ticket: string): Promise<TraderRealtimeAuthentication> {
     try {
       if (!this.runtime.status().realtimeReady || this.runtime.hotState === null) {
@@ -27,7 +35,7 @@ export class TraderRealtimeTicketAuthenticator implements TraderRealtimeAuthenti
         throw new Error("ENGINE_STATE_UNAVAILABLE");
       }
       return Object.freeze({
-        userId: authentication.userId,
+        ...authentication,
         accountIds: hotState.accountIdsForUser(authentication.userId),
       });
     } catch (error: unknown) {

@@ -11,8 +11,11 @@ import {
   type KycDocumentKind,
 } from "../domain/index.js";
 import { DrizzleUniversalFundedService } from "../../funded/infrastructure/index.js";
+import {
+  KYC_DOCUMENT_MAX_BYTES as MAX_DOCUMENT_BYTES,
+  KYC_DOCUMENT_MAX_BASE64_CHARACTERS as MAX_DOCUMENT_BASE64_CHARACTERS,
+} from "../domain/kyc-upload-limits.js";
 
-const MAX_DOCUMENT_BYTES = 10 * 1024 * 1024;
 const ACCESS_TTL_MILLISECONDS = 5 * 60_000;
 const caseIdSchema = z.string().uuid();
 
@@ -112,7 +115,7 @@ function decodeDocument(input: {
   readonly contentType: string;
   readonly base64: string;
 }): Buffer {
-  if (input.base64.length === 0 || input.base64.length > MAX_DOCUMENT_BYTES * 2) {
+  if (input.base64.length === 0 || input.base64.length > MAX_DOCUMENT_BASE64_CHARACTERS) {
     throw new Error("KYC_DOCUMENT_SIZE_INVALID");
   }
   const bytes = Buffer.from(input.base64, "base64");

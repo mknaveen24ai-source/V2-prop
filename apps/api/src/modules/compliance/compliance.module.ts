@@ -1,6 +1,11 @@
 import { Module } from "@nestjs/common";
+import { loadApiConfig } from "@propfirm/config/server";
 import { RuntimeClients } from "../../platform/infrastructure/runtime-clients.js";
 import { AuthModule } from "../auth/auth.module.js";
+import {
+  KycOrphanReconciler,
+  createKycReconciliationDatabase,
+} from "./infrastructure/kyc-orphan-reconciler.js";
 import { DrizzleKycService } from "./infrastructure/index.js";
 import { AdminKycApiController } from "./presentation/admin-kyc-api.controller.js";
 import { TraderKycApiController } from "./presentation/trader-kyc-api.controller.js";
@@ -9,6 +14,15 @@ import { TraderKycApiController } from "./presentation/trader-kyc-api.controller
   imports: [AuthModule],
   controllers: [TraderKycApiController, AdminKycApiController],
   providers: [
+    {
+      provide: KycOrphanReconciler,
+      useFactory: () =>
+        new KycOrphanReconciler(
+          createKycReconciliationDatabase(loadApiConfig().database.url),
+          undefined,
+          true,
+        ),
+    },
     {
       provide: DrizzleKycService,
       inject: [RuntimeClients],

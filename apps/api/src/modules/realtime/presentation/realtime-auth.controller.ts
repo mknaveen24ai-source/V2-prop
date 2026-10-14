@@ -79,4 +79,35 @@ export class InternalRealtimeTicketController {
     }
     return Object.freeze({ data: await this.tickets.consume(input.ticket) });
   }
+
+  @Post("validate")
+  @HttpCode(200)
+  @Header("cache-control", "no-store")
+  async validate(
+    @Body(
+      new ZodValidationPipe(
+        z
+          .object({
+            userId: z.string().uuid(),
+            sessionId: z.string().uuid(),
+            tokenVersion: z
+              .string()
+              .regex(/^[0-9]+$/)
+              .max(20),
+          })
+          .strict(),
+      ),
+    )
+    input: { userId: string; sessionId: string; tokenVersion: string },
+    @Headers("authorization") authorization: string | undefined,
+    @Headers("origin") origin: string | undefined,
+  ) {
+    if (
+      origin !== undefined ||
+      !isInternalServiceAuthorized(authorization, this.config.internal.authSecret)
+    ) {
+      throw internalAuthenticationError();
+    }
+    return Object.freeze({ data: await this.tickets.validate(input) });
+  }
 }

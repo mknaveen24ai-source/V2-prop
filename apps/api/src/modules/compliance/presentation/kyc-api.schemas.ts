@@ -1,10 +1,11 @@
 import { z } from "zod";
+import { KYC_DOCUMENT_MAX_BASE64_CHARACTERS } from "../domain/kyc-upload-limits.js";
 
 const kycDocumentSchema = z
   .object({
     kind: z.enum(["GOVERNMENT_ID", "SELFIE", "PROOF_OF_ADDRESS"]),
     contentType: z.enum(["image/jpeg", "image/png", "application/pdf"]),
-    base64: z.string().min(4).max(20_971_520),
+    base64: z.string().min(4).max(KYC_DOCUMENT_MAX_BASE64_CHARACTERS),
   })
   .strict();
 

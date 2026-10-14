@@ -8,8 +8,8 @@ export const root = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 export const suites = {
   boundaries: { dir: ".", count: 5 },
   web: { dir: "apps/web", count: 518, shards: 2 },
-  engine: { dir: "apps/engine", count: 457, shards: 2 },
-  api: { dir: "apps/api", count: 504, shards: 2 },
+  engine: { dir: "apps/engine", count: 469, shards: 2 },
+  api: { dir: "apps/api", count: 511, shards: 2 },
   admin: { dir: "apps/admin", count: 113 },
   marketing: { dir: "apps/marketing", count: 67 },
   support: { dir: "apps/support", count: 44 },
@@ -20,7 +20,7 @@ export const suites = {
   providers: { dir: "packages/providers", count: 64 },
   contracts: { dir: "packages/contracts", count: 14 },
   "database-integration": { dir: "packages/database", count: 242, integration: true },
-  "api-integration": { dir: "apps/api", count: 404, integration: true, shards: 2 },
+  "api-integration": { dir: "apps/api", count: 443, integration: true, shards: 2 },
   "engine-integration": { dir: "apps/engine", count: 259, integration: true },
   "worker-integration": { dir: "apps/worker", count: 7, integration: true },
 };
@@ -247,8 +247,8 @@ export function aggregate(directory, expectedIdentity = identity(), publish = tr
     result.suites[name] = count;
     result[suite.integration ? "integration" : "units"] += count;
   }
-  assert.equal(result.units, 2020);
-  assert.equal(result.integration, 912);
+  assert.equal(result.units, 2039);
+  assert.equal(result.integration, 951);
   writeJson(resolve(directory, "summary.json"), result);
   const summary = `Verified ${result.units}/${result.units} units and ${result.integration}/${result.integration} integration tests. All shard files are present exactly once.\n\n${Object.entries(
     result.shards,

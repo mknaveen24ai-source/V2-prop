@@ -3,6 +3,11 @@ import { createHydratedAccountFixture } from "../../runtime/domain/engine-hot-st
 import { EngineHotState } from "../../runtime/domain/index.js";
 import { TraderRealtimeTicketAuthenticator } from "./trader-realtime-ticket-authenticator.js";
 
+const IDENTITY = {
+  sessionId: "session-1",
+  tokenVersion: "1",
+  sessionExpiresAt: new Date(Date.now() + 60000).toISOString(),
+};
 const USER_ID = "20000000-0000-4000-8000-000000000001";
 
 function harness() {
@@ -18,13 +23,15 @@ function harness() {
   let consumeCount = 0;
   const authenticator = new TraderRealtimeTicketAuthenticator(
     {
+      validate: (identity) =>
+        Promise.resolve({ ...identity, sessionExpiresAt: IDENTITY.sessionExpiresAt }),
       consume(ticket) {
         consumeCount += 1;
         if (ticket !== "valid-ticket" || consumed.has(ticket)) {
           return Promise.reject(new Error("ticket rejected"));
         }
         consumed.add(ticket);
-        return Promise.resolve({ userId: USER_ID });
+        return Promise.resolve({ ...IDENTITY, userId: USER_ID });
       },
     },
     { status: () => ({ ready, realtimeReady }), hotState },
@@ -46,6 +53,7 @@ describe("TraderRealtimeTicketAuthenticator", () => {
     const test = harness();
 
     await expect(test.authenticator.authenticate("valid-ticket")).resolves.toEqual({
+      ...IDENTITY,
       userId: USER_ID,
       accountIds: ["account-1"],
     });
@@ -82,6 +90,7 @@ describe("TraderRealtimeTicketAuthenticator", () => {
     const test = harness();
     test.setReady(false);
     await expect(test.authenticator.authenticate("valid-ticket")).resolves.toEqual({
+      ...IDENTITY,
       userId: USER_ID,
       accountIds: ["account-1"],
     });
@@ -89,13 +98,18 @@ describe("TraderRealtimeTicketAuthenticator", () => {
 
   it("permits a valid trader with no owned accounts", async () => {
     const authenticator = new TraderRealtimeTicketAuthenticator(
-      { consume: () => Promise.resolve({ userId: USER_ID }) },
+      {
+        consume: () => Promise.resolve({ ...IDENTITY, userId: USER_ID }),
+        validate: (identity) =>
+          Promise.resolve({ ...identity, sessionExpiresAt: IDENTITY.sessionExpiresAt }),
+      },
       {
         status: () => ({ ready: false, realtimeReady: true }),
         hotState: new EngineHotState({ accounts: [], hydratedAt: new Date() }),
       },
     );
     await expect(authenticator.authenticate("valid-ticket")).resolves.toEqual({
+      ...IDENTITY,
       userId: USER_ID,
       accountIds: [],
     });
@@ -105,9 +119,11 @@ describe("TraderRealtimeTicketAuthenticator", () => {
     let realtimeReady = true;
     const authenticator = new TraderRealtimeTicketAuthenticator(
       {
+        validate: (identity) =>
+          Promise.resolve({ ...identity, sessionExpiresAt: IDENTITY.sessionExpiresAt }),
         consume: () => {
           realtimeReady = false;
-          return Promise.resolve({ userId: USER_ID });
+          return Promise.resolve({ ...IDENTITY, userId: USER_ID });
         },
       },
       {

@@ -35,8 +35,67 @@ local count = redis.call('INCR', KEYS[1])
 return {count, ttl}
 `;
 
+// Unresolved verifications consume a slot too: concurrent requests must not all
+// pass a read-only check before their password failures are recorded.
+const RESERVE_PASSWORD_ATTEMPT = `
+local clock = redis.call('TIME')
+local now = tonumber(clock[1]) + tonumber(clock[2]) / 1000000
+for _, key in ipairs(KEYS) do
+  redis.call('ZREMRANGEBYSCORE', key, '-inf', now - tonumber(ARGV[2]))
+end
+for _, key in ipairs(KEYS) do
+  if redis.call('ZCARD', key) >= tonumber(ARGV[1]) then return 0 end
+end
+for _, key in ipairs(KEYS) do
+  redis.call('ZADD', key, now, ARGV[3])
+  redis.call('EXPIRE', key, ARGV[2])
+end
+return 1
+`;
+
+const RELEASE_SUCCESSFUL_PASSWORD_ATTEMPT = `
+for _, key in ipairs(KEYS) do
+  redis.call('ZREM', key, ARGV[1])
+end
+return 1
+`;
+
 export class RedisSecurityCoordinator implements SecurityCoordinator {
   constructor(private readonly redis: RedisClientType) {}
+
+  async reservePasswordAttempt(keys: readonly string[], attemptId: string): Promise<boolean> {
+    return this.passwordAttemptScript(RESERVE_PASSWORD_ATTEMPT, keys, ["5", "900", attemptId]);
+  }
+
+  async releaseSuccessfulPasswordAttempt(
+    keys: readonly string[],
+    attemptId: string,
+  ): Promise<void> {
+    const released = await this.passwordAttemptScript(RELEASE_SUCCESSFUL_PASSWORD_ATTEMPT, keys, [
+      attemptId,
+    ]);
+    if (!released) throw new SecurityCoordinationUnavailableError("Security coordination failed");
+  }
+
+  private async passwordAttemptScript(
+    script: string,
+    keys: readonly string[],
+    arguments_: string[],
+  ): Promise<boolean> {
+    try {
+      if (keys.length !== 2 || keys[0] === keys[1]) throw new Error("Invalid attempt identities");
+      const result: unknown = await this.redis.eval(script, {
+        keys: [...keys],
+        arguments: arguments_,
+      });
+      if (result !== 0 && result !== 1) throw new Error("Invalid Redis attempt response");
+      return result === 1;
+    } catch (error: unknown) {
+      throw new SecurityCoordinationUnavailableError("Security coordination failed", {
+        cause: error,
+      });
+    }
+  }
 
   async putOnce(key: string, value: string, ttlSeconds: number): Promise<void> {
     try {

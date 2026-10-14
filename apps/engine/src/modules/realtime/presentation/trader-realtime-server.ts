@@ -12,7 +12,17 @@ import {
 import type {
   TraderRealtimeAuthenticatorPort,
   TraderRealtimeBroadcaster,
+  TraderRealtimeSessionIdentity,
 } from "../application/index.js";
+
+interface SessionState {
+  readonly identity: TraderRealtimeSessionIdentity;
+  readonly connections: Set<ConnectionState>;
+  expiresAt: number;
+  validatedUntil: number;
+  validating: boolean;
+  timer: NodeJS.Timeout | undefined;
+}
 
 interface ConnectionState {
   readonly clientId: string;
@@ -21,6 +31,8 @@ interface ConnectionState {
   authenticated: boolean;
   authenticating: boolean;
   alive: boolean;
+  session: SessionState | undefined;
+  readonly pendingRevocations: Set<string>;
 }
 
 export interface TraderRealtimeServerOptions {
@@ -33,6 +45,7 @@ export interface TraderRealtimeServerOptions {
   readonly authTimeoutMilliseconds: number;
   readonly heartbeatIntervalMilliseconds: number;
   readonly maximumInboundBytes: number;
+  readonly sessionValidationIntervalMilliseconds?: number;
   readonly createClientId?: () => string;
 }
 
@@ -40,6 +53,10 @@ export class TraderRealtimeServer {
   readonly #webSocketServer: WebSocketServer;
   readonly #connections = new Map<WebSocket, ConnectionState>();
   readonly #createClientId: () => string;
+  readonly #sessions = new Map<string, SessionState>();
+  readonly #connectionsByUser = new Map<string, Set<ConnectionState>>();
+  readonly #validationInterval: number;
+  readonly #authenticatingConnections = new Set<ConnectionState>();
   #heartbeatTimer: NodeJS.Timeout | undefined;
   #accepting = false;
   #stopped = false;
@@ -56,6 +73,14 @@ export class TraderRealtimeServer {
     ) {
       throw new Error("Realtime connection limits and allowed origins must be configured");
     }
+    this.#validationInterval = options.sessionValidationIntervalMilliseconds ?? 15_000;
+    if (
+      !Number.isSafeInteger(this.#validationInterval) ||
+      this.#validationInterval < 10 ||
+      this.#validationInterval > 30_000
+    ) {
+      throw new Error("Realtime session validation interval must be between 10 and 30000 ms");
+    }
     this.#createClientId = options.createClientId ?? randomUUID;
     this.#webSocketServer = new WebSocketServer({
       noServer: true,
@@ -69,6 +94,20 @@ export class TraderRealtimeServer {
 
   get connectionCount(): number {
     return this.#connections.size;
+  }
+
+  revoke(userId: string, sessionId?: string): void {
+    const revocationKey = sessionId === undefined ? userId : `${userId}:${sessionId}`;
+    for (const state of this.#authenticatingConnections)
+      state.pendingRevocations.add(revocationKey);
+    const connections =
+      sessionId === undefined
+        ? this.#connectionsByUser.get(userId)
+        : this.#sessions.get(sessionId)?.connections;
+    for (const state of [...(connections ?? [])]) {
+      if (state.session?.identity.userId === userId)
+        this.#closeUnauthenticated(state, "SESSION_REVOKED");
+    }
   }
 
   start(): void {
@@ -165,6 +204,8 @@ export class TraderRealtimeServer {
       authenticated: false,
       authenticating: false,
       alive: true,
+      session: undefined,
+      pendingRevocations: new Set(),
     };
     this.#connections.set(socket, state);
     state.authTimer = setTimeout(() => {
@@ -176,7 +217,8 @@ export class TraderRealtimeServer {
     });
     socket.on("pong", () => {
       state.alive = true;
-      if (state.authenticated) this.options.broadcaster.flushClient(state.clientId);
+      if (state.authenticated && this.#authorized(state))
+        this.options.broadcaster.flushClient(state.clientId);
     });
     socket.on("close", () => this.#cleanup(state));
     socket.on("error", () => {
@@ -211,6 +253,7 @@ export class TraderRealtimeServer {
       await this.#authenticate(state, frame.token);
       return;
     }
+    if (!this.#authorityCurrent(state)) return;
     if (frame.type === "AUTH") {
       this.#protocolFailure(state, "ALREADY_AUTHENTICATED", "Connection is already authenticated");
       return;
@@ -229,7 +272,7 @@ export class TraderRealtimeServer {
     }
     if (frame.type === "SUBSCRIBE") {
       this.options.broadcaster.subscribe(state.clientId, frame.symbols);
-      this.options.broadcaster.sendSnapshot(state.clientId);
+      if (this.#authorized(state)) this.options.broadcaster.sendSnapshot(state.clientId);
     } else {
       this.options.broadcaster.unsubscribe(state.clientId, frame.symbols);
     }
@@ -237,6 +280,7 @@ export class TraderRealtimeServer {
 
   async #authenticate(state: ConnectionState, token: string): Promise<void> {
     state.authenticating = true;
+    this.#authenticatingConnections.add(state);
     try {
       const authentication = await this.options.authenticator.authenticate(token);
       if (
@@ -246,10 +290,19 @@ export class TraderRealtimeServer {
       ) {
         return;
       }
+      if (
+        state.pendingRevocations.has(authentication.userId) ||
+        state.pendingRevocations.has(`${authentication.userId}:${authentication.sessionId}`)
+      ) {
+        throw new Error("REVOCATION_DURING_AUTH");
+      }
+      this.#attachSession(state, authentication);
+      if (!this.#authorized(state)) return;
       this.options.broadcaster.registerClient(
         state.clientId,
         state.socket,
         authentication.accountIds,
+        () => this.#authorized(state),
       );
       state.authenticated = true;
       if (state.authTimer !== undefined) clearTimeout(state.authTimer);
@@ -260,6 +313,8 @@ export class TraderRealtimeServer {
       this.#closeUnauthenticated(state, "AUTH_FAILED");
     } finally {
       state.authenticating = false;
+      this.#authenticatingConnections.delete(state);
+      state.pendingRevocations.clear();
     }
   }
 
@@ -276,7 +331,8 @@ export class TraderRealtimeServer {
       state.alive = false;
       try {
         state.socket.ping();
-        if (state.authenticated) this.options.broadcaster.flushClient(state.clientId);
+        if (state.authenticated && this.#authorized(state))
+          this.options.broadcaster.flushClient(state.clientId);
       } catch {
         try {
           state.socket.terminate();
@@ -357,7 +413,118 @@ export class TraderRealtimeServer {
     if (!this.#connections.delete(state.socket)) return;
     if (state.authTimer !== undefined) clearTimeout(state.authTimer);
     state.authTimer = undefined;
+    this.#authenticatingConnections.delete(state);
+    state.pendingRevocations.clear();
     if (state.authenticated) this.options.broadcaster.removeClient(state.clientId);
+    const session = state.session;
+    if (session !== undefined) {
+      session.connections.delete(state);
+      const userConnections = this.#connectionsByUser.get(session.identity.userId);
+      userConnections?.delete(state);
+      if (userConnections?.size === 0) this.#connectionsByUser.delete(session.identity.userId);
+      if (session.connections.size === 0) {
+        if (session.timer !== undefined) clearTimeout(session.timer);
+        this.#sessions.delete(session.identity.sessionId);
+      }
+      state.session = undefined;
+    }
+  }
+
+  #attachSession(state: ConnectionState, identity: TraderRealtimeSessionIdentity): void {
+    const expiresAt = Date.parse(identity.sessionExpiresAt);
+    if (!Number.isFinite(expiresAt) || expiresAt <= Date.now()) throw new Error("SESSION_EXPIRED");
+    let session = this.#sessions.get(identity.sessionId);
+    if (
+      session !== undefined &&
+      (session.identity.userId !== identity.userId ||
+        session.identity.tokenVersion !== identity.tokenVersion)
+    )
+      throw new Error("SESSION_MISMATCH");
+    if (session?.validating) throw new Error("SESSION_VALIDATION_PENDING");
+    if (session === undefined) {
+      session = {
+        identity,
+        connections: new Set(),
+        expiresAt,
+        validatedUntil: Date.now() + this.#validationInterval,
+        validating: false,
+        timer: undefined,
+      };
+      this.#sessions.set(identity.sessionId, session);
+      this.#scheduleValidation(session);
+    }
+    session.connections.add(state);
+    state.session = session;
+    const connections = this.#connectionsByUser.get(identity.userId) ?? new Set<ConnectionState>();
+    connections.add(state);
+    this.#connectionsByUser.set(identity.userId, connections);
+  }
+
+  #authorityCurrent(state: ConnectionState): boolean {
+    const session = state.session;
+    if (session === undefined || !this.#connections.has(state.socket)) return false;
+    if (Date.now() >= Math.min(session.expiresAt, session.validatedUntil)) {
+      this.#closeSession(session, "SESSION_AUTHORITY_EXPIRED");
+      return false;
+    }
+    return true;
+  }
+
+  #authorized(state: ConnectionState): boolean {
+    return this.#authorityCurrent(state) && state.session?.validating === false;
+  }
+
+  #scheduleValidation(session: SessionState): void {
+    session.timer = setTimeout(
+      () => {
+        void this.#validateSession(session);
+      },
+      Math.max(1, Math.min(this.#validationInterval / 2, session.expiresAt - Date.now())),
+    );
+    session.timer.unref();
+  }
+
+  async #validateSession(session: SessionState): Promise<void> {
+    if (this.#sessions.get(session.identity.sessionId) !== session) return;
+    if (Date.now() >= Math.min(session.expiresAt, session.validatedUntil)) {
+      this.#closeSession(session, "SESSION_AUTHORITY_EXPIRED");
+      return;
+    }
+    session.validating = true;
+    // A separate deadline closes idle sockets even when a dependency never settles.
+    session.timer = setTimeout(
+      () => this.#closeSession(session, "SESSION_AUTHORITY_EXPIRED"),
+      Math.max(1, Math.min(session.expiresAt, session.validatedUntil) - Date.now()),
+    );
+    session.timer.unref();
+    try {
+      const identity = await this.options.authenticator.validateSession(session.identity);
+      if (this.#sessions.get(session.identity.sessionId) !== session) return;
+      if (
+        identity.userId !== session.identity.userId ||
+        identity.sessionId !== session.identity.sessionId ||
+        identity.tokenVersion !== session.identity.tokenVersion ||
+        !Number.isFinite(Date.parse(identity.sessionExpiresAt)) ||
+        Date.parse(identity.sessionExpiresAt) <= Date.now() ||
+        Date.now() >= session.validatedUntil
+      ) {
+        throw new Error("SESSION_INVALID");
+      }
+      if (session.timer !== undefined) clearTimeout(session.timer);
+      session.expiresAt = Date.parse(identity.sessionExpiresAt);
+      session.validatedUntil = Date.now() + this.#validationInterval;
+      session.validating = false;
+      this.#scheduleValidation(session);
+      // Reconcile quotes/risk updates suppressed while authority was pending.
+      for (const state of session.connections)
+        this.options.broadcaster.sendSnapshot(state.clientId);
+    } catch {
+      this.#closeSession(session, "SESSION_VALIDATION_FAILED");
+    }
+  }
+
+  #closeSession(session: SessionState, code: string): void {
+    for (const state of [...session.connections]) this.#closeUnauthenticated(state, code);
   }
 
   #text(data: RawData): string {

@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
-import { Inject, Injectable } from "@nestjs/common";
+import { isIP } from "node:net";
+import { Inject, Injectable, Optional } from "@nestjs/common";
 import { loadApiConfig } from "@propfirm/config/server";
 import {
   allocateDisplayNumber,
@@ -9,10 +10,12 @@ import {
 } from "@propfirm/database";
 import { RuntimeClients } from "../../../platform/infrastructure/runtime-clients.js";
 import type { SessionPrincipal } from "../../../platform/security/auth-surface.js";
+import { RealtimeRevocationService } from "../../../platform/security/realtime-revocation.service.js";
 import {
   assertRateLimit,
   rateLimitFingerprint,
   RedisSecurityCoordinator,
+  SecurityCoordinationUnavailableError,
 } from "../../../platform/security/redis-security.js";
 import {
   AUTH_TOKEN_DELIVERY,
@@ -77,6 +80,21 @@ function asBigInt(value: string | bigint): bigint {
   return typeof value === "bigint" ? value : BigInt(value);
 }
 
+function canonicalClientIp(value: string | undefined): string {
+  if (value === undefined || isIP(value) === 0 || value.includes("%")) {
+    throw new SecurityCoordinationUnavailableError("Trusted client IP is unavailable");
+  }
+  if (isIP(value) === 4) return value;
+  const normalized = new URL(`http://[${value}]/`).hostname.slice(1, -1);
+  const mapped = /^::ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})$/.exec(normalized);
+  if (mapped !== null) {
+    const high = parseInt(mapped[1]!, 16);
+    const low = parseInt(mapped[2]!, 16);
+    return `${high >> 8}.${high & 255}.${low >> 8}.${low & 255}`;
+  }
+  return normalized;
+}
+
 async function acceptedRecoveryResponse(startedAt: number): Promise<Readonly<{ accepted: true }>> {
   const remaining = 300 - (performance.now() - startedAt);
   if (remaining > 0) await new Promise<void>((resolve) => setTimeout(resolve, remaining));
@@ -120,6 +138,9 @@ export class TraderAuthService {
   constructor(
     @Inject(RuntimeClients) private readonly clients: RuntimeClients,
     @Inject(AUTH_TOKEN_DELIVERY) private readonly tokenDelivery: AuthTokenDeliveryPort,
+    @Optional()
+    @Inject(RealtimeRevocationService)
+    private readonly realtimeRevocation?: RealtimeRevocationService,
   ) {}
 
   async rateLimit(namespace: string, ...identities: readonly string[]): Promise<void> {
@@ -133,19 +154,69 @@ export class TraderAuthService {
     );
   }
 
-  async verifyPasswordReentry(userId: string, password: string): Promise<boolean> {
-    const selected = await this.clients.database.query<
-      { password_hash: string; status: string } & QueryResultRow
-    >(
-      `SELECT credential.password_hash,"user".status
+  async verifyPasswordReentry(
+    userId: string,
+    password: string,
+    context: Readonly<{ ip: string | undefined; sessionId: string }>,
+  ): Promise<boolean> {
+    const audit = (eventType: string, success: boolean) =>
+      securityEvent(this.clients.database, {
+        userId,
+        sessionId: context.sessionId,
+        eventType,
+        success,
+        occurredAt: new Date(),
+      });
+    const attemptId = randomUUID();
+    const coordinator = new RedisSecurityCoordinator(this.clients.redis);
+    let keys: readonly string[];
+    try {
+      keys = [
+        `rate:trader:payout-password:user:${rateLimitFingerprint(userId)}`,
+        `rate:trader:payout-password:ip:${rateLimitFingerprint(canonicalClientIp(context.ip))}`,
+      ];
+      await this.clients.connect().catch(() => {
+        throw new SecurityCoordinationUnavailableError("Security coordination failed");
+      });
+      if (!(await coordinator.reservePasswordAttempt(keys, attemptId))) {
+        throw new TraderAuthError("RATE_LIMITED", "Payout password attempt limit exceeded");
+      }
+    } catch (error: unknown) {
+      await audit("PAYOUT_PASSWORD_REENTRY_DENIED", false);
+      throw error;
+    }
+    const selected = await this.clients.database
+      .query<{ password_hash: string; status: string } & QueryResultRow>(
+        `SELECT credential.password_hash,"user".status
          FROM trader_credentials credential
          JOIN users "user" ON "user".id=credential.user_id
         WHERE credential.user_id=$1`,
-      [userId],
-    );
+        [userId],
+      )
+      .catch(async (error: unknown) => {
+        await audit("PAYOUT_PASSWORD_REENTRY_FAILED", false);
+        throw error;
+      });
     const row = selected.rows[0];
-    if (row === undefined || row.status !== "ACTIVE") return false;
-    return verifyPassword(row.password_hash, password).catch(() => false);
+    const success =
+      row !== undefined &&
+      row.status === "ACTIVE" &&
+      (await verifyPassword(row.password_hash, password).catch(() => false));
+    await audit(
+      success ? "PAYOUT_PASSWORD_REENTRY_SUCCEEDED" : "PAYOUT_PASSWORD_REENTRY_FAILED",
+      success,
+    );
+    // Keep the reservation on DB/audit/Redis errors. A successful password must
+    // never erase unrelated failures or permit a payout without its audit.
+    if (success) {
+      try {
+        await coordinator.releaseSuccessfulPasswordAttempt(keys, attemptId);
+      } catch (error: unknown) {
+        await audit("PAYOUT_PASSWORD_REENTRY_DENIED", false);
+        throw error;
+      }
+    }
+    return success;
   }
 
   async register(input: RegisterInput): Promise<Readonly<{ accepted: true }>> {
@@ -454,8 +525,8 @@ export class TraderAuthService {
         ) {
           return { kind: "INVALID" } as const;
         }
-        await transaction.query(
-          "UPDATE trader_sessions SET revoked_at=COALESCE(revoked_at,$2),revoke_reason='REFRESH_REUSE',version=version+1 WHERE refresh_family_id=$1 AND revoked_at IS NULL",
+        const revoked = await transaction.query<{ id: string } & QueryResultRow>(
+          "UPDATE trader_sessions SET revoked_at=COALESCE(revoked_at,$2),revoke_reason='REFRESH_REUSE',version=version+1 WHERE refresh_family_id=$1 AND revoked_at IS NULL RETURNING id",
           [session.refresh_family_id, databaseNow.database_now_text],
         );
         await securityEvent(transaction, {
@@ -465,7 +536,11 @@ export class TraderAuthService {
           success: false,
           occurredAt: databaseNow.database_now,
         });
-        return { kind: "REUSE" } as const;
+        return {
+          kind: "REUSE",
+          userId: session.user_id,
+          sessionIds: revoked.rows.map((row) => row.id),
+        } as const;
       }
       const rotated = await transaction.query(
         `UPDATE trader_sessions session
@@ -495,6 +570,11 @@ export class TraderAuthService {
       if (rotated.rowCount !== 1) return { kind: "STALE" } as const;
       return { kind: "SUCCESS", session } as const;
     });
+    if (outcome.kind === "REUSE") {
+      for (const sessionId of outcome.sessionIds) {
+        await this.realtimeRevocation?.revoke({ userId: outcome.userId, sessionId });
+      }
+    }
     if (outcome.kind !== "SUCCESS") {
       throw new TraderAuthError(
         outcome.kind === "REUSE" ? "REFRESH_REUSE_DETECTED" : "REFRESH_INVALID",
@@ -540,10 +620,13 @@ export class TraderAuthService {
   }
 
   async logout(principal: SessionPrincipal): Promise<void> {
-    await this.clients.database.query(
-      "UPDATE trader_sessions SET revoked_at=COALESCE(revoked_at,CURRENT_TIMESTAMP),revoke_reason='LOGOUT',version=version+1 WHERE id=$1 AND user_id=$2",
+    const revoked = await this.clients.database.query<{ id: string } & QueryResultRow>(
+      "UPDATE trader_sessions SET revoked_at=COALESCE(revoked_at,CURRENT_TIMESTAMP),revoke_reason='LOGOUT',version=version+1 WHERE id=$1 AND user_id=$2 RETURNING id",
       [principal.sessionId, principal.subjectId],
     );
+    for (const row of revoked.rows) {
+      await this.realtimeRevocation?.revoke({ userId: principal.subjectId, sessionId: row.id });
+    }
   }
 
   async logoutAll(principal: SessionPrincipal): Promise<void> {
@@ -565,6 +648,7 @@ export class TraderAuthService {
         occurredAt: now,
       });
     });
+    await this.realtimeRevocation?.revoke({ userId: principal.subjectId });
   }
 
   async listSessions(principal: SessionPrincipal): Promise<readonly Record<string, unknown>[]> {
@@ -578,10 +662,13 @@ export class TraderAuthService {
   }
 
   async revokeSession(principal: SessionPrincipal, sessionId: string): Promise<void> {
-    await this.clients.database.query(
-      "UPDATE trader_sessions SET revoked_at=COALESCE(revoked_at,CURRENT_TIMESTAMP),revoke_reason='USER_REVOKED',version=version+1 WHERE id=$1 AND user_id=$2",
+    const revoked = await this.clients.database.query<{ id: string } & QueryResultRow>(
+      "UPDATE trader_sessions SET revoked_at=COALESCE(revoked_at,CURRENT_TIMESTAMP),revoke_reason='USER_REVOKED',version=version+1 WHERE id=$1 AND user_id=$2 RETURNING id",
       [sessionId, principal.subjectId],
     );
+    for (const row of revoked.rows) {
+      await this.realtimeRevocation?.revoke({ userId: principal.subjectId, sessionId: row.id });
+    }
   }
 
   async forgotPassword(email: string): Promise<Readonly<{ accepted: true }>> {
@@ -628,7 +715,7 @@ export class TraderAuthService {
   async resetPassword(input: ResetPasswordInput): Promise<Readonly<{ reset: true }>> {
     const passwordHash = await hashPassword(input.password, this.config.auth.argon2);
     const now = new Date();
-    return withTransaction(this.clients.database.pool, async (transaction) => {
+    const userId = await withTransaction(this.clients.database.pool, async (transaction) => {
       const result = await transaction.query<{ id: string; user_id: string } & QueryResultRow>(
         "SELECT id,user_id FROM password_reset_tokens WHERE token_hash=$1 AND consumed_at IS NULL AND expires_at>$2 FOR UPDATE",
         [secretHash(input.token), now],
@@ -668,7 +755,9 @@ export class TraderAuthService {
          VALUES ($1,'TraderPasswordResetCompleted','User',$2,$3::jsonb,$4,$4,0)`,
         [randomUUID(), token.user_id, JSON.stringify({ userId: token.user_id }), now],
       );
-      return Object.freeze({ reset: true as const });
+      return token.user_id;
     });
+    await this.realtimeRevocation?.revoke({ userId });
+    return Object.freeze({ reset: true as const });
   }
 }

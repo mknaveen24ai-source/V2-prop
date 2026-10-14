@@ -56,6 +56,7 @@ import {
   TraderRealtimeTicketAuthenticator,
   TraderRealtimeBroadcaster,
   TraderRealtimeServer,
+  createRealtimeRevocationHandler,
 } from "./modules/realtime/index.js";
 
 const config = loadEngineConfig();
@@ -244,6 +245,10 @@ const tradingIngressHandler = createEngineTradingIngressHandler({
   internalAuthSecret: config.internal.authSecret,
 });
 const server = createServer((request, response) => {
+  if (request.url?.startsWith("/internal/v1/realtime/") === true) {
+    realtimeRevocationHandler(request, response);
+    return;
+  }
   if (request.url?.startsWith("/internal/v1/trading/") === true) {
     tradingIngressHandler(request, response);
     return;
@@ -274,6 +279,10 @@ const realtimeServer = new TraderRealtimeServer({
   heartbeatIntervalMilliseconds: config.realtime.heartbeatIntervalMilliseconds,
   maximumInboundBytes: config.realtime.maximumInboundBytes,
 });
+const realtimeRevocationHandler = createRealtimeRevocationHandler(
+  realtimeServer,
+  config.internal.authSecret,
+);
 const acceptedTickPipeline = new AcceptedTickPipeline({
   pendingTriggers: pendingTriggerService,
   executionRecovery,

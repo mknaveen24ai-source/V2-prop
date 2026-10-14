@@ -1,7 +1,8 @@
 import { randomUUID } from "node:crypto";
-import { Inject, Injectable } from "@nestjs/common";
+import { Inject, Injectable, Optional } from "@nestjs/common";
 import { withTransaction, type QueryResultRow } from "@propfirm/database";
 import { RuntimeClients } from "../../../platform/infrastructure/runtime-clients.js";
+import { RealtimeRevocationService } from "../../../platform/security/realtime-revocation.service.js";
 
 interface UserRow extends QueryResultRow {
   readonly id: string;
@@ -131,7 +132,12 @@ const USER_SELECT = `SELECT users.id,users.display_number,users.email_normalized
 
 @Injectable()
 export class UserApiService {
-  constructor(@Inject(RuntimeClients) private readonly clients: RuntimeClients) {}
+  constructor(
+    @Inject(RuntimeClients) private readonly clients: RuntimeClients,
+    @Optional()
+    @Inject(RealtimeRevocationService)
+    private readonly realtimeRevocation?: RealtimeRevocationService,
+  ) {}
 
   async me(userId: string) {
     const user = await this.user(userId);
@@ -300,7 +306,7 @@ export class UserApiService {
   }
 
   async logoutAll(adminId: string, userId: string, reason: string) {
-    return withTransaction(this.clients.database.pool, async (transaction) => {
+    const result = await withTransaction(this.clients.database.pool, async (transaction) => {
       const locked = await transaction.query<{ token_version: string | bigint } & QueryResultRow>(
         "SELECT token_version FROM users WHERE id=$1 FOR UPDATE",
         [userId],
@@ -328,6 +334,8 @@ export class UserApiService {
       );
       return Object.freeze({ userId, loggedOut: true });
     });
+    await this.realtimeRevocation?.revoke({ userId });
+    return result;
   }
 
   private async user(userId: string): Promise<UserRow> {
@@ -378,6 +386,7 @@ export class UserApiService {
         now,
       );
     });
+    await this.realtimeRevocation?.revoke({ userId });
     return this.adminUser(userId);
   }
 

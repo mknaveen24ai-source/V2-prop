@@ -22,6 +22,7 @@ export interface TraderRealtimeBackpressureOptions {
 interface ClientState {
   readonly id: string;
   readonly socket: TraderRealtimeSocket;
+  readonly authorized: () => boolean;
   readonly accountIds: ReadonlySet<string>;
   readonly subscriptions: Set<string>;
   readonly reliableFrames: string[];
@@ -58,11 +59,13 @@ export class TraderRealtimeBroadcaster {
     clientId: string,
     socket: TraderRealtimeSocket,
     accountIds: readonly string[],
+    authorized: () => boolean = () => true,
   ): void {
     if (this.#clients.has(clientId)) throw new Error(`Realtime client ${clientId} already exists`);
     const state: ClientState = {
       id: clientId,
       socket,
+      authorized,
       accountIds: new Set(accountIds),
       subscriptions: new Set(),
       reliableFrames: [],
@@ -301,7 +304,7 @@ export class TraderRealtimeBroadcaster {
   }
 
   #flush(state: ClientState): void {
-    if (state.closed || state.sending) return;
+    if (state.closed || state.sending || !state.authorized()) return;
     if (state.socket.readyState !== OPEN_READY_STATE) {
       this.removeClient(state.id);
       return;

@@ -1,5 +1,9 @@
 import { internalServiceAuthorization } from "@propfirm/shared/auth";
-import type { TraderRealtimeTicketVerifierPort } from "../application/index.js";
+import type {
+  TraderRealtimeTicketVerifierPort,
+  TraderRealtimeSessionReference,
+  TraderRealtimeSessionIdentity,
+} from "../application/index.js";
 
 export class RealtimeTicketVerificationError extends Error {
   override readonly name = "RealtimeTicketVerificationError";
@@ -18,20 +22,31 @@ export class ApiRealtimeTicketVerifier implements TraderRealtimeTicketVerifierPo
     private readonly request: typeof fetch = fetch,
   ) {}
 
-  async consume(ticket: string): Promise<Readonly<{ userId: string }>> {
+  consume(ticket: string): Promise<TraderRealtimeSessionIdentity> {
+    return this.#verify("consume", { ticket });
+  }
+
+  validate(identity: TraderRealtimeSessionReference): Promise<TraderRealtimeSessionIdentity> {
+    return this.#verify("validate", identity);
+  }
+
+  async #verify(
+    action: "consume" | "validate",
+    input: unknown,
+  ): Promise<TraderRealtimeSessionIdentity> {
     const abort = new AbortController();
     const timeout = setTimeout(() => abort.abort(), this.options.requestTimeoutMilliseconds);
     timeout.unref();
     try {
       const response = await this.request(
-        `${this.options.apiBaseUrl}/internal/realtime/tickets/consume`,
+        `${this.options.apiBaseUrl}/internal/realtime/tickets/${action}`,
         {
           method: "POST",
           headers: {
             authorization: internalServiceAuthorization(this.options.authSecret),
             "content-type": "application/json",
           },
-          body: JSON.stringify({ ticket }),
+          body: JSON.stringify(input),
           signal: abort.signal,
         },
       );
@@ -50,7 +65,22 @@ export class ApiRealtimeTicketVerifier implements TraderRealtimeTicketVerifierPo
       if (typeof userId !== "string" || userId.length === 0) {
         throw new Error("Ticket consume response is invalid");
       }
-      return Object.freeze({ userId });
+      const identity = data as Record<string, unknown>;
+      const sessionId = identity["sessionId"];
+      const tokenVersion = identity["tokenVersion"];
+      const sessionExpiresAt = identity["sessionExpiresAt"];
+      if (
+        typeof sessionId !== "string" ||
+        sessionId.length === 0 ||
+        typeof tokenVersion !== "string" ||
+        !/^[0-9]{1,20}$/.test(tokenVersion) ||
+        typeof sessionExpiresAt !== "string" ||
+        !Number.isFinite(Date.parse(sessionExpiresAt)) ||
+        Date.parse(sessionExpiresAt) <= Date.now()
+      ) {
+        throw new Error("Session authority response is invalid");
+      }
+      return Object.freeze({ userId, sessionId, tokenVersion, sessionExpiresAt });
     } catch (error: unknown) {
       throw new RealtimeTicketVerificationError("Realtime ticket verification failed", {
         cause: error,

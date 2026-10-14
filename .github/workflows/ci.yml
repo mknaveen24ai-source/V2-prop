@@ -9,10 +9,173 @@ on:
 permissions:
   contents: read
 
+# A newer commit cancels only the same PR. Every main push has its own group.
+concurrency:
+  group: ci-${{ github.event_name }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  TURBO_CACHE_DIR: ${{ github.workspace }}/.turbo/cache
+  APP_ENV: test
+  NODE_ENV: test
+  ALLOW_DESTRUCTIVE_TEST_DATABASE: "true"
+  DATABASE_URL: postgresql://propfirm_v2_test:propfirm_v2_test_only@localhost:5432/propfirm_v2_test
+  REDIS_URL: redis://localhost:6380
+  MIGRATION_MODE: apply
+  MIGRATION_DEPLOYMENT_CONTEXT: test
+
 jobs:
-  validate:
+  quality:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11.24.0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+      - name: Verify CI failure and coverage checks
+        run: node --test scripts/ci/verification.test.mjs
+      - name: Audit dependencies
+        run: pnpm audit --audit-level moderate
+      - name: Check formatting
+        run: pnpm format:check
+      - name: Check database schema
+        run: pnpm db:check
+
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11.24.0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+      - name: Build
+        run: pnpm build
+      - name: Package build outputs with source identity and checksum
+        run: node scripts/ci/build-artifact.mjs pack "$RUNNER_TEMP/ci-build"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: builds-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/ci-build
+          retention-days: 1
+          if-no-files-found: error
+
+  lint:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11.24.0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+      - uses: actions/download-artifact@v4
+        with:
+          name: builds-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/ci-build
+      - name: Validate and restore same-run build outputs
+        run: node scripts/ci/build-artifact.mjs restore "$RUNNER_TEMP/ci-build"
+      - name: Lint
+        run: pnpm lint
+
+  typecheck:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11.24.0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+      - uses: actions/download-artifact@v4
+        with:
+          name: builds-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/ci-build
+      - name: Validate and restore same-run build outputs
+        run: node scripts/ci/build-artifact.mjs restore "$RUNNER_TEMP/ci-build"
+      - name: Typecheck
+        run: pnpm typecheck
+
+  unit:
+    name: unit (${{ matrix.group }})
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        group: [web-1, web-2, engine-1, engine-2, api-1, api-2, frontends, libraries]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11.24.0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+      - uses: actions/download-artifact@v4
+        with:
+          name: builds-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/ci-build
+      - name: Validate and restore same-run build outputs
+        run: node scripts/ci/build-artifact.mjs restore "$RUNNER_TEMP/ci-build"
+      - name: Run original unit selections and record shard manifests
+        env:
+          CI_GROUP: ${{ matrix.group }}
+        run: node scripts/ci/tests.mjs run "$CI_GROUP" "$RUNNER_TEMP/ci-reports"
+      - uses: actions/upload-artifact@v4
+        if: ${{ always() }}
+        with:
+          name: tests-${{ matrix.group }}-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/ci-reports
+          retention-days: 7
+          if-no-files-found: error
+
+  integration:
+    name: integration (${{ matrix.group }})
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      max-parallel: 5
+      matrix:
+        group:
+          - database-integration
+          - api-integration-1
+          - api-integration-2
+          - engine-integration
+          - worker-integration
+    # Every matrix child owns both services; factories create disposable databases.
     services:
       postgres:
         image: postgres:17-alpine
@@ -36,49 +199,72 @@ jobs:
           --health-interval 5s
           --health-timeout 5s
           --health-retries 10
-    env:
-      APP_ENV: test
-      NODE_ENV: test
-      ALLOW_DESTRUCTIVE_TEST_DATABASE: "true"
-      DATABASE_URL: postgresql://propfirm_v2_test:propfirm_v2_test_only@localhost:5432/propfirm_v2_test
-      REDIS_URL: redis://localhost:6380
-      MIGRATION_MODE: apply
-      MIGRATION_DEPLOYMENT_CONTEXT: test
     steps:
       - uses: actions/checkout@v4
-
       - uses: pnpm/action-setup@v4
         with:
           version: 11.24.0
-
       - uses: actions/setup-node@v4
         with:
           node-version: 22
           cache: pnpm
-
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
+      - uses: actions/download-artifact@v4
+        with:
+          name: builds-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/ci-build
+      - name: Validate and restore same-run build outputs
+        run: node scripts/ci/build-artifact.mjs restore "$RUNNER_TEMP/ci-build"
+      - name: Run original PostgreSQL selections and record shard manifests
+        env:
+          CI_GROUP: ${{ matrix.group }}
+        run: node scripts/ci/tests.mjs run "$CI_GROUP" "$RUNNER_TEMP/ci-reports"
+      - uses: actions/upload-artifact@v4
+        if: ${{ always() }}
+        with:
+          name: tests-${{ matrix.group }}-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/ci-reports
+          retention-days: 7
+          if-no-files-found: error
 
-      - name: Audit dependencies
-        run: pnpm audit --audit-level moderate
+  reports:
+    if: ${{ always() }}
+    needs: [unit, integration]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: tests-*-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/ci-reports
+          # Separate directories prevent duplicate filenames from overwriting evidence.
+          merge-multiple: false
+      - name: Verify every shard, file manifest, assertion and baseline count
+        run: node scripts/ci/tests.mjs aggregate "$RUNNER_TEMP/ci-reports"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: verified-coverage-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/ci-reports/summary.json
+          retention-days: 7
+          if-no-files-found: error
 
-      - name: Check formatting
-        run: pnpm format:check
-
-      - name: Lint
-        run: pnpm lint
-
-      - name: Typecheck
-        run: pnpm typecheck
-
-      - name: Build
-        run: pnpm build
-
-      - name: Check database schema
-        run: pnpm db:check
-
-      - name: Test
-        run: pnpm test
-
-      - name: Test database integration
-        run: pnpm db:test:integration
+  validate:
+    name: validate
+    if: ${{ always() }}
+    needs: [quality, build, lint, typecheck, unit, integration, reports]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Require success from every mandatory job and matrix
+        env:
+          CI_NEEDS: ${{ toJSON(needs) }}
+        run: node scripts/ci/tests.mjs gate

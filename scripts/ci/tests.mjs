@@ -1,0 +1,278 @@
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { appendFileSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { dirname, isAbsolute, relative, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+
+export const root = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
+export const suites = {
+  boundaries: { dir: ".", count: 5 },
+  web: { dir: "apps/web", count: 518, shards: 2 },
+  engine: { dir: "apps/engine", count: 457, shards: 2 },
+  api: { dir: "apps/api", count: 504, shards: 2 },
+  admin: { dir: "apps/admin", count: 113 },
+  marketing: { dir: "apps/marketing", count: 67 },
+  support: { dir: "apps/support", count: 44 },
+  worker: { dir: "apps/worker", count: 9 },
+  database: { dir: "packages/database", count: 101 },
+  config: { dir: "packages/config", count: 54 },
+  shared: { dir: "packages/shared", count: 70 },
+  providers: { dir: "packages/providers", count: 64 },
+  contracts: { dir: "packages/contracts", count: 14 },
+  "database-integration": { dir: "packages/database", count: 242, integration: true },
+  "api-integration": { dir: "apps/api", count: 376, integration: true, shards: 2 },
+  "engine-integration": { dir: "apps/engine", count: 259, integration: true },
+  "worker-integration": { dir: "apps/worker", count: 7, integration: true },
+};
+
+export const groups = {
+  "web-1": [["web", 1]],
+  "web-2": [["web", 2]],
+  "engine-1": [["engine", 1]],
+  "engine-2": [["engine", 2]],
+  "api-1": [["api", 1]],
+  "api-2": [["api", 2]],
+  frontends: [
+    ["admin", 1],
+    ["marketing", 1],
+    ["support", 1],
+  ],
+  libraries: ["boundaries", "config", "shared", "database", "contracts", "providers", "worker"].map(
+    (name) => [name, 1],
+  ),
+  "database-integration": [["database-integration", 1]],
+  "api-integration-1": [["api-integration", 1]],
+  "api-integration-2": [["api-integration", 2]],
+  "engine-integration": [["engine-integration", 1]],
+  "worker-integration": [["worker-integration", 1]],
+};
+
+const readJson = (path) => JSON.parse(readFileSync(path, "utf8"));
+const writeJson = (path, data) => writeFileSync(path, `${JSON.stringify(data, null, 2)}\n`);
+const quote = (value) => `'${value.replaceAll("'", "'\\''")}'`;
+const id = (name, shard) => `${name}-${shard}`;
+
+export function identity() {
+  return {
+    sha:
+      process.env.GITHUB_SHA ??
+      spawnSync("git", ["rev-parse", "HEAD"], { cwd: root, encoding: "utf8" }).stdout.trim(),
+    run: process.env.GITHUB_RUN_ID ?? "local",
+    attempt: process.env.GITHUB_RUN_ATTEMPT ?? "1",
+  };
+}
+
+function command(name) {
+  if (name === "boundaries") return "vitest run tests/boundaries";
+  const suite = suites[name];
+  const script = readJson(resolve(root, suite.dir, "package.json")).scripts[
+    suite.integration ? "test:integration" : "test"
+  ];
+  assert.match(script, /^vitest run(?: |$)/, `Unsupported test script: ${name}`);
+  return script;
+}
+
+function execute(script, cwd) {
+  const result = spawnSync("bash", ["-euo", "pipefail", "-c", `pnpm exec ${script}`], {
+    cwd,
+    stdio: "inherit",
+  });
+  assert.equal(result.error, undefined);
+  assert.equal(result.status, 0, `Command failed: ${script}`);
+}
+
+function normalize(path) {
+  const name = relative(root, path).replaceAll("\\", "/");
+  assert.ok(name && !name.startsWith("../") && !isAbsolute(name), `Outside repository: ${path}`);
+  return name;
+}
+
+function unique(values, label) {
+  assert.equal(new Set(values).size, values.length, `Duplicate ${label}`);
+  return [...values].sort();
+}
+
+export function checkReport(record, report) {
+  assert.equal(record.exit, 0, `Incomplete command: ${record.id}`);
+  assert.equal(report.success, true, `Failed report: ${record.id}`);
+  for (const key of [
+    "numFailedTests",
+    "numPendingTests",
+    "numTodoTests",
+    "numFailedTestSuites",
+    "numPendingTestSuites",
+  ]) {
+    assert.equal(report[key], 0, `${record.id}: ${key}`);
+  }
+  const files = unique(
+    report.testResults.map((file) => file.name),
+    "reported files",
+  );
+  assert.deepEqual(files, unique(record.selected, "selected files"), `File manifest: ${record.id}`);
+  assert.ok(files.length > 0, `Empty shard: ${record.id}`);
+  let count = 0;
+  for (const file of report.testResults) {
+    assert.equal(file.status, "passed", file.name);
+    assert.equal(file.message, "", file.name);
+    assert.ok(file.assertionResults.length > 0, `No assertions: ${file.name}`);
+    // Existing test.each cases can share both display name and source location.
+    // Count every executed instance; reject overlap at the shard/file boundary.
+    for (const test of file.assertionResults) {
+      assert.equal(test.status, "passed", `${file.name}: ${test.fullName}`);
+      assert.deepEqual(test.failureMessages, []);
+      count++;
+    }
+  }
+  assert.equal(report.numTotalTests, count, `${record.id}: total count`);
+  assert.equal(report.numPassedTests, count, `${record.id}: passed count`);
+  return count;
+}
+
+export async function run(group, directory) {
+  assert.ok(Object.hasOwn(groups, group), `Unknown group: ${group}`);
+  const { BaseSequencer, version } = await import("vitest/node");
+  assert.equal(version, "4.1.11", "Revalidate shard planning when Vitest changes");
+  mkdirSync(directory, { recursive: true });
+  for (const [name, shard] of groups[group]) {
+    const suite = suites[name];
+    const cwd = resolve(root, suite.dir);
+    const key = id(name, shard);
+    const script = command(name);
+    const shardFlag = suite.shards ? ` --shard=${shard}/${suite.shards}` : "";
+    const fullPath = resolve(directory, `${key}.full.json`);
+    const selectedPath = resolve(directory, `${key}.selected.json`);
+    const reportPath = resolve(directory, `${key}.report.json`);
+    const list = script.replace(/^vitest run/, "vitest list --filesOnly");
+    execute(`${list} --json=${quote(fullPath)}`, cwd);
+    // In 4.1.11, list --filesOnly ignores --shard. Use the installed public
+    // sequencer, then independently compare its prediction with executed files.
+    const discovered = readJson(fullPath);
+    const planned = suite.shards
+      ? await new BaseSequencer({
+          config: { root: cwd, shard: { index: shard, count: suite.shards } },
+        }).shard(discovered.map((file) => ({ moduleId: file.file })))
+      : discovered.map((file) => ({ moduleId: file.file }));
+    writeJson(
+      selectedPath,
+      planned.map((file) => ({ file: file.moduleId })),
+    );
+    const record = {
+      ...identity(),
+      id: key,
+      name,
+      shard,
+      shards: suite.shards ?? 1,
+      command: `${script}${shardFlag}`,
+      full: unique(
+        readJson(fullPath).map((file) => normalize(file.file)),
+        "full inventory",
+      ),
+      selected: unique(
+        readJson(selectedPath).map((file) => normalize(file.file)),
+        "shard inventory",
+      ),
+      exit: null,
+    };
+    const recordPath = resolve(directory, `${key}.record.json`);
+    writeJson(recordPath, record);
+    // Prerequisites are built once by the build job and validated before this wrapper runs.
+    // The package's exact Vitest script body, flags, filters and config are retained.
+    execute(
+      `${script}${shardFlag} --reporter=verbose --reporter=json --includeTaskLocation --outputFile.json=${quote(reportPath)}`,
+      cwd,
+    );
+    const report = readJson(reportPath);
+    for (const file of report.testResults) file.name = normalize(file.name);
+    record.exit = 0;
+    record.passed = checkReport(record, report);
+    writeJson(reportPath, report);
+    writeJson(recordPath, record);
+    console.log(`${key}: ${record.passed} passed; ${record.selected.length} files`);
+  }
+}
+
+export function aggregate(directory, expectedIdentity = identity()) {
+  const files = readdirSync(directory, { recursive: true }).map((file) => resolve(directory, file));
+  const records = files.filter((file) => file.endsWith(".record.json")).map(readJson);
+  const expected = Object.entries(groups).flatMap(([, group]) =>
+    group.map(([name, shard]) => id(name, shard)),
+  );
+  assert.deepEqual(
+    unique(
+      records.map((record) => record.id),
+      "shard records",
+    ),
+    [...expected].sort(),
+    "Missing/unexpected shard",
+  );
+  assert.deepEqual(
+    files
+      .filter((file) => file.endsWith(".report.json"))
+      .map((file) => file.split("/").at(-1))
+      .sort(),
+    expected.map((key) => `${key}.report.json`).sort(),
+    "Missing/duplicate/unexpected report",
+  );
+  const result = { ...expectedIdentity, units: 0, integration: 0, suites: {}, shards: {} };
+  for (const [name, suite] of Object.entries(suites)) {
+    const selected = records
+      .filter((record) => record.name === name)
+      .sort((a, b) => a.shard - b.shard);
+    const full = selected[0].full;
+    const union = [];
+    let count = 0;
+    for (const record of selected) {
+      for (const [key, value] of Object.entries(expectedIdentity))
+        assert.equal(record[key], value, `Artifact ${key}`);
+      assert.equal(record.shards, suite.shards ?? 1);
+      assert.equal(record.id, id(name, record.shard));
+      assert.equal(
+        record.command,
+        `${command(name)}${suite.shards ? ` --shard=${record.shard}/${suite.shards}` : ""}`,
+      );
+      assert.deepEqual(record.full, full, `Inconsistent discovery: ${name}`);
+      const reportFile = files.find((file) => file.endsWith(`/${record.id}.report.json`));
+      const passed = checkReport(record, readJson(reportFile));
+      assert.equal(record.passed, passed);
+      result.shards[record.id] = { passed, files: record.selected.length };
+      union.push(...record.selected);
+      count += passed;
+    }
+    assert.deepEqual(
+      unique(union, `${name} shard overlap`),
+      unique(full, `${name} full manifest`),
+      `Incomplete shard union: ${name}`,
+    );
+    assert.equal(count, suite.count, `Baseline test count: ${name}`);
+    result.suites[name] = count;
+    result[suite.integration ? "integration" : "units"] += count;
+  }
+  assert.equal(result.units, 2020);
+  assert.equal(result.integration, 884);
+  writeJson(resolve(directory, "summary.json"), result);
+  const summary = `Verified ${result.units}/${result.units} units and ${result.integration}/${result.integration} integration tests. All shard files are present exactly once.\n\n${Object.entries(
+    result.shards,
+  )
+    .map(([key, value]) => `- ${key}: ${value.passed} passed (${value.files} files)`)
+    .join(
+      "\n",
+    )}\n\nBaseline coverage retained; this does not remediate the three integration suites omitted by historical F09.\n`;
+  console.log(summary);
+  if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, summary);
+  return result;
+}
+
+export function checkNeeds(needs) {
+  const expected = ["quality", "build", "lint", "typecheck", "unit", "integration", "reports"];
+  assert.deepEqual(Object.keys(needs).sort(), expected.sort(), "Missing mandatory dependency");
+  for (const [name, job] of Object.entries(needs))
+    assert.equal(job.result, "success", `Mandatory job ${name}: ${job.result}`);
+}
+
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  const [mode, arg, directory] = process.argv.slice(2);
+  if (mode === "run") await run(arg, resolve(directory));
+  else if (mode === "aggregate") aggregate(resolve(arg));
+  else if (mode === "gate") checkNeeds(JSON.parse(process.env.CI_NEEDS));
+  else throw new Error(`Unknown mode: ${mode}`);
+}

@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { resolve } from "node:path";
 import test from "node:test";
@@ -175,7 +175,21 @@ test("full fixture inventory succeeds; invalid or incomplete artifacts fail clos
           report.testResults[0].assertionResults[0],
         );
         save(path, report);
-        const summary = aggregate(directory, identity);
+        const previousSummaryPath = process.env.GITHUB_STEP_SUMMARY;
+        const summaryPath = resolve(directory, "fixture-step-summary.md");
+        let summary;
+        try {
+          process.env.GITHUB_STEP_SUMMARY = summaryPath;
+          summary = aggregate(directory, identity, false);
+          assert.equal(
+            existsSync(summaryPath),
+            false,
+            "Fixtures must not publish workflow evidence",
+          );
+        } finally {
+          if (previousSummaryPath === undefined) delete process.env.GITHUB_STEP_SUMMARY;
+          else process.env.GITHUB_STEP_SUMMARY = previousSummaryPath;
+        }
         assert.equal(summary.units, 2020);
         assert.equal(summary.integration, 884);
         assert.equal(Object.keys(summary.shards).length, 21);
@@ -188,7 +202,7 @@ test("full fixture inventory succeeds; invalid or incomplete artifacts fail clos
           alter(data);
           save(path, data);
         }
-        assert.throws(() => aggregate(directory, identity), undefined, name);
+        assert.throws(() => aggregate(directory, identity, false), undefined, name);
       }
     } finally {
       rmSync(directory, { recursive: true });

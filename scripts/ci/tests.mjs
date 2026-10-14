@@ -191,7 +191,7 @@ export async function run(group, directory) {
   }
 }
 
-export function aggregate(directory, expectedIdentity = identity()) {
+export function aggregate(directory, expectedIdentity = identity(), publish = true) {
   const files = readdirSync(directory, { recursive: true }).map((file) => resolve(directory, file));
   const records = files.filter((file) => file.endsWith(".record.json")).map(readJson);
   const expected = Object.entries(groups).flatMap(([, group]) =>
@@ -257,8 +257,10 @@ export function aggregate(directory, expectedIdentity = identity()) {
     .join(
       "\n",
     )}\n\nBaseline coverage retained; this does not remediate the three integration suites omitted by historical F09.\n`;
-  console.log(summary);
-  if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, summary);
+  if (publish) {
+    console.log(summary);
+    if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, summary);
+  }
   return result;
 }
 

@@ -1,4 +1,7 @@
-import { mkdtemp, rm } from "node:fs/promises";
+import { createHash, randomUUID } from "node:crypto";
+import * as filesystem from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, readdir, rm, stat, symlink, writeFile } from "node:fs/promises";
+import { Logger } from "@nestjs/common";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -8,10 +11,31 @@ import {
   createIsolatedTestDatabase,
   type IsolatedTestDatabase,
 } from "@propfirm/database/test-utils";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  describe,
+  expect,
+  it,
+  vi,
+  type MockInstance,
+} from "vitest";
 import { DrizzleKycService } from "./drizzle-kyc-service.js";
 
+vi.mock("node:fs/promises", async (importOriginal) => {
+  const actual = await importOriginal<typeof filesystem>();
+  return {
+    ...actual,
+    mkdir: vi.fn(actual.mkdir),
+    open: vi.fn(actual.open),
+    unlink: vi.fn(actual.unlink),
+    rmdir: vi.fn(actual.rmdir),
+  };
+});
+
 const USER_ID = "51000000-0000-4000-8000-000000000001";
+const OTHER_USER_ID = "51000000-0000-4000-8000-000000000005";
 const ADMIN_ID = "51000000-0000-4000-8000-000000000002";
 const CASE_ID = "51000000-0000-4000-8000-000000000003";
 const SESSION_ID = "51000000-0000-4000-8000-000000000004";
@@ -44,6 +68,115 @@ describe("Days 51-52 private manual KYC runtime", () => {
   let database: IsolatedTestDatabase;
   let storageRoot: string;
   let service: DrizzleKycService;
+  let transactionPool: typeof database.client.pool;
+  const transactionConnect = vi.fn(() => database.client.pool.connect());
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+    transactionConnect.mockReset();
+    service = new DrizzleKycService(database.client);
+    vi.mocked(filesystem.open).mockReset();
+    vi.mocked(filesystem.mkdir).mockReset();
+    vi.mocked(filesystem.unlink).mockReset();
+    vi.mocked(filesystem.rmdir).mockReset();
+  });
+
+  async function newCase(status = "REQUIRED") {
+    const caseId = randomUUID();
+    await database.client.query(
+      `INSERT INTO kyc_cases (id,user_id,trigger_type,status,created_at,version)
+       VALUES ($1,$2,'COMPETITION',$3,$4,0)`,
+      [caseId, USER_ID, status, NOW],
+    );
+    return caseId;
+  }
+
+  async function expectNoRecords(caseId: string, status = "REQUIRED") {
+    const result = await database.client.query(
+      `SELECT status,version,
+         (SELECT count(*)::int FROM kyc_submissions WHERE kyc_case_id=$1) AS submissions,
+         (SELECT count(*)::int FROM kyc_documents d JOIN kyc_submissions s
+           ON s.id=d.kyc_submission_id WHERE s.kyc_case_id=$1) AS documents,
+         (SELECT count(*)::int FROM outbox_messages WHERE aggregate_id=$1) AS events
+       FROM kyc_cases WHERE id=$1`,
+      [caseId],
+    );
+    expect(result.rows).toEqual([
+      { status, version: "0", submissions: 0, documents: 0, events: 0 },
+    ]);
+  }
+
+  async function expectCommittedIntegrity(caseId: string, expectedCount = 3) {
+    const result = await database.client.query<
+      { storage_object_ref: string; checksum: string; size_bytes: string } & Record<string, unknown>
+    >(
+      `SELECT d.storage_object_ref,d.checksum,d.size_bytes FROM kyc_documents d
+       JOIN kyc_submissions s ON s.id=d.kyc_submission_id WHERE s.kyc_case_id=$1`,
+      [caseId],
+    );
+    expect(result.rows).toHaveLength(expectedCount);
+    const expectedBytes = new Set(submission().documents.map((document) => document.base64));
+    for (const document of result.rows) {
+      const absolutePath = path.join(storageRoot, document.storage_object_ref);
+      const bytes = await readFile(absolutePath);
+      expect(expectedBytes.has(bytes.toString("base64"))).toBe(true);
+      expect(createHash("sha256").update(bytes).digest("hex")).toBe(document.checksum);
+      expect(bytes.length.toString()).toBe(document.size_bytes);
+      expect((await stat(absolutePath)).mode & 0o777).toBe(0o600);
+    }
+    expect((await stat(path.join(storageRoot, caseId))).mode & 0o777).toBe(0o700);
+    return result.rows;
+  }
+
+  async function realFilesystem() {
+    return vi.importActual<typeof filesystem>("node:fs/promises");
+  }
+
+  function transactionFault(
+    mode: "body" | "commit-before" | "commit-after" | "commit-after-rollback-fails",
+  ) {
+    const initiating = new Error(`Injected ${mode}`);
+    const connect = () => database.client.pool.connect();
+    // Keep read-only prechecks on the real pool; inject only transaction connections.
+    transactionPool = Object.create(database.client.pool) as typeof database.client.pool;
+    Object.defineProperty(transactionPool, "connect", {
+      value: transactionConnect,
+      configurable: true,
+    });
+    service = new DrizzleKycService({ ...database.client, pool: transactionPool });
+    transactionConnect.mockImplementationOnce(async () => {
+      const client = await connect();
+      const originalQuery = client.query.bind(client);
+      const query = (text: string, parameters?: unknown[]) => originalQuery(text, parameters);
+      const release = client.release.bind(client);
+      const spy = vi.spyOn(client, "query") as MockInstance<typeof query>;
+      spy.mockImplementation(async (text: string, parameters?: unknown[]) => {
+        if (mode === "body" && text.includes("INSERT INTO outbox_messages")) {
+          // PostgreSQL really aborts the transaction after document inserts.
+          try {
+            await query("SELECT 1/0");
+          } catch {
+            throw initiating;
+          }
+        }
+        if (text === "COMMIT") {
+          if (mode === "commit-before") throw initiating;
+          await query(text, parameters);
+          throw initiating;
+        }
+        if (text === "ROLLBACK" && mode === "commit-after-rollback-fails") {
+          throw new Error("Injected rollback connection failure");
+        }
+        return query(text, parameters);
+      });
+      vi.spyOn(client, "release").mockImplementationOnce((error) => {
+        spy.mockRestore();
+        release(error);
+      });
+      return client;
+    });
+    return initiating;
+  }
 
   beforeAll(async () => {
     storageRoot = await mkdtemp(path.join(tmpdir(), "pipzora-kyc-"));
@@ -60,6 +193,12 @@ describe("Days 51-52 private manual KYC runtime", () => {
          (id,display_number,email_normalized,email_original,status,created_at,updated_at)
        VALUES ($1,510001,'kyc@example.test','kyc@example.test','ACTIVE',$2,$2)`,
       [USER_ID, NOW],
+    );
+    await database.client.query(
+      `INSERT INTO users
+         (id,display_number,email_normalized,email_original,status,created_at,updated_at)
+       VALUES ($1,510002,'kyc-other@example.test','kyc-other@example.test','ACTIVE',$2,$2)`,
+      [OTHER_USER_ID, NOW],
     );
     await database.client.query(
       `INSERT INTO admin_identities
@@ -175,5 +314,441 @@ describe("Days 51-52 private manual KYC runtime", () => {
         readAt: new Date(NOW.getTime() + 5 * 60_000 + 1),
       }),
     ).rejects.toThrow("KYC_DOCUMENT_ACCESS_INVALID");
+  });
+
+  it("AC-01 rejects an unknown case before any filesystem operation or database write", async () => {
+    const caseId = randomUUID();
+    const before = await readdir(storageRoot);
+    vi.mocked(filesystem.mkdir).mockClear();
+    vi.mocked(filesystem.open).mockClear();
+    await expect(service.submit(USER_ID, caseId, submission(), NOW)).rejects.toThrow(
+      "KYC_CASE_NOT_AVAILABLE",
+    );
+    expect(filesystem.mkdir).not.toHaveBeenCalled();
+    expect(filesystem.open).not.toHaveBeenCalled();
+    expect(await readdir(storageRoot)).toEqual(before);
+    const records = await database.client.query(
+      "SELECT count(*)::int AS count FROM kyc_submissions WHERE kyc_case_id=$1",
+      [caseId],
+    );
+    expect(records.rows).toEqual([{ count: 0 }]);
+  });
+
+  it("AC-02 rejects the wrong owner and preserves existing private files and rows", async () => {
+    const caseId = await newCase();
+    const directory = path.join(storageRoot, caseId);
+    await mkdir(directory, { mode: 0o700 });
+    const existing = path.join(directory, "other-request.bin");
+    await writeFile(existing, "synthetic other request", { mode: 0o600 });
+    vi.mocked(filesystem.mkdir).mockClear();
+    vi.mocked(filesystem.open).mockClear();
+    await expect(service.submit(OTHER_USER_ID, caseId, submission(), NOW)).rejects.toThrow(
+      "KYC_CASE_NOT_AVAILABLE",
+    );
+    expect(filesystem.mkdir).not.toHaveBeenCalled();
+    expect(filesystem.open).not.toHaveBeenCalled();
+    expect(await readdir(directory)).toEqual(["other-request.bin"]);
+    expect(await readFile(existing, "utf8")).toBe("synthetic other request");
+    await expectNoRecords(caseId);
+  });
+
+  it.each(["SUBMITTED", "UNDER_REVIEW", "APPROVED", "REJECTED"])(
+    "AC-03 rejects %s before staging",
+    async (status) => {
+      const caseId = await newCase(status);
+      const before = await readdir(storageRoot);
+      vi.mocked(filesystem.mkdir).mockClear();
+      vi.mocked(filesystem.open).mockClear();
+      await expect(service.submit(USER_ID, caseId, submission(), NOW)).rejects.toThrow(
+        "KYC_SUBMISSION_NOT_ALLOWED",
+      );
+      expect(filesystem.mkdir).not.toHaveBeenCalled();
+      expect(filesystem.open).not.toHaveBeenCalled();
+      expect(await readdir(storageRoot)).toEqual(before);
+      await expectNoRecords(caseId, status);
+    },
+  );
+
+  it.each(["../escape", "/tmp/escape", `${CASE_ID}/../escape`, "invalid"])(
+    "rejects direct-service path traversal identifier %s",
+    async (caseId) => {
+      vi.mocked(filesystem.mkdir).mockClear();
+      vi.mocked(filesystem.open).mockClear();
+      await expect(service.submit(USER_ID, caseId, submission(), NOW)).rejects.toThrow(
+        "KYC_CASE_NOT_AVAILABLE",
+      );
+      expect(filesystem.mkdir).not.toHaveBeenCalled();
+      expect(filesystem.open).not.toHaveBeenCalled();
+    },
+  );
+
+  it("AC-04 removes the first written document and its newly created directory after decoding fails", async () => {
+    const caseId = await newCase();
+    const input = submission();
+    input.documents[1]!.base64 = "invalid!";
+    vi.mocked(filesystem.open).mockClear();
+    await expect(service.submit(USER_ID, caseId, input, NOW)).rejects.toThrow(
+      "KYC_DOCUMENT_ENCODING_INVALID",
+    );
+    expect(filesystem.open).toHaveBeenCalledTimes(1);
+    await expect(stat(path.join(storageRoot, caseId))).rejects.toMatchObject({ code: "ENOENT" });
+    await expectNoRecords(caseId);
+  });
+
+  it("AC-05 cleans actual partial writes while preserving another request's file", async () => {
+    const caseId = await newCase();
+    const directory = path.join(storageRoot, caseId);
+    await mkdir(directory, { mode: 0o700 });
+    const existing = path.join(directory, "other-request.bin");
+    await writeFile(existing, "preserved");
+    const actual = await realFilesystem();
+    const initiating = new Error("Injected partial write failure");
+    let opens = 0;
+    let partialPath = "";
+    vi.mocked(filesystem.open).mockImplementation(async (...args) => {
+      const handle = await actual.open(...args);
+      if (++opens === 2) {
+        partialPath = String(args[0]);
+        vi.spyOn(handle, "writeFile").mockImplementationOnce(async () => {
+          await handle.write(Buffer.from("partial"));
+          expect(await readFile(partialPath, "utf8")).toBe("partial");
+          throw initiating;
+        });
+      }
+      return handle;
+    });
+    await expect(service.submit(USER_ID, caseId, submission(), NOW)).rejects.toBe(initiating);
+    expect(opens).toBe(2);
+    expect(await readdir(directory)).toEqual(["other-request.bin"]);
+    expect(await readFile(existing, "utf8")).toBe("preserved");
+    await expect(stat(partialPath)).rejects.toMatchObject({ code: "ENOENT" });
+    await expectNoRecords(caseId);
+  });
+
+  it("preserves a colliding file that exclusive open did not create", async () => {
+    const caseId = await newCase();
+    const actual = await realFilesystem();
+    let collidingPath = "";
+    vi.mocked(filesystem.open).mockImplementationOnce(async (...args) => {
+      collidingPath = String(args[0]);
+      await actual.writeFile(collidingPath, "another owner", { flag: "wx", mode: 0o600 });
+      return actual.open(...args);
+    });
+    await expect(service.submit(USER_ID, caseId, submission(), NOW)).rejects.toMatchObject({
+      code: "EEXIST",
+    });
+    expect(await readFile(collidingPath, "utf8")).toBe("another owner");
+    expect(filesystem.unlink).not.toHaveBeenCalled();
+    await expectNoRecords(caseId);
+  });
+
+  it("handles case directory creation failure without touching existing directories", async () => {
+    const caseId = await newCase();
+    const actual = await realFilesystem();
+    const initiating = Object.assign(new Error("Injected mkdir denial"), { code: "EACCES" });
+    vi.mocked(filesystem.mkdir)
+      .mockImplementationOnce(actual.mkdir)
+      .mockRejectedValueOnce(initiating);
+    await expect(service.submit(USER_ID, caseId, submission(), NOW)).rejects.toBe(initiating);
+    expect(filesystem.open).not.toHaveBeenCalled();
+    expect(filesystem.rmdir).not.toHaveBeenCalled();
+    await expectNoRecords(caseId);
+  });
+
+  it("rejects a symlink case directory without writing through it", async () => {
+    const caseId = await newCase();
+    const target = await mkdtemp(path.join(storageRoot, "link-target-"));
+    await symlink(target, path.join(storageRoot, caseId));
+    await expect(service.submit(USER_ID, caseId, submission(), NOW)).rejects.toThrow(
+      "KYC_STORAGE_REFERENCE_INVALID",
+    );
+    expect(await readdir(target)).toEqual([]);
+    expect(filesystem.open).not.toHaveBeenCalled();
+    expect(filesystem.rmdir).not.toHaveBeenCalled();
+    await expectNoRecords(caseId);
+  });
+
+  it("AC-06 cleans files after a real PostgreSQL statement failure rolls back all inserted records", async () => {
+    const caseId = await newCase();
+    const initiating = transactionFault("body");
+    await expect(service.submit(USER_ID, caseId, submission(), NOW)).rejects.toBe(initiating);
+    await expectNoRecords(caseId);
+    await expect(stat(path.join(storageRoot, caseId))).rejects.toMatchObject({ code: "ENOENT" });
+  });
+
+  it("AC-07 attempts every unlink, preserves the original error and logs only bounded diagnostics", async () => {
+    const caseId = await newCase();
+    const initiating = transactionFault("body");
+    const log = vi.spyOn(Logger.prototype, "error").mockImplementation(() => {});
+    const unlinkFailure = Object.assign(new Error("must not log identity content"), {
+      code: "EACCES",
+    });
+    vi.mocked(filesystem.unlink).mockRejectedValueOnce(unlinkFailure);
+    await expect(service.submit(USER_ID, caseId, submission(), NOW)).rejects.toBe(initiating);
+    expect(filesystem.unlink).toHaveBeenCalledTimes(3);
+    expect(await readdir(path.join(storageRoot, caseId))).toHaveLength(1);
+    expect(log).toHaveBeenCalledWith({
+      message: "KYC staged file cleanup failed; reconciliation required",
+      failedFileCount: 1,
+    });
+    expect(JSON.stringify(log.mock.calls)).not.toContain(unlinkFailure.message);
+    expect(JSON.stringify(log.mock.calls)).not.toContain(submission().firstName);
+    expect(JSON.stringify(log.mock.calls)).not.toContain(pdf);
+    await expectNoRecords(caseId);
+  });
+
+  it("keeps the initiating error when non-recursive directory cleanup fails and does not retry", async () => {
+    const caseId = await newCase();
+    const input = submission();
+    input.documents[1]!.base64 = "invalid!";
+    const log = vi.spyOn(Logger.prototype, "error").mockImplementation(() => {});
+    vi.mocked(filesystem.rmdir).mockRejectedValueOnce(
+      Object.assign(new Error("denied"), { code: "EACCES" }),
+    );
+    await expect(service.submit(USER_ID, caseId, input, NOW)).rejects.toThrow(
+      "KYC_DOCUMENT_ENCODING_INVALID",
+    );
+    expect(filesystem.rmdir).toHaveBeenCalledTimes(1);
+    expect(await readdir(path.join(storageRoot, caseId))).toEqual([]);
+    expect(log).toHaveBeenCalledWith("KYC empty directory cleanup failed; reconciliation required");
+    await expectNoRecords(caseId);
+  });
+
+  it("AC-08 serializes competing submissions and the loser cannot delete winning documents", async () => {
+    const caseId = await newCase();
+    const actual = await realFilesystem();
+    let writes = 0;
+    let unblock!: () => void;
+    const bothStaged = new Promise<void>((resolve) => {
+      unblock = resolve;
+    });
+    vi.mocked(filesystem.open).mockImplementation(async (...args) => {
+      const handle = await actual.open(...args);
+      const write = handle.writeFile.bind(handle);
+      vi.spyOn(handle, "writeFile").mockImplementationOnce(async (...writeArgs) => {
+        await write(...writeArgs);
+        if (++writes === 6) unblock();
+        if (writes >= 5) await bothStaged;
+      });
+      return handle;
+    });
+    const outcomes = await Promise.allSettled([
+      service.submit(USER_ID, caseId, submission(), NOW),
+      service.submit(USER_ID, caseId, submission(), NOW),
+    ]);
+    expect(writes).toBe(6);
+    expect(outcomes.filter((result) => result.status === "fulfilled")).toHaveLength(1);
+    const rejected = outcomes.find((result) => result.status === "rejected");
+    expect(rejected).toMatchObject({
+      status: "rejected",
+      reason: new Error("KYC_SUBMISSION_NOT_ALLOWED"),
+    });
+    const state = await database.client.query(
+      `SELECT status,version,(SELECT count(*)::int FROM kyc_submissions WHERE kyc_case_id=$1) AS submissions,
+       (SELECT count(*)::int FROM outbox_messages WHERE aggregate_id=$1) AS events FROM kyc_cases WHERE id=$1`,
+      [caseId],
+    );
+    expect(state.rows).toEqual([{ status: "SUBMITTED", version: "1", submissions: 1, events: 1 }]);
+    expect(await readdir(path.join(storageRoot, caseId))).toHaveLength(3);
+    await expectCommittedIntegrity(caseId);
+  });
+
+  it("AC-09 preserves historical committed evidence after failed resubmission", async () => {
+    await expectCommittedIntegrity(CASE_ID, 6);
+    const historical = (await service.adminDetail(CASE_ID)).submissions[1]!.documents[0]!;
+    const access = await service.issueDocumentAccess({
+      documentId: historical.id,
+      adminId: ADMIN_ID,
+      adminSessionId: SESSION_ID,
+      issuedAt: NOW,
+    });
+    const token = access.url.split("/").at(-1)!;
+    await expect(
+      service.readAuthorizedDocument({
+        token,
+        adminId: ADMIN_ID,
+        adminSessionId: SESSION_ID,
+        readAt: NOW,
+      }),
+    ).resolves.toHaveProperty("bytes");
+    const caseId = await newCase();
+    await service.submit(USER_ID, caseId, submission(), NOW);
+    const before = await expectCommittedIntegrity(caseId);
+    await database.client.query("UPDATE kyc_cases SET status='RESUBMISSION_REQUIRED' WHERE id=$1", [
+      caseId,
+    ]);
+    const input = submission();
+    input.documents[1]!.base64 = "invalid!";
+    await expect(service.submit(USER_ID, caseId, input, NOW)).rejects.toThrow(
+      "KYC_DOCUMENT_ENCODING_INVALID",
+    );
+    expect(await expectCommittedIntegrity(caseId)).toEqual(before);
+    expect(await readdir(path.join(storageRoot, caseId))).toHaveLength(3);
+  });
+
+  it.each(["commit-after", "commit-after-rollback-fails"] as const)(
+    "AC-10 preserves truly committed files after %s response failure",
+    async (mode) => {
+      const caseId = await newCase();
+      const initiating = transactionFault(mode);
+      await expect(service.submit(USER_ID, caseId, submission(), NOW)).rejects.toBe(initiating);
+      expect(filesystem.unlink).not.toHaveBeenCalled();
+      await expectCommittedIntegrity(caseId);
+      expect(await readdir(path.join(storageRoot, caseId))).toHaveLength(3);
+    },
+  );
+
+  it("AC-10 deletes only authoritatively absent references after commit failed before PostgreSQL received it", async () => {
+    const caseId = await newCase();
+    const initiating = transactionFault("commit-before");
+    await expect(service.submit(USER_ID, caseId, submission(), NOW)).rejects.toBe(initiating);
+    expect(filesystem.unlink).toHaveBeenCalledTimes(3);
+    await expectNoRecords(caseId);
+    await expect(stat(path.join(storageRoot, caseId))).rejects.toMatchObject({ code: "ENOENT" });
+  });
+
+  it.each(["commit-after", "commit-before"] as const)(
+    "AC-10 retains uncertain files when authoritative evidence is unavailable after %s",
+    async (mode) => {
+      const caseId = await newCase();
+      const initiating = transactionFault(mode);
+      transactionConnect.mockRejectedValueOnce(new Error("Injected reconciliation outage"));
+      const log = vi.spyOn(Logger.prototype, "error").mockImplementation(() => {});
+      await expect(service.submit(USER_ID, caseId, submission(), NOW)).rejects.toBe(initiating);
+      expect(filesystem.unlink).not.toHaveBeenCalled();
+      expect(log).toHaveBeenCalledWith({
+        message: "KYC commit outcome unavailable; retained files require reconciliation",
+        retainedFileCount: 3,
+      });
+      if (mode === "commit-after") await expectCommittedIntegrity(caseId);
+      else {
+        await expectNoRecords(caseId);
+        expect(await readdir(path.join(storageRoot, caseId))).toHaveLength(3);
+      }
+    },
+  );
+
+  it("AC-10 waits for the live submitting transaction before deciding whether files are committed", async () => {
+    const caseId = await newCase();
+    const held = await database.client.pool.connect();
+    const originalHeldQuery = held.query.bind(held);
+    const query = (text: string, parameters?: unknown[]) => originalHeldQuery(text, parameters);
+    const release = held.release.bind(held);
+    const initiating = new Error("Injected lost commit response with backend still active");
+    let signalLock!: () => void;
+    const lockRequested = new Promise<void>((resolve) => {
+      signalLock = resolve;
+    });
+    transactionPool = Object.create(database.client.pool) as typeof database.client.pool;
+    const connect = () => database.client.pool.connect();
+    Object.defineProperty(transactionPool, "connect", {
+      value: transactionConnect,
+      configurable: true,
+    });
+    service = new DrizzleKycService({ ...database.client, pool: transactionPool });
+    transactionConnect
+      .mockReturnValueOnce(Promise.resolve(held))
+      .mockImplementationOnce(async () => {
+        const reader = await connect();
+        const originalReadQuery = reader.query.bind(reader);
+        const readQuery = (text: string, parameters?: unknown[]) =>
+          originalReadQuery(text, parameters);
+        const readRelease = reader.release.bind(reader);
+        const readSpy = vi.spyOn(reader, "query") as MockInstance<typeof readQuery>;
+        readSpy.mockImplementation(async (text: string, parameters?: unknown[]) => {
+          const result = readQuery(text, parameters);
+          if (text === "SELECT id FROM kyc_cases WHERE id=$1 FOR UPDATE") signalLock();
+          return result;
+        });
+        vi.spyOn(reader, "release").mockImplementationOnce((error) => {
+          readSpy.mockRestore();
+          readRelease(error);
+        });
+        return reader;
+      });
+    const querySpy = vi.spyOn(held, "query") as MockInstance<typeof query>;
+    querySpy.mockImplementation(async (text: string, parameters?: unknown[]) => {
+      if (text === "COMMIT" || text === "ROLLBACK") throw initiating;
+      return query(text, parameters);
+    });
+    // Keep this test backend alive to model a delayed server commit after the
+    // application has already lost its connection. Production discards it.
+    const releaseSpy = vi.spyOn(held, "release").mockImplementation(() => {});
+    const log = vi.spyOn(Logger.prototype, "error").mockImplementation(() => {});
+    const outcome = Promise.allSettled([service.submit(USER_ID, caseId, submission(), NOW)]);
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      await Promise.race([
+        lockRequested,
+        new Promise<never>((_, reject) => {
+          timer = setTimeout(
+            () => reject(new Error("Reconciliation did not acquire the case lock")),
+            3000,
+          );
+        }),
+      ]);
+      expect(filesystem.unlink).not.toHaveBeenCalled();
+      const invisible = await database.client.query(
+        `SELECT count(*)::int AS count FROM kyc_documents d JOIN kyc_submissions s
+         ON s.id=d.kyc_submission_id WHERE s.kyc_case_id=$1`,
+        [caseId],
+      );
+      expect(invisible.rows).toEqual([{ count: 0 }]);
+      expect(await readdir(path.join(storageRoot, caseId))).toHaveLength(3);
+      await query("COMMIT");
+      expect(await outcome).toEqual([{ status: "rejected", reason: initiating }]);
+      expect(releaseSpy).toHaveBeenCalledWith(
+        expect.objectContaining({ message: "KYC_TRANSACTION_CONNECTION_UNSAFE" }),
+      );
+      expect(log).toHaveBeenCalledWith("KYC transaction rollback failed; connection discarded");
+      expect(filesystem.unlink).not.toHaveBeenCalled();
+      await expectCommittedIntegrity(caseId);
+    } finally {
+      if (timer !== undefined) clearTimeout(timer);
+      await query("ROLLBACK");
+      querySpy.mockRestore();
+      releaseSpy.mockRestore();
+      release();
+      await outcome;
+    }
+  });
+
+  it("keeps a pre-existing empty case directory after a staging failure", async () => {
+    const caseId = await newCase();
+    const directory = path.join(storageRoot, caseId);
+    await mkdir(directory, { mode: 0o700 });
+    const before = await stat(directory);
+    const input = submission();
+    input.documents[1]!.base64 = "invalid!";
+    await expect(service.submit(USER_ID, caseId, input, NOW)).rejects.toThrow(
+      "KYC_DOCUMENT_ENCODING_INVALID",
+    );
+    expect(await readdir(directory)).toEqual([]);
+    expect((await stat(directory)).ino).toBe(before.ino);
+    expect(filesystem.rmdir).not.toHaveBeenCalled();
+    await expectNoRecords(caseId);
+  });
+
+  it("never recursively removes a newly created directory populated by another request during cleanup", async () => {
+    const caseId = await newCase();
+    const actual = await realFilesystem();
+    const directory = path.join(storageRoot, caseId);
+    vi.mocked(filesystem.rmdir).mockImplementationOnce(async (target) => {
+      await actual.writeFile(path.join(directory, "concurrent-request.bin"), "preserved", {
+        flag: "wx",
+      });
+      return actual.rmdir(target);
+    });
+    const input = submission();
+    input.documents[1]!.base64 = "invalid!";
+    await expect(service.submit(USER_ID, caseId, input, NOW)).rejects.toThrow(
+      "KYC_DOCUMENT_ENCODING_INVALID",
+    );
+    expect(filesystem.rmdir).toHaveBeenCalledTimes(1);
+    expect(await readdir(directory)).toEqual(["concurrent-request.bin"]);
+    expect(await readFile(path.join(directory, "concurrent-request.bin"), "utf8")).toBe(
+      "preserved",
+    );
+    await expectNoRecords(caseId);
   });
 });

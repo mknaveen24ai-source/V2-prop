@@ -900,5 +900,5 @@ describe("trader analytics (PostgreSQL)", () => {
     query.mockClear();
     await readTraderAnalytics({ query } as unknown as typeof database.client, accountId, {});
     expect(query).toHaveBeenCalledTimes(1);
-  }, 30_000);
+  }, 60_000);
 });

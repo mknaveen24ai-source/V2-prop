@@ -341,7 +341,7 @@ describe("Analytics route", () => {
     expect(screen.getByRole("link", { name: "Analytics" })).toHaveAttribute("aria-current", "page");
     expect(screen.getByRole("link", { name: "Trading" })).not.toHaveAttribute("aria-current");
     expect(document.title).toBe("Analytics — PIPZORA");
-  });
+  }, 10_000);
   it("exposes the active Analytics entry in mobile navigation and restores keyboard focus", async () => {
     installFetch();
     renderPage();

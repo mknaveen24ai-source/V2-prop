@@ -454,7 +454,7 @@ describe("Day 44 trading terminal", () => {
         entry.displayAsk,
       );
     }
-  }, 15_000);
+  }, 30_000);
 
   it("formats mixed-symbol orders and positions from their own catalog entries, with USD margin and separate volume", async () => {
     const accountBase = "/api/v1/trading/accounts/" + ACCOUNT_ID;

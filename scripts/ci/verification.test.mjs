@@ -191,7 +191,7 @@ test("full fixture inventory succeeds; invalid or incomplete artifacts fail clos
           else process.env.GITHUB_STEP_SUMMARY = previousSummaryPath;
         }
         assert.equal(summary.units, 2020);
-        assert.equal(summary.integration, 884);
+        assert.equal(summary.integration, 912);
         assert.equal(Object.keys(summary.shards).length, 21);
       } else {
         if (typeof mutation === "function") mutation(directory);

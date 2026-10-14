@@ -1,7 +1,10 @@
 import { createCipheriv, createDecipheriv, createHash, randomBytes, randomUUID } from "node:crypto";
-import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { constants } from "node:fs";
+import { lstat, mkdir, open, readFile, rmdir, unlink } from "node:fs/promises";
 import path from "node:path";
+import { Logger } from "@nestjs/common";
 import { withTransaction, type DatabaseClient, type QueryResultRow } from "@propfirm/database";
+import { z } from "zod";
 import {
   assertCompleteKycEvidence,
   validateKycReviewEvidence,
@@ -11,6 +14,22 @@ import { DrizzleUniversalFundedService } from "../../funded/infrastructure/index
 
 const MAX_DOCUMENT_BYTES = 10 * 1024 * 1024;
 const ACCESS_TTL_MILLISECONDS = 5 * 60_000;
+const caseIdSchema = z.string().uuid();
+
+function filesystemCode(error: unknown): string | undefined {
+  return error instanceof Error && "code" in error && typeof error.code === "string"
+    ? error.code
+    : undefined;
+}
+
+function assertSubmissionAllowed(kycCase: KycCaseRow | undefined, userId: string): void {
+  if (kycCase === undefined || kycCase.user_id !== userId) {
+    throw new Error("KYC_CASE_NOT_AVAILABLE");
+  }
+  if (kycCase.status !== "REQUIRED" && kycCase.status !== "RESUBMISSION_REQUIRED") {
+    throw new Error("KYC_SUBMISSION_NOT_ALLOWED");
+  }
+}
 
 interface KycCaseRow extends QueryResultRow {
   readonly id: string;
@@ -138,6 +157,7 @@ export interface KycSubmissionInput {
 }
 
 export class DrizzleKycService {
+  readonly #logger = new Logger(DrizzleKycService.name);
   constructor(private readonly database: DatabaseClient) {}
 
   async traderStatus(userId: string) {
@@ -175,6 +195,12 @@ export class DrizzleKycService {
   }
 
   async submit(userId: string, caseId: string, input: KycSubmissionInput, submittedAt: Date) {
+    if (!caseIdSchema.safeParse(caseId).success) throw new Error("KYC_CASE_NOT_AVAILABLE");
+    const precheck = await this.database.query<KycCaseRow>(
+      "SELECT id,user_id,status FROM kyc_cases WHERE id=$1",
+      [caseId],
+    );
+    assertSubmissionAllowed(precheck.rows[0], userId);
     const kinds = input.documents.map((document) => document.kind);
     if (new Set(kinds).size !== 3 || input.documents.length !== 3) {
       throw new Error("KYC_DOCUMENT_SET_INVALID");
@@ -191,7 +217,10 @@ export class DrizzleKycService {
     assertCompleteKycEvidence(evidence);
     const root = storageRoot();
     const caseDirectory = path.join(root, caseId);
-    await mkdir(caseDirectory, { recursive: true, mode: 0o700 });
+    let createdDirectory: { dev: number; ino: number } | undefined;
+    const ownedFiles: Array<{ ref: string; absolutePath: string }> = [];
+    let commitPossible = false;
+    let operationError: unknown;
     const staged: Array<{
       readonly id: string;
       readonly kind: KycDocumentKind;
@@ -201,36 +230,66 @@ export class DrizzleKycService {
       readonly absolutePath: string;
       readonly checksum: string;
     }> = [];
-    for (const document of input.documents) {
-      const bytes = decodeDocument(document);
-      const id = randomUUID();
-      const ref = `${caseId}/${id}.bin`;
-      const absolutePath = path.join(root, ref);
-      await writeFile(absolutePath, bytes, { mode: 0o600, flag: "wx" });
-      staged.push({
-        id,
-        kind: document.kind,
-        contentType: document.contentType,
-        bytes,
-        ref,
-        absolutePath,
-        checksum: createHash("sha256").update(bytes).digest("hex"),
-      });
-    }
     try {
-      return await withTransaction(this.database.pool, async (transaction) => {
+      await mkdir(root, { recursive: true, mode: 0o700 });
+      let directoryCreated = false;
+      try {
+        await mkdir(caseDirectory, { mode: 0o700 });
+        directoryCreated = true;
+      } catch (error: unknown) {
+        if (filesystemCode(error) !== "EEXIST") throw error;
+      }
+      const directory = await lstat(caseDirectory);
+      if (!directory.isDirectory() || directory.isSymbolicLink()) {
+        throw new Error("KYC_STORAGE_REFERENCE_INVALID");
+      }
+      if (directoryCreated) createdDirectory = { dev: directory.dev, ino: directory.ino };
+      for (const document of input.documents) {
+        const bytes = decodeDocument(document);
+        const id = randomUUID();
+        const ref = `${caseId}/${id}.bin`;
+        const absolutePath = path.join(root, ref);
+        const file = await open(
+          absolutePath,
+          constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW,
+          0o600,
+        );
+        // Exclusive creation proves ownership before any potentially partial write.
+        ownedFiles.push({ ref, absolutePath });
+        try {
+          await file.writeFile(bytes);
+        } catch (error: unknown) {
+          try {
+            await file.close();
+          } catch {
+            this.#logger.error("KYC staging file close failed; reconciliation required");
+          }
+          throw error;
+        }
+        await file.close();
+        staged.push({
+          id,
+          kind: document.kind,
+          contentType: document.contentType,
+          bytes,
+          ref,
+          absolutePath,
+          checksum: createHash("sha256").update(bytes).digest("hex"),
+        });
+      }
+      const client = await this.database.pool.connect();
+      let discardConnection = false;
+      try {
+        await client.query("BEGIN");
+        const transaction: Pick<DatabaseClient, "query"> = {
+          query: (text, parameters) => client.query(text, [...parameters]),
+        };
         const selected = await transaction.query<KycCaseRow>(
           `SELECT id,user_id,status,source_challenge_id,created_at,submitted_at,reviewed_at,version
              FROM kyc_cases WHERE id=$1 FOR UPDATE`,
           [caseId],
         );
-        const kycCase = selected.rows[0];
-        if (kycCase === undefined || kycCase.user_id !== userId) {
-          throw new Error("KYC_CASE_NOT_AVAILABLE");
-        }
-        if (kycCase.status !== "REQUIRED" && kycCase.status !== "RESUBMISSION_REQUIRED") {
-          throw new Error("KYC_SUBMISSION_NOT_ALLOWED");
-        }
+        assertSubmissionAllowed(selected.rows[0], userId);
         const numberResult = await transaction.query<
           { submission_number: number } & QueryResultRow
         >(
@@ -295,11 +354,89 @@ export class DrizzleKycService {
             submittedAt,
           ],
         );
-        return Object.freeze({ caseId, submissionNumber, status: "SUBMITTED" as const });
-      });
+        const result = Object.freeze({ caseId, submissionNumber, status: "SUBMITTED" as const });
+        // A COMMIT rejection cannot prove rollback, even if ROLLBACK succeeds.
+        commitPossible = true;
+        await client.query("COMMIT");
+        return result;
+      } catch (error: unknown) {
+        operationError = error;
+        try {
+          await client.query("ROLLBACK");
+        } catch {
+          // Never return a possibly live failed transaction to the shared pool.
+          discardConnection = true;
+          this.#logger.error("KYC transaction rollback failed; connection discarded");
+        }
+        throw error;
+      } finally {
+        client.release(
+          discardConnection ? new Error("KYC_TRANSACTION_CONNECTION_UNSAFE") : undefined,
+        );
+      }
     } catch (error: unknown) {
-      await Promise.all(staged.map((document) => rm(document.absolutePath, { force: true })));
-      throw error;
+      let uncommitted = ownedFiles;
+      if (commitPossible && ownedFiles.length > 0) {
+        try {
+          const committedRefs = await withTransaction(
+            this.database.pool,
+            async (transaction) => {
+              // A plain SELECT could miss an in-flight COMMIT. This lock waits for
+              // the submitting transaction to finish before reading its references.
+              const locked = await transaction.query(
+                "SELECT id FROM kyc_cases WHERE id=$1 FOR UPDATE",
+                [caseId],
+              );
+              if (locked.rowCount !== 1) throw new Error("KYC_RECONCILIATION_CASE_UNAVAILABLE");
+              const references = await transaction.query<
+                { storage_object_ref: string } & QueryResultRow
+              >(
+                "SELECT storage_object_ref FROM kyc_documents WHERE storage_object_ref=ANY($1::text[])",
+                [ownedFiles.map((document) => document.ref)],
+              );
+              return new Set(references.rows.map((document) => document.storage_object_ref));
+            },
+            { lockTimeoutMilliseconds: 5_000, statementTimeoutMilliseconds: 5_000 },
+          );
+          uncommitted = ownedFiles.filter((document) => !committedRefs.has(document.ref));
+        } catch {
+          uncommitted = [];
+          this.#logger.error({
+            message: "KYC commit outcome unavailable; retained files require reconciliation",
+            retainedFileCount: ownedFiles.length,
+          });
+        }
+      }
+      const cleanup = await Promise.allSettled(
+        uncommitted.map(async (document) => {
+          try {
+            await unlink(document.absolutePath);
+          } catch (cleanupError: unknown) {
+            if (filesystemCode(cleanupError) !== "ENOENT") throw cleanupError;
+          }
+        }),
+      );
+      const failedFileCount = cleanup.filter((result) => result.status === "rejected").length;
+      if (failedFileCount > 0) {
+        this.#logger.error({
+          message: "KYC staged file cleanup failed; reconciliation required",
+          failedFileCount,
+        });
+      }
+      if (createdDirectory !== undefined) {
+        try {
+          const directory = await lstat(caseDirectory);
+          if (directory.dev === createdDirectory.dev && directory.ino === createdDirectory.ino) {
+            // Non-recursive removal is safe when another request has populated it.
+            await rmdir(caseDirectory);
+          }
+        } catch (cleanupError: unknown) {
+          if (!["ENOENT", "ENOTEMPTY", "EEXIST"].includes(filesystemCode(cleanupError) ?? "")) {
+            this.#logger.error("KYC empty directory cleanup failed; reconciliation required");
+          }
+        }
+      }
+      throw operationError ?? error;
     }
   }
 

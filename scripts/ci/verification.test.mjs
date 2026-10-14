@@ -197,7 +197,16 @@ test("full fixture inventory succeeds; invalid or incomplete artifacts fail clos
 });
 
 test("validate requires every dependency and rejects failed, skipped or cancelled jobs", () => {
-  const names = ["quality", "build", "lint", "typecheck", "unit", "integration", "reports"];
+  const names = [
+    "quality",
+    "prerequisites",
+    "build",
+    "lint",
+    "typecheck",
+    "unit",
+    "integration",
+    "reports",
+  ];
   const success = Object.fromEntries(names.map((name) => [name, { result: "success" }]));
   checkNeeds(success);
   for (const name of names) {

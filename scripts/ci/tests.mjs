@@ -175,7 +175,7 @@ export async function run(group, directory) {
     };
     const recordPath = resolve(directory, `${key}.record.json`);
     writeJson(recordPath, record);
-    // Prerequisites are built once by the build job and validated before this wrapper runs.
+    // Prerequisites are built once and validated before this wrapper runs.
     // The package's exact Vitest script body, flags, filters and config are retained.
     execute(
       `${script}${shardFlag} --reporter=verbose --reporter=json --includeTaskLocation --outputFile.json=${quote(reportPath)}`,
@@ -263,7 +263,16 @@ export function aggregate(directory, expectedIdentity = identity()) {
 }
 
 export function checkNeeds(needs) {
-  const expected = ["quality", "build", "lint", "typecheck", "unit", "integration", "reports"];
+  const expected = [
+    "quality",
+    "prerequisites",
+    "build",
+    "lint",
+    "typecheck",
+    "unit",
+    "integration",
+    "reports",
+  ];
   assert.deepEqual(Object.keys(needs).sort(), expected.sort(), "Missing mandatory dependency");
   for (const [name, job] of Object.entries(needs))
     assert.equal(job.result, "success", `Mandatory job ${name}: ${job.result}`);

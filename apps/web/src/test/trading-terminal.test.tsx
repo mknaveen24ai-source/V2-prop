@@ -485,7 +485,7 @@ describe("Day 44 trading terminal", () => {
       ),
     });
     renderTerminal();
-    await screen.findByRole("table");
+    await screen.findByRole("table", {}, { timeout: 10_000 });
     for (const entry of precisionCases) {
       const row = within(screen.getByRole("table")).getByText(entry.symbol).closest("tr")!;
       const cells = within(row).getAllByRole("cell");

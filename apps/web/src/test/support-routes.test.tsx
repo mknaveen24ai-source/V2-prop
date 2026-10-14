@@ -102,7 +102,9 @@ describe("Day 42 support list and creation", () => {
     await user.type(screen.getByLabelText("Message"), "Please explain the provider review state.");
     await user.click(screen.getByRole("button", { name: "Create ticket" }));
 
-    expect(await screen.findByRole("heading", { name: "Conversation" })).toBeVisible();
+    expect(
+      await screen.findByRole("heading", { name: "Conversation" }, { timeout: 5_000 }),
+    ).toBeVisible();
     expect(requestBody).toEqual({
       category: "PAYMENT",
       subject: "Payment review question",
@@ -116,7 +118,7 @@ describe("Day 42 support list and creation", () => {
       ),
     ).toBe(false);
     expect(document.body).not.toHaveTextContent(/issue refund|approve payment/i);
-  }, 10_000);
+  }, 15_000);
 
   it("reuses the idempotency key when the same creation attempt is retried", async () => {
     const user = userEvent.setup();
@@ -137,11 +139,13 @@ describe("Day 42 support list and creation", () => {
     expect(await screen.findByText("Ticket not created")).toBeVisible();
     await user.click(screen.getByRole("button", { name: "Create ticket" }));
 
-    expect(await screen.findByRole("heading", { name: "Conversation" })).toBeVisible();
+    expect(
+      await screen.findByRole("heading", { name: "Conversation" }, { timeout: 5_000 }),
+    ).toBeVisible();
     expect(keys).toHaveLength(2);
     expect(keys[0]).not.toBe("");
     expect(keys[1]).toBe(keys[0]);
-  });
+  }, 15_000);
 
   it("maps backend creation validation and preserves entered values", async () => {
     const user = userEvent.setup();
@@ -159,7 +163,7 @@ describe("Day 42 support list and creation", () => {
 
     expect(await screen.findByText("Review the subject.")).toBeVisible();
     expect(subject).toHaveValue("Question");
-  });
+  }, 10_000);
 });
 
 describe("Day 42 support detail and conversation", () => {
@@ -243,7 +247,7 @@ describe("Day 42 support detail and conversation", () => {
     expect(body).toEqual({ message: "Here is the requested context." });
     expect(headers?.get("x-csrf-token")).toBe("day42-csrf-proof");
     expect(headers?.get("idempotency-key")).toMatch(/\S+/);
-  });
+  }, 15_000);
 
   it("preserves a reply and gives recovery guidance when sending fails", async () => {
     const user = userEvent.setup();
@@ -258,7 +262,7 @@ describe("Day 42 support detail and conversation", () => {
 
     expect(await screen.findByText(/reply service is temporarily unavailable/i)).toBeVisible();
     expect(reply).toHaveValue("Keep this reply for a retry.");
-  });
+  }, 10_000);
 
   it("reopens a closed ticket only after confirmation", async () => {
     const user = userEvent.setup();

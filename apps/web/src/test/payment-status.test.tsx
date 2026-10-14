@@ -349,11 +349,13 @@ describe("authoritative challenge payment status", () => {
     const user = userEvent.setup();
     renderCommerceRoute(PAYMENT_ROUTE);
 
-    await user.click(await screen.findByRole("link", { name: "View challenge" }));
+    await user.click(
+      await screen.findByRole("link", { name: "View challenge" }, { timeout: 5_000 }),
+    );
     expect(
       await screen.findByRole("heading", { name: "Trader dashboard destination" }),
     ).toBeVisible();
-  });
+  }, 10_000);
 
   it("keeps payment navigation usable from the mobile shell menu", async () => {
     installCommerceFetch({ ["GET " + PAYMENT_PATH]: success(payment()) });

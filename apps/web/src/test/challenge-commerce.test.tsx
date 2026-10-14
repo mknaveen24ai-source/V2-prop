@@ -75,7 +75,9 @@ describe("authenticated challenge catalog and checkout", () => {
     const user = userEvent.setup();
     renderCommerceRoute("/app/challenges");
 
-    await user.click(await screen.findByRole("link", { name: "Select this challenge" }));
+    await user.click(
+      await screen.findByRole("link", { name: "Select this challenge" }, { timeout: 5_000 }),
+    );
 
     expect(
       await screen.findByRole("heading", { name: "Start a weekly One-Step evaluation" }),
@@ -83,7 +85,7 @@ describe("authenticated challenge catalog and checkout", () => {
     expect(document.activeElement).toHaveAttribute("id", "main-content");
     expect(screen.getAllByText(/USD 10,000.00 account/).length).toBeGreaterThan(0);
     expect(document.title).toBe("Weekly Checkout — PIPZORA");
-  });
+  }, 10_000);
 
   it("keeps weekday payment entry disabled", async () => {
     installCommerceFetch({

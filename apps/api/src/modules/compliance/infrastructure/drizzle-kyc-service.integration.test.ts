@@ -516,27 +516,29 @@ describe("Days 51-52 private manual KYC runtime", () => {
 
   it("AC-08 serializes competing submissions and the loser cannot delete winning documents", async () => {
     const caseId = await newCase();
-    const actual = await realFilesystem();
-    let writes = 0;
+    let arrivals = 0;
     let unblock!: () => void;
     const bothStaged = new Promise<void>((resolve) => {
       unblock = resolve;
     });
-    vi.mocked(filesystem.open).mockImplementation(async (...args) => {
-      const handle = await actual.open(...args);
-      const write = handle.writeFile.bind(handle);
-      vi.spyOn(handle, "writeFile").mockImplementationOnce(async (...writeArgs) => {
-        await write(...writeArgs);
-        if (++writes === 6) unblock();
-        if (writes >= 5) await bothStaged;
-      });
-      return handle;
+    transactionPool = Object.create(database.client.pool) as typeof database.client.pool;
+    Object.defineProperty(transactionPool, "connect", {
+      value: transactionConnect,
+      configurable: true,
+    });
+    service = new DrizzleKycService({ ...database.client, pool: transactionPool });
+    transactionConnect.mockImplementation(async () => {
+      // submit acquires its transaction connection only after all three files are staged.
+      if (++arrivals === 2) unblock();
+      await bothStaged;
+      return database.client.pool.connect();
     });
     const outcomes = await Promise.allSettled([
       service.submit(USER_ID, caseId, submission(), NOW),
       service.submit(USER_ID, caseId, submission(), NOW),
     ]);
-    expect(writes).toBe(6);
+    expect(arrivals).toBe(2);
+    expect(transactionConnect).toHaveBeenCalledTimes(2);
     expect(outcomes.filter((result) => result.status === "fulfilled")).toHaveLength(1);
     const rejected = outcomes.find((result) => result.status === "rejected");
     expect(rejected).toMatchObject({

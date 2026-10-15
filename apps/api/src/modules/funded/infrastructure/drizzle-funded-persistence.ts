@@ -381,7 +381,7 @@ async function validateActivationReplay(
     );
   }
   assertFundedRuleSnapshot(instance.rule_snapshot, account.mode, account.original_funded_size);
-  let riskReference = account.original_funded_size;
+  const riskReference = account.original_funded_size;
   let expectedScalingRows = 0;
   if (account.mode === "SCALING") {
     const progressResult = await transaction.query<ScalingProgressRow>(
@@ -401,7 +401,6 @@ async function validateActivationReplay(
         "Activated Funded scaling progress is incompatible",
       );
     }
-    riskReference = progress.current_baseline;
     expectedScalingRows = 1;
   }
   const drawdownCount = await countRows(
@@ -708,6 +707,12 @@ async function activateFundedAccountInTransaction(
     );
   }
 
+  if (!sameDecimal(account.current_funded_size, account.original_funded_size)) {
+    throw fundedError(
+      "FUNDED_ORIGINAL_PRINCIPAL_UNPROVEN",
+      "Initial funded balance must equal original principal",
+    );
+  }
   const plan = input.plan({
     mode,
     currentFundedSize: account.current_funded_size,
@@ -1066,27 +1071,21 @@ async function submitScalingReviewInTransaction(
         WHERE id = $1 AND status IN ('SCALING_REVIEW', 'HELD')`,
       [account.id, transition.nextSize, input.decidedAt],
     );
-    const drawdownUpdate = await transaction.query(
-      `UPDATE drawdown_states
-          SET reference_balance = $2,
-              current_floor = $3,
-              updated_at = $4,
-              version = version + 1
-        WHERE trading_account_id = $1
-          AND drawdown_type = 'STATIC'
-          AND highest_balance IS NULL`,
+    // Scaling changes commercial size and generation targets, never the original
+    // funded risk principal. Validate the permanent floor under the held account lock.
+    const drawdown = await transaction.query(
+      `SELECT trading_account_id FROM drawdown_states
+        WHERE trading_account_id = $1 AND drawdown_type = 'STATIC'
+          AND highest_balance IS NULL AND reference_balance = $2
+          AND current_floor = $3 AND rule_percent = $4`,
       [
         activeInstance.trading_account_id,
-        transition.nextBaseline,
-        transition.nextStaticFloor,
-        input.decidedAt,
+        account.original_funded_size,
+        fundedStaticFloor(account.original_funded_size),
+        FUNDED_STATIC_DRAWDOWN_PCT,
       ],
     );
-    if (
-      progressUpdate.rowCount !== 1 ||
-      accountUpdate.rowCount !== 1 ||
-      drawdownUpdate.rowCount !== 1
-    ) {
+    if (progressUpdate.rowCount !== 1 || accountUpdate.rowCount !== 1 || drawdown.rowCount !== 1) {
       throw fundedError("SCALING_REVIEW_CONFLICT", "Scaling APPROVE state changed");
     }
   } else if (input.decision === "REJECT_CONTINUE") {

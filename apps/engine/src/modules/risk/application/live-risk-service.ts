@@ -258,18 +258,18 @@ export class LiveRiskService {
       if (drawdown === null || drawdown.drawdownType !== "STATIC") {
         throw new Error(`Funded static risk state is unavailable for account ${currentAccount.id}`);
       }
-      const fundedSnapshot = currentAccount.ruleSnapshot as Record<string, unknown>;
-      const dailyEnabled = fundedSnapshot["dailyLossPercent"] === "2.00000000";
-      const daily = currentAccount.dailyRiskState;
-      if (dailyEnabled && daily === null) throw new Error("Funded daily risk state is unavailable");
-      const staticBreached = decimalFromString(snapshot.equity).lessThanOrEqualTo(
-        drawdown.currentFloor,
-      );
-      const dailyBreached =
-        dailyEnabled &&
-        daily !== null &&
-        decimalFromString(snapshot.equity).lessThanOrEqualTo(daily.dailyFloor);
-      if (staticBreached || dailyBreached) {
+      const staticFloor = riskFloor(currentAccount.startingBalance, "2");
+      if (
+        drawdown.referenceBalance === null ||
+        !decimalFromString(drawdown.referenceBalance).equals(currentAccount.startingBalance) ||
+        !decimalFromString(drawdown.currentFloor).equals(staticFloor) ||
+        !decimalFromString(drawdown.rulePercent).equals("2")
+      ) {
+        throw new Error(
+          `Funded immutable static floor is inconsistent for account ${currentAccount.id}`,
+        );
+      }
+      if (decimalFromString(snapshot.equity).lessThanOrEqualTo(staticFloor)) {
         if (this.dependencies.fundedBreachClaim === undefined) {
           throw new Error("Funded static breach persistence is unavailable");
         }
@@ -283,10 +283,7 @@ export class LiveRiskService {
           ruleSnapshotVersion: currentAccount.ruleSnapshotVersion,
           observedEquity: snapshot.equity,
           staticFloor: drawdown.currentFloor,
-          ruleType: staticBreached ? "FUNDED_STATIC_MAX_LOSS" : "FUNDED_DAILY_LOSS",
-          ...(dailyEnabled && daily !== null
-            ? { dailyFloor: daily.dailyFloor, dailyReference: daily.dailyReference }
-            : {}),
+          ruleType: "FUNDED_STATIC_MAX_LOSS",
           previousEquity,
           evaluationTimestamp: evaluatedAt,
           quoteTimestamp,
@@ -453,7 +450,7 @@ export class LiveRiskService {
     account: HydratedTradingAccount,
     instant: Date,
   ): Promise<HydratedTradingAccount> {
-    if (account.status !== "ACTIVE") return account;
+    if (account.status !== "ACTIVE" || account.purpose === "FUNDED") return account;
     if (account.purpose === "COMPETITION") {
       const daily = account.dailyRiskState;
       if (daily === null) {

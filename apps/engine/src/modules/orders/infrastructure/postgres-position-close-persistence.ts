@@ -410,6 +410,19 @@ export class PostgresPositionClosePersistence {
             reason,
           ],
         );
+        // Terminal snapshots become settled authority after genuine execution.
+        // They commit atomically with its accounting events below. Until flat,
+        // keep exposure restricted for the next quote/recovery pass.
+        if (account.purpose === "FUNDED" && account.status === "BREACH_PROCESSING") {
+          await transaction.query(
+            `UPDATE trading_accounts SET equity_snapshot=balance,
+                    floating_pnl_snapshot=0,used_margin_snapshot=0
+              WHERE id=$1 AND NOT EXISTS
+                (SELECT 1 FROM positions WHERE trading_account_id=$1
+                  AND (status IN ('OPEN','CLOSING') OR open_volume<>0))`,
+            [input.accountId],
+          );
+        }
         const terminalChallengeLiquidation =
           account.purpose === "CHALLENGE" &&
           account.status === "BREACH_PROCESSING" &&
@@ -417,7 +430,7 @@ export class PostgresPositionClosePersistence {
         if (account.purpose === "CHALLENGE" && !terminalChallengeLiquidation) {
           await this.challengeMetrics.applyInTransaction(transaction, input.executionId);
         }
-        if (account.purpose === "FUNDED" && remaining.equals(0)) {
+        if (account.purpose === "FUNDED" && account.status === "ACTIVE" && remaining.equals(0)) {
           await transaction.query(
             `UPDATE funded_accounts funded
                 SET last_closed_trade_at=$2,

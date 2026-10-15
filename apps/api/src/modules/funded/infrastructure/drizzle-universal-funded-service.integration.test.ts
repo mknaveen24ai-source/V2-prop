@@ -175,7 +175,7 @@ describe("Days 53-54 Universal Funded runtime", () => {
     );
     expect(count.rows[0]?.count).toBe(1);
   });
-  it("activates a new one-step source with daily 2% UTC risk, static 2%, and no funded target", async () => {
+  it("activates a new one-step source with only permanent static 2% and no funded target", async () => {
     await database.client.query(
       "UPDATE platform_limits SET max_funded_accounts_per_user=10 WHERE id=1",
       [],
@@ -203,24 +203,22 @@ describe("Days 53-54 Universal Funded runtime", () => {
     const funded = await service.ensureForApprovedChallenge(challengeId, NOW);
     const state = await database.client.query<{
       rule_snapshot: Record<string, unknown>;
-      daily_floor: string;
+      daily_count: number;
       current_floor: string;
-      broker_trading_day: string;
     }>(
-      `SELECT trading.rule_snapshot,daily.daily_floor,drawdown.current_floor,daily.broker_trading_day::text FROM trading_accounts trading JOIN daily_risk_states daily ON daily.trading_account_id=trading.id JOIN drawdown_states drawdown ON drawdown.trading_account_id=trading.id WHERE trading.id=$1`,
+      `SELECT trading.rule_snapshot,drawdown.current_floor,(SELECT count(*)::int FROM daily_risk_states WHERE trading_account_id=trading.id) AS daily_count FROM trading_accounts trading JOIN drawdown_states drawdown ON drawdown.trading_account_id=trading.id WHERE trading.id=$1`,
       [funded.tradingAccountId],
     );
     expect(state.rows[0]).toMatchObject({
-      daily_floor: "4900.00000000",
+      daily_count: 0,
       current_floor: "4900.00000000",
-      broker_trading_day: "2026-09-21",
       rule_snapshot: {
-        dailyLossPercent: "2.00000000",
-        brokerTimeZone: "UTC",
+        dailyLossRule: null,
         profitTarget: null,
         consistencyRule: null,
         trailingLossRule: null,
       },
     });
+    expect(state.rows[0]?.rule_snapshot).not.toHaveProperty("dailyLossPercent");
   });
 });

@@ -160,7 +160,7 @@ describe("Funded internal application primitives", () => {
       schemaVersion: 1,
       fundedMode: "SCALING",
       staticDrawdownPct: "2.00000000",
-      staticDrawdownReference: "CURRENT_APPROVED_SCALING_BASELINE",
+      staticDrawdownReference: "ORIGINAL_FUNDED_STARTING_BALANCE",
       staticDrawdownFloor: "98000.00000000",
       currentScaleLevel: 0,
       targetProfitPct: "2.00000000",

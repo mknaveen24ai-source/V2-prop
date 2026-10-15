@@ -116,7 +116,7 @@ export class CompetitionWorker {
   constructor(
     private readonly database: DatabaseClient,
     private readonly rewards: CompetitionRewardApiClient,
-    private readonly instanceId = `competition-worker-${process.pid.toString()}`,
+    private readonly instanceId = `competition-worker-${randomUUID()}`,
     private readonly intervalMilliseconds = 1_000,
   ) {}
 
@@ -294,7 +294,7 @@ export class CompetitionWorker {
     const terminal = operation.attempt_count >= 20;
     const code = errorCode(error);
     await withTransaction(this.database.pool, async (transaction) => {
-      await transaction.query(
+      const updated = await transaction.query(
         `UPDATE competition_operations
             SET status=$2,last_error_code=$3,available_at=$4,locked_by=NULL,locked_at=NULL,
                 completed_at=CASE WHEN $2='FINAL_FAILURE' THEN $5::timestamptz ELSE NULL END
@@ -310,7 +310,7 @@ export class CompetitionWorker {
           this.instanceId,
         ],
       );
-      if (terminal) {
+      if (updated.rowCount === 1 && terminal) {
         await transaction.query(
           `INSERT INTO competition_reconciliation_issues
              (id,competition_id,entry_id,deduplication_key,issue_code,severity,evidence,status,detected_at)

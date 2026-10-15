@@ -42,6 +42,7 @@ export interface TraderRealtimeStateSourcePort {
 
 export interface TraderRealtimeRuntimePort {
   status(): Readonly<{ ready: boolean; realtimeReady: boolean }>;
+  isAccountQuarantined?(accountId: string): boolean;
   readonly hotState: Readonly<{
     getAccount(accountId: string): HydratedTradingAccount | undefined;
     accountIdsForUser(userId: string): readonly string[];

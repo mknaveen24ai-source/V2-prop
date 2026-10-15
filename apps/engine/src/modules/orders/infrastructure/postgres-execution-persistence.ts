@@ -40,6 +40,7 @@ interface OrderRow extends QueryResultRow {
 }
 
 interface AccountRow extends QueryResultRow {
+  readonly balance: string;
   readonly status: string;
   readonly purpose: string;
   readonly rule_snapshot_version: number;
@@ -198,7 +199,7 @@ export class PostgresExecutionPersistence implements OpeningExecutionPersistence
         // Account -> order. READ COMMITTED sees preceding fills after waiting for the account lock.
         await transaction.query("SET TRANSACTION ISOLATION LEVEL READ COMMITTED", []);
         const selectedAccount = await transaction.query<AccountRow>(
-          `SELECT status, purpose, rule_snapshot_version, starting_balance
+          `SELECT status, purpose, rule_snapshot_version, starting_balance, balance
              FROM trading_accounts
             WHERE id = $1
             FOR UPDATE`,
@@ -247,6 +248,14 @@ export class PostgresExecutionPersistence implements OpeningExecutionPersistence
 
         if (account === undefined || account.status !== "ACTIVE") {
           return Object.freeze({ outcome: "ACCOUNT_INACTIVE" as const });
+        }
+        if (
+          input.expectedBalance !== undefined &&
+          !decimalFromString(account.balance).equals(input.expectedBalance)
+        ) {
+          throw new OrderPersistenceFailure(
+            "Account balance changed; rehydrate risk authority before retrying execution",
+          );
         }
 
         if (

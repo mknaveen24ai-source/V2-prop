@@ -8,6 +8,9 @@ export type EngineReconciliationIssueCode =
   | "DAILY_RISK_RECOVERY_REQUIRED"
   | "DAILY_RISK_HISTORY_UNPROVEN"
   | "DRAWDOWN_STATE_MISSING"
+  | "FUNDED_STATIC_STATE_INVALID"
+  | "FUNDED_ORIGINAL_PRINCIPAL_UNPROVEN"
+  | "FUNDED_STATIC_BREACH_RECONCILIATION_REQUIRED"
   | "POSITION_STATE_INVALID"
   | "POSITION_REQUIRED_MARGIN_MISSING"
   | "RISK_RULE_VERSION_MISMATCH";
@@ -33,7 +36,7 @@ export function reconcileDailyRiskTradingDay(
   const latestTradingDay = account.dailyRiskState?.brokerTradingDay ?? null;
   // Competition keeps its own risk-calendar/reference rules, but shares the
   // physical balance/exposure fence. It cannot bypass unresolved day authority.
-  if (latestTradingDay === requiredTradingDay || account.purpose === "COMPETITION") {
+  if (latestTradingDay === requiredTradingDay || account.purpose !== "CHALLENGE") {
     const authority = account.dailyRiskAuthority;
     if (
       authority?.status === "OPEN" &&
@@ -69,6 +72,14 @@ function reconcileAccount(
   requiredTradingDay?: string,
 ): EngineReconciliationIssue[] {
   const issues: EngineReconciliationIssue[] = [];
+  if (
+    account.purpose === "FUNDED" &&
+    account.fundedOriginalStartingBalance !== undefined &&
+    (account.fundedOriginalStartingBalance === null ||
+      !decimalFromString(account.fundedOriginalStartingBalance).equals(account.startingBalance))
+  ) {
+    issues.push({ code: "FUNDED_ORIGINAL_PRINCIPAL_UNPROVEN", tradingAccountId: account.id });
+  }
   const expectedEquity = decimalFromString(account.balance).plus(
     decimalFromString(account.floatingPnlSnapshot),
   );
@@ -78,17 +89,50 @@ function reconcileAccount(
       tradingAccountId: account.id,
     });
   }
-  if (account.dailyRiskState === null) {
+  if (account.purpose !== "FUNDED" && account.dailyRiskState === null) {
     issues.push({ code: "DAILY_RISK_STATE_MISSING", tradingAccountId: account.id });
-  } else if (account.dailyRiskState.ruleSnapshotVersion !== account.ruleSnapshotVersion) {
+  } else if (
+    account.purpose !== "FUNDED" &&
+    account.dailyRiskState !== null &&
+    account.dailyRiskState.ruleSnapshotVersion !== account.ruleSnapshotVersion
+  ) {
     issues.push({ code: "RISK_RULE_VERSION_MISMATCH", tradingAccountId: account.id });
   }
-  if (requiredTradingDay !== undefined && account.dailyRiskState !== null) {
+  if (
+    requiredTradingDay !== undefined &&
+    (account.dailyRiskState !== null || account.purpose === "FUNDED")
+  ) {
     const dailyIssue = reconcileDailyRiskTradingDay(account, requiredTradingDay);
     if (dailyIssue !== null) issues.push(dailyIssue);
   }
   if (account.drawdownState === null) {
     issues.push({ code: "DRAWDOWN_STATE_MISSING", tradingAccountId: account.id });
+  } else if (
+    account.purpose === "FUNDED" &&
+    (account.drawdownState.drawdownType !== "STATIC" ||
+      account.drawdownState.referenceBalance === null ||
+      !decimalFromString(account.drawdownState.referenceBalance).equals(account.startingBalance) ||
+      !decimalFromString(account.drawdownState.rulePercent).equals("2") ||
+      !decimalFromString(account.drawdownState.currentFloor).equals(
+        decimalFromString(account.startingBalance).times("0.98"),
+      ))
+  ) {
+    issues.push({ code: "FUNDED_STATIC_STATE_INVALID", tradingAccountId: account.id });
+  }
+  if (
+    account.purpose === "FUNDED" &&
+    account.status === "ACTIVE" &&
+    (decimalFromString(account.balance).lessThanOrEqualTo(
+      decimalFromString(account.startingBalance).times("0.98"),
+    ) ||
+      decimalFromString(account.equitySnapshot).lessThanOrEqualTo(
+        decimalFromString(account.startingBalance).times("0.98"),
+      ))
+  ) {
+    issues.push({
+      code: "FUNDED_STATIC_BREACH_RECONCILIATION_REQUIRED",
+      tradingAccountId: account.id,
+    });
   }
   if (account.status === "BREACH_PROCESSING") {
     issues.push({ code: "BREACH_RECOVERY_REQUIRED", tradingAccountId: account.id });

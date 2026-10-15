@@ -34,98 +34,27 @@ function record(row: ExistingRow): FundedStaticBreachRecord {
   });
 }
 
-/** Funded daily and static risk share the existing Engine liquidation/recovery workflow. */
+/** Static loss and durable inactivity claims share Engine liquidation/recovery. */
 export class DrizzleFundedStaticRiskPersistence implements FundedStaticBreachPort {
   constructor(private readonly database: DatabaseClient) {}
-
-  rollover(input: Parameters<NonNullable<FundedStaticBreachPort["rollover"]>>[0]) {
-    return withTransaction(this.database.pool, async (transaction) => {
-      const authority = await transaction.query<
-        {
-          status: string;
-          rule_snapshot_version: number;
-          rule_snapshot: Record<string, unknown>;
-        } & QueryResultRow
-      >(
-        `SELECT status,rule_snapshot_version,rule_snapshot FROM trading_accounts WHERE id=$1 AND purpose='FUNDED' FOR UPDATE`,
-        [input.tradingAccountId],
-      );
-      const account = authority.rows[0];
-      if (
-        account?.status !== "ACTIVE" ||
-        account.rule_snapshot_version !== input.ruleSnapshotVersion ||
-        account.rule_snapshot["dailyLossPercent"] !== "2.00000000"
-      )
-        throw new Error("FUNDED_DAILY_RISK_STATE_CONFLICT");
-      if (
-        !Number.isFinite(input.capturedAt.getTime()) ||
-        input.capturedAt.toISOString() !== `${input.brokerTradingDay}T00:00:00.000Z`
-      )
-        throw new Error("FUNDED_DAILY_BOUNDARY_INVALID");
-      await transaction.query(
-        `INSERT INTO daily_risk_states (id,trading_account_id,broker_trading_day,reference_balance,reference_equity,daily_reference,daily_floor,reference_source,captured_at,rule_snapshot_version)
-         VALUES ($1,$2,$3,$4,$5,$4,$6,'EOD_MAX',$7,$8) ON CONFLICT(trading_account_id,broker_trading_day) DO NOTHING`,
-        [
-          randomUUID(),
-          input.tradingAccountId,
-          input.brokerTradingDay,
-          input.referenceBalance,
-          input.referenceEquity,
-          riskFloor(input.referenceBalance, "2"),
-          input.capturedAt,
-          input.ruleSnapshotVersion,
-        ],
-      );
-      const result = await transaction.query<
-        {
-          broker_trading_day: string;
-          reference_balance: string;
-          reference_equity: string;
-          daily_reference: string;
-          daily_floor: string;
-          reference_source: string;
-          captured_at: Date;
-          rule_snapshot_version: number;
-        } & QueryResultRow
-      >(
-        `SELECT broker_trading_day::text,reference_balance::text,reference_equity::text,daily_reference::text,daily_floor::text,reference_source,captured_at,rule_snapshot_version FROM daily_risk_states WHERE trading_account_id=$1 AND broker_trading_day=$2`,
-        [input.tradingAccountId, input.brokerTradingDay],
-      );
-      const row = result.rows[0];
-      if (row === undefined) throw new Error("FUNDED_DAILY_RISK_UNAVAILABLE");
-      if (
-        row.rule_snapshot_version !== input.ruleSnapshotVersion ||
-        row.reference_source !== "EOD_MAX" ||
-        row.captured_at.getTime() !== input.capturedAt.getTime() ||
-        !decimalFromString(row.reference_balance).equals(input.referenceBalance) ||
-        !decimalFromString(row.reference_equity).equals(input.referenceEquity) ||
-        !decimalFromString(row.daily_reference).equals(input.referenceBalance) ||
-        !decimalFromString(row.daily_floor).equals(riskFloor(input.referenceBalance, "2"))
-      ) {
-        throw new Error("FUNDED_DAILY_RISK_STATE_CONFLICT");
-      }
-      return Object.freeze({
-        brokerTradingDay: row.broker_trading_day,
-        referenceBalance: row.reference_balance,
-        referenceEquity: row.reference_equity,
-        dailyReference: row.daily_reference,
-        dailyFloor: row.daily_floor,
-        ruleSnapshotVersion: row.rule_snapshot_version,
-      });
-    });
-  }
 
   claim(input: Parameters<FundedStaticBreachPort["claim"]>[0]): Promise<FundedStaticBreachRecord> {
     return withTransaction(this.database.pool, async (transaction) => {
       const result = await transaction.query<
-        { status: string; version: string | bigint; balance: string } & QueryResultRow
+        {
+          status: string;
+          version: string | bigint;
+          balance: string;
+          starting_balance: string;
+          rule_snapshot_version: number;
+        } & QueryResultRow
       >(
-        `SELECT status,version,balance FROM trading_accounts WHERE id=$1 AND purpose='FUNDED' FOR UPDATE`,
+        `SELECT status,version,balance,starting_balance,rule_snapshot_version FROM trading_accounts WHERE id=$1 AND purpose='FUNDED' FOR UPDATE`,
         [input.tradingAccountId],
       );
       const account = result.rows[0];
       if (account === undefined) throw new Error("FUNDED_RISK_ACCOUNT_NOT_FOUND");
-      // One terminal claim per account instance, even when both floors breach simultaneously.
+      // One terminal claim per account instance, shared with inactivity processing.
       const breachKey = `${input.tradingAccountId}:FUNDED_TERMINAL_RISK`;
       const existing = await transaction.query<ExistingRow>(`${SELECT} WHERE breach_key=$1`, [
         breachKey,
@@ -133,10 +62,29 @@ export class DrizzleFundedStaticRiskPersistence implements FundedStaticBreachPor
       if (existing.rows[0] !== undefined) return record(existing.rows[0]);
       if (account.status !== "ACTIVE" || BigInt(account.version) !== input.lifecycleVersion)
         throw new Error("FUNDED_RISK_STATE_CONFLICT");
-      const ruleType = input.ruleType ?? "FUNDED_STATIC_MAX_LOSS";
-      const threshold = ruleType === "FUNDED_DAILY_LOSS" ? input.dailyFloor : input.staticFloor;
+      const ruleType = "FUNDED_STATIC_MAX_LOSS";
+      const threshold = riskFloor(account.starting_balance, "2");
+      const persisted = await transaction.query<
+        {
+          current_floor: string;
+          drawdown_type: string;
+          reference_balance: string;
+          rule_percent: string;
+        } & QueryResultRow
+      >(
+        "SELECT current_floor,drawdown_type,reference_balance,rule_percent FROM drawdown_states WHERE trading_account_id=$1 FOR UPDATE",
+        [input.tradingAccountId],
+      );
+      const floor = persisted.rows[0];
       if (
-        threshold === undefined ||
+        (input.ruleType !== undefined && input.ruleType !== ruleType) ||
+        account.rule_snapshot_version !== input.ruleSnapshotVersion ||
+        !decimalFromString(threshold).equals(input.staticFloor) ||
+        floor === undefined ||
+        floor.drawdown_type !== "STATIC" ||
+        !decimalFromString(floor.rule_percent).equals("2") ||
+        !decimalFromString(floor.reference_balance).equals(account.starting_balance) ||
+        !decimalFromString(floor.current_floor).equals(threshold) ||
         !decimalFromString(input.observedEquity).lessThanOrEqualTo(threshold)
       )
         throw new Error("FUNDED_BREACH_EVIDENCE_INVALID");
@@ -144,9 +92,6 @@ export class DrizzleFundedStaticRiskPersistence implements FundedStaticBreachPor
         ruleSnapshotVersion: input.ruleSnapshotVersion,
         observedEquity: input.observedEquity,
         staticFloor: input.staticFloor,
-        ...(input.dailyFloor === undefined
-          ? {}
-          : { dailyFloor: input.dailyFloor, dailyReference: input.dailyReference }),
         previousEquity: input.previousEquity,
         evaluationTimestamp: input.evaluationTimestamp.toISOString(),
         quoteTimestamp: input.quoteTimestamp.toISOString(),
@@ -161,7 +106,7 @@ export class DrizzleFundedStaticRiskPersistence implements FundedStaticBreachPor
           breachKey,
           ruleType,
           threshold,
-          input.dailyReference ?? null,
+          account.starting_balance,
           account.balance,
           input.observedEquity,
           input.previousEquity,
@@ -224,10 +169,12 @@ export class DrizzleFundedStaticRiskPersistence implements FundedStaticBreachPor
           status: string;
           balance: string;
           equity_snapshot: string;
+          floating_pnl_snapshot: string;
+          used_margin_snapshot: string;
           funded_account_id: string;
         } & QueryResultRow
       >(
-        `SELECT trading.status,trading.balance,trading.equity_snapshot,instance.funded_account_id FROM trading_accounts trading JOIN funded_account_instances instance ON instance.trading_account_id=trading.id WHERE trading.id=$1 AND trading.purpose='FUNDED'`,
+        `SELECT trading.status,trading.balance,trading.equity_snapshot,trading.floating_pnl_snapshot,trading.used_margin_snapshot,instance.funded_account_id FROM trading_accounts trading JOIN funded_account_instances instance ON instance.trading_account_id=trading.id WHERE trading.id=$1 AND trading.purpose='FUNDED'`,
         [proof.tradingAccountId],
       );
       const account = authority.rows[0];
@@ -240,6 +187,12 @@ export class DrizzleFundedStaticRiskPersistence implements FundedStaticBreachPor
       const breach = breaches.rows[0];
       if (breach === undefined) throw new Error("FUNDED_BREACH_NOT_FOUND");
       if (breach.status === "FINALIZED") return record(breach);
+      if (
+        breach.status !== "PROCESSING" ||
+        !Number.isFinite(proof.finalizedAt.getTime()) ||
+        proof.finalizedAt.getTime() < breach.detected_at.getTime()
+      )
+        throw new Error("FUNDED_LIQUIDATION_STATE_CONFLICT");
       const active = await transaction.query<{ id: string } & QueryResultRow>(
         "SELECT id FROM funded_account_instances WHERE funded_account_id=$1 AND status='ACTIVE'",
         [instance.funded_account_id],
@@ -248,29 +201,84 @@ export class DrizzleFundedStaticRiskPersistence implements FundedStaticBreachPor
       if (
         account.status !== "BREACH_PROCESSING" ||
         !decimalFromString(account.balance).equals(proof.finalBalance) ||
-        !decimalFromString(proof.finalBalance).equals(proof.finalEquity)
+        !decimalFromString(proof.finalBalance).equals(proof.finalEquity) ||
+        !decimalFromString(account.equity_snapshot).equals(account.balance) ||
+        !decimalFromString(account.used_margin_snapshot).isZero() ||
+        !decimalFromString(account.floating_pnl_snapshot).isZero()
       )
         throw new Error("FUNDED_LIQUIDATION_STATE_CONFLICT");
       const exposure = await transaction.query<{ remaining: boolean } & QueryResultRow>(
-        `SELECT EXISTS(SELECT 1 FROM positions WHERE trading_account_id=$1 AND status='OPEN') OR EXISTS(SELECT 1 FROM orders WHERE trading_account_id=$1 AND status IN ('ACCEPTED','PENDING','TRIGGERED')) AS remaining`,
+        `SELECT EXISTS(SELECT 1 FROM positions WHERE trading_account_id=$1 AND (status IN ('OPEN','CLOSING') OR open_volume<>0)) OR EXISTS(SELECT 1 FROM orders WHERE trading_account_id=$1 AND status IN ('ACCEPTED','PENDING','TRIGGERED')) AS remaining`,
         [proof.tradingAccountId],
       );
       if (exposure.rows[0]?.remaining !== false) throw new Error("FUNDED_LIQUIDATION_INCOMPLETE");
+      const accounting = await transaction.query<{ settled: boolean } & QueryResultRow>(
+        `SELECT EXISTS(SELECT 1 FROM balance_mutations b JOIN trading_accounts t
+          ON t.id=b.trading_account_id AND t.balance_version=b.balance_version
+          WHERE t.id=$1 AND b.after_balance=t.balance AND b.history_status='ANCHORED') AS settled`,
+        [proof.tradingAccountId],
+      );
+      if (accounting.rows[0]?.settled !== true)
+        throw new Error("FUNDED_LIQUIDATION_ACCOUNTING_UNPROVEN");
+      // A position closed during terminal processing must have a real executable
+      // liquidation, settlement event and (for nonzero P&L) immutable balance evidence.
+      const missingEvidence = await transaction.query<{ missing: boolean } & QueryResultRow>(
+        `SELECT EXISTS(SELECT 1 FROM positions p
+          WHERE p.trading_account_id=$1 AND p.closed_at >= $2
+            AND NOT EXISTS(SELECT 1 FROM trade_executions x
+              WHERE x.trading_account_id=$1 AND x.position_id=p.id
+                AND x.execution_type='LIQUIDATION' AND x.close_reason='BREACH_LIQUIDATION'
+                AND x.executed_at=p.closed_at AND x.provider IS NOT NULL
+                AND x.provider_timestamp IS NOT NULL AND x.provider_timestamp<=x.executed_at
+                AND x.raw_provider_bid>0 AND x.raw_provider_ask>=x.raw_provider_bid
+                AND x.execution_price>0
+                AND EXISTS(SELECT 1 FROM account_events e WHERE e.trading_account_id=$1
+                  AND e.event_type='PositionSettlementRecorded'
+                  AND e.payload->>'executionId'=x.id::text)
+                AND (x.net_realized_pnl=0 OR EXISTS(SELECT 1 FROM balance_mutations b
+                  WHERE b.trading_account_id=$1 AND b.source_type='TRADE_SETTLEMENT'
+                    AND b.source_event_id=x.id AND b.delta=x.net_realized_pnl)))) AS missing`,
+        [proof.tradingAccountId, breach.detected_at],
+      );
+      if (missingEvidence.rows[0]?.missing !== false)
+        throw new Error("FUNDED_LIQUIDATION_EVIDENCE_INCOMPLETE");
       await transaction.query(
         `UPDATE trading_accounts SET status='FAILED',equity_snapshot=balance,floating_pnl_snapshot=0,used_margin_snapshot=0,closed_at=$2,updated_at=$2,version=version+1 WHERE id=$1 AND status='BREACH_PROCESSING'`,
         [proof.tradingAccountId, proof.finalizedAt],
       );
-      await transaction.query(
+      const instanceUpdate = await transaction.query(
         `UPDATE funded_account_instances SET status='FAILED',ended_at=$2 WHERE trading_account_id=$1 AND status='ACTIVE'`,
         [proof.tradingAccountId, proof.finalizedAt],
       );
-      await transaction.query(
+      const fundedUpdate = await transaction.query(
         `UPDATE funded_accounts SET status='FAILED',failed_at=$2,updated_at=$2,version=version+1 WHERE id=$1 AND status IN ('ACTIVE','HELD','PAYOUT_LOCKED')`,
         [account.funded_account_id, proof.finalizedAt],
       );
+      if (instanceUpdate.rowCount !== 1 || fundedUpdate.rowCount !== 1)
+        throw new Error("FUNDED_LIQUIDATION_STATE_CONFLICT");
       await transaction.query(
         `UPDATE risk_breaches SET status='FINALIZED',finalized_at=$2 WHERE id=$1 AND status='PROCESSING'`,
         [proof.riskBreachId, proof.finalizedAt],
+      );
+      await transaction.query(
+        `INSERT INTO account_events(id,trading_account_id,sequence,event_type,payload,occurred_at,created_at)
+         SELECT $1,$2,COALESCE(MAX(sequence),0)+1,'FundedTerminalFinalized',$3::jsonb,$4,$4
+           FROM account_events WHERE trading_account_id=$2`,
+        [
+          randomUUID(),
+          proof.tradingAccountId,
+          JSON.stringify({
+            riskBreachId: proof.riskBreachId,
+            reason: breach.rule_type,
+            finalBalance: proof.finalBalance,
+            finalEquity: proof.finalEquity,
+            remainingPositions: 0,
+            activeOrders: 0,
+            usedMargin: "0.00000000",
+            finalizedAt: proof.finalizedAt.toISOString(),
+          }),
+          proof.finalizedAt,
+        ],
       );
       await transaction.query(
         `INSERT INTO outbox_messages (id,event_type,aggregate_type,aggregate_id,payload,created_at,available_at,attempt_count) VALUES ($1,'UniversalFundedFailed','FundedAccount',$2,$3::jsonb,$4,$4,0)`,

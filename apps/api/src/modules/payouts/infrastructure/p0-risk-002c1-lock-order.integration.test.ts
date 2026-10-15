@@ -469,7 +469,7 @@ describe("P0-RISK-002C1 legacy blocker evidence and canonical lock-order regress
         instance.status AS instance_status,funded.inactivity_deadline_at,
         (SELECT COUNT(*)::int FROM payout_requests WHERE funded_account_id=funded.id) AS payouts,
         (SELECT COUNT(*)::int FROM ledger_transactions WHERE source_id IN (SELECT id FROM payout_requests WHERE funded_account_id=funded.id)) AS ledgers,
-        (SELECT COUNT(*)::int FROM outbox_messages WHERE aggregate_id=funded.id AND event_type='UniversalFundedInactivityFailed') AS failures
+        (SELECT COUNT(*)::int FROM outbox_messages WHERE aggregate_id=funded.id AND event_type='UniversalFundedInactivityClaimed') AS failures
         FROM trading_accounts trading JOIN funded_account_instances instance ON instance.trading_account_id=trading.id
         JOIN funded_accounts funded ON funded.id=instance.funded_account_id WHERE trading.id=$1`,
           [tradingAccountId],
@@ -537,7 +537,7 @@ describe("P0-RISK-002C1 legacy blocker evidence and canonical lock-order regress
       });
     }, 15000);
 
-    it("concurrent Workers fail an actually expired account exactly once", async () => {
+    it("concurrent Workers durably claim an actually expired account exactly once", async () => {
       const workers = [
         new workerModule.FundedInactivityWorker(database.client),
         new workerModule.FundedInactivityWorker(database.client),
@@ -547,9 +547,9 @@ describe("P0-RISK-002C1 legacy blocker evidence and canonical lock-order regress
       expect(await workers[0]?.runOnce(NOW)).toBe(0);
       expect(await state()).toMatchObject({
         balance: "5300.00000000",
-        trading_status: "FAILED",
-        funded_status: "FAILED",
-        instance_status: "FAILED",
+        trading_status: "BREACH_PROCESSING",
+        funded_status: "ACTIVE",
+        instance_status: "ACTIVE",
         failures: 1,
       });
     }, 15000);
@@ -637,7 +637,7 @@ describe("P0-RISK-002C1 legacy blocker evidence and canonical lock-order regress
       15000,
     );
 
-    it("P0-RISK-002D payout racing the fence rolls back, then gross debit preserves midnight reference and blocks unresolved capital risk", async () => {
+    it("payout racing the UTC fence rolls back, then preserves physical midnight evidence and funded static authority", async () => {
       await seedFundedFixture(true);
       let payout = await payouts.request({
         userId: USER_ID,
@@ -722,14 +722,12 @@ describe("P0-RISK-002C1 legacy blocker evidence and canonical lock-order regress
         expect(
           (
             await database.client.query(
-              "SELECT reference_balance::text,daily_floor::text,provenance FROM daily_risk_states WHERE trading_account_id=$1 AND broker_trading_day='2026-10-12'",
+              "SELECT closed_balance::text FROM risk_boundary_captures WHERE trading_account_id=$1 AND trading_day='2026-10-12'",
               [tradingAccountId],
             )
           ).rows[0],
         ).toEqual({
-          reference_balance: "5300.00000000",
-          daily_floor: "5194.00000000",
-          provenance: "UTC_FENCE_VERIFIED",
+          closed_balance: "5300.00000000",
         });
         expect(
           (
@@ -753,10 +751,26 @@ describe("P0-RISK-002C1 legacy blocker evidence and canonical lock-order regress
               [tradingAccountId],
             )
           ).rows[0],
-        ).toEqual({ status: "BLOCKED", blocked_reason: "CAPITAL_MOVEMENT_POLICY_UNRESOLVED" });
+        ).toEqual({ status: "OPEN", blocked_reason: null });
+        expect(
+          (
+            await database.client.query(
+              "SELECT current_floor::text,reference_balance::text FROM drawdown_states WHERE trading_account_id=$1",
+              [tradingAccountId],
+            )
+          ).rows[0],
+        ).toEqual({ current_floor: "4900.00000000", reference_balance: "5000.00000000" });
+        expect(
+          (
+            await database.client.query(
+              "SELECT count(*)::int AS count FROM daily_risk_states WHERE trading_account_id=$1 AND broker_trading_day='2026-10-12'",
+              [tradingAccountId],
+            )
+          ).rows[0],
+        ).toEqual({ count: 0 });
         await expect(
           database.client.query("SELECT public.assert_account_day_write($1)", [tradingAccountId]),
-        ).rejects.toThrow("ACCOUNT_DAY_FENCED");
+        ).resolves.toBeDefined();
       } finally {
         await freezer.query("ROLLBACK");
         await pending?.catch(() => undefined);

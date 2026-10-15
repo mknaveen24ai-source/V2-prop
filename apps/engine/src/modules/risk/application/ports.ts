@@ -139,31 +139,29 @@ export interface FundedStaticBreachRecord {
   readonly tradingAccountId: string;
   readonly lifecycleVersion: bigint;
   readonly breachKey: string;
-  readonly ruleType: "FUNDED_STATIC_MAX_LOSS" | "FUNDED_DAILY_LOSS";
+  readonly ruleType: "FUNDED_STATIC_MAX_LOSS" | "FUNDED_DAILY_LOSS" | "FUNDED_INACTIVITY";
   readonly status: "PROCESSING" | "FINALIZED";
-  readonly evidence: {
-    readonly ruleSnapshotVersion: number;
-    readonly observedEquity: string;
-    readonly staticFloor: string;
-    readonly dailyFloor?: string;
-    readonly dailyReference?: string;
-    readonly previousEquity: string;
-    readonly evaluationTimestamp: string;
-    readonly quoteTimestamp: string;
-  };
+  readonly evidence:
+    | {
+        readonly ruleSnapshotVersion: number;
+        readonly observedEquity: string;
+        readonly staticFloor: string;
+        readonly dailyFloor?: string;
+        readonly dailyReference?: string;
+        readonly previousEquity: string;
+        readonly evaluationTimestamp: string;
+        readonly quoteTimestamp: string;
+      }
+    | {
+        readonly fundedAccountId: string;
+        readonly inactivityDeadlineAt: string;
+        readonly claimedAt: string;
+      };
   readonly detectedAt: Date;
   readonly finalizedAt: Date | null;
 }
 
 export interface FundedStaticBreachPort {
-  rollover?(input: {
-    readonly tradingAccountId: string;
-    readonly brokerTradingDay: string;
-    readonly referenceBalance: string;
-    readonly referenceEquity: string;
-    readonly ruleSnapshotVersion: number;
-    readonly capturedAt: Date;
-  }): Promise<HydratedDailyRiskState>;
   claim(input: {
     readonly riskBreachId: string;
     readonly tradingAccountId: string;
@@ -171,9 +169,7 @@ export interface FundedStaticBreachPort {
     readonly ruleSnapshotVersion: number;
     readonly observedEquity: string;
     readonly staticFloor: string;
-    readonly ruleType?: "FUNDED_STATIC_MAX_LOSS" | "FUNDED_DAILY_LOSS";
-    readonly dailyFloor?: string;
-    readonly dailyReference?: string;
+    readonly ruleType?: "FUNDED_STATIC_MAX_LOSS";
     readonly previousEquity: string;
     readonly evaluationTimestamp: Date;
     readonly quoteTimestamp: Date;

@@ -120,6 +120,7 @@ describe("PostgreSQL database foundation", () => {
       "funded_accounts",
       "funded_mode_selections",
       "funded_resets",
+      "funded_risk_policy_adoptions",
       "global_order_halt",
       "idempotency_records",
       "instrument_session_schedules",
@@ -185,7 +186,7 @@ describe("PostgreSQL database foundation", () => {
       [],
     );
 
-    expect(appliedMigrations.rows[0]?.count).toBe("40");
+    expect(appliedMigrations.rows[0]?.count).toBe("41");
 
     const index = await testDatabase.client.query<{ indexdef: string }>(
       `SELECT indexdef

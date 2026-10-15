@@ -1,6 +1,7 @@
 import { setDatabaseRiskClock } from "@propfirm/database/test-utils";
 import { queryBalanceFixture } from "@propfirm/database/test-utils";
 import { randomUUID } from "node:crypto";
+import { withTransaction } from "@propfirm/database";
 import { fileURLToPath } from "node:url";
 import { loadDatabaseToolingConfig } from "@propfirm/config/database-tooling";
 import {
@@ -241,6 +242,7 @@ describe("Day 29 Engine runtime against PostgreSQL", () => {
         );
       }
       const before = await durableState(ids.activeAccountId);
+      await setDatabaseRiskClock(testDatabase, new Date(instant));
       for (let attempt = 0; attempt < 2; attempt += 1) {
         const runtime = new EngineRuntime(
           "boundary-restart",
@@ -250,18 +252,23 @@ describe("Day 29 Engine runtime against PostgreSQL", () => {
           { now: () => new Date(instant) },
         );
         try {
-          expect(await runtime.start()).toMatchObject({
+          const status = await runtime.start();
+          expect(status).toMatchObject({
             phase: "RECONCILIATION_FAILED",
             ready: false,
             realtimeReady: false,
-            reconciliationIssues: [
-              {
-                code: "DAILY_RISK_RECOVERY_REQUIRED",
-                tradingAccountId: ids.activeAccountId,
-                latestTradingDay: "2026-09-02",
-                requiredTradingDay: instant.slice(0, 10),
-              },
-            ],
+          });
+          expect(status.reconciliationIssues).toContainEqual({
+            code: funded ? "DAILY_RISK_HISTORY_UNPROVEN" : "DAILY_RISK_RECOVERY_REQUIRED",
+            tradingAccountId: ids.activeAccountId,
+            latestTradingDay: funded ? null : "2026-09-02",
+            requiredTradingDay: instant.slice(0, 10),
+            ...(funded
+              ? {
+                  reason: "PHYSICAL_BOUNDARY_HISTORY_GAP",
+                  missingTradingDay: instant.slice(0, 10),
+                }
+              : {}),
           });
           expect(() =>
             runtime.executeAccountCommand(ids.activeAccountId, () => Promise.resolve()),
@@ -301,9 +308,7 @@ describe("Day 29 Engine runtime against PostgreSQL", () => {
         expect(runtime.hotState?.requireAccount(ids.activeAccountId).balance).toBe(
           "100100.00000000",
         );
-        expect(
-          runtime.hotState?.requireAccount(ids.activeAccountId).dailyRiskState?.brokerTradingDay,
-        ).toBe("2026-09-02");
+        expect(runtime.hotState?.requireAccount(ids.activeAccountId).dailyRiskState).toBeNull();
       } finally {
         await runtime.stop();
       }
@@ -359,18 +364,20 @@ describe("Day 29 Engine runtime against PostgreSQL", () => {
       "INSERT INTO admin_identities(id,email_normalized,email_original,display_name,role,status,created_at,updated_at) VALUES($1,'boundary-admin@example.test','boundary-admin@example.test','Boundary Admin','SUPER_ADMIN','ACTIVE',$2,$2)",
       [adminId, NOW],
     );
-    await testDatabase.client.query(
-      "INSERT INTO ledger_transactions(id,transaction_type,source_type,source_id,idempotency_key,status,occurred_at,posted_at,created_at) VALUES($1,'ADMIN_FORCE_BALANCE_ADJUSTMENT','BALANCE_ADJUSTMENT',$2,$3,'POSTED',$4,$4,$4)",
-      [ledgerId, adjustmentId, `boundary-adjustment:${adjustmentId}`, adjustedAt],
-    );
-    await testDatabase.client.query(
-      "INSERT INTO balance_adjustments(id,trading_account_id,ledger_transaction_id,direction,amount,before_balance,after_balance,reason,admin_id,created_at) VALUES($1,$2,$3,'CREDIT',10000,100100,110100,'Historical boundary fixture',$4,$5)",
-      [adjustmentId, ids.activeAccountId, ledgerId, adminId, adjustedAt],
-    );
-    await testDatabase.client.query(
-      "INSERT INTO ledger_entries(id,ledger_transaction_id,ledger_scope,account_id,user_id,entry_type,direction,amount,currency,created_at) VALUES($1,$2,'TRADING_ACCOUNT',$3,$4,'ADMIN_FORCE_BALANCE_ADJUSTMENT','CREDIT',10000,'USD',$5),($6,$2,'PLATFORM',NULL,NULL,'ADMIN_FORCE_BALANCE_COUNTERPARTY','DEBIT',10000,'USD',$5)",
-      [randomUUID(), ledgerId, ids.activeAccountId, ids.userId, adjustedAt, randomUUID()],
-    );
+    await withTransaction(testDatabase.client.pool, async (transaction) => {
+      await transaction.query(
+        "INSERT INTO ledger_transactions(id,transaction_type,source_type,source_id,idempotency_key,status,occurred_at,posted_at,created_at) VALUES($1,'ADMIN_FORCE_BALANCE_ADJUSTMENT','BALANCE_ADJUSTMENT',$2,$3,'POSTED',$4,$4,$4)",
+        [ledgerId, adjustmentId, `boundary-adjustment:${adjustmentId}`, adjustedAt],
+      );
+      await transaction.query(
+        "INSERT INTO balance_adjustments(id,trading_account_id,ledger_transaction_id,direction,amount,before_balance,after_balance,reason,admin_id,created_at) VALUES($1,$2,$3,'CREDIT',10000,100100,110100,'Historical boundary fixture',$4,$5)",
+        [adjustmentId, ids.activeAccountId, ledgerId, adminId, adjustedAt],
+      );
+      await transaction.query(
+        "INSERT INTO ledger_entries(id,ledger_transaction_id,ledger_scope,account_id,user_id,entry_type,direction,amount,currency,created_at) VALUES($1,$2,'TRADING_ACCOUNT',$3,$4,'ADMIN_FORCE_BALANCE_ADJUSTMENT','CREDIT',10000,'USD',$5),($6,$2,'PLATFORM',NULL,NULL,'ADMIN_FORCE_BALANCE_COUNTERPARTY','DEBIT',10000,'USD',$5)",
+        [randomUUID(), ledgerId, ids.activeAccountId, ids.userId, adjustedAt, randomUUID()],
+      );
+    });
     await queryBalanceFixture(
       testDatabase,
       ids.activeAccountId,
@@ -398,7 +405,7 @@ describe("Day 29 Engine runtime against PostgreSQL", () => {
   });
 
   it("drains an account-locked settlement across midnight while rejecting rollover, without a sequence collision", async () => {
-    const ids = await seedRuntimeState(true);
+    const ids = await seedRuntimeState();
     let instant = new Date("2026-09-02T23:59:59.999Z");
     const clock = { now: () => instant };
     const runtime = new EngineRuntime(

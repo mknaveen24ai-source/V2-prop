@@ -6,5 +6,9 @@ export interface EconomicCalendarProvider {
 }
 
 export interface EconomicCalendarPersistence {
+  /** Production persistence holds ownership and writes on one transaction connection. */
+  withOwnership?<Result>(
+    operation: (persistence: EconomicCalendarPersistence) => Promise<Result>,
+  ): Promise<Result | null>;
   upsert(events: readonly NormalizedEconomicEvent[], observedAt: Date): Promise<number>;
 }

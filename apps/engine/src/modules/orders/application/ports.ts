@@ -46,6 +46,7 @@ export interface OrderPersistencePort {
 }
 
 export interface PersistOpeningExecutionInput {
+  readonly expectedBalance?: string;
   readonly validateQuote?: () => void;
   readonly quoteValidUntil?: Date;
   readonly orderId: string;

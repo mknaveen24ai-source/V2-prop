@@ -192,6 +192,7 @@ export class MarketExecutionService {
       },
       orderId: order.id,
       accountId: order.tradingAccountId,
+      expectedBalance: account.balance,
       expectedOrderStatus: order.orderType === "MARKET" ? "ACCEPTED" : "TRIGGERED",
       executionId,
       positionId,

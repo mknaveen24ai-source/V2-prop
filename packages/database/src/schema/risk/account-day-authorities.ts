@@ -90,7 +90,7 @@ export const riskBoundaryCaptures = pgTable(
   ],
 );
 
-/** Only quality-accepted, exact-boundary provider observations enter this immutable evidence. */
+/** Only quality-accepted, genuine pre-boundary provider observations enter this immutable evidence. */
 export const riskBoundaryQuotes = pgTable(
   "risk_boundary_quotes",
   {
@@ -107,10 +107,14 @@ export const riskBoundaryQuotes = pgTable(
     conflicted: boolean("conflicted").default(false).notNull(),
   },
   (t) => [
-    unique("risk_boundary_quotes_boundary_symbol_unique").on(t.boundaryAt, t.symbol),
+    unique("risk_boundary_quotes_boundary_symbol_timestamp_unique").on(
+      t.boundaryAt,
+      t.symbol,
+      t.providerTimestamp,
+    ),
     check(
-      "risk_boundary_quotes_exact_check",
-      sql`${t.providerTimestamp} = ${t.boundaryAt} AND ${t.boundaryAt} = date_trunc('day', ${t.boundaryAt} AT TIME ZONE 'UTC') AT TIME ZONE 'UTC' AND ${t.bid} <> 'NaN'::numeric AND ${t.ask} <> 'NaN'::numeric AND ${t.bid} > 0 AND ${t.ask} >= ${t.bid} AND ${t.acceptedAt} >= ${t.providerTimestamp} AND ${t.receivedAt} >= ${t.providerTimestamp}`,
+      "risk_boundary_quotes_window_check",
+      sql`${t.providerTimestamp} BETWEEN ${t.boundaryAt}-interval '30 seconds' AND ${t.boundaryAt} AND ${t.boundaryAt} = date_trunc('day', ${t.boundaryAt} AT TIME ZONE 'UTC') AT TIME ZONE 'UTC' AND ${t.bid} <> 'NaN'::numeric AND ${t.ask} <> 'NaN'::numeric AND ${t.bid} > 0 AND ${t.ask} >= ${t.bid} AND ${t.acceptedAt} >= ${t.providerTimestamp} AND ${t.receivedAt} >= ${t.providerTimestamp} AND ${t.receivedAt} <= ${t.acceptedAt}`,
     ),
   ],
 );

@@ -1,4 +1,4 @@
-import type { EngineHydrationSnapshot } from "../domain/index.js";
+import type { EngineHydrationSnapshot, EngineReconciliationIssue } from "../domain/index.js";
 
 export interface EngineHydrationRepository {
   load(): Promise<EngineHydrationSnapshot>;
@@ -13,6 +13,7 @@ export interface EngineOwnershipPort {
 
 export interface EngineDailyRiskRecoveryPort {
   recover(): Promise<void>;
+  quarantine?(issues: readonly EngineReconciliationIssue[]): Promise<void>;
 }
 
 export interface EngineMarketDataPort {

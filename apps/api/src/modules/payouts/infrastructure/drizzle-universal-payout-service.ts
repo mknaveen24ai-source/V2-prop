@@ -37,6 +37,9 @@ interface AuthorityRow extends QueryResultRow {
   readonly starting_balance: string;
   readonly original_funded_size: string;
   readonly balance: string;
+  readonly equity_snapshot: string;
+  readonly floating_pnl_snapshot: string;
+  readonly used_margin_snapshot: string;
 }
 
 interface PayoutRow extends QueryResultRow {
@@ -127,7 +130,8 @@ async function authority(
             instance.id AS instance_id,instance.status AS instance_status,
             instance.trading_account_id,trading.status AS trading_status,
             trading.user_id AS trading_user_id,trading.purpose,trading.lock_reason,
-            trading.starting_balance::text,trading.balance::text,funded.original_funded_size::text
+            trading.starting_balance::text,trading.balance::text,trading.equity_snapshot::text,
+            trading.floating_pnl_snapshot::text,trading.used_margin_snapshot::text,funded.original_funded_size::text
        FROM funded_accounts funded
        JOIN funded_account_instances instance ON instance.funded_account_id=funded.id
        JOIN trading_accounts trading ON trading.id=instance.trading_account_id
@@ -342,6 +346,11 @@ export class DrizzleUniversalPayoutService {
         return payoutResult(replayRow);
       }
       const account = await authority(transaction, input.fundedAccountId, true);
+      if (!decimalFromString(account.starting_balance).equals(account.original_funded_size))
+        throw new Error("PAYOUT_STATIC_FLOOR_AUTHORITY_CONFLICT");
+      await transaction.query("SELECT public.assert_account_day_write($1)", [
+        account.trading_account_id,
+      ]);
       if (account.user_id !== input.userId) throw new Error("PAYOUT_FUNDED_ACCOUNT_NOT_FOUND");
       const concurrentReplay = await transaction.query<PayoutRow>(
         `SELECT id,public_payout_id,idempotency_key,user_id,funded_account_id,
@@ -655,7 +664,29 @@ export class DrizzleUniversalPayoutService {
       if (BigInt(payout.version) !== input.expectedVersion || payout.status !== "PROCESSING") {
         throw new Error("PAYOUT_STALE_REVIEW");
       }
-      if (account.instance_status !== "ACTIVE") throw new Error("PAYOUT_FUNDED_ACCOUNT_NOT_FOUND");
+      if (
+        account.instance_status !== "ACTIVE" ||
+        account.funded_status !== "PAYOUT_LOCKED" ||
+        account.trading_status !== "LOCKED" ||
+        account.lock_reason !== "PAYOUT_ACTIVE"
+      )
+        throw new Error("PAYOUT_ACCOUNT_NOT_RESTRICTED");
+      // Request-time flatness is insufficient: revalidate under canonical account locks
+      // immediately before committing the provider evidence and gross debit.
+      const exposure = await transaction.query<{ flat: boolean } & QueryResultRow>(
+        `SELECT NOT EXISTS(SELECT 1 FROM positions WHERE trading_account_id=$1 AND status IN ('OPEN','CLOSING'))
+          AND NOT EXISTS(SELECT 1 FROM orders WHERE trading_account_id=$1 AND status IN ('PENDING','ACCEPTED','TRIGGERED')) AS flat`,
+        [account.trading_account_id],
+      );
+      if (
+        !exposure.rows[0]?.flat ||
+        !decimalFromString(account.used_margin_snapshot).isZero() ||
+        !decimalFromString(account.floating_pnl_snapshot).isZero() ||
+        !decimalFromString(account.equity_snapshot).equals(account.balance)
+      )
+        throw new Error("PAYOUT_FLATNESS_UNPROVEN");
+      if (!decimalFromString(account.starting_balance).equals(account.original_funded_size))
+        throw new Error("PAYOUT_STATIC_FLOOR_AUTHORITY_CONFLICT");
       const snapshotPaidCount = Number(payout.eligibility_snapshot["paidPayoutCountBefore"]);
       const paidCountResult = await transaction.query<{ count: number } & QueryResultRow>(
         `SELECT COUNT(*)::int AS count FROM payout_requests
@@ -669,6 +700,16 @@ export class DrizzleUniversalPayoutService {
       if (remaining.lessThan(account.starting_balance)) {
         throw new Error("PAYOUT_PRINCIPAL_PROTECTED");
       }
+      const fixedFloor = decimalFromString(account.original_funded_size).times("0.98");
+      if (
+        decimalFromString(account.equity_snapshot)
+          .minus(payout.approved_gross_amount)
+          .lessThanOrEqualTo(fixedFloor)
+      )
+        throw new Error("PAYOUT_STATIC_FLOOR_BREACH");
+      const minimum = decimalFromString(account.original_funded_size).times("0.02");
+      if (decimalFromString(payout.approved_gross_amount).lessThan(minimum))
+        throw new Error("PAYOUT_MINIMUM_NOT_MET");
       const transferFingerprint = fingerprint({
         payoutId: payout.id,
         provider: input.provider,
@@ -695,6 +736,29 @@ export class DrizzleUniversalPayoutService {
           input.at,
         ],
       );
+      const recordedTransfer = (
+        await transaction.query<
+          {
+            provider: string;
+            provider_idempotency_key: string;
+            provider_reference: string | null;
+            request_fingerprint: string;
+            outcome_state: string;
+          } & QueryResultRow
+        >(
+          `SELECT provider,provider_idempotency_key,provider_reference,request_fingerprint,outcome_state
+           FROM payout_provider_transfers WHERE payout_id=$1 FOR UPDATE`,
+          [payout.id],
+        )
+      ).rows[0];
+      if (
+        recordedTransfer?.provider !== input.provider ||
+        recordedTransfer.provider_idempotency_key !== input.providerIdempotencyKey ||
+        recordedTransfer.provider_reference !== input.providerReference ||
+        recordedTransfer.request_fingerprint !== transferFingerprint ||
+        recordedTransfer.outcome_state !== "CONFIRMED"
+      )
+        throw new Error("PAYOUT_PROVIDER_EVIDENCE_CONFLICT");
       const ledgerTransactionId = randomUUID();
       await transaction.query(
         `INSERT INTO ledger_transactions
@@ -749,7 +813,7 @@ export class DrizzleUniversalPayoutService {
       const debited = await transaction.query(
         `UPDATE trading_accounts SET balance=balance-$2,equity_snapshot=equity_snapshot-$2,
                 updated_at=$3,version=version+1
-          WHERE id=$1 AND balance-$2>=starting_balance`,
+          WHERE id=$1 AND balance-$2>=starting_balance AND equity_snapshot-$2>starting_balance*0.98`,
         [account.trading_account_id, payout.approved_gross_amount, input.at],
       );
       if (debited.rowCount !== 1) throw new Error("PAYOUT_PRINCIPAL_PROTECTED");
@@ -795,6 +859,9 @@ export class DrizzleUniversalPayoutService {
       account.lock_reason !== "PAYOUT_ACTIVE"
     )
       return;
+    await transaction.query("SELECT public.assert_account_day_write($1)", [
+      account.trading_account_id,
+    ]);
     await transaction.query(
       `UPDATE trading_accounts SET status='ACTIVE',lock_reason=NULL,updated_at=$2,version=version+1
         WHERE id=$1 AND status='LOCKED' AND lock_reason='PAYOUT_ACTIVE'`,

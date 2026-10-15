@@ -20,6 +20,7 @@ interface AccountRow extends QueryResultRow {
   readonly status: HydratedTradingAccount["status"];
   readonly currency: "USD";
   readonly starting_balance: string;
+  readonly funded_original_starting_balance: string | null;
   readonly balance: string;
   readonly equity_snapshot: string;
   readonly floating_pnl_snapshot: string;
@@ -129,6 +130,7 @@ export class PostgresEngineHydrationRepository implements EngineHydrationReposit
                 account.equity_snapshot,account.floating_pnl_snapshot,
                 account.realized_pnl_snapshot,account.used_margin_snapshot,
                 account.rule_snapshot,account.rule_snapshot_version,account.version,
+                funded.original_funded_size::text AS funded_original_starting_balance,
                 active_rule.rule_version AS active_rule_version,
                 active_rule.daily_loss_percent::text AS active_daily_loss_percent,
                 active_rule.overall_loss_percent::text AS active_overall_loss_percent,
@@ -137,6 +139,8 @@ export class PostgresEngineHydrationRepository implements EngineHydrationReposit
                 public.account_day_history_issue(account.id,(public.pipzora_risk_now() AT TIME ZONE 'UTC')::date) AS day_history_issue
            FROM trading_accounts account
            LEFT JOIN account_day_authorities day ON day.trading_account_id=account.id
+           LEFT JOIN funded_account_instances funded_instance ON funded_instance.trading_account_id=account.id
+           LEFT JOIN funded_accounts funded ON funded.id=funded_instance.funded_account_id
            LEFT JOIN LATERAL (
              SELECT version.rule_version,version.daily_loss_percent,version.overall_loss_percent
                FROM challenge_phase_attempts attempt
@@ -193,6 +197,7 @@ export class PostgresEngineHydrationRepository implements EngineHydrationReposit
                     reference_equity, daily_reference, daily_floor, rule_snapshot_version
                FROM daily_risk_states
               WHERE trading_account_id = ANY($1::uuid[])
+                AND trading_account_id IN (SELECT id FROM trading_accounts WHERE purpose <> 'FUNDED')
               ORDER BY trading_account_id, broker_trading_day DESC`,
         [accountIds],
       );
@@ -256,6 +261,9 @@ export class PostgresEngineHydrationRepository implements EngineHydrationReposit
           status: row.status,
           currency: row.currency,
           startingBalance: row.starting_balance,
+          ...(row.purpose === "FUNDED"
+            ? { fundedOriginalStartingBalance: row.funded_original_starting_balance }
+            : {}),
           balance: row.balance,
           equitySnapshot: row.equity_snapshot,
           floatingPnlSnapshot: row.floating_pnl_snapshot,

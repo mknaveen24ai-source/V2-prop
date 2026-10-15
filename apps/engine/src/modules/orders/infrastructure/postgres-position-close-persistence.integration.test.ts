@@ -13,7 +13,6 @@ import { DrizzleChallengeSettledExecutionMetrics } from "../../challenge-rules/i
 import { AdminBalanceAdjustmentService } from "../application/admin-balance-adjustment-service.js";
 import type { EngineRuntime } from "../../runtime/application/index.js";
 import type { EngineMarketData } from "../../market-data/application/index.js";
-import { PostgresUtcRiskBoundary } from "../../risk/infrastructure/postgres-utc-risk-boundary.js";
 import {
   PostgresPositionClosePersistence,
   type PositionCloseInput,
@@ -251,165 +250,48 @@ describe("position close provenance against PostgreSQL", () => {
     ).toEqual([{ source_type: "INITIAL_ACCOUNT" }]);
   });
 
-  it("journals an approved Admin adjustment once and rejects a no-op without another version", async () => {
-    const { accountId } = await seedPosition();
-    const admin = randomUUID(),
-      approver = randomUUID(),
-      session = randomUUID(),
-      elevation = randomUUID(),
-      governance = randomUUID();
-    for (const id of [admin, approver])
-      await testDatabase.client.query(
-        "INSERT INTO admin_identities(id,email_normalized,email_original,display_name,role,status,created_at,updated_at) VALUES($1,$2,$2,'Balance admin','SUPER_ADMIN','ACTIVE',$3,$3)",
-        [id, `${id}@test.example`, OPENED_AT],
-      );
-    await testDatabase.client.query(
-      "INSERT INTO admin_sessions(id,admin_id,refresh_family_id,refresh_secret_hash,token_version,created_at,last_active_at,expires_at,idle_expires_at) VALUES($1,$2,$3,'fixture',1,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP+INTERVAL '5 minutes',CURRENT_TIMESTAMP+INTERVAL '5 minutes')",
-      [session, admin, randomUUID()],
-    );
-    await testDatabase.client.query(
-      "INSERT INTO admin_break_glass_sessions(id,admin_id,admin_session_id,reason,request_id,activated_at,expires_at) VALUES($1,$2,$3,'Journal integration proof','fixture',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP+INTERVAL '5 minutes')",
-      [elevation, admin, session],
-    );
-    async function approve(id: string) {
-      await testDatabase.client.query(
-        "INSERT INTO admin_governance_requests(id,requester_admin_id,approver_admin_id,action_type,target_type,target_id,reason,payload,status,execution_status,created_at) VALUES($1,$2,$3,'FORCE_SET_BALANCE','TRADING_ACCOUNT',$4,'Journal integration proof',$5::jsonb,'APPROVED','AWAITING_EXECUTION',CURRENT_TIMESTAMP)",
-        [id, admin, approver, accountId, JSON.stringify({ targetBalance: "100010.12345678" })],
-      );
-    }
-    await approve(governance);
-    // Runtime/market/risk ports isolate the durable Admin business method; SQL is real.
+  it("rejects evaluation admin capital changes without an approved risk-offset policy", async () => {
+    const { accountId } = await seedPosition({ purpose: "CHALLENGE" });
     const hot = { balance: "100000.00000000", status: "ACTIVE", positions: [] };
     const runtime = {
-      containCapitalMovement: () => undefined,
       executeAccountCommand: async (
         _id: string,
         action: (account: typeof hot) => Promise<unknown>,
       ) => action(hot),
-      hotState: {
-        requireAccount: () => hot,
-        updateAccountSettledBalance: (_id: string, balance: string) => {
-          hot.balance = balance;
-        },
-      },
     } as unknown as EngineRuntime;
     const service = new AdminBalanceAdjustmentService(
       testDatabase.client,
       runtime,
       {} as EngineMarketData,
     );
-    const command = {
-      accountId,
-      adminId: admin,
-      adminSessionId: session,
-      breakGlassId: elevation,
-      governanceRequestId: governance,
-      targetBalance: "100010.12345678",
-      expectedBalance: "100000.00000000",
-      reason: "Journal integration proof",
-      requestId: "fixture",
-      idempotencyKey: randomUUID(),
-    };
-    // The actual approved Admin command queues behind account authority. A
-    // committed freeze rolls its adjustment, ledger and governance effects back.
-    const freezer = await testDatabase.client.pool.connect(),
-      boundary = new PostgresUtcRiskBoundary(testDatabase.client);
-    let adjustment: ReturnType<typeof service.setBalance> | undefined;
-    try {
-      await setDatabaseRiskClock(testDatabase, new Date("2026-10-07T23:58:01Z"));
-      await freezer.query("BEGIN");
-      const fence = (
-        await freezer.query<{ id: string }>("SELECT public.freeze_account_day($1) AS id", [
-          accountId,
-        ])
-      ).rows[0]!.id;
-      adjustment = service.setBalance(command);
-      const rejected = expect(adjustment).rejects.toThrow("ACCOUNT_DAY_FENCED");
-      let blocked = false;
-      for (let i = 0; i < 200; i++) {
-        const wait = await testDatabase.client.query<{ n: number }>(
-          "SELECT count(*)::int AS n FROM pg_stat_activity WHERE datname=current_database() AND wait_event_type='Lock' AND query LIKE '%trading_accounts%FOR UPDATE%'",
-          [],
-        );
-        if (wait.rows[0]!.n > 0) {
-          blocked = true;
-          break;
-        }
-        await new Promise((resolve) => setTimeout(resolve, 10));
-      }
-      expect(blocked).toBe(true);
-      await freezer.query("COMMIT");
-      await rejected;
-      expect(
-        (
-          await testDatabase.client.query(
-            `SELECT (SELECT count(*)::int FROM balance_adjustments WHERE trading_account_id=$1) AS adjustments,
-        (SELECT count(*)::int FROM ledger_transactions WHERE idempotency_key=$2) AS ledgers,
-        (SELECT execution_status FROM admin_governance_requests WHERE id=$3) AS governance`,
-            [accountId, `admin-force-balance:${command.idempotencyKey}`, governance],
-          )
-        ).rows[0],
-      ).toEqual({ adjustments: 0, ledgers: 0, governance: "AWAITING_EXECUTION" });
-      await testDatabase.client.query("SELECT public.witness_account_day_fence($1,$2)", [
-        accountId,
-        fence,
-      ]);
-      await setDatabaseRiskClock(testDatabase, new Date("2026-10-08T00:00:05Z"));
-      await boundary.recoverAccount(accountId);
-      expect(
-        (
-          await testDatabase.client.query(
-            "SELECT closed_balance::text,balance_version::text FROM risk_boundary_captures WHERE trading_account_id=$1",
-            [accountId],
-          )
-        ).rows,
-      ).toEqual([{ closed_balance: "100000.00000000", balance_version: "0" }]);
-    } finally {
-      await freezer.query("ROLLBACK");
-      await adjustment?.catch(() => undefined);
-      freezer.release();
-    }
-    const first = await service.setBalance(command);
-    expect(first).toMatchObject({
-      before: "100000.00000000",
-      delta: "10.12345678",
-      after: "100010.12345678",
-      replay: false,
-    });
-    expect(await service.setBalance(command)).toMatchObject({ ...first, replay: true });
-    expect(
-      (
-        await testDatabase.client.query(
-          "SELECT before_balance::text,delta::text,after_balance::text,source_event_id FROM balance_mutations WHERE trading_account_id=$1 AND source_type='ADMIN_BALANCE_ADJUSTMENT'",
-          [accountId],
-        )
-      ).rows,
-    ).toEqual([
-      {
-        before_balance: "100000.00000000",
-        delta: "10.12345678",
-        after_balance: "100010.12345678",
-        source_event_id: first.adjustmentId,
-      },
-    ]);
-    const next = randomUUID();
-    await approve(next);
     await expect(
       service.setBalance({
-        ...command,
-        governanceRequestId: next,
-        expectedBalance: "100010.12345678",
+        accountId,
+        adminId: randomUUID(),
+        adminSessionId: randomUUID(),
+        breakGlassId: randomUUID(),
+        governanceRequestId: randomUUID(),
+        targetBalance: "100010.12345678",
+        expectedBalance: "100000.00000000",
+        reason: "Unsupported capital policy proof",
+        requestId: "fixture",
         idempotencyKey: randomUUID(),
       }),
-    ).rejects.toMatchObject({ code: "BALANCE_UNCHANGED" });
+    ).rejects.toMatchObject({ code: "ACCOUNT_CAPITAL_POLICY_UNSUPPORTED" });
     expect(
       (
         await testDatabase.client.query(
-          "SELECT balance_version::text FROM trading_accounts WHERE id=$1",
+          `SELECT balance::text,balance_version::text,
+         (SELECT count(*)::int FROM balance_adjustments WHERE trading_account_id=$1) AS adjustments
+       FROM trading_accounts WHERE id=$1`,
           [accountId],
         )
-      ).rows,
-    ).toEqual([{ balance_version: "1" }]);
+      ).rows[0],
+    ).toEqual({
+      balance: "100000.00000000",
+      balance_version: "0",
+      adjustments: 0,
+    });
   });
 
   it("retains CLOSE when a full close omits its manual reason", async () => {

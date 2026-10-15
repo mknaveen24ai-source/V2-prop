@@ -7,6 +7,7 @@ import {
 } from "@propfirm/database";
 import { decimalFromString, decimalToString } from "@propfirm/shared/decimal";
 import { pnlDependencySymbols } from "@propfirm/shared/trading";
+import type { EngineReconciliationIssue } from "../../runtime/domain/index.js";
 import type { AcceptedQuote } from "../../market-data/domain/index.js";
 import { calculatePositionFloatingPnl, riskFloor } from "../domain/index.js";
 
@@ -57,6 +58,7 @@ interface QuoteRow extends QueryResultRow {
   ask: string;
   provider: string;
   provider_timestamp: Date;
+  conflicted: boolean;
 }
 
 function nextDay(day: string): string {
@@ -75,21 +77,29 @@ export class PostgresUtcRiskBoundary {
 
   async recordAcceptedBoundaryQuote(quote: AcceptedQuote): Promise<boolean> {
     if (quote.providerTimestamp === null || quote.qualityFlags.length !== 0) return false;
-    const time = new Date(quote.providerTimestamp);
-    if (!Number.isFinite(time.getTime()) || time.toISOString().slice(11) !== "00:00:00.000Z")
+    const providerTime = new Date(quote.providerTimestamp);
+    const received = new Date(quote.receivedTimestamp);
+    if (!Number.isFinite(providerTime.getTime()) || !Number.isFinite(received.getTime()))
       return false;
+    // The boundary is the next UTC midnight, except an exact-midnight tick.
+    // Preserve the genuine provider timestamp rather than synthesizing midnight.
+    const dayStart = Date.parse(`${providerTime.toISOString().slice(0, 10)}T00:00:00.000Z`);
+    const boundary = providerTime.getTime() === dayStart ? dayStart : dayStart + 86_400_000;
+    if (boundary - providerTime.getTime() > 30_000 || providerTime > received) return false;
     const result = await this.database.query<{ result: { conflicted: boolean } } & QueryResultRow>(
-      "SELECT public.record_risk_boundary_quote($1,$2,$3,$4,$5,$6,$7) AS result",
+      "SELECT public.record_risk_boundary_quote($1,$2,$3,$4,$5,$6,$7,$8) AS result WHERE $8::timestamptz <= public.pipzora_risk_now()",
       [
-        time,
+        new Date(boundary),
         quote.symbol,
         quote.bid,
         quote.ask,
         quote.providerId,
         quote.feedInstanceId,
-        quote.receivedTimestamp,
+        providerTime,
+        received,
       ],
     );
+    if (result.rows.length === 0) return false;
     return result.rows[0]!.result.conflicted;
   }
 
@@ -113,30 +123,59 @@ export class PostgresUtcRiskBoundary {
       try {
         await this.recoverAccount(id);
       } catch (error: unknown) {
-        failures.push(error);
+        if (!this.ownsRecoveryAuthority())
+          throw new Error("UTC_RECOVERY_OWNERSHIP_LOST", { cause: error });
         try {
-          await withTransaction(
-            this.database.pool,
-            async (tx) => {
-              await tx.query(
-                "SELECT public.block_account_day($1,'BOUNDARY_TRANSACTION_FAILED',(public.pipzora_risk_now() AT TIME ZONE 'UTC')::date,$2::jsonb)",
-                [
-                  id,
-                  JSON.stringify({
-                    attemptId: randomUUID(),
-                    reason: error instanceof Error ? error.message : "DATABASE_FAILURE",
-                  }),
-                ],
-              );
-            },
-            { lockTimeoutMilliseconds: 1000, statementTimeoutMilliseconds: 3000 },
+          await this.#quarantineAccount(id, "BOUNDARY_TRANSACTION_FAILED", {
+            attemptId: randomUUID(),
+            reason: error instanceof Error ? error.message : "DATABASE_FAILURE",
+          });
+        } catch (isolationError: unknown) {
+          // Only a confirmed durable per-account block permits healthy accounts
+          // to continue. Infrastructure/ownership failure contains the Engine.
+          failures.push(
+            new AggregateError([error, isolationError], "UTC_ACCOUNT_ISOLATION_FAILED"),
           );
-        } catch {
-          /* A database outage or held writer may prevent durable diagnostics; the whole Engine stays contained. */
         }
       }
     }
     if (failures.length !== 0) throw new AggregateError(failures, "UTC_BOUNDARY_BATCH_INCOMPLETE");
+  }
+
+  async quarantine(issues: readonly EngineReconciliationIssue[]): Promise<void> {
+    for (const issue of issues) {
+      if (!this.ownsRecoveryAuthority()) throw new Error("UTC_RECOVERY_OWNERSHIP_LOST");
+      await this.#quarantineAccount(issue.tradingAccountId, issue.reason ?? issue.code, {
+        reconciliationIssue: issue,
+      });
+    }
+  }
+
+  async #quarantineAccount(
+    accountId: string,
+    reason: string,
+    detail: Record<string, unknown>,
+  ): Promise<void> {
+    await withTransaction(
+      this.database.pool,
+      async (tx) => {
+        await tx.query("SELECT id FROM trading_accounts WHERE id=$1 FOR UPDATE", [accountId]);
+        const authority = await tx.query<{ status: string } & QueryResultRow>(
+          "SELECT status FROM account_day_authorities WHERE trading_account_id=$1 FOR UPDATE",
+          [accountId],
+        );
+        if (authority.rows[0] === undefined) throw new Error("ACCOUNT_DAY_AUTHORITY_MISSING");
+        // Retain the first diagnostic, including permanent conflict/legacy evidence.
+        if (authority.rows[0].status !== "BLOCKED") {
+          await tx.query(
+            "SELECT public.block_account_day($1,$2,(public.pipzora_risk_now() AT TIME ZONE 'UTC')::date,$3::jsonb)",
+            [accountId, reason, JSON.stringify(detail)],
+          );
+        }
+        if (!this.ownsRecoveryAuthority()) throw new Error("UTC_RECOVERY_OWNERSHIP_LOST");
+      },
+      { lockTimeoutMilliseconds: 1000, statementTimeoutMilliseconds: 3000 },
+    );
   }
 
   async recoverAccount(accountId: string): Promise<void> {
@@ -220,7 +259,7 @@ export class PostgresUtcRiskBoundary {
   }
 
   async #ensureProvisioningState(a: AuthorityRow): Promise<void> {
-    if (a.purpose === "COMPETITION" || a.provisioning_balance === null || a.provisioned_at === null)
+    if (a.purpose !== "CHALLENGE" || a.provisioning_balance === null || a.provisioned_at === null)
       return;
     const rules = a.diagnostic["provisioningRules"] as Record<string, unknown> | undefined;
     const percent = rules?.["dailyLossPercent"];
@@ -254,11 +293,55 @@ export class PostgresUtcRiskBoundary {
     accountId: string,
     b: BoundaryRow,
   ): Promise<boolean> {
-    if (b.rules.purpose === "COMPETITION") return true; // Shared write cutover only; competition risk policy stays in its own owner.
-    if (
-      b.rules.dailyLossPercent === null ||
-      (b.rules.purpose === "FUNDED" && !decimalFromString(b.rules.dailyLossPercent).equals("2"))
-    ) {
+    if (b.rules.purpose === "COMPETITION") return true;
+    if (b.rules.purpose === "FUNDED") {
+      // Funded accounts share physical cutover, never a daily floor. Validate
+      // the immutable static baseline and contain a proven flat static breach.
+      const staticState = (
+        await tx.query<QueryResultRow>(
+          "SELECT * FROM drawdown_states WHERE trading_account_id=$1 FOR UPDATE",
+          [accountId],
+        )
+      ).rows[0];
+      const staticFloor = riskFloor(b.rules.startingBalance, "2");
+      if (
+        staticState === undefined ||
+        staticState["drawdown_type"] !== "STATIC" ||
+        typeof staticState["reference_balance"] !== "string" ||
+        !decimalFromString(staticState["reference_balance"]).equals(b.rules.startingBalance) ||
+        !decimalFromString(staticState["rule_percent"] as string).equals("2") ||
+        !decimalFromString(staticState["current_floor"] as string).equals(staticFloor)
+      ) {
+        await this.#blockInTransaction(
+          tx,
+          accountId,
+          "FUNDED_STATIC_STATE_INVALID",
+          b.trading_day,
+          { permanent: true },
+        );
+        return false;
+      }
+      if (
+        b.exposure.positions.length === 0 &&
+        decimalFromString(b.closed_balance).lessThanOrEqualTo(staticFloor)
+      ) {
+        await this.#blockInTransaction(
+          tx,
+          accountId,
+          "FUNDED_STATIC_BREACH_RECONCILIATION_REQUIRED",
+          b.trading_day,
+          {
+            permanent: true,
+            boundaryCaptureId: b.id,
+            equity: b.closed_balance,
+            maximumFloor: staticFloor,
+          },
+        );
+        return false;
+      }
+      return true;
+    }
+    if (b.rules.dailyLossPercent === null) {
       await this.#blockInTransaction(
         tx,
         accountId,
@@ -267,6 +350,10 @@ export class PostgresUtcRiskBoundary {
       );
       return false;
     }
+    const existing = await tx.query<QueryResultRow>(
+      "SELECT * FROM daily_risk_states WHERE trading_account_id=$1 AND broker_trading_day=$2",
+      [accountId, b.trading_day],
+    );
     let equity = b.closed_balance;
     let quoteEvidence: QuoteRow[] | null = null;
     if (b.exposure.positions.length > 0) {
@@ -290,12 +377,25 @@ export class PostgresUtcRiskBoundary {
       const symbols = [
         ...new Set(b.exposure.positions.flatMap((p) => pnlDependencySymbols(p.symbol))),
       ];
+      // Replays must retain the originally selected immutable tick IDs. A
+      // later accepted tick cannot silently revise a historical daily state.
+      const priorEvidence = existing.rows[0]?.["quote_evidence"] as
+        { id: string }[] | null | undefined;
       const quotes = await tx.query<QuoteRow>(
-        `SELECT id,symbol,bid::text,ask::text,provider,provider_timestamp
-        FROM risk_boundary_quotes WHERE boundary_at=$1 AND symbol=ANY($2::text[]) AND NOT conflicted ORDER BY symbol`,
-        [b.boundary_at, symbols],
+        priorEvidence === undefined || priorEvidence === null
+          ? `SELECT DISTINCT ON (symbol) id,symbol,bid::text,ask::text,provider,provider_timestamp,conflicted
+             FROM risk_boundary_quotes WHERE boundary_at=$1 AND symbol=ANY($2::text[])
+             ORDER BY symbol,provider_timestamp DESC`
+          : `SELECT id,symbol,bid::text,ask::text,provider,provider_timestamp,conflicted
+             FROM risk_boundary_quotes WHERE boundary_at=$1 AND id=ANY($2::uuid[]) ORDER BY symbol`,
+        [
+          b.boundary_at,
+          priorEvidence === undefined || priorEvidence === null
+            ? symbols
+            : priorEvidence.map((q) => q.id),
+        ],
       );
-      if (quotes.rows.length !== symbols.length) {
+      if (quotes.rows.length !== symbols.length || quotes.rows.some((q) => q.conflicted)) {
         await this.#blockInTransaction(
           tx,
           accountId,
@@ -324,10 +424,6 @@ export class PostgresUtcRiskBoundary {
       quoteEvidence = quotes.rows;
     }
     const floor = riskFloor(b.closed_balance, b.rules.dailyLossPercent);
-    const existing = await tx.query<QueryResultRow>(
-      "SELECT * FROM daily_risk_states WHERE trading_account_id=$1 AND broker_trading_day=$2",
-      [accountId, b.trading_day],
-    );
     if (existing.rowCount !== 0) {
       const s = existing.rows[0]!;
       if (
@@ -366,15 +462,6 @@ export class PostgresUtcRiskBoundary {
           ) ||
           !decimalFromString(drawdown["current_floor"] as string).equals(
             riskFloor(drawdown["highest_balance"], b.rules.overallLossPercent),
-          ))) ||
-      (b.rules.purpose === "FUNDED" &&
-        (drawdown["drawdown_type"] !== "STATIC" ||
-          !decimalFromString(drawdown["reference_balance"] as string).equals(
-            b.rules.startingBalance,
-          ) ||
-          !decimalFromString(drawdown["rule_percent"] as string).equals("2") ||
-          !decimalFromString(drawdown["current_floor"] as string).equals(
-            riskFloor(b.rules.startingBalance, "2"),
           )))
     ) {
       await this.#blockInTransaction(

@@ -9,7 +9,7 @@ import {
   resetDatabaseTables,
   type IsolatedTestDatabase,
 } from "@propfirm/database/test-utils";
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { decimalFromString } from "@propfirm/shared/decimal";
 import { DrizzleUniversalFundedService } from "../../funded/infrastructure/index.js";
 import { DrizzleUniversalPayoutService } from "./drizzle-universal-payout-service.js";
@@ -27,6 +27,7 @@ describe("Day 55 Universal Funded payout persistence", () => {
   let payouts: DrizzleUniversalPayoutService;
   let fundedAccountId: string;
   let tradingAccountId: string;
+  let minimumScenarios: Promise<void> | undefined;
 
   beforeAll(async () => {
     process.env["PAYOUT_DESTINATION_ENCRYPTION_KEY_BASE64"] = Buffer.alloc(32, 11).toString(
@@ -120,6 +121,16 @@ describe("Day 55 Universal Funded payout persistence", () => {
     );
   }
   beforeEach(() => seed(), 30_000);
+
+  afterEach(async () => {
+    // Vitest timeouts do not cancel an async test body. Drain every size before
+    // the next hook truncates/reseeds the same isolated database. The test's
+    // returned promise still reports any rejection to Vitest.
+    if (minimumScenarios !== undefined) {
+      await Promise.allSettled([minimumScenarios]);
+      minimumScenarios = undefined;
+    }
+  });
 
   afterAll(async () => {
     delete process.env["PAYOUT_DESTINATION_ENCRYPTION_KEY_BASE64"];
@@ -287,52 +298,58 @@ describe("Day 55 Universal Funded payout persistence", () => {
     });
   });
 
-  it("enforces all six original-size minimums under the account lock", async () => {
-    const now = new Date("2026-11-01T00:00:00Z");
-    for (const [size, minimum] of [
-      ["5000", "100"],
-      ["10000", "200"],
-      ["25000", "500"],
-      ["50000", "1000"],
-      ["100000", "2000"],
-      ["200000", "4000"],
-    ] as const) {
-      // Provision each original size independently; original capital is immutable.
-      await seed(size);
-      await queryBalanceFixture(
-        database,
-        tradingAccountId,
-        "UPDATE trading_accounts SET balance=$2,equity_snapshot=$2 WHERE id=$1",
-        [tradingAccountId, decimalFromString(size).plus(minimum).toFixed(8)],
-      );
-      const eligible = await payouts.eligibility(USER_ID, fundedAccountId, now);
-      expect(eligible.minimumGrossAmount).toBe(decimalFromString(minimum).toFixed(8));
-      expect(eligible.minimumMet).toBe(true);
-      await expect(
-        request(`below-${size}`, now, decimalFromString(minimum).minus("0.00000001").toFixed(8)),
-      ).rejects.toThrow("Minimum gross payout");
-      const exact = await request(`exact-${size}`, now, decimalFromString(minimum).toFixed(8));
-      expect(exact.eligibility["minimumGrossAmount"]).toBe(eligible.minimumGrossAmount);
-      await payouts.transition({
-        payoutId: exact.id,
-        expectedVersion: BigInt(exact.version),
-        adminId: ADMIN_ID,
-        action: "CANCEL",
-        reason: "Minimum boundary test",
-        at: now,
-      });
-      await queryBalanceFixture(
-        database,
-        tradingAccountId,
-        "UPDATE trading_accounts SET balance=balance-0.00000001,equity_snapshot=balance-0.00000001 WHERE id=$1",
-        [tradingAccountId],
-      );
-      expect((await payouts.eligibility(USER_ID, fundedAccountId, now)).minimumMet).toBe(false);
-      await expect(request(`profit-below-${size}`, now, minimum)).rejects.toThrow(
-        "Minimum gross payout",
-      );
-    }
-  });
+  // Six serial full-database fixtures took >5s in four-worker CI. Keep this
+  // budget local; afterEach also drains the body before any subsequent reset.
+  it("enforces all six original-size minimums under the account lock", () => {
+    minimumScenarios = (async () => {
+      const now = new Date("2026-11-01T00:00:00Z");
+      for (const [size, minimum] of [
+        ["5000", "100"],
+        ["10000", "200"],
+        ["25000", "500"],
+        ["50000", "1000"],
+        ["100000", "2000"],
+        ["200000", "4000"],
+      ] as const) {
+        // The hook already provisioned 5K; every later size gets fresh immutable
+        // original capital without redundantly resetting the first fixture.
+        if (size !== "5000") await seed(size);
+        await queryBalanceFixture(
+          database,
+          tradingAccountId,
+          "UPDATE trading_accounts SET balance=$2,equity_snapshot=$2 WHERE id=$1",
+          [tradingAccountId, decimalFromString(size).plus(minimum).toFixed(8)],
+        );
+        const eligible = await payouts.eligibility(USER_ID, fundedAccountId, now);
+        expect(eligible.minimumGrossAmount).toBe(decimalFromString(minimum).toFixed(8));
+        expect(eligible.minimumMet).toBe(true);
+        await expect(
+          request(`below-${size}`, now, decimalFromString(minimum).minus("0.00000001").toFixed(8)),
+        ).rejects.toThrow("Minimum gross payout");
+        const exact = await request(`exact-${size}`, now, decimalFromString(minimum).toFixed(8));
+        expect(exact.eligibility["minimumGrossAmount"]).toBe(eligible.minimumGrossAmount);
+        await payouts.transition({
+          payoutId: exact.id,
+          expectedVersion: BigInt(exact.version),
+          adminId: ADMIN_ID,
+          action: "CANCEL",
+          reason: "Minimum boundary test",
+          at: now,
+        });
+        await queryBalanceFixture(
+          database,
+          tradingAccountId,
+          "UPDATE trading_accounts SET balance=balance-0.00000001,equity_snapshot=balance-0.00000001 WHERE id=$1",
+          [tradingAccountId],
+        );
+        expect((await payouts.eligibility(USER_ID, fundedAccountId, now)).minimumMet).toBe(false);
+        await expect(request(`profit-below-${size}`, now, minimum)).rejects.toThrow(
+          "Minimum gross payout",
+        );
+      }
+    })();
+    return minimumScenarios;
+  }, 30_000);
 
   it("protects concurrent requests, advances approved PAID tiers, and preserves static risk", async () => {
     await queryBalanceFixture(

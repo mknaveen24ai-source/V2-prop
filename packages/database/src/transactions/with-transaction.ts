@@ -1,3 +1,4 @@
+import { recordDatabaseTiming, type DatabaseOperation } from "../operations/operational-metrics.js";
 import type { Pool, QueryResult, QueryResultRow } from "pg";
 
 const databaseTransactionBrand: unique symbol = Symbol("DatabaseTransaction");
@@ -13,6 +14,7 @@ export interface DatabaseTransaction {
 const TRANSIENT_TRANSACTION_CODES = new Set(["40001", "40P01", "55P03", "57014"]);
 
 export interface TransactionOptions {
+  readonly metric?: Extract<DatabaseOperation, "order" | "settlement">;
   /** Total attempts, including the first. Retries are opt-in because callbacks must be replay-safe. */
   readonly maximumAttempts?: number;
   readonly initialRetryDelayMilliseconds?: number;
@@ -54,15 +56,40 @@ export async function withTransaction<Result>(
   }
 
   for (let attempt = 1; ; attempt += 1) {
+    const started = performance.now();
+    let failed = true;
     try {
-      return await transactionAttempt(pool, operation, options);
+      const result = await transactionAttempt(pool, operation, options);
+      failed = false;
+      return result;
     } catch (error: unknown) {
       if (attempt >= maximumAttempts || !TRANSIENT_TRANSACTION_CODES.has(sqlState(error) ?? "")) {
         throw error;
       }
       await delay(initialRetryDelayMilliseconds * 2 ** (attempt - 1));
+    } finally {
+      recordDatabaseTiming(
+        pool,
+        options.metric ?? "transaction",
+        performance.now() - started,
+        failed,
+      );
     }
   }
+}
+
+/** Named telemetry adapters retain the same transaction and isolation behavior. */
+export function withOrderTransaction<Result>(
+  pool: Pool,
+  operation: (transaction: DatabaseTransaction) => Promise<Result>,
+): Promise<Result> {
+  return withTransaction(pool, operation, { metric: "order" });
+}
+export function withSettlementTransaction<Result>(
+  pool: Pool,
+  operation: (transaction: DatabaseTransaction) => Promise<Result>,
+): Promise<Result> {
+  return withTransaction(pool, operation, { metric: "settlement" });
 }
 
 async function transactionAttempt<Result>(
@@ -70,7 +97,17 @@ async function transactionAttempt<Result>(
   operation: (transaction: DatabaseTransaction) => Promise<Result>,
   options: TransactionOptions,
 ): Promise<Result> {
-  const client = await pool.connect();
+  const queued = performance.now();
+  const client = await pool.connect().then(
+    (client) => {
+      recordDatabaseTiming(pool, "acquisition", performance.now() - queued, false);
+      return client;
+    },
+    (error) => {
+      recordDatabaseTiming(pool, "acquisition", performance.now() - queued, true);
+      throw error;
+    },
+  );
 
   try {
     await client.query("BEGIN");

@@ -40,6 +40,8 @@ export class BiQuoteMarketDataProvider implements MarketDataProvider {
   #disconnectRequested = false;
   #lifecycleGeneration = 0;
   #connectPromise: Promise<void> | undefined;
+  #restorePromise: Promise<void> | undefined;
+  #restoreGeneration = 0;
   #disconnectPromise: Promise<void> | undefined;
   #statistics = {
     ticksReceived: 0,
@@ -57,6 +59,7 @@ export class BiQuoteMarketDataProvider implements MarketDataProvider {
     this.#connection.on("ReceiveTick", (payload) => this.#handleTick(payload));
     this.#connection.onreconnecting(() => {
       if (this.#disconnectRequested) return;
+      this.#lifecycleGeneration++;
       this.#active.clear();
       this.#setState("RECOVERING");
     });
@@ -67,6 +70,7 @@ export class BiQuoteMarketDataProvider implements MarketDataProvider {
       void this.#restoreSubscriptions(this.#lifecycleGeneration).catch(() => undefined);
     });
     this.#connection.onclose(() => {
+      this.#lifecycleGeneration++;
       this.#transportStarted = false;
       this.#active.clear();
       if (!this.#disconnectRequested) this.#statistics.disconnects += 1;
@@ -81,7 +85,9 @@ export class BiQuoteMarketDataProvider implements MarketDataProvider {
     }
     if (this.#connectPromise !== undefined) return this.#connectPromise;
     this.#disconnectRequested = false;
-    const generation = ++this.#lifecycleGeneration;
+    const generation = this.#transportStarted
+      ? this.#lifecycleGeneration
+      : ++this.#lifecycleGeneration;
     const pending = this.#connect(generation);
     this.#connectPromise = pending;
     void pending.then(
@@ -114,21 +120,19 @@ export class BiQuoteMarketDataProvider implements MarketDataProvider {
   }
 
   async #disconnect(pendingConnect: Promise<void> | undefined): Promise<void> {
+    this.#active.clear();
+    // Stop first: a pending Subscribe/GetSubscriptions RPC may only settle when
+    // transport shutdown rejects it. Waiting first can deadlock intentional stop.
+    if (this.#transportStarted) {
+      await this.#connection.stop();
+      this.#transportStarted = false;
+    }
     try {
       await pendingConnect;
     } catch {
-      // A failed pending start is already quiescent; explicit shutdown still completes below.
+      /* A failed/cancelled start is already quiescent. */
     }
-    const subscribed = [...this.#active];
-    if (this.#transportStarted && subscribed.length > 0) {
-      try {
-        await this.#connection.invoke("Unsubscribe", this.#toProviderSymbols(subscribed));
-      } catch {
-        // Transport shutdown still proceeds; no stale active subscription is trusted locally.
-      }
-    }
-    this.#active.clear();
-    if (this.#transportStarted) await this.#connection.stop();
+    // An initial start completing after cancellation stops itself in #connect.
     this.#transportStarted = false;
     this.#setState("DISCONNECTED");
   }
@@ -183,8 +187,11 @@ export class BiQuoteMarketDataProvider implements MarketDataProvider {
     try {
       if (!this.#transportStarted) {
         await this.#connection.start();
+        if (!this.#isCurrentLifecycle(generation)) {
+          await this.#connection.stop();
+          return;
+        }
         this.#transportStarted = true;
-        if (!this.#isCurrentLifecycle(generation)) return;
         this.#feedInstanceId = this.#feedInstanceIdFactory();
       }
       if (!this.#isCurrentLifecycle(generation)) return;
@@ -197,28 +204,50 @@ export class BiQuoteMarketDataProvider implements MarketDataProvider {
     }
   }
 
-  async #restoreSubscriptions(generation = this.#lifecycleGeneration): Promise<void> {
+  #restoreSubscriptions(generation = this.#lifecycleGeneration): Promise<void> {
+    if (this.#restorePromise) {
+      if (this.#restoreGeneration === generation) return this.#restorePromise;
+      return this.#restorePromise
+        .catch(() => undefined)
+        .then(() => this.#restoreSubscriptions(generation));
+    }
+    this.#restoreGeneration = generation;
+    const pending = this.#restoreExactSubscriptions(generation);
+    this.#restorePromise = pending;
+    const clear = () => {
+      if (this.#restorePromise === pending) this.#restorePromise = undefined;
+    };
+    void pending.then(clear, clear);
+    return pending;
+  }
+
+  async #restoreExactSubscriptions(generation: number): Promise<void> {
     if (!this.#isCurrentLifecycle(generation)) return;
     this.#active.clear();
-    const desired = [...this.#desired].sort();
     try {
-      if (desired.length > 0) {
-        await this.#connection.invoke("Subscribe", this.#toProviderSymbols(desired));
-      }
-      if (!this.#isCurrentLifecycle(generation)) return;
-      const rawSubscriptions = await this.#connection.invoke("GetSubscriptions");
-      if (!this.#isCurrentLifecycle(generation)) return;
-      const subscriptions = biquoteSubscriptionsSchema.parse(rawSubscriptions);
-      for (const providerSymbol of subscriptions) {
-        const canonicalSymbol = this.#symbolMap.toCanonical(providerSymbol);
-        if (canonicalSymbol !== undefined && this.#desired.has(canonicalSymbol)) {
-          this.#active.add(canonicalSymbol);
+      const initial = [...this.#desired].sort();
+      if (initial.length)
+        await this.#connection.invoke("Subscribe", this.#toProviderSymbols(initial));
+      for (let pass = 0; pass < 4; pass++) {
+        if (!this.#isCurrentLifecycle(generation)) return;
+        const subscriptions = biquoteSubscriptionsSchema.parse(
+          await this.#connection.invoke("GetSubscriptions"),
+        );
+        if (!this.#isCurrentLifecycle(generation)) return;
+        const desired = this.#toProviderSymbols([...this.#desired].sort());
+        const extras = subscriptions.filter((symbol) => !desired.includes(symbol));
+        const missing = desired.filter((symbol) => !subscriptions.includes(symbol));
+        if (!extras.length && !missing.length) {
+          this.#active.clear();
+          for (const symbol of this.#desired) this.#active.add(symbol);
+          this.#setState("CONNECTED");
+          return;
         }
+        if (extras.length) await this.#connection.invoke("Unsubscribe", extras);
+        if (!this.#isCurrentLifecycle(generation)) return;
+        if (missing.length) await this.#connection.invoke("Subscribe", missing);
       }
-      if (desired.some((symbol) => !this.#active.has(symbol))) {
-        throw new Error("BiQuote did not confirm all desired subscriptions");
-      }
-      this.#setState("CONNECTED");
+      throw new Error("BiQuote subscription confirmation did not converge");
     } catch (error: unknown) {
       if (!this.#isCurrentLifecycle(generation)) return;
       this.#setState("RECOVERING");

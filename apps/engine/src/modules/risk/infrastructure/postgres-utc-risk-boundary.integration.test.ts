@@ -149,6 +149,93 @@ describe("P0-RISK-002D authoritative UTC fences and recovery against PostgreSQL"
     await service.recoverAccount(id);
     return id;
   }
+  it("reconciles bounded concurrent accounts with independent committed witnesses and no duplicate captures", async () => {
+    const ids = [];
+    for (let n = 0; n < 8; n++) ids.push(await seed());
+    service = new PostgresUtcRiskBoundary(db.client, () => true, 2);
+    const recover = service.recoverAccount.bind(service);
+    let active = 0,
+      peak = 0,
+      started = 0;
+    let release!: () => void;
+    const paired = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    service.recoverAccount = async (id) => {
+      active++;
+      peak = Math.max(active, peak);
+      started++;
+      if (started === 2) release();
+      try {
+        await paired;
+        await recover(id);
+      } finally {
+        active--;
+      }
+    };
+    await clock(FREEZE);
+    await service.recover();
+    expect(peak).toBe(2);
+    expect(active).toBe(0);
+    for (const id of ids) expect((await authority(id))["witnessed_at"]).not.toBeNull();
+    await clock(AFTER);
+    await service.recover();
+    await service.recover();
+    const counts = (
+      await db.client.query<{ captures: number; states: number }>(
+        `SELECT
+      (SELECT count(*)::int FROM risk_boundary_captures) AS captures,
+      (SELECT count(*)::int FROM daily_risk_states WHERE broker_trading_day='2026-10-10') AS states`,
+        [],
+      )
+    ).rows[0]!;
+    expect(counts).toEqual({ captures: 8, states: 8 });
+    for (const id of ids) expect((await authority(id))["status"]).toBe("OPEN");
+  });
+  it("durably quarantines an individual lane failure while healthy concurrent accounts finish", async () => {
+    const affected = await seed(),
+      healthy = await seed();
+    service = new PostgresUtcRiskBoundary(db.client, () => true, 2);
+    const recover = service.recoverAccount.bind(service);
+    service.recoverAccount = async (id) => {
+      if (id === affected) throw new Error("ISOLATED_FIXTURE_FAILURE");
+      await recover(id);
+    };
+    await service.recover();
+    expect((await authority(affected))["status"]).toBe("BLOCKED");
+    expect((await authority(healthy))["status"]).toBe("OPEN");
+    expect(service.diagnostics.isolatedFailures).toBe(1);
+  });
+  it("stops scheduling on a shared connection failure and drains all started lanes", async () => {
+    for (let n = 0; n < 6; n++) await seed();
+    service = new PostgresUtcRiskBoundary(db.client, () => true, 2);
+    let started = 0,
+      active = 0;
+    service.recoverAccount = () => {
+      started++;
+      active++;
+      const failure = Promise.reject(Object.assign(new Error("DB unavailable"), { code: "08006" }));
+      active--;
+      return failure;
+    };
+    await expect(service.recover()).rejects.toThrow("UTC_BOUNDARY_BATCH_INCOMPLETE");
+    expect(started).toBeLessThanOrEqual(2);
+    expect(active).toBe(0);
+    expect(service.diagnostics.failed).toBe(true);
+  });
+  it("cancels new lane work after ownership loss", async () => {
+    for (let n = 0; n < 5; n++) await seed();
+    let owned = true,
+      started = 0;
+    service = new PostgresUtcRiskBoundary(db.client, () => owned, 2);
+    service.recoverAccount = () => {
+      started++;
+      owned = false;
+      return Promise.reject(new Error("owner lost"));
+    };
+    await expect(service.recover()).rejects.toThrow("UTC_BOUNDARY_BATCH_INCOMPLETE");
+    expect(started).toBe(1);
+  });
   async function mutate(
     tx: DatabaseTransaction,
     id: string,

@@ -72,6 +72,7 @@ export interface EngineMarketDataStatistics {
 }
 
 export interface EngineMarketDataStatus {
+  readonly feedDiagnostics: Readonly<Record<string, "LIVE" | "STALE">>;
   readonly provider: MarketDataProviderStatus;
   readonly accepting: boolean;
   readonly processingHealthy: boolean;
@@ -88,10 +89,15 @@ export interface EngineMarketDataOptions {
   readonly configuredCanonicalSymbols: readonly string[];
   readonly quoteStore: QuoteStore;
   readonly clock: Clock;
+  readonly retryJitter?: () => number;
   readonly initialRetryMilliseconds: number;
   readonly maximumRetryMilliseconds: number;
   readonly scheduler?: MarketDataScheduler;
   readonly maximumAcceptedTickQueue?: number;
+  readonly verifiedOpenSymbols?: () => Promise<readonly string[]>;
+  readonly onFeedDiagnostic?: (
+    event: Readonly<{ event: "SYMBOL_FEED_STALLED" | "SYMBOL_FEED_RECOVERED"; symbol: string }>,
+  ) => void;
   readonly onAcceptedTick?: (quote: AcceptedQuote, capability: object) => void | Promise<void>;
 }
 
@@ -111,6 +117,9 @@ export class EngineMarketData {
   readonly #acceptedTickQueue: QueuedAcceptedTick[] = [];
   readonly #activeTickCapabilities = new WeakSet<object>();
   readonly #rejections = new Map<TickRejectionReason, number>();
+  readonly #feedDiagnostics = new Map<string, "LIVE" | "STALE">();
+  #diagnosticTask: ScheduledTask | undefined;
+  #diagnosticOperation: Promise<void> | undefined;
   readonly #providerClosures = new Map<string, string>();
   #requiredSymbols: readonly string[] = Object.freeze([]);
   #accepting = false;
@@ -169,6 +178,7 @@ export class EngineMarketData {
     this.#disconnectAfterDispatch = false;
     await this.options.provider.subscribe(this.#configuredCanonicalSymbols);
     await this.#connectWithRecovery();
+    this.#scheduleDiagnostics();
   }
 
   onStateChange(handler: () => void): () => void {
@@ -309,6 +319,7 @@ export class EngineMarketData {
       reconciled: this.#reconciled,
       requiredSymbols: this.#requiredSymbols,
       symbolStates: Object.freeze(symbolStates),
+      feedDiagnostics: Object.freeze(Object.fromEntries(this.#feedDiagnostics)),
       statistics: Object.freeze({
         ticksAccepted: this.#ticksAccepted,
         ticksRejected:
@@ -332,6 +343,8 @@ export class EngineMarketData {
 
   stopAccepting(): void {
     this.#shutdownRequested = true;
+    this.#diagnosticTask?.cancel();
+    this.#diagnosticTask = undefined;
     this.#accepting = false;
     this.#reconciled = false;
     this.#retryTask?.cancel();
@@ -343,6 +356,7 @@ export class EngineMarketData {
 
   async stop(): Promise<void> {
     this.stopAccepting();
+    await this.#diagnosticOperation?.catch(() => undefined);
     await this.#acceptedTickDispatcher;
     await this.options.provider.disconnect();
     await this.#lifecycleOperation;
@@ -374,10 +388,12 @@ export class EngineMarketData {
     ) {
       return;
     }
-    const delay = Math.min(
+    const ceiling = Math.min(
       this.options.initialRetryMilliseconds * 2 ** this.#retryAttempt,
       this.options.maximumRetryMilliseconds,
     );
+    const random = Math.max(0, Math.min(1, (this.options.retryJitter ?? Math.random)()));
+    const delay = Math.max(1, Math.floor(ceiling * (0.8 + 0.2 * random)));
     this.#retryAttempt += 1;
     this.#retryTask = this.#scheduler.schedule(delay, () => {
       this.#retryTask = undefined;
@@ -586,6 +602,58 @@ export class EngineMarketData {
 
   #acceptedTickQueueDepth(): number {
     return this.#acceptedTickQueue.length + (this.#acceptedTickActive ? 1 : 0);
+  }
+
+  checkFeedDiagnostics(): Promise<void> {
+    if (!this.options.verifiedOpenSymbols || this.#shutdownRequested) return Promise.resolve();
+    this.#diagnosticOperation ??= this.#checkFeedDiagnostics().finally(() => {
+      this.#diagnosticOperation = undefined;
+    });
+    return this.#diagnosticOperation;
+  }
+  #scheduleDiagnostics(): void {
+    if (!this.options.verifiedOpenSymbols || this.#shutdownRequested || this.#diagnosticTask)
+      return;
+    this.#diagnosticTask = this.#scheduler.schedule(5000, () => {
+      this.#diagnosticTask = undefined;
+      void this.checkFeedDiagnostics()
+        .catch(() => {
+          console.error(JSON.stringify({ event: "SYMBOL_SESSION_DIAGNOSTIC_UNAVAILABLE" }));
+        })
+        .finally(() => this.#scheduleDiagnostics());
+    });
+  }
+  async #checkFeedDiagnostics(): Promise<void> {
+    const open = new Set(await this.options.verifiedOpenSymbols!());
+    if (this.#shutdownRequested) return;
+    const provider = this.options.provider.status();
+    for (const symbol of this.#configuredCanonicalSymbols) {
+      if (!open.has(symbol)) {
+        this.#feedDiagnostics.delete(symbol);
+        continue;
+      }
+      if (
+        provider.connectionState !== "CONNECTED" ||
+        !provider.activeSubscriptions.includes(symbol)
+      )
+        continue;
+      let live = false;
+      try {
+        this.requireTradableQuote(symbol);
+        live = true;
+      } catch {
+        /* Diagnostics grant no quote authority. */
+      }
+      const previous = this.#feedDiagnostics.get(symbol),
+        next = live ? "LIVE" : "STALE";
+      this.#feedDiagnostics.set(symbol, next);
+      if (previous === next || (previous === undefined && live)) continue;
+      const event = {
+        event: live ? ("SYMBOL_FEED_RECOVERED" as const) : ("SYMBOL_FEED_STALLED" as const),
+        symbol,
+      };
+      (this.options.onFeedDiagnostic ?? ((value) => console.warn(JSON.stringify(value))))(event);
+    }
   }
 
   #scheduleFreshnessCheck(): void {

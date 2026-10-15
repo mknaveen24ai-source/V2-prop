@@ -10,7 +10,10 @@ export class RuntimeClients implements OnApplicationShutdown {
 
   constructor() {
     const config = loadApiConfig();
-    this.database = createDatabaseClient({ databaseUrl: config.database.url });
+    this.database = createDatabaseClient({
+      databaseUrl: config.database.url,
+      pool: { max: config.database.poolMax },
+    });
     this.redis = createClient({ url: config.redis.url });
   }
 

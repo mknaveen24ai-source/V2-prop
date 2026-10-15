@@ -4,7 +4,7 @@ import {
   assertExposureEntitlement,
   TradingEntitlementError,
   beginAccountTerminalReduction,
-  withTransaction,
+  withOrderTransaction as withTransaction,
   type DatabaseClient,
   type DatabaseTransaction,
   type QueryResultRow,
@@ -207,7 +207,9 @@ export class PostgresOrderPersistence
       ) {
         throw error;
       }
-      throw new OrderPersistenceFailure("Unable to durably create or replay order");
+      throw new OrderPersistenceFailure("Unable to durably create or replay order", {
+        cause: error,
+      });
     }
   }
 

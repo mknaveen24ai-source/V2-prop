@@ -70,10 +70,25 @@ function nextDay(day: string): string {
  */
 export class PostgresUtcRiskBoundary {
   #running: Promise<void> | undefined;
+  readonly concurrency: number;
+  #lastRecovery = { accounts: 0, isolatedFailures: 0, durationMilliseconds: 0, failed: false };
+  get diagnostics() {
+    return Object.freeze({ ...this.#lastRecovery, concurrency: this.concurrency });
+  }
   constructor(
     private readonly database: DatabaseClient,
     private readonly ownsRecoveryAuthority: () => boolean = () => true,
-  ) {}
+    concurrency = 4,
+  ) {
+    if (!Number.isSafeInteger(concurrency) || concurrency < 1 || concurrency > 32)
+      throw new RangeError("UTC recovery concurrency must be an integer from 1 to 32");
+    if ((database.pool.options.max ?? 10) < 3)
+      throw new RangeError(
+        "UTC recovery requires ownership, recovery and ingress connection slots",
+      );
+    // Each lane uses at most one connection. Retain two slots for ownership/ingress.
+    this.concurrency = Math.max(1, Math.min(concurrency, (database.pool.options.max ?? 10) - 2));
+  }
 
   async recordAcceptedBoundaryQuote(quote: AcceptedQuote): Promise<boolean> {
     if (quote.providerTimestamp === null || quote.qualityFlags.length !== 0) return false;
@@ -104,9 +119,17 @@ export class PostgresUtcRiskBoundary {
   }
 
   recover(): Promise<void> {
-    this.#running ??= this.#recover().finally(() => {
-      this.#running = undefined;
-    });
+    this.#running ??= this.#recover()
+      .catch((error: unknown) => {
+        this.#lastRecovery.failed = true;
+        console.error(
+          JSON.stringify({ event: "UTC_BOUNDARY_RECOVERY_FAILED", ...this.diagnostics }),
+        );
+        throw error;
+      })
+      .finally(() => {
+        this.#running = undefined;
+      });
     return this.#running;
   }
 
@@ -117,29 +140,75 @@ export class PostgresUtcRiskBoundary {
       "SELECT id FROM trading_accounts WHERE status IN ('ACTIVE','LOCKED','BREACH_PROCESSING') ORDER BY id",
       [],
     );
+    const started = performance.now();
+    this.#lastRecovery = {
+      accounts: inventory.rows.length,
+      isolatedFailures: 0,
+      durationMilliseconds: 0,
+      failed: false,
+    };
     const failures: unknown[] = [];
-    for (const { id } of inventory.rows) {
-      if (!this.ownsRecoveryAuthority()) throw new Error("UTC_RECOVERY_OWNERSHIP_LOST");
-      try {
-        await this.recoverAccount(id);
-      } catch (error: unknown) {
-        if (!this.ownsRecoveryAuthority())
-          throw new Error("UTC_RECOVERY_OWNERSHIP_LOST", { cause: error });
+    let cursor = 0,
+      stopped = false;
+    const lane = async () => {
+      while (!stopped) {
+        if (!this.ownsRecoveryAuthority()) {
+          stopped = true;
+          throw new Error("UTC_RECOVERY_OWNERSHIP_LOST");
+        }
+        const account = inventory.rows[cursor++];
+        if (!account) return;
         try {
-          await this.#quarantineAccount(id, "BOUNDARY_TRANSACTION_FAILED", {
-            attemptId: randomUUID(),
-            reason: error instanceof Error ? error.message : "DATABASE_FAILURE",
-          });
-        } catch (isolationError: unknown) {
-          // Only a confirmed durable per-account block permits healthy accounts
-          // to continue. Infrastructure/ownership failure contains the Engine.
-          failures.push(
-            new AggregateError([error, isolationError], "UTC_ACCOUNT_ISOLATION_FAILED"),
-          );
+          await this.recoverAccount(account.id);
+        } catch (error: unknown) {
+          const code =
+            typeof error === "object" && error !== null && "code" in error
+              ? String(error.code)
+              : "";
+          if (!this.ownsRecoveryAuthority() || /^(08|53|57P)/.test(code)) {
+            stopped = true;
+            throw new Error("UTC_RECOVERY_SHARED_AUTHORITY_FAILED", { cause: error });
+          }
+          try {
+            await this.#quarantineAccount(account.id, "BOUNDARY_TRANSACTION_FAILED", {
+              attemptId: randomUUID(),
+              reason: error instanceof Error ? error.message : "DATABASE_FAILURE",
+            });
+            this.#lastRecovery.isolatedFailures++;
+          } catch (isolationError: unknown) {
+            stopped = true;
+            throw new AggregateError([error, isolationError], "UTC_ACCOUNT_ISOLATION_FAILED", {
+              cause: isolationError,
+            });
+          }
         }
       }
-    }
-    if (failures.length !== 0) throw new AggregateError(failures, "UTC_BOUNDARY_BATCH_INCOMPLETE");
+    };
+    // Await every lane even on failure: shutdown/reconciliation must not leave detached writers.
+    const results = await Promise.allSettled(
+      Array.from({ length: Math.min(this.concurrency, inventory.rows.length) }, lane),
+    );
+    for (const result of results) if (result.status === "rejected") failures.push(result.reason);
+    this.#lastRecovery.durationMilliseconds = performance.now() - started;
+    this.#lastRecovery.failed = failures.length !== 0;
+    console.info(JSON.stringify({ event: "UTC_BOUNDARY_RECOVERY", ...this.diagnostics }));
+    if (failures.length) throw new AggregateError(failures, "UTC_BOUNDARY_BATCH_INCOMPLETE");
+  }
+
+  async #transaction<Result>(
+    operation: (tx: DatabaseTransaction) => Promise<Result>,
+    options: Parameters<typeof withTransaction>[2] = {},
+  ): Promise<Result> {
+    return withTransaction(
+      this.database.pool,
+      async (tx) => {
+        if (!this.ownsRecoveryAuthority()) throw new Error("UTC_RECOVERY_OWNERSHIP_LOST");
+        const result = await operation(tx);
+        if (!this.ownsRecoveryAuthority()) throw new Error("UTC_RECOVERY_OWNERSHIP_LOST");
+        return result;
+      },
+      options,
+    );
   }
 
   async quarantine(issues: readonly EngineReconciliationIssue[]): Promise<void> {
@@ -156,8 +225,7 @@ export class PostgresUtcRiskBoundary {
     reason: string,
     detail: Record<string, unknown>,
   ): Promise<void> {
-    await withTransaction(
-      this.database.pool,
+    await this.#transaction(
       async (tx) => {
         await tx.query("SELECT id FROM trading_accounts WHERE id=$1 FOR UPDATE", [accountId]);
         const authority = await tx.query<{ status: string } & QueryResultRow>(
@@ -198,8 +266,7 @@ export class PostgresUtcRiskBoundary {
     if (a.starting_day === null) return; // Migration containment is deliberately unrecoverable from this evidence.
     await this.#ensureProvisioningState(a);
     if (a.effective_day === today) {
-      const fence = await withTransaction(
-        this.database.pool,
+      const fence = await this.#transaction(
         async (tx) => {
           const frozen = await tx.query<{ fence: string | null } & QueryResultRow>(
             "SELECT public.freeze_account_day($1) AS fence",
@@ -213,8 +280,7 @@ export class PostgresUtcRiskBoundary {
         if (!this.ownsRecoveryAuthority()) throw new Error("UTC_RECOVERY_OWNERSHIP_LOST");
         // The preceding transaction has returned from COMMIT. This independent
         // transaction rejects observing its own creating XID as historical proof.
-        await withTransaction(
-          this.database.pool,
+        await this.#transaction(
           async (tx) => {
             await tx.query("SELECT public.witness_account_day_fence($1,$2)", [accountId, fence]);
           },
@@ -234,8 +300,7 @@ export class PostgresUtcRiskBoundary {
         await this.#block(accountId, "BOUNDARY_RECOVERY_RANGE_EXCEEDED", day);
         return;
       }
-      const complete = await withTransaction(
-        this.database.pool,
+      const complete = await this.#transaction(
         async (tx) => {
           await tx.query("SELECT id FROM trading_accounts WHERE id=$1 FOR UPDATE", [accountId]);
           const captured = await tx.query<{ id: string | null } & QueryResultRow>(
@@ -253,7 +318,7 @@ export class PostgresUtcRiskBoundary {
       );
       if (!complete) return;
     }
-    await withTransaction(this.database.pool, async (tx) => {
+    await this.#transaction(async (tx) => {
       await tx.query("SELECT public.release_account_day($1,$2,$3)", [accountId, a.fence_id, today]);
     });
   }
@@ -265,7 +330,7 @@ export class PostgresUtcRiskBoundary {
     const percent = rules?.["dailyLossPercent"];
     const version = a.diagnostic["provisioningRuleSnapshotVersion"];
     if (typeof percent !== "string" || typeof version !== "number") return;
-    await withTransaction(this.database.pool, async (tx) => {
+    await this.#transaction(async (tx) => {
       await tx.query("SELECT id FROM trading_accounts WHERE id=$1 FOR UPDATE", [
         a.trading_account_id,
       ]);
@@ -568,9 +633,7 @@ export class PostgresUtcRiskBoundary {
   }
 
   #block(accountId: string, reason: string, day: string): Promise<void> {
-    return withTransaction(this.database.pool, (tx) =>
-      this.#blockInTransaction(tx, accountId, reason, day),
-    );
+    return this.#transaction((tx) => this.#blockInTransaction(tx, accountId, reason, day));
   }
   async #blockInTransaction(
     tx: DatabaseTransaction,

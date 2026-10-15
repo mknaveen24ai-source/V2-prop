@@ -92,6 +92,11 @@ export class AdminBillingController {
     if (!createLaunchSymbolRegistry().getByCanonical(input.symbol)?.enabled)
       throw new Error("SYMBOL_NOT_TRADABLE");
     validateInstrumentSchedule(document);
+    if (
+      this.config.appEnv === "production" &&
+      /\b(test|mock|synthetic|fixture)\b/i.test(document.authority + " " + document.reference)
+    )
+      throw new Error("MARKET_SCHEDULE_INVALID");
     const id = randomUUID();
     await withTransaction(this.clients.database.pool, async (tx) => {
       await tx.query("SELECT pg_advisory_xact_lock(hashtext($1))", ["session:" + input.symbol]);

@@ -288,6 +288,13 @@
       "when": 1792068932339,
       "tag": "0040_phase2_financial_correctness",
       "breakpoints": true
+    },
+    {
+      "idx": 41,
+      "version": "7",
+      "when": 1792080000000,
+      "tag": "0041_phase3_friday_recovery",
+      "breakpoints": true
     }
   ]
 }

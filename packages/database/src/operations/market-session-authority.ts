@@ -182,11 +182,22 @@ export async function readInstrumentSchedule(
   symbol: string,
   lock = false,
 ) {
-  const result = await tx.query<{ document: InstrumentSessionSchedule } & QueryResultRow>(
-    `SELECT document FROM instrument_session_schedules WHERE symbol=$1 ORDER BY verified_at DESC,id DESC LIMIT 1 ${lock ? "FOR SHARE" : ""}`,
+  const result = await tx.query<
+    { document: InstrumentSessionSchedule; verified_at: Date } & QueryResultRow
+  >(
+    `SELECT document,verified_at FROM instrument_session_schedules WHERE symbol=$1 AND verified_at=(SELECT max(verified_at) FROM instrument_session_schedules WHERE symbol=$1) ORDER BY id DESC ${lock ? "FOR SHARE" : ""}`,
     [symbol],
   );
-  return result.rows[0]?.document ?? null;
+  const latest = result.rows[0];
+  if (
+    !latest ||
+    latest.document.symbol !== symbol ||
+    Date.parse(latest.document.verifiedAt) !== latest.verified_at.getTime()
+  )
+    return null;
+  if (result.rows.some((row) => JSON.stringify(row.document) !== JSON.stringify(latest.document)))
+    return null;
+  return latest.document;
 }
 
 export class TradingEntitlementError extends Error {
@@ -246,6 +257,13 @@ export async function assertExposureEntitlement(
   const at = (
     await tx.query<{ at: Date } & QueryResultRow>("SELECT public.pipzora_risk_now() AS at", [])
   ).rows[0]!.at;
+  const unresolved = await tx.query(
+    `SELECT 1 FROM friday_close_intents i JOIN positions p ON p.id=i.position_id
+    WHERE i.trading_account_id=$1 AND i.symbol=$2 AND i.mandatory_close_at<=$3
+      AND p.status IN ('OPEN','CLOSING') LIMIT 1`,
+    [accountId, symbol, at],
+  );
+  if (unresolved.rowCount) throw new TradingEntitlementError("FRIDAY_CUTOFF");
   if (account.purpose !== "COMPETITION") {
     const billing = (
       await tx.query<{ allowed: boolean } & QueryResultRow>(

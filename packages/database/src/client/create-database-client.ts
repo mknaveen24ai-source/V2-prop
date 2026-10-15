@@ -1,3 +1,4 @@
+import { recordDatabaseTiming } from "../operations/operational-metrics.js";
 import { drizzle } from "drizzle-orm/node-postgres";
 import { Pool } from "pg";
 import * as schema from "../schema/index.js";
@@ -33,7 +34,17 @@ export function createDatabaseClient(options: CreateDatabaseClientOptions): Data
       text: string,
       parameters: readonly unknown[],
     ): Promise<QueryResult<Row>> {
-      return pool.query<Row>(text, [...parameters]);
+      const start = performance.now();
+      return pool.query<Row>(text, [...parameters]).then(
+        (result) => {
+          recordDatabaseTiming(pool, "query", performance.now() - start, false);
+          return result;
+        },
+        (error) => {
+          recordDatabaseTiming(pool, "query", performance.now() - start, true);
+          throw error;
+        },
+      );
     },
     close(): Promise<void> {
       return pool.end();

@@ -2,7 +2,12 @@ import { FridayCloseWorker } from "./modules/orders/application/friday-close-wor
 import { createServer } from "node:http";
 import { randomUUID } from "node:crypto";
 import { loadEngineConfig } from "@propfirm/config/server";
-import { createDatabaseClient } from "@propfirm/database";
+import {
+  instrumentSessionStatus,
+  type InstrumentSessionSchedule,
+  createDatabaseClient,
+  OperationalReporter,
+} from "@propfirm/database";
 import {
   BiQuoteMarketDataProvider,
   createLaunchSymbolRegistry,
@@ -62,12 +67,13 @@ import {
 const config = loadEngineConfig();
 const database = createDatabaseClient({
   databaseUrl: config.database.url,
-  pool: { max: 8 },
+  pool: { max: config.database.poolMax },
 });
 const clock = new SystemClock();
 const utcRiskBoundary: PostgresUtcRiskBoundary = new PostgresUtcRiskBoundary(
   database,
   (): boolean => runtime.ownsRecoveryAuthority,
+  config.utcRiskRecoveryConcurrency,
 );
 const symbolRegistry = createLaunchSymbolRegistry();
 const marketDataProvider =
@@ -93,6 +99,7 @@ const quoteStore = new QuoteStore({
   maximumSpreadBasisPoints: config.marketData.maximumSpreadBasisPoints,
   maximumJumpBasisPoints: config.marketData.maximumJumpBasisPoints,
 });
+const scheduleWarnings = new Map<string, string>();
 const marketData = new EngineMarketData({
   provider: marketDataProvider,
   registry: symbolRegistry,
@@ -101,6 +108,42 @@ const marketData = new EngineMarketData({
   clock,
   initialRetryMilliseconds: config.marketData.initialRetryMilliseconds,
   maximumRetryMilliseconds: config.marketData.maximumRetryMilliseconds,
+  verifiedOpenSymbols: async () => {
+    const schedules = await database.query<{
+      symbol: string;
+      document: InstrumentSessionSchedule;
+      at: Date;
+      conflicting: boolean;
+    }>(
+      "WITH newest AS (SELECT DISTINCT ON(symbol) * FROM instrument_session_schedules ORDER BY symbol,verified_at DESC,id DESC) SELECT n.symbol,n.document,public.pipzora_risk_now() AS at, EXISTS(SELECT 1 FROM instrument_session_schedules s WHERE s.symbol=n.symbol AND s.verified_at=n.verified_at AND s.document<>n.document) AS conflicting FROM newest n",
+      [],
+    );
+    const open: string[] = [];
+    for (const symbol of config.marketData.symbols) {
+      const row = schedules.rows.find((row) => row.symbol === symbol);
+      const status = instrumentSessionStatus(row?.document ?? null, row?.at ?? clock.now());
+      const warning = row?.conflicting
+        ? "MARKET_SCHEDULE_CONFLICT"
+        : !row
+          ? "MARKET_SCHEDULE_UNAVAILABLE"
+          : !["MARKET_OPEN", "MARKET_CLOSED", "FRIDAY_CUTOFF", "TRADING_WEEKEND_CLOSED"].includes(
+                status.code,
+              )
+            ? status.code
+            : Date.parse(row.document.validUntil) - row.at.getTime() < 86400000
+              ? "EXPIRES_WITHIN_24H"
+              : "";
+      if (warning && scheduleWarnings.get(symbol) !== warning)
+        console.warn(
+          JSON.stringify({ event: "INSTRUMENT_SCHEDULE_WARNING", symbol, code: warning }),
+        );
+      if (warning) scheduleWarnings.set(symbol, warning);
+      else scheduleWarnings.delete(symbol);
+      if (row && !row.conflicting && row.symbol === row.document.symbol && status.executable)
+        open.push(row.symbol);
+    }
+    return open;
+  },
   onAcceptedTick: async (quote, capability) => {
     if (await utcRiskBoundary.recordAcceptedBoundaryQuote(quote))
       await runtime.reconcileBoundaryQuoteConflict();
@@ -226,6 +269,17 @@ fundedBreachRecovery.start();
 accountLifecycle.start();
 competitionExecution.start();
 
+const operationalReporter = new OperationalReporter(database, "engine", () => ({
+  ready: runtime.status().ready,
+  phase: runtime.status().phase,
+  ownsRecoveryAuthority: runtime.ownsRecoveryAuthority,
+  marketData: marketData.status().statistics,
+  providerState: marketData.status().provider.connectionState,
+  providerStatistics: marketData.status().provider.statistics,
+  feedDiagnostics: marketData.status().feedDiagnostics,
+  utcRecovery: utcRiskBoundary.diagnostics,
+}));
+operationalReporter.start();
 const realtimeSnapshotSource = new EngineRealtimeSnapshotSource(runtime, marketData);
 const healthHandler = createEngineHealthHandler(runtime, {
   serviceName: config.serviceName,
@@ -352,6 +406,7 @@ function closeServer(): Promise<void> {
 function shutdown(): Promise<void> {
   shutdownPromise ??= (async () => {
     if (dailyBoundaryTimer !== undefined) clearTimeout(dailyBoundaryTimer);
+    await operationalReporter.stop();
     newsWindowOnset.stop();
     ruleReevaluation.stop();
     breachRecovery.stop();

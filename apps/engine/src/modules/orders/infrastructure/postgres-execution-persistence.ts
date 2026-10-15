@@ -3,7 +3,7 @@ import {
   assertAccountDayWrite,
   assertExposureEntitlement,
   TradingEntitlementError,
-  withTransaction,
+  withSettlementTransaction as withTransaction,
   type DatabaseClient,
   type QueryResultRow,
 } from "@propfirm/database";

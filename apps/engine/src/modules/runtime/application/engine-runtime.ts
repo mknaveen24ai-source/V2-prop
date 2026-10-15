@@ -123,6 +123,24 @@ export class EngineRuntime {
     });
   }
 
+  executeFridayRecoveryAccountCommand<Result>(
+    accountId: string,
+    operation: (account: HydratedTradingAccount) => Promise<Result>,
+  ): Promise<Result> {
+    if (!this.terminalRecoveryAvailable)
+      throw new EngineRuntimeUnavailableError("Friday recovery ownership is unavailable");
+    return this.#executeSerializedAccountCommand(accountId, () => {
+      const account = this.#hotState!.requireAccount(accountId);
+      if (
+        !this.terminalRecoveryAvailable ||
+        !["ACTIVE", "BREACH_PROCESSING"].includes(account.status)
+      )
+        throw new EngineRuntimeUnavailableError("Friday recovery account is unavailable");
+      // Persistence requires a durable due intent/attempt and a verified executable session.
+      return operation(account);
+    });
+  }
+
   async synchronizeTerminalAccount(accountId: string): Promise<boolean> {
     if (!this.terminalRecoveryAvailable)
       throw new EngineRuntimeUnavailableError("Engine terminal recovery ownership is unavailable");
@@ -329,6 +347,30 @@ export class EngineRuntime {
     if (account === undefined)
       throw new EngineRuntimeUnavailableError("Replay account is no longer Engine-owned");
     this.#assertHydratedDailyRiskTradingDay(account);
+    this.#hotState!.removeAccount(accountId);
+    this.#hotState!.addAccount(account);
+    this.synchronizeMarketDataRequirements();
+  }
+
+  async rehydrateSerializedFridayRecovery(accountId: string): Promise<void> {
+    if (!this.terminalRecoveryAvailable)
+      throw new EngineRuntimeUnavailableError("Friday recovery ownership unavailable");
+    const snapshot = await this.repository.load();
+    if (!this.terminalRecoveryAvailable)
+      throw new EngineRuntimeUnavailableError("Friday recovery ownership lost");
+    const account = snapshot.accounts.find((account) => account.id === accountId);
+    if (!account) throw new EngineRuntimeUnavailableError("Friday recovery account unavailable");
+    const issues = reconcileHydratedState(
+      { accounts: [account], hydratedAt: this.clock.now() },
+      this.clock.now().toISOString().slice(0, 10),
+    );
+    const existing = new Set(
+      this.#reconciliationIssues
+        .filter((issue) => issue.tradingAccountId === accountId)
+        .map((issue) => issue.code),
+    );
+    const newIssues = issues.filter((issue) => !existing.has(issue.code));
+    if (newIssues.length) this.#blockDailyRisk(newIssues);
     this.#hotState!.removeAccount(accountId);
     this.#hotState!.addAccount(account);
     this.synchronizeMarketDataRequirements();

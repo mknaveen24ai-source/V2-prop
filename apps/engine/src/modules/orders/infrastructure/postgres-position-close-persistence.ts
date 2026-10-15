@@ -5,7 +5,7 @@ import {
   instrumentSessionStatus,
   beginAccountTerminalReduction,
   setBalanceMutationSource,
-  withTransaction,
+  withSettlementTransaction as withTransaction,
   type DatabaseClient,
   type QueryResultRow,
 } from "@propfirm/database";
@@ -226,10 +226,18 @@ export class PostgresPositionClosePersistence {
           return replay(previous.rows[0]);
         }
         const systemLiquidation =
+          reason === "FRIDAY_SESSION_CLOSE" ||
           reason === "NEWS_WINDOW" ||
           reason === "BREACH_LIQUIDATION" ||
           reason === "COMPETITION_END";
-        if (reason === "BREACH_LIQUIDATION" && account.status === "BREACH_PROCESSING")
+        let restrictedFriday = false;
+        if (reason === "FRIDAY_SESSION_CLOSE") {
+          const reduction = await transaction.query<{ restricted: boolean } & QueryResultRow>(
+            "SELECT public.begin_friday_close_reduction($1,$2,$3,$4) AS restricted",
+            [input.accountId, input.positionId, input.clientCommandId, input.executedAt],
+          );
+          restrictedFriday = reduction.rows[0]!.restricted;
+        } else if (reason === "BREACH_LIQUIDATION" && account.status === "BREACH_PROCESSING")
           await beginAccountTerminalReduction(transaction, input.accountId, input.executedAt);
         else await assertAccountDayWrite(transaction, input.accountId, input.executedAt);
         if (
@@ -270,16 +278,11 @@ export class PostgresPositionClosePersistence {
             )
           ).rows[0]!.at;
           const intent = await transaction.query(
-            `SELECT i.id FROM friday_close_intents i JOIN friday_close_attempts a ON a.intent_id=i.id WHERE a.command_id=$1 AND i.trading_account_id=$2 AND i.position_id=$3 AND a.volume=$4 AND i.mandatory_close_at<=$5 AND i.market_close_at>$5`,
+            `SELECT i.id FROM friday_close_intents i JOIN friday_close_attempts a ON a.intent_id=i.id WHERE a.command_id=$1 AND i.trading_account_id=$2 AND i.position_id=$3 AND a.volume=$4 AND i.mandatory_close_at<=$5`,
             [input.clientCommandId, input.accountId, input.positionId, input.volume, now],
           );
           const currentSession = instrumentSessionStatus(schedule, now);
-          if (
-            !intent.rowCount ||
-            !currentSession.executable ||
-            !currentSession.mandatoryCloseAt ||
-            now < new Date(currentSession.mandatoryCloseAt)
-          )
+          if (!intent.rowCount || !currentSession.executable)
             throw new PositionClosePersistenceError(
               "FEED_UNAVAILABLE",
               "Friday close is not executable in an authoritative session",
@@ -425,8 +428,7 @@ export class PostgresPositionClosePersistence {
         }
         const terminalChallengeLiquidation =
           account.purpose === "CHALLENGE" &&
-          account.status === "BREACH_PROCESSING" &&
-          systemLiquidation;
+          ((account.status === "BREACH_PROCESSING" && systemLiquidation) || restrictedFriday);
         if (account.purpose === "CHALLENGE" && !terminalChallengeLiquidation) {
           await this.challengeMetrics.applyInTransaction(transaction, input.executionId);
         }

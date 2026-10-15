@@ -1,3 +1,4 @@
+import { inspectMigration0040 } from "./operations/migration-0040-preflight.js";
 import { copyFile, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
@@ -294,7 +295,55 @@ describe("Phase 2 database capital evidence", () => {
         ).rows[0];
       }
       const before = await immutable();
+      const preflight = await inspectMigration0040(client, migrationsFolder, [
+        "phase3_missing_runtime_role",
+      ]);
+      expect(preflight).toMatchObject({
+        readOnly: true,
+        appliedMigrations: 40,
+        migration0040AlreadyApplied: false,
+        outcomes: {
+          funded_accounts: 2,
+          likely_adopted: 1,
+          likely_quarantined: 1,
+          missing_principal_mapping: 1,
+        },
+      });
+      expect(preflight.blockers).toContain("RUNTIME_FUNCTION_GRANTS_REQUIRE_REVIEW");
+      expect(JSON.stringify(preflight)).not.toContain(account);
+      expect(await immutable()).toEqual(before);
+      // Populate the exact Phase 2 baseline before applying only the forward Phase 3 delta.
+      const through40 = journal.entries.slice(0, 41);
+      await copyFile(
+        join(migrationsFolder, "0040_phase2_financial_correctness.sql"),
+        join(folder, "0040_phase2_financial_correctness.sql"),
+      );
+      await writeFile(
+        join(folder, "meta/_journal.json"),
+        JSON.stringify({ ...journal, entries: through40 }),
+      );
+      await applyMigrations({ database: client.db, migrationsFolder: folder });
+      const phase2Before = await immutable();
+      const authorityBefore = (
+        await client.query(
+          "SELECT to_jsonb(a) AS evidence FROM account_day_authorities a ORDER BY trading_account_id",
+          [],
+        )
+      ).rows;
       await applyMigrations({ database: client.db, migrationsFolder });
+      expect(await immutable()).toEqual(phase2Before);
+      expect(
+        (
+          await client.query(
+            "SELECT to_jsonb(a) AS evidence FROM account_day_authorities a ORDER BY trading_account_id",
+            [],
+          )
+        ).rows,
+      ).toEqual(authorityBefore);
+      expect(
+        (await client.query("SELECT count(*)::int AS n FROM drizzle.__drizzle_migrations", []))
+          .rows[0]!["n"],
+      ).toBe(42);
       await applyMigrations({ database: client.db, migrationsFolder });
       expect(await immutable()).toEqual(before);
       expect(

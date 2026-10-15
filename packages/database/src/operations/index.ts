@@ -14,3 +14,7 @@ export * from "./subscription-authority.js";
 export * from "./market-session-authority.js";
 export * from "./friday-close-queue.js";
 export * from "./worker-heartbeat.js";
+
+export * from "./operational-metrics.js";
+
+export * from "./operational-reporter.js";

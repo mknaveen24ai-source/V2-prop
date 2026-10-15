@@ -167,6 +167,7 @@ function createMarketData(
       quoteStore,
       clock,
       scheduler,
+      retryJitter: () => 1,
       initialRetryMilliseconds: 1_000,
       maximumRetryMilliseconds: 8_000,
       ...(maximumAcceptedTickQueue === undefined ? {} : { maximumAcceptedTickQueue }),
@@ -215,6 +216,85 @@ function emitWithoutWaiting(
 }
 
 describe("Engine market-data lifecycle", () => {
+  it("reports bounded per-symbol stall and recovery only in verified open sessions", async () => {
+    const clock = new MutableClock(),
+      provider = new MockMarketDataProvider();
+    const registry = createLaunchSymbolRegistry();
+    const quoteStore = new QuoteStore({
+      canonicalSymbols: ["EURUSD", "USDJPY"],
+      staleAfterMillisecondsBySymbol: { EURUSD: 30000, USDJPY: 30000 },
+      futureToleranceMilliseconds: 5000,
+      maximumSpreadBasisPoints: "100",
+      maximumJumpBasisPoints: "1000",
+    });
+    const events: unknown[] = [];
+    let open = ["EURUSD", "USDJPY"];
+    const marketData = new EngineMarketData({
+      provider,
+      registry,
+      quoteStore,
+      clock,
+      configuredCanonicalSymbols: ["EURUSD", "USDJPY"],
+      initialRetryMilliseconds: 1000,
+      maximumRetryMilliseconds: 8000,
+      scheduler: new FakeScheduler(),
+      verifiedOpenSymbols: () => Promise.resolve(open),
+      onFeedDiagnostic: (event) => events.push(event),
+    });
+    await marketData.start([]);
+    await emit(provider, clock, "EURUSD");
+    await emit(provider, clock, "USDJPY");
+    await marketData.checkFeedDiagnostics();
+    clock.advance(31000);
+    await emit(provider, clock, "USDJPY");
+    await marketData.checkFeedDiagnostics();
+    await marketData.checkFeedDiagnostics();
+    expect(events).toEqual([{ event: "SYMBOL_FEED_STALLED", symbol: "EURUSD" }]);
+    expect(() => marketData.requireTradableQuote("EURUSD")).toThrow();
+    expect(marketData.requireTradableQuote("USDJPY")).toBeDefined();
+    await emit(provider, clock, "EURUSD");
+    await marketData.checkFeedDiagnostics();
+    expect(events).toEqual([
+      { event: "SYMBOL_FEED_STALLED", symbol: "EURUSD" },
+      { event: "SYMBOL_FEED_RECOVERED", symbol: "EURUSD" },
+    ]);
+    open = [];
+    clock.advance(31000);
+    await marketData.checkFeedDiagnostics();
+    expect(events).toHaveLength(2);
+    expect(marketData.status().feedDiagnostics).toEqual({});
+    await marketData.stop();
+  });
+  it("continues bounded outer retries beyond ten minutes and requires genuine current-feed recovery", async () => {
+    const clock = new MutableClock(),
+      provider = new InitiallyFailingProvider();
+    let available = false;
+    provider.connect = async () => {
+      provider.attempts++;
+      if (!available) throw new Error("outage");
+      await provider.delegate.connect();
+    };
+    const { marketData, scheduler } = createMarketData(provider, clock);
+    await marketData.start(["EURUSD"]);
+    for (let n = 0; n < 100; n++) {
+      scheduler.runNext();
+      clock.advance(8000);
+      await flushLifecycle();
+    }
+    expect(provider.attempts).toBeGreaterThan(90);
+    expect(marketData.isReady()).toBe(false);
+    available = true;
+    scheduler.runNext();
+    await flushLifecycle();
+    expect(() => marketData.requireTradableQuote("EURUSD")).toThrow();
+    await emit(provider.delegate, clock, "EURUSD");
+    expect(marketData.reconcile()).toBe(true);
+    await marketData.stop();
+    const attempts = provider.attempts;
+    for (const task of scheduler.tasks) if (!task.cancelled) task.task();
+    await flushLifecycle();
+    expect(provider.attempts).toBe(attempts);
+  });
   it("a duplicate last-price closure signal invalidates trading immediately", async () => {
     const clock = new MutableClock(),
       provider = new MockMarketDataProvider();

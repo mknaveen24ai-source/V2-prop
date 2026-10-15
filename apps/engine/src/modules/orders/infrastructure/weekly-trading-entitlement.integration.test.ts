@@ -1,3 +1,12 @@
+import { inspect } from "node:util";
+import {
+  PostgresEngineHydrationRepository,
+  PostgresSingleEngineOwnership,
+} from "../../runtime/infrastructure/index.js";
+import { EngineMarketData } from "../../market-data/application/engine-market-data.js";
+import { QuoteStore } from "../../market-data/domain/quote-store.js";
+import { MockMarketDataProvider, createLaunchSymbolRegistry } from "@propfirm/providers";
+import type { LiveRiskService } from "../../risk/application/live-risk-service.js";
 import { randomUUID } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
@@ -24,8 +33,8 @@ import { PostgresPositionClosePersistence } from "./postgres-position-close-pers
 import { DrizzleChallengeSettledExecutionMetrics } from "../../challenge-rules/infrastructure/drizzle-settled-execution-metrics.js";
 import { UtcEvaluationCalendar } from "../../risk/infrastructure/configured-broker-calendar.js";
 import { FridayCloseWorker } from "../application/friday-close-worker.js";
-import type { PositionCloseService } from "../application/position-close-service.js";
-import type { EngineRuntime } from "../../runtime/application/index.js";
+import { PositionCloseService } from "../application/position-close-service.js";
+import { EngineRuntime } from "../../runtime/application/index.js";
 const NOW = new Date("2026-10-16T19:44:00Z");
 describe("weekly entitlement and Friday queue real PostgreSQL", () => {
   let db: IsolatedTestDatabase, account: string, subscription: string;
@@ -45,6 +54,7 @@ describe("weekly entitlement and Friday queue real PostgreSQL", () => {
   });
   beforeEach(async () => {
     await resetDatabaseTables(db);
+    await db.client.query("TRUNCATE instrument_session_schedules CASCADE", []);
     await setDatabaseRiskClock(db, NOW);
     const user = randomUUID();
     account = randomUUID();
@@ -81,7 +91,7 @@ describe("weekly entitlement and Friday queue real PostgreSQL", () => {
   }
   const eligible = () =>
     withTransaction(db.client.pool, (tx) => assertExposureEntitlement(tx, account, "EURUSD"));
-  async function order(type: "MARKET" | "LIMIT" = "MARKET") {
+  async function order(type: "MARKET" | "LIMIT" | "STOP" = "MARKET", symbol = "EURUSD") {
     return new PostgresOrderPersistence(db.client).createOrReplay({
       id: randomUUID(),
       command: {
@@ -89,7 +99,7 @@ describe("weekly entitlement and Friday queue real PostgreSQL", () => {
         clientCommandId: randomUUID(),
         orderType: type,
         side: "BUY",
-        symbol: "EURUSD",
+        symbol,
         requestedVolume: "1",
         requestedPrice: type === "MARKET" ? null : "1.1",
         stopLoss: null,
@@ -180,6 +190,366 @@ describe("weekly entitlement and Friday queue real PostgreSQL", () => {
       ...(validator ? { validateQuote: validator } : {}),
     });
   }
+  it("cancels each due working state once and preserves the independently open instrument", async () => {
+    const p = await open();
+    const working = await Promise.all([order("LIMIT"), order("STOP"), order()]);
+    const triggered = await order("STOP");
+    await new PostgresOrderPersistence(db.client).triggerPending({
+      accountId: account,
+      orderId: triggered.order.id,
+      expectedVersion: 0n,
+      expectedAccountVersion: 0n,
+      triggeredAt: NOW,
+    });
+    working.push(triggered);
+    const other = (
+      await db.client.query<{ document: InstrumentSessionSchedule }>(
+        "SELECT document FROM instrument_session_schedules WHERE symbol='EURUSD' ORDER BY verified_at DESC LIMIT 1",
+        [],
+      )
+    ).rows[0]!.document;
+    other.symbol = "USDJPY";
+    other.sessions[0]!.closesAt = "2026-10-16T22:00:00Z";
+    await db.client.query(
+      "INSERT INTO instrument_session_schedules(id,symbol,document,verified_at) VALUES($1,'USDJPY',$2::jsonb,$3)",
+      [randomUUID(), JSON.stringify(other), other.verifiedAt],
+    );
+    const independent = await order("LIMIT", "USDJPY");
+    await setDatabaseRiskClock(db, new Date("2026-10-16T19:45:00Z"));
+    await Promise.all([planFridayClosures(db.client), planFridayClosures(db.client)]);
+    await planFridayClosures(db.client);
+    expect(
+      (
+        await db.client.query("SELECT status,rejection_code FROM orders WHERE id=ANY($1::uuid[])", [
+          working.map((x) => x.order.id),
+        ])
+      ).rows,
+    ).toEqual(
+      working.map(() => ({ status: "CANCELLED", rejection_code: "FRIDAY_CUTOFF_CANCELLED" })),
+    );
+    expect(
+      (await db.client.query("SELECT status FROM orders WHERE id=$1", [independent.order.id]))
+        .rows[0]!["status"],
+    ).toBe("PENDING");
+    expect(
+      (
+        await db.client.query(
+          "SELECT count(*)::int AS n FROM account_events WHERE event_type='FridayWorkingOrderCancelled'",
+          [],
+        )
+      ).rows[0]!["n"],
+    ).toBe(4);
+    expect(
+      (await db.client.query("SELECT status FROM orders WHERE id=$1", [p.input.orderId])).rows[0]![
+        "status"
+      ],
+    ).toBe("FILLED");
+    const intent = (await claimFridayClose(db.client))!;
+    const key = `friday:${intent.id}:0`;
+    await db.client.query(
+      "INSERT INTO friday_close_attempts(id,intent_id,position_version,volume,command_id) VALUES($1,$2,0,1,$3)",
+      [randomUUID(), intent.id, key],
+    );
+    await close(p.position, key, "FRIDAY_SESSION_CLOSE");
+    await finishFridayClose(db.client, intent, null);
+    expect((await db.client.query("SELECT state FROM friday_close_intents", [])).rows).toEqual([
+      { state: "CLOSED" },
+    ]);
+  });
+  it("retains Friday identity through restart, weekend and a holiday; closes on the verified reopening without releasing unproven history", async () => {
+    const p = await open();
+    await setDatabaseRiskClock(db, new Date("2026-10-16T19:45:00Z"));
+    const requests: string[] = [];
+    const dispatch = {
+      async close(input: { clientCommandId: string; volume: string }) {
+        requests.push(input.clientCommandId);
+        return close(
+          p.position,
+          input.clientCommandId,
+          "FRIDAY_SESSION_CLOSE",
+          input.volume,
+          0n,
+          "1",
+          "10",
+          () => {
+            if (requests.length === 1) throw new Error("stale quote");
+          },
+        );
+      },
+    } as unknown as PositionCloseService;
+    const authority = { ownsRecoveryAuthority: true } as unknown as EngineRuntime;
+    const first = new FridayCloseWorker(db.client, authority, dispatch);
+    await first.tick();
+    await first.stop();
+    await setDatabaseRiskClock(db, new Date("2026-10-17T12:00:00Z"));
+    await planFridayClosures(db.client);
+    expect(await claimFridayClose(db.client)).toBeUndefined();
+    const next: InstrumentSessionSchedule = {
+      symbol: "EURUSD",
+      timeZone: "UTC",
+      authority: "ISOLATED TEST",
+      reference: "Explicit holiday and delayed opening fixture",
+      approvedBy: "TEST",
+      verifiedAt: "2026-10-18T12:00:00Z",
+      validFrom: "2026-10-19T00:00:00Z",
+      validUntil: "2026-10-26T00:00:00Z",
+      suspended: false,
+      sessions: [
+        { opensAt: "2026-10-20T09:00:00Z", closesAt: "2026-10-23T20:00:00Z", fridayClose: true },
+      ],
+    };
+    await db.client.query(
+      "INSERT INTO instrument_session_schedules(id,symbol,document,verified_at) VALUES($1,'EURUSD',$2::jsonb,$3)",
+      [randomUUID(), JSON.stringify(next), next.verifiedAt],
+    );
+    await setDatabaseRiskClock(db, new Date("2026-10-19T10:00:00Z"));
+    const restarted = new FridayCloseWorker(db.client, authority, dispatch);
+    await restarted.tick();
+    expect(requests).toHaveLength(1);
+    await setDatabaseRiskClock(db, new Date("2026-10-20T09:00:00Z"));
+    await expect(eligible()).rejects.toMatchObject({ code: "FRIDAY_CUTOFF" });
+    await restarted.tick();
+    await restarted.tick();
+    await restarted.stop();
+    expect(requests).toHaveLength(2);
+    expect(requests[1]).toBe(requests[0]);
+    expect((await db.client.query("SELECT state FROM friday_close_intents", [])).rows).toEqual([
+      { state: "CLOSED" },
+    ]);
+    expect(
+      (
+        await db.client.query(
+          "SELECT count(*)::int AS n FROM trade_executions WHERE close_reason='FRIDAY_SESSION_CLOSE'",
+          [],
+        )
+      ).rows[0]!["n"],
+    ).toBe(1);
+    expect(
+      (
+        await db.client.query(
+          "SELECT status,diagnostic FROM account_day_authorities WHERE trading_account_id=$1",
+          [account],
+        )
+      ).rows[0],
+    ).toMatchObject({
+      status: "BLOCKED",
+      diagnostic: { permanent: true, fridayReductionOnly: true },
+    });
+    await expect(order()).rejects.toThrow();
+  });
+  it("cancels a blocked account's due orders without granting financial or opening authority", async () => {
+    const pending = await order("LIMIT");
+    await db.client.query(
+      "UPDATE account_day_authorities SET status='BLOCKED',blocked_reason='HISTORY_FIXTURE',diagnostic=diagnostic||'{\"permanent\":true}'::jsonb WHERE trading_account_id=$1",
+      [account],
+    );
+    await setDatabaseRiskClock(db, new Date("2026-10-16T19:45:00Z"));
+    await planFridayClosures(db.client);
+    expect(
+      (await db.client.query("SELECT status FROM orders WHERE id=$1", [pending.order.id])).rows[0]![
+        "status"
+      ],
+    ).toBe("CANCELLED");
+    expect(
+      (
+        await db.client.query(
+          "SELECT status FROM account_day_authorities WHERE trading_account_id=$1",
+          [account],
+        )
+      ).rows[0]!["status"],
+    ).toBe("BLOCKED");
+    await expect(order()).rejects.toThrow();
+  });
+  it("limits planner transactions to fifty accounts and resumes discovered order-only work after restart", async () => {
+    await db.client.query(
+      `INSERT INTO trading_accounts(id,user_id,public_account_id,purpose,currency,starting_balance,balance,equity_snapshot,floating_pnl_snapshot,realized_pnl_snapshot,status,rule_snapshot,rule_snapshot_version,created_at,updated_at)
+      SELECT gen_random_uuid(),user_id,gen_random_uuid()::text,'COMPETITION','USD',10000,10000,10000,0,0,'ACTIVE','{}',1,$2,$2 FROM trading_accounts CROSS JOIN generate_series(1,60) WHERE id=$1`,
+      [account, NOW],
+    );
+    await db.client.query(
+      `INSERT INTO orders(id,trading_account_id,client_command_id,order_type,side,symbol,requested_volume,requested_price,status,created_at)
+      SELECT gen_random_uuid(),id,gen_random_uuid()::text,'LIMIT','BUY','EURUSD',1,1.1,'PENDING',$2 FROM trading_accounts WHERE id<>$1`,
+      [account, NOW],
+    );
+    await setDatabaseRiskClock(db, new Date("2026-10-16T19:45:00Z"));
+    const start = performance.now();
+    await planFridayClosures(db.client);
+    const first = (
+      await db.client.query<{ n: number }>(
+        "SELECT count(*)::int AS n FROM orders WHERE status='CANCELLED'",
+        [],
+      )
+    ).rows[0]!["n"];
+    expect(first).toBe(50);
+    await planFridayClosures(db.client);
+    await planFridayClosures(db.client);
+    expect(
+      (
+        await db.client.query<{ n: number }>(
+          "SELECT count(*)::int AS n FROM orders WHERE status='CANCELLED'",
+          [],
+        )
+      ).rows[0]!["n"],
+    ).toBe(60);
+    expect(
+      (
+        await db.client.query(
+          "SELECT count(*)::int AS n FROM account_events WHERE event_type='FridayWorkingOrderCancelled'",
+          [],
+        )
+      ).rows[0]!["n"],
+    ).toBe(60);
+    console.info(
+      JSON.stringify({
+        event: "FRIDAY_PLANNER_BATCH_MEASUREMENT",
+        accounts: 60,
+        maxAccountsPerTransaction: 50,
+        totalMilliseconds: performance.now() - start,
+      }),
+    );
+  });
+  it("reconciles a lost Friday settlement response through real Engine serialization while preserving quarantine", async () => {
+    const p = await open();
+    await db.client.query(
+      "INSERT INTO drawdown_states(trading_account_id,drawdown_type,highest_balance,current_floor,rule_percent,updated_at) VALUES($1,'TRAILING_BALANCE',100000,96000,4,$2)",
+      [account, NOW],
+    );
+    await setDatabaseRiskClock(db, new Date("2026-10-16T19:45:00Z"));
+    await planFridayClosures(db.client);
+    const intent = (await claimFridayClose(db.client))!,
+      key = `friday:${intent.id}:0`;
+    await db.client.query(
+      "INSERT INTO friday_close_attempts(id,intent_id,position_version,volume,command_id) VALUES($1,$2,0,1,$3)",
+      [randomUUID(), intent.id, key],
+    );
+    const at = new Date("2026-10-20T09:00:00Z");
+    await setDatabaseRiskClock(db, at);
+    const document: InstrumentSessionSchedule = {
+      symbol: "EURUSD",
+      timeZone: "UTC",
+      authority: "ISOLATED TEST",
+      reference: "Tuesday quote recovery fixture",
+      approvedBy: "TEST",
+      verifiedAt: "2026-10-18T12:00:00Z",
+      validFrom: "2026-10-19T00:00:00Z",
+      validUntil: "2026-10-26T00:00:00Z",
+      suspended: false,
+      sessions: [
+        { opensAt: "2026-10-20T09:00:00Z", closesAt: "2026-10-23T20:00:00Z", fridayClose: true },
+      ],
+    };
+    await db.client.query(
+      "INSERT INTO instrument_session_schedules(id,symbol,document,verified_at) VALUES($1,'EURUSD',$2::jsonb,$3)",
+      [randomUUID(), JSON.stringify(document), document.verifiedAt],
+    );
+    const provider = new MockMarketDataProvider(),
+      clock = { now: () => at };
+    const marketData = new EngineMarketData({
+      provider,
+      clock,
+      registry: createLaunchSymbolRegistry(),
+      configuredCanonicalSymbols: ["EURUSD"],
+      quoteStore: new QuoteStore({
+        canonicalSymbols: ["EURUSD"],
+        staleAfterMillisecondsBySymbol: { EURUSD: 30000 },
+        futureToleranceMilliseconds: 5000,
+        maximumSpreadBasisPoints: "100",
+        maximumJumpBasisPoints: "1000",
+      }),
+      initialRetryMilliseconds: 1000,
+      maximumRetryMilliseconds: 8000,
+    });
+    const runtime = new EngineRuntime(
+      randomUUID(),
+      new PostgresEngineHydrationRepository(db.client),
+      new PostgresSingleEngineOwnership(db.client),
+      marketData,
+      clock,
+    );
+    class LostResponsePersistence extends PostgresPositionClosePersistence {
+      lost = false;
+      override async close(input: Parameters<PostgresPositionClosePersistence["close"]>[0]) {
+        const result = await super.close(input);
+        if (!this.lost) {
+          this.lost = true;
+          throw new Error("synthetic response loss after real COMMIT");
+        }
+        return result;
+      }
+    }
+    const persistence = new LostResponsePersistence(
+      db.client,
+      new DrizzleChallengeSettledExecutionMetrics(db.client, new UtcEvaluationCalendar()),
+    );
+    const service = new PositionCloseService(
+      runtime,
+      marketData,
+      {
+        ensureDailyRiskForSettlement: () => {
+          throw new Error("Friday cannot fabricate history");
+        },
+        evaluateSettledAccount: () => Promise.resolve(),
+      } as unknown as LiveRiskService,
+      persistence,
+      { spreadMarkupPoints: "0", adverseSlippagePoints: "0", commission: "0" },
+    );
+    const command = {
+      accountId: account,
+      positionId: p.position,
+      clientCommandId: key,
+      volume: "1",
+      reason: "FRIDAY_SESSION_CLOSE" as const,
+      occurredAt: at,
+    };
+    try {
+      await runtime.start();
+      expect(runtime.terminalRecoveryAvailable).toBe(true);
+      await expect(
+        withTransaction(db.client.pool, async (tx) => {
+          await tx.query("SELECT public.begin_friday_close_reduction($1,$2,$3,$4)", [
+            account,
+            p.position,
+            key,
+            at,
+          ]);
+          await tx.query(
+            `INSERT INTO orders(id,trading_account_id,client_command_id,order_type,side,symbol,requested_volume,requested_price,status,created_at)
+          VALUES($1::uuid,$2,$1::text,'LIMIT','BUY','EURUSD',1,1.1,'PENDING',$3)`,
+            [randomUUID(), account, at],
+          );
+        }),
+      ).rejects.toMatchObject({ code: "23514", message: "FRIDAY_REDUCTION_ONLY" });
+      await expect(service.close(command)).rejects.toMatchObject({ code: "FEED_UNAVAILABLE" });
+      await provider.emitTick({
+        symbol: "EURUSD",
+        rawSymbol: "EURUSD",
+        bid: "1.1002",
+        ask: "1.1004",
+        providerTimestamp: at.toISOString(),
+        receivedTimestamp: at.toISOString(),
+        marketState: "OPEN",
+      });
+      await expect(service.close(command)).rejects.toMatchObject({ code: "PERSISTENCE_FAILURE" });
+      expect(runtime.hotState!.requireAccount(account).positions).toHaveLength(1);
+      await expect(service.close(command)).resolves.toMatchObject({
+        replayed: true,
+        remainingVolume: "0.00000000",
+      });
+      expect(runtime.hotState!.requireAccount(account).positions).toHaveLength(0);
+      expect(runtime.isAccountQuarantined(account)).toBe(true);
+      expect(() => runtime.executeAccountCommand(account, () => Promise.resolve())).toThrow();
+      expect(
+        (
+          await db.client.query(
+            "SELECT count(*)::int AS n FROM trade_executions WHERE close_reason='FRIDAY_SESSION_CLOSE'",
+            [],
+          )
+        ).rows[0]!["n"],
+      ).toBe(1);
+    } finally {
+      await runtime.stop();
+    }
+  });
   it("paid current evaluation trades; no crypto schedule can be configured", async () => {
     await expect(eligible()).resolves.toBeUndefined();
     await expect(order()).resolves.toMatchObject({ outcome: "CREATED" });
@@ -286,7 +656,7 @@ describe("weekly entitlement and Friday queue real PostgreSQL", () => {
         (await db.client.query("SELECT status FROM orders WHERE id=$1", [o.order.id])).rows[0]![
           "status"
         ],
-      ).toBe("PENDING");
+      ).toBe("CANCELLED");
       expect(
         (await db.client.query("SELECT position_id,state FROM friday_close_intents", [])).rows,
       ).toEqual([{ position_id: p.position, state: "PENDING" }]);
@@ -596,6 +966,18 @@ describe("weekly entitlement and Friday queue real PostgreSQL", () => {
     ).toBe("COMPLETED");
   });
   it("a missing or stale configured schedule blocks current paid authority", async () => {
+    const conflicting = (
+      await db.client.query<{ document: InstrumentSessionSchedule }>(
+        "SELECT document FROM instrument_session_schedules WHERE symbol='EURUSD' ORDER BY verified_at DESC LIMIT 1",
+        [],
+      )
+    ).rows[0]!.document;
+    conflicting.sessions[0]!.closesAt = "2026-10-16T21:00:00Z";
+    await db.client.query(
+      "INSERT INTO instrument_session_schedules(id,symbol,document,verified_at) VALUES($1,'EURUSD',$2::jsonb,$3)",
+      [randomUUID(), JSON.stringify(conflicting), conflicting.verifiedAt],
+    );
+    await expect(eligible()).rejects.toMatchObject({ code: "MARKET_SCHEDULE_UNAVAILABLE" });
     await db.client.query("TRUNCATE instrument_session_schedules CASCADE", []);
     await expect(eligible()).rejects.toMatchObject({ code: "MARKET_SCHEDULE_UNAVAILABLE" });
     await schedule("20:00:00");
@@ -605,11 +987,31 @@ describe("weekly entitlement and Friday queue real PostgreSQL", () => {
   it("planner foreign-key coordination and a manual close preserve account-first ordering", async () => {
     const p = await open();
     await setDatabaseRiskClock(db, new Date("2026-10-16T19:45Z"));
+    const schedule = (
+      await db.client.query<{ id: string }>(
+        "SELECT id FROM instrument_session_schedules WHERE symbol='EURUSD' ORDER BY verified_at DESC LIMIT 1",
+        [],
+      )
+    ).rows[0]!;
+    const cancellationScope = await withTransaction(db.client.pool, (tx) =>
+      tx.query<{ accounts: string[] }>(
+        "SELECT public.begin_friday_order_cancellations($1,$2,$3) AS accounts",
+        [[account], schedule.id, new Date("2026-10-16T20:00:00Z")],
+      ),
+    );
+    expect(cancellationScope.rows[0]!.accounts).toEqual([]);
     const results = await Promise.allSettled([
       planFridayClosures(db.client),
       close(p.position, "planner-manual-race", "MANUAL", "1", 0n, "1", "10"),
     ]);
-    expect(results.every((r) => r.status === "fulfilled")).toBe(true);
+    expect(
+      results.every((r) => r.status === "fulfilled"),
+      results
+        .map((result) =>
+          result.status === "rejected" ? inspect(result.reason, { depth: 5 }) : "fulfilled",
+        )
+        .join("\n"),
+    ).toBe(true);
     await planFridayClosures(db.client);
     expect(
       (await db.client.query("SELECT balance::text FROM trading_accounts WHERE id=$1", [account]))

@@ -1,6 +1,6 @@
 import { FridaySessionWorker } from "./friday-session-worker.js";
 import { loadWorkerConfig } from "@propfirm/config/server";
-import { createDatabaseClient } from "@propfirm/database";
+import { OperationalReporter, createDatabaseClient } from "@propfirm/database";
 import {
   ConfiguredForexFactoryJsonProvider,
   EconomicCalendarIngestion,
@@ -16,7 +16,12 @@ import { ChallengeCompletionWorker } from "./challenge-completion-worker.js";
 import { HttpChallengeCompletionApiClient } from "./challenge-completion-api.client.js";
 
 const config = loadWorkerConfig();
-const database = createDatabaseClient({ databaseUrl: config.database.url, pool: { max: 2 } });
+const database = createDatabaseClient({
+  databaseUrl: config.database.url,
+  pool: { max: config.database.poolMax },
+});
+const operationalReporter = new OperationalReporter(database, "worker");
+operationalReporter.start();
 const feedUrl = process.env["FOREX_FACTORY_FEED_URL"];
 const scheduler =
   feedUrl === undefined
@@ -71,7 +76,9 @@ function shutdown(): void {
   paymentReconciliation.stop();
   challengeCompletion.stop();
   clearInterval(keepAlive);
-  void fridaySessions.stop().finally(() => database.close());
+  void Promise.all([fridaySessions.stop(), operationalReporter.stop()]).finally(() =>
+    database.close(),
+  );
 }
 
 process.once("SIGINT", shutdown);

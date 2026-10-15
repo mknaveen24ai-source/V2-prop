@@ -187,6 +187,49 @@ describe("BiQuote market-data adapter", () => {
     });
   });
 
+  it("coalesces automatic reconnect restoration and the Engine outer retry", async () => {
+    const { provider, connection } = createProvider();
+    await provider.subscribe(["EURUSD", "NAS100"]);
+    await provider.connect();
+    connection.subscriptions.clear();
+    connection.reconnectingHandler?.();
+    connection.reconnectedHandler?.();
+    await Promise.all([provider.connect(), provider.connect()]);
+    expect(connection.invocations.filter((call) => call.method === "Subscribe")).toHaveLength(2);
+    expect(connection.tickHandlers).toHaveLength(1);
+    expect(provider.status().activeSubscriptions).toEqual(["EURUSD", "NAS100"]);
+    await provider.disconnect();
+  });
+  it("restarts an exhausted transport with the exact desired set and a new quote identity", async () => {
+    const { provider, connection } = createProvider();
+    await provider.subscribe(["EURUSD", "NAS100"]);
+    await provider.connect();
+    const first = provider.status().feedInstanceId;
+    connection.closeHandler?.();
+    connection.subscriptions.clear();
+    await provider.unsubscribe(["NAS100"]);
+    await provider.subscribe(["USDJPY"]);
+    await Promise.all([provider.connect(), provider.connect()]);
+    expect(connection.startCount).toBe(2);
+    expect(provider.status().activeSubscriptions).toEqual(["EURUSD", "USDJPY"]);
+    expect(provider.status().feedInstanceId).not.toBe(first);
+    expect(connection.tickHandlers).toHaveLength(1);
+    await provider.disconnect();
+  });
+  it("removes a revoked subscription changed during recovery before reporting connected", async () => {
+    const { provider, connection } = createProvider();
+    await provider.subscribe(["EURUSD", "NAS100"]);
+    await provider.connect();
+    connection.subscriptions.clear();
+    connection.reconnectingHandler?.();
+    connection.reconnectedHandler?.();
+    await provider.unsubscribe(["NAS100"]);
+    await provider.subscribe(["USDJPY"]);
+    await provider.connect();
+    expect([...connection.subscriptions].sort()).toEqual(["EURUSD", "USDJPY"]);
+    expect(provider.status().activeSubscriptions).toEqual(["EURUSD", "USDJPY"]);
+    await provider.disconnect();
+  });
   it("re-subscribes after reconnect without duplicate listeners and disconnects cleanly", async () => {
     const { connection, provider } = createProvider();
     await provider.subscribe(["EURUSD", "NAS100"]);
@@ -215,6 +258,58 @@ describe("BiQuote market-data adapter", () => {
     expect(connection.invocations).toHaveLength(invocationCount);
   });
 
+  it("invalidates an in-flight start if the transport closes before its completion callback", async () => {
+    const connection = new DeferredStartConnection();
+    const { provider } = createProvider(connection);
+    await provider.subscribe(["EURUSD"]);
+    const connecting = provider.connect();
+    connection.closeHandler?.();
+    connection.resolveStart();
+    await connecting;
+    expect(provider.status().connectionState).toBe("DISCONNECTED");
+    expect(provider.status().activeSubscriptions).toEqual([]);
+    await provider.connect();
+    expect(connection.startCount).toBe(2);
+    expect(provider.status().activeSubscriptions).toEqual(["EURUSD"]);
+    await provider.disconnect();
+  });
+  it("stops the transport before draining a retry blocked on subscription confirmation", async () => {
+    class HungConfirmationConnection extends FakeConnection {
+      block = false;
+      rejectConfirmation: ((error: Error) => void) | undefined;
+      override invoke<Result = unknown>(
+        method: string,
+        ...args: readonly unknown[]
+      ): Promise<Result> {
+        if (this.block && method === "GetSubscriptions")
+          return new Promise((_resolve, reject) => {
+            this.rejectConfirmation = reject;
+          });
+        return super.invoke<Result>(method, ...args);
+      }
+      override stop(): Promise<void> {
+        this.rejectConfirmation?.(new Error("transport stopped"));
+        return super.stop();
+      }
+    }
+    const connection = new HungConfirmationConnection(),
+      { provider } = createProvider(connection);
+    await provider.subscribe(["EURUSD"]);
+    await provider.connect();
+    connection.block = true;
+    connection.reconnectingHandler?.();
+    connection.reconnectedHandler?.();
+    const retry = provider.connect();
+    for (let n = 0; n < 4; n++) await Promise.resolve();
+    const stopping = provider.disconnect();
+    try {
+      expect(connection.stopCount).toBe(1);
+    } finally {
+      connection.rejectConfirmation?.(new Error("fixture cleanup"));
+      await Promise.allSettled([retry, stopping]);
+    }
+    expect(provider.status().connectionState).toBe("DISCONNECTED");
+  });
   it("waits for and neutralizes an initial start that completes after disconnect", async () => {
     const connection = new DeferredStartConnection();
     const { provider } = createProvider(connection);

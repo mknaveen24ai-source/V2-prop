@@ -98,6 +98,7 @@ function isDedicatedAuthEmailKey(encoded: string | undefined): boolean {
 
 const apiEnvironmentSchema = infrastructureEnvironmentSchema
   .extend({
+    API_DATABASE_POOL_MAX: z.coerce.number().int().min(1).max(64).default(10),
     PORT: portSchema.optional(),
     API_PORT: portSchema.default(LOCAL_PORTS.api),
     CORS_ALLOWED_ORIGINS: z
@@ -457,9 +458,11 @@ const apiEnvironmentSchema = infrastructureEnvironmentSchema
 
 const engineEnvironmentSchema = infrastructureEnvironmentSchema
   .extend({
+    ENGINE_DATABASE_POOL_MAX: z.coerce.number().int().min(3).max(64).default(8),
     PORT: portSchema.optional(),
     ENGINE_PORT: portSchema.default(LOCAL_PORTS.engine),
     ENGINE_INSTANCE_ID: z.string().trim().min(1).default("engine-local"),
+    UTC_RISK_RECOVERY_CONCURRENCY: z.coerce.number().int().min(1).max(32).default(4),
     ENGINE_OWNERSHIP_MODE: z.literal("SINGLE").default("SINGLE"),
     BROKER_TIME_ZONE: z.string().trim().min(1).optional(),
     TRADER_JWT_SECRET: z.string().default(localTraderSecret),
@@ -614,6 +617,7 @@ const engineEnvironmentSchema = infrastructureEnvironmentSchema
 
 const workerEnvironmentSchema = infrastructureEnvironmentSchema
   .extend({
+    WORKER_DATABASE_POOL_MAX: z.coerce.number().int().min(1).max(64).default(2),
     API_INTERNAL_URL: urlSchema.default(localApiInternalUrl),
     INTERNAL_SERVICE_AUTH_SECRET: z.string().default(localInternalServiceSecret),
     INTERNAL_REQUEST_TIMEOUT_MS: positiveMilliseconds.max(10_000).default(2_000),
@@ -679,7 +683,7 @@ export interface RuntimeConfig {
 }
 
 export interface InfrastructureConfig {
-  readonly database: Readonly<{ url: string }>;
+  readonly database: Readonly<{ url: string; poolMax: number }>;
   readonly redis: Readonly<{ url: string }>;
 }
 
@@ -771,6 +775,7 @@ export interface EngineConfig extends RuntimeConfig, InfrastructureConfig {
   readonly port: number;
   readonly instanceId: string;
   readonly ownershipMode: "SINGLE";
+  readonly utcRiskRecoveryConcurrency: number;
   readonly brokerTimeZone: string;
   readonly internal: Readonly<{
     apiBaseUrl: string;
@@ -825,13 +830,16 @@ export interface WorkerConfig extends RuntimeConfig, InfrastructureConfig {
   readonly paymentReconciliation: Readonly<{ intervalMilliseconds: number }>;
 }
 
-function infrastructureConfig(parsed: z.output<typeof infrastructureEnvironmentSchema>) {
+function infrastructureConfig(
+  parsed: z.output<typeof infrastructureEnvironmentSchema>,
+  poolMax: number,
+) {
   return {
     appEnv: parsed.APP_ENV,
     nodeEnv: parsed.NODE_ENV,
     appVersion: parsed.APP_VERSION,
     logLevel: parsed.LOG_LEVEL,
-    database: Object.freeze({ url: parsed.DATABASE_URL }),
+    database: Object.freeze({ url: parsed.DATABASE_URL, poolMax }),
     redis: Object.freeze({ url: parsed.REDIS_URL }),
   } as const;
 }
@@ -849,7 +857,7 @@ export function loadApiConfig(environment?: RawEnvironment): ApiConfig {
     .map((entry) => entry.trim())
     .filter((entry) => entry.length > 0);
   return Object.freeze({
-    ...infrastructureConfig(parsed),
+    ...infrastructureConfig(parsed, parsed.API_DATABASE_POOL_MAX),
     serviceName: "api",
     port: parsed.PORT ?? parsed.API_PORT,
     trustedProxyHops: parsed.TRUSTED_PROXY_HOPS,
@@ -962,11 +970,12 @@ export function loadEngineConfig(environment?: RawEnvironment): EngineConfig {
 
   const parsed = result.data;
   return Object.freeze({
-    ...infrastructureConfig(parsed),
+    ...infrastructureConfig(parsed, parsed.ENGINE_DATABASE_POOL_MAX),
     serviceName: "engine",
     port: parsed.PORT ?? parsed.ENGINE_PORT,
     instanceId: parsed.ENGINE_INSTANCE_ID,
     ownershipMode: parsed.ENGINE_OWNERSHIP_MODE,
+    utcRiskRecoveryConcurrency: parsed.UTC_RISK_RECOVERY_CONCURRENCY,
     brokerTimeZone: parsed.BROKER_TIME_ZONE ?? "UTC",
     internal: Object.freeze({
       apiBaseUrl: parsed.API_INTERNAL_URL.replace(/\/$/, ""),
@@ -1030,7 +1039,7 @@ export function loadWorkerConfig(environment?: RawEnvironment): WorkerConfig {
 
   const parsed = result.data;
   return Object.freeze({
-    ...infrastructureConfig(parsed),
+    ...infrastructureConfig(parsed, parsed.WORKER_DATABASE_POOL_MAX),
     serviceName: "worker",
     authEmail: Object.freeze({
       provider: parsed.AUTH_EMAIL_PROVIDER,

@@ -74,9 +74,11 @@ export class PositionCloseService {
     }
     const execute =
       capability === undefined
-        ? command.reason === "BREACH_LIQUIDATION"
-          ? this.runtime.executeTerminalRecoveryAccountCommand.bind(this.runtime)
-          : this.runtime.executeAccountCommand.bind(this.runtime)
+        ? command.reason === "FRIDAY_SESSION_CLOSE"
+          ? this.runtime.executeFridayRecoveryAccountCommand.bind(this.runtime)
+          : command.reason === "BREACH_LIQUIDATION"
+            ? this.runtime.executeTerminalRecoveryAccountCommand.bind(this.runtime)
+            : this.runtime.executeAccountCommand.bind(this.runtime)
         : <Result>(
             accountId: string,
             operation: Parameters<EngineRuntime["executeAccountCommand"]>[1],
@@ -96,10 +98,16 @@ export class PositionCloseService {
           command.reason ?? "MANUAL",
         );
         if (previous !== undefined) {
-          await this.#reconcile(initialAccount, previous);
+          await this.#reconcile(
+            initialAccount,
+            previous,
+            undefined,
+            command.reason === "FRIDAY_SESSION_CLOSE",
+          );
           return previous;
         }
         const systemLiquidation =
+          command.reason === "FRIDAY_SESSION_CLOSE" ||
           command.reason === "NEWS_WINDOW" ||
           command.reason === "BREACH_LIQUIDATION" ||
           command.reason === "COMPETITION_END";
@@ -148,7 +156,7 @@ export class PositionCloseService {
         if (!Number.isFinite(executedAt.getTime())) {
           throw new PositionCloseError("INVALID_CLOSE", "Close timestamp is invalid");
         }
-        if (command.reason !== "BREACH_LIQUIDATION")
+        if (command.reason !== "BREACH_LIQUIDATION" && command.reason !== "FRIDAY_SESSION_CLOSE")
           await this.liveRisk.ensureDailyRiskForSettlement(initialAccount, executedAt);
         const quoteValidUntil = this.marketData.quoteExpiresAt?.(quote);
         const settled = await this.persistence.close({
@@ -198,13 +206,15 @@ export class PositionCloseService {
     account: Parameters<Parameters<EngineRuntime["executeAccountCommand"]>[1]>[0],
     settled: PositionCloseResult,
     quote?: ReturnType<EngineMarketData["requireTradableQuote"]>,
+    fridayRecovery = false,
   ): Promise<void> {
     const hotState = this.runtime.hotState;
     if (hotState === null) {
       throw new PositionCloseError("ENGINE_UNAVAILABLE", "Engine hot state is unavailable");
     }
     if (settled.replayed) {
-      await this.runtime.rehydrateSerializedAccount(account.id);
+      if (fridayRecovery) await this.runtime.rehydrateSerializedFridayRecovery(account.id);
+      else await this.runtime.rehydrateSerializedAccount(account.id);
       return;
     }
     const currentAccount = hotState.requireAccount(account.id);

@@ -52,6 +52,39 @@ const DATABASE_TOOLING_ENVIRONMENT = {
   MIGRATION_DEPLOYMENT_CONTEXT: "local",
 } satisfies RawEnvironment;
 
+describe("Phase 3 bounded database pool and UTC configuration", () => {
+  it("retains service defaults and accepts explicit bounded overrides", () => {
+    expect(loadApiConfig(BASE_ENVIRONMENT).database.poolMax).toBe(10);
+    expect(loadEngineConfig(BASE_ENVIRONMENT).database.poolMax).toBe(8);
+    expect(loadWorkerConfig(BASE_ENVIRONMENT).database.poolMax).toBe(2);
+    for (const size of ["1", "2"])
+      expect(() =>
+        loadEngineConfig({ ...BASE_ENVIRONMENT, ENGINE_DATABASE_POOL_MAX: size }),
+      ).toThrow();
+    expect(
+      loadEngineConfig({
+        ...BASE_ENVIRONMENT,
+        ENGINE_DATABASE_POOL_MAX: "12",
+        UTC_RISK_RECOVERY_CONCURRENCY: "6",
+      }),
+    ).toMatchObject({ database: { poolMax: 12 }, utcRiskRecoveryConcurrency: 6 });
+  });
+  it.each(["0", "-1", "65", "NaN", "2.5"])("rejects unsafe pool size %s", (value) => {
+    expect(() =>
+      loadEngineConfig({ ...BASE_ENVIRONMENT, ENGINE_DATABASE_POOL_MAX: value }),
+    ).toThrow();
+    expect(() =>
+      loadWorkerConfig({ ...BASE_ENVIRONMENT, WORKER_DATABASE_POOL_MAX: value }),
+    ).toThrow();
+    expect(() => loadApiConfig({ ...BASE_ENVIRONMENT, API_DATABASE_POOL_MAX: value })).toThrow();
+  });
+  it.each(["0", "33", "2.5"])("rejects unsafe UTC lane count %s", (value) => {
+    expect(() =>
+      loadEngineConfig({ ...BASE_ENVIRONMENT, UTC_RISK_RECOVERY_CONCURRENCY: value }),
+    ).toThrow();
+  });
+});
+
 describe("typed runtime configuration", () => {
   it("requires matching auth-email delivery configuration in production workers", () => {
     expect(loadWorkerConfig(PRODUCTION_ENVIRONMENT).authEmail.provider).toBe("resend");

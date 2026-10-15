@@ -38,13 +38,13 @@ export class FridayCloseWorker {
   }
   async tick(): Promise<void> {
     await recordWorkerHeartbeat(this.database, "FRIDAY_CLOSE_ENGINE", "PROCESSING");
-    await planFridayClosures(this.database);
     if (!this.runtime.ownsRecoveryAuthority) {
       await recordWorkerHeartbeat(this.database, "FRIDAY_CLOSE_ENGINE", "FAILED", {
         code: "ENGINE_UNAVAILABLE",
       });
       return;
     }
+    await planFridayClosures(this.database);
     for (let n = 0; n < 100 && !this.stopping; n++) {
       const intent = await claimFridayClose(this.database);
       if (!intent) break;

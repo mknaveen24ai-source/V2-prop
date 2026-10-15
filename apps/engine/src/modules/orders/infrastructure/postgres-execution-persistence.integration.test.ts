@@ -132,6 +132,39 @@ describe("opening execution persistence against PostgreSQL", () => {
     return id;
   }
 
+  it("rejects execution priced against a balance from before a capital debit, then fills once after revalidation", async () => {
+    const orderId = await insertOrder();
+    const stale = execution(orderId, { expectedBalance: "100300" });
+    await expect(persistence.persistOpeningExecution(stale)).rejects.toThrow(
+      "Account balance changed",
+    );
+    expect(
+      (await testDatabase.client.query("SELECT status FROM orders WHERE id=$1", [orderId])).rows,
+    ).toEqual([{ status: "ACCEPTED" }]);
+    expect(
+      (
+        await testDatabase.client.query("SELECT id FROM trade_executions WHERE order_id=$1", [
+          orderId,
+        ])
+      ).rowCount,
+    ).toBe(0);
+    const refreshed = { ...stale, expectedBalance: "100000" };
+    expect(await persistence.persistOpeningExecution(refreshed)).toMatchObject({
+      outcome: "FILLED",
+    });
+    // Historical execution replay remains valid even if the caller's old balance differs.
+    expect(await persistence.persistOpeningExecution(stale)).toMatchObject({
+      outcome: "ALREADY_FILLED",
+    });
+    expect(
+      (
+        await testDatabase.client.query("SELECT id FROM trade_executions WHERE order_id=$1", [
+          orderId,
+        ])
+      ).rowCount,
+    ).toBe(1);
+  });
+
   function execution(
     orderId: string,
     overrides: Partial<PersistOpeningExecutionInput> = {},

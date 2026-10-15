@@ -556,70 +556,94 @@ describe("LiveRiskService", () => {
           },
         }),
       );
-      const rollover = vi
-        .fn<NonNullable<FundedStaticBreachPort["rollover"]>>()
-        .mockImplementation((input) =>
-          Promise.resolve({
-            brokerTradingDay: input.brokerTradingDay,
-            referenceBalance: input.referenceBalance,
-            referenceEquity: input.referenceEquity,
-            dailyReference: input.referenceBalance,
-            dailyFloor: riskFloor(input.referenceBalance, "2"),
-            ruleSnapshotVersion: input.ruleSnapshotVersion,
-          }),
-        );
-      return { claim, rollover };
+      return { claim };
     }
     it.each([
-      ["1.0780000000001", false],
-      ["1.078", true],
-      ["1.0779999999999", true],
-    ] as const)("checks daily floor inclusively on accepted bid %s", async (bid, breached) => {
-      const persistence = port();
-      const test = harness([fundedAccount()], 4, undefined, persistence);
-      const result = await test.service.onAcceptedTick(quote("EURUSD", bid), {});
-      expect(persistence.claim).toHaveBeenCalledTimes(breached ? 1 : 0);
-      expect(result.updates[0]?.status).toBe(breached ? "BREACH_PROCESSING" : "ACTIVE");
-      if (breached) expect(persistence.claim.mock.calls[0]?.[0].ruleType).toBe("FUNDED_DAILY_LOSS");
-      expect(test.hotState.requireAccount("funded-1").drawdownState?.currentFloor).toBe("98000");
-    });
-    it("blocks stale funded daily risk without changing the original static baseline or floor", async () => {
+      ["0.9800000000001", false],
+      ["0.98", true],
+      ["0.9799999999999", true],
+    ] as const)(
+      "checks permanent static floor inclusively on accepted bid %s",
+      async (bid, breached) => {
+        const persistence = port();
+        const base = fundedAccount();
+        const test = harness([{ ...base, balance: "110000" }], 4, undefined, persistence);
+        const result = await test.service.onAcceptedTick(quote("EURUSD", bid), {});
+        expect(persistence.claim).toHaveBeenCalledTimes(breached ? 1 : 0);
+        expect(result.updates[0]?.status).toBe(breached ? "BREACH_PROCESSING" : "ACTIVE");
+        if (breached)
+          expect(persistence.claim.mock.calls[0]?.[0]).toMatchObject({
+            ruleType: "FUNDED_STATIC_MAX_LOSS",
+            staticFloor: "98000",
+          });
+        expect(test.hotState.requireAccount("funded-1").drawdownState?.currentFloor).toBe("98000");
+      },
+    );
+    it.each(["2026-09-06", "2026-09-07", "2026-09-08", null])(
+      "ignores historical daily floor and day %s above the permanent static floor",
+      async (day) => {
+        const persistence = port();
+        const base = fundedAccount("109999");
+        const test = harness(
+          [
+            {
+              ...base,
+              dailyRiskState:
+                day === null ? null : { ...base.dailyRiskState, brokerTradingDay: day },
+            },
+          ],
+          4,
+          undefined,
+          persistence,
+        );
+        const result = await test.service.onAcceptedTick(quote("EURUSD", "1.078"), {});
+        expect(result.updates[0]?.status).toBe("ACTIVE");
+        expect(persistence.claim).not.toHaveBeenCalled();
+        expect(test.dailyRollover.inputs).toEqual([]);
+        expect(test.hotState.requireAccount("funded-1").drawdownState).toMatchObject({
+          referenceBalance: "100000",
+          currentFloor: "98000",
+        });
+      },
+    );
+    it("enforces static breach without funded daily state or a daily snapshot setting", async () => {
       const persistence = port();
       const base = fundedAccount();
       const test = harness(
-        [{ ...base, dailyRiskState: { ...base.dailyRiskState, brokerTradingDay: "2026-09-06" } }],
+        [
+          {
+            ...base,
+            ruleSnapshot: { staticDrawdownPct: "2.00000000" },
+            dailyRiskState: null,
+          },
+        ],
         4,
         undefined,
         persistence,
       );
-      const before = test.hotState.requireAccount("funded-1");
-      for (let attempt = 0; attempt < 2; attempt += 1) {
-        await expect(
-          test.service.onAcceptedTick(quote("EURUSD", "1.1"), {}),
-        ).rejects.toBeInstanceOf(DailyRiskRecoveryRequiredError);
-      }
-      expect(persistence.rollover).not.toHaveBeenCalled();
-      expect(persistence.claim).not.toHaveBeenCalled();
-      expect(test.hotState.requireAccount("funded-1")).toBe(before);
-      expect(before.drawdownState).toMatchObject({
-        referenceBalance: "100000",
-        currentFloor: "98000",
-      });
+      const result = await test.service.onAcceptedTick(quote("EURUSD", "0.98"), {});
+      expect(result.updates[0]?.status).toBe("BREACH_PROCESSING");
+      expect(persistence.claim).toHaveBeenCalledTimes(1);
+      expect(test.dailyRollover.inputs).toEqual([]);
     });
-    it("contains legacy funded snapshots without verified daily authority", async () => {
+    it("fails closed when mutable floor has moved away from original principal", async () => {
       const persistence = port();
       const base = fundedAccount();
       const test = harness(
-        [{ ...base, ruleSnapshot: { staticDrawdownPct: "2.00000000" }, dailyRiskState: null }],
+        [
+          {
+            ...base,
+            drawdownState: { ...base.drawdownState, currentFloor: "107800" },
+          },
+        ],
         4,
         undefined,
         persistence,
       );
-      await expect(
-        test.service.onAcceptedTick(quote("EURUSD", "1.078"), {}),
-      ).rejects.toBeInstanceOf(DailyRiskRecoveryRequiredError);
+      await expect(test.service.onAcceptedTick(quote("EURUSD", "1.078"), {})).rejects.toThrow(
+        "Funded immutable static floor is inconsistent",
+      );
       expect(persistence.claim).not.toHaveBeenCalled();
-      expect(persistence.rollover).not.toHaveBeenCalled();
     });
   });
 });

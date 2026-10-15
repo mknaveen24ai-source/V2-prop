@@ -1,3 +1,4 @@
+import { pnlDependencySymbols } from "@propfirm/shared/trading";
 import { SystemClock, type Clock } from "@propfirm/shared/time";
 import {
   EngineHotState,
@@ -122,6 +123,33 @@ export class EngineRuntime {
     });
   }
 
+  async synchronizeTerminalAccount(accountId: string): Promise<boolean> {
+    if (!this.terminalRecoveryAvailable)
+      throw new EngineRuntimeUnavailableError("Engine terminal recovery ownership is unavailable");
+    return this.#trackCommand(
+      this.#commands.run(accountId, async () => {
+        if (!this.terminalRecoveryAvailable)
+          throw new EngineRuntimeUnavailableError(
+            "Engine terminal recovery ownership is unavailable",
+          );
+        const snapshot = await this.repository.load();
+        if (!this.terminalRecoveryAvailable)
+          throw new EngineRuntimeUnavailableError("Engine terminal recovery ownership was lost");
+        const account = snapshot.accounts.find((item) => item.id === accountId);
+        if (account?.status !== "BREACH_PROCESSING") return false;
+        this.#hotState!.removeAccount(accountId);
+        this.#hotState!.addAccount(account);
+        this.synchronizeMarketDataRequirements();
+        return true;
+      }),
+    );
+  }
+
+  isAccountQuarantined(accountId: string): boolean {
+    this.#validateDailyRiskTradingDay();
+    return this.#reconciliationIssues.some((issue) => issue.tradingAccountId === accountId);
+  }
+
   onReady(handler: () => void | Promise<void>): () => void {
     this.#readyHandlers.add(handler);
     return () => this.#readyHandlers.delete(handler);
@@ -138,8 +166,7 @@ export class EngineRuntime {
         (this.#phase === "READY" || this.#phase === "WAITING_FOR_MARKET_DATA") &&
         this.#databaseHealthy &&
         this.#ownershipAcquired &&
-        this.#hotState !== null &&
-        this.#reconciliationIssues.length === 0,
+        this.#hotState !== null,
       instanceId: this.instanceId,
       ownershipMode: "SINGLE" as const,
       databaseHealthy: this.#databaseHealthy,
@@ -157,8 +184,10 @@ export class EngineRuntime {
     operation: (account: HydratedTradingAccount) => Promise<Result>,
   ): Promise<Result> {
     this.#assertAcceptingCommands();
+    this.#assertAccountVerified(accountId);
     return this.#executeSerializedAccountCommand(accountId, () => {
       this.#assertAcceptingCommands();
+      this.#assertAccountVerified(accountId);
       const account = this.#hotState?.requireAccount(accountId);
       if (account === undefined) {
         throw new EngineRuntimeUnavailableError("Engine hot state is absent");
@@ -173,8 +202,10 @@ export class EngineRuntime {
     operation: (account: HydratedTradingAccount) => Promise<Result>,
   ): Promise<Result> {
     this.#assertAcceptedTickCommandReady(capability);
+    this.#assertAccountVerified(accountId);
     return this.#executeSerializedAccountCommand(accountId, () => {
       this.#assertAcceptedTickCommandReady(capability);
+      this.#assertAccountVerified(accountId);
       const account = this.#hotState?.requireAccount(accountId);
       if (account === undefined) {
         throw new EngineRuntimeUnavailableError("Engine hot state is absent");
@@ -191,13 +222,18 @@ export class EngineRuntime {
     ) => Promise<Result>,
   ): Promise<Result> {
     this.#assertReplayAvailable();
+    this.#assertAccountVerified(accountId);
     return this.#executeSerializedAccountCommand(accountId, () => {
       this.#assertReplayAvailable();
+      this.#assertAccountVerified(accountId);
       const account = this.#hotState?.requireAccount(accountId);
       if (account === undefined) {
         throw new EngineRuntimeUnavailableError("Engine hot state is absent");
       }
-      return operation(account, () => this.#assertAcceptingCommands());
+      return operation(account, () => {
+        this.#assertAcceptingCommands();
+        this.#assertAccountVerified(accountId);
+      });
     });
   }
 
@@ -278,7 +314,7 @@ export class EngineRuntime {
   synchronizeMarketDataRequirements(): void {
     const hotState = this.#hotState;
     if (hotState === null) throw new EngineRuntimeUnavailableError("Engine hot state is absent");
-    this.marketData.updateRequiredSymbols(hotState.symbols);
+    this.marketData.updateRequiredSymbols(this.#verifiedSymbols());
     if (this.#phase === "READY" && !this.marketData.isReady()) {
       this.#phase = "WAITING_FOR_MARKET_DATA";
     }
@@ -338,14 +374,18 @@ export class EngineRuntime {
           reason: "UTC_BOUNDARY_BATCH_INCOMPLETE",
         }));
       }
-      if (boundaryRecoveryFailed || this.#reconciliationIssues.length > 0) {
+      if (!boundaryRecoveryFailed)
+        await this.dailyRiskRecovery?.quarantine?.(this.#reconciliationIssues);
+      if (boundaryRecoveryFailed || !this.#hasIndependentAccounts()) {
         this.#phase = "RECONCILIATION_FAILED";
-        await this.marketData.start(this.#hotState.symbols);
+        this.marketData.updateRequiredSymbols(this.#verifiedSymbols());
+        await this.marketData.start(this.#verifiedSymbols());
         return this.status();
       }
 
       this.#phase = "STARTING_MARKET_DATA";
-      await this.marketData.start(this.#hotState.symbols);
+      this.marketData.updateRequiredSymbols(this.#verifiedSymbols());
+      await this.marketData.start(this.#verifiedSymbols());
       if (!this.#ownershipAcquired || this.status().phase === "STOPPING") return this.status();
       if (!this.#validateDailyRiskTradingDay()) return this.status();
       if (!this.marketData.reconcile()) {
@@ -394,6 +434,13 @@ export class EngineRuntime {
 
   /** Ownership remains held; admission closes before draining. Market observations
    * stay available so exact boundary quotes can be recorded while writes are frozen. */
+  async reconcileBoundaryQuoteConflict(): Promise<EngineRuntimeStatus> {
+    // A pass already in progress may have read history before the conflict
+    // committed. Always perform a fresh pass after that pass has drained.
+    await this.#dailyRecoveryPromise;
+    return this.reconcileDailyBoundary();
+  }
+
   reconcileDailyBoundary(): Promise<EngineRuntimeStatus> {
     if (
       this.dailyRiskRecovery === undefined ||
@@ -425,13 +472,16 @@ export class EngineRuntime {
         snapshot,
         this.#validatedDailyRiskTradingDay,
       );
-      if (this.#reconciliationIssues.length !== 0) {
+      await this.dailyRiskRecovery?.quarantine?.(this.#reconciliationIssues);
+      if (!this.#hasIndependentAccounts()) {
         this.#phase = "RECONCILIATION_FAILED";
-        await this.marketData.start(this.#hotState.symbols);
+        this.marketData.updateRequiredSymbols(this.#verifiedSymbols());
+        await this.marketData.start(this.#verifiedSymbols());
         return this.status();
       }
       this.#phase = "STARTING_MARKET_DATA";
-      await this.marketData.start(this.#hotState.symbols);
+      this.marketData.updateRequiredSymbols(this.#verifiedSymbols());
+      await this.marketData.start(this.#verifiedSymbols());
       if (!this.#ownershipAcquired || this.status().phase === "STOPPING") return this.status();
       this.#phase = this.marketData.reconcile() ? "READY" : "WAITING_FOR_MARKET_DATA";
       if (this.#phase === "READY") await this.#notifyReady();
@@ -442,26 +492,6 @@ export class EngineRuntime {
       this.#phase = "RECONCILIATION_FAILED";
       throw error;
     }
-  }
-
-  containCapitalMovement(accountId: string): void {
-    this.#blockDailyRisk([
-      {
-        code: "DAILY_RISK_HISTORY_UNPROVEN",
-        tradingAccountId: accountId,
-        reason: "CAPITAL_MOVEMENT_POLICY_UNRESOLVED",
-      },
-    ]);
-  }
-
-  containBoundaryQuoteConflict(symbol: string): void {
-    const issues =
-      this.#hotState?.accountIds.map((id) => ({
-        code: "DAILY_RISK_HISTORY_UNPROVEN" as const,
-        tradingAccountId: id,
-        reason: `BOUNDARY_QUOTE_CONFLICT:${symbol}`,
-      })) ?? [];
-    this.#blockDailyRisk(issues);
   }
 
   beginStopping(): EngineRuntimeStatus {
@@ -537,13 +567,13 @@ export class EngineRuntime {
   }
 
   #assertHydratedDailyRiskTradingDay(account: HydratedTradingAccount): void {
-    const issue = reconcileDailyRiskTradingDay(
-      account,
+    const issues = reconcileHydratedState(
+      { accounts: [account], hydratedAt: this.clock.now() },
       this.clock.now().toISOString().slice(0, 10),
     );
-    if (issue === null) return;
-    this.#blockDailyRisk([issue]);
-    throw new EngineRuntimeUnavailableError("Authoritative daily-risk recovery is required");
+    if (issues.length === 0) return;
+    this.#blockDailyRisk(issues);
+    throw new EngineRuntimeUnavailableError("Authoritative account reconciliation is required");
   }
 
   #assertDailyRiskTradingDay(): void {
@@ -553,9 +583,10 @@ export class EngineRuntime {
   }
 
   #validateDailyRiskTradingDay(): boolean {
-    if (this.#reconciliationIssues.length > 0 || this.#hotState === null) return false;
+    if (this.#hotState === null) return false;
     const requiredTradingDay = this.clock.now().toISOString().slice(0, 10);
-    if (requiredTradingDay === this.#validatedDailyRiskTradingDay) return true;
+    if (requiredTradingDay === this.#validatedDailyRiskTradingDay)
+      return this.#hasIndependentAccounts();
     this.#validatedDailyRiskTradingDay = requiredTradingDay;
     const issues = this.#hotState.accountIds.flatMap((accountId) => {
       const issue = reconcileDailyRiskTradingDay(
@@ -564,15 +595,55 @@ export class EngineRuntime {
       );
       return issue === null ? [] : [issue];
     });
-    if (issues.length === 0) return true;
-    this.#blockDailyRisk(issues);
-    return false;
+    if (issues.length !== 0) this.#blockDailyRisk(issues);
+    return this.#hasIndependentAccounts();
+  }
+
+  #assertAccountVerified(accountId: string): void {
+    if (this.isAccountQuarantined(accountId))
+      throw new EngineRuntimeUnavailableError(
+        "Account is quarantined pending authoritative reconciliation",
+      );
+  }
+
+  #hasIndependentAccounts(): boolean {
+    if (this.#hotState === null) return false;
+    if (this.#reconciliationIssues.length === 0) return true;
+    const quarantined = new Set(this.#reconciliationIssues.map((issue) => issue.tradingAccountId));
+    return this.#hotState.accountIds.some(
+      (id) => this.#hotState!.requireAccount(id).status === "ACTIVE" && !quarantined.has(id),
+    );
+  }
+
+  #verifiedSymbols(): readonly string[] {
+    if (this.#hotState === null) return [];
+    const quarantined = new Set(this.#reconciliationIssues.map((issue) => issue.tradingAccountId));
+    return [
+      ...new Set(
+        this.#hotState.accountIds.flatMap((id) => {
+          const account = this.#hotState!.requireAccount(id);
+          // Terminal reduction still needs genuine quotes while regular admission is quarantined.
+          if (quarantined.has(id) && account.status !== "BREACH_PROCESSING") return [];
+          return [
+            ...account.positions.flatMap((position) => pnlDependencySymbols(position.symbol)),
+            ...account.pendingOrders.map((order) => order.symbol),
+            ...account.acceptedOrders.map((order) => order.symbol),
+            ...(account.triggeredOrders ?? []).map((order) => order.symbol),
+          ];
+        }),
+      ),
+    ].sort();
   }
 
   #blockDailyRisk(issues: readonly EngineReconciliationIssue[]): void {
     this.#reconciliationIssues = Object.freeze([...this.#reconciliationIssues, ...issues]);
-    if (this.#phase !== "STOPPING" && this.#phase !== "STOPPED") {
+    if (
+      !this.#hasIndependentAccounts() &&
+      this.#phase !== "STOPPING" &&
+      this.#phase !== "STOPPED"
+    ) {
       this.#phase = "RECONCILIATION_FAILED";
     }
+    if (this.#hotState !== null) this.marketData.updateRequiredSymbols(this.#verifiedSymbols());
   }
 }

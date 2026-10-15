@@ -71,6 +71,11 @@ export class ChallengeBreachRecoveryService {
     let retryable = 0;
     for (const item of backlog) {
       try {
+        // Worker inactivity claims and crash recovery can change durable lifecycle
+        // authority while this Engine still holds an ACTIVE snapshot.
+        if (!(await this.runtime.synchronizeTerminalAccount(item.breach.tradingAccountId))) {
+          throw new Error("Terminal account authority could not be synchronized");
+        }
         const hotState = this.runtime.hotState;
         const account = hotState?.getAccount(item.breach.tradingAccountId);
         if (hotState === null || account === undefined) {

@@ -63,9 +63,11 @@ describe("Funded static risk policy", () => {
         schemaVersion: 1,
         fundedMode: mode,
         staticDrawdownPct: "2.00000000",
+        staticDrawdownReference: "ORIGINAL_FUNDED_STARTING_BALANCE",
         staticDrawdownFloor: "98000.00000000",
       });
       expect(snapshot).not.toHaveProperty("dailyLossPct");
+      expect(snapshot).not.toHaveProperty("dailyLossPercent");
       expect(snapshot).not.toHaveProperty("maxOpenPositions");
       expect(snapshot).not.toHaveProperty("newsRestriction");
       expect(snapshot).not.toHaveProperty("scalpingRestriction");
@@ -271,21 +273,20 @@ describe("one-step funded snapshot", () => {
       ],
     });
   });
-  it("enables UTC EOD daily 2% without a target, consistency or trailing maximum", () => {
+  it("builds static-only funded rules without target, consistency or daily loss", () => {
     const snapshot = buildFundedRuleSnapshot({
       mode: "UNIVERSAL",
       referenceBaseline: "100000",
-      dailyLossEnabled: true,
     });
     expect(snapshot).toMatchObject({
-      dailyLossPercent: "2.00000000",
-      dailyReferenceMode: "EOD_CLOSED_BALANCE",
-      brokerTimeZone: "UTC",
+      dailyLossRule: null,
       staticDrawdownFloor: "98000.00000000",
       profitTarget: null,
       consistencyRule: null,
       trailingLossRule: null,
     });
+    expect(snapshot).not.toHaveProperty("dailyLossPercent");
+    expect(snapshot).not.toHaveProperty("dailyReferenceMode");
   });
   it("retains historical snapshots without introducing daily risk", () => {
     const snapshot = buildFundedRuleSnapshot({ mode: "UNIVERSAL", referenceBaseline: "100000" });

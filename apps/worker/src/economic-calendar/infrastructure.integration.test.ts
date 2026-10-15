@@ -9,6 +9,7 @@ import {
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import type { NormalizedEconomicEvent } from "./domain.js";
 import { PostgresEconomicCalendarPersistence } from "./infrastructure.js";
+import { EconomicCalendarIngestion } from "./ingestion.js";
 
 const migrationsFolder = fileURLToPath(
   new URL("../../../../packages/database/src/migrations", import.meta.url),
@@ -66,5 +67,60 @@ describe("economic calendar batch persistence against PostgreSQL", () => {
       { provider_event_id: "cpi", title: "CPI" },
       { provider_event_id: "nfp", title: "Nonfarm Payrolls" },
     ]);
+  });
+  it("allows one overlapping ingestion owner and releases ownership after a failed fetch", async () => {
+    let entered!: () => void;
+    let resume!: () => void;
+    const started = new Promise<void>((resolve) => {
+      entered = resolve;
+    });
+    const blocked = new Promise<void>((resolve) => {
+      resume = resolve;
+    });
+    let fetched = 0;
+    const persistence = new PostgresEconomicCalendarPersistence(database.client);
+    const provider = {
+      name: "FOREX_FACTORY" as const,
+      async fetchWindow() {
+        fetched += 1;
+        entered();
+        await blocked;
+        throw new Error("PROVIDER_UNAVAILABLE");
+      },
+    };
+    const first = new EconomicCalendarIngestion(provider, persistence).run(
+      NOW,
+      new Date(NOW.getTime() + 86400000),
+    );
+    // Attach rejection immediately; no unhandled rejection while the contender runs.
+    const failed = expect(first).rejects.toThrow("PROVIDER_UNAVAILABLE");
+    await started;
+    try {
+      await expect(
+        new EconomicCalendarIngestion(provider, persistence).run(
+          NOW,
+          new Date(NOW.getTime() + 86400000),
+        ),
+      ).resolves.toEqual({ fetched: 0, accepted: 0, changed: 0 });
+      expect(fetched).toBe(1);
+    } finally {
+      resume();
+    }
+    await failed;
+    const next = new EconomicCalendarIngestion(
+      { name: "FOREX_FACTORY", fetchWindow: () => Promise.resolve([]) },
+      persistence,
+    );
+    await expect(next.run(NOW, new Date(NOW.getTime() + 86400000))).resolves.toEqual({
+      fetched: 0,
+      accepted: 0,
+      changed: 0,
+    });
+    // A returned empty feed still owns a live transaction. Direct contenders cannot acquire it.
+    await persistence.withOwnership(async () => {
+      await expect(
+        persistence.withOwnership(() => Promise.resolve("unexpected")),
+      ).resolves.toBeNull();
+    });
   });
 });

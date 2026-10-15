@@ -1,5 +1,5 @@
 import { fundedError } from "./funded-domain.js";
-import { fundedStaticFloor, normalizeFundedDecimal } from "./funded-static-risk-policy.js";
+import { normalizeFundedDecimal } from "./funded-static-risk-policy.js";
 import { MAX_SCALING_LEVEL, scalingTarget } from "./scaling-policy.js";
 import { decimalFromString } from "@propfirm/shared/decimal";
 
@@ -31,7 +31,6 @@ export interface ScalingReviewTransition {
   readonly nextBaseline: string;
   readonly nextGenerationNumber: number;
   readonly nextPaidQualifyingPayoutCount: number;
-  readonly nextStaticFloor: string;
   readonly createGeneration: boolean;
   readonly createCycle: boolean;
 }
@@ -84,7 +83,6 @@ export function planScalingReview(facts: ScalingReviewFacts): ScalingReviewTrans
       nextBaseline,
       nextGenerationNumber: 1,
       nextPaidQualifyingPayoutCount: 0,
-      nextStaticFloor: fundedStaticFloor(nextBaseline),
       createGeneration: true,
       createCycle: true,
     });
@@ -101,7 +99,6 @@ export function planScalingReview(facts: ScalingReviewFacts): ScalingReviewTrans
       nextBaseline: currentBaseline,
       nextGenerationNumber: facts.generationNumber + 1,
       nextPaidQualifyingPayoutCount: 0,
-      nextStaticFloor: fundedStaticFloor(currentBaseline),
       createGeneration: true,
       createCycle: true,
     });
@@ -117,7 +114,6 @@ export function planScalingReview(facts: ScalingReviewFacts): ScalingReviewTrans
     nextBaseline: currentBaseline,
     nextGenerationNumber: facts.generationNumber,
     nextPaidQualifyingPayoutCount: 2,
-    nextStaticFloor: fundedStaticFloor(currentBaseline),
     createGeneration: false,
     createCycle: false,
   });

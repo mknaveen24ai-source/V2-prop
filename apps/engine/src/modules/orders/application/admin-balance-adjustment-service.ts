@@ -28,6 +28,11 @@ interface AccountRow extends QueryResultRow {
   readonly user_id: string;
   readonly status: string;
   readonly currency: string;
+  readonly purpose: string;
+  readonly starting_balance: string;
+  readonly equity_snapshot: string;
+  readonly floating_pnl_snapshot: string;
+  readonly used_margin_snapshot: string;
   readonly balance: string;
   readonly realized_pnl_snapshot: string;
 }
@@ -64,8 +69,11 @@ export class AdminBalanceAdjustmentService {
   constructor(
     private readonly database: DatabaseClient,
     private readonly runtime: EngineRuntime,
-    private readonly marketData: EngineMarketData,
-  ) {}
+    marketData: EngineMarketData,
+  ) {
+    // Keep the existing composition signature; approved adjustments require flatness.
+    void marketData;
+  }
 
   async setBalance(command: AdminBalanceCommand) {
     const targetAmount = target(command.targetBalance);
@@ -80,7 +88,8 @@ export class AdminBalanceAdjustmentService {
           command.idempotencyKey,
         ]);
         const selected = await transaction.query<AccountRow>(
-          `SELECT id,user_id,status,currency,balance,realized_pnl_snapshot
+          `SELECT id,user_id,status,currency,purpose,starting_balance,balance,equity_snapshot,
+                  floating_pnl_snapshot,used_margin_snapshot,realized_pnl_snapshot
              FROM trading_accounts WHERE id=$1 FOR UPDATE`,
           [command.accountId],
         );
@@ -116,7 +125,6 @@ export class AdminBalanceAdjustmentService {
             before: old.before_balance,
             delta: decimalToString(decimalFromString(old.after_balance).minus(old.before_balance)),
             after: old.after_balance,
-            realizedPnl: row.realized_pnl_snapshot,
             replay: true,
           };
         }
@@ -125,8 +133,68 @@ export class AdminBalanceAdjustmentService {
             "ACCOUNT_NOT_ACTIVE",
             "Only active accounts can be adjusted",
           );
-        for (const position of account.positions)
-          this.marketData.requireTradableQuote(position.symbol);
+        // No cashflow-offset policy was approved for evaluation or competition risk.
+        // A flat funded account has only its original immutable static loss floor.
+        if (row.purpose !== "FUNDED")
+          throw new AdminBalanceAdjustmentError(
+            "ACCOUNT_CAPITAL_POLICY_UNSUPPORTED",
+            "Only funded accounts have an approved capital adjustment policy",
+          );
+        const discovery = await transaction.query<
+          { funded_id: string; instance_id: string } & QueryResultRow
+        >(
+          `SELECT f.id AS funded_id,i.id AS instance_id FROM funded_accounts f
+            JOIN funded_account_instances i ON i.funded_account_id=f.id
+            WHERE i.trading_account_id=$1 AND i.status='ACTIVE'`,
+          [command.accountId],
+        );
+        const funded = discovery.rows[0];
+        if (discovery.rowCount !== 1 || funded === undefined)
+          throw new AdminBalanceAdjustmentError(
+            "ACCOUNT_AUTHORITY_CONFLICT",
+            "One active funded instance is required",
+          );
+        await transaction.query("SELECT id FROM funded_accounts WHERE id=$1 FOR UPDATE", [
+          funded.funded_id,
+        ]);
+        await transaction.query("SELECT id FROM funded_account_instances WHERE id=$1 FOR UPDATE", [
+          funded.instance_id,
+        ]);
+        await transaction.query("SELECT public.assert_account_day_write($1)", [command.accountId]);
+        const authority = await transaction.query<
+          { original_funded_size: string } & QueryResultRow
+        >(
+          `SELECT f.original_funded_size::text FROM funded_accounts f JOIN funded_account_instances i ON i.funded_account_id=f.id
+           WHERE f.id=$1 AND i.id=$2 AND i.trading_account_id=$3 AND i.status='ACTIVE' AND f.status='ACTIVE'`,
+          [funded.funded_id, funded.instance_id, command.accountId],
+        );
+        const original = authority.rows[0]?.original_funded_size;
+        if (original === undefined || !decimalFromString(original).equals(row.starting_balance))
+          throw new AdminBalanceAdjustmentError(
+            "ACCOUNT_AUTHORITY_CONFLICT",
+            "Original funded principal must match account authority",
+          );
+        const flatness = await transaction.query<{ flat: boolean } & QueryResultRow>(
+          `SELECT NOT EXISTS(SELECT 1 FROM positions WHERE trading_account_id=$1 AND status IN ('OPEN','CLOSING'))
+             AND NOT EXISTS(SELECT 1 FROM orders WHERE trading_account_id=$1 AND status IN ('PENDING','ACCEPTED','TRIGGERED')) AS flat`,
+          [command.accountId],
+        );
+        if (
+          !flatness.rows[0]?.flat ||
+          account.positions.length !== 0 ||
+          !decimalFromString(row.used_margin_snapshot).isZero() ||
+          !decimalFromString(row.floating_pnl_snapshot).isZero() ||
+          !decimalFromString(row.equity_snapshot).equals(row.balance)
+        )
+          throw new AdminBalanceAdjustmentError(
+            "ACCOUNT_FLATNESS_UNPROVEN",
+            "Adjustments require a flat settled account",
+          );
+        if (targetAmount.lessThanOrEqualTo(decimalFromString(original).times("0.98")))
+          throw new AdminBalanceAdjustmentError(
+            "STATIC_FLOOR_BREACH",
+            "Adjusted equity must remain above the permanent funded floor",
+          );
         if (!decimalFromString(row.balance).equals(command.expectedBalance))
           throw new AdminBalanceAdjustmentError(
             "BALANCE_PREVIEW_STALE",
@@ -188,6 +256,10 @@ export class AdminBalanceAdjustmentService {
           reference: command.reference ?? null,
           reason: command.reason,
           expectedBalance: command.expectedBalance,
+          riskPolicy: "FUNDED_STATIC_ONLY_2026_10",
+          fixedFloor: decimalToString(decimalFromString(row.starting_balance).times("0.98")),
+          temporaryRestriction: "ADMIN_BALANCE_ADJUSTMENT",
+          riskVerification: "VERIFIED_FLAT",
         };
         await transaction.query(
           `INSERT INTO ledger_transactions
@@ -239,6 +311,10 @@ export class AdminBalanceAdjustmentService {
             counterparty,
           ],
         );
+        await transaction.query(
+          "UPDATE trading_accounts SET status='LOCKED',lock_reason='ADMIN_BALANCE_ADJUSTMENT',updated_at=$2,version=version+1 WHERE id=$1",
+          [command.accountId, now],
+        );
         await setBalanceMutationSource(transaction, {
           tradingAccountId: command.accountId,
           sourceType: "ADMIN_BALANCE_ADJUSTMENT",
@@ -278,36 +354,48 @@ export class AdminBalanceAdjustmentService {
             now,
           ],
         );
+        await transaction.query("SELECT public.assert_account_day_write($1)", [command.accountId]);
+        await transaction.query(
+          "UPDATE trading_accounts SET status='ACTIVE',lock_reason=NULL,updated_at=$2,version=version+1 WHERE id=$1 AND status='LOCKED' AND lock_reason='ADMIN_BALANCE_ADJUSTMENT'",
+          [command.accountId, now],
+        );
+        await transaction.query(
+          `INSERT INTO outbox_messages(id,event_type,aggregate_type,aggregate_id,payload,created_at,available_at,published_at,attempt_count)
+           VALUES($1,'AdminFundedBalanceAdjusted','TradingAccount',$2,$3::jsonb,$4,$4,NULL,0)`,
+          [
+            randomUUID(),
+            command.accountId,
+            JSON.stringify({
+              ...metadata,
+              adjustmentId,
+              beforeBalance: row.balance,
+              afterBalance: decimalToString(targetAmount),
+              riskPolicy: "FUNDED_STATIC_2_PERCENT",
+              reopened: true,
+            }),
+            now,
+          ],
+        );
         return {
           adjustmentId,
           before: row.balance,
           delta: decimalToString(delta),
           after: decimalToString(targetAmount),
-          realizedPnl: row.realized_pnl_snapshot,
           replay: false,
         };
       });
-      const hotState = this.runtime.hotState;
-      if (hotState === null)
-        throw new AdminBalanceAdjustmentError(
-          "ENGINE_UNAVAILABLE",
-          "Engine hot state is unavailable after adjustment",
-        );
-      if (hotState.requireAccount(command.accountId).balance !== settled.after) {
-        hotState.updateAccountSettledBalance(command.accountId, settled.after, settled.realizedPnl);
-      }
-      // An administrative capital movement has no purchased intraday loss-offset
-      // contract. Its durable authority is blocked by the same balance trigger.
-      // Contain before evaluating the reduced equity against the old trading floor.
-      this.runtime.containCapitalMovement(command.accountId);
+      // Reload the complete CURRENT durable projection while still inside the
+      // account serializer. Replay may follow later trading, so neither the old
+      // adjustment balance nor fabricated flat snapshots can replace hot state.
+      await this.runtime.rehydrateSerializedAccount(command.accountId);
       return Object.freeze({
         adjustmentId: settled.adjustmentId,
         before: settled.before,
         delta: settled.delta,
         after: settled.after,
         replay: settled.replay,
-        riskStatus: "UNAVAILABLE" as const,
-        riskAsOf: null,
+        riskStatus: settled.replay ? ("REPLAY" as const) : ("VERIFIED_FLAT" as const),
+        riskAsOf: settled.replay ? null : new Date().toISOString(),
       });
     });
   }

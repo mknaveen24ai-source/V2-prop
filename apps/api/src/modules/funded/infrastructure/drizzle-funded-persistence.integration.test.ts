@@ -341,7 +341,7 @@ describe("Drizzle Funded persistence against PostgreSQL", () => {
       `UPDATE drawdown_states
           SET reference_balance = $2, current_floor = $3
         WHERE trading_account_id = $1`,
-      [activation.tradingAccountId, size, fundedStaticFloor(size)],
+      [activation.tradingAccountId, ACCOUNT_SIZE, fundedStaticFloor(ACCOUNT_SIZE)],
     );
     return { root, activation, generationId, size };
   }
@@ -852,7 +852,7 @@ describe("Drizzle Funded persistence against PostgreSQL", () => {
     }, 15000);
 
     it.each([0, 1, 2, 3, 4])(
-      "APPROVE advances level %i once, doubles size/baseline, resets the counter, and moves the STATIC floor",
+      "APPROVE advances level %i once, doubles commercial size/baseline, resets the counter, and preserves the STATIC floor",
       async (level) => {
         const prepared = await prepareScalingReview(level);
         const result = await review(
@@ -905,8 +905,8 @@ describe("Drizzle Funded persistence against PostgreSQL", () => {
           current_baseline: nextSize,
           paid_qualifying_payout_count: 0,
           generation_number: 1,
-          current_floor: fundedStaticFloor(nextSize),
-          reference_balance: nextSize,
+          current_floor: fundedStaticFloor("100000"),
+          reference_balance: "100000.00000000",
         });
         expect(
           await count("scaling_generations", "funded_account_id = $1", [

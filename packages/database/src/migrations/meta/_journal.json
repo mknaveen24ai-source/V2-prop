@@ -281,6 +281,13 @@
       "when": 1791900641587,
       "tag": "0039_billing_worker_observability",
       "breakpoints": true
+    },
+    {
+      "idx": 40,
+      "version": "7",
+      "when": 1792068932339,
+      "tag": "0040_phase2_financial_correctness",
+      "breakpoints": true
     }
   ]
 }

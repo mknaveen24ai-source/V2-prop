@@ -15,11 +15,13 @@ function account(): HydratedTradingAccount {
 
 function harness(value = account()) {
   let ready = true;
+  let quarantined = false;
   const unavailable = new Set<string>();
   const requested: string[] = [];
   const source = new EngineRealtimeSnapshotSource(
     {
       status: () => ({ ready, realtimeReady: true }),
+      isAccountQuarantined: () => quarantined,
       hotState: {
         getAccount: (accountId) => (accountId === value.id ? value : undefined),
         accountIdsForUser: () => [value.id],
@@ -49,6 +51,9 @@ function harness(value = account()) {
     source,
     requested,
     unavailable,
+    setQuarantined: () => {
+      quarantined = true;
+    },
     setReady: (value: boolean) => {
       ready = value;
     },
@@ -102,4 +107,11 @@ describe("[freshness fix] EngineRealtimeSnapshotSource live-risk freshness", () 
     });
     expect(test.requested).toEqual([]);
   });
+});
+
+it("does not expose quarantined financial risk as available while healthy accounts remain ready", () => {
+  const test = harness();
+  test.setQuarantined();
+  expect(test.source.riskFreshness("account-1").riskAvailability).toBe("UNAVAILABLE");
+  expect(test.requested).toEqual([]);
 });

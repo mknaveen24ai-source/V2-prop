@@ -103,7 +103,7 @@ const marketData = new EngineMarketData({
   maximumRetryMilliseconds: config.marketData.maximumRetryMilliseconds,
   onAcceptedTick: async (quote, capability) => {
     if (await utcRiskBoundary.recordAcceptedBoundaryQuote(quote))
-      runtime.containBoundaryQuoteConflict(quote.symbol);
+      await runtime.reconcileBoundaryQuoteConflict();
     await acceptedTickPipeline.onAcceptedTick(quote, capability);
   },
 });
@@ -302,7 +302,9 @@ function scheduleDailyBoundary(): void {
     );
     const status = runtime.status();
     const required =
-      boundary.getTime() - now.getTime() <= 120_000 || status.phase === "RECONCILIATION_FAILED";
+      boundary.getTime() - now.getTime() <= 120_000 ||
+      status.phase === "RECONCILIATION_FAILED" ||
+      status.reconciliationIssues.length > 0;
     const operation = required ? runtime.reconcileDailyBoundary() : Promise.resolve(status);
     void operation
       .catch((error: unknown) => {

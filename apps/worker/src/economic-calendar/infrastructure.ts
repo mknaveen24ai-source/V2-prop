@@ -1,13 +1,32 @@
 import { randomUUID } from "node:crypto";
-import type { DatabaseClient } from "@propfirm/database";
+import { withTransaction, type DatabaseClient, type DatabaseTransaction } from "@propfirm/database";
 import type { NormalizedEconomicEvent, ProviderEconomicEvent } from "./domain.js";
 import type { EconomicCalendarPersistence, EconomicCalendarProvider } from "./ports.js";
 
 export class PostgresEconomicCalendarPersistence implements EconomicCalendarPersistence {
-  constructor(private readonly database: DatabaseClient) {}
+  constructor(
+    private readonly database: DatabaseClient,
+    private readonly transaction?: DatabaseTransaction,
+  ) {}
+
+  withOwnership<Result>(
+    operation: (persistence: EconomicCalendarPersistence) => Promise<Result>,
+  ): Promise<Result | null> {
+    return withTransaction(this.database.pool, async (transaction) => {
+      const gate = await transaction.query<{ acquired: boolean }>(
+        "SELECT pg_try_advisory_xact_lock(hashtext(current_database()),hashtext('economic-calendar-ingestion')) AS acquired",
+        [],
+      );
+      if (gate.rows[0]?.acquired !== true) return null;
+      // Fetch and write remain in the same ownership lifetime. A dropped
+      // connection aborts the write; an old fetch can never commit after takeover.
+      return operation(new PostgresEconomicCalendarPersistence(this.database, transaction));
+    });
+  }
+
   async upsert(events: readonly NormalizedEconomicEvent[], observedAt: Date): Promise<number> {
     if (events.length === 0) return 0;
-    const result = await this.database.query(
+    const result = await (this.transaction ?? this.database).query(
       `INSERT INTO economic_events
            (id,provider,provider_event_id,title,currency,impact,scheduled_at,status,
             source_payload_hash,created_at,updated_at)
@@ -56,7 +75,10 @@ export class ConfiguredForexFactoryJsonProvider implements EconomicCalendarProvi
     const url = new URL(this.endpoint);
     url.searchParams.set("from", from.toISOString());
     url.searchParams.set("to", to.toISOString());
-    const response = await this.request(url, { headers: { accept: "application/json" } });
+    const response = await this.request(url, {
+      headers: { accept: "application/json" },
+      signal: AbortSignal.timeout(30_000),
+    });
     if (!response.ok) throw new Error(`Economic calendar provider returned ${response.status}`);
     const payload: unknown = await response.json();
     if (!Array.isArray(payload)) throw new TypeError("Economic calendar payload must be an array");

@@ -61,7 +61,7 @@ class MarketDataStub implements EngineMarketDataPort {
   stateHandler: (() => void) | undefined;
 
   start(requiredSymbols: readonly string[]) {
-    this.requiredSymbols.push(...requiredSymbols);
+    this.requiredSymbols.splice(0, this.requiredSymbols.length, ...requiredSymbols);
     return Promise.resolve();
   }
 
@@ -277,7 +277,11 @@ describe("Engine runtime lifecycle", () => {
           : runtime.synchronizeHydratedAccount(account),
       ).rejects.toBeInstanceOf(EngineRuntimeUnavailableError);
       expect(runtime.hotState?.getAccount(id)).toBe(previous);
-      expect(runtime.status()).toMatchObject({ phase: "RECONCILIATION_FAILED", ready: false });
+      expect(runtime.status()).toMatchObject({
+        phase: operation === "add" ? "READY" : "RECONCILIATION_FAILED",
+        ready: operation === "add",
+      });
+      expect(runtime.isAccountQuarantined(id)).toBe(true);
       await runtime.stop();
     },
   );
@@ -416,7 +420,7 @@ describe("Engine runtime lifecycle", () => {
       ...current,
       status: "LOCKED" as const,
       balance: "99500",
-      equitySnapshot: "99500",
+      equitySnapshot: "99525",
       version: current.version + 2n,
     });
 
@@ -964,4 +968,321 @@ describe("Engine runtime lifecycle", () => {
     await Promise.all([inFlightTick, stopped]);
     expect(ownership.releaseCount).toBe(1);
   });
+});
+
+describe("Phase 2 account isolation", () => {
+  const instant = new Date("2026-09-02T12:00:00Z");
+  function market() {
+    const value = new MarketDataStub();
+    value.ready = true;
+    return value;
+  }
+
+  it("admits independently proven accounts and rejects every ordinary command path for an unproven account", async () => {
+    const healthy = createHydratedAccountFixture("healthy");
+    const bad = {
+      ...createHydratedAccountFixture("unproven", "2026-09-01"),
+      positions: [],
+      pendingOrders: [],
+    };
+    const quarantine = vi.fn(() => Promise.resolve());
+    const runtime = new EngineRuntime(
+      "isolated",
+      new RepositoryStub([healthy, bad]),
+      new OwnershipStub(),
+      market(),
+      { now: () => instant },
+      { recover: () => Promise.resolve(), quarantine },
+    );
+    try {
+      expect(await runtime.start()).toMatchObject({
+        phase: "READY",
+        ready: true,
+        realtimeReady: true,
+      });
+      expect(quarantine).toHaveBeenCalledWith(
+        expect.arrayContaining([expect.objectContaining({ tradingAccountId: "unproven" })]),
+      );
+      expect(
+        await runtime.executeAccountCommand("healthy", (account) => Promise.resolve(account.id)),
+      ).toBe("healthy");
+      expect(() => runtime.executeAccountCommand("unproven", () => Promise.resolve())).toThrow(
+        EngineRuntimeUnavailableError,
+      );
+      expect(() =>
+        runtime.executeReplaySafeAccountCommand("unproven", () => Promise.resolve()),
+      ).toThrow(EngineRuntimeUnavailableError);
+      expect(() =>
+        runtime.executeAcceptedTickAccountCommand({}, "unproven", () => Promise.resolve()),
+      ).toThrow(EngineRuntimeUnavailableError);
+      expect(runtime.isAccountQuarantined("healthy")).toBe(false);
+      expect(runtime.isAccountQuarantined("unproven")).toBe(true);
+    } finally {
+      await runtime.stop();
+    }
+  });
+
+  it("keeps every account closed when a shared recovery or quarantine write fails", async () => {
+    for (const quarantineFails of [false, true]) {
+      const recover = quarantineFails
+        ? () => Promise.resolve()
+        : () => Promise.reject(new Error("shared DB outage"));
+      const runtime = new EngineRuntime(
+        "shared-failure",
+        new RepositoryStub(),
+        new OwnershipStub(),
+        market(),
+        { now: () => instant },
+        { recover, quarantine: () => Promise.reject(new Error("quarantine unavailable")) },
+      );
+      try {
+        if (quarantineFails)
+          await expect(runtime.start()).rejects.toThrow("quarantine unavailable");
+        else
+          expect(await runtime.start()).toMatchObject({
+            phase: "RECONCILIATION_FAILED",
+            ready: false,
+          });
+        expect(() => runtime.executeAccountCommand("account-1", () => Promise.resolve())).toThrow(
+          EngineRuntimeUnavailableError,
+        );
+      } finally {
+        await runtime.stop();
+      }
+    }
+  });
+
+  it("allows a funded account without any daily state only with proven physical authority and the original static floor", async () => {
+    const account = {
+      ...createHydratedAccountFixture("funded"),
+      purpose: "FUNDED" as const,
+      dailyRiskState: null,
+      ruleSnapshot: { dailyLossPercent: "2.00000000" },
+      drawdownState: {
+        drawdownType: "STATIC" as const,
+        highestBalance: null,
+        referenceBalance: "100000",
+        currentFloor: "98000",
+        rulePercent: "2",
+        version: 0n,
+      },
+    };
+    const runtime = new EngineRuntime(
+      "funded-static",
+      new RepositoryStub([account]),
+      new OwnershipStub(),
+      market(),
+      { now: () => instant },
+    );
+    try {
+      expect(await runtime.start()).toMatchObject({ ready: true });
+      expect(
+        await runtime.executeAccountCommand("funded", (value) =>
+          Promise.resolve(value.dailyRiskState),
+        ),
+      ).toBeNull();
+    } finally {
+      await runtime.stop();
+    }
+  });
+
+  it("quarantines an altered funded static floor without stopping a healthy evaluation", async () => {
+    const bad = {
+      ...createHydratedAccountFixture("funded"),
+      purpose: "FUNDED" as const,
+      dailyRiskState: null,
+      drawdownState: {
+        drawdownType: "STATIC" as const,
+        highestBalance: null,
+        referenceBalance: "110000",
+        currentFloor: "107800",
+        rulePercent: "2",
+        version: 0n,
+      },
+    };
+    const runtime = new EngineRuntime(
+      "altered-floor",
+      new RepositoryStub([bad, createHydratedAccountFixture("healthy")]),
+      new OwnershipStub(),
+      market(),
+      { now: () => instant },
+    );
+    try {
+      expect(await runtime.start()).toMatchObject({
+        ready: true,
+        reconciliationIssues: [
+          expect.objectContaining({
+            code: "FUNDED_STATIC_STATE_INVALID",
+            tradingAccountId: "funded",
+          }),
+        ],
+      });
+      expect(() => runtime.executeAccountCommand("funded", () => Promise.resolve())).toThrow(
+        EngineRuntimeUnavailableError,
+      );
+    } finally {
+      await runtime.stop();
+    }
+  });
+
+  it("rehydrates an externally claimed terminal account under account serialization", async () => {
+    const accounts = [createHydratedAccountFixture("external")];
+    const runtime = new EngineRuntime(
+      "external-claim",
+      new RepositoryStub(accounts),
+      new OwnershipStub(),
+      market(),
+      { now: () => instant },
+    );
+    try {
+      await runtime.start();
+      accounts[0] = { ...accounts[0]!, status: "BREACH_PROCESSING", version: 9n };
+      expect(await runtime.synchronizeTerminalAccount("external")).toBe(true);
+      expect(runtime.hotState!.requireAccount("external")).toMatchObject({
+        status: "BREACH_PROCESSING",
+        version: 9n,
+      });
+      expect(
+        await runtime.executeTerminalRecoveryAccountCommand("external", (account) =>
+          Promise.resolve(account.version),
+        ),
+      ).toBe(9n);
+    } finally {
+      await runtime.stop();
+    }
+    await expect(runtime.synchronizeTerminalAccount("external")).rejects.toBeInstanceOf(
+      EngineRuntimeUnavailableError,
+    );
+  });
+
+  it("isolates a midnight gap to the affected account when a funded account has verified current physical authority", async () => {
+    let now = instant;
+    const funded = {
+      ...createHydratedAccountFixture("funded"),
+      purpose: "FUNDED" as const,
+      dailyRiskState: null,
+      dailyRiskAuthority: {
+        startingDay: "2026-09-02",
+        effectiveDay: "2026-09-03",
+        status: "OPEN",
+        historyIssue: null,
+      },
+      drawdownState: {
+        drawdownType: "STATIC" as const,
+        highestBalance: null,
+        referenceBalance: "100000",
+        currentFloor: "98000",
+        rulePercent: "2",
+        version: 0n,
+      },
+    };
+    // The fixture models a funded account revalidated at the new UTC day before admission is checked.
+    const accounts = [
+      createHydratedAccountFixture("evaluation"),
+      {
+        ...funded,
+        dailyRiskAuthority: { ...funded.dailyRiskAuthority, effectiveDay: "2026-09-02" },
+      },
+    ];
+    const runtime = new EngineRuntime(
+      "midnight-isolation",
+      new RepositoryStub(accounts),
+      new OwnershipStub(),
+      market(),
+      { now: () => now },
+    );
+    try {
+      await runtime.start();
+      now = new Date("2026-09-03T00:00:00Z");
+      runtime.hotState!.removeAccount("funded");
+      runtime.hotState!.addAccount(funded);
+      expect(runtime.status()).toMatchObject({ ready: true });
+      expect(runtime.isAccountQuarantined("evaluation")).toBe(true);
+      expect(runtime.isAccountQuarantined("funded")).toBe(false);
+    } finally {
+      await runtime.stop();
+    }
+  });
+});
+
+it.each(["98000", "97999.99999999"])(
+  "contains a funded snapshot at/below the original floor (%s) before any new trade",
+  async (equity) => {
+    const account = {
+      ...createHydratedAccountFixture("funded-breach"),
+      purpose: "FUNDED" as const,
+      dailyRiskState: null,
+      equitySnapshot: equity,
+      floatingPnlSnapshot: equity === "98000" ? "-2100" : "-2100.00000001",
+      drawdownState: {
+        drawdownType: "STATIC" as const,
+        highestBalance: null,
+        referenceBalance: "100000",
+        currentFloor: "98000",
+        rulePercent: "2",
+        version: 0n,
+      },
+    };
+    const market = new MarketDataStub();
+    market.ready = true;
+    const runtime = new EngineRuntime(
+      "restart-floor",
+      new RepositoryStub([account]),
+      new OwnershipStub(),
+      market,
+      { now: () => new Date("2026-09-02T12:00:00Z") },
+    );
+    try {
+      const status = await runtime.start();
+      expect(status.ready).toBe(false);
+      expect(status.reconciliationIssues).toContainEqual({
+        code: "FUNDED_STATIC_BREACH_RECONCILIATION_REQUIRED",
+        tradingAccountId: "funded-breach",
+      });
+    } finally {
+      await runtime.stop();
+    }
+  },
+);
+
+it("reloads quote conflict authority after an older in-flight boundary pass has completed", async () => {
+  let release = () => {};
+  let entered = () => {};
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const entry = new Promise<void>((resolve) => {
+    entered = resolve;
+  });
+  let calls = 0;
+  const recover = async () => {
+    calls += 1;
+    if (calls === 2) {
+      entered();
+      await gate;
+    }
+  };
+  const market = new MarketDataStub();
+  market.ready = true;
+  const runtime = new EngineRuntime(
+    "conflict-catchup",
+    new RepositoryStub(),
+    new OwnershipStub(),
+    market,
+    { now: () => new Date("2026-09-02T12:00:00Z") },
+    { recover },
+  );
+  try {
+    await runtime.start();
+    const older = runtime.reconcileDailyBoundary();
+    await entry;
+    const conflict = runtime.reconcileBoundaryQuoteConflict();
+    release();
+    await Promise.all([older, conflict]);
+    expect(calls).toBe(3);
+    expect(runtime.status().ready).toBe(true);
+  } finally {
+    release();
+    await runtime.stop();
+  }
 });

@@ -82,6 +82,7 @@ export interface HydratedTradingAccount {
   readonly status: EngineOwnedAccountStatus;
   readonly currency: "USD";
   readonly startingBalance: string;
+  readonly fundedOriginalStartingBalance?: string | null;
   readonly balance: string;
   readonly equitySnapshot: string;
   readonly floatingPnlSnapshot: string;

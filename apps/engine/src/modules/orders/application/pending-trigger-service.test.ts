@@ -225,14 +225,17 @@ describe("PENDING LIMIT/STOP trigger orchestration", () => {
     const order = pending("not-triggered", { requestedPrice: "99" });
     const test = harness([order]);
     await test.runtime.start();
+    const startupUpdates = test.updates.map((symbols) => [...symbols]);
+    expect(startupUpdates).toEqual([["NAS100"]]);
     await expect(test.service.onAcceptedTick(qualifyingQuote)).resolves.toMatchObject({
       candidates: 1,
       dispatched: 0,
       triggered: 0,
     });
     expect(test.persistence.calls).toEqual([]);
+    expect(test.persistence.states.get(order.id)).toBe("PENDING");
     expect(test.runtime.hotState?.getPendingOrder(order.id)).toEqual(order);
-    expect(test.updates).toEqual([]);
+    expect(test.updates).toEqual(startupUpdates);
     await test.runtime.stop();
   });
 

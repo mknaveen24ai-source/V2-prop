@@ -64,7 +64,6 @@ export interface FundedRuleSnapshotFacts {
   readonly referenceBaseline: string;
   readonly currentScaleLevel?: number;
   readonly originalFundedSize?: string;
-  readonly dailyLossEnabled?: boolean;
 }
 
 export function buildFundedRuleSnapshot(facts: FundedRuleSnapshotFacts): JsonObject {
@@ -72,18 +71,8 @@ export function buildFundedRuleSnapshot(facts: FundedRuleSnapshotFacts): JsonObj
   const common: JsonObject = {
     schemaVersion: 1,
     fundedMode: facts.mode,
-    ...(facts.dailyLossEnabled === true
-      ? {
-          dailyLossPercent: "2.00000000",
-          dailyReferenceMode: "EOD_CLOSED_BALANCE",
-          brokerTimeZone: "UTC",
-        }
-      : {}),
     staticDrawdownPct: FUNDED_STATIC_DRAWDOWN_PCT,
-    staticDrawdownReference:
-      facts.mode === "NON_SCALING" || facts.mode === "UNIVERSAL"
-        ? "ORIGINAL_FUNDED_STARTING_BALANCE"
-        : "CURRENT_APPROVED_SCALING_BASELINE",
+    staticDrawdownReference: "ORIGINAL_FUNDED_STARTING_BALANCE",
     staticDrawdownFloor: fundedStaticFloor(referenceBaseline),
   };
 
@@ -102,7 +91,7 @@ export function buildFundedRuleSnapshot(facts: FundedRuleSnapshotFacts): JsonObj
             eaBotsAllowed: false,
             overnightAllowed: true,
             weekendAllowed: true,
-            dailyLossRule: facts.dailyLossEnabled === true ? "EOD_CLOSED_BALANCE" : null,
+            dailyLossRule: null,
             trailingLossRule: null,
             profitTarget: null,
             maximumDurationDays: null,
@@ -159,21 +148,23 @@ export function assertFundedRuleSnapshot(
   ) {
     throw fundedError("FUNDED_RULE_SNAPSHOT_INVALID", "Funded static drawdown floor is invalid");
   }
-  const expectedReference =
-    expectedMode === "NON_SCALING" || expectedMode === "UNIVERSAL"
-      ? "ORIGINAL_FUNDED_STARTING_BALANCE"
-      : "CURRENT_APPROVED_SCALING_BASELINE";
-  if (snapshot["staticDrawdownReference"] !== expectedReference) {
+  // Historical purchased snapshots remain immutable evidence. Only the legacy
+  // scaling reference label is accepted here; live risk uses original principal.
+  const reference = snapshot["staticDrawdownReference"];
+  if (
+    reference !== "ORIGINAL_FUNDED_STARTING_BALANCE" &&
+    !(expectedMode === "SCALING" && reference === "CURRENT_APPROVED_SCALING_BASELINE")
+  ) {
     throw fundedError("FUNDED_RULE_SNAPSHOT_INVALID", "Funded drawdown reference is invalid");
   }
 
   const expected = buildFundedRuleSnapshot({
     mode: expectedMode,
     referenceBaseline: expectedReferenceBaseline,
-    dailyLossEnabled: snapshot["dailyLossPercent"] !== undefined,
     ...(expectedMode === "SCALING" ? { currentScaleLevel: 0 } : {}),
   });
   for (const field of Object.keys(expected)) {
+    if (field === "staticDrawdownReference") continue;
     if (JSON.stringify(snapshot[field]) !== JSON.stringify(expected[field])) {
       throw fundedError("FUNDED_RULE_SNAPSHOT_INVALID", `Funded rule snapshot ${field} is invalid`);
     }

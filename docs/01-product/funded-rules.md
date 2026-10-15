@@ -4,11 +4,11 @@
 
 ## Universal account contract
 
-New passed current evaluations use `UNIVERSAL` mode after approved KYC and an authorized activation. Capacity is checked against durable platform limits; do not assume activation is guaranteed because a challenge passed. Historical `NON_SCALING` and `SCALING` modes remain separate compatibility paths.
+New passed current evaluations use `UNIVERSAL` mode after approved KYC and an authorized activation. Capacity is checked against durable platform limits; do not assume activation is guaranteed because a challenge passed. Historical `NON_SCALING` and `SCALING` modes retain their commercial payout compatibility paths. A legacy scaling target is a payout eligibility trigger; it is not a funded risk or account-passing rule. Every mode uses the same permanent original-principal static loss floor.
 
 | Rule                                                      | Universal funded snapshot                       |
 | --------------------------------------------------------- | ----------------------------------------------- |
-| Daily loss                                                | 2%, closed-balance daily reference, UTC         |
+| Daily loss                                                | None                                            |
 | Maximum loss                                              | 2% static from original funded starting balance |
 | Profit target / evaluation consistency / maximum duration | None                                            |
 | Minimum trading days                                      | Zero                                            |
@@ -24,15 +24,15 @@ These permission settings are policy metadata; enforcement against all external 
 
 ## Risk authority
 
-Static floor = `original funded starting balance × 0.98`. A $5,000 account therefore has a $4,900 static floor. Payouts do not reduce that baseline. There is no universal funded trailing rule or evaluation profit target.
+Static floor = `original funded starting balance × 0.98`. A $5,000 account therefore has a $4,900 static floor. The floor never moves after profits, payouts, admin adjustments, scaling, or UTC rollover. Breach occurs at or below this floor. There is no funded daily drawdown, trailing rule, profit target, or evaluation consistency rule.
 
-Daily floor = `captured closed-balance daily reference × 0.98`. “Static daily” means no intraday trailing high water; the daily reference can change at the next UTC day. It does not mean a permanent starting-balance daily floor. Old funded snapshots without the daily rule keep that historical configuration.
+Historical purchased snapshots, daily-risk rows, and breach evidence remain immutable. The Phase 2 adoption audit records the superseded rules and old drawdown state before reconciling active mutable static state against original funded principal. Accounts with inconsistent original-principal authority are quarantined. Historical daily settings no longer create funded daily breaches or require daily-loss recovery evidence; UTC physical write and exposure fencing remains authoritative.
 
 The Engine uses live executable equity with inclusive breach checks. Funded terminal risk has durable claim, liquidation settlement and finalization/recovery code. Finalization checks balance proof, zero positions and zero working orders before marking failure. Existence of this code is not production recovery evidence.
 
 ## Inactivity and payout behavior
 
-Activation starts an inactivity deadline. A fully closed funded position refreshes `last_closed_trade_at` and the 30-day deadline; partial closes alone do not refresh this path. The Worker records funded inactivity failure and an outbox event. The inactivity Worker does not itself prove positions were liquidated; inspect this boundary before claiming exposure recovery.
+Activation starts an inactivity deadline. A fully closed funded position refreshes `last_closed_trade_at` and the 30-day deadline; partial closes alone do not refresh this path. The Worker durably claims `BREACH_PROCESSING` with `FUNDED_INACTIVITY` evidence. The Engine cancels every working order and liquidates positions using genuine executable prices. Closed markets or unavailable prices keep the account restricted for retry. Finalization requires PostgreSQL proof of zero active orders, zero open/closing positions, released margin, settled balance/equity, and matching execution, settlement-event and balance-journal evidence. A liquidation does not refresh the inactivity deadline.
 
 Payout tier and clock are computed per funded account from its PAID payout count. For activation time `A` and count `n`, next eligibility time is `A + (n + 1) × 7 days`. It is not seven days from the actual last transfer date. Gross eligible profit is positive settled balance minus original starting balance.
 

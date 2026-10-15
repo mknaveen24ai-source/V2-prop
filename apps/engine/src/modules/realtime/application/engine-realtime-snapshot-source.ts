@@ -27,6 +27,7 @@ export class EngineRealtimeSnapshotSource implements TraderRealtimeStateSourcePo
       Object.freeze({ riskAvailability: "UNAVAILABLE", riskAsOf: account.riskAsOf });
     if (
       !this.runtime.status().ready ||
+      this.runtime.isAccountQuarantined?.(accountId) === true ||
       account.riskAvailability !== "AVAILABLE" ||
       account.riskAsOf === null
     ) {

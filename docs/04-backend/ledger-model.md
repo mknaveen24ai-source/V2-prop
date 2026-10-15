@@ -8,7 +8,7 @@
 
 [Ledger entries](../../packages/database/src/schema/ledger/ledger-entries.ts) reference a transaction and carry ledger scope, account/user attribution, entry type, DEBIT/CREDIT direction, nonnegative NUMERIC amount, currency and metadata. Balance adjustments have separate audit provenance.
 
-The table constraints do not themselves enforce a universal cross-entry debit/credit equality invariant. Inspect each monetary writer and its reconciliation tests before claiming complete double-entry accounting coverage.
+Migration 0040 enforces deferred per-currency debit/credit equality for newly posted `PAYOUT_DEBIT` and `ADMIN_FORCE_BALANCE_ADJUSTMENT` transactions, with at least two finite positive entries. Posted capital headers and entries are immutable; corrections append evidence. Existing histories remain unchanged. Other ledger types still rely on their owning monetary writer and reconciliation tests; this is not universal cross-entry enforcement.
 
 ## Money and simulation
 

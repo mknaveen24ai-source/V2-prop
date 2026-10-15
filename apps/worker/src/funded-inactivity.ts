@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { withTransaction, type DatabaseClient, type QueryResultRow } from "@propfirm/database";
 
 interface ExpiredAccountRow extends QueryResultRow {
@@ -19,7 +20,11 @@ export class FundedInactivityWorker {
 
   start(): void {
     if (this.#timer !== undefined) return;
-    this.#timer = setInterval(() => void this.runOnce(new Date()), this.intervalMilliseconds);
+    this.#timer = setInterval(
+      () =>
+        void this.runOnce(new Date()).catch(() => console.error("FUNDED_INACTIVITY_WORKER_FAILED")),
+      this.intervalMilliseconds,
+    );
   }
 
   stop(): void {
@@ -44,9 +49,9 @@ export class FundedInactivityWorker {
           ORDER BY funded.inactivity_deadline_at,funded.id LIMIT $2`,
         [now, limit],
       );
-      let failed = 0;
+      let claimed = 0;
       for (const candidate of selected.rows) {
-        failed += await withTransaction(
+        claimed += await withTransaction(
           this.database.pool,
           async (transaction) => {
             const trading = await transaction.query(
@@ -85,34 +90,41 @@ export class FundedInactivityWorker {
             );
             const account = current.rows[0];
             if (account === undefined) return 0;
+            // A terminal claim is the only inactivity transition. The Engine owns
+            // executable-price settlement and alone may finalize the flat account.
+            const riskBreachId = randomUUID();
+            const claim = await transaction.query(
+              `INSERT INTO risk_breaches
+                (id,trading_account_id,lifecycle_version,breach_key,profile_type,rule_type,
+                 observed_balance,observed_equity,evidence,status,detected_at,created_at)
+               SELECT $1,id,version+1,$3,'FUNDED','FUNDED_INACTIVITY',balance,equity_snapshot,
+                      $4::jsonb,'PROCESSING',$5,$5 FROM trading_accounts WHERE id=$2
+               ON CONFLICT (breach_key) DO NOTHING`,
+              [
+                riskBreachId,
+                account.trading_account_id,
+                `${account.trading_account_id}:FUNDED_TERMINAL_RISK`,
+                JSON.stringify({
+                  fundedAccountId: account.funded_account_id,
+                  inactivityDeadlineAt: account.inactivity_deadline_at.toISOString(),
+                  claimedAt: now.toISOString(),
+                }),
+                now,
+              ],
+            );
+            if (claim.rowCount !== 1) return 0;
             const tradingUpdate = await transaction.query(
-              `UPDATE trading_accounts SET status='FAILED',lock_reason='FUNDED_INACTIVITY',
-                    closed_at=$2,updated_at=$2,version=version+1
-              WHERE id=$1 AND status='ACTIVE'`,
+              `UPDATE trading_accounts SET status='BREACH_PROCESSING',
+                    lock_reason='FUNDED_INACTIVITY',updated_at=$2,version=version+1
+                WHERE id=$1 AND status='ACTIVE'`,
               [account.trading_account_id, now],
             );
-            const fundedUpdate = await transaction.query(
-              `UPDATE funded_accounts SET status='FAILED',failed_at=$2,updated_at=$2,
-                    version=version+1 WHERE id=$1 AND status='ACTIVE'`,
-              [account.funded_account_id, now],
-            );
-            const instanceUpdate = await transaction.query(
-              `UPDATE funded_account_instances SET status='FAILED',ended_at=$2
-              WHERE id=$1 AND status='ACTIVE'`,
-              [account.instance_id, now],
-            );
-            if (
-              tradingUpdate.rowCount !== 1 ||
-              fundedUpdate.rowCount !== 1 ||
-              instanceUpdate.rowCount !== 1
-            ) {
-              throw new Error("FUNDED_INACTIVITY_STATE_CONFLICT");
-            }
+            if (tradingUpdate.rowCount !== 1) throw new Error("FUNDED_INACTIVITY_STATE_CONFLICT");
             await transaction.query(
               `INSERT INTO outbox_messages
                (id,event_type,aggregate_type,aggregate_id,payload,created_at,available_at,
                 published_at,attempt_count)
-             VALUES (gen_random_uuid(),'UniversalFundedInactivityFailed','FundedAccount',$1,
+             VALUES (gen_random_uuid(),'UniversalFundedInactivityClaimed','FundedAccount',$1,
                      $2::jsonb,$3,$3,NULL,0)`,
               [
                 account.funded_account_id,
@@ -121,7 +133,8 @@ export class FundedInactivityWorker {
                   tradingAccountId: account.trading_account_id,
                   userId: account.user_id,
                   inactivityDeadlineAt: account.inactivity_deadline_at.toISOString(),
-                  failedAt: now.toISOString(),
+                  riskBreachId,
+                  claimedAt: now.toISOString(),
                 }),
                 now,
               ],
@@ -131,7 +144,7 @@ export class FundedInactivityWorker {
           { lockTimeoutMilliseconds: 1000, statementTimeoutMilliseconds: 5000 },
         );
       }
-      return failed;
+      return claimed;
     } finally {
       this.#running = false;
     }

@@ -780,130 +780,104 @@ describe("Drizzle Challenge risk persistence against PostgreSQL", () => {
         persistence: new DrizzleFundedStaticRiskPersistence(testDatabase.client),
       };
     }
-    it("captures 2% UTC EOD daily risk once without moving the static floor after profits", async () => {
-      const seeded = await seedFunded();
-      const input = {
-        tradingAccountId: seeded.accountId,
-        brokerTradingDay: "2026-08-31",
-        referenceBalance: "110000",
-        referenceEquity: "120000",
+    function fundedClaim(accountId: string) {
+      return {
+        riskBreachId: randomUUID(),
+        tradingAccountId: accountId,
+        lifecycleVersion: 0n,
         ruleSnapshotVersion: 1,
-        capturedAt: new Date("2026-08-31T00:00:00Z"),
+        observedEquity: "98000",
+        staticFloor: "98000",
+        previousEquity: "110000",
+        evaluationTimestamp: DETECTED_AT,
+        quoteTimestamp: DETECTED_AT,
       };
-      const [first, replay] = await Promise.all([
-        seeded.persistence.rollover(input),
-        seeded.persistence.rollover(input),
-      ]);
-      expect(first).toEqual(replay);
-      expect(first).toMatchObject({
-        dailyReference: "110000.00000000",
-        dailyFloor: "107800.00000000",
-      });
-      const floor = await testDatabase.client.query<{ current_floor: string }>(
-        "SELECT current_floor FROM drawdown_states WHERE trading_account_id=$1",
+    }
+    it("retains historical daily snapshots without creating new funded daily state", async () => {
+      const seeded = await seedFunded();
+      const before = await testDatabase.client.query(
+        "SELECT rule_snapshot FROM trading_accounts WHERE id=$1",
         [seeded.accountId],
       );
-      expect(floor.rows[0]?.current_floor).toBe("98000.00000000");
-      await expect(
-        seeded.persistence.rollover({
-          ...input,
-          brokerTradingDay: "2026-09-01",
-          capturedAt: new Date("2026-09-01T00:00:01Z"),
-        }),
-      ).rejects.toThrow("FUNDED_DAILY_BOUNDARY_INVALID");
+      await seeded.persistence.claim(fundedClaim(seeded.accountId));
+      expect(
+        (
+          await testDatabase.client.query(
+            "SELECT id FROM daily_risk_states WHERE trading_account_id=$1",
+            [seeded.accountId],
+          )
+        ).rows,
+      ).toEqual([]);
+      expect(
+        (
+          await testDatabase.client.query(
+            "SELECT rule_snapshot FROM trading_accounts WHERE id=$1",
+            [seeded.accountId],
+          )
+        ).rows,
+      ).toEqual(before.rows);
     });
-
     it.each([
-      { referenceBalance: "110000.00000001" },
-      { referenceEquity: "120000.00000001" },
+      { staticFloor: "107800" },
       { ruleSnapshotVersion: 2 },
-    ])(
-      "rejects a conflicting funded replay %j without changing durable evidence",
-      async (changed) => {
-        const seeded = await seedFunded();
-        const input = {
-          tradingAccountId: seeded.accountId,
-          brokerTradingDay: "2026-08-31",
-          referenceBalance: "110000",
-          referenceEquity: "120000",
-          ruleSnapshotVersion: 1,
-          capturedAt: new Date("2026-08-31T00:00:00Z"),
-        };
-        const first = await seeded.persistence.rollover(input);
-        await expect(seeded.persistence.rollover({ ...input, ...changed })).rejects.toThrow(
-          "FUNDED_DAILY_RISK_STATE_CONFLICT",
-        );
-        expect(
-          await seeded.persistence.rollover({ ...input, referenceBalance: "110000.00000000" }),
-        ).toEqual(first);
-        const state = await testDatabase.client.query(
-          "SELECT reference_balance,reference_equity,daily_reference,daily_floor FROM daily_risk_states WHERE trading_account_id=$1",
-          [seeded.accountId],
-        );
-        expect(state.rows).toEqual([
-          {
-            reference_balance: "110000.00000000",
-            reference_equity: "120000.00000000",
-            daily_reference: "110000.00000000",
-            daily_floor: "107800.00000000",
-          },
-        ]);
-        const drawdown = await testDatabase.client.query(
-          "SELECT reference_balance,current_floor,version::text FROM drawdown_states WHERE trading_account_id=$1",
-          [seeded.accountId],
-        );
-        expect(drawdown.rows).toEqual([
-          { reference_balance: "100000.00000000", current_floor: "98000.00000000", version: "0" },
-        ]);
-      },
-    );
-
-    it.each([
-      "reference_source='STARTING_BALANCE'",
-      "captured_at='2026-08-31T00:00:01Z'",
-      "daily_reference=110001",
-      "daily_floor=107801",
-    ])("rejects funded replay against conflicting persisted provenance %s", async (changed) => {
+      { observedEquity: "98000.00000001" },
+    ])("rejects conflicting static evidence %j without changing durable state", async (changed) => {
       const seeded = await seedFunded();
-      const input = {
-        tradingAccountId: seeded.accountId,
-        brokerTradingDay: "2026-08-31",
-        referenceBalance: "110000",
-        referenceEquity: "120000",
-        ruleSnapshotVersion: 1,
-        capturedAt: new Date("2026-08-31T00:00:00Z"),
-      };
-      await seeded.persistence.rollover(input);
-      await testDatabase.client.query(
-        `UPDATE daily_risk_states SET ${changed} WHERE trading_account_id=$1`,
-        [seeded.accountId],
-      );
-      await expect(seeded.persistence.rollover(input)).rejects.toThrow(
-        "FUNDED_DAILY_RISK_STATE_CONFLICT",
-      );
+      await expect(
+        seeded.persistence.claim({ ...fundedClaim(seeded.accountId), ...changed }),
+      ).rejects.toThrow("FUNDED_BREACH_EVIDENCE_INVALID");
+      expect(
+        (
+          await testDatabase.client.query(
+            "SELECT id FROM risk_breaches WHERE trading_account_id=$1",
+            [seeded.accountId],
+          )
+        ).rows,
+      ).toEqual([]);
+      expect(
+        (
+          await testDatabase.client.query("SELECT status FROM trading_accounts WHERE id=$1", [
+            seeded.accountId,
+          ])
+        ).rows,
+      ).toEqual([{ status: "ACTIVE" }]);
     });
-
-    it("serializes conflicting concurrent funded evidence so exactly one request succeeds", async () => {
+    it.each([
+      "reference_balance=110000",
+      "current_floor=107800",
+      "rule_percent=3",
+      "drawdown_type='TRAILING_BALANCE',highest_balance=100000,reference_balance=NULL",
+    ])("rejects mutable static state that contradicts original principal: %s", async (changed) => {
       const seeded = await seedFunded();
-      const input = {
-        tradingAccountId: seeded.accountId,
-        brokerTradingDay: "2026-08-31",
-        referenceBalance: "110000",
-        referenceEquity: "120000",
-        ruleSnapshotVersion: 1,
-        capturedAt: new Date("2026-08-31T00:00:00Z"),
-      };
-      const results = await Promise.allSettled([
-        seeded.persistence.rollover(input),
-        seeded.persistence.rollover({ ...input, referenceBalance: "111000" }),
+      await expect(
+        testDatabase.client.query(
+          `UPDATE drawdown_states SET ${changed} WHERE trading_account_id=$1`,
+          [seeded.accountId],
+        ),
+      ).rejects.toThrow("Funded maximum loss floor is permanently original principal * 0.98");
+      expect(
+        (
+          await testDatabase.client.query(
+            "SELECT reference_balance::text,current_floor::text,rule_percent::text,drawdown_type FROM drawdown_states WHERE trading_account_id=$1",
+            [seeded.accountId],
+          )
+        ).rows,
+      ).toEqual([
+        {
+          reference_balance: "100000.00000000",
+          current_floor: "98000.00000000",
+          rule_percent: "2.00000000",
+          drawdown_type: "STATIC",
+        },
       ]);
-      expect(results.filter((result) => result.status === "fulfilled")).toHaveLength(1);
-      expect(results.filter((result) => result.status === "rejected")).toHaveLength(1);
-      const rows = await testDatabase.client.query(
-        "SELECT id FROM daily_risk_states WHERE trading_account_id=$1",
-        [seeded.accountId],
+    });
+    it("rejects a retired funded daily claim even if an untyped caller submits it", async () => {
+      const seeded = await seedFunded();
+      const input = fundedClaim(seeded.accountId);
+      Reflect.set(input, "ruleType", "FUNDED_DAILY_LOSS");
+      await expect(seeded.persistence.claim(input)).rejects.toThrow(
+        "FUNDED_BREACH_EVIDENCE_INVALID",
       );
-      expect(rows.rows).toHaveLength(1);
     });
 
     it("refuses failure with open funded exposure, settles liquidation once, then finalizes", async () => {
@@ -938,7 +912,7 @@ describe("Drizzle Challenge risk persistence against PostgreSQL", () => {
         finalizedAt: FINALIZED_AT,
       };
       await expect(seeded.persistence.finalize(proof)).rejects.toThrow(
-        "FUNDED_LIQUIDATION_INCOMPLETE",
+        "FUNDED_LIQUIDATION_STATE_CONFLICT",
       );
       const closes = new PostgresPositionClosePersistence(
         testDatabase.client,
@@ -983,11 +957,11 @@ describe("Drizzle Challenge risk persistence against PostgreSQL", () => {
         }),
       ).resolves.toMatchObject({ status: "FINALIZED" });
     });
-    it.each(["FUNDED_DAILY_LOSS", "FUNDED_STATIC_MAX_LOSS"] as const)(
-      "claims %s concurrently once at the inclusive floor and finalizes after settlement",
-      async (ruleType) => {
+    it.each(["98000", "97999.99999999"] as const)(
+      "claims static equity %s concurrently once and finalizes after flat-state verification",
+      async (floor) => {
         const seeded = await seedFunded();
-        const floor = ruleType === "FUNDED_DAILY_LOSS" ? "107800" : "98000";
+        const ruleType = "FUNDED_STATIC_MAX_LOSS" as const;
         const input = {
           riskBreachId: randomUUID(),
           tradingAccountId: seeded.accountId,
@@ -996,8 +970,6 @@ describe("Drizzle Challenge risk persistence against PostgreSQL", () => {
           ruleType,
           observedEquity: floor,
           staticFloor: "98000",
-          dailyFloor: "107800",
-          dailyReference: "110000",
           previousEquity: "110000",
           evaluationTimestamp: DETECTED_AT,
           quoteTimestamp: DETECTED_AT,
@@ -1005,7 +977,7 @@ describe("Drizzle Challenge risk persistence against PostgreSQL", () => {
         await expect(
           seeded.persistence.claim({
             ...input,
-            observedEquity: ruleType === "FUNDED_DAILY_LOSS" ? "107800.00000001" : "98000.00000001",
+            observedEquity: "98000.00000001",
           }),
         ).rejects.toThrow("FUNDED_BREACH_EVIDENCE_INVALID");
         const [first, replay] = await Promise.all([
@@ -1024,6 +996,15 @@ describe("Drizzle Challenge risk persistence against PostgreSQL", () => {
           finalEquity: "100000",
           finalizedAt: FINALIZED_AT,
         };
+        await expect(seeded.persistence.finalize(proof)).rejects.toThrow(
+          "FUNDED_LIQUIDATION_STATE_CONFLICT",
+        );
+        // Simulate the durable flat mark-to-market update after recovery has verified
+        // zero positions/orders; no cashflow or historical evidence is rewritten.
+        await testDatabase.client.query(
+          "UPDATE trading_accounts SET equity_snapshot=balance WHERE id=$1",
+          [seeded.accountId],
+        );
         const finalized = await seeded.persistence.finalize(proof);
         expect(finalized.status).toBe("FINALIZED");
         expect(await seeded.persistence.finalize(proof)).toEqual(finalized);

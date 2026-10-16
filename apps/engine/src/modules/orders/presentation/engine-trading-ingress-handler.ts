@@ -148,7 +148,12 @@ function orderErrorStatus(error: OrderCommandError): number {
   if (error.code === "ORDER_NOT_FOUND") return 404;
   if (error.code === "IDEMPOTENCY_KEY_CONFLICT" || error.code === "ORDER_NOT_PENDING") return 409;
   if (error.code === "ACCOUNT_NOT_ACTIVE" || error.code === "ACCOUNT_LOCKED") return 409;
-  if (error.code === "NEWS_RESTRICTED") return 409;
+  if (
+    ["NEWS_RESTRICTED", "NEWS_CALENDAR_UNAVAILABLE", "NEWS_LIQUIDATION_PENDING"].includes(
+      error.code,
+    )
+  )
+    return 409;
   if (error.code === "GLOBAL_ORDER_HALT") return 409;
   return 503;
 }

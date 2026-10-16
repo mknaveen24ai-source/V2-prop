@@ -7,22 +7,23 @@ import { fileURLToPath } from "node:url";
 export const root = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 export const suites = {
   boundaries: { dir: ".", count: 5 },
-  web: { dir: "apps/web", count: 525, shards: 2 },
-  engine: { dir: "apps/engine", count: 488, shards: 2 },
-  api: { dir: "apps/api", count: 551, shards: 2 },
+  web: { dir: "apps/web", count: 528, shards: 2 },
+  engine: { dir: "apps/engine", count: 494, shards: 2 },
+  api: { dir: "apps/api", count: 560, shards: 2 },
   admin: { dir: "apps/admin", count: 119 },
   marketing: { dir: "apps/marketing", count: 67 },
   support: { dir: "apps/support", count: 44 },
-  worker: { dir: "apps/worker", count: 9 },
+  worker: { dir: "apps/worker", count: 24 },
   database: { dir: "packages/database", count: 101 },
   config: { dir: "packages/config", count: 63 },
   shared: { dir: "packages/shared", count: 70 },
   providers: { dir: "packages/providers", count: 69 },
   contracts: { dir: "packages/contracts", count: 14 },
-  "database-integration": { dir: "packages/database", count: 255, integration: true },
+  "news-recovery-integration": { dir: ".", count: 26, integration: true },
+  "database-integration": { dir: "packages/database", count: 276, integration: true },
   "api-integration": { dir: "apps/api", count: 477, integration: true, shards: 2 },
-  "engine-integration": { dir: "apps/engine", count: 291, integration: true },
-  "worker-integration": { dir: "apps/worker", count: 8, integration: true },
+  "engine-integration": { dir: "apps/engine", count: 301, integration: true },
+  "worker-integration": { dir: "apps/worker", count: 13, integration: true },
 };
 
 export const groups = {
@@ -43,7 +44,10 @@ export const groups = {
   "database-integration": [["database-integration", 1]],
   "api-integration-1": [["api-integration", 1]],
   "api-integration-2": [["api-integration", 2]],
-  "engine-integration": [["engine-integration", 1]],
+  "engine-integration": [
+    ["engine-integration", 1],
+    ["news-recovery-integration", 1],
+  ],
   "worker-integration": [["worker-integration", 1]],
 };
 
@@ -63,6 +67,8 @@ export function identity() {
 }
 
 function command(name) {
+  if (name === "news-recovery-integration")
+    return "vitest run tests/integration/news-rules-recovery.integration.test.ts --maxWorkers=1 --hookTimeout=30000";
   if (name === "boundaries") return "vitest run tests/boundaries";
   const suite = suites[name];
   const script = readJson(resolve(root, suite.dir, "package.json")).scripts[
@@ -247,8 +253,8 @@ export function aggregate(directory, expectedIdentity = identity(), publish = tr
     result.suites[name] = count;
     result[suite.integration ? "integration" : "units"] += count;
   }
-  assert.equal(result.units, 2125);
-  assert.equal(result.integration, 1031);
+  assert.equal(result.units, 2158);
+  assert.equal(result.integration, 1093);
   writeJson(resolve(directory, "summary.json"), result);
   const summary = `Verified ${result.units}/${result.units} units and ${result.integration}/${result.integration} integration tests. All shard files are present exactly once.\n\n${Object.entries(
     result.shards,

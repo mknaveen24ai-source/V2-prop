@@ -182,12 +182,14 @@ function harness(
     failPositionAddition?: boolean;
     includeUnrelatedAccount?: boolean;
     newsRestricted?: boolean;
+    purpose?: HydratedTradingAccount["purpose"];
   } = {},
 ) {
   const events: string[] = [];
   const order = acceptedOrder(options.side);
   const hydratedAccount = {
     ...createHydratedAccountFixture("account-1"),
+    purpose: options.purpose ?? "CHALLENGE",
     status: options.accountStatus ?? "ACTIVE",
     positions: [],
     pendingOrders: [],
@@ -308,13 +310,20 @@ async function expectCode(promise: Promise<unknown>, code: string) {
 
 describe("MARKET execution application service", () => {
   it("rechecks the news window at authoritative execution time", async () => {
-    const test = harness({ newsRestricted: true });
+    const test = harness({ newsRestricted: true, purpose: "FUNDED" });
     await expectCode(
       test.service.execute({ accountId: "account-1", orderId: test.order.id }),
       "NEWS_RESTRICTED",
     );
     expect(test.persistence.inputs).toEqual([]);
     expect(test.hotState.getAcceptedOrder(test.order.id)).toEqual(test.order);
+  });
+
+  it("executes evaluations without invoking the funded news guard", async () => {
+    const test = harness({ newsRestricted: true });
+    await expect(
+      test.service.execute({ accountId: "account-1", orderId: test.order.id }),
+    ).resolves.toMatchObject({ outcome: "EXECUTED" });
   });
 
   it.each([

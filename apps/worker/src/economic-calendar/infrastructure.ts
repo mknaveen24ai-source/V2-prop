@@ -1,7 +1,11 @@
 import { randomUUID } from "node:crypto";
 import { withTransaction, type DatabaseClient, type DatabaseTransaction } from "@propfirm/database";
 import type { NormalizedEconomicEvent, ProviderEconomicEvent } from "./domain.js";
-import type { EconomicCalendarPersistence, EconomicCalendarProvider } from "./ports.js";
+import type {
+  EconomicCalendarPersistence,
+  EconomicCalendarProvider,
+  VerifiedCalendarWindow,
+} from "./ports.js";
 
 export class PostgresEconomicCalendarPersistence implements EconomicCalendarPersistence {
   constructor(
@@ -9,19 +13,122 @@ export class PostgresEconomicCalendarPersistence implements EconomicCalendarPers
     private readonly transaction?: DatabaseTransaction,
   ) {}
 
-  withOwnership<Result>(
+  async withOwnership<Result>(
     operation: (persistence: EconomicCalendarPersistence) => Promise<Result>,
   ): Promise<Result | null> {
-    return withTransaction(this.database.pool, async (transaction) => {
+    const outcome = await withTransaction(this.database.pool, async (transaction) => {
       const gate = await transaction.query<{ acquired: boolean }>(
         "SELECT pg_try_advisory_xact_lock(hashtext(current_database()),hashtext('economic-calendar-ingestion')) AS acquired",
         [],
       );
-      if (gate.rows[0]?.acquired !== true) return null;
-      // Fetch and write remain in the same ownership lifetime. A dropped
-      // connection aborts the write; an old fetch can never commit after takeover.
-      return operation(new PostgresEconomicCalendarPersistence(this.database, transaction));
+      if (!gate.rows[0]?.acquired) return { value: null };
+      const started = (
+        await transaction.query<{ at: Date }>("SELECT public.pipzora_risk_now() AS at", [])
+      ).rows[0]!.at;
+      await transaction.query("SAVEPOINT calendar_processing", []);
+      try {
+        return {
+          value: await operation(
+            new PostgresEconomicCalendarPersistence(this.database, transaction),
+          ),
+        };
+      } catch (error: unknown) {
+        await transaction.query("ROLLBACK TO SAVEPOINT calendar_processing", []);
+        await transaction.query(
+          "SELECT pg_advisory_xact_lock(hashtext('funded-news-calendar'))",
+          [],
+        );
+        const id = randomUUID();
+        await transaction.query(
+          `INSERT INTO calendar_sync_runs(id,provider,started_at,finished_at,verified,evidence)
+          VALUES($1,'FOREX_FACTORY',$2,public.pipzora_risk_now(),false,'{"code":"CALENDAR_SYNC_UNVERIFIED"}')`,
+          [id, started],
+        );
+        await transaction.query(
+          `INSERT INTO calendar_authority(provider,verified,last_run_id,last_error) VALUES('FOREX_FACTORY',false,$1,'CALENDAR_SYNC_UNVERIFIED')
+          ON CONFLICT(provider) DO UPDATE SET verified=false,last_run_id=$1,last_error='CALENDAR_SYNC_UNVERIFIED'`,
+          [id],
+        );
+        console.error(JSON.stringify({ event: "CALENDAR_AUTHORITY_UNVERIFIED", runId: id }));
+        return { error };
+      }
     });
+    if ("error" in outcome) throw outcome.error;
+    return outcome.value;
+  }
+
+  async verify(
+    events: readonly NormalizedEconomicEvent[],
+    window: VerifiedCalendarWindow,
+  ): Promise<number> {
+    if (!this.transaction) throw new Error("CALENDAR_OWNERSHIP_REQUIRED");
+    const tx = this.transaction;
+    await tx.query("SELECT pg_advisory_xact_lock(hashtext('funded-news-calendar'))", []);
+    const at = (await tx.query<{ at: Date }>("SELECT public.pipzora_risk_now() AS at", [])).rows[0]!
+      .at;
+    const from = new Date(window.coverageFrom),
+      until = new Date(window.coverageUntil);
+    if (from.getTime() > at.getTime() - 180000 || until.getTime() <= at.getTime() + 180000)
+      throw new Error("CALENDAR_COVERAGE_UNVERIFIED");
+    const id = randomUUID();
+    const previous = await tx.query<{
+      id: string;
+      source_payload_hash: string;
+      scheduled_at: Date;
+      status: string;
+    }>(
+      "SELECT id,source_payload_hash,scheduled_at,status FROM economic_events WHERE provider='FOREX_FACTORY' AND scheduled_at>=$1 AND scheduled_at<$2",
+      [from, until],
+    );
+    const changed = await this.upsert(events, at);
+    // A complete window explicitly withdraws missing/downgraded events. Never
+    // infer cancellation from a failed or incomplete response.
+    await tx.query(
+      `UPDATE economic_events SET status='CANCELLED',source_payload_hash=md5(source_payload_hash||':withdrawn:'||$4),updated_at=$3
+      WHERE provider='FOREX_FACTORY' AND scheduled_at>=$1 AND scheduled_at<$2 AND status<>'CANCELLED' AND NOT(provider_event_id=ANY($5::text[]))`,
+      [from, until, at, id, events.map((e) => e.providerEventId)],
+    );
+    await tx.query(
+      `INSERT INTO calendar_sync_runs(id,provider,started_at,finished_at,verified,coverage_from,coverage_until,evidence)
+      VALUES($1,'FOREX_FACTORY',$2,$2,true,$3,$4,$5::jsonb)`,
+      [
+        id,
+        at,
+        from,
+        until,
+        JSON.stringify({
+          complete: true,
+          accepted: events.length,
+          previous: previous.rows,
+          hashes: events.map((e) => e.sourcePayloadHash),
+        }),
+      ],
+    );
+    // Close the previous verified effective interval atomically with publication.
+    // Historical intervals retain their actual verification time. A return to an
+    // old payload opens a new interval; repeated current payloads open none.
+    await tx.query(
+      `UPDATE economic_event_revisions r SET superseded_at=$1
+       FROM economic_events e WHERE r.event_id=e.id AND e.provider='FOREX_FACTORY'
+       AND r.superseded_at IS NULL AND (r.source_payload_hash<>e.source_payload_hash OR r.publication_run_id IS NULL)`,
+      [at],
+    );
+    await tx.query(
+      `INSERT INTO economic_event_revisions(id,event_id,source_payload_hash,scheduled_at,window_start,window_end,discovered_at,status,publication_run_id,evidence)
+      SELECT gen_random_uuid(),e.id,e.source_payload_hash,e.scheduled_at,e.scheduled_at-interval '3 minutes',e.scheduled_at+interval '3 minutes',$3,e.status,$4::uuid,
+        jsonb_build_object('runId',$4::uuid::text,'provider',e.provider,'providerEventId',e.provider_event_id,'title',e.title,'currency',e.currency,
+          'discoveryLatencyMilliseconds',GREATEST(0,extract(epoch FROM ($3::timestamptz-(e.scheduled_at-interval '3 minutes')))*1000),
+          'elapsedAtDiscovery',$3::timestamptz>=e.scheduled_at+interval '3 minutes')
+      FROM economic_events e WHERE e.provider='FOREX_FACTORY' AND e.impact='HIGH' AND e.scheduled_at>=$1 AND e.scheduled_at<$2
+      AND NOT EXISTS(SELECT 1 FROM economic_event_revisions r WHERE r.event_id=e.id AND r.superseded_at IS NULL)`,
+      [from, until, at, id],
+    );
+    await tx.query(
+      `INSERT INTO calendar_authority(provider,verified,last_verified_at,coverage_from,coverage_until,last_run_id,last_error)
+      VALUES('FOREX_FACTORY',true,$1,$2,$3,$4,NULL) ON CONFLICT(provider) DO UPDATE SET verified=true,last_verified_at=$1,coverage_from=$2,coverage_until=$3,last_run_id=$4,last_error=NULL`,
+      [at, from, until, id],
+    );
+    return changed;
   }
 
   async upsert(events: readonly NormalizedEconomicEvent[], observedAt: Date): Promise<number> {
@@ -71,7 +178,7 @@ export class ConfiguredForexFactoryJsonProvider implements EconomicCalendarProvi
   ) {
     new URL(endpoint);
   }
-  async fetchWindow(from: Date, to: Date): Promise<readonly ProviderEconomicEvent[]> {
+  async fetchWindow(from: Date, to: Date): Promise<VerifiedCalendarWindow> {
     const url = new URL(this.endpoint);
     url.searchParams.set("from", from.toISOString());
     url.searchParams.set("to", to.toISOString());
@@ -81,15 +188,22 @@ export class ConfiguredForexFactoryJsonProvider implements EconomicCalendarProvi
     });
     if (!response.ok) throw new Error(`Economic calendar provider returned ${response.status}`);
     const payload: unknown = await response.json();
-    if (!Array.isArray(payload)) throw new TypeError("Economic calendar payload must be an array");
-    return payload as ProviderEconomicEvent[];
+    if (!payload || typeof payload !== "object" || Array.isArray(payload))
+      throw new TypeError("Calendar requires an explicit complete coverage envelope");
+    return payload as VerifiedCalendarWindow;
   }
 }
 
 export class FakeEconomicCalendarProvider implements EconomicCalendarProvider {
   readonly name = "FOREX_FACTORY" as const;
   constructor(private readonly events: readonly ProviderEconomicEvent[]) {}
-  fetchWindow(): Promise<readonly ProviderEconomicEvent[]> {
-    return Promise.resolve(this.events);
+  fetchWindow(from: Date, to: Date): Promise<VerifiedCalendarWindow> {
+    return Promise.resolve({
+      provider: "FOREX_FACTORY",
+      complete: true,
+      coverageFrom: from.toISOString(),
+      coverageUntil: to.toISOString(),
+      events: this.events,
+    });
   }
 }

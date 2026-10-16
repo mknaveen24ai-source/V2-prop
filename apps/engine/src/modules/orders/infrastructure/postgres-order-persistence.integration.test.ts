@@ -1,3 +1,4 @@
+import { seedVerifiedCalendarFixture } from "@propfirm/database/test-utils";
 import {
   promoteWeeklyTradingFixtureToFunded,
   seedWeeklyTradingFixture,
@@ -257,6 +258,7 @@ describe("Day 31 order persistence against PostgreSQL", () => {
   beforeEach(async () => {
     await resetDatabaseTables(testDatabase);
     await setDatabaseRiskClock(testDatabase, NOW);
+    await seedVerifiedCalendarFixture(testDatabase, NOW);
     const userId = randomUUID();
     accountId = randomUUID();
     secondAccountId = randomUUID();

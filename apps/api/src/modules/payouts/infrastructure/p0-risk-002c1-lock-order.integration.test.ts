@@ -1,3 +1,4 @@
+import { seedVerifiedCalendarFixture } from "@propfirm/database/test-utils";
 import { setDatabaseRiskClock } from "@propfirm/database/test-utils";
 import { queryBalanceFixture } from "@propfirm/database/test-utils";
 import { randomUUID } from "node:crypto";
@@ -426,6 +427,7 @@ describe("P0-RISK-002C1 legacy blocker evidence and canonical lock-order regress
     }
 
     async function position() {
+      await seedVerifiedCalendarFixture(database);
       const positionId = randomUUID();
       await database.client.query(
         `INSERT INTO positions (id,trading_account_id,symbol,side,initial_volume,open_volume,entry_price,opened_at,status,version)

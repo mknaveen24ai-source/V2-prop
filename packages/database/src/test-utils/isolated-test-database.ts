@@ -408,6 +408,25 @@ export async function setDatabaseRiskClock(
   );
 }
 
+/** Explicit synthetic verified empty calendar. Factory-created databases only;
+ * never establishes operational provider evidence. */
+export async function seedVerifiedCalendarFixture(
+  database: IsolatedTestDatabase,
+  at?: Date,
+): Promise<void> {
+  assertFactoryCreatedDatabase(database);
+  const now =
+    at ??
+    (await database.client.query<{ at: Date }>("SELECT public.pipzora_risk_now() AS at", []))
+      .rows[0]!.at;
+  await database.client.query(
+    `INSERT INTO calendar_authority(provider,verified,last_verified_at,coverage_from,coverage_until)
+ VALUES('FOREX_FACTORY',true,$1,$1::timestamptz-interval '1 day',$1::timestamptz+interval '7 days')
+ ON CONFLICT(provider) DO UPDATE SET verified=true,last_verified_at=$1,coverage_from=$1::timestamptz-interval '1 day',coverage_until=$1::timestamptz+interval '7 days'`,
+    [now],
+  );
+}
+
 /** Explicit synthetic subscription/session evidence for legacy financial tests.
  * Factory database only; preserves account balances, journals and purchased risk
  * snapshots. Tests still exercise the production entitlement implementation. */
@@ -605,6 +624,12 @@ export async function resetDatabaseTables(database: IsolatedTestDatabase): Promi
     await verifyCurrentDatabase(executor, database.databaseName);
     await client.query(
       `TRUNCATE TABLE
+         funded_news_attempts,
+         funded_news_intents,
+         funded_news_restrictions,
+         economic_event_revisions,
+         calendar_authority,
+         calendar_sync_runs,
          competition_audit_events,
          competition_badges,
          competition_certificates,

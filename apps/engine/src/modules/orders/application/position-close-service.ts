@@ -1,3 +1,4 @@
+import type { Clock } from "@propfirm/shared/time";
 import { randomUUID } from "node:crypto";
 import { decimalFromString, decimalToString } from "@propfirm/shared/decimal";
 import { TradableQuoteUnavailableError } from "../../market-data/application/index.js";
@@ -55,6 +56,7 @@ export class PositionCloseService {
     private readonly liveRisk: LiveRiskService,
     private readonly persistence: PostgresPositionClosePersistence,
     private readonly execution: InternalExecutionConfiguration,
+    private readonly executionClock: Clock = { now: () => new Date() },
   ) {}
 
   close(command: ClosePositionCommand, capability?: unknown): Promise<PositionCloseResult> {
@@ -74,11 +76,13 @@ export class PositionCloseService {
     }
     const execute =
       capability === undefined
-        ? command.reason === "FRIDAY_SESSION_CLOSE"
-          ? this.runtime.executeFridayRecoveryAccountCommand.bind(this.runtime)
-          : command.reason === "BREACH_LIQUIDATION"
-            ? this.runtime.executeTerminalRecoveryAccountCommand.bind(this.runtime)
-            : this.runtime.executeAccountCommand.bind(this.runtime)
+        ? command.reason === "NEWS_WINDOW"
+          ? this.runtime.executeNewsRecoveryAccountCommand.bind(this.runtime)
+          : command.reason === "FRIDAY_SESSION_CLOSE"
+            ? this.runtime.executeFridayRecoveryAccountCommand.bind(this.runtime)
+            : command.reason === "BREACH_LIQUIDATION"
+              ? this.runtime.executeTerminalRecoveryAccountCommand.bind(this.runtime)
+              : this.runtime.executeAccountCommand.bind(this.runtime)
         : <Result>(
             accountId: string,
             operation: Parameters<EngineRuntime["executeAccountCommand"]>[1],
@@ -152,7 +156,7 @@ export class PositionCloseService {
               ? { symbol, bid: pricing.executionPrice, ask: pricing.executionPrice }
               : this.marketData.requireTradableQuote(symbol),
         );
-        const executedAt = command.occurredAt ?? new Date();
+        const executedAt = command.occurredAt ?? this.executionClock.now();
         if (!Number.isFinite(executedAt.getTime())) {
           throw new PositionCloseError("INVALID_CLOSE", "Close timestamp is invalid");
         }

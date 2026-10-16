@@ -1,4 +1,10 @@
-import { type DatabaseClient, type QueryResultRow } from "@propfirm/database";
+import {
+  withTransaction,
+  fundedNewsEntryCode,
+  TradingEntitlementError,
+  type DatabaseClient,
+  type QueryResultRow,
+} from "@propfirm/database";
 import { symbolSpecification } from "@propfirm/shared/trading";
 import type { NewsActionType, NewsInstrument } from "../domain/index.js";
 import { DrizzleChallengeNewsViolationPersistence } from "./drizzle-news-violation-persistence.js";
@@ -37,6 +43,15 @@ export class DrizzleNewsWindowGuard {
     violationNumber: number;
     eventKey: string;
   }> | null> {
+    const purpose = (
+      await this.database.query<{ purpose: string }>(
+        "SELECT purpose FROM trading_accounts WHERE id=$1",
+        [input.accountId],
+      )
+    ).rows[0]?.purpose;
+    // Evaluation news freedom is an operational override, without rewriting
+    // purchased snapshots or historical disciplinary evidence.
+    if (purpose !== "COMPETITION") return null;
     const specification = symbolSpecification(input.symbol);
     const instrument: NewsInstrument =
       specification.assetClass === "FOREX"
@@ -97,6 +112,21 @@ export class DrizzleNewsWindowGuard {
     readonly logicalActionId: string;
     readonly occurredAt: Date;
   }): Promise<void> {
+    const purpose = (
+      await this.database.query<{ purpose: string }>(
+        "SELECT purpose FROM trading_accounts WHERE id=$1",
+        [input.accountId],
+      )
+    ).rows[0]?.purpose;
+    if (purpose === "CHALLENGE") return;
+    if (purpose === "FUNDED") {
+      if (["MANUAL_CLOSE", "CANCEL_PENDING", "AUTOMATIC_SL_TP"].includes(input.actionType)) return;
+      const code = await withTransaction(this.database.pool, (tx) =>
+        fundedNewsEntryCode(tx, input.accountId),
+      );
+      if (code) throw new TradingEntitlementError(code);
+      return;
+    }
     const recorded = await this.observe(input);
     if (recorded === null) return;
     throw new NewsWindowRestrictedError(

@@ -1,6 +1,6 @@
 # Trading terminal
 
-**Status:** source-backed terminal at `/app/trading`, with REST commands/reads, Engine realtime and historical charts. This task did not modify or operate the terminal.
+**Status:** source-backed terminal at `/app/trading`, with REST commands/reads, Engine realtime and historical charts. NEWS-RULES-001 updates its policy and rejection text; deployed terminal operation remains unverified.
 
 ## Responsibilities
 
@@ -23,3 +23,9 @@ Read [trading components](../../apps/web/src/components/trading/), [contracts](.
 Public API/realtime/staleness names are described in [environment variables](../03-development/environment-variables.md). Test component interactions and parser/recovery behavior, then use real browser QA for layout/chart/focus. Unit screenshots are not proof of live execution or financial correctness.
 
 Related: [orders](../05-trading-engine/order-lifecycle.md), [realtime](../05-trading-engine/realtime-protocol.md), [market data](../05-trading-engine/market-data.md).
+
+## NEWS-RULES-001 messages
+
+[OrderTicket](../../apps/web/src/components/trading/order-ticket.tsx) displays evaluation news freedom and funded global blackout terms: three minutes before through three minutes after a verified scheduled HIGH-impact start, with an exclusive end, pending-entry cancellation and automatic position-close initiation. Genuine executable prices apply; an exact onset fill is not promised. Closure/reconciliation failures can extend the entry lock.
+
+`NEWS_RESTRICTED` means a non-punitive funded blackout; `NEWS_CALENDAR_UNAVAILABLE` means verified coverage is absent, unverified or stale; `NEWS_LIQUIDATION_PENDING` means prior funded news operations have not reconciled. These errors never claim that a funded trader received a strike. Risk-reducing close/cancel controls keep their existing server checks. Disabled controls do not replace API/Engine/PostgreSQL enforcement.

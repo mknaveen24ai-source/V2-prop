@@ -102,13 +102,14 @@ export class PendingTriggerService {
           if (account.status !== "ACTIVE") return "NOT_READY";
           if (!Number.isFinite(occurredAt.getTime())) return "NOT_READY";
           try {
-            await this.dependencies.newsWindow?.enforce({
-              accountId: current.tradingAccountId,
-              symbol: current.symbol,
-              actionType: "PENDING_EXECUTION",
-              logicalActionId: current.id,
-              occurredAt,
-            });
+            if (account.purpose !== "CHALLENGE")
+              await this.dependencies.newsWindow?.enforce({
+                accountId: current.tradingAccountId,
+                symbol: current.symbol,
+                actionType: "PENDING_EXECUTION",
+                logicalActionId: current.id,
+                occurredAt,
+              });
           } catch (error: unknown) {
             if (error instanceof Error && "code" in error && error.code === "NEWS_RESTRICTED") {
               if ("disposition" in error && error.disposition === "BREACH") {

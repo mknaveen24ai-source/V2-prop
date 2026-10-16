@@ -35,3 +35,13 @@ Render safe messages and preserve request/correlation IDs. An uncertain monetary
 Inspect the actual controller/filter for HTTP mapping; code suffix alone is not a complete API schema. Run error/validation/ownership/security tests for changed boundaries. DOCS-001 verified source references only and did not manufacture a running API response.
 
 Related: [API overview](../04-backend/api-overview.md), [incidents](../08-infrastructure/incident-runbooks.md).
+
+## Funded operational news errors
+
+| Code                        | Meaning                                                                                                          | Recovery                                                                        |
+| --------------------------- | ---------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------- |
+| `NEWS_RESTRICTED`           | Global funded HIGH-impact blackout `[T−3m,T+3m)`; HTTP 409 at order ingress; no strike                           | Risk-reducing close/cancel allowed; wait for window and reconciliation          |
+| `NEWS_CALENDAR_UNAVAILABLE` | Never verified, failed/unverified, stale (>30 minutes), future-dated or insufficient calendar coverage; HTTP 409 | Operations restores verified complete coverage; no freshness-only liquidation   |
+| `NEWS_LIQUIDATION_PENDING`  | Durable funded news work or a known missed-window exposure is unresolved; HTTP 409                               | Retry cancellation/real-price closure and rehydrate; account stays entry locked |
+
+Evaluations bypass these news restrictions. Ordinary risk/billing/session/quote errors remain independent. The API's safe Engine error allowlist and terminal messages preserve non-punitive semantics.

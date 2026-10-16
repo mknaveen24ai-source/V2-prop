@@ -1,3 +1,4 @@
+import { seedVerifiedCalendarFixture } from "@propfirm/database/test-utils";
 import type { DatabaseClient } from "@propfirm/database";
 import { queryBalanceFixture } from "@propfirm/database/test-utils";
 import { randomUUID } from "node:crypto";
@@ -645,6 +646,7 @@ describe("Day 55 Universal Funded payout persistence", () => {
     // Replay must load its current complete projection rather than restoring the
     // adjustment's old flat balance/equity/margin or stale risk timestamp.
     const position = randomUUID();
+    await seedVerifiedCalendarFixture(database);
     await database.client.query(
       `INSERT INTO positions(id,trading_account_id,symbol,side,initial_volume,open_volume,entry_price,opened_at,status,version)
       VALUES($1,$2,'EURUSD','BUY',1,1,1.1,$3,'OPEN',0)`,

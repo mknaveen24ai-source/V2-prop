@@ -12,3 +12,4 @@ export * from "./risk-breaches.js";
 export * from "./risk-warnings.js";
 export * from "./account-day-authorities.js";
 export * from "./funded-risk-policy-adoptions.js";
+export * from "./funded-news.js";

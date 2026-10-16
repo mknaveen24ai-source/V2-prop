@@ -25,3 +25,7 @@ Reuse shared primitives and theme tokens. Keep loading, empty, error, session-en
 The web package exposes `dev`, `build`, `test`, `typecheck` and `lint`. Component/API parser tests exist; DOCS-001 did not run a browser or change UI code.
 
 Related: [terminal](trading-terminal.md), [design system](design-system.md), [API overview](../04-backend/api-overview.md).
+
+## Current news policy display
+
+Evaluation product cards state that trading through HIGH-impact events and speeches is allowed without news strikes. Old snapshot news values remain historical metadata. The funded terminal explains the global six-minute blackout, cancellation of working entries, genuine-price automatic closes and continued entry restrictions during incomplete reconciliation. Account status and financial eligibility remain server authority; no browser timer authorizes entry. See [terminal](trading-terminal.md).

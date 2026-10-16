@@ -34,6 +34,8 @@ export type OrderCommandErrorCode =
   | "ORDER_NOT_FOUND"
   | "ORDER_NOT_PENDING"
   | "NEWS_RESTRICTED"
+  | "NEWS_CALENDAR_UNAVAILABLE"
+  | "NEWS_LIQUIDATION_PENDING"
   | "PERSISTENCE_FAILURE"
   | "GLOBAL_ORDER_HALT"
   | "BILLING_NOT_ENTITLED"
@@ -144,13 +146,14 @@ export class OrderService {
           }
           this.dependencies.marketData.requireTradableQuote(validated.symbol);
           try {
-            await this.dependencies.newsWindow?.enforce({
-              accountId: validated.accountId,
-              symbol: validated.symbol,
-              actionType: validated.orderType === "MARKET" ? "OPEN_TRADE" : "PLACE_PENDING",
-              logicalActionId: validated.clientCommandId,
-              occurredAt: this.dependencies.clock.now(),
-            });
+            if (account.purpose !== "CHALLENGE")
+              await this.dependencies.newsWindow?.enforce({
+                accountId: validated.accountId,
+                symbol: validated.symbol,
+                actionType: validated.orderType === "MARKET" ? "OPEN_TRADE" : "PLACE_PENDING",
+                logicalActionId: validated.clientCommandId,
+                occurredAt: this.dependencies.clock.now(),
+              });
           } catch (error: unknown) {
             if (
               error instanceof Error &&

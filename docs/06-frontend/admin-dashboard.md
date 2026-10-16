@@ -29,3 +29,9 @@ Related: [authorization](../04-backend/authorization.md), [monitoring](../08-inf
 ## Consolidated metric evidence navigation
 
 The existing six-domain AnalyticsDashboard is retained. Metric ledger links now open `/analytics/metrics/:metricId` with the resolved UTC `from`/`to` window and domain in the URL. Evidence views display exact server values, definitions, exclusions, mapped daily series and trading-symbol context, related measures and vetted source-module links. Missing metrics, empty data, failures and retry remain explicit. The same authenticated Admin shell and existing API `ANALYTICS_READ` authority apply; no new permission or frontend financial formula is introduced. Source: [navigation](../../apps/admin/src/lib/analytics-navigation.ts), [metric view](../../apps/admin/src/routes/analytics-metric-route.tsx) and [combined tests](../../apps/admin/src/test/analytics-route.test.tsx).
+
+## NEWS-RULES-001 product and operational evidence
+
+[Products](../../apps/admin/src/routes/products-route.tsx) identifies evaluation news terms as inactive historical metadata and removes their editable news-window/strike controls. Current evaluation trading is permitted through news. Challenge review counts label retained news warnings and violations as historical. Funded policy is a global `[T−3m,T+3m)` operational restriction, with no disciplinary strikes; manual Admin unlock does not bypass its separate PostgreSQL guard.
+
+Operational review uses `calendar_authority`, `calendar_sync_runs`, `economic_event_revisions`, `funded_news_restrictions`, `funded_news_intents` and `funded_news_attempts`, correlated with normal execution and balance-journal evidence. Engine/Worker reporters expose aggregate unavailable-calendar and pending-news-work signals. A dedicated Admin news-audit screen is not implemented; inspect authorized operational evidence through approved database procedures, without treating existing generic audit screens as a new news view.

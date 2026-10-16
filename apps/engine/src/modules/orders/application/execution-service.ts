@@ -48,6 +48,8 @@ export type MarketExecutionErrorCode =
   | "HEDGING_RESTRICTED"
   | "PLANNED_RISK_LIMIT_EXCEEDED"
   | "NEWS_RESTRICTED"
+  | "NEWS_CALENDAR_UNAVAILABLE"
+  | "NEWS_LIQUIDATION_PENDING"
   | "EXECUTION_REJECTED"
   | "PERSISTENCE_FAILURE"
   | "BILLING_NOT_ENTITLED"
@@ -138,13 +140,14 @@ export class MarketExecutionService {
     }
 
     try {
-      await this.dependencies.newsWindow?.enforce({
-        accountId: account.id,
-        symbol: order.symbol,
-        actionType: order.orderType === "MARKET" ? "OPEN_TRADE" : "PENDING_EXECUTION",
-        logicalActionId: order.id,
-        occurredAt: providerTimestamp,
-      });
+      if (account.purpose !== "CHALLENGE")
+        await this.dependencies.newsWindow?.enforce({
+          accountId: account.id,
+          symbol: order.symbol,
+          actionType: order.orderType === "MARKET" ? "OPEN_TRADE" : "PENDING_EXECUTION",
+          logicalActionId: order.id,
+          occurredAt: providerTimestamp,
+        });
     } catch (error: unknown) {
       if (
         error instanceof Error &&

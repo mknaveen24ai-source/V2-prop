@@ -6,6 +6,7 @@ export {
   resetDatabaseTables,
   setDatabaseRiskClock,
   seedWeeklyTradingFixture,
+  seedVerifiedCalendarFixture,
   promoteWeeklyTradingFixtureToFunded,
   UnsafeTestDatabaseError,
   verifyCurrentDatabase,

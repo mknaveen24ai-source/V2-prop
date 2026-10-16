@@ -1,3 +1,4 @@
+import { seedVerifiedCalendarFixture } from "@propfirm/database/test-utils";
 import { randomUUID } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { loadDatabaseToolingConfig } from "@propfirm/config/database-tooling";
@@ -57,6 +58,7 @@ describe("funded inactivity durable Engine draining against PostgreSQL", () => {
   beforeEach(async () => {
     await resetDatabaseTables(database);
     await setDatabaseRiskClock(database, NOW);
+    await seedVerifiedCalendarFixture(database, NOW);
     accountId = randomUUID();
     positionId = randomUUID();
     const userId = randomUUID();

@@ -27,3 +27,11 @@ Runtime/order/risk integration suites exist in the [Engine manifest](../../apps/
 System-close provenance is documented in [order lifecycle](order-lifecycle.md) and constrained by [0033](../../packages/database/src/migrations/0033_system_close_provenance.sql): MANUAL, STOP_LOSS, TAKE_PROFIT, BREACH_LIQUIDATION, NEWS_WINDOW and COMPETITION_END, with historical nulls retained. Production supervision, feed failover, restore and throughput evidence remain unverified.
 
 Related: [market data](market-data.md), [order lifecycle](order-lifecycle.md), [risk](risk-management.md), [realtime](realtime-protocol.md).
+
+## Funded operational news recovery
+
+[NewsWindowOnsetService](../../apps/engine/src/modules/challenge-rules/application/news-window-onset-service.ts) dispatches PostgreSQL-owned funded restrictions and intents approximately every second, with up to three concurrent accounts. It never scans evaluations for news liquidation or sends funded work to challenge strike persistence. Entries use independent transactional guards, so poll delay cannot authorize exposure inside `[T−3m,T+3m)`. Individual account errors retain durable retries without calling global `beginStopping()`.
+
+News recovery requires Engine ownership and per-account reconciliation. It can cancel entries and attempt a genuine-price close while another instrument is missing quotes, but does not bypass physical UTC day fences, session authority or funded static loss. Restart reconstructs working intents from PostgreSQL; a restriction completes only after durable terminality, flatness and serialized hot-state reload. Shared ownership/database failures remain governed by Engine runtime safety.
+
+RC1 restart discovery and planning use the same verified revision-interval/account-obligation SQL predicates as final entry authority. They reconstruct missed known onsets after post-onset rescheduling or cancellation, including fully elapsed windows, from durable working orders, position timestamps and execution/order lineage. Pending cancellations and normal-price closes remain unresolved until terminality, durable flatness and serialized Engine rehydration are proven. Failure to obtain a genuine quote or reconcile an account preserves containment and retry evidence.

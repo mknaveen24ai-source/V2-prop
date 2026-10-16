@@ -16,11 +16,13 @@ function fixture(directory) {
       (_, index) => `${suite.dir}/fixture-${index + 1}.test.ts`,
     );
     const script =
-      name === "boundaries"
-        ? "vitest run tests/boundaries"
-        : JSON.parse(readFileSync(resolve(root, suite.dir, "package.json"), "utf8")).scripts[
-            suite.integration ? "test:integration" : "test"
-          ];
+      name === "news-recovery-integration"
+        ? "vitest run tests/integration/news-rules-recovery.integration.test.ts --maxWorkers=1 --hookTimeout=30000"
+        : name === "boundaries"
+          ? "vitest run tests/boundaries"
+          : JSON.parse(readFileSync(resolve(root, suite.dir, "package.json"), "utf8")).scripts[
+              suite.integration ? "test:integration" : "test"
+            ];
     for (let shard = 1; shard <= shards; shard++) {
       const id = `${name}-${shard}`;
       const count = Math.floor(suite.count / shards) + (shard <= suite.count % shards ? 1 : 0);
@@ -190,9 +192,9 @@ test("full fixture inventory succeeds; invalid or incomplete artifacts fail clos
           if (previousSummaryPath === undefined) delete process.env.GITHUB_STEP_SUMMARY;
           else process.env.GITHUB_STEP_SUMMARY = previousSummaryPath;
         }
-        assert.equal(summary.units, 2125);
-        assert.equal(summary.integration, 1031);
-        assert.equal(Object.keys(summary.shards).length, 21);
+        assert.equal(summary.units, 2158);
+        assert.equal(summary.integration, 1093);
+        assert.equal(Object.keys(summary.shards).length, 22);
       } else {
         if (typeof mutation === "function") mutation(directory);
         else {

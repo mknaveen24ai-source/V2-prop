@@ -73,6 +73,7 @@ export interface PipzoraModelRule {
   readonly specialRule: PipzoraSpecialRule;
   readonly permissions: PipzoraEvaluationPermissions;
   readonly news: {
+    readonly enabled: false;
     readonly provider: "FOREX_FACTORY";
     readonly impact: "HIGH";
     readonly windowMinutes: 3;
@@ -92,6 +93,7 @@ const PERMISSIONS: PipzoraEvaluationPermissions = Object.freeze({
 });
 
 const NEWS = Object.freeze({
+  enabled: false as const,
   provider: "FOREX_FACTORY" as const,
   impact: "HIGH" as const,
   windowMinutes: 3 as const,

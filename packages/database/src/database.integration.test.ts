@@ -106,8 +106,12 @@ describe("PostgreSQL database foundation", () => {
       "competition_rule_versions",
       "competitions",
       "coupon_account_sizes",
+      "coupon_billing_redemptions",
+      "coupon_campaign_audit",
       "coupon_challenge_types",
+      "coupon_grants",
       "coupon_redemptions",
+      "coupon_reservations",
       "coupons",
       "daily_risk_states",
       "display_id_counters",
@@ -186,7 +190,7 @@ describe("PostgreSQL database foundation", () => {
       [],
     );
 
-    expect(appliedMigrations.rows[0]?.count).toBe("42");
+    expect(appliedMigrations.rows[0]?.count).toBe("43");
 
     const index = await testDatabase.client.query<{ indexdef: string }>(
       `SELECT indexdef

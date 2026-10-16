@@ -164,7 +164,7 @@ export function challengeCreationTransactionForDatabaseTransaction(
   return context;
 }
 
-function databaseTransactionForChallengeCreation(
+export function databaseTransactionForChallengeCreation(
   context: ChallengeCreationTransaction,
 ): DatabaseTransaction {
   const transaction = creationTransactions.get(context);

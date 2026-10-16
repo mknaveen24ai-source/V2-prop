@@ -1,3 +1,4 @@
+import { CouponsRoute } from "../routes/coupons-route";
 import {
   ChallengeReviewsQueueRoute,
   ChallengeReviewDetailRoute,
@@ -89,6 +90,7 @@ export function App() {
         <Route path="/payment-reviews/:paymentId" element={<PaymentDetailRoute />} />
         <Route path="/security" element={<SecurityRoute />} />
         <Route path="/billing" element={<BillingRoute />} />
+        <Route path="/coupons" element={<CouponsRoute />} />
         <Route path="/products" element={<ProductsRoute />} />
         <Route path="/inventory" element={<InventoryRoute />} />
         <Route path="/challenge-reviews" element={<ChallengeReviewsQueueRoute />} />

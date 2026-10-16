@@ -1,3 +1,5 @@
+import { CouponService } from "../coupons/coupon-service.js";
+import { AdminCouponController } from "../coupons/admin-coupon.controller.js";
 import { BillingReadService } from "../billing/billing-read-service.js";
 import { BillingViewsController } from "../billing/billing-views.controller.js";
 import { AdminBillingController } from "../billing/admin-billing.controller.js";
@@ -76,6 +78,7 @@ function challengeCreation(clients: RuntimeClients) {
     BillingApiController,
     BillingViewsController,
     AdminBillingController,
+    AdminCouponController,
     AdminInventoryApiController,
     AdminProductApiController,
     AdminBundleApiController,
@@ -85,6 +88,11 @@ function challengeCreation(clients: RuntimeClients) {
     InternalPaymentReconciliationController,
   ],
   providers: [
+    {
+      provide: CouponService,
+      inject: [RuntimeClients],
+      useFactory: (clients: RuntimeClients) => new CouponService(clients.database),
+    },
     {
       provide: BillingReadService,
       inject: [RuntimeClients, WeeklyBillingService],

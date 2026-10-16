@@ -40,6 +40,7 @@ const items = [
   { label: "Payments", path: "/payment-reviews", icon: WalletCards },
   { label: "Billing & Friday", path: "/billing", icon: WalletCards },
   { label: "Products", path: "/products", icon: Package },
+  { label: "Products → Coupons", path: "/coupons", icon: Package },
   { label: "Inventory", path: "/inventory", icon: Boxes },
   { label: "Bundle orders", path: "/bundles", icon: Boxes },
   { label: "Analytics", path: "/analytics", icon: Activity },

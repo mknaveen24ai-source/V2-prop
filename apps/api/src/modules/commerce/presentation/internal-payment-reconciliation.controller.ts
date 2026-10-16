@@ -28,6 +28,8 @@ export class InternalPaymentReconciliationController {
       throw error;
     }
     await this.billing.expireDueSubscriptions();
-    return Object.freeze({ data: await this.reconciliation.executeBatch() });
+    const result = await this.reconciliation.executeBatch();
+    await this.billing.recoverCouponReservations();
+    return Object.freeze({ data: result });
   }
 }

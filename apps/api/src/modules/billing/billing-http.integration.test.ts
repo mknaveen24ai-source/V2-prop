@@ -1,3 +1,4 @@
+import { RuntimeClients } from "../../platform/infrastructure/runtime-clients.js";
 import "reflect-metadata";
 import { randomUUID } from "node:crypto";
 import { Module, type INestApplication } from "@nestjs/common";
@@ -15,7 +16,12 @@ const user = randomUUID(),
   product = randomUUID(),
   subscription = randomUUID(),
   obligation = randomUUID();
+const clients = {
+  connect: vi.fn(() => Promise.resolve()),
+  redis: { eval: vi.fn(() => Promise.resolve([1, 60])) },
+};
 const billing = {
+  previewCoupon: vi.fn(() => Promise.resolve({ free: true, finalAmount: "0.00000000" })),
   purchase: vi.fn(() =>
     Promise.resolve({ subscriptionId: subscription, obligationId: obligation }),
   ),
@@ -36,6 +42,7 @@ const auth = {
 @Module({
   controllers: [BillingApiController],
   providers: [
+    { provide: RuntimeClients, useValue: clients },
     { provide: WeeklyBillingService, useValue: billing },
     { provide: InitiateBillingPayment, useValue: payment },
     { provide: TraderAuthService, useValue: auth },
@@ -65,6 +72,7 @@ describe("billing API HTTP trust boundaries", () => {
   });
   beforeEach(() => {
     vi.clearAllMocks();
+    clients.redis.eval.mockResolvedValue([1, 60]);
   });
   async function post(path: string, body: unknown, headers = mutationHeaders) {
     return fetch(`${url}/api/v1/billing${path}`, {
@@ -73,6 +81,26 @@ describe("billing API HTTP trust boundaries", () => {
       body: JSON.stringify(body),
     });
   }
+  it("accepts coupon preview and immutable version through the authenticated rate gate", async () => {
+    const body = { productId: product, couponCode: "FREE100", couponVersion: "0" };
+    expect((await post("/subscriptions", body)).status).toBe(201);
+    expect(billing.purchase).toHaveBeenCalledWith({
+      ...body,
+      userId: user,
+      idempotencyKey: "billing-http-key",
+    });
+    expect(clients.redis.eval).toHaveBeenCalled();
+  });
+  it("rate limits coupon enumeration before consulting promotion authority", async () => {
+    clients.redis.eval.mockResolvedValue([31, 60]);
+    const r = await post("/coupons/preview", {
+      productId: product,
+      couponCode: "FREE100",
+      purpose: "SUBSCRIPTION_PURCHASE",
+    });
+    expect(r.status).toBe(429);
+    expect(billing.previewCoupon).not.toHaveBeenCalled();
+  });
   it("authorizes a trader purchase and sends server ownership and idempotency to the domain", async () => {
     const result = await post("/subscriptions", { productId: product, affiliateCode: "CODE" });
     expect(result.status).toBe(201);
@@ -87,7 +115,7 @@ describe("billing API HTTP trust boundaries", () => {
     { productId: product, price: "1" },
     { productId: product, accountSize: "5000" },
     { productId: product, userId: randomUUID() },
-    { productId: product, couponCode: "FREE" },
+    { productId: product, couponCode: "FREE", amount: "0" },
   ])("rejects unauthorized purchase fields %#", async (body) => {
     expect((await post("/subscriptions", body)).status).toBe(400);
     expect(billing.purchase).not.toHaveBeenCalled();

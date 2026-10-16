@@ -1,3 +1,6 @@
+import type { UserId, ChallengeProductId } from "@propfirm/contracts/ids";
+import { CouponService } from "../coupons/coupon-service.js";
+import type { CouponWrite } from "../coupons/coupon.schemas.js";
 import { randomUUID } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { assertExposureEntitlement, withTransaction } from "@propfirm/database";
@@ -45,6 +48,7 @@ describe("weekly billing real PostgreSQL financial backend", () => {
   let db: IsolatedTestDatabase,
     clock: TestClock,
     billing: WeeklyBillingService,
+    orders: CreateChallengeOrderUseCase,
     payments: DrizzlePaymentPersistence,
     provider: MockPaymentProvider,
     initiation: InitiateBillingPayment,
@@ -80,7 +84,7 @@ describe("weekly billing real PostgreSQL financial backend", () => {
       { generate: randomUUID },
     );
     const commerce = new DrizzleCommercePersistence(db.client);
-    const orders = new CreateChallengeOrderUseCase(
+    orders = new CreateChallengeOrderUseCase(
       commerce,
       creation,
       new DrizzleActiveChallengeRuleResolver(db.client),
@@ -107,6 +111,788 @@ describe("weekly billing real PostgreSQL financial backend", () => {
         [],
       )
     ).rows[0]!.id;
+  });
+  async function campaign(patch: Partial<CouponWrite> = {}, approved = true) {
+    const admin = randomUUID();
+    await db.client.query(
+      `INSERT INTO admin_identities(id,email_normalized,email_original,display_name,role,status,created_at,updated_at) VALUES($1,$2,$2,'Synthetic coupon test','SUPER_ADMIN','ACTIVE',$3,$3)`,
+      [admin, `${admin}@coupon.test`, clock.now()],
+    );
+    const input: CouponWrite = {
+      code: `FREE${display++}`,
+      campaignName: "Synthetic campaign",
+      description: "Isolated test only",
+      discountType: "PERCENTAGE",
+      discountValue: "100",
+      active: true,
+      draft: false,
+      weeklyPeriodStart: billing.calendar.upcomingPeriod().start.toISOString(),
+      startsAt: new Date(
+        billing.calendar.upcomingPeriod().start.getTime() - 2 * 86400000,
+      ).toISOString(),
+      expiresAt: billing.calendar.upcomingPeriod().start.toISOString(),
+      globalUsageLimit: 1,
+      budget: null,
+      terms: {
+        productIds: [product],
+        accountSizes: [],
+        allActiveProducts: false,
+        purposes: ["SUBSCRIPTION_PURCHASE", "SUBSCRIPTION_RENEWAL", "FUNDED_UNLOCK"],
+        firstPurchaseOnly: false,
+        customerIds: [],
+      },
+      reason: "Synthetic coupon integration test",
+      ...patch,
+    };
+    return { c: await new CouponService(db.client).write(input, admin, approved), input, admin };
+  }
+  async function couponPurchase(couponCode: string, key = randomUUID(), customer = user) {
+    return billing.purchase({
+      userId: customer,
+      productId: product,
+      couponCode,
+      idempotencyKey: key,
+    });
+  }
+  it("COUPON001 races the final free grant, preserves Monday admission and replays the same account", async () => {
+    const { c } = await campaign(),
+      other = await newUser(),
+      key = randomUUID(),
+      otherKey = randomUUID();
+    const attempts = await Promise.allSettled([
+      couponPurchase(c.code_display, key),
+      couponPurchase(c.code_display, otherKey, other),
+    ]);
+    expect(attempts.filter((r) => r.status === "fulfilled")).toHaveLength(1);
+    expect(attempts.filter((r) => r.status === "rejected")).toHaveLength(1);
+    const success = attempts.find((r) => r.status === "fulfilled")!;
+    if (success.status !== "fulfilled") throw new Error("Race had no winner");
+    expect(success.value).toMatchObject({
+      amount: "0.00000000",
+      state: "PROMOTED",
+      periodStart: "2026-10-19T00:00:00.000Z",
+    });
+    const grants = (
+      await db.client.query(
+        `SELECT g.*,s.evaluation_challenge_id FROM coupon_grants g JOIN weekly_subscriptions s ON s.id=g.subscription_id WHERE g.coupon_snapshot->>'id'=$1`,
+        [c.id],
+      )
+    ).rows;
+    expect(grants).toHaveLength(1);
+    expect((await new CouponService(db.client).detail(c.id)).stats).toMatchObject({
+      free_evaluation_grants: "1",
+      cash: "0",
+      redeemed: "1",
+    });
+    const winner = grants[0]!["user_id"] as string;
+    expect(
+      (
+        await db.client.query("SELECT id FROM payments WHERE billing_obligation_id=$1", [
+          success.value.obligationId,
+        ])
+      ).rows,
+    ).toHaveLength(0);
+    expect(
+      (
+        await db.client.query("SELECT id FROM ledger_transactions WHERE source_id=$1", [
+          grants[0]!["id"],
+        ])
+      ).rows,
+    ).toHaveLength(0);
+    expect(
+      (
+        await db.client.query(
+          "SELECT qualifying_purchase_count FROM affiliate_customer_links WHERE user_id=$1",
+          [winner],
+        )
+      ).rows,
+    ).toHaveLength(0);
+    const account = (
+      await db.client.query(
+        `SELECT t.status FROM trading_accounts t JOIN challenge_phase_attempts a ON a.trading_account_id=t.id JOIN challenge_phases p ON p.id=a.challenge_phase_id WHERE p.challenge_id=$1`,
+        [success.value.evaluationChallengeId],
+      )
+    ).rows[0]!;
+    expect(account["status"]).toBe("ACTIVE");
+    expect((await billing.eligibility(winner, success.value.subscriptionId)).billingEntitled).toBe(
+      false,
+    );
+    await expect(engineEntitlement(winner)).rejects.toMatchObject({ code: "BILLING_NOT_ENTITLED" });
+    expect(
+      (await db.client.query("SELECT usage_count FROM coupons WHERE id=$1", [c.id])).rows[0]![
+        "usage_count"
+      ],
+    ).toBe("1");
+    await expect(couponPurchase(c.code_display, randomUUID(), await newUser())).rejects.toThrow(
+      "COUPON_EXHAUSTED",
+    );
+    clock.instant = new Date("2026-10-19T00:05Z");
+    expect(await couponPurchase(c.code_display, winner === user ? key : otherKey, winner)).toEqual(
+      success.value,
+    );
+  });
+  it("COUPON001 paid discount reserves then redeems only after exact settlement, without double cash", async () => {
+    const { c } = await campaign({ discountValue: "25", globalUsageLimit: 2 });
+    const o = await couponPurchase(c.code_display);
+    expect(o).toMatchObject({
+      amount: "6.75000000",
+      baseAmount: "9.00000000",
+      discountAmount: "2.25000000",
+      state: "DUE",
+    });
+    expect(
+      (await db.client.query("SELECT usage_count FROM coupons WHERE id=$1", [c.id])).rows[0]![
+        "usage_count"
+      ],
+    ).toBe("0");
+    const i = await invoice(o.obligationId);
+    expect(i.amount).toBe("6.75000000");
+    await complete(i);
+    await complete(i);
+    expect(
+      (await db.client.query("SELECT usage_count FROM coupons WHERE id=$1", [c.id])).rows[0]![
+        "usage_count"
+      ],
+    ).toBe("1");
+    expect(
+      (
+        await db.client.query(
+          "SELECT d.id FROM coupon_billing_redemptions d JOIN coupon_reservations r ON r.id=d.reservation_id WHERE r.obligation_id=$1",
+          [o.obligationId],
+        )
+      ).rows,
+    ).toHaveLength(1);
+    expect(
+      (
+        await db.client.query(
+          `SELECT e.amount FROM ledger_entries e JOIN ledger_transactions l ON l.id=e.ledger_transaction_id JOIN payments p ON p.id=l.source_id WHERE p.billing_obligation_id=$1 AND e.direction='CREDIT'`,
+          [o.obligationId],
+        )
+      ).rows[0]!["amount"],
+    ).toBe("6.75000000");
+  });
+
+  it("COUPON001 serves multiple customers up to the global cap and prevents duplicate-account claims", async () => {
+    const { c } = await campaign({ globalUsageLimit: 3 });
+    const attempts = await Promise.allSettled([
+      couponPurchase(c.code_display),
+      couponPurchase(c.code_display),
+    ]);
+    expect(attempts.filter((r) => r.status === "fulfilled")).toHaveLength(1);
+    expect(attempts.find((r) => r.status === "rejected")).toMatchObject({
+      reason: new Error("COUPON_CUSTOMER_LIMIT"),
+    });
+    await couponPurchase(c.code_display, randomUUID(), await newUser());
+    await couponPurchase(c.code_display, randomUUID(), await newUser());
+    await expect(couponPurchase(c.code_display, randomUUID(), await newUser())).rejects.toThrow(
+      "COUPON_EXHAUSTED",
+    );
+    expect(
+      (await db.client.query("SELECT usage_count FROM coupons WHERE id=$1", [c.id])).rows[0]![
+        "usage_count"
+      ],
+    ).toBe("3");
+    expect(
+      (await db.client.query("SELECT id FROM challenges WHERE user_id=$1", [user])).rows,
+    ).toHaveLength(1);
+  });
+  it("COUPON001 keeps its weekly assignment immutable and enforces exact start/end instants", async () => {
+    const { c, input, admin } = await campaign({
+      globalUsageLimit: 10,
+      startsAt: "2026-10-17T12:00:00.123Z",
+      expiresAt: "2026-10-18T12:00:00.456Z",
+    });
+    await expect(couponPurchase(c.code_display)).rejects.toThrow("COUPON_SCHEDULED");
+    clock.instant = new Date(input.startsAt);
+    await couponPurchase(c.code_display);
+    clock.instant = new Date("2026-10-18T12:00:00.455Z");
+    await couponPurchase(c.code_display, randomUUID(), await newUser());
+    clock.instant = new Date(input.expiresAt);
+    await expect(couponPurchase(c.code_display, randomUUID(), await newUser())).rejects.toThrow(
+      "COUPON_EXPIRED",
+    );
+    await expect(
+      new CouponService(db.client).write(
+        {
+          ...input,
+          version: c.version,
+          weeklyPeriodStart: "2026-10-26T00:00:00Z",
+          startsAt: "2026-10-24T00:00:00Z",
+          expiresAt: "2026-10-26T00:00:00Z",
+        },
+        admin,
+        true,
+        c.id,
+      ),
+    ).rejects.toThrow("COUPON_PERIOD_IMMUTABLE");
+    await expect(
+      new CouponService(db.client).write(
+        { ...input, version: c.version, code: "RENAMED" },
+        admin,
+        true,
+        c.id,
+      ),
+    ).rejects.toThrow("COUPON_CODE_IMMUTABLE");
+    await expect(
+      db.client.query(
+        "UPDATE coupons SET code_normalized='RENAMED',code_display='RENAMED' WHERE id=$1",
+        [c.id],
+      ),
+    ).rejects.toThrow("COUPON_CODE_IMMUTABLE");
+    await expect(
+      db.client.query(
+        "UPDATE coupons SET weekly_period_start='2026-10-26T00:00Z',starts_at='2026-10-24T00:00Z',expires_at='2026-10-26T00:00Z' WHERE id=$1",
+        [c.id],
+      ),
+    ).rejects.toThrow("COUPON_PERIOD_IMMUTABLE");
+  });
+  it.each([
+    ["2026-10-16T23:59:59.999Z", false],
+    ["2026-10-17T00:00:00Z", true],
+    ["2026-10-18T23:59:59.999Z", true],
+    ["2026-10-19T00:00:00Z", false],
+  ])("COUPON001 respects the UTC weekend at %s", async (instant, open) => {
+    const { c } = await campaign({ globalUsageLimit: 10 });
+    clock.instant = new Date(instant);
+    if (open) expect((await couponPurchase(c.code_display)).state).toBe("PROMOTED");
+    else
+      await expect(couponPurchase(c.code_display)).rejects.toThrow("BILLING_PAYMENT_WINDOW_CLOSED");
+  });
+  it("COUPON001 rejects a future week's campaign before its payment window", async () => {
+    const { c } = await campaign({
+      weeklyPeriodStart: "2026-10-26T00:00:00Z",
+      startsAt: "2026-10-24T00:00:00Z",
+      expiresAt: "2026-10-26T00:00:00Z",
+    });
+    await expect(couponPurchase(c.code_display)).rejects.toThrow("COUPON_SCHEDULED");
+  });
+  it("COUPON001 fixed full discount has identical free authority and no Plisio invoice", async () => {
+    const { c } = await campaign({ discountType: "FIXED", discountValue: "900" });
+    const o = await couponPurchase(c.code_display);
+    expect(o.state).toBe("PROMOTED");
+    await expect(invoice(o.obligationId)).rejects.toThrow("COUPON_ZERO_CONSIDERATION_NOT_PAYABLE");
+  });
+  it("COUPON001 refuses unapproved full coupons, expired coupons, changed terms and retired products", async () => {
+    await expect(campaign({}, false)).rejects.toThrow("COUPON_FREE_GRANT_APPROVAL_REQUIRED");
+    const expired = await campaign({ expiresAt: "2026-10-17T01:00:00Z" });
+    await expect(couponPurchase(expired.c.code_display)).rejects.toThrow("COUPON_EXPIRED");
+    const { c } = await campaign();
+    await expect(
+      billing.purchase({
+        userId: user,
+        productId: product,
+        couponCode: c.code_display,
+        couponVersion: "999",
+        idempotencyKey: randomUUID(),
+      }),
+    ).rejects.toThrow("COUPON_CHANGED");
+    const other = (
+      await db.client.query<{ id: string }>(
+        "SELECT id FROM challenge_products WHERE billing_kind='WEEKLY' AND status='ACTIVE' AND id<>$1 LIMIT 1",
+        [product],
+      )
+    ).rows[0]!;
+    await expect(
+      billing.previewCoupon({
+        userId: user,
+        productId: other.id,
+        purpose: "SUBSCRIPTION_PURCHASE",
+        couponCode: c.code_display,
+      }),
+    ).rejects.toThrow("COUPON_PRODUCT_NOT_ELIGIBLE");
+  });
+  it("COUPON001 enforces per-customer capacity, idempotency payload binding and campaign edit history", async () => {
+    const service = new CouponService(db.client),
+      created = await campaign({
+        globalUsageLimit: 10,
+        terms: {
+          productIds: [product],
+          accountSizes: [],
+          allActiveProducts: false,
+          purposes: ["SUBSCRIPTION_PURCHASE"],
+          firstPurchaseOnly: false,
+          customerIds: [],
+        },
+      }),
+      key = randomUUID();
+    const first = await couponPurchase(created.c.code_display, key);
+    expect((await couponPurchase(created.c.code_display, key)).evaluationChallengeId).toBe(
+      first.evaluationChallengeId,
+    );
+    await expect(couponPurchase(created.c.code_display)).rejects.toThrow("COUPON_CUSTOMER_LIMIT");
+    await expect(
+      service.write({ ...created.input, version: "999" }, created.admin, true, created.c.id),
+    ).rejects.toThrow("COUPON_VERSION_CONFLICT");
+    await service.write(
+      {
+        ...created.input,
+        version: created.c.version,
+        active: false,
+        reason: "Disable synthetic campaign",
+      },
+      created.admin,
+      true,
+      created.c.id,
+    );
+    expect((await service.history(created.c.id, "audit")).length).toBe(2);
+    await expect(
+      db.client.query("DELETE FROM coupon_campaign_audit WHERE coupon_id=$1", [created.c.id]),
+    ).rejects.toThrow("BILLING_EVIDENCE_IMMUTABLE");
+    await expect(
+      db.client.query("UPDATE coupon_grants SET consideration=1 WHERE obligation_id=$1", [
+        first.obligationId,
+      ]),
+    ).rejects.toThrow("BILLING_EVIDENCE_IMMUTABLE");
+    await expect(
+      db.client.query("UPDATE billing_obligations SET amount=1 WHERE id=$1", [first.obligationId]),
+    ).rejects.toThrow();
+  });
+  it("COUPON001 releases abandoned non-invoiced capacity after deadline, retaining historical price", async () => {
+    const { c } = await campaign({ discountValue: "25" }),
+      first = await couponPurchase(c.code_display);
+    clock.instant = new Date("2026-10-24T12:00Z");
+    const other = await newUser();
+    await new CouponService(db.client).recover(clock.now());
+    await expect(couponPurchase(c.code_display, randomUUID(), other)).rejects.toThrow(
+      "COUPON_EXPIRED",
+    );
+    const nextWeek = await campaign({ discountValue: "25" });
+    const next = await couponPurchase(nextWeek.c.code_display, randomUUID(), other);
+    expect(next.state).toBe("DUE");
+    expect(
+      (
+        await db.client.query("SELECT state FROM coupon_reservations WHERE obligation_id=$1", [
+          first.obligationId,
+        ])
+      ).rows[0]!["state"],
+    ).toBe("RELEASED");
+    await expect(invoice(first.obligationId)).rejects.toThrow("COUPON_RESERVATION_RELEASED");
+  });
+  it("COUPON001 gates sticky affiliates on discounted cash and preserves first paid semantics after a free grant", async () => {
+    const affiliate = await code();
+    await paid(affiliate.value);
+    const discounted = await campaign({ discountValue: "25", globalUsageLimit: 3 });
+    await expect(couponPurchase(discounted.c.code_display)).rejects.toThrow(
+      "COUPON_AFFILIATE_POLICY_REQUIRED",
+    );
+    user = await newUser();
+    const free = await campaign();
+    await couponPurchase(free.c.code_display);
+    const o = await paid(affiliate.value);
+    expect(
+      (
+        await db.client.query(
+          "SELECT rate,basis FROM weekly_affiliate_commissions WHERE obligation_id=$1",
+          [o.obligationId],
+        )
+      ).rows[0],
+    ).toMatchObject({ rate: "40.00000000", basis: "9.00000000" });
+  });
+  it("COUPON001 free and discounted renewals extend the existing subscription without new evaluations", async () => {
+    const initial = await paid();
+    clock.instant = new Date("2026-10-24T12:00Z");
+    const { c } = await campaign({ globalUsageLimit: 10 });
+    const o = await billing.createPaymentObligation({
+      userId: user,
+      subscriptionId: initial.subscriptionId,
+      purpose: "SUBSCRIPTION_RENEWAL",
+      couponCode: c.code_display,
+      idempotencyKey: randomUUID(),
+    });
+    expect(o.state).toBe("PROMOTED");
+    expect(
+      (await db.client.query("SELECT id FROM challenges WHERE user_id=$1", [user])).rows,
+    ).toHaveLength(1);
+    expect(
+      (
+        await db.client.query("SELECT paid_through FROM weekly_subscriptions WHERE id=$1", [
+          initial.subscriptionId,
+        ])
+      ).rows[0]!["paid_through"],
+    ).toEqual(new Date("2026-11-02T00:00Z"));
+  });
+  it("COUPON001 rolls back the entire free grant when canonical creation fails", async () => {
+    const { c } = await campaign();
+    const creation = new CreateChallengeUseCase(
+      new DrizzleChallengeLifecyclePersistence(db.client),
+      {
+        bootstrap: () => Promise.reject(new Error("Synthetic grant bootstrap failure")),
+      },
+      new UtcEvaluationTradingDay(),
+      clock,
+      { generate: randomUUID },
+    );
+    const orders = new CreateChallengeOrderUseCase(
+      new DrizzleCommercePersistence(db.client),
+      creation,
+      new DrizzleActiveChallengeRuleResolver(db.client),
+      clock,
+      { generate: randomUUID },
+    );
+    billing = new WeeklyBillingService(db.client, new WeeklyBillingCalendar(clock), orders);
+    await expect(couponPurchase(c.code_display)).rejects.toThrow(
+      "Synthetic grant bootstrap failure",
+    );
+    expect(
+      (await db.client.query("SELECT id FROM weekly_subscriptions WHERE user_id=$1", [user])).rows,
+    ).toHaveLength(0);
+    expect(
+      (await db.client.query("SELECT id FROM coupon_reservations WHERE coupon_id=$1", [c.id])).rows,
+    ).toHaveLength(0);
+    expect(
+      (await db.client.query("SELECT id FROM trading_accounts WHERE user_id=$1", [user])).rows,
+    ).toHaveLength(0);
+    expect(
+      (await db.client.query("SELECT usage_count FROM coupons WHERE id=$1", [c.id])).rows[0]![
+        "usage_count"
+      ],
+    ).toBe("0");
+  });
+  it("COUPON001 honors an issued discounted invoice after cutoff and campaign deactivation", async () => {
+    clock.instant = new Date("2026-10-18T23:59Z");
+    const service = new CouponService(db.client),
+      { c, input, admin } = await campaign({ discountValue: "25" }),
+      o = await couponPurchase(c.code_display),
+      i = await invoice(o.obligationId);
+    await service.write({ ...input, active: false, version: c.version }, admin, false, c.id);
+    clock.instant = new Date("2026-10-19T00:05Z");
+    await service.recover(clock.now());
+    await complete(i);
+    expect(
+      (
+        await db.client.query("SELECT state,amount FROM billing_obligations WHERE id=$1", [
+          o.obligationId,
+        ])
+      ).rows[0],
+    ).toMatchObject({ state: "SETTLED", amount: "6.75000000" });
+  });
+  it("COUPON001 discounts and grants funded unlock without changing 3x reference or risk status", async () => {
+    const initial = await paid();
+    await funded(initial.subscriptionId);
+    clock.instant = new Date("2026-10-31T12:00Z");
+    const { c } = await campaign({ globalUsageLimit: 10 });
+    const before = (
+      await db.client.query(
+        "SELECT f.status,f.original_funded_size FROM funded_accounts f JOIN weekly_subscriptions s ON s.funded_account_id=f.id WHERE s.id=$1",
+        [initial.subscriptionId],
+      )
+    ).rows[0]!;
+    const o = await billing.createPaymentObligation({
+      userId: user,
+      subscriptionId: initial.subscriptionId,
+      purpose: "FUNDED_UNLOCK",
+      couponCode: c.code_display,
+      idempotencyKey: randomUUID(),
+    });
+    expect(o).toMatchObject({
+      state: "PROMOTED",
+      amount: "0.00000000",
+      baseAmount: "27.00000000",
+      discountAmount: "27.00000000",
+    });
+    expect(
+      (
+        await db.client.query(
+          "SELECT f.status,f.original_funded_size FROM funded_accounts f JOIN weekly_subscriptions s ON s.funded_account_id=f.id WHERE s.id=$1",
+          [initial.subscriptionId],
+        )
+      ).rows[0],
+    ).toEqual(before);
+    expect(
+      (
+        await db.client.query("SELECT commission_basis FROM billing_obligations WHERE id=$1", [
+          o.obligationId,
+        ])
+      ).rows[0]!["commission_basis"],
+    ).toBe("9.00000000");
+    expect(
+      (
+        await db.client.query("SELECT id FROM payments WHERE billing_obligation_id=$1", [
+          o.obligationId,
+        ])
+      ).rows,
+    ).toHaveLength(0);
+    expect(
+      (await db.client.query("SELECT id FROM challenges WHERE user_id=$1", [user])).rows,
+    ).toHaveLength(1);
+  });
+  it("COUPON001 settles one discounted renewal, rejects next-week reuse and accepts a new coupon", async () => {
+    const initial = await paid(),
+      terms = {
+        productIds: [product],
+        accountSizes: [],
+        allActiveProducts: false,
+        purposes: ["SUBSCRIPTION_RENEWAL"] as ["SUBSCRIPTION_RENEWAL"],
+        firstPurchaseOnly: false,
+        customerIds: [],
+      };
+    clock.instant = new Date("2026-10-24T12:00Z");
+    const { c } = await campaign({ discountValue: "50", globalUsageLimit: 10, terms });
+    const o = await billing.createPaymentObligation({
+      userId: user,
+      subscriptionId: initial.subscriptionId,
+      purpose: "SUBSCRIPTION_RENEWAL",
+      couponCode: c.code_display,
+      idempotencyKey: randomUUID(),
+    });
+    expect(o.amount).toBe("4.50000000");
+    await complete(await invoice(o.obligationId));
+    clock.instant = new Date("2026-10-31T12:00Z");
+    await expect(
+      billing.createPaymentObligation({
+        userId: user,
+        subscriptionId: initial.subscriptionId,
+        purpose: "SUBSCRIPTION_RENEWAL",
+        couponCode: c.code_display,
+        idempotencyKey: randomUUID(),
+      }),
+    ).rejects.toThrow("COUPON_EXPIRED");
+    const next = await campaign({ discountValue: "50", globalUsageLimit: 10, terms });
+    const renewed = await billing.createPaymentObligation({
+      userId: user,
+      subscriptionId: initial.subscriptionId,
+      purpose: "SUBSCRIPTION_RENEWAL",
+      couponCode: next.c.code_display,
+      idempotencyKey: randomUUID(),
+    });
+    expect(renewed.amount).toBe("4.50000000");
+    await complete(await invoice(renewed.obligationId));
+    expect(
+      (await db.client.query("SELECT id FROM challenges WHERE user_id=$1", [user])).rows,
+    ).toHaveLength(1);
+  });
+  it("COUPON001 releases a proven failed create, but never an ambiguous create", async () => {
+    const service = new CouponService(db.client),
+      { c } = await campaign({ discountValue: "25" }),
+      o = await couponPurchase(c.code_display);
+    const reserved = await billing.reservePayment({
+      userId: user,
+      obligationId: o.obligationId,
+      idempotencyKey: randomUUID(),
+    });
+    await payments.markCreateUnknown(reserved.id, "SYNTHETIC_AMBIGUOUS_CREATE", clock.now());
+    await service.recover(clock.now());
+    await expect(couponPurchase(c.code_display, randomUUID(), await newUser())).rejects.toThrow(
+      "COUPON_EXHAUSTED",
+    );
+    await db.client.query(
+      "UPDATE payments SET status='MANUAL_REVIEW',manual_review_reason='SYNTHETIC_TEST_TEARDOWN' WHERE id=$1",
+      [reserved.id],
+    );
+    // A separate campaign has a provider-proven non-ambiguous create failure.
+    const second = await campaign({ discountValue: "25" }),
+      due = await couponPurchase(second.c.code_display);
+    const created = await billing.reservePayment({
+      userId: user,
+      obligationId: due.obligationId,
+      idempotencyKey: randomUUID(),
+    });
+    await payments.markCreateFailed(created.id, "SYNTHETIC_NONAMBIGUOUS_FAILURE", clock.now());
+    await service.recover(clock.now());
+    expect((await couponPurchase(second.c.code_display, randomUUID(), await newUser())).state).toBe(
+      "DUE",
+    );
+  });
+  it("COUPON001 releases terminal expired invoices only after provider validity, with late money held for review", async () => {
+    const service = new CouponService(db.client),
+      { c } = await campaign({ discountValue: "25" }),
+      o = await couponPurchase(c.code_display),
+      i = await invoice(o.obligationId);
+    await settlement.apply({ invoice: { ...i, status: "expired" }, trigger: "SCHEDULED" });
+    await service.recover(clock.now());
+    expect(
+      (
+        await db.client.query("SELECT state FROM coupon_reservations WHERE obligation_id=$1", [
+          o.obligationId,
+        ])
+      ).rows[0]!["state"],
+    ).toBe("HELD");
+    clock.instant = new Date(i.expiresAt!.getTime() + 1000);
+    await service.recover(clock.now());
+    expect(
+      (
+        await db.client.query("SELECT state FROM coupon_reservations WHERE obligation_id=$1", [
+          o.obligationId,
+        ])
+      ).rows[0]!["state"],
+    ).toBe("RELEASED");
+    expect((await couponPurchase(c.code_display, randomUUID(), await newUser())).state).toBe("DUE");
+    await complete(i);
+    expect(
+      (await db.client.query("SELECT state FROM billing_obligations WHERE id=$1", [o.obligationId]))
+        .rows[0]!["state"],
+    ).toBe("REVIEW");
+    expect(
+      (await db.client.query("SELECT usage_count FROM coupons WHERE id=$1", [c.id])).rows[0]![
+        "usage_count"
+      ],
+    ).toBe("0");
+  });
+  it("COUPON001 settles discounted funded unlock using net cash and the unchanged 3x reference", async () => {
+    const initial = await paid();
+    await funded(initial.subscriptionId);
+    clock.instant = new Date("2026-10-31T12:00Z");
+    const { c } = await campaign({ discountValue: "25" });
+    const before = (
+      await db.client.query(
+        "SELECT f.status,f.original_funded_size FROM funded_accounts f JOIN weekly_subscriptions s ON s.funded_account_id=f.id WHERE s.id=$1",
+        [initial.subscriptionId],
+      )
+    ).rows[0];
+    const o = await billing.createPaymentObligation({
+      userId: user,
+      subscriptionId: initial.subscriptionId,
+      purpose: "FUNDED_UNLOCK",
+      couponCode: c.code_display,
+      idempotencyKey: randomUUID(),
+    });
+    expect(o).toMatchObject({
+      amount: "20.25000000",
+      baseAmount: "27.00000000",
+      discountAmount: "6.75000000",
+    });
+    const i = await invoice(o.obligationId);
+    expect(i.amount).toBe("20.25000000");
+    await complete(i);
+    expect(
+      (
+        await db.client.query(
+          "SELECT state,commission_basis FROM billing_obligations WHERE id=$1",
+          [o.obligationId],
+        )
+      ).rows[0],
+    ).toMatchObject({ state: "SETTLED", commission_basis: "9.00000000" });
+    expect(
+      (
+        await db.client.query(
+          "SELECT f.status,f.original_funded_size FROM funded_accounts f JOIN weekly_subscriptions s ON s.funded_account_id=f.id WHERE s.id=$1",
+          [initial.subscriptionId],
+        )
+      ).rows[0],
+    ).toEqual(before);
+    expect(
+      (
+        await db.client.query("SELECT id FROM coupon_grants WHERE obligation_id=$1", [
+          o.obligationId,
+        ])
+      ).rows,
+    ).toHaveLength(0);
+  });
+  it("COUPON001 enforces normalized-code collisions, customer scope, first-customer scope, budget and held-capacity edits", async () => {
+    const service = new CouponService(db.client),
+      first = await campaign();
+    await expect(campaign({ code: first.c.code_display.toLowerCase() })).rejects.toThrow(
+      "COUPON_CODE_EXISTS",
+    );
+    const restricted = await campaign({ terms: { ...first.input.terms, customerIds: [user] } });
+    await expect(
+      couponPurchase(restricted.c.code_display, randomUUID(), await newUser()),
+    ).rejects.toThrow("COUPON_CUSTOMER_NOT_ELIGIBLE");
+    const budget = await campaign({ budget: "8" });
+    await expect(couponPurchase(budget.c.code_display)).rejects.toThrow("COUPON_BUDGET_EXHAUSTED");
+    await paid();
+    const firstOnly = await campaign({ terms: { ...first.input.terms, firstPurchaseOnly: true } });
+    await expect(couponPurchase(firstOnly.c.code_display)).rejects.toThrow(
+      "COUPON_FIRST_PURCHASE_ONLY",
+    );
+    const reserved = await campaign({ discountValue: "25", globalUsageLimit: 2 });
+    await couponPurchase(reserved.c.code_display);
+    await couponPurchase(reserved.c.code_display, randomUUID(), await newUser());
+    await expect(
+      service.write(
+        { ...reserved.input, version: reserved.c.version, globalUsageLimit: 1 },
+        reserved.admin,
+        false,
+        reserved.c.id,
+      ),
+    ).rejects.toThrow("COUPON_LIMIT_BELOW_RESERVED");
+    await expect(
+      service.write(
+        { ...reserved.input, version: reserved.c.version, budget: "1" },
+        reserved.admin,
+        false,
+        reserved.c.id,
+      ),
+    ).rejects.toThrow("COUPON_BUDGET_BELOW_RESERVED");
+  });
+  it("COUPON001 restricts renewal stages and grants an authorized free funded renewal to the same account", async () => {
+    const initial = await paid();
+    await funded(initial.subscriptionId);
+    clock.instant = new Date("2026-10-24T12:00Z");
+    const configured = await campaign();
+    const denied = await campaign({
+      terms: {
+        ...configured.input.terms,
+        purposes: ["SUBSCRIPTION_RENEWAL"],
+        renewalStages: ["EVALUATION"],
+      },
+    });
+    await expect(
+      billing.createPaymentObligation({
+        userId: user,
+        subscriptionId: initial.subscriptionId,
+        purpose: "SUBSCRIPTION_RENEWAL",
+        couponCode: denied.c.code_display,
+        idempotencyKey: randomUUID(),
+      }),
+    ).rejects.toThrow("COUPON_PURPOSE_NOT_ELIGIBLE");
+    const allowed = await campaign({
+      terms: {
+        ...configured.input.terms,
+        purposes: ["SUBSCRIPTION_RENEWAL"],
+        renewalStages: ["FUNDED"],
+      },
+    });
+    const o = await billing.createPaymentObligation({
+      userId: user,
+      subscriptionId: initial.subscriptionId,
+      purpose: "SUBSCRIPTION_RENEWAL",
+      couponCode: allowed.c.code_display,
+      idempotencyKey: randomUUID(),
+    });
+    expect(o.state).toBe("PROMOTED");
+    expect(
+      (await db.client.query("SELECT id FROM funded_accounts WHERE user_id=$1", [user])).rows,
+    ).toHaveLength(1);
+    expect(
+      (await db.client.query("SELECT id FROM challenges WHERE user_id=$1", [user])).rows,
+    ).toHaveLength(1);
+    expect(
+      (
+        await db.client.query("SELECT id FROM payments WHERE billing_obligation_id=$1", [
+          o.obligationId,
+        ])
+      ).rows,
+    ).toHaveLength(0);
+  });
+  it("COUPON001 rejects repurposing an interrupted ordinary checkout key without repricing history", async () => {
+    const { c } = await campaign(),
+      key = randomUUID();
+    const original = await orders.execute({
+      userId: user as UserId,
+      challengeProductId: product as ChallengeProductId,
+      idempotencyKey: key,
+    });
+    const before = (
+      await db.client.query("SELECT * FROM challenge_checkouts WHERE id=$1", [original.checkoutId])
+    ).rows[0];
+    await expect(couponPurchase(c.code_display, key)).rejects.toThrow("IDEMPOTENCY_CONFLICT");
+    expect(
+      (
+        await db.client.query("SELECT * FROM challenge_checkouts WHERE id=$1", [
+          original.checkoutId,
+        ])
+      ).rows[0],
+    ).toEqual(before);
+    expect(
+      (await db.client.query("SELECT id FROM coupon_reservations WHERE coupon_id=$1", [c.id])).rows,
+    ).toHaveLength(0);
+    expect(
+      (await db.client.query("SELECT id FROM weekly_subscriptions WHERE user_id=$1", [user])).rows,
+    ).toHaveLength(0);
+    expect(
+      await billing.purchase({ userId: user, productId: product, idempotencyKey: key }),
+    ).toMatchObject({ amount: "9.00000000", state: "DUE" });
   });
   it("serves owned subscription, original invoice, affiliate attribution and authorized admin financial evidence", async () => {
     const a = await code(),

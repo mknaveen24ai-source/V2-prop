@@ -3,6 +3,7 @@ import { check, numeric, pgTable, timestamp, uniqueIndex, uuid } from "drizzle-o
 import { payments } from "../commerce/payments.js";
 import { affiliateProfiles } from "../commerce/affiliate-profiles.js";
 import { affiliateCodes } from "../commerce/affiliate-codes.js";
+import { couponGrants } from "../commerce/coupon-promotions.js";
 import { billingObligations, weeklySubscriptions } from "./subscriptions.js";
 
 export const billingPeriods = pgTable(
@@ -16,8 +17,10 @@ export const billingPeriods = pgTable(
       .notNull()
       .unique()
       .references(() => billingObligations.id),
+    grantId: uuid("grant_id")
+      .unique()
+      .references(() => couponGrants.id),
     paymentId: uuid("payment_id")
-      .notNull()
       .unique()
       .references(() => payments.id),
     periodStart: timestamp("period_start", { withTimezone: true }).notNull(),
@@ -25,6 +28,10 @@ export const billingPeriods = pgTable(
     createdAt: timestamp("created_at", { withTimezone: true }).notNull(),
   },
   (t) => [
+    check(
+      "billing_periods_consideration_check",
+      sql`(${t.paymentId} IS NULL) <> (${t.grantId} IS NULL)`,
+    ),
     uniqueIndex("billing_periods_subscription_week_unique").on(t.subscriptionId, t.periodStart),
     check(
       "billing_periods_calendar_check",

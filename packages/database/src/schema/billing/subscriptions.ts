@@ -77,6 +77,8 @@ export const billingObligations = pgTable(
     periodEnd: instant("period_end").notNull(),
     deadline: instant("deadline").notNull(),
     amount: money("amount").notNull(),
+    baseAmount: money("base_amount"),
+    discountAmount: money("discount_amount").default("0").notNull(),
     commissionBasis: money("commission_basis").notNull(),
     affiliateCodeId: uuid("affiliate_code_id").references(() => affiliateCodes.id),
     state: text("state").notNull(),
@@ -104,11 +106,11 @@ export const billingObligations = pgTable(
     ),
     check(
       "billing_obligations_state_check",
-      sql`${t.state} IN ('DUE', 'SETTLED', 'WAIVED', 'REVIEW')`,
+      sql`${t.state} IN ('DUE', 'SETTLED', 'WAIVED', 'REVIEW', 'PROMOTED')`,
     ),
     check(
       "billing_obligations_amount_check",
-      sql`${t.amount} > 0 AND ${t.commissionBasis} > 0 AND ${t.amount} <> 'NaN'::numeric AND (${t.purpose} = 'FUNDED_UNLOCK' AND ${t.amount} = ${t.commissionBasis} * 3 OR ${t.purpose} <> 'FUNDED_UNLOCK' AND ${t.amount} = ${t.commissionBasis})`,
+      sql`${t.amount} >= 0 AND ${t.discountAmount} >= 0 AND ${t.commissionBasis} > 0 AND ${t.amount} <> 'NaN'::numeric AND ${t.discountAmount} <> 'NaN'::numeric AND ${t.amount}+${t.discountAmount}=COALESCE(${t.baseAmount},${t.amount}) AND (${t.purpose} = 'FUNDED_UNLOCK' AND COALESCE(${t.baseAmount},${t.amount}) = ${t.commissionBasis} * 3 OR ${t.purpose} <> 'FUNDED_UNLOCK' AND COALESCE(${t.baseAmount},${t.amount}) = ${t.commissionBasis})`,
     ),
     check(
       "billing_obligations_calendar_check",

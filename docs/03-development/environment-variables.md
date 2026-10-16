@@ -46,3 +46,7 @@ Production config rejects local/weak auth keys, insecure cookies and unsuitable 
 Current evaluation risk uses UTC; historical/competition calendar settings are distinct. Do not change `BROKER_TIME_ZONE` to reinterpret purchased days.
 
 Validate configuration with the config package tests and selected boot tests. No credentials or production settings were changed in DOCS-001. Related: [secrets management](../09-security/secrets-management.md), [deployment](../08-infrastructure/deployment-overview.md).
+
+## Verified Forex Factory coverage
+
+`FOREX_FACTORY_FEED_URL` must return the explicit complete coverage envelope documented in [background jobs](../04-backend/background-jobs.md). Legacy bare event arrays do not establish authority. No default endpoint or credentials are supplied. Unconfigured/unverified/stale authority blocks funded exposure while evaluations remain news-exempt. Confirm the approved provider actually supports this contract before any separately authorized release.

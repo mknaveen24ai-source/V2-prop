@@ -259,8 +259,7 @@ function TradingConditions({ product }: { readonly product: ChallengeProduct }) 
         {product.news === undefined ? null : (
           <p>
             <span className="font-semibold text-foreground-secondary">High-impact news: </span>
-            {product.news.windowMinutes} min before/after via Forex Factory; breach after{" "}
-            {product.news.strikeLimit} {product.news.strikeLimit === 1 ? "strike" : "strikes"}.
+            Evaluation news trading is allowed, including speeches. No news restrictions or strikes.
           </p>
         )}
 

@@ -69,8 +69,6 @@ function rulePatch(rule: ActiveRule, values: FormData): Record<string, unknown> 
     Number(values.get("journeyMinimumTradingDays")),
   );
   set("maximumOpenPositions", rule.maximumOpenPositions, nullableInteger("maximumOpenPositions"));
-  set("newsWindowMinutes", rule.newsWindowMinutes, Number(values.get("newsWindowMinutes")));
-  set("newsStrikeLimit", rule.newsStrikeLimit, Number(values.get("newsStrikeLimit")));
   for (const name of [
     "eaBotsAllowed",
     "scalpingAllowed",
@@ -370,28 +368,16 @@ export function ProductsRoute() {
                         </FieldSet>
                         <details className="rounded-md border border-border p-4">
                           <summary className="cursor-pointer font-semibold">
-                            Trading permissions and news guard
+                            Trading permissions and news policy
                           </summary>
-                          <FieldGroup className="mt-4 grid gap-4 sm:grid-cols-2">
-                            <RuleInput
-                              name="newsWindowMinutes"
-                              label="News window minutes"
-                              type="number"
-                              min="1"
-                              max="60"
-                              defaultValue={selected.activeRule.newsWindowMinutes}
-                              required
-                            />
-                            <RuleInput
-                              name="newsStrikeLimit"
-                              label="News strike limit"
-                              type="number"
-                              min="1"
-                              max="10"
-                              defaultValue={selected.activeRule.newsStrikeLimit}
-                              required
-                            />
-                          </FieldGroup>
+                          <p className="mt-4 text-sm text-muted-foreground">
+                            Evaluation news trading is allowed with no news strikes. Stored
+                            news-window and strike terms are retained historical metadata and are
+                            inactive. Funded accounts use a global 3-minute-before / 3-minute-after
+                            blackout: pending entries are cancelled and positions closed at genuine
+                            executable market prices. Entry remains locked until reconciliation
+                            completes.
+                          </p>
                           <FieldSet className="mt-4">
                             <FieldLegend variant="label">Allowed activity</FieldLegend>
                             <FieldGroup className="grid gap-4 sm:grid-cols-2">

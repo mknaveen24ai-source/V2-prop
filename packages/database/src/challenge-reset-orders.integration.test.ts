@@ -117,7 +117,7 @@ describe("Challenge reset order persistence contract", () => {
     return id;
   }
 
-  it("locks the 43-migration, 132-table schema and exact reset-order columns", async () => {
+  it("locks the 44-migration, 138-table schema and exact reset-order columns", async () => {
     const migrations = await testDatabase.client.query<{ count: string }>(
       "SELECT COUNT(*) AS count FROM drizzle.__drizzle_migrations",
       [],
@@ -130,8 +130,8 @@ describe("Challenge reset order persistence contract", () => {
       "SELECT column_name FROM information_schema.columns WHERE table_schema='public' AND table_name='challenge_reset_orders' ORDER BY ordinal_position",
       [],
     );
-    expect(migrations.rows[0]?.count).toBe("43");
-    expect(tables.rows[0]?.count).toBe("132");
+    expect(migrations.rows[0]?.count).toBe("44");
+    expect(tables.rows[0]?.count).toBe("138");
     expect(columns.rows.map((row) => row.column_name)).toEqual([
       "id",
       "failed_attempt_id",

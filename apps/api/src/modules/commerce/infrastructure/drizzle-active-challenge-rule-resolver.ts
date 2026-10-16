@@ -144,6 +144,7 @@ function snapshot(row: RuleRow): ChallengeRuleSnapshotResult {
       maximumOpenPositions: row.maximum_open_positions,
     }),
     news: Object.freeze({
+      enabled: false,
       provider: row.news_provider,
       impact: row.news_impact,
       windowMinutes: row.news_window_minutes,

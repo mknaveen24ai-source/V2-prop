@@ -12,7 +12,7 @@
     "db:check": "pnpm --filter @propfirm/database db:check",
     "db:generate": "pnpm --filter @propfirm/database db:generate",
     "db:migrate": "pnpm --filter @propfirm/database db:migrate",
-    "db:test:integration": "pnpm --filter @propfirm/database test:integration && pnpm --filter @propfirm/api test:integration && pnpm --filter @propfirm/engine test:integration && pnpm --filter @propfirm/worker test:integration",
+    "db:test:integration": "pnpm --filter @propfirm/database test:integration && pnpm --filter @propfirm/api test:integration && pnpm --filter @propfirm/engine test:integration && pnpm --filter @propfirm/worker test:integration && pnpm exec turbo run build --filter=@propfirm/engine --filter=@propfirm/worker && pnpm exec vitest run tests/integration/news-rules-recovery.integration.test.ts --maxWorkers=1 --hookTimeout=30000",
     "dev": "node --env-file-if-exists=.env ./node_modules/turbo/bin/turbo run dev",
     "format": "prettier --write .",
     "format:check": "prettier --check .",

@@ -1,3 +1,4 @@
+import type { NewsWindowGuardPort } from "./ports.js";
 import { describe, expect, it } from "vitest";
 import type { Clock } from "@propfirm/shared/time";
 import { EngineRuntime } from "../../runtime/application/index.js";
@@ -144,7 +145,7 @@ class MemoryPendingTriggerPersistence implements PendingTriggerPersistencePort {
   }
 }
 
-function harness(orders: readonly HydratedPendingOrder[]) {
+function harness(orders: readonly HydratedPendingOrder[], newsWindow?: NewsWindowGuardPort) {
   // Unit authority double; real capability issuance/lifetime is covered by pipeline tests.
   const capability = Object.freeze({});
   const accountIds = [...new Set(orders.map((order) => order.tradingAccountId))];
@@ -183,6 +184,7 @@ function harness(orders: readonly HydratedPendingOrder[]) {
   );
   const persistence = new MemoryPendingTriggerPersistence(orders);
   const service = new PendingTriggerService({
+    ...(newsWindow ? { newsWindow } : {}),
     runtime,
     persistence,
     clock: { now: () => new Date(NOW) } satisfies Clock,
@@ -201,6 +203,22 @@ function harness(orders: readonly HydratedPendingOrder[]) {
 const qualifyingQuote = Object.freeze({ symbol: "NAS100", bid: "100", ask: "101" });
 
 describe("PENDING LIMIT/STOP trigger orchestration", () => {
+  it("evaluation pending execution never consults funded calendar authority", async () => {
+    let calls = 0;
+    const test = harness([pending("evaluation-news")], {
+      enforce: () => {
+        calls++;
+        return Promise.reject(new Error("must not consult"));
+      },
+    });
+    await test.runtime.start();
+    await expect(test.service.onAcceptedTick(qualifyingQuote)).resolves.toMatchObject({
+      triggered: 1,
+    });
+    expect(calls).toBe(0);
+    await test.runtime.stop();
+  });
+
   it.each([
     ["BUY LIMIT", pending("buy-limit")],
     ["SELL LIMIT", pending("sell-limit", { side: "SELL", requestedPrice: "100" })],

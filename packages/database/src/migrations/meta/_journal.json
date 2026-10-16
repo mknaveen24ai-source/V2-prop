@@ -302,6 +302,13 @@
       "when": 1792125739744,
       "tag": "0042_coupon_system_v2",
       "breakpoints": true
+    },
+    {
+      "idx": 43,
+      "version": "7",
+      "when": 1792156472899,
+      "tag": "0043_funded_news_authority",
+      "breakpoints": true
     }
   ]
 }

@@ -193,7 +193,24 @@ describe("Day 31 order application service", () => {
         );
       },
     };
-    const test = await harness([account("account-1")], newsWindow);
+    const test = await harness(
+      [
+        {
+          ...account("account-1"),
+          purpose: "FUNDED",
+          dailyRiskState: null,
+          drawdownState: {
+            drawdownType: "STATIC",
+            referenceBalance: "100000",
+            highestBalance: null,
+            currentFloor: "98000",
+            rulePercent: "2",
+            version: 1n,
+          },
+        },
+      ],
+      newsWindow,
+    );
     test.quotes.allowed.add("NAS100");
     await expectCode(test.service.place(marketCommand()), "NEWS_RESTRICTED");
     expect(calls).toEqual([
@@ -206,6 +223,21 @@ describe("Day 31 order application service", () => {
       },
     ]);
     expect(test.persistence.orders.size).toBe(0);
+    await test.runtime.stop();
+  });
+
+  it("bypasses only the news guard for evaluations", async () => {
+    const enforce = () => Promise.reject(new Error("Evaluation must not consult funded authority"));
+    const test = await harness([account("account-1")], { enforce });
+    test.quotes.allowed.add("NAS100");
+    await expect(test.service.place(marketCommand())).resolves.toMatchObject({
+      status: "ACCEPTED",
+    });
+    test.quotes.allowed.clear();
+    await expectCode(
+      test.service.place({ ...marketCommand(), clientCommandId: "no-quote" }),
+      "FEED_UNAVAILABLE",
+    );
     await test.runtime.stop();
   });
 

@@ -850,6 +850,32 @@ describe("Day 44 trading terminal", () => {
     );
   }, 10_000);
 
+  it.each([
+    [
+      "NEWS_RESTRICTED",
+      "New funded exposure is blocked during the global high-impact news blackout. No strike is recorded.",
+    ],
+    [
+      "NEWS_CALENDAR_UNAVAILABLE",
+      "New funded exposure is blocked until verified calendar coverage is restored. You can still close positions or cancel orders.",
+    ],
+    [
+      "NEWS_LIQUIDATION_PENDING",
+      "New funded exposure is blocked while news closures and cancellations reconcile. You can still reduce exposure.",
+    ],
+  ])("renders non-punitive %s rejection without claiming a strike", async (code, message) => {
+    const user = userEvent.setup();
+    installFetch({
+      ["POST /api/v1/trading/accounts/" + ACCOUNT_ID + "/orders"]: failure(409, code),
+    });
+    renderTerminal();
+    await connectRealtime();
+    await user.type(screen.getByLabelText("Volume"), "1.00000000");
+    await user.click(screen.getByRole("button", { name: "Place Buy MARKET Order" }));
+    expect(await screen.findByText(message)).toBeVisible();
+    expect(screen.queryByText(/may have recorded a news strike/i)).not.toBeInTheDocument();
+  });
+
   it("follows the existing session convention when order placement returns 401", async () => {
     const user = userEvent.setup();
     const accountBase = "/api/v1/trading/accounts/" + ACCOUNT_ID;

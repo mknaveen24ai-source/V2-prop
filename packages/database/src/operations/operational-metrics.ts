@@ -47,6 +47,8 @@ export async function readOperationalBacklogs(database: DatabaseClient) {
   return (
     await database.query<{
       pending_orders: number;
+      funded_news_intents: number;
+      funded_news_calendar_unavailable: boolean;
       close_intents: number;
       unresolved_close_intents: number;
       stale_worker_heartbeats: number;
@@ -55,6 +57,8 @@ export async function readOperationalBacklogs(database: DatabaseClient) {
       failed_payment_reconciliations: number;
     }>(
       `SELECT
+    (SELECT count(*)::int FROM funded_news_intents WHERE state<>'COMPLETED') AS funded_news_intents,
+    NOT EXISTS(SELECT 1 FROM calendar_authority WHERE provider='FOREX_FACTORY' AND verified AND last_verified_at<=public.pipzora_risk_now() AND last_verified_at>=public.pipzora_risk_now()-interval '30 minutes' AND coverage_from<=public.pipzora_risk_now()-interval '3 minutes' AND coverage_until>public.pipzora_risk_now()+interval '3 minutes') AS funded_news_calendar_unavailable,
     (SELECT count(*)::int FROM orders WHERE status IN ('PENDING','ACCEPTED','TRIGGERED')) AS pending_orders,
     (SELECT count(*)::int FROM friday_close_intents WHERE state<>'CLOSED') AS close_intents,
     (SELECT count(*)::int FROM friday_close_intents WHERE state='UNRESOLVED') AS unresolved_close_intents,

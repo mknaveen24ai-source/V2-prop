@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import {
   assertAccountDayWrite,
   assertExposureEntitlement,
+  fundedNewsTriggerError,
   TradingEntitlementError,
   withSettlementTransaction as withTransaction,
   type DatabaseClient,
@@ -518,6 +519,8 @@ export class PostgresExecutionPersistence implements OpeningExecutionPersistence
         });
       });
     } catch (error: unknown) {
+      const newsError = fundedNewsTriggerError(error);
+      if (newsError) throw newsError;
       if (error instanceof TradingEntitlementError || error instanceof OrderPersistenceFailure)
         throw error;
       throw new OrderPersistenceFailure("Unable to atomically persist opening execution", {

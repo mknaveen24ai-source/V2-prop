@@ -123,6 +123,27 @@ export class EngineRuntime {
     });
   }
 
+  /** Operational news recovery keeps ownership, per-account reconciliation and
+   * the normal database day/risk fences. Only global quote readiness is relaxed:
+   * each close still needs its own genuine executable quote and market session. */
+  executeNewsRecoveryAccountCommand<Result>(
+    accountId: string,
+    operation: (account: HydratedTradingAccount) => Promise<Result>,
+  ): Promise<Result> {
+    if (!this.terminalRecoveryAvailable)
+      throw new EngineRuntimeUnavailableError("News recovery ownership unavailable");
+    this.#assertAccountVerified(accountId);
+    return this.#executeSerializedAccountCommand(accountId, () => {
+      if (!this.terminalRecoveryAvailable)
+        throw new EngineRuntimeUnavailableError("News recovery ownership lost");
+      this.#assertAccountVerified(accountId);
+      const account = this.#hotState!.requireAccount(accountId);
+      if (account.purpose !== "FUNDED" || !["ACTIVE", "BREACH_PROCESSING"].includes(account.status))
+        throw new EngineRuntimeUnavailableError("News recovery account unavailable");
+      return operation(account);
+    });
+  }
+
   executeFridayRecoveryAccountCommand<Result>(
     accountId: string,
     operation: (account: HydratedTradingAccount) => Promise<Result>,

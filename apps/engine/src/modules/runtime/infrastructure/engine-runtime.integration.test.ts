@@ -1,3 +1,4 @@
+import { seedVerifiedCalendarFixture } from "@propfirm/database/test-utils";
 import { setDatabaseRiskClock } from "@propfirm/database/test-utils";
 import { queryBalanceFixture } from "@propfirm/database/test-utils";
 import { randomUUID } from "node:crypto";
@@ -69,6 +70,7 @@ describe("Day 29 Engine runtime against PostgreSQL", () => {
   }, 30_000);
 
   async function seedRuntimeState(funded = false) {
+    if (funded) await seedVerifiedCalendarFixture(testDatabase);
     const userId = randomUUID();
     const activeAccountId = randomUUID();
     const archivedAccountId = randomUUID();

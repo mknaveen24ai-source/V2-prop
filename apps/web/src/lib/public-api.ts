@@ -36,6 +36,7 @@ export interface ChallengeProductPermissions {
 }
 
 export interface ChallengeProductNewsRules {
+  readonly enabled?: false;
   readonly provider: "FOREX_FACTORY";
   readonly impact: "HIGH";
   readonly windowMinutes: number;
@@ -249,6 +250,7 @@ function parseNewsRules(value: unknown): ChallengeProductNewsRules | undefined {
   return Object.freeze({
     provider: "FOREX_FACTORY",
     impact: "HIGH",
+    enabled: false,
     windowMinutes: positiveIntegerField(value, "windowMinutes"),
     strikeLimit: positiveIntegerField(value, "strikeLimit"),
   });

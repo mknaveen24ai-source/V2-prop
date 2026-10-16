@@ -1,3 +1,4 @@
+import { seedVerifiedCalendarFixture } from "@propfirm/database/test-utils";
 import type { UserId, ChallengeProductId } from "@propfirm/contracts/ids";
 import { CouponService } from "../coupons/coupon-service.js";
 import type { CouponWrite } from "../coupons/coupon.schemas.js";
@@ -941,6 +942,7 @@ describe("weekly billing real PostgreSQL financial backend", () => {
   });
   async function installOpenSession(at: Date) {
     await setDatabaseRiskClock(db, at);
+    await seedVerifiedCalendarFixture(db, at);
     const start = billing.calendar.weekStart(at),
       end = new Date(start.getTime() + 7 * 86400000),
       close = new Date(start.getTime() + 5 * 86400000 - 3600000);

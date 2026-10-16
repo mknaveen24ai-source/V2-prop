@@ -41,7 +41,7 @@ Settlement and final pending-order cancellation enqueue triggers. The Worker cal
 
 ## News and historical differences
 
-Captured current news policy selects Forex Factory HIGH-impact events, ±3 minutes, strike one warning and strike two breach. Runtime guards and ingestion exist, but complete fresh-calendar fail-closed coverage and production feed operation are not established. Read [risk management](../05-trading-engine/risk-management.md) before making a stronger claim.
+NEWS-RULES-001 applies to existing and future development evaluation accounts: high-impact news trading, including speeches, is allowed. Opening, closing, pending execution and holding through news create no news warning, strike, failure, forced closure or qualification disqualification. Other risk, billing, session, quote, margin and account checks remain enforced. Historical purchased news terms and disciplinary evidence remain immutable; they are not current evaluation restrictions. See [risk management](../05-trading-engine/risk-management.md).
 
 One-Step development accounts use inclusive 35% consistency regardless of their previous version/model. Existing multi-phase storage is outside P0-BR-002. Legacy scalping helpers do not create a new scalping cap for the current model. Evaluation `eaBotsAllowed: true` is separate from the Universal [funded snapshot](funded-rules.md), which captures `eaBotsAllowed: false`.
 

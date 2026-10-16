@@ -79,8 +79,12 @@ function uncertainOutcome(error: unknown): boolean {
 
 function errorMessage(error: unknown): string {
   if (error instanceof ApiClientError && error.code === "NEWS_RESTRICTED") {
-    return "Order blocked by the high-impact news rule. This attempt may have recorded a news strike; refresh the account status before trading again.";
+    return "New funded exposure is blocked during the global high-impact news blackout. No strike is recorded.";
   }
+  if (error instanceof ApiClientError && error.code === "NEWS_CALENDAR_UNAVAILABLE")
+    return "New funded exposure is blocked until verified calendar coverage is restored. You can still close positions or cancel orders.";
+  if (error instanceof ApiClientError && error.code === "NEWS_LIQUIDATION_PENDING")
+    return "New funded exposure is blocked while news closures and cancellations reconcile. You can still reduce exposure.";
   if (error instanceof ApiClientError) return error.message;
   return "The order command could not be submitted.";
 }
@@ -246,6 +250,13 @@ export function OrderTicket({
         </CardTitle>
         <p className="text-caption text-muted-foreground">
           Submit one explicit command to the Engine.
+        </p>
+        <p className="text-caption text-muted-foreground">
+          {selectedAccount?.purpose === "FUNDED"
+            ? "High-impact Forex Factory news and speeches block all funded instruments from 3 minutes before to 3 minutes after the scheduled start. Open positions are automatically closed at genuine executable market prices; pending entries are cancelled. No new trades during the window. Entry restrictions continue while closure or reconciliation is incomplete. Execution at the exact onset time is not guaranteed."
+            : selectedAccount?.purpose === "CHALLENGE"
+              ? "Evaluation accounts may open, close and hold trades through high-impact news and speeches, with no news strikes."
+              : "News policy follows the selected account rules."}
         </p>
         {!canTrade && !commandBlocked && (
           <p className="text-caption text-muted-foreground">

@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import {
   assertAccountDayWrite,
   assertExposureEntitlement,
+  fundedNewsTriggerError,
   TradingEntitlementError,
   beginAccountTerminalReduction,
   withOrderTransaction as withTransaction,
@@ -200,6 +201,8 @@ export class PostgresOrderPersistence
         return Object.freeze({ outcome: "REPLAY", order: replay });
       });
     } catch (error: unknown) {
+      const newsError = fundedNewsTriggerError(error);
+      if (newsError) throw newsError;
       if (
         error instanceof TradingEntitlementError ||
         error instanceof GlobalOrderHaltError ||
@@ -217,6 +220,7 @@ export class PostgresOrderPersistence
     accountId: string,
     orderId: string,
     cancelledAt: Date,
+    systemNews = false,
   ): Promise<CancelPendingOrderPersistenceResult> {
     try {
       return await withTransaction(this.database.pool, async (transaction) => {
@@ -240,17 +244,29 @@ export class PostgresOrderPersistence
         if (row.status === "CANCELLED") {
           return Object.freeze({ outcome: "ALREADY_CANCELLED" as const, order: mapOrder(row) });
         }
-        if (row.status !== "PENDING") {
+        if (
+          row.status !== "PENDING" &&
+          !(systemNews && ["ACCEPTED", "TRIGGERED"].includes(row.status))
+        ) {
           return Object.freeze({ outcome: "NOT_PENDING" as const });
+        }
+        if (systemNews) {
+          const authority = await transaction.query(
+            `SELECT i.id FROM funded_news_intents i JOIN funded_news_restrictions n ON n.id=i.restriction_id JOIN trading_accounts t ON t.id=n.trading_account_id
+            WHERE i.order_id=$1 AND n.trading_account_id=$2 AND n.state='LOCKED' AND t.purpose='FUNDED'
+            AND NOT EXISTS(SELECT 1 FROM trade_executions WHERE order_id=$1)`,
+            [orderId, accountId],
+          );
+          if (!authority.rowCount) throw new Error("NEWS_CANCELLATION_AUTHORITY_REQUIRED");
         }
         await assertAccountDayWrite(transaction, accountId);
 
         const updated = await transaction.query<OrderRow>(
           `UPDATE orders
               SET status = 'CANCELLED', cancelled_at = $3, version = version + 1
-            WHERE id = $1 AND trading_account_id = $2 AND status = 'PENDING' AND version = $4
+            WHERE id = $1 AND trading_account_id = $2 AND status = $5 AND version = $4
             RETURNING ${ORDER_COLUMNS}`,
-          [orderId, accountId, cancelledAt, row.version],
+          [orderId, accountId, cancelledAt, row.version, row.status],
         );
         const cancelled = updated.rows[0];
         if (cancelled === undefined) {
@@ -346,6 +362,8 @@ export class PostgresOrderPersistence
         ),
       );
     } catch (error: unknown) {
+      const newsError = fundedNewsTriggerError(error);
+      if (newsError) throw newsError;
       throw new OrderPersistenceFailure("Unable to cancel terminal-breach order backlog", {
         cause: error,
       });
@@ -424,6 +442,8 @@ export class PostgresOrderPersistence
         return Object.freeze({ outcome: "TRIGGERED" as const, order: mapOrder(triggered) });
       });
     } catch (error: unknown) {
+      const newsError = fundedNewsTriggerError(error);
+      if (newsError) throw newsError;
       if (error instanceof TradingEntitlementError || error instanceof OrderPersistenceFailure)
         throw error;
       throw new OrderPersistenceFailure("Unable to durably trigger pending order", {

@@ -1,3 +1,4 @@
+import { fundedNewsEntryCode } from "./funded-news-authority.js";
 import type { QueryResultRow } from "pg";
 import type { DatabaseTransaction } from "../transactions/index.js";
 
@@ -205,6 +206,12 @@ export class TradingEntitlementError extends Error {
     super(
       (
         {
+          NEWS_RESTRICTED:
+            "New funded exposure is blocked during the global high-impact news blackout. No strike is recorded.",
+          NEWS_CALENDAR_UNAVAILABLE:
+            "New funded exposure is blocked until verified calendar coverage is restored.",
+          NEWS_LIQUIDATION_PENDING:
+            "New funded exposure is blocked until news liquidation and cancellation reconcile.",
           BILLING_NOT_ENTITLED: "The account is outside a verified paid subscription period.",
           FRIDAY_CUTOFF:
             "New exposure is blocked at this instrument's mandatory Friday closing cutoff.",
@@ -223,6 +230,20 @@ export class TradingEntitlementError extends Error {
     );
     this.name = "TradingEntitlementError";
   }
+}
+
+/** The final SQL exposure trigger may cross onset after an earlier admission check. */
+export function fundedNewsTriggerError(error: unknown): TradingEntitlementError | undefined {
+  if (
+    error instanceof Error &&
+    "code" in error &&
+    error.code === "23514" &&
+    ["NEWS_RESTRICTED", "NEWS_CALENDAR_UNAVAILABLE", "NEWS_LIQUIDATION_PENDING"].includes(
+      error.message,
+    )
+  )
+    return new TradingEntitlementError(error.message);
+  return undefined;
 }
 
 /** Caller owns the account lock before domain locks. Billing writers acquire the
@@ -277,6 +298,8 @@ export async function assertExposureEntitlement(
     if (billing.length !== 1 || !billing[0]!.allowed)
       throw new TradingEntitlementError("BILLING_NOT_ENTITLED");
   }
+  const newsCode = await fundedNewsEntryCode(tx, accountId);
+  if (newsCode) throw new TradingEntitlementError(newsCode);
   const status = instrumentSessionStatus(schedule, at);
   if (!status.exposureAllowed) throw new TradingEntitlementError(status.code);
 }

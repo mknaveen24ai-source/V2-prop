@@ -1,3 +1,4 @@
+import { seedVerifiedCalendarFixture } from "@propfirm/database/test-utils";
 import {
   promoteWeeklyTradingFixtureToFunded,
   seedWeeklyTradingFixture,
@@ -1237,6 +1238,7 @@ describe("opening execution persistence against PostgreSQL", () => {
 
   it("does not apply challenge hedging restrictions to FUNDED accounts", async () => {
     await promoteWeeklyTradingFixtureToFunded(testDatabase, accountId, NOW);
+    await seedVerifiedCalendarFixture(testDatabase, NOW);
     await insertPosition("SELL");
     await expect(
       persistence.persistOpeningExecution(execution(await insertOrder())),

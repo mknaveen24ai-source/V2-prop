@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from "node:util";
 import type { JsonObject } from "@propfirm/contracts/api";
 import { decimalFromString, type DecimalValue } from "@propfirm/shared/decimal";
 import { fundedError, type FundedMode } from "./funded-domain.js";
@@ -71,6 +72,19 @@ export function buildFundedRuleSnapshot(facts: FundedRuleSnapshotFacts): JsonObj
   const common: JsonObject = {
     schemaVersion: 1,
     fundedMode: facts.mode,
+    newsOperationalPolicy: {
+      policyId: "NEWS-RULES-001",
+      provider: "FOREX_FACTORY",
+      impact: "HIGH",
+      scope: "ALL_FUNDED_INSTRUMENTS",
+      windowMinutes: 3,
+      interval: "HALF_OPEN",
+      pendingEntries: "CANCEL",
+      openPositions: "CLOSE_AT_EXECUTABLE_PRICES",
+      entryLockedUntilReconciled: true,
+      calendarMaximumAgeMinutes: 30,
+      strikes: false,
+    },
     staticDrawdownPct: FUNDED_STATIC_DRAWDOWN_PCT,
     staticDrawdownReference: "ORIGINAL_FUNDED_STARTING_BALANCE",
     staticDrawdownFloor: fundedStaticFloor(referenceBaseline),
@@ -164,8 +178,14 @@ export function assertFundedRuleSnapshot(
     ...(expectedMode === "SCALING" ? { currentScaleLevel: 0 } : {}),
   });
   for (const field of Object.keys(expected)) {
-    if (field === "staticDrawdownReference") continue;
-    if (JSON.stringify(snapshot[field]) !== JSON.stringify(expected[field])) {
+    if (
+      field === "staticDrawdownReference" ||
+      (field === "newsOperationalPolicy" && snapshot[field] === undefined)
+    )
+      continue;
+    // JSONB preserves values and array order, but canonicalizes object key order.
+    // Compare complete structure so changed, missing or extra policy keys still fail.
+    if (!isDeepStrictEqual(snapshot[field], expected[field])) {
       throw fundedError("FUNDED_RULE_SNAPSHOT_INVALID", `Funded rule snapshot ${field} is invalid`);
     }
   }

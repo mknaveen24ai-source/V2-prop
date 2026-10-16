@@ -288,6 +288,28 @@ export class PostgresPositionClosePersistence {
               "Friday close is not executable in an authoritative session",
             );
         }
+        if (reason === "NEWS_WINDOW" && account.purpose === "FUNDED") {
+          await transaction.query("SELECT pg_advisory_xact_lock_shared(hashtext($1))", [
+            "session:" + position.symbol,
+          ]);
+          const schedule = await readInstrumentSchedule(transaction, position.symbol, true);
+          const at = (
+            await transaction.query<{ at: Date } & QueryResultRow>(
+              "SELECT public.pipzora_risk_now() AS at",
+              [],
+            )
+          ).rows[0]!.at;
+          const intent = await transaction.query(
+            `SELECT i.id FROM funded_news_intents i JOIN funded_news_restrictions n ON n.id=i.restriction_id JOIN funded_news_attempts a ON a.intent_id=i.id
+            WHERE a.command_id=$1 AND n.trading_account_id=$2 AND i.position_id=$3 AND a.volume=$4 AND n.state='LOCKED'`,
+            [input.clientCommandId, input.accountId, input.positionId, input.volume],
+          );
+          if (!intent.rowCount || !instrumentSessionStatus(schedule, at).executable)
+            throw new PositionClosePersistenceError(
+              "FEED_UNAVAILABLE",
+              "News close requires durable intent and an executable market session",
+            );
+        }
         if (input.quoteValidUntil) {
           const at = (
             await transaction.query<{ at: Date } & QueryResultRow>(

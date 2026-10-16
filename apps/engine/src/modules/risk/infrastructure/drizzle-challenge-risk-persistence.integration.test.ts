@@ -1,3 +1,4 @@
+import { seedVerifiedCalendarFixture } from "@propfirm/database/test-utils";
 import { setDatabaseRiskClock } from "@propfirm/database/test-utils";
 import { randomUUID } from "node:crypto";
 import { fileURLToPath } from "node:url";
@@ -745,6 +746,7 @@ describe("Drizzle Challenge risk persistence against PostgreSQL", () => {
   });
   describe("one-step funded risk persistence", () => {
     async function seedFunded() {
+      await seedVerifiedCalendarFixture(testDatabase);
       const challenge = await seedLifecycle("FUNDED-SOURCE");
       const accountId = randomUUID(),
         fundedId = randomUUID();

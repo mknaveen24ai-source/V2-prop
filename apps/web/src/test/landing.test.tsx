@@ -208,7 +208,9 @@ describe("public landing", () => {
       screen.getByText("EA / bots, Scalping, Swing trading, Overnight holding, Copy trading"),
     ).toBeVisible();
     expect(
-      screen.getByText(/3 min before\/after via Forex Factory; breach after 2 strikes/i),
+      screen.getByText(
+        /Evaluation news trading is allowed, including speeches. No news restrictions or strikes/i,
+      ),
     ).toBeVisible();
     expect(fetchSpy).toHaveBeenCalledWith(
       "https://api.example.test/api/v1/challenge-products",

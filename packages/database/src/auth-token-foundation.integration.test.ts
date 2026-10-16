@@ -108,8 +108,8 @@ describe("auth-token foundation migration", () => {
       [userId],
     );
 
-    expect(migrations.rows[0]?.count).toBe("43");
-    expect(tables.rows[0]?.count).toBe("132");
+    expect(migrations.rows[0]?.count).toBe("44");
+    expect(tables.rows[0]?.count).toBe("138");
     expect(preserved.rows[0]?.password_hash).toBe("argon2id:fixture");
   });
 

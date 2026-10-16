@@ -32,3 +32,11 @@ Old documentation proposed dashboards, distributed tracing, alert thresholds and
 Health/controller and Admin diagnostic tests exist. Run configured smoke checks and force bounded dependency/provider failures in an isolated environment for an approved release. DOCS-001 ran no service probes or production monitoring action.
 
 Related: [incidents](incident-runbooks.md), [jobs](../04-backend/background-jobs.md), [deployment](deployment-overview.md).
+
+## Funded news authority and backlog
+
+Engine and Worker operational reports include `funded_news_calendar_unavailable` and `funded_news_intents`. They emit `FUNDED_NEWS_CALENDAR_UNAVAILABLE` and `FUNDED_NEWS_RECONCILIATION_PENDING`; ingestion emits `CALENDAR_AUTHORITY_UNVERIFIED`, and dispatcher failures emit `FUNDED_NEWS_RETRY_REQUIRED`, `FUNDED_NEWS_ACCOUNT_RETRY_REQUIRED` or `FUNDED_NEWS_POLL_FAILED`. Route these structured events to the approved collector; deployed paging remains unverified.
+
+Inspect verified timestamp/coverage and last run/error, immutable event revisions, discovered-vs-original onset latency, outstanding targets/attempts and actual execution/provider times. Alert on never-verified or >30-minute authority, invalid HIGH timestamps, incomplete publication and unresolved cancellations/closures. Do not infer a clean calendar from zero event rows or a healthy HTTP response. Freshness loss blocks entry but never invents a liquidation event. Preserve error-code-only diagnostics without provider credentials or private trader payloads.
+
+For RC1 recovery, compare verified revision effective intervals and publication ordering against original onset, then inspect stable restriction/intent/attempt identities and durable order/execution lineage. Alert on known missed onsets still awaiting cancellation/close, including superseded or cancelled events. An elapsed first-discovery incident is distinct and must not be reported as completed liquidation. Metadata/repeat publication must not grow equivalent liquidation work.

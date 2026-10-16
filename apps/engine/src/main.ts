@@ -221,9 +221,8 @@ const positionProtectionService = new PositionProtectionService(runtime, positio
 const newsWindowOnset = new NewsWindowOnsetService(
   database,
   runtime,
-  newsWindow,
   positionCloseService,
-  clock,
+  orderPersistence,
 );
 const ruleReevaluation = new ChallengeRuleReevaluationService(
   database,
@@ -407,7 +406,7 @@ function shutdown(): Promise<void> {
   shutdownPromise ??= (async () => {
     if (dailyBoundaryTimer !== undefined) clearTimeout(dailyBoundaryTimer);
     await operationalReporter.stop();
-    newsWindowOnset.stop();
+    await newsWindowOnset.stop();
     ruleReevaluation.stop();
     breachRecovery.stop();
     fundedBreachRecovery.stop();

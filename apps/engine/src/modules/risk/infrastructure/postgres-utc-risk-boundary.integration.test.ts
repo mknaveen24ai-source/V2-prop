@@ -1,3 +1,4 @@
+import { seedVerifiedCalendarFixture } from "@propfirm/database/test-utils";
 import { randomUUID } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { loadDatabaseToolingConfig } from "@propfirm/config/database-tooling";
@@ -291,6 +292,7 @@ describe("P0-RISK-002D authoritative UTC fences and recovery against PostgreSQL"
     ).rows[0];
   }
   async function position(id: string, evidence = true) {
+    await seedVerifiedCalendarFixture(db);
     const pid = randomUUID();
     await db.client.query(
       `INSERT INTO positions(id,trading_account_id,symbol,side,initial_volume,open_volume,entry_price,opened_at,status,version)

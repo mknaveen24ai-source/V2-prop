@@ -35,3 +35,10 @@ Terms describe repository behavior; they do not establish a broker/legal definit
 Definitions are grounded in [trading contracts](../../packages/contracts/src/trading/index.ts), [risk](../../apps/engine/src/modules/risk/), [completion policy](../../apps/api/src/modules/challenges/domain/completion-policy.ts), [payment policy](../../apps/api/src/modules/commerce/domain/payment-policy.ts) and [payout policy](../../apps/api/src/modules/payouts/domain/payout-policy.ts).
 
 Related: [evaluation](../01-product/evaluation-rules.md), [funded](../01-product/funded-rules.md), [error codes](error-codes.md).
+
+## Operational news terms
+
+- **High-impact news window / red-folder blackout:** UTC `[T−3m,T+3m)` around a verified Forex Factory HIGH-impact scheduled start, including speeches. Applies globally to every funded instrument; evaluations are exempt.
+- **Operational news liquidation:** non-punitive cancellation of funded working entries and genuine-price closure of open positions through existing settlement infrastructure. It is not a news strike or disciplinary breach.
+- **Verified calendar coverage:** an explicitly complete validated provider window, atomically published with durable synchronization evidence. A verified empty window differs from an unverified empty table. Maximum verification age is 30 minutes inclusive.
+- **News reconciliation lock:** durable entry restriction retained until required cancellations/closes, financial settlement and Engine state reload complete, even after the timed blackout expires.

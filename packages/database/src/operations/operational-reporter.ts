@@ -35,6 +35,18 @@ export class OperationalReporter {
   }
   async sample(): Promise<void> {
     const backlog = await readOperationalBacklogs(this.database);
+    if (backlog.funded_news_calendar_unavailable)
+      console.error(
+        JSON.stringify({ event: "FUNDED_NEWS_CALENDAR_UNAVAILABLE", service: this.service }),
+      );
+    if (backlog.funded_news_intents > 0)
+      console.error(
+        JSON.stringify({
+          event: "FUNDED_NEWS_RECONCILIATION_PENDING",
+          service: this.service,
+          count: backlog.funded_news_intents,
+        }),
+      );
     if (this.service === "worker")
       await recordWorkerHeartbeat(this.database, "WORKER_PROCESS", "COMPLETED");
     console.info(

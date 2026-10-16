@@ -1,3 +1,5 @@
+import type { JsonObject } from "@propfirm/contracts/api";
+import { assertFundedRuleSnapshot } from "./funded-static-risk-policy.js";
 import { describe, expect, it } from "vitest";
 import {
   FUNDED_DISPLAY_NUMBER_NAMESPACE,
@@ -292,5 +294,49 @@ describe("one-step funded snapshot", () => {
     const snapshot = buildFundedRuleSnapshot({ mode: "UNIVERSAL", referenceBaseline: "100000" });
     expect(snapshot).not.toHaveProperty("dailyLossPercent");
     expect(snapshot).toMatchObject({ dailyLossRule: null, staticDrawdownFloor: "98000.00000000" });
+  });
+});
+
+describe("funded persisted news policy snapshot replay", () => {
+  it.each(["NON_SCALING", "SCALING", "UNIVERSAL"] as const)(
+    "accepts equivalent nested JSON key order for %s",
+    (mode) => {
+      const snapshot = buildFundedRuleSnapshot({ mode, referenceBaseline: "100000" });
+      const policy = snapshot["newsOperationalPolicy"] as JsonObject;
+      const persisted = {
+        ...snapshot,
+        newsOperationalPolicy: Object.fromEntries(Object.entries(policy).reverse()),
+      };
+      expect(JSON.stringify(persisted["newsOperationalPolicy"])).not.toBe(JSON.stringify(policy));
+      expect(() => assertFundedRuleSnapshot(persisted, mode, "100000")).not.toThrow();
+    },
+  );
+  it.each(["missing", "changed", "wrong type", "extra", "punitive"])(
+    "rejects %s policy evidence despite JSON key reordering",
+    (kind) => {
+      const snapshot = buildFundedRuleSnapshot({ mode: "SCALING", referenceBaseline: "100000" });
+      const policy: Record<string, JsonObject[string]> = {
+        ...(snapshot["newsOperationalPolicy"] as JsonObject),
+      };
+      if (kind === "missing") delete policy["provider"];
+      if (kind === "changed") policy["provider"] = "UNAPPROVED";
+      if (kind === "wrong type") policy["windowMinutes"] = "3";
+      if (kind === "extra") policy["unexpected"] = true;
+      if (kind === "punitive") policy["strikes"] = true;
+      const persisted = {
+        ...snapshot,
+        newsOperationalPolicy: Object.fromEntries(Object.entries(policy).reverse()),
+      };
+      expect(() => assertFundedRuleSnapshot(persisted, "SCALING", "100000")).toThrow(
+        "newsOperationalPolicy is invalid",
+      );
+    },
+  );
+  it("preserves the existing optional metadata contract for historical snapshots", () => {
+    const snapshot = {
+      ...buildFundedRuleSnapshot({ mode: "SCALING", referenceBaseline: "100000" }),
+    };
+    delete snapshot["newsOperationalPolicy"];
+    expect(() => assertFundedRuleSnapshot(snapshot, "SCALING", "100000")).not.toThrow();
   });
 });

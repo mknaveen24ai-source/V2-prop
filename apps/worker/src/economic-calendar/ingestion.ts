@@ -1,5 +1,5 @@
 import type { EconomicCalendarPersistence, EconomicCalendarProvider } from "./ports.js";
-import { normalizeForexFactoryEvent } from "./domain.js";
+import { type ProviderEconomicEvent, normalizeForexFactoryEvent } from "./domain.js";
 
 export class EconomicCalendarIngestion {
   constructor(
@@ -15,12 +15,38 @@ export class EconomicCalendarIngestion {
     if (to.getTime() <= from.getTime())
       throw new RangeError("Calendar ingestion window must be increasing");
     const ingest = async (persistence: EconomicCalendarPersistence) => {
-      const fetched = await this.provider.fetchWindow(from, to);
+      const window = await this.provider.fetchWindow(from, to);
+      if (
+        !window ||
+        window.provider !== "FOREX_FACTORY" ||
+        window.complete !== true ||
+        !Array.isArray(window.events) ||
+        typeof window.coverageFrom !== "string" ||
+        typeof window.coverageUntil !== "string" ||
+        !/(Z|[+-]\d{2}:\d{2})$/.test(window.coverageFrom) ||
+        !/(Z|[+-]\d{2}:\d{2})$/.test(window.coverageUntil) ||
+        Date.parse(window.coverageFrom) !== from.getTime() ||
+        Date.parse(window.coverageUntil) !== to.getTime()
+      )
+        throw new TypeError("CALENDAR_COVERAGE_UNVERIFIED");
+      const fetched = window.events;
       const normalized = fetched
-        .map((event) => normalizeForexFactoryEvent(event))
+        .map((event: ProviderEconomicEvent) => normalizeForexFactoryEvent(event))
         .filter((event) => event !== null);
-      const changed = await persistence.upsert(normalized, observedAt);
-      return { fetched: fetched.length, accepted: normalized.length, changed };
+      const unique = new Map<string, (typeof normalized)[number]>();
+      for (const event of normalized) {
+        if (event.scheduledAt < from || event.scheduledAt >= to)
+          throw new TypeError("CALENDAR_EVENT_OUTSIDE_COVERAGE");
+        const old = unique.get(event.providerEventId);
+        if (old && old.sourcePayloadHash !== event.sourcePayloadHash)
+          throw new TypeError("CALENDAR_CONFLICTING_DUPLICATE");
+        unique.set(event.providerEventId, event);
+      }
+      const accepted = [...unique.values()];
+      const changed = persistence.verify
+        ? await persistence.verify(accepted, window)
+        : await persistence.upsert(accepted, observedAt);
+      return { fetched: fetched.length, accepted: accepted.length, changed };
     };
     return this.persistence.withOwnership === undefined
       ? ingest(this.persistence)

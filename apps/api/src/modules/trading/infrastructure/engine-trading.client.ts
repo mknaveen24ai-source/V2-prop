@@ -9,6 +9,8 @@ const SAFE_ENGINE_CODES = new Set([
   "IDEMPOTENCY_KEY_CONFLICT",
   "INVALID_ORDER",
   "NEWS_RESTRICTED",
+  "NEWS_CALENDAR_UNAVAILABLE",
+  "NEWS_LIQUIDATION_PENDING",
   "ORDER_NOT_FOUND",
   "ORDER_NOT_PENDING",
   "POSITION_NOT_FOUND",
@@ -35,7 +37,7 @@ export class EngineTradingClientError extends Error {
       code === "ENGINE_UNAVAILABLE" || code === "PERSISTENCE_FAILURE"
         ? "The trading Engine is temporarily unavailable"
         : code === "NEWS_RESTRICTED"
-          ? "Trading on this symbol is restricted during a high-impact news window"
+          ? "New funded exposure is blocked during the global news blackout. No strike is recorded."
           : "The trading command was rejected",
     );
   }

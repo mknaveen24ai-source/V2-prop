@@ -1,6 +1,6 @@
 import { useDocumentMeta } from "../hooks/use-document-meta";
 import { useEffect, useRef, useState } from "react";
-import { useNavigate, useParams } from "react-router-dom";
+import { Link, useNavigate, useParams } from "react-router-dom";
 import { Button } from "@propfirm/ui/components/button";
 import { Input } from "@propfirm/ui/components/input";
 import { Card, CardHeader, CardTitle, CardContent } from "@propfirm/ui/components/card";
@@ -8,6 +8,9 @@ import { CommerceShell } from "../components/commerce-shell";
 import { ContentContainer } from "../components/content-container";
 import { getChallengeProduct, type ChallengeProduct } from "../lib/public-api";
 import {
+  previewWeeklyCoupon,
+  type CouponPreview,
+  type PromotionalObligation,
   billingDashboard,
   purchaseSubscription,
   createBillingInvoice,
@@ -23,6 +26,11 @@ export function WeeklyCheckoutRoute() {
   const { productId } = useParams(),
     navigate = useNavigate(),
     guard = useRef(false);
+  const [couponInput, setCouponInput] = useState("");
+  const [coupon, setCoupon] = useState<CouponPreview | null>(null);
+  const [grant, setGrant] = useState<PromotionalObligation | null>(null);
+  const [applying, setApplying] = useState(false);
+  const applySequence = useRef(0);
   const [product, setProduct] = useState<ChallengeProduct | null>(null),
     [open, setOpen] = useState(false),
     [code, setCode] = useState(""),
@@ -33,6 +41,9 @@ export function WeeklyCheckoutRoute() {
   useEffect(() => {
     let active = true;
     setProduct(null);
+    setCoupon(null);
+    setGrant(null);
+    applySequence.current++;
     setOpen(false);
     setError(null);
     void Promise.all([getChallengeProduct(productId ?? ""), billingDashboard()])
@@ -50,11 +61,31 @@ export function WeeklyCheckoutRoute() {
       active = false;
     };
   }, [productId, version]);
+  async function applyCoupon() {
+    if (!product || guard.current) return;
+    const sequence = ++applySequence.current;
+    setApplying(true);
+    setError(null);
+    setCoupon(null);
+    try {
+      const preview = await previewWeeklyCoupon(product.id, couponInput.trim());
+      if (sequence === applySequence.current) {
+        setCoupon(preview);
+        setCode("");
+      }
+    } catch (e) {
+      if (sequence === applySequence.current) setError(billingError(e));
+    } finally {
+      if (sequence === applySequence.current) setApplying(false);
+    }
+  }
   async function purchase() {
-    if (guard.current || !product) return;
+    if (guard.current || !product || applying || grant) return;
     if (
       !window.confirm(
-        `Create a weekly subscription invoice for ${formatCurrencyForDisplay(product.basePrice, "USD")}?`,
+        coupon?.free
+          ? "Claim this free evaluation? Trading begins next Monday 00:00 UTC."
+          : `Create a weekly subscription invoice for ${formatCurrencyForDisplay(coupon?.finalAmount ?? product.basePrice, "USD")}?`,
       )
     )
       return;
@@ -62,8 +93,19 @@ export function WeeklyCheckoutRoute() {
     setBusy(true);
     setError(null);
     try {
-      const scope = `purchase:${product.id}:${code.trim().toUpperCase()}:${activation}`;
-      const o = await purchaseSubscription(product.id, code.trim(), billingRetryKey(scope));
+      const scope = `purchase:${product.id}:${code.trim().toUpperCase()}:${coupon?.couponCode ?? ""}:${activation}`;
+      const o = coupon
+        ? await purchaseSubscription(product.id, code.trim(), billingRetryKey(scope), coupon)
+        : await purchaseSubscription(product.id, code.trim(), billingRetryKey(scope));
+      if (coupon && o.amount !== coupon.finalAmount)
+        throw new Error("COUPON_ORIGINAL_PRICE_CHANGED");
+      if (coupon?.free && o.state !== "PROMOTED") throw new Error("COUPON_ORIGINAL_PRICE_CHANGED");
+      if (o.state === "PROMOTED") {
+        if (!o.evaluationChallengeId)
+          throw new Error("The grant is not complete. Retry with the same request.");
+        setGrant(o);
+        return;
+      }
       const p = await createBillingInvoice(
         o.obligationId,
         billingRetryKey(`invoice:${o.obligationId}`),
@@ -97,19 +139,104 @@ export function WeeklyCheckoutRoute() {
                 </p>
                 <p>
                   Purchases and renewals are open Saturday 00:00 through Monday 00:00 UTC exclusive.
-                  Your first paid week begins next Monday at 00:00 UTC.
+                  Your first subscription week begins next Monday at 00:00 UTC.
                 </p>
                 <p>
                   Trading runs Monday–Friday during approved instrument sessions. Friday positions
                   close 15 minutes before each instrument's market close.
                 </p>
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    void applyCoupon();
+                  }}
+                  className="flex flex-col gap-2"
+                >
+                  <p>
+                    This coupon gives a discount for this week only. Future weeks require a new
+                    coupon.
+                  </p>
+                  <label htmlFor="coupon-code">Coupon code</label>
+                  <Input
+                    id="coupon-code"
+                    maxLength={64}
+                    value={couponInput}
+                    disabled={busy || !!grant}
+                    onChange={(e) => {
+                      applySequence.current++;
+                      setApplying(false);
+                      setCoupon(null);
+                      setCouponInput(e.target.value);
+                    }}
+                  />
+                  <div className="flex flex-wrap gap-2">
+                    <Button
+                      type="submit"
+                      variant="outline"
+                      disabled={busy || applying || !couponInput.trim() || !open || !!grant}
+                    >
+                      {applying ? "Checking coupon…" : "Apply coupon"}
+                    </Button>
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      disabled={busy || !!grant}
+                      onClick={() => {
+                        applySequence.current++;
+                        setApplying(false);
+                        setCoupon(null);
+                        setCouponInput("");
+                      }}
+                    >
+                      Remove coupon
+                    </Button>
+                  </div>
+                </form>
+                <div aria-live="polite" className="min-h-28">
+                  {coupon ? (
+                    <>
+                      <p>{coupon.free ? "100% DISCOUNT APPLIED" : coupon.campaignName}</p>
+                      <p>{coupon.description}</p>
+                      <dl>
+                        <div className="flex justify-between">
+                          <dt>Regular price</dt>
+                          <dd>{formatCurrencyForDisplay(coupon.baseAmount, "USD")}</dd>
+                        </div>
+                        <div className="flex justify-between">
+                          <dt>Coupon discount</dt>
+                          <dd>−{formatCurrencyForDisplay(coupon.discountAmount, "USD")}</dd>
+                        </div>
+                        <div className="flex justify-between">
+                          <dt>Total</dt>
+                          <dd>
+                            <strong>{formatCurrencyForDisplay(coupon.finalAmount, "USD")}</strong>
+                          </dd>
+                        </div>
+                      </dl>
+                    </>
+                  ) : (
+                    <p>Apply a coupon to see your confirmed price.</p>
+                  )}
+                </div>
+                {grant && (
+                  <div role="status">
+                    <p>Free evaluation created: {grant.evaluationChallengeId}</p>
+                    <p>
+                      Trading begins {new Date(grant.periodStart).toUTCString()} (next Monday 00:00
+                      UTC).
+                    </p>
+                    <Button asChild>
+                      <Link to="/app">View Trader dashboard</Link>
+                    </Button>
+                  </div>
+                )}
                 <label htmlFor="affiliate-code" className="block">
                   Affiliate code (optional)
                 </label>
                 <Input
                   id="affiliate-code"
                   value={code}
-                  disabled={busy}
+                  disabled={busy || !!coupon || !!grant}
                   onChange={(e) => setCode(e.target.value)}
                   maxLength={100}
                 />
@@ -123,13 +250,21 @@ export function WeeklyCheckoutRoute() {
                   disabled={
                     !open ||
                     busy ||
+                    applying ||
+                    !!grant ||
                     product.model !== "ONE_STEP" ||
                     product.inventory.soldOut ||
                     product.inventory.mode === "CONFIGURATION_ERROR"
                   }
                   onClick={() => void purchase()}
                 >
-                  {busy ? "Creating invoice…" : "Create cryptocurrency invoice"}
+                  {busy
+                    ? coupon?.free
+                      ? "Claiming evaluation…"
+                      : "Creating invoice…"
+                    : coupon?.free
+                      ? "Claim Free Evaluation"
+                      : "Create Payment Invoice"}
                 </Button>
               </>
             )}

@@ -74,6 +74,7 @@ export {
   COUPON_REUSE_POLICIES,
   coupons,
   type Coupon,
+  type CouponCampaignTerms,
   type CouponDiscountType,
   type CouponReusePolicy,
   type NewCoupon,
@@ -142,3 +143,5 @@ export {
   type NewChallengeInventoryReservation,
   type NewChallengeInventoryReservationItem,
 } from "./challenge-inventory-reservations.js";
+
+export * from "./coupon-promotions.js";

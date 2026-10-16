@@ -103,6 +103,16 @@ export interface CreateChallengeOrderPersistenceInput {
 }
 
 export interface CommerceOrderPersistencePort {
+  createChallengeOrderInTransaction?(
+    transaction: ChallengeCreationTransaction,
+    input: CreateChallengeOrderPersistenceInput,
+  ): Promise<ChallengeOrderCreationResult>;
+  fulfillPromotionOrderInTransaction?(
+    transaction: ChallengeCreationTransaction,
+    grantId: string,
+    createChallenge: CreateChallengeOrderPersistenceInput["createChallenge"],
+  ): Promise<ChallengeCreationResultSnapshot>;
+
   createChallengeOrder(
     input: CreateChallengeOrderPersistenceInput,
   ): Promise<ChallengeOrderCreationResult>;

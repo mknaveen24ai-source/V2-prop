@@ -1,7 +1,10 @@
 import { createHash } from "node:crypto";
 import type { ChallengeOrderId, ChallengeProductId, UserId } from "@propfirm/contracts/ids";
 import type { Clock } from "@propfirm/shared/time";
-import type { CreateChallengeUseCase } from "../../challenges/application/index.js";
+import type {
+  ChallengeCreationTransaction,
+  CreateChallengeUseCase,
+} from "../../challenges/application/index.js";
 import { commerceError, normalizePromotionCode } from "../domain/index.js";
 import type {
   ChallengeCreationResultSnapshot,
@@ -50,7 +53,10 @@ export class CreateChallengeOrderUseCase {
     private readonly ids: CommerceIdGenerator,
   ) {}
 
-  async execute(input: CreateChallengeOrderInput): Promise<ChallengeOrderCreationResult> {
+  async execute(
+    input: CreateChallengeOrderInput,
+    transaction?: ChallengeCreationTransaction,
+  ): Promise<ChallengeOrderCreationResult> {
     if (input.items !== undefined) return this.executeBundle({ ...input, items: input.items });
     if (input.challengeProductId === undefined) {
       throw commerceError("CHALLENGE_PRODUCT_REQUIRED", "Challenge product is required");
@@ -112,7 +118,15 @@ export class CreateChallengeOrderUseCase {
       this.clock.now(),
     );
 
-    return this.persistence.createChallengeOrder({
+    const create =
+      transaction === undefined
+        ? this.persistence.createChallengeOrder.bind(this.persistence)
+        : (spec: Parameters<CommerceOrderPersistencePort["createChallengeOrder"]>[0]) => {
+            if (!this.persistence.createChallengeOrderInTransaction)
+              throw new Error("COUPON_TRANSACTION_UNAVAILABLE");
+            return this.persistence.createChallengeOrderInTransaction(transaction, spec);
+          };
+    return create({
       checkoutId,
       publicCheckoutId,
       quantity,
@@ -138,6 +152,18 @@ export class CreateChallengeOrderUseCase {
           ),
         ),
     });
+  }
+
+  async fulfillPromotion(transaction: ChallengeCreationTransaction, grantId: string) {
+    const prepared = await this.challengeCreation.prepareCreationContext(this.clock.now());
+    if (!this.persistence.fulfillPromotionOrderInTransaction)
+      throw new Error("COUPON_TRANSACTION_UNAVAILABLE");
+    return this.persistence.fulfillPromotionOrderInTransaction(
+      transaction,
+      grantId,
+      async (context, spec) =>
+        challengeResult(await this.challengeCreation.executeInTransaction(context, spec, prepared)),
+    );
   }
 
   private async executeBundle(

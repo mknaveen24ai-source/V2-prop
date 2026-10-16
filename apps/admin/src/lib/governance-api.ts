@@ -96,7 +96,9 @@ export async function reauthenticateAdmin(
     | "ADMIN_GOVERNANCE_DECISION"
     | "BREAK_GLASS_ACTIVATION"
     | "BREAK_GLASS_ACTION"
-    | "BALANCE_ADJUSTMENT",
+    | "BALANCE_ADJUSTMENT"
+    | "COUPON_FREE_GRANT"
+    | "COUPON_FUNDED_UNLOCK",
   password: string,
   totpCode: string,
 ): Promise<string> {

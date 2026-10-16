@@ -299,159 +299,238 @@ describe("Day 17 Commerce persistence against PostgreSQL", () => {
     expect((await counts()).orders).toBe(1);
   });
 
-  it("creates a paid Coupon order, immutable redemption, and increments usage once", async () => {
+  it("rejects zero-price legacy catalog misconfiguration without issuing accounts", async () => {
+    await testDatabase.client.query("UPDATE challenge_products SET base_price=0 WHERE id=$1", [
+      PRODUCT_ID,
+    ]);
+    const { checkout } = useCases();
+    await expect(
+      checkout.execute({
+        userId: USER_ID,
+        challengeProductId: PRODUCT_ID,
+        idempotencyKey: randomUUID(),
+      }),
+    ).rejects.toMatchObject({ code: "CHALLENGE_PRODUCT_CONFIGURATION_INVALID" });
+    expect(await counts()).toMatchObject({
+      checkouts: 0,
+      orders: 0,
+      challenges: 0,
+      trading_accounts: 0,
+      payments: 0,
+    });
+  });
+
+  it("rejects obsolete coupon authority: creates a paid Coupon order, immutable redemption, and increments usage once", async () => {
     const couponId = await seedCoupon({ discountValue: "25" });
     const { checkout } = useCases();
-    const result = await checkout.execute({
-      userId: USER_ID,
-      challengeProductId: PRODUCT_ID,
-      idempotencyKey: "coupon-paid",
-      couponCode: " welcome100 ",
-    });
-    const coupon = await testDatabase.client.query<
-      { usage_count: string; version: string } & Record<string, unknown>
-    >("SELECT usage_count, version FROM coupons WHERE id = $1", [couponId]);
-    const redemption = await testDatabase.client.query<
-      { coupon_snapshot: Record<string, unknown> } & Record<string, unknown>
-    >("SELECT coupon_snapshot FROM coupon_redemptions", []);
-
-    expect(result).toMatchObject({
-      status: "AWAITING_PAYMENT",
-      discountAmount: "5.00000000",
-      finalAmount: "15.00000000",
-    });
-    expect(coupon.rows[0]).toMatchObject({ usage_count: "1", version: "1" });
-    expect(redemption.rows[0]?.coupon_snapshot).toMatchObject({
-      couponId,
-      codeNormalized: "WELCOME100",
-      baseAmount: "20.00000000",
-      finalAmount: "15.00000000",
-    });
+    await expect(
+      checkout.execute({
+        userId: USER_ID,
+        challengeProductId: PRODUCT_ID,
+        quantity: 1,
+        idempotencyKey: randomUUID(),
+        couponCode: "WELCOME100",
+      }),
+    ).rejects.toMatchObject({ code: "COUPON_WEEKLY_FLOW_REQUIRED" });
+    expect(
+      (await testDatabase.client.query("SELECT usage_count FROM coupons WHERE id=$1", [couponId]))
+        .rows[0]?.["usage_count"],
+    ).toBe("0");
     expect(await counts()).toMatchObject({
-      coupon_redemptions: 1,
+      checkouts: 0,
+      orders: 0,
+      coupon_redemptions: 0,
+      challenges: 0,
+      trading_accounts: 0,
       payments: 0,
-      outbox_messages: 3,
+      outbox_messages: 0,
     });
   });
 
-  it("atomically completes a zero-dollar order and reuses Day 14 Challenge bootstrap", async () => {
+  it("rejects obsolete coupon authority: atomically completes a zero-dollar order and reuses Day 14 Challenge bootstrap", async () => {
     const couponId = await seedCoupon();
     const { checkout } = useCases();
-    const request = {
-      userId: USER_ID,
-      challengeProductId: PRODUCT_ID,
-      idempotencyKey: "free",
-      couponCode: "welcome100",
-    };
-    const [first, replay] = await Promise.all([
-      checkout.execute(request),
-      checkout.execute(request),
-    ]);
-    const coupon = await testDatabase.client.query<
-      { usage_count: string } & Record<string, unknown>
-    >("SELECT usage_count FROM coupons WHERE id = $1", [couponId]);
-
-    expect(replay).toEqual(first);
-    expect(first.status).toBe("COMPLETED");
-    expect(first.finalAmount).toBe("0.00000000");
-    expect(first.challenge?.challengeStatus).toBe("ACTIVE");
-    expect(coupon.rows[0]?.usage_count).toBe("1");
+    await expect(
+      checkout.execute({
+        userId: USER_ID,
+        challengeProductId: PRODUCT_ID,
+        quantity: 1,
+        idempotencyKey: randomUUID(),
+        couponCode: "WELCOME100",
+      }),
+    ).rejects.toMatchObject({ code: "COUPON_WEEKLY_FLOW_REQUIRED" });
+    expect(
+      (await testDatabase.client.query("SELECT usage_count FROM coupons WHERE id=$1", [couponId]))
+        .rows[0]?.["usage_count"],
+    ).toBe("0");
     expect(await counts()).toMatchObject({
-      orders: 1,
-      coupon_redemptions: 1,
-      challenges: 1,
-      trading_accounts: 1,
+      checkouts: 0,
+      orders: 0,
+      coupon_redemptions: 0,
+      challenges: 0,
+      trading_accounts: 0,
       payments: 0,
-      outbox_messages: 5,
+      outbox_messages: 0,
     });
   });
 
-  it("rolls back coupon, order, Challenge, risk bootstrap, and outbox together", async () => {
+  it("rejects obsolete coupon authority: rolls back coupon, order, Challenge, risk bootstrap, and outbox together", async () => {
     const couponId = await seedCoupon();
     const { checkout } = useCases(new FailingBootstrap());
     await expect(
       checkout.execute({
         userId: USER_ID,
         challengeProductId: PRODUCT_ID,
-        idempotencyKey: "rollback",
+        quantity: 1,
+        idempotencyKey: randomUUID(),
         couponCode: "WELCOME100",
       }),
-    ).rejects.toThrow("forced bootstrap failure");
-    const coupon = await testDatabase.client.query<
-      { usage_count: string } & Record<string, unknown>
-    >("SELECT usage_count FROM coupons WHERE id = $1", [couponId]);
-    expect(coupon.rows[0]?.usage_count).toBe("0");
+    ).rejects.toMatchObject({ code: "COUPON_WEEKLY_FLOW_REQUIRED" });
+    expect(
+      (await testDatabase.client.query("SELECT usage_count FROM coupons WHERE id=$1", [couponId]))
+        .rows[0]?.["usage_count"],
+    ).toBe("0");
     expect(await counts()).toMatchObject({
+      checkouts: 0,
       orders: 0,
       coupon_redemptions: 0,
       challenges: 0,
       trading_accounts: 0,
+      payments: 0,
       outbox_messages: 0,
     });
   });
 
-  it("serializes the final Coupon use so exactly one checkout succeeds", async () => {
+  it("rejects obsolete coupon authority: serializes the final Coupon use so exactly one checkout succeeds", async () => {
     const couponId = await seedCoupon({ globalUsageLimit: 1n });
     const { checkout } = useCases();
     const outcomes = await Promise.allSettled([
       checkout.execute({
         userId: USER_ID,
         challengeProductId: PRODUCT_ID,
-        idempotencyKey: "last-1",
+        quantity: 1,
+        idempotencyKey: randomUUID(),
         couponCode: "WELCOME100",
       }),
       checkout.execute({
+        ...{
+          userId: USER_ID,
+          challengeProductId: PRODUCT_ID,
+          quantity: 1,
+          idempotencyKey: randomUUID(),
+          couponCode: "WELCOME100",
+        },
         userId: SECOND_USER_ID,
-        challengeProductId: PRODUCT_ID,
-        idempotencyKey: "last-2",
-        couponCode: "WELCOME100",
       }),
     ]);
-    expect(outcomes.filter((outcome) => outcome.status === "fulfilled")).toHaveLength(1);
-    expect(outcomes.filter((outcome) => outcome.status === "rejected")).toHaveLength(1);
-    const coupon = await testDatabase.client.query<
-      { usage_count: string } & Record<string, unknown>
-    >("SELECT usage_count FROM coupons WHERE id = $1", [couponId]);
-    expect(coupon.rows[0]?.usage_count).toBe("1");
-    expect(await counts()).toMatchObject({ orders: 1, coupon_redemptions: 1 });
+    expect(
+      outcomes.every(
+        (o) =>
+          o.status === "rejected" &&
+          (o.reason as { code?: string }).code === "COUPON_WEEKLY_FLOW_REQUIRED",
+      ),
+    ).toBe(true);
+    expect(
+      (await testDatabase.client.query("SELECT usage_count FROM coupons WHERE id=$1", [couponId]))
+        .rows[0]?.["usage_count"],
+    ).toBe("0");
+    expect(await counts()).toMatchObject({
+      checkouts: 0,
+      orders: 0,
+      coupon_redemptions: 0,
+      challenges: 0,
+      trading_accounts: 0,
+      payments: 0,
+      outbox_messages: 0,
+    });
   });
 
-  it("serializes concurrent ONE_TIME_PER_USER first use", async () => {
-    await seedCoupon({ reusePolicy: "ONE_TIME_PER_USER" });
+  it("rejects obsolete coupon authority: serializes concurrent ONE_TIME_PER_USER first use", async () => {
+    const couponId = await seedCoupon({ reusePolicy: "ONE_TIME_PER_USER" });
     const { checkout } = useCases();
     const outcomes = await Promise.allSettled([
       checkout.execute({
         userId: USER_ID,
         challengeProductId: PRODUCT_ID,
-        idempotencyKey: "once-1",
+        quantity: 1,
+        idempotencyKey: randomUUID(),
         couponCode: "WELCOME100",
       }),
       checkout.execute({
-        userId: USER_ID,
-        challengeProductId: PRODUCT_ID,
-        idempotencyKey: "once-2",
-        couponCode: "WELCOME100",
-      }),
-    ]);
-    expect(outcomes.filter((outcome) => outcome.status === "fulfilled")).toHaveLength(1);
-    expect(await counts()).toMatchObject({ orders: 1, coupon_redemptions: 1 });
-  });
-
-  it("allows repeated REUSABLE purchases and preserves unique opaque public IDs", async () => {
-    await seedCoupon({ discountValue: "10", reusePolicy: "REUSABLE" });
-    const { checkout } = useCases();
-    const results = await Promise.all(
-      ["reusable-1", "reusable-2"].map((idempotencyKey) =>
-        checkout.execute({
+        ...{
           userId: USER_ID,
           challengeProductId: PRODUCT_ID,
-          idempotencyKey,
+          quantity: 1,
+          idempotencyKey: randomUUID(),
           couponCode: "WELCOME100",
-        }),
+        },
+        userId: SECOND_USER_ID,
+      }),
+    ]);
+    expect(
+      outcomes.every(
+        (o) =>
+          o.status === "rejected" &&
+          (o.reason as { code?: string }).code === "COUPON_WEEKLY_FLOW_REQUIRED",
       ),
-    );
-    expect(new Set(results.map((result) => result.publicOrderId)).size).toBe(2);
-    expect(await counts()).toMatchObject({ orders: 2, coupon_redemptions: 2 });
+    ).toBe(true);
+    expect(
+      (await testDatabase.client.query("SELECT usage_count FROM coupons WHERE id=$1", [couponId]))
+        .rows[0]?.["usage_count"],
+    ).toBe("0");
+    expect(await counts()).toMatchObject({
+      checkouts: 0,
+      orders: 0,
+      coupon_redemptions: 0,
+      challenges: 0,
+      trading_accounts: 0,
+      payments: 0,
+      outbox_messages: 0,
+    });
+  });
+
+  it("rejects obsolete coupon authority: allows repeated REUSABLE purchases and preserves unique opaque public IDs", async () => {
+    const couponId = await seedCoupon({ discountValue: "10", reusePolicy: "REUSABLE" });
+    const { checkout } = useCases();
+    const outcomes = await Promise.allSettled([
+      checkout.execute({
+        userId: USER_ID,
+        challengeProductId: PRODUCT_ID,
+        quantity: 1,
+        idempotencyKey: randomUUID(),
+        couponCode: "WELCOME100",
+      }),
+      checkout.execute({
+        ...{
+          userId: USER_ID,
+          challengeProductId: PRODUCT_ID,
+          quantity: 1,
+          idempotencyKey: randomUUID(),
+          couponCode: "WELCOME100",
+        },
+        userId: SECOND_USER_ID,
+      }),
+    ]);
+    expect(
+      outcomes.every(
+        (o) =>
+          o.status === "rejected" &&
+          (o.reason as { code?: string }).code === "COUPON_WEEKLY_FLOW_REQUIRED",
+      ),
+    ).toBe(true);
+    expect(
+      (await testDatabase.client.query("SELECT usage_count FROM coupons WHERE id=$1", [couponId]))
+        .rows[0]?.["usage_count"],
+    ).toBe("0");
+    expect(await counts()).toMatchObject({
+      checkouts: 0,
+      orders: 0,
+      coupon_redemptions: 0,
+      challenges: 0,
+      trading_accounts: 0,
+      payments: 0,
+      outbox_messages: 0,
+    });
   });
 
   it("creates a same-product paid bundle with Decimal unit and total pricing", async () => {
@@ -497,86 +576,61 @@ describe("Day 17 Commerce persistence against PostgreSQL", () => {
     expect((await counts()).payments).toBe(1);
   });
 
-  it("atomically fulfills a zero-dollar REUSABLE bundle with N redemptions and Challenges", async () => {
+  it("rejects obsolete coupon authority: atomically fulfills a zero-dollar REUSABLE bundle with N redemptions and Challenges", async () => {
     const couponId = await seedCoupon();
     const { checkout } = useCases();
-    const result = await checkout.execute({
-      userId: USER_ID,
-      challengeProductId: PRODUCT_ID,
-      quantity: 3,
-      idempotencyKey: "free-bundle",
-      couponCode: "WELCOME100",
-    });
-    const coupon = await testDatabase.client.query<
-      { usage_count: string } & Record<string, unknown>
-    >("SELECT usage_count FROM coupons WHERE id = $1", [couponId]);
-
-    expect(result.status).toBe("COMPLETED");
-    expect(result.orders).toHaveLength(3);
-    expect(result.orders.every((order) => order.challenge?.challengeStatus === "ACTIVE")).toBe(
-      true,
-    );
-    expect(coupon.rows[0]?.usage_count).toBe("3");
+    await expect(
+      checkout.execute({
+        userId: USER_ID,
+        challengeProductId: PRODUCT_ID,
+        quantity: 3,
+        idempotencyKey: randomUUID(),
+        couponCode: "WELCOME100",
+      }),
+    ).rejects.toMatchObject({ code: "COUPON_WEEKLY_FLOW_REQUIRED" });
+    expect(
+      (await testDatabase.client.query("SELECT usage_count FROM coupons WHERE id=$1", [couponId]))
+        .rows[0]?.["usage_count"],
+    ).toBe("0");
     expect(await counts()).toMatchObject({
-      checkouts: 1,
-      orders: 3,
-      coupon_redemptions: 3,
-      challenges: 3,
+      checkouts: 0,
+      orders: 0,
+      coupon_redemptions: 0,
+      challenges: 0,
+      trading_accounts: 0,
       payments: 0,
-      outbox_messages: 13,
+      outbox_messages: 0,
     });
   });
 
-  it("atomically completes the maximum zero-dollar bundle with ten independent lineages", async () => {
+  it("rejects obsolete coupon authority: atomically completes the maximum zero-dollar bundle with ten independent lineages", async () => {
     const couponId = await seedCoupon();
     const { checkout } = useCases();
-    const result = await checkout.execute({
-      userId: USER_ID,
-      challengeProductId: PRODUCT_ID,
-      quantity: 10,
-      idempotencyKey: "free-bundle-maximum",
-      couponCode: "WELCOME100",
-    });
-    const coupon = await testDatabase.client.query<
-      { usage_count: string } & Record<string, unknown>
-    >("SELECT usage_count FROM coupons WHERE id=$1", [couponId]);
-    const checkoutState = await testDatabase.client.query<
-      { awaiting_reservations: number; status: string } & Record<string, unknown>
-    >(
-      `SELECT status,
-              (SELECT COUNT(*)::int FROM challenge_checkouts
-                WHERE user_id=$2 AND status='AWAITING_PAYMENT') AS awaiting_reservations
-         FROM challenge_checkouts WHERE id=$1`,
-      [result.checkoutId, USER_ID],
-    );
-    const lineage = await testDatabase.client.query<
-      { challenges: number; distinct_orders: number } & Record<string, unknown>
-    >(
-      `SELECT COUNT(*)::int AS challenges,
-              COUNT(DISTINCT challenge_order_id)::int AS distinct_orders
-         FROM challenges`,
-      [],
-    );
-
-    expect(result.status).toBe("COMPLETED");
-    expect(result.orders).toHaveLength(10);
-    expect(new Set(result.orders.map((order) => order.orderId)).size).toBe(10);
-    expect(coupon.rows[0]?.usage_count).toBe("10");
-    expect(checkoutState.rows).toEqual([{ awaiting_reservations: 0, status: "COMPLETED" }]);
-    expect(lineage.rows).toEqual([{ challenges: 10, distinct_orders: 10 }]);
+    await expect(
+      checkout.execute({
+        userId: USER_ID,
+        challengeProductId: PRODUCT_ID,
+        quantity: 10,
+        idempotencyKey: randomUUID(),
+        couponCode: "WELCOME100",
+      }),
+    ).rejects.toMatchObject({ code: "COUPON_WEEKLY_FLOW_REQUIRED" });
+    expect(
+      (await testDatabase.client.query("SELECT usage_count FROM coupons WHERE id=$1", [couponId]))
+        .rows[0]?.["usage_count"],
+    ).toBe("0");
     expect(await counts()).toMatchObject({
-      checkouts: 1,
-      orders: 10,
-      coupon_redemptions: 10,
-      challenges: 10,
-      challenge_phases: 10,
-      challenge_phase_attempts: 10,
-      trading_accounts: 10,
+      checkouts: 0,
+      orders: 0,
+      coupon_redemptions: 0,
+      challenges: 0,
+      trading_accounts: 0,
       payments: 0,
+      outbox_messages: 0,
     });
   });
 
-  it("rolls back the entire quantity-ten bundle when child seven bootstrap fails", async () => {
+  it("rejects obsolete coupon authority: rolls back the entire quantity-ten bundle when child seven bootstrap fails", async () => {
     const couponId = await seedCoupon();
     const { checkout } = useCases(new FailingBootstrapOnCall(7));
     await expect(
@@ -584,29 +638,26 @@ describe("Day 17 Commerce persistence against PostgreSQL", () => {
         userId: USER_ID,
         challengeProductId: PRODUCT_ID,
         quantity: 10,
-        idempotencyKey: "free-bundle-child-seven-rollback",
+        idempotencyKey: randomUUID(),
         couponCode: "WELCOME100",
       }),
-    ).rejects.toThrow("forced bootstrap failure on child 7");
-    const coupon = await testDatabase.client.query<
-      { usage_count: string } & Record<string, unknown>
-    >("SELECT usage_count FROM coupons WHERE id=$1", [couponId]);
-
-    expect(coupon.rows[0]?.usage_count).toBe("0");
+    ).rejects.toMatchObject({ code: "COUPON_WEEKLY_FLOW_REQUIRED" });
+    expect(
+      (await testDatabase.client.query("SELECT usage_count FROM coupons WHERE id=$1", [couponId]))
+        .rows[0]?.["usage_count"],
+    ).toBe("0");
     expect(await counts()).toMatchObject({
       checkouts: 0,
       orders: 0,
       coupon_redemptions: 0,
-      affiliate_attributions: 0,
       challenges: 0,
-      challenge_phases: 0,
-      challenge_phase_attempts: 0,
       trading_accounts: 0,
+      payments: 0,
       outbox_messages: 0,
     });
   });
 
-  it("rejects a quantity-five reusable coupon bundle when only four uses remain", async () => {
+  it("rejects obsolete coupon authority: rejects a quantity-five reusable coupon bundle when only four uses remain", async () => {
     const couponId = await seedCoupon({ globalUsageLimit: 4n });
     const { checkout } = useCases();
     await expect(
@@ -614,24 +665,26 @@ describe("Day 17 Commerce persistence against PostgreSQL", () => {
         userId: USER_ID,
         challengeProductId: PRODUCT_ID,
         quantity: 5,
-        idempotencyKey: "coupon-four-remaining",
+        idempotencyKey: randomUUID(),
         couponCode: "WELCOME100",
       }),
-    ).rejects.toMatchObject({ code: "COUPON_USAGE_EXCEEDED" });
-    const coupon = await testDatabase.client.query<
-      { usage_count: string } & Record<string, unknown>
-    >("SELECT usage_count FROM coupons WHERE id=$1", [couponId]);
-
-    expect(coupon.rows[0]?.usage_count).toBe("0");
+    ).rejects.toMatchObject({ code: "COUPON_WEEKLY_FLOW_REQUIRED" });
+    expect(
+      (await testDatabase.client.query("SELECT usage_count FROM coupons WHERE id=$1", [couponId]))
+        .rows[0]?.["usage_count"],
+    ).toBe("0");
     expect(await counts()).toMatchObject({
       checkouts: 0,
       orders: 0,
       coupon_redemptions: 0,
       challenges: 0,
+      trading_accounts: 0,
+      payments: 0,
+      outbox_messages: 0,
     });
   });
 
-  it("rejects quantity above one for ONE_TIME_PER_USER coupons without partial consumption", async () => {
+  it("rejects obsolete coupon authority: rejects quantity above one for ONE_TIME_PER_USER coupons without partial consumption", async () => {
     const couponId = await seedCoupon({ reusePolicy: "ONE_TIME_PER_USER" });
     const { checkout } = useCases();
     await expect(
@@ -639,15 +692,23 @@ describe("Day 17 Commerce persistence against PostgreSQL", () => {
         userId: USER_ID,
         challengeProductId: PRODUCT_ID,
         quantity: 2,
-        idempotencyKey: "one-time-bundle",
+        idempotencyKey: randomUUID(),
         couponCode: "WELCOME100",
       }),
-    ).rejects.toMatchObject({ code: "COUPON_QUANTITY_INVALID" });
-    const coupon = await testDatabase.client.query<
-      { usage_count: string } & Record<string, unknown>
-    >("SELECT usage_count FROM coupons WHERE id = $1", [couponId]);
-    expect(coupon.rows[0]?.usage_count).toBe("0");
-    expect(await counts()).toMatchObject({ checkouts: 0, orders: 0, coupon_redemptions: 0 });
+    ).rejects.toMatchObject({ code: "COUPON_WEEKLY_FLOW_REQUIRED" });
+    expect(
+      (await testDatabase.client.query("SELECT usage_count FROM coupons WHERE id=$1", [couponId]))
+        .rows[0]?.["usage_count"],
+    ).toBe("0");
+    expect(await counts()).toMatchObject({
+      checkouts: 0,
+      orders: 0,
+      coupon_redemptions: 0,
+      challenges: 0,
+      trading_accounts: 0,
+      payments: 0,
+      outbox_messages: 0,
+    });
   });
 
   it("reads the configured Challenge cap and serializes two requests for the final slot", async () => {

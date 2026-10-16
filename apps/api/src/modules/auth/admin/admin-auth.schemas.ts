@@ -16,6 +16,8 @@ export const ADMIN_REAUTH_SCOPES = [
   "BREAK_GLASS_ACTIVATION",
   "BREAK_GLASS_ACTION",
   "COMPETITION_GOVERNANCE",
+  "COUPON_FREE_GRANT",
+  "COUPON_FUNDED_UNLOCK",
 ] as const;
 
 const email = z.string().trim().email().max(320);

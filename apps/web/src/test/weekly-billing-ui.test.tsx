@@ -18,6 +18,8 @@ vi.mock("../lib/billing-api", async () => ({
   createBillingObligation: vi.fn(),
   createBillingInvoice: vi.fn(),
   purchaseSubscription: vi.fn(),
+  previewWeeklyCoupon: vi.fn(),
+  previewBillingCoupon: vi.fn(),
 }));
 vi.mock("../lib/public-api", () => ({ getChallengeProduct: vi.fn() }));
 const subscription = {
@@ -156,7 +158,7 @@ describe("weekly subscription interfaces", () => {
     vi.mocked(api.billingDashboard).mockResolvedValue({ ...dashboard, paymentWindowOpen: false });
     visit(<WeeklyCheckoutRoute />);
     expect(await screen.findByText(/USD 29.00 per week/)).toBeVisible();
-    expect(screen.getByRole("button", { name: "Create cryptocurrency invoice" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Create Payment Invoice" })).toBeDisabled();
     expect(api.purchaseSubscription).not.toHaveBeenCalled();
   });
   it.each([
@@ -210,5 +212,157 @@ describe("weekly subscription interfaces", () => {
     expect(screen.getByText(/First-ever qualifying code-based purchase: 40%/)).toBeVisible();
     expect(screen.getByText(/USD 0.90.*10% of USD 9.00/)).toBeVisible();
     expect(screen.getByText(/Funded unlock commission uses the normal weekly fee/)).toBeVisible();
+  });
+  function couponCheckout() {
+    vi.mocked(products.getChallengeProduct).mockResolvedValue({
+      id: "product-1",
+      accountSize: "10000.00000000",
+      basePrice: "9.00000000",
+      model: "ONE_STEP",
+      inventory: { soldOut: false, mode: "UNLIMITED" },
+    } as products.ChallengeProduct);
+    return visit(<WeeklyCheckoutRoute />);
+  }
+  const free = {
+    couponCode: "FREE100",
+    campaignName: "Free evaluation",
+    description: "Synthetic UI test",
+    couponVersion: "0",
+    baseAmount: "9.00000000",
+    discountAmount: "9.00000000",
+    finalAmount: "0.00000000",
+    free: true,
+  };
+
+  it("COUPON001 labels partial checkout as Create Payment Invoice", async () => {
+    vi.mocked(api.previewWeeklyCoupon).mockResolvedValue({
+      ...free,
+      discountAmount: "1.80000000",
+      finalAmount: "7.20000000",
+      free: false,
+    });
+    couponCheckout();
+    await screen.findByLabelText("Coupon code");
+    fireEvent.change(screen.getByLabelText("Coupon code"), { target: { value: "SAVE20" } });
+    fireEvent.click(screen.getByRole("button", { name: "Apply coupon" }));
+    await screen.findByText("USD 7.20");
+    expect(screen.getByRole("button", { name: "Create Payment Invoice" })).toBeEnabled();
+  });
+  it("COUPON001 labels free funded-unlock coverage without offering a new evaluation", async () => {
+    vi.mocked(api.billingDashboard).mockResolvedValue({
+      ...dashboard,
+      subscriptions: [{ ...subscription, productId: "product-1" }],
+    });
+    vi.mocked(api.previewBillingCoupon).mockResolvedValue({
+      ...free,
+      baseAmount: "27.00000000",
+      discountAmount: "27.00000000",
+    });
+    visit(<SubscriptionsRoute />);
+    fireEvent.change(await screen.findByLabelText("Coupon for funded unlock"), {
+      target: { value: "FREE100" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Apply coupon" }));
+    expect(await screen.findByRole("button", { name: "Claim Free Funded Unlock" })).toBeEnabled();
+    expect(
+      screen.getByText(
+        "This coupon gives a discount for this week only. Future weeks require a new coupon.",
+      ),
+    ).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Claim Free Evaluation" })).toBeNull();
+  });
+  it("COUPON001 applies and removes an authoritative coupon preview", async () => {
+    vi.mocked(api.previewWeeklyCoupon).mockResolvedValue(free);
+    couponCheckout();
+    await screen.findByText(/USD 9.00 per week/);
+    fireEvent.change(screen.getByLabelText("Coupon code"), { target: { value: "FREE100" } });
+    fireEvent.click(screen.getByRole("button", { name: "Apply coupon" }));
+    expect(await screen.findByText("100% DISCOUNT APPLIED")).toBeVisible();
+    expect(screen.getByRole("button", { name: "Claim Free Evaluation" })).toBeEnabled();
+    expect(
+      screen.getByText(
+        "This coupon gives a discount for this week only. Future weeks require a new coupon.",
+      ),
+    ).toBeVisible();
+    expect(screen.getByLabelText("Affiliate code (optional)")).toBeDisabled();
+    fireEvent.click(screen.getByRole("button", { name: "Remove coupon" }));
+    expect(screen.queryByText("100% DISCOUNT APPLIED")).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Create Payment Invoice" })).toBeEnabled();
+  });
+  it("COUPON001 confirms the backend grant before success and never creates a payment invoice", async () => {
+    vi.mocked(api.previewWeeklyCoupon).mockResolvedValue(free);
+    vi.mocked(api.purchaseSubscription).mockResolvedValue({
+      obligationId: "o",
+      subscriptionId: "s",
+      state: "PROMOTED",
+      amount: "0.00000000",
+      baseAmount: "9.00000000",
+      discountAmount: "9.00000000",
+      periodStart: "2026-10-19T00:00Z",
+      evaluationChallengeId: "evaluation-1",
+    });
+    couponCheckout();
+    await screen.findByText(/USD 9.00 per week/);
+    fireEvent.change(screen.getByLabelText("Coupon code"), { target: { value: "FREE100" } });
+    fireEvent.click(screen.getByRole("button", { name: "Apply coupon" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Claim Free Evaluation" }));
+    expect(await screen.findByText("Free evaluation created: evaluation-1")).toBeVisible();
+    expect(screen.getByText(/next Monday 00:00 UTC/)).toBeVisible();
+    expect(api.createBillingInvoice).not.toHaveBeenCalled();
+    expect(api.purchaseSubscription).toHaveBeenCalledWith(
+      "product-1",
+      "",
+      expect.any(String),
+      free,
+    );
+  });
+  it("COUPON001 preserves the uncertain grant retry key after network failure", async () => {
+    vi.mocked(api.previewWeeklyCoupon).mockResolvedValue(free);
+    vi.mocked(api.purchaseSubscription).mockRejectedValue(
+      new Error("Network interrupted. Retry safely."),
+    );
+    couponCheckout();
+    await screen.findByText(/USD 9.00 per week/);
+    fireEvent.change(screen.getByLabelText("Coupon code"), { target: { value: "FREE100" } });
+    fireEvent.click(screen.getByRole("button", { name: "Apply coupon" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Claim Free Evaluation" }));
+    await screen.findByText("Network interrupted. Retry safely.");
+    fireEvent.click(screen.getByRole("button", { name: "Claim Free Evaluation" }));
+    await waitFor(() => expect(api.purchaseSubscription).toHaveBeenCalledTimes(2));
+    expect(vi.mocked(api.purchaseSubscription).mock.calls[0]![2]).toBe(
+      vi.mocked(api.purchaseSubscription).mock.calls[1]![2],
+    );
+    expect(screen.queryByText(/Free evaluation created:/)).not.toBeInTheDocument();
+  });
+  it("COUPON001 shows eligibility failure inline without enabling free entitlement", async () => {
+    vi.mocked(api.previewWeeklyCoupon).mockRejectedValue(new Error("Coupon expired"));
+    couponCheckout();
+    await screen.findByText(/USD 9.00 per week/);
+    fireEvent.change(screen.getByLabelText("Coupon code"), { target: { value: "EXPIRED" } });
+    fireEvent.click(screen.getByRole("button", { name: "Apply coupon" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Coupon expired");
+    expect(screen.queryByRole("button", { name: "Claim Free Evaluation" })).not.toBeInTheDocument();
+  });
+  it("COUPON001 does not turn a free claim retry into a payment for an older price", async () => {
+    vi.mocked(api.previewWeeklyCoupon).mockResolvedValue(free);
+    vi.mocked(api.purchaseSubscription).mockResolvedValue({
+      obligationId: "o",
+      subscriptionId: "s",
+      state: "DUE",
+      amount: "6.75000000",
+      baseAmount: "9.00000000",
+      discountAmount: "2.25000000",
+      periodStart: "2026-10-19T00:00Z",
+      evaluationChallengeId: null,
+    });
+    couponCheckout();
+    await screen.findByText(/USD 9.00 per week/);
+    fireEvent.change(screen.getByLabelText("Coupon code"), { target: { value: "FREE100" } });
+    fireEvent.click(screen.getByRole("button", { name: "Apply coupon" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Claim Free Evaluation" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "This retry belongs to an earlier price",
+    );
+    expect(api.createBillingInvoice).not.toHaveBeenCalled();
   });
 });

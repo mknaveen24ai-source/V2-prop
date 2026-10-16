@@ -96,9 +96,8 @@ describe("authenticated challenge catalog and checkout", () => {
       }),
     });
     renderCommerceRoute(`/app/challenges/${PRODUCT_ID}/checkout`);
-    expect(
-      await screen.findByRole("button", { name: "Create cryptocurrency invoice" }),
-    ).toBeDisabled();
-    expect(screen.queryByLabelText(/coupon/i)).not.toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: "Create Payment Invoice" })).toBeDisabled();
+    expect(screen.getByLabelText("Coupon code")).toBeVisible();
+    expect(screen.getByRole("button", { name: "Apply coupon" })).toBeDisabled();
   });
 });

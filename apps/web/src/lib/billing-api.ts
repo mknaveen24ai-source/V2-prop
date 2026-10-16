@@ -1,8 +1,9 @@
-import { createPublicApiClient } from "./api-client";
+import { ApiClientError, createPublicApiClient } from "./api-client";
 export interface SubscriptionView {
   nextRenewalDeadline?: string | null;
   nextPaymentWindow?: { start: string; end: string } | null;
   subscriptionId: string;
+  productId?: string;
   accountSize: string;
   weeklyFee: string;
   fundedUnlockFee: string;
@@ -109,20 +110,61 @@ export const tradingEntitlement = (id: string, symbol: string, signal?: AbortSig
     `trading/accounts/${encodeURIComponent(id)}/entitlement?symbol=${encodeURIComponent(symbol)}`,
     signal,
   );
-export const purchaseSubscription = (productId: string, affiliateCode: string, key: string) =>
-  write<{ obligationId: string; subscriptionId: string; amount: string }>(
+export interface CouponPreview {
+  couponCode: string;
+  campaignName: string;
+  description: string;
+  couponVersion: string;
+  baseAmount: string;
+  discountAmount: string;
+  finalAmount: string;
+  free: boolean;
+}
+export interface PromotionalObligation {
+  obligationId: string;
+  subscriptionId: string;
+  amount: string;
+  baseAmount: string;
+  discountAmount: string;
+  state: string;
+  periodStart: string;
+  evaluationChallengeId: string | null;
+}
+export const previewBillingCoupon = (input: {
+  productId: string;
+  couponCode: string;
+  purpose: string;
+  subscriptionId?: string;
+}) => write<CouponPreview>("billing/coupons/preview", input, crypto.randomUUID());
+export const previewWeeklyCoupon = (productId: string, couponCode: string) =>
+  previewBillingCoupon({ productId, couponCode, purpose: "SUBSCRIPTION_PURCHASE" });
+export const purchaseSubscription = (
+  productId: string,
+  affiliateCode: string,
+  key: string,
+  coupon?: CouponPreview,
+) =>
+  write<PromotionalObligation>(
     "billing/subscriptions",
-    { productId, ...(affiliateCode ? { affiliateCode } : {}) },
+    {
+      productId,
+      ...(affiliateCode ? { affiliateCode } : {}),
+      ...(coupon ? { couponCode: coupon.couponCode, couponVersion: coupon.couponVersion } : {}),
+    },
     key,
   );
 export const createBillingObligation = (
   id: string,
   purpose: "SUBSCRIPTION_RENEWAL" | "FUNDED_UNLOCK",
   key: string,
+  coupon?: CouponPreview,
 ) =>
-  write<{ obligationId: string; amount: string }>(
+  write<{ obligationId: string; amount: string; state?: string }>(
     `billing/subscriptions/${encodeURIComponent(id)}/obligations`,
-    { purpose },
+    {
+      purpose,
+      ...(coupon ? { couponCode: coupon.couponCode, couponVersion: coupon.couponVersion } : {}),
+    },
     key,
   );
 export const createBillingInvoice = (id: string, key: string) =>
@@ -139,7 +181,40 @@ export function billingRetryKey(scope: string): string {
   return key;
 }
 export function billingError(e: unknown): string {
-  return e instanceof Error ? e.message : "Billing is unavailable. Please retry.";
+  const messages: Record<string, string> = {
+    COUPON_NOT_FOUND: "Coupon not found. Check the code and try again.",
+    COUPON_EXPIRED: "This coupon has expired.",
+    COUPON_INACTIVE: "This coupon is inactive.",
+    COUPON_DRAFT: "This coupon is not active yet.",
+    COUPON_SCHEDULED: "This coupon has not started yet.",
+    COUPON_PRODUCT_NOT_ELIGIBLE:
+      "This coupon does not apply to the selected account size or product.",
+    COUPON_PURPOSE_NOT_ELIGIBLE: "This coupon does not apply to this payment purpose.",
+    COUPON_EXHAUSTED: "This coupon has no available uses remaining.",
+    COUPON_BUDGET_EXHAUSTED: "This campaign has no remaining discount budget.",
+    COUPON_CUSTOMER_LIMIT:
+      "You have reached this coupon’s customer limit. Check your dashboard for an existing claim.",
+    COUPON_FIRST_PURCHASE_ONLY: "This coupon is limited to first-time customers.",
+    COUPON_CUSTOMER_NOT_ELIGIBLE: "This coupon is restricted to authorized customers.",
+    COUPON_CHANGED: "The coupon terms changed. Remove it and apply it again before continuing.",
+    COUPON_PERIOD_NOT_ELIGIBLE:
+      "This coupon applies to a different weekly period. Use a new coupon for this week.",
+    COUPON_CONFLICTING_PROMOTION:
+      "This billing obligation already has a promotion. Review the existing invoice.",
+    COUPON_AFFILIATE_MUTUALLY_EXCLUSIVE: "A new affiliate code cannot be combined with a coupon.",
+    COUPON_AFFILIATE_POLICY_REQUIRED:
+      "Discounted payments with an existing affiliate referral require an approved commission policy.",
+    COUPON_FREE_GRANT_NOT_APPROVED: "This zero-payment promotion has not been authorized.",
+    COUPON_RESERVATION_RELEASED:
+      "This reservation expired. Apply the coupon to a new eligible purchase.",
+    COUPON_ORIGINAL_PRICE_CHANGED:
+      "This retry belongs to an earlier price. Review the original subscription in your dashboard before continuing.",
+    RATE_LIMITED: "Too many coupon attempts. Wait a minute and try again.",
+  };
+  if (e instanceof ApiClientError && e.code && messages[e.code]) return messages[e.code]!;
+  return e instanceof Error
+    ? (messages[e.message] ?? e.message)
+    : "Billing is unavailable. Please retry.";
 }
 export function safeInvoiceLink(value: string | null): string | null {
   if (!value) return null;

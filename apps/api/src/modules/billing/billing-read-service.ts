@@ -11,8 +11,10 @@ export class BillingReadService {
       week = this.billing.calendar.weekStart(at);
     const windowStart = new Date(week.getTime() + 5 * 86400000),
       windowEnd = new Date(week.getTime() + 7 * 86400000);
-    const ids = await this.database.query<{ id: string; account_size: string } & QueryResultRow>(
-      "SELECT id,account_size FROM weekly_subscriptions WHERE user_id=$1 ORDER BY created_at DESC,id LIMIT 101 OFFSET $2",
+    const ids = await this.database.query<
+      { id: string; account_size: string; product_id: string } & QueryResultRow
+    >(
+      "SELECT s.id,s.account_size,c.challenge_product_id product_id FROM weekly_subscriptions s JOIN challenge_checkouts c ON c.id=s.initial_checkout_id WHERE s.user_id=$1 ORDER BY s.created_at DESC,s.id LIMIT 101 OFFSET $2",
       [userId, page * 100],
     );
     const subscriptions = await Promise.all(
@@ -26,6 +28,7 @@ export class BillingReadService {
               : null;
         return {
           accountSize: s.account_size,
+          productId: s.product_id,
           ...eligibility,
           nextRenewalDeadline: deadline,
           nextPaymentWindow: deadline

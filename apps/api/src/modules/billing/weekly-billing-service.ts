@@ -1,3 +1,5 @@
+import { CouponService } from "../coupons/coupon-service.js";
+import { challengeCreationTransactionForDatabaseTransaction } from "../challenges/infrastructure/index.js";
 import { randomUUID } from "node:crypto";
 import {
   lockBillingSubscription,
@@ -25,8 +27,11 @@ import {
 interface Obligation extends QueryResultRow {
   id: string;
   subscription_id: string;
+  idempotency_key: string;
   purpose: string;
   amount: string;
+  base_amount: string | null;
+  discount_amount: string;
   commission_basis: string;
   period_start: Date;
   period_end: Date;
@@ -82,8 +87,11 @@ export class WeeklyBillingService {
     userId: string;
     productId: string;
     affiliateCode?: string;
+    couponCode?: string;
+    couponVersion?: string;
     idempotencyKey: string;
   }) {
+    if (input.couponCode !== undefined) return this.couponPurchase(input);
     const now = this.calendar.now();
     this.calendar.assertPaymentWindow(now);
     const selected = await this.database.query<
@@ -148,14 +156,258 @@ export class WeeklyBillingService {
     });
   }
 
+  async previewCoupon(input: {
+    userId: string;
+    productId: string;
+    purpose: string;
+    couponCode: string;
+    subscriptionId?: string | undefined;
+  }) {
+    const at = this.calendar.now();
+    this.calendar.assertPaymentWindow(at);
+    return this.transaction(async (tx) => {
+      let amount: string;
+      if (input.subscriptionId) {
+        const owned = await this.ownedSubscription(tx, input.subscriptionId, input.userId);
+        const product = (
+          await tx.query<{ challenge_product_id: string }>(
+            "SELECT challenge_product_id FROM challenge_checkouts WHERE id=$1",
+            [owned.initial_checkout_id],
+          )
+        ).rows[0];
+        if (product?.challenge_product_id !== input.productId)
+          throw new Error("COUPON_PRODUCT_NOT_ELIGIBLE");
+        amount = input.purpose === "FUNDED_UNLOCK" ? owned.unlock_fee : owned.weekly_fee;
+      } else {
+        if (input.purpose !== "SUBSCRIPTION_PURCHASE") throw new Error("SUBSCRIPTION_NOT_FOUND");
+        await tx.query("SELECT id FROM users WHERE id=$1 FOR UPDATE", [input.userId]);
+        const product = (
+          await tx.query<{ base_price: string }>(
+            "SELECT base_price FROM challenge_products WHERE id=$1 AND status='ACTIVE' AND billing_kind='WEEKLY'",
+            [input.productId],
+          )
+        ).rows[0];
+        if (!product) throw new Error("WEEKLY_PRODUCT_NOT_SALEABLE");
+        amount = product.base_price;
+      }
+      const result = await new CouponService(this.database).eligible(tx, {
+        ...input,
+        at,
+        periodStart: this.calendar.upcomingPeriod(at).start,
+        baseAmount: amount,
+      });
+      return {
+        couponCode: result.campaign.code_display,
+        campaignName: result.campaign.campaign_name,
+        description: result.campaign.description,
+        couponVersion: result.campaign.version,
+        ...result.pricing,
+        free: result.pricing.finalAmount === "0.00000000",
+      };
+    });
+  }
+
+  private async couponPurchase(input: {
+    userId: string;
+    productId: string;
+    affiliateCode?: string;
+    couponCode?: string;
+    couponVersion?: string;
+    idempotencyKey: string;
+  }) {
+    if (input.affiliateCode !== undefined) throw new Error("COUPON_AFFILIATE_MUTUALLY_EXCLUSIVE");
+    return this.transaction(async (tx) => {
+      await tx.query("SELECT id FROM users WHERE id=$1 FOR UPDATE", [input.userId]);
+      const key = `${input.userId}:purchase:${input.idempotencyKey}`;
+      const prior = (
+        await tx.query<Obligation & { challenge_product_id: string; code_normalized: string }>(
+          `SELECT o.*,c.challenge_product_id,r.coupon_snapshot->>'code_normalized' code_normalized FROM billing_obligations o JOIN weekly_subscriptions s ON s.id=o.subscription_id JOIN challenge_checkouts c ON c.id=s.initial_checkout_id LEFT JOIN coupon_reservations r ON r.obligation_id=o.id WHERE o.idempotency_key=$1`,
+          [key],
+        )
+      ).rows[0];
+      if (prior) {
+        if (
+          prior.challenge_product_id !== input.productId ||
+          prior.code_normalized !== input.couponCode?.trim().toUpperCase()
+        )
+          throw new Error("IDEMPOTENCY_CONFLICT");
+        return this.paymentObligation(tx, prior.subscription_id, "SUBSCRIPTION_PURCHASE");
+      }
+      const now = this.calendar.now();
+      this.calendar.assertPaymentWindow(now);
+      const product = (
+        await tx.query<{ account_size: string; base_price: string; model_code: string }>(
+          `SELECT p.account_size,p.base_price,m.model_code FROM challenge_products p JOIN challenge_models m ON m.id=p.model_id WHERE p.id=$1 AND p.status='ACTIVE' AND m.status='ACTIVE' AND p.billing_kind='WEEKLY' AND p.challenge_type='ONE_STEP' FOR SHARE OF p,m`,
+          [input.productId],
+        )
+      ).rows[0];
+      if (!product) throw new Error("WEEKLY_PRODUCT_NOT_SALEABLE");
+      const price = weeklyProduct(product.account_size, product.model_code);
+      if (price.weeklyFee !== product.base_price) throw new Error("WEEKLY_PRODUCT_PRICE_CONFLICT");
+      const context = challengeCreationTransactionForDatabaseTransaction(tx);
+      const checkout = await this.orders.execute(
+        {
+          userId: input.userId as UserId,
+          challengeProductId: input.productId as ChallengeProductId,
+          quantity: 1,
+          idempotencyKey: input.idempotencyKey,
+        },
+        context,
+      );
+      // A normal checkout may have committed before subscription registration crashed.
+      // Its key cannot be repurposed to rewrite the original commercial snapshot.
+      const freshCheckout = await tx.query(
+        "SELECT id FROM challenge_checkouts WHERE id=$1 AND xmin::text::bigint=(txid_current() % 4294967296)",
+        [checkout.checkoutId],
+      );
+      if (freshCheckout.rowCount !== 1) throw new Error("IDEMPOTENCY_CONFLICT");
+      const existing = (
+        await tx.query("SELECT id FROM weekly_subscriptions WHERE initial_checkout_id=$1", [
+          checkout.checkoutId,
+        ])
+      ).rowCount;
+      if (existing) throw new Error("IDEMPOTENCY_CONFLICT");
+      const id = randomUUID(),
+        period = this.calendar.upcomingPeriod(now);
+      await tx.query(
+        `INSERT INTO weekly_subscriptions(id,user_id,initial_checkout_id,account_size,weekly_fee,unlock_fee,renewal_anchor,billing_state,created_at,updated_at) VALUES($1,$2,$3,$4,$5,$6,$7,'PENDING',$8,$8)`,
+        [
+          id,
+          input.userId,
+          checkout.checkoutId,
+          price.accountSize,
+          price.weeklyFee,
+          price.unlockFee,
+          period.start,
+          now,
+        ],
+      );
+      await this.insertObligation(
+        tx,
+        id,
+        "SUBSCRIPTION_PURCHASE",
+        period.start,
+        price.weeklyFee,
+        price.weeklyFee,
+        null,
+        key,
+        now,
+        null,
+      );
+      const obligation = (
+        await tx.query<Obligation>("SELECT * FROM billing_obligations WHERE subscription_id=$1", [
+          id,
+        ])
+      ).rows[0]!;
+      const promotion = await new CouponService(this.database).reserve(tx, {
+        userId: input.userId,
+        productId: input.productId,
+        purpose: "SUBSCRIPTION_PURCHASE",
+        couponCode: input.couponCode!,
+        baseAmount: price.weeklyFee,
+        at: now,
+        periodStart: period.start,
+        subscriptionId: id,
+        obligationId: obligation.id,
+        ...(input.couponVersion === undefined ? {} : { expectedVersion: input.couponVersion }),
+      });
+      // Same transaction as creation: the original catalog fee remains in base columns and product snapshot.
+      await tx.query(
+        "UPDATE challenge_checkouts SET unit_discount_amount=$2,unit_final_amount=$3,total_discount_amount=$2,total_final_amount=$3,code_application_type='COUPON' WHERE id=$1",
+        [checkout.checkoutId, promotion.pricing.discountAmount, promotion.pricing.finalAmount],
+      );
+      await tx.query(
+        "UPDATE challenge_orders SET discount_amount=$2,final_amount=$3,code_application_type='COUPON' WHERE checkout_id=$1",
+        [checkout.checkoutId, promotion.pricing.discountAmount, promotion.pricing.finalAmount],
+      );
+      if (promotion.pricing.finalAmount === "0.00000000")
+        await this.grantPromotion(tx, id, obligation, promotion, now);
+      return this.paymentObligation(tx, id, "SUBSCRIPTION_PURCHASE");
+    });
+  }
+
+  private async grantPromotion(
+    tx: DatabaseTransaction,
+    subscriptionId: string,
+    o: Obligation,
+    promotion: Awaited<ReturnType<CouponService["reserve"]>>,
+    at: Date,
+  ) {
+    const s = (
+      await tx.query<SubscriptionAuthority>("SELECT * FROM weekly_subscriptions WHERE id=$1", [
+        subscriptionId,
+      ])
+    ).rows[0]!;
+    this.calendar.assertPaymentWindow();
+    if (this.calendar.now() >= o.deadline) throw new Error("BILLING_OBLIGATION_NOT_PAYABLE");
+    const grantId = randomUUID();
+    await tx.query(
+      `INSERT INTO coupon_grants(id,reservation_id,obligation_id,subscription_id,user_id,idempotency_key,consideration,coupon_snapshot,created_at) VALUES($1,$2,$3,$4,$5,$6,0,$7::jsonb,$8)`,
+      [
+        grantId,
+        promotion.reservationId,
+        o.id,
+        s.id,
+        s.user_id,
+        o.idempotency_key,
+        JSON.stringify(promotion.snapshot),
+        at,
+      ],
+    );
+    if (o.purpose === "SUBSCRIPTION_PURCHASE") {
+      const challenge = await this.orders.fulfillPromotion(
+        challengeCreationTransactionForDatabaseTransaction(tx),
+        grantId,
+      );
+      await tx.query("UPDATE weekly_subscriptions SET evaluation_challenge_id=$2 WHERE id=$1", [
+        s.id,
+        challenge.challengeId,
+      ]);
+    }
+    await tx.query(
+      `INSERT INTO billing_periods(id,subscription_id,obligation_id,grant_id,period_start,period_end,created_at) VALUES($1,$2,$3,$4,$5,$6,$7)`,
+      [randomUUID(), s.id, o.id, grantId, o.period_start, o.period_end, at],
+    );
+    await new CouponService(this.database).commit(tx, o.id, at, { grantId });
+    await tx.query(
+      "UPDATE billing_obligations SET state='PROMOTED',updated_at=$2,version=version+1 WHERE id=$1",
+      [o.id, at],
+    );
+    if (o.purpose === "FUNDED_UNLOCK")
+      await tx.query(
+        "UPDATE billing_obligations SET state='WAIVED',updated_at=$3,version=version+1 WHERE subscription_id=$1 AND id<>$2 AND state='DUE' AND period_start<=$4",
+        [s.id, o.id, at, o.period_start],
+      );
+    await tx.query(
+      "UPDATE weekly_subscriptions SET paid_through=GREATEST(paid_through,$2),billing_state='PAID',updated_at=$3,version=version+1 WHERE id=$1",
+      [s.id, o.period_end, at],
+    );
+    await tx.query(
+      `INSERT INTO outbox_messages(id,event_type,aggregate_type,aggregate_id,payload,created_at,available_at) VALUES($1,'WeeklyPromotionGranted','Subscription',$2,$3::jsonb,$4,$4)`,
+      [
+        randomUUID(),
+        s.id,
+        JSON.stringify({
+          grantId,
+          subscriptionId: s.id,
+          purpose: o.purpose,
+          consideration: "0.00000000",
+          activationAt: o.period_start.toISOString(),
+        }),
+        at,
+      ],
+    );
+  }
+
   async createPaymentObligation(input: {
     userId: string;
     subscriptionId: string;
     purpose: "SUBSCRIPTION_RENEWAL" | "FUNDED_UNLOCK";
+    couponCode?: string;
+    couponVersion?: string;
     idempotencyKey: string;
   }) {
     const now = this.calendar.now();
-    this.calendar.assertPaymentWindow(now);
     return this.transaction(async (tx) => {
       const s = await this.ownedSubscription(tx, input.subscriptionId, input.userId);
       if (s.user_id !== input.userId) throw new Error("SUBSCRIPTION_NOT_FOUND");
@@ -167,8 +419,17 @@ export class WeeklyBillingService {
       );
       if (prior.rows[0]) {
         if (prior.rows[0].subscription_id !== s.id) throw new Error("IDEMPOTENCY_CONFLICT");
+        const promotion = (
+          await tx.query<{ code: string }>(
+            "SELECT coupon_snapshot->>'code_normalized' code FROM coupon_reservations WHERE obligation_id=$1",
+            [prior.rows[0].id],
+          )
+        ).rows[0];
+        if ((promotion?.code ?? null) !== (input.couponCode?.trim().toUpperCase() ?? null))
+          throw new Error("IDEMPOTENCY_CONFLICT");
         return this.paymentObligation(tx, s.id, input.purpose, prior.rows[0].period_start);
       }
+      this.calendar.assertPaymentWindow();
       const paid = await tx.query(
         "SELECT id FROM billing_periods WHERE subscription_id=$1 AND period_start=$2",
         [s.id, upcoming.start],
@@ -201,6 +462,45 @@ export class WeeklyBillingService {
         now,
         input.purpose === "FUNDED_UNLOCK" ? s.paid_through : null,
       );
+      const obligation = (
+        await tx.query<Obligation>(
+          "SELECT * FROM billing_obligations WHERE subscription_id=$1 AND purpose=$2 AND period_start=$3 FOR UPDATE",
+          [s.id, input.purpose, upcoming.start],
+        )
+      ).rows[0]!;
+      if (input.couponCode !== undefined) {
+        const product = (
+          await tx.query<{ challenge_product_id: string }>(
+            "SELECT challenge_product_id FROM challenge_checkouts WHERE id=$1",
+            [s.initial_checkout_id],
+          )
+        ).rows[0]!;
+        const priorReservation = (
+          await tx.query<{ id: string }>(
+            "SELECT id FROM coupon_reservations WHERE obligation_id=$1",
+            [obligation.id],
+          )
+        ).rows[0];
+        if (priorReservation) throw new Error("COUPON_CONFLICTING_PROMOTION");
+        if (
+          obligation.idempotency_key !== `${input.userId}:${input.purpose}:${input.idempotencyKey}`
+        )
+          throw new Error("IDEMPOTENCY_CONFLICT");
+        const promotion = await new CouponService(this.database).reserve(tx, {
+          userId: input.userId,
+          productId: product.challenge_product_id,
+          purpose: input.purpose,
+          couponCode: input.couponCode,
+          baseAmount: obligation.amount,
+          at: now,
+          periodStart: upcoming.start,
+          subscriptionId: s.id,
+          obligationId: obligation.id,
+          ...(input.couponVersion === undefined ? {} : { expectedVersion: input.couponVersion }),
+        });
+        if (promotion.pricing.finalAmount === "0.00000000")
+          await this.grantPromotion(tx, s.id, obligation, promotion, now);
+      }
       return this.paymentObligation(tx, s.id, input.purpose, upcoming.start);
     });
   }
@@ -251,6 +551,15 @@ export class WeeklyBillingService {
       obligationId: o.id,
       purpose: o.purpose,
       amount: o.amount,
+      baseAmount: o.base_amount ?? o.amount,
+      discountAmount: o.discount_amount,
+      evaluationChallengeId:
+        (
+          await tx.query<{ evaluation_challenge_id: string | null }>(
+            "SELECT evaluation_challenge_id FROM weekly_subscriptions WHERE id=$1",
+            [subscription],
+          )
+        ).rows[0]?.evaluation_challenge_id ?? null,
       currency: "USD",
       periodStart: o.period_start.toISOString(),
       periodEnd: o.period_end.toISOString(),
@@ -260,7 +569,6 @@ export class WeeklyBillingService {
   }
 
   async reservePayment(input: { userId: string; obligationId: string; idempotencyKey: string }) {
-    const now = this.calendar.now();
     return this.transaction(async (tx) => {
       let o = (
         await tx.query<Obligation>("SELECT * FROM billing_obligations WHERE id=$1", [
@@ -281,6 +589,28 @@ export class WeeklyBillingService {
         ])
       ).rows[0];
       if (!o) throw new Error("BILLING_OBLIGATION_NOT_FOUND");
+      if (decimalFromString(o.amount).lte(0))
+        throw new Error("COUPON_ZERO_CONSIDERATION_NOT_PAYABLE");
+      const reservation = (
+        await tx.query<{ coupon_id: string; state: string }>(
+          "SELECT coupon_id,state FROM coupon_reservations WHERE obligation_id=$1",
+          [o.id],
+        )
+      ).rows[0];
+      if (reservation) {
+        await tx.query("SELECT id FROM coupons WHERE id=$1 FOR UPDATE", [reservation.coupon_id]);
+        const current = (
+          await tx.query<{ state: string }>(
+            "SELECT state FROM coupon_reservations WHERE obligation_id=$1",
+            [o.id],
+          )
+        ).rows[0]!;
+        if (current.state !== "HELD" && o.state !== "SETTLED")
+          throw new Error("COUPON_RESERVATION_RELEASED");
+        await new CouponService(this.database).assertAffiliatePolicy(tx, input.userId);
+      }
+      if (decimalFromString(o.amount).lte(0))
+        throw new Error("COUPON_ZERO_CONSIDERATION_NOT_PAYABLE");
       const existing = (
         await tx.query<{ id: string; public_payment_id: string } & QueryResultRow>(
           "SELECT id,public_payment_id FROM payments WHERE billing_obligation_id=$1",
@@ -288,6 +618,7 @@ export class WeeklyBillingService {
         )
       ).rows[0];
       if (existing) return { ...existing, created: false };
+      const now = this.calendar.now();
       this.calendar.assertPaymentWindow(now);
       if (
         now >= o.deadline ||
@@ -428,6 +759,11 @@ export class WeeklyBillingService {
       );
       return true;
     }
+    await new CouponService(this.database).commit(tx, row.id, at, { paymentId });
+    const discounted =
+      (await tx.query("SELECT id FROM coupon_reservations WHERE obligation_id=$1", [row.id]))
+        .rowCount !== 0;
+    if (discounted) await new CouponService(this.database).assertAffiliatePolicy(tx, s.user_id);
     // Customer lock acquired before payment lock. Classification includes historical confirmed purchases.
     await tx.query(
       `INSERT INTO affiliate_customer_links(user_id,qualifying_purchase_count,updated_at) SELECT $1,COUNT(*),$2 FROM payments WHERE user_id=$1 AND purpose='CHALLENGE_PURCHASE' AND status='CONFIRMED' ON CONFLICT(user_id) DO NOTHING`,
@@ -667,6 +1003,9 @@ export class WeeklyBillingService {
       );
     }
     s.billing_state = state;
+  }
+  async recoverCouponReservations() {
+    await new CouponService(this.database).recover(this.calendar.now());
   }
   async expireDueSubscriptions() {
     await recordWorkerHeartbeat(this.database, "WEEKLY_BILLING_RECONCILIATION", "PROCESSING");

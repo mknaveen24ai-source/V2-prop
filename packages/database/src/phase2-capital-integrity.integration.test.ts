@@ -343,7 +343,7 @@ describe("Phase 2 database capital evidence", () => {
       expect(
         (await client.query("SELECT count(*)::int AS n FROM drizzle.__drizzle_migrations", []))
           .rows[0]!["n"],
-      ).toBe(42);
+      ).toBe(43);
       await applyMigrations({ database: client.db, migrationsFolder });
       expect(await immutable()).toEqual(before);
       expect(

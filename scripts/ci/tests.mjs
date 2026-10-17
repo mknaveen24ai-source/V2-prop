@@ -21,9 +21,15 @@ export const suites = {
   contracts: { dir: "packages/contracts", count: 21 },
   "news-recovery-integration": { dir: ".", count: 26, integration: true },
   "database-integration": { dir: "packages/database", count: 303, integration: true },
-  "api-integration": { dir: "apps/api", count: 477, integration: true, shards: 2 },
+  "api-integration": { dir: "apps/api", count: 480, integration: true, shards: 2 },
   "engine-integration": { dir: "apps/engine", count: 301, integration: true },
   "worker-integration": { dir: "apps/worker", count: 14, integration: true },
+  "qualification-integration": {
+    dir: ".",
+    count: 37,
+    integration: true,
+    script: "test:qualification:integration",
+  },
 };
 
 export const groups = {
@@ -49,6 +55,7 @@ export const groups = {
     ["news-recovery-integration", 1],
   ],
   "worker-integration": [["worker-integration", 1]],
+  "qualification-integration": [["qualification-integration", 1]],
 };
 
 const readJson = (path) => JSON.parse(readFileSync(path, "utf8"));
@@ -72,7 +79,7 @@ function command(name) {
   if (name === "boundaries") return "vitest run tests/boundaries";
   const suite = suites[name];
   const script = readJson(resolve(root, suite.dir, "package.json")).scripts[
-    suite.integration ? "test:integration" : "test"
+    suite.script ?? (suite.integration ? "test:integration" : "test")
   ];
   assert.match(script, /^vitest run(?: |$)/, `Unsupported test script: ${name}`);
   return script;
@@ -96,6 +103,27 @@ function normalize(path) {
 function unique(values, label) {
   assert.equal(new Set(values).size, values.length, `Duplicate ${label}`);
   return [...values].sort();
+}
+
+export function discoverApplicationTests() {
+  const result = spawnSync(
+    "git",
+    ["ls-files", "--cached", "--others", "--exclude-standard", "--", "apps", "packages", "tests"],
+    { cwd: root, encoding: "utf8" },
+  );
+  assert.equal(result.status, 0, result.stderr);
+  return unique(
+    result.stdout.split("\n").filter((file) => /\.(test|spec)\.[cm]?[jt]sx?$/.test(file)),
+    "application tests",
+  );
+}
+
+export function checkFileCoverage(inventories, discovered) {
+  assert.deepEqual(
+    unique(inventories.flat(), "cross-suite file execution"),
+    unique(discovered, "discovered application tests"),
+    "Incomplete application test discovery",
+  );
 }
 
 export function checkReport(record, report) {
@@ -220,11 +248,13 @@ export function aggregate(directory, expectedIdentity = identity(), publish = tr
     "Missing/duplicate/unexpected report",
   );
   const result = { ...expectedIdentity, units: 0, integration: 0, suites: {}, shards: {} };
+  const inventories = [];
   for (const [name, suite] of Object.entries(suites)) {
     const selected = records
       .filter((record) => record.name === name)
       .sort((a, b) => a.shard - b.shard);
     const full = selected[0].full;
+    inventories.push(full);
     const union = [];
     let count = 0;
     for (const record of selected) {
@@ -253,8 +283,9 @@ export function aggregate(directory, expectedIdentity = identity(), publish = tr
     result.suites[name] = count;
     result[suite.integration ? "integration" : "units"] += count;
   }
+  checkFileCoverage(inventories, discoverApplicationTests());
   assert.equal(result.units, 2183);
-  assert.equal(result.integration, 1121);
+  assert.equal(result.integration, 1161);
   writeJson(resolve(directory, "summary.json"), result);
   const summary = `Verified ${result.units}/${result.units} units and ${result.integration}/${result.integration} integration tests. All shard files are present exactly once.\n\n${Object.entries(
     result.shards,
@@ -262,7 +293,7 @@ export function aggregate(directory, expectedIdentity = identity(), publish = tr
     .map(([key, value]) => `- ${key}: ${value.passed} passed (${value.files} files)`)
     .join(
       "\n",
-    )}\n\nBaseline coverage retained; this does not remediate the three integration suites omitted by historical F09.\n`;
+    )}\n\nAll application test files, including the three restored F09 suites, are selected exactly once.\n`;
   if (publish) {
     console.log(summary);
     if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, summary);

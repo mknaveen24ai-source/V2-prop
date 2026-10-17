@@ -415,6 +415,15 @@ export async function seedVerifiedCalendarFixture(
   at?: Date,
 ): Promise<void> {
   assertFactoryCreatedDatabase(database);
+  if (
+    (
+      await database.client.query<{ manual: boolean }>(
+        "SELECT to_regclass('public.manual_news_control') IS NOT NULL AS manual",
+        [],
+      )
+    ).rows[0]?.manual
+  )
+    return;
   const now =
     at ??
     (await database.client.query<{ at: Date }>("SELECT public.pipzora_risk_now() AS at", []))
@@ -622,8 +631,16 @@ export async function resetDatabaseTables(database: IsolatedTestDatabase): Promi
       },
     };
     await verifyCurrentDatabase(executor, database.databaseName);
+    const manualTables = (
+      await client.query<{ present: boolean }>(
+        "SELECT to_regclass('public.manual_news_weeks') IS NOT NULL AS present",
+      )
+    ).rows[0]?.present
+      ? "manual_news_audit,manual_news_publications,manual_news_weeks,"
+      : "";
     await client.query(
       `TRUNCATE TABLE
+         ${manualTables}
          funded_news_attempts,
          funded_news_intents,
          funded_news_restrictions,

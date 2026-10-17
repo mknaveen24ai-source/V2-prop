@@ -1,5 +1,9 @@
 # Changelog and migration history
 
+## 2026-10-17 — MANUAL-NEWS-001, local implementation for independent review
+
+Added Admin-controlled weekly UTC news publication, versioned drafts, exact-window confirmation, scoped Admin reauthentication and immutable audit/history. Forward migration 0044 switches funded admission and recovery to manual authority while preserving RC1 already-due obligations and historical external records. Missing publication permits otherwise eligible funded trading without missing-week alerts. Worker polling is retired; existing genuine-price close/settlement, static principal and unrelated financial rules are preserved. See [manual calendar operations](../04-backend/manual-news-calendar.md). Implementation remains unstaged and uncommitted in the isolated task worktree; independent review and production gates are separate.
+
 ## 2026-10-13 — P0-RISK-002D local implementation for Antigravity review
 
 Implemented terminal account-first finalization locks, migration 0036 account-day fencing/captures/quotes, nullable legacy equity and explicit provenance, exact 00:00 UTC balance authority through a separately witnessed committed freeze, challenge/funded rollover and chronological restart recovery. Engine READY now requires continuous verified history and current OPEN physical day authority; competition risk policy stays independent. Capital-risk policy uncertainty and unrecoverable historical/equity evidence remain durably contained. Restricted terminal liquidation remains available without reopening trading.

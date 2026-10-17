@@ -1,9 +1,17 @@
 import { BadRequestException, Injectable, type PipeTransform } from "@nestjs/common";
-import type { ZodType } from "zod";
 
 @Injectable()
 export class ZodValidationPipe<Output> implements PipeTransform<unknown, Output> {
-  constructor(private readonly schema: ZodType<Output>) {}
+  constructor(
+    private readonly schema: {
+      safeParse(value: unknown):
+        | { success: true; data: Output }
+        | {
+            success: false;
+            error: { issues: readonly { path: readonly PropertyKey[]; code: string }[] };
+          };
+    },
+  ) {}
 
   transform(value: unknown): Output {
     const result = this.schema.safeParse(value);

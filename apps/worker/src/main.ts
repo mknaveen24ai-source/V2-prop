@@ -1,12 +1,6 @@
 import { FridaySessionWorker } from "./friday-session-worker.js";
 import { loadWorkerConfig } from "@propfirm/config/server";
 import { OperationalReporter, createDatabaseClient } from "@propfirm/database";
-import {
-  ConfiguredForexFactoryJsonProvider,
-  EconomicCalendarIngestion,
-  EconomicCalendarScheduler,
-  PostgresEconomicCalendarPersistence,
-} from "./economic-calendar/index.js";
 import { HttpCompetitionRewardApiClient } from "./competition-reward-api.client.js";
 import { CompetitionWorker } from "./competition-worker.js";
 import { FundedInactivityWorker } from "./funded-inactivity.js";
@@ -22,18 +16,7 @@ const database = createDatabaseClient({
 });
 const operationalReporter = new OperationalReporter(database, "worker");
 operationalReporter.start();
-const feedUrl = process.env["FOREX_FACTORY_FEED_URL"];
-const scheduler =
-  feedUrl === undefined
-    ? null
-    : new EconomicCalendarScheduler(
-        new EconomicCalendarIngestion(
-          new ConfiguredForexFactoryJsonProvider(feedUrl),
-          new PostgresEconomicCalendarPersistence(database),
-        ),
-        15 * 60 * 1_000,
-      );
-scheduler?.start();
+// MANUAL-NEWS-001: calendar publication belongs exclusively to Admin.
 const fundedInactivity = new FundedInactivityWorker(database);
 fundedInactivity.start();
 const competitions = new CompetitionWorker(
@@ -69,7 +52,6 @@ fridaySessions.start();
 const keepAlive = setInterval(() => undefined, 60_000);
 
 function shutdown(): void {
-  scheduler?.stop();
   fundedInactivity.stop();
   competitions.stop();
   authEmail.stop();

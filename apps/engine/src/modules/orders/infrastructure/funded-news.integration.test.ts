@@ -11,6 +11,8 @@ import {
   authorizeDestructiveTestDatabase,
   createIsolatedTestDatabase,
   resetDatabaseTables,
+  seedManualNewsAdmin,
+  publishManualNewsFixture,
   setDatabaseRiskClock,
   seedWeeklyTradingFixture,
   promoteWeeklyTradingFixtureToFunded,
@@ -39,7 +41,11 @@ const folder = fileURLToPath(
   new URL("../../../../../../packages/database/src/migrations", import.meta.url),
 );
 describe("funded news Engine and PostgreSQL execution", () => {
-  let db: IsolatedTestDatabase, account: string, at: Date, orders: PostgresOrderPersistence;
+  let db: IsolatedTestDatabase,
+    admin: string,
+    account: string,
+    at: Date,
+    orders: PostgresOrderPersistence;
   beforeAll(async () => {
     db = await createIsolatedTestDatabase({
       authorization: authorizeDestructiveTestDatabase(loadDatabaseToolingConfig()),
@@ -56,16 +62,10 @@ describe("funded news Engine and PostgreSQL execution", () => {
     at = now;
     await setDatabaseRiskClock(db, at);
   }
-  async function calendar() {
-    await db.client.query(
-      `INSERT INTO calendar_authority(provider,verified,last_verified_at,coverage_from,coverage_until) VALUES('FOREX_FACTORY',true,$1,$1::timestamptz-interval '1 day',$1::timestamptz+interval '7 days') ON CONFLICT(provider) DO UPDATE SET verified=true,last_verified_at=$1`,
-      [at],
-    );
-  }
   beforeEach(async () => {
     await resetDatabaseTables(db);
     await clock(BEFORE);
-    await calendar();
+    admin = await seedManualNewsAdmin(db);
     account = randomUUID();
     const user = randomUUID();
     await db.client.query(
@@ -143,21 +143,18 @@ describe("funded news Engine and PostgreSQL execution", () => {
     };
   }
   async function event() {
-    const id = randomUUID();
-    await db.client.query(
-      `INSERT INTO economic_events(id,provider,provider_event_id,title,currency,impact,scheduled_at,status,source_payload_hash,created_at,updated_at) VALUES($1::uuid,'FOREX_FACTORY',$1::text,'JPY speech globally restricts EURUSD','JPY','HIGH',$2,'SCHEDULED',$1::text,$3,$3)`,
-      [id, new Date(START.getTime() + 180000), at],
-    );
-    const run = randomUUID();
-    await db.client.query(
-      "INSERT INTO calendar_sync_runs(id,provider,started_at,finished_at,verified,evidence) VALUES($1,'FOREX_FACTORY',$2,$2,true,'{}')",
-      [run, at],
-    );
-    await db.client.query(
-      `INSERT INTO economic_event_revisions(id,event_id,source_payload_hash,scheduled_at,window_start,window_end,discovered_at,status,publication_run_id,evidence) SELECT gen_random_uuid(),id,source_payload_hash,scheduled_at,scheduled_at-interval '3 minutes',scheduled_at+interval '3 minutes',$2,status,$3,'{}' FROM economic_events WHERE id=$1`,
-      [id, at, run],
-    );
+    await publishManualNewsFixture(db, admin, [
+      {
+        id: randomUUID(),
+        title: "JPY speech globally restricts EURUSD",
+        currency: "JPY",
+        impact: "HIGH",
+        scheduledAt: "2026-10-14T12:03:00.000Z",
+        status: "SCHEDULED",
+      },
+    ]);
   }
+
   async function runtime(lostResponse = false) {
     const provider = new MockMarketDataProvider(),
       clockSource = { now: () => at };

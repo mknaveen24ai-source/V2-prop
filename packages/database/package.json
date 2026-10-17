@@ -28,7 +28,8 @@
   },
   "dependencies": {
     "drizzle-orm": "^0.45.2",
-    "pg": "^8.23.0"
+    "pg": "^8.23.0",
+    "@propfirm/contracts": "workspace:*"
   },
   "devDependencies": {
     "@propfirm/config": "workspace:*",

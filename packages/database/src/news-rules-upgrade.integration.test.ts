@@ -74,7 +74,7 @@ describe("NEWS-RULES-001 populated 0042 upgrade", () => {
       expect(
         (await db.client.query("SELECT count(*)::int AS n FROM drizzle.__drizzle_migrations", []))
           .rows[0]?.["n"],
-      ).toBe(44);
+      ).toBe(45);
       expect(
         (await db.client.query("SELECT * FROM economic_event_revisions", [])).rows,
       ).toHaveLength(1);

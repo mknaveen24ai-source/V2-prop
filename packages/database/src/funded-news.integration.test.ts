@@ -4,7 +4,7 @@ import { beforeAll, beforeEach, afterAll, describe, it, expect } from "vitest";
 import { loadDatabaseToolingConfig } from "@propfirm/config/database-tooling";
 import {
   authorizeDestructiveTestDatabase,
-  createIsolatedTestDatabase,
+  createHistoricalNewsTestDatabase,
   resetDatabaseTables,
   setDatabaseRiskClock,
   type IsolatedTestDatabase,
@@ -19,13 +19,23 @@ const T = new Date("2026-10-14T12:03:00Z"),
   END = new Date("2026-10-14T12:06:00Z"),
   BEFORE = new Date(START.getTime() - 1);
 const folder = fileURLToPath(new URL("./migrations", import.meta.url));
-describe("NEWS-RULES-001 PostgreSQL authority and recovery", () => {
+describe("Historical 0043 Forex Factory PostgreSQL authority and recovery", () => {
   let db: IsolatedTestDatabase, funded: string, evaluation: string;
   beforeAll(async () => {
-    db = await createIsolatedTestDatabase({
+    db = await createHistoricalNewsTestDatabase({
       authorization: authorizeDestructiveTestDatabase(loadDatabaseToolingConfig()),
       migrationsFolder: folder,
     });
+    // Current planner calls are mapped to exact 0043 targeting semantics only
+    // inside this isolated historical fixture; no production fallback exists.
+    await db.client.query(
+      `CREATE FUNCTION public.funded_news_revision_position_due(position_id uuid,account_id uuid,revision_id uuid) RETURNS boolean LANGUAGE sql STABLE AS $$ SELECT public.funded_news_position_due(position_id,account_id,(SELECT window_end FROM public.economic_event_revisions WHERE id=revision_id)) $$`,
+      [],
+    );
+    await db.client.query(
+      `CREATE FUNCTION public.funded_news_order_due(order_id uuid,revision_id uuid) RETURNS boolean LANGUAGE sql STABLE AS $$ SELECT EXISTS(SELECT 1 FROM public.orders o JOIN public.economic_event_revisions r ON r.id=revision_id WHERE o.id=order_id AND o.status IN ('PENDING','ACCEPTED','TRIGGERED') AND o.created_at<r.window_end) $$`,
+      [],
+    );
   }, 30000);
   afterAll(async () => {
     if (db) {

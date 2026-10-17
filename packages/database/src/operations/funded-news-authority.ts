@@ -52,14 +52,14 @@ export async function planFundedNewsAccount(
     await tx.query(
       `INSERT INTO funded_news_intents(id,restriction_id,position_id,available_at)
       SELECT gen_random_uuid(),n.id,p.id,public.pipzora_risk_now() FROM funded_news_restrictions n JOIN economic_event_revisions r ON r.id=n.revision_id
-      JOIN positions p ON p.trading_account_id=n.trading_account_id AND public.funded_news_position_due(p.id,n.trading_account_id,r.window_end)
+      JOIN positions p ON p.trading_account_id=n.trading_account_id AND public.funded_news_revision_position_due(p.id,n.trading_account_id,r.id)
       WHERE n.trading_account_id=$1 AND n.state='LOCKED' ON CONFLICT(restriction_id,position_id) DO NOTHING`,
       [accountId],
     );
     await tx.query(
       `INSERT INTO funded_news_intents(id,restriction_id,order_id,available_at)
       SELECT gen_random_uuid(),n.id,o.id,public.pipzora_risk_now() FROM funded_news_restrictions n JOIN economic_event_revisions r ON r.id=n.revision_id
-      JOIN orders o ON o.trading_account_id=n.trading_account_id AND o.status IN ('PENDING','ACCEPTED','TRIGGERED') AND o.created_at<r.window_end
+      JOIN orders o ON o.trading_account_id=n.trading_account_id AND o.status IN ('PENDING','ACCEPTED','TRIGGERED') AND public.funded_news_order_due(o.id,r.id)
       WHERE n.trading_account_id=$1 AND n.state='LOCKED' ON CONFLICT(restriction_id,order_id) DO NOTHING`,
       [accountId],
     );

@@ -17,6 +17,15 @@ export class PostgresEconomicCalendarPersistence implements EconomicCalendarPers
     operation: (persistence: EconomicCalendarPersistence) => Promise<Result>,
   ): Promise<Result | null> {
     const outcome = await withTransaction(this.database.pool, async (transaction) => {
+      if (
+        (
+          await transaction.query<{ retired: boolean }>(
+            "SELECT to_regclass('public.manual_news_control') IS NOT NULL AS retired",
+            [],
+          )
+        ).rows[0]?.retired
+      )
+        throw new Error("NEWS_EXTERNAL_PROVIDER_RETIRED");
       const gate = await transaction.query<{ acquired: boolean }>(
         "SELECT pg_try_advisory_xact_lock(hashtext(current_database()),hashtext('economic-calendar-ingestion')) AS acquired",
         [],

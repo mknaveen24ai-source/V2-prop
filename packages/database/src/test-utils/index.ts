@@ -17,3 +17,5 @@ export type {
   IsolatedTestDatabaseOptions,
   ChallengeCheckoutFixtureInput,
 } from "./isolated-test-database.js";
+export { createHistoricalNewsTestDatabase } from "./historical-news-database.js";
+export { seedManualNewsAdmin, publishManualNewsFixture } from "./manual-news-fixture.js";

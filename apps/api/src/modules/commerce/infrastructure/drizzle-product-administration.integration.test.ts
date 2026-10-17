@@ -48,12 +48,14 @@ describe("Day 57 product and bundle administration against PostgreSQL", () => {
     }
   }, 30_000);
 
-  it("reads canonical models and publishes audited versioned rules without rewriting purchase snapshots", async () => {
+  it("publishes audited legacy rule versions without rewriting retired purchases or account snapshots", async () => {
     const before = await products.list();
     expect(before.models).toHaveLength(25);
     const current = before.models.find((model) => model.id === modelId);
     expect(current).toBeDefined();
+    expect(current!.status).toBe("RETIRED");
     expect(current!.products).toHaveLength(2);
+    expect(current!.products.every((product) => product.status === "RETIRED")).toBe(true);
     const firstPhase = current!.activeRule.phases[0];
     expect(firstPhase).toBeDefined();
     const originalRuleId = current!.activeRule.id;
@@ -210,14 +212,68 @@ describe("Day 57 product and bundle administration against PostgreSQL", () => {
       [modelId, originalRuleId],
     );
     expect(snapshots.rows[0]?.count).toBe(2);
+    const purchased = await database.client.query<{
+      order_snapshot: unknown;
+      phase_snapshot: unknown;
+      account_snapshot: unknown;
+      model_rule_version_id: string;
+      rule_snapshot_version: number;
+    }>(
+      `SELECT o.product_snapshot AS order_snapshot,p.rule_snapshot AS phase_snapshot,
+              t.rule_snapshot AS account_snapshot,c.model_rule_version_id,t.rule_snapshot_version
+         FROM challenge_orders o JOIN challenges c ON c.challenge_order_id=o.id
+         JOIN challenge_phases p ON p.challenge_id=c.id
+         JOIN challenge_phase_attempts a ON a.challenge_phase_id=p.id
+         JOIN trading_accounts t ON t.id=a.trading_account_id WHERE o.id=$1`,
+      [orderId],
+    );
+    expect(purchased.rows).toEqual([
+      {
+        order_snapshot: ruleSnapshot,
+        phase_snapshot: ruleSnapshot,
+        account_snapshot: ruleSnapshot,
+        model_rule_version_id: originalRuleId,
+        rule_snapshot_version: originalVersion,
+      },
+    ]);
   });
 
-  it("keeps the six current products fixed and historical models identifiable", async () => {
+  it("keeps five active weekly products fixed and six retired One-Step products identifiable", async () => {
     const models = (await products.list()).models;
     const current = models.filter((model) => model.status === "ACTIVE");
     expect(current).toHaveLength(1);
     expect(current[0]?.code).toBe("PIPZORA_ONE_STEP");
-    expect(current[0]?.products).toHaveLength(6);
+    expect(
+      current[0]?.products
+        .filter((product) => product.status === "ACTIVE")
+        .sort((a, b) => Number(a.accountSize) - Number(b.accountSize)),
+    ).toMatchObject([
+      { accountSize: "10000.00000000", basePrice: "9.00000000", productVersion: 3 },
+      { accountSize: "25000.00000000", basePrice: "19.00000000", productVersion: 3 },
+      { accountSize: "50000.00000000", basePrice: "29.00000000", productVersion: 3 },
+      { accountSize: "100000.00000000", basePrice: "49.00000000", productVersion: 3 },
+      { accountSize: "200000.00000000", basePrice: "99.00000000", productVersion: 3 },
+    ]);
+    const retired = current[0]!.products.filter((product) => product.status === "RETIRED");
+    expect(retired).toHaveLength(6);
+    expect(
+      retired.map((product) => product.accountSize).sort((a, b) => Number(a) - Number(b)),
+    ).toEqual([
+      "5000.00000000",
+      "10000.00000000",
+      "25000.00000000",
+      "50000.00000000",
+      "100000.00000000",
+      "200000.00000000",
+    ]);
+    expect(models.filter((model) => model.status === "RETIRED")).toHaveLength(24);
+    expect(current[0]!.activeRule).toMatchObject({
+      ruleVersion: 2,
+      dailyLossPercent: "2.00000000",
+      overallLossPercent: "4.00000000",
+      consistencyPercent: "35.00000000",
+      phases: [{ phaseNumber: 1, profitTargetPercent: "12.00000000" }],
+    });
     await expect(
       products.publish(
         current[0]!.id,

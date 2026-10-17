@@ -1,3 +1,4 @@
+import { advanceQualificationClock } from "./qualification-fixtures.js";
 import { queryBalanceFixture } from "../../packages/database/dist/test-utils/index.js";
 import "../../apps/api/node_modules/reflect-metadata/Reflect.js";
 import { randomUUID } from "node:crypto";
@@ -16,6 +17,7 @@ import {
   authorizeDestructiveTestDatabase,
   createIsolatedTestDatabase,
   insertChallengeCheckoutFixture,
+  setDatabaseRiskClock,
   type IsolatedTestDatabase,
 } from "../../packages/database/dist/test-utils/index.js";
 import type { JsonObject } from "../../packages/contracts/dist/api/index.js";
@@ -32,8 +34,6 @@ import { InternalChallengeCompletionController } from "../../apps/api/dist/modul
 import { DrizzleActiveChallengeRuleResolver } from "../../apps/api/dist/modules/commerce/infrastructure/drizzle-active-challenge-rule-resolver.js";
 import { DrizzleCommerceReadPersistence } from "../../apps/api/dist/modules/commerce/infrastructure/drizzle-commerce-read-persistence.js";
 import { DrizzleChallengeSettledExecutionMetrics } from "../../apps/engine/dist/modules/challenge-rules/infrastructure/drizzle-settled-execution-metrics.js";
-import { ApplyChallengeDailyRollover } from "../../apps/engine/dist/modules/risk/application/challenge-risk-use-cases.js";
-import { DrizzleChallengeRiskPersistence } from "../../apps/engine/dist/modules/risk/infrastructure/drizzle-challenge-risk-persistence.js";
 import { PostgresPositionClosePersistence } from "../../apps/engine/dist/modules/orders/infrastructure/postgres-position-close-persistence.js";
 import { ChallengeCompletionWorker } from "../../apps/worker/dist/challenge-completion-worker.js";
 import { HttpChallengeCompletionApiClient } from "../../apps/worker/dist/challenge-completion-api.client.js";
@@ -153,6 +153,7 @@ describe("P0-004B settlement, authenticated command, lifecycle, and migration ag
     rule?: Rule,
     owningDatabase = database,
   ): Promise<ChallengeLifecycleResult & { userId: string }> {
+    if (owningDatabase === database) await setDatabaseRiskClock(database, createdAt);
     const db = owningDatabase.client;
     await db.query(
       `INSERT INTO display_id_counters (namespace,next_value,updated_at) VALUES ('CHALLENGE_1S',1,$1),('CHALLENGE_2S',1,$1),('CHALLENGE_3S',1,$1) ON CONFLICT (namespace) DO NOTHING`,
@@ -240,6 +241,7 @@ describe("P0-004B settlement, authenticated command, lifecycle, and migration ag
     consistency: string | null = "35",
     total = "10000",
   ) {
+    await advanceQualificationClock(database, account.tradingAccountId, executedAt);
     await queryBalanceFixture(
       database,
       account.tradingAccountId,
@@ -418,26 +420,7 @@ describe("P0-004B settlement, authenticated command, lifecycle, and migration ag
   });
 
   async function settle(account: ChallengeLifecycleResult, pnl: string, at: Date) {
-    const boundary = (
-      await database.client.query<{ balance: string; equity_snapshot: string }>(
-        `SELECT balance,equity_snapshot FROM trading_accounts WHERE id=$1`,
-        [account.tradingAccountId],
-      )
-    ).rows[0]!;
-    const day = at.toISOString().slice(0, 10);
-    await new ApplyChallengeDailyRollover(
-      new DrizzleChallengeRiskPersistence(database.client),
-    ).execute({
-      tradingAccountId: account.tradingAccountId,
-      newBrokerTradingDay: day,
-      dailyLossPercent: "2",
-      ruleSnapshotVersion: account.ruleSnapshotVersion,
-      boundarySnapshot: {
-        eodBalance: boundary.balance,
-        eodEquity: boundary.equity_snapshot,
-        boundaryTimestamp: new Date(`${day}T00:00:00.000Z`),
-      },
-    });
+    await advanceQualificationClock(database, account.tradingAccountId, at);
     const positionId = randomUUID();
     const executionId = randomUUID();
     await database.client.query(
@@ -656,12 +639,12 @@ describe("P0-004B settlement, authenticated command, lifecycle, and migration ag
     expect(await state(account)).toEqual(active);
   });
 
-  it("publishes v2 catalog and resolves new-sale snapshots at 35%", async () => {
+  it("publishes five weekly products with v2 purchased rules at 35%", async () => {
     const rows = await database.client.query<{ id: string }>(
       `SELECT id FROM challenge_products WHERE status='ACTIVE' AND model_id=md5('pipzora:model:PIPZORA_ONE_STEP')::uuid ORDER BY account_size`,
       [],
     );
-    expect(rows.rows).toHaveLength(6);
+    expect(rows.rows).toHaveLength(5);
     for (const product of rows.rows) {
       expect(
         await new DrizzleActiveChallengeRuleResolver(database.client).current(product.id),
@@ -672,7 +655,7 @@ describe("P0-004B settlement, authenticated command, lifecycle, and migration ag
       expect(
         await new DrizzleCommerceReadPersistence(database.client).getProduct(product.id),
       ).toMatchObject({
-        productVersion: 2,
+        productVersion: 3,
         modelRuleVersionId: (await ruleFor(database.client)).id,
       });
     }

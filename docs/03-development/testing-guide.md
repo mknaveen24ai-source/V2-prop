@@ -26,13 +26,15 @@ pnpm test
 pnpm db:test:integration
 ```
 
-Root `test` runs import-boundary tests before package tests. Root `db:test:integration` runs database, API, Engine and Worker integration scripts. The qualification harnesses under [tests/integration](../../tests/integration/) are separate and compose built app artifacts:
+Root `test` runs import-boundary tests before package tests. Root `db:test:integration` runs database, API, Engine and Worker integration scripts. The qualification harnesses under [tests/integration](../../tests/integration/) compose built API, Engine, Worker and database artifacts. Both P0-004B and P0-004C are mandatory through `db:test:integration` and the CI `qualification-integration` group. Product administration is mandatory in the API integration selection. The root `typecheck` includes the entire root integration harness configuration:
 
 ```bash
 pnpm exec vitest run tests/integration/p0-004b-auto-qualification.integration.test.ts --hookTimeout=30000
 pnpm exec vitest run tests/integration/p0-004c-order-terminal-reevaluation.integration.test.ts --hookTimeout=30000
 pnpm exec tsc -p tests/integration/tsconfig.json --noEmit
 ```
+
+Build packages, Engine and Worker before API, then package the same-run artifacts. API integration test sources import built Engine modules, so building them concurrently on a clean checkout is insufficient. CI requires API, Engine, Worker, config and database outputs, source/run/attempt identity and the archive checksum before executing selections. The reports gate compares all shard unions with independent Git discovery of every application test file and rejects cross-suite duplication.
 
 Build first. A stale `@propfirm/contracts` output can masquerade as a missing feature export.
 
@@ -68,4 +70,4 @@ Related: [development workflow](development-workflow.md), [local setup](local-se
 
 The mandatory CI selections retain their existing filters and strict failure/skip/coverage checks. Manual authority adds seven contract checks, fifteen Admin HTTP checks, three Admin UI checks, twenty-six PostgreSQL authority scenarios, one populated-cutover scenario and one Worker retirement check: expected totals are 2,183 units and 1,121 integrations. The existing eight Engine news scenarios and twenty-six RC1 recovery scenarios now publish through the manual authority. See [calendar persistence and test boundaries](../04-backend/manual-news-calendar.md).
 
-Historical Forex Factory suites run explicitly against migration 0043, with test-only planner compatibility functions retaining original window-end semantics. They do not establish manual-authority proof. F09's separately unmerged changes and its three omitted integration suites remain outside this task. Local reports, source hashes and the independent post-review prompt are external to the repository in `/home/prime24/manual-news-001-evidence`.
+Historical Forex Factory suites run explicitly against migration 0043, with test-only planner compatibility functions retaining original window-end semantics. They do not establish manual-authority proof. F09-COVERAGE-001 restores the three formerly omitted integration suites: three product-administration, twenty-two qualification and fifteen terminalization executions. Combined expected application totals are 2,183 units and 1,161 integrations (3,344 executions), 243 files, 23 shard records, 14 groups and 21 mandatory workflow jobs. The manual-news counts above remain unchanged. FinanceCalendar changes and provider activation are excluded. Local reports, source hashes and the independent post-review prompt are external to the repository in `/home/prime24/manual-news-001-evidence`.

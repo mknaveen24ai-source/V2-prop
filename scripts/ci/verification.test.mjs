@@ -1,9 +1,26 @@
 import assert from "node:assert/strict";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import {
+  copyFileSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { resolve } from "node:path";
 import test from "node:test";
-import { aggregate, checkNeeds, groups, root, suites } from "./tests.mjs";
+import {
+  aggregate,
+  checkFileCoverage,
+  checkNeeds,
+  discoverApplicationTests,
+  groups,
+  root,
+  suites,
+} from "./tests.mjs";
 
 const identity = { sha: "fixture-only", run: "local-fixture", attempt: "1" };
 const save = (path, value) => writeFileSync(path, JSON.stringify(value));
@@ -11,22 +28,29 @@ function fixture(directory) {
   // Synthetic reports test verifier failure modes; they are never application evidence.
   for (const [name, suite] of Object.entries(suites)) {
     const shards = suite.shards ?? 1;
-    const full = Array.from(
-      { length: shards },
-      (_, index) => `${suite.dir}/fixture-${index + 1}.test.ts`,
-    );
+    const full = discoverApplicationTests().filter((file) => {
+      if (name === "boundaries") return file.startsWith("tests/boundaries/");
+      if (name === "news-recovery-integration")
+        return file === "tests/integration/news-rules-recovery.integration.test.ts";
+      if (name === "qualification-integration")
+        return /^tests\/integration\/p0-004[bc]-/.test(file);
+      return (
+        file.startsWith(`${suite.dir}/`) &&
+        file.includes(".integration.test.") === (suite.integration === true)
+      );
+    });
     const script =
       name === "news-recovery-integration"
         ? "vitest run tests/integration/news-rules-recovery.integration.test.ts --maxWorkers=1 --hookTimeout=30000"
         : name === "boundaries"
           ? "vitest run tests/boundaries"
           : JSON.parse(readFileSync(resolve(root, suite.dir, "package.json"), "utf8")).scripts[
-              suite.integration ? "test:integration" : "test"
+              suite.script ?? (suite.integration ? "test:integration" : "test")
             ];
     for (let shard = 1; shard <= shards; shard++) {
       const id = `${name}-${shard}`;
       const count = Math.floor(suite.count / shards) + (shard <= suite.count % shards ? 1 : 0);
-      const file = full[shard - 1];
+      const selected = full.filter((_, index) => index % shards === shard - 1);
       save(resolve(directory, `${id}.record.json`), {
         ...identity,
         id,
@@ -34,7 +58,7 @@ function fixture(directory) {
         shard,
         shards,
         full,
-        selected: [file],
+        selected,
         exit: 0,
         passed: count,
         command: `${script}${suite.shards ? ` --shard=${shard}/${shards}` : ""}`,
@@ -48,18 +72,20 @@ function fixture(directory) {
         numTodoTests: 0,
         numFailedTestSuites: 0,
         numPendingTestSuites: 0,
-        testResults: [
-          {
+        testResults: selected.map((file, fileIndex) => {
+          const instances =
+            Math.floor(count / selected.length) + (fileIndex < count % selected.length ? 1 : 0);
+          return {
             name: file,
             status: "passed",
             message: "",
-            assertionResults: Array.from({ length: count }, (_, index) => ({
+            assertionResults: Array.from({ length: instances }, (_, index) => ({
               fullName: `fixture ${index}`,
               status: "passed",
               failureMessages: [],
             })),
-          },
-        ],
+          };
+        }),
       });
     }
   }
@@ -90,6 +116,12 @@ const mutations = {
       data.run = "unrelated";
     },
   ],
+  "wrong attempt identity": [
+    "record",
+    (data) => {
+      data.attempt = "unrelated";
+    },
+  ],
   "incomplete command": [
     "record",
     (data) => {
@@ -113,8 +145,16 @@ const mutations = {
     const reportPath = resolve(dir, "web-2.report.json");
     const record = JSON.parse(readFileSync(recordPath, "utf8"));
     const report = JSON.parse(readFileSync(reportPath, "utf8"));
-    record.selected = ["apps/web/fixture-1.test.ts"];
-    report.testResults[0].name = record.selected[0];
+    record.selected = [
+      JSON.parse(readFileSync(resolve(dir, "web-1.record.json"), "utf8")).selected[0],
+    ];
+    report.testResults = [
+      {
+        ...report.testResults[0],
+        name: record.selected[0],
+        assertionResults: report.testResults.flatMap((file) => file.assertionResults),
+      },
+    ];
     save(recordPath, record);
     save(reportPath, report);
   },
@@ -193,8 +233,8 @@ test("full fixture inventory succeeds; invalid or incomplete artifacts fail clos
           else process.env.GITHUB_STEP_SUMMARY = previousSummaryPath;
         }
         assert.equal(summary.units, 2183);
-        assert.equal(summary.integration, 1121);
-        assert.equal(Object.keys(summary.shards).length, 22);
+        assert.equal(summary.integration, 1161);
+        assert.equal(Object.keys(summary.shards).length, 23);
       } else {
         if (typeof mutation === "function") mutation(directory);
         else {
@@ -245,5 +285,64 @@ test("bounded group plan includes every suite shard exactly once", () => {
     .flatMap((group) => group.map(([name, shard]) => `${name}-${shard}`))
     .sort();
   assert.deepEqual(observed, expected);
-  assert.equal(Object.keys(groups).length, 13);
+  assert.equal(Object.keys(groups).length, 14);
+});
+
+test("complete application discovery rejects omitted and cross-suite duplicate files", () => {
+  checkFileCoverage(
+    [["a.test.ts"], ["b.integration.test.ts"]],
+    ["a.test.ts", "b.integration.test.ts"],
+  );
+  assert.throws(() => checkFileCoverage([["a.test.ts"]], ["a.test.ts", "b.integration.test.ts"]));
+  assert.throws(() => checkFileCoverage([["a.test.ts"], ["a.test.ts"]], ["a.test.ts"]));
+  assert.throws(() => checkFileCoverage([["unexpected.test.ts"]], ["a.test.ts"]));
+  for (const path of [
+    "apps/api/src/modules/commerce/infrastructure/drizzle-product-administration.integration.test.ts",
+    "tests/integration/p0-004b-auto-qualification.integration.test.ts",
+    "tests/integration/p0-004c-order-terminal-reevaluation.integration.test.ts",
+  ])
+    assert.ok(discoverApplicationTests().includes(path), `Missing F09 discovery: ${path}`);
+});
+
+test("same-run build artifacts require API, Engine, Worker and database outputs", () => {
+  const directory = mkdtempSync(resolve(tmpdir(), "pipzora-ci-build-fixture-"));
+  try {
+    mkdirSync(resolve(directory, "scripts/ci"), { recursive: true });
+    for (const file of ["build-artifact.mjs", "tests.mjs"])
+      copyFileSync(resolve(root, "scripts/ci", file), resolve(directory, "scripts/ci", file));
+    for (const path of [
+      "packages/config/dist",
+      "packages/database/dist",
+      "apps/engine/dist",
+      "apps/worker/dist",
+      ".turbo/cache",
+    ])
+      mkdirSync(resolve(directory, path), { recursive: true });
+    const artifact = resolve(directory, "artifact");
+    const run = (mode) =>
+      spawnSync(process.execPath, ["scripts/ci/build-artifact.mjs", mode, artifact], {
+        cwd: directory,
+        encoding: "utf8",
+        env: {
+          ...process.env,
+          GITHUB_SHA: identity.sha,
+          GITHUB_RUN_ID: identity.run,
+          GITHUB_RUN_ATTEMPT: identity.attempt,
+        },
+      });
+    assert.match(run("pack").stderr, /Missing prerequisite apps\/api\/dist/);
+    mkdirSync(resolve(directory, "apps/api/dist"), { recursive: true });
+    assert.equal(run("pack").status, 0);
+    assert.equal(run("restore").status, 0);
+    const path = resolve(artifact, "builds.json");
+    const metadata = JSON.parse(readFileSync(path, "utf8"));
+    for (const key of ["sha", "run", "attempt", "sha256"]) {
+      save(path, { ...metadata, [key]: "wrong" });
+      assert.notEqual(run("restore").status, 0, `Must reject changed ${key}`);
+    }
+    save(path, metadata);
+    assert.equal(run("restore").status, 0);
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
 });

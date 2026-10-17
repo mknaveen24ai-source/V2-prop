@@ -9,6 +9,16 @@ const [mode, target] = process.argv.slice(2);
 const directory = resolve(target);
 const archive = resolve(directory, "builds.tar");
 const metadata = resolve(directory, "builds.json");
+const requiredPaths = [
+  "packages/config/dist",
+  "packages/database/dist",
+  "apps/api/dist",
+  "apps/engine/dist",
+  "apps/worker/dist",
+];
+const checkPrerequisites = (paths) => {
+  for (const path of requiredPaths) assert.ok(paths.includes(path), `Missing prerequisite ${path}`);
+};
 function tar(args) {
   const result = spawnSync("tar", args, { cwd: root, encoding: "utf8" });
   assert.equal(result.status, 0, result.stderr);
@@ -28,7 +38,7 @@ if (mode === "pack") {
   // content-addressed cache so lint/typecheck do not rebuild the same dependencies.
   assert.ok(existsSync(resolve(root, ".turbo/cache")));
   paths.push(".turbo/cache");
-  assert.ok(paths.length > 0);
+  checkPrerequisites(paths);
   tar(["-cf", archive, ...paths]);
   writeFileSync(
     metadata,
@@ -57,12 +67,5 @@ if (mode === "pack") {
   );
   tar(["-xf", archive]);
   for (const path of data.paths) assert.ok(existsSync(resolve(root, path)));
-  for (const path of [
-    "packages/config/dist",
-    "packages/database/dist",
-    "apps/engine/dist",
-    "apps/worker/dist",
-  ]) {
-    assert.ok(data.paths.includes(path), `Missing prerequisite ${path}`);
-  }
+  checkPrerequisites(data.paths);
 } else throw new Error(`Unknown mode: ${mode}`);

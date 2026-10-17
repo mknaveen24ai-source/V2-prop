@@ -34,6 +34,7 @@ import { logout } from "../lib/admin-api";
 import { Notice } from "./ui";
 
 const items = [
+  { label: "News calendar", path: "/news-calendar", icon: ScrollText },
   { label: "Overview", path: "/", icon: LayoutDashboard },
   { label: "Traders", path: "/traders", icon: Users },
   { label: "Trading accounts", path: "/accounts", icon: Landmark },

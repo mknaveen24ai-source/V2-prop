@@ -2,6 +2,7 @@ import { fileURLToPath } from "node:url";
 import { loadDatabaseToolingConfig } from "@propfirm/config/database-tooling";
 import {
   authorizeDestructiveTestDatabase,
+  createHistoricalNewsTestDatabase,
   createIsolatedTestDatabase,
   resetDatabaseTables,
   type IsolatedTestDatabase,
@@ -31,12 +32,12 @@ function event(id: string, title: string, hash: string): NormalizedEconomicEvent
   });
 }
 
-describe("economic calendar batch persistence against PostgreSQL", () => {
+describe("Historical 0043 economic calendar batch persistence against PostgreSQL", () => {
   let database: IsolatedTestDatabase;
 
   beforeAll(async () => {
     const config = loadDatabaseToolingConfig();
-    database = await createIsolatedTestDatabase({
+    database = await createHistoricalNewsTestDatabase({
       authorization: authorizeDestructiveTestDatabase(config),
       migrationsFolder,
     });
@@ -337,3 +338,37 @@ describe("economic calendar batch persistence against PostgreSQL", () => {
     }
   });
 });
+
+it("MANUAL-NEWS-001 rejects an old Worker after atomic manual-authority cutover", async () => {
+  const database = await createIsolatedTestDatabase({
+    authorization: authorizeDestructiveTestDatabase(loadDatabaseToolingConfig()),
+    migrationsFolder,
+  });
+  try {
+    let fetched = false;
+    const ingestion = new EconomicCalendarIngestion(
+      {
+        name: "FOREX_FACTORY",
+        fetchWindow: () => {
+          fetched = true;
+          return Promise.reject(new Error("Must not fetch a retired feed"));
+        },
+      },
+      new PostgresEconomicCalendarPersistence(database.client),
+    );
+    await expect(
+      ingestion.run(new Date("2026-10-13T00:00:00Z"), new Date("2026-10-21T00:00:00Z")),
+    ).rejects.toThrow("NEWS_EXTERNAL_PROVIDER_RETIRED");
+    expect(fetched).toBe(false);
+    await expect(
+      new PostgresEconomicCalendarPersistence(database.client).upsert(
+        [event("retired", "Synthetic retired event", "retired")],
+        NOW,
+      ),
+    ).rejects.toThrow("NEWS_EXTERNAL_PROVIDER_RETIRED");
+    expect((await database.client.query("SELECT * FROM economic_events", [])).rows).toEqual([]);
+  } finally {
+    await database.close();
+    await database.destroy();
+  }
+}, 30000);

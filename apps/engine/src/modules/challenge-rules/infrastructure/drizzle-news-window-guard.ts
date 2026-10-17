@@ -64,15 +64,16 @@ export class DrizzleNewsWindowGuard {
         : { kind: "MAPPED", symbol: input.symbol };
     const events = await this.database.query<RelevantEventRow>(
       `SELECT event.id FROM economic_events event
-        WHERE event.provider='FOREX_FACTORY' AND event.impact='HIGH'
+        WHERE event.provider='MANUAL_ADMIN' AND event.impact='HIGH'
           AND event.status <> 'CANCELLED'
+          AND EXISTS(SELECT 1 FROM economic_event_revisions r JOIN manual_news_publications p ON p.publication_run_id=r.publication_run_id WHERE r.event_id=event.id AND r.superseded_at IS NULL AND r.status='SCHEDULED')
           AND event.scheduled_at BETWEEN $1::timestamptz - interval '3 minutes'
                                      AND $1::timestamptz + interval '3 minutes'
           AND (
             ($2::boolean AND event.currency IN ($3,$4))
             OR (NOT $2::boolean AND EXISTS (
               SELECT 1 FROM news_symbol_mappings mapping
-               WHERE mapping.provider=event.provider AND mapping.currency=event.currency
+               WHERE mapping.provider='FOREX_FACTORY' AND mapping.currency=event.currency
                  AND mapping.symbol=$5 AND mapping.active=true
             ))
           )

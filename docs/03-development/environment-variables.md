@@ -22,7 +22,7 @@
 | Payment recovery           | `PAYMENT_RECONCILIATION_INTERVAL_MS`, `PAYMENT_RECONCILIATION_BATCH_SIZE`, `PAYMENT_RECONCILIATION_STALE_SECONDS`, `PAYMENT_RECONCILIATION_CLAIM_TTL_SECONDS`, `PAYMENT_RECONCILIATION_MAX_ATTEMPTS`, `PAYMENT_RECONCILIATION_BASE_BACKOFF_SECONDS`  |
 | Auth email                 | `AUTH_EMAIL_PROVIDER` (disabled/resend), `AUTH_EMAIL_FROM`, `RESEND_API_KEY`, `AUTH_EMAIL_TIMEOUT_MS`, `AUTH_EMAIL_ENCRYPTION_KEY_BASE64`                                                                                                            |
 | KYC/private payouts        | `KYC_PRIVATE_STORAGE_ROOT`, `KYC_DATA_ENCRYPTION_KEY_BASE64`, `PAYOUT_DESTINATION_ENCRYPTION_KEY_BASE64`                                                                                                                                             |
-| Calendar Worker            | `FOREX_FACTORY_FEED_URL`; ingestion starts only when configured                                                                                                                                                                                      |
+| Calendar Worker            | `FOREX_FACTORY_FEED_URL` is retired; no active polling                                                                                                                                                                                               |
 | Database tooling           | `MIGRATION_MODE` (check/apply), `MIGRATION_DEPLOYMENT_CONTEXT`, `ALLOW_DESTRUCTIVE_TEST_DATABASE`                                                                                                                                                    |
 
 Some variables, including KYC/payout storage keys and the calendar feed, are read directly by their module rather than all being validated by `loadApiConfig`. Check the consuming source and Turbo's explicit environment allowlist. Presence in `.env` does not guarantee a Turbo subprocess receives it.
@@ -47,6 +47,6 @@ Current evaluation risk uses UTC; historical/competition calendar settings are d
 
 Validate configuration with the config package tests and selected boot tests. No credentials or production settings were changed in DOCS-001. Related: [secrets management](../09-security/secrets-management.md), [deployment](../08-infrastructure/deployment-overview.md).
 
-## Verified Forex Factory coverage
+## Manual economic-news authority
 
-`FOREX_FACTORY_FEED_URL` must return the explicit complete coverage envelope documented in [background jobs](../04-backend/background-jobs.md). Legacy bare event arrays do not establish authority. No default endpoint or credentials are supplied. Unconfigured/unverified/stale authority blocks funded exposure while evaluations remain news-exempt. Confirm the approved provider actually supports this contract before any separately authorized release.
+MANUAL-NEWS-001 requires no external feed URL. `FOREX_FACTORY_FEED_URL` is ignored by Worker startup. Admin publication and funded restrictions use PostgreSQL manual authority; missing weeks allow otherwise eligible trading. Historical external records and purchased source labels remain immutable. See [manual calendar operations](../04-backend/manual-news-calendar.md).

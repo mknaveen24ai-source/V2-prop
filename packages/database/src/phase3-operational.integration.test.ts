@@ -89,7 +89,7 @@ describe("Phase 3 pool recovery and aggregate operational evidence", () => {
     const result = await inspectMigration0040(fixture.client, migrationsFolder, [owner]);
     expect(result).toMatchObject({
       readOnly: true,
-      appliedMigrations: 44,
+      appliedMigrations: 45,
       migration0040AlreadyApplied: true,
       outcomes: { funded_accounts: 0 },
     });

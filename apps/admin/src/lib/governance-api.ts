@@ -39,6 +39,8 @@ function pagination(value: unknown) {
 }
 
 export type AdminPermission =
+  | "NEWS_CALENDAR_READ"
+  | "NEWS_CALENDAR_MANAGE"
   | "TRADER_360_READ"
   | "ACCOUNT_OPERATIONS_READ"
   | "ACCOUNT_OPERATIONS_MANAGE"
@@ -64,6 +66,8 @@ export type AdminPermission =
   | "AUDIT_READ"
   | "GOVERNANCE_READ";
 export const adminPermissions: readonly AdminPermission[] = [
+  "NEWS_CALENDAR_READ",
+  "NEWS_CALENDAR_MANAGE",
   "TRADER_360_READ",
   "ACCOUNT_OPERATIONS_READ",
   "ACCOUNT_OPERATIONS_MANAGE",
@@ -97,6 +101,7 @@ export async function reauthenticateAdmin(
     | "BREAK_GLASS_ACTIVATION"
     | "BREAK_GLASS_ACTION"
     | "BALANCE_ADJUSTMENT"
+    | "NEWS_CALENDAR_PUBLISH"
     | "COUPON_FREE_GRANT"
     | "COUPON_FUNDED_UNLOCK",
   password: string,

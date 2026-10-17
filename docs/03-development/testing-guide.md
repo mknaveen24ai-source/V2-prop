@@ -63,3 +63,9 @@ Use installed provider callback/client tests and focused API payment-policy/appl
 Record commands, date, environment and actual exit/results. Report NOT RUN for absent dependencies and NOT VERIFIED for unresolved required gates. Old baseline lint or integration reports are historical evidence until reproduced; do not silently repair unrelated application tests.
 
 Related: [development workflow](development-workflow.md), [local setup](local-setup.md), [current state](../11-roadmap/current-state.md).
+
+## MANUAL-NEWS-001 validation
+
+The mandatory CI selections retain their existing filters and strict failure/skip/coverage checks. Manual authority adds seven contract checks, fifteen Admin HTTP checks, three Admin UI checks, twenty-six PostgreSQL authority scenarios, one populated-cutover scenario and one Worker retirement check: expected totals are 2,183 units and 1,121 integrations. The existing eight Engine news scenarios and twenty-six RC1 recovery scenarios now publish through the manual authority. See [calendar persistence and test boundaries](../04-backend/manual-news-calendar.md).
+
+Historical Forex Factory suites run explicitly against migration 0043, with test-only planner compatibility functions retaining original window-end semantics. They do not establish manual-authority proof. F09's separately unmerged changes and its three omitted integration suites remain outside this task. Local reports, source hashes and the independent post-review prompt are external to the repository in `/home/prime24/manual-news-001-evidence`.

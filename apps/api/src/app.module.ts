@@ -1,3 +1,4 @@
+import { NewsCalendarModule } from "./modules/news-calendar/news-calendar.module.js";
 import { Module, type MiddlewareConsumer, type NestModule } from "@nestjs/common";
 import { APP_FILTER } from "@nestjs/core";
 import { AuthModule } from "./modules/auth/auth.module.js";
@@ -22,6 +23,7 @@ import { HealthModule } from "./modules/health/health.module.js";
 
 @Module({
   imports: [
+    NewsCalendarModule,
     PlatformModule,
     AuthModule,
     CommerceModule,

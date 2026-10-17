@@ -4,6 +4,8 @@ import {
 } from "../../../platform/security/auth-surface.js";
 
 export const ADMIN_PERMISSIONS = [
+  "NEWS_CALENDAR_READ",
+  "NEWS_CALENDAR_MANAGE",
   "TRADER_360_READ",
   "ACCOUNT_OPERATIONS_READ",
   "ACCOUNT_OPERATIONS_MANAGE",

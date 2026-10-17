@@ -43,6 +43,9 @@ importers:
 
   apps/admin:
     dependencies:
+      '@propfirm/contracts':
+        specifier: workspace:*
+        version: link:../../packages/contracts
       '@propfirm/ui':
         specifier: workspace:*
         version: link:../../packages/ui
@@ -379,6 +382,9 @@ importers:
 
   packages/database:
     dependencies:
+      '@propfirm/contracts':
+        specifier: workspace:*
+        version: link:../contracts
       drizzle-orm:
         specifier: ^0.45.2
         version: 0.45.2(@types/pg@8.23.1)(pg@8.23.0)

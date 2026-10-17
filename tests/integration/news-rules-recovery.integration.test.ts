@@ -1,10 +1,4 @@
 // Repository integration harness: composes built applications without cross-app source imports.
-import { EconomicCalendarIngestion } from "../../apps/worker/dist/economic-calendar/ingestion.js";
-import {
-  FakeEconomicCalendarProvider,
-  PostgresEconomicCalendarPersistence,
-} from "../../apps/worker/dist/economic-calendar/infrastructure.js";
-import type { ProviderEconomicEvent } from "../../apps/worker/dist/economic-calendar/domain.js";
 import { randomUUID } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { beforeAll, beforeEach, afterAll, describe, it, expect } from "vitest";
@@ -18,6 +12,8 @@ import {
   authorizeDestructiveTestDatabase,
   createIsolatedTestDatabase,
   resetDatabaseTables,
+  seedManualNewsAdmin,
+  publishManualNewsFixture,
   setDatabaseRiskClock,
   seedWeeklyTradingFixture,
   promoteWeeklyTradingFixtureToFunded,
@@ -44,8 +40,12 @@ import type { LiveRiskService } from "../../apps/engine/dist/modules/risk/applic
 const BEFORE = new Date("2026-10-14T11:59:59Z"),
   END = new Date("2026-10-14T12:06:00Z");
 const folder = fileURLToPath(new URL("../../packages/database/src/migrations", import.meta.url));
-describe("NEWS-RULES-001-RC1 verified Worker publication and Engine recovery", () => {
-  let db: IsolatedTestDatabase, account: string, at: Date, orders: PostgresOrderPersistence;
+describe("MANUAL-NEWS-001 retains RC1 publication and Engine recovery", () => {
+  let db: IsolatedTestDatabase,
+    admin: string,
+    account: string,
+    at: Date,
+    orders: PostgresOrderPersistence;
   beforeAll(async () => {
     db = await createIsolatedTestDatabase({
       authorization: authorizeDestructiveTestDatabase(loadDatabaseToolingConfig()),
@@ -62,16 +62,11 @@ describe("NEWS-RULES-001-RC1 verified Worker publication and Engine recovery", (
     at = now;
     await setDatabaseRiskClock(db, at);
   }
-  async function calendar() {
-    await db.client.query(
-      `INSERT INTO calendar_authority(provider,verified,last_verified_at,coverage_from,coverage_until) VALUES('FOREX_FACTORY',true,$1,$1::timestamptz-interval '1 day',$1::timestamptz+interval '7 days') ON CONFLICT(provider) DO UPDATE SET verified=true,last_verified_at=$1`,
-      [at],
-    );
-  }
   beforeEach(async () => {
     await resetDatabaseTables(db);
     await clock(BEFORE);
-    await calendar();
+    admin = await seedManualNewsAdmin(db);
+    eventIds.clear();
     await seedAccount();
   });
   async function seedAccount() {
@@ -158,13 +153,36 @@ describe("NEWS-RULES-001-RC1 verified Worker publication and Engine recovery", (
     impact: "HIGH",
     scheduledAt: "2026-10-14T12:03:00Z",
   };
-  const from = new Date("2026-10-13T12:00:00Z"),
-    to = new Date("2026-10-21T12:00:00Z");
-  async function publish(events: readonly ProviderEconomicEvent[] = [initial]) {
-    return new EconomicCalendarIngestion(
-      new FakeEconomicCalendarProvider(events),
-      new PostgresEconomicCalendarPersistence(db.client),
-    ).run(from, to);
+  const eventIds = new Map<string, string>();
+  async function publish(
+    events: readonly {
+      providerEventId: string;
+      title: string;
+      currency: string;
+      impact: string;
+      scheduledAt: string;
+      status?: string;
+    }[] = [initial],
+  ) {
+    return publishManualNewsFixture(
+      db,
+      admin,
+      events.map((e) => {
+        let id = eventIds.get(e.providerEventId);
+        if (!id) {
+          id = randomUUID();
+          eventIds.set(e.providerEventId, id);
+        }
+        return {
+          id,
+          title: e.title,
+          currency: e.currency,
+          impact: e.impact as "HIGH" | "MEDIUM" | "LOW",
+          scheduledAt: new Date(e.scheduledAt).toISOString(),
+          status: e.status === "CANCELLED" ? "CANCELLED" : "SCHEDULED",
+        };
+      }),
+    );
   }
   async function runtime(lostResponse = false) {
     const provider = new MockMarketDataProvider(),
@@ -240,8 +258,13 @@ describe("NEWS-RULES-001-RC1 verified Worker publication and Engine recovery", (
     expect(await fundedNewsEntryCode(db.client, account)).toBe("NEWS_LIQUIDATION_PENDING");
     await publish([{ ...initial, scheduledAt: "2026-10-14T13:03:00Z" }]);
     expect(
-      (await db.client.query("SELECT verified,last_verified_at FROM calendar_authority", [])).rows,
-    ).toEqual([{ verified: true, last_verified_at: at }]);
+      (
+        await db.client.query(
+          "SELECT published_at FROM manual_news_publications ORDER BY version DESC LIMIT 1",
+          [],
+        )
+      ).rows,
+    ).toEqual([{ published_at: at }]);
     expect(await fundedNewsEntryCode(db.client, account)).toBe("NEWS_LIQUIDATION_PENDING");
     expect(await discoverFundedNewsAccounts(db.client)).toEqual([account]);
     await expect(

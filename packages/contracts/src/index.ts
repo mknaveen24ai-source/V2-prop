@@ -34,3 +34,4 @@ export type {
   UserId,
 } from "./ids/index.js";
 export * from "./trading/index.js";
+export * from "./news-calendar.js";

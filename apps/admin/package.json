@@ -18,7 +18,8 @@
     "react": "19.3.0",
     "react-dom": "19.3.0",
     "react-router-dom": "7.18.3",
-    "recharts": "3.8.0"
+    "recharts": "3.8.0",
+    "@propfirm/contracts": "workspace:*"
   },
   "devDependencies": {
     "@tailwindcss/vite": "4.3.3",

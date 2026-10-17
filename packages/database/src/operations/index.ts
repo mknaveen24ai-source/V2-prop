@@ -19,3 +19,4 @@ export * from "./operational-metrics.js";
 
 export * from "./operational-reporter.js";
 export * from "./funded-news-authority.js";
+export * from "./manual-news-calendar.js";

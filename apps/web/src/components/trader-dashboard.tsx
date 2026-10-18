@@ -43,6 +43,7 @@ import type {
 } from "../lib/trader-api";
 import { ContentContainer } from "./content-container";
 import { PageHeader } from "./page-header";
+import { ChallengeTargetGauge } from "./challenge-target-gauge";
 
 export type DashboardResource<T> =
   | Readonly<{ status: "loading" }>
@@ -99,9 +100,9 @@ function StatusBadge({ status }: { readonly status: string }) {
 
 function SummaryMetric({ label, value }: { readonly label: string; readonly value: number }) {
   return (
-    <div className="flex min-w-0 flex-col gap-1 border-l border-border pl-4 first:border-l-0 first:pl-0">
+    <div className="workspace-kpi flex min-w-0 flex-col gap-2 rounded-xl border border-border/60 bg-card p-5">
       <span className="text-caption text-muted-foreground">{label}</span>
-      <data value={value} className="numeric text-xl font-semibold tracking-[-0.025em]">
+      <data value={value} className="numeric text-3xl font-semibold tracking-[-0.045em]">
         {value}
       </data>
     </div>
@@ -241,7 +242,10 @@ export function SessionErrorState({
 function ChallengeOverview({ challenge }: { readonly challenge: TraderChallengeDetail }) {
   const progress = challenge.progressSummary;
   return (
-    <Card id="challenge-overview" className="scroll-mt-28 border-border-strong">
+    <Card
+      id="challenge-overview"
+      className="workspace-feature-card scroll-mt-28 border-border-strong"
+    >
       <CardHeader>
         <div className="flex min-w-0 items-center gap-3">
           <span className="flex size-10 shrink-0 items-center justify-center rounded-md border border-border bg-background-secondary text-metallic">
@@ -292,20 +296,27 @@ function ChallengeOverview({ challenge }: { readonly challenge: TraderChallengeD
             </EmptyHeader>
           </Empty>
         ) : (
-          <div className="grid gap-4 sm:grid-cols-2">
-            <Metric
-              label="Current equity"
-              value={formatDecimalForDisplay(progress.target.currentEquity)}
-              detail={
-                progress.target.reached
-                  ? "Backend status: target reached"
-                  : "Backend status: target not reached"
-              }
-            />
-            <Metric
-              label="Target equity"
-              value={formatDecimalForDisplay(progress.target.targetEquity)}
-              detail={`${formatPercentDecimal(progress.target.requiredPercent)} target · Realized net profit ${formatDecimalForDisplay(progress.target.currentNetProfit)}`}
+          <div className="grid items-stretch gap-4 sm:grid-cols-[minmax(0,1fr)_minmax(0,0.9fr)]">
+            <div className="grid gap-3">
+              <Metric
+                label="Current equity"
+                value={formatDecimalForDisplay(progress.target.currentEquity)}
+                detail={
+                  progress.target.reached
+                    ? "Profit target reached"
+                    : "Working toward your profit target"
+                }
+              />
+              <Metric
+                label="Target equity"
+                value={formatDecimalForDisplay(progress.target.targetEquity)}
+                detail={`${formatPercentDecimal(progress.target.requiredPercent)} target · Realized net profit ${formatDecimalForDisplay(progress.target.currentNetProfit)}`}
+              />
+            </div>
+            <ChallengeTargetGauge
+              currentNetProfit={progress.target.currentNetProfit}
+              requiredNetProfit={progress.target.requiredNetProfit}
+              reached={progress.target.reached}
             />
           </div>
         )}
@@ -363,7 +374,7 @@ function AccountOverview({ challenge }: { readonly challenge: TraderChallengeDet
   const progress = challenge.progressSummary;
   const equity = progress?.target.currentEquity;
   return (
-    <Card id="accounts" className="scroll-mt-28">
+    <Card id="accounts" className="workspace-chart-card scroll-mt-28">
       <CardHeader>
         <div className="flex items-center gap-3">
           <span className="flex size-10 shrink-0 items-center justify-center rounded-md border border-border bg-background-secondary text-metallic">
@@ -373,7 +384,7 @@ function AccountOverview({ challenge }: { readonly challenge: TraderChallengeDet
             <CardTitle asChild>
               <h2>Account overview</h2>
             </CardTitle>
-            <CardDescription>Challenge-linked REST account context</CardDescription>
+            <CardDescription>Your selected challenge account</CardDescription>
           </div>
         </div>
         {progress === null ? null : (
@@ -472,7 +483,7 @@ function RiskSummary({ challenge }: { readonly challenge: TraderChallengeDetail 
               <h2>Risk envelope</h2>
             </CardTitle>
             <CardDescription>
-              Backend-provided rule state and remaining buffers for this account.
+              Current risk rules and remaining buffers for this account.
             </CardDescription>
           </div>
         </div>
@@ -548,9 +559,7 @@ function RiskSummary({ challenge }: { readonly challenge: TraderChallengeDetail 
           Risk warnings: <strong className="numeric text-foreground">{progress.warnings}</strong>
         </span>
         {progress.completion.holdReasons.length === 0 ? (
-          <span className="text-caption text-muted-foreground">
-            No backend completion hold reasons
-          </span>
+          <span className="text-caption text-muted-foreground">No completion holds reported</span>
         ) : (
           <span className="text-caption text-warning-text">
             {progress.completion.holdReasons.map(statusLabel).join(", ")}
@@ -711,7 +720,7 @@ function EmptyDashboard({ tradingAccountCount }: { readonly tradingAccountCount:
               <EmptyDescription>
                 {tradingAccountCount === 0
                   ? "Account details will appear after a challenge creates an account context."
-                  : "The current REST surface reports your account count but does not expose a standalone account list."}
+                  : "Choose a challenge to see its linked account details when they become available."}
               </EmptyDescription>
             </EmptyHeader>
           </Empty>
@@ -766,27 +775,28 @@ export function TraderDashboard({
   const traderName = trader.profile?.firstName ?? null;
   return (
     <ContentContainer className="dashboard-canvas flex flex-col gap-6 py-6 sm:gap-8 sm:py-8">
-      <PageHeader
-        title="Trader dashboard"
-        description={
-          traderName === null
-            ? "Review your authenticated challenge, account, and risk context."
-            : `Welcome back, ${traderName}. Review your challenge, account, and risk context.`
-        }
-        aside={<StatusBadge status={trader.status} />}
-      />
+      <div className="workspace-page-header">
+        <PageHeader
+          title="Trader dashboard"
+          description={
+            traderName === null
+              ? "Your next milestone starts here. Review your accounts and trading objectives."
+              : `Welcome back, ${traderName}. Keep your next milestone in sight.`
+          }
+          aside={<StatusBadge status={trader.status} />}
+        />
+      </div>
 
-      <section
-        aria-label="Trader summary"
-        className="grid gap-5 rounded-lg border border-border bg-card p-5 shadow-card xl:grid-cols-[minmax(0,1fr)_auto] xl:items-center"
-      >
-        <div className="grid grid-cols-2 gap-4 sm:grid-cols-4">
+      <section aria-label="Trader summary" className="flex flex-col gap-5">
+        <div className="grid grid-cols-2 gap-3 sm:grid-cols-4 sm:gap-4">
           <SummaryMetric label="Trading accounts" value={trader.accountSummary.tradingAccounts} />
           <SummaryMetric label="Active challenges" value={trader.accountSummary.activeChallenges} />
           <SummaryMetric label="Funded accounts" value={trader.accountSummary.fundedAccounts} />
           <SummaryMetric label="Open support" value={trader.accountSummary.openSupportTickets} />
         </div>
-        <DashboardActions />
+        <div className="flex justify-end">
+          <DashboardActions />
+        </div>
       </section>
 
       {challenges.status === "loading" ? (

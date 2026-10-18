@@ -4,6 +4,7 @@ import { Button } from "@propfirm/ui/components/button";
 import { adminModels } from "../lib/insights-api";
 import { DateValue, ResourcePanel } from "../components/ui";
 import { useResource } from "../hooks/use-resource";
+import { EvidenceChart, evidencePoint } from "../components/insights-chart";
 
 export function ModelAnalyticsRoute() {
   const resource = useResource(useCallback((signal: AbortSignal) => adminModels(signal), []));
@@ -24,12 +25,13 @@ export function ModelAnalyticsRoute() {
         (!size || row.accountSize === size) &&
         (!status || row.status === status),
     ) ?? [];
+  const chartRows = [...rows].sort((left, right) => right.purchases - left.purchases).slice(0, 8);
   return (
     <>
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
           <p className="text-sm text-foreground-secondary">Business analytics</p>
-          <h1 className="mt-1 text-2xl font-semibold tracking-tight sm:text-3xl">
+          <h1 className="mt-1 text-3xl font-semibold tracking-tight sm:text-4xl">
             Challenge models
           </h1>
           <p className="mt-2 max-w-3xl text-sm text-muted-foreground">
@@ -44,7 +46,7 @@ export function ModelAnalyticsRoute() {
       <ResourcePanel loading={resource.loading} error={resource.error} onRetry={resource.reload}>
         {resource.data && (
           <>
-            <div className="grid gap-3 rounded-lg border border-border bg-card p-4 sm:grid-cols-2 xl:grid-cols-4">
+            <div className="grid gap-3 rounded-2xl border border-border bg-card p-4 sm:grid-cols-2 xl:grid-cols-4">
               <label className="space-y-1 text-xs font-medium">
                 Model
                 <select
@@ -103,11 +105,37 @@ export function ModelAnalyticsRoute() {
                 </select>
               </label>
             </div>
+            <div className="grid min-w-0 gap-5 xl:grid-cols-[1.35fr_1fr]">
+              <EvidenceChart
+                title="Purchases by model"
+                description="Up to eight most-purchased model and size combinations in the current filters. The table includes every result."
+                data={chartRows.map((row) => ({
+                  label: `${row.modelName} · ${row.accountSize === "5000" ? "5K" : "10K"}`,
+                  value: row.purchases,
+                  exact: String(row.purchases),
+                }))}
+                unit="Count"
+                horizontal
+              />
+              <EvidenceChart
+                title="Completed outcome pass rate"
+                description="Completed pass or fail outcomes for the same most-purchased models. Combinations without a rate are excluded."
+                data={chartRows.flatMap((row) => {
+                  const point = evidencePoint(
+                    `${row.modelName} · ${row.accountSize === "5000" ? "5K" : "10K"}`,
+                    row.passRate,
+                  );
+                  return point ? [point] : [];
+                })}
+                unit="Percent"
+                horizontal
+              />
+            </div>
             <p className="text-xs text-muted-foreground sm:hidden">
               Scroll the table horizontally to see every metric.
             </p>
             <div
-              className="overflow-x-auto rounded-lg border border-border bg-card"
+              className="overflow-x-auto rounded-2xl border border-border bg-card"
               role="region"
               aria-label="Model analytics table"
               tabIndex={0}

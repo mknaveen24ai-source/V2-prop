@@ -1,9 +1,20 @@
 import * as React from "react";
-import { Bar, BarChart, CartesianGrid, Rectangle, ReferenceLine, XAxis, YAxis } from "recharts";
+import {
+  Bar,
+  BarChart,
+  CartesianGrid,
+  Line,
+  LineChart,
+  Rectangle,
+  ReferenceLine,
+  XAxis,
+  YAxis,
+} from "recharts";
 import type { BarShapeProps } from "recharts";
 import type { TraderAnalyticsDailyPoint } from "@propfirm/contracts/trading";
 import {
   Card,
+  CardAction,
   CardContent,
   CardDescription,
   CardHeader,
@@ -16,6 +27,7 @@ import {
   ChartTooltipContent,
   type ChartConfig,
 } from "@propfirm/ui/components/chart";
+import { ToggleGroup, ToggleGroupItem } from "@propfirm/ui/components/toggle-group";
 import { toAnalyticsChartPoints } from "../../lib/chart-adapter";
 import { formatCurrencyForDisplay } from "../../lib/decimal-display";
 import { AnalyticsPnl } from "./analytics-kpi-grid";
@@ -32,26 +44,29 @@ const chartColors = {
   neutral: "var(--color-neutral)",
 };
 
-function DailyHistogram({
+function DailyPlot({
   points,
   currency,
+  mode,
 }: {
   readonly points: readonly TraderAnalyticsDailyPoint[];
   readonly currency: string;
+  readonly mode: "bar" | "line";
 }) {
   const data = React.useMemo(() => toAnalyticsChartPoints(points, chartColors), [points]);
+  const Plot = mode === "bar" ? BarChart : LineChart;
   return (
     <ChartContainer
       config={chartConfig}
       aria-hidden="true"
-      className="h-72 w-full min-w-0 aspect-auto"
+      className="h-80 w-full min-w-0 aspect-auto"
     >
-      <BarChart
+      <Plot
         data={data}
         accessibilityLayer={false}
         margin={{ top: 12, right: 8, bottom: 0, left: 0 }}
       >
-        <CartesianGrid vertical={false} stroke="var(--border)" />
+        <CartesianGrid vertical={false} stroke="var(--border)" strokeDasharray="3 6" />
         <XAxis
           dataKey="time"
           tickLine={false}
@@ -100,23 +115,36 @@ function DailyHistogram({
             );
           }}
         />
-        <Bar
-          dataKey="value"
-          name="Net PnL"
-          maxBarSize={56}
-          isAnimationActive={false}
-          shape={(props: BarShapeProps) => (
-            <Rectangle
-              x={props.x}
-              y={props.y}
-              width={props.width}
-              height={props.height}
-              radius={3}
-              fill={data[props.index]?.color}
-            />
-          )}
-        />
-      </BarChart>
+        {mode === "line" ? (
+          <Line
+            dataKey="value"
+            name="Net PnL"
+            type="linear"
+            stroke="var(--brand)"
+            strokeWidth={2.5}
+            dot={{ r: 3, fill: "var(--card)", strokeWidth: 2 }}
+            activeDot={{ r: 5, fill: "var(--brand)", stroke: "var(--card)", strokeWidth: 2 }}
+            isAnimationActive={false}
+          />
+        ) : (
+          <Bar
+            dataKey="value"
+            name="Net PnL"
+            maxBarSize={56}
+            isAnimationActive={false}
+            shape={(props: BarShapeProps) => (
+              <Rectangle
+                x={props.x}
+                y={props.y}
+                width={props.width}
+                height={props.height}
+                radius={5}
+                fill={data[props.index]?.color}
+              />
+            )}
+          />
+        )}
+      </Plot>
     </ChartContainer>
   );
 }
@@ -131,14 +159,33 @@ export function AnalyticsPnlChart({
   readonly currency: string;
 }) {
   const summaryId = React.useId();
+  const [mode, setMode] = React.useState<"bar" | "line">("bar");
 
   return (
-    <Card aria-label="Daily PnL" className="min-w-0">
+    <Card aria-label="Daily PnL" className="workspace-chart-card min-w-0">
       <CardHeader>
         <CardTitle asChild>
           <h2>Daily PnL</h2>
         </CardTitle>
         <CardDescription>Net realized PnL on actual trading days · UTC</CardDescription>
+        <CardAction>
+          <ToggleGroup
+            type="single"
+            size="sm"
+            value={mode}
+            aria-label="Daily PnL chart style"
+            onValueChange={(value) => {
+              if (value === "bar" || value === "line") setMode(value);
+            }}
+          >
+            <ToggleGroupItem value="bar" aria-label="Show PnL bars" className="min-h-11">
+              Bars
+            </ToggleGroupItem>
+            <ToggleGroupItem value="line" aria-label="Show PnL line" className="min-h-11">
+              Line
+            </ToggleGroupItem>
+          </ToggleGroup>
+        </CardAction>
       </CardHeader>
       <CardContent className="flex min-w-0 flex-col gap-3">
         <p id={summaryId} className="sr-only">
@@ -162,7 +209,7 @@ export function AnalyticsPnlChart({
                 </p>
               }
             >
-              <DailyHistogram points={points} currency={currency} />
+              <DailyPlot points={points} currency={currency} mode={mode} />
             </ChartBoundary>
           )}
         </figure>

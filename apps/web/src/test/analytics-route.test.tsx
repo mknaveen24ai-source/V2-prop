@@ -507,6 +507,30 @@ describe("Analytics route", () => {
     expect(within(summary).getByText("2026-10-05 · UTC")).toBeInTheDocument();
     expect(within(summary).getByText("1h")).toBeInTheDocument();
   });
+  it("shows only reported UTC activity days and keeps keyboard tooltip amounts exact", async () => {
+    installFetch({
+      data: {
+        ...analytics,
+        daily: [
+          { ...analytics.daily[0]!, netRealizedPnl: "9007199254740993.00000001" },
+          analytics.daily[1]!,
+        ],
+      },
+    });
+    renderPage();
+    await ready();
+    const activity = screen.getByRole("region", { name: "Trading activity" });
+    expect(activity).toHaveTextContent("Twelve weeks through 2026-10-05");
+    expect(within(activity).getAllByRole("button")).toHaveLength(2);
+    const day = within(activity).getByRole("button", {
+      name: "2026-10-01: 3 closed trades, net PnL USD 9,007,199,254,740,993.00000001",
+    });
+    day.focus();
+    expect(await screen.findByRole("tooltip")).toHaveTextContent(
+      "2026-10-01: 3 closed trades, net PnL USD 9,007,199,254,740,993.00000001",
+    );
+    expect(within(activity).queryByRole("button", { name: /2026-10-02/ })).not.toBeInTheDocument();
+  });
   it("renders both directions using backend counts, win rates, and PnL", async () => {
     installFetch();
     renderPage();
@@ -1070,6 +1094,41 @@ function renderChart(points: readonly TraderAnalyticsDailyPoint[] = analytics.da
 }
 
 describe("Analytics shadcn charts and accessibility", () => {
+  it("switches chart styles with the keyboard while keeping exact PnL text and tooltips", async () => {
+    const user = userEvent.setup();
+    const exact = "9007199254740993.00000001";
+    const view = renderChart([
+      { ...analytics.daily[0]!, netRealizedPnl: exact },
+      analytics.daily[1]!,
+    ]);
+    const bars = screen.getByRole("radio", { name: "Show PnL bars" });
+    const line = screen.getByRole("radio", { name: "Show PnL line" });
+    expect(bars).toHaveAttribute("aria-checked", "true");
+    bars.focus();
+    await user.keyboard("{ArrowRight}");
+    await waitFor(() => expect(line).toHaveFocus());
+    await user.keyboard(" ");
+    await waitFor(() => expect(line).toHaveAttribute("aria-checked", "true"));
+    expect(view.container.querySelector(".recharts-line-curve")).toBeInTheDocument();
+    fireEvent.mouseMove(view.container.querySelector(".recharts-wrapper")!, {
+      clientX: 400,
+      clientY: 140,
+    });
+    await waitFor(() =>
+      expect(view.container.querySelector('[data-slot="chart-tooltip"]')).toHaveTextContent(
+        "USD 9,007,199,254,740,993.00000001",
+      ),
+    );
+    fireEvent.click(screen.getByText("Daily values"));
+    expect(
+      within(screen.getByRole("table", { name: "Daily PnL values" })).getByText(
+        "USD 9,007,199,254,740,993.00000001",
+      ),
+    ).toBeVisible();
+    await user.click(bars);
+    expect(view.container.querySelectorAll(".recharts-bar-rectangle path")).toHaveLength(2);
+  });
+
   it("renders a shadcn bar chart on actual trading days and exposes exact accessible values", () => {
     const view = renderChart();
     const chart = view.container.querySelector('[data-slot="chart"]')!;

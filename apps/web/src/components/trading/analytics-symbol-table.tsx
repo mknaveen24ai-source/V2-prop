@@ -17,7 +17,7 @@ export function AnalyticsSymbolTable({
   readonly currency: string;
 }) {
   return (
-    <Card aria-label="Symbol performance" className="min-w-0">
+    <Card aria-label="Symbol performance" className="workspace-chart-card min-w-0">
       <CardHeader>
         <CardTitle asChild>
           <h2>Symbol Performance</h2>
@@ -55,7 +55,7 @@ export function AnalyticsSymbolTable({
             </thead>
             <tbody className="divide-y divide-border">
               {symbols.map((item) => (
-                <tr key={item.symbol}>
+                <tr key={item.symbol} className="transition-colors hover:bg-accent/40">
                   <th scope="row" className="sticky left-0 bg-card p-3 text-left font-semibold">
                     {item.symbol}
                   </th>

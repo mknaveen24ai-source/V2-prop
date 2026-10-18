@@ -36,6 +36,7 @@ import {
   AnalyticsDirectionBreakdown,
 } from "../components/trading/analytics-breakdown";
 import { AnalyticsSymbolTable } from "../components/trading/analytics-symbol-table";
+import { AnalyticsActivityChart } from "../components/trading/analytics-activity-chart";
 import { useDocumentMeta } from "../hooks/use-document-meta";
 import { getTraderAnalytics, listTradingAccounts, listTradingSymbols } from "../lib/trading-api";
 import {
@@ -214,7 +215,7 @@ export function AnalyticsRoute() {
       onRetrySession={retrySession}
     >
       <div className="flex min-w-0 flex-col gap-5 p-4 sm:p-6 lg:p-8">
-        <header className="flex flex-wrap items-start justify-between gap-4">
+        <header className="workspace-page-header flex flex-wrap items-start justify-between gap-4">
           <div>
             <h1 className="text-heading font-semibold tracking-tight">Analytics</h1>
             <p className="mt-1 text-sm text-muted-foreground">
@@ -276,7 +277,7 @@ export function AnalyticsRoute() {
           <>
             <FieldGroup
               aria-label="Analytics filters"
-              className="grid min-w-0 gap-4 rounded-lg border border-border bg-card p-4 sm:grid-cols-2 xl:grid-cols-4"
+              className="grid min-w-0 gap-4 rounded-xl border border-border/70 bg-card p-5 sm:grid-cols-2 xl:grid-cols-4"
             >
               <Field>
                 <FieldLabel id="analytics-range-label">Range</FieldLabel>
@@ -415,10 +416,16 @@ export function AnalyticsRoute() {
                   />
                   <AnalyticsBreakdown summary={resource.data.summary} currency={account.currency} />
                 </div>
-                <AnalyticsDirectionBreakdown
-                  direction={resource.data.direction}
-                  currency={account.currency}
-                />
+                <div className="grid min-w-0 items-start gap-5 xl:grid-cols-2">
+                  <AnalyticsActivityChart
+                    points={resource.data.daily}
+                    currency={account.currency}
+                  />
+                  <AnalyticsDirectionBreakdown
+                    direction={resource.data.direction}
+                    currency={account.currency}
+                  />
+                </div>
                 <AnalyticsSymbolTable symbols={resource.data.symbols} currency={account.currency} />
               </div>
             )}

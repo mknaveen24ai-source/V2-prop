@@ -52,7 +52,7 @@ function MetricLedger({
 }) {
   return (
     <div
-      className="overflow-x-auto rounded-lg border border-border bg-card"
+      className="overflow-x-auto rounded-2xl border border-border bg-card"
       role="region"
       aria-label="Authoritative metric ledger"
       tabIndex={0}
@@ -194,13 +194,13 @@ export function AnalyticsRoute() {
     <>
       <div className="flex flex-wrap items-end justify-between gap-4">
         <div>
-          <p className="text-sm font-medium text-foreground-secondary">Evidence console</p>
-          <h1 className="mt-1 text-2xl font-semibold tracking-tight sm:text-3xl">
+          <p className="text-sm font-medium text-foreground-secondary">Performance intelligence</p>
+          <h1 className="mt-1 text-3xl font-semibold tracking-tight sm:text-4xl">
             Business analytics
           </h1>
           <p className="mt-2 max-w-3xl text-sm text-muted-foreground">
-            Server-computed operational, financial, trading, and risk measures. Every value keeps
-            its formula, durable source, UTC date basis, exclusions, and empty-state meaning.
+            Explore platform activity, revenue, trading, and risk. Every measure keeps its exact
+            server value, UTC window, and source definition.
           </p>
         </div>
         <div className="flex flex-wrap gap-2">
@@ -219,7 +219,7 @@ export function AnalyticsRoute() {
 
       <form
         onSubmit={applyWindow}
-        className="grid gap-3 rounded-lg border border-border bg-card p-4 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto] sm:items-end"
+        className="grid gap-3 rounded-2xl border border-border bg-card p-4 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto] sm:items-end"
       >
         <label className="space-y-2 text-sm font-medium">
           From date (UTC)
@@ -249,7 +249,7 @@ export function AnalyticsRoute() {
           <>
             <section
               aria-label="Analytics provenance"
-              className="grid gap-px overflow-hidden rounded-lg border border-border bg-border sm:grid-cols-3"
+              className="grid gap-px overflow-hidden rounded-2xl border border-border bg-border sm:grid-cols-3"
             >
               <div className="bg-card p-4">
                 <p className="text-xs font-medium text-muted-foreground">Catalog coverage</p>
@@ -335,7 +335,7 @@ export function AnalyticsRoute() {
                 </p>
               </div>
               <div
-                className="max-h-96 overflow-auto rounded-lg border border-border bg-card"
+                className="max-h-96 overflow-auto rounded-2xl border border-border bg-card"
                 role="region"
                 aria-label="Daily analytics series"
                 tabIndex={0}
@@ -384,7 +384,7 @@ export function AnalyticsRoute() {
                   Up to 25 symbols, ranked by closed-position count in the selected window.
                 </p>
               </div>
-              <div className="overflow-x-auto rounded-lg border border-border bg-card">
+              <div className="overflow-x-auto rounded-2xl border border-border bg-card">
                 <table className="w-full min-w-[560px] border-collapse text-left text-sm">
                   <thead className="bg-background-secondary text-xs text-muted-foreground">
                     <tr>

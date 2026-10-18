@@ -12,6 +12,8 @@ import {
   ShieldUserIcon,
   TrophyIcon,
   WalletCardsIcon,
+  ArrowUpRightIcon,
+  ChevronRightIcon,
 } from "lucide-react";
 import { useEffect, useRef, type ComponentType, type ReactNode } from "react";
 import { Link, useLocation } from "react-router-dom";
@@ -80,7 +82,10 @@ function Navigation({
   readonly pathname: string;
 }) {
   return (
-    <nav aria-label={mobile ? "Mobile trader navigation" : "Trader navigation"}>
+    <nav
+      className="workspace-navigation"
+      aria-label={mobile ? "Mobile trader navigation" : "Trader navigation"}
+    >
       <ul className="flex flex-col gap-1">
         {navigationItems.map((item) => {
           const Icon = item.icon;
@@ -117,6 +122,15 @@ function Navigation({
                                         : false;
           return (
             <li key={item.label}>
+              {item.label === "Dashboard" || item.label === "KYC" || item.label === "Profile" ? (
+                <p className="workspace-nav-label">
+                  {item.label === "Dashboard"
+                    ? "Workspace"
+                    : item.label === "KYC"
+                      ? "Your account"
+                      : "Preferences"}
+                </p>
+              ) : null}
               {item.to === undefined ? (
                 <span
                   aria-disabled="true"
@@ -203,7 +217,7 @@ export function AppShell({
   }, [pathname]);
 
   return (
-    <div className="min-h-screen bg-background">
+    <div className="workspace-ui workspace-frame min-h-screen bg-background">
       <a
         href="#main-content"
         className="sr-only fixed left-3 top-3 z-[60] rounded-md bg-primary px-4 py-3 font-semibold text-primary-foreground focus:not-sr-only"
@@ -213,20 +227,20 @@ export function AppShell({
 
       <aside
         aria-label="Trader workspace"
-        className="fixed inset-y-0 left-0 hidden w-64 border-r border-border bg-background lg:flex lg:flex-col"
+        className="workspace-sidebar fixed inset-y-0 left-0 hidden w-64 border-r border-border bg-background lg:flex lg:flex-col"
       >
-        <div className="flex h-16 items-center px-5">
+        <div className="workspace-brand flex h-16 items-center px-5">
           <Brand />
         </div>
-        <Separator />
-        <div className="flex flex-1 flex-col gap-6 overflow-y-auto px-3 py-5">
-          <div className="flex items-center justify-between px-2">
-            <span className="text-caption font-semibold text-muted-foreground">
-              Trader workspace
-            </span>
-            <Badge variant="outline">Secure</Badge>
-          </div>
+        <div className="min-h-0 flex flex-1 flex-col overflow-y-auto px-3 pb-4">
           <Navigation pathname={pathname} />
+          <Link to="/app/challenges" className="workspace-sidebar-prompt">
+            <span className="workspace-eyebrow">Your next chapter</span>
+            <span className="mt-2 block text-sm font-semibold">Ready for a new challenge?</span>
+            <span className="mt-3 flex items-center gap-2 text-xs font-semibold">
+              Browse programs <ArrowUpRightIcon size={14} aria-hidden="true" />
+            </span>
+          </Link>
         </div>
         <div className="border-t border-border p-4">
           {trader === undefined ? (
@@ -237,8 +251,8 @@ export function AppShell({
         </div>
       </aside>
 
-      <div className="lg:pl-64">
-        <header className="sticky top-0 z-30 flex min-h-16 flex-wrap items-center justify-between gap-3 border-b border-border bg-background px-4 py-2 sm:flex-nowrap sm:px-6 lg:px-8">
+      <div className="workspace-main lg:pl-64">
+        <header className="workspace-topbar sticky top-0 z-30 flex min-h-16 flex-wrap items-center justify-between gap-3 border-b border-border bg-background px-4 py-2 sm:flex-nowrap sm:px-6 lg:px-8">
           <div className="flex min-w-0 items-center gap-2 lg:hidden">
             <Sheet>
               <SheetTrigger asChild>
@@ -246,7 +260,7 @@ export function AppShell({
                   <MenuIcon aria-hidden="true" />
                 </Button>
               </SheetTrigger>
-              <SheetContent>
+              <SheetContent className="workspace-ui workspace-drawer">
                 <SheetHeader className="shrink-0">
                   <SheetTitle>Trader navigation</SheetTitle>
                   <SheetDescription>
@@ -272,8 +286,14 @@ export function AppShell({
           </div>
 
           <div className="hidden min-w-0 lg:block">
-            <p className="truncate text-sm font-semibold">Trader workspace</p>
-            <p className="text-caption text-muted-foreground">{sectionLabel}</p>
+            <p className="workspace-breadcrumb flex">
+              <span>Workspace</span>
+              <ChevronRightIcon size={13} aria-hidden="true" />
+              <span className="text-foreground">
+                {navigationItems.find((item) => item.to === pathname)?.label ?? "Trader area"}
+              </span>
+            </p>
+            <p className="sr-only">{sectionLabel}</p>
           </div>
 
           {accountContext === undefined ? null : (
@@ -282,8 +302,11 @@ export function AppShell({
             </div>
           )}
 
-          <div className="flex shrink-0 items-center gap-1 sm:gap-2">
-            {trader === undefined ? null : <TraderIdentity trader={trader} />}
+          <div className="workspace-toolbar flex shrink-0 items-center gap-1 sm:gap-2">
+            <Badge variant="outline" className="hidden gap-1.5 sm:inline-flex">
+              <span className="workspace-status-dot" />
+              Trader area
+            </Badge>
             <ThemeToggle />
           </div>
         </header>

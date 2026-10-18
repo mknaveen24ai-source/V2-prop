@@ -108,12 +108,13 @@ export function AnalyticsBreakdown({
   readonly currency: string;
 }) {
   const outcomes = [
-    { label: "Wins", count: summary.winningTrades },
-    { label: "Losses", count: summary.losingTrades },
-    { label: "Breakeven", count: summary.breakevenTrades },
+    { label: "Wins", count: summary.winningTrades, color: "var(--success)" },
+    { label: "Losses", count: summary.losingTrades, color: "var(--danger)" },
+    { label: "Breakeven", count: summary.breakevenTrades, color: "var(--muted-foreground)" },
   ];
+  const totalOutcomes = outcomes.reduce((total, outcome) => total + outcome.count, 0);
   return (
-    <Card aria-label="Outcomes and trading days" className="min-w-0">
+    <Card aria-label="Outcomes and trading days" className="workspace-chart-card min-w-0">
       <CardHeader>
         <CardTitle asChild>
           <h2>Outcomes & trading days</h2>
@@ -121,10 +122,54 @@ export function AnalyticsBreakdown({
         <CardDescription>Closed trade outcomes and daily extremes.</CardDescription>
       </CardHeader>
       <CardContent className="flex min-w-0 flex-col gap-5">
+        <div
+          aria-hidden="true"
+          className="relative mx-auto flex size-44 items-center justify-center"
+        >
+          <svg viewBox="0 0 160 160" className="absolute inset-0 size-full -rotate-90">
+            <circle cx="80" cy="80" r="64" fill="none" stroke="var(--border)" strokeWidth="14" />
+            {totalOutcomes === 0
+              ? null
+              : outcomes.map((outcome, index) => {
+                  const length = (outcome.count / totalOutcomes) * 100;
+                  const offset =
+                    (outcomes.slice(0, index).reduce((total, item) => total + item.count, 0) /
+                      totalOutcomes) *
+                    100;
+                  return outcome.count === 0 ? null : (
+                    <circle
+                      key={outcome.label}
+                      cx="80"
+                      cy="80"
+                      r="64"
+                      fill="none"
+                      stroke={outcome.color}
+                      strokeWidth="14"
+                      pathLength="100"
+                      strokeDasharray={`${Math.max(0, length - 1.5)} ${100 - Math.max(0, length - 1.5)}`}
+                      strokeDashoffset={-offset}
+                    />
+                  );
+                })}
+          </svg>
+          <div className="text-center">
+            <p className="numeric text-4xl font-semibold tracking-[-0.05em]">
+              {summary.totalClosedTrades}
+            </p>
+            <p className="mt-1 text-caption text-muted-foreground">Closed trades</p>
+          </div>
+        </div>
         <div className="grid grid-cols-3 gap-3">
           {outcomes.map((outcome) => (
             <div key={outcome.label} className="flex flex-col gap-1">
-              <p className="text-caption text-muted-foreground">{outcome.label}</p>
+              <p className="flex items-center gap-1.5 text-caption text-muted-foreground">
+                <span
+                  aria-hidden="true"
+                  className="size-1.5 shrink-0 rounded-full"
+                  style={{ backgroundColor: outcome.color }}
+                />
+                {outcome.label}
+              </p>
               <p className="numeric text-xl font-semibold">{outcome.count}</p>
             </div>
           ))}
@@ -224,7 +269,7 @@ export function AnalyticsDirectionBreakdown({
     },
   ];
   return (
-    <Card aria-label="Long vs Short" className="min-w-0">
+    <Card aria-label="Long vs Short" className="workspace-chart-card min-w-0">
       <CardHeader>
         <CardTitle asChild>
           <h2>Long vs Short</h2>
@@ -234,7 +279,11 @@ export function AnalyticsDirectionBreakdown({
       <CardContent className="flex min-w-0 flex-col gap-5">
         <div className="grid gap-5 sm:grid-cols-2">
           {sides.map((side) => (
-            <section key={side.label} aria-label={side.label} className="min-w-0">
+            <section
+              key={side.label}
+              aria-label={side.label}
+              className="min-w-0 rounded-xl bg-accent/35 p-4"
+            >
               <h3 className="mb-3 text-sm font-semibold">{side.label}</h3>
               <dl className="grid grid-cols-2 gap-3 text-sm">
                 <dt className="text-muted-foreground">Trades</dt>

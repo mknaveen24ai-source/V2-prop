@@ -1,5 +1,5 @@
-import { useState, type ReactNode } from "react";
-import { Link, NavLink, useNavigate } from "react-router-dom";
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import { Link, NavLink, useLocation, useNavigate } from "react-router-dom";
 import {
   Boxes,
   ClipboardCheck,
@@ -18,6 +18,8 @@ import {
   Activity,
   HeartPulse,
   Landmark,
+  ChevronRight,
+  LogOut,
 } from "lucide-react";
 import { PipzoraBrand } from "@propfirm/ui/brand";
 import { Button } from "@propfirm/ui/components/button";
@@ -58,21 +60,39 @@ const items = [
 ] as const;
 
 function Navigation({ onSelect }: { onSelect?: () => void }) {
+  const { pathname } = useLocation();
   return (
-    <nav aria-label="Admin navigation" className="space-y-1">
+    <nav aria-label="Admin navigation" className="workspace-navigation space-y-1">
       {items.map(({ label, path, icon: Icon }) => (
-        <NavLink
-          key={path}
-          to={path}
-          end={path === "/"}
-          onClick={onSelect}
-          className={({ isActive }) =>
-            `flex min-h-11 items-center gap-3 rounded-md px-3 text-sm font-medium outline-none focus-visible:ring-2 focus-visible:ring-ring ${isActive ? "bg-accent text-foreground" : "text-foreground-secondary hover:bg-accent hover:text-foreground"}`
-          }
-        >
-          <Icon size={17} aria-hidden="true" />
-          {label}
-        </NavLink>
+        <div key={path}>
+          {path === "/" ||
+          path === "/products" ||
+          path === "/challenge-reviews" ||
+          path === "/system-health" ? (
+            <p className="workspace-nav-label">
+              {path === "/"
+                ? "Workspace"
+                : path === "/products"
+                  ? "Commerce & insights"
+                  : path === "/challenge-reviews"
+                    ? "Reviews & funding"
+                    : "Administration"}
+            </p>
+          ) : null}
+          <NavLink
+            to={path}
+            end={
+              path === "/" || (path === "/analytics" && pathname.startsWith("/analytics/models"))
+            }
+            onClick={onSelect}
+            className={({ isActive }) =>
+              `flex min-h-11 items-center gap-3 rounded-md px-3 text-sm font-medium outline-none focus-visible:ring-2 focus-visible:ring-ring ${isActive ? "bg-accent text-foreground" : "text-foreground-secondary hover:bg-accent hover:text-foreground"}`
+            }
+          >
+            <Icon size={17} aria-hidden="true" />
+            {label}
+          </NavLink>
+        </div>
       ))}
     </nav>
   );
@@ -83,6 +103,11 @@ export function AdminShell({ children }: { children: ReactNode }) {
   const [signingOut, setSigningOut] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const navigate = useNavigate();
+  const { pathname } = useLocation();
+  const mainContent = useRef<HTMLElement>(null);
+  useEffect(() => {
+    mainContent.current?.focus({ preventScroll: true });
+  }, [pathname]);
   async function signOut() {
     if (signingOut) return;
     setSigningOut(true);
@@ -97,11 +122,18 @@ export function AdminShell({ children }: { children: ReactNode }) {
     }
   }
   return (
-    <div className="min-h-dvh bg-background text-foreground lg:grid lg:grid-cols-[15rem_minmax(0,1fr)]">
-      <aside className="hidden min-h-dvh border-r border-border bg-background-secondary px-4 py-6 lg:flex lg:flex-col">
+    <div className="workspace-ui workspace-frame min-h-dvh bg-background text-foreground">
+      <a
+        href="#admin-main-content"
+        className="sr-only fixed left-3 top-3 z-[60] rounded-md bg-primary px-4 py-3 font-semibold text-primary-foreground focus:not-sr-only"
+      >
+        Skip to main content
+      </a>
+      <aside className="workspace-sidebar hidden border-r border-border bg-background-secondary px-3 lg:flex lg:flex-col">
         <Link
           to="/"
-          className="mb-10 flex items-center justify-between gap-3 px-2 outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          aria-label="PIPZORA Admin home"
+          className="workspace-brand flex items-center justify-between gap-3 px-2 outline-none focus-visible:ring-2 focus-visible:ring-ring"
         >
           <PipzoraBrand size="sm" />
           <span className="rounded border border-border-strong px-1.5 py-0.5 text-[10px] font-bold tracking-wide text-foreground-secondary">
@@ -119,12 +151,13 @@ export function AdminShell({ children }: { children: ReactNode }) {
             onClick={() => void signOut()}
             disabled={signingOut}
           >
+            <LogOut size={16} aria-hidden="true" />
             Sign out
           </Button>
         </div>
       </aside>
-      <div className="min-w-0">
-        <header className="flex h-16 items-center justify-between gap-3 border-b border-border bg-background-secondary px-4 sm:px-6 lg:px-8">
+      <div className="workspace-main min-w-0">
+        <header className="workspace-topbar sticky top-0 z-30 flex min-h-16 items-center justify-between gap-3 border-b border-border bg-background-secondary px-4 sm:px-6 lg:px-8">
           <div className="flex min-w-0 items-center gap-3 lg:hidden">
             <Sheet open={mobileOpen} onOpenChange={setMobileOpen}>
               <SheetTrigger asChild>
@@ -132,7 +165,7 @@ export function AdminShell({ children }: { children: ReactNode }) {
                   <Menu aria-hidden="true" />
                 </Button>
               </SheetTrigger>
-              <SheetContent side="right">
+              <SheetContent side="right" className="workspace-ui workspace-drawer">
                 <SheetHeader>
                   <SheetTitle>Admin navigation</SheetTitle>
                   <SheetDescription>PIPZORA Admin</SheetDescription>
@@ -154,12 +187,30 @@ export function AdminShell({ children }: { children: ReactNode }) {
             </Sheet>
             <PipzoraBrand size="xs" />
           </div>
-          <div className="hidden text-sm font-medium text-foreground-secondary lg:block">
-            Operations console
+          <div className="workspace-breadcrumb hidden lg:flex">
+            <span>Workspace</span>
+            <ChevronRight size={13} aria-hidden="true" />
+            <span className="text-foreground">
+              {items.find((item) => item.path === pathname)?.label ?? "Admin area"}
+            </span>
           </div>
-          <ThemeToggle />
+          <div className="workspace-toolbar flex items-center gap-3">
+            <span className="hidden items-center gap-2 text-xs font-medium text-muted-foreground sm:flex">
+              <span className="workspace-status-dot" />
+              Admin area
+            </span>
+            <ThemeToggle />
+            <span className="workspace-avatar" aria-label="Admin workspace">
+              A
+            </span>
+          </div>
         </header>
-        <main className="mx-auto w-full max-w-[100rem] min-w-0 space-y-6 p-4 sm:p-6 lg:p-8">
+        <main
+          ref={mainContent}
+          id="admin-main-content"
+          tabIndex={-1}
+          className="mx-auto w-full max-w-[100rem] min-w-0 space-y-6 p-4 sm:p-6 lg:p-8"
+        >
           {error && (
             <Notice title="Sign out failed" variant="destructive">
               {error}

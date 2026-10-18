@@ -1,0 +1,83 @@
+{
+  "schemaVersion": 1,
+  "skills": [
+    {
+      "name": "web-design-guidelines",
+      "source": "vercel-labs/agent-skills",
+      "revision": "063bee94c3f4df8453406c830b0a7df0f2860278",
+      "sourcePath": "skills/web-design-guidelines",
+      "installedPath": ".agents/skills/web-design-guidelines",
+      "upstreamSkillSha256": "f4647ca866a3accf763777f83e7682954f0187cd6bea7eea0399796652414e8f",
+      "localChanges": "Scoped safety overrides; pinned local guidelines reference; Markdown formatting normalized",
+      "files": {
+        "SKILL.md": "3c31e082016b607a36256fd12ea97c5b6cfc6ffb441787dcfe47d186c4e8e784",
+        "references/web-interface-guidelines.md": "d246b026f4f29b5823a9cc857f9edf3d2507002e055e32040cadeaf3b38e0234"
+      }
+    },
+    {
+      "name": "redesign-existing-projects",
+      "source": "Leonxlnx/taste-skill",
+      "revision": "f624f37a8c650b9cc550253104925efe4c8de246",
+      "sourcePath": "skills/redesign-skill",
+      "installedPath": ".agents/skills/redesign-existing-projects",
+      "upstreamSkillSha256": "a75d547d04595fe97a5d377dddf145d029d51487a4f2a0a5a9d3b532ca3b84cd",
+      "localChanges": "Scoped safety overrides; preserved upstream discovery; Markdown formatting normalized",
+      "files": {
+        "LICENSE": "4575a543ab88dad12ccea7d97e563d0bce5b448b06072e65d3264497dad326df",
+        "SKILL.md": "7a382f6e040b86fd05202fcd412c72ae3e8173ee386223a15fd8c94db269732f"
+      }
+    },
+    {
+      "name": "gpt-taste",
+      "source": "Leonxlnx/taste-skill",
+      "revision": "f624f37a8c650b9cc550253104925efe4c8de246",
+      "sourcePath": "skills/gpt-tasteskill",
+      "installedPath": ".agents/skills/gpt-taste",
+      "upstreamSkillSha256": "d2dfb60b01f5b45bdc2d25a3c6a7eed04d6ec59715361182c2f49369a3f87a77",
+      "localChanges": "Scoped safety overrides; narrowed discovery description; Markdown formatting normalized",
+      "files": {
+        "LICENSE": "4575a543ab88dad12ccea7d97e563d0bce5b448b06072e65d3264497dad326df",
+        "SKILL.md": "c80844b8956a3a9a76f7318f51139d6f42b7b8b3ef6143c61f59eb4456a51260"
+      }
+    },
+    {
+      "name": "image-to-code",
+      "source": "Leonxlnx/taste-skill",
+      "revision": "f624f37a8c650b9cc550253104925efe4c8de246",
+      "sourcePath": "skills/image-to-code-skill",
+      "installedPath": ".agents/skills/image-to-code",
+      "upstreamSkillSha256": "4c060a8064a8b13380bc2ef3d6e6a1d0b1e316aa093cd9807d0ce9e4eeb037fa",
+      "localChanges": "Scoped safety overrides; narrowed discovery description; Markdown formatting normalized",
+      "files": {
+        "LICENSE": "4575a543ab88dad12ccea7d97e563d0bce5b448b06072e65d3264497dad326df",
+        "SKILL.md": "efacdfbb765e791b1ade0b73dd6722dfdd6a677d3e480fc0371434cfcc17e07b"
+      }
+    },
+    {
+      "name": "playwright-cli",
+      "source": "microsoft/playwright-cli",
+      "revision": "b85c7a736bb473bf55b584e54a09ffa698d6d871",
+      "sourcePath": "skills/playwright-cli",
+      "installedPath": ".agents/skills/playwright-cli",
+      "upstreamSkillSha256": "9bba755285a4c9ad72a4a41b9c7baef6fb516d329c0b44ed0573715f4479b906",
+      "localChanges": "Scoped safety overrides; preserved upstream discovery; Markdown formatting normalized; Apache notice normalized to LF without text changes",
+      "files": {
+        "LICENSE": "c16f8dcf1a368b83be78d826ea23de4079fe1b4469a0ab9ee20563f37ff3d44b",
+        "SKILL.md": "aeec14f07a0f86bce6e2464d5b288d6a9ac5284448328eea34af668e381c5e96",
+        "references/element-attributes.md": "bf19aa4671e0a50a0fefa9c790f39124e803060eefe395042b723c29fcb7faa2",
+        "references/playwright-tests.md": "c5b0719fef2cfdff50bd744051b2f9afc119775db4b48e9b2882c1cf3886797c",
+        "references/pr-attachments.md": "24b118e74598be72e73e24fe223d295b9099c85b1860a7c8f6e5690c9038fa2a",
+        "references/request-mocking.md": "54e801c9663fc2b6d68ceb058cb1c360724c2499f42acc7852a68e83e5b5f37c",
+        "references/running-code.md": "08ac0ed5bd5308311598ce4642ea83715c9c6be2ece86edf11b014cf00111e79",
+        "references/session-management.md": "3ae6acf5a1629386be52c2528ca6f81ce0ff8fcfb22dd46735dab1b357deb11e",
+        "references/storage-state.md": "9ac47f9ae4a1aedcd2077f8ac9ab1ba6bee1962cb83ff51adcd36fb6d83b5ec6",
+        "references/test-generation.md": "2c2e92b868c9d210a6a3c37c7eb7418554f17b96eade65eba47362827fd3a3c9",
+        "references/tracing.md": "7c6f5a01136dc4b6d4ecf92de49591ca7e72345eb56c02b733aaf29715b5d574",
+        "references/video-recording.md": "eae20d6a49ff9c4bb156808fe689fc92f2013b47dda9dbfcf582771f61f68802"
+      }
+    }
+  ],
+  "guidelinesRevision": "434b7f91364665f2f733b310ec54809bf8f37937",
+  "cliVersion": "0.1.22",
+  "cliScope": ".agents/tools/playwright-cli"
+}

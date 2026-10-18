@@ -1,0 +1,313 @@
+/* Authenticated workspaces only. Public and marketing surfaces retain their theme. */
+.workspace-ui {
+  --background: #0d110f;
+  --background-secondary: #18201b;
+  --surface: #151b17;
+  --surface-elevated: #1c251f;
+  --foreground: #f1f5f2;
+  --foreground-secondary: #bac5be;
+  --card: #161d18;
+  --card-foreground: var(--foreground);
+  --popover: #1b241e;
+  --popover-foreground: var(--foreground);
+  --primary: #8cebad;
+  --primary-hover: #b4f4ca;
+  --primary-foreground: #0c2917;
+  --secondary: #222d25;
+  --secondary-foreground: #e0ebe3;
+  --muted: #1b241e;
+  --muted-foreground: #9eada3;
+  --accent: #26382b;
+  --accent-foreground: #dcf8e5;
+  --border: #2a352d;
+  --border-strong: #405046;
+  --input: #141c17;
+  --ring: #8cebad;
+  --metallic: #9eada3;
+  --mint: #bcebd6;
+  --success: #6bdfa0;
+  --workspace-accent: #8cebad;
+  --workspace-accent-strong: #3ec778;
+  --workspace-accent-wash: #1e3627;
+  --workspace-track: #2a382f;
+  --workspace-chart-secondary: #647d6b;
+  --workspace-shadow: 0 4px 20px rgb(0 0 0 / 0.08);
+  --radius-card: 1.25rem;
+  --radius-surface: 1.5rem;
+  --radius-control: 0.625rem;
+  --card-radius: var(--radius-card);
+  --button-radius: var(--radius-control);
+  --card-background: var(--card);
+  --card-border: var(--border);
+  --button-background: var(--primary);
+  --button-foreground: var(--primary-foreground);
+  --button-hover-background: var(--primary-hover);
+  --control-background: var(--input);
+  --control-border: var(--border-strong);
+  --control-focus: var(--ring);
+  color: var(--foreground);
+}
+
+[data-theme="light"] .workspace-ui {
+  --background: #f1f4f0;
+  --background-secondary: #f3f6f2;
+  --surface: #ffffff;
+  --surface-elevated: #f9fbf8;
+  --foreground: #19291e;
+  --foreground-secondary: #4e6054;
+  --card: #ffffff;
+  --popover: #ffffff;
+  --primary: #176d40;
+  --primary-hover: #115b34;
+  --primary-foreground: #ffffff;
+  --secondary: #e7eee7;
+  --secondary-foreground: #294432;
+  --muted: #edf2eb;
+  --muted-foreground: #5c6c60;
+  --accent: #d9eddf;
+  --accent-foreground: #19552f;
+  --border: #e3e9e0;
+  --border-strong: #cbd7c9;
+  --input: #f8faf6;
+  --ring: #176d40;
+  --metallic: #5c6c60;
+  --success: #197842;
+  --workspace-accent: #176d40;
+  --workspace-accent-strong: #24a65d;
+  --workspace-accent-wash: #e5f3e8;
+  --workspace-track: #e7eee4;
+  --workspace-chart-secondary: #91ad98;
+  --workspace-shadow: 0 4px 20px rgb(27 52 34 / 0.035);
+}
+
+.workspace-frame {
+  min-height: 100dvh;
+  background: var(--background);
+}
+
+.workspace-ui .workspace-main > main:focus {
+  outline: none;
+}
+
+.workspace-ui .workspace-brand {
+  min-height: 5.25rem;
+  margin-bottom: 0;
+  flex-shrink: 0;
+}
+
+.workspace-ui .workspace-navigation a {
+  min-height: 2.75rem;
+  border-radius: 0.75rem;
+  font-size: 0.8125rem;
+  transition:
+    background-color 150ms ease,
+    color 150ms ease;
+}
+
+.workspace-ui .workspace-navigation a svg {
+  width: 1.0625rem;
+  height: 1.0625rem;
+  stroke-width: 1.7;
+  flex-shrink: 0;
+}
+
+.workspace-ui .workspace-navigation a[aria-current="page"] {
+  background: var(--accent);
+  color: var(--accent-foreground);
+  font-weight: 650;
+}
+
+.workspace-nav-label,
+.workspace-eyebrow {
+  font-size: 0.625rem;
+  font-weight: 650;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--muted-foreground);
+}
+
+.workspace-nav-label {
+  margin: 1rem 0 0.5rem;
+  padding-inline: 0.75rem;
+}
+
+.workspace-ui .workspace-sidebar-prompt {
+  display: block;
+  margin: 1.5rem 0.25rem 0;
+  padding: 1rem;
+  background: var(--workspace-accent-wash);
+  border-radius: 1rem;
+  color: var(--foreground);
+}
+
+.workspace-ui .workspace-topbar {
+  min-height: 5.25rem;
+  border-bottom: 0;
+  background: var(--background);
+}
+
+.workspace-breadcrumb {
+  align-items: center;
+  gap: 0.625rem;
+  font-size: 0.75rem;
+  color: var(--muted-foreground);
+}
+
+.workspace-status-dot {
+  display: inline-block;
+  width: 0.375rem;
+  height: 0.375rem;
+  flex-shrink: 0;
+  border-radius: 50%;
+  background: var(--workspace-accent);
+}
+
+.workspace-avatar {
+  display: grid;
+  width: 2.5rem;
+  height: 2.5rem;
+  place-items: center;
+  border: 1px solid var(--border-strong);
+  border-radius: 50%;
+  background: var(--workspace-accent-wash);
+  color: var(--workspace-accent);
+  font-size: 0.8125rem;
+  font-weight: 600;
+}
+
+.workspace-ui [data-slot="card"] {
+  border-color: var(--border);
+  box-shadow: var(--workspace-shadow);
+}
+
+.workspace-ui [data-slot="card-title"] {
+  font-size: 0.9375rem;
+  font-weight: 600;
+  letter-spacing: -0.015em;
+}
+
+.workspace-ui :is(h1, h2, h3) {
+  text-wrap: balance;
+}
+
+.workspace-ui h1 {
+  letter-spacing: -0.045em;
+  font-weight: 600;
+}
+
+.workspace-ui .numeric,
+.workspace-ui .tabular-nums {
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.025em;
+}
+
+.workspace-ui .workspace-kpi {
+  position: relative;
+  background: var(--card);
+  border-radius: var(--radius-card);
+}
+
+.workspace-ui .workspace-feature-card {
+  background: var(--workspace-accent-wash);
+  border-color: color-mix(in srgb, var(--workspace-accent) 22%, var(--border));
+}
+
+.workspace-ui .workspace-chart-card {
+  overflow: hidden;
+}
+
+.workspace-ui :is(.dashboard-canvas, .commerce-canvas, .account-canvas, .terminal-canvas)::before {
+  display: none;
+}
+
+.workspace-ui .foundation-panel::before,
+.workspace-ui .foundation-panel::after {
+  display: none;
+}
+
+.workspace-ui .dashboard-context-band {
+  border: 0;
+  border-radius: 0.875rem;
+  padding: 1.125rem;
+  background: var(--workspace-accent-wash);
+}
+
+.workspace-ui .risk-envelope::before {
+  display: none;
+}
+
+.workspace-ui :is(.risk-fact, .settlement-rail) {
+  background: var(--background-secondary);
+  border-color: transparent;
+}
+
+.workspace-ui table th {
+  font-weight: 500;
+}
+
+.workspace-ui :is(table, ul.divide-y) tbody tr:hover {
+  background: var(--background-secondary);
+}
+
+.workspace-ui [data-slot="button"] {
+  transition:
+    background-color 150ms ease,
+    color 150ms ease,
+    border-color 150ms ease;
+}
+
+.workspace-ui .recharts-cartesian-grid line {
+  stroke-dasharray: 3 5;
+}
+
+.workspace-ui .recharts-text {
+  font-family: var(--font-family-sans);
+  font-size: 11px;
+}
+
+.workspace-ui.workspace-drawer {
+  background: var(--card);
+}
+
+@media (min-width: 1024px) {
+  .workspace-ui .workspace-sidebar {
+    position: fixed;
+    inset: 1rem auto 1rem 1rem;
+    z-index: 40;
+    width: 14.5rem;
+    min-height: 0;
+    border: 1px solid var(--border);
+    border-radius: 1.25rem;
+    background: var(--card);
+    box-shadow: var(--workspace-shadow);
+    overflow: hidden;
+  }
+
+  .workspace-ui .workspace-main {
+    padding-left: 15.5rem;
+  }
+
+  .workspace-ui .workspace-topbar {
+    padding-top: 1.125rem;
+    padding-bottom: 1.125rem;
+  }
+}
+
+@media (max-width: 639px) {
+  .workspace-ui .workspace-topbar {
+    min-height: 4.5rem;
+  }
+
+  .workspace-ui [data-slot="card"] {
+    --card-radius: 1rem;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .workspace-ui *,
+  .workspace-ui *::before,
+  .workspace-ui *::after {
+    animation: none !important;
+    scroll-behavior: auto;
+  }
+}

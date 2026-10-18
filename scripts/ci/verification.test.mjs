@@ -232,7 +232,7 @@ test("full fixture inventory succeeds; invalid or incomplete artifacts fail clos
           if (previousSummaryPath === undefined) delete process.env.GITHUB_STEP_SUMMARY;
           else process.env.GITHUB_STEP_SUMMARY = previousSummaryPath;
         }
-        assert.equal(summary.units, 2195);
+        assert.equal(summary.units, 2202);
         assert.equal(summary.integration, 1185);
         assert.equal(Object.keys(summary.shards).length, 23);
       } else {

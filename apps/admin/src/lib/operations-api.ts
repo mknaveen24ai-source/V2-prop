@@ -26,138 +26,6 @@ const list = <T>(value: unknown, parse: (item: unknown) => T): T[] => {
   return value.map(parse);
 };
 
-export interface ProductModel {
-  id: string;
-  code: string;
-  number: number;
-  name: string;
-  challengeType: string;
-  status: string;
-  activeRule: {
-    ruleVersion: number;
-    effectiveAt: string;
-    dailyLossPercent: string;
-    overallLossPercent: string;
-    consistencyPercent: string | null;
-    durationDays: number | null;
-    journeyMinimumTradingDays: number;
-    eaBotsAllowed: boolean;
-    scalpingAllowed: boolean;
-    swingAllowed: boolean;
-    overnightAllowed: boolean;
-    weekendAllowed: boolean;
-    copyTradingAllowed: boolean;
-    maximumOpenPositions: number | null;
-    newsWindowMinutes: number;
-    newsStrikeLimit: number;
-    phases: {
-      phaseNumber: number;
-      profitTargetPercent: string;
-      minimumTradingDays: number;
-      requiredProfitableDays: number;
-      requiredGreenDays: number;
-      qualifyingDayPercent: string | null;
-      requiredProfitableWeeks: number;
-      qualifyingWeekPercent: string | null;
-    }[];
-  };
-  products: { id: string; accountSize: string; basePrice: string; status: string }[];
-}
-export interface ProductAdministration {
-  models: ProductModel[];
-  auditHistory: {
-    id: string;
-    targetEntity: string;
-    attributeName: string;
-    reason: string;
-    ruleVersion: number;
-    effectiveAt: string;
-  }[];
-}
-export async function productAdministration(signal?: AbortSignal): Promise<ProductAdministration> {
-  const data = object(
-    await adminClient.request(`${API}/products`, { authenticated: true, signal }),
-  );
-  return {
-    models: list(data["models"], (raw) => {
-      const model = object(raw);
-      const rule = object(model["activeRule"]);
-      return {
-        id: text(model["id"]),
-        code: text(model["code"]),
-        number: number(model["number"]),
-        name: text(model["name"]),
-        challengeType: text(model["challengeType"]),
-        status: text(model["status"]),
-        activeRule: {
-          ruleVersion: number(rule["ruleVersion"]),
-          effectiveAt: text(rule["effectiveAt"]),
-          dailyLossPercent: text(rule["dailyLossPercent"]),
-          overallLossPercent: text(rule["overallLossPercent"]),
-          consistencyPercent: optionalText(rule["consistencyPercent"]),
-          durationDays: rule["durationDays"] === null ? null : number(rule["durationDays"]),
-          journeyMinimumTradingDays: number(rule["journeyMinimumTradingDays"]),
-          eaBotsAllowed: boolean(rule["eaBotsAllowed"]),
-          scalpingAllowed: boolean(rule["scalpingAllowed"]),
-          swingAllowed: boolean(rule["swingAllowed"]),
-          overnightAllowed: boolean(rule["overnightAllowed"]),
-          weekendAllowed: boolean(rule["weekendAllowed"]),
-          copyTradingAllowed: boolean(rule["copyTradingAllowed"]),
-          maximumOpenPositions:
-            rule["maximumOpenPositions"] === null ? null : number(rule["maximumOpenPositions"]),
-          newsWindowMinutes: number(rule["newsWindowMinutes"]),
-          newsStrikeLimit: number(rule["newsStrikeLimit"]),
-          phases: list(rule["phases"], (item) => {
-            const phase = object(item);
-            return {
-              phaseNumber: number(phase["phaseNumber"]),
-              profitTargetPercent: text(phase["profitTargetPercent"]),
-              minimumTradingDays: number(phase["minimumTradingDays"]),
-              requiredProfitableDays: number(phase["requiredProfitableDays"]),
-              requiredGreenDays: number(phase["requiredGreenDays"]),
-              qualifyingDayPercent: optionalText(phase["qualifyingDayPercent"]),
-              requiredProfitableWeeks: number(phase["requiredProfitableWeeks"]),
-              qualifyingWeekPercent: optionalText(phase["qualifyingWeekPercent"]),
-            };
-          }),
-        },
-        products: list(model["products"], (item) => {
-          const product = object(item);
-          return {
-            id: text(product["id"]),
-            accountSize: text(product["accountSize"]),
-            basePrice: text(product["basePrice"]),
-            status: text(product["status"]),
-          };
-        }),
-      };
-    }),
-    auditHistory: list(data["auditHistory"], (item) => {
-      const audit = object(item);
-      return {
-        id: text(audit["id"]),
-        targetEntity: text(audit["targetEntity"]),
-        attributeName: text(audit["attributeName"]),
-        reason: text(audit["reason"]),
-        ruleVersion: number(audit["ruleVersion"]),
-        effectiveAt: text(audit["effectiveAt"]),
-      };
-    }),
-  };
-}
-export async function publishProductRule(
-  modelId: string,
-  expectedRuleVersion: number,
-  reason: string,
-  patch: Record<string, unknown>,
-) {
-  return adminClient.request(`${API}/products/${encodeURIComponent(modelId)}/rules`, {
-    authenticated: true,
-    method: "POST",
-    json: { expectedRuleVersion, reason, patch },
-  });
-}
-
 export interface InventoryWindow {
   id: string;
   name: string;
@@ -177,6 +45,7 @@ export interface InventoryWindow {
   version: string;
 }
 export interface InventoryAdministration {
+  currentModel: { id: string; name: string };
   windows: InventoryWindow[];
   reservations: {
     id: string;
@@ -193,7 +62,9 @@ export async function inventoryAdministration(
   const data = object(
     await adminClient.request(`${API}/inventory`, { authenticated: true, signal }),
   );
+  const currentModel = object(data["currentModel"]);
   return {
+    currentModel: { id: text(currentModel["id"]), name: text(currentModel["name"]) },
     windows: list(data["windows"], (item) => {
       const row = object(item);
       return {

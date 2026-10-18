@@ -46,7 +46,8 @@ export function buildProductSnapshot(
   }
   if (
     !COMMERCE_CHALLENGE_TYPES.includes(product.challengeType as CommerceChallengeType) ||
-    product.challengeType !== "ONE_STEP"
+    product.challengeType !== "ONE_STEP" ||
+    product.billingKind !== "WEEKLY"
   ) {
     throw commerceError(
       "CHALLENGE_PRODUCT_CONFIGURATION_INVALID",
@@ -82,33 +83,22 @@ export function buildProductSnapshot(
   const canonicalModelId = ruleSnapshot["challengeModelId"];
   const canonicalRuleVersionId = ruleSnapshot["modelRuleVersionId"];
   const canonicalModelCode = ruleSnapshot["modelId"];
-  const isPipzoraProduct = product.modelId !== null && product.modelId !== undefined;
   if (
-    isPipzoraProduct &&
-    (typeof canonicalModelId !== "string" ||
-      typeof canonicalRuleVersionId !== "string" ||
-      typeof canonicalModelCode !== "string" ||
-      canonicalModelCode !== "PIPZORA_ONE_STEP" ||
-      canonicalModelId !== product.modelId ||
-      canonicalRuleVersionId !== product.modelRuleVersionId)
+    typeof product.modelId !== "string" ||
+    typeof product.modelRuleVersionId !== "string" ||
+    typeof canonicalModelId !== "string" ||
+    typeof canonicalRuleVersionId !== "string" ||
+    typeof canonicalModelCode !== "string" ||
+    canonicalModelCode !== "PIPZORA_ONE_STEP" ||
+    canonicalModelId !== product.modelId ||
+    canonicalRuleVersionId !== product.modelRuleVersionId
   ) {
     throw commerceError(
       "CHALLENGE_PRODUCT_CONFIGURATION_INVALID",
       "Challenge product and active model rule authority do not match",
     );
   }
-  const historicalPrices: Readonly<Record<string, string>> = {
-    "5000.00000000": "10.00000000",
-    "10000.00000000": "20.00000000",
-    "25000.00000000": "50.00000000",
-    "50000.00000000": "100.00000000",
-    "100000.00000000": "200.00000000",
-    "200000.00000000": "400.00000000",
-  };
-  const expectedPrice =
-    product.billingKind === "WEEKLY"
-      ? PIPZORA_PRICES[accountSize as PipzoraAccountSize]
-      : historicalPrices[accountSize];
+  const expectedPrice = PIPZORA_PRICES[accountSize as PipzoraAccountSize];
   const basePrice = monetaryAmount(product.basePrice);
   if (basePrice !== expectedPrice) {
     throw commerceError(
@@ -118,7 +108,7 @@ export function buildProductSnapshot(
   }
 
   return Object.freeze({
-    schemaVersion: isPipzoraProduct ? 2 : 1,
+    schemaVersion: 2,
     challengeProductId: product.id,
     challengeType: product.challengeType,
     accountSize,
@@ -127,12 +117,8 @@ export function buildProductSnapshot(
     productVersion: product.productVersion,
     ruleSnapshot: Object.freeze({ ...ruleSnapshot }),
     ruleSnapshotVersion,
-    ...(isPipzoraProduct
-      ? {
-          challengeModelId: canonicalModelId as string,
-          modelId: canonicalModelCode as string,
-          modelRuleVersionId: canonicalRuleVersionId as string,
-        }
-      : {}),
+    challengeModelId: canonicalModelId,
+    modelId: canonicalModelCode,
+    modelRuleVersionId: canonicalRuleVersionId,
   });
 }

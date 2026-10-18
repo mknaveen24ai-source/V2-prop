@@ -52,9 +52,19 @@ describe("COUPON001 forward upgrade", () => {
         "INSERT INTO users(id,display_number,email_normalized,email_original,status,created_at,updated_at) VALUES($1,987654,$2,$2,'ACTIVE',$3,$3)",
         [customer, `${customer}@migration.test`, at],
       );
-      const product = (
-        await db.client.query<{ id: string }>("SELECT id FROM challenge_products LIMIT 1", [])
-      ).rows[0]!.id;
+      const products = await db.client.query<{ id: string }>(
+        `SELECT product.id
+           FROM challenge_products product
+           JOIN challenge_models model ON model.id=product.model_id
+          WHERE product.id=md5('P0-BIZ-001-WEEKLY-10000')::uuid
+            AND product.billing_kind='WEEKLY' AND product.status='ACTIVE'
+            AND product.challenge_type='ONE_STEP' AND product.account_size=10000
+            AND product.base_price=9 AND product.currency='USD'
+            AND model.model_code='PIPZORA_ONE_STEP' AND model.status='ACTIVE'`,
+        [],
+      );
+      expect(products.rows).toHaveLength(1);
+      const product = products.rows[0]!.id;
       const checkout = await insertChallengeCheckoutFixture(db, {
         userId: customer,
         challengeProductId: product,
@@ -105,7 +115,7 @@ describe("COUPON001 forward upgrade", () => {
         (await db.client.query("SELECT count(*) n FROM drizzle.__drizzle_migrations", [])).rows[0]![
           "n"
         ],
-      ).toBe("45");
+      ).toBe("46");
     } finally {
       if (db) {
         await db.close();

@@ -230,8 +230,8 @@ const EXPECTED_AUTH_ROUTES = [
   "/api/v1/admin/governance",
   "/api/v1/admin/governance/{id}/decision",
   "/api/v1/admin/insights/analytics",
-  "/api/v1/admin/insights/models",
   "/api/v1/admin/insights/overview",
+  "/api/v1/admin/insights/weekly-tiers",
   "/api/v1/admin/inventory",
   "/api/v1/admin/inventory/windows",
   "/api/v1/admin/inventory/windows/{id}",
@@ -261,8 +261,6 @@ const EXPECTED_AUTH_ROUTES = [
   "/api/v1/admin/payouts/competition-prizes/{payoutId}/transition",
   "/api/v1/admin/payouts/{payoutId}/paid",
   "/api/v1/admin/payouts/{payoutId}/transition",
-  "/api/v1/admin/products",
-  "/api/v1/admin/products/{modelId}/rules",
   "/api/v1/admin/system-health",
   "/api/v1/admin/users",
   "/api/v1/admin/users/search",
@@ -403,7 +401,7 @@ describe("live API foundation", () => {
 
   it.each([
     "/api/v1/admin/insights/overview",
-    "/api/v1/admin/insights/models",
+    "/api/v1/admin/insights/weekly-tiers",
     "/api/v1/admin/audit",
     "/api/v1/admin/admin-users",
     "/api/v1/admin/governance",

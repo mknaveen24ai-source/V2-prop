@@ -14,6 +14,7 @@ function jsonResponse(body: unknown, init: ResponseInit = {}): Response {
 
 const product = {
   id: "77d335d7-2502-43e7-9df9-cba98779e63b",
+  billingFrequency: "WEEKLY",
   model: "PIPZORA_ONE_STEP",
   modelId: "PIPZORA_ONE_STEP",
   modelName: "Pipzora One-Step",
@@ -22,7 +23,7 @@ const product = {
   stepCount: 1,
   productVersion: 3,
   accountSize: "10000.00000000",
-  basePrice: "20.00000000",
+  basePrice: "9.00000000",
   currency: "USD",
   inventory: {
     mode: "UNLIMITED",
@@ -34,7 +35,7 @@ const product = {
   dailyLossPercent: "2.00000000",
   overallLossPercent: "4.00000000",
   consistencyPercent: "35.00000000",
-  durationDays: 30,
+  durationDays: null,
   journeyMinimumTradingDays: 0,
   qualification: {
     specialRuleType: "NONE",
@@ -194,13 +195,13 @@ describe("public landing", () => {
       await screen.findByRole("heading", { level: 3, name: "Pipzora One-Step" }),
     ).toBeVisible();
     expect(screen.getByText("USD 10,000.00")).toBeVisible();
-    expect(screen.getByText("USD 20.00")).toBeVisible();
+    expect(screen.getByText("USD 9.00")).toBeVisible();
     expect(screen.getByText("Accounts available")).toBeVisible();
     expect(screen.getByText("10-minute checkout hold.")).toBeVisible();
     expect(screen.getByText("2%", { selector: "dd" })).toBeVisible();
     expect(screen.getByText("4% trailing · no lock", { selector: "dd" })).toBeVisible();
     expect(screen.getByText("≤ 35%", { selector: "dd" })).toBeVisible();
-    expect(screen.getAllByText("30 days")).toHaveLength(2);
+    expect(screen.getAllByText("Open")).toHaveLength(2);
     expect(screen.getAllByText("12%")).toHaveLength(1);
     expect(screen.getByText("Day-count gate")).toBeVisible();
     await user.click(screen.getByText("All trading conditions"));
@@ -239,7 +240,6 @@ describe("public landing", () => {
           data: [
             {
               ...product,
-              accountSize: "9007199254740993.00",
               basePrice: "9007199254740993.10",
             },
           ],
@@ -249,11 +249,11 @@ describe("public landing", () => {
     );
     renderLanding();
 
-    expect(await screen.findByText("USD 9,007,199,254,740,993.00")).toBeVisible();
+    expect(await screen.findByText("USD 10,000.00")).toBeVisible();
     expect(screen.getByText("USD 9,007,199,254,740,993.10")).toBeVisible();
   });
 
-  it("filters live cards by step count and canonical account size", async () => {
+  it("filters current weekly tiers by canonical account size", async () => {
     const user = userEvent.setup();
     const pulse = {
       ...product,
@@ -265,7 +265,7 @@ describe("public landing", () => {
       structuralType: "ONE_STEP",
       stepCount: 1,
       accountSize: "25000.00000000",
-      basePrice: "10.00000000",
+      basePrice: "19.00000000",
       phases: [{ phaseNumber: 1, profitTargetPercent: "12.00000000" }],
     } as const;
     const ascend = {
@@ -285,24 +285,38 @@ describe("public landing", () => {
     } as const;
     vi.stubGlobal(
       "fetch",
-      vi
-        .fn<typeof fetch>()
-        .mockResolvedValue(
-          jsonResponse({ data: [pulse, product, ascend], meta: { requestId: "filters" } }),
-        ),
+      vi.fn<typeof fetch>().mockResolvedValue(
+        jsonResponse({
+          data: [
+            pulse,
+            product,
+            ascend,
+            {
+              ...product,
+              id: "obsolete-one-time",
+              modelName: "Obsolete one-time product",
+              billingFrequency: "ONE_TIME",
+            },
+          ],
+          meta: { requestId: "filters" },
+        }),
+      ),
     );
     renderLanding();
 
-    expect(await screen.findByText("2 of 3 challenge options shown")).toBeVisible();
+    expect(await screen.findByText("2 of 2 challenge options shown")).toBeVisible();
     expect(screen.queryByRole("radio", { name: "2 steps" })).not.toBeInTheDocument();
     expect(screen.queryByRole("heading", { name: "Pipzora Ascend" })).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("heading", { name: "Obsolete one-time product" }),
+    ).not.toBeInTheDocument();
     await user.click(screen.getByRole("radio", { name: "$25K" }));
     expect(screen.getByRole("heading", { name: "Pipzora One-Step 25K" })).toBeVisible();
-    expect(screen.getByText("1 of 3 challenge options shown")).toBeVisible();
+    expect(screen.getByText("1 of 2 challenge options shown")).toBeVisible();
     await user.click(screen.getByRole("radio", { name: "$10K" }));
     expect(screen.getByRole("heading", { name: "Pipzora One-Step" })).toBeVisible();
     expect(screen.queryByRole("heading", { name: "Pipzora One-Step 25K" })).not.toBeInTheDocument();
-    expect(screen.getByText("1 of 3 challenge options shown")).toBeVisible();
+    expect(screen.getByText("1 of 2 challenge options shown")).toBeVisible();
   });
 
   it("renders backend inventory states and disables unavailable cards", async () => {

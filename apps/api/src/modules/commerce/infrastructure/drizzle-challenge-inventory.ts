@@ -5,6 +5,7 @@ import {
   type DatabaseTransaction,
   type QueryResultRow,
 } from "@propfirm/database";
+import { PIPZORA_ACCOUNT_SIZES } from "@propfirm/shared/challenge-products";
 import { decimalFromString } from "@propfirm/shared/decimal";
 
 export interface InventoryReservationLine {
@@ -73,13 +74,15 @@ interface ReapReservationRow extends ReservationRow {
   readonly user_id: string;
 }
 
-function canonicalSize(value: string): "5000" | "10000" {
+function canonicalSize(value: string): string {
   const parsed = decimalFromString(value);
-  if (parsed.equals(5000)) return "5000";
-  if (parsed.equals(10000)) return "10000";
+  const canonical = parsed.toFixed(8);
+  if (parsed.equals(canonical) && PIPZORA_ACCOUNT_SIZES.some((size) => size === canonical)) {
+    return parsed.toFixed(0);
+  }
   throw new ChallengeInventoryError(
     "INVALID_INVENTORY_REQUEST",
-    "Inventory account size must be 5000 or 10000",
+    "Inventory account size must be a current weekly tier",
   );
 }
 

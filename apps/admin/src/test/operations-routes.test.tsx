@@ -6,7 +6,6 @@ import { describe, expect, it } from "vitest";
 import { App } from "../app/app";
 import { adminSession, fail, installFetch, ok, trader } from "./fixtures";
 
-const modelId = "00000000-0000-4000-8000-000000000020";
 const caseId = "00000000-0000-4000-8000-000000000021";
 const paymentId = "00000000-0000-4000-8000-000000000022";
 const payoutId = "00000000-0000-4000-8000-000000000023";
@@ -32,80 +31,13 @@ function requestBody(init: RequestInit): Record<string, unknown> {
 }
 
 describe("PIPZORA admin operations", () => {
-  it("shows fixed current one-step rules without offering incompatible publication", async () => {
-    document.cookie = "pf_csrf=operations-proof";
-    const { calls } = installFetch((url, init) => {
-      const auth = session(url);
-      if (auth) return auth;
-      if (url.pathname.endsWith("/products") && init.method !== "POST")
-        return ok({
-          models: [
-            {
-              id: modelId,
-              code: "PIPZORA_ONE_STEP",
-              number: 25,
-              name: "Pipzora One-Step",
-              challengeType: "ONE_STEP",
-              status: "ACTIVE",
-              activeRule: {
-                ruleVersion: 2,
-                effectiveAt: timestamp,
-                dailyLossPercent: "2.00000000",
-                overallLossPercent: "4.00000000",
-                consistencyPercent: "35.00000000",
-                durationDays: null,
-                journeyMinimumTradingDays: 0,
-                maximumOpenPositions: null,
-                newsWindowMinutes: 3,
-                newsStrikeLimit: 2,
-                eaBotsAllowed: false,
-                scalpingAllowed: true,
-                swingAllowed: true,
-                overnightAllowed: true,
-                weekendAllowed: true,
-                copyTradingAllowed: false,
-                phases: [
-                  {
-                    phaseNumber: 1,
-                    profitTargetPercent: "12.00000000",
-                    minimumTradingDays: 0,
-                    requiredProfitableDays: 0,
-                    requiredGreenDays: 0,
-                    qualifyingDayPercent: null,
-                    requiredProfitableWeeks: 0,
-                    qualifyingWeekPercent: null,
-                  },
-                ],
-              },
-              products: [
-                {
-                  id: "sku-1",
-                  accountSize: "5000.00000000",
-                  basePrice: "10.00000000",
-                  status: "ACTIVE",
-                },
-              ],
-            },
-          ],
-          auditHistory: [],
-        });
-      if (url.pathname.endsWith(`/products/${modelId}/rules`))
-        return ok({ activeRule: { ruleVersion: 3 } });
-      return fail(404, "NOT_FOUND", "Not found");
-    });
-    open("/products");
-    expect(
-      await screen.findByRole("heading", { name: "Pipzora One-Step" }, { timeout: 4_000 }),
-    ).toBeInTheDocument();
-    expect(screen.getByLabelText("Daily loss %")).toHaveValue("2.00000000");
-    expect(screen.getByLabelText("Overall loss %")).toHaveValue("4.00000000");
-    expect(screen.getByLabelText("Consistency % (blank if none)")).toHaveValue("35.00000000");
-    expect(screen.getByLabelText("Daily loss %")).toBeDisabled();
-    expect(screen.getByRole("button", { name: "Publish version 3" })).toBeDisabled();
-    fireEvent.submit(screen.getByLabelText("Daily loss %").closest("form")!);
-    expect(calls.some(({ url }) => url.pathname.endsWith(`/products/${modelId}/rules`))).toBe(
-      false,
-    );
+  it("removes retired model management and publication from Admin navigation", async () => {
+    const { calls } = installFetch((url) => session(url) ?? ok({}));
+    open("/bundles");
+    expect(await screen.findByRole("navigation", { name: "Admin navigation" })).toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: "Products" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Publish version/ })).not.toBeInTheDocument();
+    expect(calls.some(({ url }) => url.pathname.includes("/products"))).toBe(false);
   });
 
   it("shows exact bundle items and routes manual allocation to the payment authority", async () => {

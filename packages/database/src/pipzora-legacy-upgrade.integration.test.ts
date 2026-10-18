@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { loadDatabaseToolingConfig } from "@propfirm/config/database-tooling";
-import { describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { applyMigrations } from "./migrations/migrate.js";
 import {
   authorizeDestructiveTestDatabase,
@@ -14,7 +14,7 @@ import {
   type IsolatedTestDatabase,
 } from "./test-utils/index.js";
 
-const migrationsFolder = fileURLToPath(new URL("./migrations", import.meta.url));
+const sourceMigrationsFolder = fileURLToPath(new URL("./migrations", import.meta.url));
 const NOW = new Date("2026-09-19T12:00:00.000Z");
 
 async function prePipzoraMigrations(count = 20): Promise<string> {
@@ -22,7 +22,7 @@ async function prePipzoraMigrations(count = 20): Promise<string> {
   const metaFolder = join(folder, "meta");
   await mkdir(metaFolder);
   const journal = JSON.parse(
-    await readFile(join(migrationsFolder, "meta", "_journal.json"), "utf8"),
+    await readFile(join(sourceMigrationsFolder, "meta", "_journal.json"), "utf8"),
   ) as { readonly entries: readonly { readonly tag: string }[] };
   const entries = journal.entries.slice(0, count);
   await writeFile(
@@ -31,13 +31,20 @@ async function prePipzoraMigrations(count = 20): Promise<string> {
   );
   await Promise.all(
     entries.map((entry) =>
-      copyFile(join(migrationsFolder, `${entry.tag}.sql`), join(folder, `${entry.tag}.sql`)),
+      copyFile(join(sourceMigrationsFolder, `${entry.tag}.sql`), join(folder, `${entry.tag}.sql`)),
     ),
   );
   return folder;
 }
 
-describe("Pipzora migrations on populated legacy history", () => {
+describe("Pipzora historical migrations through 0044 on populated history", () => {
+  let migrationsFolder: string;
+  beforeAll(async () => {
+    migrationsFolder = await prePipzoraMigrations(45);
+  });
+  afterAll(async () => {
+    await rm(migrationsFolder, { recursive: true, force: true });
+  });
   it("0037 preserves populated 0036 purchased snapshots and risk journals, retires old sales and does not invent subscriptions", async () => {
     const oldFolder = await prePipzoraMigrations(37);
     let database: IsolatedTestDatabase | undefined;

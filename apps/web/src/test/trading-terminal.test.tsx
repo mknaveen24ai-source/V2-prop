@@ -43,7 +43,7 @@ const account = Object.freeze({
   context: {
     kind: "CHALLENGE",
     challengeId: "20000000-0000-4000-8000-000000000001",
-    challengeType: "TWO_STEP",
+    challengeType: "ONE_STEP",
     challengeStatus: "ACTIVE",
     phaseNumber: 1,
     attemptNumber: 1,

@@ -232,8 +232,8 @@ test("full fixture inventory succeeds; invalid or incomplete artifacts fail clos
           if (previousSummaryPath === undefined) delete process.env.GITHUB_STEP_SUMMARY;
           else process.env.GITHUB_STEP_SUMMARY = previousSummaryPath;
         }
-        assert.equal(summary.units, 2183);
-        assert.equal(summary.integration, 1161);
+        assert.equal(summary.units, 2195);
+        assert.equal(summary.integration, 1185);
         assert.equal(Object.keys(summary.shards).length, 23);
       } else {
         if (typeof mutation === "function") mutation(directory);
@@ -297,11 +297,12 @@ test("complete application discovery rejects omitted and cross-suite duplicate f
   assert.throws(() => checkFileCoverage([["a.test.ts"], ["a.test.ts"]], ["a.test.ts"]));
   assert.throws(() => checkFileCoverage([["unexpected.test.ts"]], ["a.test.ts"]));
   for (const path of [
-    "apps/api/src/modules/commerce/infrastructure/drizzle-product-administration.integration.test.ts",
+    "packages/database/src/legacy-catalog-purge.integration.test.ts",
+    "apps/api/src/modules/admin-insights/weekly-tier-analytics.integration.test.ts",
     "tests/integration/p0-004b-auto-qualification.integration.test.ts",
     "tests/integration/p0-004c-order-terminal-reevaluation.integration.test.ts",
   ])
-    assert.ok(discoverApplicationTests().includes(path), `Missing F09 discovery: ${path}`);
+    assert.ok(discoverApplicationTests().includes(path), `Missing mandatory discovery: ${path}`);
 });
 
 test("same-run build artifacts require API, Engine, Worker and database outputs", () => {

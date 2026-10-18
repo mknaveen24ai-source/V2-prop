@@ -36,7 +36,11 @@ export const trader = Object.freeze({
 
 export const product = Object.freeze({
   id: PRODUCT_ID,
-  model: "ONE_STEP",
+  model: "PIPZORA_ONE_STEP",
+  modelId: "PIPZORA_ONE_STEP",
+  modelName: "Pipzora One-Step",
+  structuralType: "ONE_STEP",
+  billingFrequency: "WEEKLY",
   productVersion: 3,
   accountSize: "10000.00000000",
   basePrice: "9.00000000",
@@ -44,7 +48,7 @@ export const product = Object.freeze({
   dailyLossPercent: "2.00000000",
   maxDrawdownPercent: "4.00000000",
   consistencyPercent: "35.00000000",
-  phaseDurationDays: 30,
+  phaseDurationDays: null,
   phases: [{ phase: 1, profitTargetPercent: "12.00000000" }],
   active: true,
 });

@@ -9,6 +9,7 @@ import {
 import { afterEach, afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { RuntimeClients } from "../../platform/infrastructure/runtime-clients.js";
 import { createCompetitionSchema } from "./competition.schemas.js";
+import { CompetitionFreeChallengeService } from "./competition-free-challenge.service.js";
 import { CompetitionService } from "./competition.service.js";
 import type { CompetitionServiceError } from "./competition.service.js";
 
@@ -66,7 +67,6 @@ describe("Competition registration authority", () => {
   afterAll(async () => {
     if (database !== undefined) {
       await database.close();
-      await database.destroy();
     }
   }, 30_000);
 
@@ -506,5 +506,99 @@ describe("Competition registration authority", () => {
         NOW,
       ),
     ).rejects.toMatchObject({ code: "COMPETITION_CORRECTION_WINDOW_CLOSED" });
+  });
+  it("provisions and replays a free competition award using the canonical current weekly product", async () => {
+    const current = (
+      await database.client.query<{ id: string }>(
+        "SELECT id FROM challenge_products WHERE billing_kind='WEEKLY' AND status='ACTIVE' AND account_size=10000",
+        [],
+      )
+    ).rows[0]!;
+    const competition = await service.create(
+      {
+        ...createInput(),
+        slug: `weekly-award-${randomUUID()}`,
+        rewards: [
+          {
+            placementFrom: 1,
+            placementTo: 1,
+            rewardType: "FREE_CHALLENGE",
+            config: { challengeProductId: current.id },
+          },
+        ],
+      },
+      adminContext("weekly-award-create"),
+      NOW,
+    );
+    await service.openRegistration(
+      competition.id,
+      {
+        reason: "Open synthetic award competition",
+        confirmation: "OPEN REGISTRATION",
+        idempotencyKey: randomUUID(),
+      },
+      adminContext("weekly-award-open"),
+      NOW,
+    );
+    const winner = await user(111);
+    const entry = await service.join(winner, competition.id, randomUUID(), NOW);
+    await database.client.query(
+      "UPDATE competitions SET status='COMPLETED',final_rank_validated=true WHERE id=$1",
+      [competition.id],
+    );
+    const reward = (
+      await database.client.query<{ id: string }>(
+        "SELECT id FROM competition_reward_definitions WHERE competition_id=$1",
+        [competition.id],
+      )
+    ).rows[0]!;
+    await database.client.query(
+      `INSERT INTO competition_rank_projections(competition_id,entry_id,participant_type,rank,prize_rank,score,profit_percent,net_pnl,maximum_drawdown_percent,prize_eligible,is_final,rank_version,calculated_at) VALUES($1,$2,'REAL',1,1,0,0,0,0,true,true,1,$3)`,
+      [competition.id, entry["id"], NOW],
+    );
+    const awardId = randomUUID();
+    await database.client.query(
+      `INSERT INTO competition_prize_awards(id,competition_id,entry_id,reward_definition_id,user_id,participant_type,placement,reward_type,configured_value,source_config_version,status,created_at) VALUES($1,$2,$3,$4,$5,'REAL',1,'FREE_CHALLENGE',$6::jsonb,1,'READY',$7)`,
+      [
+        awardId,
+        competition.id,
+        entry["id"],
+        reward.id,
+        winner,
+        JSON.stringify({ challengeProductId: current.id }),
+        NOW,
+      ],
+    );
+    await database.client.query(
+      "INSERT INTO display_id_counters(namespace,next_value,updated_at) VALUES('CHALLENGE_1S',930000,$1) ON CONFLICT(namespace) DO NOTHING",
+      [NOW],
+    );
+    const awards = new CompetitionFreeChallengeService({
+      database: database.client,
+    } as RuntimeClients);
+    const created = await awards.fulfill(awardId);
+    expect(await awards.fulfill(awardId)).toEqual(created);
+    const facts = (
+      await database.client.query<{
+        orders: string;
+        accounts: string;
+        snapshot: Record<string, unknown>;
+      }>(
+        `SELECT (SELECT COUNT(*)::text FROM challenge_orders WHERE competition_prize_award_id=$1) AS orders,(SELECT COUNT(*)::text FROM trading_accounts WHERE id=$2) AS accounts,(SELECT product_snapshot FROM challenge_orders WHERE id=$3) AS snapshot`,
+        [awardId, created.tradingAccountId, created.orderId],
+      )
+    ).rows[0]!;
+    expect(facts.orders).toBe("1");
+    expect(facts.accounts).toBe("1");
+    expect(facts.snapshot).toMatchObject({
+      schemaVersion: 2,
+      modelId: "PIPZORA_ONE_STEP",
+      challengeType: "ONE_STEP",
+      accountSize: "10000.00000000",
+      basePrice: "9.00000000",
+    });
+    expect(
+      (await database.client.query("SELECT id FROM payments WHERE user_id=$1", [winner])).rows,
+    ).toEqual([]);
   });
 });

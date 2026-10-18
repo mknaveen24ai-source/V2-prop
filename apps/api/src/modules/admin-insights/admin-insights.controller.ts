@@ -39,11 +39,11 @@ export class AdminInsightsController {
     };
   }
 
-  @Get("models")
-  async models(@Req() request: HttpRequest) {
+  @Get("weekly-tiers")
+  async weeklyTiers(@Req() request: HttpRequest) {
     await this.auth.authorize(await this.principal(request), "ANALYTICS_READ");
     return {
-      data: await this.insights.models(),
+      data: await this.insights.weeklyTiers(),
       meta: { requestId: request.requestId ?? "unknown" },
     };
   }

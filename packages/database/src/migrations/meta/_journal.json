@@ -316,6 +316,13 @@
       "when": 1792212264075,
       "tag": "0044_manual_admin_news",
       "breakpoints": true
+    },
+    {
+      "idx": 45,
+      "version": "7",
+      "when": 1792231200000,
+      "tag": "0045_legacy_catalog_purge",
+      "breakpoints": true
     }
   ]
 }

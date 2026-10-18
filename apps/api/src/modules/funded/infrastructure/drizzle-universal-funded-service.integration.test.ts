@@ -34,11 +34,11 @@ describe("Days 53-54 Universal Funded runtime", () => {
       [USER_ID, NOW],
     );
     const product = await database.client.query<{ id: string } & Record<string, unknown>>(
-      "SELECT id FROM challenge_products WHERE account_size=5000 AND billing_kind='ONE_TIME' ORDER BY id LIMIT 1",
+      "SELECT id FROM challenge_products WHERE account_size=10000 AND billing_kind='WEEKLY' AND status='ACTIVE' ORDER BY id LIMIT 1",
       [],
     );
     productId = product.rows[0]?.id ?? "";
-    if (productId.length === 0) throw new Error("Canonical 5K product missing");
+    if (productId.length === 0) throw new Error("Current weekly 10K product missing");
     await database.client.query(
       `INSERT INTO display_id_counters(namespace,next_value,updated_at)
        VALUES ('FUNDED',5301,$1)

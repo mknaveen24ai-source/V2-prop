@@ -5,8 +5,6 @@ import { loadDatabaseToolingConfig } from "@propfirm/config/database-tooling";
 import {
   authorizeDestructiveTestDatabase,
   createIsolatedTestDatabase,
-  insertChallengeCheckoutFixture,
-  resetDatabaseTables,
   type IsolatedTestDatabase,
 } from "@propfirm/database/test-utils";
 import type {
@@ -15,16 +13,26 @@ import type {
   PaymentProvider,
   SupportedPaymentCurrency,
 } from "@propfirm/providers";
-import type { Clock } from "@propfirm/shared/time";
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import type { FulfillPaidChallengeOrderUseCase } from "../application/fulfill-paid-challenge-order.js";
+import { WeeklyBillingCalendar, type Clock } from "@propfirm/shared/time";
+import { WeeklyBillingService } from "../../billing/weekly-billing-service.js";
+import { CreateChallengeUseCase } from "../../challenges/application/index.js";
+import {
+  DrizzleChallengeLifecyclePersistence,
+  DrizzleChallengeRiskBootstrap,
+  UtcEvaluationTradingDay,
+} from "../../challenges/infrastructure/index.js";
+import { CreateChallengeOrderUseCase } from "../application/create-challenge-order.js";
+import { DrizzleCommercePersistence } from "./drizzle-commerce-persistence.js";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { FulfillPaidChallengeOrderUseCase } from "../application/fulfill-paid-challenge-order.js";
 import type { PaymentSettlementTransaction } from "../application/payment-settlement-transaction.js";
 import { PaymentSettlementService } from "../application/payment-settlement.js";
 import { ProcessPlisioCallbackUseCase } from "../application/process-plisio-callback.js";
 import { ReconcilePaymentsUseCase } from "../application/reconcile-payments.js";
+import { DrizzleActiveChallengeRuleResolver } from "./drizzle-active-challenge-rule-resolver.js";
 import { DrizzlePaymentPersistence } from "./drizzle-payment-persistence.js";
 
-const NOW = new Date("2026-09-26T12:00:00.000Z");
+const NOW = new Date("2026-10-17T12:00:00.000Z");
 const migrationsFolder = fileURLToPath(
   new URL("../../../../../../packages/database/src/migrations", import.meta.url),
 );
@@ -39,11 +47,11 @@ function invoice(orderId: string, overrides: Partial<PaymentInvoice> = {}): Paym
   return Object.freeze({
     id: "txn-root",
     orderId,
-    amount: "25.00000000",
+    amount: "9.00000000",
     currency: "USD",
     status: "new",
     checkoutLink: "https://plisio.net/invoice/txn-root",
-    expiresAt: new Date("2026-09-26T13:00:00.000Z"),
+    expiresAt: new Date("2026-10-17T13:00:00.000Z"),
     createdAt: NOW,
     cryptoAmount: "0.000250000000000000",
     cryptoCurrency: "BTC",
@@ -65,7 +73,7 @@ function callback(
     transactionId: "txn-root",
     orderId,
     status: "completed",
-    amount: "25.00000000",
+    amount: "9.00000000",
     currency: "USD",
     cryptoAmount: "0.000250000000000000",
     cryptoCurrency: "BTC",
@@ -108,17 +116,21 @@ function provider(input: {
 
 function transactionBoundFulfillment(
   execute: (checkoutId: string, paymentId: string) => Promise<unknown>,
+  real: FulfillPaidChallengeOrderUseCase,
 ): FulfillPaidChallengeOrderUseCase {
   return {
-    prepareTransactionBoundExecution: async () => ({
-      startedAt: NOW,
-      brokerTradingDay: "2026-09-26",
-    }),
+    prepareTransactionBoundExecution: () => real.prepareTransactionBoundExecution(),
     executeInTransaction: async (
-      _transaction: PaymentSettlementTransaction,
+      transaction: PaymentSettlementTransaction,
       targetCheckoutId: string,
       targetPaymentId: string,
-    ) => execute(targetCheckoutId, targetPaymentId),
+      prepared: Awaited<
+        ReturnType<FulfillPaidChallengeOrderUseCase["prepareTransactionBoundExecution"]>
+      >,
+    ) => {
+      await execute(targetCheckoutId, targetPaymentId);
+      return real.executeInTransaction(transaction, targetCheckoutId, targetPaymentId, prepared);
+    },
   } as unknown as FulfillPaidChallengeOrderUseCase;
 }
 
@@ -127,69 +139,85 @@ describe("Plisio payment persistence against PostgreSQL", () => {
   let persistence: DrizzlePaymentPersistence;
   let userId: string;
   let checkoutId: string;
-  let publicCheckoutId: string;
-
-  beforeAll(async () => {
-    const config = loadDatabaseToolingConfig();
-    database = await createIsolatedTestDatabase({
-      authorization: authorizeDestructiveTestDatabase(config),
-      migrationsFolder,
-    });
-    persistence = new DrizzlePaymentPersistence(database.client);
-  }, 30_000);
+  let obligationId: string;
+  let billing: WeeklyBillingService;
+  let fulfillment: FulfillPaidChallengeOrderUseCase;
 
   beforeEach(async () => {
-    await resetDatabaseTables(database);
+    database = await createIsolatedTestDatabase({
+      authorization: authorizeDestructiveTestDatabase(loadDatabaseToolingConfig()),
+      migrationsFolder,
+    });
+    const clock = new FixedClock();
+    const creation = new CreateChallengeUseCase(
+      new DrizzleChallengeLifecyclePersistence(database.client),
+      new DrizzleChallengeRiskBootstrap(),
+      new UtcEvaluationTradingDay(),
+      clock,
+      { generate: randomUUID },
+    );
+    const commerce = new DrizzleCommercePersistence(database.client);
+    const orders = new CreateChallengeOrderUseCase(
+      commerce,
+      creation,
+      new DrizzleActiveChallengeRuleResolver(database.client),
+      clock,
+      { generate: randomUUID },
+    );
+    billing = new WeeklyBillingService(database.client, new WeeklyBillingCalendar(clock), orders);
+    fulfillment = new FulfillPaidChallengeOrderUseCase(commerce, creation, clock);
+    persistence = new DrizzlePaymentPersistence(database.client, billing);
+    await database.client.query(
+      "INSERT INTO display_id_counters(namespace,next_value,updated_at) VALUES('CHALLENGE_1S',926000,$1) ON CONFLICT(namespace) DO NOTHING",
+      [NOW],
+    );
     userId = randomUUID();
-    const productId = randomUUID();
     await database.client.query(
       `INSERT INTO users
          (id,display_number,email_normalized,email_original,status,created_at,updated_at)
        VALUES ($1,926001,$2,$2,'ACTIVE',$3,$3)`,
       [userId, `plisio-${userId}@example.test`, NOW],
     );
-    await database.client.query(
-      `INSERT INTO challenge_products
-         (id,product_version,challenge_type,account_size,base_price,currency,status,created_at,updated_at)
-       VALUES ($1,1,'TWO_STEP',25000,25,'USD','ACTIVE',$2,$2)`,
-      [productId, NOW],
-    );
-    checkoutId = await insertChallengeCheckoutFixture(database, {
+    const product = (
+      await database.client.query<{
+        id: string;
+        model_id: string;
+        model_rule_version_id: string;
+        product_version: number;
+      }>(
+        "SELECT id,model_id,model_rule_version_id,product_version FROM challenge_products WHERE billing_kind='WEEKLY' AND status='ACTIVE' AND account_size=10000",
+        [],
+      )
+    ).rows[0]!;
+    const purchased = await billing.purchase({
       userId,
-      challengeProductId: productId,
-      productSnapshot: { schemaVersion: 1 },
-      unitBaseAmount: "25.00000000",
-      unitFinalAmount: "25.00000000",
-      status: "AWAITING_PAYMENT",
-      createdAt: NOW,
+      productId: product.id,
+      idempotencyKey: randomUUID(),
     });
-    const checkout = await database.client.query<
-      { public_checkout_id: string } & Record<string, unknown>
-    >("SELECT public_checkout_id FROM challenge_checkouts WHERE id=$1", [checkoutId]);
-    const value = checkout.rows[0]?.public_checkout_id;
-    if (value === undefined) throw new Error("Payment checkout fixture is missing");
-    publicCheckoutId = value;
-  });
+    obligationId = purchased.obligationId;
+    checkoutId = (
+      await database.client.query<{ initial_checkout_id: string }>(
+        "SELECT initial_checkout_id FROM weekly_subscriptions WHERE id=$1",
+        [purchased.subscriptionId],
+      )
+    ).rows[0]!.initial_checkout_id;
+  }, 30000);
 
-  afterAll(async () => {
+  afterEach(async () => {
     if (database !== undefined) {
       await database.close();
-      await database.destroy();
     }
   }, 30_000);
 
   async function reserveAndBind() {
-    const reserved = await persistence.reservePaymentIntent({
-      id: randomUUID(),
-      publicPaymentId: randomUUID(),
-      publicCheckoutId,
+    const reserved = await billing.reservePayment({
       userId,
-      idempotencyKey: `${userId}:payment-attempt`,
-      createdAt: NOW,
+      obligationId,
+      idempotencyKey: randomUUID(),
     });
-    const root = invoice(reserved.payment.publicPaymentId);
+    const root = invoice(reserved.public_payment_id);
     const bound = await persistence.bindPaymentInvoice({
-      paymentId: reserved.payment.id,
+      paymentId: reserved.id,
       invoice: root,
       boundAt: NOW,
       nextReconciliationAt: new Date(NOW.getTime() + 60_000),
@@ -198,22 +226,15 @@ describe("Plisio payment persistence against PostgreSQL", () => {
   }
 
   it("reserves one payment under concurrency and stores the authoritative invoice binding", async () => {
-    const firstId = randomUUID();
-    const publicPaymentId = randomUUID();
     const attempts = await Promise.all(
-      ["first", "second"].map((suffix, index) =>
-        persistence.reservePaymentIntent({
-          id: index === 0 ? firstId : randomUUID(),
-          publicPaymentId: index === 0 ? publicPaymentId : randomUUID(),
-          publicCheckoutId,
-          userId,
-          idempotencyKey: `${userId}:${suffix}`,
-          createdAt: NOW,
-        }),
+      ["first", "second"].map((suffix) =>
+        billing.reservePayment({ userId, obligationId, idempotencyKey: `${userId}:${suffix}` }),
       ),
     );
     expect(attempts.filter((attempt) => attempt.created)).toHaveLength(1);
-    expect(new Set(attempts.map((attempt) => attempt.payment.id))).toEqual(new Set([firstId]));
+    const firstId = attempts[0]!.id;
+    const publicPaymentId = attempts[0]!.public_payment_id;
+    expect(new Set(attempts.map((attempt) => attempt.id))).toEqual(new Set([firstId]));
 
     const bound = await persistence.bindPaymentInvoice({
       paymentId: firstId,
@@ -236,7 +257,7 @@ describe("Plisio payment persistence against PostgreSQL", () => {
          (SELECT source_amount::text FROM payment_provider_invoices WHERE payment_id=$2) AS source_amount`,
       [checkoutId, firstId],
     );
-    expect(facts.rows[0]).toEqual({ payments: 1, invoices: 1, source_amount: "25.00000000" });
+    expect(facts.rows[0]).toEqual({ payments: 1, invoices: 1, source_amount: "9.00000000" });
   });
 
   it("claims exact callback replays and concurrent status updates with one fulfillment invocation", async () => {
@@ -252,9 +273,10 @@ describe("Plisio payment persistence against PostgreSQL", () => {
     const execute = vi.fn(async () => ({ status: "COMPLETED" }));
     const settlement = new PaymentSettlementService(
       persistence,
-      transactionBoundFulfillment(execute),
+      transactionBoundFulfillment(execute, fulfillment),
       { sourceCurrency: "USD", reconciliationStaleSeconds: 60 },
       new FixedClock(),
+      billing,
     );
     const process = new ProcessPlisioCallbackUseCase(
       persistence,
@@ -306,15 +328,16 @@ describe("Plisio payment persistence against PostgreSQL", () => {
       parentId: null,
       switchId: "txn-root",
       cryptoCurrency: "USDT_TRX",
-      cryptoAmount: "25.000000000000000000",
-      receivedAmount: "25.000000000000000000",
+      cryptoAmount: "9.000000000000000000",
+      receivedAmount: "9.000000000000000000",
     });
     const execute = vi.fn(async () => ({ status: "COMPLETED" }));
     const settlement = new PaymentSettlementService(
       persistence,
-      transactionBoundFulfillment(execute),
+      transactionBoundFulfillment(execute, fulfillment),
       { sourceCurrency: "USD", reconciliationStaleSeconds: 60 },
       new FixedClock(),
+      billing,
     );
     const process = new ProcessPlisioCallbackUseCase(
       persistence,
@@ -369,9 +392,10 @@ describe("Plisio payment persistence against PostgreSQL", () => {
       .mockResolvedValueOnce({ status: "COMPLETED" });
     const settlement = new PaymentSettlementService(
       persistence,
-      transactionBoundFulfillment(execute),
+      transactionBoundFulfillment(execute, fulfillment),
       { sourceCurrency: "USD", reconciliationStaleSeconds: 60 },
       new FixedClock(),
+      billing,
     );
     const reconcile = new ReconcilePaymentsUseCase(
       persistence,
@@ -430,19 +454,42 @@ describe("Plisio payment persistence against PostgreSQL", () => {
     expect(retried.rows[0]).toEqual({ claim: null, attempts: "2", successes: 1 });
   });
 
-  it("keeps historical BTCPay payments readable while refusing them as a new write provider", async () => {
+  it("refuses obsolete payment creation and preserves historical provider read-only protection", async () => {
+    const checkout = (
+      await database.client.query<{ public_checkout_id: string }>(
+        "SELECT public_checkout_id FROM challenge_checkouts WHERE id=$1",
+        [checkoutId],
+      )
+    ).rows[0]!;
+    await expect(
+      persistence.reservePaymentIntent({
+        id: randomUUID(),
+        publicPaymentId: randomUUID(),
+        publicCheckoutId: checkout.public_checkout_id,
+        userId,
+        idempotencyKey: randomUUID(),
+        createdAt: NOW,
+      }),
+    ).rejects.toThrow("BILLING_PAYMENT_PURPOSE_REQUIRED");
+    expect(
+      (
+        await database.client.query("SELECT id FROM payments WHERE challenge_checkout_id=$1", [
+          checkoutId,
+        ])
+      ).rows,
+    ).toEqual([]);
+
+    // Retain historical-provider read protection using synthetic, isolated data.
     const paymentId = randomUUID();
     const publicPaymentId = randomUUID();
     await database.client.query(
       `INSERT INTO payments
-         (id,public_payment_id,idempotency_key,user_id,purpose,challenge_checkout_id,asset,network,
-          status,provider,provider_reference,provider_status,provider_metadata,confirmed_at,
-          created_at,updated_at,version)
-       VALUES ($1,$2,$3,$4,'CHALLENGE_PURCHASE',$5,'BTC','BITCOIN_MAINNET','CONFIRMED',
+         (id,public_payment_id,idempotency_key,user_id,purpose,challenge_checkout_id,billing_obligation_id,asset,network,
+          status,provider,provider_reference,provider_status,provider_metadata,confirmed_at,created_at,updated_at,version)
+       VALUES ($1,$2,$3,$4,'SUBSCRIPTION_PURCHASE',$5,$7,'BTC','BITCOIN_MAINNET','CONFIRMED',
                'BTCPAY_SERVER','legacy-invoice-1','Settled','{}'::jsonb,$6,$6,$6,0)`,
-      [paymentId, publicPaymentId, randomUUID(), userId, checkoutId, NOW],
+      [paymentId, publicPaymentId, randomUUID(), userId, checkoutId, NOW, obligationId],
     );
-
     await expect(persistence.getPaymentByPublicId(publicPaymentId)).resolves.toMatchObject({
       publicPaymentId,
       provider: "BTCPAY_SERVER",

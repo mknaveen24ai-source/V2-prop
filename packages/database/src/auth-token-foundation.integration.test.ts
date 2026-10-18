@@ -91,7 +91,7 @@ describe("auth-token foundation migration", () => {
     if (pre0014Folder !== undefined) await rm(pre0014Folder, { recursive: true, force: true });
   });
 
-  it("upgrades populated 0013 to exactly 42 migrations and 128 tables without data loss", async () => {
+  it("upgrades populated 0013 to exactly 46 migrations and 142 tables without data loss", async () => {
     expect(beforeMigrationCount).toBe("14");
     expect(beforeTableCount).toBe("71");
 
@@ -108,7 +108,7 @@ describe("auth-token foundation migration", () => {
       [userId],
     );
 
-    expect(migrations.rows[0]?.count).toBe("45");
+    expect(migrations.rows[0]?.count).toBe("46");
     expect(tables.rows[0]?.count).toBe("142");
     expect(preserved.rows[0]?.password_hash).toBe("argon2id:fixture");
   });

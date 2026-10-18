@@ -12,7 +12,7 @@ interface RuleRow extends QueryResultRow {
   readonly model_code: string;
   readonly model_number: number;
   readonly model_name: string;
-  readonly challenge_type: "ONE_STEP" | "TWO_STEP" | "THREE_STEP";
+  readonly challenge_type: "ONE_STEP";
   readonly model_rule_version_id: string;
   readonly rule_version: number;
   readonly daily_loss_percent: string;
@@ -86,8 +86,7 @@ function snapshot(row: RuleRow): ChallengeRuleSnapshotResult {
   if (!Array.isArray(row.phases)) {
     throw commerceError("CHALLENGE_RULE_CONFIGURATION_INVALID", "Challenge phases are invalid");
   }
-  const stepCount =
-    row.challenge_type === "ONE_STEP" ? 1 : row.challenge_type === "TWO_STEP" ? 2 : 3;
+  const stepCount = 1;
   if (row.phases.length !== stepCount) {
     throw commerceError("CHALLENGE_RULE_CONFIGURATION_INVALID", "Challenge phase count is invalid");
   }

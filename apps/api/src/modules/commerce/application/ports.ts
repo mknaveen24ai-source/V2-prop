@@ -183,7 +183,7 @@ export interface PaidOrderFulfillmentPersistencePort {
 export interface CommerceProductRecord {
   readonly id: string;
   readonly productVersion: number;
-  readonly challengeType: "ONE_STEP" | "TWO_STEP" | "THREE_STEP";
+  readonly challengeType: "ONE_STEP";
   readonly accountSize: string;
   readonly basePrice: string;
   readonly currency: "USD";

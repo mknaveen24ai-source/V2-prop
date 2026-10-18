@@ -39,7 +39,7 @@ async function createPre0019MigrationsFolder(): Promise<string> {
 }
 
 describe("payment review nullable evidence migration", () => {
-  it("preserves historical quantity evidence and accepts intentional null evidence", async () => {
+  it("preserves historical quantity evidence through 0044 and accepts intentional null evidence", async () => {
     const pre0019Folder = await createPre0019MigrationsFolder();
     let database: IsolatedTestDatabase | undefined;
     try {
@@ -98,7 +98,35 @@ describe("payment review nullable evidence migration", () => {
         [historicalReviewId, paymentId, adminId, NOW],
       );
 
-      await applyMigrations({ database: database.client.db, migrationsFolder });
+      // This populated historical catalog is retained through 0044. Migration 0045
+      // must reject referenced/custom catalog states, as covered by the purge tests.
+      const journal = JSON.parse(
+        await readFile(join(migrationsFolder, "meta/_journal.json"), "utf8"),
+      ) as { entries: { tag: string }[] };
+      const through44 = journal.entries.slice(0, 45);
+      await Promise.all(
+        through44
+          .slice(19)
+          .map((entry) =>
+            copyFile(
+              join(migrationsFolder, `${entry.tag}.sql`),
+              join(pre0019Folder, `${entry.tag}.sql`),
+            ),
+          ),
+      );
+      await writeFile(
+        join(pre0019Folder, "meta/_journal.json"),
+        JSON.stringify({ ...journal, entries: through44 }),
+      );
+      await applyMigrations({ database: database.client.db, migrationsFolder: pre0019Folder });
+      expect(
+        (
+          await database.client.query(
+            "SELECT count(*)::int AS n FROM drizzle.__drizzle_migrations",
+            [],
+          )
+        ).rows[0]?.["n"],
+      ).toBe(45);
 
       const historical = await database.client.query<{
         expected_asset_quantity: string | null;

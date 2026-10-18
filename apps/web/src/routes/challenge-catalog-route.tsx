@@ -43,11 +43,6 @@ type CatalogState =
   | Readonly<{ status: "ready"; products: readonly ChallengeProduct[] }>
   | Readonly<{ status: "error"; network: boolean }>;
 
-function modelLabel(model: ChallengeProduct["model"]): string {
-  if (model === "ONE_STEP") return "One-step";
-  return "Historical";
-}
-
 function sizeLabel(size: string): string {
   const integerPart = BigInt(size.split(".")[0] ?? "0");
   return integerPart % 1000n === 0n ? `${integerPart / 1000n}K account` : `${size} account`;
@@ -149,7 +144,7 @@ function ProductCard({ product }: { readonly product: ChallengeProduct }) {
           )}
         </p>
         <Separator />
-        <ol className="flex flex-col gap-2" aria-label={modelLabel(product.model) + " targets"}>
+        <ol className="flex flex-col gap-2" aria-label="One-step evaluation targets">
           {product.phases.map((phase) => (
             <li key={phase.phase} className="flex items-center justify-between gap-4 text-sm">
               <span className="text-foreground-secondary">Evaluation</span>
@@ -191,7 +186,7 @@ function ChallengeCatalog() {
         if (active)
           setState({
             status: "ready",
-            products: products.filter((p) => BigInt(p.accountSize.split(".")[0] ?? "0") !== 5000n),
+            products,
           });
       })
       .catch((error: unknown) => {
@@ -332,15 +327,13 @@ function ChallengeCatalog() {
                 <div className="flex flex-wrap items-end justify-between gap-2 border-b border-border pb-3">
                   <div>
                     <p className="text-caption font-semibold uppercase tracking-[0.16em] text-brand">
-                      {modelLabel(group)} evaluation
+                      One-step weekly evaluation
                     </p>
                     <h2 id={`catalog-${group}`} className="mt-1 text-xl font-semibold">
-                      {modelLabel(group)} models
+                      Weekly account tier
                     </h2>
                   </div>
-                  <Badge variant="outline">
-                    {products.length} {products.length === 1 ? "model" : "models"}
-                  </Badge>
+                  <Badge variant="outline">{products.length} weekly tier</Badge>
                 </div>
                 <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
                   {products.map((product) => (

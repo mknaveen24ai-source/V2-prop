@@ -6,6 +6,16 @@ import { AdminAnalyticsService, resolveAnalyticsWindow } from "./admin-analytics
 describe("Admin analytics catalog", () => {
   it("publishes a unique, traceable catalog above the required coverage floor", () => {
     expect(ADMIN_ANALYTICS_CATALOG.length).toBeGreaterThanOrEqual(100);
+    const ids = ADMIN_ANALYTICS_CATALOG.map((metric) => metric.id);
+    expect(ids.some((id) => id.startsWith("axis_"))).toBe(false);
+    expect(ids).not.toContain("funded_5k_accounts");
+    expect(ids.filter((id) => /^funded_\d+k_accounts$/.test(id))).toEqual([
+      "funded_10k_accounts",
+      "funded_25k_accounts",
+      "funded_50k_accounts",
+      "funded_100k_accounts",
+      "funded_200k_accounts",
+    ]);
     expect(new Set(ADMIN_ANALYTICS_CATALOG.map((metric) => metric.id)).size).toBe(
       ADMIN_ANALYTICS_CATALOG.length,
     );

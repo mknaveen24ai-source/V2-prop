@@ -210,13 +210,7 @@ WITH closed_trades AS (
   WHERE account.status='ACTIVE'
 ), account_utilization AS (
   SELECT *,GREATEST(daily_util,overall_util) AS utilization FROM risk_utilization
-), axis_ideas AS (
-  SELECT idea.* FROM challenge_trading_ideas idea
-  JOIN challenge_phase_attempts attempt ON attempt.id=idea.challenge_phase_attempt_id
-  JOIN challenge_phases phase ON phase.id=attempt.challenge_phase_id
-  JOIN challenges challenge ON challenge.id=phase.challenge_id
-  JOIN challenge_model_rule_versions rule ON rule.id=challenge.model_rule_version_id
-  WHERE rule.special_rule_type='AXIS_IDEA_RISK'
+
 )
 SELECT
   (SELECT COUNT(*)::text FROM closed_trades) AS closed_trades,
@@ -260,14 +254,6 @@ SELECT
   (SELECT COUNT(*)::text FROM risk_breaches WHERE detected_at >= $1 AND detected_at < $2 AND rule_type='NEWS-010') AS news_rule_breaches,
   (SELECT COUNT(*) FILTER (WHERE purpose='FUNDED' AND drawdown_type='STATIC' AND overall_util>=90 AND overall_util<=100)::text FROM account_utilization) AS funded_near_static_floor,
   (SELECT ROUND(AVG(utilization),2)::text FROM account_utilization WHERE utilization IS NOT NULL) AS average_risk_utilization,
-  (SELECT COUNT(*)::text FROM axis_ideas WHERE opened_at >= $1 AND opened_at < $2) AS axis_total_ideas,
-  (SELECT COUNT(*)::text FROM axis_ideas WHERE status='ACTIVE') AS axis_active_ideas,
-  (SELECT COUNT(*)::text FROM axis_ideas WHERE status='CLOSED' AND closed_at >= $1 AND closed_at < $2) AS axis_completed_ideas,
-  (SELECT ROUND(AVG(planned_risk_percent),8)::text FROM axis_ideas WHERE opened_at >= $1 AND opened_at < $2 AND planned_risk_percent IS NOT NULL) AS axis_average_planned_risk,
-  (SELECT ROUND(PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY planned_risk_percent)::numeric,8)::text FROM axis_ideas WHERE opened_at >= $1 AND opened_at < $2 AND planned_risk_percent IS NOT NULL) AS axis_median_planned_risk,
-  (SELECT MAX(planned_risk_percent)::text FROM axis_ideas WHERE opened_at >= $1 AND opened_at < $2) AS axis_maximum_planned_risk,
-  (SELECT ROUND(AVG(EXTRACT(EPOCH FROM closed_at-opened_at))::numeric,2)::text FROM axis_ideas WHERE status='CLOSED' AND closed_at >= $1 AND closed_at < $2) AS axis_average_duration_seconds,
-  (SELECT COUNT(*)::text FROM axis_ideas WHERE opened_at >= $1 AND opened_at < $2 AND valid_stop_loss=false) AS axis_invalid_stop_loss,
   (SELECT COUNT(*)::text FROM news_rule_events WHERE occurred_at >= $1 AND occurred_at < $2 AND disposition='WARNING') AS first_news_strikes,
   (SELECT COUNT(*)::text FROM news_rule_events WHERE occurred_at >= $1 AND occurred_at < $2 AND disposition='BREACH') AS second_news_strike_breaches,
   (SELECT COUNT(DISTINCT trading_account_id)::text FROM news_rule_events WHERE occurred_at >= $1 AND occurred_at < $2) AS news_affected_accounts,
@@ -275,8 +261,11 @@ SELECT
   (SELECT COUNT(*)::text FROM funded_accounts WHERE status='ACTIVE') AS active_funded_accounts,
   (SELECT COUNT(*)::text FROM funded_accounts WHERE status IN ('PENDING_ACTIVATION','FUNDED_ACTIVATION_PENDING')) AS activation_pending_funded,
   (SELECT COUNT(DISTINCT user_id)::text FROM funded_accounts) AS unique_funded_traders,
-  (SELECT COUNT(*)::text FROM funded_accounts WHERE original_funded_size=5000) AS funded_5k_accounts,
   (SELECT COUNT(*)::text FROM funded_accounts WHERE original_funded_size=10000) AS funded_10k_accounts,
+  (SELECT COUNT(*)::text FROM funded_accounts WHERE original_funded_size=25000) AS funded_25k_accounts,
+  (SELECT COUNT(*)::text FROM funded_accounts WHERE original_funded_size=50000) AS funded_50k_accounts,
+  (SELECT COUNT(*)::text FROM funded_accounts WHERE original_funded_size=100000) AS funded_100k_accounts,
+  (SELECT COUNT(*)::text FROM funded_accounts WHERE original_funded_size=200000) AS funded_200k_accounts,
   (SELECT COALESCE(SUM(net_pnl),0)::text FROM closed_trades WHERE purpose='FUNDED') AS funded_closed_pnl,
   (SELECT COUNT(*)::text FROM funded_accounts WHERE status='ACTIVE' AND inactivity_deadline_at>$3::timestamptz AND inactivity_deadline_at<=$3::timestamptz+INTERVAL '7 days') AS funded_inactivity_approaching,
   (SELECT COUNT(*)::text FROM funded_accounts WHERE status='FAILED') AS failed_funded_accounts`;

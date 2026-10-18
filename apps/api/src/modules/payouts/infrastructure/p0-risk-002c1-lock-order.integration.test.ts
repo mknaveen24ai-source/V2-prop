@@ -51,11 +51,11 @@ describe("P0-RISK-002C1 legacy blocker evidence and canonical lock-order regress
       [ACTIVATED_AT],
     );
     const product = await database.client.query<{ id: string } & Record<string, unknown>>(
-      "SELECT id FROM challenge_products WHERE account_size=5000 AND billing_kind='ONE_TIME' ORDER BY id LIMIT 1",
+      "SELECT id FROM challenge_products WHERE account_size=10000 AND billing_kind='WEEKLY' AND status='ACTIVE' ORDER BY id LIMIT 1",
       [],
     );
     const productId = product.rows[0]?.id;
-    if (productId === undefined) throw new Error("Canonical 5K product missing");
+    if (productId === undefined) throw new Error("Current weekly 10K product missing");
     const checkoutId = randomUUID();
     const orderId = randomUUID();
     const challengeId = randomUUID();

@@ -31,7 +31,7 @@ function challengeSummary(id: string, displayId: string, overrides: Record<strin
   return {
     id,
     challengeOrderId: `order-${id}`,
-    model: "TWO_STEP",
+    model: "ONE_STEP",
     accountSize: "100000.00000000",
     productVersion: 3,
     status: "ACTIVE",
@@ -58,7 +58,7 @@ function challengeDetail(
         challengeId: summary.id,
         phase: 1,
         status: "ACTIVE",
-        profitTargetPercent: "7.50000000",
+        profitTargetPercent: "12.00000000",
         createdAt: "2026-09-01T00:00:00.000Z",
         completedAt: null,
         currentAttempt: {
@@ -72,16 +72,6 @@ function challengeDetail(
           failedAt: null,
           failureReason: null,
         },
-      },
-      {
-        id: `40000000-0000-4000-8000-${summary.id.slice(-12)}`,
-        challengeId: summary.id,
-        phase: 2,
-        status: "PENDING",
-        profitTargetPercent: "5.00000000",
-        createdAt: "2026-09-01T00:00:00.000Z",
-        completedAt: null,
-        currentAttempt: null,
       },
     ],
     purchaseSource: {
@@ -98,16 +88,16 @@ function challengeDetail(
       startedAt: "2026-09-02T00:00:00.000Z",
       deadlineAt: "2026-10-02T00:00:00.000Z",
       target: {
-        requiredPercent: "7.50000000",
-        requiredNetProfit: "7500.00000000",
+        requiredPercent: "12.00000000",
+        requiredNetProfit: "12000.00000000",
         currentNetProfit: "4200.12500000",
         currentEquity: "102400.50000000",
-        targetEquity: "107500.00000000",
+        targetEquity: "112000.00000000",
         reached: false,
       },
       consistency: {
         currentPercent: "12.50000000",
-        requiredMaximumPercent: "20.00000000",
+        requiredMaximumPercent: "35.00000000",
         compliant: true,
       },
       scalping: {
@@ -117,11 +107,11 @@ function challengeDetail(
       },
       dailyLoss: {
         reference: "103000.00000000",
-        floor: "98000.00000000",
+        floor: "100940.00000000",
         equity: "102400.50000000",
-        remainingBuffer: "4400.50000000",
+        remainingBuffer: "1460.50000000",
         brokerDay: "2026-09-15",
-        source: "BROKER_DAY_OPEN",
+        source: "UTC_DAY_OPEN",
       },
       maximumDrawdown: {
         type: "TRAILING_BALANCE",
@@ -151,22 +141,22 @@ function challengeDetail(
   };
 }
 
-const summaryA = challengeSummary(CHALLENGE_A, "2S1P001042");
-const summaryB = challengeSummary(CHALLENGE_B, "2S1P001043", {
+const summaryA = challengeSummary(CHALLENGE_A, "1S1P001042");
+const summaryB = challengeSummary(CHALLENGE_B, "1S1P001043", {
   model: "ONE_STEP",
-  currentPhase: 2,
+  currentPhase: 1,
 });
 const detailA = challengeDetail(summaryA);
 const detailB = challengeDetail(summaryB, {
   progressSummary: {
     ...challengeDetail(summaryB).progressSummary,
-    displayId: "2S1P001043",
+    displayId: "1S1P001043",
     target: {
-      requiredPercent: "9.00000000",
-      requiredNetProfit: "9000.00000000",
+      requiredPercent: "12.00000000",
+      requiredNetProfit: "12000.00000000",
       currentNetProfit: "1000.00000000",
       currentEquity: "101000.00000000",
-      targetEquity: "109000.00000000",
+      targetEquity: "112000.00000000",
       reached: false,
     },
   },
@@ -284,12 +274,12 @@ describe("authenticated trader dashboard", () => {
     expect(await screen.findByRole("heading", { name: "Trader dashboard" })).toBeVisible();
     expect(screen.getAllByText("Avery Stone").length).toBeGreaterThan(0);
     expect(screen.getAllByText("avery@example.test").length).toBeGreaterThan(0);
-    expect(await screen.findByRole("heading", { name: "Two-step challenge" })).toBeVisible();
+    expect(await screen.findByRole("heading", { name: "One-step challenge" })).toBeVisible();
     expect(screen.getByRole("heading", { name: "Account overview" })).toBeVisible();
     expect(screen.getByRole("heading", { name: "Risk envelope" })).toBeVisible();
     expect(screen.getByText("Current equity")).toBeVisible();
     expect(screen.getByText("Target equity")).toBeVisible();
-    expect(screen.getByText("107,500.00")).toBeVisible();
+    expect(screen.getByText("112,000.00")).toBeVisible();
     expect(screen.getAllByText("102,400.50").length).toBeGreaterThan(0);
 
     const identityCall = fetchSpy.mock.calls.find(([input]) =>
@@ -298,6 +288,23 @@ describe("authenticated trader dashboard", () => {
     expect(identityCall?.[1]).toEqual(
       expect.objectContaining({ credentials: "include", method: "GET" }),
     );
+  });
+
+  it.each([
+    ["TWO_STEP", "Two-step"],
+    ["THREE_STEP", "Three-step"],
+  ])("preserves purchased historical %s account display", async (model, label) => {
+    // Historical read fixtures do not make retired products available for sale.
+    const historical = challengeSummary(CHALLENGE_A, "HISTORICAL-1042", { model });
+    installFetch({
+      "/api/v1/challenges": success([historical]),
+      [`/api/v1/challenges/${CHALLENGE_A}`]: success(challengeDetail(historical)),
+    });
+    renderDashboard();
+
+    expect(await screen.findByRole("heading", { name: `${label} challenge` })).toBeVisible();
+    expect(screen.getByText("112,000.00")).toBeVisible();
+    expect(screen.getAllByText("HISTORICAL-1042").length).toBeGreaterThan(0);
   });
 
   it("shows an intentional challenge loading state after identity resolves", async () => {
@@ -389,14 +396,14 @@ describe("authenticated trader dashboard", () => {
     const fetchSpy = installFetch({ "/api/v1/challenges": success([summaryA, summaryB]) });
     renderDashboard();
 
-    expect(await screen.findByRole("heading", { name: "Two-step challenge" })).toBeVisible();
+    expect(await screen.findByRole("heading", { name: "One-step challenge" })).toBeVisible();
     await user.selectOptions(
       screen.getByRole("combobox", { name: "Account context" }),
       CHALLENGE_B,
     );
 
     expect(await screen.findByRole("heading", { name: "One-step challenge" })).toBeVisible();
-    expect(screen.getAllByText("2S1P001043").length).toBeGreaterThan(0);
+    expect(screen.getAllByText("1S1P001043").length).toBeGreaterThan(0);
     const detailCalls = fetchSpy.mock.calls.filter(([input]) =>
       requestUrl(input).includes("/api/v1/challenges/"),
     );
@@ -405,7 +412,7 @@ describe("authenticated trader dashboard", () => {
   });
 
   it("renders large financial decimals exactly without floating-point coercion", async () => {
-    const exactSummary = challengeSummary(CHALLENGE_A, "2S1P001042", {
+    const exactSummary = challengeSummary(CHALLENGE_A, "1S1P001042", {
       accountSize: "900719925474099312345.12000000",
     });
     const exactDetail = challengeDetail(exactSummary);

@@ -38,13 +38,7 @@ type ChallengeProductsState =
   | Readonly<{ status: "success"; products: readonly ChallengeProduct[] }>
   | Readonly<{ status: "error"; message: string }>;
 
-type StepFilter = "ALL" | ChallengeProduct["model"];
 type SizeFilter = "ALL" | "10000" | "25000" | "50000" | "100000" | "200000";
-
-const STEP_FILTERS = [
-  { value: "ALL", label: "One-step only" },
-  { value: "ONE_STEP", label: "1 step" },
-] as const satisfies readonly Readonly<{ value: StepFilter; label: string }>[];
 
 const SIZE_FILTERS = [
   { value: "ALL", label: "All sizes" },
@@ -54,11 +48,6 @@ const SIZE_FILTERS = [
   { value: "100000", label: "$100K" },
   { value: "200000", label: "$200K" },
 ] as const satisfies readonly Readonly<{ value: SizeFilter; label: string }>[];
-
-function stepLabel(model: ChallengeProduct["model"]): string {
-  if (model === "ONE_STEP") return "1 step";
-  return "Historical evaluation";
-}
 
 function wholeAccountSize(value: string): string | null {
   const match = /^(\d+)(?:\.(\d+))?$/.exec(value);
@@ -304,7 +293,7 @@ function ChallengeProductCard({ product }: { readonly product: ChallengeProduct 
         <div className="flex min-w-0 items-center justify-between gap-3">
           <CardDescription className="flex min-w-0 items-center gap-2 text-caption leading-none">
             <span>{modelReference}</span>
-            <Badge variant="outline">{stepLabel(product.model)}</Badge>
+            <Badge variant="outline">One-step weekly</Badge>
           </CardDescription>
           <Badge variant={availability.variant}>{availability.label}</Badge>
         </div>
@@ -479,45 +468,15 @@ function CatalogSkeleton() {
 }
 
 function CatalogFilters({
-  step,
   size,
-  onStepChange,
   onSizeChange,
 }: {
-  readonly step: StepFilter;
   readonly size: SizeFilter;
-  readonly onStepChange: (value: StepFilter) => void;
   readonly onSizeChange: (value: SizeFilter) => void;
 }) {
   return (
     <div className="flex flex-col gap-3 border-y border-border py-3 lg:flex-row lg:flex-wrap lg:items-center">
-      <p className="text-sm font-semibold lg:mr-auto">Filter programs</p>
-      <div className="flex flex-wrap items-center gap-2">
-        <p id="landing-step-filter-label" className="text-caption font-semibold">
-          Steps
-        </p>
-        <ToggleGroup
-          type="single"
-          value={step}
-          variant="outline"
-          size="sm"
-          className="max-w-full flex-wrap"
-          aria-labelledby="landing-step-filter-label"
-          onValueChange={(value) => {
-            if (value !== "") onStepChange(value as StepFilter);
-          }}
-        >
-          {STEP_FILTERS.map((option) => (
-            <ToggleGroupItem
-              key={option.value}
-              value={option.value}
-              className="min-h-11 min-w-11 sm:min-h-9 sm:min-w-9"
-            >
-              {option.label}
-            </ToggleGroupItem>
-          ))}
-        </ToggleGroup>
-      </div>
+      <p className="text-sm font-semibold lg:mr-auto">Filter weekly tiers</p>
       <div className="flex flex-wrap items-center gap-2">
         <p id="landing-size-filter-label" className="text-caption font-semibold">
           Size
@@ -550,7 +509,6 @@ function CatalogFilters({
 
 export function ChallengeProducts() {
   const [retryKey, setRetryKey] = useState(0);
-  const [stepFilter, setStepFilter] = useState<StepFilter>("ALL");
   const [sizeFilter, setSizeFilter] = useState<SizeFilter>("ALL");
   const [state, setState] = useState<ChallengeProductsState>({ status: "loading" });
 
@@ -563,7 +521,7 @@ export function ChallengeProducts() {
         if (active)
           setState({
             status: "success",
-            products: products.filter((p) => wholeAccountSize(p.accountSize) !== "5000"),
+            products,
           });
       })
       .catch((error: unknown) => {
@@ -582,12 +540,7 @@ export function ChallengeProducts() {
 
   const filteredProducts =
     state.status === "success"
-      ? state.products.filter(
-          (product) =>
-            product.model === "ONE_STEP" &&
-            (stepFilter === "ALL" || product.model === stepFilter) &&
-            matchesSize(product, sizeFilter),
-        )
+      ? state.products.filter((product) => matchesSize(product, sizeFilter))
       : [];
 
   return (
@@ -634,12 +587,7 @@ export function ChallengeProducts() {
 
       {state.status === "success" && state.products.length > 0 ? (
         <>
-          <CatalogFilters
-            step={stepFilter}
-            size={sizeFilter}
-            onStepChange={setStepFilter}
-            onSizeChange={setSizeFilter}
-          />
+          <CatalogFilters size={sizeFilter} onSizeChange={setSizeFilter} />
 
           <div className="flex flex-wrap items-center justify-between gap-3">
             <p
@@ -669,7 +617,7 @@ export function ChallengeProducts() {
                 </EmptyMedia>
                 <EmptyTitle>No matching challenges</EmptyTitle>
                 <EmptyDescription>
-                  Try another step structure or account size from the live catalog.
+                  Try another weekly account size from the live catalog.
                 </EmptyDescription>
               </EmptyHeader>
               <EmptyContent>
@@ -677,7 +625,6 @@ export function ChallengeProducts() {
                   type="button"
                   variant="outline"
                   onClick={() => {
-                    setStepFilter("ALL");
                     setSizeFilter("ALL");
                   }}
                 >

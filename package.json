@@ -12,13 +12,14 @@
     "db:check": "pnpm --filter @propfirm/database db:check",
     "db:generate": "pnpm --filter @propfirm/database db:generate",
     "db:migrate": "pnpm --filter @propfirm/database db:migrate",
-    "db:test:integration": "pnpm --filter @propfirm/database test:integration && pnpm --filter @propfirm/api test:integration && pnpm --filter @propfirm/engine test:integration && pnpm --filter @propfirm/worker test:integration && pnpm exec turbo run build --filter=@propfirm/engine --filter=@propfirm/worker && pnpm exec vitest run tests/integration/news-rules-recovery.integration.test.ts --maxWorkers=1 --hookTimeout=30000",
+    "db:test:integration": "pnpm --filter @propfirm/database test:integration && pnpm --filter @propfirm/api test:integration && pnpm --filter @propfirm/engine test:integration && pnpm --filter @propfirm/worker test:integration && pnpm exec turbo run build --filter=@propfirm/engine --filter=@propfirm/worker && pnpm --filter @propfirm/api build && pnpm exec vitest run tests/integration/news-rules-recovery.integration.test.ts --maxWorkers=1 --hookTimeout=30000 && pnpm test:qualification:integration",
     "dev": "node --env-file-if-exists=.env ./node_modules/turbo/bin/turbo run dev",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
     "lint": "turbo run lint",
     "test": "vitest run tests/boundaries && turbo run test --concurrency=2",
-    "typecheck": "turbo run typecheck"
+    "typecheck": "turbo run typecheck && tsc -p tests/integration/tsconfig.json --noEmit",
+    "test:qualification:integration": "vitest run tests/integration/p0-004b-auto-qualification.integration.test.ts tests/integration/p0-004c-order-terminal-reevaluation.integration.test.ts --maxWorkers=1 --hookTimeout=30000"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",

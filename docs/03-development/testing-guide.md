@@ -26,13 +26,15 @@ pnpm test
 pnpm db:test:integration
 ```
 
-Root `test` runs import-boundary tests before package tests. Root `db:test:integration` runs database, API, Engine and Worker integration scripts. The qualification harnesses under [tests/integration](../../tests/integration/) are separate and compose built app artifacts:
+Root `test` runs import-boundary tests before package tests. Root `db:test:integration` runs database, API, Engine and Worker integration scripts. The qualification harnesses under [tests/integration](../../tests/integration/) compose built API, Engine, Worker and database artifacts. Both P0-004B and P0-004C are mandatory through `db:test:integration` and the CI `qualification-integration` group. Product administration is mandatory in the API integration selection. The root `typecheck` includes the entire root integration harness configuration:
 
 ```bash
 pnpm exec vitest run tests/integration/p0-004b-auto-qualification.integration.test.ts --hookTimeout=30000
 pnpm exec vitest run tests/integration/p0-004c-order-terminal-reevaluation.integration.test.ts --hookTimeout=30000
 pnpm exec tsc -p tests/integration/tsconfig.json --noEmit
 ```
+
+Build packages, Engine and Worker before API, then package the same-run artifacts. API integration test sources import built Engine modules, so building them concurrently on a clean checkout is insufficient. CI requires API, Engine, Worker, config and database outputs, source/run/attempt identity and the archive checksum before executing selections. The reports gate compares all shard unions with independent Git discovery of every application test file and rejects cross-suite duplication.
 
 Build first. A stale `@propfirm/contracts` output can masquerade as a missing feature export.
 

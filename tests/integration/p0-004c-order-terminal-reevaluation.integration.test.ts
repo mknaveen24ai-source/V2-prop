@@ -1,15 +1,18 @@
+import { advanceQualificationClock } from "./qualification-fixtures.js";
 import { queryBalanceFixture } from "../../packages/database/dist/test-utils/index.js";
 import "../../apps/api/node_modules/reflect-metadata/Reflect.js";
 import { randomUUID } from "node:crypto";
 import { createServer, type Server } from "node:http";
 import { fileURLToPath } from "node:url";
-import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 // Compose built applications through the existing authenticated HTTP command.
 import { loadDatabaseToolingConfig } from "../../packages/config/dist/database-tooling.js";
 import {
   authorizeDestructiveTestDatabase,
   createIsolatedTestDatabase,
   insertChallengeCheckoutFixture,
+  setDatabaseRiskClock,
+  seedWeeklyTradingFixture,
   type IsolatedTestDatabase,
 } from "../../packages/database/dist/test-utils/index.js";
 import type { JsonObject } from "../../packages/contracts/dist/api/index.js";
@@ -26,7 +29,6 @@ import { InternalChallengeCompletionController } from "../../apps/api/dist/modul
 import { DrizzleChallengeSettledExecutionMetrics } from "../../apps/engine/dist/modules/challenge-rules/infrastructure/drizzle-settled-execution-metrics.js";
 import { PostgresOrderPersistence } from "../../apps/engine/dist/modules/orders/infrastructure/postgres-order-persistence.js";
 import { PostgresPositionClosePersistence } from "../../apps/engine/dist/modules/orders/infrastructure/postgres-position-close-persistence.js";
-import { ApplyChallengeDailyRollover } from "../../apps/engine/dist/modules/risk/application/challenge-risk-use-cases.js";
 import { DrizzleChallengeRiskPersistence } from "../../apps/engine/dist/modules/risk/infrastructure/drizzle-challenge-risk-persistence.js";
 import { ChallengeCompletionWorker } from "../../apps/worker/dist/challenge-completion-worker.js";
 import { HttpChallengeCompletionApiClient } from "../../apps/worker/dist/challenge-completion-api.client.js";
@@ -37,7 +39,7 @@ vi.mock("../../packages/config/dist/server.js", () => ({
 }));
 const createdAt = new Date("2026-10-06T08:00:00Z");
 const executedAt = new Date("2026-10-07T12:00:00Z");
-const now = new Date("2026-10-20T12:00:00Z");
+let now = new Date("2026-10-07T14:00:00Z");
 const migrationsFolder = fileURLToPath(
   new URL("../../packages/database/src/migrations", import.meta.url),
 );
@@ -65,6 +67,10 @@ describe("P0-004C order terminalization, worker delivery, and qualification agai
     origin: string | undefined;
     result: string;
   }[] = [];
+
+  beforeEach(() => {
+    now = new Date("2026-10-07T14:00:00Z");
+  });
 
   beforeAll(async () => {
     database = await createIsolatedTestDatabase({
@@ -130,6 +136,7 @@ describe("P0-004C order terminalization, worker delivery, and qualification agai
   }, 30_000);
 
   async function create(label: string, version = 2) {
+    await setDatabaseRiskClock(database, createdAt);
     const db = database.client;
     const rules = await db.query<PurchasedRule>(
       `SELECT rv.id,rv.model_id,rv.rule_version,rv.consistency_percent::text,
@@ -231,6 +238,7 @@ describe("P0-004C order terminalization, worker delivery, and qualification agai
       challengeModelId: rule.model_id,
       modelRuleVersionId: rule.id,
     });
+    await seedWeeklyTradingFixture(database, account.tradingAccountId, createdAt, ["EURUSD"]);
     return { ...account, userId };
   }
 
@@ -241,6 +249,7 @@ describe("P0-004C order terminalization, worker delivery, and qualification agai
     consistency = "35",
     total = "12500",
   ) {
+    await advanceQualificationClock(database, account.tradingAccountId, executedAt);
     await queryBalanceFixture(
       database,
       account.tradingAccountId,
@@ -268,6 +277,11 @@ describe("P0-004C order terminalization, worker delivery, and qualification agai
   }
 
   async function pending(account: ChallengeLifecycleResult) {
+    const clock = (
+      await database.client.query<{ at: Date }>("SELECT public.pipzora_risk_now() AS at", [])
+    ).rows[0]!.at;
+    const orderAt = clock > executedAt ? clock : executedAt;
+    await advanceQualificationClock(database, account.tradingAccountId, orderAt);
     const authority = await database.client.query<{ version: string }>(
       "SELECT version::text FROM trading_accounts WHERE id=$1",
       [account.tradingAccountId],
@@ -287,12 +301,13 @@ describe("P0-004C order terminalization, worker delivery, and qualification agai
       },
       expectedAccountVersion: BigInt(authority.rows[0]!.version),
       status: "PENDING",
-      createdAt: executedAt,
+      createdAt: orderAt,
     });
     return result.order;
   }
 
-  function cancel(account: ChallengeLifecycleResult, orderId: string) {
+  async function cancel(account: ChallengeLifecycleResult, orderId: string) {
+    await advanceQualificationClock(database, account.tradingAccountId, now);
     return new PostgresOrderPersistence(database.client).cancelPending(
       account.tradingAccountId,
       orderId,
@@ -502,7 +517,7 @@ describe("P0-004C order terminalization, worker delivery, and qualification agai
       evidence: {
         triggeredRuleIds: ["RISK-CH-DL-005"],
         ruleSnapshotVersion: account.ruleSnapshotVersion,
-        brokerTradingDay: "2026-10-20",
+        brokerTradingDay: "2026-10-07",
         observedBalance: "112500",
         observedEquity: "95000",
         daily: { dailyReference: "100000", dailyFloor: "98000" },
@@ -534,26 +549,7 @@ describe("P0-004C order terminalization, worker delivery, and qualification agai
   });
 
   async function settlement(account: ChallengeLifecycleResult, pnl: string, at: Date) {
-    const boundary = (
-      await database.client.query<{ balance: string; equity_snapshot: string }>(
-        "SELECT balance,equity_snapshot FROM trading_accounts WHERE id=$1",
-        [account.tradingAccountId],
-      )
-    ).rows[0]!;
-    const day = at.toISOString().slice(0, 10);
-    await new ApplyChallengeDailyRollover(
-      new DrizzleChallengeRiskPersistence(database.client),
-    ).execute({
-      tradingAccountId: account.tradingAccountId,
-      newBrokerTradingDay: day,
-      dailyLossPercent: "2",
-      ruleSnapshotVersion: account.ruleSnapshotVersion,
-      boundarySnapshot: {
-        eodBalance: boundary.balance,
-        eodEquity: boundary.equity_snapshot,
-        boundaryTimestamp: new Date(`${day}T00:00:00.000Z`),
-      },
-    });
+    await advanceQualificationClock(database, account.tradingAccountId, at);
     const positionId = randomUUID();
     await database.client.query(
       `INSERT INTO positions
@@ -608,9 +604,11 @@ describe("P0-004C order terminalization, worker delivery, and qualification agai
       const close = await settlement(account, "3000", new Date(at));
       await close.persistence.close(close.input);
     }
+    now = new Date("2026-10-09T14:00:00Z");
     expect(await worker.runOnce(now)).toBe(3);
     expect(await state(account)).toEqual({ ...active, working_orders: "1" });
     const close = await settlement(account, "3500", new Date("2026-10-10T12:00:00Z"));
+    now = new Date("2026-10-10T14:00:00Z");
     const results = await Promise.all([
       close.persistence.close(close.input),
       cancel(account, order.id),

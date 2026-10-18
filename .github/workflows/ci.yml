@@ -63,7 +63,9 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
       - name: Build shared and integration prerequisites
-        run: pnpm exec turbo run build --filter='./packages/*' --filter=@propfirm/engine --filter=@propfirm/worker
+        run: |
+          pnpm exec turbo run build --filter='./packages/*' --filter=@propfirm/engine --filter=@propfirm/worker
+          pnpm --filter @propfirm/api build
       - name: Package build outputs with source identity and checksum
         run: node scripts/ci/build-artifact.mjs pack "$RUNNER_TEMP/ci-build"
       - uses: actions/upload-artifact@v4
@@ -199,6 +201,7 @@ jobs:
           - api-integration-2
           - engine-integration
           - worker-integration
+          - qualification-integration
     # Every matrix child owns both services; factories create disposable databases.
     services:
       postgres:

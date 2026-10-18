@@ -1,8 +1,8 @@
 # Product catalog and inventory
 
-**Status:** active source catalog is One-Step v2 with six sizes. Runtime sale availability depends on durable inventory windows and account capacity, not this documentation.
+**Status:** active source catalog uses One-Step v2 rules with five weekly product sizes. Six retired One-Step one-time products remain historical. Runtime sale availability depends on durable inventory windows and account capacity, not this documentation.
 
-[Shared catalog](../../packages/shared/src/challenge-products/index.ts) and [0031](../../packages/database/src/migrations/0031_one_step_business_model.sql)/[0032](../../packages/database/src/migrations/0032_one_step_consistency_40.sql) define the original sizes and prices; [0034](../../packages/database/src/migrations/0034_development_business_rules.sql) defines current 35% consistency for all One-Step development accounts. See [business model](../01-product/business-model.md) for the single price table.
+[Shared catalog](../../packages/shared/src/challenge-products/index.ts) and [0037](../../packages/database/src/migrations/0037_weekly_subscriptions.sql) define the current five weekly sizes and fees. [0031](../../packages/database/src/migrations/0031_one_step_business_model.sql)/[0032](../../packages/database/src/migrations/0032_one_step_consistency_40.sql) preserve the historical one-time catalog; [0034](../../packages/database/src/migrations/0034_development_business_rules.sql) defines current 35% consistency for all One-Step development accounts. See [business model](../01-product/business-model.md) for the single price table.
 
 ## Availability and versioning
 

@@ -43,3 +43,6 @@ output/
 
 # Local runtime data
 tmp/
+
+# Local Graphify knowledge graph and caches
+/graphify-out/

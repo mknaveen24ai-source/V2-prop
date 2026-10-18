@@ -71,6 +71,7 @@ function isKnownPublicCode(code: string): boolean {
   return (
     code === "STATE_CONFLICT" ||
     code === "INVALID_PROTECTION" ||
+    code === "INVALID_CREDENTIALS" ||
     PUBLIC_CODE_PREFIXES.some((prefix) => code.startsWith(prefix))
   );
 }

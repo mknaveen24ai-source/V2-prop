@@ -4,7 +4,7 @@
 
 ## Actual surfaces
 
-[Admin routing](../../apps/admin/src/app/app.tsx) defines login/invitation, overview, traders/detail, accounts/detail, payments/reviews, security, products, inventory, challenge review queue/detail, KYC queue/detail, funded activation, payouts, bundles, model analytics, analytics, system health, audit, Admin users, governance, break-glass/balance and competitions/detail.
+[Admin routing](../../apps/admin/src/app/app.tsx) defines login/invitation, overview, traders/detail, accounts/detail, payments/reviews, security, inventory, challenge review queue/detail, KYC queue/detail, funded activation, payouts, bundles, weekly tier analytics, analytics, system health, audit, Admin users, governance, break-glass/balance and competitions/detail.
 
 Analytics covers users, challenge sales, funded accounts, payouts, affiliates and coupons with exact server metrics, Recharts projections, accessible values and CSV. A chart number is display-only. CONFIRMED payment settlement, not invoice creation, contributes to settled sales; gross sales must not be labelled profit.
 
@@ -32,6 +32,6 @@ The existing six-domain AnalyticsDashboard is retained. Metric ledger links now 
 
 ## NEWS-RULES-001 product and operational evidence
 
-[Products](../../apps/admin/src/routes/products-route.tsx) identifies evaluation news terms as inactive historical metadata and removes their editable news-window/strike controls. Current evaluation trading is permitted through news. Challenge review counts label retained news warnings and violations as historical. Funded policy is a global `[T−3m,T+3m)` operational restriction, with no disciplinary strikes; manual Admin unlock does not bypass its separate PostgreSQL guard.
+Legacy product management and rule publication have been removed. [Weekly tier analytics](../../apps/admin/src/routes/weekly-tier-analytics-route.tsx) shows the five current weekly products and their outcomes. Current evaluation trading is permitted through news. Challenge review counts label retained news warnings and violations as historical. Funded policy is a global `[T−3m,T+3m)` operational restriction, with no disciplinary strikes; manual Admin unlock does not bypass its separate PostgreSQL guard.
 
 [/news-calendar](../../apps/admin/src/routes/news-calendar-route.tsx) provides Monday-to-Monday UTC weeks, exact timestamps, HIGH blackout previews, versioned drafts, one-person review/confirmation, scoped reauthentication, corrections/cancellations, immutable publication/draft history and upcoming published events. API permissions are `NEWS_CALENDAR_READ` and `NEWS_CALENDAR_MANAGE`; existing Admin cookies, CSRF and reauthentication remain in use. No automatic imports or invented event times are supplied. Missing publication allows otherwise eligible funded trading and creates no missing-week alert. See [manual authority](../04-backend/manual-news-calendar.md).

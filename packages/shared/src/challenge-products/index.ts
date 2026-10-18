@@ -35,8 +35,8 @@ export const PIPZORA_MODEL_IDS = ["PIPZORA_ONE_STEP"] as const;
 export type PipzoraModelId = (typeof PIPZORA_MODEL_IDS)[number];
 export type PipzoraAccountSize = (typeof PIPZORA_ACCOUNT_SIZES)[number];
 
-export type PipzoraChallengeType = "ONE_STEP" | "TWO_STEP" | "THREE_STEP";
-export type PipzoraSpecialRule = "NONE" | "PRECISION_SCORE" | "AXIS_IDEA_RISK";
+export type PipzoraChallengeType = "ONE_STEP";
+export type PipzoraSpecialRule = "NONE";
 
 export interface PipzoraPhaseRule {
   readonly phaseNumber: number;

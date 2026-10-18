@@ -15,7 +15,6 @@ import { formText } from "../lib/form-data";
 import {
   createInventoryWindow,
   inventoryAdministration,
-  productAdministration,
   updateInventoryWindow,
   type InventoryWindow,
 } from "../lib/operations-api";
@@ -27,7 +26,6 @@ function isoDate(value: string) {
 
 export function InventoryRoute() {
   const resource = useResource(useCallback(inventoryAdministration, []));
-  const products = useResource(useCallback(productAdministration, []));
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
@@ -140,8 +138,9 @@ export function InventoryRoute() {
                         <Status value={window.status} />
                       </div>
                       <p className="mt-1 text-sm text-muted-foreground">
-                        {products.data?.models.find((model) => model.id === window.modelId)?.name ??
-                          window.modelId}{" "}
+                        {resource.data?.currentModel.id === window.modelId
+                          ? resource.data.currentModel.name
+                          : window.modelId}{" "}
                         · ${window.accountSize} · {window.mode} / {window.overlapMode}
                       </p>
                       <p className="mt-2 font-mono text-xs">
@@ -185,21 +184,10 @@ export function InventoryRoute() {
                     </label>
                     {!selected && (
                       <>
-                        <label className="block space-y-1 text-sm">
-                          Challenge model
-                          <select name="modelId" className="admin-select" required>
-                            {products.data?.models
-                              .filter(
-                                (model) =>
-                                  model.status === "ACTIVE" && model.code === "PIPZORA_ONE_STEP",
-                              )
-                              .map((model) => (
-                                <option key={model.id} value={model.id}>
-                                  {model.number} · {model.name}
-                                </option>
-                              ))}
-                          </select>
-                        </label>
+                        <input type="hidden" name="modelId" value={resource.data.currentModel.id} />
+                        <p className="text-sm">
+                          {resource.data.currentModel.name} · Weekly accounts
+                        </p>
                         <label className="block space-y-1 text-sm">
                           Account size
                           <select name="accountSize" className="admin-select">
@@ -313,18 +301,7 @@ export function InventoryRoute() {
                       Reason
                       <Textarea name="reason" minLength={3} maxLength={500} required />
                     </label>
-                    <Button
-                      type="submit"
-                      className="w-full"
-                      disabled={
-                        pending ||
-                        (!selected &&
-                          !products.data?.models.some(
-                            (model) =>
-                              model.status === "ACTIVE" && model.code === "PIPZORA_ONE_STEP",
-                          ))
-                      }
-                    >
+                    <Button type="submit" className="w-full" disabled={pending}>
                       {pending ? "Saving…" : selected ? "Save versioned change" : "Create window"}
                     </Button>
                     {selected && (

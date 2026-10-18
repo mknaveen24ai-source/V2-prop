@@ -663,15 +663,26 @@ describe("P0-004B settlement, authenticated command, lifecycle, and migration ag
 
   it("upgrades populated development One-Step accounts through the migration runner", async () => {
     const directory = await mkdtemp(join(tmpdir(), "p0-004b-migrations-"));
+    const historicalTarget = await mkdtemp(join(tmpdir(), "p0-004b-through-0044-"));
+    await mkdir(join(historicalTarget, "meta"));
     await mkdir(join(directory, "meta"));
     const journal = JSON.parse(
       await readFile(join(migrationsFolder, "meta/_journal.json"), "utf8"),
     ) as { entries: { idx: number }[] };
+    // Preserve the original populated upgrade proof through 0044. Migration 0045's
+    // retired-reference refusal and fresh initialization are tested separately.
+    await writeFile(
+      join(historicalTarget, "meta/_journal.json"),
+      JSON.stringify({ ...journal, entries: journal.entries.filter((entry) => entry.idx <= 44) }),
+    );
     journal.entries = journal.entries.filter((entry) => entry.idx <= 31);
     await writeFile(join(directory, "meta/_journal.json"), JSON.stringify(journal));
     for (const file of await readdir(migrationsFolder))
       if (file.endsWith(".sql") && !file.startsWith("0032"))
         await symlink(join(migrationsFolder, file), join(directory, file));
+    for (const file of await readdir(migrationsFolder))
+      if (file.endsWith(".sql"))
+        await symlink(join(migrationsFolder, file), join(historicalTarget, file));
     let historical: IsolatedTestDatabase | undefined;
     try {
       historical = await createIsolatedTestDatabase({
@@ -723,7 +734,7 @@ describe("P0-004B settlement, authenticated command, lifecycle, and migration ag
           )
         ).rows;
       const before = await capture();
-      await applyMigrations({ database: historical.client.db, migrationsFolder });
+      await applyMigrations({ database: historical.client.db, migrationsFolder: historicalTarget });
       const after = await capture();
       expect(after.filter((row) => row["challenge_type"] !== "ONE_STEP")).toEqual(
         before.filter((row) => row["challenge_type"] !== "ONE_STEP"),
@@ -755,7 +766,7 @@ describe("P0-004B settlement, authenticated command, lifecycle, and migration ag
             : account.ruleSnapshot["consistencyPercent"];
         expect(progress.consistency.requiredMaximumPercent).toBe(captured);
       }
-      await applyMigrations({ database: historical.client.db, migrationsFolder });
+      await applyMigrations({ database: historical.client.db, migrationsFolder: historicalTarget });
       expect(await capture()).toEqual(after);
       const fresh = await create("upgrade-new-v2", await ruleFor(historical.client), historical);
       const linked = await historical.client.query(
@@ -779,6 +790,7 @@ describe("P0-004B settlement, authenticated command, lifecycle, and migration ag
         await historical.destroy();
       }
       await rm(directory, { recursive: true, force: true });
+      await rm(historicalTarget, { recursive: true, force: true });
     }
   }, 30_000);
 });

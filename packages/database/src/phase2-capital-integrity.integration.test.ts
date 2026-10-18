@@ -188,7 +188,7 @@ describe("Phase 2 database capital evidence", () => {
     },
   );
 
-  it("upgrades populated 0039 history without changing financial snapshots or immutable daily evidence", async () => {
+  it("upgrades populated 0039 history through 0044 without changing financial snapshots or immutable daily evidence", async () => {
     const folder = await mkdtemp(join(tmpdir(), "pipzora-phase2-pre40-"));
     let legacy: IsolatedTestDatabase | undefined;
     try {
@@ -330,7 +330,22 @@ describe("Phase 2 database capital evidence", () => {
           [],
         )
       ).rows;
-      await applyMigrations({ database: client.db, migrationsFolder });
+      // This proof preserves purchased retired 5k history through the historical 0044
+      // boundary. Migration 0045 must refuse referenced history; that refusal is
+      // covered by legacy-catalog-purge.integration.test.ts rather than bypassed here.
+      const through44 = journal.entries.slice(0, 45);
+      await Promise.all(
+        through44
+          .slice(41)
+          .map((entry) =>
+            copyFile(join(migrationsFolder, `${entry.tag}.sql`), join(folder, `${entry.tag}.sql`)),
+          ),
+      );
+      await writeFile(
+        join(folder, "meta/_journal.json"),
+        JSON.stringify({ ...journal, entries: through44 }),
+      );
+      await applyMigrations({ database: client.db, migrationsFolder: folder });
       expect(await immutable()).toEqual(phase2Before);
       expect(
         (
@@ -344,7 +359,7 @@ describe("Phase 2 database capital evidence", () => {
         (await client.query("SELECT count(*)::int AS n FROM drizzle.__drizzle_migrations", []))
           .rows[0]!["n"],
       ).toBe(45);
-      await applyMigrations({ database: client.db, migrationsFolder });
+      await applyMigrations({ database: client.db, migrationsFolder: folder });
       expect(await immutable()).toEqual(before);
       expect(
         (

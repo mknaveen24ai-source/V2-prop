@@ -65,16 +65,16 @@ describe("Day 55 Universal Funded payout persistence", () => {
       [ACTIVATED_AT],
     );
     await database.client.query(
-      `INSERT INTO challenge_products(id,product_version,challenge_type,account_size,base_price,currency,status,created_at,updated_at)
-      VALUES($1,1,'ONE_STEP',5000,10,'USD','ACTIVE',$2,$2)`,
+      `INSERT INTO challenge_products(id,product_version,challenge_type,account_size,base_price,currency,status,billing_kind,created_at,updated_at)
+      VALUES($1,1,'ONE_STEP',10000,9,'USD','ACTIVE','WEEKLY',$2,$2)`,
       [randomUUID(), ACTIVATED_AT],
     );
     const product = await database.client.query<{ id: string } & Record<string, unknown>>(
-      "SELECT id FROM challenge_products WHERE account_size=5000 AND billing_kind='ONE_TIME' ORDER BY id LIMIT 1",
+      "SELECT id FROM challenge_products WHERE account_size=10000 AND billing_kind='WEEKLY' ORDER BY id LIMIT 1",
       [],
     );
     const productId = product.rows[0]?.id;
-    if (productId === undefined) throw new Error("Canonical 5K product missing");
+    if (productId === undefined) throw new Error("Current weekly 10K fixture missing");
     const checkoutId = randomUUID();
     const orderId = randomUUID();
     const challengeId = randomUUID();

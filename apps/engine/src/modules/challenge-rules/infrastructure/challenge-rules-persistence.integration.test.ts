@@ -908,7 +908,7 @@ describe("Day 16 Challenge-rule persistence against PostgreSQL", () => {
     await testDatabase.client.query(
       `INSERT INTO challenge_models
          (id,model_code,model_number,model_name,challenge_type,status,created_at,updated_at)
-       VALUES ($1,'PIPZORA_PULSE',1,'Pipzora Pulse','ONE_STEP','ACTIVE',$2,$2)`,
+       VALUES ($1,'PIPZORA_ONE_STEP',25,'Pipzora One-Step','ONE_STEP','ACTIVE',$2,$2)`,
       [modelId, STARTED_AT],
     );
     await testDatabase.client.query(
@@ -918,8 +918,8 @@ describe("Day 16 Challenge-rule persistence against PostgreSQL", () => {
           special_rule_type,ea_bots_allowed,scalping_allowed,swing_allowed,overnight_allowed,
           weekend_allowed,copy_trading_allowed,maximum_open_positions,news_provider,
           news_impact,news_window_minutes,news_strike_limit,created_at)
-       VALUES ($1,$2,2,'ACTIVE',$3,2,4,20,30,0,'NONE',true,true,true,true,true,false,
-               10,'FOREX_FACTORY','HIGH',3,3,$3)`,
+       VALUES ($1,$2,2,'ACTIVE',$3,2,4,35,NULL,0,'NONE',true,true,true,true,true,false,
+               NULL,'FOREX_FACTORY','HIGH',3,3,$3)`,
       [ruleVersionId, modelId, STARTED_AT],
     );
     await testDatabase.client.query(

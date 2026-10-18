@@ -1,16 +1,24 @@
 # Product catalog and inventory
 
-**Status:** active source catalog is One-Step v2 with six sizes. Runtime sale availability depends on durable inventory windows and account capacity, not this documentation.
+**Status:** current sales offer only PIPZORA_ONE_STEP with five WEEKLY tiers. Availability and prices are enforced by the server.
 
-[Shared catalog](../../packages/shared/src/challenge-products/index.ts) and [0031](../../packages/database/src/migrations/0031_one_step_business_model.sql)/[0032](../../packages/database/src/migrations/0032_one_step_consistency_40.sql) define the original sizes and prices; [0034](../../packages/database/src/migrations/0034_development_business_rules.sql) defines current 35% consistency for all One-Step development accounts. See [business model](../01-product/business-model.md) for the single price table.
+| Account size USD | Weekly price USD |
+| ---------------- | ---------------- |
+| 10000            | 9                |
+| 25000            | 19               |
+| 50000            | 29               |
+| 100000           | 49               |
+| 200000           | 99               |
+
+[Shared catalog](../../packages/shared/src/challenge-products/index.ts) and [weekly migration 0037](../../packages/database/src/migrations/0037_weekly_subscriptions.sql) define current sizes and prices. Current evaluation rules remain 12% target, 2% daily loss, 4% overall loss and 35% consistency. This cleanup changes none of those rules.
 
 ## Availability and versioning
 
-API catalog responses carry backend product/rule and inventory metadata. Windows are scoped to model/size with schedule/status/allocation. Limited availability uses durable reservation and sold counters; unlimited windows remain a separate mode. A documentation example or migration-created SKU does not create stock.
+Weekly catalog availability remains unlimited, with server-enforced account capacity and subscription eligibility. Inventory administration retains its transactional reservation and allocation safeguards for supported workflows and accepts only current weekly tiers.
 
-Checkout locks/rechecks current sale eligibility and snapshots purchased product/rule/price terms. Source supports a fixed current model; Admin publication of mutable core One-Step rules is rejected. Legacy mutable-rule infrastructure remains historical and is not permission to reinterpret old purchases.
+Checkout rechecks current sale eligibility and snapshots canonical product, model, rule and price identities. New snapshots reject missing model authority, one-time billing, retired models and noncanonical prices. Legacy Admin product management and rule publication have been removed. Admin analytics reports the five current weekly tiers; settled discounted purchase amounts remain exact strings and free coupon grants contribute zero cash revenue.
 
-P0-BR-002 aligns existing One-Step development accounts and checkout/order-item rule snapshots with current policy. Earlier model rows remain stored; no old 40%/50% policy is retained for One-Step development accounts. Price/payment data and unrelated multi-phase rules remain intact.
+[Migration 0045](../../packages/database/src/migrations/0045_legacy_catalog_purge.sql) supports fresh local, test, staging and production initialization. It removes only the complete exact retired seed manifest: 24 models, 54 obsolete SKUs, 24 model rule versions and 48 phase rules. Partial or inconsistent manifests fail closed. Both complete-seed and already-clean states validate dependencies, the five canonical weekly products and their active rules. Foreign-key references across schemas and public logical references block deletion; failures roll back atomically. Historical migrations 0020/0031/0037 remain unchanged. Shared purchased-rule interpretation and immutable financial protections remain in place. This source change does not establish that any persistent development or production database was cleaned.
 
 ## Promotions and attribution
 

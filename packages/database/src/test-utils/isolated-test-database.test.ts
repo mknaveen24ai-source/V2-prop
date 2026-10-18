@@ -1,5 +1,5 @@
 import { loadDatabaseToolingConfig } from "@propfirm/config/database-tooling";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   authorizeDestructiveTestDatabase,
   createIsolatedTestDatabase,
@@ -73,7 +73,11 @@ async function rejectionOf(promise: Promise<unknown>): Promise<unknown> {
 }
 
 describe("isolated test database safety", () => {
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
   beforeEach(() => {
+    vi.stubEnv("PIPZORA_RETAIN_ISOLATED_TEST_DATABASES", "false");
     vi.resetAllMocks();
     maintenancePoolMocks.connect.mockResolvedValue({
       query: maintenancePoolMocks.query,
@@ -208,6 +212,63 @@ describe("isolated test database safety", () => {
     expect(dropCall?.[0]).toBe(`DROP DATABASE IF EXISTS "${database.databaseName}"`);
     expect(dropCall?.[0]).not.toContain("FORCE");
     expect(isolatedClientMocks.close.mock.invocationCallOrder[0]).toBeLessThan(dropCallOrder ?? 0);
+    expect(maintenancePoolMocks.end).toHaveBeenCalledOnce();
+  });
+
+  it("does not inject development-only migration authority into isolated connections", async () => {
+    const authorization = authorizeDestructiveTestDatabase(
+      loadTestConfig({ ALLOW_DESTRUCTIVE_TEST_DATABASE: "true" }),
+    );
+    const database = await createIsolatedTestDatabase({
+      authorization,
+      migrationsFolder: "unused",
+    });
+    const options = isolatedClientMocks.create.mock.calls[0]![0] as { databaseUrl: string };
+    const parsed = new URL(options.databaseUrl);
+    expect(parsed.pathname).toBe(`/${database.databaseName}`);
+    expect(parsed.searchParams.get("options")).toBeNull();
+    await database.close();
+    await database.destroy();
+  });
+
+  it("retains factory-created databases with explicit evidence-retention opt-in", async () => {
+    vi.stubEnv("PIPZORA_RETAIN_ISOLATED_TEST_DATABASES", "true");
+    const authorization = authorizeDestructiveTestDatabase(
+      loadTestConfig({ ALLOW_DESTRUCTIVE_TEST_DATABASE: "true" }),
+    );
+    const database = await createIsolatedTestDatabase({
+      authorization,
+      migrationsFolder: "unused",
+    });
+    await expect(database.destroy()).rejects.toThrow("client must be closed");
+    await database.close();
+    await database.destroy();
+    await database.destroy();
+    expect(
+      maintenancePoolMocks.query.mock.calls.some(([text]) =>
+        String(text).startsWith("DROP DATABASE"),
+      ),
+    ).toBe(false);
+    expect(isolatedClientMocks.close).toHaveBeenCalledOnce();
+    expect(maintenancePoolMocks.end).toHaveBeenCalledOnce();
+  });
+
+  it("retains failed factory initialization without hiding the original error", async () => {
+    vi.stubEnv("PIPZORA_RETAIN_ISOLATED_TEST_DATABASES", "true");
+    const primaryError = new Error("migration failed");
+    migrationMocks.apply.mockRejectedValue(primaryError);
+    const authorization = authorizeDestructiveTestDatabase(
+      loadTestConfig({ ALLOW_DESTRUCTIVE_TEST_DATABASE: "true" }),
+    );
+    await expect(
+      createIsolatedTestDatabase({ authorization, migrationsFolder: "unused" }),
+    ).rejects.toBe(primaryError);
+    expect(
+      maintenancePoolMocks.query.mock.calls.some(([text]) =>
+        String(text).startsWith("DROP DATABASE"),
+      ),
+    ).toBe(false);
+    expect(isolatedClientMocks.close).toHaveBeenCalledOnce();
     expect(maintenancePoolMocks.end).toHaveBeenCalledOnce();
   });
 

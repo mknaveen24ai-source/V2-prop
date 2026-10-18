@@ -120,13 +120,14 @@ export async function adminOverview(signal?: AbortSignal): Promise<AdminOverview
   };
 }
 
-export interface ModelInsight {
+export interface WeeklyTierInsight {
   id: string;
   modelCode: string;
   modelName: string;
   stepType: string;
   status: string;
   accountSize: string;
+  basePrice: string;
   purchases: number;
   revenue: string;
   active: number;
@@ -137,24 +138,35 @@ export interface ModelInsight {
   funded: number;
   passRate: string | null;
 }
-export interface ModelInsights {
+export interface WeeklyTierInsights {
   generatedAt: string;
   definitions: Record<string, string>;
-  items: ModelInsight[];
+  items: WeeklyTierInsight[];
 }
 
-export async function adminModels(signal?: AbortSignal): Promise<ModelInsights> {
+export async function adminWeeklyTiers(signal?: AbortSignal): Promise<WeeklyTierInsights> {
   const response = record(
-    await adminClient.request("/api/v1/admin/insights/models", { authenticated: true, signal }),
+    await adminClient.request("/api/v1/admin/insights/weekly-tiers", {
+      authenticated: true,
+      signal,
+    }),
   );
   const items = response["items"];
   if (!Array.isArray(items))
-    throw new AdminApiError(200, "INVALID_RESPONSE", "Invalid model insights response.");
+    throw new AdminApiError(200, "INVALID_RESPONSE", "Invalid weekly tier insights response.");
   return {
     generatedAt: string(response["generatedAt"]),
     definitions: definitions(response["definitions"]),
     items: items.map((item: unknown) => {
       const row = record(item);
+      if (
+        row["modelCode"] !== "PIPZORA_ONE_STEP" ||
+        row["stepType"] !== "ONE_STEP" ||
+        row["status"] !== "ACTIVE" ||
+        !/^(10000|25000|50000|100000|200000)(?:\.0+)?$/.test(string(row["accountSize"]))
+      ) {
+        throw new AdminApiError(200, "INVALID_RESPONSE", "Invalid current weekly tier response.");
+      }
       return {
         id: string(row["id"]),
         modelCode: string(row["modelCode"]),
@@ -162,6 +174,7 @@ export async function adminModels(signal?: AbortSignal): Promise<ModelInsights> 
         stepType: string(row["stepType"]),
         status: string(row["status"]),
         accountSize: string(row["accountSize"]),
+        basePrice: string(row["basePrice"]),
         purchases: count(row["purchases"]),
         revenue: string(row["revenue"]),
         active: count(row["active"]),
@@ -347,7 +360,6 @@ export type AdminAnalyticsGroup =
   | "CHALLENGE"
   | "TRADING"
   | "RISK"
-  | "AXIS"
   | "NEWS"
   | "INVENTORY_BUNDLE"
   | "PAYMENT"
@@ -419,7 +431,6 @@ const analyticsGroups = new Set<AdminAnalyticsGroup>([
   "CHALLENGE",
   "TRADING",
   "RISK",
-  "AXIS",
   "NEWS",
   "INVENTORY_BUNDLE",
   "PAYMENT",

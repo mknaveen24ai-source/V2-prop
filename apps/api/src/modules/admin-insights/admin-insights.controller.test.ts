@@ -7,7 +7,7 @@ import type { AdminInsightsService } from "./admin-insights.service.js";
 function harness() {
   const insights = {
     overview: vi.fn().mockResolvedValue({ counts: { registeredTraders: 3 } }),
-    models: vi.fn().mockResolvedValue({ items: [] }),
+    weeklyTiers: vi.fn().mockResolvedValue({ items: [] }),
   };
   const analytics = {
     read: vi.fn().mockResolvedValue({ metricCount: 1, groups: [] }),
@@ -37,16 +37,16 @@ describe("AdminInsightsController authorization", () => {
     expect(test.insights.overview).not.toHaveBeenCalled();
   });
 
-  it("rejects a trader-surface credential before querying model data", async () => {
+  it("rejects a trader-surface credential before querying weekly tier data", async () => {
     const test = harness();
     test.auth.authenticate.mockResolvedValue({ surface: "TRADER", role: "TRADER" });
     await expect(
-      test.controller.models({
+      test.controller.weeklyTiers({
         headers: { cookie: "pf_admin_access=token" },
         requestId: "request-1",
       }),
     ).rejects.toThrow("Credential cannot authorize this security surface");
-    expect(test.insights.models).not.toHaveBeenCalled();
+    expect(test.insights.weeklyTiers).not.toHaveBeenCalled();
   });
 
   it("returns real service data only after admin authentication", async () => {

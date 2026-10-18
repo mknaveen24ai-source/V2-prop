@@ -13,7 +13,7 @@ import {
 } from "./test-utils/index.js";
 const folder = fileURLToPath(new URL("./migrations", import.meta.url));
 describe("NEWS-RULES-001 populated 0042 upgrade", () => {
-  it("preserves purchased and historical news evidence byte-for-byte through replayed 0043", async () => {
+  it("preserves purchased and historical news evidence byte-for-byte through replayed 0044", async () => {
     const temporary = await mkdtemp(join(tmpdir(), "news001-pre43-"));
     let db: IsolatedTestDatabase | undefined;
     try {
@@ -68,8 +68,23 @@ describe("NEWS-RULES-001 populated 0042 upgrade", () => {
         return createHash("sha256").update(JSON.stringify(rows)).digest("hex");
       };
       const before = await capture();
-      await applyMigrations({ database: db.client.db, migrationsFolder: folder });
-      await applyMigrations({ database: db.client.db, migrationsFolder: folder });
+      // Preserve the complete historical rule-version hash through 0044.
+      // Migration 0045 deliberately removes unused retired rules; its separate
+      // purge tests verify exact deletion and refusal of referenced history.
+      const through44 = journal.entries.slice(0, 45);
+      await Promise.all(
+        through44
+          .slice(43)
+          .map((entry) =>
+            copyFile(join(folder, `${entry.tag}.sql`), join(temporary, `${entry.tag}.sql`)),
+          ),
+      );
+      await writeFile(
+        join(temporary, "meta/_journal.json"),
+        JSON.stringify({ ...journal, entries: through44 }),
+      );
+      await applyMigrations({ database: db.client.db, migrationsFolder: temporary });
+      await applyMigrations({ database: db.client.db, migrationsFolder: temporary });
       expect(await capture()).toBe(before);
       expect(
         (await db.client.query("SELECT count(*)::int AS n FROM drizzle.__drizzle_migrations", []))

@@ -26,13 +26,14 @@ interface OverviewRow extends QueryResultRow {
   payout_paid_net: string;
 }
 
-interface ModelRow extends QueryResultRow {
+interface WeeklyTierRow extends QueryResultRow {
   id: string;
   model_code: string;
   model_name: string;
   challenge_type: string;
   status: string;
   account_size: string;
+  base_price: string;
   purchases: string;
   revenue: string;
   active: string;
@@ -122,54 +123,65 @@ export class AdminInsightsService {
     });
   }
 
-  async models() {
-    const result = await this.clients.database.query<ModelRow>(
+  async weeklyTiers() {
+    const result = await this.clients.database.query<WeeklyTierRow>(
       `WITH purchases AS (
-         SELECT product.model_id,product.account_size,
-                COUNT(*)::text AS purchases,COALESCE(SUM(item.unit_final_amount),0)::text AS revenue
-           FROM challenge_order_items item
-           JOIN challenge_orders orders ON orders.id=item.order_id AND orders.status='COMPLETED'
-           JOIN payments payment ON payment.challenge_checkout_id=orders.checkout_id
-             AND payment.purpose='CHALLENGE_PURCHASE' AND payment.status='CONFIRMED'
-           JOIN challenge_products product ON product.id=item.challenge_product_id
-          WHERE item.status='FULFILLED'
-          GROUP BY product.model_id,product.account_size
+         SELECT checkout.challenge_product_id AS product_id,
+                COUNT(*)::text AS purchases,
+                COALESCE(SUM(CASE WHEN obligation.state='SETTLED' THEN obligation.amount ELSE 0 END),0)::text AS revenue
+           FROM weekly_subscriptions subscription
+           JOIN challenge_checkouts checkout ON checkout.id=subscription.initial_checkout_id
+           JOIN billing_obligations obligation ON obligation.subscription_id=subscription.id
+             AND obligation.purpose='SUBSCRIPTION_PURCHASE'
+          WHERE (obligation.state='SETTLED' AND EXISTS (
+                   SELECT 1 FROM payments payment WHERE payment.billing_obligation_id=obligation.id
+                     AND payment.purpose='SUBSCRIPTION_PURCHASE' AND payment.status='CONFIRMED'))
+             OR (obligation.state='PROMOTED' AND EXISTS (
+                   SELECT 1 FROM coupon_grants grant_record WHERE grant_record.obligation_id=obligation.id))
+          GROUP BY checkout.challenge_product_id
        ), challenge_counts AS (
-         SELECT challenge_model_id AS model_id,original_account_size AS account_size,
-                COUNT(*) FILTER (WHERE status='ACTIVE')::text AS active,
-                COUNT(*) FILTER (WHERE status='PENDING_ACTIVATION')::text AS pending,
-                COUNT(*) FILTER (WHERE status='PASSED')::text AS passed,
-                COUNT(*) FILTER (WHERE status='FAILED')::text AS failed,
-                COUNT(*) FILTER (WHERE status='EXPIRED')::text AS expired
-           FROM challenges WHERE challenge_model_id IS NOT NULL
-          GROUP BY challenge_model_id,original_account_size
+         SELECT checkout.challenge_product_id AS product_id,
+                COUNT(*) FILTER (WHERE challenge.status='ACTIVE')::text AS active,
+                COUNT(*) FILTER (WHERE challenge.status='PENDING_ACTIVATION')::text AS pending,
+                COUNT(*) FILTER (WHERE challenge.status='PASSED')::text AS passed,
+                COUNT(*) FILTER (WHERE challenge.status='FAILED')::text AS failed,
+                COUNT(*) FILTER (WHERE challenge.status='EXPIRED')::text AS expired
+           FROM weekly_subscriptions subscription
+           JOIN challenge_checkouts checkout ON checkout.id=subscription.initial_checkout_id
+           JOIN challenges challenge ON challenge.id=subscription.evaluation_challenge_id
+          GROUP BY checkout.challenge_product_id
        ), funded_counts AS (
-         SELECT challenge.challenge_model_id AS model_id,challenge.original_account_size AS account_size,
-                COUNT(*)::text AS funded
-           FROM funded_accounts funded JOIN challenges challenge ON challenge.id=funded.source_challenge_id
-          WHERE challenge.challenge_model_id IS NOT NULL
-          GROUP BY challenge.challenge_model_id,challenge.original_account_size
+         SELECT checkout.challenge_product_id AS product_id,COUNT(*)::text AS funded
+           FROM weekly_subscriptions subscription
+           JOIN challenge_checkouts checkout ON checkout.id=subscription.initial_checkout_id
+           JOIN funded_accounts funded ON funded.id=subscription.funded_account_id
+          GROUP BY checkout.challenge_product_id
        )
-       SELECT model.id,model.model_code,model.model_name,model.challenge_type,model.status,
-              size.account_size::text,
+       SELECT product.id,model.model_code,model.model_name,model.challenge_type,product.status,
+              product.account_size::text,product.base_price::text,
               COALESCE(purchases.purchases,'0') AS purchases,COALESCE(purchases.revenue,'0') AS revenue,
               COALESCE(challenge_counts.active,'0') AS active,COALESCE(challenge_counts.pending,'0') AS pending,
               COALESCE(challenge_counts.passed,'0') AS passed,COALESCE(challenge_counts.failed,'0') AS failed,
               COALESCE(challenge_counts.expired,'0') AS expired,COALESCE(funded_counts.funded,'0') AS funded
-         FROM challenge_models model
-         CROSS JOIN (VALUES (5000::numeric),(10000::numeric)) AS size(account_size)
-         LEFT JOIN purchases ON purchases.model_id=model.id AND purchases.account_size=size.account_size
-         LEFT JOIN challenge_counts ON challenge_counts.model_id=model.id AND challenge_counts.account_size=size.account_size
-         LEFT JOIN funded_counts ON funded_counts.model_id=model.id AND funded_counts.account_size=size.account_size
-        ORDER BY model.model_number,size.account_size`,
+         FROM challenge_products product
+         JOIN challenge_models model ON model.id=product.model_id
+           AND model.model_code='PIPZORA_ONE_STEP' AND model.challenge_type='ONE_STEP' AND model.status='ACTIVE'
+         JOIN (VALUES (10000::numeric,9::numeric),(25000,19),(50000,29),(100000,49),(200000,99)) AS tier(size,fee)
+           ON product.account_size=tier.size AND product.base_price=tier.fee
+         LEFT JOIN purchases ON purchases.product_id=product.id
+         LEFT JOIN challenge_counts ON challenge_counts.product_id=product.id
+         LEFT JOIN funded_counts ON funded_counts.product_id=product.id
+        WHERE product.billing_kind='WEEKLY' AND product.status='ACTIVE' AND product.currency='USD'
+        ORDER BY product.account_size`,
       [],
     );
     return Object.freeze({
       generatedAt: new Date().toISOString(),
       definitions: Object.freeze({
-        purchases: "Fulfilled order items in completed challenge orders with confirmed payment",
+        purchases:
+          "Initial weekly subscription purchases with confirmed settled payment or a coupon grant",
         revenue:
-          "USD sum of fulfilled order item final amounts in completed challenge orders with confirmed payment",
+          "USD settled initial weekly subscription amounts backed by confirmed payments; coupon grants contribute zero",
         passed: "Challenges currently in PASSED state; historical phase passes are not included",
         failed:
           "Challenges currently in FAILED state; open cohorts are excluded from the pass denominator",
@@ -186,6 +198,7 @@ export class AdminInsightsService {
             stepType: row.challenge_type,
             status: row.status,
             accountSize: row.account_size,
+            basePrice: row.base_price,
             purchases: Number(row.purchases),
             revenue: row.revenue,
             active: Number(row.active),

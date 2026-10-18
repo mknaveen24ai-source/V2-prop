@@ -41,12 +41,11 @@ describe("Commerce code and Decimal pricing policies", () => {
 
 describe("Challenge product authority", () => {
   it.each([
-    ["5000.00000000", "10.00000000"],
-    ["10000.00000000", "20.00000000"],
-    ["25000.00000000", "50.00000000"],
-    ["50000.00000000", "100.00000000"],
-    ["100000.00000000", "200.00000000"],
-    ["200000.00000000", "400.00000000"],
+    ["10000.00000000", "9.00000000"],
+    ["25000.00000000", "19.00000000"],
+    ["50000.00000000", "29.00000000"],
+    ["100000.00000000", "49.00000000"],
+    ["200000.00000000", "99.00000000"],
   ])("accepts Pipzora %s at %s", (accountSize, basePrice) => {
     expect(
       buildProductSnapshot(
@@ -58,6 +57,7 @@ describe("Challenge product authority", () => {
           basePrice,
           currency: "USD",
           status: "ACTIVE",
+          billingKind: "WEEKLY",
           modelId: "20000000-0000-4000-8000-000000000001",
           modelRuleVersionId: "30000000-0000-4000-8000-000000000001",
         },
@@ -69,6 +69,57 @@ describe("Challenge product authority", () => {
         1,
       ).basePrice,
     ).toBe(basePrice);
+  });
+
+  it.each([
+    { billingKind: "ONE_TIME" as const },
+    { accountSize: "5000", basePrice: "10" },
+    { accountSize: "10000", basePrice: "20" },
+    { modelId: null },
+    { modelRuleVersionId: null },
+    { modelId: "retired-model" },
+  ])("rejects obsolete purchase authority %#", (change) => {
+    expect(() =>
+      buildProductSnapshot(
+        {
+          id: "10000000-0000-4000-8000-000000000001",
+          productVersion: 1,
+          challengeType: "ONE_STEP",
+          accountSize: "10000",
+          basePrice: "9",
+          currency: "USD",
+          status: "ACTIVE",
+          billingKind: "WEEKLY",
+          modelId: "20000000-0000-4000-8000-000000000001",
+          modelRuleVersionId: "30000000-0000-4000-8000-000000000001",
+          ...change,
+        },
+        {
+          challengeModelId: "20000000-0000-4000-8000-000000000001",
+          modelRuleVersionId: "30000000-0000-4000-8000-000000000001",
+          modelId: "PIPZORA_ONE_STEP",
+        },
+        1,
+      ),
+    ).toThrow();
+  });
+
+  it("rejects a product without weekly billing provenance", () => {
+    expect(() =>
+      buildProductSnapshot(
+        {
+          id: "10000000-0000-4000-8000-000000000001",
+          productVersion: 1,
+          challengeType: "ONE_STEP",
+          accountSize: "10000",
+          basePrice: "9",
+          currency: "USD",
+          status: "ACTIVE",
+        },
+        RULES,
+        1,
+      ),
+    ).toThrow();
   });
 
   it.each([
@@ -94,6 +145,7 @@ describe("Challenge product authority", () => {
             basePrice: price,
             currency,
             status,
+            billingKind: "WEEKLY",
           },
           RULES,
           1,

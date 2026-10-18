@@ -45,7 +45,8 @@ export interface ChallengeProductNewsRules {
 
 export interface ChallengeProduct {
   readonly id: string;
-  readonly model: "ONE_STEP" | "TWO_STEP" | "THREE_STEP";
+  readonly model: "ONE_STEP";
+  readonly billingFrequency: "WEEKLY";
   readonly modelId: string;
   readonly modelName: string;
   readonly modelNumber: number;
@@ -256,16 +257,28 @@ function parseNewsRules(value: unknown): ChallengeProductNewsRules | undefined {
   });
 }
 
+function isCurrentWeeklyProduct(value: unknown): value is Record<string, unknown> {
+  if (
+    !isRecord(value) ||
+    value["modelId"] !== "PIPZORA_ONE_STEP" ||
+    value["structuralType"] !== "ONE_STEP" ||
+    value["billingFrequency"] !== "WEEKLY"
+  )
+    return false;
+  const size = value["accountSize"];
+  return typeof size === "string" && /^(10000|25000|50000|100000|200000)(?:\.0+)?$/.test(size);
+}
+
 function parseChallengeProduct(value: unknown): ChallengeProduct {
   if (!isRecord(value)) throw invalidResponse();
-  const legacyModel = value["model"];
-  const model = value["structuralType"] ?? legacyModel;
+  const model = value["structuralType"];
   const currency = value["currency"];
   const active = value["active"];
   const rawPhases = value["phases"];
 
   if (
-    (model !== "ONE_STEP" && model !== "TWO_STEP" && model !== "THREE_STEP") ||
+    model !== "ONE_STEP" ||
+    !isCurrentWeeklyProduct(value) ||
     currency !== "USD" ||
     active !== true ||
     !Array.isArray(rawPhases)
@@ -288,20 +301,12 @@ function parseChallengeProduct(value: unknown): ChallengeProduct {
     });
   });
 
-  const legacyModelName =
-    model === "ONE_STEP"
-      ? "One-step evaluation"
-      : model === "TWO_STEP"
-        ? "Two-step evaluation"
-        : "Three-step evaluation";
-
   return Object.freeze({
     id: stringField(value, "id"),
     model,
-    modelId:
-      typeof value["modelId"] === "string" ? stringField(value, "modelId") : `LEGACY_${model}`,
-    modelName:
-      typeof value["modelName"] === "string" ? stringField(value, "modelName") : legacyModelName,
+    billingFrequency: "WEEKLY",
+    modelId: stringField(value, "modelId"),
+    modelName: stringField(value, "modelName"),
     modelNumber: typeof value["modelNumber"] === "number" ? numberField(value, "modelNumber") : 0,
     productVersion: numberField(value, "productVersion"),
     accountSize: stringField(value, "accountSize"),
@@ -371,7 +376,7 @@ export async function listChallengeProducts(
 ): Promise<readonly ChallengeProduct[]> {
   const response = await client.request<unknown>("/api/v1/challenge-products");
   if (!isRecord(response) || !Array.isArray(response["data"])) throw invalidResponse();
-  return Object.freeze(response["data"].map(parseChallengeProduct));
+  return Object.freeze(response["data"].filter(isCurrentWeeklyProduct).map(parseChallengeProduct));
 }
 
 export async function getChallengeProduct(

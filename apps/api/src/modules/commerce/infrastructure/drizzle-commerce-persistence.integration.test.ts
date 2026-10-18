@@ -5,11 +5,10 @@ import type { ChallengeProductId, UserId } from "@propfirm/contracts/ids";
 import {
   authorizeDestructiveTestDatabase,
   createIsolatedTestDatabase,
-  resetDatabaseTables,
   type IsolatedTestDatabase,
 } from "@propfirm/database/test-utils";
 import type { Clock } from "@propfirm/shared/time";
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
   CreateChallengeUseCase,
   type BrokerTradingDayPort,
@@ -24,13 +23,13 @@ import {
   CreateChallengeOrderUseCase,
   FulfillPaidChallengeOrderUseCase,
 } from "../application/index.js";
-import { CanonicalChallengeRuleSnapshotProvider } from "./canonical-challenge-rule-snapshot.js";
+import { DrizzleActiveChallengeRuleResolver } from "./drizzle-active-challenge-rule-resolver.js";
 import { DrizzleCommercePersistence } from "./drizzle-commerce-persistence.js";
 
 const USER_ID = "50000000-0000-4000-8000-000000000001" as UserId;
 const SECOND_USER_ID = "50000000-0000-4000-8000-000000000002" as UserId;
 const ADMIN_ID = "50000000-0000-4000-8000-000000000003";
-const PRODUCT_ID = "50000000-0000-4000-8000-000000000004" as ChallengeProductId;
+const PRODUCT_ID = "849efa6c-3238-e60e-ddbb-363b02a71922" as ChallengeProductId;
 const NOW = new Date("2026-08-31T10:00:00.000Z");
 const migrationsFolder = fileURLToPath(
   new URL("../../../../../../packages/database/src/migrations", import.meta.url),
@@ -91,16 +90,17 @@ interface Counts extends Record<string, unknown> {
 
 describe("Day 17 Commerce persistence against PostgreSQL", () => {
   let testDatabase: IsolatedTestDatabase;
-
-  beforeAll(async () => {
-    const config = loadDatabaseToolingConfig();
+  beforeEach(async () => {
     testDatabase = await createIsolatedTestDatabase({
-      authorization: authorizeDestructiveTestDatabase(config),
+      authorization: authorizeDestructiveTestDatabase(loadDatabaseToolingConfig()),
       migrationsFolder,
     });
-  }, 30_000);
-
-  beforeEach(async () => {
+    // A fresh factory database per scenario preserves immutable evidence without
+    // TRUNCATE, trigger bypasses or deleting unrelated fixtures.
+    await testDatabase.client.query(
+      "UPDATE challenge_model_rule_versions SET effective_at=$1 WHERE status='ACTIVE'",
+      [NOW],
+    );
     await testDatabase.client.query(
       `INSERT INTO users
          (id, display_number, email_normalized, email_original, status, created_at, updated_at)
@@ -116,29 +116,15 @@ describe("Day 17 Commerce persistence against PostgreSQL", () => {
       [ADMIN_ID, NOW],
     );
     await testDatabase.client.query(
-      `INSERT INTO challenge_products
-         (id, product_version, challenge_type, account_size, base_price, currency, status,
-          created_at, updated_at)
-       VALUES ($1, 1, 'ONE_STEP', 10000, 20, 'USD', 'ACTIVE', $2, $2)`,
-      [PRODUCT_ID, NOW],
-    );
-    await testDatabase.client.query(
       `INSERT INTO display_id_counters (namespace, next_value, updated_at)
        VALUES ('CHALLENGE_1S', 1701, $1), ('CHALLENGE_2S', 1701, $1),
-              ('CHALLENGE_3S', 1701, $1)`,
+              ('CHALLENGE_3S', 1701, $1) ON CONFLICT (namespace) DO NOTHING`,
       [NOW],
     );
   });
 
   afterEach(async () => {
-    await resetDatabaseTables(testDatabase);
-  });
-
-  afterAll(async () => {
-    if (testDatabase !== undefined) {
-      await testDatabase.close();
-      await testDatabase.destroy();
-    }
+    if (testDatabase !== undefined) await testDatabase.close();
   });
 
   function useCases(bootstrap: ChallengeRiskBootstrapPort = new DrizzleChallengeRiskBootstrap()) {
@@ -155,7 +141,7 @@ describe("Day 17 Commerce persistence against PostgreSQL", () => {
       checkout: new CreateChallengeOrderUseCase(
         commerce,
         challenge,
-        new CanonicalChallengeRuleSnapshotProvider(),
+        new DrizzleActiveChallengeRuleResolver(testDatabase.client),
         new FixedClock(),
         new RandomIds(),
       ),
@@ -246,12 +232,36 @@ describe("Day 17 Commerce persistence against PostgreSQL", () => {
     return row;
   }
 
+  async function seedWeeklyPaymentObligation(checkoutId: string) {
+    // Synthetic current billing authority for persistence-level handoff tests.
+    // End-to-end price/calendar/entitlement policy is covered by weekly-billing.
+    await testDatabase.client.query(
+      `INSERT INTO weekly_subscriptions
+        (id,user_id,initial_checkout_id,account_size,weekly_fee,unlock_fee,renewal_anchor,billing_state,created_at,updated_at)
+       SELECT md5('fixture-subscription:' || c.id::text)::uuid,c.user_id,c.id,p.account_size,p.base_price,p.base_price*3,
+         '2026-09-07T00:00:00Z','PENDING',$2,$2
+       FROM challenge_checkouts c JOIN challenge_products p ON p.id=c.challenge_product_id
+       WHERE c.id=$1 ON CONFLICT DO NOTHING`,
+      [checkoutId, NOW],
+    );
+    await testDatabase.client.query(
+      `INSERT INTO billing_obligations
+        (id,subscription_id,purpose,period_start,period_end,deadline,amount,base_amount,discount_amount,commission_basis,state,idempotency_key,created_at,updated_at)
+       SELECT md5('fixture-obligation:' || c.id::text)::uuid,md5('fixture-subscription:' || c.id::text)::uuid,
+         'SUBSCRIPTION_PURCHASE','2026-09-07T00:00:00Z','2026-09-14T00:00:00Z','2026-09-07T00:00:00Z',
+         c.total_final_amount,c.total_base_amount,c.total_discount_amount,c.total_base_amount,'DUE','fixture-obligation:' || c.id::text,$2,$2
+       FROM challenge_checkouts c WHERE c.id=$1 ON CONFLICT DO NOTHING`,
+      [checkoutId, NOW],
+    );
+  }
+
   async function insertConfirmedPayment(checkoutId: string, paymentId = randomUUID()) {
+    await seedWeeklyPaymentObligation(checkoutId);
     await testDatabase.client.query(
       `INSERT INTO payments
-         (id,public_payment_id,idempotency_key,user_id,purpose,challenge_checkout_id,asset,
+         (id,public_payment_id,idempotency_key,user_id,purpose,challenge_checkout_id,billing_obligation_id,asset,
           status,provider,provider_metadata,confirmed_at,created_at,updated_at,version)
-       VALUES ($1,$2,$3,$4,'CHALLENGE_PURCHASE',$5,'BTC','CONFIRMED','TEST','{}',$6,$6,$6,0)`,
+       VALUES ($1,$2,$3,$4,'SUBSCRIPTION_PURCHASE',$5::uuid,md5('fixture-obligation:' || $5::uuid::text)::uuid,'BTC','CONFIRMED','TEST','{}',$6,$6,$6,0)`,
       [paymentId, randomUUID(), randomUUID(), USER_ID, checkoutId, NOW],
     );
     return paymentId;
@@ -268,9 +278,9 @@ describe("Day 17 Commerce persistence against PostgreSQL", () => {
     expect(second).toEqual(first);
     expect(first).toMatchObject({
       status: "AWAITING_PAYMENT",
-      baseAmount: "20.00000000",
+      baseAmount: "9.00000000",
       discountAmount: "0.00000000",
-      finalAmount: "20.00000000",
+      finalAmount: "9.00000000",
       promotionType: "NONE",
     });
     expect(await counts()).toMatchObject({
@@ -545,16 +555,16 @@ describe("Day 17 Commerce persistence against PostgreSQL", () => {
     expect(result).toMatchObject({
       status: "AWAITING_PAYMENT",
       quantity: 3,
-      unitBaseAmount: "20.00000000",
-      totalBaseAmount: "60.00000000",
-      totalFinalAmount: "60.00000000",
+      unitBaseAmount: "9.00000000",
+      totalBaseAmount: "27.00000000",
+      totalFinalAmount: "27.00000000",
     });
     expect(result.orders).toHaveLength(3);
     expect(new Set(result.orders.map((order) => order.publicOrderId)).size).toBe(3);
     expect(await counts()).toMatchObject({ checkouts: 1, orders: 3, challenges: 0 });
   });
 
-  it("allows exactly one Challenge-purchase Payment per paid checkout", async () => {
+  it("allows exactly one subscription-purchase Payment per paid checkout", async () => {
     const { checkout } = useCases();
     const result = await checkout.execute({
       userId: USER_ID,
@@ -562,12 +572,13 @@ describe("Day 17 Commerce persistence against PostgreSQL", () => {
       quantity: 2,
       idempotencyKey: "payment-cardinality",
     });
+    await seedWeeklyPaymentObligation(result.checkoutId);
     const insertPayment = (paymentId: string) =>
       testDatabase.client.query(
         `INSERT INTO payments
-           (id,public_payment_id,idempotency_key,user_id,purpose,challenge_checkout_id,
+           (id,public_payment_id,idempotency_key,user_id,purpose,challenge_checkout_id,billing_obligation_id,
             asset,status,provider,provider_metadata,created_at,updated_at,version)
-         VALUES ($1,$2,$3,$4,'CHALLENGE_PURCHASE',$5,'BTC','CREATED','TEST','{}',$6,$6,0)`,
+         VALUES ($1,$2,$3,$4,'SUBSCRIPTION_PURCHASE',$5::uuid,md5('fixture-obligation:' || $5::uuid::text)::uuid,'BTC','CREATED','TEST','{}',$6,$6,0)`,
         [paymentId, randomUUID(), randomUUID(), USER_ID, result.checkoutId, NOW],
       );
 
@@ -787,7 +798,7 @@ describe("Day 17 Commerce persistence against PostgreSQL", () => {
       status: "AWAITING_PAYMENT",
       promotionType: "AFFILIATE",
       discountAmount: "0.00000000",
-      finalAmount: "20.00000000",
+      finalAmount: "9.00000000",
     });
     expect(profile.rows[0]?.qualifying_purchase_count_projection).toBe("0");
     expect(await counts()).toMatchObject({
@@ -888,12 +899,13 @@ describe("Day 17 Commerce persistence against PostgreSQL", () => {
         challengeProductId: PRODUCT_ID,
         idempotencyKey: `handoff-${status}`,
       });
+      await seedWeeklyPaymentObligation(order.checkoutId);
       const paymentId = randomUUID();
       await testDatabase.client.query(
         `INSERT INTO payments
            (id, public_payment_id, idempotency_key, user_id, purpose,
-            challenge_checkout_id, asset, status, provider, provider_metadata, created_at, updated_at, version)
-         VALUES ($1, $2, $3, $4, 'CHALLENGE_PURCHASE', $5, 'BTC', $6, 'TEST', '{}', $7, $7, 0)`,
+            challenge_checkout_id,billing_obligation_id, asset, status, provider, provider_metadata, created_at, updated_at, version)
+         VALUES ($1, $2, $3, $4, 'SUBSCRIPTION_PURCHASE',$5::uuid,md5('fixture-obligation:' || $5::uuid::text)::uuid, 'BTC', $6, 'TEST', '{}', $7, $7, 0)`,
         [paymentId, randomUUID(), randomUUID(), USER_ID, order.checkoutId, status, NOW],
       );
       await expect(fulfill.execute(order.checkoutId, paymentId)).rejects.toMatchObject({
@@ -903,19 +915,20 @@ describe("Day 17 Commerce persistence against PostgreSQL", () => {
     },
   );
 
-  it("fulfills only from matching durable CONFIRMED CHALLENGE_PURCHASE evidence", async () => {
+  it("fulfills only from matching durable CONFIRMED SUBSCRIPTION_PURCHASE evidence", async () => {
     const { checkout, fulfill } = useCases();
     const order = await checkout.execute({
       userId: USER_ID,
       challengeProductId: PRODUCT_ID,
       idempotencyKey: "handoff-confirmed",
     });
+    await seedWeeklyPaymentObligation(order.checkoutId);
     const paymentId = randomUUID();
     await testDatabase.client.query(
       `INSERT INTO payments
          (id, public_payment_id, idempotency_key, user_id, purpose,
-          challenge_checkout_id, asset, status, provider, provider_metadata, confirmed_at, created_at, updated_at, version)
-       VALUES ($1, $2, $3, $4, 'CHALLENGE_PURCHASE', $5, 'BTC', 'CONFIRMED', 'TEST', '{}',
+          challenge_checkout_id,billing_obligation_id, asset, status, provider, provider_metadata, confirmed_at, created_at, updated_at, version)
+       VALUES ($1, $2, $3, $4, 'SUBSCRIPTION_PURCHASE',$5::uuid,md5('fixture-obligation:' || $5::uuid::text)::uuid, 'BTC', 'CONFIRMED', 'TEST', '{}',
                $6, $6, $6, 0)`,
       [paymentId, randomUUID(), randomUUID(), USER_ID, order.checkoutId, NOW],
     );
@@ -1101,12 +1114,13 @@ describe("Day 17 Commerce persistence against PostgreSQL", () => {
     await expect(fulfill.execute(first.checkoutId, randomUUID())).rejects.toMatchObject({
       code: "PAYMENT_NOT_CONFIRMED",
     });
+    await seedWeeklyPaymentObligation(first.checkoutId);
     const paymentId = randomUUID();
     await testDatabase.client.query(
       `INSERT INTO payments
          (id, public_payment_id, idempotency_key, user_id, purpose,
-          challenge_checkout_id, asset, status, provider, provider_metadata, confirmed_at, created_at, updated_at, version)
-       VALUES ($1, $2, $3, $4, 'CHALLENGE_PURCHASE', $5, 'BTC', 'CONFIRMED', 'TEST', '{}',
+          challenge_checkout_id,billing_obligation_id, asset, status, provider, provider_metadata, confirmed_at, created_at, updated_at, version)
+       VALUES ($1, $2, $3, $4, 'SUBSCRIPTION_PURCHASE',$5::uuid,md5('fixture-obligation:' || $5::uuid::text)::uuid, 'BTC', 'CONFIRMED', 'TEST', '{}',
                $6, $6, $6, 0)`,
       [paymentId, randomUUID(), randomUUID(), USER_ID, first.checkoutId, NOW],
     );

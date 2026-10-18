@@ -74,7 +74,7 @@ export interface CreateInventoryWindowInput {
   readonly reason: string;
   readonly name: string;
   readonly modelId: string;
-  readonly accountSize: "5000" | "10000" | "25000" | "50000" | "100000" | "200000";
+  readonly accountSize: "10000" | "25000" | "50000" | "100000" | "200000";
   readonly mode: "LIMITED" | "UNLIMITED";
   readonly overlapMode: "ADDITIVE" | "EXCLUSIVE";
   readonly priorityRank: number | null;
@@ -111,7 +111,7 @@ export class DrizzleInventoryAdministration {
   constructor(private readonly database: DatabaseClient) {}
 
   async list() {
-    const [windows, reservations] = await Promise.all([
+    const [windows, reservations, model] = await Promise.all([
       this.database.query<InventoryWindowAuthority>(
         `${WINDOW_SELECT} ORDER BY start_at DESC,id`,
         [],
@@ -137,8 +137,14 @@ export class DrizzleInventoryAdministration {
           ORDER BY reservation.created_at DESC LIMIT 500`,
         [],
       ),
+      this.database.query<{ id: string; name: string } & QueryResultRow>(
+        "SELECT id,model_name AS name FROM challenge_models WHERE model_code='PIPZORA_ONE_STEP' AND challenge_type='ONE_STEP' AND status='ACTIVE'",
+        [],
+      ),
     ]);
+    if (model.rows.length !== 1) throw new Error("CHALLENGE_RULE_CONFIGURATION_INVALID");
     return Object.freeze({
+      currentModel: Object.freeze(model.rows[0]!),
       windows: Object.freeze(windows.rows.map(serializedWindow)),
       reservations: Object.freeze(
         reservations.rows.map((row) =>
@@ -158,6 +164,15 @@ export class DrizzleInventoryAdministration {
 
   create(input: CreateInventoryWindowInput) {
     return withTransaction(this.database.pool, async (transaction) => {
+      const permitted = await transaction.query(
+        `SELECT product.id FROM challenge_products product JOIN challenge_models model ON model.id=product.model_id
+          WHERE model.id=$1 AND model.model_code='PIPZORA_ONE_STEP' AND model.status='ACTIVE'
+            AND model.challenge_type='ONE_STEP' AND product.status='ACTIVE' AND product.billing_kind='WEEKLY'
+            AND product.account_size=$2 FOR SHARE OF model,product`,
+        [input.modelId, input.accountSize],
+      );
+      if (permitted.rowCount !== 1)
+        throw commerceError("CHALLENGE_PRODUCT_NOT_FOUND", "A current weekly product is required");
       const id = randomUUID();
       const result = await transaction.query<InventoryWindowAuthority>(
         `INSERT INTO challenge_inventory_windows

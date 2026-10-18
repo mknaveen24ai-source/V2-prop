@@ -7,7 +7,7 @@ export const createInventoryWindowSchema = z
   .object({
     name: z.string().trim().min(1).max(160),
     modelId: postgresUuidSchema,
-    accountSize: z.enum(["5000", "10000", "25000", "50000", "100000", "200000"]),
+    accountSize: z.enum(["10000", "25000", "50000", "100000", "200000"]),
     mode: z.enum(["LIMITED", "UNLIMITED"]),
     overlapMode: z.enum(["ADDITIVE", "EXCLUSIVE"]),
     priorityRank: z.number().int().min(0).nullable().default(null),

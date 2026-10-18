@@ -36,6 +36,7 @@ interface ProductRow extends QueryResultRow {
   readonly model_id: string | null;
   readonly model_rule_version_id: string | null;
   readonly product_version: number;
+  readonly billing_kind: "ONE_TIME" | "WEEKLY";
   readonly challenge_type: string;
   readonly account_size: string;
   readonly base_price: string;
@@ -126,7 +127,7 @@ export class CompetitionFreeChallengeService {
       }
       const productResult = await transaction.query<ProductRow>(
         `SELECT id,model_id,model_rule_version_id,product_version,challenge_type,account_size,
-                base_price,currency,status
+                base_price,billing_kind,currency,status
            FROM challenge_products WHERE id=$1 FOR SHARE`,
         [productId],
       );
@@ -161,6 +162,7 @@ export class CompetitionFreeChallengeService {
           basePrice: product.base_price,
           currency: product.currency,
           status: product.status,
+          billingKind: product.billing_kind,
           modelId: product.model_id,
           modelRuleVersionId: activeRuleVersionId,
         },
@@ -255,7 +257,7 @@ export class CompetitionFreeChallengeService {
          FROM challenge_orders challenge_order
          JOIN challenges challenge ON challenge.challenge_order_id=challenge_order.id
          JOIN challenge_phases phase ON phase.challenge_id=challenge.id AND phase.phase_number=1
-         JOIN challenge_phase_attempts attempt ON attempt.phase_id=phase.id AND attempt.attempt_number=1
+         JOIN challenge_phase_attempts attempt ON attempt.challenge_phase_id=phase.id AND attempt.attempt_number=1
          JOIN trading_accounts account ON account.id=attempt.trading_account_id
         WHERE challenge_order.competition_prize_award_id=$1`,
       [awardId],
@@ -273,7 +275,7 @@ export class CompetitionFreeChallengeService {
          FROM challenge_orders challenge_order
          JOIN challenges challenge ON challenge.challenge_order_id=challenge_order.id
          JOIN challenge_phases phase ON phase.challenge_id=challenge.id AND phase.phase_number=1
-         JOIN challenge_phase_attempts attempt ON attempt.phase_id=phase.id AND attempt.attempt_number=1
+         JOIN challenge_phase_attempts attempt ON attempt.challenge_phase_id=phase.id AND attempt.attempt_number=1
          JOIN trading_accounts account ON account.id=attempt.trading_account_id
         WHERE challenge_order.competition_prize_award_id=$1`,
       [awardId],

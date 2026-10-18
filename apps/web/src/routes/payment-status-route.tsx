@@ -121,12 +121,6 @@ function orderStatusLabel(status: string): string {
   }
 }
 
-function modelLabel(model: ChallengeProduct["model"]): string {
-  if (model === "ONE_STEP") return "One-step";
-  if (model === "TWO_STEP") return "Two-step";
-  return "Three-step";
-}
-
 function asPaymentStatus(payment: PaymentInitiation): ChallengePaymentStatus {
   return Object.freeze({ ...payment, providerStatus: null });
 }
@@ -357,7 +351,7 @@ function OrderSummaryCard({
               {order.checkoutKind === "BUNDLE"
                 ? `${order.quantity} challenge accounts`
                 : product.status === "ready"
-                  ? modelLabel(product.data.model)
+                  ? "One-step"
                   : product.status === "loading"
                     ? "Loading…"
                     : "Unavailable"}

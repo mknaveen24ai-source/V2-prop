@@ -1178,15 +1178,24 @@ describe("weekly billing real PostgreSQL financial backend", () => {
     ).toBe(null);
     expect(provider.createInputs).toHaveLength(1);
   });
-  it("rejects unknown sizes, one-time products, client prices and weekday purchases", async () => {
-    const old = (
-      await db.client.query<{ id: string }>(
-        "SELECT id FROM challenge_products WHERE account_size=5000 LIMIT 1",
-        [],
-      )
-    ).rows[0]!.id;
+  it("rejects unavailable and one-time products and weekday purchases", async () => {
     await expect(
-      billing.purchase({ userId: user, productId: old, idempotencyKey: randomUUID() }),
+      billing.purchase({ userId: user, productId: randomUUID(), idempotencyKey: randomUUID() }),
+    ).rejects.toThrow("WEEKLY_PRODUCT_NOT_SALEABLE");
+    // This synthetic negative fixture exists only in the factory-created disposable
+    // database. Keeping its current model, tier and price isolates billing-kind rejection.
+    const oneTimeProduct = randomUUID();
+    await db.client.query(
+      `INSERT INTO challenge_products
+         (id,model_id,model_rule_version_id,product_version,challenge_type,account_size,
+          base_price,billing_kind,currency,status,created_at,updated_at)
+       SELECT $1,model_id,model_rule_version_id,product_version+1000,challenge_type,
+              account_size,base_price,'ONE_TIME',currency,'ACTIVE',$3,$3
+         FROM challenge_products WHERE id=$2`,
+      [oneTimeProduct, product, clock.now()],
+    );
+    await expect(
+      billing.purchase({ userId: user, productId: oneTimeProduct, idempotencyKey: randomUUID() }),
     ).rejects.toThrow("WEEKLY_PRODUCT_NOT_SALEABLE");
     clock.instant = new Date("2026-10-19T00:00Z");
     await expect(purchase()).rejects.toThrow("BILLING_PAYMENT_WINDOW_CLOSED");

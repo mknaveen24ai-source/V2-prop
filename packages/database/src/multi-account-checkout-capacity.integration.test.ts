@@ -61,7 +61,7 @@ describe("multi-account checkout and platform limits foundation", () => {
     }
   });
 
-  it("applies 45 migrations with 142 application tables and launch limits of ten", async () => {
+  it("applies 46 migrations with 142 application tables and launch limits of ten", async () => {
     const tables = await testDatabase.client.query<{ count: string }>(
       "SELECT COUNT(*) AS count FROM information_schema.tables WHERE table_schema = 'public' AND table_type = 'BASE TABLE'",
       [],
@@ -82,7 +82,7 @@ describe("multi-account checkout and platform limits foundation", () => {
     );
 
     expect(tables.rows[0]?.count).toBe("142");
-    expect(migrations.rows[0]?.count).toBe("45");
+    expect(migrations.rows[0]?.count).toBe("46");
     expect(limits.rows).toEqual([
       { id: 1, max_active_challenges_per_user: 10, max_funded_accounts_per_user: 10 },
     ]);
@@ -161,7 +161,7 @@ describe("multi-account checkout and platform limits foundation", () => {
     ]);
   });
 
-  it("upgrades populated pre-0013 commerce history without losing evidence", async () => {
+  it("upgrades populated pre-0013 commerce history through 0044 without losing evidence", async () => {
     const partialMigrationsFolder = await createPre0013MigrationsFolder();
     let upgradeDatabase: IsolatedTestDatabase | undefined;
     try {
@@ -217,10 +217,38 @@ describe("multi-account checkout and platform limits foundation", () => {
         [paymentId, randomUUID(), randomUUID(), userId, orderId, NOW],
       );
 
+      // Preserve this historical paid catalog through 0044. Migration 0045
+      // intentionally rejects referenced/custom catalog states; purge tests cover that gate.
+      const journal = JSON.parse(
+        await readFile(join(migrationsFolder, "meta/_journal.json"), "utf8"),
+      ) as { entries: { tag: string }[] };
+      const through44 = journal.entries.slice(0, 45);
+      await Promise.all(
+        through44
+          .slice(13)
+          .map((entry) =>
+            copyFile(
+              join(migrationsFolder, `${entry.tag}.sql`),
+              join(partialMigrationsFolder, `${entry.tag}.sql`),
+            ),
+          ),
+      );
+      await writeFile(
+        join(partialMigrationsFolder, "meta/_journal.json"),
+        JSON.stringify({ ...journal, entries: through44 }),
+      );
       await applyMigrations({
         database: upgradeDatabase.client.db,
-        migrationsFolder,
+        migrationsFolder: partialMigrationsFolder,
       });
+      expect(
+        (
+          await upgradeDatabase.client.query(
+            "SELECT count(*)::int AS n FROM drizzle.__drizzle_migrations",
+            [],
+          )
+        ).rows[0]?.["n"],
+      ).toBe(45);
 
       const migrated = await upgradeDatabase.client.query<
         {

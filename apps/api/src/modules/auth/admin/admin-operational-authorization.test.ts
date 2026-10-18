@@ -14,7 +14,6 @@ import { AdminKycApiController } from "../../compliance/presentation/admin-kyc-a
 import { AdminBundleApiController } from "../../commerce/presentation/admin-bundle-api.controller.js";
 import { AdminInventoryApiController } from "../../commerce/presentation/admin-inventory-api.controller.js";
 import { AdminPaymentApiController } from "../../commerce/presentation/admin-payment-api.controller.js";
-import { AdminProductApiController } from "../../commerce/presentation/admin-product-api.controller.js";
 import { AdminUniversalFundedController } from "../../funded/presentation/universal-funded-api.controller.js";
 import { AdminPayoutApiController } from "../../payouts/presentation/payout-api.controller.js";
 import type { AdminPermission } from "./admin-permissions.js";
@@ -93,18 +92,6 @@ function readCases(): readonly AuthorizationCase[] {
           },
           readRequest,
         ),
-      serviceCall,
-      authorize: auth.authorize,
-    });
-  }
-  {
-    const auth = authDouble();
-    const serviceCall = vi.fn().mockResolvedValue([]);
-    const controller = new AdminProductApiController({ list: serviceCall } as never, auth as never);
-    cases.push({
-      name: "product catalog",
-      permission: "PRODUCTS_READ",
-      invoke: () => controller.list(readRequest),
       serviceCall,
       authorize: auth.authorize,
     });
@@ -220,21 +207,6 @@ function mutationCases(): readonly AuthorizationCase[] {
           { reason: "Provider evidence needs human review" },
           mutationRequest,
         ),
-      serviceCall,
-      authorize: auth.authorize,
-    });
-  }
-  {
-    const auth = authDouble();
-    const serviceCall = vi.fn().mockResolvedValue({});
-    const controller = new AdminProductApiController(
-      { publish: serviceCall } as never,
-      auth as never,
-    );
-    cases.push({
-      name: "product rule publication",
-      permission: "PRODUCTS_MANAGE",
-      invoke: () => controller.publish(identifier, {} as never, mutationRequest),
       serviceCall,
       authorize: auth.authorize,
     });

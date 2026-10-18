@@ -3,7 +3,6 @@ export const ADMIN_ANALYTICS_GROUPS = [
   "CHALLENGE",
   "TRADING",
   "RISK",
-  "AXIS",
   "NEWS",
   "INVENTORY_BUNDLE",
   "PAYMENT",
@@ -870,94 +869,6 @@ export const ADMIN_ANALYTICS_CATALOG: readonly AdminMetricDefinition[] = Object.
     emptyBehavior: "Returns NO_DATA when no active account has authoritative persisted risk state.",
   }),
 
-  ...(
-    [
-      [
-        "axis_total_ideas",
-        "Total Axis ideas",
-        "COUNT(ideas opened in the selected window)",
-        "challenge_trading_ideas.opened_at in " + windowed,
-      ],
-      ["axis_active_ideas", "Active Axis ideas", "COUNT(ideas where status is ACTIVE)", current],
-      [
-        "axis_completed_ideas",
-        "Completed Axis ideas",
-        "COUNT(ideas where status is CLOSED)",
-        "challenge_trading_ideas.closed_at in " + windowed,
-      ],
-    ] as const
-  ).map(([id, name, formula, dateBasis]) =>
-    metric({
-      id,
-      group: "AXIS",
-      name,
-      unit: "COUNT",
-      formula,
-      source: "challenge_trading_ideas joined to AXIS_IDEA_RISK rule snapshots",
-      dateBasis,
-      filters: dateBasis === current ? noFilters : windowFilters,
-      exclusions: "Ideas for non-Axis challenge rule versions",
-      drilldown: "/analytics/axis",
-    }),
-  ),
-  ...(
-    [
-      [
-        "axis_average_planned_risk",
-        "Average Axis planned risk",
-        "AVG(planned_risk_percent)",
-        "PERCENT",
-      ],
-      [
-        "axis_median_planned_risk",
-        "Median Axis planned risk",
-        "PERCENTILE_CONT(0.5) of planned_risk_percent",
-        "PERCENT",
-      ],
-      [
-        "axis_maximum_planned_risk",
-        "Maximum Axis planned risk",
-        "MAX(planned_risk_percent)",
-        "PERCENT",
-      ],
-      [
-        "axis_average_duration_seconds",
-        "Average Axis idea duration",
-        "AVG(closed_at - opened_at) for closed ideas",
-        "SECONDS",
-      ],
-    ] as const
-  ).map(([id, name, formula, unit]) =>
-    metric({
-      id,
-      group: "AXIS",
-      name,
-      unit,
-      formula,
-      source: "challenge_trading_ideas joined to AXIS_IDEA_RISK rule snapshots",
-      dateBasis:
-        id === "axis_average_duration_seconds"
-          ? "challenge_trading_ideas.closed_at in " + windowed
-          : "challenge_trading_ideas.opened_at in " + windowed,
-      filters: windowFilters,
-      exclusions: "Non-Axis ideas and null planned-risk values where applicable",
-      drilldown: "/analytics/axis",
-      emptyBehavior: "Returns NO_DATA when no matching Axis idea has the required durable value.",
-    }),
-  ),
-  metric({
-    id: "axis_invalid_stop_loss",
-    group: "AXIS",
-    name: "Axis invalid or missing SL occurrences",
-    unit: "COUNT",
-    formula: "COUNT(Axis ideas where valid_stop_loss is false)",
-    source: "challenge_trading_ideas",
-    dateBasis: "challenge_trading_ideas.opened_at in " + windowed,
-    filters: windowFilters,
-    exclusions: "Non-Axis ideas",
-    drilldown: "/analytics/axis?validStopLoss=false",
-  }),
-
   metric({
     id: "first_news_strikes",
     group: "NEWS",
@@ -1567,30 +1478,20 @@ export const ADMIN_ANALYTICS_CATALOG: readonly AdminMetricDefinition[] = Object.
     exclusions: "None",
     drilldown: "/traders?funded=true",
   }),
-  metric({
-    id: "funded_5k_accounts",
-    group: "FUNDED",
-    name: "Funded 5K accounts",
-    unit: "COUNT",
-    formula: "COUNT where original_funded_size=5000",
-    source: "funded_accounts",
-    dateBasis: current,
-    filters: noFilters,
-    exclusions: "Other account sizes",
-    drilldown: "/funded?size=5000",
-  }),
-  metric({
-    id: "funded_10k_accounts",
-    group: "FUNDED",
-    name: "Funded 10K accounts",
-    unit: "COUNT",
-    formula: "COUNT where original_funded_size=10000",
-    source: "funded_accounts",
-    dateBasis: current,
-    filters: noFilters,
-    exclusions: "Other account sizes",
-    drilldown: "/funded?size=10000",
-  }),
+  ...([10000, 25000, 50000, 100000, 200000] as const).map((size) =>
+    metric({
+      id: `funded_${size / 1000}k_accounts`,
+      group: "FUNDED",
+      name: `Funded ${size / 1000}K accounts`,
+      unit: "COUNT",
+      formula: `COUNT where original_funded_size=${size}`,
+      source: "funded_accounts",
+      dateBasis: current,
+      filters: noFilters,
+      exclusions: "Other account sizes",
+      drilldown: `/funded?size=${size}`,
+    }),
+  ),
   metric({
     id: "funded_closed_pnl",
     group: "FUNDED",

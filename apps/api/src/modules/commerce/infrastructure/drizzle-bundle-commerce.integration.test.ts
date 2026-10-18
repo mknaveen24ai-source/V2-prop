@@ -1,12 +1,18 @@
 import { randomUUID } from "node:crypto";
+import { copyFile, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { loadDatabaseToolingConfig } from "@propfirm/config/database-tooling";
-import type { ChallengeProductId, UserId } from "@propfirm/contracts/ids";
+import type { UserId } from "@propfirm/contracts/ids";
 import {
   authorizeDestructiveTestDatabase,
   createIsolatedTestDatabase,
+  insertChallengeCheckoutFixture,
   type IsolatedTestDatabase,
 } from "@propfirm/database/test-utils";
+import { withTransaction } from "@propfirm/database";
+import { decimalFromString } from "@propfirm/shared/decimal";
 import type { Clock } from "@propfirm/shared/time";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
@@ -20,12 +26,12 @@ import {
   DrizzleChallengeRiskBootstrap,
 } from "../../challenges/infrastructure/index.js";
 import {
-  CreateChallengeOrderUseCase,
   FulfillPaidChallengeOrderUseCase,
   ManualBundleFulfillmentUseCase,
   PaymentSettlementService,
 } from "../application/index.js";
 import { DrizzleActiveChallengeRuleResolver } from "./drizzle-active-challenge-rule-resolver.js";
+import { DrizzleBundleAdministration } from "./drizzle-bundle-administration.js";
 import { DrizzleChallengeInventory } from "./drizzle-challenge-inventory.js";
 import { DrizzleCommerceReadPersistence } from "./drizzle-commerce-read-persistence.js";
 import { DrizzleCommercePersistence } from "./drizzle-commerce-persistence.js";
@@ -68,16 +74,37 @@ interface ProductFact extends Record<string, unknown> {
   readonly id: string;
   readonly model_id: string;
   readonly account_size: string;
+  readonly base_price: string;
+  readonly product_version: number;
+  readonly model_rule_version_id: string;
 }
 
-describe("Day 49 mixed bundle checkout and fulfillment", () => {
+describe("Historical mixed bundle replay through immutable migration 0044", () => {
   let database: IsolatedTestDatabase;
+  let historicalFolder: string;
 
   beforeAll(async () => {
-    const config = loadDatabaseToolingConfig();
+    historicalFolder = await mkdtemp(join(tmpdir(), "legacy-purge-bundle-pre45-"));
+    await mkdir(join(historicalFolder, "meta"));
+    const journal = JSON.parse(
+      await readFile(join(migrationsFolder, "meta", "_journal.json"), "utf8"),
+    ) as { entries: { tag: string }[] };
+    const entries = journal.entries.filter((entry) => Number(entry.tag.slice(0, 4)) <= 44);
+    await writeFile(
+      join(historicalFolder, "meta", "_journal.json"),
+      JSON.stringify({ ...journal, entries }),
+    );
+    await Promise.all(
+      entries.map((entry) =>
+        copyFile(
+          join(migrationsFolder, `${entry.tag}.sql`),
+          join(historicalFolder, `${entry.tag}.sql`),
+        ),
+      ),
+    );
     database = await createIsolatedTestDatabase({
-      authorization: authorizeDestructiveTestDatabase(config),
-      migrationsFolder,
+      authorization: authorizeDestructiveTestDatabase(loadDatabaseToolingConfig()),
+      migrationsFolder: historicalFolder,
     });
     await database.client.query(
       `INSERT INTO users
@@ -103,22 +130,22 @@ describe("Day 49 mixed bundle checkout and fulfillment", () => {
   afterAll(async () => {
     if (database !== undefined) {
       await database.close();
-      await database.destroy();
     }
+    if (historicalFolder) await rm(historicalFolder, { recursive: true, force: true });
   });
 
-  it("creates one order with mixed items, fulfills each once, and fail-closes late payment", async () => {
-    // Historical bundle regression uses retained one-time authority in this isolated fixture.
-    // Public TASK 01 sales cannot invoke this old purchase path.
-    await database.client.query(
-      "UPDATE challenge_products SET status='ACTIVE' WHERE billing_kind='ONE_TIME' AND account_size IN (5000,10000) AND model_id=(SELECT id FROM challenge_models WHERE model_code='PIPZORA_ONE_STEP')",
-      [],
-    );
+  it("returns an empty Admin bundle register before any weekly checkout", async () => {
+    await expect(new DrizzleBundleAdministration(database.client).list()).resolves.toEqual([]);
+  });
+
+  it("replays persisted historical bundles exactly once and preserves late-payment manual review and rollback", async () => {
+    // This isolated historical database stops at 0044. Persisted fixtures exercise
+    // replay protections without restoring retired new-sale creation authority.
     const products = await database.client.query<ProductFact>(
-      `SELECT id,model_id,account_size::text
-         FROM challenge_products
-        WHERE status='ACTIVE' AND billing_kind='ONE_TIME' AND model_id IS NOT NULL
-        ORDER BY account_size,model_id`,
+      `SELECT product.id,product.model_id,product.account_size::text,product.base_price::text,product.product_version,product.model_rule_version_id
+         FROM challenge_products product JOIN challenge_models model ON model.id=product.model_id
+        WHERE product.status='RETIRED' AND product.billing_kind='ONE_TIME' AND model.model_code='PIPZORA_ONE_STEP'
+        ORDER BY product.account_size,product.model_id`,
       [],
     );
     const publicCatalog = await new DrizzleCommerceReadPersistence(database.client).listProducts();
@@ -130,18 +157,15 @@ describe("Day 49 mixed bundle checkout and fulfillment", () => {
       ["200000.00000000", "99.00000000"],
     ]);
     expect(publicCatalog.every((product) => product.challengeType === "ONE_STEP")).toBe(true);
-    const retired = await database.client.query<{ id: string }>(
-      "SELECT id FROM challenge_products WHERE challenge_type='TWO_STEP' LIMIT 1",
-      [],
-    );
+    const retiredId = "ffffffff-ffff-4fff-8fff-ffffffffffff";
     await expect(
-      new DrizzleCommerceReadPersistence(database.client).getProduct(retired.rows[0]!.id),
+      new DrizzleCommerceReadPersistence(database.client).getProduct(retiredId),
     ).rejects.toMatchObject({ code: "CHALLENGE_PRODUCT_NOT_FOUND" });
     await expect(
-      new DrizzleActiveChallengeRuleResolver(database.client).current(retired.rows[0]!.id),
+      new DrizzleActiveChallengeRuleResolver(database.client).current(retiredId),
     ).rejects.toMatchObject({ code: "CHALLENGE_RULE_CONFIGURATION_INVALID" });
-    const first = products.rows.find((product) => Number(product.account_size) === 5000);
-    const second = products.rows.find((product) => Number(product.account_size) === 10000);
+    const first = products.rows.find((product) => Number(product.account_size) === 10000);
+    const second = products.rows.find((product) => Number(product.account_size) === 25000);
     if (first === undefined || second === undefined) throw new Error("Canonical products missing");
 
     for (const [index, product] of [first, second].entries()) {
@@ -172,24 +196,160 @@ describe("Day 49 mixed bundle checkout and fulfillment", () => {
       new RandomIds(),
     );
     const persistence = new DrizzleCommercePersistence(database.client);
-    const checkout = new CreateChallengeOrderUseCase(
-      persistence,
-      challenge,
-      new DrizzleActiveChallengeRuleResolver(database.client),
-      new FixedClock(NOW),
-      new RandomIds(),
-    );
-    const created = await checkout.execute({
+    const weekly = publicCatalog.find((product) => product.accountSize === "10000.00000000")!;
+    const weeklyCheckoutId = await insertChallengeCheckoutFixture(database, {
       userId: USER_ID,
-      idempotencyKey: "mixed-bundle",
-      items: [
-        { challengeProductId: first.id as ChallengeProductId, quantity: 2 },
-        { challengeProductId: second.id as ChallengeProductId, quantity: 1 },
-      ],
+      challengeProductId: weekly.id,
+      productSnapshot: { fixture: "weekly-payment-rejection" },
+      unitBaseAmount: "9",
+      unitFinalAmount: "9",
+      createdAt: NOW,
     });
+    const weeklyCheckout = (
+      await database.client.query<{ public_checkout_id: string }>(
+        "SELECT public_checkout_id FROM challenge_checkouts WHERE id=$1",
+        [weeklyCheckoutId],
+      )
+    ).rows[0]!;
+    await expect(
+      new DrizzlePaymentPersistence(database.client).reservePaymentIntent({
+        id: randomUUID(),
+        publicPaymentId: randomUUID(),
+        publicCheckoutId: weeklyCheckout.public_checkout_id,
+        userId: USER_ID,
+        idempotencyKey: randomUUID(),
+        createdAt: NOW,
+      }),
+    ).rejects.toThrow("BILLING_PAYMENT_PURPOSE_REQUIRED");
+    expect(
+      (
+        await database.client.query("SELECT id FROM payments WHERE challenge_checkout_id=$1", [
+          weeklyCheckoutId,
+        ])
+      ).rows,
+    ).toEqual([]);
+    const seedHistoricalBundle = async (
+      key: string,
+      lines: { product: ProductFact; quantity: number }[],
+    ) => {
+      const checkoutId = randomUUID(),
+        publicCheckoutId = randomUUID(),
+        orderId = randomUUID(),
+        publicOrderId = randomUUID();
+      const reservation = await new DrizzleChallengeInventory(database.client).reserve({
+        userId: USER_ID,
+        idempotencyKey: key,
+        lines: lines.map((line) => ({
+          modelId: line.product.model_id,
+          accountSize: line.product.account_size,
+          quantity: line.quantity,
+        })),
+        reservedAt: NOW,
+      });
+      const rules = await new DrizzleActiveChallengeRuleResolver(database.client).current(
+        weekly.id,
+      );
+      const prepared = lines.map((line) => ({
+        ...line,
+        snapshot: {
+          schemaVersion: 2,
+          challengeProductId: line.product.id,
+          challengeType: "ONE_STEP",
+          accountSize: line.product.account_size,
+          basePrice: line.product.base_price,
+          currency: "USD",
+          productVersion: line.product.product_version,
+          challengeModelId: line.product.model_id,
+          modelId: "PIPZORA_ONE_STEP",
+          modelRuleVersionId: line.product.model_rule_version_id,
+          ruleSnapshot: rules.ruleSnapshot,
+          ruleSnapshotVersion: rules.ruleSnapshotVersion,
+        },
+      }));
+      const quantity = lines.reduce((sum, line) => sum + line.quantity, 0);
+      const total = lines
+        .reduce(
+          (sum, line) => sum.plus(decimalFromString(line.product.base_price).times(line.quantity)),
+          decimalFromString("0"),
+        )
+        .toFixed(8);
+      const representative = prepared[0]!;
+      const items: string[] = [];
+      await withTransaction(database.client.pool, async (tx) => {
+        await tx.query(
+          `INSERT INTO challenge_checkouts(id,public_checkout_id,user_id,challenge_product_id,inventory_reservation_id,checkout_kind,product_snapshot,quantity,unit_base_amount,unit_discount_amount,unit_final_amount,total_base_amount,total_discount_amount,total_final_amount,currency,code_application_type,status,idempotency_key,request_fingerprint,created_at,updated_at) VALUES($1,$2,$3,$4,$5,'BUNDLE',$6::jsonb,$7,$8,0,$8,$9,0,$9,'USD','NONE','AWAITING_PAYMENT',$10,$10,$11,$11)`,
+          [
+            checkoutId,
+            publicCheckoutId,
+            USER_ID,
+            representative.product.id,
+            reservation.reservationId,
+            JSON.stringify(representative.snapshot),
+            quantity,
+            representative.product.base_price,
+            total,
+            key,
+            NOW,
+          ],
+        );
+        await tx.query(
+          `INSERT INTO challenge_orders(id,public_order_id,checkout_id,user_id,challenge_product_id,product_snapshot,base_amount,discount_amount,final_amount,currency,code_application_type,status,created_at,updated_at) VALUES($1,$2,$3,$4,$5,$6::jsonb,$7,0,$7,'USD','NONE','AWAITING_PAYMENT',$8,$8)`,
+          [
+            orderId,
+            publicOrderId,
+            checkoutId,
+            USER_ID,
+            representative.product.id,
+            JSON.stringify(representative.snapshot),
+            total,
+            NOW,
+          ],
+        );
+        let itemIndex = 0;
+        for (const [index, line] of prepared.entries()) {
+          const checkoutItemId = randomUUID(),
+            lineTotal = decimalFromString(line.product.base_price).times(line.quantity).toFixed(8);
+          await tx.query(
+            `INSERT INTO challenge_checkout_items(id,checkout_id,line_index,challenge_product_id,product_snapshot,quantity,unit_base_amount,unit_discount_amount,unit_final_amount,line_base_amount,line_discount_amount,line_final_amount) VALUES($1,$2,$3,$4,$5::jsonb,$6,$7,0,$7,$8,0,$8)`,
+            [
+              checkoutItemId,
+              checkoutId,
+              index + 1,
+              line.product.id,
+              JSON.stringify(line.snapshot),
+              line.quantity,
+              line.product.base_price,
+              lineTotal,
+            ],
+          );
+          for (let index = 0; index < line.quantity; index++) {
+            const itemId = randomUUID();
+            items.push(itemId);
+            itemIndex++;
+            await tx.query(
+              `INSERT INTO challenge_order_items(id,order_id,checkout_item_id,item_index,challenge_product_id,product_snapshot,unit_base_amount,unit_discount_amount,unit_final_amount,status) VALUES($1,$2,$3,$4,$5,$6::jsonb,$7,0,$7,'PENDING')`,
+              [
+                itemId,
+                orderId,
+                checkoutItemId,
+                itemIndex,
+                line.product.id,
+                JSON.stringify(line.snapshot),
+                line.product.base_price,
+              ],
+            );
+          }
+        }
+      });
+      return { checkoutId, publicCheckoutId, totalFinalAmount: total, orders: [{ items }] };
+    };
+    const created = await seedHistoricalBundle("historical-mixed-bundle", [
+      { product: first, quantity: 2 },
+      { product: second, quantity: 1 },
+    ]);
     expect(created.orders).toHaveLength(1);
     expect(created.orders[0]?.items).toHaveLength(3);
-    expect(created.totalFinalAmount).toBe("40.00000000");
+    expect(created.totalFinalAmount).toBe("90.00000000");
     const lineage = await database.client.query<
       { orders: number; items: number; reserved: number } & Record<string, unknown>
     >(
@@ -319,11 +479,9 @@ describe("Day 49 mixed bundle checkout and fulfillment", () => {
         maxDrawdownLock: false,
       });
 
-    const lateCheckout = await checkout.execute({
-      userId: USER_ID,
-      idempotencyKey: "late-bundle",
-      items: [{ challengeProductId: first.id as ChallengeProductId, quantity: 1 }],
-    });
+    const lateCheckout = await seedHistoricalBundle("historical-late-bundle", [
+      { product: first, quantity: 1 },
+    ]);
     expect(await new DrizzleChallengeInventory(database.client).reapExpired(LATE)).toBe(1);
     const latePaymentId = randomUUID();
     const latePublicPaymentId = randomUUID();
@@ -412,11 +570,9 @@ describe("Day 49 mixed bundle checkout and fulfillment", () => {
     );
     expect(resolved.rows[0]).toEqual({ challenges: 4, sold: 4, allocations: 1 });
 
-    const rollbackCheckout = await checkout.execute({
-      userId: USER_ID,
-      idempotencyKey: "rollback-bundle",
-      items: [{ challengeProductId: first.id as ChallengeProductId, quantity: 1 }],
-    });
+    const rollbackCheckout = await seedHistoricalBundle("historical-rollback-bundle", [
+      { product: first, quantity: 1 },
+    ]);
     const rollbackPaymentId = randomUUID();
     await database.client.query(
       `INSERT INTO payments

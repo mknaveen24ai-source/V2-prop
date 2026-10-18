@@ -1,27 +1,34 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { appendFileSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import {
+  appendFileSync,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  readdirSync,
+  writeFileSync,
+} from "node:fs";
 import { dirname, isAbsolute, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 export const root = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 export const suites = {
   boundaries: { dir: ".", count: 5 },
-  web: { dir: "apps/web", count: 528, shards: 2 },
+  web: { dir: "apps/web", count: 530, shards: 2 },
   engine: { dir: "apps/engine", count: 494, shards: 2 },
-  api: { dir: "apps/api", count: 575, shards: 2 },
-  admin: { dir: "apps/admin", count: 122 },
+  api: { dir: "apps/api", count: 579, shards: 2 },
+  admin: { dir: "apps/admin", count: 125 },
   marketing: { dir: "apps/marketing", count: 67 },
   support: { dir: "apps/support", count: 44 },
   worker: { dir: "apps/worker", count: 24 },
-  database: { dir: "packages/database", count: 101 },
+  database: { dir: "packages/database", count: 104 },
   config: { dir: "packages/config", count: 63 },
   shared: { dir: "packages/shared", count: 70 },
   providers: { dir: "packages/providers", count: 69 },
   contracts: { dir: "packages/contracts", count: 21 },
   "news-recovery-integration": { dir: ".", count: 26, integration: true },
-  "database-integration": { dir: "packages/database", count: 303, integration: true },
-  "api-integration": { dir: "apps/api", count: 480, integration: true, shards: 2 },
+  "database-integration": { dir: "packages/database", count: 325, integration: true },
+  "api-integration": { dir: "apps/api", count: 482, integration: true, shards: 2 },
   "engine-integration": { dir: "apps/engine", count: 301, integration: true },
   "worker-integration": { dir: "apps/worker", count: 14, integration: true },
   "qualification-integration": {
@@ -113,7 +120,11 @@ export function discoverApplicationTests() {
   );
   assert.equal(result.status, 0, result.stderr);
   return unique(
-    result.stdout.split("\n").filter((file) => /\.(test|spec)\.[cm]?[jt]sx?$/.test(file)),
+    result.stdout
+      .split("\n")
+      .filter(
+        (file) => /\.(test|spec)\.[cm]?[jt]sx?$/.test(file) && existsSync(resolve(root, file)),
+      ),
     "application tests",
   );
 }
@@ -284,16 +295,14 @@ export function aggregate(directory, expectedIdentity = identity(), publish = tr
     result[suite.integration ? "integration" : "units"] += count;
   }
   checkFileCoverage(inventories, discoverApplicationTests());
-  assert.equal(result.units, 2183);
-  assert.equal(result.integration, 1161);
+  assert.equal(result.units, 2195);
+  assert.equal(result.integration, 1185);
   writeJson(resolve(directory, "summary.json"), result);
   const summary = `Verified ${result.units}/${result.units} units and ${result.integration}/${result.integration} integration tests. All shard files are present exactly once.\n\n${Object.entries(
     result.shards,
   )
     .map(([key, value]) => `- ${key}: ${value.passed} passed (${value.files} files)`)
-    .join(
-      "\n",
-    )}\n\nAll application test files, including the three restored F09 suites, are selected exactly once.\n`;
+    .join("\n")}\n\nAll current application test files are selected exactly once.\n`;
   if (publish) {
     console.log(summary);
     if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, summary);

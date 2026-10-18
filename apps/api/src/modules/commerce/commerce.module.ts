@@ -44,13 +44,11 @@ import {
   DrizzleCommerceReadPersistence,
   DrizzlePaymentPersistence,
   DrizzleInventoryAdministration,
-  DrizzleProductAdministration,
   DrizzleBundleAdministration,
   ChallengeInventoryReservationReaper,
 } from "./infrastructure/index.js";
 import { AdminPaymentApiController } from "./presentation/admin-payment-api.controller.js";
 import { AdminInventoryApiController } from "./presentation/admin-inventory-api.controller.js";
-import { AdminProductApiController } from "./presentation/admin-product-api.controller.js";
 import { AdminBundleApiController } from "./presentation/admin-bundle-api.controller.js";
 import { InternalPaymentReconciliationController } from "./presentation/internal-payment-reconciliation.controller.js";
 import { PlisioCallbackController } from "./presentation/plisio-callback.controller.js";
@@ -80,7 +78,6 @@ function challengeCreation(clients: RuntimeClients) {
     AdminBillingController,
     AdminCouponController,
     AdminInventoryApiController,
-    AdminProductApiController,
     AdminBundleApiController,
     PaymentApiController,
     AdminPaymentApiController,
@@ -135,11 +132,6 @@ function challengeCreation(clients: RuntimeClients) {
       provide: DrizzleInventoryAdministration,
       inject: [RuntimeClients],
       useFactory: (clients: RuntimeClients) => new DrizzleInventoryAdministration(clients.database),
-    },
-    {
-      provide: DrizzleProductAdministration,
-      inject: [RuntimeClients],
-      useFactory: (clients: RuntimeClients) => new DrizzleProductAdministration(clients.database),
     },
     {
       provide: DrizzleBundleAdministration,

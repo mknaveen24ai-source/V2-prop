@@ -29,7 +29,7 @@ describe("authenticated challenge catalog and checkout", () => {
     renderCommerceRoute("/app/challenges");
 
     expect(await screen.findByRole("heading", { name: "Choose your challenge" })).toBeVisible();
-    expect(await screen.findByRole("heading", { name: "One-step evaluation" })).toBeVisible();
+    expect(await screen.findByRole("heading", { name: "Pipzora One-Step" })).toBeVisible();
     expect(screen.getByText("USD 10,000.00")).toBeVisible();
     expect(screen.getByText("USD 9.00 per week")).toBeVisible();
     expect(screen.getByText("2%")).toBeVisible();

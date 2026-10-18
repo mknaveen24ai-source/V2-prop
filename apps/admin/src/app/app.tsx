@@ -18,13 +18,12 @@ import { TraderDetailRoute } from "../routes/trader-detail-route";
 import { PaymentReviewsRoute } from "../routes/payment-reviews-route";
 import { PaymentDetailRoute } from "../routes/payment-detail-route";
 import { SecurityRoute } from "../routes/security-route";
-import { ProductsRoute } from "../routes/products-route";
 import { InventoryRoute } from "../routes/inventory-route";
 import { KycQueueRoute, KycDetailRoute } from "../routes/kyc-route";
 import { FundedRoute } from "../routes/funded-route";
 import { PayoutsRoute } from "../routes/payouts-route";
 import { BundlesRoute } from "../routes/bundles-route";
-import { ModelAnalyticsRoute } from "../routes/model-analytics-route";
+import { WeeklyTierAnalyticsRoute } from "../routes/weekly-tier-analytics-route";
 import { AuditRoute } from "../routes/audit-route";
 import { AdminUsersRoute } from "../routes/admin-users-route";
 import { GovernanceRoute } from "../routes/governance-route";
@@ -93,7 +92,6 @@ export function App() {
         <Route path="/billing" element={<BillingRoute />} />
         <Route path="/news-calendar" element={<NewsCalendarRoute />} />
         <Route path="/coupons" element={<CouponsRoute />} />
-        <Route path="/products" element={<ProductsRoute />} />
         <Route path="/inventory" element={<InventoryRoute />} />
         <Route path="/challenge-reviews" element={<ChallengeReviewsQueueRoute />} />
         <Route path="/challenge-reviews/:attemptId" element={<ChallengeReviewDetailRoute />} />
@@ -102,7 +100,7 @@ export function App() {
         <Route path="/funded" element={<FundedRoute />} />
         <Route path="/payouts" element={<PayoutsRoute />} />
         <Route path="/bundles" element={<BundlesRoute />} />
-        <Route path="/analytics/models" element={<ModelAnalyticsRoute />} />
+        <Route path="/analytics/weekly-tiers" element={<WeeklyTierAnalyticsRoute />} />
         <Route path="/analytics/metrics/:metricId" element={<AnalyticsMetricRoute />} />
         <Route path="/analytics" element={<AnalyticsRoute />} />
         <Route path="/system-health" element={<SystemHealthRoute />} />

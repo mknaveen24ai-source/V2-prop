@@ -10,7 +10,7 @@
 | 100000           | 49               |
 | 200000           | 99               |
 
-[Shared catalog](../../packages/shared/src/challenge-products/index.ts) and [weekly migration 0037](../../packages/database/src/migrations/0037_weekly_subscriptions.sql) define current sizes and prices. Current evaluation rules remain 12% target, 2% daily loss, 4% overall loss and 35% consistency. This cleanup changes none of those rules.
+[Shared catalog](../../packages/shared/src/challenge-products/index.ts) and [weekly migration 0037](../../packages/database/src/migrations/0037_weekly_subscriptions.sql) define current sizes and prices. Current evaluation rules remain 12% target, 2% daily loss, 4% overall loss and 35% consistency. Evaluation duration is unlimited (`durationDays = null`) under [BR003](../01-product/evaluation-rules.md#br003-duration-policy); the weekly subscription must remain active.
 
 ## Availability and versioning
 

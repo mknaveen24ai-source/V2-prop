@@ -43,6 +43,7 @@ describe("static public contracts", () => {
       "2%",
       "4% trailing",
       "35%",
+      "Unlimited",
     ]);
   });
 

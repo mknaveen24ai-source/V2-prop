@@ -196,6 +196,46 @@ describe("Day 16 Challenge-rule persistence against PostgreSQL", () => {
     );
   }
 
+  it("BR003 first settlement uses the purchased version-3 null duration without creating a deadline", async () => {
+    const lifecycle = await seedLifecycle("UNLIMITED");
+    const rule = (
+      await testDatabase.client.query<{ id: string; model_id: string }>(
+        "SELECT id,model_id FROM challenge_model_rule_versions WHERE rule_version=3",
+        [],
+      )
+    ).rows[0]!;
+    await testDatabase.client.query(
+      "UPDATE challenges SET challenge_model_id=$2,model_rule_version_id=$3 WHERE id=$1",
+      [lifecycle.challengeId, rule.model_id, rule.id],
+    );
+    await testDatabase.client.query(
+      "UPDATE challenge_phases SET rule_snapshot=rule_snapshot || '{\"durationDays\":null}'::jsonb WHERE id=$1",
+      [lifecycle.phaseId],
+    );
+    await testDatabase.client.query(
+      "UPDATE challenge_phase_attempts SET started_at=NULL,deadline_at=NULL WHERE id=$1",
+      [lifecycle.attemptId],
+    );
+    const at = new Date("2026-08-30T12:00:00Z");
+    await metrics().execute(await seedExecution(lifecycle, "1000", at, 300000));
+    expect(
+      (
+        await testDatabase.client.query(
+          "SELECT started_at,deadline_at FROM challenge_phase_attempts WHERE id=$1",
+          [lifecycle.attemptId],
+        )
+      ).rows,
+    ).toEqual([{ started_at: at, deadline_at: null }]);
+    expect(
+      (
+        await testDatabase.client.query(
+          "SELECT rule_snapshot->'durationDays' AS duration FROM challenge_phases WHERE id=$1",
+          [lifecycle.phaseId],
+        )
+      ).rows,
+    ).toEqual([{ duration: null }]);
+  });
+
   it("keeps the one-step EOD daily reference fixed when profitable trades settle intraday", async () => {
     const lifecycle = await seedLifecycle("ONE-STEP-EOD");
     await queryBalanceFixture(

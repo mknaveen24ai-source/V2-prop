@@ -235,6 +235,47 @@ describe("authenticated trader dashboard", () => {
     vi.stubEnv("NEXT_PUBLIC_API_URL", "https://api.example.test");
   });
 
+  it("does not infer unlimited from an unstarted finite account's absent deadline", async () => {
+    installFetch({
+      [`/api/v1/challenges/${CHALLENGE_A}`]: success(
+        challengeDetail(summaryA, {
+          progressSummary: {
+            ...detailA.progressSummary,
+            startedAt: null,
+            deadlineAt: null,
+            evaluationDurationUnlimited: false,
+          },
+        }),
+      ),
+    });
+    renderDashboard();
+    expect(await screen.findByText("Deadline")).toBeVisible();
+    expect(screen.queryByText("Unlimited")).not.toBeInTheDocument();
+  });
+
+  it("shows unlimited duration without an evaluation countdown", async () => {
+    installFetch({
+      [`/api/v1/challenges/${CHALLENGE_A}`]: success(
+        challengeDetail(summaryA, {
+          progressSummary: {
+            ...detailA.progressSummary,
+            deadlineAt: null,
+            evaluationDurationUnlimited: true,
+          },
+        }),
+      ),
+    });
+    renderDashboard();
+    expect(await screen.findByText("Unlimited")).toBeVisible();
+    expect(screen.getByText("Evaluation Duration")).toBeVisible();
+    expect(screen.queryByText("Deadline")).not.toBeInTheDocument();
+    expect(
+      screen.getByText(
+        "No maximum time limit. Keep your weekly subscription active to continue trading.",
+      ),
+    ).toBeVisible();
+  });
+
   it("renders the authenticated shell while session bootstrap is loading", () => {
     installFetch({
       "/api/v1/me": pendingResponse(),

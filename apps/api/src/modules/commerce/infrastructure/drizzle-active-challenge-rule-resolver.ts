@@ -92,6 +92,7 @@ function snapshot(row: RuleRow): ChallengeRuleSnapshotResult {
   }
   const phase: unknown = row.phases[0];
   if (
+    row.duration_days !== null ||
     row.daily_loss_percent !== "2.00000000" ||
     row.overall_loss_percent !== "4.00000000" ||
     row.consistency_percent !== "35.00000000" ||

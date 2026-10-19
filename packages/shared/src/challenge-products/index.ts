@@ -64,7 +64,7 @@ export interface PipzoraModelRule {
   readonly modelNumber: number;
   readonly modelName: string;
   readonly challengeType: PipzoraChallengeType;
-  readonly ruleVersion: 2;
+  readonly ruleVersion: 3;
   readonly dailyLossPercent: string;
   readonly overallLossPercent: string;
   readonly consistencyPercent: string | null;
@@ -143,7 +143,7 @@ function model(input: ModelInput): PipzoraModelRule {
     modelNumber: input.number,
     modelName: input.name,
     challengeType: input.type,
-    ruleVersion: 2 as const,
+    ruleVersion: 3 as const,
     dailyLossPercent: input.daily,
     overallLossPercent: input.overall,
     consistencyPercent: input.consistency,
@@ -166,7 +166,7 @@ export const PIPZORA_MODELS: readonly PipzoraModelRule[] = Object.freeze([
     daily: "2.00000000",
     overall: "4.00000000",
     consistency: "35.00000000",
-    duration: 30,
+    duration: null,
     phases: [{ target: "12.00000000" }],
   }),
 ]);
@@ -191,13 +191,14 @@ export function validatePipzoraCatalogue(
     value === undefined ||
     value.modelId !== "PIPZORA_ONE_STEP" ||
     value.challengeType !== "ONE_STEP" ||
-    value.ruleVersion !== 2 ||
+    value.ruleVersion !== 3 ||
     value.phases.length !== 1 ||
     value.phases[0]?.phaseNumber !== 1 ||
     value.phases[0]?.profitTargetPercent !== "12.00000000" ||
     value.dailyLossPercent !== "2.00000000" ||
     value.overallLossPercent !== "4.00000000" ||
-    value.consistencyPercent !== "35.00000000"
+    value.consistencyPercent !== "35.00000000" ||
+    value.durationDays !== null
   ) {
     throw new RangeError("One-step business rules are invalid");
   }

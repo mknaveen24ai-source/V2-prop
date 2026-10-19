@@ -409,7 +409,16 @@ function AccountOverview({ challenge }: { readonly challenge: TraderChallengeDet
                 <Metric label="Equity" value={formatDecimalForDisplay(equity)} />
               )}
               <Metric label="Started" value={dateLabel(progress.startedAt)} />
-              <Metric label="Deadline" value={dateLabel(progress.deadlineAt)} />
+              {progress.evaluationDurationUnlimited === true ? (
+                <>
+                  <Metric label="Evaluation Duration" value="Unlimited" />
+                  <p className="text-caption text-muted-foreground">
+                    No maximum time limit. Keep your weekly subscription active to continue trading.
+                  </p>
+                </>
+              ) : (
+                <Metric label="Deadline" value={dateLabel(progress.deadlineAt)} />
+              )}
             </div>
           </>
         )}

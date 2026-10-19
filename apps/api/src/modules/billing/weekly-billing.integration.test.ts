@@ -80,6 +80,11 @@ describe("weekly billing real PostgreSQL financial backend", () => {
   });
   beforeEach(async () => {
     clock = new TestClock();
+    // Install the approved BR003 policy before all synthetic historical scenario clocks.
+    await db.client.query(
+      "UPDATE challenge_model_rule_versions SET effective_at=$1 WHERE status='ACTIVE'",
+      [new Date("2026-01-01T00:00:00Z")],
+    );
     vi.setSystemTime(clock.now());
     await setDatabaseRiskClock(db, clock.now());
     await db.client.query(
@@ -1256,6 +1261,95 @@ describe("weekly billing real PostgreSQL financial backend", () => {
       }),
     ).rejects.toThrow("BILLING_PERIOD_ALREADY_PAID");
   });
+  it("BR003 remains entitled after 31/90/365 days with real weekly renewals, then expires on a missed renewal", async () => {
+    const o = await paid();
+    const purchaseBefore = (
+      await db.client.query(
+        "SELECT product_snapshot FROM challenge_checkouts WHERE id=(SELECT initial_checkout_id FROM weekly_subscriptions WHERE id=$1)",
+        [o.subscriptionId],
+      )
+    ).rows;
+    const start = Date.parse("2026-10-19T00:00:00Z");
+    let nextRenewal = Date.parse("2026-10-24T12:00:00Z");
+    for (const days of [31, 90, 365]) {
+      const target = start + days * 86400000;
+      while (nextRenewal <= target) {
+        clock.instant = new Date(nextRenewal);
+        const renewal = await billing.createPaymentObligation({
+          userId: user,
+          subscriptionId: o.subscriptionId,
+          purpose: "SUBSCRIPTION_RENEWAL",
+          idempotencyKey: randomUUID(),
+        });
+        await complete(await invoice(renewal.obligationId));
+        nextRenewal += 7 * 86400000;
+      }
+      clock.instant = new Date(target);
+      expect(await billing.eligibility(user, o.subscriptionId)).toMatchObject({
+        billingEntitled: true,
+        billingAndRiskStatusAllow: true,
+      });
+    }
+    const account = (
+      await db.client.query<{ id: string }>(
+        "SELECT a.trading_account_id AS id FROM weekly_subscriptions s JOIN challenge_phases p ON p.challenge_id=s.evaluation_challenge_id JOIN challenge_phase_attempts a ON a.challenge_phase_id=p.id WHERE s.id=$1",
+        [o.subscriptionId],
+      )
+    ).rows[0]!;
+    await db.client.query("UPDATE trading_accounts SET status='FAILED' WHERE id=$1", [account.id]);
+    expect(await billing.eligibility(user, o.subscriptionId)).toMatchObject({
+      billingEntitled: true,
+      billingAndRiskStatusAllow: false,
+    });
+    const eligibility = await billing.eligibility(user, o.subscriptionId);
+    clock.instant = new Date(eligibility.paidThrough!);
+    await billing.expireDueSubscriptions();
+    expect(await billing.eligibility(user, o.subscriptionId)).toMatchObject({
+      billingState: "EVALUATION_EXPIRED",
+      billingEntitled: false,
+    });
+    expect(
+      (
+        await db.client.query(
+          "SELECT product_snapshot FROM challenge_checkouts WHERE id=(SELECT initial_checkout_id FROM weekly_subscriptions WHERE id=$1)",
+          [o.subscriptionId],
+        )
+      ).rows,
+    ).toEqual(purchaseBefore);
+  }, 30_000);
+
+  it("BR003 fails closed if the active sale rule still has a finite duration", async () => {
+    await db.client.query(
+      "UPDATE challenge_model_rule_versions SET duration_days=30 WHERE status='ACTIVE'",
+      [],
+    );
+    try {
+      await expect(
+        new DrizzleActiveChallengeRuleResolver(db.client).current(product),
+      ).rejects.toThrow("Current one-step rules contradict the approved business model");
+    } finally {
+      await db.client.query(
+        "UPDATE challenge_model_rule_versions SET duration_days=NULL WHERE status='ACTIVE'",
+        [],
+      );
+    }
+  });
+
+  it("BR003 provisions unlimited rules and no operational deadline", async () => {
+    const o = await paid();
+    const result = await db.client.query(
+      `SELECT a.deadline_at, rv.duration_days, t.rule_snapshot->'durationDays' AS snapshot_duration
+       FROM challenges c JOIN challenge_phases p ON p.challenge_id=c.id
+       JOIN challenge_phase_attempts a ON a.challenge_phase_id=p.id
+       JOIN trading_accounts t ON t.id=a.trading_account_id
+       JOIN challenge_model_rule_versions rv ON rv.id=c.model_rule_version_id WHERE c.id=(SELECT evaluation_challenge_id FROM weekly_subscriptions WHERE id=$1)`,
+      [o.subscriptionId],
+    );
+    expect(result.rows).toEqual([
+      { deadline_at: null, duration_days: null, snapshot_duration: null },
+    ]);
+  });
+
   it("expires evaluations for billing and refuses ordinary funded unlocking", async () => {
     const o = await paid();
     clock.instant = new Date("2026-10-26T00:00Z");

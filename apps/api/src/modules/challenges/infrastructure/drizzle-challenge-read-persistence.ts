@@ -310,6 +310,7 @@ export class DrizzleChallengeReadPersistence implements ChallengeReadPort {
         trading_account_status: string;
         started_at: Date | null;
         deadline_at: Date | null;
+        evaluation_duration_unlimited: boolean;
         profit_target_pct: string;
         starting_balance: string;
         settled_balance: string;
@@ -357,6 +358,10 @@ export class DrizzleChallengeReadPersistence implements ChallengeReadPort {
               attempt.status AS attempt_status,challenge.status AS challenge_status,
               phase.status AS phase_status,account.id AS trading_account_id,
               account.status AS trading_account_status,attempt.started_at,attempt.deadline_at,
+              (CASE WHEN challenge.model_rule_version_id IS NOT NULL
+                THEN rule.id IS NOT NULL AND rule.duration_days IS NULL
+                ELSE phase.rule_snapshot ? 'durationDays'
+                  AND phase.rule_snapshot->'durationDays'='null'::jsonb END) AS evaluation_duration_unlimited,
               phase.profit_target_pct::text,account.starting_balance::text,
               account.balance::text AS settled_balance,
               account.equity_snapshot::text AS equity,profit.total_net_profit::text,
@@ -530,6 +535,7 @@ export class DrizzleChallengeReadPersistence implements ChallengeReadPort {
       status: row.attempt_status,
       startedAt: row.started_at?.toISOString() ?? null,
       deadlineAt: row.deadline_at?.toISOString() ?? null,
+      evaluationDurationUnlimited: row.evaluation_duration_unlimited,
       target: Object.freeze({
         requiredPercent: row.profit_target_pct,
         requiredNetProfit: requiredProfit,

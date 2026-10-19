@@ -129,14 +129,19 @@ function ProductCard({ product }: { readonly product: ChallengeProduct }) {
             </dd>
           </div>
           <div className="col-span-2 flex items-center justify-between gap-4">
-            <dt className="text-caption text-muted-foreground">Evaluation duration</dt>
+            <dt className="text-caption text-muted-foreground">Evaluation Duration</dt>
             <dd className="numeric text-sm font-semibold">
               {product.phaseDurationDays === null
-                ? "No fixed limit"
+                ? "Unlimited"
                 : `${product.phaseDurationDays} days`}
             </dd>
           </div>
         </dl>
+        {product.phaseDurationDays === null && (
+          <p className="text-caption text-muted-foreground">
+            No maximum time limit. Keep your weekly subscription active to continue trading.
+          </p>
+        )}
         <p className="text-caption text-muted-foreground">
           Daily reference resets at 00:00 UTC.
           {product.consistencyPercent !== null && product.consistencyPercent !== undefined && (

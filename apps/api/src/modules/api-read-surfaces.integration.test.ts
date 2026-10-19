@@ -199,7 +199,10 @@ describe("Commerce and Challenge owned read surfaces", () => {
     });
 
     const activeRules = new DrizzleActiveChallengeRuleResolver(testDatabase.client);
-    expect((await activeRules.current(productId)).ruleSnapshotVersion).toBe(2);
+    expect(await activeRules.current(productId)).toMatchObject({
+      ruleSnapshotVersion: 3,
+      ruleSnapshot: { ruleVersion: 3, durationDays: null },
+    });
     const originalRule = (await commerce.getProduct(productId)).modelRuleVersionId;
     const nextRule = randomUUID();
     await testDatabase.client.query(
@@ -250,18 +253,26 @@ describe("Commerce and Challenge owned read surfaces", () => {
       [originalRule],
     );
     expect(await activeRules.current(productId)).toMatchObject({
-      ruleSnapshotVersion: 2,
+      ruleSnapshotVersion: 3,
       ruleSnapshot: {
+        durationDays: null,
         dailyLossPercent: "2.00000000",
         overallLossPercent: "4.00000000",
         consistencyPercent: "35.00000000",
       },
     });
-    const checkoutClock = { now: () => new Date("2026-10-06T01:00:00.000Z") };
+    const effectiveAt = (
+      await testDatabase.client.query<{ effective_at: Date }>(
+        "SELECT effective_at FROM challenge_model_rule_versions WHERE id=$1",
+        [originalRule],
+      )
+    ).rows[0]!.effective_at;
+    let checkoutAt = new Date(effectiveAt.getTime() - 1);
+    const checkoutClock = { now: () => new Date(checkoutAt) };
     const challengeCreation = new CreateChallengeUseCase(
       new DrizzleChallengeLifecyclePersistence(testDatabase.client),
       new DrizzleChallengeRiskBootstrap(),
-      { forInstant: () => Promise.resolve("2026-10-06") },
+      { forInstant: (at) => Promise.resolve(at.toISOString().slice(0, 10)) },
       checkoutClock,
       { generate: randomUUID },
     );
@@ -272,6 +283,28 @@ describe("Commerce and Challenge owned read surfaces", () => {
       checkoutClock,
       { generate: randomUUID },
     );
+    const beforeRejectedPurchase = (
+      await testDatabase.client.query(
+        "SELECT id,product_snapshot FROM challenge_checkouts ORDER BY id",
+        [],
+      )
+    ).rows;
+    await expect(
+      checkout.execute({
+        userId: ownerId as UserId,
+        challengeProductId: productId as ChallengeProductId,
+        idempotencyKey: "before-v3-effective",
+      }),
+    ).rejects.toMatchObject({ code: "CHALLENGE_RULE_CONFIGURATION_INVALID" });
+    expect(
+      (
+        await testDatabase.client.query(
+          "SELECT id,product_snapshot FROM challenge_checkouts ORDER BY id",
+          [],
+        )
+      ).rows,
+    ).toEqual(beforeRejectedPurchase);
+    checkoutAt = new Date(effectiveAt.getTime() + 1000);
     const created = await checkout.execute({
       userId: ownerId as UserId,
       challengeProductId: productId as ChallengeProductId,

@@ -32,7 +32,8 @@ import { AdminInsightsService } from "./admin-insights.service.js";
 const migrationsFolder = fileURLToPath(
   new URL("../../../../../packages/database/src/migrations", import.meta.url),
 );
-const clock = { now: () => new Date("2026-10-17T12:00:00.000Z") };
+let purchaseAt: Date;
+const clock = { now: () => new Date(purchaseAt) };
 
 describe("current weekly tier analytics against isolated PostgreSQL", () => {
   let db: IsolatedTestDatabase;
@@ -50,6 +51,16 @@ describe("current weekly tier analytics against isolated PostgreSQL", () => {
       authorization: authorizeDestructiveTestDatabase(loadDatabaseToolingConfig()),
       migrationsFolder,
     });
+    const active = (
+      await db.client.query<{ effective_at: Date }>(
+        "SELECT effective_at FROM challenge_model_rule_versions WHERE status='ACTIVE' AND rule_version=3",
+        [],
+      )
+    ).rows[0]!;
+    purchaseAt = new Date(active.effective_at);
+    purchaseAt.setUTCDate(purchaseAt.getUTCDate() + ((6 - purchaseAt.getUTCDay() + 7) % 7 || 7));
+    purchaseAt.setUTCHours(12, 0, 0, 0);
+    expect(purchaseAt.getTime()).toBeGreaterThan(active.effective_at.getTime());
     await setDatabaseRiskClock(db, clock.now());
     await db.client.query(
       "INSERT INTO display_id_counters(namespace,next_value,updated_at) VALUES('CHALLENGE_1S',920000,$1),('FUNDED',920000,$1) ON CONFLICT(namespace) DO NOTHING",
@@ -130,9 +141,9 @@ describe("current weekly tier analytics against isolated PostgreSQL", () => {
           discountValue: discount,
           active: true,
           draft: false,
-          weeklyPeriodStart: "2026-10-19T00:00:00.000Z",
-          startsAt: "2026-10-17T00:00:00.000Z",
-          expiresAt: "2026-10-19T00:00:00.000Z",
+          weeklyPeriodStart: new WeeklyBillingCalendar(clock).upcomingPeriod().start.toISOString(),
+          startsAt: new Date(clock.now().getTime() - 12 * 60 * 60_000).toISOString(),
+          expiresAt: new WeeklyBillingCalendar(clock).upcomingPeriod().deadline.toISOString(),
           globalUsageLimit: 1,
           budget: null,
           terms: {

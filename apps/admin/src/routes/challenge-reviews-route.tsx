@@ -223,6 +223,34 @@ function timestamp(value: unknown) {
   return typeof value === "string" ? <DateValue value={value} /> : "—";
 }
 
+function capturedDuration(snapshot: Readonly<Record<string, unknown>>) {
+  const rule = snapshot["purchasedRule"];
+  if (rule !== null && typeof rule === "object" && !Array.isArray(rule)) {
+    const captured = rule as Record<string, unknown>;
+    if (typeof captured["ruleVersionId"] === "string" && captured["ruleVersionId"].length > 0) {
+      if (
+        snapshot["challengeType"] === "ONE_STEP" &&
+        snapshot["deadlineAt"] === null &&
+        captured["ruleVersion"] === 3 &&
+        captured["durationDays"] === null
+      )
+        return { label: "Evaluation Duration", value: "Unlimited" };
+      const days = captured["durationDays"];
+      if (
+        snapshot["deadlineAt"] === null &&
+        typeof days === "number" &&
+        Number.isSafeInteger(days) &&
+        days > 0 &&
+        typeof captured["ruleVersion"] === "number" &&
+        Number.isSafeInteger(captured["ruleVersion"]) &&
+        captured["ruleVersion"] > 0
+      )
+        return { label: "Evaluation Duration", value: `${days} ${days === 1 ? "day" : "days"}` };
+    }
+  }
+  return { label: "Deadline", value: timestamp(snapshot["deadlineAt"]) };
+}
+
 export function ChallengeReviewDetailRoute() {
   const { attemptId = "" } = useParams();
   const resource = useResource(
@@ -342,7 +370,11 @@ export function ChallengeReviewDetailRoute() {
                         ["qualifyingExecutionAt", "Qualifying execution"],
                         ["evaluatedAt", "Evaluated at"],
                       ] as const
-                    ).map(([key, label]) => ({ label, value: timestamp(snapshot[key]) })),
+                    ).map(([key, label]) =>
+                      key === "deadlineAt"
+                        ? capturedDuration(snapshot)
+                        : { label, value: timestamp(snapshot[key]) },
+                    ),
                   ]}
                 />
               </CardContent>

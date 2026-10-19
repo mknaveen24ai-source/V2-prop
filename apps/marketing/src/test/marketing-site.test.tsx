@@ -159,7 +159,10 @@ describe("evaluation and claim safety", () => {
         expect(area.getByText(value)).toBeInTheDocument();
       expect(area.getByRole("link")).toHaveAttribute("href", EARLY_ACCESS_URL);
     }
-    expect(evaluationCatalog.ruleVersion).toBe(2);
+    expect(evaluationCatalog.ruleVersion).toBe(3);
+    expect(evaluationCatalog.rules).toContainEqual(
+      expect.objectContaining({ label: "Evaluation Duration", value: "Unlimited" }),
+    );
     expect(
       screen.getByText(/all development One-Step accounts use these current rules/),
     ).toBeInTheDocument();

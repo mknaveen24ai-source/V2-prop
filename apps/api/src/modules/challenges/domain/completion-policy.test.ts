@@ -43,6 +43,24 @@ function eligibleInput(overrides: Record<string, unknown> = {}) {
 }
 
 describe("Challenge completion policy", () => {
+  it.each([31, 90, 365])("qualifies an unlimited evaluation after %i days", (days) => {
+    expect(
+      evaluateChallengeCompletion(
+        eligibleInput({
+          deadlineAt: null,
+          qualifyingExecutionAt: new Date(Date.UTC(2026, 0, 1) + days * 86400000),
+        }),
+      ).type,
+    ).toBe("ELIGIBLE");
+  });
+
+  it("keeps risk failure authoritative without a duration deadline", () => {
+    expect(
+      evaluateChallengeCompletion(eligibleInput({ deadlineAt: null, terminalBreachExists: true }))
+        .type,
+    ).toBe("NOT_ELIGIBLE");
+  });
+
   it("accepts exact equity target and exact 35 percent boundaries", () => {
     expect(evaluateChallengeCompletion(eligibleInput()).type).toBe("ELIGIBLE");
   });

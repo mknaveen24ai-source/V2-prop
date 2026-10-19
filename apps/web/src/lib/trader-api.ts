@@ -66,6 +66,7 @@ export interface ChallengeProgress {
   readonly status: string;
   readonly startedAt: string | null;
   readonly deadlineAt: string | null;
+  readonly evaluationDurationUnlimited?: boolean;
   readonly target: Readonly<{
     requiredPercent: string;
     requiredNetProfit: string;
@@ -293,6 +294,11 @@ function parseProgress(value: unknown): ChallengeProgress {
     status: stringField(progress, "status"),
     startedAt: nullableStringField(progress, "startedAt"),
     deadlineAt: nullableStringField(progress, "deadlineAt"),
+    ...("evaluationDurationUnlimited" in progress
+      ? {
+          evaluationDurationUnlimited: booleanField(progress, "evaluationDurationUnlimited"),
+        }
+      : {}),
     target: Object.freeze({
       requiredPercent: stringField(target, "requiredPercent"),
       requiredNetProfit: stringField(target, "requiredNetProfit"),

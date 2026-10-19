@@ -21,6 +21,7 @@ export interface ChallengeEligibilitySnapshot extends JsonObject {
   readonly phaseNumber: number;
   readonly attemptNumber: number;
   readonly ruleSnapshotVersion: number;
+  readonly purchasedRule: JsonObject | null;
   readonly startingBalance: string;
   readonly settledBalance: string;
   readonly equity: string;
@@ -50,6 +51,11 @@ export interface ChallengeEligibilitySnapshot extends JsonObject {
 }
 
 export interface ChallengeEligibilitySnapshotInput {
+  readonly purchasedRule?: Readonly<{
+    ruleVersionId: string;
+    ruleVersion: number;
+    durationDays: number | null;
+  }>;
   readonly challengeId: string;
   readonly phaseId: string;
   readonly attemptId: string;
@@ -151,6 +157,14 @@ export function buildChallengeEligibilitySnapshot(
     scalpingAggregate: sourceVersion(input.sourceVersions.scalpingAggregate, "scalpingAggregate"),
     drawdown: sourceVersion(input.sourceVersions.drawdown, "drawdown"),
   });
+  const purchased = input.purchasedRule;
+  if (
+    purchased !== undefined &&
+    purchased.durationDays !== null &&
+    (!Number.isSafeInteger(purchased.durationDays) || purchased.durationDays <= 0)
+  ) {
+    incomplete("purchased duration must be null or a positive integer");
+  }
 
   return Object.freeze({
     challengeId: requiredText(input.challengeId, "challengeId"),
@@ -162,6 +176,14 @@ export function buildChallengeEligibilitySnapshot(
     phaseNumber: positiveInteger(input.phaseNumber, "phaseNumber"),
     attemptNumber: positiveInteger(input.attemptNumber, "attemptNumber"),
     ruleSnapshotVersion: positiveInteger(input.ruleSnapshotVersion, "ruleSnapshotVersion"),
+    purchasedRule:
+      purchased === undefined
+        ? null
+        : Object.freeze({
+            ruleVersionId: requiredText(purchased.ruleVersionId, "purchasedRule.ruleVersionId"),
+            ruleVersion: positiveInteger(purchased.ruleVersion, "purchasedRule.ruleVersion"),
+            durationDays: purchased.durationDays,
+          }),
     startingBalance: money(input.startingBalance, "startingBalance"),
     settledBalance: money(input.settledBalance, "settledBalance"),
     equity: money(input.equity, "equity"),

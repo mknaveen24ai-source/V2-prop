@@ -12,12 +12,16 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 // No application imports another application's source or reimplements qualification.
 import { loadDatabaseToolingConfig } from "../../packages/config/dist/database-tooling.js";
 import type { DatabaseClient } from "../../packages/database/dist/index.js";
+import { assertExposureEntitlement, withTransaction } from "../../packages/database/dist/index.js";
+import { WeeklyBillingCalendar } from "../../packages/shared/dist/time/index.js";
+import { MockPaymentProvider } from "../../packages/providers/dist/index.js";
 import { applyMigrations } from "../../packages/database/dist/migrations/migrate.js";
 import {
   authorizeDestructiveTestDatabase,
   createIsolatedTestDatabase,
   insertChallengeCheckoutFixture,
   setDatabaseRiskClock,
+  seedWeeklyTradingFixture,
   type IsolatedTestDatabase,
 } from "../../packages/database/dist/test-utils/index.js";
 import type { JsonObject } from "../../packages/contracts/dist/api/index.js";
@@ -37,6 +41,13 @@ import { DrizzleChallengeSettledExecutionMetrics } from "../../apps/engine/dist/
 import { PostgresPositionClosePersistence } from "../../apps/engine/dist/modules/orders/infrastructure/postgres-position-close-persistence.js";
 import { ChallengeCompletionWorker } from "../../apps/worker/dist/challenge-completion-worker.js";
 import { HttpChallengeCompletionApiClient } from "../../apps/worker/dist/challenge-completion-api.client.js";
+import { WeeklyBillingService } from "../../apps/api/dist/modules/billing/weekly-billing-service.js";
+import { InitiateBillingPayment } from "../../apps/api/dist/modules/billing/initiate-billing-payment.js";
+import { CreateChallengeOrderUseCase } from "../../apps/api/dist/modules/commerce/application/create-challenge-order.js";
+import { FulfillPaidChallengeOrderUseCase } from "../../apps/api/dist/modules/commerce/application/fulfill-paid-challenge-order.js";
+import { PaymentSettlementService } from "../../apps/api/dist/modules/commerce/application/payment-settlement.js";
+import { DrizzleCommercePersistence } from "../../apps/api/dist/modules/commerce/infrastructure/drizzle-commerce-persistence.js";
+import { DrizzlePaymentPersistence } from "../../apps/api/dist/modules/commerce/infrastructure/drizzle-payment-persistence.js";
 
 const authSecret = "qualification-integration-auth-secret";
 vi.mock("../../packages/config/dist/server.js", () => ({
@@ -55,6 +66,7 @@ interface Rule extends Record<string, unknown> {
   model_code: string;
   challenge_type: "ONE_STEP" | "TWO_STEP" | "THREE_STEP";
   rule_version: number;
+  duration_days: number | null;
   consistency_percent: string | null;
   daily_loss_percent: string;
   overall_loss_percent: string;
@@ -130,7 +142,7 @@ describe("P0-004B settlement, authenticated command, lifecycle, and migration ag
   ): Promise<Rule> {
     const result = await db.query<Rule>(
       `SELECT rv.id,rv.model_id,m.model_code,m.challenge_type,rv.rule_version,
-              rv.consistency_percent::text,rv.daily_loss_percent::text,rv.overall_loss_percent::text,
+              rv.duration_days,rv.consistency_percent::text,rv.daily_loss_percent::text,rv.overall_loss_percent::text,
               jsonb_agg(jsonb_build_object('phaseNumber',pr.phase_number,'profitTargetPercent',pr.profit_target_percent::text,
                 'minimumTradingDays',pr.minimum_trading_days,'requiredProfitableDays',pr.required_profitable_days,
                 'requiredGreenDays',pr.required_green_days,'requiredProfitableWeeks',pr.required_profitable_weeks)
@@ -170,6 +182,7 @@ describe("P0-004B settlement, authenticated command, lifecycle, and migration ag
       challengeModelId: purchased.model_id,
       modelRuleVersionId: purchased.id,
       ruleVersion: purchased.rule_version,
+      durationDays: purchased.duration_days,
       dailyLossPercent: purchased.daily_loss_percent,
       overallLossPercent: purchased.overall_loss_percent,
       consistencyPercent: purchased.consistency_percent,
@@ -240,8 +253,9 @@ describe("P0-004B settlement, authenticated command, lifecycle, and migration ag
     highest = "3500",
     consistency: string | null = "35",
     total = "10000",
+    at = executedAt,
   ) {
-    await advanceQualificationClock(database, account.tradingAccountId, executedAt);
+    await advanceQualificationClock(database, account.tradingAccountId, at);
     await queryBalanceFixture(
       database,
       account.tradingAccountId,
@@ -250,7 +264,7 @@ describe("P0-004B settlement, authenticated command, lifecycle, and migration ag
     );
     await database.client.query(
       `UPDATE challenge_phase_attempts SET started_at=$2,deadline_at=$2::timestamptz+interval '30 days' WHERE id=$1`,
-      [account.attemptId, executedAt],
+      [account.attemptId, at],
     );
     await database.client.query(
       `UPDATE challenge_profit_aggregates SET total_net_profit=$2,highest_profitable_day=$3,consistency_pct=$4 WHERE challenge_phase_attempt_id=$1`,
@@ -263,7 +277,7 @@ describe("P0-004B settlement, authenticated command, lifecycle, and migration ag
     await database.client.query(
       `INSERT INTO trade_executions (id,trading_account_id,execution_type,symbol,side,volume,execution_price,net_realized_pnl,executed_at,created_at)
       VALUES ($1,$2,'CLOSE','EURUSD','SELL',1,1.1,$3,$4,$4)`,
-      [randomUUID(), account.tradingAccountId, total, executedAt],
+      [randomUUID(), account.tradingAccountId, total, at],
     );
   }
 
@@ -295,6 +309,245 @@ describe("P0-004B settlement, authenticated command, lifecycle, and migration ag
     events: "0",
     lock_reason: null,
   };
+
+  it("BR003 does not label an unstarted finite version-2 evaluation unlimited", async () => {
+    const account = await create(
+      "BR003-finite-unstarted",
+      await ruleFor(database.client, "ONE_STEP", 2),
+    );
+    const progress = await new DrizzleChallengeReadPersistence(database.client).progress(
+      account.userId,
+      account.phaseId,
+    );
+    expect(progress).toMatchObject({ deadlineAt: null, evaluationDurationUnlimited: false });
+  });
+
+  it("BR003 qualifies through real first-close, renewals and settled profits after day 30", async () => {
+    const account = await create("BR003-day31", await ruleFor(database.client, "ONE_STEP", 3));
+    const purchased = (
+      await database.client.query(
+        `SELECT c.model_rule_version_id,v.rule_version,v.duration_days,t.rule_snapshot,
+        a.started_at,a.deadline_at FROM challenges c JOIN challenge_phases p ON p.challenge_id=c.id
+        JOIN challenge_phase_attempts a ON a.challenge_phase_id=p.id JOIN trading_accounts t ON t.id=a.trading_account_id
+        JOIN challenge_model_rule_versions v ON v.id=c.model_rule_version_id WHERE c.id=$1`,
+        [account.challengeId],
+      )
+    ).rows[0]!;
+    expect(purchased).toMatchObject({
+      rule_version: 3,
+      duration_days: null,
+      started_at: null,
+      deadline_at: null,
+      rule_snapshot: { ruleVersion: 3, durationDays: null },
+    });
+    const subscriptionId = await seedWeeklyTradingFixture(
+      database,
+      account.tradingAccountId,
+      createdAt,
+    );
+    let instant = createdAt;
+    const clock = { now: () => instant };
+    const creation = new CreateChallengeUseCase(
+      new DrizzleChallengeLifecyclePersistence(database.client),
+      new DrizzleChallengeRiskBootstrap(),
+      { forInstant: async (at) => at.toISOString().slice(0, 10) },
+      clock,
+      { generate: randomUUID },
+    );
+    const commerce = new DrizzleCommercePersistence(database.client);
+    const orders = new CreateChallengeOrderUseCase(
+      commerce,
+      creation,
+      new DrizzleActiveChallengeRuleResolver(database.client),
+      clock,
+      { generate: randomUUID },
+    );
+    const billing = new WeeklyBillingService(
+      database.client,
+      new WeeklyBillingCalendar(clock),
+      orders,
+    );
+    const payments = new DrizzlePaymentPersistence(database.client, billing);
+    const provider = new MockPaymentProvider({ clock });
+    const initiation = new InitiateBillingPayment(billing, payments, provider);
+    const fulfillment = new FulfillPaidChallengeOrderUseCase(commerce, creation, clock);
+    const settlement = new PaymentSettlementService(
+      payments,
+      fulfillment,
+      { sourceCurrency: "USD", reconciliationStaleSeconds: 60 },
+      clock,
+      billing,
+    );
+    async function close(pnl: string, at: Date) {
+      instant = at;
+      await advanceQualificationClock(database, account.tradingAccountId, at);
+      // Supporting schedules stay within the production maximum coverage window.
+      const monday = billing.calendar.weekStart(at);
+      const end = new Date(monday.getTime() + 7 * 86400000);
+      await database.client.query(
+        "INSERT INTO instrument_session_schedules(id,symbol,document,verified_at) VALUES($1,'EURUSD',$2::jsonb,$3)",
+        [
+          randomUUID(),
+          JSON.stringify({
+            symbol: "EURUSD",
+            timeZone: "UTC",
+            authority: "ISOLATED TEST FIXTURE",
+            reference: "Synthetic dated weekday session",
+            approvedBy: "TEST_ONLY",
+            verifiedAt: at.toISOString(),
+            validFrom: monday.toISOString(),
+            validUntil: end.toISOString(),
+            suspended: false,
+            sessions: [
+              {
+                opensAt: monday.toISOString(),
+                closesAt: new Date(monday.getTime() + 5 * 86400000 - 3600000).toISOString(),
+                fridayClose: true,
+              },
+            ],
+          }),
+          at,
+        ],
+      );
+      expect(await billing.eligibility(account.userId, subscriptionId)).toMatchObject({
+        billingEntitled: true,
+        billingAndRiskStatusAllow: true,
+      });
+      await withTransaction(database.client.pool, (tx) =>
+        assertExposureEntitlement(tx, account.tradingAccountId, "EURUSD", account.userId),
+      );
+      const trade = await settle(account, pnl, at);
+      await trade.persistence.close(trade.input);
+    }
+    await close("4200", executedAt);
+    const readClock = async () =>
+      (
+        await database.client.query(
+          "SELECT started_at,deadline_at FROM challenge_phase_attempts WHERE id=$1",
+          [account.attemptId],
+        )
+      ).rows[0];
+    expect(await readClock()).toEqual({ started_at: executedAt, deadline_at: null });
+    const earlyRisk = (
+      await database.client.query(
+        "SELECT to_jsonb(s) AS row FROM daily_risk_states s WHERE trading_account_id=$1 ORDER BY broker_trading_day",
+        [account.tradingAccountId],
+      )
+    ).rows;
+    for (
+      let day = Date.parse("2026-10-10T12:00:00Z");
+      day <= Date.parse("2026-11-07T12:00:00Z");
+      day += 7 * 86400000
+    ) {
+      instant = new Date(day);
+      await advanceQualificationClock(database, account.tradingAccountId, instant);
+      const obligation = await billing.createPaymentObligation({
+        userId: account.userId,
+        subscriptionId,
+        purpose: "SUBSCRIPTION_RENEWAL",
+        idempotencyKey: randomUUID(),
+      });
+      const issued = await initiation.execute({
+        userId: account.userId,
+        obligationId: obligation.obligationId,
+        idempotencyKey: randomUUID(),
+      });
+      const payment = await payments.getPaymentByPublicId(issued.paymentId);
+      const invoice = await provider.getInvoice(payment.providerReference!);
+      await settlement.apply({
+        invoice: { ...invoice, status: "completed", receivedAmount: "0.001" },
+        trigger: "SCHEDULED",
+      });
+    }
+    await close("3900", new Date("2026-11-09T12:00:00Z"));
+    await close("3900", new Date("2026-11-10T12:00:00Z"));
+    expect((instant.getTime() - executedAt.getTime()) / 86400000).toBe(34);
+    expect(
+      (
+        await database.client.query(
+          `SELECT count(*)::int AS periods,min(period_start) AS first_period,max(period_end) AS paid_until,
+        bool_and(previous_end IS NULL OR previous_end=period_start) AS contiguous
+       FROM (SELECT period_start,period_end,lag(period_end) OVER(ORDER BY period_start) AS previous_end
+         FROM billing_periods WHERE subscription_id=$1) periods`,
+          [subscriptionId],
+        )
+      ).rows,
+    ).toEqual([
+      {
+        periods: 6,
+        first_period: new Date("2026-10-05T00:00:00Z"),
+        paid_until: new Date("2026-11-16T00:00:00Z"),
+        contiguous: true,
+      },
+    ]);
+    expect(
+      (
+        await database.client.query("SELECT rule_snapshot FROM trading_accounts WHERE id=$1", [
+          account.tradingAccountId,
+        ])
+      ).rows[0]!["rule_snapshot"],
+    ).toEqual(purchased["rule_snapshot"]);
+    expect(await readClock()).toEqual({ started_at: executedAt, deadline_at: null });
+    expect(
+      (
+        await database.client.query(
+          "SELECT to_jsonb(s) AS row FROM daily_risk_states s WHERE trading_account_id=$1 AND broker_trading_day<='2026-10-07' ORDER BY broker_trading_day",
+          [account.tradingAccountId],
+        )
+      ).rows,
+    ).toEqual(earlyRisk);
+    expect(
+      (
+        await database.client.query(
+          "SELECT public.account_day_history_issue($1,'2026-11-10') AS issue",
+          [account.tradingAccountId],
+        )
+      ).rows,
+    ).toEqual([{ issue: null }]);
+    const progress = await new DrizzleChallengeReadPersistence(database.client).progress(
+      account.userId,
+      account.phaseId,
+    );
+    expect(progress).toMatchObject({
+      evaluationDurationUnlimited: true,
+      consistency: { currentPercent: "35.00000000" },
+    });
+    const evaluation = new RequestChallengeCompletionReviewUseCase(
+      new DrizzleChallengeLifecyclePersistence(database.client),
+      clock,
+    );
+    const result = await new InternalChallengeCompletionController(evaluation).evaluate(
+      account.attemptId,
+      `Bearer ${authSecret}`,
+      undefined,
+    );
+    expect(result.data.type).toBe("REQUESTED");
+    expect(await state(account)).toMatchObject({ attempt: "PENDING_ADMIN_REVIEW", requests: "1" });
+    const captured = (
+      await database.client.query(
+        "SELECT eligibility_snapshot FROM challenge_review_requests WHERE challenge_phase_attempt_id=$1",
+        [account.attemptId],
+      )
+    ).rows[0]!;
+    expect(captured["eligibility_snapshot"]).toMatchObject({
+      purchasedRule: {
+        ruleVersionId: purchased["model_rule_version_id"],
+        ruleVersion: 3,
+        durationDays: null,
+      },
+      startedAt: executedAt.toISOString(),
+      deadlineAt: null,
+      totalNetProfit: "12000.00000000",
+      consistencyPct: "35",
+    });
+    expect(
+      (
+        await database.client.query("SELECT model_rule_version_id FROM challenges WHERE id=$1", [
+          account.challengeId,
+        ])
+      ).rows[0]!["model_rule_version_id"],
+    ).toBe(purchased["model_rule_version_id"]);
+  }, 30000);
 
   it.each([
     ["below", "111999.99999999", "3500", "35", "NOT_ELIGIBLE"],
@@ -639,7 +892,7 @@ describe("P0-004B settlement, authenticated command, lifecycle, and migration ag
     expect(await state(account)).toEqual(active);
   });
 
-  it("publishes five weekly products with v2 purchased rules at 35%", async () => {
+  it("publishes five weekly products with unlimited v3 purchased rules at 35%", async () => {
     const rows = await database.client.query<{ id: string }>(
       `SELECT id FROM challenge_products WHERE status='ACTIVE' AND model_id=md5('pipzora:model:PIPZORA_ONE_STEP')::uuid ORDER BY account_size`,
       [],
@@ -649,14 +902,14 @@ describe("P0-004B settlement, authenticated command, lifecycle, and migration ag
       expect(
         await new DrizzleActiveChallengeRuleResolver(database.client).current(product.id),
       ).toMatchObject({
-        ruleSnapshotVersion: 2,
-        ruleSnapshot: { consistencyPercent: "35.00000000", ruleVersion: 2 },
+        ruleSnapshotVersion: 3,
+        ruleSnapshot: { consistencyPercent: "35.00000000", ruleVersion: 3, durationDays: null },
       });
       expect(
         await new DrizzleCommerceReadPersistence(database.client).getProduct(product.id),
       ).toMatchObject({
         productVersion: 3,
-        modelRuleVersionId: (await ruleFor(database.client)).id,
+        modelRuleVersionId: (await ruleFor(database.client, "ONE_STEP", 3)).id,
       });
     }
   });

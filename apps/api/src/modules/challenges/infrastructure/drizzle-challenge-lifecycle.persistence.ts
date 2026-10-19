@@ -95,6 +95,8 @@ interface CompletionEvidenceRow extends Record<string, unknown> {
   readonly journey_minimum_trading_days: number;
   readonly special_rule_type: "NONE" | "PRECISION_SCORE" | "AXIS_IDEA_RISK";
   readonly purchased_rule_version_id: string | null;
+  readonly purchased_rule_version: number | null;
+  readonly purchased_duration_days: number | null;
   readonly model_rule_version_id: string | null;
   readonly trading_days: number;
   readonly profitable_days: number;
@@ -753,6 +755,7 @@ export class DrizzleChallengeLifecyclePersistence
                 COALESCE(rv.journey_minimum_trading_days,0) AS journey_minimum_trading_days,
                 COALESCE(rv.special_rule_type,'NONE') AS special_rule_type,
                 rv.id AS purchased_rule_version_id,
+                rv.rule_version AS purchased_rule_version,rv.duration_days AS purchased_duration_days,
                 c.model_rule_version_id,
                 rv.precision_average_planned_risk_percent::text,
                 rv.precision_max_best_day_percent::text,
@@ -921,6 +924,15 @@ export class DrizzleChallengeLifecyclePersistence
         phaseNumber: row.phase_number,
         attemptNumber: row.attempt_number,
         ruleSnapshotVersion: row.rule_snapshot_version,
+        ...(evidence.purchased_rule_version_id === null || evidence.purchased_rule_version === null
+          ? {}
+          : {
+              purchasedRule: {
+                ruleVersionId: evidence.purchased_rule_version_id,
+                ruleVersion: evidence.purchased_rule_version,
+                durationDays: evidence.purchased_duration_days,
+              },
+            }),
         startingBalance: evidence.starting_balance,
         settledBalance: evidence.settled_balance,
         equity: evidence.equity,

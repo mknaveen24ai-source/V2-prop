@@ -22,6 +22,7 @@ const catalogTables = [
   "challenge_model_phase_rules",
 ] as const;
 let beforePurgeFolder: string;
+let beforeUnlimitedFolder: string;
 let emptyMigrationsFolder: string;
 let purgeSql: string;
 const retainedDatabases: string[] = [];
@@ -112,6 +113,19 @@ beforeAll(async () => {
   ) as {
     entries: { idx: number; tag: string }[];
   };
+  // Prove 0045/0046 preservation at their historical checkpoint before 0047's prospective switch.
+  beforeUnlimitedFolder = await mkdtemp(join(tmpdir(), "legacy-purge-pre47-"));
+  await mkdir(join(beforeUnlimitedFolder, "meta"));
+  const beforeUnlimited = { ...journal, entries: journal.entries.filter(({ idx }) => idx < 47) };
+  await Promise.all(
+    beforeUnlimited.entries.map(({ tag }) =>
+      copyFile(join(migrationsFolder, `${tag}.sql`), join(beforeUnlimitedFolder, `${tag}.sql`)),
+    ),
+  );
+  await writeFile(
+    join(beforeUnlimitedFolder, "meta/_journal.json"),
+    JSON.stringify(beforeUnlimited),
+  );
   journal.entries = journal.entries.filter(({ idx }) => idx < 45);
   await Promise.all(
     journal.entries.map(({ tag }) =>
@@ -124,6 +138,7 @@ beforeAll(async () => {
 afterAll(async () => {
   await evidence("retained-databases.json", retainedDatabases);
   await rm(beforePurgeFolder, { recursive: true, force: true });
+  await rm(beforeUnlimitedFolder, { recursive: true, force: true });
   await rm(emptyMigrationsFolder, { recursive: true, force: true });
   vi.unstubAllEnvs();
 });
@@ -213,8 +228,8 @@ describe("exact unreferenced legacy seed catalog purge", () => {
           )
         ).rows;
       const preserved = await protectedRows();
-      await applyMigrations({ database: db.client.db, migrationsFolder });
-      await applyMigrations({ database: db.client.db, migrationsFolder });
+      await applyMigrations({ database: db.client.db, migrationsFolder: beforeUnlimitedFolder });
+      await applyMigrations({ database: db.client.db, migrationsFolder: beforeUnlimitedFolder });
       await assertCurrentCatalog(db);
       expect(await protectedRows()).toEqual(preserved);
       await expect(
@@ -264,7 +279,52 @@ describe("exact unreferenced legacy seed catalog purge", () => {
           before.counts[table]! + (table === "display_id_counters" ? 1 : 0),
         );
       }
+      expect(
+        (await db.client.query("SELECT count(*)::int AS n FROM drizzle.__drizzle_migrations", []))
+          .rows,
+      ).toEqual([{ n: 47 }]);
+      await applyMigrations({ database: db.client.db, migrationsFolder });
+      const prospective = await inventory(db);
+      const active = (
+        await db.client.query<{ id: string; effective_at: Date }>(
+          "SELECT id,effective_at FROM challenge_model_rule_versions WHERE status='ACTIVE' AND rule_version=3 AND duration_days IS NULL",
+          [],
+        )
+      ).rows;
+      expect(active).toHaveLength(1);
+      const rule = active[0]!;
+      const updatedAt = (
+        await db.client.query<{ at: string }>(
+          "SELECT to_jsonb(effective_at) #>> '{}' AS at FROM challenge_model_rule_versions WHERE id=$1",
+          [rule.id],
+        )
+      ).rows[0]!.at;
+      expect(prospective.catalog["challenge_products"]).toEqual(
+        (after.catalog["challenge_products"] as Record<string, unknown>[]).map((row) => ({
+          ...row,
+          model_rule_version_id: rule.id,
+          product_version: 3,
+          updated_at: updatedAt,
+        })),
+      );
+      const previous = (
+        after.catalog["challenge_model_rule_versions"] as Record<string, unknown>[]
+      ).find((row) => row["rule_version"] === 2)!;
+      expect(previous["duration_days"]).toBe(30);
+      expect(prospective.catalog["challenge_model_rule_versions"]).toContainEqual({
+        ...previous,
+        status: "SUPERSEDED",
+      });
+      expect(prospective.counts["challenge_models"]).toBe(1);
+      expect(prospective.counts["challenge_products"]).toBe(5);
+      expect(Object.keys(prospective.counts)).toHaveLength(142);
+      expect(
+        (await db.client.query("SELECT count(*)::int AS n FROM drizzle.__drizzle_migrations", []))
+          .rows,
+      ).toEqual([{ n: 48 }]);
+      expect(await protectedRows()).toEqual(preserved);
       await evidence("populated-upgrade-inventory.json", {
+        prospective,
         before,
         after,
         deleted,

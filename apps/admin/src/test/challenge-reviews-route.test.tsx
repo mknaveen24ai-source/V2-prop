@@ -157,6 +157,74 @@ describe("Admin challenge reviews", () => {
     resolve(ok(detail));
     await screen.findByText("Qualification evidence");
   });
+  it("shows unlimited only with captured version-3 purchased duration", async () => {
+    setup({
+      ...detail,
+      eligibilitySnapshot: {
+        ...snapshot,
+        challengeType: "ONE_STEP",
+        deadlineAt: null,
+        purchasedRule: { ruleVersionId: "purchased-v3", ruleVersion: 3, durationDays: null },
+      },
+    });
+    open(`/challenge-reviews/${attemptId}`);
+    expect(await screen.findByText("Unlimited")).toBeVisible();
+    expect(screen.getByText("Evaluation Duration")).toBeVisible();
+  });
+  it.each([
+    {},
+    { deadlineAt: null },
+    { startedAt: null, deadlineAt: null },
+    {
+      deadlineAt: null,
+      purchasedRule: { ruleVersionId: "v2", ruleVersion: 2, durationDays: null },
+    },
+    { deadlineAt: null, purchasedRule: { ruleVersion: 3, durationDays: null } },
+  ])(
+    "does not invent unlimited from missing or incomplete captured evidence %j",
+    async (captured) => {
+      setup({ ...detail, eligibilitySnapshot: { ...snapshot, ...captured } });
+      open(`/challenge-reviews/${attemptId}`);
+      expect(await screen.findByText("Qualification evidence")).toBeVisible();
+      expect(screen.queryByText("Unlimited")).not.toBeInTheDocument();
+      expect(screen.getByText("Deadline")).toBeVisible();
+    },
+  );
+  it("shows a finite purchased duration before a historical deadline is established", async () => {
+    setup({
+      ...detail,
+      eligibilitySnapshot: {
+        ...snapshot,
+        startedAt: null,
+        deadlineAt: null,
+        purchasedRule: { ruleVersionId: "purchased-v2", ruleVersion: 2, durationDays: 30 },
+      },
+    });
+    open(`/challenge-reviews/${attemptId}`);
+    expect(await screen.findByText("30 days")).toBeVisible();
+    expect(screen.queryByText("Unlimited")).not.toBeInTheDocument();
+  });
+  it.each([2, 3])(
+    "retains a captured deadline when rule version %i evidence is present",
+    async (version) => {
+      setup({
+        ...detail,
+        eligibilitySnapshot: {
+          ...snapshot,
+          challengeType: "ONE_STEP",
+          deadlineAt: "2026-10-20T12:00:00.000Z",
+          purchasedRule: {
+            ruleVersionId: "captured-rule",
+            ruleVersion: version,
+            durationDays: version === 3 ? null : 30,
+          },
+        },
+      });
+      open(`/challenge-reviews/${attemptId}`);
+      expect(await screen.findByText("Deadline")).toBeVisible();
+      expect(screen.queryByText("Unlimited")).not.toBeInTheDocument();
+    },
+  );
   it("shows authoritative evidence, history and missing optional evidence safely", async () => {
     setup(detail);
     open(`/challenge-reviews/${attemptId}`);

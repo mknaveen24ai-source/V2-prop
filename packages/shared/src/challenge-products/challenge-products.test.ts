@@ -13,7 +13,8 @@ describe("one-step catalog", () => {
     expect(PIPZORA_MODELS[0]).toMatchObject({
       modelId: "PIPZORA_ONE_STEP",
       challengeType: "ONE_STEP",
-      ruleVersion: 2,
+      ruleVersion: 3,
+      durationDays: null,
       dailyLossPercent: "2.00000000",
       overallLossPercent: "4.00000000",
       consistencyPercent: "35.00000000",

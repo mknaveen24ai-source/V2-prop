@@ -1,10 +1,10 @@
 # Evaluation rules
 
-**Status:** current development policy under P0-BR-002: `PIPZORA_ONE_STEP`, model 25, rule version 2, one phase. The platform is unlaunched. Migration 0034 applies the same current policy to existing One-Step development accounts, including retired-model accounts. No historical 40%/50% policy branch is maintained.
+**Status:** current development policy under P0-BR-002 and BR003: `PIPZORA_ONE_STEP`, model 25, rule version 3, one phase. The platform is unlaunched. Migration 0034 applies the 35% consistency policy to existing One-Step development accounts, including retired-model accounts. BR003 changes duration prospectively; historical version 2 retains 30 days. No historical 40%/50% policy branch is maintained.
 
 ## Current rule values
 
-| Rule                                                      | New One-Step v2                                                                               |
+| Rule                                                      | New One-Step v3                                                                               |
 | --------------------------------------------------------- | --------------------------------------------------------------------------------------------- |
 | Profit target                                             | 12%                                                                                           |
 | Daily loss allowance                                      | 2% of the daily closed-balance reference                                                      |
@@ -13,7 +13,7 @@
 | Trailing lock                                             | None                                                                                          |
 | Consistency                                               | At most 35%, inclusive                                                                        |
 | Minimum trading/profitable/green days or profitable weeks | All required counts zero                                                                      |
-| Duration                                                  | 30 days; first-closed-trade clock retained                                                    |
+| Duration                                                  | Unlimited (`durationDays = null`); no operational duration deadline                           |
 | Evaluation styles                                         | EA/bots, scalping, swing, overnight, weekend and copy trading allowed by captured permissions |
 | Fixed open-position cap                                   | None in this model                                                                            |
 
@@ -35,7 +35,7 @@ Required profit is `starting balance × 12 / 100`; target equity is starting bal
 
 Consistency is `highest profitable UTC day / total net realized profit × 100`, calculated from settled executions and compared without rounding for the decision. Nonpositive total net profit cannot qualify. A profitable day has positive aggregated net realized profit; losses contribute to total net profit. Current required day counts are zero, but historical models retain their own counts, qualifying thresholds, week rules, and special policies.
 
-The API also requires ACTIVE challenge/phase/attempt/account, no open positions, no orders in working states, no terminal breach, settlement provenance, and purchased duration/special-rule compliance. Above-limit consistency holds qualification while trading remains active. Exact deadline or simultaneous breach ties have explicit unresolved results.
+The API also requires ACTIVE challenge/phase/attempt/account, no open positions, no orders in working states, no terminal breach, settlement provenance, and applicable special-rule compliance. Above-limit consistency holds qualification while trading remains active. Historical finite deadlines retain their explicit unresolved tie behavior; simultaneous breach ties remain unresolved.
 
 Settlement and final pending-order cancellation enqueue triggers. The Worker calls the internal API, which rereads and locks durable authority. An event never carries a binding eligibility result. Successful qualification creates one frozen review request, locks trading, and enters Admin review; it does not approve funding.
 
@@ -53,3 +53,11 @@ One-Step development accounts use inclusive 35% consistency regardless of their 
 - [Completion policy](../../apps/api/src/modules/challenges/domain/completion-policy.ts), [qualification policy](../../apps/api/src/modules/challenges/domain/challenge-qualification.ts), and [lifecycle persistence](../../apps/api/src/modules/challenges/infrastructure/drizzle-challenge-lifecycle.persistence.ts)
 
 Executed P0-BR-002 validation and limitations are in the [implementation report](../10-reference/p0-br-002-implementation-report.md). Related: [funded rules](funded-rules.md), [current state](../11-roadmap/current-state.md).
+
+## BR003 duration policy
+
+Evaluation Duration: **Unlimited**. No maximum time limit. Keep your weekly subscription active to continue trading. Weekly billing, the Saturday/Sunday UTC renewal window, missed-renewal expiration, payment review, subscription locks and risk breaches still apply. Funded inactivity and payout rules are unchanged.
+
+[Migration 0047](../../packages/database/src/migrations/0047_unlimited_evaluation_duration.sql) creates prospective rule version 3 with null duration and links active weekly products to it. Historical version 2 retains its 30-day rule. Existing evaluation accounts, deadlines, purchased snapshots and UTC daily-risk evidence are unchanged; there is no account conversion or duration override flag. New provisioning and first settlement consume the purchased version-3 null duration directly.
+
+The platform is unlaunched. Old evaluation data may be removed only after positively verifying a disposable development/test database and its exact dependencies; mixed or shared persistent data must be preserved. See the [BR003 handoff](../10-reference/br003-implementation-report.md) for validation and cleanup evidence.

@@ -32,7 +32,7 @@ import { ReconcilePaymentsUseCase } from "../application/reconcile-payments.js";
 import { DrizzleActiveChallengeRuleResolver } from "./drizzle-active-challenge-rule-resolver.js";
 import { DrizzlePaymentPersistence } from "./drizzle-payment-persistence.js";
 
-const NOW = new Date("2026-10-17T12:00:00.000Z");
+let NOW: Date;
 const migrationsFolder = fileURLToPath(
   new URL("../../../../../../packages/database/src/migrations", import.meta.url),
 );
@@ -51,7 +51,7 @@ function invoice(orderId: string, overrides: Partial<PaymentInvoice> = {}): Paym
     currency: "USD",
     status: "new",
     checkoutLink: "https://plisio.net/invoice/txn-root",
-    expiresAt: new Date("2026-10-17T13:00:00.000Z"),
+    expiresAt: new Date(NOW.getTime() + 60 * 60_000),
     createdAt: NOW,
     cryptoAmount: "0.000250000000000000",
     cryptoCurrency: "BTC",
@@ -148,6 +148,18 @@ describe("Plisio payment persistence against PostgreSQL", () => {
       authorization: authorizeDestructiveTestDatabase(loadDatabaseToolingConfig()),
       migrationsFolder,
     });
+    // Derive the next Saturday noon from the actual migrated rule authority.
+    const active = (
+      await database.client.query<{ effective_at: Date }>(
+        "SELECT effective_at FROM challenge_model_rule_versions WHERE status='ACTIVE' AND rule_version=3",
+        [],
+      )
+    ).rows[0]!;
+    NOW = new Date(active.effective_at);
+    NOW.setUTCDate(NOW.getUTCDate() + ((6 - NOW.getUTCDay() + 7) % 7 || 7));
+    NOW.setUTCHours(12, 0, 0, 0);
+    expect(NOW.getTime()).toBeGreaterThan(active.effective_at.getTime());
+    expect(new WeeklyBillingCalendar(new FixedClock()).paymentWindowOpen(NOW)).toBe(true);
     const clock = new FixedClock();
     const creation = new CreateChallengeUseCase(
       new DrizzleChallengeLifecyclePersistence(database.client),

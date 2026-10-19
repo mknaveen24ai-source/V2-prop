@@ -360,6 +360,7 @@ describe("Challenge creation application flow", () => {
     const test = harness("ONE_STEP");
     const rules = {
       businessModel: "ONE_STEP_2026_10",
+      durationDays: null,
       phases: [{ phaseNumber: 1, profitTargetPercent: "12.00000000" }],
     };
     const result = await test.create.execute({ ...test.spec, ruleSnapshot: rules });
@@ -387,7 +388,7 @@ describe("Challenge creation application flow", () => {
       await expect(
         test.create.execute({
           ...test.spec,
-          ruleSnapshot: { businessModel: "ONE_STEP_2026_10", phases },
+          ruleSnapshot: { businessModel: "ONE_STEP_2026_10", durationDays: null, phases },
         }),
       ).rejects.toMatchObject({ code: "STATE_CONFLICT" });
       expect(test.persistence.allocateCalls).toBe(0);

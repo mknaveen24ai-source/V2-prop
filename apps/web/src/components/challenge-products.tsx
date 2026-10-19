@@ -101,7 +101,7 @@ function dayCount(value: number): string {
 }
 
 function phaseTime(product: ChallengeProduct): string {
-  return product.phaseDurationDays === null ? "Open" : dayCount(product.phaseDurationDays);
+  return product.phaseDurationDays === null ? "Unlimited" : dayCount(product.phaseDurationDays);
 }
 
 function consistencyRule(product: ChallengeProduct): string {
@@ -336,10 +336,15 @@ function ChallengeProductCard({ product }: { readonly product: ChallengeProduct 
             <dd className="numeric shrink-0 text-sm font-semibold">{consistencyRule(product)}</dd>
           </div>
           <div className="flex items-baseline justify-between gap-2">
-            <dt className="text-caption text-muted-foreground">Evaluation deadline</dt>
+            <dt className="text-caption text-muted-foreground">Evaluation Duration</dt>
             <dd className="numeric shrink-0 text-sm font-semibold">{phaseTime(product)}</dd>
           </div>
         </dl>
+        {product.phaseDurationDays === null && (
+          <p className="text-caption text-muted-foreground">
+            No maximum time limit. Keep your weekly subscription active to continue trading.
+          </p>
+        )}
 
         <Separator />
 

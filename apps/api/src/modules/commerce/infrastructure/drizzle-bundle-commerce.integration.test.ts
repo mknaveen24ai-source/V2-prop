@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { loadDatabaseToolingConfig } from "@propfirm/config/database-tooling";
+import type { JsonObject } from "@propfirm/contracts/api";
 import type { UserId } from "@propfirm/contracts/ids";
 import {
   authorizeDestructiveTestDatabase,
@@ -164,6 +165,17 @@ describe("Historical mixed bundle replay through immutable migration 0044", () =
     await expect(
       new DrizzleActiveChallengeRuleResolver(database.client).current(retiredId),
     ).rejects.toMatchObject({ code: "CHALLENGE_RULE_CONFIGURATION_INVALID" });
+    await expect(
+      new DrizzleActiveChallengeRuleResolver(database.client).current(publicCatalog[0]!.id),
+    ).rejects.toMatchObject({ code: "CHALLENGE_RULE_CONFIGURATION_INVALID" });
+    expect(
+      (
+        await database.client.query(
+          "SELECT count(*)::int AS n FROM drizzle.__drizzle_migrations",
+          [],
+        )
+      ).rows,
+    ).toEqual([{ n: 45 }]);
     const first = products.rows.find((product) => Number(product.account_size) === 10000);
     const second = products.rows.find((product) => Number(product.account_size) === 25000);
     if (first === undefined || second === undefined) throw new Error("Canonical products missing");
@@ -246,9 +258,55 @@ describe("Historical mixed bundle replay through immutable migration 0044", () =
         })),
         reservedAt: NOW,
       });
-      const rules = await new DrizzleActiveChallengeRuleResolver(database.client).current(
-        weekly.id,
-      );
+      // Materialize the historical purchased snapshot from this through-0044 catalog.
+      // Current new-sale eligibility is deliberately not used for persisted replay.
+      const historical = (
+        await database.client.query<{ rule_snapshot: JsonObject; rule_version: number }>(
+          `SELECT v.rule_version, jsonb_build_object(
+          'schemaVersion',2,'businessModel','ONE_STEP_2026_10',
+          'dailyReferenceMode','EOD_CLOSED_BALANCE','brokerTimeZone','UTC',
+          'maxDrawdownType','TRAILING_BALANCE_REFERENCE','maxDrawdownLock',false,
+          'challengeModelId',m.id,'modelRuleVersionId',v.id,'modelId',m.model_code,
+          'modelNumber',m.model_number,'modelName',m.model_name,'challengeType',m.challenge_type,
+          'stepCount',1,'ruleVersion',v.rule_version,
+          'dailyLossPercent',v.daily_loss_percent::text,'overallLossPercent',v.overall_loss_percent::text,
+          'consistencyPercent',v.consistency_percent::text,'durationDays',v.duration_days,
+          'journeyMinimumTradingDays',v.journey_minimum_trading_days,
+          'qualification',jsonb_build_object(
+            'specialRuleType',v.special_rule_type,'precisionRequiredScore',v.precision_required_score,
+            'precisionAveragePlannedRiskPercent',v.precision_average_planned_risk_percent::text,
+            'precisionMaxBestDayPercent',v.precision_max_best_day_percent::text,
+            'precisionMaxSingleDayLossPercent',v.precision_max_single_day_loss_percent::text,
+            'axisMaxCombinedPlannedRiskPercent',v.axis_max_combined_planned_risk_percent::text),
+          'permissions',jsonb_build_object(
+            'eaBotsAllowed',v.ea_bots_allowed,'scalpingAllowed',v.scalping_allowed,
+            'swingAllowed',v.swing_allowed,'overnightAllowed',v.overnight_allowed,
+            'weekendAllowed',v.weekend_allowed,'copyTradingAllowed',v.copy_trading_allowed,
+            'maximumOpenPositions',v.maximum_open_positions),
+          'news',jsonb_build_object('enabled',false,'provider',v.news_provider,'impact',v.news_impact,
+            'windowMinutes',v.news_window_minutes,'strikeLimit',v.news_strike_limit),
+          'phases',(SELECT jsonb_agg(jsonb_build_object(
+            'phaseNumber',p.phase_number,'profitTargetPercent',p.profit_target_percent::text,
+            'minimumTradingDays',p.minimum_trading_days,'requiredProfitableDays',p.required_profitable_days,
+            'requiredGreenDays',p.required_green_days,'qualifyingDayPercent',p.qualifying_day_percent::text,
+            'requiredProfitableWeeks',p.required_profitable_weeks,'qualifyingWeekPercent',p.qualifying_week_percent::text
+          ) ORDER BY p.phase_number) FROM challenge_model_phase_rules p WHERE p.rule_version_id=v.id)
+        ) AS rule_snapshot
+        FROM challenge_products product JOIN challenge_models m ON m.id=product.model_id
+        JOIN challenge_model_rule_versions v ON v.id=product.model_rule_version_id
+        WHERE product.id=$1`,
+          [weekly.id],
+        )
+      ).rows[0]!;
+      expect(historical).toMatchObject({
+        rule_version: 2,
+        rule_snapshot: { ruleVersion: 2, durationDays: 30 },
+      });
+      for (const line of lines) {
+        expect(line.product.model_rule_version_id).toBe(
+          historical.rule_snapshot["modelRuleVersionId"],
+        );
+      }
       const prepared = lines.map((line) => ({
         ...line,
         snapshot: {
@@ -262,8 +320,8 @@ describe("Historical mixed bundle replay through immutable migration 0044", () =
           challengeModelId: line.product.model_id,
           modelId: "PIPZORA_ONE_STEP",
           modelRuleVersionId: line.product.model_rule_version_id,
-          ruleSnapshot: rules.ruleSnapshot,
-          ruleSnapshotVersion: rules.ruleSnapshotVersion,
+          ruleSnapshot: historical.rule_snapshot,
+          ruleSnapshotVersion: historical.rule_version,
         },
       }));
       const quantity = lines.reduce((sum, line) => sum + line.quantity, 0);
@@ -471,6 +529,8 @@ describe("Historical mixed bundle replay through immutable migration 0044", () =
     for (const row of rules.rows)
       expect(row.rule_snapshot).toMatchObject({
         businessModel: "ONE_STEP_2026_10",
+        ruleVersion: 2,
+        durationDays: 30,
         dailyLossPercent: "2.00000000",
         overallLossPercent: "4.00000000",
         consistencyPercent: "35.00000000",

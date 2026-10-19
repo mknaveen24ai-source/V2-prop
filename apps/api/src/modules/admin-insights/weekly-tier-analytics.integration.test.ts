@@ -9,7 +9,7 @@ import {
 } from "@propfirm/database/test-utils";
 import { MockPaymentProvider } from "@propfirm/providers";
 import { WeeklyBillingCalendar } from "@propfirm/shared/time";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { RuntimeClients } from "../../platform/infrastructure/runtime-clients.js";
 import { CreateChallengeUseCase } from "../challenges/application/index.js";
 import {
@@ -93,6 +93,14 @@ describe("current weekly tier analytics against isolated PostgreSQL", () => {
   // Retain this factory-created database in the disposable task container for review.
   afterAll(async () => {
     if (db) await db.close();
+  });
+
+  beforeEach(() => {
+    // Coupon creation reads Date directly; leave asynchronous timers running normally.
+    vi.setSystemTime(clock.now());
+  });
+  afterEach(() => {
+    vi.useRealTimers();
   });
 
   async function customer() {

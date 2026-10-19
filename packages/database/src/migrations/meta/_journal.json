@@ -323,6 +323,13 @@
       "when": 1792231200000,
       "tag": "0045_legacy_catalog_purge",
       "breakpoints": true
+    },
+    {
+      "idx": 46,
+      "version": "7",
+      "when": 1792375844999,
+      "tag": "0046_initialize_user_display_counter",
+      "breakpoints": true
     }
   ]
 }

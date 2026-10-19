@@ -1,0 +1,6 @@
+flowchart LR
+ Admin[Authorized Admin operations] --> API[Admin API]
+ API --> Audit[(Durable audit evidence)]
+ Worker[Payment reconciliation Worker] -->|internal authenticated request| Reconcile[API reconciliation]
+ Reconcile --> Settlement[Settlement and fulfillment]
+ Settlement --> DB[(PostgreSQL)]

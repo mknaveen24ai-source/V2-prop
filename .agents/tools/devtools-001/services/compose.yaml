@@ -1,0 +1,103 @@
+name: pipzora-devtools-001
+services:
+  synthetic-health:
+    image: louislam/uptime-kuma@sha256:99286a05eb86191f3f1aab9b537950aa55b958e77d9f7a2385bc9332674e6e00
+    profiles: [observability]
+    entrypoint: [node, -e]
+    command:
+      [
+        "require('http').createServer((q,s)=>{s.writeHead(200,{'Content-Type':'application/json'});s.end(JSON.stringify({ok:true,synthetic:true}))}).listen(18080,'0.0.0.0')",
+      ]
+    restart: "no"
+    mem_limit: 128m
+    cpus: 0.25
+    pids_limit: 64
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    read_only: true
+    healthcheck:
+      test:
+        [
+          CMD,
+          node,
+          -e,
+          "fetch('http://127.0.0.1:18080').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))",
+        ]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+  uptime-kuma:
+    user: "1000:1000"
+    image: louislam/uptime-kuma@sha256:99286a05eb86191f3f1aab9b537950aa55b958e77d9f7a2385bc9332674e6e00
+    profiles: [observability]
+    ports: ["127.0.0.1:13001:3001"]
+    volumes: [kuma-data:/app/data]
+    environment:
+      UPTIME_KUMA_DISABLE_TELEMETRY: "1"
+    restart: "no"
+    mem_limit: 768m
+    cpus: 1
+    pids_limit: 256
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    depends_on:
+      synthetic-health:
+        condition: service_healthy
+    healthcheck:
+      test:
+        [
+          CMD,
+          node,
+          -e,
+          "fetch('http://127.0.0.1:3001').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))",
+        ]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+  umami-db:
+    image: postgres@sha256:18cfe3ef5e6815560c98237d6216d1e5119702fb0f3894c8785dd58b8bbe5d73
+    profiles: [analytics]
+    env_file: ../../../../output/devtools-001/services.env
+    volumes: [umami-db-data:/var/lib/postgresql/data]
+    restart: "no"
+    mem_limit: 512m
+    cpus: 0.5
+    pids_limit: 128
+    healthcheck:
+      test: [CMD-SHELL, 'pg_isready -U "$${POSTGRES_USER}" -d "$${POSTGRES_DB}"']
+      interval: 5s
+      timeout: 3s
+      retries: 20
+  umami:
+    image: ghcr.io/umami-software/umami@sha256:6cd9d24a836fac5c226c3c90cb25141d4560b7270b7827f393ccf09bf3f83b18
+    profiles: [analytics]
+    ports: ["127.0.0.1:13002:3000"]
+    env_file: ../../../../output/devtools-001/services.env
+    environment:
+      DISABLE_TELEMETRY: "1"
+    restart: "no"
+    mem_limit: 1024m
+    cpus: 1
+    pids_limit: 256
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    depends_on:
+      umami-db:
+        condition: service_healthy
+    healthcheck:
+      test:
+        [
+          CMD,
+          node,
+          -e,
+          "fetch('http://127.0.0.1:3000/api/heartbeat').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))",
+        ]
+      interval: 10s
+      timeout: 5s
+      retries: 18
+volumes:
+  kuma-data:
+  umami-db-data:
+networks:
+  default:
+    internal: false

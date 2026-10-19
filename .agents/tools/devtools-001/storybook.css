@@ -1,0 +1,4 @@
+@import "tailwindcss" source(none);
+@import "../../../packages/ui/src/styles/globals.css";
+@source "../../../packages/ui/src";
+@source "./*.stories.jsx";

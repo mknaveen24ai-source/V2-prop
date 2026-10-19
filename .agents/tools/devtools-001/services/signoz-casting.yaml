@@ -1,0 +1,16 @@
+# Preparation only. Not rendered, installed, or runtime verified.
+# Resource gate: 4096 MiB service budget + 3072 MiB workstation reserve.
+apiVersion: v1alpha1
+kind: Installation
+metadata:
+  name: pipzora-devtools-001-signoz
+spec:
+  deployment:
+    flavor: compose
+    mode: docker
+  signoz:
+    spec:
+      image: signoz/signoz:v0.146.0
+  mcp:
+    spec:
+      enabled: false

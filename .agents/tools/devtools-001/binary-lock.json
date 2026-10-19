@@ -1,0 +1,44 @@
+[
+  {
+    "name": "toxiproxy-server",
+    "version": "v2.13.0",
+    "url": "https://github.com/Shopify/toxiproxy/releases/download/v2.13.0/toxiproxy-server-linux-amd64",
+    "sha256": "bf529e8bb9a05cd293f45a3f1d0aa66ff9469680dcdca7e0ebeae21f1b83de89",
+    "archive": false
+  },
+  {
+    "name": "gitleaks",
+    "version": "v8.30.1",
+    "url": "https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/gitleaks_8.30.1_linux_x64.tar.gz",
+    "sha256": "551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb",
+    "archive": true
+  },
+  {
+    "name": "osv-scanner",
+    "version": "v2.7.0",
+    "url": "https://github.com/google/osv-scanner/releases/download/v2.7.0/osv-scanner_linux_amd64",
+    "sha256": "160c6253e2922e9e0a6a9771c5c4c40a4b3c6090b34a3cdd5e80c96cc2e4218b",
+    "archive": false
+  },
+  {
+    "name": "syft",
+    "version": "v1.54.1",
+    "url": "https://github.com/anchore/syft/releases/download/v1.54.1/syft_1.54.1_linux_amd64.tar.gz",
+    "sha256": "c069905b391cc4c20a5ba65ad5c10be2a7ba074f8ea6ad203e24d14e303dad47",
+    "archive": true
+  },
+  {
+    "name": "scorecard",
+    "version": "v5.6.0",
+    "url": "https://github.com/ossf/scorecard/releases/download/v5.6.0/scorecard_5.6.0_linux_amd64.tar.gz",
+    "sha256": "19bde07129450cb65a95c6e3b9f34e034341579e6f0e241546ec3ae6efb2dd9a",
+    "archive": true
+  },
+  {
+    "name": "trivy",
+    "version": "v0.76.0",
+    "url": "https://github.com/aquasecurity/trivy/releases/download/v0.76.0/trivy_0.76.0_Linux-64bit.tar.gz",
+    "sha256": "e24b1c51293c1b15e4ba8d45bbc7891ba053f90278ec2698f3562c993e145fe7",
+    "archive": true
+  }
+]

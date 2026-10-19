@@ -1,0 +1,6 @@
+flowchart LR
+ Evaluation[Evaluation account] --> Risk[Engine risk enforcement]
+ Risk -->|durable settlement or cancellation| Trigger[Completion triggers]
+ Trigger --> Worker[Challenge completion Worker]
+ Worker --> Qualification[API qualification and review]
+ Qualification -->|approved activation policy| Funded[Funded account]

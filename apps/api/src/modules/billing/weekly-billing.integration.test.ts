@@ -15,7 +15,7 @@ import {
 } from "@propfirm/database/test-utils";
 import { MockPaymentProvider, type PaymentInvoice } from "@propfirm/providers";
 import { WeeklyBillingCalendar, type Clock } from "@propfirm/shared/time";
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { CreateChallengeUseCase } from "../challenges/application/index.js";
 import {
   DrizzleChallengeLifecyclePersistence,
@@ -37,7 +37,15 @@ import { BillingReadService } from "./billing-read-service.js";
 import { InitiateBillingPayment } from "./initiate-billing-payment.js";
 
 class TestClock implements Clock {
-  instant = new Date("2026-10-17T12:00Z");
+  private currentInstant = new Date("2026-10-17T12:00Z");
+  get instant() {
+    return new Date(this.currentInstant);
+  }
+  set instant(value: Date) {
+    this.currentInstant = new Date(value);
+    // Coupon creation reads Date directly; keep it aligned without faking async timers.
+    vi.setSystemTime(this.currentInstant);
+  }
   now() {
     return new Date(this.instant);
   }
@@ -72,6 +80,7 @@ describe("weekly billing real PostgreSQL financial backend", () => {
   });
   beforeEach(async () => {
     clock = new TestClock();
+    vi.setSystemTime(clock.now());
     await setDatabaseRiskClock(db, clock.now());
     await db.client.query(
       "INSERT INTO display_id_counters(namespace,next_value,updated_at) VALUES('CHALLENGE_1S',900000,$1),('FUNDED',900000,$1) ON CONFLICT(namespace) DO NOTHING",
@@ -112,6 +121,9 @@ describe("weekly billing real PostgreSQL financial backend", () => {
         [],
       )
     ).rows[0]!.id;
+  });
+  afterEach(() => {
+    vi.useRealTimers();
   });
   async function campaign(patch: Partial<CouponWrite> = {}, approved = true) {
     const admin = randomUUID();
@@ -374,6 +386,13 @@ describe("weekly billing real PostgreSQL financial backend", () => {
     await expect(invoice(o.obligationId)).rejects.toThrow("COUPON_ZERO_CONSIDERATION_NOT_PAYABLE");
   });
   it("COUPON001 refuses unapproved full coupons, expired coupons, changed terms and retired products", async () => {
+    await expect(
+      campaign({
+        weeklyPeriodStart: "2026-10-12T00:00:00Z",
+        startsAt: "2026-10-10T00:00:00Z",
+        expiresAt: "2026-10-12T00:00:00Z",
+      }),
+    ).rejects.toThrow("COUPON_PERIOD_NOT_UPCOMING");
     await expect(campaign({}, false)).rejects.toThrow("COUPON_FREE_GRANT_APPROVAL_REQUIRED");
     const expired = await campaign({ expiresAt: "2026-10-17T01:00:00Z" });
     await expect(couponPurchase(expired.c.code_display)).rejects.toThrow("COUPON_EXPIRED");

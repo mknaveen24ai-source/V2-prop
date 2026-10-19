@@ -74,7 +74,12 @@ describe("auth token email delivery", () => {
     });
     const body = request?.body;
     if (typeof body !== "string") throw new Error("Expected a JSON email request body");
-    const payload = JSON.parse(body) as { to: string[]; text: string };
+    const payload = JSON.parse(body) as {
+      to: string[];
+      subject: string;
+      text: string;
+      html: string;
+    };
     expect(payload.to).toEqual(["recipient@example.test"]);
     const link = payload.text.match(/https:\/\/\S+/)?.[0];
     expect(link).toBeDefined();
@@ -82,6 +87,40 @@ describe("auth token email delivery", () => {
     expect(`${parsed.origin}${parsed.pathname}`).toBe(expectedUrl);
     expect(parsed.search).toBe("");
     expect(new URLSearchParams(parsed.hash.slice(1)).get("token")).toBe(secret);
+    expect(payload.html.split(`href="${link!}"`)).toHaveLength(3);
+    expect(payload.html).toContain(`>${link!}</a>`);
+    expect(payload.html).toContain(`This link expires at ${expiresAt}.`);
+    expect(payload.text).toContain(`This link expires at ${expiresAt}.`);
+    expect(payload.html).toContain(`<title>${payload.subject}</title>`);
+    expect(payload.html).not.toContain(secret);
+    expect(request?.signal).toBeInstanceOf(AbortSignal);
+  });
+
+  it("redacts template URL failures without invoking the provider or logging token material", async () => {
+    const provider = vi.fn();
+    const log = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    try {
+      await expect(
+        sendAuthEmail(
+          {
+            kind: "PASSWORD_RESET",
+            recipientEmail: "recipient@example.test",
+            secret,
+            expiresAt,
+          },
+          { ...config, traderAppOrigin: "file:///fixture" },
+          "outbox-id",
+          provider,
+        ),
+      ).rejects.toMatchObject({
+        code: "AUTH_DELIVERY_UNAVAILABLE",
+        message: "Authentication email could not be sent",
+      });
+      expect(provider).not.toHaveBeenCalled();
+      expect(log).not.toHaveBeenCalled();
+    } finally {
+      log.mockRestore();
+    }
   });
 
   it("encrypts the queued payload and rejects tampering", () => {

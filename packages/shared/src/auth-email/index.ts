@@ -1,7 +1,8 @@
 import { createCipheriv, createDecipheriv, randomBytes } from "node:crypto";
+import { renderAuthEmailTemplate, type AuthEmailKind } from "./templates.js";
 
 export interface AuthEmailMessage {
-  readonly kind: "EMAIL_VERIFICATION" | "PASSWORD_RESET" | "ADMIN_INVITATION";
+  readonly kind: AuthEmailKind;
   readonly recipientEmail: string;
   readonly secret: string;
   readonly expiresAt: string;
@@ -52,12 +53,12 @@ export async function sendAuthEmail(
   ) {
     throw new AuthEmailDeliveryError();
   }
-  const purpose = {
-    EMAIL_VERIFICATION: ["Verify your PIPZORA email", "Verify your email"],
-    PASSWORD_RESET: ["Reset your PIPZORA password", "Reset your password"],
-    ADMIN_INVITATION: ["Accept your PIPZORA Admin invitation", "Set up your Admin access"],
-  }[message.kind];
   try {
+    const template = renderAuthEmailTemplate({
+      kind: message.kind,
+      actionUrl: deliveryLink(message, config),
+      expiresAt: message.expiresAt,
+    });
     const response = await fetchImplementation("https://api.resend.com/emails", {
       method: "POST",
       headers: {
@@ -68,8 +69,9 @@ export async function sendAuthEmail(
       body: JSON.stringify({
         from: config.from,
         to: [message.recipientEmail],
-        subject: purpose[0],
-        text: `${purpose[1]} using this link: ${deliveryLink(message, config)}\n\nThis link expires at ${message.expiresAt}.`,
+        subject: template.subject,
+        text: template.text,
+        html: template.html,
       }),
       signal: AbortSignal.timeout(config.requestTimeoutMilliseconds),
     });

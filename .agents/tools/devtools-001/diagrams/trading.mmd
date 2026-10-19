@@ -1,0 +1,4 @@
+flowchart LR
+ Trader[Trader UI] --> API[Trading API]
+ API -->|EngineTradingClient| Engine[Engine]
+ Engine -->|durable executions and positions| DB[(PostgreSQL)]

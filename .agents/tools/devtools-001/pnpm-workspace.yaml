@@ -1,0 +1,4 @@
+packages: []
+allowBuilds: {}
+overrides:
+  katex: 0.18.2

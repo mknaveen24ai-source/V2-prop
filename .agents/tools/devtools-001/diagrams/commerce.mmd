@@ -1,0 +1,6 @@
+flowchart LR
+ Checkout[Checkout API] -->|create invoice| Plisio[Plisio provider adapter]
+ Plisio -->|authenticated observation| Settlement[PaymentSettlementService]
+ Settlement -->|transaction capability| Fulfill[FulfillPaidChallengeOrderUseCase]
+ Fulfill --> Provision[Challenge lifecycle persistence]
+ Provision --> DB[(PostgreSQL)]

@@ -62,8 +62,8 @@ describe("Trader, Admin and Support authentication persistence", () => {
       return "encrypted-fixture-message";
     },
   };
-  const redis = createClient({ url: "redis://localhost:6380" });
   const config = loadApiConfig();
+  const redis = createClient({ url: config.redis.url });
 
   beforeAll(async () => {
     const databaseConfig = loadDatabaseToolingConfig();
@@ -99,7 +99,7 @@ describe("Trader, Admin and Support authentication persistence", () => {
 
   async function seedDisplayCounter(): Promise<void> {
     await testDatabase.client.query(
-      "INSERT INTO display_id_counters (namespace,next_value,updated_at) VALUES ('USER',1,$1)",
+      "INSERT INTO display_id_counters (namespace,next_value,updated_at) VALUES ('USER',1,$1) ON CONFLICT (namespace) DO NOTHING",
       [NOW],
     );
   }

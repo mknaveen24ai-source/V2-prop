@@ -197,6 +197,12 @@ describe("exact unreferenced legacy seed catalog purge", () => {
         ],
       );
       const before = await inventory(db);
+      const otherCounters = (
+        await db.client.query(
+          "SELECT * FROM display_id_counters WHERE namespace<>'USER' ORDER BY namespace",
+          [],
+        )
+      ).rows;
       expect(before.counts["challenge_models"]).toBe(25);
       expect(before.counts["challenge_products"]).toBe(59);
       const protectedRows = async () =>
@@ -234,10 +240,29 @@ describe("exact unreferenced legacy seed catalog purge", () => {
       expect(deleted["challenge_products"]).toHaveLength(54);
       expect(deleted["challenge_model_rule_versions"]).toHaveLength(24);
       expect(deleted["challenge_model_phase_rules"]).toHaveLength(48);
+      // The full chain now also bootstraps USER above this preserved fixture's ID.
+      expect(
+        (
+          await db.client.query(
+            "SELECT next_value FROM display_id_counters WHERE namespace='USER'",
+            [],
+          )
+        ).rows,
+      ).toEqual([{ next_value: "987655" }]);
+      expect(
+        (
+          await db.client.query(
+            "SELECT * FROM display_id_counters WHERE namespace<>'USER' ORDER BY namespace",
+            [],
+          )
+        ).rows,
+      ).toEqual(otherCounters);
       for (const table of Object.keys(before.counts).filter(
         (name) => !catalogTables.includes(name as (typeof catalogTables)[number]),
       )) {
-        expect(after.counts[table], table).toEqual(before.counts[table]);
+        expect(after.counts[table], table).toEqual(
+          before.counts[table]! + (table === "display_id_counters" ? 1 : 0),
+        );
       }
       await evidence("populated-upgrade-inventory.json", {
         before,

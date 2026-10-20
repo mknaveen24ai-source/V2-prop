@@ -1,4 +1,3 @@
-import { execFileSync } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -227,18 +226,25 @@ describe("historical-retention-v1 real PostgreSQL lineage", () => {
     }
   }, 30_000);
 
-  it("accepts only the documented historical0030 SQL after actually executing that immutable Git revision", async () => {
+  it("accepts only the SHA256-authenticated historical0030 SQL byte variant after real execution", async () => {
     const folder = await createHistoricalMigrationFolder(migrationsFolder);
     cleanups.push(folder);
     const journal = JSON.parse(await readFile(join(folder, "meta/_journal.json"), "utf8")) as {
       entries: { idx: number; tag: string }[];
     };
     const tag = journal.entries.find(({ idx }) => idx === 30)!.tag;
-    const contents = execFileSync(
-      "git",
-      ["show", `${HISTORICAL_0030.commit}:packages/database/src/migrations/${tag}.sql`],
-      { cwd: fileURLToPath(new URL("../../../", import.meta.url)), encoding: "utf8" },
+    const canonical = await readFile(join(migrationsFolder, `${tag}.sql`));
+    expect(canonical.byteLength).toBe(4758);
+    expect(createHash("sha256").update(canonical).digest("hex")).toBe(
+      "5cb3fb4f43bbb116cd13e6fcf286b5e1cceace12c8a8a293e81fdf5bfe7924e3",
     );
+    expect(canonical.subarray(-2)).toEqual(Buffer.from(";\n"));
+    // Git-proven revision 2c8f24a differs by exactly one trailing LF byte.
+    // Authenticate both byte sequences without requiring historical Git objects.
+    const contents = Buffer.concat([canonical, Buffer.from([0x0a])]);
+    expect(contents.byteLength).toBe(4759);
+    expect(contents.subarray(-3)).toEqual(Buffer.from(";\n\n"));
+    expect(createHash("sha256").update(contents).digest("hex")).toBe(HISTORICAL_0030.sha256);
     await writeFile(join(folder, `${tag}.sql`), contents);
     const { database } = await createFixture(folder);
     try {
@@ -246,8 +252,48 @@ describe("historical-retention-v1 real PostgreSQL lineage", () => {
       expect(before[30]?.["hash"]).toBe(HISTORICAL_0030.sha256);
       await applyHistoricalRetentionMigrations({ database: database.client.db, migrationsFolder });
       expect(await history(database)).toEqual(before);
+      const corruptedFolder = await mkdtemp(join(tmpdir(), "catalog-compat-manifest-"));
+      cleanups.push(corruptedFolder);
+      await cp(migrationsFolder, corruptedFolder, { recursive: true });
+      for (const name of ["original-manifest.json", "operation-manifest.json"]) {
+        const path = join(corruptedFolder, "compatibility/historical-retention-v1", name);
+        const original = await readFile(path);
+        await writeFile(path, Buffer.concat([original, Buffer.from([0x0a])]));
+        await expect(
+          applyHistoricalRetentionMigrations({
+            database: database.client.db,
+            migrationsFolder: corruptedFolder,
+          }),
+        ).rejects.toThrow(/manifest checksum changed/);
+        expect(await history(database)).toEqual(before);
+        await writeFile(path, original);
+      }
     } finally {
       await dispose(database);
+    }
+    // Execute unrecognized whitespace variants too: neither may inherit the
+    // single authenticated historical checksum exception.
+    for (const suffix of [Buffer.from([0x0a]), Buffer.from([0x20])]) {
+      const unknownFolder = await createHistoricalMigrationFolder(migrationsFolder);
+      cleanups.push(unknownFolder);
+      const unknown = Buffer.concat([contents, suffix]);
+      await writeFile(join(unknownFolder, `${tag}.sql`), unknown);
+      const { database: unknownDatabase } = await createFixture(unknownFolder);
+      try {
+        const before = await history(unknownDatabase);
+        expect(before[30]?.["hash"]).toBe(createHash("sha256").update(unknown).digest("hex"));
+        expect(before[30]?.["hash"]).not.toBe(HISTORICAL_0030.sha256);
+        await expect(
+          applyHistoricalRetentionMigrations({
+            database: unknownDatabase.client.db,
+            migrationsFolder,
+          }),
+        ).rejects.toThrow("starting history checksum mismatch at 30");
+        expect(await history(unknownDatabase)).toEqual(before);
+        await noCompatibilityMarker(unknownDatabase);
+      } finally {
+        await dispose(unknownDatabase);
+      }
     }
   }, 30_000);
 

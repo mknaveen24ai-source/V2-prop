@@ -19,3 +19,9 @@ export type {
 } from "./isolated-test-database.js";
 export { createHistoricalNewsTestDatabase } from "./historical-news-database.js";
 export { seedManualNewsAdmin, publishManualNewsFixture } from "./manual-news-fixture.js";
+export {
+  createHistoricalMigrationFolder,
+  seedHistoricalCatalogFixture,
+  protectedHistoricalEvidence,
+  historicalProtectedTables,
+} from "./local-catalog-compatibility-fixture.js";

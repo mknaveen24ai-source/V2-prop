@@ -5,12 +5,64 @@
 @source "../../../../packages/ui/src";
 
 :root {
+  --trader-dark-canvas: #050608;
+  --trader-dark-shell: #0a0c0f;
+  --trader-dark-panel: #111418;
+  --trader-dark-elevated: #171b20;
+  --trader-dark-border: #232830;
+  --trader-accent: #16a34a;
+  --trader-accent-hover: #22c55e;
+  --trader-accent-deep: #15803d;
+  --trader-accent-soft: #86efac;
+  --trader-text-primary: #f5f7fa;
+  --trader-text-secondary: #b5bdc8;
+  --trader-text-muted: #7c8796;
   --landing-grid-line: color-mix(in srgb, var(--border) 58%, transparent);
   --landing-metal-wash: color-mix(in srgb, var(--metallic) 9%, transparent);
   --dashboard-rule: color-mix(in srgb, var(--metallic) 14%, transparent);
   --commerce-rule: color-mix(in srgb, var(--metallic) 12%, transparent);
   --account-rule: color-mix(in srgb, var(--metallic) 14%, transparent);
   --terminal-rule: color-mix(in srgb, var(--metallic) 12%, transparent);
+}
+
+/* Authenticated trader palette. The document scope also reaches Radix portals and charts. */
+html[data-theme="dark"][data-pipzora-theme-scope="trader"] {
+  --background: var(--trader-dark-canvas);
+  --background-secondary: var(--trader-dark-shell);
+  --surface: var(--trader-dark-panel);
+  --surface-elevated: var(--trader-dark-elevated);
+  --foreground: var(--trader-text-primary);
+  --foreground-secondary: var(--trader-text-secondary);
+  --card: var(--trader-dark-panel);
+  --card-foreground: var(--trader-text-primary);
+  --popover: var(--trader-dark-elevated);
+  --popover-foreground: var(--trader-text-primary);
+  --primary: var(--trader-accent);
+  --primary-hover: var(--trader-accent-hover);
+  --primary-foreground: var(--trader-dark-canvas);
+  --secondary: var(--trader-dark-elevated);
+  --secondary-foreground: var(--trader-text-primary);
+  --muted: var(--trader-dark-shell);
+  --muted-foreground: var(--trader-text-muted);
+  --accent: var(--trader-dark-elevated);
+  --accent-foreground: var(--trader-text-primary);
+  --brand: var(--trader-accent);
+  --border: var(--trader-dark-border);
+  --border-strong: var(--trader-dark-border);
+  --input: var(--trader-dark-shell);
+  --ring: var(--trader-accent-soft);
+  --metallic: var(--trader-text-muted);
+  --mint: var(--trader-accent-soft);
+}
+
+html[data-theme="dark"][data-pipzora-theme-scope="trader"] [data-slot="sheet-content"] {
+  background: var(--surface-elevated);
+}
+
+html[data-theme="dark"][data-pipzora-theme-scope="trader"]
+  [data-slot="button"][data-variant="default"]:active:not(:disabled) {
+  background: var(--trader-accent-deep);
+  color: var(--trader-text-primary);
 }
 
 @layer components {

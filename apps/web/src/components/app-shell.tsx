@@ -13,7 +13,7 @@ import {
   TrophyIcon,
   WalletCardsIcon,
 } from "lucide-react";
-import { useEffect, useRef, type ComponentType, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, type ComponentType, type ReactNode } from "react";
 import { Link, useLocation } from "react-router-dom";
 import { Badge } from "@propfirm/ui/components/badge";
 import { Button } from "@propfirm/ui/components/button";
@@ -198,6 +198,21 @@ export function AppShell({
   const { pathname } = useLocation();
   const mainContent = useRef<HTMLElement>(null);
 
+  useLayoutEffect(() => {
+    const root = document.documentElement;
+    const previousScope = root.dataset["pipzoraThemeScope"];
+    root.dataset["pipzoraThemeScope"] = "trader";
+
+    return () => {
+      if (root.dataset["pipzoraThemeScope"] !== "trader") return;
+      if (previousScope === undefined) {
+        delete root.dataset["pipzoraThemeScope"];
+      } else {
+        root.dataset["pipzoraThemeScope"] = previousScope;
+      }
+    };
+  }, []);
+
   useEffect(() => {
     mainContent.current?.focus({ preventScroll: true });
   }, [pathname]);
@@ -213,7 +228,7 @@ export function AppShell({
 
       <aside
         aria-label="Trader workspace"
-        className="fixed inset-y-0 left-0 hidden w-64 border-r border-border bg-background lg:flex lg:flex-col"
+        className="fixed inset-y-0 left-0 hidden w-64 border-r border-border bg-background dark:bg-background-secondary lg:flex lg:flex-col"
       >
         <div className="flex h-16 items-center px-5">
           <Brand />
@@ -238,7 +253,7 @@ export function AppShell({
       </aside>
 
       <div className="lg:pl-64">
-        <header className="sticky top-0 z-30 flex min-h-16 flex-wrap items-center justify-between gap-3 border-b border-border bg-background px-4 py-2 sm:flex-nowrap sm:px-6 lg:px-8">
+        <header className="sticky top-0 z-30 flex min-h-16 flex-wrap items-center justify-between gap-3 border-b border-border bg-background px-4 py-2 dark:bg-background-secondary sm:flex-nowrap sm:px-6 lg:px-8">
           <div className="flex min-w-0 items-center gap-2 lg:hidden">
             <Sheet>
               <SheetTrigger asChild>

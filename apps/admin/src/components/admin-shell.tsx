@@ -67,17 +67,14 @@ function Navigation({ onSelect }: { onSelect?: () => void }) {
       {items.map(({ label, path, icon: Icon }) => (
         <div key={path}>
           {path === "/" ||
-          path === "/products" ||
           path === "/challenge-reviews" ||
           path === "/system-health" ? (
             <p className="workspace-nav-label">
               {path === "/"
                 ? "Workspace"
-                : path === "/products"
-                  ? "Commerce & insights"
-                  : path === "/challenge-reviews"
-                    ? "Reviews & funding"
-                    : "Administration"}
+                : path === "/challenge-reviews"
+                  ? "Reviews & funding"
+                  : "Administration"}
             </p>
           ) : null}
           <NavLink

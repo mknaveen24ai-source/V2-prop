@@ -103,10 +103,12 @@ describe("static public contracts", () => {
     };
     expect(Object.keys(manifest.dependencies).sort()).toEqual([
       "@propfirm/ui",
+      "gsap",
       "lucide-react",
       "react",
       "react-dom",
       "react-router-dom",
+      "three",
     ]);
     const config = readFileSync(resolve(app, "vite.config.ts"), "utf8");
     expect(config).toContain("envDir: false");

@@ -53,6 +53,22 @@ describe("admin foundation", () => {
 });
 
 describe("admin authentication", () => {
+  it("enters the guarded app directly after an authenticated local password login", async () => {
+    const { calls } = installFetch((url) =>
+      url.pathname.endsWith("/auth/login")
+        ? ok({ twoFactorRequired: false, authenticated: true })
+        : defaultHandler(url),
+    );
+    open("/login");
+    fireEvent.change(screen.getByLabelText("Email"), { target: { value: "admin@example.com" } });
+    fireEvent.change(screen.getByLabelText("Password"), { target: { value: "valid" } });
+    fireEvent.click(screen.getByRole("button", { name: "Continue" }));
+    expect(await screen.findByRole("heading", { name: "Admin dashboard" })).toBeInTheDocument();
+    expect(screen.queryByLabelText("Six-digit authenticator code")).not.toBeInTheDocument();
+    expect(calls.some((call) => call.url.pathname.endsWith("/auth/verify-2fa"))).toBe(false);
+    expect(calls.some((call) => call.url.pathname.endsWith("/auth/sessions"))).toBe(true);
+  });
+
   it("shows an invalid login error and clears the password", async () => {
     installFetch((url) =>
       url.pathname.endsWith("/auth/login")

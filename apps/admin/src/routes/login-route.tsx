@@ -34,6 +34,10 @@ export function LoginRoute() {
     setPassword("");
     try {
       const result = await login(email.trim(), submittedPassword);
+      if (!result.twoFactorRequired) {
+        void navigate("/", { replace: true });
+        return;
+      }
       setExpiresAt(result.challengeExpiresAt);
       setStage("factor");
     } catch (failure) {

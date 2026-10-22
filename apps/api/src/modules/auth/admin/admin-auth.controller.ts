@@ -90,6 +90,11 @@ export class AdminAuthController {
   ) {
     await this.auth.rateLimit("login", request.ip ?? "unknown", input.email.toLowerCase());
     const challenge = await this.auth.login(input);
+    if (challenge.adminId === this.config.auth.admin.localPasswordOnlyAdminId) {
+      const session = await this.auth.completeLocalPasswordLogin(challenge.preauthCredential);
+      this.setSession(response, session);
+      return envelope(request, { twoFactorRequired: false, authenticated: true });
+    }
     response.cookie(
       AUTH_COOKIES.ADMIN.preauth,
       challenge.preauthCredential,

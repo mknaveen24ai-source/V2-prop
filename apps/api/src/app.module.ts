@@ -19,6 +19,7 @@ import { AdminGovernanceModule } from "./modules/admin-governance/admin-governan
 import { CompetitionModule } from "./modules/competitions/competition.module.js";
 import { AdminSystemHealthModule } from "./modules/admin-system-health/admin-system-health.module.js";
 import { AccountOperationsModule } from "./modules/account-operations/account-operations.module.js";
+import { RiskHoldsModule } from "./modules/risk-holds/risk-holds.module.js";
 import { HealthModule } from "./modules/health/health.module.js";
 
 @Module({
@@ -40,6 +41,7 @@ import { HealthModule } from "./modules/health/health.module.js";
     CompetitionModule,
     AdminSystemHealthModule,
     AccountOperationsModule,
+    RiskHoldsModule,
     HealthModule,
   ],
   providers: [{ provide: APP_FILTER, useClass: ApiErrorFilter }],

@@ -1,5 +1,5 @@
 import { randomUUID, createHash } from "node:crypto";
-import { copyFile, mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
+import { cp, copyFile, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { withTransaction } from "../transactions/index.js";
@@ -21,6 +21,25 @@ export async function createHistoricalMigrationFolder(migrationsFolder: string):
       copyFile(join(migrationsFolder, `${tag}.sql`), join(folder, `${tag}.sql`)),
     ),
   );
+  return folder;
+}
+
+/** The reviewed historical-retention-v1 lineage plans exactly originals 0000-0047. Later
+ * originals (0048+) have no reviewed compatibility operation, so its runner refuses them by
+ * design; v1 behavior is exercised against this byte-identical 48-entry folder instead. */
+export async function createHistoricalRetentionV1Folder(migrationsFolder: string): Promise<string> {
+  const folder = await mkdtemp(join(tmpdir(), "catalog-compat-v1-"));
+  await cp(migrationsFolder, folder, { recursive: true });
+  const journal = JSON.parse(
+    await readFile(join(migrationsFolder, "meta/_journal.json"), "utf8"),
+  ) as { entries: { idx: number; tag: string }[] };
+  for (const { tag } of journal.entries.filter(({ idx }) => idx >= 48)) {
+    await rm(join(folder, `${tag}.sql`));
+    await rm(join(folder, "meta", `${tag.slice(0, 4)}_snapshot.json`), { force: true });
+  }
+  journal.entries = journal.entries.filter(({ idx }) => idx < 48);
+  // The original drizzle-kit serialization, so the v1 manifest's journal checksum still holds.
+  await writeFile(join(folder, "meta/_journal.json"), JSON.stringify(journal, null, 2) + "\n");
   return folder;
 }
 

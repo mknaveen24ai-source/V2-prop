@@ -7,3 +7,7 @@ export {
   claimChallengeTerminalBreachInTransaction,
   type TransactionalChallengeTerminalBreachInput,
 } from "./drizzle-challenge-risk-persistence.js";
+export {
+  PostgresRiskObligationPersistence,
+  RISK_OBLIGATION_SCOPE,
+} from "./postgres-risk-obligation-persistence.js";

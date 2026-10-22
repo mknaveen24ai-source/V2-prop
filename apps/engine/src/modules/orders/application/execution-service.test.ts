@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { Clock } from "@propfirm/shared/time";
 import { TradableQuoteUnavailableError } from "../../market-data/index.js";
+import { EngineRuntimeUnavailableError } from "../../runtime/application/index.js";
 import { createHydratedAccountFixture } from "../../runtime/domain/engine-hot-state.fixture.js";
 import {
   EngineHotState,
@@ -183,6 +184,7 @@ function harness(
     includeUnrelatedAccount?: boolean;
     newsRestricted?: boolean;
     purpose?: HydratedTradingAccount["purpose"];
+    riskUnavailable?: boolean;
   } = {},
 ) {
   const events: string[] = [];
@@ -229,6 +231,13 @@ function harness(
     synchronizeMarketDataRequirements() {
       events.push("synchronize");
       synchronizeCalls += 1;
+    },
+    assertAccountReadyForNewExposure(accountId: string) {
+      if (options.riskUnavailable === true)
+        throw new EngineRuntimeUnavailableError(
+          `Risk evidence unavailable for ${accountId}`,
+          "ACCOUNT_RISK_UNAVAILABLE",
+        );
     },
   };
   const persistence = new MemoryExecutionPersistence(events, order.side);
@@ -626,6 +635,17 @@ describe("MARKET execution application service", () => {
       expect(inactive.quoteChecks).toEqual([]);
       expect(inactive.persistence.inputs).toEqual([]);
     }
+  });
+
+  it("refuses a fill before quote, policy or persistence while account risk is unavailable", async () => {
+    const test = harness({ riskUnavailable: true });
+    await expectCode(
+      test.service.execute({ accountId: "account-1", orderId: test.order.id }),
+      "ENGINE_UNAVAILABLE",
+    );
+    expect(test.quoteChecks).toEqual([]);
+    expect(test.persistence.inputs).toEqual([]);
+    expect(test.hotState.getAcceptedOrder(test.order.id)).toBeDefined();
   });
 
   it("normalizes unknown failures without leaking mutation", async () => {

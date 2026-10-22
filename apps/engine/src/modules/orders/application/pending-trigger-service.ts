@@ -101,6 +101,11 @@ export class PendingTriggerService {
           if (hotState === null || current === undefined) return "NO_LONGER_PENDING";
           if (account.status !== "ACTIVE") return "NOT_READY";
           if (!Number.isFinite(occurredAt.getTime())) return "NOT_READY";
+          // Activation leads to exposure; it waits for this account's complete risk evidence.
+          this.dependencies.runtime.assertAccountReadyForNewExposure?.(
+            current.tradingAccountId,
+            current.symbol,
+          );
           try {
             if (account.purpose !== "CHALLENGE")
               await this.dependencies.newsWindow?.enforce({

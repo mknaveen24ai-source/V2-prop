@@ -513,10 +513,8 @@ describe("opening execution persistence against PostgreSQL", () => {
 
     executionRecovery.start();
     try {
-      await expect(runtime.start()).resolves.toMatchObject({
-        phase: "WAITING_FOR_MARKET_DATA",
-        ready: false,
-      });
+      // Shared authority is ready before quotes; the LIMIT waits for its own genuine quote.
+      await expect(runtime.start()).resolves.toMatchObject({ phase: "READY", ready: true });
       await emit("1.0002", "1.0003");
       await expect.poll(() => runtime.status().ready).toBe(true);
       expect(runtime.hotState?.getPendingOrder(orderId)).toMatchObject({

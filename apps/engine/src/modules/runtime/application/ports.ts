@@ -21,6 +21,14 @@ export interface EngineMarketDataPort {
   updateRequiredSymbols(requiredCanonicalSymbols: readonly string[]): void;
   isReady(): boolean;
   isReadyForAcceptedTick?(capability: unknown): boolean;
+  /** Typed per-symbol executable availability; null when a genuine current quote is usable. */
+  symbolAvailability?(symbol: string): string | null;
+  /** Executable availability across configured and required symbols, for readiness reports. */
+  availability?(): Readonly<{
+    configuredSymbols: number;
+    executableSymbols: number;
+    unavailableRequiredSymbols: readonly string[];
+  }>;
   reconcile(): boolean;
   onStateChange(handler: () => void): () => void;
   stopAccepting(): void;

@@ -15,12 +15,15 @@ import {
   authorizeDestructiveTestDatabase,
   createIsolatedTestDatabase,
   createHistoricalMigrationFolder,
+  createHistoricalRetentionV1Folder,
   seedHistoricalCatalogFixture,
   protectedHistoricalEvidence,
   type IsolatedTestDatabase,
 } from "./test-utils/index.js";
 
-const migrationsFolder = fileURLToPath(new URL("./migrations", import.meta.url));
+const currentMigrationsFolder = fileURLToPath(new URL("./migrations", import.meta.url));
+// The reviewed v1 lineage covers originals 0000-0047; see createHistoricalRetentionV1Folder.
+let migrationsFolder: string;
 let prefixFolder: string;
 const cleanups: string[] = [];
 
@@ -92,9 +95,11 @@ async function noCompatibilityMarker(database: IsolatedTestDatabase) {
 }
 
 beforeAll(async () => {
+  migrationsFolder = await createHistoricalRetentionV1Folder(currentMigrationsFolder);
   prefixFolder = await createHistoricalMigrationFolder(migrationsFolder);
 }, 30_000);
 afterAll(async () => {
+  if (migrationsFolder) await rm(migrationsFolder, { recursive: true, force: true });
   if (prefixFolder) await rm(prefixFolder, { recursive: true, force: true });
   for (const folder of cleanups) await rm(folder, { recursive: true, force: true });
 });
@@ -490,6 +495,33 @@ describe("historical-retention-v1 real PostgreSQL lineage", () => {
           )
         ).rows,
       ).toEqual([{ present: null }]);
+    } finally {
+      await dispose(database);
+    }
+  }, 30_000);
+
+  it("refuses migration 0048 on a compatibility lineage until a reviewed plan exists", async () => {
+    const { database } = await createFixture();
+    try {
+      await applyHistoricalRetentionMigrations({ database: database.client.db, migrationsFolder });
+      const before = await protectedHistoricalEvidence(database);
+      await expect(
+        applyHistoricalRetentionMigrations({
+          database: database.client.db,
+          migrationsFolder: currentMigrationsFolder,
+        }),
+      ).rejects.toThrow(/future migrations require an explicit compatibility plan/);
+      await expect(
+        applyMigrations({
+          database: database.client.db,
+          migrationsFolder: currentMigrationsFolder,
+        }),
+      ).rejects.toThrow(/future migrations require an explicit compatibility plan/);
+      expect(
+        (await database.client.query("SELECT to_regclass('account_risk_holds') AS present", []))
+          .rows,
+      ).toEqual([{ present: null }]);
+      expect(await protectedHistoricalEvidence(database)).toEqual(before);
     } finally {
       await dispose(database);
     }

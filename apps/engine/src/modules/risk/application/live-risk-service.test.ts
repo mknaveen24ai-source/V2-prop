@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { describe, expect, it, vi } from "vitest";
+import { TradableQuoteUnavailableError } from "../../market-data/application/engine-market-data.js";
 import type { AcceptedQuote } from "../../market-data/domain/index.js";
 import { AccountCommandSerializer } from "../../runtime/application/index.js";
 import { EngineRuntimeUnavailableError } from "../../runtime/application/index.js";
@@ -14,8 +15,16 @@ import type {
   ClaimChallengeTerminalBreachResult,
   LiveRiskRuntimePort,
   FundedStaticBreachPort,
+  AccountRiskHoldPort,
+  PendingLateClaim,
+  RiskBreachCandidate,
 } from "./ports.js";
-import { DailyRiskRecoveryRequiredError, LiveRiskService } from "./live-risk-service.js";
+import {
+  DailyRiskRecoveryRequiredError,
+  LiveRiskService,
+  RiskEvidencePersistenceError,
+} from "./live-risk-service.js";
+import { InMemoryRiskObligations } from "./risk-obligation.fixture.js";
 
 const NOW = new Date("2026-09-07T12:00:00.000Z");
 
@@ -32,6 +41,26 @@ function quote(symbol: string, bid: string, ask = bid): AcceptedQuote {
     normalizedSequence: 1n,
     qualityFlags: Object.freeze([]),
   });
+}
+
+/** Mirrors `EngineMarketData` quote authority: only an OPEN, safe-spread current quote prices risk. */
+function quoteAuthority(currentQuotes: ReadonlyMap<string, AcceptedQuote>) {
+  const executable = (value: AcceptedQuote): AcceptedQuote => {
+    if (value.marketState !== undefined && value.marketState !== "OPEN")
+      throw new TradableQuoteUnavailableError(value.symbol, "MARKET_CLOSED");
+    if (value.qualityFlags.includes("ABNORMAL_SPREAD"))
+      throw new TradableQuoteUnavailableError(value.symbol, "UNSAFE_SPREAD");
+    return value;
+  };
+  return {
+    requireTradableQuote: (symbol: string) => {
+      const value = currentQuotes.get(symbol);
+      if (value === undefined)
+        throw new TradableQuoteUnavailableError(symbol, "CURRENT_FEED_QUOTE_MISSING");
+      return executable(value);
+    },
+    requireTradableAcceptedQuote: executable,
+  };
 }
 
 function account(id: string, symbol = "EURUSD"): HydratedTradingAccount {
@@ -74,6 +103,27 @@ class SerializedRuntimeStub implements LiveRiskRuntimePort {
   }
 
   executeAccountCommand<Result>(
+    accountId: string,
+    operation: (account: HydratedTradingAccount) => Promise<Result>,
+  ): Promise<Result> {
+    return this.#serializer.run(accountId, () =>
+      operation(this.hotState.requireAccount(accountId)),
+    );
+  }
+
+  executeRiskClaimAccountCommand<Result>(
+    accountId: string,
+    operation: (account: HydratedTradingAccount) => Promise<Result>,
+  ): Promise<Result> {
+    if (!this.available) {
+      return Promise.reject(new EngineRuntimeUnavailableError("temporarily unavailable"));
+    }
+    return this.#serializer.run(accountId, () =>
+      operation(this.hotState.requireAccount(accountId)),
+    );
+  }
+
+  executeRiskObservationAccountCommand<Result>(
     accountId: string,
     operation: (account: HydratedTradingAccount) => Promise<Result>,
   ): Promise<Result> {
@@ -155,13 +205,15 @@ class DailyRolloverStub {
 function harness(
   accounts: readonly HydratedTradingAccount[],
   concurrency = 4,
-  maximumDeferredEvaluations?: number,
+  maximumPendingRiskObligations?: number,
   fundedBreachClaim?: FundedStaticBreachPort,
 ) {
   const hotState = new EngineHotState({ accounts, hydratedAt: NOW });
   const runtime = new SerializedRuntimeStub(hotState);
   const breachClaim = new BreachClaimStub();
   const dailyRollover = new DailyRolloverStub();
+  const obligations = new InMemoryRiskObligations();
+  const diagnostics: Readonly<Record<string, string>>[] = [];
   const brokerCalendar = { currentDay: "2026-09-02" };
   const currentQuotes = new Map<string, AcceptedQuote>([
     ["EURUSD", quote("EURUSD", "1.1", "1.1001")],
@@ -175,18 +227,24 @@ function harness(
     dailyRollover,
     brokerCalendar: { brokerTradingDay: () => brokerCalendar.currentDay },
     concurrency,
-    ...(maximumDeferredEvaluations === undefined ? {} : { maximumDeferredEvaluations }),
+    obligations,
+    onDiagnostic: (event) => diagnostics.push(event),
+    ...(maximumPendingRiskObligations === undefined ? {} : { maximumPendingRiskObligations }),
     clock: { now: () => new Date(NOW) },
     createId: randomUUID,
-    marketData: {
-      requireTradableQuote: (symbol) => {
-        const value = currentQuotes.get(symbol);
-        if (value === undefined) throw new Error(`missing ${symbol}`);
-        return value;
-      },
-    },
+    marketData: quoteAuthority(currentQuotes),
   });
-  return { breachClaim, brokerCalendar, currentQuotes, dailyRollover, hotState, runtime, service };
+  return {
+    breachClaim,
+    brokerCalendar,
+    currentQuotes,
+    dailyRollover,
+    diagnostics,
+    hotState,
+    obligations,
+    runtime,
+    service,
+  };
 }
 
 describe("LiveRiskService", () => {
@@ -296,17 +354,32 @@ describe("LiveRiskService", () => {
     expect(test.hotState.requireAccount("account-2").equitySnapshot).toBe("100125");
   });
 
-  it("fails closed without an update when a required conversion quote is missing", async () => {
-    const test = harness([account("account-1", "EURGBP")]);
+  it("contains a missing conversion quote to its account without fabricating equity", async () => {
+    const test = harness([account("account-1", "EURGBP"), account("account-2", "EURUSD")]);
     test.currentQuotes.delete("GBPUSD");
 
-    await expect(test.service.onAcceptedTick(quote("EURGBP", "1.1", "1.1001"), {})).rejects.toThrow(
-      "Authoritative quote is unavailable for GBPUSD",
-    );
+    await expect(
+      test.service.onAcceptedTick(quote("EURGBP", "1.1", "1.1001"), {}),
+    ).resolves.toMatchObject({ affectedAccounts: 1, evaluatedAccounts: 0, updates: [] });
     expect(test.hotState.requireAccount("account-1")).toMatchObject({
       equitySnapshot: "100125",
+      riskAvailability: "UNAVAILABLE",
       riskAsOf: "2026-09-07T12:00:00.000Z",
     });
+    expect(test.service.newExposureRestriction("account-1")).toBe("ACCOUNT_RISK_UNAVAILABLE");
+    expect(test.service.newExposureRestriction("account-2")).toBeNull();
+    // The unrelated account keeps receiving complete evaluations.
+    await expect(
+      test.service.onAcceptedTick(quote("EURUSD", "1.11", "1.12"), {}),
+    ).resolves.toMatchObject({ evaluatedAccounts: 1 });
+
+    test.currentQuotes.set("GBPUSD", quote("GBPUSD", "1.25", "1.26"));
+    await expect(
+      test.service.onAcceptedTick(quote("GBPUSD", "1.25", "1.26"), {}),
+    ).resolves.toMatchObject({ evaluatedAccounts: 1 });
+    expect(test.hotState.requireAccount("account-1").riskAvailability).toBe("AVAILABLE");
+    expect(test.service.newExposureRestriction("account-1")).toBeNull();
+    expect(test.breachClaim.inputs).toEqual([]);
   });
 
   it("bounds account fanout concurrency without dropping affected accounts", async () => {
@@ -334,34 +407,73 @@ describe("LiveRiskService", () => {
     expect(test.breachClaim.inputs).toEqual([]);
   });
 
-  it("retains temporarily unavailable evaluations and later catches a transient breach", async () => {
+  it("retains a complete transient breach while unavailable and claims it once after recovery", async () => {
     const test = harness([account("account-1")]);
     test.runtime.available = false;
 
     await expect(
       test.service.onAcceptedTick(quote("EURUSD", "1.04", "1.041"), {}),
     ).resolves.toMatchObject({ affectedAccounts: 1, evaluatedAccounts: 0 });
-    expect(test.service.deferredEvaluationCount).toBe(1);
+    expect(test.service.pendingRiskObligationCount).toBe(1);
+    expect(test.service.pendingBreachClaim("account-1")).toBe(true);
     expect(test.breachClaim.inputs).toEqual([]);
+    expect(test.obligations.statuses()).toEqual(["IN_PROGRESS"]);
+    expect([...test.obligations.records.values()][0]?.candidate).toMatchObject({
+      key: "account-1:2",
+      accountVersion: "2",
+      unavailableReason: "RUNTIME_NOT_READY",
+      snapshot: { equity: "94100" },
+      quotes: [{ symbol: "EURUSD", bid: "1.04", feedInstanceId: "feed-1" }],
+    });
+    // Observation never mutates hot state.
+    expect(test.hotState.requireAccount("account-1").equitySnapshot).toBe("100125");
 
     test.runtime.available = true;
+    // The healthy recovery quote cannot erase the earlier complete adverse observation.
     const recovered = await test.service.onAcceptedTick(quote("EURUSD", "1.1", "1.101"), {});
 
-    expect(recovered).toMatchObject({ affectedAccounts: 1, evaluatedAccounts: 2 });
+    expect(recovered).toMatchObject({ affectedAccounts: 1, evaluatedAccounts: 1 });
     expect(recovered.updates[0]?.breach).toBeDefined();
     expect(test.breachClaim.inputs).toHaveLength(1);
-    expect(test.service.deferredEvaluationCount).toBe(0);
+    expect(test.breachClaim.inputs[0]).toMatchObject({
+      lifecycleVersion: 2n,
+      evidence: { observedEquity: "94100", previousEquity: "100125" },
+    });
+    expect(test.service.pendingRiskObligationCount).toBe(0);
+    expect(test.obligations.statuses()).toEqual(["COMPLETED"]);
     expect(test.hotState.requireAccount("account-1").status).toBe("BREACH_PROCESSING");
   });
 
-  it("fails closed instead of growing the deferred evaluation queue without bound", async () => {
+  it("keeps unavailable risk work bounded per account and contains capacity without throwing", async () => {
     const test = harness([account("account-1"), account("account-2")], 2, 1);
     test.runtime.available = false;
 
-    await expect(test.service.onAcceptedTick(quote("EURUSD", "1.1", "1.101"), {})).rejects.toThrow(
-      "Deferred live-risk evaluation capacity was exhausted",
-    );
-    expect(test.service.deferredEvaluationCount).toBe(1);
+    for (let tick = 0; tick < 50; tick += 1) {
+      await expect(
+        test.service.onAcceptedTick(
+          {
+            ...quote("EURUSD", tick % 2 ? "1.1" : "1.04", "1.101"),
+            normalizedSequence: BigInt(tick),
+          },
+          {},
+        ),
+      ).resolves.toMatchObject({ affectedAccounts: 2, evaluatedAccounts: 0 });
+    }
+    // One candidate per account epoch, regardless of 50 ticks.
+    expect(test.service.pendingRiskObligationCount).toBe(2);
+    expect(test.obligations.captures).toHaveLength(2);
+    expect(test.service.statistics()).toMatchObject({
+      pendingBreachClaims: 2,
+      capacityPressure: true,
+      // Later ticks attempt the claim (refused while unavailable); nothing is re-queued.
+      observations: 2,
+    });
+    expect(test.diagnostics).toContainEqual({
+      event: "RISK_OBLIGATION_CAPACITY_PRESSURE",
+      pending: "2",
+      maximum: "1",
+    });
+    expect(test.service.newExposureRestriction("account-3")).toBe("ACCOUNT_RISK_UNAVAILABLE");
   });
 
   it("[broker-day fix] performs no rollover persistence call while the broker trading day already matches", async () => {
@@ -645,5 +757,367 @@ describe("LiveRiskService", () => {
       );
       expect(persistence.claim).not.toHaveBeenCalled();
     });
+  });
+});
+
+describe("LiveRiskService epoch-bound breach obligations (PV-BUG-003)", () => {
+  const ADVERSE = quote("EURUSD", "1.04", "1.041");
+  const HEALTHY = quote("EURUSD", "1.1", "1.101");
+
+  it("supersedes a candidate whose account version changed before the claim", async () => {
+    const test = harness([account("account-1")]);
+    test.runtime.available = false;
+    await test.service.onAcceptedTick(ADVERSE, {});
+    // A durable settlement reconciled into hot state changes the account epoch.
+    test.hotState.updateAccountSettledBalance("account-1", "100200", "200");
+
+    test.runtime.available = true;
+    const result = await test.service.onAcceptedTick(HEALTHY, {});
+
+    expect(test.breachClaim.inputs).toEqual([]);
+    expect(result.updates[0]?.breach).toBeUndefined();
+    expect(test.obligations.statuses()).toEqual(["FAILED_FINAL"]);
+    expect(test.service.pendingBreachClaim("account-1")).toBe(false);
+    expect(test.service.newExposureRestriction("account-1")).toBe("ACCOUNT_RISK_UNAVAILABLE");
+    expect(test.diagnostics).toContainEqual({
+      event: "RISK_BREACH_CANDIDATE_SUPERSEDED",
+      tradingAccountId: "account-1",
+      candidateKey: "account-1:2",
+    });
+    expect(test.hotState.requireAccount("account-1").status).toBe("ACTIVE");
+  });
+
+  it("supersedes a candidate when the position set changed at the same account version", async () => {
+    const test = harness([account("account-1")]);
+    test.runtime.available = false;
+    await test.service.onAcceptedTick(ADVERSE, {});
+    const position = test.hotState.requireAccount("account-1").positions[0]!;
+    test.hotState.updatePosition({ ...position, openVolume: "0.5", version: 1n });
+
+    test.runtime.available = true;
+    await test.service.onAcceptedTick(HEALTHY, {});
+
+    expect(test.breachClaim.inputs).toEqual([]);
+    expect(test.obligations.statuses()).toEqual(["FAILED_FINAL"]);
+  });
+
+  it("never judges a new broker day's quote against the previous day's floor", async () => {
+    const base = account("account-1");
+    const test = harness([
+      { ...base, dailyRiskState: { ...base.dailyRiskState!, brokerTradingDay: "2026-09-06" } },
+    ]);
+    test.runtime.available = false;
+
+    await test.service.onAcceptedTick(ADVERSE, {});
+
+    expect(test.service.pendingRiskObligationCount).toBe(0);
+    expect(test.obligations.captures).toEqual([]);
+  });
+
+  it("records no numeric candidate when a dependency quote is missing during observation", async () => {
+    const test = harness([account("account-1", "EURGBP")]);
+    test.currentQuotes.delete("GBPUSD");
+    test.runtime.available = false;
+
+    await test.service.onAcceptedTick(quote("EURGBP", "0.5", "0.5001"), {});
+
+    expect(test.obligations.captures).toEqual([]);
+    expect(test.service.newExposureRestriction("account-1")).toBe("ACCOUNT_RISK_UNAVAILABLE");
+    expect(test.hotState.requireAccount("account-1").riskAvailability).toBe("UNAVAILABLE");
+  });
+
+  it("restores a durable candidate after restart and claims it exactly once", async () => {
+    const first = harness([account("account-1")]);
+    first.runtime.available = false;
+    await first.service.onAcceptedTick(ADVERSE, {});
+    expect(first.obligations.statuses()).toEqual(["IN_PROGRESS"]);
+
+    const restarted = new LiveRiskService({
+      runtime: first.runtime,
+      breachClaim: first.breachClaim,
+      dailyRollover: first.dailyRollover,
+      brokerCalendar: { brokerTradingDay: () => "2026-09-07" },
+      clock: { now: () => new Date(NOW) },
+      createId: randomUUID,
+      obligations: first.obligations,
+      marketData: quoteAuthority(first.currentQuotes),
+    });
+    await restarted.load();
+    expect(restarted.pendingBreachClaim("account-1")).toBe(true);
+    expect(restarted.newExposureRestriction("account-1")).toBe("RISK_OBLIGATION_PENDING");
+
+    first.runtime.available = true;
+    await expect(
+      Promise.all([restarted.drainObligations(), restarted.drainObligations()]),
+    ).resolves.toEqual(expect.arrayContaining([1]));
+    expect(first.breachClaim.inputs).toHaveLength(1);
+    expect(first.obligations.statuses()).toEqual(["COMPLETED"]);
+    expect(first.hotState.requireAccount("account-1").status).toBe("BREACH_PROCESSING");
+  });
+
+  it("fails the tick closed when evidence cannot be secured and never claims it unsecured", async () => {
+    const test = harness([account("account-1")]);
+    test.obligations.captureFailure = new Error("database unavailable");
+    test.runtime.available = false;
+    await expect(test.service.onAcceptedTick(ADVERSE, {})).rejects.toBeInstanceOf(
+      RiskEvidencePersistenceError,
+    );
+    expect(test.service.statistics()).toMatchObject({
+      pendingBreachClaims: 1,
+      unpersistedBreachClaims: 1,
+    });
+    expect(test.service.newExposureRestriction("account-1")).toBe("RISK_OBLIGATION_PENDING");
+
+    // A favorable tick can neither erase the fenced evidence nor claim it unsecured.
+    test.runtime.available = true;
+    await expect(test.service.onAcceptedTick(HEALTHY, {})).rejects.toBeInstanceOf(
+      RiskEvidencePersistenceError,
+    );
+    expect(test.breachClaim.inputs).toEqual([]);
+    expect(test.service.pendingBreachClaim("account-1")).toBe(true);
+    await expect(test.service.drainObligations()).rejects.toBeInstanceOf(
+      RiskEvidencePersistenceError,
+    );
+
+    test.obligations.captureFailure = undefined;
+    await test.service.onAcceptedTick(HEALTHY, {});
+    expect(test.breachClaim.inputs).toHaveLength(1);
+    expect(test.breachClaim.inputs[0]?.evidence).toMatchObject({ observedEquity: "94100" });
+    expect(test.obligations.statuses()).toEqual(["COMPLETED"]);
+  });
+
+  it("converges on one durable row when a capture commits but its acknowledgement is lost", async () => {
+    const test = harness([account("account-1")]);
+    test.obligations.acknowledgementLoss = new Error("connection reset after commit");
+    test.runtime.available = false;
+    await expect(test.service.onAcceptedTick(ADVERSE, {})).rejects.toBeInstanceOf(
+      RiskEvidencePersistenceError,
+    );
+    expect(test.obligations.statuses()).toEqual(["IN_PROGRESS"]);
+    expect(test.service.statistics().unpersistedBreachClaims).toBe(1);
+
+    // The deterministic key rereads the committed row instead of inventing a second one.
+    test.obligations.acknowledgementLoss = undefined;
+    await expect(test.service.secureUnpersistedEvidence()).resolves.toEqual([]);
+    expect(test.service.statistics().unpersistedBreachClaims).toBe(0);
+    test.runtime.available = true;
+    await expect(test.service.drainObligations()).resolves.toBe(1);
+    expect(test.breachClaim.inputs).toHaveLength(1);
+    expect(test.obligations.records.size).toBe(1);
+    expect(test.obligations.statuses()).toEqual(["COMPLETED"]);
+  });
+
+  it("reports evidence that is still unsecured at shutdown with its complete content", async () => {
+    const test = harness([account("account-1")]);
+    test.obligations.captureFailure = new Error("database unavailable");
+    test.runtime.available = false;
+    await expect(test.service.onAcceptedTick(ADVERSE, {})).rejects.toBeInstanceOf(
+      RiskEvidencePersistenceError,
+    );
+    const key = `account-1:${test.hotState.requireAccount("account-1").version.toString()}`;
+    await expect(test.service.secureUnpersistedEvidence()).resolves.toEqual([key]);
+    expect(test.diagnostics).toContainEqual(
+      expect.objectContaining({ event: "RISK_BREACH_EVIDENCE_UNSECURED", candidateKey: key }),
+    );
+    expect(
+      JSON.parse(
+        test.diagnostics.find((event) => event["event"] === "RISK_BREACH_EVIDENCE_UNSECURED")![
+          "evidence"
+        ]!,
+      ),
+    ).toMatchObject({ snapshot: { equity: "94100" }, quotes: [{ symbol: "EURUSD", bid: "1.04" }] });
+  });
+
+  it("escalates a failed claim as a typed persistence failure when evidence also fails", async () => {
+    const test = harness([account("account-1")]);
+    test.breachClaim.failure = new Error("claim transaction failed");
+    test.obligations.captureFailure = new Error("database unavailable");
+    const failure: unknown = await test.service.onAcceptedTick(ADVERSE, {}).then(
+      () => undefined,
+      (error: unknown) => error,
+    );
+    expect(failure).toBeInstanceOf(RiskEvidencePersistenceError);
+    expect(((failure as Error).cause as AggregateError).errors).toEqual([
+      test.breachClaim.failure,
+      test.obligations.captureFailure,
+    ]);
+    expect(test.service.pendingBreachClaim("account-1")).toBe(true);
+  });
+
+  it("keeps an account-scoped refusal from blocking a healthy account's evaluation", async () => {
+    const test = harness([account("account-1"), account("account-2")]);
+    const original = test.runtime.executeAcceptedTickAccountCommand.bind(test.runtime);
+    test.runtime.executeAcceptedTickAccountCommand = (capability, accountId, operation) =>
+      accountId === "account-1"
+        ? Promise.reject(new EngineRuntimeUnavailableError("quarantined", "ACCOUNT_QUARANTINED"))
+        : original(capability, accountId, operation);
+
+    const result = await test.service.onAcceptedTick(ADVERSE, {});
+
+    expect(result.updates.map((update) => update.accountId)).toEqual(["account-2"]);
+    expect(test.breachClaim.inputs.map((input) => input.tradingAccountId)).toEqual(["account-2"]);
+    expect(test.obligations.captures).toEqual([]);
+  });
+
+  it("retains complete evidence when a normal claim fails, then escalates", async () => {
+    const test = harness([account("account-1")]);
+    test.breachClaim.failure = new Error("database unavailable");
+
+    await expect(test.service.onAcceptedTick(ADVERSE, {})).rejects.toThrow("database unavailable");
+    expect(test.obligations.statuses()).toEqual(["IN_PROGRESS"]);
+    expect([...test.obligations.records.values()][0]?.candidate).toMatchObject({
+      unavailableReason: "CLAIM_FAILED",
+      quotes: [{ symbol: "EURUSD", bid: "1.04" }],
+    });
+    expect(test.service.pendingBreachClaim("account-1")).toBe(true);
+  });
+
+  it("escalates genuine risk-state corruption observed while unavailable", async () => {
+    const base = account("funded-1");
+    const test = harness([
+      {
+        ...base,
+        purpose: "FUNDED",
+        drawdownState: { ...base.drawdownState!, drawdownType: "TRAILING_BALANCE" },
+      },
+    ]);
+    test.runtime.available = false;
+
+    await expect(test.service.onAcceptedTick(ADVERSE, {})).rejects.toThrow(
+      "Funded static risk state is unavailable for account funded-1",
+    );
+  });
+});
+
+describe("LiveRiskService shared durable risk holds (C3)", () => {
+  function candidate(accountId: string, ruleSnapshotVersion = 1): RiskBreachCandidate {
+    return Object.freeze({
+      key: `${accountId}:1`,
+      accountId,
+      accountVersion: "1",
+      epoch: "epoch-before",
+      decision: {
+        kind: "CHALLENGE" as const,
+        evaluation: {
+          type: "DAILY_LOSS",
+          breached: true,
+          triggeredRuleIds: ["DAILY_LOSS"],
+        } as unknown as ClaimChallengeTerminalBreachInput["evaluation"],
+        evidence: {
+          ruleSnapshotVersion,
+          brokerTradingDay: "2026-09-07",
+          observedBalance: "100000",
+          observedEquity: "97900",
+          triggeredRuleIds: ["DAILY_LOSS"],
+          daily: { dailyReference: "100000", dailyFloor: "98000" },
+        } as unknown as ClaimChallengeTerminalBreachInput["evidence"],
+        detectedAt: NOW.toISOString(),
+      },
+      snapshot: {} as RiskBreachCandidate["snapshot"],
+      quotes: [],
+      observedAt: NOW.toISOString(),
+      unavailableReason: "RUNTIME_RECONCILING",
+    });
+  }
+
+  function heldHarness(pending: readonly string[], claims: readonly PendingLateClaim[]) {
+    const hotState = new EngineHotState({ accounts: [account("account-1")], hydratedAt: NOW });
+    const runtime = new SerializedRuntimeStub(hotState);
+    const breachClaim = new BreachClaimStub();
+    const held = new Set(pending);
+    const holds = {
+      pendingAccounts: vi.fn(() => Promise.resolve(new Set(held))),
+      pendingLateClaims: vi.fn(() => Promise.resolve(claims)),
+      resolveLateClaim: vi.fn((holdId: string) => {
+        held.delete(claims.find((claim) => claim.holdId === holdId)!.accountId);
+        return Promise.resolve(true);
+      }),
+      recordAttempt: vi.fn(() => Promise.resolve()),
+      resolveWithExistingBreaches: vi.fn(() => Promise.resolve(0)),
+    } satisfies AccountRiskHoldPort;
+    const diagnostics: Readonly<Record<string, string>>[] = [];
+    const service = new LiveRiskService({
+      runtime,
+      breachClaim,
+      dailyRollover: new DailyRolloverStub(),
+      brokerCalendar: { brokerTradingDay: () => "2026-09-07" },
+      obligations: new InMemoryRiskObligations(),
+      holds,
+      onDiagnostic: (event) => diagnostics.push(event),
+      clock: { now: () => new Date(NOW) },
+      createId: randomUUID,
+      marketData: quoteAuthority(new Map([["EURUSD", quote("EURUSD", "1.1", "1.1001")]])),
+    });
+    return { service, holds, breachClaim, runtime, hotState, diagnostics };
+  }
+
+  it("refuses new exposure for an account with a pending durable hold and lifts it on resolution", async () => {
+    const test = heldHarness(["account-1"], []);
+    await test.service.load();
+    expect(test.service.newExposureRestriction("account-1")).toBe("ACCOUNT_RISK_HOLD");
+    expect(test.service.heldAccountCount()).toBe(1);
+    test.holds.pendingAccounts.mockResolvedValueOnce(new Set());
+    await test.service.refreshHolds();
+    expect(test.service.newExposureRestriction("account-1")).toBeNull();
+  });
+
+  it("late-claims captured evidence of the unchanged lifecycle exactly once", async () => {
+    const test = heldHarness(
+      ["account-1"],
+      [{ holdId: "hold-1", accountId: "account-1", candidate: candidate("account-1") }],
+    );
+    await test.service.load();
+    await expect(test.service.reconcileHolds()).resolves.toBe(1);
+    expect(test.breachClaim.inputs).toHaveLength(1);
+    expect(test.holds.resolveLateClaim).toHaveBeenCalledWith(
+      "hold-1",
+      test.breachClaim.inputs[0]!.riskBreachId,
+      NOW,
+    );
+    expect(test.hotState.requireAccount("account-1").status).toBe("BREACH_PROCESSING");
+    expect(test.service.statistics()).toMatchObject({ lateClaims: 1, riskHoldAccounts: 0 });
+  });
+
+  it("keeps a successor-lifecycle hold pending without claiming", async () => {
+    const test = heldHarness(
+      ["account-1"],
+      [{ holdId: "hold-1", accountId: "account-1", candidate: candidate("account-1", 2) }],
+    );
+    await test.service.load();
+    await expect(test.service.reconcileHolds()).resolves.toBe(0);
+    expect(test.breachClaim.inputs).toHaveLength(0);
+    expect(test.holds.recordAttempt).toHaveBeenCalledWith("hold-1", "RULE_SNAPSHOT_CHANGED", NOW);
+    expect(test.service.newExposureRestriction("account-1")).toBe("ACCOUNT_RISK_HOLD");
+  });
+
+  it("contains an unexpected claim fault to its account and keeps the hold pending", async () => {
+    const test = heldHarness(
+      ["account-1"],
+      [{ holdId: "hold-1", accountId: "account-1", candidate: candidate("account-1") }],
+    );
+    test.breachClaim.failure = new TypeError("unexpected adapter fault");
+    await test.service.load();
+    await expect(test.service.reconcileHolds()).resolves.toBe(0);
+    expect(test.holds.recordAttempt).toHaveBeenCalledWith(
+      "hold-1",
+      "LATE_CLAIM_FAULT:TypeError",
+      NOW,
+    );
+    expect(test.holds.resolveLateClaim).not.toHaveBeenCalled();
+    expect(test.diagnostics).toContainEqual(
+      expect.objectContaining({ event: "RISK_HOLD_LATE_CLAIM_FAULT", holdId: "hold-1" }),
+    );
+    expect(test.service.newExposureRestriction("account-1")).toBe("ACCOUNT_RISK_HOLD");
+  });
+
+  it("propagates a shared-authority refusal so mandatory recovery stays closed", async () => {
+    const test = heldHarness(
+      ["account-1"],
+      [{ holdId: "hold-1", accountId: "account-1", candidate: candidate("account-1") }],
+    );
+    await test.service.load();
+    test.runtime.available = false;
+    await expect(test.service.recover()).rejects.toBeInstanceOf(EngineRuntimeUnavailableError);
+    expect(test.holds.recordAttempt).not.toHaveBeenCalled();
   });
 });

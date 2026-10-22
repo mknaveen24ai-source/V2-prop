@@ -1,6 +1,8 @@
 import { randomUUID } from "node:crypto";
 import {
   allocateDisplayNumber,
+  assertAccountRiskSettled,
+  assertNoPendingAccountRiskHold,
   withTransaction,
   type DatabaseClient,
   type DatabaseTransaction,
@@ -216,10 +218,13 @@ export class DrizzleUniversalFundedService {
           [sourceChallengeId],
         );
         const discovered = source.rows[0];
-        if (discovered?.trading_account_id)
+        if (discovered?.trading_account_id) {
           await transaction.query("SELECT id FROM trading_accounts WHERE id=$1 FOR UPDATE", [
             discovered.trading_account_id,
           ]);
+          // The funded account is a benefit of this evaluation's risk outcome (C3).
+          await assertAccountRiskSettled(transaction, discovered.trading_account_id);
+        }
         const existingAuthority = await transaction.query<
           {
             trading_account_id: string;
@@ -235,6 +240,7 @@ export class DrizzleUniversalFundedService {
           await transaction.query("SELECT id FROM trading_accounts WHERE id=$1 FOR UPDATE", [
             fundedAuthority.trading_account_id,
           ]);
+          await assertNoPendingAccountRiskHold(transaction, fundedAuthority.trading_account_id);
           await transaction.query("SELECT id FROM funded_accounts WHERE id=$1 FOR UPDATE", [
             fundedAuthority.funded_account_id,
           ]);

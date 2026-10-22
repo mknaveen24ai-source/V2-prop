@@ -30,6 +30,7 @@ import {
 } from "./modules/orders/index.js";
 import { ProtectionModificationService } from "./modules/orders/application/protection-modification-service.js";
 import { PostgresProtectionModification } from "./modules/orders/infrastructure/postgres-protection-modification.js";
+import { PostgresProtectionTriggerPersistence } from "./modules/orders/infrastructure/postgres-protection-trigger-persistence.js";
 import { AdminBalanceAdjustmentService } from "./modules/orders/application/admin-balance-adjustment-service.js";
 import { DrizzleChallengeSettledExecutionMetrics } from "./modules/challenge-rules/infrastructure/drizzle-settled-execution-metrics.js";
 import { DrizzleNewsWindowGuard } from "./modules/challenge-rules/infrastructure/drizzle-news-window-guard.js";
@@ -55,6 +56,10 @@ import {
 } from "./modules/risk/index.js";
 import { CompetitionExecutionWorker } from "./modules/competitions/index.js";
 import { PostgresUtcRiskBoundary } from "./modules/risk/infrastructure/postgres-utc-risk-boundary.js";
+import { PostgresRiskObligationPersistence } from "./modules/risk/infrastructure/postgres-risk-obligation-persistence.js";
+import { PostgresAccountRiskHoldPersistence } from "./modules/risk/infrastructure/postgres-account-risk-hold-persistence.js";
+import { PostgresRiskContinuityPersistence } from "./modules/risk/infrastructure/postgres-risk-continuity-persistence.js";
+import { EngineRiskContinuity } from "./modules/risk/application/risk-continuity-service.js";
 import {
   EngineRealtimeSnapshotSource,
   ApiRealtimeTicketVerifier,
@@ -144,11 +149,14 @@ const marketData = new EngineMarketData({
     }
     return open;
   },
-  onAcceptedTick: async (quote, capability) => {
-    if (await utcRiskBoundary.recordAcceptedBoundaryQuote(quote))
-      await runtime.reconcileBoundaryQuoteConflict();
-    await acceptedTickPipeline.onAcceptedTick(quote, capability);
-  },
+  // The whole accepted-tick path is one continuity observation: if any part of it fails, some
+  // account's risk for that quote may be unaccounted for and the tenure cannot close clean.
+  onAcceptedTick: (quote, capability) =>
+    riskContinuity.track(async () => {
+      if (await utcRiskBoundary.recordAcceptedBoundaryQuote(quote))
+        await runtime.reconcileBoundaryQuoteConflict();
+      await acceptedTickPipeline.onAcceptedTick(quote, capability);
+    }),
 });
 const hydrationRepository = new PostgresEngineHydrationRepository(database);
 const runtime: EngineRuntime = new EngineRuntime(
@@ -194,7 +202,7 @@ const challengeRiskPersistence = new DrizzleChallengeRiskPersistence(database);
 const brokerCalendar = new UtcEvaluationCalendar();
 const competitionRisk = new DrizzleCompetitionRiskPersistence(database);
 const fundedRiskPersistence = new DrizzleFundedStaticRiskPersistence(database);
-const liveRiskService = new LiveRiskService({
+const liveRiskService: LiveRiskService = new LiveRiskService({
   runtime,
   marketData,
   brokerCalendar,
@@ -204,7 +212,25 @@ const liveRiskService = new LiveRiskService({
   competitionRisk,
   clock,
   createId: randomUUID,
+  obligations: new PostgresRiskObligationPersistence(database),
+  holds: new PostgresAccountRiskHoldPersistence(database),
 });
+// CTO-PV1-004: the tenure's durable continuity epoch opens before hydration or market data, and
+// any predecessor interval not proven complete holds every potentially affected account first.
+const riskContinuity: EngineRiskContinuity = new EngineRiskContinuity({
+  persistence: new PostgresRiskContinuityPersistence(database),
+  proof: liveRiskService,
+  clock,
+  engineInstanceId: config.instanceId,
+  createId: randomUUID,
+  authority: () => runtime.ownsRecoveryAuthority,
+  onAuthorityLost: () => runtime.beginStopping(),
+});
+runtime.useRiskContinuity(riskContinuity);
+// Stored breach candidates load before admission and fence version-changing commands until
+// claimed; claiming them is mandatory recovery that gates every pass into READY.
+runtime.useAccountRiskFence(liveRiskService);
+runtime.registerRecoveryParticipant(liveRiskService);
 const positionCloseService = new PositionCloseService(
   runtime,
   marketData,
@@ -217,7 +243,15 @@ const positionCloseService = new PositionCloseService(
 );
 const fridayCloseWorker = new FridayCloseWorker(database, runtime, positionCloseService);
 fridayCloseWorker.start();
-const positionProtectionService = new PositionProtectionService(runtime, positionCloseService);
+const positionProtectionService = new PositionProtectionService(
+  runtime,
+  positionCloseService,
+  new PostgresProtectionTriggerPersistence(database),
+  { quotes: marketData, clock },
+);
+// Unresolved SL/TP obligations load before market data or commands are admitted; settling them
+// or verifying each one's owner is mandatory recovery that gates every pass into READY.
+runtime.registerRecoveryParticipant(positionProtectionService);
 const newsWindowOnset = new NewsWindowOnsetService(
   database,
   runtime,
@@ -269,14 +303,21 @@ accountLifecycle.start();
 competitionExecution.start();
 
 const operationalReporter = new OperationalReporter(database, "engine", () => ({
+  // `ready` is authoritative command service with mandatory recovery complete; trading
+  // admission and every other dimension are reported separately in `readiness`.
   ready: runtime.status().ready,
   phase: runtime.status().phase,
+  readiness: runtime.readiness(),
+  recovery: runtime.recoveryStatus(),
   ownsRecoveryAuthority: runtime.ownsRecoveryAuthority,
   marketData: marketData.status().statistics,
   providerState: marketData.status().provider.connectionState,
   providerStatistics: marketData.status().provider.statistics,
   feedDiagnostics: marketData.status().feedDiagnostics,
   utcRecovery: utcRiskBoundary.diagnostics,
+  protection: positionProtectionService.statistics(),
+  risk: liveRiskService.statistics(),
+  riskContinuity: riskContinuity.status(),
 }));
 operationalReporter.start();
 const realtimeSnapshotSource = new EngineRealtimeSnapshotSource(runtime, marketData);
@@ -346,6 +387,30 @@ const acceptedTickPipeline = new AcceptedTickPipeline({
 realtimeServer.start();
 let shutdownPromise: Promise<void> | undefined;
 let dailyBoundaryTimer: ReturnType<typeof setTimeout> | undefined;
+let holdReconciliation: Promise<unknown> | undefined;
+
+/** Lifts holds resolved by an authorized reviewer and applies deterministic late claims. */
+function reconcileRiskHolds(): void {
+  const phase = runtime.status().phase;
+  if (
+    holdReconciliation !== undefined ||
+    (phase !== "READY" && phase !== "WAITING_FOR_MARKET_DATA")
+  )
+    return;
+  holdReconciliation = liveRiskService
+    .reconcileHolds()
+    .catch((error: unknown) =>
+      console.error(
+        JSON.stringify({
+          event: "RISK_HOLD_RECONCILIATION_FAILED",
+          reason: error instanceof Error ? error.name : "UNKNOWN_FAILURE",
+        }),
+      ),
+    )
+    .finally(() => {
+      holdReconciliation = undefined;
+    });
+}
 
 function scheduleDailyBoundary(): void {
   dailyBoundaryTimer = setTimeout(() => {
@@ -354,6 +419,9 @@ function scheduleDailyBoundary(): void {
       Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() + 1),
     );
     const status = runtime.status();
+    // Mandatory recovery retries on its own backoff even when no probe or tick arrives.
+    if (status.phase === "RECOVERY_FAILED") void runtime.refreshReadiness().catch(() => undefined);
+    reconcileRiskHolds();
     const required =
       boundary.getTime() - now.getTime() <= 120_000 ||
       status.phase === "RECONCILIATION_FAILED" ||
@@ -414,8 +482,18 @@ function shutdown(): Promise<void> {
     competitionExecution.stop();
     executionRecovery.stop();
     await fridayCloseWorker.stop();
+    await holdReconciliation;
     runtime.beginStopping();
     const failures: unknown[] = [];
+    // Ownership is still held: one last attempt to secure risk evidence a failed capture left
+    // only in memory. Anything still unsecured is reported in full and fails the exit status.
+    try {
+      const unsecured = await liveRiskService.secureUnpersistedEvidence();
+      if (unsecured.length > 0)
+        failures.push(new Error(`Unsecured risk breach evidence: ${unsecured.join(",")}`));
+    } catch (error: unknown) {
+      failures.push(error);
+    }
     for (const operation of [
       () => realtimeServer.stop(),
       () => closeServer(),

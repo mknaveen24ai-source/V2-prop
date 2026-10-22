@@ -281,15 +281,17 @@ describe("Trade History route", () => {
     renderPage(true);
     await ready();
     expect(screen.getByRole("heading", { level: 1, name: "Trade History" })).toBeInTheDocument();
-    expect(screen.getByRole("link", { name: "Trade History" })).toHaveAttribute(
+    expect(screen.getByRole("link", { name: "Trade History", hidden: true })).toHaveAttribute(
       "href",
       "/app/trade-history",
     );
-    expect(screen.getByRole("link", { name: "Trade History" })).toHaveAttribute(
+    expect(screen.getByRole("link", { name: "Trade History", hidden: true })).toHaveAttribute(
       "aria-current",
       "page",
     );
-    expect(screen.getByRole("link", { name: "Trading" })).not.toHaveAttribute("aria-current");
+    expect(screen.getByRole("link", { name: "Trading", hidden: true })).not.toHaveAttribute(
+      "aria-current",
+    );
     expect(document.title).toBe("Trade History — PIPZORA");
   });
   it("shows a skeleton and waits for the session before reading accounts or history", async () => {

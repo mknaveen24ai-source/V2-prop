@@ -776,7 +776,7 @@ describe("Engine runtime lifecycle", () => {
     await runtime.stop();
   });
 
-  it("[overflow recovery] rejects trading until fresh post-recovery market data restores runtime readiness", async () => {
+  it("[overflow recovery] rejects trading until fresh post-recovery market data restores account evidence", async () => {
     const repository = new RepositoryStub();
     const provider = new MockMarketDataProvider();
     const registry = createLaunchSymbolRegistry();
@@ -860,10 +860,14 @@ describe("Engine runtime lifecycle", () => {
     release?.();
     await admitted;
     await expect.poll(() => provider.status().feedInstanceId).toBe("mock-2");
-    expect(await runtime.refreshReadiness()).toMatchObject({
-      phase: "WAITING_FOR_MARKET_DATA",
-      ready: false,
-    });
+    // Shared process authority returns on the new feed, but no old-feed quote authorizes risk.
+    expect(await runtime.refreshReadiness()).toMatchObject({ phase: "READY", ready: true });
+    expect(() => marketData.requireTradableQuote("EURUSD")).toThrow(
+      expect.objectContaining({ reason: "CURRENT_FEED_QUOTE_MISSING" }) as unknown,
+    );
+    expect(() => runtime.assertAccountReadyForNewExposure("account-1")).toThrow(
+      expect.objectContaining({ reason: "ACCOUNT_RISK_UNAVAILABLE" }) as unknown,
+    );
 
     const recoveredTimestamp = clock.now().toISOString();
     for (const [symbol, bid, ask] of [
@@ -880,6 +884,7 @@ describe("Engine runtime lifecycle", () => {
       });
     }
     await expect.poll(() => runtime.status().ready).toBe(true);
+    expect(() => runtime.assertAccountReadyForNewExposure("account-1")).not.toThrow();
     await expect(
       runtime.executeAccountCommand("account-1", (account) => Promise.resolve(account.id)),
     ).resolves.toBe("account-1");
@@ -1285,4 +1290,277 @@ it("reloads quote conflict authority after an older in-flight boundary pass has 
     release();
     await runtime.stop();
   }
+});
+
+describe("Mandatory recovery before READY (PV-FINAL-P1-001 regressions)", () => {
+  function recoveryHarness(...participants: { recover(capability: object): Promise<void> }[]) {
+    let instant = new Date("2026-09-02T12:00:00.000Z");
+    const marketData = new MarketDataStub();
+    marketData.ready = true;
+    const ownership = new OwnershipStub();
+    const runtime = new EngineRuntime(
+      "mandatory-recovery",
+      new RepositoryStub(),
+      ownership,
+      marketData,
+      { now: () => instant },
+    );
+    const loads: string[] = [];
+    for (const [index, participant] of participants.entries())
+      runtime.registerRecoveryParticipant({
+        load: () => {
+          loads.push(`participant-${index.toString()}`);
+          return Promise.resolve();
+        },
+        recover: (capability) => participant.recover(capability),
+      });
+    return {
+      loads,
+      marketData,
+      ownership,
+      runtime,
+      advance: (milliseconds: number) => {
+        instant = new Date(instant.getTime() + milliseconds);
+      },
+    };
+  }
+
+  const refusal = (reason: string) =>
+    expect.objectContaining({ reason, scope: "GLOBAL" }) as unknown as Error;
+
+  it.each([
+    ["protection", new Error("fatal protection drain failure")],
+    ["risk", new Error("fatal risk drain failure")],
+  ])("a throwing %s recovery keeps the Engine non-ready and closed", async (_name, failure) => {
+    const test = recoveryHarness({ recover: () => Promise.reject(failure) });
+    const observer = vi.fn();
+    test.runtime.onReady(observer);
+
+    expect(await test.runtime.start()).toMatchObject({
+      phase: "RECOVERY_FAILED",
+      ready: false,
+      realtimeReady: false,
+      recovery: "FAILED",
+    });
+    expect(test.runtime.recoveryStatus()).toMatchObject({
+      state: "FAILED",
+      failureCount: 1,
+      failures: [`Error: ${failure.message}`],
+    });
+    expect(observer).not.toHaveBeenCalled();
+    expect(() => test.runtime.executeAccountCommand("account-1", () => Promise.resolve())).toThrow(
+      refusal("MANDATORY_RECOVERY_FAILED"),
+    );
+    expect(() =>
+      test.runtime.executeReplaySafeAccountCommand("account-1", () => Promise.resolve()),
+    ).toThrow(EngineRuntimeUnavailableError);
+    expect(test.ownership.releaseCount).toBe(0);
+    await test.runtime.stop();
+  });
+
+  it("fails when one of several mandatory participants rejects, after running the others", async () => {
+    const healthy = { recover: vi.fn(() => Promise.resolve()) };
+    const later = { recover: vi.fn(() => Promise.resolve()) };
+    const test = recoveryHarness(
+      healthy,
+      { recover: () => Promise.reject(new Error("one drain failed")) },
+      later,
+    );
+    expect(await test.runtime.start()).toMatchObject({ phase: "RECOVERY_FAILED", ready: false });
+    expect(healthy.recover).toHaveBeenCalledTimes(1);
+    expect(later.recover).toHaveBeenCalledTimes(1);
+    await test.runtime.stop();
+  });
+
+  it("admits no ordinary command while recovery runs; only the recovery capability acts", async () => {
+    let release!: () => void;
+    let granted: object | undefined;
+    const test = recoveryHarness({
+      recover: (capability) => {
+        granted = capability;
+        return new Promise<void>((resolve) => (release = resolve));
+      },
+    });
+    const starting = test.runtime.start();
+    await vi.waitFor(() => expect(granted).toBeDefined());
+
+    expect(test.runtime.status()).toMatchObject({
+      phase: "RECOVERING_OBLIGATIONS",
+      ready: false,
+      recovery: "RUNNING",
+    });
+    expect(() => test.runtime.executeAccountCommand("account-1", () => Promise.resolve())).toThrow(
+      refusal("RUNTIME_RECOVERING"),
+    );
+    expect(() =>
+      test.runtime.executeAcceptedTickAccountCommand({}, "account-1", () => Promise.resolve()),
+    ).toThrow(refusal("RUNTIME_RECOVERING"));
+    await expect(
+      test.runtime.executeAcceptedTickAccountCommand(granted, "account-1", () =>
+        Promise.resolve("recovered"),
+      ),
+    ).resolves.toBe("recovered");
+
+    release();
+    expect(await starting).toMatchObject({ phase: "READY", ready: true, recovery: "COMPLETE" });
+    // The capability dies with its pass.
+    expect(() =>
+      test.runtime.executeAcceptedTickAccountCommand(granted, "account-1", () => Promise.resolve()),
+    ).toThrow(EngineRuntimeUnavailableError);
+    await test.runtime.stop();
+  });
+
+  it("retries with backoff and never runs two passes at once, then becomes READY", async () => {
+    let attempts = 0;
+    let active = 0;
+    let maximumActive = 0;
+    const test = recoveryHarness({
+      recover: async () => {
+        attempts += 1;
+        active += 1;
+        maximumActive = Math.max(maximumActive, active);
+        await new Promise<void>((resolve) => setImmediate(resolve));
+        active -= 1;
+        if (attempts === 1) throw new Error("transient recovery failure");
+      },
+    });
+    expect(await test.runtime.start()).toMatchObject({ phase: "RECOVERY_FAILED" });
+
+    // Not yet due: no retry happens.
+    expect(await test.runtime.refreshReadiness()).toMatchObject({ phase: "RECOVERY_FAILED" });
+    expect(attempts).toBe(1);
+
+    test.advance(1_000);
+    const results = await Promise.all([
+      test.runtime.refreshReadiness(),
+      test.runtime.refreshReadiness(),
+      test.runtime.refreshReadiness(),
+    ]);
+    expect(results.map((status) => status.phase)).toEqual(["READY", "READY", "READY"]);
+    expect(attempts).toBe(2);
+    expect(maximumActive).toBe(1);
+    expect(test.runtime.recoveryStatus()).toMatchObject({ state: "COMPLETE", failures: [] });
+    await test.runtime.stop();
+  });
+
+  it("keeps a fatal invariant failure non-ready across every retry", async () => {
+    const recover = vi.fn(() => Promise.reject(new RangeError("settlement invariant violated")));
+    const test = recoveryHarness({ recover });
+    await test.runtime.start();
+    for (let retry = 0; retry < 3; retry += 1) {
+      test.advance(60_000);
+      expect(await test.runtime.refreshReadiness()).toMatchObject({
+        phase: "RECOVERY_FAILED",
+        ready: false,
+      });
+    }
+    expect(recover).toHaveBeenCalledTimes(4);
+    expect(test.runtime.recoveryStatus()).toMatchObject({
+      failureCount: 4,
+      failures: ["RangeError: settlement invariant violated"],
+    });
+    await test.runtime.stop();
+  });
+
+  it("ownership loss during recovery interrupts it without publishing READY", async () => {
+    let release!: () => void;
+    const test = recoveryHarness({
+      recover: () => new Promise<void>((resolve) => (release = resolve)),
+    });
+    const observer = vi.fn();
+    test.runtime.onReady(observer);
+    const starting = test.runtime.start();
+    await vi.waitFor(() => expect(release).toBeDefined());
+
+    test.ownership.lossHandler?.(new Error("advisory lock connection lost"));
+    release();
+    expect(await starting).toMatchObject({ phase: "STOPPING", ready: false });
+    expect(observer).not.toHaveBeenCalled();
+    await test.runtime.stop();
+  });
+
+  it("stop during recovery waits for the pass before releasing ownership", async () => {
+    let release!: () => void;
+    let releasedDuringPass = false;
+    const test = recoveryHarness({
+      recover: () =>
+        new Promise<void>((resolve) => {
+          release = () => {
+            releasedDuringPass = test.ownership.releaseCount > 0;
+            resolve();
+          };
+        }),
+    });
+    const starting = test.runtime.start();
+    await vi.waitFor(() => expect(release).toBeDefined());
+    const stopping = test.runtime.stop();
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    expect(test.ownership.releaseCount).toBe(0);
+    release();
+    expect(await stopping).toMatchObject({ phase: "STOPPED", ready: false });
+    await starting;
+    expect(releasedDuringPass).toBe(false);
+    expect(test.ownership.releaseCount).toBe(1);
+  });
+
+  it("a best-effort READY observer failure never changes readiness", async () => {
+    const test = recoveryHarness({ recover: () => Promise.resolve() });
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    test.runtime.onReady(() => {
+      throw new Error("telemetry unavailable");
+    });
+    try {
+      expect(await test.runtime.start()).toMatchObject({ phase: "READY", ready: true });
+      expect(warn).toHaveBeenCalledWith(JSON.stringify({ event: "ENGINE_READY_OBSERVER_FAILED" }));
+    } finally {
+      warn.mockRestore();
+    }
+    await test.runtime.stop();
+  });
+
+  it("closes ordinary admission at once when an owner divergence is reported at run time", async () => {
+    let attempts = 0;
+    const test = recoveryHarness({
+      recover: () => {
+        attempts += 1;
+        return attempts === 2 ? Promise.reject(new Error("still unowned")) : Promise.resolve();
+      },
+    });
+    expect(await test.runtime.start()).toMatchObject({ phase: "READY" });
+    test.runtime.requireMandatoryRecovery("ProtectionOwnerDivergenceError: unowned exposure");
+    expect(test.runtime.status()).toMatchObject({ phase: "RECOVERY_FAILED", ready: false });
+    expect(() => test.runtime.executeAccountCommand("account-1", () => Promise.resolve())).toThrow(
+      refusal("MANDATORY_RECOVERY_FAILED"),
+    );
+    test.advance(1_000);
+    expect(await test.runtime.refreshReadiness()).toMatchObject({ phase: "RECOVERY_FAILED" });
+    test.advance(2_000);
+    expect(await test.runtime.refreshReadiness()).toMatchObject({ phase: "READY", ready: true });
+    await test.runtime.stop();
+  });
+});
+
+describe("READY observers after mandatory recovery", () => {
+  it("an observer that refreshes readiness cannot deadlock on the pass that published READY", async () => {
+    const marketData = new MarketDataStub();
+    marketData.ready = true;
+    const runtime = new EngineRuntime(
+      "observer-refresh",
+      new RepositoryStub(),
+      new OwnershipStub(),
+      marketData,
+      { now: () => new Date("2026-09-02T12:00:00.000Z") },
+    );
+    runtime.registerRecoveryParticipant({
+      load: () => Promise.resolve(),
+      recover: () => Promise.resolve(),
+    });
+    const observed: string[] = [];
+    runtime.onReady(async () => {
+      observed.push((await runtime.refreshReadiness()).phase);
+    });
+    expect(await runtime.start()).toMatchObject({ phase: "READY", ready: true });
+    expect(observed).toEqual(["READY"]);
+    await runtime.stop();
+  });
 });

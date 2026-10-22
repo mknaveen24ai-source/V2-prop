@@ -1,6 +1,8 @@
 import type { JsonObject } from "@propfirm/contracts/api";
 import {
   allocateDisplayNumber,
+  assertAccountRiskSettled,
+  lockAccountsAndAssertRiskSettled,
   withTransaction,
   type DatabaseClient,
   type DatabaseTransaction,
@@ -678,10 +680,27 @@ async function selectModeInTransaction(
   return fundedResult(await loadFundedAccount(transaction, account.id, false));
 }
 
+/** Funded activation is a benefit of the source evaluation's risk outcome. Its trading accounts
+ * are locked first (as challenge-to-funded creation does) and must be settled (C3). */
+async function settleSourceEvaluation(transaction: DatabaseTransaction, fundedAccountId: string) {
+  const sources = await transaction.query<{ trading_account_id: string } & Record<string, unknown>>(
+    `SELECT a.trading_account_id FROM funded_accounts f
+       JOIN challenge_phases p ON p.challenge_id=f.source_challenge_id
+       JOIN challenge_phase_attempts a ON a.challenge_phase_id=p.id
+      WHERE f.id=$1 AND a.trading_account_id IS NOT NULL`,
+    [fundedAccountId],
+  );
+  await lockAccountsAndAssertRiskSettled(
+    transaction,
+    sources.rows.map((row) => row.trading_account_id),
+  );
+}
+
 async function activateFundedAccountInTransaction(
   transaction: DatabaseTransaction,
   input: ActivateFundedAccountPersistenceInput,
 ): Promise<FundedActivationResult> {
+  await settleSourceEvaluation(transaction, input.fundedAccountId);
   const account = await lockLifecycleAuthority(transaction, input.fundedAccountId);
   assertOwner(account, input.userId);
   const activeInstance = await loadActiveInstance(transaction, account);
@@ -925,6 +944,9 @@ async function submitScalingReviewInTransaction(
 ): Promise<ScalingReviewResult> {
   const account = await lockLifecycleAuthority(transaction, input.fundedAccountId);
   const activeInstance = await loadActiveInstance(transaction, account);
+  // Scaling is a benefit of the active instance's risk outcome, under its account lock (C3).
+  if (activeInstance !== undefined)
+    await assertAccountRiskSettled(transaction, activeInstance.trading_account_id);
   if (account.mode !== "SCALING") {
     throw fundedError("SCALING_MODE_REQUIRED", "Scaling review requires SCALING mode");
   }

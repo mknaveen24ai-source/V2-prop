@@ -49,13 +49,30 @@ export function createEngineHealthHandler(
       });
       return;
     }
+    // 200 means authoritative command service with mandatory recovery complete; it never means
+    // every operation can execute. The `readiness` dimensions say which trading admission exists.
     if (request.url === "/ready") {
       void boundedReadiness(runtime, readinessTimeoutMilliseconds)
         .then((status) => {
-          sendJson(response, status.ready ? 200 : 503, {
+          const readiness = runtime.readiness();
+          sendJson(response, status.ready && readiness.serviceReady ? 200 : 503, {
             service: metadata.serviceName,
-            status: status.ready ? "ready" : "not-ready",
-            phase: status.phase,
+            status: status.ready && readiness.serviceReady ? "ready" : "not-ready",
+            phase: readiness.phase,
+            contract: readiness.contract,
+            readiness: {
+              sharedAuthority: readiness.sharedAuthority,
+              recovery: readiness.recovery,
+              tradingAdmission: readiness.tradingAdmission,
+              configuredSymbols: readiness.configuredSymbols,
+              executableSymbols: readiness.executableSymbols,
+              unavailableRequiredSymbols: readiness.unavailableRequiredSymbols.length,
+              accountCount: readiness.accountCount,
+              riskRestrictedAccounts: readiness.riskRestrictedAccounts,
+              quarantinedAccounts: readiness.quarantinedAccounts,
+              riskHoldAccounts: readiness.riskHoldAccounts,
+              riskContinuity: readiness.riskContinuity,
+            },
           });
         })
         .catch(() => {

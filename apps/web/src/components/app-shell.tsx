@@ -13,7 +13,15 @@ import {
   TrophyIcon,
   WalletCardsIcon,
 } from "lucide-react";
-import { useEffect, useLayoutEffect, useRef, type ComponentType, type ReactNode } from "react";
+import {
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ComponentType,
+  type MouseEvent,
+  type ReactNode,
+} from "react";
 import { Link, useLocation } from "react-router-dom";
 import { Badge } from "@propfirm/ui/components/badge";
 import { Button } from "@propfirm/ui/components/button";
@@ -71,6 +79,18 @@ const navigationItems: readonly NavigationItem[] = [
 
 const navigationLinkClasses =
   "flex min-h-11 items-center gap-3 rounded-md px-3 text-sm font-medium outline-none transition-[color,background-color] duration-150 focus-visible:ring-2 focus-visible:ring-ring";
+
+const desktopNavigationQuery = "(min-width: 64rem)";
+const desktopNavigationId = "trader-desktop-navigation";
+const mobileNavigationId = "trader-mobile-navigation";
+
+function isDesktopViewport(): boolean {
+  return (
+    typeof window !== "undefined" &&
+    typeof window.matchMedia === "function" &&
+    window.matchMedia(desktopNavigationQuery).matches
+  );
+}
 
 function Navigation({
   mobile = false,
@@ -197,6 +217,11 @@ export function AppShell({
 }: AppShellProps) {
   const { pathname } = useLocation();
   const mainContent = useRef<HTMLElement>(null);
+  const [isDesktop, setIsDesktop] = useState(isDesktopViewport);
+  const [desktopSidebarOpen, setDesktopSidebarOpen] = useState(false);
+  const [mobileNavigationOpen, setMobileNavigationOpen] = useState(false);
+  const desktopNavigationVisible = isDesktop && desktopSidebarOpen;
+  const navigationOpen = isDesktop ? desktopSidebarOpen : mobileNavigationOpen;
 
   useLayoutEffect(() => {
     const root = document.documentElement;
@@ -217,95 +242,146 @@ export function AppShell({
     mainContent.current?.focus({ preventScroll: true });
   }, [pathname]);
 
+  useEffect(() => {
+    if (typeof window.matchMedia !== "function") return;
+    const mediaQuery = window.matchMedia(desktopNavigationQuery);
+    const synchronizeNavigationMode = () => {
+      const desktop = mediaQuery.matches;
+      setIsDesktop(desktop);
+      if (desktop) setMobileNavigationOpen(false);
+      else setDesktopSidebarOpen(false);
+    };
+
+    synchronizeNavigationMode();
+    mediaQuery.addEventListener("change", synchronizeNavigationMode);
+    return () => mediaQuery.removeEventListener("change", synchronizeNavigationMode);
+  }, []);
+
+  function handleNavigationToggle(event: MouseEvent<HTMLButtonElement>) {
+    if (!isDesktop) return;
+    event.preventDefault();
+    setDesktopSidebarOpen((open) => !open);
+  }
+
   return (
-    <div className="min-h-screen bg-background">
-      <a
-        href="#main-content"
-        className="sr-only fixed left-3 top-3 z-[60] rounded-md bg-primary px-4 py-3 font-semibold text-primary-foreground focus:not-sr-only"
+    <Sheet open={mobileNavigationOpen} onOpenChange={setMobileNavigationOpen}>
+      <div
+        className={cn(
+          "min-h-screen bg-background lg:grid",
+          desktopNavigationVisible
+            ? "lg:grid-cols-[var(--sidebar-width)_minmax(0,1fr)]"
+            : "lg:grid-cols-[0_minmax(0,1fr)]",
+        )}
+        data-desktop-sidebar={desktopNavigationVisible ? "open" : "closed"}
       >
-        Skip to main content
-      </a>
-
-      <aside
-        aria-label="Trader workspace"
-        className="fixed inset-y-0 left-0 hidden w-64 border-r border-border bg-background dark:bg-background-secondary lg:flex lg:flex-col"
-      >
-        <div className="flex h-16 items-center px-5">
-          <Brand />
-        </div>
-        <Separator />
-        <div className="flex flex-1 flex-col gap-6 overflow-y-auto px-3 py-5">
-          <div className="flex items-center justify-between px-2">
-            <span className="text-caption font-semibold text-muted-foreground">
-              Trader workspace
-            </span>
-            <Badge variant="outline">Secure</Badge>
-          </div>
-          <Navigation pathname={pathname} />
-        </div>
-        <div className="border-t border-border p-4">
-          {trader === undefined ? (
-            <p className="text-caption text-muted-foreground">Loading authenticated workspace…</p>
-          ) : (
-            <TraderIdentity trader={trader} compact />
+        <aside
+          id={desktopNavigationId}
+          aria-label="Trader workspace"
+          aria-hidden={!desktopNavigationVisible}
+          inert={!desktopNavigationVisible}
+          className={cn(
+            "hidden h-dvh min-w-0 overflow-hidden bg-background dark:bg-background-secondary lg:sticky lg:top-0 lg:flex lg:flex-col",
+            desktopNavigationVisible ? "border-r border-border" : "pointer-events-none border-r-0",
           )}
-        </div>
-      </aside>
+        >
+          <div className="flex h-full w-[var(--sidebar-width)] min-w-[var(--sidebar-width)] flex-col">
+            <div className="flex h-16 items-center px-5">
+              <Brand />
+            </div>
+            <Separator />
+            <div className="flex flex-1 flex-col gap-6 overflow-y-auto px-3 py-5">
+              <div className="flex items-center justify-between px-2">
+                <span className="text-caption font-semibold text-muted-foreground">
+                  Trader workspace
+                </span>
+                <Badge variant="outline">Secure</Badge>
+              </div>
+              <Navigation pathname={pathname} />
+            </div>
+            <div className="border-t border-border p-4">
+              {trader === undefined ? (
+                <p className="text-caption text-muted-foreground">
+                  Loading authenticated workspace…
+                </p>
+              ) : (
+                <TraderIdentity trader={trader} compact />
+              )}
+            </div>
+          </div>
+        </aside>
 
-      <div className="lg:pl-64">
-        <header className="sticky top-0 z-30 flex min-h-16 flex-wrap items-center justify-between gap-3 border-b border-border bg-background px-4 py-2 dark:bg-background-secondary sm:flex-nowrap sm:px-6 lg:px-8">
-          <div className="flex min-w-0 items-center gap-2 lg:hidden">
-            <Sheet>
+        <div className="min-w-0">
+          <a
+            href="#main-content"
+            className="sr-only fixed left-3 top-3 z-[60] rounded-md bg-primary px-4 py-3 font-semibold text-primary-foreground focus:not-sr-only"
+          >
+            Skip to main content
+          </a>
+
+          <header className="sticky top-0 z-30 flex min-h-16 flex-wrap items-center justify-between gap-3 border-b border-border bg-background px-4 py-2 dark:bg-background-secondary sm:flex-nowrap sm:px-6 lg:px-8">
+            <div className="flex min-w-0 items-center gap-2">
               <SheetTrigger asChild>
-                <Button type="button" variant="ghost" size="icon" aria-label="Open navigation">
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon"
+                  aria-label={navigationOpen ? "Close navigation" : "Open navigation"}
+                  aria-expanded={navigationOpen}
+                  aria-controls={isDesktop ? desktopNavigationId : mobileNavigationId}
+                  aria-haspopup={isDesktop ? undefined : "dialog"}
+                  onClick={handleNavigationToggle}
+                >
                   <MenuIcon aria-hidden="true" />
                 </Button>
               </SheetTrigger>
-              <SheetContent>
-                <SheetHeader className="shrink-0">
-                  <SheetTitle>Trader navigation</SheetTitle>
-                  <SheetDescription>
-                    Move between authenticated dashboard, trading, analytics, challenge, profile,
-                    security, and support areas.
-                  </SheetDescription>
-                </SheetHeader>
-                <Separator />
-                <div className="min-h-0 flex-1 overflow-y-auto px-3 py-5">
-                  <Navigation mobile pathname={pathname} />
-                </div>
-                {trader === undefined ? null : (
-                  <SheetFooter className="shrink-0 border-t border-border">
-                    <TraderIdentity trader={trader} compact />
-                  </SheetFooter>
-                )}
-              </SheetContent>
-            </Sheet>
-            <Brand size="md" variant="mark" />
-            <span className="hidden truncate text-sm font-semibold sm:inline">
-              Trader workspace
-            </span>
-          </div>
-
-          <div className="hidden min-w-0 lg:block">
-            <p className="truncate text-sm font-semibold">Trader workspace</p>
-            <p className="text-caption text-muted-foreground">{sectionLabel}</p>
-          </div>
-
-          {accountContext === undefined ? null : (
-            <div className="order-3 w-full min-w-0 sm:order-none sm:ml-auto sm:w-auto">
-              {accountContext}
+              <Brand size="md" variant="mark" />
+              <div className="min-w-0">
+                <p className="hidden truncate text-sm font-semibold sm:block">Trader workspace</p>
+                <p className="hidden truncate text-caption text-muted-foreground lg:block">
+                  {sectionLabel}
+                </p>
+              </div>
             </div>
-          )}
 
-          <div className="flex shrink-0 items-center gap-1 sm:gap-2">
-            {trader === undefined ? null : <TraderIdentity trader={trader} />}
-            <ThemeToggle />
-          </div>
-        </header>
-        <main ref={mainContent} id="main-content" className="min-w-0" tabIndex={-1}>
-          {children}
-        </main>
+            {accountContext === undefined ? null : (
+              <div className="order-3 w-full min-w-0 sm:order-none sm:ml-auto sm:w-auto">
+                {accountContext}
+              </div>
+            )}
+
+            <div className="flex shrink-0 items-center gap-1 sm:gap-2">
+              {trader === undefined ? null : <TraderIdentity trader={trader} />}
+              <ThemeToggle />
+            </div>
+          </header>
+          <main ref={mainContent} id="main-content" className="min-w-0" tabIndex={-1}>
+            {children}
+          </main>
+        </div>
       </div>
-    </div>
+
+      <SheetContent
+        id={mobileNavigationId}
+        side="left"
+        className="pb-[env(safe-area-inset-bottom)] pl-[env(safe-area-inset-left)] pt-[env(safe-area-inset-top)]"
+      >
+        <SheetHeader className="shrink-0">
+          <SheetTitle>Trader navigation</SheetTitle>
+          <SheetDescription>
+            Move between authenticated dashboard, trading, analytics, challenge, profile, security,
+            and support areas.
+          </SheetDescription>
+        </SheetHeader>
+        <Separator />
+        <div className="min-h-0 flex-1 overflow-y-auto px-3 py-5">
+          <Navigation mobile pathname={pathname} />
+        </div>
+        {trader === undefined ? null : (
+          <SheetFooter className="shrink-0 border-t border-border">
+            <TraderIdentity trader={trader} compact />
+          </SheetFooter>
+        )}
+      </SheetContent>
+    </Sheet>
   );
 }

@@ -430,6 +430,9 @@ describe("Day 29 Engine runtime against PostgreSQL", () => {
         requireTradableQuote: () => {
           throw new Error("No boundary price is required");
         },
+        requireTradableAcceptedQuote: () => {
+          throw new Error("No boundary price is required");
+        },
       },
     });
     const blocker = await testDatabase.client.pool.connect();

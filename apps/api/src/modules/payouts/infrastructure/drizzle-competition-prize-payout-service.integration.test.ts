@@ -8,6 +8,7 @@ import {
 } from "@propfirm/database/test-utils";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { DrizzleCompetitionPrizePayoutService } from "./drizzle-competition-prize-payout-service.js";
+import { insertAccountRiskHold, withTransaction } from "@propfirm/database";
 
 const migrationsFolder = fileURLToPath(
   new URL("../../../../../../packages/database/src/migrations", import.meta.url),
@@ -355,5 +356,29 @@ describe("Competition cash prize payout authority", () => {
       [cancelledAwardId, cancelledRequest.id],
     );
     expect(cancelledAward.rows[0]).toEqual({ status: "FAILED", ledger_count: 0 });
+  });
+
+  it("checks the entry account's shared risk hold first, under its lock, before any prize authority", async () => {
+    const entry = await database.client.query<{ trading_account_id: string }>(
+      "SELECT trading_account_id FROM competition_entries WHERE id=$1",
+      [entryId],
+    );
+    const accountId = entry.rows[0]!.trading_account_id;
+    await withTransaction(database.client.pool, (tx) =>
+      insertAccountRiskHold(tx, {
+        id: randomUUID(),
+        tradingAccountId: accountId,
+        holdKind: "EPOCH_SUPERSEDED_BREACH",
+        sourceKey: `${accountId}:prize-hold`,
+        continuityEpochId: null,
+        affectedFrom: NOW,
+        affectedUntil: null,
+        evidence: { kind: "EPOCH_SUPERSEDED_BREACH", fixture: "competition-prize" },
+        createdAt: NOW,
+      }),
+    );
+    await expect(request(userId, "competition-prize-held", cancelledAwardId)).rejects.toMatchObject(
+      { code: "ACCOUNT_RISK_HOLD_PENDING" },
+    );
   });
 });

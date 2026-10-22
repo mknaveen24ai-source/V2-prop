@@ -1,3 +1,4 @@
+import { AccountRiskHoldError, assertNoPendingAccountRiskHold } from "./account-risk-holds.js";
 import { fundedNewsEntryCode } from "./funded-news-authority.js";
 import type { QueryResultRow } from "pg";
 import type { DatabaseTransaction } from "../transactions/index.js";
@@ -224,6 +225,8 @@ export class TradingEntitlementError extends Error {
             "The instrument market-session schedule is stale or not yet valid.",
           FEED_UNAVAILABLE: "The executable quote expired before settlement.",
           ACCOUNT_NOT_ACTIVE: "Independent account or risk authority does not permit new exposure.",
+          ACCOUNT_RISK_HOLD_PENDING:
+            "New exposure is blocked until this account's unresolved risk hold is resolved.",
           TRADING_ACCOUNT_NOT_FOUND: "Trading account was not found.",
         } as Record<string, string>
       )[code] ?? code,
@@ -264,6 +267,14 @@ export async function assertExposureEntitlement(
   if (!account || (userId !== undefined && account.user_id !== userId))
     throw new TradingEntitlementError("TRADING_ACCOUNT_NOT_FOUND");
   if (account.status !== "ACTIVE") throw new TradingEntitlementError("ACCOUNT_NOT_ACTIVE");
+  // Shared durable risk hold (migration 0048), under the account lock a hold writer must wait on.
+  try {
+    await assertNoPendingAccountRiskHold(tx, accountId);
+  } catch (error: unknown) {
+    if (error instanceof AccountRiskHoldError)
+      throw new TradingEntitlementError("ACCOUNT_RISK_HOLD_PENDING");
+    throw error;
+  }
   if (account.purpose === "FUNDED") {
     const funded = (
       await tx.query<{ allowed: boolean } & QueryResultRow>(

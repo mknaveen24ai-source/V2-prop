@@ -105,9 +105,24 @@ interface OperationalProbeRow extends QueryResultRow {
   readonly last_verified_callback_at: Date | string | null;
 }
 
+/** Engine `/ready` dimensions (engine-readiness/v2). `ready` means recovered authoritative
+ * command service; trading admission is a separate, possibly partial, dimension. */
+interface EngineReadinessDimensions {
+  readonly recovery: string;
+  readonly tradingAdmission: "AVAILABLE" | "PARTIAL" | "UNAVAILABLE";
+  readonly configuredSymbols: number;
+  readonly executableSymbols: number;
+  readonly riskRestrictedAccounts: number;
+  readonly quarantinedAccounts: number;
+  /** Null when an older Engine does not report shared risk holds or continuity. */
+  readonly riskHoldAccounts: number | null;
+  readonly riskContinuity: string | null;
+}
+
 interface EngineReadiness {
   readonly status: "ready" | "not-ready";
   readonly phase: string;
+  readonly dimensions: EngineReadinessDimensions | null;
 }
 
 const integerText = /^\d+$/;
@@ -171,7 +186,105 @@ function parseEngineReadiness(value: unknown): EngineReadiness | null {
   ) {
     return null;
   }
-  return Object.freeze({ status, phase });
+  return Object.freeze({ status, phase, dimensions: parseEngineReadinessDimensions(body) });
+}
+
+function parseEngineReadinessDimensions(
+  body: Readonly<Record<string, unknown>>,
+): EngineReadinessDimensions | null {
+  const readiness = body["readiness"];
+  if (
+    body["contract"] !== "engine-readiness/v2" ||
+    typeof readiness !== "object" ||
+    readiness === null ||
+    Array.isArray(readiness)
+  )
+    return null;
+  const values = readiness as Record<string, unknown>;
+  const count = (key: string): number | null => {
+    const value = values[key];
+    return typeof value === "number" && Number.isSafeInteger(value) && value >= 0 ? value : null;
+  };
+  const tradingAdmission = values["tradingAdmission"];
+  const recovery = values["recovery"];
+  const configuredSymbols = count("configuredSymbols");
+  const executableSymbols = count("executableSymbols");
+  const riskRestrictedAccounts = count("riskRestrictedAccounts");
+  const quarantinedAccounts = count("quarantinedAccounts");
+  const riskContinuity = values["riskContinuity"];
+  if (
+    (tradingAdmission !== "AVAILABLE" &&
+      tradingAdmission !== "PARTIAL" &&
+      tradingAdmission !== "UNAVAILABLE") ||
+    typeof recovery !== "string" ||
+    recovery.length === 0 ||
+    recovery.length > 32 ||
+    configuredSymbols === null ||
+    executableSymbols === null ||
+    riskRestrictedAccounts === null ||
+    quarantinedAccounts === null
+  )
+    return null;
+  return Object.freeze({
+    recovery,
+    tradingAdmission,
+    configuredSymbols,
+    executableSymbols,
+    riskRestrictedAccounts,
+    quarantinedAccounts,
+    riskHoldAccounts: count("riskHoldAccounts"),
+    riskContinuity:
+      typeof riskContinuity === "string" && /^[A-Z_]{1,32}$/.test(riskContinuity)
+        ? riskContinuity
+        : null,
+  });
+}
+
+/** Maps the Engine's readiness dimensions to one dependency status. Only a recovered service
+ * with full trading admission is HEALTHY; partial or absent admission is DEGRADED, and a body
+ * without the dimensions can never be called healthy. */
+function engineDependency(
+  responseOk: boolean,
+  readiness: EngineReadiness,
+): Pick<SystemDependencyCheck, "status" | "detail"> {
+  if (!responseOk || readiness.status !== "ready")
+    return {
+      status: "UNAVAILABLE",
+      detail:
+        readiness.phase === "RECOVERY_FAILED"
+          ? "The Engine answered, but mandatory durable recovery failed; command processing stays closed."
+          : "The Engine answered but reports that authoritative command processing is not ready.",
+    };
+  const dimensions = readiness.dimensions;
+  if (dimensions === null)
+    return {
+      status: "DEGRADED",
+      detail:
+        "The Engine reports command service readiness without trading-admission dimensions; trading admission is unverified.",
+    };
+  // A failed observation left this tenure's risk evidence unproven: whatever admission looks
+  // like now, the successor will hold every account exposed since then.
+  if (dimensions.riskContinuity === "UNPROVEN")
+    return {
+      status: "DEGRADED",
+      detail:
+        "The Engine command service is recovered, but its risk continuity is unproven since a failed market observation; accounts exposed since then will be held for review at the next start.",
+    };
+  if (dimensions.tradingAdmission === "AVAILABLE")
+    return {
+      status: "HEALTHY",
+      detail: `The Engine reports recovered authoritative command service and executable quotes for all ${dimensions.configuredSymbols.toString()} configured symbols.`,
+    };
+  if (dimensions.tradingAdmission === "UNAVAILABLE")
+    return {
+      status: "DEGRADED",
+      detail:
+        "The Engine command service is recovered, but no configured symbol has an executable quote; no trading operation can execute.",
+    };
+  return {
+    status: "DEGRADED",
+    detail: `The Engine command service is recovered with partial trading admission: ${dimensions.executableSymbols.toString()} of ${dimensions.configuredSymbols.toString()} symbols executable, ${dimensions.riskRestrictedAccounts.toString()} accounts restricted from new exposure${dimensions.riskHoldAccounts === null ? "" : ` (${dimensions.riskHoldAccounts.toString()} under an unresolved risk hold)`}, ${dimensions.quarantinedAccounts.toString()} quarantined. Affected operations are refused per symbol and account.`,
+  };
 }
 
 function elapsedMilliseconds(startedAt: number): number {
@@ -549,18 +662,14 @@ export class AdminSystemHealthService {
           phase: null,
         });
       }
-      const ready = response.ok && readiness.status === "ready";
       return Object.freeze({
         id: "engine",
         label: "Authoritative trading Engine",
-        status: ready ? "HEALTHY" : "UNAVAILABLE",
+        ...engineDependency(response.ok, readiness),
         critical: true,
         observedAt,
         latencyMilliseconds: elapsedMilliseconds(startedAt),
         source: "Engine GET /ready",
-        detail: ready
-          ? "The Engine reports authoritative command readiness."
-          : "The Engine answered but reports that authoritative command processing is not ready.",
         phase: readiness.phase,
       });
     } catch {

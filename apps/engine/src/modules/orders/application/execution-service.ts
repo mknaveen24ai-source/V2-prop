@@ -105,6 +105,8 @@ export class MarketExecutionService {
     account: HydratedTradingAccount,
   ): Promise<MarketExecutionResult> {
     this.#requireActiveAccount(account);
+    // Exposure changes here: this account's risk evidence must be complete and unobligated.
+    this.dependencies.runtime.assertAccountReadyForNewExposure?.(account.id);
     const hotState = this.dependencies.runtime.hotState;
     if (hotState === null) {
       throw new MarketExecutionError("ENGINE_UNAVAILABLE", "Engine hot state is unavailable");
@@ -119,6 +121,7 @@ export class MarketExecutionService {
     }
 
     const quote = this.dependencies.marketData.requireTradableQuote(order.symbol);
+    this.dependencies.runtime.assertAccountReadyForNewExposure?.(account.id, order.symbol);
     if (quote.symbol !== order.symbol) {
       throw new MarketExecutionError(
         "FEED_UNAVAILABLE",

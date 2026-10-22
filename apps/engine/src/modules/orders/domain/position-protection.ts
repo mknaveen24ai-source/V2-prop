@@ -24,3 +24,8 @@ export function protectiveExitReason(
   if (targetTouched) return "TAKE_PROFIT";
   return null;
 }
+
+/** One durable protective-close obligation exists per position lifetime. */
+export function protectionObligationKey(accountId: string, positionId: string): string {
+  return `${accountId}:${positionId}`;
+}

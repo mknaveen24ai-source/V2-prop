@@ -195,7 +195,9 @@ export class PositionCloseService {
       } catch (error: unknown) {
         if (error instanceof PositionCloseError) throw error;
         if (error instanceof TradableQuoteUnavailableError)
-          throw new PositionCloseError("FEED_UNAVAILABLE", "Executable quote is unavailable");
+          throw new PositionCloseError("FEED_UNAVAILABLE", "Executable quote is unavailable", {
+            cause: error,
+          });
         if (error instanceof PositionClosePersistenceError) {
           throw new PositionCloseError(error.code, error.message, { cause: error });
         }

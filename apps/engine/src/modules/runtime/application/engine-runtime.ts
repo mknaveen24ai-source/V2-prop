@@ -24,6 +24,8 @@ export type EngineRuntimePhase =
   | "RECONCILIATION_FAILED"
   | "STARTING_MARKET_DATA"
   | "WAITING_FOR_MARKET_DATA"
+  | "RECOVERING_OBLIGATIONS"
+  | "RECOVERY_FAILED"
   | "READY"
   | "STOPPING"
   | "STOPPED"
@@ -31,7 +33,11 @@ export type EngineRuntimePhase =
 
 export interface EngineRuntimeStatus {
   readonly phase: EngineRuntimePhase;
+  /** Authoritative command service: ownership, database, hydrated and reconciled state, healthy
+   * accepted-tick processing and completed mandatory recovery. Each operation still needs its
+   * own executable symbols and account risk authority; see `EngineReadinessReport`. */
   readonly ready: boolean;
+  readonly recovery: EngineRecoveryStatus["state"];
   readonly realtimeReady: boolean;
   readonly instanceId: string;
   readonly ownershipMode: "SINGLE";
@@ -44,9 +50,121 @@ export interface EngineRuntimeStatus {
   readonly reconciliationIssues: readonly EngineReconciliationIssue[];
 }
 
+export const ENGINE_READINESS_CONTRACT = "engine-readiness/v2";
+
+/** Separated readiness dimensions (CTO-PV1-002). Process liveness is `/live`. `serviceReady`
+ * is `/ready`: authoritative command service with mandatory recovery complete. Trading
+ * admission is reported per dimension and never coupled to every symbol being fresh: one
+ * unavailable symbol or account narrows admission to PARTIAL, it never halts healthy accounts. */
+export interface EngineReadinessReport {
+  readonly contract: typeof ENGINE_READINESS_CONTRACT;
+  readonly phase: EngineRuntimePhase;
+  readonly serviceReady: boolean;
+  /** Ownership, database, hydrated state and healthy provider/accepted-tick processing. */
+  readonly sharedAuthority: boolean;
+  readonly ownership: boolean;
+  readonly database: boolean;
+  readonly marketDataAuthority: boolean;
+  readonly recovery: EngineRecoveryStatus["state"];
+  readonly configuredSymbols: number;
+  readonly executableSymbols: number;
+  readonly unavailableRequiredSymbols: readonly string[];
+  readonly accountCount: number;
+  /** Accounts refused new exposure by their own scope: unavailable risk evidence or symbols,
+   * a pending claim, a hold or a quarantine. */
+  readonly riskRestrictedAccounts: number;
+  readonly quarantinedAccounts: number;
+  /** Accounts under a pending shared durable risk hold (migration 0048); included in
+   * `riskRestrictedAccounts`. */
+  readonly riskHoldAccounts: number;
+  /** This tenure's durable risk continuity: OPEN while proven, UNPROVEN after a failed
+   * observation (the successor will contain it), NOT_CONFIGURED without a continuity port. */
+  readonly riskContinuity: string;
+  /** AVAILABLE only when the service is ready and nothing is restricted; PARTIAL when some
+   * symbols or accounts are; UNAVAILABLE when the service is not ready or nothing executes. */
+  readonly tradingAdmission: "AVAILABLE" | "PARTIAL" | "UNAVAILABLE";
+}
+
+/** Typed cause of a runtime refusal. Callers branch on this, never on message text. */
+export type EngineRuntimeUnavailableReason =
+  | "RUNTIME_NOT_READY"
+  | "RUNTIME_RECONCILING"
+  | "RECONCILIATION_FAILED"
+  | "RUNTIME_RECOVERING"
+  | "MANDATORY_RECOVERY_FAILED"
+  | "RUNTIME_STOPPING"
+  | "DATABASE_UNHEALTHY"
+  | "OWNERSHIP_UNAVAILABLE"
+  | "HOT_STATE_UNAVAILABLE"
+  | "DAILY_RISK_AUTHORITY_UNAVAILABLE"
+  | "MARKET_DATA_UNAVAILABLE"
+  | "ACCOUNT_QUARANTINED"
+  | "ACCOUNT_RESTRICTED"
+  | "ACCOUNT_NOT_OWNED"
+  | "RISK_OBLIGATION_PENDING"
+  | "ACCOUNT_RISK_HOLD"
+  | "ACCOUNT_RISK_UNAVAILABLE";
+
+/** GLOBAL refusals affect every account; ACCOUNT refusals are contained to one account. */
+export type EngineRuntimeUnavailableScope = "GLOBAL" | "ACCOUNT";
+
+const ACCOUNT_SCOPED_UNAVAILABLE_REASONS: ReadonlySet<EngineRuntimeUnavailableReason> = new Set([
+  "ACCOUNT_QUARANTINED",
+  "ACCOUNT_RESTRICTED",
+  "ACCOUNT_NOT_OWNED",
+  "RISK_OBLIGATION_PENDING",
+  "ACCOUNT_RISK_HOLD",
+  "ACCOUNT_RISK_UNAVAILABLE",
+]);
+
 export class EngineRuntimeUnavailableError extends Error {
   override readonly name = "EngineRuntimeUnavailableError";
   readonly code = "ENGINE_NOT_READY";
+  readonly scope: EngineRuntimeUnavailableScope;
+
+  constructor(
+    message: string,
+    readonly reason: EngineRuntimeUnavailableReason = "RUNTIME_NOT_READY",
+    options?: ErrorOptions,
+  ) {
+    super(message, options);
+    this.scope = ACCOUNT_SCOPED_UNAVAILABLE_REASONS.has(reason) ? "ACCOUNT" : "GLOBAL";
+  }
+}
+
+/** Durable obligation registries. `load` runs after hydration and before market data or any
+ * command is admitted. `recover` is mandatory recovery: every pass into READY awaits it, and a
+ * rejection keeps the Engine non-ready. Commands it issues carry the recovery capability, the
+ * only admission while ordinary commands are still closed. */
+export interface EngineRecoveryParticipant {
+  load(): Promise<void>;
+  recover?(capability: object): Promise<void>;
+}
+
+export interface EngineRecoveryStatus {
+  readonly state: "PENDING" | "RUNNING" | "COMPLETE" | "FAILED";
+  readonly failedAt: string | null;
+  readonly failureCount: number;
+  readonly failures: readonly string[];
+}
+
+/** Durable risk continuity for one ownership tenure (CTO-PV1-004). `open` runs after ownership
+ * is acquired and before hydration, market data or any command: it contains every interval a
+ * predecessor could not prove complete and must succeed, or startup fails closed. `close` runs
+ * on stop while ownership is still held and closes the tenure clean only on positive proof. */
+export interface EngineRiskContinuityPort {
+  open(): Promise<void>;
+  close(): Promise<void>;
+  status?(): { readonly state: string };
+}
+
+/** Account-scoped risk containment owned by live risk. A pending breach claim fences every
+ * version-changing command so the version-guarded claim is applied first; unavailable risk
+ * evidence fences only risk-increasing admission. */
+export interface EngineAccountRiskFence {
+  pendingBreachClaim(accountId: string): boolean;
+  newExposureRestriction(accountId: string): EngineRuntimeUnavailableReason | null;
+  heldAccountCount?(): number;
 }
 
 export class EngineRuntime {
@@ -59,6 +177,16 @@ export class EngineRuntime {
   readonly #commands = new AccountCommandSerializer();
   readonly #inFlightAccountCommands = new Set<Promise<void>>();
   readonly #readyHandlers = new Set<() => void | Promise<void>>();
+  readonly #recoveryParticipants = new Set<EngineRecoveryParticipant>();
+  readonly #recoveryCapabilities = new WeakSet<object>();
+  #recoveryPromise: Promise<void> | undefined;
+  #recoveryState: EngineRecoveryStatus["state"] = "PENDING";
+  #recoveryFailures: readonly string[] = Object.freeze([]);
+  #recoveryFailedAt: Date | undefined;
+  #recoveryFailureCount = 0;
+  #recoveryRetryAt = 0;
+  #accountRiskFence: EngineAccountRiskFence | undefined;
+  #riskContinuity: EngineRiskContinuityPort | undefined;
   #stopPromise: Promise<EngineRuntimeStatus> | undefined;
   #dailyRecoveryPromise: Promise<EngineRuntimeStatus> | undefined;
 
@@ -75,7 +203,11 @@ export class EngineRuntime {
       this.beginStopping();
     });
     marketData.onStateChange(() => {
-      if (this.#phase === "WAITING_FOR_MARKET_DATA" || this.#phase === "READY") {
+      if (
+        this.#phase === "WAITING_FOR_MARKET_DATA" ||
+        this.#phase === "READY" ||
+        this.#phase === "RECOVERY_FAILED"
+      ) {
         void this.refreshReadiness().catch(() => {
           this.#databaseHealthy = false;
         });
@@ -94,6 +226,8 @@ export class EngineRuntime {
       this.#hotState !== null &&
       (this.#phase === "READY" ||
         this.#phase === "WAITING_FOR_MARKET_DATA" ||
+        this.#phase === "RECOVERING_OBLIGATIONS" ||
+        this.#phase === "RECOVERY_FAILED" ||
         this.#phase === "RECONCILIATION_FAILED")
     );
   }
@@ -112,12 +246,16 @@ export class EngineRuntime {
     operation: (account: HydratedTradingAccount) => Promise<Result>,
   ): Promise<Result> {
     if (!this.terminalRecoveryAvailable)
-      throw new EngineRuntimeUnavailableError("Engine terminal recovery ownership is unavailable");
+      throw new EngineRuntimeUnavailableError(
+        "Engine terminal recovery ownership is unavailable",
+        this.#globalUnavailableReason(),
+      );
     return this.#executeSerializedAccountCommand(accountId, () => {
       const account = this.#hotState!.requireAccount(accountId);
       if (!this.terminalRecoveryAvailable || account.status !== "BREACH_PROCESSING")
         throw new EngineRuntimeUnavailableError(
           "Only durable breach-processing authority can reduce terminal exposure",
+          this.terminalRecoveryAvailable ? "ACCOUNT_RESTRICTED" : this.#globalUnavailableReason(),
         );
       return operation(account);
     });
@@ -131,15 +269,24 @@ export class EngineRuntime {
     operation: (account: HydratedTradingAccount) => Promise<Result>,
   ): Promise<Result> {
     if (!this.terminalRecoveryAvailable)
-      throw new EngineRuntimeUnavailableError("News recovery ownership unavailable");
-    this.#assertAccountVerified(accountId);
+      throw new EngineRuntimeUnavailableError(
+        "News recovery ownership unavailable",
+        this.#globalUnavailableReason(),
+      );
+    this.#assertAccountCommandsAllowed(accountId);
     return this.#executeSerializedAccountCommand(accountId, () => {
       if (!this.terminalRecoveryAvailable)
-        throw new EngineRuntimeUnavailableError("News recovery ownership lost");
-      this.#assertAccountVerified(accountId);
+        throw new EngineRuntimeUnavailableError(
+          "News recovery ownership lost",
+          this.#globalUnavailableReason(),
+        );
+      this.#assertAccountCommandsAllowed(accountId);
       const account = this.#hotState!.requireAccount(accountId);
       if (account.purpose !== "FUNDED" || !["ACTIVE", "BREACH_PROCESSING"].includes(account.status))
-        throw new EngineRuntimeUnavailableError("News recovery account unavailable");
+        throw new EngineRuntimeUnavailableError(
+          "News recovery account unavailable",
+          "ACCOUNT_RESTRICTED",
+        );
       return operation(account);
     });
   }
@@ -149,14 +296,22 @@ export class EngineRuntime {
     operation: (account: HydratedTradingAccount) => Promise<Result>,
   ): Promise<Result> {
     if (!this.terminalRecoveryAvailable)
-      throw new EngineRuntimeUnavailableError("Friday recovery ownership is unavailable");
+      throw new EngineRuntimeUnavailableError(
+        "Friday recovery ownership is unavailable",
+        this.#globalUnavailableReason(),
+      );
+    this.#assertNoPendingBreachClaim(accountId);
     return this.#executeSerializedAccountCommand(accountId, () => {
       const account = this.#hotState!.requireAccount(accountId);
       if (
         !this.terminalRecoveryAvailable ||
         !["ACTIVE", "BREACH_PROCESSING"].includes(account.status)
       )
-        throw new EngineRuntimeUnavailableError("Friday recovery account is unavailable");
+        throw new EngineRuntimeUnavailableError(
+          "Friday recovery account is unavailable",
+          this.terminalRecoveryAvailable ? "ACCOUNT_RESTRICTED" : this.#globalUnavailableReason(),
+        );
+      this.#assertNoPendingBreachClaim(accountId);
       // Persistence requires a durable due intent/attempt and a verified executable session.
       return operation(account);
     });
@@ -164,16 +319,23 @@ export class EngineRuntime {
 
   async synchronizeTerminalAccount(accountId: string): Promise<boolean> {
     if (!this.terminalRecoveryAvailable)
-      throw new EngineRuntimeUnavailableError("Engine terminal recovery ownership is unavailable");
+      throw new EngineRuntimeUnavailableError(
+        "Engine terminal recovery ownership is unavailable",
+        this.#globalUnavailableReason(),
+      );
     return this.#trackCommand(
       this.#commands.run(accountId, async () => {
         if (!this.terminalRecoveryAvailable)
           throw new EngineRuntimeUnavailableError(
             "Engine terminal recovery ownership is unavailable",
+            this.#globalUnavailableReason(),
           );
         const snapshot = await this.repository.load();
         if (!this.terminalRecoveryAvailable)
-          throw new EngineRuntimeUnavailableError("Engine terminal recovery ownership was lost");
+          throw new EngineRuntimeUnavailableError(
+            "Engine terminal recovery ownership was lost",
+            this.#globalUnavailableReason(),
+          );
         const account = snapshot.accounts.find((item) => item.id === accountId);
         if (account?.status !== "BREACH_PROCESSING") return false;
         this.#hotState!.removeAccount(accountId);
@@ -189,9 +351,128 @@ export class EngineRuntime {
     return this.#reconciliationIssues.some((issue) => issue.tradingAccountId === accountId);
   }
 
+  /** Best-effort observers notified after READY is published. A handler failure never changes
+   * readiness; safety-critical work belongs in a mandatory recovery participant instead. */
   onReady(handler: () => void | Promise<void>): () => void {
     this.#readyHandlers.add(handler);
     return () => this.#readyHandlers.delete(handler);
+  }
+
+  /** Participants load durable obligations after hydration and before market data or any
+   * command is admitted, and their mandatory `recover` gates every pass into READY. A load
+   * failure fails startup closed. */
+  registerRecoveryParticipant(participant: EngineRecoveryParticipant): () => void {
+    this.#recoveryParticipants.add(participant);
+    return () => this.#recoveryParticipants.delete(participant);
+  }
+
+  useAccountRiskFence(fence: EngineAccountRiskFence): void {
+    this.#accountRiskFence = fence;
+  }
+
+  useRiskContinuity(continuity: EngineRiskContinuityPort): void {
+    this.#riskContinuity = continuity;
+  }
+
+  /** Risk-increasing admission (placement, activation, fill) for one account. Every P&L
+   * dependency of its existing exposure, and of `instrument` when given, must have a genuine
+   * current quote; unrelated symbols never participate. Callers re-check inside the account
+   * lane immediately before the durable write, where persistence revalidates the quote again. */
+  assertAccountReadyForNewExposure(accountId: string, instrument?: string): void {
+    this.#assertAccountCommandsAllowed(accountId);
+    const restriction = this.#accountRiskFence?.newExposureRestriction(accountId) ?? null;
+    if (restriction !== null)
+      throw new EngineRuntimeUnavailableError(
+        "Account risk evidence is unavailable for new exposure",
+        restriction,
+      );
+    const account = this.#hotState?.getAccount(accountId);
+    const dependencies = new Set([
+      ...(account?.positions ?? []).flatMap((position) => pnlDependencySymbols(position.symbol)),
+      ...(instrument === undefined ? [] : pnlDependencySymbols(instrument)),
+    ]);
+    for (const symbol of [...dependencies].sort()) {
+      const unavailable = this.marketData.symbolAvailability?.(symbol) ?? null;
+      if (unavailable !== null)
+        throw new EngineRuntimeUnavailableError(
+          `Account risk evidence for ${symbol} is unavailable: ${unavailable}`,
+          "ACCOUNT_RISK_UNAVAILABLE",
+        );
+    }
+  }
+
+  /** A participant proved that a mandatory obligation lost its owner outside a recovery pass.
+   * Ordinary admission closes at once and the next readiness refresh retries recovery. */
+  requireMandatoryRecovery(reason: string): void {
+    if (this.#phase !== "READY" && this.#phase !== "WAITING_FOR_MARKET_DATA") return;
+    this.#failRecovery([reason]);
+  }
+
+  readiness(): EngineReadinessReport {
+    const status = this.status();
+    const hotState = this.#hotState;
+    const marketDataAuthority = this.marketData.isReady();
+    const availability = this.marketData.availability?.() ?? {
+      configuredSymbols: 0,
+      executableSymbols: 0,
+      unavailableRequiredSymbols: [],
+    };
+    const quarantined = new Set(this.#reconciliationIssues.map((issue) => issue.tradingAccountId));
+    // Exactly the account-scoped admission decision, so the report cannot drift from it.
+    const riskRestricted =
+      hotState?.accountIds.filter((accountId) => {
+        if (hotState.requireAccount(accountId).riskAvailability === "UNAVAILABLE") return true;
+        try {
+          this.assertAccountReadyForNewExposure(accountId);
+          return false;
+        } catch (error: unknown) {
+          if (error instanceof EngineRuntimeUnavailableError && error.scope === "ACCOUNT")
+            return true;
+          throw error;
+        }
+      }).length ?? 0;
+    const tradingAdmission =
+      !status.ready || availability.executableSymbols === 0
+        ? "UNAVAILABLE"
+        : availability.executableSymbols < availability.configuredSymbols ||
+            availability.unavailableRequiredSymbols.length > 0 ||
+            riskRestricted > 0 ||
+            quarantined.size > 0
+          ? "PARTIAL"
+          : "AVAILABLE";
+    return Object.freeze({
+      contract: ENGINE_READINESS_CONTRACT,
+      phase: status.phase,
+      serviceReady: status.ready,
+      sharedAuthority:
+        this.#ownershipAcquired &&
+        this.#databaseHealthy &&
+        hotState !== null &&
+        marketDataAuthority,
+      ownership: this.#ownershipAcquired,
+      database: this.#databaseHealthy,
+      marketDataAuthority,
+      recovery: this.#recoveryState,
+      configuredSymbols: availability.configuredSymbols,
+      executableSymbols: availability.executableSymbols,
+      unavailableRequiredSymbols: Object.freeze([...availability.unavailableRequiredSymbols]),
+      accountCount: status.accountCount,
+      riskRestrictedAccounts: riskRestricted,
+      quarantinedAccounts: quarantined.size,
+      riskHoldAccounts: this.#accountRiskFence?.heldAccountCount?.() ?? 0,
+      riskContinuity: this.#riskContinuity?.status?.().state ?? "NOT_CONFIGURED",
+      tradingAdmission,
+    });
+  }
+
+  /** Mandatory recovery dimension for health, operations and tests. */
+  recoveryStatus(): EngineRecoveryStatus {
+    return Object.freeze({
+      state: this.#recoveryState,
+      failedAt: this.#recoveryFailedAt?.toISOString() ?? null,
+      failureCount: this.#recoveryFailureCount,
+      failures: this.#recoveryFailures,
+    });
   }
 
   status(): EngineRuntimeStatus {
@@ -201,6 +482,7 @@ export class EngineRuntime {
     return Object.freeze({
       phase: this.#phase,
       ready: this.#phase === "READY" && this.#databaseHealthy,
+      recovery: this.#recoveryState,
       realtimeReady:
         (this.#phase === "READY" || this.#phase === "WAITING_FOR_MARKET_DATA") &&
         this.#databaseHealthy &&
@@ -223,13 +505,16 @@ export class EngineRuntime {
     operation: (account: HydratedTradingAccount) => Promise<Result>,
   ): Promise<Result> {
     this.#assertAcceptingCommands();
-    this.#assertAccountVerified(accountId);
+    this.#assertAccountCommandsAllowed(accountId);
     return this.#executeSerializedAccountCommand(accountId, () => {
       this.#assertAcceptingCommands();
-      this.#assertAccountVerified(accountId);
+      this.#assertAccountCommandsAllowed(accountId);
       const account = this.#hotState?.requireAccount(accountId);
       if (account === undefined) {
-        throw new EngineRuntimeUnavailableError("Engine hot state is absent");
+        throw new EngineRuntimeUnavailableError(
+          "Engine hot state is absent",
+          "HOT_STATE_UNAVAILABLE",
+        );
       }
       return operation(account);
     });
@@ -241,15 +526,49 @@ export class EngineRuntime {
     operation: (account: HydratedTradingAccount) => Promise<Result>,
   ): Promise<Result> {
     this.#assertAcceptedTickCommandReady(capability);
-    this.#assertAccountVerified(accountId);
+    this.#assertAccountCommandsAllowed(accountId);
     return this.#executeSerializedAccountCommand(accountId, () => {
       this.#assertAcceptedTickCommandReady(capability);
-      this.#assertAccountVerified(accountId);
+      this.#assertAccountCommandsAllowed(accountId);
       const account = this.#hotState?.requireAccount(accountId);
       if (account === undefined) {
-        throw new EngineRuntimeUnavailableError("Engine hot state is absent");
+        throw new EngineRuntimeUnavailableError(
+          "Engine hot state is absent",
+          "HOT_STATE_UNAVAILABLE",
+        );
       }
       return operation(account);
+    });
+  }
+
+  /** Applies a stored breach claim ahead of every other version-changing command. It needs
+   * ordinary shared authority and a verified account, but no quote and no tick capability. */
+  executeRiskClaimAccountCommand<Result>(
+    accountId: string,
+    operation: (account: HydratedTradingAccount) => Promise<Result>,
+  ): Promise<Result> {
+    this.#assertRiskClaimReady();
+    this.#assertAccountVerified(accountId);
+    return this.#executeSerializedAccountCommand(accountId, () => {
+      this.#assertRiskClaimReady();
+      this.#assertAccountVerified(accountId);
+      return operation(this.#hotState!.requireAccount(accountId));
+    });
+  }
+
+  /** Pure risk observation while shared command authority is temporarily unavailable. It runs
+   * in the account lane against the current immutable account epoch and may only record
+   * evidence; it never changes hot or durable account state. */
+  executeRiskObservationAccountCommand<Result>(
+    accountId: string,
+    operation: (account: HydratedTradingAccount) => Promise<Result>,
+  ): Promise<Result> {
+    this.#assertRiskObservationReady();
+    this.#assertAccountVerified(accountId);
+    return this.#executeSerializedAccountCommand(accountId, () => {
+      this.#assertRiskObservationReady();
+      this.#assertAccountVerified(accountId);
+      return operation(this.#hotState!.requireAccount(accountId));
     });
   }
 
@@ -267,11 +586,14 @@ export class EngineRuntime {
       this.#assertAccountVerified(accountId);
       const account = this.#hotState?.requireAccount(accountId);
       if (account === undefined) {
-        throw new EngineRuntimeUnavailableError("Engine hot state is absent");
+        throw new EngineRuntimeUnavailableError(
+          "Engine hot state is absent",
+          "HOT_STATE_UNAVAILABLE",
+        );
       }
       return operation(account, () => {
         this.#assertAcceptingCommands();
-        this.#assertAccountVerified(accountId);
+        this.assertAccountReadyForNewExposure(accountId);
       });
     });
   }
@@ -282,7 +604,10 @@ export class EngineRuntime {
       this.#assertAcceptingCommands();
       const hotState = this.#hotState;
       if (hotState === null) {
-        throw new EngineRuntimeUnavailableError("Engine hot state is absent");
+        throw new EngineRuntimeUnavailableError(
+          "Engine hot state is absent",
+          "HOT_STATE_UNAVAILABLE",
+        );
       }
       const existing = hotState.getAccount(account.id);
       if (existing !== undefined) return Promise.resolve(false);
@@ -300,7 +625,10 @@ export class EngineRuntime {
       this.#assertAcceptingCommands();
       const hotState = this.#hotState;
       if (hotState === null) {
-        throw new EngineRuntimeUnavailableError("Engine hot state is absent");
+        throw new EngineRuntimeUnavailableError(
+          "Engine hot state is absent",
+          "HOT_STATE_UNAVAILABLE",
+        );
       }
       const existing = hotState.getAccount(account.id);
       if (existing !== undefined && existing.version >= account.version) {
@@ -321,7 +649,10 @@ export class EngineRuntime {
       this.#assertAcceptingCommands();
       const hotState = this.#hotState;
       if (hotState === null) {
-        throw new EngineRuntimeUnavailableError("Engine hot state is absent");
+        throw new EngineRuntimeUnavailableError(
+          "Engine hot state is absent",
+          "HOT_STATE_UNAVAILABLE",
+        );
       }
       const removed = hotState.removeAccount(accountId);
       if (removed === undefined) return Promise.resolve(false);
@@ -352,11 +683,43 @@ export class EngineRuntime {
 
   synchronizeMarketDataRequirements(): void {
     const hotState = this.#hotState;
-    if (hotState === null) throw new EngineRuntimeUnavailableError("Engine hot state is absent");
+    if (hotState === null)
+      throw new EngineRuntimeUnavailableError(
+        "Engine hot state is absent",
+        "HOT_STATE_UNAVAILABLE",
+      );
     this.marketData.updateRequiredSymbols(this.#verifiedSymbols());
     if (this.#phase === "READY" && !this.marketData.isReady()) {
       this.#phase = "WAITING_FOR_MARKET_DATA";
     }
+  }
+
+  /** Owner recovery for a durable obligation: PostgreSQL proves an ACTIVE account with open
+   * exposure that hot state lacks. Reloads exactly that account from durable truth in its lane
+   * under current ownership. False means hydration does not own the account at all. */
+  restoreAccountOwnership(accountId: string): Promise<boolean> {
+    const assertAuthority = () => {
+      if (!this.ownsRecoveryAuthority || !this.#databaseHealthy || this.#hotState === null)
+        throw new EngineRuntimeUnavailableError(
+          "Engine ownership is unavailable for account owner recovery",
+          this.#globalUnavailableReason(),
+        );
+    };
+    assertAuthority();
+    return this.#trackCommand(
+      this.#commands.run(accountId, async () => {
+        assertAuthority();
+        const snapshot = await this.repository.load();
+        assertAuthority();
+        const account = snapshot.accounts.find((item) => item.id === accountId);
+        if (account === undefined) return false;
+        this.#assertHydratedDailyRiskTradingDay(account);
+        this.#hotState!.removeAccount(accountId);
+        this.#hotState!.addAccount(account);
+        this.synchronizeMarketDataRequirements();
+        return true;
+      }),
+    );
   }
 
   /** Used inside an already serialized replay command. The historical response
@@ -366,7 +729,10 @@ export class EngineRuntime {
     const snapshot = await this.repository.load();
     const account = snapshot.accounts.find((a) => a.id === accountId);
     if (account === undefined)
-      throw new EngineRuntimeUnavailableError("Replay account is no longer Engine-owned");
+      throw new EngineRuntimeUnavailableError(
+        "Replay account is no longer Engine-owned",
+        "ACCOUNT_NOT_OWNED",
+      );
     this.#assertHydratedDailyRiskTradingDay(account);
     this.#hotState!.removeAccount(accountId);
     this.#hotState!.addAccount(account);
@@ -375,12 +741,22 @@ export class EngineRuntime {
 
   async rehydrateSerializedFridayRecovery(accountId: string): Promise<void> {
     if (!this.terminalRecoveryAvailable)
-      throw new EngineRuntimeUnavailableError("Friday recovery ownership unavailable");
+      throw new EngineRuntimeUnavailableError(
+        "Friday recovery ownership unavailable",
+        this.#globalUnavailableReason(),
+      );
     const snapshot = await this.repository.load();
     if (!this.terminalRecoveryAvailable)
-      throw new EngineRuntimeUnavailableError("Friday recovery ownership lost");
+      throw new EngineRuntimeUnavailableError(
+        "Friday recovery ownership lost",
+        this.#globalUnavailableReason(),
+      );
     const account = snapshot.accounts.find((account) => account.id === accountId);
-    if (!account) throw new EngineRuntimeUnavailableError("Friday recovery account unavailable");
+    if (!account)
+      throw new EngineRuntimeUnavailableError(
+        "Friday recovery account unavailable",
+        "ACCOUNT_NOT_OWNED",
+      );
     const issues = reconcileHydratedState(
       { accounts: [account], hydratedAt: this.clock.now() },
       this.clock.now().toISOString().slice(0, 10),
@@ -407,6 +783,10 @@ export class EngineRuntime {
         this.#phase = "OWNERSHIP_UNRESOLVED";
         return this.status();
       }
+      // Durable continuity precedes every risk-bearing observation of this tenure, and any
+      // predecessor interval that was not proven complete is contained before hydration.
+      await this.#riskContinuity?.open();
+      if (!this.#ownershipAcquired || this.status().phase === "STOPPING") return this.status();
 
       this.#phase = "HYDRATING";
       let snapshot = await this.repository.load();
@@ -439,6 +819,8 @@ export class EngineRuntime {
       }
       if (!boundaryRecoveryFailed)
         await this.dailyRiskRecovery?.quarantine?.(this.#reconciliationIssues);
+      for (const participant of this.#recoveryParticipants) await participant.load();
+      if (!this.#ownershipAcquired || this.status().phase === "STOPPING") return this.status();
       if (boundaryRecoveryFailed || !this.#hasIndependentAccounts()) {
         this.#phase = "RECONCILIATION_FAILED";
         this.marketData.updateRequiredSymbols(this.#verifiedSymbols());
@@ -456,8 +838,7 @@ export class EngineRuntime {
         return this.status();
       }
 
-      this.#phase = "READY";
-      await this.#notifyReady();
+      await this.#enterReady();
       return this.status();
     } catch (error: unknown) {
       this.#databaseHealthy = false;
@@ -483,12 +864,23 @@ export class EngineRuntime {
     ) {
       return this.status();
     }
-    this.#databaseHealthy = await this.repository.ping();
-    if (!this.#databaseHealthy) return this.status();
-    if (!this.#validateDailyRiskTradingDay()) return this.status();
-    if (this.#phase === "WAITING_FOR_MARKET_DATA" && this.marketData.reconcile()) {
-      this.#phase = "READY";
-      await this.#notifyReady();
+    if (this.#phase !== "RECOVERING_OBLIGATIONS") {
+      this.#databaseHealthy = await this.repository.ping();
+      if (!this.#databaseHealthy) return this.status();
+      if (!this.#validateDailyRiskTradingDay()) return this.status();
+    }
+    // A recovery pass already running decides the outcome; never start a duplicate.
+    if (this.#recoveryPromise !== undefined) {
+      await this.#recoveryPromise;
+      return this.status();
+    }
+    if (
+      (this.#phase === "WAITING_FOR_MARKET_DATA" ||
+        (this.#phase === "RECOVERY_FAILED" &&
+          this.clock.now().getTime() >= this.#recoveryRetryAt)) &&
+      this.marketData.reconcile()
+    ) {
+      await this.#enterReady();
     } else if (this.#phase === "READY" && !this.marketData.isReady()) {
       this.#phase = "WAITING_FOR_MARKET_DATA";
     }
@@ -546,8 +938,8 @@ export class EngineRuntime {
       this.marketData.updateRequiredSymbols(this.#verifiedSymbols());
       await this.marketData.start(this.#verifiedSymbols());
       if (!this.#ownershipAcquired || this.status().phase === "STOPPING") return this.status();
-      this.#phase = this.marketData.reconcile() ? "READY" : "WAITING_FOR_MARKET_DATA";
-      if (this.#phase === "READY") await this.#notifyReady();
+      if (this.marketData.reconcile()) await this.#enterReady();
+      else this.#phase = "WAITING_FOR_MARKET_DATA";
       return this.status();
     } catch (error: unknown) {
       if (!this.#ownershipAcquired || this.status().phase === "STOPPING") return this.status();
@@ -579,7 +971,15 @@ export class EngineRuntime {
     // Keep ownership until any already-running recovery transaction has ended.
     // Its callback sees STOPPING and prevents further account/cutover work.
     await this.#dailyRecoveryPromise?.catch(() => undefined);
+    await this.#recoveryPromise;
     if (this.#ownershipAcquired) {
+      // Accepted ticks and account commands have drained under ownership; only now can the
+      // tenure be proven complete. A failure leaves it open for the successor to contain.
+      try {
+        await this.#riskContinuity?.close();
+      } catch {
+        // The open epoch is the durable record that this tenure did not end proven.
+      }
       await this.ownership.release();
       this.#ownershipAcquired = false;
     }
@@ -591,23 +991,54 @@ export class EngineRuntime {
 
   #assertAcceptingCommands(): void {
     this.#assertDailyRiskTradingDay();
-    if (this.#phase !== "READY" || !this.#databaseHealthy || !this.marketData.isReady()) {
-      throw new EngineRuntimeUnavailableError("Engine is not ready to accept account commands");
+    if (this.#phase !== "READY" || !this.#databaseHealthy) {
+      throw new EngineRuntimeUnavailableError(
+        "Engine is not ready to accept account commands",
+        this.#globalUnavailableReason(),
+      );
+    }
+    if (!this.marketData.isReady()) {
+      throw new EngineRuntimeUnavailableError(
+        "Engine is not ready to accept account commands",
+        "MARKET_DATA_UNAVAILABLE",
+      );
     }
   }
 
   #assertAcceptedTickCommandReady(capability: unknown): void {
     this.#assertDailyRiskTradingDay();
     if (
+      typeof capability === "object" &&
+      capability !== null &&
+      this.#recoveryCapabilities.has(capability)
+    ) {
+      if (
+        this.#phase !== "RECOVERING_OBLIGATIONS" ||
+        !this.#databaseHealthy ||
+        !this.#ownershipAcquired
+      )
+        throw new EngineRuntimeUnavailableError(
+          "Mandatory recovery authority is no longer held",
+          this.#globalUnavailableReason(),
+        );
+      return;
+    }
+    if (
       (this.#phase !== "READY" &&
         this.#phase !== "WAITING_FOR_MARKET_DATA" &&
         this.#phase !== "STOPPING") ||
       !this.#databaseHealthy ||
-      !this.#ownershipAcquired ||
-      this.marketData.isReadyForAcceptedTick?.(capability) !== true
+      !this.#ownershipAcquired
     ) {
       throw new EngineRuntimeUnavailableError(
         "Engine is not ready to process an accepted market tick",
+        this.#globalUnavailableReason(),
+      );
+    }
+    if (this.marketData.isReadyForAcceptedTick?.(capability) !== true) {
+      throw new EngineRuntimeUnavailableError(
+        "Engine is not ready to process an accepted market tick",
+        "MARKET_DATA_UNAVAILABLE",
       );
     }
   }
@@ -619,14 +1050,126 @@ export class EngineRuntime {
       !this.#databaseHealthy ||
       !this.#ownershipAcquired
     ) {
-      throw new EngineRuntimeUnavailableError("Engine cannot safely serve durable replay");
+      throw new EngineRuntimeUnavailableError(
+        "Engine cannot safely serve durable replay",
+        this.#globalUnavailableReason(),
+      );
+    }
+  }
+
+  /** Most severe shared-authority cause first; account-level causes are raised separately. */
+  #globalUnavailableReason(): EngineRuntimeUnavailableReason {
+    if (this.#phase === "STOPPING" || this.#phase === "STOPPED" || this.#phase === "FAILED")
+      return "RUNTIME_STOPPING";
+    if (!this.#ownershipAcquired) return "OWNERSHIP_UNAVAILABLE";
+    if (!this.#databaseHealthy) return "DATABASE_UNHEALTHY";
+    if (this.#hotState === null) return "HOT_STATE_UNAVAILABLE";
+    if (this.#phase === "RECONCILING") return "RUNTIME_RECONCILING";
+    if (this.#phase === "RECONCILIATION_FAILED") return "RECONCILIATION_FAILED";
+    if (this.#phase === "RECOVERING_OBLIGATIONS") return "RUNTIME_RECOVERING";
+    if (this.#phase === "RECOVERY_FAILED") return "MANDATORY_RECOVERY_FAILED";
+    if (this.#phase === "WAITING_FOR_MARKET_DATA") return "MARKET_DATA_UNAVAILABLE";
+    return "RUNTIME_NOT_READY";
+  }
+
+  /** Single-flight mandatory recovery, then READY. A concurrent caller waits for the running
+   * pass and re-evaluates; stop, ownership loss or a boundary reconciliation interrupt it. */
+  async #enterReady(): Promise<void> {
+    while (this.#recoveryPromise !== undefined) await this.#recoveryPromise;
+    if (
+      !this.#ownershipAcquired ||
+      (this.#phase !== "STARTING_MARKET_DATA" &&
+        this.#phase !== "WAITING_FOR_MARKET_DATA" &&
+        this.#phase !== "RECOVERY_FAILED")
+    )
+      return;
+    const pass = this.#runMandatoryRecovery();
+    this.#recoveryPromise = pass.then(() => undefined);
+    let published: boolean;
+    try {
+      published = await pass;
+    } finally {
+      this.#recoveryPromise = undefined;
+    }
+    // Observers run after the pass is settled, so one that refreshes readiness cannot wait on it.
+    if (published && this.status().phase === "READY") await this.#notifyReady();
+  }
+
+  /** True when this pass published READY. */
+  async #runMandatoryRecovery(): Promise<boolean> {
+    this.#phase = "RECOVERING_OBLIGATIONS";
+    this.#recoveryState = "RUNNING";
+    const capability = Object.freeze({});
+    this.#recoveryCapabilities.add(capability);
+    const failures: unknown[] = [];
+    try {
+      for (const participant of this.#recoveryParticipants) {
+        if (participant.recover === undefined) continue;
+        try {
+          await participant.recover(capability);
+        } catch (error: unknown) {
+          failures.push(error);
+        }
+        if (this.#phase !== "RECOVERING_OBLIGATIONS") break;
+      }
+    } finally {
+      this.#recoveryCapabilities.delete(capability);
+    }
+    // Interrupted by stop, ownership loss or a boundary pass: that owner decides what follows.
+    if (this.#phase !== "RECOVERING_OBLIGATIONS" || !this.#ownershipAcquired) {
+      if (this.#recoveryState === "RUNNING") this.#recoveryState = "PENDING";
+      return false;
+    }
+    if (failures.length > 0) {
+      this.#failRecovery(
+        failures.map((error) =>
+          error instanceof Error ? `${error.name}: ${error.message}` : "UNKNOWN_FAILURE",
+        ),
+      );
+      return false;
+    }
+    if (!this.#databaseHealthy || !this.marketData.reconcile()) {
+      this.#recoveryState = "PENDING";
+      this.#phase = "WAITING_FOR_MARKET_DATA";
+      return false;
+    }
+    this.#recoveryState = "COMPLETE";
+    this.#recoveryFailures = Object.freeze([]);
+    this.#recoveryFailureCount = 0;
+    this.#phase = "READY";
+    return true;
+  }
+
+  #failRecovery(reasons: readonly string[]): void {
+    this.#phase = "RECOVERY_FAILED";
+    this.#recoveryState = "FAILED";
+    this.#recoveryFailures = Object.freeze([...reasons]);
+    this.#recoveryFailedAt = this.clock.now();
+    this.#recoveryFailureCount += 1;
+    this.#recoveryRetryAt =
+      this.#recoveryFailedAt.getTime() +
+      Math.min(1_000 * 2 ** Math.min(this.#recoveryFailureCount - 1, 5), 30_000);
+    try {
+      console.error(
+        JSON.stringify({
+          event: "ENGINE_MANDATORY_RECOVERY_FAILED",
+          failures: reasons,
+          attempt: this.#recoveryFailureCount,
+        }),
+      );
+    } catch {
+      // Diagnostics never change readiness.
     }
   }
 
   async #notifyReady(): Promise<void> {
-    await Promise.allSettled(
+    const results = await Promise.allSettled(
       [...this.#readyHandlers].map((handler) => Promise.resolve().then(handler)),
     );
+    // Observers are best-effort by contract; their failure is visible but never changes state.
+    for (const result of results)
+      if (result.status === "rejected")
+        console.warn(JSON.stringify({ event: "ENGINE_READY_OBSERVER_FAILED" }));
   }
 
   #assertHydratedDailyRiskTradingDay(account: HydratedTradingAccount): void {
@@ -636,12 +1179,18 @@ export class EngineRuntime {
     );
     if (issues.length === 0) return;
     this.#blockDailyRisk(issues);
-    throw new EngineRuntimeUnavailableError("Authoritative account reconciliation is required");
+    throw new EngineRuntimeUnavailableError(
+      "Authoritative account reconciliation is required",
+      "ACCOUNT_QUARANTINED",
+    );
   }
 
   #assertDailyRiskTradingDay(): void {
     if (!this.#validateDailyRiskTradingDay()) {
-      throw new EngineRuntimeUnavailableError("Authoritative daily-risk recovery is required");
+      throw new EngineRuntimeUnavailableError(
+        "Authoritative daily-risk recovery is required",
+        this.#hotState === null ? "HOT_STATE_UNAVAILABLE" : "DAILY_RISK_AUTHORITY_UNAVAILABLE",
+      );
     }
   }
 
@@ -666,7 +1215,52 @@ export class EngineRuntime {
     if (this.isAccountQuarantined(accountId))
       throw new EngineRuntimeUnavailableError(
         "Account is quarantined pending authoritative reconciliation",
+        "ACCOUNT_QUARANTINED",
       );
+  }
+
+  #assertNoPendingBreachClaim(accountId: string): void {
+    if (this.#accountRiskFence?.pendingBreachClaim(accountId) === true)
+      throw new EngineRuntimeUnavailableError(
+        "A durable risk breach claim is pending for this account",
+        "RISK_OBLIGATION_PENDING",
+      );
+  }
+
+  #assertAccountCommandsAllowed(accountId: string): void {
+    this.#assertAccountVerified(accountId);
+    this.#assertNoPendingBreachClaim(accountId);
+  }
+
+  #assertRiskClaimReady(): void {
+    this.#assertDailyRiskTradingDay();
+    if (
+      (this.#phase !== "READY" &&
+        this.#phase !== "WAITING_FOR_MARKET_DATA" &&
+        this.#phase !== "RECOVERING_OBLIGATIONS" &&
+        this.#phase !== "RECOVERY_FAILED") ||
+      !this.#databaseHealthy ||
+      !this.#ownershipAcquired
+    ) {
+      throw new EngineRuntimeUnavailableError(
+        "Engine cannot apply a durable risk claim",
+        this.#globalUnavailableReason(),
+      );
+    }
+  }
+
+  #assertRiskObservationReady(): void {
+    if (
+      this.#hotState === null ||
+      !this.#ownershipAcquired ||
+      this.#phase === "STOPPED" ||
+      this.#phase === "FAILED"
+    ) {
+      throw new EngineRuntimeUnavailableError(
+        "Engine cannot observe account risk",
+        this.#globalUnavailableReason(),
+      );
+    }
   }
 
   #hasIndependentAccounts(): boolean {

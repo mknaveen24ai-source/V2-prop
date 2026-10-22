@@ -21,7 +21,9 @@ describe("authenticated challenge catalog and checkout", () => {
     renderCommerceRoute("/app/challenges");
 
     expect(await screen.findByText("Loading challenge catalog")).toHaveAttribute("role", "status");
-    expect(screen.getByRole("navigation", { name: "Trader navigation" })).toBeInTheDocument();
+    expect(
+      screen.getByRole("navigation", { name: "Trader navigation", hidden: true }),
+    ).toBeInTheDocument();
   });
 
   it("renders only live product values returned by the catalog contract", async () => {

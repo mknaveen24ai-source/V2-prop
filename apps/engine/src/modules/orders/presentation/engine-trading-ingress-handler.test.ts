@@ -56,6 +56,7 @@ async function harness(): Promise<Harness> {
     status: (): EngineRuntimeStatus => ({
       phase: "READY",
       ready: true,
+      recovery: "COMPLETE",
       realtimeReady: true,
       instanceId: "engine-test",
       ownershipMode: "SINGLE",

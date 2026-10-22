@@ -63,10 +63,49 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+function engineReady(
+  readiness: Partial<Record<string, unknown>> = {},
+  status: "ready" | "not-ready" = "ready",
+  phase = "READY",
+) {
+  return {
+    service: "engine",
+    status,
+    phase,
+    contract: "engine-readiness/v2",
+    readiness: {
+      sharedAuthority: true,
+      recovery: "COMPLETE",
+      tradingAdmission: "AVAILABLE",
+      configuredSymbols: 12,
+      executableSymbols: 12,
+      unavailableRequiredSymbols: 0,
+      accountCount: 3,
+      riskRestrictedAccounts: 0,
+      quarantinedAccounts: 0,
+      ...readiness,
+    },
+  };
+}
+
+async function engineCheck(body: unknown, status = 200) {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn().mockResolvedValue(
+      new Response(JSON.stringify(body), {
+        status,
+        headers: { "content-type": "application/json" },
+      }),
+    ),
+  );
+  const result = await service().health.read();
+  return result.dependencies.find((check) => check.id === "engine");
+}
+
 describe("AdminSystemHealthService", () => {
   it("returns exact durable outbox evidence and trusted Engine readiness", async () => {
     const request = vi.fn().mockResolvedValue(
-      new Response(JSON.stringify({ service: "engine", status: "ready", phase: "READY" }), {
+      new Response(JSON.stringify(engineReady()), {
         status: 200,
         headers: { "content-type": "application/json" },
       }),
@@ -145,7 +184,7 @@ describe("AdminSystemHealthService", () => {
     vi.stubGlobal(
       "fetch",
       vi.fn().mockResolvedValue(
-        new Response(JSON.stringify({ service: "engine", status: "ready", phase: "READY" }), {
+        new Response(JSON.stringify(engineReady()), {
           status: 200,
         }),
       ),
@@ -181,6 +220,88 @@ describe("AdminSystemHealthService", () => {
     expect(result.paymentProvider.status).toBe("UNAVAILABLE");
     if (result.outbox.status !== "UNAVAILABLE") throw new Error("Expected unavailable outbox");
     expect(result.outbox.detail).toContain("database query failed");
+  });
+
+  it("never calls a recovered Engine without executable quotes healthy", async () => {
+    await expect(
+      engineCheck(engineReady({ tradingAdmission: "UNAVAILABLE", executableSymbols: 0 })),
+    ).resolves.toMatchObject({
+      status: "DEGRADED",
+      detail: expect.stringContaining("no configured symbol has an executable quote") as string,
+    });
+  });
+
+  it("reports partial trading admission as degraded with its scope", async () => {
+    await expect(
+      engineCheck(
+        engineReady({
+          tradingAdmission: "PARTIAL",
+          executableSymbols: 11,
+          riskRestrictedAccounts: 1,
+        }),
+      ),
+    ).resolves.toMatchObject({
+      status: "DEGRADED",
+      detail: expect.stringContaining(
+        "11 of 12 symbols executable, 1 accounts restricted",
+      ) as string,
+    });
+  });
+
+  it("names accounts held by an unresolved risk hold within the restricted scope", async () => {
+    await expect(
+      engineCheck(
+        engineReady({
+          tradingAdmission: "PARTIAL",
+          riskRestrictedAccounts: 2,
+          riskHoldAccounts: 2,
+          riskContinuity: "OPEN",
+        }),
+      ),
+    ).resolves.toMatchObject({
+      status: "DEGRADED",
+      detail: expect.stringContaining(
+        "2 accounts restricted from new exposure (2 under an unresolved risk hold)",
+      ) as string,
+    });
+  });
+
+  it("never calls an Engine with unproven risk continuity healthy", async () => {
+    await expect(
+      engineCheck(engineReady({ riskHoldAccounts: 0, riskContinuity: "UNPROVEN" })),
+    ).resolves.toMatchObject({
+      status: "DEGRADED",
+      detail: expect.stringContaining("risk continuity is unproven") as string,
+    });
+  });
+
+  it("reports a mandatory recovery failure as unavailable", async () => {
+    await expect(
+      engineCheck(
+        engineReady(
+          { recovery: "FAILED", tradingAdmission: "UNAVAILABLE" },
+          "not-ready",
+          "RECOVERY_FAILED",
+        ),
+        503,
+      ),
+    ).resolves.toMatchObject({
+      status: "UNAVAILABLE",
+      phase: "RECOVERY_FAILED",
+      detail: expect.stringContaining("mandatory durable recovery failed") as string,
+    });
+  });
+
+  it("never treats a ready body without readiness dimensions as healthy", async () => {
+    await expect(
+      engineCheck({ service: "engine", status: "ready", phase: "READY" }),
+    ).resolves.toMatchObject({
+      status: "DEGRADED",
+      detail: expect.stringContaining("trading admission is unverified") as string,
+    });
+    await expect(
+      engineCheck({ ...engineReady(), readiness: { tradingAdmission: "AVAILABLE" } }),
+    ).resolves.toMatchObject({ status: "DEGRADED" });
   });
 
   it("rejects a malformed Engine body as unavailable", async () => {

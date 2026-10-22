@@ -225,6 +225,10 @@ describe("production policy and execution through accepted canonical ticks", () 
       expect(test.inputs).toHaveLength(0);
       await test.emit("EURUSD", "1.2", "1.2001");
       await test.emit("EURGBP", "0.8001", "0.8002");
+      // The margin conversion is fresh, but the new position's P&L conversion is not yet.
+      expect(test.inputs).toHaveLength(0);
+      await test.emit("GBPUSD", "1.3", "1.3001");
+      await test.emit("EURGBP", "0.8002", "0.8003");
       expect(test.inputs).toHaveLength(1);
       expect(test.inputs[0]?.requiredMargin).toBe("4000");
     } finally {

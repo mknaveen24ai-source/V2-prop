@@ -1,5 +1,5 @@
 import { UNIVERSAL_TRADER_SPLITS } from "../domain/payout-policy.js";
-import { assertFundedBillingAllowsPayout } from "@propfirm/database";
+import { assertAccountRiskSettled, assertFundedBillingAllowsPayout } from "@propfirm/database";
 import { SystemClock, WeeklyBillingCalendar } from "@propfirm/shared/time";
 import { createCipheriv, createHash, randomBytes, randomUUID } from "node:crypto";
 import {
@@ -346,6 +346,8 @@ export class DrizzleUniversalPayoutService {
         return payoutResult(replayRow);
       }
       const account = await authority(transaction, input.fundedAccountId, true);
+      // Shared risk hold and continuity proof, under the canonical account lock (C3).
+      await assertAccountRiskSettled(transaction, account.trading_account_id);
       if (!decimalFromString(account.starting_balance).equals(account.original_funded_size))
         throw new Error("PAYOUT_STATIC_FLOOR_AUTHORITY_CONFLICT");
       await transaction.query("SELECT public.assert_account_day_write($1)", [
@@ -540,6 +542,10 @@ export class DrizzleUniversalPayoutService {
       };
       const [allowed, resultingStatus] = transitions[input.action];
       if (!allowed.includes(payout.status)) throw new Error("PAYOUT_INVALID_STATE");
+      // Progress toward money leaving is refused while the account's risk outcome is unresolved;
+      // rejection and cancellation remain available.
+      if (input.action !== "REJECT" && input.action !== "CANCEL")
+        await assertAccountRiskSettled(transaction, account.trading_account_id);
       const timestampColumn: Record<string, string> = {
         UNDER_REVIEW: "review_started_at",
         APPROVED: "approved_at",
@@ -664,6 +670,8 @@ export class DrizzleUniversalPayoutService {
       if (BigInt(payout.version) !== input.expectedVersion || payout.status !== "PROCESSING") {
         throw new Error("PAYOUT_STALE_REVIEW");
       }
+      // Provider-confirmed completion and the final debit, under the same account lock.
+      await assertAccountRiskSettled(transaction, account.trading_account_id);
       if (
         account.instance_status !== "ACTIVE" ||
         account.funded_status !== "PAYOUT_LOCKED" ||

@@ -13,6 +13,8 @@ import {
   type ModifyProtectionCommand,
   type ProtectionModificationResult,
 } from "../domain/protection-modification.js";
+import { protectionObligationKey } from "../domain/position-protection.js";
+import { PROTECTION_TRIGGER_SCOPE } from "./postgres-protection-trigger-persistence.js";
 interface PositionRow extends QueryResultRow {
   id: string;
   symbol: string;
@@ -79,6 +81,17 @@ export class PostgresProtectionModification {
       if (account.status !== "ACTIVE")
         throw new ProtectionModificationError("ACCOUNT_NOT_ACTIVE", "Account must be active");
       await assertAccountDayWrite(tx, command.accountId);
+      // A touched SL/TP is irrevocable: its durable close obligation owns the remaining exposure.
+      // Capture holds this account row FOR SHARE, so the check cannot interleave with it.
+      const triggered = await tx.query(
+        "SELECT 1 FROM idempotency_records WHERE scope=$1 AND idempotency_key=$2 AND status='IN_PROGRESS'",
+        [PROTECTION_TRIGGER_SCOPE, protectionObligationKey(command.accountId, command.positionId)],
+      );
+      if (triggered.rowCount !== 0)
+        throw new ProtectionModificationError(
+          "POSITION_NOT_OPEN",
+          "A triggered protective close is pending for this position",
+        );
       const positions = await tx.query<PositionRow>(
         "SELECT id,symbol,side,status,stop_loss,take_profit,version::text FROM positions WHERE id=$1 AND trading_account_id=$2 FOR UPDATE",
         [command.positionId, command.accountId],

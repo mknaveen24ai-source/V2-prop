@@ -1,6 +1,7 @@
 import { createCipheriv, createHash, randomBytes, randomUUID } from "node:crypto";
 import {
   allocateDisplayNumber,
+  lockAccountsAndAssertRiskSettled,
   withTransaction,
   type DatabaseClient,
   type DatabaseTransaction,
@@ -167,6 +168,18 @@ function assertAwardEligible(award: AwardAuthorityRow): void {
   }
 }
 
+/** Account first (C3): the award's competition account is locked and its risk outcome proven
+ * settled before any award or payout row is locked. */
+async function settleAwardAccount(transaction: DatabaseTransaction, awardId: string) {
+  const entry = await transaction.query<{ trading_account_id: string } & QueryResultRow>(
+    `SELECT entry.trading_account_id FROM competition_prize_awards award
+       JOIN competition_entries entry ON entry.id=award.entry_id WHERE award.id=$1`,
+    [awardId],
+  );
+  if (entry.rows[0] === undefined) throw new Error("COMPETITION_PRIZE_AWARD_NOT_FOUND");
+  await lockAccountsAndAssertRiskSettled(transaction, [entry.rows[0].trading_account_id]);
+}
+
 async function payoutById(
   executor: Pick<DatabaseTransaction, "query">,
   payoutId: string,
@@ -242,6 +255,7 @@ export class DrizzleCompetitionPrizePayoutService {
     const destination = confirmPayoutDestination(input.destination);
     const requestFingerprint = fingerprint({ awardId: input.awardId, destination });
     return withTransaction(this.database.pool, async (transaction) => {
+      await settleAwardAccount(transaction, input.awardId);
       const award = await awardAuthority(transaction, input.awardId, true);
       assertAwardEligible(award);
       if (award.user_id !== input.userId) throw new Error("COMPETITION_PRIZE_AWARD_NOT_FOUND");
@@ -389,6 +403,12 @@ export class DrizzleCompetitionPrizePayoutService {
     readonly at: Date;
   }) {
     return withTransaction(this.database.pool, async (transaction) => {
+      // Progress toward money leaving needs a settled risk outcome; reject/cancel never do.
+      if (input.action !== "REJECT" && input.action !== "CANCEL")
+        await settleAwardAccount(
+          transaction,
+          (await payoutById(transaction, input.payoutId)).competition_prize_award_id,
+        );
       const payout = await payoutById(transaction, input.payoutId, true);
       if (BigInt(payout.version) !== input.expectedVersion) throw new Error("PAYOUT_STALE_REVIEW");
       const transitions: Record<typeof input.action, readonly [readonly string[], string]> = {
@@ -503,6 +523,10 @@ export class DrizzleCompetitionPrizePayoutService {
     readonly at: Date;
   }) {
     return withTransaction(this.database.pool, async (transaction) => {
+      const discovered = await payoutById(transaction, input.payoutId);
+      // A recorded payment replays unchanged; a new completion needs a settled risk outcome.
+      if (discovered.status !== "PAID")
+        await settleAwardAccount(transaction, discovered.competition_prize_award_id);
       const payout = await payoutById(transaction, input.payoutId, true);
       if (payout.status === "PAID") {
         const replay = await transaction.query<

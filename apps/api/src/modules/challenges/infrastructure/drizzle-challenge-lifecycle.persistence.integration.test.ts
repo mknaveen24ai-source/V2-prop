@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { loadDatabaseToolingConfig } from "@propfirm/config/database-tooling";
 import type { ChallengeOrderId, UserId } from "@propfirm/contracts/ids";
-import { withTransaction } from "@propfirm/database";
+import { insertAccountRiskHold, withTransaction } from "@propfirm/database";
 import {
   authorizeDestructiveTestDatabase,
   createIsolatedTestDatabase,
@@ -1766,5 +1766,93 @@ describe("Drizzle Challenge lifecycle persistence against PostgreSQL", () => {
         expiry_outbox: "1",
       });
     }
+  });
+
+  /** C3: a shared risk hold inserted in its own account-locked transaction; `during` runs while
+   * that transaction (and its account lock) is still open. */
+  async function holdAccount(tradingAccountId: string, during?: () => Promise<void>) {
+    const insert = (executor: Parameters<typeof insertAccountRiskHold>[0]) =>
+      insertAccountRiskHold(executor, {
+        id: randomUUID(),
+        tradingAccountId,
+        holdKind: "EPOCH_SUPERSEDED_BREACH",
+        sourceKey: `${tradingAccountId}:lifecycle-hold`,
+        continuityEpochId: null,
+        affectedFrom: DEADLINE_AT,
+        affectedUntil: null,
+        evidence: { kind: "EPOCH_SUPERSEDED_BREACH", fixture: "qualification" },
+        createdAt: DEADLINE_AT,
+      });
+    if (during === undefined) {
+      await withTransaction(testDatabase.client.pool, insert);
+      return;
+    }
+    const client = await testDatabase.client.pool.connect();
+    try {
+      await client.query("BEGIN");
+      await insert(client);
+      await during();
+      await client.query("COMMIT");
+    } finally {
+      client.release();
+    }
+  }
+
+  it("refuses qualification and approval under a pending risk hold while HOLD stays available", async () => {
+    const created = await seedEligibleCompletion("RISK-HOLD", new Date(DEADLINE_AT.getTime() - 1));
+    await holdAccount(created.tradingAccountId);
+    await expect(
+      new RequestChallengeCompletionReviewUseCase(
+        new DrizzleChallengeLifecyclePersistence(testDatabase.client),
+        new MutableClock(new Date(DEADLINE_AT.getTime() + 60_000)),
+      ).execute(created.attemptId),
+    ).rejects.toMatchObject({ code: "ACCOUNT_RISK_HOLD_PENDING" });
+
+    const fixture = await reviewableFixture("RISK-HOLD-APPROVE", DEADLINE_AT);
+    await holdAccount(fixture.created.tradingAccountId);
+    const review = {
+      attemptId: fixture.created.attemptId,
+      adminId: ADMIN_ID,
+      reason: "Verified",
+      idempotencyKey: randomUUID(),
+    };
+    await expect(
+      adminReviewUseCase(new Date(DEADLINE_AT.getTime() + 1000)).execute({
+        ...review,
+        decision: "APPROVE",
+      }),
+    ).rejects.toMatchObject({ code: "ACCOUNT_RISK_HOLD_PENDING" });
+    await expect(
+      adminReviewUseCase(new Date(DEADLINE_AT.getTime() + 1000)).execute({
+        ...review,
+        decision: "HOLD",
+        idempotencyKey: randomUUID(),
+      }),
+    ).resolves.toMatchObject({ lifecycle: { attemptStatus: "HELD" } });
+  });
+
+  it("serializes qualification racing a hold insertion and never qualifies past the hold", async () => {
+    const created = await seedEligibleCompletion("RISK-RACE", new Date(DEADLINE_AT.getTime() - 1));
+    let outcome!: Promise<string>;
+    await holdAccount(created.tradingAccountId, async () => {
+      outcome = new RequestChallengeCompletionReviewUseCase(
+        new DrizzleChallengeLifecyclePersistence(testDatabase.client),
+        new MutableClock(new Date(DEADLINE_AT.getTime() + 60_000)),
+      )
+        .execute(created.attemptId)
+        .then(
+          (result) => result.type,
+          (error: { code?: string }) => error.code ?? "UNKNOWN",
+        );
+      await new Promise((resolve) => setTimeout(resolve, 250));
+    });
+    expect(await outcome).toBe("ACCOUNT_RISK_HOLD_PENDING");
+    expect(
+      (
+        await testDatabase.client.query("SELECT status FROM challenge_phase_attempts WHERE id=$1", [
+          created.attemptId,
+        ])
+      ).rows,
+    ).toEqual([{ status: "ACTIVE" }]);
   });
 });

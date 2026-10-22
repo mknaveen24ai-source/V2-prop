@@ -10,6 +10,7 @@ import { applyHistoricalRetentionMigrations } from "@propfirm/database";
 import {
   authorizeDestructiveTestDatabase,
   createHistoricalMigrationFolder,
+  createHistoricalRetentionV1Folder,
   createIsolatedTestDatabase,
   insertChallengeCheckoutFixture,
   protectedHistoricalEvidence,
@@ -46,8 +47,11 @@ describe("retained catalog uses unchanged production sale boundaries", () => {
   let reads: DrizzleCommerceReadPersistence;
   let orders: CreateChallengeOrderUseCase;
   let billing: WeeklyBillingService;
+  // The reviewed historical-retention-v1 lineage covers originals 0000-0047 only.
+  let v1: string;
   beforeAll(async () => {
-    prefix = await createHistoricalMigrationFolder(folder);
+    v1 = await createHistoricalRetentionV1Folder(folder);
+    prefix = await createHistoricalMigrationFolder(v1);
     database = await createIsolatedTestDatabase({
       authorization: authorizeDestructiveTestDatabase(loadDatabaseToolingConfig()),
       migrationsFolder: prefix,
@@ -55,7 +59,7 @@ describe("retained catalog uses unchanged production sale boundaries", () => {
     ids = await seedHistoricalCatalogFixture(database);
     await applyHistoricalRetentionMigrations({
       database: database.client.db,
-      migrationsFolder: folder,
+      migrationsFolder: v1,
     });
     reads = new DrizzleCommerceReadPersistence(database.client);
     const rules = new DrizzleActiveChallengeRuleResolver(database.client);
@@ -108,6 +112,7 @@ describe("retained catalog uses unchanged production sale boundaries", () => {
       await database.destroy();
     }
     if (prefix) await rm(prefix, { recursive: true, force: true });
+    if (v1) await rm(v1, { recursive: true, force: true });
   });
   it("serves HTTP 200 with exactly five canonical weekly unlimited version-3 products", async () => {
     const result = await fetch(`${url}/api/v1/challenge-products`);

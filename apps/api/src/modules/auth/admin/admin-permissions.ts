@@ -30,6 +30,8 @@ export const ADMIN_PERMISSIONS = [
   "SYSTEM_HEALTH_READ",
   "AUDIT_READ",
   "GOVERNANCE_READ",
+  "RISK_HOLDS_READ",
+  "RISK_HOLDS_RESOLVE",
 ] as const;
 
 export type AdminPermission = (typeof ADMIN_PERMISSIONS)[number];

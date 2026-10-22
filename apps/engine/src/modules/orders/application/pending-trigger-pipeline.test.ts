@@ -190,7 +190,7 @@ async function emit(provider: MockMarketDataProvider, bid: string, ask: string):
 }
 
 describe("production pending-trigger pipeline", () => {
-  it("does not let an active capability bypass missing required quotes or provider disconnect", async () => {
+  it("does not let an active capability bypass a missing instrument quote or provider disconnect", async () => {
     const held = gate();
     const test = pipeline(() => held.promise);
     await test.runtime.start();
@@ -199,11 +199,16 @@ describe("production pending-trigger pipeline", () => {
     const capability = test.capabilities[0];
     expect(test.marketData.isReadyForAcceptedTick(capability)).toBe(true);
     test.marketData.updateRequiredSymbols(["EURUSD", "NAS100"]);
-    expect(() =>
+    // An unrelated missing NAS100 quote no longer blocks this EURUSD-only account...
+    await expect(
       test.runtime.executeAcceptedTickAccountCommand(capability, "account-1", () =>
-        Promise.resolve(),
+        Promise.resolve("processed"),
       ),
-    ).toThrowError(EngineRuntimeUnavailableError);
+    ).resolves.toBe("processed");
+    // ...but exposure in NAS100 itself still requires a genuine NAS100 quote.
+    expect(() => test.runtime.assertAccountReadyForNewExposure("account-1", "NAS100")).toThrow(
+      expect.objectContaining({ reason: "ACCOUNT_RISK_UNAVAILABLE" }) as unknown,
+    );
     test.marketData.updateRequiredSymbols(["EURUSD"]);
     expect(test.marketData.isReadyForAcceptedTick(capability)).toBe(true);
     await test.provider.disconnect();
@@ -394,10 +399,8 @@ describe("production pending-trigger pipeline", () => {
 
   it("allows a qualifying accepted tick to finish its serialized durable command", async () => {
     const test = pipeline();
-    await expect(test.runtime.start()).resolves.toMatchObject({
-      phase: "WAITING_FOR_MARKET_DATA",
-      ready: false,
-    });
+    // Shared process authority is ready before any quote; quotes gate each operation.
+    await expect(test.runtime.start()).resolves.toMatchObject({ phase: "READY", ready: true });
 
     await emit(test.provider, "1.2", "1.21");
     await expect.poll(() => test.runtime.status().ready).toBe(true);
@@ -413,10 +416,7 @@ describe("production pending-trigger pipeline", () => {
 
   it("uses the first readiness-establishing qualifying tick", async () => {
     const test = pipeline();
-    await expect(test.runtime.start()).resolves.toMatchObject({
-      phase: "WAITING_FOR_MARKET_DATA",
-      ready: false,
-    });
+    await expect(test.runtime.start()).resolves.toMatchObject({ phase: "READY", ready: true });
 
     await emit(test.provider, "1.09", "1.1");
     await expect.poll(() => test.persistence.calls.length).toBe(1);
@@ -439,12 +439,16 @@ describe("production pending-trigger pipeline", () => {
     await test.runtime.stop();
   });
 
-  it("keeps ordinary commands rejected while genuinely not ready", async () => {
+  it("keeps new exposure rejected without its own quote and every command rejected when genuinely not ready", async () => {
     const test = pipeline();
-    await expect(test.runtime.start()).resolves.toMatchObject({
-      phase: "WAITING_FOR_MARKET_DATA",
-      ready: false,
-    });
+    await expect(test.runtime.start()).resolves.toMatchObject({ phase: "READY", ready: true });
+    expect(() => test.runtime.assertAccountReadyForNewExposure("account-1", "EURUSD")).toThrow(
+      expect.objectContaining({ reason: "ACCOUNT_RISK_UNAVAILABLE" }) as unknown,
+    );
+    // A disconnected provider is shared authority loss: every ordinary command is refused.
+    await test.provider.disconnect();
+    await test.runtime.refreshReadiness();
+    expect(test.runtime.status()).toMatchObject({ phase: "WAITING_FOR_MARKET_DATA", ready: false });
     expect(() =>
       test.runtime.executeAccountCommand("account-1", () => Promise.resolve()),
     ).toThrowError(EngineRuntimeUnavailableError);

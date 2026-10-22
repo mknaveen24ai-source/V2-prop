@@ -8,6 +8,9 @@ import {
 } from "@propfirm/database/test-utils";
 import { afterEach, afterAll, beforeAll, describe, expect, it } from "vitest";
 import { DrizzleUniversalFundedService } from "./drizzle-universal-funded-service.js";
+import { insertAccountRiskHold } from "@propfirm/database";
+import type { RuntimeClients } from "../../../platform/infrastructure/runtime-clients.js";
+import { RiskHoldsService } from "../../risk-holds/risk-holds.service.js";
 
 const USER_ID = "53000000-0000-4000-8000-000000000001";
 const NOW = new Date("2026-09-21T09:00:00.000Z");
@@ -220,5 +223,153 @@ describe("Days 53-54 Universal Funded runtime", () => {
       },
     });
     expect(state.rows[0]?.rule_snapshot).not.toHaveProperty("dailyLossPercent");
+  });
+
+  async function seedPassedSource() {
+    const challengeId = await seedPassedChallenge(),
+      phaseId = randomUUID(),
+      tradeId = randomUUID();
+    const rule = {
+      businessModel: "ONE_STEP_2026_10",
+      dailyLossPercent: "2.00000000",
+      maxDrawdownPercent: "4.00000000",
+    };
+    await database.client.query(
+      `INSERT INTO challenge_phases (id,challenge_id,phase_number,rule_snapshot,profit_target_pct,status,created_at) VALUES ($1,$2,1,$3::jsonb,12,'PASSED',$4)`,
+      [phaseId, challengeId, JSON.stringify(rule), NOW],
+    );
+    await database.client.query(
+      `INSERT INTO trading_accounts (id,user_id,public_account_id,purpose,currency,starting_balance,balance,equity_snapshot,floating_pnl_snapshot,realized_pnl_snapshot,used_margin_snapshot,status,rule_snapshot,rule_snapshot_version,created_at,updated_at,version) VALUES ($1,$2,$3,'CHALLENGE','USD',5000,5600,5600,0,600,0,'CLOSED',$4::jsonb,1,$5,$5,1)`,
+      [tradeId, USER_ID, `SOURCE-${tradeId}`, JSON.stringify(rule), NOW],
+    );
+    await database.client.query(
+      `INSERT INTO challenge_phase_attempts (id,challenge_phase_id,attempt_number,trading_account_id,public_account_id,base_public_number,status,created_at,version) VALUES ($1,$2,1,$3,$4,999001,'PASSED',$5,1)`,
+      [randomUUID(), phaseId, tradeId, `SOURCE-${tradeId}`, NOW],
+    );
+    return { challengeId, tradeId };
+  }
+
+  function holdSource(tradeId: string) {
+    return (executor: Parameters<typeof insertAccountRiskHold>[0]) =>
+      insertAccountRiskHold(executor, {
+        id: randomUUID(),
+        tradingAccountId: tradeId,
+        holdKind: "EPOCH_SUPERSEDED_BREACH",
+        sourceKey: `${tradeId}:funded-hold`,
+        continuityEpochId: null,
+        affectedFrom: NOW,
+        affectedUntil: null,
+        evidence: { kind: "EPOCH_SUPERSEDED_BREACH", fixture: "funded-activation" },
+        createdAt: NOW,
+      });
+  }
+
+  async function fundedCount(challengeId: string) {
+    return (
+      await database.client.query<{ n: number }>(
+        "SELECT count(*)::int AS n FROM funded_accounts WHERE source_challenge_id=$1",
+        [challengeId],
+      )
+    ).rows[0]!.n;
+  }
+
+  it("refuses funded activation while the source evaluation has a pending risk hold", async () => {
+    await database.client.query(
+      "UPDATE platform_limits SET max_funded_accounts_per_user=10 WHERE id=1",
+      [],
+    );
+    const { challengeId, tradeId } = await seedPassedSource();
+    const client = await database.client.pool.connect();
+    try {
+      await holdSource(tradeId)(client);
+    } finally {
+      client.release();
+    }
+    await expect(service.ensureForApprovedChallenge(challengeId, NOW)).rejects.toMatchObject({
+      code: "ACCOUNT_RISK_HOLD_PENDING",
+    });
+    expect(await fundedCount(challengeId)).toBe(0);
+  });
+
+  it("serializes funded activation racing a hold on the source evaluation", async () => {
+    await database.client.query(
+      "UPDATE platform_limits SET max_funded_accounts_per_user=10 WHERE id=1",
+      [],
+    );
+    const { challengeId, tradeId } = await seedPassedSource();
+    const client = await database.client.pool.connect();
+    let outcome!: Promise<string>;
+    try {
+      await client.query("BEGIN");
+      await holdSource(tradeId)(client);
+      outcome = service.ensureForApprovedChallenge(challengeId, NOW).then(
+        () => "ACTIVATED",
+        (error: { code?: string }) => error.code ?? "UNKNOWN",
+      );
+      await new Promise((resolve) => setTimeout(resolve, 250));
+      await client.query("COMMIT");
+    } finally {
+      client.release();
+    }
+    expect(await outcome).toBe("ACCOUNT_RISK_HOLD_PENDING");
+    expect(await fundedCount(challengeId)).toBe(0);
+  });
+
+  it("resumes the deferred funded activation once an authorized review resolves the hold", async () => {
+    await database.client.query(
+      "UPDATE platform_limits SET max_funded_accounts_per_user=10 WHERE id=1",
+      [],
+    );
+    const { challengeId, tradeId } = await seedPassedSource();
+    const client = await database.client.pool.connect();
+    try {
+      await holdSource(tradeId)(client);
+    } finally {
+      client.release();
+    }
+    await expect(service.ensureForApprovedChallenge(challengeId, NOW)).rejects.toMatchObject({
+      code: "ACCOUNT_RISK_HOLD_PENDING",
+    });
+    const adminId = randomUUID();
+    await database.client.query(
+      `INSERT INTO admin_identities(id,email_normalized,email_original,display_name,role,status,created_at,updated_at)
+       VALUES($1,$2,$2,'Risk Reviewer','SUPER_ADMIN','ACTIVE',$3,$3)`,
+      [adminId, `${adminId}@risk.test`, NOW],
+    );
+    const hold = await database.client.query<{ id: string }>(
+      "SELECT id FROM account_risk_holds WHERE trading_account_id=$1",
+      [tradeId],
+    );
+    const reviews = new RiskHoldsService({
+      database: database.client,
+    } as unknown as RuntimeClients);
+    const resolved = await reviews.resolve(
+      hold.rows[0]!.id,
+      {
+        decision: "NO_CLAIM",
+        category: "EVIDENCE_INVALID",
+        reason: "The captured quote was a provider error later withdrawn by the provider",
+        evidence: {
+          summary: "Provider correction notice withdrew the decisive EURUSD tick",
+          references: ["provider-correction://2026-09-21/EURUSD"],
+        },
+        expectedVersion: "0",
+        idempotencyKey: randomUUID(),
+      },
+      {
+        actorId: adminId,
+        actorRole: "SUPER_ADMIN",
+        sessionId: randomUUID(),
+        requestId: randomUUID(),
+        correlationId: null,
+      },
+      NOW,
+    );
+    expect(resolved).toMatchObject({
+      status: "RESOLVED_NO_CLAIM",
+      fundedActivationsResumed: [challengeId],
+      fundedActivationsDeferred: [],
+    });
+    expect(await fundedCount(challengeId)).toBe(1);
   });
 });

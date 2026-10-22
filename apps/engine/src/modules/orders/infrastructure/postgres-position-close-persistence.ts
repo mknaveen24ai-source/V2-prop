@@ -109,7 +109,14 @@ export interface PositionCloseResult {
   readonly replayed: boolean;
 }
 
+export interface PositionClosePersistenceErrorOptions extends ErrorOptions {
+  /** Durable settlement evidence violates an invariant; retrying the same close cannot succeed. */
+  readonly invariant?: boolean;
+}
+
 export class PositionClosePersistenceError extends Error {
+  readonly invariant: boolean;
+
   constructor(
     readonly code:
       | "POSITION_NOT_FOUND"
@@ -120,10 +127,11 @@ export class PositionClosePersistenceError extends Error {
       | "FEED_UNAVAILABLE"
       | "PERSISTENCE_FAILURE",
     message: string,
-    options?: ErrorOptions,
+    options?: PositionClosePersistenceErrorOptions,
   ) {
     super(message, options);
     this.name = "PositionClosePersistenceError";
+    this.invariant = options?.invariant === true;
   }
 }
 
@@ -137,7 +145,9 @@ function money(value: string): string {
 
 function replay(row: IdempotencyRow): PositionCloseResult {
   if (row.status !== "COMPLETED" || row.response_snapshot === null) {
-    throw new PositionClosePersistenceError("PERSISTENCE_FAILURE", "Incomplete close replay");
+    throw new PositionClosePersistenceError("PERSISTENCE_FAILURE", "Incomplete close replay", {
+      invariant: true,
+    });
   }
   const result = row.response_snapshot as unknown as Omit<
     PositionCloseResult,
@@ -347,6 +357,7 @@ export class PostgresPositionClosePersistence {
           throw new PositionClosePersistenceError(
             "PERSISTENCE_FAILURE",
             "Opening execution evidence is missing",
+            { invariant: true },
           );
         }
         const remaining = decimalFromString(position.open_volume).minus(closingVolume);
@@ -518,6 +529,7 @@ export class PostgresPositionClosePersistence {
           throw new PositionClosePersistenceError(
             "PERSISTENCE_FAILURE",
             "Settled daily risk state is missing",
+            { invariant: true },
           );
         }
         const result: PositionCloseResult = {

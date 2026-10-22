@@ -30,7 +30,10 @@ export class AcceptedTickQueueOverflowError extends Error {
   override readonly name = "AcceptedTickQueueOverflowError";
 }
 
-export type SymbolMarketDataState = "LIVE" | "DEGRADED" | "STALE" | "DISCONNECTED";
+/** Display state per symbol. Only LIVE and DEGRADED quotes are current; CLOSED (provider
+ * CLOSED/SUSPENDED) is never executable even when fresh. Execution authority is always the
+ * typed `symbolAvailability` decision, never this label. */
+export type SymbolMarketDataState = "LIVE" | "DEGRADED" | "CLOSED" | "STALE" | "DISCONNECTED";
 
 export type TradableQuoteUnavailableReason =
   | "UNKNOWN_OR_DISABLED_SYMBOL"
@@ -81,6 +84,14 @@ export interface EngineMarketDataStatus {
   readonly requiredSymbols: readonly string[];
   readonly symbolStates: Readonly<Record<string, SymbolMarketDataState>>;
   readonly statistics: EngineMarketDataStatistics;
+}
+
+/** Executable availability across symbols, with exactly `requireTradableQuote` semantics. */
+export interface EngineMarketDataAvailability {
+  readonly configuredSymbols: number;
+  readonly executableSymbols: number;
+  /** Symbols that owned exposure or orders depend on, without an executable quote. */
+  readonly unavailableRequiredSymbols: readonly string[];
 }
 
 export interface EngineMarketDataOptions {
@@ -235,6 +246,47 @@ export class EngineMarketData {
     return quote;
   }
 
+  /** The accepted callback quote under exactly `requireTradableQuote` authority. Acceptance only
+   * proves sequencing and shape: a CLOSED/SUSPENDED, stale, old-feed or unsafe-spread tick is
+   * status evidence, never a price for a financial decision. A newer current quote supersedes it. */
+  requireTradableAcceptedQuote(accepted: AcceptedQuote): AcceptedQuote {
+    const current = this.requireTradableQuote(accepted.symbol);
+    if (
+      current.providerId !== accepted.providerId ||
+      current.feedInstanceId !== accepted.feedInstanceId ||
+      current.normalizedSequence < accepted.normalizedSequence
+    ) {
+      throw new TradableQuoteUnavailableError(accepted.symbol, "CURRENT_FEED_QUOTE_MISSING");
+    }
+    return current;
+  }
+
+  /** Typed executable availability of one symbol with exactly `requireTradableQuote` semantics:
+   * subscribed, current-feed, fresh, provider-OPEN and safe-spread. A verified session schedule
+   * is diagnostic context only and never makes a quote executable. */
+  symbolAvailability(symbol: string): TradableQuoteUnavailableReason | null {
+    try {
+      this.requireTradableQuote(symbol);
+      return null;
+    } catch (error: unknown) {
+      if (error instanceof TradableQuoteUnavailableError) return error.reason;
+      throw error;
+    }
+  }
+
+  availability(): EngineMarketDataAvailability {
+    const unavailable = new Set(
+      this.#configuredCanonicalSymbols.filter((symbol) => this.symbolAvailability(symbol) !== null),
+    );
+    return Object.freeze({
+      configuredSymbols: this.#configuredCanonicalSymbols.length,
+      executableSymbols: this.#configuredCanonicalSymbols.length - unavailable.size,
+      unavailableRequiredSymbols: Object.freeze(
+        this.#requiredSymbols.filter((symbol) => unavailable.has(symbol)),
+      ),
+    });
+  }
+
   latestAcceptedQuote(symbol: string): AcceptedQuote | undefined {
     const entry = this.options.registry.getByCanonical(symbol);
     if (
@@ -276,6 +328,9 @@ export class EngineMarketData {
     this.#emitState();
   }
 
+  /** Shared process authority only: accepting, healthy accepted-tick processing, a connected
+   * current feed and a drained queue. One stale or closed symbol never makes the process
+   * unready; every operation checks the symbols it actually depends on. */
   isReady(): boolean {
     if (!this.#canReconcile()) this.#reconciled = false;
     return this.#reconciled;
@@ -286,7 +341,7 @@ export class EngineMarketData {
       typeof capability === "object" &&
       capability !== null &&
       this.#activeTickCapabilities.has(capability) &&
-      this.#hasHealthyMarketData(false, true)
+      this.#hasHealthyProcessAuthority(false, true)
     );
   }
 
@@ -303,6 +358,8 @@ export class EngineMarketData {
       const quote = this.options.quoteStore.get(symbol);
       if (provider.connectionState !== "CONNECTED" || provider.feedInstanceId === null) {
         symbolStates[symbol] = "DISCONNECTED";
+      } else if (this.symbolAvailability(symbol) === "MARKET_CLOSED") {
+        symbolStates[symbol] = "CLOSED";
       } else if (
         !this.options.quoteStore.isFresh(symbol, this.options.clock.now(), provider.feedInstanceId)
       ) {
@@ -687,26 +744,16 @@ export class EngineMarketData {
   }
 
   #canReconcile(): boolean {
-    return this.#acceptedTickQueueDepth() === 0 && this.#hasHealthyMarketData();
+    return this.#acceptedTickQueueDepth() === 0 && this.#hasHealthyProcessAuthority();
   }
 
-  #hasHealthyMarketData(requireAccepting = true, allowUnhealthyActiveTick = false): boolean {
+  #hasHealthyProcessAuthority(requireAccepting = true, allowUnhealthyActiveTick = false): boolean {
     if (requireAccepting && !this.#accepting) return false;
     if (!this.#processingHealthy && !(allowUnhealthyActiveTick && this.#acceptedTickActive)) {
       return false;
     }
     const provider = this.options.provider.status();
-    if (provider.connectionState !== "CONNECTED" || provider.feedInstanceId === null) return false;
-    const feedInstanceId = provider.feedInstanceId;
-    const active = new Set(provider.activeSubscriptions);
-    return this.#requiredSymbols.every((symbol) => {
-      const quote = this.options.quoteStore.get(symbol);
-      return (
-        active.has(symbol) &&
-        quote?.qualityFlags.includes("ABNORMAL_SPREAD") === false &&
-        this.options.quoteStore.isFresh(symbol, this.options.clock.now(), feedInstanceId)
-      );
-    });
+    return provider.connectionState === "CONNECTED" && provider.feedInstanceId !== null;
   }
 
   #emitState(): void {

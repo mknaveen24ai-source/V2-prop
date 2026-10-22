@@ -9,6 +9,8 @@ import type {
 } from "@propfirm/contracts/ids";
 import {
   allocateDisplayNumber,
+  assertAccountRiskSettled,
+  assertNoPendingAccountRiskHold,
   withTransaction,
   type DatabaseClient,
   type DatabaseTransaction,
@@ -695,6 +697,8 @@ export class DrizzleChallengeLifecyclePersistence
   requestPhaseReview(input: RequestPhaseReviewPersistenceInput): Promise<ChallengeLifecycleResult> {
     return withTransaction(this.database.pool, async (transaction) => {
       const row = await loadLifecycle(transaction, input.attemptId, true);
+      // Qualification needs a settled historical risk outcome, under the account lock (C3).
+      await assertAccountRiskSettled(transaction, row.trading_account_id);
       const current = lifecycleResult(row);
       const existing = await transaction.query<ReviewRequestRow>(
         `SELECT eligibility_snapshot
@@ -725,6 +729,7 @@ export class DrizzleChallengeLifecyclePersistence
   ): Promise<CompletionReviewRequestResult> {
     return withTransaction(this.database.pool, async (transaction) => {
       const row = await loadLifecycle(transaction, input.attemptId, true);
+      await assertAccountRiskSettled(transaction, row.trading_account_id);
       const existing = await transaction.query<ReviewRequestRow>(
         `SELECT eligibility_snapshot FROM challenge_review_requests
           WHERE challenge_phase_attempt_id = $1`,
@@ -1031,6 +1036,9 @@ export class DrizzleChallengeLifecyclePersistence
 
       const row = await loadLifecycle(transaction, input.attemptId, true);
       assertReviewable(row.attempt_status as AttemptStatus);
+      // Approval passes the phase; HOLD and REJECT remain available while risk is unresolved.
+      if (input.decision === "APPROVE")
+        await assertAccountRiskSettled(transaction, row.trading_account_id);
       const evidence = await transaction.query<ReviewRequestRow>(
         `SELECT eligibility_snapshot
            FROM challenge_review_requests
@@ -1396,6 +1404,8 @@ export class DrizzleChallengeLifecyclePersistence
 
       const row = await loadLifecycle(transaction, input.failedAttemptId, true);
       assertResetEligible(row.attempt_status as AttemptStatus);
+      // A replacement account is a lifecycle benefit of the failed account.
+      await assertNoPendingAccountRiskHold(transaction, row.trading_account_id);
       if (row.challenge_status !== "FAILED" || row.phase_status !== "FAILED") {
         throw challengeError("CHALLENGE_RESET_NOT_ALLOWED", "FAILED phase is no longer resettable");
       }

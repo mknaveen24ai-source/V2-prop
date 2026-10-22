@@ -483,6 +483,15 @@ export class EngineHotState {
     return updated;
   }
 
+  /** Marks risk unavailable without fabricating a value; the last snapshot is never shown as current. */
+  markAccountRiskUnavailable(accountId: string): HydratedTradingAccount {
+    const account = this.requireAccount(accountId);
+    if (account.riskAvailability === "UNAVAILABLE") return account;
+    const updated = Object.freeze({ ...account, riskAvailability: "UNAVAILABLE" as const });
+    this.#accounts.set(accountId, updated);
+    return updated;
+  }
+
   updateAccountSettledBalance(
     accountId: string,
     balance: string,

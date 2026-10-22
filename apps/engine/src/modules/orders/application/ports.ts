@@ -168,6 +168,8 @@ export interface OrderRuntimePort {
     ) => Promise<Result>,
   ): Promise<Result>;
   synchronizeMarketDataRequirements(): void;
+  /** Account-scoped risk-increasing admission; throws EngineRuntimeUnavailableError. */
+  assertAccountReadyForNewExposure?(accountId: string, instrument?: string): void;
 }
 
 export interface OrderMarketDataPort {
@@ -289,6 +291,8 @@ export interface PendingTriggerRuntimePort {
     operation: (account: HydratedTradingAccount) => Promise<Result>,
   ): Promise<Result>;
   synchronizeMarketDataRequirements(): void;
+  /** Account-scoped risk-increasing admission; throws EngineRuntimeUnavailableError. */
+  assertAccountReadyForNewExposure?(accountId: string, instrument?: string): void;
 }
 
 export interface PendingTriggerServiceDependencies {
@@ -315,4 +319,90 @@ export interface OrderServiceDependencies {
 
 export class OrderPersistenceFailure extends Error {
   override readonly name = "OrderPersistenceFailure";
+}
+
+export type ProtectiveCloseReason = "STOP_LOSS" | "TAKE_PROFIT";
+
+/** Exact accepted-quote identity that touched the persisted level. It is trigger evidence only
+ * and never prices a later execution. */
+export interface ProtectionTriggerQuoteEvidence {
+  readonly providerId: string;
+  readonly feedInstanceId: string;
+  readonly normalizedSequence: string;
+  readonly bid: string;
+  readonly ask: string;
+  readonly providerTimestamp: string | null;
+  readonly receivedTimestamp: string;
+  readonly marketState: "OPEN" | "CLOSED" | "SUSPENDED" | null;
+}
+
+export interface ProtectionTriggerCaptureRequest {
+  readonly accountId: string;
+  readonly positionId: string;
+  readonly symbol: string;
+  readonly quote: ProtectionTriggerQuoteEvidence;
+  readonly observedAt: Date;
+}
+
+/** Immutable trigger evidence, revalidated against durable position truth at capture. */
+export interface ProtectionTriggerEvidence {
+  readonly accountId: string;
+  readonly positionId: string;
+  readonly symbol: string;
+  readonly side: "BUY" | "SELL";
+  readonly reason: ProtectiveCloseReason;
+  readonly triggeringPositionVersion: string;
+  readonly protectionLevel: string;
+  readonly openVolumeAtTrigger: string;
+  readonly quote: ProtectionTriggerQuoteEvidence;
+  readonly observedAt: string;
+}
+
+export interface ProtectionObligation {
+  readonly key: string;
+  readonly evidence: ProtectionTriggerEvidence;
+}
+
+export type ProtectionTriggerCaptureResult = Readonly<
+  | { outcome: "CAPTURED" | "PENDING"; obligation: ProtectionObligation }
+  | { outcome: "RESOLVED" }
+  | {
+      outcome: "NOT_TRIGGERED";
+      reason:
+        "ACCOUNT_NOT_FOUND" | "ACCOUNT_NOT_ACTIVE" | "POSITION_NOT_OPEN" | "PROTECTION_NOT_TOUCHED";
+    }
+>;
+
+export interface DurableProtectedPosition {
+  readonly accountStatus: string | null;
+  readonly positionStatus: string | null;
+  readonly openVolume: string | null;
+  readonly version: string | null;
+}
+
+export type ProtectionObligationResolution = Readonly<
+  | {
+      kind: "SETTLED";
+      executionId: string;
+      closeCommandId: string;
+      closedVolume: string;
+      positionVersion: string;
+      resolvedAt: Date;
+    }
+  | { kind: "POSITION_FLAT"; resolvedAt: Date }
+>;
+
+export type ProtectionObligationResolveResult = "RESOLVED" | "ALREADY_RESOLVED" | "NOT_FLAT";
+
+/** Durable SL/TP obligations in the existing idempotency store; resolution requires a
+ * PostgreSQL-verified flat position, never an account-status inference. */
+export interface ProtectionTriggerPersistencePort {
+  capture(request: ProtectionTriggerCaptureRequest): Promise<ProtectionTriggerCaptureResult>;
+  listUnresolved(): Promise<readonly ProtectionObligation[]>;
+  inspect(accountId: string, positionId: string): Promise<DurableProtectedPosition>;
+  resolve(
+    key: string,
+    positionId: string,
+    resolution: ProtectionObligationResolution,
+  ): Promise<ProtectionObligationResolveResult>;
 }

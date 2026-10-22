@@ -643,6 +643,14 @@ export async function resetDatabaseTables(database: IsolatedTestDatabase): Promi
     ).rows[0]?.present
       ? "manual_news_audit,manual_news_publications,manual_news_weeks,"
       : "";
+    // Historical-checkpoint databases (before 0048) have no risk-hold tables.
+    const riskHoldTables = (
+      await client.query<{ present: boolean }>(
+        "SELECT to_regclass('public.account_risk_holds') IS NOT NULL AS present",
+      )
+    ).rows[0]?.present
+      ? "account_risk_holds,engine_risk_continuity_epochs,"
+      : "";
     await client.query(
       `TRUNCATE TABLE
          ${manualTables}
@@ -722,6 +730,7 @@ export async function resetDatabaseTables(database: IsolatedTestDatabase): Promi
          news_rule_events,
          news_symbol_mappings,
          risk_warnings,
+         ${riskHoldTables}
          risk_breaches,
          economic_events,
          challenge_daily_profit,

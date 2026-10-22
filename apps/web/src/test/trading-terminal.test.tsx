@@ -5,6 +5,7 @@ import type { TraderRealtimeServerFrame } from "@propfirm/contracts/trading";
 import { TooltipProvider } from "@propfirm/ui/components/tooltip";
 import { ThemeProvider } from "@propfirm/ui/theme";
 import { TradingTerminalRoute } from "../routes/trading-terminal-route";
+import { installDesktopMediaQuery } from "./match-media";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("lightweight-charts", () => ({
@@ -644,7 +645,10 @@ describe("Day 44 trading terminal", () => {
     expect(
       await screen.findByRole("heading", { name: "Authoritative market workspace" }),
     ).toBeVisible();
-    expect(screen.getByRole("link", { name: "Trading" })).toHaveAttribute("aria-current", "page");
+    expect(screen.getByRole("link", { name: "Trading", hidden: true })).toHaveAttribute(
+      "aria-current",
+      "page",
+    );
     expect(screen.getAllByText("EURUSD").length).toBeGreaterThan(0);
     expect(screen.getAllByText("1.12346").length).toBeGreaterThan(0);
     expect(screen.getAllByText("1.12356").length).toBeGreaterThan(0);
@@ -656,6 +660,28 @@ describe("Day 44 trading terminal", () => {
     await userEvent.click(screen.getByRole("tab", { name: "Positions" }));
     expect(screen.getByText("1.12100")).toBeVisible();
     expect(screen.getByRole("button", { name: "Close" })).toBeVisible();
+  });
+
+  it("preserves the in-progress order ticket and realtime connection while toggling desktop navigation", async () => {
+    installDesktopMediaQuery(true);
+    const user = userEvent.setup();
+    installFetch();
+    renderTerminal();
+    await connectRealtime();
+    const volume = await screen.findByLabelText("Volume");
+    const trigger = screen.getByRole("button", { name: "Open navigation" });
+
+    await user.type(volume, "1.25000000");
+    await user.click(trigger);
+
+    expect(trigger).toHaveAttribute("aria-controls", "trader-desktop-navigation");
+    expect(trigger).toHaveAttribute("aria-expanded", "true");
+    expect(volume).toHaveValue("1.25000000");
+    expect(FakeBrowserSocket.instances).toHaveLength(1);
+
+    await user.click(trigger);
+    expect(volume).toHaveValue("1.25000000");
+    expect(FakeBrowserSocket.instances).toHaveLength(1);
   });
 
   it.each(["full", "partial"] as const)(

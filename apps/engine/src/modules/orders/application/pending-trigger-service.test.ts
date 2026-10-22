@@ -292,6 +292,31 @@ describe("PENDING LIMIT/STOP trigger orchestration", () => {
     await test.runtime.stop();
   });
 
+  it("does not activate an order while its account's risk evidence is fenced", async () => {
+    const orders = [pending("fenced"), pending("healthy", { tradingAccountId: "account-2" })];
+    const test = harness(orders);
+    await test.runtime.start();
+    test.runtime.useAccountRiskFence({
+      pendingBreachClaim: () => false,
+      newExposureRestriction: (accountId) =>
+        accountId === orders[0]!.tradingAccountId ? "ACCOUNT_RISK_UNAVAILABLE" : null,
+    });
+    await expect(test.service.onAcceptedTick(qualifyingQuote)).resolves.toMatchObject({
+      candidates: 2,
+      triggered: 1,
+    });
+    expect(test.persistence.calls.map((call) => call.orderId)).toEqual([orders[1]!.id]);
+    // The crossing is retained, so activation proceeds once the evidence is complete.
+    test.runtime.useAccountRiskFence({
+      pendingBreachClaim: () => false,
+      newExposureRestriction: () => null,
+    });
+    await expect(test.service.onAcceptedTick(qualifyingQuote)).resolves.toMatchObject({
+      triggered: 1,
+    });
+    await test.runtime.stop();
+  });
+
   it("allows multiple accounts on one symbol to progress independently", async () => {
     const orders = [pending("one"), pending("two", { tradingAccountId: "account-2" })];
     const test = harness(orders);

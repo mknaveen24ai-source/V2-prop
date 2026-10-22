@@ -397,18 +397,21 @@ describe("Engine market-data lifecycle", () => {
     }
   });
 
-  it("requires fresh quotes only for symbols used by hydrated positions/orders", async () => {
+  it("keeps process authority independent of one symbol's freshness and reports each symbol", async () => {
     const clock = new MutableClock();
     const provider = new MockMarketDataProvider();
     const { marketData } = createMarketData(provider, clock);
     await marketData.start(["EURUSD", "XAUUSD"]);
     expect(provider.status().desiredSubscriptions).toHaveLength(30);
-    expect(marketData.reconcile()).toBe(false);
+    // PV-BUG-002: a missing dependency no longer makes the shared process unready.
+    expect(marketData.reconcile()).toBe(true);
+    expect(marketData.symbolAvailability("EURUSD")).toBe("CURRENT_FEED_QUOTE_MISSING");
 
     await emit(provider, clock, "EURUSD");
-    expect(marketData.reconcile()).toBe(false);
+    expect(marketData.symbolAvailability("EURUSD")).toBeNull();
+    expect(marketData.symbolAvailability("XAUUSD")).toBe("CURRENT_FEED_QUOTE_MISSING");
     await emit(provider, clock, "XAUUSD", "2000", "2000.1");
-    expect(marketData.reconcile()).toBe(true);
+    expect(marketData.symbolAvailability("XAUUSD")).toBeNull();
     expect(marketData.status().symbolStates).toMatchObject({
       EURUSD: "LIVE",
       XAUUSD: "LIVE",
@@ -416,7 +419,9 @@ describe("Engine market-data lifecycle", () => {
     });
 
     clock.advance(30_001);
-    expect(marketData.isReady()).toBe(false);
+    expect(marketData.isReady()).toBe(true);
+    expect(marketData.symbolAvailability("EURUSD")).toBe("QUOTE_STALE");
+    expect(() => marketData.requireTradableQuote("XAUUSD")).toThrow(TradableQuoteUnavailableError);
     expect(marketData.status().symbolStates).toMatchObject({ EURUSD: "STALE", XAUUSD: "STALE" });
   });
 
@@ -457,10 +462,14 @@ describe("Engine market-data lifecycle", () => {
     expect(marketData.isReady()).toBe(true);
 
     provider.simulateRecovering();
+    expect(marketData.isReady()).toBe(false);
     provider.simulateReconnect();
-    expect(marketData.reconcile()).toBe(false);
-    await emit(provider, clock, "EURUSD", "1.12", "1.1201");
+    // The new feed restores process authority, but no prior-feed quote is executable.
     expect(marketData.reconcile()).toBe(true);
+    expect(marketData.symbolAvailability("EURUSD")).toBe("CURRENT_FEED_QUOTE_MISSING");
+    expect(marketData.latestAcceptedQuote("EURUSD")).toBeUndefined();
+    await emit(provider, clock, "EURUSD", "1.12", "1.1201");
+    expect(marketData.symbolAvailability("EURUSD")).toBeNull();
   });
 
   it("accepts a lower-timestamp new-feed baseline and ignores a delayed old-feed tick", async () => {
@@ -520,7 +529,9 @@ describe("Engine market-data lifecycle", () => {
     expect(freshness?.delay).toBe(10_001);
     clock.advance(10_001);
     scheduler.runNext();
-    expect(marketData.isReady()).toBe(false);
+    expect(marketData.isReady()).toBe(true);
+    expect(marketData.symbolAvailability("EURUSD")).toBe("QUOTE_STALE");
+    expect(marketData.symbolAvailability("XAUUSD")).toBeNull();
   });
 
   it("schedules freshness using each required symbol's asset-class threshold", async () => {
@@ -543,7 +554,10 @@ describe("Engine market-data lifecycle", () => {
     expect(freshness?.delay).toBe(8_001);
     clock.advance(8_001);
     scheduler.runNext();
-    expect(marketData.isReady()).toBe(false);
+    expect(marketData.isReady()).toBe(true);
+    expect(marketData.symbolAvailability("EURUSD")).toBe("QUOTE_STALE");
+    expect(marketData.symbolAvailability("XAUUSD")).toBeNull();
+    expect(marketData.symbolAvailability("NAS100")).toBeNull();
     expect(marketData.status().symbolStates).toMatchObject({
       EURUSD: "STALE",
       XAUUSD: "LIVE",
@@ -587,19 +601,20 @@ describe("Engine market-data lifecycle", () => {
     expect(provider.status().connectionState).toBe("DISCONNECTED");
   });
 
-  it("blocks readiness for abnormal spread but retains a normal-spread jump as diagnostic", async () => {
+  it("makes an abnormal-spread symbol unavailable but retains a normal-spread jump as diagnostic", async () => {
     const clock = new MutableClock();
     const provider = new MockMarketDataProvider();
     const { marketData } = createMarketData(provider, clock);
     await marketData.start(["EURUSD"]);
     await emit(provider, clock, "EURUSD", "1", "1.02");
     expect(marketData.status().symbolStates["EURUSD"]).toBe("DEGRADED");
-    expect(marketData.reconcile()).toBe(false);
+    expect(marketData.reconcile()).toBe(true);
+    expect(marketData.symbolAvailability("EURUSD")).toBe("UNSAFE_SPREAD");
 
     clock.advance(1);
     await emit(provider, clock, "EURUSD", "2", "2.0001");
     expect(marketData.status().symbolStates["EURUSD"]).toBe("DEGRADED");
-    expect(marketData.reconcile()).toBe(true);
+    expect(marketData.symbolAvailability("EURUSD")).toBeNull();
   });
 
   it("fails readiness closed when authoritative accepted-tick processing rejects", async () => {
@@ -882,7 +897,7 @@ describe("Engine market-data lifecycle", () => {
     expect(provider.status().feedInstanceId).toBe("mock-2");
   });
 
-  it("[overflow recovery] requires fresh post-recovery data before old quotes can restore readiness", async () => {
+  it("[overflow recovery] requires fresh post-recovery data before old quotes are executable", async () => {
     const clock = new MutableClock();
     const provider = new MockMarketDataProvider();
     let block = false;
@@ -927,13 +942,15 @@ describe("Engine market-data lifecycle", () => {
       processingHealthy: true,
       ready: false,
     });
-    expect(marketData.reconcile()).toBe(false);
+    // Process authority is re-established on the new feed; the old feed's quote is not.
+    expect(marketData.reconcile()).toBe(true);
     expect(marketData.latestAcceptedQuote("EURUSD")).toBeUndefined();
+    expect(marketData.symbolAvailability("EURUSD")).toBe("CURRENT_FEED_QUOTE_MISSING");
 
     clock.advance(1);
     await emit(provider, clock, "EURUSD", "1.14", "1.1401");
     expect(quoteStore.get("EURUSD")?.feedInstanceId).toBe("mock-2");
-    expect(marketData.reconcile()).toBe(true);
+    expect(marketData.symbolAvailability("EURUSD")).toBeNull();
   });
 
   it("[overflow recovery] refuses new authoritative admission while the admitted backlog drains", async () => {
@@ -1121,12 +1138,13 @@ describe("Engine market-data lifecycle", () => {
     release?.();
     await admitted;
     await flushLifecycle();
-    expect(marketData.reconcile()).toBe(false);
+    expect(marketData.reconcile()).toBe(true);
+    expect(marketData.symbolAvailability("EURUSD")).toBe("CURRENT_FEED_QUOTE_MISSING");
 
     clock.advance(1);
     await emit(provider, clock, "EURUSD", "1.2", "1.2001");
     expect(capabilities).toEqual([true, true]);
-    expect(marketData.reconcile()).toBe(true);
+    expect(marketData.symbolAvailability("EURUSD")).toBeNull();
   });
 
   it("[ordering fix] drains already queued ordered work before provider shutdown", async () => {
@@ -1165,12 +1183,13 @@ describe("Engine market-data lifecycle", () => {
     });
     const { marketData } = created;
     await marketData.start(["EURUSD"]);
-    expect(marketData.reconcile()).toBe(false);
+    expect(marketData.reconcile()).toBe(true);
+    expect(marketData.symbolAvailability("EURUSD")).toBe("CURRENT_FEED_QUOTE_MISSING");
 
     await emit(provider, clock, "EURUSD");
 
     expect(capabilityWasReady).toBe(true);
-    expect(marketData.reconcile()).toBe(true);
+    expect(marketData.symbolAvailability("EURUSD")).toBeNull();
   });
 
   it("delivers every accepted tick, rejects invalid ordering and drains accepted work on stop", async () => {

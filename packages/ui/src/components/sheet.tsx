@@ -39,7 +39,7 @@ function SheetContent({
   showCloseButton = true,
   ...props
 }: React.ComponentProps<typeof SheetPrimitive.Content> & {
-  readonly side?: "right";
+  readonly side?: "left" | "right";
   readonly showCloseButton?: boolean;
 }) {
   return (
@@ -49,14 +49,15 @@ function SheetContent({
         data-side={side}
         data-slot="sheet-content"
         className={cn(
-          "fixed inset-y-0 right-0 z-50 flex h-full w-[min(22rem,88vw)] flex-col border-l border-border-strong bg-background shadow-elevated outline-none",
+          "fixed inset-y-0 z-50 flex h-full w-[min(22rem,88vw)] flex-col border-border-strong bg-background shadow-elevated outline-none",
+          side === "left" ? "left-0 border-r" : "right-0 border-l",
           className,
         )}
         {...props}
       >
         {children}
         {showCloseButton ? (
-          <SheetPrimitive.Close className="absolute right-3 top-3 inline-flex size-11 items-center justify-center rounded-md text-foreground-secondary outline-none transition-[color,background-color] duration-150 hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring [&_svg]:size-4">
+          <SheetPrimitive.Close className="absolute right-3 top-[calc(0.75rem+env(safe-area-inset-top))] inline-flex size-11 items-center justify-center rounded-md text-foreground-secondary outline-none transition-[color,background-color] duration-150 hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring [&_svg]:size-4">
             <XIcon aria-hidden="true" />
             <span className="sr-only">Close navigation</span>
           </SheetPrimitive.Close>

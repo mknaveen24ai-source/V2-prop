@@ -1,7 +1,11 @@
 import { randomUUID } from "node:crypto";
 import { Injectable } from "@nestjs/common";
 import type { ChallengeOrderId, UserId } from "@propfirm/contracts/ids";
-import { withTransaction, type QueryResultRow } from "@propfirm/database";
+import {
+  lockAccountsAndAssertRiskSettled,
+  withTransaction,
+  type QueryResultRow,
+} from "@propfirm/database";
 import { SystemClock } from "@propfirm/shared/time";
 import { RuntimeClients } from "../../platform/infrastructure/runtime-clients.js";
 import {
@@ -98,6 +102,13 @@ export class CompetitionFreeChallengeService {
     const rules = await this.ruleResolver.current(productId);
     const preparedContext = await this.challengeCreation.prepareCreationContext();
     return withTransaction(this.clients.database.pool, async (transaction) => {
+      // Account first (C3): the reward is a benefit of the entry account's risk outcome.
+      const entry = await transaction.query<{ trading_account_id: string } & QueryResultRow>(
+        "SELECT trading_account_id FROM competition_entries WHERE id=$1",
+        [authority.entry_id],
+      );
+      if (entry.rows[0] === undefined) throw new Error("COMPETITION_PRIZE_AWARD_NOT_FOUND");
+      await lockAccountsAndAssertRiskSettled(transaction, [entry.rows[0].trading_account_id]);
       const lockedResult = await transaction.query<AwardAuthorityRow>(
         `SELECT award.id,award.competition_id,award.entry_id,award.user_id,award.reward_type,
                 award.configured_value,award.status,competition.status AS competition_status,

@@ -145,6 +145,13 @@ export class OrderService {
             );
           }
           this.dependencies.marketData.requireTradableQuote(validated.symbol);
+          // A MARKET order fills next: its conversion dependencies must be as authoritative as
+          // its quote. Pending orders are rechecked at activation and fill.
+          if (validated.orderType === "MARKET")
+            this.dependencies.runtime.assertAccountReadyForNewExposure?.(
+              validated.accountId,
+              validated.symbol,
+            );
           try {
             if (account.purpose !== "CHALLENGE")
               await this.dependencies.newsWindow?.enforce({

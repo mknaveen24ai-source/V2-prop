@@ -1,6 +1,11 @@
 import { randomUUID, createHash } from "node:crypto";
 import { Inject, Injectable } from "@nestjs/common";
-import { withTransaction, type DatabaseTransaction, type QueryResultRow } from "@propfirm/database";
+import {
+  assertNoPendingAccountRiskHold,
+  withTransaction,
+  type DatabaseTransaction,
+  type QueryResultRow,
+} from "@propfirm/database";
 import { RuntimeClients } from "../../platform/infrastructure/runtime-clients.js";
 import { audit, type AdminActionContext } from "../admin-governance/admin-governance.service.js";
 import type {
@@ -481,6 +486,8 @@ export class AccountOperationsService {
           "Account is not eligible for this Admin lock operation",
         );
       if (action === "UNLOCK") {
+        // Reactivation is refused while a shared risk hold is unresolved (C3).
+        await assertNoPendingAccountRiskHold(transaction, accountId);
         const blocked = await transaction.query<{ blocked: boolean } & QueryResultRow>(
           `SELECT
           EXISTS (SELECT 1 FROM risk_breaches WHERE trading_account_id=$1 AND status<>'CORRECTED')

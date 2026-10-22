@@ -278,6 +278,8 @@ export interface LiveRiskHotStatePort {
   readonly accountIds?: readonly string[];
   riskAccountIdsForSymbol(symbol: string): readonly string[];
   requireAccount(accountId: string): HydratedTradingAccount;
+  getAccount?(accountId: string): HydratedTradingAccount | undefined;
+  markAccountRiskUnavailable?(accountId: string): HydratedTradingAccount;
   updateAccountRiskSnapshot(
     accountId: string,
     snapshot: LiveAccountRiskSnapshot,
@@ -310,10 +312,145 @@ export interface LiveRiskRuntimePort {
     accountId: string,
     operation: (account: HydratedTradingAccount) => Promise<Result>,
   ): Promise<Result>;
+  /** Serialized claim of a stored breach candidate ahead of other version-changing commands. */
+  executeRiskClaimAccountCommand?<Result>(
+    accountId: string,
+    operation: (account: HydratedTradingAccount) => Promise<Result>,
+  ): Promise<Result>;
+  /** Serialized, side-effect-free observation while shared command authority is unavailable. */
+  executeRiskObservationAccountCommand?<Result>(
+    accountId: string,
+    operation: (account: HydratedTradingAccount) => Promise<Result>,
+  ): Promise<Result>;
 }
 
 export interface LiveRiskMarketDataPort {
-  requireTradableQuote(symbol: string): Pick<AcceptedQuote, "symbol" | "bid" | "ask">;
+  requireTradableQuote(
+    symbol: string,
+  ): Pick<AcceptedQuote, "symbol" | "bid" | "ask"> &
+    Partial<
+      Pick<
+        AcceptedQuote,
+        | "providerId"
+        | "feedInstanceId"
+        | "normalizedSequence"
+        | "providerTimestamp"
+        | "receivedTimestamp"
+      >
+    >;
+  /** The accepted tick's quote with exactly `requireTradableQuote` authority. Acceptance alone
+   * never authorizes numeric risk: a non-executable tick throws a typed unavailability error. */
+  requireTradableAcceptedQuote(quote: AcceptedQuote): AcceptedQuote;
+}
+
+/** One authoritative quote used by a complete risk snapshot. */
+export interface RiskQuoteEvidence {
+  readonly symbol: string;
+  readonly bid: string;
+  readonly ask: string;
+  readonly providerId: string | null;
+  readonly feedInstanceId: string | null;
+  readonly normalizedSequence: string | null;
+  readonly providerTimestamp: string | null;
+  readonly receivedTimestamp: string | null;
+}
+
+/** The exact claim a complete, threshold-decisive snapshot requires; claim ports re-verify it. */
+export type RiskBreachDecision = Readonly<
+  | {
+      kind: "CHALLENGE";
+      evaluation: ChallengeBreachEvaluation;
+      evidence: ChallengeRiskBreachEvidence;
+      detectedAt: string;
+    }
+  | {
+      kind: "FUNDED_STATIC";
+      ruleSnapshotVersion: number;
+      observedEquity: string;
+      staticFloor: string;
+      previousEquity: string;
+      evaluationTimestamp: string;
+      quoteTimestamp: string;
+    }
+  | {
+      kind: "COMPETITION";
+      ruleSnapshotVersion: number;
+      ruleType: CompetitionBreachRecord["ruleType"];
+      brokerTradingDay: string;
+      observedBalance: string;
+      observedEquity: string;
+      previousEquity: string;
+      dailyReference: string;
+      dailyFloor: string | null;
+      maximumDrawdownReference: string;
+      maximumDrawdownFloor: string | null;
+      evaluationTimestamp: string;
+      quoteTimestamp: string;
+    }
+>;
+
+/** Evidence of a breach observed while it could not be claimed. It is bound to one immutable
+ * account epoch and is only ever claimed against that same epoch. */
+export interface RiskBreachCandidate {
+  readonly key: string;
+  readonly accountId: string;
+  readonly accountVersion: string;
+  readonly epoch: string;
+  readonly decision: RiskBreachDecision;
+  readonly snapshot: LiveAccountRiskSnapshot;
+  readonly quotes: readonly RiskQuoteEvidence[];
+  readonly observedAt: string;
+  readonly unavailableReason: string;
+}
+
+export type RiskObligationCaptureResult = Readonly<
+  | { outcome: "CAPTURED" }
+  | { outcome: "EXISTING"; status: "PENDING" | "RESOLVED" | "SUPERSEDED" }
+  | { outcome: "SUPERSEDED" }
+  | { outcome: "ACCOUNT_NOT_ACTIVE" }
+>;
+
+export interface StoredRiskObligation {
+  readonly status: "PENDING" | "SUPERSEDED";
+  readonly candidate: RiskBreachCandidate;
+}
+
+export type RiskObligationResolution = Readonly<
+  | { kind: "CLAIMED"; riskBreachId: string; resolvedAt: Date }
+  | { kind: "ACCOUNT_NOT_ACTIVE"; resolvedAt: Date }
+>;
+
+/** Durable breach candidates in the generic idempotency store. Completion requires durable
+ * proof that the account left ACTIVE; an epoch mismatch is retained as FAILED_FINAL evidence. */
+export interface RiskObligationPersistencePort {
+  capture(candidate: RiskBreachCandidate): Promise<RiskObligationCaptureResult>;
+  listOpen(): Promise<readonly StoredRiskObligation[]>;
+  resolve(
+    candidate: RiskBreachCandidate,
+    resolution: RiskObligationResolution,
+  ): Promise<"RESOLVED" | "ALREADY_RESOLVED" | "ACCOUNT_ACTIVE">;
+  supersede(candidate: RiskBreachCandidate, reason: string, at: Date): Promise<void>;
+}
+
+/** A pending EPOCH_SUPERSEDED_BREACH hold and its immutable captured candidate. */
+export interface PendingLateClaim {
+  readonly holdId: string;
+  readonly accountId: string;
+  readonly candidate: RiskBreachCandidate;
+}
+
+/** Shared durable account risk holds (migration 0048), as the Engine reads and reconciles them.
+ * Holds are created inside the risk-obligation and continuity transactions, never here. */
+export interface AccountRiskHoldPort {
+  /** Every account with a pending hold, keyset-paged over the pending-only index. */
+  pendingAccounts(): Promise<ReadonlySet<string>>;
+  pendingLateClaims(limit: number): Promise<readonly PendingLateClaim[]>;
+  /** Final AUTOMATIC_LATE_CLAIM resolution referencing the claimed breach. */
+  resolveLateClaim(holdId: string, riskBreachId: string, at: Date): Promise<boolean>;
+  recordAttempt(holdId: string, code: string, at: Date): Promise<void>;
+  /** A pending hold on an account that already carries an uncorrected terminal breach is moot:
+   * the terminal treatment already applies. Resolves up to `limit` such holds. */
+  resolveWithExistingBreaches(limit: number, at: Date): Promise<number>;
 }
 
 export interface LiveRiskBreachClaimPort {
@@ -335,5 +472,9 @@ export interface LiveRiskServiceDependencies {
   readonly clock: Clock;
   readonly createId: () => string;
   readonly concurrency?: number;
-  readonly maximumDeferredEvaluations?: number;
+  readonly obligations?: RiskObligationPersistencePort;
+  readonly holds?: AccountRiskHoldPort;
+  /** Accounts with an unclaimed breach candidate before all new-risk admission closes. */
+  readonly maximumPendingRiskObligations?: number;
+  readonly onDiagnostic?: (event: Readonly<Record<string, string>>) => void;
 }

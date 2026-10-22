@@ -1,5 +1,5 @@
 import { seedVerifiedCalendarFixture } from "@propfirm/database/test-utils";
-import type { DatabaseClient } from "@propfirm/database";
+import { insertAccountRiskHold, withTransaction, type DatabaseClient } from "@propfirm/database";
 import { queryBalanceFixture } from "@propfirm/database/test-utils";
 import { randomUUID } from "node:crypto";
 import { fileURLToPath } from "node:url";
@@ -685,5 +685,202 @@ describe("Day 55 Universal Funded payout persistence", () => {
       )
     ).rows[0]!.version;
     expect(hot.version).toBe(BigInt(currentVersion));
+  });
+
+  /** C3: a shared risk hold created inside its own account-locked transaction. */
+  async function hold(open?: (client: { query: DatabaseClient["query"] }) => Promise<void>) {
+    const holdId = randomUUID();
+    const insert = (executor: Parameters<typeof insertAccountRiskHold>[0]) =>
+      insertAccountRiskHold(executor, {
+        id: holdId,
+        tradingAccountId,
+        holdKind: "EPOCH_SUPERSEDED_BREACH",
+        sourceKey: `${tradingAccountId}:hold-${holdId}`,
+        continuityEpochId: null,
+        affectedFrom: FIRST_REQUEST_AT,
+        affectedUntil: null,
+        evidence: { kind: "EPOCH_SUPERSEDED_BREACH", fixture: holdId },
+        createdAt: FIRST_REQUEST_AT,
+      });
+    if (open === undefined) {
+      await withTransaction(database.client.pool, insert);
+      return holdId;
+    }
+    const client = await database.client.pool.connect();
+    try {
+      await client.query("BEGIN");
+      await insert(client);
+      // While the hold transaction is uncommitted it holds the account lock.
+      await open(client);
+      await client.query("COMMIT");
+    } finally {
+      client.release();
+    }
+    return holdId;
+  }
+
+  async function debits() {
+    return (
+      await database.client.query<{ balance: string; paid: number }>(
+        `SELECT balance::text,(SELECT count(*)::int FROM payout_requests WHERE status='PAID') AS paid
+           FROM trading_accounts WHERE id=$1`,
+        [tradingAccountId],
+      )
+    ).rows[0];
+  }
+
+  it("refuses payout request, review progress and the final debit under a pending risk hold", async () => {
+    const approved = await request("hold-before-processing");
+    let current = await payouts.transition({
+      payoutId: approved.id,
+      expectedVersion: BigInt(approved.version),
+      adminId: ADMIN_ID,
+      action: "START_REVIEW",
+      reason: "Evidence review started",
+      at: FIRST_REQUEST_AT,
+    });
+    current = await payouts.transition({
+      payoutId: approved.id,
+      expectedVersion: BigInt(current.version),
+      adminId: ADMIN_ID,
+      action: "APPROVE",
+      reason: "Evidence verified",
+      at: FIRST_REQUEST_AT,
+    });
+    current = await payouts.transition({
+      payoutId: approved.id,
+      expectedVersion: BigInt(current.version),
+      adminId: ADMIN_ID,
+      action: "MARK_PROCESSING",
+      reason: "Provider transfer accepted",
+      at: FIRST_REQUEST_AT,
+    });
+    const before = await debits();
+    await hold();
+    await expect(
+      payouts.markPaid({
+        payoutId: approved.id,
+        expectedVersion: BigInt(current.version),
+        adminId: ADMIN_ID,
+        provider: "TEST_PROVIDER",
+        providerReference: `provider-${approved.id}`,
+        providerIdempotencyKey: `provider-key-${approved.id}`,
+        assetQuantity: "100.00000000",
+        at: FIRST_REQUEST_AT,
+      }),
+    ).rejects.toMatchObject({ code: "ACCOUNT_RISK_HOLD_PENDING" });
+    expect(await debits()).toEqual(before);
+    await expect(request("hold-new-request")).rejects.toMatchObject({
+      code: "ACCOUNT_RISK_HOLD_PENDING",
+    });
+    expect(await debits()).toEqual(before);
+  });
+
+  it("refuses review progress after a hold commits between request and review", async () => {
+    const requested = await request("hold-before-review");
+    await hold();
+    await expect(
+      payouts.transition({
+        payoutId: requested.id,
+        expectedVersion: BigInt(requested.version),
+        adminId: ADMIN_ID,
+        action: "START_REVIEW",
+        reason: "Evidence review started",
+        at: FIRST_REQUEST_AT,
+      }),
+    ).rejects.toMatchObject({ code: "ACCOUNT_RISK_HOLD_PENDING" });
+    // Cancellation (and its unlock) remains available; it grants nothing.
+    await expect(
+      payouts.transition({
+        payoutId: requested.id,
+        expectedVersion: BigInt(requested.version),
+        adminId: ADMIN_ID,
+        action: "CANCEL",
+        reason: "Cancelled pending risk review",
+        at: FIRST_REQUEST_AT,
+      }),
+    ).resolves.toMatchObject({ status: "CANCELLED" });
+  });
+
+  it("serializes a payout request racing a hold insertion and never pays past the hold", async () => {
+    let started!: Promise<unknown>;
+    await hold(async () => {
+      // The payout transaction must wait for the account lock the hold transaction holds.
+      started = request("race-request").then(
+        () => "PAYOUT_CREATED",
+        (error: { code?: string }) => error.code ?? "UNKNOWN",
+      );
+      await new Promise((resolve) => setTimeout(resolve, 250));
+    });
+    expect(await started).toBe("ACCOUNT_RISK_HOLD_PENDING");
+    expect(
+      (await database.client.query("SELECT count(*)::int AS n FROM payout_requests", [])).rows,
+    ).toEqual([{ n: 0 }]);
+  });
+
+  it("serializes a final debit racing a hold insertion", async () => {
+    const payout = await request("race-finalize");
+    let current = await payouts.transition({
+      payoutId: payout.id,
+      expectedVersion: BigInt(payout.version),
+      adminId: ADMIN_ID,
+      action: "START_REVIEW",
+      reason: "Evidence review started",
+      at: FIRST_REQUEST_AT,
+    });
+    for (const action of ["APPROVE", "MARK_PROCESSING"] as const)
+      current = await payouts.transition({
+        payoutId: payout.id,
+        expectedVersion: BigInt(current.version),
+        adminId: ADMIN_ID,
+        action,
+        reason: "Evidence verified",
+        at: FIRST_REQUEST_AT,
+      });
+    const before = await debits();
+    let finalized!: Promise<unknown>;
+    await hold(async () => {
+      finalized = payouts
+        .markPaid({
+          payoutId: payout.id,
+          expectedVersion: BigInt(current.version),
+          adminId: ADMIN_ID,
+          provider: "TEST_PROVIDER",
+          providerReference: `provider-${payout.id}`,
+          providerIdempotencyKey: `provider-key-${payout.id}`,
+          assetQuantity: "100.00000000",
+          at: FIRST_REQUEST_AT,
+        })
+        .then(
+          () => "PAID",
+          (error: { code?: string }) => error.code ?? "UNKNOWN",
+        );
+      await new Promise((resolve) => setTimeout(resolve, 250));
+    });
+    expect(await finalized).toBe("ACCOUNT_RISK_HOLD_PENDING");
+    expect(await debits()).toEqual(before);
+  });
+
+  it("waits for Engine continuity proof after recent exposure, then pays normally", async () => {
+    const epochId = randomUUID();
+    await database.client.query(
+      `INSERT INTO engine_risk_continuity_epochs(id,engine_instance_id,status,predecessor_state,
+         opened_at,evidence_complete_through,checkpointed_at,bootstrap_held_account_count)
+       VALUES($1,'payout-engine','OPEN','NONE_BOOTSTRAP',clock_timestamp(),clock_timestamp(),
+              clock_timestamp(),0)`,
+      [epochId],
+    );
+    // The seed's settlement balance mutation is newer than the open tenure's proven horizon.
+    await expect(request("continuity-unproven")).rejects.toMatchObject({
+      code: "ACCOUNT_RISK_CONTINUITY_UNPROVEN",
+    });
+    await database.client.query(
+      `UPDATE engine_risk_continuity_epochs
+          SET evidence_complete_through=clock_timestamp() + interval '2 minutes',
+              checkpointed_at=clock_timestamp(),version=version+1 WHERE id=$1`,
+      [epochId],
+    );
+    const payout = await request("continuity-proven");
+    await expect(pay(payout, FIRST_REQUEST_AT)).resolves.toMatchObject({ status: "PAID" });
   });
 });

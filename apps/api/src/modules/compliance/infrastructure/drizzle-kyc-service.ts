@@ -3,7 +3,12 @@ import { constants } from "node:fs";
 import { lstat, mkdir, open, readFile, rmdir, unlink } from "node:fs/promises";
 import path from "node:path";
 import { Logger } from "@nestjs/common";
-import { withTransaction, type DatabaseClient, type QueryResultRow } from "@propfirm/database";
+import {
+  AccountRiskHoldError,
+  withTransaction,
+  type DatabaseClient,
+  type QueryResultRow,
+} from "@propfirm/database";
 import { z } from "zod";
 import {
   assertCompleteKycEvidence,
@@ -685,10 +690,17 @@ export class DrizzleKycService {
     >("SELECT source_challenge_id FROM kyc_cases WHERE id=$1", [input.caseId]);
     const sourceChallengeId = source.rows[0]?.source_challenge_id;
     if (sourceChallengeId === null || sourceChallengeId === undefined) return decision;
-    const funded = await new DrizzleUniversalFundedService(
-      this.database,
-    ).ensureForApprovedChallenge(sourceChallengeId, input.decidedAt);
-    return Object.freeze({ ...decision, funded });
+    try {
+      const funded = await new DrizzleUniversalFundedService(
+        this.database,
+      ).ensureForApprovedChallenge(sourceChallengeId, input.decidedAt);
+      return Object.freeze({ ...decision, funded });
+    } catch (error: unknown) {
+      // The KYC decision is committed. Funded creation waits for the source evaluation's risk
+      // outcome; an authorized hold resolution resumes it (RiskHoldsService).
+      if (!(error instanceof AccountRiskHoldError)) throw error;
+      return Object.freeze({ ...decision, funded: null, fundedDeferred: error.code });
+    }
   }
 
   async issueDocumentAccess(input: {

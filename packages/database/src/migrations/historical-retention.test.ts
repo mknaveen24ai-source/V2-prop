@@ -2,7 +2,7 @@ import { cp, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { describe, expect, it, vi } from "vitest";
+import { afterAll, describe, expect, it, vi } from "vitest";
 import type { NodePgDatabase } from "drizzle-orm/node-postgres";
 import {
   HISTORICAL_0030,
@@ -11,11 +11,15 @@ import {
   verifyHistoricalPrefix,
 } from "./historical-retention.js";
 import type { MigrationHistoryRow, MigrationIdentity } from "./historical-retention.js";
+import { createHistoricalRetentionV1Folder } from "../test-utils/local-catalog-compatibility-fixture.js";
 
-const folder = fileURLToPath(new URL(".", import.meta.url));
+const currentFolder = fileURLToPath(new URL(".", import.meta.url));
+// The reviewed v1 lineage covers originals 0000-0047; later originals are refused by design.
+const folder = await createHistoricalRetentionV1Folder(currentFolder);
+afterAll(async () => rm(folder, { recursive: true, force: true }));
 const manifest = JSON.parse(
   await readFile(
-    join(folder, "compatibility/historical-retention-v1/original-manifest.json"),
+    join(currentFolder, "compatibility/historical-retention-v1/original-manifest.json"),
     "utf8",
   ),
 ) as {
@@ -108,6 +112,11 @@ describe("historical-retention exact migration provenance", () => {
     } finally {
       await rm(copy, { recursive: true, force: true });
     }
+  });
+  it("refuses the current 0048 original until a reviewed compatibility operation exists", async () => {
+    await expect(planHistoricalRetentionMigrations(currentFolder)).rejects.toThrow(
+      "future migrations require an explicit compatibility plan",
+    );
   });
   it("blocks unplanned future originals without routing them to standard Drizzle", async () => {
     const copy = await mkdtemp(join(tmpdir(), "pipzora-compat-future-"));

@@ -284,8 +284,10 @@ describe("authenticated trader dashboard", () => {
     renderDashboard();
 
     expect(screen.getByLabelText("Loading trader dashboard")).toBeInTheDocument();
-    expect(screen.getAllByRole("link", { name: "PIPZORA home" })).toHaveLength(2);
-    expect(screen.getByRole("navigation", { name: "Trader navigation" })).toBeInTheDocument();
+    expect(screen.getAllByRole("link", { name: "PIPZORA home" })).toHaveLength(1);
+    expect(
+      screen.getByRole("navigation", { name: "Trader navigation", hidden: true }),
+    ).toBeInTheDocument();
     expect(document.title).toBe("Trader Dashboard — PIPZORA");
   });
 
@@ -539,11 +541,16 @@ describe("authenticated trader dashboard", () => {
     );
     expect(screen.getByRole("link", { name: "View account" })).toHaveAttribute("href", "#accounts");
     expect(
-      screen.getAllByRole("link", { name: "Support" }).map((link) => link.getAttribute("href")),
+      screen
+        .getAllByRole("link", { name: "Support", hidden: true })
+        .map((link) => link.getAttribute("href")),
     ).toEqual(["/app/support", "/app/support"]);
     expect(document.body).not.toHaveTextContent(
       /recent trades|equity curve|order entry|EURUSD|XAUUSD/i,
     );
-    expect(screen.getByRole("link", { name: "Trading" })).toHaveAttribute("href", "/app/trading");
+    expect(screen.getByRole("link", { name: "Trading", hidden: true })).toHaveAttribute(
+      "href",
+      "/app/trading",
+    );
   });
 });

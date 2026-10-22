@@ -31,10 +31,29 @@ describe("Admin system health against PostgreSQL", () => {
     vi.stubGlobal(
       "fetch",
       vi.fn().mockResolvedValue(
-        new Response(JSON.stringify({ service: "engine", status: "ready", phase: "READY" }), {
-          status: 200,
-          headers: { "content-type": "application/json" },
-        }),
+        new Response(
+          JSON.stringify({
+            service: "engine",
+            status: "ready",
+            phase: "READY",
+            contract: "engine-readiness/v2",
+            readiness: {
+              sharedAuthority: true,
+              recovery: "COMPLETE",
+              tradingAdmission: "AVAILABLE",
+              configuredSymbols: 12,
+              executableSymbols: 12,
+              unavailableRequiredSymbols: 0,
+              accountCount: 0,
+              riskRestrictedAccounts: 0,
+              quarantinedAccounts: 0,
+            },
+          }),
+          {
+            status: 200,
+            headers: { "content-type": "application/json" },
+          },
+        ),
       ),
     );
     service = new AdminSystemHealthService(databaseProbe);

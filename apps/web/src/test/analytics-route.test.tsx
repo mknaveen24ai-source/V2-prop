@@ -333,13 +333,18 @@ describe("Analytics route", () => {
     renderPage(true);
     await ready();
     expect(screen.getByRole("heading", { level: 1, name: "Analytics" })).toBeInTheDocument();
-    expect(screen.getAllByRole("link", { name: "Analytics" })).toHaveLength(1);
-    expect(screen.getByRole("link", { name: "Analytics" })).toHaveAttribute(
+    expect(screen.getAllByRole("link", { name: "Analytics", hidden: true })).toHaveLength(1);
+    expect(screen.getByRole("link", { name: "Analytics", hidden: true })).toHaveAttribute(
       "href",
       "/app/analytics",
     );
-    expect(screen.getByRole("link", { name: "Analytics" })).toHaveAttribute("aria-current", "page");
-    expect(screen.getByRole("link", { name: "Trading" })).not.toHaveAttribute("aria-current");
+    expect(screen.getByRole("link", { name: "Analytics", hidden: true })).toHaveAttribute(
+      "aria-current",
+      "page",
+    );
+    expect(screen.getByRole("link", { name: "Trading", hidden: true })).not.toHaveAttribute(
+      "aria-current",
+    );
     expect(document.title).toBe("Analytics — PIPZORA");
   }, 10_000);
   it("exposes the active Analytics entry in mobile navigation and restores keyboard focus", async () => {
@@ -1138,7 +1143,7 @@ describe("Analytics shadcn charts and accessibility", () => {
     await ready();
     expect(screen.getByRole("status")).toHaveTextContent("The daily chart is unavailable");
     expect(screen.getByRole("region", { name: "Net PnL" })).toHaveTextContent("USD 1,234.12345678");
-    expect(screen.getByRole("link", { name: "Analytics" })).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Analytics", hidden: true })).toBeInTheDocument();
     mapping.mockRestore();
     await userEvent.click(screen.getByRole("button", { name: "Refresh" }));
     await ready();

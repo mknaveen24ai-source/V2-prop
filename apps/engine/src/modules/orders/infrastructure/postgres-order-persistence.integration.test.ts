@@ -636,10 +636,16 @@ describe("Day 31 order persistence against PostgreSQL", () => {
       const first = await started.service.place(original);
       expect(first.status).toBe("PENDING");
       started.clock.advance(30_001);
+      // A stale instrument quote is symbol-scoped: shared authority stays ready, new work in
+      // that instrument is refused, and the exact durable replay is still served.
       expect(await started.runtime.refreshReadiness()).toMatchObject({
-        phase: "WAITING_FOR_MARKET_DATA",
-        ready: false,
+        phase: "READY",
+        ready: true,
       });
+      expect(started.marketData.symbolAvailability("NAS100")).toBe("QUOTE_STALE");
+      await expect(
+        started.service.place({ ...original, clientCommandId: "stale-limit-new" }),
+      ).rejects.toMatchObject({ code: "FEED_UNAVAILABLE" });
 
       await expect(
         started.service.place({ ...original, requestedVolume: "1.000" }),
@@ -875,11 +881,14 @@ describe("Day 31 order persistence against PostgreSQL", () => {
       { now: () => new Date(NOW) },
     );
     try {
+      // Shared authority is ready at startup; the pending order still waits for its own
+      // current-feed quote.
       expect(await restarted.start()).toMatchObject({
-        phase: "WAITING_FOR_MARKET_DATA",
-        ready: false,
+        phase: "READY",
+        ready: true,
         pendingOrderCount: 1,
       });
+      expect(marketData.symbolAvailability("NAS100")).toBe("CURRENT_FEED_QUOTE_MISSING");
       expect(restarted.hotState?.getPendingOrder(pending.id)).toMatchObject({
         symbol: "NAS100",
         orderType: "STOP",
@@ -945,11 +954,12 @@ describe("Day 31 order persistence against PostgreSQL", () => {
     );
     try {
       expect(await restarted.start()).toMatchObject({
-        phase: "WAITING_FOR_MARKET_DATA",
-        ready: false,
+        phase: "READY",
+        ready: true,
         pendingOrderCount: 0,
         acceptedOrderCount: 1,
       });
+      expect(market.marketData.symbolAvailability("NAS100")).toBe("CURRENT_FEED_QUOTE_MISSING");
       expect(restarted.hotState?.pendingOrdersForSymbol("NAS100")).toEqual([]);
       expect(restarted.hotState?.getAcceptedOrder(accepted.id)).toMatchObject({
         symbol: "NAS100",

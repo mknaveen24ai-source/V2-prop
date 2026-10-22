@@ -1,6 +1,7 @@
 import type { VerifiedCalendarWindow } from "./ports.js";
 import { describe, expect, it, vi } from "vitest";
 import type { DatabaseClient } from "@propfirm/database";
+import { ConfiguredForexFactoryJsonProvider } from "./infrastructure.js";
 import {
   FakeEconomicCalendarProvider,
   EconomicCalendarIngestion,
@@ -160,4 +161,67 @@ describe("verified calendar coverage", () => {
       ingestion(window([{ ...event, scheduledAt: "2026-11-01T12:30:00Z" }])).run(from, to),
     ).rejects.toThrow("CALENDAR_EVENT_OUTSIDE_COVERAGE");
   });
+});
+
+describe("FinanceCalendar feasibility containment", () => {
+  // Event/attribution fields observed on the public /calendar endpoint on
+  // 2026-10-16 UTC. This research shape has no verified coverage contract.
+  const sample = {
+    date: "2026-10-18",
+    time_utc: "2026-10-19T02:00:00+00:00",
+    time_et: "22:00",
+    all_day: false,
+    name: "China GDP",
+    title: "China GDP October 2026",
+    impact: "high",
+    category: "economic-indicators",
+    consensus: null,
+    prior: "5.0% YoY",
+    actual: null,
+    url: "https://www.financecalendar.com/event/china-gdp-october-2026/",
+  };
+  it.each([
+    ["populated", [sample]],
+    ["empty", []],
+  ] as const)(
+    "rejects an HTTP-200 %s FinanceCalendar envelope before publication or withdrawal",
+    async (_, events) => {
+      const payload = {
+        from: "2026-10-16",
+        to: "2026-10-24",
+        count: events.length,
+        events,
+        attribution: {
+          source: "financecalendar.com",
+          terms: "Free for any use with attribution: link to https://www.financecalendar.com",
+          docs: "https://www.financecalendar.com/api/",
+        },
+      };
+      const request = vi.fn(() =>
+        Promise.resolve(
+          new Response(JSON.stringify(payload), {
+            status: 200,
+            headers: { "content-type": "application/json; charset=UTF-8" },
+          }),
+        ),
+      );
+      const verify = vi.fn(),
+        upsert = vi.fn();
+      // Deliberately misconfigure the existing legacy adapter to prove that an
+      // endpoint substitution cannot turn this public envelope into authority.
+      const ingestion = new EconomicCalendarIngestion(
+        new ConfiguredForexFactoryJsonProvider(
+          "https://www.financecalendar.com/wp-json/fc/v1/calendar",
+          request,
+        ),
+        { verify, upsert },
+      );
+      await expect(
+        ingestion.run(new Date("2026-10-16T00:00:00Z"), new Date("2026-10-25T00:00:00Z")),
+      ).rejects.toThrow("CALENDAR_COVERAGE_UNVERIFIED");
+      expect(request).toHaveBeenCalledTimes(1);
+      expect(verify).not.toHaveBeenCalled();
+      expect(upsert).not.toHaveBeenCalled();
+    },
+  );
 });

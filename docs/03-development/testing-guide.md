@@ -79,3 +79,34 @@ The catalog purge appends migration 0045 without rewriting migrations 0000–004
 Destructive test setup still requires `APP_ENV=test`, `ALLOW_DESTRUCTIVE_TEST_DATABASE=true`, `MIGRATION_MODE=apply`, matching test context and safe factory database identities. These test restrictions remain separate from normal deployment migration authority. For retained evidence, `PIPZORA_RETAIN_ISOLATED_TEST_DATABASES=true` affects only generated databases. `TRUNCATE ... CASCADE` and trigger-disabling fixture setup must remain confined to verified disposable test resources. The converted commerce, inventory and payment regressions use fresh factory databases per scenario. Historical upgrade proofs stop at their actual migration boundary; historical account reading, financial evidence and replay remain covered.
 
 Expected CI totals are **2,195 unit/boundary and 1,185 integration executions**, across **245 selected files**, 23 shard records and 14 groups. The 22 purge cases include fresh unset/local/test/staging/production contexts, exact deletion, current-weekly account preservation, partial manifest rejection, clean-state validation, UUID, numeric and composite cascading-FK protection and rollback. Two additional dashboard cases preserve historical two/three-step account parsing without enabling retired product purchases. The five CI verifier tests remain separate. Collection counts alone are not execution proof; exact executed results and Git/CI provenance are recorded in the project changelog and task evidence.
+
+## PV-CI-COST-001 / PV-CI-COST-002: local CI optimization
+
+The PV-CI-COST-003 candidate at accepted-main baseline `c4ea42e6049fcbbba4c9a90e8681316d1d2c565c` retains **2,249 unit/boundary and 1,252 integration tests** (3,501 total), 252 application test files and 23 original shard selections. Counts describe enforced baselines. PV-CI-FINAL-001 subsequently executed all 3,501 instances locally; the results below distinguish that failed run from collection and fixture evidence. It groups the selections into nine runner groups: three unit matrix children, supporting units in the combined build/quality job, and five integration children. Original test commands, workers, filters, shards, timeouts and artifact checks remain intact.
+
+Full CI executes 14 jobs. A strict documentation-only PR executes three: `selection`, `documentation`, and the authoritative `validate`. Every push to `main` requires full CI. The classifier executes from the PR base commit, compares immutable event base/head Git objects, and accepts only modified, existing, regular UTF-8 files at these exact paths:
+
+- `docs/03-development/testing-guide.md`
+- `docs/10-reference/changelog.md`
+- `docs/10-reference/PV-CI-COST-OPTIMIZATION-REPORT.md`
+
+All other paths, additions/deletions/renames, executable/symlink modes, mixed changes, invalid evidence and unavailable base classifiers select full CI. A crashed classifier fails selection and final validation. There is no `docs/**` or Markdown-extension exemption. The marketing-consumed `docs/44-PIPZORA-LABS-PRODUCT-CONTRACT.md` and compatibility/retained contracts always select full CI. Any new executable documentation dependency requires reassessing this allowlist in a full-CI change.
+
+Documentation mode rechecks the diff, checks whitespace and Prettier on the exact changed paths using frozen dependencies, and runs the CI verifier fixtures. Full mode additionally requires all build, format, audit, lint, typecheck, schema and application-test jobs; `validate` downloads and aggregates every original report before publishing verified coverage. Unexpected skips, failed classifiers, incomplete matrix reports and identity/count mismatches fail validation. Lightweight success does not certify execution of the full application suites.
+
+Focused local verification:
+
+```bash
+node --test scripts/ci/*.test.mjs
+pnpm exec prettier --check .github/workflows/ci.yml scripts/ci/*.mjs
+```
+
+The [optimization report](../10-reference/PV-CI-COST-OPTIMIZATION-REPORT.md) records historical timing evidence, estimates, local results, limitations, rollback and the hosted validation checklist. This candidate remains uncommitted for second Antigravity review and CTO acceptance; hosted CI has not been triggered.
+
+## PV-CI-FINAL-001 actual local execution
+
+On 2026-10-22 the accepted-main candidate executed all 3,501 application instances across all 252 original files and 23 shard selections exactly once: **2,249 units passed; 1,249 integrations passed and three timed out; zero skipped or not run**. The three failures are existing BR003 catalog-rejection cases at `packages/database/src/unlimited-evaluation-upgrade.integration.test.ts:328`, each exceeding its unchanged 5,000ms deadline. No application source, assertion, test selection or timeout was changed. The actual aggregator rejects this run; complete local acceptance is not claimed.
+
+PostgreSQL 17.11 and Redis 7.4.11 ran in newly created, positively identified disposable containers. A private network namespace routed the existing hard-coded Redis test endpoints to the disposable service, preserving the host's existing services. Explicit test-only environment variables and the existing generated-database factory safeguards were retained. Only the exact task containers and their attached anonymous volumes were removed after recording evidence. No development/shared/staging/production database was used.
+
+Eight CI verifier tests passed; a separate read-only inspection rejected all 156 invalid report/gate/coverage cases. Formatting (including explicit changed-doc checks), lint, typecheck, the production build, schema metadata, actual build artifact pack/restore, existing actionlint and YAML/shell checks passed. Dependency audit exhausted advisory-service timeout retries and remains unverified. Verdict: **LOCAL_VERIFICATION_PARTIAL**. The [final report](../10-reference/PV-CI-COST-OPTIMIZATION-REPORT.md) and `/home/prime24/pv-ci-final-001-evidence` contain actual command logs, JSON execution reports, failure diagnosis, manifests and the hosted follow-up checklist. Independent Antigravity review, CTO acceptance and separately authorized Git delivery remain pending.

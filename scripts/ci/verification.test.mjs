@@ -252,26 +252,42 @@ test("full fixture inventory succeeds; invalid or incomplete artifacts fail clos
   }
 });
 
-test("validate requires every dependency and rejects failed, skipped or cancelled jobs", () => {
-  const names = [
-    "quality",
-    "prerequisites",
-    "build",
-    "lint",
-    "typecheck",
-    "unit",
-    "integration",
-    "reports",
-  ];
-  const success = Object.fromEntries(names.map((name) => [name, { result: "success" }]));
-  checkNeeds(success);
-  for (const name of names) {
-    for (const result of ["failure", "skipped", "cancelled", "pending", undefined]) {
-      assert.throws(() => checkNeeds({ ...success, [name]: { result } }));
+test("validate enforces full and docs modes and rejects every unexpected job state", () => {
+  const full = ["prerequisites", "checks", "lint", "typecheck", "unit", "integration"];
+  for (const mode of ["full", "docs"]) {
+    const success = {
+      selection: { result: "success", outputs: { mode } },
+      documentation: { result: mode === "docs" ? "success" : "skipped" },
+      ...Object.fromEntries(
+        full.map((name) => [name, { result: mode === "full" ? "success" : "skipped" }]),
+      ),
+    };
+    assert.equal(checkNeeds(success, "pull_request"), mode);
+    for (const name of Object.keys(success)) {
+      for (const result of ["success", "failure", "skipped", "cancelled", "pending", undefined]) {
+        if (result === success[name].result) continue;
+        assert.throws(() =>
+          checkNeeds({ ...success, [name]: { ...success[name], result } }, "pull_request"),
+        );
+      }
+      const missing = { ...success };
+      delete missing[name];
+      assert.throws(() => checkNeeds(missing, "pull_request"));
     }
-    const missing = { ...success };
-    delete missing[name];
-    assert.throws(() => checkNeeds(missing));
+    assert.throws(() =>
+      checkNeeds({ ...success, unexpected: { result: "success" } }, "pull_request"),
+    );
+    for (const invalid of [undefined, "", "unknown"])
+      assert.throws(() =>
+        checkNeeds(
+          { ...success, selection: { result: "success", outputs: { mode: invalid } } },
+          "pull_request",
+        ),
+      );
+    for (const event of ["push", "workflow_dispatch", undefined]) {
+      if (mode === "docs") assert.throws(() => checkNeeds(success, event));
+      else assert.equal(checkNeeds(success, event), "full");
+    }
   }
 });
 
@@ -285,7 +301,7 @@ test("bounded group plan includes every suite shard exactly once", () => {
     .flatMap((group) => group.map(([name, shard]) => `${name}-${shard}`))
     .sort();
   assert.deepEqual(observed, expected);
-  assert.equal(Object.keys(groups).length, 14);
+  assert.equal(Object.keys(groups).length, 9);
 });
 
 test("complete application discovery rejects omitted and cross-suite duplicate files", () => {

@@ -25,11 +25,44 @@ env:
   MIGRATION_DEPLOYMENT_CONTEXT: test
 
 jobs:
-  quality:
+  selection:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 5
+    outputs:
+      mode: ${{ steps.classify.outputs.mode }}
+    steps:
+      # Read objects from the candidate merge, execute only the classifier from base.
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Classify with trusted base code (bootstrap defaults to full)
+        id: classify
+        env:
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          if [ "$GITHUB_EVENT_NAME" != "pull_request" ]; then
+            echo "mode=full" >> "$GITHUB_OUTPUT"
+          elif git show "$PR_BASE_SHA:scripts/ci/classify.mjs" > "$RUNNER_TEMP/trusted-classify.mjs"; then
+            node "$RUNNER_TEMP/trusted-classify.mjs"
+          else
+            echo "Base classifier unavailable; requiring full CI"
+            echo "mode=full" >> "$GITHUB_OUTPUT"
+          fi
+
+  documentation:
+    needs: selection
+    if: ${{ needs.selection.outputs.mode == 'docs' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
       - uses: pnpm/action-setup@v4
         with:
           version: 11.24.0
@@ -37,18 +70,16 @@ jobs:
         with:
           node-version: 22
           cache: pnpm
-      - name: Install dependencies
+      - name: Install frozen formatting dependencies
         run: pnpm install --frozen-lockfile
-      - name: Verify CI failure and coverage checks
-        run: node --test scripts/ci/verification.test.mjs
-      - name: Audit dependencies
-        run: pnpm audit --audit-level moderate
-      - name: Check formatting
-        run: pnpm format:check
-      - name: Check database schema
-        run: pnpm db:check
+      - name: Recheck exact documentation diff, whitespace and formatting
+        run: node scripts/ci/classify.mjs --verify-docs --format
+      - name: Verify classifier, gate, coverage and artifact failure checks
+        run: node --test scripts/ci/*.test.mjs
 
   prerequisites:
+    needs: selection
+    if: ${{ needs.selection.outputs.mode == 'full' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -75,8 +106,9 @@ jobs:
           retention-days: 1
           if-no-files-found: error
 
-  build:
-    needs: prerequisites
+  checks:
+    needs: [selection, prerequisites]
+    if: ${{ needs.selection.outputs.mode == 'full' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -98,9 +130,27 @@ jobs:
         run: node scripts/ci/build-artifact.mjs restore "$RUNNER_TEMP/ci-build"
       - name: Build
         run: pnpm build
+      - name: Verify CI failure and coverage checks
+        run: node --test scripts/ci/*.test.mjs
+      - name: Audit dependencies
+        run: pnpm audit --audit-level moderate
+      - name: Check formatting
+        run: pnpm format:check
+      - name: Check database schema
+        run: pnpm db:check
+      - name: Run original supporting unit selections
+        run: node scripts/ci/tests.mjs run supporting "$RUNNER_TEMP/ci-reports"
+      - uses: actions/upload-artifact@v4
+        if: ${{ always() }}
+        with:
+          name: tests-supporting-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/ci-reports
+          retention-days: 7
+          if-no-files-found: error
 
   lint:
-    needs: prerequisites
+    if: ${{ needs.selection.outputs.mode == 'full' }}
+    needs: [selection, prerequisites]
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -124,7 +174,8 @@ jobs:
         run: pnpm lint
 
   typecheck:
-    needs: prerequisites
+    if: ${{ needs.selection.outputs.mode == 'full' }}
+    needs: [selection, prerequisites]
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -148,15 +199,16 @@ jobs:
         run: pnpm typecheck
 
   unit:
+    if: ${{ needs.selection.outputs.mode == 'full' }}
     name: unit (${{ matrix.group }})
-    needs: prerequisites
+    needs: [selection, prerequisites]
     runs-on: ubuntu-latest
     timeout-minutes: 10
     strategy:
       fail-fast: false
-      max-parallel: 4
+      max-parallel: 3
       matrix:
-        group: [web-1, web-2, engine-1, engine-2, api-1, api-2, frontends, libraries]
+        group: [web-1, web-2, backend]
     steps:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4
@@ -187,8 +239,9 @@ jobs:
           if-no-files-found: error
 
   integration:
+    if: ${{ needs.selection.outputs.mode == 'full' }}
     name: integration (${{ matrix.group }})
-    needs: prerequisites
+    needs: [selection, prerequisites]
     runs-on: ubuntu-latest
     timeout-minutes: 10
     strategy:
@@ -200,8 +253,7 @@ jobs:
           - api-integration-1
           - api-integration-2
           - engine-integration
-          - worker-integration
-          - qualification-integration
+          - lifecycle-integration
     # Every matrix child owns both services; factories create disposable databases.
     services:
       postgres:
@@ -255,9 +307,10 @@ jobs:
           retention-days: 7
           if-no-files-found: error
 
-  reports:
+  validate:
+    name: validate
     if: ${{ always() }}
-    needs: [unit, integration]
+    needs: [selection, documentation, prerequisites, checks, lint, typecheck, unit, integration]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -265,33 +318,24 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
+      - name: Require every mode-specific mandatory job and matrix
+        env:
+          CI_NEEDS: ${{ toJSON(needs) }}
+        run: node scripts/ci/tests.mjs gate
       - uses: actions/download-artifact@v4
+        if: ${{ success() && needs.selection.outputs.mode == 'full' }}
         with:
           pattern: tests-*-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/ci-reports
           # Separate directories prevent duplicate filenames from overwriting evidence.
           merge-multiple: false
       - name: Verify every shard, file manifest, assertion and baseline count
+        if: ${{ success() && needs.selection.outputs.mode == 'full' }}
         run: node scripts/ci/tests.mjs aggregate "$RUNNER_TEMP/ci-reports"
       - uses: actions/upload-artifact@v4
+        if: ${{ success() && needs.selection.outputs.mode == 'full' }}
         with:
           name: verified-coverage-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/ci-reports/summary.json
           retention-days: 7
           if-no-files-found: error
-
-  validate:
-    name: validate
-    if: ${{ always() }}
-    needs: [quality, prerequisites, build, lint, typecheck, unit, integration, reports]
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-      - name: Require success from every mandatory job and matrix
-        env:
-          CI_NEEDS: ${{ toJSON(needs) }}
-        run: node scripts/ci/tests.mjs gate

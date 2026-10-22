@@ -42,18 +42,24 @@ export const suites = {
 export const groups = {
   "web-1": [["web", 1]],
   "web-2": [["web", 2]],
-  "engine-1": [["engine", 1]],
-  "engine-2": [["engine", 2]],
-  "api-1": [["api", 1]],
-  "api-2": [["api", 2]],
-  frontends: [
-    ["admin", 1],
-    ["marketing", 1],
-    ["support", 1],
+  backend: [
+    ["engine", 1],
+    ["engine", 2],
+    ["api", 1],
+    ["api", 2],
   ],
-  libraries: ["boundaries", "config", "shared", "database", "contracts", "providers", "worker"].map(
-    (name) => [name, 1],
-  ),
+  supporting: [
+    "admin",
+    "marketing",
+    "support",
+    "boundaries",
+    "config",
+    "shared",
+    "database",
+    "contracts",
+    "providers",
+    "worker",
+  ].map((name) => [name, 1]),
   "database-integration": [["database-integration", 1]],
   "api-integration-1": [["api-integration", 1]],
   "api-integration-2": [["api-integration", 2]],
@@ -61,8 +67,10 @@ export const groups = {
     ["engine-integration", 1],
     ["news-recovery-integration", 1],
   ],
-  "worker-integration": [["worker-integration", 1]],
-  "qualification-integration": [["qualification-integration", 1]],
+  "lifecycle-integration": [
+    ["worker-integration", 1],
+    ["qualification-integration", 1],
+  ],
 };
 
 const readJson = (path) => JSON.parse(readFileSync(path, "utf8"));
@@ -310,20 +318,25 @@ export function aggregate(directory, expectedIdentity = identity(), publish = tr
   return result;
 }
 
-export function checkNeeds(needs) {
-  const expected = [
-    "quality",
-    "prerequisites",
-    "build",
-    "lint",
-    "typecheck",
-    "unit",
-    "integration",
-    "reports",
-  ];
-  assert.deepEqual(Object.keys(needs).sort(), expected.sort(), "Missing mandatory dependency");
-  for (const [name, job] of Object.entries(needs))
-    assert.equal(job.result, "success", `Mandatory job ${name}: ${job.result}`);
+export function checkNeeds(needs, eventName = process.env.GITHUB_EVENT_NAME) {
+  const full = ["prerequisites", "checks", "lint", "typecheck", "unit", "integration"];
+  assert.deepEqual(
+    Object.keys(needs).sort(),
+    ["selection", "documentation", ...full].sort(),
+    "Missing mandatory dependency",
+  );
+  assert.equal(needs.selection.result, "success", "Classifier must succeed");
+  const mode = needs.selection.outputs?.mode;
+  assert.ok(mode === "full" || mode === "docs", "Invalid classifier mode");
+  if (eventName !== "pull_request") assert.equal(mode, "full", "Non-PR events require full CI");
+  assert.equal(needs.documentation.result, mode === "docs" ? "success" : "skipped");
+  for (const name of full)
+    assert.equal(
+      needs[name].result,
+      mode === "full" ? "success" : "skipped",
+      `Mandatory job ${name}`,
+    );
+  return mode;
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {

@@ -3,6 +3,7 @@ import { ArrowLeft, ArrowUpRight, Database, RefreshCw } from "lucide-react";
 import { Link, useParams, useSearchParams } from "react-router-dom";
 import { Badge } from "@propfirm/ui/components/badge";
 import { Button } from "@propfirm/ui/components/button";
+import { EvidenceChart, evidencePoint } from "../components/insights-chart";
 import { ResourcePanel } from "../components/ui";
 import { useResource } from "../hooks/use-resource";
 import {
@@ -24,20 +25,24 @@ type DailyRow = AdminAnalytics["series"]["daily"][number];
 interface DailySeriesMapping {
   readonly label: string;
   readonly read: (row: DailyRow) => string;
+  readonly chartRead: (row: DailyRow) => string;
 }
 
 const dailySeriesMappings: Readonly<Record<string, DailySeriesMapping>> = {
   gross_settled_sales: {
     label: "Settled sales",
     read: (row) => `USD ${row.grossSettledSales}`,
+    chartRead: (row) => row.grossSettledSales,
   },
   net_closed_pnl: {
     label: "Closed net P&L",
     read: (row) => `USD ${row.netClosedPnl}`,
+    chartRead: (row) => row.netClosedPnl,
   },
   breaches: {
     label: "Risk breaches",
     read: (row) => row.riskBreaches,
+    chartRead: (row) => row.riskBreaches,
   },
 };
 
@@ -116,7 +121,7 @@ export function AnalyticsMetricRoute() {
           <>
             <section
               aria-labelledby="analytics-metric-title"
-              className="overflow-hidden rounded-lg border border-border bg-card"
+              className="overflow-hidden rounded-2xl border border-border bg-card"
             >
               <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border bg-background-secondary px-5 py-3">
                 <p className="text-xs font-semibold text-foreground-secondary">
@@ -149,7 +154,7 @@ export function AnalyticsMetricRoute() {
                     <p className="text-xs font-semibold uppercase tracking-[0.12em] text-muted-foreground">
                       Exact server value
                     </p>
-                    <p className="mt-2 font-mono text-3xl font-semibold tracking-tight tabular-nums sm:text-4xl">
+                    <p className="admin-break mt-2 font-mono text-4xl font-semibold tracking-tight tabular-nums sm:text-5xl">
                       {metricDisplayValue(metric)}
                     </p>
                     <p className="mt-2 font-mono text-xs text-muted-foreground">
@@ -186,7 +191,7 @@ export function AnalyticsMetricRoute() {
             <div className="grid gap-4 xl:grid-cols-2">
               <section
                 aria-labelledby="metric-definition-heading"
-                className="rounded-lg border border-border bg-card p-5"
+                className="rounded-2xl border border-border bg-card p-5"
               >
                 <h2 id="metric-definition-heading" className="text-lg font-semibold">
                   Authoritative definition
@@ -213,7 +218,7 @@ export function AnalyticsMetricRoute() {
 
               <section
                 aria-labelledby="metric-mapping-heading"
-                className="rounded-lg border border-border bg-card p-5"
+                className="rounded-2xl border border-border bg-card p-5"
               >
                 <div className="flex flex-wrap items-center justify-between gap-3">
                   <h2 id="metric-mapping-heading" className="text-lg font-semibold">
@@ -269,8 +274,18 @@ export function AnalyticsMetricRoute() {
                     window.
                   </p>
                 </div>
+                <EvidenceChart
+                  title={`${dailySeries.label} · daily`}
+                  description={`Recorded ${dailySeries.label.toLowerCase()} by UTC day for this exact window.`}
+                  data={resource.data.series.daily.flatMap((row) => {
+                    const point = evidencePoint(row.date, dailySeries.chartRead(row));
+                    return point ? [point] : [];
+                  })}
+                  unit={metric.unit === "USD" ? "USD" : "Count"}
+                  area={metric.unit === "USD"}
+                />
                 <div
-                  className="max-h-96 overflow-auto rounded-lg border border-border bg-card"
+                  className="max-h-96 overflow-auto rounded-2xl border border-border bg-card"
                   role="region"
                   aria-label={`Daily ${dailySeries.label.toLowerCase()} evidence`}
                   tabIndex={0}
@@ -313,7 +328,7 @@ export function AnalyticsMetricRoute() {
                     The authoritative symbol breakdown returned with this analytics snapshot.
                   </p>
                 </div>
-                <div className="overflow-x-auto rounded-lg border border-border bg-card">
+                <div className="overflow-x-auto rounded-2xl border border-border bg-card">
                   <table className="w-full min-w-[35rem] border-collapse text-left text-sm">
                     <thead className="bg-background-secondary text-xs text-muted-foreground">
                       <tr>
@@ -367,7 +382,7 @@ export function AnalyticsMetricRoute() {
                     Move between measures without losing the current UTC window.
                   </p>
                 </div>
-                <div className="divide-y divide-border overflow-hidden rounded-lg border border-border bg-card">
+                <div className="divide-y divide-border overflow-hidden rounded-2xl border border-border bg-card">
                   {related.map((candidate) => (
                     <Link
                       key={candidate.id}
@@ -390,7 +405,7 @@ export function AnalyticsMetricRoute() {
             ) : null}
           </>
         ) : resource.data !== null ? (
-          <section className="rounded-lg border border-border bg-card p-6">
+          <section className="rounded-2xl border border-border bg-card p-6">
             <p className="text-sm font-medium text-foreground-secondary">Analytics metric</p>
             <h1 className="mt-1 text-2xl font-semibold tracking-tight">Metric not found</h1>
             <p className="mt-2 max-w-2xl text-sm text-muted-foreground">

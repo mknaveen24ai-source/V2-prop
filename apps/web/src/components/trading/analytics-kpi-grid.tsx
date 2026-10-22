@@ -69,14 +69,18 @@ export function AnalyticsKpiGrid({
     <section aria-label="Performance metrics" className="min-w-0">
       <div className="grid min-w-0 grid-cols-1 gap-3 min-[360px]:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-6">
         {cards.map((card) => (
-          <Card key={card.label} aria-label={card.label} className="min-w-0 gap-3 py-4">
+          <Card
+            key={card.label}
+            aria-label={card.label}
+            className={`workspace-kpi min-w-0 gap-3 py-5 ${card.label === "Net PnL" ? "workspace-feature-card" : ""}`}
+          >
             <CardHeader className="px-4">
               <CardTitle asChild>
                 <h2>{card.label}</h2>
               </CardTitle>
             </CardHeader>
             <CardContent className="flex min-w-0 flex-col gap-2 px-4">
-              <p className="numeric overflow-wrap-anywhere text-xl font-semibold tracking-tight">
+              <p className="numeric overflow-wrap-anywhere text-2xl font-semibold tracking-[-0.04em]">
                 {card.value}
               </p>
               <p className="overflow-wrap-anywhere text-caption text-muted-foreground">

@@ -1,0 +1,15 @@
+{
+  "name": "pipzora-playwright-cli-tooling",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Isolated pinned browser tooling; outside the pnpm application workspace",
+  "engines": {
+    "node": ">=18"
+  },
+  "scripts": {
+    "cli": "NO_UPDATE_NOTIFIER=1 playwright-cli"
+  },
+  "dependencies": {
+    "@playwright/cli": "0.1.22"
+  }
+}

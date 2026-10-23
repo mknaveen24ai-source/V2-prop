@@ -13,13 +13,44 @@ import {
 export interface ApplyMigrationsOptions<Schema extends Record<string, unknown>> {
   readonly database: NodePgDatabase<Schema>;
   readonly migrationsFolder: string;
+  /** DB-03: how long to wait for a concurrent runner's lock before refusing to run. */
+  readonly lockTimeoutMilliseconds?: number;
+}
+
+const DEFAULT_LOCK_TIMEOUT_MILLISECONDS = 120_000;
+const LOCK_POLL_MILLISECONDS = 500;
+
+/**
+ * DB-03: migrations run only while this transaction holds the migration advisory lock. A
+ * concurrent runner (another deploy's `migrate` job) is waited for a bounded time, then the run
+ * is refused with MIGRATION_LOCK_UNAVAILABLE before any statement touches the schema.
+ */
+async function acquireMigrationLock(
+  transaction: Pick<NodePgDatabase<Record<string, unknown>>, "execute">,
+  timeoutMilliseconds: number,
+): Promise<void> {
+  const deadline = Date.now() + timeoutMilliseconds;
+  for (;;) {
+    const result = await transaction.execute(
+      sql`SELECT pg_try_advisory_xact_lock(${MIGRATION_LOCK}) AS locked`,
+    );
+    if (result.rows[0]?.["locked"] === true) return;
+    const remaining = deadline - Date.now();
+    if (remaining <= 0) throw new Error("MIGRATION_LOCK_UNAVAILABLE");
+    await new Promise((resolve) =>
+      setTimeout(resolve, Math.min(LOCK_POLL_MILLISECONDS, remaining)),
+    );
+  }
 }
 
 export async function applyMigrations<Schema extends Record<string, unknown>>(
   options: ApplyMigrationsOptions<Schema>,
 ): Promise<void> {
   await options.database.transaction(async (transaction) => {
-    await transaction.execute(sql`SELECT pg_advisory_xact_lock(${MIGRATION_LOCK})`);
+    await acquireMigrationLock(
+      transaction,
+      options.lockTimeoutMilliseconds ?? DEFAULT_LOCK_TIMEOUT_MILLISECONDS,
+    );
     if (await hasCompatibilityLineage(transaction)) {
       await verifyCompatibilityMigrations(transaction, options.migrationsFolder);
       return;

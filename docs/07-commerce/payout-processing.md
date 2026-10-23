@@ -49,7 +49,30 @@ The request snapshots policy/tier/profit/cycle/destination and replay fingerprin
 
 Transitions use expected versions and reason/status/review/outbox records. [Admin routes](../../apps/api/src/modules/payouts/presentation/payout-api.controller.ts) require `PAYOUTS_MANAGE` and CSRF; MARK_PROCESSING additionally requires SUPER_ADMIN and `PAYOUT_PROVIDER_SEND` reauthentication, while paid recording requires SUPER_ADMIN and `PAYOUT_MARK_PAID` reauthentication.
 
-**Separation of duties (P-01, founder decision D-23):** the Admin accounts that review (START_REVIEW), approve (APPROVE) and pay (MARK_PROCESSING and paid recording) one payout must be different. All Admin accounts keep the same permissions, and there is no dual-approval threshold. The service returns `PAYOUT_SEPARATION_OF_DUTIES_PERMISSION_DENIED` (403). [Migration 0050](../../packages/database/src/migrations/0050_payout_separation_of_duties.sql) enforces the same rule in PostgreSQL for Universal and competition-prize payouts, whichever SQL path writes them. `payout_status_events` is append-only.
+**Separation of duties (P-01, founder decision D-23):** the Admin accounts that review (START_REVIEW), approve (APPROVE) and pay (MARK_PROCESSING and paid recording) one payout must be different. All Admin accounts keep the same permissions, and there is no dual-approval threshold. The service returns `PAYOUT_SEPARATION_OF_DUTIES_PERMISSION_DENIED` (403). [Migration 0050](../../packages/database/src/migrations/0050_payout_separation_of_duties.sql) enforces the same rule in PostgreSQL for Universal and competition-prize payouts, whichever SQL path writes them. `payout_status_events` is append-only (UPDATE and DELETE raise `PAYOUT_STATUS_EVENTS_IMMUTABLE`): the events are the duty evidence, so editing an actor would bypass the rule. Corrections and retention work append, never edit.
+
+Before applying migration 0050 to a database that already has payouts in flight (for example a restored pre-0050 backup), list the payouts that it would stop from being approved or paid: reviewer equal to approver, approver or reviewer equal to the processor/payer, or a duty event without an admin account.
+
+```sql
+SELECT p.id, p.status
+  FROM payout_requests p
+ WHERE p.status IN ('UNDER_REVIEW', 'APPROVED', 'PROCESSING')
+   AND (EXISTS (SELECT 1 FROM payout_status_events e
+                 WHERE e.payout_id = p.id
+                   AND e.to_status IN ('UNDER_REVIEW', 'APPROVED', 'PROCESSING', 'PAID')
+                   AND (e.actor_type <> 'ADMIN' OR e.actor_id IS NULL
+                        OR NOT EXISTS (SELECT 1 FROM admin_identities a WHERE a.id = e.actor_id)))
+        OR EXISTS (SELECT 1 FROM payout_status_events r
+                     JOIN payout_status_events d ON d.payout_id = r.payout_id AND d.actor_id = r.actor_id
+                    WHERE r.payout_id = p.id AND r.to_status = 'UNDER_REVIEW'
+                      AND d.to_status IN ('APPROVED', 'PROCESSING', 'PAID'))
+        OR EXISTS (SELECT 1 FROM payout_status_events a
+                     JOIN payout_status_events d ON d.payout_id = a.payout_id AND d.actor_id = a.actor_id
+                    WHERE a.payout_id = p.id AND a.to_status = 'APPROVED'
+                      AND d.to_status IN ('PROCESSING', 'PAID')));
+```
+
+A listed payout can still be rejected or cancelled (those states are not duty checks); the trader then requests again and three different Admin accounts handle the new request.
 
 Generic domain helpers also model reduced approvals and `REJECT_FORFEIT`. **The current Universal service does not expose those choices:** its approval is exact and rejection keeps profit. Do not document every helper or historical schema option as a reachable Universal Admin action.
 

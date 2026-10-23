@@ -210,7 +210,7 @@ const apiEnvironmentSchema = infrastructureEnvironmentSchema
     CORS_ALLOWED_ORIGINS: z
       .string()
       .default("http://localhost:3000,http://localhost:3001,http://localhost:3002"),
-    TRUSTED_PROXY_HOPS: z.coerce.number().int().min(0).max(8).default(0),
+    TRUSTED_PROXY_HOPS: z.coerce.number().int().min(0).max(8).optional(),
     BROKER_TIME_ZONE: z.string().trim().min(1).optional(),
     TRADER_JWT_SECRET: z.string().default(localTraderSecret),
     ADMIN_JWT_SECRET: z.string().default(localAdminSecret),
@@ -385,6 +385,20 @@ const apiEnvironmentSchema = infrastructureEnvironmentSchema
         code: "custom",
         path: ["COOKIE_SECURE"],
         message: "Production authentication cookies must be Secure",
+      });
+    }
+    // Per-IP rate limits key on request.ip; behind Caddy without trust proxy every client would
+    // share the proxy's address and one bucket. Deployments must state the hop count (0 = none).
+    if (
+      value.APP_ENV !== "local" &&
+      value.APP_ENV !== "test" &&
+      value.TRUSTED_PROXY_HOPS === undefined
+    ) {
+      context.addIssue({
+        code: "custom",
+        path: ["TRUSTED_PROXY_HOPS"],
+        message:
+          "Set TRUSTED_PROXY_HOPS outside local/test (the number of proxies in front of the API, 0 for none)",
       });
     }
     if (
@@ -1089,7 +1103,7 @@ export function loadApiConfig(environment?: RawEnvironment): ApiConfig {
     ...infrastructureConfig(parsed, parsed.API_DATABASE_POOL_MAX),
     serviceName: "api",
     port: parsed.PORT ?? parsed.API_PORT,
-    trustedProxyHops: parsed.TRUSTED_PROXY_HOPS,
+    trustedProxyHops: parsed.TRUSTED_PROXY_HOPS ?? 0,
     brokerTimeZone: parsed.BROKER_TIME_ZONE ?? "UTC",
     corsAllowedOrigins: Object.freeze(
       parsed.CORS_ALLOWED_ORIGINS.split(",")

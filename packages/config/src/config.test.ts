@@ -50,6 +50,7 @@ const PRODUCTION_ENVIRONMENT = {
   SUPPORT_APP_ORIGIN: "https://support.example.test",
   CORS_ALLOWED_ORIGINS:
     "https://trader.example.test,https://admin.example.test,https://support.example.test",
+  TRUSTED_PROXY_HOPS: "1",
 } satisfies RawEnvironment;
 
 const DATABASE_TOOLING_ENVIRONMENT = {
@@ -484,6 +485,18 @@ describe("typed runtime configuration", () => {
         ADMIN_TOTP_ENCRYPTION_KEY: localAuth.admin.totpEncryptionKey,
       }),
     ).toThrow("Invalid api configuration: authentication");
+  });
+
+  it("requires an explicit trusted proxy hop count outside local/test", () => {
+    expect(loadApiConfig(BASE_ENVIRONMENT).trustedProxyHops).toBe(0);
+    expect(loadApiConfig({ ...BASE_ENVIRONMENT, APP_ENV: "test" }).trustedProxyHops).toBe(0);
+    const withoutHops = { ...PRODUCTION_ENVIRONMENT, TRUSTED_PROXY_HOPS: undefined };
+    for (const appEnv of ["staging", "production"])
+      expect(() => loadApiConfig({ ...withoutHops, APP_ENV: appEnv })).toThrow(
+        "TRUSTED_PROXY_HOPS",
+      );
+    expect(loadApiConfig({ ...withoutHops, TRUSTED_PROXY_HOPS: "0" }).trustedProxyHops).toBe(0);
+    expect(loadApiConfig(PRODUCTION_ENVIRONMENT).trustedProxyHops).toBe(1);
   });
 
   it("accepts a production configuration with distinct strong encoded keys and Secure cookies", () => {

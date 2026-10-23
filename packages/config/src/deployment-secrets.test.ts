@@ -28,6 +28,7 @@ const DEPLOYED_ENVIRONMENT = {
   ENGINE_INTERNAL_URL: "https://engine.internal.example",
   API_INTERNAL_URL: "https://api.internal.example/api/v1",
   ENGINE_INSTANCE_ID: "engine-deployed-1",
+  TRUSTED_PROXY_HOPS: "1",
   MARKET_DATA_PROVIDER: "biquote",
   BIQUOTE_BASE_URL: "https://biquote.example.test",
   PAYMENT_PROVIDER: "plisio",

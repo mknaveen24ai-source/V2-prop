@@ -1,7 +1,8 @@
 // Runs one k6 script against the disposable stack with the resource monitor attached.
 //   SEED_PASSWORD=… node perf/run.mjs api-load.js PROFILE=load [KEY=value …]
 // Writes perf/results/<script>-<label>.summary.json and .monitor.ndjson (git-ignored).
-import { spawnSync } from "node:child_process";
+import { spawn } from "node:child_process";
+import { once } from "node:events";
 import { mkdirSync, readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -24,7 +25,8 @@ const environment = {
   API_URL: stack.urls.api.replace(/\/api\/v1\/?$/, ""),
   ORIGIN: stack.origins.trader,
   ENGINE_URL: stack.urls.engine,
-  WS_URL: stack.urls.caddyTrader.replace(/^http/, "ws"),
+  // Caddy routes by Host, so connect to the trader host name like a browser does.
+  WS_URL: stack.origins.trader.replace(/^http/, "ws"),
   CLOCK_OFFSET_MS: String(stack.clockOffsetMs),
   ...extra,
 };
@@ -43,13 +45,18 @@ const stop = startMonitor({
   redisContainer: "pf-sec-redis",
 });
 const started = Date.now();
-const k6 = spawnSync(
+// Asynchronous so the monitor keeps sampling while k6 runs.
+const k6 = spawn(
   "docker",
   [
     "run",
     "--rm",
     "--network",
     "host",
+    ...Object.values(stack.origins).flatMap((origin) => [
+      "--add-host",
+      `${new URL(origin).hostname}:127.0.0.1`,
+    ]),
     "--ulimit",
     "nofile=65536:65536",
     "-v",
@@ -64,8 +71,9 @@ const k6 = spawnSync(
   ],
   { stdio: "inherit", env: { ...process.env, ...secretEnvironment } },
 );
+const [status] = await once(k6, "exit");
 stop();
 console.log(
-  `${base}: exit ${k6.status} after ${Math.round((Date.now() - started) / 1000)} s → perf/results/${base}.*`,
+  `${base}: exit ${status} after ${Math.round((Date.now() - started) / 1000)} s → perf/results/${base}.*`,
 );
-process.exitCode = k6.status ?? 1;
+process.exitCode = status ?? 1;

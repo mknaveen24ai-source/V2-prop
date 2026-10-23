@@ -260,6 +260,15 @@ export async function seedVariants(db: Db): Promise<Record<string, number>> {
         [randomUUID(), funded, accountId],
       );
       await client.query("UPDATE trading_accounts SET purpose='FUNDED' WHERE id=$1", [accountId]);
+      // Funded accounts carry the static 2 % drawdown real activation writes; the Engine
+      // quarantines a FUNDED account still holding its challenge drawdown.
+      await client.query(
+        `UPDATE drawdown_states d SET drawdown_type='STATIC',highest_balance=NULL,
+                reference_balance=t.starting_balance,current_floor=t.starting_balance*0.98,
+                rule_percent=2,updated_at=public.pipzora_risk_now(),version=d.version+1
+           FROM trading_accounts t WHERE t.id=d.trading_account_id AND t.id=$1`,
+        [accountId],
+      );
       await client.query("UPDATE weekly_subscriptions SET funded_account_id=$2 WHERE id=$1", [
         source.id,
         funded,

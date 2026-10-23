@@ -95,7 +95,7 @@ CMD ["node", "dist/migrations/cli.js"]
 # DV-05: the released Caddy 2.11.7 binary is built with Go 1.26.8 and golang.org/x/net 0.59.0
 # (HIGH: HTTP/2 SETTINGS and Range-header DoS, TLS ECH DoS, x509 intermediates). Rebuild the same
 # Caddy version with the patched toolchain until a Caddy release ships them; drop this stage then.
-FROM golang:1.26.10-alpine3.24@sha256:27f2d3b83cfc5803c8078f8e730af0f7c431bf067afaec8f60a36fb763187cba AS caddy-build
+FROM golang:1.27.2-alpine3.24@sha256:f92b6ef800e499660581efdabdf25d9d817a9d124eaf900924f0504e7e27e12d AS caddy-build
 ENV CGO_ENABLED=0 \
     GOFLAGS=-trimpath
 RUN go install github.com/caddyserver/xcaddy/cmd/xcaddy@v0.4.5 \

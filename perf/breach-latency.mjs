@@ -24,6 +24,27 @@ const psql = (sql) =>
     maxBuffer: 64 * 1024 * 1024,
   }).trim();
 
+// Orders need a published, verified EURUSD session schedule (admin-published in real use).
+// Insert a synthetic test-only one for the stack's current Monday–Friday week if none exists.
+psql(`WITH week AS (
+        SELECT date_trunc('week', pipzora_risk_now() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC' AS monday
+      ) INSERT INTO instrument_session_schedules(id,symbol,document,verified_at)
+      SELECT gen_random_uuid(),'EURUSD',jsonb_build_object(
+               'symbol','EURUSD','timeZone','UTC','authority','PERF HARNESS ONLY',
+               'reference','Synthetic fixture never operational','approvedBy','TEST_ONLY',
+               'verifiedAt',to_char(monday,'YYYY-MM-DD"T"HH24:MI:SS"Z"'),
+               'validFrom',to_char(monday,'YYYY-MM-DD"T"HH24:MI:SS"Z"'),
+               'validUntil',to_char(monday + interval '7 days','YYYY-MM-DD"T"HH24:MI:SS"Z"'),
+               'suspended',false,
+               'sessions',jsonb_build_array(jsonb_build_object(
+                 'opensAt',to_char(monday,'YYYY-MM-DD"T"HH24:MI:SS"Z"'),
+                 'closesAt',to_char(monday + interval '4 days 22 hours','YYYY-MM-DD"T"HH24:MI:SS"Z"'),
+                 'fridayClose',true))),
+             monday
+        FROM week
+       WHERE NOT EXISTS (SELECT 1 FROM instrument_session_schedules
+                          WHERE symbol='EURUSD' AND verified_at >= (SELECT monday FROM week))`);
+
 const BASE_BID = 1.08;
 async function tick(bid) {
   const response = await fetch(`${stack.urls.engine}/internal/v1/harness/ticks`, {
@@ -111,7 +132,8 @@ try {
         { orderType: "MARKET", side: "BUY", symbol: "EURUSD", requestedVolume: volume },
         { "idempotency-key": crypto.randomUUID() },
       );
-      if (order.status === 200 || order.status === 201) opened.push(account);
+      // Market orders are accepted (202) and filled asynchronously by the Engine.
+      if (order.status >= 200 && order.status < 300) opened.push(account);
       else {
         const code = `${order.status} ${order.json?.error?.code ?? order.json?.code ?? ""}`.trim();
         refused[code] = (refused[code] ?? 0) + 1;
@@ -126,6 +148,21 @@ if (opened.length === 0) {
   process.exitCode = 1;
   throw new Error("No positions opened; see refusal codes above");
 }
+
+// Wait for the fills before moving the price.
+const placed = opened.map((account) => `'${account.id}'`).join(",");
+const fillDeadline = Date.now() + 120_000;
+let filled = 0;
+while (Date.now() < fillDeadline) {
+  await tick(BASE_BID);
+  filled = Number(
+    psql(`SELECT count(DISTINCT trading_account_id) FROM positions
+           WHERE status='OPEN' AND trading_account_id IN (${placed})`),
+  );
+  if (filled === opened.length) break;
+  await new Promise((resolve) => setTimeout(resolve, 1_000));
+}
+console.log(JSON.stringify({ filled }));
 
 // One adverse tick (~-102 bps, inside the Engine's 1000 bps jump limit).
 await tick(BASE_BID);

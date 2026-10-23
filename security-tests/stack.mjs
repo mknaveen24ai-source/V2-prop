@@ -66,8 +66,15 @@ function container(name, args) {
 }
 
 // Saturday 12:00 UTC of the current billing week when the payment window (Sat-Sun UTC) is closed.
+// SEC_CLOCK_AT (ISO instant) starts the stack clock elsewhere, e.g. late Sunday so a running Engine
+// carries the day authorities across midnight into Monday trading.
 function clockOffset() {
   const now = Date.now();
+  if (process.env.SEC_CLOCK_AT !== undefined) {
+    const at = Date.parse(process.env.SEC_CLOCK_AT);
+    if (!Number.isFinite(at)) throw new Error("SEC_CLOCK_AT must be an ISO instant");
+    return at - now;
+  }
   const day = new Date(now).getUTCDay();
   if (day === 6 || day === 0) return 0;
   const midnight = Date.UTC(
@@ -179,6 +186,21 @@ function startServices(state) {
       apiEnv(PORTS.apiPlisio, plisio),
       offset,
     ),
+    // Opt-in so the security suite keeps the environment it was validated against.
+    ...(process.env.SEC_WORKER === "true"
+      ? {
+          worker: startService(
+            "worker",
+            "apps/worker/dist/main.js",
+            {
+              ...common,
+              API_INTERNAL_URL: `http://127.0.0.1:${PORTS.api}/api/v1`,
+              AUTH_EMAIL_ENCRYPTION_KEY_BASE64: secrets.authEmail,
+            },
+            offset,
+          ),
+        }
+      : {}),
   };
 }
 

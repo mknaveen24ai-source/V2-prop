@@ -10,3 +10,6 @@ packages/database/src/migrations/meta
 
 # Preserve upstream shadcn Skill documentation verbatim.
 /.agents/skills/shadcn/**/*.md
+
+# Generated Storybook output; ignored by a nested .gitignore that Prettier does not read.
+/.agents/tools/devtools-001/storybook-static

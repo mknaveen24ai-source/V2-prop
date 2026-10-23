@@ -66,9 +66,7 @@ function Navigation({ onSelect }: { onSelect?: () => void }) {
     <nav aria-label="Admin navigation" className="workspace-navigation space-y-1">
       {items.map(({ label, path, icon: Icon }) => (
         <div key={path}>
-          {path === "/" ||
-          path === "/challenge-reviews" ||
-          path === "/system-health" ? (
+          {path === "/" || path === "/challenge-reviews" || path === "/system-health" ? (
             <p className="workspace-nav-label">
               {path === "/"
                 ? "Workspace"

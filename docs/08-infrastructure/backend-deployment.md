@@ -16,7 +16,7 @@ Package `build` outputs are in `dist`; backend package `start` commands run buil
 
 Database migration execution must specify matching `APP_ENV` and `MIGRATION_DEPLOYMENT_CONTEXT`, with `MIGRATION_MODE=apply` only in the approved target. Take a verified backup and review [migration history](../10-reference/changelog.md), especially old purchases and pending paid orders. This document does not authorize running migrations.
 
-An operator must select and verify the actual process supervisor. The repository does not establish a production systemd/PM2/Kubernetes unit set; do not invent commands for one. Start service dependencies, API, Engine and Worker with the approved environment, then prove readiness and durable recovery before opening trading.
+The supported production unit set (Phase 04, D-16) is [`docker-compose.prod.yml`](../../docker-compose.prod.yml) on a single VPS with managed PostgreSQL: images from the [`Dockerfile`](../../Dockerfile) (`api`, `engine`, `worker`, one-shot `migrate`, `edge` = Caddy with the static apps), configured from [`.env.example`](../../.env.example). The `migrate` job gates API, Engine and Worker ([migrations](migrations.md)). `deploy/rehearsal/clean-copy-proof.sh` rehearses the stack locally; nothing has been deployed. Prove readiness and durable recovery before opening trading.
 
 ## Routing and smoke evidence
 

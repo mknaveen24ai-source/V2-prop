@@ -10,7 +10,7 @@ API, Engine and Worker require persistent Node processes and PostgreSQL/private 
 
 ## Repository definitions
 
-[Compose](../../docker-compose.yml) defines only local `postgres:17-alpine` and `redis:7-alpine` containers, loopback ports and persistent volumes. [CI](../../.github/workflows/ci.yml) independently specifies the same images. Production database/Redis versions are unverified. Compose is not a full production app orchestration stack.
+[Compose](../../docker-compose.yml) defines only local `postgres:17-alpine` and `redis:7-alpine` containers, loopback ports and persistent volumes. [CI](../../.github/workflows/ci.yml) independently specifies the same images. The production stack is [`docker-compose.prod.yml`](../../docker-compose.prod.yml) (Phase 04: digest-pinned images, managed PostgreSQL via `DATABASE_URL`, Redis 7.4, Caddy edge); it has been rehearsed locally only, never deployed. [`security.yml`](../../.github/workflows/security.yml) scans secrets, code and images.
 
 [Deploy/Caddyfile](../../deploy/Caddyfile) routes each operational app host to API unchanged under `/api/*`; Trader additionally proxies `/realtime*` to Engine before SPA fallback. Required upstream/host/dist values are operator inputs. The protected [same-origin guide](../../deploy/SAME-ORIGIN-API.md) remains the operational reference and is unchanged.
 

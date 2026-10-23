@@ -16,6 +16,11 @@ trustPolicyExclude:
   - semver@6.3.1
   - undici-types@6.21.0
 blockExoticSubdeps: true
+# A failed download of a platform binary (an optional dependency, e.g. @esbuild/linux-x64) is
+# skipped silently and breaks the build later; retry transient registry errors longer first.
+fetchRetries: 5
+fetchRetryMintimeout: 10000
+fetchRetryMaxtimeout: 120000
 allowBuilds:
   "@scarf/scarf": false
   argon2: true

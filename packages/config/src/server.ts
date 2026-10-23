@@ -10,6 +10,7 @@ import {
 import { readRawEnvironment } from "./raw-environment.js";
 import {
   LOCAL_ONLY_SECRETS,
+  PUBLIC_MOCK_CALLBACK_SECRET,
   allowsLocalSecrets,
   decodeCanonicalBase64,
   deploymentSecretProblem,
@@ -82,8 +83,6 @@ const localTotpEncryptionKey = LOCAL_ONLY_SECRETS.ADMIN_TOTP_ENCRYPTION_KEY;
 const localAuthEmailEncryptionKey = LOCAL_ONLY_SECRETS.AUTH_EMAIL_ENCRYPTION_KEY_BASE64;
 const localInternalServiceSecret = LOCAL_ONLY_SECRETS.INTERNAL_SERVICE_AUTH_SECRET;
 const localEngineInternalUrl = "http://127.0.0.1:4100";
-/** Historical hard-coded mock callback secret (S-03); public, so always refused. */
-const PUBLIC_MOCK_CALLBACK_SECRET = "mock-plisio-secret";
 const localApiInternalUrl = "http://127.0.0.1:4000/api/v1";
 
 /** S-01: outside local/test, a well-formed key must also carry 256 bits of entropy. */

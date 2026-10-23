@@ -15,6 +15,9 @@ export const LOCAL_ONLY_SECRETS = Object.freeze({
   PAYOUT_DESTINATION_ENCRYPTION_KEY_BASE64: "bG9jYWwtb25seS1wYXlvdXQta2V5LXYyLTMyYnl0ZSE=",
 });
 
+/** The pre-S-03 hard-coded mock callback secret. It is public, so it is refused everywhere. */
+export const PUBLIC_MOCK_CALLBACK_SECRET = "mock-plisio-secret";
+
 const KNOWN_PLACEHOLDER_SECRETS: ReadonlySet<string> = new Set(Object.values(LOCAL_ONLY_SECRETS));
 const canonicalBase64 = /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/;
 const REQUIRED_ENTROPY_BITS = 256;

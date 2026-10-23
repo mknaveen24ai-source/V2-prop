@@ -2,6 +2,8 @@ import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect, test } from "vitest";
+import { PUBLIC_MOCK_CALLBACK_SECRET as refusedByConfig } from "../../packages/config/src/secrets.js";
+import { PUBLIC_MOCK_CALLBACK_SECRET as refusedByProvider } from "../../packages/providers/src/payments/mock/mock-payment-provider.js";
 
 const repositoryRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../");
 
@@ -38,4 +40,9 @@ test("no backend module reads process.env outside the config loaders", () => {
     /process\.env\b/.test(readFileSync(path.join(repositoryRoot, file), "utf8")),
   );
   expect(readers.sort()).toEqual(Object.keys(ALLOWED).sort());
+});
+
+// S-03: providers cannot import config, so each keeps a copy of the public mock secret.
+test("config and the mock provider refuse the same public mock callback secret", () => {
+  expect(refusedByProvider).toBe(refusedByConfig);
 });

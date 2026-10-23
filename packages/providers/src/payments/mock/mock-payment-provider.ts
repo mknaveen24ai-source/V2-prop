@@ -10,7 +10,10 @@ import {
 } from "../payment-provider.js";
 import { verifyPlisioCallback } from "../plisio/plisio-callback.js";
 
-/** The pre-S-03 hard-coded secret. It is public, so the mock refuses to use it. */
+/**
+ * The pre-S-03 hard-coded secret. It is public, so the mock refuses to use it. Same value as
+ * `@propfirm/config` (providers cannot depend on config); tests/boundaries pins the two.
+ */
 export const PUBLIC_MOCK_CALLBACK_SECRET = "mock-plisio-secret";
 
 export interface MockPaymentProviderOptions {

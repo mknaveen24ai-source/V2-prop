@@ -15,14 +15,14 @@ export const root = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 export const suites = {
   boundaries: { dir: ".", count: 5 },
   web: { dir: "apps/web", count: 541, shards: 2 },
-  engine: { dir: "apps/engine", count: 583, shards: 2 },
+  engine: { dir: "apps/engine", count: 584, shards: 2 },
   api: { dir: "apps/api", count: 602, shards: 2 },
   admin: { dir: "apps/admin", count: 134 },
   marketing: { dir: "apps/marketing", count: 67 },
   support: { dir: "apps/support", count: 44 },
   worker: { dir: "apps/worker", count: 26 },
   database: { dir: "packages/database", count: 124 },
-  config: { dir: "packages/config", count: 64 },
+  config: { dir: "packages/config", count: 65 },
   shared: { dir: "packages/shared", count: 82 },
   providers: { dir: "packages/providers", count: 69 },
   contracts: { dir: "packages/contracts", count: 21 },
@@ -315,7 +315,7 @@ export function aggregate(directory, expectedIdentity = identity(), publish = tr
     result[suite.integration ? "integration" : "units"] += count;
   }
   checkFileCoverage(inventories, discoverApplicationTests());
-  assert.equal(result.units, 2386);
+  assert.equal(result.units, 2388);
   assert.equal(result.integration, 1311);
   writeJson(resolve(directory, "summary.json"), result);
   const summary = `Verified ${result.units}/${result.units} units and ${result.integration}/${result.integration} integration tests. All shard files are present exactly once.\n\n${Object.entries(

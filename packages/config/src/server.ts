@@ -495,6 +495,7 @@ const engineEnvironmentSchema = infrastructureEnvironmentSchema
     EXECUTION_ADVERSE_SLIPPAGE_POINTS: positiveDecimalString.default("0"),
     EXECUTION_COMMISSION: positiveDecimalString.default("0"),
     MARKET_DATA_PROVIDER: z.enum(["mock", "biquote"]).optional(),
+    MARKET_DATA_HARNESS_INGEST: z.enum(["true", "false"]).default("false"),
     MARKET_DATA_SYMBOLS: z.string().default(defaultMarketDataSymbols),
     BIQUOTE_HUB_URL: urlSchema.default("https://biquote.io/hubs/tick"),
     BIQUOTE_BASE_URL: urlSchema.default("https://biquote.io"),
@@ -590,6 +591,17 @@ const engineEnvironmentSchema = infrastructureEnvironmentSchema
         code: "custom",
         path: ["MARKET_DATA_PROVIDER"],
         message: "Production cannot use the mock market-data provider",
+      });
+    }
+    if (
+      value.MARKET_DATA_HARNESS_INGEST === "true" &&
+      ((value.APP_ENV !== "local" && value.APP_ENV !== "test") ||
+        (value.MARKET_DATA_PROVIDER ?? "mock") !== "mock")
+    ) {
+      context.addIssue({
+        code: "custom",
+        path: ["MARKET_DATA_HARNESS_INGEST"],
+        message: "Harness tick ingest is only available locally or in test with the mock provider",
       });
     }
     const configuredSymbols = value.MARKET_DATA_SYMBOLS.split(",").map((symbol) => symbol.trim());
@@ -804,6 +816,8 @@ export interface EngineConfig extends RuntimeConfig, InfrastructureConfig {
   }>;
   readonly marketData: Readonly<{
     provider: "mock" | "biquote";
+    /** Test-only internal tick ingest; config refuses it outside local/test or without mock. */
+    harnessIngest: boolean;
     symbols: readonly string[];
     staleAfterMillisecondsByAssetClass: Readonly<{
       FOREX: number;
@@ -1011,6 +1025,7 @@ export function loadEngineConfig(environment?: RawEnvironment): EngineConfig {
     }),
     marketData: Object.freeze({
       provider: parsed.MARKET_DATA_PROVIDER ?? "mock",
+      harnessIngest: parsed.MARKET_DATA_HARNESS_INGEST === "true",
       symbols: Object.freeze(parsed.MARKET_DATA_SYMBOLS.split(",").map((symbol) => symbol.trim())),
       staleAfterMillisecondsByAssetClass: Object.freeze({
         FOREX: parsed.MARKET_DATA_STALE_FOREX_MS,

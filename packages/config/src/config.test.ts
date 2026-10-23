@@ -301,6 +301,32 @@ describe("typed runtime configuration", () => {
     ).toThrow("Invalid engine configuration: BROKER_TIME_ZONE");
   });
 
+  it("allows harness tick ingest only locally or in test with the mock provider", () => {
+    expect(loadEngineConfig(BASE_ENVIRONMENT).marketData.harnessIngest).toBe(false);
+    expect(
+      loadEngineConfig({ ...BASE_ENVIRONMENT, MARKET_DATA_HARNESS_INGEST: "true" }).marketData
+        .harnessIngest,
+    ).toBe(true);
+    expect(() =>
+      loadEngineConfig({
+        ...BASE_ENVIRONMENT,
+        MARKET_DATA_HARNESS_INGEST: "true",
+        MARKET_DATA_PROVIDER: "biquote",
+      }),
+    ).toThrow("MARKET_DATA_HARNESS_INGEST");
+    expect(() =>
+      loadEngineConfig({ ...PRODUCTION_ENVIRONMENT, MARKET_DATA_HARNESS_INGEST: "true" }),
+    ).toThrow("MARKET_DATA_HARNESS_INGEST");
+    expect(() =>
+      loadEngineConfig({
+        ...PRODUCTION_ENVIRONMENT,
+        APP_ENV: "staging",
+        MARKET_DATA_PROVIDER: "mock",
+        MARKET_DATA_HARNESS_INGEST: "true",
+      }),
+    ).toThrow("MARKET_DATA_HARNESS_INGEST");
+  });
+
   it("rejects an unimplemented Engine ownership mode", () => {
     expect(() =>
       loadEngineConfig({ ...BASE_ENVIRONMENT, ENGINE_OWNERSHIP_MODE: "SHARDED" }),

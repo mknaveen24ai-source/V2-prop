@@ -14,7 +14,12 @@ import {
   MockMarketDataProvider,
 } from "@propfirm/providers";
 import { SystemClock } from "@propfirm/shared/time";
-import { AcceptedTickPipeline, EngineMarketData, QuoteStore } from "./modules/market-data/index.js";
+import {
+  AcceptedTickPipeline,
+  createHarnessTickIngestHandler,
+  EngineMarketData,
+  QuoteStore,
+} from "./modules/market-data/index.js";
 import {
   ExecutionRecoveryService,
   InternalExecutionPolicy,
@@ -338,7 +343,21 @@ const tradingIngressHandler = createEngineTradingIngressHandler({
   snapshots: realtimeSnapshotSource,
   internalAuthSecret: config.internal.authSecret,
 });
+// Test-only tick replay; config refuses the flag outside local/test or without the mock provider.
+const harnessTickIngestHandler =
+  config.marketData.harnessIngest && marketDataProvider instanceof MockMarketDataProvider
+    ? createHarnessTickIngestHandler(marketDataProvider, config.internal.authSecret, () =>
+        clock.now(),
+      )
+    : undefined;
 const server = createServer((request, response) => {
+  if (
+    harnessTickIngestHandler !== undefined &&
+    request.url?.startsWith("/internal/v1/harness/") === true
+  ) {
+    harnessTickIngestHandler(request, response);
+    return;
+  }
   if (request.url?.startsWith("/internal/v1/realtime/") === true) {
     realtimeRevocationHandler(request, response);
     return;

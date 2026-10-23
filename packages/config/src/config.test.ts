@@ -587,6 +587,7 @@ describe("typed runtime configuration", () => {
       allowDestructiveTestDatabase: false,
       migrationMode: "apply",
       migrationDeploymentContext: "local",
+      migrationLockTimeoutSeconds: 120,
     });
   });
 

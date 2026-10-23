@@ -215,6 +215,7 @@ const BASE_CONFIG = {
   databaseUrl: "postgresql://propfirm_v2:test-only@localhost:5433/propfirm_v2_test",
   allowDestructiveTestDatabase: false,
   migrationDeploymentContext: "test",
+  migrationLockTimeoutSeconds: 120,
 } satisfies Omit<DatabaseToolingConfig, "migrationMode">;
 
 describe("migration command mode", () => {

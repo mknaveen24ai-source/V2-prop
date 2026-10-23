@@ -51,6 +51,7 @@ services:
       DATABASE_URL: ${DATABASE_URL:?set DATABASE_URL in .env}
       MIGRATION_MODE: apply
       MIGRATION_DEPLOYMENT_CONTEXT: ${APP_ENV}
+      MIGRATION_LOCK_TIMEOUT_SECONDS: ${MIGRATION_LOCK_TIMEOUT_SECONDS:-120}
     networks:
       - internal
     depends_on:

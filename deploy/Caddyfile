@@ -19,8 +19,10 @@
 		}
 		# Real client IP. Caddy is the edge: it trusts no proxy, so it replaces any client-sent
 		# X-Forwarded-For with the peer address and the API takes it with TRUSTED_PROXY_HOPS=1.
-		# Behind a CDN, list the CDN ranges here and raise TRUSTED_PROXY_HOPS by one.
+		# Behind a CDN, list the CDN ranges here and raise TRUSTED_PROXY_HOPS by one. Strict: the
+		# client IP is the rightmost untrusted X-Forwarded-For entry, never a client-written one.
 		trusted_proxies static {$CADDY_TRUSTED_PROXIES}
+		trusted_proxies_strict
 	}
 }
 
@@ -65,6 +67,22 @@
 	}
 }
 
+# S-08: the staff APIs answer only on their own (allowlisted) hosts. Without this, a client outside
+# ADMIN_ALLOWED_CIDRS could call /api/v1/admin/* through the trader host.
+(deny_staff_api) {
+	@staff_api path /api/v1/admin /api/v1/admin/* /api/v1/support-agent /api/v1/support-agent/*
+	handle @staff_api {
+		respond 404
+	}
+}
+
+# Error responses (413 body limit, 502 upstream down, 405 …) carry the same hardening headers.
+(error_headers) {
+	handle_errors {
+		import security_headers
+	}
+}
+
 # DV-04: JSON API traffic. The API itself caps JSON at 100 kB; this is the outer bound.
 (api_proxy) {
 	handle /api/* {
@@ -99,8 +117,11 @@ http://:2020 {
 
 {$TRADER_HOST} {
 	import security_headers
+	import error_headers
 	import deny_internal
-	# The Engine's WebSocket path, exactly; nothing else on this host reaches the Engine.
+	import deny_staff_api
+	# The Engine's WebSocket path, exactly (the Engine's WebSocket server accepts no other path);
+	# nothing else on this host reaches the Engine (S-06).
 	@realtime path /realtime
 	handle @realtime {
 		reverse_proxy {$ENGINE_UPSTREAM:engine:4100} {
@@ -136,6 +157,7 @@ http://:2020 {
 
 {$ADMIN_HOST} {
 	import security_headers
+	import error_headers
 	import deny_internal
 	import admin_allowlist
 	import api_proxy
@@ -144,6 +166,7 @@ http://:2020 {
 
 {$SUPPORT_HOST} {
 	import security_headers
+	import error_headers
 	import deny_internal
 	import admin_allowlist
 	import api_proxy
@@ -162,13 +185,16 @@ http://:2020 {
 		try_files {path} {path}.html
 		file_server
 	}
-	handle_errors 404 {
+	handle_errors {
 		import security_headers
 		import {$MARKETING_CSP_FILE:/etc/caddy/marketing-csp.caddy}
-		root * {$MARKETING_DIST:/srv/marketing}
-		rewrite * /404.html
-		file_server {
-			status 404
+		@not_found expression {err.status_code} == 404
+		handle @not_found {
+			root * {$MARKETING_DIST:/srv/marketing}
+			rewrite * /404.html
+			file_server {
+				status 404
+			}
 		}
 	}
 }

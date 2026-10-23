@@ -48,6 +48,25 @@ describe("[S-08] Admin and Support IP allowlist", () => {
     },
   );
 
+  // Review finding: the staff APIs must not be reachable around the allowlist via the trader host.
+  it.each([
+    "/api/v1/admin/auth/login",
+    "/API/V1/ADMIN/auth/login",
+    "/api/v1/admin",
+    "/api/v1/support-agent/auth/login",
+    "/api/v1/x/../support-agent/auth/login",
+  ])("the trader host does not serve the staff API (%s)", async (path) => {
+    const response = await viaCaddy("trader", {
+      method: "POST",
+      path,
+      localAddress: OUTSIDE,
+      headers: { origin: state.origins.admin },
+      body: {},
+    });
+    expect(response.status).toBe(404);
+    expect(response.json).toBeUndefined();
+  });
+
   it.each(["trader", "marketing"])("the %s host is not restricted", async (surface) => {
     expect((await viaCaddy(surface, { path: "/", localAddress: OUTSIDE })).status).toBe(200);
   });
@@ -104,8 +123,22 @@ describe("[DV-04] request limits at the edge", () => {
       body: Buffer.alloc(1_100_000, 0x61),
     });
     expect(response.status).toBe(413);
-    // Caddy's own refusal, not the API's JSON error.
+    // Caddy's own refusal, not the API's JSON error, still with the hardening headers.
     expect(response.json).toBeUndefined();
+    expect(response.headers["strict-transport-security"]).toContain("max-age=31536000");
+    expect(response.headers["x-content-type-options"]).toBe("nosniff");
+  });
+
+  it("marketing error responses keep the CSP and hardening headers", async () => {
+    for (const [method, path, expected] of [
+      ["GET", "/no-such-page", 404],
+      ["POST", "/", 405],
+    ]) {
+      const response = await viaCaddy("marketing", { method, path });
+      expect(response.status, method).toBe(expected);
+      expect(response.headers["content-security-policy"], method).toContain("default-src");
+      expect(response.headers["x-frame-options"], method).toBe("DENY");
+    }
   });
 
   it("lets a KYC submission body up to the API's own limit through", async () => {

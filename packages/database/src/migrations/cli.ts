@@ -12,7 +12,11 @@ const result = await runMigrationCommand(config, async () => {
   const client = createDatabaseClient({ databaseUrl: config.databaseUrl });
 
   try {
-    await applyMigrations({ database: client.db, migrationsFolder });
+    await applyMigrations({
+      database: client.db,
+      migrationsFolder,
+      lockTimeoutMilliseconds: config.migrationLockTimeoutSeconds * 1_000,
+    });
   } finally {
     await client.close();
   }

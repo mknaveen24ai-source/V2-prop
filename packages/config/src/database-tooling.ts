@@ -18,6 +18,8 @@ const databaseToolingEnvironmentSchema = z.object({
   ALLOW_DESTRUCTIVE_TEST_DATABASE: z.enum(["true", "false"]).default("false"),
   MIGRATION_MODE: z.enum(["check", "apply"]),
   MIGRATION_DEPLOYMENT_CONTEXT: z.enum(APP_ENVIRONMENTS),
+  // DB-03: how long a migration run waits for a concurrent runner's advisory lock.
+  MIGRATION_LOCK_TIMEOUT_SECONDS: z.coerce.number().int().min(1).max(3_600).default(120),
 });
 
 export type MigrationMode = "check" | "apply";
@@ -28,6 +30,7 @@ export interface DatabaseToolingConfig {
   readonly allowDestructiveTestDatabase: boolean;
   readonly migrationMode: MigrationMode;
   readonly migrationDeploymentContext: AppEnvironment;
+  readonly migrationLockTimeoutSeconds: number;
 }
 
 export function loadDatabaseToolingConfig(environment?: RawEnvironment): DatabaseToolingConfig {
@@ -53,5 +56,6 @@ export function loadDatabaseToolingConfig(environment?: RawEnvironment): Databas
     allowDestructiveTestDatabase: result.data.ALLOW_DESTRUCTIVE_TEST_DATABASE === "true",
     migrationMode: result.data.MIGRATION_MODE,
     migrationDeploymentContext: result.data.MIGRATION_DEPLOYMENT_CONTEXT,
+    migrationLockTimeoutSeconds: result.data.MIGRATION_LOCK_TIMEOUT_SECONDS,
   });
 }

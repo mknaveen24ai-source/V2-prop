@@ -290,8 +290,11 @@ describe("S-01 deployment secret refusal", () => {
     ).toBe(harness);
   });
 
-  it("lists every committed .env.example key as a placeholder", () => {
-    const example = readFileSync(new URL("../../../.env.example", import.meta.url), "utf8");
+  it("lists every committed local template key as a placeholder", () => {
+    const example = readFileSync(
+      new URL("../../../.env.development.example", import.meta.url),
+      "utf8",
+    );
     const committed = [...example.matchAll(/^([A-Z0-9_]+(?:SECRET|KEY_BASE64|_KEY))=(\S+)$/gm)];
     expect(committed.length).toBeGreaterThan(0);
     for (const [, name, value] of committed) {

@@ -26,7 +26,7 @@ Use pnpm **11.24.0** and a supported Node version (`^20.19.0 || ^22.13.0 || >=24
 
 ```bash
 pnpm install --frozen-lockfile
-cp .env.example .env
+cp .env.development.example .env
 docker compose up -d propfirm-v2-postgres propfirm-v2-redis
 ```
 

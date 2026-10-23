@@ -1231,6 +1231,15 @@ export function loadApiConfig(environment?: RawEnvironment): ApiConfig {
   });
 }
 
+/** L-06: every variable each service reads; `.env.example` must list each one (drift test). */
+export const SERVICE_ENVIRONMENT_KEYS: Readonly<
+  Record<"api" | "engine" | "worker", readonly string[]>
+> = Object.freeze({
+  api: Object.freeze(Object.keys(apiEnvironmentSchema.innerType().shape)),
+  engine: Object.freeze(Object.keys(engineEnvironmentSchema.innerType().shape)),
+  worker: Object.freeze(Object.keys(workerEnvironmentSchema.innerType().shape)),
+});
+
 export function loadEngineConfig(environment?: RawEnvironment): EngineConfig {
   const result = engineEnvironmentSchema.safeParse(readRawEnvironment(environment));
 

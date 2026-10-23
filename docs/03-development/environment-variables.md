@@ -2,6 +2,11 @@
 
 **Status:** names and defaults reviewed from source. No secret values are reproduced here. [Server schemas](../../packages/config/src/server.ts), [public configuration](../../packages/config/src/public.ts), [raw environment](../../packages/config/src/raw-environment.ts) and [database tooling](../../packages/config/src/database-tooling.ts) are the maintained authority.
 
+## Templates
+
+- [`.env.example`](../../.env.example) is the complete deployment template for `docker-compose.prod.yml`: every variable the API, Engine and Worker schemas read plus the compose and edge variables, each marked `# REQUIRED` or `# OPTIONAL (default: …)` with a one-line meaning. Secrets are left empty, so an unfilled template refuses to boot. [`env-example.test.ts`](../../packages/config/src/env-example.test.ts) fails when the template and the schemas or compose file drift (L-06).
+- [`.env.development.example`](../../.env.development.example) is the local development template (`cp .env.development.example .env`) with the committed local-only values.
+
 ## Runtime groups
 
 | Scope                      | Names / role                                                                                                                                                                                                                                         |

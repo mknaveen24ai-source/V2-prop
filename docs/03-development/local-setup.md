@@ -12,7 +12,7 @@ From a clean intended development checkout:
 
 ```bash
 pnpm install --frozen-lockfile
-cp .env.example .env
+cp .env.development.example .env
 docker compose up -d propfirm-v2-postgres propfirm-v2-redis
 ```
 

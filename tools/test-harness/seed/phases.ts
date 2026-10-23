@@ -5,7 +5,6 @@ import { seedEmail, variantFor, type SeedConfig } from "./config.js";
 import { pool, postRaw, TraderSession } from "./http.js";
 
 export const SEED_EMAIL_PATTERN = "seed-%@seed.pipzora.test";
-export const SEED_PASSWORD = "Seed-Harness-Password-1!";
 const SEED_ADMIN_ID = "00000000-0000-4000-8000-5eed00000001";
 
 type Db = pg.Pool;
@@ -39,8 +38,8 @@ export async function seedUsers(db: Db, config: SeedConfig): Promise<number> {
         lastName: `Trader${n}`,
         email: seedEmail(n),
         country: "IN",
-        password: SEED_PASSWORD,
-        passwordConfirmation: SEED_PASSWORD,
+        password: config.password,
+        passwordConfirmation: config.password,
         acceptTerms: true,
         acceptPrivacy: true,
         acceptRiskDisclosure: true,
@@ -88,7 +87,7 @@ export async function seedPurchases(db: Db, config: SeedConfig): Promise<number>
     const session = new TraderSession(config.apiUrl, config.origin);
     const login = await session.send("POST", "/api/v1/auth/login", {
       email: seedEmail(n),
-      password: SEED_PASSWORD,
+      password: config.password,
     });
     if (login.status !== 200 && login.status !== 201)
       throw new Error(`login ${seedEmail(n)} → ${login.status}`);

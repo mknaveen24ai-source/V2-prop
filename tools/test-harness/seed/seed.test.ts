@@ -1,3 +1,4 @@
+import { randomBytes } from "node:crypto";
 import { describe, expect, it } from "vitest";
 import { assertSeedTarget, bucket, loadSeedConfig, seedEmail, variantFor } from "./config.js";
 
@@ -8,6 +9,7 @@ const env = {
   SEED_ORIGIN: "http://trader.localhost:18080",
   PAYOUT_DESTINATION_ENCRYPTION_KEY_BASE64: Buffer.alloc(32, 7).toString("base64"),
   SEED_ALLOW_DATABASE: "pf_sec",
+  SEED_PASSWORD: randomBytes(12).toString("base64url"),
 };
 
 describe("seed target guard", () => {
@@ -45,6 +47,8 @@ describe("seed target guard", () => {
 
   it("requires a target", () => {
     expect(() => loadSeedConfig([], { APP_ENV: "test" })).toThrow(/--stack/);
+    expect(() => loadSeedConfig([], { ...env, SEED_PASSWORD: undefined })).toThrow(/SEED_PASSWORD/);
+    expect(() => loadSeedConfig([], { ...env, SEED_PASSWORD: "short" })).toThrow(/SEED_PASSWORD/);
   });
 });
 

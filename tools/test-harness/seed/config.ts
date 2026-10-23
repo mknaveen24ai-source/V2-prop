@@ -7,6 +7,7 @@ export interface SeedConfig {
   readonly apiUrl: string;
   readonly origin: string;
   readonly mockCallbackSecret: string;
+  readonly password: string;
   readonly payoutKeyBase64: string;
   readonly users: number;
   readonly accounts: number;
@@ -67,6 +68,10 @@ export function loadSeedConfig(argv: readonly string[], env: NodeJS.ProcessEnv):
       "Pass --stack security-tests/.state/stack.json, or DATABASE_URL, SEED_API_URL, SEED_ORIGIN and PAYOUT_DESTINATION_ENCRYPTION_KEY_BASE64",
     );
   assertSeedTarget(databaseUrl, env["SEED_ALLOW_DATABASE"]);
+  // Supplied by the operator so no login credential lives in the repository.
+  const password = env["SEED_PASSWORD"];
+  if (!password || password.length < 12)
+    throw new TypeError("Set SEED_PASSWORD (at least 12 characters) for the seeded traders");
   const users = positive(values.users, "--users");
   const accounts = positive(values.accounts, "--accounts");
   if (users === 0 && accounts > 0) throw new RangeError("--accounts needs at least one user");
@@ -79,6 +84,7 @@ export function loadSeedConfig(argv: readonly string[], env: NodeJS.ProcessEnv):
     origin,
     // Only the mock provider runs in local/test, and its secret is a repository constant (S-03).
     mockCallbackSecret: env["SEED_MOCK_CALLBACK_SECRET"] ?? "mock-plisio-secret",
+    password,
     payoutKeyBase64,
     users,
     accounts,

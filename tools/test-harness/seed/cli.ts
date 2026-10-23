@@ -1,5 +1,5 @@
 // Seeds a disposable database through the running local stack, then in bulk with triggers on.
-// APP_ENV=test SEED_ALLOW_DATABASE=pf_sec pnpm --filter @propfirm/test-harness seed -- \
+// APP_ENV=test SEED_ALLOW_DATABASE=pf_sec SEED_PASSWORD=<12+ chars> pnpm --filter @propfirm/test-harness seed -- \
 //   --stack ../../security-tests/.state/stack.json [--users 10000 --accounts 20000 --trades 1000000]
 import pg from "pg";
 import { loadSeedConfig } from "./config.js";

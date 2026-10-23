@@ -5,7 +5,9 @@ import { check } from "k6";
 export const API = __ENV.API_URL || "http://127.0.0.1:14000";
 export const ORIGIN = __ENV.ORIGIN || "http://trader.localhost:18080";
 export const ADMIN_ORIGIN = __ENV.ADMIN_ORIGIN || "http://admin.localhost:18081";
-export const PASSWORD = __ENV.SEED_PASSWORD || "Seed-Harness-Password-1!";
+// The same SEED_PASSWORD the seed was run with; never a repository default.
+export const PASSWORD = __ENV.SEED_PASSWORD;
+if (!PASSWORD) throw new Error("Set SEED_PASSWORD to the password the seed used");
 export const USERS = Number(__ENV.SEED_USERS || 10000);
 
 export const seedEmail = (n) => `seed-${String(n).padStart(6, "0")}@seed.pipzora.test`;

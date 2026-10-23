@@ -72,7 +72,7 @@ export class TraderAuthError extends Error {
   }
 }
 
-function normalizeEmail(value: string): string {
+export function normalizeEmail(value: string): string {
   return value.trim().toLowerCase();
 }
 

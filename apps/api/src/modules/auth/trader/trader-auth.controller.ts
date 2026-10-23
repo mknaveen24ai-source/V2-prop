@@ -23,7 +23,7 @@ import {
   type RegisterInput,
   type ResetPasswordInput,
 } from "./trader-auth.schemas.js";
-import { TraderAuthService } from "./trader-auth.service.js";
+import { TraderAuthService, normalizeEmail } from "./trader-auth.service.js";
 
 interface HttpRequest extends BrowserRequest {
   readonly requestId?: string;
@@ -87,7 +87,7 @@ export class TraderAuthController {
     @Body(new ZodValidationPipe(registerSchema)) input: RegisterInput,
     @Req() request: HttpRequest,
   ) {
-    await this.auth.rateLimitRequest("register", request.ip, input.email.trim().toLowerCase());
+    await this.auth.rateLimitRequest("register", request.ip, normalizeEmail(input.email));
     return envelope(request, await this.auth.register(input));
   }
 
@@ -108,7 +108,7 @@ export class TraderAuthController {
     await this.auth.rateLimitRequest(
       "verification-resend",
       request.ip,
-      input.email.trim().toLowerCase(),
+      normalizeEmail(input.email),
     );
     return envelope(request, await this.auth.resendVerification(input.email));
   }
@@ -163,11 +163,7 @@ export class TraderAuthController {
     @Body(new ZodValidationPipe(emailSchema)) input: { email: string },
     @Req() request: HttpRequest,
   ) {
-    await this.auth.rateLimitRequest(
-      "forgot-password",
-      request.ip,
-      input.email.trim().toLowerCase(),
-    );
+    await this.auth.rateLimitRequest("forgot-password", request.ip, normalizeEmail(input.email));
     return envelope(request, await this.auth.forgotPassword(input.email));
   }
 

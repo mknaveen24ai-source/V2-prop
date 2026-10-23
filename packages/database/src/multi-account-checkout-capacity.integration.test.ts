@@ -61,7 +61,7 @@ describe("multi-account checkout and platform limits foundation", () => {
     }
   });
 
-  it("applies 50 migrations with 144 application tables and launch limits of ten", async () => {
+  it("applies 51 migrations with 144 application tables and launch limits of ten", async () => {
     const tables = await testDatabase.client.query<{ count: string }>(
       "SELECT COUNT(*) AS count FROM information_schema.tables WHERE table_schema = 'public' AND table_type = 'BASE TABLE'",
       [],
@@ -82,7 +82,7 @@ describe("multi-account checkout and platform limits foundation", () => {
     );
 
     expect(tables.rows[0]?.count).toBe("144");
-    expect(migrations.rows[0]?.count).toBe("50");
+    expect(migrations.rows[0]?.count).toBe("51");
     expect(limits.rows).toEqual([
       { id: 1, max_active_challenges_per_user: 10, max_funded_accounts_per_user: 10 },
     ]);

@@ -351,6 +351,13 @@
       "when": 1792574400000,
       "tag": "0049_initialize_challenge_funded_display_counters",
       "breakpoints": true
+    },
+    {
+      "idx": 50,
+      "version": "7",
+      "when": 1792660800000,
+      "tag": "0050_payout_separation_of_duties",
+      "breakpoints": true
     }
   ]
 }

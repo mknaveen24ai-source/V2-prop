@@ -10,6 +10,7 @@ import {
   type DatabaseTransaction,
   type QueryResultRow,
 } from "@propfirm/database";
+import { assertPayoutSeparationOfDuties } from "./payout-separation-of-duties.js";
 import { decimalFromString } from "@propfirm/shared/decimal";
 import {
   assertUniversalPayoutEligible,
@@ -542,6 +543,7 @@ export class DrizzleUniversalPayoutService {
       };
       const [allowed, resultingStatus] = transitions[input.action];
       if (!allowed.includes(payout.status)) throw new Error("PAYOUT_INVALID_STATE");
+      await assertPayoutSeparationOfDuties(transaction, payout.id, input.adminId, resultingStatus);
       // Progress toward money leaving is refused while the account's risk outcome is unresolved;
       // rejection and cancellation remain available.
       if (input.action !== "REJECT" && input.action !== "CANCEL")
@@ -670,6 +672,7 @@ export class DrizzleUniversalPayoutService {
       if (BigInt(payout.version) !== input.expectedVersion || payout.status !== "PROCESSING") {
         throw new Error("PAYOUT_STALE_REVIEW");
       }
+      await assertPayoutSeparationOfDuties(transaction, payout.id, input.adminId, "PAID");
       // Provider-confirmed completion and the final debit, under the same account lock.
       await assertAccountRiskSettled(transaction, account.trading_account_id);
       if (

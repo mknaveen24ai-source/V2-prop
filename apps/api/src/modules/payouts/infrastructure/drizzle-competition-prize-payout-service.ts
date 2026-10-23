@@ -7,6 +7,7 @@ import {
   type DatabaseTransaction,
   type QueryResultRow,
 } from "@propfirm/database";
+import { assertPayoutSeparationOfDuties } from "./payout-separation-of-duties.js";
 import { decimalFromString } from "@propfirm/shared/decimal";
 import { confirmPayoutDestination, type PayoutDestinationInput } from "../domain/index.js";
 
@@ -420,6 +421,7 @@ export class DrizzleCompetitionPrizePayoutService {
       };
       const [allowed, resultingStatus] = transitions[input.action];
       if (!allowed.includes(payout.status)) throw new Error("PAYOUT_INVALID_STATE");
+      await assertPayoutSeparationOfDuties(transaction, payout.id, input.adminId, resultingStatus);
       const award = await awardAuthority(transaction, payout.competition_prize_award_id, true);
       assertAwardEligible(award);
       if (resultingStatus === "APPROVED" || resultingStatus === "PROCESSING") {
@@ -557,6 +559,7 @@ export class DrizzleCompetitionPrizePayoutService {
       }
       if (BigInt(payout.version) !== input.expectedVersion || payout.status !== "PROCESSING")
         throw new Error("PAYOUT_STALE_REVIEW");
+      await assertPayoutSeparationOfDuties(transaction, payout.id, input.adminId, "PAID");
       const award = await awardAuthority(transaction, payout.competition_prize_award_id, true);
       assertAwardEligible(award);
       const kyc = await transaction.query(

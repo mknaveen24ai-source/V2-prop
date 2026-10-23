@@ -17,6 +17,14 @@ import { DrizzleUniversalPayoutService } from "./drizzle-universal-payout-servic
 
 const USER_ID = "55000000-0000-4000-8000-000000000001";
 const ADMIN_ID = "55000000-0000-4000-8000-000000000002";
+const APPROVER_ID = "55000000-0000-4000-8000-000000000003";
+const PAYER_ID = "55000000-0000-4000-8000-000000000004";
+/** P-01 / D-23: review, approval and payment are performed by different admin accounts. */
+function dutyAdmin(action: string): string {
+  if (action === "APPROVE") return APPROVER_ID;
+  if (action === "MARK_PROCESSING" || action === "PAID") return PAYER_ID;
+  return ADMIN_ID;
+}
 const ACTIVATED_AT = new Date("2026-09-01T09:00:00.000Z");
 const FIRST_REQUEST_AT = new Date("2026-09-12T09:00:00.000Z");
 const migrationsFolder = fileURLToPath(
@@ -55,8 +63,12 @@ describe("Day 55 Universal Funded payout persistence", () => {
       `INSERT INTO admin_identities
          (id,email_normalized,email_original,display_name,role,status,created_at,updated_at)
        VALUES ($1,'payout-admin@example.test','payout-admin@example.test','Payout Admin',
+               'SUPER_ADMIN','ACTIVE',$2,$2),
+              ($3,'payout-approver@example.test','payout-approver@example.test','Payout Approver',
+               'SUPER_ADMIN','ACTIVE',$2,$2),
+              ($4,'payout-payer@example.test','payout-payer@example.test','Payout Payer',
                'SUPER_ADMIN','ACTIVE',$2,$2)`,
-      [ADMIN_ID, ACTIVATED_AT],
+      [ADMIN_ID, ACTIVATED_AT, APPROVER_ID, PAYER_ID],
     );
     await database.client.query(
       `INSERT INTO display_id_counters(namespace,next_value,updated_at)
@@ -166,7 +178,7 @@ describe("Day 55 Universal Funded payout persistence", () => {
     let current = await payouts.transition({
       payoutId: payout.id,
       expectedVersion: BigInt(payout.version),
-      adminId: ADMIN_ID,
+      adminId: dutyAdmin("START_REVIEW"),
       action: "START_REVIEW",
       reason: "Evidence review started",
       at,
@@ -174,7 +186,7 @@ describe("Day 55 Universal Funded payout persistence", () => {
     current = await payouts.transition({
       payoutId: payout.id,
       expectedVersion: BigInt(current.version),
-      adminId: ADMIN_ID,
+      adminId: dutyAdmin("APPROVE"),
       action: "APPROVE",
       reason: "Evidence verified",
       at,
@@ -182,7 +194,7 @@ describe("Day 55 Universal Funded payout persistence", () => {
     current = await payouts.transition({
       payoutId: payout.id,
       expectedVersion: BigInt(current.version),
-      adminId: ADMIN_ID,
+      adminId: dutyAdmin("MARK_PROCESSING"),
       action: "MARK_PROCESSING",
       reason: "Provider transfer accepted",
       at,
@@ -190,7 +202,7 @@ describe("Day 55 Universal Funded payout persistence", () => {
     return payouts.markPaid({
       payoutId: payout.id,
       expectedVersion: BigInt(current.version),
-      adminId: ADMIN_ID,
+      adminId: PAYER_ID,
       provider: "TEST_PROVIDER",
       providerReference: `provider-${payout.id}`,
       providerIdempotencyKey: `provider-key-${payout.id}`,
@@ -217,7 +229,7 @@ describe("Day 55 Universal Funded payout persistence", () => {
       payouts.markPaid({
         payoutId: first.id,
         expectedVersion: 3n,
-        adminId: ADMIN_ID,
+        adminId: PAYER_ID,
         provider: "TEST_PROVIDER",
         providerReference: `provider-${first.id}`,
         providerIdempotencyKey: `provider-key-${first.id}`,
@@ -236,7 +248,7 @@ describe("Day 55 Universal Funded payout persistence", () => {
         payouts.markPaid({
           payoutId: first.id,
           expectedVersion: 3n,
-          adminId: ADMIN_ID,
+          adminId: PAYER_ID,
           provider: "TEST_PROVIDER",
           providerReference: `provider-${first.id}`,
           providerIdempotencyKey: `provider-key-${first.id}`,
@@ -332,7 +344,7 @@ describe("Day 55 Universal Funded payout persistence", () => {
         await payouts.transition({
           payoutId: exact.id,
           expectedVersion: BigInt(exact.version),
-          adminId: ADMIN_ID,
+          adminId: dutyAdmin("CANCEL"),
           action: "CANCEL",
           reason: "Minimum boundary test",
           at: now,
@@ -734,7 +746,7 @@ describe("Day 55 Universal Funded payout persistence", () => {
     let current = await payouts.transition({
       payoutId: approved.id,
       expectedVersion: BigInt(approved.version),
-      adminId: ADMIN_ID,
+      adminId: dutyAdmin("START_REVIEW"),
       action: "START_REVIEW",
       reason: "Evidence review started",
       at: FIRST_REQUEST_AT,
@@ -742,7 +754,7 @@ describe("Day 55 Universal Funded payout persistence", () => {
     current = await payouts.transition({
       payoutId: approved.id,
       expectedVersion: BigInt(current.version),
-      adminId: ADMIN_ID,
+      adminId: dutyAdmin("APPROVE"),
       action: "APPROVE",
       reason: "Evidence verified",
       at: FIRST_REQUEST_AT,
@@ -750,7 +762,7 @@ describe("Day 55 Universal Funded payout persistence", () => {
     current = await payouts.transition({
       payoutId: approved.id,
       expectedVersion: BigInt(current.version),
-      adminId: ADMIN_ID,
+      adminId: dutyAdmin("MARK_PROCESSING"),
       action: "MARK_PROCESSING",
       reason: "Provider transfer accepted",
       at: FIRST_REQUEST_AT,
@@ -761,7 +773,7 @@ describe("Day 55 Universal Funded payout persistence", () => {
       payouts.markPaid({
         payoutId: approved.id,
         expectedVersion: BigInt(current.version),
-        adminId: ADMIN_ID,
+        adminId: PAYER_ID,
         provider: "TEST_PROVIDER",
         providerReference: `provider-${approved.id}`,
         providerIdempotencyKey: `provider-key-${approved.id}`,
@@ -783,7 +795,7 @@ describe("Day 55 Universal Funded payout persistence", () => {
       payouts.transition({
         payoutId: requested.id,
         expectedVersion: BigInt(requested.version),
-        adminId: ADMIN_ID,
+        adminId: dutyAdmin("START_REVIEW"),
         action: "START_REVIEW",
         reason: "Evidence review started",
         at: FIRST_REQUEST_AT,
@@ -794,7 +806,7 @@ describe("Day 55 Universal Funded payout persistence", () => {
       payouts.transition({
         payoutId: requested.id,
         expectedVersion: BigInt(requested.version),
-        adminId: ADMIN_ID,
+        adminId: dutyAdmin("CANCEL"),
         action: "CANCEL",
         reason: "Cancelled pending risk review",
         at: FIRST_REQUEST_AT,
@@ -823,7 +835,7 @@ describe("Day 55 Universal Funded payout persistence", () => {
     let current = await payouts.transition({
       payoutId: payout.id,
       expectedVersion: BigInt(payout.version),
-      adminId: ADMIN_ID,
+      adminId: dutyAdmin("START_REVIEW"),
       action: "START_REVIEW",
       reason: "Evidence review started",
       at: FIRST_REQUEST_AT,
@@ -832,7 +844,7 @@ describe("Day 55 Universal Funded payout persistence", () => {
       current = await payouts.transition({
         payoutId: payout.id,
         expectedVersion: BigInt(current.version),
-        adminId: ADMIN_ID,
+        adminId: dutyAdmin(action),
         action,
         reason: "Evidence verified",
         at: FIRST_REQUEST_AT,
@@ -844,7 +856,7 @@ describe("Day 55 Universal Funded payout persistence", () => {
         .markPaid({
           payoutId: payout.id,
           expectedVersion: BigInt(current.version),
-          adminId: ADMIN_ID,
+          adminId: PAYER_ID,
           provider: "TEST_PROVIDER",
           providerReference: `provider-${payout.id}`,
           providerIdempotencyKey: `provider-key-${payout.id}`,
@@ -882,5 +894,110 @@ describe("Day 55 Universal Funded payout persistence", () => {
     );
     const payout = await request("continuity-proven");
     await expect(pay(payout, FIRST_REQUEST_AT)).resolves.toMatchObject({ status: "PAID" });
+  });
+  it("P-01: refuses one admin account holding two of review, approval and payment", async () => {
+    const at = new Date("2026-09-16T09:00:00.000Z");
+    const denied = "PAYOUT_SEPARATION_OF_DUTIES_PERMISSION_DENIED";
+    const step = (
+      payout: { id: string; version: string | bigint },
+      adminId: string,
+      action: "START_REVIEW" | "APPROVE" | "MARK_PROCESSING",
+    ) =>
+      payouts.transition({
+        payoutId: payout.id,
+        expectedVersion: BigInt(payout.version),
+        adminId,
+        action,
+        reason: "Separation of duties",
+        at,
+      });
+    const paid = (payout: { id: string; version: string | bigint }, adminId: string) =>
+      payouts.markPaid({
+        payoutId: payout.id,
+        expectedVersion: BigInt(payout.version),
+        adminId,
+        provider: "TEST_PROVIDER",
+        providerReference: `sod-${payout.id}`,
+        providerIdempotencyKey: `sod-key-${payout.id}`,
+        assetQuantity: "100.00000000",
+        at,
+      });
+    const reviewed = await step(await request("sod-service"), ADMIN_ID, "START_REVIEW");
+    await expect(step(reviewed, ADMIN_ID, "APPROVE")).rejects.toThrow(denied);
+    const approved = await step(reviewed, APPROVER_ID, "APPROVE");
+    for (const admin of [ADMIN_ID, APPROVER_ID]) {
+      await expect(step(approved, admin, "MARK_PROCESSING")).rejects.toThrow(denied);
+    }
+    const processing = await step(approved, PAYER_ID, "MARK_PROCESSING");
+    for (const admin of [ADMIN_ID, APPROVER_ID]) {
+      await expect(paid(processing, admin)).rejects.toThrow(denied);
+    }
+    // D-23: no dual-approval threshold, so one distinct approver suffices.
+    expect((await paid(processing, PAYER_ID)).status).toBe("PAID");
+    const duties = await database.client.query<{ to_status: string; actor_id: string }>(
+      `SELECT to_status,actor_id::text FROM payout_status_events
+        WHERE payout_id=$1 AND actor_type='ADMIN' ORDER BY created_at,to_status`,
+      [processing.id],
+    );
+    expect(Object.fromEntries(duties.rows.map((row) => [row.to_status, row.actor_id]))).toEqual({
+      UNDER_REVIEW: ADMIN_ID,
+      APPROVED: APPROVER_ID,
+      PROCESSING: PAYER_ID,
+      PAID: PAYER_ID,
+    });
+  });
+
+  it("P-01: the database rejects direct SQL that skips, forges or rewrites duty evidence", async () => {
+    const at = new Date("2026-09-16T09:00:00.000Z");
+    const reviewed = await payouts.transition({
+      payoutId: (await request("sod-sql")).id,
+      expectedVersion: 0n,
+      adminId: ADMIN_ID,
+      action: "START_REVIEW",
+      reason: "Separation of duties",
+      at,
+    });
+    const event = (actorId: string) =>
+      `INSERT INTO payout_status_events(id,payout_id,from_status,to_status,actor_type,actor_id,reason,created_at)
+       VALUES (gen_random_uuid(),$1,'UNDER_REVIEW','APPROVED','ADMIN','${actorId}','bypass',now())`;
+    const approve = "UPDATE payout_requests SET status='APPROVED',approved_at=now() WHERE id=$1";
+    const attempts: readonly (readonly [label: string, statements: readonly string[]])[] = [
+      ["status change with no approval event", [approve]],
+      ["approval event forged for the reviewer", [approve, event(ADMIN_ID)]],
+      ["approval event naming a non-admin actor", [approve, event(USER_ID)]],
+      [
+        "payout inserted already paid",
+        [
+          `INSERT INTO payout_requests SELECT (jsonb_populate_record(NULL::payout_requests,
+             to_jsonb(r) || jsonb_build_object('id',gen_random_uuid(),'public_payout_id','PAYOUT-BYPASS',
+               'idempotency_key','bypass','status','PAID','paid_at',now()))).*
+             FROM payout_requests r WHERE id=$1`,
+        ],
+      ],
+    ];
+    for (const [label, statements] of attempts) {
+      await expect(
+        withTransaction(database.client.pool, async (transaction) => {
+          for (const statement of statements) await transaction.query(statement, [reviewed.id]);
+        }),
+        label,
+      ).rejects.toThrow("PAYOUT_SEPARATION_OF_DUTIES");
+    }
+    for (const statement of [
+      `UPDATE payout_status_events SET actor_id='${APPROVER_ID}' WHERE payout_id=$1`,
+      "DELETE FROM payout_status_events WHERE payout_id=$1",
+    ]) {
+      await expect(database.client.query(statement, [reviewed.id])).rejects.toThrow(
+        "PAYOUT_STATUS_EVENTS_IMMUTABLE",
+      );
+    }
+    const state = await database.client.query<{ status: string; events: number; payouts: number }>(
+      `SELECT status,
+              (SELECT count(*)::int FROM payout_status_events WHERE payout_id=$1) AS events,
+              (SELECT count(*)::int FROM payout_requests) AS payouts
+         FROM payout_requests WHERE id=$1`,
+      [reviewed.id],
+    );
+    expect(state.rows).toEqual([{ status: "UNDER_REVIEW", events: 2, payouts: 1 }]);
   });
 });

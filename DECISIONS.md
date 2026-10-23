@@ -207,3 +207,10 @@ Commit/merge authorization (2026-10-23): "u can commit and make the main clean a
 Context: Phase 03 preconditions not met (Phase 02 seed, perf, Engine tick wiring, regression guards, milestone run open; GitHub Actions jobs not starting due to account billing).
 
 Answer (2026-10-23): "Finish Phase 02 first".
+
+## D-23 P-01 payout four-eyes (follow-up to D-13)
+
+Context: Phase 03 P-01 requires requester ≠ approver ≠ payer enforced in the database plus 2 approvers above a threshold; D-13 said single admin, no compensating controls.
+
+Answer (2026-10-23): "SEE THERE CAN BE MULTIOLE EMAIL ID AND PASSWORD FOR ADMIN BUT ALLL HAVE THE SAME CONTROL".
+Follow-up: Separation: "Yes, separate accounts (Recommended)" (DB enforces reviewer, approver and payer are different admin accounts; all admins keep the same permissions). Dual-approval threshold: "Never".

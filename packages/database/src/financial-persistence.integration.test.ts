@@ -12,6 +12,26 @@ import type { IsolatedTestDatabase } from "./test-utils/index.js";
 const CREATED_AT = "2026-08-30T10:00:00.000Z";
 const USER_ID = testId(1);
 const ADMIN_ID = testId(2);
+// P-01 / D-23: approval and payment need admin accounts other than the reviewer.
+const APPROVER_ADMIN_ID = testId(903);
+const PAYER_ADMIN_ID = testId(904);
+const DUTY_CHAIN: Readonly<Record<string, readonly (readonly [string, string])[]>> = {
+  APPROVED: [
+    ["UNDER_REVIEW", ADMIN_ID],
+    ["APPROVED", APPROVER_ADMIN_ID],
+  ],
+  PROCESSING: [
+    ["UNDER_REVIEW", ADMIN_ID],
+    ["APPROVED", APPROVER_ADMIN_ID],
+    ["PROCESSING", PAYER_ADMIN_ID],
+  ],
+  PAID: [
+    ["UNDER_REVIEW", ADMIN_ID],
+    ["APPROVED", APPROVER_ADMIN_ID],
+    ["PROCESSING", PAYER_ADMIN_ID],
+    ["PAID", PAYER_ADMIN_ID],
+  ],
+};
 const PRODUCT_ID = testId(3);
 const CHALLENGE_ORDER_ID = testId(4);
 const CHALLENGE_ID = testId(5);
@@ -65,8 +85,12 @@ describe("PostgreSQL Day 13 financial persistence closure", () => {
       `INSERT INTO admin_identities (
          id, email_normalized, email_original, display_name, role, status, created_at, updated_at
        ) VALUES ($1, 'day13-admin@example.test', 'Day13-Admin@Example.test', 'Day 13 Admin',
+                 'SUPER_ADMIN', 'ACTIVE', $2, $2),
+                ($3, 'day13-approver@example.test', 'Day13-Approver@Example.test',
+                 'Day 13 Approver', 'SUPER_ADMIN', 'ACTIVE', $2, $2),
+                ($4, 'day13-payer@example.test', 'Day13-Payer@Example.test', 'Day 13 Payer',
                  'SUPER_ADMIN', 'ACTIVE', $2, $2)`,
-      [ADMIN_ID, CREATED_AT],
+      [ADMIN_ID, CREATED_AT, APPROVER_ADMIN_ID, PAYER_ADMIN_ID],
     );
     await testDatabase.client.query(
       `INSERT INTO challenge_products (
@@ -231,8 +255,13 @@ describe("PostgreSQL Day 13 financial persistence closure", () => {
     readonly version?: string;
   }): Promise<void> {
     const sequence = options?.sequence ?? 200;
-    await testDatabase.client.query(
-      `INSERT INTO payout_requests (
+    const status = options?.status ?? "REQUESTED";
+    // One transaction: the deferred duty check (migration 0050) sees the events at commit.
+    const client = await testDatabase.client.pool.connect();
+    try {
+      await client.query("BEGIN");
+      await client.query(
+        `INSERT INTO payout_requests (
          id, public_payout_id, idempotency_key, user_id, payout_type, funded_account_id,
          scaling_cycle_id, requested_gross_amount, eligible_gross_amount_snapshot,
          eligibility_snapshot, reserved_gross_amount, approved_gross_amount, trader_net_amount,
@@ -241,31 +270,48 @@ describe("PostgreSQL Day 13 financial persistence closure", () => {
        ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, '{"version":1}'::jsonb,
                  $10, $11, $12, $13, $14, $15, $16, $17, $18, 'mainnet', 'enc:wallet',
                  $19, $20, $21, $22)`,
-      [
-        testId(sequence),
-        `PAYOUT-D13-${sequence}`,
-        `payout-key-${sequence}`,
-        USER_ID,
-        options?.payoutType ?? "FUNDED_NON_SCALING",
-        FUNDED_ACCOUNT_ID,
-        options?.scalingCycleId ?? null,
-        options?.requestedAmount ?? "100.00000000",
-        options?.eligibleAmount ?? "200.00000000",
-        options?.reservedAmount ?? "0.00000000",
-        options?.approvedAmount ?? null,
-        options?.traderNetAmount ?? null,
-        options?.firmShare ?? null,
-        options?.forfeitedAmount ?? "0.00000000",
-        options?.currency ?? "USD",
-        options?.splitTraderPct ?? null,
-        options?.splitFirmPct ?? null,
-        options?.asset ?? "BTC",
-        `wallet-hash-${sequence}`,
-        options?.status ?? "REQUESTED",
-        CREATED_AT,
-        options?.version ?? "0",
-      ],
-    );
+        [
+          testId(sequence),
+          `PAYOUT-D13-${sequence}`,
+          `payout-key-${sequence}`,
+          USER_ID,
+          options?.payoutType ?? "FUNDED_NON_SCALING",
+          FUNDED_ACCOUNT_ID,
+          options?.scalingCycleId ?? null,
+          options?.requestedAmount ?? "100.00000000",
+          options?.eligibleAmount ?? "200.00000000",
+          options?.reservedAmount ?? "0.00000000",
+          options?.approvedAmount ?? null,
+          options?.traderNetAmount ?? null,
+          options?.firmShare ?? null,
+          options?.forfeitedAmount ?? "0.00000000",
+          options?.currency ?? "USD",
+          options?.splitTraderPct ?? null,
+          options?.splitFirmPct ?? null,
+          options?.asset ?? "BTC",
+          `wallet-hash-${sequence}`,
+          status,
+          CREATED_AT,
+          options?.version ?? "0",
+        ],
+      );
+      let from = "REQUESTED";
+      for (const [to, adminId] of DUTY_CHAIN[status] ?? []) {
+        await client.query(
+          `INSERT INTO payout_status_events
+             (id,payout_id,from_status,to_status,actor_type,actor_id,reason,created_at)
+           VALUES (gen_random_uuid(),$1,$2,$3,'ADMIN',$4,'fixture',$5)`,
+          [testId(sequence), from, to, adminId, CREATED_AT],
+        );
+        from = to;
+      }
+      await client.query("COMMIT");
+    } catch (error) {
+      await client.query("ROLLBACK");
+      throw error;
+    } finally {
+      client.release();
+    }
   }
 
   async function insertMismatchReview(options: {
@@ -409,7 +455,7 @@ describe("PostgreSQL Day 13 financial persistence closure", () => {
     );
   }
 
-  it("retains exactly 12 Day 13 tables within 144 application tables and 50 migrations", async () => {
+  it("retains exactly 12 Day 13 tables within 144 application tables and 51 migrations", async () => {
     const dayTables = await testDatabase.client.query<{ table_name: string }>(
       `SELECT table_name FROM information_schema.tables
         WHERE table_schema = 'public' AND table_name = ANY($1::text[])
@@ -440,7 +486,7 @@ describe("PostgreSQL Day 13 financial persistence closure", () => {
 
     expect(dayTables.rows.map((row) => row.table_name)).toEqual(DAY_13_TABLES);
     expect(allTables.rows[0]?.count).toBe("144");
-    expect(migrations.rows[0]?.count).toBe("50");
+    expect(migrations.rows[0]?.count).toBe("51");
     expect(excluded.rows).toHaveLength(0);
   });
 
@@ -902,12 +948,14 @@ describe("PostgreSQL Day 13 financial persistence closure", () => {
       await expect(
         insertPayout({ sequence: 171 + offset * 2, status: "REQUESTED" }),
       ).rejects.toMatchObject({ code: "23505" });
-      await testDatabase.client.query("DELETE FROM payout_requests", []);
+      // Status events are append-only (0050); TRUNCATE clears the fixture chain.
+      await testDatabase.client.query("TRUNCATE payout_requests CASCADE", []);
     }
     for (const [offset, status] of ["REJECTED", "CANCELLED", "PAID"].entries()) {
       await insertPayout({ sequence: 180 + offset * 2, status });
       await insertPayout({ sequence: 181 + offset * 2, status: "REQUESTED" });
-      await testDatabase.client.query("DELETE FROM payout_requests", []);
+      // Status events are append-only (0050); TRUNCATE clears the fixture chain.
+      await testDatabase.client.query("TRUNCATE payout_requests CASCADE", []);
     }
   });
 
@@ -926,7 +974,8 @@ describe("PostgreSQL Day 13 financial persistence closure", () => {
         status: "REQUESTED",
       }),
     ).rejects.toMatchObject({ code: "23505" });
-    await testDatabase.client.query("DELETE FROM payout_requests", []);
+    // Status events are append-only (0050); TRUNCATE clears the fixture chain.
+    await testDatabase.client.query("TRUNCATE payout_requests CASCADE", []);
 
     for (const [offset, status] of ["REJECTED", "CANCELLED"].entries()) {
       await insertPayout({
@@ -941,7 +990,8 @@ describe("PostgreSQL Day 13 financial persistence closure", () => {
         sequence: 193 + offset * 2,
         status: "REQUESTED",
       });
-      await testDatabase.client.query("DELETE FROM payout_requests", []);
+      // Status events are append-only (0050); TRUNCATE clears the fixture chain.
+      await testDatabase.client.query("TRUNCATE payout_requests CASCADE", []);
     }
 
     await insertPayout({

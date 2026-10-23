@@ -16,6 +16,14 @@ import { DrizzleUniversalFundedService } from "../../funded/infrastructure/index
 
 const USER_ID = "55000000-0000-4000-8000-000000000001";
 const ADMIN_ID = "55000000-0000-4000-8000-000000000002";
+const APPROVER_ID = "55000000-0000-4000-8000-000000000003";
+const PAYER_ID = "55000000-0000-4000-8000-000000000004";
+/** P-01 / D-23: review, approval and payment are performed by different admin accounts. */
+function dutyAdmin(action: string): string {
+  if (action === "APPROVE") return APPROVER_ID;
+  if (action === "MARK_PROCESSING" || action === "PAID") return PAYER_ID;
+  return ADMIN_ID;
+}
 const ACTIVATED_AT = new Date("2026-09-01T09:00:00.000Z");
 const migrationsFolder = fileURLToPath(
   new URL("../../../../../../packages/database/src/migrations", import.meta.url),
@@ -41,8 +49,12 @@ describe("P0-RISK-002C1 legacy blocker evidence and canonical lock-order regress
       `INSERT INTO admin_identities
          (id,email_normalized,email_original,display_name,role,status,created_at,updated_at)
        VALUES ($1,'payout-admin@example.test','payout-admin@example.test','Payout Admin',
+               'SUPER_ADMIN','ACTIVE',$2,$2),
+              ($3,'payout-approver@example.test','payout-approver@example.test','Payout Approver',
+               'SUPER_ADMIN','ACTIVE',$2,$2),
+              ($4,'payout-payer@example.test','payout-payer@example.test','Payout Payer',
                'SUPER_ADMIN','ACTIVE',$2,$2)`,
-      [ADMIN_ID, ACTIVATED_AT],
+      [ADMIN_ID, ACTIVATED_AT, APPROVER_ID, PAYER_ID],
     );
     await database.client.query(
       `INSERT INTO display_id_counters(namespace,next_value,updated_at)
@@ -582,7 +594,7 @@ describe("P0-RISK-002C1 legacy blocker evidence and canonical lock-order regress
           payout = await payouts.transition({
             payoutId: payout.id,
             expectedVersion: BigInt(payout.version),
-            adminId: ADMIN_ID,
+            adminId: dutyAdmin(step),
             action: step,
             reason: "Lock regression",
             at: NOW,
@@ -601,7 +613,7 @@ describe("P0-RISK-002C1 legacy blocker evidence and canonical lock-order regress
         const paidInput = {
           payoutId: payout.id,
           expectedVersion: BigInt(payout.version),
-          adminId: ADMIN_ID,
+          adminId: PAYER_ID,
           provider: "TEST",
           providerReference: `ref:${payout.id}`,
           providerIdempotencyKey: `provider:${payout.id}`,
@@ -614,7 +626,7 @@ describe("P0-RISK-002C1 legacy blocker evidence and canonical lock-order regress
             : payouts.transition({
                 payoutId: payout.id,
                 expectedVersion: BigInt(payout.version),
-                adminId: ADMIN_ID,
+                adminId: dutyAdmin(action),
                 action,
                 reason: "Lock regression",
                 at: NOW,
@@ -659,7 +671,7 @@ describe("P0-RISK-002C1 legacy blocker evidence and canonical lock-order regress
         payout = await payouts.transition({
           payoutId: payout.id,
           expectedVersion: BigInt(payout.version),
-          adminId: ADMIN_ID,
+          adminId: dutyAdmin(action),
           action,
           reason: "UTC fence regression",
           at: NOW,
@@ -673,7 +685,7 @@ describe("P0-RISK-002C1 legacy blocker evidence and canonical lock-order regress
       const paidInput = {
         payoutId: payout.id,
         expectedVersion: BigInt(payout.version),
-        adminId: ADMIN_ID,
+        adminId: PAYER_ID,
         provider: "TEST",
         providerReference: `midnight:${payout.id}`,
         providerIdempotencyKey: `midnight-provider:${payout.id}`,
@@ -863,7 +875,7 @@ describe("P0-RISK-002C1 legacy blocker evidence and canonical lock-order regress
       const cancelled = payouts.transition({
         payoutId: payout.id,
         expectedVersion: BigInt(payout.version),
-        adminId: ADMIN_ID,
+        adminId: dutyAdmin("CANCEL"),
         action: "CANCEL",
         reason: "Breach recovery",
         at: NOW,

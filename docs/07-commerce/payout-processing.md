@@ -49,6 +49,8 @@ The request snapshots policy/tier/profit/cycle/destination and replay fingerprin
 
 Transitions use expected versions and reason/status/review/outbox records. [Admin routes](../../apps/api/src/modules/payouts/presentation/payout-api.controller.ts) require `PAYOUTS_MANAGE` and CSRF; MARK_PROCESSING additionally requires SUPER_ADMIN and `PAYOUT_PROVIDER_SEND` reauthentication, while paid recording requires SUPER_ADMIN and `PAYOUT_MARK_PAID` reauthentication.
 
+**Separation of duties (P-01, founder decision D-23):** the Admin accounts that review (START_REVIEW), approve (APPROVE) and pay (MARK_PROCESSING and paid recording) one payout must be different. All Admin accounts keep the same permissions, and there is no dual-approval threshold. The service returns `PAYOUT_SEPARATION_OF_DUTIES_PERMISSION_DENIED` (403). [Migration 0050](../../packages/database/src/migrations/0050_payout_separation_of_duties.sql) enforces the same rule in PostgreSQL for Universal and competition-prize payouts, whichever SQL path writes them. `payout_status_events` is append-only.
+
 Generic domain helpers also model reduced approvals and `REJECT_FORFEIT`. **The current Universal service does not expose those choices:** its approval is exact and rejection keeps profit. Do not document every helper or historical schema option as a reachable Universal Admin action.
 
 ## Paid recording and external transfer limits

@@ -20,6 +20,15 @@ describe("Competition cash prize payout authority", () => {
   let payouts: DrizzleCompetitionPrizePayoutService;
   let previousEncryptionKey: string | undefined;
   const adminId = randomUUID();
+  const approverId = randomUUID();
+  const payerId = randomUUID();
+  /** P-01 / D-23: review, approval and payment are performed by different admin accounts. */
+  const dutyAdmin = (action: string): string =>
+    action === "APPROVE"
+      ? approverId
+      : action === "MARK_PROCESSING" || action === "PAID"
+        ? payerId
+        : adminId;
   const userId = randomUUID();
   const otherUserId = randomUUID();
   const competitionId = randomUUID();
@@ -43,8 +52,18 @@ describe("Competition cash prize payout authority", () => {
       `INSERT INTO admin_identities
          (id,email_normalized,email_original,display_name,role,status,token_version,
           two_factor_enabled,created_at,updated_at,version)
-       VALUES ($1,$2,$2,'Prize Admin','SUPER_ADMIN','ACTIVE',1,true,$3,$3,0)`,
-      [adminId, `${adminId}@admin.example.test`, NOW],
+       VALUES ($1,$2,$2,'Prize Admin','SUPER_ADMIN','ACTIVE',1,true,$3,$3,0),
+              ($4,$5,$5,'Prize Approver','SUPER_ADMIN','ACTIVE',1,true,$3,$3,0),
+              ($6,$7,$7,'Prize Payer','SUPER_ADMIN','ACTIVE',1,true,$3,$3,0)`,
+      [
+        adminId,
+        `${adminId}@admin.example.test`,
+        NOW,
+        approverId,
+        `${approverId}@admin.example.test`,
+        payerId,
+        `${payerId}@admin.example.test`,
+      ],
     );
     for (const [index, id] of [userId, otherUserId].entries()) {
       await database.client.query(
@@ -202,7 +221,7 @@ describe("Competition cash prize payout authority", () => {
       payouts.transition({
         payoutId: first.id,
         expectedVersion: 0n,
-        adminId,
+        adminId: dutyAdmin("APPROVE"),
         action: "APPROVE",
         reason: "Review required",
         at: NOW,
@@ -211,7 +230,7 @@ describe("Competition cash prize payout authority", () => {
     let current = await payouts.transition({
       payoutId: first.id,
       expectedVersion: 0n,
-      adminId,
+      adminId: dutyAdmin("START_REVIEW"),
       action: "START_REVIEW",
       reason: "Evidence review started",
       at: NOW,
@@ -220,7 +239,7 @@ describe("Competition cash prize payout authority", () => {
       payouts.transition({
         payoutId: first.id,
         expectedVersion: 0n,
-        adminId,
+        adminId: dutyAdmin("APPROVE"),
         action: "APPROVE",
         reason: "Stale review",
         at: NOW,
@@ -229,7 +248,7 @@ describe("Competition cash prize payout authority", () => {
     current = await payouts.transition({
       payoutId: first.id,
       expectedVersion: BigInt(current.version),
-      adminId,
+      adminId: dutyAdmin("APPROVE"),
       action: "APPROVE",
       reason: "Award and KYC verified",
       at: NOW,
@@ -237,7 +256,7 @@ describe("Competition cash prize payout authority", () => {
     current = await payouts.transition({
       payoutId: first.id,
       expectedVersion: BigInt(current.version),
-      adminId,
+      adminId: dutyAdmin("MARK_PROCESSING"),
       action: "MARK_PROCESSING",
       reason: "Provider transfer accepted",
       at: NOW,
@@ -245,7 +264,7 @@ describe("Competition cash prize payout authority", () => {
     const providerEvidence = {
       payoutId: first.id,
       expectedVersion: BigInt(current.version),
-      adminId,
+      adminId: payerId,
       provider: "TEST_PROVIDER",
       providerReference: `provider-${first.id}`,
       providerIdempotencyKey: `provider-key-${first.id}`,
@@ -320,7 +339,7 @@ describe("Competition cash prize payout authority", () => {
     const underReview = await payouts.transition({
       payoutId: cancelledRequest.id,
       expectedVersion: 0n,
-      adminId,
+      adminId: dutyAdmin("START_REVIEW"),
       action: "START_REVIEW",
       reason: "Checking current KYC approval",
       at: NOW,
@@ -333,7 +352,7 @@ describe("Competition cash prize payout authority", () => {
       payouts.transition({
         payoutId: cancelledRequest.id,
         expectedVersion: BigInt(underReview.version),
-        adminId,
+        adminId: dutyAdmin("APPROVE"),
         action: "APPROVE",
         reason: "KYC has been revoked",
         at: NOW,
@@ -342,7 +361,7 @@ describe("Competition cash prize payout authority", () => {
     const cancelled = await payouts.transition({
       payoutId: cancelledRequest.id,
       expectedVersion: BigInt(underReview.version),
-      adminId,
+      adminId: dutyAdmin("CANCEL"),
       action: "CANCEL",
       reason: "KYC approval was revoked",
       at: NOW,

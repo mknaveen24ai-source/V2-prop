@@ -6,6 +6,13 @@ import { pool, postRaw, TraderSession } from "./http.js";
 
 export const SEED_EMAIL_PATTERN = "seed-%@seed.pipzora.test";
 const SEED_ADMIN_ID = "00000000-0000-4000-8000-5eed00000001";
+// P-01 / D-23: seeded payout history needs distinct reviewing, approving and paying admins.
+const SEED_PAYOUT_ADMINS = {
+  UNDER_REVIEW: SEED_ADMIN_ID,
+  APPROVED: "00000000-0000-4000-8000-5eed00000002",
+  PROCESSING: "00000000-0000-4000-8000-5eed00000003",
+  PAID: "00000000-0000-4000-8000-5eed00000003",
+} as const;
 
 type Db = pg.Pool;
 const rows = async <T extends pg.QueryResultRow>(db: Db, text: string, params: unknown[] = []) =>
@@ -340,6 +347,15 @@ export async function seedPayouts(db: Db, config: SeedConfig): Promise<number> {
     [SEED_EMAIL_PATTERN],
   );
   if (funded.length === 0) return 0;
+  for (const [index, id] of [...new Set(Object.values(SEED_PAYOUT_ADMINS))].entries()) {
+    const email =
+      index === 0 ? "seed-admin@seed.pipzora.test" : `seed-admin-${index}@seed.pipzora.test`;
+    await db.query(
+      `INSERT INTO admin_identities(id,email_normalized,email_original,display_name,role,status,created_at,updated_at)
+       VALUES($1,$2,$2,'Seed Admin','SUPER_ADMIN','ACTIVE',now(),now()) ON CONFLICT DO NOTHING`,
+      [id, email],
+    );
+  }
   const perAccount = 4;
   const [{ first }] = (await rows<{ first: number }>(
     db,
@@ -364,41 +380,54 @@ export async function seedPayouts(db: Db, config: SeedConfig): Promise<number> {
           ? `public.pipzora_risk_now() - interval '${(statuses.length - k) * 7 + (path.length - path.indexOf(step))} days'`
           : "NULL";
       const approved = path.includes("APPROVED");
-      await db.query(
-        `INSERT INTO payout_requests(id,public_payout_id,idempotency_key,user_id,payout_type,funded_account_id,requested_gross_amount,
+      // One transaction per payout: the deferred duty check runs after its events exist.
+      const client = await db.connect();
+      try {
+        await client.query("BEGIN");
+        await client.query(
+          `INSERT INTO payout_requests(id,public_payout_id,idempotency_key,user_id,payout_type,funded_account_id,requested_gross_amount,
            eligible_gross_amount_snapshot,eligibility_snapshot,reserved_gross_amount,approved_gross_amount,trader_net_amount,firm_share,
            forfeited_amount,amount_currency,split_trader_pct,split_firm_pct,asset,network,wallet_address_encrypted,wallet_normalized_hash,
            status,requested_at,review_started_at,approved_at,processing_at,paid_at,rejected_at,cancelled_at,version)
          VALUES($1,$2,$3,$4,'FUNDED_UNIVERSAL',$5,250,250,$6::jsonb,$7,$8,150,100,0,'USD',60,40,'USDT','TRC20',$9,$10,$11,
            ${at("REQUESTED")},${at("UNDER_REVIEW")},${at("APPROVED")},${at("PROCESSING")},${at("PAID")},${at("REJECTED")},${at("CANCELLED")},$12)`,
-        [
-          id,
-          `PAYOUT-${String(number++).padStart(8, "0")}`,
-          `seed-${id}`,
-          account.user_id,
-          account.id,
-          JSON.stringify({ version: 1, policy: "UNIVERSAL_ROLLING_7_DAY", seeded: true }),
-          ["REJECTED", "CANCELLED", "PAID"].includes(status) ? 0 : 250,
-          approved ? 250 : null,
-          encryptWallet(config.payoutKeyBase64, wallet),
-          createHash("sha256").update(wallet).digest("hex"),
-          status,
-          path.length - 1,
-        ],
-      );
-      for (const [step, to] of path.entries())
-        await db.query(
-          `INSERT INTO payout_status_events(id,payout_id,from_status,to_status,actor_type,actor_id,reason,created_at)
-           VALUES($1,$2,$3,$4,$5,$6,'seed',public.pipzora_risk_now())`,
           [
-            randomUUID(),
             id,
-            step === 0 ? null : path[step - 1],
-            to,
-            step === 0 ? "TRADER" : "ADMIN",
-            step === 0 ? account.user_id : SEED_ADMIN_ID,
+            `PAYOUT-${String(number++).padStart(8, "0")}`,
+            `seed-${id}`,
+            account.user_id,
+            account.id,
+            JSON.stringify({ version: 1, policy: "UNIVERSAL_ROLLING_7_DAY", seeded: true }),
+            ["REJECTED", "CANCELLED", "PAID"].includes(status) ? 0 : 250,
+            approved ? 250 : null,
+            encryptWallet(config.payoutKeyBase64, wallet),
+            createHash("sha256").update(wallet).digest("hex"),
+            status,
+            path.length - 1,
           ],
         );
+        for (const [step, to] of path.entries())
+          await client.query(
+            `INSERT INTO payout_status_events(id,payout_id,from_status,to_status,actor_type,actor_id,reason,created_at)
+           VALUES($1,$2,$3,$4,$5,$6,'seed',public.pipzora_risk_now())`,
+            [
+              randomUUID(),
+              id,
+              step === 0 ? null : path[step - 1],
+              to,
+              step === 0 ? "TRADER" : "ADMIN",
+              step === 0
+                ? account.user_id
+                : (SEED_PAYOUT_ADMINS[to as keyof typeof SEED_PAYOUT_ADMINS] ?? SEED_ADMIN_ID),
+            ],
+          );
+        await client.query("COMMIT");
+      } catch (error) {
+        await client.query("ROLLBACK");
+        throw error;
+      } finally {
+        client.release();
+      }
       inserted++;
     }
   }

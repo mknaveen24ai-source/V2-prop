@@ -1,0 +1,136 @@
+import { execFileSync } from "node:child_process";
+import { createHash, randomUUID } from "node:crypto";
+import { connect } from "node:net";
+import { describe, expect, it } from "vitest";
+import { PASSWORD, rawRequest, state, surfaceClient } from "../lib/stack.mjs";
+
+// Phase 04 edge (deploy/Caddyfile). The stack runs Caddy with ADMIN_ALLOWED_CIDRS =
+// "127.0.0.1/32 ::1/128": the suite is the inside client, 127.0.0.2 an outside one.
+const OUTSIDE = "127.0.0.2";
+const hostOf = (surface) => new URL(state.origins[surface]).host;
+const caddy = (surface) => state.urls[`caddy${surface[0].toUpperCase()}${surface.slice(1)}`];
+const viaCaddy = (surface, options) =>
+  rawRequest(caddy(surface), {
+    ...options,
+    headers: { host: hostOf(surface), ...options.headers },
+  });
+
+describe("[S-08] Admin and Support IP allowlist", () => {
+  it.each(["admin", "support"])(
+    "the %s host answers a client inside the allowlist",
+    async (surface) => {
+      for (const path of ["/", "/api/v1/health/live"]) {
+        expect((await viaCaddy(surface, { path })).status, path).toBe(200);
+      }
+    },
+  );
+
+  it.each(["admin", "support"])(
+    "the %s host refuses a client outside the allowlist, app and API alike",
+    async (surface) => {
+      for (const path of ["/", "/login", "/api/v1/health/live", `/api/v1/${surface}/auth/login`]) {
+        const response = await viaCaddy(surface, { path, localAddress: OUTSIDE });
+        expect(response.status, path).toBe(403);
+        expect(response.text, path).toBe("");
+      }
+    },
+  );
+
+  it.each(["admin", "support"])(
+    "a spoofed X-Forwarded-For does not let an outside client into the %s host",
+    async (surface) => {
+      const response = await viaCaddy(surface, {
+        path: "/api/v1/health/live",
+        localAddress: OUTSIDE,
+        headers: { "x-forwarded-for": "127.0.0.1", "x-real-ip": "127.0.0.1" },
+      });
+      expect(response.status).toBe(403);
+    },
+  );
+
+  it.each(["trader", "marketing"])("the %s host is not restricted", async (surface) => {
+    expect((await viaCaddy(surface, { path: "/", localAddress: OUTSIDE })).status).toBe(200);
+  });
+});
+
+describe("[DV-04] real client IP through Caddy (API TRUSTED_PROXY_HOPS=1)", () => {
+  // The per-IP register window keys on sha256 of the address the API resolved
+  // (rateLimitFingerprint in apps/api/src/platform/security/redis-security.ts).
+  const fingerprint = (ip) => createHash("sha256").update(`${ip.length}:${ip};`).digest("hex");
+  const registerWindowExists = (ip) =>
+    execFileSync("docker", [
+      "exec",
+      "pf-sec-redis",
+      "redis-cli",
+      "EXISTS",
+      `rate:trader:register:ip:${fingerprint(ip)}`,
+    ])
+      .toString()
+      .trim() === "1";
+
+  it("the API keys per-IP limits on the client's address, not a client-sent X-Forwarded-For", async () => {
+    const spoofed = "203.0.113.77";
+    const client = surfaceClient("trader");
+    const response = await client.post(
+      "/api/v1/auth/register",
+      {
+        firstName: "Edge",
+        lastName: "Client",
+        email: `edge-${randomUUID()}@example.test`,
+        country: "IN",
+        password: PASSWORD,
+        passwordConfirmation: PASSWORD,
+        acceptTerms: true,
+        acceptPrivacy: true,
+        acceptRiskDisclosure: true,
+        acceptMarketing: false,
+      },
+      { localAddress: OUTSIDE, headers: { "x-forwarded-for": spoofed, "x-real-ip": spoofed } },
+    );
+    expect(response.status).toBeLessThan(300);
+    expect(registerWindowExists(OUTSIDE)).toBe(true);
+    expect(registerWindowExists(spoofed)).toBe(false);
+  });
+});
+
+describe("[DV-04] request limits at the edge", () => {
+  const plain = { "content-type": "application/octet-stream" };
+
+  it("refuses an API body over 1 MB at the edge", async () => {
+    const response = await viaCaddy("trader", {
+      method: "POST",
+      path: "/api/v1/auth/login",
+      headers: plain,
+      body: Buffer.alloc(1_100_000, 0x61),
+    });
+    expect(response.status).toBe(413);
+    // Caddy's own refusal, not the API's JSON error.
+    expect(response.json).toBeUndefined();
+  });
+
+  it("lets a KYC submission body up to the API's own limit through", async () => {
+    const response = await viaCaddy("trader", {
+      method: "POST",
+      path: "/api/v1/kyc/00000000-0000-4000-8000-000000000000/submissions",
+      headers: { "content-type": "application/json", origin: state.origins.trader },
+      body: Buffer.alloc(5_000_000, 0x61),
+    });
+    // The API answers (no session, no CSRF token); the edge did not cut the body.
+    expect(response.status).not.toBe(413);
+    expect(response.json?.error?.code).toBeDefined();
+  });
+
+  it("closes a connection whose request headers do not arrive within 10 s", async () => {
+    const started = Date.now();
+    const closedAfter = await new Promise((resolve, reject) => {
+      const socket = connect(new URL(caddy("trader")).port, "127.0.0.1", () =>
+        socket.write(`GET / HTTP/1.1\r\nHost: ${hostOf("trader")}\r\n`),
+      );
+      socket.on("error", reject);
+      socket.on("close", () => resolve(Date.now() - started));
+      socket.resume();
+    });
+    expect(closedAfter).toBeGreaterThanOrEqual(9_000);
+    expect(closedAfter).toBeLessThan(15_000);
+  }, 20_000);
+});

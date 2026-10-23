@@ -90,6 +90,10 @@ check 200 admin.pipzora.localhost /
 check 200 support.pipzora.localhost /
 check 200 pipzora.localhost /
 check 404 pipzora.localhost /no-such-page
+# S-05 / S-06: internal routes are denied on every public host.
+check 404 trader.pipzora.localhost /api/v1/internal/payments/reconcile -X POST
+check 404 admin.pipzora.localhost /API/V1/INTERNAL/payments/reconcile -X POST
+check 404 trader.pipzora.localhost /internal/v1/trading/orders -X POST
 check 101 trader.pipzora.localhost /realtime --http1.1 \
   -H 'Connection: Upgrade' -H 'Upgrade: websocket' -H 'Sec-WebSocket-Version: 13' \
   -H 'Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==' \

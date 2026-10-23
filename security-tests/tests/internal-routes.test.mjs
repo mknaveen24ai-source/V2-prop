@@ -10,9 +10,40 @@ const viaCaddy = (method, path, host = traderHost, headers = {}) =>
     headers: { host, ...headers },
     body: method === "POST" ? {} : undefined,
   });
+const apiOrigin = state.urls.api.replace(/\/api\/v1$/, "");
+const viaApi = (path, headers = {}) =>
+  rawRequest(apiOrigin, { method: "POST", path, headers, body: {} });
+const caddyBase = (surface) => state.urls[`caddy${surface[0].toUpperCase()}${surface.slice(1)}`];
 // The Engine's internal handlers answer INTERNAL_AUTHENTICATION_FAILED; anything else never reached them.
 const reachedEngineInternal = (response) =>
   response.text.includes("INTERNAL_AUTHENTICATION_FAILED");
+// The API's internal controllers answer INTERNAL_AUTHENTICATION_FAILED, or VALIDATION_FAILED for
+// the ticket routes that still validate first (S-13).
+const reachedApiInternal = (response) =>
+  /INTERNAL_AUTHENTICATION_FAILED|VALIDATION_FAILED/.test(response.text);
+
+// Path tricks a proxy and Express may read differently: case (Express routes case-insensitively),
+// dot segments, doubled slashes, %-encoding, trailing slash/dot, matrix parameters, query.
+const apiVariants = [
+  "/api/v1/internal/payments/reconcile",
+  "/API/V1/INTERNAL/payments/reconcile",
+  "/api/v1/Internal/payments/reconcile",
+  "//api/v1/internal/payments/reconcile",
+  "/api//v1/internal/payments/reconcile",
+  "/api/v1//internal/payments/reconcile",
+  "/api/v1/./internal/payments/reconcile",
+  "/api/v1/x/../internal/payments/reconcile",
+  "/api/v2/../v1/internal/payments/reconcile",
+  "/api/v1/%69nternal/payments/reconcile",
+  "/api/v1/%2e/internal/payments/reconcile",
+  "/api/v1/internal%2fpayments/reconcile",
+  "/api/v1/internal/./payments/reconcile",
+  "/api/v1/internal/payments/reconcile/",
+  "/api/v1/internal/payments/reconcile?x=1",
+  "/api/v1/internal/payments/reconcile;x",
+  "/realtime/../api/v1/internal/payments/reconcile",
+  "/api/v1/internal/realtime/tickets/consume",
+];
 
 const engineVariants = [
   "/internal/v1/trading/orders",
@@ -87,19 +118,43 @@ describe("[Internal routes] API /api/v1/internal/* through Caddy", () => {
     "/api/v1/internal/competitions/awards/00000000-0000-4000-8000-000000000000/fulfill-free-challenge",
   ];
 
-  it.fails.each(internal)(
+  // S-05 (partial, Phase 04): Caddy denies /api/v1/internal/* on every public host.
+  it.each(internal)(
     "[S-05] %s is not routed to the API from the public trader host",
     async (path) => {
       const response = await viaCaddy("POST", path);
-      // Secure target: the proxy denies the path (e.g. 403/404 before the API sees it).
-      expect(response.text).not.toMatch(/INTERNAL_AUTHENTICATION_FAILED|VALIDATION_FAILED/);
+      expect(response.status).toBe(404);
+      expect(reachedApiInternal(response)).toBe(false);
     },
   );
 
-  it.each(internal)("%s still refuses a browser request without the bearer", async (path) => {
-    const response = await viaCaddy("POST", path, traderHost, {
-      "content-type": "application/json",
+  it("the API internal handler is reachable directly (control)", async () => {
+    const response = await rawRequest(apiOrigin, {
+      method: "POST",
+      path: "/api/v1/internal/payments/reconcile",
+      body: {},
     });
+    expect(reachedApiInternal(response)).toBe(true);
+  });
+
+  it.each(
+    apiVariants.flatMap((path) =>
+      ["trader", "admin", "support", "marketing"].map((surface) => [surface, path]),
+    ),
+  )("[S-05] the %s host never routes %s to an API internal handler", async (surface, path) => {
+    const response = await rawRequest(caddyBase(surface), {
+      method: "POST",
+      path,
+      headers: { host: new URL(state.origins[surface]).host },
+      body: {},
+    });
+    expect(response.status).not.toBe(200);
+    expect(reachedApiInternal(response)).toBe(false);
+  });
+
+  // Defence in depth behind the edge: the API itself still refuses (tested on its own listener).
+  it.each(internal)("%s still refuses a browser request without the bearer", async (path) => {
+    const response = await viaApi(path, { "content-type": "application/json" });
     expect([400, 401]).toContain(response.status);
     expect(response.status).not.toBe(200);
   });
@@ -107,7 +162,7 @@ describe("[Internal routes] API /api/v1/internal/* through Caddy", () => {
   it.each(internal)(
     "%s refuses a request carrying a browser Origin even with the bearer",
     async (path) => {
-      const response = await viaCaddy("POST", path, traderHost, {
+      const response = await viaApi(path, {
         authorization: `Bearer ${state.secrets.internal}`,
         origin: state.origins.trader,
       });
@@ -117,7 +172,7 @@ describe("[Internal routes] API /api/v1/internal/* through Caddy", () => {
   );
 
   it.fails("[S-13] internal ticket consume authenticates before validating the body", async () => {
-    const response = await viaCaddy("POST", "/api/v1/internal/realtime/tickets/consume");
+    const response = await viaApi("/api/v1/internal/realtime/tickets/consume");
     expect(response.status).toBe(401);
   });
 });

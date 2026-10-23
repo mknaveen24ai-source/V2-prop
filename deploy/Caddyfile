@@ -6,6 +6,22 @@
 {
 	# Operator extension point, e.g. `email ops@example.com` for ACME account notices.
 	{$CADDY_GLOBAL_OPTIONS}
+
+	servers {
+		# DV-04: bound slow clients. read_body covers a whole upload, so it fits the largest
+		# body (a 42 MB KYC submission) on a slow uplink. WebSockets are not cut by these:
+		# Caddy clears the deadlines on upgrade (checked with a 20 s socket under 5 s limits).
+		timeouts {
+			read_header 10s
+			read_body 3m
+			write 2m
+			idle 2m
+		}
+		# Real client IP. Caddy is the edge: it trusts no proxy, so it replaces any client-sent
+		# X-Forwarded-For with the peer address and the API takes it with TRUSTED_PROXY_HOPS=1.
+		# Behind a CDN, list the CDN ranges here and raise TRUSTED_PROXY_HOPS by one.
+		trusted_proxies static {$CADDY_TRUSTED_PROXIES}
+	}
 }
 
 # S-04: transport and browser hardening for every response on every host. Deferred so these
@@ -30,6 +46,51 @@
 	header Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self' wss://{host}; worker-src 'self' blob:; object-src 'none'; base-uri 'self'; frame-ancestors 'none'; form-action 'self'"
 }
 
+# S-05 / S-06: internal service routes are never reachable from a public host. Caddy matches the
+# cleaned, unescaped, case-folded path, so dot segments, doubled slashes, %-encoding and case
+# tricks all land here. Must stay the first handle of every site.
+(deny_internal) {
+	@internal path /api/v1/internal /api/v1/internal/* /internal /internal/*
+	handle @internal {
+		respond 404
+	}
+}
+
+# S-08: Admin and Support answer only clients inside ADMIN_ALLOWED_CIDRS (space-separated).
+# Unset means every client; the edge entrypoint logs a warning in that case.
+(admin_allowlist) {
+	@outside_allowlist not client_ip {$ADMIN_ALLOWED_CIDRS:0.0.0.0/0 ::/0}
+	handle @outside_allowlist {
+		respond 403
+	}
+}
+
+# DV-04: JSON API traffic. The API itself caps JSON at 100 kB; this is the outer bound.
+(api_proxy) {
+	handle /api/* {
+		request_body {
+			max_size 1MB
+		}
+		encode zstd gzip
+		reverse_proxy {$API_UPSTREAM:api:4000} {
+			transport http {
+				dial_timeout 5s
+				response_header_timeout 60s
+			}
+		}
+	}
+}
+
+(spa) {
+	handle {
+		import spa_csp
+		encode zstd gzip
+		root * {args[0]}
+		try_files {path} /index.html
+		file_server
+	}
+}
+
 # DV-01: container health probe (edge image HEALTHCHECK), loopback only.
 http://:2020 {
 	bind 127.0.0.1
@@ -38,57 +99,73 @@ http://:2020 {
 
 {$TRADER_HOST} {
 	import security_headers
-	handle /realtime* {
-		reverse_proxy {$ENGINE_UPSTREAM:engine:4100}
+	import deny_internal
+	# The Engine's WebSocket path, exactly; nothing else on this host reaches the Engine.
+	@realtime path /realtime
+	handle @realtime {
+		reverse_proxy {$ENGINE_UPSTREAM:engine:4100} {
+			transport http {
+				dial_timeout 5s
+			}
+			# DV-04 WebSocket timeouts: reconnect at least daily; on a config reload, keep
+			# open sockets for 5 minutes instead of dropping every trader at once.
+			stream_timeout 24h
+			stream_close_delay 5m
+		}
 	}
-	handle /api/* {
-		reverse_proxy {$API_UPSTREAM:api:4000}
+	# KYC submission: three documents of up to 10 MiB as base64 JSON (the API's own limit is
+	# KYC_UPLOAD_MAX_TRANSPORT_BYTES = 41,959,432 bytes).
+	@kyc_submission {
+		method POST
+		path_regexp (?i)^/api/v1/kyc/[^/]+/submissions/?$
 	}
-	handle {
-		import spa_csp
-		root * {$TRADER_DIST:/srv/web}
-		try_files {path} /index.html
-		file_server
+	handle @kyc_submission {
+		request_body {
+			max_size 42MB
+		}
+		reverse_proxy {$API_UPSTREAM:api:4000} {
+			transport http {
+				dial_timeout 5s
+				response_header_timeout 60s
+			}
+		}
 	}
+	import api_proxy
+	import spa {$TRADER_DIST:/srv/web}
 }
 
 {$ADMIN_HOST} {
 	import security_headers
-	handle /api/* {
-		reverse_proxy {$API_UPSTREAM:api:4000}
-	}
-	handle {
-		import spa_csp
-		root * {$ADMIN_DIST:/srv/admin}
-		try_files {path} /index.html
-		file_server
-	}
+	import deny_internal
+	import admin_allowlist
+	import api_proxy
+	import spa {$ADMIN_DIST:/srv/admin}
 }
 
 {$SUPPORT_HOST} {
 	import security_headers
-	handle /api/* {
-		reverse_proxy {$API_UPSTREAM:api:4000}
-	}
-	handle {
-		import spa_csp
-		root * {$SUPPORT_DIST:/srv/support}
-		try_files {path} /index.html
-		file_server
-	}
+	import deny_internal
+	import admin_allowlist
+	import api_proxy
+	import spa {$SUPPORT_DIST:/srv/support}
 }
 
 # Prerendered marketing site: extension-less routes and a real 404. Its CSP carries the hashes of
 # its exact inline scripts, generated at build time (deploy/caddy/marketing-csp.mjs).
 {$MARKETING_HOST} {
 	import security_headers
-	import {$MARKETING_CSP_FILE:/etc/caddy/marketing-csp.caddy}
-	root * {$MARKETING_DIST:/srv/marketing}
-	try_files {path} {path}.html
-	file_server
+	import deny_internal
+	handle {
+		import {$MARKETING_CSP_FILE:/etc/caddy/marketing-csp.caddy}
+		encode zstd gzip
+		root * {$MARKETING_DIST:/srv/marketing}
+		try_files {path} {path}.html
+		file_server
+	}
 	handle_errors 404 {
 		import security_headers
 		import {$MARKETING_CSP_FILE:/etc/caddy/marketing-csp.caddy}
+		root * {$MARKETING_DIST:/srv/marketing}
 		rewrite * /404.html
 		file_server {
 			status 404

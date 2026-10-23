@@ -4,6 +4,8 @@
 // Usage: build the SPAs as deployed (NEXT_PUBLIC_API_URL empty, deploy/SAME-ORIGIN-API.md), then
 // SEC_REAL_SPA=true node stack.mjs up, start the marketing preview on MARKETING_URL and run
 // node browser-csp.mjs
+// Against the edge image (Phase 04): SEC_EDGE_IMAGE=pipzora/edge:local node stack.mjs up, then
+// MARKETING_URL=http://marketing.localhost:18083 node browser-csp.mjs (Caddy serves marketing).
 // No dependencies: drives Chrome over the DevTools protocol with Node's built-in WebSocket.
 import { spawn } from "node:child_process";
 import { mkdtempSync, rmSync } from "node:fs";

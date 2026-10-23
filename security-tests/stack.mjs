@@ -5,6 +5,8 @@
 // Writes the run state (ports, generated secrets) to security-tests/.state/stack.json (git-ignored).
 // SEC_PERF_PROBE_DIR=<dir> preloads perf/lib/event-loop-probe.mjs into each service.
 // SEC_HARNESS_INGEST=true enables the Engine's local/test harness tick ingest.
+// SEC_EDGE_IMAGE=<image> runs the built edge image (Dockerfile target `edge`: Caddy with the four
+// static apps baked in) instead of stock Caddy with mounted apps; the repo Caddyfile still wins.
 import { spawn, spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { existsSync, mkdirSync, openSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -18,7 +20,15 @@ const statePath = resolve(stateDir, "stack.json");
 
 const PG = { name: "pf-sec-pg", port: Number(process.env.SEC_PG_PORT ?? 55442) };
 const REDIS = { name: "pf-sec-redis", port: Number(process.env.SEC_REDIS_PORT ?? 56390) };
-const CADDY = { name: "pf-sec-caddy", trader: 18080, admin: 18081, support: 18082 };
+const CADDY = {
+  name: "pf-sec-caddy",
+  image:
+    "caddy:2.11.7-alpine@sha256:eb4d35b7452d1ab6171fbdbe8d9275b2301dad6dad92115d91e19fb9b24d510f",
+  trader: 18080,
+  admin: 18081,
+  support: 18082,
+  marketing: 18083,
+};
 const PORTS = { api: 14000, apiPlisio: 14010, engine: 14100, fakePlisio: 14200 };
 const PROTECTED = new Set(["propfirm-v2-postgres", "propfirm-v2-redis"]);
 
@@ -278,6 +288,7 @@ async function up() {
     trader: `http://trader.localhost:${CADDY.trader}`,
     admin: `http://admin.localhost:${CADDY.admin}`,
     support: `http://support.localhost:${CADDY.support}`,
+    marketing: `http://marketing.localhost:${CADDY.marketing}`,
   };
   const kycRoot = resolve(stateDir, "kyc");
   rmSync(kycRoot, { recursive: true, force: true });
@@ -303,14 +314,23 @@ async function up() {
 
   // The real deploy/Caddyfile; plain-http site addresses keep TLS out of a local run.
   // SEC_REAL_SPA=true serves the built apps (pnpm build) instead of the fixture page, for the
-  // browser CSP check (browser-csp.mjs, S-04/FE-01).
-  const realSpa = process.env.SEC_REAL_SPA === "true";
-  const spaMounts = realSpa
-    ? ["web", "admin", "support"].flatMap((app) => [
-        "-v",
-        `${resolve(root, `apps/${app}/dist`)}:/srv/${app}:ro`,
-      ])
-    : ["-v", `${resolve(here, "fixtures/spa")}:/srv/spa:ro`];
+  // browser CSP check (browser-csp.mjs, S-04/FE-01). SEC_EDGE_IMAGE serves the apps in that image.
+  const edgeImage = process.env.SEC_EDGE_IMAGE;
+  const realSpa = process.env.SEC_REAL_SPA === "true" || edgeImage !== undefined;
+  const spaMounts = edgeImage
+    ? []
+    : realSpa
+      ? ["web", "admin", "support", "marketing"].flatMap((app) => [
+          "-v",
+          `${resolve(root, `apps/${app}/dist`)}:/srv/${app}:ro`,
+        ])
+      : [
+          "-v",
+          `${resolve(here, "fixtures/spa")}:/srv/spa:ro`,
+          "-v",
+          `${resolve(here, "fixtures/marketing-csp.caddy")}:/etc/caddy/marketing-csp.caddy:ro`,
+        ];
+  const dist = (app) => (edgeImage ? [] : ["-e", `${app.toUpperCase()}_DIST=/srv/spa`]);
   container(CADDY.name, [
     "--network",
     "host",
@@ -324,16 +344,16 @@ async function up() {
     "-e",
     `SUPPORT_HOST=${origins.support}`,
     "-e",
+    `MARKETING_HOST=${origins.marketing}`,
+    // S-08: the suite reaches the hosts from 127.0.0.1; tests use 127.0.0.2 as an outside client.
+    "-e",
+    "ADMIN_ALLOWED_CIDRS=127.0.0.1/32 ::1/128",
+    "-e",
     `API_UPSTREAM=127.0.0.1:${PORTS.api}`,
     "-e",
     `ENGINE_UPSTREAM=127.0.0.1:${PORTS.engine}`,
-    "-e",
-    `TRADER_DIST=${realSpa ? "/srv/web" : "/srv/spa"}`,
-    "-e",
-    `ADMIN_DIST=${realSpa ? "/srv/admin" : "/srv/spa"}`,
-    "-e",
-    `SUPPORT_DIST=${realSpa ? "/srv/support" : "/srv/spa"}`,
-    "caddy:2-alpine",
+    ...(realSpa && !edgeImage ? [] : ["trader", "admin", "support", "marketing"].flatMap(dist)),
+    edgeImage ?? CADDY.image,
   ]);
 
   const state = {
@@ -351,6 +371,7 @@ async function up() {
       caddyTrader: `http://127.0.0.1:${CADDY.trader}`,
       caddyAdmin: `http://127.0.0.1:${CADDY.admin}`,
       caddySupport: `http://127.0.0.1:${CADDY.support}`,
+      caddyMarketing: `http://127.0.0.1:${CADDY.marketing}`,
     },
     origins,
     kycRoot,

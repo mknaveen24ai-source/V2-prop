@@ -171,6 +171,10 @@ services:
       ADMIN_HOST: ${ADMIN_HOST:?set ADMIN_HOST in .env}
       SUPPORT_HOST: ${SUPPORT_HOST:?set SUPPORT_HOST in .env}
       MARKETING_HOST: ${MARKETING_HOST:?set MARKETING_HOST in .env}
+      # S-08: optional client allowlist for the Admin and Support hosts (empty = open, warned).
+      ADMIN_ALLOWED_CIDRS: ${ADMIN_ALLOWED_CIDRS:-}
+      # Proxies (e.g. a CDN) whose X-Forwarded-For Caddy may trust; empty while Caddy is the edge.
+      CADDY_TRUSTED_PROXIES: ${CADDY_TRUSTED_PROXIES:-}
       CADDY_GLOBAL_OPTIONS: ${CADDY_GLOBAL_OPTIONS:-}
     volumes:
       # Certificates and ACME account keys.

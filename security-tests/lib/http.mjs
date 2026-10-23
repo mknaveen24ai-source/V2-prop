@@ -2,7 +2,7 @@
 // and keeps a per-client cookie jar. fetch() cannot do either, which matters for proxy tests.
 import { request } from "node:http";
 
-export function rawRequest(base, { method = "GET", path, headers = {}, body } = {}) {
+export function rawRequest(base, { method = "GET", path, headers = {}, body, localAddress } = {}) {
   const url = new URL(base);
   const payload =
     body === undefined
@@ -15,6 +15,8 @@ export function rawRequest(base, { method = "GET", path, headers = {}, body } = 
       {
         host: url.hostname,
         port: url.port,
+        // A second loopback address (127.0.0.2) stands in for a client outside an IP allowlist.
+        ...(localAddress ? { localAddress } : {}),
         method,
         path,
         headers: {
@@ -75,13 +77,14 @@ export class Client {
     }
   }
 
-  async send(method, path, { body, headers = {}, csrf = true, origin = true } = {}) {
+  async send(method, path, { body, headers = {}, csrf = true, origin = true, localAddress } = {}) {
     const mutation = !["GET", "HEAD", "OPTIONS"].includes(method);
     const csrfValue = this.cookies.get(this.csrfCookie);
     const response = await rawRequest(this.base, {
       method,
       path,
       body,
+      localAddress,
       headers: {
         ...(this.host ? { host: this.host } : {}),
         ...(origin && this.origin ? { origin: this.origin } : {}),

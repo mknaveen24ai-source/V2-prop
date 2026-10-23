@@ -23,16 +23,17 @@ describe("API application production exposure", () => {
   it.each([
     ["local", true],
     ["test", true],
-    ["staging", true],
+    ["staging", false],
     ["production", false],
   ] as const)("sets documentation exposure for %s", (appEnv, expected) => {
     expect(apiDocumentationEnabled({ appEnv })).toBe(expected);
   });
 
   it.each([
-    ["staging", 1],
+    ["test", 1],
+    ["staging", 0],
     ["production", 0],
-  ] as const)("mounts Swagger endpoints %s times in %s", (appEnv, expectedCalls) => {
+  ] as const)("mounts Swagger endpoints in %s %s times", (appEnv, expectedCalls) => {
     const { app, express } = applicationHarness();
     vi.spyOn(SwaggerModule, "createDocument").mockReturnValue(DOCUMENT);
     const setup = vi.spyOn(SwaggerModule, "setup").mockImplementation(() => undefined);

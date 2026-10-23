@@ -5,8 +5,9 @@ import { credentialedCorsOrigin } from "./platform/security/origin-csrf.js";
 
 export const API_PREFIX = "api/v1";
 
+/** S-09: the full API map is served only to local and test environments. */
 export function apiDocumentationEnabled(config: Pick<ApiConfig, "appEnv">): boolean {
-  return config.appEnv !== "production";
+  return config.appEnv === "local" || config.appEnv === "test";
 }
 
 export function configureApiApplication(

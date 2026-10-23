@@ -634,6 +634,16 @@ describe("dependency security HTTP regressions", () => {
     }
   });
 
+  it.each(["staging", "production"] as const)(
+    "S-09: serves no API documentation in %s",
+    async (appEnv) => {
+      const created = await fixture({ appEnv });
+      for (const path of ["/api/v1/docs", "/api/v1/docs-json", "/api/v1/docs-yaml"]) {
+        expect((await fetch(`${created.origin}${path}`)).status, path).toBe(404);
+      }
+    },
+  );
+
   it("ignores forwarded IP headers with the default trusted-proxy configuration", async () => {
     const created = await fixture();
     const response = await fetch(`${created.origin}/api/v1/security-fixture/client-ip`, {

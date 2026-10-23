@@ -1,6 +1,7 @@
 packages:
   - "apps/*"
   - "packages/*"
+  - "tools/test-harness"
 allowBuilds:
   "@scarf/scarf": false
   argon2: true

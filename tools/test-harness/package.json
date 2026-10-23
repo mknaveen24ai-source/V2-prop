@@ -1,0 +1,18 @@
+{
+  "name": "@propfirm/test-harness",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./ticks": "./ticks/index.ts"
+  },
+  "scripts": {
+    "lint": "eslint ticks --max-warnings 0",
+    "test": "vitest run ticks",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "ticks": "tsx ticks/cli.ts"
+  },
+  "dependencies": {
+    "@propfirm/providers": "workspace:*"
+  }
+}

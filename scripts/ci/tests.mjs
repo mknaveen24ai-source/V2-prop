@@ -26,6 +26,7 @@ export const suites = {
   shared: { dir: "packages/shared", count: 82 },
   providers: { dir: "packages/providers", count: 69 },
   contracts: { dir: "packages/contracts", count: 21 },
+  "test-harness": { dir: "tools/test-harness", count: 18 },
   "news-recovery-integration": { dir: ".", count: 26, integration: true },
   "database-integration": { dir: "packages/database", count: 384, integration: true },
   "api-integration": { dir: "apps/api", count: 514, integration: true, shards: 2 },
@@ -59,6 +60,7 @@ export const groups = {
     "contracts",
     "providers",
     "worker",
+    "test-harness",
   ].map((name) => [name, 1]),
   "database-integration": [["database-integration", 1]],
   "api-integration-1": [["api-integration", 1]],
@@ -123,7 +125,17 @@ function unique(values, label) {
 export function discoverApplicationTests() {
   const result = spawnSync(
     "git",
-    ["ls-files", "--cached", "--others", "--exclude-standard", "--", "apps", "packages", "tests"],
+    [
+      "ls-files",
+      "--cached",
+      "--others",
+      "--exclude-standard",
+      "--",
+      "apps",
+      "packages",
+      "tests",
+      "tools",
+    ],
     { cwd: root, encoding: "utf8" },
   );
   assert.equal(result.status, 0, result.stderr);
@@ -303,7 +315,7 @@ export function aggregate(directory, expectedIdentity = identity(), publish = tr
     result[suite.integration ? "integration" : "units"] += count;
   }
   checkFileCoverage(inventories, discoverApplicationTests());
-  assert.equal(result.units, 2361);
+  assert.equal(result.units, 2379);
   assert.equal(result.integration, 1307);
   writeJson(resolve(directory, "summary.json"), result);
   const summary = `Verified ${result.units}/${result.units} units and ${result.integration}/${result.integration} integration tests. All shard files are present exactly once.\n\n${Object.entries(

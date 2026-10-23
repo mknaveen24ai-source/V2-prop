@@ -457,6 +457,12 @@ importers:
         specifier: 19.3.0
         version: 19.3.0(react@19.3.0)
 
+  tools/test-harness:
+    dependencies:
+      '@propfirm/providers':
+        specifier: workspace:*
+        version: link:../../packages/providers
+
 packages:
 
   '@acemir/cssom@0.9.31':

@@ -13,3 +13,5 @@ packages/database/src/migrations/meta
 
 # Generated Storybook output; ignored by a nested .gitignore that Prettier does not read.
 /.agents/tools/devtools-001/storybook-static
+# Untracked fix-program operator prompts.
+/pipzora-fix-prompts

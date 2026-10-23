@@ -1,4 +1,4 @@
-import { createCipheriv, createHash, randomBytes, randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import {
   allocateDisplayNumber,
   lockAccountsAndAssertRiskSettled,
@@ -8,6 +8,8 @@ import {
   type QueryResultRow,
 } from "@propfirm/database";
 import { assertPayoutSeparationOfDuties } from "./payout-separation-of-duties.js";
+import { loadApiConfig, type ApiConfig } from "@propfirm/config/server";
+import { FieldCipher } from "../../../platform/security/field-encryption.js";
 import { decimalFromString } from "@propfirm/shared/decimal";
 import { confirmPayoutDestination, type PayoutDestinationInput } from "../domain/index.js";
 
@@ -67,23 +69,6 @@ SELECT payout.id,payout.public_payout_id,payout.idempotency_key,payout.user_id,
        award.competition_id,award.placement
   FROM payout_requests payout
   JOIN competition_prize_awards award ON award.id=payout.competition_prize_award_id`;
-
-function encryptionKey(): Buffer {
-  const encoded = process.env["PAYOUT_DESTINATION_ENCRYPTION_KEY_BASE64"];
-  if (encoded === undefined) throw new Error("PAYOUT_DESTINATION_ENCRYPTION_KEY_REQUIRED");
-  const key = Buffer.from(encoded, "base64");
-  if (key.length !== 32) throw new Error("PAYOUT_DESTINATION_ENCRYPTION_KEY_INVALID");
-  return key;
-}
-
-function encryptDestination(value: string): string {
-  const nonce = randomBytes(12);
-  const cipher = createCipheriv("aes-256-gcm", encryptionKey(), nonce);
-  const encrypted = Buffer.concat([cipher.update(value, "utf8"), cipher.final()]);
-  return [nonce, cipher.getAuthTag(), encrypted]
-    .map((part) => part.toString("base64url"))
-    .join(".");
-}
 
 function fingerprint(value: unknown): string {
   return createHash("sha256").update(JSON.stringify(value), "utf8").digest("hex");
@@ -242,7 +227,15 @@ async function appendOutbox(
 }
 
 export class DrizzleCompetitionPrizePayoutService {
-  constructor(private readonly database: DatabaseClient) {}
+  readonly #cipher: FieldCipher;
+
+  constructor(
+    private readonly database: DatabaseClient,
+    protection: ApiConfig["dataProtection"]["payoutDestination"] = loadApiConfig().dataProtection
+      .payoutDestination,
+  ) {
+    this.#cipher = new FieldCipher(protection.keyring, "base64url");
+  }
 
   request(input: {
     readonly userId: string;
@@ -319,7 +312,7 @@ export class DrizzleCompetitionPrizePayoutService {
           JSON.stringify(eligibilitySnapshot),
           destination.asset,
           destination.network,
-          encryptDestination(destination.walletNormalized),
+          this.#cipher.encrypt(destination.walletNormalized),
           fingerprint(destination.walletNormalized),
           input.requestedAt,
         ],

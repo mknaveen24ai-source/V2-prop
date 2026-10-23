@@ -21,6 +21,9 @@ const DEPLOYED_ENVIRONMENT = {
   ADMIN_JWT_SECRET: fixtureKey("ADMIN_JWT_SECRET"),
   SUPPORT_JWT_SECRET: fixtureKey("SUPPORT_JWT_SECRET"),
   ADMIN_TOTP_ENCRYPTION_KEY: fixtureKey("ADMIN_TOTP_ENCRYPTION_KEY"),
+  KYC_DATA_ENCRYPTION_KEY_BASE64: fixtureKey("KYC_DATA_ENCRYPTION_KEY_BASE64"),
+  PAYOUT_DESTINATION_ENCRYPTION_KEY_BASE64: fixtureKey("PAYOUT_DESTINATION_ENCRYPTION_KEY_BASE64"),
+  KYC_PRIVATE_STORAGE_ROOT: "/srv/pipzora/private/kyc",
   INTERNAL_SERVICE_AUTH_SECRET: fixtureKey("INTERNAL_SERVICE_AUTH_SECRET"),
   ENGINE_INTERNAL_URL: "https://engine.internal.example",
   API_INTERNAL_URL: "https://api.internal.example/api/v1",
@@ -59,6 +62,8 @@ const SERVICE_SECRETS: Readonly<Record<Service, readonly Secret[]>> = {
     "SUPPORT_JWT_SECRET",
     "ADMIN_TOTP_ENCRYPTION_KEY",
     "INTERNAL_SERVICE_AUTH_SECRET",
+    "KYC_DATA_ENCRYPTION_KEY_BASE64",
+    "PAYOUT_DESTINATION_ENCRYPTION_KEY_BASE64",
   ],
   engine: ["TRADER_JWT_SECRET", "INTERNAL_SERVICE_AUTH_SECRET"],
   worker: ["INTERNAL_SERVICE_AUTH_SECRET"],
@@ -67,6 +72,7 @@ const SERVICE_SECRETS: Readonly<Record<Service, readonly Secret[]>> = {
 /** The issue path reported when a committed default reaches a deployed environment. */
 function placeholderPath(service: Service, secret: Secret): string {
   if (secret === "INTERNAL_SERVICE_AUTH_SECRET") return "internalServices";
+  if (secret.endsWith("_KEY_BASE64")) return secret;
   return service === "api" ? "authentication" : secret;
 }
 
@@ -178,6 +184,72 @@ describe("S-01 deployment secret refusal", () => {
         }),
       ).toThrow("Invalid worker configuration: INTERNAL_SERVICE_AUTH_SECRET");
     }
+  });
+
+  it("S-02: validates KYC and payout keyrings and the KYC storage root at boot", () => {
+    const staging = environmentFor("staging");
+    const previousKyc = `k0:${fixtureKey("previous-kyc")}`;
+    expect(
+      loadApiConfig({
+        ...staging,
+        KYC_DATA_ENCRYPTION_KEY_ID: "k2",
+        KYC_DATA_PREVIOUS_KEYS: previousKyc,
+      }).dataProtection,
+    ).toEqual({
+      kyc: {
+        keyring: {
+          current: { id: "k2", keyBase64: DEPLOYED_ENVIRONMENT.KYC_DATA_ENCRYPTION_KEY_BASE64 },
+          previous: [{ id: "k0", keyBase64: fixtureKey("previous-kyc") }],
+        },
+        storageRoot: DEPLOYED_ENVIRONMENT.KYC_PRIVATE_STORAGE_ROOT,
+      },
+      payoutDestination: {
+        keyring: {
+          current: {
+            id: "k1",
+            keyBase64: DEPLOYED_ENVIRONMENT.PAYOUT_DESTINATION_ENCRYPTION_KEY_BASE64,
+          },
+          previous: [],
+        },
+      },
+    });
+    for (const [change, path] of [
+      [{ KYC_PRIVATE_STORAGE_ROOT: undefined }, "KYC_PRIVATE_STORAGE_ROOT"],
+      [{ KYC_PRIVATE_STORAGE_ROOT: ".local/private/kyc" }, "KYC_PRIVATE_STORAGE_ROOT"],
+      [
+        { KYC_DATA_ENCRYPTION_KEY_BASE64: randomBytes(33).toString("base64") },
+        "KYC_DATA_ENCRYPTION_KEY_BASE64",
+      ],
+      [{ KYC_DATA_ENCRYPTION_KEY_ID: "bad id:1" }, "KYC_DATA_ENCRYPTION_KEY_ID"],
+      [{ KYC_DATA_PREVIOUS_KEYS: "no-separator" }, "KYC_DATA_PREVIOUS_KEYS"],
+      [
+        { KYC_DATA_PREVIOUS_KEYS: `k0:${LOCAL_ONLY_SECRETS.KYC_DATA_ENCRYPTION_KEY_BASE64}` },
+        "KYC_DATA_PREVIOUS_KEYS",
+      ],
+      [{ KYC_DATA_PREVIOUS_KEYS: `k1:${fixtureKey("previous-kyc")}` }, "KYC_DATA_PREVIOUS_KEYS"],
+      [
+        {
+          PAYOUT_DESTINATION_ENCRYPTION_KEY_BASE64:
+            DEPLOYED_ENVIRONMENT.KYC_DATA_ENCRYPTION_KEY_BASE64,
+        },
+        "PAYOUT_DESTINATION_ENCRYPTION_KEY_BASE64",
+      ],
+    ] as const) {
+      const environment: Record<string, string | undefined> = { ...staging, ...change };
+      for (const [key, value] of Object.entries(environment))
+        if (value === undefined) delete environment[key];
+      expect(() => loadApiConfig(environment as RawEnvironment), path).toThrow(path);
+    }
+    // Local keeps the historical fallback for an unset or relative root.
+    expect(
+      loadApiConfig({
+        APP_ENV: "local",
+        NODE_ENV: "development",
+        DATABASE_URL: "postgresql://propfirm_v2:local@localhost:5433/propfirm_v2",
+        REDIS_URL: "redis://localhost:6380",
+        KYC_PRIVATE_STORAGE_ROOT: ".local/private/kyc",
+      }).dataProtection.kyc.storageRoot,
+    ).toBe("/tmp/pipzora-private-kyc");
   });
 
   it("lists every committed .env.example key as a placeholder", () => {

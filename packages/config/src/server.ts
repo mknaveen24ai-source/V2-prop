@@ -1,3 +1,4 @@
+import path from "node:path";
 import { z } from "zod";
 import {
   ConfigurationError,
@@ -101,6 +102,94 @@ function requireDeploymentEntropy(
   }
 }
 
+const dataKeyIdSchema = z.string().regex(/^[A-Za-z0-9_-]{1,32}$/);
+
+interface DataKey {
+  readonly id: string;
+  readonly keyBase64: string;
+}
+
+/** `id:base64,id:base64` decrypt-only keys kept after a rotation; null when malformed. */
+function parsePreviousDataKeys(raw: string | undefined): readonly DataKey[] | null {
+  if (raw === undefined || raw.trim() === "") return [];
+  const keys: DataKey[] = [];
+  for (const entry of raw.split(",")) {
+    const separator = entry.indexOf(":");
+    const id = entry.slice(0, separator).trim();
+    const keyBase64 = entry.slice(separator + 1).trim();
+    if (separator < 1 || !dataKeyIdSchema.safeParse(id).success) return null;
+    keys.push({ id, keyBase64 });
+  }
+  return keys;
+}
+
+/**
+ * S-02: KYC and payout-destination AES-256-GCM keys are validated at boot like every other
+ * secret: canonical base64 of exactly 32 strong bytes everywhere, and no placeholder or
+ * low-entropy key outside local/test. Previous (decrypt-only) keys follow the same rules.
+ */
+function checkDataKeyring(
+  context: z.RefinementCtx,
+  appEnv: AppEnvironment,
+  field: string,
+  current: DataKey,
+  previousField: string,
+  previousRaw: string | undefined,
+): void {
+  const previous = parsePreviousDataKeys(previousRaw);
+  if (previous === null) {
+    context.addIssue({
+      code: "custom",
+      path: [previousField],
+      message: "Previous data keys must be a comma-separated list of id:base64 entries",
+    });
+  }
+  const keys: readonly (readonly [string, DataKey])[] = [
+    [field, current],
+    ...(previous ?? []).map((key) => [previousField, key] as const),
+  ];
+  for (const [path, key] of keys) {
+    const decoded = decodeCanonicalBase64(key.keyBase64);
+    if (decoded === null || decoded.length !== 32 || isObviousWeakKey(key.keyBase64, decoded)) {
+      context.addIssue({
+        code: "custom",
+        path: [path],
+        message: "Data encryption keys must be canonical base64 with exactly 32 strong bytes",
+      });
+      continue;
+    }
+    const problem = deploymentSecretProblem(appEnv, key.keyBase64, decoded);
+    if (problem !== null) {
+      context.addIssue({
+        code: "custom",
+        path: [path],
+        message:
+          problem === "placeholder"
+            ? "Data encryption keys must be explicitly configured outside local and test"
+            : "Deployment keys need 256 bits of entropy (generate with openssl rand -base64 32)",
+      });
+    }
+  }
+  const ids = keys.map(([, key]) => key.id);
+  const material = keys.map(([, key]) => key.keyBase64);
+  if (new Set(ids).size !== ids.length || new Set(material).size !== material.length) {
+    context.addIssue({
+      code: "custom",
+      path: [previousField],
+      message: "Data key ids and key material must be unique within a keyring",
+    });
+  }
+}
+
+function dataKeyring(current: DataKey, previousRaw: string | undefined) {
+  return Object.freeze({
+    current: Object.freeze(current),
+    previous: Object.freeze(
+      (parsePreviousDataKeys(previousRaw) ?? []).map((key) => Object.freeze({ ...key })),
+    ),
+  });
+}
+
 function internalServiceSecretIsWeak(encoded: string, decoded: Buffer | null): boolean {
   return decoded === null || decoded.length < 32 || isObviousWeakKey(encoded, decoded);
 }
@@ -181,6 +270,17 @@ const apiEnvironmentSchema = infrastructureEnvironmentSchema
     PAYMENT_RECONCILIATION_CLAIM_TTL_SECONDS: positiveSeconds.default(300),
     PAYMENT_RECONCILIATION_MAX_ATTEMPTS: z.coerce.number().int().positive().max(100).default(12),
     PAYMENT_RECONCILIATION_BASE_BACKOFF_SECONDS: positiveSeconds.default(60),
+    KYC_DATA_ENCRYPTION_KEY_BASE64: z
+      .string()
+      .default(LOCAL_ONLY_SECRETS.KYC_DATA_ENCRYPTION_KEY_BASE64),
+    KYC_DATA_ENCRYPTION_KEY_ID: dataKeyIdSchema.default("k1"),
+    KYC_DATA_PREVIOUS_KEYS: z.string().optional(),
+    PAYOUT_DESTINATION_ENCRYPTION_KEY_BASE64: z
+      .string()
+      .default(LOCAL_ONLY_SECRETS.PAYOUT_DESTINATION_ENCRYPTION_KEY_BASE64),
+    PAYOUT_DESTINATION_ENCRYPTION_KEY_ID: dataKeyIdSchema.default("k1"),
+    PAYOUT_DESTINATION_PREVIOUS_KEYS: z.string().optional(),
+    KYC_PRIVATE_STORAGE_ROOT: z.string().trim().min(1).optional(),
   })
   .superRefine((value, context) => {
     const traderKey = decodeCanonicalBase64(value.TRADER_JWT_SECRET);
@@ -468,6 +568,43 @@ const apiEnvironmentSchema = infrastructureEnvironmentSchema
         });
       }
     }
+    checkDataKeyring(
+      context,
+      value.APP_ENV,
+      "KYC_DATA_ENCRYPTION_KEY_BASE64",
+      { id: value.KYC_DATA_ENCRYPTION_KEY_ID, keyBase64: value.KYC_DATA_ENCRYPTION_KEY_BASE64 },
+      "KYC_DATA_PREVIOUS_KEYS",
+      value.KYC_DATA_PREVIOUS_KEYS,
+    );
+    checkDataKeyring(
+      context,
+      value.APP_ENV,
+      "PAYOUT_DESTINATION_ENCRYPTION_KEY_BASE64",
+      {
+        id: value.PAYOUT_DESTINATION_ENCRYPTION_KEY_ID,
+        keyBase64: value.PAYOUT_DESTINATION_ENCRYPTION_KEY_BASE64,
+      },
+      "PAYOUT_DESTINATION_PREVIOUS_KEYS",
+      value.PAYOUT_DESTINATION_PREVIOUS_KEYS,
+    );
+    if (value.KYC_DATA_ENCRYPTION_KEY_BASE64 === value.PAYOUT_DESTINATION_ENCRYPTION_KEY_BASE64) {
+      context.addIssue({
+        code: "custom",
+        path: ["PAYOUT_DESTINATION_ENCRYPTION_KEY_BASE64"],
+        message: "KYC and payout-destination keys must be distinct",
+      });
+    }
+    if (
+      !allowsLocalSecrets(value.APP_ENV) &&
+      (value.KYC_PRIVATE_STORAGE_ROOT === undefined ||
+        !path.isAbsolute(value.KYC_PRIVATE_STORAGE_ROOT))
+    ) {
+      context.addIssue({
+        code: "custom",
+        path: ["KYC_PRIVATE_STORAGE_ROOT"],
+        message: "KYC private storage needs an explicit absolute path outside local and test",
+      });
+    }
     requireDeploymentEntropy(context, value.APP_ENV, [
       ["TRADER_JWT_SECRET", value.TRADER_JWT_SECRET, traderKey],
       ["ADMIN_JWT_SECRET", value.ADMIN_JWT_SECRET, adminKey],
@@ -744,6 +881,11 @@ export interface InfrastructureConfig {
   readonly redis: Readonly<{ url: string }>;
 }
 
+export interface DataKeyring {
+  readonly current: Readonly<{ id: string; keyBase64: string }>;
+  readonly previous: readonly Readonly<{ id: string; keyBase64: string }>[];
+}
+
 export interface ApiConfig extends RuntimeConfig, InfrastructureConfig {
   readonly serviceName: "api";
   readonly port: number;
@@ -757,6 +899,11 @@ export interface ApiConfig extends RuntimeConfig, InfrastructureConfig {
     requestTimeoutMilliseconds: number;
   }>;
   readonly realtime: Readonly<{ ticketTtlSeconds: number }>;
+  /** S-02 / A-02: field-encryption keyrings (current key encrypts; previous keys only decrypt). */
+  readonly dataProtection: Readonly<{
+    kyc: Readonly<{ keyring: DataKeyring; storageRoot: string }>;
+    payoutDestination: Readonly<{ keyring: DataKeyring }>;
+  }>;
   readonly authEmail: Readonly<{
     provider: "disabled" | "resend";
     from: string | null;
@@ -939,6 +1086,32 @@ export function loadApiConfig(environment?: RawEnvironment): ApiConfig {
       requestTimeoutMilliseconds: parsed.INTERNAL_REQUEST_TIMEOUT_MS,
     }),
     realtime: Object.freeze({ ticketTtlSeconds: parsed.REALTIME_TICKET_TTL_SECONDS }),
+    dataProtection: Object.freeze({
+      kyc: Object.freeze({
+        keyring: dataKeyring(
+          {
+            id: parsed.KYC_DATA_ENCRYPTION_KEY_ID,
+            keyBase64: parsed.KYC_DATA_ENCRYPTION_KEY_BASE64,
+          },
+          parsed.KYC_DATA_PREVIOUS_KEYS,
+        ),
+        // Local/test keep the historical fallback for unset or relative roots.
+        storageRoot:
+          parsed.KYC_PRIVATE_STORAGE_ROOT !== undefined &&
+          path.isAbsolute(parsed.KYC_PRIVATE_STORAGE_ROOT)
+            ? parsed.KYC_PRIVATE_STORAGE_ROOT
+            : "/tmp/pipzora-private-kyc",
+      }),
+      payoutDestination: Object.freeze({
+        keyring: dataKeyring(
+          {
+            id: parsed.PAYOUT_DESTINATION_ENCRYPTION_KEY_ID,
+            keyBase64: parsed.PAYOUT_DESTINATION_ENCRYPTION_KEY_BASE64,
+          },
+          parsed.PAYOUT_DESTINATION_PREVIOUS_KEYS,
+        ),
+      }),
+    }),
     authEmail: Object.freeze({
       provider: parsed.AUTH_EMAIL_PROVIDER,
       from: parsed.AUTH_EMAIL_FROM ?? null,

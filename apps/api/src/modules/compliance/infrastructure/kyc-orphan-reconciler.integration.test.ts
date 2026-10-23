@@ -26,7 +26,9 @@ describe("KYC crash-orphan scheduled dry-run authority", () => {
     previousKey = process.env["KYC_DATA_ENCRYPTION_KEY_BASE64"];
     root = await mkdtemp(path.join(tmpdir(), "pipzora-kyc-reconciliation-"));
     process.env["KYC_PRIVATE_STORAGE_ROOT"] = root;
-    process.env["KYC_DATA_ENCRYPTION_KEY_BASE64"] = Buffer.alloc(32, 1).toString("base64");
+    process.env["KYC_DATA_ENCRYPTION_KEY_BASE64"] = Buffer.from(
+      Array.from({ length: 32 }, (_, index) => index + 1),
+    ).toString("base64");
     database = await createIsolatedTestDatabase({
       authorization: authorizeDestructiveTestDatabase(loadDatabaseToolingConfig()),
       migrationsFolder: fileURLToPath(

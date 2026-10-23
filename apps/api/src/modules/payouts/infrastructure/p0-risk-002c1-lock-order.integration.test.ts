@@ -265,9 +265,9 @@ describe("P0-RISK-002C1 legacy blocker evidence and canonical lock-order regress
 
     beforeAll(async () => {
       originalFundedId = fundedAccountId;
-      process.env["PAYOUT_DESTINATION_ENCRYPTION_KEY_BASE64"] = Buffer.alloc(32, 11).toString(
-        "base64",
-      );
+      process.env["PAYOUT_DESTINATION_ENCRYPTION_KEY_BASE64"] = Buffer.from(
+        Array.from({ length: 32 }, (_, index) => index + 101),
+      ).toString("base64");
       // Compose built applications without adding a production cross-application dependency.
       const built = (path: string) => new URL(`../../../../../${path}`, import.meta.url).href;
       workerModule = (await import(

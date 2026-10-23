@@ -181,7 +181,9 @@ describe("Days 51-52 private manual KYC runtime", () => {
   beforeAll(async () => {
     storageRoot = await mkdtemp(path.join(tmpdir(), "pipzora-kyc-"));
     process.env["KYC_PRIVATE_STORAGE_ROOT"] = storageRoot;
-    process.env["KYC_DATA_ENCRYPTION_KEY_BASE64"] = Buffer.alloc(32, 7).toString("base64");
+    process.env["KYC_DATA_ENCRYPTION_KEY_BASE64"] = Buffer.from(
+      Array.from({ length: 32 }, (_, index) => index + 1),
+    ).toString("base64");
     const config = loadDatabaseToolingConfig();
     database = await createIsolatedTestDatabase({
       authorization: authorizeDestructiveTestDatabase(config),

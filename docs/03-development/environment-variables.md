@@ -27,7 +27,7 @@
 
 Outside `local` and `test`, API, Engine and Worker refuse to boot if `TRADER_JWT_SECRET`, `ADMIN_JWT_SECRET`, `SUPPORT_JWT_SECRET`, `ADMIN_TOTP_ENCRYPTION_KEY` or `INTERNAL_SERVICE_AUTH_SECRET` is missing, is a committed placeholder ([one shared list](../../packages/config/src/secrets.ts)), or is not canonical base64 of at least 32 bytes with 256 bits of estimated entropy. Generate each key independently with `openssl rand -base64 32`.
 
-Some variables, including KYC/payout storage keys and the calendar feed, are read directly by their module rather than all being validated by `loadApiConfig`. Check the consuming source and Turbo's explicit environment allowlist. Presence in `.env` does not guarantee a Turbo subprocess receives it.
+`KYC_DATA_ENCRYPTION_KEY_BASE64`, `PAYOUT_DESTINATION_ENCRYPTION_KEY_BASE64` and `KYC_PRIVATE_STORAGE_ROOT` are validated by `loadApiConfig` at boot: exactly 32 canonical base64 bytes, distinct from each other, the same placeholder/entropy rules as above, and an absolute storage root outside `local`/`test`. Each value is stored as `v1:<key id>:…` ([field encryption](../../apps/api/src/platform/security/field-encryption.ts)); to rotate, set a new key and `*_KEY_ID` and move the old pair into `*_PREVIOUS_KEYS` (`id:base64,…`, decrypt only). Values written before key ids existed still decrypt. A [boundary test](../../tests/boundaries/config-boundary.test.ts) keeps backend `process.env` reads inside the config loaders. Check the consuming source and Turbo's explicit environment allowlist. Presence in `.env` does not guarantee a Turbo subprocess receives it.
 
 ## Payment configuration and operation
 

@@ -1,7 +1,7 @@
 import { UNIVERSAL_TRADER_SPLITS } from "../domain/payout-policy.js";
 import { assertAccountRiskSettled, assertFundedBillingAllowsPayout } from "@propfirm/database";
 import { SystemClock, WeeklyBillingCalendar } from "@propfirm/shared/time";
-import { createCipheriv, createHash, randomBytes, randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import {
   allocateDisplayNumber,
   setBalanceMutationSource,
@@ -11,6 +11,8 @@ import {
   type QueryResultRow,
 } from "@propfirm/database";
 import { assertPayoutSeparationOfDuties } from "./payout-separation-of-duties.js";
+import { loadApiConfig, type ApiConfig } from "@propfirm/config/server";
+import { FieldCipher } from "../../../platform/security/field-encryption.js";
 import { decimalFromString } from "@propfirm/shared/decimal";
 import {
   assertUniversalPayoutEligible,
@@ -68,23 +70,6 @@ interface PayoutRow extends QueryResultRow {
   readonly rejected_at: Date | null;
   readonly cancelled_at: Date | null;
   readonly version: string | bigint;
-}
-
-function payoutEncryptionKey(): Buffer {
-  const encoded = process.env["PAYOUT_DESTINATION_ENCRYPTION_KEY_BASE64"];
-  if (encoded === undefined) throw new Error("PAYOUT_DESTINATION_ENCRYPTION_KEY_REQUIRED");
-  const key = Buffer.from(encoded, "base64");
-  if (key.length !== 32) throw new Error("PAYOUT_DESTINATION_ENCRYPTION_KEY_INVALID");
-  return key;
-}
-
-function encryptDestination(value: string): string {
-  const nonce = randomBytes(12);
-  const cipher = createCipheriv("aes-256-gcm", payoutEncryptionKey(), nonce);
-  const encrypted = Buffer.concat([cipher.update(value, "utf8"), cipher.final()]);
-  return [nonce, cipher.getAuthTag(), encrypted]
-    .map((part) => part.toString("base64url"))
-    .join(".");
 }
 
 function fingerprint(input: unknown): string {
@@ -241,7 +226,15 @@ async function appendOutbox(
 }
 
 export class DrizzleUniversalPayoutService {
-  constructor(private readonly database: DatabaseClient) {}
+  readonly #cipher: FieldCipher;
+
+  constructor(
+    private readonly database: DatabaseClient,
+    protection: ApiConfig["dataProtection"]["payoutDestination"] = loadApiConfig().dataProtection
+      .payoutDestination,
+  ) {
+    this.#cipher = new FieldCipher(protection.keyring, "base64url");
+  }
 
   async eligibility(userId: string, fundedAccountId: string, now: Date) {
     const account = await authority(this.database, fundedAccountId, false);
@@ -454,7 +447,7 @@ export class DrizzleUniversalPayoutService {
           eligibility.splitFirmPct,
           destination.asset,
           destination.network,
-          encryptDestination(destination.walletNormalized),
+          this.#cipher.encrypt(destination.walletNormalized),
           fingerprint(destination.walletNormalized),
           input.requestedAt,
         ],

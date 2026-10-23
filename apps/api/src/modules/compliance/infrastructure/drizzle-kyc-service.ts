@@ -1,8 +1,10 @@
-import { createCipheriv, createDecipheriv, createHash, randomBytes, randomUUID } from "node:crypto";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { constants } from "node:fs";
 import { lstat, mkdir, open, readFile, rmdir, unlink } from "node:fs/promises";
 import path from "node:path";
 import { Logger } from "@nestjs/common";
+import { loadApiConfig, type ApiConfig } from "@propfirm/config/server";
+import { FieldCipher } from "../../../platform/security/field-encryption.js";
 import {
   AccountRiskHoldError,
   withTransaction,
@@ -74,47 +76,6 @@ interface KycDocumentRow extends QueryResultRow {
   readonly uploaded_at: Date;
 }
 
-function encryptionKey(): Buffer {
-  const encoded = process.env["KYC_DATA_ENCRYPTION_KEY_BASE64"];
-  if (encoded === undefined) throw new Error("KYC_DATA_ENCRYPTION_KEY_REQUIRED");
-  const key = Buffer.from(encoded, "base64");
-  if (key.length !== 32) throw new Error("KYC_DATA_ENCRYPTION_KEY_INVALID");
-  return key;
-}
-
-function encrypt(value: string): string {
-  const iv = randomBytes(12);
-  const cipher = createCipheriv("aes-256-gcm", encryptionKey(), iv);
-  const encrypted = Buffer.concat([cipher.update(value, "utf8"), cipher.final()]);
-  return `${iv.toString("base64")}.${cipher.getAuthTag().toString("base64")}.${encrypted.toString("base64")}`;
-}
-
-function decrypt(value: string): string {
-  const [ivEncoded, tagEncoded, encryptedEncoded] = value.split(".");
-  if (ivEncoded === undefined || tagEncoded === undefined || encryptedEncoded === undefined) {
-    throw new Error("KYC_ENCRYPTED_VALUE_INVALID");
-  }
-  const decipher = createDecipheriv(
-    "aes-256-gcm",
-    encryptionKey(),
-    Buffer.from(ivEncoded, "base64"),
-  );
-  decipher.setAuthTag(Buffer.from(tagEncoded, "base64"));
-  return Buffer.concat([
-    decipher.update(Buffer.from(encryptedEncoded, "base64")),
-    decipher.final(),
-  ]).toString("utf8");
-}
-
-function storageRoot(): string {
-  const configured = process.env["KYC_PRIVATE_STORAGE_ROOT"];
-  if (configured !== undefined && path.isAbsolute(configured)) return configured;
-  if (process.env["NODE_ENV"] === "production") {
-    throw new Error("KYC_PRIVATE_STORAGE_ROOT_REQUIRED");
-  }
-  return "/tmp/pipzora-private-kyc";
-}
-
 function decodeDocument(input: {
   readonly kind: KycDocumentKind;
   readonly contentType: string;
@@ -166,7 +127,16 @@ export interface KycSubmissionInput {
 
 export class DrizzleKycService {
   readonly #logger = new Logger(DrizzleKycService.name);
-  constructor(private readonly database: DatabaseClient) {}
+  readonly #cipher: FieldCipher;
+  readonly #storageRoot: string;
+
+  constructor(
+    private readonly database: DatabaseClient,
+    protection: ApiConfig["dataProtection"]["kyc"] = loadApiConfig().dataProtection.kyc,
+  ) {
+    this.#cipher = new FieldCipher(protection.keyring, "base64");
+    this.#storageRoot = protection.storageRoot;
+  }
 
   async traderStatus(userId: string) {
     const result = await this.database.query<
@@ -214,16 +184,16 @@ export class DrizzleKycService {
       throw new Error("KYC_DOCUMENT_SET_INVALID");
     }
     const evidence = {
-      firstNameEncrypted: encrypt(input.firstName.trim()),
-      lastNameEncrypted: encrypt(input.lastName.trim()),
-      dateOfBirthEncrypted: encrypt(input.dateOfBirth.trim()),
-      residentialAddressEncrypted: encrypt(input.residentialAddress.trim()),
+      firstNameEncrypted: this.#cipher.encrypt(input.firstName.trim()),
+      lastNameEncrypted: this.#cipher.encrypt(input.lastName.trim()),
+      dateOfBirthEncrypted: this.#cipher.encrypt(input.dateOfBirth.trim()),
+      residentialAddressEncrypted: this.#cipher.encrypt(input.residentialAddress.trim()),
       countryCode: input.countryCode.trim().toUpperCase(),
-      phoneEncrypted: encrypt(input.phone.trim()),
+      phoneEncrypted: this.#cipher.encrypt(input.phone.trim()),
       documentKinds: kinds,
     };
     assertCompleteKycEvidence(evidence);
-    const root = storageRoot();
+    const root = this.#storageRoot;
     const caseDirectory = path.join(root, caseId);
     let createdDirectory: { dev: number; ino: number } | undefined;
     const ownedFiles: Array<{ ref: string; absolutePath: string }> = [];
@@ -520,12 +490,12 @@ export class DrizzleKycService {
         Object.freeze({
           id: submission.id,
           submissionNumber: submission.submission_number,
-          firstName: decrypt(submission.first_name_encrypted),
-          lastName: decrypt(submission.last_name_encrypted),
-          dateOfBirth: decrypt(submission.date_of_birth_encrypted),
-          residentialAddress: decrypt(submission.residential_address_encrypted),
+          firstName: this.#cipher.decrypt(submission.first_name_encrypted),
+          lastName: this.#cipher.decrypt(submission.last_name_encrypted),
+          dateOfBirth: this.#cipher.decrypt(submission.date_of_birth_encrypted),
+          residentialAddress: this.#cipher.decrypt(submission.residential_address_encrypted),
           countryCode: submission.country_code,
-          phone: decrypt(submission.phone_encrypted),
+          phone: this.#cipher.decrypt(submission.phone_encrypted),
           submittedAt: submission.submitted_at.toISOString(),
           documents: Object.freeze(
             submissionDocuments.map((document) =>
@@ -758,7 +728,7 @@ export class DrizzleKycService {
       throw new Error("KYC_STORAGE_REFERENCE_INVALID");
     }
     return Object.freeze({
-      bytes: await readFile(path.join(storageRoot(), document.storage_object_ref)),
+      bytes: await readFile(path.join(this.#storageRoot, document.storage_object_ref)),
       contentType: document.content_type,
       filename: `${document.document_type.toLowerCase()}.${
         document.content_type === "application/pdf"

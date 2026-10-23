@@ -40,9 +40,9 @@ describe("Competition cash prize payout authority", () => {
 
   beforeAll(async () => {
     previousEncryptionKey = process.env["PAYOUT_DESTINATION_ENCRYPTION_KEY_BASE64"];
-    process.env["PAYOUT_DESTINATION_ENCRYPTION_KEY_BASE64"] = Buffer.alloc(32, 11).toString(
-      "base64",
-    );
+    process.env["PAYOUT_DESTINATION_ENCRYPTION_KEY_BASE64"] = Buffer.from(
+      Array.from({ length: 32 }, (_, index) => index + 101),
+    ).toString("base64");
     database = await createIsolatedTestDatabase({
       authorization: authorizeDestructiveTestDatabase(loadDatabaseToolingConfig()),
       migrationsFolder,

@@ -1731,9 +1731,9 @@ describe("weekly billing real PostgreSQL financial backend", () => {
     expect((await evidence(o.subscriptionId))?.periods).toBe(1);
   });
   it("preserves pending payouts while rejecting new weekday and billing-locked requests", async () => {
-    process.env["PAYOUT_DESTINATION_ENCRYPTION_KEY_BASE64"] = Buffer.alloc(32, 11).toString(
-      "base64",
-    );
+    process.env["PAYOUT_DESTINATION_ENCRYPTION_KEY_BASE64"] = Buffer.from(
+      Array.from({ length: 32 }, (_, index) => index + 101),
+    ).toString("base64");
     const o = await paid();
     const account = await funded(o.subscriptionId);
     const trading = account.tradingAccountId!;

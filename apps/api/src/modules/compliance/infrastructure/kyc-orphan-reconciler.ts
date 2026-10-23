@@ -3,6 +3,7 @@ import type { Dir } from "node:fs";
 import { lstat, opendir } from "node:fs/promises";
 import path from "node:path";
 import { Logger, type OnApplicationBootstrap, type OnApplicationShutdown } from "@nestjs/common";
+import { loadApiConfig } from "@propfirm/config/server";
 import {
   createDatabaseClient,
   withTransaction,
@@ -64,6 +65,7 @@ export class KycOrphanReconciler implements OnApplicationBootstrap, OnApplicatio
     private readonly database: DatabaseClient,
     private readonly quarantineMilliseconds = QUARANTINE_MILLISECONDS,
     private readonly ownsDatabase = false,
+    private readonly storageRoot = loadApiConfig().dataProtection.kyc.storageRoot,
   ) {
     if (!Number.isSafeInteger(quarantineMilliseconds) || quarantineMilliseconds < 1)
       throw new Error("KYC_QUARANTINE_INVALID");
@@ -120,16 +122,8 @@ export class KycOrphanReconciler implements OnApplicationBootstrap, OnApplicatio
   }
 
   private async scan(): Promise<KycReconciliationReport> {
-    const configured = process.env["KYC_PRIVATE_STORAGE_ROOT"];
-    const root =
-      configured ??
-      (process.env["NODE_ENV"] === "production" ? undefined : "/tmp/pipzora-private-kyc");
-    if (
-      root === undefined ||
-      !path.isAbsolute(root) ||
-      path.normalize(root) !== root ||
-      root === path.parse(root).root
-    )
+    const root = this.storageRoot;
+    if (!path.isAbsolute(root) || path.normalize(root) !== root || root === path.parse(root).root)
       throw new Error("KYC_STORAGE_REFERENCE_INVALID");
     // Validate every ancestor; a root below a symlink is unsafe too.
     let ancestor = path.parse(root).root;

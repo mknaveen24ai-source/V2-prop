@@ -134,6 +134,14 @@ describe("auth token email delivery", () => {
     expect(encrypted).not.toContain(secret);
     expect(encrypted).not.toContain(message.recipientEmail);
     expect(decryptAuthEmail(encrypted, config.encryptionKeyBase64)).toEqual(message);
+    // S-10: a truncated GCM tag never authenticates.
+    for (const length of [4, 8, 12, 15]) {
+      const [nonce, tag, body] = encrypted.split(".") as [string, string, string];
+      const truncated = Buffer.from(tag, "base64url").subarray(0, length).toString("base64url");
+      expect(() =>
+        decryptAuthEmail(`${nonce}.${truncated}.${body}`, config.encryptionKeyBase64),
+      ).toThrow("AUTH_EMAIL_PAYLOAD_INVALID");
+    }
     const pieces = encrypted.split(".");
     pieces[2] = `${pieces[2]}a`;
     expect(() => decryptAuthEmail(pieces.join("."), config.encryptionKeyBase64)).toThrow(

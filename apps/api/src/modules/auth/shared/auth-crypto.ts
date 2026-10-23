@@ -64,7 +64,7 @@ export function encryptTotpSecret(plaintext: string, base64Key: string): string 
   const key = Buffer.from(base64Key, "base64");
   if (key.length !== 32) throw new Error("TOTP_ENCRYPTION_KEY_INVALID");
   const nonce = randomBytes(12);
-  const cipher = createCipheriv("aes-256-gcm", key, nonce);
+  const cipher = createCipheriv("aes-256-gcm", key, nonce, { authTagLength: 16 });
   const ciphertext = Buffer.concat([cipher.update(plaintext, "utf8"), cipher.final()]);
   return [nonce, cipher.getAuthTag(), ciphertext]
     .map((part) => part.toString("base64url"))
@@ -79,8 +79,13 @@ export function decryptTotpSecret(encrypted: string, base64Key: string): string 
   if (noncePart === undefined || tagPart === undefined || ciphertextPart === undefined) {
     throw new Error("TOTP_SECRET_INVALID");
   }
-  const decipher = createDecipheriv("aes-256-gcm", key, Buffer.from(noncePart, "base64url"));
-  decipher.setAuthTag(Buffer.from(tagPart, "base64url"));
+  // S-10: only a full 16-byte GCM tag may authenticate.
+  const tag = Buffer.from(tagPart, "base64url");
+  if (tag.length !== 16) throw new Error("TOTP_SECRET_INVALID");
+  const decipher = createDecipheriv("aes-256-gcm", key, Buffer.from(noncePart, "base64url"), {
+    authTagLength: 16,
+  });
+  decipher.setAuthTag(tag);
   return Buffer.concat([
     decipher.update(Buffer.from(ciphertextPart, "base64url")),
     decipher.final(),

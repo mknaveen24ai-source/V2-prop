@@ -331,7 +331,9 @@ const PATH: Record<string, readonly string[]> = {
 
 function encryptWallet(keyBase64: string, value: string): string {
   const nonce = randomBytes(12);
-  const cipher = createCipheriv("aes-256-gcm", Buffer.from(keyBase64, "base64"), nonce);
+  const cipher = createCipheriv("aes-256-gcm", Buffer.from(keyBase64, "base64"), nonce, {
+    authTagLength: 16,
+  });
   const encrypted = Buffer.concat([cipher.update(value, "utf8"), cipher.final()]);
   return [nonce, cipher.getAuthTag(), encrypted]
     .map((part) => part.toString("base64url"))

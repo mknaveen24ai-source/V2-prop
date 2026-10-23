@@ -72,6 +72,21 @@ describe("authentication security primitives", () => {
     expect(() => decryptTotpSecret(`${encrypted}corrupt`, key)).toThrow();
   });
 
+  it("S-10: refuses a TOTP ciphertext whose GCM tag is truncated", () => {
+    const key = Buffer.alloc(32, 7).toString("base64");
+    const [nonce, tag, body] = encryptTotpSecret("JBSWY3DPEHPK3PXP", key).split(".") as [
+      string,
+      string,
+      string,
+    ];
+    for (const length of [4, 8, 12, 15]) {
+      const truncated = Buffer.from(tag, "base64url").subarray(0, length).toString("base64url");
+      expect(() => decryptTotpSecret(`${nonce}.${truncated}.${body}`, key)).toThrow(
+        "TOTP_SECRET_INVALID",
+      );
+    }
+  });
+
   it("issues all required Trader claims and enforces issuer, audience, and surface", async () => {
     const trader = new SurfaceJwtService(TRADER_DOMAIN);
     const token = await trader.sign({

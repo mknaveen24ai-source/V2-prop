@@ -100,7 +100,9 @@ function keyFromBase64(encoded: string): Buffer {
 
 export function encryptAuthEmail(message: AuthEmailMessage, encodedKey: string): string {
   const nonce = randomBytes(12);
-  const cipher = createCipheriv("aes-256-gcm", keyFromBase64(encodedKey), nonce);
+  const cipher = createCipheriv("aes-256-gcm", keyFromBase64(encodedKey), nonce, {
+    authTagLength: 16,
+  });
   const encrypted = Buffer.concat([cipher.update(JSON.stringify(message), "utf8"), cipher.final()]);
   return [nonce, cipher.getAuthTag(), encrypted]
     .map((part) => part.toString("base64url"))
@@ -114,13 +116,17 @@ export function decryptAuthEmail(encrypted: string, encodedKey: string): AuthEma
   if (nonce === undefined || tag === undefined || content === undefined) {
     throw new Error("AUTH_EMAIL_PAYLOAD_INVALID");
   }
+  // S-10: only a full 16-byte GCM tag may authenticate.
+  const authTag = Buffer.from(tag, "base64url");
+  if (authTag.length !== 16) throw new Error("AUTH_EMAIL_PAYLOAD_INVALID");
   try {
     const decipher = createDecipheriv(
       "aes-256-gcm",
       keyFromBase64(encodedKey),
       Buffer.from(nonce, "base64url"),
+      { authTagLength: 16 },
     );
-    decipher.setAuthTag(Buffer.from(tag, "base64url"));
+    decipher.setAuthTag(authTag);
     const plaintext = Buffer.concat([
       decipher.update(Buffer.from(content, "base64url")),
       decipher.final(),

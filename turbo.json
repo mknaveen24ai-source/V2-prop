@@ -14,6 +14,12 @@
       "inputs": ["$TURBO_DEFAULT$", "../../tsconfig.base.json"],
       "outputs": ["dist/**"]
     },
+    "@propfirm/api#build": {
+      "dependsOn": ["^build", "@propfirm/engine#build"],
+      "env": ["APP_ENV"],
+      "inputs": ["$TURBO_DEFAULT$", "../../tsconfig.base.json"],
+      "outputs": ["dist/**"]
+    },
     "dev": {
       "dependsOn": ["^build"],
       "cache": false,

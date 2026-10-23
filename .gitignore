@@ -49,3 +49,6 @@ tmp/
 
 # Security suite run state (generated secrets, logs, KYC scratch)
 security-tests/.state/
+
+# k6 run output (summaries and monitor samples are summarised in AUDIT_REPORT)
+perf/results/

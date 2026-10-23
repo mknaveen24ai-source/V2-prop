@@ -216,6 +216,9 @@ async function up() {
     "-p",
     `127.0.0.1:${PG.port}:5432`,
     "postgres:17-alpine",
+    // Perf runs read the slowest statements (perf/README).
+    "-c",
+    "shared_preload_libraries=pg_stat_statements",
   ]);
   container(REDIS.name, ["-p", `127.0.0.1:${REDIS.port}:6379`, "redis:7-alpine"]);
   await waitFor(
@@ -333,10 +336,21 @@ async function up() {
 }
 
 /** Restarts only the Node services with the saved secrets and the original clock offset, so the
- * risk clock keeps moving forward relative to day authorities already written to the database. */
+ * risk clock keeps moving forward relative to day authorities already written to the database.
+ * SEC_CLOCK_ADVANCE_HOURS moves the stack clock forward only (e.g. from the Saturday payment
+ * window to a weekday for order tests); UTC recovery then rolls the day authorities. */
 async function restart() {
   const state = JSON.parse(readFileSync(statePath, "utf8"));
   stopServices(state);
+  const advanceHours = Number(process.env.SEC_CLOCK_ADVANCE_HOURS ?? 0);
+  if (!Number.isFinite(advanceHours) || advanceHours < 0)
+    throw new Error("SEC_CLOCK_ADVANCE_HOURS must be a non-negative number");
+  if (advanceHours > 0) {
+    state.clockOffsetMs += Math.round(advanceHours * 3_600_000);
+    psql(
+      `CREATE OR REPLACE FUNCTION public.pipzora_risk_now() RETURNS timestamptz LANGUAGE sql VOLATILE SET search_path=pg_catalog,public AS $$ SELECT now() + interval '${state.clockOffsetMs} milliseconds' $$`,
+    );
+  }
   await waitFor(async () => {
     try {
       await fetch(`${state.urls.api}/health/live`);

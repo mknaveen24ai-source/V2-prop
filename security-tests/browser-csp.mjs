@@ -56,7 +56,11 @@ function cdpSession(url) {
   });
   return {
     opened,
-    on: (listener) => listeners.push(listener),
+    /** Adds a listener for CDP events and returns a function that removes it. */
+    on(listener) {
+      listeners.push(listener);
+      return () => listeners.splice(listeners.indexOf(listener), 1);
+    },
     send(method, params = {}, sessionId) {
       const id = ++next;
       socket.send(JSON.stringify({ id, method, params, ...(sessionId ? { sessionId } : {}) }));
@@ -88,7 +92,7 @@ async function checkRoute(browser, url, cookies = []) {
   const { targetId } = await browser.send("Target.createTarget", { url: "about:blank" });
   const { sessionId } = await browser.send("Target.attachToTarget", { targetId, flatten: true });
   const problems = [];
-  browser.on((message) => {
+  const off = browser.on((message) => {
     if (message.sessionId !== sessionId) return;
     if (message.method === "Log.entryAdded") {
       const { entry } = message.params;
@@ -121,6 +125,7 @@ async function checkRoute(browser, url, cookies = []) {
   const page = JSON.parse(result.value);
   for (const violation of page.violations) problems.push(`CSP event: ${violation}`);
   if (page.root === 0) problems.push("app did not render into #root");
+  off();
   await browser.send("Target.closeTarget", { targetId });
   return { url, landed: page.path, problems: [...new Set(problems)] };
 }

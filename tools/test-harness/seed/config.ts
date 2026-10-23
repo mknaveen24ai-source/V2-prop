@@ -56,16 +56,19 @@ export function loadSeedConfig(argv: readonly string[], env: NodeJS.ProcessEnv):
         databaseUrl: string;
         urls: { api: string };
         origins: { trader: string };
-        secrets: { payout: string };
+        secrets: { payout: string; mockCallback: string };
       })
     : undefined;
   const databaseUrl = stack?.databaseUrl ?? env["DATABASE_URL"];
   const apiUrl = stack?.urls.api ?? env["SEED_API_URL"];
   const origin = stack?.origins.trader ?? env["SEED_ORIGIN"];
   const payoutKeyBase64 = stack?.secrets.payout ?? env["PAYOUT_DESTINATION_ENCRYPTION_KEY_BASE64"];
-  if (!databaseUrl || !apiUrl || !origin || !payoutKeyBase64)
+  // S-03: the API's mock provider no longer uses a public secret; the seed must sign with the
+  // run-scoped MOCK_PAYMENT_CALLBACK_SECRET the target API was started with.
+  const mockCallbackSecret = stack?.secrets.mockCallback ?? env["SEED_MOCK_CALLBACK_SECRET"];
+  if (!databaseUrl || !apiUrl || !origin || !payoutKeyBase64 || !mockCallbackSecret)
     throw new TypeError(
-      "Pass --stack security-tests/.state/stack.json, or DATABASE_URL, SEED_API_URL, SEED_ORIGIN and PAYOUT_DESTINATION_ENCRYPTION_KEY_BASE64",
+      "Pass --stack security-tests/.state/stack.json, or DATABASE_URL, SEED_API_URL, SEED_ORIGIN, PAYOUT_DESTINATION_ENCRYPTION_KEY_BASE64 and SEED_MOCK_CALLBACK_SECRET",
     );
   assertSeedTarget(databaseUrl, env["SEED_ALLOW_DATABASE"]);
   // Supplied by the operator so no login credential lives in the repository.
@@ -82,8 +85,7 @@ export function loadSeedConfig(argv: readonly string[], env: NodeJS.ProcessEnv):
     // Phases use full /api/v1 paths, so keep only the service base.
     apiUrl: apiUrl.replace(/\/+$/, "").replace(/\/api\/v1$/, ""),
     origin,
-    // Only the mock provider runs in local/test, and its secret is a repository constant (S-03).
-    mockCallbackSecret: env["SEED_MOCK_CALLBACK_SECRET"] ?? "mock-plisio-secret",
+    mockCallbackSecret,
     password,
     payoutKeyBase64,
     users,

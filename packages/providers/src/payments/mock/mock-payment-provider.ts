@@ -1,5 +1,5 @@
 import type { Clock } from "@propfirm/shared/time";
-import { createHmac } from "node:crypto";
+import { createHmac, randomBytes } from "node:crypto";
 import {
   PaymentProviderError,
   type CreatePaymentInvoiceInput,
@@ -9,6 +9,9 @@ import {
   type SupportedPaymentCurrency,
 } from "../payment-provider.js";
 import { verifyPlisioCallback } from "../plisio/plisio-callback.js";
+
+/** The pre-S-03 hard-coded secret. It is public, so the mock refuses to use it. */
+export const PUBLIC_MOCK_CALLBACK_SECRET = "mock-plisio-secret";
 
 export interface MockPaymentProviderOptions {
   readonly apiKey?: string;
@@ -25,7 +28,10 @@ export class MockPaymentProvider implements PaymentProvider {
 
   constructor(options: MockPaymentProviderOptions = {}) {
     this.clock = options.clock;
-    this.apiKey = options.apiKey ?? "mock-plisio-secret";
+    // S-03: a random secret per instance (one per API process) unless a harness supplies one.
+    if (options.apiKey === PUBLIC_MOCK_CALLBACK_SECRET)
+      throw new Error("MOCK_PAYMENT_CALLBACK_SECRET_PUBLIC");
+    this.apiKey = options.apiKey ?? randomBytes(32).toString("base64url");
   }
 
   createInvoice(input: CreatePaymentInvoiceInput): Promise<PaymentInvoice> {

@@ -177,7 +177,10 @@ function startServices(state) {
     api: startService(
       "api",
       "apps/api/dist/main.js",
-      apiEnv(PORTS.api, { PAYMENT_PROVIDER: "mock" }),
+      apiEnv(PORTS.api, {
+        PAYMENT_PROVIDER: "mock",
+        MOCK_PAYMENT_CALLBACK_SECRET: secrets.mockCallback,
+      }),
       offset,
     ),
     apiPlisio: startService(
@@ -264,6 +267,8 @@ async function up() {
     authEmail: key(),
     kyc: key(),
     payout: key(),
+    // S-03: the mock provider's callback secret is run-scoped, never the public constant.
+    mockCallback: key(),
   };
   const origins = {
     trader: `http://trader.localhost:${CADDY.trader}`,

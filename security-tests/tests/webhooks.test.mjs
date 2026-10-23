@@ -3,6 +3,7 @@ import { firstProduct, idem } from "../lib/fixtures.mjs";
 import {
   completedPayload,
   postCallback,
+  mockSecret,
   PUBLIC_MOCK_SECRET,
   signedCallback,
 } from "../lib/payments.mjs";
@@ -59,7 +60,7 @@ describe("[Webhooks] mock provider path", () => {
           orderNumber: payment.paymentId,
           amount: payment.amount,
         }),
-        PUBLIC_MOCK_SECRET,
+        mockSecret(),
       ),
     );
     rejected(
@@ -71,24 +72,22 @@ describe("[Webhooks] mock provider path", () => {
     );
   });
 
-  it.fails(
-    "[S-03] a callback signed with the repository's public mock secret does not settle a payment",
-    async () => {
-      const { trader, payment } = await awaitingPayment();
-      const body = signedCallback(
-        completedPayload({
-          txnId: `mock-${payment.paymentId}`,
-          orderNumber: payment.paymentId,
-          amount: payment.amount,
-        }),
-        PUBLIC_MOCK_SECRET,
-      );
-      await postCallback(state.urls.caddyTrader, body, {
-        host: new URL(state.origins.trader).host,
-      });
-      expect(await challengesOf(trader.userId)).toBe(0);
-    },
-  );
+  // Phase 02 recorded this as an expected failure; S-03 (Phase 03) makes it pass.
+  it("[S-03] a callback signed with the repository's public mock secret does not settle a payment", async () => {
+    const { trader, payment } = await awaitingPayment();
+    const body = signedCallback(
+      completedPayload({
+        txnId: `mock-${payment.paymentId}`,
+        orderNumber: payment.paymentId,
+        amount: payment.amount,
+      }),
+      PUBLIC_MOCK_SECRET,
+    );
+    await postCallback(state.urls.caddyTrader, body, {
+      host: new URL(state.origins.trader).host,
+    });
+    expect(await challengesOf(trader.userId)).toBe(0);
+  });
 
   it("a replayed valid callback fulfils exactly once", async () => {
     const { trader, payment } = await awaitingPayment();
@@ -98,7 +97,7 @@ describe("[Webhooks] mock provider path", () => {
         orderNumber: payment.paymentId,
         amount: payment.amount,
       }),
-      PUBLIC_MOCK_SECRET,
+      mockSecret(),
     );
     const responses = await Promise.all(
       Array.from({ length: 10 }, () => postCallback(state.urls.api, body)),
@@ -116,7 +115,7 @@ describe("[Webhooks] mock provider path", () => {
       amount: payment.amount,
     });
     const bodies = [6, 7, 8, 9, 10].map((confirmations) =>
-      signedCallback({ ...base, confirmations }, PUBLIC_MOCK_SECRET),
+      signedCallback({ ...base, confirmations }, mockSecret()),
     );
     await Promise.all(bodies.map((body) => postCallback(state.urls.api, body)));
     expect(await challengesOf(trader.userId)).toBe(1);
@@ -129,10 +128,10 @@ describe("[Webhooks] mock provider path", () => {
       orderNumber: payment.paymentId,
       amount: payment.amount,
     });
-    await postCallback(state.urls.api, signedCallback(base, PUBLIC_MOCK_SECRET));
+    await postCallback(state.urls.api, signedCallback(base, mockSecret()));
     const before = await paymentStatus(trader.client, payment.paymentId);
     for (const status of ["new", "pending", "expired", "cancelled"])
-      await postCallback(state.urls.api, signedCallback({ ...base, status }, PUBLIC_MOCK_SECRET));
+      await postCallback(state.urls.api, signedCallback({ ...base, status }, mockSecret()));
     expect(await paymentStatus(trader.client, payment.paymentId)).toBe(before);
     expect(await challengesOf(trader.userId)).toBe(1);
   });
@@ -150,7 +149,7 @@ describe("[Webhooks] mock provider path", () => {
         amount: change.amount ?? payment.amount,
         currency: change.currency ?? "USD",
       }),
-      PUBLIC_MOCK_SECRET,
+      mockSecret(),
     );
     const response = await postCallback(state.urls.api, body);
     expect(response.status).toBeLessThan(500);
@@ -166,7 +165,7 @@ describe("[Webhooks] mock provider path", () => {
         orderNumber: b.payment.paymentId,
         amount: a.payment.amount,
       }),
-      PUBLIC_MOCK_SECRET,
+      mockSecret(),
     );
     await postCallback(state.urls.api, body);
     expect(await challengesOf(a.trader.userId)).toBe(0);

@@ -1,11 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { firstProduct, idem } from "../lib/fixtures.mjs";
-import {
-  completedPayload,
-  postCallback,
-  PUBLIC_MOCK_SECRET,
-  signedCallback,
-} from "../lib/payments.mjs";
+import { completedPayload, postCallback, mockSecret, signedCallback } from "../lib/payments.mjs";
 import { loginTrader, sql, state } from "../lib/stack.mjs";
 
 const PARALLEL = 20;
@@ -74,7 +69,7 @@ describe("[Races] concurrent money-path requests", () => {
       Array.from({ length: PARALLEL }, (_, i) =>
         postCallback(
           state.urls.api,
-          signedCallback({ ...base, confirmations: 6 + i }, PUBLIC_MOCK_SECRET),
+          signedCallback({ ...base, confirmations: 6 + i }, mockSecret()),
         ),
       ),
     );

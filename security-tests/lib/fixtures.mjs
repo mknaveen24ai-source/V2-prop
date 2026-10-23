@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { completedPayload, postCallback, PUBLIC_MOCK_SECRET, signedCallback } from "./payments.mjs";
+import { completedPayload, postCallback, mockSecret, signedCallback } from "./payments.mjs";
 import { loginTrader, sql, state } from "./stack.mjs";
 
 export const idem = (extra = {}) => ({ headers: { "idempotency-key": randomUUID(), ...extra } });
@@ -30,7 +30,7 @@ export async function purchasedTrader() {
         orderNumber: payment.paymentId,
         amount: payment.amount,
       }),
-      PUBLIC_MOCK_SECRET,
+      mockSecret(),
     ),
   );
   if (settled.status !== 200) throw new Error(`settle ${settled.status} ${settled.text}`);

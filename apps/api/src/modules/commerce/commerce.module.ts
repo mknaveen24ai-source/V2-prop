@@ -143,7 +143,12 @@ function challengeCreation(clients: RuntimeClients) {
       useFactory: (): PaymentProvider => {
         const config = loadApiConfig();
         if (config.payment.provider === "mock") {
-          return new MockPaymentProvider({ clock: new SystemClock() });
+          return new MockPaymentProvider({
+            clock: new SystemClock(),
+            ...(config.payment.mockCallbackSecret === null
+              ? {}
+              : { apiKey: config.payment.mockCallbackSecret }),
+          });
         }
         const {
           baseUrl,

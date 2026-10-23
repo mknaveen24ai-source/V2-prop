@@ -1,8 +1,12 @@
 import { createHmac } from "node:crypto";
 import { rawRequest } from "./http.mjs";
+import { state } from "./stack.mjs";
 
-/** The mock provider's callback secret is a public constant in the repository (S-03). */
+/** The mock provider's historical public callback secret; S-03 makes the API refuse it. */
 export const PUBLIC_MOCK_SECRET = "mock-plisio-secret";
+
+/** The run-scoped secret the mock-provider API was started with (MOCK_PAYMENT_CALLBACK_SECRET). */
+export const mockSecret = () => state.secrets.mockCallback;
 
 export function signedCallback(payload, secret) {
   const verify_hash = createHmac("sha1", secret).update(JSON.stringify(payload)).digest("hex");

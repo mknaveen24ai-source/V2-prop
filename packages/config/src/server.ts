@@ -82,6 +82,8 @@ const localTotpEncryptionKey = LOCAL_ONLY_SECRETS.ADMIN_TOTP_ENCRYPTION_KEY;
 const localAuthEmailEncryptionKey = LOCAL_ONLY_SECRETS.AUTH_EMAIL_ENCRYPTION_KEY_BASE64;
 const localInternalServiceSecret = LOCAL_ONLY_SECRETS.INTERNAL_SERVICE_AUTH_SECRET;
 const localEngineInternalUrl = "http://127.0.0.1:4100";
+/** Historical hard-coded mock callback secret (S-03); public, so always refused. */
+const PUBLIC_MOCK_CALLBACK_SECRET = "mock-plisio-secret";
 const localApiInternalUrl = "http://127.0.0.1:4000/api/v1";
 
 /** S-01: outside local/test, a well-formed key must also carry 256 bits of entropy. */
@@ -255,7 +257,9 @@ const apiEnvironmentSchema = infrastructureEnvironmentSchema
     BIQUOTE_HISTORY_REQUEST_TIMEOUT_MS: positiveMilliseconds.max(10_000).default(5_000),
     TRADING_HISTORY_RATE_LIMIT_WINDOW_SECONDS: positiveSeconds.default(60),
     TRADING_HISTORY_RATE_LIMIT_MAX_ATTEMPTS: z.coerce.number().int().positive().default(60),
-    PAYMENT_PROVIDER: z.enum(["mock", "plisio"]).default("mock"),
+    // S-03: no default outside local/test; deployments name their provider explicitly.
+    PAYMENT_PROVIDER: z.enum(["mock", "plisio"]).optional(),
+    MOCK_PAYMENT_CALLBACK_SECRET: z.string().optional(),
     PLISIO_BASE_URL: urlSchema.default("https://api.plisio.net/api/v1"),
     PLISIO_API_KEY: z.string().trim().min(1).optional(),
     PLISIO_CALLBACK_URL: urlSchema.optional(),
@@ -509,11 +513,26 @@ const apiEnvironmentSchema = infrastructureEnvironmentSchema
           "Internal service authentication (outside local/test) and production routing must be explicit",
       });
     }
-    if (value.APP_ENV === "production" && value.PAYMENT_PROVIDER === "mock") {
+    if (!allowsLocalSecrets(value.APP_ENV) && (value.PAYMENT_PROVIDER ?? "mock") === "mock") {
       context.addIssue({
         code: "custom",
         path: ["PAYMENT_PROVIDER"],
-        message: "Production cannot use the mock payment provider",
+        message:
+          "Outside local and test a real payment provider must be named; mock is never allowed",
+      });
+    }
+    // The mock signs callbacks with a random per-process secret unless a local/test harness
+    // supplies its own; the historical public constant is never accepted.
+    if (
+      value.MOCK_PAYMENT_CALLBACK_SECRET !== undefined &&
+      (!allowsLocalSecrets(value.APP_ENV) ||
+        value.MOCK_PAYMENT_CALLBACK_SECRET.length < 32 ||
+        value.MOCK_PAYMENT_CALLBACK_SECRET === PUBLIC_MOCK_CALLBACK_SECRET)
+    ) {
+      context.addIssue({
+        code: "custom",
+        path: ["MOCK_PAYMENT_CALLBACK_SECRET"],
+        message: "A mock callback secret must be a private value of at least 32 characters",
       });
     }
     if (
@@ -952,6 +971,8 @@ export interface ApiConfig extends RuntimeConfig, InfrastructureConfig {
   }>;
   readonly payment: Readonly<{
     provider: "mock" | "plisio";
+    /** Local/test harness override; null means the mock draws a random secret per process. */
+    mockCallbackSecret: string | null;
     sourceCurrency: "USD";
     requestTimeoutMilliseconds: number;
     webhookMaximumBodyBytes: number;
@@ -1169,7 +1190,8 @@ export function loadApiConfig(environment?: RawEnvironment): ApiConfig {
       }),
     }),
     payment: Object.freeze({
-      provider: parsed.PAYMENT_PROVIDER,
+      provider: parsed.PAYMENT_PROVIDER ?? "mock",
+      mockCallbackSecret: parsed.MOCK_PAYMENT_CALLBACK_SECRET ?? null,
       sourceCurrency: parsed.PLISIO_SOURCE_CURRENCY,
       requestTimeoutMilliseconds: parsed.PLISIO_REQUEST_TIMEOUT_MS,
       webhookMaximumBodyBytes: 65_536,

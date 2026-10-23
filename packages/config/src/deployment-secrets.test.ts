@@ -252,6 +252,43 @@ describe("S-01 deployment secret refusal", () => {
     ).toBe("/tmp/pipzora-private-kyc");
   });
 
+  it("S-03: deployments name a real payment provider; mock secrets stay private", () => {
+    const staging = environmentFor("staging");
+    const { PAYMENT_PROVIDER: _named, ...unnamed } = staging as Record<string, string>;
+    void _named;
+    for (const environment of [
+      unnamed,
+      { ...staging, PAYMENT_PROVIDER: "mock" },
+      environmentFor("production", undefined, undefined),
+    ].map((environment, index) =>
+      index === 2 ? { ...environment, PAYMENT_PROVIDER: "mock" } : environment,
+    )) {
+      expect(() => loadApiConfig(environment)).toThrow("PAYMENT_PROVIDER");
+    }
+    expect(() =>
+      loadApiConfig({ ...staging, MOCK_PAYMENT_CALLBACK_SECRET: "x".repeat(40) }),
+    ).toThrow("MOCK_PAYMENT_CALLBACK_SECRET");
+    const test = {
+      APP_ENV: "test",
+      NODE_ENV: "test",
+      DATABASE_URL: "postgresql://propfirm_v2:local@localhost:5433/propfirm_v2",
+      REDIS_URL: "redis://localhost:6380",
+    } satisfies RawEnvironment;
+    expect(loadApiConfig(test).payment).toMatchObject({
+      provider: "mock",
+      mockCallbackSecret: null,
+    });
+    for (const secret of ["mock-plisio-secret", "short-secret"]) {
+      expect(() => loadApiConfig({ ...test, MOCK_PAYMENT_CALLBACK_SECRET: secret })).toThrow(
+        "MOCK_PAYMENT_CALLBACK_SECRET",
+      );
+    }
+    const harness = randomBytes(32).toString("base64url");
+    expect(
+      loadApiConfig({ ...test, MOCK_PAYMENT_CALLBACK_SECRET: harness }).payment.mockCallbackSecret,
+    ).toBe(harness);
+  });
+
   it("lists every committed .env.example key as a placeholder", () => {
     const example = readFileSync(new URL("../../../.env.example", import.meta.url), "utf8");
     const committed = [...example.matchAll(/^([A-Z0-9_]+(?:SECRET|KEY_BASE64|_KEY))=(\S+)$/gm)];

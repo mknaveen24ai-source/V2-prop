@@ -10,6 +10,7 @@ const env = {
   PAYOUT_DESTINATION_ENCRYPTION_KEY_BASE64: Buffer.alloc(32, 7).toString("base64"),
   SEED_ALLOW_DATABASE: "pf_sec",
   SEED_PASSWORD: randomBytes(12).toString("base64url"),
+  SEED_MOCK_CALLBACK_SECRET: randomBytes(32).toString("base64url"),
 };
 
 describe("seed target guard", () => {
@@ -31,8 +32,14 @@ describe("seed target guard", () => {
       accounts: 20_000,
       trades: 1_000_000,
       apiUrl: "http://127.0.0.1:14000",
-      mockCallbackSecret: "mock-plisio-secret",
+      mockCallbackSecret: env.SEED_MOCK_CALLBACK_SECRET,
     });
+  });
+
+  it("S-03: requires the run-scoped mock callback secret instead of a public default", () => {
+    const { SEED_MOCK_CALLBACK_SECRET: _secret, ...withoutSecret } = env;
+    void _secret;
+    expect(() => loadSeedConfig([], withoutSecret)).toThrow(/SEED_MOCK_CALLBACK_SECRET/);
   });
 
   it("rejects plans the per-trader account capacity cannot satisfy", () => {

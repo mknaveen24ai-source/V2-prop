@@ -141,6 +141,7 @@ describe("typed runtime configuration", () => {
   it("loads production Plisio configuration without exposing an API key to clients", () => {
     expect(loadApiConfig(PRODUCTION_ENVIRONMENT).payment).toEqual({
       provider: "plisio",
+      mockCallbackSecret: null,
       sourceCurrency: "USD",
       requestTimeoutMilliseconds: 10_000,
       webhookMaximumBodyBytes: 65_536,

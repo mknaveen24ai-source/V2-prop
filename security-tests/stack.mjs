@@ -217,6 +217,8 @@ async function up() {
       ENGINE_OWNERSHIP_MODE: "SINGLE",
       API_INTERNAL_URL: `http://127.0.0.1:${PORTS.api}/api/v1`,
       MARKET_DATA_PROVIDER: "mock",
+      // The Engine derives its WS Origin allowlist from CORS_ALLOWED_ORIGINS.
+      CORS_ALLOWED_ORIGINS: [traderOrigin, adminOrigin, supportOrigin].join(","),
     }),
     api: startService(
       "api",

@@ -7,6 +7,14 @@ import {
   urlSchema,
 } from "./environment.js";
 import { readRawEnvironment } from "./raw-environment.js";
+import {
+  LOCAL_ONLY_SECRETS,
+  allowsLocalSecrets,
+  decodeCanonicalBase64,
+  deploymentSecretProblem,
+  isKnownPlaceholderSecret,
+  isObviousWeakKey,
+} from "./secrets.js";
 import type { AppEnvironment, LogLevel, NodeEnvironment } from "./environment.js";
 import type { RawEnvironment } from "./raw-environment.js";
 
@@ -66,28 +74,35 @@ const launchMarketDataSymbols = [
 ] as const;
 const launchMarketDataSymbolSet = new Set<string>(launchMarketDataSymbols);
 const defaultMarketDataSymbols = launchMarketDataSymbols.join(",");
-const localTraderSecret = "bG9jYWwtb25seS10cmFkZXItc2lnbmluZy1rZXktdjIhIQ==";
-const localAdminSecret = "bG9jYWwtb25seS1hZG1pbi1zaWduaW5nLWtleS12MiEhISE=";
-const localSupportSecret = "bG9jYWwtb25seS1zdXBwb3J0LXNpZ25pbmcta2V5LXYyISE=";
-const localTotpEncryptionKey = "bG9jYWwtb25seS1hZG1pbi10b3RwLWtleS12MiEhISE=";
-const localAuthEmailEncryptionKey = "bG9jYWwtb25seS1hdXRoLWVtYWlsLWtleS12MiEhISE=";
-const localInternalServiceSecret = "bG9jYWwtb25seS1pbnRlcm5hbC1zZXJ2aWNlLWtleS12MSEh";
+const localTraderSecret = LOCAL_ONLY_SECRETS.TRADER_JWT_SECRET;
+const localAdminSecret = LOCAL_ONLY_SECRETS.ADMIN_JWT_SECRET;
+const localSupportSecret = LOCAL_ONLY_SECRETS.SUPPORT_JWT_SECRET;
+const localTotpEncryptionKey = LOCAL_ONLY_SECRETS.ADMIN_TOTP_ENCRYPTION_KEY;
+const localAuthEmailEncryptionKey = LOCAL_ONLY_SECRETS.AUTH_EMAIL_ENCRYPTION_KEY_BASE64;
+const localInternalServiceSecret = LOCAL_ONLY_SECRETS.INTERNAL_SERVICE_AUTH_SECRET;
 const localEngineInternalUrl = "http://127.0.0.1:4100";
 const localApiInternalUrl = "http://127.0.0.1:4000/api/v1";
-const canonicalBase64 = /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/;
 
-function decodeCanonicalBase64(value: string): Buffer | null {
-  if (value.length === 0 || !canonicalBase64.test(value)) return null;
-  const decoded = Buffer.from(value, "base64");
-  return decoded.toString("base64") === value ? decoded : null;
+/** S-01: outside local/test, a well-formed key must also carry 256 bits of entropy. */
+function requireDeploymentEntropy(
+  context: z.RefinementCtx,
+  appEnv: AppEnvironment,
+  secrets: readonly (readonly [field: string, encoded: string, decoded: Buffer | null])[],
+): void {
+  for (const [field, encoded, decoded] of secrets) {
+    if (decoded === null || deploymentSecretProblem(appEnv, encoded, decoded) !== "entropy") {
+      continue;
+    }
+    context.addIssue({
+      code: "custom",
+      path: [field],
+      message: "Deployment keys need 256 bits of entropy (generate with openssl rand -base64 32)",
+    });
+  }
 }
 
-function isObviousWeakKey(encoded: string, decoded: Buffer): boolean {
-  const encodedMaterial = encoded.replace(/=+$/, "");
-  return (
-    new Set(encodedMaterial).size <= 1 ||
-    (decoded.length > 0 && decoded.every((byte) => byte === decoded[0]))
-  );
+function internalServiceSecretIsWeak(encoded: string, decoded: Buffer | null): boolean {
+  return decoded === null || decoded.length < 32 || isObviousWeakKey(encoded, decoded);
 }
 
 function isDedicatedAuthEmailKey(encoded: string | undefined): boolean {
@@ -235,11 +250,7 @@ const apiEnvironmentSchema = infrastructureEnvironmentSchema
         message: "Admin TOTP encryption key must be canonical base64 with 32 strong bytes",
       });
     }
-    if (
-      internalServiceKey === null ||
-      internalServiceKey.length < 32 ||
-      isObviousWeakKey(value.INTERNAL_SERVICE_AUTH_SECRET, internalServiceKey)
-    ) {
+    if (internalServiceSecretIsWeak(value.INTERNAL_SERVICE_AUTH_SECRET, internalServiceKey)) {
       context.addIssue({
         code: "custom",
         path: ["INTERNAL_SERVICE_AUTH_SECRET"],
@@ -372,27 +383,30 @@ const apiEnvironmentSchema = infrastructureEnvironmentSchema
       }
     }
     if (
-      value.APP_ENV === "production" &&
-      (value.TRADER_JWT_SECRET === localTraderSecret ||
-        value.ADMIN_JWT_SECRET === localAdminSecret ||
-        value.SUPPORT_JWT_SECRET === localSupportSecret ||
-        value.ADMIN_TOTP_ENCRYPTION_KEY === localTotpEncryptionKey)
+      !allowsLocalSecrets(value.APP_ENV) &&
+      [
+        value.TRADER_JWT_SECRET,
+        value.ADMIN_JWT_SECRET,
+        value.SUPPORT_JWT_SECRET,
+        value.ADMIN_TOTP_ENCRYPTION_KEY,
+      ].some(isKnownPlaceholderSecret)
     ) {
       context.addIssue({
         code: "custom",
         path: ["authentication"],
-        message: "Production authentication secrets must be explicitly configured",
+        message: "Authentication secrets must be explicitly configured outside local and test",
       });
     }
     if (
-      value.APP_ENV === "production" &&
-      (value.INTERNAL_SERVICE_AUTH_SECRET === localInternalServiceSecret ||
-        value.ENGINE_INTERNAL_URL === localEngineInternalUrl)
+      (!allowsLocalSecrets(value.APP_ENV) &&
+        isKnownPlaceholderSecret(value.INTERNAL_SERVICE_AUTH_SECRET)) ||
+      (value.APP_ENV === "production" && value.ENGINE_INTERNAL_URL === localEngineInternalUrl)
     ) {
       context.addIssue({
         code: "custom",
         path: ["internalServices"],
-        message: "Production internal service authentication and routing must be explicit",
+        message:
+          "Internal service authentication (outside local/test) and production routing must be explicit",
       });
     }
     if (value.APP_ENV === "production" && value.PAYMENT_PROVIDER === "mock") {
@@ -454,6 +468,13 @@ const apiEnvironmentSchema = infrastructureEnvironmentSchema
         });
       }
     }
+    requireDeploymentEntropy(context, value.APP_ENV, [
+      ["TRADER_JWT_SECRET", value.TRADER_JWT_SECRET, traderKey],
+      ["ADMIN_JWT_SECRET", value.ADMIN_JWT_SECRET, adminKey],
+      ["SUPPORT_JWT_SECRET", value.SUPPORT_JWT_SECRET, supportKey],
+      ["ADMIN_TOTP_ENCRYPTION_KEY", value.ADMIN_TOTP_ENCRYPTION_KEY, encryptionKey],
+      ["INTERNAL_SERVICE_AUTH_SECRET", value.INTERNAL_SERVICE_AUTH_SECRET, internalServiceKey],
+    ]);
   });
 
 const engineEnvironmentSchema = infrastructureEnvironmentSchema
@@ -522,18 +543,14 @@ const engineEnvironmentSchema = infrastructureEnvironmentSchema
         message: "Trader JWT secret must be canonical base64 with at least 32 strong bytes",
       });
     }
-    if (value.APP_ENV === "production" && value.TRADER_JWT_SECRET === localTraderSecret) {
+    if (!allowsLocalSecrets(value.APP_ENV) && isKnownPlaceholderSecret(value.TRADER_JWT_SECRET)) {
       context.addIssue({
         code: "custom",
         path: ["TRADER_JWT_SECRET"],
-        message: "Production trader JWT secret must be explicitly configured",
+        message: "Trader JWT secret must be explicitly configured outside local and test",
       });
     }
-    if (
-      internalServiceKey === null ||
-      internalServiceKey.length < 32 ||
-      isObviousWeakKey(value.INTERNAL_SERVICE_AUTH_SECRET, internalServiceKey)
-    ) {
+    if (internalServiceSecretIsWeak(value.INTERNAL_SERVICE_AUTH_SECRET, internalServiceKey)) {
       context.addIssue({
         code: "custom",
         path: ["INTERNAL_SERVICE_AUTH_SECRET"],
@@ -541,14 +558,15 @@ const engineEnvironmentSchema = infrastructureEnvironmentSchema
       });
     }
     if (
-      value.APP_ENV === "production" &&
-      (value.INTERNAL_SERVICE_AUTH_SECRET === localInternalServiceSecret ||
-        value.API_INTERNAL_URL === localApiInternalUrl)
+      (!allowsLocalSecrets(value.APP_ENV) &&
+        isKnownPlaceholderSecret(value.INTERNAL_SERVICE_AUTH_SECRET)) ||
+      (value.APP_ENV === "production" && value.API_INTERNAL_URL === localApiInternalUrl)
     ) {
       context.addIssue({
         code: "custom",
         path: ["internalServices"],
-        message: "Production internal service authentication and routing must be explicit",
+        message:
+          "Internal service authentication (outside local/test) and production routing must be explicit",
       });
     }
     if (value.APP_ENV === "production" && value.ENGINE_INSTANCE_ID === "engine-local") {
@@ -625,6 +643,10 @@ const engineEnvironmentSchema = infrastructureEnvironmentSchema
         message: "Initial retry delay cannot exceed the maximum retry delay",
       });
     }
+    requireDeploymentEntropy(context, value.APP_ENV, [
+      ["TRADER_JWT_SECRET", value.TRADER_JWT_SECRET, traderKey],
+      ["INTERNAL_SERVICE_AUTH_SECRET", value.INTERNAL_SERVICE_AUTH_SECRET, internalServiceKey],
+    ]);
   });
 
 const workerEnvironmentSchema = infrastructureEnvironmentSchema
@@ -646,6 +668,29 @@ const workerEnvironmentSchema = infrastructureEnvironmentSchema
       .default(60_000),
   })
   .superRefine((value, context) => {
+    const internalServiceKey = decodeCanonicalBase64(value.INTERNAL_SERVICE_AUTH_SECRET);
+    if (internalServiceSecretIsWeak(value.INTERNAL_SERVICE_AUTH_SECRET, internalServiceKey)) {
+      context.addIssue({
+        code: "custom",
+        path: ["INTERNAL_SERVICE_AUTH_SECRET"],
+        message: "Internal service secret must be canonical base64 with at least 32 strong bytes",
+      });
+    }
+    if (
+      (!allowsLocalSecrets(value.APP_ENV) &&
+        isKnownPlaceholderSecret(value.INTERNAL_SERVICE_AUTH_SECRET)) ||
+      (value.APP_ENV === "production" && value.API_INTERNAL_URL === localApiInternalUrl)
+    ) {
+      context.addIssue({
+        code: "custom",
+        path: ["internalServices"],
+        message:
+          "Internal service authentication (outside local/test) and production routing must be explicit",
+      });
+    }
+    requireDeploymentEntropy(context, value.APP_ENV, [
+      ["INTERNAL_SERVICE_AUTH_SECRET", value.INTERNAL_SERVICE_AUTH_SECRET, internalServiceKey],
+    ]);
     if (
       value.AUTH_EMAIL_ENCRYPTION_KEY_BASE64 !== undefined &&
       decodeCanonicalBase64(value.AUTH_EMAIL_ENCRYPTION_KEY_BASE64)?.length !== 32

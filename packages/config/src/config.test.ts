@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { describe, expect, it } from "vitest";
 import { loadDatabaseToolingConfig } from "./database-tooling.js";
 import { ConfigurationError, LOCAL_PORTS } from "./environment.js";
@@ -13,19 +14,22 @@ const BASE_ENVIRONMENT = {
 } satisfies RawEnvironment;
 
 const encoded = (value: string): string => Buffer.from(value, "utf8").toString("base64");
+/** Deterministic 32-byte fixture key with full-byte entropy (never a real secret). */
+const fixtureKey = (label: string): string =>
+  createHash("sha256").update(`pipzora-config-fixture:${label}`).digest("base64");
 const PRODUCTION_ENVIRONMENT = {
   ...BASE_ENVIRONMENT,
   APP_ENV: "production",
   NODE_ENV: "production",
   COOKIE_SECURE: "true",
   BROKER_TIME_ZONE: "America/New_York",
-  TRADER_JWT_SECRET: encoded("production-trader-jwt-key-material-v1"),
-  ADMIN_JWT_SECRET: encoded("production-admin-jwt-key-material-v1"),
-  SUPPORT_JWT_SECRET: encoded("production-support-jwt-key-material-v1"),
-  INTERNAL_SERVICE_AUTH_SECRET: encoded("production-internal-service-key-v1"),
+  TRADER_JWT_SECRET: fixtureKey("TRADER_JWT_SECRET"),
+  ADMIN_JWT_SECRET: fixtureKey("ADMIN_JWT_SECRET"),
+  SUPPORT_JWT_SECRET: fixtureKey("SUPPORT_JWT_SECRET"),
+  INTERNAL_SERVICE_AUTH_SECRET: fixtureKey("INTERNAL_SERVICE_AUTH_SECRET"),
   ENGINE_INTERNAL_URL: "https://engine.internal.example",
   API_INTERNAL_URL: "https://api.internal.example/api/v1",
-  ADMIN_TOTP_ENCRYPTION_KEY: encoded("production-admin-totp-key-v1!!!!"),
+  ADMIN_TOTP_ENCRYPTION_KEY: fixtureKey("ADMIN_TOTP_ENCRYPTION_KEY"),
   MARKET_DATA_PROVIDER: "biquote",
   BIQUOTE_BASE_URL: "https://biquote.example.test",
   PAYMENT_PROVIDER: "plisio",

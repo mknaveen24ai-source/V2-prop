@@ -25,6 +25,8 @@
 | Calendar Worker            | `FOREX_FACTORY_FEED_URL` is retired; no active polling                                                                                                                                                                                               |
 | Database tooling           | `MIGRATION_MODE` (check/apply), `MIGRATION_DEPLOYMENT_CONTEXT`, `ALLOW_DESTRUCTIVE_TEST_DATABASE`                                                                                                                                                    |
 
+Outside `local` and `test`, API, Engine and Worker refuse to boot if `TRADER_JWT_SECRET`, `ADMIN_JWT_SECRET`, `SUPPORT_JWT_SECRET`, `ADMIN_TOTP_ENCRYPTION_KEY` or `INTERNAL_SERVICE_AUTH_SECRET` is missing, is a committed placeholder ([one shared list](../../packages/config/src/secrets.ts)), or is not canonical base64 of at least 32 bytes with 256 bits of estimated entropy. Generate each key independently with `openssl rand -base64 32`.
+
 Some variables, including KYC/payout storage keys and the calendar feed, are read directly by their module rather than all being validated by `loadApiConfig`. Check the consuming source and Turbo's explicit environment allowlist. Presence in `.env` does not guarantee a Turbo subprocess receives it.
 
 ## Payment configuration and operation

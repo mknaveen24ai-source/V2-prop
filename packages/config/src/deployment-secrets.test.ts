@@ -1,0 +1,199 @@
+import { createHash, randomBytes } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { describe, expect, it } from "vitest";
+import { ConfigurationError } from "./environment.js";
+import { loadApiConfig, loadEngineConfig, loadWorkerConfig } from "./server.js";
+import { LOCAL_ONLY_SECRETS, hasDeploymentEntropy, isKnownPlaceholderSecret } from "./secrets.js";
+import type { RawEnvironment } from "./raw-environment.js";
+
+// S-01 / S-12: API, Engine and Worker refuse committed, missing, short or low-entropy
+// secrets in every APP_ENV except local and test.
+const fixtureKey = (label: string): string =>
+  createHash("sha256").update(`pipzora-deployment-fixture:${label}`).digest("base64");
+
+const DEPLOYED_ENVIRONMENT = {
+  NODE_ENV: "production",
+  DATABASE_URL: "postgresql://propfirm_v2:fixture@db.internal.example:5432/propfirm_v2",
+  REDIS_URL: "redis://redis.internal.example:6379",
+  COOKIE_SECURE: "true",
+  BROKER_TIME_ZONE: "UTC",
+  TRADER_JWT_SECRET: fixtureKey("TRADER_JWT_SECRET"),
+  ADMIN_JWT_SECRET: fixtureKey("ADMIN_JWT_SECRET"),
+  SUPPORT_JWT_SECRET: fixtureKey("SUPPORT_JWT_SECRET"),
+  ADMIN_TOTP_ENCRYPTION_KEY: fixtureKey("ADMIN_TOTP_ENCRYPTION_KEY"),
+  INTERNAL_SERVICE_AUTH_SECRET: fixtureKey("INTERNAL_SERVICE_AUTH_SECRET"),
+  ENGINE_INTERNAL_URL: "https://engine.internal.example",
+  API_INTERNAL_URL: "https://api.internal.example/api/v1",
+  ENGINE_INSTANCE_ID: "engine-deployed-1",
+  MARKET_DATA_PROVIDER: "biquote",
+  BIQUOTE_BASE_URL: "https://biquote.example.test",
+  PAYMENT_PROVIDER: "plisio",
+  PLISIO_API_KEY: "fixture-api-key",
+  PLISIO_CALLBACK_URL: "https://api.example.test/api/v1/webhooks/payments/plisio",
+  PLISIO_SUCCESS_URL: "https://trader.example.test/checkout/success",
+  PLISIO_FAILURE_URL: "https://trader.example.test/checkout/failure",
+  PLISIO_ALLOWED_PSYS_CIDS: "BTC,USDT_TRX",
+  AUTH_EMAIL_PROVIDER: "resend",
+  AUTH_EMAIL_FROM: "security@example.test",
+  RESEND_API_KEY: "re_fixture_only",
+  AUTH_EMAIL_ENCRYPTION_KEY_BASE64: fixtureKey("AUTH_EMAIL_ENCRYPTION_KEY_BASE64"),
+  TRADER_APP_ORIGIN: "https://trader.example.test",
+  ADMIN_APP_ORIGIN: "https://admin.example.test",
+  SUPPORT_APP_ORIGIN: "https://support.example.test",
+  CORS_ALLOWED_ORIGINS:
+    "https://trader.example.test,https://admin.example.test,https://support.example.test",
+} satisfies RawEnvironment;
+
+const LOADERS = {
+  api: loadApiConfig,
+  engine: loadEngineConfig,
+  worker: loadWorkerConfig,
+} as const;
+type Service = keyof typeof LOADERS;
+type Secret = keyof typeof LOCAL_ONLY_SECRETS;
+
+const SERVICE_SECRETS: Readonly<Record<Service, readonly Secret[]>> = {
+  api: [
+    "TRADER_JWT_SECRET",
+    "ADMIN_JWT_SECRET",
+    "SUPPORT_JWT_SECRET",
+    "ADMIN_TOTP_ENCRYPTION_KEY",
+    "INTERNAL_SERVICE_AUTH_SECRET",
+  ],
+  engine: ["TRADER_JWT_SECRET", "INTERNAL_SERVICE_AUTH_SECRET"],
+  worker: ["INTERNAL_SERVICE_AUTH_SECRET"],
+};
+
+/** The issue path reported when a committed default reaches a deployed environment. */
+function placeholderPath(service: Service, secret: Secret): string {
+  if (secret === "INTERNAL_SERVICE_AUTH_SECRET") return "internalServices";
+  return service === "api" ? "authentication" : secret;
+}
+
+const textKey = encoded("staging-passphrase-typed-by-hand!");
+const repeatingKey = Buffer.from(
+  Array.from({ length: 32 }, (_, index) => 0xc0 + (index % 8)),
+).toString("base64");
+function encoded(value: string): string {
+  return Buffer.from(value, "utf8").toString("base64");
+}
+
+const cases = (["staging", "production"] as const).flatMap((appEnv) =>
+  (Object.keys(SERVICE_SECRETS) as Service[]).flatMap((service) =>
+    SERVICE_SECRETS[service].flatMap((secret) =>
+      (
+        [
+          ["missing", undefined, placeholderPath(service, secret)],
+          [
+            "the committed placeholder",
+            LOCAL_ONLY_SECRETS[secret],
+            placeholderPath(service, secret),
+          ],
+          ["31 bytes", randomBytes(31).toString("base64"), secret],
+          ["base64 of typed text", textKey, secret],
+          ["a repeating byte pattern", repeatingKey, secret],
+        ] as const
+      ).map(([problem, value, path]) => ({ appEnv, service, secret, problem, value, path })),
+    ),
+  ),
+);
+
+function environmentFor(appEnv: string, secret?: Secret, value?: string): RawEnvironment {
+  const environment: Record<string, string> = { ...DEPLOYED_ENVIRONMENT, APP_ENV: appEnv };
+  if (secret !== undefined) {
+    if (value === undefined) delete environment[secret];
+    else environment[secret] = value;
+  }
+  return environment;
+}
+
+describe("S-01 deployment secret refusal", () => {
+  it.each(["staging", "production"] as const)(
+    "boots every service in %s with independently generated keys",
+    (appEnv) => {
+      for (const load of Object.values(LOADERS)) {
+        expect(load(environmentFor(appEnv)).appEnv).toBe(appEnv);
+      }
+    },
+  );
+
+  it.each(cases)(
+    "$service refuses $secret as $problem in $appEnv",
+    ({ appEnv, service, secret, value, path }) => {
+      const load = LOADERS[service];
+      expect(() => load(environmentFor(appEnv, secret, value))).toThrow(ConfigurationError);
+      expect(() => load(environmentFor(appEnv, secret, value))).toThrow(path);
+    },
+  );
+
+  it.each(["local", "test"] as const)(
+    "keeps committed defaults usable for every service in %s",
+    (appEnv) => {
+      const environment = {
+        APP_ENV: appEnv,
+        NODE_ENV: appEnv === "test" ? "test" : "development",
+        DATABASE_URL: "postgresql://propfirm_v2:local@localhost:5433/propfirm_v2",
+        REDIS_URL: "redis://localhost:6380",
+      } satisfies RawEnvironment;
+      expect(loadApiConfig(environment).auth.trader.secret).toBe(
+        LOCAL_ONLY_SECRETS.TRADER_JWT_SECRET,
+      );
+      expect(loadEngineConfig(environment).appEnv).toBe(appEnv);
+      expect(loadWorkerConfig(environment).internal.authSecret).toBe(
+        LOCAL_ONLY_SECRETS.INTERNAL_SERVICE_AUTH_SECRET,
+      );
+    },
+  );
+
+  it("audit probe: committed defaults REFUSE to boot every service in staging", () => {
+    const staging = { ...DEPLOYED_ENVIRONMENT, APP_ENV: "staging" } as Record<string, string>;
+    for (const secret of new Set(Object.values(SERVICE_SECRETS).flat())) delete staging[secret];
+    const verdicts = Object.fromEntries(
+      Object.entries(LOADERS).map(([service, load]) => {
+        try {
+          load(staging);
+          return [service, "BOOTS"];
+        } catch (error) {
+          return [service, error instanceof ConfigurationError ? "REFUSES" : "CRASHES"];
+        }
+      }),
+    );
+    console.info(`S-01 probe (staging, committed defaults): ${JSON.stringify(verdicts)}`);
+    expect(verdicts).toEqual({ api: "REFUSES", engine: "REFUSES", worker: "REFUSES" });
+  });
+
+  it("S-12: the Worker applies the API's internal-secret format rules in every environment", () => {
+    for (const value of [
+      "not-base64***",
+      randomBytes(31).toString("base64"),
+      encoded("a".repeat(32)),
+    ]) {
+      expect(() =>
+        loadWorkerConfig({
+          APP_ENV: "local",
+          NODE_ENV: "development",
+          DATABASE_URL: "postgresql://propfirm_v2:local@localhost:5433/propfirm_v2",
+          REDIS_URL: "redis://localhost:6380",
+          INTERNAL_SERVICE_AUTH_SECRET: value,
+        }),
+      ).toThrow("Invalid worker configuration: INTERNAL_SERVICE_AUTH_SECRET");
+    }
+  });
+
+  it("lists every committed .env.example key as a placeholder", () => {
+    const example = readFileSync(new URL("../../../.env.example", import.meta.url), "utf8");
+    const committed = [...example.matchAll(/^([A-Z0-9_]+(?:SECRET|KEY_BASE64|_KEY))=(\S+)$/gm)];
+    expect(committed.length).toBeGreaterThan(0);
+    for (const [, name, value] of committed) {
+      expect(isKnownPlaceholderSecret(value!), name).toBe(true);
+    }
+  });
+
+  it("estimates entropy conservatively", () => {
+    expect(hasDeploymentEntropy(randomBytes(32))).toBe(true);
+    expect(hasDeploymentEntropy(Buffer.from(textKey, "base64"))).toBe(false);
+    // Long random printable material (e.g. a 40-character generated password) still qualifies.
+    expect(hasDeploymentEntropy(Buffer.from(randomBytes(30).toString("base64url")))).toBe(true);
+    expect(hasDeploymentEntropy(Buffer.from(repeatingKey, "base64"))).toBe(false);
+  });
+});

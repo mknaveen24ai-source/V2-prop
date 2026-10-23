@@ -414,6 +414,21 @@ describe("typed runtime configuration", () => {
     expect(Buffer.from(auth.admin.totpEncryptionKey, "base64")).toHaveLength(32);
   });
 
+  it("[Rule 8] keeps Argon2id at or above the OWASP minimum cost and rejects weaker overrides", () => {
+    expect(loadApiConfig(PRODUCTION_ENVIRONMENT).auth.argon2).toEqual({
+      memoryKiB: 19_456,
+      timeCost: 2,
+      parallelism: 1,
+    });
+    for (const [key, value] of [
+      ["ARGON2_MEMORY_KIB", "19455"],
+      ["ARGON2_TIME_COST", "1"],
+      ["ARGON2_PARALLELISM", "0"],
+    ] as const) {
+      expect(() => loadApiConfig({ ...PRODUCTION_ENVIRONMENT, [key]: value })).toThrow(key);
+    }
+  });
+
   it("rejects shared Trader/Admin signing credentials", () => {
     expect(() =>
       loadApiConfig({

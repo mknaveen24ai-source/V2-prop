@@ -82,6 +82,7 @@ export class BillingApiController {
     @Req() request: BrowserRequest,
   ) {
     const principal = await this.principal(request, true);
+    await this.auth.rateLimitRequest("checkout", request.ip, principal.subjectId);
     if (!key?.trim() || key.length > 200) throw new Error("IDEMPOTENCY_KEY_REQUIRED");
     if (input.couponCode !== undefined) await this.couponRate(principal.subjectId);
     return {
@@ -125,6 +126,7 @@ export class BillingApiController {
     @Req() request: BrowserRequest,
   ) {
     const principal = await this.principal(request, true);
+    await this.auth.rateLimitRequest("checkout", request.ip, principal.subjectId);
     if (!key) throw new Error("IDEMPOTENCY_KEY_REQUIRED");
     return {
       data: await this.initiation.execute({

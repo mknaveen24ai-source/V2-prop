@@ -158,6 +158,36 @@ export class TraderAuthService {
     );
   }
 
+  /**
+   * S-07: independent per-IP and per-account windows for abuse-prone mutations. Changing the
+   * email or account never resets the IP budget, and changing IP never resets the account's.
+   */
+  async rateLimitRequest(
+    namespace: string,
+    ip: string | undefined,
+    account?: string,
+  ): Promise<void> {
+    await this.clients.connect();
+    const coordinator = new RedisSecurityCoordinator(this.clients.redis);
+    const { windowSeconds, maxAttempts, ipMaxAttempts } = this.config.auth.rateLimit;
+    await assertRateLimit(
+      coordinator,
+      `trader:${namespace}:ip`,
+      rateLimitFingerprint(ip ?? "unknown"),
+      ipMaxAttempts,
+      windowSeconds,
+    );
+    if (account !== undefined) {
+      await assertRateLimit(
+        coordinator,
+        `trader:${namespace}:account`,
+        rateLimitFingerprint(account),
+        maxAttempts,
+        windowSeconds,
+      );
+    }
+  }
+
   async verifyPasswordReentry(
     userId: string,
     password: string,

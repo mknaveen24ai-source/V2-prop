@@ -38,6 +38,8 @@ const auth = {
       ? Promise.resolve({ subjectId: user })
       : Promise.reject(new Error("AUTHENTICATION_REQUIRED")),
   ),
+  // S-07 checkout window; the limiter itself is covered by auth-persistence integration tests.
+  rateLimitRequest: vi.fn(() => Promise.resolve()),
 };
 @Module({
   controllers: [BillingApiController],
@@ -110,6 +112,8 @@ describe("billing API HTTP trust boundaries", () => {
       affiliateCode: "CODE",
       idempotencyKey: "billing-http-key",
     });
+    // S-07: the purchase consumes the authenticated trader's checkout window first.
+    expect(auth.rateLimitRequest).toHaveBeenCalledWith("checkout", expect.any(String), user);
   });
   it.each([
     { productId: product, price: "1" },

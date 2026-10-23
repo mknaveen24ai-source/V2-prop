@@ -136,6 +136,10 @@ function startServices(state) {
     ADMIN_APP_ORIGIN: origins.admin,
     SUPPORT_APP_ORIGIN: origins.support,
     CORS_ALLOWED_ORIGINS: allowed,
+    // Every test (and the seed) reaches the API from 127.0.0.1, so only the per-IP budget is
+    // widened; per-account limits keep their defaults and are pen-tested (S-07). The per-IP
+    // window is covered by apps/api auth-persistence integration tests at its default.
+    AUTH_RATE_LIMIT_IP_MAX_ATTEMPTS: process.env.SEC_AUTH_IP_MAX_ATTEMPTS ?? "1000000",
     COOKIE_SECURE: "false",
     TRUSTED_PROXY_HOPS: "1",
     ...payment,

@@ -103,6 +103,7 @@ export class TraderPayoutApiController {
   ) {
     this.assertMutation(request);
     const principal = await this.principal(request);
+    await this.traderAuth.rateLimitRequest("payout-request", request.ip, principal.subjectId);
     const passwordReentryVerified = await this.traderAuth.verifyPasswordReentry(
       principal.subjectId,
       input.password,
@@ -129,6 +130,7 @@ export class TraderPayoutApiController {
   ) {
     this.assertMutation(request);
     const principal = await this.principal(request);
+    await this.traderAuth.rateLimitRequest("payout-request", request.ip, principal.subjectId);
     const passwordReentryVerified = await this.traderAuth.verifyPasswordReentry(
       principal.subjectId,
       input.password,

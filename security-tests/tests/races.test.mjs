@@ -40,7 +40,12 @@ describe("[Races] concurrent money-path requests", () => {
     const accepted = responses.filter((r) => r.status === 201);
     const refused = responses.filter((r) => r.status !== 201);
     expect(accepted.length).toBeLessThanOrEqual(10);
-    expect(refused.every((r) => r.json?.error?.code === "ACCOUNT_CAPACITY_EXCEEDED")).toBe(true);
+    // S-07: the per-account checkout window may refuse part of the burst before capacity does.
+    expect(
+      refused.every((r) =>
+        ["ACCOUNT_CAPACITY_EXCEEDED", "RATE_LIMITED"].includes(r.json?.error?.code),
+      ),
+    ).toBe(true);
     const [row] = await sql("SELECT count(*)::int n FROM weekly_subscriptions WHERE user_id=$1", [
       trader.userId,
     ]);

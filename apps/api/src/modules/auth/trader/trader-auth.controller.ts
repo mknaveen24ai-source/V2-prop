@@ -87,6 +87,7 @@ export class TraderAuthController {
     @Body(new ZodValidationPipe(registerSchema)) input: RegisterInput,
     @Req() request: HttpRequest,
   ) {
+    await this.auth.rateLimitRequest("register", request.ip, input.email.trim().toLowerCase());
     return envelope(request, await this.auth.register(input));
   }
 
@@ -95,6 +96,7 @@ export class TraderAuthController {
     @Body(new ZodValidationPipe(tokenSchema)) input: { token: string },
     @Req() request: HttpRequest,
   ) {
+    await this.auth.rateLimitRequest("verify-email", request.ip);
     return envelope(request, await this.auth.verifyEmail(input.token));
   }
 
@@ -103,10 +105,10 @@ export class TraderAuthController {
     @Body(new ZodValidationPipe(emailSchema)) input: { email: string },
     @Req() request: HttpRequest,
   ) {
-    await this.auth.rateLimit(
+    await this.auth.rateLimitRequest(
       "verification-resend",
-      request.ip ?? "unknown",
-      input.email.toLowerCase(),
+      request.ip,
+      input.email.trim().toLowerCase(),
     );
     return envelope(request, await this.auth.resendVerification(input.email));
   }
@@ -161,10 +163,10 @@ export class TraderAuthController {
     @Body(new ZodValidationPipe(emailSchema)) input: { email: string },
     @Req() request: HttpRequest,
   ) {
-    await this.auth.rateLimit(
+    await this.auth.rateLimitRequest(
       "forgot-password",
-      request.ip ?? "unknown",
-      input.email.toLowerCase(),
+      request.ip,
+      input.email.trim().toLowerCase(),
     );
     return envelope(request, await this.auth.forgotPassword(input.email));
   }
@@ -175,6 +177,7 @@ export class TraderAuthController {
     @Req() request: HttpRequest,
     @Res({ passthrough: true }) response: BrowserResponse,
   ) {
+    await this.auth.rateLimitRequest("reset-password", request.ip);
     const result = await this.auth.resetPassword(input);
     this.clearSession(response);
     return envelope(request, result);

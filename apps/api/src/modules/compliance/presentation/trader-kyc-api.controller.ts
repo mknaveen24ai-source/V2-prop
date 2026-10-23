@@ -51,6 +51,7 @@ export class TraderKycApiController {
       headerToken: headerValue(request.headers["x-csrf-token"]),
     });
     const principal = await this.principal(request);
+    await this.traderAuth.rateLimitRequest("kyc-submission", request.ip, principal.subjectId);
     return {
       data: await this.kyc.submit(principal.subjectId, caseId, input, new Date()),
       meta: { requestId: request.requestId ?? "unknown" },

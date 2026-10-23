@@ -367,6 +367,34 @@ describe("Trader, Admin and Support authentication persistence", () => {
     expect(ratio).toBeLessThan(3);
   });
 
+  it("S-07: keeps independent per-IP and per-account windows for abuse-prone mutations", async () => {
+    const { maxAttempts, ipMaxAttempts } = config.auth.rateLimit;
+    const run = randomUUID();
+    const limited = { code: "RATE_LIMITED" };
+    // Per account: rotating the client IP never resets the account's budget.
+    for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
+      await trader.rateLimitRequest("forgot-password", `198.51.100.${attempt}`, `${run}@a.test`);
+    }
+    await expect(
+      trader.rateLimitRequest("forgot-password", "198.51.100.250", `${run}@a.test`),
+    ).rejects.toMatchObject(limited);
+    // Per IP: rotating the email never resets the address's budget.
+    const ip = `203.0.113.${Math.floor(Math.random() * 200)}-${run}`;
+    for (let attempt = 0; attempt < ipMaxAttempts; attempt += 1) {
+      await trader.rateLimitRequest("register", ip, `${run}-${attempt}@b.test`);
+    }
+    await expect(
+      trader.rateLimitRequest("register", ip, `${run}-fresh@b.test`),
+    ).rejects.toMatchObject(limited);
+    await expect(trader.rateLimitRequest("verify-email", ip)).resolves.toBeUndefined();
+    // Namespaces are independent; IP-only limits (verify-email, reset-password) trip on IP.
+    for (let attempt = 1; attempt < ipMaxAttempts; attempt += 1) {
+      await trader.rateLimitRequest("verify-email", ip);
+    }
+    await expect(trader.rateLimitRequest("verify-email", ip)).rejects.toMatchObject(limited);
+    expect(maxAttempts).toBeLessThan(ipMaxAttempts);
+  });
+
   it("atomically verifies email once and supersedes prior tokens on resend", async () => {
     const userId = await seedTrader({ email: "verify@example.test", verified: false });
     const firstSecret = "v".repeat(43);

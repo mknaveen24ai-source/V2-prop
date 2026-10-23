@@ -110,6 +110,7 @@ export class CommerceApiController {
   ) {
     this.assertMutation(request);
     const principal = await this.principal(request);
+    await this.traderAuth.rateLimitRequest("checkout", request.ip, principal.subjectId);
     if (idempotencyKey === undefined || idempotencyKey.trim().length === 0) {
       throw new Error("IDEMPOTENCY_KEY_REQUIRED");
     }

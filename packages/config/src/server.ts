@@ -253,6 +253,8 @@ const apiEnvironmentSchema = infrastructureEnvironmentSchema
     ADMIN_TOTP_ENCRYPTION_KEY: z.string().default(localTotpEncryptionKey),
     AUTH_RATE_LIMIT_WINDOW_SECONDS: positiveSeconds.default(60),
     AUTH_RATE_LIMIT_MAX_ATTEMPTS: z.coerce.number().int().positive().default(10),
+    // S-07: per-IP budget, wider than the per-account one because traders can share an address.
+    AUTH_RATE_LIMIT_IP_MAX_ATTEMPTS: z.coerce.number().int().positive().default(60),
     BIQUOTE_BASE_URL: urlSchema.optional(),
     BIQUOTE_HISTORY_REQUEST_TIMEOUT_MS: positiveMilliseconds.max(10_000).default(5_000),
     TRADING_HISTORY_RATE_LIMIT_WINDOW_SECONDS: positiveSeconds.default(60),
@@ -967,7 +969,7 @@ export interface ApiConfig extends RuntimeConfig, InfrastructureConfig {
     emailVerificationTtlSeconds: number;
     passwordResetTtlSeconds: number;
     argon2: Readonly<{ memoryKiB: number; timeCost: number; parallelism: number }>;
-    rateLimit: Readonly<{ windowSeconds: number; maxAttempts: number }>;
+    rateLimit: Readonly<{ windowSeconds: number; maxAttempts: number; ipMaxAttempts: number }>;
   }>;
   readonly payment: Readonly<{
     provider: "mock" | "plisio";
@@ -1187,6 +1189,7 @@ export function loadApiConfig(environment?: RawEnvironment): ApiConfig {
       rateLimit: Object.freeze({
         windowSeconds: parsed.AUTH_RATE_LIMIT_WINDOW_SECONDS,
         maxAttempts: parsed.AUTH_RATE_LIMIT_MAX_ATTEMPTS,
+        ipMaxAttempts: parsed.AUTH_RATE_LIMIT_IP_MAX_ATTEMPTS,
       }),
     }),
     payment: Object.freeze({

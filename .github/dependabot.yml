@@ -1,0 +1,44 @@
+# DV-06: version-update pull requests for every pinned input. Actions are pinned by commit SHA and
+# images by tag + digest; Dependabot updates both forms. The cooldown matches the pnpm
+# minimumReleaseAge (7 days) in pnpm-workspace.yaml, so proposed versions also pass install.
+version: 2
+updates:
+  - package-ecosystem: npm
+    directory: /
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+    open-pull-requests-limit: 10
+    groups:
+      npm-minor-and-patch:
+        update-types:
+          - minor
+          - patch
+
+  # Dockerfile FROM lines (node, golang, caddy).
+  - package-ecosystem: docker
+    directory: /
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+
+  # docker-compose.prod.yml images (redis, local-db postgres).
+  - package-ecosystem: docker-compose
+    directory: /
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+    groups:
+      github-actions:
+        patterns:
+          - "*"

@@ -1,0 +1,16 @@
+# DV-06: gitleaks configuration for CI (.github/workflows/security.yml): the default rules plus
+# reviewed false positives only. Every allowlist entry says why it cannot be a live secret.
+title = "PIPZORA gitleaks"
+
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "Committed local-only keys, base64 of 'local-only-...' (LOCAL_ONLY_SECRETS in packages/config/src/secrets.ts): public by design and refused outside local/test (S-01, S-02)"
+regexTarget = "secret"
+regexes = ['''^bG9jYWwtb25seS1[A-Za-z0-9+/]*={0,2}$''']
+
+[[allowlists]]
+description = "RFC 6455 sample Sec-WebSocket-Key ('the sample nonce') in the rehearsal WebSocket probe"
+regexTarget = "secret"
+regexes = ['''^dGhlIHNhbXBsZSBub25jZQ==$''']

@@ -3,6 +3,19 @@ packages:
   - "packages/*"
   - "tools/test-harness"
   - "security-tests"
+# DV-06 supply-chain policy (checked again on every install, frozen or not): wait seven days before
+# installing a newly published version, refuse a version whose publish trust (provenance /
+# trusted publisher) is weaker than an earlier version's, and refuse transitive dependencies
+# from git or tarball URLs. The three exclusions are older releases of widely used packages that
+# predate their maintainers' provenance publishing (reviewed in Phase 04); drop each one when the
+# dependency that pins it moves on.
+minimumReleaseAge: 10080
+trustPolicy: no-downgrade
+trustPolicyExclude:
+  - reselect@5.1.1
+  - semver@6.3.1
+  - undici-types@6.21.0
+blockExoticSubdeps: true
 allowBuilds:
   "@scarf/scarf": false
   argon2: true

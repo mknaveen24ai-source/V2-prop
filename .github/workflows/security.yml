@@ -1,0 +1,100 @@
+# DV-05 / DV-06: secret scanning, SAST and the production images, in their own workflow so the
+# gates in ci.yml stay unchanged. Every action is pinned by commit SHA and every tool image by
+# digest; Dependabot (.github/dependabot.yml) proposes the bumps.
+name: Security
+
+on:
+  pull_request:
+  push:
+    branches:
+      - main
+  schedule:
+    # Weekly rescan: new CVEs land in unchanged base images and dependencies.
+    - cron: "17 3 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: security-${{ github.event_name }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  GITLEAKS_IMAGE: zricethezav/gitleaks:v8.28.0@sha256:cdbb7c955abce02001a9f6c9f602fb195b7fadc1e812065883f695d1eeaba854
+  SEMGREP_IMAGE: semgrep/semgrep:1.90.0@sha256:7b625711ba9b6d1a543e308967b18c01b59932490a5536a06422666474bf6ee4
+  HADOLINT_IMAGE: hadolint/hadolint:v2.12.0@sha256:30a8fd2e785ab6176eed53f74769e04f125afb2f74a6c52aef7d463583b6d45e
+  TRIVY_IMAGE: aquasec/trivy:0.65.0@sha256:a22415a38938a56c379387a8163fcb0ce38b10ace73e593475d3658d578b2436
+
+jobs:
+  gitleaks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      # Pushes and the weekly run scan the whole history; a pull request scans its own commits.
+      # Reviewed false positives live in .gitleaks.toml and .gitleaksignore.
+      - name: gitleaks
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          range=()
+          if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
+            range=(--log-opts "--no-merges $BASE_SHA..$HEAD_SHA")
+          fi
+          docker run --rm -v "$GITHUB_WORKSPACE:/repo:ro" "$GITLEAKS_IMAGE" git \
+            --redact --no-banner --exit-code 1 \
+            --config /repo/.gitleaks.toml --gitleaks-ignore-path /repo/.gitleaksignore \
+            "${range[@]}" /repo
+
+  semgrep:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      # .agents/ is agent tooling with its own pnpm workspace and lockfile; it is not built,
+      # deployed or imported by the product. Its findings are tracked as DV-08.
+      - name: semgrep (OWASP Top 10, Node.js, JavaScript, TypeScript, React, secrets)
+        run: |
+          docker run --rm -v "$GITHUB_WORKSPACE:/src:ro" -w /src "$SEMGREP_IMAGE" semgrep scan \
+            --metrics=off --error \
+            --config p/owasp-top-ten --config p/nodejs --config p/javascript \
+            --config p/typescript --config p/react --config p/secrets \
+            --exclude .agents
+
+  images:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - name: hadolint
+        run: docker run --rm -i "$HADOLINT_IMAGE" hadolint - < Dockerfile
+      - name: Build every image target
+        run: |
+          for target in api engine worker migrate edge; do
+            docker build --target "$target" --tag "pipzora/$target:ci" .
+          done
+      # Every HIGH/CRITICAL is reported; the job fails on any that has a fix available.
+      - name: trivy image
+        run: |
+          redis=$(grep -o 'redis:[^ ]*@sha256:[0-9a-f]*' docker-compose.prod.yml)
+          images=(pipzora/api:ci pipzora/engine:ci pipzora/worker:ci pipzora/migrate:ci \
+            pipzora/edge:ci "$redis")
+          mkdir -p "$RUNNER_TEMP/trivy-cache"
+          trivy=(docker run --rm -v /var/run/docker.sock:/var/run/docker.sock \
+            -v "$RUNNER_TEMP/trivy-cache:/root/.cache" "$TRIVY_IMAGE" image --scanners vuln \
+            --severity "HIGH,CRITICAL")
+          for image in "${images[@]}"; do
+            "${trivy[@]}" --exit-code 0 "$image"
+          done
+          for image in "${images[@]}"; do
+            "${trivy[@]}" --quiet --ignore-unfixed --exit-code 1 "$image"
+          done

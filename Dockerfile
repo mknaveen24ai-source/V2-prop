@@ -3,16 +3,14 @@
 #   api · engine · worker   Node services, each holding only its own production dependencies
 #   migrate                 one-shot schema migration job (PostgreSQL advisory lock)
 #   edge                    Caddy with the four static apps (web, admin, support, marketing)
-# docker-compose.prod.yml builds every target. Base images are pinned by digest (DV-05);
-# Dependabot proposes digest bumps.
+# docker-compose.prod.yml builds every target. Base images are pinned by tag and digest in each
+# FROM (DV-05), where Dependabot finds them and proposes bumps; keep the two node FROMs equal.
 
-ARG NODE_IMAGE=node:22.23.4-alpine3.24@sha256:fe4f6d74e20370acb04ad889077d14d0f64a9c8ea6a42bc60cddf1e844699914
-ARG CADDY_IMAGE=caddy:2.11.7-alpine@sha256:eb4d35b7452d1ab6171fbdbe8d9275b2301dad6dad92115d91e19fb9b24d510f
 
 # ---------------------------------------------------------------------------------------------
 # Build stages
 # ---------------------------------------------------------------------------------------------
-FROM ${NODE_IMAGE} AS workspace
+FROM node:22.23.4-alpine3.24@sha256:fe4f6d74e20370acb04ad889077d14d0f64a9c8ea6a42bc60cddf1e844699914 AS workspace
 ENV CI=true \
     TURBO_TELEMETRY_DISABLED=1 \
     DO_NOT_TRACK=1
@@ -49,7 +47,7 @@ RUN pnpm exec turbo run build \
 # ---------------------------------------------------------------------------------------------
 # Node runtime base: no package managers, non-root, production mode
 # ---------------------------------------------------------------------------------------------
-FROM ${NODE_IMAGE} AS node-runtime
+FROM node:22.23.4-alpine3.24@sha256:fe4f6d74e20370acb04ad889077d14d0f64a9c8ea6a42bc60cddf1e844699914 AS node-runtime
 RUN rm -rf /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/corepack /opt/yarn-* \
       /usr/local/bin/npm /usr/local/bin/npx /usr/local/bin/corepack \
       /usr/local/bin/yarn /usr/local/bin/yarnpkg
@@ -94,12 +92,21 @@ CMD ["node", "dist/migrations/cli.js"]
 # ---------------------------------------------------------------------------------------------
 # Edge: Caddy + static apps
 # ---------------------------------------------------------------------------------------------
-FROM ${CADDY_IMAGE} AS edge
-# Non-root. The file capability is removed because no-new-privileges ignores it (exec would
-# fail); compose lets the container bind 80/443 with net.ipv4.ip_unprivileged_port_start=0.
+# DV-05: the released Caddy 2.11.7 binary is built with Go 1.26.8 and golang.org/x/net 0.59.0
+# (HIGH: HTTP/2 SETTINGS and Range-header DoS, TLS ECH DoS, x509 intermediates). Rebuild the same
+# Caddy version with the patched toolchain until a Caddy release ships them; drop this stage then.
+FROM golang:1.26.10-alpine3.24@sha256:27f2d3b83cfc5803c8078f8e730af0f7c431bf067afaec8f60a36fb763187cba AS caddy-build
+ENV CGO_ENABLED=0 \
+    GOFLAGS=-trimpath
+RUN go install github.com/caddyserver/xcaddy/cmd/xcaddy@v0.4.5 \
+    && xcaddy build v2.11.7 --replace golang.org/x/net=golang.org/x/net@v0.60.0 --output /out/caddy
+
+FROM caddy:2.11.7-alpine@sha256:eb4d35b7452d1ab6171fbdbe8d9275b2301dad6dad92115d91e19fb9b24d510f AS edge
+# Non-root. The rebuilt binary carries no file capability (no-new-privileges would ignore it);
+# compose lets the container bind 80/443 with net.ipv4.ip_unprivileged_port_start=0.
+COPY --from=caddy-build /out/caddy /usr/bin/caddy
 RUN addgroup -S -g 10001 caddy \
-    && adduser -S -D -H -u 10001 -G caddy -s /sbin/nologin caddy \
-    && setcap -r /usr/bin/caddy
+    && adduser -S -D -H -u 10001 -G caddy -s /sbin/nologin caddy
 COPY deploy/Caddyfile /etc/caddy/Caddyfile
 COPY deploy/caddy/entrypoint.sh /usr/local/bin/pipzora-edge-entrypoint
 COPY --from=web-build /out-marketing-csp.caddy /etc/caddy/marketing-csp.caddy

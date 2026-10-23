@@ -18,7 +18,7 @@ Separate signing secrets, audiences, surface/role claims and durable session che
 
 ## Flows
 
-Trader registration starts verification. Login, refresh, logout, logout-all, session listing/revocation, password recovery and reset are implemented controller paths. Email tokens and delivery jobs are durable; Resend is the configured nonlocal delivery provider.
+Trader registration starts verification. Registering an email that already has an account returns the same `201 { accepted: true }` after the same Argon2id work (S-11); instead of an error, the owner gets a "someone tried to sign up" email (`TraderRegistrationAttempted` outbox event, `ACCOUNT_EXISTS` template linking to `/login`, no token), at most once per account per hour and dropped if not sent within 24 hours. Login, refresh, logout, logout-all, session listing/revocation, password recovery and reset are implemented controller paths. Email tokens and delivery jobs are durable; Resend is the configured nonlocal delivery provider.
 
 Admin login includes TOTP/preauthentication and short-lived reauth proof for sensitive operations. Support has its own login and refresh concurrency logic; it is not an Admin role shortcut. Refresh rotation and reuse checks use transactional session state. A successful access-token signature alone is insufficient when the corresponding session or identity has been disabled/revoked.
 

@@ -29,6 +29,17 @@ describe("branded authentication email templates", () => {
     expect(rendered.html).not.toMatch(/<(?:script|iframe|img|form)\b|https?:\/\/(?:fonts|cdn)\./i);
   });
 
+  it("S-11: renders the existing-account notice with a sign-in link and no expiry", () => {
+    const actionUrl = "https://app.example.test/login";
+    const rendered = renderAuthEmailTemplate({ kind: "ACCOUNT_EXISTS", actionUrl, expiresAt });
+    expect(rendered.subject).toBe("Someone tried to sign up with your PIPZORA email");
+    expect(rendered.text).toContain(`Sign in: ${actionUrl}`);
+    expect(rendered.text).not.toContain("expires");
+    expect(rendered.html).not.toContain("expires");
+    expect(rendered.html.split(`href="${actionUrl}"`)).toHaveLength(3);
+    expect(rendered.text).not.toMatch(/token/i);
+  });
+
   it("escapes dynamic URL attributes, fallback text and expiry without changing plain text", () => {
     const actionUrl =
       "https://app.example.test/verify-email?next=\"<tag>'&mode=verify#token=fixture";

@@ -11,6 +11,7 @@ const EVENT_KINDS = {
   TraderEmailVerificationRequested: "EMAIL_VERIFICATION",
   TraderPasswordResetRequested: "PASSWORD_RESET",
   AdminInvitationRequested: "ADMIN_INVITATION",
+  TraderRegistrationAttempted: "ACCOUNT_EXISTS",
 } as const;
 
 type AuthEmailEvent = keyof typeof EVENT_KINDS;
@@ -87,7 +88,9 @@ export class AuthEmailWorker {
   private async process(row: QueuedEmailRow, now: Date): Promise<void> {
     const tokenId = row.payload.tokenId;
     const encrypted = row.payload.encryptedMessage;
-    if (typeof tokenId !== "string" || typeof encrypted !== "string") {
+    // S-11: an existing-account notice is the only email without a one-time token.
+    const tokenless = row.event_type === "TraderRegistrationAttempted";
+    if ((!tokenless && typeof tokenId !== "string") || typeof encrypted !== "string") {
       await this.finish(row.id, now, "AUTH_EMAIL_PAYLOAD_INVALID");
       return;
     }
@@ -105,19 +108,21 @@ export class AuthEmailWorker {
       await this.finish(row.id, now, "AUTH_EMAIL_TOKEN_INACTIVE");
       return;
     }
-    const table = {
-      EMAIL_VERIFICATION: "email_verification_tokens",
-      PASSWORD_RESET: "password_reset_tokens",
-      ADMIN_INVITATION: "admin_invitations",
-    }[message.kind];
-    const result = await this.database.query<{ token_hash: string } & QueryResultRow>(
-      `SELECT token_hash FROM ${table} WHERE id=$1 AND consumed_at IS NULL AND expires_at>$2${message.kind === "EMAIL_VERIFICATION" ? " AND superseded_at IS NULL" : ""}`,
-      [tokenId, now],
-    );
-    const expectedHash = createHash("sha256").update(message.secret, "utf8").digest("hex");
-    if (result.rows[0]?.token_hash !== expectedHash) {
-      await this.finish(row.id, now, "AUTH_EMAIL_TOKEN_INACTIVE");
-      return;
+    if (message.kind !== "ACCOUNT_EXISTS") {
+      const table = {
+        EMAIL_VERIFICATION: "email_verification_tokens",
+        PASSWORD_RESET: "password_reset_tokens",
+        ADMIN_INVITATION: "admin_invitations",
+      }[message.kind];
+      const result = await this.database.query<{ token_hash: string } & QueryResultRow>(
+        `SELECT token_hash FROM ${table} WHERE id=$1 AND consumed_at IS NULL AND expires_at>$2${message.kind === "EMAIL_VERIFICATION" ? " AND superseded_at IS NULL" : ""}`,
+        [tokenId, now],
+      );
+      const expectedHash = createHash("sha256").update(message.secret, "utf8").digest("hex");
+      if (result.rows[0]?.token_hash !== expectedHash) {
+        await this.finish(row.id, now, "AUTH_EMAIL_TOKEN_INACTIVE");
+        return;
+      }
     }
     try {
       await this.send(message, this.config, row.id);

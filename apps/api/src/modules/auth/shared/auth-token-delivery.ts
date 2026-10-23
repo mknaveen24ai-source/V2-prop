@@ -5,7 +5,7 @@ import { encryptAuthEmail } from "@propfirm/shared/auth-email";
 export const AUTH_TOKEN_DELIVERY = Symbol("AUTH_TOKEN_DELIVERY");
 
 export interface AuthTokenDeliveryMessage {
-  readonly kind: "EMAIL_VERIFICATION" | "PASSWORD_RESET" | "ADMIN_INVITATION";
+  readonly kind: "EMAIL_VERIFICATION" | "PASSWORD_RESET" | "ADMIN_INVITATION" | "ACCOUNT_EXISTS";
   readonly recipientEmail: string;
   readonly secret: string;
   readonly expiresAt: Date;

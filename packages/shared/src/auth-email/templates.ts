@@ -1,4 +1,5 @@
-export type AuthEmailKind = "EMAIL_VERIFICATION" | "PASSWORD_RESET" | "ADMIN_INVITATION";
+export type AuthEmailKind =
+  "EMAIL_VERIFICATION" | "PASSWORD_RESET" | "ADMIN_INVITATION" | "ACCOUNT_EXISTS";
 
 interface AuthEmailTemplateInput {
   readonly kind: AuthEmailKind;
@@ -36,7 +37,25 @@ const content = {
     action: "Set up Admin access",
     security: "If you weren't expecting this invitation, you can ignore this email.",
   },
+  // S-11: registration with an existing email answers like a new sign-up and tells the owner.
+  ACCOUNT_EXISTS: {
+    subject: "Someone tried to sign up with your PIPZORA email",
+    heading: "You already have an account.",
+    introduction:
+      "Someone tried to create a new PIPZORA account with this email address. No new account was created and your existing account is unchanged.",
+    action: "Sign in",
+    security:
+      'If this was you, sign in or use "Forgot password" on the sign-in page. If it wasn\'t, you can ignore this email.',
+  },
 } as const satisfies Record<AuthEmailKind, object>;
+
+/** Kinds whose link carries a one-time token that expires; ACCOUNT_EXISTS links to sign-in. */
+const EXPIRING_LINK: Readonly<Record<AuthEmailKind, boolean>> = {
+  EMAIL_VERIFICATION: true,
+  PASSWORD_RESET: true,
+  ADMIN_INVITATION: true,
+  ACCOUNT_EXISTS: false,
+};
 
 function escapeHtml(value: string): string {
   return value
@@ -59,7 +78,7 @@ export function renderAuthEmailTemplate(input: AuthEmailTemplateInput): AuthEmai
 
   const copy = content[input.kind];
   const actionUrl = escapeHtml(input.actionUrl);
-  const expiry = `This link expires at ${input.expiresAt}.`;
+  const expiry = EXPIRING_LINK[input.kind] ? `This link expires at ${input.expiresAt}.` : "";
   return {
     subject: copy.subject,
     text: [
@@ -67,7 +86,7 @@ export function renderAuthEmailTemplate(input: AuthEmailTemplateInput): AuthEmai
       copy.heading,
       copy.introduction,
       `${copy.action}: ${input.actionUrl}`,
-      expiry,
+      ...(expiry === "" ? [] : [expiry]),
       copy.security,
     ].join("\n\n"),
     // Tables and inline styles provide the baseline when clients strip CSS.
@@ -103,7 +122,7 @@ export function renderAuthEmailTemplate(input: AuthEmailTemplateInput): AuthEmai
               <a href="${actionUrl}" rel="noreferrer noopener" style="display:inline-block;padding:15px 24px;border:1px solid #147f59;border-radius:8px;font-size:16px;line-height:22px;font-weight:600;text-decoration:none;color:#ffffff;background-color:#147f59;">${escapeHtml(copy.action)}</a>
             </td></tr>
           </table>
-          <p style="margin:0 0 28px;font-size:13px;line-height:21px;color:#56635d;">${escapeHtml(expiry)}</p>
+          ${expiry === "" ? "" : `<p style="margin:0 0 28px;font-size:13px;line-height:21px;color:#56635d;">${escapeHtml(expiry)}</p>`}
           <p style="margin:0 0 8px;font-size:14px;line-height:23px;color:#56635d;">If the button doesn't work, copy and paste this link into your browser:</p>
           <p style="margin:0 0 28px;font-size:13px;line-height:21px;word-break:break-all;overflow-wrap:anywhere;word-wrap:break-word;">
             <a href="${actionUrl}" rel="noreferrer noopener" style="color:#147f59;text-decoration:underline;word-break:break-all;overflow-wrap:anywhere;word-wrap:break-word;">${actionUrl}</a>

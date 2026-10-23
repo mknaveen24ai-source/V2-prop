@@ -192,4 +192,52 @@ describe("auth email outbox delivery against PostgreSQL", () => {
     );
     expect(result.rows[0]?.published_at).not.toBeNull();
   });
+
+  it("S-11: delivers a tokenless existing-account notice and drops one that went stale", async () => {
+    const userId = randomUUID();
+    await database.client.query(
+      `INSERT INTO users (id,display_number,email_normalized,email_original,status,created_at,updated_at,version)
+       VALUES ($1,3,'owner@example.test','owner@example.test','ACTIVE',$2,$2,0)`,
+      [userId, now],
+    );
+    const notice = (expiresAt: Date): AuthEmailMessage => ({
+      kind: "ACCOUNT_EXISTS",
+      recipientEmail: "owner@example.test",
+      secret: "",
+      expiresAt: expiresAt.toISOString(),
+    });
+    const fresh = notice(new Date(now.getTime() + 60_000));
+    const [freshId, staleId] = [randomUUID(), randomUUID()];
+    for (const [id, message, createdAt] of [
+      [freshId, fresh, now],
+      [staleId, notice(new Date(now.getTime() - 1)), new Date(now.getTime() - 1_000)],
+    ] as const) {
+      await database.client.query(
+        `INSERT INTO outbox_messages
+           (id,event_type,aggregate_type,aggregate_id,payload,created_at,available_at,attempt_count)
+         VALUES ($1,'TraderRegistrationAttempted','User',$2,$3::jsonb,$4,$4,0)`,
+        [
+          id,
+          userId,
+          JSON.stringify({
+            userId,
+            encryptedMessage: encryptAuthEmail(message, config.encryptionKeyBase64),
+          }),
+          createdAt,
+        ],
+      );
+    }
+    const send = vi.fn().mockResolvedValue(undefined);
+    expect(await new AuthEmailWorker(database.client, config, send).runOnce(now)).toBe(2);
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(send).toHaveBeenCalledWith(fresh, config, freshId);
+    const result = await database.client.query<{ id: string; last_error_code: string | null }>(
+      "SELECT id::text,last_error_code FROM outbox_messages WHERE id = ANY($1::uuid[]) ORDER BY id",
+      [[freshId, staleId]],
+    );
+    expect(Object.fromEntries(result.rows.map((row) => [row.id, row.last_error_code]))).toEqual({
+      [freshId]: null,
+      [staleId]: "AUTH_EMAIL_TOKEN_INACTIVE",
+    });
+  });
 });

@@ -289,7 +289,7 @@ describe("Trader, Admin and Support authentication persistence", () => {
     expect(JSON.stringify(row?.payload)).not.toContain(deliveredTokens[0]?.secret ?? "missing");
   });
 
-  it("serializes duplicate normalized-email registration so only one wins", async () => {
+  it("serializes duplicate normalized-email registration so only one account is created", async () => {
     await seedDisplayCounter();
     const duplicate = { ...REGISTER_INPUT, email: "  ADA@example.TEST " };
     const outcomes = await Promise.allSettled([
@@ -297,13 +297,74 @@ describe("Trader, Admin and Support authentication persistence", () => {
       trader.register(duplicate),
     ]);
 
-    expect(outcomes.filter((outcome) => outcome.status === "fulfilled")).toHaveLength(1);
-    expect(outcomes.filter((outcome) => outcome.status === "rejected")).toHaveLength(1);
+    // S-11: the losing request is indistinguishable from the winner to the caller.
+    expect(outcomes).toEqual([
+      { status: "fulfilled", value: { accepted: true } },
+      { status: "fulfilled", value: { accepted: true } },
+    ]);
     const users = await testDatabase.client.query<{ count: string }>(
       "SELECT COUNT(*) AS count FROM users",
       [],
     );
     expect(users.rows[0]?.count).toBe("1");
+  });
+
+  it("S-11: answers an existing email like a new sign-up and notifies the owner once per hour", async () => {
+    await seedDisplayCounter();
+    const timed = async (input: RegisterInput) => {
+      const started = performance.now();
+      const result = await trader.register(input);
+      return { result, milliseconds: performance.now() - started };
+    };
+    const fresh = await timed(REGISTER_INPUT);
+    const existing = await timed({ ...REGISTER_INPUT, email: "  ADA@example.TEST " });
+    expect(existing.result).toEqual(fresh.result);
+    const counts = await testDatabase.client.query<Record<string, string>>(
+      `SELECT (SELECT COUNT(*) FROM users) AS users,
+              (SELECT COUNT(*) FROM trader_credentials) AS credentials,
+              (SELECT COUNT(*) FROM email_verification_tokens) AS tokens,
+              (SELECT COUNT(*) FROM outbox_messages WHERE event_type='TraderRegistrationAttempted') AS notices`,
+      [],
+    );
+    expect(counts.rows[0]).toEqual({ users: "1", credentials: "1", tokens: "1", notices: "1" });
+    expect(deliveredTokens.map((message) => message.kind)).toEqual([
+      "EMAIL_VERIFICATION",
+      "ACCOUNT_EXISTS",
+    ]);
+    expect(deliveredTokens[1]).toMatchObject({
+      recipientEmail: "ada@example.test",
+      secret: "",
+    });
+    const notice = await testDatabase.client.query<{ aggregate_id: string; payload: unknown }>(
+      "SELECT aggregate_id::text,payload FROM outbox_messages WHERE event_type='TraderRegistrationAttempted'",
+      [],
+    );
+    const owner = await testDatabase.client.query<{ id: string }>("SELECT id::text FROM users", []);
+    expect(notice.rows[0]?.aggregate_id).toBe(owner.rows[0]?.id);
+    expect(JSON.stringify(notice.rows[0]?.payload)).not.toContain(PASSWORD);
+
+    // Repeated attempts inside the hour never email-bomb the owner, and still look identical.
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      await expect(trader.register(REGISTER_INPUT)).resolves.toEqual({ accepted: true });
+    }
+    const notices = await testDatabase.client.query<{ count: string }>(
+      "SELECT COUNT(*) AS count FROM outbox_messages WHERE event_type='TraderRegistrationAttempted'",
+      [],
+    );
+    expect(notices.rows[0]?.count).toBe("1");
+
+    // Both paths pay for the same Argon2id hash first, so timing does not reveal the account.
+    const durations = { fresh: [] as number[], existing: [] as number[] };
+    for (let index = 0; index < 3; index += 1) {
+      durations.fresh.push(
+        (await timed({ ...REGISTER_INPUT, email: `timing-${index}@example.test` })).milliseconds,
+      );
+      durations.existing.push((await timed(REGISTER_INPUT)).milliseconds);
+    }
+    const median = (values: number[]) => [...values].sort((a, b) => a - b)[1]!;
+    const ratio = median(durations.existing) / median(durations.fresh);
+    expect(ratio).toBeGreaterThan(1 / 3);
+    expect(ratio).toBeLessThan(3);
   });
 
   it("atomically verifies email once and supersedes prior tokens on resend", async () => {

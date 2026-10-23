@@ -31,6 +31,10 @@ import {
 } from "../shared/index.js";
 import type { LoginInput, RegisterInput, ResetPasswordInput } from "./trader-auth.schemas.js";
 
+// S-11: existing-account notices are throttled per account and never sent once stale.
+const REGISTRATION_NOTICE_INTERVAL_MS = 60 * 60 * 1_000;
+const REGISTRATION_NOTICE_TTL_MS = 24 * 60 * 60 * 1_000;
+
 interface LoginRow extends QueryResultRow {
   readonly id: string;
   readonly password_hash: string;
@@ -286,14 +290,55 @@ export class TraderAuthService {
       if (
         typeof error === "object" &&
         error !== null &&
-        "code" in error &&
-        error.code === "23505"
+        "constraint" in error &&
+        error.constraint === "users_email_normalized_unique"
       ) {
-        throw new TraderAuthError("EMAIL_ALREADY_REGISTERED", "Email is already registered");
+        // S-11: an existing email gets the same response (after the same Argon2 work) as a
+        // new sign-up; the owner is told by email instead of the caller.
+        await this.notifyExistingAccount(normalizeEmail(input.email), now);
+        return Object.freeze({ accepted: true });
       }
       throw error;
     }
     return Object.freeze({ accepted: true });
+  }
+
+  /** Queues at most one "someone tried to register" notice per account per hour. */
+  private async notifyExistingAccount(emailNormalized: string, now: Date): Promise<void> {
+    await withTransaction(this.clients.database.pool, async (transaction) => {
+      const user = await transaction.query<{ id: string } & QueryResultRow>(
+        "SELECT id FROM users WHERE email_normalized=$1 FOR UPDATE",
+        [emailNormalized],
+      );
+      const userId = user.rows[0]?.id;
+      if (userId === undefined) return;
+      const recent = await transaction.query(
+        `SELECT 1 FROM outbox_messages
+          WHERE event_type='TraderRegistrationAttempted' AND aggregate_id=$1 AND created_at>$2
+          LIMIT 1`,
+        [userId, new Date(now.getTime() - REGISTRATION_NOTICE_INTERVAL_MS)],
+      );
+      if (recent.rowCount !== 0) return;
+      await transaction.query(
+        `INSERT INTO outbox_messages
+           (id,event_type,aggregate_type,aggregate_id,payload,created_at,available_at,attempt_count)
+         VALUES ($1,'TraderRegistrationAttempted','User',$2,$3::jsonb,$4,$4,0)`,
+        [
+          randomUUID(),
+          userId,
+          JSON.stringify({
+            userId,
+            encryptedMessage: this.tokenDelivery.prepare({
+              kind: "ACCOUNT_EXISTS",
+              recipientEmail: emailNormalized,
+              secret: "",
+              expiresAt: new Date(now.getTime() + REGISTRATION_NOTICE_TTL_MS),
+            }),
+          }),
+          now,
+        ],
+      );
+    });
   }
 
   async verifyEmail(secret: string): Promise<Readonly<{ verified: true }>> {

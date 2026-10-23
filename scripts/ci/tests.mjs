@@ -16,22 +16,22 @@ export const suites = {
   boundaries: { dir: ".", count: 6 },
   web: { dir: "apps/web", count: 541, shards: 2 },
   engine: { dir: "apps/engine", count: 584, shards: 2 },
-  api: { dir: "apps/api", count: 607, shards: 2 },
+  api: { dir: "apps/api", count: 608, shards: 2 },
   admin: { dir: "apps/admin", count: 134 },
   marketing: { dir: "apps/marketing", count: 67 },
   support: { dir: "apps/support", count: 44 },
   worker: { dir: "apps/worker", count: 26 },
   database: { dir: "packages/database", count: 124 },
   config: { dir: "packages/config", count: 175 },
-  shared: { dir: "packages/shared", count: 82 },
+  shared: { dir: "packages/shared", count: 83 },
   providers: { dir: "packages/providers", count: 71 },
   contracts: { dir: "packages/contracts", count: 21 },
   "test-harness": { dir: "tools/test-harness", count: 25 },
   "news-recovery-integration": { dir: ".", count: 26, integration: true },
   "database-integration": { dir: "packages/database", count: 389, integration: true },
-  "api-integration": { dir: "apps/api", count: 521, integration: true, shards: 2 },
+  "api-integration": { dir: "apps/api", count: 522, integration: true, shards: 2 },
   "engine-integration": { dir: "apps/engine", count: 330, integration: true },
-  "worker-integration": { dir: "apps/worker", count: 14, integration: true },
+  "worker-integration": { dir: "apps/worker", count: 15, integration: true },
   "qualification-integration": {
     dir: ".",
     count: 39,
@@ -315,8 +315,8 @@ export function aggregate(directory, expectedIdentity = identity(), publish = tr
     result[suite.integration ? "integration" : "units"] += count;
   }
   checkFileCoverage(inventories, discoverApplicationTests());
-  assert.equal(result.units, 2507);
-  assert.equal(result.integration, 1319);
+  assert.equal(result.units, 2509);
+  assert.equal(result.integration, 1321);
   writeJson(resolve(directory, "summary.json"), result);
   const summary = `Verified ${result.units}/${result.units} units and ${result.integration}/${result.integration} integration tests. All shard files are present exactly once.\n\n${Object.entries(
     result.shards,

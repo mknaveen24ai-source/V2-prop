@@ -87,8 +87,11 @@ describe("fresh migration registration over the actual API", () => {
       "email_verification_tokens",
       "outbox_messages",
     ]) {
+      // S-11 existing-account notices are asserted separately where a test expects one.
+      const filter =
+        table === "outbox_messages" ? " WHERE event_type<>'TraderRegistrationAttempted'" : "";
       expect(
-        (await database.client.query(`SELECT count(*)::text AS n FROM ${table}`, [])).rows,
+        (await database.client.query(`SELECT count(*)::text AS n FROM ${table}${filter}`, [])).rows,
       ).toEqual([{ n: String(count) }]);
     }
     expect(
@@ -171,8 +174,21 @@ describe("fresh migration registration over the actual API", () => {
 
   it("rolls back a concurrent duplicate email without consuming a display number", async () => {
     const responses = await Promise.all([register(), register("BOOTSTRAP@example.test")]);
-    expect(responses.map((response) => response.status).sort()).toEqual([201, 409]);
+    // S-11: the duplicate is answered exactly like a new account; the owner is emailed instead.
+    expect(responses.map((response) => response.status)).toEqual([201, 201]);
+    const [first, second] = (await Promise.all(responses.map((response) => response.json()))) as {
+      data: unknown;
+    }[];
+    expect(second?.data).toEqual(first?.data);
     await assertConsistent(1);
+    expect(
+      (
+        await database.client.query(
+          "SELECT count(*)::text AS n FROM outbox_messages WHERE event_type='TraderRegistrationAttempted'",
+          [],
+        )
+      ).rows,
+    ).toEqual([{ n: "1" }]);
   });
 
   it("keeps missing-counter failures generic and creates no partial state", async () => {

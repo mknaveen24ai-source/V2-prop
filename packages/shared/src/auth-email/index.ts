@@ -27,6 +27,9 @@ export class AuthEmailDeliveryError extends Error {
 }
 
 function deliveryLink(message: AuthEmailMessage, config: AuthEmailProviderConfig): string {
+  // An existing-account notice links to sign-in and never carries a token.
+  if (message.kind === "ACCOUNT_EXISTS")
+    return new URL("/login", config.traderAppOrigin).toString();
   const [origin, path] =
     message.kind === "ADMIN_INVITATION"
       ? [config.adminAppOrigin, "/invitation"]
@@ -135,7 +138,7 @@ export function decryptAuthEmail(encrypted: string, encodedKey: string): AuthEma
     if (typeof value !== "object" || value === null) throw new Error("AUTH_EMAIL_PAYLOAD_INVALID");
     const candidate = value as Partial<AuthEmailMessage>;
     if (
-      !["EMAIL_VERIFICATION", "PASSWORD_RESET", "ADMIN_INVITATION"].includes(
+      !["EMAIL_VERIFICATION", "PASSWORD_RESET", "ADMIN_INVITATION", "ACCOUNT_EXISTS"].includes(
         candidate.kind ?? "",
       ) ||
       typeof candidate.recipientEmail !== "string" ||

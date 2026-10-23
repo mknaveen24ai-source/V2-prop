@@ -96,6 +96,31 @@ describe("auth token email delivery", () => {
     expect(request?.signal).toBeInstanceOf(AbortSignal);
   });
 
+  it("S-11: sends the existing-account notice as a plain sign-in link with no token", async () => {
+    let request: RequestInit | undefined;
+    const provider = vi.fn((_url: Parameters<typeof fetch>[0], init?: RequestInit) => {
+      request = init;
+      return Promise.resolve(
+        new Response(JSON.stringify({ id: "email_accepted" }), { status: 200 }),
+      );
+    });
+    await expect(
+      sendAuthEmail(
+        { kind: "ACCOUNT_EXISTS", recipientEmail: "owner@example.test", secret: "", expiresAt },
+        config,
+        "outbox-id-notice",
+        provider,
+      ),
+    ).resolves.toBeUndefined();
+    const body = request?.body;
+    if (typeof body !== "string") throw new Error("Expected a JSON email request body");
+    const payload = JSON.parse(body) as { to: string[]; text: string };
+    expect(payload.to).toEqual(["owner@example.test"]);
+    const link = new URL(payload.text.match(/https:\/\/\S+/)?.[0] ?? "");
+    expect(link.toString()).toBe("https://trader.example.test/login");
+    expect(link.hash).toBe("");
+  });
+
   it("redacts template URL failures without invoking the provider or logging token material", async () => {
     const provider = vi.fn();
     const log = vi.spyOn(console, "error").mockImplementation(() => undefined);

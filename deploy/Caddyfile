@@ -1,5 +1,12 @@
 # Each public app owns its cookies and forwards /api/v1 unchanged to the private API.
-# Set TRADER_HOST, ADMIN_HOST, SUPPORT_HOST, API_UPSTREAM, ENGINE_UPSTREAM, and the three *_DIST paths.
+# Set TRADER_HOST, ADMIN_HOST, SUPPORT_HOST and MARKETING_HOST. API_UPSTREAM and ENGINE_UPSTREAM
+# default to the docker-compose.prod.yml services; the *_DIST paths default to the static apps
+# baked into the edge image (Dockerfile target `edge`).
+
+{
+	# Operator extension point, e.g. `email ops@example.com` for ACME account notices.
+	{$CADDY_GLOBAL_OPTIONS}
+}
 
 # S-04: transport and browser hardening for every response on every host. Deferred so these
 # values replace (not duplicate) the API's helmet headers on proxied /api responses.
@@ -23,17 +30,23 @@
 	header Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self' wss://{host}; worker-src 'self' blob:; object-src 'none'; base-uri 'self'; frame-ancestors 'none'; form-action 'self'"
 }
 
+# DV-01: container health probe (edge image HEALTHCHECK), loopback only.
+http://:2020 {
+	bind 127.0.0.1
+	respond /healthz "ok" 200
+}
+
 {$TRADER_HOST} {
 	import security_headers
 	handle /realtime* {
-		reverse_proxy {$ENGINE_UPSTREAM}
+		reverse_proxy {$ENGINE_UPSTREAM:engine:4100}
 	}
 	handle /api/* {
-		reverse_proxy {$API_UPSTREAM}
+		reverse_proxy {$API_UPSTREAM:api:4000}
 	}
 	handle {
 		import spa_csp
-		root * {$TRADER_DIST}
+		root * {$TRADER_DIST:/srv/web}
 		try_files {path} /index.html
 		file_server
 	}
@@ -42,11 +55,11 @@
 {$ADMIN_HOST} {
 	import security_headers
 	handle /api/* {
-		reverse_proxy {$API_UPSTREAM}
+		reverse_proxy {$API_UPSTREAM:api:4000}
 	}
 	handle {
 		import spa_csp
-		root * {$ADMIN_DIST}
+		root * {$ADMIN_DIST:/srv/admin}
 		try_files {path} /index.html
 		file_server
 	}
@@ -55,12 +68,30 @@
 {$SUPPORT_HOST} {
 	import security_headers
 	handle /api/* {
-		reverse_proxy {$API_UPSTREAM}
+		reverse_proxy {$API_UPSTREAM:api:4000}
 	}
 	handle {
 		import spa_csp
-		root * {$SUPPORT_DIST}
+		root * {$SUPPORT_DIST:/srv/support}
 		try_files {path} /index.html
 		file_server
+	}
+}
+
+# Prerendered marketing site: extension-less routes and a real 404. Its CSP carries the hashes of
+# its exact inline scripts, generated at build time (deploy/caddy/marketing-csp.mjs).
+{$MARKETING_HOST} {
+	import security_headers
+	import {$MARKETING_CSP_FILE:/etc/caddy/marketing-csp.caddy}
+	root * {$MARKETING_DIST:/srv/marketing}
+	try_files {path} {path}.html
+	file_server
+	handle_errors 404 {
+		import security_headers
+		import {$MARKETING_CSP_FILE:/etc/caddy/marketing-csp.caddy}
+		rewrite * /404.html
+		file_server {
+			status 404
+		}
 	}
 }

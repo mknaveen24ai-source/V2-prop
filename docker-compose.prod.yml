@@ -1,0 +1,265 @@
+# DV-01: production stack for a single Linux VPS (D-16): Caddy edge, API, Engine, Worker, a
+# one-shot migration job and a self-hosted Redis. PostgreSQL is managed (with PITR) and reached
+# through DATABASE_URL. Never used for local development (that is docker-compose.yml).
+#
+#   cp .env.example .env            # fill every `# REQUIRED` value; never commit .env
+#   docker compose -f docker-compose.prod.yml up -d --build
+#
+# Local rehearsal only: COMPOSE_PROFILES=local-db adds a disposable PostgreSQL service, with
+# DATABASE_URL=postgresql://pipzora:<POSTGRES_PASSWORD>@postgres:5432/pipzora.
+#
+# Networks: `public` holds only the edge. `internal` holds the edge's upstreams, Redis and the
+# local-db PostgreSQL; nothing on it publishes a port. It keeps outbound access because the
+# services reach the managed PostgreSQL, Plisio, Resend and BiQuote.
+
+name: pipzora
+
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "5"
+
+x-hardening: &hardening
+  init: true
+  read_only: true
+  tmpfs:
+    - /tmp:size=64m,mode=1777
+  cap_drop:
+    - ALL
+  security_opt:
+    - no-new-privileges:true
+  logging: *logging
+
+# Values bound to this topology; .env cannot override them for these services.
+x-topology: &topology
+  NODE_ENV: production
+  REDIS_URL: redis://:${REDIS_PASSWORD:?set REDIS_PASSWORD in .env}@redis:6379/0
+  API_INTERNAL_URL: http://api:4000/api/v1
+  ENGINE_INTERNAL_URL: http://engine:4100
+
+services:
+  migrate:
+    <<: *hardening
+    build:
+      context: .
+      target: migrate
+    image: pipzora/migrate:${PIPZORA_IMAGE_TAG:-local}
+    restart: "no"
+    environment:
+      APP_ENV: ${APP_ENV:?set APP_ENV in .env}
+      DATABASE_URL: ${DATABASE_URL:?set DATABASE_URL in .env}
+      MIGRATION_MODE: apply
+      MIGRATION_DEPLOYMENT_CONTEXT: ${APP_ENV}
+    networks:
+      - internal
+    depends_on:
+      postgres:
+        condition: service_healthy
+        required: false
+    deploy:
+      resources:
+        limits:
+          cpus: "0.5"
+          memory: 512M
+          pids: 64
+
+  api:
+    <<: *hardening
+    build:
+      context: .
+      target: api
+    image: pipzora/api:${PIPZORA_IMAGE_TAG:-local}
+    restart: unless-stopped
+    stop_grace_period: 30s
+    env_file:
+      - .env
+    environment:
+      <<: *topology
+      API_PORT: "4000"
+      KYC_PRIVATE_STORAGE_ROOT: /var/lib/pipzora/kyc
+      # The edge (Caddy) is the only proxy in front of the API (it ignores client-sent
+      # X-Forwarded-For). Add one per proxy placed in front of Caddy, e.g. 2 behind Cloudflare.
+      TRUSTED_PROXY_HOPS: ${TRUSTED_PROXY_HOPS:?set TRUSTED_PROXY_HOPS in .env (1 behind Caddy alone)}
+    volumes:
+      # Encrypted KYC documents. Back this volume up with the database (D-01).
+      - kyc-data:/var/lib/pipzora/kyc
+    networks:
+      - internal
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+    deploy:
+      resources:
+        limits:
+          cpus: "1.5"
+          memory: 1G
+          pids: 256
+
+  engine:
+    <<: *hardening
+    build:
+      context: .
+      target: engine
+    image: pipzora/engine:${PIPZORA_IMAGE_TAG:-local}
+    restart: unless-stopped
+    # The Engine secures in-flight state on SIGTERM before exiting.
+    stop_grace_period: 60s
+    env_file:
+      - .env
+    environment:
+      <<: *topology
+      ENGINE_PORT: "4100"
+    networks:
+      - internal
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+    deploy:
+      resources:
+        limits:
+          cpus: "2"
+          memory: 1536M
+          pids: 256
+
+  worker:
+    <<: *hardening
+    build:
+      context: .
+      target: worker
+    image: pipzora/worker:${PIPZORA_IMAGE_TAG:-local}
+    restart: unless-stopped
+    stop_grace_period: 30s
+    env_file:
+      - .env
+    environment:
+      <<: *topology
+    networks:
+      - internal
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+    deploy:
+      resources:
+        limits:
+          cpus: "0.5"
+          memory: 512M
+          pids: 128
+
+  edge:
+    <<: *hardening
+    build:
+      context: .
+      target: edge
+    image: pipzora/edge:${PIPZORA_IMAGE_TAG:-local}
+    restart: unless-stopped
+    # The edge runs as a non-root user: let it bind 80/443 in its own network namespace.
+    sysctls:
+      net.ipv4.ip_unprivileged_port_start: 0
+    ports:
+      - "${EDGE_HTTP_PORT:-80}:80"
+      - "${EDGE_HTTPS_PORT:-443}:443"
+      - "${EDGE_HTTPS_PORT:-443}:443/udp"
+    environment:
+      TRADER_HOST: ${TRADER_HOST:?set TRADER_HOST in .env}
+      ADMIN_HOST: ${ADMIN_HOST:?set ADMIN_HOST in .env}
+      SUPPORT_HOST: ${SUPPORT_HOST:?set SUPPORT_HOST in .env}
+      MARKETING_HOST: ${MARKETING_HOST:?set MARKETING_HOST in .env}
+      CADDY_GLOBAL_OPTIONS: ${CADDY_GLOBAL_OPTIONS:-}
+    volumes:
+      # Certificates and ACME account keys.
+      - caddy-data:/data
+      - caddy-config:/config
+    networks:
+      - public
+      - internal
+    depends_on:
+      api:
+        condition: service_started
+      engine:
+        condition: service_started
+    deploy:
+      resources:
+        limits:
+          cpus: "1"
+          memory: 256M
+          pids: 128
+
+  redis:
+    <<: *hardening
+    image: redis:7.4.11-alpine@sha256:57e4255cc971b1c8d6f8a6ca283ac01bc3ecdd914273ef6bfaede87aaecd6541
+    restart: unless-stopped
+    user: redis
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?set REDIS_PASSWORD in .env}
+    # The password goes in on stdin, so it is not on the command line. Rate-limit and ticket keys
+    # must never be evicted silently: a full Redis refuses writes and the API fails closed.
+    command:
+      - sh
+      - -c
+      - >-
+        printf 'requirepass %s\n' "$$REDIS_PASSWORD" |
+        exec redis-server - --appendonly yes --maxmemory 256mb --maxmemory-policy noeviction
+        --protected-mode yes
+    healthcheck:
+      test: ["CMD-SHELL", 'REDISCLI_AUTH="$$REDIS_PASSWORD" redis-cli ping | grep -q PONG']
+      interval: 5s
+      timeout: 3s
+      retries: 10
+      start_period: 5s
+    volumes:
+      - redis-data:/data
+    networks:
+      - internal
+    deploy:
+      resources:
+        limits:
+          cpus: "0.5"
+          memory: 384M
+          pids: 64
+
+  # Local rehearsal only (COMPOSE_PROFILES=local-db). Production uses managed PostgreSQL (D-16).
+  postgres:
+    profiles:
+      - local-db
+    image: postgres:17.11-alpine@sha256:eee6c6e1b0894fa4fe0075eb054af9fd1cf39a35321c2d4110626cfe506411fb
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: pipzora
+      POSTGRES_DB: pipzora
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-}
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U pipzora -d pipzora"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+      start_period: 10s
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    networks:
+      - internal
+    security_opt:
+      - no-new-privileges:true
+    logging: *logging
+    deploy:
+      resources:
+        limits:
+          cpus: "1"
+          memory: 1G
+
+volumes:
+  kyc-data:
+  caddy-data:
+  caddy-config:
+  redis-data:
+  postgres-data:
+
+networks:
+  public:
+  internal:

@@ -385,6 +385,9 @@ importers:
 
   packages/database:
     dependencies:
+      '@propfirm/config':
+        specifier: workspace:*
+        version: link:../config
       '@propfirm/contracts':
         specifier: workspace:*
         version: link:../contracts
@@ -395,9 +398,6 @@ importers:
         specifier: ^8.23.0
         version: 8.23.0
     devDependencies:
-      '@propfirm/config':
-        specifier: workspace:*
-        version: link:../config
       '@types/pg':
         specifier: ^8.23.1
         version: 8.23.1

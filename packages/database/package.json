@@ -28,12 +28,12 @@
     "db:migrate:historical-retention": "pnpm --filter @propfirm/config build && tsx scripts/migrate-historical-retention.ts"
   },
   "dependencies": {
+    "@propfirm/config": "workspace:*",
     "drizzle-orm": "^0.45.2",
     "pg": "^8.23.0",
     "@propfirm/contracts": "workspace:*"
   },
   "devDependencies": {
-    "@propfirm/config": "workspace:*",
     "@types/pg": "^8.23.1",
     "drizzle-kit": "^0.31.10"
   }

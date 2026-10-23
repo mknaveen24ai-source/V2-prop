@@ -1,0 +1,37 @@
+# DV-01: the image build context is the committed source only. Never send secrets, local data,
+# build output or tooling state to the Docker daemon.
+.git
+**/node_modules
+**/dist
+**/.turbo
+**/*.tsbuildinfo
+**/coverage
+**/*.log
+.env
+.env.*
+**/.env
+**/.env.*
+.local
+tmp
+output
+test-results
+playwright-report
+graphify-out
+security-tests/.state
+perf/results
+apps/*/storybook-static
+
+# Not needed to build or run any image.
+.agents
+.claude
+.ecc
+.github
+.vscode
+.idea
+docs
+plans
+pipzora-fix-prompts
+*.md
+*.docx
+PIPZORA-*.json
+docker-compose*.yml

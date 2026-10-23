@@ -1,0 +1,94 @@
+// DV-01 local rehearsal: fill every `# REQUIRED` value of a copied .env.example with generated
+// test secrets and local rehearsal hosts, then append the rehearsal-only overlay (disposable
+// local-db PostgreSQL, high host ports). Never use the output for a real deployment.
+//   node deploy/rehearsal/fill-env.mjs <.env copied from .env.example> [https port]
+import { randomBytes } from "node:crypto";
+import { readFileSync, writeFileSync } from "node:fs";
+
+const [envPath, httpsPortArgument = "18443"] = process.argv.slice(2);
+if (!envPath) throw new Error("usage: fill-env.mjs <.env> [https port]");
+const httpsPort = Number(httpsPortArgument);
+if (!Number.isInteger(httpsPort) || httpsPort < 1024) throw new Error("Invalid https port");
+
+const key = () => randomBytes(32).toString("base64");
+const hex = () => randomBytes(32).toString("hex");
+const hosts = {
+  trader: "trader.pipzora.localhost",
+  admin: "admin.pipzora.localhost",
+  support: "support.pipzora.localhost",
+  marketing: "pipzora.localhost",
+};
+const origin = (host) => `https://${host}:${httpsPort}`;
+const postgresPassword = hex();
+
+// Rehearsal values for each REQUIRED key; prefilled non-secret values are kept unless listed.
+const rehearsal = {
+  APP_ENV: "staging",
+  TRADER_HOST: hosts.trader,
+  ADMIN_HOST: hosts.admin,
+  SUPPORT_HOST: hosts.support,
+  MARKETING_HOST: hosts.marketing,
+  TRADER_APP_ORIGIN: origin(hosts.trader),
+  ADMIN_APP_ORIGIN: origin(hosts.admin),
+  SUPPORT_APP_ORIGIN: origin(hosts.support),
+  CORS_ALLOWED_ORIGINS: [hosts.trader, hosts.admin, hosts.support].map(origin).join(","),
+  DATABASE_URL: `postgresql://pipzora:${postgresPassword}@postgres:5432/pipzora`,
+  REDIS_PASSWORD: hex(),
+  TRADER_JWT_SECRET: key(),
+  ADMIN_JWT_SECRET: key(),
+  SUPPORT_JWT_SECRET: key(),
+  ADMIN_TOTP_ENCRYPTION_KEY: key(),
+  INTERNAL_SERVICE_AUTH_SECRET: key(),
+  AUTH_EMAIL_FROM: "security@pipzora.localhost",
+  // Never called during the rehearsal: no account email is queued on an empty database.
+  RESEND_API_KEY: `re_rehearsal_${hex()}`,
+  AUTH_EMAIL_ENCRYPTION_KEY_BASE64: key(),
+  // Never called during the rehearsal: no checkout is created.
+  PLISIO_API_KEY: `rehearsal-${hex()}`,
+  PLISIO_CALLBACK_URL: `${origin(hosts.trader)}/api/v1/webhooks/payments/plisio`,
+  PLISIO_SUCCESS_URL: `${origin(hosts.trader)}/checkout/success`,
+  PLISIO_FAILURE_URL: `${origin(hosts.trader)}/checkout/failure`,
+  KYC_DATA_ENCRYPTION_KEY_BASE64: key(),
+  PAYOUT_DESTINATION_ENCRYPTION_KEY_BASE64: key(),
+  ENGINE_INSTANCE_ID: "engine-rehearsal",
+  BROKER_TIME_ZONE: "UTC",
+  // Staging allows the deterministic mock feed; the rehearsal makes no outbound calls.
+  MARKET_DATA_PROVIDER: "mock",
+};
+
+// Each variable follows a comment block that starts with its `# REQUIRED` / `# OPTIONAL` marker.
+const lines = readFileSync(envPath, "utf8").split("\n");
+const filled = [];
+let marker = "";
+for (let index = 0; index < lines.length; index += 1) {
+  const line = lines[index];
+  const active = /^([A-Z][A-Z0-9_]*)=(.*)$/.exec(line);
+  if (!active) {
+    if (/^# [A-Z][A-Z0-9_]*=/.test(line) || !line.startsWith("#")) marker = "";
+    else if (/^# (REQUIRED|OPTIONAL)\b/.test(line)) marker = line;
+    continue;
+  }
+  const required = marker.startsWith("# REQUIRED");
+  marker = "";
+  if (!required) continue;
+  const [, name, value] = active;
+  if (name in rehearsal) {
+    lines[index] = `${name}=${rehearsal[name]}`;
+    filled.push(name);
+  } else if (value === "") {
+    throw new Error(`No rehearsal value for REQUIRED ${name}`);
+  }
+}
+const missing = Object.keys(rehearsal).filter((name) => !filled.includes(name));
+if (missing.length > 0) throw new Error(`Not REQUIRED in the template: ${missing.join(", ")}`);
+
+lines.push(
+  "# --- Local rehearsal overlay (deploy/rehearsal/fill-env.mjs) ---",
+  "COMPOSE_PROFILES=local-db",
+  `POSTGRES_PASSWORD=${postgresPassword}`,
+  "EDGE_HTTP_PORT=18480",
+  `EDGE_HTTPS_PORT=${httpsPort}`,
+  "",
+);
+writeFileSync(envPath, lines.join("\n"), { mode: 0o600 });
+console.log(`Filled ${filled.length} REQUIRED values: ${filled.join(", ")}`);

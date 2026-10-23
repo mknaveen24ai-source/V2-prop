@@ -1,0 +1,15 @@
+{
+  "name": "@propfirm/security-tests",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "stack:up": "node stack.mjs up",
+    "stack:down": "node stack.mjs down",
+    "test:security": "node run.mjs"
+  },
+  "dependencies": {
+    "pg": "^8.23.0",
+    "ws": "^8.21.3"
+  }
+}

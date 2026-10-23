@@ -46,3 +46,6 @@ tmp/
 
 # Local Graphify knowledge graph and caches
 /graphify-out/
+
+# Security suite run state (generated secrets, logs, KYC scratch)
+security-tests/.state/

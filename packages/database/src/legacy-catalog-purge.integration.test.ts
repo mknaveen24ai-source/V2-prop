@@ -321,7 +321,7 @@ describe("exact unreferenced legacy seed catalog purge", () => {
       expect(
         (await db.client.query("SELECT count(*)::int AS n FROM drizzle.__drizzle_migrations", []))
           .rows,
-      ).toEqual([{ n: 49 }]);
+      ).toEqual([{ n: 50 }]);
       expect(await protectedRows()).toEqual(preserved);
       await evidence("populated-upgrade-inventory.json", {
         prospective,

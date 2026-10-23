@@ -344,6 +344,13 @@
       "when": 1792488000000,
       "tag": "0048_account_risk_holds",
       "breakpoints": true
+    },
+    {
+      "idx": 49,
+      "version": "7",
+      "when": 1792574400000,
+      "tag": "0049_initialize_challenge_funded_display_counters",
+      "breakpoints": true
     }
   ]
 }

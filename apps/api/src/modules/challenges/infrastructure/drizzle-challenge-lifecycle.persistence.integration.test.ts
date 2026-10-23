@@ -223,7 +223,9 @@ describe("Drizzle Challenge lifecycle persistence against PostgreSQL", () => {
       `INSERT INTO display_id_counters (namespace, next_value, updated_at)
        VALUES ('CHALLENGE_1S', 421, $1),
               ('CHALLENGE_2S', 421, $1),
-              ('CHALLENGE_3S', 421, $1)`,
+              ('CHALLENGE_3S', 421, $1)
+       ON CONFLICT (namespace) DO UPDATE
+       SET next_value = EXCLUDED.next_value, updated_at = EXCLUDED.updated_at`,
       [STARTED_AT],
     );
   });

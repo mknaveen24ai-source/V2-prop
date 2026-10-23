@@ -287,10 +287,6 @@ async function up() {
       MIGRATION_DEPLOYMENT_CONTEXT: "test",
     },
   });
-  // Workaround for a fresh-install gap (no migration seeds these namespaces; see FIX_PROGRESS).
-  psql(
-    "INSERT INTO display_id_counters(namespace,next_value,updated_at) VALUES ('CHALLENGE_1S',1,now()),('CHALLENGE_2S',1,now()),('CHALLENGE_3S',1,now()) ON CONFLICT(namespace) DO NOTHING",
-  );
   // Keep the database risk clock consistent with the shifted process clock.
   psql(
     `CREATE OR REPLACE FUNCTION public.pipzora_risk_now() RETURNS timestamptz LANGUAGE sql VOLATILE SET search_path=pg_catalog,public AS $$ SELECT now() + interval '${offset} milliseconds' $$`,

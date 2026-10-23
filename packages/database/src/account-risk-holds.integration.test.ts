@@ -119,7 +119,7 @@ describe("migration 0048 account risk holds and Engine continuity epochs", () =>
       "SELECT count(*)::int AS n FROM drizzle.__drizzle_migrations",
       [],
     );
-    expect(history.rows).toEqual([{ n: 49 }]);
+    expect(history.rows).toEqual([{ n: 50 }]);
     const objects = await database.client.query<{ name: string }>(
       `SELECT indexname AS name FROM pg_indexes
         WHERE tablename IN ('account_risk_holds','engine_risk_continuity_epochs')
@@ -446,7 +446,7 @@ describe("migration 0048 forward upgrade from populated 0047", () => {
               (SELECT count(*)::int FROM drizzle.__drizzle_migrations) AS history`,
       [],
     );
-    expect(counts.rows).toEqual([{ holds: 0, epochs: 0, history: 49 }]);
+    expect(counts.rows).toEqual([{ holds: 0, epochs: 0, history: 50 }]);
     // Replaying the runner is a no-op.
     await applyMigrations({ database: database.client.db, migrationsFolder: folder });
     expect(await fingerprint()).toEqual(before);
@@ -492,6 +492,6 @@ describe("migration 0048 forward upgrade from populated 0047", () => {
           [],
         )
       ).rows,
-    ).toEqual([{ n: 49 }]);
+    ).toEqual([{ n: 50 }]);
   }, 30_000);
 });

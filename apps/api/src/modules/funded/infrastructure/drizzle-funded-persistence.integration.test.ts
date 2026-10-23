@@ -130,7 +130,9 @@ describe("Drizzle Funded persistence against PostgreSQL", () => {
     );
     await testDatabase.client.query(
       `INSERT INTO display_id_counters (namespace, next_value, updated_at)
-       VALUES ('FUNDED', 1, $1)`,
+       VALUES ('FUNDED', 1, $1)
+       ON CONFLICT (namespace) DO UPDATE
+       SET next_value = EXCLUDED.next_value, updated_at = EXCLUDED.updated_at`,
       [NOW],
     );
     await testDatabase.client.query(

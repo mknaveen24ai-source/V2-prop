@@ -115,7 +115,7 @@ describe("COUPON001 forward upgrade", () => {
         (await db.client.query("SELECT count(*) n FROM drizzle.__drizzle_migrations", [])).rows[0]![
           "n"
         ],
-      ).toBe("49");
+      ).toBe("50");
     } finally {
       if (db) {
         await db.close();

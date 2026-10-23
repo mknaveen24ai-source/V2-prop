@@ -91,7 +91,7 @@ describe("USER display counter forward migration", () => {
           [],
         )
       ).rows,
-    ).toEqual([{ n: "49" }]);
+    ).toEqual([{ n: "50" }]);
   });
 
   it("uses persisted IDs above Number.MAX_SAFE_INTEGER and preserves every user and other namespace", async () => {
@@ -108,9 +108,12 @@ describe("USER display counter forward migration", () => {
       (await database.client.query("SELECT * FROM users ORDER BY display_number", [])).rows,
     ).toEqual(users);
     expect(
+      // 0049 later adds the CHALLENGE_*/FUNDED namespaces; its own upgrade test covers them.
       (
         await database.client.query(
-          "SELECT * FROM display_id_counters WHERE namespace<>'USER' ORDER BY namespace",
+          `SELECT * FROM display_id_counters
+            WHERE namespace NOT IN ('USER','CHALLENGE_1S','CHALLENGE_2S','CHALLENGE_3S','FUNDED')
+            ORDER BY namespace`,
           [],
         )
       ).rows,

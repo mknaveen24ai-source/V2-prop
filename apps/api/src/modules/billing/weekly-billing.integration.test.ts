@@ -87,10 +87,7 @@ describe("weekly billing real PostgreSQL financial backend", () => {
     );
     vi.setSystemTime(clock.now());
     await setDatabaseRiskClock(db, clock.now());
-    await db.client.query(
-      "INSERT INTO display_id_counters(namespace,next_value,updated_at) VALUES('CHALLENGE_1S',900000,$1),('FUNDED',900000,$1) ON CONFLICT(namespace) DO NOTHING",
-      [clock.now()],
-    );
+    // DB-05: display counters come only from migration 0049, as on a fresh install.
     const creation = new CreateChallengeUseCase(
       new DrizzleChallengeLifecyclePersistence(db.client),
       new DrizzleChallengeRiskBootstrap(),

@@ -7,12 +7,17 @@
     "./ticks": "./ticks/index.ts"
   },
   "scripts": {
-    "lint": "eslint ticks --max-warnings 0",
-    "test": "vitest run ticks",
+    "lint": "eslint ticks seed --max-warnings 0",
+    "test": "vitest run ticks seed",
     "typecheck": "tsc -p tsconfig.json --noEmit",
-    "ticks": "tsx ticks/cli.ts"
+    "ticks": "tsx ticks/cli.ts",
+    "seed": "tsx seed/cli.ts"
   },
   "dependencies": {
-    "@propfirm/providers": "workspace:*"
+    "@propfirm/providers": "workspace:*",
+    "pg": "^8.23.0"
+  },
+  "devDependencies": {
+    "@types/pg": "^8.23.1"
   }
 }

@@ -471,6 +471,13 @@ importers:
       '@propfirm/providers':
         specifier: workspace:*
         version: link:../../packages/providers
+      pg:
+        specifier: ^8.23.0
+        version: 8.23.0
+    devDependencies:
+      '@types/pg':
+        specifier: ^8.23.1
+        version: 8.23.1
 
 packages:
 

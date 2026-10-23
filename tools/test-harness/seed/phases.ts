@@ -1,0 +1,460 @@
+import "../ticks/environment.js";
+import { createCipheriv, createHash, createHmac, randomBytes, randomUUID } from "node:crypto";
+import type pg from "pg";
+import { seedEmail, variantFor, type SeedConfig } from "./config.js";
+import { pool, postRaw, TraderSession } from "./http.js";
+
+export const SEED_EMAIL_PATTERN = "seed-%@seed.pipzora.test";
+export const SEED_PASSWORD = "Seed-Harness-Password-1!";
+const SEED_ADMIN_ID = "00000000-0000-4000-8000-5eed00000001";
+
+type Db = pg.Pool;
+const rows = async <T extends pg.QueryResultRow>(db: Db, text: string, params: unknown[] = []) =>
+  (await db.query<T>(text, params)).rows;
+
+function envelopeData(json: unknown): Record<string, string> {
+  return (json as { data?: Record<string, string> } | undefined)?.data ?? {};
+}
+
+/** Users through the real register endpoint, then marked verified (no email is sent locally). */
+export async function seedUsers(db: Db, config: SeedConfig): Promise<number> {
+  const existing = new Set(
+    (
+      await rows<{ e: string }>(
+        db,
+        "SELECT email_normalized e FROM users WHERE email_normalized LIKE $1",
+        [SEED_EMAIL_PATTERN],
+      )
+    ).map((r) => r.e),
+  );
+  const missing = Array.from({ length: config.users }, (_, i) => i + 1).filter(
+    (n) => !existing.has(seedEmail(n)),
+  );
+  await pool(missing, config.concurrency, async (n) => {
+    const response = await new TraderSession(config.apiUrl, config.origin).send(
+      "POST",
+      "/api/v1/auth/register",
+      {
+        firstName: "Seed",
+        lastName: `Trader${n}`,
+        email: seedEmail(n),
+        country: "IN",
+        password: SEED_PASSWORD,
+        passwordConfirmation: SEED_PASSWORD,
+        acceptTerms: true,
+        acceptPrivacy: true,
+        acceptRiskDisclosure: true,
+        acceptMarketing: n % 3 === 0,
+      },
+    );
+    if (response.status !== 201 && response.status !== 409)
+      throw new Error(
+        `register ${seedEmail(n)} → ${response.status} ${JSON.stringify(response.json)}`,
+      );
+  });
+  await db.query(
+    "UPDATE users SET email_verified_at=COALESCE(email_verified_at,now()) WHERE email_normalized LIKE $1",
+    [SEED_EMAIL_PATTERN],
+  );
+  return missing.length;
+}
+
+/** Weekly evaluations through the real purchase flow, settled with mock-provider callbacks. */
+export async function seedPurchases(db: Db, config: SeedConfig): Promise<number> {
+  if (config.users === 0) return 0;
+  const products = await rows<{ id: string }>(
+    db,
+    "SELECT id::text FROM challenge_products WHERE status='ACTIVE' AND billing_kind='WEEKLY' ORDER BY account_size",
+  );
+  if (products.length === 0) throw new Error("No active weekly products to purchase");
+  const owned = new Map(
+    (
+      await rows<{ e: string; n: number }>(
+        db,
+        "SELECT u.email_normalized e, count(c.id)::int n FROM users u LEFT JOIN challenges c ON c.user_id=u.id WHERE u.email_normalized LIKE $1 GROUP BY u.email_normalized",
+        [SEED_EMAIL_PATTERN],
+      )
+    ).map((r) => [r.e, r.n]),
+  );
+  const base = Math.floor(config.accounts / config.users);
+  const extra = config.accounts % config.users;
+  const work: { n: number; need: number }[] = [];
+  for (let n = 1; n <= config.users; n++) {
+    const need = base + (n <= extra ? 1 : 0) - (owned.get(seedEmail(n)) ?? 0);
+    if (need > 0) work.push({ n, need });
+  }
+  let created = 0;
+  await pool(work, config.concurrency, async ({ n, need }) => {
+    const session = new TraderSession(config.apiUrl, config.origin);
+    const login = await session.send("POST", "/api/v1/auth/login", {
+      email: seedEmail(n),
+      password: SEED_PASSWORD,
+    });
+    if (login.status !== 200 && login.status !== 201)
+      throw new Error(`login ${seedEmail(n)} → ${login.status}`);
+    // Settle obligations left DUE by an interrupted earlier run before buying more.
+    const due = await rows<{ id: string }>(
+      db,
+      `SELECT o.id::text FROM billing_obligations o JOIN weekly_subscriptions s ON s.id=o.subscription_id
+        JOIN users u ON u.id=s.user_id WHERE u.email_normalized=$1 AND o.state='DUE' AND o.purpose='SUBSCRIPTION_PURCHASE'`,
+      [seedEmail(n)],
+    );
+    for (const obligation of due)
+      if (await settle(config, session, obligation.id, `${n}-due-${obligation.id}`)) created++;
+    for (let k = 0; k < need - due.length; k++) {
+      const product = products[(n + k) % products.length]!;
+      const purchase = await session.send(
+        "POST",
+        "/api/v1/billing/subscriptions",
+        { productId: product.id },
+        { "idempotency-key": randomUUID() },
+      );
+      if (purchase.status !== 201)
+        throw new Error(
+          `purchase ${seedEmail(n)} → ${purchase.status} ${JSON.stringify(purchase.json)}`,
+        );
+      if (await settle(config, session, envelopeData(purchase.json)["obligationId"]!, `${n}-${k}`))
+        created++;
+    }
+  });
+  return created;
+}
+
+async function settle(
+  config: SeedConfig,
+  session: TraderSession,
+  obligationId: string,
+  tag: string,
+): Promise<boolean> {
+  const payment = await session.send(
+    "POST",
+    `/api/v1/billing/obligations/${obligationId}/payments`,
+    {},
+    { "idempotency-key": randomUUID() },
+  );
+  if (payment.status !== 201)
+    throw new Error(`payment ${obligationId} → ${payment.status} ${JSON.stringify(payment.json)}`);
+  const { paymentId, amount } = envelopeData(payment.json);
+  const unsigned = {
+    ipn_type: "invoice",
+    txn_id: `mock-${paymentId}`,
+    order_number: paymentId,
+    status: "completed",
+    source_amount: amount,
+    source_currency: "USD",
+    amount: "0.00100000",
+    invoice_total_sum: "0.00100000",
+    psys_cid: "BTC",
+    currency: "BTC",
+    received_amount: "0.00100000",
+    confirmations: 6,
+  };
+  const verify_hash = createHmac("sha1", config.mockCallbackSecret)
+    .update(JSON.stringify(unsigned))
+    .digest("hex");
+  // Each seeded settlement is an independent provider delivery.
+  const status = await postRaw(
+    config.apiUrl,
+    "/api/v1/webhooks/payments/plisio?json=true",
+    JSON.stringify({ ...unsigned, verify_hash }),
+    {
+      "user-agent": `pipzora-seed/${tag}`,
+    },
+  );
+  if (status !== 200) throw new Error(`settle ${paymentId} → ${status}`);
+  return true;
+}
+
+const SYMBOLS_SQL = `(VALUES (0,'EURUSD',1.08000),(1,'GBPUSD',1.27000),(2,'USDJPY',150.000),
+  (3,'XAUUSD',2400.00),(4,'US30',39000.0),(5,'NAS100',18000.0)) s(k,symbol,price)`;
+
+/** Closed trades (position + OPEN/CLOSE executions) inserted with the Engine's day-fence triggers enabled. */
+export async function seedTrades(db: Db, config: SeedConfig): Promise<number> {
+  const accounts = await rows<{ id: string; status: string; have: number }>(
+    db,
+    `SELECT ta.id::text, ta.status, count(p.id)::int have FROM trading_accounts ta
+      JOIN users u ON u.id=ta.user_id AND u.email_normalized LIKE $1
+      LEFT JOIN positions p ON p.trading_account_id=ta.id AND p.status='CLOSED'
+     GROUP BY ta.id ORDER BY ta.id`,
+    [SEED_EMAIL_PATTERN],
+  );
+  if (accounts.length === 0) return 0;
+  const base = Math.floor(config.trades / accounts.length);
+  const extra = config.trades % accounts.length;
+  const plan = accounts
+    .map((a, i) => ({ id: a.id, status: a.status, need: base + (i < extra ? 1 : 0) - a.have }))
+    .filter((a) => a.need > 0 && a.status === "ACTIVE");
+  let inserted = 0;
+  const batches: (typeof plan)[] = [];
+  for (let i = 0; i < plan.length; i += 50) batches.push(plan.slice(i, i + 50));
+  // Batches hold disjoint accounts, so their day-fence row locks never contend.
+  await pool(batches, config.concurrency, async (batch) => {
+    const result = await db.query(
+      `WITH want AS (SELECT * FROM unnest($1::uuid[], $2::int[]) AS w(account_id, n)),
+       pos AS (
+         INSERT INTO positions(id,trading_account_id,symbol,side,initial_volume,open_volume,entry_price,opened_at,closed_at,status,version)
+         SELECT gen_random_uuid(), w.account_id, s.symbol, CASE WHEN g % 2 = 0 THEN 'BUY' ELSE 'SELL' END,
+                0.10, 0, round((s.price * (1 + (random() - 0.5) * 0.01))::numeric, 5),
+                t.opened, t.opened + make_interval(mins => 5 + (g % 240)), 'CLOSED', 1
+           FROM want w CROSS JOIN LATERAL generate_series(1, w.n) g
+           JOIN ${SYMBOLS_SQL} ON s.k = g % 6
+           CROSS JOIN LATERAL (SELECT public.pipzora_risk_now() - make_interval(days => 1 + (g % 29), mins => (g * 7) % 1440) AS opened) t
+         RETURNING id, trading_account_id, symbol, side, initial_volume, entry_price, opened_at, closed_at)
+       INSERT INTO trade_executions(id,trading_account_id,position_id,execution_type,symbol,side,volume,execution_price,
+                                    commission,swap,gross_realized_pnl,net_realized_pnl,close_reason,executed_at,created_at)
+       SELECT gen_random_uuid(), p.trading_account_id, p.id, x.kind, p.symbol,
+              CASE WHEN x.kind = 'OPEN' THEN p.side WHEN p.side = 'BUY' THEN 'SELL' ELSE 'BUY' END,
+              p.initial_volume,
+              CASE WHEN x.kind = 'OPEN' THEN p.entry_price ELSE round(p.entry_price * (1 + x.move), 5) END,
+              CASE WHEN x.kind = 'OPEN' THEN 0 ELSE 0.70 END, 0,
+              CASE WHEN x.kind = 'OPEN' THEN NULL ELSE round(x.move * 50000, 2) END,
+              CASE WHEN x.kind = 'OPEN' THEN NULL ELSE round(x.move * 50000, 2) - 0.70 END,
+              CASE WHEN x.kind = 'OPEN' THEN NULL ELSE 'MANUAL' END,
+              CASE WHEN x.kind = 'OPEN' THEN p.opened_at ELSE p.closed_at END,
+              public.pipzora_risk_now()
+         FROM pos p CROSS JOIN LATERAL (VALUES ('OPEN', 0::numeric), ('CLOSE', round(((random() - 0.5) * 0.004)::numeric, 6))) x(kind, move)`,
+      [batch.map((a) => a.id), batch.map((a) => a.need)],
+    );
+    inserted += (result.rowCount ?? 0) / 2;
+  });
+  return inserted;
+}
+
+/** Spreads accounts across lifecycle states; the bucket is a hash of the account id, so re-runs agree. */
+export async function seedVariants(db: Db): Promise<Record<string, number>> {
+  const candidates = await rows<{ id: string; user_id: string }>(
+    db,
+    `SELECT ta.id::text, ta.user_id::text FROM trading_accounts ta JOIN users u ON u.id=ta.user_id
+      WHERE u.email_normalized LIKE $1 AND ta.purpose='CHALLENGE' AND ta.status='ACTIVE'`,
+    [SEED_EMAIL_PATTERN],
+  );
+  const by = { FUNDED: [] as string[], FAILED: [] as string[], PENDING_REVIEW: [] as string[] };
+  for (const account of candidates) {
+    const variant = variantFor(account.id);
+    if (variant !== "ACTIVE") by[variant].push(account.id);
+  }
+  // Same statements as @propfirm/database test-utils promoteWeeklyTradingFixtureToFunded.
+  for (const accountId of by.FUNDED) {
+    const client = await db.connect();
+    try {
+      await client.query("BEGIN");
+      const source = (
+        await client.query<{ id: string; user_id: string; challenge_id: string }>(
+          `SELECT s.id::text, s.user_id::text, s.evaluation_challenge_id::text challenge_id FROM weekly_subscriptions s
+            JOIN challenge_phases p ON p.challenge_id=s.evaluation_challenge_id
+            JOIN challenge_phase_attempts a ON a.challenge_phase_id=p.id WHERE a.trading_account_id=$1`,
+          [accountId],
+        )
+      ).rows[0];
+      if (!source) {
+        await client.query("ROLLBACK");
+        continue;
+      }
+      const funded = randomUUID();
+      await client.query(
+        `INSERT INTO funded_accounts(id,user_id,source_challenge_id,public_account_id,public_number,mode,original_funded_size,current_funded_size,status,activated_at,created_at,updated_at)
+         SELECT $1::uuid,$2::uuid,$3::uuid,$1::text,(SELECT COALESCE(max(public_number),0)+1 FROM funded_accounts),'UNIVERSAL',starting_balance,starting_balance,'ACTIVE',public.pipzora_risk_now(),public.pipzora_risk_now(),public.pipzora_risk_now() FROM trading_accounts WHERE id=$4`,
+        [funded, source.user_id, source.challenge_id, accountId],
+      );
+      await client.query(
+        "INSERT INTO funded_account_instances(id,funded_account_id,trading_account_id,instance_number,status,started_at) VALUES($1,$2,$3,1,'ACTIVE',public.pipzora_risk_now())",
+        [randomUUID(), funded, accountId],
+      );
+      await client.query("UPDATE trading_accounts SET purpose='FUNDED' WHERE id=$1", [accountId]);
+      await client.query("UPDATE weekly_subscriptions SET funded_account_id=$2 WHERE id=$1", [
+        source.id,
+        funded,
+      ]);
+      await client.query(
+        `INSERT INTO kyc_cases(id,user_id,trigger_type,source_challenge_id,status,created_at,submitted_at,reviewed_at,version)
+         VALUES($1,$2,'CHALLENGE',$3,'APPROVED',public.pipzora_risk_now(),public.pipzora_risk_now(),public.pipzora_risk_now(),3)
+         ON CONFLICT DO NOTHING`,
+        [randomUUID(), source.user_id, source.challenge_id],
+      );
+      await client.query("COMMIT");
+    } catch (error) {
+      await client.query("ROLLBACK");
+      throw error;
+    } finally {
+      client.release();
+    }
+  }
+  const lifecycle = async (ids: string[], status: string, accountStatus: string) => {
+    if (ids.length === 0) return;
+    await db.query(
+      `WITH a AS (UPDATE challenge_phase_attempts SET status=$2 WHERE trading_account_id=ANY($1::uuid[]) RETURNING challenge_phase_id),
+            p AS (UPDATE challenge_phases SET status=$2 WHERE id IN (SELECT challenge_phase_id FROM a) RETURNING challenge_id)
+       UPDATE challenges SET status=$2 WHERE id IN (SELECT challenge_id FROM p)`,
+      [ids, status],
+    );
+    await db.query(
+      `UPDATE trading_accounts SET status=$2, lock_reason=CASE WHEN $2='LOCKED' THEN 'PENDING_ADMIN_REVIEW' ELSE lock_reason END,
+              closed_at=CASE WHEN $2='FAILED' THEN public.pipzora_risk_now() ELSE closed_at END
+        WHERE id=ANY($1::uuid[])`,
+      [ids, accountStatus],
+    );
+  };
+  await lifecycle(by.FAILED, "FAILED", "FAILED");
+  await lifecycle(by.PENDING_REVIEW, "PENDING_ADMIN_REVIEW", "LOCKED");
+  return {
+    funded: by.FUNDED.length,
+    failed: by.FAILED.length,
+    pendingReview: by.PENDING_REVIEW.length,
+  };
+}
+
+const ACTIVE_STATES = ["REQUESTED", "UNDER_REVIEW", "APPROVED", "PROCESSING"] as const;
+const PATH: Record<string, readonly string[]> = {
+  REQUESTED: ["REQUESTED"],
+  UNDER_REVIEW: ["REQUESTED", "UNDER_REVIEW"],
+  APPROVED: ["REQUESTED", "UNDER_REVIEW", "APPROVED"],
+  PROCESSING: ["REQUESTED", "UNDER_REVIEW", "APPROVED", "PROCESSING"],
+  PAID: ["REQUESTED", "UNDER_REVIEW", "APPROVED", "PROCESSING", "PAID"],
+  REJECTED: ["REQUESTED", "UNDER_REVIEW", "REJECTED"],
+  CANCELLED: ["REQUESTED", "CANCELLED"],
+};
+
+function encryptWallet(keyBase64: string, value: string): string {
+  const nonce = randomBytes(12);
+  const cipher = createCipheriv("aes-256-gcm", Buffer.from(keyBase64, "base64"), nonce);
+  const encrypted = Buffer.concat([cipher.update(value, "utf8"), cipher.final()]);
+  return [nonce, cipher.getAuthTag(), encrypted]
+    .map((part) => part.toString("base64url"))
+    .join(".");
+}
+
+/** Payouts in every status: one active request per funded account plus PAID/REJECTED/CANCELLED history. */
+export async function seedPayouts(db: Db, config: SeedConfig): Promise<number> {
+  const funded = await rows<{ id: string; user_id: string }>(
+    db,
+    `SELECT f.id::text, f.user_id::text FROM funded_accounts f JOIN users u ON u.id=f.user_id
+      WHERE u.email_normalized LIKE $1 AND NOT EXISTS (SELECT 1 FROM payout_requests r WHERE r.funded_account_id=f.id)`,
+    [SEED_EMAIL_PATTERN],
+  );
+  if (funded.length === 0) return 0;
+  const perAccount = 4;
+  const [{ first }] = (await rows<{ first: number }>(
+    db,
+    "UPDATE display_id_counters SET next_value=next_value+$1,updated_at=now() WHERE namespace='PAYOUT' RETURNING (next_value-$1)::int first",
+    [funded.length * perAccount],
+  )) as [{ first: number }];
+  let number = first;
+  let inserted = 0;
+  for (const [index, account] of funded.entries()) {
+    const statuses = [
+      ACTIVE_STATES[index % ACTIVE_STATES.length]!,
+      "PAID",
+      "REJECTED",
+      "CANCELLED",
+    ];
+    for (const [k, status] of statuses.entries()) {
+      const id = randomUUID();
+      const wallet = `TSEED${account.id.replaceAll("-", "").slice(0, 28)}`;
+      const path = PATH[status]!;
+      const at = (step: string) =>
+        path.includes(step)
+          ? `public.pipzora_risk_now() - interval '${(statuses.length - k) * 7 + (path.length - path.indexOf(step))} days'`
+          : "NULL";
+      const approved = path.includes("APPROVED");
+      await db.query(
+        `INSERT INTO payout_requests(id,public_payout_id,idempotency_key,user_id,payout_type,funded_account_id,requested_gross_amount,
+           eligible_gross_amount_snapshot,eligibility_snapshot,reserved_gross_amount,approved_gross_amount,trader_net_amount,firm_share,
+           forfeited_amount,amount_currency,split_trader_pct,split_firm_pct,asset,network,wallet_address_encrypted,wallet_normalized_hash,
+           status,requested_at,review_started_at,approved_at,processing_at,paid_at,rejected_at,cancelled_at,version)
+         VALUES($1,$2,$3,$4,'FUNDED_UNIVERSAL',$5,250,250,$6::jsonb,$7,$8,150,100,0,'USD',60,40,'USDT','TRC20',$9,$10,$11,
+           ${at("REQUESTED")},${at("UNDER_REVIEW")},${at("APPROVED")},${at("PROCESSING")},${at("PAID")},${at("REJECTED")},${at("CANCELLED")},$12)`,
+        [
+          id,
+          `PAYOUT-${String(number++).padStart(8, "0")}`,
+          `seed-${id}`,
+          account.user_id,
+          account.id,
+          JSON.stringify({ version: 1, policy: "UNIVERSAL_ROLLING_7_DAY", seeded: true }),
+          ["REJECTED", "CANCELLED", "PAID"].includes(status) ? 0 : 250,
+          approved ? 250 : null,
+          encryptWallet(config.payoutKeyBase64, wallet),
+          createHash("sha256").update(wallet).digest("hex"),
+          status,
+          path.length - 1,
+        ],
+      );
+      for (const [step, to] of path.entries())
+        await db.query(
+          `INSERT INTO payout_status_events(id,payout_id,from_status,to_status,actor_type,actor_id,reason,created_at)
+           VALUES($1,$2,$3,$4,$5,$6,'seed',public.pipzora_risk_now())`,
+          [
+            randomUUID(),
+            id,
+            step === 0 ? null : path[step - 1],
+            to,
+            step === 0 ? "TRADER" : "ADMIN",
+            step === 0 ? account.user_id : SEED_ADMIN_ID,
+          ],
+        );
+      inserted++;
+    }
+  }
+  return inserted;
+}
+
+/** A seed admin (no credentials, cannot log in) owns seeded coupons; affiliates are seeded traders. */
+export async function seedCommerce(
+  db: Db,
+  config: SeedConfig,
+): Promise<{ coupons: number; affiliates: number }> {
+  await db.query(
+    `INSERT INTO admin_identities(id,email_normalized,email_original,display_name,role,status,created_at,updated_at)
+     VALUES($1,'seed-admin@seed.pipzora.test','seed-admin@seed.pipzora.test','Seed Admin','SUPER_ADMIN','ACTIVE',now(),now())
+     ON CONFLICT DO NOTHING`,
+    [SEED_ADMIN_ID],
+  );
+  const coupons = await db.query(
+    `INSERT INTO coupons(id,code_normalized,code_display,discount_type,discount_value,minimum_purchase_amount,active,starts_at,expires_at,
+                         global_usage_limit,usage_count,reuse_policy,created_by_admin_id,created_at,updated_at)
+     SELECT gen_random_uuid(), 'SEED' || lpad(g::text, 5, '0'), 'SEED' || lpad(g::text, 5, '0'),
+            CASE WHEN g % 4 = 0 THEN 'FIXED' ELSE 'PERCENTAGE' END,
+            CASE WHEN g % 4 = 0 THEN 5 ELSE (ARRAY[10,15,20,50])[1 + g % 4] END,
+            CASE WHEN g % 5 = 0 THEN 20 ELSE NULL END,
+            g % 7 <> 0,
+            now() - interval '30 days',
+            CASE WHEN g % 6 = 0 THEN now() - interval '1 day' ELSE now() + interval '60 days' END,
+            CASE WHEN g % 3 = 0 THEN 100 ELSE NULL END, 0,
+            CASE WHEN g % 2 = 0 THEN 'ONE_TIME_PER_USER' ELSE 'REUSABLE' END,
+            $2, now(), now()
+       FROM generate_series(1, $1::int) g
+     ON CONFLICT DO NOTHING`,
+    [config.coupons, SEED_ADMIN_ID],
+  );
+  const affiliates = await db.query(
+    `WITH picked AS (
+       SELECT u.id FROM users u WHERE u.email_normalized LIKE $1
+          AND NOT EXISTS (SELECT 1 FROM affiliate_profiles a WHERE a.user_id=u.id)
+        ORDER BY u.email_normalized LIMIT GREATEST($2::int - (SELECT count(*) FROM affiliate_profiles a JOIN users x ON x.id=a.user_id WHERE x.email_normalized LIKE $1)::int, 0)),
+     profiles AS (
+       INSERT INTO affiliate_profiles(id,user_id,status,created_at,updated_at)
+       SELECT gen_random_uuid(), id, 'ACTIVE', now(), now() FROM picked RETURNING id, user_id)
+     INSERT INTO affiliate_codes(id,affiliate_id,code_normalized,code_display,code_source,status,created_at,updated_at)
+     SELECT gen_random_uuid(), p.id, 'SEEDAFF' || upper(substr(replace(p.user_id::text,'-',''),1,10)),
+            'SEEDAFF' || upper(substr(replace(p.user_id::text,'-',''),1,10)), 'SYSTEM_GENERATED', 'ACTIVE', now(), now()
+       FROM profiles p`,
+    [SEED_EMAIL_PATTERN, config.affiliates],
+  );
+  return { coupons: coupons.rowCount ?? 0, affiliates: affiliates.rowCount ?? 0 };
+}
+
+export async function seedSummary(db: Db): Promise<Record<string, number>> {
+  const [row] = await rows<Record<string, number>>(
+    db,
+    `SELECT (SELECT count(*) FROM users WHERE email_normalized LIKE $1)::int users,
+            (SELECT count(*) FROM trading_accounts ta JOIN users u ON u.id=ta.user_id WHERE u.email_normalized LIKE $1)::int accounts,
+            (SELECT count(*) FROM positions p JOIN trading_accounts ta ON ta.id=p.trading_account_id JOIN users u ON u.id=ta.user_id
+              WHERE u.email_normalized LIKE $1 AND p.status='CLOSED')::int trades,
+            (SELECT count(*) FROM funded_accounts f JOIN users u ON u.id=f.user_id WHERE u.email_normalized LIKE $1)::int funded,
+            (SELECT count(*) FROM payout_requests r JOIN users u ON u.id=r.user_id WHERE u.email_normalized LIKE $1)::int payouts,
+            (SELECT count(DISTINCT r.status) FROM payout_requests r JOIN users u ON u.id=r.user_id WHERE u.email_normalized LIKE $1)::int payout_states,
+            (SELECT count(*) FROM coupons WHERE code_normalized LIKE 'SEED%')::int coupons,
+            (SELECT count(*) FROM affiliate_codes WHERE code_normalized LIKE 'SEEDAFF%')::int affiliates`,
+    [SEED_EMAIL_PATTERN],
+  );
+  return row ?? {};
+}

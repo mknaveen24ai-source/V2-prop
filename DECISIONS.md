@@ -201,3 +201,9 @@ Context: writing the token-tampering test file was stopped by the assistant's sa
 
 Answer (2026-10-23): "skip the jwt part".
 Commit/merge authorization (2026-10-23): "u can commit and make the main clean and merge it into main no ahead and behing u cann commint and merge evrything inculindh the files and images all".
+
+## D-22 Phase 03 start vs Phase 02 completion
+
+Context: Phase 03 preconditions not met (Phase 02 seed, perf, Engine tick wiring, regression guards, milestone run open; GitHub Actions jobs not starting due to account billing).
+
+Answer (2026-10-23): "Finish Phase 02 first".

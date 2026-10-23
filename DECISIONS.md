@@ -214,3 +214,9 @@ Context: Phase 03 P-01 requires requester ≠ approver ≠ payer enforced in the
 
 Answer (2026-10-23): "SEE THERE CAN BE MULTIOLE EMAIL ID AND PASSWORD FOR ADMIN BUT ALLL HAVE THE SAME CONTROL".
 Follow-up: Separation: "Yes, separate accounts (Recommended)" (DB enforces reviewer, approver and payer are different admin accounts; all admins keep the same permissions). Dual-approval threshold: "Never".
+
+## D-24 S-07 global edge rate limit
+
+Context: Phase 03 S-07 asks for a global Caddy rate limit; standard Caddy needs the third-party caddy-ratelimit module (custom image) for that.
+
+Answer (2026-10-23): "Use Cloudflare at deploy" (put the site behind Cloudflare and use its rate limiting at deploy time; in the repo only the API limits are added now).

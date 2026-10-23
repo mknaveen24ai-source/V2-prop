@@ -10,6 +10,7 @@ function applicationHarness() {
     setGlobalPrefix: vi.fn(),
     enableShutdownHooks: vi.fn(),
     enableCors: vi.fn(),
+    use: vi.fn(),
     getHttpAdapter: () => ({ getInstance: () => express }),
   } as unknown as INestApplication;
   return { app, express };

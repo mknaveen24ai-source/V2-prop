@@ -1,6 +1,29 @@
 # Each public app owns its cookies and forwards /api/v1 unchanged to the private API.
 # Set TRADER_HOST, ADMIN_HOST, SUPPORT_HOST, API_UPSTREAM, ENGINE_UPSTREAM, and the three *_DIST paths.
+
+# S-04: transport and browser hardening for every response on every host. Deferred so these
+# values replace (not duplicate) the API's helmet headers on proxied /api responses.
+(security_headers) {
+	header {
+		defer
+		Strict-Transport-Security "max-age=31536000; includeSubDomains; preload"
+		X-Content-Type-Options "nosniff"
+		Referrer-Policy "strict-origin-when-cross-origin"
+		Permissions-Policy "accelerometer=(), camera=(), geolocation=(), gyroscope=(), magnetometer=(), microphone=(), payment=(), usb=(), interest-cohort=()"
+		X-Frame-Options "DENY"
+		Cross-Origin-Opener-Policy "same-origin"
+		-Server
+	}
+}
+
+# S-04 / FE-01: the SPAs load only same-origin scripts (no inline script; the theme bootstrap is
+# /theme-init.js). connect-src 'self' covers same-origin /api and the /realtime WebSocket.
+(spa_csp) {
+	header Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self'; worker-src 'self' blob:; object-src 'none'; base-uri 'self'; frame-ancestors 'none'; form-action 'self'"
+}
+
 {$TRADER_HOST} {
+	import security_headers
 	handle /realtime* {
 		reverse_proxy {$ENGINE_UPSTREAM}
 	}
@@ -8,6 +31,7 @@
 		reverse_proxy {$API_UPSTREAM}
 	}
 	handle {
+		import spa_csp
 		root * {$TRADER_DIST}
 		try_files {path} /index.html
 		file_server
@@ -15,10 +39,12 @@
 }
 
 {$ADMIN_HOST} {
+	import security_headers
 	handle /api/* {
 		reverse_proxy {$API_UPSTREAM}
 	}
 	handle {
+		import spa_csp
 		root * {$ADMIN_DIST}
 		try_files {path} /index.html
 		file_server
@@ -26,10 +52,12 @@
 }
 
 {$SUPPORT_HOST} {
+	import security_headers
 	handle /api/* {
 		reverse_proxy {$API_UPSTREAM}
 	}
 	handle {
+		import spa_csp
 		root * {$SUPPORT_DIST}
 		try_files {path} /index.html
 		file_server

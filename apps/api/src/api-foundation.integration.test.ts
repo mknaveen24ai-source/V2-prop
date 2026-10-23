@@ -634,6 +634,23 @@ describe("dependency security HTTP regressions", () => {
     }
   });
 
+  it("S-04: sends helmet hardening headers and a deny-all CSP on production API responses", async () => {
+    const created = await fixture({ appEnv: "production" });
+    const response = await fetch(`${created.origin}/api/v1/security-fixture/client-ip`);
+    expect(response.status).toBe(200);
+    expect(response.headers.get("content-security-policy")).toBe(
+      "default-src 'none';frame-ancestors 'none';base-uri 'none';form-action 'none'",
+    );
+    expect(response.headers.get("strict-transport-security")).toBe(
+      "max-age=31536000; includeSubDomains; preload",
+    );
+    expect(response.headers.get("x-content-type-options")).toBe("nosniff");
+    expect(response.headers.get("x-frame-options")).toBe("SAMEORIGIN");
+    expect(response.headers.get("referrer-policy")).toBe("strict-origin-when-cross-origin");
+    expect(response.headers.get("cross-origin-resource-policy")).toBe("same-origin");
+    expect(response.headers.get("x-powered-by")).toBeNull();
+  });
+
   it.each(["staging", "production"] as const)(
     "S-09: serves no API documentation in %s",
     async (appEnv) => {

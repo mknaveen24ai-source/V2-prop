@@ -48,7 +48,8 @@ try {
   const csp = `default-src 'self'; script-src 'self' ${hashes}; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'none'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'; form-action 'none'`;
   await writeFile(
     resolve(output, "_headers"),
-    `/*\n  Content-Security-Policy: ${csp}\n  Referrer-Policy: strict-origin-when-cross-origin\n  X-Content-Type-Options: nosniff\n  Permissions-Policy: camera=(), microphone=(), geolocation=()\n  X-Frame-Options: DENY\n`,
+    // S-04: same transport/browser hardening as the Caddy-served apps (deploy/Caddyfile).
+    `/*\n  Content-Security-Policy: ${csp}\n  Strict-Transport-Security: max-age=31536000; includeSubDomains; preload\n  Referrer-Policy: strict-origin-when-cross-origin\n  X-Content-Type-Options: nosniff\n  Permissions-Policy: accelerometer=(), camera=(), geolocation=(), gyroscope=(), magnetometer=(), microphone=(), payment=(), usb=(), interest-cohort=()\n  X-Frame-Options: DENY\n  Cross-Origin-Opener-Policy: same-origin\n`,
   );
   await rm(renderer, { recursive: true, force: true });
   const result = await verifyOutput(output, paths, origin);

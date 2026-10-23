@@ -5,18 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta name="theme-color" content="#060708" />
     <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
-    <script>
-      try {
-        const storedTheme = localStorage.getItem("propfirm-theme");
-        const initialTheme = storedTheme === "light" ? "light" : "dark";
-        document.documentElement.dataset.theme = initialTheme;
-        document
-          .querySelector('meta[name="theme-color"]')
-          ?.setAttribute("content", initialTheme === "light" ? "#f5f8f6" : "#060708");
-      } catch {
-        document.documentElement.dataset.theme = "dark";
-      }
-    </script>
+    <script src="/theme-init.js"></script>
     <meta
       name="description"
       content="Explore PIPZORA, a prop trading platform for structured trading challenges, clear rules, and risk visibility."

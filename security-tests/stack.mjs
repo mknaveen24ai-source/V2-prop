@@ -302,13 +302,21 @@ async function up() {
   );
 
   // The real deploy/Caddyfile; plain-http site addresses keep TLS out of a local run.
+  // SEC_REAL_SPA=true serves the built apps (pnpm build) instead of the fixture page, for the
+  // browser CSP check (browser-csp.mjs, S-04/FE-01).
+  const realSpa = process.env.SEC_REAL_SPA === "true";
+  const spaMounts = realSpa
+    ? ["web", "admin", "support"].flatMap((app) => [
+        "-v",
+        `${resolve(root, `apps/${app}/dist`)}:/srv/${app}:ro`,
+      ])
+    : ["-v", `${resolve(here, "fixtures/spa")}:/srv/spa:ro`];
   container(CADDY.name, [
     "--network",
     "host",
     "-v",
     `${resolve(root, "deploy/Caddyfile")}:/etc/caddy/Caddyfile:ro`,
-    "-v",
-    `${resolve(here, "fixtures/spa")}:/srv/spa:ro`,
+    ...spaMounts,
     "-e",
     `TRADER_HOST=${origins.trader}`,
     "-e",
@@ -320,11 +328,11 @@ async function up() {
     "-e",
     `ENGINE_UPSTREAM=127.0.0.1:${PORTS.engine}`,
     "-e",
-    "TRADER_DIST=/srv/spa",
+    `TRADER_DIST=${realSpa ? "/srv/web" : "/srv/spa"}`,
     "-e",
-    "ADMIN_DIST=/srv/spa",
+    `ADMIN_DIST=${realSpa ? "/srv/admin" : "/srv/spa"}`,
     "-e",
-    "SUPPORT_DIST=/srv/spa",
+    `SUPPORT_DIST=${realSpa ? "/srv/support" : "/srv/spa"}`,
     "caddy:2-alpine",
   ]);
 

@@ -16,7 +16,8 @@ import {
 } from "./test-utils/index.js";
 
 const folder = fileURLToPath(new URL("./migrations", import.meta.url));
-describe("BR003 unlimited evaluation forward upgrade", () => {
+// Most tests create a disposable database and replay the full migration chain.
+describe("BR003 unlimited evaluation forward upgrade", { timeout: 30000 }, () => {
   let temporary: string, database: IsolatedTestDatabase;
   beforeAll(async () => {
     temporary = await mkdtemp(join(tmpdir(), "br003-upgrade-"));

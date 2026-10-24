@@ -1,6 +1,7 @@
 import { Body, Controller, Get, Inject, Param, Post, Query, Req } from "@nestjs/common";
 import { loadApiConfig } from "@propfirm/config/server";
 import { z } from "zod";
+import { AdminAudit } from "../../../platform/audit/index.js";
 import { ZodValidationPipe } from "../../../platform/http/zod-validation.pipe.js";
 import { AUTH_COOKIES } from "../../../platform/security/auth-surface.js";
 import { assertCsrf } from "../../../platform/security/origin-csrf.js";
@@ -95,6 +96,7 @@ export class AdminPaymentApiController {
   }
 
   @Post(":paymentId/reconcile")
+  @AdminAudit({ action: "PAYMENT_RECONCILE", targetType: "PAYMENT", targetParam: "paymentId" })
   async reconcile(
     @Param("paymentId", new ZodValidationPipe(z.string().uuid())) paymentId: string,
     @Req() request: HttpRequest,
@@ -105,6 +107,11 @@ export class AdminPaymentApiController {
   }
 
   @Post(":paymentId/manual-review")
+  @AdminAudit({
+    action: "PAYMENT_KEEP_IN_MANUAL_REVIEW",
+    targetType: "PAYMENT",
+    targetParam: "paymentId",
+  })
   async manualReview(
     @Param("paymentId", new ZodValidationPipe(z.string().uuid())) paymentId: string,
     @Body(new ZodValidationPipe(adminPaymentReasonSchema)) input: AdminPaymentReasonRequest,
@@ -124,6 +131,11 @@ export class AdminPaymentApiController {
   }
 
   @Post(":paymentId/retry-fulfillment")
+  @AdminAudit({
+    action: "PAYMENT_RETRY_FULFILLMENT",
+    targetType: "PAYMENT",
+    targetParam: "paymentId",
+  })
   async retryFulfillment(
     @Param("paymentId", new ZodValidationPipe(z.string().uuid())) paymentId: string,
     @Req() request: HttpRequest,
@@ -134,6 +146,11 @@ export class AdminPaymentApiController {
   }
 
   @Post(":paymentId/manual-inventory-fulfill")
+  @AdminAudit({
+    action: "PAYMENT_MANUAL_INVENTORY_FULFILL",
+    targetType: "PAYMENT",
+    targetParam: "paymentId",
+  })
   async fulfillManualInventoryReview(
     @Param("paymentId", new ZodValidationPipe(z.string().uuid())) paymentId: string,
     @Body(new ZodValidationPipe(manualInventoryFulfillmentSchema))

@@ -1,3 +1,4 @@
+import { AdminAudit, AdminAuditExempt } from "../../platform/audit/index.js";
 import { postgresUuidSchema } from "../commerce/presentation/postgres-uuid.schema.js";
 import { WeeklyBillingCalendar } from "@propfirm/shared/time";
 import { randomBytes } from "node:crypto";
@@ -87,6 +88,9 @@ export class AdminCouponController {
     return { data: await this.coupons.list(input) };
   }
   @Post("estimate")
+  @AdminAuditExempt(
+    "Read-only coupon price estimate carried as POST for the coupon body; it writes nothing.",
+  )
   async estimate(
     @Body(new ZodValidationPipe(couponEstimateSchema)) input: z.infer<typeof couponEstimateSchema>,
     @Req() req: BrowserRequest,
@@ -144,6 +148,7 @@ export class AdminCouponController {
     return { data: await this.coupons.history(id, "redemptions", page) };
   }
   @Post()
+  @AdminAudit({ action: "COUPON_CREATE", targetType: "COUPON" })
   create(
     @Body(new ZodValidationPipe(couponWriteSchema)) input: CouponWrite,
     @Headers("x-admin-reauth-proof") proof: string | undefined,
@@ -152,6 +157,7 @@ export class AdminCouponController {
     return this.save(req, input, proof);
   }
   @Patch(":id")
+  @AdminAudit({ action: "COUPON_UPDATE", targetType: "COUPON", targetParam: "id" })
   edit(
     @Param("id", uuid) id: string,
     @Body(new ZodValidationPipe(couponWriteSchema)) input: CouponWrite,
@@ -198,6 +204,7 @@ export class AdminCouponController {
     return this.save(req, write, proof, kind === "duplicate" ? undefined : id);
   }
   @Post(":id/activate")
+  @AdminAudit({ action: "COUPON_ACTIVATE", targetType: "COUPON", targetParam: "id" })
   activate(
     @Param("id", uuid) id: string,
     @Body(new ZodValidationPipe(action)) input: z.infer<typeof action>,
@@ -207,6 +214,7 @@ export class AdminCouponController {
     return this.change(id, input, req, proof, "activate");
   }
   @Post(":id/deactivate")
+  @AdminAudit({ action: "COUPON_DEACTIVATE", targetType: "COUPON", targetParam: "id" })
   deactivate(
     @Param("id", uuid) id: string,
     @Body(new ZodValidationPipe(action)) input: z.infer<typeof action>,
@@ -216,6 +224,7 @@ export class AdminCouponController {
     return this.change(id, input, req, proof, "deactivate");
   }
   @Post(":id/duplicate")
+  @AdminAudit({ action: "COUPON_DUPLICATE", targetType: "COUPON", targetParam: "id" })
   duplicate(
     @Param("id", uuid) id: string,
     @Body(new ZodValidationPipe(action)) input: z.infer<typeof action>,

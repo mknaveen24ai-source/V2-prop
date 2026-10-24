@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import type { WorkerConfig } from "@propfirm/config/server";
 import { withTransaction, type DatabaseClient, type QueryResultRow } from "@propfirm/database";
+import { InFlightTracker } from "./in-flight.js";
 import {
   decryptAuthEmail,
   sendAuthEmail,
@@ -26,6 +27,8 @@ interface QueuedEmailRow extends QueryResultRow {
 export class AuthEmailWorker {
   #timer: ReturnType<typeof setInterval> | undefined;
   #running = false;
+  #stopping = false;
+  readonly #inFlight = new InFlightTracker();
   readonly #instanceId = randomUUID();
 
   constructor(
@@ -37,23 +40,31 @@ export class AuthEmailWorker {
 
   start(): void {
     if (this.#timer !== undefined) return;
+    this.#stopping = false;
     this.#timer = setInterval(() => {
       void this.runOnce(new Date()).catch(() => console.error("AUTH_EMAIL_WORKER_FAILED"));
     }, this.intervalMilliseconds);
     void this.runOnce(new Date()).catch(() => console.error("AUTH_EMAIL_WORKER_FAILED"));
   }
 
-  stop(): void {
+  /** R-03: stops scheduling, claims no further row, and resolves once the running job is done. */
+  async stop(): Promise<void> {
+    this.#stopping = true;
     if (this.#timer !== undefined) clearInterval(this.#timer);
     this.#timer = undefined;
+    await this.#inFlight.drain();
   }
 
-  async runOnce(now: Date, limit = 25): Promise<number> {
+  runOnce(now: Date, limit = 25): Promise<number> {
+    return this.#inFlight.track(this.#runOnce(now, limit));
+  }
+
+  async #runOnce(now: Date, limit: number): Promise<number> {
     if (this.#running || this.config.provider === "disabled") return 0;
     this.#running = true;
     let handled = 0;
     try {
-      for (; handled < limit; handled += 1) {
+      for (; handled < limit && !this.#stopping; handled += 1) {
         const row = await this.claim(now);
         if (row === undefined) break;
         await this.process(row, now);

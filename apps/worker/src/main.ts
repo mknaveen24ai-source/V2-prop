@@ -1,6 +1,21 @@
+// R-02: first import, so the crash handlers exist before configuration or any other module loads.
+import "./crash-handlers.js";
 import { FridaySessionWorker } from "./friday-session-worker.js";
 import { loadWorkerConfig } from "@propfirm/config/server";
-import { OperationalReporter, createDatabaseClient } from "@propfirm/database";
+import {
+  OperationalReporter,
+  createDatabaseClient,
+  databaseOperationalMetrics,
+  recordWorkerHeartbeat,
+} from "@propfirm/database";
+import {
+  configureCrashFlushTimeout,
+  createMetricsRegistry,
+  flushErrorReports,
+  initErrorReporting,
+  registerPoolMetrics,
+  startInternalListener,
+} from "@propfirm/shared/observability/node";
 import { HttpCompetitionRewardApiClient } from "./competition-reward-api.client.js";
 import { CompetitionWorker } from "./competition-worker.js";
 import { FundedInactivityWorker } from "./funded-inactivity.js";
@@ -8,13 +23,43 @@ import { AuthEmailWorker } from "./auth-email-worker.js";
 import { PaymentReconciliationWorker } from "./payment-reconciliation-worker.js";
 import { ChallengeCompletionWorker } from "./challenge-completion-worker.js";
 import { HttpChallengeCompletionApiClient } from "./challenge-completion-api.client.js";
+import {
+  WORKER_HEARTBEAT_NAME,
+  createWorkerHealthRoute,
+  postgresHeartbeatAgeReader,
+} from "./health.js";
+import { shutdownWorker } from "./shutdown.js";
 
 const config = loadWorkerConfig();
+configureCrashFlushTimeout(config.observability.crashFlushTimeoutMilliseconds);
+// O-01: error tracking is off (no SDK load, no network) unless SENTRY_DSN is set.
+await initErrorReporting({
+  dsn: config.observability.sentryDsn ?? undefined,
+  release: config.observability.release,
+  environment: config.observability.environment,
+  service: "worker",
+});
 const database = createDatabaseClient({
   databaseUrl: config.database.url,
   pool: { max: config.database.poolMax },
 });
+// R-05: /health reads the heartbeat through its own one-connection pool with short timeouts, so
+// a probe never queues behind (or starves) the jobs on the working pool.
+const healthDatabase = createDatabaseClient({
+  databaseUrl: config.database.url,
+  pool: {
+    max: 1,
+    connectionTimeoutMillis: 1_000,
+    idleTimeoutMillis: 10_000,
+    statement_timeout: 1_500,
+    query_timeout: 1_500,
+    application_name: "pipzora-worker-health",
+  },
+});
 const operationalReporter = new OperationalReporter(database, "worker");
+// The first heartbeat is written now rather than after the reporter's first 15 s interval, so
+// /health is healthy as soon as the listener is up.
+await recordWorkerHeartbeat(database, WORKER_HEARTBEAT_NAME, "PROCESSING");
 operationalReporter.start();
 // MANUAL-NEWS-001: calendar publication belongs exclusively to Admin.
 const fundedInactivity = new FundedInactivityWorker(database);
@@ -51,16 +96,51 @@ const fridaySessions = new FridaySessionWorker(database);
 fridaySessions.start();
 const keepAlive = setInterval(() => undefined, 60_000);
 
+// Internal-only listener for the container health check and Prometheus: published nowhere,
+// proxied by nothing (compose keeps it on the internal network).
+const registry = createMetricsRegistry("worker");
+registerPoolMetrics(registry, {
+  main: () => databaseOperationalMetrics(database.pool).pool,
+  health: () => databaseOperationalMetrics(healthDatabase.pool).pool,
+});
+const internalListener = await startInternalListener({
+  registry,
+  port: config.health.port,
+  routes: {
+    "/health": createWorkerHealthRoute({
+      readHeartbeatAgeSeconds: postgresHeartbeatAgeReader(healthDatabase),
+      maxHeartbeatAgeSeconds: config.health.heartbeatMaxAgeSeconds,
+    }),
+  },
+});
+
+let shutdownPromise: Promise<void> | undefined;
+
+/** R-03: stop scheduling, let running jobs finish (bounded), close the pools, exit. */
 function shutdown(): void {
-  fundedInactivity.stop();
-  competitions.stop();
-  authEmail.stop();
-  paymentReconciliation.stop();
-  challengeCompletion.stop();
-  clearInterval(keepAlive);
-  void Promise.all([fridaySessions.stop(), operationalReporter.stop()]).finally(() =>
-    database.close(),
-  );
+  shutdownPromise ??= shutdownWorker({
+    workers: [
+      { name: "funded-inactivity", stop: () => fundedInactivity.stop() },
+      { name: "competitions", stop: () => competitions.stop() },
+      { name: "auth-email", stop: () => authEmail.stop() },
+      { name: "payment-reconciliation", stop: () => paymentReconciliation.stop() },
+      { name: "challenge-completion", stop: () => challengeCompletion.stop() },
+      { name: "friday-sessions", stop: () => fridaySessions.stop() },
+      { name: "operational-reporter", stop: () => operationalReporter.stop() },
+    ],
+    timeoutMilliseconds: config.shutdownTimeoutMilliseconds,
+    closeResources: async () => {
+      clearInterval(keepAlive);
+      await internalListener.close();
+      await Promise.all([database.close(), healthDatabase.close()]);
+      await flushErrorReports(config.observability.crashFlushTimeoutMilliseconds);
+    },
+  }).then((clean) => {
+    process.exitCode = clean ? 0 : 1;
+    // Everything is closed; if a stray handle still keeps the loop alive, do not wait for the
+    // supervisor's SIGKILL.
+    setTimeout(() => process.exit(process.exitCode ?? 1), 3_000).unref();
+  });
 }
 
 process.once("SIGINT", shutdown);

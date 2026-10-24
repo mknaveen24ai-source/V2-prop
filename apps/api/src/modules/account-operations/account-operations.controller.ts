@@ -1,6 +1,7 @@
 import { Body, Controller, Get, Inject, Param, Post, Query, Req } from "@nestjs/common";
 import { loadApiConfig } from "@propfirm/config/server";
 import { z } from "zod";
+import { AdminAudit } from "../../platform/audit/index.js";
 import { ZodValidationPipe } from "../../platform/http/zod-validation.pipe.js";
 import { AUTH_COOKIES } from "../../platform/security/auth-surface.js";
 import { assertCsrf } from "../../platform/security/origin-csrf.js";
@@ -76,6 +77,7 @@ export class AccountOperationsController {
   }
 
   @Post(":id/lock")
+  @AdminAudit({ action: "ACCOUNT_LOCK", targetType: "TRADING_ACCOUNT", targetParam: "id" })
   async lock(
     @Param("id", new ZodValidationPipe(z.string().uuid())) id: string,
     @Body(new ZodValidationPipe(accountStatusMutationSchema)) input: AccountStatusMutationInput,
@@ -85,6 +87,7 @@ export class AccountOperationsController {
   }
 
   @Post(":id/unlock")
+  @AdminAudit({ action: "ACCOUNT_UNLOCK", targetType: "TRADING_ACCOUNT", targetParam: "id" })
   async unlock(
     @Param("id", new ZodValidationPipe(z.string().uuid())) id: string,
     @Body(new ZodValidationPipe(accountStatusMutationSchema)) input: AccountStatusMutationInput,
@@ -114,6 +117,11 @@ export class AccountOperationsController {
   }
 
   @Post(":id/deletion-preview")
+  @AdminAudit({
+    action: "ACCOUNT_DELETION_PREVIEW",
+    targetType: "TRADING_ACCOUNT",
+    targetParam: "id",
+  })
   async deletionPreview(
     @Param("id", new ZodValidationPipe(z.string().uuid())) id: string,
     @Body(new ZodValidationPipe(accountDeletionPreviewSchema)) input: AccountDeletionPreviewInput,

@@ -20,9 +20,23 @@ import {
 import type { AppEnvironment, LogLevel, NodeEnvironment } from "./environment.js";
 import type { RawEnvironment } from "./raw-environment.js";
 
+/** O-01: `https://<public key>@<host>/<project>`. Blank means error tracking is off. */
+const SENTRY_DSN_PATTERN = /^https?:\/\/[^\s/@]+@[^\s/]+\/[A-Za-z0-9_.-]+$/;
+
 const infrastructureEnvironmentSchema = baseEnvironmentSchema.extend({
   DATABASE_URL: urlSchema,
   REDIS_URL: urlSchema,
+  SENTRY_DSN: z
+    .string()
+    .trim()
+    .optional()
+    .transform((value) => (value === "" ? undefined : value))
+    .refine(
+      (value) => value === undefined || SENTRY_DSN_PATTERN.test(value),
+      "Must be a Sentry DSN, https://<key>@<host>/<project>",
+    ),
+  SENTRY_RELEASE: z.string().trim().min(1).max(200).optional(),
+  CRASH_FLUSH_TIMEOUT_MS: z.coerce.number().int().min(100).max(10_000).default(2_000),
 });
 
 const positiveSeconds = z.coerce.number().int().positive();
@@ -99,6 +113,24 @@ function requireDeploymentEntropy(
       code: "custom",
       path: [field],
       message: "Deployment keys need 256 bits of entropy (generate with openssl rand -base64 32)",
+    });
+  }
+}
+
+/** O-01: events leave the VPS, so outside local/test the DSN must be HTTPS. */
+function requireSecureErrorTracking(
+  context: z.RefinementCtx,
+  value: Readonly<{ APP_ENV: AppEnvironment; SENTRY_DSN?: string | undefined }>,
+): void {
+  if (
+    value.SENTRY_DSN !== undefined &&
+    !allowsLocalSecrets(value.APP_ENV) &&
+    !value.SENTRY_DSN.startsWith("https://")
+  ) {
+    context.addIssue({
+      code: "custom",
+      path: ["SENTRY_DSN"],
+      message: "Staging and production error tracking must use an HTTPS DSN",
     });
   }
 }
@@ -206,6 +238,7 @@ const apiEnvironmentSchema = infrastructureEnvironmentSchema
     API_DATABASE_POOL_MAX: z.coerce.number().int().min(1).max(64).default(10),
     PORT: portSchema.optional(),
     API_PORT: portSchema.default(LOCAL_PORTS.api),
+    API_METRICS_PORT: portSchema.default(LOCAL_PORTS.apiMetrics),
     CORS_ALLOWED_ORIGINS: z
       .string()
       .default("http://localhost:3000,http://localhost:3001,http://localhost:3002"),
@@ -639,6 +672,14 @@ const apiEnvironmentSchema = infrastructureEnvironmentSchema
         message: "KYC private storage needs an explicit absolute path outside local and test",
       });
     }
+    requireSecureErrorTracking(context, value);
+    if ((value.PORT ?? value.API_PORT) === value.API_METRICS_PORT) {
+      context.addIssue({
+        code: "custom",
+        path: ["API_METRICS_PORT"],
+        message: "The internal metrics listener needs its own port, distinct from the API port",
+      });
+    }
     requireDeploymentEntropy(context, value.APP_ENV, [
       ["TRADER_JWT_SECRET", value.TRADER_JWT_SECRET, traderKey],
       ["ADMIN_JWT_SECRET", value.ADMIN_JWT_SECRET, adminKey],
@@ -653,6 +694,7 @@ const engineEnvironmentSchema = infrastructureEnvironmentSchema
     ENGINE_DATABASE_POOL_MAX: z.coerce.number().int().min(3).max(64).default(8),
     PORT: portSchema.optional(),
     ENGINE_PORT: portSchema.default(LOCAL_PORTS.engine),
+    ENGINE_METRICS_PORT: portSchema.default(LOCAL_PORTS.engineMetrics),
     ENGINE_INSTANCE_ID: z.string().trim().min(1).default("engine-local"),
     UTC_RISK_RECOVERY_CONCURRENCY: z.coerce.number().int().min(1).max(32).default(4),
     ENGINE_OWNERSHIP_MODE: z.literal("SINGLE").default("SINGLE"),
@@ -814,6 +856,14 @@ const engineEnvironmentSchema = infrastructureEnvironmentSchema
         message: "Initial retry delay cannot exceed the maximum retry delay",
       });
     }
+    requireSecureErrorTracking(context, value);
+    if ((value.PORT ?? value.ENGINE_PORT) === value.ENGINE_METRICS_PORT) {
+      context.addIssue({
+        code: "custom",
+        path: ["ENGINE_METRICS_PORT"],
+        message: "The internal metrics listener needs its own port, distinct from the Engine port",
+      });
+    }
     requireDeploymentEntropy(context, value.APP_ENV, [
       ["TRADER_JWT_SECRET", value.TRADER_JWT_SECRET, traderKey],
       ["INTERNAL_SERVICE_AUTH_SECRET", value.INTERNAL_SERVICE_AUTH_SECRET, internalServiceKey],
@@ -823,6 +873,12 @@ const engineEnvironmentSchema = infrastructureEnvironmentSchema
 const workerEnvironmentSchema = infrastructureEnvironmentSchema
   .extend({
     WORKER_DATABASE_POOL_MAX: z.coerce.number().int().min(1).max(64).default(2),
+    WORKER_HEALTH_PORT: portSchema.default(LOCAL_PORTS.workerHealth),
+    // R-03: how long a stopping Worker waits for in-flight jobs. Keep it below the compose
+    // stop_grace_period (30 s) so the Worker closes its pool itself instead of being killed.
+    WORKER_SHUTDOWN_TIMEOUT_MS: z.coerce.number().int().min(1_000).max(120_000).default(20_000),
+    // R-05: /health reports unhealthy when the WORKER_PROCESS heartbeat is older than this.
+    WORKER_HEARTBEAT_MAX_AGE_SECONDS: z.coerce.number().int().min(30).max(3_600).default(60),
     API_INTERNAL_URL: urlSchema.default(localApiInternalUrl),
     INTERNAL_SERVICE_AUTH_SECRET: z.string().default(localInternalServiceSecret),
     INTERNAL_REQUEST_TIMEOUT_MS: positiveMilliseconds.max(10_000).default(2_000),
@@ -859,6 +915,7 @@ const workerEnvironmentSchema = infrastructureEnvironmentSchema
           "Internal service authentication (outside local/test) and production routing must be explicit",
       });
     }
+    requireSecureErrorTracking(context, value);
     requireDeploymentEntropy(context, value.APP_ENV, [
       ["INTERNAL_SERVICE_AUTH_SECRET", value.INTERNAL_SERVICE_AUTH_SECRET, internalServiceKey],
     ]);
@@ -913,6 +970,13 @@ export interface RuntimeConfig {
 export interface InfrastructureConfig {
   readonly database: Readonly<{ url: string; poolMax: number }>;
   readonly redis: Readonly<{ url: string }>;
+  /** O-01 / R-02: error tracking (off when `sentryDsn` is null) and the crash-flush bound. */
+  readonly observability: Readonly<{
+    sentryDsn: string | null;
+    release: string;
+    environment: AppEnvironment;
+    crashFlushTimeoutMilliseconds: number;
+  }>;
 }
 
 export interface DataKeyring {
@@ -923,6 +987,8 @@ export interface DataKeyring {
 export interface ApiConfig extends RuntimeConfig, InfrastructureConfig {
   readonly serviceName: "api";
   readonly port: number;
+  /** O-01: internal-only Prometheus listener (never published, never proxied by the edge). */
+  readonly metricsPort: number;
   readonly trustedProxyHops: number;
   readonly brokerTimeZone: string;
   readonly corsAllowedOrigins: readonly string[];
@@ -1013,6 +1079,8 @@ export interface ApiConfig extends RuntimeConfig, InfrastructureConfig {
 export interface EngineConfig extends RuntimeConfig, InfrastructureConfig {
   readonly serviceName: "engine";
   readonly port: number;
+  /** O-01: internal-only Prometheus listener (never published, never proxied by the edge). */
+  readonly metricsPort: number;
   readonly instanceId: string;
   readonly ownershipMode: "SINGLE";
   readonly utcRiskRecoveryConcurrency: number;
@@ -1063,6 +1131,10 @@ export interface EngineConfig extends RuntimeConfig, InfrastructureConfig {
 
 export interface WorkerConfig extends RuntimeConfig, InfrastructureConfig {
   readonly serviceName: "worker";
+  /** R-05: internal-only listener for `/health` and `/metrics`. */
+  readonly health: Readonly<{ port: number; heartbeatMaxAgeSeconds: number }>;
+  /** R-03: bound on waiting for in-flight jobs when the Worker stops. */
+  readonly shutdownTimeoutMilliseconds: number;
   readonly authEmail: ApiConfig["authEmail"];
   readonly internal: Readonly<{
     apiBaseUrl: string;
@@ -1083,6 +1155,12 @@ function infrastructureConfig(
     logLevel: parsed.LOG_LEVEL,
     database: Object.freeze({ url: parsed.DATABASE_URL, poolMax }),
     redis: Object.freeze({ url: parsed.REDIS_URL }),
+    observability: Object.freeze({
+      sentryDsn: parsed.SENTRY_DSN ?? null,
+      release: parsed.SENTRY_RELEASE ?? parsed.APP_VERSION,
+      environment: parsed.APP_ENV,
+      crashFlushTimeoutMilliseconds: parsed.CRASH_FLUSH_TIMEOUT_MS,
+    }),
   } as const;
 }
 
@@ -1102,6 +1180,7 @@ export function loadApiConfig(environment?: RawEnvironment): ApiConfig {
     ...infrastructureConfig(parsed, parsed.API_DATABASE_POOL_MAX),
     serviceName: "api",
     port: parsed.PORT ?? parsed.API_PORT,
+    metricsPort: parsed.API_METRICS_PORT,
     trustedProxyHops: parsed.TRUSTED_PROXY_HOPS ?? 0,
     brokerTimeZone: parsed.BROKER_TIME_ZONE ?? "UTC",
     corsAllowedOrigins: Object.freeze(
@@ -1252,6 +1331,7 @@ export function loadEngineConfig(environment?: RawEnvironment): EngineConfig {
     ...infrastructureConfig(parsed, parsed.ENGINE_DATABASE_POOL_MAX),
     serviceName: "engine",
     port: parsed.PORT ?? parsed.ENGINE_PORT,
+    metricsPort: parsed.ENGINE_METRICS_PORT,
     instanceId: parsed.ENGINE_INSTANCE_ID,
     ownershipMode: parsed.ENGINE_OWNERSHIP_MODE,
     utcRiskRecoveryConcurrency: parsed.UTC_RISK_RECOVERY_CONCURRENCY,
@@ -1321,6 +1401,11 @@ export function loadWorkerConfig(environment?: RawEnvironment): WorkerConfig {
   return Object.freeze({
     ...infrastructureConfig(parsed, parsed.WORKER_DATABASE_POOL_MAX),
     serviceName: "worker",
+    health: Object.freeze({
+      port: parsed.WORKER_HEALTH_PORT,
+      heartbeatMaxAgeSeconds: parsed.WORKER_HEARTBEAT_MAX_AGE_SECONDS,
+    }),
+    shutdownTimeoutMilliseconds: parsed.WORKER_SHUTDOWN_TIMEOUT_MS,
     authEmail: Object.freeze({
       provider: parsed.AUTH_EMAIL_PROVIDER,
       from: parsed.AUTH_EMAIL_FROM ?? null,

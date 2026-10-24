@@ -1,6 +1,10 @@
 import { Inject, Injectable } from "@nestjs/common";
 import { decimalFromString, decimalToString } from "@propfirm/shared/decimal";
 import type { QueryResultRow } from "@propfirm/database";
+import {
+  currentAdminAudit,
+  acknowledgeExternalAdminAuditEvent,
+} from "../../platform/audit/index.js";
 import { RuntimeClients } from "../../platform/infrastructure/runtime-clients.js";
 import { EngineTradingClient } from "../trading/infrastructure/engine-trading.client.js";
 import type { AdminActionContext } from "./admin-governance.service.js";
@@ -89,7 +93,8 @@ export class AdminBalanceService {
       idempotencyKey: string;
     },
   ) {
-    return this.engine.forceSetBalance({
+    const origin = currentAdminAudit();
+    const result = await this.engine.forceSetBalance({
       accountId,
       adminId: context.actorId,
       adminSessionId: context.sessionId,
@@ -101,6 +106,12 @@ export class AdminBalanceService {
       requestId: context.requestId,
       idempotencyKey: input.idempotencyKey,
       ...(input.reference === undefined ? {} : { reference: input.reference }),
+      ...(origin?.ip == null ? {} : { auditIp: origin.ip }),
+      ...(origin?.userAgent == null ? {} : { auditUserAgent: origin.userAgent }),
     });
+    // O-02: the Engine wrote the admin audit event inside the balance transaction (or it already
+    // exists for a replay); the request's audit context is satisfied.
+    acknowledgeExternalAdminAuditEvent();
+    return result;
   }
 }

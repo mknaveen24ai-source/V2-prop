@@ -12,6 +12,7 @@ import {
 } from "@propfirm/database/test-utils";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { decimalFromString } from "@propfirm/shared/decimal";
+import { runWithAdminAudit } from "../../../platform/audit/index.js";
 import { DrizzleUniversalFundedService } from "../../funded/infrastructure/index.js";
 import { DrizzleUniversalPayoutService } from "./drizzle-universal-payout-service.js";
 
@@ -210,6 +211,95 @@ describe("Day 55 Universal Funded payout persistence", () => {
       at,
     });
   }
+
+  it("O-02: review, approval, processing and payment each write one admin audit row in their transaction", async () => {
+    const payout = await request("audit-trail-payout");
+    const asAdmin = <Result>(adminId: string, requestId: string, run: () => Promise<Result>) =>
+      runWithAdminAudit(
+        {
+          handler: "AdminPayoutApiController.test",
+          surface: "ADMIN",
+          action: "PAYOUT_TEST",
+          targetType: "PAYOUT",
+          routeTargetId: payout.id,
+          ip: "203.0.113.20",
+          userAgent: "payout-audit-test",
+          requestId,
+          actor: { id: adminId, role: "SUPER_ADMIN" },
+          recorded: 0,
+        },
+        run,
+      );
+    let current = await asAdmin(dutyAdmin("START_REVIEW"), "req-review", () =>
+      payouts.transition({
+        payoutId: payout.id,
+        expectedVersion: BigInt(payout.version),
+        adminId: dutyAdmin("START_REVIEW"),
+        action: "START_REVIEW",
+        reason: "Evidence review started",
+        at: FIRST_REQUEST_AT,
+      }),
+    );
+    current = await asAdmin(dutyAdmin("APPROVE"), "req-approve", () =>
+      payouts.transition({
+        payoutId: payout.id,
+        expectedVersion: BigInt(current.version),
+        adminId: dutyAdmin("APPROVE"),
+        action: "APPROVE",
+        reason: "Evidence verified",
+        at: FIRST_REQUEST_AT,
+      }),
+    );
+    current = await payouts.transition({
+      payoutId: payout.id,
+      expectedVersion: BigInt(current.version),
+      adminId: dutyAdmin("MARK_PROCESSING"),
+      action: "MARK_PROCESSING",
+      reason: "Provider transfer accepted",
+      at: FIRST_REQUEST_AT,
+    });
+    await asAdmin(PAYER_ID, "req-paid", () =>
+      payouts.markPaid({
+        payoutId: payout.id,
+        expectedVersion: BigInt(current.version),
+        adminId: PAYER_ID,
+        provider: "TEST_PROVIDER",
+        providerReference: `provider-${payout.id}`,
+        providerIdempotencyKey: `provider-key-${payout.id}`,
+        assetQuantity: "100.00000000",
+        at: FIRST_REQUEST_AT,
+      }),
+    );
+    const rows = await database.client.query<{
+      request_id: string;
+      actor_id: string;
+      before: Record<string, unknown>;
+      after: Record<string, unknown>;
+      target_id: string;
+      ip: string;
+    }>(
+      `SELECT request_id,actor_id,before,after,target_id,host(ip) AS ip
+         FROM admin_audit_events WHERE target_id=$1 ORDER BY occurred_at,id`,
+      [payout.id],
+    );
+    expect(rows.rows.map((row) => row.request_id)).toEqual([
+      "req-review",
+      "req-approve",
+      "req-paid",
+    ]);
+    expect(rows.rows.map((row) => row.actor_id)).toEqual([ADMIN_ID, APPROVER_ID, PAYER_ID]);
+    expect(rows.rows[0]).toMatchObject({
+      target_id: payout.id,
+      ip: "203.0.113.20",
+      before: { status: "REQUESTED" },
+      after: { status: "UNDER_REVIEW", action: "START_REVIEW" },
+    });
+    expect(rows.rows[1]?.after).toMatchObject({ status: "APPROVED", reason: "Evidence verified" });
+    expect(rows.rows[2]).toMatchObject({
+      before: { status: "PROCESSING" },
+      after: { status: "PAID", provider: "TEST_PROVIDER", assetQuantity: "100.00000000" },
+    });
+  });
 
   it("coalesces duplicate creation and advances the paid tier exactly once", async () => {
     const [first, replay] = await Promise.all([
@@ -584,6 +674,8 @@ describe("Day 55 Universal Funded payout persistence", () => {
         reason: "Financial proof",
         requestId: "fixture",
         idempotencyKey: randomUUID(),
+        auditIp: "203.0.113.40",
+        auditUserAgent: "force-balance-audit-test",
       };
     }
     const firstCommand = await command("5200.00000000", "5300.00000000");
@@ -645,6 +737,77 @@ describe("Day 55 Universal Funded payout persistence", () => {
       adjustments: 2,
       outbox: 2,
     });
+    // O-02: exactly one admin audit row per applied adjustment, written in the balance
+    // transaction. The replay and the three refused commands above added none.
+    const auditRows = async () =>
+      (
+        await database.client.query<{
+          actor_id: string;
+          actor_role: string;
+          action: string;
+          target_type: string;
+          target_id: string;
+          before: Record<string, unknown>;
+          after: Record<string, unknown>;
+          ip: string;
+          user_agent: string;
+          request_id: string;
+          recorded_in_transaction: boolean;
+        }>(
+          `SELECT actor_id,actor_role,action,target_type,target_id,before,after,host(ip) AS ip,
+                  user_agent,request_id,recorded_in_transaction
+             FROM admin_audit_events WHERE target_id=$1 ORDER BY occurred_at,id`,
+          [tradingAccountId],
+        )
+      ).rows;
+    const audited = await auditRows();
+    expect(audited).toHaveLength(2);
+    expect(audited[0]).toMatchObject({
+      actor_id: ADMIN_ID,
+      actor_role: "SUPER_ADMIN",
+      action: "FORCE_SET_BALANCE",
+      target_type: "TRADING_ACCOUNT",
+      target_id: tradingAccountId,
+      ip: "203.0.113.40",
+      user_agent: "force-balance-audit-test",
+      request_id: "fixture",
+      recorded_in_transaction: true,
+      before: { balance: "5300.00000000" },
+      after: { balance: "5200", delta: "-100", reason: "Financial proof" },
+    });
+    expect(audited[1]?.before).toEqual({ balance: "5200.00000000" });
+    // A failure after the audit insert rolls the audit row back with the adjustment.
+    await database.client.query(
+      `CREATE FUNCTION public.test_fail_adjustment_outbox() RETURNS trigger LANGUAGE plpgsql AS $$
+       BEGIN RAISE EXCEPTION 'FORCED_AFTER_AUDIT'; END $$`,
+      [],
+    );
+    await database.client.query(
+      `CREATE TRIGGER test_fail_adjustment_outbox BEFORE INSERT ON outbox_messages
+         FOR EACH ROW WHEN (NEW.event_type='AdminFundedBalanceAdjusted')
+         EXECUTE FUNCTION public.test_fail_adjustment_outbox()`,
+      [],
+    );
+    try {
+      await expect(
+        service.setBalance(await command("5000.00000000", "5100.00000000")),
+      ).rejects.toThrow("FORCED_AFTER_AUDIT");
+    } finally {
+      await database.client.query(
+        "DROP TRIGGER test_fail_adjustment_outbox ON outbox_messages",
+        [],
+      );
+      await database.client.query("DROP FUNCTION public.test_fail_adjustment_outbox()", []);
+    }
+    expect(await auditRows()).toHaveLength(2);
+    expect(
+      (
+        await database.client.query(
+          "SELECT balance::text AS balance,(SELECT count(*)::int FROM balance_adjustments) AS adjustments FROM trading_accounts WHERE id=$1",
+          [tradingAccountId],
+        )
+      ).rows[0],
+    ).toEqual({ balance: "5100.00000000", adjustments: 2 });
     expect(
       (
         await database.client.query(

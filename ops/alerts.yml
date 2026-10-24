@@ -1,0 +1,142 @@
+# O-01: Prometheus alert rules for the PIPZORA production stack (docker-compose.prod.yml, profile
+# `monitoring`). Metric names come from packages/shared/src/observability/metrics.ts (all services),
+# apps/engine/src/engine-metrics.ts and node-exporter. Every threshold is a starting value to tune
+# against real traffic; each alert has a promtool unit test in ops/alerts.test.yml
+# (`scripts/observability/check-rules.sh` runs `promtool check rules` and `promtool test rules`).
+#
+# No Alertmanager is bundled: firing alerts are visible in Prometheus and Grafana. Notification
+# routing (email, Telegram, ...) is a founder decision recorded in docs/08-infrastructure/monitoring.md.
+groups:
+  - name: pipzora-availability
+    rules:
+      - alert: TargetDown
+        expr: up{job=~"api|engine|worker|node"} == 0
+        for: 3m
+        labels:
+          severity: critical
+        annotations:
+          summary: "{{ $labels.job }} is not being scraped"
+          description: "Prometheus cannot reach {{ $labels.job }} ({{ $labels.instance }}) on its internal metrics port for 3 minutes. The service is down or its metrics listener is."
+
+      - alert: OperationalMetricsUnavailable
+        expr: min(pipzora_operational_snapshot_up) < 1
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Database-backed operational metrics cannot be read"
+          description: "The API's operational snapshot (outbox, payouts, heartbeats) failed or timed out for 5 minutes: the database is down or saturated, and the alerts that depend on it are blind."
+
+  - name: pipzora-api
+    rules:
+      - alert: Api5xxRateHigh
+        # More than 5% of API responses are 5xx over 5 minutes, with enough traffic to mean it.
+        expr: |
+          sum(rate(pipzora_http_request_duration_seconds_count{service="api",status=~"5.."}[5m]))
+            / sum(rate(pipzora_http_request_duration_seconds_count{service="api"}[5m])) > 0.05
+          and sum(rate(pipzora_http_request_duration_seconds_count{service="api"}[5m])) > 0.1
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: "API 5xx rate is {{ $value | humanizePercentage }}"
+          description: "More than 5% of API responses were 5xx for 5 minutes. Check Sentry and the API logs."
+
+      - alert: ApiLatencyP95High
+        # p95 over every route except KYC uploads (a 42 MB base64 body is slow by design).
+        expr: |
+          histogram_quantile(0.95, sum by (le) (rate(pipzora_http_request_duration_seconds_bucket{service="api",route!~".*/kyc/.*"}[5m]))) > 1
+          and sum(rate(pipzora_http_request_duration_seconds_count{service="api",route!~".*/kyc/.*"}[5m])) > 0.1
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "API p95 latency is {{ $value | humanizeDuration }}"
+          description: 'The 95th percentile of API request latency stayed above 1 s for 10 minutes. Check the DB pool (pipzora_db_pool_connections{state="waiting"}) and event-loop lag.'
+
+  - name: pipzora-operations
+    rules:
+      - alert: OutboxBacklogOld
+        expr: max(pipzora_outbox_oldest_pending_age_seconds) > 900
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Oldest due outbox message is {{ $value | humanizeDuration }} old"
+          description: "A message the Worker or Engine should have handled has been waiting over 15 minutes (emails, challenge completion, account lifecycle events). Check the Worker and Engine."
+
+      - alert: PaymentReconciliationFailures
+        expr: max(pipzora_payment_reconciliation_failures_24h) > 3
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $value }} failed payment reconciliations in 24 h"
+          description: "Payment reconciliation attempts against the provider keep failing. Check the provider status and the Worker logs."
+
+      - alert: EngineReconciliationIssues
+        expr: max(pipzora_engine_reconciliation_issues) > 0
+        for: 10m
+        labels:
+          severity: critical
+        annotations:
+          summary: "The Engine has {{ $value }} account(s) quarantined by a reconciliation issue"
+          description: "Trading on those accounts is blocked until the issue is resolved."
+
+      - alert: PayoutStuck
+        # The payout flow has no FAILED status: a payout that stays open too long is the failure.
+        expr: max by (status) (pipzora_payout_oldest_age_seconds{status=~"APPROVED|PROCESSING"}) > 86400
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: "A {{ $labels.status }} payout is {{ $value | humanizeDuration }} old"
+          description: "An approved or processing payout has been open for over 24 hours. Check payout processing and the provider."
+
+      - alert: EngineNotReady
+        expr: max(pipzora_engine_ready) < 1
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: "The trading Engine is not ready"
+          description: "The Engine is not the authoritative command service with recovery complete: traders cannot place orders and risk is not enforced live."
+
+      - alert: WorkerHeartbeatStale
+        expr: |
+          max(pipzora_worker_heartbeat_age_seconds{name="WORKER_PROCESS"}) > 120
+          or absent(pipzora_worker_heartbeat_age_seconds{name="WORKER_PROCESS"})
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: "The Worker heartbeat is missing or older than 2 minutes"
+          description: "The Worker writes its WORKER_PROCESS heartbeat every 15 seconds. It is stalled, down, or the database cannot be read."
+
+      - alert: BackupNotRun26h
+        # DATABASE_BACKUP is the worker_heartbeats row the backup job writes on each good backup.
+        # Absent means no backup has ever been recorded.
+        expr: |
+          (time() - max(pipzora_worker_heartbeat_last_success_timestamp_seconds{name="DATABASE_BACKUP"}) > 26 * 3600)
+          or absent(pipzora_worker_heartbeat_last_success_timestamp_seconds{name="DATABASE_BACKUP"})
+        for: 10m
+        labels:
+          severity: critical
+        annotations:
+          summary: "No successful database backup recorded in the last 26 hours"
+          description: "The DATABASE_BACKUP heartbeat has not completed in 26 hours (or was never written). Check the backup job."
+
+  - name: pipzora-host
+    rules:
+      - alert: DiskSpaceLow
+        expr: |
+          min by (instance, mountpoint) (
+            node_filesystem_avail_bytes{fstype!~"tmpfs|overlay|squashfs|ramfs|devtmpfs"}
+              / node_filesystem_size_bytes{fstype!~"tmpfs|overlay|squashfs|ramfs|devtmpfs"}
+          ) < 0.15
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $labels.mountpoint }} has {{ $value | humanizePercentage }} free"
+          description: "Less than 15% free on {{ $labels.mountpoint }}. Docker logs, Redis AOF and the KYC volume live on this host."

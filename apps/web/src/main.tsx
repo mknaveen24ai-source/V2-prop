@@ -5,7 +5,10 @@ import { ThemeProvider } from "@propfirm/ui/theme";
 import { TooltipProvider } from "@propfirm/ui/components/tooltip";
 import { App } from "./app/app";
 import { AppErrorBoundary } from "./components/app-error-boundary";
+import { initErrorTracking } from "./lib/error-tracking";
 import "./styles/app.css";
+
+initErrorTracking();
 
 const rootElement = document.getElementById("root");
 

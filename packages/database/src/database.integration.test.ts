@@ -53,6 +53,7 @@ describe("PostgreSQL database foundation", () => {
       "account_day_authorities",
       "account_events",
       "account_risk_holds",
+      "admin_audit_events",
       "admin_break_glass_sessions",
       "admin_credentials",
       "admin_governance_requests",
@@ -202,7 +203,7 @@ describe("PostgreSQL database foundation", () => {
       [],
     );
 
-    expect(appliedMigrations.rows[0]?.count).toBe("51");
+    expect(appliedMigrations.rows[0]?.count).toBe("52");
 
     const index = await testDatabase.client.query<{ indexdef: string }>(
       `SELECT indexdef

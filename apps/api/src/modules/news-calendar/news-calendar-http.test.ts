@@ -89,14 +89,14 @@ describe("MANUAL-NEWS-001 Admin HTTP security", () => {
       expect.objectContaining({ role: "ADMIN" }),
       "NEWS_CALENDAR_MANAGE",
     );
-    expect(service.save).toHaveBeenCalledWith(draft, actor);
+    expect(service.save).toHaveBeenCalledWith(draft, actor, expect.any(Function));
     expect((await post(`/${week}/publish`, publication)).status).toBe(201);
     expect(auth.consumeReauthProof).toHaveBeenCalledWith(
       "valid",
       expect.objectContaining({ subjectId: actor }),
       "NEWS_CALENDAR_PUBLISH",
     );
-    expect(service.publish).toHaveBeenCalledWith(week, publication, actor);
+    expect(service.publish).toHaveBeenCalledWith(week, publication, actor, expect.any(Function));
   });
   it("authenticates and permission-checks list and review reads", async () => {
     expect((await fetch(`${url}/api/v1/admin/news-calendar`, { headers })).status).toBe(200);

@@ -1,6 +1,7 @@
 import { Body, Controller, Get, Headers, Inject, Param, Post, Query, Req } from "@nestjs/common";
 import { loadApiConfig } from "@propfirm/config/server";
 import { z } from "zod";
+import { AdminAudit } from "../../platform/audit/index.js";
 import { ZodValidationPipe } from "../../platform/http/zod-validation.pipe.js";
 import { AUTH_COOKIES } from "../../platform/security/auth-surface.js";
 import { assertCsrf } from "../../platform/security/origin-csrf.js";
@@ -70,6 +71,7 @@ export class RiskHoldsController {
   }
 
   @Post(":id/resolve")
+  @AdminAudit({ action: "RISK_HOLD_RESOLVE", targetType: "ACCOUNT_RISK_HOLD", targetParam: "id" })
   async resolve(
     @Param("id", new ZodValidationPipe(z.string().uuid())) id: string,
     @Body(new ZodValidationPipe(riskHoldResolutionSchema)) input: RiskHoldResolutionInput,

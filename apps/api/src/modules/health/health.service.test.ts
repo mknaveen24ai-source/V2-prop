@@ -15,7 +15,7 @@ function harness(input?: { database?: unknown; redis?: unknown }) {
       ? vi.fn().mockResolvedValue("PONG")
       : vi.fn().mockRejectedValue(input?.redis),
   };
-  return new HealthService({ database, redis } as unknown as RuntimeClients, 25);
+  return new HealthService({ readinessDatabase: database, redis } as unknown as RuntimeClients, 25);
 }
 
 describe("HealthService", () => {

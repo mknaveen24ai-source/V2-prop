@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { isIP } from "node:net";
 import {
   setBalanceMutationSource,
   withTransaction,
@@ -21,6 +22,9 @@ export interface AdminBalanceCommand {
   readonly reference?: string;
   readonly requestId: string;
   readonly idempotencyKey: string;
+  /** O-02: request origin for the admin audit event written in this transaction. */
+  readonly auditIp?: string;
+  readonly auditUserAgent?: string;
 }
 
 interface AccountRow extends QueryResultRow {
@@ -352,6 +356,33 @@ export class AdminBalanceAdjustmentService {
               requestId: command.requestId,
             }),
             now,
+          ],
+        );
+        // O-02: the single append-only admin audit trail, in the same transaction as the balance
+        // change (the API cannot write into this transaction; it acknowledges the row instead).
+        await transaction.query(
+          `INSERT INTO admin_audit_events
+             (id,surface,actor_id,actor_role,action,target_type,target_id,before,after,ip,
+              user_agent,request_id,recorded_in_transaction)
+           VALUES ($1,'ADMIN',$2,'SUPER_ADMIN','FORCE_SET_BALANCE','TRADING_ACCOUNT',$3,$4::jsonb,
+                   $5::jsonb,$6::inet,$7,$8,true)`,
+          [
+            randomUUID(),
+            command.adminId,
+            command.accountId,
+            JSON.stringify({ balance: row.balance }),
+            JSON.stringify({
+              balance: decimalToString(targetAmount),
+              delta: decimalToString(delta),
+              adjustmentId,
+              breakGlassId: command.breakGlassId,
+              governanceRequestId: command.governanceRequestId ?? null,
+              reason: command.reason,
+              reference: command.reference ?? null,
+            }),
+            command.auditIp !== undefined && isIP(command.auditIp) !== 0 ? command.auditIp : null,
+            command.auditUserAgent?.slice(0, 512) ?? null,
+            command.requestId.slice(0, 200),
           ],
         );
         await transaction.query("SELECT public.assert_account_day_write($1)", [command.accountId]);

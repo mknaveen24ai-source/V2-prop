@@ -1,0 +1,296 @@
+# PIPZORA Runbook
+
+Operational procedures for the production stack: one Linux VPS running [`docker-compose.prod.yml`](docker-compose.prod.yml), managed PostgreSQL 17 with PITR, self-hosted Redis, Cloudflare in front of the edge (D-16, D-24). Every procedure follows **symptom → check → action → verify → escalate**. Commands were rehearsed on the local production rehearsal stack (see [Rehearsal evidence](#rehearsal-evidence)); nothing here has run against production.
+
+Security model and key classes: [SECURITY.md](SECURITY.md). Backups and PITR: [docs/08-infrastructure/backup-restore.md](docs/08-infrastructure/backup-restore.md). Migration policy: [docs/08-infrastructure/migrations.md](docs/08-infrastructure/migrations.md). Alerts: [`ops/alerts.yml`](ops/alerts.yml). Monitoring: [docs/08-infrastructure/monitoring.md](docs/08-infrastructure/monitoring.md).
+
+## Conventions
+
+```bash
+cd /opt/pipzora                                       # the checkout holding .env (mode 0600)
+dc() { docker compose -f docker-compose.prod.yml "$@"; }
+export PIPZORA_IMAGE_TAG="$(cat .release)"            # the running release (12-char commit sha)
+```
+
+- `.release` holds the running release's short sha and `.release.previous` the one before it. Images are tagged `pipzora/<service>:<sha>`; keep the previous release's images until the next deploy is verified (`docker image prune` only removes untagged images).
+- Never print `.env` or paste secrets into a terminal that is logged. Edit it with `sudoedit .env` (or `nano .env`); compose re-reads it on every `up`.
+- Service names: `edge`, `api`, `engine`, `worker`, `redis`, `migrate` (one-shot), `backup`; optional profile `monitoring` adds `prometheus`, `grafana`, `node-exporter`.
+- Internal health endpoints (not reachable from the internet):
+
+  ```bash
+  dc exec api    wget -qO- http://127.0.0.1:4000/api/v1/health/ready
+  dc exec engine wget -qO- http://127.0.0.1:4100/ready
+  dc exec worker wget -qO- http://127.0.0.1:4200/health
+  ```
+
+- Public checks: `curl -fsS https://$TRADER_HOST/api/v1/health/ready` (repeat for the admin/support hosts).
+- Admin UI paths below are on `https://$ADMIN_HOST`; sensitive actions ask for TOTP re-authentication and a reason, and every admin mutation lands in **Audit log** (`/audit-log`).
+- Escalation: `<ON_CALL_PRIMARY — founder to fill in>` → `<ON_CALL_SECONDARY — founder to fill in>`. Money-moving or legal incidents (payout fraud, data breach, leaked keys) always go to the founder immediately.
+
+## Deploy
+
+**Symptom / trigger:** a release commit has passed CI and staging.
+
+**Check**
+
+```bash
+git fetch --tags origin && git log --oneline -1 <release-sha>
+dc ps                                                  # current stack healthy before you start
+dc run --rm backup backup-now                          # fresh encrypted backup (also note the PITR time)
+date -u +%FT%TZ                                        # write down: PITR restore point
+```
+
+Read the release's new migrations for lock-heavy statements and pre-rollout queries ([migrations.md › Before a production deploy](docs/08-infrastructure/migrations.md#before-a-production-deploy)).
+
+**Action**
+
+```bash
+cp .release .release.previous
+git checkout --detach <release-sha>
+git rev-parse --short=12 HEAD > .release
+export PIPZORA_IMAGE_TAG="$(cat .release)"
+dc build                                               # api, engine, worker, migrate, edge, backup
+dc run --rm -e MIGRATION_MODE=check migrate            # config + history check, applies nothing
+dc up -d                                               # migrate runs first; services wait for it
+```
+
+**Verify**
+
+```bash
+dc ps                                                  # every service "healthy"; migrate "exited (0)"
+dc logs migrate | tail -3                              # {"event":"DATABASE_MIGRATIONS","result":"applied"}
+curl -fsS https://$TRADER_HOST/api/v1/health/ready
+dc exec engine wget -qO- http://127.0.0.1:4100/ready
+dc exec worker wget -qO- http://127.0.0.1:4200/health
+```
+
+Then a smoke pass: trader login, quotes streaming, one Admin page, Grafana with no firing alerts.
+
+**Escalate** if `migrate` fails (old containers keep serving; see [Migrations](#run-and-roll-back-migrations)) or any service stays unhealthy after 3 minutes → [Roll back](#roll-back).
+
+## Roll back
+
+**Symptom:** a new release misbehaves (errors, failing health, wrong numbers) and the cause is the code, not data.
+
+**Check:** `dc ps`, `dc logs --since 15m api engine worker | grep -E '"level":"error"|PROCESS_FATAL'`, Grafana 5xx/latency panels. If a migration ran, schema rollback is **not** part of this procedure (forward-fix or PITR, below).
+
+**Action**
+
+```bash
+git checkout --detach "$(cat .release.previous)"
+cp .release.previous .release
+export PIPZORA_IMAGE_TAG="$(cat .release)"
+# --no-deps: skip the previous release's migrate job. Its runner refuses a database that already
+# has the newer release's migrations (UNKNOWN_STANDARD_MIGRATION_HISTORY), which would block startup.
+dc up -d --no-deps --no-build api engine worker edge
+```
+
+Old code runs against the newer schema by design (expand/contract policy). If the previous images were pruned, rebuild them first with `dc build api engine worker edge`.
+
+**Verify:** same as [Deploy › Verify](#deploy); `dc images | grep "$PIPZORA_IMAGE_TAG"` shows the previous tag in use.
+
+**Escalate** if the previous release cannot run on the new schema (a migration broke backward compatibility): that is a data incident → founder + [Restore the database](#restore-the-database) decision.
+
+## Run and roll back migrations
+
+**Symptom:** a deploy's `migrate` job exits non-zero, or a migration must be checked before a deploy.
+
+**Check**
+
+```bash
+dc run --rm -e MIGRATION_MODE=check migrate            # validates config and history only
+dc logs migrate | tail -20                             # failure reason
+```
+
+`MIGRATION_LOCK_UNAVAILABLE` = another runner holds the advisory lock (wait, or find it: `SELECT pid, query FROM pg_stat_activity WHERE query ILIKE '%advisory%';`). A failed run is one rolled-back transaction: the schema is unchanged and the previous containers keep serving.
+
+**Action**
+
+- **Failed migration:** fix forward. Write a new migration (or a corrected release), test it on a restore of production data in a disposable database ([Restore the database](#restore-the-database) step 1–3), deploy it. Never edit or delete an applied migration; `migrate.test.ts` pins their hashes.
+- **Applied migration that is wrong:** forward-fix migration in the next release (expand/contract). Only if data is damaged and cannot be repaired forward: PITR to the restore point noted at deploy time ([Restore the database › B](#b-point-in-time-recovery-managed-postgresql)).
+
+**Verify:** `dc run --rm -e MIGRATION_MODE=check migrate` exits 0; `dc up -d` completes; services healthy.
+
+**Escalate:** any PITR decision, or any migration touching `balance_mutations`, payouts or payments → founder.
+
+## Restore the database
+
+**Symptom:** data loss or corruption, a bad migration that cannot be fixed forward, provider failure, or the quarterly restore drill.
+
+Targets (D-27): RPO ≤ 5 min for the database (managed PITR) and ≤ 24 h for KYC files (daily backup); RTO ≤ 4 h.
+
+### A. From an encrypted backup (drill, provider loss, KYC files)
+
+<!-- D-01: filled in from scripts/backup once subagent A lands it. -->
+
+### B. Point-in-time recovery (managed PostgreSQL)
+
+1. In the provider console, restore the cluster **to a new cluster** at the chosen UTC time (just before the incident or the deploy's noted restore point). Never restore over the live cluster.
+2. Verify the new cluster with the restore checks in [backup-restore.md](docs/08-infrastructure/backup-restore.md) (row counts, `balance_mutations`/payout/order checksums against the last good manifest, latest `balance_mutations.created_at`).
+3. Stop writers: `dc stop api engine worker backup`.
+4. Point `DATABASE_URL` in `.env` at the new cluster; `dc up -d`.
+5. Keep the old cluster read-only until the founder signs off.
+
+**Verify:** health checks, Admin dashboards show expected balances, `BackupNotRun26h` clears after the next backup.
+
+**Escalate:** always to the founder before step 3 (it discards every write after the restore point: trades, payments, payouts).
+
+## Rotate secrets and keys
+
+Generate values with `openssl rand -base64 32` (`openssl rand -hex 32` for `REDIS_PASSWORD`); every secret distinct. After editing `.env`, `dc up -d <services>` recreates exactly the containers whose environment changed. Record each rotation (date, class, operator) in the incident/ops log, never the value.
+
+| Key class                                                                                     | Services to recreate                 | Command after editing `.env`                                 | Verify                                                                                                       |
+| --------------------------------------------------------------------------------------------- | ------------------------------------ | ------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------ |
+| `TRADER_JWT_SECRET`, `ADMIN_JWT_SECRET`, `SUPPORT_JWT_SECRET`                                 | api, engine                          | `dc up -d --no-deps api engine`                              | Health 200; signed-in users stay signed in through their refresh cookie; an access token issued before → 401 |
+| `INTERNAL_SERVICE_AUTH_SECRET`                                                                | api, engine, worker (together)       | `dc up -d --no-deps api engine worker`                       | Worker `/health` 200; no `INTERNAL_AUTH` errors in `dc logs --since 5m worker`                               |
+| `KYC_DATA_ENCRYPTION_KEY_BASE64` / `PAYOUT_DESTINATION_ENCRYPTION_KEY_BASE64` (keyring, S-02) | api                                  | `dc up -d --no-deps api`                                     | API boots (it refuses malformed keyrings); an existing KYC case and payout destination still open in Admin   |
+| `AUTH_EMAIL_ENCRYPTION_KEY_BASE64`                                                            | api, worker (after draining)         | `dc up -d --no-deps api worker`                              | Outbox email backlog 0 before; a test verification email sends after                                         |
+| `REDIS_PASSWORD`                                                                              | redis, api, engine, worker           | `dc up -d redis api engine worker`                           | All healthy; rate limits work (Redis reachable)                                                              |
+| `DATABASE_URL` credentials                                                                    | migrate, api, engine, worker, backup | rotate at the provider, then `dc up -d`                      | All healthy; `backup-now` succeeds                                                                           |
+| `RESEND_API_KEY`, `PLISIO_API_KEY`                                                            | api, worker                          | rotate at the provider, then `dc up -d --no-deps api worker` | Test email sends; a test invoice is created in Plisio's dashboard                                            |
+| `ADMIN_TOTP_ENCRYPTION_KEY`                                                                   | —                                    | **do not rotate** (no keyring, no re-enrolment)              | See [Leaked secret](#leaked-secret)                                                                          |
+
+**KYC / payout key rotation (key ids):**
+
+```bash
+# 1. In .env: move the current key into the previous-keys list under its current id (default k1).
+#    KYC_DATA_PREVIOUS_KEYS=k1:<current KYC key>            (append with a comma if already set)
+# 2. Set the new key and a new id.
+#    KYC_DATA_ENCRYPTION_KEY_BASE64=<openssl rand -base64 32>
+#    KYC_DATA_ENCRYPTION_KEY_ID=k2
+#    (same pattern for PAYOUT_DESTINATION_*; the two keys must differ)
+dc up -d --no-deps api
+```
+
+New writes carry `v1:k2:`; older values keep decrypting with `k1`. Keep every previous key in `.env` and in the backup key escrow until no stored value uses it.
+
+**Auth-email key:** wait until the email backlog is 0 (`pipzora_outbox_pending_messages` in Grafana, or `dc logs worker | grep AUTH_EMAIL`), stop the worker (`dc stop worker`), rotate on api + worker, `dc up -d --no-deps api worker`.
+
+**Escalate:** any rotation forced by a compromise → [Leaked secret](#leaked-secret).
+
+## Scale API and Worker
+
+**Symptom:** `ApiLatencyP95High` with CPU-bound API containers, or outbox/job backlog growing (`OutboxBacklogOld`) with a busy worker.
+
+**Check:** `docker stats --no-stream`, Grafana pool and event-loop panels. If PostgreSQL is the bottleneck (pool waiting > 0 everywhere), scaling the app makes it worse; scale the database plan instead.
+
+**Action**
+
+```bash
+dc up -d --no-deps --no-recreate --scale api=2 api     # Caddy resolves api:4000 to every replica
+dc up -d --no-deps --no-recreate --scale worker=2 worker  # jobs use leases; replicas are safe
+```
+
+Never scale `engine` (single instance by design, D-14) or `redis`. Each API replica opens up to `API_DATABASE_POOL_MAX` (default 10) connections plus 2 for readiness: keep the total under the managed database's connection limit. Scale back with `--scale api=1`.
+
+**Verify:** `dc ps` shows the replicas healthy; `curl -fsS https://$TRADER_HOST/api/v1/health/ready` still 200; latency/backlog panels recover.
+
+**Escalate** if the VPS is CPU or memory bound with replicas running: move to a larger VPS.
+
+## Engine outage
+
+**Symptom:** `EngineNotReady` or `TargetDown{job="engine"}`; traders see stale quotes or cannot connect to `/realtime`; order commands fail.
+
+**Check**
+
+```bash
+dc ps engine
+dc logs --since 15m engine | tail -50
+dc exec engine wget -qO- http://127.0.0.1:4100/ready   # readiness detail (feed, database, recovery)
+dc exec engine wget -qO- http://127.0.0.1:4100/version
+```
+
+**Action**
+
+1. Crashed or crash-looping: the restart policy restarts it; look for `PROCESS_FATAL` in the logs and the Sentry event.
+2. Running but not ready because of a dependency: fix the dependency first (database → provider status; feed → [Market feed down](#market-feed-down)). Do not restart a healthy-but-waiting Engine repeatedly.
+3. Wedged (live but never ready, no dependency problem): `dc restart engine` (60 s grace period secures in-flight state).
+4. If trading must stop while you investigate: Admin → **Operations › Break-glass** → global **new-order halt** (blocks new intent only; it is not liquidation).
+
+**Verify:** `/ready` 200, `pipzora_engine_ready` = 1, `EngineReconciliationIssues` not firing, quotes flowing in the trader app; lift the order halt only after reconciliation is clean.
+
+**Escalate:** open positions without price updates for more than a few minutes, or breaches not processing → founder.
+
+## Payment provider down
+
+**Symptom:** checkout errors for traders, Plisio errors in the API logs, `PaymentReconciliationFailures` firing.
+
+**Check**
+
+```bash
+dc logs --since 30m api worker | grep -i -E 'plisio|PAYMENT_' | tail -50
+```
+
+Plisio's status page and merchant dashboard; Grafana `pipzora_payment_reconciliation_failures_24h`.
+
+**Action**
+
+1. Confirm it is the provider, not us (our egress/DNS: `dc exec api wget -qS --spider https://api.plisio.net 2>&1 | head -3`).
+2. There is no checkout pause switch (new finding, see FIX_PROGRESS): tell traders on the status page / social channels that checkout is degraded.
+3. Let the worker reconcile: it retries each payment (`PAYMENT_RECONCILIATION_MAX_ATTEMPTS`, backoff `PAYMENT_RECONCILIATION_BASE_BACKOFF_SECONDS`). Do not create duplicate invoices for the same order.
+4. After recovery, work through Admin → **Payment reviews** (manual-review and unknown-creation cases) with provider evidence. Never mark a payment paid without the provider's record.
+
+**Verify:** a new checkout completes; reconciliation failures stop growing; no orders stuck in pending beyond expiry.
+
+**Escalate:** money received but not fulfilled, or fulfilled but not received → founder.
+
+## Market feed down
+
+**Symptom:** quotes stale or missing; `/ready` shows the market feed disconnected (`pipzora_engine_market_data_connected` = 0); `EngineNotReady`.
+
+**Check**
+
+```bash
+dc logs --since 15m engine | grep -i -E 'biquote|market|feed|stale' | tail -50
+dc exec engine wget -qS --spider "$BIQUOTE_BASE_URL" 2>&1 | head -3
+```
+
+**Action**
+
+1. The Engine fails closed: stale prices block new orders; nothing to switch off. Do not synthesize prices, widen staleness thresholds or edit balances.
+2. Provider outage: wait; consider the global new-order halt (Admin → Operations › Break-glass) if the outage is long, so traders get a clear refusal.
+3. Our side (credentials, egress, DNS): fix, then `dc restart engine` only if it does not reconnect by itself within a few minutes.
+
+**Verify:** `market_data_connected` = 1, `/ready` 200, quotes fresh in the trader app, reconciliation clean before lifting any halt.
+
+**Escalate:** positions near stop-out during the outage, or the outage spans a session close/news window → founder (risk decisions per [evaluation rules](docs/01-product/evaluation-rules.md)).
+
+## Suspected payout fraud
+
+**Symptom:** a payout request with signals of abuse (shared wallet/device/IP across accounts, hedging between accounts, rapid profit after a reset, a tip-off), or a payout someone did not authorise.
+
+**Check:** Admin → **Payouts** (request, account history, destination); **Audit log** filtered by the trader's account or payout id; **Traders** → trader detail for linked accounts. Preserve evidence before touching anything: `dc run --rm backup backup-now`.
+
+**Action**
+
+1. Do not approve. Reject or leave the payout in review in Admin → Payouts (a reviewer, an approver and a payer must be three different admins, P-01).
+2. Lock the trading account: Admin → **Accounts** → account → **Lock** (reason required).
+3. Revoke the trader's sessions: Admin → **Traders** → trader → **Sign out all trader sessions** (**Suspend trader** if the account itself is compromised).
+4. If an admin account is involved: Admin → **Admin users** → **Revoke sessions** / **Disable**; check that admin's rows in the Audit log.
+5. If already PAID: crypto transfers cannot be reversed; record the transaction reference and escalate.
+
+**Verify:** payout not in `APPROVED`/`PROCESSING`; account `LOCKED`; Audit log shows each step with your admin id.
+
+**Escalate:** always to the founder (and legal counsel for suspected fraud rings or insider involvement).
+
+## Leaked secret
+
+**Symptom:** a secret appears in Git (gitleaks alert), a log, a ticket, chat or a screenshot, or a machine holding `.env` is compromised.
+
+**Check:** which key class (see [Rotate secrets and keys](#rotate-secrets-and-keys)); where it leaked and since when; whether it was used (Audit log, `security_events` on Admin → Security, provider dashboards for Plisio/Resend, managed-database connection logs).
+
+**Action**
+
+1. Rotate the class immediately (table above). For JWT secrets also revoke sessions: Admin → Admin users → **Revoke sessions** for every admin; traders → **Sign out all trader sessions** where abuse is suspected.
+2. `ADMIN_TOTP_ENCRYPTION_KEY` cannot be rotated without locking out every admin. Leaked alone it is not enough to log in (passwords are still required); rotate admin passwords, revoke admin sessions and escalate for a planned keyring change.
+3. KYC/payout keys: rotate with a new key id (stored values stay readable); treat the old key as compromised for any copied database dump.
+4. Leaked in Git: rotate first. Rewriting history needs founder authorization; the secret is burned either way.
+5. Check the rest: `docker run --rm -v "$PWD:/repo" zricethezav/gitleaks:v8.28.0@sha256:cdbb7c955abce02001a9f6c9f602fb195b7fadc1e812065883f695d1eeaba854 detect --source /repo` (the pinned image used by CI).
+
+**Verify:** the old value no longer works (old JWT → 401; old provider key rejected at the provider); services healthy; no unexplained rows in the Audit log or `security_events` since the leak.
+
+**Escalate:** always to the founder; personal data exposure may require breach notification (legal counsel).
+
+## Rehearsal evidence
+
+<!-- Filled in by the lead after rehearsing the commands above on the local production stack. -->

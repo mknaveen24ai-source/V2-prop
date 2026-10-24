@@ -3,6 +3,7 @@ import { Inject, Injectable } from "@nestjs/common";
 import { loadApiConfig } from "@propfirm/config/server";
 import { withTransaction, type DatabaseTransaction, type QueryResultRow } from "@propfirm/database";
 import { verify as verifyTotpToken } from "otplib";
+import { setAdminAuditActor, recordAdminAuditEvent } from "../../../platform/audit/index.js";
 import { RuntimeClients } from "../../../platform/infrastructure/runtime-clients.js";
 import type { SessionPrincipal } from "../../../platform/security/auth-surface.js";
 import {
@@ -554,16 +555,24 @@ export class AdminAuthService {
         WHERE id=$1 AND revoked_at IS NULL`,
       [session.id, now, expiresAt(now, this.config.auth.admin.idleTtlSeconds)],
     );
+    // O-02: the authenticated actor becomes the actor of the request's audit event.
+    setAdminAuditActor(principal);
     return principal;
   }
 
   async logout(principal: SessionPrincipal): Promise<void> {
-    await this.clients.database.query(
-      `UPDATE admin_sessions SET revoked_at=COALESCE(revoked_at,CURRENT_TIMESTAMP),
-              revoke_reason='LOGOUT',version=version+1
-        WHERE id=$1 AND admin_id=$2`,
-      [principal.sessionId, principal.subjectId],
-    );
+    await withTransaction(this.clients.database.pool, async (transaction) => {
+      await transaction.query(
+        `UPDATE admin_sessions SET revoked_at=COALESCE(revoked_at,CURRENT_TIMESTAMP),
+                revoke_reason='LOGOUT',version=version+1
+          WHERE id=$1 AND admin_id=$2`,
+        [principal.sessionId, principal.subjectId],
+      );
+      await recordAdminAuditEvent(transaction, {
+        targetId: principal.sessionId,
+        after: { revoked: true, reason: "LOGOUT" },
+      });
+    });
   }
 
   async authorize(principal: SessionPrincipal, permission: AdminPermission): Promise<void> {
@@ -608,12 +617,18 @@ export class AdminAuthService {
   }
 
   async revokeSession(principal: SessionPrincipal, sessionId: string): Promise<void> {
-    await this.clients.database.query(
-      `UPDATE admin_sessions SET revoked_at=COALESCE(revoked_at,CURRENT_TIMESTAMP),
-              revoke_reason='ADMIN_REVOKED',version=version+1
-        WHERE id=$1 AND admin_id=$2`,
-      [sessionId, principal.subjectId],
-    );
+    await withTransaction(this.clients.database.pool, async (transaction) => {
+      const revoked = await transaction.query(
+        `UPDATE admin_sessions SET revoked_at=COALESCE(revoked_at,CURRENT_TIMESTAMP),
+                revoke_reason='ADMIN_REVOKED',version=version+1
+          WHERE id=$1 AND admin_id=$2`,
+        [sessionId, principal.subjectId],
+      );
+      await recordAdminAuditEvent(transaction, {
+        targetId: sessionId,
+        after: { revoked: (revoked.rowCount ?? 0) === 1, reason: "ADMIN_REVOKED" },
+      });
+    });
   }
 
   async reauthenticate(

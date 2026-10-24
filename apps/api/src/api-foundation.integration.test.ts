@@ -182,6 +182,7 @@ const EXPECTED_AUTH_ROUTES = [
   "/api/v1/admin/admin-users/{id}/enable",
   "/api/v1/admin/admin-users/{id}/revoke-sessions",
   "/api/v1/admin/audit",
+  "/api/v1/admin/audit-events",
   "/api/v1/admin/audit/{id}",
   "/api/v1/admin/auth/login",
   "/api/v1/admin/auth/logout",

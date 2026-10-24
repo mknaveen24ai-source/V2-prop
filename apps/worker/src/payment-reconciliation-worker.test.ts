@@ -45,7 +45,7 @@ describe("PaymentReconciliationWorker", () => {
 
     await vi.advanceTimersByTimeAsync(60_000);
     expect(fetchImplementation).toHaveBeenCalledTimes(2);
-    worker.stop();
+    await worker.stop();
   });
 
   it("prevents overlap, applies a timeout, and logs no credential-bearing error detail", async () => {
@@ -78,6 +78,46 @@ describe("PaymentReconciliationWorker", () => {
 
     await vi.advanceTimersByTimeAsync(1_000);
     expect(fetchImplementation).toHaveBeenCalledTimes(2);
-    worker.stop();
+    // The second call is still in flight: stop() waits for it (here until its timeout aborts it).
+    const stopped = worker.stop();
+    await vi.advanceTimersByTimeAsync(5_000);
+    await stopped;
+  });
+
+  it("R-03: stop() waits for an in-progress call to finish and starts no further call", async () => {
+    vi.useFakeTimers();
+    vi.spyOn(console, "info").mockImplementation(() => undefined);
+    let finish: (response: Response) => void = () => undefined;
+    const fetchImplementation = vi.fn<typeof fetch>(
+      () =>
+        new Promise<Response>((resolve) => {
+          finish = resolve;
+        }),
+    );
+    const worker = new PaymentReconciliationWorker(
+      "http://api.test/api/v1",
+      "internal-secret",
+      30_000,
+      60_000,
+      fetchImplementation,
+    );
+    worker.start();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(fetchImplementation).toHaveBeenCalledOnce();
+    let stopped = false;
+    const stopping = worker.stop().then(() => {
+      stopped = true;
+    });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(stopped).toBe(false);
+    finish(
+      new Response(JSON.stringify({ data: { claimed: 1, succeeded: 1, failed: 0 } }), {
+        status: 200,
+      }),
+    );
+    await stopping;
+    expect(stopped).toBe(true);
+    await vi.advanceTimersByTimeAsync(180_000);
+    expect(fetchImplementation).toHaveBeenCalledOnce();
   });
 });

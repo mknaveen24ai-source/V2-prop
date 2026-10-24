@@ -55,6 +55,7 @@ const items = [
   { label: "System health", path: "/system-health", icon: HeartPulse },
   { label: "Security", path: "/security", icon: ShieldCheck },
   { label: "Audit", path: "/audit", icon: ScrollText },
+  { label: "Audit log", path: "/audit-log", icon: ScrollText },
   { label: "Admin users", path: "/admin-users", icon: UserCog },
   { label: "Governance", path: "/governance", icon: Scale },
   { label: "Break-glass", path: "/operations/break-glass", icon: Siren },

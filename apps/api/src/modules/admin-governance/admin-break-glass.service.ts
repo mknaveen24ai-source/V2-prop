@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { Inject, Injectable } from "@nestjs/common";
 import { withTransaction, type QueryResultRow } from "@propfirm/database";
+import { recordAdminAuditEvent } from "../../platform/audit/index.js";
 import { RuntimeClients } from "../../platform/infrastructure/runtime-clients.js";
 import { audit, type AdminActionContext } from "./admin-governance.service.js";
 
@@ -234,6 +235,11 @@ export class AdminBreakGlassService {
             "IDEMPOTENCY_KEY_CONFLICT",
             "Idempotency key already used for another action",
           );
+        await recordAdminAuditEvent(transaction, {
+          targetId: "1",
+          after: { halted: input.halted, idempotentReplay: true, reason: input.reason },
+          actor: { id: context.actorId, role: context.actorRole },
+        });
         return previous.rows[0].result;
       }
       const elevation = await transaction.query<{ id: string } & QueryResultRow>(

@@ -25,6 +25,7 @@ import { PayoutsRoute } from "../routes/payouts-route";
 import { BundlesRoute } from "../routes/bundles-route";
 import { WeeklyTierAnalyticsRoute } from "../routes/weekly-tier-analytics-route";
 import { AuditRoute } from "../routes/audit-route";
+import { AuditLogRoute } from "../routes/audit-log-route";
 import { AdminUsersRoute } from "../routes/admin-users-route";
 import { GovernanceRoute } from "../routes/governance-route";
 import { BreakGlassRoute } from "../routes/break-glass-route";
@@ -105,6 +106,7 @@ export function App() {
         <Route path="/analytics" element={<AnalyticsRoute />} />
         <Route path="/system-health" element={<SystemHealthRoute />} />
         <Route path="/audit" element={<AuditRoute />} />
+        <Route path="/audit-log" element={<AuditLogRoute />} />
         <Route path="/admin-users" element={<AdminUsersRoute />} />
         <Route path="/governance" element={<GovernanceRoute />} />
         <Route path="/operations/break-glass" element={<BreakGlassRoute />} />

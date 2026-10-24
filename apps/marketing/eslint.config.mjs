@@ -10,8 +10,9 @@ export default [
         {
           patterns: [
             {
-              regex: "^@propfirm/(?!ui(?:/|$))",
-              message: "Marketing may only use the shared UI public exports.",
+              regex: "^@propfirm/(?!ui(?:/|$)|shared/observability$)",
+              message:
+                "Marketing may only use the shared UI public exports and the browser-safe PII scrubber.",
             },
             {
               group: ["@propfirm/*/src/**", "**/apps/**", "**/packages/**", "**/api-client*"],

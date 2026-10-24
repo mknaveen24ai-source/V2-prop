@@ -1,4 +1,5 @@
 import { internalServiceAuthorization } from "@propfirm/shared/auth";
+import { InFlightTracker } from "./in-flight.js";
 
 interface ReconciliationResult {
   readonly data: Readonly<{ claimed: number; succeeded: number; failed: number }>;
@@ -7,6 +8,8 @@ interface ReconciliationResult {
 export class PaymentReconciliationWorker {
   private timer: ReturnType<typeof setInterval> | null = null;
   private running = false;
+  private stopping = false;
+  private readonly inFlight = new InFlightTracker();
 
   constructor(
     private readonly apiBaseUrl: string,
@@ -18,17 +21,27 @@ export class PaymentReconciliationWorker {
 
   start(): void {
     if (this.timer !== null) return;
+    this.stopping = false;
     void this.tick();
     this.timer = setInterval(() => void this.tick(), this.intervalMilliseconds);
   }
 
-  stop(): void {
+  /** R-03: stops scheduling and resolves once an in-progress API call has finished (bounded by
+   * the request timeout, which also aborts it). */
+  async stop(): Promise<void> {
+    this.stopping = true;
     if (this.timer !== null) clearInterval(this.timer);
     this.timer = null;
+    await this.inFlight.drain();
   }
 
-  private async tick(): Promise<void> {
-    if (this.running) return;
+  /** One reconciliation call; `stop()` waits for it. */
+  private tick(): Promise<void> {
+    return this.inFlight.track(this.runTick());
+  }
+
+  private async runTick(): Promise<void> {
+    if (this.running || this.stopping) return;
     this.running = true;
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), this.timeoutMilliseconds);

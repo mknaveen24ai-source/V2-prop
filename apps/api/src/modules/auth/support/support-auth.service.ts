@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { Inject, Injectable } from "@nestjs/common";
 import { loadApiConfig } from "@propfirm/config/server";
 import { withTransaction, type DatabaseTransaction, type QueryResultRow } from "@propfirm/database";
+import { setAdminAuditActor, recordAdminAuditEvent } from "../../../platform/audit/index.js";
 import { RuntimeClients } from "../../../platform/infrastructure/runtime-clients.js";
 import type { SessionPrincipal } from "../../../platform/security/auth-surface.js";
 import {
@@ -364,6 +365,8 @@ export class SupportAuthService {
     ) {
       throw new SupportAuthError("SUPPORT_SESSION_INVALID", "Support session is invalid");
     }
+    // O-02: the authenticated actor becomes the actor of the request's audit event.
+    setAdminAuditActor(principal);
     return principal;
   }
 
@@ -392,12 +395,18 @@ export class SupportAuthService {
   }
 
   async logout(principal: SessionPrincipal): Promise<void> {
-    await this.clients.database.query(
-      `UPDATE support_sessions SET revoked_at=COALESCE(revoked_at,CURRENT_TIMESTAMP),
-              revoke_reason='LOGOUT',version=version+1
-        WHERE id=$1 AND support_agent_id=$2`,
-      [principal.sessionId, principal.subjectId],
-    );
+    await withTransaction(this.clients.database.pool, async (transaction) => {
+      await transaction.query(
+        `UPDATE support_sessions SET revoked_at=COALESCE(revoked_at,CURRENT_TIMESTAMP),
+                revoke_reason='LOGOUT',version=version+1
+          WHERE id=$1 AND support_agent_id=$2`,
+        [principal.sessionId, principal.subjectId],
+      );
+      await recordAdminAuditEvent(transaction, {
+        targetId: principal.sessionId,
+        after: { revoked: true, reason: "LOGOUT" },
+      });
+    });
   }
 
   async logoutAll(principal: SessionPrincipal): Promise<void> {
@@ -457,14 +466,20 @@ export class SupportAuthService {
   }
 
   async revokeSession(principal: SessionPrincipal, sessionId: string): Promise<void> {
-    const result = await this.clients.database.query(
-      `UPDATE support_sessions SET revoked_at=COALESCE(revoked_at,CURRENT_TIMESTAMP),
-              revoke_reason='SUPPORT_REVOKED',version=version+1
-        WHERE id=$1 AND support_agent_id=$2`,
-      [sessionId, principal.subjectId],
-    );
-    if (result.rowCount !== 1) {
-      throw new SupportAuthError("SUPPORT_SESSION_NOT_FOUND", "Support session was not found");
-    }
+    await withTransaction(this.clients.database.pool, async (transaction) => {
+      const result = await transaction.query(
+        `UPDATE support_sessions SET revoked_at=COALESCE(revoked_at,CURRENT_TIMESTAMP),
+                revoke_reason='SUPPORT_REVOKED',version=version+1
+          WHERE id=$1 AND support_agent_id=$2`,
+        [sessionId, principal.subjectId],
+      );
+      if (result.rowCount !== 1) {
+        throw new SupportAuthError("SUPPORT_SESSION_NOT_FOUND", "Support session was not found");
+      }
+      await recordAdminAuditEvent(transaction, {
+        targetId: sessionId,
+        after: { revoked: true, reason: "SUPPORT_REVOKED" },
+      });
+    });
   }
 }

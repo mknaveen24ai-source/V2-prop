@@ -1,3 +1,4 @@
+import { recordAdminAuditEvent } from "../../../platform/audit/index.js";
 import type { WeeklyBillingService } from "../../billing/weekly-billing-service.js";
 import { randomUUID } from "node:crypto";
 import type { JsonObject } from "@propfirm/contracts/api";
@@ -604,6 +605,17 @@ export class DrizzlePaymentPersistence implements PaymentPersistencePort {
             );
           }
         }
+        // O-02: an admin-triggered reconciliation (no-op for webhook/worker callers: no audit context).
+        await recordAdminAuditEvent(transaction, {
+          targetId: row.public_payment_id,
+          before: { status: row.status },
+          after: {
+            status,
+            trigger: input.trigger,
+            providerStatus: input.invoice.status,
+            fulfilled: shouldFulfill,
+          },
+        });
         return Object.freeze({
           paymentId: row.id,
           checkoutId: row.challenge_checkout_id,
@@ -966,6 +978,10 @@ export class DrizzlePaymentPersistence implements PaymentPersistencePort {
           input.at,
         ],
       );
+      await recordAdminAuditEvent(transaction, {
+        targetId: input.publicPaymentId,
+        after: { status: "MANUAL_REVIEW", reason: input.reason },
+      });
     });
   }
 

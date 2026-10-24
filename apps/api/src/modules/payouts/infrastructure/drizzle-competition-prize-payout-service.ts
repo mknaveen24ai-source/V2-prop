@@ -7,6 +7,7 @@ import {
   type DatabaseTransaction,
   type QueryResultRow,
 } from "@propfirm/database";
+import { recordAdminAuditEvent } from "../../../platform/audit/index.js";
 import { assertPayoutSeparationOfDuties } from "./payout-separation-of-duties.js";
 import { loadApiConfig, type ApiConfig } from "@propfirm/config/server";
 import { FieldCipher } from "../../../platform/security/field-encryption.js";
@@ -503,6 +504,10 @@ export class DrizzleCompetitionPrizePayoutService {
         },
         input.at,
       );
+      await recordAdminAuditEvent(transaction, {
+        before: { status: payout.status, version: payout.version.toString() },
+        after: { status: resultingStatus, action: input.action, reason: input.reason },
+      });
       return result(await payoutById(transaction, payout.id));
     });
   }
@@ -546,8 +551,12 @@ export class DrizzleCompetitionPrizePayoutService {
               assetQuantity: input.assetQuantity,
             }) &&
           transfer.outcome_state === "CONFIRMED"
-        )
+        ) {
+          await recordAdminAuditEvent(transaction, {
+            after: { status: "PAID", idempotentReplay: true },
+          });
           return result(payout);
+        }
         throw new Error("PAYOUT_PROVIDER_EVIDENCE_CONFLICT");
       }
       if (BigInt(payout.version) !== input.expectedVersion || payout.status !== "PROCESSING")
@@ -685,6 +694,16 @@ export class DrizzleCompetitionPrizePayoutService {
         { payoutId: payout.id, awardId: award.id, competitionId: award.competition_id },
         input.at,
       );
+      await recordAdminAuditEvent(transaction, {
+        before: { status: "PROCESSING", version: input.expectedVersion.toString() },
+        after: {
+          status: "PAID",
+          provider: input.provider,
+          providerReference: input.providerReference,
+          assetQuantity: input.assetQuantity,
+          awardId: award.id,
+        },
+      });
       return result(await payoutById(transaction, payout.id));
     });
   }

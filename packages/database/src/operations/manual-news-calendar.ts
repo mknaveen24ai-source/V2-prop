@@ -2,7 +2,18 @@ import { createHash, randomUUID } from "node:crypto";
 import type { NewsEvent, NewsDraft, NewsPublish } from "@propfirm/contracts";
 import { newsDraftSchema, newsBlackouts, newsPublishSchema } from "@propfirm/contracts";
 import type { DatabaseClient } from "../client/index.js";
-import { withTransaction } from "../transactions/index.js";
+import { withTransaction, type DatabaseTransaction } from "../transactions/index.js";
+/** O-02: lets the API write its admin audit event inside the same transaction as the calendar
+ * change. Optional; the calendar stays usable without it. */
+export type ManualNewsInTransaction = (
+  transaction: DatabaseTransaction,
+  change: {
+    readonly action: "DRAFT_SAVED" | "PUBLISHED";
+    readonly weekStart: string;
+    readonly version: string;
+    readonly reason: string;
+  },
+) => Promise<void>;
 interface Week extends Record<string, unknown> {
   week_start: Date;
   version: string;
@@ -83,7 +94,7 @@ export class ManualNewsCalendar {
       )
     ).rows;
   }
-  async save(raw: NewsDraft, actor: string) {
+  async save(raw: NewsDraft, actor: string, inTransaction?: ManualNewsInTransaction) {
     const input = newsDraftSchema.parse(raw);
     return withTransaction(this.database.pool, async (tx) => {
       await tx.query("SELECT public.assert_manual_news_authority()", []);
@@ -130,10 +141,21 @@ export class ManualNewsCalendar {
           JSON.stringify({ before: old?.events ?? null, after: events }),
         ],
       );
+      await inTransaction?.(tx, {
+        action: "DRAFT_SAVED",
+        weekStart: input.weekStart,
+        version,
+        reason: input.reason,
+      });
       return review(w);
     });
   }
-  async publish(weekStart: string, raw: NewsPublish, actor: string) {
+  async publish(
+    weekStart: string,
+    raw: NewsPublish,
+    actor: string,
+    inTransaction?: ManualNewsInTransaction,
+  ) {
     const input = newsPublishSchema.parse(raw);
     return withTransaction(this.database.pool, async (tx) => {
       const w = (
@@ -252,6 +274,12 @@ export class ManualNewsCalendar {
           at,
         ],
       );
+      await inTransaction?.(tx, {
+        action: "PUBLISHED",
+        weekStart,
+        version: w.version,
+        reason: input.reason,
+      });
       return { ...r, publishedVersion: w.version };
     });
   }

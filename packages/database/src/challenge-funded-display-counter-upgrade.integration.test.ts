@@ -189,7 +189,7 @@ describe("CHALLENGE_1S/2S/3S and FUNDED display counter forward migration", () =
     await upgrade();
     await withTransaction(database.client.pool, (tx) => tx.query(migration, []));
     expect(await counters()).toEqual(before);
-    expect(await migrationCount()).toBe("51");
+    expect(await migrationCount()).toBe("52");
   });
 
   it("starts each namespace above its highest persisted number and preserves every other row", async () => {

@@ -14,3 +14,12 @@ regexes = ['''^bG9jYWwtb25seS1[A-Za-z0-9+/]*={0,2}$''']
 description = "RFC 6455 sample Sec-WebSocket-Key ('the sample nonce') in the rehearsal WebSocket probe"
 regexTarget = "secret"
 regexes = ['''^dGhlIHNhbXBsZSBub25jZQ==$''']
+
+[[allowlists]]
+description = "O-01 PII-scrubber tests: synthetic JWT, token and key literals that exist only to prove they are redacted from error events (never real credentials)"
+paths = [
+  '''^packages/shared/src/observability/scrub\.test\.ts$''',
+  '''^packages/shared/test-fixtures/crash-child\.mjs$''',
+  '''^apps/(web|admin|support)/src/lib/error-tracking\.test\.ts$''',
+  '''^apps/marketing/src/test/error-tracking\.test\.ts$''',
+]

@@ -6,6 +6,7 @@ import {
   type DatabaseTransaction,
   type QueryResultRow,
 } from "@propfirm/database";
+import { recordAdminAuditEvent } from "../../platform/audit/index.js";
 import { RuntimeClients } from "../../platform/infrastructure/runtime-clients.js";
 import { audit, type AdminActionContext } from "../admin-governance/admin-governance.service.js";
 import type {
@@ -474,6 +475,10 @@ export class AccountOperationsService {
             "IDEMPOTENCY_KEY_CONFLICT",
             "Command key conflicts with its previous use",
           );
+        await recordAdminAuditEvent(transaction, {
+          after: { idempotentReplay: true, action, reason },
+          actor: { id: context.actorId, role: context.actorRole },
+        });
         return previous.rows[0].response_snapshot;
       }
       if (

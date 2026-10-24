@@ -1,6 +1,7 @@
 import { Body, Controller, Get, Param, Post, Req, StreamableFile } from "@nestjs/common";
 import { loadApiConfig } from "@propfirm/config/server";
 import { z } from "zod";
+import { AdminAudit } from "../../../platform/audit/index.js";
 import { ZodValidationPipe } from "../../../platform/http/zod-validation.pipe.js";
 import { AUTH_COOKIES } from "../../../platform/security/auth-surface.js";
 import { assertCsrf } from "../../../platform/security/origin-csrf.js";
@@ -72,6 +73,7 @@ export class AdminKycApiController {
   }
 
   @Post(":caseId/start-review")
+  @AdminAudit({ action: "KYC_START_REVIEW", targetType: "KYC_CASE", targetParam: "caseId" })
   async start(
     @Param("caseId", new ZodValidationPipe(z.string().uuid())) caseId: string,
     @Body(new ZodValidationPipe(startKycReviewSchema)) input: StartKycReviewRequest,
@@ -86,6 +88,7 @@ export class AdminKycApiController {
   }
 
   @Post(":caseId/decision")
+  @AdminAudit({ action: "KYC_DECIDE", targetType: "KYC_CASE", targetParam: "caseId" })
   async decide(
     @Param("caseId", new ZodValidationPipe(z.string().uuid())) caseId: string,
     @Body(new ZodValidationPipe(decideKycSchema)) input: DecideKycRequest,
@@ -109,6 +112,11 @@ export class AdminKycApiController {
   }
 
   @Post("documents/:documentId/access")
+  @AdminAudit({
+    action: "KYC_DOCUMENT_ACCESS_ISSUE",
+    targetType: "KYC_DOCUMENT",
+    targetParam: "documentId",
+  })
   async issueAccess(
     @Param("documentId", new ZodValidationPipe(z.string().uuid())) documentId: string,
     @Req() request: HttpRequest,

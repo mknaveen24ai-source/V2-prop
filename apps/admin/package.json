@@ -13,13 +13,15 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
+    "@propfirm/contracts": "workspace:*",
+    "@propfirm/shared": "workspace:*",
     "@propfirm/ui": "workspace:*",
+    "@sentry/browser": "10.76.2",
     "lucide-react": "1.45.0",
     "react": "19.3.0",
     "react-dom": "19.3.0",
     "react-router-dom": "7.18.3",
-    "recharts": "3.8.0",
-    "@propfirm/contracts": "workspace:*"
+    "recharts": "3.8.0"
   },
   "devDependencies": {
     "@tailwindcss/vite": "4.3.3",

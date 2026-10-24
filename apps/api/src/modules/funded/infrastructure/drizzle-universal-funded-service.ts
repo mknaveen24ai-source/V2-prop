@@ -8,6 +8,7 @@ import {
   type DatabaseTransaction,
   type QueryResultRow,
 } from "@propfirm/database";
+import { recordAdminAuditEvent } from "../../../platform/audit/index.js";
 import {
   buildFundedRuleSnapshot,
   formatFundedPublicAccountId,
@@ -385,7 +386,13 @@ export class DrizzleUniversalFundedService {
       const account = selected.rows[0];
       if (account === undefined) throw fundedError("FUNDED_NOT_FOUND", "Funded account not found");
       await transaction.query("SELECT id FROM users WHERE id=$1 FOR UPDATE", [account.user_id]);
-      if (account.status === "ACTIVE") return result(account);
+      if (account.status === "ACTIVE") {
+        if (audit !== undefined)
+          await recordAdminAuditEvent(transaction, {
+            after: { status: "ACTIVE", idempotentReplay: true, reason: audit.reason },
+          });
+        return result(account);
+      }
       if (account.status !== "FUNDED_ACTIVATION_PENDING") {
         throw fundedError("FUNDED_ACTIVATION_NOT_ALLOWED", "Account is not activation pending");
       }
@@ -411,6 +418,10 @@ export class DrizzleUniversalFundedService {
             Number(BigInt(account.version) + 1n),
           ],
         );
+        await recordAdminAuditEvent(transaction, {
+          before: { status: account.status },
+          after: { status: "ACTIVE", reason: audit.reason },
+        });
       }
       const current = await transaction.query<UniversalAuthorityRow>(
         `${UNIVERSAL_SELECT} WHERE funded.id=$1`,

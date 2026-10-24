@@ -74,6 +74,7 @@ describe("Trader, Admin and Support authentication persistence", () => {
     await redis.connect();
     clients = {
       database: testDatabase.client,
+      readinessDatabase: testDatabase.client,
       redis,
       connect: () => Promise.resolve(),
       onApplicationShutdown: () => Promise.resolve(),

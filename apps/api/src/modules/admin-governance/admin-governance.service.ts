@@ -4,6 +4,7 @@ import { loadApiConfig } from "@propfirm/config/server";
 import { decimalFromString, decimalToString } from "@propfirm/shared/decimal";
 import { withTransaction, type DatabaseTransaction, type QueryResultRow } from "@propfirm/database";
 import { generateSecret, generateURI, verify as verifyTotp } from "otplib";
+import { recordAdminAuditEvent } from "../../platform/audit/index.js";
 import { RuntimeClients } from "../../platform/infrastructure/runtime-clients.js";
 import {
   AUTH_TOKEN_DELIVERY,
@@ -86,6 +87,7 @@ interface InvitationRow extends QueryResultRow {
   admin_id: string;
   email_original: string;
   status: string;
+  admin_role: string;
   token_hash: string;
   totp_secret_encrypted: string | null;
   expires_at: Date;
@@ -175,6 +177,29 @@ export async function audit(
       input.occurredAt,
     ],
   );
+  // O-02: the same transaction also writes the single append-only admin audit trail.
+  await recordAdminAuditEvent(transaction, {
+    targetId: input.targetId,
+    targetType: input.targetType,
+    before: input.before,
+    after: auditAfter(input.after, input.reason),
+    actor: { id: context.actorId, role: context.actorRole },
+  });
+}
+
+function auditRole(role: string): "ADMIN" | "SUPER_ADMIN" {
+  return role === "SUPER_ADMIN" ? "SUPER_ADMIN" : "ADMIN";
+}
+
+/** The operator's reason travels with the resulting state in the audit trail's `after`. */
+export function auditAfter(after: unknown, reason: string | null | undefined): unknown {
+  const state =
+    typeof after === "object" && after !== null && !Array.isArray(after)
+      ? (after as Record<string, unknown>)
+      : after === undefined || after === null
+        ? {}
+        : { result: after };
+  return reason === undefined || reason === null ? state : { ...state, reason };
 }
 
 @Injectable()
@@ -615,7 +640,7 @@ export class AdminGovernanceService {
   async setupInvitation(input: InvitationSetupInput) {
     const hash = secretHash(input.token);
     const result = await this.clients.database.query<InvitationRow>(
-      `SELECT invitation.*,identity.email_original,identity.status
+      `SELECT invitation.*,identity.email_original,identity.status,identity.role AS admin_role
          FROM admin_invitations invitation
          JOIN admin_identities identity ON identity.id=invitation.admin_id
         WHERE invitation.token_hash=$1 AND invitation.consumed_at IS NULL
@@ -633,13 +658,23 @@ export class AdminGovernanceService {
             invitation.totp_secret_encrypted,
             this.config.auth.admin.totpEncryptionKey,
           );
-    if (invitation.totp_secret_encrypted === null) {
-      await this.clients.database.query(
-        `UPDATE admin_invitations SET totp_secret_encrypted=$2
-          WHERE id=$1 AND totp_secret_encrypted IS NULL AND consumed_at IS NULL`,
-        [invitation.id, encryptTotpSecret(secret, this.config.auth.admin.totpEncryptionKey)],
-      );
-    }
+    const newlyEnrolled = invitation.totp_secret_encrypted === null;
+    // O-02: the (unauthenticated, invitation-token) enrolment step is attributed to the invited
+    // admin. The generated TOTP secret is never part of the audit event.
+    await withTransaction(this.clients.database.pool, async (transaction) => {
+      if (newlyEnrolled) {
+        await transaction.query(
+          `UPDATE admin_invitations SET totp_secret_encrypted=$2
+            WHERE id=$1 AND totp_secret_encrypted IS NULL AND consumed_at IS NULL`,
+          [invitation.id, encryptTotpSecret(secret, this.config.auth.admin.totpEncryptionKey)],
+        );
+      }
+      await recordAdminAuditEvent(transaction, {
+        targetId: invitation.admin_id,
+        after: { totpEnrollmentStarted: true, newSecret: newlyEnrolled },
+        actor: { id: invitation.admin_id, role: auditRole(invitation.admin_role) },
+      });
+    });
     return Object.freeze({
       email: invitation.email_original,
       totpSecret: secret,
@@ -654,7 +689,7 @@ export class AdminGovernanceService {
 
   async completeInvitation(input: InvitationCompleteInput) {
     const invitationResult = await this.clients.database.query<InvitationRow>(
-      `SELECT invitation.*,identity.email_original,identity.status
+      `SELECT invitation.*,identity.email_original,identity.status,identity.role AS admin_role
          FROM admin_invitations invitation
          JOIN admin_identities identity ON identity.id=invitation.admin_id
         WHERE invitation.token_hash=$1 AND invitation.consumed_at IS NULL
@@ -686,7 +721,7 @@ export class AdminGovernanceService {
     const now = new Date();
     await withTransaction(this.clients.database.pool, async (transaction) => {
       const locked = await transaction.query<InvitationRow>(
-        `SELECT invitation.*,identity.email_original,identity.status
+        `SELECT invitation.*,identity.email_original,identity.status,identity.role AS admin_role
            FROM admin_invitations invitation
            JOIN admin_identities identity ON identity.id=invitation.admin_id
           WHERE invitation.id=$1 AND invitation.token_hash=$2 AND invitation.consumed_at IS NULL
@@ -729,6 +764,17 @@ export class AdminGovernanceService {
           now,
         ],
       );
+      // Password, TOTP secret and recovery codes are deliberately absent from the event.
+      await recordAdminAuditEvent(transaction, {
+        targetId: invitation.admin_id,
+        before: { status: "INVITED" },
+        after: {
+          status: "ACTIVE",
+          twoFactorEnabled: true,
+          recoveryCodesIssued: recoveryCodes.length,
+        },
+        actor: { id: invitation.admin_id, role: auditRole(invitation.admin_role) },
+      });
     });
     return Object.freeze({ activated: true, recoveryCodes: Object.freeze(recoveryCodes) });
   }

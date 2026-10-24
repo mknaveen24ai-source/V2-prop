@@ -1,6 +1,7 @@
 import { Body, Controller, Get, Headers, Param, Post, Query, Req } from "@nestjs/common";
 import { loadApiConfig } from "@propfirm/config/server";
 import { z } from "zod";
+import { AdminAudit } from "../../../platform/audit/index.js";
 import { ZodValidationPipe } from "../../../platform/http/zod-validation.pipe.js";
 import { AUTH_COOKIES } from "../../../platform/security/auth-surface.js";
 import { assertCsrf } from "../../../platform/security/origin-csrf.js";
@@ -193,6 +194,11 @@ export class AdminPayoutApiController {
   }
 
   @Post("competition-prizes/:payoutId/transition")
+  @AdminAudit({
+    action: "COMPETITION_PRIZE_PAYOUT_TRANSITION",
+    targetType: "PAYOUT",
+    targetParam: "payoutId",
+  })
   async transitionCompetitionPrize(
     @Param("payoutId", new ZodValidationPipe(z.string().uuid())) payoutId: string,
     @Body(new ZodValidationPipe(payoutTransitionSchema)) input: PayoutTransitionRequest,
@@ -220,6 +226,11 @@ export class AdminPayoutApiController {
   }
 
   @Post("competition-prizes/:payoutId/paid")
+  @AdminAudit({
+    action: "COMPETITION_PRIZE_PAYOUT_MARK_PAID",
+    targetType: "PAYOUT",
+    targetParam: "payoutId",
+  })
   async competitionPrizePaid(
     @Param("payoutId", new ZodValidationPipe(z.string().uuid())) payoutId: string,
     @Body(new ZodValidationPipe(markPayoutPaidSchema)) input: MarkPayoutPaidRequest,
@@ -247,6 +258,7 @@ export class AdminPayoutApiController {
   }
 
   @Post(":payoutId/transition")
+  @AdminAudit({ action: "PAYOUT_TRANSITION", targetType: "PAYOUT", targetParam: "payoutId" })
   async transition(
     @Param("payoutId", new ZodValidationPipe(z.string().uuid())) payoutId: string,
     @Body(new ZodValidationPipe(payoutTransitionSchema)) input: PayoutTransitionRequest,
@@ -274,6 +286,7 @@ export class AdminPayoutApiController {
   }
 
   @Post(":payoutId/paid")
+  @AdminAudit({ action: "PAYOUT_MARK_PAID", targetType: "PAYOUT", targetParam: "payoutId" })
   async paid(
     @Param("payoutId", new ZodValidationPipe(z.string().uuid())) payoutId: string,
     @Body(new ZodValidationPipe(markPayoutPaidSchema)) input: MarkPayoutPaidRequest,

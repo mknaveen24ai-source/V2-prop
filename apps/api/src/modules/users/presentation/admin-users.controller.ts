@@ -1,6 +1,7 @@
 import { Body, Controller, Get, Inject, Param, Post, Query, Req } from "@nestjs/common";
 import { loadApiConfig } from "@propfirm/config/server";
 import { z } from "zod";
+import { AdminAudit, AdminAuditExempt } from "../../../platform/audit/index.js";
 import { ZodValidationPipe } from "../../../platform/http/zod-validation.pipe.js";
 import { AUTH_COOKIES } from "../../../platform/security/auth-surface.js";
 import { assertCsrf } from "../../../platform/security/origin-csrf.js";
@@ -84,6 +85,9 @@ export class AdminUsersController {
   }
 
   @Post("search")
+  @AdminAuditExempt(
+    "Read-only trader search carried as POST for the query body; it changes no state.",
+  )
   async search(
     @Body(new ZodValidationPipe(adminUserSearchSchema)) input: AdminUserSearch,
     @Req() request: HttpRequest,
@@ -128,6 +132,7 @@ export class AdminUsersController {
   }
 
   @Post(":id/suspend")
+  @AdminAudit({ action: "USER_SUSPEND", targetType: "USER", targetParam: "id" })
   async suspend(
     @Param("id", new ZodValidationPipe(z.string().uuid())) id: string,
     @Body(new ZodValidationPipe(adminReasonSchema)) input: AdminReasonRequest,
@@ -140,6 +145,7 @@ export class AdminUsersController {
   }
 
   @Post(":id/reactivate")
+  @AdminAudit({ action: "USER_REACTIVATE", targetType: "USER", targetParam: "id" })
   async reactivate(
     @Param("id", new ZodValidationPipe(z.string().uuid())) id: string,
     @Body(new ZodValidationPipe(adminReasonSchema)) input: AdminReasonRequest,
@@ -161,6 +167,7 @@ export class AdminUsersController {
   }
 
   @Post(":id/logout-all")
+  @AdminAudit({ action: "USER_LOGOUT_ALL", targetType: "USER", targetParam: "id" })
   async logoutAll(
     @Param("id", new ZodValidationPipe(z.string().uuid())) id: string,
     @Body(new ZodValidationPipe(adminReasonSchema)) input: AdminReasonRequest,

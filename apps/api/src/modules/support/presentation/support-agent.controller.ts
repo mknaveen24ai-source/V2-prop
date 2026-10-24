@@ -1,6 +1,7 @@
 import { Body, Controller, Get, Headers, Inject, Param, Post, Query, Req } from "@nestjs/common";
 import { loadApiConfig } from "@propfirm/config/server";
 import { z } from "zod";
+import { AdminAudit, AdminAuditExempt } from "../../../platform/audit/index.js";
 import { ZodValidationPipe } from "../../../platform/http/zod-validation.pipe.js";
 import { AUTH_COOKIES } from "../../../platform/security/auth-surface.js";
 import { assertCsrf } from "../../../platform/security/origin-csrf.js";
@@ -103,6 +104,9 @@ export class SupportAgentController {
   }
 
   @Post("tickets/search")
+  @AdminAuditExempt(
+    "Read-only ticket search carried as POST for the query body; it changes no state.",
+  )
   async search(
     @Body(new ZodValidationPipe(supportTicketSearchSchema)) input: SupportTicketSearch,
     @Req() request: HttpRequest,
@@ -145,6 +149,7 @@ export class SupportAgentController {
   }
 
   @Post("tickets/:id/claim")
+  @AdminAudit({ action: "SUPPORT_TICKET_CLAIM", targetType: "SUPPORT_TICKET", targetParam: "id" })
   async claim(
     @Param("id", new ZodValidationPipe(z.string().uuid())) id: string,
     @Body(new ZodValidationPipe(z.object({}).strict())) _input: Record<string, never>,
@@ -156,6 +161,7 @@ export class SupportAgentController {
   }
 
   @Post("tickets/:id/release")
+  @AdminAudit({ action: "SUPPORT_TICKET_RELEASE", targetType: "SUPPORT_TICKET", targetParam: "id" })
   async release(
     @Param("id", new ZodValidationPipe(z.string().uuid())) id: string,
     @Body(new ZodValidationPipe(optionalReasonSchema)) input: OptionalReasonRequest,
@@ -170,6 +176,11 @@ export class SupportAgentController {
   }
 
   @Post("tickets/:id/transfer")
+  @AdminAudit({
+    action: "SUPPORT_TICKET_CHANGE_OWNER",
+    targetType: "SUPPORT_TICKET",
+    targetParam: "id",
+  })
   async transfer(
     @Param("id", new ZodValidationPipe(z.string().uuid())) id: string,
     @Body(new ZodValidationPipe(transferSchema)) input: TransferRequest,
@@ -196,6 +207,7 @@ export class SupportAgentController {
   }
 
   @Post("tickets/:id/messages")
+  @AdminAudit({ action: "SUPPORT_TICKET_REPLY", targetType: "SUPPORT_TICKET", targetParam: "id" })
   async message(
     @Param("id", new ZodValidationPipe(z.string().uuid())) id: string,
     @Body(new ZodValidationPipe(messageSchema)) input: MessageRequest,
@@ -217,6 +229,11 @@ export class SupportAgentController {
   }
 
   @Post("tickets/:id/internal-notes")
+  @AdminAudit({
+    action: "SUPPORT_TICKET_INTERNAL_NOTE",
+    targetType: "SUPPORT_TICKET",
+    targetParam: "id",
+  })
   async internalNote(
     @Param("id", new ZodValidationPipe(z.string().uuid())) id: string,
     @Body(new ZodValidationPipe(messageSchema)) input: MessageRequest,
@@ -238,6 +255,11 @@ export class SupportAgentController {
   }
 
   @Post("tickets/:id/escalate")
+  @AdminAudit({
+    action: "SUPPORT_TICKET_ESCALATE",
+    targetType: "SUPPORT_TICKET",
+    targetParam: "id",
+  })
   async escalate(
     @Param("id", new ZodValidationPipe(z.string().uuid())) id: string,
     @Body(new ZodValidationPipe(escalationSchema)) input: EscalationRequest,
@@ -252,6 +274,7 @@ export class SupportAgentController {
   }
 
   @Post("tickets/:id/resolve")
+  @AdminAudit({ action: "SUPPORT_TICKET_RESOLVE", targetType: "SUPPORT_TICKET", targetParam: "id" })
   async resolve(
     @Param("id", new ZodValidationPipe(z.string().uuid())) id: string,
     @Body(new ZodValidationPipe(optionalReasonSchema)) input: OptionalReasonRequest,
@@ -266,6 +289,7 @@ export class SupportAgentController {
   }
 
   @Post("tickets/:id/reopen")
+  @AdminAudit({ action: "SUPPORT_TICKET_REOPEN", targetType: "SUPPORT_TICKET", targetParam: "id" })
   async reopen(
     @Param("id", new ZodValidationPipe(z.string().uuid())) id: string,
     @Body(new ZodValidationPipe(optionalReasonSchema)) input: OptionalReasonRequest,

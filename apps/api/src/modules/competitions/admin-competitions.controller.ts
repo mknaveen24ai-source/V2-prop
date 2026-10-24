@@ -1,6 +1,7 @@
 import { Body, Controller, Get, Headers, Param, Patch, Post, Query, Req } from "@nestjs/common";
 import { loadApiConfig } from "@propfirm/config/server";
 import { z } from "zod";
+import { AdminAudit } from "../../platform/audit/index.js";
 import { ZodValidationPipe } from "../../platform/http/zod-validation.pipe.js";
 import { AUTH_COOKIES, type SessionPrincipal } from "../../platform/security/auth-surface.js";
 import { assertCsrf } from "../../platform/security/origin-csrf.js";
@@ -109,6 +110,7 @@ export class AdminCompetitionsController {
   }
 
   @Post()
+  @AdminAudit({ action: "COMPETITION_CREATE", targetType: "COMPETITION" })
   async create(
     @Body(new ZodValidationPipe(createCompetitionSchema)) input: CreateCompetitionInput,
     @Req() request: HttpRequest,
@@ -140,6 +142,11 @@ export class AdminCompetitionsController {
   }
 
   @Patch(":competitionId")
+  @AdminAudit({
+    action: "COMPETITION_UPDATE",
+    targetType: "COMPETITION",
+    targetParam: "competitionId",
+  })
   async update(
     @Param("competitionId", new ZodValidationPipe(uuid)) competitionId: string,
     @Body(new ZodValidationPipe(updateCompetitionSchema)) input: UpdateCompetitionInput,
@@ -154,6 +161,11 @@ export class AdminCompetitionsController {
   }
 
   @Post(":competitionId/open-registration")
+  @AdminAudit({
+    action: "COMPETITION_OPEN_REGISTRATION",
+    targetType: "COMPETITION",
+    targetParam: "competitionId",
+  })
   async openRegistration(
     @Param("competitionId", new ZodValidationPipe(uuid)) competitionId: string,
     @Body(new ZodValidationPipe(adminActionSchema)) input: AdminCompetitionAction,
@@ -181,6 +193,11 @@ export class AdminCompetitionsController {
   }
 
   @Post(":competitionId/test-participants")
+  @AdminAudit({
+    action: "COMPETITION_TEST_PARTICIPANT_CREATE",
+    targetType: "COMPETITION",
+    targetParam: "competitionId",
+  })
   async createTestParticipant(
     @Param("competitionId", new ZodValidationPipe(uuid)) competitionId: string,
     @Body(new ZodValidationPipe(createTestParticipantSchema)) input: CreateTestParticipantInput,
@@ -217,6 +234,11 @@ export class AdminCompetitionsController {
   }
 
   @Post(":competitionId/cancel")
+  @AdminAudit({
+    action: "COMPETITION_CANCEL",
+    targetType: "COMPETITION",
+    targetParam: "competitionId",
+  })
   async cancel(
     @Param("competitionId", new ZodValidationPipe(uuid)) competitionId: string,
     @Body(new ZodValidationPipe(adminActionSchema)) input: AdminCompetitionAction,
@@ -231,6 +253,11 @@ export class AdminCompetitionsController {
   }
 
   @Post(":competitionId/actions/:action")
+  @AdminAudit({
+    action: "COMPETITION_ACTION",
+    targetType: "COMPETITION",
+    targetParam: "competitionId",
+  })
   async action(
     @Param("competitionId", new ZodValidationPipe(uuid)) competitionId: string,
     @Param(
@@ -260,6 +287,11 @@ export class AdminCompetitionsController {
   }
 
   @Post(":competitionId/entries/:entryId/disqualify")
+  @AdminAudit({
+    action: "COMPETITION_ENTRY_DISQUALIFY",
+    targetType: "COMPETITION_ENTRY",
+    targetParam: "entryId",
+  })
   async disqualify(
     @Param("competitionId", new ZodValidationPipe(uuid)) competitionId: string,
     @Param("entryId", new ZodValidationPipe(uuid)) entryId: string,
@@ -280,6 +312,11 @@ export class AdminCompetitionsController {
   }
 
   @Post(":competitionId/entries/:entryId/correct")
+  @AdminAudit({
+    action: "COMPETITION_ENTRY_CORRECT",
+    targetType: "COMPETITION_ENTRY",
+    targetParam: "entryId",
+  })
   async correct(
     @Param("competitionId", new ZodValidationPipe(uuid)) competitionId: string,
     @Param("entryId", new ZodValidationPipe(uuid)) entryId: string,

@@ -2,6 +2,7 @@ import { Body, Controller, Get, Inject, Param, Post, Query, Req } from "@nestjs/
 import { loadApiConfig } from "@propfirm/config/server";
 import type { ChallengePhaseAttemptId } from "@propfirm/contracts/ids";
 import { z } from "zod";
+import { AdminAudit } from "../../../platform/audit/index.js";
 import { ZodValidationPipe } from "../../../platform/http/zod-validation.pipe.js";
 import { AUTH_COOKIES } from "../../../platform/security/auth-surface.js";
 import { assertCsrf } from "../../../platform/security/origin-csrf.js";
@@ -69,6 +70,11 @@ export class AdminChallengeReviewController {
   }
 
   @Post(":attemptId/decision")
+  @AdminAudit({
+    action: "CHALLENGE_REVIEW_DECIDE",
+    targetType: "CHALLENGE_PHASE_ATTEMPT",
+    targetParam: "attemptId",
+  })
   async decide(
     @Param("attemptId", new ZodValidationPipe(z.string().uuid())) attemptId: string,
     @Body(new ZodValidationPipe(adminChallengeReviewDecisionSchema))

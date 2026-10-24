@@ -4,6 +4,7 @@ import { z } from "zod";
 import { loadApiConfig } from "@propfirm/config/server";
 import { validateInstrumentSchedule, withTransaction } from "@propfirm/database";
 import { createLaunchSymbolRegistry } from "@propfirm/providers";
+import { AdminAudit, recordAdminAuditEvent } from "../../platform/audit/index.js";
 import { RuntimeClients } from "../../platform/infrastructure/runtime-clients.js";
 import { ZodValidationPipe } from "../../platform/http/zod-validation.pipe.js";
 import { AUTH_COOKIES } from "../../platform/security/auth-surface.js";
@@ -75,6 +76,7 @@ export class AdminBillingController {
     };
   }
   @Post("schedules")
+  @AdminAudit({ action: "MARKET_SCHEDULE_CREATE", targetType: "INSTRUMENT_SESSION_SCHEDULE" })
   async schedule(
     @Body(new ZodValidationPipe(marketScheduleSchema)) input: z.infer<typeof marketScheduleSchema>,
     @Req() request: BrowserRequest & { requestId?: string },
@@ -128,6 +130,10 @@ export class AdminBillingController {
           at,
         ],
       );
+      await recordAdminAuditEvent(tx, {
+        targetId: id,
+        after: { scheduleId: id, ...document, reason },
+      });
     });
     return { data: { scheduleId: id }, meta: { requestId: request.requestId ?? "unknown" } };
   }

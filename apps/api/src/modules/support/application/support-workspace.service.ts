@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { Inject, Injectable } from "@nestjs/common";
 import { withTransaction, type DatabaseTransaction, type QueryResultRow } from "@propfirm/database";
+import { recordAdminAuditEvent } from "../../../platform/audit/index.js";
 import { RuntimeClients } from "../../../platform/infrastructure/runtime-clients.js";
 
 export const TICKET_STATUSES = [
@@ -523,6 +524,10 @@ export class SupportWorkspaceService {
       if (ticket.status === "NEW") {
         await this.statusEvent(transaction, ticket, "OPEN", "SUPPORT", agentId, "CLAIM");
       }
+      await recordAdminAuditEvent(transaction, {
+        before: { assignedAgentId: ticket.assigned_agent_id, status: ticket.status },
+        after: { assignedAgentId: agentId, status: nextStatus },
+      });
       return supportTicketDto(row, false);
     });
   }
@@ -542,6 +547,10 @@ export class SupportWorkspaceService {
         [ticket.id, new Date(), agentId],
       );
       await this.assignment(transaction, ticket.id, "RELEASE", agentId, null, agentId, reason);
+      await recordAdminAuditEvent(transaction, {
+        before: { assignedAgentId: agentId },
+        after: { assignedAgentId: null, reason },
+      });
       return supportTicketDto(updated.rows[0] ?? ticket, false);
     });
   }
@@ -596,6 +605,15 @@ export class SupportWorkspaceService {
       );
       const row = updated.rows[0];
       if (row === undefined) throw new Error("TICKET_OWNER_UPDATE_FAILED");
+      await recordAdminAuditEvent(transaction, {
+        before: { assignedAgentId: ticket.assigned_agent_id, teamId: ticket.team_id },
+        after: {
+          assignedAgentId: targetAgent.id,
+          teamId: targetAgent.team_id,
+          ownershipAction: input.action,
+          reason: input.reason,
+        },
+      });
       return supportTicketDto(row, false);
     });
   }
@@ -619,7 +637,7 @@ export class SupportWorkspaceService {
           "Ticket ownership is required",
         );
       }
-      return this.insertMessage(transaction, {
+      const message = await this.insertMessage(transaction, {
         ticketId: ticket.id,
         clientMessageId: input.clientMessageId,
         authorType: "SUPPORT",
@@ -627,6 +645,15 @@ export class SupportWorkspaceService {
         visibility: input.internal ? "INTERNAL_NOTE" : "CUSTOMER_VISIBLE",
         body: input.body,
       });
+      // The message body is customer/support content and is not copied into the audit trail.
+      await recordAdminAuditEvent(transaction, {
+        after: {
+          visibility: input.internal ? "INTERNAL_NOTE" : "CUSTOMER_VISIBLE",
+          clientMessageId: input.clientMessageId,
+          bodyLength: input.body.length,
+        },
+      });
+      return message;
     });
   }
 
@@ -652,6 +679,10 @@ export class SupportWorkspaceService {
       await this.statusEvent(transaction, ticket, "ESCALATED", "SUPPORT", agentId, reason);
       const row = updated.rows[0];
       if (row === undefined) throw new Error("TICKET_ESCALATION_FAILED");
+      await recordAdminAuditEvent(transaction, {
+        before: { status: ticket.status },
+        after: { status: "ESCALATED", escalationId, reason, summary },
+      });
       return Object.freeze({ escalationId, ticket: supportTicketDto(row, false) });
     });
   }
@@ -677,6 +708,10 @@ export class SupportWorkspaceService {
       await this.statusEvent(transaction, ticket, "RESOLVED", "SUPPORT", agentId, reason);
       const row = updated.rows[0];
       if (row === undefined) throw new Error("TICKET_RESOLVE_FAILED");
+      await recordAdminAuditEvent(transaction, {
+        before: { status: ticket.status },
+        after: { status: "RESOLVED", reason },
+      });
       return supportTicketDto(row, false);
     });
   }
@@ -684,7 +719,12 @@ export class SupportWorkspaceService {
   async reopenSupportTicket(agentId: string, ticketId: string, reason: string | null) {
     return withTransaction(this.clients.database.pool, async (transaction) => {
       const ticket = await this.lockVisibleSupportTicket(transaction, agentId, ticketId);
-      return this.reopen(transaction, ticket, "SUPPORT", agentId, reason);
+      const reopened = await this.reopen(transaction, ticket, "SUPPORT", agentId, reason);
+      await recordAdminAuditEvent(transaction, {
+        before: { status: ticket.status },
+        after: { status: "OPEN", reason },
+      });
+      return reopened;
     });
   }
 

@@ -43,7 +43,7 @@ export function databaseOperationalMetrics(pool: Pool) {
   };
 }
 /** Aggregate operational counts only. No account, user, wallet or provider payload labels. */
-export async function readOperationalBacklogs(database: DatabaseClient) {
+export async function readOperationalBacklogs(database: Pick<DatabaseClient, "query">) {
   return (
     await database.query<{
       pending_orders: number;

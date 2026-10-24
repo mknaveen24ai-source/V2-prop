@@ -232,6 +232,10 @@ export function createEngineTradingIngressHandler(
         requestId: requiredText(input, "requestId"),
         idempotencyKey: requiredText(input, "idempotencyKey"),
         ...(typeof input["reference"] === "string" ? { reference: input["reference"] } : {}),
+        ...(typeof input["auditIp"] === "string" ? { auditIp: input["auditIp"] } : {}),
+        ...(typeof input["auditUserAgent"] === "string"
+          ? { auditUserAgent: input["auditUserAgent"] }
+          : {}),
       });
       return Object.freeze({ status: 200, data: result });
     }

@@ -1,6 +1,7 @@
 import { Body, Controller, Get, Param, Patch, Post, Req } from "@nestjs/common";
 import { loadApiConfig } from "@propfirm/config/server";
 import { z } from "zod";
+import { AdminAudit } from "../../../platform/audit/index.js";
 import { ZodValidationPipe } from "../../../platform/http/zod-validation.pipe.js";
 import { AUTH_COOKIES } from "../../../platform/security/auth-surface.js";
 import { assertCsrf } from "../../../platform/security/origin-csrf.js";
@@ -60,6 +61,7 @@ export class AdminInventoryApiController {
   }
 
   @Post("windows")
+  @AdminAudit({ action: "INVENTORY_WINDOW_CREATE", targetType: "INVENTORY_WINDOW" })
   async create(
     @Body(new ZodValidationPipe(createInventoryWindowSchema)) input: CreateInventoryWindowRequest,
     @Req() request: HttpRequest,
@@ -77,6 +79,11 @@ export class AdminInventoryApiController {
   }
 
   @Patch("windows/:id")
+  @AdminAudit({
+    action: "INVENTORY_WINDOW_UPDATE",
+    targetType: "INVENTORY_WINDOW",
+    targetParam: "id",
+  })
   async update(
     @Param("id", new ZodValidationPipe(z.string().uuid())) id: string,
     @Body(new ZodValidationPipe(updateInventoryWindowSchema)) input: UpdateInventoryWindowRequest,

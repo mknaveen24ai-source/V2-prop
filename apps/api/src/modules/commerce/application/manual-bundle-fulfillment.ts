@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { withTransaction, type DatabaseClient, type QueryResultRow } from "@propfirm/database";
+import { recordAdminAuditEvent } from "../../../platform/audit/index.js";
 import { commerceError } from "../domain/index.js";
 import { DrizzleChallengeInventory } from "../infrastructure/drizzle-challenge-inventory.js";
 import type { FulfillPaidChallengeOrderUseCase } from "./fulfill-paid-challenge-order.js";
@@ -188,6 +189,18 @@ export class ManualBundleFulfillmentUseCase {
           input.allocatedAt,
         ],
       );
+      await recordAdminAuditEvent(transaction, {
+        targetId: input.publicPaymentId,
+        before: {
+          status: "MANUAL_REVIEW",
+          inventoryReservationId: authority.inventory_reservation_id,
+        },
+        after: {
+          status: "AWAITING_PAYMENT",
+          inventoryReservationId: reservation.reservationId,
+          reason: input.reason,
+        },
+      });
     });
     return this.fulfillment.execute(authority.checkout_id, authority.payment_id);
   }

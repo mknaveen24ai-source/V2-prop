@@ -1,3 +1,4 @@
+import { recordAdminAuditEvent } from "../../platform/audit/index.js";
 import { calculateCouponPricing } from "../commerce/domain/order-pricing.js";
 import { randomUUID } from "node:crypto";
 import { withTransaction, type DatabaseClient, type DatabaseTransaction } from "@propfirm/database";
@@ -363,6 +364,11 @@ export class CouponService {
           at,
         ],
       );
+      await recordAdminAuditEvent(tx, {
+        targetId: couponId,
+        before: previous ?? null,
+        after: { ...after, reason: input.reason },
+      });
       return after;
     });
   }

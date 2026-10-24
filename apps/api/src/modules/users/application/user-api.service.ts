@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { Inject, Injectable, Optional } from "@nestjs/common";
 import { withTransaction, type QueryResultRow } from "@propfirm/database";
+import { recordAdminAuditEvent } from "../../../platform/audit/index.js";
 import { RuntimeClients } from "../../../platform/infrastructure/runtime-clients.js";
 import { RealtimeRevocationService } from "../../../platform/security/realtime-revocation.service.js";
 
@@ -331,6 +332,7 @@ export class UserApiService {
         "ADMIN_USER_LOGOUT_ALL",
         reason,
         now,
+        { before: null, after: { sessionsRevoked: true } },
       );
       return Object.freeze({ userId, loggedOut: true });
     });
@@ -384,6 +386,7 @@ export class UserApiService {
         status === "SUSPENDED" ? "ADMIN_USER_SUSPENDED" : "ADMIN_USER_REACTIVATED",
         reason,
         now,
+        { before: { status: user.status }, after: { status } },
       );
     });
     await this.realtimeRevocation?.revoke({ userId });
@@ -397,6 +400,7 @@ export class UserApiService {
     eventType: string,
     reason: string,
     occurredAt: Date,
+    change: { readonly before: unknown; readonly after: Record<string, unknown> },
   ): Promise<void> {
     await transaction.query(
       `INSERT INTO security_events
@@ -410,5 +414,10 @@ export class UserApiService {
         occurredAt,
       ],
     );
+    // O-02: the single append-only admin audit trail, in the same transaction.
+    await recordAdminAuditEvent(transaction, {
+      before: change.before,
+      after: { ...change.after, eventType, reason },
+    });
   }
 }

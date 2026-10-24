@@ -21,6 +21,7 @@ import {
   vi,
   type MockInstance,
 } from "vitest";
+import { runWithAdminAudit } from "../../../platform/audit/index.js";
 import { DrizzleKycService } from "./drizzle-kyc-service.js";
 
 vi.mock("node:fs/promises", async (importOriginal) => {
@@ -276,31 +277,69 @@ describe("Days 51-52 private manual KYC runtime", () => {
     const detail = await service.adminDetail(CASE_ID);
     expect(detail.submissions).toHaveLength(2);
     expect(detail.submissions[0]).toMatchObject({ firstName: "Ada", phone: "+15557654321" });
-    await service.startReview(CASE_ID, "4", NOW);
+    // O-02: each KYC admin action writes one audit row in its own transaction.
+    const audited = <Result>(requestId: string, run: () => Promise<Result>) =>
+      runWithAdminAudit(
+        {
+          handler: "AdminKycApiController.test",
+          surface: "ADMIN",
+          action: "KYC_TEST",
+          targetType: "KYC_CASE",
+          routeTargetId: CASE_ID,
+          ip: "203.0.113.30",
+          userAgent: "kyc-audit-test",
+          requestId,
+          actor: { id: ADMIN_ID, role: "ADMIN" },
+          recorded: 0,
+        },
+        run,
+      );
+    await audited("req-kyc-start", () => service.startReview(CASE_ID, "4", NOW));
     await expect(
-      service.decide({
-        caseId: CASE_ID,
-        expectedVersion: "5",
-        adminId: ADMIN_ID,
-        action: "APPROVE",
-        internalReason: "Identity evidence verified",
-        customerSafeReason: null,
-        requiredCorrections: [],
-        decidedAt: NOW,
-      }),
+      audited("req-kyc-decide", () =>
+        service.decide({
+          caseId: CASE_ID,
+          expectedVersion: "5",
+          adminId: ADMIN_ID,
+          action: "APPROVE",
+          internalReason: "Identity evidence verified",
+          customerSafeReason: null,
+          requiredCorrections: [],
+          decidedAt: NOW,
+        }),
+      ),
     ).resolves.toMatchObject({ status: "APPROVED" });
 
     const approved = await service.adminDetail(CASE_ID);
     const documentId = approved.submissions[0]?.documents[0]?.id;
     if (documentId === undefined) throw new Error("KYC document fixture missing");
-    const access = await service.issueDocumentAccess({
-      documentId,
-      adminId: ADMIN_ID,
-      adminSessionId: SESSION_ID,
-      issuedAt: NOW,
-    });
+    const access = await audited("req-kyc-access", () =>
+      service.issueDocumentAccess({
+        documentId,
+        adminId: ADMIN_ID,
+        adminSessionId: SESSION_ID,
+        issuedAt: NOW,
+      }),
+    );
     const token = access.url.split("/").at(-1);
     if (token === undefined) throw new Error("KYC access token missing");
+    const auditRows = await database.client.query<{
+      request_id: string;
+      before: unknown;
+      after: Record<string, unknown>;
+    }>("SELECT request_id,before,after FROM admin_audit_events ORDER BY occurred_at,id", []);
+    expect(auditRows.rows.map((row) => row.request_id)).toEqual([
+      "req-kyc-start",
+      "req-kyc-decide",
+      "req-kyc-access",
+    ]);
+    expect(auditRows.rows[1]).toMatchObject({
+      before: { status: "UNDER_REVIEW" },
+      after: { status: "APPROVED", action: "APPROVE" },
+    });
+    expect(auditRows.rows[2]?.after).toMatchObject({ documentId });
+    // The document access token is a credential and never reaches the audit trail.
+    expect(JSON.stringify(auditRows.rows)).not.toContain(token);
     const document = await service.readAuthorizedDocument({
       token,
       adminId: ADMIN_ID,

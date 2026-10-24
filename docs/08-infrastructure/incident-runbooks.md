@@ -22,16 +22,9 @@ For jobs, inspect unpublished age, locked owner/time, attempts and safe error co
 
 ## Backup and isolated restore
 
-Before a separately authorized schema/release action, identify database/environment, private KYC storage, encryption-key versions, accepted source SHA and recovery owner. Back up PostgreSQL with a restricted destination and verified tooling. Use service-name credentials rather than putting passwords in commands:
+Backups are taken by the `backup` compose service (age-encrypted `pg_dump -Fc` plus the KYC file store, D-27 retention) and restored with `scripts/backup/restore.sh` into a disposable, empty database that verifies every table's row count, the money-table checksums and every KYC file. Procedure, schedule, retention, key escrow, managed-PostgreSQL point-in-time recovery steps and the D-27 recovery targets (RPO ≤ 5 min database / ≤ 24 h KYC files, RTO ≤ 4 h) are in [backup and restore](backup-restore.md).
 
-```bash
-PGSERVICE=<approved-service-name> pg_dump --format=custom --file=<private-backup-path>
-pg_restore --list <private-backup-path>
-```
-
-These placeholders require operator configuration; no such service or backup is claimed to exist. Listing an archive verifies readability, not a successful restore. Protect backups as sensitive financial/identity data and retain keys needed to decrypt stored fields and pending jobs.
-
-Restore into an isolated target only under explicit authorization, then validate schema/journal, account balances/executions, ledger/payout/payment identities, purchased rules, private document checksums, leases and idempotency before any traffic cutover. Do not replay already paid transfers or provision duplicate accounts. Record measured recovery point/time and restore checks; no RPO/RTO is invented.
+Before any separately authorized schema/release action, identify database/environment, KYC storage, encryption-key versions, accepted source SHA and recovery owner, and confirm the newest set exists (`backup.completed` log line, `DATABASE_BACKUP` heartbeat). After any restore, validate before traffic cutover as the document lists, and do not replay already paid transfers or provision duplicate accounts. Protect backups and the offline age identity as sensitive financial and identity data.
 
 ## Evidence and sources
 

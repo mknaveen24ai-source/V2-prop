@@ -82,6 +82,7 @@ describe("Phase 1 durable session invalidation across API and Engine sockets", (
     await redis.connect();
     clients = {
       database: database.client,
+      readinessDatabase: database.client,
       redis,
       connect: () => Promise.resolve(),
       onApplicationShutdown: () => Promise.resolve(),

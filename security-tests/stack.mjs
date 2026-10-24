@@ -30,6 +30,8 @@ const CADDY = {
   marketing: 18083,
 };
 const PORTS = { api: 14000, apiPlisio: 14010, engine: 14100, fakePlisio: 14200 };
+// O-01: every service exposes an internal metrics (Worker: health) listener beside its public port.
+const METRICS_PORTS = { api: 14001, apiPlisio: 14011, engine: 14101, worker: 14201 };
 const PROTECTED = new Set(["propfirm-v2-postgres", "propfirm-v2-redis"]);
 
 const key = (bytes = 32) => randomBytes(bytes).toString("base64");
@@ -133,6 +135,7 @@ function startServices(state) {
     ...common,
     REALTIME_TICKET_TTL_SECONDS: "5",
     API_PORT: String(port),
+    API_METRICS_PORT: String(port === PORTS.api ? METRICS_PORTS.api : METRICS_PORTS.apiPlisio),
     ENGINE_INTERNAL_URL: `http://127.0.0.1:${PORTS.engine}`,
     TRADER_JWT_SECRET: secrets.trader,
     ADMIN_JWT_SECRET: secrets.admin,
@@ -176,6 +179,7 @@ function startServices(state) {
       {
         ...common,
         ENGINE_PORT: String(PORTS.engine),
+        ENGINE_METRICS_PORT: String(METRICS_PORTS.engine),
         ENGINE_INSTANCE_ID: "security-tests",
         ENGINE_OWNERSHIP_MODE: "SINGLE",
         API_INTERNAL_URL: `http://127.0.0.1:${PORTS.api}/api/v1`,
@@ -211,6 +215,7 @@ function startServices(state) {
             "apps/worker/dist/main.js",
             {
               ...common,
+              WORKER_HEALTH_PORT: String(METRICS_PORTS.worker),
               API_INTERNAL_URL: `http://127.0.0.1:${PORTS.api}/api/v1`,
               AUTH_EMAIL_ENCRYPTION_KEY_BASE64: secrets.authEmail,
             },
@@ -367,6 +372,8 @@ async function up() {
       api: `http://127.0.0.1:${PORTS.api}/api/v1`,
       apiPlisio: `http://127.0.0.1:${PORTS.apiPlisio}/api/v1`,
       engine: `http://127.0.0.1:${PORTS.engine}`,
+      apiMetrics: `http://127.0.0.1:${METRICS_PORTS.api}`,
+      engineMetrics: `http://127.0.0.1:${METRICS_PORTS.engine}`,
       fakePlisio: `http://127.0.0.1:${PORTS.fakePlisio}`,
       caddyTrader: `http://127.0.0.1:${CADDY.trader}`,
       caddyAdmin: `http://127.0.0.1:${CADDY.admin}`,

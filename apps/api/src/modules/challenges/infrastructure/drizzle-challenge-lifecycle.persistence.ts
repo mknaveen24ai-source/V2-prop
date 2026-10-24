@@ -15,6 +15,7 @@ import {
   type DatabaseClient,
   type DatabaseTransaction,
 } from "@propfirm/database";
+import { recordAdminAuditEvent } from "../../../platform/audit/index.js";
 import {
   ADMIN_REJECTION_REASON,
   DEADLINE_EXPIRY_REASON,
@@ -1018,6 +1019,13 @@ export class DrizzleChallengeLifecyclePersistence
           throw challengeError("STATE_CONFLICT", "Review idempotency result is missing");
         }
         const responseAttemptId = record.response_snapshot?.["attemptId"];
+        await recordAdminAuditEvent(transaction, {
+          after: {
+            decision: replay.decision,
+            reviewId: record.result_reference_id,
+            idempotentReplay: true,
+          },
+        });
         return {
           reviewId: record.result_reference_id as ChallengeReviewId,
           lifecycle: lifecycleResult(
@@ -1120,6 +1128,16 @@ export class DrizzleChallengeLifecyclePersistence
           input.reviewedAt,
         ],
       );
+      await recordAdminAuditEvent(transaction, {
+        before: { attemptStatus: row.attempt_status },
+        after: {
+          decision: input.decision,
+          reason: input.reason,
+          reviewId: input.reviewId,
+          challengeId: result.challengeId,
+          resultingAttemptId: result.attemptId,
+        },
+      });
       return {
         reviewId: input.reviewId,
         lifecycle: result,

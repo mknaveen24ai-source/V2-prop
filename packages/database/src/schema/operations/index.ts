@@ -24,3 +24,4 @@ export * from "./global-order-halt.js";
 
 export * from "./worker-heartbeats.js";
 export * from "./engine-risk-continuity-epochs.js";
+export * from "./admin-audit-events.js";

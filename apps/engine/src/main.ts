@@ -1,3 +1,5 @@
+// R-02: first import, so the crash handlers exist before configuration or any other module loads.
+import "./crash-handlers.js";
 import { FridayCloseWorker } from "./modules/orders/application/friday-close-worker.js";
 import { createServer } from "node:http";
 import { randomUUID } from "node:crypto";
@@ -7,6 +9,7 @@ import {
   type InstrumentSessionSchedule,
   createDatabaseClient,
   OperationalReporter,
+  databaseOperationalMetrics,
 } from "@propfirm/database";
 import {
   BiQuoteMarketDataProvider,
@@ -14,6 +17,15 @@ import {
   MockMarketDataProvider,
 } from "@propfirm/providers";
 import { SystemClock } from "@propfirm/shared/time";
+import {
+  configureCrashFlushTimeout,
+  createMetricsRegistry,
+  flushErrorReports,
+  initErrorReporting,
+  reportError,
+  startInternalListener,
+} from "@propfirm/shared/observability/node";
+import { registerEngineMetrics } from "./engine-metrics.js";
 import {
   AcceptedTickPipeline,
   createHarnessTickIngestHandler,
@@ -75,6 +87,14 @@ import {
 } from "./modules/realtime/index.js";
 
 const config = loadEngineConfig();
+configureCrashFlushTimeout(config.observability.crashFlushTimeoutMilliseconds);
+// O-01: error tracking is off (no SDK load, no network) unless SENTRY_DSN is set.
+await initErrorReporting({
+  dsn: config.observability.sentryDsn ?? undefined,
+  release: config.observability.release,
+  environment: config.observability.environment,
+  service: "engine",
+});
 const database = createDatabaseClient({
   databaseUrl: config.database.url,
   pool: { max: config.database.poolMax },
@@ -404,6 +424,29 @@ const acceptedTickPipeline = new AcceptedTickPipeline({
   realtime: realtimeBroadcaster,
 });
 realtimeServer.start();
+// O-01: internal-only Prometheus listener on its own port (never published, never proxied).
+const metricsRegistry = createMetricsRegistry("engine");
+registerEngineMetrics(metricsRegistry, {
+  runtime,
+  marketData,
+  realtimeServer,
+  poolStatistics: () => databaseOperationalMetrics(database.pool).pool,
+});
+// Observability must never take the Engine down: if the port cannot bind, log, report, continue.
+const metricsListener = await startInternalListener({
+  registry: metricsRegistry,
+  port: config.metricsPort,
+}).catch((error: unknown) => {
+  reportError(error, { event: "metrics_listener_failed" });
+  console.error(
+    JSON.stringify({
+      event: "metrics_listener_failed",
+      service: "engine",
+      port: config.metricsPort,
+    }),
+  );
+  return undefined;
+});
 let shutdownPromise: Promise<void> | undefined;
 let dailyBoundaryTimer: ReturnType<typeof setTimeout> | undefined;
 let holdReconciliation: Promise<unknown> | undefined;
@@ -418,14 +461,15 @@ function reconcileRiskHolds(): void {
     return;
   holdReconciliation = liveRiskService
     .reconcileHolds()
-    .catch((error: unknown) =>
+    .catch((error: unknown) => {
+      reportError(error, { event: "RISK_HOLD_RECONCILIATION_FAILED" });
       console.error(
         JSON.stringify({
           event: "RISK_HOLD_RECONCILIATION_FAILED",
           reason: error instanceof Error ? error.name : "UNKNOWN_FAILURE",
         }),
-      ),
-    )
+      );
+    })
     .finally(() => {
       holdReconciliation = undefined;
     });
@@ -516,8 +560,10 @@ function shutdown(): Promise<void> {
     for (const operation of [
       () => realtimeServer.stop(),
       () => closeServer(),
+      () => metricsListener?.close() ?? Promise.resolve(),
       () => runtime.stop(),
       () => database.close(),
+      () => flushErrorReports(config.observability.crashFlushTimeoutMilliseconds),
     ]) {
       try {
         await operation();
@@ -545,8 +591,9 @@ server.listen(config.port, () => {
   void runtime
     .start()
     .then(() => reportDailyRiskBlock())
-    .catch(async () => {
+    .catch(async (error: unknown) => {
       process.exitCode = 1;
+      reportError(error, { event: "ENGINE_RUNTIME_START_FAILED" });
       try {
         await shutdown();
       } catch {

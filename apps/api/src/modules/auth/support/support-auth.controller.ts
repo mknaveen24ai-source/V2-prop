@@ -1,6 +1,7 @@
 import { Body, Controller, Delete, Get, Inject, Param, Post, Req, Res } from "@nestjs/common";
 import { loadApiConfig } from "@propfirm/config/server";
 import { z } from "zod";
+import { AdminAudit, AdminAuditExempt } from "../../../platform/audit/index.js";
 import { ZodValidationPipe } from "../../../platform/http/zod-validation.pipe.js";
 import { AUTH_COOKIES } from "../../../platform/security/auth-surface.js";
 import { assertCsrf } from "../../../platform/security/origin-csrf.js";
@@ -74,6 +75,9 @@ export class SupportAuthController {
   }
 
   @Post("login")
+  @AdminAuditExempt(
+    "Password login of a support agent: unauthenticated by definition; success and failure are recorded durably in security_events (SUPPORT_LOGIN_SUCCEEDED / SUPPORT_LOGIN_FAILED).",
+  )
   async login(
     @Body(new ZodValidationPipe(supportLoginSchema)) input: SupportLoginInput,
     @Req() request: HttpRequest,
@@ -86,6 +90,9 @@ export class SupportAuthController {
   }
 
   @Post("refresh")
+  @AdminAuditExempt(
+    "Routine refresh-token rotation of the caller's own session; reuse is recorded in security_events (SUPPORT_REFRESH_REUSE_DETECTED).",
+  )
   async refresh(
     @Req() request: HttpRequest,
     @Res({ passthrough: true }) response: BrowserResponse,
@@ -100,6 +107,7 @@ export class SupportAuthController {
   }
 
   @Post("logout")
+  @AdminAudit({ action: "SUPPORT_SESSION_LOGOUT", targetType: "SUPPORT_SESSION" })
   async logout(@Req() request: HttpRequest, @Res({ passthrough: true }) response: BrowserResponse) {
     this.assertMutation(request);
     await this.auth.logout(await this.principal(request));
@@ -108,6 +116,9 @@ export class SupportAuthController {
   }
 
   @Post("logout-all")
+  @AdminAuditExempt(
+    "Revokes the caller's own sessions; recorded in the same transaction as security_events SUPPORT_LOGOUT_ALL.",
+  )
   async logoutAll(
     @Req() request: HttpRequest,
     @Res({ passthrough: true }) response: BrowserResponse,
@@ -124,6 +135,11 @@ export class SupportAuthController {
   }
 
   @Delete("sessions/:sessionId")
+  @AdminAudit({
+    action: "SUPPORT_SESSION_REVOKE",
+    targetType: "SUPPORT_SESSION",
+    targetParam: "sessionId",
+  })
   async revokeSession(
     @Param("sessionId", new ZodValidationPipe(z.string().uuid())) sessionId: string,
     @Req() request: HttpRequest,

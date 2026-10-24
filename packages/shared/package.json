@@ -32,6 +32,14 @@
       "types": "./dist/ids/index.d.ts",
       "default": "./dist/ids/index.js"
     },
+    "./observability": {
+      "types": "./dist/observability/index.d.ts",
+      "default": "./dist/observability/index.js"
+    },
+    "./observability/node": {
+      "types": "./dist/observability/node.d.ts",
+      "default": "./dist/observability/node.js"
+    },
     "./results": {
       "types": "./dist/results/index.d.ts",
       "default": "./dist/results/index.js"
@@ -52,7 +60,9 @@
     "typecheck": "tsc -p tsconfig.json --noEmit"
   },
   "dependencies": {
+    "@sentry/node": "10.76.2",
     "decimal.js": "^10.6.0",
-    "jose": "^6.2.10"
+    "jose": "^6.2.10",
+    "prom-client": "15.1.3"
   }
 }

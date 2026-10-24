@@ -10,6 +10,9 @@ export const LOCAL_PORTS = Object.freeze({
   support: 3002,
   api: 4000,
   engine: 4100,
+  apiMetrics: 4001,
+  engineMetrics: 4101,
+  workerHealth: 4200,
   postgres: 5433,
   redis: 6380,
 });

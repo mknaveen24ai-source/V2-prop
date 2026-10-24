@@ -14,6 +14,7 @@ import {
   type CompetitionRuleSnapshot,
 } from "@propfirm/shared/competitions";
 import type { CompetitionRewardApiClient } from "./competition-reward-api.client.js";
+import { InFlightTracker } from "./in-flight.js";
 
 type WorkerOperationType = "REBUILD_RANKING" | "FINALIZE" | "FULFILL_REWARDS" | "RECONCILE";
 
@@ -112,6 +113,8 @@ async function appendOutbox(
 export class CompetitionWorker {
   #timer: ReturnType<typeof setInterval> | undefined;
   #running = false;
+  #stopping = false;
+  readonly #inFlight = new InFlightTracker();
 
   constructor(
     private readonly database: DatabaseClient,
@@ -122,6 +125,7 @@ export class CompetitionWorker {
 
   start(): void {
     if (this.#timer !== undefined) return;
+    this.#stopping = false;
     void this.runOnce(new Date()).catch((error: unknown) => {
       console.error(
         JSON.stringify({ event: "competition_worker_tick_failed", code: errorCode(error) }),
@@ -136,18 +140,25 @@ export class CompetitionWorker {
     }, this.intervalMilliseconds);
   }
 
-  stop(): void {
+  /** R-03: stops scheduling, claims no further operation, and resolves once the running one ends. */
+  async stop(): Promise<void> {
+    this.#stopping = true;
     if (this.#timer !== undefined) clearInterval(this.#timer);
     this.#timer = undefined;
+    await this.#inFlight.drain();
   }
 
-  async runOnce(now: Date, operationLimit = 25): Promise<number> {
+  runOnce(now: Date, operationLimit = 25): Promise<number> {
+    return this.#inFlight.track(this.#runOnce(now, operationLimit));
+  }
+
+  async #runOnce(now: Date, operationLimit: number): Promise<number> {
     if (this.#running) return 0;
     this.#running = true;
     try {
       await this.#schedule(now);
       let processed = 0;
-      while (processed < operationLimit) {
+      while (processed < operationLimit && !this.#stopping) {
         const operation = await this.#claimOperation(now);
         if (operation === undefined) break;
         try {

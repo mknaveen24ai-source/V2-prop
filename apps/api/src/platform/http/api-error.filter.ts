@@ -5,6 +5,11 @@ import {
   type ArgumentsHost,
   type ExceptionFilter,
 } from "@nestjs/common";
+import {
+  reportError,
+  routeTemplate,
+  type RoutedRequestLike,
+} from "@propfirm/shared/observability/node";
 import type { RequestWithId } from "./request-id.js";
 
 interface ErrorResponse {
@@ -217,9 +222,18 @@ function publicException(
 export class ApiErrorFilter implements ExceptionFilter {
   catch(exception: unknown, host: ArgumentsHost): void {
     const http = host.switchToHttp();
-    const request = http.getRequest<RequestWithId>();
+    const request = http.getRequest<RequestWithId & RoutedRequestLike>();
     const response = http.getResponse<ErrorResponse>();
     const mapped = publicException(exception);
+    // O-01: unexpected server failures go to error tracking with the route template and request
+    // id only (no URL, body, headers or user); the shared scrubber still runs on the event.
+    if (mapped.status >= 500) {
+      reportError(exception, {
+        route: routeTemplate(request),
+        requestId: request.requestId ?? "unknown",
+        status: String(mapped.status),
+      });
+    }
     response.status(mapped.status).json({
       error: {
         code: mapped.code,

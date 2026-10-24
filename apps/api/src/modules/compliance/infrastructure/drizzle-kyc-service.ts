@@ -4,6 +4,7 @@ import { lstat, mkdir, open, readFile, rmdir, unlink } from "node:fs/promises";
 import path from "node:path";
 import { Logger } from "@nestjs/common";
 import { loadApiConfig, type ApiConfig } from "@propfirm/config/server";
+import { recordAdminAuditEvent } from "../../../platform/audit/index.js";
 import { FieldCipher } from "../../../platform/security/field-encryption.js";
 import {
   AccountRiskHoldError,
@@ -562,6 +563,10 @@ export class DrizzleKycService {
         [caseId, BigInt(expectedVersion)],
       );
       if (updated.rowCount !== 1) throw new Error("KYC_REVIEW_STALE");
+      await recordAdminAuditEvent(transaction, {
+        before: { status: "SUBMITTED", version: expectedVersion },
+        after: { status: "UNDER_REVIEW" },
+      });
       return Object.freeze({
         caseId,
         status: "UNDER_REVIEW" as const,
@@ -647,6 +652,16 @@ export class DrizzleKycService {
           input.decidedAt,
         ],
       );
+      await recordAdminAuditEvent(transaction, {
+        before: { status: "UNDER_REVIEW", version: input.expectedVersion },
+        after: {
+          status,
+          action: input.action,
+          submissionId,
+          reason: evidence.reasons.internalReason,
+          requiredCorrections: evidence.requiredCorrections,
+        },
+      });
       return Object.freeze({
         caseId: input.caseId,
         status,
@@ -686,20 +701,26 @@ export class DrizzleKycService {
     if (!(exists.rows[0]?.exists ?? false)) throw new Error("KYC_DOCUMENT_NOT_FOUND");
     const token = randomBytes(32).toString("base64url");
     const expiresAt = new Date(input.issuedAt.getTime() + ACCESS_TTL_MILLISECONDS);
-    await this.database.query(
-      `INSERT INTO kyc_document_access_tokens
-         (id,token_hash,document_id,admin_id,admin_session_id,expires_at,created_at)
-       VALUES ($1,$2,$3,$4,$5,$6,$7)`,
-      [
-        randomUUID(),
-        tokenHash(token),
-        input.documentId,
-        input.adminId,
-        input.adminSessionId,
-        expiresAt,
-        input.issuedAt,
-      ],
-    );
+    await withTransaction(this.database.pool, async (transaction) => {
+      await transaction.query(
+        `INSERT INTO kyc_document_access_tokens
+           (id,token_hash,document_id,admin_id,admin_session_id,expires_at,created_at)
+         VALUES ($1,$2,$3,$4,$5,$6,$7)`,
+        [
+          randomUUID(),
+          tokenHash(token),
+          input.documentId,
+          input.adminId,
+          input.adminSessionId,
+          expiresAt,
+          input.issuedAt,
+        ],
+      );
+      // The access token itself is a credential and is never recorded.
+      await recordAdminAuditEvent(transaction, {
+        after: { documentId: input.documentId, expiresAt: expiresAt.toISOString() },
+      });
+    });
     return Object.freeze({
       url: `/api/v1/admin/kyc/document-access/${token}`,
       expiresAt: expiresAt.toISOString(),

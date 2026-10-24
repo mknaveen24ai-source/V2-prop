@@ -167,3 +167,77 @@ describe("[DV-04] request limits at the edge", () => {
     expect(closedAfter).toBeLessThan(15_000);
   }, 20_000);
 });
+
+// O-01: Prometheus metrics live on their own internal ports (API_METRICS_PORT / ENGINE_METRICS_PORT /
+// WORKER_HEALTH_PORT), never published and never routed by Caddy. The edge must not expose them
+// on any host, under any path or Host-header trick.
+describe("[O-01] metrics are unreachable through the edge", () => {
+  const surfaces = ["trader", "admin", "support", "marketing"];
+  const paths = [
+    "/metrics",
+    "/metrics/",
+    "/METRICS",
+    "//metrics",
+    "/%6Detrics",
+    "/api/v1/metrics",
+    "/api/v1/health/metrics",
+    "/api/v1/../metrics",
+    "/internal/metrics",
+    "/realtime/metrics",
+    "/health",
+  ];
+  const exposesPrometheus = (response) =>
+    /# HELP |# TYPE |nodejs_eventloop_lag_seconds|pipzora_|process_cpu_/.test(response.text) ||
+    /version=0\.0\.4|openmetrics/i.test(response.headers["content-type"] ?? "");
+
+  it("the metrics listeners are live on loopback (so the checks below are not vacuous)", async () => {
+    for (const base of [state.urls.apiMetrics, state.urls.engineMetrics]) {
+      const response = await rawRequest(base, { path: "/metrics" });
+      expect(response.status, base).toBe(200);
+      expect(response.text, base).toContain("nodejs_eventloop_lag_seconds");
+    }
+    expect((await rawRequest(state.urls.apiMetrics, { path: "/metrics" })).text).toContain(
+      "pipzora_http_request_duration_seconds",
+    );
+  });
+
+  it.each(surfaces)("the %s host serves no metrics under any path", async (surface) => {
+    for (const path of paths) {
+      for (const localAddress of [undefined, OUTSIDE]) {
+        const response = await viaCaddy(surface, { path, localAddress });
+        expect(exposesPrometheus(response), `${surface} ${path} ${localAddress ?? "inside"}`).toBe(
+          false,
+        );
+      }
+    }
+  });
+
+  it("the API and Engine paths proxied by the edge never reach a metrics route", async () => {
+    for (const path of ["/api/v1/metrics", "/api/v1/internal/metrics"]) {
+      const response = await viaCaddy("trader", { path });
+      expect([404, 401, 403]).toContain(response.status);
+      expect(exposesPrometheus(response), path).toBe(false);
+    }
+    const realtime = await viaCaddy("trader", { path: "/realtime/metrics" });
+    expect(exposesPrometheus(realtime)).toBe(false);
+  });
+
+  it("a request naming a metrics port as Host or upstream gets nothing from the edge", async () => {
+    const ports = [
+      new URL(state.urls.apiMetrics).port,
+      new URL(state.urls.engineMetrics).port,
+      "4001",
+      "4101",
+      "4200",
+    ];
+    for (const port of ports) {
+      for (const host of [`127.0.0.1:${port}`, `localhost:${port}`, `api:${port}`]) {
+        const response = await rawRequest(caddy("trader"), {
+          path: "/metrics",
+          headers: { host, "x-forwarded-host": host, "x-forwarded-port": port },
+        });
+        expect(exposesPrometheus(response), host).toBe(false);
+      }
+    }
+  });
+});

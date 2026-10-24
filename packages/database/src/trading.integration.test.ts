@@ -330,8 +330,8 @@ describe("Day 6 trading persistence", () => {
         ["trading_accounts", "orders", "positions", "trade_executions"].includes(tableName),
       );
 
-    expect(migrations.rows[0]?.count).toBe("51");
-    expect(allTables.rows).toHaveLength(144);
+    expect(migrations.rows[0]?.count).toBe("52");
+    expect(allTables.rows).toHaveLength(145);
     expect(daySixTables).toEqual(["orders", "positions", "trade_executions", "trading_accounts"]);
   });
 

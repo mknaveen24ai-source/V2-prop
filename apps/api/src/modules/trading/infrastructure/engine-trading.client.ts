@@ -113,6 +113,8 @@ export class EngineTradingClient {
     reference?: string;
     requestId: string;
     idempotencyKey: string;
+    auditIp?: string;
+    auditUserAgent?: string;
   }): Promise<Readonly<Record<string, unknown>>> {
     return this.#post("/internal/v1/trading/admin/balance-adjust", input);
   }

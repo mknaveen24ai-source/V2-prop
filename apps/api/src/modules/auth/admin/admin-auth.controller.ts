@@ -1,6 +1,7 @@
 import { Body, Controller, Delete, Get, Inject, Param, Post, Req, Res } from "@nestjs/common";
 import { loadApiConfig } from "@propfirm/config/server";
 import { z } from "zod";
+import { AdminAudit, AdminAuditExempt } from "../../../platform/audit/index.js";
 import { ZodValidationPipe } from "../../../platform/http/zod-validation.pipe.js";
 import { AUTH_COOKIES } from "../../../platform/security/auth-surface.js";
 import { assertCsrf } from "../../../platform/security/origin-csrf.js";
@@ -83,6 +84,9 @@ export class AdminAuthController {
   }
 
   @Post("login")
+  @AdminAuditExempt(
+    "Password step of login: unauthenticated by definition; success and failure are recorded durably in security_events (ADMIN_PASSWORD_VERIFIED / ADMIN_PASSWORD_LOGIN_FAILED).",
+  )
   async login(
     @Body(new ZodValidationPipe(adminLoginSchema)) input: AdminLoginInput,
     @Req() request: HttpRequest,
@@ -103,6 +107,9 @@ export class AdminAuthController {
   }
 
   @Post("verify-2fa")
+  @AdminAuditExempt(
+    "Second-factor step of login: recorded durably in security_events (ADMIN_TOTP_VERIFIED, ADMIN_RECOVERY_CODE_USED, ADMIN_SECOND_FACTOR_FAILED).",
+  )
   async verifySecondFactor(
     @Body(new ZodValidationPipe(adminSecondFactorSchema)) input: AdminSecondFactorInput,
     @Req() request: HttpRequest,
@@ -118,6 +125,9 @@ export class AdminAuthController {
   }
 
   @Post("refresh")
+  @AdminAuditExempt(
+    "Routine refresh-token rotation of the caller's own session; reuse is recorded in security_events (ADMIN_REFRESH_REUSE_DETECTED).",
+  )
   async refresh(
     @Req() request: HttpRequest,
     @Res({ passthrough: true }) response: BrowserResponse,
@@ -132,6 +142,7 @@ export class AdminAuthController {
   }
 
   @Post("logout")
+  @AdminAudit({ action: "ADMIN_SESSION_LOGOUT", targetType: "ADMIN_SESSION" })
   async logout(@Req() request: HttpRequest, @Res({ passthrough: true }) response: BrowserResponse) {
     this.assertMutation(request);
     await this.auth.logout(await this.principal(request));
@@ -140,6 +151,9 @@ export class AdminAuthController {
   }
 
   @Post("logout-all")
+  @AdminAuditExempt(
+    "Revokes the caller's own sessions; recorded in the same transaction as security_events ADMIN_LOGOUT_ALL.",
+  )
   async logoutAll(
     @Req() request: HttpRequest,
     @Res({ passthrough: true }) response: BrowserResponse,
@@ -156,6 +170,11 @@ export class AdminAuthController {
   }
 
   @Delete("sessions/:sessionId")
+  @AdminAudit({
+    action: "ADMIN_SESSION_REVOKE",
+    targetType: "ADMIN_SESSION",
+    targetParam: "sessionId",
+  })
   async revokeSession(
     @Param("sessionId", new ZodValidationPipe(z.string().uuid())) sessionId: string,
     @Req() request: HttpRequest,
@@ -166,6 +185,9 @@ export class AdminAuthController {
   }
 
   @Post("reauth")
+  @AdminAuditExempt(
+    "Issues a short-lived re-authentication proof (kept in Redis, no database state); success is recorded in security_events (ADMIN_REAUTH_SUCCESS) and every action that consumes a proof is audited.",
+  )
   async reauthenticate(
     @Body(new ZodValidationPipe(adminReauthSchema)) input: AdminReauthInput,
     @Req() request: HttpRequest,

@@ -101,8 +101,11 @@ describe("static public contracts", () => {
     const manifest = JSON.parse(readFileSync(resolve(app, "package.json"), "utf8")) as {
       dependencies: Record<string, string>;
     };
+    // O-01: the shared browser-safe PII scrubber and the Sentry browser SDK are the only additions.
     expect(Object.keys(manifest.dependencies).sort()).toEqual([
+      "@propfirm/shared",
       "@propfirm/ui",
+      "@sentry/browser",
       "lucide-react",
       "react",
       "react-dom",
@@ -111,6 +114,8 @@ describe("static public contracts", () => {
     const config = readFileSync(resolve(app, "vite.config.ts"), "utf8");
     expect(config).toContain("envDir: false");
     expect(config).not.toContain("loadEnv");
+    // O-01: the only environment exposed to the public bundle is the public Sentry DSN settings.
+    expect(config).toContain('envPrefix: ["MARKETING_UNUSED_", "NEXT_PUBLIC_SENTRY_"]');
   });
 
   it("uses only local assets and no network, operational or secret references in client source", () => {
@@ -124,9 +129,19 @@ describe("static public contracts", () => {
     for (const file of sourceFiles) {
       const source = readFileSync(resolve(file.parentPath, file.name), "utf8");
       expect(source).not.toMatch(/\b(?:fetch|WebSocket|XMLHttpRequest|EventSource)\s*\(/);
+      // O-01: error-tracking.ts alone reads build-time settings, and only NEXT_PUBLIC_SENTRY_*.
+      const errorTracking = file.name === "error-tracking.ts";
       expect(source).not.toMatch(
-        /@propfirm\/(?:api|engine|worker|database|providers|config)|api-client|process\.env|import\.meta\.env|\/api\/v1|\/realtime|(?:wss?|postgres(?:ql)?|redis):\/\//,
+        errorTracking
+          ? /@propfirm\/(?:api|engine|worker|database|providers|config)|api-client|process\.env|\/api\/v1|\/realtime|(?:wss?|postgres(?:ql)?|redis):\/\//
+          : /@propfirm\/(?:api|engine|worker|database|providers|config)|api-client|process\.env|import\.meta\.env|\/api\/v1|\/realtime|(?:wss?|postgres(?:ql)?|redis):\/\//,
       );
+      if (errorTracking) {
+        const settings = [...source.matchAll(/setting\("([A-Za-z_]+)"\)/g)].map((m) => m[1]);
+        expect(settings.length).toBeGreaterThan(0);
+        expect(settings.every((name) => name?.startsWith("NEXT_PUBLIC_SENTRY_"))).toBe(true);
+        expect(source.match(/import\.meta\.env/g)).toHaveLength(1);
+      }
       expect(source).not.toMatch(/DATABASE_URL|REDIS_URL|API_KEY|AUTH_SECRET|sk-ant-api/);
     }
   });

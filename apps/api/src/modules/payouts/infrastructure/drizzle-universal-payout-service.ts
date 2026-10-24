@@ -1,3 +1,4 @@
+import { recordAdminAuditEvent } from "../../../platform/audit/index.js";
 import { UNIVERSAL_TRADER_SPLITS } from "../domain/payout-policy.js";
 import { assertAccountRiskSettled, assertFundedBillingAllowsPayout } from "@propfirm/database";
 import { SystemClock, WeeklyBillingCalendar } from "@propfirm/shared/time";
@@ -616,6 +617,15 @@ export class DrizzleUniversalPayoutService {
         },
         input.at,
       );
+      await recordAdminAuditEvent(transaction, {
+        before: { status: payout.status, version: payout.version.toString() },
+        after: {
+          status: resultingStatus,
+          action: input.action,
+          reason: input.reason,
+          requestedGrossAmount: payout.requested_gross_amount,
+        },
+      });
       return payoutResult(await payoutById(transaction, payout.id));
     });
   }
@@ -658,6 +668,9 @@ export class DrizzleUniversalPayoutService {
             }) &&
           transfer.outcome_state === "CONFIRMED"
         ) {
+          await recordAdminAuditEvent(transaction, {
+            after: { status: "PAID", idempotentReplay: true },
+          });
           return payoutResult(payout);
         }
         throw new Error("PAYOUT_PROVIDER_EVIDENCE_CONFLICT");
@@ -850,6 +863,17 @@ export class DrizzleUniversalPayoutService {
         },
         input.at,
       );
+      await recordAdminAuditEvent(transaction, {
+        before: { status: "PROCESSING", version: input.expectedVersion.toString() },
+        after: {
+          status: "PAID",
+          provider: input.provider,
+          providerReference: input.providerReference,
+          assetQuantity: input.assetQuantity,
+          approvedGrossAmount: payout.approved_gross_amount,
+          ledgerTransactionId,
+        },
+      });
       return payoutResult(await payoutById(transaction, payout.id));
     });
   }

@@ -1,4 +1,5 @@
 import { Component, type ReactNode } from "react";
+import { reportBrowserError } from "../lib/error-tracking";
 
 interface AppErrorBoundaryProps {
   readonly children: ReactNode;
@@ -13,6 +14,10 @@ export class AppErrorBoundary extends Component<AppErrorBoundaryProps, AppErrorB
 
   static getDerivedStateFromError(): AppErrorBoundaryState {
     return { hasError: true };
+  }
+
+  override componentDidCatch(error: unknown): void {
+    reportBrowserError(error);
   }
 
   override render() {

@@ -91,7 +91,7 @@ describe("USER display counter forward migration", () => {
           [],
         )
       ).rows,
-    ).toEqual([{ n: "51" }]);
+    ).toEqual([{ n: "52" }]);
   });
 
   it("uses persisted IDs above Number.MAX_SAFE_INTEGER and preserves every user and other namespace", async () => {

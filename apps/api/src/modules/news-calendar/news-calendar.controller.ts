@@ -9,6 +9,7 @@ import {
   type NewsPublish,
 } from "@propfirm/contracts";
 import { loadApiConfig } from "@propfirm/config/server";
+import { AdminAudit, recordAdminAuditEvent } from "../../platform/audit/index.js";
 import { ZodValidationPipe } from "../../platform/http/zod-validation.pipe.js";
 import { AUTH_COOKIES } from "../../platform/security/auth-surface.js";
 import { assertCsrf } from "../../platform/security/origin-csrf.js";
@@ -50,12 +51,20 @@ export class NewsCalendarController {
     return { data: await this.calendar.upcoming() };
   }
   @Post("draft")
+  @AdminAudit({ action: "NEWS_CALENDAR_DRAFT_SAVE", targetType: "NEWS_CALENDAR_WEEK" })
   async save(
     @Body(new ZodValidationPipe(newsDraftSchema)) input: NewsDraft,
     @Req() req: BrowserRequest,
   ) {
     const p = await this.principal(req, true);
-    return { data: await this.calendar.save(input, p.subjectId) };
+    return {
+      data: await this.calendar.save(input, p.subjectId, (transaction, change) =>
+        recordAdminAuditEvent(transaction, {
+          targetId: change.weekStart,
+          after: { action: change.action, version: change.version, reason: change.reason },
+        }).then(() => undefined),
+      ),
+    };
   }
   @Get(":week/review")
   async review(@Param("week", week) start: string, @Req() req: BrowserRequest) {
@@ -72,6 +81,11 @@ export class NewsCalendarController {
     return { data: await this.calendar.history(start, page) };
   }
   @Post(":week/publish")
+  @AdminAudit({
+    action: "NEWS_CALENDAR_PUBLISH",
+    targetType: "NEWS_CALENDAR_WEEK",
+    targetParam: "week",
+  })
   async publish(
     @Param("week", week) start: string,
     @Body(new ZodValidationPipe(newsPublishSchema)) input: NewsPublish,
@@ -81,6 +95,13 @@ export class NewsCalendarController {
     const p = await this.principal(req, true);
     if (!proof) throw new Error("ADMIN_REAUTH_PROOF_REQUIRED");
     await this.auth.consumeReauthProof(proof, p, "NEWS_CALENDAR_PUBLISH");
-    return { data: await this.calendar.publish(start, input, p.subjectId) };
+    return {
+      data: await this.calendar.publish(start, input, p.subjectId, (transaction, change) =>
+        recordAdminAuditEvent(transaction, {
+          targetId: change.weekStart,
+          after: { action: change.action, version: change.version, reason: change.reason },
+        }).then(() => undefined),
+      ),
+    };
   }
 }

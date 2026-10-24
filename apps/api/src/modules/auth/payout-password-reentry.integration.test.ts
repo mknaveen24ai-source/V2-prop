@@ -91,6 +91,7 @@ describe("payout password re-entry security", () => {
     hash = await hashPassword(PASSWORD, config.auth.argon2);
     clients = {
       database: database.client,
+      readinessDatabase: database.client,
       redis,
       connect: async () => {},
       onApplicationShutdown: async () => {},

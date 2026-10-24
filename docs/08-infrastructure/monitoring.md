@@ -1,6 +1,6 @@
 # Monitoring and observability
 
-**Status:** API/Engine health and Admin diagnostic/read surfaces exist. Deployed metrics collection, alerting, log retention and paging are **UNKNOWN**.
+**Status:** API/Engine/Worker health, Admin diagnostic/read surfaces, Sentry error tracking (off until a DSN is set), Prometheus metrics, `ops/alerts.yml` and the optional `monitoring` compose profile exist (Phase 05, O-01 / R-02 / R-03 / R-05; see "Error tracking, metrics and alerts" below). Log retention and alert paging (Alertmanager or equivalent) are **not decided**.
 
 ## Health contracts
 
@@ -11,6 +11,7 @@
 | Engine    | `GET /live`                       | Process response                                           |
 | Engine    | `GET /ready`                      | Bounded runtime readiness, phase and 200/503               |
 | Engine    | `GET /version`                    | Configured app version                                     |
+| Worker    | `GET /health` on `WORKER_HEALTH_PORT` (4200, internal) | 200 only while the database answers and the `WORKER_PROCESS` heartbeat is younger than `WORKER_HEARTBEAT_MAX_AGE_SECONDS` (60 s); 503 `HEARTBEAT_STALE` / `HEARTBEAT_MISSING` / `DATABASE_UNAVAILABLE`. It is the Worker image's `HEALTHCHECK` |
 | Admin API | `GET /api/v1/admin/system-health` | Authorized dependency and durable diagnostic view          |
 
 [API health service](../../apps/api/src/modules/health/health.service.ts), [Engine health handler](../../apps/engine/src/modules/runtime/presentation/engine-health-handler.ts) and [Admin system health](../../apps/api/src/modules/admin-system-health/) define exact output. Engine readiness and realtime/feed/risk availability are distinct; one healthy endpoint is insufficient.
@@ -40,3 +41,35 @@ Engine and Worker operational reports include `funded_news_calendar_unavailable`
 Inspect verified timestamp/coverage and last run/error, immutable event revisions, discovered-vs-original onset latency, outstanding targets/attempts and actual execution/provider times. Alert on never-verified or >30-minute authority, invalid HIGH timestamps, incomplete publication and unresolved cancellations/closures. Do not infer a clean calendar from zero event rows or a healthy HTTP response. Freshness loss blocks entry but never invents a liquidation event. Preserve error-code-only diagnostics without provider credentials or private trader payloads.
 
 For RC1 recovery, compare verified revision effective intervals and publication ordering against original onset, then inspect stable restriction/intent/attempt identities and durable order/execution lineage. Alert on known missed onsets still awaiting cancellation/close, including superseded or cancelled events. An elapsed first-discovery incident is distinct and must not be reported as completed liquidation. Metadata/repeat publication must not grow equivalent liquidation work.
+
+## Error tracking, metrics and alerts (O-01)
+
+**Error tracking (D-15: Sentry SaaS, free tier).** `@sentry/node` in API, Engine and Worker, `@sentry/browser` in the four web apps. Off until a DSN is set: no SDK load, no init, no network. `SENTRY_DSN` (servers, runtime) and `NEXT_PUBLIC_SENTRY_DSN` (web apps, compiled in at image build) turn it on; `SENTRY_RELEASE` (default `APP_VERSION`) and `APP_ENV` become the release and environment tags. `sendDefaultPii` is false; tracing, profiling and replay are off. Every event and breadcrumb passes through the one shared scrubber (`packages/shared/src/observability/scrub.ts`): by key (passwords, tokens, cookies, CSRF, reauth proofs, API keys, emails, names, wallets, KYC fields) and by value (JWT, bearer, provider keys, emails, EVM/Bitcoin/TRON addresses, connection strings, sensitive query parameters, long secrets); `user`, request bodies/headers/cookies and stack-frame variables are dropped. A free-text name inside an error message cannot be detected by value: servers never attach request data, only the route template and request id.
+
+The browser needs permission to reach Sentry: set `SENTRY_BROWSER_INGEST_ORIGIN` to the single `https://` origin of the browser DSN (for example `https://o123456.ingest.sentry.io`). The edge entrypoint validates it (one https origin, no wildcard, path or credentials; anything else stops the edge) and adds exactly that origin to `connect-src` of the three SPA hosts and the marketing host. Unset, the policy is byte-for-byte what it was.
+
+**Crash handling (R-02).** `unhandledRejection` and `uncaughtException` handlers are the first import of the API, Engine and Worker entries: one structured `process_crash` log line, an error report, a flush bounded by `CRASH_FLUSH_TIMEOUT_MS` (2 s), then `exit(1)` so Docker restarts the service.
+
+**Worker shutdown (R-03).** On SIGTERM the Worker stops scheduling, claims no further job, waits for running jobs up to `WORKER_SHUTDOWN_TIMEOUT_MS` (20 s, below the 30 s `stop_grace_period`), closes its pools and exits 0 with no error log. A job that outlives the wait is logged `worker_shutdown_timeout`, the exit code is 1, and its outbox lease (2 minutes) expires so another run recovers it.
+
+**Metrics (Prometheus, internal only).** Separate listener ports, never published by compose and never routed by Caddy (a security test checks every host): API `4001`, Engine `4101`, Worker `4200` (with `/health`). `GET /metrics` only; anything else is 404.
+
+| Metric | Labels | Source |
+| --- | --- | --- |
+| `pipzora_http_request_duration_seconds` (histogram) | method, route template, status | API middleware (unmatched routes share one label) |
+| `pipzora_db_pool_connections`, `pipzora_db_pool_max_connections` | pool, state | each service's pool |
+| `nodejs_eventloop_lag_*`, `process_*`, heap, GC | service | prom-client defaults |
+| `pipzora_outbox_pending_messages`, `_retrying_messages`, `_oldest_pending_age_seconds`, `_unconsumed_messages` | none | `outbox_messages` (only event types a service consumes count as backlog) |
+| `pipzora_payment_reconciliation_failures_24h` | none | `payment_reconciliation_attempts` |
+| `pipzora_account_risk_holds_active`, `_oldest_age_seconds` | none | `account_risk_holds` |
+| `pipzora_payout_requests`, `pipzora_payout_oldest_age_seconds` | status | `payout_requests` (open statuses) |
+| `pipzora_backlog_items` | kind | `readOperationalBacklogs` |
+| `pipzora_worker_heartbeat_age_seconds`, `_last_success_timestamp_seconds`, `_failed` | name | `worker_heartbeats` (includes the future `DATABASE_BACKUP` row) |
+| `pipzora_operational_snapshot_up` | none | 0 when the database read failed (gauges then report NaN, never stale numbers) |
+| `pipzora_engine_ready`, `_phase`, `_reconciliation_issues`, `_owns_recovery_authority`, `_market_data_connected`, `_realtime_connections` | phase | Engine runtime |
+
+The database-backed gauges are read on scrape through one cached (10 s), time-limited (2.5 s statement and call timeout) transaction in the API, so Prometheus cannot saturate the pool. Breach latency is **not** exposed: the Engine has no instrumentation for it (`perf/breach-latency.mjs` measures it from outside).
+
+**Alerts (`ops/alerts.yml`).** Thresholds are starting values to tune: `Api5xxRateHigh` (> 5 % for 5 m), `ApiLatencyP95High` (> 1 s for 10 m, KYC uploads excluded), `OutboxBacklogOld` (> 15 m for 5 m), `PaymentReconciliationFailures` (> 3 in 24 h for 10 m), `EngineReconciliationIssues` (> 0 for 10 m), `PayoutStuck` (an approved or processing payout older than 24 h; the payout flow has no failed status), `EngineNotReady` (5 m), `WorkerHeartbeatStale` (> 120 s or missing, 2 m), `BackupNotRun26h` (no `DATABASE_BACKUP` success for 26 h, or none ever recorded), `DiskSpaceLow` (< 15 % free), `TargetDown`, `OperationalMetricsUnavailable`. Validate with `scripts/observability/check-rules.sh` (`promtool check rules`, `check config`, and a unit test per alert, firing and not firing, in `ops/alerts.test.yml`).
+
+**Monitoring profile.** `docker compose -f docker-compose.prod.yml --profile monitoring up -d` adds Prometheus (retention `PROMETHEUS_RETENTION`, default 15 d), node-exporter (host disk, host root mounted read-only) and Grafana with a provisioned datasource and the starter dashboard `PIPZORA overview`. Set `GRAFANA_ADMIN_PASSWORD` in `.env` (Grafana refuses to start without it). Grafana is published on `127.0.0.1:3030` only and has no edge route: `ssh -L 3030:127.0.0.1:3030 <vps>`, then open `http://127.0.0.1:3030`. No Alertmanager is bundled; firing alerts show in Prometheus and Grafana. Choosing a notification channel is open (see the Phase 05 report).

@@ -13,6 +13,7 @@ import {
   assertCompetitionRuleSnapshot,
   type CompetitionRuleSnapshot,
 } from "@propfirm/shared/competitions";
+import { recordAdminAuditEvent } from "../../platform/audit/index.js";
 import { RuntimeClients } from "../../platform/infrastructure/runtime-clients.js";
 import type {
   AdminCompetitionAction,
@@ -314,6 +315,26 @@ async function appendAudit(
       now,
     ],
   );
+  // O-02: administrative competition actions also land in the single admin audit trail, in the
+  // same transaction. Trader and system events are not administrative and write nothing here.
+  if (input.actorType === "ADMIN" || input.actorType === "SUPER_ADMIN") {
+    await recordAdminAuditEvent(transaction, {
+      targetId: input.entryId ?? input.competitionId,
+      before: input.before,
+      after: {
+        ...(typeof input.after === "object" && input.after !== null && !Array.isArray(input.after)
+          ? input.after
+          : input.after === undefined
+            ? {}
+            : { result: input.after }),
+        eventType: input.eventType,
+        ...(input.reason === undefined ? {} : { reason: input.reason }),
+      },
+      ...(input.actorId === undefined
+        ? {}
+        : { actor: { id: input.actorId, role: input.actorType } }),
+    });
+  }
 }
 
 /** Retry only a changed discovery set, from a rolled-back whole transaction.

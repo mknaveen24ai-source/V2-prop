@@ -5,11 +5,14 @@
 # through Caddy over local TLS, then removes the stack and its volumes.
 #   deploy/rehearsal/clean-copy-proof.sh            # git archive HEAD
 #   SOURCE=worktree deploy/rehearsal/clean-copy-proof.sh
+#   MONITORING=1 ...   after the base proof, also start the `monitoring` profile (Prometheus,
+#                      node-exporter, Grafana) and check targets, rules, dashboard and edge isolation
+#   REHEARSAL_PROJECT=<name>  compose project name (default pipzora-rehearsal), for parallel runs
 set -euo pipefail
 
 repo=$(git rev-parse --show-toplevel)
 work=$(mktemp -d "${TMPDIR:-/tmp}/pipzora-clean-copy.XXXXXX")
-project=pipzora-rehearsal
+project=${REHEARSAL_PROJECT:-pipzora-rehearsal}
 https_port=18443
 http_port=18480
 healthy_within_seconds=180
@@ -26,11 +29,16 @@ fi
 cd "$work/src"
 cp .env.example .env
 node deploy/rehearsal/fill-env.mjs .env "$https_port"
+grafana_port=13030
+grafana_password=$(openssl rand -hex 16)
+if [ "${MONITORING:-0}" = 1 ]; then
+  printf 'GRAFANA_ADMIN_PASSWORD=%s\nGRAFANA_PORT=%s\n' "$grafana_password" "$grafana_port" >>.env
+fi
 
 compose=(docker compose -p "$project" -f docker-compose.prod.yml)
 cleanup() {
   echo "== docker compose down -v"
-  "${compose[@]}" down -v --remove-orphans
+  "${compose[@]}" --profile monitoring down -v --remove-orphans
   rm -rf "$work"
 }
 trap cleanup EXIT
@@ -102,6 +110,69 @@ redirect=$(curl -sS -o /dev/null -w '%{http_code} %{redirect_url}' --max-time 10
   --resolve "trader.pipzora.localhost:$http_port:127.0.0.1" \
   "http://trader.pipzora.localhost:$http_port/" || true)
 echo "http -> $redirect"
+
+echo "== migrate job"
+"${compose[@]}" logs migrate --no-log-prefix | tail -n 6
+
+# O-01: no metrics endpoint or port is reachable from outside the compose network.
+echo "== metrics are not exposed"
+for host in trader admin support; do
+  body=$(curl -sS --max-time 10 --cacert "$work/local-ca.crt" \
+    --resolve "$host.pipzora.localhost:$https_port:127.0.0.1" \
+    "https://$host.pipzora.localhost:$https_port/metrics" || true)
+  if grep -qE '# HELP |nodejs_eventloop_lag' <<<"$body"; then
+    echo "FAIL /metrics served on $host"
+    failures=$((failures + 1))
+  else
+    echo "ok   /metrics not served on $host"
+  fi
+done
+for service in api engine worker; do
+  published=$("${compose[@]}" port "$service" 4001 2>/dev/null || true)
+  published="$published$("${compose[@]}" port "$service" 4101 2>/dev/null || true)$("${compose[@]}" port "$service" 4200 2>/dev/null || true)"
+  if [ -n "$published" ]; then
+    echo "FAIL $service publishes a metrics port: $published"
+    failures=$((failures + 1))
+  else
+    echo "ok   $service publishes no metrics port"
+  fi
+done
+
+if [ "${MONITORING:-0}" = 1 ]; then
+  echo "== monitoring profile"
+  "${compose[@]}" --profile monitoring up -d --wait --wait-timeout 150
+  "${compose[@]}" --profile monitoring ps -a --format '{{.Service}}  {{.State}}  {{.Health}}'
+  sleep 20 # two scrape intervals
+  targets=$("${compose[@]}" exec -T prometheus wget -qO- http://127.0.0.1:9090/api/v1/targets)
+  node -e '
+    const d = JSON.parse(process.argv[1]).data.activeTargets;
+    for (const t of d) console.log(`target ${t.labels.job} ${t.health}`);
+    process.exit(d.length === 5 && d.every((t) => t.health === "up") ? 0 : 1);
+  ' "$targets" || { echo "FAIL a Prometheus target is not up"; failures=$((failures + 1)); }
+  rules=$("${compose[@]}" exec -T prometheus wget -qO- http://127.0.0.1:9090/api/v1/rules)
+  node -e '
+    const r = JSON.parse(process.argv[1]).data.groups.flatMap((g) => g.rules);
+    console.log(`alert rules loaded: ${r.length}, evaluation errors: ${r.filter((x) => x.health !== "ok").length}`);
+    process.exit(r.length === 12 && r.every((x) => x.health === "ok") ? 0 : 1);
+  ' "$rules" || { echo "FAIL alert rules not loaded/healthy"; failures=$((failures + 1)); }
+  grafana="http://127.0.0.1:$grafana_port"
+  curl -fsS --max-time 10 "$grafana/api/health" >/dev/null && echo "ok   grafana health" ||
+    { echo "FAIL grafana health"; failures=$((failures + 1)); }
+  curl -fsS --max-time 10 -u "admin:$grafana_password" "$grafana/api/search?query=PIPZORA" |
+    grep -q 'pipzora-overview' && echo "ok   starter dashboard provisioned" ||
+    { echo "FAIL dashboard not provisioned"; failures=$((failures + 1)); }
+  curl -fsS --max-time 10 -u "admin:$grafana_password" "$grafana/api/datasources" |
+    grep -q '"name":"Prometheus"' && echo "ok   prometheus datasource provisioned" ||
+    { echo "FAIL datasource not provisioned"; failures=$((failures + 1)); }
+  anon=$(curl -s -o /dev/null -w '%{http_code}' --max-time 10 "$grafana/api/search?query=PIPZORA")
+  [ "$anon" = 401 ] && echo "ok   grafana refuses anonymous access ($anon)" ||
+    { echo "FAIL grafana anonymous status $anon"; failures=$((failures + 1)); }
+  grafana_bind=$("${compose[@]}" port grafana 3000)
+  case "$grafana_bind" in
+    127.0.0.1:*) echo "ok   grafana bound to $grafana_bind" ;;
+    *) echo "FAIL grafana bound to $grafana_bind"; failures=$((failures + 1)) ;;
+  esac
+fi
 
 if [ "$failures" -gt 0 ]; then
   echo "$failures check(s) failed"

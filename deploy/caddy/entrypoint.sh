@@ -12,4 +12,22 @@ if [ -z "$ADMIN_ALLOWED_CIDRS" ]; then
   echo '{"level":"warn","logger":"pipzora.edge","msg":"ADMIN_ALLOWED_CIDRS is empty: the Admin and Support hosts accept every client IP"}' >&2
 fi
 
+# O-01: browser error tracking (Sentry) needs its ingest origin in connect-src. With no
+# SENTRY_BROWSER_INGEST_ORIGIN the CSP is unchanged. When set it must be one https origin, e.g.
+# https://o123456.ingest.sentry.io (the host of NEXT_PUBLIC_SENTRY_DSN): no wildcard, path, query
+# or credentials; anything else stops the edge from starting rather than widening the policy.
+SENTRY_BROWSER_INGEST_ORIGIN=$(printf '%s' "${SENTRY_BROWSER_INGEST_ORIGIN:-}" | tr -d ' \t\r\n')
+if [ -n "$SENTRY_BROWSER_INGEST_ORIGIN" ]; then
+  if ! printf '%s' "$SENTRY_BROWSER_INGEST_ORIGIN" |
+    grep -Eq '^https://[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?(:[0-9]{1,5})?$'; then
+    echo '{"level":"error","logger":"pipzora.edge","msg":"SENTRY_BROWSER_INGEST_ORIGIN must be a single https origin such as https://o123456.ingest.sentry.io (no wildcard, path or credentials)"}' >&2
+    exit 1
+  fi
+  SPA_CSP_CONNECT_EXTRA=" $SENTRY_BROWSER_INGEST_ORIGIN"
+  MARKETING_CSP_CONNECT="$SENTRY_BROWSER_INGEST_ORIGIN"
+  export SPA_CSP_CONNECT_EXTRA MARKETING_CSP_CONNECT
+else
+  unset SPA_CSP_CONNECT_EXTRA MARKETING_CSP_CONNECT
+fi
+
 exec "$@"

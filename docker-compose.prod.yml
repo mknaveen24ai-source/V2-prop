@@ -8,6 +8,11 @@
 # Local rehearsal only: COMPOSE_PROFILES=local-db adds a disposable PostgreSQL service, with
 # DATABASE_URL=postgresql://pipzora:<POSTGRES_PASSWORD>@postgres:5432/pipzora.
 #
+# Optional monitoring (O-01): `docker compose -f docker-compose.prod.yml --profile monitoring up -d`
+# adds Prometheus, Grafana and node-exporter (config in ops/). Grafana listens on 127.0.0.1 only
+# (reach it through an SSH tunnel); nothing of it is routed by the edge. See
+# docs/08-infrastructure/monitoring.md.
+#
 # Networks: `public` holds only the edge. `internal` holds the edge's upstreams, Redis and the
 # local-db PostgreSQL; nothing on it publishes a port. It keeps outbound access because the
 # services reach the managed PostgreSQL, Plisio, Resend and BiQuote.
@@ -78,12 +83,14 @@ services:
     environment:
       <<: *topology
       API_PORT: "4000"
+      # O-01: Prometheus listener; internal network only, never published or proxied.
+      API_METRICS_PORT: "4001"
       KYC_PRIVATE_STORAGE_ROOT: /var/lib/pipzora/kyc
       # The edge (Caddy) is the only proxy in front of the API (it ignores client-sent
       # X-Forwarded-For). Add one per proxy placed in front of Caddy, e.g. 2 behind Cloudflare.
       TRUSTED_PROXY_HOPS: ${TRUSTED_PROXY_HOPS:?set TRUSTED_PROXY_HOPS in .env (1 behind Caddy alone)}
     volumes:
-      # Encrypted KYC documents. Back this volume up with the database (D-01).
+      # Encrypted KYC documents. The `backup` service archives this volume (D-01).
       - kyc-data:/var/lib/pipzora/kyc
     networks:
       - internal
@@ -113,6 +120,8 @@ services:
     environment:
       <<: *topology
       ENGINE_PORT: "4100"
+      # O-01: Prometheus listener; internal network only, never published or proxied.
+      ENGINE_METRICS_PORT: "4101"
     networks:
       - internal
     depends_on:
@@ -134,11 +143,15 @@ services:
       target: worker
     image: pipzora/worker:${PIPZORA_IMAGE_TAG:-local}
     restart: unless-stopped
+    # R-03: a stopping Worker waits for running jobs up to WORKER_SHUTDOWN_TIMEOUT_MS (default 20 s),
+    # so that bound must stay below this grace period.
     stop_grace_period: 30s
     env_file:
       - .env
     environment:
       <<: *topology
+      # R-05 / O-01: internal /health and /metrics listener; never published or proxied.
+      WORKER_HEALTH_PORT: "4200"
     networks:
       - internal
     depends_on:
@@ -153,11 +166,65 @@ services:
           memory: 512M
           pids: 128
 
+  # D-01 / D-27: encrypted database + KYC backups on a schedule. See docs/08-infrastructure/backup-restore.md.
+  # Always on, but safe without configuration: with an empty BACKUP_AGE_RECIPIENTS it idles healthy
+  # outside production and stays UNHEALTHY in production (it never runs an unencrypted backup).
+  # Only the database URL and BACKUP_*/RCLONE_CONFIG_BACKUP_* values reach this container; the
+  # KYC volume is mounted read-only; the age private key is never here (public recipients only).
+  backup:
+    <<: *hardening
+    build:
+      context: .
+      target: backup
+    image: pipzora/backup:${PIPZORA_IMAGE_TAG:-local}
+    restart: unless-stopped
+    stop_grace_period: 30s
+    environment:
+      APP_ENV: ${APP_ENV:?set APP_ENV in .env}
+      BACKUP_DATABASE_URL: ${BACKUP_DATABASE_URL:-${DATABASE_URL:?set DATABASE_URL in .env}}
+      BACKUP_AGE_RECIPIENTS: ${BACKUP_AGE_RECIPIENTS:-}
+      BACKUP_TIME_UTC: ${BACKUP_TIME_UTC:-02:30}
+      BACKUP_REMOTE: ${BACKUP_REMOTE:-}
+      BACKUP_RETENTION_DAILY: ${BACKUP_RETENTION_DAILY:-7}
+      BACKUP_RETENTION_WEEKLY: ${BACKUP_RETENTION_WEEKLY:-4}
+      BACKUP_RETENTION_MONTHLY: ${BACKUP_RETENTION_MONTHLY:-12}
+      BACKUP_MAX_AGE_SECONDS: ${BACKUP_MAX_AGE_SECONDS:-93600}
+      KYC_SOURCE_DIR: /var/lib/pipzora/kyc
+      # The remote is named `backup` (BACKUP_REMOTE=backup:<bucket>/<path>) and configured only here.
+      RCLONE_CONFIG_BACKUP_TYPE: ${RCLONE_CONFIG_BACKUP_TYPE:-}
+      RCLONE_CONFIG_BACKUP_PROVIDER: ${RCLONE_CONFIG_BACKUP_PROVIDER:-}
+      RCLONE_CONFIG_BACKUP_ENDPOINT: ${RCLONE_CONFIG_BACKUP_ENDPOINT:-}
+      RCLONE_CONFIG_BACKUP_REGION: ${RCLONE_CONFIG_BACKUP_REGION:-}
+      RCLONE_CONFIG_BACKUP_ACCESS_KEY_ID: ${RCLONE_CONFIG_BACKUP_ACCESS_KEY_ID:-}
+      RCLONE_CONFIG_BACKUP_SECRET_ACCESS_KEY: ${RCLONE_CONFIG_BACKUP_SECRET_ACCESS_KEY:-}
+      RCLONE_CONFIG_BACKUP_NO_CHECK_BUCKET: ${RCLONE_CONFIG_BACKUP_NO_CHECK_BUCKET:-}
+    volumes:
+      # Staging and local rotation of the encrypted sets.
+      - backup-data:/backups
+      - kyc-data:/var/lib/pipzora/kyc:ro
+    networks:
+      - internal
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    deploy:
+      resources:
+        limits:
+          cpus: "0.5"
+          memory: 384M
+          pids: 64
+
   edge:
     <<: *hardening
     build:
       context: .
       target: edge
+      # O-01: browser error tracking is compiled into the SPAs only when a DSN is set; environment
+      # and release are then compiled in too. With no DSN all three stay empty.
+      args:
+        NEXT_PUBLIC_SENTRY_DSN: ${NEXT_PUBLIC_SENTRY_DSN:-}
+        NEXT_PUBLIC_SENTRY_ENVIRONMENT: ${NEXT_PUBLIC_SENTRY_DSN:+${APP_ENV:-}}
+        NEXT_PUBLIC_SENTRY_RELEASE: ${NEXT_PUBLIC_SENTRY_DSN:+${SENTRY_RELEASE:-${APP_VERSION:-development}}}
     image: pipzora/edge:${PIPZORA_IMAGE_TAG:-local}
     restart: unless-stopped
     # The edge runs as a non-root user: let it bind 80/443 in its own network namespace.
@@ -177,6 +244,9 @@ services:
       # Proxies (e.g. a CDN) whose X-Forwarded-For Caddy may trust; empty while Caddy is the edge.
       CADDY_TRUSTED_PROXIES: ${CADDY_TRUSTED_PROXIES:-}
       CADDY_GLOBAL_OPTIONS: ${CADDY_GLOBAL_OPTIONS:-}
+      # O-01: the one https origin the browser error reports go to (the host of the browser DSN);
+      # empty leaves the Content-Security-Policy exactly as it is.
+      SENTRY_BROWSER_INGEST_ORIGIN: ${SENTRY_BROWSER_INGEST_ORIGIN:-}
     volumes:
       # Certificates and ACME account keys.
       - caddy-data:/data
@@ -229,6 +299,106 @@ services:
           memory: 384M
           pids: 64
 
+  # ---- Optional monitoring (O-01, profile `monitoring`) ----------------------------------------
+  # Internal network only. Prometheus and node-exporter publish nothing; Grafana binds 127.0.0.1.
+  prometheus:
+    <<: *hardening
+    profiles:
+      - monitoring
+    image: prom/prometheus:v3.15.0@sha256:efd719c99d83b060d9daefdcf00360461adf279f45ef5391f8d111892118753e
+    restart: unless-stopped
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      - --storage.tsdb.retention.time=${PROMETHEUS_RETENTION:-15d}
+    healthcheck:
+      test: ["CMD", "wget", "-q", "--spider", "http://127.0.0.1:9090/-/ready"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+    volumes:
+      - ./ops/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./ops/alerts.yml:/etc/prometheus/alerts.yml:ro
+      - prometheus-data:/prometheus
+    networks:
+      - internal
+    deploy:
+      resources:
+        limits:
+          cpus: "0.5"
+          memory: 512M
+          pids: 128
+
+  node-exporter:
+    <<: *hardening
+    profiles:
+      - monitoring
+    image: prom/node-exporter:v1.12.1@sha256:1b4e4438faca4dd7e001dd445d161a4a2091b0fededa84093b3a8dfeae1f1be0
+    restart: unless-stopped
+    # Host disk space for the DiskSpaceLow alert: the host root is mounted read-only.
+    command:
+      - --path.rootfs=/host
+      - --collector.filesystem.mount-points-exclude=^/(dev|proc|sys|run|var/lib/docker/.+|var/lib/containers/.+)($$|/)
+    volumes:
+      - /:/host:ro,rslave
+    networks:
+      - internal
+    deploy:
+      resources:
+        limits:
+          cpus: "0.25"
+          memory: 128M
+          pids: 64
+
+  grafana:
+    <<: *hardening
+    profiles:
+      - monitoring
+    image: grafana/grafana:12.4.13@sha256:41bbc1b5e04416f81891806076db2a2ff60a5d4da5f78d36a88b033a8c199185
+    restart: unless-stopped
+    # The admin password comes from .env and is required only with this profile: Grafana refuses
+    # to start without one instead of falling back to its default admin account.
+    entrypoint:
+      - sh
+      - -c
+      - '[ -n "$$GF_SECURITY_ADMIN_PASSWORD" ] || { echo "set GRAFANA_ADMIN_PASSWORD in .env to use the monitoring profile" >&2; exit 1; }; exec /run.sh'
+    environment:
+      GF_SECURITY_ADMIN_USER: admin
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:-}
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_AUTH_ANONYMOUS_ENABLED: "false"
+      GF_SECURITY_DISABLE_GRAVATAR: "true"
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
+      GF_ANALYTICS_CHECK_FOR_PLUGIN_UPDATES: "false"
+      GF_NEWS_NEWS_FEED_ENABLED: "false"
+      GF_SNAPSHOTS_EXTERNAL_ENABLED: "false"
+    # Loopback only, never routed by the edge: ssh -L 3030:127.0.0.1:3030 <vps>.
+    ports:
+      - "127.0.0.1:${GRAFANA_PORT:-3030}:3000"
+    healthcheck:
+      test: ["CMD", "wget", "-q", "--spider", "http://127.0.0.1:3000/api/health"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+    volumes:
+      - grafana-data:/var/lib/grafana
+      - ./ops/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./ops/grafana/dashboards:/etc/grafana/dashboards:ro
+    networks:
+      - internal
+    depends_on:
+      prometheus:
+        condition: service_healthy
+    deploy:
+      resources:
+        limits:
+          cpus: "0.5"
+          memory: 384M
+          pids: 128
+
   # Local rehearsal only (COMPOSE_PROFILES=local-db). Production uses managed PostgreSQL (D-16).
   postgres:
     profiles:
@@ -260,10 +430,13 @@ services:
 
 volumes:
   kyc-data:
+  backup-data:
   caddy-data:
   caddy-config:
   redis-data:
   postgres-data:
+  prometheus-data:
+  grafana-data:
 
 networks:
   public:

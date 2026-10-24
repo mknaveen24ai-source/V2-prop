@@ -292,6 +292,15 @@ describe("position close provenance against PostgreSQL", () => {
       balance_version: "0",
       adjustments: 0,
     });
+    // O-02: a refused adjustment leaves no admin audit row either.
+    expect(
+      (
+        await testDatabase.client.query(
+          "SELECT count(*)::int AS n FROM admin_audit_events WHERE target_id=$1",
+          [accountId],
+        )
+      ).rows,
+    ).toEqual([{ n: 0 }]);
   });
 
   it("retains CLOSE when a full close omits its manual reason", async () => {

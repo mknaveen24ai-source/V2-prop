@@ -38,6 +38,14 @@ FROM workspace AS web-build
 # Absolute URLs here would be blocked by the strict CSP (connect-src 'self' wss://{host}).
 ENV NEXT_PUBLIC_API_URL="" \
     NEXT_PUBLIC_REALTIME_URL=""
+# O-01: browser error tracking is compiled in only when a DSN is passed (compose build args from
+# .env); empty means the SPAs never initialise Sentry and the CSP stays untouched.
+ARG NEXT_PUBLIC_SENTRY_DSN=""
+ARG NEXT_PUBLIC_SENTRY_ENVIRONMENT=""
+ARG NEXT_PUBLIC_SENTRY_RELEASE=""
+ENV NEXT_PUBLIC_SENTRY_DSN=$NEXT_PUBLIC_SENTRY_DSN \
+    NEXT_PUBLIC_SENTRY_ENVIRONMENT=$NEXT_PUBLIC_SENTRY_ENVIRONMENT \
+    NEXT_PUBLIC_SENTRY_RELEASE=$NEXT_PUBLIC_SENTRY_RELEASE
 RUN pnpm exec turbo run build \
       --filter=@propfirm/web --filter=@propfirm/admin --filter=@propfirm/support \
       --filter=@propfirm/marketing \
@@ -78,8 +86,10 @@ CMD ["node", "dist/main.js"]
 FROM node-runtime AS worker
 COPY --from=backend-build /out/worker /app
 USER node
+# R-05: the Worker's internal listener (never published) answers 200 only while the database is
+# reachable and the WORKER_PROCESS heartbeat is fresh.
 HEALTHCHECK --interval=30s --timeout=10s --start-period=60s --retries=3 \
-  CMD ["node", "dist/healthcheck.js"]
+  CMD ["node", "/usr/local/lib/pipzora/http-healthcheck.mjs", "/health", "WORKER_HEALTH_PORT", "4200"]
 CMD ["node", "dist/main.js"]
 
 FROM node-runtime AS migrate
@@ -88,6 +98,35 @@ USER node
 # One-shot job: success is its exit status (compose: service_completed_successfully).
 HEALTHCHECK NONE
 CMD ["node", "dist/migrations/cli.js"]
+
+# ---------------------------------------------------------------------------------------------
+# Backup (D-01): encrypted PostgreSQL + KYC backups and the restore/verification tool
+# ---------------------------------------------------------------------------------------------
+# Alpine, not the postgres image (its gosu helper carries HIGH/CRITICAL CVEs, DV-06). pg_dump 17
+# matches the managed PostgreSQL 17 (D-16). `age` encrypts to public keys only: the private
+# identity never exists on the server. uid 1000 equals the API's `node` user, which owns the KYC
+# volume (mode 0700) that this service mounts read-only.
+FROM alpine:3.24@sha256:be2656061b536c1883c4034790e21d0a09c5aaaf51968b89368a3c0371ea2c9a AS backup
+RUN apk add --no-cache \
+      bash=5.3.9-r1 \
+      coreutils=9.11-r0 \
+      findutils=4.10.0-r1 \
+      jq=1.8.2-r0 \
+      tar=1.35-r5 \
+      postgresql17-client=17.11-r0 \
+      age=1.3.2-r1 \
+      rclone=1.74.1-r3 \
+    && addgroup -g 1000 backup \
+    && adduser -D -H -u 1000 -G backup -s /sbin/nologin backup \
+    && mkdir -p /backups /opt/pipzora/backup \
+    && chown backup:backup /backups
+COPY --chmod=0755 scripts/backup/ /opt/pipzora/backup/
+USER backup
+WORKDIR /backups
+ENV BACKUP_STAGING_DIR=/backups
+HEALTHCHECK --interval=60s --timeout=10s --start-period=30s --retries=3 \
+  CMD ["/opt/pipzora/backup/healthcheck.sh"]
+CMD ["/opt/pipzora/backup/service.sh"]
 
 # ---------------------------------------------------------------------------------------------
 # Edge: Caddy + static apps

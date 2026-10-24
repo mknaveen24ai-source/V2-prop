@@ -1,6 +1,7 @@
 import { Body, Controller, Get, Param, Post, Req } from "@nestjs/common";
 import { loadApiConfig } from "@propfirm/config/server";
 import { z } from "zod";
+import { AdminAudit } from "../../../platform/audit/index.js";
 import { ZodValidationPipe } from "../../../platform/http/zod-validation.pipe.js";
 import { AUTH_COOKIES } from "../../../platform/security/auth-surface.js";
 import { assertCsrf } from "../../../platform/security/origin-csrf.js";
@@ -64,6 +65,11 @@ export class AdminUniversalFundedController {
   }
 
   @Post(":id/activate")
+  @AdminAudit({
+    action: "FUNDED_ACCOUNT_ACTIVATE",
+    targetType: "FUNDED_ACCOUNT",
+    targetParam: "id",
+  })
   async activate(
     @Param("id", new ZodValidationPipe(z.string().uuid())) id: string,
     @Body(new ZodValidationPipe(activateSchema)) input: z.infer<typeof activateSchema>,

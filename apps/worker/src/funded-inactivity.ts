@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { withTransaction, type DatabaseClient, type QueryResultRow } from "@propfirm/database";
+import { InFlightTracker } from "./in-flight.js";
 
 interface ExpiredAccountRow extends QueryResultRow {
   readonly funded_account_id: string;
@@ -12,6 +13,8 @@ interface ExpiredAccountRow extends QueryResultRow {
 export class FundedInactivityWorker {
   #timer: ReturnType<typeof setInterval> | undefined;
   #running = false;
+  #stopping = false;
+  readonly #inFlight = new InFlightTracker();
 
   constructor(
     private readonly database: DatabaseClient,
@@ -20,6 +23,7 @@ export class FundedInactivityWorker {
 
   start(): void {
     if (this.#timer !== undefined) return;
+    this.#stopping = false;
     this.#timer = setInterval(
       () =>
         void this.runOnce(new Date()).catch(() => console.error("FUNDED_INACTIVITY_WORKER_FAILED")),
@@ -27,12 +31,19 @@ export class FundedInactivityWorker {
     );
   }
 
-  stop(): void {
+  /** R-03: stops scheduling, starts no further account claim, and resolves once the batch ends. */
+  async stop(): Promise<void> {
+    this.#stopping = true;
     if (this.#timer !== undefined) clearInterval(this.#timer);
     this.#timer = undefined;
+    await this.#inFlight.drain();
   }
 
-  async runOnce(now: Date, limit = 100): Promise<number> {
+  runOnce(now: Date, limit = 100): Promise<number> {
+    return this.#inFlight.track(this.#runOnce(now, limit));
+  }
+
+  async #runOnce(now: Date, limit: number): Promise<number> {
     if (this.#running) return 0;
     this.#running = true;
     try {
@@ -51,6 +62,8 @@ export class FundedInactivityWorker {
       );
       let claimed = 0;
       for (const candidate of selected.rows) {
+        // Each candidate is its own transaction: stopping between two is clean.
+        if (this.#stopping) break;
         claimed += await withTransaction(
           this.database.pool,
           async (transaction) => {

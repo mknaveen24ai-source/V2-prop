@@ -149,7 +149,7 @@ describe("exact unreferenced legacy seed catalog purge", () => {
     try {
       await assertCurrentCatalog(db);
       const state = await inventory(db);
-      expect(Object.keys(state.counts)).toHaveLength(144);
+      expect(Object.keys(state.counts)).toHaveLength(145);
       for (const table of [
         "users",
         "challenges",
@@ -317,11 +317,11 @@ describe("exact unreferenced legacy seed catalog purge", () => {
       });
       expect(prospective.counts["challenge_models"]).toBe(1);
       expect(prospective.counts["challenge_products"]).toBe(5);
-      expect(Object.keys(prospective.counts)).toHaveLength(144);
+      expect(Object.keys(prospective.counts)).toHaveLength(145);
       expect(
         (await db.client.query("SELECT count(*)::int AS n FROM drizzle.__drizzle_migrations", []))
           .rows,
-      ).toEqual([{ n: 51 }]);
+      ).toEqual([{ n: 52 }]);
       expect(await protectedRows()).toEqual(preserved);
       await evidence("populated-upgrade-inventory.json", {
         prospective,

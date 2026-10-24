@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { withTransaction, type DatabaseClient, type QueryResultRow } from "@propfirm/database";
+import { recordAdminAuditEvent } from "../../../platform/audit/index.js";
 import { commerceError } from "../domain/index.js";
 
 interface InventoryWindowAuthority extends QueryResultRow {
@@ -219,6 +220,10 @@ export class DrizzleInventoryAdministration {
           input.createdAt,
         ],
       );
+      await recordAdminAuditEvent(transaction, {
+        targetId: id,
+        after: { ...serializedWindow(row), reason: input.reason },
+      });
       return serializedWindow(row);
     });
   }
@@ -319,6 +324,10 @@ export class DrizzleInventoryAdministration {
           Number(BigInt(next.version)),
         ],
       );
+      await recordAdminAuditEvent(transaction, {
+        before: serializedWindow(old),
+        after: { ...serializedWindow(next), reason: input.reason },
+      });
       return serializedWindow(next);
     });
   }

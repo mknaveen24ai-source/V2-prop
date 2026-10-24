@@ -12,6 +12,7 @@ import {
 } from "@nestjs/common";
 import { loadApiConfig } from "@propfirm/config/server";
 import { z } from "zod";
+import { AdminAudit, AdminAuditExempt } from "../../platform/audit/index.js";
 import { ZodValidationPipe } from "../../platform/http/zod-validation.pipe.js";
 import { AUTH_COOKIES } from "../../platform/security/auth-surface.js";
 import { assertAllowedOrigin, assertCsrf } from "../../platform/security/origin-csrf.js";
@@ -125,6 +126,7 @@ export class AdminGovernanceController {
   }
 
   @Post("break-glass/activate")
+  @AdminAudit({ action: "BREAK_GLASS_ACTIVATE", targetType: "BREAK_GLASS_SESSION" })
   async activateBreakGlass(
     @Body(new ZodValidationPipe(breakGlassActivationSchema))
     input: z.infer<typeof breakGlassActivationSchema>,
@@ -136,6 +138,7 @@ export class AdminGovernanceController {
   }
 
   @Post("break-glass/revoke")
+  @AdminAudit({ action: "BREAK_GLASS_REVOKE", targetType: "BREAK_GLASS_SESSION" })
   async revokeBreakGlass(
     @Body(new ZodValidationPipe(adminReasonSchema)) input: AdminReasonInput,
     @Headers("x-admin-reauth-proof") proof: string | undefined,
@@ -153,6 +156,7 @@ export class AdminGovernanceController {
   }
 
   @Post("break-glass/order-halt")
+  @AdminAudit({ action: "GLOBAL_ORDER_HALT_CHANGE", targetType: "GLOBAL_ORDER_HALT" })
   async changeGlobalOrderHalt(
     @Body(new ZodValidationPipe(globalOrderHaltSchema))
     input: z.infer<typeof globalOrderHaltSchema>,
@@ -172,6 +176,9 @@ export class AdminGovernanceController {
   }
 
   @Post("break-glass/accounts/:id/balance-preview")
+  @AdminAuditExempt(
+    "Read-only balance preview (no write); the executed adjustment is audited by FORCE_SET_BALANCE.",
+  )
   async previewBalance(
     @Param("id", new ZodValidationPipe(uuid)) id: string,
     @Body(new ZodValidationPipe(balancePreviewSchema)) input: z.infer<typeof balancePreviewSchema>,
@@ -192,6 +199,7 @@ export class AdminGovernanceController {
   }
 
   @Post("break-glass/accounts/:id/force-balance")
+  @AdminAudit({ action: "FORCE_SET_BALANCE", targetType: "TRADING_ACCOUNT", targetParam: "id" })
   async forceSetBalance(
     @Param("id", new ZodValidationPipe(uuid)) id: string,
     @Body(new ZodValidationPipe(forceSetBalanceSchema))
@@ -252,6 +260,7 @@ export class AdminGovernanceController {
   }
 
   @Post("admin-users")
+  @AdminAudit({ action: "ADMIN_USER_CREATE", targetType: "ADMIN_IDENTITY" })
   async createAdmin(
     @Body(new ZodValidationPipe(createAdminSchema)) input: CreateAdminInput,
     @Headers("x-admin-reauth-proof") proof: string | undefined,
@@ -267,6 +276,11 @@ export class AdminGovernanceController {
   }
 
   @Patch("admin-users/:id/access")
+  @AdminAudit({
+    action: "ADMIN_USER_CHANGE_ACCESS",
+    targetType: "ADMIN_IDENTITY",
+    targetParam: "id",
+  })
   async changeAccess(
     @Param("id", new ZodValidationPipe(uuid)) id: string,
     @Body(new ZodValidationPipe(changeAdminAccessSchema)) input: ChangeAdminAccessInput,
@@ -283,6 +297,7 @@ export class AdminGovernanceController {
   }
 
   @Post("admin-users/:id/disable")
+  @AdminAudit({ action: "ADMIN_USER_DISABLE", targetType: "ADMIN_IDENTITY", targetParam: "id" })
   async disable(
     @Param("id", new ZodValidationPipe(uuid)) id: string,
     @Body(new ZodValidationPipe(adminReasonSchema)) input: AdminReasonInput,
@@ -299,6 +314,7 @@ export class AdminGovernanceController {
   }
 
   @Post("admin-users/:id/enable")
+  @AdminAudit({ action: "ADMIN_USER_ENABLE", targetType: "ADMIN_IDENTITY", targetParam: "id" })
   async enable(
     @Param("id", new ZodValidationPipe(uuid)) id: string,
     @Body(new ZodValidationPipe(adminReasonSchema)) input: AdminReasonInput,
@@ -315,6 +331,11 @@ export class AdminGovernanceController {
   }
 
   @Post("admin-users/:id/revoke-sessions")
+  @AdminAudit({
+    action: "ADMIN_USER_REVOKE_SESSIONS",
+    targetType: "ADMIN_IDENTITY",
+    targetParam: "id",
+  })
   async revokeSessions(
     @Param("id", new ZodValidationPipe(uuid)) id: string,
     @Body(new ZodValidationPipe(adminReasonSchema)) input: AdminReasonInput,
@@ -331,6 +352,7 @@ export class AdminGovernanceController {
   }
 
   @Post("invitations/setup")
+  @AdminAudit({ action: "ADMIN_INVITATION_TOTP_ENROLLMENT_START", targetType: "ADMIN_INVITATION" })
   async setupInvitation(
     @Body(new ZodValidationPipe(invitationSetupSchema)) input: InvitationSetupInput,
     @Req() request: HttpRequest,
@@ -340,6 +362,7 @@ export class AdminGovernanceController {
   }
 
   @Post("invitations/complete")
+  @AdminAudit({ action: "ADMIN_INVITATION_COMPLETE", targetType: "ADMIN_INVITATION" })
   async completeInvitation(
     @Body(new ZodValidationPipe(invitationCompleteSchema)) input: InvitationCompleteInput,
     @Req() request: HttpRequest,
@@ -359,6 +382,7 @@ export class AdminGovernanceController {
   }
 
   @Post("governance")
+  @AdminAudit({ action: "GOVERNANCE_REQUEST", targetType: "GOVERNANCE_REQUEST" })
   async requestGovernance(
     @Body(new ZodValidationPipe(governanceRequestSchema)) input: GovernanceRequestInput,
     @Headers("x-admin-reauth-proof") proof: string | undefined,
@@ -374,6 +398,7 @@ export class AdminGovernanceController {
   }
 
   @Post("governance/:id/decision")
+  @AdminAudit({ action: "GOVERNANCE_DECIDE", targetType: "GOVERNANCE_REQUEST", targetParam: "id" })
   async decideGovernance(
     @Param("id", new ZodValidationPipe(uuid)) id: string,
     @Body(new ZodValidationPipe(governanceDecisionSchema)) input: GovernanceDecisionInput,

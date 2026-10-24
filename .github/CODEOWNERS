@@ -1,0 +1,20 @@
+# L-04: every change needs the owner's review. Add reviewers per path as the team grows; the
+# later, more specific lines win.
+*                                   @mknaveen24ai-source
+
+# Money, payouts, risk, auth, migrations, deployment and security policy.
+/apps/api/src/modules/auth/         @mknaveen24ai-source
+/apps/api/src/modules/payouts/      @mknaveen24ai-source
+/apps/api/src/modules/billing/      @mknaveen24ai-source
+/apps/api/src/modules/commerce/     @mknaveen24ai-source
+/apps/api/src/modules/risk-holds/   @mknaveen24ai-source
+/apps/api/src/platform/security/    @mknaveen24ai-source
+/apps/engine/                       @mknaveen24ai-source
+/packages/database/src/migrations/  @mknaveen24ai-source
+/packages/config/                   @mknaveen24ai-source
+/deploy/                            @mknaveen24ai-source
+/docker-compose.prod.yml            @mknaveen24ai-source
+/Dockerfile                         @mknaveen24ai-source
+/.github/                           @mknaveen24ai-source
+/SECURITY.md                        @mknaveen24ai-source
+/RUNBOOK.md                         @mknaveen24ai-source

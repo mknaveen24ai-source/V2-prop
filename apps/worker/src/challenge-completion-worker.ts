@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { withTransaction, type DatabaseClient, type QueryResultRow } from "@propfirm/database";
 import type { ChallengeCompletionApiClient } from "./challenge-completion-api.client.js";
+import { InFlightTracker } from "./in-flight.js";
 
 interface SettlementTrigger extends QueryResultRow {
   readonly id: string;
@@ -12,6 +13,8 @@ interface SettlementTrigger extends QueryResultRow {
 export class ChallengeCompletionWorker {
   #timer: ReturnType<typeof setInterval> | undefined;
   #running = false;
+  #stopping = false;
+  readonly #inFlight = new InFlightTracker();
   readonly #instanceId = randomUUID();
 
   constructor(
@@ -22,6 +25,7 @@ export class ChallengeCompletionWorker {
 
   start(): void {
     if (this.#timer !== undefined) return;
+    this.#stopping = false;
     const run = () => {
       void this.runOnce(new Date()).catch(() =>
         console.error("CHALLENGE_COMPLETION_WORKER_FAILED"),
@@ -31,17 +35,24 @@ export class ChallengeCompletionWorker {
     run();
   }
 
-  stop(): void {
+  /** R-03: stops scheduling, claims no further trigger, and resolves once the running one is done. */
+  async stop(): Promise<void> {
+    this.#stopping = true;
     if (this.#timer !== undefined) clearInterval(this.#timer);
     this.#timer = undefined;
+    await this.#inFlight.drain();
   }
 
-  async runOnce(now: Date, limit = 25): Promise<number> {
+  runOnce(now: Date, limit = 25): Promise<number> {
+    return this.#inFlight.track(this.#runOnce(now, limit));
+  }
+
+  async #runOnce(now: Date, limit: number): Promise<number> {
     if (this.#running) return 0;
     this.#running = true;
     let handled = 0;
     try {
-      for (; handled < limit; handled += 1) {
+      for (; handled < limit && !this.#stopping; handled += 1) {
         const row = await this.claim(now);
         if (row === undefined) break;
         try {

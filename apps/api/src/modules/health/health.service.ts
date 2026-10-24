@@ -47,7 +47,10 @@ export class HealthService {
         await within(this.clients.connect(), this.timeoutMilliseconds);
       }
       await Promise.all([
-        within(this.clients.database.query("SELECT 1 AS healthy", []), this.timeoutMilliseconds),
+        within(
+          this.clients.readinessDatabase.query("SELECT 1 AS healthy", []),
+          this.timeoutMilliseconds,
+        ),
         within(this.clients.redis.ping(), this.timeoutMilliseconds),
       ]);
       return Object.freeze({ status: "ready" as const });

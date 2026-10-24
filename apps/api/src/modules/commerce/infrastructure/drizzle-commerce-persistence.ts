@@ -3,6 +3,7 @@ import type { JsonObject } from "@propfirm/contracts/api";
 import type { ChallengeOrderId, UserId } from "@propfirm/contracts/ids";
 import { withTransaction, type DatabaseClient, type DatabaseTransaction } from "@propfirm/database";
 import { decimalFromString } from "@propfirm/shared/decimal";
+import { recordAdminAuditEvent } from "../../../platform/audit/index.js";
 import type { ChallengeCreationTransaction } from "../../challenges/application/index.js";
 import {
   databaseTransactionForChallengeCreation,
@@ -1297,9 +1298,14 @@ export class DrizzleCommercePersistence
   async fulfillPaidOrder(
     input: FulfillPaidOrderPersistenceInput,
   ): Promise<PaidOrderFulfillmentResult> {
-    return withTransaction(this.database.pool, (transaction) =>
-      this.fulfillPaidOrderInDatabaseTransaction(transaction, input),
-    );
+    return withTransaction(this.database.pool, async (transaction) => {
+      const result = await this.fulfillPaidOrderInDatabaseTransaction(transaction, input);
+      // O-02: an admin-triggered fulfillment (no-op for worker callers: no audit context).
+      await recordAdminAuditEvent(transaction, {
+        after: { paymentId: input.paymentId, checkoutId: input.checkoutId, status: result.status },
+      });
+      return result;
+    });
   }
 
   fulfillPaidOrderInTransaction(

@@ -20,7 +20,9 @@
   "dependencies": {
     "@propfirm/config": "workspace:*",
     "@propfirm/contracts": "workspace:*",
+    "@propfirm/shared": "workspace:*",
     "@propfirm/ui": "workspace:*",
+    "@sentry/browser": "10.76.2",
     "lightweight-charts": "5.2.1",
     "lucide-react": "1.45.0",
     "react": "19.3.0",

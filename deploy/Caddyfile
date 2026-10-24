@@ -44,8 +44,10 @@
 # S-04 / FE-01: the SPAs load only same-origin scripts (no inline script; the theme bootstrap is
 # /theme-init.js). connect-src covers same-origin /api and the /realtime WebSocket; wss://{host}
 # is explicit because older engines do not match 'self' to WebSocket schemes.
+# O-01: SPA_CSP_CONNECT_EXTRA is empty (the policy above, byte for byte) unless the edge entrypoint
+# validated SENTRY_BROWSER_INGEST_ORIGIN; then it is exactly " https://<ingest host>", nothing broader.
 (spa_csp) {
-	header Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self' wss://{host}; worker-src 'self' blob:; object-src 'none'; base-uri 'self'; frame-ancestors 'none'; form-action 'self'"
+	header Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self' wss://{host}{$SPA_CSP_CONNECT_EXTRA}; worker-src 'self' blob:; object-src 'none'; base-uri 'self'; frame-ancestors 'none'; form-action 'self'"
 }
 
 # S-05 / S-06: internal service routes are never reachable from a public host. Caddy matches the

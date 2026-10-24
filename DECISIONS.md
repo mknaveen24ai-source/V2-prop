@@ -220,3 +220,23 @@ Follow-up: Separation: "Yes, separate accounts (Recommended)" (DB enforces revie
 Context: Phase 03 S-07 asks for a global Caddy rate limit; standard Caddy needs the third-party caddy-ratelimit module (custom image) for that.
 
 Answer (2026-10-23): "Use Cloudflare at deploy" (put the site behind Cloudflare and use its rate limiting at deploy time; in the repo only the API limits are added now).
+
+## D-25 L-04 license
+
+- a) Proprietary — all rights reserved (default) · b) Source-available (BSL 1.1) · c) MIT
+
+Blocks: L-04
+Answer (2026-10-24): "Proprietary (Recommended)".
+
+## D-26 Phase 05 commit authorization
+
+Answer (2026-10-24): "Yes, commit + push" (one commit per finding after its tests pass, push at the end so `main` is 0 ahead / 0 behind, as in Phases 03/04).
+
+## D-27 D-01 backup retention and recovery targets
+
+- Standard: 7 daily + 4 weekly + 12 monthly encrypted dumps; RPO ≤ 5 min database (managed PostgreSQL PITR), ≤ 24 h KYC files; RTO ≤ 4 h (default)
+- Lean: 14 daily; RPO ≤ 5 min database, ≤ 24 h KYC files; RTO ≤ 8 h
+- Strict: 30 daily + 12 weekly + 24 monthly; KYC files every 6 h; RTO ≤ 2 h
+
+Blocks: D-01
+Answer (2026-10-24): "Standard (Recommended)".

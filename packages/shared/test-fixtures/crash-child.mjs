@@ -12,6 +12,7 @@ installCrashHandlers({
   report: (error, context) => {
     process.stdout.write(`report:${context.kind}:${context.service}:${error.message}\n`);
     if (scenario === "report-throws") throw new Error("reporter is broken");
+    if (scenario === "report-hangs") return new Promise(() => undefined);
   },
   flush: (timeout) => {
     process.stdout.write(`flush:${timeout}\n`);

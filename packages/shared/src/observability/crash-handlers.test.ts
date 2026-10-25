@@ -93,11 +93,25 @@ describe("crash handlers (R-02), in a child process", () => {
     expect(result.stdout).toContain("flush:");
   }, 25_000);
 
-  it("a second failure while shutting down exits immediately, without a second log line", async () => {
-    const result = await runChild("second-failure", 5_000);
+  it("a reporter that never settles cannot keep the process alive", async () => {
+    const result = await runChild("report-hangs", 300);
     expect(result.code).toBe(1);
-    expect(jsonLines(result.stderr)).toHaveLength(1);
-    expect(result.milliseconds).toBeLessThan(4_500);
+    expect(result.milliseconds).toBeLessThan(15_000);
+    expect(result.stdout).not.toContain("flush:");
+  }, 25_000);
+
+  it("a second failure while shutting down is logged but does not cut the first report's flush short", async () => {
+    const result = await runChild("second-failure", 3_000);
+    expect(result.code).toBe(1);
+    expect(jsonLines(result.stderr).map((line) => line["event"])).toEqual([
+      "process_crash",
+      "process_crash_secondary",
+    ]);
+    expect(result.stdout).toContain("report:uncaughtException:fixture:first failure");
+    expect(result.stdout).not.toContain("second failure");
+    // The flush hangs, so the exit comes from the 3 s deadline, not from the second failure.
+    expect(result.milliseconds).toBeGreaterThanOrEqual(2_900);
+    expect(result.milliseconds).toBeLessThan(15_000);
   }, 25_000);
 });
 

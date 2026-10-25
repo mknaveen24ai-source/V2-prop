@@ -45,9 +45,14 @@ function describe(error: unknown): Record<string, string> {
  * R-02: the only handler of `uncaughtException` and `unhandledRejection` in a service. A process
  * in either state has unknown invariants, so it never limps on: it writes one structured log
  * line, reports the error, waits (bounded) for the report to leave, and exits 1 so the
- * supervisor restarts it. A second failure while shutting down exits immediately.
+ * supervisor restarts it. One deadline (`flushTimeoutMilliseconds`) bounds the report and the
+ * flush together, so neither a hanging reporter nor a hanging flush keeps the process alive. A
+ * further failure while shutting down is logged (at most three lines) and does not cut the first
+ * report's flush short; the deadline still ends the process.
  * Returns a function that removes the handlers (tests).
  */
+const MAX_SECONDARY_LOG_LINES = 3;
+
 export function installCrashHandlers(options: CrashHandlerOptions): () => void {
   const target = options.target ?? process;
   const exit = options.exit ?? ((code: number) => process.exit(code));
@@ -55,10 +60,25 @@ export function installCrashHandlers(options: CrashHandlerOptions): () => void {
   const configuredTimeout =
     options.flushTimeoutMilliseconds ?? DEFAULT_CRASH_FLUSH_TIMEOUT_MILLISECONDS;
   let crashing = false;
+  let secondaryLines = 0;
 
   const handle = (kind: CrashKind) => (error: unknown) => {
     if (crashing) {
-      exit(1);
+      if (secondaryLines < MAX_SECONDARY_LOG_LINES) {
+        secondaryLines += 1;
+        try {
+          log(
+            JSON.stringify({
+              event: "process_crash_secondary",
+              service: options.service,
+              kind,
+              error: describe(error),
+            }),
+          );
+        } catch {
+          // Logging must never prevent the exit.
+        }
+      }
       return;
     }
     crashing = true;
@@ -76,27 +96,26 @@ export function installCrashHandlers(options: CrashHandlerOptions): () => void {
     } catch {
       // Logging must never prevent the exit.
     }
-    void (async () => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const deadline = new Promise<void>((resolve) => {
+      timer = setTimeout(resolve, flushTimeout);
+    });
+    const deliver = async () => {
       try {
         await options.report(error, { service: options.service, kind });
       } catch {
         // A failing reporter must never prevent the exit.
       }
-      let timer: ReturnType<typeof setTimeout> | undefined;
       try {
-        await Promise.race([
-          options.flush(flushTimeout).catch(() => undefined),
-          new Promise<void>((resolve) => {
-            timer = setTimeout(resolve, flushTimeout);
-          }),
-        ]);
+        await options.flush(flushTimeout);
       } catch {
         // Same.
-      } finally {
-        if (timer !== undefined) clearTimeout(timer);
-        exit(1);
       }
-    })();
+    };
+    void Promise.race([deliver(), deadline]).finally(() => {
+      if (timer !== undefined) clearTimeout(timer);
+      exit(1);
+    });
   };
 
   const onException = handle("uncaughtException");

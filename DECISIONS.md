@@ -240,3 +240,15 @@ Answer (2026-10-24): "Yes, commit + push" (one commit per finding after its test
 
 Blocks: D-01
 Answer (2026-10-24): "Standard (Recommended)".
+
+## D-28 Phase 05 HIGH DoS fixes younger than the DV-06 seven-day cooldown
+
+- a) Exempt exact versions: `body-parser@2.4.0` and `multer@2.5.0` in `minimumReleaseAgeExclude`, pinned by override, `trustPolicy: no-downgrade` still enforced; remove the exemption after 2026-10-29 (default) · b) Wait until 2026-10-29
+
+Answer (2026-10-25): "Exempt exact versions (Recommended)".
+
+## D-29 zod 3 → 4 in `packages/config`, `packages/contracts`, `packages/providers` (CVE-2023-54404, fixed only in 4.6.6)
+
+- a) Migrate now; also closes DB-04 (default) · b) Bump API only, defer zod 3 to Phase 08
+
+Answer (2026-10-25): "Migrate now (Recommended)".

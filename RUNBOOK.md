@@ -333,4 +333,6 @@ dc exec engine sh -c 'wget -qS --spider "${BIQUOTE_BASE_URL:-https://biquote.io}
 | Engine outage                         | `/version` answers; `dc restart engine` ready again in 7 s                                                                                                                              |
 | Provider egress checks                | Plisio answers 302, BiQuote 200 from inside the containers                                                                                                                              |
 
+Re-run from the committed release `6c539d8` (`SOURCE=head`): passed, every check ok (restore 7 s, Engine ready again in 7 s), nothing left behind.
+
 Not rehearsable locally: managed-PostgreSQL PITR (§ B, provider console), Cloudflare, real provider outages, Admin UI steps (covered by the Admin test suites).

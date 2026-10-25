@@ -12,9 +12,7 @@
     "typecheck": "tsc -p tsconfig.json --noEmit"
   },
   "dependencies": {
-    "@propfirm/shared": "workspace:*",
     "@propfirm/ui": "workspace:*",
-    "@sentry/browser": "10.76.2",
     "lucide-react": "1.45.0",
     "react": "19.3.0",
     "react-dom": "19.3.0",

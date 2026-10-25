@@ -1,10 +1,7 @@
 import { createRoot, hydrateRoot } from "react-dom/client";
 import { BrowserRouter } from "react-router-dom";
 import { App } from "./app";
-import { initErrorTracking } from "./error-tracking";
 import "./styles/marketing.css";
-
-initErrorTracking();
 
 const root = document.getElementById("root");
 if (root === null) throw new Error("Marketing root element is missing");

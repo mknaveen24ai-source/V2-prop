@@ -46,6 +46,7 @@
 # is explicit because older engines do not match 'self' to WebSocket schemes.
 # O-01: SPA_CSP_CONNECT_EXTRA is empty (the policy above, byte for byte) unless the edge entrypoint
 # validated SENTRY_BROWSER_INGEST_ORIGIN; then it is exactly " https://<ingest host>", nothing broader.
+# D-32: this applies to web/admin/support only; the marketing CSP is generated with connect-src 'none'.
 (spa_csp) {
 	header Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self' wss://{host}{$SPA_CSP_CONNECT_EXTRA}; worker-src 'self' blob:; object-src 'none'; base-uri 'self'; frame-ancestors 'none'; form-action 'self'"
 }

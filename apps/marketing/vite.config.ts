@@ -13,10 +13,7 @@ function publicBundleBoundary(): Plugin {
           if (
             /(?:\/apps\/(?:api|engine|worker|admin|support|web)\/|\/packages\/(?:database|providers|config|contracts|shared)\/|\/(?:lightweight-charts|recharts|@anthropic-ai)\/)/.test(
               id,
-            ) &&
-            // O-01: the one shared, browser-safe PII scrubber is the only workspace module
-            // outside @propfirm/ui that the public site may bundle.
-            !/\/packages\/shared\/dist\/observability\/[a-z-]+\.js$/.test(id)
+            )
           ) {
             this.error("Marketing build contains a module outside the public frontend boundary");
           }
@@ -27,10 +24,9 @@ function publicBundleBoundary(): Plugin {
 }
 
 export default defineConfig({
-  // Do not read the monorepo's operational .env or expose any other environment prefix.
+  // Do not read the monorepo's operational .env or expose any custom environment prefix.
   envDir: false,
-  // Only the public Sentry DSN settings are exposed (O-01); nothing else from the environment.
-  envPrefix: ["MARKETING_UNUSED_", "NEXT_PUBLIC_SENTRY_"],
+  envPrefix: "MARKETING_UNUSED_",
   plugins: [react(), tailwindcss(), publicBundleBoundary()],
   ssr: { noExternal: ["@propfirm/ui"] },
   server: { port: 4174, strictPort: true },

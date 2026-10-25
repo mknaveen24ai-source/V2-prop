@@ -17,13 +17,4 @@ const [policy] = policies;
 if (!/^[\x20-\x7e]+$/.test(policy) || policy.includes('"') || policy.includes("{"))
   throw new Error("The marketing CSP contains characters that cannot be placed in a Caddyfile");
 
-// O-01: the public site makes no network request, so its policy says `connect-src 'none'`. The edge
-// resolves MARKETING_CSP_CONNECT (set by the entrypoint only for a validated Sentry ingest origin);
-// unset, the default below reproduces `connect-src 'none'` exactly.
-if (!policy.includes("connect-src 'none';"))
-  throw new Error("The marketing CSP is expected to say connect-src 'none'");
-const withConnect = policy.replace(
-  "connect-src 'none';",
-  "connect-src {$MARKETING_CSP_CONNECT:'none'};",
-);
-process.stdout.write(`header Content-Security-Policy "${withConnect}"\n`);
+process.stdout.write(`header Content-Security-Policy "${policy}"\n`);

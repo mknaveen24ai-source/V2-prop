@@ -7,8 +7,8 @@ PIPZORA is a proprietary prop-firm platform that holds real money, identity docu
 - **Contact:** `<SECURITY_CONTACT_EMAIL — founder to fill in>` (PGP key: `<optional — founder to fill in>`).
 - Do not open a public issue, post in chat or test against production accounts that are not yours.
 - Include: affected host/endpoint, steps to reproduce, impact, and the time you tested.
-- Response targets: acknowledgement within `<3 business days — founder to confirm>`, first assessment within `<10 business days — founder to confirm>`, coordinated disclosure after `<90 days or when a fix ships — founder to confirm>`.
-- Safe harbour: `<statement — founder and lawyer to provide>`.
+- Response targets (D-36): acknowledgement within 3 business days, first assessment within 10 business days, coordinated disclosure after 90 days or when a fix ships, whichever comes first. We tell you when the issue is fixed and, if you wish, credit you.
+- Safe harbour (D-36, pending legal review): if you act in good faith and follow this policy, we consider your research authorised, will not pursue or support legal action against you for it, and will work with you to understand and fix the issue. Good faith means: test only accounts you own or have written permission to use; never access, change or keep other people's data (stop and report as soon as you see any); never move, withdraw or attempt to withdraw money, alter trading, evaluation or payout results, or submit KYC documents that are not yours; do not degrade the service; use the minimum access needed to show the issue; and keep details confidential until we agree on disclosure. If a third party brings a claim related to research that met these conditions, we will make it known that you acted under this policy.
 - Out of scope: load or denial-of-service testing, social engineering, physical attacks, and attacks on third parties (Plisio, Resend, Cloudflare, the managed PostgreSQL provider).
 
 There is no bug bounty at this time.

@@ -252,3 +252,45 @@ Answer (2026-10-25): "Exempt exact versions (Recommended)".
 - a) Migrate now; also closes DB-04 (default) · b) Bump API only, defer zod 3 to Phase 08
 
 Answer (2026-10-25): "Migrate now (Recommended)".
+
+## D-30 Alert notification destination (O-01)
+
+- a) Telegram via Alertmanager (default) · b) Email via Resend SMTP · c) Telegram + email · d) Slack or Discord
+
+Answer (2026-10-25): "Telegram (Recommended)".
+
+## D-31 Starting alert thresholds (`ops/alerts.yml`)
+
+- a) Keep: 5xx > 5 % for 5 min, API p95 > 1 s for 10 min, outbox job waiting > 15 min, > 3 payment reconciliation failures in 24 h, payout stuck APPROVED/PROCESSING > 24 h, Engine not ready 5 min, worker heartbeat stale 2 min, no backup in 26 h, target down 3 min (default) · b) Stricter on money · c) Looser
+
+Answer (2026-10-25): "Keep these (Recommended)".
+
+## D-32 Sentry error tracking on the public marketing site
+
+- a) No: remove the marketing wiring and restore its stricter isolation (default) · b) Yes, errors only
+
+Answer (2026-10-25): "No (Recommended)".
+
+## D-33 G-02 erasure vs immutable audit records
+
+- a) Controlled anonymise: one database function is the only permitted change; it blanks an erased person's free text, keeps action/actor/time and records its own audit event; counsel confirms (default) · b) Crypto-shredding · c) No free text in audit · d) Keep fully immutable
+
+Answer (2026-10-25): "Controlled anonymise (Recommended)".
+
+## D-34 DV-09 rollback with an older migration job
+
+- a) Keep the rehearsed runbook command `up -d --no-deps --no-build api engine worker edge` (default) · b) Add a rollback mode to the migration runner
+
+Answer (2026-10-25): "Keep runbook command (Recommended)".
+
+## D-35 DV-11 replace deprecated prom-client with @prometheus-io/client
+
+- a) Approve, swap in Phase 08 (default) · b) Keep prom-client for now
+
+Answer (2026-10-25): "Approve, swap in Phase 08 (Recommended)".
+
+## D-36 SECURITY.md response targets and safe harbour (L-04)
+
+- a) Standard defaults: acknowledge within 3 business days, first assessment within 10, coordinated disclosure after 90 days or when a fix ships, good-faith safe harbour pending legal review (default) · b) Faster targets · c) Leave for the lawyer
+
+Answer (2026-10-25): "Standard defaults (Recommended)". Contact address not given yet: stays a placeholder.

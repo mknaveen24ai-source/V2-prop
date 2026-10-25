@@ -20,7 +20,7 @@ export PIPZORA_IMAGE_TAG="$(cat .release)"            # the running release (12-
   ```bash
   dc exec api    wget -qO- http://127.0.0.1:4000/api/v1/health/ready
   dc exec engine wget -qO- http://127.0.0.1:4100/ready
-  dc exec worker wget -qO- http://127.0.0.1:4200/health
+  dc exec worker wget -qO- http://127.0.0.1:4200/health   # from the Phase 05 release on
   ```
 
 - Public checks: `curl -fsS https://$TRADER_HOST/api/v1/health/ready` (repeat for the admin/support hosts).
@@ -36,7 +36,7 @@ export PIPZORA_IMAGE_TAG="$(cat .release)"            # the running release (12-
 ```bash
 git fetch --tags origin && git log --oneline -1 <release-sha>
 dc ps                                                  # current stack healthy before you start
-dc run --rm backup backup-now                          # fresh encrypted backup (also note the PITR time)
+dc exec backup /opt/pipzora/backup/backup.sh          # fresh encrypted backup (also note the PITR time)
 date -u +%FT%TZ                                        # write down: PITR restore point
 ```
 
@@ -50,7 +50,7 @@ git checkout --detach <release-sha>
 git rev-parse --short=12 HEAD > .release
 export PIPZORA_IMAGE_TAG="$(cat .release)"
 dc build                                               # api, engine, worker, migrate, edge, backup
-dc run --rm -e MIGRATION_MODE=check migrate            # config + history check, applies nothing
+dc run --rm -e MIGRATION_MODE=check migrate            # validates the migrate config; no database access
 dc up -d                                               # migrate runs first; services wait for it
 ```
 
@@ -98,18 +98,18 @@ Old code runs against the newer schema by design (expand/contract policy). If th
 **Check**
 
 ```bash
-dc run --rm -e MIGRATION_MODE=check migrate            # validates config and history only
+dc run --rm -e MIGRATION_MODE=check migrate            # validates the migrate config only (no database access)
 dc logs migrate | tail -20                             # failure reason
 ```
 
-`MIGRATION_LOCK_UNAVAILABLE` = another runner holds the advisory lock (wait, or find it: `SELECT pid, query FROM pg_stat_activity WHERE query ILIKE '%advisory%';`). A failed run is one rolled-back transaction: the schema is unchanged and the previous containers keep serving.
+`MIGRATION_LOCK_UNAVAILABLE` = another runner holds the advisory lock (wait, or find it: `SELECT pid, query FROM pg_stat_activity WHERE query ILIKE '%advisory%';`). A failed run is one rolled-back transaction: the schema is unchanged and the previous containers keep serving. Check mode never connects to the database: the history check (the applied migrations must match this release's files, else `UNKNOWN_STANDARD_MIGRATION_HISTORY`) runs in apply mode, inside the migration transaction, before any statement.
 
 **Action**
 
 - **Failed migration:** fix forward. Write a new migration (or a corrected release), test it on a restore of production data in a disposable database ([Restore the database](#restore-the-database) step 1–3), deploy it. Never edit or delete an applied migration; `migrate.test.ts` pins their hashes.
 - **Applied migration that is wrong:** forward-fix migration in the next release (expand/contract). Only if data is damaged and cannot be repaired forward: PITR to the restore point noted at deploy time ([Restore the database › B](#b-point-in-time-recovery-managed-postgresql)).
 
-**Verify:** `dc run --rm -e MIGRATION_MODE=check migrate` exits 0; `dc up -d` completes; services healthy.
+**Verify:** `dc up -d` completes; `dc logs migrate | tail -3` shows `"result":"applied"`; services healthy.
 
 **Escalate:** any PITR decision, or any migration touching `balance_mutations`, payouts or payments → founder.
 
@@ -121,7 +121,33 @@ Targets (D-27): RPO ≤ 5 min for the database (managed PITR) and ≤ 24 h for K
 
 ### A. From an encrypted backup (drill, provider loss, KYC files)
 
-<!-- D-01: filled in from scripts/backup once subagent A lands it. -->
+Restores one backup set into a new, **empty** database and proves it (row counts of every table, money-table checksums, every KYC file's SHA-256). Details and exit codes: [backup-restore.md › Restore and verification](docs/08-infrastructure/backup-restore.md#restore-and-verification).
+
+```bash
+dc exec backup ls /backups                             # local sets, newest last (YYYYMMDDTHHMMSSZ)
+# Older or lost locally: rclone copy backup:<bucket>/<path>/<id> /srv/pipzora-restore/set (mount it
+# at /sets and use --backup-dir /sets below).
+
+# The private age identity comes from escrow onto a tmpfs, readable only by uid 1000 (the backup
+# user); the target URL goes in a file there too, so neither lands in shell history.
+sudo install -d -m 0700 -o 1000 -g 1000 /run/pipzora-restore /srv/pipzora-restore/kyc
+sudo install -m 0400 -o 1000 -g 1000 <escrow copy>/pipzora-backup.key /run/pipzora-restore/
+sudo install -m 0400 /dev/stdin /run/pipzora-restore/target-url   # paste the EMPTY target's URL, Ctrl-D
+
+# KYC files go to a mounted directory: the service's own /tmp is a 64 MB tmpfs.
+dc run --rm --no-deps \
+  -v /run/pipzora-restore:/run/pipzora-restore:ro -v /srv/pipzora-restore/kyc:/restore/kyc \
+  backup /opt/pipzora/backup/restore.sh \
+  --backup-dir /backups/<id> \
+  --identity /run/pipzora-restore/pipzora-backup.key \
+  --target-url "$(sudo cat /run/pipzora-restore/target-url)" \
+  --kyc-dir /restore/kyc/<id>
+sudo rm -rf /run/pipzora-restore                       # the identity never stays on the server
+```
+
+The service passes its own `DATABASE_URL` as the source, so the live database is refused (exit 2), as is any non-empty target. Exit 3 = artifact checksum, identity or restored-data mismatch (a forged manifest is caught here); 4 = KYC mismatch. Anything but `restore.completed` (exit 0) is a failed restore: do not cut over.
+
+**Cut over** (database lost): [backup-restore.md › Full recovery](docs/08-infrastructure/backup-restore.md#full-recovery-from-a-backup-set-database-lost-rto--4-h) steps 4–7: KYC files into the `kyc-data` volume (uid 1000, mode 0700), `DATABASE_URL` → the restored database, application keys from escrow, `dc up -d`, reconcile the gap since the backup with the payment provider before opening traffic.
 
 ### B. Point-in-time recovery (managed PostgreSQL)
 
@@ -146,7 +172,7 @@ Generate values with `openssl rand -base64 32` (`openssl rand -hex 32` for `REDI
 | `KYC_DATA_ENCRYPTION_KEY_BASE64` / `PAYOUT_DESTINATION_ENCRYPTION_KEY_BASE64` (keyring, S-02) | api                                  | `dc up -d --no-deps api`                                     | API boots (it refuses malformed keyrings); an existing KYC case and payout destination still open in Admin   |
 | `AUTH_EMAIL_ENCRYPTION_KEY_BASE64`                                                            | api, worker (after draining)         | `dc up -d --no-deps api worker`                              | Outbox email backlog 0 before; a test verification email sends after                                         |
 | `REDIS_PASSWORD`                                                                              | redis, api, engine, worker           | `dc up -d redis api engine worker`                           | All healthy; rate limits work (Redis reachable)                                                              |
-| `DATABASE_URL` credentials                                                                    | migrate, api, engine, worker, backup | rotate at the provider, then `dc up -d`                      | All healthy; `backup-now` succeeds                                                                           |
+| `DATABASE_URL` credentials                                                                    | migrate, api, engine, worker, backup | rotate at the provider, then `dc up -d`                      | All healthy; a backup now succeeds                                                                           |
 | `RESEND_API_KEY`, `PLISIO_API_KEY`                                                            | api, worker                          | rotate at the provider, then `dc up -d --no-deps api worker` | Test email sends; a test invoice is created in Plisio's dashboard                                            |
 | `ADMIN_TOTP_ENCRYPTION_KEY`                                                                   | —                                    | **do not rotate** (no keyring, no re-enrolment)              | See [Leaked secret](#leaked-secret)                                                                          |
 
@@ -177,11 +203,11 @@ New writes carry `v1:k2:`; older values keep decrypting with `k1`. Keep every pr
 **Action**
 
 ```bash
-dc up -d --no-deps --no-recreate --scale api=2 api     # Caddy resolves api:4000 to every replica
+dc up -d --no-deps --no-recreate --scale api=2 api     # Docker DNS returns every replica for api:4000
 dc up -d --no-deps --no-recreate --scale worker=2 worker  # jobs use leases; replicas are safe
 ```
 
-Never scale `engine` (single instance by design, D-14) or `redis`. Each API replica opens up to `API_DATABASE_POOL_MAX` (default 10) connections plus 2 for readiness: keep the total under the managed database's connection limit. Scale back with `--scale api=1`.
+Caddy dials `api:4000` for each new upstream connection, so load spreads across replicas but not evenly (kept-alive connections stay on one replica). Replicas share one `WORKER_PROCESS` heartbeat row, so `WorkerHeartbeatStale` cannot see a dead second replica: check `dc ps worker` while scaled. Never scale `engine` (single instance by design, D-14) or `redis`. Each API replica opens up to `API_DATABASE_POOL_MAX` (default 10) connections plus 2 for readiness: keep the total under the managed database's connection limit. Scale back with `--scale api=1`.
 
 **Verify:** `dc ps` shows the replicas healthy; `curl -fsS https://$TRADER_HOST/api/v1/health/ready` still 200; latency/backlog panels recover.
 
@@ -242,7 +268,7 @@ Plisio's status page and merchant dashboard; Grafana `pipzora_payment_reconcilia
 
 ```bash
 dc logs --since 15m engine | grep -i -E 'biquote|market|feed|stale' | tail -50
-dc exec engine wget -qS --spider "$BIQUOTE_BASE_URL" 2>&1 | head -3
+dc exec engine sh -c 'wget -qS --spider "${BIQUOTE_BASE_URL:-https://biquote.io}" 2>&1 | head -3'
 ```
 
 **Action**
@@ -259,7 +285,7 @@ dc exec engine wget -qS --spider "$BIQUOTE_BASE_URL" 2>&1 | head -3
 
 **Symptom:** a payout request with signals of abuse (shared wallet/device/IP across accounts, hedging between accounts, rapid profit after a reset, a tip-off), or a payout someone did not authorise.
 
-**Check:** Admin → **Payouts** (request, account history, destination); **Audit log** filtered by the trader's account or payout id; **Traders** → trader detail for linked accounts. Preserve evidence before touching anything: `dc run --rm backup backup-now`.
+**Check:** Admin → **Payouts** (request, account history, destination); **Audit log** filtered by the trader's account or payout id; **Traders** → trader detail for linked accounts. Preserve evidence before touching anything: `dc exec backup /opt/pipzora/backup/backup.sh`.
 
 **Action**
 
@@ -293,4 +319,18 @@ dc exec engine wget -qS --spider "$BIQUOTE_BASE_URL" 2>&1 | head -3
 
 ## Rehearsal evidence
 
-<!-- Filled in by the lead after rehearsing the commands above on the local production stack. -->
+`deploy/rehearsal/runbook-rehearsal.sh` runs these procedures, in operator order, against a disposable copy of `docker-compose.prod.yml` (local PostgreSQL profile, rehearsal secrets) and prints every command before it runs. Run of 2026-10-25 (previous release `4b12888`, current = the Phase 05 working tree):
+
+| Procedure                             | Result                                                                                                                                                                                  |
+| ------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Deploy previous, then current release | both healthy; migrate check mode exit 0; `"result":"applied"` (migration 0051); internal and public readiness 200                                                                       |
+| Backup now                            | service's first backup and `backup.sh` exit 0                                                                                                                                           |
+| Restore § A                           | restore into an empty database exit 0 (4 s, KYC files verified); refusals: non-empty target 2, source database 2, wrong identity 3, tampered dump 3, forged manifest 3                  |
+| Roll back                             | `up -d --no-deps --no-build api engine worker edge` healthy on `4b12888`; the previous migrate job exits 1 `UNKNOWN_STANDARD_MIGRATION_HISTORY` (why `--no-deps`); roll forward healthy |
+| Migrations check                      | check mode exit 0 (`"result":"checked"`, configuration only)                                                                                                                            |
+| Rotate keys                           | `INTERNAL_SERVICE_AUTH_SECRET`, the three JWT secrets, KYC keyring `k1` → `k2`, `REDIS_PASSWORD`: services healthy, no internal-auth errors                                             |
+| Scale                                 | api = 2 and worker = 2 healthy, readiness 200, back to 1                                                                                                                                |
+| Engine outage                         | `/version` answers; `dc restart engine` ready again in 7 s                                                                                                                              |
+| Provider egress checks                | Plisio answers 302, BiQuote 200 from inside the containers                                                                                                                              |
+
+Not rehearsable locally: managed-PostgreSQL PITR (§ B, provider console), Cloudflare, real provider outages, Admin UI steps (covered by the Admin test suites).

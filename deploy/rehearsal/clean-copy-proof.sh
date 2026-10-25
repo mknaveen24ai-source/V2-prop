@@ -38,7 +38,8 @@ fi
 compose=(docker compose -p "$project" -f docker-compose.prod.yml)
 cleanup() {
   echo "== docker compose down -v"
-  "${compose[@]}" --profile monitoring down -v --remove-orphans
+  # --profile replaces COMPOSE_PROFILES from .env: name local-db too, or its postgres survives.
+  "${compose[@]}" --profile monitoring --profile local-db down -v --remove-orphans
   rm -rf "$work"
 }
 trap cleanup EXIT

@@ -75,6 +75,25 @@ describe("shutdownWorker (R-03)", () => {
     });
   });
 
+  it("abandons a resource close that never finishes after the close timeout", async () => {
+    const {
+      plan: shutdownPlan,
+      logs,
+      closeResources,
+    } = plan({
+      // A timed-out job still holds a pool client, so pool.end() would wait for it.
+      closeTimeoutMilliseconds: 50,
+      workers: [{ name: "quick", stop: () => Promise.resolve() }],
+    });
+    closeResources.mockReturnValue(new Promise<void>(() => undefined));
+    await expect(shutdownWorker(shutdownPlan)).resolves.toBe(false);
+    expect(logs.find((log) => log.level === "warn")?.entry).toMatchObject({
+      event: "worker_shutdown_close_timeout",
+      timeoutMilliseconds: 50,
+    });
+    expect(logs.at(-1)?.entry).toMatchObject({ event: "worker_shutdown_completed", clean: false });
+  });
+
   it("reports an unclean stop when a worker or a resource close fails, but finishes the rest", async () => {
     const {
       plan: shutdownPlan,

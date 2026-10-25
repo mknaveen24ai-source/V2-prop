@@ -144,7 +144,7 @@ services:
     image: pipzora/worker:${PIPZORA_IMAGE_TAG:-local}
     restart: unless-stopped
     # R-03: a stopping Worker waits for running jobs up to WORKER_SHUTDOWN_TIMEOUT_MS (default 20 s),
-    # so that bound must stay below this grace period.
+    # then closes its resources (at most 5 s), so both bounds together must stay below this period.
     stop_grace_period: 30s
     env_file:
       - .env

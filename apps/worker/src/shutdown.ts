@@ -11,8 +11,15 @@ export interface ShutdownPlan {
   readonly closeResources: () => Promise<void>;
   /** R-03: how long to wait for in-flight jobs. Must stay below the compose stop_grace_period. */
   readonly timeoutMilliseconds: number;
+  /**
+   * Upper bound on `closeResources` (default 5000): pg's `pool.end()` waits for every client a
+   * timed-out job still holds, which would otherwise run into the supervisor's SIGKILL.
+   */
+  readonly closeTimeoutMilliseconds?: number;
   readonly log?: (level: "info" | "warn" | "error", entry: Record<string, unknown>) => void;
 }
+
+export const DEFAULT_CLOSE_TIMEOUT_MILLISECONDS = 5_000;
 
 const defaultLog: NonNullable<ShutdownPlan["log"]> = (level, entry) => {
   console[level](JSON.stringify(entry));
@@ -59,11 +66,24 @@ export async function shutdownWorker(plan: ShutdownPlan): Promise<boolean> {
     });
   }
 
+  const closeTimeout = plan.closeTimeoutMilliseconds ?? DEFAULT_CLOSE_TIMEOUT_MILLISECONDS;
+  let closeTimer: ReturnType<typeof setTimeout> | undefined;
   try {
-    await plan.closeResources();
+    const closed = await Promise.race([
+      plan.closeResources().then(() => true),
+      new Promise<boolean>((resolve) => {
+        closeTimer = setTimeout(() => resolve(false), closeTimeout);
+      }),
+    ]);
+    if (!closed) {
+      clean = false;
+      log("warn", { event: "worker_shutdown_close_timeout", timeoutMilliseconds: closeTimeout });
+    }
   } catch {
     clean = false;
     log("error", { event: "worker_shutdown_close_failed" });
+  } finally {
+    if (closeTimer !== undefined) clearTimeout(closeTimer);
   }
   log("info", { event: "worker_shutdown_completed", clean, milliseconds: Date.now() - started });
   return clean;

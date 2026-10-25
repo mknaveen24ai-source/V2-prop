@@ -24,6 +24,7 @@ export PIPZORA_IMAGE_TAG="$(cat .release)"            # the running release (12-
   ```
 
 - Public checks: `curl -fsS https://$TRADER_HOST/api/v1/health/ready` (repeat for the admin/support hosts).
+- Alerts (`ops/alerts.yml`) arrive in the founder's Telegram chat through Alertmanager (D-30, setup in [monitoring.md](docs/08-infrastructure/monitoring.md)); the **Symptom** lines below name the alerts that lead to each procedure.
 - Admin UI paths below are on `https://$ADMIN_HOST`; sensitive actions ask for TOTP re-authentication and a reason, and every admin mutation lands in **Audit log** (`/audit-log`).
 - Escalation: `<ON_CALL_PRIMARY — founder to fill in>` → `<ON_CALL_SECONDARY — founder to fill in>`. Money-moving or legal incidents (payout fraud, data breach, leaked keys) always go to the founder immediately.
 

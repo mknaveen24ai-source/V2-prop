@@ -1,6 +1,6 @@
 # Monitoring and observability
 
-**Status:** API/Engine/Worker health, Admin diagnostic/read surfaces, Sentry error tracking (off until a DSN is set), Prometheus metrics, `ops/alerts.yml` and the optional `monitoring` compose profile exist (Phase 05, O-01 / R-02 / R-03 / R-05; see "Error tracking, metrics and alerts" below). Log retention and alert paging (Alertmanager or equivalent) are **not decided**.
+**Status:** API/Engine/Worker health, Admin diagnostic/read surfaces, Sentry error tracking (off until a DSN is set), Prometheus metrics, `ops/alerts.yml` and the optional `monitoring` compose profile exist (Phase 05, O-01 / R-02 / R-03 / R-05; see "Error tracking, metrics and alerts" below). Alerts are delivered to Telegram through Alertmanager (D-30). Log retention is **not decided**.
 
 ## Health contracts
 
@@ -72,4 +72,13 @@ The database-backed gauges are read on scrape through one cached (10 s), time-li
 
 **Alerts (`ops/alerts.yml`).** Thresholds are starting values to tune: `Api5xxRateHigh` (> 5 % for 5 m), `ApiLatencyP95High` (> 1 s for 10 m, KYC uploads excluded), `OutboxBacklogOld` (> 15 m for 5 m), `PaymentReconciliationFailures` (> 3 in 24 h for 10 m), `EngineReconciliationIssues` (> 0 for 10 m), `PayoutStuck` (an approved or processing payout older than 24 h; the payout flow has no failed status), `EngineNotReady` (5 m), `WorkerHeartbeatStale` (> 120 s or missing, 2 m), `BackupNotRun26h` (no `DATABASE_BACKUP` success for 26 h, or none ever recorded), `DiskSpaceLow` (< 15 % free), `TargetDown`, `OperationalMetricsUnavailable`. Validate with `scripts/observability/check-rules.sh` (`promtool check rules`, `check config`, and a unit test per alert, firing and not firing, in `ops/alerts.test.yml`).
 
-**Monitoring profile.** `docker compose -f docker-compose.prod.yml --profile monitoring up -d` adds Prometheus (retention `PROMETHEUS_RETENTION`, default 15 d), node-exporter (host disk, host root mounted read-only) and Grafana with a provisioned datasource and the starter dashboard `PIPZORA overview`. Set `GRAFANA_ADMIN_PASSWORD` in `.env` (Grafana refuses to start without it). Grafana is published on `127.0.0.1:3030` only and has no edge route: `ssh -L 3030:127.0.0.1:3030 <vps>`, then open `http://127.0.0.1:3030`. No Alertmanager is bundled; firing alerts show in Prometheus and Grafana. Choosing a notification channel is open (see the Phase 05 report).
+**Monitoring profile.** `docker compose -f docker-compose.prod.yml --profile monitoring up -d` adds Prometheus (retention `PROMETHEUS_RETENTION`, default 15 d), node-exporter (host disk, host root mounted read-only) and Grafana with a provisioned datasource and the starter dashboard `PIPZORA overview`. Set `GRAFANA_ADMIN_PASSWORD` in `.env` (Grafana refuses to start without it). Grafana is published on `127.0.0.1:3030` only and has no edge route: `ssh -L 3030:127.0.0.1:3030 <vps>`, then open `http://127.0.0.1:3030`. The profile also runs Alertmanager (internal only, no published port, clustering off), and Prometheus sends every firing rule of `ops/alerts.yml` to it.
+
+**Alert delivery to Telegram (D-30; thresholds kept as written, D-31).** Alertmanager's config is rendered at start by `ops/alertmanager/entrypoint.sh` from two `.env` values:
+
+1. In Telegram, open @BotFather, send `/newbot`, and copy the token it returns into `TELEGRAM_BOT_TOKEN`.
+2. From the account that should receive alerts, send any message to the new bot.
+3. Open `https://api.telegram.org/bot<token>/getUpdates` and copy `message.chat.id` (a number; an @handle does not work) into `TELEGRAM_CHAT_ID`. A group chat also works: add the bot to the group and use the group's (negative) id.
+4. `dc --profile monitoring up -d alertmanager`, then check `dc logs alertmanager` for `alerts are delivered to Telegram chat <id>`.
+
+The token is written to a private file on the container's tmpfs and read through `bot_token_file`; it never appears in the config or the logs. Alerts are grouped by name (first message after 30 s, repeats every 4 h while firing) and a resolved message follows. With neither value set, production refuses to start Alertmanager (alerts must reach someone); other environments keep alerts in Prometheus/Alertmanager and log a warning. A half-set or malformed value always refuses. Proof: `node scripts/observability/demo-alert-telegram.mjs` runs Prometheus, Alertmanager (production mode) and a mock Bot API and waits for the `sendMessage` call; `node --test scripts/ci/alertmanager-entrypoint.test.mjs` covers the rendering and refusals.

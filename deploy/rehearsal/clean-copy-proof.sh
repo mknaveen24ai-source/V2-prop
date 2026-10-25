@@ -20,8 +20,9 @@ healthy_within_seconds=180
 echo "== clean copy (${SOURCE:-head}) -> $work/src"
 mkdir -p "$work/src"
 if [ "${SOURCE:-head}" = worktree ]; then
+  # Tracked files deleted in the working tree are still listed: skip them, do not fail.
   (cd "$repo" && git ls-files -co --exclude-standard -z |
-    rsync -a --files-from=- --from0 . "$work/src")
+    rsync -a --ignore-missing-args --files-from=- --from0 . "$work/src")
 else
   git -C "$repo" archive HEAD | tar -x -C "$work/src"
   echo "HEAD $(git -C "$repo" rev-parse HEAD)"
@@ -156,6 +157,13 @@ if [ "${MONITORING:-0}" = 1 ]; then
     console.log(`alert rules loaded: ${r.length}, evaluation errors: ${r.filter((x) => x.health !== "ok").length}`);
     process.exit(r.length === 12 && r.every((x) => x.health === "ok") ? 0 : 1);
   ' "$rules" || { echo "FAIL alert rules not loaded/healthy"; failures=$((failures + 1)); }
+  # D-30: Prometheus hands alerts to Alertmanager (no Telegram settings here: alerts stay local).
+  alertmanagers=$("${compose[@]}" exec -T prometheus wget -qO- http://127.0.0.1:9090/api/v1/alertmanagers)
+  node -e '
+    const a = JSON.parse(process.argv[1]).data.activeAlertmanagers;
+    console.log(`active alertmanagers: ${a.map((x) => x.url).join(", ")}`);
+    process.exit(a.length === 1 && a[0].url.includes("alertmanager:9093") ? 0 : 1);
+  ' "$alertmanagers" || { echo "FAIL Prometheus has no active Alertmanager"; failures=$((failures + 1)); }
   grafana="http://127.0.0.1:$grafana_port"
   curl -fsS --max-time 10 "$grafana/api/health" >/dev/null && echo "ok   grafana health" ||
     { echo "FAIL grafana health"; failures=$((failures + 1)); }

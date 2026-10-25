@@ -331,6 +331,37 @@ services:
           memory: 512M
           pids: 128
 
+  # D-30: alerts go to one Telegram chat (TELEGRAM_BOT_TOKEN + numeric TELEGRAM_CHAT_ID in .env);
+  # the entrypoint renders the config and refuses production without them. Internal only.
+  alertmanager:
+    <<: *hardening
+    profiles:
+      - monitoring
+    image: prom/alertmanager:v0.34.1@sha256:e9733bafb1bdef9b00e25a21f8f99dc26a22224bf16641ad754d1649f4c3357a
+    restart: unless-stopped
+    entrypoint: ["/bin/sh", "/etc/alertmanager/entrypoint.sh"]
+    environment:
+      APP_ENV: ${APP_ENV:?set APP_ENV in .env}
+      TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:-}
+      TELEGRAM_CHAT_ID: ${TELEGRAM_CHAT_ID:-}
+    healthcheck:
+      test: ["CMD", "wget", "-q", "--spider", "http://127.0.0.1:9093/-/healthy"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 15s
+    volumes:
+      - ./ops/alertmanager/entrypoint.sh:/etc/alertmanager/entrypoint.sh:ro
+      - alertmanager-data:/alertmanager
+    networks:
+      - internal
+    deploy:
+      resources:
+        limits:
+          cpus: "0.25"
+          memory: 128M
+          pids: 64
+
   node-exporter:
     <<: *hardening
     profiles:
@@ -437,6 +468,7 @@ volumes:
   redis-data:
   postgres-data:
   prometheus-data:
+  alertmanager-data:
   grafana-data:
 
 networks:

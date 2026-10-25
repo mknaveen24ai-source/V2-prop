@@ -31,8 +31,9 @@ if [ "${SOURCE:-worktree}" = head ]; then
   git -C "$repo" archive HEAD | tar -x -C "$work/current"
 else
   current="$(git -C "$repo" rev-parse --short=12 HEAD)-wt"
+  # Tracked files deleted in the working tree are still listed: skip them, do not fail.
   (cd "$repo" && git ls-files -co --exclude-standard -z |
-    rsync -a --files-from=- --from0 . "$work/current")
+    rsync -a --ignore-missing-args --files-from=- --from0 . "$work/current")
 fi
 echo "previous $previous, current $current"
 

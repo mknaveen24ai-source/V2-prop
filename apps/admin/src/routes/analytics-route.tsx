@@ -183,7 +183,7 @@ export function AnalyticsRoute() {
     const url = URL.createObjectURL(blob);
     const anchor = document.createElement("a");
     anchor.href = url;
-    anchor.download = `pipzora-admin-analytics-${resource.data.window.from}-${resource.data.window.to}.csv`;
+    anchor.download = `prop-venturas-admin-analytics-${resource.data.window.from}-${resource.data.window.to}.csv`;
     document.body.append(anchor);
     anchor.click();
     anchor.remove();

@@ -172,6 +172,8 @@ export const createBillingInvoice = (id: string, key: string) =>
 /** Retain uncertain mutation keys across refresh and retries. The server scopes
  * keys by the authenticated user and immutable obligation, and owns all amounts. */
 export function billingRetryKey(scope: string): string {
+  // This storage namespace is a compatibility contract: retaining an uncertain
+  // pre-rebrand key prevents a second purchase or invoice on retry.
   const name = `pipzora:billing:${scope}`;
   let key = sessionStorage.getItem(name);
   if (!key) {

@@ -1,6 +1,6 @@
 import { useState, type FormEvent } from "react";
 import { useNavigate } from "react-router-dom";
-import { PipzoraBrand } from "@propfirm/ui/brand";
+import { PropVenturasBrand } from "@propfirm/ui/brand";
 import { Button } from "@propfirm/ui/components/button";
 import { Input } from "@propfirm/ui/components/input";
 import { ThemeToggle } from "@propfirm/ui/theme-toggle";
@@ -36,7 +36,7 @@ export function LoginRoute() {
   return (
     <main className="min-h-dvh bg-background text-foreground">
       <header className="mx-auto flex h-16 max-w-6xl items-center justify-between px-5">
-        <PipzoraBrand size="sm" />
+        <PropVenturasBrand size="sm" />
         <ThemeToggle />
       </header>
       <div className="mx-auto flex min-h-[calc(100dvh-4rem)] max-w-6xl items-center justify-center px-5 py-10">

@@ -43,7 +43,7 @@ export function routeTemplate(request: RoutedRequestLike): string {
  * status code. Register it before the routes so it sees all traffic. */
 export function createHttpMetrics(registry: Registry): HttpMetricsMiddleware {
   const duration = new Histogram({
-    name: "pipzora_http_request_duration_seconds",
+    name: "prop_venturas_http_request_duration_seconds",
     help: "HTTP request latency by method, route template and status code.",
     labelNames: ["method", "route", "status"],
     buckets: LATENCY_BUCKETS_SECONDS,
@@ -125,7 +125,7 @@ export function registerPoolMetrics(
 ): void {
   registerGauges(registry, [
     {
-      name: "pipzora_db_pool_connections",
+      name: "prop_venturas_db_pool_connections",
       help: "Database pool connections by state (total, idle, waiting).",
       labelNames: ["pool", "state"],
       collect: () =>
@@ -139,7 +139,7 @@ export function registerPoolMetrics(
         }),
     },
     {
-      name: "pipzora_db_pool_max_connections",
+      name: "prop_venturas_db_pool_max_connections",
       help: "Configured database pool size.",
       labelNames: ["pool"],
       collect: () =>
@@ -201,7 +201,7 @@ function withTimeout<T>(promise: Promise<T>, milliseconds: number): Promise<T> {
  * Registers the business gauges (outbox, reconciliation, risk holds, payouts, worker and backup
  * heartbeats). They are read on scrape through one cached, time-limited database call, so a
  * scrape never queues behind traffic and Prometheus cannot saturate the pool. When the read
- * fails the gauges stay empty and `pipzora_operational_snapshot_up` is 0 (never stale numbers).
+ * fails the gauges stay empty and `prop_venturas_operational_snapshot_up` is 0 (never stale numbers).
  */
 export function registerOperationalGauges(
   registry: Registry,
@@ -240,12 +240,12 @@ export function registerOperationalGauges(
 
   registerGauges(registry, [
     {
-      name: "pipzora_operational_snapshot_up",
+      name: "prop_venturas_operational_snapshot_up",
       help: "1 when the database-backed operational metrics were read on this scrape, else 0.",
       collect: async () => ((await snapshot()) === null ? 0 : 1),
     },
     {
-      name: "pipzora_operational_snapshot_last_success_timestamp_seconds",
+      name: "prop_venturas_operational_snapshot_last_success_timestamp_seconds",
       help: "Unix time of the last successful operational snapshot read.",
       collect: async () => {
         await snapshot();
@@ -253,42 +253,42 @@ export function registerOperationalGauges(
       },
     },
     {
-      name: "pipzora_outbox_pending_messages",
+      name: "prop_venturas_outbox_pending_messages",
       help: "Due, unpublished outbox messages of event types a service consumes.",
       collect: () => from((value) => value.outbox.pending, []),
     },
     {
-      name: "pipzora_outbox_retrying_messages",
+      name: "prop_venturas_outbox_retrying_messages",
       help: "Unpublished consumed outbox messages that have failed at least once.",
       collect: () => from((value) => value.outbox.retrying, []),
     },
     {
-      name: "pipzora_outbox_oldest_pending_age_seconds",
+      name: "prop_venturas_outbox_oldest_pending_age_seconds",
       help: "Age of the oldest due, unpublished consumed outbox message (0 when none).",
       collect: () => from((value) => value.outbox.oldestPendingAgeSeconds, []),
     },
     {
-      name: "pipzora_outbox_unconsumed_messages",
+      name: "prop_venturas_outbox_unconsumed_messages",
       help: "Unpublished outbox messages of event types no service consumes (informational).",
       collect: () => from((value) => value.outbox.unconsumed, []),
     },
     {
-      name: "pipzora_payment_reconciliation_failures_24h",
+      name: "prop_venturas_payment_reconciliation_failures_24h",
       help: "Failed payment reconciliation attempts in the last 24 hours.",
       collect: () => from((value) => value.paymentReconciliation.failures24Hours, []),
     },
     {
-      name: "pipzora_account_risk_holds_active",
+      name: "prop_venturas_account_risk_holds_active",
       help: "Account risk holds pending reconciliation (trading is blocked on these accounts).",
       collect: () => from((value) => value.riskHolds.active, []),
     },
     {
-      name: "pipzora_account_risk_holds_oldest_age_seconds",
+      name: "prop_venturas_account_risk_holds_oldest_age_seconds",
       help: "Age of the oldest pending account risk hold (0 when none).",
       collect: () => from((value) => value.riskHolds.oldestAgeSeconds, []),
     },
     {
-      name: "pipzora_payout_requests",
+      name: "prop_venturas_payout_requests",
       help: "Open payout requests by status.",
       labelNames: ["status"],
       collect: () =>
@@ -302,7 +302,7 @@ export function registerOperationalGauges(
         ),
     },
     {
-      name: "pipzora_payout_oldest_age_seconds",
+      name: "prop_venturas_payout_oldest_age_seconds",
       help: "Age of the oldest open payout request by status (0 when none).",
       labelNames: ["status"],
       collect: () =>
@@ -316,7 +316,7 @@ export function registerOperationalGauges(
         ),
     },
     {
-      name: "pipzora_backlog_items",
+      name: "prop_venturas_backlog_items",
       help: "Operational backlog counters by kind (orders, news intents, close intents, ...).",
       labelNames: ["kind"],
       collect: () =>
@@ -330,7 +330,7 @@ export function registerOperationalGauges(
         ),
     },
     {
-      name: "pipzora_worker_heartbeat_age_seconds",
+      name: "prop_venturas_worker_heartbeat_age_seconds",
       help: "Seconds since each worker_heartbeats row was last seen (WORKER_PROCESS, DATABASE_BACKUP, ...).",
       labelNames: ["name"],
       collect: () =>
@@ -344,7 +344,7 @@ export function registerOperationalGauges(
         ),
     },
     {
-      name: "pipzora_worker_heartbeat_last_success_timestamp_seconds",
+      name: "prop_venturas_worker_heartbeat_last_success_timestamp_seconds",
       help: "Unix time each heartbeat last completed successfully (DATABASE_BACKUP: last good backup).",
       labelNames: ["name"],
       collect: () =>
@@ -364,7 +364,7 @@ export function registerOperationalGauges(
         ),
     },
     {
-      name: "pipzora_worker_heartbeat_failed",
+      name: "prop_venturas_worker_heartbeat_failed",
       help: "1 while a heartbeat row reports status FAILED.",
       labelNames: ["name"],
       collect: () =>

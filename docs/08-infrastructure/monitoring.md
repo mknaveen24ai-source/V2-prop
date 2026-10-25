@@ -56,23 +56,23 @@ The browser needs permission to reach Sentry: set `SENTRY_BROWSER_INGEST_ORIGIN`
 
 | Metric | Labels | Source |
 | --- | --- | --- |
-| `pipzora_http_request_duration_seconds` (histogram) | method, route template, status | API middleware (unmatched routes share one label) |
-| `pipzora_db_pool_connections`, `pipzora_db_pool_max_connections` | pool, state | each service's pool |
+| `prop_venturas_http_request_duration_seconds` (histogram) | method, route template, status | API middleware (unmatched routes share one label) |
+| `prop_venturas_db_pool_connections`, `prop_venturas_db_pool_max_connections` | pool, state | each service's pool |
 | `nodejs_eventloop_lag_*`, `process_*`, heap, GC | service | prom-client defaults |
-| `pipzora_outbox_pending_messages`, `_retrying_messages`, `_oldest_pending_age_seconds`, `_unconsumed_messages` | none | `outbox_messages` (only event types a service consumes count as backlog) |
-| `pipzora_payment_reconciliation_failures_24h` | none | `payment_reconciliation_attempts` |
-| `pipzora_account_risk_holds_active`, `_oldest_age_seconds` | none | `account_risk_holds` |
-| `pipzora_payout_requests`, `pipzora_payout_oldest_age_seconds` | status | `payout_requests` (open statuses) |
-| `pipzora_backlog_items` | kind | `readOperationalBacklogs` |
-| `pipzora_worker_heartbeat_age_seconds`, `_last_success_timestamp_seconds`, `_failed` | name | `worker_heartbeats` (includes the future `DATABASE_BACKUP` row) |
-| `pipzora_operational_snapshot_up` | none | 0 when the database read failed (gauges then report NaN, never stale numbers) |
-| `pipzora_engine_ready`, `_phase`, `_reconciliation_issues`, `_owns_recovery_authority`, `_market_data_connected`, `_realtime_connections` | phase | Engine runtime |
+| `prop_venturas_outbox_pending_messages`, `_retrying_messages`, `_oldest_pending_age_seconds`, `_unconsumed_messages` | none | `outbox_messages` (only event types a service consumes count as backlog) |
+| `prop_venturas_payment_reconciliation_failures_24h` | none | `payment_reconciliation_attempts` |
+| `prop_venturas_account_risk_holds_active`, `_oldest_age_seconds` | none | `account_risk_holds` |
+| `prop_venturas_payout_requests`, `prop_venturas_payout_oldest_age_seconds` | status | `payout_requests` (open statuses) |
+| `prop_venturas_backlog_items` | kind | `readOperationalBacklogs` |
+| `prop_venturas_worker_heartbeat_age_seconds`, `_last_success_timestamp_seconds`, `_failed` | name | `worker_heartbeats` (includes the future `DATABASE_BACKUP` row) |
+| `prop_venturas_operational_snapshot_up` | none | 0 when the database read failed (gauges then report NaN, never stale numbers) |
+| `prop_venturas_engine_ready`, `_phase`, `_reconciliation_issues`, `_owns_recovery_authority`, `_market_data_connected`, `_realtime_connections` | phase | Engine runtime |
 
 The database-backed gauges are read on scrape through one cached (10 s), time-limited (2.5 s statement and call timeout) transaction in the API, so Prometheus cannot saturate the pool. Breach latency is **not** exposed: the Engine has no instrumentation for it (`perf/breach-latency.mjs` measures it from outside).
 
 **Alerts (`ops/alerts.yml`).** Thresholds are starting values to tune: `Api5xxRateHigh` (> 5 % for 5 m), `ApiLatencyP95High` (> 1 s for 10 m, KYC uploads excluded), `OutboxBacklogOld` (> 15 m for 5 m), `PaymentReconciliationFailures` (> 3 in 24 h for 10 m), `EngineReconciliationIssues` (> 0 for 10 m), `PayoutStuck` (an approved or processing payout older than 24 h; the payout flow has no failed status), `EngineNotReady` (5 m), `WorkerHeartbeatStale` (> 120 s or missing, 2 m), `BackupNotRun26h` (no `DATABASE_BACKUP` success for 26 h, or none ever recorded), `DiskSpaceLow` (< 15 % free), `TargetDown`, `OperationalMetricsUnavailable`. Validate with `scripts/observability/check-rules.sh` (`promtool check rules`, `check config`, and a unit test per alert, firing and not firing, in `ops/alerts.test.yml`).
 
-**Monitoring profile.** `docker compose -f docker-compose.prod.yml --profile monitoring up -d` adds Prometheus (retention `PROMETHEUS_RETENTION`, default 15 d), node-exporter (host disk, host root mounted read-only) and Grafana with a provisioned datasource and the starter dashboard `PIPZORA overview`. Set `GRAFANA_ADMIN_PASSWORD` in `.env` (Grafana refuses to start without it). Grafana is published on `127.0.0.1:3030` only and has no edge route: `ssh -L 3030:127.0.0.1:3030 <vps>`, then open `http://127.0.0.1:3030`. The profile also runs Alertmanager (internal only, no published port, clustering off), and Prometheus sends every firing rule of `ops/alerts.yml` to it.
+**Monitoring profile.** `docker compose -f docker-compose.prod.yml --profile monitoring up -d` adds Prometheus (retention `PROMETHEUS_RETENTION`, default 15 d), node-exporter (host disk, host root mounted read-only) and Grafana with a provisioned datasource and the starter dashboard `Prop Venturas overview`. Set `GRAFANA_ADMIN_PASSWORD` in `.env` (Grafana refuses to start without it). Grafana is published on `127.0.0.1:3030` only and has no edge route: `ssh -L 3030:127.0.0.1:3030 <vps>`, then open `http://127.0.0.1:3030`. The profile also runs Alertmanager (internal only, no published port, clustering off), and Prometheus sends every firing rule of `ops/alerts.yml` to it.
 
 **Alert delivery to Telegram (D-30; thresholds kept as written, D-31).** Alertmanager's config is rendered at start by `ops/alertmanager/entrypoint.sh` from two `.env` values:
 

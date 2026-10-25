@@ -40,12 +40,12 @@ describe("error tracking configuration (O-01)", () => {
     const config = loadWorkerConfig({
       ...BASE,
       SENTRY_DSN: DSN,
-      APP_VERSION: "pipzora:sha-abc1234",
+      APP_VERSION: "prop-venturas:sha-abc1234",
       CRASH_FLUSH_TIMEOUT_MS: "3000",
     });
     expect(config.observability).toEqual({
       sentryDsn: DSN,
-      release: "pipzora:sha-abc1234",
+      release: "prop-venturas:sha-abc1234",
       environment: "local",
       crashFlushTimeoutMilliseconds: 3_000,
     });

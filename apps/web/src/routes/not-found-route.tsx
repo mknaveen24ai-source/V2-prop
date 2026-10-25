@@ -11,7 +11,7 @@ import { ContentContainer } from "../components/content-container";
 import { useDocumentMeta } from "../hooks/use-document-meta";
 
 export function NotFoundRoute() {
-  useDocumentMeta("Page Not Found — PIPZORA", "The requested page could not be found.");
+  useDocumentMeta("Page Not Found — Prop Venturas", "The requested page could not be found.");
 
   return (
     <main className="grid min-h-screen place-items-center bg-background py-12">

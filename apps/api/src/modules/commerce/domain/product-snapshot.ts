@@ -1,5 +1,5 @@
 import type { JsonObject } from "@propfirm/contracts/api";
-import { PIPZORA_PRICES, type PipzoraAccountSize } from "@propfirm/shared/challenge-products";
+import { PROP_VENTURAS_PRICES, type PropVenturasAccountSize } from "@propfirm/shared/challenge-products";
 import {
   CANONICAL_ACCOUNT_SIZES,
   COMMERCE_CHALLENGE_TYPES,
@@ -98,7 +98,7 @@ export function buildProductSnapshot(
       "Challenge product and active model rule authority do not match",
     );
   }
-  const expectedPrice = PIPZORA_PRICES[accountSize as PipzoraAccountSize];
+  const expectedPrice = PROP_VENTURAS_PRICES[accountSize as PropVenturasAccountSize];
   const basePrice = monetaryAmount(product.basePrice);
   if (basePrice !== expectedPrice) {
     throw commerceError(

@@ -1,5 +1,5 @@
 {
-  "name": "pipzora-playwright-cli-tooling",
+  "name": "prop-venturas-playwright-cli-tooling",
   "version": "1.0.0",
   "private": true,
   "description": "Isolated pinned browser tooling; outside the pnpm application workspace",

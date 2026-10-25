@@ -57,7 +57,7 @@ export function EarlyAccessDialog({ compact = false }: { readonly compact?: bool
         <DialogHeader>
           <DialogTitle>Request Early Access</DialogTitle>
           <DialogDescription>
-            PIPZORA is in development. Early access is not publicly available yet.
+            Prop Venturas is in development. Early access is not publicly available yet.
           </DialogDescription>
         </DialogHeader>
         <p>

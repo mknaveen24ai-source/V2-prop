@@ -7,8 +7,8 @@ import {
   DialogTitle,
   DialogDescription,
 } from "../../../packages/ui/src/components/dialog.tsx";
-export default { title: "PIPZORA/Existing", parameters: { layout: "centered" } };
-export const ExistingButton = { render: () => <Button>Existing PIPZORA button</Button> };
+export default { title: "Prop Venturas/Existing", parameters: { layout: "centered" } };
+export const ExistingButton = { render: () => <Button>Existing Prop Venturas button</Button> };
 export const ExistingDialog = {
   render: () => (
     <Dialog>

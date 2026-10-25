@@ -112,7 +112,7 @@ function RouteFallback() {
       role="status"
       aria-live="polite"
     >
-      Loading PIPZORA…
+      Loading Prop Venturas…
     </div>
   );
 }

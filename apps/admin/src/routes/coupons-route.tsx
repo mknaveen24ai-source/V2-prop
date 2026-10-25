@@ -1,3 +1,4 @@
+import { challengeModelDisplayName } from "@propfirm/shared/challenge-products";
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { Button } from "@propfirm/ui/components/button";
 import {
@@ -337,7 +338,7 @@ function CouponForm({
                       <Check
                         key={p.id}
                         id={`product-${p.id}`}
-                        label={`${p.model_name} · ${usd(p.account_size)} account · ${usd(p.base_price)}/week`}
+                        label={`${challengeModelDisplayName(p.model_name)} · ${usd(p.account_size)} account · ${usd(p.base_price)}/week`}
                         checked={form.terms.productIds.includes(p.id)}
                         onChange={(v) =>
                           terms("productIds", choices(form.terms.productIds, p.id, v))

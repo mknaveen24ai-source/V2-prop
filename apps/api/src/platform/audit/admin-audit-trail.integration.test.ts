@@ -54,7 +54,7 @@ const migrationsFolder = fileURLToPath(
 );
 const PASSWORD = "correct horse battery staple";
 const NOW = new Date("2026-10-14T12:00:00.000Z");
-const USER_AGENT = "pipzora-audit-test/1.0";
+const USER_AGENT = "prop-venturas-audit-test/1.0";
 
 interface AuditRow {
   surface: string;

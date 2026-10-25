@@ -17,6 +17,8 @@
 # local-db PostgreSQL; nothing on it publishes a port. It keeps outbound access because the
 # services reach the managed PostgreSQL, Plisio, Resend and BiQuote.
 
+# Compatibility: retain the installed project identity so existing database, Redis and KYC
+# volumes remain attached. Product branding and image names use Prop Venturas.
 name: pipzora
 
 x-logging: &logging
@@ -49,7 +51,7 @@ services:
     build:
       context: .
       target: migrate
-    image: pipzora/migrate:${PIPZORA_IMAGE_TAG:-local}
+    image: prop-venturas/migrate:${PROP_VENTURAS_IMAGE_TAG:-${PIPZORA_IMAGE_TAG:-local}}
     restart: "no"
     environment:
       APP_ENV: ${APP_ENV:?set APP_ENV in .env}
@@ -75,7 +77,7 @@ services:
     build:
       context: .
       target: api
-    image: pipzora/api:${PIPZORA_IMAGE_TAG:-local}
+    image: prop-venturas/api:${PROP_VENTURAS_IMAGE_TAG:-${PIPZORA_IMAGE_TAG:-local}}
     restart: unless-stopped
     stop_grace_period: 30s
     env_file:
@@ -111,7 +113,7 @@ services:
     build:
       context: .
       target: engine
-    image: pipzora/engine:${PIPZORA_IMAGE_TAG:-local}
+    image: prop-venturas/engine:${PROP_VENTURAS_IMAGE_TAG:-${PIPZORA_IMAGE_TAG:-local}}
     restart: unless-stopped
     # The Engine secures in-flight state on SIGTERM before exiting.
     stop_grace_period: 60s
@@ -141,7 +143,7 @@ services:
     build:
       context: .
       target: worker
-    image: pipzora/worker:${PIPZORA_IMAGE_TAG:-local}
+    image: prop-venturas/worker:${PROP_VENTURAS_IMAGE_TAG:-${PIPZORA_IMAGE_TAG:-local}}
     restart: unless-stopped
     # R-03: a stopping Worker waits for running jobs up to WORKER_SHUTDOWN_TIMEOUT_MS (default 20 s),
     # then closes its resources (at most 5 s), so both bounds together must stay below this period.
@@ -176,7 +178,7 @@ services:
     build:
       context: .
       target: backup
-    image: pipzora/backup:${PIPZORA_IMAGE_TAG:-local}
+    image: prop-venturas/backup:${PROP_VENTURAS_IMAGE_TAG:-${PIPZORA_IMAGE_TAG:-local}}
     restart: unless-stopped
     stop_grace_period: 30s
     environment:
@@ -226,7 +228,7 @@ services:
         NEXT_PUBLIC_SENTRY_DSN: ${NEXT_PUBLIC_SENTRY_DSN:-}
         NEXT_PUBLIC_SENTRY_ENVIRONMENT: ${NEXT_PUBLIC_SENTRY_DSN:+${APP_ENV:-}}
         NEXT_PUBLIC_SENTRY_RELEASE: ${NEXT_PUBLIC_SENTRY_DSN:+${SENTRY_RELEASE:-${APP_VERSION:-development}}}
-    image: pipzora/edge:${PIPZORA_IMAGE_TAG:-local}
+    image: prop-venturas/edge:${PROP_VENTURAS_IMAGE_TAG:-${PIPZORA_IMAGE_TAG:-local}}
     restart: unless-stopped
     # The edge runs as a non-root user: let it bind 80/443 in its own network namespace.
     sysctls:

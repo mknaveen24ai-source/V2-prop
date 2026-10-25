@@ -75,7 +75,7 @@ function date(value: string): string {
 
 export function PayoutsRoute() {
   useDocumentMeta(
-    "Payouts — PIPZORA",
+    "Payouts — Prop Venturas",
     "Review rolling payout eligibility, request a payout, and track status.",
   );
   const [params, setParams] = useSearchParams();

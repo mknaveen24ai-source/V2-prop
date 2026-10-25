@@ -31,7 +31,7 @@ describe("authenticated challenge catalog and checkout", () => {
     renderCommerceRoute("/app/challenges");
 
     expect(await screen.findByRole("heading", { name: "Choose your challenge" })).toBeVisible();
-    expect(await screen.findByRole("heading", { name: "Pipzora One-Step" })).toBeVisible();
+    expect(await screen.findByRole("heading", { name: "Prop Venturas One-Step" })).toBeVisible();
     expect(screen.getByText("USD 10,000.00")).toBeVisible();
     expect(screen.getByText("USD 9.00 per week")).toBeVisible();
     expect(screen.getByText("2%")).toBeVisible();
@@ -86,7 +86,7 @@ describe("authenticated challenge catalog and checkout", () => {
     ).toBeVisible();
     expect(document.activeElement).toHaveAttribute("id", "main-content");
     expect(screen.getAllByText(/USD 10,000.00 account/).length).toBeGreaterThan(0);
-    expect(document.title).toBe("Weekly Checkout — PIPZORA");
+    expect(document.title).toBe("Weekly Checkout — Prop Venturas");
   }, 10_000);
 
   it("keeps weekday payment entry disabled", async () => {

@@ -1,3 +1,4 @@
+import { challengeModelDisplayName } from "@propfirm/shared/challenge-products";
 import { useCallback, useState, type FormEvent } from "react";
 import { Link } from "react-router-dom";
 import { Button } from "@propfirm/ui/components/button";
@@ -122,7 +123,8 @@ export function BundlesRoute() {
                       <div key={item.index} className="rounded-md border border-border p-3 text-sm">
                         <div className="flex justify-between gap-2">
                           <strong>
-                            #{item.index} {item.modelName ?? item.challengeProductId}
+                            #{item.index}{" "}
+                            {challengeModelDisplayName(item.modelName) ?? item.challengeProductId}
                           </strong>
                           <Status value={item.status} />
                         </div>

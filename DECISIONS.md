@@ -1,4 +1,4 @@
-# PIPZORA Founder Decisions
+# Prop Venturas Founder Decisions
 
 Answers are recorded **verbatim** from the founder. Claude writes here only to record answers.
 `(default)` marks the common industry default. `(documented)` marks the rule already in `docs/01-product` / `docs/07-commerce`, which is founder-approved and is kept unless the founder changes it.

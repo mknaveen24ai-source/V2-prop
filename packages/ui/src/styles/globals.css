@@ -63,7 +63,7 @@
   --midnight-primary-foreground: #0a0b0d;
   --midnight-metallic: #b7bec8;
 
-  --pipzora-brand: #00c853;
+  --prop-venturas-brand: #00c853;
 
   --obsidian-background: #f5f8f6;
   --obsidian-background-secondary: #eef3f0;
@@ -130,7 +130,7 @@
   --muted-foreground: var(--midnight-muted-foreground);
   --accent: var(--midnight-interactive);
   --accent-foreground: var(--midnight-foreground);
-  --brand: var(--pipzora-brand);
+  --brand: var(--prop-venturas-brand);
   --border: var(--midnight-border);
   --border-strong: var(--midnight-border-strong);
   --input: var(--midnight-interactive);
@@ -171,7 +171,7 @@
   --muted-foreground: var(--obsidian-muted-foreground);
   --accent: var(--obsidian-interactive);
   --accent-foreground: var(--obsidian-foreground);
-  --brand: var(--pipzora-brand);
+  --brand: var(--prop-venturas-brand);
   --border: var(--obsidian-border);
   --border-strong: var(--obsidian-border-strong);
   --input: var(--obsidian-surface-elevated);

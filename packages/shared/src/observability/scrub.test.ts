@@ -77,7 +77,7 @@ describe("scrubString: by value", () => {
 
   it("redacts connection-string credentials but keeps the sentence readable", () => {
     const scrubbed = scrubString(
-      "connect ECONNREFUSED postgresql://pipzora:s3cr3t-db-password@db.internal:5432/pipzora?sslmode=require",
+      "connect ECONNREFUSED postgresql://propventuras:s3cr3t-db-password@db.internal:5432/propventuras?sslmode=require",
     );
     expect(scrubbed).not.toContain("s3cr3t-db-password");
     expect(scrubbed).toMatch(/^connect ECONNREFUSED /);
@@ -210,7 +210,7 @@ function hostileEvent(): Record<string, unknown> {
     timestamp: 1_760_000_000.5,
     platform: "node",
     level: "error",
-    release: "pipzora-api@sha-abc1234",
+    release: "prop-venturas-api@sha-abc1234",
     environment: "production",
     server_name: "api",
     sdk: { name: "sentry.javascript.node", version: "10.76.2" },
@@ -304,7 +304,7 @@ describe("scrubEvent: a hostile event", () => {
   it("keeps what an engineer needs to triage: ids, release, environment, route, stack shape", () => {
     const scrubbed = scrubEvent(hostileEvent());
     expect(at(scrubbed, "event_id")).toBe("1a2b3c4d5e6f708192a3b4c5d6e7f809");
-    expect(at(scrubbed, "release")).toBe("pipzora-api@sha-abc1234");
+    expect(at(scrubbed, "release")).toBe("prop-venturas-api@sha-abc1234");
     expect(at(scrubbed, "environment")).toBe("production");
     expect(at(scrubbed, "sdk")).toEqual({ name: "sentry.javascript.node", version: "10.76.2" });
     expect(at(scrubbed, "tags", "route")).toBe("/api/v1/payouts/:id");
@@ -346,13 +346,13 @@ describe("buildSentryOptions", () => {
   it("never enables default PII and tags the release, environment and service", () => {
     const options = buildSentryOptions({
       dsn,
-      release: "pipzora-api:sha-abc",
+      release: "prop-venturas-api:sha-abc",
       environment: "production",
       service: "api",
     });
     expect(options).toMatchObject({
       dsn,
-      release: "pipzora-api:sha-abc",
+      release: "prop-venturas-api:sha-abc",
       environment: "production",
       sendDefaultPii: false,
       initialScope: { tags: { service: "api" } },

@@ -27,7 +27,7 @@ describe("web error tracking (O-01)", () => {
 
   it("initialises with PII off, release/environment tags and the shared scrubber", async () => {
     vi.stubEnv("NEXT_PUBLIC_SENTRY_DSN", DSN);
-    vi.stubEnv("NEXT_PUBLIC_SENTRY_RELEASE", "pipzora-edge:sha-abc");
+    vi.stubEnv("NEXT_PUBLIC_SENTRY_RELEASE", "prop-venturas-edge:sha-abc");
     vi.stubEnv("NEXT_PUBLIC_SENTRY_ENVIRONMENT", "production");
     const { initErrorTracking, reportBrowserError } = await import("./error-tracking");
     initErrorTracking();
@@ -42,7 +42,7 @@ describe("web error tracking (O-01)", () => {
     };
     expect(options).toMatchObject({
       dsn: DSN,
-      release: "pipzora-edge:sha-abc",
+      release: "prop-venturas-edge:sha-abc",
       environment: "production",
       sendDefaultPii: false,
       initialScope: { tags: { service: "web" } },

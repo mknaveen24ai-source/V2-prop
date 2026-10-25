@@ -40,8 +40,8 @@ export function VerifyEmailRoute() {
   const [emailError, setEmailError] = useState<string>();
 
   useDocumentMeta(
-    "Verify Email — PIPZORA",
-    "Verify the email attached to your PIPZORA trader account or request a fresh link.",
+    "Verify Email — Prop Venturas",
+    "Verify the email attached to your Prop Venturas trader account or request a fresh link.",
   );
 
   useEffect(() => {

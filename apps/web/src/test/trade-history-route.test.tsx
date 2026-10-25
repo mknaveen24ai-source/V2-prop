@@ -292,7 +292,7 @@ describe("Trade History route", () => {
     expect(screen.getByRole("link", { name: "Trading", hidden: true })).not.toHaveAttribute(
       "aria-current",
     );
-    expect(document.title).toBe("Trade History — PIPZORA");
+    expect(document.title).toBe("Trade History — Prop Venturas");
   });
   it("shows a skeleton and waits for the session before reading accounts or history", async () => {
     const session = deferred<Response>();

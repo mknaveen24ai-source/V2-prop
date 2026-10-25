@@ -53,7 +53,7 @@ const healthDatabase = createDatabaseClient({
     idleTimeoutMillis: 10_000,
     statement_timeout: 1_500,
     query_timeout: 1_500,
-    application_name: "pipzora-worker-health",
+    application_name: "prop-venturas-worker-health",
   },
 });
 const operationalReporter = new OperationalReporter(database, "worker");

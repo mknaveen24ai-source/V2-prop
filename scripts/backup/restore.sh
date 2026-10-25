@@ -39,7 +39,7 @@ for file in db.dump.age manifest.json.age SHA256SUMS; do
 done
 source_url=${RESTORE_SOURCE_URL:-${BACKUP_DATABASE_URL:-${DATABASE_URL:-}}}
 started=$(date +%s)
-scratch=$(mktemp -d "${TMPDIR:-/tmp}/pipzora-restore.XXXXXX")
+scratch=$(mktemp -d "${TMPDIR:-/tmp}/prop-venturas-restore.XXXXXX")
 cleanup() { rm -rf "$scratch"; }
 trap cleanup EXIT
 phase_started=$started

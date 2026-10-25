@@ -3,7 +3,14 @@ import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router-dom";
 import { describe, it, expect, vi } from "vitest";
 import { App } from "../app";
-import { CONTACT_EMAIL, EARLY_ACCESS_URL, publicPages, SITE_ORIGIN, THEME_KEY } from "../data/site";
+import {
+  CONTACT_EMAIL,
+  EARLY_ACCESS_URL,
+  LEGACY_THEME_KEY,
+  publicPages,
+  SITE_ORIGIN,
+  THEME_KEY,
+} from "../data/site";
 import { evaluationCatalog } from "../data/evaluation-catalog";
 
 function visit(path = "/") {
@@ -98,7 +105,7 @@ describe("public routes and metadata", () => {
     const user = userEvent.setup();
     visit();
     await user.click(screen.getByRole("button", { name: "Open navigation" }));
-    const menu = screen.getByRole("dialog", { name: "Explore PIPZORA" });
+    const menu = screen.getByRole("dialog", { name: "Explore Prop Venturas" });
     expect(within(menu).getByRole("navigation", { name: "Mobile navigation" })).toBeInTheDocument();
     await user.click(within(menu).getByRole("link", { name: "Analytics" }));
     expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent(
@@ -250,7 +257,7 @@ describe("honest email CTA and theme", () => {
     const url = new URL(EARLY_ACCESS_URL);
     expect(url.protocol).toBe("mailto:");
     expect(url.pathname).toBe(CONTACT_EMAIL);
-    expect(url.searchParams.get("subject")).toBe("PIPZORA early access request");
+    expect(url.searchParams.get("subject")).toBe("Prop Venturas early access request");
     expect(url.searchParams.get("body")).toContain("early access");
     expect(screen.getByRole("link", { name: "Request Early Access" })).toHaveAttribute(
       "href",
@@ -310,6 +317,21 @@ describe("honest email CTA and theme", () => {
     visit();
     expect(screen.getByRole("button", { name: "Switch to dark theme" })).toBeInTheDocument();
     expect(document.documentElement).toHaveAttribute("data-theme", "light");
+  });
+
+  it("retains a visitor's pre-rebrand theme and migrates the preference", () => {
+    window.localStorage.setItem(LEGACY_THEME_KEY, "light");
+    visit();
+    expect(document.documentElement).toHaveAttribute("data-theme", "light");
+    expect(window.localStorage.getItem(THEME_KEY)).toBe("light");
+    expect(window.localStorage.getItem(LEGACY_THEME_KEY)).toBeNull();
+  });
+
+  it("keeps the current preference when a legacy preference also exists", () => {
+    window.localStorage.setItem(THEME_KEY, "dark");
+    window.localStorage.setItem(LEGACY_THEME_KEY, "light");
+    visit();
+    expect(document.documentElement).toHaveAttribute("data-theme", "dark");
   });
 
   it("keeps theme controls functional when storage is denied", async () => {

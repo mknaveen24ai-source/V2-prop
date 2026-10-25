@@ -38,8 +38,8 @@ function traderName(trader: CurrentTrader): string | null {
 
 export function TraderShellRoute() {
   useDocumentMeta(
-    "Trader Dashboard — PIPZORA",
-    "Review your authenticated PIPZORA challenge, account, and risk context.",
+    "Trader Dashboard — Prop Venturas",
+    "Review your authenticated Prop Venturas challenge, account, and risk context.",
   );
 
   const navigate = useNavigate();

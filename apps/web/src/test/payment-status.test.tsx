@@ -48,7 +48,7 @@ describe("authoritative challenge payment status", () => {
     vi.useRealTimers();
   });
 
-  it("initiates payment through PIPZORA and renders the safe Plisio handoff", async () => {
+  it("initiates payment through Prop Venturas and renders the safe Plisio handoff", async () => {
     const fetchSpy = installCommerceFetch({
       ["POST " + PAYMENT_START_PATH]: success(payment()),
     });
@@ -130,7 +130,7 @@ describe("authoritative challenge payment status", () => {
     renderCommerceRoute(PAYMENT_ROUTE);
 
     expect(await screen.findByRole("heading", { name: heading })).toBeVisible();
-    expect(screen.getAllByText(/PIPZORA/).length).toBeGreaterThan(0);
+    expect(screen.getAllByText(/Prop Venturas/).length).toBeGreaterThan(0);
   });
 
   it("shows confirmed payment and a real challenge destination after fulfillment", async () => {
@@ -147,7 +147,7 @@ describe("authoritative challenge payment status", () => {
     expect(await screen.findByRole("heading", { name: "Payment confirmed" })).toBeVisible();
     expect(
       screen.getByText(
-        "PIPZORA reports both confirmed payment and completed challenge activation.",
+        "Prop Venturas reports both confirmed payment and completed challenge activation.",
       ),
     ).toBeVisible();
     expect(screen.getByRole("link", { name: "View challenge" })).toHaveAttribute(

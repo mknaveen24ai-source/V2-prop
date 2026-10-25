@@ -37,7 +37,10 @@ import {
 
 function SupportSkeleton() {
   return (
-    <AccountArea title="Support" description="Create and follow your PIPZORA support tickets.">
+    <AccountArea
+      title="Support"
+      description="Create and follow your Prop Venturas support tickets."
+    >
       <div aria-label="Loading support tickets" aria-busy="true" className="flex flex-col gap-3">
         <Skeleton className="h-28 w-full rounded-lg" />
         <Skeleton className="h-28 w-full rounded-lg" />
@@ -57,7 +60,7 @@ function SupportError({
   return (
     <AccountArea
       title="Support"
-      description="Create and follow your PIPZORA support tickets."
+      description="Create and follow your Prop Venturas support tickets."
       aside={
         <Button asChild>
           <Link to="/app/support/new">
@@ -144,8 +147,8 @@ function TicketList({ tickets }: { readonly tickets: readonly TraderTicketSummar
 
 export function SupportRoute() {
   useDocumentMeta(
-    "Support — PIPZORA",
-    "Create and review authenticated PIPZORA trader support tickets.",
+    "Support — Prop Venturas",
+    "Create and review authenticated Prop Venturas trader support tickets.",
   );
 
   const { retry: retrySession, session } = useTraderSession();

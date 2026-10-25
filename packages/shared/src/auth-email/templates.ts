@@ -15,34 +15,34 @@ interface AuthEmailTemplate {
 
 const content = {
   EMAIL_VERIFICATION: {
-    subject: "Verify your PIPZORA email",
+    subject: "Verify your Prop Venturas email",
     heading: "Confirm your email address.",
-    introduction: "Finish setting up your PIPZORA account by confirming this email address.",
+    introduction: "Finish setting up your Prop Venturas account by confirming this email address.",
     action: "Verify email",
-    security: "If you didn't create a PIPZORA account, you can ignore this email.",
+    security: "If you didn't create a Prop Venturas account, you can ignore this email.",
   },
   PASSWORD_RESET: {
-    subject: "Reset your PIPZORA password",
+    subject: "Reset your Prop Venturas password",
     heading: "Reset your password.",
-    introduction: "We received a request to reset your PIPZORA password.",
+    introduction: "We received a request to reset your Prop Venturas password.",
     action: "Reset password",
     security:
       "If you didn't request a password reset, ignore this email. Your password will stay the same.",
   },
   ADMIN_INVITATION: {
-    subject: "Accept your PIPZORA Admin invitation",
+    subject: "Accept your Prop Venturas Admin invitation",
     heading: "Your Admin invitation.",
     introduction:
-      "You've been invited to PIPZORA Admin. Use the secure link below to set up your access.",
+      "You've been invited to Prop Venturas Admin. Use the secure link below to set up your access.",
     action: "Set up Admin access",
     security: "If you weren't expecting this invitation, you can ignore this email.",
   },
   // S-11: registration with an existing email answers like a new sign-up and tells the owner.
   ACCOUNT_EXISTS: {
-    subject: "Someone tried to sign up with your PIPZORA email",
+    subject: "Someone tried to sign up with your Prop Venturas email",
     heading: "You already have an account.",
     introduction:
-      "Someone tried to create a new PIPZORA account with this email address. No new account was created and your existing account is unchanged.",
+      "Someone tried to create a new Prop Venturas account with this email address. No new account was created and your existing account is unchanged.",
     action: "Sign in",
     security:
       'If this was you, sign in or use "Forgot password" on the sign-in page. If it wasn\'t, you can ignore this email.',
@@ -82,7 +82,7 @@ export function renderAuthEmailTemplate(input: AuthEmailTemplateInput): AuthEmai
   return {
     subject: copy.subject,
     text: [
-      "PIPZORA",
+      "Prop Venturas",
       copy.heading,
       copy.introduction,
       `${copy.action}: ${input.actionUrl}`,

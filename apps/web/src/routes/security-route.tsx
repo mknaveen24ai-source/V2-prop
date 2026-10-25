@@ -184,8 +184,8 @@ function RevokeSessionDialog({
         <AlertDialogHeader>
           <AlertDialogTitle>Revoke this session?</AlertDialogTitle>
           <AlertDialogDescription>
-            PIPZORA will revoke session <bdi>{session.id}</bdi>. If this is your current browser,
-            your next authenticated request will return you to sign in.
+            Prop Venturas will revoke session <bdi>{session.id}</bdi>. If this is your current
+            browser, your next authenticated request will return you to sign in.
           </AlertDialogDescription>
         </AlertDialogHeader>
         {error === null ? null : (
@@ -246,8 +246,8 @@ function LogoutAllDialog({ onConfirm }: { readonly onConfirm: () => Promise<void
         <AlertDialogHeader>
           <AlertDialogTitle>Log out every trader session?</AlertDialogTitle>
           <AlertDialogDescription>
-            This includes the browser you are using now. PIPZORA will return you to sign in only
-            after the backend confirms every session has been invalidated.
+            This includes the browser you are using now. Prop Venturas will return you to sign in
+            only after the backend confirms every session has been invalidated.
           </AlertDialogDescription>
         </AlertDialogHeader>
         {error === null ? null : (
@@ -320,8 +320,8 @@ function SecurityOverviewCard({ overview }: { readonly overview: TraderSecurityO
 
 export function SecurityRoute() {
   useDocumentMeta(
-    "Security — PIPZORA",
-    "Review your authenticated PIPZORA sessions and recent security activity.",
+    "Security — Prop Venturas",
+    "Review your authenticated Prop Venturas sessions and recent security activity.",
   );
 
   const navigate = useNavigate();

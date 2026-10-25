@@ -245,21 +245,21 @@ Original reports/transcripts remain in the base commit. Historical test counts a
 
 ## K. 13 agent skills and workspace rule
 
-- [.agents/skills/pipzora-api-development/SKILL.md](../../.agents/skills/pipzora-api-development/SKILL.md)
-- [.agents/skills/pipzora-architecture/SKILL.md](../../.agents/skills/pipzora-architecture/SKILL.md)
-- [.agents/skills/pipzora-database/SKILL.md](../../.agents/skills/pipzora-database/SKILL.md)
-- [.agents/skills/pipzora-deployment/SKILL.md](../../.agents/skills/pipzora-deployment/SKILL.md)
-- [.agents/skills/pipzora-design-system/SKILL.md](../../.agents/skills/pipzora-design-system/SKILL.md)
-- [.agents/skills/pipzora-documentation/SKILL.md](../../.agents/skills/pipzora-documentation/SKILL.md)
-- [.agents/skills/pipzora-frontend/SKILL.md](../../.agents/skills/pipzora-frontend/SKILL.md)
-- [.agents/skills/pipzora-git-workflow/SKILL.md](../../.agents/skills/pipzora-git-workflow/SKILL.md)
-- [.agents/skills/pipzora-repository-navigation/SKILL.md](../../.agents/skills/pipzora-repository-navigation/SKILL.md)
-- [.agents/skills/pipzora-risk-management/SKILL.md](../../.agents/skills/pipzora-risk-management/SKILL.md)
-- [.agents/skills/pipzora-security/SKILL.md](../../.agents/skills/pipzora-security/SKILL.md)
-- [.agents/skills/pipzora-testing/SKILL.md](../../.agents/skills/pipzora-testing/SKILL.md)
-- [.agents/skills/pipzora-trading-engine/SKILL.md](../../.agents/skills/pipzora-trading-engine/SKILL.md)
+- [.agents/skills/pipzora-api-development/SKILL.md](../../.agents/skills/prop-venturas-api-development/SKILL.md)
+- [.agents/skills/pipzora-architecture/SKILL.md](../../.agents/skills/prop-venturas-architecture/SKILL.md)
+- [.agents/skills/pipzora-database/SKILL.md](../../.agents/skills/prop-venturas-database/SKILL.md)
+- [.agents/skills/pipzora-deployment/SKILL.md](../../.agents/skills/prop-venturas-deployment/SKILL.md)
+- [.agents/skills/pipzora-design-system/SKILL.md](../../.agents/skills/prop-venturas-design-system/SKILL.md)
+- [.agents/skills/pipzora-documentation/SKILL.md](../../.agents/skills/prop-venturas-documentation/SKILL.md)
+- [.agents/skills/pipzora-frontend/SKILL.md](../../.agents/skills/prop-venturas-frontend/SKILL.md)
+- [.agents/skills/pipzora-git-workflow/SKILL.md](../../.agents/skills/prop-venturas-git-workflow/SKILL.md)
+- [.agents/skills/pipzora-repository-navigation/SKILL.md](../../.agents/skills/prop-venturas-repository-navigation/SKILL.md)
+- [.agents/skills/pipzora-risk-management/SKILL.md](../../.agents/skills/prop-venturas-risk-management/SKILL.md)
+- [.agents/skills/pipzora-security/SKILL.md](../../.agents/skills/prop-venturas-security/SKILL.md)
+- [.agents/skills/pipzora-testing/SKILL.md](../../.agents/skills/prop-venturas-testing/SKILL.md)
+- [.agents/skills/pipzora-trading-engine/SKILL.md](../../.agents/skills/prop-venturas-trading-engine/SKILL.md)
 
-Workspace rule: [.agents/rules/pipzora-standards.md](../../.agents/rules/pipzora-standards.md).
+Workspace rule: [.agents/rules/pipzora-standards.md](../../.agents/rules/prop-venturas-standards.md).
 
 Each skill has name/description frontmatter, purpose/trigger, actual source entry points, canonical docs, domain invariants, scoped procedure, validation, prohibited changes/common mistakes and handoff. Only Markdown is created; no global config/install or generated YAML/script is introduced.
 

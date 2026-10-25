@@ -14,16 +14,16 @@ import { fileURLToPath } from "node:url";
 export const root = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 export const suites = {
   boundaries: { dir: ".", count: 7 },
-  web: { dir: "apps/web", count: 544, shards: 2 },
+  web: { dir: "apps/web", count: 546, shards: 2 },
   engine: { dir: "apps/engine", count: 589, shards: 2 },
   api: { dir: "apps/api", count: 653, shards: 2 },
   admin: { dir: "apps/admin", count: 143 },
-  marketing: { dir: "apps/marketing", count: 68 },
+  marketing: { dir: "apps/marketing", count: 70 },
   support: { dir: "apps/support", count: 46 },
   worker: { dir: "apps/worker", count: 42 },
-  database: { dir: "packages/database", count: 124 },
+  database: { dir: "packages/database", count: 125 },
   config: { dir: "packages/config", count: 202 },
-  shared: { dir: "packages/shared", count: 178 },
+  shared: { dir: "packages/shared", count: 179 },
   providers: { dir: "packages/providers", count: 71 },
   contracts: { dir: "packages/contracts", count: 21 },
   "test-harness": { dir: "tools/test-harness", count: 25 },
@@ -315,7 +315,7 @@ export function aggregate(directory, expectedIdentity = identity(), publish = tr
     result[suite.integration ? "integration" : "units"] += count;
   }
   checkFileCoverage(inventories, discoverApplicationTests());
-  assert.equal(result.units, 2713);
+  assert.equal(result.units, 2719);
   assert.equal(result.integration, 1367);
   writeJson(resolve(directory, "summary.json"), result);
   const summary = `Verified ${result.units}/${result.units} units and ${result.integration}/${result.integration} integration tests. All shard files are present exactly once.\n\n${Object.entries(

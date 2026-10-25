@@ -52,11 +52,11 @@ function called() {
 describe("support API contracts", () => {
   it("logs in with only email and password", async () => {
     fetcher.mockResolvedValue(envelope({ authenticated: true }));
-    await login("agent@pipzora.test", "secret");
+    await login("agent@propventuras.test", "secret");
     expect(called()).toMatchObject({
       url: "/api/v1/support-agent/auth/login",
       method: "POST",
-      body: { email: "agent@pipzora.test", password: "secret" },
+      body: { email: "agent@propventuras.test", password: "secret" },
       credentials: "include",
     });
     expect(called().headers.has("x-csrf-token")).toBe(false);

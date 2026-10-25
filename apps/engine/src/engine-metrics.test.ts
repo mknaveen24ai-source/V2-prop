@@ -33,22 +33,22 @@ describe("Engine metrics (O-01)", () => {
   it("reports readiness, phase, issues, authority, market data, WebSockets and pool use", async () => {
     const text = await scrape({ issues: 2 });
     for (const line of [
-      'pipzora_engine_ready{service="engine"} 1',
-      'pipzora_engine_phase{phase="READY",service="engine"} 1',
-      'pipzora_engine_reconciliation_issues{service="engine"} 2',
-      'pipzora_engine_owns_recovery_authority{service="engine"} 1',
-      'pipzora_engine_market_data_connected{service="engine"} 1',
-      'pipzora_engine_realtime_connections{service="engine"} 7',
-      'pipzora_db_pool_connections{pool="main",state="idle",service="engine"} 3',
+      'prop_venturas_engine_ready{service="engine"} 1',
+      'prop_venturas_engine_phase{phase="READY",service="engine"} 1',
+      'prop_venturas_engine_reconciliation_issues{service="engine"} 2',
+      'prop_venturas_engine_owns_recovery_authority{service="engine"} 1',
+      'prop_venturas_engine_market_data_connected{service="engine"} 1',
+      'prop_venturas_engine_realtime_connections{service="engine"} 7',
+      'prop_venturas_db_pool_connections{pool="main",state="idle",service="engine"} 3',
     ])
       expect(text).toContain(line);
   });
 
   it("reports not-ready and the failing phase", async () => {
     const text = await scrape({ ready: false, connected: false });
-    expect(text).toContain('pipzora_engine_ready{service="engine"} 0');
-    expect(text).toContain('pipzora_engine_phase{phase="RECOVERY_FAILED",service="engine"} 1');
-    expect(text).toContain('pipzora_engine_market_data_connected{service="engine"} 0');
+    expect(text).toContain('prop_venturas_engine_ready{service="engine"} 0');
+    expect(text).toContain('prop_venturas_engine_phase{phase="RECOVERY_FAILED",service="engine"} 1');
+    expect(text).toContain('prop_venturas_engine_market_data_connected{service="engine"} 0');
   });
 });
 

@@ -284,11 +284,11 @@ describe("authenticated trader dashboard", () => {
     renderDashboard();
 
     expect(screen.getByLabelText("Loading trader dashboard")).toBeInTheDocument();
-    expect(screen.getAllByRole("link", { name: "PIPZORA home" })).toHaveLength(1);
+    expect(screen.getAllByRole("link", { name: "Prop Venturas home" })).toHaveLength(1);
     expect(
       screen.getByRole("navigation", { name: "Trader navigation", hidden: true }),
     ).toBeInTheDocument();
-    expect(document.title).toBe("Trader Dashboard — PIPZORA");
+    expect(document.title).toBe("Trader Dashboard — Prop Venturas");
   });
 
   it("redirects an unauthenticated /app request to login", async () => {

@@ -41,7 +41,7 @@ Stage only the exact approved Markdown paths, including approved deletions, afte
 The proposed commit and task push, only when explicitly authorized, are:
 
 ```bash
-git commit -m "docs: consolidate source-accurate PIPZORA docs and Plisio integration (DOCS-002)"
+git commit -m "docs: consolidate source-accurate Prop Venturas docs and Plisio integration (DOCS-002)"
 git push -u origin task/docs-002-rebuild-delivery
 ```
 

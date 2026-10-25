@@ -81,8 +81,8 @@ function validateForm(form: TicketFormState): TicketErrors {
 
 export function SupportNewRoute() {
   useDocumentMeta(
-    "New support ticket — PIPZORA",
-    "Create an authenticated PIPZORA trader support ticket.",
+    "New support ticket — Prop Venturas",
+    "Create an authenticated Prop Venturas trader support ticket.",
   );
 
   const navigate = useNavigate();
@@ -163,7 +163,7 @@ export function SupportNewRoute() {
   const content = (
     <AccountArea
       title="New support ticket"
-      description="Send a customer-visible message to PIPZORA Support."
+      description="Send a customer-visible message to Prop Venturas Support."
       aside={
         <Button asChild variant="ghost">
           <Link to="/app/support">

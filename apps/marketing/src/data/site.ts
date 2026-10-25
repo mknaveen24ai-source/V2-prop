@@ -1,85 +1,87 @@
-export const CONTACT_EMAIL = "founder@pipzora.online";
-export const EARLY_ACCESS_URL = `mailto:${CONTACT_EMAIL}?subject=${encodeURIComponent("PIPZORA early access request")}&body=${encodeURIComponent("Hello PIPZORA,\n\nI would like to hear about early access to the simulated trading platform.\n\nThank you.")}`;
-export const SITE_ORIGIN = "https://pipzora.online";
-export const SOCIAL_IMAGE = `${SITE_ORIGIN}/images/og-pipzora.png`;
+export const CONTACT_EMAIL = "founder@propventuras.com";
+export const EARLY_ACCESS_URL = `mailto:${CONTACT_EMAIL}?subject=${encodeURIComponent("Prop Venturas early access request")}&body=${encodeURIComponent("Hello Prop Venturas,\n\nI would like to hear about early access to the simulated trading platform.\n\nThank you.")}`;
+export const SITE_ORIGIN = "https://propventuras.com";
+export const SOCIAL_IMAGE = `${SITE_ORIGIN}/images/og-prop-venturas.png`;
 export const SOCIAL_IMAGE_ALT =
-  "PIPZORA — Simulated trading. Built around clarity. Pre-launch One-Step evaluations with virtual balances.";
+  "Prop Venturas — Simulated trading. Built around clarity. Pre-launch One-Step evaluations with virtual balances.";
 export const WEBSITE_JSON_LD = JSON.stringify({
   "@context": "https://schema.org",
   "@type": "WebSite",
-  name: "PIPZORA",
+  name: "Prop Venturas",
   url: SITE_ORIGIN,
 });
-export const THEME_KEY = "pipzora-marketing-theme";
+export const THEME_KEY = "prop-venturas-marketing-theme";
+// Read once during the rebrand so an existing visitor keeps their chosen theme.
+export const LEGACY_THEME_KEY = "pipzora-marketing-theme";
 
 export const publicPages = [
   {
     path: "/",
     label: "Home",
-    title: "PIPZORA — Simulated Trading Evaluations Built Around Clarity",
+    title: "Prop Venturas — Simulated Trading Evaluations Built Around Clarity",
     description:
-      "Explore PIPZORA's pre-launch simulated trading platform, one-step evaluations, published risk limits and trader analytics.",
+      "Explore Prop Venturas's pre-launch simulated trading platform, one-step evaluations, published risk limits and trader analytics.",
   },
   {
     path: "/about",
     label: "About",
-    title: "About PIPZORA — A Clearer Approach to Simulated Trading",
+    title: "About Prop Venturas — A Clearer Approach to Simulated Trading",
     description:
-      "Learn about PIPZORA's mission, product philosophy and approach to building a transparent simulated trading experience.",
+      "Learn about Prop Venturas's mission, product philosophy and approach to building a transparent simulated trading experience.",
   },
   {
     path: "/platform",
     label: "Platform",
-    title: "Simulated Trading Platform — PIPZORA",
+    title: "Simulated Trading Platform — Prop Venturas",
     description:
-      "Explore the PIPZORA platform in development: simulated execution, position management, risk monitoring and a focused trader workspace.",
+      "Explore the Prop Venturas platform in development: simulated execution, position management, risk monitoring and a focused trader workspace.",
   },
   {
     path: "/evaluation",
     label: "Evaluation",
-    title: "One-Step Evaluation & Risk Rules — PIPZORA",
+    title: "One-Step Evaluation & Risk Rules — Prop Venturas",
     description:
       "Review five weekly pre-launch evaluation sizes and current one-step rules: 12% target, 2% daily drawdown, 4% trailing drawdown and 35% consistency.",
   },
   {
     path: "/analytics",
     label: "Analytics",
-    title: "Trader Performance Analytics — PIPZORA",
+    title: "Trader Performance Analytics — Prop Venturas",
     description:
       "Explore closed-trade analytics in development, including net PnL, win rate, profit factor, daily PnL and symbol performance.",
   },
   {
     path: "/ai-roadmap",
     label: "AI roadmap",
-    title: "Planned AI Roadmap — PIPZORA",
+    title: "Planned AI Roadmap — Prop Venturas",
     description:
       "See proposed Claude API integrations for post-trade summaries, risk explanations and support. Planned, not yet live.",
   },
   {
     path: "/contact",
     label: "Contact",
-    title: "Contact & Early Access — PIPZORA",
+    title: "Contact & Early Access — Prop Venturas",
     description:
-      "Contact PIPZORA at founder@pipzora.online to ask about the simulated trading platform or request early-access information.",
+      "Contact Prop Venturas at founder@propventuras.com to ask about the simulated trading platform or request early-access information.",
   },
   {
     path: "/privacy",
     label: "Privacy",
-    title: "Website Privacy Notice — PIPZORA",
+    title: "Website Privacy Notice — Prop Venturas",
     description:
-      "Read the draft privacy notice for PIPZORA's static pre-launch website, optional local theme preference and external email communication.",
+      "Read the draft privacy notice for Prop Venturas's static pre-launch website, optional local theme preference and external email communication.",
   },
   {
     path: "/terms",
     label: "Terms",
-    title: "Pre-Launch Website Terms — PIPZORA",
+    title: "Pre-Launch Website Terms — Prop Venturas",
     description:
-      "Read PIPZORA's draft pre-launch website terms, simulated trading context and the commercial details awaiting confirmation.",
+      "Read Prop Venturas's draft pre-launch website terms, simulated trading context and the commercial details awaiting confirmation.",
   },
   {
     path: "/risk-disclosure",
     label: "Risk disclosure",
-    title: "Simulated Trading Risk Disclosure — PIPZORA",
+    title: "Simulated Trading Risk Disclosure — Prop Venturas",
     description:
       "Understand virtual balances, hypothetical results, simulation limitations and the absence of any guarantee of trading success.",
   },

@@ -11,7 +11,7 @@ const webStyles = readFileSync(resolve(process.cwd(), "src/styles/app.css"), "ut
 
 describe("authenticated trader dark theme", () => {
   it("activates the trader theme scope for the shell and restores the previous scope", () => {
-    document.documentElement.dataset["pipzoraThemeScope"] = "public";
+    document.documentElement.dataset["propVenturasThemeScope"] = "public";
 
     const { unmount } = render(
       <ThemeProvider>
@@ -25,13 +25,13 @@ describe("authenticated trader dark theme", () => {
       </ThemeProvider>,
     );
 
-    expect(document.documentElement).toHaveAttribute("data-pipzora-theme-scope", "trader");
+    expect(document.documentElement).toHaveAttribute("data-prop-venturas-theme-scope", "trader");
     expect(screen.getByLabelText("Trader workspace")).toHaveClass("dark:bg-background-secondary");
     expect(document.querySelector("header")).toHaveClass("dark:bg-background-secondary");
 
     unmount();
-    expect(document.documentElement).toHaveAttribute("data-pipzora-theme-scope", "public");
-    delete document.documentElement.dataset["pipzoraThemeScope"];
+    expect(document.documentElement).toHaveAttribute("data-prop-venturas-theme-scope", "public");
+    delete document.documentElement.dataset["propVenturasThemeScope"];
   });
 
   it("maps the founder-approved palette only into the authenticated dark scope", () => {
@@ -55,7 +55,9 @@ describe("authenticated trader dark theme", () => {
       expect(normalizedStyles).toContain(`${token}: ${value.toLowerCase()};`);
     }
 
-    expect(webStyles).toContain('html[data-theme="dark"][data-pipzora-theme-scope="trader"] {');
+    expect(webStyles).toContain(
+      'html[data-theme="dark"][data-prop-venturas-theme-scope="trader"] {',
+    );
     expect(webStyles).toContain("--background: var(--trader-dark-canvas);");
     expect(webStyles).toContain("--background-secondary: var(--trader-dark-shell);");
     expect(webStyles).toContain("--card: var(--trader-dark-panel);");
@@ -65,11 +67,13 @@ describe("authenticated trader dark theme", () => {
     expect(webStyles).toContain("--primary-foreground: var(--trader-dark-canvas);");
     expect(webStyles).toContain("--ring: var(--trader-accent-soft);");
     expect(webStyles).toContain(
-      'html[data-theme="dark"][data-pipzora-theme-scope="trader"] [data-slot="sheet-content"]',
+      'html[data-theme="dark"][data-prop-venturas-theme-scope="trader"] [data-slot="sheet-content"]',
     );
     expect(webStyles).toMatch(
       /\[data-slot="button"\]\[data-variant="default"\]:active:not\(:disabled\)\s*\{[^}]*color:\s*var\(--trader-text-primary\);/u,
     );
-    expect(webStyles).not.toContain('html[data-theme="light"][data-pipzora-theme-scope="trader"]');
+    expect(webStyles).not.toContain(
+      'html[data-theme="light"][data-prop-venturas-theme-scope="trader"]',
+    );
   });
 });

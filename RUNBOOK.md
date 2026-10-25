@@ -1,4 +1,4 @@
-# PIPZORA Runbook
+# Prop Venturas Runbook
 
 Operational procedures for the production stack: one Linux VPS running [`docker-compose.prod.yml`](docker-compose.prod.yml), managed PostgreSQL 17 with PITR, self-hosted Redis, Cloudflare in front of the edge (D-16, D-24). Every procedure follows **symptom → check → action → verify → escalate**. Commands were rehearsed on the local production rehearsal stack (see [Rehearsal evidence](#rehearsal-evidence)); nothing here has run against production.
 
@@ -7,12 +7,14 @@ Security model and key classes: [SECURITY.md](SECURITY.md). Backups and PITR: [d
 ## Conventions
 
 ```bash
-cd /opt/pipzora                                       # the checkout holding .env (mode 0600)
+cd /opt/prop-venturas                                       # the checkout holding .env (mode 0600)
 dc() { docker compose -f docker-compose.prod.yml "$@"; }
-export PIPZORA_IMAGE_TAG="$(cat .release)"            # the running release (12-char commit sha)
+export PROP_VENTURAS_IMAGE_TAG="$(cat .release)"            # the running release (12-char commit sha)
+export PIPZORA_IMAGE_TAG="$PROP_VENTURAS_IMAGE_TAG"          # compatibility with pre-rebrand releases
 ```
 
-- `.release` holds the running release's short sha and `.release.previous` the one before it. Images are tagged `pipzora/<service>:<sha>`; keep the previous release's images until the next deploy is verified (`docker image prune` only removes untagged images).
+- `.release` holds the running release's short sha and `.release.previous` the one before it. Images are tagged `prop-venturas/<service>:<sha>`; keep the previous release's images until the next deploy is verified (`docker image prune` only removes untagged images).
+- Existing installations keep their checkout location and Compose/data identities. Set both image-tag variables when crossing the rename; older releases still use `PIPZORA_IMAGE_TAG` and `pipzora/*` images.
 - Never print `.env` or paste secrets into a terminal that is logged. Edit it with `sudoedit .env` (or `nano .env`); compose re-reads it on every `up`.
 - Service names: `edge`, `api`, `engine`, `worker`, `redis`, `migrate` (one-shot), `backup`; optional profile `monitoring` adds `prometheus`, `grafana`, `node-exporter`.
 - Internal health endpoints (not reachable from the internet):
@@ -37,7 +39,11 @@ export PIPZORA_IMAGE_TAG="$(cat .release)"            # the running release (12-
 ```bash
 git fetch --tags origin && git log --oneline -1 <release-sha>
 dc ps                                                  # current stack healthy before you start
-dc exec backup /opt/pipzora/backup/backup.sh          # fresh encrypted backup (also note the PITR time)
+dc exec backup sh -c 'if [ -x /opt/prop-venturas/backup/backup.sh ]; then
+  exec /opt/prop-venturas/backup/backup.sh
+else
+  exec /opt/pipzora/backup/backup.sh
+fi'                                                    # supports the installed pre-rebrand image too
 date -u +%FT%TZ                                        # write down: PITR restore point
 ```
 
@@ -49,7 +55,8 @@ Read the release's new migrations for lock-heavy statements and pre-rollout quer
 cp .release .release.previous
 git checkout --detach <release-sha>
 git rev-parse --short=12 HEAD > .release
-export PIPZORA_IMAGE_TAG="$(cat .release)"
+export PROP_VENTURAS_IMAGE_TAG="$(cat .release)"
+export PIPZORA_IMAGE_TAG="$PROP_VENTURAS_IMAGE_TAG"
 dc build                                               # api, engine, worker, migrate, edge, backup
 dc run --rm -e MIGRATION_MODE=check migrate            # validates the migrate config; no database access
 dc up -d                                               # migrate runs first; services wait for it
@@ -67,6 +74,8 @@ dc exec worker wget -qO- http://127.0.0.1:4200/health
 
 Then a smoke pass: trader login, quotes streaming, one Admin page, Grafana with no firing alerts.
 
+When crossing the rename in either direction, load the alert rules and dashboard queries that match the running exporters. Require healthy Prometheus targets and nonempty successful readiness/operational samples (`prop_venturas_engine_ready = 1` and `prop_venturas_operational_snapshot_up = 1` for this release; the legacy `pipzora_` prefix for older releases). Verify the loaded rules use that same prefix. An empty query or an absence of firing alerts does not pass this check.
+
 **Escalate** if `migrate` fails (old containers keep serving; see [Migrations](#run-and-roll-back-migrations)) or any service stays unhealthy after 3 minutes → [Roll back](#roll-back).
 
 ## Roll back
@@ -80,7 +89,8 @@ Then a smoke pass: trader login, quotes streaming, one Admin page, Grafana with 
 ```bash
 git checkout --detach "$(cat .release.previous)"
 cp .release.previous .release
-export PIPZORA_IMAGE_TAG="$(cat .release)"
+export PROP_VENTURAS_IMAGE_TAG="$(cat .release)"
+export PIPZORA_IMAGE_TAG="$PROP_VENTURAS_IMAGE_TAG"
 # --no-deps: skip the previous release's migrate job. Its runner refuses a database that already
 # has the newer release's migrations (UNKNOWN_STANDARD_MIGRATION_HISTORY), which would block startup.
 dc up -d --no-deps --no-build api engine worker edge
@@ -88,7 +98,7 @@ dc up -d --no-deps --no-build api engine worker edge
 
 Old code runs against the newer schema by design (expand/contract policy). If the previous images were pruned, rebuild them first with `dc build api engine worker edge`.
 
-**Verify:** same as [Deploy › Verify](#deploy); `dc images | grep "$PIPZORA_IMAGE_TAG"` shows the previous tag in use.
+**Verify:** same as [Deploy › Verify](#deploy); `dc images | grep "$PROP_VENTURAS_IMAGE_TAG"` shows the previous tag in use.
 
 **Escalate** if the previous release cannot run on the new schema (a migration broke backward compatibility): that is a data incident → founder + [Restore the database](#restore-the-database) decision.
 
@@ -126,24 +136,24 @@ Restores one backup set into a new, **empty** database and proves it (row counts
 
 ```bash
 dc exec backup ls /backups                             # local sets, newest last (YYYYMMDDTHHMMSSZ)
-# Older or lost locally: rclone copy backup:<bucket>/<path>/<id> /srv/pipzora-restore/set (mount it
+# Older or lost locally: rclone copy backup:<bucket>/<path>/<id> /srv/prop-venturas-restore/set (mount it
 # at /sets and use --backup-dir /sets below).
 
 # The private age identity comes from escrow onto a tmpfs, readable only by uid 1000 (the backup
 # user); the target URL goes in a file there too, so neither lands in shell history.
-sudo install -d -m 0700 -o 1000 -g 1000 /run/pipzora-restore /srv/pipzora-restore/kyc
-sudo install -m 0400 -o 1000 -g 1000 <escrow copy>/pipzora-backup.key /run/pipzora-restore/
-sudo install -m 0400 /dev/stdin /run/pipzora-restore/target-url   # paste the EMPTY target's URL, Ctrl-D
+sudo install -d -m 0700 -o 1000 -g 1000 /run/prop-venturas-restore /srv/prop-venturas-restore/kyc
+sudo install -m 0400 -o 1000 -g 1000 <escrow copy>/pipzora-backup.key /run/prop-venturas-restore/
+sudo install -m 0400 /dev/stdin /run/prop-venturas-restore/target-url   # paste the EMPTY target's URL, Ctrl-D
 
 # KYC files go to a mounted directory: the service's own /tmp is a 64 MB tmpfs.
 dc run --rm --no-deps \
-  -v /run/pipzora-restore:/run/pipzora-restore:ro -v /srv/pipzora-restore/kyc:/restore/kyc \
-  backup /opt/pipzora/backup/restore.sh \
+  -v /run/prop-venturas-restore:/run/prop-venturas-restore:ro -v /srv/prop-venturas-restore/kyc:/restore/kyc \
+  backup /opt/prop-venturas/backup/restore.sh \
   --backup-dir /backups/<id> \
-  --identity /run/pipzora-restore/pipzora-backup.key \
-  --target-url "$(sudo cat /run/pipzora-restore/target-url)" \
+  --identity /run/prop-venturas-restore/pipzora-backup.key \
+  --target-url "$(sudo cat /run/prop-venturas-restore/target-url)" \
   --kyc-dir /restore/kyc/<id>
-sudo rm -rf /run/pipzora-restore                       # the identity never stays on the server
+sudo rm -rf /run/prop-venturas-restore                       # the identity never stays on the server
 ```
 
 The service passes its own `DATABASE_URL` as the source, so the live database is refused (exit 2), as is any non-empty target. Exit 3 = artifact checksum, identity or restored-data mismatch (a forged manifest is caught here); 4 = KYC mismatch. Anything but `restore.completed` (exit 0) is a failed restore: do not cut over.
@@ -191,7 +201,7 @@ dc up -d --no-deps api
 
 New writes carry `v1:k2:`; older values keep decrypting with `k1`. Keep every previous key in `.env` and in the backup key escrow until no stored value uses it.
 
-**Auth-email key:** wait until the email backlog is 0 (`pipzora_outbox_pending_messages` in Grafana, or `dc logs worker | grep AUTH_EMAIL`), stop the worker (`dc stop worker`), rotate on api + worker, `dc up -d --no-deps api worker`.
+**Auth-email key:** wait until the email backlog is 0 (`prop_venturas_outbox_pending_messages` in Grafana, or `dc logs worker | grep AUTH_EMAIL`), stop the worker (`dc stop worker`), rotate on api + worker, `dc up -d --no-deps api worker`.
 
 **Escalate:** any rotation forced by a compromise → [Leaked secret](#leaked-secret).
 
@@ -234,7 +244,7 @@ dc exec engine wget -qO- http://127.0.0.1:4100/version
 3. Wedged (live but never ready, no dependency problem): `dc restart engine` (60 s grace period secures in-flight state).
 4. If trading must stop while you investigate: Admin → **Operations › Break-glass** → global **new-order halt** (blocks new intent only; it is not liquidation).
 
-**Verify:** `/ready` 200, `pipzora_engine_ready` = 1, `EngineReconciliationIssues` not firing, quotes flowing in the trader app; lift the order halt only after reconciliation is clean.
+**Verify:** `/ready` 200, `prop_venturas_engine_ready` = 1, `EngineReconciliationIssues` not firing, quotes flowing in the trader app; lift the order halt only after reconciliation is clean.
 
 **Escalate:** open positions without price updates for more than a few minutes, or breaches not processing → founder.
 
@@ -248,7 +258,7 @@ dc exec engine wget -qO- http://127.0.0.1:4100/version
 dc logs --since 30m api worker | grep -i -E 'plisio|PAYMENT_' | tail -50
 ```
 
-Plisio's status page and merchant dashboard; Grafana `pipzora_payment_reconciliation_failures_24h`.
+Plisio's status page and merchant dashboard; Grafana `prop_venturas_payment_reconciliation_failures_24h`.
 
 **Action**
 
@@ -263,7 +273,7 @@ Plisio's status page and merchant dashboard; Grafana `pipzora_payment_reconcilia
 
 ## Market feed down
 
-**Symptom:** quotes stale or missing; `/ready` shows the market feed disconnected (`pipzora_engine_market_data_connected` = 0); `EngineNotReady`.
+**Symptom:** quotes stale or missing; `/ready` shows the market feed disconnected (`prop_venturas_engine_market_data_connected` = 0); `EngineNotReady`.
 
 **Check**
 
@@ -286,7 +296,7 @@ dc exec engine sh -c 'wget -qS --spider "${BIQUOTE_BASE_URL:-https://biquote.io}
 
 **Symptom:** a payout request with signals of abuse (shared wallet/device/IP across accounts, hedging between accounts, rapid profit after a reset, a tip-off), or a payout someone did not authorise.
 
-**Check:** Admin → **Payouts** (request, account history, destination); **Audit log** filtered by the trader's account or payout id; **Traders** → trader detail for linked accounts. Preserve evidence before touching anything: `dc exec backup /opt/pipzora/backup/backup.sh`.
+**Check:** Admin → **Payouts** (request, account history, destination); **Audit log** filtered by the trader's account or payout id; **Traders** → trader detail for linked accounts. Preserve evidence before touching anything: `dc exec backup /opt/prop-venturas/backup/backup.sh`.
 
 **Action**
 

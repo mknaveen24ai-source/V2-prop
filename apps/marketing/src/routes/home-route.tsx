@@ -7,8 +7,8 @@ import { EvaluationCards, EvaluationRules } from "../components/evaluation-cards
 
 const questions = [
   [
-    "Is PIPZORA live?",
-    "PIPZORA is in development. This public website introduces the product; evaluations, account access and checkout are not publicly available here.",
+    "Is Prop Venturas live?",
+    "Prop Venturas is in development. This public website introduces the product; evaluations, account access and checkout are not publicly available here.",
   ],
   [
     "Is this real-money trading?",
@@ -20,7 +20,7 @@ const questions = [
   ],
   [
     "How can I request early access?",
-    "Choose Request Early Access and open the email draft to founder@pipzora.online. You review and send it in your email app. This site does not save requests or confirm membership of a waitlist.",
+    "Choose Request Early Access and open the email draft to founder@propventuras.com. You review and send it in your email app. This site does not save requests or confirm membership of a waitlist.",
   ],
   [
     "Are the AI features available?",
@@ -59,7 +59,7 @@ export function HomeRoute() {
           />
           <figcaption>A considered perspective.</figcaption>
           <span className="photo-index" aria-hidden="true">
-            PZ / Perspective
+            PV / Perspective
           </span>
         </figure>
       </section>

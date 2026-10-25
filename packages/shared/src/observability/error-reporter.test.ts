@@ -71,7 +71,7 @@ describe("error reporting (O-01)", () => {
     try {
       const handle = await initErrorReporting({
         dsn: capture.dsn,
-        release: "pipzora-api:sha-abc1234",
+        release: "prop-venturas-api:sha-abc1234",
         environment: "staging",
         service: "api",
       });
@@ -88,7 +88,7 @@ describe("error reporting (O-01)", () => {
       expect(text).not.toContain("0x52908400098527886E0F7030069857D2E4169EE7");
       expect(text).not.toContain("3f9a1c7e5b2d4a608f1e9c3b7d5a2f40");
       expect(event).toMatchObject({
-        release: "pipzora-api:sha-abc1234",
+        release: "prop-venturas-api:sha-abc1234",
         environment: "staging",
         tags: { service: "api", route: "/api/v1/payouts/:id" },
       });

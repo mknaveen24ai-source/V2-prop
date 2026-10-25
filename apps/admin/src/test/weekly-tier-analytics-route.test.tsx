@@ -19,7 +19,7 @@ const response = {
   items: tiers.map(([size, price]) => ({
     id: `tier-${size}`,
     modelCode: "PIPZORA_ONE_STEP",
-    modelName: "Pipzora One-Step",
+    modelName: "Prop Venturas One-Step",
     stepType: "ONE_STEP",
     status: "ACTIVE",
     accountSize: `${size}.00000000`,

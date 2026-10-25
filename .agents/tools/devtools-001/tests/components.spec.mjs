@@ -6,7 +6,7 @@ test("existing Radix dialog supports keyboard open, escape, and focus return", a
   const errors = [];
   page.on("pageerror", (e) => errors.push(e.message));
   const response = await page.goto(
-    "/iframe.html?id=pipzora-existing--existing-dialog&viewMode=story",
+    "/iframe.html?id=prop-venturas-existing--existing-dialog&viewMode=story",
   );
   expect(response.status()).toBe(200);
   const trigger = page.getByRole("button", { name: "Open synthetic dialog" });
@@ -23,7 +23,7 @@ test("existing Radix dialog supports keyboard open, escape, and focus return", a
   expect(errors).toEqual([]);
 });
 test("synthetic Query loading, error and refresh", async ({ page }) => {
-  await page.goto("/iframe.html?id=pipzora-synthetic--read-summary&viewMode=story");
+  await page.goto("/iframe.html?id=prop-venturas-synthetic--read-summary&viewMode=story");
   await expect(page.getByRole("status")).toHaveText("Loading");
   await expect(page.getByRole("status")).toHaveText("Synthetic read-only summary");
   await page.getByRole("button", { name: "Refresh" }).click();
@@ -32,13 +32,13 @@ test("synthetic Query loading, error and refresh", async ({ page }) => {
   await expect(page.getByRole("status")).toHaveText("Error: synthetic unavailable");
 });
 test("synthetic Admin table preserves stable row identity", async ({ page }) => {
-  await page.goto("/iframe.html?id=pipzora-synthetic--admin-table&viewMode=story");
+  await page.goto("/iframe.html?id=prop-venturas-synthetic--admin-table&viewMode=story");
   const table = page.getByRole("table", { name: "Synthetic Admin table" });
   await expect(table.getByRole("row")).toHaveCount(6);
   await expect(table.getByText("synthetic-4", { exact: true })).toBeVisible();
 });
 test("virtual fixture bounds DOM and reaches the final synthetic row", async ({ page }) => {
-  await page.goto("/iframe.html?id=pipzora-synthetic--virtual-history&viewMode=story");
+  await page.goto("/iframe.html?id=prop-venturas-synthetic--virtual-history&viewMode=story");
   await expect(page.getByText("Synthetic trade 0", { exact: true })).toBeVisible();
   expect(await page.getByRole("listitem").count()).toBeLessThan(40);
   const region = page.getByRole("region", { name: "Scrollable synthetic history" });
@@ -49,7 +49,7 @@ test("virtual fixture bounds DOM and reaches the final synthetic row", async ({ 
 });
 
 test("existing styled dialog meets automated WCAG contrast", async ({ page }, info) => {
-  await page.goto("/iframe.html?id=pipzora-existing--existing-dialog&viewMode=story");
+  await page.goto("/iframe.html?id=prop-venturas-existing--existing-dialog&viewMode=story");
   await page.getByRole("button", { name: "Open synthetic dialog" }).click();
   await expect(page.getByRole("dialog")).toHaveCSS("position", "fixed");
   const axe = await new AxeBuilder({ page })

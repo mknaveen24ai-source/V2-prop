@@ -13,10 +13,10 @@ if (!Number.isInteger(httpsPort) || httpsPort < 1024) throw new Error("Invalid h
 const key = () => randomBytes(32).toString("base64");
 const hex = () => randomBytes(32).toString("hex");
 const hosts = {
-  trader: "trader.pipzora.localhost",
-  admin: "admin.pipzora.localhost",
-  support: "support.pipzora.localhost",
-  marketing: "pipzora.localhost",
+  trader: "trader.propventuras.localhost",
+  admin: "admin.propventuras.localhost",
+  support: "support.propventuras.localhost",
+  marketing: "propventuras.localhost",
 };
 const origin = (host) => `https://${host}:${httpsPort}`;
 const postgresPassword = hex();
@@ -39,7 +39,7 @@ const rehearsal = {
   SUPPORT_JWT_SECRET: key(),
   ADMIN_TOTP_ENCRYPTION_KEY: key(),
   INTERNAL_SERVICE_AUTH_SECRET: key(),
-  AUTH_EMAIL_FROM: "security@pipzora.localhost",
+  AUTH_EMAIL_FROM: "security@propventuras.localhost",
   // Never called during the rehearsal: no account email is queued on an empty database.
   RESEND_API_KEY: `re_rehearsal_${hex()}`,
   AUTH_EMAIL_ENCRYPTION_KEY_BASE64: key(),

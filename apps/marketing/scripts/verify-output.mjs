@@ -79,8 +79,8 @@ export async function verifyOutput(directory, paths, origin) {
       throw new Error(`Duplicate canonical for ${path}`);
     for (const key of ["og:image", "twitter:image"])
       if (
-        !html.includes(`content="${origin}/images/og-pipzora.png"`) ||
-        !html.includes(`${key}" content="${origin}/images/og-pipzora.png"`)
+        !html.includes(`content="${origin}/images/og-prop-venturas.png"`) ||
+        !html.includes(`${key}" content="${origin}/images/og-prop-venturas.png"`)
       )
         throw new Error(`Wrong sharing asset for ${path}`);
     const structuredData = [
@@ -94,7 +94,7 @@ export async function verifyOutput(directory, paths, origin) {
     if (
       website["@context"] !== "https://schema.org" ||
       website["@type"] !== "WebSite" ||
-      website.name !== "PIPZORA" ||
+      website.name !== "Prop Venturas" ||
       website.url !== origin ||
       Object.keys(website).length !== 4
     )
@@ -113,7 +113,7 @@ export async function verifyOutput(directory, paths, origin) {
   if (/rel="canonical"|website-structured-data/.test(notFound))
     throw new Error("404 must not advertise a canonical page or WebSite structured data");
   for (const [file, width, height] of [
-    ["images/og-pipzora.png", 1200, 630],
+    ["images/og-prop-venturas.png", 1200, 630],
     ["apple-touch-icon.png", 180, 180],
   ]) {
     const png = await readFile(resolve(directory, file));

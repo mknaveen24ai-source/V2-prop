@@ -13,6 +13,7 @@ interface ThemeContextValue {
 interface ThemeProviderProps {
   readonly children: React.ReactNode;
   readonly storageKey?: string;
+  readonly legacyStorageKey?: string;
 }
 
 const ThemeContext = React.createContext<ThemeContextValue | undefined>(undefined);
@@ -21,10 +22,21 @@ export function isTheme(value: string | null): value is Theme {
   return value === "dark" || value === "light";
 }
 
-function readStoredTheme(storageKey: string): Theme {
+function readStoredTheme(storageKey: string, legacyStorageKey?: string): Theme {
   try {
     const storedTheme = window.localStorage.getItem(storageKey);
-    return isTheme(storedTheme) ? storedTheme : "dark";
+    if (isTheme(storedTheme)) return storedTheme;
+    const legacyTheme = legacyStorageKey ? window.localStorage.getItem(legacyStorageKey) : null;
+    if (legacyStorageKey && isTheme(legacyTheme)) {
+      try {
+        window.localStorage.setItem(storageKey, legacyTheme);
+        window.localStorage.removeItem(legacyStorageKey);
+      } catch {
+        // Keep the existing preference even when migration storage is unavailable.
+      }
+      return legacyTheme;
+    }
+    return "dark";
   } catch {
     return "dark";
   }
@@ -52,8 +64,14 @@ function applyTheme(theme: Theme, suppressTransitions: boolean): void {
   }
 }
 
-export function ThemeProvider({ children, storageKey = THEME_STORAGE_KEY }: ThemeProviderProps) {
-  const [theme, setThemeState] = React.useState<Theme>(() => readStoredTheme(storageKey));
+export function ThemeProvider({
+  children,
+  storageKey = THEME_STORAGE_KEY,
+  legacyStorageKey,
+}: ThemeProviderProps) {
+  const [theme, setThemeState] = React.useState<Theme>(() =>
+    readStoredTheme(storageKey, legacyStorageKey),
+  );
 
   React.useLayoutEffect(() => {
     applyTheme(theme, false);

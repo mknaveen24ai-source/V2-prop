@@ -22,7 +22,7 @@ const invoiceInput = {
   orderId: "payment-1",
   publicCheckoutId: "checkout-1",
   publicPaymentId: "payment-1",
-  orderName: "Pipzora challenge",
+  orderName: "Prop Venturas challenge",
 };
 
 describe("PlisioClient", () => {

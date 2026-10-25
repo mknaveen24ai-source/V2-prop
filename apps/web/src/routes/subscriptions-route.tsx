@@ -124,7 +124,7 @@ function SubscriptionCoupon({
 }
 export function SubscriptionsRoute() {
   useDocumentMeta(
-    "Weekly Subscriptions — PIPZORA",
+    "Weekly Subscriptions — Prop Venturas",
     "Review authoritative weekly subscription and payment information.",
   );
   const [data, setData] = useState<BillingDashboard | null>(null),

@@ -9,7 +9,7 @@ import { formatCurrencyForDisplay, formatPercentDecimal } from "../lib/decimal-d
 import { formatUtcBillingTime as utc } from "../lib/date-display";
 export function AffiliateRoute() {
   useDocumentMeta(
-    "Affiliates — PIPZORA",
+    "Affiliates — Prop Venturas",
     "Review authoritative weekly subscription and payment information.",
   );
   const [data, setData] = useState<AffiliateDashboard | null>(null),

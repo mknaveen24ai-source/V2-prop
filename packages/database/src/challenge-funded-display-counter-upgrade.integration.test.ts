@@ -31,7 +31,7 @@ describe("CHALLENGE_1S/2S/3S and FUNDED display counter forward migration", () =
   const products = new Map<ChallengeType, string>();
 
   beforeAll(async () => {
-    temporary = await mkdtemp(join(tmpdir(), "pipzora-challenge-counter-"));
+    temporary = await mkdtemp(join(tmpdir(), "prop-venturas-challenge-counter-"));
     historical = join(temporary, "migrations");
     await mkdir(join(historical, "meta"), { recursive: true });
     const journal = JSON.parse(await readFile(join(folder, "meta/_journal.json"), "utf8")) as {

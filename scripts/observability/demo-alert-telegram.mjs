@@ -32,7 +32,7 @@ const TOKEN = `123456789:${"d".repeat(35)}`;
 const CHAT = "987654321";
 const docker = (...args) => spawnSync("docker", args, { encoding: "utf8" });
 const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
-const config = mkdtempSync(join(tmpdir(), "pipzora-alert-demo-"));
+const config = mkdtempSync(join(tmpdir(), "prop-venturas-alert-demo-"));
 
 const MOCK = `
 const http = require("node:http");

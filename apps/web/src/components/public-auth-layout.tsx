@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 import { CheckIcon, LockKeyholeIcon, ShieldCheckIcon } from "lucide-react";
 import { Badge } from "@propfirm/ui/components/badge";
-import { PipzoraBrand } from "@propfirm/ui/brand";
+import { PropVenturasBrand } from "@propfirm/ui/brand";
 import { PublicHeader } from "./public-header";
 
 interface PublicAuthLayoutProps {
@@ -52,7 +52,7 @@ export function PublicAuthLayout({ children, description, footer, title }: Publi
           className="auth-context relative hidden overflow-hidden border-l border-border lg:flex lg:items-center lg:px-12 lg:py-16 xl:px-20"
         >
           <div className="relative z-10 mx-auto flex w-full max-w-[38rem] flex-col gap-12">
-            <PipzoraBrand decorative size="lg" variant="lockup" />
+            <PropVenturasBrand decorative size="lg" variant="lockup" />
 
             <div className="flex items-center gap-3 text-foreground-secondary">
               <span className="inline-flex size-10 items-center justify-center rounded-md border border-border-strong bg-surface text-metallic">

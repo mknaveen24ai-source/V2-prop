@@ -345,7 +345,7 @@ describe("Analytics route", () => {
     expect(screen.getByRole("link", { name: "Trading", hidden: true })).not.toHaveAttribute(
       "aria-current",
     );
-    expect(document.title).toBe("Analytics — PIPZORA");
+    expect(document.title).toBe("Analytics — Prop Venturas");
   }, 10_000);
   it("exposes the active Analytics entry in mobile navigation and restores keyboard focus", async () => {
     installFetch();

@@ -1,11 +1,11 @@
 ---
 name: graphify
-description: Discover PIPZORA code symbols, source locations and cross-module relationships using the current worktree's local Graphify graph; verify findings in implementation and tests.
+description: Discover Prop Venturas code symbols, source locations and cross-module relationships using the current worktree's local Graphify graph; verify findings in implementation and tests.
 ---
 
-# PIPZORA Graphify discovery
+# Prop Venturas Graphify discovery
 
-Read the [project Graphify policy](../../../AGENTS.md) and preserve the existing PIPZORA standards and task authorization. Use the installed `graphify` executable (this machine: `/home/prime24/.local/bin/graphify`, isolated Python environment).
+Read the [project Graphify policy](../../../AGENTS.md) and preserve the existing Prop Venturas standards and task authorization. Use the installed `graphify` executable (this machine: `/home/prime24/.local/bin/graphify`, isolated Python environment).
 
 Before discovery, establish task scope and complexity, then check the graph's repository/worktree, HEAD and source freshness. `graphify-out/PIPZORA_PROVENANCE.json` records the initial build identity; compare its root and HEAD with `pwd -P` and `git rev-parse HEAD`, inspect source changes, and run the provenance check below for content freshness. The initial provenance is historical after a refresh; update it when rebuilding. A graph belonging to another checkout or stale source cannot establish current behavior.
 

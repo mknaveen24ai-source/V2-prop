@@ -1,7 +1,7 @@
 import { useState, useSyncExternalStore } from "react";
 import { NavLink, Link } from "react-router-dom";
 import { MenuIcon } from "lucide-react";
-import { PipzoraBrand } from "@propfirm/ui/brand";
+import { PropVenturasBrand } from "@propfirm/ui/brand";
 import { Button } from "@propfirm/ui/components/button";
 import {
   Sheet,
@@ -39,8 +39,8 @@ export function MarketingHeader() {
   return (
     <header className="site-header">
       <div className="container header-row">
-        <Link to="/" aria-label="PIPZORA home" className="brand-link">
-          <PipzoraBrand variant="wordmark" size="md" />
+        <Link to="/" aria-label="Prop Venturas home" className="brand-link">
+          <PropVenturasBrand variant="wordmark" size="md" />
         </Link>
         <nav className="desktop-nav" aria-label="Primary navigation">
           {primaryPages.map((page) => (
@@ -77,7 +77,7 @@ export function MarketingHeader() {
               }}
             >
               <SheetHeader>
-                <SheetTitle>Explore PIPZORA</SheetTitle>
+                <SheetTitle>Explore Prop Venturas</SheetTitle>
                 <SheetDescription>Simulated trading, with clarity.</SheetDescription>
               </SheetHeader>
               <nav className="mobile-nav" aria-label="Mobile navigation">

@@ -1,10 +1,10 @@
 rules:
-  - id: pipzora-no-eval
+  - id: prop-venturas-no-eval
     languages: [typescript, javascript]
     severity: ERROR
     message: Dynamic evaluation requires security review; remove eval and parse validated data.
     pattern: eval(...)
-  - id: pipzora-no-secret-console
+  - id: prop-venturas-no-secret-console
     languages: [typescript, javascript]
     severity: WARNING
     message: Potential sensitive logging; remove credential values from logs.
@@ -13,7 +13,7 @@ rules:
       - metavariable-regex:
           metavariable: $VALUE
           regex: (?i).*(password|accessToken|refreshToken|privateKey).*
-  - id: pipzora-sql-interpolation-review
+  - id: prop-venturas-sql-interpolation-review
     languages: [typescript, javascript]
     severity: WARNING
     message: Review interpolated SQL for parameterization and authorization.

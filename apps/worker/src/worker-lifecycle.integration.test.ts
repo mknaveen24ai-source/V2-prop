@@ -183,7 +183,7 @@ describe("Worker process lifecycle against PostgreSQL", () => {
     expect(stale.status).toBe(503);
     expect(await stale.json()).toMatchObject({ reason: "HEARTBEAT_STALE" });
     const metrics = await fetch(`http://127.0.0.1:${worker.healthPort}/metrics`);
-    expect(await metrics.text()).toContain('pipzora_db_pool_max_connections{pool="health"');
+    expect(await metrics.text()).toContain('prop_venturas_db_pool_max_connections{pool="health"');
     child!.kill("SIGTERM");
     await expect(worker.exited).resolves.toBe(0);
   }, 120_000);

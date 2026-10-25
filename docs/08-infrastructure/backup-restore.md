@@ -54,7 +54,7 @@ Use a dedicated database role for `BACKUP_DATABASE_URL`: `SELECT` on every table
 
 Backups contain financial records and identity data; they are encrypted with [age](https://age-encryption.org) to **public** recipient keys. The server holds only public keys (`BACKUP_AGE_RECIPIENTS`), so a compromised server cannot read old backups and cannot be tricked into restoring them.
 
-1. Generate the key pair **offline**, on a machine that is not the server: `age-keygen -o pipzora-backup.key` (also available as `docker run --rm --entrypoint age-keygen pipzora/backup:local`). The file holds the private identity; the printed `age1…` line is the public key.
+1. Generate the key pair **offline**, on a machine that is not the server: `age-keygen -o pipzora-backup.key` (also available as `docker run --rm --entrypoint age-keygen prop-venturas/backup:local`). The file holds the private identity; the printed `age1…` line is the public key.
 2. Put the public key in `BACKUP_AGE_RECIPIENTS`. List **two** recipients (primary custodian and second custodian, or current and next key) so no single lost key loses the backups.
 3. **Escrow:** two named custodians each keep the identity file in (a) a password manager entry and (b) a sealed paper copy in a different physical location. The identity is never on the VPS, in the repository, in CI or in chat. Record who the custodians are and where the paper copies are in the company's access register (not in this repository).
 4. **Test decrypt quarterly:** each quarter a custodian downloads the newest set from the remote and runs the restore procedure below into a disposable database. A key that has not been exercised is not a recovery plan. Record the date and result.
@@ -66,7 +66,7 @@ Backups contain financial records and identity data; they are encrypted with [ag
 `scripts/backup/restore.sh` restores one set into a **disposable, empty** database and proves it:
 
 ```bash
-# On a machine with age, postgresql-client 17, jq, tar (or: docker run … pipzora/backup:local):
+# On a machine with age, postgresql-client 17, jq, tar (or: docker run … prop-venturas/backup:local):
 rclone copy backup:<bucket>/<path>/<id> ./restore-set          # or take it from the backup volume
 scripts/backup/restore.sh \
   --backup-dir ./restore-set \
@@ -112,7 +112,7 @@ PITR meets the 5-minute RPO; it is provider-specific in its console steps but id
 | Task                       | How                                                                                                       |
 | -------------------------- | --------------------------------------------------------------------------------------------------------- |
 | See the last result        | `docker compose -f docker-compose.prod.yml logs backup` (`backup.completed` / `backup.failed`)           |
-| Run a backup now           | `docker compose -f docker-compose.prod.yml exec backup /opt/pipzora/backup/backup.sh`                     |
+| Run a backup now           | `docker compose -f docker-compose.prod.yml exec backup /opt/prop-venturas/backup/backup.sh`                     |
 | List sets                  | `docker compose -f docker-compose.prod.yml exec backup ls /backups`; `rclone lsf --dirs-only <remote>`    |
 | Alert                      | `DATABASE_BACKUP` heartbeat older than 26 h (see monitoring), or the `backup` container unhealthy         |
 | Prove restorability        | quarterly decrypt test, and after any change to these scripts, the restore drill (below)                  |

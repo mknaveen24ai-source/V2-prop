@@ -9,7 +9,7 @@ import type { RawEnvironment } from "./raw-environment.js";
 // S-01 / S-12: API, Engine and Worker refuse committed, missing, short or low-entropy
 // secrets in every APP_ENV except local and test.
 const fixtureKey = (label: string): string =>
-  createHash("sha256").update(`pipzora-deployment-fixture:${label}`).digest("base64");
+  createHash("sha256").update(`prop-venturas-deployment-fixture:${label}`).digest("base64");
 
 const DEPLOYED_ENVIRONMENT = {
   NODE_ENV: "production",

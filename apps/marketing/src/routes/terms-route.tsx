@@ -32,7 +32,7 @@ export function TermsRoute() {
             Purpose and availability
           </h2>
           <p>
-            This website introduces PIPZORA, a simulated trading platform in development. It
+            This website introduces Prop Venturas, a simulated trading platform in development. It
             provides no trader login, evaluation purchase, checkout or live brokerage service.
             Product descriptions and roadmap items are informational and do not promise a release
             date.
@@ -81,7 +81,7 @@ export function TermsRoute() {
           </h2>
           <p>
             Please use this information responsibly and avoid attempts to disrupt the website or
-            misrepresent PIPZORA. The site contains no personalized investment advice.
+            misrepresent Prop Venturas. The site contains no personalized investment advice.
           </p>
         </section>
         <section>

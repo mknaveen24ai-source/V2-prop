@@ -15,7 +15,7 @@ import { formatCurrencyForDisplay } from "../lib/decimal-display";
 import { formatUtcBillingTime as utc } from "../lib/date-display";
 export function BillingPaymentRoute() {
   useDocumentMeta(
-    "Subscription Payment — PIPZORA",
+    "Subscription Payment — Prop Venturas",
     "Review authoritative weekly subscription and payment information.",
   );
   const { paymentId } = useParams(),

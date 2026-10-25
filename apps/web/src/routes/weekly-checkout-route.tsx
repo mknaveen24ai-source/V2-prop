@@ -20,7 +20,7 @@ import {
 import { formatCurrencyForDisplay } from "../lib/decimal-display";
 export function WeeklyCheckoutRoute() {
   useDocumentMeta(
-    "Weekly Checkout — PIPZORA",
+    "Weekly Checkout — Prop Venturas",
     "Start a weekly One-Step evaluation during the UTC payment window.",
   );
   const { productId } = useParams(),
@@ -241,7 +241,7 @@ export function WeeklyCheckoutRoute() {
                   maxLength={100}
                 />
                 <p>
-                  Codes and product eligibility are validated by PIPZORA before creating an
+                  Codes and product eligibility are validated by Prop Venturas before creating an
                   obligation. Funded recovery uses the exact flat 3× weekly unlocking fee shown in
                   subscriptions.
                 </p>

@@ -189,7 +189,7 @@ describe("Phase 2 database capital evidence", () => {
   );
 
   it("upgrades populated 0039 history through 0044 without changing financial snapshots or immutable daily evidence", async () => {
-    const folder = await mkdtemp(join(tmpdir(), "pipzora-phase2-pre40-"));
+    const folder = await mkdtemp(join(tmpdir(), "prop-venturas-phase2-pre40-"));
     let legacy: IsolatedTestDatabase | undefined;
     try {
       await mkdir(join(folder, "meta"));

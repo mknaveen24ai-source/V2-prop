@@ -1,3 +1,4 @@
+import { challengeModelDisplayName } from "@propfirm/shared/challenge-products";
 import * as React from "react";
 import {
   ArrowLeftIcon,
@@ -78,7 +79,7 @@ function ProductCard({ product }: { readonly product: ChallengeProduct }) {
       <CardHeader>
         <div className="min-w-0">
           <CardTitle asChild>
-            <h2>{product.modelName}</h2>
+            <h2>{challengeModelDisplayName(product.modelName)}</h2>
           </CardTitle>
           <CardDescription>Product version {product.productVersion}</CardDescription>
         </div>
@@ -239,7 +240,7 @@ function ChallengeCatalog() {
       </div>
       <PageHeader
         title="Choose your challenge"
-        description="Compare the live evaluation rules returned by PIPZORA, then continue with one exact product configuration."
+        description="Compare the live evaluation rules returned by Prop Venturas, then continue with one exact product configuration."
         aside={
           <div className="flex flex-wrap items-center justify-end gap-2">
             <Badge variant="outline">
@@ -269,7 +270,7 @@ function ChallengeCatalog() {
           <AlertDescription className="flex flex-col items-start gap-3 sm:flex-row sm:items-center sm:justify-between">
             <span>
               {state.network
-                ? "PIPZORA could not reach the product service."
+                ? "Prop Venturas could not reach the product service."
                 : "The product service did not return an available catalog."}{" "}
               No challenge values were substituted.
             </span>
@@ -307,7 +308,7 @@ function ChallengeCatalog() {
             <div>
               <p className="text-sm font-semibold">Account size</p>
               <p className="text-caption text-muted-foreground">
-                Switch between the sizes currently returned by PIPZORA.
+                Switch between the sizes currently returned by Prop Venturas.
               </p>
             </div>
             <div className="flex flex-wrap gap-2" role="group" aria-label="Account size">
@@ -356,8 +357,8 @@ function ChallengeCatalog() {
 
 export function ChallengeCatalogRoute() {
   useDocumentMeta(
-    "Challenge Catalog — PIPZORA",
-    "Select an authenticated PIPZORA challenge using current product rules and pricing.",
+    "Challenge Catalog — Prop Venturas",
+    "Select an authenticated Prop Venturas challenge using current product rules and pricing.",
   );
   return (
     <CommerceShell sectionLabel="Challenge catalog">

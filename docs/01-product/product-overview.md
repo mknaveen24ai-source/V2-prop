@@ -1,6 +1,6 @@
 # Product overview
 
-PIPZORA sells evaluation access to simulated trading accounts. Account balances, order fills, positions, equity, and trading results belong to a simulation. Challenge purchase payments and approved payout records are distinct commercial workflows; a simulated account balance is not a customer deposit or withdrawable principal.
+Prop Venturas sells evaluation access to simulated trading accounts. Account balances, order fills, positions, equity, and trading results belong to a simulation. Challenge purchase payments and approved payout records are distinct commercial workflows; a simulated account balance is not a customer deposit or withdrawable principal.
 
 **Status:** evaluation, trading, account review, funded activation, payments, payouts, competitions, and support have source implementations. Public availability and backend production operation are **UNKNOWN** in this source review. The public marketing copy identifies the platform as pre-launch.
 

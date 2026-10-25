@@ -30,7 +30,7 @@ function requestBody(init: RequestInit): Record<string, unknown> {
   return JSON.parse(init.body) as Record<string, unknown>;
 }
 
-describe("PIPZORA admin operations", () => {
+describe("Prop Venturas admin operations", () => {
   it("removes retired model management and publication from Admin navigation", async () => {
     const { calls } = installFetch((url) => session(url) ?? ok({}));
     open("/bundles");

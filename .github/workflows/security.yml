@@ -80,14 +80,14 @@ jobs:
       - name: Build every image target
         run: |
           for target in api engine worker migrate edge backup; do
-            docker build --target "$target" --tag "pipzora/$target:ci" .
+            docker build --target "$target" --tag "prop-venturas/$target:ci" .
           done
       # Every HIGH/CRITICAL is reported; the job fails on any that has a fix available.
       - name: trivy image
         run: |
           redis=$(grep -o 'redis:[^ ]*@sha256:[0-9a-f]*' docker-compose.prod.yml)
-          images=(pipzora/api:ci pipzora/engine:ci pipzora/worker:ci pipzora/migrate:ci \
-            pipzora/edge:ci pipzora/backup:ci "$redis")
+          images=(prop-venturas/api:ci prop-venturas/engine:ci prop-venturas/worker:ci prop-venturas/migrate:ci \
+            prop-venturas/edge:ci prop-venturas/backup:ci "$redis")
           mkdir -p "$RUNNER_TEMP/trivy-cache"
           trivy=(docker run --rm -v /var/run/docker.sock:/var/run/docker.sock \
             -v "$RUNNER_TEMP/trivy-cache:/root/.cache" "$TRIVY_IMAGE" image --scanners vuln \

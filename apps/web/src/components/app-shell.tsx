@@ -225,15 +225,15 @@ export function AppShell({
 
   useLayoutEffect(() => {
     const root = document.documentElement;
-    const previousScope = root.dataset["pipzoraThemeScope"];
-    root.dataset["pipzoraThemeScope"] = "trader";
+    const previousScope = root.dataset["propVenturasThemeScope"];
+    root.dataset["propVenturasThemeScope"] = "trader";
 
     return () => {
-      if (root.dataset["pipzoraThemeScope"] !== "trader") return;
+      if (root.dataset["propVenturasThemeScope"] !== "trader") return;
       if (previousScope === undefined) {
-        delete root.dataset["pipzoraThemeScope"];
+        delete root.dataset["propVenturasThemeScope"];
       } else {
-        root.dataset["pipzoraThemeScope"] = previousScope;
+        root.dataset["propVenturasThemeScope"] = previousScope;
       }
     };
   }, []);

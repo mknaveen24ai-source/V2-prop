@@ -64,7 +64,7 @@ describe("static public contracts", () => {
       for (const width of [640, 960, 1280, 1600]) expect(files).toContain(`${name}-${width}.webp`);
     expect(files.filter((file) => file.endsWith(".webp"))).toHaveLength(20);
     expect(files).toHaveLength(21);
-    expect(files).toContain("og-pipzora.png");
+    expect(files).toContain("og-prop-venturas.png");
     expect(readFileSync(resolve(app, "public/favicon.svg"), "utf8")).toBe(
       readFileSync(resolve(root, "apps/web/public/favicon.svg"), "utf8"),
     );
@@ -72,7 +72,7 @@ describe("static public contracts", () => {
 
   it("ships valid brand exports and references both favicon formats and the touch icon", () => {
     for (const [file, width, height] of [
-      ["images/og-pipzora.png", 1200, 630],
+      ["images/og-prop-venturas.png", 1200, 630],
       ["apple-touch-icon.png", 180, 180],
     ] as const) {
       const png = readFileSync(resolve(app, "public", file));

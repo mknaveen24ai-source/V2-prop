@@ -51,7 +51,7 @@ const child = spawn(process.execPath, ["--import", "tsx", "apps/worker/src/main.
     WORKER_HEALTH_PORT: "14299",
     AUTH_EMAIL_PROVIDER: "disabled",
     SENTRY_DSN: dsn,
-    SENTRY_RELEASE: "pipzora-worker:demo-sha-abc1234",
+    SENTRY_RELEASE: "prop-venturas-worker:demo-sha-abc1234",
   },
   stdio: ["ignore", "pipe", "pipe"],
 });
@@ -83,7 +83,7 @@ const verdict = {
   exitedOne: code === 1,
   oneEventReceived: received.length === 1,
   releaseAndEnvironmentTagged:
-    event?.release === "pipzora-worker:demo-sha-abc1234" && event?.environment === "test",
+    event?.release === "prop-venturas-worker:demo-sha-abc1234" && event?.environment === "test",
   emailAbsentFromEvent: !text.includes(EMAIL),
   emailAbsentFromLog: !stderr.includes(EMAIL),
   redactionMarkerPresent: text.includes("[Filtered]"),

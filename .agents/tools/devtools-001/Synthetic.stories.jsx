@@ -118,7 +118,7 @@ function QueryFixture() {
     </QueryClientProvider>
   );
 }
-export default { title: "PIPZORA/Synthetic" };
+export default { title: "Prop Venturas/Synthetic" };
 export const AdminTable = { render: () => <TableFixture /> };
 export const VirtualHistory = { render: () => <VirtualFixture /> };
 export const ReadSummary = { render: () => <QueryFixture /> };

@@ -679,7 +679,7 @@ export class AdminGovernanceService {
       email: invitation.email_original,
       totpSecret: secret,
       otpAuthUri: generateURI({
-        issuer: "Pipzora Admin",
+        issuer: "Prop Venturas Admin",
         label: invitation.email_original,
         secret,
       }),

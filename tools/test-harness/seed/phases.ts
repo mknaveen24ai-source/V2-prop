@@ -4,7 +4,7 @@ import type pg from "pg";
 import { seedEmail, variantFor, type SeedConfig } from "./config.js";
 import { pool, postRaw, TraderSession } from "./http.js";
 
-export const SEED_EMAIL_PATTERN = "seed-%@seed.pipzora.test";
+export const SEED_EMAIL_PATTERN = "seed-%@seed.propventuras.test";
 const SEED_ADMIN_ID = "00000000-0000-4000-8000-5eed00000001";
 // P-01 / D-23: seeded payout history needs distinct reviewing, approving and paying admins.
 const SEED_PAYOUT_ADMINS = {
@@ -164,7 +164,7 @@ async function settle(
     "/api/v1/webhooks/payments/plisio?json=true",
     JSON.stringify({ ...unsigned, verify_hash }),
     {
-      "user-agent": `pipzora-seed/${tag}`,
+      "user-agent": `prop-venturas-seed/${tag}`,
     },
   );
   if (status !== 200) throw new Error(`settle ${paymentId} → ${status}`);
@@ -351,7 +351,7 @@ export async function seedPayouts(db: Db, config: SeedConfig): Promise<number> {
   if (funded.length === 0) return 0;
   for (const [index, id] of [...new Set(Object.values(SEED_PAYOUT_ADMINS))].entries()) {
     const email =
-      index === 0 ? "seed-admin@seed.pipzora.test" : `seed-admin-${index}@seed.pipzora.test`;
+      index === 0 ? "seed-admin@seed.propventuras.test" : `seed-admin-${index}@seed.propventuras.test`;
     await db.query(
       `INSERT INTO admin_identities(id,email_normalized,email_original,display_name,role,status,created_at,updated_at)
        VALUES($1,$2,$2,'Seed Admin','SUPER_ADMIN','ACTIVE',now(),now()) ON CONFLICT DO NOTHING`,
@@ -443,7 +443,7 @@ export async function seedCommerce(
 ): Promise<{ coupons: number; affiliates: number }> {
   await db.query(
     `INSERT INTO admin_identities(id,email_normalized,email_original,display_name,role,status,created_at,updated_at)
-     VALUES($1,'seed-admin@seed.pipzora.test','seed-admin@seed.pipzora.test','Seed Admin','SUPER_ADMIN','ACTIVE',now(),now())
+     VALUES($1,'seed-admin@seed.propventuras.test','seed-admin@seed.propventuras.test','Seed Admin','SUPER_ADMIN','ACTIVE',now(),now())
      ON CONFLICT DO NOTHING`,
     [SEED_ADMIN_ID],
   );

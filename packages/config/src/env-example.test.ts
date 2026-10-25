@@ -78,7 +78,7 @@ const OPERATOR_VALUES: Readonly<Record<string, string>> = {
   SUPPORT_APP_ORIGIN: "https://support.example.com",
   CORS_ALLOWED_ORIGINS:
     "https://app.example.com,https://admin.example.com,https://support.example.com",
-  DATABASE_URL: "postgresql://pipzora:fixture@db.example.com:5432/pipzora?sslmode=verify-full",
+  DATABASE_URL: "postgresql://propventuras:fixture@db.example.com:5432/propventuras?sslmode=verify-full",
   REDIS_PASSWORD: "fixture",
   AUTH_EMAIL_FROM: "security@example.com",
   RESEND_API_KEY: "re_fixture",

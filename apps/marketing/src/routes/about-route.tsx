@@ -3,7 +3,7 @@ import { PageIntro, Photo, DevelopmentStatus, TextLink } from "../components/edi
 export function AboutRoute() {
   return (
     <>
-      <PageIntro category="About PIPZORA" title="A clearer way to approach trading.">
+      <PageIntro category="About Prop Venturas" title="A clearer way to approach trading.">
         <p>
           We are building a simulated trading experience around understandable rules, visible
           progress and a disciplined approach to risk.
@@ -21,7 +21,8 @@ export function AboutRoute() {
             </h2>
             <p>
               A trading evaluation should give you a clear objective and the context to review your
-              decisions. PIPZORA brings that thinking to its platform, rules and analytical tools.
+              decisions. Prop Venturas brings that thinking to its platform, rules and analytical
+              tools.
             </p>
             <p>
               Trading takes place in a simulated environment. Virtual balances and hypothetical

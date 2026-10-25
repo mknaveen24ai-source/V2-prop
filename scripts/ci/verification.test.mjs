@@ -206,7 +206,7 @@ const mutations = {
 test("full fixture inventory succeeds; invalid or incomplete artifacts fail closed", (context) => {
   context.mock.method(console, "log", () => {});
   for (const [name, mutation] of [["success", null], ...Object.entries(mutations)]) {
-    const directory = mkdtempSync(resolve(tmpdir(), "pipzora-ci-verifier-"));
+    const directory = mkdtempSync(resolve(tmpdir(), "prop-venturas-ci-verifier-"));
     try {
       fixture(directory);
       if (mutation === null) {
@@ -232,7 +232,7 @@ test("full fixture inventory succeeds; invalid or incomplete artifacts fail clos
           if (previousSummaryPath === undefined) delete process.env.GITHUB_STEP_SUMMARY;
           else process.env.GITHUB_STEP_SUMMARY = previousSummaryPath;
         }
-        assert.equal(summary.units, 2713);
+        assert.equal(summary.units, 2719);
         assert.equal(summary.integration, 1367);
         assert.equal(Object.keys(summary.shards).length, 24);
       } else {
@@ -322,7 +322,7 @@ test("complete application discovery rejects omitted and cross-suite duplicate f
 });
 
 test("same-run build artifacts require API, Engine, Worker and database outputs", () => {
-  const directory = mkdtempSync(resolve(tmpdir(), "pipzora-ci-build-fixture-"));
+  const directory = mkdtempSync(resolve(tmpdir(), "prop-venturas-ci-build-fixture-"));
   try {
     mkdirSync(resolve(directory, "scripts/ci"), { recursive: true });
     for (const file of ["build-artifact.mjs", "tests.mjs"])

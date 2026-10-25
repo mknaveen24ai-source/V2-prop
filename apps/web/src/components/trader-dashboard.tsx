@@ -177,7 +177,7 @@ function ErrorCard({
           {unauthorized
             ? "Your authenticated session could not access this dashboard data."
             : error.status === 0
-              ? "PIPZORA could not reach the dashboard service."
+              ? "Prop Venturas could not reach the dashboard service."
               : "This dashboard data is temporarily unavailable."}
         </CardDescription>
       </CardHeader>

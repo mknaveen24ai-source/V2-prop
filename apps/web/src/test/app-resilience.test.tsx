@@ -24,7 +24,7 @@ describe("application resilience", () => {
   });
 
   it("replaces stale metadata on the not-found route", () => {
-    document.title = "Previous page — PIPZORA";
+    document.title = "Previous page — Prop Venturas";
     const description = document.createElement("meta");
     description.name = "description";
     description.content = "Previous page description.";
@@ -36,7 +36,7 @@ describe("application resilience", () => {
       </MemoryRouter>,
     );
 
-    expect(document.title).toBe("Page Not Found — PIPZORA");
+    expect(document.title).toBe("Page Not Found — Prop Venturas");
     expect(description.content).toBe("The requested page could not be found.");
 
     view.unmount();

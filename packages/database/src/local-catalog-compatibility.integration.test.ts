@@ -133,7 +133,9 @@ describe("historical-retention-v1 real PostgreSQL lineage", () => {
       expect(await protectedHistoricalEvidence(database)).toEqual(before);
       expect(await retiredCatalogEvidence(database)).toEqual(retiredBefore);
       expect(await history(database)).toEqual(originalHistory);
-      const evidenceFolder = process.env["PIPZORA_LOCAL_CATALOG_EVIDENCE_DIR"];
+      const evidenceFolder =
+        process.env["PROP_VENTURAS_LOCAL_CATALOG_EVIDENCE_DIR"] ??
+        process.env["PIPZORA_LOCAL_CATALOG_EVIDENCE_DIR"];
       if (evidenceFolder) {
         await mkdir(evidenceFolder, { recursive: true });
         await writeFile(

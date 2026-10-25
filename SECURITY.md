@@ -1,6 +1,6 @@
 # Security Policy
 
-PIPZORA is a proprietary prop-firm platform that holds real money, identity documents and payout destinations. This file states the security model reviewers and reporters should assume. Detailed controls live in [docs/09-security/](docs/09-security/) and [docs/04-backend/](docs/04-backend/); operational procedures live in [RUNBOOK.md](RUNBOOK.md).
+Prop Venturas is a proprietary prop-firm platform that holds real money, identity documents and payout destinations. This file states the security model reviewers and reporters should assume. Detailed controls live in [docs/09-security/](docs/09-security/) and [docs/04-backend/](docs/04-backend/); operational procedures live in [RUNBOOK.md](RUNBOOK.md).
 
 ## Reporting a vulnerability
 

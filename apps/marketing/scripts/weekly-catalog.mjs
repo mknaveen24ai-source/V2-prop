@@ -3,7 +3,7 @@ const source = new URL("../../../packages/shared/src/challenge-products/index.ts
 const artifact = new URL("../src/data/weekly-products.json", import.meta.url);
 export async function verifyWeeklyCatalogue(write = false) {
   const text = await readFile(source, "utf8");
-  const match = /export const PIPZORA_PRICES = (\{[\s\S]*?\}) as const;/.exec(text);
+  const match = /export const PROP_VENTURAS_PRICES = (\{[\s\S]*?\}) as const;/.exec(text);
   if (!match) throw new Error("Shared weekly product constant could not be read");
   const prices = JSON.parse(match[1].replace(/,\s*}/g, "}"));
   const tiers = Object.entries(prices).map(([size, fee]) => {

@@ -27,7 +27,7 @@
 }
 
 /* Authenticated trader palette. The document scope also reaches Radix portals and charts. */
-html[data-theme="dark"][data-pipzora-theme-scope="trader"] {
+html[data-theme="dark"][data-prop-venturas-theme-scope="trader"] {
   --background: var(--trader-dark-canvas);
   --background-secondary: var(--trader-dark-shell);
   --surface: var(--trader-dark-panel);
@@ -56,11 +56,11 @@ html[data-theme="dark"][data-pipzora-theme-scope="trader"] {
   --mint: var(--trader-accent-soft);
 }
 
-html[data-theme="dark"][data-pipzora-theme-scope="trader"] [data-slot="sheet-content"] {
+html[data-theme="dark"][data-prop-venturas-theme-scope="trader"] [data-slot="sheet-content"] {
   background: var(--surface-elevated);
 }
 
-html[data-theme="dark"][data-pipzora-theme-scope="trader"]
+html[data-theme="dark"][data-prop-venturas-theme-scope="trader"]
   [data-slot="button"][data-variant="default"]:active:not(:disabled) {
   background: var(--trader-accent-deep);
   color: var(--trader-text-primary);

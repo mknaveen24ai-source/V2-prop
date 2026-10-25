@@ -46,7 +46,7 @@ describe("Challenge product authority", () => {
     ["50000.00000000", "29.00000000"],
     ["100000.00000000", "49.00000000"],
     ["200000.00000000", "99.00000000"],
-  ])("accepts Pipzora %s at %s", (accountSize, basePrice) => {
+  ])("accepts Prop Venturas %s at %s", (accountSize, basePrice) => {
     expect(
       buildProductSnapshot(
         {

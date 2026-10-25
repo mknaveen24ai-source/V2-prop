@@ -55,8 +55,8 @@ function timestamp(value: string | null): string {
 
 export function FundedRoute() {
   useDocumentMeta(
-    "Universal Funded — PIPZORA",
-    "Review PIPZORA Universal Funded account risk, inactivity, and payout authority.",
+    "Universal Funded — Prop Venturas",
+    "Review Prop Venturas Universal Funded account risk, inactivity, and payout authority.",
   );
   const [version, reload] = React.useReducer((value: number) => value + 1, 0);
   const [state, setState] = React.useState<State>({ status: "loading" });

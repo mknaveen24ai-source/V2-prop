@@ -30,7 +30,7 @@ apps/*/storybook-static
 .idea
 docs
 plans
-pipzora-fix-prompts
+prop-venturas-fix-prompts
 *.md
 *.docx
 PIPZORA-*.json

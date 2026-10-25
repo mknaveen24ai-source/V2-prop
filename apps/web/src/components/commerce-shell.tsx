@@ -68,7 +68,7 @@ function CommerceShellError({ error, onRetry }: { error: ApiClientError; onRetry
           </CardTitle>
           <CardDescription>
             {error.status === 0
-              ? "PIPZORA could not reach the authenticated workspace."
+              ? "Prop Venturas could not reach the authenticated workspace."
               : "The authenticated workspace is temporarily unavailable."}
           </CardDescription>
         </CardHeader>

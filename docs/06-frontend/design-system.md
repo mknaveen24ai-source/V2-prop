@@ -1,12 +1,12 @@
 # Shared design system
 
-**Status:** shared `@propfirm/ui` primitives, Tailwind 4.3.3 tokens, theme provider and PIPZORA brand components exist. This source review is not a current accessibility certification.
+**Status:** shared `@propfirm/ui` primitives, Tailwind 4.3.3 tokens, theme provider and Prop Venturas brand components exist. This source review is not a current accessibility certification.
 
 ## Tokens, components and brand
 
 [Global styles](../../packages/ui/src/styles/globals.css) define semantic surfaces, text, borders, interactive and status colors with light/dark variables. [Components](../../packages/ui/src/components/) include buttons, fields, dialogs, menus/forms and feedback primitives; use their exported APIs before creating parallel components.
 
-[Brand source](../../packages/ui/src/brand/pipzora-brand.tsx) provides mark, wordmark and lockup variants. Brand green is distinct from functional success. Use token foreground/surface combinations for text rather than applying logo green indiscriminately to small text.
+[Brand source](../../packages/ui/src/brand/prop-venturas-brand.tsx) provides mark, wordmark and lockup variants. Brand green is distinct from functional success. Use token foreground/surface combinations for text rather than applying logo green indiscriminately to small text.
 
 [Theme provider](../../packages/ui/src/theme/theme-provider.tsx) manages application theme state. Marketing intentionally has a separate theme preference key. Do not couple one app's stored preference or CSS selector to another app without an explicit design change.
 

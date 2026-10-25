@@ -24,7 +24,7 @@ describe("USER display counter forward migration", () => {
   let database: IsolatedTestDatabase;
 
   beforeAll(async () => {
-    temporary = await mkdtemp(join(tmpdir(), "pipzora-user-counter-"));
+    temporary = await mkdtemp(join(tmpdir(), "prop-venturas-user-counter-"));
     historical = join(temporary, "migrations");
     await mkdir(join(historical, "meta"), { recursive: true });
     const journal = JSON.parse(await readFile(join(folder, "meta/_journal.json"), "utf8")) as {

@@ -1,3 +1,4 @@
+import { challengeModelDisplayName } from "@propfirm/shared/challenge-products";
 import { useEffect, useState } from "react";
 import {
   ArrowRightIcon,
@@ -298,7 +299,7 @@ function ChallengeProductCard({ product }: { readonly product: ChallengeProduct 
           <Badge variant={availability.variant}>{availability.label}</Badge>
         </div>
         <CardTitle asChild>
-          <h3>{product.modelName}</h3>
+          <h3>{challengeModelDisplayName(product.modelName)}</h3>
         </CardTitle>
       </CardHeader>
 
@@ -355,7 +356,7 @@ function ChallengeProductCard({ product }: { readonly product: ChallengeProduct 
           </div>
           <ol
             className="divide-y divide-border rounded-md border border-border"
-            aria-label={`${product.modelName} evaluation rules`}
+            aria-label={`${challengeModelDisplayName(product.modelName)} evaluation rules`}
           >
             {phaseRules.map(({ phase, dayRequirement }) => (
               <li key={phase.phase} className="p-2.5">
@@ -436,7 +437,7 @@ function ChallengeProductCard({ product }: { readonly product: ChallengeProduct 
           <Button asChild size="sm" className="min-h-11 sm:min-h-10">
             <Link
               to="/register"
-              aria-label={`Create trader account for ${product.modelName}, ${formatCurrencyForDisplay(product.accountSize, product.currency)}`}
+              aria-label={`Create trader account for ${challengeModelDisplayName(product.modelName)}, ${formatCurrencyForDisplay(product.accountSize, product.currency)}`}
             >
               Start this challenge
               <ArrowRightIcon data-icon="inline-end" aria-hidden="true" />
@@ -604,7 +605,7 @@ export function ChallengeProducts() {
               {filteredProducts.length} of {state.products.length} challenge options shown
             </p>
             <p className="text-caption text-muted-foreground">
-              Rules and availability are returned by PIPZORA.
+              Rules and availability are returned by Prop Venturas.
             </p>
           </div>
 

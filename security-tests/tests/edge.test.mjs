@@ -187,7 +187,7 @@ describe("[O-01] metrics are unreachable through the edge", () => {
     "/health",
   ];
   const exposesPrometheus = (response) =>
-    /# HELP |# TYPE |nodejs_eventloop_lag_seconds|pipzora_|process_cpu_/.test(response.text) ||
+    /# HELP |# TYPE |nodejs_eventloop_lag_seconds|prop_venturas_|process_cpu_/.test(response.text) ||
     /version=0\.0\.4|openmetrics/i.test(response.headers["content-type"] ?? "");
 
   it("the metrics listeners are live on loopback (so the checks below are not vacuous)", async () => {
@@ -197,7 +197,7 @@ describe("[O-01] metrics are unreachable through the edge", () => {
       expect(response.text, base).toContain("nodejs_eventloop_lag_seconds");
     }
     expect((await rawRequest(state.urls.apiMetrics, { path: "/metrics" })).text).toContain(
-      "pipzora_http_request_duration_seconds",
+      "prop_venturas_http_request_duration_seconds",
     );
   });
 

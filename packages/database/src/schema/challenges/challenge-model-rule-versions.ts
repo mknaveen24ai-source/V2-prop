@@ -11,7 +11,7 @@ import {
   uniqueIndex,
   uuid,
 } from "drizzle-orm/pg-core";
-type PipzoraSpecialRule = "NONE" | "PRECISION_SCORE" | "AXIS_IDEA_RISK";
+type PropVenturasSpecialRule = "NONE" | "PRECISION_SCORE" | "AXIS_IDEA_RISK";
 import { challengeModels } from "./challenge-models.js";
 
 export const CHALLENGE_RULE_VERSION_STATUSES = ["DRAFT", "ACTIVE", "SUPERSEDED"] as const;
@@ -40,7 +40,7 @@ export const challengeModelRuleVersions = pgTable(
     consistencyPercent: numeric("consistency_percent", { precision: 12, scale: 8, mode: "string" }),
     durationDays: integer("duration_days"),
     journeyMinimumTradingDays: integer("journey_minimum_trading_days").default(0).notNull(),
-    specialRuleType: text("special_rule_type").$type<PipzoraSpecialRule>().notNull(),
+    specialRuleType: text("special_rule_type").$type<PropVenturasSpecialRule>().notNull(),
     precisionRequiredScore: integer("precision_required_score"),
     precisionAveragePlannedRiskPercent: numeric("precision_average_planned_risk_percent", {
       precision: 12,

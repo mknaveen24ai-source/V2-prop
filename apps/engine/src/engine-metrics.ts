@@ -35,33 +35,33 @@ export function registerEngineMetrics(
   registerPoolMetrics(registry, { main: sources.poolStatistics });
   registerGauges(registry, [
     {
-      name: "pipzora_engine_ready",
+      name: "prop_venturas_engine_ready",
       help: "1 when the Engine is the authoritative command service with mandatory recovery complete.",
       collect: () => (sources.runtime.status().ready ? 1 : 0),
     },
     {
-      name: "pipzora_engine_phase",
+      name: "prop_venturas_engine_phase",
       help: "The Engine lifecycle phase: 1 on the current phase's series.",
       labelNames: ["phase"],
       collect: () => [{ value: 1, labels: { phase: sources.runtime.status().phase } }],
     },
     {
-      name: "pipzora_engine_reconciliation_issues",
+      name: "prop_venturas_engine_reconciliation_issues",
       help: "Accounts the Engine has quarantined with an unresolved reconciliation issue.",
       collect: () => sources.runtime.status().reconciliationIssues.length,
     },
     {
-      name: "pipzora_engine_owns_recovery_authority",
+      name: "prop_venturas_engine_owns_recovery_authority",
       help: "1 while this instance holds single-Engine ownership.",
       collect: () => (sources.runtime.ownsRecoveryAuthority ? 1 : 0),
     },
     {
-      name: "pipzora_engine_market_data_connected",
+      name: "prop_venturas_engine_market_data_connected",
       help: "1 while the market-data provider is connected.",
       collect: () => (sources.marketData.status().provider.connectionState === "CONNECTED" ? 1 : 0),
     },
     {
-      name: "pipzora_engine_realtime_connections",
+      name: "prop_venturas_engine_realtime_connections",
       help: "Open trader WebSocket connections.",
       collect: () => sources.realtimeServer.connectionCount,
     },

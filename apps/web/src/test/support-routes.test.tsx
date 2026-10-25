@@ -200,7 +200,7 @@ describe("Day 42 support detail and conversation", () => {
     expect(await screen.findByRole("heading", { name: "Conversation" })).toBeVisible();
     expect(screen.getByText("Please explain the payment review status.")).toBeVisible();
     expect(screen.getByText("We are reviewing the provider evidence.")).toBeVisible();
-    expect(screen.getByText("PIPZORA Support")).toBeVisible();
+    expect(screen.getByText("Prop Venturas Support")).toBeVisible();
     expect(document.body).not.toHaveTextContent("50000000-0000-4000-8000-000000000001");
     expect(document.body).not.toHaveTextContent(/assigned agent|team id|internal note/i);
   });

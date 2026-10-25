@@ -30,7 +30,7 @@ export class AppErrorBoundary extends Component<AppErrorBoundaryProps, AppErrorB
           aria-labelledby="application-error-title"
         >
           <p className="text-caption font-semibold uppercase tracking-wider text-muted-foreground">
-            PIPZORA
+            Prop Venturas
           </p>
           <h1 id="application-error-title" className="mt-3 text-2xl font-semibold tracking-tight">
             Something went wrong

@@ -7,12 +7,12 @@
 #   SOURCE=worktree deploy/rehearsal/clean-copy-proof.sh
 #   MONITORING=1 ...   after the base proof, also start the `monitoring` profile (Prometheus,
 #                      node-exporter, Grafana) and check targets, rules, dashboard and edge isolation
-#   REHEARSAL_PROJECT=<name>  compose project name (default pipzora-rehearsal), for parallel runs
+#   REHEARSAL_PROJECT=<name>  compose project name (default prop-venturas-rehearsal), for parallel runs
 set -euo pipefail
 
 repo=$(git rev-parse --show-toplevel)
-work=$(mktemp -d "${TMPDIR:-/tmp}/pipzora-clean-copy.XXXXXX")
-project=${REHEARSAL_PROJECT:-pipzora-rehearsal}
+work=$(mktemp -d "${TMPDIR:-/tmp}/prop-venturas-clean-copy.XXXXXX")
+project=${REHEARSAL_PROJECT:-prop-venturas-rehearsal}
 https_port=18443
 http_port=18480
 healthy_within_seconds=180
@@ -90,27 +90,27 @@ check() {
 }
 
 echo "== through Caddy over local TLS"
-check 200 trader.pipzora.localhost /api/v1/health/live
-check 200 trader.pipzora.localhost /api/v1/health/ready
-check 200 admin.pipzora.localhost /api/v1/health/ready
-check 200 support.pipzora.localhost /api/v1/health/ready
-check 200 trader.pipzora.localhost /
-check 200 trader.pipzora.localhost /dashboard
-check 200 admin.pipzora.localhost /
-check 200 support.pipzora.localhost /
-check 200 pipzora.localhost /
-check 404 pipzora.localhost /no-such-page
+check 200 trader.propventuras.localhost /api/v1/health/live
+check 200 trader.propventuras.localhost /api/v1/health/ready
+check 200 admin.propventuras.localhost /api/v1/health/ready
+check 200 support.propventuras.localhost /api/v1/health/ready
+check 200 trader.propventuras.localhost /
+check 200 trader.propventuras.localhost /dashboard
+check 200 admin.propventuras.localhost /
+check 200 support.propventuras.localhost /
+check 200 propventuras.localhost /
+check 404 propventuras.localhost /no-such-page
 # S-05 / S-06: internal routes are denied on every public host.
-check 404 trader.pipzora.localhost /api/v1/internal/payments/reconcile -X POST
-check 404 admin.pipzora.localhost /API/V1/INTERNAL/payments/reconcile -X POST
-check 404 trader.pipzora.localhost /internal/v1/trading/orders -X POST
-check 101 trader.pipzora.localhost /realtime --http1.1 \
+check 404 trader.propventuras.localhost /api/v1/internal/payments/reconcile -X POST
+check 404 admin.propventuras.localhost /API/V1/INTERNAL/payments/reconcile -X POST
+check 404 trader.propventuras.localhost /internal/v1/trading/orders -X POST
+check 101 trader.propventuras.localhost /realtime --http1.1 \
   -H 'Connection: Upgrade' -H 'Upgrade: websocket' -H 'Sec-WebSocket-Version: 13' \
   -H 'Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==' \
-  -H "Origin: https://trader.pipzora.localhost:$https_port"
+  -H "Origin: https://trader.propventuras.localhost:$https_port"
 redirect=$(curl -sS -o /dev/null -w '%{http_code} %{redirect_url}' --max-time 10 \
-  --resolve "trader.pipzora.localhost:$http_port:127.0.0.1" \
-  "http://trader.pipzora.localhost:$http_port/" || true)
+  --resolve "trader.propventuras.localhost:$http_port:127.0.0.1" \
+  "http://trader.propventuras.localhost:$http_port/" || true)
 echo "http -> $redirect"
 
 echo "== migrate job"
@@ -120,8 +120,8 @@ echo "== migrate job"
 echo "== metrics are not exposed"
 for host in trader admin support; do
   body=$(curl -sS --max-time 10 --cacert "$work/local-ca.crt" \
-    --resolve "$host.pipzora.localhost:$https_port:127.0.0.1" \
-    "https://$host.pipzora.localhost:$https_port/metrics" || true)
+    --resolve "$host.propventuras.localhost:$https_port:127.0.0.1" \
+    "https://$host.propventuras.localhost:$https_port/metrics" || true)
   if grep -qE '# HELP |nodejs_eventloop_lag' <<<"$body"; then
     echo "FAIL /metrics served on $host"
     failures=$((failures + 1))
@@ -167,13 +167,13 @@ if [ "${MONITORING:-0}" = 1 ]; then
   grafana="http://127.0.0.1:$grafana_port"
   curl -fsS --max-time 10 "$grafana/api/health" >/dev/null && echo "ok   grafana health" ||
     { echo "FAIL grafana health"; failures=$((failures + 1)); }
-  curl -fsS --max-time 10 -u "admin:$grafana_password" "$grafana/api/search?query=PIPZORA" |
+  curl -fsS --max-time 10 -u "admin:$grafana_password" "$grafana/api/search?query=Prop%20Venturas" |
     grep -q 'pipzora-overview' && echo "ok   starter dashboard provisioned" ||
     { echo "FAIL dashboard not provisioned"; failures=$((failures + 1)); }
   curl -fsS --max-time 10 -u "admin:$grafana_password" "$grafana/api/datasources" |
     grep -q '"name":"Prometheus"' && echo "ok   prometheus datasource provisioned" ||
     { echo "FAIL datasource not provisioned"; failures=$((failures + 1)); }
-  anon=$(curl -s -o /dev/null -w '%{http_code}' --max-time 10 "$grafana/api/search?query=PIPZORA")
+  anon=$(curl -s -o /dev/null -w '%{http_code}' --max-time 10 "$grafana/api/search?query=Prop%20Venturas")
   [ "$anon" = 401 ] && echo "ok   grafana refuses anonymous access ($anon)" ||
     { echo "FAIL grafana anonymous status $anon"; failures=$((failures + 1)); }
   grafana_bind=$("${compose[@]}" port grafana 3000)

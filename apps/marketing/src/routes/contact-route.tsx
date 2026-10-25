@@ -6,7 +6,7 @@ import { CONTACT_EMAIL, EARLY_ACCESS_URL } from "../data/site";
 export function ContactRoute() {
   return (
     <>
-      <PageIntro category="Contact PIPZORA" title="A conversation starts here.">
+      <PageIntro category="Contact Prop Venturas" title="A conversation starts here.">
         <p>Questions about the product, its development or early access? Write to the founder.</p>
       </PageIntro>
       <section className="section">

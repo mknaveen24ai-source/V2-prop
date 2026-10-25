@@ -1,6 +1,6 @@
 # DV-06: gitleaks configuration for CI (.github/workflows/security.yml): the default rules plus
 # reviewed false positives only. Every allowlist entry says why it cannot be a live secret.
-title = "PIPZORA gitleaks"
+title = "Prop Venturas gitleaks"
 
 [extend]
 useDefault = true

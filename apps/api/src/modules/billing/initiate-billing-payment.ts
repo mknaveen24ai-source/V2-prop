@@ -39,7 +39,7 @@ export class InitiateBillingPayment {
             orderId: payment.publicPaymentId,
             publicCheckoutId: payment.publicCheckoutId,
             publicPaymentId: payment.publicPaymentId,
-            orderName: `Pipzora weekly billing ${payment.publicPaymentId}`,
+            orderName: `Prop Venturas weekly billing ${payment.publicPaymentId}`,
           });
         } catch (error: unknown) {
           if (!(error instanceof PaymentProviderError) || !error.ambiguousCreate) {

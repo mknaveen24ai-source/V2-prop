@@ -1,4 +1,4 @@
-# O-01: Prometheus alert rules for the PIPZORA production stack (docker-compose.prod.yml, profile
+# O-01: Prometheus alert rules for the Prop Venturas production stack (docker-compose.prod.yml, profile
 # `monitoring`). Metric names come from packages/shared/src/observability/metrics.ts (all services),
 # apps/engine/src/engine-metrics.ts and node-exporter. Every threshold is a starting value to tune
 # against real traffic; each alert has a promtool unit test in ops/alerts.test.yml
@@ -7,7 +7,7 @@
 # No Alertmanager is bundled: firing alerts are visible in Prometheus and Grafana. Notification
 # routing (email, Telegram, ...) is a founder decision recorded in docs/08-infrastructure/monitoring.md.
 groups:
-  - name: pipzora-availability
+  - name: prop-venturas-availability
     rules:
       - alert: TargetDown
         expr: up{job=~"api|engine|worker|node"} == 0
@@ -19,7 +19,7 @@ groups:
           description: "Prometheus cannot reach {{ $labels.job }} ({{ $labels.instance }}) on its internal metrics port for 3 minutes. The service is down or its metrics listener is."
 
       - alert: OperationalMetricsUnavailable
-        expr: min(pipzora_operational_snapshot_up) < 1
+        expr: min(prop_venturas_operational_snapshot_up) < 1
         for: 5m
         labels:
           severity: warning
@@ -27,14 +27,14 @@ groups:
           summary: "Database-backed operational metrics cannot be read"
           description: "The API's operational snapshot (outbox, payouts, heartbeats) failed or timed out for 5 minutes: the database is down or saturated, and the alerts that depend on it are blind."
 
-  - name: pipzora-api
+  - name: prop-venturas-api
     rules:
       - alert: Api5xxRateHigh
         # More than 5% of API responses are 5xx over 5 minutes, with enough traffic to mean it.
         expr: |
-          sum(rate(pipzora_http_request_duration_seconds_count{service="api",status=~"5.."}[5m]))
-            / sum(rate(pipzora_http_request_duration_seconds_count{service="api"}[5m])) > 0.05
-          and sum(rate(pipzora_http_request_duration_seconds_count{service="api"}[5m])) > 0.1
+          sum(rate(prop_venturas_http_request_duration_seconds_count{service="api",status=~"5.."}[5m]))
+            / sum(rate(prop_venturas_http_request_duration_seconds_count{service="api"}[5m])) > 0.05
+          and sum(rate(prop_venturas_http_request_duration_seconds_count{service="api"}[5m])) > 0.1
         for: 5m
         labels:
           severity: critical
@@ -45,19 +45,19 @@ groups:
       - alert: ApiLatencyP95High
         # p95 over every route except KYC uploads (a 42 MB base64 body is slow by design).
         expr: |
-          histogram_quantile(0.95, sum by (le) (rate(pipzora_http_request_duration_seconds_bucket{service="api",route!~".*/kyc/.*"}[5m]))) > 1
-          and sum(rate(pipzora_http_request_duration_seconds_count{service="api",route!~".*/kyc/.*"}[5m])) > 0.1
+          histogram_quantile(0.95, sum by (le) (rate(prop_venturas_http_request_duration_seconds_bucket{service="api",route!~".*/kyc/.*"}[5m]))) > 1
+          and sum(rate(prop_venturas_http_request_duration_seconds_count{service="api",route!~".*/kyc/.*"}[5m])) > 0.1
         for: 10m
         labels:
           severity: warning
         annotations:
           summary: "API p95 latency is {{ $value | humanizeDuration }}"
-          description: 'The 95th percentile of API request latency stayed above 1 s for 10 minutes. Check the DB pool (pipzora_db_pool_connections{state="waiting"}) and event-loop lag.'
+          description: 'The 95th percentile of API request latency stayed above 1 s for 10 minutes. Check the DB pool (prop_venturas_db_pool_connections{state="waiting"}) and event-loop lag.'
 
-  - name: pipzora-operations
+  - name: prop-venturas-operations
     rules:
       - alert: OutboxBacklogOld
-        expr: max(pipzora_outbox_oldest_pending_age_seconds) > 900
+        expr: max(prop_venturas_outbox_oldest_pending_age_seconds) > 900
         for: 5m
         labels:
           severity: critical
@@ -66,7 +66,7 @@ groups:
           description: "A message the Worker or Engine should have handled has been waiting over 15 minutes (emails, challenge completion, account lifecycle events). Check the Worker and Engine."
 
       - alert: PaymentReconciliationFailures
-        expr: max(pipzora_payment_reconciliation_failures_24h) > 3
+        expr: max(prop_venturas_payment_reconciliation_failures_24h) > 3
         for: 10m
         labels:
           severity: warning
@@ -75,7 +75,7 @@ groups:
           description: "Payment reconciliation attempts against the provider keep failing. Check the provider status and the Worker logs."
 
       - alert: EngineReconciliationIssues
-        expr: max(pipzora_engine_reconciliation_issues) > 0
+        expr: max(prop_venturas_engine_reconciliation_issues) > 0
         for: 10m
         labels:
           severity: critical
@@ -85,7 +85,7 @@ groups:
 
       - alert: PayoutStuck
         # The payout flow has no FAILED status: a payout that stays open too long is the failure.
-        expr: max by (status) (pipzora_payout_oldest_age_seconds{status=~"APPROVED|PROCESSING"}) > 86400
+        expr: max by (status) (prop_venturas_payout_oldest_age_seconds{status=~"APPROVED|PROCESSING"}) > 86400
         for: 15m
         labels:
           severity: warning
@@ -94,7 +94,7 @@ groups:
           description: "An approved or processing payout has been open for over 24 hours. Check payout processing and the provider."
 
       - alert: EngineNotReady
-        expr: max(pipzora_engine_ready) < 1
+        expr: max(prop_venturas_engine_ready) < 1
         for: 5m
         labels:
           severity: critical
@@ -104,8 +104,8 @@ groups:
 
       - alert: WorkerHeartbeatStale
         expr: |
-          max(pipzora_worker_heartbeat_age_seconds{name="WORKER_PROCESS"}) > 120
-          or absent(pipzora_worker_heartbeat_age_seconds{name="WORKER_PROCESS"})
+          max(prop_venturas_worker_heartbeat_age_seconds{name="WORKER_PROCESS"}) > 120
+          or absent(prop_venturas_worker_heartbeat_age_seconds{name="WORKER_PROCESS"})
         for: 2m
         labels:
           severity: critical
@@ -117,8 +117,8 @@ groups:
         # DATABASE_BACKUP is the worker_heartbeats row the backup job writes on each good backup.
         # Absent means no backup has ever been recorded.
         expr: |
-          (time() - max(pipzora_worker_heartbeat_last_success_timestamp_seconds{name="DATABASE_BACKUP"}) > 26 * 3600)
-          or absent(pipzora_worker_heartbeat_last_success_timestamp_seconds{name="DATABASE_BACKUP"})
+          (time() - max(prop_venturas_worker_heartbeat_last_success_timestamp_seconds{name="DATABASE_BACKUP"}) > 26 * 3600)
+          or absent(prop_venturas_worker_heartbeat_last_success_timestamp_seconds{name="DATABASE_BACKUP"})
         for: 10m
         labels:
           severity: critical
@@ -126,7 +126,7 @@ groups:
           summary: "No successful database backup recorded in the last 26 hours"
           description: "The DATABASE_BACKUP heartbeat has not completed in 26 hours (or was never written). Check the backup job."
 
-  - name: pipzora-host
+  - name: prop-venturas-host
     rules:
       - alert: DiskSpaceLow
         expr: |

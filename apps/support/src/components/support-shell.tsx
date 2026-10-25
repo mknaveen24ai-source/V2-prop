@@ -1,7 +1,7 @@
 import { useState, type ReactNode } from "react";
 import { Link, NavLink, useNavigate } from "react-router-dom";
 import { LayoutDashboard, LogOut, Menu, ShieldCheck, Ticket, Trophy } from "lucide-react";
-import { PipzoraBrand } from "@propfirm/ui/brand";
+import { PropVenturasBrand } from "@propfirm/ui/brand";
 import { Button } from "@propfirm/ui/components/button";
 import {
   Sheet,
@@ -78,7 +78,7 @@ export function SupportShell({ children }: { children: ReactNode }) {
     <div className="min-h-dvh bg-background text-foreground lg:grid lg:grid-cols-[15rem_minmax(0,1fr)]">
       <aside className="hidden min-h-dvh border-r border-border bg-background-secondary px-4 py-6 lg:flex lg:flex-col">
         <Link to="/" className="mb-10 flex items-center justify-between gap-3 px-2">
-          <PipzoraBrand size="sm" />
+          <PropVenturasBrand size="sm" />
           <span className="rounded border border-border-strong px-1.5 py-0.5 text-[10px] font-bold text-foreground-secondary">
             SUPPORT
           </span>
@@ -109,7 +109,7 @@ export function SupportShell({ children }: { children: ReactNode }) {
               <SheetContent side="right">
                 <SheetHeader>
                   <SheetTitle>Support navigation</SheetTitle>
-                  <SheetDescription>PIPZORA Support Operations</SheetDescription>
+                  <SheetDescription>Prop Venturas Support Operations</SheetDescription>
                 </SheetHeader>
                 <div className="px-4">
                   <Navigation onSelect={() => setMobileOpen(false)} />
@@ -126,7 +126,7 @@ export function SupportShell({ children }: { children: ReactNode }) {
                 </div>
               </SheetContent>
             </Sheet>
-            <PipzoraBrand size="xs" />
+            <PropVenturasBrand size="xs" />
           </div>
           <span className="hidden text-sm font-medium text-foreground-secondary lg:block">
             Support Operations

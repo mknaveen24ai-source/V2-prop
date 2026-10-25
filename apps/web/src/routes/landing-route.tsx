@@ -98,8 +98,8 @@ function FaqPreview() {
 
 export function LandingRoute() {
   useDocumentMeta(
-    "PIPZORA — A Higher Standard for Traders",
-    "Explore Pipzora trading programs with clear objectives, published risk limits, and a focused trader workspace.",
+    "Prop Venturas — A Higher Standard for Traders",
+    "Explore Prop Venturas trading programs with clear objectives, published risk limits, and a focused trader workspace.",
   );
   return (
     <div className="landing-page">
@@ -111,7 +111,7 @@ export function LandingRoute() {
         <section className="landing-hero" aria-labelledby="landing-hero-title">
           <div className="landing-container landing-hero-grid">
             <div className="landing-hero-copy">
-              <SectionLabel number="01 / 10">Pipzora trading programs</SectionLabel>
+              <SectionLabel number="01 / 10">Prop Venturas trading programs</SectionLabel>
               <h1 id="landing-hero-title" className="landing-hero-title">
                 <span>A HIGHER</span>
                 <span>STANDARD</span>

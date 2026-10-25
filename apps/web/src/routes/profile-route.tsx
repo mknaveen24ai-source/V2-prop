@@ -133,7 +133,7 @@ function changedProfileFields(
 
 function ProfileSkeleton() {
   return (
-    <AccountArea title="Profile" description="Manage your authenticated PIPZORA identity.">
+    <AccountArea title="Profile" description="Manage your authenticated Prop Venturas identity.">
       <div aria-label="Loading profile" aria-busy="true" className="flex flex-col gap-5">
         <Skeleton className="h-28 w-full rounded-lg" />
         <Skeleton className="h-[30rem] w-full rounded-lg" />
@@ -150,7 +150,7 @@ function ProfileError({
   readonly message: string;
 }) {
   return (
-    <AccountArea title="Profile" description="Manage your authenticated PIPZORA identity.">
+    <AccountArea title="Profile" description="Manage your authenticated Prop Venturas identity.">
       <Card>
         <CardHeader>
           <CardTitle>Profile unavailable</CardTitle>
@@ -175,8 +175,8 @@ function ProfileError({
 
 export function ProfileRoute() {
   useDocumentMeta(
-    "Profile — PIPZORA",
-    "Review and update your authenticated PIPZORA trader profile.",
+    "Profile — Prop Venturas",
+    "Review and update your authenticated Prop Venturas trader profile.",
   );
 
   const { retry: retrySession, session } = useTraderSession();

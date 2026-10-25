@@ -111,4 +111,4 @@ export function variantFor(id: string): AccountVariant {
 }
 
 export const seedEmail = (n: number): string =>
-  `seed-${String(n).padStart(6, "0")}@seed.pipzora.test`;
+  `seed-${String(n).padStart(6, "0")}@seed.propventuras.test`;

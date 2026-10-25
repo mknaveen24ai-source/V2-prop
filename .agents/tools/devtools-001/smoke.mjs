@@ -59,7 +59,7 @@ results.push({
 });
 const exporter = new InMemorySpanExporter();
 const provider = new BasicTracerProvider({ spanProcessors: [new SimpleSpanProcessor(exporter)] });
-const tracer = provider.getTracer("pipzora-devtools-synthetic");
+const tracer = provider.getTracer("prop-venturas-devtools-synthetic");
 const parent = tracer.startSpan("synthetic.api.request");
 parent.end();
 await provider.forceFlush();

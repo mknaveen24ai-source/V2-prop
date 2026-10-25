@@ -93,7 +93,10 @@ function AnalyticsLoading() {
 }
 
 export function AnalyticsRoute() {
-  useDocumentMeta("Analytics — PIPZORA", "Review your closed-trade performance and daily PnL.");
+  useDocumentMeta(
+    "Analytics — Prop Venturas",
+    "Review your closed-trade performance and daily PnL.",
+  );
   const { session, retry: retrySession } = useTraderSession();
   const normalizeSessionError = useSessionAwareError();
   const [bootstrapVersion, retryBootstrap] = React.useReducer((value: number) => value + 1, 0);

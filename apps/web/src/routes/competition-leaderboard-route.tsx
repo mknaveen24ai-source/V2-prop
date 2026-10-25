@@ -48,7 +48,7 @@ export function CompetitionLeaderboardRoute() {
   const [previousPages, setPreviousPages] = React.useState<readonly number[]>([]);
   const [version, refresh] = React.useReducer((value: number) => value + 1, 0);
   useDocumentMeta(
-    "Competition leaderboard — PIPZORA",
+    "Competition leaderboard — Prop Venturas",
     "Official server-calculated competition rankings.",
   );
   React.useEffect(() => {
@@ -169,7 +169,7 @@ export function CompetitionLeaderboardRoute() {
           </CompetitionFact>
         </section>
         {own === undefined ? null : (
-          <Card className="sticky top-20 z-20 border-[var(--pipzora-brand)] bg-background shadow-sm">
+          <Card className="sticky top-20 z-20 border-[var(--prop-venturas-brand)] bg-background shadow-sm">
             <CardHeader className="pb-3">
               <CardTitle className="text-base">
                 Your {state.leaderboard.final ? "final" : "live"} position

@@ -10,7 +10,7 @@ export const PASSWORD = __ENV.SEED_PASSWORD;
 if (!PASSWORD) throw new Error("Set SEED_PASSWORD to the password the seed used");
 export const USERS = Number(__ENV.SEED_USERS || 10000);
 
-export const seedEmail = (n) => `seed-${String(n).padStart(6, "0")}@seed.pipzora.test`;
+export const seedEmail = (n) => `seed-${String(n).padStart(6, "0")}@seed.propventuras.test`;
 // Idempotency keys only need to be unique per request.
 export const uuid = () =>
   "xxxxxxxx-xxxx-4xxx-8xxx-xxxxxxxxxxxx".replace(/x/g, () =>

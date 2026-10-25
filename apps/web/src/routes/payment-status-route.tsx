@@ -414,7 +414,8 @@ function ChallengeActivated({ order }: { readonly order: ChallengeOrder }) {
                 <h2>Challenge activated</h2>
               </CardTitle>
               <CardDescription>
-                PIPZORA reports this order as completed. No additional payment handoff is required.
+                Prop Venturas reports this order as completed. No additional payment handoff is
+                required.
               </CardDescription>
             </div>
           </div>
@@ -493,8 +494,8 @@ function PaymentMethodForm({
           <h2>Pay with crypto</h2>
         </CardTitle>
         <CardDescription>
-          PIPZORA creates a secure Plisio checkout. Choose the supported coin and network on the
-          hosted payment page; provider credentials never enter this browser.
+          Prop Venturas creates a secure Plisio checkout. Choose the supported coin and network on
+          the hosted payment page; provider credentials never enter this browser.
         </CardDescription>
       </CardHeader>
       <CardContent className="flex flex-col gap-4">
@@ -558,7 +559,7 @@ function statusPresentation(
       return {
         title: "Payment setup is being reconciled",
         description:
-          "The checkout creation result was interrupted. PIPZORA is checking Plisio before allowing any retry, so a duplicate invoice is not created.",
+          "The checkout creation result was interrupted. Prop Venturas is checking Plisio before allowing any retry, so a duplicate invoice is not created.",
         variant: "warning",
         icon: RefreshCwIcon,
       };
@@ -566,7 +567,7 @@ function statusPresentation(
       return {
         title: "Payment detected",
         description:
-          "PIPZORA has durable evidence of incoming funds and is waiting for provider confirmation.",
+          "Prop Venturas has durable evidence of incoming funds and is waiting for provider confirmation.",
         variant: "info",
         icon: WalletCardsIcon,
       };
@@ -574,7 +575,7 @@ function statusPresentation(
       return {
         title: "Payment processing",
         description:
-          "The provider is confirming the payment. PIPZORA remains the authoritative status source.",
+          "The provider is confirming the payment. Prop Venturas remains the authoritative status source.",
         variant: "info",
         icon: ShieldCheckIcon,
       };
@@ -582,8 +583,8 @@ function statusPresentation(
       return {
         title: "Payment confirmed",
         description: fulfilled
-          ? "PIPZORA reports both confirmed payment and completed challenge activation."
-          : "PIPZORA confirms the payment. Challenge activation is still finishing; refresh the order before relying on an account link.",
+          ? "Prop Venturas reports both confirmed payment and completed challenge activation."
+          : "Prop Venturas confirms the payment. Challenge activation is still finishing; refresh the order before relying on an account link.",
         variant: "success",
         icon: CheckCircle2Icon,
       };
@@ -592,7 +593,7 @@ function statusPresentation(
       return {
         title: "Payment received — under review",
         description:
-          "PIPZORA received payment evidence that requires manual review. Do not submit another payment for this order.",
+          "Prop Venturas received payment evidence that requires manual review. Do not submit another payment for this order.",
         variant: "warning",
         icon: ShieldAlertIcon,
       };
@@ -600,7 +601,7 @@ function statusPresentation(
       return {
         title: "Payment expired",
         description:
-          "PIPZORA reports this invoice as expired. A later provider event will still be evaluated by the backend and is not locally confirmed.",
+          "Prop Venturas reports this invoice as expired. A later provider event will still be evaluated by the backend and is not locally confirmed.",
         variant: "danger",
         icon: Clock3Icon,
       };
@@ -608,7 +609,7 @@ function statusPresentation(
       return {
         title: "Payment failed",
         description:
-          "PIPZORA reports an authoritative failed payment state. This order was not fulfilled.",
+          "Prop Venturas reports an authoritative failed payment state. This order was not fulfilled.",
         variant: "danger",
         icon: XCircleIcon,
       };
@@ -797,8 +798,8 @@ function ClosedOrderState({ order }: { readonly order: ChallengeOrder }) {
           </h2>
         </CardTitle>
         <CardDescription>
-          This state comes from the PIPZORA order service. The browser has not interpreted provider
-          activity.
+          This state comes from the Prop Venturas order service. The browser has not interpreted
+          provider activity.
         </CardDescription>
       </CardHeader>
       <CardFooter className="flex-wrap">
@@ -866,7 +867,7 @@ function PaymentExperience({
             <h2>Payment status temporarily unavailable</h2>
           </CardTitle>
           <CardDescription>
-            No payment outcome was inferred. Reconnect to ask PIPZORA for the durable status.
+            No payment outcome was inferred. Reconnect to ask Prop Venturas for the durable status.
           </CardDescription>
         </CardHeader>
         <CardContent>
@@ -929,7 +930,7 @@ function PaymentContent({
               <h1>Order unavailable</h1>
             </CardTitle>
             <CardDescription>
-              PIPZORA could not return an order owned by this authenticated trader.
+              Prop Venturas could not return an order owned by this authenticated trader.
             </CardDescription>
           </CardHeader>
           <CardContent>
@@ -967,7 +968,7 @@ function PaymentContent({
       </div>
       <PageHeader
         title="Payment status"
-        description="Complete the provider handoff and follow the durable PIPZORA payment and fulfillment state."
+        description="Complete the provider handoff and follow the durable Prop Venturas payment and fulfillment state."
         aside={<Badge variant="outline">Backend monitored</Badge>}
       />
       <div className="grid gap-5 lg:grid-cols-[minmax(0,1fr)_22rem] lg:items-start">
@@ -987,8 +988,8 @@ export function PaymentStatusRoute() {
   const [searchParams] = useSearchParams();
   const publicOrderId = searchParams.get("order");
   useDocumentMeta(
-    "Payment Status — PIPZORA",
-    "Follow an authoritative PIPZORA challenge order and Plisio payment status.",
+    "Payment Status — Prop Venturas",
+    "Follow an authoritative Prop Venturas challenge order and Plisio payment status.",
   );
   return (
     <CommerceShell sectionLabel="Payment status">

@@ -17,7 +17,7 @@ import {
 const sourceMigrationsFolder = fileURLToPath(new URL("./migrations", import.meta.url));
 const NOW = new Date("2026-09-19T12:00:00.000Z");
 
-async function prePipzoraMigrations(count = 20): Promise<string> {
+async function prePropVenturasMigrations(count = 20): Promise<string> {
   const folder = await mkdtemp(join(tmpdir(), "propfirm-pre-pipzora-"));
   const metaFolder = join(folder, "meta");
   await mkdir(metaFolder);
@@ -37,16 +37,16 @@ async function prePipzoraMigrations(count = 20): Promise<string> {
   return folder;
 }
 
-describe("Pipzora historical migrations through 0044 on populated history", () => {
+describe("Prop Venturas historical migrations through 0044 on populated history", () => {
   let migrationsFolder: string;
   beforeAll(async () => {
-    migrationsFolder = await prePipzoraMigrations(45);
+    migrationsFolder = await prePropVenturasMigrations(45);
   });
   afterAll(async () => {
     await rm(migrationsFolder, { recursive: true, force: true });
   });
   it("0037 preserves populated 0036 purchased snapshots and risk journals, retires old sales and does not invent subscriptions", async () => {
-    const oldFolder = await prePipzoraMigrations(37);
+    const oldFolder = await prePropVenturasMigrations(37);
     let database: IsolatedTestDatabase | undefined;
     try {
       database = await createIsolatedTestDatabase({
@@ -135,7 +135,7 @@ describe("Pipzora historical migrations through 0044 on populated history", () =
   }, 30000);
 
   it("0036 preserves populated 0035 financial and daily history without inventing boundary, equity or version proof", async () => {
-    const oldFolder = await prePipzoraMigrations(36);
+    const oldFolder = await prePropVenturasMigrations(36);
     let database: IsolatedTestDatabase | undefined;
     try {
       database = await createIsolatedTestDatabase({
@@ -260,7 +260,7 @@ describe("Pipzora historical migrations through 0044 on populated history", () =
     }
   }, 30_000);
   it("adds close provenance without backfilling or changing historical execution evidence", async () => {
-    const oldFolder = await prePipzoraMigrations(33);
+    const oldFolder = await prePropVenturasMigrations(33);
     let database: IsolatedTestDatabase | undefined;
     try {
       database = await createIsolatedTestDatabase({
@@ -305,7 +305,7 @@ describe("Pipzora historical migrations through 0044 on populated history", () =
     }
   }, 30_000);
   it("aligns populated development One-Step policy while preserving FKs, financial evidence, and replay stability", async () => {
-    const oldFolder = await prePipzoraMigrations();
+    const oldFolder = await prePropVenturasMigrations();
     let database: IsolatedTestDatabase | undefined;
     try {
       const config = loadDatabaseToolingConfig();
@@ -351,7 +351,7 @@ describe("Pipzora historical migrations through 0044 on populated history", () =
            (id,public_order_id,checkout_id,user_id,challenge_product_id,product_snapshot,
             base_amount,discount_amount,final_amount,currency,code_application_type,status,
             created_at,updated_at)
-         VALUES ($1,'LEGACY-PIPZORA-ORDER',$2,$3,$4,$5::jsonb,100,0,100,'USD','NONE',
+         VALUES ($1,'LEGACY-PROP-VENTURAS-ORDER',$2,$3,$4,$5::jsonb,100,0,100,'USD','NONE',
                  'COMPLETED',$6,$6)`,
         [orderId, checkoutId, userId, productId, JSON.stringify(productSnapshot), NOW],
       );
@@ -373,7 +373,7 @@ describe("Pipzora historical migrations through 0044 on populated history", () =
            (id,user_id,public_account_id,purpose,currency,starting_balance,balance,
             equity_snapshot,floating_pnl_snapshot,realized_pnl_snapshot,used_margin_snapshot,
             status,rule_snapshot,rule_snapshot_version,created_at,updated_at)
-         VALUES ($1,$2,'LEGACY-PIPZORA-ACCOUNT','CHALLENGE','USD',100000,99900,
+         VALUES ($1,$2,'LEGACY-PROP-VENTURAS-ACCOUNT','CHALLENGE','USD',100000,99900,
                  99900,0,-100,0,'ACTIVE',$3::jsonb,1,$4,$4)`,
         [accountId, userId, JSON.stringify(ruleSnapshot), NOW],
       );
@@ -381,7 +381,7 @@ describe("Pipzora historical migrations through 0044 on populated history", () =
         `INSERT INTO challenge_phase_attempts
            (id,challenge_phase_id,attempt_number,trading_account_id,public_account_id,
             base_public_number,status,created_at)
-         VALUES ($1,$2,1,$3,'LEGACY-PIPZORA-ACCOUNT',460019,'ACTIVE',$4)`,
+         VALUES ($1,$2,1,$3,'LEGACY-PROP-VENTURAS-ACCOUNT',460019,'ACTIVE',$4)`,
         [randomUUID(), phaseId, accountId, NOW],
       );
       await database.client.query(
@@ -588,7 +588,7 @@ describe("Pipzora historical migrations through 0044 on populated history", () =
     }
   }, 30_000);
   it("leaves every historical active rule and phase definition unchanged during normalization", async () => {
-    const folder = await prePipzoraMigrations(31);
+    const folder = await prePropVenturasMigrations(31);
     let database: IsolatedTestDatabase | undefined;
     try {
       database = await createIsolatedTestDatabase({

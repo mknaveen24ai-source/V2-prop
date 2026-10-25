@@ -18,13 +18,13 @@ Development/preview default to localhost port 4174. [Build script](../../apps/ma
 
 [Evaluation catalog](../../apps/marketing/src/data/evaluation-catalog.ts) is reviewed display data: six sizes and 12%/2%/4% trailing/35% rules with pre-launch availability. It does not fetch stock, calculate financial results or enable checkout. Legal pages are draft pre-launch website notices; they do not establish finalized paid-trading terms.
 
-The app imports public primitives/brand from `@propfirm/ui`, has its own theme storage key `pipzora-marketing-theme`, responsive layouts, skip link and reduced-motion CSS. Local [image assets](../../apps/marketing/public/images/) include hero/alpine/stairs/district/water at four widths (20 WebP files), plus the multi-size ICO favicon, Apple touch icon and PNG OpenGraph image. No backend/client secret belongs in this bundle.
+The app imports public primitives/brand from `@propfirm/ui`, has its own theme storage key `prop-venturas-marketing-theme`, responsive layouts, skip link and reduced-motion CSS. Local [image assets](../../apps/marketing/public/images/) include hero/alpine/stairs/district/water at four widths (20 WebP files), plus the multi-size ICO favicon, Apple touch icon and PNG OpenGraph image. No backend/client secret belongs in this bundle.
 
-Static metadata includes per-page titles/descriptions, canonical URLs and social metadata. [Robots](../../apps/marketing/public/robots.txt) and [sitemap](../../apps/marketing/public/sitemap.xml) use `https://pipzora.online`.
+Static metadata includes per-page titles/descriptions, canonical URLs and social metadata. [Robots](../../apps/marketing/public/robots.txt) and [sitemap](../../apps/marketing/public/sitemap.xml) use `https://propventuras.com`.
 
 ## Contact and early access
 
-`founder@pipzora.online` is the current contact. Contact/early-access actions open a mailto draft for the visitor to review and send. The website does not submit/store waitlist requests, confirm delivery or guarantee an invitation.
+Public source contact links use `founder@propventuras.com`, under the founder-selected domain. Mailbox operation and delivery are unverified. Contact/early-access actions open a mailto draft for the visitor to review and send. The website does not submit/store waitlist requests, confirm delivery or guarantee an invitation.
 
 Founder-provided operations context says Cloudflare Email Routing forwards incoming mail to Gmail. This is inbound forwarding, not a standalone outbound business mailbox. Mailbox/DNS configuration and delivery were not independently verified; existing public copy still says delivery is unverified.
 

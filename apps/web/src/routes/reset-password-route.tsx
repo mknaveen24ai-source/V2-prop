@@ -32,8 +32,8 @@ export function ResetPasswordRoute() {
   const [complete, setComplete] = useState(false);
 
   useDocumentMeta(
-    "Reset Password — PIPZORA",
-    "Set a new password using a secure PIPZORA password reset link.",
+    "Reset Password — Prop Venturas",
+    "Set a new password using a secure Prop Venturas password reset link.",
   );
 
   useEffect(() => {

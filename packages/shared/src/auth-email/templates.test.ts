@@ -3,11 +3,11 @@ import { renderAuthEmailTemplate } from "./templates.js";
 
 const expiresAt = "2026-10-18T12:34:56.000Z";
 const variants = [
-  ["EMAIL_VERIFICATION", "Verify your PIPZORA email", "Verify email", "/verify-email"],
-  ["PASSWORD_RESET", "Reset your PIPZORA password", "Reset password", "/reset-password"],
+  ["EMAIL_VERIFICATION", "Verify your Prop Venturas email", "Verify email", "/verify-email"],
+  ["PASSWORD_RESET", "Reset your Prop Venturas password", "Reset password", "/reset-password"],
   [
     "ADMIN_INVITATION",
-    "Accept your PIPZORA Admin invitation",
+    "Accept your Prop Venturas Admin invitation",
     "Set up Admin access",
     "/invitation",
   ],
@@ -32,7 +32,7 @@ describe("branded authentication email templates", () => {
   it("S-11: renders the existing-account notice with a sign-in link and no expiry", () => {
     const actionUrl = "https://app.example.test/login";
     const rendered = renderAuthEmailTemplate({ kind: "ACCOUNT_EXISTS", actionUrl, expiresAt });
-    expect(rendered.subject).toBe("Someone tried to sign up with your PIPZORA email");
+    expect(rendered.subject).toBe("Someone tried to sign up with your Prop Venturas email");
     expect(rendered.text).toContain(`Sign in: ${actionUrl}`);
     expect(rendered.text).not.toContain("expires");
     expect(rendered.html).not.toContain("expires");
@@ -84,7 +84,7 @@ describe("branded authentication email templates", () => {
   });
 
   it.each([
-    ["EMAIL_VERIFICATION", "If you didn't create a PIPZORA account"],
+    ["EMAIL_VERIFICATION", "If you didn't create a Prop Venturas account"],
     ["PASSWORD_RESET", "Your password will stay the same."],
     ["ADMIN_INVITATION", "If you weren't expecting this invitation"],
   ] as const)("includes the correct unsolicited-request guidance for %s", (kind, guidance) => {

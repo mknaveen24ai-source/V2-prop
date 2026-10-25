@@ -41,7 +41,7 @@ describe("sharing and not-found metadata", () => {
       expect(JSON.parse(WEBSITE_JSON_LD)).toEqual({
         "@context": "https://schema.org",
         "@type": "WebSite",
-        name: "PIPZORA",
+        name: "Prop Venturas",
         url: SITE_ORIGIN,
       });
     },
@@ -65,7 +65,7 @@ describe("sharing and not-found metadata", () => {
       "content",
       "noindex, follow",
     );
-    await user.click(screen.getByRole("link", { name: "Return to the PIPZORA homepage" }));
+    await user.click(screen.getByRole("link", { name: "Return to the Prop Venturas homepage" }));
     expect(document.head.querySelectorAll('link[rel="canonical"]')).toHaveLength(1);
     expect(document.head.querySelector('link[rel="canonical"]')).toHaveAttribute(
       "href",

@@ -1,5 +1,5 @@
 # syntax=docker/dockerfile:1
-# DV-01: PIPZORA production images. One build context, one target per deployable unit:
+# DV-01: Prop Venturas production images. One build context, one target per deployable unit:
 #   api · engine · worker   Node services, each holding only its own production dependencies
 #   migrate                 one-shot schema migration job (PostgreSQL advisory lock)
 #   edge                    Caddy with the four static apps (web, admin, support, marketing)
@@ -61,7 +61,7 @@ RUN rm -rf /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/corepack 
       /usr/local/bin/yarn /usr/local/bin/yarnpkg
 ENV NODE_ENV=production
 WORKDIR /app
-COPY deploy/docker/http-healthcheck.mjs /usr/local/lib/pipzora/http-healthcheck.mjs
+COPY deploy/docker/http-healthcheck.mjs /usr/local/lib/prop-venturas/http-healthcheck.mjs
 
 FROM node-runtime AS api
 COPY --from=backend-build /out/api /app
@@ -72,7 +72,7 @@ RUN mkdir -p /var/lib/pipzora/kyc \
 USER node
 EXPOSE 4000
 HEALTHCHECK --interval=15s --timeout=5s --start-period=30s --retries=3 \
-  CMD ["node", "/usr/local/lib/pipzora/http-healthcheck.mjs", "/api/v1/health/ready", "API_PORT", "4000"]
+  CMD ["node", "/usr/local/lib/prop-venturas/http-healthcheck.mjs", "/api/v1/health/ready", "API_PORT", "4000"]
 CMD ["node", "dist/main.js"]
 
 FROM node-runtime AS engine
@@ -80,7 +80,7 @@ COPY --from=backend-build /out/engine /app
 USER node
 EXPOSE 4100
 HEALTHCHECK --interval=15s --timeout=5s --start-period=90s --retries=3 \
-  CMD ["node", "/usr/local/lib/pipzora/http-healthcheck.mjs", "/ready", "ENGINE_PORT", "4100"]
+  CMD ["node", "/usr/local/lib/prop-venturas/http-healthcheck.mjs", "/ready", "ENGINE_PORT", "4100"]
 CMD ["node", "dist/main.js"]
 
 FROM node-runtime AS worker
@@ -89,7 +89,7 @@ USER node
 # R-05: the Worker's internal listener (never published) answers 200 only while the database is
 # reachable and the WORKER_PROCESS heartbeat is fresh.
 HEALTHCHECK --interval=30s --timeout=10s --start-period=60s --retries=3 \
-  CMD ["node", "/usr/local/lib/pipzora/http-healthcheck.mjs", "/health", "WORKER_HEALTH_PORT", "4200"]
+  CMD ["node", "/usr/local/lib/prop-venturas/http-healthcheck.mjs", "/health", "WORKER_HEALTH_PORT", "4200"]
 CMD ["node", "dist/main.js"]
 
 FROM node-runtime AS migrate
@@ -118,15 +118,15 @@ RUN apk add --no-cache \
       rclone=1.74.1-r3 \
     && addgroup -g 1000 backup \
     && adduser -D -H -u 1000 -G backup -s /sbin/nologin backup \
-    && mkdir -p /backups /opt/pipzora/backup \
+    && mkdir -p /backups /opt/prop-venturas/backup \
     && chown backup:backup /backups
-COPY --chmod=0755 scripts/backup/ /opt/pipzora/backup/
+COPY --chmod=0755 scripts/backup/ /opt/prop-venturas/backup/
 USER backup
 WORKDIR /backups
 ENV BACKUP_STAGING_DIR=/backups
 HEALTHCHECK --interval=60s --timeout=10s --start-period=30s --retries=3 \
-  CMD ["/opt/pipzora/backup/healthcheck.sh"]
-CMD ["/opt/pipzora/backup/service.sh"]
+  CMD ["/opt/prop-venturas/backup/healthcheck.sh"]
+CMD ["/opt/prop-venturas/backup/service.sh"]
 
 # ---------------------------------------------------------------------------------------------
 # Edge: Caddy + static apps
@@ -150,7 +150,7 @@ RUN apk add --no-cache brotli-libs=1.2.1-r0 \
     && addgroup -S -g 10001 caddy \
     && adduser -S -D -H -u 10001 -G caddy -s /sbin/nologin caddy
 COPY deploy/Caddyfile /etc/caddy/Caddyfile
-COPY deploy/caddy/entrypoint.sh /usr/local/bin/pipzora-edge-entrypoint
+COPY deploy/caddy/entrypoint.sh /usr/local/bin/prop-venturas-edge-entrypoint
 COPY --from=web-build /out-marketing-csp.caddy /etc/caddy/marketing-csp.caddy
 COPY --from=web-build /repo/apps/web/dist /srv/web
 COPY --from=web-build /repo/apps/admin/dist /srv/admin
@@ -167,5 +167,5 @@ USER caddy
 EXPOSE 80 443 443/udp
 HEALTHCHECK --interval=15s --timeout=5s --start-period=10s --retries=3 \
   CMD ["wget", "-q", "--spider", "http://127.0.0.1:2020/healthz"]
-ENTRYPOINT ["/usr/local/bin/pipzora-edge-entrypoint"]
+ENTRYPOINT ["/usr/local/bin/prop-venturas-edge-entrypoint"]
 CMD ["caddy", "run", "--config", "/etc/caddy/Caddyfile", "--adapter", "caddyfile"]

@@ -1,5 +1,5 @@
 import { Link } from "react-router-dom";
-import { PipzoraBrand } from "@propfirm/ui/brand";
+import { PropVenturasBrand } from "@propfirm/ui/brand";
 import { Separator } from "@propfirm/ui/components/separator";
 import { CONTACT_EMAIL, publicPages } from "../data/site";
 
@@ -9,7 +9,7 @@ export function MarketingFooter() {
       <div className="container">
         <div className="footer-grid">
           <div className="footer-brand">
-            <PipzoraBrand size="lg" />
+            <PropVenturasBrand size="lg" />
             <p>
               Clear objectives.
               <br />A considered trading experience.
@@ -29,7 +29,7 @@ export function MarketingFooter() {
               ))}
           </nav>
           <nav aria-label="Company footer navigation">
-            <h2>PIPZORA</h2>
+            <h2>Prop Venturas</h2>
             <Link to="/about">About</Link>
             <Link to="/contact">Contact</Link>
             <a href={`mailto:${CONTACT_EMAIL}`}>{CONTACT_EMAIL}</a>
@@ -43,7 +43,7 @@ export function MarketingFooter() {
         </div>
         <Separator />
         <div className="footer-bottom">
-          <span>© 2026 PIPZORA</span>
+          <span>© 2026 Prop Venturas</span>
           <p>Virtual balances. Hypothetical results. No guarantee of trading success.</p>
           <a href="#main-content">Back to top</a>
         </div>

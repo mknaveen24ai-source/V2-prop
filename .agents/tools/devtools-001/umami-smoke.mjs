@@ -33,7 +33,7 @@ const login = await request("/api/auth/login", { username: "admin", password });
 assert(login.token);
 const website = await request(
   "/api/websites",
-  { name: "PIPZORA SYNTHETIC ONLY", domain: "devtools.invalid" },
+  { name: "Prop Venturas SYNTHETIC ONLY", domain: "devtools.invalid" },
   login.token,
 );
 assert.match(website.id, /^[0-9a-f-]{36}$/i);
@@ -100,7 +100,7 @@ await writeFile(
       pageviews,
       conversionEvents: events,
       stats,
-      scope: "isolated Umami DB only; no PIPZORA tracking",
+      scope: "isolated Umami DB only; no Prop Venturas tracking",
     },
     null,
     2,

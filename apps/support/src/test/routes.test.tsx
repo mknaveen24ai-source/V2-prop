@@ -205,17 +205,19 @@ beforeEach(() => {
 describe("support routes", () => {
   it("logs in and navigates to the authenticated overview", async () => {
     showApp("/login");
-    await userEvent.type(screen.getByLabelText("Email"), "agent@pipzora.test");
+    await userEvent.type(screen.getByLabelText("Email"), "agent@propventuras.test");
     await userEvent.type(screen.getByLabelText("Password"), "secret");
     await userEvent.click(screen.getByRole("button", { name: "Sign in" }));
-    await waitFor(() => expect(mocks.login).toHaveBeenCalledWith("agent@pipzora.test", "secret"));
+    await waitFor(() =>
+      expect(mocks.login).toHaveBeenCalledWith("agent@propventuras.test", "secret"),
+    );
     expect(await screen.findByRole("heading", { name: "Queue overview" })).toBeInTheDocument();
   });
 
   it("shows login errors safely", async () => {
     mocks.login.mockRejectedValue(new Error("Credentials rejected"));
     showApp("/login");
-    await userEvent.type(screen.getByLabelText("Email"), "agent@pipzora.test");
+    await userEvent.type(screen.getByLabelText("Email"), "agent@propventuras.test");
     await userEvent.type(screen.getByLabelText("Password"), "wrong");
     await userEvent.click(screen.getByRole("button", { name: "Sign in" }));
     expect(await screen.findByRole("alert")).toHaveTextContent("Credentials rejected");

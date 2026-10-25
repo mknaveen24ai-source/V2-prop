@@ -1,6 +1,8 @@
-# PIPZORA documentation
+# Prop Venturas documentation
 
-PIPZORA is a simulated proprietary trading evaluation platform. DOCS-002 reuses the integrated DOCS-001 foundation and describes local main `5a1dfa07c7db5eee4e2f29d2f1410cbfa389f187` on 2026-10-11. Local main retains preservation commits and has the same tracked tree as recorded `origin/main`; no fetch was performed. Documentation does not certify production readiness.
+The current public brand is **Prop Venturas**, with the selected website and email domain **propventuras.com**. The [branding notes](03-development/brand-rename.md) distinguish source updates from retained durable identifiers, historical evidence and external release work.
+
+Prop Venturas is a simulated proprietary trading evaluation platform. DOCS-002 reuses the integrated DOCS-001 foundation and describes local main `5a1dfa07c7db5eee4e2f29d2f1410cbfa389f187` on 2026-10-11. Local main retains preservation commits and has the same tracked tree as recorded `origin/main`; no fetch was performed. Documentation does not certify production readiness.
 
 The founder reports removing website hosting while retaining `pipzora.online`. This external action is user-reported; present DNS/Pages/domain operation was not independently verified. Marketing remains a standalone static source application, separate from API, Engine, Worker, PostgreSQL, Redis and trader deployment. DOCS-002 authorizes local documentation work only and freezes publication/production changes.
 
@@ -22,7 +24,7 @@ The founder reports removing website hosting while retaining `pipzora.online`. T
 | Operate an approved release             | [Deployment](08-infrastructure/deployment-overview.md), [monitoring](08-infrastructure/monitoring.md), [incidents](08-infrastructure/incident-runbooks.md)                                                                                |
 | Review security                         | [Security architecture](09-security/security-architecture.md), [secrets](09-security/secrets-management.md), [data protection](09-security/data-protection.md)                                                                            |
 | Review history and scope                | [Changelog](10-reference/changelog.md), [historical design notes](10-reference/historical-design-notes.md), [current state](11-roadmap/current-state.md)                                                                                  |
-| Use repository agent guidance           | [Compatibility and all 14 PIPZORA skills](03-development/agent-skills.md), [Git and review workflow](03-development/development-workflow.md)                                                                                              |
+| Use repository agent guidance           | [Compatibility and all 14 Prop Venturas skills](03-development/agent-skills.md), [Git and review workflow](03-development/development-workflow.md)                                                                                        |
 | Review this documentation consolidation | [Inventory and migration matrix](10-reference/documentation-inventory.md), [DOCS-002 report](10-reference/docs-002-implementation-report.md), [historical DOCS-001 report](10-reference/docs-001-implementation-report.md)                |
 
 ## Evidence labels

@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { withTransaction, type DatabaseClient, type QueryResultRow } from "@propfirm/database";
+import { challengeModelDisplayName } from "@propfirm/shared/challenge-products";
 import { recordAdminAuditEvent } from "../../../platform/audit/index.js";
 import { commerceError } from "../domain/index.js";
 
@@ -145,7 +146,10 @@ export class DrizzleInventoryAdministration {
     ]);
     if (model.rows.length !== 1) throw new Error("CHALLENGE_RULE_CONFIGURATION_INVALID");
     return Object.freeze({
-      currentModel: Object.freeze(model.rows[0]!),
+      currentModel: Object.freeze({
+        ...model.rows[0]!,
+        name: challengeModelDisplayName(model.rows[0]!.name),
+      }),
       windows: Object.freeze(windows.rows.map(serializedWindow)),
       reservations: Object.freeze(
         reservations.rows.map((row) =>

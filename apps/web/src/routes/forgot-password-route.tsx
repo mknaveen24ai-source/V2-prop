@@ -22,8 +22,8 @@ export function ForgotPasswordRoute() {
   const [state, setState] = useState<RequestState>({ status: "idle" });
 
   useDocumentMeta(
-    "Reset Access — PIPZORA",
-    "Request a secure password reset link for your PIPZORA trader account.",
+    "Reset Access — Prop Venturas",
+    "Request a secure password reset link for your Prop Venturas trader account.",
   );
 
   function handleSubmit(event: React.FormEvent<HTMLFormElement>): void {

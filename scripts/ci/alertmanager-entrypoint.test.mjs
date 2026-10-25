@@ -14,7 +14,7 @@ const TOKEN = `123456789:${"x".repeat(35)}`;
 const CHAT = "987654321";
 
 function render(env) {
-  const runDir = mkdtempSync(join(tmpdir(), "pipzora-alertmanager-"));
+  const runDir = mkdtempSync(join(tmpdir(), "prop-venturas-alertmanager-"));
   const result = spawnSync("sh", [script], {
     encoding: "utf8",
     env: { PATH: process.env.PATH, ALERTMANAGER_RUN_DIR: runDir, ALERTMANAGER_BIN: "echo", ...env },

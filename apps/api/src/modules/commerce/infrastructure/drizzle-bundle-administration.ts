@@ -1,4 +1,5 @@
 import type { DatabaseClient, QueryResultRow } from "@propfirm/database";
+import { challengeModelDisplayName } from "@propfirm/shared/challenge-products";
 
 interface BundleRow extends QueryResultRow {
   readonly id: string;
@@ -88,7 +89,7 @@ export class DrizzleBundleAdministration {
                 Object.freeze({
                   index: item.item_index,
                   challengeProductId: item.challenge_product_id,
-                  modelName: item.model_name,
+                  modelName: challengeModelDisplayName(item.model_name),
                   accountSize: item.account_size,
                   unitFinalAmount: item.unit_final_amount,
                   status: item.status,

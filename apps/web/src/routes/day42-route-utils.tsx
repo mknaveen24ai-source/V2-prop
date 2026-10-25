@@ -76,7 +76,7 @@ function traderName(trader: CurrentTrader): string | null {
 
 function sessionErrorCopy(error: ApiClientError): string {
   if (error.status === 403) return "Your session is valid, but this workspace is not permitted.";
-  if (error.status === 0) return "PIPZORA could not reach the authenticated workspace.";
+  if (error.status === 0) return "Prop Venturas could not reach the authenticated workspace.";
   return "The authenticated workspace is temporarily unavailable.";
 }
 
@@ -145,7 +145,7 @@ export function resourceErrorMessage(error: ApiClientError, resource: string): s
   if (error.status === 422 || error.status === 400) {
     return "Review the highlighted information and try again.";
   }
-  if (error.status === 0) return `PIPZORA could not reach the ${resource} service.`;
+  if (error.status === 0) return `Prop Venturas could not reach the ${resource} service.`;
   return `The ${resource} service is temporarily unavailable.`;
 }
 

@@ -13,10 +13,10 @@ set -euo pipefail
 
 repo=$(git rev-parse --show-toplevel)
 previous=$(git -C "$repo" rev-parse --short=12 "${PREVIOUS:-4b12888}")
-work=$(mktemp -d "${TMPDIR:-/tmp}/pipzora-runbook.XXXXXX")
-project=${REHEARSAL_PROJECT:-pipzora-runbook}
+work=$(mktemp -d "${TMPDIR:-/tmp}/prop-venturas-runbook.XXXXXX")
+project=${REHEARSAL_PROJECT:-prop-venturas-runbook}
 https_port=18443
-ops="$work/opt/pipzora"   # plays /opt/pipzora: the release checkout plus .env and .release
+ops="$work/opt/prop-venturas"   # plays /opt/prop-venturas: the release checkout plus .env and .release
 secure="$work/secure"     # plays the offline backup identity, brought in only for the restore
 restore_pg="$project-restore-pg"
 postgres_image=postgres:17.11-alpine@sha256:eee6c6e1b0894fa4fe0075eb054af9fd1cf39a35321c2d4110626cfe506411fb
@@ -99,10 +99,10 @@ public_ready() { # trader/admin/support readiness through the edge over local TL
   dc cp edge:/data/caddy/pki/authorities/local/root.crt "$work/local-ca.crt" >/dev/null 2>&1
   for host in trader admin support; do
     status=$(curl -sS -o /dev/null -w '%{http_code}' --max-time 10 --cacert "$work/local-ca.crt" \
-      --resolve "$host.pipzora.localhost:$https_port:127.0.0.1" \
-      "https://$host.pipzora.localhost:$https_port/api/v1/health/ready" || true)
-    [ "$status" = 200 ] && echo "ok   $status https://$host.pipzora.localhost/api/v1/health/ready" ||
-      fail "$status https://$host.pipzora.localhost/api/v1/health/ready"
+      --resolve "$host.propventuras.localhost:$https_port:127.0.0.1" \
+      "https://$host.propventuras.localhost:$https_port/api/v1/health/ready" || true)
+    [ "$status" = 200 ] && echo "ok   $status https://$host.propventuras.localhost/api/v1/health/ready" ||
+      fail "$status https://$host.propventuras.localhost/api/v1/health/ready"
   done
 }
 internal_health() { # [release tree]: the RUNBOOK conventions' internal health endpoints
@@ -125,6 +125,8 @@ echo "#### Deploy the previous release ($previous)"
 checkout "$work/previous"
 cd "$ops"
 echo "$previous" >.release
+export PROP_VENTURAS_IMAGE_TAG="$previous"
+# The previous release still consumes this image-tag variable.
 export PIPZORA_IMAGE_TAG="$previous"
 rb dc build --quiet
 rb dc up -d
@@ -137,11 +139,12 @@ rb dc ps --format '{{.Service}} {{.State}} {{.Health}}'
 rb cp .release .release.previous
 checkout "$work/current" # the rehearsal's `git checkout --detach <release-sha>`
 echo "$current" >.release
-export PIPZORA_IMAGE_TAG="$current"
+export PROP_VENTURAS_IMAGE_TAG="$current"
+export PIPZORA_IMAGE_TAG="$PROP_VENTURAS_IMAGE_TAG"
 rb dc build --quiet
 # The release introduces the backup service: the operator adds its recipient to .env. The private
 # identity is generated off the server (here: the image's age-keygen) and only its public key is set.
-docker run --rm --entrypoint age-keygen "pipzora/backup:$current" >"$secure/pipzora-backup.key" 2>/dev/null
+docker run --rm --entrypoint age-keygen "prop-venturas/backup:$current" >"$secure/pipzora-backup.key" 2>/dev/null
 chmod 0600 "$secure/pipzora-backup.key"
 env_set BACKUP_AGE_RECIPIENTS "$(grep -oE 'age1[02-9ac-hj-np-z]{58}' "$secure/pipzora-backup.key" | head -1)"
 expect_exit 0 "migrate check mode" dc run --rm -e MIGRATION_MODE=check migrate
@@ -163,7 +166,7 @@ for _ in $(seq 1 40); do # the service's own first backup at start (none recorde
   sleep 3
 done
 dc logs backup --no-log-prefix | grep -E '"event":"backup\.(first_run|completed|failed|disabled|refused)"' | head -3
-expect_exit 0 "backup now" dc exec -T backup /opt/pipzora/backup/backup.sh
+expect_exit 0 "backup now" dc exec -T backup /opt/prop-venturas/backup/backup.sh
 backup_id=$(dc exec -T backup ls -1 /backups | grep -E '^[0-9]{8}T[0-9]{6}Z$' | tail -1)
 echo "newest set: $backup_id"
 
@@ -177,41 +180,42 @@ for database in restore_check forged tampered; do docker exec "$restore_pg" crea
 target() { printf 'postgresql://postgres:%s@%s:5432/%s' "$restore_password" "$restore_pg" "$1"; }
 restore() { # backup-dir identity target-url kyc-subdir: the RUNBOOK restore command
   # KYC files go to a mounted directory: the service's /tmp is a 64 MB tmpfs.
-  rb dc run --rm --no-deps -v "$secure:/run/pipzora-restore:ro" -v "$work/sets:/sets:ro" \
-    -v "$work/restored-kyc:/restore/kyc" backup /opt/pipzora/backup/restore.sh \
+  rb dc run --rm --no-deps -v "$secure:/run/prop-venturas-restore:ro" -v "$work/sets:/sets:ro" \
+    -v "$work/restored-kyc:/restore/kyc" backup /opt/prop-venturas/backup/restore.sh \
     --backup-dir "$1" --identity "$2" --target-url "$3" --kyc-dir "/restore/kyc/$4"
 }
 mkdir -p "$work/sets" "$work/restored-kyc"
 started=$(date +%s)
-expect_exit 0 "restore into an empty database" restore "/backups/$backup_id" /run/pipzora-restore/pipzora-backup.key "$(target restore_check)" check
+expect_exit 0 "restore into an empty database" restore "/backups/$backup_id" /run/prop-venturas-restore/pipzora-backup.key "$(target restore_check)" check
 echo "restore wall time: $(($(date +%s) - started))s"
 
 echo "== refusal cases"
-expect_exit 2 "refuses a non-empty target" restore "/backups/$backup_id" /run/pipzora-restore/pipzora-backup.key "$(target restore_check)" nonempty
-expect_exit 2 "refuses the source database" restore "/backups/$backup_id" /run/pipzora-restore/pipzora-backup.key "$(env_get DATABASE_URL)" source
-docker run --rm --entrypoint age-keygen "pipzora/backup:$current" >"$secure/wrong.key" 2>/dev/null
-expect_exit 3 "refuses a wrong identity" restore "/backups/$backup_id" /run/pipzora-restore/wrong.key "$(target tampered)" wrong
+expect_exit 2 "refuses a non-empty target" restore "/backups/$backup_id" /run/prop-venturas-restore/pipzora-backup.key "$(target restore_check)" nonempty
+expect_exit 2 "refuses the source database" restore "/backups/$backup_id" /run/prop-venturas-restore/pipzora-backup.key "$(env_get DATABASE_URL)" source
+docker run --rm --entrypoint age-keygen "prop-venturas/backup:$current" >"$secure/wrong.key" 2>/dev/null
+expect_exit 3 "refuses a wrong identity" restore "/backups/$backup_id" /run/prop-venturas-restore/wrong.key "$(target tampered)" wrong
 dc cp "backup:/backups/$backup_id" "$work/sets/tampered" >/dev/null
 byte=$(od -An -tu1 -j 4096 -N 1 "$work/sets/tampered/db.dump.age" | tr -d ' ')
 printf "\\$(printf '%03o' $(((byte + 1) % 256)))" |
   dd of="$work/sets/tampered/db.dump.age" bs=1 seek=4096 conv=notrunc status=none
-expect_exit 3 "refuses a tampered dump" restore /sets/tampered /run/pipzora-restore/pipzora-backup.key "$(target tampered)" tampered
+expect_exit 3 "refuses a tampered dump" restore /sets/tampered /run/prop-venturas-restore/pipzora-backup.key "$(target tampered)" tampered
 # A forged manifest: anyone holding the PUBLIC recipient can encrypt one and rewrite SHA256SUMS.
 # The restore must still catch it, because it compares the restored data, not the artifacts.
 dc cp "backup:/backups/$backup_id" "$work/sets/forged" >/dev/null
-docker run --rm --entrypoint bash -v "$secure:/k:ro" -v "$work/sets/forged:/set" "pipzora/backup:$current" -c '
+docker run --rm --entrypoint bash -v "$secure:/k:ro" -v "$work/sets/forged:/set" "prop-venturas/backup:$current" -c '
   set -euo pipefail
   age -d -i /k/pipzora-backup.key /set/manifest.json.age | jq -c ".tables[\"public.users\"] += 1" |
     age -r "$(grep -oE "age1[02-9ac-hj-np-z]{58}" /k/pipzora-backup.key | head -1)" >/set/manifest.new
   mv /set/manifest.new /set/manifest.json.age
   cd /set && sha256sum ./*.age | sed "s# \./# #" >SHA256SUMS'
-expect_exit 3 "detects a forged manifest after restoring" restore /sets/forged /run/pipzora-restore/pipzora-backup.key "$(target forged)" forged
+expect_exit 3 "detects a forged manifest after restoring" restore /sets/forged /run/prop-venturas-restore/pipzora-backup.key "$(target forged)" forged
 
 echo
 echo "#### Roll back (RUNBOOK › Roll back) to $previous"
 checkout "$work/previous" # the rehearsal's `git checkout --detach "$(cat .release.previous)"`
 rb cp .release.previous .release
-export PIPZORA_IMAGE_TAG="$(cat .release)"
+export PROP_VENTURAS_IMAGE_TAG="$(cat .release)"
+export PIPZORA_IMAGE_TAG="$PROP_VENTURAS_IMAGE_TAG"
 rb dc up -d --no-deps --no-build api engine worker edge
 wait_healthy api engine worker edge
 rb dc ps api engine worker edge --format '{{.Service}} {{.Image}}'
@@ -233,7 +237,8 @@ echo
 echo "#### Roll forward to $current"
 checkout "$work/current"
 echo "$current" >.release
-export PIPZORA_IMAGE_TAG="$current"
+export PROP_VENTURAS_IMAGE_TAG="$current"
+export PIPZORA_IMAGE_TAG="$PROP_VENTURAS_IMAGE_TAG"
 rb dc up -d
 wait_healthy
 

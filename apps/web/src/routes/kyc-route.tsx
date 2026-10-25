@@ -72,8 +72,8 @@ async function documentUpload(
 
 export function KycRoute() {
   useDocumentMeta(
-    "Identity verification — PIPZORA",
-    "Submit and track required PIPZORA identity verification.",
+    "Identity verification — Prop Venturas",
+    "Submit and track required Prop Venturas identity verification.",
   );
   const [version, reload] = React.useReducer((value: number) => value + 1, 0);
   const [state, setState] = React.useState<State>({ status: "loading" });

@@ -38,7 +38,7 @@ export const product = Object.freeze({
   id: PRODUCT_ID,
   model: "PIPZORA_ONE_STEP",
   modelId: "PIPZORA_ONE_STEP",
-  modelName: "Pipzora One-Step",
+  modelName: "Prop Venturas One-Step",
   structuralType: "ONE_STEP",
   billingFrequency: "WEEKLY",
   productVersion: 3,

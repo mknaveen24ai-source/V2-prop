@@ -85,7 +85,7 @@ function TicketError({
   return (
     <AccountArea
       title={missing ? "Ticket not found" : forbidden ? "Ticket unavailable" : "Support ticket"}
-      description="PIPZORA did not substitute a ticket or conversation."
+      description="Prop Venturas did not substitute a ticket or conversation."
     >
       <Card>
         <CardHeader>
@@ -234,7 +234,7 @@ function TicketThread({ ticket }: { readonly ticket: TraderTicketDetail }) {
             </span>
             <article className="min-w-0 rounded-md border border-border bg-background-secondary p-4">
               <header className="flex flex-wrap items-center justify-between gap-2">
-                <p className="text-sm font-semibold">{support ? "PIPZORA Support" : "You"}</p>
+                <p className="text-sm font-semibold">{support ? "Prop Venturas Support" : "You"}</p>
                 <time dateTime={message.createdAt} className="text-caption text-muted-foreground">
                   {formatDateTime(message.createdAt)}
                 </time>
@@ -252,8 +252,8 @@ function TicketThread({ ticket }: { readonly ticket: TraderTicketDetail }) {
 
 export function SupportTicketRoute() {
   useDocumentMeta(
-    "Support ticket — PIPZORA",
-    "Review and reply to an authenticated PIPZORA trader support ticket.",
+    "Support ticket — Prop Venturas",
+    "Review and reply to an authenticated Prop Venturas trader support ticket.",
   );
 
   const { ticketId } = useParams();

@@ -139,7 +139,7 @@ function CashPrizeClaim({
 
 export function CompetitionsRoute() {
   useDocumentMeta(
-    "Competitions — PIPZORA",
+    "Competitions — Prop Venturas",
     "Join free trading competitions and follow official rankings.",
   );
   const [version, reload] = React.useReducer((value: number) => value + 1, 0);
@@ -173,8 +173,11 @@ export function CompetitionsRoute() {
           description="Free-entry, isolated simulated accounts. Rankings and transitions are server-authoritative."
           aside={
             <span className="inline-flex items-center gap-2 text-sm font-semibold text-foreground-secondary">
-              <span className="size-2 rounded-full bg-[var(--pipzora-brand)]" aria-hidden="true" />
-              Official PIPZORA events
+              <span
+                className="size-2 rounded-full bg-[var(--prop-venturas-brand)]"
+                aria-hidden="true"
+              />
+              Official Prop Venturas events
             </span>
           }
         />

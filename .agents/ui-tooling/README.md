@@ -1,10 +1,10 @@
-# PIPZORA Codex UI tooling
+# Prop Venturas Codex UI tooling
 
 Installed on 2026-10-14 on `task/pipzora-ui-skills`, based on `origin/main` at `f0740d2`. User authorization permits Codex self-review and installation; this is not independent Antigravity review or CTO acceptance. Changes remain uncommitted.
 
 ## Use
 
-Five repository skills are available: `web-design-guidelines` for read-only design/accessibility review; `redesign-existing-projects` for authorized improvements; `gpt-taste` for explicitly requested experimental marketing art direction; `image-to-code` for explicit image/reference workflows; `playwright-cli` for authorized browser verification. Use one primary design skill. Existing PIPZORA skills and financial/security authority take precedence. Do not enable all design workflows together.
+Five repository skills are available: `web-design-guidelines` for read-only design/accessibility review; `redesign-existing-projects` for authorized improvements; `gpt-taste` for explicitly requested experimental marketing art direction; `image-to-code` for explicit image/reference workflows; `playwright-cli` for authorized browser verification. Use one primary design skill. Existing Prop Venturas skills and financial/security authority take precedence. Do not enable all design workflows together.
 
 Open Codex with this worktree as its workspace. The files are under `.agents/skills`; new skills should be available on the next turn, with a refreshed/new workspace session if needed. Verify the five names through `/skills` in that session. Live IDE discovery is not proven by filesystem inspection.
 
@@ -23,6 +23,8 @@ The separate npm package and lockfile under `.agents/tools/playwright-cli` are o
 ## Provenance and local adaptations
 
 [sources.json](sources.json) records exact upstream commits, original SKILL.md hashes, installed file hashes and source paths. The CLI lockfile records exact registry integrity values. Source snapshots, upstream comparisons and local patches are retained at `/home/prime24/pipzora-ui-skills-evidence`.
+
+Those hashes describe the original installation. The later Prop Venturas rename changes local branding overrides without rewriting that historical evidence manifest; it is not a fresh installation verification.
 
 Local adaptations scope all skills to authorized tasks, preserve exact financial evidence and existing tokens, require accessibility, and prohibit fabricated execution. GPT Taste's simulated Python output must never be represented as real execution. Image-to-Code's discovery is restricted to explicit workflows; image generation is optional within scope. Web Design Guidelines uses a reviewed local reference instead of fetching mutable upstream rules. Browser examples do not authorize credentials, uploads, weakening tests or broad session cleanup. Changes also normalize Markdown formatting. Taste's MIT and Playwright's Apache license notices are retained.
 

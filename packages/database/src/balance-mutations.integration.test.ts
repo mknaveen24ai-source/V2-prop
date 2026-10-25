@@ -362,7 +362,7 @@ describe("transactionally enforced closed-balance evidence", () => {
     }
   }, 15_000);
   it("upgrades populated legacy data without fabricated anchors or changing original financial state", async () => {
-    const folder = await mkdtemp(join(tmpdir(), "pipzora-balance-pre35-"));
+    const folder = await mkdtemp(join(tmpdir(), "prop-venturas-balance-pre35-"));
     let legacy: IsolatedTestDatabase | undefined;
     try {
       await mkdir(join(folder, "meta"));

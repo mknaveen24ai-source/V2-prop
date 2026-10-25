@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
-import { PipzoraBrand } from "@propfirm/ui/brand";
+import { PropVenturasBrand } from "@propfirm/ui/brand";
 import { Button } from "@propfirm/ui/components/button";
 import {
   Card,
@@ -76,7 +76,7 @@ export function InvitationRoute() {
       </div>
       <div className="w-full max-w-lg space-y-6">
         <div className="flex items-center justify-between gap-4">
-          <PipzoraBrand size="md" />
+          <PropVenturasBrand size="md" />
           <span className="rounded border border-border-strong px-2 py-1 text-xs font-semibold text-foreground-secondary">
             Admin access
           </span>

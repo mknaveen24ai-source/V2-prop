@@ -114,8 +114,8 @@ function TradingTerminalEmpty() {
 
 export function TradingTerminalRoute() {
   useDocumentMeta(
-    "Trading Terminal — PIPZORA",
-    "Use the authenticated PIPZORA trading terminal with Engine-authoritative state.",
+    "Trading Terminal — Prop Venturas",
+    "Use the authenticated Prop Venturas trading terminal with Engine-authoritative state.",
   );
   const navigate = useNavigate();
   const normalizeSessionError = useSessionAwareError();

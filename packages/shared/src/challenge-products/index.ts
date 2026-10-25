@@ -1,13 +1,21 @@
 import { decimalFromString } from "../decimal/index.js";
 
-export const PIPZORA_ACCOUNT_SIZES = [
+/** Rebrand labels at display boundaries without rewriting stored identities or snapshots. */
+export function challengeModelDisplayName(storedName: string): string;
+export function challengeModelDisplayName(storedName: null): null;
+export function challengeModelDisplayName(storedName: string | null): string | null;
+export function challengeModelDisplayName(storedName: string | null): string | null {
+  return storedName?.replace(/^pipzora\b/i, "Prop Venturas") ?? null;
+}
+
+export const PROP_VENTURAS_ACCOUNT_SIZES = [
   "10000.00000000",
   "25000.00000000",
   "50000.00000000",
   "100000.00000000",
   "200000.00000000",
 ] as const;
-export const PIPZORA_PRICES = {
+export const PROP_VENTURAS_PRICES = {
   "10000.00000000": "9.00000000",
   "25000.00000000": "19.00000000",
   "50000.00000000": "29.00000000",
@@ -20,25 +28,25 @@ export function weeklyProduct(accountSize: string, modelId = "PIPZORA_ONE_STEP")
   if (!parsed.equals(size)) throw new Error("WEEKLY_PRODUCT_NOT_SALEABLE");
   if (
     modelId !== "PIPZORA_ONE_STEP" ||
-    !PIPZORA_ACCOUNT_SIZES.includes(size as PipzoraAccountSize)
+    !PROP_VENTURAS_ACCOUNT_SIZES.includes(size as PropVenturasAccountSize)
   ) {
     throw new Error("WEEKLY_PRODUCT_NOT_SALEABLE");
   }
-  const weeklyFee = PIPZORA_PRICES[size as PipzoraAccountSize];
+  const weeklyFee = PROP_VENTURAS_PRICES[size as PropVenturasAccountSize];
   return Object.freeze({
     accountSize: size,
     weeklyFee,
     unlockFee: decimalFromString(weeklyFee).times(3).toFixed(8),
   });
 }
-export const PIPZORA_MODEL_IDS = ["PIPZORA_ONE_STEP"] as const;
-export type PipzoraModelId = (typeof PIPZORA_MODEL_IDS)[number];
-export type PipzoraAccountSize = (typeof PIPZORA_ACCOUNT_SIZES)[number];
+export const PROP_VENTURAS_MODEL_IDS = ["PIPZORA_ONE_STEP"] as const;
+export type PropVenturasModelId = (typeof PROP_VENTURAS_MODEL_IDS)[number];
+export type PropVenturasAccountSize = (typeof PROP_VENTURAS_ACCOUNT_SIZES)[number];
 
-export type PipzoraChallengeType = "ONE_STEP";
-export type PipzoraSpecialRule = "NONE";
+export type PropVenturasChallengeType = "ONE_STEP";
+export type PropVenturasSpecialRule = "NONE";
 
-export interface PipzoraPhaseRule {
+export interface PropVenturasPhaseRule {
   readonly phaseNumber: number;
   readonly profitTargetPercent: string;
   readonly minimumTradingDays: number;
@@ -49,7 +57,7 @@ export interface PipzoraPhaseRule {
   readonly qualifyingWeekPercent: string | null;
 }
 
-export interface PipzoraEvaluationPermissions {
+export interface PropVenturasEvaluationPermissions {
   readonly eaBotsAllowed: true;
   readonly scalpingAllowed: true;
   readonly swingAllowed: true;
@@ -59,19 +67,19 @@ export interface PipzoraEvaluationPermissions {
   readonly maximumOpenPositions: null;
 }
 
-export interface PipzoraModelRule {
-  readonly modelId: PipzoraModelId;
+export interface PropVenturasModelRule {
+  readonly modelId: PropVenturasModelId;
   readonly modelNumber: number;
   readonly modelName: string;
-  readonly challengeType: PipzoraChallengeType;
+  readonly challengeType: PropVenturasChallengeType;
   readonly ruleVersion: 3;
   readonly dailyLossPercent: string;
   readonly overallLossPercent: string;
   readonly consistencyPercent: string | null;
   readonly durationDays: number | null;
   readonly journeyMinimumTradingDays: number;
-  readonly specialRule: PipzoraSpecialRule;
-  readonly permissions: PipzoraEvaluationPermissions;
+  readonly specialRule: PropVenturasSpecialRule;
+  readonly permissions: PropVenturasEvaluationPermissions;
   readonly news: {
     readonly enabled: false;
     readonly provider: "FOREX_FACTORY";
@@ -79,10 +87,10 @@ export interface PipzoraModelRule {
     readonly windowMinutes: 3;
     readonly strikeLimit: 2;
   };
-  readonly phases: readonly PipzoraPhaseRule[];
+  readonly phases: readonly PropVenturasPhaseRule[];
 }
 
-const PERMISSIONS: PipzoraEvaluationPermissions = Object.freeze({
+const PERMISSIONS: PropVenturasEvaluationPermissions = Object.freeze({
   eaBotsAllowed: true,
   scalpingAllowed: true,
   swingAllowed: true,
@@ -110,7 +118,7 @@ interface PhaseInput {
   readonly qualifyingWeekPercent?: string;
 }
 
-function phase(phaseNumber: number, input: PhaseInput): PipzoraPhaseRule {
+function phase(phaseNumber: number, input: PhaseInput): PropVenturasPhaseRule {
   return Object.freeze({
     phaseNumber,
     profitTargetPercent: input.target,
@@ -124,20 +132,20 @@ function phase(phaseNumber: number, input: PhaseInput): PipzoraPhaseRule {
 }
 
 interface ModelInput {
-  readonly id: PipzoraModelId;
+  readonly id: PropVenturasModelId;
   readonly number: number;
   readonly name: string;
-  readonly type: PipzoraChallengeType;
+  readonly type: PropVenturasChallengeType;
   readonly daily: string;
   readonly overall: string;
   readonly consistency: string | null;
   readonly duration: number | null;
   readonly phases: readonly PhaseInput[];
   readonly journeyDays?: number;
-  readonly special?: PipzoraSpecialRule;
+  readonly special?: PropVenturasSpecialRule;
 }
 
-function model(input: ModelInput): PipzoraModelRule {
+function model(input: ModelInput): PropVenturasModelRule {
   return Object.freeze({
     modelId: input.id,
     modelNumber: input.number,
@@ -157,11 +165,11 @@ function model(input: ModelInput): PipzoraModelRule {
 }
 
 /** Current development policy; existing One-Step accounts adopt the same rules. */
-export const PIPZORA_MODELS: readonly PipzoraModelRule[] = Object.freeze([
+export const PROP_VENTURAS_MODELS: readonly PropVenturasModelRule[] = Object.freeze([
   model({
     id: "PIPZORA_ONE_STEP",
     number: 25,
-    name: "Pipzora One-Step",
+    name: "Prop Venturas One-Step",
     type: "ONE_STEP",
     daily: "2.00000000",
     overall: "4.00000000",
@@ -171,9 +179,8 @@ export const PIPZORA_MODELS: readonly PipzoraModelRule[] = Object.freeze([
   }),
 ]);
 
-export const PIPZORA_MODEL_BY_ID: ReadonlyMap<PipzoraModelId, PipzoraModelRule> = new Map(
-  PIPZORA_MODELS.map((value) => [value.modelId, value]),
-);
+export const PROP_VENTURAS_MODEL_BY_ID: ReadonlyMap<PropVenturasModelId, PropVenturasModelRule> =
+  new Map(PROP_VENTURAS_MODELS.map((value) => [value.modelId, value]));
 
 function positivePercent(value: string, field: string): void {
   const decimal = decimalFromString(value);
@@ -182,10 +189,10 @@ function positivePercent(value: string, field: string): void {
   }
 }
 
-export function validatePipzoraCatalogue(
-  models: readonly PipzoraModelRule[] = PIPZORA_MODELS,
+export function validatePropVenturasCatalogue(
+  models: readonly PropVenturasModelRule[] = PROP_VENTURAS_MODELS,
 ): void {
-  if (models.length !== 1) throw new RangeError("Pipzora offers one challenge model");
+  if (models.length !== 1) throw new RangeError("Prop Venturas offers one challenge model");
   const value = models[0];
   if (
     value === undefined ||
@@ -205,8 +212,8 @@ export function validatePipzoraCatalogue(
   positivePercent(value.dailyLossPercent, "dailyLossPercent");
 }
 
-export function pipzoraPrice(accountSize: PipzoraAccountSize): string {
-  return PIPZORA_PRICES[accountSize];
+export function propVenturasPrice(accountSize: PropVenturasAccountSize): string {
+  return PROP_VENTURAS_PRICES[accountSize];
 }
 
-validatePipzoraCatalogue();
+validatePropVenturasCatalogue();

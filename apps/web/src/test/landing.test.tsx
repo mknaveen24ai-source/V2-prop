@@ -105,8 +105,8 @@ describe("public landing", () => {
     );
     expect(screen.getByRole("navigation", { name: "Public navigation" })).toBeInTheDocument();
     expect(
-      within(screen.getByRole("banner")).getByRole("link", { name: "PIPZORA home" }),
-    ).toHaveTextContent("PIPZORA");
+      within(screen.getByRole("banner")).getByRole("link", { name: "Prop Venturas home" }),
+    ).toHaveTextContent("Prop Venturas");
     expect(
       within(screen.getByRole("banner")).getByRole("link", { name: "View Programs" }),
     ).toHaveAttribute("href", "#programs");
@@ -114,9 +114,11 @@ describe("public landing", () => {
       screen.getByRole("heading", { level: 2, name: /find your starting point/i }),
     ).toBeInTheDocument();
     const footer = screen.getByRole("contentinfo");
-    expect(within(footer).getByRole("link", { name: "PIPZORA home" })).toHaveTextContent("PIPZORA");
+    expect(within(footer).getByRole("link", { name: "Prop Venturas home" })).toHaveTextContent(
+      "Prop Venturas",
+    );
     expect(footer).toHaveTextContent("Clear objectives.");
-    expect(document.title).toBe("PIPZORA — A Higher Standard for Traders");
+    expect(document.title).toBe("Prop Venturas — A Higher Standard for Traders");
     expect(document.body).not.toHaveTextContent(/[®™]/);
     await screen.findByText("No challenges are currently available");
   });
@@ -135,7 +137,7 @@ describe("public landing", () => {
     expect(
       screen.getByRole("navigation", { name: "Mobile public navigation" }),
     ).toBeInTheDocument();
-    expect(screen.getByRole("heading", { name: "Navigate PIPZORA" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Navigate Prop Venturas" })).toBeInTheDocument();
   });
 
   it("expands a factual FAQ answer and exposes its state", async () => {
@@ -166,14 +168,14 @@ describe("public landing", () => {
     renderLanding();
 
     expect(document.documentElement).toHaveAttribute("data-theme", "dark");
-    expect(await screen.findByRole("heading", { name: "Pipzora One-Step" })).toBeVisible();
+    expect(await screen.findByRole("heading", { name: "Prop Venturas One-Step" })).toBeVisible();
     await user.click(screen.getByRole("button", { name: "Switch to light theme" }));
     expect(document.documentElement).toHaveAttribute("data-theme", "light");
     expect(screen.getByRole("heading", { level: 1 })).toBeVisible();
     expect(
-      within(screen.getByRole("banner")).getByRole("link", { name: "PIPZORA home" }),
+      within(screen.getByRole("banner")).getByRole("link", { name: "Prop Venturas home" }),
     ).toBeVisible();
-    expect(screen.getByRole("heading", { name: "Pipzora One-Step" })).toBeVisible();
+    expect(screen.getByRole("heading", { name: "Prop Venturas One-Step" })).toBeVisible();
   });
 
   it("shows challenge-product loading state", () => {
@@ -192,7 +194,7 @@ describe("public landing", () => {
     renderLanding();
 
     expect(
-      await screen.findByRole("heading", { level: 3, name: "Pipzora One-Step" }),
+      await screen.findByRole("heading", { level: 3, name: "Prop Venturas One-Step" }),
     ).toBeVisible();
     expect(screen.getByText("USD 10,000.00")).toBeVisible();
     expect(screen.getByText("USD 9.00")).toBeVisible();
@@ -230,7 +232,7 @@ describe("public landing", () => {
       vi.fn<typeof fetch>().mockResolvedValue(jsonResponse({ data: [product] })),
     );
     renderLanding();
-    const heading = await screen.findByRole("heading", { name: "Pipzora One-Step" });
+    const heading = await screen.findByRole("heading", { name: "Prop Venturas One-Step" });
     const card = within(heading.closest('[data-slot="card"]') as HTMLElement);
     expect(card.getByText("≤ 35%", { selector: "dd" })).toBeVisible();
     expect(card.getByText("12%")).toBeVisible();
@@ -265,7 +267,7 @@ describe("public landing", () => {
       id: "77d335d7-2502-43e7-9df9-cba98779e631",
       model: "PIPZORA_ONE_STEP",
       modelId: "PIPZORA_ONE_STEP",
-      modelName: "Pipzora One-Step 25K",
+      modelName: "Prop Venturas One-Step 25K",
       modelNumber: 25,
       structuralType: "ONE_STEP",
       stepCount: 1,
@@ -278,7 +280,7 @@ describe("public landing", () => {
       id: "77d335d7-2502-43e7-9df9-cba98779e633",
       model: "PIPZORA_ASCEND",
       modelId: "PIPZORA_ASCEND",
-      modelName: "Pipzora Ascend",
+      modelName: "Prop Venturas Ascend",
       modelNumber: 257,
       structuralType: "THREE_STEP",
       stepCount: 3,
@@ -311,16 +313,18 @@ describe("public landing", () => {
 
     expect(await screen.findByText("2 of 2 challenge options shown")).toBeVisible();
     expect(screen.queryByRole("radio", { name: "2 steps" })).not.toBeInTheDocument();
-    expect(screen.queryByRole("heading", { name: "Pipzora Ascend" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "Prop Venturas Ascend" })).not.toBeInTheDocument();
     expect(
       screen.queryByRole("heading", { name: "Obsolete one-time product" }),
     ).not.toBeInTheDocument();
     await user.click(screen.getByRole("radio", { name: "$25K" }));
-    expect(screen.getByRole("heading", { name: "Pipzora One-Step 25K" })).toBeVisible();
+    expect(screen.getByRole("heading", { name: "Prop Venturas One-Step 25K" })).toBeVisible();
     expect(screen.getByText("1 of 2 challenge options shown")).toBeVisible();
     await user.click(screen.getByRole("radio", { name: "$10K" }));
-    expect(screen.getByRole("heading", { name: "Pipzora One-Step" })).toBeVisible();
-    expect(screen.queryByRole("heading", { name: "Pipzora One-Step 25K" })).not.toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Prop Venturas One-Step" })).toBeVisible();
+    expect(
+      screen.queryByRole("heading", { name: "Prop Venturas One-Step 25K" }),
+    ).not.toBeInTheDocument();
     expect(screen.getByText("1 of 2 challenge options shown")).toBeVisible();
   });
 
@@ -328,7 +332,7 @@ describe("public landing", () => {
     const limited = {
       ...product,
       id: "77d335d7-2502-43e7-9df9-cba98779e634",
-      modelName: "Pipzora One-Step Limited",
+      modelName: "Prop Venturas One-Step Limited",
       inventory: {
         mode: "LIMITED",
         availableQuantity: 3,
@@ -340,7 +344,7 @@ describe("public landing", () => {
     const soldOut = {
       ...product,
       id: "77d335d7-2502-43e7-9df9-cba98779e635",
-      modelName: "Pipzora One-Step Sold Out",
+      modelName: "Prop Venturas One-Step Sold Out",
       inventory: {
         mode: "LIMITED",
         availableQuantity: 0,
@@ -360,7 +364,7 @@ describe("public landing", () => {
     renderLanding();
 
     expect(await screen.findByText("Only 3 left")).toBeVisible();
-    const soldOutHeading = screen.getByRole("heading", { name: "Pipzora One-Step Sold Out" });
+    const soldOutHeading = screen.getByRole("heading", { name: "Prop Venturas One-Step Sold Out" });
     const soldOutCard = soldOutHeading.closest('[data-slot="card"]');
     expect(soldOutCard).not.toBeNull();
     expect(within(soldOutCard as HTMLElement).getByText("Sold out")).toBeVisible();

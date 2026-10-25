@@ -1,8 +1,8 @@
-# PIPZORA DEVTOOLS-001
+# Prop Venturas DEVTOOLS-001
 
 Isolated on-demand pnpm tooling. Read the root `PIPZORA-TOOLING-USAGE-GUIDE.md` and 23-entry verification manifest. This package is intentionally outside application workspace globs and adds no application providers or runtime dependencies.
 
-PIPZORA CTO/user rules override ECC/Superpowers worktree, parallel-agent or publication suggestions. Choose one narrow workflow. Neither native plugin registration nor synthetic tests certify application integration.
+Prop Venturas CTO/user rules override ECC/Superpowers worktree, parallel-agent or publication suggestions. Choose one narrow workflow. Neither native plugin registration nor synthetic tests certify application integration.
 
 ## Architecture diagram sources
 
@@ -17,4 +17,4 @@ Render each with `pnpm --dir .agents/tools/devtools-001 exec mmdc -i diagrams/<n
 
 ## Limits
 
-Only the evidence named in the manifest counts as verified. `services/signoz-casting.yaml` is an unrendered preparation file. Chatwoot is syntax-checked but not runtime-tested and requires task-only DB preparation. Real PIPZORA authentication/commerce/trading browser journeys, contract runs, network recovery and backend tracing remain pending. Existing UI components and tokens are reused through Storybook; synthetic Query/Table/Virtual examples do not replace application flows.
+Only the evidence named in the manifest counts as verified. `services/signoz-casting.yaml` is an unrendered preparation file. Chatwoot is syntax-checked but not runtime-tested and requires task-only DB preparation. Real Prop Venturas authentication/commerce/trading browser journeys, contract runs, network recovery and backend tracing remain pending. Existing UI components and tokens are reused through Storybook; synthetic Query/Table/Virtual examples do not replace application flows.

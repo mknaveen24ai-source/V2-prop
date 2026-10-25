@@ -5,7 +5,7 @@ import { MarketingHeader } from "./components/marketing-header";
 import { MarketingFooter } from "./components/marketing-footer";
 import { Metadata, RouteFocus } from "./components/metadata";
 import { ContactCta, PageIntro } from "./components/editorial";
-import { THEME_KEY } from "./data/site";
+import { LEGACY_THEME_KEY, THEME_KEY } from "./data/site";
 import { HomeRoute } from "./routes/home-route";
 import { AboutRoute } from "./routes/about-route";
 import { PlatformRoute } from "./routes/platform-route";
@@ -19,7 +19,7 @@ import { RiskDisclosureRoute } from "./routes/risk-disclosure-route";
 
 export function App() {
   return (
-    <ThemeProvider storageKey={THEME_KEY}>
+    <ThemeProvider storageKey={THEME_KEY} legacyStorageKey={LEGACY_THEME_KEY}>
       <TooltipProvider>
         <Metadata />
         <RouteFocus />
@@ -45,7 +45,8 @@ export function App() {
                 element={
                   <PageIntro category="Page not found" title="Let's find your way back.">
                     <p>
-                      This page is unavailable. <Link to="/">Return to the PIPZORA homepage</Link>.
+                      This page is unavailable.{" "}
+                      <Link to="/">Return to the Prop Venturas homepage</Link>.
                     </p>
                   </PageIntro>
                 }

@@ -94,14 +94,14 @@ describe("HTTP latency and status by route template", () => {
     await new Promise((resolve) => setTimeout(resolve, 50));
     const text = await registry.metrics();
     expect(text).toMatch(
-      /pipzora_http_request_duration_seconds_count\{[^}]*method="GET"[^}]*route="\/api\/v1\/payouts\/:id"[^}]*status="200"[^}]*\} 3/,
+      /prop_venturas_http_request_duration_seconds_count\{[^}]*method="GET"[^}]*route="\/api\/v1\/payouts\/:id"[^}]*status="200"[^}]*\} 3/,
     );
     expect(text).toMatch(/route="\/api\/v1\/payouts\/:id"[^}]*status="503"/);
     expect(text).not.toMatch(/payouts\/1"/);
     expect(text).not.toContain("scan/");
     const unmatched = text
       .split("\n")
-      .filter((line) => line.startsWith("pipzora_http_request_duration_seconds_count"))
+      .filter((line) => line.startsWith("prop_venturas_http_request_duration_seconds_count"))
       .filter((line) => line.includes(`route="${ROUTE_UNMATCHED}"`));
     expect(unmatched).toHaveLength(1);
     expect(unmatched[0]).toMatch(/status="404"[^}]*\} 40$/);
@@ -117,17 +117,17 @@ describe("DB pool metrics", () => {
     });
     const text = await registry.metrics();
     expect(text).toContain(
-      'pipzora_db_pool_connections{pool="main",state="total",service="api"} 6',
+      'prop_venturas_db_pool_connections{pool="main",state="total",service="api"} 6',
     );
-    expect(text).toContain('pipzora_db_pool_connections{pool="main",state="idle",service="api"} 2');
+    expect(text).toContain('prop_venturas_db_pool_connections{pool="main",state="idle",service="api"} 2');
     expect(text).toContain(
-      'pipzora_db_pool_connections{pool="main",state="waiting",service="api"} 1',
+      'prop_venturas_db_pool_connections{pool="main",state="waiting",service="api"} 1',
     );
-    expect(text).toContain('pipzora_db_pool_max_connections{pool="main",service="api"} 10');
+    expect(text).toContain('prop_venturas_db_pool_max_connections{pool="main",service="api"} 10');
     expect(text).toContain(
-      'pipzora_db_pool_connections{pool="health",state="idle",service="api"} 1',
+      'prop_venturas_db_pool_connections{pool="health",state="idle",service="api"} 1',
     );
-    expect(text).toContain('pipzora_db_pool_max_connections{pool="health",service="api"} 1');
+    expect(text).toContain('prop_venturas_db_pool_max_connections{pool="health",service="api"} 1');
   });
 });
 
@@ -137,18 +137,18 @@ describe("database-backed operational gauges", () => {
     registerOperationalGauges(registry, () => Promise.resolve(snapshot));
     const text = await registry.metrics();
     for (const line of [
-      'pipzora_operational_snapshot_up{service="api"} 1',
-      'pipzora_outbox_pending_messages{service="api"} 4',
-      'pipzora_outbox_oldest_pending_age_seconds{service="api"} 321.5',
-      'pipzora_payment_reconciliation_failures_24h{service="api"} 2',
-      'pipzora_account_risk_holds_active{service="api"} 5',
-      'pipzora_payout_requests{status="PROCESSING",service="api"} 1',
-      'pipzora_payout_oldest_age_seconds{status="PROCESSING",service="api"} 4000',
-      'pipzora_backlog_items{kind="pending_orders",service="api"} 3',
-      'pipzora_worker_heartbeat_age_seconds{name="WORKER_PROCESS",service="api"} 7',
-      'pipzora_worker_heartbeat_last_success_timestamp_seconds{name="DATABASE_BACKUP",service="api"} 1759900000',
-      'pipzora_worker_heartbeat_failed{name="DATABASE_BACKUP",service="api"} 1',
-      'pipzora_worker_heartbeat_failed{name="WORKER_PROCESS",service="api"} 0',
+      'prop_venturas_operational_snapshot_up{service="api"} 1',
+      'prop_venturas_outbox_pending_messages{service="api"} 4',
+      'prop_venturas_outbox_oldest_pending_age_seconds{service="api"} 321.5',
+      'prop_venturas_payment_reconciliation_failures_24h{service="api"} 2',
+      'prop_venturas_account_risk_holds_active{service="api"} 5',
+      'prop_venturas_payout_requests{status="PROCESSING",service="api"} 1',
+      'prop_venturas_payout_oldest_age_seconds{status="PROCESSING",service="api"} 4000',
+      'prop_venturas_backlog_items{kind="pending_orders",service="api"} 3',
+      'prop_venturas_worker_heartbeat_age_seconds{name="WORKER_PROCESS",service="api"} 7',
+      'prop_venturas_worker_heartbeat_last_success_timestamp_seconds{name="DATABASE_BACKUP",service="api"} 1759900000',
+      'prop_venturas_worker_heartbeat_failed{name="DATABASE_BACKUP",service="api"} 1',
+      'prop_venturas_worker_heartbeat_failed{name="WORKER_PROCESS",service="api"} 0',
     ]) {
       expect(text).toContain(line);
     }
@@ -175,11 +175,11 @@ describe("database-backed operational gauges", () => {
       cacheMilliseconds: 1,
     });
     const text = await registry.metrics();
-    expect(text).toContain('pipzora_operational_snapshot_up{service="api"} 0');
+    expect(text).toContain('prop_venturas_operational_snapshot_up{service="api"} 0');
     // Unknown, not zero: prom-client prints NaN as `Nan`, which Prometheus parses as NaN.
-    expect(text).toMatch(/^pipzora_outbox_pending_messages\{service="api"\} nan$/im);
-    expect(text).toMatch(/^pipzora_outbox_oldest_pending_age_seconds\{service="api"\} nan$/im);
-    expect(text).not.toMatch(/^pipzora_worker_heartbeat_age_seconds\{/m);
+    expect(text).toMatch(/^prop_venturas_outbox_pending_messages\{service="api"\} nan$/im);
+    expect(text).toMatch(/^prop_venturas_outbox_oldest_pending_age_seconds\{service="api"\} nan$/im);
+    expect(text).not.toMatch(/^prop_venturas_worker_heartbeat_age_seconds\{/m);
   });
 
   it("gives up on a hung database read after the timeout", async () => {
@@ -190,7 +190,7 @@ describe("database-backed operational gauges", () => {
     const started = Date.now();
     const text = await registry.metrics();
     expect(Date.now() - started).toBeLessThan(2_000);
-    expect(text).toContain('pipzora_operational_snapshot_up{service="api"} 0');
+    expect(text).toContain('prop_venturas_operational_snapshot_up{service="api"} 0');
   });
 });
 

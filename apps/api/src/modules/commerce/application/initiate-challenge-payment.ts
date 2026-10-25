@@ -63,8 +63,8 @@ export class InitiateChallengePaymentUseCase {
           orderId: reserved.payment.publicPaymentId,
           publicCheckoutId: reserved.payment.publicCheckoutId,
           publicPaymentId: reserved.payment.publicPaymentId,
-          orderName: `Pipzora challenge ${reserved.payment.publicCheckoutId}`,
-          description: "Pipzora challenge purchase",
+          orderName: `Prop Venturas challenge ${reserved.payment.publicCheckoutId}`,
+          description: "Prop Venturas challenge purchase",
         });
       } catch (error: unknown) {
         if (!(error instanceof PaymentProviderError) || !error.ambiguousCreate) {

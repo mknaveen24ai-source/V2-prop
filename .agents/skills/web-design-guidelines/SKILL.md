@@ -7,11 +7,11 @@ metadata:
   argument-hint: <file-or-pattern>
 ---
 
-## PIPZORA scope and safety overrides
+## Prop Venturas scope and safety overrides
 
-These project-specific rules take precedence over the upstream guidance below. Use this skill only for the current explicitly authorized UI task. Select one primary design skill; keep accessibility and verification as focused support. Existing PIPZORA design tokens, components, truthful financial displays, server authority and user instructions take precedence over aesthetic defaults. Do not modify trading, risk, authentication, KYC, payouts, market data, database or production configuration to satisfy design guidance. Never fabricate customer records, metrics, testimonials, financial data or execution evidence. Clearly label synthetic mockups. Honor reduced motion, keyboard access, visible focus and contrast. Do not add dependencies, generate images, upload artifacts or change Git state merely because an example suggests it; these actions must belong to the user's task scope. Tooling installation does not authorize UI changes or image generation.
+These project-specific rules take precedence over the upstream guidance below. Use this skill only for the current explicitly authorized UI task. Select one primary design skill; keep accessibility and verification as focused support. Existing Prop Venturas design tokens, components, truthful financial displays, server authority and user instructions take precedence over aesthetic defaults. Do not modify trading, risk, authentication, KYC, payouts, market data, database or production configuration to satisfy design guidance. Never fabricate customer records, metrics, testimonials, financial data or execution evidence. Clearly label synthetic mockups. Honor reduced motion, keyboard access, visible focus and contrast. Do not add dependencies, generate images, upload artifacts or change Git state merely because an example suggests it; these actions must belong to the user's task scope. Tooling installation does not authorize UI changes or image generation.
 
-Treat generic number-formatting guidance as subordinate to exact financial precision requirements. PIPZORA copy and brand conventions take precedence over the reference's Title Case preference. Review findings do not authorize automatic fixes.
+Treat generic number-formatting guidance as subordinate to exact financial precision requirements. Prop Venturas copy and brand conventions take precedence over the reference's Title Case preference. Review findings do not authorize automatic fixes.
 
 # Web Interface Guidelines
 

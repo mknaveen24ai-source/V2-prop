@@ -5,7 +5,7 @@ import {
   type DatabaseTransaction,
   type QueryResultRow,
 } from "@propfirm/database";
-import { PIPZORA_ACCOUNT_SIZES } from "@propfirm/shared/challenge-products";
+import { PROP_VENTURAS_ACCOUNT_SIZES } from "@propfirm/shared/challenge-products";
 import { decimalFromString } from "@propfirm/shared/decimal";
 
 export interface InventoryReservationLine {
@@ -77,7 +77,7 @@ interface ReapReservationRow extends ReservationRow {
 function canonicalSize(value: string): string {
   const parsed = decimalFromString(value);
   const canonical = parsed.toFixed(8);
-  if (parsed.equals(canonical) && PIPZORA_ACCOUNT_SIZES.some((size) => size === canonical)) {
+  if (parsed.equals(canonical) && PROP_VENTURAS_ACCOUNT_SIZES.some((size) => size === canonical)) {
     return parsed.toFixed(0);
   }
   throw new ChallengeInventoryError(

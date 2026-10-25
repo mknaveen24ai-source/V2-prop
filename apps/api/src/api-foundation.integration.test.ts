@@ -71,7 +71,7 @@ async function createSecurityFixture(
   storageFactory?: (directory: string) => UploadStorage,
   observeRequest?: (request: IncomingMessage) => void,
 ) {
-  const directory = await mkdtemp(join(tmpdir(), "pipzora-http-security-"));
+  const directory = await mkdtemp(join(tmpdir(), "prop-venturas-http-security-"));
   let completedUploads = 0;
   let completedJsonRequests = 0;
 

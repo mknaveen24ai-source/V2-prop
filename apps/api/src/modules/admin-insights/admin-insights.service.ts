@@ -1,5 +1,6 @@
 import { Inject, Injectable } from "@nestjs/common";
 import type { QueryResultRow } from "@propfirm/database";
+import { challengeModelDisplayName } from "@propfirm/shared/challenge-products";
 import { RuntimeClients } from "../../platform/infrastructure/runtime-clients.js";
 
 interface OverviewRow extends QueryResultRow {
@@ -194,7 +195,7 @@ export class AdminInsightsService {
           return Object.freeze({
             id: row.id,
             modelCode: row.model_code,
-            modelName: row.model_name,
+            modelName: challengeModelDisplayName(row.model_name),
             stepType: row.challenge_type,
             status: row.status,
             accountSize: row.account_size,

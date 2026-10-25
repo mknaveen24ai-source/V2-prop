@@ -9,10 +9,10 @@ try {
   const password = randomBytes(24).toString("hex");
   await writeFile(
     new URL("../../../output/devtools-001/kuma-account.json", import.meta.url),
-    JSON.stringify({ username: "pipzora_synthetic", password }),
+    JSON.stringify({ username: "prop_venturas_synthetic", password }),
     { mode: 0o600 },
   );
-  await p.locator("#floatingInput").fill("pipzora_synthetic");
+  await p.locator("#floatingInput").fill("prop_venturas_synthetic");
   await p.locator("#floatingPassword").fill(password);
   await p.locator("#repeat").fill(password);
   await p.getByRole("button", { name: "Create", exact: true }).click();

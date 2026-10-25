@@ -33,7 +33,7 @@ export function PrivacyRoute() {
           <p>
             This site provides product information. It has no account registration, contact form,
             payment processing or waitlist database. The application does not send visitor
-            information to a PIPZORA backend, advertising tracker or analytics service.
+            information to a Prop Venturas backend, advertising tracker or analytics service.
           </p>
         </section>
         <section>
@@ -42,8 +42,8 @@ export function PrivacyRoute() {
           </h2>
           <p>
             If you change the light or dark theme, the site stores the choice in your browser's
-            local storage under <code>pipzora-marketing-theme</code>. It contains only “light” or
-            “dark”, stays on your device and is not sent by this application to a server. You can
+            local storage under <code>prop-venturas-marketing-theme</code>. It contains only “light”
+            or “dark”, stays on your device and is not sent by this application to a server. You can
             remove it by clearing this site's browser storage.
           </p>
           <p>

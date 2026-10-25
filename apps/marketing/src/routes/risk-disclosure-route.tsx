@@ -17,7 +17,7 @@ export function RiskDisclosureRoute() {
         <section>
           <h2>Simulated trading</h2>
           <p>
-            PIPZORA is designed for trading in a simulated environment. Orders and positions
+            Prop Venturas is designed for trading in a simulated environment. Orders and positions
             represent simulated activity. This marketing website does not provide live brokerage
             execution or access to financial markets.
           </p>
@@ -70,7 +70,7 @@ export function RiskDisclosureRoute() {
           <p>
             Review the <Link to="/evaluation">current evaluation model</Link> and{" "}
             <Link to="/terms">pre-launch website terms</Link>, or{" "}
-            <Link to="/contact">contact PIPZORA</Link> for clarification.
+            <Link to="/contact">contact Prop Venturas</Link> for clarification.
           </p>
         </section>
       </article>

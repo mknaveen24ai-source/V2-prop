@@ -11,7 +11,7 @@ const READINESS_POOL = Object.freeze({
   idleTimeoutMillis: 10_000,
   statement_timeout: 1_500,
   query_timeout: 1_500,
-  application_name: "pipzora-api-readiness",
+  application_name: "prop-venturas-api-readiness",
 });
 
 @Injectable()

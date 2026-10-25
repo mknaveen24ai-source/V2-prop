@@ -23,7 +23,7 @@ describe("migration runner advisory lock", () => {
   let holder: PoolClient | undefined;
 
   beforeAll(async () => {
-    emptyFolder = await mkdtemp(join(tmpdir(), "pipzora-migration-lock-"));
+    emptyFolder = await mkdtemp(join(tmpdir(), "prop-venturas-migration-lock-"));
     await mkdir(join(emptyFolder, "meta"));
     await writeFile(
       join(emptyFolder, "meta/_journal.json"),

@@ -1,7 +1,7 @@
 import { SetMetadata } from "@nestjs/common";
 
-export const ADMIN_AUDIT_METADATA = "pipzora:admin-audit";
-export const ADMIN_AUDIT_EXEMPT_METADATA = "pipzora:admin-audit-exempt";
+export const ADMIN_AUDIT_METADATA = "prop-venturas:admin-audit";
+export const ADMIN_AUDIT_EXEMPT_METADATA = "prop-venturas:admin-audit-exempt";
 
 export interface AdminAuditOptions {
   /** Stable machine name of the operation, e.g. `RISK_HOLD_RESOLVE`. */

@@ -11,7 +11,7 @@ const footerGroups = [
     ],
   },
   {
-    title: "Pipzora",
+    title: "Prop Venturas",
     links: [
       ["Principles", "#about"],
       ["Program rules", "#rules"],
@@ -46,7 +46,7 @@ export function PublicFooter() {
           </nav>
         </div>
         <div className="landing-footer-bottom">
-          <span>© {new Date().getFullYear()} PIPZORA</span>
+          <span>© {new Date().getFullYear()} Prop Venturas</span>
           <span>Trading programs with published objectives and risk limits.</span>
           <a href="#main-content">Back to top ↑</a>
         </div>

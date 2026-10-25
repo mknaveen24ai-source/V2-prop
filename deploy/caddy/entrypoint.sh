@@ -9,7 +9,7 @@ ADMIN_ALLOWED_CIDRS=$(printf '%s' "${ADMIN_ALLOWED_CIDRS:-}" | tr ',\t\n' '   ' 
 export ADMIN_ALLOWED_CIDRS
 if [ -z "$ADMIN_ALLOWED_CIDRS" ]; then
   unset ADMIN_ALLOWED_CIDRS
-  echo '{"level":"warn","logger":"pipzora.edge","msg":"ADMIN_ALLOWED_CIDRS is empty: the Admin and Support hosts accept every client IP"}' >&2
+  echo '{"level":"warn","logger":"prop-venturas.edge","msg":"ADMIN_ALLOWED_CIDRS is empty: the Admin and Support hosts accept every client IP"}' >&2
 fi
 
 # O-01 / D-32: browser error tracking (Sentry) is allowed on the three authenticated SPAs (web, admin,
@@ -21,7 +21,7 @@ SENTRY_BROWSER_INGEST_ORIGIN=$(printf '%s' "${SENTRY_BROWSER_INGEST_ORIGIN:-}" |
 if [ -n "$SENTRY_BROWSER_INGEST_ORIGIN" ]; then
   if ! printf '%s' "$SENTRY_BROWSER_INGEST_ORIGIN" |
     grep -Eq '^https://[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?(:[0-9]{1,5})?$'; then
-    echo '{"level":"error","logger":"pipzora.edge","msg":"SENTRY_BROWSER_INGEST_ORIGIN must be a single https origin such as https://o123456.ingest.sentry.io (no wildcard, path or credentials)"}' >&2
+    echo '{"level":"error","logger":"prop-venturas.edge","msg":"SENTRY_BROWSER_INGEST_ORIGIN must be a single https origin such as https://o123456.ingest.sentry.io (no wildcard, path or credentials)"}' >&2
     exit 1
   fi
   SPA_CSP_CONNECT_EXTRA=" $SENTRY_BROWSER_INGEST_ORIGIN"

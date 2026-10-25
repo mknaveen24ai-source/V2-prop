@@ -77,7 +77,7 @@ export function ContactCta() {
         </div>
         <div className="cta-action">
           <EarlyAccessDialog />
-          <TextLink to="/contact">Contact PIPZORA</TextLink>
+          <TextLink to="/contact">Contact Prop Venturas</TextLink>
           <p className="secondary-copy">
             Pre-launch. Your email app opens when you choose to send a request.
           </p>

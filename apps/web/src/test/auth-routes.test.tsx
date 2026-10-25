@@ -45,21 +45,23 @@ describe("public trader auth routes", () => {
   });
 
   it.each([
-    ["/login", "Login — PIPZORA"],
-    ["/register", "Create Account — PIPZORA"],
-    ["/verify-email", "Verify Email — PIPZORA"],
-    ["/forgot-password", "Reset Access — PIPZORA"],
-    ["/reset-password", "Reset Password — PIPZORA"],
-  ])("renders shared PIPZORA identity and metadata on %s", (path, title) => {
+    ["/login", "Login — Prop Venturas"],
+    ["/register", "Create Account — Prop Venturas"],
+    ["/verify-email", "Verify Email — Prop Venturas"],
+    ["/forgot-password", "Reset Access — Prop Venturas"],
+    ["/reset-password", "Reset Password — Prop Venturas"],
+  ])("renders shared Prop Venturas identity and metadata on %s", (path, title) => {
     vi.stubGlobal("fetch", vi.fn<typeof fetch>());
     renderRoutes(path);
 
-    expect(screen.getByRole("link", { name: "PIPZORA home" })).toHaveTextContent("PIPZORA");
+    expect(screen.getByRole("link", { name: "Prop Venturas home" })).toHaveTextContent(
+      "Prop Venturas",
+    );
     const overview = screen.getByRole("complementary", {
       name: "Secure account access overview",
     });
-    expect(overview).toHaveTextContent("PIPZORAFUND TRADERS FURTHER");
-    expect(overview.querySelector('[data-pipzora-brand="lockup"]')).toHaveAttribute(
+    expect(overview).toHaveTextContent("Prop VenturasFUND TRADERS FURTHER");
+    expect(overview.querySelector('[data-prop-venturas-brand="lockup"]')).toHaveAttribute(
       "aria-hidden",
       "true",
     );

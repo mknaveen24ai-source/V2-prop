@@ -77,6 +77,7 @@ describe("isolated test database safety", () => {
     vi.unstubAllEnvs();
   });
   beforeEach(() => {
+    vi.stubEnv("PROP_VENTURAS_RETAIN_ISOLATED_TEST_DATABASES", undefined);
     vi.stubEnv("PIPZORA_RETAIN_ISOLATED_TEST_DATABASES", "false");
     vi.resetAllMocks();
     maintenancePoolMocks.connect.mockResolvedValue({
@@ -231,27 +232,33 @@ describe("isolated test database safety", () => {
     await database.destroy();
   });
 
-  it("retains factory-created databases with explicit evidence-retention opt-in", async () => {
-    vi.stubEnv("PIPZORA_RETAIN_ISOLATED_TEST_DATABASES", "true");
-    const authorization = authorizeDestructiveTestDatabase(
-      loadTestConfig({ ALLOW_DESTRUCTIVE_TEST_DATABASE: "true" }),
-    );
-    const database = await createIsolatedTestDatabase({
-      authorization,
-      migrationsFolder: "unused",
-    });
-    await expect(database.destroy()).rejects.toThrow("client must be closed");
-    await database.close();
-    await database.destroy();
-    await database.destroy();
-    expect(
-      maintenancePoolMocks.query.mock.calls.some(([text]) =>
-        String(text).startsWith("DROP DATABASE"),
-      ),
-    ).toBe(false);
-    expect(isolatedClientMocks.close).toHaveBeenCalledOnce();
-    expect(maintenancePoolMocks.end).toHaveBeenCalledOnce();
-  });
+  it.each([
+    "PROP_VENTURAS_RETAIN_ISOLATED_TEST_DATABASES",
+    "PIPZORA_RETAIN_ISOLATED_TEST_DATABASES",
+  ])(
+    "retains factory-created databases with explicit evidence-retention opt-in via %s",
+    async (key) => {
+      vi.stubEnv(key, "true");
+      const authorization = authorizeDestructiveTestDatabase(
+        loadTestConfig({ ALLOW_DESTRUCTIVE_TEST_DATABASE: "true" }),
+      );
+      const database = await createIsolatedTestDatabase({
+        authorization,
+        migrationsFolder: "unused",
+      });
+      await expect(database.destroy()).rejects.toThrow("client must be closed");
+      await database.close();
+      await database.destroy();
+      await database.destroy();
+      expect(
+        maintenancePoolMocks.query.mock.calls.some(([text]) =>
+          String(text).startsWith("DROP DATABASE"),
+        ),
+      ).toBe(false);
+      expect(isolatedClientMocks.close).toHaveBeenCalledOnce();
+      expect(maintenancePoolMocks.end).toHaveBeenCalledOnce();
+    },
+  );
 
   it("retains failed factory initialization without hiding the original error", async () => {
     vi.stubEnv("PIPZORA_RETAIN_ISOLATED_TEST_DATABASES", "true");

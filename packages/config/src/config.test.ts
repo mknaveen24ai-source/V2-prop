@@ -16,7 +16,7 @@ const BASE_ENVIRONMENT = {
 const encoded = (value: string): string => Buffer.from(value, "utf8").toString("base64");
 /** Deterministic 32-byte fixture key with full-byte entropy (never a real secret). */
 const fixtureKey = (label: string): string =>
-  createHash("sha256").update(`pipzora-config-fixture:${label}`).digest("base64");
+  createHash("sha256").update(`prop-venturas-config-fixture:${label}`).digest("base64");
 const PRODUCTION_ENVIRONMENT = {
   ...BASE_ENVIRONMENT,
   APP_ENV: "production",

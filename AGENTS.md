@@ -1,14 +1,14 @@
-# PIPZORA Codex instructions
+# Prop Venturas Codex instructions
 
-Read and preserve [.agents/rules/pipzora-standards.md](.agents/rules/pipzora-standards.md), [the documentation entry](docs/00-START-HERE.md), and the relevant existing [PIPZORA skills](.agents/skills/). Existing CTO, security, financial and workflow authority remains authoritative. This file adds repository discovery guidance without copying historical business rules.
+Read and preserve [.agents/rules/prop-venturas-standards.md](.agents/rules/prop-venturas-standards.md), [the documentation entry](docs/00-START-HERE.md), and the relevant existing [Prop Venturas skills](.agents/skills/). Existing CTO, security, financial and workflow authority remains authoritative. This file adds repository discovery guidance without copying historical business rules.
 
-## Permanent PIPZORA Graphify-first policy
+## Permanent Prop Venturas Graphify-first policy
 
 Use the project [Graphify skill](.agents/skills/graphify/SKILL.md) for local discovery. Verify `graphify-out/PIPZORA_PROVENANCE.json` against the actual checkout root and HEAD, inspect source changes and run the provenance check below for content freshness. Do not assume the local checkout matches advertised remote main. Refresh stale graphs locally or fall back to source inspection; neither hooks nor strict search blocking are enabled.
 
 ### Graphify repository discovery
 
-Graphify is the preferred first tool for understanding the PIPZORA codebase when a current local graph exists.
+Graphify is the preferred first tool for understanding the Prop Venturas codebase when a current local graph exists.
 
 Before every engineering investigation:
 
@@ -84,7 +84,7 @@ Use 12,000+ only for genuinely broad investigations when supported.
 
 ### Worktree awareness
 
-PIPZORA uses multiple independent Git worktrees.
+Prop Venturas uses multiple independent Git worktrees.
 
 - Never assume a graph from one worktree represents another.
 - Prefer a separate local graph for each active worktree.
@@ -108,7 +108,7 @@ Graphification failure must never block required coding, code review, testing or
 
 ### CTO workflow preservation
 
-Keep existing PIPZORA CTO instructions authoritative.
+Keep existing Prop Venturas CTO instructions authoritative.
 
 Preserve:
 
@@ -130,7 +130,7 @@ Graphify grants no additional implementation or publication permissions.
 
 Build only locally: `GRAPHIFY_BACKEND=none graphify extract . --code-only`. Honor `.gitignore` and `.graphifyignore`; generated `graphify-out/` stays ignored. Never send repository content to an external LLM or enable paid/hosted services for this workflow. Refresh with the backend disabled as shown above. Maintain build provenance after refresh, including absolute worktree root, HEAD and source freshness; keep separate graphs in separate worktrees.
 
-Installed Graphify 0.9.92 documents options in `graphify --help`; subcommand help is incomplete. `--budget` controls approximate query output, not extraction chunks. Prefer exact discovered IDs for ambiguous symbols. Existing PIPZORA skills remain available. No automatic Git hooks, background watchers, strict Graphify search blocking, universal budget configuration or additional implementation/publication permission is introduced.
+Installed Graphify 0.9.92 documents options in `graphify --help`; subcommand help is incomplete. `--budget` controls approximate query output, not extraction chunks. Prefer exact discovered IDs for ambiguous symbols. Existing Prop Venturas skills remain available. No automatic Git hooks, background watchers, strict Graphify search blocking, universal budget configuration or additional implementation/publication permission is introduced.
 
 ### Provenance check
 

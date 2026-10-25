@@ -1,4 +1,5 @@
 import type { DatabaseClient, QueryResultRow } from "@propfirm/database";
+import { challengeModelDisplayName } from "@propfirm/shared/challenge-products";
 import type {
   CommerceOrderRecord,
   CommerceProductRecord,
@@ -71,7 +72,7 @@ function product(row: ProductRow): CommerceProductRecord {
     challengeModelId: row.challenge_model_id,
     modelId: row.model_code,
     modelNumber: row.model_number,
-    modelName: row.model_name,
+    modelName: challengeModelDisplayName(row.model_name),
     modelRuleVersionId: row.model_rule_version_id,
     inventory: Object.freeze({
       mode: "UNLIMITED" as const,

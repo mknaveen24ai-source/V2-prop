@@ -18,7 +18,7 @@ token=$(printf '%s' "${TELEGRAM_BOT_TOKEN:-}" | tr -d ' \t\r\n')
 chat=$(printf '%s' "${TELEGRAM_CHAT_ID:-}" | tr -d ' \t\r\n')
 api=$(printf '%s' "${TELEGRAM_API_URL:-https://api.telegram.org}" | tr -d ' \t\r\n')
 
-log() { printf '{"level":"%s","logger":"pipzora.alertmanager","msg":"%s"}\n' "$1" "$2" >&2; }
+log() { printf '{"level":"%s","logger":"prop-venturas.alertmanager","msg":"%s"}\n' "$1" "$2" >&2; }
 refuse() {
   log error "$1"
   exit 1

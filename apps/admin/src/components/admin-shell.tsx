@@ -21,7 +21,7 @@ import {
   ChevronRight,
   LogOut,
 } from "lucide-react";
-import { PipzoraBrand } from "@propfirm/ui/brand";
+import { PropVenturasBrand } from "@propfirm/ui/brand";
 import { Button } from "@propfirm/ui/components/button";
 import {
   Sheet,
@@ -129,10 +129,10 @@ export function AdminShell({ children }: { children: ReactNode }) {
       <aside className="workspace-sidebar hidden border-r border-border bg-background-secondary px-3 lg:flex lg:flex-col">
         <Link
           to="/"
-          aria-label="PIPZORA Admin home"
+          aria-label="Prop Venturas Admin home"
           className="workspace-brand flex items-center justify-between gap-3 px-2 outline-none focus-visible:ring-2 focus-visible:ring-ring"
         >
-          <PipzoraBrand size="sm" />
+          <PropVenturasBrand size="sm" />
           <span className="rounded border border-border-strong px-1.5 py-0.5 text-[10px] font-bold tracking-wide text-foreground-secondary">
             ADMIN
           </span>
@@ -165,7 +165,7 @@ export function AdminShell({ children }: { children: ReactNode }) {
               <SheetContent side="right" className="workspace-ui workspace-drawer">
                 <SheetHeader>
                   <SheetTitle>Admin navigation</SheetTitle>
-                  <SheetDescription>PIPZORA Admin</SheetDescription>
+                  <SheetDescription>Prop Venturas Admin</SheetDescription>
                 </SheetHeader>
                 <div className="px-4">
                   <Navigation onSelect={() => setMobileOpen(false)} />
@@ -182,7 +182,7 @@ export function AdminShell({ children }: { children: ReactNode }) {
                 </div>
               </SheetContent>
             </Sheet>
-            <PipzoraBrand size="xs" />
+            <PropVenturasBrand size="xs" />
           </div>
           <div className="workspace-breadcrumb hidden lg:flex">
             <span>Workspace</span>

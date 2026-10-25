@@ -64,7 +64,7 @@ function localDateToUtc(value: string): string | undefined {
 
 export function TradeHistoryRoute() {
   useDocumentMeta(
-    "Trade History — PIPZORA",
+    "Trade History — Prop Venturas",
     "Inspect completed trades and their execution details.",
   );
   const { session, retry: retrySession } = useTraderSession();

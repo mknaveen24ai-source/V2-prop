@@ -34,7 +34,7 @@ Preflight captured HEAD, branch, remotes, raw `git status --porcelain=v1 -z`, in
 - [Payment provider history](../07-commerce/payment-provider-history.md).
 - This implementation report.
 
-The additional agent artifact is [pipzora-payment-integration](../../.agents/skills/pipzora-payment-integration/SKILL.md). Complete added/modified/deleted manifests are recorded below.
+The additional agent artifact is [pipzora-payment-integration](../../.agents/skills/prop-venturas-payment-integration/SKILL.md). Complete added/modified/deleted manifests are recorded below.
 
 ## F. All modified documents
 

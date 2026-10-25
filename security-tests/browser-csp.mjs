@@ -4,7 +4,7 @@
 // Usage: build the SPAs as deployed (NEXT_PUBLIC_API_URL empty, deploy/SAME-ORIGIN-API.md), then
 // SEC_REAL_SPA=true node stack.mjs up, start the marketing preview on MARKETING_URL and run
 // node browser-csp.mjs
-// Against the edge image (Phase 04): SEC_EDGE_IMAGE=pipzora/edge:local node stack.mjs up, then
+// Against the edge image (Phase 04): SEC_EDGE_IMAGE=prop-venturas/edge:local node stack.mjs up, then
 // MARKETING_URL=http://marketing.localhost:18083 node browser-csp.mjs (Caddy serves marketing).
 // No dependencies: drives Chrome over the DevTools protocol with Node's built-in WebSocket.
 import { spawn } from "node:child_process";
@@ -150,7 +150,7 @@ if (
   )
 )
   throw new Error(`DevTools port ${PORT} is already in use; stop that browser first`);
-const profile = mkdtempSync(join(tmpdir(), "pipzora-csp-"));
+const profile = mkdtempSync(join(tmpdir(), "prop-venturas-csp-"));
 // google-chrome is a wrapper script: run it as its own process group so the browser and its
 // helpers can be stopped together.
 const chrome = spawn(

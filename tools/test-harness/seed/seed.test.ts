@@ -75,7 +75,7 @@ describe("seed distribution", () => {
   });
 
   it("formats seed emails that sort and match the cleanup pattern", () => {
-    expect(seedEmail(7)).toBe("seed-000007@seed.pipzora.test");
+    expect(seedEmail(7)).toBe("seed-000007@seed.propventuras.test");
     expect(seedEmail(10_000) > seedEmail(9_999)).toBe(true);
   });
 });

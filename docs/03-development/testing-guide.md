@@ -49,10 +49,10 @@ Use an isolated local database ending in `_test`, `APP_ENV=test`, `NODE_ENV=test
 The existing [Prettier ignore file](../../.prettierignore) ignores `docs`. Explicit documentation checks must override that ignore path and name only authorized Markdown:
 
 ```bash
-pnpm exec prettier --check --ignore-path /dev/null README.md apps/marketing/README.md 'docs/**/*.md' '.agents/skills/pipzora-*/SKILL.md' '.agents/rules/*.md'
+pnpm exec prettier --check --ignore-path /dev/null README.md apps/marketing/README.md 'docs/**/*.md' '.agents/skills/prop-venturas-*/SKILL.md' '.agents/rules/*.md'
 ```
 
-On environments without `/dev/null`, use an empty temporary ignore file. The explicit PIPZORA glob preserves ignored upstream shadcn documentation/assets. Formatting writes must use an explicit changed-document allowlist; final verification uses CHECK mode. Do not run repository-wide `format` during a bounded docs task.
+On environments without `/dev/null`, use an empty temporary ignore file. The explicit Prop Venturas glob preserves ignored upstream shadcn documentation/assets. Formatting writes must use an explicit changed-document allowlist; final verification uses CHECK mode. Do not run repository-wide `format` during a bounded docs task.
 
 ## Payment and compatibility checks
 

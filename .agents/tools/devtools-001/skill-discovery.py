@@ -44,7 +44,7 @@ def main():
                         return validate_response(message, method)
             raise TimeoutError(method)
 
-        request(1, "initialize", {"clientInfo": {"name": "pipzora-devtools-readonly", "version": "1.0.0"},
+        request(1, "initialize", {"clientInfo": {"name": "prop-venturas-devtools-readonly", "version": "1.0.0"},
                                   "capabilities": {"experimentalApi": True}})
         process.stdin.write(json.dumps({"method": "initialized"}) + "\n")
         process.stdin.flush()

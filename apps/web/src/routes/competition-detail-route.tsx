@@ -66,7 +66,9 @@ export function CompetitionDetailRoute() {
   const joinGuard = React.useRef(false);
   const joinKey = React.useRef<string | null>(null);
   useDocumentMeta(
-    state.status === "ready" ? `${state.competition.title} — PIPZORA` : "Competition — PIPZORA",
+    state.status === "ready"
+      ? `${state.competition.title} — Prop Venturas`
+      : "Competition — Prop Venturas",
     "Competition rules, entry state, and authoritative ranking.",
   );
   React.useEffect(() => {
@@ -235,7 +237,7 @@ export function CompetitionDetailRoute() {
             </CardContent>
           </Card>
         ) : (
-          <Card className="border-[var(--pipzora-brand)]/40">
+          <Card className="border-[var(--prop-venturas-brand)]/40">
             <CardHeader>
               <div className="flex flex-wrap items-start justify-between gap-3">
                 <div>

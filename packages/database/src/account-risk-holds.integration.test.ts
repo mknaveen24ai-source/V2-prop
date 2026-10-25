@@ -388,7 +388,7 @@ describe("migration 0048 forward upgrade from populated 0047", () => {
   let database: IsolatedTestDatabase;
 
   beforeAll(async () => {
-    temporary = await mkdtemp(join(tmpdir(), "pipzora-0048-"));
+    temporary = await mkdtemp(join(tmpdir(), "prop-venturas-0048-"));
     historical = join(temporary, "migrations");
     await mkdir(join(historical, "meta"), { recursive: true });
     const journal = JSON.parse(await readFile(join(folder, "meta/_journal.json"), "utf8")) as {

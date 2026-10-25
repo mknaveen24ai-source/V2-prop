@@ -10,7 +10,16 @@
     <!--route-head-->
     <script>
       try {
-        if (localStorage.getItem("pipzora-marketing-theme") === "light") {
+        let theme = localStorage.getItem("prop-venturas-marketing-theme");
+        if (theme !== "light" && theme !== "dark") {
+          const previous = localStorage.getItem("pipzora-marketing-theme");
+          if (previous === "light" || previous === "dark") {
+            theme = previous;
+            localStorage.setItem("prop-venturas-marketing-theme", previous);
+            localStorage.removeItem("pipzora-marketing-theme");
+          }
+        }
+        if (theme === "light") {
           document.documentElement.dataset.theme = "light";
         }
       } catch {}

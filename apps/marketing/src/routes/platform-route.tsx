@@ -55,7 +55,7 @@ export function PlatformRoute() {
               <p>Conceptual layout only. No live prices, customer accounts or trading results.</p>
             </figcaption>
             <div className="preview-toolbar">
-              <span>PIPZORA / Trader workspace</span>
+              <span>Prop Venturas / Trader workspace</span>
               <span>Simulated environment</span>
             </div>
             <div className="preview-workspace">

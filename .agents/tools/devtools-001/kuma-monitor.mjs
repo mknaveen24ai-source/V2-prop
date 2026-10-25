@@ -10,16 +10,18 @@ try {
   const p = await context.newPage();
   await p.goto("http://127.0.0.1:13001/dashboard");
   await p.getByRole("link", { name: "Add New Monitor" }).waitFor();
-  const saved = p.getByRole("link", { name: "PIPZORA synthetic health", exact: true });
+  const saved = p.getByRole("link", { name: "Prop Venturas synthetic health", exact: true });
   if (await saved.count()) {
     await saved.first().click();
   } else {
     await p.getByRole("link", { name: "Add New Monitor" }).click();
-    await p.locator("#name").fill("PIPZORA synthetic health");
+    await p.locator("#name").fill("Prop Venturas synthetic health");
     await p.locator("#url").fill("http://synthetic-health:18080");
     await p.getByRole("button", { name: "Save", exact: true }).click();
   }
-  await expect(p.getByText("PIPZORA synthetic health", { exact: true }).first()).toBeVisible();
+  await expect(
+    p.getByText("Prop Venturas synthetic health", { exact: true }).first(),
+  ).toBeVisible();
   await expect(p.getByRole("cell", { name: "200 - OK", exact: true }).first()).toBeVisible({
     timeout: 20000,
   });

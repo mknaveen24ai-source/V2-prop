@@ -24,16 +24,18 @@ describe("frontend shells", () => {
     );
     renderRoute(<TraderShellRoute />);
 
-    expect(screen.getAllByRole("link", { name: "PIPZORA home" })).toHaveLength(1);
-    expect(document.querySelector('[data-pipzora-brand="wordmark"]')).toHaveTextContent("PIPZORA");
-    expect(document.querySelector('[data-pipzora-brand="mark"]')).toBeInTheDocument();
+    expect(screen.getAllByRole("link", { name: "Prop Venturas home" })).toHaveLength(1);
+    expect(document.querySelector('[data-prop-venturas-brand="wordmark"]')).toHaveTextContent(
+      "Prop Venturas",
+    );
+    expect(document.querySelector('[data-prop-venturas-brand="mark"]')).toBeInTheDocument();
     expect(screen.getByLabelText("Loading trader dashboard")).toBeInTheDocument();
     expect(screen.queryByRole("navigation", { name: "Trader navigation" })).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Open navigation" })).toHaveAttribute(
       "aria-expanded",
       "false",
     );
-    expect(document.title).toBe("Trader Dashboard — PIPZORA");
+    expect(document.title).toBe("Trader Dashboard — Prop Venturas");
     expect(document.body).not.toHaveTextContent(/[®™]/);
   });
 });

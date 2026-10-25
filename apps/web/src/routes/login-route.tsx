@@ -37,8 +37,8 @@ export function LoginRoute() {
   const [unverifiedEmail, setUnverifiedEmail] = useState<string>();
 
   useDocumentMeta(
-    "Login — PIPZORA",
-    "Sign in to your PIPZORA trader workspace through protected browser authentication.",
+    "Login — Prop Venturas",
+    "Sign in to your Prop Venturas trader workspace through protected browser authentication.",
   );
 
   function handleSubmit(event: React.FormEvent<HTMLFormElement>): void {
@@ -72,7 +72,7 @@ export function LoginRoute() {
       description="Sign in with the email and password attached to your trader account."
       footer={
         <p>
-          New to PIPZORA?{" "}
+          New to Prop Venturas?{" "}
           <Link
             className="font-semibold text-foreground underline underline-offset-4"
             to="/register"

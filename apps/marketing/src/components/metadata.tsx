@@ -10,15 +10,16 @@ import {
 
 function routeMetadata(path: string) {
   const page = pageForPath(path);
-  const title = page?.title ?? "Page not found — PIPZORA";
+  const title = page?.title ?? "Page not found — Prop Venturas";
   const description =
-    page?.description ?? "This page could not be found. Explore the PIPZORA pre-launch website.";
+    page?.description ??
+    "This page could not be found. Explore the Prop Venturas pre-launch website.";
   const url = `${SITE_ORIGIN}${page?.path ?? path}`;
   const entries = [
     ["name", "description", description],
     ["name", "robots", page ? "index, follow" : "noindex, follow"],
     ["property", "og:type", "website"],
-    ["property", "og:site_name", "PIPZORA"],
+    ["property", "og:site_name", "Prop Venturas"],
     ["property", "og:title", title],
     ["property", "og:description", description],
     ["property", "og:url", url],

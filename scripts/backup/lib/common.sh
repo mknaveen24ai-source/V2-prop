@@ -75,12 +75,16 @@ url_target() {
 }
 
 # Tables whose content is checksummed on the source snapshot and again after a restore.
-DEFAULT_CHECKSUM_TABLES="public.balance_mutations public.payout_requests public.payout_provider_transfers public.challenge_orders public.orders public.ledger_transactions public.ledger_entries"
+DEFAULT_CHECKSUM_TABLES="public.balance_mutations public.payout_requests public.payout_provider_transfers public.challenge_orders public.orders public.ledger_transactions public.ledger_entries public.trade_executions"
 
 # SQL that prints ONE json document: row counts of every table in the application schemas and a
-# deterministic md5 per checksum table (rows as text, ordered by primary key). Pure SELECT, so it
-# is safe inside the exporting snapshot transaction and on a restored database. $1 = psql command
-# that runs a query and prints the single value (used only to read primary keys), $2 = tables.
+# deterministic md5 per checksum table: rows as text in primary-key order, hashed per chunk of
+# CHECKSUM_CHUNK_ROWS rows, then the md5 of the ordered chunk hashes. One string_agg over a whole
+# table would hit PostgreSQL's 1 GB string limit ("out of memory", a few million rows) and fail
+# the backup. Pure SELECT, so it is safe inside the exporting snapshot transaction and on a
+# restored database. $1 = psql command that runs a query and prints the single value (used only
+# to read primary keys), $2 = tables.
+CHECKSUM_CHUNK_ROWS=100000
 verification_sql() {
   local run=$1 tables=${2:-$DEFAULT_CHECKSUM_TABLES} schemas=${3:-public,drizzle}
   local table order checksums=""
@@ -92,7 +96,10 @@ verification_sql() {
       JOIN pg_attribute a ON a.attrelid = i.indrelid AND a.attnum = k.attnum
       WHERE i.indrelid = to_regclass('$table') AND i.indisprimary")
     [ -n "$order" ] || order="t::text"
-    checksums+="${checksums:+,}'$table', (SELECT md5(coalesce(string_agg(t::text, E'\\n' ORDER BY $order), '')) FROM $table t)"
+    checksums+="${checksums:+,}'$table', (SELECT md5(coalesce(string_agg(c.h, '' ORDER BY c.g), '')) FROM (
+        SELECT (r.n - 1) / $CHECKSUM_CHUNK_ROWS AS g, md5(string_agg(r.v, E'\\n' ORDER BY r.n)) AS h
+          FROM (SELECT t::text AS v, row_number() OVER (ORDER BY $order) AS n FROM $table t) r
+         GROUP BY 1) c)"
   done
   printf '%s' "SELECT jsonb_build_object(
     'tables', (SELECT coalesce(jsonb_object_agg(s || '.' || r, c), '{}'::jsonb) FROM (

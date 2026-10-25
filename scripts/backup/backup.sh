@@ -11,6 +11,8 @@
 #   BACKUP_RETENTION_DAILY/WEEKLY/MONTHLY   D-27 Standard 7 / 4 / 12
 #   BACKUP_CHECKSUM_TABLES   tables checksummed against the restore (default: money tables)
 #   BACKUP_HEARTBEAT         write worker_heartbeats DATABASE_BACKUP (default true)
+#   BACKUP_QUERY_TIMEOUT_SECONDS  longest wait for one answer in the snapshot session, e.g. the
+#                            counts + checksums query on a large database (default 1800)
 #
 # Consistency: a REPEATABLE READ transaction exports a snapshot; pg_dump --snapshot and the
 # per-table row counts and checksums all read that exact snapshot, so the manifest describes the
@@ -28,6 +30,7 @@ remote=${BACKUP_REMOTE:-}
 daily=${BACKUP_RETENTION_DAILY:-7}
 weekly=${BACKUP_RETENTION_WEEKLY:-4}
 monthly=${BACKUP_RETENTION_MONTHLY:-12}
+query_timeout=${BACKUP_QUERY_TIMEOUT_SECONDS:-1800}
 checksum_tables=${BACKUP_CHECKSUM_TABLES:-$DEFAULT_CHECKSUM_TABLES}
 heartbeat=${BACKUP_HEARTBEAT:-true}
 started=$(date +%s)
@@ -40,6 +43,8 @@ valid_backup_id "$id" || die backup.config_invalid reason="invalid backup id"
 for retention in "$daily" "$weekly" "$monthly"; do
   [[ $retention =~ ^[1-9][0-9]{0,3}$ ]] || die backup.config_invalid reason="retention counts must be positive integers"
 done
+[[ $query_timeout =~ ^[1-9][0-9]{1,4}$ ]] ||
+  die backup.config_invalid reason="BACKUP_QUERY_TIMEOUT_SECONDS must be an integer from 10 to 99999"
 # Every listed key must be valid: a mistyped extra recipient must fail loudly, not be dropped.
 parse_recipients "${BACKUP_AGE_RECIPIENTS:-}" >/dev/null ||
   die backup.config_invalid reason="BACKUP_AGE_RECIPIENTS must list only valid age public keys (age1...), at least one"
@@ -89,7 +94,7 @@ exec 3>&"${PSQL[1]}" 4<&"${PSQL[0]}"
 psql_ask() { # sql... -> prints the result lines until the sentinel
   printf '%s\n\\echo __END__\n' "$1" >&3
   local line out=""
-  while IFS= read -r -t 600 line <&4; do
+  while IFS= read -r -t "$query_timeout" line <&4; do
     [ "$line" = "__END__" ] && { printf '%s' "$out"; return 0; }
     out+="${out:+$'\n'}$line"
   done

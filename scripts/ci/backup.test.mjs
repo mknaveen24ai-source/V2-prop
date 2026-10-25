@@ -121,6 +121,14 @@ test("backup.sh refuses to run without a database URL, recipients or with an inv
     });
     assert.notEqual(result.status, 0);
     assert.match(lastLog(result).reason, /retention/);
+    result = run("backup.sh", [], {
+      ...base,
+      BACKUP_DATABASE_URL: "postgresql://u:secret@h/d",
+      BACKUP_AGE_RECIPIENTS: PUBLIC_KEY,
+      BACKUP_QUERY_TIMEOUT_SECONDS: "5m",
+    });
+    assert.notEqual(result.status, 0);
+    assert.match(lastLog(result).reason, /BACKUP_QUERY_TIMEOUT_SECONDS/);
     // No log line ever carries the database password.
     assert.ok(!result.stdout.includes("secret") && !result.stderr.includes("secret"));
     assert.deepEqual(existsSync(join(staging, ".last-success")), false);

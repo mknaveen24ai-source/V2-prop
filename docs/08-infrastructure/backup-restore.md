@@ -34,7 +34,7 @@ Each run writes `<id>/` (`id` = UTC `YYYYMMDDTHHMMSSZ`) to the `backup-data` vol
 | `manifest.json.age` | encrypted manifest: source, per-table row counts, money-table checksums, KYC file list/sha256 |
 | `SHA256SUMS`        | SHA-256 of each encrypted artifact (checked before anything is decrypted)                     |
 
-**Consistency.** A `REPEATABLE READ` transaction exports a snapshot; `pg_dump --snapshot`, the row count of every table in the `public` and `drizzle` schemas and the checksums all read that exact snapshot, so the manifest describes the dump exactly even while the platform is trading. Checksums are `md5` over the rows as text ordered by primary key, for `balance_mutations`, `payout_requests`, `payout_provider_transfers`, `challenge_orders`, `orders`, `ledger_transactions` and `ledger_entries` (override with `BACKUP_CHECKSUM_TABLES`).
+**Consistency.** A `REPEATABLE READ` transaction exports a snapshot; `pg_dump --snapshot`, the row count of every table in the `public` and `drizzle` schemas and the checksums all read that exact snapshot, so the manifest describes the dump exactly even while the platform is trading. Checksums are `md5` over the rows as text ordered by primary key, for `balance_mutations`, `payout_requests`, `payout_provider_transfers`, `challenge_orders`, `orders`, `ledger_transactions`, `ledger_entries` and `trade_executions` (override with `BACKUP_CHECKSUM_TABLES`).
 
 **KYC files** are written once and never changed, so the archive lists the files first and archives exactly that list; the manifest holds each file's SHA-256.
 
@@ -45,6 +45,8 @@ Applied locally on the volume and on the remote after every successful run. A se
 ### Remote store
 
 Any S3-compatible store through `rclone`, configured only by environment: `BACKUP_REMOTE=backup:<bucket>/<path>` plus `RCLONE_CONFIG_BACKUP_TYPE`, `_PROVIDER`, `_ENDPOINT`, `_REGION`, `_ACCESS_KEY_ID`, `_SECRET_ACCESS_KEY`, `_NO_CHECK_BUCKET` (see `.env.example`). Use a **dedicated backup credential** that can write and list but, where the provider allows it, cannot delete outside the retention job, ideally with bucket object-lock/versioning. Unset, sets stay on the local volume only and every run logs `backup.remote_unset` — a single VPS volume is not a backup.
+
+**Authenticity limit.** Sets are encrypted to public age keys and are not signed: whoever holds the remote credential (it lives on the server) can upload a self-consistent forged set, or purge sets. `restore.sh` proves that a set restores to exactly what its own manifest describes, not who made it. Object lock/versioning on the bucket, an upload-only credential and the off-site copy of each daily set are the controls; signing manifests with an offline key is the follow-up (AUDIT_REPORT §6).
 
 Use a dedicated database role for `BACKUP_DATABASE_URL`: `SELECT` on every table (and sequences), `INSERT/UPDATE` on `worker_heartbeats`, nothing else.
 
@@ -119,7 +121,14 @@ PITR meets the 5-minute RPO; it is provider-specific in its console steps but id
 
 The drill backs up a seeded database with `backup.sh` and restores it into an empty database on a different server with `restore.sh`. The recorded run (row counts for every table, the money checksums, KYC file checks, measured timings) is in `output/phase05-evidence/d01-restore-drill.txt` of the Phase 05 evidence and summarized in `FIX_PROGRESS.md`:
 
-<!-- DRILL-RESULT -->
+| Drill                                                   | Data                                                                         | Backup           | Restore + verification | Result                                                                                     |
+| ------------------------------------------------------- | ---------------------------------------------------------------------------- | ---------------- | ---------------------- | ------------------------------------------------------------------------------------------ |
+| 2026-10-24, seeded `pf_sec`                             | 2,000 users, 4,000 accounts, 400,000 trade executions, 25 KYC files          | 9 s, 42 MB       | 14 s                   | 146 table counts, 7 checksums, 25/25 KYC files match; exit 0                               |
+| 2026-10-25, seeded `pf_sec` (8 checksum tables)         | 2,001 users, 4,000 accounts, 400,000 trade executions                        | 9 s, 42 MB       | 11 s                   | 146 table counts and 8 checksums (now incl. `trade_executions`) match; exit 0              |
+| 2026-10-25, runbook rehearsal (production compose)      | fresh stack plus 2 KYC files                                                 | `backup.sh` exit 0 | 4 s                  | exit 0; refusals: non-empty target 2, source database 2, wrong identity 3, tampered dump 3, forged manifest 3 |
+| 2026-10-25, checksum at scale (disposable database)     | one 4.2M-row table (1.46 GB)                                                 | —                | 16 s for the checksum  | the former whole-table `md5(string_agg)` failed with `out of memory` (1 GB string limit); the chunked checksum is deterministic and detects a one-row change |
+
+Evidence: `output/phase05-evidence/d01-restore-drill.txt`, `d01-redrill.txt`, `runbook-rehearsal.txt` (Phase 05, git-ignored). Repeat the drill quarterly and after any change to `scripts/backup/`.
 
 ## Related
 

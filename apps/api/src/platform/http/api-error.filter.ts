@@ -227,7 +227,13 @@ export class ApiErrorFilter implements ExceptionFilter {
     const mapped = publicException(exception);
     // O-01: unexpected server failures go to error tracking with the route template and request
     // id only (no URL, body, headers or user); the shared scrubber still runs on the event.
-    if (mapped.status >= 500) {
+    // Deliberate 5xx answers (SERVICE_NOT_READY, ENGINE_UNAVAILABLE, DEPENDENCY_*, PROVIDER_*) are
+    // operational states that metrics and alerts cover; reporting them would flood the tracker
+    // with one event per probe or request during an outage.
+    if (
+      mapped.status >= 500 &&
+      (mapped.code === "INTERNAL_ERROR" || mapped.code === "REQUEST_FAILED")
+    ) {
       reportError(exception, {
         route: routeTemplate(request),
         requestId: request.requestId ?? "unknown",

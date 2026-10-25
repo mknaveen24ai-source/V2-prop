@@ -1,5 +1,5 @@
 import type { ArgumentsHost } from "@nestjs/common";
-import { HttpException } from "@nestjs/common";
+import { HttpException, ServiceUnavailableException } from "@nestjs/common";
 import {
   initErrorReporting,
   resetErrorReportingForTests,
@@ -50,6 +50,31 @@ describe("ApiErrorFilter error reporting (O-01)", () => {
     expect(captureException).toHaveBeenCalledOnce();
     expect(captureException).toHaveBeenCalledWith(failure, {
       tags: { route: "/api/v1/payouts/:id", requestId: "req-1", status: "500" },
+    });
+  });
+
+  it("does not report deliberate 5xx answers: readiness, Engine and dependency outages", () => {
+    const filter = new ApiErrorFilter();
+    filter.catch(
+      new ServiceUnavailableException({ code: "SERVICE_NOT_READY", message: "not ready" }),
+      host({ requestId: "req-3", route: { path: "/api/v1/health/ready" } }),
+    );
+    filter.catch(
+      Object.assign(new Error("engine down"), { code: "ENGINE_UNAVAILABLE" }),
+      host({ requestId: "req-4", route: { path: "/api/v1/orders" } }),
+    );
+    filter.catch(
+      Object.assign(new Error("connect ECONNREFUSED"), { code: "ECONNREFUSED" }),
+      host({ requestId: "req-5", route: { path: "/api/v1/accounts" } }),
+    );
+    expect(captureException).not.toHaveBeenCalled();
+  });
+
+  it("reports a 5xx HttpException that carries no stable code", () => {
+    const failure = new HttpException("upstream exploded", 502);
+    new ApiErrorFilter().catch(failure, host({ requestId: "req-6", route: { path: "/api/v1/x" } }));
+    expect(captureException).toHaveBeenCalledWith(failure, {
+      tags: { route: "/api/v1/x", requestId: "req-6", status: "502" },
     });
   });
 

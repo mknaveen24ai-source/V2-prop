@@ -144,7 +144,10 @@ FROM caddy:2.11.7-alpine@sha256:eb4d35b7452d1ab6171fbdbe8d9275b2301dad6dad92115d
 # Non-root. The rebuilt binary carries no file capability (no-new-privileges would ignore it);
 # compose lets the container bind 80/443 with net.ipv4.ip_unprivileged_port_start=0.
 COPY --from=caddy-build /out/caddy /usr/bin/caddy
-RUN addgroup -S -g 10001 caddy \
+# The base (alpine 3.23.7) ships brotli-libs 1.2.0-r0 (CVE-2026-111497, HIGH, via libcurl); drop the
+# pin once the pinned caddy digest carries 1.2.1-r0 or newer.
+RUN apk add --no-cache brotli-libs=1.2.1-r0 \
+    && addgroup -S -g 10001 caddy \
     && adduser -S -D -H -u 10001 -G caddy -s /sbin/nologin caddy
 COPY deploy/Caddyfile /etc/caddy/Caddyfile
 COPY deploy/caddy/entrypoint.sh /usr/local/bin/pipzora-edge-entrypoint

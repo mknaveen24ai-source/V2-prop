@@ -37,7 +37,7 @@ export const plisioCreateResponseSchema = z.discriminatedUnion("status", [
   z.object({ status: z.literal("success"), data: plisioCreateDataSchema }),
   z.object({
     status: z.literal("error"),
-    data: z.union([z.string(), z.record(z.unknown()), z.array(z.unknown())]).optional(),
+    data: z.union([z.string(), z.record(z.string(), z.unknown()), z.array(z.unknown())]).optional(),
   }),
 ]);
 

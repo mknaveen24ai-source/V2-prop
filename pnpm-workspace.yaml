@@ -25,9 +25,18 @@ allowBuilds:
   "@scarf/scarf": false
   argon2: true
   esbuild: true
+# D-28: body-parser 2.4.0 (CVE-2026-111181) and multer 2.5.0 (CVE-2026-113872) fix HIGH DoS
+# advisories and were published 2026-10-22, inside the seven-day window. Exempt only these exact
+# versions (both carry npm provenance); drop both lines after 2026-10-29.
 minimumReleaseAgeExclude:
   - tailwind-merge@3.7.0
+  - body-parser@2.4.0
+  - multer@2.5.0
 overrides:
   "@nestjs/swagger@11.4.7>js-yaml": 5.4.1
-  qs: 6.16.0
+  qs: 6.16.1
+  # Patched releases of express 5.2.1's body parser and @nestjs/platform-express 11.2.6's exact
+  # multer pin (D-28); drop each override once its dependent requires the patched version.
+  body-parser: 2.4.0
+  multer: 2.5.0
   "@esbuild-kit/core-utils>esbuild": 0.25.12

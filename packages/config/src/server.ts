@@ -1314,9 +1314,9 @@ export function loadApiConfig(environment?: RawEnvironment): ApiConfig {
 export const SERVICE_ENVIRONMENT_KEYS: Readonly<
   Record<"api" | "engine" | "worker", readonly string[]>
 > = Object.freeze({
-  api: Object.freeze(Object.keys(apiEnvironmentSchema.innerType().shape)),
-  engine: Object.freeze(Object.keys(engineEnvironmentSchema.innerType().shape)),
-  worker: Object.freeze(Object.keys(workerEnvironmentSchema.innerType().shape)),
+  api: Object.freeze(Object.keys(apiEnvironmentSchema.shape)),
+  engine: Object.freeze(Object.keys(engineEnvironmentSchema.shape)),
+  worker: Object.freeze(Object.keys(workerEnvironmentSchema.shape)),
 });
 
 export function loadEngineConfig(environment?: RawEnvironment): EngineConfig {

@@ -1,12 +1,11 @@
 import { randomUUID } from "node:crypto";
 import type { NewsEvent } from "@propfirm/contracts";
 import { ManualNewsCalendar } from "../operations/manual-news-calendar.js";
-import { riskClockCall, type IsolatedTestDatabase } from "./isolated-test-database.js";
+import type { IsolatedTestDatabase } from "./isolated-test-database.js";
 export async function seedManualNewsAdmin(database: IsolatedTestDatabase) {
   const id = randomUUID();
-  const now = await riskClockCall(database);
   await database.client.query(
-    `INSERT INTO admin_identities(id,email_normalized,email_original,display_name,role,status,created_at,updated_at) VALUES($1,$2,$2,'Synthetic calendar admin','ADMIN','ACTIVE',${now},${now})`,
+    `INSERT INTO admin_identities(id,email_normalized,email_original,display_name,role,status,created_at,updated_at) VALUES($1,$2,$2,'Synthetic calendar admin','ADMIN','ACTIVE',public.prop_venturas_risk_now(),public.prop_venturas_risk_now())`,
     [id, id + "@news.test"],
   );
   return id;

@@ -33,7 +33,7 @@ Authoritative source entry points:
 
 ## Validation
 
-Run selected risk/completion policy tests when authorized. Require isolated PostgreSQL boundary/replay/concurrency/liquidation and historical upgrade evidence for mutations. Report production gaps separately.
+Run selected risk/completion policy tests when authorized. Require isolated PostgreSQL boundary/replay/concurrency/liquidation evidence for mutations. Report production gaps separately.
 
 ## Prohibited changes and common mistakes
 

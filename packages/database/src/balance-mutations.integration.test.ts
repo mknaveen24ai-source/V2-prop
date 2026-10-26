@@ -1,11 +1,7 @@
 import { randomUUID } from "node:crypto";
-import { copyFile, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { loadDatabaseToolingConfig } from "@propfirm/config/database-tooling";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { applyMigrations } from "./migrations/migrate.js";
 import { setBalanceMutationSource } from "./operations/index.js";
 import {
   authorizeDestructiveTestDatabase,
@@ -364,101 +360,4 @@ describe("transactionally enforced closed-balance evidence", () => {
       second.release();
     }
   }, 15_000);
-  it("upgrades populated legacy data without fabricated anchors or changing original financial state", async () => {
-    const folder = await mkdtemp(join(tmpdir(), "prop-venturas-balance-pre35-"));
-    let legacy: IsolatedTestDatabase | undefined;
-    try {
-      await mkdir(join(folder, "meta"));
-      const journal = JSON.parse(
-        await readFile(join(migrationsFolder, "meta/_journal.json"), "utf8"),
-      ) as { entries: { tag: string }[] };
-      const entries = journal.entries.slice(0, 35);
-      await writeFile(join(folder, "meta/_journal.json"), JSON.stringify({ ...journal, entries }));
-      await Promise.all(
-        entries.map((entry) =>
-          copyFile(join(migrationsFolder, `${entry.tag}.sql`), join(folder, `${entry.tag}.sql`)),
-        ),
-      );
-      legacy = await createIsolatedTestDatabase({
-        authorization: authorizeDestructiveTestDatabase(loadDatabaseToolingConfig()),
-        migrationsFolder: folder,
-      });
-      await insertUser(legacy);
-      const account = await insertAccount(legacy.client);
-      await legacy.client.query("UPDATE trading_accounts SET balance=4900 WHERE id=$1", [account]);
-      const before = (
-        await legacy.client.query("SELECT * FROM trading_accounts WHERE id=$1", [account])
-      ).rows[0];
-      const evidenceEntries = journal.entries.slice(0, 36);
-      await writeFile(
-        join(folder, "meta/_journal.json"),
-        JSON.stringify({ ...journal, entries: evidenceEntries }),
-      );
-      await copyFile(
-        join(migrationsFolder, `${evidenceEntries[35]!.tag}.sql`),
-        join(folder, `${evidenceEntries[35]!.tag}.sql`),
-      );
-      await applyMigrations({ database: legacy.client.db, migrationsFolder: folder });
-      await applyMigrations({ database: legacy.client.db, migrationsFolder: folder });
-      expect(
-        (await legacy.client.query("SELECT * FROM trading_accounts WHERE id=$1", [account]))
-          .rows[0],
-      ).toEqual({ ...before, balance_version: "0", balance_history_status: "LEGACY_UNANCHORED" });
-      expect(
-        (
-          await legacy.client.query("SELECT * FROM balance_mutations WHERE trading_account_id=$1", [
-            account,
-          ])
-        ).rows,
-      ).toHaveLength(0);
-      // This database stops at 0036, before migration 0057 renames the transaction setting that
-      // the installed trigger reads, so the marker is written under the name that trigger knows.
-      await withTransaction(legacy.client.pool, async (tx) => {
-        await tx.query("SELECT set_config('pipzora.balance_mutation_source', $1, true)", [
-          JSON.stringify({
-            tradingAccountId: account,
-            sourceType: "ADMIN_BALANCE_ADJUSTMENT",
-            sourceEventId: randomUUID(),
-          }),
-        ]);
-        await tx.query("UPDATE trading_accounts SET balance=$2 WHERE id=$1", [account, "4910"]);
-      });
-      expect(
-        (
-          await legacy.client.query(
-            "SELECT balance_version::text,history_status,before_balance::text,delta::text,after_balance::text FROM balance_mutations WHERE trading_account_id=$1",
-            [account],
-          )
-        ).rows,
-      ).toEqual([
-        {
-          balance_version: "1",
-          history_status: "LEGACY_UNANCHORED",
-          before_balance: "4900.00000000",
-          delta: "10.00000000",
-          after_balance: "4910.00000000",
-        },
-      ]);
-      expect(
-        (
-          await legacy.client.query(
-            "SELECT public.trading_balance_history_complete($1) AS complete",
-            [account],
-          )
-        ).rows[0],
-      ).toEqual({ complete: false });
-      await expect(
-        legacy.client.query(
-          "UPDATE trading_accounts SET balance_history_status='ANCHORED' WHERE id=$1",
-          [account],
-        ),
-      ).rejects.toMatchObject({ code: "23514" });
-    } finally {
-      if (legacy !== undefined) {
-        await legacy.close();
-        await legacy.destroy();
-      }
-      await rm(folder, { recursive: true, force: true });
-    }
-  }, 30_000);
 });

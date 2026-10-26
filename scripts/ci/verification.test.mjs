@@ -232,8 +232,8 @@ test("full fixture inventory succeeds; invalid or incomplete artifacts fail clos
           if (previousSummaryPath === undefined) delete process.env.GITHUB_STEP_SUMMARY;
           else process.env.GITHUB_STEP_SUMMARY = previousSummaryPath;
         }
-        assert.equal(summary.units, 3012);
-        assert.equal(summary.integration, 1677);
+        assert.equal(summary.units, 2990);
+        assert.equal(summary.integration, 1562);
         assert.equal(Object.keys(summary.shards).length, 24);
       } else {
         if (typeof mutation === "function") mutation(directory);
@@ -313,7 +313,7 @@ test("complete application discovery rejects omitted and cross-suite duplicate f
   assert.throws(() => checkFileCoverage([["a.test.ts"], ["a.test.ts"]], ["a.test.ts"]));
   assert.throws(() => checkFileCoverage([["unexpected.test.ts"]], ["a.test.ts"]));
   for (const path of [
-    "packages/database/src/legacy-catalog-purge.integration.test.ts",
+    "packages/database/src/fresh-chain-catalog.integration.test.ts",
     "apps/api/src/modules/admin-insights/weekly-tier-analytics.integration.test.ts",
     "tests/integration/p0-004b-auto-qualification.integration.test.ts",
     "tests/integration/p0-004c-order-terminal-reevaluation.integration.test.ts",

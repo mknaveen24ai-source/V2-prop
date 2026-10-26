@@ -2,10 +2,7 @@ import { advanceQualificationClock } from "./qualification-fixtures.js";
 import { queryBalanceFixture } from "../../packages/database/dist/test-utils/index.js";
 import "../../apps/api/node_modules/reflect-metadata/Reflect.js";
 import { randomUUID } from "node:crypto";
-import { readFile, mkdtemp, mkdir, readdir, symlink, writeFile, rm } from "node:fs/promises";
 import { createServer, type Server } from "node:http";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 // This repository-level harness composes built applications through HTTP.
@@ -15,7 +12,6 @@ import type { DatabaseClient } from "../../packages/database/dist/index.js";
 import { assertExposureEntitlement, withTransaction } from "../../packages/database/dist/index.js";
 import { WeeklyBillingCalendar } from "../../packages/shared/dist/time/index.js";
 import { MockPaymentProvider } from "../../packages/providers/dist/index.js";
-import { applyMigrations } from "../../packages/database/dist/migrations/migrate.js";
 import {
   authorizeDestructiveTestDatabase,
   createIsolatedTestDatabase,
@@ -150,7 +146,7 @@ describe("P0-004B settlement, authenticated command, lifecycle, and migration ag
          FROM challenge_model_rule_versions rv JOIN challenge_models m ON m.id=rv.model_id
          JOIN challenge_model_phase_rules pr ON pr.rule_version_id=rv.id
         WHERE m.challenge_type=$1 AND rv.rule_version=$2
-          AND ($1<>'ONE_STEP' OR m.model_code LIKE '%\\_ONE\\_STEP')
+          AND ($1<>'ONE_STEP' OR m.model_code='PROP_VENTURAS_ONE_STEP')
           AND rv.special_rule_type='NONE' AND rv.consistency_percent IS NOT NULL
         GROUP BY rv.id,m.id ORDER BY m.model_code LIMIT 1`,
       [type, version],
@@ -913,139 +909,4 @@ describe("P0-004B settlement, authenticated command, lifecycle, and migration ag
       });
     }
   });
-
-  it("upgrades populated development One-Step accounts through the migration runner", async () => {
-    const directory = await mkdtemp(join(tmpdir(), "p0-004b-migrations-"));
-    const historicalTarget = await mkdtemp(join(tmpdir(), "p0-004b-through-0044-"));
-    await mkdir(join(historicalTarget, "meta"));
-    await mkdir(join(directory, "meta"));
-    const journal = JSON.parse(
-      await readFile(join(migrationsFolder, "meta/_journal.json"), "utf8"),
-    ) as { entries: { idx: number }[] };
-    // Preserve the original populated upgrade proof through 0044. Migration 0045's
-    // retired-reference refusal and fresh initialization are tested separately.
-    await writeFile(
-      join(historicalTarget, "meta/_journal.json"),
-      JSON.stringify({ ...journal, entries: journal.entries.filter((entry) => entry.idx <= 44) }),
-    );
-    journal.entries = journal.entries.filter((entry) => entry.idx <= 31);
-    await writeFile(join(directory, "meta/_journal.json"), JSON.stringify(journal));
-    for (const file of await readdir(migrationsFolder))
-      if (file.endsWith(".sql") && !file.startsWith("0032"))
-        await symlink(join(migrationsFolder, file), join(directory, file));
-    for (const file of await readdir(migrationsFolder))
-      if (file.endsWith(".sql"))
-        await symlink(join(migrationsFolder, file), join(historicalTarget, file));
-    let historical: IsolatedTestDatabase | undefined;
-    try {
-      historical = await createIsolatedTestDatabase({
-        authorization: authorizeDestructiveTestDatabase(loadDatabaseToolingConfig()),
-        migrationsFolder: directory,
-      });
-      const bought = [];
-      for (const type of ["ONE_STEP", "TWO_STEP", "THREE_STEP"] as const)
-        bought.push(
-          await create(`upgrade-${type}`, await ruleFor(historical.client, type, 1), historical),
-        );
-      // This database stops at 0044 (before the 0057 brand rename), so the retired seed model is
-      // looked up by its stable suffix and keeps whatever code the applied migrations gave it.
-      const pulse = await historical.client.query<{
-        id: string;
-        model_id: string;
-        consistency_percent: string;
-        model_code: string;
-      }>(
-        `SELECT v.id,v.model_id,v.consistency_percent::text,m.model_code FROM challenge_model_rule_versions v
-         JOIN challenge_models m ON m.id=v.model_id WHERE m.model_code LIKE '%\\_PULSE' AND v.rule_version=1`,
-        [],
-      );
-      const retired = await create(
-        "upgrade-retired-pulse",
-        {
-          ...(await ruleFor(historical.client, "ONE_STEP", 1)),
-          ...pulse.rows[0]!,
-        },
-        historical,
-      );
-      bought.push(retired);
-      await historical.client.query(
-        "UPDATE challenge_phases SET profit_target_pct=15 WHERE id=$1",
-        [retired.phaseId],
-      );
-      const capture = async () =>
-        (
-          await historical!.client.query<{
-            id: string;
-            challenge_type: string;
-            model_rule_version_id: string;
-            profit_target_pct: string;
-            phase: JsonObject;
-            account: JsonObject;
-            balance: string;
-            starting_balance: string;
-          }>(
-            `SELECT c.id,c.challenge_type,c.model_rule_version_id,p.profit_target_pct::text,p.rule_snapshot AS phase,t.rule_snapshot AS account,t.balance::text,t.starting_balance::text FROM challenges c JOIN challenge_phases p ON p.challenge_id=c.id JOIN challenge_phase_attempts a ON a.challenge_phase_id=p.id JOIN trading_accounts t ON t.id=a.trading_account_id ORDER BY c.id`,
-            [],
-          )
-        ).rows;
-      const before = await capture();
-      await applyMigrations({ database: historical.client.db, migrationsFolder: historicalTarget });
-      const after = await capture();
-      expect(after.filter((row) => row["challenge_type"] !== "ONE_STEP")).toEqual(
-        before.filter((row) => row["challenge_type"] !== "ONE_STEP"),
-      );
-      expect(after.map((row) => row["balance"])).toEqual(before.map((row) => row["balance"]));
-      expect(after.map((row) => row["starting_balance"])).toEqual(
-        before.map((row) => row["starting_balance"]),
-      );
-      for (const row of after.filter((row) => row["challenge_type"] === "ONE_STEP")) {
-        expect(row).toMatchObject({
-          model_rule_version_id: (await ruleFor(historical.client)).id,
-          profit_target_pct: "12.00000000",
-          phase: {
-            consistencyPercent: "35.00000000",
-            brokerTimeZone: "UTC",
-            maxDrawdownLock: false,
-          },
-          account: { consistencyPercent: "35.00000000", businessModel: "ONE_STEP_2026_10" },
-        });
-      }
-      for (const account of bought) {
-        const progress = await new DrizzleChallengeReadPersistence(historical.client).progress(
-          account.userId,
-          account.phaseId,
-        );
-        const captured =
-          account.ruleSnapshot["challengeType"] === "ONE_STEP"
-            ? "35.00000000"
-            : account.ruleSnapshot["consistencyPercent"];
-        expect(progress.consistency.requiredMaximumPercent).toBe(captured);
-      }
-      await applyMigrations({ database: historical.client.db, migrationsFolder: historicalTarget });
-      expect(await capture()).toEqual(after);
-      const fresh = await create("upgrade-new-v2", await ruleFor(historical.client), historical);
-      const linked = await historical.client.query(
-        `SELECT c.model_rule_version_id,pr.minimum_trading_days,pr.profit_target_percent,rv.daily_loss_percent,rv.overall_loss_percent,p.rule_snapshot AS phase,t.rule_snapshot AS account
-        FROM challenges c JOIN challenge_phases p ON p.challenge_id=c.id JOIN challenge_phase_attempts a ON a.challenge_phase_id=p.id JOIN trading_accounts t ON t.id=a.trading_account_id
-        JOIN challenge_model_rule_versions rv ON rv.id=c.model_rule_version_id JOIN challenge_model_phase_rules pr ON pr.rule_version_id=rv.id AND pr.phase_number=p.phase_number WHERE c.id=$1`,
-        [fresh.challengeId],
-      );
-      expect(linked.rows[0]).toMatchObject({
-        model_rule_version_id: fresh.ruleSnapshot["modelRuleVersionId"],
-        minimum_trading_days: 0,
-        profit_target_percent: "12.00000000",
-        daily_loss_percent: "2.00000000",
-        overall_loss_percent: "4.00000000",
-        phase: { ruleVersion: 2, consistencyPercent: "35.00000000" },
-        account: { ruleVersion: 2, consistencyPercent: "35.00000000" },
-      });
-    } finally {
-      if (historical !== undefined) {
-        await historical.close();
-        await historical.destroy();
-      }
-      await rm(directory, { recursive: true, force: true });
-      await rm(historicalTarget, { recursive: true, force: true });
-    }
-  }, 30_000);
 });

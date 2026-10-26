@@ -1,7 +1,4 @@
 import { randomUUID } from "node:crypto";
-import { copyFile, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { loadDatabaseToolingConfig } from "@propfirm/config/database-tooling";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
@@ -11,7 +8,6 @@ import {
   resetDatabaseTables,
   type IsolatedTestDatabase,
 } from "./test-utils/index.js";
-import { applyMigrations } from "./migrations/migrate.js";
 
 const migrationsFolder = fileURLToPath(new URL("./migrations", import.meta.url));
 const NOW = new Date("2026-09-02T12:00:00.000Z");
@@ -23,28 +19,6 @@ const TICKET_TABLES = [
   "ticket_assignments",
   "ticket_status_events",
 ] as const;
-
-async function createPre0017MigrationsFolder(): Promise<string> {
-  const folder = await mkdtemp(join(tmpdir(), "propfirm-pre-0017-"));
-  const metaFolder = join(folder, "meta");
-  await mkdir(metaFolder);
-  const journal = JSON.parse(
-    await readFile(join(migrationsFolder, "meta", "_journal.json"), "utf8"),
-  ) as {
-    readonly entries: readonly { readonly tag: string }[];
-  };
-  const entries = journal.entries.slice(0, 17);
-  await writeFile(
-    join(metaFolder, "_journal.json"),
-    `${JSON.stringify({ ...journal, entries }, null, 2)}\n`,
-  );
-  await Promise.all(
-    entries.map((entry) =>
-      copyFile(join(migrationsFolder, `${entry.tag}.sql`), join(folder, `${entry.tag}.sql`)),
-    ),
-  );
-  return folder;
-}
 
 describe("Support workspace persistence foundation", () => {
   let testDatabase: IsolatedTestDatabase;
@@ -123,78 +97,6 @@ describe("Support workspace persistence foundation", () => {
       expect.arrayContaining([...TICKET_TABLES]),
     );
   });
-
-  it("upgrades populated and null-team 0016 agents without rewriting legacy team IDs", async () => {
-    const pre0017Folder = await createPre0017MigrationsFolder();
-    let upgradeDatabase: IsolatedTestDatabase | undefined;
-    try {
-      const config = loadDatabaseToolingConfig();
-      upgradeDatabase = await createIsolatedTestDatabase({
-        authorization: authorizeDestructiveTestDatabase(config),
-        migrationsFolder: pre0017Folder,
-      });
-      const legacyAgentId = randomUUID();
-      const nullTeamAgentId = randomUUID();
-      const legacyTeamId = randomUUID();
-      await upgradeDatabase.client.query(
-        `INSERT INTO support_agents
-           (id,email_normalized,email_original,display_name,team_id,status,token_version,
-            created_at,updated_at,version)
-         VALUES
-           ($1,$2,$2,'Legacy assigned agent',$3,'ACTIVE',1,$4,$4,0),
-           ($5,$6,$6,'Legacy unassigned agent',NULL,'ACTIVE',1,$4,$4,0)`,
-        [
-          legacyAgentId,
-          `${legacyAgentId}@support.example.test`,
-          legacyTeamId,
-          NOW,
-          nullTeamAgentId,
-          `${nullTeamAgentId}@support.example.test`,
-        ],
-      );
-
-      await applyMigrations({ database: upgradeDatabase.client.db, migrationsFolder });
-
-      const agents = await upgradeDatabase.client.query<{ id: string; team_id: string | null }>(
-        "SELECT id,team_id FROM support_agents WHERE id=ANY($1::uuid[]) ORDER BY id",
-        [[legacyAgentId, nullTeamAgentId]],
-      );
-      expect(agents.rows.find((row) => row.id === legacyAgentId)?.team_id).toBe(legacyTeamId);
-      expect(agents.rows.find((row) => row.id === nullTeamAgentId)?.team_id).toBeNull();
-
-      const placeholder = await upgradeDatabase.client.query<{
-        active: boolean;
-        id: string;
-        name: string;
-      }>("SELECT id,name,active FROM support_teams WHERE id=$1", [legacyTeamId]);
-      expect(placeholder.rows).toEqual([
-        {
-          id: legacyTeamId,
-          name: `Legacy migration placeholder team ${legacyTeamId}`,
-          active: false,
-        },
-      ]);
-
-      const missingTeamId = randomUUID();
-      await expect(
-        upgradeDatabase.client.query("UPDATE support_agents SET team_id=$2 WHERE id=$1", [
-          nullTeamAgentId,
-          missingTeamId,
-        ]),
-      ).rejects.toMatchObject({ code: "23503" });
-      const migrations = await upgradeDatabase.client.query<{ count: string }>(
-        "SELECT COUNT(*) AS count FROM drizzle.__drizzle_migrations",
-        [],
-      );
-      expect(migrations.rows[0]?.count).toBe("58");
-    } finally {
-      if (upgradeDatabase !== undefined) {
-        await upgradeDatabase.close();
-        await upgradeDatabase.destroy();
-      }
-      await rm(pre0017Folder, { recursive: true, force: true });
-    }
-  }, 30_000);
 
   it("installs NO ACTION foreign keys including the existing support_agents team relation", async () => {
     const foreignKeys = await testDatabase.client.query<{

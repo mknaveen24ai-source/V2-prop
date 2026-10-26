@@ -43,17 +43,3 @@ It measures freeze/witness and capture/release separately, includes silent accou
 Engine and Worker emit `OPERATIONAL_METRICS` every 15 seconds without overlapping samples. Values include readiness/ownership, provider and per-symbol health, tick/accepted-queue statistics, durable pending-order/close-intent backlogs, Worker heartbeat/retry failures, pool counts, and cumulative query/acquisition/order/settlement timings. UTC recovery reports account count, isolated failures, duration and concurrency. Timings are process-local cumulative count/sum/max, not latency percentiles or a hosted monitoring system. Existing non-sensitive failed-job events remain available. Configure collection/alert delivery separately during an authorized release.
 
 There is no new public metrics endpoint, hosted subscription or exposed identity label. No account, trader, wallet, KYC, token, raw SQL or database URL is exported by these metrics. A stale process heartbeat is aggregate evidence and does not identify a failed replica by itself.
-
-## Migration 0040 read-only preflight
-
-Run only against an independently authorized read-only target, with an appropriate read-only database role and compatible source checkout:
-
-```bash
-MIGRATION_MODE=check \
-PREFLIGHT_ENGINE_RUNTIME_ROLES=reviewed_engine_role \
-pnpm --filter @propfirm/database exec tsx scripts/preflight-0040.ts
-```
-
-Supply matching `APP_ENV`, `MIGRATION_DEPLOYMENT_CONTEXT` and `DATABASE_URL` through the authorized environment; do not paste credentials into reports. This command never invokes the migrator. It uses a repeatable read-only transaction, checks migration hashes/order and required schema, classifies the exact policy-adoption predicate into likely adoption/quarantine counts, flags missing principal mappings and historical proof gaps, and checks requested Engine function grants. Counts contain no financial record identifiers. API/Worker table/function grants require separate least-privilege review; do not grant Engine recovery functions to ordinary API roles.
-
-An already-applied 0040 is reported explicitly; its current-state classification does not reconstruct its original adoption decision. Missing principal/history remains an operational blocker even when the migration's explicit quarantine path can succeed. Fix chain/schema/privilege blockers, review quarantined outcomes and incompatible legacy evidence, and coordinate binaries and grants under a separately authorized release. This checker is not an actual production migration rehearsal, backup/restore proof, downtime estimate or release approval.

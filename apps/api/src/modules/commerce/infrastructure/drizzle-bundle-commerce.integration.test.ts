@@ -1,7 +1,4 @@
 import { randomUUID } from "node:crypto";
-import { copyFile, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { loadDatabaseToolingConfig } from "@propfirm/config/database-tooling";
 import type { JsonObject } from "@propfirm/contracts/api";
@@ -80,43 +77,38 @@ interface ProductFact extends Record<string, unknown> {
   readonly model_rule_version_id: string;
 }
 
-describe("Historical mixed bundle replay through immutable migration 0044", () => {
+describe("Persisted mixed bundle replay on the fully migrated database", () => {
   let database: IsolatedTestDatabase;
-  let historicalFolder: string;
 
   beforeAll(async () => {
-    historicalFolder = await mkdtemp(join(tmpdir(), "legacy-purge-bundle-pre45-"));
-    await mkdir(join(historicalFolder, "meta"));
-    const journal = JSON.parse(
-      await readFile(join(migrationsFolder, "meta", "_journal.json"), "utf8"),
-    ) as { entries: { tag: string }[] };
-    const entries = journal.entries.filter((entry) => Number(entry.tag.slice(0, 4)) <= 44);
-    await writeFile(
-      join(historicalFolder, "meta", "_journal.json"),
-      JSON.stringify({ ...journal, entries }),
-    );
-    await Promise.all(
-      entries.map((entry) =>
-        copyFile(
-          join(migrationsFolder, `${entry.tag}.sql`),
-          join(historicalFolder, `${entry.tag}.sql`),
-        ),
-      ),
-    );
     database = await createIsolatedTestDatabase({
       authorization: authorizeDestructiveTestDatabase(loadDatabaseToolingConfig()),
-      migrationsFolder: historicalFolder,
+      migrationsFolder,
     });
-    // This database stops before migration 0057, so the applied catalog still carries the
-    // pre-rename brand. Apply the same catalog rewrite 0057 makes (code and display name) so the
-    // current code is exercised against the stored state a migrated deployment has.
-    await database.client.query(
-      `UPDATE challenge_models
-          SET model_code = 'PROP_VENTURAS_' || substr(model_code, 9),
-              model_name = regexp_replace(model_name, '^Pipzora ', 'Prop Venturas ')
-        WHERE model_code LIKE 'PIPZORA\\_%'`,
-      [],
-    );
+    // Bundle sales are retired: the migrated catalog sells only weekly products. Replay of an
+    // already-persisted bundle still needs the retired one-time products it was bought under, so
+    // they are seeded here as synthetic RETIRED rows bound to the model's superseded 30-day
+    // rule version (the rule those purchases captured). They are never offered for sale.
+    const model = (
+      await database.client.query<{ id: string; rule_version_id: string }>(
+        `SELECT m.id,v.id AS rule_version_id
+           FROM challenge_models m JOIN challenge_model_rule_versions v ON v.model_id=m.id
+          WHERE m.model_code='PROP_VENTURAS_ONE_STEP' AND v.rule_version=2`,
+        [],
+      )
+    ).rows[0]!;
+    for (const [size, price] of [
+      ["10000", "20"],
+      ["25000", "50"],
+    ] as const) {
+      await database.client.query(
+        `INSERT INTO challenge_products
+           (id,product_version,challenge_type,account_size,base_price,currency,status,
+            created_at,updated_at,model_id,model_rule_version_id,billing_kind)
+         VALUES ($1,2,'ONE_STEP',$2,$3,'USD','RETIRED',$4,$4,$5,$6,'ONE_TIME')`,
+        [randomUUID(), size, price, NOW, model.id, model.rule_version_id],
+      );
+    }
     await database.client.query(
       `INSERT INTO users
          (id,display_number,email_normalized,email_original,status,created_at,updated_at)
@@ -142,7 +134,6 @@ describe("Historical mixed bundle replay through immutable migration 0044", () =
     if (database !== undefined) {
       await database.close();
     }
-    if (historicalFolder) await rm(historicalFolder, { recursive: true, force: true });
   });
 
   it("returns an empty Admin bundle register before any weekly checkout", async () => {
@@ -150,8 +141,8 @@ describe("Historical mixed bundle replay through immutable migration 0044", () =
   });
 
   it("replays persisted historical bundles exactly once and preserves late-payment manual review and rollback", async () => {
-    // This isolated historical database stops at 0044. Persisted fixtures exercise
-    // replay protections without restoring retired new-sale creation authority.
+    // Persisted fixtures exercise replay protections without restoring retired new-sale
+    // creation authority.
     const products = await database.client.query<ProductFact>(
       `SELECT product.id,product.model_id,product.account_size::text,product.base_price::text,product.product_version,product.model_rule_version_id
          FROM challenge_products product JOIN challenge_models model ON model.id=product.model_id
@@ -175,9 +166,14 @@ describe("Historical mixed bundle replay through immutable migration 0044", () =
     await expect(
       new DrizzleActiveChallengeRuleResolver(database.client).current(retiredId),
     ).rejects.toMatchObject({ code: "CHALLENGE_RULE_CONFIGURATION_INVALID" });
+    // The weekly catalog resolves the current unlimited version-3 rule; the retired one-time
+    // products carry the superseded 30-day rule and can never be sold again.
     await expect(
       new DrizzleActiveChallengeRuleResolver(database.client).current(publicCatalog[0]!.id),
-    ).rejects.toMatchObject({ code: "CHALLENGE_RULE_CONFIGURATION_INVALID" });
+    ).resolves.toMatchObject({
+      ruleSnapshotVersion: 3,
+      ruleSnapshot: { ruleVersion: 3, durationDays: null },
+    });
     expect(
       (
         await database.client.query(
@@ -185,7 +181,7 @@ describe("Historical mixed bundle replay through immutable migration 0044", () =
           [],
         )
       ).rows,
-    ).toEqual([{ n: 45 }]);
+    ).toEqual([{ n: 58 }]);
     const first = products.rows.find((product) => Number(product.account_size) === 10000);
     const second = products.rows.find((product) => Number(product.account_size) === 25000);
     if (first === undefined || second === undefined) throw new Error("Canonical products missing");
@@ -268,7 +264,7 @@ describe("Historical mixed bundle replay through immutable migration 0044", () =
         })),
         reservedAt: NOW,
       });
-      // Materialize the historical purchased snapshot from this through-0044 catalog.
+      // Materialize the historical purchased snapshot from the retired product's superseded rule.
       // Current new-sale eligibility is deliberately not used for persisted replay.
       const historical = (
         await database.client.query<{ rule_snapshot: JsonObject; rule_version: number }>(
@@ -305,7 +301,7 @@ describe("Historical mixed bundle replay through immutable migration 0044", () =
         FROM challenge_products product JOIN challenge_models m ON m.id=product.model_id
         JOIN challenge_model_rule_versions v ON v.id=product.model_rule_version_id
         WHERE product.id=$1`,
-          [weekly.id],
+          [lines[0]!.product.id],
         )
       ).rows[0]!;
       expect(historical).toMatchObject({

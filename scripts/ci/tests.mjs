@@ -21,20 +21,20 @@ export const suites = {
   marketing: { dir: "apps/marketing", count: 101 },
   support: { dir: "apps/support", count: 46 },
   worker: { dir: "apps/worker", count: 53 },
-  database: { dir: "packages/database", count: 172 },
+  database: { dir: "packages/database", count: 150 },
   config: { dir: "packages/config", count: 235 },
   shared: { dir: "packages/shared", count: 178 },
   providers: { dir: "packages/providers", count: 71 },
   contracts: { dir: "packages/contracts", count: 21 },
   "test-harness": { dir: "tools/test-harness", count: 28 },
   "news-recovery-integration": { dir: ".", count: 26, integration: true },
-  "database-integration": { dir: "packages/database", count: 486, integration: true },
-  "api-integration": { dir: "apps/api", count: 777, integration: true, shards: 2 },
+  "database-integration": { dir: "packages/database", count: 384, integration: true },
+  "api-integration": { dir: "apps/api", count: 772, integration: true, shards: 2 },
   "engine-integration": { dir: "apps/engine", count: 330, integration: true },
-  "worker-integration": { dir: "apps/worker", count: 19, integration: true },
+  "worker-integration": { dir: "apps/worker", count: 12, integration: true },
   "qualification-integration": {
     dir: ".",
-    count: 39,
+    count: 38,
     integration: true,
     script: "test:qualification:integration",
   },
@@ -315,8 +315,8 @@ export function aggregate(directory, expectedIdentity = identity(), publish = tr
     result[suite.integration ? "integration" : "units"] += count;
   }
   checkFileCoverage(inventories, discoverApplicationTests());
-  assert.equal(result.units, 3012);
-  assert.equal(result.integration, 1677);
+  assert.equal(result.units, 2990);
+  assert.equal(result.integration, 1562);
   writeJson(resolve(directory, "summary.json"), result);
   const summary = `Verified ${result.units}/${result.units} units and ${result.integration}/${result.integration} integration tests. All shard files are present exactly once.\n\n${Object.entries(
     result.shards,

@@ -24,8 +24,7 @@
     "pretest:integration": "pnpm --filter @propfirm/config build",
     "test:integration": "vitest run --maxWorkers=2 --hookTimeout=30000 src/*.integration.test.ts",
     "pretypecheck": "pnpm --filter @propfirm/config build",
-    "typecheck": "tsc -p tsconfig.json --noEmit",
-    "db:migrate:historical-retention": "pnpm --filter @propfirm/config build && tsx scripts/migrate-historical-retention.ts"
+    "typecheck": "tsc -p tsconfig.json --noEmit"
   },
   "dependencies": {
     "@propfirm/config": "workspace:*",

@@ -66,6 +66,10 @@ Record commands, date, environment and actual exit/results. Report NOT RUN for a
 
 Related: [development workflow](development-workflow.md), [local setup](local-setup.md), [current state](../11-roadmap/current-state.md).
 
+## Dated validation records
+
+The task sections below (MANUAL-NEWS-001, LEGACY-PURGE-002 and the PV-CI reports) are dated records with the counts and results of that time. Several suites they count or mention were removed when development-only policy dropped support for upgrading older databases: the historical Forex Factory suites that replayed migration 0043, the populated-cutover database scenario, the legacy-catalog purge and local-catalog compatibility suites, the other `*-upgrade` integration suites and the migration 0040 preflight. Current expected counts live in `scripts/ci/tests.mjs`; the removed suites no longer run.
+
 ## MANUAL-NEWS-001 validation
 
 The mandatory CI selections retain their existing filters and strict failure/skip/coverage checks. Manual authority adds seven contract checks, fifteen Admin HTTP checks, three Admin UI checks, twenty-six PostgreSQL authority scenarios, one populated-cutover scenario and one Worker retirement check: expected totals are 2,183 units and 1,121 integrations. The existing eight Engine news scenarios and twenty-six RC1 recovery scenarios now publish through the manual authority. See [calendar persistence and test boundaries](../04-backend/manual-news-calendar.md).

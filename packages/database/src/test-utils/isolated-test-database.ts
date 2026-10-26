@@ -397,11 +397,6 @@ export async function queryBalanceFixture<Row extends QueryResultRow>(
   });
 }
 
-/** The risk clock was named after the previous product until migration 0057. Fixtures that may
- * run against a historical checkpoint database (0036-0056) read it through this resolver. */
-const RISK_CLOCK = "prop_venturas_risk_now";
-const LEGACY_RISK_CLOCK = "pipzora_risk_now";
-
 /** DDL-controlled fake database wall clock, only on factory-created test databases.
  * Production SQL never reads a caller-set GUC or application timestamp as its clock.
  */
@@ -411,70 +406,22 @@ export async function setDatabaseRiskClock(
 ): Promise<void> {
   assertFactoryCreatedDatabase(database);
   const iso = instant.toISOString();
-  const installed = await installedRiskClocks(database);
-  const definition = `RETURNS timestamptz
-    LANGUAGE sql VOLATILE SET search_path=pg_catalog,public AS $$ SELECT '${iso}'::timestamptz $$`;
-  // A checkpoint database (migrated short of 0057) calls the legacy-named clock from its stored
-  // function bodies, so that is the one a test must replace there; migration 0057 renames the
-  // replaced function and keeps its body.
-  if (installed.legacy)
-    await database.client.query(
-      `CREATE OR REPLACE FUNCTION public.${LEGACY_RISK_CLOCK}() ${definition}`,
-      [],
-    );
-  if (installed.current || !installed.legacy)
-    await database.client.query(
-      `CREATE OR REPLACE FUNCTION public.${RISK_CLOCK}() ${definition}`,
-      [],
-    );
+  await database.client.query(
+    `CREATE OR REPLACE FUNCTION public.prop_venturas_risk_now() RETURNS timestamptz
+    LANGUAGE sql VOLATILE SET search_path=pg_catalog,public AS $$ SELECT '${iso}'::timestamptz $$`,
+    [],
+  );
 }
 
-async function installedRiskClocks(
-  database: IsolatedTestDatabase,
-): Promise<{ readonly current: boolean; readonly legacy: boolean }> {
-  const row = (
-    await database.client.query<{ current: boolean; legacy: boolean }>(
-      `SELECT to_regprocedure('public.${RISK_CLOCK}()') IS NOT NULL AS current,
-              to_regprocedure('public.${LEGACY_RISK_CLOCK}()') IS NOT NULL AS legacy`,
-      [],
-    )
-  ).rows[0]!;
-  return { current: row.current, legacy: row.legacy };
-}
-
-/** SQL call expression for the database's installed risk clock (see LEGACY_RISK_CLOCK). */
-export async function riskClockCall(database: IsolatedTestDatabase): Promise<string> {
-  assertFactoryCreatedDatabase(database);
-  const installed = await installedRiskClocks(database);
-  return `public.${installed.current || !installed.legacy ? RISK_CLOCK : LEGACY_RISK_CLOCK}()`;
-}
-
-/** Explicit synthetic verified empty calendar. Factory-created databases only;
- * never establishes operational provider evidence. */
-export async function seedVerifiedCalendarFixture(
+/** Retained for existing callers. The manual-news authority (migration 0044) has no provider
+ * freshness record, so an empty calendar needs no seeded evidence and this is a no-op. */
+export function seedVerifiedCalendarFixture(
   database: IsolatedTestDatabase,
   at?: Date,
 ): Promise<void> {
   assertFactoryCreatedDatabase(database);
-  if (
-    (
-      await database.client.query<{ manual: boolean }>(
-        "SELECT to_regclass('public.manual_news_control') IS NOT NULL AS manual",
-        [],
-      )
-    ).rows[0]?.manual
-  )
-    return;
-  const now =
-    at ??
-    (await database.client.query<{ at: Date }>(`SELECT ${await riskClockCall(database)} AS at`, []))
-      .rows[0]!.at;
-  await database.client.query(
-    `INSERT INTO calendar_authority(provider,verified,last_verified_at,coverage_from,coverage_until)
- VALUES('FOREX_FACTORY',true,$1,$1::timestamptz-interval '1 day',$1::timestamptz+interval '7 days')
- ON CONFLICT(provider) DO UPDATE SET verified=true,last_verified_at=$1,coverage_from=$1::timestamptz-interval '1 day',coverage_until=$1::timestamptz+interval '7 days'`,
-    [now],
-  );
+  void at;
+  return Promise.resolve();
 }
 
 /** Explicit synthetic subscription/session evidence for legacy financial tests.

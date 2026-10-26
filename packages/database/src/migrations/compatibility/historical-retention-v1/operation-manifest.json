@@ -1,7 +1,0 @@
-{
-  "0000_validate_historical_catalog.sql": "09bbcc243ec6b88105326d773714b6ddc97511cb6593e7bb0a954b6fc4a9558e",
-  "0045_retain_historical_catalog.sql": "01792bcf42c3dc1009f91c0c5460dd5cacddf4a10fdb04f6492679016fcdcfcb",
-  "0047_unlimited_canonical_evaluation.sql": "c85682e100e5442342258f0e63c7c1d3770aa6fbf3120b55c74622e4819600ce",
-  "9998_validate_completed_catalog.sql": "62686d0f5e8d3633da16ef41bd556d3a44eb03df1066b5204885b95cb3c3f394",
-  "9999_validate_preservation.sql": "643519aed733800a42a0a2f7c61181a21ab255ad1f4f2e8275744ba7f597da77"
-}

@@ -8,7 +8,6 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { applyMigrations } from "./migrations/migrate.js";
 import { setBalanceMutationSource } from "./operations/index.js";
 import {
-  applyPropVenturasRenameMigration,
   authorizeDestructiveTestDatabase,
   createIsolatedTestDatabase,
   type IsolatedTestDatabase,
@@ -433,38 +432,7 @@ describe("migration 0057 retires the previous product name from the database", (
     expect(await functionSources(database)).toEqual(after);
   }, 90_000);
 
-  it("renames the historical-retention ledger schema and its tables when a database carries it", async () => {
-    const database = await create(checkpointFolder);
-    await database.client.query(
-      `CREATE SCHEMA ${OLD_BRAND}_migrations;
-       CREATE TABLE ${OLD_BRAND}_migrations.lineage(lineage text PRIMARY KEY);
-       INSERT INTO ${OLD_BRAND}_migrations.lineage VALUES('historical-retention-v1')`,
-      [],
-    );
-    // The standard runner deliberately refuses a database with a compatibility ledger, so the
-    // real 0057 file is replayed directly (what a reviewed compatibility plan would do).
-    await applyPropVenturasRenameMigration(database, migrationsFolder);
-    expect(
-      (
-        await database.client.query(
-          `SELECT to_regclass('prop_venturas_migrations.lineage') IS NOT NULL AS renamed,
-                  EXISTS(SELECT 1 FROM pg_namespace WHERE nspname='${OLD_BRAND}_migrations') AS legacy`,
-          [],
-        )
-      ).rows,
-    ).toEqual([{ renamed: true, legacy: false }]);
-    expect(
-      (await database.client.query("SELECT lineage FROM prop_venturas_migrations.lineage", []))
-        .rows,
-    ).toEqual([{ lineage: "historical-retention-v1" }]);
-  }, 60_000);
-
   it.each([
-    [
-      "both ledger schemas exist",
-      `CREATE SCHEMA ${OLD_BRAND}_migrations; CREATE SCHEMA prop_venturas_migrations`,
-      "PROP_VENTURAS_RENAME_LEDGER_SCHEMA_CONFLICT",
-    ],
     [
       "a function source carries the brand in a form the rename does not map",
       `CREATE FUNCTION public.rename_probe() RETURNS text LANGUAGE sql AS $$ SELECT '${OLD_BRAND.toUpperCase()}_UNMAPPED' $$`,
@@ -481,9 +449,9 @@ describe("migration 0057 retires the previous product name from the database", (
       const database = await create(checkpointFolder);
       await database.client.query(setup, []);
       const before = await functionSources(database);
-      await expect(applyPropVenturasRenameMigration(database, migrationsFolder)).rejects.toThrow(
-        code,
-      );
+      await expect(
+        applyMigrations({ database: database.client.db, migrationsFolder }),
+      ).rejects.toMatchObject({ cause: { message: expect.stringContaining(code) as string } });
       // Atomic: no function was renamed or recreated, the lock trigger was never left disabled.
       expect(await functionSources(database)).toEqual(before);
       expect(

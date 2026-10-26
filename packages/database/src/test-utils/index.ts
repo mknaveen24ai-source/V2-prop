@@ -26,3 +26,17 @@ export {
   protectedHistoricalEvidence,
   historicalProtectedTables,
 } from "./local-catalog-compatibility-fixture.js";
+export {
+  plantExecutions,
+  plantFundedAccount,
+  plantTradingAccounts,
+  plantTraderSession,
+  plantUsers,
+} from "./fraud-fixtures.js";
+export type {
+  FixtureExecution,
+  FixtureFundedAccount,
+  FixtureTradingAccount,
+  FixtureUser,
+  FraudFixtureDatabase,
+} from "./fraud-fixtures.js";

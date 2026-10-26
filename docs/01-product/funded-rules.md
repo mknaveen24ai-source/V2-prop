@@ -22,6 +22,8 @@ New passed current evaluations use `UNIVERSAL` mode after approved KYC and an au
 
 These permission settings are policy metadata; enforcement against all external trading behaviors is not proven by their presence.
 
+Hedging across your own accounts, hedging or opposite trading with other users, and copying between different people's accounts are banned (D-07, D-40). Linked identities share one $2M funded-capital cap (D-18). Detection holds the payout for manual review; see [fraud detection](../09-security/fraud-detection.md).
+
 ## Risk authority
 
 Static floor = `original funded starting balance × 0.98`. A $5,000 account therefore has a $4,900 static floor. The floor never moves after profits, payouts, admin adjustments, scaling, or UTC rollover. Breach occurs at or below this floor. There is no funded daily drawdown, trailing rule, profit target, or evaluation consistency rule.

@@ -19,6 +19,8 @@
 
 Permission flags are not proof of a released external bot integration or automatic abuse detection.
 
+"Copy trading" here means copying an outside signal, strategy or EA into your own account (D-40). Mirroring or opposing another Prop Venturas trader's account is not allowed: hedging across your own accounts, hedging or opposite trading with other users, and copying between different people's accounts are banned (D-07). Detection flags these patterns and holds the payout for manual review; it never auto-fails an account. Thresholds and the review flow: [fraud detection](../09-security/fraud-detection.md).
+
 ## Drawdown formulas and actual path
 
 For daily reference `D`, the floor is `D × (1 − 0.02)`. Day one initializes from starting balance. Subsequent daily states use closed balance, not `max(balance, equity)`. The persisted source label `EOD_MAX` is legacy terminology; its name does not change the formula.

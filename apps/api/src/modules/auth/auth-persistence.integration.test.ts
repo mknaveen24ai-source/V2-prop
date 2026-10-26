@@ -636,6 +636,78 @@ describe("Trader, Admin and Support authentication persistence", () => {
     });
   });
 
+  it("F-01: records the login IP, device and user agent on the session and the success event only", async () => {
+    const userId = await seedTrader({ email: "network@example.test" });
+    await expect(
+      trader.login(
+        { email: "network@example.test", password: "wrong-password" },
+        { ip: "198.51.100.7", userAgent: "Attacker/1.0" },
+      ),
+    ).rejects.toMatchObject({ code: "INVALID_CREDENTIALS" });
+    const mapped = await trader.login(
+      { email: "network@example.test", password: PASSWORD, deviceId: "device-123" },
+      { ip: "::ffff:203.0.113.9", userAgent: `  Browser/1.0 ${"x".repeat(600)}` },
+    );
+    const unknown = await trader.login(
+      { email: "network@example.test", password: PASSWORD },
+      { ip: "not-an-ip", userAgent: "   " },
+    );
+    const sessions = await testDatabase.client.query<{
+      id: string;
+      device_id: string | null;
+      created_ip: string | null;
+      last_ip: string | null;
+      user_agent: string | null;
+    }>(
+      `SELECT id,device_id,host(created_ip) AS created_ip,host(last_ip) AS last_ip,user_agent
+         FROM trader_sessions WHERE user_id=$1`,
+      [userId],
+    );
+    const mappedId = (await trader.authenticate(mapped.accessToken)).sessionId;
+    const unknownId = (await trader.authenticate(unknown.accessToken)).sessionId;
+    const byId = new Map(sessions.rows.map((row) => [row.id, row]));
+    expect(byId.get(mappedId)).toMatchObject({
+      device_id: "device-123",
+      created_ip: "203.0.113.9",
+      last_ip: "203.0.113.9",
+    });
+    expect(byId.get(mappedId)?.user_agent).toHaveLength(512);
+    expect(byId.get(mappedId)?.user_agent?.startsWith("Browser/1.0 ")).toBe(true);
+    expect(byId.get(unknownId)).toMatchObject({
+      device_id: null,
+      created_ip: null,
+      last_ip: null,
+      user_agent: null,
+    });
+    const events = await testDatabase.client.query<{
+      event_type: string;
+      session_id: string | null;
+      ip: string | null;
+      device_id: string | null;
+      user_agent: string | null;
+    }>(
+      `SELECT event_type,session_id::text,host(ip) AS ip,device_id,user_agent
+         FROM security_events WHERE principal_type='TRADER' AND principal_id=$1
+        ORDER BY created_at,event_type`,
+      [userId],
+    );
+    expect(events.rows.find((row) => row.event_type === "TRADER_LOGIN_FAILED")).toMatchObject({
+      ip: null,
+      device_id: null,
+      user_agent: null,
+    });
+    const succeeded = events.rows.filter((row) => row.event_type === "TRADER_LOGIN_SUCCEEDED");
+    expect(succeeded.find((row) => row.session_id === mappedId)).toMatchObject({
+      ip: "203.0.113.9",
+      device_id: "device-123",
+    });
+    expect(succeeded.find((row) => row.session_id === unknownId)).toMatchObject({
+      ip: null,
+      device_id: null,
+      user_agent: null,
+    });
+  });
+
   it("creates no Admin session after password alone and rejects wrong or replayed second factor", async () => {
     const seeded = await seedAdmin();
     const challenge = await admin.login({ email: seeded.email, password: PASSWORD });

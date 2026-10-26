@@ -1388,6 +1388,7 @@ describe("PostgreSQL Day 13 financial persistence closure", () => {
         "payments.payments_user_created_idx:user_id,created_at DESC",
         "payout_provider_transfers.PK:id",
         "payout_provider_transfers.UNIQUE:payout_id",
+        "payout_provider_transfers.UNIQUE:network,lower(provider_reference)",
         "payout_provider_transfers.UNIQUE:provider_idempotency_key",
         "payout_provider_transfers.payout_provider_transfers_outcome_reconcile_idx:outcome_state,last_reconciled_at",
         "payout_requests.PK:id",

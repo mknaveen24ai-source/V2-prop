@@ -418,6 +418,11 @@ export class DrizzleCompetitionPrizePayoutService {
       await assertPayoutSeparationOfDuties(transaction, payout.id, input.adminId, resultingStatus);
       const award = await awardAuthority(transaction, payout.competition_prize_award_id, true);
       assertAwardEligible(award);
+      if (resultingStatus === "APPROVED" || resultingStatus === "PROCESSING")
+        await this.releaseGate.assertReleasable(transaction, {
+          payoutId: payout.id,
+          userId: payout.user_id,
+        });
       if (resultingStatus === "APPROVED" || resultingStatus === "PROCESSING") {
         const kyc = await transaction.query(
           `SELECT 1 FROM kyc_cases

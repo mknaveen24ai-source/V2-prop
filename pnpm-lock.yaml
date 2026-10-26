@@ -503,6 +503,9 @@ importers:
 
   tools/test-harness:
     dependencies:
+      '@propfirm/database':
+        specifier: workspace:*
+        version: link:../../packages/database
       '@propfirm/providers':
         specifier: workspace:*
         version: link:../../packages/providers

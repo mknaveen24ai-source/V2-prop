@@ -120,7 +120,10 @@ export class TraderAuthController {
     @Res({ passthrough: true }) response: BrowserResponse,
   ) {
     await this.auth.rateLimit("login", request.ip ?? "unknown", input.email.toLowerCase());
-    const session = await this.auth.login(input);
+    const session = await this.auth.login(input, {
+      ip: request.ip,
+      userAgent: headerValue(request.headers["user-agent"]),
+    });
     this.setSession(response, session);
     return envelope(request, { authenticated: true });
   }

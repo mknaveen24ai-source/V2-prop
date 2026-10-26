@@ -105,6 +105,20 @@ async function acceptedRecoveryResponse(startedAt: number): Promise<Readonly<{ a
   return Object.freeze({ accepted: true });
 }
 
+/** Login network context; F-01 identity linkage reads it from sessions and successful events (D-37). */
+type LoginContext = Readonly<{ ip?: string | undefined; userAgent?: string | undefined }>;
+
+function loginIp(value: string | undefined): string | null {
+  return value !== undefined && isIP(value) !== 0 && !value.includes("%")
+    ? canonicalClientIp(value)
+    : null;
+}
+
+function loginUserAgent(value: string | undefined): string | null {
+  const trimmed = value?.trim() ?? "";
+  return trimmed.length === 0 ? null : trimmed.slice(0, 512);
+}
+
 async function securityEvent(
   transaction: Pick<DatabaseTransaction, "query">,
   input: {
@@ -113,13 +127,27 @@ async function securityEvent(
     readonly eventType: string;
     readonly success: boolean;
     readonly occurredAt: Date;
+    readonly ip?: string | null;
+    readonly deviceId?: string | null;
+    readonly userAgent?: string | null;
   },
 ): Promise<void> {
   await transaction.query(
     `INSERT INTO security_events
-       (id,principal_type,principal_id,session_id,event_type,success,metadata,created_at)
-     VALUES ($1,'TRADER',$2,$3,$4,$5,'{}'::jsonb,$6)`,
-    [randomUUID(), input.userId, input.sessionId, input.eventType, input.success, input.occurredAt],
+       (id,principal_type,principal_id,session_id,event_type,success,ip,device_id,user_agent,
+        metadata,created_at)
+     VALUES ($1,'TRADER',$2,$3,$4,$5,$6::inet,$7,$8,'{}'::jsonb,$9)`,
+    [
+      randomUUID(),
+      input.userId,
+      input.sessionId,
+      input.eventType,
+      input.success,
+      input.ip ?? null,
+      input.deviceId ?? null,
+      input.userAgent ?? null,
+      input.occurredAt,
+    ],
   );
 }
 
@@ -459,6 +487,7 @@ export class TraderAuthService {
 
   async login(
     input: LoginInput,
+    context: LoginContext = {},
   ): Promise<Readonly<{ accessToken: string; refreshCredential: string; expiresIn: number }>> {
     const result = await this.clients.database.query<LoginRow>(
       `SELECT users.id,users.status,users.token_version,users.email_verified_at,credentials.password_hash
@@ -493,13 +522,19 @@ export class TraderAuthService {
     }
     if (row.email_verified_at === null)
       throw new TraderAuthError("EMAIL_NOT_VERIFIED", "Email verification is required");
-    const session = await this.createSession(row.id, asBigInt(row.token_version), input.deviceId);
+    const network = {
+      ip: loginIp(context.ip),
+      deviceId: input.deviceId ?? null,
+      userAgent: loginUserAgent(context.userAgent),
+    };
+    const session = await this.createSession(row.id, asBigInt(row.token_version), network);
     await securityEvent(this.clients.database, {
       userId: row.id,
       sessionId: decodeRefreshCredential(session.refreshCredential).sessionId,
       eventType: "TRADER_LOGIN_SUCCEEDED",
       success: true,
       occurredAt: new Date(),
+      ...network,
     });
     return session;
   }
@@ -507,7 +542,7 @@ export class TraderAuthService {
   private async createSession(
     userId: string,
     tokenVersion: bigint,
-    deviceId?: string,
+    network: Readonly<{ ip: string | null; deviceId: string | null; userAgent: string | null }>,
   ): Promise<Readonly<{ accessToken: string; refreshCredential: string; expiresIn: number }>> {
     const now = new Date();
     const sessionId = randomUUID();
@@ -516,15 +551,17 @@ export class TraderAuthService {
     await this.clients.database.query(
       `INSERT INTO trader_sessions
          (id,user_id,device_id,refresh_family_id,refresh_secret_hash,rotation_counter,token_version,
-          created_at,last_active_at,expires_at,version)
-       VALUES ($1,$2,$3,$4,$5,0,$6,$7,$7,$8,0)`,
+          created_ip,last_ip,user_agent,created_at,last_active_at,expires_at,version)
+       VALUES ($1,$2,$3,$4,$5,0,$6,$7::inet,$7::inet,$8,$9,$9,$10,0)`,
       [
         sessionId,
         userId,
-        deviceId ?? null,
+        network.deviceId,
         familyId,
         secretHash(refreshSecret),
         tokenVersion.toString(),
+        network.ip,
+        network.userAgent,
         now,
         expiresAt(now, this.config.auth.trader.sessionTtlSeconds),
       ],

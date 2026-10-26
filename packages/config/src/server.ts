@@ -686,6 +686,11 @@ const apiEnvironmentSchema = infrastructureEnvironmentSchema
       ["SUPPORT_JWT_SECRET", value.SUPPORT_JWT_SECRET, supportKey],
       ["ADMIN_TOTP_ENCRYPTION_KEY", value.ADMIN_TOTP_ENCRYPTION_KEY, encryptionKey],
       ["INTERNAL_SERVICE_AUTH_SECRET", value.INTERNAL_SERVICE_AUTH_SECRET, internalServiceKey],
+      [
+        "IDENTITY_LINKAGE_HMAC_KEY_BASE64",
+        value.IDENTITY_LINKAGE_HMAC_KEY_BASE64,
+        identityLinkageKey,
+      ],
     ]);
   });
 

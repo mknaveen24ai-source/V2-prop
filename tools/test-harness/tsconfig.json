@@ -4,5 +4,5 @@
     "noEmit": true,
     "types": ["node"]
   },
-  "include": ["ticks/**/*", "seed/**/*"]
+  "include": ["ticks/**/*", "seed/**/*", "fraud/**/*"]
 }

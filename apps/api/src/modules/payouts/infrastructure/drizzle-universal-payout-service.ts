@@ -542,6 +542,11 @@ export class DrizzleUniversalPayoutService {
       // rejection and cancellation remain available.
       if (input.action !== "REJECT" && input.action !== "CANCEL")
         await assertAccountRiskSettled(transaction, account.trading_account_id);
+      if (input.action === "APPROVE" || input.action === "MARK_PROCESSING")
+        await this.releaseGate.assertReleasable(transaction, {
+          payoutId: payout.id,
+          userId: payout.user_id,
+        });
       const timestampColumn: Record<string, string> = {
         UNDER_REVIEW: "review_started_at",
         APPROVED: "approved_at",

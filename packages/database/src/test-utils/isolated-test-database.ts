@@ -653,6 +653,14 @@ export async function resetDatabaseTables(database: IsolatedTestDatabase): Promi
     ).rows[0]?.present
       ? "account_risk_holds,engine_risk_continuity_epochs,"
       : "";
+    // Historical-checkpoint databases (before 0053) have no fraud scan cursor table.
+    const fraudScanTables = (
+      await client.query<{ present: boolean }>(
+        "SELECT to_regclass('public.fraud_scan_state') IS NOT NULL AS present",
+      )
+    ).rows[0]?.present
+      ? "fraud_scan_state,"
+      : "";
     await client.query(
       `TRUNCATE TABLE
          ${manualTables}
@@ -772,6 +780,7 @@ export async function resetDatabaseTables(database: IsolatedTestDatabase): Promi
          display_id_counters,
          idempotency_records,
          outbox_messages,
+         ${fraudScanTables}
          platform_limits CASCADE`,
     );
     await client.query(

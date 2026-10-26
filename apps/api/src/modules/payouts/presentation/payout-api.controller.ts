@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Headers, Param, Post, Query, Req } from "@nestjs/common";
+import { Body, Controller, Get, Headers, Inject, Param, Post, Query, Req } from "@nestjs/common";
 import { loadApiConfig } from "@propfirm/config/server";
 import { z } from "zod";
 import { AdminAudit } from "../../../platform/audit/index.js";
@@ -13,6 +13,7 @@ import {
 } from "../../auth/admin/index.js";
 import { headerValue, parseCookies, type BrowserRequest } from "../../auth/shared/index.js";
 import { TraderAuthService } from "../../auth/trader/index.js";
+import { FraudScanService } from "../../fraud/index.js";
 import {
   DrizzleCompetitionPrizePayoutService,
   DrizzleUniversalPayoutService,
@@ -157,9 +158,11 @@ export class AdminPayoutApiController {
   private readonly config = loadApiConfig();
 
   constructor(
-    private readonly payouts: DrizzleUniversalPayoutService,
+    @Inject(DrizzleUniversalPayoutService) private readonly payouts: DrizzleUniversalPayoutService,
+    @Inject(DrizzleCompetitionPrizePayoutService)
     private readonly competitionPrizes: DrizzleCompetitionPrizePayoutService,
-    private readonly adminAuth: AdminAuthService,
+    @Inject(AdminAuthService) private readonly adminAuth: AdminAuthService,
+    @Inject(FraudScanService) private readonly fraudScan: FraudScanService,
   ) {}
 
   private async principal(request: HttpRequest, permission: AdminPermission) {
@@ -212,6 +215,9 @@ export class AdminPayoutApiController {
       if (reauthProof === undefined) throw new Error("ADMIN_REAUTH_PROOF_REQUIRED");
       await this.adminAuth.consumeReauthProof(reauthProof, principal, "PAYOUT_PROVIDER_SEND");
     }
+    // F-01/F-02: flags exist before the release gate runs (fails closed when the scan cannot run).
+    if (input.action === "APPROVE" || input.action === "MARK_PROCESSING")
+      await this.fraudScan.scanForPayout(payoutId);
     return envelope(
       request,
       await this.competitionPrizes.transition({
@@ -242,6 +248,7 @@ export class AdminPayoutApiController {
     assertSuperAdmin(principal);
     if (reauthProof === undefined) throw new Error("ADMIN_REAUTH_PROOF_REQUIRED");
     await this.adminAuth.consumeReauthProof(reauthProof, principal, "PAYOUT_MARK_PAID");
+    await this.fraudScan.scanForPayout(payoutId);
     return envelope(
       request,
       await this.competitionPrizes.markPaid({
@@ -272,6 +279,8 @@ export class AdminPayoutApiController {
       if (reauthProof === undefined) throw new Error("ADMIN_REAUTH_PROOF_REQUIRED");
       await this.adminAuth.consumeReauthProof(reauthProof, principal, "PAYOUT_PROVIDER_SEND");
     }
+    if (input.action === "APPROVE" || input.action === "MARK_PROCESSING")
+      await this.fraudScan.scanForPayout(payoutId);
     return envelope(
       request,
       await this.payouts.transition({
@@ -298,6 +307,7 @@ export class AdminPayoutApiController {
     assertSuperAdmin(principal);
     if (reauthProof === undefined) throw new Error("ADMIN_REAUTH_PROOF_REQUIRED");
     await this.adminAuth.consumeReauthProof(reauthProof, principal, "PAYOUT_MARK_PAID");
+    await this.fraudScan.scanForPayout(payoutId);
     return envelope(
       request,
       await this.payouts.markPaid({

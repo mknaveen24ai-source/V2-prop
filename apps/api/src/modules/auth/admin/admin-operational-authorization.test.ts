@@ -145,6 +145,7 @@ function readCases(): readonly AuthorizationCase[] {
       { adminQueue: serviceCall } as never,
       {} as never,
       auth as never,
+      { scanForPayout: vi.fn().mockResolvedValue(undefined) } as never,
     );
     cases.push({
       name: "payout queue",
@@ -249,6 +250,7 @@ function mutationCases(): readonly AuthorizationCase[] {
       { transition: serviceCall } as never,
       {} as never,
       auth as never,
+      { scanForPayout: vi.fn().mockResolvedValue(undefined) } as never,
     );
     cases.push({
       name: "payout transition",
@@ -616,6 +618,7 @@ describe("Admin operational permission boundaries", () => {
       {} as never,
       { transition } as never,
       auth as never,
+      { scanForPayout: vi.fn().mockResolvedValue(undefined) } as never,
     );
 
     for (const action of ["START_REVIEW", "REJECT", "CANCEL"] as const) {
@@ -645,6 +648,7 @@ describe("Admin operational permission boundaries", () => {
       {} as never,
       { transition } as never,
       auth as never,
+      { scanForPayout: vi.fn().mockResolvedValue(undefined) } as never,
     );
 
     await expect(
@@ -684,6 +688,7 @@ describe("Admin operational permission boundaries", () => {
       {} as never,
       { transition, markPaid } as never,
       auth as never,
+      { scanForPayout: vi.fn().mockResolvedValue(undefined) } as never,
     );
 
     await expect(
@@ -729,6 +734,7 @@ describe("Admin operational permission boundaries", () => {
       {} as never,
       { transition, markPaid } as never,
       auth as never,
+      { scanForPayout: vi.fn().mockResolvedValue(undefined) } as never,
     );
 
     await expect(
@@ -778,6 +784,7 @@ describe("Admin operational permission boundaries", () => {
       { transition, markPaid } as never,
       {} as never,
       auth as never,
+      { scanForPayout: vi.fn().mockResolvedValue(undefined) } as never,
     );
 
     await expect(
@@ -828,6 +835,7 @@ describe("Admin operational permission boundaries", () => {
       { transition, markPaid } as never,
       {} as never,
       auth as never,
+      { scanForPayout: vi.fn().mockResolvedValue(undefined) } as never,
     );
 
     await expect(

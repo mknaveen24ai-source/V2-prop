@@ -9,6 +9,20 @@ import {
 } from "@propfirm/database";
 import { recordAdminAuditEvent } from "../../../platform/audit/index.js";
 import { assertPayoutSeparationOfDuties } from "./payout-separation-of-duties.js";
+import { payoutReleaseGateFromConfig, type PayoutReleaseGate } from "./payout-release-gate.js";
+import {
+  createPayoutComplianceCheck,
+  type PayoutRequestComplianceCheck,
+} from "../../compliance/infrastructure/payout-compliance-check.js";
+import {
+  canonicalPayoutDestination,
+  payoutRailOrRefuse,
+  transferRequestFingerprint,
+  assertTxReferenceUnused,
+  rethrowDuplicateTxReference,
+  validatePaidAmount,
+  validatePaidEvidence,
+} from "./payout-transfer-evidence.js";
 import { loadApiConfig, type ApiConfig } from "@propfirm/config/server";
 import { FieldCipher } from "../../../platform/security/field-encryption.js";
 import { decimalFromString } from "@propfirm/shared/decimal";
@@ -529,7 +543,7 @@ export class DrizzleCompetitionPrizePayoutService {
     });
   }
 
-  markPaid(input: {
+  markPaid(rawInput: {
     readonly payoutId: string;
     readonly expectedVersion: bigint;
     readonly adminId: string;
@@ -537,14 +551,18 @@ export class DrizzleCompetitionPrizePayoutService {
     readonly providerReference: string;
     readonly providerIdempotencyKey: string;
     readonly assetQuantity: string;
+    /** D-48: required for BTC (audit evidence), refused for USDT. */
+    readonly btcUsdRate?: string | undefined;
     readonly at: Date;
   }) {
     return withTransaction(this.database.pool, async (transaction) => {
-      const discovered = await payoutById(transaction, input.payoutId);
+      const discovered = await payoutById(transaction, rawInput.payoutId);
       // A recorded payment replays unchanged; a new completion needs a settled risk outcome.
       if (discovered.status !== "PAID")
         await settleAwardAccount(transaction, discovered.competition_prize_award_id);
-      const payout = await payoutById(transaction, input.payoutId, true);
+      const payout = await payoutById(transaction, rawInput.payoutId, true);
+      // P-02 (D-05): a known rail and a transaction reference of the payout network's shape.
+      const input = { ...rawInput, ...validatePaidEvidence(payout, rawInput) };
       if (payout.status === "PAID") {
         const replay = await transaction.query<
           {
@@ -561,11 +579,12 @@ export class DrizzleCompetitionPrizePayoutService {
         if (
           transfer?.provider_idempotency_key === input.providerIdempotencyKey &&
           transfer.request_fingerprint ===
-            fingerprint({
+            transferRequestFingerprint({
               payoutId: payout.id,
               provider: input.provider,
               providerReference: input.providerReference,
               assetQuantity: input.assetQuantity,
+              btcUsdRate: input.btcUsdRate,
             }) &&
           transfer.outcome_state === "CONFIRMED"
         ) {
@@ -579,8 +598,15 @@ export class DrizzleCompetitionPrizePayoutService {
       if (BigInt(payout.version) !== input.expectedVersion || payout.status !== "PROCESSING")
         throw new Error("PAYOUT_STALE_REVIEW");
       await assertPayoutSeparationOfDuties(transaction, payout.id, input.adminId, "PAID");
+      // D-48: the quantity on chain is the trader net exactly (USDT) or the recorded BTC quantity.
+      const paidAmount = validatePaidAmount(payoutRailOrRefuse(payout), payout, input);
+      await assertTxReferenceUnused(transaction, payout, input.providerReference);
       const award = await awardAuthority(transaction, payout.competition_prize_award_id, true);
       assertAwardEligible(award);
+      await this.releaseGate.assertReleasable(transaction, {
+        payoutId: payout.id,
+        userId: payout.user_id,
+      });
       const kyc = await transaction.query(
         `SELECT 1 FROM kyc_cases WHERE user_id=$1 AND trigger_type='COMPETITION' AND status='APPROVED' LIMIT 1`,
         [payout.user_id],
@@ -588,18 +614,23 @@ export class DrizzleCompetitionPrizePayoutService {
       if (kyc.rowCount !== 1) throw new Error("PAYOUT_KYC_REQUIRED");
       if (payout.approved_gross_amount === null || payout.trader_net_amount === null)
         throw new Error("PAYOUT_INVALID_STATE");
-      const transferFingerprint = fingerprint({
+      const transferFingerprint = transferRequestFingerprint({
         payoutId: payout.id,
         provider: input.provider,
         providerReference: input.providerReference,
         assetQuantity: input.assetQuantity,
+        btcUsdRate: paidAmount.btcUsdRate,
       });
+      // P-02: the transfer starts PENDING on-chain reconciliation (migration 0055) and records
+      // who marked it paid; the payout itself stays PAID whatever the chain later says (D-44).
       await transaction.query(
         `INSERT INTO payout_provider_transfers
            (id,payout_id,provider,provider_idempotency_key,provider_reference,status,outcome_state,
             request_fingerprint,asset_quantity,asset,network,network_fee_quantity,
-            network_fee_asset,created_at,updated_at,last_reconciled_at,version)
-         VALUES ($1,$2,$3,$4,$5,'CONFIRMED','CONFIRMED',$6,$7,$8,$9,NULL,NULL,$10,$10,$10,0)
+            network_fee_asset,created_at,updated_at,last_reconciled_at,version,
+            marked_paid_by_admin_id,btc_usd_rate,reconciliation_next_attempt_at)
+         VALUES ($1,$2,$3,$4,$5,'CONFIRMED','CONFIRMED',$6,$7,$8,$9,NULL,NULL,$10,$10,$10,0,
+                 $11,$12,$10)
          ON CONFLICT (payout_id) DO NOTHING`,
         [
           randomUUID(),
@@ -612,8 +643,10 @@ export class DrizzleCompetitionPrizePayoutService {
           payout.asset,
           payout.network,
           input.at,
+          input.adminId,
+          paidAmount.btcUsdRate,
         ],
-      );
+      ).catch(rethrowDuplicateTxReference);
       const transfer = await transaction.query<
         {
           provider_idempotency_key: string;
@@ -718,6 +751,7 @@ export class DrizzleCompetitionPrizePayoutService {
           provider: input.provider,
           providerReference: input.providerReference,
           assetQuantity: input.assetQuantity,
+          btcUsdRate: paidAmount.btcUsdRate,
           awardId: award.id,
         },
       });

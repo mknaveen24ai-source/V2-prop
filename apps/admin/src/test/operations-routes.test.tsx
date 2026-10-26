@@ -118,6 +118,7 @@ describe("Prop Venturas admin operations", () => {
           status: "SUBMITTED",
           version: "4",
           submissions: [],
+          screeningAttestations: [],
           reviews: [],
         });
       if (url.pathname.endsWith(`/kyc/${caseId}/start-review`))
@@ -151,6 +152,9 @@ describe("Prop Venturas admin operations", () => {
             requestedAt: timestamp,
             version: "2",
             splitTraderPct: "70.00000000",
+            asset: "USDT",
+            network: "TRON_TRC20",
+            traderNetAmount: "35.00000000",
           },
         ]);
       if (url.pathname.endsWith("/auth/reauth"))

@@ -1313,7 +1313,7 @@ describe("PostgreSQL Day 13 financial persistence closure", () => {
     ).toBe(true);
   });
 
-  it("has exactly the 52 current physical BTREE indexes with exact key ordering", async () => {
+  it("has exactly the 53 current physical BTREE indexes with exact key ordering", async () => {
     const indexes = await testDatabase.client.query<{
       columns: string[];
       expressions: string | null;
@@ -1411,16 +1411,20 @@ describe("PostgreSQL Day 13 financial persistence closure", () => {
         "refunds.refunds_payment_created_idx:payment_id,created_at DESC",
       ].sort(),
     );
-    expect(indexes.rows).toHaveLength(52);
-    expect(indexes.rows.every((row) => row.method === "btree" && row.expressions === null)).toBe(
-      true,
-    );
+    expect(indexes.rows).toHaveLength(53);
+    expect(indexes.rows.every((row) => row.method === "btree")).toBe(true);
+    // P-02 review M-2: the only expression index is the per-network, case-insensitive uniqueness
+    // of an on-chain transaction reference.
+    expect(
+      indexes.rows.filter((row) => row.expressions !== null).map((row) => row.index_name),
+    ).toEqual(["payout_provider_transfers_network_reference_unique"]);
     const partialIndexes = indexes.rows.filter((row) => row.predicate !== null);
     expect(partialIndexes.map((row) => row.index_name).sort()).toEqual([
       "payments_billing_obligation_unique",
       "payments_challenge_checkout_unique",
       "payments_challenge_reset_order_unique",
       "payments_provider_reference_unique",
+      "payout_provider_transfers_network_reference_unique",
       "payout_requests_active_funded_account_unique",
       "payout_requests_active_paid_scaling_cycle_unique",
       "payout_requests_competition_prize_award_unique",

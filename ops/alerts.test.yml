@@ -225,6 +225,60 @@ tests:
         alertname: PayoutStuck
         exp_alerts: []
 
+  # ---- PayoutReconciliationMismatch ----------------------------------------------------------
+  - name: PayoutReconciliationMismatch fires for an unreviewed paid payout that does not match the chain
+    interval: 1m
+    input_series:
+      - series: 'prop_venturas_payout_reconciliation_mismatches{service="api"}'
+        values: "0 0 1 1 1 1 1"
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: PayoutReconciliationMismatch
+        exp_alerts:
+          - exp_labels: { severity: critical }
+            exp_annotations:
+              summary: "1 paid payout(s) do not match the blockchain"
+              description: "A paid payout's transaction contradicts the recorded transfer (wrong amount, recipient or token, a failed transaction, or never found). Review the payout in Admin and its risk flag; the user's next payout is on hold."
+      - eval_time: 2m
+        alertname: PayoutReconciliationMismatch
+        exp_alerts: []
+  - name: PayoutReconciliationMismatch stays quiet when every paid payout matches or its flag was reviewed
+    interval: 1m
+    input_series:
+      - series: 'prop_venturas_payout_reconciliation_mismatches{service="api"}'
+        values: "0x20"
+    alert_rule_test:
+      - eval_time: 19m
+        alertname: PayoutReconciliationMismatch
+        exp_alerts: []
+
+  # ---- PayoutChainSourceUnavailable ----------------------------------------------------------
+  - name: PayoutChainSourceUnavailable fires after 2 hours of failing chain lookups, not for a short outage
+    interval: 1m
+    input_series:
+      - series: 'prop_venturas_payout_reconciliation_source_unavailable{service="api"}'
+        values: "1x150"
+    alert_rule_test:
+      - eval_time: 130m
+        alertname: PayoutChainSourceUnavailable
+        exp_alerts:
+          - exp_labels: { severity: warning }
+            exp_annotations:
+              summary: "1 paid payout(s) cannot be checked against the blockchain"
+              description: "The chain data source has been failing for over 2 hours. Check the PAYOUT_*_API_URL / RPC settings and the provider status; checks retry with backoff."
+      - eval_time: 60m
+        alertname: PayoutChainSourceUnavailable
+        exp_alerts: []
+  - name: PayoutChainSourceUnavailable stays quiet when lookups succeed
+    interval: 1m
+    input_series:
+      - series: 'prop_venturas_payout_reconciliation_source_unavailable{service="api"}'
+        values: "0x150"
+    alert_rule_test:
+      - eval_time: 140m
+        alertname: PayoutChainSourceUnavailable
+        exp_alerts: []
+
   # ---- EngineNotReady ------------------------------------------------------------------------
   - name: EngineNotReady fires after 5 minutes not ready, and not during a short restart
     interval: 1m

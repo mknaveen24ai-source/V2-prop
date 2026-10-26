@@ -233,6 +233,49 @@ function isDedicatedAuthEmailKey(encoded: string | undefined): boolean {
   return decoded !== null && decoded.length === 32 && !isObviousWeakKey(encoded, decoded);
 }
 
+/**
+ * P-02 (D-45): chain data sources for the payout reconciliation. The defaults are free public
+ * endpoints (mempool.space, TronGrid, public Ethereum/BSC JSON-RPC); each chain's URL and optional
+ * API key are env settings so a paid provider can be swapped in without a code change. The
+ * optional firm wallets pin the sender of a payout transfer.
+ */
+const optionalSecretText = z
+  .string()
+  .trim()
+  .optional()
+  .transform((value) => (value === "" ? undefined : value));
+const confirmationsSchema = (fallback: number) =>
+  z.coerce.number().int().min(1).max(1_000).default(fallback);
+const payoutChainEnvironment = {
+  PAYOUT_RECONCILIATION_BATCH_SIZE: z.coerce.number().int().positive().max(50).default(10),
+  PAYOUT_RECONCILIATION_GRACE_SECONDS: positiveSeconds.max(2_592_000).default(86_400),
+  PAYOUT_RECONCILIATION_BASE_BACKOFF_SECONDS: positiveSeconds.default(60),
+  PAYOUT_RECONCILIATION_MAX_BACKOFF_SECONDS: positiveSeconds.default(3_600),
+  PAYOUT_CHAIN_REQUEST_TIMEOUT_MS: positiveMilliseconds.max(30_000).default(8_000),
+  PAYOUT_BTC_API_URL: urlSchema.default("https://mempool.space/api"),
+  PAYOUT_BTC_API_KEY: optionalSecretText,
+  PAYOUT_BTC_CONFIRMATIONS: confirmationsSchema(2),
+  PAYOUT_TRON_API_URL: urlSchema.default("https://api.trongrid.io"),
+  PAYOUT_TRON_API_KEY: optionalSecretText,
+  PAYOUT_TRON_CONFIRMATIONS: confirmationsSchema(20),
+  PAYOUT_ETHEREUM_RPC_URL: urlSchema.default("https://ethereum-rpc.publicnode.com"),
+  PAYOUT_ETHEREUM_RPC_API_KEY: optionalSecretText,
+  PAYOUT_ETHEREUM_CONFIRMATIONS: confirmationsSchema(12),
+  PAYOUT_BSC_RPC_URL: urlSchema.default("https://bsc-dataseed.binance.org"),
+  PAYOUT_BSC_RPC_API_KEY: optionalSecretText,
+  PAYOUT_BSC_CONFIRMATIONS: confirmationsSchema(15),
+  PAYOUT_FIRM_WALLET_BTC: optionalSecretText,
+  PAYOUT_FIRM_WALLET_TRON: optionalSecretText,
+  PAYOUT_FIRM_WALLET_ETHEREUM: optionalSecretText,
+  PAYOUT_FIRM_WALLET_BSC: optionalSecretText,
+};
+const PAYOUT_CHAIN_URL_FIELDS = [
+  "PAYOUT_BTC_API_URL",
+  "PAYOUT_TRON_API_URL",
+  "PAYOUT_ETHEREUM_RPC_URL",
+  "PAYOUT_BSC_RPC_URL",
+] as const;
+
 const apiEnvironmentSchema = infrastructureEnvironmentSchema
   .extend({
     API_DATABASE_POOL_MAX: z.coerce.number().int().min(1).max(64).default(10),
@@ -1055,6 +1098,25 @@ export interface ApiConfig extends RuntimeConfig, InfrastructureConfig {
     argon2: Readonly<{ memoryKiB: number; timeCost: number; parallelism: number }>;
     rateLimit: Readonly<{ windowSeconds: number; maxAttempts: number; ipMaxAttempts: number }>;
   }>;
+  /** P-02 (D-45): chain data sources and timing for the payout reconciliation. */
+  readonly payoutReconciliation: Readonly<{
+    batchSize: number;
+    graceSeconds: number;
+    baseBackoffSeconds: number;
+    maxBackoffSeconds: number;
+    requestTimeoutMilliseconds: number;
+    chains: Readonly<
+      Record<
+        "BTC" | "TRON" | "ETHEREUM" | "BSC",
+        Readonly<{
+          baseUrl: string;
+          apiKey: string | null;
+          confirmations: number;
+          firmWallet: string | null;
+        }>
+      >
+    >;
+  }>;
   readonly payment: Readonly<{
     provider: "mock" | "plisio";
     /** Local/test harness override; null means the mock draws a random secret per process. */
@@ -1294,6 +1356,39 @@ export function loadApiConfig(environment?: RawEnvironment): ApiConfig {
         windowSeconds: parsed.AUTH_RATE_LIMIT_WINDOW_SECONDS,
         maxAttempts: parsed.AUTH_RATE_LIMIT_MAX_ATTEMPTS,
         ipMaxAttempts: parsed.AUTH_RATE_LIMIT_IP_MAX_ATTEMPTS,
+      }),
+    }),
+    payoutReconciliation: Object.freeze({
+      batchSize: parsed.PAYOUT_RECONCILIATION_BATCH_SIZE,
+      graceSeconds: parsed.PAYOUT_RECONCILIATION_GRACE_SECONDS,
+      baseBackoffSeconds: parsed.PAYOUT_RECONCILIATION_BASE_BACKOFF_SECONDS,
+      maxBackoffSeconds: parsed.PAYOUT_RECONCILIATION_MAX_BACKOFF_SECONDS,
+      requestTimeoutMilliseconds: parsed.PAYOUT_CHAIN_REQUEST_TIMEOUT_MS,
+      chains: Object.freeze({
+        BTC: Object.freeze({
+          baseUrl: parsed.PAYOUT_BTC_API_URL.replace(/\/$/, ""),
+          apiKey: parsed.PAYOUT_BTC_API_KEY ?? null,
+          confirmations: parsed.PAYOUT_BTC_CONFIRMATIONS,
+          firmWallet: parsed.PAYOUT_FIRM_WALLET_BTC ?? null,
+        }),
+        TRON: Object.freeze({
+          baseUrl: parsed.PAYOUT_TRON_API_URL.replace(/\/$/, ""),
+          apiKey: parsed.PAYOUT_TRON_API_KEY ?? null,
+          confirmations: parsed.PAYOUT_TRON_CONFIRMATIONS,
+          firmWallet: parsed.PAYOUT_FIRM_WALLET_TRON ?? null,
+        }),
+        ETHEREUM: Object.freeze({
+          baseUrl: parsed.PAYOUT_ETHEREUM_RPC_URL.replace(/\/$/, ""),
+          apiKey: parsed.PAYOUT_ETHEREUM_RPC_API_KEY ?? null,
+          confirmations: parsed.PAYOUT_ETHEREUM_CONFIRMATIONS,
+          firmWallet: parsed.PAYOUT_FIRM_WALLET_ETHEREUM ?? null,
+        }),
+        BSC: Object.freeze({
+          baseUrl: parsed.PAYOUT_BSC_RPC_URL.replace(/\/$/, ""),
+          apiKey: parsed.PAYOUT_BSC_RPC_API_KEY ?? null,
+          confirmations: parsed.PAYOUT_BSC_CONFIRMATIONS,
+          firmWallet: parsed.PAYOUT_FIRM_WALLET_BSC ?? null,
+        }),
       }),
     }),
     payment: Object.freeze({

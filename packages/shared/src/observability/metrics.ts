@@ -163,6 +163,7 @@ export interface OperationalSnapshotLike {
     unconsumed: number;
   }>;
   readonly paymentReconciliation: Readonly<{ failures24Hours: number }>;
+  readonly payoutReconciliation: Readonly<{ mismatches: number; sourceUnavailable: number }>;
   readonly riskHolds: Readonly<{ active: number; oldestAgeSeconds: number }>;
   readonly payouts: readonly Readonly<{
     status: string;
@@ -276,6 +277,16 @@ export function registerOperationalGauges(
       name: "prop_venturas_payment_reconciliation_failures_24h",
       help: "Failed payment reconciliation attempts in the last 24 hours.",
       collect: () => from((value) => value.paymentReconciliation.failures24Hours, []),
+    },
+    {
+      name: "prop_venturas_payout_reconciliation_mismatches",
+      help: "PAID payouts whose on-chain check contradicted the record and whose risk flag is still open (P-02).",
+      collect: () => from((value) => value.payoutReconciliation.mismatches, []),
+    },
+    {
+      name: "prop_venturas_payout_reconciliation_source_unavailable",
+      help: "Paid payout transfers whose on-chain check is waiting on a failing chain data source.",
+      collect: () => from((value) => value.payoutReconciliation.sourceUnavailable, []),
     },
     {
       name: "prop_venturas_account_risk_holds_active",

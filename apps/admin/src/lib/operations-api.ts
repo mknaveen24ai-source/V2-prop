@@ -393,6 +393,12 @@ export interface AdminPayout {
   requestedAt: string;
   version: string;
   splitTraderPct: string;
+  /** USDT or BTC (D-05). */
+  asset: string;
+  /** Canonical network, e.g. TRON_TRC20, ETHEREUM_ERC20, BSC_BEP20, BITCOIN_MAINNET. */
+  network: string;
+  /** What the trader is owed after the split; a USDT payout must send exactly this (D-48). */
+  traderNetAmount: string | null;
 }
 export async function payoutQueue(signal?: AbortSignal): Promise<AdminPayout[]> {
   return list(
@@ -409,6 +415,9 @@ export async function payoutQueue(signal?: AbortSignal): Promise<AdminPayout[]> 
         requestedAt: text(row["requestedAt"]),
         version: text(row["version"]),
         splitTraderPct: text(row["splitTraderPct"]),
+        asset: text(row["asset"]),
+        network: text(row["network"]),
+        traderNetAmount: optionalText(row["traderNetAmount"]),
       };
     },
   );
@@ -450,6 +459,8 @@ export async function markPayoutPaid(
     providerReference: string;
     providerIdempotencyKey: string;
     assetQuantity: string;
+    /** D-48: required for BTC payouts (audit evidence), refused for USDT. */
+    btcUsdRate?: string;
   },
   proof: string,
 ) {
@@ -459,6 +470,52 @@ export async function markPayoutPaid(
     json: input,
     headers: { "x-admin-reauth-proof": proof },
   });
+}
+
+export interface PayoutReconciliation {
+  payoutId: string;
+  transferId: string;
+  /** PENDING | MATCHED | RECONCILIATION_MISMATCH | SOURCE_UNAVAILABLE (separate from the payout status). */
+  reconciliationStatus: string;
+  /** Stable reason codes and chain facts only; no addresses or secrets. */
+  evidence: RecordValue;
+  attempts: number;
+  nextAttemptAt: string | null;
+  reconciledAt: string | null;
+  markedPaidByAdminId: string | null;
+  providerReference: string | null;
+  asset: string;
+  network: string;
+  assetQuantity: string;
+  btcUsdRate: string | null;
+  markedPaidAt: string;
+}
+/** P-02: the on-chain check of every payout an admin marked paid, newest first. */
+export async function payoutReconciliationList(
+  signal?: AbortSignal,
+): Promise<PayoutReconciliation[]> {
+  return list(
+    await adminClient.request(`${API}/payouts/reconciliation`, { authenticated: true, signal }),
+    (item) => {
+      const row = object(item);
+      return {
+        payoutId: text(row["payoutId"]),
+        transferId: text(row["transferId"]),
+        reconciliationStatus: text(row["reconciliationStatus"]),
+        evidence: object(row["evidence"]),
+        attempts: number(row["attempts"]),
+        nextAttemptAt: optionalText(row["nextAttemptAt"]),
+        reconciledAt: optionalText(row["reconciledAt"]),
+        markedPaidByAdminId: optionalText(row["markedPaidByAdminId"]),
+        providerReference: optionalText(row["providerReference"]),
+        asset: text(row["asset"]),
+        network: text(row["network"]),
+        assetQuantity: text(row["assetQuantity"]),
+        btcUsdRate: optionalText(row["btcUsdRate"]),
+        markedPaidAt: text(row["markedPaidAt"]),
+      };
+    },
+  );
 }
 export async function manualInventoryFulfill(paymentId: string, reason: string) {
   return adminClient.request(

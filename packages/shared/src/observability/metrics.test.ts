@@ -16,6 +16,7 @@ const snapshot: OperationalSnapshotLike = {
   backlog: { pending_orders: 3, unresolved_close_intents: 0 },
   outbox: { pending: 4, retrying: 1, oldestPendingAgeSeconds: 321.5, unconsumed: 9 },
   paymentReconciliation: { failures24Hours: 2 },
+  payoutReconciliation: { mismatches: 1, sourceUnavailable: 3 },
   riskHolds: { active: 5, oldestAgeSeconds: 77 },
   payouts: [
     { status: "REQUESTED", count: 2, oldestAgeSeconds: 100 },
@@ -141,6 +142,8 @@ describe("database-backed operational gauges", () => {
       'prop_venturas_outbox_pending_messages{service="api"} 4',
       'prop_venturas_outbox_oldest_pending_age_seconds{service="api"} 321.5',
       'prop_venturas_payment_reconciliation_failures_24h{service="api"} 2',
+      'prop_venturas_payout_reconciliation_mismatches{service="api"} 1',
+      'prop_venturas_payout_reconciliation_source_unavailable{service="api"} 3',
       'prop_venturas_account_risk_holds_active{service="api"} 5',
       'prop_venturas_payout_requests{status="PROCESSING",service="api"} 1',
       'prop_venturas_payout_oldest_age_seconds{status="PROCESSING",service="api"} 4000',

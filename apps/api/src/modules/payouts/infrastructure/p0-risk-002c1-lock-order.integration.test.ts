@@ -1,7 +1,7 @@
 import { seedVerifiedCalendarFixture } from "@propfirm/database/test-utils";
 import { setDatabaseRiskClock } from "@propfirm/database/test-utils";
 import { queryBalanceFixture } from "@propfirm/database/test-utils";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { loadDatabaseToolingConfig } from "@propfirm/config/database-tooling";
 import {
@@ -13,7 +13,10 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { type DatabaseClient, type QueryResultRow } from "@propfirm/database";
 import { DrizzleUniversalPayoutService } from "./drizzle-universal-payout-service.js";
 import { DrizzleUniversalFundedService } from "../../funded/infrastructure/index.js";
+import { seedKycEvidence } from "../../compliance/infrastructure/kyc-evidence-fixture.js";
 
+/** P-02: a 64-hex transaction reference (TRC20) derived from a seed. */
+const txRef = (seed: string) => createHash("sha256").update(seed).digest("hex");
 const USER_ID = "55000000-0000-4000-8000-000000000001";
 const ADMIN_ID = "55000000-0000-4000-8000-000000000002";
 const APPROVER_ID = "55000000-0000-4000-8000-000000000003";
@@ -95,12 +98,15 @@ describe("P0-RISK-002C1 legacy blocker evidence and canonical lock-order regress
        VALUES ($1,$2,$3,'ONE_STEP',NULL,NULL,5000,1,1,'PASSED',$4,$4,1)`,
       [challengeId, USER_ID, orderId, ACTIVATED_AT],
     );
+    const kycCaseId = randomUUID();
     await database.client.query(
       `INSERT INTO kyc_cases
          (id,user_id,trigger_type,source_challenge_id,status,created_at,submitted_at,reviewed_at,version)
        VALUES ($1,$2,'CHALLENGE',$3,'APPROVED',$4,$4,$4,3)`,
-      [randomUUID(), USER_ID, challengeId, ACTIVATED_AT],
+      [kycCaseId, USER_ID, challengeId, ACTIVATED_AT],
     );
+    // F-03: an approved case carries the identity evidence (allowed country, adult DOB) the gates read.
+    await seedKycEvidence(database.client, { kycCaseId, submittedAt: ACTIVATED_AT });
     const funded = await new DrizzleUniversalFundedService(
       database.client,
     ).ensureForApprovedChallenge(challengeId, ACTIVATED_AT);
@@ -328,11 +334,13 @@ describe("P0-RISK-002C1 legacy blocker evidence and canonical lock-order regress
          VALUES ($1,$2,$3,'ONE_STEP',5000,1,1,'PASSED',$4,$4,1)`,
         [challengeId, USER_ID, orderId, ACTIVATED_AT],
       );
+      const kycCaseId = randomUUID();
       await database.client.query(
         `INSERT INTO kyc_cases (id,user_id,trigger_type,source_challenge_id,status,created_at,reviewed_at,version)
          VALUES ($1,$2,'CHALLENGE',$3,'APPROVED',$4,$4,1)`,
-        [randomUUID(), USER_ID, challengeId, ACTIVATED_AT],
+        [kycCaseId, USER_ID, challengeId, ACTIVATED_AT],
       );
+      await seedKycEvidence(database.client, { kycCaseId, submittedAt: ACTIVATED_AT });
       if (dailyRule)
         await database.client.query(
           `INSERT INTO challenge_phases(id,challenge_id,phase_number,rule_snapshot,profit_target_pct,status,created_at)
@@ -614,10 +622,10 @@ describe("P0-RISK-002C1 legacy blocker evidence and canonical lock-order regress
           payoutId: payout.id,
           expectedVersion: BigInt(payout.version),
           adminId: PAYER_ID,
-          provider: "TEST",
-          providerReference: `ref:${payout.id}`,
+          provider: "MANUAL_FIRM_WALLET",
+          providerReference: txRef(`ref:${payout.id}`),
           providerIdempotencyKey: `provider:${payout.id}`,
-          assetQuantity: "50",
+          assetQuantity: payout.traderNetAmount ?? "",
           at: NOW,
         };
         const transition =
@@ -686,10 +694,10 @@ describe("P0-RISK-002C1 legacy blocker evidence and canonical lock-order regress
         payoutId: payout.id,
         expectedVersion: BigInt(payout.version),
         adminId: PAYER_ID,
-        provider: "TEST",
-        providerReference: `midnight:${payout.id}`,
+        provider: "MANUAL_FIRM_WALLET",
+        providerReference: txRef(`midnight:${payout.id}`),
         providerIdempotencyKey: `midnight-provider:${payout.id}`,
-        assetQuantity: "150",
+        assetQuantity: payout.traderNetAmount ?? "",
         at: before,
       };
       let pending: ReturnType<typeof payouts.markPaid> | undefined;

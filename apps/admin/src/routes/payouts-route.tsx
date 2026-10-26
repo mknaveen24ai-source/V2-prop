@@ -10,23 +10,36 @@ import {
 } from "@propfirm/ui/components/card";
 import { Input } from "@propfirm/ui/components/input";
 import { Textarea } from "@propfirm/ui/components/textarea";
+import { PayoutReconciliationStatus } from "../components/payout-reconciliation-status";
+import { PayoutRiskFlags } from "../components/payout-risk-flags";
 import { DateValue, Notice, ResourcePanel, Status } from "../components/ui";
 import { errorMessage, useResource } from "../hooks/use-resource";
 import { formText } from "../lib/form-data";
 import {
   markPayoutPaid,
   payoutQueue,
+  payoutReconciliationList,
   reauthenticatePayout,
   transitionPayout,
   type AdminPayout,
 } from "../lib/operations-api";
+import { usdtQuantityForNet } from "../lib/usdt-amount";
 
 export function PayoutsRoute() {
   const resource = useResource(useCallback(payoutQueue, []));
+  // P-02: the on-chain check beside each paid payout. It never blocks the queue; a failed load is
+  // said plainly where the result would be.
+  const reconciliation = useResource(useCallback(payoutReconciliationList, []));
+  const reconciliationByPayout = new Map(
+    (reconciliation.data ?? []).map((transfer) => [transfer.payoutId, transfer]),
+  );
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const selected = resource.data?.find((item) => item.id === selectedId);
+  // D-53: the USDT amount to send is the net rounded up to the token's decimals.
+  const usdtQuantity =
+    selected === undefined ? null : usdtQuantityForNet(selected.traderNetAmount, selected.network);
   const [action, setAction] = useState("START_REVIEW");
 
   async function submit(
@@ -54,6 +67,10 @@ export function PayoutsRoute() {
             providerReference: formText(values, "providerReference").trim(),
             providerIdempotencyKey: formText(values, "providerIdempotencyKey").trim(),
             assetQuantity: formText(values, "assetQuantity").trim(),
+            // D-48: BTC records the BTC/USD rate used; USDT must not send one.
+            ...(payout.asset === "BTC"
+              ? { btcUsdRate: formText(values, "btcUsdRate").trim() }
+              : {}),
           },
           proof,
         );
@@ -83,6 +100,7 @@ export function PayoutsRoute() {
       );
     } finally {
       resource.reload();
+      reconciliation.reload();
       setPending(false);
     }
   }
@@ -130,10 +148,17 @@ export function PayoutsRoute() {
                 >
                   <div className="flex flex-wrap justify-between gap-3">
                     <strong>{payout.publicPayoutId}</strong>
-                    <Status value={payout.status} />
+                    <span className="flex flex-wrap items-center gap-2">
+                      <Status value={payout.status} />
+                      <PayoutReconciliationStatus
+                        compact
+                        transfer={reconciliationByPayout.get(payout.id)}
+                      />
+                    </span>
                   </div>
                   <p className="mt-2 font-mono text-sm">
                     USD {payout.requestedGrossAmount} gross · {payout.splitTraderPct}% trader split
+                    · {payout.asset} on {payout.network}
                   </p>
                   <p className="mt-1 text-xs text-muted-foreground">
                     <DateValue value={payout.requestedAt} /> · Trader {payout.userId}
@@ -164,6 +189,14 @@ export function PayoutsRoute() {
                     </strong>
                     <span>Trader split</span>
                     <strong className="text-right font-mono">{selected.splitTraderPct}%</strong>
+                    <span>Trader net</span>
+                    <strong className="text-right font-mono">
+                      {selected.traderNetAmount ?? "Not set"}
+                    </strong>
+                    <span>Pays</span>
+                    <strong className="text-right font-mono">
+                      {selected.asset} · {selected.network}
+                    </strong>
                     <span>Status</span>
                     <span className="text-right">
                       <Status value={selected.status} />
@@ -175,6 +208,15 @@ export function PayoutsRoute() {
                   >
                     Open trader {selected.userId}
                   </Link>
+                  <PayoutRiskFlags payoutId={selected.id} />
+                  <PayoutReconciliationStatus transfer={reconciliationByPayout.get(selected.id)} />
+                  {selected.status === "PAID" &&
+                    reconciliation.error !== null &&
+                    !reconciliationByPayout.has(selected.id) && (
+                      <p className="text-xs text-muted-foreground">
+                        On-chain status is unavailable: {reconciliation.error}
+                      </p>
+                    )}
                   {currentAction && (
                     <form
                       key={`${selected.id}:${selected.version}:${currentAction}`}
@@ -203,9 +245,25 @@ export function PayoutsRoute() {
                       )}
                       {currentAction === "PAID" && (
                         <>
+                          <p className="rounded-md border border-border bg-background-secondary p-3 text-xs text-muted-foreground">
+                            Record the manual transfer from the firm wallet: {selected.asset} on{" "}
+                            {selected.network}.{" "}
+                            {selected.asset === "BTC"
+                              ? "Enter the exact BTC quantity sent and the BTC/USD rate you used; the chain must show that quantity."
+                              : `Send exactly the trader net (${selected.traderNetAmount ?? "not set"} USDT)${
+                                  usdtQuantity !== null && usdtQuantity !== selected.traderNetAmount
+                                    ? `, rounded up to the token's decimals (${usdtQuantity} USDT)`
+                                    : ""
+                                }; the firm pays the network fee and the rounding.`}
+                          </p>
                           <label className="block space-y-1 text-sm">
                             Provider
-                            <Input name="provider" required />
+                            <Input
+                              name="provider"
+                              required
+                              readOnly
+                              defaultValue="MANUAL_FIRM_WALLET"
+                            />
                           </label>
                           <label className="block space-y-1 text-sm">
                             Provider reference
@@ -222,8 +280,20 @@ export function PayoutsRoute() {
                               required
                               inputMode="decimal"
                               pattern="(?:0|[1-9][0-9]*)\.[0-9]{8}"
+                              defaultValue={selected.asset === "USDT" ? (usdtQuantity ?? "") : ""}
                             />
                           </label>
+                          {selected.asset === "BTC" && (
+                            <label className="block space-y-1 text-sm">
+                              BTC/USD rate used
+                              <Input
+                                name="btcUsdRate"
+                                required
+                                inputMode="decimal"
+                                pattern="(?:0|[1-9][0-9]*)\.[0-9]{8}"
+                              />
+                            </label>
+                          )}
                         </>
                       )}
                       {(currentAction === "MARK_PROCESSING" || currentAction === "PAID") && (

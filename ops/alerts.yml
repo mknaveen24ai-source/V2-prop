@@ -93,6 +93,28 @@ groups:
           summary: "A {{ $labels.status }} payout is {{ $value | humanizeDuration }} old"
           description: "An approved or processing payout has been open for over 24 hours. Check payout processing and the provider."
 
+      - alert: PayoutReconciliationMismatch
+        # P-02 (D-44): a PAID payout whose on-chain check contradicted the record and whose risk
+        # flag no admin has reviewed yet. The payout itself stays PAID; the user's next payout is held.
+        expr: max(prop_venturas_payout_reconciliation_mismatches) > 0
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: "{{ $value }} paid payout(s) do not match the blockchain"
+          description: "A paid payout's transaction contradicts the recorded transfer (wrong amount, recipient or token, a failed transaction, or never found). Review the payout in Admin and its risk flag; the user's next payout is on hold."
+
+      - alert: PayoutChainSourceUnavailable
+        # The public chain data source (mempool.space, TronGrid, Ethereum/BSC RPC) is failing, so
+        # paid payouts cannot be verified. Never a verdict on the payout itself.
+        expr: max(prop_venturas_payout_reconciliation_source_unavailable) > 0
+        for: 2h
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $value }} paid payout(s) cannot be checked against the blockchain"
+          description: "The chain data source has been failing for over 2 hours. Check the PAYOUT_*_API_URL / RPC settings and the provider status; checks retry with backoff."
+
       - alert: EngineNotReady
         expr: max(prop_venturas_engine_ready) < 1
         for: 5m

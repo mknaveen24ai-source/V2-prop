@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { loadDatabaseToolingConfig } from "@propfirm/config/database-tooling";
 import {
@@ -8,12 +8,18 @@ import {
 } from "@propfirm/database/test-utils";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { DrizzleCompetitionPrizePayoutService } from "./drizzle-competition-prize-payout-service.js";
-import { insertAccountRiskHold, withTransaction } from "@propfirm/database";
+import { insertAccountRiskHold, recordRiskFlag, withTransaction } from "@propfirm/database";
+import { loadApiConfig } from "@propfirm/config/server";
+import { seedKycEvidence } from "../../compliance/infrastructure/kyc-evidence-fixture.js";
+import { createPayoutComplianceCheck } from "../../compliance/infrastructure/payout-compliance-check.js";
+import { createPayoutReleaseGate } from "./payout-release-gate.js";
 
 const migrationsFolder = fileURLToPath(
   new URL("../../../../../../packages/database/src/migrations", import.meta.url),
 );
 const NOW = new Date("2026-09-24T12:00:00.000Z");
+/** P-02: a 64-hex transaction reference (TRC20) derived from a seed. */
+const txRef = (seed: string) => createHash("sha256").update(seed).digest("hex");
 
 describe("Competition cash prize payout authority", () => {
   let database: IsolatedTestDatabase;
@@ -37,6 +43,12 @@ describe("Competition cash prize payout authority", () => {
   const cancelledAwardId = randomUUID();
   const cancelledDefinitionId = randomUUID();
   const cancelledValue = { currency: "USD", amount: "10.00" };
+  const flaggedAwardId = randomUUID();
+  const flaggedDefinitionId = randomUUID();
+  const flaggedValue = { currency: "USD", amount: "50.00" };
+  const gateAwardId = randomUUID();
+  const gateDefinitionId = randomUUID();
+  const gateValue = { currency: "USD", amount: "20.00" };
 
   beforeAll(async () => {
     previousEncryptionKey = process.env["PAYOUT_DESTINATION_ENCRYPTION_KEY_BASE64"];
@@ -135,6 +147,20 @@ describe("Competition cash prize payout authority", () => {
        VALUES ($1,$2,1,1,'CASH',$3::jsonb,1,$4,$5)`,
       [cancelledDefinitionId, competitionId, JSON.stringify(cancelledValue), adminId, NOW],
     );
+    await database.client.query(
+      `INSERT INTO competition_reward_definitions
+         (id,competition_id,placement_from,placement_to,reward_type,reward_config,
+          config_version,created_by_admin_id,created_at)
+       VALUES ($1,$2,1,1,'CASH',$3::jsonb,1,$4,$5)`,
+      [flaggedDefinitionId, competitionId, JSON.stringify(flaggedValue), adminId, NOW],
+    );
+    await database.client.query(
+      `INSERT INTO competition_reward_definitions
+         (id,competition_id,placement_from,placement_to,reward_type,reward_config,
+          config_version,created_by_admin_id,created_at)
+       VALUES ($1,$2,1,1,'CASH',$3::jsonb,1,$4,$5)`,
+      [gateDefinitionId, competitionId, JSON.stringify(gateValue), adminId, NOW],
+    );
     await database.client.query(`UPDATE competitions SET status='COMPLETED' WHERE id=$1`, [
       competitionId,
     ]);
@@ -200,14 +226,22 @@ describe("Competition cash prize payout authority", () => {
     });
   }
 
-  it("requires approved KYC, owner authority and review, then posts one balanced ledger transaction", async () => {
-    await expect(request(otherUserId)).rejects.toThrow("COMPETITION_PRIZE_AWARD_NOT_FOUND");
-    await expect(request()).rejects.toThrow("PAYOUT_KYC_REQUIRED");
+  /** An approved COMPETITION KYC case with the identity evidence the F-03 gates read. */
+  async function approveCompetitionKyc(): Promise<string> {
+    const kycCaseId = randomUUID();
     await database.client.query(
       `INSERT INTO kyc_cases (id,user_id,trigger_type,source_challenge_id,status,created_at,version)
        VALUES ($1,$2,'COMPETITION',NULL,'APPROVED',$3,0)`,
-      [randomUUID(), userId, NOW],
+      [kycCaseId, userId, NOW],
     );
+    await seedKycEvidence(database.client, { kycCaseId, submittedAt: NOW });
+    return kycCaseId;
+  }
+
+  it("requires approved KYC, owner authority and review, then posts one balanced ledger transaction", async () => {
+    await expect(request(otherUserId)).rejects.toThrow("COMPETITION_PRIZE_AWARD_NOT_FOUND");
+    await expect(request()).rejects.toThrow("PAYOUT_KYC_REQUIRED");
+    await approveCompetitionKyc();
     const [first, replay] = await Promise.all([request(), request()]);
     expect(replay.id).toBe(first.id);
     expect(first).toMatchObject({
@@ -265,10 +299,10 @@ describe("Competition cash prize payout authority", () => {
       payoutId: first.id,
       expectedVersion: BigInt(current.version),
       adminId: payerId,
-      provider: "TEST_PROVIDER",
-      providerReference: `provider-${first.id}`,
+      provider: "MANUAL_FIRM_WALLET",
+      providerReference: txRef(`provider-${first.id}`),
       providerIdempotencyKey: `provider-key-${first.id}`,
-      assetQuantity: "125.00000000",
+      assetQuantity: first.traderNetAmount ?? "",
       at: NOW,
     };
     await database.client.query(
@@ -295,7 +329,7 @@ describe("Competition cash prize payout authority", () => {
     expect(paid.status).toBe("PAID");
     await expect(payouts.markPaid(providerEvidence)).resolves.toEqual(paid);
     await expect(
-      payouts.markPaid({ ...providerEvidence, providerReference: "different-reference" }),
+      payouts.markPaid({ ...providerEvidence, providerReference: txRef("different-reference") }),
     ).rejects.toThrow("PAYOUT_PROVIDER_EVIDENCE_CONFLICT");
     await expect(
       payouts.markPaid({ ...providerEvidence, assetQuantity: "124.00000000" }),
@@ -375,6 +409,217 @@ describe("Competition cash prize payout authority", () => {
       [cancelledAwardId, cancelledRequest.id],
     );
     expect(cancelledAward.rows[0]).toEqual({ status: "FAILED", ledger_count: 0 });
+  });
+
+  it("F-01: a holding risk flag refuses prize approval, processing and payment until cleared", async () => {
+    // The first test revokes its KYC approval; this award is paid under a fresh approval.
+    await approveCompetitionKyc();
+    await database.client.query(
+      `INSERT INTO competition_prize_awards
+         (id,competition_id,entry_id,reward_definition_id,user_id,participant_type,
+          placement,reward_type,configured_value,source_config_version,status,created_at,version)
+       VALUES ($1,$2,$3,$4,$5,'REAL',1,'CASH',$6::jsonb,1,'READY',$7,0)`,
+      [
+        flaggedAwardId,
+        competitionId,
+        entryId,
+        flaggedDefinitionId,
+        userId,
+        JSON.stringify(flaggedValue),
+        NOW,
+      ],
+    );
+    const flag = async (key: string) =>
+      (
+        await recordRiskFlag(database.client, {
+          flagType: "CROSS_ACCOUNT_HEDGING",
+          detector: "TRADE_CORRELATION",
+          dedupeKey: `prize-gate-test:${key}`,
+          subjectUserId: userId,
+          relatedUserIds: [otherUserId],
+          score: 80,
+          holdsPayouts: true,
+          evidence: { fixture: key },
+          detectedAt: NOW,
+        })
+      ).id;
+    const clear = (flagId: string) =>
+      database.client.query(
+        `UPDATE risk_flags SET status='CLEARED',reviewed_by_admin_id=$2,
+                review_reason='Reviewed the matched fills; independent strategies.',
+                reviewed_at=$3,version=version+1 WHERE id=$1`,
+        [flagId, adminId, NOW],
+      );
+    const requested = await request(userId, "competition-prize-flagged", flaggedAwardId);
+    const step = (
+      current: { readonly id: string; readonly version: bigint | string },
+      action: "START_REVIEW" | "APPROVE" | "MARK_PROCESSING",
+    ) =>
+      payouts.transition({
+        payoutId: current.id,
+        expectedVersion: BigInt(current.version),
+        adminId: dutyAdmin(action),
+        action,
+        reason: "Award and KYC verified",
+        at: NOW,
+      });
+    let current = await step(requested, "START_REVIEW");
+    const beforeApproval = await flag("before-approval");
+    await expect(step(current, "APPROVE")).rejects.toMatchObject({ code: "PAYOUT_RISK_FLAG_HOLD" });
+    await clear(beforeApproval);
+    current = await step(current, "APPROVE");
+    const beforeProcessing = await flag("before-processing");
+    await expect(step(current, "MARK_PROCESSING")).rejects.toMatchObject({
+      code: "PAYOUT_RISK_FLAG_HOLD",
+    });
+    await clear(beforeProcessing);
+    current = await step(current, "MARK_PROCESSING");
+    const beforePaid = await flag("before-paid");
+    const evidence = {
+      payoutId: current.id,
+      expectedVersion: BigInt(current.version),
+      adminId: payerId,
+      provider: "MANUAL_FIRM_WALLET",
+      providerReference: txRef(`provider-${current.id}`),
+      providerIdempotencyKey: `provider-key-${current.id}`,
+      assetQuantity: current.traderNetAmount ?? "",
+      at: NOW,
+    };
+    await expect(payouts.markPaid(evidence)).rejects.toMatchObject({
+      code: "PAYOUT_RISK_FLAG_HOLD",
+    });
+    const ledger = await database.client.query<{ count: number }>(
+      "SELECT count(*)::integer AS count FROM ledger_transactions WHERE source_id=$1",
+      [current.id],
+    );
+    expect(ledger.rows[0]?.count).toBe(0);
+    await clear(beforePaid);
+    await expect(payouts.markPaid(evidence)).resolves.toMatchObject({ status: "PAID" });
+  });
+
+  it("F-03: restricted country, age and screening gates apply to prize payouts", async () => {
+    // One approved COMPETITION case at a time, so the gates read this test's evidence.
+    await database.client.query(
+      `UPDATE kyc_cases SET status='REJECTED' WHERE user_id=$1 AND trigger_type='COMPETITION'`,
+      [userId],
+    );
+    const kycCaseId = await approveCompetitionKyc();
+    await database.client.query(
+      `INSERT INTO competition_prize_awards
+         (id,competition_id,entry_id,reward_definition_id,user_id,participant_type,
+          placement,reward_type,configured_value,source_config_version,status,created_at,version)
+       VALUES ($1,$2,$3,$4,$5,'REAL',1,'CASH',$6::jsonb,1,'READY',$7,0)`,
+      [
+        gateAwardId,
+        competitionId,
+        entryId,
+        gateDefinitionId,
+        userId,
+        JSON.stringify(gateValue),
+        NOW,
+      ],
+    );
+    const config = loadApiConfig();
+    const gated = (appEnv: typeof config.appEnv, now: Date) => {
+      const compliance = createPayoutComplianceCheck(
+        { ...config, appEnv, compliance: { sanctionsScreening: { adapter: "stub" } } },
+        { now: () => now },
+      );
+      return new DrizzleCompetitionPrizePayoutService(
+        database.client,
+        undefined,
+        createPayoutReleaseGate(compliance),
+        compliance,
+      );
+    };
+    const requestFrom = (service: DrizzleCompetitionPrizePayoutService, key: string) =>
+      service.request({
+        userId,
+        awardId: gateAwardId,
+        destination: {
+          asset: "USDT",
+          network: "TRON_TRC20",
+          wallet: "TWallet_Competition_123",
+          confirmWallet: "TWallet_Competition_123",
+        },
+        idempotencyKey: key,
+        passwordReentryVerified: true,
+        requestedAt: NOW,
+      });
+    const prizeRequests = async () =>
+      (
+        await database.client.query<{ n: number }>(
+          "SELECT count(*)::int AS n FROM payout_requests WHERE user_id=$1",
+          [userId],
+        )
+      ).rows[0]?.n;
+    const baseline = await prizeRequests();
+    const service = gated("test", NOW);
+
+    // Restricted KYC country, then restricted profile country: no payout row is created.
+    await seedKycEvidence(database.client, {
+      kycCaseId,
+      submissionNumber: 2,
+      countryCode: "KP",
+      submittedAt: NOW,
+    });
+    await expect(requestFrom(service, "prize-gate-kyc")).rejects.toMatchObject({
+      code: "JURISDICTION_RESTRICTED",
+    });
+    await database.client.query(
+      "DELETE FROM kyc_submissions WHERE kyc_case_id=$1 AND submission_number=2",
+      [kycCaseId],
+    );
+    await database.client.query(
+      `INSERT INTO trader_profiles
+         (user_id,first_name,last_name,country_code,marketing_consent,terms_accepted_at,
+          privacy_accepted_at,risk_disclosure_accepted_at,created_at,updated_at)
+       VALUES ($1,'Prize','Tester','US',false,$2,$2,$2,$2,$2)`,
+      [userId, NOW],
+    );
+    await expect(requestFrom(service, "prize-gate-profile")).rejects.toMatchObject({
+      code: "JURISDICTION_RESTRICTED",
+    });
+    expect(await prizeRequests()).toBe(baseline);
+
+    // Allowed country: the request is accepted; the country is re-checked when approving.
+    await database.client.query("UPDATE trader_profiles SET country_code='CH' WHERE user_id=$1", [
+      userId,
+    ]);
+    const requested = await requestFrom(service, "prize-gate-ok");
+    const reviewing = await service.transition({
+      payoutId: requested.id,
+      expectedVersion: 0n,
+      adminId: dutyAdmin("START_REVIEW"),
+      action: "START_REVIEW",
+      reason: "Award and KYC verified",
+      at: NOW,
+    });
+    const approve = (target: DrizzleCompetitionPrizePayoutService) =>
+      target.transition({
+        payoutId: reviewing.id,
+        expectedVersion: BigInt(reviewing.version),
+        adminId: dutyAdmin("APPROVE"),
+        action: "APPROVE",
+        reason: "Award and KYC verified",
+        at: NOW,
+      });
+    await database.client.query("UPDATE trader_profiles SET country_code='IR' WHERE user_id=$1", [
+      userId,
+    ]);
+    await expect(approve(service)).rejects.toMatchObject({ code: "JURISDICTION_RESTRICTED" });
+    await database.client.query("UPDATE trader_profiles SET country_code='CH' WHERE user_id=$1", [
+      userId,
+    ]);
+    // Age is re-read from the decrypted date of birth (seeded 1990-01-02) at the injected clock.
+    await expect(
+      approve(gated("test", new Date("1998-01-01T00:00:00.000Z"))),
+    ).rejects.toMatchObject({ code: "KYC_UNDER_MINIMUM_AGE" });
+    // The stub screener fails closed outside local/test.
+    await expect(approve(gated("production", NOW))).rejects.toMatchObject({
+      code: "SANCTIONS_SCREENING_NOT_CONFIGURED",
+    });
+    await expect(approve(service)).resolves.toMatchObject({ status: "APPROVED" });
   });
 
   it("checks the entry account's shared risk hold first, under its lock, before any prize authority", async () => {

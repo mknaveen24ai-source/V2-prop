@@ -50,6 +50,9 @@ export interface OperationalSnapshot {
     unconsumed: number;
   }>;
   readonly paymentReconciliation: Readonly<{ failures24Hours: number }>;
+  /** P-02: payouts whose on-chain check contradicted the PAID record and no admin reviewed the
+   * risk flag yet (`mismatches`), and checks still waiting on a failing chain data source. */
+  readonly payoutReconciliation: Readonly<{ mismatches: number; sourceUnavailable: number }>;
   readonly riskHolds: Readonly<{ active: number; oldestAgeSeconds: number }>;
   readonly payouts: readonly Readonly<{
     status: string;
@@ -103,6 +106,19 @@ export function readOperationalSnapshot(
           [],
         )
       ).rows[0]!;
+      const chainReconciliation = (
+        await transaction.query<{ mismatches: number; source_unavailable: number }>(
+          `SELECT count(*) FILTER (WHERE transfer.reconciliation_status = 'RECONCILIATION_MISMATCH'
+                    AND EXISTS (SELECT 1 FROM risk_flags flag
+                                 WHERE flag.payout_id = transfer.payout_id
+                                   AND flag.flag_type = 'PAYOUT_RECONCILIATION_MISMATCH'
+                                   AND flag.status = 'OPEN'))::int AS mismatches,
+                  count(*) FILTER (WHERE transfer.reconciliation_status = 'SOURCE_UNAVAILABLE')::int AS source_unavailable
+             FROM payout_provider_transfers transfer
+            WHERE transfer.reconciliation_status IN ('RECONCILIATION_MISMATCH', 'SOURCE_UNAVAILABLE')`,
+          [],
+        )
+      ).rows[0]!;
       const holds = (
         await transaction.query<{ active: number; oldest_age: number }>(
           `SELECT count(*)::int AS active,
@@ -150,6 +166,10 @@ export function readOperationalSnapshot(
           unconsumed: outbox.unconsumed,
         }),
         paymentReconciliation: Object.freeze({ failures24Hours: reconciliation.failures }),
+        payoutReconciliation: Object.freeze({
+          mismatches: chainReconciliation.mismatches,
+          sourceUnavailable: chainReconciliation.source_unavailable,
+        }),
         riskHolds: Object.freeze({ active: holds.active, oldestAgeSeconds: holds.oldest_age }),
         payouts: Object.freeze(
           OPEN_PAYOUT_STATUSES.map((status) =>

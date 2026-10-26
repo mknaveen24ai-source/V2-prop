@@ -12,6 +12,20 @@ import {
   type QueryResultRow,
 } from "@propfirm/database";
 import { assertPayoutSeparationOfDuties } from "./payout-separation-of-duties.js";
+import { payoutReleaseGateFromConfig, type PayoutReleaseGate } from "./payout-release-gate.js";
+import {
+  createPayoutComplianceCheck,
+  type PayoutRequestComplianceCheck,
+} from "../../compliance/infrastructure/payout-compliance-check.js";
+import {
+  canonicalPayoutDestination,
+  payoutRailOrRefuse,
+  transferRequestFingerprint,
+  assertTxReferenceUnused,
+  rethrowDuplicateTxReference,
+  validatePaidAmount,
+  validatePaidEvidence,
+} from "./payout-transfer-evidence.js";
 import { loadApiConfig, type ApiConfig } from "@propfirm/config/server";
 import { FieldCipher } from "../../../platform/security/field-encryption.js";
 import { decimalFromString } from "@propfirm/shared/decimal";
@@ -647,7 +661,7 @@ export class DrizzleUniversalPayoutService {
     });
   }
 
-  markPaid(input: {
+  markPaid(rawInput: {
     readonly payoutId: string;
     readonly expectedVersion: bigint;
     readonly adminId: string;
@@ -655,10 +669,14 @@ export class DrizzleUniversalPayoutService {
     readonly providerReference: string;
     readonly providerIdempotencyKey: string;
     readonly assetQuantity: string;
+    /** D-48: required for BTC (audit evidence), refused for USDT. */
+    readonly btcUsdRate?: string | undefined;
     readonly at: Date;
   }) {
     return withTransaction(this.database.pool, async (transaction) => {
-      const { payout, account } = await lockedPayout(transaction, input.payoutId);
+      const { payout, account } = await lockedPayout(transaction, rawInput.payoutId);
+      // P-02 (D-05): a known rail and a transaction reference of the payout network's shape.
+      const input = { ...rawInput, ...validatePaidEvidence(payout, rawInput) };
       if (payout.status === "PAID") {
         const replay = await transaction.query<
           {
@@ -677,11 +695,12 @@ export class DrizzleUniversalPayoutService {
           transfer?.provider_idempotency_key === input.providerIdempotencyKey &&
           transfer.provider_reference === input.providerReference &&
           transfer.request_fingerprint ===
-            fingerprint({
+            transferRequestFingerprint({
               payoutId: payout.id,
               provider: input.provider,
               providerReference: input.providerReference,
               assetQuantity: input.assetQuantity,
+              btcUsdRate: input.btcUsdRate,
             }) &&
           transfer.outcome_state === "CONFIRMED"
         ) {
@@ -696,8 +715,15 @@ export class DrizzleUniversalPayoutService {
         throw new Error("PAYOUT_STALE_REVIEW");
       }
       await assertPayoutSeparationOfDuties(transaction, payout.id, input.adminId, "PAID");
+      // D-48: the quantity on chain is the trader net exactly (USDT) or the recorded BTC quantity.
+      const paidAmount = validatePaidAmount(payoutRailOrRefuse(payout), payout, input);
+      await assertTxReferenceUnused(transaction, payout, input.providerReference);
       // Provider-confirmed completion and the final debit, under the same account lock.
       await assertAccountRiskSettled(transaction, account.trading_account_id);
+      await this.releaseGate.assertReleasable(transaction, {
+        payoutId: payout.id,
+        userId: payout.user_id,
+      });
       if (
         account.instance_status !== "ACTIVE" ||
         account.funded_status !== "PAYOUT_LOCKED" ||
@@ -744,18 +770,23 @@ export class DrizzleUniversalPayoutService {
       const minimum = decimalFromString(account.original_funded_size).times("0.02");
       if (decimalFromString(payout.approved_gross_amount).lessThan(minimum))
         throw new Error("PAYOUT_MINIMUM_NOT_MET");
-      const transferFingerprint = fingerprint({
+      const transferFingerprint = transferRequestFingerprint({
         payoutId: payout.id,
         provider: input.provider,
         providerReference: input.providerReference,
         assetQuantity: input.assetQuantity,
+        btcUsdRate: paidAmount.btcUsdRate,
       });
+      // P-02: the transfer starts PENDING on-chain reconciliation (migration 0055) and records
+      // who marked it paid; the payout itself stays PAID whatever the chain later says (D-44).
       await transaction.query(
         `INSERT INTO payout_provider_transfers
            (id,payout_id,provider,provider_idempotency_key,provider_reference,status,outcome_state,
             request_fingerprint,asset_quantity,asset,network,network_fee_quantity,
-            network_fee_asset,created_at,updated_at,last_reconciled_at,version)
-         VALUES ($1,$2,$3,$4,$5,'CONFIRMED','CONFIRMED',$6,$7,$8,$9,NULL,NULL,$10,$10,$10,0)
+            network_fee_asset,created_at,updated_at,last_reconciled_at,version,
+            marked_paid_by_admin_id,btc_usd_rate,reconciliation_next_attempt_at)
+         VALUES ($1,$2,$3,$4,$5,'CONFIRMED','CONFIRMED',$6,$7,$8,$9,NULL,NULL,$10,$10,$10,0,
+                 $11,$12,$10)
          ON CONFLICT (payout_id) DO NOTHING`,
         [
           randomUUID(),
@@ -768,8 +799,10 @@ export class DrizzleUniversalPayoutService {
           payout.asset,
           payout.network,
           input.at,
+          input.adminId,
+          paidAmount.btcUsdRate,
         ],
-      );
+      ).catch(rethrowDuplicateTxReference);
       const recordedTransfer = (
         await transaction.query<
           {
@@ -887,6 +920,7 @@ export class DrizzleUniversalPayoutService {
           provider: input.provider,
           providerReference: input.providerReference,
           assetQuantity: input.assetQuantity,
+          btcUsdRate: paidAmount.btcUsdRate,
           approvedGrossAmount: payout.approved_gross_amount,
           ledgerTransactionId,
         },

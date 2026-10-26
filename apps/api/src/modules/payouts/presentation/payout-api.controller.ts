@@ -261,6 +261,7 @@ export class AdminPayoutApiController {
         providerReference: input.providerReference,
         providerIdempotencyKey: input.providerIdempotencyKey,
         assetQuantity: input.assetQuantity,
+        btcUsdRate: input.btcUsdRate,
         at: new Date(),
       }),
     );
@@ -320,6 +321,7 @@ export class AdminPayoutApiController {
         providerReference: input.providerReference,
         providerIdempotencyKey: input.providerIdempotencyKey,
         assetQuantity: input.assetQuantity,
+        btcUsdRate: input.btcUsdRate,
         at: new Date(),
       }),
     );

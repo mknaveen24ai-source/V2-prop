@@ -1,7 +1,12 @@
 import { seedVerifiedCalendarFixture } from "@propfirm/database/test-utils";
-import { insertAccountRiskHold, withTransaction, type DatabaseClient } from "@propfirm/database";
+import {
+  insertAccountRiskHold,
+  recordRiskFlag,
+  withTransaction,
+  type DatabaseClient,
+} from "@propfirm/database";
 import { queryBalanceFixture } from "@propfirm/database/test-utils";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { loadDatabaseToolingConfig } from "@propfirm/config/database-tooling";
 import {
@@ -14,6 +19,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from
 import { decimalFromString } from "@propfirm/shared/decimal";
 import { runWithAdminAudit } from "../../../platform/audit/index.js";
 import { DrizzleUniversalFundedService } from "../../funded/infrastructure/index.js";
+import { seedKycEvidence } from "../../compliance/infrastructure/kyc-evidence-fixture.js";
 import { DrizzleUniversalPayoutService } from "./drizzle-universal-payout-service.js";
 
 const USER_ID = "55000000-0000-4000-8000-000000000001";
@@ -26,6 +32,8 @@ function dutyAdmin(action: string): string {
   if (action === "MARK_PROCESSING" || action === "PAID") return PAYER_ID;
   return ADMIN_ID;
 }
+/** P-02: a 64-hex transaction reference (TRC20) derived from a seed, so every paid payout has its own. */
+const txRef = (seed: string) => createHash("sha256").update(seed).digest("hex");
 const ACTIVATED_AT = new Date("2026-09-01T09:00:00.000Z");
 const FIRST_REQUEST_AT = new Date("2026-09-12T09:00:00.000Z");
 const migrationsFolder = fileURLToPath(
@@ -37,6 +45,7 @@ describe("Day 55 Universal Funded payout persistence", () => {
   let payouts: DrizzleUniversalPayoutService;
   let fundedAccountId: string;
   let tradingAccountId: string;
+  let kycCaseId: string;
   let minimumScenarios: Promise<void> | undefined;
 
   beforeAll(async () => {
@@ -115,12 +124,15 @@ describe("Day 55 Universal Funded payout persistence", () => {
        VALUES ($1,$2,$3,'ONE_STEP',NULL,NULL,$5,1,1,'PASSED',$4,$4,1)`,
       [challengeId, USER_ID, orderId, ACTIVATED_AT, size],
     );
+    kycCaseId = randomUUID();
     await database.client.query(
       `INSERT INTO kyc_cases
          (id,user_id,trigger_type,source_challenge_id,status,created_at,submitted_at,reviewed_at,version)
        VALUES ($1,$2,'CHALLENGE',$3,'APPROVED',$4,$4,$4,3)`,
-      [randomUUID(), USER_ID, challengeId, ACTIVATED_AT],
+      [kycCaseId, USER_ID, challengeId, ACTIVATED_AT],
     );
+    // F-03: an approved case carries the identity evidence (allowed country, adult DOB) the gates read.
+    await seedKycEvidence(database.client, { kycCaseId, submittedAt: ACTIVATED_AT });
     const funded = await new DrizzleUniversalFundedService(
       database.client,
     ).ensureForApprovedChallenge(challengeId, ACTIVATED_AT);
@@ -204,10 +216,10 @@ describe("Day 55 Universal Funded payout persistence", () => {
       payoutId: payout.id,
       expectedVersion: BigInt(current.version),
       adminId: PAYER_ID,
-      provider: "TEST_PROVIDER",
-      providerReference: `provider-${payout.id}`,
+      provider: "MANUAL_FIRM_WALLET",
+      providerReference: txRef(`provider-${payout.id}`),
       providerIdempotencyKey: `provider-key-${payout.id}`,
-      assetQuantity: "100.00000000",
+      assetQuantity: payout.traderNetAmount ?? "",
       at,
     });
   }
@@ -263,10 +275,10 @@ describe("Day 55 Universal Funded payout persistence", () => {
         payoutId: payout.id,
         expectedVersion: BigInt(current.version),
         adminId: PAYER_ID,
-        provider: "TEST_PROVIDER",
-        providerReference: `provider-${payout.id}`,
+        provider: "MANUAL_FIRM_WALLET",
+        providerReference: txRef(`provider-${payout.id}`),
         providerIdempotencyKey: `provider-key-${payout.id}`,
-        assetQuantity: "100.00000000",
+        assetQuantity: payout.traderNetAmount ?? "",
         at: FIRST_REQUEST_AT,
       }),
     );
@@ -297,7 +309,11 @@ describe("Day 55 Universal Funded payout persistence", () => {
     expect(rows.rows[1]?.after).toMatchObject({ status: "APPROVED", reason: "Evidence verified" });
     expect(rows.rows[2]).toMatchObject({
       before: { status: "PROCESSING" },
-      after: { status: "PAID", provider: "TEST_PROVIDER", assetQuantity: "100.00000000" },
+      after: {
+        status: "PAID",
+        provider: "MANUAL_FIRM_WALLET",
+        assetQuantity: payout.traderNetAmount,
+      },
     });
   });
 
@@ -320,33 +336,37 @@ describe("Day 55 Universal Funded payout persistence", () => {
         payoutId: first.id,
         expectedVersion: 3n,
         adminId: PAYER_ID,
-        provider: "TEST_PROVIDER",
-        providerReference: `provider-${first.id}`,
+        provider: "MANUAL_FIRM_WALLET",
+        providerReference: txRef(`provider-${first.id}`),
         providerIdempotencyKey: `provider-key-${first.id}`,
-        assetQuantity: "100.00000000",
+        assetQuantity: first.traderNetAmount ?? "",
         at: FIRST_REQUEST_AT,
       }),
     ).resolves.toEqual(paid);
-    const conflictingReplays = [
-      { provider: "OTHER_PROVIDER" },
-      { providerReference: "other-provider-reference" },
-      { providerIdempotencyKey: "other-provider-key" },
-      { assetQuantity: "99.00000000" },
+    // P-02: an unknown rail is refused outright; the other differences are conflicting evidence.
+    const conflictingReplays: [Record<string, string>, string][] = [
+      [{ provider: "OTHER_PROVIDER" }, "PAYOUT_RAIL_UNKNOWN"],
+      [
+        { providerReference: txRef("other-provider-reference") },
+        "PAYOUT_PROVIDER_EVIDENCE_CONFLICT",
+      ],
+      [{ providerIdempotencyKey: "other-provider-key" }, "PAYOUT_PROVIDER_EVIDENCE_CONFLICT"],
+      [{ assetQuantity: "59.00000000" }, "PAYOUT_PROVIDER_EVIDENCE_CONFLICT"],
     ];
-    for (const conflict of conflictingReplays) {
+    for (const [conflict, error] of conflictingReplays) {
       await expect(
         payouts.markPaid({
           payoutId: first.id,
           expectedVersion: 3n,
           adminId: PAYER_ID,
-          provider: "TEST_PROVIDER",
-          providerReference: `provider-${first.id}`,
+          provider: "MANUAL_FIRM_WALLET",
+          providerReference: txRef(`provider-${first.id}`),
           providerIdempotencyKey: `provider-key-${first.id}`,
-          assetQuantity: "100.00000000",
+          assetQuantity: first.traderNetAmount ?? "",
           at: FIRST_REQUEST_AT,
           ...conflict,
         }),
-      ).rejects.toThrow("PAYOUT_PROVIDER_EVIDENCE_CONFLICT");
+      ).rejects.toThrow(error);
     }
     const settled = await database.client.query<
       { balance: string; paid_count: number; debit_count: number } & Record<string, unknown>
@@ -937,10 +957,10 @@ describe("Day 55 Universal Funded payout persistence", () => {
         payoutId: approved.id,
         expectedVersion: BigInt(current.version),
         adminId: PAYER_ID,
-        provider: "TEST_PROVIDER",
-        providerReference: `provider-${approved.id}`,
+        provider: "MANUAL_FIRM_WALLET",
+        providerReference: txRef(`provider-${approved.id}`),
         providerIdempotencyKey: `provider-key-${approved.id}`,
-        assetQuantity: "100.00000000",
+        assetQuantity: approved.traderNetAmount ?? "",
         at: FIRST_REQUEST_AT,
       }),
     ).rejects.toMatchObject({ code: "ACCOUNT_RISK_HOLD_PENDING" });
@@ -1020,10 +1040,10 @@ describe("Day 55 Universal Funded payout persistence", () => {
           payoutId: payout.id,
           expectedVersion: BigInt(current.version),
           adminId: PAYER_ID,
-          provider: "TEST_PROVIDER",
-          providerReference: `provider-${payout.id}`,
+          provider: "MANUAL_FIRM_WALLET",
+          providerReference: txRef(`provider-${payout.id}`),
           providerIdempotencyKey: `provider-key-${payout.id}`,
-          assetQuantity: "100.00000000",
+          assetQuantity: payout.traderNetAmount ?? "",
           at: FIRST_REQUEST_AT,
         })
         .then(
@@ -1058,6 +1078,119 @@ describe("Day 55 Universal Funded payout persistence", () => {
     const payout = await request("continuity-proven");
     await expect(pay(payout, FIRST_REQUEST_AT)).resolves.toMatchObject({ status: "PAID" });
   });
+  /** F-01/F-02/P-02: a holding risk flag naming the payout's user, as subject or related user. */
+  async function holdingFlag(key: string, asRelated = false) {
+    const otherUserId = randomUUID();
+    if (asRelated)
+      await database.client.query(
+        `INSERT INTO users(id,display_number,email_normalized,email_original,status,created_at,updated_at)
+         VALUES($1,550099,'linked@example.test','linked@example.test','ACTIVE',$2,$2)`,
+        [otherUserId, FIRST_REQUEST_AT],
+      );
+    return (
+      await recordRiskFlag(database.client, {
+        flagType: "LINKED_CAPITAL_LIMIT",
+        detector: "IDENTITY_LINKAGE",
+        dedupeKey: `gate-test:${key}`,
+        subjectUserId: asRelated ? otherUserId : USER_ID,
+        relatedUserIds: asRelated ? [USER_ID] : [],
+        score: 100,
+        holdsPayouts: true,
+        evidence: { fixture: key },
+        detectedAt: FIRST_REQUEST_AT,
+      })
+    ).id;
+  }
+
+  async function clearFlag(flagId: string) {
+    await database.client.query(
+      `UPDATE risk_flags SET status='CLEARED',reviewed_by_admin_id=$2,
+              review_reason='Reviewed the evidence; no linked funded capital.',
+              reviewed_at=$3,version=version+1 WHERE id=$1`,
+      [flagId, ADMIN_ID, FIRST_REQUEST_AT],
+    );
+  }
+
+  it("F-01: a holding risk flag refuses approval, processing and payment until an admin clears it", async () => {
+    const requested = await request("flag-gate");
+    const step = (
+      current: { readonly id: string; readonly version: bigint | string },
+      action: "START_REVIEW" | "APPROVE" | "MARK_PROCESSING",
+    ) =>
+      payouts.transition({
+        payoutId: current.id,
+        expectedVersion: BigInt(current.version),
+        adminId: dutyAdmin(action),
+        action,
+        reason: "Evidence verified",
+        at: FIRST_REQUEST_AT,
+      });
+    // Starting a review stays possible while a flag is open.
+    const beforeReview = await holdingFlag("before-review");
+    let current = await step(requested, "START_REVIEW");
+    await expect(step(current, "APPROVE")).rejects.toMatchObject({ code: "PAYOUT_RISK_FLAG_HOLD" });
+    await clearFlag(beforeReview);
+    current = await step(current, "APPROVE");
+    const related = await holdingFlag("before-processing", true);
+    await expect(step(current, "MARK_PROCESSING")).rejects.toMatchObject({
+      code: "PAYOUT_RISK_FLAG_HOLD",
+      flagIds: [related],
+    });
+    await clearFlag(related);
+    current = await step(current, "MARK_PROCESSING");
+    const beforePaid = await holdingFlag("before-paid");
+    const before = await debits();
+    const paid = () =>
+      payouts.markPaid({
+        payoutId: current.id,
+        expectedVersion: BigInt(current.version),
+        adminId: PAYER_ID,
+        provider: "MANUAL_FIRM_WALLET",
+        providerReference: txRef(`provider-${current.id}`),
+        providerIdempotencyKey: `provider-key-${current.id}`,
+        assetQuantity: current.traderNetAmount ?? "",
+        at: FIRST_REQUEST_AT,
+      });
+    await expect(paid()).rejects.toMatchObject({ code: "PAYOUT_RISK_FLAG_HOLD" });
+    expect(await debits()).toEqual(before);
+    await clearFlag(beforePaid);
+    await expect(paid()).resolves.toMatchObject({ status: "PAID" });
+  });
+
+  it("F-01: rejection and cancellation stay available under a holding risk flag", async () => {
+    const rejected = await request("flag-reject");
+    const review = await payouts.transition({
+      payoutId: rejected.id,
+      expectedVersion: BigInt(rejected.version),
+      adminId: dutyAdmin("START_REVIEW"),
+      action: "START_REVIEW",
+      reason: "Evidence review started",
+      at: FIRST_REQUEST_AT,
+    });
+    await holdingFlag("reject");
+    await expect(
+      payouts.transition({
+        payoutId: review.id,
+        expectedVersion: BigInt(review.version),
+        adminId: dutyAdmin("REJECT"),
+        action: "REJECT",
+        reason: "Rejected after fraud review",
+        at: FIRST_REQUEST_AT,
+      }),
+    ).resolves.toMatchObject({ status: "REJECTED" });
+    const cancelled = await request("flag-cancel", new Date(FIRST_REQUEST_AT.getTime() + 1_000));
+    await expect(
+      payouts.transition({
+        payoutId: cancelled.id,
+        expectedVersion: BigInt(cancelled.version),
+        adminId: dutyAdmin("CANCEL"),
+        action: "CANCEL",
+        reason: "Cancelled after fraud review",
+        at: FIRST_REQUEST_AT,
+      }),
+    ).resolves.toMatchObject({ status: "CANCELLED" });
+  });
+
   it("P-01: refuses one admin account holding two of review, approval and payment", async () => {
     const at = new Date("2026-09-16T09:00:00.000Z");
     const denied = "PAYOUT_SEPARATION_OF_DUTIES_PERMISSION_DENIED";
@@ -1074,15 +1207,18 @@ describe("Day 55 Universal Funded payout persistence", () => {
         reason: "Separation of duties",
         at,
       });
-    const paid = (payout: { id: string; version: string | bigint }, adminId: string) =>
+    const paid = (
+      payout: { id: string; version: string | bigint; traderNetAmount: string | null },
+      adminId: string,
+    ) =>
       payouts.markPaid({
         payoutId: payout.id,
         expectedVersion: BigInt(payout.version),
         adminId,
-        provider: "TEST_PROVIDER",
-        providerReference: `sod-${payout.id}`,
+        provider: "MANUAL_FIRM_WALLET",
+        providerReference: txRef(`sod-${payout.id}`),
         providerIdempotencyKey: `sod-key-${payout.id}`,
-        assetQuantity: "100.00000000",
+        assetQuantity: payout.traderNetAmount ?? "",
         at,
       });
     const reviewed = await step(await request("sod-service"), ADMIN_ID, "START_REVIEW");

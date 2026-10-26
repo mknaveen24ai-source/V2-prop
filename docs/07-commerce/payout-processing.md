@@ -1,6 +1,6 @@
 # Payout requests and settlement
 
-**Status:** source-backed Universal funded and competition-prize requests, Admin transitions and paid-evidence recording. External outgoing transfer operation is **NOT VERIFIED**. [Incoming Plisio invoices](plisio-integration.md) do not send these payouts.
+**Status:** source-backed Universal funded and competition-prize requests, Admin transitions, paid-evidence recording and on-chain reconciliation of recorded transfers (checked against mocked chain data only). External outgoing transfer operation is **NOT VERIFIED**. [Incoming Plisio invoices](plisio-integration.md) do not send these payouts.
 
 ## Mode selection and authority
 
@@ -76,11 +76,46 @@ A listed payout can still be rejected or cancelled (those states are not duty ch
 
 Generic domain helpers also model reduced approvals and `REJECT_FORFEIT`. **The current Universal service does not expose those choices:** its approval is exact and rejection keeps profit. Do not document every helper or historical schema option as a reachable Universal Admin action.
 
+## Compliance gates (F-03)
+
+Funded and prize payouts pass the same checks at two points, both inside the payout's locked transaction ([`ComplianceGates`](../../apps/api/src/modules/compliance/infrastructure/compliance-gates.ts)):
+
+- **Request**: the profile country, the latest KYC submission, the approved case's submission and the IP country (when a source exists) must not be restricted, the applicant must be at least 18 from the decrypted date of birth, and the approved case must have a submission (`COMPLIANCE_KYC_EVIDENCE_MISSING` otherwise).
+- **Release**, before APPROVE, MARK_PROCESSING and PAID (after the risk-flag hold): the same country and age checks, then sanctions/PEP screening. In `manual` mode the latest recorded screening of the covering KYC case must be a no-match; the `stub` adapter refuses release outside local and test with `SANCTIONS_SCREENING_NOT_CONFIGURED`.
+
+Review decisions that stop money leaving (START_REVIEW, REJECT, CANCEL) are never blocked. Details, error codes and the existing-approvals caveat are in [compliance gates](../04-backend/compliance-kyc.md#compliance-gates-f-03).
+
 ## Paid recording and external transfer limits
 
 The paid endpoint accepts operator-supplied provider, reference, provider idempotency key and asset quantity. The service records `CONFIRMED` transfer evidence, checks the PAID-count snapshot/tier, writes ledger/status/outbox records, subtracts **approved gross** from trading balance/equity without reducing principal, clears the reservation and unlocks payout-locked funding/trading. Ledger entries distinguish trader net payable from firm share. Before completion it revalidates zero open/closing positions and working orders, zero margin/floating P&L, equity equal to balance, protected principal and post-debit equity strictly above original funded size × 0.98. Current day authority must remain OPEN when the account is reopened. The funded original baseline/static floor stays unchanged; there is no funded daily-floor adjustment.
 
-This is an audited manual evidence workflow: no outgoing provider adapter is invoked and this command does not independently query a chain/provider to authenticate the supplied reference. A durable reference/status is not proof that funds were actually delivered. Real transfer execution, independent reconciliation, production wallet custody and operational controls remain release obligations.
+This is an audited manual evidence workflow: no outgoing provider adapter is invoked and marking a payout paid does not itself query a chain. The transaction reference is checked for shape here and compared with public chain data afterwards by the [reconciliation job](#on-chain-reconciliation-p-02). A durable reference/status is not proof that funds were actually delivered until that check reports `MATCHED`. Real transfer execution, production wallet custody and operational controls remain release obligations.
+
+### Rail, tx reference and amount (P-02, D-05, D-48)
+
+Funds leave by a **manual transfer from the firm wallet** (`provider` must be `MANUAL_FIRM_WALLET`, otherwise `PAYOUT_RAIL_UNKNOWN`), as **BTC on Bitcoin mainnet** or **USDT on Tron (TRC20), Ethereum (ERC20) or BNB Smart Chain (BEP20)**; there is no per-cycle cap. The request stores the canonical network (`BITCOIN_MAINNET`, `TRON_TRC20`, `ETHEREUM_ERC20`, `BSC_BEP20`); aliases such as `TRC20` or `bsc` are normalised and any other asset/network pair is refused with `PAYOUT_NETWORK_UNSUPPORTED`. The destination stays encrypted on the payout; the transfer record stores who marked it paid (`marked_paid_by_admin_id`), the network, the asset quantity and the reference.
+
+"Mark paid" requires a transaction reference of the network's shape (`PAYOUT_TX_REFERENCE_INVALID` otherwise): 64 hex characters for Bitcoin and Tron, `0x` + 64 hex for Ethereum and BSC, stored lower-case. The quantity must be the amount that is on chain:
+
+- **USDT** (D-48, D-53): the payout's trader net (1 USDT = 1 USD, the firm pays the network fee) **rounded up to the token's decimals**, otherwise `PAYOUT_ASSET_QUANTITY_MISMATCH`. The net has 8 decimals, USDT on Tron (TRC20) and Ethereum (ERC20) has 6, so for example a net of `123.45678901` must be sent and recorded as `123.456790` (the unrounded `123.456789` and `123.45678901` are refused); BEP20 has 18 decimals and is not rounded. The firm pays the dust (at most 0.000001 USDT). The rounding applies to the transfer only: `trader_net_amount`, the payout and every ledger entry keep the net. Decimal arithmetic, rounding away from zero, no floating point. A BTC/USD rate is refused for USDT (`PAYOUT_BTC_RATE_NOT_APPLICABLE`). The Admin mark-paid form prefills this amount.
+- **BTC**: the admin records the BTC quantity and the BTC/USD rate used (`PAYOUT_BTC_RATE_REQUIRED` without it). The chain must show that BTC quantity; the rate is audit evidence stored on the transfer (`btc_usd_rate`) and is not recomputed.
+
+**One transaction, one payout (review M-2).** A transaction reference already recorded for another payout on the same network is refused (`PAYOUT_TX_REFERENCE_ALREADY_USED`), case-insensitively, both at "mark paid" and when an admin corrects a reference. The unique index `payout_provider_transfers_network_reference_unique` (network plus lower-cased reference, migration 0055) enforces it for any writer. Network is part of the key because transaction hashes are unique per chain, not across chains. The cost is deliberate: a batched transaction that pays several payouts cannot be recorded against more than one of them, and each payout needs its own transfer.
+
+### On-chain reconciliation (P-02)
+
+The Worker triggers `POST /internal/payouts/reconcile` every `PAYOUT_RECONCILIATION_INTERVAL_MS`; the API (which holds the destination cipher) claims due `PAID` transfers with a lease, reads the transaction from a free public source (D-45: mempool.space, TronGrid, public Ethereum/BSC JSON-RPC; URLs and optional keys in `.env`, see [environment variables](../03-development/environment-variables.md)) and compares it with the record. **The mocked-chain tests are the only verification so far: nothing here has been run against a live endpoint, the default endpoints must be confirmed before the first production payout, and the USDT contract decimals (6, 6 and 18) should be confirmed once with `decimals()`.** The contract addresses are in [`payout-rail.ts`](../../apps/api/src/modules/payouts/domain/payout-rail.ts).
+
+| Result (`payout_provider_transfers.reconciliation_status`) | Meaning |
+| ---------------------------------------------------------- | ------- |
+| `PENDING` | Not checked yet, or the transaction is unknown/not confirmed enough and still inside `PAYOUT_RECONCILIATION_GRACE_SECONDS` (default 24 h from marking paid or the last resolution). |
+| `SOURCE_UNAVAILABLE` | The data source failed (timeout, HTTP error, malformed answer). Never a verdict; retried with exponential backoff. Alert `PayoutChainSourceUnavailable` after 2 h. |
+| `MATCHED` | Transaction succeeded, token contract (USDT) and recipient match, an output/transfer carries exactly the expected quantity (USDT: the net rounded up to the token's decimals, derived from the payout; BTC: the recorded quantity), the transaction was produced no earlier than the payout's approval (with a two-hour allowance for block timestamps, which can trail real time on Bitcoin), the sender is the configured firm wallet when `PAYOUT_FIRM_WALLET_*` is set, and the required confirmations are reached. Final. |
+| `RECONCILIATION_MISMATCH` | The chain contradicts the record (reason in the evidence: `AMOUNT_MISMATCH`, `RECIPIENT_MISMATCH`, `TOKEN_CONTRACT_MISMATCH`, `TX_FAILED`, `SENDER_NOT_FIRM_WALLET`, `DESTINATION_UNPARSEABLE`, `TX_PREDATES_PAYOUT`), or the transaction was not found / not confirmed after the grace period (`TX_NOT_FOUND`, `UNCONFIRMED_AFTER_GRACE`). Final. |
+
+**A mismatch never changes the payout (D-44).** The payout stays `PAID`, so tier and cycle counting and the ledger are untouched. The reconciliation status is shown separately in Admin, and a mismatch also (1) records an OPEN `PAYOUT_RECONCILIATION_MISMATCH` risk flag that holds payouts for that user, so the user's **next** payout cannot be approved, moved to processing or marked paid until an admin with `RISK_FLAGS_REVIEW` reviews the flag (`PAYOUT_RISK_FLAG_HOLD`), and (2) raises the `PayoutReconciliationMismatch` alert, which clears once the flag is reviewed. The flag evidence holds ids, the reason, quantities and a truncated reference, never a wallet.
+
+A final result changes only through `POST /admin/payouts/:payoutId/reconciliation/resolve` (SUPER_ADMIN, `PAYOUTS_MANAGE`, `PAYOUT_MARK_PAID` reauthentication, reason 20 to 4000 characters), which is audited and appends a row to `payout_reconciliation_resolutions`. It never records an outcome: `REQUEUE` or `CORRECT_REFERENCE` (a new valid reference) sends the transfer back to `PENDING` with a restarted grace period so the chain decides again. Migration 0055 enforces this in PostgreSQL: transfer facts never change, and a final result is rewritten only inside a transaction that holds such a resolution.
 
 Funded static-only risk, 30-day fully-closed-trade inactivity and Universal bot restrictions are documented in [funded rules](../01-product/funded-rules.md). Evaluation bots are a separate captured permission. Historical modes must retain their own risk/split/reset rules.
 

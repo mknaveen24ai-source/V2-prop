@@ -52,6 +52,8 @@ export const markPayoutPaidSchema = z
     providerReference: z.string().trim().min(1).max(256),
     providerIdempotencyKey: z.string().regex(/^[A-Za-z0-9._:-]{1,128}$/),
     assetQuantity: amount,
+    // D-48: BTC payouts record the BTC/USD rate used (audit evidence); USDT payouts must omit it.
+    btcUsdRate: amount.optional(),
   })
   .strict();
 

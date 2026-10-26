@@ -23,7 +23,7 @@ export const updateProfileSchema = z
 
 export const adminUserFiltersSchema = z
   .object({
-    status: z.enum(["ACTIVE", "SUSPENDED", "DEACTIVATED"] as const).optional(),
+    status: z.enum(["ACTIVE", "SUSPENDED", "DEACTIVATED", "ERASED"] as const).optional(),
     country: z
       .string()
       .trim()
@@ -43,7 +43,7 @@ export const adminUserSearchSchema = z
   .object({
     query: nonblank.max(200).optional(),
     statuses: z
-      .array(z.enum(["ACTIVE", "SUSPENDED", "DEACTIVATED"] as const))
+      .array(z.enum(["ACTIVE", "SUSPENDED", "DEACTIVATED", "ERASED"] as const))
       .max(3)
       .optional(),
     country: z

@@ -23,6 +23,9 @@ const DEPLOYED_ENVIRONMENT = {
   ADMIN_TOTP_ENCRYPTION_KEY: fixtureKey("ADMIN_TOTP_ENCRYPTION_KEY"),
   KYC_DATA_ENCRYPTION_KEY_BASE64: fixtureKey("KYC_DATA_ENCRYPTION_KEY_BASE64"),
   PAYOUT_DESTINATION_ENCRYPTION_KEY_BASE64: fixtureKey("PAYOUT_DESTINATION_ENCRYPTION_KEY_BASE64"),
+  IDENTITY_LINKAGE_HMAC_KEY_BASE64: fixtureKey("IDENTITY_LINKAGE_HMAC_KEY_BASE64"),
+  DSAR_EXPORT_ENCRYPTION_KEY_BASE64: fixtureKey("DSAR_EXPORT_ENCRYPTION_KEY_BASE64"),
+  DSAR_EXPORT_STORAGE_ROOT: "/srv/pipzora/private/exports",
   KYC_PRIVATE_STORAGE_ROOT: "/srv/pipzora/private/kyc",
   INTERNAL_SERVICE_AUTH_SECRET: fixtureKey("INTERNAL_SERVICE_AUTH_SECRET"),
   ENGINE_INTERNAL_URL: "https://engine.internal.example",
@@ -65,6 +68,8 @@ const SERVICE_SECRETS: Readonly<Record<Service, readonly Secret[]>> = {
     "INTERNAL_SERVICE_AUTH_SECRET",
     "KYC_DATA_ENCRYPTION_KEY_BASE64",
     "PAYOUT_DESTINATION_ENCRYPTION_KEY_BASE64",
+    "IDENTITY_LINKAGE_HMAC_KEY_BASE64",
+    "DSAR_EXPORT_ENCRYPTION_KEY_BASE64",
   ],
   engine: ["TRADER_JWT_SECRET", "INTERNAL_SERVICE_AUTH_SECRET"],
   worker: ["INTERNAL_SERVICE_AUTH_SECRET"],
@@ -213,6 +218,17 @@ describe("S-01 deployment secret refusal", () => {
           previous: [],
         },
       },
+      dsarExport: {
+        keyring: {
+          current: {
+            id: "k1",
+            keyBase64: DEPLOYED_ENVIRONMENT.DSAR_EXPORT_ENCRYPTION_KEY_BASE64,
+          },
+          previous: [],
+        },
+        storageRoot: DEPLOYED_ENVIRONMENT.DSAR_EXPORT_STORAGE_ROOT,
+      },
+      identityLinkage: { hmacKeyBase64: DEPLOYED_ENVIRONMENT.IDENTITY_LINKAGE_HMAC_KEY_BASE64 },
     });
     for (const [change, path] of [
       [{ KYC_PRIVATE_STORAGE_ROOT: undefined }, "KYC_PRIVATE_STORAGE_ROOT"],
@@ -235,6 +251,54 @@ describe("S-01 deployment secret refusal", () => {
         },
         "PAYOUT_DESTINATION_ENCRYPTION_KEY_BASE64",
       ],
+      // F-01: the blind-index HMAC key is never an encryption key and is always 32 strong bytes.
+      [
+        { IDENTITY_LINKAGE_HMAC_KEY_BASE64: DEPLOYED_ENVIRONMENT.KYC_DATA_ENCRYPTION_KEY_BASE64 },
+        "IDENTITY_LINKAGE_HMAC_KEY_BASE64",
+      ],
+      [
+        {
+          IDENTITY_LINKAGE_HMAC_KEY_BASE64:
+            DEPLOYED_ENVIRONMENT.PAYOUT_DESTINATION_ENCRYPTION_KEY_BASE64,
+        },
+        "IDENTITY_LINKAGE_HMAC_KEY_BASE64",
+      ],
+      [
+        { IDENTITY_LINKAGE_HMAC_KEY_BASE64: randomBytes(33).toString("base64") },
+        "IDENTITY_LINKAGE_HMAC_KEY_BASE64",
+      ],
+      [{ IDENTITY_LINKAGE_HMAC_KEY_BASE64: "not-base64***" }, "IDENTITY_LINKAGE_HMAC_KEY_BASE64"],
+      [
+        {
+          IDENTITY_LINKAGE_HMAC_KEY_BASE64: DEPLOYED_ENVIRONMENT.DSAR_EXPORT_ENCRYPTION_KEY_BASE64,
+        },
+        "IDENTITY_LINKAGE_HMAC_KEY_BASE64",
+      ],
+      // L-02 (D-46): DSAR exports have their own key (never the KYC or payout key), a real
+      // 32-byte value outside local/test, and an explicit absolute storage root.
+      [
+        { DSAR_EXPORT_ENCRYPTION_KEY_BASE64: DEPLOYED_ENVIRONMENT.KYC_DATA_ENCRYPTION_KEY_BASE64 },
+        "DSAR_EXPORT_ENCRYPTION_KEY_BASE64",
+      ],
+      [
+        {
+          DSAR_EXPORT_ENCRYPTION_KEY_BASE64:
+            DEPLOYED_ENVIRONMENT.PAYOUT_DESTINATION_ENCRYPTION_KEY_BASE64,
+        },
+        "DSAR_EXPORT_ENCRYPTION_KEY_BASE64",
+      ],
+      [
+        { DSAR_EXPORT_ENCRYPTION_KEY_BASE64: LOCAL_ONLY_SECRETS.DSAR_EXPORT_ENCRYPTION_KEY_BASE64 },
+        "DSAR_EXPORT_ENCRYPTION_KEY_BASE64",
+      ],
+      [
+        { DSAR_EXPORT_ENCRYPTION_KEY_BASE64: randomBytes(33).toString("base64") },
+        "DSAR_EXPORT_ENCRYPTION_KEY_BASE64",
+      ],
+      [{ DSAR_EXPORT_ENCRYPTION_KEY_ID: "bad id:1" }, "DSAR_EXPORT_ENCRYPTION_KEY_ID"],
+      [{ DSAR_EXPORT_PREVIOUS_KEYS: "no-separator" }, "DSAR_EXPORT_PREVIOUS_KEYS"],
+      [{ DSAR_EXPORT_STORAGE_ROOT: undefined }, "DSAR_EXPORT_STORAGE_ROOT"],
+      [{ DSAR_EXPORT_STORAGE_ROOT: ".local/private/exports" }, "DSAR_EXPORT_STORAGE_ROOT"],
     ] as const) {
       const environment: Record<string, string | undefined> = { ...staging, ...change };
       for (const [key, value] of Object.entries(environment))
@@ -251,6 +315,15 @@ describe("S-01 deployment secret refusal", () => {
         KYC_PRIVATE_STORAGE_ROOT: ".local/private/kyc",
       }).dataProtection.kyc.storageRoot,
     ).toBe("/tmp/pipzora-private-kyc");
+    expect(
+      loadApiConfig({
+        APP_ENV: "local",
+        NODE_ENV: "development",
+        DATABASE_URL: "postgresql://propfirm_v2:local@localhost:5433/propfirm_v2",
+        REDIS_URL: "redis://localhost:6380",
+        DSAR_EXPORT_STORAGE_ROOT: ".local/private/exports",
+      }).dataProtection.dsarExport.storageRoot,
+    ).toBe("/tmp/prop-venturas-dsar-exports");
   });
 
   it("S-03: deployments name a real payment provider; mock secrets stay private", () => {

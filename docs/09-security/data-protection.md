@@ -1,6 +1,6 @@
 # Data protection
 
-**Status:** trader scoping, selected encryption, private KYC storage/access and immutable audit evidence exist. Retention/deletion governance and jurisdictional compliance remain unverified.
+**Status:** trader scoping, selected encryption, private KYC storage/access and immutable audit evidence exist. Retention, export and erasure mechanisms are built ([data retention](data-retention.md)); legal review and jurisdictional compliance remain unverified.
 
 ## Data categories and controls
 
@@ -14,7 +14,7 @@ Selected KYC identity fields and payout destination values use AES-256-GCM. KYC 
 
 Trader reads are scoped by authenticated ownership; Admin/Support access is permission/team/assignment controlled. Analytics aggregate only the selected authorized data. Exact CSV exports still require privacy-aware access and handling.
 
-Account deletion preview reports dependencies. A full erasure mutation, retention scheduler, legal hold policy or automatically fulfilled data-subject request workflow is not established by that preview or an old specification.
+Account deletion preview reports dependencies. Personal-data export, an admin-approved erasure/anonymisation workflow and the KYC retention job now exist and are described in [data retention](data-retention.md); a legal hold policy is not established, and the retention periods there still need counsel's review.
 
 Sensitive backups, support transcripts and KYC documents require a separately accepted retention/access/recovery policy. No statutory retention period or certification is invented.
 

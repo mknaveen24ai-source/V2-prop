@@ -50,6 +50,9 @@ const ProfileRoute = lazy(() =>
 const SecurityRoute = lazy(() =>
   import("../routes/security-route").then((module) => ({ default: module.SecurityRoute })),
 );
+const PrivacyRoute = lazy(() =>
+  import("../routes/privacy-route").then((module) => ({ default: module.PrivacyRoute })),
+);
 const SupportRoute = lazy(() =>
   import("../routes/support-route").then((module) => ({ default: module.SupportRoute })),
 );
@@ -127,48 +130,53 @@ function deferredRoute(element: ReactNode) {
 
 export function App() {
   return (
-    <Routes>
-      <Route path="/" element={deferredRoute(<LandingRoute />)} />
-      <Route path="/login" element={deferredRoute(<LoginRoute />)} />
-      <Route path="/register" element={deferredRoute(<RegisterRoute />)} />
-      <Route path="/verify-email" element={deferredRoute(<VerifyEmailRoute />)} />
-      <Route path="/forgot-password" element={deferredRoute(<ForgotPasswordRoute />)} />
-      <Route path="/reset-password" element={deferredRoute(<ResetPasswordRoute />)} />
-      <Route path="/app" element={deferredRoute(<TraderShellRoute />)} />
-      <Route path="/app/profile" element={deferredRoute(<ProfileRoute />)} />
-      <Route path="/app/profile/security" element={deferredRoute(<SecurityRoute />)} />
-      <Route path="/app/support" element={deferredRoute(<SupportRoute />)} />
-      <Route path="/app/support/new" element={deferredRoute(<SupportNewRoute />)} />
-      <Route path="/app/support/:ticketId" element={deferredRoute(<SupportTicketRoute />)} />
-      <Route path="/app/trading" element={deferredRoute(<TradingTerminalRoute />)} />
-      <Route path="/app/trade-history" element={deferredRoute(<TradeHistoryRoute />)} />
-      <Route path="/app/analytics" element={deferredRoute(<AnalyticsRoute />)} />
-      <Route path="/app/challenges" element={deferredRoute(<ChallengeCatalogRoute />)} />
-      <Route path="/app/bundles" element={<Navigate to="/app/challenges" replace />} />
-      <Route path="/app/subscriptions" element={deferredRoute(<SubscriptionsRoute />)} />
-      <Route path="/app/affiliates" element={deferredRoute(<AffiliateRoute />)} />
-      <Route
-        path="/app/billing/payments/:paymentId"
-        element={deferredRoute(<BillingPaymentRoute />)}
-      />
-      <Route path="/app/kyc" element={deferredRoute(<KycRoute />)} />
-      <Route path="/app/funded" element={deferredRoute(<FundedRoute />)} />
-      <Route path="/app/payouts" element={deferredRoute(<PayoutsRoute />)} />
-      <Route path="/app/competitions" element={deferredRoute(<CompetitionsRoute />)} />
-      <Route
-        path="/app/competitions/:competitionId"
-        element={deferredRoute(<CompetitionDetailRoute />)}
-      />
-      <Route
-        path="/app/competitions/:competitionId/leaderboard"
-        element={deferredRoute(<CompetitionLeaderboardRoute />)}
-      />
-      <Route
-        path="/app/challenges/:productId/checkout"
-        element={deferredRoute(<ChallengeCheckoutRoute />)}
-      />
-      <Route path="/app/checkouts/:checkoutId" element={deferredRoute(<PaymentStatusRoute />)} />
-      <Route path="*" element={<NotFoundRoute />} />
-    </Routes>
+    <>
+      <PolicyAcceptanceGate />
+      <Routes>
+        <Route path="/" element={deferredRoute(<LandingRoute />)} />
+        <Route path="/legal/:slug" element={deferredRoute(<PolicyRoute />)} />
+        <Route path="/login" element={deferredRoute(<LoginRoute />)} />
+        <Route path="/register" element={deferredRoute(<RegisterRoute />)} />
+        <Route path="/verify-email" element={deferredRoute(<VerifyEmailRoute />)} />
+        <Route path="/forgot-password" element={deferredRoute(<ForgotPasswordRoute />)} />
+        <Route path="/reset-password" element={deferredRoute(<ResetPasswordRoute />)} />
+        <Route path="/app" element={deferredRoute(<TraderShellRoute />)} />
+        <Route path="/app/profile" element={deferredRoute(<ProfileRoute />)} />
+        <Route path="/app/profile/security" element={deferredRoute(<SecurityRoute />)} />
+        <Route path="/app/profile/privacy" element={deferredRoute(<PrivacyRoute />)} />
+        <Route path="/app/support" element={deferredRoute(<SupportRoute />)} />
+        <Route path="/app/support/new" element={deferredRoute(<SupportNewRoute />)} />
+        <Route path="/app/support/:ticketId" element={deferredRoute(<SupportTicketRoute />)} />
+        <Route path="/app/trading" element={deferredRoute(<TradingTerminalRoute />)} />
+        <Route path="/app/trade-history" element={deferredRoute(<TradeHistoryRoute />)} />
+        <Route path="/app/analytics" element={deferredRoute(<AnalyticsRoute />)} />
+        <Route path="/app/challenges" element={deferredRoute(<ChallengeCatalogRoute />)} />
+        <Route path="/app/bundles" element={<Navigate to="/app/challenges" replace />} />
+        <Route path="/app/subscriptions" element={deferredRoute(<SubscriptionsRoute />)} />
+        <Route path="/app/affiliates" element={deferredRoute(<AffiliateRoute />)} />
+        <Route
+          path="/app/billing/payments/:paymentId"
+          element={deferredRoute(<BillingPaymentRoute />)}
+        />
+        <Route path="/app/kyc" element={deferredRoute(<KycRoute />)} />
+        <Route path="/app/funded" element={deferredRoute(<FundedRoute />)} />
+        <Route path="/app/payouts" element={deferredRoute(<PayoutsRoute />)} />
+        <Route path="/app/competitions" element={deferredRoute(<CompetitionsRoute />)} />
+        <Route
+          path="/app/competitions/:competitionId"
+          element={deferredRoute(<CompetitionDetailRoute />)}
+        />
+        <Route
+          path="/app/competitions/:competitionId/leaderboard"
+          element={deferredRoute(<CompetitionLeaderboardRoute />)}
+        />
+        <Route
+          path="/app/challenges/:productId/checkout"
+          element={deferredRoute(<ChallengeCheckoutRoute />)}
+        />
+        <Route path="/app/checkouts/:checkoutId" element={deferredRoute(<PaymentStatusRoute />)} />
+        <Route path="*" element={<NotFoundRoute />} />
+      </Routes>
+    </>
   );
 }

@@ -365,6 +365,10 @@ export class UserApiService {
       );
       const user = locked.rows[0];
       if (user === undefined) throw new UserApiError("USER_NOT_FOUND", "User was not found");
+      // L-02: an erased (pseudonymised) account is closed for good; nothing changes its status.
+      if (user.status === "ERASED") {
+        throw new UserApiError("USER_STATE_INVALID", "An erased account cannot be changed");
+      }
       if (status === "ACTIVE" && user.status !== "SUSPENDED") {
         throw new UserApiError("USER_STATE_INVALID", "Only suspended users can be reactivated");
       }

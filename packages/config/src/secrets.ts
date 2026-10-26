@@ -13,6 +13,8 @@ export const LOCAL_ONLY_SECRETS = Object.freeze({
   INTERNAL_SERVICE_AUTH_SECRET: "bG9jYWwtb25seS1pbnRlcm5hbC1zZXJ2aWNlLWtleS12MSEh",
   KYC_DATA_ENCRYPTION_KEY_BASE64: "bG9jYWwtb25seS1reWMta2V5LXYyLTMyYnl0ZXMhISE=",
   PAYOUT_DESTINATION_ENCRYPTION_KEY_BASE64: "bG9jYWwtb25seS1wYXlvdXQta2V5LXYyLTMyYnl0ZSE=",
+  IDENTITY_LINKAGE_HMAC_KEY_BASE64: "bG9jYWwtb25seS1pZGVudGl0eS1obWFjLWtleS12MSE=",
+  DSAR_EXPORT_ENCRYPTION_KEY_BASE64: "bG9jYWwtb25seS1kc2FyLWV4cG9ydC1rZXktdjEhISE=",
 });
 
 /** The pre-S-03 hard-coded mock callback secret. It is public, so it is refused everywhere. */

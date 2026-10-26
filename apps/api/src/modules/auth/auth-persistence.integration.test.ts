@@ -290,6 +290,125 @@ describe("Trader, Admin and Support authentication persistence", () => {
     expect(JSON.stringify(row?.payload)).not.toContain(deliveredTokens[0]?.secret ?? "missing");
   });
 
+  async function publishDocument(type: string, version: string, content: string): Promise<string> {
+    const id = randomUUID();
+    await testDatabase.client.query(
+      `INSERT INTO policy_documents
+         (id,document_type,version,title,content,content_sha256,published_at,effective_at,created_at)
+       VALUES ($1,$2,$3,$4,$5,encode(sha256(convert_to($5::text,'UTF8')),'hex'),$6,$6,$6)`,
+      [id, type, version, `${type} ${version}`, content, NOW],
+    );
+    return id;
+  }
+
+  const accountCounts = async () =>
+    (
+      await testDatabase.client.query<Record<string, string>>(
+        `SELECT (SELECT COUNT(*) FROM users) AS users,
+                (SELECT COUNT(*) FROM trader_profiles) AS profiles,
+                (SELECT COUNT(*) FROM outbox_messages) AS outbox,
+                (SELECT COUNT(*) FROM policy_acceptances) AS acceptances`,
+        [],
+      )
+    ).rows[0];
+
+  it.each(["US", "cu", "IR", "KP", "SY", "MM", "ru", "BY"])(
+    "F-03: refuses a restricted declared country (%s) before creating anything",
+    async (country) => {
+      await seedDisplayCounter();
+      await expect(trader.register({ ...REGISTER_INPUT, country })).rejects.toMatchObject({
+        code: "JURISDICTION_RESTRICTED",
+        message: "This service is not available for your location.",
+      });
+      expect(await accountCounts()).toEqual({
+        users: "0",
+        profiles: "0",
+        outbox: "0",
+        acceptances: "0",
+      });
+      expect(deliveredTokens).toHaveLength(0);
+    },
+  );
+
+  it("F-03: refuses a restricted country even for an email that already exists, and keeps Ukraine allowed", async () => {
+    await seedDisplayCounter();
+    await trader.register(REGISTER_INPUT);
+    await expect(trader.register({ ...REGISTER_INPUT, country: "KP" })).rejects.toMatchObject({
+      code: "JURISDICTION_RESTRICTED",
+    });
+    await expect(
+      trader.register({ ...REGISTER_INPUT, email: "kyiv@example.test", country: "UA" }),
+    ).resolves.toEqual({ accepted: true });
+  });
+
+  it("F-03 (D-43): refuses a restricted IP country only when a resolver answers", async () => {
+    await seedDisplayCounter();
+    const withGeo = new TraderAuthService(clients, tokenDelivery, undefined, {
+      countryOf: (ip) => Promise.resolve(ip === "203.0.113.9" ? "KP" : "GB"),
+    });
+    await expect(
+      withGeo.register(REGISTER_INPUT, { ip: "203.0.113.9", userAgent: "geo-test" }),
+    ).rejects.toMatchObject({ code: "JURISDICTION_RESTRICTED" });
+    expect((await accountCounts())?.["users"]).toBe("0");
+    // An allowed IP country registers; with no resolver wired (default) the same address cannot block.
+    await expect(
+      withGeo.register(REGISTER_INPUT, { ip: "198.51.100.7", userAgent: "geo-test" }),
+    ).resolves.toEqual({ accepted: true });
+    await expect(
+      trader.register(
+        { ...REGISTER_INPUT, email: "other@example.test" },
+        { ip: "203.0.113.9", userAgent: "geo-test" },
+      ),
+    ).resolves.toEqual({ accepted: true });
+  });
+
+  it("L-03: records which version and hash of Terms, Privacy and Risk Disclosure were accepted, with IP and user agent", async () => {
+    await seedDisplayCounter();
+    const terms = await publishDocument("TERMS", "2026-10", "Terms wording");
+    await publishDocument("PRIVACY", "2026-10", "Privacy wording");
+    await publishDocument("RISK_DISCLOSURE", "2026-10", "Risk wording");
+    await publishDocument("REFUND", "2026-10", "Refund wording");
+    await trader.register(REGISTER_INPUT, { ip: "203.0.113.20", userAgent: "register-agent/1.0" });
+    const rows = await testDatabase.client.query<{
+      document_type: string;
+      version: string;
+      context: string;
+      ip: string | null;
+      user_agent: string | null;
+      matches_document: boolean;
+    }>(
+      `SELECT a.document_type,a.version,a.context,host(a.ip) AS ip,a.user_agent,
+              (a.content_sha256 = encode(sha256(convert_to(d.content,'UTF8')),'hex') AND d.id=a.document_id) AS matches_document
+         FROM policy_acceptances a JOIN policy_documents d ON d.id=a.document_id
+        ORDER BY a.document_type`,
+      [],
+    );
+    // Refund is accepted at checkout (D-49), not at registration.
+    expect(rows.rows).toEqual(
+      ["PRIVACY", "RISK_DISCLOSURE", "TERMS"].map((document_type) => ({
+        document_type,
+        version: "2026-10",
+        context: "REGISTER",
+        ip: "203.0.113.20",
+        user_agent: "register-agent/1.0",
+        matches_document: true,
+      })),
+    );
+    expect(terms).toBeDefined();
+  });
+
+  it("L-03: records no acceptance rows while no policy version is published, and none for a duplicate sign-up", async () => {
+    await seedDisplayCounter();
+    await trader.register(REGISTER_INPUT, { ip: "203.0.113.20", userAgent: "agent" });
+    expect((await accountCounts())?.["acceptances"]).toBe("0");
+    await publishDocument("TERMS", "2026-10", "Terms wording");
+    await trader.register(
+      { ...REGISTER_INPUT, email: "  ADA@example.TEST " },
+      { ip: "203.0.113.21" },
+    );
+    expect((await accountCounts())?.["acceptances"]).toBe("0");
+  });
+
   it("serializes duplicate normalized-email registration so only one account is created", async () => {
     await seedDisplayCounter();
     const duplicate = { ...REGISTER_INPUT, email: "  ADA@example.TEST " };

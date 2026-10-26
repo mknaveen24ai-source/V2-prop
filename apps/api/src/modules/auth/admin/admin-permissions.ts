@@ -32,6 +32,12 @@ export const ADMIN_PERMISSIONS = [
   "GOVERNANCE_READ",
   "RISK_HOLDS_READ",
   "RISK_HOLDS_RESOLVE",
+  // Phase 06: fraud flags (F-01/F-02/P-02), policy documents (L-03), data-subject rights (L-02).
+  "RISK_FLAGS_READ",
+  "RISK_FLAGS_REVIEW",
+  "POLICIES_MANAGE",
+  "PRIVACY_READ",
+  "PRIVACY_MANAGE",
 ] as const;
 
 export type AdminPermission = (typeof ADMIN_PERMISSIONS)[number];

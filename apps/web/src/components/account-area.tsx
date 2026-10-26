@@ -1,4 +1,4 @@
-import { MessageSquareTextIcon, ShieldCheckIcon, UserRoundIcon } from "lucide-react";
+import { DatabaseIcon, MessageSquareTextIcon, ShieldCheckIcon, UserRoundIcon } from "lucide-react";
 import type { ComponentType, ReactNode } from "react";
 import { NavLink, useLocation } from "react-router-dom";
 import { cn } from "@propfirm/ui/lib/utils";
@@ -33,6 +33,12 @@ const accountAreaLinks: readonly AccountAreaLink[] = [
     icon: ShieldCheckIcon,
   },
   {
+    label: "Your data",
+    description: "Download or delete",
+    to: "/app/profile/privacy",
+    icon: DatabaseIcon,
+  },
+  {
     label: "Support",
     description: "Tickets and replies",
     to: "/app/support",
@@ -50,7 +56,7 @@ function AccountAreaNavigation() {
 
   return (
     <nav aria-label="Profile, security, and support" className="min-w-0">
-      <ul className="grid grid-cols-3 gap-1 lg:grid-cols-1">
+      <ul className="grid grid-cols-4 gap-1 lg:grid-cols-1">
         {accountAreaLinks.map((item) => {
           const Icon = item.icon;
           const current = isCurrent(pathname, item.to);

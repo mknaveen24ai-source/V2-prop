@@ -86,6 +86,7 @@ export function TradersRoute() {
             <option value="ACTIVE">Active</option>
             <option value="SUSPENDED">Suspended</option>
             <option value="DEACTIVATED">Deactivated</option>
+            <option value="ERASED">Erased</option>
           </select>
         </div>
         <div className="space-y-2">

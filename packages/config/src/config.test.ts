@@ -32,6 +32,9 @@ const PRODUCTION_ENVIRONMENT = {
   ADMIN_TOTP_ENCRYPTION_KEY: fixtureKey("ADMIN_TOTP_ENCRYPTION_KEY"),
   KYC_DATA_ENCRYPTION_KEY_BASE64: fixtureKey("KYC_DATA_ENCRYPTION_KEY_BASE64"),
   PAYOUT_DESTINATION_ENCRYPTION_KEY_BASE64: fixtureKey("PAYOUT_DESTINATION_ENCRYPTION_KEY_BASE64"),
+  IDENTITY_LINKAGE_HMAC_KEY_BASE64: fixtureKey("IDENTITY_LINKAGE_HMAC_KEY_BASE64"),
+  DSAR_EXPORT_ENCRYPTION_KEY_BASE64: fixtureKey("DSAR_EXPORT_ENCRYPTION_KEY_BASE64"),
+  DSAR_EXPORT_STORAGE_ROOT: "/srv/pipzora/private/exports",
   KYC_PRIVATE_STORAGE_ROOT: "/srv/pipzora/private/kyc",
   MARKET_DATA_PROVIDER: "biquote",
   BIQUOTE_BASE_URL: "https://biquote.example.test",
@@ -721,5 +724,113 @@ describe("public realtime configuration", () => {
       loadEngineConfig({ ...BASE_ENVIRONMENT, APP_ENV, MARKET_DATA_PROVIDER: "biquote" }).marketData
         .provider,
     ).toBe("biquote");
+  });
+});
+
+describe("P-02 payout chain reconciliation configuration (D-45)", () => {
+  it("defaults to free public chain data sources with per-chain confirmations", () => {
+    const { payoutReconciliation } = loadApiConfig(BASE_ENVIRONMENT);
+    expect(payoutReconciliation.chains.BTC).toEqual({
+      baseUrl: "https://mempool.space/api",
+      apiKey: null,
+      confirmations: 2,
+      firmWallet: null,
+    });
+    expect(payoutReconciliation.chains.TRON.baseUrl).toBe("https://api.trongrid.io");
+    expect(payoutReconciliation.chains.TRON.confirmations).toBe(20);
+    expect(payoutReconciliation.chains.ETHEREUM.confirmations).toBe(12);
+    expect(payoutReconciliation.chains.BSC.confirmations).toBe(15);
+    expect(payoutReconciliation).toMatchObject({
+      batchSize: 10,
+      graceSeconds: 86_400,
+      baseBackoffSeconds: 60,
+      maxBackoffSeconds: 3_600,
+      requestTimeoutMilliseconds: 8_000,
+    });
+    expect(loadWorkerConfig(BASE_ENVIRONMENT).payoutReconciliation.intervalMilliseconds).toBe(
+      60_000,
+    );
+  });
+  it("lets an operator swap in a paid provider, a key and a pinned firm wallet", () => {
+    const config = loadApiConfig({
+      ...BASE_ENVIRONMENT,
+      PAYOUT_TRON_API_URL: "https://tron.paid.example/",
+      PAYOUT_TRON_API_KEY: "  trongrid-key  ",
+      PAYOUT_TRON_CONFIRMATIONS: "27",
+      PAYOUT_FIRM_WALLET_TRON: "TFirmWalletFixture",
+      PAYOUT_BSC_RPC_API_KEY: "",
+    });
+    expect(config.payoutReconciliation.chains.TRON).toEqual({
+      baseUrl: "https://tron.paid.example",
+      apiKey: "trongrid-key",
+      confirmations: 27,
+      firmWallet: "TFirmWalletFixture",
+    });
+    expect(config.payoutReconciliation.chains.BSC.apiKey).toBeNull();
+  });
+  it.each([
+    ["PAYOUT_BTC_CONFIRMATIONS", "0"],
+    ["PAYOUT_ETHEREUM_CONFIRMATIONS", "1001"],
+    ["PAYOUT_RECONCILIATION_BATCH_SIZE", "51"],
+    ["PAYOUT_RECONCILIATION_GRACE_SECONDS", "0"],
+    ["PAYOUT_CHAIN_REQUEST_TIMEOUT_MS", "30001"],
+    ["PAYOUT_TRON_API_URL", "not a url"],
+  ])("rejects an unsafe %s=%s", (field, value) => {
+    expect(() => loadApiConfig({ ...BASE_ENVIRONMENT, [field]: value })).toThrow(
+      `Invalid api configuration: ${field}`,
+    );
+  });
+  it("bounds the Worker interval", () => {
+    expect(() =>
+      loadWorkerConfig({ ...BASE_ENVIRONMENT, PAYOUT_RECONCILIATION_INTERVAL_MS: "1000" }),
+    ).toThrow("Invalid worker configuration: PAYOUT_RECONCILIATION_INTERVAL_MS");
+  });
+  it("L-02: schedules the Worker's privacy jobs and bounds the interval", () => {
+    expect(loadWorkerConfig(BASE_ENVIRONMENT).privacyJobs.intervalMilliseconds).toBe(60_000);
+    expect(
+      loadWorkerConfig({ ...BASE_ENVIRONMENT, PRIVACY_JOB_INTERVAL_MS: "120000" }).privacyJobs
+        .intervalMilliseconds,
+    ).toBe(120_000);
+    expect(() =>
+      loadWorkerConfig({ ...BASE_ENVIRONMENT, PRIVACY_JOB_INTERVAL_MS: "1000" }),
+    ).toThrow("Invalid worker configuration: PRIVACY_JOB_INTERVAL_MS");
+  });
+  it("requires HTTPS chain data sources outside local and test", () => {
+    expect(loadApiConfig(PRODUCTION_ENVIRONMENT).payoutReconciliation.chains.ETHEREUM.baseUrl).toBe(
+      "https://ethereum-rpc.publicnode.com",
+    );
+    expect(() =>
+      loadApiConfig({ ...PRODUCTION_ENVIRONMENT, PAYOUT_BSC_RPC_URL: "http://bsc.example.test" }),
+    ).toThrow("Invalid api configuration: PAYOUT_BSC_RPC_URL");
+    expect(
+      loadApiConfig({ ...BASE_ENVIRONMENT, PAYOUT_BSC_RPC_URL: "http://127.0.0.1:8545" })
+        .payoutReconciliation.chains.BSC.baseUrl,
+    ).toBe("http://127.0.0.1:8545");
+  });
+});
+
+describe("F-03 sanctions/PEP screening adapter (D-42)", () => {
+  it("defaults to the pass-through stub in local and test and to the manual attestation elsewhere", () => {
+    expect(loadApiConfig(BASE_ENVIRONMENT).compliance.sanctionsScreening.adapter).toBe("stub");
+    expect(
+      loadApiConfig({ ...BASE_ENVIRONMENT, APP_ENV: "local", NODE_ENV: "development" }).compliance
+        .sanctionsScreening.adapter,
+    ).toBe("stub");
+    expect(loadApiConfig(PRODUCTION_ENVIRONMENT).compliance.sanctionsScreening.adapter).toBe(
+      "manual",
+    );
+  });
+  it("accepts an explicit adapter and rejects an unknown one", () => {
+    expect(
+      loadApiConfig({ ...BASE_ENVIRONMENT, SANCTIONS_SCREENING_ADAPTER: "manual" }).compliance
+        .sanctionsScreening.adapter,
+    ).toBe("manual");
+    expect(
+      loadApiConfig({ ...PRODUCTION_ENVIRONMENT, SANCTIONS_SCREENING_ADAPTER: "stub" }).compliance
+        .sanctionsScreening.adapter,
+    ).toBe("stub");
+    expect(() =>
+      loadApiConfig({ ...BASE_ENVIRONMENT, SANCTIONS_SCREENING_ADAPTER: "vendor" }),
+    ).toThrow("Invalid api configuration: SANCTIONS_SCREENING_ADAPTER");
   });
 });

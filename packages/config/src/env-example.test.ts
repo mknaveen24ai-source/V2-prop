@@ -58,6 +58,8 @@ const SECRETS = [
   "AUTH_EMAIL_ENCRYPTION_KEY_BASE64",
   "KYC_DATA_ENCRYPTION_KEY_BASE64",
   "PAYOUT_DESTINATION_ENCRYPTION_KEY_BASE64",
+  "IDENTITY_LINKAGE_HMAC_KEY_BASE64",
+  "DSAR_EXPORT_ENCRYPTION_KEY_BASE64",
 ] as const;
 // docker-compose.prod.yml sets these for the services from its own topology.
 const COMPOSE_SET = {
@@ -66,6 +68,7 @@ const COMPOSE_SET = {
   API_INTERNAL_URL: "http://api:4000/api/v1",
   ENGINE_INTERNAL_URL: "http://engine:4100",
   KYC_PRIVATE_STORAGE_ROOT: "/var/lib/pipzora/kyc",
+  DSAR_EXPORT_STORAGE_ROOT: "/var/lib/pipzora/exports",
 } as const;
 // What an operator fills in: every REQUIRED value that the template leaves empty.
 const OPERATOR_VALUES: Readonly<Record<string, string>> = {
@@ -78,7 +81,8 @@ const OPERATOR_VALUES: Readonly<Record<string, string>> = {
   SUPPORT_APP_ORIGIN: "https://support.example.com",
   CORS_ALLOWED_ORIGINS:
     "https://app.example.com,https://admin.example.com,https://support.example.com",
-  DATABASE_URL: "postgresql://propventuras:fixture@db.example.com:5432/propventuras?sslmode=verify-full",
+  DATABASE_URL:
+    "postgresql://propventuras:fixture@db.example.com:5432/propventuras?sslmode=verify-full",
   REDIS_PASSWORD: "fixture",
   AUTH_EMAIL_FROM: "security@example.com",
   RESEND_API_KEY: "re_fixture",

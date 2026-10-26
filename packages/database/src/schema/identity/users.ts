@@ -1,7 +1,8 @@
 import { sql } from "drizzle-orm";
 import { bigint, check, pgTable, text, timestamp, uuid } from "drizzle-orm/pg-core";
 
-export const USER_STATUSES = ["ACTIVE", "SUSPENDED", "DEACTIVATED"] as const;
+/** ERASED (migration 0056): a pseudonymised account after an approved erasure; never restored. */
+export const USER_STATUSES = ["ACTIVE", "SUSPENDED", "DEACTIVATED", "ERASED"] as const;
 
 export type UserStatus = (typeof USER_STATUSES)[number];
 
@@ -24,7 +25,10 @@ export const users = pgTable(
       .notNull(),
   },
   (table) => [
-    check("users_status_check", sql`${table.status} IN ('ACTIVE', 'SUSPENDED', 'DEACTIVATED')`),
+    check(
+      "users_status_check",
+      sql`${table.status} IN ('ACTIVE', 'SUSPENDED', 'DEACTIVATED', 'ERASED')`,
+    ),
   ],
 );
 

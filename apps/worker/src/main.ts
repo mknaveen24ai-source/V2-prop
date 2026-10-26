@@ -21,6 +21,12 @@ import { CompetitionWorker } from "./competition-worker.js";
 import { FundedInactivityWorker } from "./funded-inactivity.js";
 import { AuthEmailWorker } from "./auth-email-worker.js";
 import { PaymentReconciliationWorker } from "./payment-reconciliation-worker.js";
+import {
+  FRAUD_IDENTITY_SCAN_TIMEOUT_MILLISECONDS,
+  FraudDetectionWorker,
+} from "./fraud-detection-worker.js";
+import { PayoutReconciliationWorker } from "./payout-reconciliation-worker.js";
+import { PrivacyWorker } from "./privacy-worker.js";
 import { ChallengeCompletionWorker } from "./challenge-completion-worker.js";
 import { HttpChallengeCompletionApiClient } from "./challenge-completion-api.client.js";
 import {
@@ -82,6 +88,29 @@ const paymentReconciliation = new PaymentReconciliationWorker(
   config.paymentReconciliation.intervalMilliseconds,
 );
 paymentReconciliation.start();
+// F-01/F-02: identity linkage (through the API, which holds the decryption keys) and trade
+// correlation; flags hold payouts through the release gate, nothing here moves money.
+const fraudDetection = new FraudDetectionWorker(
+  database,
+  config.internal.apiBaseUrl,
+  config.internal.authSecret,
+  Math.max(config.internal.requestTimeoutMilliseconds, FRAUD_IDENTITY_SCAN_TIMEOUT_MILLISECONDS),
+);
+fraudDetection.start();
+const payoutReconciliation = new PayoutReconciliationWorker(
+  config.internal.apiBaseUrl,
+  config.internal.authSecret,
+  config.internal.requestTimeoutMilliseconds,
+  config.payoutReconciliation.intervalMilliseconds,
+);
+payoutReconciliation.start();
+const privacyJobs = new PrivacyWorker(
+  config.internal.apiBaseUrl,
+  config.internal.authSecret,
+  config.internal.requestTimeoutMilliseconds,
+  config.privacyJobs.intervalMilliseconds,
+);
+privacyJobs.start();
 const challengeCompletion = new ChallengeCompletionWorker(
   database,
   new HttpChallengeCompletionApiClient(
@@ -124,6 +153,9 @@ function shutdown(): void {
       { name: "competitions", stop: () => competitions.stop() },
       { name: "auth-email", stop: () => authEmail.stop() },
       { name: "payment-reconciliation", stop: () => paymentReconciliation.stop() },
+      { name: "fraud-detection", stop: () => fraudDetection.stop() },
+      { name: "payout-reconciliation", stop: () => payoutReconciliation.stop() },
+      { name: "privacy-jobs", stop: () => privacyJobs.stop() },
       { name: "challenge-completion", stop: () => challengeCompletion.stop() },
       { name: "friday-sessions", stop: () => fridaySessions.stop() },
       { name: "operational-reporter", stop: () => operationalReporter.stop() },

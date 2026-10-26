@@ -21,6 +21,9 @@ import { AdminSystemHealthModule } from "./modules/admin-system-health/admin-sys
 import { AccountOperationsModule } from "./modules/account-operations/account-operations.module.js";
 import { RiskHoldsModule } from "./modules/risk-holds/risk-holds.module.js";
 import { HealthModule } from "./modules/health/health.module.js";
+import { PoliciesModule } from "./modules/policies/policies.module.js";
+import { FraudModule } from "./modules/fraud/fraud.module.js";
+import { PrivacyModule } from "./modules/privacy/privacy.module.js";
 
 @Module({
   imports: [
@@ -43,6 +46,9 @@ import { HealthModule } from "./modules/health/health.module.js";
     AccountOperationsModule,
     RiskHoldsModule,
     HealthModule,
+    PoliciesModule,
+    FraudModule,
+    PrivacyModule,
   ],
   providers: [{ provide: APP_FILTER, useClass: ApiErrorFilter }],
 })

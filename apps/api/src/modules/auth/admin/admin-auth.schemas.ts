@@ -20,6 +20,8 @@ export const ADMIN_REAUTH_SCOPES = [
   "NEWS_CALENDAR_PUBLISH",
   "COUPON_FREE_GRANT",
   "COUPON_FUNDED_UNLOCK",
+  // L-02: executing an approved data-subject erasure is irreversible.
+  "PRIVACY_ERASURE",
 ] as const;
 
 const email = z.string().trim().email().max(320);

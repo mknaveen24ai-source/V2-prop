@@ -20,8 +20,11 @@ import { PaymentDetailRoute } from "../routes/payment-detail-route";
 import { SecurityRoute } from "../routes/security-route";
 import { InventoryRoute } from "../routes/inventory-route";
 import { KycQueueRoute, KycDetailRoute } from "../routes/kyc-route";
+import { PoliciesRoute } from "../routes/policies-route";
 import { FundedRoute } from "../routes/funded-route";
 import { PayoutsRoute } from "../routes/payouts-route";
+import { RiskFlagsRoute } from "../routes/risk-flags-route";
+import { PrivacyRoute } from "../routes/privacy-route";
 import { BundlesRoute } from "../routes/bundles-route";
 import { WeeklyTierAnalyticsRoute } from "../routes/weekly-tier-analytics-route";
 import { AuditRoute } from "../routes/audit-route";
@@ -98,8 +101,11 @@ export function App() {
         <Route path="/challenge-reviews/:attemptId" element={<ChallengeReviewDetailRoute />} />
         <Route path="/kyc" element={<KycQueueRoute />} />
         <Route path="/kyc/:caseId" element={<KycDetailRoute />} />
+        <Route path="/policies" element={<PoliciesRoute />} />
         <Route path="/funded" element={<FundedRoute />} />
         <Route path="/payouts" element={<PayoutsRoute />} />
+        <Route path="/risk-flags" element={<RiskFlagsRoute />} />
+        <Route path="/privacy" element={<PrivacyRoute />} />
         <Route path="/bundles" element={<BundlesRoute />} />
         <Route path="/analytics/weekly-tiers" element={<WeeklyTierAnalyticsRoute />} />
         <Route path="/analytics/metrics/:metricId" element={<AnalyticsMetricRoute />} />

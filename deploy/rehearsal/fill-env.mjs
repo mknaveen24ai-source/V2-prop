@@ -50,6 +50,8 @@ const rehearsal = {
   PLISIO_FAILURE_URL: `${origin(hosts.trader)}/checkout/failure`,
   KYC_DATA_ENCRYPTION_KEY_BASE64: key(),
   PAYOUT_DESTINATION_ENCRYPTION_KEY_BASE64: key(),
+  IDENTITY_LINKAGE_HMAC_KEY_BASE64: key(),
+  DSAR_EXPORT_ENCRYPTION_KEY_BASE64: key(),
   ENGINE_INSTANCE_ID: "engine-rehearsal",
   BROKER_TIME_ZONE: "UTC",
   // Staging allows the deterministic mock feed; the rehearsal makes no outbound calls.

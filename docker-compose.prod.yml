@@ -88,12 +88,16 @@ services:
       # O-01: Prometheus listener; internal network only, never published or proxied.
       API_METRICS_PORT: "4001"
       KYC_PRIVATE_STORAGE_ROOT: /var/lib/pipzora/kyc
+      # L-02: encrypted personal-data exports (temporary, 7 days).
+      DSAR_EXPORT_STORAGE_ROOT: /var/lib/pipzora/exports
       # The edge (Caddy) is the only proxy in front of the API (it ignores client-sent
       # X-Forwarded-For). Add one per proxy placed in front of Caddy, e.g. 2 behind Cloudflare.
       TRUSTED_PROXY_HOPS: ${TRUSTED_PROXY_HOPS:?set TRUSTED_PROXY_HOPS in .env (1 behind Caddy alone)}
     volumes:
       # Encrypted KYC documents. The `backup` service archives this volume (D-01).
       - kyc-data:/var/lib/pipzora/kyc
+      # Encrypted DSAR export files; temporary (expire after 7 days), so not part of the backup.
+      - privacy-exports:/var/lib/pipzora/exports
     networks:
       - internal
     depends_on:
@@ -464,6 +468,7 @@ services:
 
 volumes:
   kyc-data:
+  privacy-exports:
   backup-data:
   caddy-data:
   caddy-config:

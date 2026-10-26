@@ -361,7 +361,22 @@ const apiEnvironmentSchema = infrastructureEnvironmentSchema
       .default(LOCAL_ONLY_SECRETS.PAYOUT_DESTINATION_ENCRYPTION_KEY_BASE64),
     PAYOUT_DESTINATION_ENCRYPTION_KEY_ID: dataKeyIdSchema.default("k1"),
     PAYOUT_DESTINATION_PREVIOUS_KEYS: z.string().optional(),
+    /** F-01 (D-37): HMAC key of the identity-linkage blind indexes; rotating it rebuilds them. */
+    IDENTITY_LINKAGE_HMAC_KEY_BASE64: z
+      .string()
+      .default(LOCAL_ONLY_SECRETS.IDENTITY_LINKAGE_HMAC_KEY_BASE64),
     KYC_PRIVATE_STORAGE_ROOT: z.string().trim().min(1).optional(),
+    /** L-02 (D-46): AES-256-GCM key of the DSAR export ZIPs at rest; never the KYC or payout key. */
+    DSAR_EXPORT_ENCRYPTION_KEY_BASE64: z
+      .string()
+      .default(LOCAL_ONLY_SECRETS.DSAR_EXPORT_ENCRYPTION_KEY_BASE64),
+    DSAR_EXPORT_ENCRYPTION_KEY_ID: dataKeyIdSchema.default("k1"),
+    DSAR_EXPORT_PREVIOUS_KEYS: z.string().optional(),
+    DSAR_EXPORT_STORAGE_ROOT: z.string().trim().min(1).optional(),
+    // F-03 (D-42): how payout release checks sanctions/PEP screening. Unset = `manual` (the founder's
+    // recorded attestation) everywhere except local/test, where it is the pass-through `stub`.
+    SANCTIONS_SCREENING_ADAPTER: z.enum(["manual", "stub"]).optional(),
+    ...payoutChainEnvironment,
   })
   .superRefine((value, context) => {
     const traderKey = decodeCanonicalBase64(value.TRADER_JWT_SECRET);
@@ -704,6 +719,58 @@ const apiEnvironmentSchema = infrastructureEnvironmentSchema
         message: "KYC and payout-destination keys must be distinct",
       });
     }
+    checkDataKeyring(
+      context,
+      value.APP_ENV,
+      "DSAR_EXPORT_ENCRYPTION_KEY_BASE64",
+      {
+        id: value.DSAR_EXPORT_ENCRYPTION_KEY_ID,
+        keyBase64: value.DSAR_EXPORT_ENCRYPTION_KEY_BASE64,
+      },
+      "DSAR_EXPORT_PREVIOUS_KEYS",
+      value.DSAR_EXPORT_PREVIOUS_KEYS,
+    );
+    if (
+      value.DSAR_EXPORT_ENCRYPTION_KEY_BASE64 === value.KYC_DATA_ENCRYPTION_KEY_BASE64 ||
+      value.DSAR_EXPORT_ENCRYPTION_KEY_BASE64 === value.PAYOUT_DESTINATION_ENCRYPTION_KEY_BASE64
+    ) {
+      context.addIssue({
+        code: "custom",
+        path: ["DSAR_EXPORT_ENCRYPTION_KEY_BASE64"],
+        message: "The DSAR export key must be distinct from the KYC and payout-destination keys",
+      });
+    }
+    const identityLinkageKey = decodeCanonicalBase64(value.IDENTITY_LINKAGE_HMAC_KEY_BASE64);
+    if (
+      identityLinkageKey === null ||
+      identityLinkageKey.length !== 32 ||
+      isObviousWeakKey(value.IDENTITY_LINKAGE_HMAC_KEY_BASE64, identityLinkageKey)
+    ) {
+      context.addIssue({
+        code: "custom",
+        path: ["IDENTITY_LINKAGE_HMAC_KEY_BASE64"],
+        message: "Identity-linkage HMAC key must be canonical base64 with exactly 32 strong bytes",
+      });
+    } else if (
+      value.IDENTITY_LINKAGE_HMAC_KEY_BASE64 === value.KYC_DATA_ENCRYPTION_KEY_BASE64 ||
+      value.IDENTITY_LINKAGE_HMAC_KEY_BASE64 === value.PAYOUT_DESTINATION_ENCRYPTION_KEY_BASE64 ||
+      value.IDENTITY_LINKAGE_HMAC_KEY_BASE64 === value.DSAR_EXPORT_ENCRYPTION_KEY_BASE64
+    ) {
+      context.addIssue({
+        code: "custom",
+        path: ["IDENTITY_LINKAGE_HMAC_KEY_BASE64"],
+        message: "The identity-linkage HMAC key must not reuse an encryption key",
+      });
+    } else if (
+      !allowsLocalSecrets(value.APP_ENV) &&
+      value.IDENTITY_LINKAGE_HMAC_KEY_BASE64 === LOCAL_ONLY_SECRETS.IDENTITY_LINKAGE_HMAC_KEY_BASE64
+    ) {
+      context.addIssue({
+        code: "custom",
+        path: ["IDENTITY_LINKAGE_HMAC_KEY_BASE64"],
+        message: "Identity-linkage HMAC key must be explicitly configured outside local and test",
+      });
+    }
     if (
       !allowsLocalSecrets(value.APP_ENV) &&
       (value.KYC_PRIVATE_STORAGE_ROOT === undefined ||
@@ -715,7 +782,28 @@ const apiEnvironmentSchema = infrastructureEnvironmentSchema
         message: "KYC private storage needs an explicit absolute path outside local and test",
       });
     }
+    if (
+      !allowsLocalSecrets(value.APP_ENV) &&
+      (value.DSAR_EXPORT_STORAGE_ROOT === undefined ||
+        !path.isAbsolute(value.DSAR_EXPORT_STORAGE_ROOT))
+    ) {
+      context.addIssue({
+        code: "custom",
+        path: ["DSAR_EXPORT_STORAGE_ROOT"],
+        message: "DSAR export storage needs an explicit absolute path outside local and test",
+      });
+    }
     requireSecureErrorTracking(context, value);
+    if (!allowsLocalSecrets(value.APP_ENV)) {
+      for (const field of PAYOUT_CHAIN_URL_FIELDS) {
+        if (!value[field].startsWith("https://"))
+          context.addIssue({
+            code: "custom",
+            path: [field],
+            message: "Staging and production chain data sources must use HTTPS",
+          });
+      }
+    }
     if ((value.PORT ?? value.API_PORT) === value.API_METRICS_PORT) {
       context.addIssue({
         code: "custom",
@@ -941,6 +1029,13 @@ const workerEnvironmentSchema = infrastructureEnvironmentSchema
       .min(5_000)
       .max(3_600_000)
       .default(60_000),
+    // P-02: how often the Worker asks the API to check paid payouts against the chain.
+    PAYOUT_RECONCILIATION_INTERVAL_MS: positiveMilliseconds
+      .min(5_000)
+      .max(3_600_000)
+      .default(60_000),
+    // L-02: how often the Worker asks the API to build DSAR exports, run approved work and purge.
+    PRIVACY_JOB_INTERVAL_MS: positiveMilliseconds.min(5_000).max(3_600_000).default(60_000),
   })
   .superRefine((value, context) => {
     const internalServiceKey = decodeCanonicalBase64(value.INTERNAL_SERVICE_AUTH_SECRET);
@@ -1051,7 +1146,13 @@ export interface ApiConfig extends RuntimeConfig, InfrastructureConfig {
   readonly dataProtection: Readonly<{
     kyc: Readonly<{ keyring: DataKeyring; storageRoot: string }>;
     payoutDestination: Readonly<{ keyring: DataKeyring }>;
+    /** L-02 (D-46): DSAR export ZIPs are encrypted at rest with this keyring under this root. */
+    dsarExport: Readonly<{ keyring: DataKeyring; storageRoot: string }>;
+    /** F-01: HMAC key for the identity-linkage blind indexes (never an encryption key). */
+    identityLinkage: Readonly<{ hmacKeyBase64: string }>;
   }>;
+  /** F-03 (D-42): sanctions/PEP screening mode for payout release; the stub fails closed in production. */
+  readonly compliance: Readonly<{ sanctionsScreening: Readonly<{ adapter: "manual" | "stub" }> }>;
   readonly authEmail: Readonly<{
     provider: "disabled" | "resend";
     from: string | null;
@@ -1209,6 +1310,8 @@ export interface WorkerConfig extends RuntimeConfig, InfrastructureConfig {
     requestTimeoutMilliseconds: number;
   }>;
   readonly paymentReconciliation: Readonly<{ intervalMilliseconds: number }>;
+  readonly payoutReconciliation: Readonly<{ intervalMilliseconds: number }>;
+  readonly privacyJobs: Readonly<{ intervalMilliseconds: number }>;
 }
 
 function infrastructureConfig(
@@ -1300,6 +1403,22 @@ export function loadApiConfig(environment?: RawEnvironment): ApiConfig {
           parsed.PAYOUT_DESTINATION_PREVIOUS_KEYS,
         ),
       }),
+      dsarExport: Object.freeze({
+        keyring: dataKeyring(
+          {
+            id: parsed.DSAR_EXPORT_ENCRYPTION_KEY_ID,
+            keyBase64: parsed.DSAR_EXPORT_ENCRYPTION_KEY_BASE64,
+          },
+          parsed.DSAR_EXPORT_PREVIOUS_KEYS,
+        ),
+        // Local/test keep a throwaway fallback for unset or relative roots.
+        storageRoot:
+          parsed.DSAR_EXPORT_STORAGE_ROOT !== undefined &&
+          path.isAbsolute(parsed.DSAR_EXPORT_STORAGE_ROOT)
+            ? parsed.DSAR_EXPORT_STORAGE_ROOT
+            : "/tmp/prop-venturas-dsar-exports",
+      }),
+      identityLinkage: Object.freeze({ hmacKeyBase64: parsed.IDENTITY_LINKAGE_HMAC_KEY_BASE64 }),
     }),
     authEmail: Object.freeze({
       provider: parsed.AUTH_EMAIL_PROVIDER,
@@ -1530,5 +1649,9 @@ export function loadWorkerConfig(environment?: RawEnvironment): WorkerConfig {
     paymentReconciliation: Object.freeze({
       intervalMilliseconds: parsed.PAYMENT_RECONCILIATION_INTERVAL_MS,
     }),
+    payoutReconciliation: Object.freeze({
+      intervalMilliseconds: parsed.PAYOUT_RECONCILIATION_INTERVAL_MS,
+    }),
+    privacyJobs: Object.freeze({ intervalMilliseconds: parsed.PRIVACY_JOB_INTERVAL_MS }),
   });
 }

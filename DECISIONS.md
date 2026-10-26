@@ -294,3 +294,116 @@ Answer (2026-10-25): "Approve, swap in Phase 08 (Recommended)".
 - a) Standard defaults: acknowledge within 3 business days, first assessment within 10, coordinated disclosure after 90 days or when a fix ships, good-faith safe harbour pending legal review (default) · b) Faster targets · c) Leave for the lawyer
 
 Answer (2026-10-25): "Standard defaults (Recommended)". Contact address not given yet: stays a placeholder.
+
+## D-37 F-01 linkage signals (follow-up to D-18)
+
+- KYC identity (normalised name + DOB) · payout wallet · device id + IP/ASN · normalised email + phone
+
+Answer (2026-10-25): "KYC identity, Payout wallet, Device id + IP/ASN, Email + phone".
+
+## D-38 F-01 linked logins under the $2M cap
+
+- a) Flag + review: risk flag with evidence, shown on payout approval; auto-hold only above $2M linked funded capital or on hedging/copy trading (default) · b) Hold every linked payout · c) Log only
+
+Answer (2026-10-25): "Flag + review (Recommended)".
+
+## D-39 F-02 hedging / copy-trading thresholds (follow-up to D-07)
+
+- a) Standard: hedging 60 s, size ±20%, 3+ pairs in 30 days; copy 10 s, ±20%, 5+ matches (default) · b) Strict: 5-minute window, size ±35%, 2+ pairs · c) Loose: 10 s window, size ±10%, 5+ pairs
+
+Answer (2026-10-25): "Strict".
+
+## D-40 Copy-trading wording in the evaluation rules (follow-up to D-07)
+
+- a) Clarify docs: copying an outside signal/EA allowed; mirroring or opposing another Prop Venturas trader's account banned and held for review (default) · b) Keep docs as is
+
+Answer (2026-10-25): "Clarify docs (Recommended)".
+
+## D-41 F-03 starting restricted-country list (follow-up to D-08)
+
+- a) Core: US, CU, IR, KP, SY, MM, RU, BY; occupied Ukrainian regions flagged for KYC review (default) · b) Minimal: US, CU, IR, KP, MM · c) Broad: core plus AF, IQ, LY, SO, SD, SS, YE, VE, LB, ZW
+
+Answer (2026-10-25): "Core list (Recommended)". Counsel confirms the list (LEGAL_REVIEW.md).
+
+## D-42 F-03 sanctions/PEP enforcement (follow-up to D-17)
+
+- a) Recorded attestation at KYC approval; payout approval blocked until it exists; vendor pluggable later (default) · b) Fail-closed stub until a vendor is wired
+
+Answer (2026-10-25): "Recorded attestation (Recommended)".
+
+## D-43 F-03 IP-country source
+
+- a) None for now: KYC + declared country enforced, IP lookup interface built and off (default) · b) Cloudflare CF-IPCountry header · c) Free DB-IP Lite database (new dependency)
+
+Answer (2026-10-25): "None for now (Recommended)".
+
+## D-44 P-02 chain mismatch on a PAID payout
+
+- a) Separate reconciliation status on the transfer; payout stays PAID for tier/cycle counting; Admin shows RECONCILIATION_MISMATCH, alert, risk flag, hold on the account's next payout (default) · b) Payout status PAID → RECONCILIATION_MISMATCH (changes tier/cycle math)
+
+Answer (2026-10-25): "Separate recon status (Recommended)".
+
+## D-45 P-02 chain data source
+
+- a) Free public APIs (mempool.space, TronGrid, public Ethereum/BSC JSON-RPC), URLs and optional keys in .env (default) · b) Paid explorer keys · c) Interface only
+
+Answer (2026-10-25): "Free public APIs (Recommended)".
+
+## D-46 L-02 DSAR export delivery
+
+- a) ZIP encrypted at rest (AES-256), single logged-in download link expiring in 7 days, no new dependency (default) · b) Password-protected AES ZIP (new library)
+
+Answer (2026-10-25): "Encrypted at rest (Recommended)".
+
+## D-47 Phase 06 commit authorization
+
+Answer (2026-10-25): "Commit + push" (one commit per finding after its tests pass, push at the end so `main` is 0 ahead / 0 behind).
+
+## D-48 P-02 amount a paid payout must show on chain
+
+- a) Exact trader net: USDT sent = trader net exactly (1 USDT = 1 USD), firm pays the network fee; BTC: admin records the BTC quantity and the BTC/USD rate used, the chain must match that quantity (default) · b) Net minus network fee · c) Keep admin-typed amount
+
+Answer (2026-10-25): "Exact trader net (Recommended)".
+
+## D-49 L-03 documents accepted at checkout
+
+- a) One required checkbox: Terms + Refund Policy + Risk Disclosure, recording the current published version of each (Refund recorded once published) (default) · b) Terms + Refund only · c) No checkout consent yet
+
+Answer (2026-10-25): "Terms + Refund + Risk (Recommended)".
+
+## D-50 F-02 thresholds after the 1M-trade measurement (revises D-39)
+
+- On 1,000,000 random, unrelated trades, Strict raised 13,018 chance flags (each holding two traders' payouts); Strict with 3+ pairs 137; Standard 0–1.
+- a) Standard: hedging 60 s, size ±20%, 3+ pairs in 30 days; copy 10 s, ±20%, 5+ matches (default) · b) Strict with 3+ pairs · c) Strict, hold only on high score or identity-linked pairs · d) Keep Strict
+
+Answer (2026-10-26): "Standard (Recommended)".
+
+## D-51 F-03 KYC approvals that predate the screening attestation
+
+- a) Keep their payouts blocked until an admin records a real screening (no backfill) (default) · b) Backfill an attestation
+
+Answer (2026-10-26): "Yes, keep blocked (Recommended)".
+
+## D-52 L-01 published policy versions on the marketing site
+
+- a) A synced published version replaces the website's built-in draft notice on /terms, /privacy, /risk-disclosure (default) · b) Keep both until counsel decides
+
+Answer (2026-10-26): "Yes, replace it (Recommended)".
+
+## D-53 P-02 USDT amount on 6-decimal chains (follows REVIEW L-10)
+
+- a) Round the USDT net UP to the token's decimals (TRC20/ERC20 6; BEP20 18 needs no rounding); the firm pays at most 0.000001 USDT extra (default) · b) Round down · c) Round half-up
+
+Answer (2026-10-26): "Round up for trader (Recommended)".
+
+## D-54 L-02 erasure while a risk flag is open (follows REVIEW L-12)
+
+- a) Refuse erasure until every OPEN risk flag naming the trader is cleared or confirmed (default) · b) Allow
+
+Answer (2026-10-26): "Refuse until resolved (Recommended)".
+
+## D-55 L-02 erasure while a funded account holds unpaid profit
+
+- a) Refuse erasure until the trader takes the payout or the account is closed (default) · b) Allow after admin approval with a warning (previous behaviour)
+
+Answer (2026-10-26): "Refuse until settled (Recommended)".

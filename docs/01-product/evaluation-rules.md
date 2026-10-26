@@ -1,6 +1,6 @@
 # Evaluation rules
 
-**Status:** current development policy under P0-BR-002 and BR003: `PROP_VENTURAS_ONE_STEP`, model 25, rule version 3, one phase. The platform is unlaunched. Migration 0034 applies the 35% consistency policy to existing One-Step development accounts, including retired-model accounts. BR003 changes duration prospectively; historical version 2 retains 30 days. No historical 40%/50% policy branch is maintained.
+**Status:** current development policy under P0-BR-002 and BR003: `PROP_VENTURAS_ONE_STEP`, model 25, rule version 3, one phase. The platform is unlaunched. `ONE_STEP` is the only challenge type and `PROP_VENTURAS_ONE_STEP` ("Prop Venturas One-Step") the only model; the database enforces `ONE_STEP` from migration 0058. Migration 0034 applies the 35% consistency policy to existing One-Step development accounts. BR003 changes duration prospectively; historical version 2 retains 30 days. No historical 40%/50% policy branch is maintained.
 
 ## Current rule values
 
@@ -45,7 +45,7 @@ Settlement and final pending-order cancellation enqueue triggers. The Worker cal
 
 NEWS-RULES-001 applies to existing and future development evaluation accounts: high-impact news trading, including speeches, is allowed. Opening, closing, pending execution and holding through news create no news warning, strike, failure, forced closure or qualification disqualification. Other risk, billing, session, quote, margin and account checks remain enforced. Historical purchased news terms and disciplinary evidence remain immutable; they are not current evaluation restrictions. See [risk management](../05-trading-engine/risk-management.md).
 
-One-Step development accounts use inclusive 35% consistency regardless of their previous version/model. Existing multi-phase storage is outside P0-BR-002. Legacy scalping helpers do not create a new scalping cap for the current model. Evaluation `eaBotsAllowed: true` is separate from the Universal [funded snapshot](funded-rules.md), which captures `eaBotsAllowed: false`.
+One-Step development accounts use inclusive 35% consistency regardless of their previous rule version. The generic phase storage stays in the schema, but only the one-phase `ONE_STEP` type exists. Legacy scalping helpers do not create a new scalping cap for the current model. Evaluation `eaBotsAllowed: true` is separate from the Universal [funded snapshot](funded-rules.md), which captures `eaBotsAllowed: false`.
 
 ## Sources and validation
 

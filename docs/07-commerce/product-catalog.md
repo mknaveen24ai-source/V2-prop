@@ -1,6 +1,6 @@
 # Product catalog and inventory
 
-**Status:** current sales offer only PROP_VENTURAS_ONE_STEP with five WEEKLY tiers. Availability and prices are enforced by the server.
+**Status:** current sales offer only PROP_VENTURAS_ONE_STEP ("Prop Venturas One-Step") with five WEEKLY tiers. It is the only model and `ONE_STEP` the only challenge type; migration 0058 enforces this in the database. Availability and prices are enforced by the server.
 
 | Account size USD | Weekly price USD |
 | ---------------- | ---------------- |

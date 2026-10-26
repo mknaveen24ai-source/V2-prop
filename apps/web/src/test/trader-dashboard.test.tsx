@@ -333,23 +333,6 @@ describe("authenticated trader dashboard", () => {
     );
   });
 
-  it.each([
-    ["TWO_STEP", "Two-step"],
-    ["THREE_STEP", "Three-step"],
-  ])("preserves purchased historical %s account display", async (model, label) => {
-    // Historical read fixtures do not make retired products available for sale.
-    const historical = challengeSummary(CHALLENGE_A, "HISTORICAL-1042", { model });
-    installFetch({
-      "/api/v1/challenges": success([historical]),
-      [`/api/v1/challenges/${CHALLENGE_A}`]: success(challengeDetail(historical)),
-    });
-    renderDashboard();
-
-    expect(await screen.findByRole("heading", { name: `${label} challenge` })).toBeVisible();
-    expect(screen.getByText("112,000.00")).toBeVisible();
-    expect(screen.getAllByText("HISTORICAL-1042").length).toBeGreaterThan(0);
-  });
-
   it("shows an intentional challenge loading state after identity resolves", async () => {
     installFetch({ "/api/v1/challenges": pendingResponse() });
     renderDashboard();

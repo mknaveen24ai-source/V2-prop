@@ -212,7 +212,7 @@ describe("PostgreSQL database foundation", () => {
       [],
     );
 
-    expect(appliedMigrations.rows[0]?.count).toBe("58");
+    expect(appliedMigrations.rows[0]?.count).toBe("59");
 
     const index = await testDatabase.client.query<{ indexdef: string }>(
       `SELECT indexdef
@@ -272,19 +272,19 @@ describe("PostgreSQL database foundation", () => {
     await testDatabase.client.query(
       `INSERT INTO display_id_counters (namespace, next_value, updated_at)
        VALUES ($1, $2, CURRENT_TIMESTAMP)`,
-      ["CHALLENGE_2S", "100"],
+      ["TEST_CONCURRENT_ALLOCATION", "100"],
     );
 
     const allocations = await Promise.all(
       Array.from({ length: 8 }, () =>
         withTransaction(testDatabase.client.pool, (transaction) =>
-          allocateDisplayNumber(transaction, "CHALLENGE_2S"),
+          allocateDisplayNumber(transaction, "TEST_CONCURRENT_ALLOCATION"),
         ),
       ),
     );
     const counter = await testDatabase.client.query<{ next_value: string }>(
       "SELECT next_value FROM display_id_counters WHERE namespace = $1",
-      ["CHALLENGE_2S"],
+      ["TEST_CONCURRENT_ALLOCATION"],
     );
 
     expect([...allocations].sort((left, right) => Number(left - right))).toEqual([

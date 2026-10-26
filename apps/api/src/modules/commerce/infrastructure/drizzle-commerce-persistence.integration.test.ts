@@ -117,8 +117,7 @@ describe("Day 17 Commerce persistence against PostgreSQL", () => {
     );
     await testDatabase.client.query(
       `INSERT INTO display_id_counters (namespace, next_value, updated_at)
-       VALUES ('CHALLENGE_1S', 1701, $1), ('CHALLENGE_2S', 1701, $1),
-              ('CHALLENGE_3S', 1701, $1) ON CONFLICT (namespace) DO NOTHING`,
+       VALUES ('CHALLENGE_1S', 1701, $1) ON CONFLICT (namespace) DO NOTHING`,
       [NOW],
     );
   });

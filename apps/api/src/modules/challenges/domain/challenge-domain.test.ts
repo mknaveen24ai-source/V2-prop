@@ -12,31 +12,23 @@ import {
 } from "./challenge-domain.js";
 
 describe("Challenge domain", () => {
-  it("keeps the canonical target configuration for every product type", () => {
+  it("keeps the canonical target configuration for the One-Step type", () => {
     expect(phaseTargets("ONE_STEP")).toEqual(["15"]);
-    expect(phaseTargets("TWO_STEP")).toEqual(["7.5", "7.5"]);
-    expect(phaseTargets("THREE_STEP")).toEqual(["6", "6", "6"]);
   });
 
-  it("formats one-, two-, and three-step public IDs from one numeric lineage", () => {
+  it("formats One-Step public IDs from one numeric lineage", () => {
     expect(formatPublicAccountId("ONE_STEP", 1, 421n)).toBe("1S000421");
-    expect(formatPublicAccountId("TWO_STEP", 1, 421n)).toBe("2S1P000421");
-    expect(formatPublicAccountId("TWO_STEP", 2, 421n)).toBe("2S2P000421");
-    expect(formatPublicAccountId("THREE_STEP", 1, 421n)).toBe("3S1P000421");
-    expect(formatPublicAccountId("THREE_STEP", 2, 421n)).toBe("3S2P000421");
-    expect(formatPublicAccountId("THREE_STEP", 3, 421n)).toBe("3S3P000421");
+    expect(() => formatPublicAccountId("ONE_STEP", 2, 421n)).toThrow(/Phase 2 is invalid/);
   });
 
-  it("uses the canonical type-separated display-number namespaces", () => {
+  it("uses the canonical display-number namespace", () => {
     expect(displayNumberNamespace("ONE_STEP")).toBe("CHALLENGE_1S");
-    expect(displayNumberNamespace("TWO_STEP")).toBe("CHALLENGE_2S");
-    expect(displayNumberNamespace("THREE_STEP")).toBe("CHALLENGE_3S");
   });
 
   it("uses reset suffix N-1 without renaming previous attempts", () => {
-    expect(formatPublicAccountId("TWO_STEP", 2, 421n, 1)).toBe("2S2P000421");
-    expect(formatPublicAccountId("TWO_STEP", 2, 421n, 2)).toBe("2S2P000421-R1");
-    expect(formatPublicAccountId("TWO_STEP", 2, 421n, 3)).toBe("2S2P000421-R2");
+    expect(formatPublicAccountId("ONE_STEP", 1, 421n, 1)).toBe("1S000421");
+    expect(formatPublicAccountId("ONE_STEP", 1, 421n, 2)).toBe("1S000421-R1");
+    expect(formatPublicAccountId("ONE_STEP", 1, 421n, 3)).toBe("1S000421-R2");
   });
 
   it("adds exactly 30 days to the authoritative activation instant", () => {

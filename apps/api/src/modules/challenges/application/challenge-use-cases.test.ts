@@ -9,7 +9,7 @@ import type {
 } from "@propfirm/contracts/ids";
 import type { Clock } from "@propfirm/shared/time";
 import { describe, expect, it, vi } from "vitest";
-import { challengeError, phaseCount } from "../domain/index.js";
+import { challengeError } from "../domain/index.js";
 import {
   ApplyAuthorizedChallengeResetUseCase,
   CreateChallengeUseCase,
@@ -134,15 +134,13 @@ class InMemoryPersistence implements ChallengeLifecyclePersistencePort {
     });
     await previous;
     try {
-      return await this.submitReviewSerialized(input);
+      return this.submitReviewSerialized(input);
     } finally {
       release?.();
     }
   }
 
-  private async submitReviewSerialized(
-    input: SubmitReviewPersistenceInput,
-  ): Promise<ChallengeReviewResult> {
+  private submitReviewSerialized(input: SubmitReviewPersistenceInput): ChallengeReviewResult {
     const existing = this.fingerprints.get(input.idempotencyKey);
     if (existing !== undefined) {
       if (existing.fingerprint !== input.requestFingerprint) {
@@ -179,7 +177,7 @@ class InMemoryPersistence implements ChallengeLifecyclePersistencePort {
         tradingAccountStatus: "LOCKED",
       };
       this.events.push("ChallengePhaseRejected");
-    } else if (current.phaseNumber === phaseCount(current.challengeType)) {
+    } else {
       this.lifecycle = {
         ...current,
         challengeStatus: "PASSED",
@@ -188,27 +186,6 @@ class InMemoryPersistence implements ChallengeLifecyclePersistencePort {
         tradingAccountStatus: "LOCKED",
       };
       this.events.push("ChallengePhaseApproved");
-    } else {
-      const next = input.nextPhasePlan(current);
-      const nextResult: ChallengeLifecycleResult = {
-        ...current,
-        phaseId: next.phaseId,
-        attemptId: next.attemptId,
-        tradingAccountId: next.tradingAccountId,
-        challengeStatus: "ACTIVE",
-        phaseStatus: "ACTIVE",
-        attemptStatus: "ACTIVE",
-        tradingAccountStatus: "ACTIVE",
-        phaseNumber: next.phaseNumber,
-        attemptNumber: 1,
-        publicAccountId: next.publicAccountId,
-        startedAt: next.startedAt,
-        deadlineAt: next.deadlineAt,
-      };
-      await next.bootstrap(activationTransaction, nextResult);
-      this.bootstrapCalls += 1;
-      this.lifecycle = nextResult;
-      this.events.push("ChallengePhaseApproved", "ChallengePhaseActivated");
     }
     const result = {
       reviewId: input.reviewId,
@@ -292,7 +269,7 @@ const USER_ID = id<UserId>("10000000-0000-4000-8000-000000000001");
 const ORDER_ID = id<ChallengeOrderId>("20000000-0000-4000-8000-000000000001");
 const ATTEMPT_ID = id<ChallengePhaseAttemptId>("30000000-0000-4000-8000-000000000001");
 
-function harness(type: "ONE_STEP" | "TWO_STEP" | "THREE_STEP" = "TWO_STEP") {
+function harness() {
   const persistence = new InMemoryPersistence();
   const clock = new FakeClock(new Date("2026-08-30T10:00:00.000Z"));
   const ids = new SequentialIds();
@@ -320,7 +297,7 @@ function harness(type: "ONE_STEP" | "TWO_STEP" | "THREE_STEP" = "TWO_STEP") {
       orderId: ORDER_ID,
       orderStatus: "COMPLETED",
       userId: USER_ID,
-      challengeType: type,
+      challengeType: "ONE_STEP",
       accountSize: "100000.00000000",
       productVersion: 4,
       ruleSnapshot: { version: 7 },
@@ -330,34 +307,27 @@ function harness(type: "ONE_STEP" | "TWO_STEP" | "THREE_STEP" = "TWO_STEP") {
 }
 
 describe("Challenge creation application flow", () => {
-  it.each([
-    ["ONE_STEP", "1S000421"],
-    ["TWO_STEP", "2S1P000421"],
-    ["THREE_STEP", "3S1P000421"],
-  ] as const)(
-    "creates only Phase 1 for %s with atomic activation state",
-    async (type, publicId) => {
-      const test = harness(type);
-      const result = await test.create.execute(test.spec);
-      expect(result).toMatchObject({
-        phaseNumber: 1,
-        attemptNumber: 1,
-        publicAccountId: publicId,
-        challengeStatus: "ACTIVE",
-        phaseStatus: "ACTIVE",
-        attemptStatus: "ACTIVE",
-        tradingAccountStatus: "ACTIVE",
-      });
-      expect(result.startedAt).toBeNull();
-      expect(result.deadlineAt).toBeNull();
-      expect(test.persistence.allocateCalls).toBe(1);
-      expect(test.persistence.events).toEqual(["ChallengeCreated", "ChallengePhaseActivated"]);
-      expect(test.bootstrapMock).toHaveBeenCalledOnce();
-    },
-  );
+  it("creates only Phase 1 for ONE_STEP with atomic activation state", async () => {
+    const test = harness();
+    const result = await test.create.execute(test.spec);
+    expect(result).toMatchObject({
+      phaseNumber: 1,
+      attemptNumber: 1,
+      publicAccountId: "1S000421",
+      challengeStatus: "ACTIVE",
+      phaseStatus: "ACTIVE",
+      attemptStatus: "ACTIVE",
+      tradingAccountStatus: "ACTIVE",
+    });
+    expect(result.startedAt).toBeNull();
+    expect(result.deadlineAt).toBeNull();
+    expect(test.persistence.allocateCalls).toBe(1);
+    expect(test.persistence.events).toEqual(["ChallengeCreated", "ChallengePhaseActivated"]);
+    expect(test.bootstrapMock).toHaveBeenCalledOnce();
+  });
 
   it("creates the marked one-step contract with one 12% phase and one bootstrap", async () => {
-    const test = harness("ONE_STEP");
+    const test = harness();
     const rules = {
       businessModel: "ONE_STEP_2026_10",
       durationDays: null,
@@ -370,21 +340,18 @@ describe("Challenge creation application flow", () => {
     expect(test.bootstrapMock).toHaveBeenCalledOnce();
   });
   it.each([
-    ["ONE_STEP", []],
-    ["ONE_STEP", [{ phaseNumber: 1, profitTargetPercent: "15.00000000" }]],
+    [[]],
+    [[{ phaseNumber: 1, profitTargetPercent: "15.00000000" }]],
     [
-      "ONE_STEP",
       [
         { phaseNumber: 1, profitTargetPercent: "12.00000000" },
         { phaseNumber: 2, profitTargetPercent: "12.00000000" },
       ],
     ],
-    ["TWO_STEP", [{ phaseNumber: 1, profitTargetPercent: "12.00000000" }]],
-    ["THREE_STEP", [{ phaseNumber: 1, profitTargetPercent: "12.00000000" }]],
   ] as const)(
     "rejects an incompatible marked purchase %# before allocating any account",
-    async (challengeType, phases) => {
-      const test = harness(challengeType);
+    async (phases) => {
+      const test = harness();
       await expect(
         test.create.execute({
           ...test.spec,
@@ -442,20 +409,14 @@ describe("Challenge review and progression application flow", () => {
     ).toHaveLength(1);
   });
 
-  it("preserves HOLD history and allows a later APPROVE without resuming trading first", async () => {
-    const test = harness("TWO_STEP");
+  it("preserves HOLD history and allows a later final APPROVE without resuming trading first", async () => {
+    const test = harness();
     const created = await test.create.execute(test.spec);
     await new RequestPhaseReviewUseCase(test.persistence, test.clock).execute({
       attemptId: created.attemptId,
       eligibilitySnapshot: { eligible: true },
     });
-    const review = new SubmitChallengeReviewUseCase(
-      test.persistence,
-      test.riskBootstrap,
-      test.brokerTradingDay,
-      test.clock,
-      test.ids,
-    );
+    const review = new SubmitChallengeReviewUseCase(test.persistence, test.clock, test.ids);
     const held = await review.execute({
       attemptId: created.attemptId,
       adminId: "40000000-0000-4000-8000-000000000001",
@@ -478,29 +439,24 @@ describe("Challenge review and progression application flow", () => {
     });
     expect(test.persistence.reviews).toHaveLength(2);
     expect(approved.lifecycle).toMatchObject({
-      phaseNumber: 2,
+      phaseNumber: 1,
       attemptNumber: 1,
-      publicAccountId: "2S2P000421",
+      publicAccountId: "1S000421",
       basePublicNumber: 421n,
-      attemptStatus: "ACTIVE",
+      challengeStatus: "PASSED",
+      attemptStatus: "PASSED",
+      tradingAccountStatus: "LOCKED",
     });
-    expect(approved.lifecycle.deadlineAt).toBeNull();
   });
 
   it("final approval passes Challenge without inventing funded, KYC, or completion events", async () => {
-    const test = harness("ONE_STEP");
+    const test = harness();
     const created = await test.create.execute(test.spec);
     await new RequestPhaseReviewUseCase(test.persistence, test.clock).execute({
       attemptId: created.attemptId,
       eligibilitySnapshot: { eligible: true },
     });
-    const review = new SubmitChallengeReviewUseCase(
-      test.persistence,
-      test.riskBootstrap,
-      test.brokerTradingDay,
-      test.clock,
-      test.ids,
-    );
+    const review = new SubmitChallengeReviewUseCase(test.persistence, test.clock, test.ids);
     const approved = await review.execute({
       attemptId: created.attemptId,
       adminId: "40000000-0000-4000-8000-000000000001",
@@ -529,8 +485,6 @@ describe("Challenge review and progression application flow", () => {
     });
     const result = await new SubmitChallengeReviewUseCase(
       test.persistence,
-      test.riskBootstrap,
-      test.brokerTradingDay,
       test.clock,
       test.ids,
     ).execute({
@@ -550,19 +504,13 @@ describe("Challenge review and progression application flow", () => {
   });
 
   it("deduplicates identical review retry and conflicts on changed payload", async () => {
-    const test = harness("ONE_STEP");
+    const test = harness();
     const created = await test.create.execute(test.spec);
     await new RequestPhaseReviewUseCase(test.persistence, test.clock).execute({
       attemptId: created.attemptId,
       eligibilitySnapshot: { eligible: true },
     });
-    const review = new SubmitChallengeReviewUseCase(
-      test.persistence,
-      test.riskBootstrap,
-      test.brokerTradingDay,
-      test.clock,
-      test.ids,
-    );
+    const review = new SubmitChallengeReviewUseCase(test.persistence, test.clock, test.ids);
     const command = {
       attemptId: created.attemptId,
       adminId: "40000000-0000-4000-8000-000000000001",
@@ -580,20 +528,14 @@ describe("Challenge review and progression application flow", () => {
     });
   });
 
-  it("serializes concurrent approvals so only one next phase is created", async () => {
-    const test = harness("TWO_STEP");
+  it("serializes concurrent approvals so only one approval is recorded", async () => {
+    const test = harness();
     const created = await test.create.execute(test.spec);
     await new RequestPhaseReviewUseCase(test.persistence, test.clock).execute({
       attemptId: created.attemptId,
       eligibilitySnapshot: { eligible: true },
     });
-    const review = new SubmitChallengeReviewUseCase(
-      test.persistence,
-      test.riskBootstrap,
-      test.brokerTradingDay,
-      test.clock,
-      test.ids,
-    );
+    const review = new SubmitChallengeReviewUseCase(test.persistence, test.clock, test.ids);
     const base = {
       attemptId: created.attemptId,
       adminId: "40000000-0000-4000-8000-000000000001",
@@ -608,8 +550,9 @@ describe("Challenge review and progression application flow", () => {
     expect(outcomes.filter((outcome) => outcome.status === "rejected")).toHaveLength(1);
     expect(test.persistence.reviews).toHaveLength(1);
     expect(test.persistence.lifecycle).toMatchObject({
-      phaseNumber: 2,
-      publicAccountId: "2S2P000421",
+      phaseNumber: 1,
+      publicAccountId: "1S000421",
+      challengeStatus: "PASSED",
     });
   });
 });
@@ -641,8 +584,8 @@ describe("Challenge expiry and reset boundaries", () => {
     expect(test.persistence.events).not.toContain("RiskBreachDetected");
   });
 
-  it("applies an authorized FAILED Phase 2 reset as Attempt 2 with fresh state", async () => {
-    const test = harness("TWO_STEP");
+  it("applies an authorized FAILED reset as Attempt 2 with fresh state", async () => {
+    const test = harness();
     test.persistence.lifecycle = {
       challengeId: id<ChallengeId>("50000000-0000-4000-8000-000000000001"),
       phaseId: id<ChallengePhaseId>("50000000-0000-4000-8000-000000000002"),
@@ -652,14 +595,14 @@ describe("Challenge expiry and reset boundaries", () => {
       phaseStatus: "FAILED",
       attemptStatus: "FAILED",
       tradingAccountStatus: "LOCKED",
-      challengeType: "TWO_STEP",
+      challengeType: "ONE_STEP",
       accountSize: "100000.00000000",
       ruleSnapshot: { version: 7 },
       ruleSnapshotVersion: 7,
-      phaseNumber: 2,
+      phaseNumber: 1,
       attemptNumber: 1,
       basePublicNumber: 421n,
-      publicAccountId: "2S2P000421",
+      publicAccountId: "1S000421",
       startedAt: new Date("2026-07-01T00:00:00.000Z"),
       deadlineAt: new Date("2026-07-31T00:00:00.000Z"),
     };
@@ -675,10 +618,10 @@ describe("Challenge expiry and reset boundaries", () => {
       authorizationId: "internal-reset-authorization-1",
     });
     expect(result).toMatchObject({
-      phaseNumber: 2,
+      phaseNumber: 1,
       attemptNumber: 2,
       basePublicNumber: 421n,
-      publicAccountId: "2S2P000421-R1",
+      publicAccountId: "1S000421-R1",
       attemptStatus: "ACTIVE",
       tradingAccountStatus: "ACTIVE",
     });

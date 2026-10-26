@@ -38,7 +38,7 @@ Marketing runs independently with `pnpm --filter @propfirm/marketing dev` on por
 
 ## Product and financial authority
 
-Current new sales are one-step evaluations: six sizes from $5K to $200K, base prices $10–$400, 12% target, 2% daily drawdown, 4% trailing maximum drawdown with no lock and inclusive **35% consistency**. [Evaluation rules](docs/01-product/evaluation-rules.md) explain UTC closed-balance references, duration, settled equity, flatness and Admin review. P0-BR-002 applies the current rules to all One-Step development accounts, including retired-model accounts.
+Prop Venturas has one challenge type, `ONE_STEP`, and one model, `PROP_VENTURAS_ONE_STEP` ("Prop Venturas One-Step"); the database enforces `ONE_STEP` from migration 0058. Current new sales are one-step evaluations: six sizes from $5K to $200K, base prices $10–$400, 12% target, 2% daily drawdown, 4% trailing maximum drawdown with no lock and inclusive **35% consistency**. [Evaluation rules](docs/01-product/evaluation-rules.md) explain UTC closed-balance references, duration, settled equity, flatness and Admin review. P0-BR-002 applies the current rules to all One-Step development accounts.
 
 [Universal funded rules](docs/01-product/funded-rules.md) have separate static/daily loss and [payout policies](docs/07-commerce/payout-processing.md): activation-anchored seven-day cycles, 50% → 60% → 70% → 80% → 90% → 100% trader tiers and an eligible/requested **gross** minimum of 2% of original funded size. Evaluation bots are permitted by their snapshot; Universal funded bots are disallowed by theirs. Financial decisions and text retain Decimal/NUMERIC string authority. AI coaching/support/analysis is [planned](docs/11-roadmap/future-ai-roadmap.md).
 

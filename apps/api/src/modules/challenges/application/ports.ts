@@ -145,21 +145,6 @@ export type CompletionReviewRequestResult =
     }
   | { readonly type: "UNRESOLVED_DEADLINE_TIE" | "UNRESOLVED_TERMINAL_BREACH_TIE" };
 
-export interface NextPhaseActivationPlan {
-  readonly phaseId: ChallengePhaseId;
-  readonly attemptId: ChallengePhaseAttemptId;
-  readonly tradingAccountId: TradingAccountId;
-  readonly phaseNumber: number;
-  readonly profitTargetPct: string;
-  readonly publicAccountId: string;
-  readonly startedAt: Date | null;
-  readonly deadlineAt: Date | null;
-  readonly bootstrap: (
-    transaction: ChallengeActivationTransaction,
-    result: ChallengeLifecycleResult,
-  ) => Promise<void>;
-}
-
 export interface SubmitReviewPersistenceInput {
   readonly attemptId: ChallengePhaseAttemptId;
   readonly reviewId: ChallengeReviewId;
@@ -170,7 +155,6 @@ export interface SubmitReviewPersistenceInput {
   readonly idempotencyKey: string;
   readonly requestFingerprint: string;
   readonly reviewedAt: Date;
-  readonly nextPhasePlan: (current: ChallengeLifecycleResult) => NextPhaseActivationPlan;
 }
 
 export interface ChallengeReviewResult {

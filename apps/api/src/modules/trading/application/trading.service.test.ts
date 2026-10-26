@@ -56,7 +56,7 @@ const OWNED_ACCOUNT = Object.freeze({
   currency: "USD",
   starting_balance: "100000.00000000",
   challenge_id: "20000000-0000-4000-8000-000000000001",
-  challenge_type: "TWO_STEP",
+  challenge_type: "ONE_STEP",
   challenge_status: "ACTIVE",
   phase_number: 1,
   attempt_number: 1,

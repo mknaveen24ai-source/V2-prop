@@ -66,10 +66,7 @@ describe("Day 16 Challenge-rule persistence against PostgreSQL", () => {
     }
   }, 30_000);
 
-  async function seedLifecycle(
-    label: string,
-    challengeType: "ONE_STEP" | "TWO_STEP" = "ONE_STEP",
-  ): Promise<Lifecycle> {
+  async function seedLifecycle(label: string): Promise<Lifecycle> {
     const productId = randomUUID();
     const orderId = randomUUID();
     const challengeId = randomUUID();
@@ -81,8 +78,8 @@ describe("Day 16 Challenge-rule persistence against PostgreSQL", () => {
       `INSERT INTO challenge_products
          (id, product_version, challenge_type, account_size, base_price, currency, status,
           created_at, updated_at)
-       VALUES ($1, 1, $2, '100000', '100', 'USD', 'ACTIVE', $3, $3)`,
-      [productId, challengeType, STARTED_AT],
+       VALUES ($1, 1, 'ONE_STEP', '100000', '100', 'USD', 'ACTIVE', $2, $2)`,
+      [productId, STARTED_AT],
     );
     const checkoutId = await insertChallengeCheckoutFixture(testDatabase, {
       userId: USER_ID,
@@ -112,8 +109,8 @@ describe("Day 16 Challenge-rule persistence against PostgreSQL", () => {
       `INSERT INTO challenges
          (id, user_id, challenge_order_id, challenge_type, original_account_size,
           product_version, current_phase_number, status, created_at, version)
-       VALUES ($1, $2, $3, $4, '100000', 1, 1, 'ACTIVE', $5, 1)`,
-      [challengeId, USER_ID, orderId, challengeType, STARTED_AT],
+       VALUES ($1, $2, $3, 'ONE_STEP', '100000', 1, 1, 'ACTIVE', $4, 1)`,
+      [challengeId, USER_ID, orderId, STARTED_AT],
     );
     await testDatabase.client.query(
       `INSERT INTO challenge_phases
@@ -1242,72 +1239,6 @@ describe("Day 16 Challenge-rule persistence against PostgreSQL", () => {
          (SELECT COUNT(*)::text FROM news_rule_events WHERE trading_account_id = $2) AS historical_events,
          (SELECT COUNT(*)::text FROM risk_warnings WHERE trading_account_id = $2) AS historical_warnings`,
       [reset.tradingAccountId, lifecycle.tradingAccountId],
-    );
-    expect(counts.rows[0]).toEqual({
-      active_warnings: "0",
-      historical_events: "1",
-      historical_warnings: "1",
-    });
-  });
-
-  it("starts a next-phase account with no active news warnings while retaining prior evidence", async () => {
-    const lifecycle = await seedLifecycle("NEWS-NEXT-PHASE", "TWO_STEP");
-    const economicEventId = await seedNewsEvent();
-    await newsRecorder().execute({
-      tradingAccountId: lifecycle.tradingAccountId,
-      economicEventId,
-      actionType: "MANUAL_CLOSE",
-      logicalActionId: "phase-one-warning",
-      occurredAt: new Date("2026-08-30T14:30:00Z"),
-      instrument: {
-        kind: "FOREX",
-        symbol: "USDJPY",
-        baseCurrency: "USD",
-        quoteCurrency: "JPY",
-      },
-    });
-    await testDatabase.client.query(
-      "UPDATE challenge_phase_attempts SET status = 'PASSED' WHERE id = $1",
-      [lifecycle.attemptId],
-    );
-    await testDatabase.client.query("UPDATE trading_accounts SET status = 'LOCKED' WHERE id = $1", [
-      lifecycle.tradingAccountId,
-    ]);
-    await testDatabase.client.query("UPDATE challenge_phases SET status = 'PASSED' WHERE id = $1", [
-      lifecycle.phaseId,
-    ]);
-    const nextPhaseId = randomUUID();
-    await testDatabase.client.query(
-      `INSERT INTO challenge_phases
-         (id, challenge_id, phase_number, rule_snapshot, profit_target_pct, status, created_at)
-       VALUES ($1, $2, 2, $3::jsonb, '7.5', 'ACTIVE', $4)`,
-      [
-        nextPhaseId,
-        lifecycle.challengeId,
-        JSON.stringify({ dailyLossPercent: "2", maxDrawdownPercent: "4" }),
-        STARTED_AT,
-      ],
-    );
-    await testDatabase.client.query(
-      "UPDATE challenges SET current_phase_number = 2 WHERE id = $1",
-      [lifecycle.challengeId],
-    );
-    const next = await seedActiveAttempt({
-      phaseId: nextPhaseId,
-      attemptNumber: 1,
-      label: "NEWS-NEXT-PHASE-P2",
-    });
-    const counts = await testDatabase.client.query<
-      { active_warnings: string; historical_events: string; historical_warnings: string } & Record<
-        string,
-        unknown
-      >
-    >(
-      `SELECT
-         (SELECT COUNT(*)::text FROM risk_warnings WHERE trading_account_id = $1) AS active_warnings,
-         (SELECT COUNT(*)::text FROM news_rule_events WHERE trading_account_id = $2) AS historical_events,
-         (SELECT COUNT(*)::text FROM risk_warnings WHERE trading_account_id = $2) AS historical_warnings`,
-      [next.tradingAccountId, lifecycle.tradingAccountId],
     );
     expect(counts.rows[0]).toEqual({
       active_warnings: "0",

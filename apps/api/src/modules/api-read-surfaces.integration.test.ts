@@ -71,7 +71,7 @@ describe("Commerce and Challenge owned read surfaces", () => {
     await testDatabase.client.query(
       `INSERT INTO challenge_products
          (id,product_version,challenge_type,account_size,base_price,currency,status,created_at,updated_at)
-       VALUES ($1,1,'TWO_STEP',128000,100,'USD','ACTIVE',$2,$2)`,
+       VALUES ($1,1,'ONE_STEP',128000,100,'USD','ACTIVE',$2,$2)`,
       [productId, NOW],
     );
     return productId;
@@ -326,7 +326,7 @@ describe("Commerce and Challenge owned read surfaces", () => {
       `INSERT INTO challenges
          (id,user_id,challenge_order_id,challenge_type,original_account_size,product_version,
           current_phase_number,status,created_at,version)
-       VALUES ($1,$2,$3,'TWO_STEP',100000,1,1,'ACTIVE',$4,0)`,
+       VALUES ($1,$2,$3,'ONE_STEP',100000,1,1,'ACTIVE',$4,0)`,
       [challengeId, ownerId, order.orderId, NOW],
     );
     await testDatabase.client.query(
@@ -340,7 +340,7 @@ describe("Commerce and Challenge owned read surfaces", () => {
          (id,user_id,public_account_id,purpose,currency,starting_balance,balance,equity_snapshot,
           floating_pnl_snapshot,realized_pnl_snapshot,used_margin_snapshot,status,rule_snapshot,
           rule_snapshot_version,created_at,updated_at,activated_at,version)
-       VALUES ($1,$2,'2S1P000001','CHALLENGE','USD',100000,108000,108000,0,8000,0,'ACTIVE',
+       VALUES ($1,$2,'1S000001','CHALLENGE','USD',100000,108000,108000,0,8000,0,'ACTIVE',
                '{}'::jsonb,1,$3,$3,$3,0)`,
       [accountId, ownerId, NOW],
     );
@@ -348,7 +348,7 @@ describe("Commerce and Challenge owned read surfaces", () => {
       `INSERT INTO challenge_phase_attempts
          (id,challenge_phase_id,attempt_number,trading_account_id,public_account_id,
           base_public_number,started_at,deadline_at,status,created_at,version)
-       VALUES ($1,$2,1,$3,'2S1P000001',1,$4,$5,'ACTIVE',$4,0)`,
+       VALUES ($1,$2,1,$3,'1S000001',1,$4,$5,'ACTIVE',$4,0)`,
       [attemptId, phaseId, accountId, NOW, new Date("2026-10-01T12:00:00.000Z")],
     );
     await testDatabase.client.query(
@@ -483,7 +483,7 @@ describe("Commerce and Challenge owned read surfaces", () => {
     const detail = await challenges.detail(ownerId, challengeId);
     expect(detail).toMatchObject({
       id: challengeId,
-      displayId: "2S1P000001",
+      displayId: "1S000001",
       status: "FAILED",
       purchaseSource: {
         type: "CHALLENGE_PURCHASE",

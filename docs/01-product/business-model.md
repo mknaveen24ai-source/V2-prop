@@ -15,7 +15,7 @@
 
 These are base prices from the [shared catalog](../../packages/shared/src/challenge-products/index.ts) and [migration 0031](../../packages/database/src/migrations/0031_one_step_business_model.sql). Backend catalog, eligible coupons, inventory, and checkout snapshots determine the actual payable amount. Marketing currently displays sizes and risk values, not a live price/stock API.
 
-One-Step version 3 uses 12% target, 2% daily drawdown, 4% trailing maximum drawdown without a lock, and inclusive 35% consistency. The [evaluation rules](evaluation-rules.md) specify reference formulas and completion gates. Evaluation duration is unlimited (`durationDays = null`) under BR003. No maximum time limit. Keep your weekly subscription active to continue trading. Subscription expiry, payment checks and risk failures remain authoritative.
+There is one challenge type, `ONE_STEP`, and one model, `PROP_VENTURAS_ONE_STEP` ("Prop Venturas One-Step"); migration 0058 makes the database accept no other challenge type. One-Step version 3 uses 12% target, 2% daily drawdown, 4% trailing maximum drawdown without a lock, and inclusive 35% consistency. The [evaluation rules](evaluation-rules.md) specify reference formulas and completion gates. Evaluation duration is unlimited (`durationDays = null`) under BR003. No maximum time limit. Keep your weekly subscription active to continue trading. Subscription expiry, payment checks and risk failures remain authoritative.
 
 ## Commercial separation
 

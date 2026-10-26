@@ -34,7 +34,9 @@ Uniqueness/check constraints restrict identity and valid values. Signature, exac
 
 [Migration 0034](../../packages/database/src/migrations/0034_development_business_rules.sql) updates existing One-Step rule rows to 35%, links all One-Step development challenges to current rules, aligns phase/trading/fulfillment snapshots and target/drawdown configuration, and updates Universal funded split/minimum snapshots. It creates no persistent table, new rule version, historical reader or financial backfill. Balances, executions, payments and ledger entries are not rewritten. Fresh initialization and populated upgrade use the same migration runner.
 
-Generic multi-phase schema, scaling, resets, refunds and old provider identities remain outside this policy task. Never delete a table because a new catalog has one phase.
+Generic phase schema, scaling, resets, refunds and old provider identities remain outside this policy task. Never delete a table because a new catalog has one phase.
+
+One challenge type and one model: migration 0058 narrows the challenge-type CHECK constraints to `ONE_STEP`, deletes the catalog rows of every other model and the `CHALLENGE_2S` and `CHALLENGE_3S` display counters, so `PROP_VENTURAS_ONE_STEP` ("Prop Venturas One-Step") is the only model the database holds. Applied migrations 0000-0057 are unchanged and keep describing the earlier catalog.
 
 ## Tooling and validation
 

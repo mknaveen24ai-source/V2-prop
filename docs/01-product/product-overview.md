@@ -8,7 +8,7 @@ Prop Venturas sells evaluation access to simulated trading accounts. Account bal
 
 A confirmed paid checkout creates independent purchased challenge items. Each current One-Step item provisions one challenge, one phase, one attempt, and one trading account. Trading starts under captured rules. Qualifying settled, flat accounts enter `PENDING_ADMIN_REVIEW`; the trading account locks while an authorized reviewer decides. Passing leads to a funded activation workflow gated by approved KYC and funded capacity.
 
-`HOLD` and `REJECT` are review outcomes, not browser-derived pass/fail calculations. Breach handling uses a separate durable liquidation workflow. Historical multi-step purchases may have later phases; current new sales do not.
+`HOLD` and `REJECT` are review outcomes, not browser-derived pass/fail calculations. Breach handling uses a separate durable liquidation workflow. `ONE_STEP` is the only challenge type and `PROP_VENTURAS_ONE_STEP` ("Prop Venturas One-Step") the only model, so every account has exactly one phase. The database rejects any other challenge type from migration 0058.
 
 The trader app offers account progress, terminal, closed-trade history, analytics, KYC, funded accounts, payout requests, competition views, and support tickets. Admin manages authorized operations; Support handles assigned tickets with a restricted credential surface.
 

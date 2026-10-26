@@ -58,7 +58,6 @@ describe("Challenge reset-order persistence", () => {
 
   async function seedPhase(options?: {
     readonly userId?: string;
-    readonly phaseNumber?: 1 | 2 | 3;
     readonly status?: "ACTIVE" | "FAILED";
     readonly netPnl?: string;
   }): Promise<SeededPhase> {
@@ -70,7 +69,7 @@ describe("Challenge reset-order persistence", () => {
     const phaseId = randomUUID();
     const accountId = randomUUID();
     const attemptId = randomUUID();
-    const phaseNumber = options?.phaseNumber ?? 1;
+    const phaseNumber = 1;
     const status = options?.status ?? "FAILED";
     const checkoutId = randomUUID();
     const existingUser = await testDatabase.client.query("SELECT 1 FROM users WHERE id=$1", [
@@ -87,7 +86,7 @@ describe("Challenge reset-order persistence", () => {
     await testDatabase.client.query(
       `INSERT INTO challenge_products
          (id,product_version,challenge_type,account_size,base_price,currency,status,created_at,updated_at)
-       VALUES ($1,$2,'THREE_STEP',10000,100,'USD','ACTIVE',$3,$3)`,
+       VALUES ($1,$2,'ONE_STEP',10000,100,'USD','ACTIVE',$3,$3)`,
       [productId, displayNumber, NOW],
     );
     await insertChallengeCheckoutFixture(testDatabase, {
@@ -111,7 +110,7 @@ describe("Challenge reset-order persistence", () => {
       `INSERT INTO challenges
          (id,user_id,challenge_order_id,challenge_type,original_account_size,product_version,
           current_phase_number,status,created_at,failed_at,version)
-       VALUES ($1,$2,$3,'THREE_STEP',10000,1,$4,$5,$6,$7,0)`,
+       VALUES ($1,$2,$3,'ONE_STEP',10000,1,$4,$5,$6,$7,0)`,
       [challengeId, userId, orderId, phaseNumber, status, NOW, status === "FAILED" ? NOW : null],
     );
     await testDatabase.client.query(
@@ -191,24 +190,17 @@ describe("Challenge reset-order persistence", () => {
     });
   });
 
-  it.each([
-    [1, "1000.00000000"],
-    [2, "2000.00000000"],
-    [3, "3000.00000000"],
-  ] as const)(
-    "prices positive Phase %i ResetPnl at the canonical multiplier",
-    async (phase, price) => {
-      const seeded = await seedPhase({ phaseNumber: phase, netPnl: "1.00000000" });
-      await expect(
-        resetOrders.execute({ ...seeded, idempotencyKey: `positive-phase-${phase}` }),
-      ).resolves.toMatchObject({ resetPnl: "1.00000000", resetPrice: price });
-    },
-  );
+  it("prices positive ResetPnl at the canonical multiplier", async () => {
+    const seeded = await seedPhase({ netPnl: "1.00000000" });
+    await expect(
+      resetOrders.execute({ ...seeded, idempotencyKey: "positive-phase-1" }),
+    ).resolves.toMatchObject({ resetPnl: "1.00000000", resetPrice: "1000.00000000" });
+  });
 
   it("replays an identical actor/key and rejects the same key for another phase", async () => {
     const userId = randomUUID();
     const firstPhase = await seedPhase({ userId });
-    const secondPhase = await seedPhase({ userId, phaseNumber: 2 });
+    const secondPhase = await seedPhase({ userId });
     const first = await resetOrders.execute({
       userId,
       phaseId: firstPhase.phaseId,

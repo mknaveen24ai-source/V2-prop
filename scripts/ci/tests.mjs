@@ -14,9 +14,9 @@ import { fileURLToPath } from "node:url";
 export const root = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 export const suites = {
   boundaries: { dir: ".", count: 7 },
-  web: { dir: "apps/web", count: 565, shards: 2 },
+  web: { dir: "apps/web", count: 563, shards: 2 },
   engine: { dir: "apps/engine", count: 589, shards: 2 },
-  api: { dir: "apps/api", count: 750, shards: 2 },
+  api: { dir: "apps/api", count: 748, shards: 2 },
   admin: { dir: "apps/admin", count: 196 },
   marketing: { dir: "apps/marketing", count: 101 },
   support: { dir: "apps/support", count: 46 },
@@ -28,9 +28,9 @@ export const suites = {
   contracts: { dir: "packages/contracts", count: 21 },
   "test-harness": { dir: "tools/test-harness", count: 28 },
   "news-recovery-integration": { dir: ".", count: 26, integration: true },
-  "database-integration": { dir: "packages/database", count: 384, integration: true },
-  "api-integration": { dir: "apps/api", count: 772, integration: true, shards: 2 },
-  "engine-integration": { dir: "apps/engine", count: 330, integration: true },
+  "database-integration": { dir: "packages/database", count: 388, integration: true },
+  "api-integration": { dir: "apps/api", count: 767, integration: true, shards: 2 },
+  "engine-integration": { dir: "apps/engine", count: 329, integration: true },
   "worker-integration": { dir: "apps/worker", count: 12, integration: true },
   "qualification-integration": {
     dir: ".",
@@ -315,8 +315,8 @@ export function aggregate(directory, expectedIdentity = identity(), publish = tr
     result[suite.integration ? "integration" : "units"] += count;
   }
   checkFileCoverage(inventories, discoverApplicationTests());
-  assert.equal(result.units, 2990);
-  assert.equal(result.integration, 1562);
+  assert.equal(result.units, 2986);
+  assert.equal(result.integration, 1560);
   writeJson(resolve(directory, "summary.json"), result);
   const summary = `Verified ${result.units}/${result.units} units and ${result.integration}/${result.integration} integration tests. All shard files are present exactly once.\n\n${Object.entries(
     result.shards,

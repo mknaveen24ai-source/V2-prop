@@ -124,7 +124,7 @@ describe("Persisted mixed bundle replay on the fully migrated database", () => {
     );
     await database.client.query(
       `INSERT INTO display_id_counters (namespace,next_value,updated_at)
-       VALUES ('CHALLENGE_1S',4901,$1),('CHALLENGE_2S',4901,$1),('CHALLENGE_3S',4901,$1)
+       VALUES ('CHALLENGE_1S',4901,$1)
        ON CONFLICT (namespace) DO UPDATE SET next_value=EXCLUDED.next_value,updated_at=EXCLUDED.updated_at`,
       [NOW],
     );
@@ -181,7 +181,7 @@ describe("Persisted mixed bundle replay on the fully migrated database", () => {
           [],
         )
       ).rows,
-    ).toEqual([{ n: 58 }]);
+    ).toEqual([{ n: 59 }]);
     const first = products.rows.find((product) => Number(product.account_size) === 10000);
     const second = products.rows.find((product) => Number(product.account_size) === 25000);
     if (first === undefined || second === undefined) throw new Error("Canonical products missing");

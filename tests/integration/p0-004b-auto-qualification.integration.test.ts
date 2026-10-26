@@ -60,7 +60,7 @@ interface Rule extends Record<string, unknown> {
   id: string;
   model_id: string;
   model_code: string;
-  challenge_type: "ONE_STEP" | "TWO_STEP" | "THREE_STEP";
+  challenge_type: "ONE_STEP";
   rule_version: number;
   duration_days: number | null;
   consistency_percent: string | null;
@@ -164,7 +164,7 @@ describe("P0-004B settlement, authenticated command, lifecycle, and migration ag
     if (owningDatabase === database) await setDatabaseRiskClock(database, createdAt);
     const db = owningDatabase.client;
     await db.query(
-      `INSERT INTO display_id_counters (namespace,next_value,updated_at) VALUES ('CHALLENGE_1S',1,$1),('CHALLENGE_2S',1,$1),('CHALLENGE_3S',1,$1) ON CONFLICT (namespace) DO NOTHING`,
+      `INSERT INTO display_id_counters (namespace,next_value,updated_at) VALUES ('CHALLENGE_1S',1,$1) ON CONFLICT (namespace) DO NOTHING`,
       [createdAt],
     );
     const purchased = rule ?? (await ruleFor(db));

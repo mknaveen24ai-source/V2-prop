@@ -150,7 +150,7 @@ describe("freshly initialised database", () => {
     expect(
       (await db.client.query("SELECT count(*)::int AS n FROM drizzle.__drizzle_migrations", []))
         .rows,
-    ).toEqual([{ n: 58 }]);
+    ).toEqual([{ n: 59 }]);
   });
 });
 

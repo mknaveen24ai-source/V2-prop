@@ -58,7 +58,7 @@ describe("Day 8 challenge risk enforcement evidence persistence", () => {
          id, user_id, public_account_id, purpose, currency, starting_balance, balance,
          equity_snapshot, floating_pnl_snapshot, realized_pnl_snapshot, status, rule_snapshot,
          rule_snapshot_version, created_at, updated_at
-       ) VALUES ($1, $2, '2S1P000801', 'CHALLENGE', 'USD', '100000.00000000',
+       ) VALUES ($1, $2, '1S1P000801', 'CHALLENGE', 'USD', '100000.00000000',
                  '100000.00000000', '100000.00000000', '0.00000000', '0.00000000',
                  'ACTIVE', '{"version":1}'::jsonb, 1, '2026-08-30T08:00:00Z',
                  '2026-08-30T08:00:00Z')`,

@@ -275,20 +275,14 @@ describe("public landing", () => {
       basePrice: "19.00000000",
       phases: [{ phaseNumber: 1, profitTargetPercent: "12.00000000" }],
     } as const;
-    const ascend = {
+    const unsupported = {
       ...product,
       id: "77d335d7-2502-43e7-9df9-cba98779e633",
-      model: "PROP_VENTURAS_ASCEND",
-      modelId: "PROP_VENTURAS_ASCEND",
-      modelName: "Prop Venturas Ascend",
+      model: "PROP_VENTURAS_UNSUPPORTED",
+      modelId: "PROP_VENTURAS_UNSUPPORTED",
+      modelName: "Prop Venturas Unsupported",
       modelNumber: 257,
-      structuralType: "THREE_STEP",
-      stepCount: 3,
-      phases: [
-        { phaseNumber: 1, profitTargetPercent: "6.00000000" },
-        { phaseNumber: 2, profitTargetPercent: "6.00000000" },
-        { phaseNumber: 3, profitTargetPercent: "6.00000000" },
-      ],
+      structuralType: "UNSUPPORTED",
     } as const;
     vi.stubGlobal(
       "fetch",
@@ -297,7 +291,7 @@ describe("public landing", () => {
           data: [
             pulse,
             product,
-            ascend,
+            unsupported,
             {
               ...product,
               id: "obsolete-one-time",
@@ -312,8 +306,9 @@ describe("public landing", () => {
     renderLanding();
 
     expect(await screen.findByText("2 of 2 challenge options shown")).toBeVisible();
-    expect(screen.queryByRole("radio", { name: "2 steps" })).not.toBeInTheDocument();
-    expect(screen.queryByRole("heading", { name: "Prop Venturas Ascend" })).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("heading", { name: "Prop Venturas Unsupported" }),
+    ).not.toBeInTheDocument();
     expect(
       screen.queryByRole("heading", { name: "Obsolete one-time product" }),
     ).not.toBeInTheDocument();

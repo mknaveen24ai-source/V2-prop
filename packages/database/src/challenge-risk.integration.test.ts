@@ -71,7 +71,7 @@ describe("Day 7 challenge attempt and core risk persistence", () => {
       `INSERT INTO challenge_products (
          id, product_version, challenge_type, account_size, base_price, currency, status,
          created_at, updated_at
-       ) VALUES ($1, 1, 'TWO_STEP', '100000.00000000', '499.00000000', 'USD', 'ACTIVE',
+       ) VALUES ($1, 1, 'ONE_STEP', '100000.00000000', '499.00000000', 'USD', 'ACTIVE',
                  CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)`,
       [PRODUCT_ID],
     );
@@ -96,7 +96,7 @@ describe("Day 7 challenge attempt and core risk persistence", () => {
       `INSERT INTO challenges (
          id, user_id, challenge_order_id, challenge_type, original_account_size,
          product_version, current_phase_number, status, created_at
-       ) VALUES ($1, $2, $3, 'TWO_STEP', '100000.00000000', 1, 1, 'ACTIVE',
+       ) VALUES ($1, $2, $3, 'ONE_STEP', '100000.00000000', 1, 1, 'ACTIVE',
                  CURRENT_TIMESTAMP)`,
       [CHALLENGE_ID, USER_ID, ORDER_ID],
     );
@@ -107,8 +107,8 @@ describe("Day 7 challenge attempt and core risk persistence", () => {
                  CURRENT_TIMESTAMP)`,
       [PHASE_ID, CHALLENGE_ID],
     );
-    await insertTradingAccount(ACCOUNT_ID, "2S1P000701");
-    await insertTradingAccount(OTHER_ACCOUNT_ID, "2S1P000702");
+    await insertTradingAccount(ACCOUNT_ID, "1S1P000701");
+    await insertTradingAccount(OTHER_ACCOUNT_ID, "1S1P000702");
   }
 
   async function insertTradingAccount(id: string, publicAccountId: string): Promise<void> {
@@ -135,7 +135,7 @@ describe("Day 7 challenge attempt and core risk persistence", () => {
         input.challengePhaseId === undefined ? PHASE_ID : input.challengePhaseId,
         input.attemptNumber ?? "1",
         input.tradingAccountId === undefined ? ACCOUNT_ID : input.tradingAccountId,
-        input.publicAccountId ?? "2S1P000701",
+        input.publicAccountId ?? "1S1P000701",
         input.basePublicNumber ?? "701",
         input.status ?? "ACTIVE",
         input.version ?? "0",
@@ -554,13 +554,13 @@ describe("Day 7 challenge attempt and core risk persistence", () => {
     );
     expect(saved.rows[0]?.version).toBe("0");
     await expect(
-      insertAttempt({ id: testId(0x720), attemptNumber: "2", publicAccountId: "2S1P000701-R1" }),
+      insertAttempt({ id: testId(0x720), attemptNumber: "2", publicAccountId: "1S1P000701-R1" }),
     ).rejects.toMatchObject({ code: "23505" });
     await expect(
       insertAttempt({
         id: testId(0x721),
         tradingAccountId: OTHER_ACCOUNT_ID,
-        publicAccountId: "2S1P000702",
+        publicAccountId: "1S1P000702",
       }),
     ).rejects.toMatchObject({ code: "23505" });
     await expect(
@@ -568,7 +568,7 @@ describe("Day 7 challenge attempt and core risk persistence", () => {
         id: testId(0x722),
         tradingAccountId: OTHER_ACCOUNT_ID,
         attemptNumber: "2",
-        publicAccountId: "2S1P000701",
+        publicAccountId: "1S1P000701",
       }),
     ).rejects.toMatchObject({ code: "23505" });
     await expect(

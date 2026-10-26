@@ -40,7 +40,7 @@ describe("one-step catalog", () => {
   });
   it("rejects 5K and obsolete models and fixes every unlock at 3x", () => {
     expect(() => weeklyProduct("5000")).toThrow("WEEKLY_PRODUCT_NOT_SALEABLE");
-    expect(() => weeklyProduct("10000", "PROP_VENTURAS_TWO_STEP")).toThrow();
+    expect(() => weeklyProduct("10000", "PROP_VENTURAS_UNSUPPORTED")).toThrow();
     expect(PROP_VENTURAS_ACCOUNT_SIZES.map((size) => weeklyProduct(size).unlockFee)).toEqual([
       "27.00000000",
       "57.00000000",

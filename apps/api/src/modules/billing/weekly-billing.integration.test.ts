@@ -32,6 +32,7 @@ import { DrizzleActiveChallengeRuleResolver } from "../commerce/infrastructure/d
 import { DrizzlePaymentPersistence } from "../commerce/infrastructure/drizzle-payment-persistence.js";
 import { DrizzleUniversalPayoutService } from "../payouts/infrastructure/drizzle-universal-payout-service.js";
 import { DrizzleUniversalFundedService } from "../funded/infrastructure/drizzle-universal-funded-service.js";
+import { seedKycEvidence } from "../compliance/infrastructure/kyc-evidence-fixture.js";
 import { WeeklyBillingService } from "./weekly-billing-service.js";
 import { BillingReadService } from "./billing-read-service.js";
 import { InitiateBillingPayment } from "./initiate-billing-payment.js";
@@ -1060,10 +1061,13 @@ describe("weekly billing real PostgreSQL financial backend", () => {
     await db.client.query("UPDATE challenges SET status='PASSED' WHERE id=$1", [
       s.evaluation_challenge_id,
     ]);
+    const kycCaseId = randomUUID();
     await db.client.query(
       "INSERT INTO kyc_cases(id,user_id,trigger_type,source_challenge_id,status,created_at) VALUES($1,$2,'CHALLENGE',$3,'APPROVED',$4)",
-      [randomUUID(), user, s.evaluation_challenge_id, clock.now()],
+      [kycCaseId, user, s.evaluation_challenge_id, clock.now()],
     );
+    // F-03: an approved case carries the identity evidence (allowed country, adult DOB) the gates read.
+    await seedKycEvidence(db.client, { kycCaseId, submittedAt: clock.now() });
     return new DrizzleUniversalFundedService(db.client).ensureForApprovedChallenge(
       s.evaluation_challenge_id,
       clock.now(),

@@ -10,7 +10,11 @@ describe("[Races] concurrent money-path requests", () => {
     const trader = await loginTrader();
     const product = await firstProduct(trader.client);
     const subscription = (
-      await trader.client.post("/api/v1/billing/subscriptions", { productId: product.id }, idem())
+      await trader.client.post(
+        "/api/v1/billing/subscriptions",
+        { productId: product.id, acceptCheckoutPolicies: true },
+        idem(),
+      )
     ).json.data;
     const responses = await Promise.all(
       Array.from({ length: PARALLEL }, () =>
@@ -33,7 +37,11 @@ describe("[Races] concurrent money-path requests", () => {
     const product = await firstProduct(trader.client);
     const responses = await Promise.all(
       Array.from({ length: PARALLEL }, () =>
-        trader.client.post("/api/v1/billing/subscriptions", { productId: product.id }, idem()),
+        trader.client.post(
+          "/api/v1/billing/subscriptions",
+          { productId: product.id, acceptCheckoutPolicies: true },
+          idem(),
+        ),
       ),
     );
     expect(responses.every((r) => r.status < 500)).toBe(true);
@@ -56,7 +64,11 @@ describe("[Races] concurrent money-path requests", () => {
     const trader = await loginTrader();
     const product = await firstProduct(trader.client);
     const subscription = (
-      await trader.client.post("/api/v1/billing/subscriptions", { productId: product.id }, idem())
+      await trader.client.post(
+        "/api/v1/billing/subscriptions",
+        { productId: product.id, acceptCheckoutPolicies: true },
+        idem(),
+      )
     ).json.data;
     const payment = (
       await trader.client.post(

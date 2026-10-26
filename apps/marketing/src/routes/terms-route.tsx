@@ -1,8 +1,12 @@
 import { Link } from "react-router-dom";
 import { PageIntro, LegalNotice, LegalContents } from "../components/editorial";
 import { CONTACT_EMAIL } from "../data/site";
+import { PublishedPolicyPage } from "../components/published-policy";
+import { publishedPolicy } from "../data/policies";
 
 export function TermsRoute() {
+  const policy = publishedPolicy("TERMS");
+  if (policy !== null) return <PublishedPolicyPage policy={policy} category="Terms of service" />;
   return (
     <>
       <PageIntro category="Pre-launch website terms" title="Understand what is available today.">

@@ -936,6 +936,34 @@ body {
   scroll-margin-top: calc(var(--header-height) + 1.5rem);
 }
 
+.policy-meta {
+  display: grid;
+  gap: 1rem 2rem;
+  grid-template-columns: repeat(auto-fit, minmax(10rem, 1fr));
+  padding-bottom: 2rem;
+  border-bottom: 1px solid var(--marketing-line);
+}
+
+.policy-meta dt {
+  font-size: 0.8125rem;
+  color: var(--marketing-muted);
+}
+
+.policy-meta dd {
+  margin: 0.25rem 0 0;
+  overflow-wrap: anywhere;
+}
+
+.policy-text {
+  display: flex;
+  flex-direction: column;
+  gap: 1.25rem;
+}
+
+.policy-text p {
+  overflow-wrap: anywhere;
+}
+
 .legal-contents {
   padding-bottom: 2rem;
   border-bottom: 1px solid var(--marketing-line);

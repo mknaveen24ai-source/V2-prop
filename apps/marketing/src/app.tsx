@@ -16,6 +16,8 @@ import { ContactRoute } from "./routes/contact-route";
 import { PrivacyRoute } from "./routes/privacy-route";
 import { TermsRoute } from "./routes/terms-route";
 import { RiskDisclosureRoute } from "./routes/risk-disclosure-route";
+import { RefundRoute } from "./routes/refund-route";
+import { PayoutTermsRoute } from "./routes/payout-terms-route";
 
 export function App() {
   return (
@@ -40,6 +42,8 @@ export function App() {
               <Route path="/privacy" element={<PrivacyRoute />} />
               <Route path="/terms" element={<TermsRoute />} />
               <Route path="/risk-disclosure" element={<RiskDisclosureRoute />} />
+              <Route path="/refund" element={<RefundRoute />} />
+              <Route path="/payout-terms" element={<PayoutTermsRoute />} />
               <Route
                 path="*"
                 element={

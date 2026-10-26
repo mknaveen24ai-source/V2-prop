@@ -234,6 +234,10 @@ export class DrizzleCompetitionPrizePayoutService {
     private readonly database: DatabaseClient,
     protection: ApiConfig["dataProtection"]["payoutDestination"] = loadApiConfig().dataProtection
       .payoutDestination,
+    private readonly releaseGate: PayoutReleaseGate = payoutReleaseGateFromConfig(),
+    private readonly requestCompliance: PayoutRequestComplianceCheck = createPayoutComplianceCheck(
+      loadApiConfig(),
+    ),
   ) {
     this.#cipher = new FieldCipher(protection.keyring, "base64url");
   }
@@ -245,9 +249,11 @@ export class DrizzleCompetitionPrizePayoutService {
     readonly idempotencyKey: string;
     readonly passwordReentryVerified: boolean;
     readonly requestedAt: Date;
+    /** Trusted client address, for the F-03 IP-country gate (unused until a resolver is wired). */
+    readonly clientIp?: string | undefined;
   }) {
     if (!input.passwordReentryVerified) throw new Error("PAYOUT_PASSWORD_REENTRY_REQUIRED");
-    const destination = confirmPayoutDestination(input.destination);
+    const destination = canonicalPayoutDestination(confirmPayoutDestination(input.destination));
     const requestFingerprint = fingerprint({ awardId: input.awardId, destination });
     return withTransaction(this.database.pool, async (transaction) => {
       await settleAwardAccount(transaction, input.awardId);
@@ -279,6 +285,12 @@ export class DrizzleCompetitionPrizePayoutService {
         [input.userId],
       );
       if (kyc.rowCount !== 1) throw new Error("PAYOUT_KYC_REQUIRED");
+      // F-03: restricted country (KYC, profile, IP) and age of the COMPETITION KYC case.
+      await this.requestCompliance.assertRequestCompliant(transaction, {
+        userId: input.userId,
+        fundedAccountId: null,
+        clientIp: input.clientIp,
+      });
       const amount = configuredAmount(award.configured_value);
       const payoutId = randomUUID();
       const publicNumber = await allocateDisplayNumber(transaction, "COMPETITION_PAYOUT");

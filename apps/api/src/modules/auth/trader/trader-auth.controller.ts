@@ -88,7 +88,13 @@ export class TraderAuthController {
     @Req() request: HttpRequest,
   ) {
     await this.auth.rateLimitRequest("register", request.ip, normalizeEmail(input.email));
-    return envelope(request, await this.auth.register(input));
+    return envelope(
+      request,
+      await this.auth.register(input, {
+        ip: request.ip,
+        userAgent: headerValue(request.headers["user-agent"]),
+      }),
+    );
   }
 
   @Post("verify-email")

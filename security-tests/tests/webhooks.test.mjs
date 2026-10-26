@@ -16,7 +16,11 @@ async function awaitingPayment(base = "api") {
     ((trader.client.base = state.urls.apiPlisio), (trader.client.host = undefined));
   const product = await firstProduct(trader.client);
   const subscription = (
-    await trader.client.post("/api/v1/billing/subscriptions", { productId: product.id }, idem())
+    await trader.client.post(
+      "/api/v1/billing/subscriptions",
+      { productId: product.id, acceptCheckoutPolicies: true },
+      idem(),
+    )
   ).json.data;
   const response = await trader.client.post(
     `/api/v1/billing/obligations/${subscription.obligationId}/payments`,

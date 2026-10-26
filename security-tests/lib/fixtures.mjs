@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { createCipheriv, randomBytes, randomUUID } from "node:crypto";
 import { completedPayload, postCallback, mockSecret, signedCallback } from "./payments.mjs";
 import { loginTrader, sql, state } from "./stack.mjs";
 
@@ -8,12 +8,45 @@ export async function firstProduct(client) {
   return (await client.get("/api/v1/challenge-products")).json.data[0];
 }
 
+/** KYC field encryption as the API writes it (`v1:<kid>:<nonce>.<tag>.<ciphertext>`, base64 parts). */
+function encryptKycField(plaintext) {
+  const nonce = randomBytes(12);
+  const cipher = createCipheriv("aes-256-gcm", Buffer.from(state.secrets.kyc, "base64"), nonce, {
+    authTagLength: 16,
+  });
+  const encrypted = Buffer.concat([cipher.update(plaintext, "utf8"), cipher.final()]);
+  const body = [nonce, cipher.getAuthTag(), encrypted].map((part) => part.toString("base64"));
+  return `v1:k1:${body.join(".")}`;
+}
+
+/** F-03: an approved case carries the identity evidence (allowed country, adult DOB) payout gates read. */
+async function insertKycEvidence(kycCaseId) {
+  await sql(
+    `INSERT INTO kyc_submissions(id,kyc_case_id,submission_number,first_name_encrypted,last_name_encrypted,
+       date_of_birth_encrypted,residential_address_encrypted,country_code,phone_encrypted,submitted_at)
+     VALUES($1,$2,1,$3,$4,$5,$6,'IN',$7,now())`,
+    [
+      randomUUID(),
+      kycCaseId,
+      encryptKycField("Sec"),
+      encryptKycField("Tester"),
+      encryptKycField("1990-01-02"),
+      encryptKycField("1 Test Street"),
+      encryptKycField("+910000000000"),
+    ],
+  );
+}
+
 /** Buys a weekly evaluation through the real HTTP flow; settles it with a mock callback. */
 export async function purchasedTrader() {
   const trader = await loginTrader();
   const product = await firstProduct(trader.client);
   const subscription = (
-    await trader.client.post("/api/v1/billing/subscriptions", { productId: product.id }, idem())
+    await trader.client.post(
+      "/api/v1/billing/subscriptions",
+      { productId: product.id, acceptCheckoutPolicies: true },
+      idem(),
+    )
   ).json.data;
   const payment = (
     await trader.client.post(
@@ -85,6 +118,7 @@ export async function fundedTrader({ kyc } = {}) {
         approved ? 3 : 0,
       ],
     );
+    if (approved) await insertKycEvidence(kycCaseId);
   }
   return { ...trader, fundedAccountId: funded, kycCaseId };
 }

@@ -18,10 +18,40 @@ Production requires an absolute private storage root. A relative template root d
 
 Document access tokens are hashed, short lived, tied to Admin/session context, and audited by the access workflow. Authorized URLs must never become public marketing assets or general support attachments.
 
+## Compliance gates (F-03)
+
+Founder decisions: D-08 (blocked countries, minimum age, where enforced), D-41 (starting country list), D-42 (sanctions/PEP attestation) and D-43 (no IP-country source yet). This is technical enforcement, not a legal conclusion; **counsel confirms the list, the age rule and the screening method** (see `LEGAL_REVIEW.md`).
+
+**Restricted countries.** The list is one constant, [`restricted-jurisdictions.ts`](../../apps/api/src/modules/compliance/domain/restricted-jurisdictions.ts): US, CU, IR, KP, SY, MM, RU and BY. Ukraine is not blocked, because occupied regions share its country code; the Admin KYC page shows a "check the region" warning for it (D-41). Every available country source is checked on its own, so a clean declared country never hides a restricted KYC or IP country. A refusal is `JURISDICTION_RESTRICTED` (HTTP 403) with the generic message "This service is not available for your location."; the response never names the country or the source.
+
+| Gate | Country sources checked | Also checked |
+| ---- | ----------------------- | ------------ |
+| Sign-up (`POST /auth/register`) | declared country, IP country | — |
+| Profile change (`PATCH /me/profile`) | the new country | — |
+| Checkout and payment (`POST /billing/subscriptions`, `POST /billing/obligations/:id/payments`) | profile, the user's latest KYC submission, IP country | — |
+| KYC approval | submission country, profile country | age from the decrypted date of birth, recorded screening |
+| Payout request (funded and prize) | profile, latest KYC submission, approved-case submission, IP country | age; the case must have a submission (`COMPLIANCE_KYC_EVIDENCE_MISSING` otherwise) |
+| Payout release (APPROVE, MARK_PROCESSING, PAID) | profile, latest KYC submission, approved-case submission | age, then sanctions/PEP screening |
+
+KYC timing is unchanged (D-08): KYC is still required before funding and payout, not before purchase. Rejecting or cancelling a payout is never blocked by these gates.
+
+**IP country (D-43).** There is no source yet: [`GeoIpResolver`](../../apps/api/src/modules/compliance/domain/geo-ip-resolver.ts) is wired to an implementation that answers "unknown", and a gate uses the IP country only when a resolver returns one. A source (for example the Cloudflare `CF-IPCountry` header or a GeoIP database) is a new implementation of that interface; no gate changes.
+
+**Minimum age.** 18, from the KYC date of birth, evaluated server-side on UTC calendar dates ([`minimum-age.ts`](../../apps/api/src/modules/compliance/domain/minimum-age.ts)); someone born on 29 February reaches 18 on 1 March in a year without a 29 February. A submission with an invalid or future date of birth is `KYC_DATE_OF_BIRTH_INVALID` (400); under 18 is `KYC_UNDER_MINIMUM_AGE` (403). Approval and payout re-read the date from the encrypted submission, so a row inserted by another path is still caught.
+
+**Sanctions and PEP screening (D-17, D-42).** The founder approves and rejects KYC, so screening is a recorded manual attestation. Approving a case requires `screening: { outcome: "NO_MATCH", listsChecked, reasonCodes }` where a no-match covers the PEP list and at least one sanctions list (`SANCTIONS_OFAC`, `_UN`, `_EU`, `_UK`, `_OTHER`); any other outcome (`SANCTIONS_MATCH`, `PEP_MATCH`, `POSSIBLE_MATCH`) is recorded but blocks approval (`SANCTIONS_APPROVAL_BLOCKED`). Rows go to the append-only `kyc_screening_attestations` table: codes only, no names or free text. A result for an already approved case (older approvals, or a later match) is added with `POST /admin/kyc/:caseId/screening` (`KYC_REVIEW`, audited `KYC_SCREENING_RECORD`). Payout release asks a [`SanctionsScreener`](../../apps/api/src/modules/compliance/infrastructure/sanctions-screener.ts), chosen by `SANCTIONS_SCREENING_ADAPTER`:
+
+- `manual` (default in staging and production): the latest attestation of the approved case must be `NO_MATCH` (`SANCTIONS_SCREENING_REQUIRED` without one, `SANCTIONS_MATCH_RECORDED` after a match). **Approved cases that predate this change have no attestation, so their payouts stay blocked until an admin records one**; no backfill is written, because that would fabricate a screening.
+- `stub` (default in local and test): passes there and fails closed everywhere else (`SANCTIONS_SCREENING_NOT_CONFIGURED`, with an admin-facing message saying payout approval is blocked).
+
+A vendor (ComplyAdvantage, Sumsub, ...) is a further implementation of the same interface.
+
+**Tests.** `payout-compliance-gates.integration.test.ts` and the prize-payout suite (request and release), `compliance-gates.integration.test.ts` (sign-up and checkout), `drizzle-kyc-service.compliance.integration.test.ts` and `kyc-api.schemas.test.ts` (age, attestation, flags), `auth-persistence.integration.test.ts` (register), `billing-http.integration.test.ts`, the Admin `kyc-screening-route.test.tsx` and the domain unit tests next to the code.
+
 ## Sources, configuration and validation
 
 Read [KYC policy](../../apps/api/src/modules/compliance/domain/kyc-policy.ts), [controllers](../../apps/api/src/modules/compliance/presentation/), [persistence](../../apps/api/src/modules/compliance/infrastructure/drizzle-kyc-service.ts), and [schema](../../packages/database/src/schema/compliance/).
 
 Configure `KYC_DATA_ENCRYPTION_KEY_BASE64` and `KYC_PRIVATE_STORAGE_ROOT` through approved private runtime handling. KYC policy/controller/PostgreSQL tests exist; no real identity upload, storage mount, retention/deletion process or compliance assessment was performed in DOCS-001.
 
-Related: [data protection](../09-security/data-protection.md), [authorization](authorization.md), [funded rules](../01-product/funded-rules.md).
+Related: [policy documents](policy-documents.md), [data protection](../09-security/data-protection.md), [authorization](authorization.md), [funded rules](../01-product/funded-rules.md).

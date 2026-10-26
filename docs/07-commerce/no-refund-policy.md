@@ -12,7 +12,7 @@ A failed or expired invoice, mismatched amount or late payment uses the actual p
 
 ## Business and legal authority
 
-The founder's commercial intent is no refunds for the current evaluation offering. Final paid-product terms, consent/version evidence, jurisdictional consumer rights and exceptional operational handling need authoritative legal/product acceptance. The [marketing terms page](../../apps/marketing/src/routes/terms-route.tsx) is draft pre-launch website copy, not proof of finalized checkout consent or enforceability.
+The founder's commercial intent is no refunds for the current evaluation offering. Checkout now records the version and hash of the Refund Policy the buyer confirmed ([policy documents](../04-backend/policy-documents.md)); the text itself is the founder's and stays marked `DRAFT — REQUIRES LEGAL REVIEW` until published, and a Refund page exists on the Web app and the marketing site. Final paid-product terms, jurisdictional consumer rights and exceptional operational handling still need authoritative legal/product acceptance. The [marketing terms page](../../apps/marketing/src/routes/terms-route.tsx) is draft pre-launch website copy, not proof of finalized checkout consent or enforceability.
 
 If future approved work needs a refund/exception, define its commercial/legal authorization, durable provider reconciliation and idempotent accounting separately. Do not implement it as an undocumented payout or balance correction.
 

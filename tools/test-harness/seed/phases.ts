@@ -112,7 +112,7 @@ export async function seedPurchases(db: Db, config: SeedConfig): Promise<number>
       const purchase = await session.send(
         "POST",
         "/api/v1/billing/subscriptions",
-        { productId: product.id },
+        { productId: product.id, acceptCheckoutPolicies: true },
         { "idempotency-key": randomUUID() },
       );
       if (purchase.status !== 201)

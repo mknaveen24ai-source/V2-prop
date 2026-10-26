@@ -14,10 +14,21 @@ import {
 } from "@propfirm/database";
 import { z } from "zod";
 import {
+  approvalBlockedByScreening,
+  approvalNeedsScreening,
   assertCompleteKycEvidence,
+  assertCountriesAllowed,
+  assessDateOfBirth,
+  isRestrictedCountry,
+  kycDateOfBirthInvalid,
+  requiresRegionReview,
+  screeningCoverageIncomplete,
+  screeningRecordNotAllowed,
+  underMinimumAge,
   validateKycReviewEvidence,
   type KycDocumentKind,
 } from "../domain/index.js";
+import type { KycScreeningList, KycScreeningOutcome } from "@propfirm/database";
 import { DrizzleUniversalFundedService } from "../../funded/infrastructure/index.js";
 import {
   KYC_DOCUMENT_MAX_BYTES as MAX_DOCUMENT_BYTES,
@@ -112,6 +123,32 @@ function tokenHash(token: string): string {
   return createHash("sha256").update(token).digest("hex");
 }
 
+/** F-03 (D-17, D-42): what the reviewer attests. Codes only, never names or free text. */
+export interface KycScreeningInput {
+  readonly outcome: KycScreeningOutcome;
+  readonly listsChecked: readonly KycScreeningList[];
+  readonly reasonCodes: readonly string[];
+}
+
+/** A "no match" must say that both a sanctions list and the PEP list were checked (also a DB check). */
+function assertScreeningCoverage(screening: KycScreeningInput): void {
+  if (screening.outcome !== "NO_MATCH") return;
+  const sanctions = screening.listsChecked.some((list) => list.startsWith("SANCTIONS_"));
+  if (!sanctions || !screening.listsChecked.includes("PEP")) throw screeningCoverageIncomplete();
+}
+
+/** Throws the stable code for a date of birth that is invalid, in the future or under 18. */
+function assertAdultDateOfBirth(dateOfBirth: string, now: Date): void {
+  switch (assessDateOfBirth(dateOfBirth, now)) {
+    case "OK":
+      return;
+    case "UNDER_MINIMUM_AGE":
+      throw underMinimumAge();
+    default:
+      throw kycDateOfBirthInvalid();
+  }
+}
+
 export interface KycSubmissionInput {
   readonly firstName: string;
   readonly lastName: string;
@@ -175,6 +212,8 @@ export class DrizzleKycService {
 
   async submit(userId: string, caseId: string, input: KycSubmissionInput, submittedAt: Date) {
     if (!caseIdSchema.safeParse(caseId).success) throw new Error("KYC_CASE_NOT_AVAILABLE");
+    // F-03: server-side date-of-birth rules (real date, not in the future, at least 18).
+    assertAdultDateOfBirth(input.dateOfBirth.trim(), submittedAt);
     const precheck = await this.database.query<KycCaseRow>(
       "SELECT id,user_id,status FROM kyc_cases WHERE id=$1",
       [caseId],
@@ -487,17 +526,24 @@ export class DrizzleKycService {
     const responseSubmissions = [];
     for (const submission of submissions.rows) {
       const submissionDocuments = documentsBySubmission.get(submission.id) ?? [];
+      const dateOfBirth = this.#cipher.decrypt(submission.date_of_birth_encrypted);
       responseSubmissions.push(
         Object.freeze({
           id: submission.id,
           submissionNumber: submission.submission_number,
           firstName: this.#cipher.decrypt(submission.first_name_encrypted),
           lastName: this.#cipher.decrypt(submission.last_name_encrypted),
-          dateOfBirth: this.#cipher.decrypt(submission.date_of_birth_encrypted),
+          dateOfBirth,
           residentialAddress: this.#cipher.decrypt(submission.residential_address_encrypted),
           countryCode: submission.country_code,
           phone: this.#cipher.decrypt(submission.phone_encrypted),
           submittedAt: submission.submitted_at.toISOString(),
+          // F-03: what the reviewer must act on. Ukraine cannot be blocked by country code (D-41).
+          compliance: Object.freeze({
+            countryRestricted: isRestrictedCountry(submission.country_code),
+            regionReviewRequired: requiresRegionReview(submission.country_code),
+            ageCheck: assessDateOfBirth(dateOfBirth, new Date()),
+          }),
           documents: Object.freeze(
             submissionDocuments.map((document) =>
               Object.freeze({
@@ -531,6 +577,21 @@ export class DrizzleKycService {
         WHERE kyc_case_id=$1 ORDER BY created_at DESC`,
       [caseId],
     );
+    const attestations = await this.database.query<
+      {
+        id: string;
+        kyc_submission_id: string;
+        admin_id: string;
+        outcome: string;
+        lists_checked: string[];
+        reason_codes: string[];
+        attested_at: Date;
+      } & QueryResultRow
+    >(
+      `SELECT id,kyc_submission_id,admin_id,outcome,lists_checked,reason_codes,attested_at
+         FROM kyc_screening_attestations WHERE kyc_case_id=$1 ORDER BY attested_at DESC,id DESC`,
+      [caseId],
+    );
     return Object.freeze({
       caseId: kycCase.id,
       userId: kycCase.user_id,
@@ -538,6 +599,19 @@ export class DrizzleKycService {
       status: kycCase.status,
       version: kycCase.version.toString(),
       submissions: Object.freeze(responseSubmissions),
+      screeningAttestations: Object.freeze(
+        attestations.rows.map((attestation) =>
+          Object.freeze({
+            id: attestation.id,
+            submissionId: attestation.kyc_submission_id,
+            adminId: attestation.admin_id,
+            outcome: attestation.outcome,
+            listsChecked: attestation.lists_checked,
+            reasonCodes: attestation.reason_codes,
+            attestedAt: attestation.attested_at.toISOString(),
+          }),
+        ),
+      ),
       reviews: Object.freeze(
         reviews.rows.map((review) =>
           Object.freeze({
@@ -584,6 +658,7 @@ export class DrizzleKycService {
     readonly customerSafeReason: string | null;
     readonly requiredCorrections: readonly string[];
     readonly decidedAt: Date;
+    readonly screening?: KycScreeningInput | undefined;
   }) {
     const evidence = validateKycReviewEvidence(
       input.action,
@@ -593,6 +668,7 @@ export class DrizzleKycService {
       },
       input.requiredCorrections,
     );
+    if (input.screening !== undefined) assertScreeningCoverage(input.screening);
     const status =
       input.action === "APPROVE"
         ? "APPROVED"
@@ -611,19 +687,45 @@ export class DrizzleKycService {
       ) {
         throw new Error("KYC_REVIEW_STALE");
       }
-      const submission = await transaction.query<{ id: string } & QueryResultRow>(
-        "SELECT id FROM kyc_submissions WHERE kyc_case_id=$1 ORDER BY submission_number DESC LIMIT 1 FOR UPDATE",
+      const submission = await transaction.query<
+        { id: string; country_code: string; date_of_birth_encrypted: string } & QueryResultRow
+      >(
+        `SELECT id,country_code,date_of_birth_encrypted FROM kyc_submissions
+          WHERE kyc_case_id=$1 ORDER BY submission_number DESC LIMIT 1 FOR UPDATE`,
         [input.caseId],
       );
-      const submissionId = submission.rows[0]?.id;
-      if (submissionId === undefined) throw new Error("KYC_SUBMISSION_NOT_FOUND");
+      const submissionRow = submission.rows[0];
+      const submissionId = submissionRow?.id;
+      if (submissionRow === undefined || submissionId === undefined) {
+        throw new Error("KYC_SUBMISSION_NOT_FOUND");
+      }
+      if (input.action === "APPROVE") {
+        // F-03: approval re-checks the country and the age from the decrypted date of birth, and
+        // needs the founder's recorded "screened against sanctions and PEP lists: no match".
+        const profile = await transaction.query<{ country_code: string } & QueryResultRow>(
+          `SELECT profile.country_code FROM trader_profiles profile
+             JOIN kyc_cases kyc ON kyc.user_id=profile.user_id WHERE kyc.id=$1`,
+          [input.caseId],
+        );
+        assertCountriesAllowed([
+          ["KYC", submissionRow.country_code],
+          ["PROFILE", profile.rows[0]?.country_code],
+        ]);
+        assertAdultDateOfBirth(
+          this.#cipher.decrypt(submissionRow.date_of_birth_encrypted),
+          input.decidedAt,
+        );
+        if (input.screening === undefined) throw approvalNeedsScreening();
+        if (input.screening.outcome !== "NO_MATCH") throw approvalBlockedByScreening();
+      }
+      const reviewId = randomUUID();
       await transaction.query(
         `INSERT INTO kyc_reviews
            (id,kyc_case_id,submission_id,admin_id,decision,reason,customer_safe_reason,
             required_corrections,created_at)
          VALUES ($1,$2,$3,$4,$5,$6,$7,$8::jsonb,$9)`,
         [
-          randomUUID(),
+          reviewId,
           input.caseId,
           submissionId,
           input.adminId,
@@ -634,6 +736,16 @@ export class DrizzleKycService {
           input.decidedAt,
         ],
       );
+      if (input.screening !== undefined) {
+        await this.#insertAttestation(transaction, {
+          caseId: input.caseId,
+          submissionId,
+          reviewId,
+          adminId: input.adminId,
+          screening: input.screening,
+          attestedAt: input.decidedAt,
+        });
+      }
       const updated = await transaction.query(
         `UPDATE kyc_cases SET status=$2,reviewed_at=$3,version=version+1
           WHERE id=$1 AND status='UNDER_REVIEW' AND version=$4`,
@@ -660,6 +772,10 @@ export class DrizzleKycService {
           submissionId,
           reason: evidence.reasons.internalReason,
           requiredCorrections: evidence.requiredCorrections,
+          screening:
+            input.screening === undefined
+              ? null
+              : { outcome: input.screening.outcome, listsChecked: input.screening.listsChecked },
         },
       });
       return Object.freeze({
@@ -686,6 +802,84 @@ export class DrizzleKycService {
       if (!(error instanceof AccountRiskHoldError)) throw error;
       return Object.freeze({ ...decision, funded: null, fundedDeferred: error.code });
     }
+  }
+
+  async #insertAttestation(
+    transaction: Pick<DatabaseClient, "query">,
+    input: {
+      readonly caseId: string;
+      readonly submissionId: string;
+      readonly reviewId: string | null;
+      readonly adminId: string;
+      readonly screening: KycScreeningInput;
+      readonly attestedAt: Date;
+    },
+  ): Promise<void> {
+    await transaction.query(
+      `INSERT INTO kyc_screening_attestations
+         (id,kyc_case_id,kyc_submission_id,kyc_review_id,admin_id,outcome,lists_checked,
+          reason_codes,attested_at)
+       VALUES ($1,$2,$3,$4,$5,$6,$7::text[],$8::text[],$9)`,
+      [
+        randomUUID(),
+        input.caseId,
+        input.submissionId,
+        input.reviewId,
+        input.adminId,
+        input.screening.outcome,
+        [...input.screening.listsChecked],
+        [...input.screening.reasonCodes],
+        input.attestedAt,
+      ],
+    );
+  }
+
+  /**
+   * Records a screening result for a case that is already approved: the cases approved before the
+   * attestation existed, or a later match. A match blocks payout release until compliance review.
+   */
+  recordScreening(input: {
+    readonly caseId: string;
+    readonly adminId: string;
+    readonly screening: KycScreeningInput;
+    readonly recordedAt: Date;
+  }) {
+    assertScreeningCoverage(input.screening);
+    return withTransaction(this.database.pool, async (transaction) => {
+      const selected = await transaction.query<{ status: string } & QueryResultRow>(
+        "SELECT status FROM kyc_cases WHERE id=$1 FOR UPDATE",
+        [input.caseId],
+      );
+      const kycCase = selected.rows[0];
+      if (kycCase === undefined) throw new Error("KYC_CASE_NOT_FOUND");
+      if (kycCase.status !== "APPROVED") throw screeningRecordNotAllowed();
+      const submission = await transaction.query<{ id: string } & QueryResultRow>(
+        "SELECT id FROM kyc_submissions WHERE kyc_case_id=$1 ORDER BY submission_number DESC LIMIT 1",
+        [input.caseId],
+      );
+      const submissionId = submission.rows[0]?.id;
+      if (submissionId === undefined) throw new Error("KYC_SUBMISSION_NOT_FOUND");
+      await this.#insertAttestation(transaction, {
+        caseId: input.caseId,
+        submissionId,
+        reviewId: null,
+        adminId: input.adminId,
+        screening: input.screening,
+        attestedAt: input.recordedAt,
+      });
+      await recordAdminAuditEvent(transaction, {
+        after: {
+          outcome: input.screening.outcome,
+          listsChecked: input.screening.listsChecked,
+          submissionId,
+        },
+      });
+      return Object.freeze({
+        caseId: input.caseId,
+        outcome: input.screening.outcome,
+        recordedAt: input.recordedAt.toISOString(),
+      });
+    });
   }
 
   async issueDocumentAccess(input: {

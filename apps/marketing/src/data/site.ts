@@ -85,6 +85,20 @@ export const publicPages = [
     description:
       "Understand virtual balances, hypothetical results, simulation limitations and the absence of any guarantee of trading success.",
   },
+  {
+    path: "/refund",
+    label: "Refund policy",
+    title: "Refund Policy — Prop Venturas",
+    description:
+      "The Prop Venturas refund policy page: the current published version, its effective date and version history, once the final text is published.",
+  },
+  {
+    path: "/payout-terms",
+    label: "Payout terms",
+    title: "Payout Terms — Prop Venturas",
+    description:
+      "The Prop Venturas payout terms page: the current published version, its effective date and version history, once the final text is published.",
+  },
 ] as const;
 
 export const primaryPages = publicPages.filter((page) =>

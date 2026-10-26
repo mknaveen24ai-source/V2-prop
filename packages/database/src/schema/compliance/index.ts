@@ -27,3 +27,27 @@ export {
   type KycDocumentAccessToken,
   type NewKycDocumentAccessToken,
 } from "./kyc-document-access-tokens.js";
+export {
+  LEGACY_POLICY_VERSION,
+  POLICY_DOCUMENT_TYPES,
+  policyDocuments,
+  type NewPolicyDocument,
+  type PolicyDocument,
+  type PolicyDocumentType,
+} from "./policy-documents.js";
+export {
+  POLICY_ACCEPTANCE_CONTEXTS,
+  policyAcceptances,
+  type NewPolicyAcceptance,
+  type PolicyAcceptance,
+  type PolicyAcceptanceContext,
+} from "./policy-acceptances.js";
+export {
+  KYC_SCREENING_LISTS,
+  KYC_SCREENING_OUTCOMES,
+  kycScreeningAttestations,
+  type KycScreeningAttestation,
+  type KycScreeningList,
+  type KycScreeningOutcome,
+  type NewKycScreeningAttestation,
+} from "./kyc-screening-attestations.js";

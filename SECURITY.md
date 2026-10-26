@@ -64,6 +64,7 @@ Admin permission catalog (each `*_READ` is read-only; `*_MANAGE`/`*_REVIEW`/`*_D
 | Payouts              | `PAYOUTS_READ`                                        | `PAYOUTS_MANAGE` (reviewer ≠ approver ≠ payer, DB-enforced)          |
 | Competitions         | `COMPETITIONS_READ`                                   | `COMPETITIONS_MANAGE`                                                |
 | Risk holds           | `RISK_HOLDS_READ`                                     | `RISK_HOLDS_RESOLVE` (+ re-auth proof; `NO_CLAIM` needs Super Admin) |
+| Legal documents      | —                                                     | `POLICIES_MANAGE` (draft, publish once, discard drafts)              |
 | System / governance  | `SYSTEM_HEALTH_READ`, `AUDIT_READ`, `GOVERNANCE_READ` | Governance actions (re-auth, self-approval denied)                   |
 
 Every admin and support-agent mutation writes one row to the append-only `admin_audit_events` table in the same database transaction (O-02).

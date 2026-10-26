@@ -1,6 +1,7 @@
 import { lazy, Suspense, type ReactNode } from "react";
 import { Route, Routes, Navigate } from "react-router-dom";
 import { NotFoundRoute } from "../routes/not-found-route";
+import { PolicyAcceptanceGate } from "../components/policy-acceptance-gate";
 
 const LandingRoute = lazy(() =>
   import("../routes/landing-route").then((module) => ({ default: module.LandingRoute })),
@@ -85,6 +86,9 @@ const KycRoute = lazy(() =>
 );
 const FundedRoute = lazy(() =>
   import("../routes/funded-route").then((module) => ({ default: module.FundedRoute })),
+);
+const PolicyRoute = lazy(() =>
+  import("../routes/policy-route").then((module) => ({ default: module.PolicyRoute })),
 );
 const PayoutsRoute = lazy(() =>
   import("../routes/payouts-route").then((module) => ({ default: module.PayoutsRoute })),

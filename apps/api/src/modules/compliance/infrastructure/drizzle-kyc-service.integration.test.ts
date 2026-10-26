@@ -306,6 +306,12 @@ describe("Days 51-52 private manual KYC runtime", () => {
           customerSafeReason: null,
           requiredCorrections: [],
           decidedAt: NOW,
+          // F-03 (D-42): approval needs the recorded sanctions/PEP screening.
+          screening: {
+            outcome: "NO_MATCH",
+            listsChecked: ["SANCTIONS_OFAC", "SANCTIONS_UN", "PEP"],
+            reasonCodes: ["NO_HIT"],
+          },
         }),
       ),
     ).resolves.toMatchObject({ status: "APPROVED" });

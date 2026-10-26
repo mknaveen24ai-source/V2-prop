@@ -213,6 +213,10 @@ describe("weekly subscription interfaces", () => {
     expect(screen.getByText(/USD 0.90.*10% of USD 9.00/)).toBeVisible();
     expect(screen.getByText(/Funded unlock commission uses the normal weekly fee/)).toBeVisible();
   });
+  /** D-49: the purchase button stays disabled until the checkout confirmation is ticked. */
+  function acceptCheckoutPolicies() {
+    fireEvent.click(screen.getByRole("checkbox", { name: /I agree to the Terms/ }));
+  }
   function couponCheckout() {
     vi.mocked(products.getChallengeProduct).mockResolvedValue({
       id: "product-1",
@@ -243,6 +247,7 @@ describe("weekly subscription interfaces", () => {
     });
     couponCheckout();
     await screen.findByLabelText("Coupon code");
+    acceptCheckoutPolicies();
     fireEvent.change(screen.getByLabelText("Coupon code"), { target: { value: "SAVE20" } });
     fireEvent.click(screen.getByRole("button", { name: "Apply coupon" }));
     await screen.findByText("USD 7.20");
@@ -275,6 +280,7 @@ describe("weekly subscription interfaces", () => {
     vi.mocked(api.previewWeeklyCoupon).mockResolvedValue(free);
     couponCheckout();
     await screen.findByText(/USD 9.00 per week/);
+    acceptCheckoutPolicies();
     fireEvent.change(screen.getByLabelText("Coupon code"), { target: { value: "FREE100" } });
     fireEvent.click(screen.getByRole("button", { name: "Apply coupon" }));
     expect(await screen.findByText("100% DISCOUNT APPLIED")).toBeVisible();
@@ -303,6 +309,7 @@ describe("weekly subscription interfaces", () => {
     });
     couponCheckout();
     await screen.findByText(/USD 9.00 per week/);
+    acceptCheckoutPolicies();
     fireEvent.change(screen.getByLabelText("Coupon code"), { target: { value: "FREE100" } });
     fireEvent.click(screen.getByRole("button", { name: "Apply coupon" }));
     fireEvent.click(await screen.findByRole("button", { name: "Claim Free Evaluation" }));
@@ -323,6 +330,7 @@ describe("weekly subscription interfaces", () => {
     );
     couponCheckout();
     await screen.findByText(/USD 9.00 per week/);
+    acceptCheckoutPolicies();
     fireEvent.change(screen.getByLabelText("Coupon code"), { target: { value: "FREE100" } });
     fireEvent.click(screen.getByRole("button", { name: "Apply coupon" }));
     fireEvent.click(await screen.findByRole("button", { name: "Claim Free Evaluation" }));
@@ -357,6 +365,7 @@ describe("weekly subscription interfaces", () => {
     });
     couponCheckout();
     await screen.findByText(/USD 9.00 per week/);
+    acceptCheckoutPolicies();
     fireEvent.change(screen.getByLabelText("Coupon code"), { target: { value: "FREE100" } });
     fireEvent.click(screen.getByRole("button", { name: "Apply coupon" }));
     fireEvent.click(await screen.findByRole("button", { name: "Claim Free Evaluation" }));
@@ -364,5 +373,28 @@ describe("weekly subscription interfaces", () => {
       "This retry belongs to an earlier price",
     );
     expect(api.createBillingInvoice).not.toHaveBeenCalled();
+  });
+  it("D-49: requires the Terms, Refund Policy and Risk Disclosure confirmation before purchase", async () => {
+    couponCheckout();
+    await screen.findByText(/USD 9.00 per week/);
+    const confirmation = screen.getByRole("checkbox", { name: /I agree to the Terms/ });
+    const invoice = screen.getByRole("button", { name: "Create Payment Invoice" });
+    expect(confirmation).not.toBeChecked();
+    expect(invoice).toBeDisabled();
+    expect(screen.getByRole("link", { name: "Terms" })).toHaveAttribute("href", "/legal/terms");
+    expect(screen.getByRole("link", { name: "Refund Policy" })).toHaveAttribute(
+      "href",
+      "/legal/refund",
+    );
+    expect(screen.getByRole("link", { name: "Risk Disclosure" })).toHaveAttribute(
+      "href",
+      "/legal/risk-disclosure",
+    );
+    fireEvent.click(confirmation);
+    expect(invoice).toBeEnabled();
+    fireEvent.click(confirmation);
+    expect(invoice).toBeDisabled();
+    fireEvent.click(invoice);
+    expect(api.purchaseSubscription).not.toHaveBeenCalled();
   });
 });

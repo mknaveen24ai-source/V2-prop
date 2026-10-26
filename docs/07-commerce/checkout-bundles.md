@@ -18,6 +18,10 @@ For current One-Step items, each provisioned account has its own purchased balan
 
 Late provider confirmation after expired/released inventory goes to explicit review/allocation policy; it must not silently oversell or reclaim another buyer's stock. Admin retry/manual inventory fulfillment preserves actor/reason, replay and allocation guards.
 
+## Checkout consent and country check (L-03, F-03)
+
+The weekly purchase `POST /billing/subscriptions` needs `acceptCheckoutPolicies: true` (D-49: one checkbox for the Terms, the Refund Policy and the Risk Disclosure); otherwise it answers `POLICY_CHECKOUT_ACCEPTANCE_REQUIRED` (400) and nothing runs. The flag is evidence only and is not passed to the order domain. After the country check (`JURISDICTION_RESTRICTED`, 403, from the profile, the latest KYC submission and the IP country when a source exists), the current published version and hash of each document are recorded as `CHECKOUT` acceptances with IP and user agent, then the purchase runs. Paying an obligation (`POST /billing/obligations/:id/payments`) repeats the country check. KYC is still not required before purchase. See [policy documents](../04-backend/policy-documents.md) and [compliance gates](../04-backend/compliance-kyc.md#compliance-gates-f-03).
+
 ## Sources, configuration and validation
 
 Read [create-order use case](../../apps/api/src/modules/commerce/application/create-challenge-order.ts), [paid-order policy](../../apps/api/src/modules/commerce/domain/paid-order-policy.ts), [fulfillment](../../apps/api/src/modules/commerce/application/fulfill-paid-challenge-order.ts), [manual bundle fulfillment](../../apps/api/src/modules/commerce/application/manual-bundle-fulfillment.ts), [commerce persistence](../../apps/api/src/modules/commerce/infrastructure/) and [schema](../../packages/database/src/schema/commerce/).

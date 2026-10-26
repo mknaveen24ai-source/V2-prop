@@ -1,7 +1,11 @@
 import { Link } from "react-router-dom";
-import { PageIntro, PrelaunchNotice } from "../components/editorial";
+import { PageIntro, PrelaunchNotice, LegalNotice } from "../components/editorial";
+import { PublishedPolicyPage } from "../components/published-policy";
+import { publishedPolicy } from "../data/policies";
 
 export function RiskDisclosureRoute() {
+  const policy = publishedPolicy("RISK_DISCLOSURE");
+  if (policy !== null) return <PublishedPolicyPage policy={policy} category="Risk disclosure" />;
   return (
     <>
       <PageIntro
@@ -12,6 +16,7 @@ export function RiskDisclosureRoute() {
       </PageIntro>
       <div className="container">
         <PrelaunchNotice />
+        <LegalNotice />
       </div>
       <article className="legal-body container">
         <section>

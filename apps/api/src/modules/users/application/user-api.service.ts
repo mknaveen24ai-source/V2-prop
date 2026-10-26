@@ -4,6 +4,7 @@ import { withTransaction, type QueryResultRow } from "@propfirm/database";
 import { recordAdminAuditEvent } from "../../../platform/audit/index.js";
 import { RuntimeClients } from "../../../platform/infrastructure/runtime-clients.js";
 import { RealtimeRevocationService } from "../../../platform/security/realtime-revocation.service.js";
+import { assertCountriesAllowed } from "../../compliance/domain/index.js";
 
 interface UserRow extends QueryResultRow {
   readonly id: string;
@@ -182,6 +183,8 @@ export class UserApiService {
       readonly marketingConsent?: boolean;
     },
   ) {
+    // F-03: a trader cannot move the profile country into a restricted jurisdiction.
+    assertCountriesAllowed([["PROFILE", input.countryCode]]);
     const result = await this.clients.database.query<UserRow>(
       `UPDATE trader_profiles profile SET
           first_name=COALESCE($2,first_name),

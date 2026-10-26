@@ -32,6 +32,8 @@ const routeHeadings = [
   ["/privacy", /Simple website. Clear data practices/],
   ["/terms", /Understand what is available today/],
   ["/risk-disclosure", /Know the limits of a simulation/],
+  ["/refund", /Refund terms are not published yet/],
+  ["/payout-terms", /Payout terms are not published yet/],
 ] as const;
 
 describe("public routes and metadata", () => {
@@ -68,10 +70,10 @@ describe("public routes and metadata", () => {
     },
   );
 
-  it("offers exactly the ten public pages, with distinct titles and descriptions", () => {
+  it("offers exactly the twelve public pages, with distinct titles and descriptions", () => {
     expect(publicPages.map((page) => page.path)).toEqual(routeHeadings.map(([path]) => path));
-    expect(new Set(publicPages.map((page) => page.title)).size).toBe(10);
-    expect(new Set(publicPages.map((page) => page.description)).size).toBe(10);
+    expect(new Set(publicPages.map((page) => page.title)).size).toBe(12);
+    expect(new Set(publicPages.map((page) => page.description)).size).toBe(12);
   });
 
   it("preserves native initial focus and focuses content after a route change", async () => {

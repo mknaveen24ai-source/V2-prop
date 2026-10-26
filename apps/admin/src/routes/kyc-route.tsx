@@ -9,6 +9,13 @@ import {
   CardTitle,
 } from "@propfirm/ui/components/card";
 import { Textarea } from "@propfirm/ui/components/textarea";
+import {
+  ComplianceFlags,
+  RecordScreeningForm,
+  ScreeningFields,
+  ScreeningHistory,
+  readScreening,
+} from "../components/kyc-screening";
 import { DateValue, FactGrid, Notice, ResourcePanel, Status } from "../components/ui";
 import { errorMessage, useResource } from "../hooks/use-resource";
 import { formText } from "../lib/form-data";
@@ -17,7 +24,9 @@ import {
   downloadKycDocument,
   kycDetail,
   kycQueue,
+  recordKycScreening,
   startKycReview,
+  type KycScreening,
 } from "../lib/operations-api";
 
 export function KycQueueRoute() {
@@ -95,6 +104,7 @@ export function KycDetailRoute() {
   );
   const [pending, setPending] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
+  const [decisionProblem, setDecisionProblem] = useState<string | null>(null);
   const detail = resource.data;
 
   async function mutate(operation: () => Promise<unknown>) {
@@ -121,6 +131,20 @@ export function KycDetailRoute() {
       .split("\n")
       .map((value) => value.trim())
       .filter(Boolean);
+    // F-03: approval needs the recorded screening and a submission that passes the country and age
+    // checks. The server enforces the same rules; this saves a round trip with a clear reason.
+    const latest = detail.submissions[0];
+    if (
+      action === "APPROVE" &&
+      latest !== undefined &&
+      (latest.compliance.countryRestricted || latest.compliance.ageCheck !== "OK")
+    ) {
+      setDecisionProblem("This submission fails the country or age check and cannot be approved.");
+      return;
+    }
+    const { screening, problem } = readScreening(values, action);
+    setDecisionProblem(problem);
+    if (problem !== null) return;
     void mutate(() =>
       decideKyc(detail.caseId, {
         expectedVersion: detail.version,
@@ -128,8 +152,13 @@ export function KycDetailRoute() {
         internalReason: formText(values, "internalReason").trim(),
         customerSafeReason: customerSafeReason || null,
         requiredCorrections,
+        ...(screening === null ? {} : { screening }),
       }),
     );
+  }
+  function recordScreening(screening: KycScreening) {
+    if (!detail) return;
+    void mutate(() => recordKycScreening(detail.caseId, screening));
   }
   async function download(documentId: string) {
     setNotice(null);
@@ -194,6 +223,7 @@ export function KycDetailRoute() {
                       { label: "Phone", value: submission.phone },
                     ]}
                   />
+                  <ComplianceFlags submission={submission} />
                   <div className="grid gap-3 sm:grid-cols-3">
                     {submission.documents.map((document) => (
                       <div key={document.id} className="rounded-md border border-border p-4">
@@ -257,6 +287,15 @@ export function KycDetailRoute() {
                       Required corrections (one per line)
                       <Textarea name="requiredCorrections" />
                     </label>
+                    <ScreeningFields
+                      legend="Sanctions and PEP screening"
+                      hint="Required to approve (D-42): screen the applicant manually and record the result. Optional when rejecting, to record a match."
+                    />
+                    {decisionProblem && (
+                      <Notice title="Decision not submitted" variant="destructive">
+                        {decisionProblem}
+                      </Notice>
+                    )}
                     <Button type="submit" disabled={pending}>
                       {pending ? "Submitting…" : "Submit decision"}
                     </Button>
@@ -266,6 +305,21 @@ export function KycDetailRoute() {
                   <p className="text-sm text-muted-foreground">
                     This case cannot be decided in its current state.
                   </p>
+                )}
+              </CardContent>
+            </Card>
+            <Card>
+              <CardHeader>
+                <CardTitle>Sanctions and PEP screening</CardTitle>
+                <CardDescription>
+                  Recorded results, newest first. Payout release needs the latest result to be no
+                  match.
+                </CardDescription>
+              </CardHeader>
+              <CardContent className="space-y-4">
+                <ScreeningHistory attestations={detail.screeningAttestations} />
+                {detail.status === "APPROVED" && (
+                  <RecordScreeningForm pending={pending} onRecord={recordScreening} />
                 )}
               </CardContent>
             </Card>

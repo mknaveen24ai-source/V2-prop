@@ -138,6 +138,8 @@ export const previewBillingCoupon = (input: {
 }) => write<CouponPreview>("billing/coupons/preview", input, crypto.randomUUID());
 export const previewWeeklyCoupon = (productId: string, couponCode: string) =>
   previewBillingCoupon({ productId, couponCode, purpose: "SUBSCRIPTION_PURCHASE" });
+/** Call only after the trader ticked the checkout confirmation (D-49): the server records that
+ * acceptance of the current Terms, Refund Policy and Risk Disclosure before the purchase. */
 export const purchaseSubscription = (
   productId: string,
   affiliateCode: string,
@@ -148,6 +150,7 @@ export const purchaseSubscription = (
     "billing/subscriptions",
     {
       productId,
+      acceptCheckoutPolicies: true,
       ...(affiliateCode ? { affiliateCode } : {}),
       ...(coupon ? { couponCode: coupon.couponCode, couponVersion: coupon.couponVersion } : {}),
     },

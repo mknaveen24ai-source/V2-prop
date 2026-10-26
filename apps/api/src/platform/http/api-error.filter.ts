@@ -47,6 +47,7 @@ const PUBLIC_CODE_PREFIXES = [
   "IDEMPOTENCY_",
   "INTERNAL_AUTHENTICATION_",
   "INVENTORY_",
+  "JURISDICTION_",
   "JWT_",
   "KYC_",
   "NEWS_",
@@ -106,8 +107,26 @@ function statusForCode(code: string): number {
   if (code === "PROVIDER_TIMEOUT") return HttpStatus.GATEWAY_TIMEOUT;
   if (code === "PROVIDER_UNAVAILABLE") return HttpStatus.BAD_GATEWAY;
   if (code === "VALIDATION_FAILED") return HttpStatus.BAD_REQUEST;
+  // Phase 06: compliance gates and policy acceptance are authorization-style refusals.
+  if (
+    code === "POLICY_CHECKOUT_ACCEPTANCE_REQUIRED" ||
+    code === "KYC_DATE_OF_BIRTH_INVALID" ||
+    code === "KYC_SCREENING_COVERAGE_INCOMPLETE" ||
+    code === "POLICY_EFFECTIVE_DATE_INVALID"
+  ) {
+    return HttpStatus.BAD_REQUEST;
+  }
+  if (
+    code.startsWith("JURISDICTION_") ||
+    code.startsWith("SANCTIONS_") ||
+    code === "POLICY_ACCEPTANCE_REQUIRED" ||
+    code === "KYC_UNDER_MINIMUM_AGE"
+  ) {
+    return HttpStatus.FORBIDDEN;
+  }
   if (
     code === "SECURITY_COORDINATION_UNAVAILABLE" ||
+    code === "RISK_FLAG_SCAN_UNAVAILABLE" ||
     code === "ENGINE_UNAVAILABLE" ||
     code === "FEED_UNAVAILABLE" ||
     code === "PERSISTENCE_FAILURE"

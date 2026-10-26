@@ -497,6 +497,19 @@ describe("Day 27 User/Admin/Support persistence", () => {
     );
   });
 
+  it("F-03: refuses to move the profile country into a restricted jurisdiction and keeps the old one", async () => {
+    for (const countryCode of ["US", "ru", "KP"]) {
+      await expect(users.updateProfile(userId, { countryCode })).rejects.toMatchObject({
+        code: "JURISDICTION_RESTRICTED",
+      });
+    }
+    expect((await users.me(userId)).profile?.countryCode).toBe("IN");
+    // Other profile changes are unaffected.
+    await expect(users.updateProfile(userId, { firstName: "Grace" })).resolves.toMatchObject({
+      profile: { firstName: "Grace", countryCode: "IN" },
+    });
+  });
+
   it("counts only unrevoked unexpired sessions while retaining session history", async () => {
     const activeId = randomUUID();
     const expiredId = randomUUID();

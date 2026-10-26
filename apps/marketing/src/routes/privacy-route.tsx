@@ -1,8 +1,12 @@
 import { Link } from "react-router-dom";
 import { PageIntro, LegalNotice, LegalContents } from "../components/editorial";
 import { CONTACT_EMAIL } from "../data/site";
+import { PublishedPolicyPage } from "../components/published-policy";
+import { publishedPolicy } from "../data/policies";
 
 export function PrivacyRoute() {
+  const policy = publishedPolicy("PRIVACY");
+  if (policy !== null) return <PublishedPolicyPage policy={policy} category="Privacy notice" />;
   return (
     <>
       <PageIntro category="Website privacy notice" title="Simple website. Clear data practices.">

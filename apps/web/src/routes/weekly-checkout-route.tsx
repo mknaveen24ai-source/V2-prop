@@ -2,6 +2,7 @@ import { useDocumentMeta } from "../hooks/use-document-meta";
 import { useEffect, useRef, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { Button } from "@propfirm/ui/components/button";
+import { Checkbox } from "@propfirm/ui/components/checkbox";
 import { Input } from "@propfirm/ui/components/input";
 import { Card, CardHeader, CardTitle, CardContent } from "@propfirm/ui/components/card";
 import { CommerceShell } from "../components/commerce-shell";
@@ -18,6 +19,7 @@ import {
   billingError,
 } from "../lib/billing-api";
 import { formatCurrencyForDisplay } from "../lib/decimal-display";
+import { policyPath } from "../lib/policy-api";
 export function WeeklyCheckoutRoute() {
   useDocumentMeta(
     "Weekly Checkout — Prop Venturas",
@@ -37,7 +39,8 @@ export function WeeklyCheckoutRoute() {
     [error, setError] = useState<string | null>(null),
     [busy, setBusy] = useState(false),
     [version, setVersion] = useState(0),
-    [activation, setActivation] = useState<string | null>(null);
+    [activation, setActivation] = useState<string | null>(null),
+    [acceptedPolicies, setAcceptedPolicies] = useState(false);
   useEffect(() => {
     let active = true;
     setProduct(null);
@@ -80,7 +83,7 @@ export function WeeklyCheckoutRoute() {
     }
   }
   async function purchase() {
-    if (guard.current || !product || applying || grant) return;
+    if (guard.current || !product || applying || grant || !acceptedPolicies) return;
     if (
       !window.confirm(
         coupon?.free
@@ -246,9 +249,37 @@ export function WeeklyCheckoutRoute() {
                   subscriptions.
                 </p>
                 {!open && <p role="status">The payment window is closed.</p>}
+                <div className="flex items-start gap-2">
+                  <Checkbox
+                    id="accept-checkout-policies"
+                    checked={acceptedPolicies}
+                    disabled={busy || !!grant}
+                    onCheckedChange={(checked) => setAcceptedPolicies(checked === true)}
+                  />
+                  <label htmlFor="accept-checkout-policies">
+                    I agree to the{" "}
+                    <a href={policyPath("TERMS")} target="_blank" rel="noopener noreferrer">
+                      Terms
+                    </a>
+                    , the{" "}
+                    <a href={policyPath("REFUND")} target="_blank" rel="noopener noreferrer">
+                      Refund Policy
+                    </a>{" "}
+                    and the{" "}
+                    <a
+                      href={policyPath("RISK_DISCLOSURE")}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                    >
+                      Risk Disclosure
+                    </a>
+                    .
+                  </label>
+                </div>
                 <Button
                   disabled={
                     !open ||
+                    !acceptedPolicies ||
                     busy ||
                     applying ||
                     !!grant ||

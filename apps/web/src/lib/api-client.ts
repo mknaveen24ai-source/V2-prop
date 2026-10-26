@@ -3,6 +3,10 @@ const CSRF_HEADER = "x-csrf-token";
 const ERROR_CODE_PATTERN = /^[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)*$/;
 const MUTATION_METHODS = new Set(["POST", "PUT", "PATCH", "DELETE"]);
 
+/** L-03 (D-09): dispatched on `window` when the API refuses a request until the trader accepts
+ * new policy versions; the policy acceptance gate listens for it and opens its dialog. */
+export const POLICY_ACCEPTANCE_REQUIRED_EVENT = "prop-venturas:policy-acceptance-required";
+
 type ApiMethod = "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
 
 export interface ApiValidationIssue {
@@ -190,7 +194,11 @@ export function createApiClient({
       }
 
       if (!response.ok) {
-        throw new ApiClientError(await normalizeApiError(response));
+        const error = await normalizeApiError(response);
+        if (error.code === "POLICY_ACCEPTANCE_REQUIRED" && typeof window !== "undefined") {
+          window.dispatchEvent(new Event(POLICY_ACCEPTANCE_REQUIRED_EVENT));
+        }
+        throw new ApiClientError(error);
       }
 
       if (response.status === 204) return undefined as ResponseBody;

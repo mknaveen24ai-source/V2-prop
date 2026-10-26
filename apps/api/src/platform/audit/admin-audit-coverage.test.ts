@@ -82,6 +82,7 @@ function adminSupportMutations(): Handler[] {
 // list below must then be updated deliberately in the same change.
 const PINNED_AUDITED_AND_EXEMPT = [
   "DELETE /admin/auth/sessions/:sessionId | AdminAuthController.revokeSession | AUDITED ADMIN_SESSION_REVOKE ADMIN_SESSION",
+  "DELETE /admin/policies/:id | AdminPolicyApiController.discard | AUDITED POLICY_DRAFT_DISCARD POLICY_DOCUMENT",
   "DELETE /support-agent/auth/sessions/:sessionId | SupportAuthController.revokeSession | AUDITED SUPPORT_SESSION_REVOKE SUPPORT_SESSION",
   "PATCH /admin/admin-users/:id/access | AdminGovernanceController.changeAccess | AUDITED ADMIN_USER_CHANGE_ACCESS ADMIN_IDENTITY",
   "PATCH /admin/competitions/:competitionId | AdminCompetitionsController.update | AUDITED COMPETITION_UPDATE COMPETITION",
@@ -126,6 +127,7 @@ const PINNED_AUDITED_AND_EXEMPT = [
   "POST /admin/invitations/complete | AdminGovernanceController.completeInvitation | AUDITED ADMIN_INVITATION_COMPLETE ADMIN_INVITATION",
   "POST /admin/invitations/setup | AdminGovernanceController.setupInvitation | AUDITED ADMIN_INVITATION_TOTP_ENROLLMENT_START ADMIN_INVITATION",
   "POST /admin/kyc/:caseId/decision | AdminKycApiController.decide | AUDITED KYC_DECIDE KYC_CASE",
+  "POST /admin/kyc/:caseId/screening | AdminKycApiController.recordScreening | AUDITED KYC_SCREENING_RECORD KYC_CASE",
   "POST /admin/kyc/:caseId/start-review | AdminKycApiController.start | AUDITED KYC_START_REVIEW KYC_CASE",
   "POST /admin/kyc/documents/:documentId/access | AdminKycApiController.issueAccess | AUDITED KYC_DOCUMENT_ACCESS_ISSUE KYC_DOCUMENT",
   "POST /admin/news-calendar/:week/publish | NewsCalendarController.publish | AUDITED NEWS_CALENDAR_PUBLISH NEWS_CALENDAR_WEEK",

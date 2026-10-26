@@ -6,7 +6,7 @@ import {
   assertRateLimit,
   rateLimitFingerprint,
 } from "../../platform/security/redis-security.js";
-import { Body, Controller, Get, Headers, Inject, Optional, Param, Post, Req } from "@nestjs/common";
+import { Body, Controller, Get, Headers, Inject, Param, Post, Req } from "@nestjs/common";
 import { loadApiConfig } from "@propfirm/config/server";
 import { z } from "zod";
 import { ZodValidationPipe } from "../../platform/http/zod-validation.pipe.js";
@@ -14,6 +14,9 @@ import { AUTH_COOKIES } from "../../platform/security/auth-surface.js";
 import { assertCsrf } from "../../platform/security/origin-csrf.js";
 import { headerValue, parseCookies, type BrowserRequest } from "../auth/shared/index.js";
 import { TraderAuthService } from "../auth/trader/index.js";
+import { COMPLIANCE_GATES, type ComplianceGates } from "../compliance/infrastructure/index.js";
+import { PolicyService } from "../policies/application/index.js";
+import { checkoutAcceptanceRequired } from "../policies/domain/index.js";
 import { WeeklyBillingService } from "./weekly-billing-service.js";
 import { InitiateBillingPayment } from "./initiate-billing-payment.js";
 
@@ -23,6 +26,9 @@ export const weeklyPurchaseSchema = z
     affiliateCode: z.string().trim().min(1).max(100).optional(),
     couponCode: z.string().trim().min(3).max(64).optional(),
     couponVersion: z.string().regex(/^\d+$/).optional(),
+    // D-49: the single "Terms, Refund Policy and Risk Disclosure" checkbox. The server refuses a
+    // purchase unless this is exactly true (stable code POLICY_CHECKOUT_ACCEPTANCE_REQUIRED).
+    acceptCheckoutPolicies: z.boolean().optional(),
   })
   .strict();
 export const billingObligationSchema = z
@@ -40,7 +46,11 @@ export class BillingApiController {
     @Inject(WeeklyBillingService) private readonly billing: WeeklyBillingService,
     @Inject(InitiateBillingPayment) private readonly initiation: InitiateBillingPayment,
     @Inject(TraderAuthService) private readonly auth: TraderAuthService,
-    @Optional() @Inject(RuntimeClients) private readonly clients?: RuntimeClients,
+    // Required on purpose: if a module composes this controller without them, boot fails instead of
+    // silently skipping the checkout country gate (F-03) and the acceptance record (D-49).
+    @Inject(RuntimeClients) private readonly clients: RuntimeClients,
+    @Inject(COMPLIANCE_GATES) private readonly gates: ComplianceGates,
+    @Inject(PolicyService) private readonly policies: PolicyService,
   ) {}
   private async principal(request: BrowserRequest, mutation = false) {
     const cookies = parseCookies(request.headers["cookie"]);
@@ -55,8 +65,11 @@ export class BillingApiController {
     if (!access) throw new Error("AUTHENTICATION_REQUIRED");
     return this.auth.authenticate(access);
   }
+  /** F-03: profile, latest KYC and IP country at checkout and when paying (server-side, D-08). */
+  private async assertJurisdiction(userId: string, ip: string | undefined): Promise<void> {
+    await this.gates.assertCheckoutAllowed(this.clients.database, { userId, ip });
+  }
   private async couponRate(userId: string) {
-    if (!this.clients) throw new Error("SECURITY_COORDINATION_UNAVAILABLE");
     await this.clients.connect();
     await assertRateLimit(
       new RedisSecurityCoordinator(this.clients.redis),
@@ -84,7 +97,14 @@ export class BillingApiController {
     const principal = await this.principal(request, true);
     await this.auth.rateLimitRequest("checkout", request.ip, principal.subjectId);
     if (!key?.trim() || key.length > 200) throw new Error("IDEMPOTENCY_KEY_REQUIRED");
+    if (input.acceptCheckoutPolicies !== true) throw checkoutAcceptanceRequired();
+    await this.assertJurisdiction(principal.subjectId, request.ip);
     if (input.couponCode !== undefined) await this.couponRate(principal.subjectId);
+    // L-03 / D-49: evidence of the versions the buyer accepted, recorded when the purchase is submitted.
+    await this.policies.recordCheckoutAcceptances(principal.subjectId, true, {
+      ip: request.ip,
+      userAgent: headerValue(request.headers["user-agent"]),
+    });
     return {
       data: await this.billing.purchase({
         userId: principal.subjectId,
@@ -128,6 +148,7 @@ export class BillingApiController {
     const principal = await this.principal(request, true);
     await this.auth.rateLimitRequest("checkout", request.ip, principal.subjectId);
     if (!key) throw new Error("IDEMPOTENCY_KEY_REQUIRED");
+    await this.assertJurisdiction(principal.subjectId, request.ip);
     return {
       data: await this.initiation.execute({
         userId: principal.subjectId,

@@ -14,8 +14,10 @@ import { headerValue, parseCookies, type BrowserRequest } from "../../auth/share
 import { DrizzleKycService } from "../infrastructure/index.js";
 import {
   decideKycSchema,
+  recordKycScreeningSchema,
   startKycReviewSchema,
   type DecideKycRequest,
+  type RecordKycScreeningRequest,
   type StartKycReviewRequest,
 } from "./kyc-api.schemas.js";
 
@@ -106,6 +108,28 @@ export class AdminKycApiController {
         customerSafeReason: input.customerSafeReason,
         requiredCorrections: input.requiredCorrections,
         decidedAt: new Date(),
+        screening: input.screening,
+      }),
+      meta: { requestId: request.requestId ?? "unknown" },
+    };
+  }
+
+  /** F-03 (D-42): records a sanctions/PEP screening for a case approved before attestations existed. */
+  @Post(":caseId/screening")
+  @AdminAudit({ action: "KYC_SCREENING_RECORD", targetType: "KYC_CASE", targetParam: "caseId" })
+  async recordScreening(
+    @Param("caseId", new ZodValidationPipe(z.string().uuid())) caseId: string,
+    @Body(new ZodValidationPipe(recordKycScreeningSchema)) input: RecordKycScreeningRequest,
+    @Req() request: HttpRequest,
+  ) {
+    this.assertMutation(request);
+    const principal = await this.principal(request, "KYC_REVIEW");
+    return {
+      data: await this.kyc.recordScreening({
+        caseId,
+        adminId: principal.subjectId,
+        screening: input.screening,
+        recordedAt: new Date(),
       }),
       meta: { requestId: request.requestId ?? "unknown" },
     };

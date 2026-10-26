@@ -120,6 +120,7 @@ export class TraderPayoutApiController {
         idempotencyKey: assertIdempotencyKey(idempotencyKey),
         passwordReentryVerified,
         requestedAt: new Date(),
+        clientIp: request.ip,
       }),
     );
   }
@@ -148,6 +149,7 @@ export class TraderPayoutApiController {
         idempotencyKey: assertIdempotencyKey(idempotencyKey),
         passwordReentryVerified,
         requestedAt: new Date(),
+        clientIp: request.ip,
       }),
     );
   }

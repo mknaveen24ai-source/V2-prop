@@ -29,6 +29,14 @@ import {
   verifyPassword,
   type AuthTokenDeliveryPort,
 } from "../shared/index.js";
+import {
+  GEO_IP_RESOLVER,
+  NoneGeoIpResolver,
+  assertCountriesAllowed,
+  type GeoIpResolver,
+} from "../../compliance/domain/index.js";
+import { REQUIRED_ACCEPTANCE_TYPES } from "../../policies/domain/index.js";
+import { recordCurrentAcceptances } from "../../policies/infrastructure/policy-store.js";
 import type { LoginInput, RegisterInput, ResetPasswordInput } from "./trader-auth.schemas.js";
 
 // S-11: existing-account notices are throttled per account and never sent once stale.
@@ -173,6 +181,8 @@ export class TraderAuthService {
     @Optional()
     @Inject(RealtimeRevocationService)
     private readonly realtimeRevocation?: RealtimeRevocationService,
+    // F-03 (D-43): no IP-country source is wired yet; the default answers "unknown".
+    @Optional() @Inject(GEO_IP_RESOLVER) private readonly geoIp: GeoIpResolver = new NoneGeoIpResolver(),
   ) {}
 
   async rateLimit(namespace: string, ...identities: readonly string[]): Promise<void> {
@@ -281,7 +291,15 @@ export class TraderAuthService {
     return success;
   }
 
-  async register(input: RegisterInput): Promise<Readonly<{ accepted: true }>> {
+  async register(
+    input: RegisterInput,
+    context: Readonly<{ ip?: string | undefined; userAgent?: string | undefined }> = {},
+  ): Promise<Readonly<{ accepted: true }>> {
+    // F-03: restricted declared or IP country is refused before any account work (D-08).
+    assertCountriesAllowed([
+      ["DECLARED", input.country],
+      ["IP", await this.geoIp.countryOf(context.ip)],
+    ]);
     const now = new Date();
     const userId = randomUUID();
     const tokenId = randomUUID();
@@ -311,6 +329,15 @@ export class TraderAuthService {
             now,
           ],
         );
+        // L-03: evidence of exactly which version of each document was current when accepted.
+        await recordCurrentAcceptances(transaction, {
+          userId,
+          types: REQUIRED_ACCEPTANCE_TYPES,
+          context: "REGISTER",
+          acceptedAt: now,
+          ip: context.ip,
+          userAgent: context.userAgent,
+        });
         await transaction.query(
           `INSERT INTO trader_credentials
              (user_id,password_hash,password_changed_at,created_at,updated_at)
@@ -729,6 +756,18 @@ export class TraderAuthService {
       throw new TraderAuthError("SESSION_INVALID", "Authentication session is invalid");
     }
     return principal;
+  }
+
+  /**
+   * Signature and expiry check only (no session lookup): the subject of a valid trader access token,
+   * else null. The policy re-acceptance guard uses it; controllers still run `authenticate`.
+   */
+  async tokenSubject(accessToken: string): Promise<string | null> {
+    try {
+      return (await this.jwt.verify(accessToken)).subjectId;
+    } catch {
+      return null;
+    }
   }
 
   async logout(principal: SessionPrincipal): Promise<void> {

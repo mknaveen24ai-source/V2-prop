@@ -16,7 +16,7 @@ Development/preview default to localhost port 4174. [Build script](../../apps/ma
 
 ## Public content and design
 
-[Evaluation catalog](../../apps/marketing/src/data/evaluation-catalog.ts) is reviewed display data: six sizes and 12%/2%/4% trailing/35% rules with pre-launch availability. It does not fetch stock, calculate financial results or enable checkout. Legal pages are draft pre-launch website notices; they do not establish finalized paid-trading terms.
+[Evaluation catalog](../../apps/marketing/src/data/evaluation-catalog.ts) is reviewed display data: six sizes and 12%/2%/4% trailing/35% rules with pre-launch availability. It does not fetch stock, calculate financial results or enable checkout. Legal pages are draft pre-launch website notices; they do not establish finalized paid-trading terms. `/refund` and `/payout-terms` exist as placeholders that promise nothing. The site never fetches policy text at runtime (strict CSP); once the founder publishes a document, `pnpm --filter @propfirm/marketing policies:sync -- --api <origin>` copies the published versions into `src/data/policy-snapshot.json` and the next build renders them in place of the built-in draft ([policy documents](../04-backend/policy-documents.md)).
 
 The app imports public primitives/brand from `@propfirm/ui`, has its own theme storage key `prop-venturas-marketing-theme`, responsive layouts, skip link and reduced-motion CSS. Local [image assets](../../apps/marketing/public/images/) include hero/alpine/stairs/district/water at four widths (20 WebP files), plus the multi-size ICO favicon, Apple touch icon and PNG OpenGraph image. No backend/client secret belongs in this bundle.
 

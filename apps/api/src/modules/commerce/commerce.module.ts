@@ -18,6 +18,8 @@ import {
 import { SystemClock } from "@propfirm/shared/time";
 import { RuntimeClients } from "../../platform/infrastructure/runtime-clients.js";
 import { AuthModule } from "../auth/auth.module.js";
+import { ComplianceCoreModule } from "../compliance/compliance-core.module.js";
+import { PoliciesModule } from "../policies/policies.module.js";
 import { CreateChallengeUseCase } from "../challenges/application/index.js";
 import {
   DrizzleChallengeLifecyclePersistence,
@@ -70,7 +72,7 @@ function challengeCreation(clients: RuntimeClients) {
 }
 
 @Module({
-  imports: [AuthModule],
+  imports: [AuthModule, ComplianceCoreModule, PoliciesModule],
   controllers: [
     CommerceApiController,
     BillingApiController,

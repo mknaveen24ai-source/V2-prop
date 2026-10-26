@@ -6,7 +6,8 @@
   "scripts": {
     "build": "node scripts/weekly-catalog.mjs && tsc -p tsconfig.json --noEmit && node scripts/build.mjs",
     "dev": "vite --host 127.0.0.1",
-    "lint": "eslint src vite.config.ts --max-warnings 0 && node --check scripts/build.mjs && node --check scripts/preview.mjs && node --check scripts/verify-output.mjs && node --check scripts/weekly-catalog.mjs",
+    "lint": "eslint src vite.config.ts --max-warnings 0 && node --check scripts/build.mjs && node --check scripts/preview.mjs && node --check scripts/verify-output.mjs && node --check scripts/weekly-catalog.mjs && node --check scripts/sync-policies.mjs",
+    "policies:sync": "node scripts/sync-policies.mjs",
     "preview": "node scripts/preview.mjs",
     "test": "vitest run",
     "typecheck": "tsc -p tsconfig.json --noEmit"

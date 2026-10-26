@@ -4,7 +4,7 @@
 
 ## Actual surfaces
 
-[Admin routing](../../apps/admin/src/app/app.tsx) defines login/invitation, overview, traders/detail, accounts/detail, payments/reviews, security, inventory, challenge review queue/detail, KYC queue/detail, funded activation, payouts, bundles, weekly tier analytics, analytics, system health, audit, Admin users, governance, break-glass/balance and competitions/detail.
+[Admin routing](../../apps/admin/src/app/app.tsx) defines login/invitation, overview, traders/detail, accounts/detail, payments/reviews, security, inventory, challenge review queue/detail, KYC queue/detail (sanctions/PEP attestation form, restricted-country, Ukraine region and age flags), legal documents (policy drafts and publishing), funded activation, payouts, bundles, weekly tier analytics, analytics, system health, audit, Admin users, governance, break-glass/balance and competitions/detail.
 
 Analytics covers users, challenge sales, funded accounts, payouts, affiliates and coupons with exact server metrics, Recharts projections, accessible values and CSV. A chart number is display-only. CONFIRMED payment settlement, not invoice creation, contributes to settled sales; gross sales must not be labelled profit.
 

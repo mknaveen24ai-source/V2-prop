@@ -104,8 +104,9 @@ export function LegalNotice() {
     <Alert className="notice" role="note">
       <AlertTitle>Draft — founder and legal confirmation required before publication</AlertTitle>
       <AlertDescription>
-        This notice describes the current static website. Operator details, hosting practices and
-        any future commercial terms must be confirmed before public release.
+        <strong>DRAFT — REQUIRES LEGAL REVIEW.</strong> This notice describes the current static
+        website. Operator details, hosting practices and any future commercial terms must be
+        confirmed before public release.
       </AlertDescription>
     </Alert>
   );

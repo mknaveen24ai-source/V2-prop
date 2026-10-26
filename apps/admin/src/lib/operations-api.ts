@@ -158,6 +158,13 @@ export interface KycCase {
     residentialAddress: string;
     countryCode: string;
     phone: string;
+    /** F-03: what the reviewer must act on (D-41). Computed by the server from country and date of birth. */
+    compliance: {
+      countryRestricted: boolean;
+      regionReviewRequired: boolean;
+      /** OK | UNDER_MINIMUM_AGE | IN_THE_FUTURE | INVALID */
+      ageCheck: string;
+    };
     documents: {
       id: string;
       kind: string;
@@ -165,6 +172,16 @@ export interface KycCase {
       sizeBytes: string;
       validationStatus: string | null;
     }[];
+  }[];
+  /** F-03 (D-17, D-42): recorded sanctions/PEP screening results, newest first. Codes only. */
+  screeningAttestations: {
+    id: string;
+    submissionId: string;
+    adminId: string;
+    outcome: string;
+    listsChecked: string[];
+    reasonCodes: string[];
+    attestedAt: string;
   }[];
   reviews: {
     id: string;
@@ -197,6 +214,14 @@ export async function kycDetail(caseId: string, signal?: AbortSignal): Promise<K
         residentialAddress: text(submission["residentialAddress"]),
         countryCode: text(submission["countryCode"]),
         phone: text(submission["phone"]),
+        compliance: (() => {
+          const compliance = object(submission["compliance"]);
+          return {
+            countryRestricted: boolean(compliance["countryRestricted"]),
+            regionReviewRequired: boolean(compliance["regionReviewRequired"]),
+            ageCheck: text(compliance["ageCheck"]),
+          };
+        })(),
         documents: list(submission["documents"], (document) => {
           const value = object(document);
           return {
@@ -207,6 +232,18 @@ export async function kycDetail(caseId: string, signal?: AbortSignal): Promise<K
             validationStatus: optionalText(value["validationStatus"]),
           };
         }),
+      };
+    }),
+    screeningAttestations: list(row["screeningAttestations"], (item) => {
+      const attestation = object(item);
+      return {
+        id: text(attestation["id"]),
+        submissionId: text(attestation["submissionId"]),
+        adminId: text(attestation["adminId"]),
+        outcome: text(attestation["outcome"]),
+        listsChecked: list(attestation["listsChecked"], text),
+        reasonCodes: list(attestation["reasonCodes"], text),
+        attestedAt: text(attestation["attestedAt"]),
       };
     }),
     reviews: list(row["reviews"], (item) => {
@@ -228,6 +265,32 @@ export async function startKycReview(caseId: string, expectedVersion: string) {
     json: { expectedVersion },
   });
 }
+/** F-03 (D-17, D-42): the codes a reviewer attests; never names or free text. */
+export const KYC_SCREENING_OUTCOMES = [
+  "NO_MATCH",
+  "SANCTIONS_MATCH",
+  "PEP_MATCH",
+  "POSSIBLE_MATCH",
+] as const;
+export const KYC_SCREENING_LISTS = [
+  "SANCTIONS_OFAC",
+  "SANCTIONS_UN",
+  "SANCTIONS_EU",
+  "SANCTIONS_UK",
+  "SANCTIONS_OTHER",
+  "PEP",
+] as const;
+export const KYC_SCREENING_REASON_CODES = [
+  "NO_HIT",
+  "FALSE_POSITIVE_CLEARED",
+  "ESCALATED_FOR_REVIEW",
+  "CONFIRMED_HIT",
+] as const;
+export interface KycScreening {
+  outcome: (typeof KYC_SCREENING_OUTCOMES)[number];
+  listsChecked: (typeof KYC_SCREENING_LISTS)[number][];
+  reasonCodes: (typeof KYC_SCREENING_REASON_CODES)[number][];
+}
 export async function decideKyc(
   caseId: string,
   input: {
@@ -236,12 +299,22 @@ export async function decideKyc(
     internalReason: string;
     customerSafeReason: string | null;
     requiredCorrections: string[];
+    /** Required to approve; optional otherwise (a match found while rejecting is recorded). */
+    screening?: KycScreening;
   },
 ) {
   return adminClient.request(`${API}/kyc/${encodeURIComponent(caseId)}/decision`, {
     authenticated: true,
     method: "POST",
     json: input,
+  });
+}
+/** Adds a screening result to an already approved case (cases approved before the attestation existed, or a later match). */
+export async function recordKycScreening(caseId: string, screening: KycScreening) {
+  return adminClient.request(`${API}/kyc/${encodeURIComponent(caseId)}/screening`, {
+    authenticated: true,
+    method: "POST",
+    json: { screening },
   });
 }
 export async function downloadKycDocument(documentId: string): Promise<void> {

@@ -1206,6 +1206,13 @@ export function loadApiConfig(environment?: RawEnvironment): ApiConfig {
       requestTimeoutMilliseconds: parsed.INTERNAL_REQUEST_TIMEOUT_MS,
     }),
     realtime: Object.freeze({ ticketTtlSeconds: parsed.REALTIME_TICKET_TTL_SECONDS }),
+    compliance: Object.freeze({
+      sanctionsScreening: Object.freeze({
+        adapter:
+          parsed.SANCTIONS_SCREENING_ADAPTER ??
+          (parsed.APP_ENV === "local" || parsed.APP_ENV === "test" ? "stub" : "manual"),
+      }),
+    }),
     dataProtection: Object.freeze({
       kyc: Object.freeze({
         keyring: dataKeyring(

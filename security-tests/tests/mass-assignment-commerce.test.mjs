@@ -68,7 +68,7 @@ describe("[Mass assignment] privileged fields in mutation bodies", () => {
       (
         await t.client.post(
           "/api/v1/billing/subscriptions",
-          { productId: product.id, [field]: value },
+          { productId: product.id, acceptCheckoutPolicies: true, [field]: value },
           idem(),
         )
       ).status,
@@ -163,7 +163,7 @@ describe("[Commerce tampering]", () => {
     const product = await firstProduct(t.client);
     const response = await t.client.post(
       "/api/v1/billing/subscriptions",
-      { productId: product.id, ...change },
+      { productId: product.id, acceptCheckoutPolicies: true, ...change },
       idem(),
     );
     expect(response.status).toBeGreaterThanOrEqual(400);
@@ -177,7 +177,7 @@ describe("[Commerce tampering]", () => {
     const product = await firstProduct(t.client);
     const response = await t.client.post(
       "/api/v1/billing/subscriptions",
-      { productId: product.id, couponCode },
+      { productId: product.id, acceptCheckoutPolicies: true, couponCode },
       idem(),
     );
     expect(response.status).toBeGreaterThanOrEqual(400);
@@ -196,7 +196,11 @@ describe("[Commerce tampering]", () => {
   it("the server price is what the invoice charges", async () => {
     const product = await firstProduct(t.client);
     const subscription = (
-      await t.client.post("/api/v1/billing/subscriptions", { productId: product.id }, idem())
+      await t.client.post(
+        "/api/v1/billing/subscriptions",
+        { productId: product.id, acceptCheckoutPolicies: true },
+        idem(),
+      )
     ).json.data;
     expect(subscription.amount).toBe(product.basePrice);
     const payment = (

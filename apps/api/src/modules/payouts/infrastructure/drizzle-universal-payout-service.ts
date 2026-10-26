@@ -233,6 +233,10 @@ export class DrizzleUniversalPayoutService {
     private readonly database: DatabaseClient,
     protection: ApiConfig["dataProtection"]["payoutDestination"] = loadApiConfig().dataProtection
       .payoutDestination,
+    private readonly releaseGate: PayoutReleaseGate = payoutReleaseGateFromConfig(),
+    private readonly requestCompliance: PayoutRequestComplianceCheck = createPayoutComplianceCheck(
+      loadApiConfig(),
+    ),
   ) {
     this.#cipher = new FieldCipher(protection.keyring, "base64url");
   }
@@ -312,8 +316,10 @@ export class DrizzleUniversalPayoutService {
     readonly idempotencyKey: string;
     readonly passwordReentryVerified: boolean;
     readonly requestedAt: Date;
+    /** Trusted client address, for the F-03 IP-country gate (unused until a resolver is wired). */
+    readonly clientIp?: string | undefined;
   }) {
-    const destination = confirmPayoutDestination(input.destination);
+    const destination = canonicalPayoutDestination(confirmPayoutDestination(input.destination));
     const requestFingerprint = fingerprint({
       fundedAccountId: input.fundedAccountId,
       requestedAmount: input.requestedAmount,
@@ -413,6 +419,12 @@ export class DrizzleUniversalPayoutService {
         activatedAt: account.activated_at,
         paidPayoutCount: fact.paid_count,
         now: input.requestedAt,
+      });
+      // F-03: restricted country (KYC, profile, IP) and age, under the same lock as the request.
+      await this.requestCompliance.assertRequestCompliant(transaction, {
+        userId: input.userId,
+        fundedAccountId: input.fundedAccountId,
+        clientIp: input.clientIp,
       });
       const payoutId = randomUUID();
       const publicNumber = await allocateDisplayNumber(transaction, "PAYOUT");

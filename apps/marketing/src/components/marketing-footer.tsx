@@ -39,6 +39,8 @@ export function MarketingFooter() {
             <Link to="/privacy">Privacy notice</Link>
             <Link to="/terms">Website terms</Link>
             <Link to="/risk-disclosure">Risk disclosure</Link>
+            <Link to="/refund">Refund policy</Link>
+            <Link to="/payout-terms">Payout terms</Link>
           </nav>
         </div>
         <Separator />

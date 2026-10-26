@@ -1,4 +1,4 @@
-name: pipzora-devtools-001-support
+name: prop-venturas-devtools-001-support
 x-app: &app
   image: chatwoot/chatwoot@sha256:03a03a85a00f1d119367deb0d090a56e553468d0aa5e9194a57eba7c61deb7de
   profiles: [support]

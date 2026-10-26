@@ -1,6 +1,5 @@
 import { Inject, Injectable } from "@nestjs/common";
 import type { QueryResultRow } from "@propfirm/database";
-import { challengeModelDisplayName } from "@propfirm/shared/challenge-products";
 import { RuntimeClients } from "../../platform/infrastructure/runtime-clients.js";
 
 interface OverviewRow extends QueryResultRow {
@@ -166,7 +165,7 @@ export class AdminInsightsService {
               COALESCE(challenge_counts.expired,'0') AS expired,COALESCE(funded_counts.funded,'0') AS funded
          FROM challenge_products product
          JOIN challenge_models model ON model.id=product.model_id
-           AND model.model_code='PIPZORA_ONE_STEP' AND model.challenge_type='ONE_STEP' AND model.status='ACTIVE'
+           AND model.model_code='PROP_VENTURAS_ONE_STEP' AND model.challenge_type='ONE_STEP' AND model.status='ACTIVE'
          JOIN (VALUES (10000::numeric,9::numeric),(25000,19),(50000,29),(100000,49),(200000,99)) AS tier(size,fee)
            ON product.account_size=tier.size AND product.base_price=tier.fee
          LEFT JOIN purchases ON purchases.product_id=product.id
@@ -195,7 +194,7 @@ export class AdminInsightsService {
           return Object.freeze({
             id: row.id,
             modelCode: row.model_code,
-            modelName: challengeModelDisplayName(row.model_name),
+            modelName: row.model_name,
             stepType: row.challenge_type,
             status: row.status,
             accountSize: row.account_size,

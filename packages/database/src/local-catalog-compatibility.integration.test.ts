@@ -21,6 +21,11 @@ import {
   type IsolatedTestDatabase,
 } from "./test-utils/index.js";
 
+// Identifier policy (Prop Venturas rebrand): every database here stops at originals 0000-0047,
+// before migration 0057 renames the brand, so the retained `PIPZORA_*` model codes and the
+// `md5('pipzora:...')` primary keys below are the data the applied migrations created. The
+// `pipzora_migrations` ledger schema is the pre-0057 runtime name, kept only to prove a database
+// created by the previous release still fails closed instead of reaching the standard runner.
 const currentMigrationsFolder = fileURLToPath(new URL("./migrations", import.meta.url));
 // The reviewed v1 lineage covers originals 0000-0047; see createHistoricalRetentionV1Folder.
 let migrationsFolder: string;
@@ -87,7 +92,7 @@ async function noCompatibilityMarker(database: IsolatedTestDatabase) {
   expect(
     (
       await database.client.query(
-        "SELECT EXISTS(SELECT 1 FROM pg_namespace WHERE nspname='pipzora_migrations') AS present",
+        "SELECT EXISTS(SELECT 1 FROM pg_namespace WHERE nspname IN ('prop_venturas_migrations','pipzora_migrations')) AS present",
         [],
       )
     ).rows,
@@ -133,9 +138,7 @@ describe("historical-retention-v1 real PostgreSQL lineage", () => {
       expect(await protectedHistoricalEvidence(database)).toEqual(before);
       expect(await retiredCatalogEvidence(database)).toEqual(retiredBefore);
       expect(await history(database)).toEqual(originalHistory);
-      const evidenceFolder =
-        process.env["PROP_VENTURAS_LOCAL_CATALOG_EVIDENCE_DIR"] ??
-        process.env["PIPZORA_LOCAL_CATALOG_EVIDENCE_DIR"];
+      const evidenceFolder = process.env["PROP_VENTURAS_LOCAL_CATALOG_EVIDENCE_DIR"];
       if (evidenceFolder) {
         await mkdir(evidenceFolder, { recursive: true });
         await writeFile(
@@ -155,7 +158,7 @@ describe("historical-retention-v1 real PostgreSQL lineage", () => {
               originalMigrationRows: originalHistory.length,
               compatibilityOperations: (
                 await database.client.query(
-                  "SELECT original_idx,operation_kind,operation_hash FROM pipzora_migrations.compatibility_operations ORDER BY original_idx",
+                  "SELECT original_idx,operation_kind,operation_hash FROM prop_venturas_migrations.compatibility_operations ORDER BY original_idx",
                   [],
                 )
               ).rows,
@@ -176,7 +179,7 @@ describe("historical-retention-v1 real PostgreSQL lineage", () => {
       expect(
         (
           await database.client.query(
-            "SELECT original_idx,operation_kind FROM pipzora_migrations.compatibility_operations ORDER BY original_idx",
+            "SELECT original_idx,operation_kind FROM prop_venturas_migrations.compatibility_operations ORDER BY original_idx",
             [],
           )
         ).rows,
@@ -212,7 +215,7 @@ describe("historical-retention-v1 real PostgreSQL lineage", () => {
       const upgraded = await protectedHistoricalEvidence(database);
       const ledger = (
         await database.client.query(
-          "SELECT * FROM pipzora_migrations.compatibility_operations ORDER BY original_idx",
+          "SELECT * FROM prop_venturas_migrations.compatibility_operations ORDER BY original_idx",
           [],
         )
       ).rows;
@@ -222,7 +225,7 @@ describe("historical-retention-v1 real PostgreSQL lineage", () => {
       expect(
         (
           await database.client.query(
-            "SELECT * FROM pipzora_migrations.compatibility_operations ORDER BY original_idx",
+            "SELECT * FROM prop_venturas_migrations.compatibility_operations ORDER BY original_idx",
             [],
           )
         ).rows,
@@ -392,7 +395,7 @@ describe("historical-retention-v1 real PostgreSQL lineage", () => {
       expect(
         (
           await database.client.query(
-            "SELECT count(*)::int AS n FROM pipzora_migrations.compatibility_operations",
+            "SELECT count(*)::int AS n FROM prop_venturas_migrations.compatibility_operations",
             [],
           )
         ).rows,
@@ -447,7 +450,7 @@ describe("historical-retention-v1 real PostgreSQL lineage", () => {
     try {
       await applyHistoricalRetentionMigrations({ database: database.client.db, migrationsFolder });
       await database.client.query(
-        "UPDATE pipzora_migrations.compatibility_operations SET operation_hash=repeat('0',64) WHERE original_idx=45",
+        "UPDATE prop_venturas_migrations.compatibility_operations SET operation_hash=repeat('0',64) WHERE original_idx=45",
         [],
       );
       const before = await protectedHistoricalEvidence(database);
@@ -529,20 +532,27 @@ describe("historical-retention-v1 real PostgreSQL lineage", () => {
     }
   }, 30_000);
 
-  it("rejects a partial durable lineage marker instead of silently reentering standard migrations", async () => {
-    const { database } = await createFixture();
-    try {
-      await database.client.query("CREATE SCHEMA pipzora_migrations", []);
-      const before = await protectedHistoricalEvidence(database);
-      await expect(
-        applyMigrations({ database: database.client.db, migrationsFolder }),
-      ).rejects.toThrow();
-      expect(await protectedHistoricalEvidence(database)).toEqual(before);
-      expect(await history(database)).toHaveLength(40);
-    } finally {
-      await dispose(database);
-    }
-  }, 30_000);
+  // The second name is the ledger schema's name before migration 0057: a database created by the
+  // previous release must still be recognised as compatibility-managed (and fail closed here)
+  // rather than be mistaken for "no lineage" and handed to the standard runner.
+  it.each(["prop_venturas_migrations", "pipzora_migrations"])(
+    "rejects a partial durable lineage marker (%s) instead of silently reentering standard migrations",
+    async (ledgerSchema) => {
+      const { database } = await createFixture();
+      try {
+        await database.client.query(`CREATE SCHEMA ${ledgerSchema}`, []);
+        const before = await protectedHistoricalEvidence(database);
+        await expect(
+          applyMigrations({ database: database.client.db, migrationsFolder }),
+        ).rejects.toThrow();
+        expect(await protectedHistoricalEvidence(database)).toEqual(before);
+        expect(await history(database)).toHaveLength(40);
+      } finally {
+        await dispose(database);
+      }
+    },
+    30_000,
+  );
 
   it("detects an injected historical-row rewrite and rolls back all upgrade operations", async () => {
     const { database } = await createFixture();

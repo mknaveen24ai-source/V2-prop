@@ -136,7 +136,7 @@ export class PostgresEngineHydrationRepository implements EngineHydrationReposit
                 active_rule.overall_loss_percent::text AS active_overall_loss_percent,
                 day.starting_day::text AS day_starting_day,day.effective_day::text AS day_effective_day,
                 day.status AS day_status,
-                public.account_day_history_issue(account.id,(public.pipzora_risk_now() AT TIME ZONE 'UTC')::date) AS day_history_issue
+                public.account_day_history_issue(account.id,(public.prop_venturas_risk_now() AT TIME ZONE 'UTC')::date) AS day_history_issue
            FROM trading_accounts account
            LEFT JOIN account_day_authorities day ON day.trading_account_id=account.id
            LEFT JOIN funded_account_instances funded_instance ON funded_instance.trading_account_id=account.id

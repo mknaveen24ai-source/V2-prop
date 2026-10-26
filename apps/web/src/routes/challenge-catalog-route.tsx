@@ -1,4 +1,3 @@
-import { challengeModelDisplayName } from "@propfirm/shared/challenge-products";
 import * as React from "react";
 import {
   ArrowLeftIcon,
@@ -79,7 +78,7 @@ function ProductCard({ product }: { readonly product: ChallengeProduct }) {
       <CardHeader>
         <div className="min-w-0">
           <CardTitle asChild>
-            <h2>{challengeModelDisplayName(product.modelName)}</h2>
+            <h2>{product.modelName}</h2>
           </CardTitle>
           <CardDescription>Product version {product.productVersion}</CardDescription>
         </div>

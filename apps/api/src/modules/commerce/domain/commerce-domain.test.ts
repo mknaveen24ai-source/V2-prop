@@ -64,7 +64,7 @@ describe("Challenge product authority", () => {
         {
           challengeModelId: "20000000-0000-4000-8000-000000000001",
           modelRuleVersionId: "30000000-0000-4000-8000-000000000001",
-          modelId: "PIPZORA_ONE_STEP",
+          modelId: "PROP_VENTURAS_ONE_STEP",
         },
         1,
       ).basePrice,
@@ -97,7 +97,7 @@ describe("Challenge product authority", () => {
         {
           challengeModelId: "20000000-0000-4000-8000-000000000001",
           modelRuleVersionId: "30000000-0000-4000-8000-000000000001",
-          modelId: "PIPZORA_ONE_STEP",
+          modelId: "PROP_VENTURAS_ONE_STEP",
         },
         1,
       ),

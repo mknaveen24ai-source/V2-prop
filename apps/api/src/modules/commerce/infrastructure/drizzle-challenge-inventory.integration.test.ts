@@ -39,7 +39,7 @@ describe("Day 48 challenge inventory against PostgreSQL", () => {
     );
     modelOne = (
       await testDatabase.client.query<{ id: string }>(
-        "SELECT id FROM challenge_models WHERE model_code='PIPZORA_ONE_STEP' AND status='ACTIVE'",
+        "SELECT id FROM challenge_models WHERE model_code='PROP_VENTURAS_ONE_STEP' AND status='ACTIVE'",
         [],
       )
     ).rows[0]!.id;

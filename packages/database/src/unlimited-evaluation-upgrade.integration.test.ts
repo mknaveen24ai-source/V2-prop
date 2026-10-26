@@ -18,13 +18,24 @@ import {
 const folder = fileURLToPath(new URL("./migrations", import.meta.url));
 // Most tests create a disposable database and replay the full migration chain.
 describe("BR003 unlimited evaluation forward upgrade", { timeout: 30000 }, () => {
-  let temporary: string, database: IsolatedTestDatabase;
+  let temporary: string, preRename: string, database: IsolatedTestDatabase;
   beforeAll(async () => {
     temporary = await mkdtemp(join(tmpdir(), "br003-upgrade-"));
     await mkdir(join(temporary, "meta"));
     const journal = JSON.parse(await readFile(join(folder, "meta/_journal.json"), "utf8")) as {
       entries: { idx: number; tag: string }[];
     };
+    // The chain as it stood before migration 0057 renames the brand. The 0047 text is re-executed
+    // below as a replay check and names the pre-rename model, so it is only meaningful here.
+    preRename = await mkdtemp(join(tmpdir(), "br003-pre57-"));
+    await mkdir(join(preRename, "meta"));
+    const preRenameEntries = journal.entries.filter((e) => e.idx < 57);
+    for (const e of preRenameEntries)
+      await copyFile(join(folder, e.tag + ".sql"), join(preRename, e.tag + ".sql"));
+    await writeFile(
+      join(preRename, "meta/_journal.json"),
+      JSON.stringify({ ...journal, entries: preRenameEntries }),
+    );
     journal.entries = journal.entries.filter((e) => e.idx < 47);
     for (const e of journal.entries)
       await copyFile(join(folder, e.tag + ".sql"), join(temporary, e.tag + ".sql"));
@@ -40,6 +51,7 @@ describe("BR003 unlimited evaluation forward upgrade", { timeout: 30000 }, () =>
       await database.destroy();
     }
     if (temporary) await rm(temporary, { recursive: true, force: true });
+    if (preRename) await rm(preRename, { recursive: true, force: true });
   });
   it("initializes a fresh installation with five unlimited version-3 weekly products", async () => {
     const fresh = await createIsolatedTestDatabase({
@@ -156,7 +168,7 @@ describe("BR003 unlimited evaluation forward upgrade", { timeout: 30000 }, () =>
           )
         ).rows,
       );
-    await applyMigrations({ database: database.client.db, migrationsFolder: folder });
+    await applyMigrations({ database: database.client.db, migrationsFolder: preRename });
     expect(
       (
         await database.client.query(
@@ -215,7 +227,7 @@ describe("BR003 unlimited evaluation forward upgrade", { timeout: 30000 }, () =>
       await database.client.query("SELECT * FROM challenge_phase_attempts ORDER BY id", [])
     ).rows;
     const catalogAfter = await catalogState(database);
-    await applyMigrations({ database: database.client.db, migrationsFolder: folder });
+    await applyMigrations({ database: database.client.db, migrationsFolder: preRename });
     const sql = await readFile(join(folder, "0047_unlimited_evaluation_duration.sql"), "utf8");
     await withTransaction(database.client.pool, (tx) => tx.query(sql, []));
     expect(
@@ -324,7 +336,8 @@ describe("BR003 unlimited evaluation forward upgrade", { timeout: 30000 }, () =>
     [
       "unexpected canonical model",
       false,
-      "UPDATE challenge_models SET model_number=24 WHERE model_code='PIPZORA_ONE_STEP'",
+      // The database here stops at 0046, before the brand rename; match by the stable suffix.
+      "UPDATE challenge_models SET model_number=24 WHERE model_code LIKE '%\\_ONE\\_STEP'",
     ],
   ] as const)("rejects %s without repairing catalog data", async (_label, upgraded, mutation) => {
     const db = await createIsolatedTestDatabase({
@@ -332,7 +345,7 @@ describe("BR003 unlimited evaluation forward upgrade", { timeout: 30000 }, () =>
       migrationsFolder: temporary,
     });
     try {
-      if (upgraded) await applyMigrations({ database: db.client.db, migrationsFolder: folder });
+      if (upgraded) await applyMigrations({ database: db.client.db, migrationsFolder: preRename });
       await db.client.query(mutation, []);
       const before = await catalogState(db);
       const sql = await readFile(join(folder, "0047_unlimited_evaluation_duration.sql"), "utf8");

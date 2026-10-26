@@ -1,6 +1,6 @@
-# PIPZORA tooling usage guide
+# Prop Venturas tooling usage guide
 
-Run commands from `/home/prime24/prop firm`. This guide adds task selection, not business or publication authority. PIPZORA CTO rules > approved project procedures > one selectively invoked ECC or Superpowers workflow. Do not follow automatic worktree/subagent/publication suggestions that conflict with the active task. Preserve AGENTS.md, Graphify policy and existing skills.
+Run commands from `/home/prime24/prop firm`. This guide adds task selection, not business or publication authority. Prop Venturas CTO rules > approved project procedures > one selectively invoked ECC or Superpowers workflow. Do not follow automatic worktree/subagent/publication suggestions that conflict with the active task. Preserve AGENTS.md, Graphify policy and existing skills.
 
 ## Choose the smallest useful set
 
@@ -61,7 +61,7 @@ Observability here means Kuma and a synthetic HTTP endpoint, not SigNoz. Kuma is
 
 Fixture env files `services.env` and `chatwoot.env` in ignored `output/devtools-001/` are required. They are private, generated task credentials and must not be committed or copied from real environments. This is a partial setup, not a turnkey installation on another host; recreate local secrets and inspect profiles before starting elsewhere. Chatwoot additionally needs its documented task-only DB preparation before application startup; that step has NOT run. Its healthchecks/runtime are unverified. Do not infer a successful conversation from Compose syntax validation.
 
-Kuma setup scripts are first-install helpers (`kuma-setup.mjs`, then `kuma-account.mjs`); do not rerun account creation against an initialized store. `kuma-monitor.mjs` reuses its private saved synthetic session and asserts an Up/200 heartbeat. Umami smoke creates synthetic websites/events and asserts persisted pageview/conversion counts only in its task database. It is state-mutating and must never target an existing PIPZORA/customer store. The default Umami password was rotated into private `umami-account.json`. No tracking code was added to PIPZORA.
+Kuma setup scripts are first-install helpers (`kuma-setup.mjs`, then `kuma-account.mjs`); do not rerun account creation against an initialized store. `kuma-monitor.mjs` reuses its private saved synthetic session and asserts an Up/200 heartbeat. Umami smoke creates synthetic websites/events and asserts persisted pageview/conversion counts only in its task database. It is state-mutating and must never target an existing Prop Venturas/customer store. The default Umami password was rotated into private `umami-account.json`. No tracking code was added to Prop Venturas.
 
 For failed startup: inspect the specific profile's status/logs, correct only task configuration, stop it and retry under the resource gate. To recreate this task's Docker network, use `docker compose -f .agents/tools/devtools-001/services/compose.yaml --profile analytics --profile observability down` **without `-v`**, then start one profile. This retains data. Never prune images/volumes or stop unrelated Compose projects. Task bridge networks permit outbound traffic; they are not network sandboxes.
 
@@ -69,13 +69,13 @@ For failed startup: inspect the specific profile's status/logs, correct only tas
 
 Umami: development-only public synthetic pageviews/events first. A future application change needs an explicit route/event allowlist and consent/privacy design. Exclude credentials, KYC, payment details, trading secrets and Admin sessions. No analytics event may authorize account or financial state.
 
-Chatwoot: separate conversation system with its own users/storage. PIPZORA's existing Support workspace owns platform authentication, ticket authorization and private customer access. Chatwoot offers broader conversation-channel tooling, while PIPZORA's existing tickets and permissions remain in place. No feature-parity claim or replacement is made; widgets, email/social channels and identity linking need a separate reviewed integration.
+Chatwoot: separate conversation system with its own users/storage. Prop Venturas's existing Support workspace owns platform authentication, ticket authorization and private customer access. Chatwoot offers broader conversation-channel tooling, while Prop Venturas's existing tickets and permissions remain in place. No feature-parity claim or replacement is made; widgets, email/social channels and identity linking need a separate reviewed integration.
 
 OpenTelemetry: add an attribute allowlist and correlation propagation before touching backend entry points. Synthetic in-memory export is the only current proof; API→Engine→DB→Worker and settlement spans are pending. SigNoz needs reviewed Foundry generation, digest pins, loopback ports and bounded storage/retention before running.
 
 ## Review and rollback
 
-See [installation report](PIPZORA-23-TOOLS-INSTALLATION-REPORT.md) for exact remaining gaps and rollback. Reviewable files are uncommitted. Independent local review is not Antigravity or CTO approval. No staging/commit/push/merge/production deployment is authorized by this guide.
+See [installation report](PROP-VENTURAS-23-TOOLS-INSTALLATION-REPORT.md) for exact remaining gaps and rollback. Reviewable files are uncommitted. Independent local review is not Antigravity or CTO approval. No staging/commit/push/merge/production deployment is authorized by this guide.
 
 ## CTO acceptance correction — 2026-10-19
 
@@ -85,6 +85,6 @@ SigNoz and Chatwoot are **DEFERRED_BY_FOUNDER**, rather than active installation
 
 The axe-core contrast assertion remains a real failing test. Security scanner findings remain scoped findings, not security certification. Full application integrations remain pending. No production deployment occurred. Original review acceptance does not cover these changed files; narrow Antigravity delta review is pending. Current status: **CORRECTIONS_REQUIRED** until that verdict is available.
 
-The original 42-file implementation allowlist remains fixed in `output/devtools-001/changed-files.json`; its prior hashes are preserved in `changed-files-before-acceptance-corrections.json`. The independent `PIPZORA-DEVTOOLS-001-ANTIGRAVITY-REVIEW.md` is separate, historical evidence and is not part of that allowlist. Its old hook remediation and blanket Git-clean rollback recommendation are superseded by this correction; do not execute them.
+The original 42-file implementation allowlist remains fixed in `output/devtools-001/changed-files.json`; its prior hashes are preserved in `changed-files-before-acceptance-corrections.json`. The independent `PROP-VENTURAS-DEVTOOLS-001-ANTIGRAVITY-REVIEW.md` is separate, historical evidence and is not part of that allowlist. Its old hook remediation and blanket Git-clean rollback recommendation are superseded by this correction; do not execute them.
 
 Rollback requires a separately reviewed exact-path plan: compare current hashes against the 42-file manifest, copy each approved file and all untracked/ignored evidence to an owner-private preservation location, verify copied hashes, then remove only individually approved files whose current hashes still match. Stop on any mismatch. Retain private evidence, named stores, images and configurations unless separately authorized. Never use blanket Git clean, reset, stash, recursive directory deletion or full-config restore over later changes. No rollback removal is performed here. No staging, commit, push, merge or deployment is authorized.

@@ -1,7 +1,6 @@
 import { AdminAudit, AdminAuditExempt } from "../../platform/audit/index.js";
 import { postgresUuidSchema } from "../commerce/presentation/postgres-uuid.schema.js";
 import { WeeklyBillingCalendar } from "@propfirm/shared/time";
-import { challengeModelDisplayName } from "@propfirm/shared/challenge-products";
 import { randomBytes } from "node:crypto";
 import {
   Body,
@@ -125,10 +124,7 @@ export class AdminCouponController {
           `SELECT p.id,p.account_size,p.base_price,m.model_name FROM challenge_products p JOIN challenge_models m ON m.id=p.model_id WHERE p.status='ACTIVE' AND m.status='ACTIVE' AND p.billing_kind='WEEKLY' AND p.challenge_type='ONE_STEP' ORDER BY p.account_size`,
           [],
         )
-      ).rows.map((row) => ({
-        ...row,
-        model_name: challengeModelDisplayName(row.model_name),
-      })),
+      ).rows,
     };
   }
   @Get(":id")

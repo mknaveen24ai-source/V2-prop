@@ -14,6 +14,11 @@ import {
   type IsolatedTestDatabase,
 } from "./test-utils/index.js";
 
+// Identifier policy (Prop Venturas rebrand): migration 0057 renames the surviving model to
+// PROP_VENTURAS_ONE_STEP. Everything this suite does before 0057 runs (databases at 0044, 0046 and
+// 0056) operates on what the applied migrations created, so the legacy `PIPZORA_*` codes, the
+// `md5('pipzora:...')` primary keys and the re-executed 0045 purge text stay as authored: the purge
+// is a byte-identical applied migration whose own validation names those identifiers.
 const migrationsFolder = fileURLToPath(new URL("./migrations", import.meta.url));
 const catalogTables = [
   "challenge_models",
@@ -23,6 +28,7 @@ const catalogTables = [
 ] as const;
 let beforePurgeFolder: string;
 let beforeUnlimitedFolder: string;
+let beforeRenameFolder: string;
 let emptyMigrationsFolder: string;
 let purgeSql: string;
 const retainedDatabases: string[] = [];
@@ -71,10 +77,13 @@ async function evidence(name: string, value: unknown) {
   if (directory) await writeFile(join(directory, name), JSON.stringify(value, null, 2) + "\n");
 }
 
-async function assertCurrentCatalog(db: IsolatedTestDatabase) {
+async function assertCurrentCatalog(
+  db: IsolatedTestDatabase,
+  modelCode: "PIPZORA_ONE_STEP" | "PROP_VENTURAS_ONE_STEP" = "PROP_VENTURAS_ONE_STEP",
+) {
   expect(
     (await db.client.query("SELECT model_code,status FROM challenge_models", [])).rows,
-  ).toEqual([{ model_code: "PIPZORA_ONE_STEP", status: "ACTIVE" }]);
+  ).toEqual([{ model_code: modelCode, status: "ACTIVE" }]);
   expect(
     (
       await db.client.query(
@@ -99,7 +108,7 @@ async function assertCurrentCatalog(db: IsolatedTestDatabase) {
 }
 
 beforeAll(async () => {
-  vi.stubEnv("PIPZORA_RETAIN_ISOLATED_TEST_DATABASES", "true");
+  vi.stubEnv("PROP_VENTURAS_RETAIN_ISOLATED_TEST_DATABASES", "true");
   beforePurgeFolder = await mkdtemp(join(tmpdir(), "legacy-purge-002-migrations-"));
   await mkdir(join(beforePurgeFolder, "meta"));
   emptyMigrationsFolder = await mkdtemp(join(tmpdir(), "legacy-purge-002-empty-"));
@@ -126,6 +135,16 @@ beforeAll(async () => {
     join(beforeUnlimitedFolder, "meta/_journal.json"),
     JSON.stringify(beforeUnlimited),
   );
+  // The last checkpoint before the brand rename: the 0045 purge text can still be re-validated here.
+  beforeRenameFolder = await mkdtemp(join(tmpdir(), "legacy-purge-pre57-"));
+  await mkdir(join(beforeRenameFolder, "meta"));
+  const beforeRename = { ...journal, entries: journal.entries.filter(({ idx }) => idx < 57) };
+  await Promise.all(
+    beforeRename.entries.map(({ tag }) =>
+      copyFile(join(migrationsFolder, `${tag}.sql`), join(beforeRenameFolder, `${tag}.sql`)),
+    ),
+  );
+  await writeFile(join(beforeRenameFolder, "meta/_journal.json"), JSON.stringify(beforeRename));
   journal.entries = journal.entries.filter(({ idx }) => idx < 45);
   await Promise.all(
     journal.entries.map(({ tag }) =>
@@ -139,6 +158,7 @@ afterAll(async () => {
   await evidence("retained-databases.json", retainedDatabases);
   await rm(beforePurgeFolder, { recursive: true, force: true });
   await rm(beforeUnlimitedFolder, { recursive: true, force: true });
+  await rm(beforeRenameFolder, { recursive: true, force: true });
   await rm(emptyMigrationsFolder, { recursive: true, force: true });
   vi.unstubAllEnvs();
 });
@@ -230,7 +250,7 @@ describe("exact unreferenced legacy seed catalog purge", () => {
       const preserved = await protectedRows();
       await applyMigrations({ database: db.client.db, migrationsFolder: beforeUnlimitedFolder });
       await applyMigrations({ database: db.client.db, migrationsFolder: beforeUnlimitedFolder });
-      await assertCurrentCatalog(db);
+      await assertCurrentCatalog(db, "PIPZORA_ONE_STEP");
       expect(await protectedRows()).toEqual(preserved);
       await expect(
         db.client.query("DELETE FROM balance_mutations WHERE trading_account_id=$1", [account]),
@@ -321,7 +341,10 @@ describe("exact unreferenced legacy seed catalog purge", () => {
       expect(
         (await db.client.query("SELECT count(*)::int AS n FROM drizzle.__drizzle_migrations", []))
           .rows,
-      ).toEqual([{ n: 57 }]);
+      ).toEqual([{ n: 58 }]);
+      // 0057 renamed the surviving model; the purchased "PIPZORA_ONE_STEP" snapshots on the
+      // preserved checkout and account are historical evidence and stay byte-identical.
+      await assertCurrentCatalog(db);
       expect(await protectedRows()).toEqual(preserved);
       await evidence("populated-upgrade-inventory.json", {
         prospective,
@@ -346,13 +369,13 @@ describe("exact unreferenced legacy seed catalog purge", () => {
       isolatedUrl.pathname = `/${db.databaseName}`;
       isolatedUrl.searchParams.delete("options");
       if (environment)
-        isolatedUrl.searchParams.set("options", `-c pipzora.environment=${environment}`);
+        isolatedUrl.searchParams.set("options", `-c prop_venturas.environment=${environment}`);
       const migrationClient = createDatabaseClient({ databaseUrl: isolatedUrl.toString() });
       try {
         expect(
           (
             await migrationClient.query(
-              "SELECT current_setting('pipzora.allow_destructive_development',true) AS authorization,current_setting('pipzora.legacy_purge_database',true) AS target",
+              "SELECT current_setting('prop_venturas.allow_destructive_development',true) AS authorization,current_setting('prop_venturas.legacy_purge_database',true) AS target",
               [],
             )
           ).rows,
@@ -409,7 +432,9 @@ describe("exact unreferenced legacy seed catalog purge", () => {
   });
 
   it("validates an already-clean catalog fully, including current rules and dependencies", async () => {
-    const db = await database(false);
+    // The 0045 purge text names the pre-rename model code, so it is re-validated at the 0056
+    // checkpoint; after 0057 the same text would (correctly) reject the renamed catalog.
+    const db = await database(beforeRenameFolder);
     try {
       const clean = await inventory(db);
       await db.client.query(purgeSql, []);

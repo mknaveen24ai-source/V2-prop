@@ -193,7 +193,7 @@ describe("current weekly tier analytics against isolated PostgreSQL", () => {
       ["100000.00000000", "49.00000000"],
       ["200000.00000000", "99.00000000"],
     ]);
-    expect(result.items.every((item) => item.modelCode === "PIPZORA_ONE_STEP")).toBe(true);
+    expect(result.items.every((item) => item.modelCode === "PROP_VENTURAS_ONE_STEP")).toBe(true);
     expect(result.items.every((item) => item.purchases === 0 && item.revenue === "0")).toBe(true);
     const inventory = (
       await db.client.query<{ models: string; products: string; legacy: string }>(

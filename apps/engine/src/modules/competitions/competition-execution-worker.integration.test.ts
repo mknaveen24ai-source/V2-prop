@@ -678,7 +678,7 @@ describe("Competition Engine lifecycle replay against PostgreSQL", () => {
       "competition-start-replay-test",
     );
     const rules = {
-      schema: "PIPZORA_COMPETITION_RULES",
+      schema: "PROP_VENTURAS_COMPETITION_RULES",
       version: 1,
       startingBalance: "100000",
       currency: "USD",

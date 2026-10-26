@@ -948,7 +948,7 @@ describe("Day 16 Challenge-rule persistence against PostgreSQL", () => {
     await testDatabase.client.query(
       `INSERT INTO challenge_models
          (id,model_code,model_number,model_name,challenge_type,status,created_at,updated_at)
-       VALUES ($1,'PIPZORA_ONE_STEP',25,'Prop Venturas One-Step','ONE_STEP','ACTIVE',$2,$2)`,
+       VALUES ($1,'PROP_VENTURAS_ONE_STEP',25,'Prop Venturas One-Step','ONE_STEP','ACTIVE',$2,$2)`,
       [modelId, STARTED_AT],
     );
     await testDatabase.client.query(

@@ -90,10 +90,16 @@ export async function readMigrationHistory(
   return result.rows as unknown as MigrationHistoryRow[];
 }
 
+/** The ledger schema was named after the previous product until migration 0057. A database that
+ * still carries that name took this path under the old code; it must keep selecting the
+ * compatibility branch, where the missing renamed ledger fails closed, instead of being treated
+ * as "no lineage" and handed to the standard Drizzle runner. */
+const LEGACY_LEDGER_SCHEMA = "pipzora_migrations";
+
 export async function hasCompatibilityLineage(executor: MigrationExecutor): Promise<boolean> {
   // Schema existence is deliberate: a missing/damaged ledger must never fall back to Drizzle.
   const result = await executor.execute(
-    sql`SELECT EXISTS(SELECT 1 FROM pg_namespace WHERE nspname='pipzora_migrations') AS present`,
+    sql`SELECT EXISTS(SELECT 1 FROM pg_namespace WHERE nspname IN ('prop_venturas_migrations', ${LEGACY_LEDGER_SCHEMA})) AS present`,
   );
   return result.rows[0]?.["present"] === true;
 }
@@ -207,7 +213,7 @@ export async function planHistoricalRetentionMigrations(folder: string): Promise
 
 async function verifyLedger(executor: MigrationExecutor, assets: Assets): Promise<void> {
   const lineage = await executor.execute(
-    sql`SELECT lineage, manifest_hash, prefix_hash, completed FROM pipzora_migrations.lineage`,
+    sql`SELECT lineage, manifest_hash, prefix_hash, completed FROM prop_venturas_migrations.lineage`,
   );
   const row = lineage.rows[0];
   const history = await readMigrationHistory(executor);
@@ -222,7 +228,7 @@ async function verifyLedger(executor: MigrationExecutor, assets: Assets): Promis
     reject("partial, corrupt or unknown compatibility lineage");
   const ledger =
     await executor.execute(sql`SELECT original_idx, original_tag, original_hash, original_timestamp,
-    operation_kind, operation_name, operation_hash FROM pipzora_migrations.compatibility_operations ORDER BY original_idx`);
+    operation_kind, operation_name, operation_hash FROM prop_venturas_migrations.compatibility_operations ORDER BY original_idx`);
   if (ledger.rows.length !== assets.operations.length) reject("partial compatibility ledger");
   for (const [idx, operation] of assets.operations.entries()) {
     const actual = ledger.rows[idx];
@@ -276,26 +282,26 @@ export async function applyHistoricalRetentionMigrations<Schema extends Record<s
     verifyHistoricalPrefix(history, assets.manifest.migrations);
     await transaction.execute(sql.raw(assets.preflight));
     await transaction.execute(
-      sql.raw(`CREATE SCHEMA pipzora_migrations;
-      CREATE TABLE pipzora_migrations.lineage (
+      sql.raw(`CREATE SCHEMA prop_venturas_migrations;
+      CREATE TABLE prop_venturas_migrations.lineage (
         lineage text PRIMARY KEY CHECK(lineage='historical-retention-v1'),
         manifest_hash text NOT NULL, prefix_hash text NOT NULL, completed boolean NOT NULL,
         recorded_at timestamptz NOT NULL DEFAULT clock_timestamp());
-      CREATE TABLE pipzora_migrations.compatibility_operations (
+      CREATE TABLE prop_venturas_migrations.compatibility_operations (
         original_idx integer PRIMARY KEY CHECK(original_idx BETWEEN 40 AND 47),
         original_tag text NOT NULL, original_hash text NOT NULL, original_timestamp bigint NOT NULL,
         operation_kind text NOT NULL CHECK(operation_kind IN ('executed-original','superseded')),
         operation_name text NOT NULL, operation_hash text NOT NULL,
         executed_at timestamptz NOT NULL DEFAULT clock_timestamp());
-      REVOKE ALL ON SCHEMA pipzora_migrations FROM PUBLIC;
-      REVOKE ALL ON ALL TABLES IN SCHEMA pipzora_migrations FROM PUBLIC;`),
+      REVOKE ALL ON SCHEMA prop_venturas_migrations FROM PUBLIC;
+      REVOKE ALL ON ALL TABLES IN SCHEMA prop_venturas_migrations FROM PUBLIC;`),
     );
-    await transaction.execute(sql`INSERT INTO pipzora_migrations.lineage(lineage,manifest_hash,prefix_hash,completed)
+    await transaction.execute(sql`INSERT INTO prop_venturas_migrations.lineage(lineage,manifest_hash,prefix_hash,completed)
       VALUES(${HISTORICAL_RETENTION_LINEAGE},${assets.manifestHash},${digest(JSON.stringify(history))},false)`);
     for (const operation of assets.operations) {
       // The full SQL file executes as authored, in original ordering, on this connection.
       await transaction.execute(sql.raw(operation.contents));
-      await transaction.execute(sql`INSERT INTO pipzora_migrations.compatibility_operations
+      await transaction.execute(sql`INSERT INTO prop_venturas_migrations.compatibility_operations
         (original_idx, original_tag, original_hash, original_timestamp, operation_kind, operation_name, operation_hash)
         VALUES(${operation.original.idx},${operation.original.tag},${operation.original.sha256},${operation.original.when},
         ${operation.kind},${operation.name},${operation.hash})`);
@@ -303,7 +309,7 @@ export async function applyHistoricalRetentionMigrations<Schema extends Record<s
     }
     await transaction.execute(sql.raw(assets.postflight));
     await transaction.execute(
-      sql`UPDATE pipzora_migrations.lineage SET completed=true WHERE lineage=${HISTORICAL_RETENTION_LINEAGE}`,
+      sql`UPDATE prop_venturas_migrations.lineage SET completed=true WHERE lineage=${HISTORICAL_RETENTION_LINEAGE}`,
     );
     await verifyLedger(transaction, assets);
   });

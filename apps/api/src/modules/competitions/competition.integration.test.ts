@@ -127,7 +127,7 @@ describe("Competition registration authority", () => {
         requireKycAtEntry: false,
       },
       ruleSnapshot: {
-        schema: "PIPZORA_COMPETITION_RULES",
+        schema: "PROP_VENTURAS_COMPETITION_RULES",
         version: 1,
         startingBalance: "100000",
         currency: "USD",
@@ -592,7 +592,7 @@ describe("Competition registration authority", () => {
     expect(facts.accounts).toBe("1");
     expect(facts.snapshot).toMatchObject({
       schemaVersion: 2,
-      modelId: "PIPZORA_ONE_STEP",
+      modelId: "PROP_VENTURAS_ONE_STEP",
       challengeType: "ONE_STEP",
       accountSize: "10000.00000000",
       basePrice: "9.00000000",

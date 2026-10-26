@@ -1,4 +1,4 @@
-# PIPZORA DOCS-002 implementation handoff
+# Prop Venturas DOCS-002 implementation handoff
 
 **Status: AWAITING ANTIGRAVITY POST-IMPLEMENTATION REVIEW.** Local documentation implementation and scoped checks are complete. CTO acceptance is pending. Changes are unstaged and uncommitted; Git publication and deployment remain unauthorized.
 
@@ -10,7 +10,7 @@ Option C reuses the integrated DOCS-001 architecture. DOCS-002 adds canonical Pl
 
 - Repository: `mknaveen24ai-source/V2-prop`.
 - Original main worktree: `/home/prime24/prop firm`.
-- Task worktree: `/home/prime24/pipzora-docs-002`.
+- Task worktree: `/home/prime24/prop-venturas-docs-002`.
 - Task branch: `task/docs-002-rebuild-delivery`.
 - Base/local main: `5a1dfa07c7db5eee4e2f29d2f1410cbfa389f187`.
 - Recorded `origin/main`: `920bd101669346c0e06f8194c9a3e0190f4bc136`.
@@ -34,7 +34,7 @@ Preflight captured HEAD, branch, remotes, raw `git status --porcelain=v1 -z`, in
 - [Payment provider history](../07-commerce/payment-provider-history.md).
 - This implementation report.
 
-The additional agent artifact is [pipzora-payment-integration](../../.agents/skills/prop-venturas-payment-integration/SKILL.md). Complete added/modified/deleted manifests are recorded below.
+The additional agent artifact is [prop-venturas-payment-integration](../../.agents/skills/prop-venturas-payment-integration/SKILL.md). Complete added/modified/deleted manifests are recorded below.
 
 ## F. All modified documents
 
@@ -46,7 +46,7 @@ The [54-row matrix](documentation-inventory.md#all-54-candidate-dispositions) li
 
 ## H. Retained compatibility documents
 
-`docs/44-PIPZORA-LABS-PRODUCT-CONTRACT.md` and `docs/P0-004B-AUTO-QUALIFICATION.md` remain byte-identical for marketing test/source-comment consumers. Full historical contracts remain under [retained-contracts](retained-contracts/README.md), with contextual historical banners and redirected links. Purchased SQL rule versions/snapshots are untouched. The [blocked P2-006 archive](blocked-development/p2-006/README.md), including both `.txt` snapshots, remains byte-identical and non-executable.
+`docs/44-PROP-VENTURAS-LABS-PRODUCT-CONTRACT.md` and `docs/P0-004B-AUTO-QUALIFICATION.md` remain byte-identical for marketing test/source-comment consumers. Full historical contracts remain under [retained-contracts](retained-contracts/README.md), with contextual historical banners and redirected links. Purchased SQL rule versions/snapshots are untouched. The [blocked P2-006 archive](blocked-development/p2-006/README.md), including both `.txt` snapshots, remains byte-identical and non-executable.
 
 Protected and unchanged: `THIRD_PARTY_NOTICES.md`, `deploy/SAME-ORIGIN-API.md` and `PropFirm-V2-Release-CI-Test-Reliability-Audit.docx`.
 
@@ -76,7 +76,7 @@ Worker scheduling is immediate then 60 seconds by default with process-local ove
 
 ## N. One-Step evaluation accuracy
 
-Current source: `PIPZORA_ONE_STEP`, model 25/rule v2, one phase; $5K/$10K/$25K/$50K/$100K/$200K with $10/$20/$50/$100/$200/$400 base prices; 12% target, 2% daily closed-balance reference, 4% captured closed-balance trailing high water without lock, inclusive 40% consistency. Required day/week counts are zero; duration remains 30 days from first closed trade. Qualification requires durable settled equity/balance, positive net profit, purchased limits/provenance, active lifecycle, no breach, flat positions and no working orders. News ±3-minute HIGH-impact/two-strike policy is separate from unverified calendar freshness.
+Current source: `PROP_VENTURAS_ONE_STEP`, model 25/rule v2, one phase; $5K/$10K/$25K/$50K/$100K/$200K with $10/$20/$50/$100/$200/$400 base prices; 12% target, 2% daily closed-balance reference, 4% captured closed-balance trailing high water without lock, inclusive 40% consistency. Required day/week counts are zero; duration remains 30 days from first closed trade. Qualification requires durable settled equity/balance, positive net profit, purchased limits/provenance, active lifecycle, no breach, flat positions and no working orders. News ±3-minute HIGH-impact/two-strike policy is separate from unverified calendar freshness.
 
 Evaluation allows EA/bots in captured permissions; Universal funded snapshots disallow them. Historical v1 retains 50%, and older purchased multi-phase/funded contracts retain their versions. [Evaluation guide](../01-product/evaluation-rules.md) identifies boundary/downtime limitations rather than inventing scheduled rollover proof.
 
@@ -102,7 +102,7 @@ Founder-reported hosting removal/domain retention is separated from externally v
 
 ## S. Agent skill verification
 
-Preserved 13 existing PIPZORA skills and added the payment skill: **14 PIPZORA / 15 total repository skills** including unchanged upstream shadcn. Every PIPZORA skill is audited for metadata, source/doc paths, payment/policy contradictions and authorization limits. Updates remove stale DOCS-001 base/freeze assumptions. New skill includes callback/state/exact-money/replay/recovery/history/testing/secret invariants and CTO review before source changes. All 14 PIPZORA frontmatter files passed the installed skill-creator `quick_validate.py` validator. All 13 pre-existing PIPZORA skills remain present and upstream shadcn is byte-identical. Automatic workspace discovery/activation and independent Antigravity behavior remain NOT RUN.
+Preserved 13 existing Prop Venturas skills and added the payment skill: **14 Prop Venturas / 15 total repository skills** including unchanged upstream shadcn. Every Prop Venturas skill is audited for metadata, source/doc paths, payment/policy contradictions and authorization limits. Updates remove stale DOCS-001 base/freeze assumptions. New skill includes callback/state/exact-money/replay/recovery/history/testing/secret invariants and CTO review before source changes. All 14 Prop Venturas frontmatter files passed the installed skill-creator `quick_validate.py` validator. All 13 pre-existing Prop Venturas skills remain present and upstream shadcn is byte-identical. Automatic workspace discovery/activation and independent Antigravity behavior remain NOT RUN.
 
 ## T. Link validation
 
@@ -133,7 +133,7 @@ Only the exact Markdown allowlist is permitted. All tracked nonallowlisted files
 
 ## Y. Antigravity post-review checklist
 
-- Review only `/home/prime24/pipzora-docs-002` and its unstaged Markdown diff; verify branch/base/index and original main preservation.
+- Review only `/home/prime24/prop-venturas-docs-002` and its unstaged Markdown diff; verify branch/base/index and original main preservation.
 - Read all new payment/security/fulfillment/history pages and trace their code citations, including callback ordering, normal/manual transactions and payout gross/net/mode differences.
 - Inspect all 54 matrix rows, exact Git recovery and absence of non-doc callers; confirm retained marketing paths/table and blocked archive bytes.
 - Recheck navigation, source/relative links/anchors, skill metadata and scoped formatter/secret/hash results.
@@ -149,7 +149,7 @@ No staging, commit, push, PR, merge or deployment is performed. Follow the [futu
 Read-only preflight used `git rev-parse --show-toplevel`, `git branch --show-current`, `git rev-parse HEAD`, `git status --porcelain=v1 -z`, `git worktree list`, `git log -7 --oneline`, recorded remote/tree comparison, index inspection and tracked-file SHA-256 capture. The sole authorized Git setup mutation was:
 
 ```bash
-git worktree add -b task/docs-002-rebuild-delivery /home/prime24/pipzora-docs-002 main
+git worktree add -b task/docs-002-rebuild-delivery /home/prime24/prop-venturas-docs-002 main
 ```
 
 Task verification used `git status --short`, `git diff --name-status`, `git diff --stat`, `git diff --check`, `git ls-files --others --exclude-standard`, `git diff --cached --name-only`, and per-new-file `git diff --no-index --check /dev/null <path>`. Exit 1 for a new-file comparison means ordinary file differences; whitespace diagnostics were empty. Existing Python tooling ran inline link/anchor/source, full legacy/migration/caller, skill metadata, semantic source-constant, secret-pattern and SHA-256 scope/preservation checks. No validation script or dependency was added to the repository.
@@ -174,7 +174,7 @@ Focused API command, working directory `/home/prime24/prop firm/apps/api`:
 
 The first direct API invocation used a nonexistent package-local Vitest binary and exited 127 before any test; the existing root binary above then passed. Source test runs used original-main dependencies; hash comparison proves the task's tested application/provider source is identical.
 
-Requested marketing command, working directory `/tmp/pipzora-docs-002-marketing-check`:
+Requested marketing command, working directory `/tmp/prop-venturas-docs-002-marketing-check`:
 
 ```bash
 pnpm --filter @propfirm/marketing test
@@ -186,7 +186,7 @@ It exited before tests with `ERR_PNPM_UNSAFE_MODULES_DIR`: pnpm rejected the tem
 /home/prime24/prop firm/apps/marketing/node_modules/.bin/vitest run
 ```
 
-Passing marketing working directory: `/tmp/pipzora-docs-002-marketing-check/apps/marketing`. This is a direct Vitest mirror result, not a successful execution of the pnpm command in the dependency-free task worktree.
+Passing marketing working directory: `/tmp/prop-venturas-docs-002-marketing-check/apps/marketing`. This is a direct Vitest mirror result, not a successful execution of the pnpm command in the dependency-free task worktree.
 
 ## RESULTS
 
@@ -194,7 +194,7 @@ Passing marketing working directory: `/tmp/pipzora-docs-002-marketing-check/apps
 | ------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------ |
 | Existing DOCS-001 architecture and 54-row migration coverage | PASS; 54 individually checked removals, zero unsafe candidate retention                                                                    |
 | Relative links / anchors / source references                 | PASS; 95 Markdown files, 1,155 relative links, 13 anchors, 528 source links, one explicit source-file literal, zero errors                 |
-| PIPZORA skill frontmatter                                    | PASS; 14 of 14, including the new payment skill                                                                                            |
+| Prop Venturas skill frontmatter                              | PASS; 14 of 14, including the new payment skill                                                                                            |
 | Installed formatter CHECK                                    | PASS; 48 added/modified Markdown files                                                                                                     |
 | Tracked and six untracked-file whitespace checks             | PASS; no diagnostics                                                                                                                       |
 | Source semantic constants                                    | PASS; Universal seven days/70–80–90–100, evaluation/funded EA separation, local and CI PostgreSQL 17/Redis 7, 34 migrations and 113 tables |
@@ -206,7 +206,7 @@ Passing marketing working directory: `/tmp/pipzora-docs-002-marketing-check/apps
 | Focused payment/payout/qualification API contracts           | PASS; 88 tests on identical original-main source                                                                                           |
 | Plisio callback/client contracts                             | PASS; 16 tests on identical original-main source                                                                                           |
 
-Evidence logs/snapshots are outside the repository at `/tmp/pipzora-docs-002-evidence/`; this directory is temporary review evidence, not a committed deliverable. The branch/base/migration matrix and manifests in this report are the reviewable handoff. The recorded `origin/main` SHA differed from the pre-review prompt's quoted SHA; its locally recorded tree still matched clean local main. No fetch was performed to substitute a new remote baseline.
+Evidence logs/snapshots are outside the repository at `/tmp/prop-venturas-docs-002-evidence/`; this directory is temporary review evidence, not a committed deliverable. The branch/base/migration matrix and manifests in this report are the reviewable handoff. The recorded `origin/main` SHA differed from the pre-review prompt's quoted SHA; its locally recorded tree still matched clean local main. No fetch was performed to substitute a new remote baseline.
 
 ## TEST COUNTS
 
@@ -245,7 +245,7 @@ Counts: **5 created documents, 35 modified documents, 54 deleted legacy document
 
 ### Created files (5 documents and 1 skill)
 
-- `.agents/skills/pipzora-payment-integration/SKILL.md`
+- `.agents/skills/prop-venturas-payment-integration/SKILL.md`
 - `docs/07-commerce/order-fulfillment.md`
 - `docs/07-commerce/payment-provider-history.md`
 - `docs/07-commerce/plisio-integration.md`
@@ -254,13 +254,13 @@ Counts: **5 created documents, 35 modified documents, 54 deleted legacy document
 
 ### Modified files (35 documents, 6 skills and 1 rule)
 
-- `.agents/rules/pipzora-standards.md`
-- `.agents/skills/pipzora-deployment/SKILL.md`
-- `.agents/skills/pipzora-design-system/SKILL.md`
-- `.agents/skills/pipzora-frontend/SKILL.md`
-- `.agents/skills/pipzora-git-workflow/SKILL.md`
-- `.agents/skills/pipzora-repository-navigation/SKILL.md`
-- `.agents/skills/pipzora-security/SKILL.md`
+- `.agents/rules/prop-venturas-standards.md`
+- `.agents/skills/prop-venturas-deployment/SKILL.md`
+- `.agents/skills/prop-venturas-design-system/SKILL.md`
+- `.agents/skills/prop-venturas-frontend/SKILL.md`
+- `.agents/skills/prop-venturas-git-workflow/SKILL.md`
+- `.agents/skills/prop-venturas-repository-navigation/SKILL.md`
+- `.agents/skills/prop-venturas-security/SKILL.md`
 - `README.md`
 - `apps/marketing/README.md`
 - `docs/00-START-HERE.md`
@@ -293,7 +293,7 @@ Counts: **5 created documents, 35 modified documents, 54 deleted legacy document
 - `docs/10-reference/documentation-inventory.md`
 - `docs/10-reference/historical-design-notes.md`
 - `docs/10-reference/legacy-specifications.md`
-- `docs/10-reference/retained-contracts/44-PIPZORA-LABS-PRODUCT-CONTRACT.md`
+- `docs/10-reference/retained-contracts/44-PROP-VENTURAS-LABS-PRODUCT-CONTRACT.md`
 - `docs/10-reference/retained-contracts/P0-004B-AUTO-QUALIFICATION.md`
 - `docs/11-roadmap/current-state.md`
 
@@ -363,7 +363,7 @@ The following SHA-256 values match base and original main:
 | `THIRD_PARTY_NOTICES.md`                                                                         | `7af3a747838c02546e368c939354c85490b36c5d3e1d3858e342397f02be6bc9` |
 | `deploy/SAME-ORIGIN-API.md`                                                                      | `156e38073c3fc0b566198ab7c9d4e70cda5bd972f82bd130bd562b39b92500fb` |
 | `PropFirm-V2-Release-CI-Test-Reliability-Audit.docx`                                             | `e3da6ee82d7ad7cce607017161dfad52e20abaee6595202d24e1feab2f01b436` |
-| `docs/44-PIPZORA-LABS-PRODUCT-CONTRACT.md`                                                       | `12af4e3880377049133a3258491325f35e7f99b927d0f4a0f005c44dce84d990` |
+| `docs/44-PROP-VENTURAS-LABS-PRODUCT-CONTRACT.md`                                                 | `12af4e3880377049133a3258491325f35e7f99b927d0f4a0f005c44dce84d990` |
 | `docs/P0-004B-AUTO-QUALIFICATION.md`                                                             | `38dca27c641b962102808063f6dff343530b67f7019857aaebcc8ea14046a334` |
 | `docs/10-reference/blocked-development/p2-006/README.md`                                         | `89c8a814f933c520aa1bce0a802992fa687a8f79cfa503deedca592e73759fe4` |
 | `docs/10-reference/blocked-development/p2-006/apps/worker/src/daily-risk-rollover-worker.ts.txt` | `6e3646876cea467a5f7f787012a573f584938793602bc8ab688568c47d890233` |
@@ -372,7 +372,7 @@ The following SHA-256 values match base and original main:
 ## Final handoff
 
 ```text
-PIPZORA DOCS-002 IMPLEMENTATION HANDOFF
+PROP VENTURAS DOCS-002 IMPLEMENTATION HANDOFF
 
 BRANCH:
 task/docs-002-rebuild-delivery
@@ -393,7 +393,7 @@ DELETION CANDIDATES RETAINED:
 0; all candidate deletion checks passed. Required compatibility paths retained separately.
 
 AGENT SKILLS:
-14 PIPZORA skills (13 existing preserved + 1 new); 15 total including unchanged upstream shadcn.
+14 Prop Venturas skills (13 existing preserved + 1 new); 15 total including unchanged upstream shadcn.
 
 PLISIO PAYMENT DOCUMENTATION:
 SOURCE-VERIFIED; PLISIO — ACTIVE SOURCE IMPLEMENTATION / PRODUCTION OPERATION NOT VERIFIED

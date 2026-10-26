@@ -169,7 +169,10 @@ export class TradingService {
         else throw e;
       }
       const at = (
-        await tx.query<{ at: Date } & QueryResultRow>("SELECT public.pipzora_risk_now() AS at", [])
+        await tx.query<{ at: Date } & QueryResultRow>(
+          "SELECT public.prop_venturas_risk_now() AS at",
+          [],
+        )
       ).rows[0]!.at;
       const schedule = await readInstrumentSchedule(tx, symbol);
       const session = instrumentSessionStatus(schedule, at);

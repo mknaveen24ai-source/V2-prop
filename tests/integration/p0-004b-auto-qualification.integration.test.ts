@@ -150,7 +150,7 @@ describe("P0-004B settlement, authenticated command, lifecycle, and migration ag
          FROM challenge_model_rule_versions rv JOIN challenge_models m ON m.id=rv.model_id
          JOIN challenge_model_phase_rules pr ON pr.rule_version_id=rv.id
         WHERE m.challenge_type=$1 AND rv.rule_version=$2
-          AND ($1<>'ONE_STEP' OR m.model_code='PIPZORA_ONE_STEP')
+          AND ($1<>'ONE_STEP' OR m.model_code LIKE '%\\_ONE\\_STEP')
           AND rv.special_rule_type='NONE' AND rv.consistency_percent IS NOT NULL
         GROUP BY rv.id,m.id ORDER BY m.model_code LIMIT 1`,
       [type, version],
@@ -894,7 +894,7 @@ describe("P0-004B settlement, authenticated command, lifecycle, and migration ag
 
   it("publishes five weekly products with unlimited v3 purchased rules at 35%", async () => {
     const rows = await database.client.query<{ id: string }>(
-      `SELECT id FROM challenge_products WHERE status='ACTIVE' AND model_id=md5('pipzora:model:PIPZORA_ONE_STEP')::uuid ORDER BY account_size`,
+      `SELECT id FROM challenge_products WHERE status='ACTIVE' AND model_id=(SELECT id FROM challenge_models WHERE model_code='PROP_VENTURAS_ONE_STEP') ORDER BY account_size`,
       [],
     );
     expect(rows.rows).toHaveLength(5);
@@ -947,13 +947,16 @@ describe("P0-004B settlement, authenticated command, lifecycle, and migration ag
         bought.push(
           await create(`upgrade-${type}`, await ruleFor(historical.client, type, 1), historical),
         );
+      // This database stops at 0044 (before the 0057 brand rename), so the retired seed model is
+      // looked up by its stable suffix and keeps whatever code the applied migrations gave it.
       const pulse = await historical.client.query<{
         id: string;
         model_id: string;
         consistency_percent: string;
+        model_code: string;
       }>(
-        `SELECT v.id,v.model_id,v.consistency_percent::text FROM challenge_model_rule_versions v
-         JOIN challenge_models m ON m.id=v.model_id WHERE m.model_code='PIPZORA_PULSE' AND v.rule_version=1`,
+        `SELECT v.id,v.model_id,v.consistency_percent::text,m.model_code FROM challenge_model_rule_versions v
+         JOIN challenge_models m ON m.id=v.model_id WHERE m.model_code LIKE '%\\_PULSE' AND v.rule_version=1`,
         [],
       );
       const retired = await create(
@@ -961,7 +964,6 @@ describe("P0-004B settlement, authenticated command, lifecycle, and migration ag
         {
           ...(await ruleFor(historical.client, "ONE_STEP", 1)),
           ...pulse.rows[0]!,
-          model_code: "PIPZORA_PULSE",
         },
         historical,
       );

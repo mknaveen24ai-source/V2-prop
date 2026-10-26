@@ -400,6 +400,13 @@
       "when": 1793179200000,
       "tag": "0056_data_subject_rights",
       "breakpoints": true
+    },
+    {
+      "idx": 57,
+      "version": "7",
+      "when": 1793265600000,
+      "tag": "0057_prop_venturas_rename",
+      "breakpoints": true
     }
   ]
 }

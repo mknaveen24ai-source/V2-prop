@@ -71,7 +71,7 @@ export interface OperationalSnapshotOptions {
   readonly statementTimeoutMilliseconds?: number;
 }
 
-const NOW = "public.pipzora_risk_now()";
+const NOW = "public.prop_venturas_risk_now()";
 
 /** Reads the snapshot in one short read-only transaction with a statement timeout, reusing
  * `readOperationalBacklogs` for the existing backlog counters. */

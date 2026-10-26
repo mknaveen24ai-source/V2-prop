@@ -102,7 +102,7 @@ export class AdminBillingController {
     const id = randomUUID();
     await withTransaction(this.clients.database.pool, async (tx) => {
       await tx.query("SELECT pg_advisory_xact_lock(hashtext($1))", ["session:" + input.symbol]);
-      const at = (await tx.query("SELECT public.pipzora_risk_now() AS at", [])).rows[0]![
+      const at = (await tx.query("SELECT public.prop_venturas_risk_now() AS at", [])).rows[0]![
         "at"
       ] as Date;
       if (new Date(input.verifiedAt) > at || new Date(input.validUntil) <= at)

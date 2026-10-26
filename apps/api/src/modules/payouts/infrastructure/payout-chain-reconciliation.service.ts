@@ -525,7 +525,7 @@ export class PayoutChainReconciliationService {
       // The guard on payout_provider_transfers (migration 0055) accepts the reopening only inside
       // the transaction that holds this resolution.
       await transaction.query(
-        "SELECT set_config('pipzora.payout_reconciliation_resolution_id',$1,true)",
+        "SELECT set_config('prop_venturas.payout_reconciliation_resolution_id',$1,true)",
         [resolutionId],
       );
       const reference = newReference ?? transfer.provider_reference;

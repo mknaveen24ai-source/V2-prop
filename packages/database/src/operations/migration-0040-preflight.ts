@@ -67,6 +67,15 @@ export async function inspectMigration0040(
         blockers.push("REQUIRED_SCHEMA_COLUMN_MISSING");
     }
     let outcomes: Record<string, number> | null = null;
+    // This read-only inspection runs on both sides of migration 0057: an upgrade candidate that
+    // has not reached 0040 still carries the risk clock under its pre-rename name.
+    const clock = (
+      await connection.query<{ renamed: boolean }>(
+        "SELECT to_regprocedure('public.prop_venturas_risk_now()') IS NOT NULL AS renamed",
+      )
+    ).rows[0]!.renamed
+      ? "public.prop_venturas_risk_now()"
+      : "public.pipzora_risk_now()";
     if (!blockers.includes("REQUIRED_SCHEMA_COLUMN_MISSING")) {
       const result = await connection.query<Record<string, number>>(`WITH evidence AS (
         SELECT t.id,day.starting_day,
@@ -79,7 +88,7 @@ export async function inspectMigration0040(
             AND t.starting_balance=f.original_funded_size AND d.drawdown_type='STATIC'
             AND d.highest_balance IS NULL AND d.rule_percent=2) IS TRUE AS adopted,
           (day.starting_day IS NULL OR day.effective_day IS NULL OR day.status<>'OPEN'
-            OR day.effective_day<>(public.pipzora_risk_now() AT TIME ZONE 'UTC')::date OR public.account_day_history_issue(t.id,(public.pipzora_risk_now() AT TIME ZONE 'UTC')::date) IS NOT NULL) AS history_unproven
+            OR day.effective_day<>(${clock} AT TIME ZONE 'UTC')::date OR public.account_day_history_issue(t.id,(${clock} AT TIME ZONE 'UTC')::date) IS NOT NULL) AS history_unproven
         FROM trading_accounts t LEFT JOIN funded_account_instances i ON i.trading_account_id=t.id
           LEFT JOIN funded_accounts f ON f.id=i.funded_account_id LEFT JOIN drawdown_states d ON d.trading_account_id=t.id
           LEFT JOIN account_day_authorities day ON day.trading_account_id=t.id WHERE t.purpose='FUNDED'

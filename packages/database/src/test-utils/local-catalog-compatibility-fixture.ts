@@ -5,7 +5,12 @@ import { join } from "node:path";
 import { withTransaction } from "../transactions/index.js";
 import { setDatabaseRiskClock, type IsolatedTestDatabase } from "./isolated-test-database.js";
 
-/** Synthetic relational evidence only. This fixture never reads any retained local database. */
+/** Synthetic relational evidence only. This fixture never reads any retained local database.
+ *
+ * Identifier policy (Prop Venturas rebrand): the databases built here stop at originals 0000-0047,
+ * before migration 0057 renames the brand. Their rows and objects are therefore exactly what the
+ * applied migrations created, so `pipzora_*` function names, `md5('pipzora:...')` primary keys
+ * and `PIPZORA_*` model codes below are historical data, not leftover branding. */
 export async function createHistoricalMigrationFolder(migrationsFolder: string): Promise<string> {
   const folder = await mkdtemp(join(tmpdir(), "catalog-compat-pre40-"));
   await mkdir(join(folder, "meta"));
@@ -41,6 +46,25 @@ export async function createHistoricalRetentionV1Folder(migrationsFolder: string
   // The original drizzle-kit serialization, so the v1 manifest's journal checksum still holds.
   await writeFile(join(folder, "meta/_journal.json"), JSON.stringify(journal, null, 2) + "\n");
   return folder;
+}
+
+/** Applies migration 0057 (the brand rename) to a database that cannot reach it through the
+ * standard runner. historical-retention-v1 databases stop at original 0047 by design, so the API
+ * suite that exercises current code against the retained catalog replays the real 0057 file, in
+ * one transaction, exactly as the standard runner would (statement-breakpoint splitting). The
+ * file must be the unmodified one from `migrationsFolder`. */
+export async function applyPropVenturasRenameMigration(
+  database: IsolatedTestDatabase,
+  migrationsFolder: string,
+): Promise<void> {
+  const contents = await readFile(join(migrationsFolder, "0057_prop_venturas_rename.sql"), "utf8");
+  const statements = contents
+    .split("--> statement-breakpoint")
+    .map((statement) => statement.trim())
+    .filter((statement) => statement.length > 0);
+  await withTransaction(database.client.pool, async (tx) => {
+    for (const statement of statements) await tx.query(statement, []);
+  });
 }
 
 export const historicalProtectedTables = [

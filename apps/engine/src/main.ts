@@ -145,7 +145,7 @@ const marketData = new EngineMarketData({
       at: Date;
       conflicting: boolean;
     }>(
-      "WITH newest AS (SELECT DISTINCT ON(symbol) * FROM instrument_session_schedules ORDER BY symbol,verified_at DESC,id DESC) SELECT n.symbol,n.document,public.pipzora_risk_now() AS at, EXISTS(SELECT 1 FROM instrument_session_schedules s WHERE s.symbol=n.symbol AND s.verified_at=n.verified_at AND s.document<>n.document) AS conflicting FROM newest n",
+      "WITH newest AS (SELECT DISTINCT ON(symbol) * FROM instrument_session_schedules ORDER BY symbol,verified_at DESC,id DESC) SELECT n.symbol,n.document,public.prop_venturas_risk_now() AS at, EXISTS(SELECT 1 FROM instrument_session_schedules s WHERE s.symbol=n.symbol AND s.verified_at=n.verified_at AND s.document<>n.document) AS conflicting FROM newest n",
       [],
     );
     const open: string[] = [];

@@ -105,6 +105,7 @@ describe("NEWS-RULES-001 populated 0042 upgrade", () => {
       expect(
         (
           await db.client.query(
+            // The database stops at 0044, before migration 0057 renames the risk clock.
             "SELECT * FROM public.funded_news_due_revisions(public.pipzora_risk_now())",
             [],
           )

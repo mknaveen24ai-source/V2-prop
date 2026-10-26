@@ -67,9 +67,9 @@ FROM node-runtime AS api
 COPY --from=backend-build /out/api /app
 # KYC_PRIVATE_STORAGE_ROOT: a named volume mounted here inherits this owner and mode.
 # DSAR_EXPORT_STORAGE_ROOT (L-02) is handled the same way.
-RUN mkdir -p /var/lib/pipzora/kyc /var/lib/pipzora/exports \
-    && chown node:node /var/lib/pipzora/kyc /var/lib/pipzora/exports \
-    && chmod 0700 /var/lib/pipzora/kyc /var/lib/pipzora/exports
+RUN mkdir -p /var/lib/prop-venturas/kyc /var/lib/prop-venturas/exports \
+    && chown node:node /var/lib/prop-venturas/kyc /var/lib/prop-venturas/exports \
+    && chmod 0700 /var/lib/prop-venturas/kyc /var/lib/prop-venturas/exports
 USER node
 EXPOSE 4000
 HEALTHCHECK --interval=15s --timeout=5s --start-period=30s --retries=3 \

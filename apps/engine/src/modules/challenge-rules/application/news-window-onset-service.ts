@@ -79,7 +79,7 @@ export class NewsWindowOnsetService {
                 await this.runtime.executeNewsRecoveryAccountCommand(accountId, async () => {
                   const now = (
                     await this.database.query<{ at: Date }>(
-                      "SELECT public.pipzora_risk_now() AS at",
+                      "SELECT public.prop_venturas_risk_now() AS at",
                       [],
                     )
                   ).rows[0]!.at;
@@ -112,7 +112,7 @@ export class NewsWindowOnsetService {
                   const command = `news:${intent.id}:${position.version}`;
                   await this.database.query(
                     `INSERT INTO funded_news_attempts(id,intent_id,position_version,volume,command_id,created_at)
-                  VALUES(gen_random_uuid(),$1,$2,$3,$4,public.pipzora_risk_now()) ON CONFLICT(intent_id,position_version) DO NOTHING`,
+                  VALUES(gen_random_uuid(),$1,$2,$3,$4,public.prop_venturas_risk_now()) ON CONFLICT(intent_id,position_version) DO NOTHING`,
                     [intent.id, position.version, position.open_volume, command],
                   );
                   const attempt = (
@@ -146,7 +146,7 @@ export class NewsWindowOnsetService {
                   ? error.code
                   : "EXECUTION_UNAVAILABLE";
               await this.database.query(
-                `UPDATE funded_news_attempts SET outcome='RETRY_REQUIRED',evidence=COALESCE(evidence,'{}'::jsonb)||jsonb_build_object('lastError',$2::text,'lastAttemptAt',public.pipzora_risk_now()) WHERE intent_id=$1 AND outcome<>'SETTLED'`,
+                `UPDATE funded_news_attempts SET outcome='RETRY_REQUIRED',evidence=COALESCE(evidence,'{}'::jsonb)||jsonb_build_object('lastError',$2::text,'lastAttemptAt',public.prop_venturas_risk_now()) WHERE intent_id=$1 AND outcome<>'SETTLED'`,
                 [intent.id, code],
               );
               failedOperations++;

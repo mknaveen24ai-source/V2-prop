@@ -221,7 +221,7 @@ export function CompetitionCreateForm({
           requireKycAtEntry: form.requireKycAtEntry,
         },
         ruleSnapshot: {
-          schema: "PIPZORA_COMPETITION_RULES",
+          schema: "PROP_VENTURAS_COMPETITION_RULES",
           version: 1,
           startingBalance: form.startingBalance.trim(),
           currency: "USD",

@@ -2,9 +2,9 @@
 
 Prop Venturas is a simulated proprietary trading evaluation platform with a deterministic Trading Engine, durable PostgreSQL state, an authenticated NestJS API, background Workers and React/Vite applications.
 
-The selected website and email domain is **propventuras.com**. See the [branding and compatibility notes](docs/03-development/brand-rename.md) for retained storage identifiers and historical records. Domain, mailbox and hosting operation have not been verified by this local rename.
+The selected website and email domain is **propventuras.com**. See the [branding notes](docs/03-development/brand-rename.md) for what the rename covers and the historical names it retains. Domain, mailbox and hosting operation have not been verified by this local rename.
 
-DOCS-002 describes clean local main `5a1dfa07c7db5eee4e2f29d2f1410cbfa389f187` (2026-10-11), preserving its consolidated local ancestry. Source features are not proof of public availability or production readiness. The founder reports removing website hosting while retaining `pipzora.online`; current DNS, Pages and domain operation are externally unverified. Marketing source is separate from the trading backend.
+DOCS-002 describes clean local main `5a1dfa07c7db5eee4e2f29d2f1410cbfa389f187` (2026-10-11), preserving its consolidated local ancestry. Source features are not proof of public availability or production readiness. The founder reported removing website hosting while retaining the domain of the earlier brand; the Prop Venturas domain is `propventuras.com`. Current DNS, Pages and domain operation for either domain are externally unverified. Marketing source is separate from the trading backend.
 
 ## Start here
 

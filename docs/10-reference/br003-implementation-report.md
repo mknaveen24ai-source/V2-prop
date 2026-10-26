@@ -1,4 +1,4 @@
-# PIPZORA BR003 RC1 correction report
+# Prop Venturas BR003 RC1 correction report
 
 Date: 2026-10-19 (Asia/Kolkata). Current status: **BR003_RC1_LOCAL_VALIDATION_PASS_REVIEW_PENDING**.
 
@@ -51,7 +51,7 @@ The initial 26-file candidate and all 58 manifest hashes were verified before ed
 
 All 91 historical migration/snapshot/runner artifacts match both their previous SHA256 values and HEAD. Journal entries through 0046 are unchanged. There is no 0047 schema snapshot, conversion flag, schema column, account conversion or production test hook. Version 2 retains 30 days; only prospective version 3 receives unlimited duration. Weekly billing, risk, account states, funded inactivity and payout policies remain authoritative.
 
-Tests used only task-owned `pipzora-br003-rc1-postgres-20261019`, PostgreSQL 16 Alpine, tmpfs data storage and `127.0.0.1:55474`, with `APP_ENV=test`, a task-local `_test` base and factory-created isolated databases. Explicit destructive-test and test-migration authorization applied only to those disposable fixtures. The configured persistent target `localhost:5433/propfirm_v2` was not accessed in RC1. Persistent migrations/deletes/conversions: **zero**. The older persistent inventory is preserved evidence and was not refreshed. The existing email worktree and unrelated untracked review file are preserved. No staging, commit, push, PR, merge, deployment, installation or worktree cleanup occurred.
+Tests used only task-owned `prop-venturas-br003-rc1-postgres-20261019`, PostgreSQL 16 Alpine, tmpfs data storage and `127.0.0.1:55474`, with `APP_ENV=test`, a task-local `_test` base and factory-created isolated databases. Explicit destructive-test and test-migration authorization applied only to those disposable fixtures. The configured persistent target `localhost:5433/propfirm_v2` was not accessed in RC1. Persistent migrations/deletes/conversions: **zero**. The older persistent inventory is preserved evidence and was not refreshed. The existing email worktree and unrelated untracked review file are preserved. No staging, commit, push, PR, merge, deployment, installation or worktree cleanup occurred.
 
 ## Final candidate inventory
 
@@ -96,15 +96,15 @@ The focused read-only handoff is [Antigravity RC1 delta review](../../output/br0
 
 The original handoff below is retained verbatim for provenance. Its 276-test count, 26-file inventory, restored-adapter statements and review-pending status describe the pre-RC1 candidate and are superseded by the RC1 section above.
 
-# PIPZORA-BR-003 simplified implementation and review handoff
+# PROP-VENTURAS-BR-003 simplified implementation and review handoff
 
 Date: 2026-10-19 (Asia/Kolkata). Status: **BR003_SIMPLIFIED_READY_FOR_REVIEW**.
 
-Base: `/home/prime24/prop firm`, branch `main`, HEAD `a1d88da1166cf692d23c7f33f9c8c2a72a5102cc`. All changes remain uncommitted and unstaged. Independent Antigravity review and CTO acceptance are pending. No push, PR, merge, deployment, persistent migration or persistent data deletion occurred. The existing email worktree and unrelated `PIPZORA-DEVTOOLS-001-ANTIGRAVITY-REVIEW.md` are preserved.
+Base: `/home/prime24/prop firm`, branch `main`, HEAD `a1d88da1166cf692d23c7f33f9c8c2a72a5102cc`. All changes remain uncommitted and unstaged. Independent Antigravity review and CTO acceptance are pending. No push, PR, merge, deployment, persistent migration or persistent data deletion occurred. The existing email worktree and unrelated `PROP-VENTURAS-DEVTOOLS-001-ANTIGRAVITY-REVIEW.md` are preserved.
 
 ## Founder decision and final implementation
 
-PIPZORA is an unlaunched development platform. BR003 applies unlimited evaluation duration prospectively to new One-Step rule version 3. Historical version 2 remains the old 30-day rule. Existing development evaluations require no conversion. Disposable old evaluations may be deleted only after database disposability and exact dependency scope are verified; mixed persistent records must be preserved.
+Prop Venturas is an unlaunched development platform. BR003 applies unlimited evaluation duration prospectively to new One-Step rule version 3. Historical version 2 remains the old 30-day rule. Existing development evaluations require no conversion. Disposable old evaluations may be deleted only after database disposability and exact dependency scope are verified; mixed persistent records must be preserved.
 
 - The current shared model uses `ruleVersion = 3` and `durationDays = null`.
 - Draft migration 0047 creates version 3 by copying version 2 and changing only version identity, status, timestamps and duration. It copies every phase rule, supersedes version 2, and links active weekly products to version 3. Version-2 duration and all other economic/risk fields remain unchanged. It locks only catalog tables and changes no evaluation/account data.
@@ -155,7 +155,7 @@ The populated preservation regression first failed against the original draft be
 
 Weekly billing tests exercise actual synthetic renewal and settlement calls through days 31, 90 and 365, risk denial despite paid billing, and missed-renewal expiry. No payment provider was contacted. The qualification fixture retains its original historical pre-0032→0044 upgrade coverage without a fabricated override column. Both finite-unstarted API output and version-3 day-31 qualification are covered.
 
-Database suites used only a task-owned PostgreSQL 16 Alpine container, `pipzora-br003-simplified-postgres`, with tmpfs storage and loopback port 55473. Environment: `APP_ENV=test`, `ALLOW_DESTRUCTIVE_TEST_DATABASE=true`, `MIGRATION_MODE=apply`, `MIGRATION_DEPLOYMENT_CONTEXT=test`, task-local `br003_test` base and factory-created isolated databases. No configured persistent URL was used for tests. The temporary container is removed after verification.
+Database suites used only a task-owned PostgreSQL 16 Alpine container, `prop-venturas-br003-simplified-postgres`, with tmpfs storage and loopback port 55473. Environment: `APP_ENV=test`, `ALLOW_DESTRUCTIVE_TEST_DATABASE=true`, `MIGRATION_MODE=apply`, `MIGRATION_DEPLOYMENT_CONTEXT=test`, task-local `br003_test` base and factory-created isolated databases. No configured persistent URL was used for tests. The temporary container is removed after verification.
 
 Additional successful checks:
 
@@ -168,6 +168,6 @@ The build retains the existing Vite large-chunk advisory. These are focused loca
 
 ## Skills and review delivery
 
-Used the installed ECC `database-migrations` skill for draft immutability, bounded catalog migration and disposable fixtures, and Superpowers `using-superpowers`, `test-driven-development` (including writing-good-tests) and `verification-before-completion` for scoped regression and evidence. The founder's supplied final specification defines the approved implementation. Used the project Graphify skill and direct CLI as authorized. No `.agents/skills/pipzora-*` skill was invoked in this simplification.
+Used the installed ECC `database-migrations` skill for draft immutability, bounded catalog migration and disposable fixtures, and Superpowers `using-superpowers`, `test-driven-development` (including writing-good-tests) and `verification-before-completion` for scoped regression and evidence. The founder's supplied final specification defines the approved implementation. Used the project Graphify skill and direct CLI as authorized. No `.agents/skills/prop-venturas-*` skill was invoked in this simplification.
 
 The exact final changed-file manifest and SHA256 hashes are in `output/br003/acceptance-delta-hashes.json`. The fresh request is `output/br003/ANTIGRAVITY-REVIEW-REQUEST.md`. It requests direct file/hash verification and independent read-only review; no PASS is claimed here. Staging, commit, push, PR, merge, persistent migration and deployment remain unauthorized.

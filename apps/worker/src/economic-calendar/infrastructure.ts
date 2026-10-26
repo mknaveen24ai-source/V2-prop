@@ -32,7 +32,7 @@ export class PostgresEconomicCalendarPersistence implements EconomicCalendarPers
       );
       if (!gate.rows[0]?.acquired) return { value: null };
       const started = (
-        await transaction.query<{ at: Date }>("SELECT public.pipzora_risk_now() AS at", [])
+        await transaction.query<{ at: Date }>("SELECT public.prop_venturas_risk_now() AS at", [])
       ).rows[0]!.at;
       await transaction.query("SAVEPOINT calendar_processing", []);
       try {
@@ -50,7 +50,7 @@ export class PostgresEconomicCalendarPersistence implements EconomicCalendarPers
         const id = randomUUID();
         await transaction.query(
           `INSERT INTO calendar_sync_runs(id,provider,started_at,finished_at,verified,evidence)
-          VALUES($1,'FOREX_FACTORY',$2,public.pipzora_risk_now(),false,'{"code":"CALENDAR_SYNC_UNVERIFIED"}')`,
+          VALUES($1,'FOREX_FACTORY',$2,public.prop_venturas_risk_now(),false,'{"code":"CALENDAR_SYNC_UNVERIFIED"}')`,
           [id, started],
         );
         await transaction.query(
@@ -73,8 +73,8 @@ export class PostgresEconomicCalendarPersistence implements EconomicCalendarPers
     if (!this.transaction) throw new Error("CALENDAR_OWNERSHIP_REQUIRED");
     const tx = this.transaction;
     await tx.query("SELECT pg_advisory_xact_lock(hashtext('funded-news-calendar'))", []);
-    const at = (await tx.query<{ at: Date }>("SELECT public.pipzora_risk_now() AS at", [])).rows[0]!
-      .at;
+    const at = (await tx.query<{ at: Date }>("SELECT public.prop_venturas_risk_now() AS at", []))
+      .rows[0]!.at;
     const from = new Date(window.coverageFrom),
       until = new Date(window.coverageUntil);
     if (from.getTime() > at.getTime() - 180000 || until.getTime() <= at.getTime() + 180000)

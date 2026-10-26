@@ -82,7 +82,7 @@ An account pair is flagged when it reaches the count for one kind (one trade mat
 
 Score: 60, plus 5 for each matched pair above the kind's threshold (at most +20), plus 20 when both accounts belong to one trader or the two traders are strongly linked by F-01, or +10 for a weak link. Evidence lists up to 50 matched trades (ids, times, sizes), the thresholds and the rule applied, the traders' identity link score, and up to 500 covered match keys.
 
-Idempotency: a trade pair named by any earlier flag for the same accounts and type, including one an admin cleared, is never reported again; a new flag needs a full threshold of new unreported pairs (3 hedging, 5 copy). Locks: transaction-scoped advisory locks (`pipzora:fraud:TRADE_CORRELATION`, `pipzora:fraud:IDENTITY`) keep two scans from racing; periodic runs skip when the lock is held, the synchronous pre-approval scan waits up to 20 seconds and then fails closed.
+Idempotency: a trade pair named by any earlier flag for the same accounts and type, including one an admin cleared, is never reported again; a new flag needs a full threshold of new unreported pairs (3 hedging, 5 copy). Locks: transaction-scoped advisory locks (`prop-venturas:fraud:TRADE_CORRELATION`, `prop-venturas:fraud:IDENTITY`) keep two scans from racing; periodic runs skip when the lock is held, the synchronous pre-approval scan waits up to 20 seconds and then fails closed.
 
 The scan reads `trade_executions` and `trading_accounts` only. It does not decide anything: copying an outside signal or EA is allowed (D-40), and the detector cannot tell a signal service from a person, which is why a flag is reviewed by a human.
 

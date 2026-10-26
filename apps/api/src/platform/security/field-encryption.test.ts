@@ -3,14 +3,15 @@ import { describe, expect, it } from "vitest";
 import { FieldCipher } from "./field-encryption.js";
 
 const key = (label: string): string =>
-  createHash("sha256").update(`pipzora-legacy-fixture:${label}`).digest("base64");
+  createHash("sha256").update(`prop-venturas-legacy-fixture:${label}`).digest("base64");
 const randomKey = (): string => randomBytes(32).toString("base64");
 
-// Produced by the pre-S-02 encrypt functions (HEAD `drizzle-kyc-service.ts` `encrypt` and
-// `drizzle-universal-payout-service.ts` `encryptDestination`) with the keys above.
+// Pre-S-02 format values (unprefixed `nonce.tag.ciphertext`, AES-256-GCM; KYC in base64, payout
+// destinations in base64url) produced with the keys above. The fixture key seed is a test-only
+// label, so these were regenerated when it was renamed; production keys come from the keyring.
 const LEGACY = {
-  kyc: "3L/zck5oW8RloZDo.zOpH/AMkXKyVYUjgmqmBCQ==.k3Ih/Q7kdJZ47EW6Uw==",
-  payout: "yMpwNWksk2R8iBFH.GdjLRAh8YtG8DpI_8k7nnw.mv7JRgizHiuOQ-0DVmxy_b4qnXJE",
+  kyc: "A6t5jT3VGLL59EKD.XIKAF5DNbbNzzy53Vj0tqA==.Zkt563yrWCt2HqfvKw==",
+  payout: "TtXqBjrH1Opm4vFu.EIUYpCqxWdsOzbif9MdiKA.SGWYcQZibzXq1wN6d8Z1x7Fwlcpz",
 } as const;
 
 describe("S-02 / A-02 field encryption keyrings", () => {

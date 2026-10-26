@@ -14,7 +14,7 @@ const country = z
 
 export const competitionRuleSnapshotSchema = z
   .object({
-    schema: z.literal("PIPZORA_COMPETITION_RULES"),
+    schema: z.literal("PROP_VENTURAS_COMPETITION_RULES"),
     version: z.number().int().min(1),
     startingBalance: positiveDecimal,
     currency: z.literal("USD"),

@@ -6,7 +6,7 @@
 #   docker compose -f docker-compose.prod.yml up -d --build
 #
 # Local rehearsal only: COMPOSE_PROFILES=local-db adds a disposable PostgreSQL service, with
-# DATABASE_URL=postgresql://pipzora:<POSTGRES_PASSWORD>@postgres:5432/pipzora.
+# DATABASE_URL=postgresql://prop_venturas:<POSTGRES_PASSWORD>@postgres:5432/prop_venturas.
 #
 # Optional monitoring (O-01): `docker compose -f docker-compose.prod.yml --profile monitoring up -d`
 # adds Prometheus, Grafana and node-exporter (config in ops/). Grafana listens on 127.0.0.1 only
@@ -17,9 +17,9 @@
 # local-db PostgreSQL; nothing on it publishes a port. It keeps outbound access because the
 # services reach the managed PostgreSQL, Plisio, Resend and BiQuote.
 
-# Compatibility: retain the installed project identity so existing database, Redis and KYC
-# volumes remain attached. Product branding and image names use Prop Venturas.
-name: pipzora
+# The project name prefixes the container, network and volume names (for example
+# prop-venturas_kyc-data); image names use the same prop-venturas/<service> prefix.
+name: prop-venturas
 
 x-logging: &logging
   driver: json-file
@@ -51,7 +51,7 @@ services:
     build:
       context: .
       target: migrate
-    image: prop-venturas/migrate:${PROP_VENTURAS_IMAGE_TAG:-${PIPZORA_IMAGE_TAG:-local}}
+    image: prop-venturas/migrate:${PROP_VENTURAS_IMAGE_TAG:-local}
     restart: "no"
     environment:
       APP_ENV: ${APP_ENV:?set APP_ENV in .env}
@@ -77,7 +77,7 @@ services:
     build:
       context: .
       target: api
-    image: prop-venturas/api:${PROP_VENTURAS_IMAGE_TAG:-${PIPZORA_IMAGE_TAG:-local}}
+    image: prop-venturas/api:${PROP_VENTURAS_IMAGE_TAG:-local}
     restart: unless-stopped
     stop_grace_period: 30s
     env_file:
@@ -87,17 +87,17 @@ services:
       API_PORT: "4000"
       # O-01: Prometheus listener; internal network only, never published or proxied.
       API_METRICS_PORT: "4001"
-      KYC_PRIVATE_STORAGE_ROOT: /var/lib/pipzora/kyc
+      KYC_PRIVATE_STORAGE_ROOT: /var/lib/prop-venturas/kyc
       # L-02: encrypted personal-data exports (temporary, 7 days).
-      DSAR_EXPORT_STORAGE_ROOT: /var/lib/pipzora/exports
+      DSAR_EXPORT_STORAGE_ROOT: /var/lib/prop-venturas/exports
       # The edge (Caddy) is the only proxy in front of the API (it ignores client-sent
       # X-Forwarded-For). Add one per proxy placed in front of Caddy, e.g. 2 behind Cloudflare.
       TRUSTED_PROXY_HOPS: ${TRUSTED_PROXY_HOPS:?set TRUSTED_PROXY_HOPS in .env (1 behind Caddy alone)}
     volumes:
       # Encrypted KYC documents. The `backup` service archives this volume (D-01).
-      - kyc-data:/var/lib/pipzora/kyc
+      - kyc-data:/var/lib/prop-venturas/kyc
       # Encrypted DSAR export files; temporary (expire after 7 days), so not part of the backup.
-      - privacy-exports:/var/lib/pipzora/exports
+      - privacy-exports:/var/lib/prop-venturas/exports
     networks:
       - internal
     depends_on:
@@ -117,7 +117,7 @@ services:
     build:
       context: .
       target: engine
-    image: prop-venturas/engine:${PROP_VENTURAS_IMAGE_TAG:-${PIPZORA_IMAGE_TAG:-local}}
+    image: prop-venturas/engine:${PROP_VENTURAS_IMAGE_TAG:-local}
     restart: unless-stopped
     # The Engine secures in-flight state on SIGTERM before exiting.
     stop_grace_period: 60s
@@ -147,7 +147,7 @@ services:
     build:
       context: .
       target: worker
-    image: prop-venturas/worker:${PROP_VENTURAS_IMAGE_TAG:-${PIPZORA_IMAGE_TAG:-local}}
+    image: prop-venturas/worker:${PROP_VENTURAS_IMAGE_TAG:-local}
     restart: unless-stopped
     # R-03: a stopping Worker waits for running jobs up to WORKER_SHUTDOWN_TIMEOUT_MS (default 20 s),
     # then closes its resources (at most 5 s), so both bounds together must stay below this period.
@@ -182,7 +182,7 @@ services:
     build:
       context: .
       target: backup
-    image: prop-venturas/backup:${PROP_VENTURAS_IMAGE_TAG:-${PIPZORA_IMAGE_TAG:-local}}
+    image: prop-venturas/backup:${PROP_VENTURAS_IMAGE_TAG:-local}
     restart: unless-stopped
     stop_grace_period: 30s
     environment:
@@ -196,7 +196,7 @@ services:
       BACKUP_RETENTION_MONTHLY: ${BACKUP_RETENTION_MONTHLY:-12}
       BACKUP_MAX_AGE_SECONDS: ${BACKUP_MAX_AGE_SECONDS:-93600}
       BACKUP_QUERY_TIMEOUT_SECONDS: ${BACKUP_QUERY_TIMEOUT_SECONDS:-1800}
-      KYC_SOURCE_DIR: /var/lib/pipzora/kyc
+      KYC_SOURCE_DIR: /var/lib/prop-venturas/kyc
       # The remote is named `backup` (BACKUP_REMOTE=backup:<bucket>/<path>) and configured only here.
       RCLONE_CONFIG_BACKUP_TYPE: ${RCLONE_CONFIG_BACKUP_TYPE:-}
       RCLONE_CONFIG_BACKUP_PROVIDER: ${RCLONE_CONFIG_BACKUP_PROVIDER:-}
@@ -208,7 +208,7 @@ services:
     volumes:
       # Staging and local rotation of the encrypted sets.
       - backup-data:/backups
-      - kyc-data:/var/lib/pipzora/kyc:ro
+      - kyc-data:/var/lib/prop-venturas/kyc:ro
     networks:
       - internal
     depends_on:
@@ -232,7 +232,7 @@ services:
         NEXT_PUBLIC_SENTRY_DSN: ${NEXT_PUBLIC_SENTRY_DSN:-}
         NEXT_PUBLIC_SENTRY_ENVIRONMENT: ${NEXT_PUBLIC_SENTRY_DSN:+${APP_ENV:-}}
         NEXT_PUBLIC_SENTRY_RELEASE: ${NEXT_PUBLIC_SENTRY_DSN:+${SENTRY_RELEASE:-${APP_VERSION:-development}}}
-    image: prop-venturas/edge:${PROP_VENTURAS_IMAGE_TAG:-${PIPZORA_IMAGE_TAG:-local}}
+    image: prop-venturas/edge:${PROP_VENTURAS_IMAGE_TAG:-local}
     restart: unless-stopped
     # The edge runs as a non-root user: let it bind 80/443 in its own network namespace.
     sysctls:
@@ -444,11 +444,11 @@ services:
     image: postgres:17.11-alpine@sha256:eee6c6e1b0894fa4fe0075eb054af9fd1cf39a35321c2d4110626cfe506411fb
     restart: unless-stopped
     environment:
-      POSTGRES_USER: pipzora
-      POSTGRES_DB: pipzora
+      POSTGRES_USER: prop_venturas
+      POSTGRES_DB: prop_venturas
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-}
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U pipzora -d pipzora"]
+      test: ["CMD-SHELL", "pg_isready -U prop_venturas -d prop_venturas"]
       interval: 5s
       timeout: 5s
       retries: 20

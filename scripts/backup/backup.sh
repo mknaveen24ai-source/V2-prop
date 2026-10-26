@@ -4,7 +4,7 @@
 #   BACKUP_DATABASE_URL      libpq URL of the database to back up (required)
 #   BACKUP_AGE_RECIPIENTS    age PUBLIC keys (age1...), space/comma separated (required)
 #   BACKUP_STAGING_DIR       where sets are staged and rotated locally (default /backups)
-#   KYC_SOURCE_DIR           KYC file store, mounted read-only (default /var/lib/pipzora/kyc;
+#   KYC_SOURCE_DIR           KYC file store, mounted read-only (default /var/lib/prop-venturas/kyc;
 #                            missing directory = no KYC tarball, logged)
 #   BACKUP_REMOTE            rclone destination `name:bucket/path`, the remote configured through
 #                            RCLONE_CONFIG_<NAME>_* environment variables; unset = local only
@@ -25,7 +25,7 @@ source "$here/lib/common.sh"
 
 url=${BACKUP_DATABASE_URL:-${DATABASE_URL:-}}
 staging=${BACKUP_STAGING_DIR:-/backups}
-kyc_source=${KYC_SOURCE_DIR:-/var/lib/pipzora/kyc}
+kyc_source=${KYC_SOURCE_DIR:-/var/lib/prop-venturas/kyc}
 remote=${BACKUP_REMOTE:-}
 daily=${BACKUP_RETENTION_DAILY:-7}
 weekly=${BACKUP_RETENTION_WEEKLY:-4}
@@ -58,8 +58,8 @@ heartbeat_write() { # status
   [ "$heartbeat" = true ] || return 0
   psql "$url" -X -q -v ON_ERROR_STOP=1 -v status="$1" -v details="$2" <<'SQL' >/dev/null 2>&1 || log WARN backup.heartbeat_failed
 INSERT INTO worker_heartbeats(name,status,last_seen_at,last_completed_at,details)
-VALUES ('DATABASE_BACKUP', :'status', public.pipzora_risk_now(),
-        CASE WHEN :'status' = 'COMPLETED' THEN public.pipzora_risk_now() END, :'details'::jsonb)
+VALUES ('DATABASE_BACKUP', :'status', public.prop_venturas_risk_now(),
+        CASE WHEN :'status' = 'COMPLETED' THEN public.prop_venturas_risk_now() END, :'details'::jsonb)
 ON CONFLICT (name) DO UPDATE SET status = EXCLUDED.status, last_seen_at = EXCLUDED.last_seen_at,
   last_completed_at = COALESCE(EXCLUDED.last_completed_at, worker_heartbeats.last_completed_at),
   details = EXCLUDED.details;

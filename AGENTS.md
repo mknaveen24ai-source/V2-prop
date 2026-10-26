@@ -4,7 +4,7 @@ Read and preserve [.agents/rules/prop-venturas-standards.md](.agents/rules/prop-
 
 ## Permanent Prop Venturas Graphify-first policy
 
-Use the project [Graphify skill](.agents/skills/graphify/SKILL.md) for local discovery. Verify `graphify-out/PIPZORA_PROVENANCE.json` against the actual checkout root and HEAD, inspect source changes and run the provenance check below for content freshness. Do not assume the local checkout matches advertised remote main. Refresh stale graphs locally or fall back to source inspection; neither hooks nor strict search blocking are enabled.
+Use the project [Graphify skill](.agents/skills/graphify/SKILL.md) for local discovery. Verify `graphify-out/PROP_VENTURAS_PROVENANCE.json` against the actual checkout root and HEAD, inspect source changes and run the provenance check below for content freshness. Do not assume the local checkout matches advertised remote main. Refresh stale graphs locally or fall back to source inspection; neither hooks nor strict search blocking are enabled.
 
 ### Graphify repository discovery
 
@@ -140,6 +140,6 @@ From the current worktree root run:
 /home/prime24/.local/share/graphify/venv/bin/python .agents/skills/graphify/scripts/graph_state.py check
 ```
 
-This compares the absolute root, HEAD, Graphify version, graph hash, all detected code/document SHA256 hashes (including new/deleted files), and exclusion files with `graphify-out/PIPZORA_PROVENANCE.json`. A missing record or mismatch means refresh or inspect source directly. After a successful local extraction/update and validation, run the same command with `record` to renew provenance. Recording alone does not validate a build. Do not use `graphify check-update` as a freshness check: in 0.9.92 it only reads a watcher flag and cannot detect source drift without a watcher.
+This compares the absolute root, HEAD, Graphify version, graph hash, all detected code/document SHA256 hashes (including new/deleted files), and exclusion files with `graphify-out/PROP_VENTURAS_PROVENANCE.json`. A missing record or mismatch means refresh or inspect source directly. After a successful local extraction/update and validation, run the same command with `record` to renew provenance. Recording alone does not validate a build. Do not use `graphify check-update` as a freshness check: in 0.9.92 it only reads a watcher flag and cannot detect source drift without a watcher.
 
 Graphify 0.9.92 `update` also parses Markdown headings locally, even after an initial code-only extraction. This uses no LLM; provenance therefore hashes detected documents as well as code. A focused 1,200-token query was observed to emit about 5,727 Graphify-estimated tokens when all nodes fit and edges were retained. Treat budgets as approximate: narrow seed/context or use `explain` when output grows.

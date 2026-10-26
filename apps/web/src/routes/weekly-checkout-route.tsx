@@ -113,7 +113,7 @@ export function WeeklyCheckoutRoute() {
         o.obligationId,
         billingRetryKey(`invoice:${o.obligationId}`),
       );
-      sessionStorage.setItem(`pipzora:billing:payment-scope:${p.paymentId}`, scope);
+      sessionStorage.setItem(`prop-venturas:billing:payment-scope:${p.paymentId}`, scope);
       void navigate(`/app/billing/payments/${p.paymentId}`);
     } catch (e) {
       setError(billingError(e));

@@ -88,13 +88,13 @@ export function createWorkerHealthRoute(dependencies: WorkerHealthDependencies) 
 }
 
 /** Reads the heartbeat age with the database's own clock (the reporter writes it with the same
- * `pipzora_risk_now()`), so a skewed container clock cannot fake freshness. */
+ * `prop_venturas_risk_now()`), so a skewed container clock cannot fake freshness. */
 export function postgresHeartbeatAgeReader(
   database: Pick<DatabaseClient, "query">,
 ): () => Promise<number | null> {
   return async () => {
     const result = await database.query<{ age_seconds: number }>(
-      `SELECT EXTRACT(EPOCH FROM public.pipzora_risk_now() - last_seen_at)::float8 AS age_seconds
+      `SELECT EXTRACT(EPOCH FROM public.prop_venturas_risk_now() - last_seen_at)::float8 AS age_seconds
          FROM worker_heartbeats WHERE name = $1`,
       [WORKER_HEARTBEAT_NAME],
     );

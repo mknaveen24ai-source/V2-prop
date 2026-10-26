@@ -14,11 +14,15 @@ import {
   type IsolatedTestDatabase,
 } from "./test-utils/index.js";
 
+// Identifier policy (Prop Venturas rebrand): every database here is built from a journal prefix
+// that ends at 0044 or earlier, before migration 0057 renames the brand. The `PIPZORA_*` model
+// codes asserted below are therefore the data those applied migrations create, not leftover
+// branding; the renamed catalog is covered by prop-venturas-rename.integration.test.ts.
 const sourceMigrationsFolder = fileURLToPath(new URL("./migrations", import.meta.url));
 const NOW = new Date("2026-09-19T12:00:00.000Z");
 
 async function prePropVenturasMigrations(count = 20): Promise<string> {
-  const folder = await mkdtemp(join(tmpdir(), "propfirm-pre-pipzora-"));
+  const folder = await mkdtemp(join(tmpdir(), "propfirm-pre-prop-venturas-"));
   const metaFolder = join(folder, "meta");
   await mkdir(metaFolder);
   const journal = JSON.parse(

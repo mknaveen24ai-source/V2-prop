@@ -3,14 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router-dom";
 import { describe, it, expect, vi } from "vitest";
 import { App } from "../app";
-import {
-  CONTACT_EMAIL,
-  EARLY_ACCESS_URL,
-  LEGACY_THEME_KEY,
-  publicPages,
-  SITE_ORIGIN,
-  THEME_KEY,
-} from "../data/site";
+import { CONTACT_EMAIL, EARLY_ACCESS_URL, publicPages, SITE_ORIGIN, THEME_KEY } from "../data/site";
 import { evaluationCatalog } from "../data/evaluation-catalog";
 
 function visit(path = "/") {
@@ -319,21 +312,6 @@ describe("honest email CTA and theme", () => {
     visit();
     expect(screen.getByRole("button", { name: "Switch to dark theme" })).toBeInTheDocument();
     expect(document.documentElement).toHaveAttribute("data-theme", "light");
-  });
-
-  it("retains a visitor's pre-rebrand theme and migrates the preference", () => {
-    window.localStorage.setItem(LEGACY_THEME_KEY, "light");
-    visit();
-    expect(document.documentElement).toHaveAttribute("data-theme", "light");
-    expect(window.localStorage.getItem(THEME_KEY)).toBe("light");
-    expect(window.localStorage.getItem(LEGACY_THEME_KEY)).toBeNull();
-  });
-
-  it("keeps the current preference when a legacy preference also exists", () => {
-    window.localStorage.setItem(THEME_KEY, "dark");
-    window.localStorage.setItem(LEGACY_THEME_KEY, "light");
-    visit();
-    expect(document.documentElement).toHaveAttribute("data-theme", "dark");
   });
 
   it("keeps theme controls functional when storage is denied", async () => {

@@ -4,6 +4,7 @@ export {
   insertChallengeCheckoutFixture,
   queryBalanceFixture,
   resetDatabaseTables,
+  riskClockCall,
   setDatabaseRiskClock,
   seedWeeklyTradingFixture,
   seedVerifiedCalendarFixture,
@@ -20,6 +21,7 @@ export type {
 export { createHistoricalNewsTestDatabase } from "./historical-news-database.js";
 export { seedManualNewsAdmin, publishManualNewsFixture } from "./manual-news-fixture.js";
 export {
+  applyPropVenturasRenameMigration,
   createHistoricalMigrationFolder,
   createHistoricalRetentionV1Folder,
   seedHistoricalCatalogFixture,

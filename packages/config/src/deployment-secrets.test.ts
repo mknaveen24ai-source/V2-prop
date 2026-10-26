@@ -25,8 +25,8 @@ const DEPLOYED_ENVIRONMENT = {
   PAYOUT_DESTINATION_ENCRYPTION_KEY_BASE64: fixtureKey("PAYOUT_DESTINATION_ENCRYPTION_KEY_BASE64"),
   IDENTITY_LINKAGE_HMAC_KEY_BASE64: fixtureKey("IDENTITY_LINKAGE_HMAC_KEY_BASE64"),
   DSAR_EXPORT_ENCRYPTION_KEY_BASE64: fixtureKey("DSAR_EXPORT_ENCRYPTION_KEY_BASE64"),
-  DSAR_EXPORT_STORAGE_ROOT: "/srv/pipzora/private/exports",
-  KYC_PRIVATE_STORAGE_ROOT: "/srv/pipzora/private/kyc",
+  DSAR_EXPORT_STORAGE_ROOT: "/srv/prop-venturas/private/exports",
+  KYC_PRIVATE_STORAGE_ROOT: "/srv/prop-venturas/private/kyc",
   INTERNAL_SERVICE_AUTH_SECRET: fixtureKey("INTERNAL_SERVICE_AUTH_SECRET"),
   ENGINE_INTERNAL_URL: "https://engine.internal.example",
   API_INTERNAL_URL: "https://api.internal.example/api/v1",
@@ -314,7 +314,7 @@ describe("S-01 deployment secret refusal", () => {
         REDIS_URL: "redis://localhost:6380",
         KYC_PRIVATE_STORAGE_ROOT: ".local/private/kyc",
       }).dataProtection.kyc.storageRoot,
-    ).toBe("/tmp/pipzora-private-kyc");
+    ).toBe("/tmp/prop-venturas-private-kyc");
     expect(
       loadApiConfig({
         APP_ENV: "local",

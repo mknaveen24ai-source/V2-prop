@@ -397,7 +397,7 @@ describe("MANUAL-NEWS-001 PostgreSQL publication authority", () => {
       );
     } finally {
       await db.client.query(
-        `INSERT INTO manual_news_control VALUES('MANUAL_ADMIN',public.pipzora_risk_now(),'{"positionIds":[],"orderIds":[]}'::jsonb) ON CONFLICT DO NOTHING`,
+        `INSERT INTO manual_news_control VALUES('MANUAL_ADMIN',public.prop_venturas_risk_now(),'{"positionIds":[],"orderIds":[]}'::jsonb) ON CONFLICT DO NOTHING`,
         [],
       );
       await db.client.query(

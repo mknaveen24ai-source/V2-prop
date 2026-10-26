@@ -1156,7 +1156,7 @@ describe("P-02 payout chain reconciliation", () => {
         await expect(
           withTransaction(database.client.pool, async (transaction) => {
             await transaction.query(
-              "SELECT set_config('pipzora.payout_reconciliation_resolution_id',$1,true)",
+              "SELECT set_config('prop_venturas.payout_reconciliation_resolution_id',$1,true)",
               [setting],
             );
             await transaction.query(

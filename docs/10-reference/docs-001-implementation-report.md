@@ -4,7 +4,7 @@
 
 ## A. Executive summary
 
-Complete source-grounded documentation rebuild for PIPZORA, with all 49 reviewed target documents, four justified evidence/history additions, 13 repository agent skills and one verified-format workspace rule. Four existing Markdown paths are rewritten and 54 superseded docs are individually removed after migration. The two retained compatibility paths keep unchanged marketing references/test expectations valid.
+Complete source-grounded documentation rebuild for Prop Venturas, with all 49 reviewed target documents, four justified evidence/history additions, 13 repository agent skills and one verified-format workspace rule. Four existing Markdown paths are rewritten and 54 superseded docs are individually removed after migration. The two retained compatibility paths keep unchanged marketing references/test expectations valid.
 
 Application source, schemas/migrations, tests, manifests, lockfile, environment templates, infrastructure and protected records are unchanged. Original unfinished work remains intact. Implementation is unstaged and uncommitted. No publication or production action is authorized or performed.
 
@@ -14,7 +14,7 @@ Fetched `origin/main` from `git@github.com:mknaveen24ai-source/V2-prop.git` on 2
 
 ## C. Worktree and branch
 
-- Documentation worktree: `/home/prime24/pipzora-docs-rebuild`.
+- Documentation worktree: `/home/prime24/prop-venturas-docs-rebuild`.
 - Branch: `task/docs-001-complete-rebuild`, created from fetched origin/main after branch/path absence checks.
 - Initial state: clean; current HEAD remains the base; index has no staged changes.
 - Original branch remains `task/p2-006-daily-dd-rollover`; the original checkout was not switched or pulled.
@@ -103,7 +103,7 @@ docs/
   10-reference/historical-design-notes.md
   11-roadmap/current-state.md
   11-roadmap/future-ai-roadmap.md
-  44-PIPZORA-LABS-PRODUCT-CONTRACT.md
+  44-PROP-VENTURAS-LABS-PRODUCT-CONTRACT.md
   P0-004B-AUTO-QUALIFICATION.md
 ```
 
@@ -232,7 +232,7 @@ The four additions beyond the target are inventory, historical notes, agent comp
 
 - [README.md](../../README.md)
 - [apps/marketing/README.md](../../apps/marketing/README.md)
-- [docs/44-PIPZORA-LABS-PRODUCT-CONTRACT.md](../../docs/44-PIPZORA-LABS-PRODUCT-CONTRACT.md)
+- [docs/44-PROP-VENTURAS-LABS-PRODUCT-CONTRACT.md](../../docs/44-PROP-VENTURAS-LABS-PRODUCT-CONTRACT.md)
 - [docs/P0-004B-AUTO-QUALIFICATION.md](../../docs/P0-004B-AUTO-QUALIFICATION.md)
 
 The product compatibility table intentionally keeps exact single-space row syntax because an unchanged marketing test parses it. No application/package README outside the allowed marketing README was modified.
@@ -245,21 +245,21 @@ Original reports/transcripts remain in the base commit. Historical test counts a
 
 ## K. 13 agent skills and workspace rule
 
-- [.agents/skills/pipzora-api-development/SKILL.md](../../.agents/skills/prop-venturas-api-development/SKILL.md)
-- [.agents/skills/pipzora-architecture/SKILL.md](../../.agents/skills/prop-venturas-architecture/SKILL.md)
-- [.agents/skills/pipzora-database/SKILL.md](../../.agents/skills/prop-venturas-database/SKILL.md)
-- [.agents/skills/pipzora-deployment/SKILL.md](../../.agents/skills/prop-venturas-deployment/SKILL.md)
-- [.agents/skills/pipzora-design-system/SKILL.md](../../.agents/skills/prop-venturas-design-system/SKILL.md)
-- [.agents/skills/pipzora-documentation/SKILL.md](../../.agents/skills/prop-venturas-documentation/SKILL.md)
-- [.agents/skills/pipzora-frontend/SKILL.md](../../.agents/skills/prop-venturas-frontend/SKILL.md)
-- [.agents/skills/pipzora-git-workflow/SKILL.md](../../.agents/skills/prop-venturas-git-workflow/SKILL.md)
-- [.agents/skills/pipzora-repository-navigation/SKILL.md](../../.agents/skills/prop-venturas-repository-navigation/SKILL.md)
-- [.agents/skills/pipzora-risk-management/SKILL.md](../../.agents/skills/prop-venturas-risk-management/SKILL.md)
-- [.agents/skills/pipzora-security/SKILL.md](../../.agents/skills/prop-venturas-security/SKILL.md)
-- [.agents/skills/pipzora-testing/SKILL.md](../../.agents/skills/prop-venturas-testing/SKILL.md)
-- [.agents/skills/pipzora-trading-engine/SKILL.md](../../.agents/skills/prop-venturas-trading-engine/SKILL.md)
+- [.agents/skills/prop-venturas-api-development/SKILL.md](../../.agents/skills/prop-venturas-api-development/SKILL.md)
+- [.agents/skills/prop-venturas-architecture/SKILL.md](../../.agents/skills/prop-venturas-architecture/SKILL.md)
+- [.agents/skills/prop-venturas-database/SKILL.md](../../.agents/skills/prop-venturas-database/SKILL.md)
+- [.agents/skills/prop-venturas-deployment/SKILL.md](../../.agents/skills/prop-venturas-deployment/SKILL.md)
+- [.agents/skills/prop-venturas-design-system/SKILL.md](../../.agents/skills/prop-venturas-design-system/SKILL.md)
+- [.agents/skills/prop-venturas-documentation/SKILL.md](../../.agents/skills/prop-venturas-documentation/SKILL.md)
+- [.agents/skills/prop-venturas-frontend/SKILL.md](../../.agents/skills/prop-venturas-frontend/SKILL.md)
+- [.agents/skills/prop-venturas-git-workflow/SKILL.md](../../.agents/skills/prop-venturas-git-workflow/SKILL.md)
+- [.agents/skills/prop-venturas-repository-navigation/SKILL.md](../../.agents/skills/prop-venturas-repository-navigation/SKILL.md)
+- [.agents/skills/prop-venturas-risk-management/SKILL.md](../../.agents/skills/prop-venturas-risk-management/SKILL.md)
+- [.agents/skills/prop-venturas-security/SKILL.md](../../.agents/skills/prop-venturas-security/SKILL.md)
+- [.agents/skills/prop-venturas-testing/SKILL.md](../../.agents/skills/prop-venturas-testing/SKILL.md)
+- [.agents/skills/prop-venturas-trading-engine/SKILL.md](../../.agents/skills/prop-venturas-trading-engine/SKILL.md)
 
-Workspace rule: [.agents/rules/pipzora-standards.md](../../.agents/rules/prop-venturas-standards.md).
+Workspace rule: [.agents/rules/prop-venturas-standards.md](../../.agents/rules/prop-venturas-standards.md).
 
 Each skill has name/description frontmatter, purpose/trigger, actual source entry points, canonical docs, domain invariants, scoped procedure, validation, prohibited changes/common mistakes and handoff. Only Markdown is created; no global config/install or generated YAML/script is introduced.
 
@@ -357,7 +357,7 @@ Historical baseline lint findings in older reports were not reproduced and are n
 
 ## W. Antigravity read-only post-review instructions
 
-Open `/home/prime24/pipzora-docs-rebuild` on `task/docs-001-complete-rebuild`. Do not edit implementation, run format writes, stage, commit or deploy. Review both tracked diffs and all untracked new files; git diff alone omits additions.
+Open `/home/prime24/prop-venturas-docs-rebuild` on `task/docs-001-complete-rebuild`. Do not edit implementation, run format writes, stage, commit or deploy. Review both tracked diffs and all untracked new files; git diff alone omits additions.
 
 - Confirm branch/base, source/manifests/schema/tests/deploy/env byte equality and all protected record hashes.
 - Confirm original P2-006/main/Days46–47 worktrees and unfinished tracked/untracked/index state are preserved.
@@ -381,7 +381,7 @@ Return read-only PASS or specific findings with file/line/source evidence. CTO a
 No main switch/merge/push, task push, PR, Cloudflare deployment/settings/DNS, Hostinger action, production environment change, live website/public content change or backend production start occurred. Fetched remote refs and the isolated local branch/worktree are the only Git setup actions. Work remains unstaged/uncommitted for independent review.
 
 ```text
-PIPZORA DOCS-001 IMPLEMENTATION HANDOFF
+PROP VENTURAS DOCS-001 IMPLEMENTATION HANDOFF
 
 TASK:
 DOCS-001

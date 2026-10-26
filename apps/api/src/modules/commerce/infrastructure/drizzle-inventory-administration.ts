@@ -1,6 +1,5 @@
 import { randomUUID } from "node:crypto";
 import { withTransaction, type DatabaseClient, type QueryResultRow } from "@propfirm/database";
-import { challengeModelDisplayName } from "@propfirm/shared/challenge-products";
 import { recordAdminAuditEvent } from "../../../platform/audit/index.js";
 import { commerceError } from "../domain/index.js";
 
@@ -140,16 +139,13 @@ export class DrizzleInventoryAdministration {
         [],
       ),
       this.database.query<{ id: string; name: string } & QueryResultRow>(
-        "SELECT id,model_name AS name FROM challenge_models WHERE model_code='PIPZORA_ONE_STEP' AND challenge_type='ONE_STEP' AND status='ACTIVE'",
+        "SELECT id,model_name AS name FROM challenge_models WHERE model_code='PROP_VENTURAS_ONE_STEP' AND challenge_type='ONE_STEP' AND status='ACTIVE'",
         [],
       ),
     ]);
     if (model.rows.length !== 1) throw new Error("CHALLENGE_RULE_CONFIGURATION_INVALID");
     return Object.freeze({
-      currentModel: Object.freeze({
-        ...model.rows[0]!,
-        name: challengeModelDisplayName(model.rows[0]!.name),
-      }),
+      currentModel: Object.freeze({ ...model.rows[0]! }),
       windows: Object.freeze(windows.rows.map(serializedWindow)),
       reservations: Object.freeze(
         reservations.rows.map((row) =>
@@ -171,7 +167,7 @@ export class DrizzleInventoryAdministration {
     return withTransaction(this.database.pool, async (transaction) => {
       const permitted = await transaction.query(
         `SELECT product.id FROM challenge_products product JOIN challenge_models model ON model.id=product.model_id
-          WHERE model.id=$1 AND model.model_code='PIPZORA_ONE_STEP' AND model.status='ACTIVE'
+          WHERE model.id=$1 AND model.model_code='PROP_VENTURAS_ONE_STEP' AND model.status='ACTIVE'
             AND model.challenge_type='ONE_STEP' AND product.status='ACTIVE' AND product.billing_kind='WEEKLY'
             AND product.account_size=$2 FOR SHARE OF model,product`,
         [input.modelId, input.accountSize],

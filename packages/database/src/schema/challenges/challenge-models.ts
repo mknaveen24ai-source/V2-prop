@@ -1,7 +1,7 @@
 import { sql } from "drizzle-orm";
 import { check, integer, pgTable, text, timestamp, unique, uuid } from "drizzle-orm/pg-core";
 type PropVenturasChallengeType = "ONE_STEP" | "TWO_STEP" | "THREE_STEP";
-type PropVenturasModelId = `PIPZORA_${string}`;
+type PropVenturasModelId = `PROP_VENTURAS_${string}`;
 
 export const CHALLENGE_MODEL_STATUSES = ["ACTIVE", "INACTIVE", "RETIRED"] as const;
 export type ChallengeModelStatus = (typeof CHALLENGE_MODEL_STATUSES)[number];

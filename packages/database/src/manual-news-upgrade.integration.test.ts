@@ -18,6 +18,8 @@ describe("MANUAL-NEWS-001 populated 0043 cutover", () => {
       db = await createHistoricalNewsTestDatabase({
         authorization: authorizeDestructiveTestDatabase(loadDatabaseToolingConfig()),
         migrationsFolder: folder,
+        // The migration runner below applies 0044-0057 itself, so the 0043 names must be intact.
+        legacyBrand: true,
       });
       const at = new Date("2026-10-14T12:00:00Z"),
         before = new Date("2026-10-14T11:59:00Z"),

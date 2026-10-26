@@ -1,6 +1,6 @@
 # Prop Venturas Codex UI tooling
 
-Installed on 2026-10-14 on `task/pipzora-ui-skills`, based on `origin/main` at `f0740d2`. User authorization permits Codex self-review and installation; this is not independent Antigravity review or CTO acceptance. Changes remain uncommitted.
+Installed on 2026-10-14 on `task/prop-venturas-ui-skills`, based on `origin/main` at `f0740d2`. User authorization permits Codex self-review and installation; this is not independent Antigravity review or CTO acceptance. Changes remain uncommitted.
 
 ## Use
 
@@ -22,7 +22,7 @@ The separate npm package and lockfile under `.agents/tools/playwright-cli` are o
 
 ## Provenance and local adaptations
 
-[sources.json](sources.json) records exact upstream commits, original SKILL.md hashes, installed file hashes and source paths. The CLI lockfile records exact registry integrity values. Source snapshots, upstream comparisons and local patches are retained at `/home/prime24/pipzora-ui-skills-evidence`.
+[sources.json](sources.json) records exact upstream commits, original SKILL.md hashes, installed file hashes and source paths. The CLI lockfile records exact registry integrity values. Source snapshots, upstream comparisons and local patches are retained at `/home/prime24/prop-venturas-ui-skills-evidence`.
 
 Those hashes describe the original installation. The later Prop Venturas rename changes local branding overrides without rewriting that historical evidence manifest; it is not a fresh installation verification.
 

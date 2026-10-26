@@ -821,13 +821,16 @@ describe("Drizzle Funded persistence against PostgreSQL", () => {
         ]);
         await probe.query("ROLLBACK");
         // Synthetic settlement SQL retains the same connection and evidence protocol.
-        await settlement.query("SELECT set_config('pipzora.balance_mutation_source',$1,true)", [
-          JSON.stringify({
-            tradingAccountId: prepared.activation.tradingAccountId,
-            sourceType: "TRADE_SETTLEMENT",
-            sourceEventId: randomUUID(),
-          }),
-        ]);
+        await settlement.query(
+          "SELECT set_config('prop_venturas.balance_mutation_source',$1,true)",
+          [
+            JSON.stringify({
+              tradingAccountId: prepared.activation.tradingAccountId,
+              sourceType: "TRADE_SETTLEMENT",
+              sourceEventId: randomUUID(),
+            }),
+          ],
+        );
         await settlement.query(
           "UPDATE trading_accounts SET balance=balance+50,equity_snapshot=equity_snapshot+50 WHERE id=$1",
           [prepared.activation.tradingAccountId],

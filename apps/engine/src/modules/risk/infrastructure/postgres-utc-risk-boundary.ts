@@ -102,7 +102,7 @@ export class PostgresUtcRiskBoundary {
     const boundary = providerTime.getTime() === dayStart ? dayStart : dayStart + 86_400_000;
     if (boundary - providerTime.getTime() > 30_000 || providerTime > received) return false;
     const result = await this.database.query<{ result: { conflicted: boolean } } & QueryResultRow>(
-      "SELECT public.record_risk_boundary_quote($1,$2,$3,$4,$5,$6,$7,$8) AS result WHERE $8::timestamptz <= public.pipzora_risk_now()",
+      "SELECT public.record_risk_boundary_quote($1,$2,$3,$4,$5,$6,$7,$8) AS result WHERE $8::timestamptz <= public.prop_venturas_risk_now()",
       [
         new Date(boundary),
         quote.symbol,
@@ -236,7 +236,7 @@ export class PostgresUtcRiskBoundary {
         // Retain the first diagnostic, including permanent conflict/legacy evidence.
         if (authority.rows[0].status !== "BLOCKED") {
           await tx.query(
-            "SELECT public.block_account_day($1,$2,(public.pipzora_risk_now() AT TIME ZONE 'UTC')::date,$3::jsonb)",
+            "SELECT public.block_account_day($1,$2,(public.prop_venturas_risk_now() AT TIME ZONE 'UTC')::date,$3::jsonb)",
             [accountId, reason, JSON.stringify(detail)],
           );
         }
@@ -258,7 +258,7 @@ export class PostgresUtcRiskBoundary {
     if (a === undefined) throw new Error("ACCOUNT_DAY_AUTHORITY_MISSING");
     if (a.diagnostic["permanent"] === true) return;
     const time = await this.database.query<{ observed: Date } & QueryResultRow>(
-      "SELECT public.pipzora_risk_now() AS observed",
+      "SELECT public.prop_venturas_risk_now() AS observed",
       [],
     );
     const now = time.rows[0]!.observed;

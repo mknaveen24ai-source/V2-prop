@@ -46,7 +46,7 @@ beforeEach(async () => {
   // Submission is single-shot, so each test gets a fresh REQUIRED case.
   caseId = randomUUID();
   await sql(
-    "INSERT INTO kyc_cases(id,user_id,trigger_type,status,created_at,version) VALUES($1,$2,'COMPETITION','REQUIRED',pipzora_risk_now(),0)",
+    "INSERT INTO kyc_cases(id,user_id,trigger_type,status,created_at,version) VALUES($1,$2,'COMPETITION','REQUIRED',prop_venturas_risk_now(),0)",
     [caseId, trader.userId],
   );
 });

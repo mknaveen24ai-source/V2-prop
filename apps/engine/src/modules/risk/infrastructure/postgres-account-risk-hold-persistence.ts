@@ -62,7 +62,7 @@ export class PostgresAccountRiskHoldPersistence implements AccountRiskHoldPort {
       `SELECT id,trading_account_id,evidence->'candidate' AS candidate FROM account_risk_holds
         WHERE status='PENDING_RECONCILIATION' AND hold_kind='EPOCH_SUPERSEDED_BREACH'
           AND (last_reconciliation_at IS NULL
-               OR last_reconciliation_at < public.pipzora_risk_now() - make_interval(secs => $2))
+               OR last_reconciliation_at < public.prop_venturas_risk_now() - make_interval(secs => $2))
         ORDER BY created_at,id LIMIT $1`,
       [limit, RETRY_AFTER_SECONDS],
     );

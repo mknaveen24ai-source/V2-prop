@@ -57,7 +57,7 @@ export interface CompetitionRiskRule {
 }
 
 export interface CompetitionRuleSnapshot {
-  readonly schema: "PIPZORA_COMPETITION_RULES";
+  readonly schema: "PROP_VENTURAS_COMPETITION_RULES";
   readonly version: number;
   readonly startingBalance: string;
   readonly currency: "USD";
@@ -181,7 +181,7 @@ export function assertCompetitionRuleSnapshot(
   value: CompetitionRuleSnapshot,
 ): CompetitionRuleSnapshot {
   if (
-    value.schema !== "PIPZORA_COMPETITION_RULES" ||
+    value.schema !== "PROP_VENTURAS_COMPETITION_RULES" ||
     !Number.isSafeInteger(value.version) ||
     value.version < 1
   ) {

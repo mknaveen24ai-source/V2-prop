@@ -1,10 +1,10 @@
 # Prop Venturas documentation
 
-The current public brand is **Prop Venturas**, with the selected website and email domain **propventuras.com**. The [branding notes](03-development/brand-rename.md) distinguish source updates from retained durable identifiers, historical evidence and external release work.
+The current public brand is **Prop Venturas**, with the selected website and email domain **propventuras.com**. The [branding notes](03-development/brand-rename.md) describe the completed rename, the historical names it retains as evidence and the external release work it does not cover.
 
 Prop Venturas is a simulated proprietary trading evaluation platform. DOCS-002 reuses the integrated DOCS-001 foundation and describes local main `5a1dfa07c7db5eee4e2f29d2f1410cbfa389f187` on 2026-10-11. Local main retains preservation commits and has the same tracked tree as recorded `origin/main`; no fetch was performed. Documentation does not certify production readiness.
 
-The founder reports removing website hosting while retaining `pipzora.online`. This external action is user-reported; present DNS/Pages/domain operation was not independently verified. Marketing remains a standalone static source application, separate from API, Engine, Worker, PostgreSQL, Redis and trader deployment. DOCS-002 authorizes local documentation work only and freezes publication/production changes.
+The founder reported removing website hosting while retaining the domain of the earlier brand; the Prop Venturas domain is `propventuras.com`. This external action is user-reported; present DNS/Pages/domain operation was not independently verified for either domain. Marketing remains a standalone static source application, separate from API, Engine, Worker, PostgreSQL, Redis and trader deployment. DOCS-002 authorizes local documentation work only and freezes publication/production changes.
 
 **PLISIO — ACTIVE SOURCE IMPLEMENTATION / PRODUCTION OPERATION NOT VERIFIED.** The payment entry path is [processing overview](07-commerce/payment-processing.md) → [Plisio specification](07-commerce/plisio-integration.md) → [security](09-security/payment-security.md) / [fulfillment](07-commerce/order-fulfillment.md). [Provider history](07-commerce/payment-provider-history.md) separates deprecated BTCPay from current incoming payments and outgoing payouts.
 

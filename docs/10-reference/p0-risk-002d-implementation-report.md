@@ -133,7 +133,7 @@ One unresolved active account retains global RECONCILIATION_FAILED. External, ac
 
 ## K. Concurrency and required 38-scenario matrix
 
-Evidence owners: [boundary suite](../../apps/engine/src/modules/risk/infrastructure/postgres-utc-risk-boundary.integration.test.ts) (B), [challenge persistence suite](../../apps/engine/src/modules/risk/infrastructure/drizzle-challenge-risk-persistence.integration.test.ts) (C), [competition suite](../../apps/engine/src/modules/competitions/competition-execution-worker.integration.test.ts) (Q), [C1/payout suite](../../apps/api/src/modules/payouts/infrastructure/p0-risk-002c1-lock-order.integration.test.ts) (P), [close/Admin suite](../../apps/engine/src/modules/orders/infrastructure/postgres-position-close-persistence.integration.test.ts) (A), [populated upgrades](../../packages/database/src/pipzora-legacy-upgrade.integration.test.ts) (U), [journal suite](../../packages/database/src/balance-mutations.integration.test.ts) (J).
+Evidence owners: [boundary suite](../../apps/engine/src/modules/risk/infrastructure/postgres-utc-risk-boundary.integration.test.ts) (B), [challenge persistence suite](../../apps/engine/src/modules/risk/infrastructure/drizzle-challenge-risk-persistence.integration.test.ts) (C), [competition suite](../../apps/engine/src/modules/competitions/competition-execution-worker.integration.test.ts) (Q), [C1/payout suite](../../apps/api/src/modules/payouts/infrastructure/p0-risk-002c1-lock-order.integration.test.ts) (P), [close/Admin suite](../../apps/engine/src/modules/orders/infrastructure/postgres-position-close-persistence.integration.test.ts) (A), [populated upgrades](../../packages/database/src/prop-venturas-legacy-upgrade.integration.test.ts) (U), [journal suite](../../packages/database/src/balance-mutations.integration.test.ts) (J).
 
 | #   | Required scenario                     | Actual durable evidence                                                                                                    |
 | --- | ------------------------------------- | -------------------------------------------------------------------------------------------------------------------------- |
@@ -266,7 +266,7 @@ M  packages/database/src/migrations/meta/_journal.json
 M  packages/database/src/multi-account-checkout-capacity.integration.test.ts
 ?? packages/database/src/operations/account-day-authority.ts
 M  packages/database/src/operations/index.ts
-M  packages/database/src/pipzora-legacy-upgrade.integration.test.ts
+M  packages/database/src/prop-venturas-legacy-upgrade.integration.test.ts
 ?? packages/database/src/schema/risk/account-day-authorities.ts
 M  packages/database/src/schema/risk/daily-risk-states.ts
 M  packages/database/src/schema/risk/index.ts

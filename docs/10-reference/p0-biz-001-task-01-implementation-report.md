@@ -2,7 +2,7 @@
 
 Date: 2026-10-13. Repository: `mknaveen24ai-source/V2-prop`.
 
-Worktree: `/home/prime24/pipzora-p0-biz-001`. Task branch: `task/p0-biz-001-weekly-subscriptions`. Base and unchanged HEAD: `0ed2eda3a701a76a122bd271b1c28d01d70d6856`.
+Worktree: `/home/prime24/prop-venturas-p0-biz-001`. Task branch: `task/p0-biz-001-weekly-subscriptions`. Base and unchanged HEAD: `0ed2eda3a701a76a122bd271b1c28d01d70d6856`.
 
 ## 1. Scope and review state
 
@@ -177,7 +177,7 @@ M  packages/database/src/manual-kyc-foundation.integration.test.ts
 M  packages/database/src/migrations/meta/_journal.json
 M  packages/database/src/multi-account-checkout-capacity.integration.test.ts
 M  packages/database/src/operations/index.ts
-M  packages/database/src/pipzora-legacy-upgrade.integration.test.ts
+M  packages/database/src/prop-venturas-legacy-upgrade.integration.test.ts
 M  packages/database/src/schema/challenges/challenge-products.ts
 M  packages/database/src/schema/commerce/payments.ts
 M  packages/database/src/schema/index.ts

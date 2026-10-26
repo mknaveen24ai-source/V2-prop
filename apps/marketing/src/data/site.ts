@@ -11,8 +11,6 @@ export const WEBSITE_JSON_LD = JSON.stringify({
   url: SITE_ORIGIN,
 });
 export const THEME_KEY = "prop-venturas-marketing-theme";
-// Read once during the rebrand so an existing visitor keeps their chosen theme.
-export const LEGACY_THEME_KEY = "pipzora-marketing-theme";
 
 export const publicPages = [
   {

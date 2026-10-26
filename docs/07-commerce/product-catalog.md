@@ -1,6 +1,6 @@
 # Product catalog and inventory
 
-**Status:** current sales offer only PIPZORA_ONE_STEP with five WEEKLY tiers. Availability and prices are enforced by the server.
+**Status:** current sales offer only PROP_VENTURAS_ONE_STEP with five WEEKLY tiers. Availability and prices are enforced by the server.
 
 | Account size USD | Weekly price USD |
 | ---------------- | ---------------- |

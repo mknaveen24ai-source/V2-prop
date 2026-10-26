@@ -17,13 +17,13 @@ export async function tryFraudScanLock(
 ): Promise<boolean> {
   if (wait) {
     await executor.query("SELECT pg_advisory_xact_lock(hashtext($1))", [
-      `pipzora:fraud:${scanName}`,
+      `prop-venturas:fraud:${scanName}`,
     ]);
     return true;
   }
   const result = await executor.query<{ locked: boolean } & QueryResultRow>(
     "SELECT pg_try_advisory_xact_lock(hashtext($1)) AS locked",
-    [`pipzora:fraud:${scanName}`],
+    [`prop-venturas:fraud:${scanName}`],
   );
   return result.rows[0]?.locked === true;
 }

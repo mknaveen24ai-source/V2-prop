@@ -1,10 +1,10 @@
-# PIPZORA-TRADER-SIDEBAR-001 — Antigravity read-only review request
+# PROP-VENTURAS-TRADER-SIDEBAR-001 — Antigravity read-only review request
 
 ## Review mode
 
 **STRICT READ-ONLY.** Do not edit files, install dependencies, start mutable backend services, stage, commit, push, fetch, pull, open a PR, merge, deploy, or alter Git/worktree state.
 
-Review the unstaged local delta on `main` at HEAD `58552d2639490881496477d6d5e2e667b0e81571`. Local `main` was already three commits ahead of its configured tracking ref. The unrelated pre-existing untracked file `PIPZORA-DEVTOOLS-001-ANTIGRAVITY-REVIEW.md` is outside this task and must remain untouched.
+Review the unstaged local delta on `main` at HEAD `58552d2639490881496477d6d5e2e667b0e81571`. Local `main` was already three commits ahead of its configured tracking ref. The unrelated pre-existing untracked file `PROP-VENTURAS-DEVTOOLS-001-ANTIGRAVITY-REVIEW.md` is outside this task and must remain untouched.
 
 Independent approval is required before any local commit. This request is not approval and does not authorize publication.
 
@@ -32,9 +32,9 @@ Independent approval is required before any local commit. This request is not ap
 11. `packages/ui/src/styles/globals.css`
 12. `scripts/ci/tests.mjs`
 13. `scripts/ci/verification.test.mjs`
-14. `PIPZORA-TRADER-SIDEBAR-001-ANTIGRAVITY-REVIEW.md` (this request)
+14. `PROP-VENTURAS-TRADER-SIDEBAR-001-ANTIGRAVITY-REVIEW.md` (this request)
 
-Ignored browser artifacts are under `output/pipzora-trader-sidebar-001/browser-qa/`; they are supporting local evidence, not source and not proof of deployment.
+Ignored browser artifacts are under `output/prop-venturas-trader-sidebar-001/browser-qa/`; they are supporting local evidence, not source and not proof of deployment.
 
 ## Local implementation evidence
 
@@ -76,7 +76,7 @@ Inspect the actual diff and report findings by severity with exact file and line
 
 Return one of:
 
-- `APPROVE — PIPZORA-TRADER-SIDEBAR-001`
-- `BLOCK — PIPZORA-TRADER-SIDEBAR-001` followed by actionable findings
+- `APPROVE — PROP-VENTURAS-TRADER-SIDEBAR-001`
+- `BLOCK — PROP-VENTURAS-TRADER-SIDEBAR-001` followed by actionable findings
 
 No commit is authorized in this review.

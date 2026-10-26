@@ -1,5 +1,7 @@
 # DV-06: reviewed gitleaks false positives (generic-api-key heuristics on prose, test fixture
 # tokens and idempotency keys), one fingerprint per finding: commit:file:rule:line.
+# The file is the path at that commit, so two entries keep the skill directory name from before the
+# Prop Venturas rename (history is not rewritten); changing them would stop them matching.
 2c8f24a45ddd325d42a8a48144a9ab22038a29bf:apps/api/src/modules/auth/admin/admin-operational-authorization.test.ts:generic-api-key:578
 2c8f24a45ddd325d42a8a48144a9ab22038a29bf:apps/api/src/modules/auth/admin/admin-operational-authorization.test.ts:generic-api-key:616
 39ef36f92a09759358e4153ce60877dfee3392b9:apps/web/src/test/trading-terminal.test.tsx:generic-api-key:341

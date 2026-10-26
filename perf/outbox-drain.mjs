@@ -28,7 +28,7 @@ const queued = Number(
             (id,event_type,aggregate_type,aggregate_id,payload,created_at,available_at,attempt_count)
           SELECT gen_random_uuid(),'ChallengeSettlementEvaluated','ChallengePhaseAttempt',id,
                  jsonb_build_object('attemptId',id::text,'perfTag','${tag}'),
-                 pipzora_risk_now(),pipzora_risk_now(),0
+                 prop_venturas_risk_now(),prop_venturas_risk_now(),0
             FROM attempts RETURNING 1
         ) SELECT count(*) FROM inserted`),
 );

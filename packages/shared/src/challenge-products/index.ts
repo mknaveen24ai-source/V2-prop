@@ -1,13 +1,5 @@
 import { decimalFromString } from "../decimal/index.js";
 
-/** Rebrand labels at display boundaries without rewriting stored identities or snapshots. */
-export function challengeModelDisplayName(storedName: string): string;
-export function challengeModelDisplayName(storedName: null): null;
-export function challengeModelDisplayName(storedName: string | null): string | null;
-export function challengeModelDisplayName(storedName: string | null): string | null {
-  return storedName?.replace(/^pipzora\b/i, "Prop Venturas") ?? null;
-}
-
 export const PROP_VENTURAS_ACCOUNT_SIZES = [
   "10000.00000000",
   "25000.00000000",
@@ -22,12 +14,12 @@ export const PROP_VENTURAS_PRICES = {
   "100000.00000000": "49.00000000",
   "200000.00000000": "99.00000000",
 } as const;
-export function weeklyProduct(accountSize: string, modelId = "PIPZORA_ONE_STEP") {
+export function weeklyProduct(accountSize: string, modelId = "PROP_VENTURAS_ONE_STEP") {
   const parsed = decimalFromString(accountSize);
   const size = parsed.toFixed(8);
   if (!parsed.equals(size)) throw new Error("WEEKLY_PRODUCT_NOT_SALEABLE");
   if (
-    modelId !== "PIPZORA_ONE_STEP" ||
+    modelId !== "PROP_VENTURAS_ONE_STEP" ||
     !PROP_VENTURAS_ACCOUNT_SIZES.includes(size as PropVenturasAccountSize)
   ) {
     throw new Error("WEEKLY_PRODUCT_NOT_SALEABLE");
@@ -39,7 +31,7 @@ export function weeklyProduct(accountSize: string, modelId = "PIPZORA_ONE_STEP")
     unlockFee: decimalFromString(weeklyFee).times(3).toFixed(8),
   });
 }
-export const PROP_VENTURAS_MODEL_IDS = ["PIPZORA_ONE_STEP"] as const;
+export const PROP_VENTURAS_MODEL_IDS = ["PROP_VENTURAS_ONE_STEP"] as const;
 export type PropVenturasModelId = (typeof PROP_VENTURAS_MODEL_IDS)[number];
 export type PropVenturasAccountSize = (typeof PROP_VENTURAS_ACCOUNT_SIZES)[number];
 
@@ -167,7 +159,7 @@ function model(input: ModelInput): PropVenturasModelRule {
 /** Current development policy; existing One-Step accounts adopt the same rules. */
 export const PROP_VENTURAS_MODELS: readonly PropVenturasModelRule[] = Object.freeze([
   model({
-    id: "PIPZORA_ONE_STEP",
+    id: "PROP_VENTURAS_ONE_STEP",
     number: 25,
     name: "Prop Venturas One-Step",
     type: "ONE_STEP",
@@ -196,7 +188,7 @@ export function validatePropVenturasCatalogue(
   const value = models[0];
   if (
     value === undefined ||
-    value.modelId !== "PIPZORA_ONE_STEP" ||
+    value.modelId !== "PROP_VENTURAS_ONE_STEP" ||
     value.challengeType !== "ONE_STEP" ||
     value.ruleVersion !== 3 ||
     value.phases.length !== 1 ||

@@ -33,10 +33,12 @@ export function BillingPaymentRoute() {
         setPayment(p);
         setError(null);
         if (p.status === "CONFIRMED") {
-          const scope = sessionStorage.getItem(`pipzora:billing:payment-scope:${p.paymentId}`);
+          const scope = sessionStorage.getItem(
+            `prop-venturas:billing:payment-scope:${p.paymentId}`,
+          );
           if (scope) {
-            sessionStorage.removeItem(`pipzora:billing:${scope}`);
-            sessionStorage.removeItem(`pipzora:billing:payment-scope:${p.paymentId}`);
+            sessionStorage.removeItem(`prop-venturas:billing:${scope}`);
+            sessionStorage.removeItem(`prop-venturas:billing:payment-scope:${p.paymentId}`);
           }
         }
         if (

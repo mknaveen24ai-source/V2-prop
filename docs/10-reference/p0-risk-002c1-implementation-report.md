@@ -64,7 +64,7 @@ Existing rows receive no anchor or guessed historic entry. Their first future mu
 
 ### H. Actual commands, counts and failures
 
-PostgreSQL commands used `APP_ENV=test NODE_ENV=test ALLOW_DESTRUCTIVE_TEST_DATABASE=true MIGRATION_MODE=apply MIGRATION_DEPLOYMENT_CONTEXT=test`, with a local base URL naming `pipzora_risk_c1_test` at `127.0.0.1:5433` and local Redis at port 6380. Credentials are omitted. Factory utilities migrate, seed, close and destroy only random `_test_vitest_...` databases; the base name is an authorization namespace, not a reset target. No ordinary service restart was performed.
+PostgreSQL commands used `APP_ENV=test NODE_ENV=test ALLOW_DESTRUCTIVE_TEST_DATABASE=true MIGRATION_MODE=apply MIGRATION_DEPLOYMENT_CONTEXT=test`, with a local base URL naming `prop_venturas_risk_c1_test` at `127.0.0.1:5433` and local Redis at port 6380. Credentials are omitted. Factory utilities migrate, seed, close and destroy only random `_test_vitest_...` databases; the base name is an authorization namespace, not a reset target. No ordinary service restart was performed.
 
 | Command / check                                                                                                                                                                                                                           | Actual result                                                                                                                                                                                                                                             |
 | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -234,7 +234,7 @@ Tested exact NUMERIC balance conservation, +50 close settlement once, 100 gross 
 
 ### I. Full validation results
 
-All PostgreSQL tests used `APP_ENV=test NODE_ENV=test ALLOW_DESTRUCTIVE_TEST_DATABASE=true MIGRATION_MODE=apply MIGRATION_DEPLOYMENT_CONTEXT=test`, with a local base URL naming `pipzora_risk_c1_test` on `127.0.0.1:5433`. Credentials are omitted. Only factory-created `_test_vitest_...` databases received migrations 0000–0034 and synthetic fixtures; test utilities closed and destroyed them. No test reset/migration targeted the ordinary development database. The cross-application suite requires Engine and Worker builds before execution.
+All PostgreSQL tests used `APP_ENV=test NODE_ENV=test ALLOW_DESTRUCTIVE_TEST_DATABASE=true MIGRATION_MODE=apply MIGRATION_DEPLOYMENT_CONTEXT=test`, with a local base URL naming `prop_venturas_risk_c1_test` on `127.0.0.1:5433`. Credentials are omitted. Only factory-created `_test_vitest_...` databases received migrations 0000–0034 and synthetic fixtures; test utilities closed and destroyed them. No test reset/migration targeted the ordinary development database. The cross-application suite requires Engine and Worker builds before execution.
 
 Commands below ran from the repository root; focused paths are relative to each filtered application's directory.
 
@@ -348,7 +348,7 @@ No accounts were changed or classified using ordinary development database queri
 
 ## H. Test commands, counts and failures
 
-Environment for the reproducer: `APP_ENV=test NODE_ENV=test ALLOW_DESTRUCTIVE_TEST_DATABASE=true MIGRATION_MODE=apply MIGRATION_DEPLOYMENT_CONTEXT=test`; the local PostgreSQL base URL names `pipzora_risk_c1_test` on `127.0.0.1:5433`. Only a random factory-created `_test_vitest_...` database received migrations and test records; it was closed and destroyed by the existing test utilities. No ordinary development database migration/reset or service restart occurred. Credentials are omitted.
+Environment for the reproducer: `APP_ENV=test NODE_ENV=test ALLOW_DESTRUCTIVE_TEST_DATABASE=true MIGRATION_MODE=apply MIGRATION_DEPLOYMENT_CONTEXT=test`; the local PostgreSQL base URL names `prop_venturas_risk_c1_test` on `127.0.0.1:5433`. Only a random factory-created `_test_vitest_...` database received migrations and test records; it was closed and destroyed by the existing test utilities. No ordinary development database migration/reset or service restart occurred. Credentials are omitted.
 
 | Command                                                                                                                                                                                          | Result                                                            |
 | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ----------------------------------------------------------------- |

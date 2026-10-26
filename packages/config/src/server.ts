@@ -1387,12 +1387,12 @@ export function loadApiConfig(environment?: RawEnvironment): ApiConfig {
           },
           parsed.KYC_DATA_PREVIOUS_KEYS,
         ),
-        // Local/test keep the historical fallback for unset or relative roots.
+        // Local/test keep a throwaway fallback for unset or relative roots.
         storageRoot:
           parsed.KYC_PRIVATE_STORAGE_ROOT !== undefined &&
           path.isAbsolute(parsed.KYC_PRIVATE_STORAGE_ROOT)
             ? parsed.KYC_PRIVATE_STORAGE_ROOT
-            : "/tmp/pipzora-private-kyc",
+            : "/tmp/prop-venturas-private-kyc",
       }),
       payoutDestination: Object.freeze({
         keyring: dataKeyring(

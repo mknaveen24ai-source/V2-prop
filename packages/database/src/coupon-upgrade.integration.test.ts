@@ -52,6 +52,8 @@ describe("COUPON001 forward upgrade", () => {
         "INSERT INTO users(id,display_number,email_normalized,email_original,status,created_at,updated_at) VALUES($1,987654,$2,$2,'ACTIVE',$3,$3)",
         [customer, `${customer}@migration.test`, at],
       );
+      // This database is at 0041, before migration 0057 renames the brand: match the model by its
+      // stable suffix rather than by the code the applied migrations gave it.
       const products = await db.client.query<{ id: string }>(
         `SELECT product.id
            FROM challenge_products product
@@ -60,7 +62,7 @@ describe("COUPON001 forward upgrade", () => {
             AND product.billing_kind='WEEKLY' AND product.status='ACTIVE'
             AND product.challenge_type='ONE_STEP' AND product.account_size=10000
             AND product.base_price=9 AND product.currency='USD'
-            AND model.model_code='PIPZORA_ONE_STEP' AND model.status='ACTIVE'`,
+            AND model.model_code LIKE '%\\_ONE\\_STEP' AND model.status='ACTIVE'`,
         [],
       );
       expect(products.rows).toHaveLength(1);
@@ -115,7 +117,7 @@ describe("COUPON001 forward upgrade", () => {
         (await db.client.query("SELECT count(*) n FROM drizzle.__drizzle_migrations", [])).rows[0]![
           "n"
         ],
-      ).toBe("57");
+      ).toBe("58");
     } finally {
       if (db) {
         await db.close();

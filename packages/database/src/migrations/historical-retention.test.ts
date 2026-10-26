@@ -4,9 +4,12 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, describe, expect, it, vi } from "vitest";
 import type { NodePgDatabase } from "drizzle-orm/node-postgres";
+import { PgDialect } from "drizzle-orm/pg-core";
+import type { SQL } from "drizzle-orm";
 import {
   HISTORICAL_0030,
   applyHistoricalRetentionMigrations,
+  hasCompatibilityLineage,
   planHistoricalRetentionMigrations,
   verifyHistoricalPrefix,
 } from "./historical-retention.js";
@@ -45,6 +48,20 @@ describe("historical-retention exact migration provenance", () => {
         applyHistoricalRetentionMigrations({ database, migrationsFolder: folder }),
       ).rejects.toThrow("authorized for disposable *_test databases only");
       expect(execute).toHaveBeenCalledTimes(1);
+    },
+  );
+  it.each([true, false])(
+    "detects a lineage marker under the current or the pre-0057 ledger schema name (marker present: %s)",
+    async (present) => {
+      const queries: { sql: string; params: unknown[] }[] = [];
+      const execute = vi.fn((query: SQL) => {
+        queries.push(new PgDialect().sqlToQuery(query));
+        return Promise.resolve({ rows: [{ present }] });
+      });
+      await expect(hasCompatibilityLineage({ execute })).resolves.toBe(present);
+      expect(queries).toHaveLength(1);
+      expect(queries[0]!.sql).toContain("'prop_venturas_migrations'");
+      expect(queries[0]!.params).toEqual(["pipzora_migrations"]);
     },
   );
   it("accepts all 40 exact original hashes and timestamps", () => {
@@ -99,7 +116,7 @@ describe("historical-retention exact migration provenance", () => {
     ]);
   });
   it("rejects corrupted compatibility SQL before first execution", async () => {
-    const copy = await mkdtemp(join(tmpdir(), "pipzora-compat-checksum-"));
+    const copy = await mkdtemp(join(tmpdir(), "prop-venturas-compat-checksum-"));
     try {
       await cp(folder, copy, { recursive: true });
       await writeFile(
@@ -119,7 +136,7 @@ describe("historical-retention exact migration provenance", () => {
     );
   });
   it("blocks unplanned future originals without routing them to standard Drizzle", async () => {
-    const copy = await mkdtemp(join(tmpdir(), "pipzora-compat-future-"));
+    const copy = await mkdtemp(join(tmpdir(), "prop-venturas-compat-future-"));
     try {
       await cp(folder, copy, { recursive: true });
       const path = join(copy, "meta/_journal.json");

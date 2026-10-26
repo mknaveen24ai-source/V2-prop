@@ -250,7 +250,7 @@ export function fundedNewsTriggerError(error: unknown): TradingEntitlementError 
 }
 
 /** Caller owns the account lock before domain locks. Billing writers acquire the
- * same financial parent. public.pipzora_risk_now() is sampled after lock waits, never a
+ * same financial parent. public.prop_venturas_risk_now() is sampled after lock waits, never a
  * client order timestamp or transaction-start timestamp. No eligibility cache. */
 export async function assertExposureEntitlement(
   tx: DatabaseTransaction,
@@ -287,7 +287,10 @@ export async function assertExposureEntitlement(
   await tx.query("SELECT pg_advisory_xact_lock_shared(hashtext($1))", ["session:" + symbol]);
   const schedule = await readInstrumentSchedule(tx, symbol, true);
   const at = (
-    await tx.query<{ at: Date } & QueryResultRow>("SELECT public.pipzora_risk_now() AS at", [])
+    await tx.query<{ at: Date } & QueryResultRow>(
+      "SELECT public.prop_venturas_risk_now() AS at",
+      [],
+    )
   ).rows[0]!.at;
   const unresolved = await tx.query(
     `SELECT 1 FROM friday_close_intents i JOIN positions p ON p.id=i.position_id

@@ -1,4 +1,4 @@
-# PIPZORA-DEVTOOLS-001 — Independent DevSecOps Acceptance Review
+# PROP-VENTURAS-DEVTOOLS-001 — Independent DevSecOps Acceptance Review
 
 **Document Version:** 1.0.0
 **Date:** 2026-10-19
@@ -13,7 +13,7 @@
 
 ## 1. Executive Summary & Quality Gate Verdict
 
-An independent DevSecOps security, architectural, and quality gate review of the **PIPZORA-DEVTOOLS-001** 23-tool installation implementation was conducted under strict read-only constraints. The audit evaluated whether the changes introduced under `.agents/tools/devtools-001/` and accompanying reports are safe, reproducible, structurally correct, and suitable for Git delivery.
+An independent DevSecOps security, architectural, and quality gate review of the **PROP-VENTURAS-DEVTOOLS-001** 23-tool installation implementation was conducted under strict read-only constraints. The audit evaluated whether the changes introduced under `.agents/tools/devtools-001/` and accompanying reports are safe, reproducible, structurally correct, and suitable for Git delivery.
 
 ### Quality Gate Final Verdict: `ACCEPTED_WITH_DISCLOSED_LIMITATIONS`
 
@@ -41,7 +41,7 @@ This review **DOES NOT** constitute authorization for production deployment. Git
 - **Git Staging Area (`git diff --cached`):** Clean (empty index).
 - **Existing Worktrees:**
   - Main worktree: `/home/prime24/prop firm` (`df8f2f9 [main]`)
-  - Email feature worktree: `/home/prime24/pipzora-email-001a` (`6432cb9 [task/email-001a-branded-auth]`)
+  - Email feature worktree: `/home/prime24/prop-venturas-email-001a` (`6432cb9 [task/email-001a-branded-auth]`)
   - **No new worktrees were created; existing worktrees and skills remain intact.**
 
 ### 2.2 Access Method & Tooling Limitations
@@ -53,6 +53,8 @@ The assessment was executed using native inspection, AST validation, and cryptog
 ## 3. Reviewed File Manifest
 
 All reviewable source files, configurations, and reports were verified against `output/devtools-001/changed-files.json`. All 42 files matched their cryptographic SHA256 checksums with **zero mismatches**:
+
+Paths, sizes and hashes below describe the files as reviewed. The later rename to Prop Venturas names changed the file names and text of some of them (items 38-42 and some developer-tools files), so their current hashes differ from the recorded values.
 
 | #   | Path                                                                 | Size (Bytes) | SHA256 Hash                                                        |
 | --- | -------------------------------------------------------------------- | ------------ | ------------------------------------------------------------------ |
@@ -93,11 +95,11 @@ All reviewable source files, configurations, and reports were verified against `
 | 35  | `.agents/tools/devtools-001/toxiproxy-smoke.py`                      | 2,231        | `7f863bbbbae4023038a9f19f1fda299a6305f36b597a3ee9799d197aa2b7c24e` |
 | 36  | `.agents/tools/devtools-001/umami-smoke.mjs`                         | 3,366        | `3aa345b556ad5857a682c976ace42afdf06cf50360f4bd2b1378f6630aea62fd` |
 | 37  | `.agents/tools/devtools-001/verification/security-evidence.test.mjs` | 1,411        | `486a352df0274d68d35cf13d320057cff5856705232f172aceeef2891cc5ceef` |
-| 38  | `PIPZORA-23-TOOLS-INSTALLATION-REPORT.md`                            | 6,956        | `25c1a6323bae892670100eecd2515f5e33279a1d51e650e7ae84980a2db00bbc` |
-| 39  | `PIPZORA-23-TOOLS-VERIFICATION-MANIFEST.json`                        | 26,490       | `0e44bec3e4d0c14adb3378d1360ed441da53d80ac52d81b401c4dfb69bab23b8` |
-| 40  | `PIPZORA-TOOLING-COMPATIBILITY-MATRIX.md`                            | 10,392       | `2339ac24b4c0e0514434c53729e7d006adcf6ce0dc1ca661e19bbae443a62b07` |
-| 41  | `PIPZORA-TOOLING-SECURITY-REVIEW.md`                                 | 8,367        | `8881415e33cccfd57e7bfde7ece3bf987a749bfcce8322ef54b22a3407524e7c` |
-| 42  | `PIPZORA-TOOLING-USAGE-GUIDE.md`                                     | 8,817        | `90e05d9ec04fd007ff934a390bf9e345adc27823e9aecb3a5840b7a18370faf1` |
+| 38  | `PROP-VENTURAS-23-TOOLS-INSTALLATION-REPORT.md`                      | 6,956        | `25c1a6323bae892670100eecd2515f5e33279a1d51e650e7ae84980a2db00bbc` |
+| 39  | `PROP-VENTURAS-23-TOOLS-VERIFICATION-MANIFEST.json`                  | 26,490       | `0e44bec3e4d0c14adb3378d1360ed441da53d80ac52d81b401c4dfb69bab23b8` |
+| 40  | `PROP-VENTURAS-TOOLING-COMPATIBILITY-MATRIX.md`                      | 10,392       | `2339ac24b4c0e0514434c53729e7d006adcf6ce0dc1ca661e19bbae443a62b07` |
+| 41  | `PROP-VENTURAS-TOOLING-SECURITY-REVIEW.md`                           | 8,367        | `8881415e33cccfd57e7bfde7ece3bf987a749bfcce8322ef54b22a3407524e7c` |
+| 42  | `PROP-VENTURAS-TOOLING-USAGE-GUIDE.md`                               | 8,817        | `90e05d9ec04fd007ff934a390bf9e345adc27823e9aecb3a5840b7a18370faf1` |
 
 No untracked or unaccounted files were found outside `.gitignore` boundaries.
 
@@ -117,7 +119,7 @@ Each of the 23 requested tools was independently audited against its manifest en
 | 6   | **OpenTelemetry**     | SDK 2.12.0 / API 1.9.1    | `INTEGRATION_PENDING`        | `.agents/tools/devtools-001/node_modules`                              | In-memory synthetic span exporter assertions passed.                                   | **Accurate.** Distributed backend tracing explicitly acknowledged as pending.           |
 | 7   | **axe-core**          | 4.14.0                    | `INTEGRATION_PENDING`        | `.agents/tools/devtools-001/node_modules/@axe-core/playwright`         | Identified color-contrast failure in `DialogDescription` (4.35:1 vs 4.5:1).            | **Accurate.** Correctly triggered failure; 7 application surfaces pending.              |
 | 8   | **Storybook**         | 10.6.2                    | `INSTALLED_VERIFIED`         | `.agents/tools/devtools-001/node_modules`                              | Static build and loopback dev server (`http://127.0.0.1:16006`) succeeded.             | **Accurate.** Reuses existing UI components and Chrome browser.                         |
-| 9   | **Umami**             | 3.4.0 (sha256:6cd9d24...) | `INSTALLED_VERIFIED`         | Docker image & `umami-db-data` volume                                  | Persisted 1 pageview and 1 conversion; admin password rotated.                         | **Accurate.** Synthetic analytics database only; no PIPZORA code modified.              |
+| 9   | **Umami**             | 3.4.0 (sha256:6cd9d24...) | `INSTALLED_VERIFIED`         | Docker image & `umami-db-data` volume                                  | Persisted 1 pageview and 1 conversion; admin password rotated.                         | **Accurate.** Synthetic analytics database only; no Prop Venturas code modified.        |
 | 10  | **Uptime Kuma**       | 2.5.6 (sha256:99286a0...) | `INSTALLED_VERIFIED`         | Docker image & `kuma-data` volume                                      | Synthetic HTTP monitor registered Up / HTTP 200; screenshot recorded.                  | **Accurate.** Runs as UID 1000 with dropped capabilities on loopback.                   |
 | 11  | **SigNoz**            | v0.146.0 selected         | `INSTALL_BLOCKED`            | `.agents/tools/devtools-001/services/signoz-casting.yaml`              | Preparation only. Blocked by memory safety gate & Foundry prerequisite.                | **Accurate.** Honestly classified as blocked. No components installed.                  |
 | 12  | **Chatwoot**          | v4.18.0 selected          | `CONFIGURED_RUNTIME_BLOCKED` | `.agents/tools/devtools-001/services/compose.chatwoot.yaml`            | Compose syntax validated; startup blocked by memory safety gate.                       | **Accurate.** Honestly classified as runtime blocked. Image not pulled.                 |
@@ -143,7 +145,7 @@ Every candidate in `output/devtools-001/gitleaks-summary.json` was examined agai
 
 | Candidate ID | Rule              | File & Line                                                                        | Git Commit             | Classification            | Auditor Analysis & Remediation                                                                                 |
 | ------------ | ----------------- | ---------------------------------------------------------------------------------- | ---------------------- | ------------------------- | -------------------------------------------------------------------------------------------------------------- |
-| 1 & 2        | `generic-api-key` | `.agents/skills/pipzora-api-development/SKILL.md:31`                               | `cb40a8e5`, `7d4d614e` | **False Positive**        | Prose English text in skill instructions ("Trace valid and denied credentials..."). No credential.             |
+| 1 & 2        | `generic-api-key` | `.agents/skills/prop-venturas-api-development/SKILL.md:31`                         | `cb40a8e5`, `7d4d614e` | **False Positive**        | Prose English text in skill instructions ("Trace valid and denied credentials..."). No credential.             |
 | 3 & 4        | `generic-api-key` | `docs/10-reference/docs-001-implementation-report.md:306`                          | `cb40a8e5`, `7d4d614e` | **False Positive**        | Documentation markdown prose summarizing Nest composition and credential surfaces. No credential.              |
 | 5            | `generic-api-key` | `apps/web/src/test/trading-terminal.test.tsx:341`                                  | `39ef36f9`             | **Test-Only Fixture**     | Synthetic auth token payload asserted in WebSocket terminal mock test.                                         |
 | 6 & 7        | `generic-api-key` | `.env.example:85-86`                                                               | `2c8f24a4`             | **Placeholder / Example** | Decodes to `local-only-kyc-key-v2-32bytes!!!` and `local-only-payout-key-v2-32byte!`. Explicit local example.  |
@@ -159,7 +161,7 @@ Every candidate in `output/devtools-001/gitleaks-summary.json` was examined agai
 ### 5.2 Trivy — 88 Image Findings Triage
 
 - **Scanned Target:** `postgres:17-alpine` (Alpine Linux 3.24.1 base, AMD64).
-- **PIPZORA Usage Context:** Development container (`docker-compose.yml`) and CI test runner service (`.github/workflows/ci.yml`). It is **NOT** a production container (production uses managed PostgreSQL services).
+- **Prop Venturas Usage Context:** Development container (`docker-compose.yml`) and CI test runner service (`.github/workflows/ci.yml`). It is **NOT** a production container (production uses managed PostgreSQL services).
 - **Vulnerability Breakdown:**
   - 1 **CRITICAL:** `CVE-2025-68121` in Go `stdlib` (v1.24.6, fixed in 1.24.13 / 1.25.7).
   - 33 **HIGH:** OpenSSL (`libcrypto3`, `libssl3` 3.5.7-r0, e.g., CVE-2026-14456) and `libuuid` (2.42.1-r0, e.g., CVE-2026-53612..53614).
@@ -172,9 +174,9 @@ Every candidate in `output/devtools-001/gitleaks-summary.json` was examined agai
 ### 5.3 Semgrep — 31 Candidates Triage
 
 - **Rule Distribution:**
-  - `pipzora-no-eval`: 0 findings (No dynamic `eval()` usage in codebase).
-  - `pipzora-no-secret-console`: 0 findings (No console credential logging).
-  - `pipzora-sql-interpolation-review`: 31 findings.
+  - `prop-venturas-no-eval`: 0 findings (No dynamic `eval()` usage in codebase).
+  - `prop-venturas-no-secret-console`: 0 findings (No console credential logging).
+  - `prop-venturas-sql-interpolation-review`: 31 findings.
 - **Context Classification:**
   - **28 Findings in Test Code:** Dynamic test schema creation/teardown (`packages/database/src/test-utils/isolated-test-database.ts`) and direct database assertions in `*.integration.test.ts`.
   - **3 Findings in Production Code:**
@@ -235,7 +237,7 @@ Every candidate in `output/devtools-001/gitleaks-summary.json` was examined agai
 
 ### Audit Finding [HIGH Severity / Configuration Discrepancy]
 
-- **Documented Claim:** In `PIPZORA-23-TOOLS-INSTALLATION-REPORT.md` ("ECC MCP disabled and hook untrusted; no legacy sync") and `PIPZORA-TOOLING-SECURITY-REVIEW.md` ("Its hook was not trusted or run").
+- **Documented Claim:** In `PROP-VENTURAS-23-TOOLS-INSTALLATION-REPORT.md` ("ECC MCP disabled and hook untrusted; no legacy sync") and `PROP-VENTURAS-TOOLING-SECURITY-REVIEW.md` ("Its hook was not trusted or run").
 - **Actual Disk State:** In `/home/prime24/.codex/config.toml`, line 116-117 contains:
   ```toml
   [hooks.state."ecc@ecc:hooks/codex-hooks.json:session_start:0:0"]

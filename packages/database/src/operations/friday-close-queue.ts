@@ -24,7 +24,10 @@ export async function planFridayClosures(database: DatabaseClient): Promise<numb
       [],
     );
     const discoveredAt = (
-      await tx.query<{ at: Date } & QueryResultRow>("SELECT public.pipzora_risk_now() AS at", [])
+      await tx.query<{ at: Date } & QueryResultRow>(
+        "SELECT public.prop_venturas_risk_now() AS at",
+        [],
+      )
     ).rows[0]!.at;
     const deadlines = schedules.rows
       .flatMap((schedule) => {
@@ -95,7 +98,10 @@ export async function planFridayClosures(database: DatabaseClient): Promise<numb
     for (const id of locked)
       await tx.query("SELECT id FROM trading_accounts WHERE id=$1 FOR UPDATE", [id]);
     const now = (
-      await tx.query<{ at: Date } & QueryResultRow>("SELECT public.pipzora_risk_now() AS at", [])
+      await tx.query<{ at: Date } & QueryResultRow>(
+        "SELECT public.prop_venturas_risk_now() AS at",
+        [],
+      )
     ).rows[0]!.at;
     let count = 0;
     const verifiedSchedules = new Set<string>();
@@ -201,7 +207,7 @@ export async function claimFridayClose(
   database: DatabaseClient,
 ): Promise<FridayIntent | undefined> {
   const candidates = await database.query<{ symbol: string } & QueryResultRow>(
-    `SELECT DISTINCT symbol FROM friday_close_intents WHERE state<>'CLOSED' AND mandatory_close_at<=public.pipzora_risk_now()`,
+    `SELECT DISTINCT symbol FROM friday_close_intents WHERE state<>'CLOSED' AND mandatory_close_at<=public.prop_venturas_risk_now()`,
     [],
   );
   const executable: string[] = [];
@@ -209,7 +215,7 @@ export async function claimFridayClose(
     const schedule = await readInstrumentSchedule(database, symbol);
     const at = (
       await database.query<{ at: Date } & QueryResultRow>(
-        "SELECT public.pipzora_risk_now() AS at",
+        "SELECT public.prop_venturas_risk_now() AS at",
         [],
       )
     ).rows[0]!.at;
@@ -219,9 +225,9 @@ export async function claimFridayClose(
   const token = randomUUID();
   const result = await database.query<FridayIntent>(
     `WITH candidate AS (
-    SELECT id FROM friday_close_intents WHERE symbol=ANY($2::text[]) AND mandatory_close_at<=public.pipzora_risk_now()  AND available_at<=public.pipzora_risk_now()
-      AND (state IN ('PENDING','UNRESOLVED') OR (state='PROCESSING' AND lease_until<=public.pipzora_risk_now())) ORDER BY mandatory_close_at,id LIMIT 1 FOR UPDATE SKIP LOCKED)
-    UPDATE friday_close_intents i SET state='PROCESSING',lease_token=$1,lease_until=public.pipzora_risk_now()+interval '30 seconds',attempts=attempts+1,updated_at=public.pipzora_risk_now()
+    SELECT id FROM friday_close_intents WHERE symbol=ANY($2::text[]) AND mandatory_close_at<=public.prop_venturas_risk_now()  AND available_at<=public.prop_venturas_risk_now()
+      AND (state IN ('PENDING','UNRESOLVED') OR (state='PROCESSING' AND lease_until<=public.prop_venturas_risk_now())) ORDER BY mandatory_close_at,id LIMIT 1 FOR UPDATE SKIP LOCKED)
+    UPDATE friday_close_intents i SET state='PROCESSING',lease_token=$1,lease_until=public.prop_venturas_risk_now()+interval '30 seconds',attempts=attempts+1,updated_at=public.prop_venturas_risk_now()
     FROM candidate WHERE i.id=candidate.id RETURNING i.*`,
     [token, executable],
   );
@@ -233,8 +239,8 @@ export async function finishFridayClose(
   error: string | null,
 ): Promise<void> {
   await database.query(
-    `UPDATE friday_close_intents i SET state=CASE WHEN p.status='CLOSED' THEN 'CLOSED' WHEN public.pipzora_risk_now()>=i.market_close_at THEN 'UNRESOLVED' ELSE 'PENDING' END,
-    last_error=$3,available_at=public.pipzora_risk_now()+interval '5 seconds',lease_token=NULL,lease_until=NULL,updated_at=public.pipzora_risk_now()
+    `UPDATE friday_close_intents i SET state=CASE WHEN p.status='CLOSED' THEN 'CLOSED' WHEN public.prop_venturas_risk_now()>=i.market_close_at THEN 'UNRESOLVED' ELSE 'PENDING' END,
+    last_error=$3,available_at=public.prop_venturas_risk_now()+interval '5 seconds',lease_token=NULL,lease_until=NULL,updated_at=public.prop_venturas_risk_now()
     FROM positions p WHERE i.position_id=p.id AND i.id=$1 AND i.lease_token=$2`,
     [intent.id, intent.lease_token, error],
   );

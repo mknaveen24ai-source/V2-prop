@@ -1,4 +1,4 @@
-# 44 — Pipzora product contract
+# 44 — Prop Venturas product contract
 
 > Retained historical contract text. Source and the immutable purchased rule/snapshot govern each account. For current new sales and permissions read [evaluation rules](../../01-product/evaluation-rules.md), [funded rules](../../01-product/funded-rules.md) and [payout policy by mode](../../07-commerce/payout-processing.md). Old proposals or checkpoints below are not current production proof.
 
@@ -22,7 +22,7 @@ balance (approved scaling baseline for historical scaling contracts). No challen
 applies after funding. Existing funded architecture has no ongoing consistency rule.
 
 Historical models, phase rows, public IDs, purchase snapshots, trades, and risk evidence remain
-readable and auditable. New sales use a separate `PIPZORA_ONE_STEP` model. Historical accounts still
+readable and auditable. New sales use a separate `PROP_VENTURAS_ONE_STEP` model. Historical accounts still
 resolve their original model's active rule row; normalization must not change that row. Do not
 reinterpret old purchases, including paid orders still awaiting provisioning. Generic multi-phase
 storage and historical lifecycle support remain for existing contracts only.
@@ -45,7 +45,7 @@ The following trading permissions apply uniformly across the current one-step ev
 
 - **Authoritative Economic-Calendar Source:** **FOREX FACTORY**.
   - **Scope:** Restricted strictly to events where **EVENT IMPACT = HIGH** (commonly designated by Red Folder icons in the Forex Factory UI; not to be confused with a red-colored actual economic release result).
-  - **Server-Side Authority:** The Pipzora platform synchronizes Forex Factory calendar data server-side using structured export/feed formats and periodic automated refreshes. The trader's browser/frontend is never the news authority.
+  - **Server-Side Authority:** The Prop Venturas platform synchronizes Forex Factory calendar data server-side using structured export/feed formats and periodic automated refreshes. The trader's browser/frontend is never the news authority.
   - **Instrument Applicability:** Authoritative backend/admin configuration maps Forex Factory events/currencies to affected tradable symbols. Speculative frontend mappings are prohibited.
   - **Status:** _TARGET:_ Forex Factory High Impact calendar synchronization. _CURRENT IMPLEMENTATION:_ Not yet migrated/implemented.
 - **Universal Restricted Window:** **3 minutes before** through **3 minutes after** the scheduled event.
@@ -70,9 +70,9 @@ The following activities result in immediate account termination and forfeiture:
 
 ---
 
-## 6. Universal Pipzora Funded Standard
+## 6. Universal Prop Venturas Funded Standard
 
-Passing the **one-step evaluation** qualifies the trader for a standardized **Pipzora Funded Account**. There are no model-specific funded accounts and no mode selections (the legacy "Scaling" vs. "Non-Scaling" fork is eliminated).
+Passing the **one-step evaluation** qualifies the trader for a standardized **Prop Venturas Funded Account**. There are no model-specific funded accounts and no mode selections (the legacy "Scaling" vs. "Non-Scaling" fork is eliminated).
 
 ```
                      +---------------------------------------+
@@ -88,7 +88,7 @@ Passing the **one-step evaluation** qualifies the trader for a standardized **Pi
                                          |
                                          v
                      +---------------------------------------+
-                     |         PIPZORA FUNDED ACCOUNT        |
+                     |     PROP VENTURAS FUNDED ACCOUNT      |
                      |           Approved six account sizes           |
                      +---------------------------------------+
                      | Risk: 2% Static Max Loss              |
@@ -115,13 +115,13 @@ Passing the **one-step evaluation** qualifies the trader for a standardized **Pi
 
 Payout progression is tracked **per funded account instance**:
 
-| Payout Number | Trader Profit Split | Pipzora Firm Split |
-| :-----------: | :-----------------: | :----------------: |
-| **Payout 1**  |       **70%**       |        30%         |
-| **Payout 2**  |       **80%**       |        20%         |
-| **Payout 3**  |       **90%**       |        10%         |
-| **Payout 4**  |      **100%**       |         0%         |
-| **Payout 5+** |      **100%**       |         0%         |
+| Payout Number | Trader Profit Split | Prop Venturas Firm Split |
+| :-----------: | :-----------------: | :----------------------: |
+| **Payout 1**  |       **70%**       |           30%            |
+| **Payout 2**  |       **80%**       |           20%            |
+| **Payout 3**  |       **90%**       |           10%            |
+| **Payout 4**  |      **100%**       |            0%            |
+| **Payout 5+** |      **100%**       |            0%            |
 
 - **Payout Frequency (Canonical Resolution):** **Rolling 7-day cycle per funded account**, anchored to the funded account's **ACTIVATION TIMESTAMP**.
   - **First Payout:** Eligible 7 days after funded account activation, subject to meeting all standard payout criteria.

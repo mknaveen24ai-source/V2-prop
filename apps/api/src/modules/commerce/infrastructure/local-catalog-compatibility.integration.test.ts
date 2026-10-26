@@ -8,6 +8,7 @@ import { loadDatabaseToolingConfig } from "@propfirm/config/database-tooling";
 import type { ChallengeOrderId, UserId } from "@propfirm/contracts/ids";
 import { applyHistoricalRetentionMigrations } from "@propfirm/database";
 import {
+  applyPropVenturasRenameMigration,
   authorizeDestructiveTestDatabase,
   createHistoricalMigrationFolder,
   createHistoricalRetentionV1Folder,
@@ -61,6 +62,9 @@ describe("retained catalog uses unchanged production sale boundaries", () => {
       database: database.client.db,
       migrationsFolder: v1,
     });
+    // The compatibility lineage ends at original 0047 by design. Current code reads the renamed
+    // catalog (PROP_VENTURAS_*, prop_venturas_risk_now), so the real 0057 file is replayed on top.
+    await applyPropVenturasRenameMigration(database, folder);
     reads = new DrizzleCommerceReadPersistence(database.client);
     const rules = new DrizzleActiveChallengeRuleResolver(database.client);
     // A future Saturday keeps the real weekly payment window open, independently
@@ -121,7 +125,7 @@ describe("retained catalog uses unchanged production sale boundaries", () => {
     expect(body.data).toHaveLength(5);
     for (const product of body.data) {
       expect(product).toMatchObject({
-        modelId: "PIPZORA_ONE_STEP",
+        modelId: "PROP_VENTURAS_ONE_STEP",
         billingFrequency: "WEEKLY",
         activeRuleVersion: 3,
         durationDays: null,

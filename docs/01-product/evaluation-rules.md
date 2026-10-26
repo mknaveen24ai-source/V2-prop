@@ -1,6 +1,6 @@
 # Evaluation rules
 
-**Status:** current development policy under P0-BR-002 and BR003: `PIPZORA_ONE_STEP`, model 25, rule version 3, one phase. The platform is unlaunched. Migration 0034 applies the 35% consistency policy to existing One-Step development accounts, including retired-model accounts. BR003 changes duration prospectively; historical version 2 retains 30 days. No historical 40%/50% policy branch is maintained.
+**Status:** current development policy under P0-BR-002 and BR003: `PROP_VENTURAS_ONE_STEP`, model 25, rule version 3, one phase. The platform is unlaunched. Migration 0034 applies the 35% consistency policy to existing One-Step development accounts, including retired-model accounts. BR003 changes duration prospectively; historical version 2 retains 30 days. No historical 40%/50% policy branch is maintained.
 
 ## Current rule values
 

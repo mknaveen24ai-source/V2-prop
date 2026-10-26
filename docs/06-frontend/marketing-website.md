@@ -1,6 +1,6 @@
 # Public marketing website
 
-**Status:** standalone React 19.3.0 / React Router 7.18.3 / Vite 7.3.6 / TypeScript static source application, including integrated WEB-002–008 hardening. The founder reports removing website hosting while retaining `pipzora.online`; current DNS/Pages/domain operation is externally unverified. DOCS-002 changes documentation only. Backend production status is independent.
+**Status:** standalone React 19.3.0 / React Router 7.18.3 / Vite 7.3.6 / TypeScript static source application, including integrated WEB-002–008 hardening. The founder reported removing website hosting while retaining the domain of the earlier brand; the Prop Venturas domain is `propventuras.com`. Current DNS/Pages/domain operation is externally unverified. DOCS-002 changes documentation only. Backend production status is independent.
 
 ## Architecture, routes and local use
 
@@ -32,15 +32,15 @@ Founder-provided operations context says Cloudflare Email Routing forwards incom
 
 | Setting                  | Historical/intended context; externally unverified |
 | ------------------------ | -------------------------------------------------- |
-| Domain                   | https://pipzora.online                             |
-| Cloudflare Pages project | pipzora-marketing                                  |
+| Domain                   | https://propventuras.com (selected, not verified)  |
+| Cloudflare Pages project | to be configured; no project name is verified      |
 | GitHub repository        | mknaveen24ai-source/V2-prop                        |
 | Production branch        | main                                               |
 | Repository build root    | Repository root                                    |
 | Build command            | `pnpm --filter @propfirm/marketing build`          |
 | Output directory         | `apps/marketing/dist`                              |
 
-Package scripts/output are source-verified. The founder's latest report of removing hosting supersedes any assumption that the historical Pages project remains active; retaining the domain does not establish DNS resolution, account ownership or HTTP availability. No hosting/DNS was inspected or changed. Pages settings, GitHub installation and preview filters require account-side verification under separately authorized scope.
+Package scripts/output are source-verified. The founder's latest report of removing hosting supersedes any assumption that the historical Pages project remains active; retaining a domain does not establish DNS resolution, account ownership or HTTP availability, and the selected `propventuras.com` has no verified hosting, DNS or Pages project. No hosting/DNS was inspected or changed. Pages settings, GitHub installation and preview filters require account-side verification under separately authorized scope.
 
 A merge/push to main may trigger a connected production build, including documentation-only changes, if integration remains configured. A task-branch push may trigger previews. DOCS-002 permits neither publication nor deployment. Future branch pushes require review of actual automation/preview behavior; main merge needs separate founder authorization.
 

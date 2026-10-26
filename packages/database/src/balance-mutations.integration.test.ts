@@ -212,7 +212,7 @@ describe("transactionally enforced closed-balance evidence", () => {
       const account = await insertAccount(database.client);
       await expect(
         withTransaction(database.client.pool, async (tx) => {
-          await tx.query("SELECT set_config('pipzora.balance_mutation_source',$1,true)", [
+          await tx.query("SELECT set_config('prop_venturas.balance_mutation_source',$1,true)", [
             JSON.stringify({
               tradingAccountId: account,
               sourceType: "ADMIN_BALANCE_ADJUSTMENT",
@@ -234,7 +234,7 @@ describe("transactionally enforced closed-balance evidence", () => {
     ]) {
       await expect(
         withTransaction(database.client.pool, async (tx) => {
-          await tx.query("SELECT set_config('pipzora.balance_mutation_source',$1,true)", [
+          await tx.query("SELECT set_config('prop_venturas.balance_mutation_source',$1,true)", [
             JSON.stringify({ ...source, sourceEventId: randomUUID() }),
           ]);
           await tx.query("UPDATE trading_accounts SET balance=5100 WHERE id=$1", [account]);
@@ -311,13 +311,16 @@ describe("transactionally enforced closed-balance evidence", () => {
       await second.query("BEGIN");
       for (const connection of [first, second]) {
         await connection.query("SET LOCAL statement_timeout='8s'");
-        await connection.query("SELECT set_config('pipzora.balance_mutation_source',$1,true)", [
-          JSON.stringify({
-            tradingAccountId: account,
-            sourceType: "ADMIN_BALANCE_ADJUSTMENT",
-            sourceEventId: randomUUID(),
-          }),
-        ]);
+        await connection.query(
+          "SELECT set_config('prop_venturas.balance_mutation_source',$1,true)",
+          [
+            JSON.stringify({
+              tradingAccountId: account,
+              sourceType: "ADMIN_BALANCE_ADJUSTMENT",
+              sourceEventId: randomUUID(),
+            }),
+          ],
+        );
       }
       await first.query("UPDATE trading_accounts SET balance=balance+10 WHERE id=$1", [account]);
       const pid = (await second.query<{ pid: number }>("SELECT pg_backend_pid() AS pid")).rows[0]
@@ -408,7 +411,18 @@ describe("transactionally enforced closed-balance evidence", () => {
           ])
         ).rows,
       ).toHaveLength(0);
-      await withTransaction(legacy.client.pool, (tx) => change(tx, account, "4910"));
+      // This database stops at 0036, before migration 0057 renames the transaction setting that
+      // the installed trigger reads, so the marker is written under the name that trigger knows.
+      await withTransaction(legacy.client.pool, async (tx) => {
+        await tx.query("SELECT set_config('pipzora.balance_mutation_source', $1, true)", [
+          JSON.stringify({
+            tradingAccountId: account,
+            sourceType: "ADMIN_BALANCE_ADJUSTMENT",
+            sourceEventId: randomUUID(),
+          }),
+        ]);
+        await tx.query("UPDATE trading_accounts SET balance=$2 WHERE id=$1", [account, "4910"]);
+      });
       expect(
         (
           await legacy.client.query(

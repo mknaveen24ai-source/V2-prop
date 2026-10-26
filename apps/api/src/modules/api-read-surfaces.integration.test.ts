@@ -81,7 +81,7 @@ describe("Commerce and Challenge owned read surfaces", () => {
     const result = await testDatabase.client.query<{ id: string } & Record<string, unknown>>(
       `SELECT product.id FROM challenge_products product
          JOIN challenge_models model ON model.id = product.model_id
-        WHERE model.model_code = 'PIPZORA_ONE_STEP' AND product.account_size = 10000
+        WHERE model.model_code = 'PROP_VENTURAS_ONE_STEP' AND product.account_size = 10000
           AND product.status = 'ACTIVE'`,
       [],
     );

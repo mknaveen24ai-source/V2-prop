@@ -283,7 +283,7 @@ export class PostgresPositionClosePersistence {
           const schedule = await readInstrumentSchedule(transaction, position.symbol, true);
           const now = (
             await transaction.query<{ at: Date } & QueryResultRow>(
-              "SELECT public.pipzora_risk_now() AS at",
+              "SELECT public.prop_venturas_risk_now() AS at",
               [],
             )
           ).rows[0]!.at;
@@ -305,7 +305,7 @@ export class PostgresPositionClosePersistence {
           const schedule = await readInstrumentSchedule(transaction, position.symbol, true);
           const at = (
             await transaction.query<{ at: Date } & QueryResultRow>(
-              "SELECT public.pipzora_risk_now() AS at",
+              "SELECT public.prop_venturas_risk_now() AS at",
               [],
             )
           ).rows[0]!.at;
@@ -323,7 +323,7 @@ export class PostgresPositionClosePersistence {
         if (input.quoteValidUntil) {
           const at = (
             await transaction.query<{ at: Date } & QueryResultRow>(
-              "SELECT public.pipzora_risk_now() AS at",
+              "SELECT public.prop_venturas_risk_now() AS at",
               [],
             )
           ).rows[0]!.at;

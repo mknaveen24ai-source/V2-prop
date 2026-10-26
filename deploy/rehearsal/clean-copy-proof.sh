@@ -168,7 +168,7 @@ if [ "${MONITORING:-0}" = 1 ]; then
   curl -fsS --max-time 10 "$grafana/api/health" >/dev/null && echo "ok   grafana health" ||
     { echo "FAIL grafana health"; failures=$((failures + 1)); }
   curl -fsS --max-time 10 -u "admin:$grafana_password" "$grafana/api/search?query=Prop%20Venturas" |
-    grep -q 'pipzora-overview' && echo "ok   starter dashboard provisioned" ||
+    grep -q 'prop-venturas-overview' && echo "ok   starter dashboard provisioned" ||
     { echo "FAIL dashboard not provisioned"; failures=$((failures + 1)); }
   curl -fsS --max-time 10 -u "admin:$grafana_password" "$grafana/api/datasources" |
     grep -q '"name":"Prometheus"' && echo "ok   prometheus datasource provisioned" ||

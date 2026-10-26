@@ -204,7 +204,7 @@ export async function seedTrades(db: Db, config: SeedConfig): Promise<number> {
                 t.opened, t.opened + make_interval(mins => 5 + (g % 240)), 'CLOSED', 1
            FROM want w CROSS JOIN LATERAL generate_series(1, w.n) g
            JOIN ${SYMBOLS_SQL} ON s.k = g % 6
-           CROSS JOIN LATERAL (SELECT public.pipzora_risk_now() - make_interval(days => 1 + (g % 29), mins => (g * 7) % 1440) AS opened) t
+           CROSS JOIN LATERAL (SELECT public.prop_venturas_risk_now() - make_interval(days => 1 + (g % 29), mins => (g * 7) % 1440) AS opened) t
          RETURNING id, trading_account_id, symbol, side, initial_volume, entry_price, opened_at, closed_at)
        INSERT INTO trade_executions(id,trading_account_id,position_id,execution_type,symbol,side,volume,execution_price,
                                     commission,swap,gross_realized_pnl,net_realized_pnl,close_reason,executed_at,created_at)
@@ -217,7 +217,7 @@ export async function seedTrades(db: Db, config: SeedConfig): Promise<number> {
               CASE WHEN x.kind = 'OPEN' THEN NULL ELSE round(x.move * 50000, 2) - 0.70 END,
               CASE WHEN x.kind = 'OPEN' THEN NULL ELSE 'MANUAL' END,
               CASE WHEN x.kind = 'OPEN' THEN p.opened_at ELSE p.closed_at END,
-              public.pipzora_risk_now()
+              public.prop_venturas_risk_now()
          FROM pos p CROSS JOIN LATERAL (VALUES ('OPEN', 0::numeric), ('CLOSE', round(((random() - 0.5) * 0.004)::numeric, 6))) x(kind, move)`,
       [batch.map((a) => a.id), batch.map((a) => a.need)],
     );
@@ -259,11 +259,11 @@ export async function seedVariants(db: Db): Promise<Record<string, number>> {
       const funded = randomUUID();
       await client.query(
         `INSERT INTO funded_accounts(id,user_id,source_challenge_id,public_account_id,public_number,mode,original_funded_size,current_funded_size,status,activated_at,created_at,updated_at)
-         SELECT $1::uuid,$2::uuid,$3::uuid,$1::text,(SELECT COALESCE(max(public_number),0)+1 FROM funded_accounts),'UNIVERSAL',starting_balance,starting_balance,'ACTIVE',public.pipzora_risk_now(),public.pipzora_risk_now(),public.pipzora_risk_now() FROM trading_accounts WHERE id=$4`,
+         SELECT $1::uuid,$2::uuid,$3::uuid,$1::text,(SELECT COALESCE(max(public_number),0)+1 FROM funded_accounts),'UNIVERSAL',starting_balance,starting_balance,'ACTIVE',public.prop_venturas_risk_now(),public.prop_venturas_risk_now(),public.prop_venturas_risk_now() FROM trading_accounts WHERE id=$4`,
         [funded, source.user_id, source.challenge_id, accountId],
       );
       await client.query(
-        "INSERT INTO funded_account_instances(id,funded_account_id,trading_account_id,instance_number,status,started_at) VALUES($1,$2,$3,1,'ACTIVE',public.pipzora_risk_now())",
+        "INSERT INTO funded_account_instances(id,funded_account_id,trading_account_id,instance_number,status,started_at) VALUES($1,$2,$3,1,'ACTIVE',public.prop_venturas_risk_now())",
         [randomUUID(), funded, accountId],
       );
       await client.query("UPDATE trading_accounts SET purpose='FUNDED' WHERE id=$1", [accountId]);
@@ -272,7 +272,7 @@ export async function seedVariants(db: Db): Promise<Record<string, number>> {
       await client.query(
         `UPDATE drawdown_states d SET drawdown_type='STATIC',highest_balance=NULL,
                 reference_balance=t.starting_balance,current_floor=t.starting_balance*0.98,
-                rule_percent=2,updated_at=public.pipzora_risk_now(),version=d.version+1
+                rule_percent=2,updated_at=public.prop_venturas_risk_now(),version=d.version+1
            FROM trading_accounts t WHERE t.id=d.trading_account_id AND t.id=$1`,
         [accountId],
       );
@@ -282,7 +282,7 @@ export async function seedVariants(db: Db): Promise<Record<string, number>> {
       ]);
       await client.query(
         `INSERT INTO kyc_cases(id,user_id,trigger_type,source_challenge_id,status,created_at,submitted_at,reviewed_at,version)
-         VALUES($1,$2,'CHALLENGE',$3,'APPROVED',public.pipzora_risk_now(),public.pipzora_risk_now(),public.pipzora_risk_now(),3)
+         VALUES($1,$2,'CHALLENGE',$3,'APPROVED',public.prop_venturas_risk_now(),public.prop_venturas_risk_now(),public.prop_venturas_risk_now(),3)
          ON CONFLICT DO NOTHING`,
         [randomUUID(), source.user_id, source.challenge_id],
       );
@@ -304,7 +304,7 @@ export async function seedVariants(db: Db): Promise<Record<string, number>> {
     );
     await db.query(
       `UPDATE trading_accounts SET status=$2, lock_reason=CASE WHEN $2='LOCKED' THEN 'PENDING_ADMIN_REVIEW' ELSE lock_reason END,
-              closed_at=CASE WHEN $2='FAILED' THEN public.pipzora_risk_now() ELSE closed_at END
+              closed_at=CASE WHEN $2='FAILED' THEN public.prop_venturas_risk_now() ELSE closed_at END
         WHERE id=ANY($1::uuid[])`,
       [ids, accountStatus],
     );
@@ -351,7 +351,9 @@ export async function seedPayouts(db: Db, config: SeedConfig): Promise<number> {
   if (funded.length === 0) return 0;
   for (const [index, id] of [...new Set(Object.values(SEED_PAYOUT_ADMINS))].entries()) {
     const email =
-      index === 0 ? "seed-admin@seed.propventuras.test" : `seed-admin-${index}@seed.propventuras.test`;
+      index === 0
+        ? "seed-admin@seed.propventuras.test"
+        : `seed-admin-${index}@seed.propventuras.test`;
     await db.query(
       `INSERT INTO admin_identities(id,email_normalized,email_original,display_name,role,status,created_at,updated_at)
        VALUES($1,$2,$2,'Seed Admin','SUPER_ADMIN','ACTIVE',now(),now()) ON CONFLICT DO NOTHING`,
@@ -379,7 +381,7 @@ export async function seedPayouts(db: Db, config: SeedConfig): Promise<number> {
       const path = PATH[status]!;
       const at = (step: string) =>
         path.includes(step)
-          ? `public.pipzora_risk_now() - interval '${(statuses.length - k) * 7 + (path.length - path.indexOf(step))} days'`
+          ? `public.prop_venturas_risk_now() - interval '${(statuses.length - k) * 7 + (path.length - path.indexOf(step))} days'`
           : "NULL";
       const approved = path.includes("APPROVED");
       // One transaction per payout: the deferred duty check runs after its events exist.
@@ -411,7 +413,7 @@ export async function seedPayouts(db: Db, config: SeedConfig): Promise<number> {
         for (const [step, to] of path.entries())
           await client.query(
             `INSERT INTO payout_status_events(id,payout_id,from_status,to_status,actor_type,actor_id,reason,created_at)
-           VALUES($1,$2,$3,$4,$5,$6,'seed',public.pipzora_risk_now())`,
+           VALUES($1,$2,$3,$4,$5,$6,'seed',public.prop_venturas_risk_now())`,
             [
               randomUUID(),
               id,

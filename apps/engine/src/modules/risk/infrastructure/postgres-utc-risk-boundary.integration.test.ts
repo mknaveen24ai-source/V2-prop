@@ -426,7 +426,7 @@ describe("P0-RISK-002D authoritative UTC fences and recovery against PostgreSQL"
     const writer = await db.client.pool.connect();
     try {
       await writer.query("BEGIN");
-      await writer.query("SELECT set_config('pipzora.balance_mutation_source',$1,true)", [
+      await writer.query("SELECT set_config('prop_venturas.balance_mutation_source',$1,true)", [
         JSON.stringify({
           tradingAccountId: id,
           sourceType: "TRADE_SETTLEMENT",

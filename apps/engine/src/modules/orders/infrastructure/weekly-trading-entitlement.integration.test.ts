@@ -163,8 +163,9 @@ describe("weekly entitlement and Friday queue real PostgreSQL", () => {
     gross = "0",
     validator?: () => void,
   ) {
-    const at = (await db.client.query<{ at: Date }>("SELECT public.pipzora_risk_now() AS at", []))
-      .rows[0]!.at;
+    const at = (
+      await db.client.query<{ at: Date }>("SELECT public.prop_venturas_risk_now() AS at", [])
+    ).rows[0]!.at;
     return closes().close({
       accountId: account,
       positionId: position,

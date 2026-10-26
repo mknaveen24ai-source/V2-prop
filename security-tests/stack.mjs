@@ -314,7 +314,7 @@ async function up() {
   });
   // Keep the database risk clock consistent with the shifted process clock.
   psql(
-    `CREATE OR REPLACE FUNCTION public.pipzora_risk_now() RETURNS timestamptz LANGUAGE sql VOLATILE SET search_path=pg_catalog,public AS $$ SELECT now() + interval '${offset} milliseconds' $$`,
+    `CREATE OR REPLACE FUNCTION public.prop_venturas_risk_now() RETURNS timestamptz LANGUAGE sql VOLATILE SET search_path=pg_catalog,public AS $$ SELECT now() + interval '${offset} milliseconds' $$`,
   );
 
   // The real deploy/Caddyfile; plain-http site addresses keep TLS out of a local run.
@@ -411,7 +411,7 @@ async function restart() {
   if (advanceHours > 0) {
     state.clockOffsetMs += Math.round(advanceHours * 3_600_000);
     psql(
-      `CREATE OR REPLACE FUNCTION public.pipzora_risk_now() RETURNS timestamptz LANGUAGE sql VOLATILE SET search_path=pg_catalog,public AS $$ SELECT now() + interval '${state.clockOffsetMs} milliseconds' $$`,
+      `CREATE OR REPLACE FUNCTION public.prop_venturas_risk_now() RETURNS timestamptz LANGUAGE sql VOLATILE SET search_path=pg_catalog,public AS $$ SELECT now() + interval '${state.clockOffsetMs} milliseconds' $$`,
     );
   }
   await waitFor(async () => {

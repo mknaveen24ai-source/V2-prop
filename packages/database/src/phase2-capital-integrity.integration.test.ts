@@ -266,11 +266,15 @@ describe("Phase 2 database capital evidence", () => {
         [randomUUID(), account, NOW],
       );
       await withTransaction(client.pool, async (tx) => {
-        await setBalanceMutationSource(tx, {
-          tradingAccountId: account,
-          sourceType: "ADMIN_BALANCE_ADJUSTMENT",
-          sourceEventId: randomUUID(),
-        });
+        // This database stops at 0044, before migration 0057 renames the transaction setting
+        // the installed trigger reads, so the marker is written under the name it knows.
+        await tx.query("SELECT set_config('pipzora.balance_mutation_source', $1, true)", [
+          JSON.stringify({
+            tradingAccountId: account,
+            sourceType: "ADMIN_BALANCE_ADJUSTMENT",
+            sourceEventId: randomUUID(),
+          }),
+        ]);
         await tx.query(
           "UPDATE trading_accounts SET balance=5100,equity_snapshot=5100 WHERE id=$1",
           [account],

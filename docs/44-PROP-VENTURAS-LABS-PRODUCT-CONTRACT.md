@@ -2,7 +2,7 @@
 
 This path is retained because the unchanged marketing source/test references it. Canonical rules are [evaluation rules](01-product/evaluation-rules.md), [funded rules](01-product/funded-rules.md) and [business model](01-product/business-model.md). This is a compatibility projection, not a separate mutable product specification.
 
-Current new sales: `PIPZORA_ONE_STEP` v2, exactly six base-price tiers. The exact table syntax is consumed by `apps/marketing/src/test/static-contracts.test.ts`.
+Current new sales: `PROP_VENTURAS_ONE_STEP` v2, exactly six base-price tiers. The exact table syntax is consumed by `apps/marketing/src/test/static-contracts.test.ts`.
 
 <!-- prettier-ignore -->
 | Account size | Price (USD) |

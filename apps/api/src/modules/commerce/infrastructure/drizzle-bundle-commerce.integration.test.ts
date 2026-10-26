@@ -107,6 +107,16 @@ describe("Historical mixed bundle replay through immutable migration 0044", () =
       authorization: authorizeDestructiveTestDatabase(loadDatabaseToolingConfig()),
       migrationsFolder: historicalFolder,
     });
+    // This database stops before migration 0057, so the applied catalog still carries the
+    // pre-rename brand. Apply the same catalog rewrite 0057 makes (code and display name) so the
+    // current code is exercised against the stored state a migrated deployment has.
+    await database.client.query(
+      `UPDATE challenge_models
+          SET model_code = 'PROP_VENTURAS_' || substr(model_code, 9),
+              model_name = regexp_replace(model_name, '^Pipzora ', 'Prop Venturas ')
+        WHERE model_code LIKE 'PIPZORA\\_%'`,
+      [],
+    );
     await database.client.query(
       `INSERT INTO users
          (id,display_number,email_normalized,email_original,status,created_at,updated_at)
@@ -145,7 +155,7 @@ describe("Historical mixed bundle replay through immutable migration 0044", () =
     const products = await database.client.query<ProductFact>(
       `SELECT product.id,product.model_id,product.account_size::text,product.base_price::text,product.product_version,product.model_rule_version_id
          FROM challenge_products product JOIN challenge_models model ON model.id=product.model_id
-        WHERE product.status='RETIRED' AND product.billing_kind='ONE_TIME' AND model.model_code='PIPZORA_ONE_STEP'
+        WHERE product.status='RETIRED' AND product.billing_kind='ONE_TIME' AND model.model_code='PROP_VENTURAS_ONE_STEP'
         ORDER BY product.account_size,product.model_id`,
       [],
     );
@@ -318,7 +328,7 @@ describe("Historical mixed bundle replay through immutable migration 0044", () =
           currency: "USD",
           productVersion: line.product.product_version,
           challengeModelId: line.product.model_id,
-          modelId: "PIPZORA_ONE_STEP",
+          modelId: "PROP_VENTURAS_ONE_STEP",
           modelRuleVersionId: line.product.model_rule_version_id,
           ruleSnapshot: historical.rule_snapshot,
           ruleSnapshotVersion: historical.rule_version,
@@ -510,16 +520,24 @@ describe("Historical mixed bundle replay through immutable migration 0044", () =
       [],
     );
     expect(lineages.rows[0]).toEqual({ phases: 3, attempts: 3, accounts: 3, invalid: 0 });
+    // Rule version ids are md5 keys of the original brand and are not re-keyed; resolve by natural key.
+    const ruleVersionV2 = await database.client.query<{ id: string }>(
+      `SELECT rv.id FROM challenge_model_rule_versions rv
+         JOIN challenge_models m ON m.id=rv.model_id
+        WHERE m.model_code='PROP_VENTURAS_ONE_STEP' AND rv.rule_version=2`,
+      [],
+    );
+    expect(ruleVersionV2.rows).toHaveLength(1);
     const capturedVersions = await database.client.query<{ invalid: number }>(
       `SELECT COUNT(*)::int AS invalid FROM challenges c
          JOIN challenge_phases p ON p.challenge_id=c.id
          JOIN challenge_phase_attempts a ON a.challenge_phase_id=p.id
          JOIN trading_accounts t ON t.id=a.trading_account_id
-        WHERE c.model_rule_version_id<>md5('pipzora:rule:PIPZORA_ONE_STEP:2')::uuid
+        WHERE c.model_rule_version_id<>$1::uuid
            OR p.rule_snapshot->>'consistencyPercent'<>'35.00000000'
            OR t.rule_snapshot->>'consistencyPercent'<>'35.00000000'
            OR t.rule_snapshot_version<>2`,
-      [],
+      [ruleVersionV2.rows[0]!.id],
     );
     expect(capturedVersions.rows[0]?.invalid).toBe(0);
     const rules = await database.client.query<{ rule_snapshot: Record<string, unknown> }>(

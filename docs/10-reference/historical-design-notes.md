@@ -10,7 +10,7 @@ Older One/Two/Three-Step catalogs and model-specific day/week/precision/idea-ris
 
 The following describes earlier development decisions; [P0-BR-002](p0-br-002-implementation-report.md) supersedes their One-Step consistency and Universal payout values for the unlaunched platform.
 
-0031 creates a separate `PIPZORA_ONE_STEP` model, retires old sale eligibility and introduces its v1 50% consistency contract. 0032 copies definitions to v2 at 40% and changes active sale-product pointers; it does not mutate v1 purchased values. Old paid orders awaiting fulfillment remain purchased contracts. Exact `model_rule_version_id` joins replace the old misleading “current active rule” language.
+0031 creates a separate One-Step model (stored as `PROP_VENTURAS_ONE_STEP` since migration 0057), retires old sale eligibility and introduces its v1 50% consistency contract. 0032 copies definitions to v2 at 40% and changes active sale-product pointers; it does not mutate v1 purchased values. Old paid orders awaiting fulfillment remain purchased contracts. Exact `model_rule_version_id` joins replace the old misleading “current active rule” language.
 
 Legacy fixed consistency/scalping helper percentages and holding-duration categories may still exist for historical policies. They must not be applied to current One-Step permissions. Current evaluation target authority is settled equity/flatness plus net-profit consistency/provenance; the earlier realized-target-only checkpoint is superseded.
 
@@ -66,4 +66,4 @@ The legacy environment draft mentioned Stripe as unselected and instructed again
 
 The P0-004B implementation report's original commands, integration counts, reproduced lint baseline and NOT VERIFIED verdict remain recoverable in the base. The final-pending-cancellation contract's `ChallengeOrderTerminalized` payload, account-before-order serialization, atomic outbox insertion, replay suppression and API-owned re-evaluation are preserved in [background jobs](../04-backend/background-jobs.md) and [order lifecycle](../05-trading-engine/order-lifecycle.md); REJECTED/EXPIRED remain future support boundaries, not an implemented generic scheduler.
 
-The founder-reported removal of hosting while retaining `pipzora.online` is external context from the DOCS-002 brief. It supersedes assumptions of current Pages operation without establishing a new DNS, hosting or domain fact. Source build architecture and old hosting records remain distinguishable.
+The founder-reported removal of hosting while retaining the domain of the earlier brand is external context from the DOCS-002 brief (the Prop Venturas domain `propventuras.com` was selected later). It supersedes assumptions of current Pages operation without establishing a new DNS, hosting or domain fact. Source build architecture and old hosting records remain distinguishable.

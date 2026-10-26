@@ -9,7 +9,7 @@
     "test:security": "node run.mjs"
   },
   "dependencies": {
-    "pg": "^8.23.0",
-    "ws": "^8.21.3"
+    "pg": "^8.23.1",
+    "ws": "^8.22.0"
   }
 }

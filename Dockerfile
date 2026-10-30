@@ -10,7 +10,7 @@
 # ---------------------------------------------------------------------------------------------
 # Build stages
 # ---------------------------------------------------------------------------------------------
-FROM node:22.23.4-alpine3.24@sha256:fe4f6d74e20370acb04ad889077d14d0f64a9c8ea6a42bc60cddf1e844699914 AS workspace
+FROM node:26.12.1-alpine3.24@sha256:40cd011b55415bc894e45b02fdd5a5dfde056921b7d23a64c74f80497af48797 AS workspace
 ENV CI=true \
     TURBO_TELEMETRY_DISABLED=1 \
     DO_NOT_TRACK=1
@@ -55,7 +55,7 @@ RUN pnpm exec turbo run build \
 # ---------------------------------------------------------------------------------------------
 # Node runtime base: no package managers, non-root, production mode
 # ---------------------------------------------------------------------------------------------
-FROM node:22.23.4-alpine3.24@sha256:fe4f6d74e20370acb04ad889077d14d0f64a9c8ea6a42bc60cddf1e844699914 AS node-runtime
+FROM node:26.12.1-alpine3.24@sha256:40cd011b55415bc894e45b02fdd5a5dfde056921b7d23a64c74f80497af48797 AS node-runtime
 RUN rm -rf /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/corepack /opt/yarn-* \
       /usr/local/bin/npm /usr/local/bin/npx /usr/local/bin/corepack \
       /usr/local/bin/yarn /usr/local/bin/yarnpkg

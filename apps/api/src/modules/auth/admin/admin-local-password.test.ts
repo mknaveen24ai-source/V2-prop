@@ -1,10 +1,13 @@
+import type * as Database from "@propfirm/database";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { RuntimeClients } from "../../../platform/infrastructure/runtime-clients.js";
 import { AdminAuthService } from "./admin-auth.service.js";
 
-const { query } = vi.hoisted(() => ({ query: vi.fn() }));
+const { query } = vi.hoisted(() => ({
+  query: vi.fn<(sql: string, args?: readonly unknown[]) => Promise<unknown>>(),
+}));
 vi.mock("@propfirm/database", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("@propfirm/database")>()),
+  ...(await importOriginal<typeof Database>()),
   withTransaction: (_pool: unknown, work: (transaction: { query: typeof query }) => unknown) =>
     work({ query }),
 }));

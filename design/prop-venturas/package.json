@@ -1,0 +1,10 @@
+{
+  "name": "prop-venturas-design-prototype",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Local sample-data design prototype; separate from the application runtime",
+  "scripts": {
+    "preview": "python3 -m http.server 4318 --bind 127.0.0.1 --directory ."
+  }
+}

@@ -1,0 +1,4692 @@
+[
+  {
+    "portal": "trader",
+    "id": "overview",
+    "title": "Overview",
+    "prototype": "#/trader/overview",
+    "source": "/app",
+    "hidden": false,
+    "frames": [
+      {
+        "name": "trader / Overview / Default / 1440 / dark",
+        "width": 1440,
+        "theme": "dark"
+      },
+      {
+        "name": "trader / Overview / Default / 1440 / light",
+        "width": 1440,
+        "theme": "light"
+      },
+      {
+        "name": "trader / Overview / Default / 1280 / dark",
+        "width": 1280,
+        "theme": "dark"
+      },
+      {
+        "name": "trader / Overview / Default / 1280 / light",
+        "width": 1280,
+        "theme": "light"
+      },
+      {
+        "name": "trader / Overview / Default / 1024 / dark",
+        "width": 1024,
+        "theme": "dark"
+      },
+      {
+        "name": "trader / Overview / Default / 1024 / light",
+        "width": 1024,
+        "theme": "light"
+      },
+      {
+        "name": "trader / Overview / Default / 768 / dark",
+        "width": 768,
+        "theme": "dark"
+      },
+      {
+        "name": "trader / Overview / Default / 768 / light",
+        "width": 768,
+        "theme": "light"
+      },
+      {
+        "name": "trader / Overview / Default / 390 / dark",
+        "width": 390,
+        "theme": "dark"
+      },
+      {
+        "name": "trader / Overview / Default / 390 / light",
+        "width": 390,
+        "theme": "light"
+      },
+      {
+        "name": "trader / Overview / Default / 320 / dark",
+        "width": 320,
+        "theme": "dark"
+      },
+      {
+        "name": "trader / Overview / Default / 320 / light",
+        "width": 320,
+        "theme": "light"
+      }
+    ]
+  },
+  {
+    "portal": "trader",
+    "id": "challenges",
+    "title": "Challenges",
+    "prototype": "#/trader/challenges",
+    "source": "/app/challenges",
+    "hidden": false,
+    "frames": [
+      {
+        "name": "trader / Challenges / Default / 1440 / dark",
+        "width": 1440,
+        "theme": "dark"
+      },
+      {
+        "name": "trader / Challenges / Default / 1440 / light",
+        "width": 1440,
+        "theme": "light"
+      },
+      {
+        "name": "trader / Challenges / Default / 1280 / dark",
+        "width": 1280,
+        "theme": "dark"
+      },
+      {
+        "name": "trader / Challenges / Default / 1280 / light",
+        "width": 1280,
+        "theme": "light"
+      },
+      {
+        "name": "trader / Challenges / Default / 1024 / dark",
+        "width": 1024,
+        "theme": "dark"
+      },
+      {
+        "name": "trader / Challenges / Default / 1024 / light",
+        "width": 1024,
+        "theme": "light"
+      },
+      {
+        "name": "trader / Challenges / Default / 768 / dark",
+        "width": 768,
+        "theme": "dark"
+      },
+      {
+        "name": "trader / Challenges / Default / 768 / light",
+        "width": 768,
+        "theme": "light"
+      },
+      {
+        "name": "trader / Challenges / Default / 390 / dark",
+        "width": 390,
+        "theme": "dark"
+      },
+      {
+        "name": "trader / Challenges / Default / 390 / light",
+        "width": 390,
+        "theme": "light"
+      },
+      {
+        "name": "trader / Challenges / Default / 320 / dark",
+        "width": 320,
+        "theme": "dark"
+      },
+      {
+        "name": "trader / Challenges / Default / 320 / light",
+        "width": 320,
+        "theme": "light"
+      }
+    ]
+  },
+  {
+    "portal": "trader",
+    "id": "terminal",
+    "title": "Trading Terminal",
+    "prototype": "#/trader/terminal",
+    "source": "/app/trading",
+    "hidden": false,
+    "frames": [
+      {
+        "name": "trader / Trading Terminal / Default / 1440 / dark",
+        "width": 1440,
+        "theme": "dark"
+      },
+      {
+        "name": "trader / Trading Terminal / Default / 1440 / light",
+        "width": 1440,
+        "theme": "light"
+      },
+      {
+        "name": "trader / Trading Terminal / Default / 1280 / dark",
+        "width": 1280,
+        "theme": "dark"
+      },
+      {
+        "name": "trader / Trading Terminal / Default / 1280 / light",
+        "width": 1280,
+        "theme": "light"
+      },
+      {
+        "name": "trader / Trading Terminal / Default / 1024 / dark",
+        "width": 1024,
+        "theme": "dark"
+      },
+      {
+        "name": "trader / Trading Terminal / Default / 1024 / light",
+        "width": 1024,
+        "theme": "light"
+      },
+      {
+        "name": "trader / Trading Terminal / Default / 768 / dark",
+        "width": 768,
+        "theme": "dark"
+      },
+      {
+        "name": "trader / Trading Terminal / Default / 768 / light",
+        "width": 768,
+        "theme": "light"
+      },
+      {
+        "name": "trader / Trading Terminal / Default / 390 / dark",
+        "width": 390,
+        "theme": "dark"
+      },
+      {
+        "name": "trader / Trading Terminal / Default / 390 / light",
+        "width": 390,
+        "theme": "light"
+      },
+      {
+        "name": "trader / Trading Terminal / Default / 320 / dark",
+        "width": 320,
+        "theme": "dark"
+      },
+      {
+        "name": "trader / Trading Terminal / Default / 320 / light",
+        "width": 320,
+        "theme": "light"
+      }
+    ]
+  },
+  {
+    "portal": "trader",
+    "id": "history",
+    "title": "Trade History",
+    "prototype": "#/trader/history",
+    "source": "/app/trade-history",
+    "hidden": false,
+    "frames": [
+      {
+        "name": "trader / Trade History / Default / 1440 / dark",
+        "width": 1440,
+        "theme": "dark"
+      },
+      {
+        "name": "trader / Trade History / Default / 1440 / light",
+        "width": 1440,
+        "theme": "light"
+      },
+      {
+        "name": "trader / Trade History / Default / 1280 / dark",
+        "width": 1280,
+        "theme": "dark"
+      },
+      {
+        "name": "trader / Trade History / Default / 1280 / light",
+        "width": 1280,
+        "theme": "light"
+      },
+      {
+        "name": "trader / Trade History / Default / 1024 / dark",
+        "width": 1024,
+        "theme": "dark"
+      },
+      {
+        "name": "trader / Trade History / Default / 1024 / light",
+        "width": 1024,
+        "theme": "light"
+      },
+      {
+        "name": "trader / Trade History / Default / 768 / dark",
+        "width": 768,
+        "theme": "dark"
+      },
+      {
+        "name": "trader / Trade History / Default / 768 / light",
+        "width": 768,
+        "theme": "light"
+      },
+      {
+        "name": "trader / Trade History / Default / 390 / dark",
+        "width": 390,
+        "theme": "dark"
+      },
+      {
+        "name": "trader / Trade History / Default / 390 / light",
+        "width": 390,
+        "theme": "light"
+      },
+      {
+        "name": "trader / Trade History / Default / 320 / dark",
+        "width": 320,
+        "theme": "dark"
+      },
+      {
+        "name": "trader / Trade History / Default / 320 / light",
+        "width": 320,
+        "theme": "light"
+      }
+    ]
+  },
+  {
+    "portal": "trader",
+    "id": "analytics",
+    "title": "Analytics",
+    "prototype": "#/trader/analytics",
+    "source": "/app/analytics",
+    "hidden": false,
+    "frames": [
+      {
+        "name": "trader / Analytics / Default / 1440 / dark",
+        "width": 1440,
+        "theme": "dark"
+      },
+      {
+        "name": "trader / Analytics / Default / 1440 / light",
+        "width": 1440,
+        "theme": "light"
+      },
+      {
+        "name": "trader / Analytics / Default / 1280 / dark",
+        "width": 1280,
+        "theme": "dark"
+      },
+      {
+        "name": "trader / Analytics / Default / 1280 / light",
+        "width": 1280,
+        "theme": "light"
+      },
+      {
+        "name": "trader / Analytics / Default / 1024 / dark",
+        "width": 1024,
+        "theme": "dark"
+      },
+      {
+        "name": "trader / Analytics / Default / 1024 / light",
+        "width": 1024,
+        "theme": "light"
+      },
+      {
+        "name": "trader / Analytics / Default / 768 / dark",
+        "width": 768,
+        "theme": "dark"
+      },
+      {
+        "name": "trader / Analytics / Default / 768 / light",
+        "width": 768,
+        "theme": "light"
+      },
+      {
+        "name": "trader / Analytics / Default / 390 / dark",
+        "width": 390,
+        "theme": "dark"
+      },
+      {
+        "name": "trader / Analytics / Default / 390 / light",
+        "width": 390,
+        "theme": "light"
+      },
+      {
+        "name": "trader / Analytics / Default / 320 / dark",
+        "width": 320,
+        "theme": "dark"
+      },
+      {
+        "name": "trader / Analytics / Default / 320 / light",
+        "width": 320,
+        "theme": "light"
+      }
+    ]
+  },
+  {
+    "portal": "trader",
+    "id": "subscriptions",
+    "title": "Weekly Subscriptions",
+    "prototype": "#/trader/subscriptions",
+    "source": "/app/subscriptions",
+    "hidden": false,
+    "frames": [
+      {
+        "name": "trader / Weekly Subscriptions / Default / 1440 / dark",
+        "width": 1440,
+        "theme": "dark"
+      },
+      {
+        "name": "trader / Weekly Subscriptions / Default / 1440 / light",
+        "width": 1440,
+        "theme": "light"
+      },
+      {
+        "name": "trader / Weekly Subscriptions / Default / 1280 / dark",
+        "width": 1280,
+        "theme": "dark"
+      },
+      {
+        "name": "trader / Weekly Subscriptions / Default / 1280 / light",
+        "width": 1280,
+        "theme": "light"
+      },
+      {
+        "name": "trader / Weekly Subscriptions / Default / 1024 / dark",
+        "width": 1024,
+        "theme": "dark"
+      },
+      {
+        "name": "trader / Weekly Subscriptions / Default / 1024 / light",
+        "width": 1024,
+        "theme": "light"
+      },
+      {
+        "name": "trader / Weekly Subscriptions / Default / 768 / dark",
+        "width": 768,
+        "theme": "dark"
+      },
+      {
+        "name": "trader / Weekly Subscriptions / Default / 768 / light",
+        "width": 768,
+        "theme": "light"
+      },
+      {
+        "name": "trader / Weekly Subscriptions / Default / 390 / dark",
+        "width": 390,
+        "theme": "dark"
+      },
+      {
+        "name": "trader / Weekly Subscriptions / Default / 390 / light",
+        "width": 390,
+        "theme": "light"
+      },
+      {
+        "name": "trader / Weekly Subscriptions / Default / 320 / dark",
+        "width": 320,
+        "theme": "dark"
+      },
+      {
+        "name": "trader / Weekly Subscriptions / Default / 320 / light",
+        "width": 320,
+        "theme": "light"
+      }
+    ]
+  },
+  {
+    "portal": "trader",
+    "id": "funded",
+    "title": "Funded Accounts",
+    "prototype": "#/trader/funded",
+    "source": "/app/funded",
+    "hidden": false,
+    "frames": [
+      {
+        "name": "trader / Funded Accounts / Default / 1440 / dark",
+        "width": 1440,
+        "theme": "dark"
+      },
+      {
+        "name": "trader / Funded Accounts / Default / 1440 / light",
+        "width": 1440,
+        "theme": "light"
+      },
+      {
+        "name": "trader / Funded Accounts / Default / 1280 / dark",
+        "width": 1280,
+        "theme": "dark"
+      },
+      {
+        "name": "trader / Funded Accounts / Default / 1280 / light",
+        "width": 1280,
+        "theme": "light"
+      },
+      {
+        "name": "trader / Funded Accounts / Default / 1024 / dark",
+        "width": 1024,
+        "theme": "dark"
+      },
+      {
+        "name": "trader / Funded Accounts / Default / 1024 / light",
+        "width": 1024,
+        "theme": "light"
+      },
+      {
+        "name": "trader / Funded Accounts / Default / 768 / dark",
+        "width": 768,
+        "theme": "dark"
+      },
+      {
+        "name": "trader / Funded Accounts / Default / 768 / light",
+        "width": 768,
+        "theme": "light"
+      },
+      {
+        "name": "trader / Funded Accounts / Default / 390 / dark",
+        "width": 390,
+        "theme": "dark"
+      },
+      {
+        "name": "trader / Funded Accounts / Default / 390 / light",
+        "width": 390,
+        "theme": "light"
+      },
+      {
+        "name": "trader / Funded Accounts / Default / 320 / dark",
+        "width": 320,
+        "theme": "dark"
+      },
+      {
+        "name": "trader / Funded Accounts / Default / 320 / light",
+        "width": 320,
+        "theme": "light"
+      }
+    ]
+  },
+  {
+    "portal": "trader",
+    "id": "payouts",
+    "title": "Payouts",
+    "prototype": "#/trader/payouts",
+    "source": "/app/payouts",
+    "hidden": false,
+    "frames": [
+      {
+        "name": "trader / Payouts / Default / 1440 / dark",
+        "width": 1440,
+        "theme": "dark"
+      },
+      {
+        "name": "trader / Payouts / Default / 1440 / light",
+        "width": 1440,
+        "theme": "light"
+      },
+      {
+        "name": "trader / Payouts / Default / 1280 / dark",
+        "width": 1280,
+        "theme": "dark"
+      },
+      {
+        "name": "trader / Payouts / Default / 1280 / light",
+        "width": 1280,
+        "theme": "light"
+      },
+      {
+        "name": "trader / Payouts / Default / 1024 / dark",
+        "width": 1024,
+        "theme": "dark"
+      },
+      {
+        "name": "trader / Payouts / Default / 1024 / light",
+        "width": 1024,
+        "theme": "light"
+      },
+      {
+        "name": "trader / Payouts / Default / 768 / dark",
+        "width": 768,
+        "theme": "dark"
+      },
+      {
+        "name": "trader / Payouts / Default / 768 / light",
+        "width": 768,
+        "theme": "light"
+      },
+      {
+        "name": "trader / Payouts / Default / 390 / dark",
+        "width": 390,
+        "theme": "dark"
+      },
+      {
+        "name": "trader / Payouts / Default / 390 / light",
+        "width": 390,
+        "theme": "light"
+      },
+      {
+        "name": "trader / Payouts / Default / 320 / dark",
+        "width": 320,
+        "theme": "dark"
+      },
+      {
+        "name": "trader / Payouts / Default / 320 / light",
+        "width": 320,
+        "theme": "light"
+      }
+    ]
+  },
+  {
+    "portal": "trader",
+    "id": "competitions",
+    "title": "Competitions",
+    "prototype": "#/trader/competitions",
+    "source": "/app/competitions",
+    "hidden": false,
+    "frames": [
+      {
+        "name": "trader / Competitions / Default / 1440 / dark",
+        "width": 1440,
+        "theme": "dark"
+      },
+      {
+        "name": "trader / Competitions / Default / 1440 / light",
+        "width": 1440,
+        "theme": "light"
+      },
+      {
+        "name": "trader / Competitions / Default / 1280 / dark",
+        "width": 1280,
+        "theme": "dark"
+      },
+      {
+        "name": "trader / Competitions / Default / 1280 / light",
+        "width": 1280,
+        "theme": "light"
+      },
+      {
+        "name": "trader / Competitions / Default / 1024 / dark",
+        "width": 1024,
+        "theme": "dark"
+      },
+      {
+        "name": "trader / Competitions / Default / 1024 / light",
+        "width": 1024,
+        "theme": "light"
+      },
+      {
+        "name": "trader / Competitions / Default / 768 / dark",
+        "width": 768,
+        "theme": "dark"
+      },
+      {
+        "name": "trader / Competitions / Default / 768 / light",
+        "width": 768,
+        "theme": "light"
+      },
+      {
+        "name": "trader / Competitions / Default / 390 / dark",
+        "width": 390,
+        "theme": "dark"
+      },
+      {
+        "name": "trader / Competitions / Default / 390 / light",
+        "width": 390,
+        "theme": "light"
+      },
+      {
+        "name": "trader / Competitions / Default / 320 / dark",
+        "width": 320,
+        "theme": "dark"
+      },
+      {
+        "name": "trader / Competitions / Default / 320 / light",
+        "width": 320,
+        "theme": "light"
+      }
+    ]
+  },
+  {
+    "portal": "trader",
+    "id": "affiliates",
+    "title": "Affiliates",
+    "prototype": "#/trader/affiliates",
+    "source": "/app/affiliates",
+    "hidden": false,
+    "frames": [
+      {
+        "name": "trader / Affiliates / Default / 1440 / dark",
+        "width": 1440,
+        "theme": "dark"
+      },
+      {
+        "name": "trader / Affiliates / Default / 1440 / light",
+        "width": 1440,
+        "theme": "light"
+      },
+      {
+        "name": "trader / Affiliates / Default / 1280 / dark",
+        "width": 1280,
+        "theme": "dark"
+      },
+      {
+        "name": "trader / Affiliates / Default / 1280 / light",
+        "width": 1280,
+        "theme": "light"
+      },
+      {
+        "name": "trader / Affiliates / Default / 1024 / dark",
+        "width": 1024,
+        "theme": "dark"
+      },
+      {
+        "name": "trader / Affiliates / Default / 1024 / light",
+        "width": 1024,
+        "theme": "light"
+      },
+      {
+        "name": "trader / Affiliates / Default / 768 / dark",
+        "width": 768,
+        "theme": "dark"
+      },
+      {
+        "name": "trader / Affiliates / Default / 768 / light",
+        "width": 768,
+        "theme": "light"
+      },
+      {
+        "name": "trader / Affiliates / Default / 390 / dark",
+        "width": 390,
+        "theme": "dark"
+      },
+      {
+        "name": "trader / Affiliates / Default / 390 / light",
+        "width": 390,
+        "theme": "light"
+      },
+      {
+        "name": "trader / Affiliates / Default / 320 / dark",
+        "width": 320,
+        "theme": "dark"
+      },
+      {
+        "name": "trader / Affiliates / Default / 320 / light",
+        "width": 320,
+        "theme": "light"
+      }
+    ]
+  },
+  {
+    "portal": "trader",
+    "id": "kyc",
+    "title": "Identity Verification",
+    "prototype": "#/trader/kyc",
+    "source": "/app/kyc",
+    "hidden": false,
+    "frames": [
+      {
+        "name": "trader / Identity Verification / Default / 1440 / dark",
+        "width": 1440,
+        "theme": "dark"
+      },
+      {
+        "name": "trader / Identity Verification / Default / 1440 / light",
+        "width": 1440,
+        "theme": "light"
+      },
+      {
+        "name": "trader / Identity Verification / Default / 1280 / dark",
+        "width": 1280,
+        "theme": "dark"
+      },
+      {
+        "name": "trader / Identity Verification / Default / 1280 / light",
+        "width": 1280,
+        "theme": "light"
+      },
+      {
+        "name": "trader / Identity Verification / Default / 1024 / dark",
+        "width": 1024,
+        "theme": "dark"
+      },
+      {
+        "name": "trader / Identity Verification / Default / 1024 / light",
+        "width": 1024,
+        "theme": "light"
+      },
+      {
+        "name": "trader / Identity Verification / Default / 768 / dark",
+        "width": 768,
+        "theme": "dark"
+      },
+      {
+        "name": "trader / Identity Verification / Default / 768 / light",
+        "width": 768,
+        "theme": "light"
+      },
+      {
+        "name": "trader / Identity Verification / Default / 390 / dark",
+        "width": 390,
+        "theme": "dark"
+      },
+      {
+        "name": "trader / Identity Verification / Default / 390 / light",
+        "width": 390,
+        "theme": "light"
+      },
+      {
+        "name": "trader / Identity Verification / Default / 320 / dark",
+        "width": 320,
+        "theme": "dark"
+      },
+      {
+        "name": "trader / Identity Verification / Default / 320 / light",
+        "width": 320,
+        "theme": "light"
+      }
+    ]
+  },
+  {
+    "portal": "trader",
+    "id": "support",
+    "title": "Support",
+    "prototype": "#/trader/support",
+    "source": "/app/support",
+    "hidden": false,
+    "frames": [
+      {
+        "name": "trader / Support / Default / 1440 / dark",
+        "width": 1440,
+        "theme": "dark"
+      },
+      {
+        "name": "trader / Support / Default / 1440 / light",
+        "width": 1440,
+        "theme": "light"
+      },
+      {
+        "name": "trader / Support / Default / 1280 / dark",
+        "width": 1280,
+        "theme": "dark"
+      },
+      {
+        "name": "trader / Support / Default / 1280 / light",
+        "width": 1280,
+        "theme": "light"
+      },
+      {
+        "name": "trader / Support / Default / 1024 / dark",
+        "width": 1024,
+        "theme": "dark"
+      },
+      {
+        "name": "trader / Support / Default / 1024 / light",
+        "width": 1024,
+        "theme": "light"
+      },
+      {
+        "name": "trader / Support / Default / 768 / dark",
+        "width": 768,
+        "theme": "dark"
+      },
+      {
+        "name": "trader / Support / Default / 768 / light",
+        "width": 768,
+        "theme": "light"
+      },
+      {
+        "name": "trader / Support / Default / 390 / dark",
+        "width": 390,
+        "theme": "dark"
+      },
+      {
+        "name": "trader / Support / Default / 390 / light",
+        "width": 390,
+        "theme": "light"
+      },
+      {
+        "name": "trader / Support / Default / 320 / dark",
+        "width": 320,
+        "theme": "dark"
+      },
+      {
+        "name": "trader / Support / Default / 320 / light",
+        "width": 320,
+        "theme": "light"
+      }
+    ]
+  },
+  {
+    "portal": "trader",
+    "id": "profile",
+    "title": "Profile",
+    "prototype": "#/trader/profile",
+    "source": "/app/profile",
+    "hidden": false,
+    "frames": [
+      {
+        "name": "trader / Profile / Default / 1440 / dark",
+        "width": 1440,
+        "theme": "dark"
+      },
+      {
+        "name": "trader / Profile / Default / 1440 / light",
+        "width": 1440,
+        "theme": "light"
+      },
+      {
+        "name": "trader / Profile / Default / 1280 / dark",
+        "width": 1280,
+        "theme": "dark"
+      },
+      {
+        "name": "trader / Profile / Default / 1280 / light",
+        "width": 1280,
+        "theme": "light"
+      },
+      {
+        "name": "trader / Profile / Default / 1024 / dark",
+        "width": 1024,
+        "theme": "dark"
+      },
+      {
+        "name": "trader / Profile / Default / 1024 / light",
+        "width": 1024,
+        "theme": "light"
+      },
+      {
+        "name": "trader / Profile / Default / 768 / dark",
+        "width": 768,
+        "theme": "dark"
+      },
+      {
+        "name": "trader / Profile / Default / 768 / light",
+        "width": 768,
+        "theme": "light"
+      },
+      {
+        "name": "trader / Profile / Default / 390 / dark",
+        "width": 390,
+        "theme": "dark"
+      },
+      {
+        "name": "trader / Profile / Default / 390 / light",
+        "width": 390,
+        "theme": "light"
+      },
+      {
+        "name": "trader / Profile / Default / 320 / dark",
+        "width": 320,
+        "theme": "dark"
+      },
+      {
+        "name": "trader / Profile / Default / 320 / light",
+        "width": 320,
+        "theme": "light"
+      }
+    ]
+  },
+  {
+    "portal": "trader",
+    "id": "security",
+    "title": "Security",
+    "prototype": "#/trader/security",
+    "source": "/app/profile/security",
+    "hidden": false,
+    "frames": [
+      {
+        "name": "trader / Security / Default / 1440 / dark",
+        "width": 1440,
+        "theme": "dark"
+      },
+      {
+        "name": "trader / Security / Default / 1440 / light",
+        "width": 1440,
+        "theme": "light"
+      },
+      {
+        "name": "trader / Security / Default / 1280 / dark",
+        "width": 1280,
+        "theme": "dark"
+      },
+      {
+        "name": "trader / Security / Default / 1280 / light",
+        "width": 1280,
+        "theme": "light"
+      },
+      {
+        "name": "trader / Security / Default / 1024 / dark",
+        "width": 1024,
+        "theme": "dark"
+      },
+      {
+        "name": "trader / Security / Default / 1024 / light",
+        "width": 1024,
+        "theme": "light"
+      },
+      {
+        "name": "trader / Security / Default / 768 / dark",
+        "width": 768,
+        "theme": "dark"
+      },
+      {
+        "name": "trader / Security / Default / 768 / light",
+        "width": 768,
+        "theme": "light"
+      },
+      {
+        "name": "trader / Security / Default / 390 / dark",
+        "width": 390,
+        "theme": "dark"
+      },
+      {
+        "name": "trader / Security / Default / 390 / light",
+        "width": 390,
+        "theme": "light"
+      },
+      {
+        "name": "trader / Security / Default / 320 / dark",
+        "width": 320,
+        "theme": "dark"
+      },
+      {
+        "name": "trader / Security / Default / 320 / light",
+        "width": 320,
+        "theme": "light"
+      }
+    ]
+  },
+  {
+    "portal": "trader",
+    "id": "checkout",
+    "title": "Checkout",
+    "prototype": "#/trader/checkout",
+    "source": "/app/challenges/:productId/checkout",
+    "hidden": true,
+    "frames": [
+      {
+        "name": "trader / Checkout / Default / 1440 / dark",
+        "width": 1440,
+        "theme": "dark"
+      },
+      {
+        "name": "trader / Checkout / Default / 1440 / light",
+        "width": 1440,
+        "theme": "light"
+      },
+      {
+        "name": "trader / Checkout / Default / 1280 / dark",
+        "width": 1280,
+        "theme": "dark"
+      },
+      {
+        "name": "trader / Checkout / Default / 1280 / light",
+        "width": 1280,
+        "theme": "light"
+      },
+      {
+        "name": "trader / Checkout / Default / 1024 / dark",
+        "width": 1024,
+        "theme": "dark"
+      },
+      {
+        "name": "trader / Checkout / Default / 1024 / light",
+        "width": 1024,
+        "theme": "light"
+      },
+      {
+        "name": "trader / Checkout / Default / 768 / dark",
+        "width": 768,
+        "theme": "dark"
+      },
+      {
+        "name": "trader / Checkout / Default / 768 / light",
+        "width": 768,
+        "theme": "light"
+      },
+      {
+        "name": "trader / Checkout / Default / 390 / dark",
+        "width": 390,
+        "theme": "dark"
+      },
+      {
+        "name": "trader / Checkout / Default / 390 / light",
+        "width": 390,
+        "theme": "light"
+      },
+      {
+        "name": "trader / Checkout / Default / 320 / dark",
+        "width": 320,
+        "theme": "dark"
+      },
+      {
+        "name": "trader / Checkout / Default / 320 / light",
+        "width": 320,
+        "theme": "light"
+      }
+    ]
+  },
+  {
+    "portal": "trader",
+    "id": "invoice",
+    "title": "Payment Status",
+    "prototype": "#/trader/invoice",
+    "source": "/app/checkouts/:checkoutId; /app/billing/payments/:paymentId",
+    "hidden": true,
+    "frames": [
+      {
+        "name": "trader / Payment Status / Default / 1440 / dark",
+        "width": 1440,
+        "theme": "dark"
+      },
+      {
+        "name": "trader / Payment Status / Default / 1440 / light",
+        "width": 1440,
+        "theme": "light"
+      },
+      {
+        "name": "trader / Payment Status / Default / 1280 / dark",
+        "width": 1280,
+        "theme": "dark"
+      },
+      {
+        "name": "trader / Payment Status / Default / 1280 / light",
+        "width": 1280,
+        "theme": "light"
+      },
+      {
+        "name": "trader / Payment Status / Default / 1024 / dark",
+        "width": 1024,
+        "theme": "dark"
+      },
+      {
+        "name": "trader / Payment Status / Default / 1024 / light",
+        "width": 1024,
+        "theme": "light"
+      },
+      {
+        "name": "trader / Payment Status / Default / 768 / dark",
+        "width": 768,
+        "theme": "dark"
+      },
+      {
+        "name": "trader / Payment Status / Default / 768 / light",
+        "width": 768,
+        "theme": "light"
+      },
+      {
+        "name": "trader / Payment Status / Default / 390 / dark",
+        "width": 390,
+        "theme": "dark"
+      },
+      {
+        "name": "trader / Payment Status / Default / 390 / light",
+        "width": 390,
+        "theme": "light"
+      },
+      {
+        "name": "trader / Payment Status / Default / 320 / dark",
+        "width": 320,
+        "theme": "dark"
+      },
+      {
+        "name": "trader / Payment Status / Default / 320 / light",
+        "width": 320,
+        "theme": "light"
+      }
+    ]
+  },
+  {
+    "portal": "trader",
+    "id": "competition",
+    "title": "Competition Details",
+    "prototype": "#/trader/competition",
+    "source": "/app/competitions/:competitionId",
+    "hidden": true,
+    "frames": [
+      {
+        "name": "trader / Competition Details / Default / 1440 / dark",
+        "width": 1440,
+        "theme": "dark"
+      },
+      {
+        "name": "trader / Competition Details / Default / 1440 / light",
+        "width": 1440,
+        "theme": "light"
+      },
+      {
+        "name": "trader / Competition Details / Default / 1280 / dark",
+        "width": 1280,
+        "theme": "dark"
+      },
+      {
+        "name": "trader / Competition Details / Default / 1280 / light",
+        "width": 1280,
+        "theme": "light"
+      },
+      {
+        "name": "trader / Competition Details / Default / 1024 / dark",
+        "width": 1024,
+        "theme": "dark"
+      },
+      {
+        "name": "trader / Competition Details / Default / 1024 / light",
+        "width": 1024,
+        "theme": "light"
+      },
+      {
+        "name": "trader / Competition Details / Default / 768 / dark",
+        "width": 768,
+        "theme": "dark"
+      },
+      {
+        "name": "trader / Competition Details / Default / 768 / light",
+        "width": 768,
+        "theme": "light"
+      },
+      {
+        "name": "trader / Competition Details / Default / 390 / dark",
+        "width": 390,
+        "theme": "dark"
+      },
+      {
+        "name": "trader / Competition Details / Default / 390 / light",
+        "width": 390,
+        "theme": "light"
+      },
+      {
+        "name": "trader / Competition Details / Default / 320 / dark",
+        "width": 320,
+        "theme": "dark"
+      },
+      {
+        "name": "trader / Competition Details / Default / 320 / light",
+        "width": 320,
+        "theme": "light"
+      }
+    ]
+  },
+  {
+    "portal": "trader",
+    "id": "leaderboard",
+    "title": "Leaderboard",
+    "prototype": "#/trader/leaderboard",
+    "source": "/app/competitions/:competitionId/leaderboard",
+    "hidden": true,
+    "frames": [
+      {
+        "name": "trader / Leaderboard / Default / 1440 / dark",
+        "width": 1440,
+        "theme": "dark"
+      },
+      {
+        "name": "trader / Leaderboard / Default / 1440 / light",
+        "width": 1440,
+        "theme": "light"
+      },
+      {
+        "name": "trader / Leaderboard / Default / 1280 / dark",
+        "width": 1280,
+        "theme": "dark"
+      },
+      {
+        "name": "trader / Leaderboard / Default / 1280 / light",
+        "width": 1280,
+        "theme": "light"
+      },
+      {
+        "name": "trader / Leaderboard / Default / 1024 / dark",
+        "width": 1024,
+        "theme": "dark"
+      },
+      {
+        "name": "trader / Leaderboard / Default / 1024 / light",
+        "width": 1024,
+        "theme": "light"
+      },
+      {
+        "name": "trader / Leaderboard / Default / 768 / dark",
+        "width": 768,
+        "theme": "dark"
+      },
+      {
+        "name": "trader / Leaderboard / Default / 768 / light",
+        "width": 768,
+        "theme": "light"
+      },
+      {
+        "name": "trader / Leaderboard / Default / 390 / dark",
+        "width": 390,
+        "theme": "dark"
+      },
+      {
+        "name": "trader / Leaderboard / Default / 390 / light",
+        "width": 390,
+        "theme": "light"
+      },
+      {
+        "name": "trader / Leaderboard / Default / 320 / dark",
+        "width": 320,
+        "theme": "dark"
+      },
+      {
+        "name": "trader / Leaderboard / Default / 320 / light",
+        "width": 320,
+        "theme": "light"
+      }
+    ]
+  },
+  {
+    "portal": "trader",
+    "id": "new-ticket",
+    "title": "New Ticket",
+    "prototype": "#/trader/new-ticket",
+    "source": "/app/support/new",
+    "hidden": true,
+    "frames": [
+      {
+        "name": "trader / New Ticket / Default / 1440 / dark",
+        "width": 1440,
+        "theme": "dark"
+      },
+      {
+        "name": "trader / New Ticket / Default / 1440 / light",
+        "width": 1440,
+        "theme": "light"
+      },
+      {
+        "name": "trader / New Ticket / Default / 1280 / dark",
+        "width": 1280,
+        "theme": "dark"
+      },
+      {
+        "name": "trader / New Ticket / Default / 1280 / light",
+        "width": 1280,
+        "theme": "light"
+      },
+      {
+        "name": "trader / New Ticket / Default / 1024 / dark",
+        "width": 1024,
+        "theme": "dark"
+      },
+      {
+        "name": "trader / New Ticket / Default / 1024 / light",
+        "width": 1024,
+        "theme": "light"
+      },
+      {
+        "name": "trader / New Ticket / Default / 768 / dark",
+        "width": 768,
+        "theme": "dark"
+      },
+      {
+        "name": "trader / New Ticket / Default / 768 / light",
+        "width": 768,
+        "theme": "light"
+      },
+      {
+        "name": "trader / New Ticket / Default / 390 / dark",
+        "width": 390,
+        "theme": "dark"
+      },
+      {
+        "name": "trader / New Ticket / Default / 390 / light",
+        "width": 390,
+        "theme": "light"
+      },
+      {
+        "name": "trader / New Ticket / Default / 320 / dark",
+        "width": 320,
+        "theme": "dark"
+      },
+      {
+        "name": "trader / New Ticket / Default / 320 / light",
+        "width": 320,
+        "theme": "light"
+      }
+    ]
+  },
+  {
+    "portal": "trader",
+    "id": "ticket",
+    "title": "Ticket Conversation",
+    "prototype": "#/trader/ticket",
+    "source": "/app/support/:ticketId",
+    "hidden": true,
+    "frames": [
+      {
+        "name": "trader / Ticket Conversation / Default / 1440 / dark",
+        "width": 1440,
+        "theme": "dark"
+      },
+      {
+        "name": "trader / Ticket Conversation / Default / 1440 / light",
+        "width": 1440,
+        "theme": "light"
+      },
+      {
+        "name": "trader / Ticket Conversation / Default / 1280 / dark",
+        "width": 1280,
+        "theme": "dark"
+      },
+      {
+        "name": "trader / Ticket Conversation / Default / 1280 / light",
+        "width": 1280,
+        "theme": "light"
+      },
+      {
+        "name": "trader / Ticket Conversation / Default / 1024 / dark",
+        "width": 1024,
+        "theme": "dark"
+      },
+      {
+        "name": "trader / Ticket Conversation / Default / 1024 / light",
+        "width": 1024,
+        "theme": "light"
+      },
+      {
+        "name": "trader / Ticket Conversation / Default / 768 / dark",
+        "width": 768,
+        "theme": "dark"
+      },
+      {
+        "name": "trader / Ticket Conversation / Default / 768 / light",
+        "width": 768,
+        "theme": "light"
+      },
+      {
+        "name": "trader / Ticket Conversation / Default / 390 / dark",
+        "width": 390,
+        "theme": "dark"
+      },
+      {
+        "name": "trader / Ticket Conversation / Default / 390 / light",
+        "width": 390,
+        "theme": "light"
+      },
+      {
+        "name": "trader / Ticket Conversation / Default / 320 / dark",
+        "width": 320,
+        "theme": "dark"
+      },
+      {
+        "name": "trader / Ticket Conversation / Default / 320 / light",
+        "width": 320,
+        "theme": "light"
+      }
+    ]
+  },
+  {
+    "portal": "trader",
+    "id": "login",
+    "title": "Sign In",
+    "prototype": "#/trader/login",
+    "source": "/login",
+    "hidden": true,
+    "frames": [
+      {
+        "name": "trader / Sign In / Default / 1440 / dark",
+        "width": 1440,
+        "theme": "dark"
+      },
+      {
+        "name": "trader / Sign In / Default / 1440 / light",
+        "width": 1440,
+        "theme": "light"
+      },
+      {
+        "name": "trader / Sign In / Default / 1280 / dark",
+        "width": 1280,
+        "theme": "dark"
+      },
+      {
+        "name": "trader / Sign In / Default / 1280 / light",
+        "width": 1280,
+        "theme": "light"
+      },
+      {
+        "name": "trader / Sign In / Default / 1024 / dark",
+        "width": 1024,
+        "theme": "dark"
+      },
+      {
+        "name": "trader / Sign In / Default / 1024 / light",
+        "width": 1024,
+        "theme": "light"
+      },
+      {
+        "name": "trader / Sign In / Default / 768 / dark",
+        "width": 768,
+        "theme": "dark"
+      },
+      {
+        "name": "trader / Sign In / Default / 768 / light",
+        "width": 768,
+        "theme": "light"
+      },
+      {
+        "name": "trader / Sign In / Default / 390 / dark",
+        "width": 390,
+        "theme": "dark"
+      },
+      {
+        "name": "trader / Sign In / Default / 390 / light",
+        "width": 390,
+        "theme": "light"
+      },
+      {
+        "name": "trader / Sign In / Default / 320 / dark",
+        "width": 320,
+        "theme": "dark"
+      },
+      {
+        "name": "trader / Sign In / Default / 320 / light",
+        "width": 320,
+        "theme": "light"
+      }
+    ]
+  },
+  {
+    "portal": "trader",
+    "id": "register",
+    "title": "Create Account",
+    "prototype": "#/trader/register",
+    "source": "/register",
+    "hidden": true,
+    "frames": [
+      {
+        "name": "trader / Create Account / Default / 1440 / dark",
+        "width": 1440,
+        "theme": "dark"
+      },
+      {
+        "name": "trader / Create Account / Default / 1440 / light",
+        "width": 1440,
+        "theme": "light"
+      },
+      {
+        "name": "trader / Create Account / Default / 1280 / dark",
+        "width": 1280,
+        "theme": "dark"
+      },
+      {
+        "name": "trader / Create Account / Default / 1280 / light",
+        "width": 1280,
+        "theme": "light"
+      },
+      {
+        "name": "trader / Create Account / Default / 1024 / dark",
+        "width": 1024,
+        "theme": "dark"
+      },
+      {
+        "name": "trader / Create Account / Default / 1024 / light",
+        "width": 1024,
+        "theme": "light"
+      },
+      {
+        "name": "trader / Create Account / Default / 768 / dark",
+        "width": 768,
+        "theme": "dark"
+      },
+      {
+        "name": "trader / Create Account / Default / 768 / light",
+        "width": 768,
+        "theme": "light"
+      },
+      {
+        "name": "trader / Create Account / Default / 390 / dark",
+        "width": 390,
+        "theme": "dark"
+      },
+      {
+        "name": "trader / Create Account / Default / 390 / light",
+        "width": 390,
+        "theme": "light"
+      },
+      {
+        "name": "trader / Create Account / Default / 320 / dark",
+        "width": 320,
+        "theme": "dark"
+      },
+      {
+        "name": "trader / Create Account / Default / 320 / light",
+        "width": 320,
+        "theme": "light"
+      }
+    ]
+  },
+  {
+    "portal": "trader",
+    "id": "verify-email",
+    "title": "Verify Email",
+    "prototype": "#/trader/verify-email",
+    "source": "/verify-email",
+    "hidden": true,
+    "frames": [
+      {
+        "name": "trader / Verify Email / Default / 1440 / dark",
+        "width": 1440,
+        "theme": "dark"
+      },
+      {
+        "name": "trader / Verify Email / Default / 1440 / light",
+        "width": 1440,
+        "theme": "light"
+      },
+      {
+        "name": "trader / Verify Email / Default / 1280 / dark",
+        "width": 1280,
+        "theme": "dark"
+      },
+      {
+        "name": "trader / Verify Email / Default / 1280 / light",
+        "width": 1280,
+        "theme": "light"
+      },
+      {
+        "name": "trader / Verify Email / Default / 1024 / dark",
+        "width": 1024,
+        "theme": "dark"
+      },
+      {
+        "name": "trader / Verify Email / Default / 1024 / light",
+        "width": 1024,
+        "theme": "light"
+      },
+      {
+        "name": "trader / Verify Email / Default / 768 / dark",
+        "width": 768,
+        "theme": "dark"
+      },
+      {
+        "name": "trader / Verify Email / Default / 768 / light",
+        "width": 768,
+        "theme": "light"
+      },
+      {
+        "name": "trader / Verify Email / Default / 390 / dark",
+        "width": 390,
+        "theme": "dark"
+      },
+      {
+        "name": "trader / Verify Email / Default / 390 / light",
+        "width": 390,
+        "theme": "light"
+      },
+      {
+        "name": "trader / Verify Email / Default / 320 / dark",
+        "width": 320,
+        "theme": "dark"
+      },
+      {
+        "name": "trader / Verify Email / Default / 320 / light",
+        "width": 320,
+        "theme": "light"
+      }
+    ]
+  },
+  {
+    "portal": "trader",
+    "id": "forgot-password",
+    "title": "Forgot Password",
+    "prototype": "#/trader/forgot-password",
+    "source": "/forgot-password",
+    "hidden": true,
+    "frames": [
+      {
+        "name": "trader / Forgot Password / Default / 1440 / dark",
+        "width": 1440,
+        "theme": "dark"
+      },
+      {
+        "name": "trader / Forgot Password / Default / 1440 / light",
+        "width": 1440,
+        "theme": "light"
+      },
+      {
+        "name": "trader / Forgot Password / Default / 1280 / dark",
+        "width": 1280,
+        "theme": "dark"
+      },
+      {
+        "name": "trader / Forgot Password / Default / 1280 / light",
+        "width": 1280,
+        "theme": "light"
+      },
+      {
+        "name": "trader / Forgot Password / Default / 1024 / dark",
+        "width": 1024,
+        "theme": "dark"
+      },
+      {
+        "name": "trader / Forgot Password / Default / 1024 / light",
+        "width": 1024,
+        "theme": "light"
+      },
+      {
+        "name": "trader / Forgot Password / Default / 768 / dark",
+        "width": 768,
+        "theme": "dark"
+      },
+      {
+        "name": "trader / Forgot Password / Default / 768 / light",
+        "width": 768,
+        "theme": "light"
+      },
+      {
+        "name": "trader / Forgot Password / Default / 390 / dark",
+        "width": 390,
+        "theme": "dark"
+      },
+      {
+        "name": "trader / Forgot Password / Default / 390 / light",
+        "width": 390,
+        "theme": "light"
+      },
+      {
+        "name": "trader / Forgot Password / Default / 320 / dark",
+        "width": 320,
+        "theme": "dark"
+      },
+      {
+        "name": "trader / Forgot Password / Default / 320 / light",
+        "width": 320,
+        "theme": "light"
+      }
+    ]
+  },
+  {
+    "portal": "trader",
+    "id": "reset-password",
+    "title": "Reset Password",
+    "prototype": "#/trader/reset-password",
+    "source": "/reset-password",
+    "hidden": true,
+    "frames": [
+      {
+        "name": "trader / Reset Password / Default / 1440 / dark",
+        "width": 1440,
+        "theme": "dark"
+      },
+      {
+        "name": "trader / Reset Password / Default / 1440 / light",
+        "width": 1440,
+        "theme": "light"
+      },
+      {
+        "name": "trader / Reset Password / Default / 1280 / dark",
+        "width": 1280,
+        "theme": "dark"
+      },
+      {
+        "name": "trader / Reset Password / Default / 1280 / light",
+        "width": 1280,
+        "theme": "light"
+      },
+      {
+        "name": "trader / Reset Password / Default / 1024 / dark",
+        "width": 1024,
+        "theme": "dark"
+      },
+      {
+        "name": "trader / Reset Password / Default / 1024 / light",
+        "width": 1024,
+        "theme": "light"
+      },
+      {
+        "name": "trader / Reset Password / Default / 768 / dark",
+        "width": 768,
+        "theme": "dark"
+      },
+      {
+        "name": "trader / Reset Password / Default / 768 / light",
+        "width": 768,
+        "theme": "light"
+      },
+      {
+        "name": "trader / Reset Password / Default / 390 / dark",
+        "width": 390,
+        "theme": "dark"
+      },
+      {
+        "name": "trader / Reset Password / Default / 390 / light",
+        "width": 390,
+        "theme": "light"
+      },
+      {
+        "name": "trader / Reset Password / Default / 320 / dark",
+        "width": 320,
+        "theme": "dark"
+      },
+      {
+        "name": "trader / Reset Password / Default / 320 / light",
+        "width": 320,
+        "theme": "light"
+      }
+    ]
+  },
+  {
+    "portal": "trader",
+    "id": "invalid-reset",
+    "title": "Link Expired",
+    "prototype": "#/trader/invalid-reset",
+    "source": "/reset-password (invalid/expired state)",
+    "hidden": true,
+    "frames": [
+      {
+        "name": "trader / Link Expired / Default / 1440 / dark",
+        "width": 1440,
+        "theme": "dark"
+      },
+      {
+        "name": "trader / Link Expired / Default / 1440 / light",
+        "width": 1440,
+        "theme": "light"
+      },
+      {
+        "name": "trader / Link Expired / Default / 1280 / dark",
+        "width": 1280,
+        "theme": "dark"
+      },
+      {
+        "name": "trader / Link Expired / Default / 1280 / light",
+        "width": 1280,
+        "theme": "light"
+      },
+      {
+        "name": "trader / Link Expired / Default / 1024 / dark",
+        "width": 1024,
+        "theme": "dark"
+      },
+      {
+        "name": "trader / Link Expired / Default / 1024 / light",
+        "width": 1024,
+        "theme": "light"
+      },
+      {
+        "name": "trader / Link Expired / Default / 768 / dark",
+        "width": 768,
+        "theme": "dark"
+      },
+      {
+        "name": "trader / Link Expired / Default / 768 / light",
+        "width": 768,
+        "theme": "light"
+      },
+      {
+        "name": "trader / Link Expired / Default / 390 / dark",
+        "width": 390,
+        "theme": "dark"
+      },
+      {
+        "name": "trader / Link Expired / Default / 390 / light",
+        "width": 390,
+        "theme": "light"
+      },
+      {
+        "name": "trader / Link Expired / Default / 320 / dark",
+        "width": 320,
+        "theme": "dark"
+      },
+      {
+        "name": "trader / Link Expired / Default / 320 / light",
+        "width": 320,
+        "theme": "light"
+      }
+    ]
+  },
+  {
+    "portal": "trader",
+    "id": "session-expired",
+    "title": "Session Expired",
+    "prototype": "#/trader/session-expired",
+    "source": "/login (expired-session state)",
+    "hidden": true,
+    "frames": [
+      {
+        "name": "trader / Session Expired / Default / 1440 / dark",
+        "width": 1440,
+        "theme": "dark"
+      },
+      {
+        "name": "trader / Session Expired / Default / 1440 / light",
+        "width": 1440,
+        "theme": "light"
+      },
+      {
+        "name": "trader / Session Expired / Default / 1280 / dark",
+        "width": 1280,
+        "theme": "dark"
+      },
+      {
+        "name": "trader / Session Expired / Default / 1280 / light",
+        "width": 1280,
+        "theme": "light"
+      },
+      {
+        "name": "trader / Session Expired / Default / 1024 / dark",
+        "width": 1024,
+        "theme": "dark"
+      },
+      {
+        "name": "trader / Session Expired / Default / 1024 / light",
+        "width": 1024,
+        "theme": "light"
+      },
+      {
+        "name": "trader / Session Expired / Default / 768 / dark",
+        "width": 768,
+        "theme": "dark"
+      },
+      {
+        "name": "trader / Session Expired / Default / 768 / light",
+        "width": 768,
+        "theme": "light"
+      },
+      {
+        "name": "trader / Session Expired / Default / 390 / dark",
+        "width": 390,
+        "theme": "dark"
+      },
+      {
+        "name": "trader / Session Expired / Default / 390 / light",
+        "width": 390,
+        "theme": "light"
+      },
+      {
+        "name": "trader / Session Expired / Default / 320 / dark",
+        "width": 320,
+        "theme": "dark"
+      },
+      {
+        "name": "trader / Session Expired / Default / 320 / light",
+        "width": 320,
+        "theme": "light"
+      }
+    ]
+  },
+  {
+    "portal": "admin",
+    "id": "overview",
+    "title": "Operations overview",
+    "prototype": "#/admin/overview",
+    "source": "/",
+    "hidden": false,
+    "frames": [
+      {
+        "name": "admin / Operations overview / Default / 1440 / dark",
+        "width": 1440,
+        "theme": "dark"
+      },
+      {
+        "name": "admin / Operations overview / Default / 1440 / light",
+        "width": 1440,
+        "theme": "light"
+      },
+      {
+        "name": "admin / Operations overview / Default / 1280 / dark",
+        "width": 1280,
+        "theme": "dark"
+      },
+      {
+        "name": "admin / Operations overview / Default / 1280 / light",
+        "width": 1280,
+        "theme": "light"
+      },
+      {
+        "name": "admin / Operations overview / Default / 1024 / dark",
+        "width": 1024,
+        "theme": "dark"
+      },
+      {
+        "name": "admin / Operations overview / Default / 1024 / light",
+        "width": 1024,
+        "theme": "light"
+      },
+      {
+        "name": "admin / Operations overview / Default / 768 / dark",
+        "width": 768,
+        "theme": "dark"
+      },
+      {
+        "name": "admin / Operations overview / Default / 768 / light",
+        "width": 768,
+        "theme": "light"
+      },
+      {
+        "name": "admin / Operations overview / Default / 390 / dark",
+        "width": 390,
+        "theme": "dark"
+      },
+      {
+        "name": "admin / Operations overview / Default / 390 / light",
+        "width": 390,
+        "theme": "light"
+      },
+      {
+        "name": "admin / Operations overview / Default / 320 / dark",
+        "width": 320,
+        "theme": "dark"
+      },
+      {
+        "name": "admin / Operations overview / Default / 320 / light",
+        "width": 320,
+        "theme": "light"
+      }
+    ]
+  },
+  {
+    "portal": "admin",
+    "id": "traders",
+    "title": "Trader directory",
+    "prototype": "#/admin/traders",
+    "source": "/traders",
+    "hidden": false,
+    "frames": [
+      {
+        "name": "admin / Trader directory / Default / 1440 / dark",
+        "width": 1440,
+        "theme": "dark"
+      },
+      {
+        "name": "admin / Trader directory / Default / 1440 / light",
+        "width": 1440,
+        "theme": "light"
+      },
+      {
+        "name": "admin / Trader directory / Default / 1280 / dark",
+        "width": 1280,
+        "theme": "dark"
+      },
+      {
+        "name": "admin / Trader directory / Default / 1280 / light",
+        "width": 1280,
+        "theme": "light"
+      },
+      {
+        "name": "admin / Trader directory / Default / 1024 / dark",
+        "width": 1024,
+        "theme": "dark"
+      },
+      {
+        "name": "admin / Trader directory / Default / 1024 / light",
+        "width": 1024,
+        "theme": "light"
+      },
+      {
+        "name": "admin / Trader directory / Default / 768 / dark",
+        "width": 768,
+        "theme": "dark"
+      },
+      {
+        "name": "admin / Trader directory / Default / 768 / light",
+        "width": 768,
+        "theme": "light"
+      },
+      {
+        "name": "admin / Trader directory / Default / 390 / dark",
+        "width": 390,
+        "theme": "dark"
+      },
+      {
+        "name": "admin / Trader directory / Default / 390 / light",
+        "width": 390,
+        "theme": "light"
+      },
+      {
+        "name": "admin / Trader directory / Default / 320 / dark",
+        "width": 320,
+        "theme": "dark"
+      },
+      {
+        "name": "admin / Trader directory / Default / 320 / light",
+        "width": 320,
+        "theme": "light"
+      }
+    ]
+  },
+  {
+    "portal": "admin",
+    "id": "accounts",
+    "title": "Trading accounts",
+    "prototype": "#/admin/accounts",
+    "source": "/accounts",
+    "hidden": false,
+    "frames": [
+      {
+        "name": "admin / Trading accounts / Default / 1440 / dark",
+        "width": 1440,
+        "theme": "dark"
+      },
+      {
+        "name": "admin / Trading accounts / Default / 1440 / light",
+        "width": 1440,
+        "theme": "light"
+      },
+      {
+        "name": "admin / Trading accounts / Default / 1280 / dark",
+        "width": 1280,
+        "theme": "dark"
+      },
+      {
+        "name": "admin / Trading accounts / Default / 1280 / light",
+        "width": 1280,
+        "theme": "light"
+      },
+      {
+        "name": "admin / Trading accounts / Default / 1024 / dark",
+        "width": 1024,
+        "theme": "dark"
+      },
+      {
+        "name": "admin / Trading accounts / Default / 1024 / light",
+        "width": 1024,
+        "theme": "light"
+      },
+      {
+        "name": "admin / Trading accounts / Default / 768 / dark",
+        "width": 768,
+        "theme": "dark"
+      },
+      {
+        "name": "admin / Trading accounts / Default / 768 / light",
+        "width": 768,
+        "theme": "light"
+      },
+      {
+        "name": "admin / Trading accounts / Default / 390 / dark",
+        "width": 390,
+        "theme": "dark"
+      },
+      {
+        "name": "admin / Trading accounts / Default / 390 / light",
+        "width": 390,
+        "theme": "light"
+      },
+      {
+        "name": "admin / Trading accounts / Default / 320 / dark",
+        "width": 320,
+        "theme": "dark"
+      },
+      {
+        "name": "admin / Trading accounts / Default / 320 / light",
+        "width": 320,
+        "theme": "light"
+      }
+    ]
+  },
+  {
+    "portal": "admin",
+    "id": "reviews",
+    "title": "Challenge reviews",
+    "prototype": "#/admin/reviews",
+    "source": "/challenge-reviews",
+    "hidden": false,
+    "frames": [
+      {
+        "name": "admin / Challenge reviews / Default / 1440 / dark",
+        "width": 1440,
+        "theme": "dark"
+      },
+      {
+        "name": "admin / Challenge reviews / Default / 1440 / light",
+        "width": 1440,
+        "theme": "light"
+      },
+      {
+        "name": "admin / Challenge reviews / Default / 1280 / dark",
+        "width": 1280,
+        "theme": "dark"
+      },
+      {
+        "name": "admin / Challenge reviews / Default / 1280 / light",
+        "width": 1280,
+        "theme": "light"
+      },
+      {
+        "name": "admin / Challenge reviews / Default / 1024 / dark",
+        "width": 1024,
+        "theme": "dark"
+      },
+      {
+        "name": "admin / Challenge reviews / Default / 1024 / light",
+        "width": 1024,
+        "theme": "light"
+      },
+      {
+        "name": "admin / Challenge reviews / Default / 768 / dark",
+        "width": 768,
+        "theme": "dark"
+      },
+      {
+        "name": "admin / Challenge reviews / Default / 768 / light",
+        "width": 768,
+        "theme": "light"
+      },
+      {
+        "name": "admin / Challenge reviews / Default / 390 / dark",
+        "width": 390,
+        "theme": "dark"
+      },
+      {
+        "name": "admin / Challenge reviews / Default / 390 / light",
+        "width": 390,
+        "theme": "light"
+      },
+      {
+        "name": "admin / Challenge reviews / Default / 320 / dark",
+        "width": 320,
+        "theme": "dark"
+      },
+      {
+        "name": "admin / Challenge reviews / Default / 320 / light",
+        "width": 320,
+        "theme": "light"
+      }
+    ]
+  },
+  {
+    "portal": "admin",
+    "id": "kyc",
+    "title": "KYC cases",
+    "prototype": "#/admin/kyc",
+    "source": "/kyc",
+    "hidden": false,
+    "frames": [
+      {
+        "name": "admin / KYC cases / Default / 1440 / dark",
+        "width": 1440,
+        "theme": "dark"
+      },
+      {
+        "name": "admin / KYC cases / Default / 1440 / light",
+        "width": 1440,
+        "theme": "light"
+      },
+      {
+        "name": "admin / KYC cases / Default / 1280 / dark",
+        "width": 1280,
+        "theme": "dark"
+      },
+      {
+        "name": "admin / KYC cases / Default / 1280 / light",
+        "width": 1280,
+        "theme": "light"
+      },
+      {
+        "name": "admin / KYC cases / Default / 1024 / dark",
+        "width": 1024,
+        "theme": "dark"
+      },
+      {
+        "name": "admin / KYC cases / Default / 1024 / light",
+        "width": 1024,
+        "theme": "light"
+      },
+      {
+        "name": "admin / KYC cases / Default / 768 / dark",
+        "width": 768,
+        "theme": "dark"
+      },
+      {
+        "name": "admin / KYC cases / Default / 768 / light",
+        "width": 768,
+        "theme": "light"
+      },
+      {
+        "name": "admin / KYC cases / Default / 390 / dark",
+        "width": 390,
+        "theme": "dark"
+      },
+      {
+        "name": "admin / KYC cases / Default / 390 / light",
+        "width": 390,
+        "theme": "light"
+      },
+      {
+        "name": "admin / KYC cases / Default / 320 / dark",
+        "width": 320,
+        "theme": "dark"
+      },
+      {
+        "name": "admin / KYC cases / Default / 320 / light",
+        "width": 320,
+        "theme": "light"
+      }
+    ]
+  },
+  {
+    "portal": "admin",
+    "id": "funded",
+    "title": "Funded operations",
+    "prototype": "#/admin/funded",
+    "source": "/funded",
+    "hidden": false,
+    "frames": [
+      {
+        "name": "admin / Funded operations / Default / 1440 / dark",
+        "width": 1440,
+        "theme": "dark"
+      },
+      {
+        "name": "admin / Funded operations / Default / 1440 / light",
+        "width": 1440,
+        "theme": "light"
+      },
+      {
+        "name": "admin / Funded operations / Default / 1280 / dark",
+        "width": 1280,
+        "theme": "dark"
+      },
+      {
+        "name": "admin / Funded operations / Default / 1280 / light",
+        "width": 1280,
+        "theme": "light"
+      },
+      {
+        "name": "admin / Funded operations / Default / 1024 / dark",
+        "width": 1024,
+        "theme": "dark"
+      },
+      {
+        "name": "admin / Funded operations / Default / 1024 / light",
+        "width": 1024,
+        "theme": "light"
+      },
+      {
+        "name": "admin / Funded operations / Default / 768 / dark",
+        "width": 768,
+        "theme": "dark"
+      },
+      {
+        "name": "admin / Funded operations / Default / 768 / light",
+        "width": 768,
+        "theme": "light"
+      },
+      {
+        "name": "admin / Funded operations / Default / 390 / dark",
+        "width": 390,
+        "theme": "dark"
+      },
+      {
+        "name": "admin / Funded operations / Default / 390 / light",
+        "width": 390,
+        "theme": "light"
+      },
+      {
+        "name": "admin / Funded operations / Default / 320 / dark",
+        "width": 320,
+        "theme": "dark"
+      },
+      {
+        "name": "admin / Funded operations / Default / 320 / light",
+        "width": 320,
+        "theme": "light"
+      }
+    ]
+  },
+  {
+    "portal": "admin",
+    "id": "payments",
+    "title": "Payment ledger",
+    "prototype": "#/admin/payments",
+    "source": "/payment-reviews",
+    "hidden": false,
+    "frames": [
+      {
+        "name": "admin / Payment ledger / Default / 1440 / dark",
+        "width": 1440,
+        "theme": "dark"
+      },
+      {
+        "name": "admin / Payment ledger / Default / 1440 / light",
+        "width": 1440,
+        "theme": "light"
+      },
+      {
+        "name": "admin / Payment ledger / Default / 1280 / dark",
+        "width": 1280,
+        "theme": "dark"
+      },
+      {
+        "name": "admin / Payment ledger / Default / 1280 / light",
+        "width": 1280,
+        "theme": "light"
+      },
+      {
+        "name": "admin / Payment ledger / Default / 1024 / dark",
+        "width": 1024,
+        "theme": "dark"
+      },
+      {
+        "name": "admin / Payment ledger / Default / 1024 / light",
+        "width": 1024,
+        "theme": "light"
+      },
+      {
+        "name": "admin / Payment ledger / Default / 768 / dark",
+        "width": 768,
+        "theme": "dark"
+      },
+      {
+        "name": "admin / Payment ledger / Default / 768 / light",
+        "width": 768,
+        "theme": "light"
+      },
+      {
+        "name": "admin / Payment ledger / Default / 390 / dark",
+        "width": 390,
+        "theme": "dark"
+      },
+      {
+        "name": "admin / Payment ledger / Default / 390 / light",
+        "width": 390,
+        "theme": "light"
+      },
+      {
+        "name": "admin / Payment ledger / Default / 320 / dark",
+        "width": 320,
+        "theme": "dark"
+      },
+      {
+        "name": "admin / Payment ledger / Default / 320 / light",
+        "width": 320,
+        "theme": "light"
+      }
+    ]
+  },
+  {
+    "portal": "admin",
+    "id": "payouts",
+    "title": "Payout management",
+    "prototype": "#/admin/payouts",
+    "source": "/payouts",
+    "hidden": false,
+    "frames": [
+      {
+        "name": "admin / Payout management / Default / 1440 / dark",
+        "width": 1440,
+        "theme": "dark"
+      },
+      {
+        "name": "admin / Payout management / Default / 1440 / light",
+        "width": 1440,
+        "theme": "light"
+      },
+      {
+        "name": "admin / Payout management / Default / 1280 / dark",
+        "width": 1280,
+        "theme": "dark"
+      },
+      {
+        "name": "admin / Payout management / Default / 1280 / light",
+        "width": 1280,
+        "theme": "light"
+      },
+      {
+        "name": "admin / Payout management / Default / 1024 / dark",
+        "width": 1024,
+        "theme": "dark"
+      },
+      {
+        "name": "admin / Payout management / Default / 1024 / light",
+        "width": 1024,
+        "theme": "light"
+      },
+      {
+        "name": "admin / Payout management / Default / 768 / dark",
+        "width": 768,
+        "theme": "dark"
+      },
+      {
+        "name": "admin / Payout management / Default / 768 / light",
+        "width": 768,
+        "theme": "light"
+      },
+      {
+        "name": "admin / Payout management / Default / 390 / dark",
+        "width": 390,
+        "theme": "dark"
+      },
+      {
+        "name": "admin / Payout management / Default / 390 / light",
+        "width": 390,
+        "theme": "light"
+      },
+      {
+        "name": "admin / Payout management / Default / 320 / dark",
+        "width": 320,
+        "theme": "dark"
+      },
+      {
+        "name": "admin / Payout management / Default / 320 / light",
+        "width": 320,
+        "theme": "light"
+      }
+    ]
+  },
+  {
+    "portal": "admin",
+    "id": "billing",
+    "title": "Weekly & Friday ops",
+    "prototype": "#/admin/billing",
+    "source": "/billing",
+    "hidden": false,
+    "frames": [
+      {
+        "name": "admin / Weekly & Friday ops / Default / 1440 / dark",
+        "width": 1440,
+        "theme": "dark"
+      },
+      {
+        "name": "admin / Weekly & Friday ops / Default / 1440 / light",
+        "width": 1440,
+        "theme": "light"
+      },
+      {
+        "name": "admin / Weekly & Friday ops / Default / 1280 / dark",
+        "width": 1280,
+        "theme": "dark"
+      },
+      {
+        "name": "admin / Weekly & Friday ops / Default / 1280 / light",
+        "width": 1280,
+        "theme": "light"
+      },
+      {
+        "name": "admin / Weekly & Friday ops / Default / 1024 / dark",
+        "width": 1024,
+        "theme": "dark"
+      },
+      {
+        "name": "admin / Weekly & Friday ops / Default / 1024 / light",
+        "width": 1024,
+        "theme": "light"
+      },
+      {
+        "name": "admin / Weekly & Friday ops / Default / 768 / dark",
+        "width": 768,
+        "theme": "dark"
+      },
+      {
+        "name": "admin / Weekly & Friday ops / Default / 768 / light",
+        "width": 768,
+        "theme": "light"
+      },
+      {
+        "name": "admin / Weekly & Friday ops / Default / 390 / dark",
+        "width": 390,
+        "theme": "dark"
+      },
+      {
+        "name": "admin / Weekly & Friday ops / Default / 390 / light",
+        "width": 390,
+        "theme": "light"
+      },
+      {
+        "name": "admin / Weekly & Friday ops / Default / 320 / dark",
+        "width": 320,
+        "theme": "dark"
+      },
+      {
+        "name": "admin / Weekly & Friday ops / Default / 320 / light",
+        "width": 320,
+        "theme": "light"
+      }
+    ]
+  },
+  {
+    "portal": "admin",
+    "id": "inventory",
+    "title": "Inventory & sale windows",
+    "prototype": "#/admin/inventory",
+    "source": "/inventory",
+    "hidden": false,
+    "frames": [
+      {
+        "name": "admin / Inventory & sale windows / Default / 1440 / dark",
+        "width": 1440,
+        "theme": "dark"
+      },
+      {
+        "name": "admin / Inventory & sale windows / Default / 1440 / light",
+        "width": 1440,
+        "theme": "light"
+      },
+      {
+        "name": "admin / Inventory & sale windows / Default / 1280 / dark",
+        "width": 1280,
+        "theme": "dark"
+      },
+      {
+        "name": "admin / Inventory & sale windows / Default / 1280 / light",
+        "width": 1280,
+        "theme": "light"
+      },
+      {
+        "name": "admin / Inventory & sale windows / Default / 1024 / dark",
+        "width": 1024,
+        "theme": "dark"
+      },
+      {
+        "name": "admin / Inventory & sale windows / Default / 1024 / light",
+        "width": 1024,
+        "theme": "light"
+      },
+      {
+        "name": "admin / Inventory & sale windows / Default / 768 / dark",
+        "width": 768,
+        "theme": "dark"
+      },
+      {
+        "name": "admin / Inventory & sale windows / Default / 768 / light",
+        "width": 768,
+        "theme": "light"
+      },
+      {
+        "name": "admin / Inventory & sale windows / Default / 390 / dark",
+        "width": 390,
+        "theme": "dark"
+      },
+      {
+        "name": "admin / Inventory & sale windows / Default / 390 / light",
+        "width": 390,
+        "theme": "light"
+      },
+      {
+        "name": "admin / Inventory & sale windows / Default / 320 / dark",
+        "width": 320,
+        "theme": "dark"
+      },
+      {
+        "name": "admin / Inventory & sale windows / Default / 320 / light",
+        "width": 320,
+        "theme": "light"
+      }
+    ]
+  },
+  {
+    "portal": "admin",
+    "id": "coupons",
+    "title": "Coupon campaigns",
+    "prototype": "#/admin/coupons",
+    "source": "/coupons",
+    "hidden": false,
+    "frames": [
+      {
+        "name": "admin / Coupon campaigns / Default / 1440 / dark",
+        "width": 1440,
+        "theme": "dark"
+      },
+      {
+        "name": "admin / Coupon campaigns / Default / 1440 / light",
+        "width": 1440,
+        "theme": "light"
+      },
+      {
+        "name": "admin / Coupon campaigns / Default / 1280 / dark",
+        "width": 1280,
+        "theme": "dark"
+      },
+      {
+        "name": "admin / Coupon campaigns / Default / 1280 / light",
+        "width": 1280,
+        "theme": "light"
+      },
+      {
+        "name": "admin / Coupon campaigns / Default / 1024 / dark",
+        "width": 1024,
+        "theme": "dark"
+      },
+      {
+        "name": "admin / Coupon campaigns / Default / 1024 / light",
+        "width": 1024,
+        "theme": "light"
+      },
+      {
+        "name": "admin / Coupon campaigns / Default / 768 / dark",
+        "width": 768,
+        "theme": "dark"
+      },
+      {
+        "name": "admin / Coupon campaigns / Default / 768 / light",
+        "width": 768,
+        "theme": "light"
+      },
+      {
+        "name": "admin / Coupon campaigns / Default / 390 / dark",
+        "width": 390,
+        "theme": "dark"
+      },
+      {
+        "name": "admin / Coupon campaigns / Default / 390 / light",
+        "width": 390,
+        "theme": "light"
+      },
+      {
+        "name": "admin / Coupon campaigns / Default / 320 / dark",
+        "width": 320,
+        "theme": "dark"
+      },
+      {
+        "name": "admin / Coupon campaigns / Default / 320 / light",
+        "width": 320,
+        "theme": "light"
+      }
+    ]
+  },
+  {
+    "portal": "admin",
+    "id": "bundles",
+    "title": "Bundle orders",
+    "prototype": "#/admin/bundles",
+    "source": "/bundles",
+    "hidden": false,
+    "frames": [
+      {
+        "name": "admin / Bundle orders / Default / 1440 / dark",
+        "width": 1440,
+        "theme": "dark"
+      },
+      {
+        "name": "admin / Bundle orders / Default / 1440 / light",
+        "width": 1440,
+        "theme": "light"
+      },
+      {
+        "name": "admin / Bundle orders / Default / 1280 / dark",
+        "width": 1280,
+        "theme": "dark"
+      },
+      {
+        "name": "admin / Bundle orders / Default / 1280 / light",
+        "width": 1280,
+        "theme": "light"
+      },
+      {
+        "name": "admin / Bundle orders / Default / 1024 / dark",
+        "width": 1024,
+        "theme": "dark"
+      },
+      {
+        "name": "admin / Bundle orders / Default / 1024 / light",
+        "width": 1024,
+        "theme": "light"
+      },
+      {
+        "name": "admin / Bundle orders / Default / 768 / dark",
+        "width": 768,
+        "theme": "dark"
+      },
+      {
+        "name": "admin / Bundle orders / Default / 768 / light",
+        "width": 768,
+        "theme": "light"
+      },
+      {
+        "name": "admin / Bundle orders / Default / 390 / dark",
+        "width": 390,
+        "theme": "dark"
+      },
+      {
+        "name": "admin / Bundle orders / Default / 390 / light",
+        "width": 390,
+        "theme": "light"
+      },
+      {
+        "name": "admin / Bundle orders / Default / 320 / dark",
+        "width": 320,
+        "theme": "dark"
+      },
+      {
+        "name": "admin / Bundle orders / Default / 320 / light",
+        "width": 320,
+        "theme": "light"
+      }
+    ]
+  },
+  {
+    "portal": "admin",
+    "id": "analytics",
+    "title": "Business analytics",
+    "prototype": "#/admin/analytics",
+    "source": "/analytics",
+    "hidden": false,
+    "frames": [
+      {
+        "name": "admin / Business analytics / Default / 1440 / dark",
+        "width": 1440,
+        "theme": "dark"
+      },
+      {
+        "name": "admin / Business analytics / Default / 1440 / light",
+        "width": 1440,
+        "theme": "light"
+      },
+      {
+        "name": "admin / Business analytics / Default / 1280 / dark",
+        "width": 1280,
+        "theme": "dark"
+      },
+      {
+        "name": "admin / Business analytics / Default / 1280 / light",
+        "width": 1280,
+        "theme": "light"
+      },
+      {
+        "name": "admin / Business analytics / Default / 1024 / dark",
+        "width": 1024,
+        "theme": "dark"
+      },
+      {
+        "name": "admin / Business analytics / Default / 1024 / light",
+        "width": 1024,
+        "theme": "light"
+      },
+      {
+        "name": "admin / Business analytics / Default / 768 / dark",
+        "width": 768,
+        "theme": "dark"
+      },
+      {
+        "name": "admin / Business analytics / Default / 768 / light",
+        "width": 768,
+        "theme": "light"
+      },
+      {
+        "name": "admin / Business analytics / Default / 390 / dark",
+        "width": 390,
+        "theme": "dark"
+      },
+      {
+        "name": "admin / Business analytics / Default / 390 / light",
+        "width": 390,
+        "theme": "light"
+      },
+      {
+        "name": "admin / Business analytics / Default / 320 / dark",
+        "width": 320,
+        "theme": "dark"
+      },
+      {
+        "name": "admin / Business analytics / Default / 320 / light",
+        "width": 320,
+        "theme": "light"
+      }
+    ]
+  },
+  {
+    "portal": "admin",
+    "id": "tiers",
+    "title": "Weekly tier analytics",
+    "prototype": "#/admin/tiers",
+    "source": "/analytics/weekly-tiers",
+    "hidden": false,
+    "frames": [
+      {
+        "name": "admin / Weekly tier analytics / Default / 1440 / dark",
+        "width": 1440,
+        "theme": "dark"
+      },
+      {
+        "name": "admin / Weekly tier analytics / Default / 1440 / light",
+        "width": 1440,
+        "theme": "light"
+      },
+      {
+        "name": "admin / Weekly tier analytics / Default / 1280 / dark",
+        "width": 1280,
+        "theme": "dark"
+      },
+      {
+        "name": "admin / Weekly tier analytics / Default / 1280 / light",
+        "width": 1280,
+        "theme": "light"
+      },
+      {
+        "name": "admin / Weekly tier analytics / Default / 1024 / dark",
+        "width": 1024,
+        "theme": "dark"
+      },
+      {
+        "name": "admin / Weekly tier analytics / Default / 1024 / light",
+        "width": 1024,
+        "theme": "light"
+      },
+      {
+        "name": "admin / Weekly tier analytics / Default / 768 / dark",
+        "width": 768,
+        "theme": "dark"
+      },
+      {
+        "name": "admin / Weekly tier analytics / Default / 768 / light",
+        "width": 768,
+        "theme": "light"
+      },
+      {
+        "name": "admin / Weekly tier analytics / Default / 390 / dark",
+        "width": 390,
+        "theme": "dark"
+      },
+      {
+        "name": "admin / Weekly tier analytics / Default / 390 / light",
+        "width": 390,
+        "theme": "light"
+      },
+      {
+        "name": "admin / Weekly tier analytics / Default / 320 / dark",
+        "width": 320,
+        "theme": "dark"
+      },
+      {
+        "name": "admin / Weekly tier analytics / Default / 320 / light",
+        "width": 320,
+        "theme": "light"
+      }
+    ]
+  },
+  {
+    "portal": "admin",
+    "id": "health",
+    "title": "System health",
+    "prototype": "#/admin/health",
+    "source": "/system-health",
+    "hidden": false,
+    "frames": [
+      {
+        "name": "admin / System health / Default / 1440 / dark",
+        "width": 1440,
+        "theme": "dark"
+      },
+      {
+        "name": "admin / System health / Default / 1440 / light",
+        "width": 1440,
+        "theme": "light"
+      },
+      {
+        "name": "admin / System health / Default / 1280 / dark",
+        "width": 1280,
+        "theme": "dark"
+      },
+      {
+        "name": "admin / System health / Default / 1280 / light",
+        "width": 1280,
+        "theme": "light"
+      },
+      {
+        "name": "admin / System health / Default / 1024 / dark",
+        "width": 1024,
+        "theme": "dark"
+      },
+      {
+        "name": "admin / System health / Default / 1024 / light",
+        "width": 1024,
+        "theme": "light"
+      },
+      {
+        "name": "admin / System health / Default / 768 / dark",
+        "width": 768,
+        "theme": "dark"
+      },
+      {
+        "name": "admin / System health / Default / 768 / light",
+        "width": 768,
+        "theme": "light"
+      },
+      {
+        "name": "admin / System health / Default / 390 / dark",
+        "width": 390,
+        "theme": "dark"
+      },
+      {
+        "name": "admin / System health / Default / 390 / light",
+        "width": 390,
+        "theme": "light"
+      },
+      {
+        "name": "admin / System health / Default / 320 / dark",
+        "width": 320,
+        "theme": "dark"
+      },
+      {
+        "name": "admin / System health / Default / 320 / light",
+        "width": 320,
+        "theme": "light"
+      }
+    ]
+  },
+  {
+    "portal": "admin",
+    "id": "news",
+    "title": "News calendar",
+    "prototype": "#/admin/news",
+    "source": "/news-calendar",
+    "hidden": false,
+    "frames": [
+      {
+        "name": "admin / News calendar / Default / 1440 / dark",
+        "width": 1440,
+        "theme": "dark"
+      },
+      {
+        "name": "admin / News calendar / Default / 1440 / light",
+        "width": 1440,
+        "theme": "light"
+      },
+      {
+        "name": "admin / News calendar / Default / 1280 / dark",
+        "width": 1280,
+        "theme": "dark"
+      },
+      {
+        "name": "admin / News calendar / Default / 1280 / light",
+        "width": 1280,
+        "theme": "light"
+      },
+      {
+        "name": "admin / News calendar / Default / 1024 / dark",
+        "width": 1024,
+        "theme": "dark"
+      },
+      {
+        "name": "admin / News calendar / Default / 1024 / light",
+        "width": 1024,
+        "theme": "light"
+      },
+      {
+        "name": "admin / News calendar / Default / 768 / dark",
+        "width": 768,
+        "theme": "dark"
+      },
+      {
+        "name": "admin / News calendar / Default / 768 / light",
+        "width": 768,
+        "theme": "light"
+      },
+      {
+        "name": "admin / News calendar / Default / 390 / dark",
+        "width": 390,
+        "theme": "dark"
+      },
+      {
+        "name": "admin / News calendar / Default / 390 / light",
+        "width": 390,
+        "theme": "light"
+      },
+      {
+        "name": "admin / News calendar / Default / 320 / dark",
+        "width": 320,
+        "theme": "dark"
+      },
+      {
+        "name": "admin / News calendar / Default / 320 / light",
+        "width": 320,
+        "theme": "light"
+      }
+    ]
+  },
+  {
+    "portal": "admin",
+    "id": "competitions",
+    "title": "Competitions",
+    "prototype": "#/admin/competitions",
+    "source": "/competitions",
+    "hidden": false,
+    "frames": [
+      {
+        "name": "admin / Competitions / Default / 1440 / dark",
+        "width": 1440,
+        "theme": "dark"
+      },
+      {
+        "name": "admin / Competitions / Default / 1440 / light",
+        "width": 1440,
+        "theme": "light"
+      },
+      {
+        "name": "admin / Competitions / Default / 1280 / dark",
+        "width": 1280,
+        "theme": "dark"
+      },
+      {
+        "name": "admin / Competitions / Default / 1280 / light",
+        "width": 1280,
+        "theme": "light"
+      },
+      {
+        "name": "admin / Competitions / Default / 1024 / dark",
+        "width": 1024,
+        "theme": "dark"
+      },
+      {
+        "name": "admin / Competitions / Default / 1024 / light",
+        "width": 1024,
+        "theme": "light"
+      },
+      {
+        "name": "admin / Competitions / Default / 768 / dark",
+        "width": 768,
+        "theme": "dark"
+      },
+      {
+        "name": "admin / Competitions / Default / 768 / light",
+        "width": 768,
+        "theme": "light"
+      },
+      {
+        "name": "admin / Competitions / Default / 390 / dark",
+        "width": 390,
+        "theme": "dark"
+      },
+      {
+        "name": "admin / Competitions / Default / 390 / light",
+        "width": 390,
+        "theme": "light"
+      },
+      {
+        "name": "admin / Competitions / Default / 320 / dark",
+        "width": 320,
+        "theme": "dark"
+      },
+      {
+        "name": "admin / Competitions / Default / 320 / light",
+        "width": 320,
+        "theme": "light"
+      }
+    ]
+  },
+  {
+    "portal": "admin",
+    "id": "admins",
+    "title": "Admin identities",
+    "prototype": "#/admin/admins",
+    "source": "/admin-users",
+    "hidden": false,
+    "frames": [
+      {
+        "name": "admin / Admin identities / Default / 1440 / dark",
+        "width": 1440,
+        "theme": "dark"
+      },
+      {
+        "name": "admin / Admin identities / Default / 1440 / light",
+        "width": 1440,
+        "theme": "light"
+      },
+      {
+        "name": "admin / Admin identities / Default / 1280 / dark",
+        "width": 1280,
+        "theme": "dark"
+      },
+      {
+        "name": "admin / Admin identities / Default / 1280 / light",
+        "width": 1280,
+        "theme": "light"
+      },
+      {
+        "name": "admin / Admin identities / Default / 1024 / dark",
+        "width": 1024,
+        "theme": "dark"
+      },
+      {
+        "name": "admin / Admin identities / Default / 1024 / light",
+        "width": 1024,
+        "theme": "light"
+      },
+      {
+        "name": "admin / Admin identities / Default / 768 / dark",
+        "width": 768,
+        "theme": "dark"
+      },
+      {
+        "name": "admin / Admin identities / Default / 768 / light",
+        "width": 768,
+        "theme": "light"
+      },
+      {
+        "name": "admin / Admin identities / Default / 390 / dark",
+        "width": 390,
+        "theme": "dark"
+      },
+      {
+        "name": "admin / Admin identities / Default / 390 / light",
+        "width": 390,
+        "theme": "light"
+      },
+      {
+        "name": "admin / Admin identities / Default / 320 / dark",
+        "width": 320,
+        "theme": "dark"
+      },
+      {
+        "name": "admin / Admin identities / Default / 320 / light",
+        "width": 320,
+        "theme": "light"
+      }
+    ]
+  },
+  {
+    "portal": "admin",
+    "id": "governance",
+    "title": "Access & approvals",
+    "prototype": "#/admin/governance",
+    "source": "/governance",
+    "hidden": false,
+    "frames": [
+      {
+        "name": "admin / Access & approvals / Default / 1440 / dark",
+        "width": 1440,
+        "theme": "dark"
+      },
+      {
+        "name": "admin / Access & approvals / Default / 1440 / light",
+        "width": 1440,
+        "theme": "light"
+      },
+      {
+        "name": "admin / Access & approvals / Default / 1280 / dark",
+        "width": 1280,
+        "theme": "dark"
+      },
+      {
+        "name": "admin / Access & approvals / Default / 1280 / light",
+        "width": 1280,
+        "theme": "light"
+      },
+      {
+        "name": "admin / Access & approvals / Default / 1024 / dark",
+        "width": 1024,
+        "theme": "dark"
+      },
+      {
+        "name": "admin / Access & approvals / Default / 1024 / light",
+        "width": 1024,
+        "theme": "light"
+      },
+      {
+        "name": "admin / Access & approvals / Default / 768 / dark",
+        "width": 768,
+        "theme": "dark"
+      },
+      {
+        "name": "admin / Access & approvals / Default / 768 / light",
+        "width": 768,
+        "theme": "light"
+      },
+      {
+        "name": "admin / Access & approvals / Default / 390 / dark",
+        "width": 390,
+        "theme": "dark"
+      },
+      {
+        "name": "admin / Access & approvals / Default / 390 / light",
+        "width": 390,
+        "theme": "light"
+      },
+      {
+        "name": "admin / Access & approvals / Default / 320 / dark",
+        "width": 320,
+        "theme": "dark"
+      },
+      {
+        "name": "admin / Access & approvals / Default / 320 / light",
+        "width": 320,
+        "theme": "light"
+      }
+    ]
+  },
+  {
+    "portal": "admin",
+    "id": "audit",
+    "title": "Audit trail",
+    "prototype": "#/admin/audit",
+    "source": "/audit",
+    "hidden": false,
+    "frames": [
+      {
+        "name": "admin / Audit trail / Default / 1440 / dark",
+        "width": 1440,
+        "theme": "dark"
+      },
+      {
+        "name": "admin / Audit trail / Default / 1440 / light",
+        "width": 1440,
+        "theme": "light"
+      },
+      {
+        "name": "admin / Audit trail / Default / 1280 / dark",
+        "width": 1280,
+        "theme": "dark"
+      },
+      {
+        "name": "admin / Audit trail / Default / 1280 / light",
+        "width": 1280,
+        "theme": "light"
+      },
+      {
+        "name": "admin / Audit trail / Default / 1024 / dark",
+        "width": 1024,
+        "theme": "dark"
+      },
+      {
+        "name": "admin / Audit trail / Default / 1024 / light",
+        "width": 1024,
+        "theme": "light"
+      },
+      {
+        "name": "admin / Audit trail / Default / 768 / dark",
+        "width": 768,
+        "theme": "dark"
+      },
+      {
+        "name": "admin / Audit trail / Default / 768 / light",
+        "width": 768,
+        "theme": "light"
+      },
+      {
+        "name": "admin / Audit trail / Default / 390 / dark",
+        "width": 390,
+        "theme": "dark"
+      },
+      {
+        "name": "admin / Audit trail / Default / 390 / light",
+        "width": 390,
+        "theme": "light"
+      },
+      {
+        "name": "admin / Audit trail / Default / 320 / dark",
+        "width": 320,
+        "theme": "dark"
+      },
+      {
+        "name": "admin / Audit trail / Default / 320 / light",
+        "width": 320,
+        "theme": "light"
+      }
+    ]
+  },
+  {
+    "portal": "admin",
+    "id": "break-glass",
+    "title": "Break-glass operations",
+    "prototype": "#/admin/break-glass",
+    "source": "/operations/break-glass",
+    "hidden": false,
+    "frames": [
+      {
+        "name": "admin / Break-glass operations / Default / 1440 / dark",
+        "width": 1440,
+        "theme": "dark"
+      },
+      {
+        "name": "admin / Break-glass operations / Default / 1440 / light",
+        "width": 1440,
+        "theme": "light"
+      },
+      {
+        "name": "admin / Break-glass operations / Default / 1280 / dark",
+        "width": 1280,
+        "theme": "dark"
+      },
+      {
+        "name": "admin / Break-glass operations / Default / 1280 / light",
+        "width": 1280,
+        "theme": "light"
+      },
+      {
+        "name": "admin / Break-glass operations / Default / 1024 / dark",
+        "width": 1024,
+        "theme": "dark"
+      },
+      {
+        "name": "admin / Break-glass operations / Default / 1024 / light",
+        "width": 1024,
+        "theme": "light"
+      },
+      {
+        "name": "admin / Break-glass operations / Default / 768 / dark",
+        "width": 768,
+        "theme": "dark"
+      },
+      {
+        "name": "admin / Break-glass operations / Default / 768 / light",
+        "width": 768,
+        "theme": "light"
+      },
+      {
+        "name": "admin / Break-glass operations / Default / 390 / dark",
+        "width": 390,
+        "theme": "dark"
+      },
+      {
+        "name": "admin / Break-glass operations / Default / 390 / light",
+        "width": 390,
+        "theme": "light"
+      },
+      {
+        "name": "admin / Break-glass operations / Default / 320 / dark",
+        "width": 320,
+        "theme": "dark"
+      },
+      {
+        "name": "admin / Break-glass operations / Default / 320 / light",
+        "width": 320,
+        "theme": "light"
+      }
+    ]
+  },
+  {
+    "portal": "admin",
+    "id": "balance",
+    "title": "Balance adjustment",
+    "prototype": "#/admin/balance",
+    "source": "/operations/break-glass/balance",
+    "hidden": false,
+    "frames": [
+      {
+        "name": "admin / Balance adjustment / Default / 1440 / dark",
+        "width": 1440,
+        "theme": "dark"
+      },
+      {
+        "name": "admin / Balance adjustment / Default / 1440 / light",
+        "width": 1440,
+        "theme": "light"
+      },
+      {
+        "name": "admin / Balance adjustment / Default / 1280 / dark",
+        "width": 1280,
+        "theme": "dark"
+      },
+      {
+        "name": "admin / Balance adjustment / Default / 1280 / light",
+        "width": 1280,
+        "theme": "light"
+      },
+      {
+        "name": "admin / Balance adjustment / Default / 1024 / dark",
+        "width": 1024,
+        "theme": "dark"
+      },
+      {
+        "name": "admin / Balance adjustment / Default / 1024 / light",
+        "width": 1024,
+        "theme": "light"
+      },
+      {
+        "name": "admin / Balance adjustment / Default / 768 / dark",
+        "width": 768,
+        "theme": "dark"
+      },
+      {
+        "name": "admin / Balance adjustment / Default / 768 / light",
+        "width": 768,
+        "theme": "light"
+      },
+      {
+        "name": "admin / Balance adjustment / Default / 390 / dark",
+        "width": 390,
+        "theme": "dark"
+      },
+      {
+        "name": "admin / Balance adjustment / Default / 390 / light",
+        "width": 390,
+        "theme": "light"
+      },
+      {
+        "name": "admin / Balance adjustment / Default / 320 / dark",
+        "width": 320,
+        "theme": "dark"
+      },
+      {
+        "name": "admin / Balance adjustment / Default / 320 / light",
+        "width": 320,
+        "theme": "light"
+      }
+    ]
+  },
+  {
+    "portal": "admin",
+    "id": "security",
+    "title": "Security & sessions",
+    "prototype": "#/admin/security",
+    "source": "/security",
+    "hidden": false,
+    "frames": [
+      {
+        "name": "admin / Security & sessions / Default / 1440 / dark",
+        "width": 1440,
+        "theme": "dark"
+      },
+      {
+        "name": "admin / Security & sessions / Default / 1440 / light",
+        "width": 1440,
+        "theme": "light"
+      },
+      {
+        "name": "admin / Security & sessions / Default / 1280 / dark",
+        "width": 1280,
+        "theme": "dark"
+      },
+      {
+        "name": "admin / Security & sessions / Default / 1280 / light",
+        "width": 1280,
+        "theme": "light"
+      },
+      {
+        "name": "admin / Security & sessions / Default / 1024 / dark",
+        "width": 1024,
+        "theme": "dark"
+      },
+      {
+        "name": "admin / Security & sessions / Default / 1024 / light",
+        "width": 1024,
+        "theme": "light"
+      },
+      {
+        "name": "admin / Security & sessions / Default / 768 / dark",
+        "width": 768,
+        "theme": "dark"
+      },
+      {
+        "name": "admin / Security & sessions / Default / 768 / light",
+        "width": 768,
+        "theme": "light"
+      },
+      {
+        "name": "admin / Security & sessions / Default / 390 / dark",
+        "width": 390,
+        "theme": "dark"
+      },
+      {
+        "name": "admin / Security & sessions / Default / 390 / light",
+        "width": 390,
+        "theme": "light"
+      },
+      {
+        "name": "admin / Security & sessions / Default / 320 / dark",
+        "width": 320,
+        "theme": "dark"
+      },
+      {
+        "name": "admin / Security & sessions / Default / 320 / light",
+        "width": 320,
+        "theme": "light"
+      }
+    ]
+  },
+  {
+    "portal": "admin",
+    "id": "trader",
+    "title": "Trader profile",
+    "prototype": "#/admin/trader",
+    "source": "/traders/:id",
+    "hidden": true,
+    "frames": [
+      {
+        "name": "admin / Trader profile / Default / 1440 / dark",
+        "width": 1440,
+        "theme": "dark"
+      },
+      {
+        "name": "admin / Trader profile / Default / 1440 / light",
+        "width": 1440,
+        "theme": "light"
+      },
+      {
+        "name": "admin / Trader profile / Default / 1280 / dark",
+        "width": 1280,
+        "theme": "dark"
+      },
+      {
+        "name": "admin / Trader profile / Default / 1280 / light",
+        "width": 1280,
+        "theme": "light"
+      },
+      {
+        "name": "admin / Trader profile / Default / 1024 / dark",
+        "width": 1024,
+        "theme": "dark"
+      },
+      {
+        "name": "admin / Trader profile / Default / 1024 / light",
+        "width": 1024,
+        "theme": "light"
+      },
+      {
+        "name": "admin / Trader profile / Default / 768 / dark",
+        "width": 768,
+        "theme": "dark"
+      },
+      {
+        "name": "admin / Trader profile / Default / 768 / light",
+        "width": 768,
+        "theme": "light"
+      },
+      {
+        "name": "admin / Trader profile / Default / 390 / dark",
+        "width": 390,
+        "theme": "dark"
+      },
+      {
+        "name": "admin / Trader profile / Default / 390 / light",
+        "width": 390,
+        "theme": "light"
+      },
+      {
+        "name": "admin / Trader profile / Default / 320 / dark",
+        "width": 320,
+        "theme": "dark"
+      },
+      {
+        "name": "admin / Trader profile / Default / 320 / light",
+        "width": 320,
+        "theme": "light"
+      }
+    ]
+  },
+  {
+    "portal": "admin",
+    "id": "account",
+    "title": "Account detail",
+    "prototype": "#/admin/account",
+    "source": "/accounts/:id",
+    "hidden": true,
+    "frames": [
+      {
+        "name": "admin / Account detail / Default / 1440 / dark",
+        "width": 1440,
+        "theme": "dark"
+      },
+      {
+        "name": "admin / Account detail / Default / 1440 / light",
+        "width": 1440,
+        "theme": "light"
+      },
+      {
+        "name": "admin / Account detail / Default / 1280 / dark",
+        "width": 1280,
+        "theme": "dark"
+      },
+      {
+        "name": "admin / Account detail / Default / 1280 / light",
+        "width": 1280,
+        "theme": "light"
+      },
+      {
+        "name": "admin / Account detail / Default / 1024 / dark",
+        "width": 1024,
+        "theme": "dark"
+      },
+      {
+        "name": "admin / Account detail / Default / 1024 / light",
+        "width": 1024,
+        "theme": "light"
+      },
+      {
+        "name": "admin / Account detail / Default / 768 / dark",
+        "width": 768,
+        "theme": "dark"
+      },
+      {
+        "name": "admin / Account detail / Default / 768 / light",
+        "width": 768,
+        "theme": "light"
+      },
+      {
+        "name": "admin / Account detail / Default / 390 / dark",
+        "width": 390,
+        "theme": "dark"
+      },
+      {
+        "name": "admin / Account detail / Default / 390 / light",
+        "width": 390,
+        "theme": "light"
+      },
+      {
+        "name": "admin / Account detail / Default / 320 / dark",
+        "width": 320,
+        "theme": "dark"
+      },
+      {
+        "name": "admin / Account detail / Default / 320 / light",
+        "width": 320,
+        "theme": "light"
+      }
+    ]
+  },
+  {
+    "portal": "admin",
+    "id": "payment",
+    "title": "Payment investigation",
+    "prototype": "#/admin/payment",
+    "source": "/payment-reviews/:paymentId",
+    "hidden": true,
+    "frames": [
+      {
+        "name": "admin / Payment investigation / Default / 1440 / dark",
+        "width": 1440,
+        "theme": "dark"
+      },
+      {
+        "name": "admin / Payment investigation / Default / 1440 / light",
+        "width": 1440,
+        "theme": "light"
+      },
+      {
+        "name": "admin / Payment investigation / Default / 1280 / dark",
+        "width": 1280,
+        "theme": "dark"
+      },
+      {
+        "name": "admin / Payment investigation / Default / 1280 / light",
+        "width": 1280,
+        "theme": "light"
+      },
+      {
+        "name": "admin / Payment investigation / Default / 1024 / dark",
+        "width": 1024,
+        "theme": "dark"
+      },
+      {
+        "name": "admin / Payment investigation / Default / 1024 / light",
+        "width": 1024,
+        "theme": "light"
+      },
+      {
+        "name": "admin / Payment investigation / Default / 768 / dark",
+        "width": 768,
+        "theme": "dark"
+      },
+      {
+        "name": "admin / Payment investigation / Default / 768 / light",
+        "width": 768,
+        "theme": "light"
+      },
+      {
+        "name": "admin / Payment investigation / Default / 390 / dark",
+        "width": 390,
+        "theme": "dark"
+      },
+      {
+        "name": "admin / Payment investigation / Default / 390 / light",
+        "width": 390,
+        "theme": "light"
+      },
+      {
+        "name": "admin / Payment investigation / Default / 320 / dark",
+        "width": 320,
+        "theme": "dark"
+      },
+      {
+        "name": "admin / Payment investigation / Default / 320 / light",
+        "width": 320,
+        "theme": "light"
+      }
+    ]
+  },
+  {
+    "portal": "admin",
+    "id": "review",
+    "title": "Challenge review",
+    "prototype": "#/admin/review",
+    "source": "/challenge-reviews/:attemptId",
+    "hidden": true,
+    "frames": [
+      {
+        "name": "admin / Challenge review / Default / 1440 / dark",
+        "width": 1440,
+        "theme": "dark"
+      },
+      {
+        "name": "admin / Challenge review / Default / 1440 / light",
+        "width": 1440,
+        "theme": "light"
+      },
+      {
+        "name": "admin / Challenge review / Default / 1280 / dark",
+        "width": 1280,
+        "theme": "dark"
+      },
+      {
+        "name": "admin / Challenge review / Default / 1280 / light",
+        "width": 1280,
+        "theme": "light"
+      },
+      {
+        "name": "admin / Challenge review / Default / 1024 / dark",
+        "width": 1024,
+        "theme": "dark"
+      },
+      {
+        "name": "admin / Challenge review / Default / 1024 / light",
+        "width": 1024,
+        "theme": "light"
+      },
+      {
+        "name": "admin / Challenge review / Default / 768 / dark",
+        "width": 768,
+        "theme": "dark"
+      },
+      {
+        "name": "admin / Challenge review / Default / 768 / light",
+        "width": 768,
+        "theme": "light"
+      },
+      {
+        "name": "admin / Challenge review / Default / 390 / dark",
+        "width": 390,
+        "theme": "dark"
+      },
+      {
+        "name": "admin / Challenge review / Default / 390 / light",
+        "width": 390,
+        "theme": "light"
+      },
+      {
+        "name": "admin / Challenge review / Default / 320 / dark",
+        "width": 320,
+        "theme": "dark"
+      },
+      {
+        "name": "admin / Challenge review / Default / 320 / light",
+        "width": 320,
+        "theme": "light"
+      }
+    ]
+  },
+  {
+    "portal": "admin",
+    "id": "kyc-case",
+    "title": "KYC review",
+    "prototype": "#/admin/kyc-case",
+    "source": "/kyc/:caseId",
+    "hidden": true,
+    "frames": [
+      {
+        "name": "admin / KYC review / Default / 1440 / dark",
+        "width": 1440,
+        "theme": "dark"
+      },
+      {
+        "name": "admin / KYC review / Default / 1440 / light",
+        "width": 1440,
+        "theme": "light"
+      },
+      {
+        "name": "admin / KYC review / Default / 1280 / dark",
+        "width": 1280,
+        "theme": "dark"
+      },
+      {
+        "name": "admin / KYC review / Default / 1280 / light",
+        "width": 1280,
+        "theme": "light"
+      },
+      {
+        "name": "admin / KYC review / Default / 1024 / dark",
+        "width": 1024,
+        "theme": "dark"
+      },
+      {
+        "name": "admin / KYC review / Default / 1024 / light",
+        "width": 1024,
+        "theme": "light"
+      },
+      {
+        "name": "admin / KYC review / Default / 768 / dark",
+        "width": 768,
+        "theme": "dark"
+      },
+      {
+        "name": "admin / KYC review / Default / 768 / light",
+        "width": 768,
+        "theme": "light"
+      },
+      {
+        "name": "admin / KYC review / Default / 390 / dark",
+        "width": 390,
+        "theme": "dark"
+      },
+      {
+        "name": "admin / KYC review / Default / 390 / light",
+        "width": 390,
+        "theme": "light"
+      },
+      {
+        "name": "admin / KYC review / Default / 320 / dark",
+        "width": 320,
+        "theme": "dark"
+      },
+      {
+        "name": "admin / KYC review / Default / 320 / light",
+        "width": 320,
+        "theme": "light"
+      }
+    ]
+  },
+  {
+    "portal": "admin",
+    "id": "bundle",
+    "title": "Bundle detail",
+    "prototype": "#/admin/bundle",
+    "source": "Design detail overlay for /bundles — no separate source route",
+    "hidden": true,
+    "frames": [
+      {
+        "name": "admin / Bundle detail / Default / 1440 / dark",
+        "width": 1440,
+        "theme": "dark"
+      },
+      {
+        "name": "admin / Bundle detail / Default / 1440 / light",
+        "width": 1440,
+        "theme": "light"
+      },
+      {
+        "name": "admin / Bundle detail / Default / 1280 / dark",
+        "width": 1280,
+        "theme": "dark"
+      },
+      {
+        "name": "admin / Bundle detail / Default / 1280 / light",
+        "width": 1280,
+        "theme": "light"
+      },
+      {
+        "name": "admin / Bundle detail / Default / 1024 / dark",
+        "width": 1024,
+        "theme": "dark"
+      },
+      {
+        "name": "admin / Bundle detail / Default / 1024 / light",
+        "width": 1024,
+        "theme": "light"
+      },
+      {
+        "name": "admin / Bundle detail / Default / 768 / dark",
+        "width": 768,
+        "theme": "dark"
+      },
+      {
+        "name": "admin / Bundle detail / Default / 768 / light",
+        "width": 768,
+        "theme": "light"
+      },
+      {
+        "name": "admin / Bundle detail / Default / 390 / dark",
+        "width": 390,
+        "theme": "dark"
+      },
+      {
+        "name": "admin / Bundle detail / Default / 390 / light",
+        "width": 390,
+        "theme": "light"
+      },
+      {
+        "name": "admin / Bundle detail / Default / 320 / dark",
+        "width": 320,
+        "theme": "dark"
+      },
+      {
+        "name": "admin / Bundle detail / Default / 320 / light",
+        "width": 320,
+        "theme": "light"
+      }
+    ]
+  },
+  {
+    "portal": "admin",
+    "id": "metric",
+    "title": "Metric evidence",
+    "prototype": "#/admin/metric",
+    "source": "/analytics/metrics/:metricId",
+    "hidden": true,
+    "frames": [
+      {
+        "name": "admin / Metric evidence / Default / 1440 / dark",
+        "width": 1440,
+        "theme": "dark"
+      },
+      {
+        "name": "admin / Metric evidence / Default / 1440 / light",
+        "width": 1440,
+        "theme": "light"
+      },
+      {
+        "name": "admin / Metric evidence / Default / 1280 / dark",
+        "width": 1280,
+        "theme": "dark"
+      },
+      {
+        "name": "admin / Metric evidence / Default / 1280 / light",
+        "width": 1280,
+        "theme": "light"
+      },
+      {
+        "name": "admin / Metric evidence / Default / 1024 / dark",
+        "width": 1024,
+        "theme": "dark"
+      },
+      {
+        "name": "admin / Metric evidence / Default / 1024 / light",
+        "width": 1024,
+        "theme": "light"
+      },
+      {
+        "name": "admin / Metric evidence / Default / 768 / dark",
+        "width": 768,
+        "theme": "dark"
+      },
+      {
+        "name": "admin / Metric evidence / Default / 768 / light",
+        "width": 768,
+        "theme": "light"
+      },
+      {
+        "name": "admin / Metric evidence / Default / 390 / dark",
+        "width": 390,
+        "theme": "dark"
+      },
+      {
+        "name": "admin / Metric evidence / Default / 390 / light",
+        "width": 390,
+        "theme": "light"
+      },
+      {
+        "name": "admin / Metric evidence / Default / 320 / dark",
+        "width": 320,
+        "theme": "dark"
+      },
+      {
+        "name": "admin / Metric evidence / Default / 320 / light",
+        "width": 320,
+        "theme": "light"
+      }
+    ]
+  },
+  {
+    "portal": "admin",
+    "id": "competition",
+    "title": "Competition operations",
+    "prototype": "#/admin/competition",
+    "source": "/competitions/:competitionId",
+    "hidden": true,
+    "frames": [
+      {
+        "name": "admin / Competition operations / Default / 1440 / dark",
+        "width": 1440,
+        "theme": "dark"
+      },
+      {
+        "name": "admin / Competition operations / Default / 1440 / light",
+        "width": 1440,
+        "theme": "light"
+      },
+      {
+        "name": "admin / Competition operations / Default / 1280 / dark",
+        "width": 1280,
+        "theme": "dark"
+      },
+      {
+        "name": "admin / Competition operations / Default / 1280 / light",
+        "width": 1280,
+        "theme": "light"
+      },
+      {
+        "name": "admin / Competition operations / Default / 1024 / dark",
+        "width": 1024,
+        "theme": "dark"
+      },
+      {
+        "name": "admin / Competition operations / Default / 1024 / light",
+        "width": 1024,
+        "theme": "light"
+      },
+      {
+        "name": "admin / Competition operations / Default / 768 / dark",
+        "width": 768,
+        "theme": "dark"
+      },
+      {
+        "name": "admin / Competition operations / Default / 768 / light",
+        "width": 768,
+        "theme": "light"
+      },
+      {
+        "name": "admin / Competition operations / Default / 390 / dark",
+        "width": 390,
+        "theme": "dark"
+      },
+      {
+        "name": "admin / Competition operations / Default / 390 / light",
+        "width": 390,
+        "theme": "light"
+      },
+      {
+        "name": "admin / Competition operations / Default / 320 / dark",
+        "width": 320,
+        "theme": "dark"
+      },
+      {
+        "name": "admin / Competition operations / Default / 320 / light",
+        "width": 320,
+        "theme": "light"
+      }
+    ]
+  },
+  {
+    "portal": "admin",
+    "id": "login",
+    "title": "Admin sign in",
+    "prototype": "#/admin/login",
+    "source": "/login",
+    "hidden": true,
+    "frames": [
+      {
+        "name": "admin / Admin sign in / Default / 1440 / dark",
+        "width": 1440,
+        "theme": "dark"
+      },
+      {
+        "name": "admin / Admin sign in / Default / 1440 / light",
+        "width": 1440,
+        "theme": "light"
+      },
+      {
+        "name": "admin / Admin sign in / Default / 1280 / dark",
+        "width": 1280,
+        "theme": "dark"
+      },
+      {
+        "name": "admin / Admin sign in / Default / 1280 / light",
+        "width": 1280,
+        "theme": "light"
+      },
+      {
+        "name": "admin / Admin sign in / Default / 1024 / dark",
+        "width": 1024,
+        "theme": "dark"
+      },
+      {
+        "name": "admin / Admin sign in / Default / 1024 / light",
+        "width": 1024,
+        "theme": "light"
+      },
+      {
+        "name": "admin / Admin sign in / Default / 768 / dark",
+        "width": 768,
+        "theme": "dark"
+      },
+      {
+        "name": "admin / Admin sign in / Default / 768 / light",
+        "width": 768,
+        "theme": "light"
+      },
+      {
+        "name": "admin / Admin sign in / Default / 390 / dark",
+        "width": 390,
+        "theme": "dark"
+      },
+      {
+        "name": "admin / Admin sign in / Default / 390 / light",
+        "width": 390,
+        "theme": "light"
+      },
+      {
+        "name": "admin / Admin sign in / Default / 320 / dark",
+        "width": 320,
+        "theme": "dark"
+      },
+      {
+        "name": "admin / Admin sign in / Default / 320 / light",
+        "width": 320,
+        "theme": "light"
+      }
+    ]
+  },
+  {
+    "portal": "admin",
+    "id": "invitation",
+    "title": "Accept invitation",
+    "prototype": "#/admin/invitation",
+    "source": "/invitation",
+    "hidden": true,
+    "frames": [
+      {
+        "name": "admin / Accept invitation / Default / 1440 / dark",
+        "width": 1440,
+        "theme": "dark"
+      },
+      {
+        "name": "admin / Accept invitation / Default / 1440 / light",
+        "width": 1440,
+        "theme": "light"
+      },
+      {
+        "name": "admin / Accept invitation / Default / 1280 / dark",
+        "width": 1280,
+        "theme": "dark"
+      },
+      {
+        "name": "admin / Accept invitation / Default / 1280 / light",
+        "width": 1280,
+        "theme": "light"
+      },
+      {
+        "name": "admin / Accept invitation / Default / 1024 / dark",
+        "width": 1024,
+        "theme": "dark"
+      },
+      {
+        "name": "admin / Accept invitation / Default / 1024 / light",
+        "width": 1024,
+        "theme": "light"
+      },
+      {
+        "name": "admin / Accept invitation / Default / 768 / dark",
+        "width": 768,
+        "theme": "dark"
+      },
+      {
+        "name": "admin / Accept invitation / Default / 768 / light",
+        "width": 768,
+        "theme": "light"
+      },
+      {
+        "name": "admin / Accept invitation / Default / 390 / dark",
+        "width": 390,
+        "theme": "dark"
+      },
+      {
+        "name": "admin / Accept invitation / Default / 390 / light",
+        "width": 390,
+        "theme": "light"
+      },
+      {
+        "name": "admin / Accept invitation / Default / 320 / dark",
+        "width": 320,
+        "theme": "dark"
+      },
+      {
+        "name": "admin / Accept invitation / Default / 320 / light",
+        "width": 320,
+        "theme": "light"
+      }
+    ]
+  },
+  {
+    "portal": "support",
+    "id": "overview",
+    "title": "Support overview",
+    "prototype": "#/support/overview",
+    "source": "/",
+    "hidden": false,
+    "frames": [
+      {
+        "name": "support / Support overview / Default / 1440 / dark",
+        "width": 1440,
+        "theme": "dark"
+      },
+      {
+        "name": "support / Support overview / Default / 1440 / light",
+        "width": 1440,
+        "theme": "light"
+      },
+      {
+        "name": "support / Support overview / Default / 1280 / dark",
+        "width": 1280,
+        "theme": "dark"
+      },
+      {
+        "name": "support / Support overview / Default / 1280 / light",
+        "width": 1280,
+        "theme": "light"
+      },
+      {
+        "name": "support / Support overview / Default / 1024 / dark",
+        "width": 1024,
+        "theme": "dark"
+      },
+      {
+        "name": "support / Support overview / Default / 1024 / light",
+        "width": 1024,
+        "theme": "light"
+      },
+      {
+        "name": "support / Support overview / Default / 768 / dark",
+        "width": 768,
+        "theme": "dark"
+      },
+      {
+        "name": "support / Support overview / Default / 768 / light",
+        "width": 768,
+        "theme": "light"
+      },
+      {
+        "name": "support / Support overview / Default / 390 / dark",
+        "width": 390,
+        "theme": "dark"
+      },
+      {
+        "name": "support / Support overview / Default / 390 / light",
+        "width": 390,
+        "theme": "light"
+      },
+      {
+        "name": "support / Support overview / Default / 320 / dark",
+        "width": 320,
+        "theme": "dark"
+      },
+      {
+        "name": "support / Support overview / Default / 320 / light",
+        "width": 320,
+        "theme": "light"
+      }
+    ]
+  },
+  {
+    "portal": "support",
+    "id": "tickets",
+    "title": "Ticket directory",
+    "prototype": "#/support/tickets",
+    "source": "/tickets",
+    "hidden": false,
+    "frames": [
+      {
+        "name": "support / Ticket directory / Default / 1440 / dark",
+        "width": 1440,
+        "theme": "dark"
+      },
+      {
+        "name": "support / Ticket directory / Default / 1440 / light",
+        "width": 1440,
+        "theme": "light"
+      },
+      {
+        "name": "support / Ticket directory / Default / 1280 / dark",
+        "width": 1280,
+        "theme": "dark"
+      },
+      {
+        "name": "support / Ticket directory / Default / 1280 / light",
+        "width": 1280,
+        "theme": "light"
+      },
+      {
+        "name": "support / Ticket directory / Default / 1024 / dark",
+        "width": 1024,
+        "theme": "dark"
+      },
+      {
+        "name": "support / Ticket directory / Default / 1024 / light",
+        "width": 1024,
+        "theme": "light"
+      },
+      {
+        "name": "support / Ticket directory / Default / 768 / dark",
+        "width": 768,
+        "theme": "dark"
+      },
+      {
+        "name": "support / Ticket directory / Default / 768 / light",
+        "width": 768,
+        "theme": "light"
+      },
+      {
+        "name": "support / Ticket directory / Default / 390 / dark",
+        "width": 390,
+        "theme": "dark"
+      },
+      {
+        "name": "support / Ticket directory / Default / 390 / light",
+        "width": 390,
+        "theme": "light"
+      },
+      {
+        "name": "support / Ticket directory / Default / 320 / dark",
+        "width": 320,
+        "theme": "dark"
+      },
+      {
+        "name": "support / Ticket directory / Default / 320 / light",
+        "width": 320,
+        "theme": "light"
+      }
+    ]
+  },
+  {
+    "portal": "support",
+    "id": "queues",
+    "title": "Queue workflows",
+    "prototype": "#/support/queues",
+    "source": "Design supplement to / and /tickets — no new runtime route",
+    "hidden": false,
+    "frames": [
+      {
+        "name": "support / Queue workflows / Default / 1440 / dark",
+        "width": 1440,
+        "theme": "dark"
+      },
+      {
+        "name": "support / Queue workflows / Default / 1440 / light",
+        "width": 1440,
+        "theme": "light"
+      },
+      {
+        "name": "support / Queue workflows / Default / 1280 / dark",
+        "width": 1280,
+        "theme": "dark"
+      },
+      {
+        "name": "support / Queue workflows / Default / 1280 / light",
+        "width": 1280,
+        "theme": "light"
+      },
+      {
+        "name": "support / Queue workflows / Default / 1024 / dark",
+        "width": 1024,
+        "theme": "dark"
+      },
+      {
+        "name": "support / Queue workflows / Default / 1024 / light",
+        "width": 1024,
+        "theme": "light"
+      },
+      {
+        "name": "support / Queue workflows / Default / 768 / dark",
+        "width": 768,
+        "theme": "dark"
+      },
+      {
+        "name": "support / Queue workflows / Default / 768 / light",
+        "width": 768,
+        "theme": "light"
+      },
+      {
+        "name": "support / Queue workflows / Default / 390 / dark",
+        "width": 390,
+        "theme": "dark"
+      },
+      {
+        "name": "support / Queue workflows / Default / 390 / light",
+        "width": 390,
+        "theme": "light"
+      },
+      {
+        "name": "support / Queue workflows / Default / 320 / dark",
+        "width": 320,
+        "theme": "dark"
+      },
+      {
+        "name": "support / Queue workflows / Default / 320 / light",
+        "width": 320,
+        "theme": "light"
+      }
+    ]
+  },
+  {
+    "portal": "support",
+    "id": "competitions",
+    "title": "Competition context",
+    "prototype": "#/support/competitions",
+    "source": "/competitions",
+    "hidden": false,
+    "frames": [
+      {
+        "name": "support / Competition context / Default / 1440 / dark",
+        "width": 1440,
+        "theme": "dark"
+      },
+      {
+        "name": "support / Competition context / Default / 1440 / light",
+        "width": 1440,
+        "theme": "light"
+      },
+      {
+        "name": "support / Competition context / Default / 1280 / dark",
+        "width": 1280,
+        "theme": "dark"
+      },
+      {
+        "name": "support / Competition context / Default / 1280 / light",
+        "width": 1280,
+        "theme": "light"
+      },
+      {
+        "name": "support / Competition context / Default / 1024 / dark",
+        "width": 1024,
+        "theme": "dark"
+      },
+      {
+        "name": "support / Competition context / Default / 1024 / light",
+        "width": 1024,
+        "theme": "light"
+      },
+      {
+        "name": "support / Competition context / Default / 768 / dark",
+        "width": 768,
+        "theme": "dark"
+      },
+      {
+        "name": "support / Competition context / Default / 768 / light",
+        "width": 768,
+        "theme": "light"
+      },
+      {
+        "name": "support / Competition context / Default / 390 / dark",
+        "width": 390,
+        "theme": "dark"
+      },
+      {
+        "name": "support / Competition context / Default / 390 / light",
+        "width": 390,
+        "theme": "light"
+      },
+      {
+        "name": "support / Competition context / Default / 320 / dark",
+        "width": 320,
+        "theme": "dark"
+      },
+      {
+        "name": "support / Competition context / Default / 320 / light",
+        "width": 320,
+        "theme": "light"
+      }
+    ]
+  },
+  {
+    "portal": "support",
+    "id": "security",
+    "title": "Security & sessions",
+    "prototype": "#/support/security",
+    "source": "/security",
+    "hidden": false,
+    "frames": [
+      {
+        "name": "support / Security & sessions / Default / 1440 / dark",
+        "width": 1440,
+        "theme": "dark"
+      },
+      {
+        "name": "support / Security & sessions / Default / 1440 / light",
+        "width": 1440,
+        "theme": "light"
+      },
+      {
+        "name": "support / Security & sessions / Default / 1280 / dark",
+        "width": 1280,
+        "theme": "dark"
+      },
+      {
+        "name": "support / Security & sessions / Default / 1280 / light",
+        "width": 1280,
+        "theme": "light"
+      },
+      {
+        "name": "support / Security & sessions / Default / 1024 / dark",
+        "width": 1024,
+        "theme": "dark"
+      },
+      {
+        "name": "support / Security & sessions / Default / 1024 / light",
+        "width": 1024,
+        "theme": "light"
+      },
+      {
+        "name": "support / Security & sessions / Default / 768 / dark",
+        "width": 768,
+        "theme": "dark"
+      },
+      {
+        "name": "support / Security & sessions / Default / 768 / light",
+        "width": 768,
+        "theme": "light"
+      },
+      {
+        "name": "support / Security & sessions / Default / 390 / dark",
+        "width": 390,
+        "theme": "dark"
+      },
+      {
+        "name": "support / Security & sessions / Default / 390 / light",
+        "width": 390,
+        "theme": "light"
+      },
+      {
+        "name": "support / Security & sessions / Default / 320 / dark",
+        "width": 320,
+        "theme": "dark"
+      },
+      {
+        "name": "support / Security & sessions / Default / 320 / light",
+        "width": 320,
+        "theme": "light"
+      }
+    ]
+  },
+  {
+    "portal": "support",
+    "id": "ticket",
+    "title": "Ticket workspace",
+    "prototype": "#/support/ticket",
+    "source": "/tickets/:id",
+    "hidden": true,
+    "frames": [
+      {
+        "name": "support / Ticket workspace / Default / 1440 / dark",
+        "width": 1440,
+        "theme": "dark"
+      },
+      {
+        "name": "support / Ticket workspace / Default / 1440 / light",
+        "width": 1440,
+        "theme": "light"
+      },
+      {
+        "name": "support / Ticket workspace / Default / 1280 / dark",
+        "width": 1280,
+        "theme": "dark"
+      },
+      {
+        "name": "support / Ticket workspace / Default / 1280 / light",
+        "width": 1280,
+        "theme": "light"
+      },
+      {
+        "name": "support / Ticket workspace / Default / 1024 / dark",
+        "width": 1024,
+        "theme": "dark"
+      },
+      {
+        "name": "support / Ticket workspace / Default / 1024 / light",
+        "width": 1024,
+        "theme": "light"
+      },
+      {
+        "name": "support / Ticket workspace / Default / 768 / dark",
+        "width": 768,
+        "theme": "dark"
+      },
+      {
+        "name": "support / Ticket workspace / Default / 768 / light",
+        "width": 768,
+        "theme": "light"
+      },
+      {
+        "name": "support / Ticket workspace / Default / 390 / dark",
+        "width": 390,
+        "theme": "dark"
+      },
+      {
+        "name": "support / Ticket workspace / Default / 390 / light",
+        "width": 390,
+        "theme": "light"
+      },
+      {
+        "name": "support / Ticket workspace / Default / 320 / dark",
+        "width": 320,
+        "theme": "dark"
+      },
+      {
+        "name": "support / Ticket workspace / Default / 320 / light",
+        "width": 320,
+        "theme": "light"
+      }
+    ]
+  },
+  {
+    "portal": "support",
+    "id": "login",
+    "title": "Support agent sign in",
+    "prototype": "#/support/login",
+    "source": "/login",
+    "hidden": true,
+    "frames": [
+      {
+        "name": "support / Support agent sign in / Default / 1440 / dark",
+        "width": 1440,
+        "theme": "dark"
+      },
+      {
+        "name": "support / Support agent sign in / Default / 1440 / light",
+        "width": 1440,
+        "theme": "light"
+      },
+      {
+        "name": "support / Support agent sign in / Default / 1280 / dark",
+        "width": 1280,
+        "theme": "dark"
+      },
+      {
+        "name": "support / Support agent sign in / Default / 1280 / light",
+        "width": 1280,
+        "theme": "light"
+      },
+      {
+        "name": "support / Support agent sign in / Default / 1024 / dark",
+        "width": 1024,
+        "theme": "dark"
+      },
+      {
+        "name": "support / Support agent sign in / Default / 1024 / light",
+        "width": 1024,
+        "theme": "light"
+      },
+      {
+        "name": "support / Support agent sign in / Default / 768 / dark",
+        "width": 768,
+        "theme": "dark"
+      },
+      {
+        "name": "support / Support agent sign in / Default / 768 / light",
+        "width": 768,
+        "theme": "light"
+      },
+      {
+        "name": "support / Support agent sign in / Default / 390 / dark",
+        "width": 390,
+        "theme": "dark"
+      },
+      {
+        "name": "support / Support agent sign in / Default / 390 / light",
+        "width": 390,
+        "theme": "light"
+      },
+      {
+        "name": "support / Support agent sign in / Default / 320 / dark",
+        "width": 320,
+        "theme": "dark"
+      },
+      {
+        "name": "support / Support agent sign in / Default / 320 / light",
+        "width": 320,
+        "theme": "light"
+      }
+    ]
+  }
+]

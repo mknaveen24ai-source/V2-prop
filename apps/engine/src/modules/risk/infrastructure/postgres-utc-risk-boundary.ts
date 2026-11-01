@@ -5,11 +5,18 @@ import {
   type DatabaseTransaction,
   type QueryResultRow,
 } from "@propfirm/database";
+import { DAILY_REFERENCE_MODES, type DailyReferenceMode } from "@propfirm/shared/challenge-products";
 import { decimalFromString, decimalToString } from "@propfirm/shared/decimal";
 import { pnlDependencySymbols } from "@propfirm/shared/trading";
 import type { EngineReconciliationIssue } from "../../runtime/domain/index.js";
 import type { AcceptedQuote } from "../../market-data/domain/index.js";
-import { calculatePositionFloatingPnl, riskFloor } from "../domain/index.js";
+import {
+  calculatePositionFloatingPnl,
+  dailyReference,
+  riskFloor,
+  roundHalfUpToRiskScale,
+  trailingHighWater,
+} from "../domain/index.js";
 
 interface AuthorityRow extends QueryResultRow {
   trading_account_id: string;
@@ -419,6 +426,22 @@ export class PostgresUtcRiskBoundary {
       "SELECT * FROM daily_risk_states WHERE trading_account_id=$1 AND broker_trading_day=$2",
       [accountId, b.trading_day],
     );
+    // The reference basis is the account's own rule snapshot (the account row is locked by the
+    // caller). The evidence trigger reads the same field, so Engine and database agree on the mode.
+    // Anything but the explicit max(balance, equity) mode keeps the closed-balance basis.
+    const snapshotMode = (
+      await tx.query<{ mode: string | null } & QueryResultRow>(
+        "SELECT rule_snapshot->>'dailyReferenceMode' AS mode FROM trading_accounts WHERE id=$1",
+        [accountId],
+      )
+    ).rows[0]?.mode;
+    const mode: DailyReferenceMode =
+      snapshotMode === DAILY_REFERENCE_MODES.MAX_BALANCE_EQUITY
+        ? DAILY_REFERENCE_MODES.MAX_BALANCE_EQUITY
+        : DAILY_REFERENCE_MODES.CLOSED_BALANCE;
+    // `exactEquity` is unrounded and is what the admission check compares; `equity` is the
+    // half-up 8 dp value persisted as reference_equity and used for the reference (D-65).
+    let exactEquity = b.closed_balance;
     let equity = b.closed_balance;
     let quoteEvidence: QuoteRow[] | null = null;
     if (b.exposure.positions.length > 0) {
@@ -485,12 +508,26 @@ export class PostgresUtcRiskBoundary {
           }),
         );
       }
-      equity = decimalToString(decimalFromString(b.closed_balance).plus(floating));
+      exactEquity = decimalToString(decimalFromString(b.closed_balance).plus(floating));
+      equity = roundHalfUpToRiskScale(exactEquity);
       quoteEvidence = quotes.rows;
     }
-    const floor = riskFloor(b.closed_balance, b.rules.dailyLossPercent);
+    const reference = dailyReference(b.closed_balance, equity, mode);
+    const floor = riskFloor(reference, b.rules.dailyLossPercent);
     if (existing.rowCount !== 0) {
       const s = existing.rows[0]!;
+      // A day committed before an account's snapshot switched to max(balance, equity) (migration
+      // 0059, D-56) and replayed after it still carries the closed-balance basis it was verified
+      // under. Rows are immutable and trigger-verified at insert; accept that one prior basis.
+      const priorBasisReference =
+        mode === DAILY_REFERENCE_MODES.MAX_BALANCE_EQUITY
+          ? dailyReference(b.closed_balance, equity, DAILY_REFERENCE_MODES.CLOSED_BALANCE)
+          : reference;
+      const storedReference = decimalFromString(s["daily_reference"] as string);
+      const storedFloor = decimalFromString(s["daily_floor"] as string);
+      const matchesBasis = (candidate: string) =>
+        storedReference.equals(candidate) &&
+        storedFloor.equals(riskFloor(candidate, b.rules.dailyLossPercent!));
       if (
         s["provenance"] !== "UTC_FENCE_VERIFIED" ||
         s["boundary_capture_id"] !== b.id ||
@@ -498,7 +535,7 @@ export class PostgresUtcRiskBoundary {
         s["rule_snapshot_version"] !== b.rules.ruleSnapshotVersion ||
         !decimalFromString(s["reference_balance"] as string).equals(b.closed_balance) ||
         !decimalFromString(s["reference_equity"] as string).equals(equity) ||
-        !decimalFromString(s["daily_floor"] as string).equals(floor)
+        !(matchesBasis(reference) || matchesBasis(priorBasisReference))
       ) {
         await this.#blockInTransaction(
           tx,
@@ -537,16 +574,18 @@ export class PostgresUtcRiskBoundary {
       );
       return false;
     }
-    if (
-      b.rules.purpose === "CHALLENGE" &&
-      decimalFromString(b.closed_balance).greaterThan(drawdown["highest_balance"] as string)
-    ) {
+    // D-03: the high-water is the highest closed balance (never equity, never locked).
+    const highWater =
+      b.rules.purpose === "CHALLENGE"
+        ? trailingHighWater(drawdown["highest_balance"] as string, b.closed_balance)
+        : null;
+    if (highWater !== null && highWater.raised) {
       await tx.query(
         "UPDATE drawdown_states SET highest_balance=$2,current_floor=$3,updated_at=$4,version=version+1 WHERE trading_account_id=$1",
         [
           accountId,
-          b.closed_balance,
-          riskFloor(b.closed_balance, b.rules.overallLossPercent!),
+          highWater.highWater,
+          riskFloor(highWater.highWater, b.rules.overallLossPercent!),
           b.captured_at,
         ],
       );
@@ -555,13 +594,14 @@ export class PostgresUtcRiskBoundary {
     await tx.query(
       `INSERT INTO daily_risk_states(id,trading_account_id,broker_trading_day,reference_balance,reference_equity,
       daily_reference,daily_floor,reference_source,captured_at,rule_snapshot_version,provenance,balance_version,boundary_capture_id,equity_evidence,quote_evidence)
-      VALUES($1,$2,$3,$4,$5,$4,$6,'EOD_MAX',$7,$8,'UTC_FENCE_VERIFIED',$9,$10,$11,$12::jsonb)`,
+      VALUES($1,$2,$3,$4,$5,$6,$7,'EOD_MAX',$8,$9,'UTC_FENCE_VERIFIED',$10,$11,$12,$13::jsonb)`,
       [
         id,
         accountId,
         b.trading_day,
         b.closed_balance,
         equity,
+        reference,
         floor,
         b.captured_at,
         b.rules.ruleSnapshotVersion,
@@ -609,8 +649,8 @@ export class PostgresUtcRiskBoundary {
     if (
       admission.status === "ACTIVE" &&
       !admission.capital_unresolved &&
-      (decimalFromString(equity).lessThanOrEqualTo(floor) ||
-        decimalFromString(equity).lessThanOrEqualTo(admission.maximum_floor))
+      (decimalFromString(exactEquity).lessThanOrEqualTo(floor) ||
+        decimalFromString(exactEquity).lessThanOrEqualTo(admission.maximum_floor))
     ) {
       await this.#blockInTransaction(
         tx,
@@ -621,6 +661,7 @@ export class PostgresUtcRiskBoundary {
           permanent: true,
           boundaryCaptureId: b.id,
           equity,
+          dailyReference: reference,
           dailyFloor: floor,
           maximumFloor: admission.maximum_floor,
           action:

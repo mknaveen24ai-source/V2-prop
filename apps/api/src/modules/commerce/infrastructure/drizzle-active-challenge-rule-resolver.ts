@@ -1,5 +1,6 @@
 import type { JsonObject, JsonValue } from "@propfirm/contracts/api";
 import type { DatabaseClient, QueryResultRow } from "@propfirm/database";
+import { dailyReferenceModeForRuleVersion } from "@propfirm/shared/challenge-products";
 import type {
   ChallengeRuleSnapshotProvider,
   ChallengeRuleSnapshotResult,
@@ -116,7 +117,9 @@ function snapshot(row: RuleRow): ChallengeRuleSnapshotResult {
   const ruleSnapshot: JsonObject = Object.freeze({
     schemaVersion: 2,
     businessModel: "ONE_STEP_2026_10",
-    dailyReferenceMode: "EOD_CLOSED_BALANCE",
+    // BR-D01 (D-01, D-62): rule version 4 and later capture max(closed balance, equity) at
+    // 00:00 UTC; earlier versions keep the closed-balance reference they were sold with.
+    dailyReferenceMode: dailyReferenceModeForRuleVersion(row.rule_version),
     brokerTimeZone: "UTC",
     maxDrawdownType: "TRAILING_BALANCE_REFERENCE",
     maxDrawdownLock: false,

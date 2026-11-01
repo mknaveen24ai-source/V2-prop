@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { DAILY_REFERENCE_MODES } from "@propfirm/shared/challenge-products";
 import { dailyReference, riskFloor } from "../domain/index.js";
 import type {
   ApplyChallengeDailyRolloverInput,
@@ -54,7 +55,14 @@ export class ApplyChallengeDailyRollover {
         "Daily rollover requires the exact 00:00 UTC boundary",
       );
     }
-    const reference = dailyReference(boundary.eodBalance);
+    // This constructed-boundary path is not used by the production UTC fence (PostgresUtcRiskBoundary
+    // owns the daily reference, BR-D01). It keeps its original closed-balance basis explicitly until
+    // it is removed; it must not be wired into the live path.
+    const reference = dailyReference(
+      boundary.eodBalance,
+      boundary.eodEquity,
+      DAILY_REFERENCE_MODES.CLOSED_BALANCE,
+    );
     return this.persistence.appendCanonicalState({
       id: randomUUID(),
       tradingAccountId: input.tradingAccountId,

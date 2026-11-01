@@ -8,7 +8,7 @@ Single authoritative execution record for implementing [PV-ROLLING-MODEL-002-IMP
 | -------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Current phase | **Phase 2 — Additive schema and immutable authority contracts** |
 | Phase status | Phase 1 **verified** (S2). Phase 2 **committed locally (S4); CI-blocking inherited WIP test failures with F2**. Phase 3 **implementing** (S4). See "Phase 2 (S3)" and "Phase 3 (S4)" |
-| Active owner | S4 coordinator chat (session `c77c5904-31a0-40ab-bf3d-2dd3fb9100fc`), all remaining phases under X10. S3 (`e55650df-…`) ended mid-Wave 2 |
+| Active owner | S4 coordinator chat (session `c77c5904-31a0-40ab-bf3d-2dd3fb9100fc`), all remaining phases under X10. **The founder warned that limits were nearly over; see "RESUME POINT — S4 cutoff"** |
 | Required coordinator model | **Opus 5.5 (`claude-opus-5-5`), extra high** — founder instruction in S1 (2026-11-01) replaces X1's Sonnet coordinator                                                                            |
 | Required subagent model    | Agent tool `model: "sonnet"`, `effort: "xhigh"` (founder explicitly requested Extra High)                                                                                                         |
 | Repository                 | `/home/prime24/prop firm`                                                                                                                                                                         |
@@ -17,6 +17,32 @@ Single authoritative execution record for implementing [PV-ROLLING-MODEL-002-IMP
 | Base                       | local `main` `6681f1957d0e56dc8d11165d5f8efec440e5b95b` + 6 rebased Prop Venturas fix-program Phase 07 WIP commits                                                                                |
 | Working tree at checkpoint | S3 start: clean. During Phase 2 it holds uncommitted Phase 2 unit work; compare with the unit table before resuming |
 | Graphify | S3 start: `graph_state.py check` = `CURRENT` at `be7c58d` (1648 source files). Stale again as soon as Phase 2 edits land; refresh after the Phase 2 commit |
+
+## RESUME POINT — S4 cutoff (2026-11-01, written when the founder warned that limits were nearly over)
+
+Read this first in the next chat. Follow "Resume after a cutoff". A `reports/<agent>.md` file means that unit is complete. A missing report means the unit gets a **fresh** re-dispatch: its brief plus the brief's resume line.
+
+| Item | State at cutoff | Next action |
+| --- | --- | --- |
+| HEAD | `c976f57` = local Phase 2 commit. **Not pushed yet** | — |
+| Phase 2 | Committed locally. **F2 done and committed (see the Phase 2 table); PR opened per X12, so check `gh pr list --head feature/pv-rolling-model-002` and the CI state.** Earlier: fix agent **F2** was running: inherited WIP failures `api-read-surfaces` (1) and `p0-004b` (8/38, one HTTP 500), plus the full local CI pre-flight on `pf-fix-pg2` | Brief `phase2/briefs/F2.md`. If `phase2/reports/F2.md` is missing, re-dispatch. When it exists: verify, then commit **only F2's files** (`git add <paths>`, never `-A`, because the Phase 3 work is uncommitted in the tree) as `fix(pv-rolling-model-002): phase 2 inherited WIP test failures`. Then X12: push the branch at that commit, open the PR to `main`, wait for green CI and merge it (merge commit, keep the branch) |
+| Phase 3 | U1, U2 and U3 **done and verified** (uncommitted working tree). **U4** (API/Worker/account-operations/CI pins) and reviewer **RV3** were running | Briefs `phase3/briefs/COMMON.md` + `U4.md`, and `RV3.md`. Re-dispatch whichever has no report. Then fix RV3 material findings, run the fast gates (`pnpm typecheck`, `lint`, `format:check`, boundaries, `db:check`), commit Phase 3 locally, and follow X12 |
+| Phase 4 | Designer **P4D** was running, read-only (S4-R1) | Brief `phase4/briefs/P4D.md`. Re-dispatch if `phase4/reports/P4D.md` is missing. Then freeze it, write briefs in the Phase 3 pattern (COMMON + U files) and dispatch after the Phase 3 commit |
+| Containers | `pf-fix-pg`, `pg2`, `pg3` and `pf-fix-redis` were running (tmpfs) | After a reboot or cutoff: `docker start pf-fix-pg pf-fix-pg2 pf-fix-pg3 pf-fix-redis`. Never touch `pf-fix-pg4`, :5433 or `propfirm_postgres` |
+| Graphify | Stale since Phase 2 edits | Refresh after the last commit of the session (AGENTS.md) |
+
+Lean process in force (X10/X11, S4):
+
+- Phase N+1's read-only designer starts during phase N's review (S4-R1).
+- Each phase gets one combined fresh reviewer.
+- The coordinator fixes trivial findings itself; a fresh fix agent handles the rest.
+- One local commit per verified phase, then the X12 PR/CI/merge.
+
+Next-chat starter prompt:
+
+```text
+You are the PV-ROLLING-MODEL-002 coordinator (Opus 5.5), continuing S4 under founder decisions X10 (all remaining phases in one chat), X11 (Sonnet 5.5 high subagents, at most 4 concurrent, a fresh one per task) and X12 (after each verified phase: push, PR to main, green CI, merge). Read docs/engineering/PV-ROLLING-MODEL-002-PROGRESS.md "RESUME POINT — S4 cutoff" first and resume exactly from it. Do not restart or repeat finished units. Restart the pf-fix-* containers if needed. Keep the process lean.
+```
 
 ## Founder decisions for execution (2026-11-01, this program only)
 
@@ -189,6 +215,7 @@ Coordinator rulings (S3, 2026-11-01). They resolve agent D's Q1–Q13 and the 00
 | U3b | DB tests from the design: files 4–5 (liquidation K5–K6/G7–G10; qualification and payout K7–K11/G11–G16, G5.6/G5.7) | sonnet / xhigh → high (S4) | `account-liquidation-guards.integration.test.ts`, `evaluation-qualification-payout-guards.integration.test.ts` | **done; coordinator-verified (S4)**. 68 + 106 = 174 tests, run twice on `pf-fix-pg`, both 174/174. No mismatch. No skip, todo or only. G10.5's positive path runs in a rolled-back sandbox that drops one CHECK: Phase 4 deletes `ALLOW_CAUSE_CLOSE_REASON` when it widens `trade_executions_close_reason_check` (N2). G5.7 asserts U1 DEV-1 |
 | U6 | `RUNBOOK.md` "Breach disable latency high" section, derived only from the existing alert, metric and docs | sonnet / xhigh | `RUNBOOK.md` only | **done; coordinator-verified**. `## Breach disable latency high` added after Engine outage, +33/−0 lines, in the Symptom/Check/Action/Verify/Escalate format. The coordinator spot-checked the cited port, Grafana panels, log event and pool setting. No invented procedure (gaps say "escalate per Conventions"); no manual account writes. Prettier and `diff --check` pass. The commands were not executed (no Docker) |
 | U4 | Pins and CI counts | sonnet / high (S4) | Count-pinning tests (design §9), `scripts/ci/tests.mjs`, `scripts/ci/verification.test.mjs`, `scripts/observability/check-rules.test.mjs` rule-count pin | **done; coordinator-verified (S4)**. Pins: 18 files go from 59→62 migrations and 154→165 tables; 11 table names inserted; NUMERIC_EXCEPTIONS 34→39; rules 12→15; rule-version pins 3→4 only where a run failed. EXTRA-1: the rename test compares sources on a chain cut at 0057 (0059 redefines `guard_daily_risk_evidence`), with no assertion weakened. CI pins were measured with the repo runner: units 2992→3481, integration 1560→1947, file coverage 358/358. `database-integration` group 697/697. **Disclosure:** a `vitest list --json` slip overwrote 2 tracked test files; both were restored from HEAD, and the coordinator confirmed they are clean. Inherited WIP failures it left open: `api-read-surfaces` 1 test, `p0-004b` 8/38. These go to F2 |
+| F2 | Inherited WIP test failures plus local CI pre-flight | sonnet / high (S4) | the 2 failing test files only | **done; coordinator-verified (S4)**. All 9 failures are class W (intended WIP behaviour, stale fixtures); none is B or U, and no assertion was removed. `api-read-surfaces`: snapshot `consistencyPercent` 35 (D-73) and a pinned read clock, 2/2. `p0-004b`: the evaluation instant is aligned with the seeded daily rows; production returns the typed `CHALLENGE_COMPLETION_EVIDENCE_INCOMPLETE`, and the 500 came from the test's own HTTP shim. Rule v4 per P2-R1, 38/38. Pre-flight on `pf-fix-pg2`: supporting, backend, web-1/2, api-integration-1/2, lifecycle and news-recovery all PASS. engine-integration is 390 at HEAD. Pins unchanged |
 | RV2 | Combined fresh reviewer (R1 + R2 + R3 checklists) for all of Phase 2 | sonnet / high (S4) | Read-only; `reviews/RV2.md`, `reports/RV2.md`; may use `pf-fix-pg2` | **done: ACCEPT WITH FIXES**. Findings: 0 Blocker, 1 Major, 3 Minor, 2 Nit, and no 0061 defect. Reviewed 0061 sha256 `763c33f3…870d`. About 175 G-rules and 108 K-rules compared with the SQL, all matching. U1 DEV-1 accepted on the merits |
 
 Phase 2 review rulings (S4 coordinator):
@@ -200,6 +227,8 @@ Phase 2 review rulings (S4 coordinator):
 - **RV2-5 and RV2-6 (Nit):** no action.
 
 ### Phase 3 (S4)
+
+Phase 4 designer P4D was dispatched under S4-R1 (read-only, brief `phase4/briefs/P4D.md`).
 
 Handoff folder: `output/pv-rolling-model-002/phase3/`. Briefs: `briefs/COMMON.md` plus `briefs/U1.md`–`U4.md`. Under S4-R1, no repository file is written for Phase 3 before the Phase 2 commit.
 
@@ -219,10 +248,11 @@ Handoff folder: `output/pv-rolling-model-002/phase3/`. Briefs: `briefs/COMMON.md
 
 | Unit | Role | Owns (write) | Container | Status |
 | --- | --- | --- | --- | --- |
-| U1 | Rolling arithmetic and lifecycle authority (first) | `shared/src/time/rolling-subscription*`, `time/index.ts`, `operations/account-lifecycle-authority*`, `operations/index.ts`, `subscription-authority.ts`, `market-session-authority.ts` | (pf-fix-pg3 smoke only) | pending the Phase 2 commit |
-| U2 | DB integration and race tests from the design | `packages/database/src/rolling-lifecycle.integration.test.ts` | pf-fix-pg | pending |
-| U3 | Engine hooks plus 3 integration files | 3 Engine `postgres-*-persistence.ts` files and their tests | pf-fix-pg3 | pending |
-| U4 | Staged API module, Worker, account-operations gate, CI pins (last) | `apps/api/src/modules/account-lifecycle/*`, account-operations service and tests, Worker lifecycle files, 2 static guards, `scripts/ci/*` | pf-fix-pg2 | pending |
+| U1 | Rolling arithmetic and lifecycle authority (first) | `shared/src/time/rolling-subscription*`, `time/index.ts`, `operations/account-lifecycle-authority*`, `operations/index.ts`, `subscription-authority.ts`, `market-session-authority.ts` | (pf-fix-pg3 smoke only) | **done; coordinator-verified (S4)**. Unit tests: rolling-subscription 77/77, authority 62/62. Edits to existing files are add-only (+27/−0): the lifecycle lock in `lockBillingSubscription` (OI-8) and the ENTRY gate in `assertExposureEntitlement`, both inert without a mapping. Accepted: DEV-1 (`listDueLifecycles` runs each query at the full limit, merges and slices, so the `more` flag stays correct) and DEV-2 (a version-conflict re-read throws `40001`). `ACTIVE_HOLD` reuses `ACCOUNT_NOT_ACTIVE` |
+| U2 | DB integration and race tests from the design | `packages/database/src/rolling-lifecycle.integration.test.ts` | pf-fix-pg | **done; coordinator-verified (S4)**. 64/64 on every logged run. No mismatch or deviation. Covers V01-DB, V10 a–e, V11, V12, V13, V14 (10 rows), V15 a–e and V16 a–d, plus V32 a–c, the gate matrix and an RV2-3 lock-order deadlock stress. Regressions: Phase 2 guards + `financial-persistence` 199/199, billing 55/55. Phase 5 handoff: a funded-only `weekly_subscriptions` row cannot be updated (`SUBSCRIPTION_FUNDED_MISMATCH` snapshot guard); fix it together with OI-3 |
+| U3 | Engine hooks plus 3 integration files | 3 Engine `postgres-*-persistence.ts` files and their tests | pf-fix-pg3 | **done; coordinator-verified (S4)**. The three files run 133/133 twice (+20 tests). Engine `test:integration` 410/410 (= U4 pin 390 + 20). Engine unit 793/793. Regressions 60/60. The close persistence has 0 removed lines, so the funded 30-day update is untouched. The execution persistence was refactored (+193/−131) to put the fill in a savepoint; RV3 is asked to scrutinize it. No DEV. Risks: FRIDAY/NEWS no-activity is covered only by the unit classifier, and the `triggerPending` gate comes after `assertAccountDayWrite` |
+| RV3 | Combined fresh reviewer for Phase 3 (inertness first) | Read-only; `reviews/RV3.md`, `reports/RV3.md` | pf-fix-pg (optional) | dispatched (S4, brief `briefs/RV3.md`) |
+| U4 | Staged API module, Worker, account-operations gate, CI pins (last) | `apps/api/src/modules/account-lifecycle/*`, account-operations service and tests, Worker lifecycle files, 2 static guards, `scripts/ci/*` | pf-fix-pg2 | dispatched (S4) |
 
 ## Outstanding duties and recovery concerns
 

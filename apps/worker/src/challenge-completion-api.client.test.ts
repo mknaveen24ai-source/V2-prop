@@ -25,18 +25,34 @@ describe("Challenge completion API client", () => {
     expect(request?.headers).toEqual({ authorization: "Bearer internal-secret" });
     expect(request?.signal).toBeInstanceOf(AbortSignal);
   });
-  it.each([{ data: { type: "ELIGIBLE" } }, {}, { data: null }])(
-    "rejects invalid success responses",
-    async (body) => {
+  it.each(["REQUESTED", "REPLAYED", "NOT_ELIGIBLE", "UNRESOLVED_DEADLINE_TIE"])(
+    "accepts the %s result",
+    async (type) => {
       vi.stubGlobal(
         "fetch",
-        vi.fn().mockResolvedValue(new Response(JSON.stringify(body), { status: 200 })),
+        vi
+          .fn()
+          .mockResolvedValue(new Response(JSON.stringify({ data: { type } }), { status: 200 })),
       );
       await expect(
         new HttpChallengeCompletionApiClient("http://api.test", "secret", 1000).evaluate("attempt"),
-      ).rejects.toThrow("CHALLENGE_COMPLETION_API_RESPONSE_INVALID");
+      ).resolves.toBe(type);
     },
   );
+  it.each([
+    { data: { type: "ELIGIBLE" } },
+    { data: { type: "UNRESOLVED_TERMINAL_BREACH_TIE" } },
+    {},
+    { data: null },
+  ])("rejects invalid success responses", async (body) => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(new Response(JSON.stringify(body), { status: 200 })),
+    );
+    await expect(
+      new HttpChallengeCompletionApiClient("http://api.test", "secret", 1000).evaluate("attempt"),
+    ).rejects.toThrow("CHALLENGE_COMPLETION_API_RESPONSE_INVALID");
+  });
   it("fails closed on API errors", async () => {
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response("unavailable", { status: 503 })));
     await expect(

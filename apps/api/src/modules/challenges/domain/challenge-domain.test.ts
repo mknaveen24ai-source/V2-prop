@@ -8,12 +8,19 @@ import {
   deadlineFrom,
   displayNumberNamespace,
   formatPublicAccountId,
-  phaseTargets,
+  phaseCount,
 } from "./challenge-domain.js";
+import * as challengeDomain from "./challenge-domain.js";
 
 describe("Challenge domain", () => {
-  it("keeps the canonical target configuration for the One-Step type", () => {
-    expect(phaseTargets("ONE_STEP")).toEqual(["15"]);
+  it("has exactly one evaluation phase for the One-Step type", () => {
+    expect(phaseCount("ONE_STEP")).toBe(1);
+  });
+
+  it("carries no default profit target: the purchased snapshot is the only source", () => {
+    // The stale 15% default is gone; targets come from the rule snapshot (12% today).
+    expect(Object.keys(challengeDomain)).not.toContain("phaseTargets");
+    expect(Object.keys(challengeDomain)).not.toContain("phaseTarget");
   });
 
   it("formats One-Step public IDs from one numeric lineage", () => {

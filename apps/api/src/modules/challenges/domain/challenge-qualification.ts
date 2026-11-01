@@ -39,6 +39,14 @@ function atMost(value: string | null, limit: string): boolean {
   return value !== null && decimalFromString(value).lessThanOrEqualTo(limit);
 }
 
+/** The one consistency comparison: best-day share is compliant at or below the limit (inclusive). */
+export function consistencyWithinLimit(
+  consistencyPct: string | null,
+  limitPercent: string,
+): boolean {
+  return atMost(consistencyPct, limitPercent);
+}
+
 export function precisionScore(input: ChallengeQualificationInput): PrecisionScore {
   const profitTarget = input.reachedProfitTarget ? 40 : 0;
   const bestDay =
@@ -93,10 +101,10 @@ export function qualificationReasons(input: ChallengeQualificationInput): readon
     reasons.push("JOURNEY_DAYS_NOT_MET");
   if (input.specialRuleType === "PRECISION_SCORE") {
     if (precisionScore(input).total !== 100) reasons.push("PRECISION_SCORE_NOT_100");
-  } else if (
-    input.consistencyLimitPercent !== null &&
-    !atMost(input.consistencyPct, input.consistencyLimitPercent)
-  ) {
+  } else if (input.consistencyLimitPercent === null) {
+    // Fail closed, no default %: a snapshot without a limit never qualifies and says why.
+    reasons.push("CONSISTENCY_LIMIT_EVIDENCE_INCOMPLETE");
+  } else if (!atMost(input.consistencyPct, input.consistencyLimitPercent)) {
     reasons.push("CONSISTENCY_NOT_COMPLIANT");
   }
   return reasons;

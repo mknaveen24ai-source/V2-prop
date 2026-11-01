@@ -60,7 +60,9 @@ export class ChallengeCompletionWorker {
             throw new Error("CHALLENGE_COMPLETION_PAYLOAD_INVALID");
           }
           const result = await this.completion.evaluate(row.payload.attemptId);
-          if (result === "UNRESOLVED_DEADLINE_TIE" || result === "UNRESOLVED_TERMINAL_BREACH_TIE") {
+          // Breach-vs-qualification ties do not exist (D-04: breach wins, decided by the API).
+          // Only the historical finite-deadline tie stays unresolved and is retried.
+          if (result === "UNRESOLVED_DEADLINE_TIE") {
             throw new Error("CHALLENGE_COMPLETION_BOUNDARY_UNRESOLVED");
           }
           await this.database.query(

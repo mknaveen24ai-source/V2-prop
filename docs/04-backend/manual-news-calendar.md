@@ -35,9 +35,9 @@ The Admin [page](../../apps/admin/src/routes/news-calendar-route.tsx) uses exist
 
 ## Validation and limitations
 
-Tests cover UTC boundaries, missing/empty weeks, global fencing, late/elapsed publication, cancellation/downgrade, version/publication races, populated cutover provenance, RC1 missed-window recovery, pending cancellation, genuine-price position close and restart/lost-response reconciliation. Historical Forex Factory tests run explicitly against migration 0043 and do not count as manual-authority proof.
+Tests cover UTC boundaries, missing/empty weeks, global fencing, late/elapsed publication, cancellation/downgrade, version/publication races, RC1 missed-window recovery, pending cancellation, genuine-price position close and restart/lost-response reconciliation.
 
-The full mandatory CI selections retain their original filters and add the manual tests: 2,183 units and 1,121 integrations are expected. F09's three previously omitted integration suites are not silently imported or represented as covered. Reports and independent review instructions are in the external task evidence directory, `/home/prime24/manual-news-001-evidence`.
+The mandatory CI selections retain their original filters and add the manual tests; the expected counts are pinned in `scripts/ci/tests.mjs`. The historical Forex Factory suites that replayed migration 0043 were removed with the other legacy-upgrade tests. F09's three previously omitted integration suites are not silently imported or represented as covered. Reports and independent review instructions are in the external task evidence directory, `/home/prime24/manual-news-001-evidence`.
 
 Browser QA uses synthetic API responses to inspect rendering and interaction, not live authentication or production data. PostgreSQL tests use factory-created disposable `_test_vitest_*` databases. No ordinary database or production migration is part of implementation. Corrections cannot reverse executions that actually occurred; the original recovery and settlement pipelines remain authoritative.
 

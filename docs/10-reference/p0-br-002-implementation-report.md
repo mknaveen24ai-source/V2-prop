@@ -32,7 +32,7 @@ Trader net is rounded to eight decimals before firm share is calculated as gross
 
 Shared catalog validation and API snapshot/resolver validation now use 35%. Existing general rule identifiers remain; no new rule version, historical reader or 40%/50% compatibility branch was added. Payout eligibility and locked request-time enforcement use the authoritative original funded size. Eligibility exposes `minimumGrossAmount` and `minimumMet`; trader payout controls display those backend values and disable submission below the threshold. Dashboard/catalog/Admin/marketing fixtures and descriptions agree with current policy. Funded snapshots use the same six-tier constants and 2% minimum formula; Universal activation explicitly supplies `funded_accounts.original_funded_size` independently of its risk baseline.
 
-Migration [0034](../../packages/database/src/migrations/0034_development_business_rules.sql) is incremental and journaled. It updates both stored PIPZORA_ONE_STEP rule rows to 35%, aligns all existing One-Step development challenge links/phase/trading/fulfillment snapshots with current policy, sets 12% phase targets and 2%/4% drawdown configuration while retaining captured balance references, and updates existing Universal funded split/minimum snapshots. The founder explicitly approved applying the full current policy to the local retired PIPZORA_PULSE account. Unrelated multi-phase/funded modes and financial records are outside the change.
+Migration [0034](../../packages/database/src/migrations/0034_development_business_rules.sql) is incremental and journaled. It updates both stored One-Step rule rows (model code PROP_VENTURAS_ONE_STEP since migration 0057) to 35%, aligns all existing One-Step development challenge links/phase/trading/fulfillment snapshots with current policy, sets 12% phase targets and 2%/4% drawdown configuration while retaining captured balance references, and updates existing Universal funded split/minimum snapshots. The founder explicitly approved applying the full current policy to the local retired PROP_VENTURAS_PULSE account. Unrelated multi-phase/funded modes and financial records are outside the change.
 
 No schema table or column is added. The temporary migration policy table is dropped on transaction commit. Previously applied SQL files 0000-0033 are unchanged. The runner applies journal entries transactionally; it does not check old stored hashes against current files.
 
@@ -115,9 +115,9 @@ Remaining blocker: inherited local migration 0030 checksum discrepancy. Antigrav
 The complete 53-path review manifest follows; all files are unstaged. No dependency, lockfile, secret, binary or Engine implementation file changed.
 
 ```text
-.agents/rules/pipzora-standards.md
-.agents/skills/pipzora-documentation/SKILL.md
-.agents/skills/pipzora-risk-management/SKILL.md
+.agents/rules/prop-venturas-standards.md
+.agents/skills/prop-venturas-documentation/SKILL.md
+.agents/skills/prop-venturas-risk-management/SKILL.md
 README.md
 apps/admin/src/routes/products-route.tsx
 apps/admin/src/test/operations-routes.test.tsx
@@ -160,7 +160,7 @@ docs/07-commerce/product-catalog.md
 docs/10-reference/changelog.md
 docs/10-reference/historical-design-notes.md
 docs/10-reference/p0-br-002-implementation-report.md
-docs/44-PIPZORA-LABS-PRODUCT-CONTRACT.md
+docs/44-PROP-VENTURAS-LABS-PRODUCT-CONTRACT.md
 docs/P0-004B-AUTO-QUALIFICATION.md
 packages/database/src/migrations/0034_development_business_rules.sql
 packages/database/src/migrations/meta/_journal.json
@@ -176,7 +176,7 @@ The failed [GitHub Actions run 38135278211](https://github.com/mknaveen24ai-sour
 
 The repair changes those 14 full-chain assertions to 35 and updates six descriptions referring to that chain. Existing partial-chain counts, 114-table checks, schema assertions, catalog counts and historical non-One-Step checks remain intact. Existing conventions use explicit full-chain counts; no shared count abstraction was introduced.
 
-The populated upgrade fixture now includes a linked trading account/attempt, a historical close execution and posted ledger evidence. It checks the original product/checkout/order/challenge/phase records through their original IDs and user/product/account relationships; model/rule-version foreign keys resolve to `PIPZORA_ONE_STEP`; phase, account and fulfillment metadata agree on 35% consistency, 12% target, 2% EOD closed-balance daily loss and 4% trailing drawdown. Original purchase amounts, original account size, balances, execution fields and ledger records remain unchanged. Explicit meaningful policy fields replace the obsolete whole legacy snapshot expectation. Full observed rows are compared only for before/after financial preservation and migration-runner replay; replay leaves policy, versions, timestamps, catalog and migration journal unchanged.
+The populated upgrade fixture now includes a linked trading account/attempt, a historical close execution and posted ledger evidence. It checks the original product/checkout/order/challenge/phase records through their original IDs and user/product/account relationships; model/rule-version foreign keys resolve to `PROP_VENTURAS_ONE_STEP`; phase, account and fulfillment metadata agree on 35% consistency, 12% target, 2% EOD closed-balance daily loss and 4% trailing drawdown. Original purchase amounts, original account size, balances, execution fields and ledger records remain unchanged. Explicit meaningful policy fields replace the obsolete whole legacy snapshot expectation. Full observed rows are compared only for before/after financial preservation and migration-runner replay; replay leaves policy, versions, timestamps, catalog and migration journal unchanged.
 
 Production code, SQL, the canonical journal, approved rules and CI configuration are unchanged. The inherited local 0030 checksum discrepancy described above is unchanged and outside this repair.
 
@@ -186,7 +186,7 @@ Executed commands:
 
 ```bash
 # Integration commands used the test environment stated above.
-pnpm --filter @propfirm/database exec vitest run src/database.integration.test.ts src/pipzora-legacy-upgrade.integration.test.ts
+pnpm --filter @propfirm/database exec vitest run src/database.integration.test.ts src/prop-venturas-legacy-upgrade.integration.test.ts
 pnpm db:test:integration
 pnpm --filter @propfirm/database lint
 pnpm --filter @propfirm/database typecheck
@@ -212,7 +212,7 @@ packages/database/src/financial-persistence.integration.test.ts
 packages/database/src/funded-scaling-foundation.integration.test.ts
 packages/database/src/manual-kyc-foundation.integration.test.ts
 packages/database/src/multi-account-checkout-capacity.integration.test.ts
-packages/database/src/pipzora-legacy-upgrade.integration.test.ts
+packages/database/src/prop-venturas-legacy-upgrade.integration.test.ts
 packages/database/src/support-workspace-foundation.integration.test.ts
 packages/database/src/trading.integration.test.ts
 ```

@@ -1,6 +1,5 @@
 import { describe, expect, it } from "vitest";
 import {
-  challengeModelDisplayName,
   PROP_VENTURAS_ACCOUNT_SIZES,
   PROP_VENTURAS_MODELS,
   propVenturasPrice,
@@ -8,19 +7,11 @@ import {
   validatePropVenturasCatalogue,
 } from "./index.js";
 describe("one-step catalog", () => {
-  it("rebrands stored display labels without changing model codes or other names", () => {
-    expect(challengeModelDisplayName("Pipzora One-Step")).toBe("Prop Venturas One-Step");
-    expect(challengeModelDisplayName("PIPZORA Pulse")).toBe("Prop Venturas Pulse");
-    expect(challengeModelDisplayName("Prop Venturas One-Step")).toBe("Prop Venturas One-Step");
-    expect(challengeModelDisplayName("PIPZORA_ONE_STEP")).toBe("PIPZORA_ONE_STEP");
-    expect(challengeModelDisplayName("Custom challenge")).toBe("Custom challenge");
-    expect(challengeModelDisplayName(null)).toBeNull();
-  });
   it("offers one model and exactly one 12% evaluation", () => {
     expect(() => validatePropVenturasCatalogue()).not.toThrow();
     expect(PROP_VENTURAS_MODELS).toHaveLength(1);
     expect(PROP_VENTURAS_MODELS[0]).toMatchObject({
-      modelId: "PIPZORA_ONE_STEP",
+      modelId: "PROP_VENTURAS_ONE_STEP",
       challengeType: "ONE_STEP",
       ruleVersion: 3,
       durationDays: null,
@@ -49,7 +40,7 @@ describe("one-step catalog", () => {
   });
   it("rejects 5K and obsolete models and fixes every unlock at 3x", () => {
     expect(() => weeklyProduct("5000")).toThrow("WEEKLY_PRODUCT_NOT_SALEABLE");
-    expect(() => weeklyProduct("10000", "PIPZORA_TWO_STEP")).toThrow();
+    expect(() => weeklyProduct("10000", "PROP_VENTURAS_UNSUPPORTED")).toThrow();
     expect(PROP_VENTURAS_ACCOUNT_SIZES.map((size) => weeklyProduct(size).unlockFee)).toEqual([
       "27.00000000",
       "57.00000000",

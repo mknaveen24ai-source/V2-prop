@@ -1,4 +1,4 @@
-# PIPZORA — P0-BIZ-001-TASK-02 implementation report
+# Prop Venturas — P0-BIZ-001-TASK-02 implementation report
 
 Date: 2026-10-13. Scope: Trading entitlement, instrument sessions, Friday closing, workers and complete weekly billing interfaces. Review-only work; CTO-accepted Task 01 remains uncommitted.
 
@@ -19,9 +19,9 @@ The code is submitted for independent Antigravity review. This report does not d
 
 ## 2. Branch and worktree verification
 
-Implementation worktree: `/home/prime24/pipzora-p0-biz-001`. Branch: `task/p0-biz-001-weekly-subscriptions`. The mandatory initial preflight matched the expected 47 modified tracked files, 15 new untracked Task 01 files, empty index and requested HEAD. A read-only content snapshot was captured before editing at `/tmp/pipzora-task02-baseline/` (`manifest.json`, `files/`, `task01.patch`, `status.txt`).
+Implementation worktree: `/home/prime24/prop-venturas-p0-biz-001`. Branch: `task/p0-biz-001-weekly-subscriptions`. The mandatory initial preflight matched the expected 47 modified tracked files, 15 new untracked Task 01 files, empty index and requested HEAD. A read-only content snapshot was captured before editing at `/tmp/prop-venturas-task02-baseline/` (`manifest.json`, `files/`, `task01.patch`, `status.txt`).
 
-The protected main worktree `/home/prime24/prop firm` and documentation worktree `/home/prime24/pipzora-docs-002` were inspected read-only. Final statuses and HEADs are recorded in section 22. No branch or worktree was created.
+The protected main worktree `/home/prime24/prop firm` and documentation worktree `/home/prime24/prop-venturas-docs-002` were inspected read-only. Final statuses and HEADs are recorded in section 22. No branch or worktree was created.
 
 ## 3. Baseline SHA
 
@@ -180,7 +180,7 @@ The snapshot comparison identifies **23 Task 01 integration changes**, **65 exis
 - apps/api/src/modules/payouts/domain/payout-policy.ts
 - apps/api/src/modules/payouts/infrastructure/drizzle-universal-payout-service.integration.test.ts
 - apps/api/src/modules/payouts/infrastructure/p0-risk-002c1-lock-order.integration.test.ts
-- packages/database/src/pipzora-legacy-upgrade.integration.test.ts
+- packages/database/src/prop-venturas-legacy-upgrade.integration.test.ts
 - packages/database/src/schema/challenges/challenge-products.ts
 - packages/database/src/schema/commerce/payments.ts
 - packages/database/src/schema/index.ts
@@ -226,7 +226,7 @@ Source: [apps/api/src/modules/billing/weekly-billing-service.ts:47](../../apps/a
 
 `TradingService.place` resolves owned accounts, preserves independent account authorization, then calls the shared transactional database entitlement helper before forwarding MARKET/LIMIT/STOP requests. Stop-loss removal or loosening requires that same authority in protection modification. Close and cancel requests continue through their existing safety paths.
 
-The helper requires exactly one canonical subscription mapping, `billing_state='PAID'`, an immutable paid period satisfying `period_start <= now < period_end`, current latest funded instance/account authority where applicable, an approved executable instrument session and pre-cutoff weekday UTC eligibility. It samples `public.pipzora_risk_now()` after account/session lock waits. It does not rely on reconciliation projections alone or a client timestamp. Competition entries preserve their existing independent membership authority and billing exemption, while receiving the same session/weekend gate.
+The helper requires exactly one canonical subscription mapping, `billing_state='PAID'`, an immutable paid period satisfying `period_start <= now < period_end`, current latest funded instance/account authority where applicable, an approved executable instrument session and pre-cutoff weekday UTC eligibility. It samples `public.prop_venturas_risk_now()` after account/session lock waits. It does not rely on reconciliation projections alone or a client timestamp. Competition entries preserve their existing independent membership authority and billing exemption, while receiving the same session/weekend gate.
 
 New owned read route: `GET /api/v1/trading/accounts/:accountId/entitlement?symbol=...`. It returns a current reason, independent account risk status, session/cutoff details, unresolved Friday intents, `asOf` and a bounded `validUntil`. The Engine independently rechecks writes. HTTP quote validity remains the Engine's responsibility; the API does not price orders.
 
@@ -340,11 +340,11 @@ Source: [apps/admin/src/routes/billing-route.tsx:78](../../apps/admin/src/routes
 
 ## 17. Marketing and obsolete UI cleanup
 
-Trader catalog filters new sales to One-Step and removes the $5K tier. Product cards label weekly prices and show frozen activity permissions. Static marketing uses a generated display-only JSON catalog derived at build time from accepted shared `PIPZORA_PRICES`; build/lint verifies exact equality. Marketing retains its original restricted runtime dependencies and does not import backend authority. All five sizes/prices are represented, with UTC billing, unlocking and 60–100 progression copy.
+Trader catalog filters new sales to One-Step and removes the $5K tier. Product cards label weekly prices and show frozen activity permissions. Static marketing uses a generated display-only JSON catalog derived at build time from accepted shared `PROP_VENTURAS_PRICES`; build/lint verifies exact equality. Marketing retains its original restricted runtime dependencies and does not import backend authority. All five sizes/prices are represented, with UTC billing, unlocking and 60–100 progression copy.
 
 The obsolete Trader one-time checkout and bundle-builder source/routes are removed; `/app/bundles` redirects to the current catalog. Their coupon/bundle-sale interaction tests were replaced by weekly behavior tests. Exact large-money display coverage was retained in the new billing UI tests. Historical payment-status parsing, account records, old model types, analytics filters and existing Admin bundle-order evidence remain necessary and are preserved. The Admin inventory creation form removes the obsolete $5K sale option; historical inventory rows still render.
 
-A source scan across Web, Marketing and Admin was recorded at `/tmp/pipzora-task02-frontend-reference-scan.txt`. Remaining two/three-step references are historical record readers/analytics, remaining old account-size fixtures exercise history, and remaining weekend rule fields are existing operational/purchased-rule interfaces; the authoritative Engine UTC gate applies regardless. No database rows or financial dependencies were deleted.
+A source scan across Web, Marketing and Admin was recorded at `/tmp/prop-venturas-task02-frontend-reference-scan.txt`. Remaining two/three-step references are historical record readers/analytics, remaining old account-size fixtures exercise history, and remaining weekend rule fields are existing operational/purchased-rule interfaces; the authoritative Engine UTC gate applies regardless. No database rows or financial dependencies were deleted.
 
 Source: [apps/web/src/routes/challenge-catalog-route.tsx:47](../../apps/web/src/routes/challenge-catalog-route.tsx#L47); [apps/web/src/components/challenge-products.tsx:1](../../apps/web/src/components/challenge-products.tsx#L1); [apps/web/src/app/app.tsx:143](../../apps/web/src/app/app.tsx#L143); [apps/admin/src/routes/inventory-route.tsx:204](../../apps/admin/src/routes/inventory-route.tsx#L204); [apps/marketing/scripts/weekly-catalog.mjs:6](../../apps/marketing/scripts/weekly-catalog.mjs#L6); [apps/marketing/src/routes/evaluation-route.tsx:44](../../apps/marketing/src/routes/evaluation-route.tsx#L44).
 
@@ -372,18 +372,18 @@ Source: [packages/database/src/migrations/0038_market_sessions_friday_closure.sq
 
 Final commands completed successfully against the implementation worktree. Counts below are terminal results; Turbo cache reuse is identified separately. The integration command completed all four sequential stages rather than stopping after a partial pass.
 
-| Command                                                                        | Exit/result | Actual completed evidence                                                                                                                                       | Preserved log                                                                         |
-| ------------------------------------------------------------------------------ | ----------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------- |
-| `pnpm test`                                                                    | 0 / PASS    | 158 files, 2,020 tests; 18/18 Turbo tasks (17 cached). The prior full uncached frontend run also passed all 518 Web and 113 Admin tests after bounding workers. | `/tmp/pipzora-task02-unit-final-verified.log`; `/tmp/pipzora-task02-unit-final.log`   |
-| `pnpm db:test:integration`                                                     | 0 / PASS    | 60 files, 884 tests: Database 242, API 376, Engine 259, Worker 7. No skipped or failed tests in the completed full run.                                         | `/tmp/pipzora-task02-integration-final-verified.log`                                  |
-| `pnpm lint`                                                                    | 0 / PASS    | 19/19 tasks, zero reported lint warnings/errors (18 cached)                                                                                                     | `/tmp/pipzora-task02-lint-terminal-pass.log`                                          |
-| `pnpm typecheck`                                                               | 0 / PASS    | 19/19 tasks (18 cached)                                                                                                                                         | `/tmp/pipzora-task02-typecheck-terminal-pass.log`                                     |
-| `pnpm build`                                                                   | 0 / PASS    | 13/13 tasks (12 cached); includes static marketing catalog verification and production frontend bundles                                                         | `/tmp/pipzora-task02-build-terminal-pass.log`                                         |
-| `pnpm db:check`                                                                | 0 / PASS    | Drizzle metadata consistency                                                                                                                                    | `/tmp/pipzora-task02-db-check-final-verified.log`                                     |
-| `pnpm audit --audit-level moderate`                                            | 0 / PASS    | No known vulnerabilities reported                                                                                                                               | `/tmp/pipzora-task02-audit-final.log`                                                 |
-| `pnpm format:check`                                                            | 0 / PASS    | Repository's matched files; docs are ignored by the root configuration                                                                                          | `/tmp/pipzora-task02-format-final-verified.log`                                       |
-| Explicit report Prettier check with `--ignore-path /dev/null`                  | 0 / PASS    | This report only; accepted documentation untouched                                                                                                              | `/tmp/pipzora-task02-report-format-check.log`                                         |
-| `git diff --check` and new-file `git diff --no-index --check /dev/null <path>` | 0 / PASS    | Tracked changes plus every new Task 02 untracked file                                                                                                           | Final checks recorded in section 22 and `/tmp/pipzora-task02-final-preservation.json` |
+| Command                                                                        | Exit/result | Actual completed evidence                                                                                                                                       | Preserved log                                                                                   |
+| ------------------------------------------------------------------------------ | ----------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------- |
+| `pnpm test`                                                                    | 0 / PASS    | 158 files, 2,020 tests; 18/18 Turbo tasks (17 cached). The prior full uncached frontend run also passed all 518 Web and 113 Admin tests after bounding workers. | `/tmp/prop-venturas-task02-unit-final-verified.log`; `/tmp/prop-venturas-task02-unit-final.log` |
+| `pnpm db:test:integration`                                                     | 0 / PASS    | 60 files, 884 tests: Database 242, API 376, Engine 259, Worker 7. No skipped or failed tests in the completed full run.                                         | `/tmp/prop-venturas-task02-integration-final-verified.log`                                      |
+| `pnpm lint`                                                                    | 0 / PASS    | 19/19 tasks, zero reported lint warnings/errors (18 cached)                                                                                                     | `/tmp/prop-venturas-task02-lint-terminal-pass.log`                                              |
+| `pnpm typecheck`                                                               | 0 / PASS    | 19/19 tasks (18 cached)                                                                                                                                         | `/tmp/prop-venturas-task02-typecheck-terminal-pass.log`                                         |
+| `pnpm build`                                                                   | 0 / PASS    | 13/13 tasks (12 cached); includes static marketing catalog verification and production frontend bundles                                                         | `/tmp/prop-venturas-task02-build-terminal-pass.log`                                             |
+| `pnpm db:check`                                                                | 0 / PASS    | Drizzle metadata consistency                                                                                                                                    | `/tmp/prop-venturas-task02-db-check-final-verified.log`                                         |
+| `pnpm audit --audit-level moderate`                                            | 0 / PASS    | No known vulnerabilities reported                                                                                                                               | `/tmp/prop-venturas-task02-audit-final.log`                                                     |
+| `pnpm format:check`                                                            | 0 / PASS    | Repository's matched files; docs are ignored by the root configuration                                                                                          | `/tmp/prop-venturas-task02-format-final-verified.log`                                           |
+| Explicit report Prettier check with `--ignore-path /dev/null`                  | 0 / PASS    | This report only; accepted documentation untouched                                                                                                              | `/tmp/prop-venturas-task02-report-format-check.log`                                             |
+| `git diff --check` and new-file `git diff --no-index --check /dev/null <path>` | 0 / PASS    | Tracked changes plus every new Task 02 untracked file                                                                                                           | Final checks recorded in section 22 and `/tmp/prop-venturas-task02-final-preservation.json`     |
 
 Integration environment: `APP_ENV=test`, `NODE_ENV=test`, `ALLOW_DESTRUCTIVE_TEST_DATABASE=true`, `MIGRATION_MODE=apply`, `MIGRATION_DEPLOYMENT_CONTEXT=test`; local PostgreSQL on port 5433 with dedicated `propfirm_v2_test` factory connection and Redis on port 6380. Each database suite creates its own branded `_test_vitest_…` database, applies the forward migrations there and destroys only that factory database. No ordinary database migration command was executed. CI configuration was inspected at `.github/workflows/ci.yml`; it invokes these same gates with service-backed test isolation. No remote CI run exists for this uncommitted overlay.
 
@@ -411,7 +411,7 @@ The Friday processor recreation test uses a simulated runtime ownership flag and
 
 ### Browser checks
 
-The Browser plugin was unavailable. Per the frontend testing skill, Playwright CLI was used as the fallback with the task-owned session `pipzora-task02` and local Trader/Admin servers on ports 5176/5177. Network routes were explicit **UI fixtures**, not live backend financial evidence. No real payment or schedule-publication action was submitted.
+The Browser plugin was unavailable. Per the frontend testing skill, Playwright CLI was used as the fallback with the task-owned session `prop-venturas-task02` and local Trader/Admin servers on ports 5176/5177. Network routes were explicit **UI fixtures**, not live backend financial evidence. No real payment or schedule-publication action was submitted.
 
 Visually inspected screenshots:
 
@@ -428,7 +428,7 @@ Checked theme switching and billing refresh, status/amount wrapping and existing
 
 ### Earlier attempts and corrections
 
-Earlier logs remain at `/tmp/pipzora-task02-*.log`; failures are not counted as successful verification. Implementational iterations included strict optional-property typing, API column/envelope corrections found by real reads, market close reason propagation, static-marketing dependency-boundary enforcement, and current session/quote checks after transactional waits. No mandatory financial assertion was removed to get a passing gate.
+Earlier logs remain at `/tmp/prop-venturas-task02-*.log`; failures are not counted as successful verification. Implementational iterations included strict optional-property typing, API column/envelope corrections found by real reads, market close reason propagation, static-marketing dependency-boundary enforcement, and current session/quote checks after transactional waits. No mandatory financial assertion was removed to get a passing gate.
 
 | Earlier failed attempt                                           | Correction and final evidence                                                                                                                   |
 | ---------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -565,7 +565,7 @@ $ git diff --check
  M packages/database/src/migrations/meta/_journal.json
  M packages/database/src/multi-account-checkout-capacity.integration.test.ts
  M packages/database/src/operations/index.ts
- M packages/database/src/pipzora-legacy-upgrade.integration.test.ts
+ M packages/database/src/prop-venturas-legacy-upgrade.integration.test.ts
  M packages/database/src/schema/challenges/challenge-products.ts
  M packages/database/src/schema/commerce/payments.ts
  M packages/database/src/schema/index.ts
@@ -716,7 +716,7 @@ $ git diff --check
  .../database/src/migrations/meta/_journal.json     |  21 +
  ...i-account-checkout-capacity.integration.test.ts |   8 +-
  packages/database/src/operations/index.ts          |   4 +
- .../src/pipzora-legacy-upgrade.integration.test.ts | 106 +++-
+ .../src/prop-venturas-legacy-upgrade.integration.test.ts | 106 +++-
  .../src/schema/challenges/challenge-products.ts    |   5 +
  packages/database/src/schema/commerce/payments.ts  |  18 +-
  packages/database/src/schema/index.ts              |   1 +
@@ -790,11 +790,11 @@ packages/shared/src/time/weekly-billing.ts
 ### Protected worktrees
 
 - `/home/prime24/prop firm`: HEAD `0ed2eda3a701a76a122bd271b1c28d01d70d6856`; `git status --short` has no output, matching the initial clean state.
-- `/home/prime24/pipzora-docs-002`: HEAD `105600b4c1a1f34e93d40ba474e1194620f25cf2`; `git status --short` has no output, matching the initial clean state.
+- `/home/prime24/prop-venturas-docs-002`: HEAD `105600b4c1a1f34e93d40ba474e1194620f25cf2`; `git status --short` has no output, matching the initial clean state.
 
 ## 23. Task 01 preservation confirmation
 
-All original **62 Task 01 paths remain present**. **39 are byte-identical** to the captured accepted overlay; **23 received the explicit integration additions listed in sections 4–5**. No accepted file was discarded or replaced with its HEAD version. The initial patch and all accepted bytes remain available in `/tmp/pipzora-task02-baseline/` for independent diff review.
+All original **62 Task 01 paths remain present**. **39 are byte-identical** to the captured accepted overlay; **23 received the explicit integration additions listed in sections 4–5**. No accepted file was discarded or replaced with its HEAD version. The initial patch and all accepted bytes remain available in `/tmp/prop-venturas-task02-baseline/` for independent diff review.
 
 Verified immutable accepted artifacts:
 

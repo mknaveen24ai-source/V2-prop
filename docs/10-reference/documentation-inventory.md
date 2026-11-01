@@ -80,16 +80,16 @@ For every row: application/test/config callers = 0; disposition = **DELETE AFTER
 
 ## Retained compatibility and protected records
 
-| Record                                                                             | Disposition and reason                                                                                    |
-| ---------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------- |
-| [docs/44-PIPZORA-LABS-PRODUCT-CONTRACT.md](../44-PIPZORA-LABS-PRODUCT-CONTRACT.md) | RETAIN BYTE-IDENTICAL: marketing static contract test consumes its exact six-size table and risk strings. |
-| [docs/P0-004B-AUTO-QUALIFICATION.md](../P0-004B-AUTO-QUALIFICATION.md)             | RETAIN BYTE-IDENTICAL: referenced by marketing evaluation-catalog source comment.                         |
-| [Full historical contracts](retained-contracts/README.md)                          | RETAIN: detailed historic/versioned policy text; contextual banner distinguishes current authority.       |
-| [Blocked P2-006 archive](blocked-development/p2-006/README.md)                     | RETAIN BYTE-IDENTICAL: unfinished Worker/startup `.txt` evidence stays non-executable.                    |
-| [THIRD_PARTY_NOTICES.md](../../THIRD_PARTY_NOTICES.md)                             | PROTECT SHA-256: no change authorized.                                                                    |
-| [deploy/SAME-ORIGIN-API.md](../../deploy/SAME-ORIGIN-API.md)                       | PROTECT SHA-256: unchanged operational record.                                                            |
-| [Release audit DOCX](../../PropFirm-V2-Release-CI-Test-Reliability-Audit.docx)     | PROTECT SHA-256: unchanged binary record.                                                                 |
-| [DOCS-001 handoff](docs-001-implementation-report.md)                              | RETAIN dated evidence; add a historical-status banner without reusing old results as current checks.      |
+| Record                                                                                         | Disposition and reason                                                                                    |
+| ---------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------- |
+| [docs/44-PROP-VENTURAS-LABS-PRODUCT-CONTRACT.md](../44-PROP-VENTURAS-LABS-PRODUCT-CONTRACT.md) | RETAIN BYTE-IDENTICAL: marketing static contract test consumes its exact six-size table and risk strings. |
+| [docs/P0-004B-AUTO-QUALIFICATION.md](../P0-004B-AUTO-QUALIFICATION.md)                         | RETAIN BYTE-IDENTICAL: referenced by marketing evaluation-catalog source comment.                         |
+| [Full historical contracts](retained-contracts/README.md)                                      | RETAIN: detailed historic/versioned policy text; contextual banner distinguishes current authority.       |
+| [Blocked P2-006 archive](blocked-development/p2-006/README.md)                                 | RETAIN BYTE-IDENTICAL: unfinished Worker/startup `.txt` evidence stays non-executable.                    |
+| [THIRD_PARTY_NOTICES.md](../../THIRD_PARTY_NOTICES.md)                                         | PROTECT SHA-256: no change authorized.                                                                    |
+| [deploy/SAME-ORIGIN-API.md](../../deploy/SAME-ORIGIN-API.md)                                   | PROTECT SHA-256: unchanged operational record.                                                            |
+| [Release audit DOCX](../../PropFirm-V2-Release-CI-Test-Reliability-Audit.docx)                 | PROTECT SHA-256: unchanged binary record.                                                                 |
+| [DOCS-001 handoff](docs-001-implementation-report.md)                                          | RETAIN dated evidence; add a historical-status banner without reusing old results as current checks.      |
 
 ## Maintained architecture and source entries
 

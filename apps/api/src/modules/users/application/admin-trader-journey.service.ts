@@ -1,6 +1,5 @@
 import { Inject, Injectable } from "@nestjs/common";
 import type { QueryResultRow } from "@propfirm/database";
-import { challengeModelDisplayName } from "@propfirm/shared/challenge-products";
 import { RuntimeClients } from "../../../platform/infrastructure/runtime-clients.js";
 
 interface ChallengeRow extends QueryResultRow {
@@ -146,7 +145,7 @@ export class AdminTraderJourneyService {
       limitPerSection: 20,
       challenges: challenges.rows.map((row) => ({
         id: row.id,
-        modelName: challengeModelDisplayName(row.model_name),
+        modelName: row.model_name,
         accountSize: row.account_size,
         phase: row.phase,
         status: row.status,

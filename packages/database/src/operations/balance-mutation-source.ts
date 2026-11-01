@@ -13,7 +13,7 @@ export async function setBalanceMutationSource(
     readonly sourceEventId: string;
   },
 ): Promise<void> {
-  await transaction.query("SELECT set_config('pipzora.balance_mutation_source', $1, true)", [
+  await transaction.query("SELECT set_config('prop_venturas.balance_mutation_source', $1, true)", [
     JSON.stringify(input),
   ]);
 }

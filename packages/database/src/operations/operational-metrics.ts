@@ -62,7 +62,7 @@ export async function readOperationalBacklogs(database: Pick<DatabaseClient, "qu
     (SELECT count(*)::int FROM orders WHERE status IN ('PENDING','ACCEPTED','TRIGGERED')) AS pending_orders,
     (SELECT count(*)::int FROM friday_close_intents WHERE state<>'CLOSED') AS close_intents,
     (SELECT count(*)::int FROM friday_close_intents WHERE state='UNRESOLVED') AS unresolved_close_intents,
-    (SELECT count(*)::int FROM worker_heartbeats WHERE last_seen_at<public.pipzora_risk_now()-interval '90 seconds') AS stale_worker_heartbeats,
+    (SELECT count(*)::int FROM worker_heartbeats WHERE last_seen_at<public.prop_venturas_risk_now()-interval '90 seconds') AS stale_worker_heartbeats,
     (SELECT count(*)::int FROM worker_heartbeats WHERE status='FAILED') AS failed_worker_heartbeats,
     (SELECT count(*)::int FROM competition_operations WHERE status='RETRYABLE_FAILURE') AS retrying_worker_jobs,
     (SELECT count(*)::int FROM payment_reconciliation_attempts WHERE outcome='FAILED') AS failed_payment_reconciliations`,

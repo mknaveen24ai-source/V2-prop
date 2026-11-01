@@ -226,7 +226,7 @@ describe("Competition worker integration", () => {
       ],
     );
     const rules = {
-      schema: "PIPZORA_COMPETITION_RULES",
+      schema: "PROP_VENTURAS_COMPETITION_RULES",
       version: 1,
       startingBalance: "100000",
       currency: "USD",
@@ -350,7 +350,7 @@ describe("Competition worker integration", () => {
     const rewardId = randomUUID();
     const operationId = randomUUID();
     const rules = {
-      schema: "PIPZORA_COMPETITION_RULES",
+      schema: "PROP_VENTURAS_COMPETITION_RULES",
       version: 1,
       startingBalance: "100000",
       currency: "USD",

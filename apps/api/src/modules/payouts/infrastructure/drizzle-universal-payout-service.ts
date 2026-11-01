@@ -779,8 +779,9 @@ export class DrizzleUniversalPayoutService {
       });
       // P-02: the transfer starts PENDING on-chain reconciliation (migration 0055) and records
       // who marked it paid; the payout itself stays PAID whatever the chain later says (D-44).
-      await transaction.query(
-        `INSERT INTO payout_provider_transfers
+      await transaction
+        .query(
+          `INSERT INTO payout_provider_transfers
            (id,payout_id,provider,provider_idempotency_key,provider_reference,status,outcome_state,
             request_fingerprint,asset_quantity,asset,network,network_fee_quantity,
             network_fee_asset,created_at,updated_at,last_reconciled_at,version,
@@ -788,21 +789,22 @@ export class DrizzleUniversalPayoutService {
          VALUES ($1,$2,$3,$4,$5,'CONFIRMED','CONFIRMED',$6,$7,$8,$9,NULL,NULL,$10,$10,$10,0,
                  $11,$12,$10)
          ON CONFLICT (payout_id) DO NOTHING`,
-        [
-          randomUUID(),
-          payout.id,
-          input.provider,
-          input.providerIdempotencyKey,
-          input.providerReference,
-          transferFingerprint,
-          input.assetQuantity,
-          payout.asset,
-          payout.network,
-          input.at,
-          input.adminId,
-          paidAmount.btcUsdRate,
-        ],
-      ).catch(rethrowDuplicateTxReference);
+          [
+            randomUUID(),
+            payout.id,
+            input.provider,
+            input.providerIdempotencyKey,
+            input.providerReference,
+            transferFingerprint,
+            input.assetQuantity,
+            payout.asset,
+            payout.network,
+            input.at,
+            input.adminId,
+            paidAmount.btcUsdRate,
+          ],
+        )
+        .catch(rethrowDuplicateTxReference);
       const recordedTransfer = (
         await transaction.query<
           {

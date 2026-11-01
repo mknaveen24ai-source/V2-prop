@@ -1,6 +1,6 @@
 # Prop Venturas DEVTOOLS-001
 
-Isolated on-demand pnpm tooling. Read the root `PIPZORA-TOOLING-USAGE-GUIDE.md` and 23-entry verification manifest. This package is intentionally outside application workspace globs and adds no application providers or runtime dependencies.
+Isolated on-demand pnpm tooling. Read the root `PROP-VENTURAS-TOOLING-USAGE-GUIDE.md` and 23-entry verification manifest. This package is intentionally outside application workspace globs and adds no application providers or runtime dependencies.
 
 Prop Venturas CTO/user rules override ECC/Superpowers worktree, parallel-agent or publication suggestions. Choose one narrow workflow. Neither native plugin registration nor synthetic tests certify application integration.
 

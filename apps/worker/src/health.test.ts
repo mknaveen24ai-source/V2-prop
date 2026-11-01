@@ -78,7 +78,7 @@ describe("postgresHeartbeatAgeReader", () => {
       }) as never,
     });
     await expect(reader()).resolves.toBeNull();
-    expect(queries[0]?.text).toContain("pipzora_risk_now()");
+    expect(queries[0]?.text).toContain("prop_venturas_risk_now()");
     expect(queries[0]?.parameters).toEqual(["WORKER_PROCESS"]);
   });
 });

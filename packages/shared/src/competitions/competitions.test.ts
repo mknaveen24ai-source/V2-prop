@@ -23,7 +23,7 @@ const ranking = Object.freeze({
 });
 
 const snapshot: CompetitionRuleSnapshot = Object.freeze({
-  schema: "PIPZORA_COMPETITION_RULES",
+  schema: "PROP_VENTURAS_COMPETITION_RULES",
   version: 1,
   startingBalance: "100000",
   currency: "USD",

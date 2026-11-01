@@ -19,7 +19,7 @@ WITH candidates AS (
   LEFT JOIN public.challenge_models m ON m.id=p.model_id
   WHERE p.billing_kind='ONE_TIME' OR p.account_size=5000
      OR p.challenge_type IN ('TWO_STEP','THREE_STEP')
-     OR m.model_code IS DISTINCT FROM 'PIPZORA_ONE_STEP'
+     OR m.model_code IS DISTINCT FROM 'PROP_VENTURAS_ONE_STEP'
 )
 SELECT c.*,
   (SELECT count(*) FROM public.challenge_checkouts x WHERE x.challenge_product_id=c.id) AS checkouts,

@@ -20,11 +20,11 @@ const root = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 const evidenceDir = resolve(process.argv[2] ?? `${root}/output/phase05-evidence`);
 mkdirSync(evidenceDir, { recursive: true });
 const IMAGES = {
-  node: "node:22.23.4-alpine3.24@sha256:fe4f6d74e20370acb04ad889077d14d0f64a9c8ea6a42bc60cddf1e844699914",
+  node: "node:26.12.1-alpine3.24@sha256:40cd011b55415bc894e45b02fdd5a5dfde056921b7d23a64c74f80497af48797",
   alertmanager:
     "prom/alertmanager:v0.34.1@sha256:e9733bafb1bdef9b00e25a21f8f99dc26a22224bf16641ad754d1649f4c3357a",
   prometheus:
-    "prom/prometheus:v3.15.0@sha256:efd719c99d83b060d9daefdcf00360461adf279f45ef5391f8d111892118753e",
+    "prom/prometheus:v3.15.1@sha256:fa3302279710be2f21a8301ec17a8b4f2301fd829bd113839b3b6b02b6f191a2",
 };
 const NETWORK = "pf-lead-alert-demo";
 const NAMES = { mock: "pf-lead-tg-mock", alertmanager: "pf-lead-am", prometheus: "pf-lead-prom" };

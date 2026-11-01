@@ -752,7 +752,7 @@ describe("F-01 / F-02 detection against PostgreSQL (D-18, D-37, D-38, D-39)", ()
       try {
         await holder.query("BEGIN");
         await holder.query(
-          "SELECT pg_advisory_xact_lock(hashtext('pipzora:fraud:TRADE_CORRELATION'))",
+          "SELECT pg_advisory_xact_lock(hashtext('prop-venturas:fraud:TRADE_CORRELATION'))",
         );
         const outcome = await runIncrementalTradeCorrelation(database.client.pool, { now: NOW });
         expect(outcome).toEqual({ skipped: true, reason: "ALREADY_RUNNING" });

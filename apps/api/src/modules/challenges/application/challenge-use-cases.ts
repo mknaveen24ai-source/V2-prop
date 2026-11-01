@@ -15,7 +15,6 @@ import {
   challengeError,
   displayNumberNamespace,
   formatPublicAccountId,
-  phaseCount,
   phaseTarget,
   type AttemptStatus,
   type ChallengeType,
@@ -136,7 +135,6 @@ export class CreateChallengeUseCase {
       const phases = spec.ruleSnapshot["phases"];
       const phase: unknown = Array.isArray(phases) ? phases[0] : undefined;
       if (
-        spec.challengeType !== "ONE_STEP" ||
         !Array.isArray(phases) ||
         phases.length !== 1 ||
         !isJsonObject(phase) ||
@@ -247,8 +245,6 @@ export interface SubmitChallengeReviewInput {
 export class SubmitChallengeReviewUseCase {
   constructor(
     private readonly persistence: ChallengeLifecyclePersistencePort,
-    private readonly riskBootstrap: ChallengeRiskBootstrapPort,
-    private readonly brokerTradingDay: BrokerTradingDayPort,
     private readonly clock: Clock,
     private readonly ids: IdGenerator,
   ) {}
@@ -258,7 +254,6 @@ export class SubmitChallengeReviewUseCase {
     requireText(input.reason, "reason");
     requireText(input.idempotencyKey, "idempotencyKey");
     const reviewedAt = this.clock.now();
-    const brokerTradingDay = await this.brokerTradingDay.forInstant(reviewedAt);
     const reviewId = asId<ChallengeReviewId>(this.ids.generate());
     const request: JsonObject = {
       attemptId: input.attemptId,
@@ -273,62 +268,7 @@ export class SubmitChallengeReviewUseCase {
       reviewId,
       reviewedAt,
       requestFingerprint: fingerprint(request),
-      nextPhasePlan: (current) => {
-        const nextPhaseNumber = current.phaseNumber + 1;
-        if (nextPhaseNumber > phaseCount(current.challengeType)) {
-          throw challengeError("STATE_CONFLICT", "Final phase has no next activation plan");
-        }
-        const phaseId = asId<ChallengePhaseId>(this.ids.generate());
-        const attemptId = asId<ChallengePhaseAttemptId>(this.ids.generate());
-        const tradingAccountId = asId<TradingAccountId>(this.ids.generate());
-        const publicAccountId = formatPublicAccountId(
-          current.challengeType,
-          nextPhaseNumber,
-          current.basePublicNumber,
-        );
-        return {
-          phaseId,
-          attemptId,
-          tradingAccountId,
-          phaseNumber: nextPhaseNumber,
-          profitTargetPct: this.phaseTargetForSnapshot(
-            current.ruleSnapshot,
-            current.challengeType,
-            nextPhaseNumber,
-          ),
-          publicAccountId,
-          startedAt: null,
-          deadlineAt: null,
-          bootstrap: async (transaction, result) =>
-            this.riskBootstrap.bootstrap(transaction, {
-              tradingAccountId: result.tradingAccountId,
-              attemptId: result.attemptId,
-              accountSize: current.accountSize,
-              ruleSnapshot: current.ruleSnapshot,
-              ruleSnapshotVersion: current.ruleSnapshotVersion,
-              brokerTradingDay,
-              activatedAt: reviewedAt,
-            }),
-        };
-      },
     });
-  }
-
-  private phaseTargetForSnapshot(
-    snapshot: JsonObject,
-    challengeType: ChallengeType,
-    phaseNumber: number,
-  ): string {
-    const phases = snapshot["phases"];
-    if (Array.isArray(phases)) {
-      const found = (phases as readonly JsonValue[]).find(
-        (value): value is JsonObject => isJsonObject(value) && value["phaseNumber"] === phaseNumber,
-      );
-      const target = found?.["profitTargetPercent"];
-      if (typeof target === "string") return target;
-      throw challengeError("STATE_CONFLICT", "Canonical next-phase rule is incomplete");
-    }
-    return phaseTarget(challengeType, phaseNumber);
   }
 }
 

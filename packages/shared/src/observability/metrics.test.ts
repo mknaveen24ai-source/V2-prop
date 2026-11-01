@@ -120,7 +120,9 @@ describe("DB pool metrics", () => {
     expect(text).toContain(
       'prop_venturas_db_pool_connections{pool="main",state="total",service="api"} 6',
     );
-    expect(text).toContain('prop_venturas_db_pool_connections{pool="main",state="idle",service="api"} 2');
+    expect(text).toContain(
+      'prop_venturas_db_pool_connections{pool="main",state="idle",service="api"} 2',
+    );
     expect(text).toContain(
       'prop_venturas_db_pool_connections{pool="main",state="waiting",service="api"} 1',
     );
@@ -181,7 +183,9 @@ describe("database-backed operational gauges", () => {
     expect(text).toContain('prop_venturas_operational_snapshot_up{service="api"} 0');
     // Unknown, not zero: prom-client prints NaN as `Nan`, which Prometheus parses as NaN.
     expect(text).toMatch(/^prop_venturas_outbox_pending_messages\{service="api"\} nan$/im);
-    expect(text).toMatch(/^prop_venturas_outbox_oldest_pending_age_seconds\{service="api"\} nan$/im);
+    expect(text).toMatch(
+      /^prop_venturas_outbox_oldest_pending_age_seconds\{service="api"\} nan$/im,
+    );
     expect(text).not.toMatch(/^prop_venturas_worker_heartbeat_age_seconds\{/m);
   });
 

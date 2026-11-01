@@ -23,7 +23,7 @@ export type PolicyAcceptanceContext = (typeof POLICY_ACCEPTANCE_CONTEXTS)[number
 
 /** L-03 (migration 0054): append-only acceptance evidence (one row per acceptance event). Type, version and hash are bound to the
  * document row by a composite foreign key. The only permitted UPDATE is the data-subject erasure
- * workflow nulling ip and user_agent (transaction setting pipzora.subject_erasure_id). */
+ * workflow nulling ip and user_agent (transaction setting prop_venturas.subject_erasure_id). */
 export const policyAcceptances = pgTable(
   "policy_acceptances",
   {

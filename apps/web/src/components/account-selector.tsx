@@ -2,14 +2,8 @@ import { ChevronDownIcon } from "lucide-react";
 import type { ChangeEvent } from "react";
 import type { TraderChallengeSummary } from "../lib/trader-api";
 
-function modelLabel(model: TraderChallengeSummary["model"]): string {
-  if (model === "ONE_STEP") return "One-step";
-  if (model === "TWO_STEP") return "Two-step";
-  return "Three-step";
-}
-
 function contextLabel(challenge: TraderChallengeSummary): string {
-  return challenge.displayId ?? `${modelLabel(challenge.model)} · Phase ${challenge.currentPhase}`;
+  return challenge.displayId ?? `One-step · Phase ${challenge.currentPhase}`;
 }
 
 interface AccountSelectorProps {

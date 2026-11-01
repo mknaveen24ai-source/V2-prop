@@ -71,7 +71,7 @@ SELECT products.id AS product_id, models.id AS challenge_model_id, models.model_
          'qualifyingWeekPercent', phases.qualifying_week_percent::text
        ) ORDER BY phases.phase_number) AS phases
   FROM challenge_products products
-  JOIN challenge_models models ON models.id=products.model_id AND models.status='ACTIVE' AND models.model_code='PIPZORA_ONE_STEP' AND models.challenge_type='ONE_STEP'
+  JOIN challenge_models models ON models.id=products.model_id AND models.status='ACTIVE' AND models.model_code='PROP_VENTURAS_ONE_STEP' AND models.challenge_type='ONE_STEP'
   JOIN challenge_model_rule_versions versions ON versions.model_id=models.id
     AND versions.status='ACTIVE' AND versions.effective_at <= clock_timestamp()
   JOIN challenge_model_phase_rules phases ON phases.rule_version_id=versions.id

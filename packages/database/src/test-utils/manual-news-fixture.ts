@@ -5,7 +5,7 @@ import type { IsolatedTestDatabase } from "./isolated-test-database.js";
 export async function seedManualNewsAdmin(database: IsolatedTestDatabase) {
   const id = randomUUID();
   await database.client.query(
-    `INSERT INTO admin_identities(id,email_normalized,email_original,display_name,role,status,created_at,updated_at) VALUES($1,$2,$2,'Synthetic calendar admin','ADMIN','ACTIVE',public.pipzora_risk_now(),public.pipzora_risk_now())`,
+    `INSERT INTO admin_identities(id,email_normalized,email_original,display_name,role,status,created_at,updated_at) VALUES($1,$2,$2,'Synthetic calendar admin','ADMIN','ACTIVE',public.prop_venturas_risk_now(),public.prop_venturas_risk_now())`,
     [id, id + "@news.test"],
   );
   return id;

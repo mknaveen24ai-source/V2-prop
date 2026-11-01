@@ -1,6 +1,6 @@
 # Checkout, bundles and fulfillment
 
-**Status:** durable checkout/order/item/inventory reservation flows and trader bundle UI exist. Current catalog contains one evaluation model; historical mixed-model examples are not new purchasable offerings.
+**Status:** durable checkout/order/item/inventory reservation flows and trader bundle UI exist. The catalog contains exactly one evaluation model, `PROP_VENTURAS_ONE_STEP` ("Prop Venturas One-Step"); mixed-model examples in historical reports are not offerings.
 
 ## Capacity and reservation
 
@@ -8,7 +8,7 @@ A browser cart is provisional and does not reserve stock. Checkout validates cur
 
 [Capacity policy](../../apps/api/src/modules/commerce/domain/capacity-policy.ts) has an absolute quantity maximum of 10. Its purchasable-now calculation is the minimum of 10, available challenge slots after existing/open reservations, and funded slots after active funded accounts. Runtime [platform limits](../../packages/database/src/schema/operations/platform-limits.ts) and bundle configuration may further restrict a command; a draft “1..20” toggle must not override the code's absolute cap.
 
-Reservation expiry releases available inventory through the implemented persistence workflow. Selecting a model/size in a UI is not a durable allocation.
+Reservation expiry releases available inventory through the implemented persistence workflow. Selecting a size in a UI is not a durable allocation.
 
 ## Commercial authority and independent items
 

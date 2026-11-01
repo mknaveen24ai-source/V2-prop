@@ -47,7 +47,9 @@ describe("Engine metrics (O-01)", () => {
   it("reports not-ready and the failing phase", async () => {
     const text = await scrape({ ready: false, connected: false });
     expect(text).toContain('prop_venturas_engine_ready{service="engine"} 0');
-    expect(text).toContain('prop_venturas_engine_phase{phase="RECOVERY_FAILED",service="engine"} 1');
+    expect(text).toContain(
+      'prop_venturas_engine_phase{phase="RECOVERY_FAILED",service="engine"} 1',
+    );
     expect(text).toContain('prop_venturas_engine_market_data_connected{service="engine"} 0');
   });
 });

@@ -150,7 +150,7 @@ describe("P0-004C order terminalization, worker delivery, and qualification agai
                 ORDER BY pr.phase_number) AS phases
          FROM challenge_model_rule_versions rv JOIN challenge_models m ON m.id=rv.model_id
          JOIN challenge_model_phase_rules pr ON pr.rule_version_id=rv.id
-        WHERE m.model_code='PIPZORA_ONE_STEP' AND rv.rule_version=$1
+        WHERE m.model_code='PROP_VENTURAS_ONE_STEP' AND rv.rule_version=$1
         GROUP BY rv.id`,
       [version],
     );
@@ -164,7 +164,7 @@ describe("P0-004C order terminalization, worker delivery, and qualification agai
     const snapshot: JsonObject = {
       schemaVersion: 2,
       challengeType: "ONE_STEP",
-      modelId: "PIPZORA_ONE_STEP",
+      modelId: "PROP_VENTURAS_ONE_STEP",
       challengeModelId: rule.model_id,
       modelRuleVersionId: rule.id,
       ruleVersion: rule.rule_version,
@@ -278,7 +278,7 @@ describe("P0-004C order terminalization, worker delivery, and qualification agai
 
   async function pending(account: ChallengeLifecycleResult) {
     const clock = (
-      await database.client.query<{ at: Date }>("SELECT public.pipzora_risk_now() AS at", [])
+      await database.client.query<{ at: Date }>("SELECT public.prop_venturas_risk_now() AS at", [])
     ).rows[0]!.at;
     const orderAt = clock > executedAt ? clock : executedAt;
     await advanceQualificationClock(database, account.tradingAccountId, orderAt);

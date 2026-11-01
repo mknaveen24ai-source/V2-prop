@@ -160,7 +160,7 @@ export async function adminWeeklyTiers(signal?: AbortSignal): Promise<WeeklyTier
     items: items.map((item: unknown) => {
       const row = record(item);
       if (
-        row["modelCode"] !== "PIPZORA_ONE_STEP" ||
+        row["modelCode"] !== "PROP_VENTURAS_ONE_STEP" ||
         row["stepType"] !== "ONE_STEP" ||
         row["status"] !== "ACTIVE" ||
         !/^(10000|25000|50000|100000|200000)(?:\.0+)?$/.test(string(row["accountSize"]))

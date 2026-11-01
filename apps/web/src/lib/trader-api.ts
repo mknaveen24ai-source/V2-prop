@@ -21,7 +21,7 @@ export interface CurrentTrader {
   readonly accountSummary: TraderAccountSummary;
 }
 
-export type ChallengeModel = "ONE_STEP" | "TWO_STEP" | "THREE_STEP";
+export type ChallengeModel = "ONE_STEP";
 
 export interface TraderChallengeSummary {
   readonly id: string;
@@ -197,9 +197,7 @@ function envelopeData(value: unknown): unknown {
 
 function challengeModel(value: Record<string, unknown>): ChallengeModel {
   const model = stringField(value, "model");
-  if (model !== "ONE_STEP" && model !== "TWO_STEP" && model !== "THREE_STEP") {
-    throw invalidResponse();
-  }
+  if (model !== "ONE_STEP") throw invalidResponse();
   return model;
 }
 

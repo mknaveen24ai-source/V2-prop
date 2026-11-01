@@ -10,11 +10,9 @@ Security model and key classes: [SECURITY.md](SECURITY.md). Backups and PITR: [d
 cd /opt/prop-venturas                                       # the checkout holding .env (mode 0600)
 dc() { docker compose -f docker-compose.prod.yml "$@"; }
 export PROP_VENTURAS_IMAGE_TAG="$(cat .release)"            # the running release (12-char commit sha)
-export PIPZORA_IMAGE_TAG="$PROP_VENTURAS_IMAGE_TAG"          # compatibility with pre-rebrand releases
 ```
 
 - `.release` holds the running release's short sha and `.release.previous` the one before it. Images are tagged `prop-venturas/<service>:<sha>`; keep the previous release's images until the next deploy is verified (`docker image prune` only removes untagged images).
-- Existing installations keep their checkout location and Compose/data identities. Set both image-tag variables when crossing the rename; older releases still use `PIPZORA_IMAGE_TAG` and `pipzora/*` images.
 - Never print `.env` or paste secrets into a terminal that is logged. Edit it with `sudoedit .env` (or `nano .env`); compose re-reads it on every `up`.
 - Service names: `edge`, `api`, `engine`, `worker`, `redis`, `migrate` (one-shot), `backup`; optional profile `monitoring` adds `prometheus`, `grafana`, `node-exporter`.
 - Internal health endpoints (not reachable from the internet):
@@ -39,11 +37,7 @@ export PIPZORA_IMAGE_TAG="$PROP_VENTURAS_IMAGE_TAG"          # compatibility wit
 ```bash
 git fetch --tags origin && git log --oneline -1 <release-sha>
 dc ps                                                  # current stack healthy before you start
-dc exec backup sh -c 'if [ -x /opt/prop-venturas/backup/backup.sh ]; then
-  exec /opt/prop-venturas/backup/backup.sh
-else
-  exec /opt/pipzora/backup/backup.sh
-fi'                                                    # supports the installed pre-rebrand image too
+dc exec backup /opt/prop-venturas/backup/backup.sh     # a fresh encrypted set before the deploy
 date -u +%FT%TZ                                        # write down: PITR restore point
 ```
 
@@ -56,7 +50,6 @@ cp .release .release.previous
 git checkout --detach <release-sha>
 git rev-parse --short=12 HEAD > .release
 export PROP_VENTURAS_IMAGE_TAG="$(cat .release)"
-export PIPZORA_IMAGE_TAG="$PROP_VENTURAS_IMAGE_TAG"
 dc build                                               # api, engine, worker, migrate, edge, backup
 dc run --rm -e MIGRATION_MODE=check migrate            # validates the migrate config; no database access
 dc up -d                                               # migrate runs first; services wait for it
@@ -74,7 +67,7 @@ dc exec worker wget -qO- http://127.0.0.1:4200/health
 
 Then a smoke pass: trader login, quotes streaming, one Admin page, Grafana with no firing alerts.
 
-When crossing the rename in either direction, load the alert rules and dashboard queries that match the running exporters. Require healthy Prometheus targets and nonempty successful readiness/operational samples (`prop_venturas_engine_ready = 1` and `prop_venturas_operational_snapshot_up = 1` for this release; the legacy `pipzora_` prefix for older releases). Verify the loaded rules use that same prefix. An empty query or an absence of firing alerts does not pass this check.
+With the monitoring profile, require healthy Prometheus targets and nonempty successful readiness/operational samples (`prop_venturas_engine_ready = 1` and `prop_venturas_operational_snapshot_up = 1`). An empty query or an absence of firing alerts does not pass this check.
 
 **Escalate** if `migrate` fails (old containers keep serving; see [Migrations](#run-and-roll-back-migrations)) or any service stays unhealthy after 3 minutes → [Roll back](#roll-back).
 
@@ -90,7 +83,6 @@ When crossing the rename in either direction, load the alert rules and dashboard
 git checkout --detach "$(cat .release.previous)"
 cp .release.previous .release
 export PROP_VENTURAS_IMAGE_TAG="$(cat .release)"
-export PIPZORA_IMAGE_TAG="$PROP_VENTURAS_IMAGE_TAG"
 # --no-deps: skip the previous release's migrate job. Its runner refuses a database that already
 # has the newer release's migrations (UNKNOWN_STANDARD_MIGRATION_HISTORY), which would block startup.
 dc up -d --no-deps --no-build api engine worker edge
@@ -142,7 +134,7 @@ dc exec backup ls /backups                             # local sets, newest last
 # The private age identity comes from escrow onto a tmpfs, readable only by uid 1000 (the backup
 # user); the target URL goes in a file there too, so neither lands in shell history.
 sudo install -d -m 0700 -o 1000 -g 1000 /run/prop-venturas-restore /srv/prop-venturas-restore/kyc
-sudo install -m 0400 -o 1000 -g 1000 <escrow copy>/pipzora-backup.key /run/prop-venturas-restore/
+sudo install -m 0400 -o 1000 -g 1000 <escrow copy>/prop-venturas-backup.key /run/prop-venturas-restore/
 sudo install -m 0400 /dev/stdin /run/prop-venturas-restore/target-url   # paste the EMPTY target's URL, Ctrl-D
 
 # KYC files go to a mounted directory: the service's own /tmp is a 64 MB tmpfs.
@@ -150,7 +142,7 @@ dc run --rm --no-deps \
   -v /run/prop-venturas-restore:/run/prop-venturas-restore:ro -v /srv/prop-venturas-restore/kyc:/restore/kyc \
   backup /opt/prop-venturas/backup/restore.sh \
   --backup-dir /backups/<id> \
-  --identity /run/prop-venturas-restore/pipzora-backup.key \
+  --identity /run/prop-venturas-restore/prop-venturas-backup.key \
   --target-url "$(sudo cat /run/prop-venturas-restore/target-url)" \
   --kyc-dir /restore/kyc/<id>
 sudo rm -rf /run/prop-venturas-restore                       # the identity never stays on the server
@@ -345,5 +337,7 @@ dc exec engine sh -c 'wget -qS --spider "${BIQUOTE_BASE_URL:-https://biquote.io}
 | Provider egress checks                | Plisio answers 302, BiQuote 200 from inside the containers                                                                                                                              |
 
 Re-run from the committed release `6c539d8` (`SOURCE=head`): passed, every check ok (restore 7 s, Engine ready again in 7 s), nothing left behind.
+
+These runs predate the Prop Venturas rename of the Compose project, database role and image names. A new run needs `PREVIOUS` set to a release cut after the rename (see the header of the script).
 
 Not rehearsable locally: managed-PostgreSQL PITR (§ B, provider console), Cloudflare, real provider outages, Admin UI steps (covered by the Admin test suites).

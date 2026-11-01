@@ -187,8 +187,9 @@ describe("[O-01] metrics are unreachable through the edge", () => {
     "/health",
   ];
   const exposesPrometheus = (response) =>
-    /# HELP |# TYPE |nodejs_eventloop_lag_seconds|prop_venturas_|process_cpu_/.test(response.text) ||
-    /version=0\.0\.4|openmetrics/i.test(response.headers["content-type"] ?? "");
+    /# HELP |# TYPE |nodejs_eventloop_lag_seconds|prop_venturas_|process_cpu_/.test(
+      response.text,
+    ) || /version=0\.0\.4|openmetrics/i.test(response.headers["content-type"] ?? "");
 
   it("the metrics listeners are live on loopback (so the checks below are not vacuous)", async () => {
     for (const base of [state.urls.apiMetrics, state.urls.engineMetrics]) {

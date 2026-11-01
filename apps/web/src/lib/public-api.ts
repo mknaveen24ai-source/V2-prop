@@ -260,7 +260,7 @@ function parseNewsRules(value: unknown): ChallengeProductNewsRules | undefined {
 function isCurrentWeeklyProduct(value: unknown): value is Record<string, unknown> {
   if (
     !isRecord(value) ||
-    value["modelId"] !== "PIPZORA_ONE_STEP" ||
+    value["modelId"] !== "PROP_VENTURAS_ONE_STEP" ||
     value["structuralType"] !== "ONE_STEP" ||
     value["billingFrequency"] !== "WEEKLY"
   )

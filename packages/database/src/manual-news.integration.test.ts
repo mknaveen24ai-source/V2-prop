@@ -123,6 +123,60 @@ describe("MANUAL-NEWS-001 PostgreSQL publication authority", () => {
     expect(await fundedNewsEntryCode(db.client, funded)).toBe(code);
     expect(await fundedNewsEntryCode(db.client, evaluation)).toBeNull();
   });
+  it.each([
+    [2, "NEWS_RESTRICTED"],
+    [6, "NEWS_RESTRICTED"],
+    [7, null],
+  ])(
+    "unions overlapping/touching windows but preserves a real gap (%s minutes)",
+    async (offset, code) => {
+      await publish([
+        event,
+        {
+          ...event,
+          id: randomUUID(),
+          scheduledAt: new Date(Date.parse(event.scheduledAt) + offset * 60000).toISOString(),
+        },
+      ]);
+      await clock(END);
+      expect(await fundedNewsEntryCode(db.client, funded)).toBe(code);
+    },
+  );
+  it("samples the database clock after waiting for the account lock", async () => {
+    await publish();
+    const held = await db.client.pool.connect();
+    try {
+      await held.query("BEGIN");
+      await held.query("SELECT id FROM trading_accounts WHERE id=$1 FOR UPDATE", [funded]);
+      const check = fundedNewsEntryCode(db.client, funded);
+      await clock(START);
+      await held.query("COMMIT");
+      expect(await check).toBe("NEWS_RESTRICTED");
+    } finally {
+      await held.query("ROLLBACK");
+      held.release();
+    }
+  });
+  it("retains the original static floor and cannot reopen while any target is unresolved", async () => {
+    await position();
+    await publish();
+    await clock(START);
+    await planFundedNewsAccount(db.client, funded);
+    await clock(END);
+    await db.client.query(
+      "UPDATE funded_news_restrictions SET state='COMPLETED' WHERE trading_account_id=$1",
+      [funded],
+    );
+    expect(await fundedNewsEntryCode(db.client, funded)).toBe("NEWS_LIQUIDATION_PENDING");
+    expect(
+      (
+        await db.client.query(
+          "SELECT starting_balance*0.98 AS floor FROM trading_accounts WHERE id=$1",
+          [funded],
+        )
+      ).rows[0]?.["floor"],
+    ).toBe("98000.0000000000");
+  });
   it.each(["LOW", "MEDIUM"] as const)(
     "published %s events do not restrict funded exposure",
     async (impact) => {
@@ -397,7 +451,7 @@ describe("MANUAL-NEWS-001 PostgreSQL publication authority", () => {
       );
     } finally {
       await db.client.query(
-        `INSERT INTO manual_news_control VALUES('MANUAL_ADMIN',public.pipzora_risk_now(),'{"positionIds":[],"orderIds":[]}'::jsonb) ON CONFLICT DO NOTHING`,
+        `INSERT INTO manual_news_control VALUES('MANUAL_ADMIN',public.prop_venturas_risk_now(),'{"positionIds":[],"orderIds":[]}'::jsonb) ON CONFLICT DO NOTHING`,
         [],
       );
       await db.client.query(

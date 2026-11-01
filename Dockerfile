@@ -10,7 +10,7 @@
 # ---------------------------------------------------------------------------------------------
 # Build stages
 # ---------------------------------------------------------------------------------------------
-FROM node:22.23.4-alpine3.24@sha256:fe4f6d74e20370acb04ad889077d14d0f64a9c8ea6a42bc60cddf1e844699914 AS workspace
+FROM node:26.12.1-alpine3.24@sha256:40cd011b55415bc894e45b02fdd5a5dfde056921b7d23a64c74f80497af48797 AS workspace
 ENV CI=true \
     TURBO_TELEMETRY_DISABLED=1 \
     DO_NOT_TRACK=1
@@ -55,7 +55,7 @@ RUN pnpm exec turbo run build \
 # ---------------------------------------------------------------------------------------------
 # Node runtime base: no package managers, non-root, production mode
 # ---------------------------------------------------------------------------------------------
-FROM node:22.23.4-alpine3.24@sha256:fe4f6d74e20370acb04ad889077d14d0f64a9c8ea6a42bc60cddf1e844699914 AS node-runtime
+FROM node:26.12.1-alpine3.24@sha256:40cd011b55415bc894e45b02fdd5a5dfde056921b7d23a64c74f80497af48797 AS node-runtime
 RUN rm -rf /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/corepack /opt/yarn-* \
       /usr/local/bin/npm /usr/local/bin/npx /usr/local/bin/corepack \
       /usr/local/bin/yarn /usr/local/bin/yarnpkg
@@ -67,9 +67,9 @@ FROM node-runtime AS api
 COPY --from=backend-build /out/api /app
 # KYC_PRIVATE_STORAGE_ROOT: a named volume mounted here inherits this owner and mode.
 # DSAR_EXPORT_STORAGE_ROOT (L-02) is handled the same way.
-RUN mkdir -p /var/lib/pipzora/kyc /var/lib/pipzora/exports \
-    && chown node:node /var/lib/pipzora/kyc /var/lib/pipzora/exports \
-    && chmod 0700 /var/lib/pipzora/kyc /var/lib/pipzora/exports
+RUN mkdir -p /var/lib/prop-venturas/kyc /var/lib/prop-venturas/exports \
+    && chown node:node /var/lib/prop-venturas/kyc /var/lib/prop-venturas/exports \
+    && chmod 0700 /var/lib/prop-venturas/kyc /var/lib/prop-venturas/exports
 USER node
 EXPOSE 4000
 HEALTHCHECK --interval=15s --timeout=5s --start-period=30s --retries=3 \
@@ -135,19 +135,23 @@ CMD ["/opt/prop-venturas/backup/service.sh"]
 # DV-05: the released Caddy 2.11.7 binary is built with Go 1.26.8 and golang.org/x/net 0.59.0
 # (HIGH: HTTP/2 SETTINGS and Range-header DoS, TLS ECH DoS, x509 intermediates). Rebuild the same
 # Caddy version with the patched toolchain until a Caddy release ships them; drop this stage then.
+# Go 1.27.2 lacks the crypto/x509 intermediate fix (CVE-2026-111943, fixed in 1.26.10 and 1.27.3);
+# stay on 1.26.10 until 1.27.3 clears the seven-day cooldown (Dependabot proposes it after 2026-11-03).
 FROM golang:1.26.10-alpine3.24@sha256:27f2d3b83cfc5803c8078f8e730af0f7c431bf067afaec8f60a36fb763187cba AS caddy-build
 ENV CGO_ENABLED=0 \
     GOFLAGS=-trimpath
 RUN go install github.com/caddyserver/xcaddy/cmd/xcaddy@v0.4.5 \
-    && xcaddy build v2.11.7 --replace golang.org/x/net=golang.org/x/net@v0.60.0 --output /out/caddy
+    && xcaddy build v2.11.7 --replace golang.org/x/net=golang.org/x/net@v0.60.0 \
+      --replace github.com/go-jose/go-jose/v4=github.com/go-jose/go-jose/v4@v4.1.6 --output /out/caddy
 
 FROM caddy:2.11.7-alpine@sha256:eb4d35b7452d1ab6171fbdbe8d9275b2301dad6dad92115d91e19fb9b24d510f AS edge
 # Non-root. The rebuilt binary carries no file capability (no-new-privileges would ignore it);
 # compose lets the container bind 80/443 with net.ipv4.ip_unprivileged_port_start=0.
 COPY --from=caddy-build /out/caddy /usr/bin/caddy
-# The base (alpine 3.23.7) ships brotli-libs 1.2.0-r0 (CVE-2026-111497, HIGH, via libcurl); drop the
-# pin once the pinned caddy digest carries 1.2.1-r0 or newer.
-RUN apk add --no-cache brotli-libs=1.2.1-r0 \
+# The base (alpine 3.23.7) ships brotli-libs 1.2.0-r0 (CVE-2026-111497, HIGH, via libcurl) and
+# curl/libcurl 8.22.0-r0 (CVE-2026-92392, HIGH, HTTP/2 upload use-after-free); drop each pin once
+# the pinned caddy digest carries brotli-libs 1.2.1-r0 and curl 8.23.0-r0 or newer.
+RUN apk add --no-cache brotli-libs=1.2.1-r0 curl=8.23.0-r0 libcurl=8.23.0-r0 \
     && addgroup -S -g 10001 caddy \
     && adduser -S -D -H -u 10001 -G caddy -s /sbin/nologin caddy
 COPY deploy/Caddyfile /etc/caddy/Caddyfile

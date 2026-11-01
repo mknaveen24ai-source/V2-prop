@@ -355,7 +355,7 @@ export class PostgresExecutionPersistence implements OpeningExecutionPersistence
         if (input.quoteValidUntil) {
           const at = (
             await transaction.query<{ at: Date } & QueryResultRow>(
-              "SELECT public.pipzora_risk_now() AS at",
+              "SELECT public.prop_venturas_risk_now() AS at",
               [],
             )
           ).rows[0]!.at;

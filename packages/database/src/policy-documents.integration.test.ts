@@ -370,7 +370,7 @@ describe("L-03 / F-03 migration 0054 constraints and guards", () => {
 
     const underErasure = (statement: string, id: string, erasure = ERASURE_ID) =>
       withTransaction(database.client.pool, async (transaction) => {
-        await transaction.query("SELECT set_config('pipzora.subject_erasure_id', $1, true)", [
+        await transaction.query("SELECT set_config('prop_venturas.subject_erasure_id', $1, true)", [
           erasure,
         ]);
         return transaction.query(statement, [id]);

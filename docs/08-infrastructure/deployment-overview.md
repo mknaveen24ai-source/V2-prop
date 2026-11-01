@@ -1,10 +1,10 @@
 # Deployment overview
 
-**Status:** repository source describes static marketing output, local data containers and same-origin operational routing. It does not prove any current production deployment. The founder reports removing website hosting while retaining `pipzora.online`; Pages/DNS/domain operation is externally unverified. DOCS-002 freezes publication and live settings.
+**Status:** repository source describes static marketing output, local data containers and same-origin operational routing. It does not prove any current production deployment. The founder reported removing website hosting while retaining the domain of the earlier brand; the Prop Venturas domain is `propventuras.com`. Pages/DNS/domain operation is externally unverified. DOCS-002 freezes publication and live settings.
 
 ## Two deployment domains
 
-Marketing compiles to static `apps/marketing/dist`. Earlier founder-provided context named Cloudflare Pages project `pipzora-marketing`, production branch `main` and domain `https://pipzora.online`; the latest removal-of-hosting report prevents treating that record as current hosting proof. The selected Prop Venturas domain is `propventuras.com`; configuring or verifying it is separate release work. Actual project/build/domain/preview settings require account-side verification. Source scripts support the output, not dashboard state.
+Marketing compiles to static `apps/marketing/dist`. Earlier founder-provided context named a Cloudflare Pages project and production branch `main` for the domain of the earlier brand; the latest removal-of-hosting report prevents treating that record as current hosting proof. The selected Prop Venturas domain is `propventuras.com`; the Pages project name is to be configured, and configuring or verifying the project and domain is separate release work. Actual project/build/domain/preview settings require account-side verification. Source scripts support the output, not dashboard state.
 
 API, Engine and Worker require persistent Node processes and PostgreSQL/private dependencies. Trader, Admin and Support builds require appropriate API/realtime routing and cookie origins. These services are not shown deployed on Cloudflare Pages by the marketing application.
 

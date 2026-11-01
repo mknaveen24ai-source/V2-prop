@@ -27,7 +27,7 @@ const psql = (sql) =>
 // Orders need a published, verified EURUSD session schedule (admin-published in real use).
 // Insert a synthetic test-only one for the stack's current Monday–Friday week if none exists.
 psql(`WITH week AS (
-        SELECT date_trunc('week', pipzora_risk_now() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC' AS monday
+        SELECT date_trunc('week', prop_venturas_risk_now() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC' AS monday
       ) INSERT INTO instrument_session_schedules(id,symbol,document,verified_at)
       SELECT gen_random_uuid(),'EURUSD',jsonb_build_object(
                'symbol','EURUSD','timeZone','UTC','authority','PERF HARNESS ONLY',

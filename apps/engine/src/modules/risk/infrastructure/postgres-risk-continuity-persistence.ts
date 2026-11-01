@@ -12,7 +12,7 @@ import type {
 
 /** Serializes continuity mutations independently of the session ownership lock, so a stale
  * owner and its successor can never interleave a containment with a checkpoint or close. */
-const CONTINUITY_LOCK = "pipzora-engine-risk-continuity";
+const CONTINUITY_LOCK = "prop-venturas-engine-risk-continuity";
 const HOLD_BATCH = 500;
 
 interface EpochRow extends QueryResultRow {
@@ -79,7 +79,7 @@ export class PostgresRiskContinuityPersistence implements RiskContinuityPersiste
       await transaction.query("SELECT pg_advisory_xact_lock(hashtext($1))", [CONTINUITY_LOCK]);
       const now = (
         await transaction.query<{ now: Date } & QueryResultRow>(
-          "SELECT public.pipzora_risk_now() AS now",
+          "SELECT public.prop_venturas_risk_now() AS now",
           [],
         )
       ).rows[0]!.now;
@@ -224,7 +224,7 @@ export class PostgresRiskContinuityPersistence implements RiskContinuityPersiste
     return withTransaction(this.database.pool, async (transaction) => {
       await transaction.query("SELECT pg_advisory_xact_lock(hashtext($1))", [CONTINUITY_LOCK]);
       const updated = await transaction.query(
-        `WITH at AS (SELECT public.pipzora_risk_now() AS now)
+        `WITH at AS (SELECT public.prop_venturas_risk_now() AS now)
          UPDATE engine_risk_continuity_epochs epoch
             SET evidence_complete_through=GREATEST(epoch.evidence_complete_through,
                   at.now - make_interval(secs => $2::double precision / 1000)),

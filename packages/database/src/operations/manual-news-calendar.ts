@@ -71,7 +71,7 @@ export class ManualNewsCalendar {
       scheduled_at: Date;
       status: NewsEvent["status"];
     }>(
-      `SELECT e.id,e.title,e.currency,e.impact,e.scheduled_at,e.status FROM economic_events e JOIN economic_event_revisions r ON r.event_id=e.id AND r.superseded_at IS NULL JOIN manual_news_publications p ON p.publication_run_id=r.publication_run_id WHERE e.provider='MANUAL_ADMIN' AND e.status='SCHEDULED' AND e.scheduled_at+interval '3 minutes'>public.pipzora_risk_now() ORDER BY e.scheduled_at,e.id LIMIT 100`,
+      `SELECT e.id,e.title,e.currency,e.impact,e.scheduled_at,e.status FROM economic_events e JOIN economic_event_revisions r ON r.event_id=e.id AND r.superseded_at IS NULL JOIN manual_news_publications p ON p.publication_run_id=r.publication_run_id WHERE e.provider='MANUAL_ADMIN' AND e.status='SCHEDULED' AND e.scheduled_at+interval '3 minutes'>public.prop_venturas_risk_now() ORDER BY e.scheduled_at,e.id LIMIT 100`,
       [],
     );
     return newsBlackouts(
@@ -125,13 +125,13 @@ export class ManualNewsCalendar {
       const version = (BigInt(old?.version ?? "0") + 1n).toString();
       const w = (
         await tx.query<Week>(
-          `INSERT INTO manual_news_weeks(week_start,version,events,updated_by,updated_at) VALUES($1,$2,$3::jsonb,$4,public.pipzora_risk_now())
-        ON CONFLICT(week_start) DO UPDATE SET version=$2,events=$3::jsonb,updated_by=$4,updated_at=public.pipzora_risk_now() RETURNING *`,
+          `INSERT INTO manual_news_weeks(week_start,version,events,updated_by,updated_at) VALUES($1,$2,$3::jsonb,$4,public.prop_venturas_risk_now())
+        ON CONFLICT(week_start) DO UPDATE SET version=$2,events=$3::jsonb,updated_by=$4,updated_at=public.prop_venturas_risk_now() RETURNING *`,
           [input.weekStart, version, JSON.stringify(events), actor],
         )
       ).rows[0]!;
       await tx.query(
-        `INSERT INTO manual_news_audit(id,week_start,version,action,actor_id,reason,evidence,created_at) VALUES($1,$2,$3,'DRAFT_SAVED',$4,$5,$6::jsonb,public.pipzora_risk_now())`,
+        `INSERT INTO manual_news_audit(id,week_start,version,action,actor_id,reason,evidence,created_at) VALUES($1,$2,$3,'DRAFT_SAVED',$4,$5,$6::jsonb,public.prop_venturas_risk_now())`,
         [
           randomUUID(),
           input.weekStart,
@@ -173,7 +173,7 @@ export class ManualNewsCalendar {
         throw new Error("NEWS_VERSION_CONFLICT");
       await tx.query("SELECT pg_advisory_xact_lock(hashtext('funded-news-calendar'))", []);
       await tx.query("SELECT public.assert_manual_news_authority()", []);
-      const at = (await tx.query<{ at: Date }>("SELECT public.pipzora_risk_now() AS at", []))
+      const at = (await tx.query<{ at: Date }>("SELECT public.prop_venturas_risk_now() AS at", []))
         .rows[0]!.at;
       const existing = (
         await tx.query<{

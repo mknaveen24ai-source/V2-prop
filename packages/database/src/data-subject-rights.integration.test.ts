@@ -333,7 +333,7 @@ describe("L-02 / G-02 migration 0056", () => {
     run: (sql: typeof query) => Promise<Result>,
   ) {
     return withTransaction(database.client.pool, async (transaction) => {
-      await transaction.query("SELECT set_config('pipzora.subject_erasure_id', $1, true)", [
+      await transaction.query("SELECT set_config('prop_venturas.subject_erasure_id', $1, true)", [
         setting,
       ]);
       return run((text, parameters = []) => transaction.query(text, parameters) as never);

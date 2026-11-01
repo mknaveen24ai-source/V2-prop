@@ -33,5 +33,5 @@ plans
 prop-venturas-fix-prompts
 *.md
 *.docx
-PIPZORA-*.json
+PROP-VENTURAS-*.json
 docker-compose*.yml

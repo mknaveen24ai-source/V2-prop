@@ -5,7 +5,7 @@ import { MarketingHeader } from "./components/marketing-header";
 import { MarketingFooter } from "./components/marketing-footer";
 import { Metadata, RouteFocus } from "./components/metadata";
 import { ContactCta, PageIntro } from "./components/editorial";
-import { LEGACY_THEME_KEY, THEME_KEY } from "./data/site";
+import { THEME_KEY } from "./data/site";
 import { HomeRoute } from "./routes/home-route";
 import { AboutRoute } from "./routes/about-route";
 import { PlatformRoute } from "./routes/platform-route";
@@ -21,7 +21,7 @@ import { PayoutTermsRoute } from "./routes/payout-terms-route";
 
 export function App() {
   return (
-    <ThemeProvider storageKey={THEME_KEY} legacyStorageKey={LEGACY_THEME_KEY}>
+    <ThemeProvider storageKey={THEME_KEY}>
       <TooltipProvider>
         <Metadata />
         <RouteFocus />

@@ -78,7 +78,7 @@ describe("isolated test database safety", () => {
   });
   beforeEach(() => {
     vi.stubEnv("PROP_VENTURAS_RETAIN_ISOLATED_TEST_DATABASES", undefined);
-    vi.stubEnv("PIPZORA_RETAIN_ISOLATED_TEST_DATABASES", "false");
+    vi.stubEnv("PROP_VENTURAS_RETAIN_ISOLATED_TEST_DATABASES", "false");
     vi.resetAllMocks();
     maintenancePoolMocks.connect.mockResolvedValue({
       query: maintenancePoolMocks.query,
@@ -234,7 +234,7 @@ describe("isolated test database safety", () => {
 
   it.each([
     "PROP_VENTURAS_RETAIN_ISOLATED_TEST_DATABASES",
-    "PIPZORA_RETAIN_ISOLATED_TEST_DATABASES",
+    "PROP_VENTURAS_RETAIN_ISOLATED_TEST_DATABASES",
   ])(
     "retains factory-created databases with explicit evidence-retention opt-in via %s",
     async (key) => {
@@ -261,7 +261,7 @@ describe("isolated test database safety", () => {
   );
 
   it("retains failed factory initialization without hiding the original error", async () => {
-    vi.stubEnv("PIPZORA_RETAIN_ISOLATED_TEST_DATABASES", "true");
+    vi.stubEnv("PROP_VENTURAS_RETAIN_ISOLATED_TEST_DATABASES", "true");
     const primaryError = new Error("migration failed");
     migrationMocks.apply.mockRejectedValue(primaryError);
     const authorization = authorizeDestructiveTestDatabase(

@@ -1,4 +1,4 @@
-name: pipzora-devtools-001
+name: prop-venturas-devtools-001
 services:
   synthetic-health:
     image: louislam/uptime-kuma@sha256:99286a05eb86191f3f1aab9b537950aa55b958e77d9f7a2385bc9332674e6e00

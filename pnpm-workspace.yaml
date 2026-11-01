@@ -25,18 +25,19 @@ allowBuilds:
   "@scarf/scarf": false
   argon2: true
   esbuild: true
-# D-28: body-parser 2.4.0 (CVE-2026-111181) and multer 2.5.0 (CVE-2026-113872) fix HIGH DoS
-# advisories and were published 2026-10-22, inside the seven-day window. Exempt only these exact
-# versions (both carry npm provenance); drop both lines after 2026-10-29.
 minimumReleaseAgeExclude:
   - tailwind-merge@3.7.0
-  - body-parser@2.4.0
-  - multer@2.5.0
 overrides:
-  "@nestjs/swagger@11.4.7>js-yaml": 5.4.1
   qs: 6.16.1
-  # Patched releases of express 5.2.1's body parser and @nestjs/platform-express 11.2.6's exact
+  # Patched releases of express 5.3.0's body parser and @nestjs/platform-express 12.2.0's exact
   # multer pin (D-28); drop each override once its dependent requires the patched version.
   body-parser: 2.4.0
   multer: 2.5.0
   "@esbuild-kit/core-utils>esbuild": 0.25.12
+# GHSA-g3hv-75wg-m249 (moderate minimatch glob DoS) has no 10.x fix, and only ESLint and
+# typescript-eslint use minimatch, on our own lint globs; no shipped code depends on it. The
+# patched 11.0.1 (2026-10-27) brings a new dependency first published the same day, so it waits
+# out the seven-day window: after 2026-11-04, override minimatch to 11.0.x and drop this ignore.
+auditConfig:
+  ignoreGhsas:
+    - GHSA-g3hv-75wg-m249

@@ -111,7 +111,7 @@ describe("PostgreSQL commerce and challenge persistence", () => {
       [
         values.id ?? PRODUCT_ID,
         values.productVersion ?? "1",
-        values.challengeType ?? "TWO_STEP",
+        values.challengeType ?? "ONE_STEP",
         values.accountSize ?? "100000.12345678",
         values.basePrice ?? "499.99000000",
         values.currency ?? "USD",
@@ -124,7 +124,7 @@ describe("PostgreSQL commerce and challenge persistence", () => {
     const snapshot = values.productSnapshot ?? {
       accountSize: "100000.12345678",
       basePrice: "499.99000000",
-      challengeType: "TWO_STEP",
+      challengeType: "ONE_STEP",
       productVersion: 1,
     };
     const checkoutId =
@@ -175,7 +175,7 @@ describe("PostgreSQL commerce and challenge persistence", () => {
         values.id ?? CHALLENGE_ID,
         values.userId === undefined ? USER_ID : values.userId,
         values.challengeOrderId === undefined ? ORDER_ID : values.challengeOrderId,
-        values.challengeType ?? "TWO_STEP",
+        values.challengeType ?? "ONE_STEP",
         values.originalAccountSize ?? "100000.12345678",
         values.productVersion ?? "1",
         values.currentPhaseNumber ?? "1",
@@ -477,7 +477,7 @@ describe("PostgreSQL commerce and challenge persistence", () => {
     const snapshot = {
       accountSize: "100000.12345678",
       basePrice: "499.99000000",
-      challengeType: "TWO_STEP",
+      challengeType: "ONE_STEP",
       productVersion: 1,
     };
     const checkoutId = await insertChallengeCheckoutFixture(testDatabase, {

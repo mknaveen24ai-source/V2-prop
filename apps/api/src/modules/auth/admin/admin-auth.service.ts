@@ -188,6 +188,7 @@ export class AdminAuthService {
 
   async login(input: AdminLoginInput): Promise<
     Readonly<{
+      adminId: string;
       preauthCredential: string;
       challengeExpiresAt: string;
       twoFactorRequired: true;
@@ -250,6 +251,7 @@ export class AdminAuthService {
       occurredAt: new Date(),
     });
     return Object.freeze({
+      adminId: admin.id,
       preauthCredential: credential,
       challengeExpiresAt: new Date(state.exp * 1000).toISOString(),
       twoFactorRequired: true as const,
@@ -259,6 +261,24 @@ export class AdminAuthService {
   async verifySecondFactor(
     credential: string,
     input: AdminSecondFactorInput,
+  ): Promise<Readonly<{ accessToken: string; refreshCredential: string; expiresIn: number }>> {
+    return this.completePreauth(credential, input);
+  }
+
+  async completeLocalPasswordLogin(credential: string) {
+    if (
+      this.config.appEnv !== "local" ||
+      this.config.nodeEnv !== "development" ||
+      this.config.auth.admin.localPasswordOnlyAdminId === undefined
+    ) {
+      throw new AdminAuthError("ADMIN_SECOND_FACTOR_INVALID", "Second factor is invalid");
+    }
+    return this.completePreauth(credential, null);
+  }
+
+  private async completePreauth(
+    credential: string,
+    input: AdminSecondFactorInput | null,
   ): Promise<Readonly<{ accessToken: string; refreshCredential: string; expiresIn: number }>> {
     const serialized = await (
       await this.coordinator()
@@ -296,7 +316,13 @@ export class AdminAuthService {
 
       let valid = false;
       let usedRecoveryCode = false;
-      if (input.code !== undefined) {
+      if (input === null) {
+        // Only a freshly password-verified, explicitly selected local demo identity qualifies.
+        valid =
+          this.config.appEnv === "local" &&
+          this.config.nodeEnv === "development" &&
+          admin.id === this.config.auth.admin.localPasswordOnlyAdminId;
+      } else if (input.code !== undefined) {
         valid = await this.verifyTotp(admin.totp_secret_encrypted, input.code);
       } else if (input.recoveryCode !== undefined) {
         const consumed = await transaction.query(
@@ -359,7 +385,12 @@ export class AdminAuthService {
       await adminSecurityEvent(transaction, {
         adminId: admin.id,
         sessionId,
-        eventType: usedRecoveryCode ? "ADMIN_RECOVERY_CODE_USED" : "ADMIN_TOTP_VERIFIED",
+        eventType:
+          input === null
+            ? "ADMIN_LOCAL_PASSWORD_LOGIN"
+            : usedRecoveryCode
+              ? "ADMIN_RECOVERY_CODE_USED"
+              : "ADMIN_TOTP_VERIFIED",
         success: true,
         occurredAt: now,
       });

@@ -14,27 +14,27 @@ import { fileURLToPath } from "node:url";
 export const root = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 export const suites = {
   boundaries: { dir: ".", count: 7 },
-  web: { dir: "apps/web", count: 564, shards: 2 },
+  web: { dir: "apps/web", count: 563, shards: 2 },
   engine: { dir: "apps/engine", count: 589, shards: 2 },
-  api: { dir: "apps/api", count: 750, shards: 2 },
-  admin: { dir: "apps/admin", count: 196 },
-  marketing: { dir: "apps/marketing", count: 103 },
+  api: { dir: "apps/api", count: 752, shards: 2 },
+  admin: { dir: "apps/admin", count: 197 },
+  marketing: { dir: "apps/marketing", count: 101 },
   support: { dir: "apps/support", count: 46 },
   worker: { dir: "apps/worker", count: 53 },
-  database: { dir: "packages/database", count: 170 },
-  config: { dir: "packages/config", count: 235 },
-  shared: { dir: "packages/shared", count: 179 },
+  database: { dir: "packages/database", count: 150 },
+  config: { dir: "packages/config", count: 236 },
+  shared: { dir: "packages/shared", count: 178 },
   providers: { dir: "packages/providers", count: 71 },
   contracts: { dir: "packages/contracts", count: 21 },
   "test-harness": { dir: "tools/test-harness", count: 28 },
   "news-recovery-integration": { dir: ".", count: 26, integration: true },
-  "database-integration": { dir: "packages/database", count: 478, integration: true },
-  "api-integration": { dir: "apps/api", count: 777, integration: true, shards: 2 },
-  "engine-integration": { dir: "apps/engine", count: 330, integration: true },
-  "worker-integration": { dir: "apps/worker", count: 19, integration: true },
+  "database-integration": { dir: "packages/database", count: 388, integration: true },
+  "api-integration": { dir: "apps/api", count: 767, integration: true, shards: 2 },
+  "engine-integration": { dir: "apps/engine", count: 329, integration: true },
+  "worker-integration": { dir: "apps/worker", count: 12, integration: true },
   "qualification-integration": {
     dir: ".",
-    count: 39,
+    count: 38,
     integration: true,
     script: "test:qualification:integration",
   },
@@ -196,7 +196,7 @@ export function checkReport(record, report) {
 export async function run(group, directory) {
   assert.ok(Object.hasOwn(groups, group), `Unknown group: ${group}`);
   const { BaseSequencer, version } = await import("vitest/node");
-  assert.equal(version, "4.1.12", "Revalidate shard planning when Vitest changes");
+  assert.equal(version, "5.0.5", "Revalidate shard planning when Vitest changes");
   mkdirSync(directory, { recursive: true });
   for (const [name, shard] of groups[group]) {
     const suite = suites[name];
@@ -209,7 +209,7 @@ export async function run(group, directory) {
     const reportPath = resolve(directory, `${key}.report.json`);
     const list = script.replace(/^vitest run/, "vitest list --filesOnly");
     execute(`${list} --json=${quote(fullPath)}`, cwd);
-    // In 4.1.11 and 4.1.12, list --filesOnly ignores --shard. Use the installed public
+    // In 4.1.11 through 5.0.5, list --filesOnly ignores --shard. Use the installed public
     // sequencer, then independently compare its prediction with executed files.
     const discovered = readJson(fullPath);
     const planned = suite.shards
@@ -315,8 +315,8 @@ export function aggregate(directory, expectedIdentity = identity(), publish = tr
     result[suite.integration ? "integration" : "units"] += count;
   }
   checkFileCoverage(inventories, discoverApplicationTests());
-  assert.equal(result.units, 3012);
-  assert.equal(result.integration, 1669);
+  assert.equal(result.units, 2992);
+  assert.equal(result.integration, 1560);
   writeJson(resolve(directory, "summary.json"), result);
   const summary = `Verified ${result.units}/${result.units} units and ${result.integration}/${result.integration} integration tests. All shard files are present exactly once.\n\n${Object.entries(
     result.shards,

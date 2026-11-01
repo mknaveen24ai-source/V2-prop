@@ -1,4 +1,3 @@
-import { challengeModelDisplayName } from "@propfirm/shared/challenge-products";
 import { useCallback, useRef, useState, type ReactNode } from "react";
 import { Link, useParams } from "react-router-dom";
 import { Button } from "@propfirm/ui/components/button";
@@ -227,8 +226,7 @@ export function TraderDetailRoute() {
                   <li key={item.id} className="flex flex-wrap justify-between gap-3 p-4 text-sm">
                     <span>
                       <span className="block font-medium">
-                        {challengeModelDisplayName(item.modelName) ?? "Legacy challenge"} ·{" "}
-                        {item.accountSize} USD
+                        {item.modelName ?? "Legacy challenge"} · {item.accountSize} USD
                       </span>
                       <span className="mt-1 block text-xs text-muted-foreground">
                         Phase {item.phase} · <DateValue value={item.createdAt} />

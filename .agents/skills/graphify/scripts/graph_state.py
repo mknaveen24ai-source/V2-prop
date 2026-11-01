@@ -39,13 +39,16 @@ def main():
     parser.add_argument("--root", type=Path, default=Path.cwd())
     args = parser.parse_args()
     root = args.root.resolve()
-    path = root / "graphify-out/PIPZORA_PROVENANCE.json"
+    path = root / "graphify-out/PROP_VENTURAS_PROVENANCE.json"
     current = state(root)
     if args.mode == "record":
         current["recorded_at_utc"] = datetime.now(timezone.utc).isoformat()
         path.write_text(json.dumps(current, indent=2) + "\n")
         print(f"RECORDED: {root}, HEAD {current['head']}, {len(current['source_sha256'])} source files")
         return 0
+    if not path.exists():
+        print(f"MISSING PROVENANCE RECORD: {path.relative_to(root)}; refresh the graph locally, validate it, then run `record`")
+        return 1
     previous = json.loads(path.read_text())
     differences = [key for key in current if current[key] != previous.get(key)]
     if differences:

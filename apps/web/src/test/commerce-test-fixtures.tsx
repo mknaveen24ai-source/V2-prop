@@ -36,8 +36,8 @@ export const trader = Object.freeze({
 
 export const product = Object.freeze({
   id: PRODUCT_ID,
-  model: "PIPZORA_ONE_STEP",
-  modelId: "PIPZORA_ONE_STEP",
+  model: "PROP_VENTURAS_ONE_STEP",
+  modelId: "PROP_VENTURAS_ONE_STEP",
   modelName: "Prop Venturas One-Step",
   structuralType: "ONE_STEP",
   billingFrequency: "WEEKLY",

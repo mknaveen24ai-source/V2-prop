@@ -13,9 +13,9 @@ export function challengeResetPrice(
   }
   if (pnl.lessThanOrEqualTo(0)) return base.toFixed(8);
 
-  const multiplier = phaseNumber === 1 ? 10 : phaseNumber === 2 ? 20 : phaseNumber === 3 ? 30 : 0;
-  if (multiplier === 0) {
+  // A One-Step challenge has a single phase, so only phase 1 has a reset multiplier.
+  if (phaseNumber !== 1) {
     throw challengeError("STATE_CONFLICT", `Challenge phase ${phaseNumber} is invalid`);
   }
-  return base.times(multiplier).toFixed(8);
+  return base.times(10).toFixed(8);
 }

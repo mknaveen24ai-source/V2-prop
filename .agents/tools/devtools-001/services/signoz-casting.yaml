@@ -3,7 +3,7 @@
 apiVersion: v1alpha1
 kind: Installation
 metadata:
-  name: pipzora-devtools-001-signoz
+  name: prop-venturas-devtools-001-signoz
 spec:
   deployment:
     flavor: compose

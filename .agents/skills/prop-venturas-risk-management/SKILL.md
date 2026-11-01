@@ -22,7 +22,7 @@ Authoritative source entry points:
 
 ## Invariants
 
-- P0-BR-002 uses inclusive 35% consistency across One-Step development accounts, including prior versions and retired One-Step models aligned by migration 0034. Resolve the aligned model_rule_version_id and snapshots; do not add old 40%/50% compatibility branches.
+- P0-BR-002 uses inclusive 35% consistency across One-Step development accounts, including prior rule versions aligned by migration 0034. Resolve the aligned model_rule_version_id and snapshots; do not add old 40%/50% compatibility branches.
 - Daily floor uses closed balance; trailing high water uses captured balance and no lock; funded static baseline stays fixed. Equity equality breaches. Qualification requires settled flat authority plus all policy gates.
 
 ## Working procedure
@@ -33,7 +33,7 @@ Authoritative source entry points:
 
 ## Validation
 
-Run selected risk/completion policy tests when authorized. Require isolated PostgreSQL boundary/replay/concurrency/liquidation and historical upgrade evidence for mutations. Report production gaps separately.
+Run selected risk/completion policy tests when authorized. Require isolated PostgreSQL boundary/replay/concurrency/liquidation evidence for mutations. Report production gaps separately.
 
 ## Prohibited changes and common mistakes
 

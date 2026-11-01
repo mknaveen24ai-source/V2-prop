@@ -78,12 +78,6 @@ function statusVariant(status: string): BadgeVariant {
   return "outline";
 }
 
-function modelLabel(model: TraderChallengeSummary["model"]): string {
-  if (model === "ONE_STEP") return "One-step";
-  if (model === "TWO_STEP") return "Two-step";
-  return "Three-step";
-}
-
 function dateLabel(value: string | null): string {
   if (value === null) return "Not available";
   const date = new Date(value);
@@ -253,7 +247,7 @@ function ChallengeOverview({ challenge }: { readonly challenge: TraderChallengeD
           </span>
           <div className="min-w-0">
             <CardTitle asChild>
-              <h2>{modelLabel(challenge.model)} challenge</h2>
+              <h2>One-step challenge</h2>
             </CardTitle>
             <CardDescription>
               Phase {challenge.currentPhase} · Product version {challenge.productVersion}
@@ -655,7 +649,7 @@ function ChallengeCollection({
               >
                 <div className="min-w-0">
                   <div className="flex flex-wrap items-center gap-2">
-                    <span className="font-semibold">{modelLabel(challenge.model)}</span>
+                    <span className="font-semibold">One-step</span>
                     <StatusBadge status={challenge.status} />
                   </div>
                   <p className="numeric mt-2 truncate text-sm text-foreground-secondary">

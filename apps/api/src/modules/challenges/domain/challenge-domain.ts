@@ -1,6 +1,6 @@
 import type { ErrorCode } from "@propfirm/contracts/errors";
 
-export const CHALLENGE_TYPES = ["ONE_STEP", "TWO_STEP", "THREE_STEP"] as const;
+export const CHALLENGE_TYPES = ["ONE_STEP"] as const;
 export type ChallengeType = (typeof CHALLENGE_TYPES)[number];
 
 export const CHALLENGE_STATUSES = [
@@ -38,9 +38,11 @@ export const DEADLINE_EXPIRY_REASON = "CHALLENGE_PHASE_DEADLINE_EXPIRED";
 
 const PHASE_TARGETS = {
   ONE_STEP: ["15"],
-  TWO_STEP: ["7.5", "7.5"],
-  THREE_STEP: ["6", "6", "6"],
 } as const satisfies Record<ChallengeType, readonly string[]>;
+
+const DISPLAY_NUMBER_NAMESPACES = {
+  ONE_STEP: "CHALLENGE_1S",
+} as const satisfies Record<ChallengeType, string>;
 
 const CHALLENGE_TRANSITIONS: Readonly<Record<ChallengeStatus, readonly ChallengeStatus[]>> = {
   PENDING_ACTIVATION: ["ACTIVE"],
@@ -122,8 +124,7 @@ export function phaseCount(challengeType: ChallengeType): number {
 }
 
 export function displayNumberNamespace(challengeType: ChallengeType): string {
-  const prefix = challengeType === "ONE_STEP" ? "1" : challengeType === "TWO_STEP" ? "2" : "3";
-  return `CHALLENGE_${prefix}S`;
+  return DISPLAY_NUMBER_NAMESPACES[challengeType];
 }
 
 export function phaseTarget(challengeType: ChallengeType, phaseNumber: number): string {
@@ -149,11 +150,7 @@ export function formatPublicAccountId(
   }
   phaseTarget(challengeType, phaseNumber);
 
-  const numeric = basePublicNumber.toString().padStart(6, "0");
-  const prefix =
-    challengeType === "ONE_STEP"
-      ? `1S${numeric}`
-      : `${challengeType === "TWO_STEP" ? "2" : "3"}S${phaseNumber}P${numeric}`;
+  const prefix = `1S${basePublicNumber.toString().padStart(6, "0")}`;
   return attemptNumber === 1 ? prefix : `${prefix}-R${attemptNumber - 1}`;
 }
 

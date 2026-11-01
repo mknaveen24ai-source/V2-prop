@@ -221,9 +221,7 @@ describe("Drizzle Challenge lifecycle persistence against PostgreSQL", () => {
     );
     await testDatabase.client.query(
       `INSERT INTO display_id_counters (namespace, next_value, updated_at)
-       VALUES ('CHALLENGE_1S', 421, $1),
-              ('CHALLENGE_2S', 421, $1),
-              ('CHALLENGE_3S', 421, $1)
+       VALUES ('CHALLENGE_1S', 421, $1)
        ON CONFLICT (namespace) DO UPDATE
        SET next_value = EXCLUDED.next_value, updated_at = EXCLUDED.updated_at`,
       [STARTED_AT],
@@ -494,32 +492,6 @@ describe("Drizzle Challenge lifecycle persistence against PostgreSQL", () => {
     });
   });
 
-  it("bootstraps exact risk state during next-phase activation", async () => {
-    const spec = await seedCompletedOrder("TWO_STEP", "DAY15-NEXT-PHASE");
-    const bootstrap = new DrizzleChallengeRiskBootstrap();
-    const created = await createUseCase(bootstrap).execute(spec);
-    const persistence = new DrizzleChallengeLifecyclePersistence(testDatabase.client);
-    await new RequestPhaseReviewUseCase(persistence, new MutableClock(STARTED_AT)).execute({
-      attemptId: created.attemptId,
-      eligibilitySnapshot: { eligible: true },
-    });
-    const approved = await new SubmitChallengeReviewUseCase(
-      persistence,
-      bootstrap,
-      new StaticBrokerTradingDay(),
-      new MutableClock(STARTED_AT),
-      new RandomIdGenerator(),
-    ).execute({
-      attemptId: created.attemptId,
-      adminId: ADMIN_ID,
-      decision: "APPROVE",
-      reason: "Day 15 bootstrap test",
-      idempotencyKey: "day15-next-phase",
-    });
-
-    expectInitialRiskState(await riskState(approved.lifecycle.tradingAccountId));
-  });
-
   it("bootstraps exact fresh risk state during authorized FAILED reset activation", async () => {
     const spec = await seedCompletedOrder("ONE_STEP", "DAY15-RESET");
     const bootstrap = new DrizzleChallengeRiskBootstrap();
@@ -531,8 +503,6 @@ describe("Drizzle Challenge lifecycle persistence against PostgreSQL", () => {
     });
     await new SubmitChallengeReviewUseCase(
       persistence,
-      bootstrap,
-      new StaticBrokerTradingDay(),
       new MutableClock(STARTED_AT),
       new RandomIdGenerator(),
     ).execute({
@@ -558,7 +528,7 @@ describe("Drizzle Challenge lifecycle persistence against PostgreSQL", () => {
   });
 
   it("creates and activates exactly one Phase 1 lineage with bootstrap state and outbox", async () => {
-    const spec = await seedCompletedOrder("TWO_STEP", "CREATE");
+    const spec = await seedCompletedOrder("ONE_STEP", "CREATE");
     const bootstrap = new RecordingBootstrap();
     const result = await createUseCase(bootstrap).execute(spec);
 
@@ -579,8 +549,8 @@ describe("Drizzle Challenge lifecycle persistence against PostgreSQL", () => {
         attempt_status: "ACTIVE",
         account_status: "ACTIVE",
         user_id: USER_ID,
-        public_account_id: "2S1P000421",
-        trading_public_account_id: "2S1P000421",
+        public_account_id: "1S000421",
+        trading_public_account_id: "1S000421",
         currency: "USD",
         starting_balance: ACCOUNT_SIZE,
         balance: ACCOUNT_SIZE,
@@ -671,7 +641,7 @@ describe("Drizzle Challenge lifecycle persistence against PostgreSQL", () => {
   });
 
   it("serializes concurrent creation through PostgreSQL into one lineage", async () => {
-    const spec = await seedCompletedOrder("THREE_STEP", "CONCURRENT-CREATE");
+    const spec = await seedCompletedOrder("ONE_STEP", "CONCURRENT-CREATE");
     const barrier = new TwoPartyBarrier();
     const firstBootstrap = new RecordingBootstrap();
     const secondBootstrap = new RecordingBootstrap();
@@ -750,8 +720,6 @@ describe("Drizzle Challenge lifecycle persistence against PostgreSQL", () => {
     });
     const review = new SubmitChallengeReviewUseCase(
       persistence,
-      bootstrap,
-      new StaticBrokerTradingDay(),
       new MutableClock(STARTED_AT),
       new RandomIdGenerator(),
     );
@@ -795,139 +763,58 @@ describe("Drizzle Challenge lifecycle persistence against PostgreSQL", () => {
     ).toHaveLength(1);
   });
 
-  it.each(["TWO_STEP", "THREE_STEP"] as const)(
-    "approves a historical %s non-final phase with the same base lineage and a new active account",
-    async (challengeType) => {
-      const spec = await seedCompletedOrder(challengeType, "NON-FINAL");
-      const bootstrap = new RecordingBootstrap();
-      const created = await createUseCase(bootstrap).execute(spec);
-      const persistence = new DrizzleChallengeLifecyclePersistence(testDatabase.client);
-      await new RequestPhaseReviewUseCase(persistence, new MutableClock(STARTED_AT)).execute({
-        attemptId: created.attemptId,
-        eligibilitySnapshot: { eligible: true },
-      });
-      const approved = await new SubmitChallengeReviewUseCase(
+  it("fails closed and rolls back an approval for a phase beyond the single One-Step phase", async () => {
+    const spec = await seedCompletedOrder("ONE_STEP", "BEYOND-FINAL");
+    const created = await createUseCase(new RecordingBootstrap()).execute(spec);
+    const persistence = new DrizzleChallengeLifecyclePersistence(testDatabase.client);
+    await new RequestPhaseReviewUseCase(persistence, new MutableClock(STARTED_AT)).execute({
+      attemptId: created.attemptId,
+      eligibilitySnapshot: { eligible: true },
+    });
+    await testDatabase.client.query("UPDATE challenge_phases SET phase_number = 2 WHERE id = $1", [
+      created.phaseId,
+    ]);
+
+    await expect(
+      new SubmitChallengeReviewUseCase(
         persistence,
-        bootstrap,
-        new StaticBrokerTradingDay(),
         new MutableClock(STARTED_AT),
         new RandomIdGenerator(),
       ).execute({
         attemptId: created.attemptId,
         adminId: ADMIN_ID,
         decision: "APPROVE",
-        reason: "Phase 1 approved",
-        idempotencyKey: "approve-non-final",
-      });
-
-      const historicalDetail = await new DrizzleChallengeReviewQueryPersistence(
-        testDatabase.client,
-      ).getAdminChallengeReviewDetail(created.attemptId);
-      expect(historicalDetail.eligibilitySnapshot).toEqual({ eligible: true });
-      expect(historicalDetail.totalNetProfit).toBeNull();
-      expect(historicalDetail.consistencyPct).toBeNull();
-      const rows = await lifecycleRows(created.challengeId);
-      expect(rows).toHaveLength(2);
-      expect(rows[0]).toEqual(
-        expect.objectContaining({
-          phase_number: 1,
-          phase_status: "PASSED",
-          attempt_status: "PASSED",
-          account_status: "LOCKED",
-          base_public_number: "421",
-          public_account_id: `${challengeType === "TWO_STEP" ? "2" : "3"}S1P000421`,
-          trading_public_account_id: `${challengeType === "TWO_STEP" ? "2" : "3"}S1P000421`,
-        }),
-      );
-      expect(rows[1]).toEqual(
-        expect.objectContaining({
-          challenge_status: "ACTIVE",
-          phase_number: 2,
-          phase_status: "ACTIVE",
-          attempt_number: 1,
-          attempt_status: "ACTIVE",
-          account_status: "ACTIVE",
-          base_public_number: "421",
-          public_account_id: `${challengeType === "TWO_STEP" ? "2" : "3"}S2P000421`,
-          trading_public_account_id: `${challengeType === "TWO_STEP" ? "2" : "3"}S2P000421`,
-        }),
-      );
-      expect(rows[1]?.trading_account_id).not.toBe(rows[0]?.trading_account_id);
-      expect(approved.lifecycle.phaseNumber).toBe(2);
-      expect(bootstrap.inputs).toHaveLength(2);
-      expect(
-        (await outboxTypes(created.challengeId)).filter(
-          (type) => type === "ChallengePhaseApproved",
-        ),
-      ).toHaveLength(1);
-      expect(
-        (await outboxTypes(created.challengeId)).filter(
-          (type) => type === "ChallengePhaseActivated",
-        ),
-      ).toHaveLength(2);
-    },
-  );
-
-  it("allows only one real concurrent approval to create Phase 2", async () => {
-    const spec = await seedCompletedOrder("TWO_STEP", "CONCURRENT-APPROVE");
-    const creationBootstrap = new RecordingBootstrap();
-    const created = await createUseCase(creationBootstrap).execute(spec);
-    await new RequestPhaseReviewUseCase(
-      new DrizzleChallengeLifecyclePersistence(testDatabase.client),
-      new MutableClock(STARTED_AT),
-    ).execute({ attemptId: created.attemptId, eligibilitySnapshot: { eligible: true } });
-
-    const barrier = new TwoPartyBarrier();
-    const firstBootstrap = new RecordingBootstrap();
-    const secondBootstrap = new RecordingBootstrap();
-    const command = {
-      attemptId: created.attemptId,
-      adminId: ADMIN_ID,
-      decision: "APPROVE" as const,
-      reason: "Concurrent approval",
-    };
-    const operations = await Promise.allSettled([
-      new SubmitChallengeReviewUseCase(
-        new DrizzleChallengeLifecyclePersistence(testDatabase.client),
-        firstBootstrap,
-        new BarrierBrokerTradingDay(barrier),
-        new MutableClock(STARTED_AT),
-        new RandomIdGenerator(),
-      ).execute({ ...command, idempotencyKey: "concurrent-approve-a" }),
-      new SubmitChallengeReviewUseCase(
-        new DrizzleChallengeLifecyclePersistence(testDatabase.client),
-        secondBootstrap,
-        new BarrierBrokerTradingDay(barrier),
-        new MutableClock(STARTED_AT),
-        new RandomIdGenerator(),
-      ).execute({ ...command, idempotencyKey: "concurrent-approve-b" }),
-    ]);
-
-    expect(operations.filter((operation) => operation.status === "fulfilled")).toHaveLength(1);
-    expect(operations.filter((operation) => operation.status === "rejected")).toHaveLength(1);
-    expect(operations.find((operation) => operation.status === "rejected")).toMatchObject({
-      reason: { code: "CHALLENGE_ATTEMPT_NOT_REVIEWABLE" },
+        reason: "Beyond the final phase",
+        idempotencyKey: "approve-beyond-final",
+      }),
+    ).rejects.toMatchObject({
+      code: "STATE_CONFLICT",
+      message: "Final phase has no next activation plan",
     });
+
     const rows = await lifecycleRows(created.challengeId);
-    expect(rows).toHaveLength(2);
-    expect(rows.filter((row) => row.phase_number === 2)).toHaveLength(1);
-    expect(rows.filter((row) => row.phase_number === 2 && row.attempt_number === 1)).toHaveLength(
-      1,
-    );
-    expect(rows[1]).toEqual(
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toEqual(
       expect.objectContaining({
-        challenge_status: "ACTIVE",
-        phase_status: "ACTIVE",
-        attempt_status: "ACTIVE",
-        account_status: "ACTIVE",
+        challenge_status: "PENDING_ADMIN_REVIEW",
+        phase_status: "PENDING_ADMIN_REVIEW",
+        attempt_status: "PENDING_ADMIN_REVIEW",
+        account_status: "LOCKED",
       }),
     );
-    expect(firstBootstrap.inputs.length + secondBootstrap.inputs.length).toBe(1);
     const reviews = await testDatabase.client.query<{ count: number } & Record<string, unknown>>(
       "SELECT COUNT(*)::int AS count FROM challenge_reviews WHERE challenge_phase_attempt_id = $1",
       [created.attemptId],
     );
-    expect(reviews.rows[0]?.count).toBe(1);
+    expect(reviews.rows[0]?.count).toBe(0);
+    const kycCases = await testDatabase.client.query<{ count: number } & Record<string, unknown>>(
+      "SELECT COUNT(*)::int AS count FROM kyc_cases WHERE source_challenge_id = $1",
+      [created.challengeId],
+    );
+    expect(kycCases.rows[0]?.count).toBe(0);
+    expect(
+      (await outboxTypes(created.challengeId)).filter((type) => type === "ChallengePhaseApproved"),
+    ).toHaveLength(0);
   });
 
   it("keeps review-request and expiry races transactionally consistent", async () => {
@@ -1025,7 +912,7 @@ describe("Drizzle Challenge lifecycle persistence against PostgreSQL", () => {
   });
 
   it("applies a real FAILED reset with fresh state while preserving failed history", async () => {
-    const spec = await seedCompletedOrder("TWO_STEP", "FAILED-RESET");
+    const spec = await seedCompletedOrder("ONE_STEP", "FAILED-RESET");
     const bootstrap = new RecordingBootstrap();
     const created = await createUseCase(bootstrap).execute(spec);
     const persistence = new DrizzleChallengeLifecyclePersistence(testDatabase.client);
@@ -1035,8 +922,6 @@ describe("Drizzle Challenge lifecycle persistence against PostgreSQL", () => {
     });
     await new SubmitChallengeReviewUseCase(
       persistence,
-      bootstrap,
-      new StaticBrokerTradingDay(),
       new MutableClock(STARTED_AT),
       new RandomIdGenerator(),
     ).execute({
@@ -1069,7 +954,7 @@ describe("Drizzle Challenge lifecycle persistence against PostgreSQL", () => {
         attempt_status: "FAILED",
         account_status: "LOCKED",
         base_public_number: "421",
-        public_account_id: "2S1P000421",
+        public_account_id: "1S000421",
       }),
     );
     expect(rows[1]).toEqual(
@@ -1081,8 +966,8 @@ describe("Drizzle Challenge lifecycle persistence against PostgreSQL", () => {
         attempt_status: "ACTIVE",
         account_status: "ACTIVE",
         base_public_number: "421",
-        public_account_id: "2S1P000421-R1",
-        trading_public_account_id: "2S1P000421-R1",
+        public_account_id: "1S000421-R1",
+        trading_public_account_id: "1S000421-R1",
         starting_balance: ACCOUNT_SIZE,
         balance: ACCOUNT_SIZE,
         equity_snapshot: ACCOUNT_SIZE,
@@ -1340,8 +1225,6 @@ describe("Drizzle Challenge lifecycle persistence against PostgreSQL", () => {
   function adminReviewUseCase(reviewedAt = DEADLINE_AT) {
     return new SubmitChallengeReviewUseCase(
       new DrizzleChallengeLifecyclePersistence(testDatabase.client),
-      new DrizzleChallengeRiskBootstrap(),
-      new StaticBrokerTradingDay(),
       new MutableClock(reviewedAt),
       new RandomIdGenerator(),
     );

@@ -1,0 +1,8 @@
+# Construction plans
+
+| Plan                                                                                 | Scope                                                                                       | Status                              | Steps / parallelism                                                                                                                                                       |
+| ------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------- | ----------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| [Trader dashboard](prop-venturas-trader-dashboard.md)                                | Existing `/app` layout and usability                                                        | Planned; implementation not started | Six steps; Steps 2 and 3 can run in parallel after Step 1                                                                                                                 |
+| [Trader, admin and support platform](prop-venturas-platform-workspaces-blueprint.md) | Trader terminal/analytics/challenges/competitions, direct KYC, admin operations and support | Planned; implementation not started | 22 initial work packages; split before implementation as needed; parallel route work after contracts and shared seams; sensitive backend prerequisites ordered separately |
+
+Plan files describe future work. They do not grant implementation, Git publication or deployment permission and do not establish test/runtime results.

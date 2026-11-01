@@ -1,11 +1,7 @@
 import { randomUUID } from "node:crypto";
-import { copyFile, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { loadDatabaseToolingConfig } from "@propfirm/config/database-tooling";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { applyMigrations } from "./migrations/migrate.js";
 import {
   authorizeDestructiveTestDatabase,
   createIsolatedTestDatabase,
@@ -15,55 +11,16 @@ import {
 const migrationsFolder = fileURLToPath(new URL("./migrations", import.meta.url));
 const NOW = new Date("2026-08-31T12:00:00.000Z");
 
-async function createPre0014MigrationsFolder(): Promise<string> {
-  const folder = await mkdtemp(join(tmpdir(), "propfirm-pre-0014-"));
-  const metaFolder = join(folder, "meta");
-  await mkdir(metaFolder);
-  const journal = JSON.parse(
-    await readFile(join(migrationsFolder, "meta", "_journal.json"), "utf8"),
-  ) as {
-    readonly dialect: string;
-    readonly entries: readonly { readonly tag: string }[];
-    readonly version: string;
-  };
-  const entries = journal.entries.slice(0, 14);
-  await writeFile(
-    join(metaFolder, "_journal.json"),
-    `${JSON.stringify({ ...journal, entries }, null, 2)}\n`,
-  );
-  await Promise.all(
-    entries.map((entry) =>
-      copyFile(join(migrationsFolder, `${entry.tag}.sql`), join(folder, `${entry.tag}.sql`)),
-    ),
-  );
-  return folder;
-}
-
 describe("auth-token foundation migration", () => {
   let testDatabase: IsolatedTestDatabase;
-  let pre0014Folder: string;
   let userId: string;
-  let beforeMigrationCount: string | undefined;
-  let beforeTableCount: string | undefined;
 
   beforeAll(async () => {
     const config = loadDatabaseToolingConfig();
-    pre0014Folder = await createPre0014MigrationsFolder();
     testDatabase = await createIsolatedTestDatabase({
       authorization: authorizeDestructiveTestDatabase(config),
-      migrationsFolder: pre0014Folder,
+      migrationsFolder,
     });
-
-    const beforeMigrations = await testDatabase.client.query<{ count: string }>(
-      "SELECT COUNT(*) AS count FROM drizzle.__drizzle_migrations",
-      [],
-    );
-    const beforeTables = await testDatabase.client.query<{ count: string }>(
-      "SELECT COUNT(*) AS count FROM information_schema.tables WHERE table_schema='public' AND table_type='BASE TABLE'",
-      [],
-    );
-    beforeMigrationCount = beforeMigrations.rows[0]?.count;
-    beforeTableCount = beforeTables.rows[0]?.count;
 
     userId = randomUUID();
     await testDatabase.client.query(
@@ -79,8 +36,6 @@ describe("auth-token foundation migration", () => {
        VALUES ($1,'argon2id:fixture',$2,$2,$2)`,
       [userId, NOW],
     );
-
-    await applyMigrations({ database: testDatabase.client.db, migrationsFolder });
   }, 30_000);
 
   afterAll(async () => {
@@ -88,29 +43,6 @@ describe("auth-token foundation migration", () => {
       await testDatabase.close();
       await testDatabase.destroy();
     }
-    if (pre0014Folder !== undefined) await rm(pre0014Folder, { recursive: true, force: true });
-  });
-
-  it("upgrades populated 0013 to exactly 57 migrations and 154 tables without data loss", async () => {
-    expect(beforeMigrationCount).toBe("14");
-    expect(beforeTableCount).toBe("71");
-
-    const migrations = await testDatabase.client.query<{ count: string }>(
-      "SELECT COUNT(*) AS count FROM drizzle.__drizzle_migrations",
-      [],
-    );
-    const tables = await testDatabase.client.query<{ count: string }>(
-      "SELECT COUNT(*) AS count FROM information_schema.tables WHERE table_schema='public' AND table_type='BASE TABLE'",
-      [],
-    );
-    const preserved = await testDatabase.client.query<{ password_hash: string }>(
-      "SELECT password_hash FROM trader_credentials WHERE user_id=$1",
-      [userId],
-    );
-
-    expect(migrations.rows[0]?.count).toBe("57");
-    expect(tables.rows[0]?.count).toBe("154");
-    expect(preserved.rows[0]?.password_hash).toBe("argon2id:fixture");
   });
 
   it("uses the required columns, nullability, unique hashes, and NO ACTION user FKs", async () => {

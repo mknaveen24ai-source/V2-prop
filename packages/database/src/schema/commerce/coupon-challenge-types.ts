@@ -12,10 +12,7 @@ export const couponChallengeTypes = pgTable(
   },
   (table) => [
     primaryKey({ columns: [table.couponId, table.challengeType] }),
-    check(
-      "coupon_challenge_types_challenge_type_check",
-      sql`${table.challengeType} IN ('ONE_STEP', 'TWO_STEP', 'THREE_STEP')`,
-    ),
+    check("coupon_challenge_types_challenge_type_check", sql`${table.challengeType} = 'ONE_STEP'`),
   ],
 );
 

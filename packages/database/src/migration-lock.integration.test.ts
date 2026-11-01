@@ -4,8 +4,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { loadDatabaseToolingConfig } from "@propfirm/config/database-tooling";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
-import { MIGRATION_LOCK } from "./migrations/historical-retention.js";
-import { applyMigrations } from "./migrations/migrate.js";
+import { applyMigrations, MIGRATION_LOCK } from "./migrations/migrate.js";
 import {
   authorizeDestructiveTestDatabase,
   createIsolatedTestDatabase,

@@ -1,6 +1,6 @@
 apiVersion: 1
 providers:
-  - name: pipzora
+  - name: prop-venturas
     folder: Prop Venturas
     type: file
     disableDeletion: true

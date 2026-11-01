@@ -1,5 +1,5 @@
 {
-  "uid": "pipzora-overview",
+  "uid": "prop-venturas-overview",
   "title": "Prop Venturas overview",
   "tags": ["prop-venturas"],
   "timezone": "utc",
@@ -19,7 +19,7 @@
       "description": "1 = authoritative command service with recovery complete",
       "datasource": {
         "type": "prometheus",
-        "uid": "pipzora-prometheus"
+        "uid": "prop-venturas-prometheus"
       },
       "gridPos": {
         "x": 0,
@@ -32,7 +32,7 @@
           "refId": "A",
           "datasource": {
             "type": "prometheus",
-            "uid": "pipzora-prometheus"
+            "uid": "prop-venturas-prometheus"
           },
           "expr": "min(prop_venturas_engine_ready)",
           "legendFormat": ""
@@ -74,7 +74,7 @@
       "description": "",
       "datasource": {
         "type": "prometheus",
-        "uid": "pipzora-prometheus"
+        "uid": "prop-venturas-prometheus"
       },
       "gridPos": {
         "x": 4,
@@ -87,7 +87,7 @@
           "refId": "A",
           "datasource": {
             "type": "prometheus",
-            "uid": "pipzora-prometheus"
+            "uid": "prop-venturas-prometheus"
           },
           "expr": "max(prop_venturas_worker_heartbeat_age_seconds{name=\"WORKER_PROCESS\"})",
           "legendFormat": ""
@@ -133,7 +133,7 @@
       "description": "",
       "datasource": {
         "type": "prometheus",
-        "uid": "pipzora-prometheus"
+        "uid": "prop-venturas-prometheus"
       },
       "gridPos": {
         "x": 8,
@@ -146,7 +146,7 @@
           "refId": "A",
           "datasource": {
             "type": "prometheus",
-            "uid": "pipzora-prometheus"
+            "uid": "prop-venturas-prometheus"
           },
           "expr": "max(prop_venturas_outbox_oldest_pending_age_seconds)",
           "legendFormat": ""
@@ -192,7 +192,7 @@
       "description": "",
       "datasource": {
         "type": "prometheus",
-        "uid": "pipzora-prometheus"
+        "uid": "prop-venturas-prometheus"
       },
       "gridPos": {
         "x": 12,
@@ -205,7 +205,7 @@
           "refId": "A",
           "datasource": {
             "type": "prometheus",
-            "uid": "pipzora-prometheus"
+            "uid": "prop-venturas-prometheus"
           },
           "expr": "max(prop_venturas_account_risk_holds_active)",
           "legendFormat": ""
@@ -247,7 +247,7 @@
       "description": "No data until the backup job writes its DATABASE_BACKUP heartbeat",
       "datasource": {
         "type": "prometheus",
-        "uid": "pipzora-prometheus"
+        "uid": "prop-venturas-prometheus"
       },
       "gridPos": {
         "x": 16,
@@ -260,7 +260,7 @@
           "refId": "A",
           "datasource": {
             "type": "prometheus",
-            "uid": "pipzora-prometheus"
+            "uid": "prop-venturas-prometheus"
           },
           "expr": "(time() - max(prop_venturas_worker_heartbeat_last_success_timestamp_seconds{name=\"DATABASE_BACKUP\"})) / 3600",
           "legendFormat": ""
@@ -306,7 +306,7 @@
       "description": "",
       "datasource": {
         "type": "prometheus",
-        "uid": "pipzora-prometheus"
+        "uid": "prop-venturas-prometheus"
       },
       "gridPos": {
         "x": 20,
@@ -319,7 +319,7 @@
           "refId": "A",
           "datasource": {
             "type": "prometheus",
-            "uid": "pipzora-prometheus"
+            "uid": "prop-venturas-prometheus"
           },
           "expr": "count(ALERTS{alertstate=\"firing\"}) or vector(0)",
           "legendFormat": ""
@@ -361,7 +361,7 @@
       "description": "",
       "datasource": {
         "type": "prometheus",
-        "uid": "pipzora-prometheus"
+        "uid": "prop-venturas-prometheus"
       },
       "gridPos": {
         "x": 0,
@@ -374,7 +374,7 @@
           "refId": "A",
           "datasource": {
             "type": "prometheus",
-            "uid": "pipzora-prometheus"
+            "uid": "prop-venturas-prometheus"
           },
           "expr": "sum by (status) (rate(prop_venturas_http_request_duration_seconds_count{service=\"api\"}[5m]))",
           "legendFormat": "{{status}}"
@@ -395,7 +395,7 @@
       "description": "",
       "datasource": {
         "type": "prometheus",
-        "uid": "pipzora-prometheus"
+        "uid": "prop-venturas-prometheus"
       },
       "gridPos": {
         "x": 12,
@@ -408,7 +408,7 @@
           "refId": "A",
           "datasource": {
             "type": "prometheus",
-            "uid": "pipzora-prometheus"
+            "uid": "prop-venturas-prometheus"
           },
           "expr": "topk(8, histogram_quantile(0.95, sum by (le, route) (rate(prop_venturas_http_request_duration_seconds_bucket{service=\"api\"}[5m]))))",
           "legendFormat": "{{route}}"
@@ -429,7 +429,7 @@
       "description": "",
       "datasource": {
         "type": "prometheus",
-        "uid": "pipzora-prometheus"
+        "uid": "prop-venturas-prometheus"
       },
       "gridPos": {
         "x": 0,
@@ -442,7 +442,7 @@
           "refId": "A",
           "datasource": {
             "type": "prometheus",
-            "uid": "pipzora-prometheus"
+            "uid": "prop-venturas-prometheus"
           },
           "expr": "prop_venturas_db_pool_connections{pool=\"main\"}",
           "legendFormat": "{{service}} {{state}}"
@@ -463,7 +463,7 @@
       "description": "",
       "datasource": {
         "type": "prometheus",
-        "uid": "pipzora-prometheus"
+        "uid": "prop-venturas-prometheus"
       },
       "gridPos": {
         "x": 8,
@@ -476,7 +476,7 @@
           "refId": "A",
           "datasource": {
             "type": "prometheus",
-            "uid": "pipzora-prometheus"
+            "uid": "prop-venturas-prometheus"
           },
           "expr": "nodejs_eventloop_lag_p99_seconds",
           "legendFormat": "{{service}}"
@@ -497,7 +497,7 @@
       "description": "",
       "datasource": {
         "type": "prometheus",
-        "uid": "pipzora-prometheus"
+        "uid": "prop-venturas-prometheus"
       },
       "gridPos": {
         "x": 16,
@@ -510,7 +510,7 @@
           "refId": "A",
           "datasource": {
             "type": "prometheus",
-            "uid": "pipzora-prometheus"
+            "uid": "prop-venturas-prometheus"
           },
           "expr": "max(prop_venturas_outbox_pending_messages)",
           "legendFormat": "pending"
@@ -519,7 +519,7 @@
           "refId": "B",
           "datasource": {
             "type": "prometheus",
-            "uid": "pipzora-prometheus"
+            "uid": "prop-venturas-prometheus"
           },
           "expr": "max(prop_venturas_outbox_retrying_messages)",
           "legendFormat": "retrying"
@@ -540,7 +540,7 @@
       "description": "",
       "datasource": {
         "type": "prometheus",
-        "uid": "pipzora-prometheus"
+        "uid": "prop-venturas-prometheus"
       },
       "gridPos": {
         "x": 0,
@@ -553,7 +553,7 @@
           "refId": "A",
           "datasource": {
             "type": "prometheus",
-            "uid": "pipzora-prometheus"
+            "uid": "prop-venturas-prometheus"
           },
           "expr": "max by (status) (prop_venturas_payout_requests)",
           "legendFormat": "{{status}}"
@@ -574,7 +574,7 @@
       "description": "",
       "datasource": {
         "type": "prometheus",
-        "uid": "pipzora-prometheus"
+        "uid": "prop-venturas-prometheus"
       },
       "gridPos": {
         "x": 8,
@@ -587,7 +587,7 @@
           "refId": "A",
           "datasource": {
             "type": "prometheus",
-            "uid": "pipzora-prometheus"
+            "uid": "prop-venturas-prometheus"
           },
           "expr": "max by (name) (prop_venturas_worker_heartbeat_age_seconds)",
           "legendFormat": "{{name}}"
@@ -608,7 +608,7 @@
       "description": "",
       "datasource": {
         "type": "prometheus",
-        "uid": "pipzora-prometheus"
+        "uid": "prop-venturas-prometheus"
       },
       "gridPos": {
         "x": 16,
@@ -621,7 +621,7 @@
           "refId": "A",
           "datasource": {
             "type": "prometheus",
-            "uid": "pipzora-prometheus"
+            "uid": "prop-venturas-prometheus"
           },
           "expr": "prop_venturas_engine_realtime_connections",
           "legendFormat": "WebSocket connections"
@@ -630,7 +630,7 @@
           "refId": "B",
           "datasource": {
             "type": "prometheus",
-            "uid": "pipzora-prometheus"
+            "uid": "prop-venturas-prometheus"
           },
           "expr": "prop_venturas_engine_reconciliation_issues",
           "legendFormat": "reconciliation issues"
@@ -651,7 +651,7 @@
       "description": "",
       "datasource": {
         "type": "prometheus",
-        "uid": "pipzora-prometheus"
+        "uid": "prop-venturas-prometheus"
       },
       "gridPos": {
         "x": 0,
@@ -664,7 +664,7 @@
           "refId": "A",
           "datasource": {
             "type": "prometheus",
-            "uid": "pipzora-prometheus"
+            "uid": "prop-venturas-prometheus"
           },
           "expr": "min by (mountpoint) (node_filesystem_avail_bytes{fstype!~\"tmpfs|overlay|squashfs|ramfs|devtmpfs\"} / node_filesystem_size_bytes{fstype!~\"tmpfs|overlay|squashfs|ramfs|devtmpfs\"})",
           "legendFormat": "{{mountpoint}}"
@@ -685,7 +685,7 @@
       "description": "",
       "datasource": {
         "type": "prometheus",
-        "uid": "pipzora-prometheus"
+        "uid": "prop-venturas-prometheus"
       },
       "gridPos": {
         "x": 12,
@@ -698,7 +698,7 @@
           "refId": "A",
           "datasource": {
             "type": "prometheus",
-            "uid": "pipzora-prometheus"
+            "uid": "prop-venturas-prometheus"
           },
           "expr": "max(prop_venturas_payment_reconciliation_failures_24h)",
           "legendFormat": ""

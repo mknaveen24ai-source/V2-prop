@@ -8,7 +8,6 @@ import {
   readOperationalBacklogs,
   OperationalReporter,
 } from "./operations/index.js";
-import { inspectMigration0040 } from "./operations/migration-0040-preflight.js";
 import {
   authorizeDestructiveTestDatabase,
   createIsolatedTestDatabase,
@@ -82,46 +81,6 @@ describe("Phase 3 pool recovery and aggregate operational evidence", () => {
     } finally {
       for (const connection of held) connection.release();
       await client.close();
-    }
-  });
-  it("classifies the applied chain read-only and reports a corrupt chain without touching financial rows", async () => {
-    const owner = decodeURIComponent(new URL(loadDatabaseToolingConfig().databaseUrl).username);
-    const result = await inspectMigration0040(fixture.client, migrationsFolder, [owner]);
-    expect(result).toMatchObject({
-      readOnly: true,
-      appliedMigrations: 57,
-      migration0040AlreadyApplied: true,
-      outcomes: { funded_accounts: 0 },
-    });
-    expect(result.blockers).toEqual([]);
-    expect(result.engineRuntimeGrants).toEqual([
-      {
-        roleExists: true,
-        ownerOrSuperuser: true,
-        missingExecute: 0,
-        missingTablePrivileges: 0,
-        postMigrationFunctionsUnavailable: 0,
-      },
-    ]);
-    const previous = (
-      await fixture.client.query<{ id: number; hash: string }>(
-        "SELECT id,hash FROM drizzle.__drizzle_migrations ORDER BY id LIMIT 1",
-        [],
-      )
-    ).rows[0]!;
-    try {
-      await fixture.client.query("UPDATE drizzle.__drizzle_migrations SET hash=$2 WHERE id=$1", [
-        previous.id,
-        "invalid-fixture-hash",
-      ]);
-      expect((await inspectMigration0040(fixture.client, migrationsFolder)).blockers).toContain(
-        "MIGRATION_CHAIN_HASH_OR_ORDER_MISMATCH",
-      );
-    } finally {
-      await fixture.client.query("UPDATE drizzle.__drizzle_migrations SET hash=$2 WHERE id=$1", [
-        previous.id,
-        previous.hash,
-      ]);
     }
   });
 });

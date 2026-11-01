@@ -67,8 +67,8 @@ const COMPOSE_SET = {
   REDIS_URL: "redis://:rehearsal@redis:6379/0",
   API_INTERNAL_URL: "http://api:4000/api/v1",
   ENGINE_INTERNAL_URL: "http://engine:4100",
-  KYC_PRIVATE_STORAGE_ROOT: "/var/lib/pipzora/kyc",
-  DSAR_EXPORT_STORAGE_ROOT: "/var/lib/pipzora/exports",
+  KYC_PRIVATE_STORAGE_ROOT: "/var/lib/prop-venturas/kyc",
+  DSAR_EXPORT_STORAGE_ROOT: "/var/lib/prop-venturas/exports",
 } as const;
 // What an operator fills in: every REQUIRED value that the template leaves empty.
 const OPERATOR_VALUES: Readonly<Record<string, string>> = {

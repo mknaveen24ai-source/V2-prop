@@ -1,5 +1,4 @@
 import type { DatabaseClient, QueryResultRow } from "@propfirm/database";
-import { challengeModelDisplayName } from "@propfirm/shared/challenge-products";
 import type {
   CommerceOrderRecord,
   CommerceProductRecord,
@@ -72,7 +71,7 @@ function product(row: ProductRow): CommerceProductRecord {
     challengeModelId: row.challenge_model_id,
     modelId: row.model_code,
     modelNumber: row.model_number,
-    modelName: challengeModelDisplayName(row.model_name),
+    modelName: row.model_name,
     modelRuleVersionId: row.model_rule_version_id,
     inventory: Object.freeze({
       mode: "UNLIMITED" as const,
@@ -119,7 +118,7 @@ export class DrizzleCommerceReadPersistence implements CommerceReadPort {
               models.model_number,models.model_name,
               versions.id AS model_rule_version_id
          FROM challenge_products products
-         JOIN challenge_models models ON models.id=products.model_id AND models.status='ACTIVE' AND models.model_code='PIPZORA_ONE_STEP' AND models.challenge_type='ONE_STEP'
+         JOIN challenge_models models ON models.id=products.model_id AND models.status='ACTIVE' AND models.model_code='PROP_VENTURAS_ONE_STEP' AND models.challenge_type='ONE_STEP'
          JOIN challenge_model_rule_versions versions
            ON versions.model_id=models.id AND versions.status='ACTIVE'
           AND versions.effective_at <= clock_timestamp()
@@ -138,7 +137,7 @@ export class DrizzleCommerceReadPersistence implements CommerceReadPort {
               models.model_number,models.model_name,
               versions.id AS model_rule_version_id
          FROM challenge_products products
-         JOIN challenge_models models ON models.id=products.model_id AND models.status='ACTIVE' AND models.model_code='PIPZORA_ONE_STEP' AND models.challenge_type='ONE_STEP'
+         JOIN challenge_models models ON models.id=products.model_id AND models.status='ACTIVE' AND models.model_code='PROP_VENTURAS_ONE_STEP' AND models.challenge_type='ONE_STEP'
          JOIN challenge_model_rule_versions versions
            ON versions.model_id=models.id AND versions.status='ACTIVE'
           AND versions.effective_at <= clock_timestamp()

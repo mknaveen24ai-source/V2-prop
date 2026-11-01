@@ -64,7 +64,7 @@ describe("Challenge product authority", () => {
         {
           challengeModelId: "20000000-0000-4000-8000-000000000001",
           modelRuleVersionId: "30000000-0000-4000-8000-000000000001",
-          modelId: "PIPZORA_ONE_STEP",
+          modelId: "PROP_VENTURAS_ONE_STEP",
         },
         1,
       ).basePrice,
@@ -97,7 +97,7 @@ describe("Challenge product authority", () => {
         {
           challengeModelId: "20000000-0000-4000-8000-000000000001",
           modelRuleVersionId: "30000000-0000-4000-8000-000000000001",
-          modelId: "PIPZORA_ONE_STEP",
+          modelId: "PROP_VENTURAS_ONE_STEP",
         },
         1,
       ),
@@ -125,10 +125,8 @@ describe("Challenge product authority", () => {
   it.each([
     ["INACTIVE", "ONE_STEP", "1000", "1", "USD"],
     ["RETIRED", "ONE_STEP", "1000", "1", "USD"],
-    ["ACTIVE", "TWO_STEP", "5000", "10", "USD"],
-    ["ACTIVE", "THREE_STEP", "5000", "10", "USD"],
+    ["ACTIVE", "UNSUPPORTED_TYPE", "5000", "10", "USD"],
     ["ACTIVE", "ONE_STEP", "10000", "15", "USD"],
-    ["ACTIVE", "INSTANT_FUNDING", "1000", "1", "USD"],
     ["ACTIVE", "ONE_STEP", "6000", "6", "USD"],
     ["ACTIVE", "ONE_STEP", "1000", "2", "USD"],
     ["ACTIVE", "ONE_STEP", "1000", "1", "EUR"],
@@ -181,7 +179,7 @@ describe("Coupon applicability", () => {
     [{ active: false }, "COUPON_INACTIVE"],
     [{ startsAt: new Date("2026-09-01T00:00:00.000Z") }, "COUPON_NOT_STARTED"],
     [{ expiresAt: NOW }, "COUPON_EXPIRED"],
-    [{ applicableChallengeTypes: ["TWO_STEP"] }, "COUPON_NOT_APPLICABLE"],
+    [{ applicableChallengeTypes: ["UNSUPPORTED_TYPE"] }, "COUPON_NOT_APPLICABLE"],
     [{ applicableAccountSizes: ["32000"] }, "COUPON_NOT_APPLICABLE"],
     [{ minimumPurchaseAmount: "17" }, "COUPON_MINIMUM_NOT_MET"],
     [{ alreadyRedeemedByUser: true }, "COUPON_ALREADY_REDEEMED"],

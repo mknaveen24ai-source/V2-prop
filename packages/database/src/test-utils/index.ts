@@ -17,15 +17,7 @@ export type {
   IsolatedTestDatabaseOptions,
   ChallengeCheckoutFixtureInput,
 } from "./isolated-test-database.js";
-export { createHistoricalNewsTestDatabase } from "./historical-news-database.js";
 export { seedManualNewsAdmin, publishManualNewsFixture } from "./manual-news-fixture.js";
-export {
-  createHistoricalMigrationFolder,
-  createHistoricalRetentionV1Folder,
-  seedHistoricalCatalogFixture,
-  protectedHistoricalEvidence,
-  historicalProtectedTables,
-} from "./local-catalog-compatibility-fixture.js";
 export {
   plantExecutions,
   plantFundedAccount,

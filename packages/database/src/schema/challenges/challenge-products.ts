@@ -12,7 +12,7 @@ import {
 import { challengeModels } from "./challenge-models.js";
 import { challengeModelRuleVersions } from "./challenge-model-rule-versions.js";
 
-export const CHALLENGE_TYPES = ["ONE_STEP", "TWO_STEP", "THREE_STEP"] as const;
+export const CHALLENGE_TYPES = ["ONE_STEP"] as const;
 export const CHALLENGE_PRODUCT_STATUSES = ["ACTIVE", "INACTIVE", "RETIRED"] as const;
 
 export type ChallengeType = (typeof CHALLENGE_TYPES)[number];
@@ -58,10 +58,7 @@ export const challengeProducts = pgTable(
       sql`(${table.modelId} IS NULL AND ${table.modelRuleVersionId} IS NULL) OR (${table.modelId} IS NOT NULL AND ${table.modelRuleVersionId} IS NOT NULL)`,
     ),
     check("challenge_products_product_version_check", sql`${table.productVersion} >= 1`),
-    check(
-      "challenge_products_challenge_type_check",
-      sql`${table.challengeType} IN ('ONE_STEP', 'TWO_STEP', 'THREE_STEP')`,
-    ),
+    check("challenge_products_challenge_type_check", sql`${table.challengeType} = 'ONE_STEP'`),
     check("challenge_products_account_size_check", sql`${table.accountSize} > 0`),
     check("challenge_products_base_price_check", sql`${table.basePrice} >= 0`),
     check("challenge_products_currency_check", sql`${table.currency} = 'USD'`),

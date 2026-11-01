@@ -1,5 +1,8 @@
 import type { JsonObject } from "@propfirm/contracts/api";
-import { PROP_VENTURAS_PRICES, type PropVenturasAccountSize } from "@propfirm/shared/challenge-products";
+import {
+  PROP_VENTURAS_PRICES,
+  type PropVenturasAccountSize,
+} from "@propfirm/shared/challenge-products";
 import {
   CANONICAL_ACCOUNT_SIZES,
   COMMERCE_CHALLENGE_TYPES,
@@ -89,7 +92,7 @@ export function buildProductSnapshot(
     typeof canonicalModelId !== "string" ||
     typeof canonicalRuleVersionId !== "string" ||
     typeof canonicalModelCode !== "string" ||
-    canonicalModelCode !== "PIPZORA_ONE_STEP" ||
+    canonicalModelCode !== "PROP_VENTURAS_ONE_STEP" ||
     canonicalModelId !== product.modelId ||
     canonicalRuleVersionId !== product.modelRuleVersionId
   ) {

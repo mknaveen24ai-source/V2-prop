@@ -19,7 +19,10 @@ describe("static public contracts", () => {
     ]);
   });
   it("matches the documented six-size current one-step contract and new-sale migration", () => {
-    const doc = readFileSync(resolve(root, "docs/44-PIPZORA-LABS-PRODUCT-CONTRACT.md"), "utf8");
+    const doc = readFileSync(
+      resolve(root, "docs/44-PROP-VENTURAS-LABS-PRODUCT-CONTRACT.md"),
+      "utf8",
+    );
     const oldMigration = readFileSync(
       resolve(root, "packages/database/src/migrations/0031_one_step_business_model.sql"),
       "utf8",

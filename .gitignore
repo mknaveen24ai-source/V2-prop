@@ -52,3 +52,6 @@ security-tests/.state/
 
 # k6 run output (summaries and monitor samples are summarised in AUDIT_REPORT)
 perf/results/
+
+# Local ECC benchmark and tooling state
+.ecc/

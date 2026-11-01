@@ -11,8 +11,6 @@ import {
 import {
   DrizzleChallengeReadPersistence,
   DrizzleChallengeLifecyclePersistence,
-  DrizzleChallengeRiskBootstrap,
-  UtcEvaluationTradingDay,
 } from "./infrastructure/index.js";
 import { DrizzleChallengeReviewQueryPersistence } from "./infrastructure/drizzle-challenge-review-query.persistence.js";
 import { AdminChallengeReviewController } from "./presentation/admin-challenge-review.controller.js";
@@ -48,8 +46,6 @@ import { InternalChallengeCompletionController } from "./presentation/internal-c
       useFactory: (clients: RuntimeClients) =>
         new SubmitChallengeReviewUseCase(
           new DrizzleChallengeLifecyclePersistence(clients.database),
-          new DrizzleChallengeRiskBootstrap(),
-          new UtcEvaluationTradingDay(),
           new SystemClock(),
           { generate: randomUUID },
         ),

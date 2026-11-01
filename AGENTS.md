@@ -4,7 +4,7 @@ Read and preserve [.agents/rules/prop-venturas-standards.md](.agents/rules/prop-
 
 ## Permanent Prop Venturas Graphify-first policy
 
-Use the project [Graphify skill](.agents/skills/graphify/SKILL.md) for local discovery. Verify `graphify-out/PIPZORA_PROVENANCE.json` against the actual checkout root and HEAD, inspect source changes and run the provenance check below for content freshness. Do not assume the local checkout matches advertised remote main. Refresh stale graphs locally or fall back to source inspection; neither hooks nor strict search blocking are enabled.
+Use the project [Graphify skill](.agents/skills/graphify/SKILL.md) for local discovery. Verify `graphify-out/PROP_VENTURAS_PROVENANCE.json` against the actual checkout root and HEAD, inspect source changes and run the provenance check below for content freshness. Do not assume the local checkout matches advertised remote main. Refresh stale graphs locally or fall back to source inspection; neither hooks nor strict search blocking are enabled.
 
 ### Graphify repository discovery
 
@@ -94,13 +94,15 @@ Prop Venturas uses multiple independent Git worktrees.
 
 ### Refresh policy
 
-After relevant source modifications or when the graph is stale:
+After every completed repository change, including code, tests, documentation, configuration and discovery instructions, refresh the current worktree's graph before reporting the change as complete. This is a standing founder instruction. Also refresh whenever the provenance check reports a stale graph:
 
 ```bash
 GRAPHIFY_BACKEND=none graphify update .
 ```
 
-Inspect command compatibility with the installed version.
+Inspect command compatibility with the installed version. After a successful refresh, validate the graph against the changed implementation, renew provenance with `graph_state.py record`, and run `graph_state.py check`; report `CURRENT` only when that check passes. If files change during extraction, refresh again before recording provenance. Generated ignored Graphify output does not trigger another refresh.
+
+If refresh fails, report the failure and use direct source inspection; do not describe the graph as current or silently skip the refresh. A strict read-only task still prohibits writes: report stale state instead of refreshing under that constraint.
 
 Do not install automatic Git hooks or background watchers unless separately authorized.
 
@@ -140,6 +142,6 @@ From the current worktree root run:
 /home/prime24/.local/share/graphify/venv/bin/python .agents/skills/graphify/scripts/graph_state.py check
 ```
 
-This compares the absolute root, HEAD, Graphify version, graph hash, all detected code/document SHA256 hashes (including new/deleted files), and exclusion files with `graphify-out/PIPZORA_PROVENANCE.json`. A missing record or mismatch means refresh or inspect source directly. After a successful local extraction/update and validation, run the same command with `record` to renew provenance. Recording alone does not validate a build. Do not use `graphify check-update` as a freshness check: in 0.9.92 it only reads a watcher flag and cannot detect source drift without a watcher.
+This compares the absolute root, HEAD, Graphify version, graph hash, all detected code/document SHA256 hashes (including new/deleted files), and exclusion files with `graphify-out/PROP_VENTURAS_PROVENANCE.json`. A missing record or mismatch means refresh or inspect source directly. After a successful local extraction/update and validation, run the same command with `record` to renew provenance. Recording alone does not validate a build. Do not use `graphify check-update` as a freshness check: in 0.9.92 it only reads a watcher flag and cannot detect source drift without a watcher.
 
 Graphify 0.9.92 `update` also parses Markdown headings locally, even after an initial code-only extraction. This uses no LLM; provenance therefore hashes detected documents as well as code. A focused 1,200-token query was observed to emit about 5,727 Graphify-estimated tokens when all nodes fit and edges were retained. Treat budgets as approximate: narrow seed/context or use `explain` when output grows.

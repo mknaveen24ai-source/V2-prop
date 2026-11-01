@@ -32,6 +32,7 @@
         "APP_ENV",
         "APP_VERSION",
         "DATABASE_URL",
+        "LOCAL_ADMIN_PASSWORD_ONLY_ID",
         "ENGINE_INTERNAL_URL",
         "ENGINE_INSTANCE_ID",
         "ENGINE_OWNERSHIP_MODE",

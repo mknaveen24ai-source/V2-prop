@@ -97,7 +97,7 @@ export class BillingReadService {
       ledger,
     ] = await Promise.all([
       this.database.query(
-        "SELECT p.id,p.account_size,p.base_price,p.billing_kind,p.status FROM challenge_products p JOIN challenge_models m ON m.id=p.model_id WHERE p.status='ACTIVE' AND p.billing_kind='WEEKLY' AND m.status='ACTIVE' AND m.model_code='PIPZORA_ONE_STEP' AND p.challenge_type='ONE_STEP' ORDER BY p.account_size",
+        "SELECT p.id,p.account_size,p.base_price,p.billing_kind,p.status FROM challenge_products p JOIN challenge_models m ON m.id=p.model_id WHERE p.status='ACTIVE' AND p.billing_kind='WEEKLY' AND m.status='ACTIVE' AND m.model_code='PROP_VENTURAS_ONE_STEP' AND p.challenge_type='ONE_STEP' ORDER BY p.account_size",
         [],
       ),
       this.database.query(

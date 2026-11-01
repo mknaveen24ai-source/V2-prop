@@ -32,7 +32,7 @@ const rehearsal = {
   ADMIN_APP_ORIGIN: origin(hosts.admin),
   SUPPORT_APP_ORIGIN: origin(hosts.support),
   CORS_ALLOWED_ORIGINS: [hosts.trader, hosts.admin, hosts.support].map(origin).join(","),
-  DATABASE_URL: `postgresql://pipzora:${postgresPassword}@postgres:5432/pipzora`,
+  DATABASE_URL: `postgresql://prop_venturas:${postgresPassword}@postgres:5432/prop_venturas`,
   REDIS_PASSWORD: hex(),
   TRADER_JWT_SECRET: key(),
   ADMIN_JWT_SECRET: key(),

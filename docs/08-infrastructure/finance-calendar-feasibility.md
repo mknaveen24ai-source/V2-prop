@@ -30,4 +30,4 @@ Obtain independently reviewable completeness for a specified UTC interval, stabl
 
 When displaying provider data after an approved implementation, show [Economic calendar data: FinanceCalendar.com](https://www.financecalendar.com/) near the data and in visible Credits/About as applicable. No provider data is displayed by this blocked task. Commercial terms and attribution were inspected; they do not supply trading coverage proof or Forex Factory red-folder equivalence.
 
-Local raw response fixtures, redacted headers, request timestamps and assessment are preserved outside Git at `/home/prime24/pipzora-finance-calendar-f09-001-evidence`. F09 test-selection restoration is independent of this provider block. No production or remote-CI success is implied.
+Local raw response fixtures, redacted headers, request timestamps and assessment are preserved outside Git at `/home/prime24/prop-venturas-finance-calendar-f09-001-evidence`. F09 test-selection restoration is independent of this provider block. No production or remote-CI success is implied.

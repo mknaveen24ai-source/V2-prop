@@ -34,8 +34,8 @@ const PRODUCTION_ENVIRONMENT = {
   PAYOUT_DESTINATION_ENCRYPTION_KEY_BASE64: fixtureKey("PAYOUT_DESTINATION_ENCRYPTION_KEY_BASE64"),
   IDENTITY_LINKAGE_HMAC_KEY_BASE64: fixtureKey("IDENTITY_LINKAGE_HMAC_KEY_BASE64"),
   DSAR_EXPORT_ENCRYPTION_KEY_BASE64: fixtureKey("DSAR_EXPORT_ENCRYPTION_KEY_BASE64"),
-  DSAR_EXPORT_STORAGE_ROOT: "/srv/pipzora/private/exports",
-  KYC_PRIVATE_STORAGE_ROOT: "/srv/pipzora/private/kyc",
+  DSAR_EXPORT_STORAGE_ROOT: "/srv/prop-venturas/private/exports",
+  KYC_PRIVATE_STORAGE_ROOT: "/srv/prop-venturas/private/kyc",
   MARKET_DATA_PROVIDER: "biquote",
   BIQUOTE_BASE_URL: "https://biquote.example.test",
   PAYMENT_PROVIDER: "plisio",
@@ -97,6 +97,26 @@ describe("Phase 3 bounded database pool and UTC configuration", () => {
 });
 
 describe("typed runtime configuration", () => {
+  it("defaults to mandatory Admin 2FA and scopes password-only login to one local identity", () => {
+    expect(loadApiConfig(BASE_ENVIRONMENT).auth.admin.localPasswordOnlyAdminId).toBeUndefined();
+    const id = "555d0681-1b65-4826-b1bc-659f6b67b08b";
+    expect(
+      loadApiConfig({ ...BASE_ENVIRONMENT, LOCAL_ADMIN_PASSWORD_ONLY_ID: id }).auth.admin
+        .localPasswordOnlyAdminId,
+    ).toBe(id);
+    for (const overrides of [
+      { APP_ENV: "test" },
+      { APP_ENV: "staging" },
+      { APP_ENV: "production" },
+      { NODE_ENV: "production" },
+      { DATABASE_URL: "postgresql://fixture:fixture@db.example.test/demo" },
+    ]) {
+      expect(() =>
+        loadApiConfig({ ...BASE_ENVIRONMENT, ...overrides, LOCAL_ADMIN_PASSWORD_ONLY_ID: id }),
+      ).toThrow("LOCAL_ADMIN_PASSWORD_ONLY_ID");
+    }
+  });
+
   it("requires matching auth-email delivery configuration in production workers", () => {
     expect(loadWorkerConfig(PRODUCTION_ENVIRONMENT).authEmail.provider).toBe("resend");
     expect(() =>

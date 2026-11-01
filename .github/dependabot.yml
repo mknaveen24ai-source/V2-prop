@@ -31,6 +31,15 @@ updates:
       interval: weekly
     cooldown:
       default-days: 7
+    # A PostgreSQL or Redis major needs a data migration (pg_upgrade or dump/restore, RDB
+    # compatibility, licence review), not a tag bump; plan those as their own release work.
+    ignore:
+      - dependency-name: postgres
+        update-types:
+          - version-update:semver-major
+      - dependency-name: redis
+        update-types:
+          - version-update:semver-major
 
   - package-ecosystem: github-actions
     directory: /

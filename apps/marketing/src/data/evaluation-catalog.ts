@@ -6,7 +6,7 @@ import weeklyProducts from "./weekly-products.json";
  * Repository configuration is not evidence of public deployment or availability.
  */
 export const evaluationCatalog = {
-  model: "PIPZORA_ONE_STEP",
+  model: "PROP_VENTURAS_ONE_STEP",
   ruleVersion: 3,
   availability: "Pre-launch — not publicly available",
   rules: [

@@ -1105,11 +1105,7 @@ export class DrizzleChallengeLifecyclePersistence
         await this.applyApproval(transaction, row, input);
       }
 
-      const resultingAttemptId =
-        input.decision === "APPROVE" && row.phase_number < phaseCount(row.challenge_type)
-          ? (await loadCurrentLifecycleForChallenge(transaction, row.challenge_id)).attempt_id
-          : row.attempt_id;
-      const result = lifecycleResult(await loadLifecycle(transaction, resultingAttemptId, false));
+      const result = lifecycleResult(await loadLifecycle(transaction, row.attempt_id, false));
       await transaction.query(
         `UPDATE idempotency_records
             SET status = 'COMPLETED', result_reference_type = 'ChallengeReview',
@@ -1223,92 +1219,33 @@ export class DrizzleChallengeLifecyclePersistence
       throw challengeError("RESOURCE_VERSION_CONFLICT", "Approval state changed concurrently");
     }
 
-    const finalPhase = row.phase_number === phaseCount(row.challenge_type);
-    if (finalPhase) {
-      const challenge = await transaction.query(
-        `UPDATE challenges
-            SET status = 'PASSED', completed_at = $2, version = version + 1
-          WHERE id = $1 AND status IN ('PENDING_ADMIN_REVIEW', 'HELD') AND version = $3`,
-        [row.challenge_id, input.reviewedAt, currentVersions.challenge.toString()],
-      );
-      if (challenge.rowCount !== 1) {
-        throw challengeError("RESOURCE_VERSION_CONFLICT", "Challenge approval state changed");
-      }
-      await transaction.query(
-        `INSERT INTO kyc_cases
-           (id,user_id,trigger_type,source_challenge_id,status,created_at,submitted_at,
-            reviewed_at,version)
-         SELECT $1,user_id,'CHALLENGE',id,'REQUIRED',$2,NULL,NULL,0
-           FROM challenges WHERE id=$3
-         ON CONFLICT (source_challenge_id) WHERE trigger_type='CHALLENGE' DO NOTHING`,
-        [randomUUID(), input.reviewedAt, row.challenge_id],
-      );
-      await appendOutbox(
-        transaction,
-        "ChallengePhaseApproved",
-        row.challenge_id,
-        this.reviewEventPayload(row, input, true, "PASSED"),
-        input.reviewedAt,
-      );
-      return;
+    // A One-Step challenge has exactly one phase; approving any other phase fails closed.
+    if (row.phase_number !== phaseCount(row.challenge_type)) {
+      throw challengeError("STATE_CONFLICT", "Final phase has no next activation plan");
     }
-
-    const plan = input.nextPhasePlan(lifecycleResult(row));
     const challenge = await transaction.query(
       `UPDATE challenges
-          SET status = 'ACTIVE', current_phase_number = $2, version = version + 1
+          SET status = 'PASSED', completed_at = $2, version = version + 1
         WHERE id = $1 AND status IN ('PENDING_ADMIN_REVIEW', 'HELD') AND version = $3`,
-      [row.challenge_id, plan.phaseNumber, currentVersions.challenge.toString()],
+      [row.challenge_id, input.reviewedAt, currentVersions.challenge.toString()],
     );
     if (challenge.rowCount !== 1) {
-      throw challengeError("RESOURCE_VERSION_CONFLICT", "Challenge progression state changed");
+      throw challengeError("RESOURCE_VERSION_CONFLICT", "Challenge approval state changed");
     }
-    await insertPendingAttemptState(transaction, {
-      userId: await this.challengeUserId(transaction, row.challenge_id),
-      challengeId: row.challenge_id,
-      phaseId: plan.phaseId,
-      attemptId: plan.attemptId,
-      tradingAccountId: plan.tradingAccountId,
-      phaseNumber: plan.phaseNumber,
-      attemptNumber: 1,
-      accountSize: row.original_account_size,
-      profitTargetPct: plan.profitTargetPct,
-      ruleSnapshot: row.rule_snapshot,
-      ruleSnapshotVersion: row.rule_snapshot_version,
-      basePublicNumber: toBigInt(row.base_public_number),
-      publicAccountId: plan.publicAccountId,
-      createdAt: input.reviewedAt,
-      startedAt: plan.startedAt,
-      deadlineAt: plan.deadlineAt,
-    });
-    const pending = lifecycleResult(await loadLifecycle(transaction, plan.attemptId, false));
-    await plan.bootstrap(activationContext(transaction), pending);
-    await activatePendingAttempt(transaction, {
-      phaseId: plan.phaseId,
-      attemptId: plan.attemptId,
-      tradingAccountId: plan.tradingAccountId,
-      activatedAt: input.reviewedAt,
-    });
+    await transaction.query(
+      `INSERT INTO kyc_cases
+         (id,user_id,trigger_type,source_challenge_id,status,created_at,submitted_at,
+          reviewed_at,version)
+       SELECT $1,user_id,'CHALLENGE',id,'REQUIRED',$2,NULL,NULL,0
+         FROM challenges WHERE id=$3
+       ON CONFLICT (source_challenge_id) WHERE trigger_type='CHALLENGE' DO NOTHING`,
+      [randomUUID(), input.reviewedAt, row.challenge_id],
+    );
     await appendOutbox(
       transaction,
       "ChallengePhaseApproved",
       row.challenge_id,
-      this.reviewEventPayload(row, input, false, "ACTIVE"),
-      input.reviewedAt,
-    );
-    await appendOutbox(
-      transaction,
-      "ChallengePhaseActivated",
-      row.challenge_id,
-      {
-        challengeId: row.challenge_id,
-        phaseId: plan.phaseId,
-        attemptId: plan.attemptId,
-        tradingAccountId: plan.tradingAccountId,
-        phaseNumber: plan.phaseNumber,
-        attemptNumber: 1,
-        activatedAt: jsonDate(input.reviewedAt),
-      },
+      this.reviewEventPayload(row, input, true, "PASSED"),
       input.reviewedAt,
     );
   }

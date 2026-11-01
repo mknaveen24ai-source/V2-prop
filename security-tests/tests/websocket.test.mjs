@@ -125,3 +125,41 @@ describe("[WebSocket] frame limits", () => {
     healthy.socket.close();
   });
 });
+
+// R-08: the Engine re-validates every live session against the API (first after 7.5 s, then every
+// 7.5 s with a 15 s lease). It once posted extra keys to a strict route, so every healthy socket
+// was closed with 4401 at ~7.5 s. These tests hold sockets across real re-validation cycles.
+describe("[WebSocket] session re-validation (R-08)", () => {
+  it("keeps an authenticated socket open past two session re-validation cycles", async () => {
+    const holder = await loginTrader();
+    const session = connect();
+    await session.open;
+    session.socket.send(JSON.stringify({ v: 1, type: "AUTH", token: await ticketFor(holder) }));
+    await wait(500);
+    expect(authOk(session)).toBe(true);
+    // 18 s covers validations at ~7.5 s and ~15 s; any close inside the window fails the test.
+    const info = await closeInfo(session, 18_000);
+    expect(info).toBeNull();
+    expect(session.socket.readyState).toBe(1);
+    // Initial snapshot plus one reconciliation snapshot per successful validation.
+    expect(session.frames.filter((f) => f.type === "SNAPSHOT").length).toBeGreaterThanOrEqual(3);
+    expect(hasType(session, "ERROR")).toBe(false);
+    session.socket.close();
+  });
+
+  it("closes a live socket with 4401 after the trader logs out", async () => {
+    // A fresh trader: logging out must not invalidate the shared `trader` used by other tests.
+    const leaving = await loginTrader();
+    const session = connect();
+    await session.open;
+    session.socket.send(JSON.stringify({ v: 1, type: "AUTH", token: await ticketFor(leaving) }));
+    await wait(500);
+    expect(authOk(session)).toBe(true);
+    const loggedOut = await leaving.client.post("/api/v1/auth/logout", {});
+    expect([200, 201]).toContain(loggedOut.status);
+    // Revocation push closes at once; the 7.5 s fallback validation bounds a lost notification.
+    const info = await closeInfo(session, 12_000);
+    expect(info).not.toBeNull();
+    expect(info.code).toBe(4401);
+  });
+});

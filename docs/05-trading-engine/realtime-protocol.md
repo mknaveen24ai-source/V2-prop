@@ -14,6 +14,10 @@ Send the ticket in the first JSON AUTH frame, never a query-string login JWT:
 
 Client frames also include `SUBSCRIBE` and `UNSUBSCRIBE` with a symbol string array, maximum 30 entries. Origin allowlist, authentication timeout, heartbeat, payload checks and socket cleanup are enforced by the server.
 
+## Session re-validation
+
+Engine re-validates every live session through `POST /api/v1/internal/realtime/tickets/validate` with exactly `{ userId, sessionId, tokenVersion }`; the route is strict and any other key is a 400 (R-08). The first call runs 7.5 s after attach, then 7.5 s after each success. A success extends a 15 s lease and sends one SNAPSHOT per connection of that session. A non-2xx answer, timeout, identity mismatch or lease expiry sends an ERROR frame (`SESSION_VALIDATION_FAILED` / `SESSION_AUTHORITY_EXPIRED`) and closes with `4401 "Trader authentication failed"`. A revocation push closes at once; the 7.5 s validation bounds a lost notification.
+
 ## Frames and precision
 
 [Protocol source](../../apps/engine/src/modules/realtime/domain/realtime-contract.ts) defines v1 AUTH_OK, SNAPSHOT, QUOTE, ACCOUNT_RISK, ACCOUNT_STATUS, RISK_BREACH and ERROR.

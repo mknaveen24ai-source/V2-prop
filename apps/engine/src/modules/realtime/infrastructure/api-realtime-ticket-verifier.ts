@@ -27,7 +27,12 @@ export class ApiRealtimeTicketVerifier implements TraderRealtimeTicketVerifierPo
   }
 
   validate(identity: TraderRealtimeSessionReference): Promise<TraderRealtimeSessionIdentity> {
-    return this.#verify("validate", identity);
+    // [R-08] The API route (apps/api/src/modules/realtime/presentation/realtime-auth.controller.ts,
+    // InternalRealtimeTicketController) is a strict zod object of exactly these three fields; any
+    // other key (sessionExpiresAt, accountIds) is a 400 that closes every live socket. Pick the
+    // contract fields explicitly instead of forwarding whatever object the caller holds.
+    const { userId, sessionId, tokenVersion } = identity;
+    return this.#verify("validate", { userId, sessionId, tokenVersion });
   }
 
   async #verify(

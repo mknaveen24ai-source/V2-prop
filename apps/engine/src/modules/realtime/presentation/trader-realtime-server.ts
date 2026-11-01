@@ -13,10 +13,14 @@ import type {
   TraderRealtimeAuthenticatorPort,
   TraderRealtimeBroadcaster,
   TraderRealtimeSessionIdentity,
+  TraderRealtimeSessionReference,
 } from "../application/index.js";
 
 interface SessionState {
-  readonly identity: TraderRealtimeSessionIdentity;
+  // [R-08] Only the contract reference {userId, sessionId, tokenVersion}: this is exactly what
+  // is re-validated against the API. Expiry is tracked in `expiresAt`; the account scope
+  // (`accountIds`) is registered with the broadcaster and never kept in long-lived session state.
+  readonly identity: TraderRealtimeSessionReference;
   readonly connections: Set<ConnectionState>;
   expiresAt: number;
   validatedUntil: number;
@@ -443,7 +447,11 @@ export class TraderRealtimeServer {
     if (session?.validating) throw new Error("SESSION_VALIDATION_PENDING");
     if (session === undefined) {
       session = {
-        identity,
+        identity: Object.freeze({
+          userId: identity.userId,
+          sessionId: identity.sessionId,
+          tokenVersion: identity.tokenVersion,
+        }),
         connections: new Set(),
         expiresAt,
         validatedUntil: Date.now() + this.#validationInterval,

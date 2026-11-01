@@ -120,7 +120,9 @@ scrape_configs:
       annotations: a.annotations,
       activeAt: a.activeAt,
     })),
-    heartbeatAgeSeconds: await query('prop_venturas_worker_heartbeat_age_seconds{name="WORKER_PROCESS"}'),
+    heartbeatAgeSeconds: await query(
+      'prop_venturas_worker_heartbeat_age_seconds{name="WORKER_PROCESS"}',
+    ),
     snapshotUp: await query("prop_venturas_operational_snapshot_up"),
     up: await query("up"),
   };

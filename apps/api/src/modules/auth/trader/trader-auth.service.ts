@@ -182,7 +182,9 @@ export class TraderAuthService {
     @Inject(RealtimeRevocationService)
     private readonly realtimeRevocation?: RealtimeRevocationService,
     // F-03 (D-43): no IP-country source is wired yet; the default answers "unknown".
-    @Optional() @Inject(GEO_IP_RESOLVER) private readonly geoIp: GeoIpResolver = new NoneGeoIpResolver(),
+    @Optional()
+    @Inject(GEO_IP_RESOLVER)
+    private readonly geoIp: GeoIpResolver = new NoneGeoIpResolver(),
   ) {}
 
   async rateLimit(namespace: string, ...identities: readonly string[]): Promise<void> {

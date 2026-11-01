@@ -60,7 +60,7 @@
     "typecheck": "tsc -p tsconfig.json --noEmit"
   },
   "dependencies": {
-    "@sentry/node": "10.76.2",
+    "@sentry/node": "11.9.0",
     "decimal.js": "^10.6.0",
     "jose": "^6.2.12",
     "prom-client": "15.1.3"

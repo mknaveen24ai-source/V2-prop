@@ -253,41 +253,50 @@ test("full fixture inventory succeeds; invalid or incomplete artifacts fail clos
 });
 
 test("validate enforces full and docs modes and rejects every unexpected job state", () => {
-  const full = ["prerequisites", "checks", "lint", "typecheck", "unit", "integration"];
-  for (const mode of ["full", "docs"]) {
-    const success = {
-      selection: { result: "success", outputs: { mode } },
-      documentation: { result: mode === "docs" ? "success" : "skipped" },
-      ...Object.fromEntries(
-        full.map((name) => [name, { result: mode === "full" ? "success" : "skipped" }]),
-      ),
-    };
-    assert.equal(checkNeeds(success, "pull_request"), mode);
-    for (const name of Object.keys(success)) {
-      for (const result of ["success", "failure", "skipped", "cancelled", "pending", undefined]) {
-        if (result === success[name].result) continue;
-        assert.throws(() =>
-          checkNeeds({ ...success, [name]: { ...success[name], result } }, "pull_request"),
-        );
-      }
-      const missing = { ...success };
-      delete missing[name];
-      assert.throws(() => checkNeeds(missing, "pull_request"));
-    }
-    assert.throws(() =>
-      checkNeeds({ ...success, unexpected: { result: "success" } }, "pull_request"),
-    );
-    for (const invalid of [undefined, "", "unknown"])
-      assert.throws(() =>
-        checkNeeds(
-          { ...success, selection: { result: "success", outputs: { mode: invalid } } },
-          "pull_request",
+  // An undefined event means "no event"; keep the runner's own GITHUB_EVENT_NAME (pull_request on
+  // PR runs) out of checkNeeds' default parameter.
+  const previousEvent = process.env.GITHUB_EVENT_NAME;
+  delete process.env.GITHUB_EVENT_NAME;
+  try {
+    const full = ["prerequisites", "checks", "lint", "typecheck", "unit", "integration"];
+    for (const mode of ["full", "docs"]) {
+      const success = {
+        selection: { result: "success", outputs: { mode } },
+        documentation: { result: mode === "docs" ? "success" : "skipped" },
+        ...Object.fromEntries(
+          full.map((name) => [name, { result: mode === "full" ? "success" : "skipped" }]),
         ),
+      };
+      assert.equal(checkNeeds(success, "pull_request"), mode);
+      for (const name of Object.keys(success)) {
+        for (const result of ["success", "failure", "skipped", "cancelled", "pending", undefined]) {
+          if (result === success[name].result) continue;
+          assert.throws(() =>
+            checkNeeds({ ...success, [name]: { ...success[name], result } }, "pull_request"),
+          );
+        }
+        const missing = { ...success };
+        delete missing[name];
+        assert.throws(() => checkNeeds(missing, "pull_request"));
+      }
+      assert.throws(() =>
+        checkNeeds({ ...success, unexpected: { result: "success" } }, "pull_request"),
       );
-    for (const event of ["push", "workflow_dispatch", undefined]) {
-      if (mode === "docs") assert.throws(() => checkNeeds(success, event));
-      else assert.equal(checkNeeds(success, event), "full");
+      for (const invalid of [undefined, "", "unknown"])
+        assert.throws(() =>
+          checkNeeds(
+            { ...success, selection: { result: "success", outputs: { mode: invalid } } },
+            "pull_request",
+          ),
+        );
+      for (const event of ["push", "workflow_dispatch", undefined]) {
+        if (mode === "docs") assert.throws(() => checkNeeds(success, event));
+        else assert.equal(checkNeeds(success, event), "full");
+      }
     }
+  } finally {
+    if (previousEvent === undefined) delete process.env.GITHUB_EVENT_NAME;
+    else process.env.GITHUB_EVENT_NAME = previousEvent;
   }
 });
 

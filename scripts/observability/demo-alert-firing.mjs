@@ -99,6 +99,7 @@ scrape_configs:
   while (Date.now() - started_at < 6 * 60_000) {
     await new Promise((done) => setTimeout(done, 10_000));
     try {
+      // nosemgrep: typescript.react.security.react-insecure-request.react-insecure-request -- the demo Prometheus listens on loopback only
       alerts = (await (await fetch(`${api}/api/v1/alerts`)).json()).data.alerts;
     } catch {
       continue;
@@ -109,6 +110,7 @@ scrape_configs:
     console.log(line);
     if (wanted.every((name) => states[name] === "firing")) break;
   }
+  // nosemgrep: typescript.react.security.react-insecure-request.react-insecure-request -- the demo Prometheus listens on loopback only
   const rules = (await (await fetch(`${api}/api/v1/rules`)).json()).data;
   const firing = alerts.filter((a) => a.state === "firing");
   const query = async (q) =>

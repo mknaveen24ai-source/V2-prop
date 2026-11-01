@@ -28,6 +28,8 @@ export {
   routeTemplate,
   startInternalListener,
 } from "./metrics.js";
+export { registerHistogram } from "./histogram.js";
+export type { HistogramHandle, HistogramSpec } from "./histogram.js";
 export type { Registry as MetricsRegistry } from "prom-client";
 export type {
   GaugeSample,

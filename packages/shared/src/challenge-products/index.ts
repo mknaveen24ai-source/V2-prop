@@ -31,6 +31,38 @@ export function weeklyProduct(accountSize: string, modelId = "PROP_VENTURAS_ONE_
     unlockFee: decimalFromString(weeklyFee).times(3).toFixed(8),
   });
 }
+/**
+ * How an evaluation account's daily reference is captured at 00:00 UTC. The mode is stored in the
+ * account's rule snapshot (`dailyReferenceMode`) and read by the Engine boundary and the database
+ * evidence trigger. Both modes are end-of-day captures; any other value is the legacy intraday ratchet.
+ *
+ * - `EOD_CLOSED_BALANCE`: reference = closed balance (rule versions 1-3, history keeps this basis).
+ * - `EOD_MAX_BALANCE_EQUITY`: reference = round-half-up-8dp(max(closed balance, equity)) (D-01,
+ *   rule version 4 and the active development accounts switched by migration 0059, D-56/D-62).
+ */
+export const DAILY_REFERENCE_MODES = Object.freeze({
+  CLOSED_BALANCE: "EOD_CLOSED_BALANCE",
+  MAX_BALANCE_EQUITY: "EOD_MAX_BALANCE_EQUITY",
+} as const);
+export type DailyReferenceMode = (typeof DAILY_REFERENCE_MODES)[keyof typeof DAILY_REFERENCE_MODES];
+/** First published rule version whose sales use the max(closed balance, equity) reference. */
+export const MAX_BALANCE_EQUITY_FIRST_RULE_VERSION = 4;
+export function isEndOfDayDailyReferenceMode(
+  mode: string | null | undefined,
+): mode is DailyReferenceMode {
+  return (
+    mode === DAILY_REFERENCE_MODES.CLOSED_BALANCE || mode === DAILY_REFERENCE_MODES.MAX_BALANCE_EQUITY
+  );
+}
+export function dailyReferenceModeForRuleVersion(ruleVersion: number): DailyReferenceMode {
+  if (!Number.isSafeInteger(ruleVersion) || ruleVersion < 1) {
+    throw new RangeError("Rule version must be a positive integer");
+  }
+  return ruleVersion >= MAX_BALANCE_EQUITY_FIRST_RULE_VERSION
+    ? DAILY_REFERENCE_MODES.MAX_BALANCE_EQUITY
+    : DAILY_REFERENCE_MODES.CLOSED_BALANCE;
+}
+
 export const PROP_VENTURAS_MODEL_IDS = ["PROP_VENTURAS_ONE_STEP"] as const;
 export type PropVenturasModelId = (typeof PROP_VENTURAS_MODEL_IDS)[number];
 export type PropVenturasAccountSize = (typeof PROP_VENTURAS_ACCOUNT_SIZES)[number];
@@ -64,7 +96,8 @@ export interface PropVenturasModelRule {
   readonly modelNumber: number;
   readonly modelName: string;
   readonly challengeType: PropVenturasChallengeType;
-  readonly ruleVersion: 3;
+  readonly ruleVersion: 4;
+  readonly dailyReferenceMode: typeof DAILY_REFERENCE_MODES.MAX_BALANCE_EQUITY;
   readonly dailyLossPercent: string;
   readonly overallLossPercent: string;
   readonly consistencyPercent: string | null;
@@ -143,7 +176,8 @@ function model(input: ModelInput): PropVenturasModelRule {
     modelNumber: input.number,
     modelName: input.name,
     challengeType: input.type,
-    ruleVersion: 3 as const,
+    ruleVersion: 4 as const,
+    dailyReferenceMode: DAILY_REFERENCE_MODES.MAX_BALANCE_EQUITY,
     dailyLossPercent: input.daily,
     overallLossPercent: input.overall,
     consistencyPercent: input.consistency,
@@ -190,7 +224,8 @@ export function validatePropVenturasCatalogue(
     value === undefined ||
     value.modelId !== "PROP_VENTURAS_ONE_STEP" ||
     value.challengeType !== "ONE_STEP" ||
-    value.ruleVersion !== 3 ||
+    value.ruleVersion !== 4 ||
+    value.dailyReferenceMode !== DAILY_REFERENCE_MODES.MAX_BALANCE_EQUITY ||
     value.phases.length !== 1 ||
     value.phases[0]?.phaseNumber !== 1 ||
     value.phases[0]?.profitTargetPercent !== "12.00000000" ||

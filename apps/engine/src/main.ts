@@ -25,7 +25,7 @@ import {
   reportError,
   startInternalListener,
 } from "@propfirm/shared/observability/node";
-import { registerEngineMetrics } from "./engine-metrics.js";
+import { createBreachLatencyRecorder, registerEngineMetrics } from "./engine-metrics.js";
 import {
   AcceptedTickPipeline,
   createHarnessTickIngestHandler,
@@ -46,6 +46,8 @@ import {
   createEngineTradingIngressHandler,
 } from "./modules/orders/index.js";
 import { ProtectionModificationService } from "./modules/orders/application/protection-modification-service.js";
+import { StaleAcceptedOrderRejectionService } from "./modules/orders/application/stale-accepted-order-rejection-service.js";
+import { PostgresStaleAcceptedOrderRejection } from "./modules/orders/infrastructure/postgres-stale-accepted-order-rejection.js";
 import { PostgresProtectionModification } from "./modules/orders/infrastructure/postgres-protection-modification.js";
 import { PostgresProtectionTriggerPersistence } from "./modules/orders/infrastructure/postgres-protection-trigger-persistence.js";
 import { AdminBalanceAdjustmentService } from "./modules/orders/application/admin-balance-adjustment-service.js";
@@ -55,9 +57,11 @@ import { NewsWindowOnsetService } from "./modules/challenge-rules/application/ne
 import {
   createEngineHealthHandler,
   EngineAccountLifecycleService,
+  EngineProcessSupervisor,
   EngineRuntime,
   PostgresEngineHydrationRepository,
   PostgresSingleEngineOwnership,
+  resolveEngineSupervisionSettings,
 } from "./modules/runtime/index.js";
 import {
   ApplyChallengeDailyRollover,
@@ -184,13 +188,24 @@ const marketData = new EngineMarketData({
     }),
 });
 const hydrationRepository = new PostgresEngineHydrationRepository(database);
+// R-01 (b): ONE Engine under `restart: unless-stopped`. The supervisor turns every state in
+// which this process can never own the Engine again into a bounded graceful stop and exit 1.
+const supervision = resolveEngineSupervisionSettings();
+const ownership = new PostgresSingleEngineOwnership(database);
 const runtime: EngineRuntime = new EngineRuntime(
   config.instanceId,
   hydrationRepository,
-  new PostgresSingleEngineOwnership(database),
+  ownership,
   marketData,
   clock,
   utcRiskBoundary,
+  {
+    ownershipAcquire: {
+      windowMilliseconds: supervision.ownershipAcquireWindowMilliseconds,
+      initialBackoffMilliseconds: supervision.ownershipAcquireInitialBackoffMilliseconds,
+      maxBackoffMilliseconds: supervision.ownershipAcquireMaxBackoffMilliseconds,
+    },
+  },
 );
 const newsWindow = new DrizzleNewsWindowGuard(database);
 const marketExecution = new MarketExecutionService({
@@ -212,9 +227,21 @@ const orderService = new OrderService({
   createId: randomUUID,
   newsWindow,
 });
+// D-69: an ACCEPTED market order that outlived an Engine restart by more than 30 s is rejected
+// (trader-visible code on the order) instead of filling at the first post-restart quote.
+const staleAcceptedOrders = new StaleAcceptedOrderRejectionService({
+  runtime,
+  persistence: new PostgresStaleAcceptedOrderRejection(database),
+  clock,
+  onRejected: (event) =>
+    console.error(
+      JSON.stringify({ event: "STALE_ACCEPTED_ORDER_REJECTED", service: "engine", ...event }),
+    ),
+});
 const executionRecovery = new ExecutionRecoveryService({
   runtime,
   executionService: marketExecution,
+  staleOrders: staleAcceptedOrders,
 });
 const pendingTriggerService = new PendingTriggerService({
   marketData,
@@ -227,6 +254,9 @@ const challengeRiskPersistence = new DrizzleChallengeRiskPersistence(database);
 const brokerCalendar = new UtcEvaluationCalendar();
 const competitionRisk = new DrizzleCompetitionRiskPersistence(database);
 const fundedRiskPersistence = new DrizzleFundedStaticRiskPersistence(database);
+// O-01 / FI-03: the metrics registry exists before the risk services so they can record into it.
+const metricsRegistry = createMetricsRegistry("engine");
+const breachLatency = createBreachLatencyRecorder(metricsRegistry);
 const liveRiskService: LiveRiskService = new LiveRiskService({
   runtime,
   marketData,
@@ -239,6 +269,7 @@ const liveRiskService: LiveRiskService = new LiveRiskService({
   createId: randomUUID,
   obligations: new PostgresRiskObligationPersistence(database),
   holds: new PostgresAccountRiskHoldPersistence(database),
+  onBreachLatency: (sample) => breachLatency.record(sample),
 });
 // CTO-PV1-004: the tenure's durable continuity epoch opens before hydration or market data, and
 // any predecessor interval not proven complete holds every potentially affected account first.
@@ -295,6 +326,8 @@ const breachRecovery = new ChallengeBreachRecoveryService(
   orderPersistence,
   positionCloseService,
   clock,
+  undefined,
+  (sample) => breachLatency.recordLiquidation(sample),
 );
 const fundedBreachRecovery = new ChallengeBreachRecoveryService(
   runtime,
@@ -302,6 +335,8 @@ const fundedBreachRecovery = new ChallengeBreachRecoveryService(
   orderPersistence,
   positionCloseService,
   clock,
+  undefined,
+  (sample) => breachLatency.recordLiquidation(sample),
 );
 const accountLifecycle = new EngineAccountLifecycleService(
   database,
@@ -425,7 +460,6 @@ const acceptedTickPipeline = new AcceptedTickPipeline({
 });
 realtimeServer.start();
 // O-01: internal-only Prometheus listener on its own port (never published, never proxied).
-const metricsRegistry = createMetricsRegistry("engine");
 registerEngineMetrics(metricsRegistry, {
   runtime,
   marketData,
@@ -578,7 +612,28 @@ function shutdown(): Promise<void> {
   return shutdownPromise;
 }
 
+const supervisor = new EngineProcessSupervisor(
+  {
+    phase: () => runtime.status().phase,
+    shutdown,
+    exit: (code) => process.exit(code),
+    log: (event) => {
+      if (event.event === "ENGINE_EXIT_REQUESTED")
+        reportError(new Error(`Engine exit requested: ${event.reason}`), {
+          event: event.event,
+          reason: event.reason,
+          phase: event.phase,
+        });
+      console.error(JSON.stringify({ ...event, service: "engine" }));
+    },
+  },
+  supervision,
+);
+// Runs after the runtime's own loss handler (admission already closed, phase STOPPING).
+ownership.onLoss((error) => supervisor.ownershipLost(error));
+
 function handleSignal(): void {
+  supervisor.signalReceived();
   void shutdown().catch(() => {
     process.exitCode = 1;
   });
@@ -588,11 +643,17 @@ process.once("SIGINT", handleSignal);
 process.once("SIGTERM", handleSignal);
 
 server.listen(config.port, () => {
+  supervisor.armBootDeadline();
   void runtime
     .start()
-    .then(() => reportDailyRiskBlock())
+    .then((status) => {
+      supervisor.bootSettled(status.phase);
+      reportDailyRiskBlock();
+    })
     .catch(async (error: unknown) => {
       process.exitCode = 1;
+      // The failed start is handled here; the boot deadline must not keep the process alive.
+      supervisor.bootSettled("FAILED");
       reportError(error, { event: "ENGINE_RUNTIME_START_FAILED" });
       try {
         await shutdown();

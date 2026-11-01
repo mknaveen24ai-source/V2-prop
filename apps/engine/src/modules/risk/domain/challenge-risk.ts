@@ -1,3 +1,4 @@
+import { DAILY_REFERENCE_MODES, type DailyReferenceMode } from "@propfirm/shared/challenge-products";
 import { decimalFromString, decimalToString } from "@propfirm/shared/decimal";
 
 export const CHALLENGE_DAILY_LOSS_RULE_ID = "RISK-CH-DL-005";
@@ -83,18 +84,89 @@ export function evaluateChallengeRisk(
 
 const ONE_HUNDRED = decimalFromString("100");
 
+interface WideDecimalValue {
+  times(value: WideDecimalValue | string | number): WideDecimalValue;
+  minus(value: WideDecimalValue | string | number): WideDecimalValue;
+  dividedBy(value: WideDecimalValue | string | number): WideDecimalValue;
+  greaterThan(value: WideDecimalValue | string | number): boolean;
+  toDecimalPlaces(places: number, rounding: number): WideDecimalValue;
+  toFixed(): string;
+}
+interface WideDecimalConstructor {
+  new (value: string | number): WideDecimalValue;
+  clone(options: { precision: number }): WideDecimalConstructor;
+  readonly ROUND_HALF_UP: number;
+}
+const BaseDecimal = decimalFromString("0").constructor as unknown as WideDecimalConstructor;
+// numeric(24,8) operands times a percentage factor exceed the default 20 significant digits.
+// A local clone keeps the product exact before the single documented rounding step below
+// without mutating the process-wide Decimal configuration.
+const WideDecimal = BaseDecimal.clone({ precision: 64 });
+const ROUND_HALF_UP = WideDecimal.ROUND_HALF_UP;
+/** Scale of every persisted money, reference and floor value (numeric(24,8)). */
+export const RISK_VALUE_SCALE = 8;
+
+/** D-65: round half-up to the numeric(24,8) scale, exactly like PostgreSQL's `round(x, 8)` for the
+ * positive values used here. Reference, equity at midnight and floors all pass through this.
+ */
+export function roundHalfUpToRiskScale(value: string): string {
+  decimalFromString(value);
+  return new WideDecimal(value).toDecimalPlaces(RISK_VALUE_SCALE, ROUND_HALF_UP).toFixed();
+}
+
+/** D-65: the floor is `reference * (100 - percent) / 100` rounded half-up to 8 dp, the value the
+ * database stores (`round(reference * (1 - percent / 100), 8)`). Live equity is compared against
+ * this stored 8 dp floor, never against an unrounded recomputation.
+ */
 export function riskFloor(reference: string, rulePercent: string): string {
   const percent = decimalFromString(rulePercent);
-  if (!percent.isPositive() || percent.greaterThan(ONE_HUNDRED)) {
+  // decimal.js reports +0 as positive, so zero needs its own exclusion.
+  if (!percent.greaterThan(0) || percent.greaterThan(ONE_HUNDRED)) {
     throw new RangeError("Risk percentage must be greater than zero and at most 100.");
   }
-  return decimalToString(
-    decimalFromString(reference).times(ONE_HUNDRED.minus(percent)).dividedBy(ONE_HUNDRED),
+  decimalFromString(reference);
+  return new WideDecimal(reference)
+    .times(new WideDecimal(100).minus(rulePercent))
+    .dividedBy(100)
+    .toDecimalPlaces(RISK_VALUE_SCALE, ROUND_HALF_UP)
+    .toFixed();
+}
+
+/**
+ * Daily reference captured at 00:00 UTC (D-01, D-65).
+ * - `EOD_MAX_BALANCE_EQUITY`: round-half-up-8dp(max(closed balance, equity)).
+ * - `EOD_CLOSED_BALANCE`: the closed balance (rule versions 1-3; history keeps this basis).
+ */
+export function dailyReference(
+  closedBalance: string,
+  // Defaults keep the original single-argument closed-balance behaviour for the unused
+  // constructed-boundary path and its test doubles; the UTC boundary always passes all three.
+  equity: string = closedBalance,
+  mode: DailyReferenceMode = DAILY_REFERENCE_MODES.CLOSED_BALANCE,
+): string {
+  const balance = decimalFromString(closedBalance);
+  if (mode === DAILY_REFERENCE_MODES.CLOSED_BALANCE) return decimalToString(balance);
+  if (mode !== DAILY_REFERENCE_MODES.MAX_BALANCE_EQUITY) {
+    throw new RangeError("Unsupported daily reference mode.");
+  }
+  const marketEquity = decimalFromString(equity);
+  return roundHalfUpToRiskScale(
+    decimalToString(marketEquity.greaterThan(balance) ? marketEquity : balance),
   );
 }
 
-export function dailyReference(closedBalance: string): string {
-  return decimalToString(decimalFromString(closedBalance));
+export interface TrailingHighWater {
+  readonly highWater: string;
+  readonly raised: boolean;
+}
+
+/** D-03: the trailing high-water is the highest closed balance. It rises only on a strictly higher
+ * closed balance (equal or lower leaves it unchanged, so no version bump), never from equity, and
+ * has no lock at the starting balance.
+ */
+export function trailingHighWater(storedHighWater: string, closedBalance: string): TrailingHighWater {
+  const raised = decimalFromString(closedBalance).greaterThan(decimalFromString(storedHighWater));
+  return Object.freeze({ highWater: raised ? closedBalance : storedHighWater, raised });
 }
 
 export function terminalRiskBreachKey(tradingAccountId: string, lifecycleVersion: bigint): string {

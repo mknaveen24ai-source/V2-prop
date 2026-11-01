@@ -16,6 +16,10 @@
       "types": "./dist/auth-email/index.d.ts",
       "default": "./dist/auth-email/index.js"
     },
+    "./challenge-outcome": {
+      "types": "./dist/challenge-outcome/index.d.ts",
+      "default": "./dist/challenge-outcome/index.js"
+    },
     "./challenge-products": {
       "types": "./dist/challenge-products/index.d.ts",
       "default": "./dist/challenge-products/index.js"

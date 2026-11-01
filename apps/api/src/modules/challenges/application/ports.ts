@@ -129,8 +129,6 @@ export interface RequestPhaseReviewPersistenceInput {
 export interface RequestCompletionReviewPersistenceInput {
   readonly attemptId: ChallengePhaseAttemptId;
   readonly evaluatedAt: Date;
-  /** Internal authoritative boundary fact; never populated from a frontend request. */
-  readonly simultaneousNewTerminalBreachAt?: Date;
 }
 
 export type CompletionReviewRequestResult =
@@ -143,7 +141,7 @@ export type CompletionReviewRequestResult =
       readonly type: "NOT_ELIGIBLE";
       readonly reasons: readonly string[];
     }
-  | { readonly type: "UNRESOLVED_DEADLINE_TIE" | "UNRESOLVED_TERMINAL_BREACH_TIE" };
+  | { readonly type: "UNRESOLVED_DEADLINE_TIE" };
 
 export interface SubmitReviewPersistenceInput {
   readonly attemptId: ChallengePhaseAttemptId;

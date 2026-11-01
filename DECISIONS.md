@@ -407,3 +407,107 @@ Answer (2026-10-26): "Refuse until resolved (Recommended)".
 - a) Refuse erasure until the trader takes the payout or the account is closed (default) · b) Allow after admin approval with a warning (previous behaviour)
 
 Answer (2026-10-26): "Refuse until settled (Recommended)".
+
+## D-56 BR-D01 rollout (follow-up to D-01)
+
+- a) Build now: max(closed balance, equity) at 00:00 UTC for every active dev evaluation account from the next 00:00 UTC; trailing high-water stays closed balance (D-03); migration + Engine + docs (default) · b) New accounts only · c) Not yet
+
+Answer (2026-10-26): "Yes, build it (Recommended)".
+
+## D-57 FI-01 missed 00:00 UTC with open positions
+
+- a) Fail-closed risk hold (new trades blocked) with a clear support status until an admin sets the reference (default) · b) Fall back to the journal closed balance for that day · c) max(balance at midnight, first trusted equity after restart)
+
+Answer (2026-10-26): "Hold until support (Recommended)".
+
+## D-58 Phase 07 subagents (overrides the 2–3 read-only cap in 00-COMMON-RULES for this phase)
+
+- a) 6 editors on separate files; the lead owns shared files and re-verifies every claim (default) · b) 6 read-only, lead writes all code · c) 3 build + 3 review
+
+Answer (2026-10-26): "6 editors, separate files (Recommended)".
+
+## D-59 Phase 07 commit authorization
+
+- a) One commit per finding after its tests pass, push at the end so `main` is 0/0 (also pushes `9b94961`, `d6fe007`, `28abd53`) (default) · b) Commit locally only · c) No commits yet
+
+Answer (2026-10-26): "Commit + push (Recommended)".
+
+## D-60 FI-01 midnight fence when the Engine is down (corrects the D-57 premise)
+
+Correction: rebuilding a flat account's midnight balance from the journal is not safe (journal timestamps are insert times, not commit times).
+
+- a) The Worker also runs the pre-midnight freeze (same DB functions, lock, exactly-once); flat accounts captured exactly; open-position accounts held per D-57; Engine and Worker both down → every unfrozen account held until support (default) · b) Engine only; every unfrozen account held
+
+Answer (2026-10-26): "Worker freeze + hold (Recommended)".
+
+## D-61 FI-02 where "breach wins" is enforced (follow-up to D-04)
+
+- a) Both: claim the breach inside the settlement transaction when a close leaves the account flat at/below a floor, and the API refuses qualification at/below a floor; one shared rule function (default) · b) API guard only
+
+Answer (2026-10-26): "Both places (Recommended)".
+
+## D-62 BR-D01 rule version (follow-up to D-56)
+
+- a) Publish rule version 4 for new sales and switch active dev accounts' snapshot mode in the migration; no rewrite of today's daily rows (default) · b) Rewrite version 3 in place
+
+Answer (2026-10-26): "v4 + switch dev accounts (Recommended)".
+
+## D-63 D-01 scope: competitions
+
+- a) Evaluations only (default) · b) Competitions too (max(balance, equity) at 00:00 UTC)
+
+Answer (2026-10-26): "Competitions too".
+
+## D-64 FI-03 alert threshold
+
+The Phase 02 p95 993 ms was detection time; the disable commit was never measured.
+
+- a) Alert when p95 tick→disabled > 2 s over 5 min; also record breach→positions closed (no alert); report back if the new measurement is near 2 s (default) · b) 2 s, disable only · c) 2× the new measurement
+
+Answer (2026-10-26): "Fixed 2 s + track liquidation (Recommended)".
+
+## D-65 Daily reference and floor rounding
+
+- a) Round the reference and the floor half-up to 8 dp (as the database does) and compare live equity against the stored 8-dp floor (default) · b) Reference half-up, floor rounded up
+
+Answer (2026-10-26): "Half-up to 8 dp (Recommended)".
+
+## D-66 PF-03 Engine database pool
+
+- a) Raise ENGINE_DATABASE_POOL_MAX / recovery lanes up to 32 only if measurements justify it; document the production connection budget (default) · b) Keep 8, code fixes only
+
+Answer (2026-10-26): "Yes, up to 32 (Recommended)".
+
+## D-67 Admin release of held boundary days (follow-up to D-57)
+
+- a) Build now: Admin API + UI to see held days and enter the reference with a reason, re-auth, audit-logged; trader sees "under review by support" (default) · b) Runbook SQL procedure now, Admin UI in Phase 08
+
+Answer (2026-10-26): "Build admin action now (Recommended)".
+
+## D-68 R-01 unclean-exit holds vs D-12
+
+- a) < 5 min = Engine ready and traders reconnected; holds stay fail-closed, add an admin bulk-review action and an alert (default) · b) Engine back only, one-by-one review · c) Automatic release when recovery proves nothing was missed
+
+Answer (2026-10-26): "Engine back + bulk resolve (Recommended)".
+
+## D-69 Accepted market orders still unfilled at Engine recovery
+
+- a) Reject if older than 30 s at recovery (trader notified); newer ones fill (default) · b) Reject if older than 5 s · c) Keep filling at the first post-restart price
+
+Answer (2026-10-26): "Reject if older than 30 s (Recommended)".
+
+## D-70 Engine maintenance window
+
+- a) Planned Engine restarts only between Friday close and Monday open UTC, no trader notice; emergency fixes any time (default) · b) Any time with a banner · c) Any time, silent
+
+Answer (2026-10-26): "Weekend, no notice (Recommended)".
+
+## D-71 R-01 accepted-risk statement (follow-up to D-14)
+
+Draft offered: "I accept running a single Engine process. If the server is lost, recovery may take longer than 5 minutes, and after a crash some accounts are held for manual review. Active/standby HA stays on the backlog."
+
+Answer (2026-10-26): "Use the draft".
+
+## D-72 Phase 07 subagent cap after the usage-limit reset (revises D-58)
+
+Answer (2026-10-26): "continue limits reseteduse upto 4 sub aegtents alone ok" — at most 4 subagents at a time; the D-58 ownership rules (separate files, lead owns shared files) still apply.

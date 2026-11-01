@@ -19,7 +19,7 @@ For activation time `A` and the count `n` of `FUNDED_UNIVERSAL` payouts already 
 
 - Cycle starts at `A + n × 7 days`; eligibility opens inclusively at `A + (n + 1) × 7 days`.
 - The first eligibility is exactly seven days after activation. Later dates remain anchored to activation, even when an earlier transfer is paid late. There is no mandatory seven-day wait from the actual last payment.
-- Counts 0, 1, 2, 3, 4 and 5+ select 50%, 60%, 70%, 80%, 90% and 100% trader share respectively. Rejected/cancelled requests do not advance this count or tier.
+- Counts 0, 1, 2, 3, 4 and 5+ select 60%, 70%, 80%, 90% and 100% trader share respectively. Rejected/cancelled requests do not advance this count or tier.
 - Eligible gross is `max(settled trading balance − original starting balance, 0)`, normalized to eight decimals. Floating equity/profit and an evaluation target do not define payout availability.
 - Both eligible gross and requested gross must be at least `funded_accounts.original_funded_size × 2 / 100`, and requested gross cannot exceed eligible gross. The API returns `minimumGrossAmount` and `minimumMet`; request-time enforcement reads the same original amount under the account lock. This is a gross threshold.
 - Trader net = requested gross × captured trader percentage / 100, rounded to eight places; firm share = requested gross − rounded trader net, ensuring exact eight-place reconciliation. A 100% tier writes no zero firm-share ledger entry.

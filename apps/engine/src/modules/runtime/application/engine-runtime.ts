@@ -167,6 +167,23 @@ export interface EngineAccountRiskFence {
   heldAccountCount?(): number;
 }
 
+/** Bounded retry of the non-stealing `acquire()` while another session still holds ownership
+ * (R-01 b: a successor started right after a hard kill can briefly see the predecessor's PG
+ * backend). Absent = one attempt, the historical behaviour. */
+export interface EngineOwnershipAcquirePolicy {
+  /** Total time `start()` keeps retrying. 0 = a single attempt. */
+  readonly windowMilliseconds: number;
+  readonly initialBackoffMilliseconds: number;
+  readonly maxBackoffMilliseconds: number;
+  /** Test seams; production uses `setTimeout` and `performance.now()`. */
+  readonly sleep?: (milliseconds: number) => Promise<void>;
+  readonly monotonicNow?: () => number;
+}
+
+export interface EngineRuntimeOptions {
+  readonly ownershipAcquire?: EngineOwnershipAcquirePolicy;
+}
+
 export class EngineRuntime {
   #phase: EngineRuntimePhase = "STARTING";
   #databaseHealthy = false;
@@ -197,7 +214,20 @@ export class EngineRuntime {
     private readonly marketData: EngineMarketDataPort,
     private readonly clock: Clock = new SystemClock(),
     private readonly dailyRiskRecovery?: EngineDailyRiskRecoveryPort,
+    private readonly options: EngineRuntimeOptions = {},
   ) {
+    const acquire = options.ownershipAcquire;
+    if (
+      acquire !== undefined &&
+      (!Number.isSafeInteger(acquire.windowMilliseconds) ||
+        acquire.windowMilliseconds < 0 ||
+        !Number.isSafeInteger(acquire.initialBackoffMilliseconds) ||
+        acquire.initialBackoffMilliseconds < 1 ||
+        !Number.isSafeInteger(acquire.maxBackoffMilliseconds) ||
+        acquire.maxBackoffMilliseconds < acquire.initialBackoffMilliseconds)
+    ) {
+      throw new RangeError("Engine ownership acquire policy is invalid");
+    }
     ownership.onLoss?.(() => {
       this.#databaseHealthy = false;
       this.beginStopping();
@@ -773,14 +803,41 @@ export class EngineRuntime {
     this.synchronizeMarketDataRequirements();
   }
 
+  /** One non-stealing attempt, then (only if a policy is set) bounded retries while another
+   * session still holds ownership. A live owner is never displaced: every attempt is the same
+   * try-lock. A shutdown that begins during the wait ends it. Attempt errors propagate. */
+  async #acquireOwnership(): Promise<boolean> {
+    if (await this.ownership.acquire()) return true;
+    const policy = this.options.ownershipAcquire;
+    if (policy === undefined || policy.windowMilliseconds === 0) return false;
+    const now = policy.monotonicNow ?? (() => performance.now());
+    const sleep =
+      policy.sleep ??
+      ((milliseconds: number) =>
+        new Promise<void>((resolve) => {
+          setTimeout(resolve, milliseconds);
+        }));
+    const startedAt = now();
+    let backoff = policy.initialBackoffMilliseconds;
+    for (;;) {
+      const remaining = policy.windowMilliseconds - (now() - startedAt);
+      if (remaining <= 0) return false;
+      await sleep(Math.min(backoff, remaining));
+      backoff = Math.min(backoff * 2, policy.maxBackoffMilliseconds);
+      if (this.status().phase === "STOPPING") return false;
+      if (await this.ownership.acquire()) return true;
+    }
+  }
+
   async start(): Promise<EngineRuntimeStatus> {
     if (this.#phase !== "STARTING" && this.#phase !== "STOPPED") return this.status();
     this.#stopPromise = undefined;
     this.#phase = "ACQUIRING_OWNERSHIP";
     try {
-      this.#ownershipAcquired = await this.ownership.acquire();
+      this.#ownershipAcquired = await this.#acquireOwnership();
       if (!this.#ownershipAcquired) {
-        this.#phase = "OWNERSHIP_UNRESOLVED";
+        // A shutdown that began during the retry window keeps its STOPPING phase.
+        if (this.#phase === "ACQUIRING_OWNERSHIP") this.#phase = "OWNERSHIP_UNRESOLVED";
         return this.status();
       }
       // Durable continuity precedes every risk-bearing observation of this tenure, and any

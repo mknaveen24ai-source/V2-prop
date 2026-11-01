@@ -38,6 +38,7 @@ import type {
   RiskBreachDecision,
   RiskQuoteEvidence,
 } from "./ports.js";
+import type { BreachLatencyDependencies } from "./breach-latency.js";
 
 const DEFAULT_LIVE_RISK_CONCURRENCY = 32;
 const MAXIMUM_LIVE_RISK_CONCURRENCY = 1_024;
@@ -221,7 +222,9 @@ export class LiveRiskService implements EngineAccountRiskFence {
   /** Accounts with a pending durable hold, as last read from PostgreSQL. */
   #held: ReadonlySet<string> = new Set();
 
-  constructor(private readonly dependencies: LiveRiskServiceDependencies) {
+  constructor(
+    private readonly dependencies: LiveRiskServiceDependencies & BreachLatencyDependencies,
+  ) {
     this.#concurrency = dependencies.concurrency ?? DEFAULT_LIVE_RISK_CONCURRENCY;
     if (
       !Number.isSafeInteger(this.#concurrency) ||
@@ -383,7 +386,10 @@ export class LiveRiskService implements EngineAccountRiskFence {
         const index = next++;
         const accountId = accountIds[index];
         if (accountId === undefined) return;
-        updates[index] = await this.#processTick(accountId, quote, capability);
+        const update = await this.#processTick(accountId, quote, capability);
+        updates[index] = update;
+        // FI-03: per account, right after its own claim returned (not once the whole fan-out ends).
+        if (update?.breach !== undefined) this.#reportBreachLatency(quote, update);
       }
     };
     const settled = await Promise.allSettled(
@@ -837,6 +843,29 @@ export class LiveRiskService implements EngineAccountRiskFence {
     for (const [accountId, state] of this.#obligations) {
       if (state.candidate === undefined && state.superseded === undefined && !state.quoteGap)
         this.#obligations.delete(accountId);
+    }
+  }
+
+  /**
+   * FI-03: hands the tick-path breach claim's timing to the optional metrics sink. Called only
+   * from `onAcceptedTick`, after `#processTick` returned: the claim transaction has committed
+   * and the hot state already reads BREACH_PROCESSING. Settlement, published-rule reevaluation
+   * and late claims do not come through here. Best-effort: a sink fault never changes a claim.
+   */
+  #reportBreachLatency(quote: AcceptedQuote, update: LiveRiskAccountUpdate): void {
+    const sink = this.dependencies.onBreachLatency;
+    if (sink === undefined) return;
+    try {
+      sink({
+        tickReceivedAtMs: Date.parse(quote.receivedTimestamp),
+        detectedAtMs: Date.parse(update.riskAsOf),
+        disabledAtMs: this.dependencies.clock.now().getTime(),
+      });
+    } catch {
+      this.#diagnostic({
+        event: "BREACH_LATENCY_REPORT_FAILED",
+        tradingAccountId: update.accountId,
+      });
     }
   }
 

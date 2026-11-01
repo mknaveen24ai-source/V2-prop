@@ -145,7 +145,14 @@ async function harness(
     maximumCriticalFrames: 16,
     maximumLossyFrames: 32,
   });
-  const validateSession = vi.fn().mockImplementation((identity) => Promise.resolve(identity));
+  // [R-08] Model the API route faithfully: POST internal/realtime/tickets/validate is a strict
+  // zod object of exactly {userId, sessionId, tokenVersion}; any other key is a 400. The API
+  // answers with the authoritative session expiry, which this fake returns alongside the reference.
+  const validateSession = vi.fn().mockImplementation((identity: Record<string, unknown>) => {
+    if (Object.keys(identity).sort().join(",") !== "sessionId,tokenVersion,userId")
+      return Promise.reject(new Error("unrecognized_keys"));
+    return Promise.resolve({ ...identity, sessionExpiresAt });
+  });
   const authenticate = vi.fn((token: string) => {
     if (!["valid-token", "valid-token-other", "valid-token-session2"].includes(token))
       return Promise.reject(new Error("invalid"));
@@ -571,7 +578,8 @@ describe("TraderRealtimeServer", () => {
     test.validateSession.mockImplementation(
       (identity) =>
         new Promise((resolve) => {
-          completeValidation = () => resolve(identity);
+          completeValidation = () =>
+            resolve({ ...identity, sessionExpiresAt: new Date(Date.now() + 60000).toISOString() });
         }),
     );
     const inbox = await connect(test.url + "/realtime");
@@ -644,5 +652,57 @@ describe("TraderRealtimeServer", () => {
       quote: { symbol: "GBPUSD", sequence: "10" },
     });
     expect(inbox.frames.slice(before).some((frame) => frame.type === "ACCOUNT_RISK")).toBe(true);
+  });
+
+  it("[R-08] keeps a healthy socket open across repeated re-validation and sends only the session reference", async () => {
+    // 400 ms lease -> a validation every 200 ms; wait for 4 completed cycles.
+    const test = await harness(100, 1024, 1000, false, 400);
+    const inbox = await connect(test.url + "/realtime");
+    inbox.socket.send(JSON.stringify({ v: 1, type: "AUTH", token: "valid-token" }));
+    await inbox.next("AUTH_OK");
+    const userId = test.source.accounts.get("account-owner")!.userId;
+
+    await vi.waitFor(
+      () => expect(test.validateSession.mock.calls.length).toBeGreaterThanOrEqual(4),
+      {
+        interval: 10,
+        timeout: 4_000,
+      },
+    );
+    // Every call carries exactly the three contract fields: never sessionExpiresAt/accountIds.
+    for (const [sent] of test.validateSession.mock.calls)
+      expect(sent).toStrictEqual({ userId, sessionId: "session-owner", tokenVersion: "1" });
+    expect(inbox.socket.readyState).toBe(WebSocket.OPEN);
+    expect(inbox.closeCode).toBeUndefined();
+    expect(test.realtime.connectionCount).toBe(1);
+    expect(test.broadcaster.clientCount).toBe(1);
+    // Initial snapshot plus one reconciliation snapshot per successful validation.
+    expect(inbox.frames.filter((frame) => frame.type === "SNAPSHOT").length).toBeGreaterThanOrEqual(
+      test.validateSession.mock.calls.length,
+    );
+    expect(inbox.frames.some((frame) => frame.type === "ERROR")).toBe(false);
+  });
+
+  it("[R-08] still closes with 4401 when a later re-validation reports the session revoked", async () => {
+    const test = await harness(100, 1024, 1000, false, 400);
+    const inbox = await connect(test.url + "/realtime");
+    inbox.socket.send(JSON.stringify({ v: 1, type: "AUTH", token: "valid-token" }));
+    await inbox.next("AUTH_OK");
+    await vi.waitFor(
+      () => expect(test.validateSession.mock.calls.length).toBeGreaterThanOrEqual(2),
+      {
+        interval: 10,
+        timeout: 4_000,
+      },
+    );
+    expect(inbox.socket.readyState).toBe(WebSocket.OPEN);
+
+    test.validateSession.mockRejectedValue(new Error("401 REALTIME_TICKET_SESSION_INVALID"));
+    await inbox.closed;
+    expect(inbox.closeCode).toBe(4401);
+    expect(inbox.closeReason).toBe("Trader authentication failed");
+    expect(inbox.frames.some((frame) => frame.type === "ERROR")).toBe(true);
+    expect(test.broadcaster.clientCount).toBe(0);
+    expect(test.realtime.connectionCount).toBe(0);
   });
 });

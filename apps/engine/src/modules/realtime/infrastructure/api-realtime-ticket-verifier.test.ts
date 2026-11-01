@@ -61,6 +61,40 @@ describe("ApiRealtimeTicketVerifier", () => {
     });
   });
 
+  it("[R-08] posts exactly {userId, sessionId, tokenVersion} on validate, whatever object it is given", async () => {
+    const request = vi
+      .fn<typeof fetch>()
+      .mockResolvedValue(new Response(JSON.stringify({ data: IDENTITY })));
+    // The caller may hand over the full authenticated identity (expiry + account scope);
+    // the API route is strict, so none of the extra fields may reach the wire.
+    const wide = { ...IDENTITY, accountIds: ["account-1"], extra: true };
+    await new ApiRealtimeTicketVerifier(OPTIONS, request).validate(wide);
+
+    const raw = request.mock.calls[0]?.[1]?.body;
+    if (typeof raw !== "string") throw new Error("Expected a JSON string request body");
+    const body: unknown = JSON.parse(raw);
+    expect(Object.keys(body as object).sort()).toEqual(["sessionId", "tokenVersion", "userId"]);
+    expect(body).toStrictEqual({
+      userId: IDENTITY.userId,
+      sessionId: IDENTITY.sessionId,
+      tokenVersion: IDENTITY.tokenVersion,
+    });
+    expect(JSON.stringify(body)).not.toContain("account-1");
+  });
+
+  it("[R-08] validate fails closed on 400, 401, 503 and transport errors", async () => {
+    for (const response of [
+      Promise.resolve(new Response("{}", { status: 400 })),
+      Promise.resolve(new Response("{}", { status: 401 })),
+      Promise.resolve(new Response("{}", { status: 503 })),
+      Promise.reject(new Error("unavailable")),
+    ]) {
+      await expect(
+        new ApiRealtimeTicketVerifier(OPTIONS, () => response).validate(IDENTITY),
+      ).rejects.toMatchObject({ code: "TRADER_REALTIME_TICKET_FAILED" });
+    }
+  });
+
   it("rejects missing session authority and already expired authoritative sessions", async () => {
     for (const data of [
       { userId: "user-1" },

@@ -23,7 +23,8 @@ Authoritative source entry points:
 ## Invariants
 
 - P0-BR-002 uses inclusive 35% consistency across One-Step development accounts, including prior rule versions aligned by migration 0034. Resolve the aligned model_rule_version_id and snapshots; do not add old 40%/50% compatibility branches.
-- Daily floor uses closed balance; trailing high water uses captured balance and no lock; funded static baseline stays fixed. Equity equality breaches. Qualification requires settled flat authority plus all policy gates.
+- Implemented daily reference follows the rule snapshot `dailyReferenceMode` in `packages/shared/src/challenge-products/index.ts`: `EOD_CLOSED_BALANCE` for rule versions 1-3, `EOD_MAX_BALANCE_EQUITY` for version 4 and later (unaccepted Phase 07 WIP on this branch; migration 0059 is not applied in the development database). Trailing high water uses captured closed balance and no lock; funded static baseline stays fixed. Equity equality breaches. Qualification requires settled flat authority plus all policy gates.
+- Approved but not yet implemented (PV-ROLLING-MODEL-002, [specification](../../../docs/engineering/PV-ROLLING-MODEL-002-IMPLEMENTATION-SPEC.md) §4.4 and §28 D1-D4, DECISIONS D-73): both evaluation plans use daily floor = EOD equity R - 2% of S and maximum floor = highest committed closed balance H - 4% of S (S is the original phase principal; 8 dp half-up; no lock; no intraday ratchet), and qualification is snapshotted before flat reconciliation. Do not build new evaluation rules on reference×0.98 or peak×0.96; the Funded S×0.98 static floor is unchanged.
 
 ## Working procedure
 
@@ -37,7 +38,7 @@ Run selected risk/completion policy tests when authorized. Require isolated Post
 
 ## Prohibited changes and common mistakes
 
-No floating-point decisions, max(balance,equity) reinterpretation from EOD_MAX labels, rounded consistency gate, target-only pass or unauthorized historical migration. No live risk action/deploy without scope.
+No floating-point decisions, max(balance,equity) reinterpretation of historical EOD_MAX labels, rounded consistency gate, target-only pass or unauthorized historical migration. No live risk action/deploy without scope.
 
 Common mistakes: Calling daily 2% a permanent starting-balance floor; treating no news rows as fresh-calendar safety; applying evaluation consistency to universal funded accounts.
 

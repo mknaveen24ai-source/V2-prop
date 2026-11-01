@@ -22,7 +22,8 @@ Authoritative source entry points:
 
 ## Invariants
 
-- Source/purchased durable contracts are implementation authority; source presence does not prove deployment. Current P0-BR-002 development policy uses 35% across One-Step accounts and six Universal PAID-count tiers with a 2% original-funded-size gross minimum. Earlier reports are dated historical evidence.
+- Source/purchased durable contracts are implementation authority; source presence does not prove deployment. Current P0-BR-002 development policy uses 35% across One-Step accounts and Universal PAID-count trader shares of 60/70/80/90/100% (D-06; the 50% first tier in the P0-BR-002 report was superseded) with a 2% original-funded-size gross minimum. Earlier reports are dated historical evidence.
+- PV-ROLLING-MODEL-002 ([specification](../../../docs/engineering/PV-ROLLING-MODEL-002-IMPLEMENTATION-SPEC.md) §23 and §28, DECISIONS D-73 to D-77) is approved but not yet implemented. Document implemented behavior and label approved policy as planned until a phase switches authority; Phase 11 replaces the current-policy documents.
 - Inventory before deletion, write/verify replacements before removing originals, and keep unchanged non-doc callers compatible. Protected legal/audit/operational files remain unchanged.
 
 ## Working procedure

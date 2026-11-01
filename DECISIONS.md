@@ -511,3 +511,125 @@ Answer (2026-10-26): "Use the draft".
 ## D-72 Phase 07 subagent cap after the usage-limit reset (revises D-58)
 
 Answer (2026-10-26): "continue limits reseteduse upto 4 sub aegtents alone ok" — at most 4 subagents at a time; the D-58 ownership rules (separate files, lead owns shared files) still apply.
+
+## D-73 PV-ROLLING-MODEL-002 founder decision register D1-D18
+
+Source of record: `docs/engineering/PV-ROLLING-MODEL-002-IMPLEMENTATION-SPEC.md` §28 (revision 2026-10-30), which records the founder's answers of 2026-10-29 and the D7, D8 and D11 clarifications. The founder's original wording is not in this repository, so the lines below restate the spec's "Approved answer" column; they are not verbatim quotes. Register IDs are written D1-D18 (no hyphen) to separate them from the D-NN entries in this file. Register D18 is unrelated to D-18 (multi-accounting). Tables (§9.1 prices, §18.2 tiers) are not copied here.
+
+Status: approved, not implemented. Source remains the implemented behavior until each phase of spec §26 switches authority. Traceability: `docs/engineering/PV-ROLLING-MODEL-002-TRACEABILITY.md`.
+
+- D1 (B): the daily reference is end-of-day equity, not closed balance and not `max(balance, equity)`, for both evaluation plans (§4.4).
+- D2 (B): the daily floor at 00:00 UTC is R - 2% of the original phase principal S, with R the verified EOD equity, rounded half-up to 8 dp. No intraday daily ratchet. Missing or unverified boundary evidence restricts the account; no stale or synthetic price (§4.4).
+- D3 (A2): the maximum floor is H - 4% of S, with H the highest committed closed balance in the phase. No lock at the starting balance (§4.4).
+- D4 (A): Phase 2 of Two-Step resets balance, PnL and risk tracking to the original size for a fresh target. The paid-through time and the inactivity deadline carry over unchanged (§4.4, T10).
+- Plan values, founder approved (§1.2, §4.4, §27): One-Step target 12%; Two-Step targets 6% and 6%; inclusive 35% consistency in every evaluation phase; five account sizes.
+- D5 (custom answer): Funded accounts originating from One-Step pay the One-Step fee schedule; Two-Step origin pays the Two-Step schedule. One Universal Funded risk and lifecycle model for both origins (§9.1).
+- Evaluation prices (§9.1): ten exact plan and size prices as approved. Two-Step prices are not derived from One-Step.
+- D6 (B): an ordinary N-week renewal adds N to the affiliate's lifetime renewal count. One starting tier rate applies to the whole payment; an achieved upgrade affects future renewals (§18.2).
+- Affiliate tiers (§18.2): eight permanent lifetime tiers, Bronze to Ultimate Partner. No monthly reset, no inactivity downgrade. First purchase is a fixed 40% and Funded reactivation a fixed 10%, both on net collected revenue.
+- D7 (clarification): commission is available upfront and stays payable after trading-account closure. Affiliate withdrawals are allowed any day for $100 or more, inclusive (§18.3, §18.6).
+- D8 (clarification): ordinary evaluation and Funded renewal code overrides may be 0-100%, apply to newly issued invoices only, and cannot change the fixed first-purchase and reactivation rates (§18.4).
+- D9 (B, no stacking): the higher of the global and individual affiliate discounts wins. No stacking, no combination with another coupon (§18.5).
+- D10 (Admin customization): discount type, value, cap, dates and product and category eligibility are Admin-configured through audited, versioned draft, preview and activate steps. No default and no cap is invented here; a promotion needs a complete valid version before it can activate (§18.5).
+- D11 (B plus clarification): the commission basis is net collected revenue after discount, including the fixed 10% Funded reactivation (§18.3).
+- D12 (A): a payout from the sixth onward may be partial and may leave the balance below 102% of principal, but never below the original principal. The Funded static floor stays at 98% of principal (§4.5, §14).
+- Payout rules (§4.5): requests are allowed every day; trader shares are 60/70/80/90/100% by successfully PAID count, then 100%; payouts 1-5 settle all eligible profit; a sixth-onward partial needs a gross of at least 2% of the original principal. Consistent with D-06.
+- D13 (A): attribution lasts 90 days from the server-recorded valid code. A new valid code replaces it and restarts the 90 days. Expiry needs a new code (§18.3).
+- D14 (A): new fees apply to the next newly issued renewal invoice. Issued invoices and purchased time keep their terms (§9.1).
+- D15 (A): any genuine loss attributable to the mandatory qualification closure preserves the established target attainment. An independent risk or terminal breach still wins (§4.4, T08, T09).
+- D16 (development migration): migrate development accounts to the new model, preserving history and liabilities and failing closed on evidence gaps (§25).
+- D17 (A): KYC and capacity are validated before a Funded sale. A blocked confirmation is held for review without activation or time start (§9, T11).
+- D18 (DEFERRED, Admin editing required): category rules for multiweek first-purchase allocation, first Funded activation and the reactivation renewal-count contribution stay unset. A versioned Admin editor is required. No default; only the affected cases are gated (§18.4).
+
+Blocks: Register D10 (incomplete Admin promotion settings gate the dependent promotions) and Register D18 (deferred) only. No other register item is open.
+Answer (2026-10-29): as listed above, recorded from spec §28. Recorded 2026-11-01, Phase 1 of PV-ROLLING-MODEL-002.
+
+## D-74 Supersession and consistency note for the PV-ROLLING-MODEL-002 model
+
+Scope: the new model of D-73. Earlier entries are not edited; they stay as the record of what was decided then. Historical captures, rule versions and applied migrations keep their evidence. Source stays the implemented behavior until the owning phase switches authority.
+
+Superseded for evaluation accounts under the new model:
+
+- D-01 (daily reference `max(balance, equity)`, all dev accounts): superseded by D1 and D2. Its "all dev accounts" scope is carried by D16.
+- D-56 (build `max(closed balance, equity)` at 00:00 UTC for active dev evaluation accounts): superseded by D1 and D2.
+- D-62 (rule version 4 for new sales, switch dev snapshot mode): superseded for new rules by a forward rule version carrying D1 to D3. Migration 0059 is an unshipped draft: nothing was applied outside disposable test containers (founder attestation in D-76; `docs/engineering/PV-ROLLING-MODEL-002-BASELINE.md` §5), so under D-76 (spec §8.2 branch B) Phase 2 may replace it through a reviewed change, and it must never be run as the new model. Rule version 4 captures written in disposable test databases are not history; the development database has no rule version 4 (BASELINE §5.2). A verified capture in any persistent database would stay immutable (spec §8.3).
+
+Not superseded, open founder question:
+
+- D-63 (competitions also use `max(balance, equity)`): not superseded and not changed by this note. It never governed evaluation accounts; D-01 and D-56 did. Spec §7.1 places COMPETITION outside this model, D1 to D4 do not mention competitions, the WIP built no competition behavior (the Engine boundary skips COMPETITION accounts, `apps/engine/src/modules/risk/infrastructure/postgres-utc-risk-boundary.ts:368`), and so no code depends on it. Whether competitions should follow EOD equity, keep their current basis, or follow the D-01 basis that D1 and D2 retire for evaluations is an open founder question for Phase 6, the phase that routes the daily reference.
+
+Consistent, formula or mechanism changes:
+
+- D-03 (closed-balance high-water, no lock): consistent with D3 on H and on no lock. The floor formula changes from H x (1 - 4%) to H - 4% of S.
+- D-65 (half-up to 8 dp): consistent with D2 and retained.
+- D-02 (all UTC): consistent. The 00:00 UTC boundary is retained.
+- D-04 and D-61 (breach wins, enforced in the settlement transaction and in the API): consistent with the D15 rule that an independent risk or terminal breach still wins. Retained.
+- D-57, D-60 and D-67 (hold when the midnight reference is missing, Worker pre-midnight freeze, Admin release of held days): the fail-closed mechanism is retained by D2. The reference value they protect changes to EOD equity. D-67's Admin release was never built (migration 0060 is a `SELECT 1` placeholder). D-77 controls it: the release is rebuilt in this program on the D1/D2 EOD-equity reference, and what an Admin may enter must satisfy D2's rule that no stale or synthetic reference is used.
+- D-06 (profit split 60/70/80/90/100, PAID count): consistent with spec §4.5 and retained. The 50% first tier of P0-BR-002 (report dated 2026-10-11) was removed from source on 2026-10-13 (P0-BIZ-001, `ebedc24`); D-06 (2026-10-23) records the founder's 60-first sequence.
+- D-44 (a PAID payout with a chain mismatch stays PAID for tier counting): retained for the PAID-count tiers. The "cycle" half is moot once the seven-day cycle is removed.
+- D-05 ("no cap" per cycle), D-13 and D-23 (payout separation of duties), D-48 and D-53 (USDT amount rules), D-45, D-51: retained. The spec preserves these protections.
+- D-09 (re-acceptance on material policy versions): applies to the new commercial policy versions (spec §23, W1 to W8).
+- D-18 (10 accounts per checkout, $2M funded capital cap): retained. D17 requires the capacity check before a Funded sale.
+- D-55 (erasure refused while a funded account holds unpaid profit, until paid out or closed): not superseded, but "closed" no longer settles an approved payout (spec §4.5, T13, T15). Revisit in Phases 7 and 10.
+- D-69 (reject accepted market orders older than 30 s at recovery), D-68, D-14, D-71, D-70: retained. The spec preserves stale-order rejection and Engine recovery.
+
+Not recorded in this file: the weekend payment window, the seven-day payout cycle, the 3x Funded unlock fee, the 30-day Funded inactivity, the 10/15/25/35 purchase-count affiliate tiers and the automatic unlock. No D-NN entry decided them; they live in source and documents and are replaced directly by spec §5 and the D-73 decisions.
+
+Fix-program execution decisions D-58, D-59 and D-72 (subagent caps, commit and push authorization) belong to the Phase 07 fix program. The execution rules for PV-ROLLING-MODEL-002 are in D-75. D-59's push authorization is not extended to the new branch.
+
+Provenance: a Phase 1 coordinator and implementer classification of earlier entries against the specification (2026-11-01), not a founder answer. It changes no earlier entry and no business rule; only the D-63 competition question needs a founder answer.
+
+## D-75 PV-ROLLING-MODEL-002 execution decisions (2026-11-01)
+
+Scope: this program only. The authoritative execution record is `docs/engineering/PV-ROLLING-MODEL-002-PROGRESS.md`, with IDs X1 to X7. The business decisions of D-73 are unchanged.
+
+- X1: unblock subagents; one fresh chat per phase; phases strictly sequential. The coordinator-model clause of X1 is replaced by X5.
+- X2: a reviewer never reviews changes it implemented. The concurrency and per-phase agent counts of X2 are replaced by X6 and X7.
+- X3: work on local branch `feature/pv-rolling-model-002` with one local commit per verified phase. No push, PR, merge, GitHub write, staging environment or deployment.
+- X4: the branch base is `task/phase07-wip` rebased onto `main`; `task/phase07-wip` itself stays untouched.
+
+Founder instruction (2026-11-01, Phase 1 chat), recorded as X5:
+
+> "seee use sub agents main agent is opu 5.5 extra high sub ahents are sonnet 5..5 extra high opus job is to guide and check and manage the suba agents to dot he jibs without any problem"
+
+Plain reading: the coordinator runs on Opus 5.5 at extra high, and the subagents run on Sonnet 5.5 at extra high. This replaces X1's Sonnet-coordinator clause.
+
+Founder instruction (2026-11-01, Phase 1 chat), recorded as X6:
+
+> "bro for new task new sub agents ok and u can use n number of no max limit of 5 in parallel u can use upto 3 sub agents ok"
+
+Plain reading: this removes the per-phase limit of 4 to 5 distinct subagents from X2. Every new task gets a fresh subagent, and at most 3 run at once. A reviewer still never reviews its own changes.
+
+Founder instruction (2026-11-01, Phase 1 chat), recorded as X7:
+
+> "parallel agents use upto 4 in one time use it now also"
+
+Plain reading: up to 4 subagents may run concurrently, effective immediately. This replaces the 3-concurrent cap of X2 and X6.
+
+## D-76 0059/0060 applied-state attestation (spec §8.2)
+
+Question asked (paraphrase; the exact prompt wording was not copied into this file): have migrations 0059 and 0060 (Phase 07 WIP) ever been run against any other database (another laptop, a hosted or managed database, a restored backup)? This selects the spec §8.2 and §8.3 branch for the two migration files. Evidence pointer: `docs/engineering/PV-ROLLING-MODEL-002-BASELINE.md` §5.
+
+Options offered (condensed; the answer label below is the exact option label):
+
+- a) No, never → §8.2 branch B: Phase 2 may replace the unshipped 0059/0060 drafts under review
+- b) Not sure → branch C: freeze bytes, forward-only corrections at 0061+
+- c) Yes, somewhere → branch A: preserve bytes, append forward corrections
+
+Branch B also requires that the drafts are not part of another accepted change (the Phase 07 WIP is not accepted, BASELINE §2) and that the replacement preserves the ongoing work and original review evidence.
+
+Blocks: the Phase 2 decision on 0059/0060 (spec §8.2).
+Answer (2026-11-01): "No, never (Recommended)".
+
+## D-77 D-67 boundary-day Admin release inside PV-ROLLING-MODEL-002 (follow-up to D-67)
+
+Question asked (paraphrase; the exact prompt wording was not copied into this file): D-67 was planned as migration 0060 but nothing was built (0060 is a `SELECT 1` placeholder); what should PV-ROLLING-MODEL-002 do with it?
+
+Options offered (condensed; the answer label below is the exact option label):
+
+- a) Build it in this program: rebuild the hold-and-release safety on the D1/D2 EOD-equity daily reference in the phase that replaces the daily reference, with Admin API/UI, re-auth and audit; placeholder replaced or superseded per the §8.2 answer
+- b) Exclude it (stays with the fix program)
+- c) Defer to Phase 07 fix program on task/phase07-wip
+
+Blocks: the 0060 placeholder and the Admin boundary-day release screens.
+Answer (2026-11-01): "Build it in this program (Recommended)".

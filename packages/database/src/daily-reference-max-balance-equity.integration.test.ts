@@ -92,15 +92,26 @@ const CLOSED_SNAPSHOT = {
 };
 
 async function digest(database: IsolatedTestDatabase, sql: string): Promise<string> {
-  return (await database.client.query<{ d: string }>(`SELECT md5(string_agg(t::text,'|' ORDER BY t::text)) AS d FROM (${sql}) t`, []))
-    .rows[0]!.d;
+  return (
+    await database.client.query<{ d: string }>(
+      `SELECT md5(string_agg(t::text,'|' ORDER BY t::text)) AS d FROM (${sql}) t`,
+      [],
+    )
+  ).rows[0]!.d;
 }
 
 describe("migration 0059 BR-D01 daily reference max(closed balance, equity)", () => {
   it("publishes rule version 4 for new sales and keeps version 3 and its phase rules as history", async () => {
     const database = await create(migrationsFolder);
     const rules = (
-      await database.client.query(
+      await database.client.query<{
+        rule_version: number;
+        status: string;
+        duration_days: number | null;
+        daily: string;
+        overall: string;
+        consistency: string;
+      }>(
         `SELECT rule_version,status,duration_days,daily_loss_percent::text AS daily,
                 overall_loss_percent::text AS overall,consistency_percent::text AS consistency
            FROM challenge_model_rule_versions ORDER BY rule_version`,
@@ -151,7 +162,12 @@ describe("migration 0059 BR-D01 daily reference max(closed balance, equity)", ()
     const database = await create(checkpointFolder);
     const active = await seedAccount(database, "CHALLENGE", "ACTIVE", CLOSED_SNAPSHOT);
     const locked = await seedAccount(database, "CHALLENGE", "LOCKED", CLOSED_SNAPSHOT);
-    const processing = await seedAccount(database, "CHALLENGE", "BREACH_PROCESSING", CLOSED_SNAPSHOT);
+    const processing = await seedAccount(
+      database,
+      "CHALLENGE",
+      "BREACH_PROCESSING",
+      CLOSED_SNAPSHOT,
+    );
     const pending = await seedAccount(database, "CHALLENGE", "PENDING", CLOSED_SNAPSHOT);
     const legacyNoMode = await seedAccount(database, "CHALLENGE", "ACTIVE", {
       dailyLossPercent: "2.00000000",
@@ -159,7 +175,9 @@ describe("migration 0059 BR-D01 daily reference max(closed balance, equity)", ()
     });
     const failed = await seedAccount(database, "CHALLENGE", "FAILED", CLOSED_SNAPSHOT);
     const closed = await seedAccount(database, "CHALLENGE", "CLOSED", CLOSED_SNAPSHOT);
-    const funded = await seedAccount(database, "FUNDED", "ACTIVE", { overallLossPercent: "2.00000000" });
+    const funded = await seedAccount(database, "FUNDED", "ACTIVE", {
+      overallLossPercent: "2.00000000",
+    });
     const competition = await seedAccount(database, "COMPETITION", "ACTIVE", {
       schema: "PROP_VENTURAS_COMPETITION_RULES",
     });
@@ -206,10 +224,9 @@ describe("migration 0059 BR-D01 daily reference max(closed balance, equity)", ()
     // The rest of every switched snapshot is preserved.
     expect(
       (
-        await database.client.query(
-          "SELECT rule_snapshot FROM trading_accounts WHERE id=$1",
-          [active],
-        )
+        await database.client.query("SELECT rule_snapshot FROM trading_accounts WHERE id=$1", [
+          active,
+        ])
       ).rows[0],
     ).toEqual({
       rule_snapshot: { ...CLOSED_SNAPSHOT, dailyReferenceMode: "EOD_MAX_BALANCE_EQUITY" },
@@ -247,8 +264,14 @@ describe("migration 0059 BR-D01 daily reference max(closed balance, equity)", ()
       ...CLOSED_SNAPSHOT,
       dailyReferenceMode: "EOD_MAX_BALANCE_EQUITY",
     });
-    const rulesBefore = await digest(database, "SELECT id,rule_version,status FROM challenge_model_rule_versions");
-    const productsBefore = await digest(database, "SELECT id,product_version,model_rule_version_id FROM challenge_products");
+    const rulesBefore = await digest(
+      database,
+      "SELECT id,rule_version,status FROM challenge_model_rule_versions",
+    );
+    const productsBefore = await digest(
+      database,
+      "SELECT id,product_version,model_rule_version_id FROM challenge_products",
+    );
     const statements = (
       await readFile(join(migrationsFolder, "0059_daily_reference_max_balance_equity.sql"), "utf8")
     )
@@ -258,11 +281,21 @@ describe("migration 0059 BR-D01 daily reference max(closed balance, equity)", ()
     await withTransaction(database.client.pool, async (tx) => {
       for (const statement of statements) await tx.query(statement, []);
     });
-    expect(await digest(database, "SELECT id,rule_version,status FROM challenge_model_rule_versions")).toBe(rulesBefore);
-    expect(await digest(database, "SELECT id,product_version,model_rule_version_id FROM challenge_products")).toBe(productsBefore);
+    expect(
+      await digest(database, "SELECT id,rule_version,status FROM challenge_model_rule_versions"),
+    ).toBe(rulesBefore);
+    expect(
+      await digest(
+        database,
+        "SELECT id,product_version,model_rule_version_id FROM challenge_products",
+      ),
+    ).toBe(productsBefore);
     expect(
       (
-        await database.client.query("SELECT rule_snapshot->>'dailyReferenceMode' AS mode FROM trading_accounts WHERE id=$1", [account])
+        await database.client.query(
+          "SELECT rule_snapshot->>'dailyReferenceMode' AS mode FROM trading_accounts WHERE id=$1",
+          [account],
+        )
       ).rows,
     ).toEqual([{ mode: "EOD_MAX_BALANCE_EQUITY" }]);
   }, 60_000);
@@ -287,7 +320,10 @@ describe("migration 0059 BR-D01 daily reference max(closed balance, equity)", ()
     ).toEqual([{ rule_version: 3, status: "ACTIVE" }]);
     expect(
       (
-        await database.client.query("SELECT rule_snapshot->>'dailyReferenceMode' AS mode FROM trading_accounts WHERE id=$1", [account])
+        await database.client.query(
+          "SELECT rule_snapshot->>'dailyReferenceMode' AS mode FROM trading_accounts WHERE id=$1",
+          [account],
+        )
       ).rows,
     ).toEqual([{ mode: "EOD_CLOSED_BALANCE" }]);
     expect(

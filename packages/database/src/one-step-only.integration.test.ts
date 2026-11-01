@@ -158,8 +158,8 @@ describe("migration 0058 makes the database One-Step only", () => {
     }
     expect(await catalogCounts(database)).toEqual({
       models: 1,
-      rules: 3,
-      phases: 3,
+      rules: 4,
+      phases: 4,
       products: 5,
       retired_counters: 0,
     });
@@ -192,8 +192,8 @@ describe("migration 0058 makes the database One-Step only", () => {
     await applyMigrations({ database: database.client.db, migrationsFolder });
     expect(await catalogCounts(database)).toEqual({
       models: 1,
-      rules: 3,
-      phases: 3,
+      rules: 4,
+      phases: 4,
       products: 5,
       retired_counters: 0,
     });
@@ -214,7 +214,7 @@ describe("migration 0058 makes the database One-Step only", () => {
           [],
         )
       ).rows,
-    ).toEqual([{ n: 59 }]);
+    ).toEqual([{ n: 62 }]);
   }, 90_000);
 
   it("refuses to run while a coupon is still restricted to a retired type, changing nothing", async () => {

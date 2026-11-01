@@ -51,7 +51,8 @@ export function isEndOfDayDailyReferenceMode(
   mode: string | null | undefined,
 ): mode is DailyReferenceMode {
   return (
-    mode === DAILY_REFERENCE_MODES.CLOSED_BALANCE || mode === DAILY_REFERENCE_MODES.MAX_BALANCE_EQUITY
+    mode === DAILY_REFERENCE_MODES.CLOSED_BALANCE ||
+    mode === DAILY_REFERENCE_MODES.MAX_BALANCE_EQUITY
   );
 }
 export function dailyReferenceModeForRuleVersion(ruleVersion: number): DailyReferenceMode {

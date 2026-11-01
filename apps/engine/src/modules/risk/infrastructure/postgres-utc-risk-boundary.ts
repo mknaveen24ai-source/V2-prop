@@ -5,7 +5,10 @@ import {
   type DatabaseTransaction,
   type QueryResultRow,
 } from "@propfirm/database";
-import { DAILY_REFERENCE_MODES, type DailyReferenceMode } from "@propfirm/shared/challenge-products";
+import {
+  DAILY_REFERENCE_MODES,
+  type DailyReferenceMode,
+} from "@propfirm/shared/challenge-products";
 import { decimalFromString, decimalToString } from "@propfirm/shared/decimal";
 import { pnlDependencySymbols } from "@propfirm/shared/trading";
 import type { EngineReconciliationIssue } from "../../runtime/domain/index.js";

@@ -10,6 +10,6 @@ test("ops/alerts.yml passes promtool check and every alert unit test", () => {
     encoding: "utf8",
   });
   assert.equal(result.status, 0, `${result.stdout}\n${result.stderr}`);
-  assert.match(result.stdout, /SUCCESS: 12 rules found/);
+  assert.match(result.stdout, /SUCCESS: 15 rules found/);
   assert.doesNotMatch(result.stdout, /FAILED/);
 });

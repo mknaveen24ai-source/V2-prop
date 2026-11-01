@@ -428,6 +428,13 @@
       "when": 1793524800000,
       "tag": "0060_boundary_day_admin_release",
       "breakpoints": true
+    },
+    {
+      "idx": 61,
+      "version": "7",
+      "when": 1793611200000,
+      "tag": "0061_account_lifecycle_foundation",
+      "breakpoints": true
     }
   ]
 }

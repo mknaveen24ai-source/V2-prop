@@ -8,6 +8,10 @@
       "types": "./dist/index.d.ts",
       "default": "./dist/index.js"
     },
+    "./account-lifecycle": {
+      "types": "./dist/account-lifecycle/index.d.ts",
+      "default": "./dist/account-lifecycle/index.js"
+    },
     "./api": {
       "types": "./dist/api/index.d.ts",
       "default": "./dist/api/index.js"

@@ -200,8 +200,8 @@ describe("Commerce and Challenge owned read surfaces", () => {
 
     const activeRules = new DrizzleActiveChallengeRuleResolver(testDatabase.client);
     expect(await activeRules.current(productId)).toMatchObject({
-      ruleSnapshotVersion: 3,
-      ruleSnapshot: { ruleVersion: 3, durationDays: null },
+      ruleSnapshotVersion: 4,
+      ruleSnapshot: { ruleVersion: 4, durationDays: null },
     });
     const originalRule = (await commerce.getProduct(productId)).modelRuleVersionId;
     const nextRule = randomUUID();
@@ -253,7 +253,7 @@ describe("Commerce and Challenge owned read surfaces", () => {
       [originalRule],
     );
     expect(await activeRules.current(productId)).toMatchObject({
-      ruleSnapshotVersion: 3,
+      ruleSnapshotVersion: 4,
       ruleSnapshot: {
         durationDays: null,
         dailyLossPercent: "2.00000000",

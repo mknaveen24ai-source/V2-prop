@@ -47,7 +47,9 @@ describe("one-step catalog", () => {
   it("publishes rule version 4 as the first max(closed balance, equity) daily reference", () => {
     expect(MAX_BALANCE_EQUITY_FIRST_RULE_VERSION).toBe(4);
     expect(PROP_VENTURAS_MODELS[0]!.ruleVersion).toBe(MAX_BALANCE_EQUITY_FIRST_RULE_VERSION);
-    expect(PROP_VENTURAS_MODELS[0]!.dailyReferenceMode).toBe(DAILY_REFERENCE_MODES.MAX_BALANCE_EQUITY);
+    expect(PROP_VENTURAS_MODELS[0]!.dailyReferenceMode).toBe(
+      DAILY_REFERENCE_MODES.MAX_BALANCE_EQUITY,
+    );
   });
   it.each([
     [1, "EOD_CLOSED_BALANCE"],
@@ -55,9 +57,12 @@ describe("one-step catalog", () => {
     [3, "EOD_CLOSED_BALANCE"],
     [4, "EOD_MAX_BALANCE_EQUITY"],
     [5, "EOD_MAX_BALANCE_EQUITY"],
-  ] as const)("rule version %i uses daily reference mode %s (history keeps its basis)", (version, mode) => {
-    expect(dailyReferenceModeForRuleVersion(version)).toBe(mode);
-  });
+  ] as const)(
+    "rule version %i uses daily reference mode %s (history keeps its basis)",
+    (version, mode) => {
+      expect(dailyReferenceModeForRuleVersion(version)).toBe(mode);
+    },
+  );
   it.each([0, -1, 1.5, Number.NaN])("rejects rule version %s", (version) => {
     expect(() => dailyReferenceModeForRuleVersion(version)).toThrow(RangeError);
   });
@@ -68,9 +73,12 @@ describe("one-step catalog", () => {
     ["", false],
     [null, false],
     [undefined, false],
-  ] as const)("only the two end-of-day modes are not the legacy ratchet: %s -> %s", (mode, expected) => {
-    expect(isEndOfDayDailyReferenceMode(mode)).toBe(expected);
-  });
+  ] as const)(
+    "only the two end-of-day modes are not the legacy ratchet: %s -> %s",
+    (mode, expected) => {
+      expect(isEndOfDayDailyReferenceMode(mode)).toBe(expected);
+    },
+  );
   it("offers exactly five weekly prices", () => {
     expect(PROP_VENTURAS_ACCOUNT_SIZES).toEqual([
       "10000.00000000",

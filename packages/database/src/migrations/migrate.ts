@@ -1,3 +1,5 @@
+import { readFile } from "node:fs/promises";
+import { join } from "node:path";
 import { migrate } from "drizzle-orm/node-postgres/migrator";
 import type { NodePgDatabase } from "drizzle-orm/node-postgres";
 import type { DatabaseToolingConfig } from "@propfirm/config/database-tooling";
@@ -95,12 +97,70 @@ export async function applyMigrations<Schema extends Record<string, unknown>>(
 
 export type MigrationCommandResult = "checked" | "applied";
 
+/**
+ * X8 / P2-R3: journaled migrations that were never shipped and may still be replaced. Phase 6
+ * removes an entry when that migration's reviewed content lands.
+ */
+export const UNSHIPPED_DRAFT_MIGRATION_TAGS = [
+  "0059_daily_reference_max_balance_equity",
+  "0060_boundary_day_admin_release",
+] as const;
+
+export type UnshippedDraftMigrationReason = "APP_ENV_NOT_TEST" | "TEST_DATABASE_NAME_REQUIRED";
+
+export class UnshippedDraftMigrationError extends Error {
+  readonly code = "UNSHIPPED_DRAFT_MIGRATION" as const;
+
+  constructor(
+    readonly tags: readonly string[],
+    readonly appEnv: string,
+    readonly reason: UnshippedDraftMigrationReason = "APP_ENV_NOT_TEST",
+  ) {
+    super(
+      reason === "APP_ENV_NOT_TEST"
+        ? `UNSHIPPED_DRAFT_MIGRATION: ${tags.join(", ")} (unshipped drafts); apply is refused unless APP_ENV=test (APP_ENV=${appEnv})`
+        : `UNSHIPPED_DRAFT_MIGRATION: ${tags.join(", ")} (unshipped drafts); with APP_ENV=test apply is refused unless the database name ends with _test`,
+    );
+    this.name = "UnshippedDraftMigrationError";
+  }
+}
+
+function databaseNameOf(databaseUrl: string): string {
+  try {
+    return decodeURIComponent(new URL(databaseUrl).pathname.replace(/^\//, ""));
+  } catch {
+    // Fail closed: an unparseable URL has no provable `_test` database name.
+    return "";
+  }
+}
+
+async function listPresentDraftTags(migrationsFolder: string): Promise<string[]> {
+  const journal = JSON.parse(
+    await readFile(join(migrationsFolder, "meta", "_journal.json"), "utf8"),
+  ) as { readonly entries: readonly { readonly tag: string }[] };
+  const drafts: readonly string[] = UNSHIPPED_DRAFT_MIGRATION_TAGS;
+  return journal.entries.map((entry) => entry.tag).filter((tag) => drafts.includes(tag));
+}
+
 export async function runMigrationCommand(
   config: DatabaseToolingConfig,
   apply: () => Promise<void>,
+  migrationsFolder: string,
 ): Promise<MigrationCommandResult> {
   if (config.migrationMode === "check") {
     return "checked";
+  }
+
+  // A malformed or unreadable journal throws here, before apply(): the guard fails closed.
+  const drafts = await listPresentDraftTags(migrationsFolder);
+  if (drafts.length > 0) {
+    if (config.appEnv !== "test") {
+      throw new UnshippedDraftMigrationError(drafts, config.appEnv, "APP_ENV_NOT_TEST");
+    }
+    // OI-1: APP_ENV=test is not proof of a disposable database; require the `_test` name too.
+    if (!databaseNameOf(config.databaseUrl).endsWith("_test")) {
+      throw new UnshippedDraftMigrationError(drafts, config.appEnv, "TEST_DATABASE_NAME_REQUIRED");
+    }
   }
 
   await apply();

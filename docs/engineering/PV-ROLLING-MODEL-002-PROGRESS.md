@@ -6,17 +6,17 @@ Single authoritative execution record for implementing [PV-ROLLING-MODEL-002-IMP
 
 | Field                      | Value                                                                                                                                                                                             |
 | -------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Current phase              | **Phase 2 — Additive schema and immutable authority contracts** (not started; open a new chat with the Phase 2 starter prompt)                                                                    |
-| Phase status               | Phase 1 **verified** and committed locally in S2 (2026-11-01). Phase 2 **pending**                                                                                                                |
-| Active owner               | None. The next owner is the Phase 2 coordinator chat                                                                                                                                              |
+| Current phase | **Phase 2 — Additive schema and immutable authority contracts** |
+| Phase status | Phase 1 **verified** (S2). Phase 2 **committed locally (S4); CI-blocking inherited WIP test failures with F2**. Phase 3 **implementing** (S4). See "Phase 2 (S3)" and "Phase 3 (S4)" |
+| Active owner | S4 coordinator chat (session `c77c5904-31a0-40ab-bf3d-2dd3fb9100fc`), all remaining phases under X10. S3 (`e55650df-…`) ended mid-Wave 2 |
 | Required coordinator model | **Opus 5.5 (`claude-opus-5-5`), extra high** — founder instruction in S1 (2026-11-01) replaces X1's Sonnet coordinator                                                                            |
 | Required subagent model    | Agent tool `model: "sonnet"`, `effort: "xhigh"` (founder explicitly requested Extra High)                                                                                                         |
 | Repository                 | `/home/prime24/prop firm`                                                                                                                                                                         |
 | Branch                     | `feature/pv-rolling-model-002` (local only, never pushed)                                                                                                                                         |
-| HEAD at checkpoint         | The Phase 1 commit `docs(pv-rolling-model-002): phase 1 rebaseline, decision records and traceability`, parent `15e4b1dbee4257f1c0917ff519d0ed04e071f28b`. Run `git log --oneline -1` for its SHA |
+| HEAD at checkpoint | `be7c58dcc6738a997a1ba11117597fe8c72b33c1` (Phase 1 commit, parent `15e4b1d`) |
 | Base                       | local `main` `6681f1957d0e56dc8d11165d5f8efec440e5b95b` + 6 rebased Prop Venturas fix-program Phase 07 WIP commits                                                                                |
-| Working tree at checkpoint | Clean after the Phase 1 commit (ignored `output/` and `graphify-out/` excepted)                                                                                                                   |
-| Graphify                   | Refreshed after the Phase 1 commit; the result was reported in the S2 chat. The Phase 2 coordinator must re-run `graph_state.py check` and treat anything other than `CURRENT` as stale           |
+| Working tree at checkpoint | S3 start: clean. During Phase 2 it holds uncommitted Phase 2 unit work; compare with the unit table before resuming |
+| Graphify | S3 start: `graph_state.py check` = `CURRENT` at `be7c58d` (1648 source files). Stale again as soon as Phase 2 edits land; refresh after the Phase 2 commit |
 
 ## Founder decisions for execution (2026-11-01, this program only)
 
@@ -33,6 +33,9 @@ These supersede the specification's single-agent clauses (§26 preamble, §29) a
 | X7  | (S1, 2026-11-01, supersedes the concurrency cap in X2/X6) Up to **4 concurrent** subagents, effective immediately. Founder's words: "parallel agents use upto 4 in one time use it now also".                                                                                                                                                                                                                                                                                                               |
 | X8  | (S1, 2026-11-01) **0059/0060 were never run against any database outside this machine's disposable test containers.** Founder answer: "No, never". With agent A's evidence (dev DB 59 rows ending 0058; `propfirm_postgres` is an unrelated knex project; zero CI runs on the WIP branch; nothing deployed), spec §8.2 resolves to **branch B**: Phase 2 may replace the unshipped 0059/0060 drafts through a reviewed change, instead of stacking forward corrections on them. Recorded in `DECISIONS.md`. |
 | X9  | (S1, 2026-11-01) **D-67 boundary-day Admin release is built inside this program.** Founder answer: "Build it in this program". It is rebuilt on the D1/D2 EOD-equity daily reference, not on 0059's max(balance, equity) trigger body, in the phase that replaces the daily reference. It has an Admin API/UI with re-auth and audit. The D-57 fail-closed hold stays meanwhile. The 0060 placeholder is replaced or superseded under X8. Recorded in `DECISIONS.md`.                                       |
+| X10 | (S4, 2026-11-01, supersedes X1's "one fresh chat per phase") **Run all remaining phases continuously in one coordinator chat, with no stop for a new chat between phases.** Founder's words: "please complete the rooling model fully dotn go by phase by phase just complete it and chech it". Phases stay strictly sequential, and every phase is still verified before the next starts. One local commit per verified phase (X3) is kept as the cutoff checkpoint. Target: two 5-hour usage sessions on the founder's $20 plan. |
+| X11 | (S4, 2026-11-01, supersedes X5's subagent effort) Subagents run on **Sonnet 5.5 at `high`** effort (Agent tool `model: "sonnet"`, `effort: "high"`). Founder's words: "use uprto 4 sub agents of sonnet 5.5 high". The cap of 4 concurrent and a fresh subagent per task are unchanged (X6/X7).                                                                                                                                                                                                                 |
+| X12 | (S4, 2026-11-01, supersedes X3's "no push, PR or merge") **After each verified phase: push `feature/pv-rolling-model-002`, open a PR to `main`, wait for green CI (`ci.yml` + `security.yml`), then merge it** with a merge commit and keep the branch. Founder's words: "AFTER COMPELTETING EACH PHASE MERGE AND CI DO IT OK". The coordinator verified that it is safe before the first push. There are no deploy workflows. CI's database `propfirm_v2_test` passes the P2-R3/OI-1 guard. `origin/main` = local `main` `6681f19` is an ancestor of the branch. `main` has no branch protection (private repo, free plan). A red CI is fixed on the branch before merging; it is never bypassed. Other GitHub writes, such as the Dependabot PRs, stay suspended. Deployment stays prohibited. `~/.claude/CLAUDE.md` was updated to match. |
 
 Global configuration changed in S0 to make X1 possible (founder approved):
 
@@ -44,7 +47,7 @@ Global configuration changed in S0 to make X1 possible (founder approved):
 | Phase | Title (spec §26)                                             | Status       | Local commit                      | Notes                                                                                                               |
 | ----- | ------------------------------------------------------------ | ------------ | --------------------------------- | ------------------------------------------------------------------------------------------------------------------- |
 | 1     | Rebaseline, approve boundaries and decision records          | **verified** | Phase 1 commit (parent `15e4b1d`) | S1 implementation, S2 review/fix/commit. Reviews R2 and R13 ACCEPT WITH FIXES; all fixed except R13-15 (to Phase 2) |
-| 2     | Additive schema and immutable authority contracts            | pending      | —                                 | Includes 0059 replacement decision (spec §8.2/§22, branch A/B/C)                                                    |
+| 2     | Additive schema and immutable authority contracts            | committed locally; CI pending F2 | Phase 2 commit (parent `be7c58d`) | S3/S4. Fast gates pass: typecheck, lint, format, boundaries, `db:check`. 0061 sha256 `763c33f3…870d` = RV2-reviewed |
 | 3     | Shared deadlines, activity and lifecycle transition owner    | pending      | —                                 |                                                                                                                     |
 | 4     | Durable Engine cancellation/liquidation recovery             | pending      | —                                 |                                                                                                                     |
 | 5     | Rolling incoming billing, coupons and accounting             | pending      | —                                 | D10 Admin configuration surface                                                                                     |
@@ -151,6 +154,76 @@ Coordinator rulings (S1):
 - Ruling (S2): all R2 and R13 findings are fixed before the Phase 1 commit, except R13-15. R13-15 is the spec §22 inventory missing `prop_venturas_coupon_reservation_guard` and `prop_venturas_risk_now`, a pre-existing gap that goes to Phase 2. The coordinator fixed R13-13 (X5/X6 quotes) and the progress-file half of R2-06 in this file.
 - Ruling (S2): re-review of the fixes is done by the coordinator's diff check against each finding's replacement text, not by another reviewer round. The fixes are doc-text corrections with replacement text supplied by the reviewers, and the founder asked to finish Phase 1 within the usage limits. Phase 12's integrated cross-phase review re-covers these records.
 
+### Phase 2 (S3)
+
+Handoff folder: `output/pv-rolling-model-002/phase2/` (`briefs/`, `reports/`, `reviews/`, `design/`, `agent<U>/checkpoint.md`). Concurrency cap 4 (X7, `~/.claude/CLAUDE.md` updated in S3).
+
+Coordinator rulings (S3, 2026-11-01). They resolve agent D's Q1–Q13 and the 0059/0060 disposition under branch B. None is business policy, so none was put to the founder.
+
+- **P2-R1 (0059, branch B).** Phase 2 leaves the 0059 bytes unchanged. The reviewed in-place replacement that X8/D-76 permit is authored in Phase 6, together with the D1–D3 rule version, `guard_daily_risk_evidence`, capture payloads, source fallback modes and tests (spec §8.3 "reconcile … together", §22.1). Replacing it now would mean writing Phase 6 policy and breaking WIP risk code that reads rule version 4. Until Phase 6, 0059 is an unshipped draft in the chain, and test pins follow the chain as it is (rule version 4).
+- **P2-R2 (0060).** The `SELECT 1` placeholder stays through Phase 2. Phase 6 replaces its content with the D-77 boundary-day release schema on the EOD-equity reference, keeping the filename and ordinal. The Admin API/UI is Phase 8.
+- **P2-R3 (migration safeguard).** Phase 2 adds a migration-runner refusal. `apply` fails with `UNSHIPPED_DRAFT_MIGRATION` when `APP_ENV` is not `test` and the journal contains a tag on the unshipped-draft list (0059, 0060). Isolated test databases are unaffected. Phase 6 removes each entry only when that migration's reviewed content lands. This enforces X8 in code instead of by convention.
+- **P2-R4 (one migration).** One hand-written forward migration, idx 61, `when` 1793611200000 (the +1 day 09:20 UTC convention), in the 0048 style, without `db:generate`. It is strictly additive: new tables with their own guard functions, triggers, indexes and REVOKEs. No ALTER, DROP or UPDATE touches any existing object or row. Committed phase migrations are frozen; later phases add their own.
+- **Q1:** `evaluation_qualifications` is created in Phase 2 as an inert table with guards. Phase 6 writes it.
+- **Q2:** "payable" means the §8.1 payout settlement and Proceed evidence. "Adoption" means an immutable lifecycle adoption/mapping table that stays empty until Phase 9 (D16). Affiliate payables and withdrawals belong to Phase 5.
+- **Q3:** `trade_executions_close_reason_check` is widened in Phase 4, together with the first writer that needs it.
+- **Q4:** the §8.3 affiliate, price, discount, category and withdrawal tables belong to Phase 5.
+- **Q5:** Phase 2 does not touch `weekly_affiliate_commissions` or its CHECK. The old-versus-new table choice is Phase 5's.
+- **Q6:** no backfill. Tables ship empty and inert. The populated-upgrade test proves that old rows and old object definitions are unchanged and the new tables are still empty.
+- **Q7:** the contracts go in a new `packages/contracts/src/account-lifecycle/` module with package export `./account-lifecycle`. `packages/contracts/src/api/index.ts` stays unchanged: it holds only the response envelope, despite the spec §26 Phase 2 file list.
+- **Q8:** the mapping is a separate table, not a `trading_accounts` column (no money-row UPDATE, no day-fence trigger). Qualification uses two tables in one schema file: an immutable snapshot and an append-only reconciliation progression.
+- **Q9:** count pins get literal updates; journal-derived assertions are not substituted.
+- **Q10:** "permission checks" means catalog ACL assertions (no PUBLIC EXECUTE on new guard functions; PUBLIC UPDATE/DELETE/TRUNCATE revoked where the table is append-only) plus trigger refusals. No role fixture is invented.
+- **Q12:** the outbox envelope fields (operation, aggregate version, correlation, schema version) are defined in the contracts module and carried in `payload`. `outbox_messages` is unchanged.
+- **Q13:** the new tables hold no direct personal data (UUIDs, instants, codes) and are not added to the privacy export in Phase 2; Phase 8 revisits this with the trader read API. The designer must confirm that no new FK can block `erase_data_subject`.
+- **Inherited debts:** split between U5 (lint, Prettier, Engine `test:integration` selector, the `monitoring.md` alert) and U4 (all migration-count, table-count and rule-version pins, plus CI counts).
+- **R13-15** stays deferred, because Phase 2 touches no §22 guard: the coupon guard goes to Phase 5 and `prop_venturas_risk_now` to Phase 6.
+
+| Unit | Role | Model / effort | Owns (write) | Status |
+| --- | --- | --- | --- | --- |
+| U0 | Design freeze (read-only designer) | sonnet / xhigh | `output/pv-rolling-model-002/phase2/design/DESIGN.md` only | **done; coordinator-frozen**. 10 sections, about 3,500 lines: 11 tables (154 columns, 71 CHECK, 13 UNIQUE, 29 FK), migration `0061_account_lifecycle_foundation` (105 statements), 16 guard functions (G1–G16, 164 G-rules), 23 triggers, 117 K-rules, TS mirror of 10 files, contracts module, runner guard and a 302-case test plan. Coordinator checks: every ALTER and trigger targets only new tables; no expiry-mirror column; DB time is `prop_venturas_risk_now()`; activity rules match spec §4.3/§11; erasure is unaffected. Open-issue rulings: **OI-1** accepted, plus a test-env `_test` database-name requirement in the CLI guard; **OI-2** the `weekly_subscriptions.paid_through` index is deferred to Phase 3 (sweeper owner); **OI-3** the DTO keeps `reason` and `reasons`. Handoff notes N1–N7 (DESIGN §10) bind later phases. Among them, N2: Phase 4 widens `trade_executions_close_reason_check` and writes `provider_reference` = `close_command_id` before any SETTLED attempt |
+| U5 | Inherited WIP debts: 2 lint errors, 7 Prettier files, Engine integration selector, monitoring alert | sonnet / xhigh | The 7 Prettier files, the 2 lint lines, `apps/engine/package.json` `test:integration`, `ops/alerts.yml`, `ops/alerts.test.yml` | **done; coordinator-verified**. Formatting-only diffs (checked); typed generics fix both lint errors; 4 Engine integration files added to the selector, Engine integration 19 files 390/390 on `pf-fix-pg`; `BreachDisableLatencyHigh` and 2 promtool tests added (metric exists, `engine-metrics.ts`), `check-rules.sh` passes 15 rules; `pnpm lint`, `format:check`, boundaries and typechecks pass. Findings: `scripts/observability/check-rules.test.mjs:13` pins 12 rules, already stale on main (14), now 15, so it goes to U4; `monitoring.md:86` points to a `RUNBOOK.md` section that does not exist, so it goes to U6 |
+| U1 | Migration SQL, journal, P2-R3 runner guard (+OI-1), migrate unit and scope tests | sonnet / xhigh → high (S4) | `0061_account_lifecycle_foundation.sql`, `meta/_journal.json`, `migrations/migrate.ts`, `migrations/cli.ts`, `migrations/migrate.test.ts` | **done; coordinator-verified (S4)**. 105 statements, 0 DROP/UPDATE/DELETE, no ALTER on an existing table. Journal idx 61 `when` 1793611200000. `migrate.test.ts` 69/69. Applied on `pf-fix-pg2`: 62 history rows, 165 tables; re-apply is a no-op. 79 rollback probes pass. Refusal reasons `APP_ENV_NOT_TEST` and `TEST_DATABASE_NAME_REQUIRED`. **DEV-1 accepted:** F5 skips the Proceed-proof tag for SYSTEM releases, so G5.7's CHECK K3.5 refusal is reachable (the §4.1 rule table wins over the body). The SYSTEM payout-hold release is still refused |
+| U2 | TypeScript schema mirror, barrels, contracts module and parity unit tests | sonnet / xhigh → high (S4) | 10 new schema files, sub-barrels (append-only), `packages/contracts/src/account-lifecycle/*`, contracts `package.json`/`src/index.ts`, 2 unit tests | **done; coordinator-verified (S4)**. Barrels and contracts are add-only (+4/+4/+5/+10/+14/+7, −0). 10 schema files. Contracts unit test 29/29; parity test 34. DEV-1 (deadline ≥ activatedAt refine, required by design §6.4 case 6), DEV-2 (Prettier wrap), DEV-3 (helper type). CI must build contracts before the database unit tests (U4) |
+| U3a | DB tests from the design (not from the SQL): files 1–3 (schema/catalog/ACL/parity S1–S14, populated upgrade P1–P7, core guards K1–K4/G1–G6) | sonnet / xhigh → high (S4) | `account-lifecycle-{schema,upgrade,core-guards}.integration.test.ts` | **done; coordinator-verified (S4)**. 14 + 7 + 110 = 131 tests, run twice on `pf-fix-pg3`, both 131/131. No S or D mismatch. No skip, todo or only. Every in-scope ID has one case. Limitations are in `reports/U3a.md`, among them `DISABLE TRIGGER USER` for CHECKs that a guard pre-empts, which the design allows on disposable DBs |
+| U3b | DB tests from the design: files 4–5 (liquidation K5–K6/G7–G10; qualification and payout K7–K11/G11–G16, G5.6/G5.7) | sonnet / xhigh → high (S4) | `account-liquidation-guards.integration.test.ts`, `evaluation-qualification-payout-guards.integration.test.ts` | **done; coordinator-verified (S4)**. 68 + 106 = 174 tests, run twice on `pf-fix-pg`, both 174/174. No mismatch. No skip, todo or only. G10.5's positive path runs in a rolled-back sandbox that drops one CHECK: Phase 4 deletes `ALLOW_CAUSE_CLOSE_REASON` when it widens `trade_executions_close_reason_check` (N2). G5.7 asserts U1 DEV-1 |
+| U6 | `RUNBOOK.md` "Breach disable latency high" section, derived only from the existing alert, metric and docs | sonnet / xhigh | `RUNBOOK.md` only | **done; coordinator-verified**. `## Breach disable latency high` added after Engine outage, +33/−0 lines, in the Symptom/Check/Action/Verify/Escalate format. The coordinator spot-checked the cited port, Grafana panels, log event and pool setting. No invented procedure (gaps say "escalate per Conventions"); no manual account writes. Prettier and `diff --check` pass. The commands were not executed (no Docker) |
+| U4 | Pins and CI counts | sonnet / high (S4) | Count-pinning tests (design §9), `scripts/ci/tests.mjs`, `scripts/ci/verification.test.mjs`, `scripts/observability/check-rules.test.mjs` rule-count pin | **done; coordinator-verified (S4)**. Pins: 18 files go from 59→62 migrations and 154→165 tables; 11 table names inserted; NUMERIC_EXCEPTIONS 34→39; rules 12→15; rule-version pins 3→4 only where a run failed. EXTRA-1: the rename test compares sources on a chain cut at 0057 (0059 redefines `guard_daily_risk_evidence`), with no assertion weakened. CI pins were measured with the repo runner: units 2992→3481, integration 1560→1947, file coverage 358/358. `database-integration` group 697/697. **Disclosure:** a `vitest list --json` slip overwrote 2 tracked test files; both were restored from HEAD, and the coordinator confirmed they are clean. Inherited WIP failures it left open: `api-read-surfaces` 1 test, `p0-004b` 8/38. These go to F2 |
+| RV2 | Combined fresh reviewer (R1 + R2 + R3 checklists) for all of Phase 2 | sonnet / high (S4) | Read-only; `reviews/RV2.md`, `reports/RV2.md`; may use `pf-fix-pg2` | **done: ACCEPT WITH FIXES**. Findings: 0 Blocker, 1 Major, 3 Minor, 2 Nit, and no 0061 defect. Reviewed 0061 sha256 `763c33f3…870d`. About 175 G-rules and 108 K-rules compared with the SQL, all matching. U1 DEV-1 accepted on the merits |
+
+Phase 2 review rulings (S4 coordinator):
+
+- **RV2-1 (Major) fixed by the coordinator**, a 7-line mechanical rename. The OI-1 `_test` name check refused the local security/perf stack (`pf_sec`), so the database is renamed to `pf_sec_test`, and the user `pf_sec` is unchanged. Files: `security-tests/stack.mjs` (psql `-d`, `POSTGRES_DB`, `pg_isready -d`, URL), `perf/run.mjs` `pgDatabase`, the `tools/test-harness/seed/cli.ts` comment and `perf/README.md`. The containers are `--rm`, so `POSTGRES_DB` re-initializes on every run. Historical evidence (`FIX_PROGRESS.md`, `backup-restore.md`) and the non-connecting `seed.test.ts` fixture are unchanged. Prettier and `diff --check` pass. Coordinator diff check against the finding, as in S2.
+- **RV2-2 (Minor) deferred to Phase 9.** Cutover and deploy rehearsal set a `lock_timeout` when applying 0061's FKs to hot tables. 0061 itself is not edited.
+- **RV2-3 (Minor) goes to Phase 3.** The writer lock-order helper (parents, then the lifecycle row `FOR UPDATE`, then children) and its concurrency tests.
+- **RV2-4 (Minor)** is U4's in-flight scope.
+- **RV2-5 and RV2-6 (Nit):** no action.
+
+### Phase 3 (S4)
+
+Handoff folder: `output/pv-rolling-model-002/phase3/`. Briefs: `briefs/COMMON.md` plus `briefs/U1.md`–`U4.md`. Under S4-R1, no repository file is written for Phase 3 before the Phase 2 commit.
+
+- **P3D design freeze: done; coordinator-frozen (S4).** `design/DESIGN.md`, 509 lines, read-only. Its content:
+  - **No migration.** The contingent 0062 index is not adopted.
+  - **Three inertness layers, no flag** (spec §25): an empty `account_lifecycle_accounts` data gate, an unregistered module and Worker with static guard tests that Phase 9 deletes, and the Phase 2 OPEN-only guards.
+  - **Lock order:** `trading_accounts` → funded → instance → `users` → `account_lifecycles` → `weekly_subscriptions` → children. RV2-3 is covered.
+  - **N3 key:** the DB text of the expired `paid_through`.
+  - **N4:** a shared legacy row is `UNRESOLVED`.
+- **Rulings:** OI-1..OI-11 accepted as recommended. None is business policy.
+- **Handoffs to later phases:**
+  - Phase 4 wires `RISK_BREACH` into the live risk path (OI-2).
+  - Phase 5 drops or replaces `weekly_subscriptions_calendar_check` and the coverage reader (OI-3). It revisits the `paid_through` index (OI-4). Every `paid_through` writer takes the lifecycle lock first, through `lockBillingSubscription` (OI-9).
+  - Phases 5/9 resolve shared legacy rows, and Phase 9 adoption refuses a shared row (OI-5).
+  - Phases 8/9 own the outbox consumer (OI-7).
+  - Phase 9 owns the `trading_accounts.status` projection (OI-1).
+
+| Unit | Role | Owns (write) | Container | Status |
+| --- | --- | --- | --- | --- |
+| U1 | Rolling arithmetic and lifecycle authority (first) | `shared/src/time/rolling-subscription*`, `time/index.ts`, `operations/account-lifecycle-authority*`, `operations/index.ts`, `subscription-authority.ts`, `market-session-authority.ts` | (pf-fix-pg3 smoke only) | pending the Phase 2 commit |
+| U2 | DB integration and race tests from the design | `packages/database/src/rolling-lifecycle.integration.test.ts` | pf-fix-pg | pending |
+| U3 | Engine hooks plus 3 integration files | 3 Engine `postgres-*-persistence.ts` files and their tests | pf-fix-pg3 | pending |
+| U4 | Staged API module, Worker, account-operations gate, CI pins (last) | `apps/api/src/modules/account-lifecycle/*`, account-operations service and tests, Worker lifecycle files, 2 static guards, `scripts/ci/*` | pf-fix-pg2 | pending |
+
 ## Outstanding duties and recovery concerns
 
 - Prop Venturas fix-program Phase 07 WIP is now embedded in this branch. Coordinate later with the Prop Venturas fix program: `task/phase07-wip` is stale relative to this branch and must not be rebased and merged separately without reconciling against it.
@@ -230,7 +303,7 @@ Open questions:
 
 Housekeeping:
 
-- `~/.claude/CLAUDE.md` still caps concurrency at 3 while X7 allows 4. The founder has not yet answered whether to update it. Until it is updated, use at most 3.
+- Resolved in S3 (2026-11-01): the founder chose "Update CLAUDE.md to 4". `~/.claude/CLAUDE.md` now allows at most 4 concurrent Sonnet 5.5 subagents, a fresh subagent per task and no per-phase limit (X6/X7).
 - The `~/.claude/skills/prop-venturas-{documentation,risk-management}` copies are behind the repo skill bodies (reports `B.md` §7). Resync only if the founder asks.
 
 ## Next-chat starter prompt — Phase 2
@@ -278,3 +351,23 @@ Not authorized: production operations, live financial transfers, destructive res
 - R2: ACCEPT WITH FIXES, 4 Minor + 2 Nit. R13: ACCEPT WITH FIXES, 2 Major (D-74 called 0059 immutable history despite D-76; TRACEABILITY overstated `migrate.test.ts` checksum coverage), 7 Minor, 7 Nit. Both pending rulings were confirmed.
 - Fresh fix agents F2 (BASELINE) and F13 (DECISIONS, TRACEABILITY, standards, skills) applied every assigned finding and refuted none. The coordinator fixed R13-13 and the progress-file half of R2-06, verified both fix diffs, and deferred R13-15 to Phase 2.
 - The coordinator wrote the Phase 2 handoff and starter prompt, made the resume procedure phase-generic, ran the final checks and made the local Phase 1 commit. Graphify was refreshed after the commit.
+
+### S3 — 2026-11-01 — Phase 2 coordinator (Opus 5.5 `claude-opus-5-5`; settings effort xhigh)
+
+- Starter-prompt gate: the model was confirmed as `claude-opus-5-5`. `~/.claude/settings.json` sets effort `xhigh`, globally and for `claude-opus-5-5`. The session showed the runtime effort only as the unlabeled number 40, so it could not be confirmed as Extra High. The founder answered "Proceed".
+- Founder answers in S3:
+  - Scope "Phase 2 only". The founder's message named Phases 2–5, and was asked whether to run them all in one chat. X1's one chat per phase stays.
+  - "Update CLAUDE.md to 4". Done: `~/.claude/CLAUDE.md` now says at most 4 concurrent, a fresh subagent per task, no per-phase limit.
+- Reconciled at start: HEAD `be7c58d`, working tree clean, Graphify `CURRENT`. Containers `pf-fix-pg` and `pf-fix-redis` were started for Wave 1. `pf-fix-pg2` and `pf-fix-pg3` are stopped. `pf-fix-pg4` is an older postgres:17 container, left untouched.
+- Made rulings P2-R1..R4 and Q1–Q13 (see "Phase 2 (S3)").
+- Wave 1 dispatched, 2 concurrent: U0 (design freeze, read-only) and U5 (inherited WIP debts).
+- U5 and U6 done and verified. U0 done; the design was frozen after a coordinator check. Wave 2 dispatched, 4 concurrent: U1, U2, U3a, U3b. Containers `pf-fix-pg`, `pf-fix-pg2`, `pf-fix-pg3` and `pf-fix-redis` are running. U3a/U3b end with `WAITING_FOR_DEPENDENCIES` or `MISMATCHES_FOUND` until they can finish. The coordinator resumes them with SendMessage (same task), and routes any SQL mismatch back to U1.
+- S3 ended mid-Wave 2 (usage cutoff). No Wave 2 report was written.
+
+### S4 — 2026-11-01 — resume Phase 2, then all remaining phases (coordinator Opus 5.5 `claude-opus-5-5`)
+
+- Founder instructions recorded as X10 (all remaining phases in this chat) and X11 (subagents on Sonnet 5.5 `high`).
+- Reconciled at start: HEAD `be7c58d`. The working tree held U5/U6 diffs, this file, and U2's 3 untracked schema files (lifecycles, accounts, holds). There was no `0061` and no journal idx 61. Checkpoints: U1 had a start line only; U2 had finished step 1 (files 1–3); U3a/U3b had nothing. No `pf-fix-*` container was running; the coordinator started `pf-fix-pg`, `pg2`, `pg3` and `redis` (tmpfs, empty).
+- Re-dispatched fresh U1, U2, U3a and U3b (4 concurrent) from their durable briefs plus resume lines, at effort `high` (X11).
+- U1, U3a, U3b, U4 done and verified; RV2 ACCEPT WITH FIXES, with RV2-1 fixed by the coordinator. Root `pnpm typecheck`, `lint`, `format:check`, boundaries and `db:check` all exit 0. Local Phase 2 commit made. Fix agent F2 takes the two inherited WIP integration failures before the X12 PR.
+- U2 done and verified. Ruling **S4-R1**: read-only design for phase N+1 may overlap with phase N's tests and review, in free slots only, with no repository writes for N+1 until N is committed. Phase 3 designer P3D dispatched (brief `phase3/briefs/P3D.md`).

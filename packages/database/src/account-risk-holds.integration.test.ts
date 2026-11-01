@@ -115,7 +115,7 @@ describe("migration 0048 account risk holds and Engine continuity epochs", () =>
       "SELECT count(*)::int AS n FROM drizzle.__drizzle_migrations",
       [],
     );
-    expect(history.rows).toEqual([{ n: 59 }]);
+    expect(history.rows).toEqual([{ n: 62 }]);
     const objects = await database.client.query<{ name: string }>(
       `SELECT indexname AS name FROM pg_indexes
         WHERE tablename IN ('account_risk_holds','engine_risk_continuity_epochs')

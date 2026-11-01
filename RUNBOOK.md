@@ -240,6 +240,39 @@ dc exec engine wget -qO- http://127.0.0.1:4100/version
 
 **Escalate:** open positions without price updates for more than a few minutes, or breaches not processing → founder.
 
+## Breach disable latency high
+
+**Symptom:** `BreachDisableLatencyHigh` (critical, D-64): over the last 5 minutes the p95 of the time from an accepted tick to the account refusing new orders (the durable breach claim has committed and the account is `BREACH_PROCESSING`) was above 2 s, so a breached account kept accepting orders for that long. There is no `for:` delay, so one slow breach fires it; with no breach in the window it stays quiet.
+
+A breached account stays durably claimed: observability never changes a claim (a failing recorder is logged as `BREACH_LATENCY_REPORT_FAILED` and the claim stays durable). The histogram is observed only after the claim has committed, so this alert cannot see a claim that is not processing at all (that is [Engine outage](#engine-outage)).
+
+**Check**
+
+```bash
+dc exec engine wget -qO- http://127.0.0.1:4101/metrics | grep -E 'prop_venturas_engine_breach_(latency|liquidation)_seconds'
+dc logs --since 15m engine | grep BREACH_LATENCY_REPORT_FAILED | tail -20
+dc logs --since 15m engine | grep OPERATIONAL_METRICS | tail -1   # database.pool and database.timings
+dc exec engine wget -qO- http://127.0.0.1:4100/ready
+```
+
+- The histograms are cumulative and process-local (an Engine restart resets them). For `stage="disabled"`, `_count` minus the `le="2"` bucket is the number of breaches slower than 2 s since the Engine started.
+- Compare `stage="detected"` (tick received to the decision timestamp, written before the claim transaction): slow `detected` means the delay came before the claim (queue and fan-out wait); normal `detected` with slow `disabled` means it came after the decision, in the claim transaction. A breach seen while risk was unavailable and claimed on a later tick has no `detected` sample.
+- The alert names three likely causes. Engine event-loop lag: Grafana **Event-loop lag (p99)** (`nodejs_eventloop_lag_p99_seconds`). Database pool: Grafana **DB pool connections** (`prop_venturas_db_pool_connections{pool="main"}`; `waiting` above 0 for long means saturated) and `database.pool` in the `OPERATIONAL_METRICS` line. Slow claim transactions: no metric or log is dedicated to them; `database.timings` in the `OPERATIONAL_METRICS` line is cumulative since the Engine started, so it shows that something was slow, not when.
+- `BREACH_LATENCY_REPORT_FAILED` means that breach's sample may be missing from the histograms; the claim is unaffected.
+
+**Action**
+
+1. Do not change balances, positions or account status by hand: the claim is already durable, and flattening the account is the Engine's own job (`prop_venturas_engine_breach_liquidation_seconds` ends when the account is flat).
+2. Database slow or unreachable: check the database provider's status and fix that dependency first, as in step 2 of [Engine outage](#engine-outage).
+3. Pool saturated: the Engine pool is `ENGINE_DATABASE_POOL_MAX` (default 8, range 3–64, `packages/config/src/server.ts:843`). No documented procedure resizes it during an incident: D-66 allows up to 32 only if measurements justify it, and the sum of every API, Engine and Worker pool maximum is budgeted against PostgreSQL capacity ([Pool and recovery limits](docs/08-infrastructure/phase3-trading-reliability.md)); escalate per Conventions.
+4. Event-loop lag or a slow claim with a healthy database and pool: no documented procedure; escalate per Conventions. A restart is documented only for a wedged Engine (step 3 of [Engine outage](#engine-outage)), not for latency.
+5. If trading must stop while you investigate: the global **new-order halt**, as in step 4 of [Engine outage](#engine-outage) (blocks new intent only; it is not liquidation).
+6. To measure a change, never touch production: run `SEED_PASSWORD='<seed password>' node perf/breach-latency.mjs --accounts 2000` from a repository checkout against the disposable security stack set up in [perf/README.md](perf/README.md). It opens positions on seeded accounts and posts a harness tick (harness ingest is refused outside local and test), then prints `metric.disabled` (p50, p95, p99) and `alert.wouldFire`.
+
+**Verify:** `/ready` 200; the cause you found is gone (pool `waiting` back to 0, event-loop lag back to normal); new breaches no longer add to the above-2 s count. The alert clears once no slow breach is left in its 5-minute window, which proves nothing about the cause.
+
+**Escalate:** no documented fix for a slow claim or a saturated pool: escalate per Conventions with the Check output. To the founder at once if breaches are not being processed (as in Engine outage).
+
 ## Payment provider down
 
 **Symptom:** checkout errors for traders, Plisio errors in the API logs, `PaymentReconciliationFailures` firing.

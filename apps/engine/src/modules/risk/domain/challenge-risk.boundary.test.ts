@@ -173,34 +173,40 @@ describe("both floors", () => {
     ["98000.00000001", "MAX_DRAWDOWN"],
     ["98000", "MULTIPLE"],
     ["97999.99999999", "MULTIPLE"],
-  ] as const)("daily floor 98000 below trailing floor 105600: equity %s => %s", (equity, expected) => {
-    expect(
-      evaluateChallengeRisk({
-        accountStatus: "ACTIVE",
-        liveEquity: equity,
-        dailyFloor: riskFloor("100000", "2"),
-        trailingFloor: riskFloor("110000", "4"),
-        eligibility: ELIGIBLE,
-      }).type,
-    ).toBe(expected);
-  });
+  ] as const)(
+    "daily floor 98000 below trailing floor 105600: equity %s => %s",
+    (equity, expected) => {
+      expect(
+        evaluateChallengeRisk({
+          accountStatus: "ACTIVE",
+          liveEquity: equity,
+          dailyFloor: riskFloor("100000", "2"),
+          trailingFloor: riskFloor("110000", "4"),
+          eligibility: ELIGIBLE,
+        }).type,
+      ).toBe(expected);
+    },
+  );
   it.each([
     // daily floor above trailing floor: reference 125000 @2 = 122500, high-water 100000 @4 = 96000
     ["122500.00000001", "NO_BREACH"],
     ["122500", "DAILY_LOSS"],
     ["96000.00000001", "DAILY_LOSS"],
     ["96000", "MULTIPLE"],
-  ] as const)("daily floor 122500 above trailing floor 96000: equity %s => %s", (equity, expected) => {
-    expect(
-      evaluateChallengeRisk({
-        accountStatus: "ACTIVE",
-        liveEquity: equity,
-        dailyFloor: riskFloor("125000", "2"),
-        trailingFloor: riskFloor("100000", "4"),
-        eligibility: ELIGIBLE,
-      }).type,
-    ).toBe(expected);
-  });
+  ] as const)(
+    "daily floor 122500 above trailing floor 96000: equity %s => %s",
+    (equity, expected) => {
+      expect(
+        evaluateChallengeRisk({
+          accountStatus: "ACTIVE",
+          liveEquity: equity,
+          dailyFloor: riskFloor("125000", "2"),
+          trailingFloor: riskFloor("100000", "4"),
+          eligibility: ELIGIBLE,
+        }).type,
+      ).toBe(expected);
+    },
+  );
   it("only an ACTIVE account breaches and a non-ELIGIBLE price suspends evaluation first", () => {
     const base = {
       liveEquity: "1",
@@ -251,9 +257,12 @@ describe("dailyReference: max(closed balance, equity) half-up 8 dp (D-01, D-65)"
     ["10000", "10150", "10000"],
     ["10000", "9000", "10000"],
     ["10000.12345678", "10000.99999999", "10000.12345678"],
-  ] as const)("legacy closed-balance basis keeps balance %s despite equity %s", (b, e, expected) => {
-    expect(dailyReference(b, e, "EOD_CLOSED_BALANCE")).toBe(expected);
-  });
+  ] as const)(
+    "legacy closed-balance basis keeps balance %s despite equity %s",
+    (b, e, expected) => {
+      expect(dailyReference(b, e, "EOD_CLOSED_BALANCE")).toBe(expected);
+    },
+  );
   it("rejects an unknown mode", () => {
     expect(() => dailyReference("1", "1", "EOD_MAX" as never)).toThrow(RangeError);
   });

@@ -8,17 +8,21 @@ import { applyMigrations, runMigrationCommand } from "./migrate.js";
 const config = loadDatabaseToolingConfig();
 const migrationsFolder = fileURLToPath(new URL("../../src/migrations", import.meta.url));
 
-const result = await runMigrationCommand(config, async () => {
-  const client = createDatabaseClient({ databaseUrl: config.databaseUrl });
+const result = await runMigrationCommand(
+  config,
+  async () => {
+    const client = createDatabaseClient({ databaseUrl: config.databaseUrl });
 
-  try {
-    await applyMigrations({
-      database: client.db,
-      migrationsFolder,
-      lockTimeoutMilliseconds: config.migrationLockTimeoutSeconds * 1_000,
-    });
-  } finally {
-    await client.close();
-  }
-});
+    try {
+      await applyMigrations({
+        database: client.db,
+        migrationsFolder,
+        lockTimeoutMilliseconds: config.migrationLockTimeoutSeconds * 1_000,
+      });
+    } finally {
+      await client.close();
+    }
+  },
+  migrationsFolder,
+);
 console.info(JSON.stringify({ event: "DATABASE_MIGRATIONS", result, appEnv: config.appEnv }));

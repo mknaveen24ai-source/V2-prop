@@ -1,4 +1,7 @@
-import { DAILY_REFERENCE_MODES, type DailyReferenceMode } from "@propfirm/shared/challenge-products";
+import {
+  DAILY_REFERENCE_MODES,
+  type DailyReferenceMode,
+} from "@propfirm/shared/challenge-products";
 import { decimalFromString, decimalToString } from "@propfirm/shared/decimal";
 
 export const CHALLENGE_DAILY_LOSS_RULE_ID = "RISK-CH-DL-005";
@@ -164,7 +167,10 @@ export interface TrailingHighWater {
  * closed balance (equal or lower leaves it unchanged, so no version bump), never from equity, and
  * has no lock at the starting balance.
  */
-export function trailingHighWater(storedHighWater: string, closedBalance: string): TrailingHighWater {
+export function trailingHighWater(
+  storedHighWater: string,
+  closedBalance: string,
+): TrailingHighWater {
   const raised = decimalFromString(closedBalance).greaterThan(decimalFromString(storedHighWater));
   return Object.freeze({ highWater: raised ? closedBalance : storedHighWater, raised });
 }

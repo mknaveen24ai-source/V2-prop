@@ -11,3 +11,7 @@ export type ChallengeReviewId = Brand<string, "ChallengeReviewId">;
 export type PayoutId = Brand<string, "PayoutId">;
 export type RequestId = Brand<string, "RequestId">;
 export type CorrelationId = Brand<string, "CorrelationId">;
+export type AccountLifecycleId = Brand<string, "AccountLifecycleId">;
+export type AccountLifecycleHoldId = Brand<string, "AccountLifecycleHoldId">;
+export type AccountLiquidationIntentId = Brand<string, "AccountLiquidationIntentId">;
+export type EvaluationQualificationId = Brand<string, "EvaluationQualificationId">;

@@ -36,6 +36,10 @@ const NUMERIC_EXCEPTIONS: Readonly<Record<string, string>> = {
   "competition_rank_projections.profit_percent": "24,12",
   "competition_rank_projections.score": "38,12",
   "drawdown_states.rule_percent": "12,8",
+  "evaluation_qualifications.consistency_limit_pct": "12,8",
+  "evaluation_qualifications.daily_loss_pct": "12,8",
+  "evaluation_qualifications.max_loss_pct": "12,8",
+  "evaluation_qualifications.profit_target_pct": "12,8",
   "payment_mismatch_reviews.expected_asset_quantity": "38,18",
   "payment_mismatch_reviews.received_asset_quantity": "38,18",
   "payment_provider_invoices.crypto_amount": "38,18",
@@ -44,6 +48,7 @@ const NUMERIC_EXCEPTIONS: Readonly<Record<string, string>> = {
   "payments.received_asset_quantity": "38,18",
   "payout_requests.split_firm_pct": "12,8",
   "payout_requests.split_trader_pct": "12,8",
+  "payout_settlement_evidence.trader_split_pct": "12,8",
   "scaling_cycles.target_profit_pct": "12,8",
   "weekly_affiliate_commissions.rate": "12,8",
 };

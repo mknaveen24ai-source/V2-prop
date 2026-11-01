@@ -272,7 +272,17 @@ describe("P0-RISK-002D authoritative UTC fences and recovery against PostgreSQL"
   }
   async function states(id: string) {
     return (
-      await db.client.query(
+      await db.client.query<{
+        broker_trading_day: string;
+        reference_balance: string;
+        reference_equity: string | null;
+        daily_floor: string;
+        provenance: string;
+        balance_version: string | null;
+        equity_evidence: string;
+        quote_evidence: unknown;
+        boundary_capture_id: string | null;
+      }>(
         `SELECT broker_trading_day::text,reference_balance::text,reference_equity::text,daily_floor::text,
     provenance,balance_version::text,equity_evidence,quote_evidence,boundary_capture_id FROM daily_risk_states WHERE trading_account_id=$1 ORDER BY broker_trading_day`,
         [id],

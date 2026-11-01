@@ -6,7 +6,7 @@ Run against the disposable security stack in production mode (`NODE_ENV=producti
 pnpm build
 SEC_PERF_PROBE_DIR=$PWD/perf/results SEC_HARNESS_INGEST=true node security-tests/stack.mjs up
 export SEED_PASSWORD='<12+ chars, your choice>'
-(cd tools/test-harness && APP_ENV=test SEED_ALLOW_DATABASE=pf_sec \
+(cd tools/test-harness && APP_ENV=test SEED_ALLOW_DATABASE=pf_sec_test \
   pnpm seed --stack ../../security-tests/.state/stack.json --concurrency 32)   # ~22 min
 
 node perf/run.mjs api-load.js PROFILE=load      # 500 VUs, 10 min

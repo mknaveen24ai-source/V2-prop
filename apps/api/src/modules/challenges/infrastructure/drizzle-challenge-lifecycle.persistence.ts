@@ -194,6 +194,11 @@ function toBigInt(value: string | bigint): bigint {
   return typeof value === "bigint" ? value : BigInt(value);
 }
 
+/** `YYYY-MM-DD` of an instant in UTC (D-02: all risk days are UTC days). */
+function utcDayOf(instant: Date): string {
+  return instant.toISOString().slice(0, 10);
+}
+
 function lifecycleResult(row: LifecycleRow): ChallengeLifecycleResult {
   return {
     challengeId: row.challenge_id as ChallengeId,
@@ -751,7 +756,7 @@ export class DrizzleChallengeLifecyclePersistence
                 pa.consistency_pct, pa.version AS profit_version,
                 sa.scalping_realized_net_profit, sa.scalping_pct, sa.completion_hold,
                 sa.version AS scalping_version,
-                CASE WHEN c.model_rule_version_id IS NULL THEN COALESCE(p.rule_snapshot->>'consistencyPercent','20.00000000')
+                CASE WHEN c.model_rule_version_id IS NULL THEN NULLIF(p.rule_snapshot->>'consistencyPercent','')
                      ELSE rv.consistency_percent::text END AS consistency_limit_percent,
                 COALESCE(pr.minimum_trading_days,0) AS minimum_trading_days,
                 COALESCE(pr.required_profitable_days,0) AS required_profitable_days,
@@ -863,12 +868,15 @@ export class DrizzleChallengeLifecyclePersistence
       if (evidence.model_rule_version_id !== null && evidence.purchased_rule_version_id === null) {
         throw challengeError("STATE_CONFLICT", "Purchased challenge rule is unavailable");
       }
-      const mayEvaluateNewTerminalBreachTie =
-        !terminalBreachExists &&
-        row.challenge_status === "ACTIVE" &&
-        row.phase_status === "ACTIVE" &&
-        row.attempt_status === "ACTIVE" &&
-        row.trading_account_status === "ACTIVE";
+      // D-04 / D-61 breach wins: the floors come from durable state for the CURRENT UTC day, never
+      // recomputed here. A latest daily row from another day (boundary capture pending, held day)
+      // means the floors are unknown, so qualification is deferred, never granted.
+      const riskFloors =
+        evidence.broker_trading_day === utcDayOf(input.evaluatedAt) &&
+        evidence.daily_floor !== null &&
+        evidence.trailing_floor !== null
+          ? { dailyFloor: evidence.daily_floor, trailingFloor: evidence.trailing_floor }
+          : null;
       const policy = evaluateChallengeCompletion({
         challengeStatus: row.challenge_status,
         phaseStatus: row.phase_status,
@@ -905,13 +913,20 @@ export class DrizzleChallengeLifecyclePersistence
           precisionMaxSingleDayLossPercent: evidence.precision_max_single_day_loss_percent,
         },
         terminalBreachExists,
+        riskFloors,
         deadlineAt: row.deadline_at,
         qualifyingExecutionAt: qualifiedAt,
-        ...(!mayEvaluateNewTerminalBreachTie || input.simultaneousNewTerminalBreachAt === undefined
-          ? {}
-          : { simultaneousNewTerminalBreachAt: input.simultaneousNewTerminalBreachAt }),
       });
       if (policy.type === "NOT_ELIGIBLE") {
+        // Only the missing current-day floors stand between the account and qualification: this
+        // is not a determinate "no". Throw so the Worker retries with backoff instead of
+        // acknowledging (and losing) the trigger while the boundary capture is still pending.
+        if (policy.reasons.length === 1 && policy.reasons[0] === "RISK_STATE_UNAVAILABLE") {
+          throw challengeError(
+            "CHALLENGE_COMPLETION_EVIDENCE_INCOMPLETE",
+            "Current-day risk floors are unavailable; qualification is deferred",
+          );
+        }
         return { type: "NOT_ELIGIBLE", reasons: policy.reasons };
       }
       if (policy.type !== "ELIGIBLE") return { type: policy.type };

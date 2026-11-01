@@ -36,9 +36,14 @@ export const REVIEW_LOCK_REASON = "CHALLENGE_ADMIN_REVIEW";
 export const ADMIN_REJECTION_REASON = "ADMIN_REVIEW_REJECTED";
 export const DEADLINE_EXPIRY_REASON = "CHALLENGE_PHASE_DEADLINE_EXPIRED";
 
-const PHASE_TARGETS = {
-  ONE_STEP: ["15"],
-} as const satisfies Record<ChallengeType, readonly string[]>;
+/**
+ * Structure only. The profit target of a phase always comes from the purchased rule snapshot
+ * (12% for the current One-Step model); there is deliberately no default target here, so an
+ * incomplete snapshot fails closed instead of silently applying a stale value.
+ */
+const PHASE_COUNTS = {
+  ONE_STEP: 1,
+} as const satisfies Record<ChallengeType, number>;
 
 const DISPLAY_NUMBER_NAMESPACES = {
   ONE_STEP: "CHALLENGE_1S",
@@ -115,24 +120,22 @@ export function assertAttemptTransition(from: AttemptStatus, to: AttemptStatus):
   assertTransition("ChallengePhaseAttempt", ATTEMPT_TRANSITIONS, from, to);
 }
 
-export function phaseTargets(challengeType: ChallengeType): readonly string[] {
-  return PHASE_TARGETS[challengeType];
-}
-
 export function phaseCount(challengeType: ChallengeType): number {
-  return PHASE_TARGETS[challengeType].length;
+  return PHASE_COUNTS[challengeType];
 }
 
 export function displayNumberNamespace(challengeType: ChallengeType): string {
   return DISPLAY_NUMBER_NAMESPACES[challengeType];
 }
 
-export function phaseTarget(challengeType: ChallengeType, phaseNumber: number): string {
-  const target = PHASE_TARGETS[challengeType][phaseNumber - 1];
-  if (target === undefined) {
+function assertValidPhase(challengeType: ChallengeType, phaseNumber: number): void {
+  if (
+    !Number.isInteger(phaseNumber) ||
+    phaseNumber < 1 ||
+    phaseNumber > PHASE_COUNTS[challengeType]
+  ) {
     throw challengeError("STATE_CONFLICT", `Phase ${phaseNumber} is invalid for ${challengeType}`);
   }
-  return target;
 }
 
 export function deadlineFrom(startedAt: Date): Date {
@@ -148,7 +151,7 @@ export function formatPublicAccountId(
   if (basePublicNumber <= 0n || attemptNumber < 1 || !Number.isInteger(attemptNumber)) {
     throw challengeError("STATE_CONFLICT", "Public account lineage values are invalid");
   }
-  phaseTarget(challengeType, phaseNumber);
+  assertValidPhase(challengeType, phaseNumber);
 
   const prefix = `1S${basePublicNumber.toString().padStart(6, "0")}`;
   return attemptNumber === 1 ? prefix : `${prefix}-R${attemptNumber - 1}`;

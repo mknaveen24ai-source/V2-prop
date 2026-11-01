@@ -15,7 +15,6 @@ import {
   challengeError,
   displayNumberNamespace,
   formatPublicAccountId,
-  phaseTarget,
   type AttemptStatus,
   type ChallengeType,
   type ReviewDecision,
@@ -200,7 +199,8 @@ export class CreateChallengeUseCase {
       if (typeof target === "string") return target;
       throw challengeError("STATE_CONFLICT", "Canonical phase rule is incomplete");
     }
-    return phaseTarget(spec.challengeType, phaseNumber);
+    // Fail closed: there is no default target. A snapshot without a phase list is incomplete.
+    throw challengeError("STATE_CONFLICT", "Canonical phase rule is incomplete");
   }
 }
 
@@ -221,14 +221,10 @@ export class RequestChallengeCompletionReviewUseCase {
     private readonly clock: Clock,
   ) {}
 
-  execute(
-    attemptId: ChallengePhaseAttemptId,
-    boundaryFacts: { readonly simultaneousNewTerminalBreachAt?: Date } = {},
-  ) {
+  execute(attemptId: ChallengePhaseAttemptId) {
     return this.persistence.requestCompletionReview({
       attemptId,
       evaluatedAt: this.clock.now(),
-      ...boundaryFacts,
     });
   }
 }

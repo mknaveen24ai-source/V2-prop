@@ -1,11 +1,7 @@
 import { internalServiceAuthorization } from "@propfirm/shared/auth";
 
 export type CompletionEvaluationResult =
-  | "REQUESTED"
-  | "REPLAYED"
-  | "NOT_ELIGIBLE"
-  | "UNRESOLVED_DEADLINE_TIE"
-  | "UNRESOLVED_TERMINAL_BREACH_TIE";
+  "REQUESTED" | "REPLAYED" | "NOT_ELIGIBLE" | "UNRESOLVED_DEADLINE_TIE";
 
 export interface ChallengeCompletionApiClient {
   evaluate(attemptId: string): Promise<CompletionEvaluationResult>;
@@ -43,8 +39,7 @@ export class HttpChallengeCompletionApiClient implements ChallengeCompletionApiC
       result !== "REQUESTED" &&
       result !== "REPLAYED" &&
       result !== "NOT_ELIGIBLE" &&
-      result !== "UNRESOLVED_DEADLINE_TIE" &&
-      result !== "UNRESOLVED_TERMINAL_BREACH_TIE"
+      result !== "UNRESOLVED_DEADLINE_TIE"
     )
       throw new Error("CHALLENGE_COMPLETION_API_RESPONSE_INVALID");
     return result;

@@ -75,13 +75,19 @@ export function sessions(signal?: AbortSignal): Promise<AdminSession[]> {
 export async function login(
   email: string,
   password: string,
-): Promise<{ challengeExpiresAt: string }> {
+): Promise<{ twoFactorRequired: true; challengeExpiresAt: string } | { twoFactorRequired: false }> {
   const v = object(
     await adminClient.request(`${API}/auth/login`, { method: "POST", json: { email, password } }),
     "login",
   );
-  if (bool(v["twoFactorRequired"], "login") !== true) throw invalid("login");
-  return { challengeExpiresAt: str(v["challengeExpiresAt"], "challenge expiry") };
+  if (!bool(v["twoFactorRequired"], "login")) {
+    if (bool(v["authenticated"], "login") !== true) throw invalid("login");
+    return { twoFactorRequired: false };
+  }
+  return {
+    twoFactorRequired: true,
+    challengeExpiresAt: str(v["challengeExpiresAt"], "challenge expiry"),
+  };
 }
 export async function verify2fa(input: { code: string } | { recoveryCode: string }): Promise<void> {
   const v = object(

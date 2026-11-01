@@ -21,7 +21,7 @@ try {
       rollupOptions: { output: { entryFileNames: "entry-server.mjs" } },
     },
   });
-  const { render, paths, origin } = await import(
+  const { render, paths, origin, v2Paths } = await import(
     pathToFileURL(resolve(renderer, "entry-server.mjs")).href
   );
   const template = await readFile(resolve(output, "index.html"), "utf8");
@@ -40,6 +40,17 @@ try {
     for (const match of html.matchAll(/<script(?:\s[^>]*)?>([\s\S]*?)<\/script>/g)) {
       if (match[1]) inlineScripts.add(match[1]);
     }
+  }
+  // VENTURA X preview routes render on the client from an empty, noindex shell.
+  const v2Head =
+    '<title>VENTURA X preview · Prop Venturas</title><meta name="robots" content="noindex, nofollow" />';
+  for (const route of v2Paths) {
+    const file = resolve(output, `${route.slice(1)}.html`);
+    await mkdir(dirname(file), { recursive: true });
+    await writeFile(
+      file,
+      template.replace("<!--route-head-->", v2Head).replace("<!--route-content-->", ""),
+    );
   }
   // Allow only exact emitted theme/structured-data content, never arbitrary inline JS.
   const hashes = [...inlineScripts]

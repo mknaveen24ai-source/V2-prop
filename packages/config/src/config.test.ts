@@ -97,6 +97,26 @@ describe("Phase 3 bounded database pool and UTC configuration", () => {
 });
 
 describe("typed runtime configuration", () => {
+  it("defaults to mandatory Admin 2FA and scopes password-only login to one local identity", () => {
+    expect(loadApiConfig(BASE_ENVIRONMENT).auth.admin.localPasswordOnlyAdminId).toBeUndefined();
+    const id = "555d0681-1b65-4826-b1bc-659f6b67b08b";
+    expect(
+      loadApiConfig({ ...BASE_ENVIRONMENT, LOCAL_ADMIN_PASSWORD_ONLY_ID: id }).auth.admin
+        .localPasswordOnlyAdminId,
+    ).toBe(id);
+    for (const overrides of [
+      { APP_ENV: "test" },
+      { APP_ENV: "staging" },
+      { APP_ENV: "production" },
+      { NODE_ENV: "production" },
+      { DATABASE_URL: "postgresql://fixture:fixture@db.example.test/demo" },
+    ]) {
+      expect(() =>
+        loadApiConfig({ ...BASE_ENVIRONMENT, ...overrides, LOCAL_ADMIN_PASSWORD_ONLY_ID: id }),
+      ).toThrow("LOCAL_ADMIN_PASSWORD_ONLY_ID");
+    }
+  });
+
   it("requires matching auth-email delivery configuration in production workers", () => {
     expect(loadWorkerConfig(PRODUCTION_ENVIRONMENT).authEmail.provider).toBe("resend");
     expect(() =>

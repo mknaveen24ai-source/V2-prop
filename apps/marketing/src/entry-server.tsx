@@ -4,6 +4,8 @@ import { App } from "./app";
 import { RouteHead } from "./components/metadata";
 import { publicPages, SITE_ORIGIN } from "./data/site";
 
+export { v2Paths } from "./v2/routes";
+
 export const paths = publicPages.map((page) => page.path);
 export const origin = SITE_ORIGIN;
 

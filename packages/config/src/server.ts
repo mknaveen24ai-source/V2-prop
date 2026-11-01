@@ -306,6 +306,7 @@ const apiEnvironmentSchema = infrastructureEnvironmentSchema
     SUPPORT_SESSION_TTL_SECONDS: positiveSeconds.default(43_200),
     ADMIN_IDLE_TTL_SECONDS: positiveSeconds.default(900),
     ADMIN_PREAUTH_TTL_SECONDS: positiveSeconds.default(300),
+    LOCAL_ADMIN_PASSWORD_ONLY_ID: z.string().uuid().optional(),
     ADMIN_REAUTH_TTL_SECONDS: positiveSeconds.default(300),
     ADMIN_MAX_ACTIVE_SESSIONS: z.coerce.number().int().positive().max(10).default(2),
     ADMIN_TOTP_PERIOD_SECONDS: positiveSeconds.default(30),
@@ -379,6 +380,18 @@ const apiEnvironmentSchema = infrastructureEnvironmentSchema
     ...payoutChainEnvironment,
   })
   .superRefine((value, context) => {
+    if (
+      value.LOCAL_ADMIN_PASSWORD_ONLY_ID !== undefined &&
+      (value.APP_ENV !== "local" ||
+        value.NODE_ENV !== "development" ||
+        !["localhost", "127.0.0.1", "[::1]"].includes(new URL(value.DATABASE_URL).hostname))
+    ) {
+      context.addIssue({
+        code: "custom",
+        path: ["LOCAL_ADMIN_PASSWORD_ONLY_ID"],
+        message: "Password-only Admin login requires local development and a loopback database",
+      });
+    }
     const traderKey = decodeCanonicalBase64(value.TRADER_JWT_SECRET);
     const adminKey = decodeCanonicalBase64(value.ADMIN_JWT_SECRET);
     const supportKey = decodeCanonicalBase64(value.SUPPORT_JWT_SECRET);
@@ -1182,6 +1195,7 @@ export interface ApiConfig extends RuntimeConfig, InfrastructureConfig {
       sessionTtlSeconds: number;
       idleTtlSeconds: number;
       preauthTtlSeconds: number;
+      localPasswordOnlyAdminId: string | undefined;
       reauthTtlSeconds: number;
       maxActiveSessions: number;
       totpPeriodSeconds: number;
@@ -1452,6 +1466,7 @@ export function loadApiConfig(environment?: RawEnvironment): ApiConfig {
         sessionTtlSeconds: parsed.ADMIN_SESSION_TTL_SECONDS,
         idleTtlSeconds: parsed.ADMIN_IDLE_TTL_SECONDS,
         preauthTtlSeconds: parsed.ADMIN_PREAUTH_TTL_SECONDS,
+        localPasswordOnlyAdminId: parsed.LOCAL_ADMIN_PASSWORD_ONLY_ID,
         reauthTtlSeconds: parsed.ADMIN_REAUTH_TTL_SECONDS,
         maxActiveSessions: parsed.ADMIN_MAX_ACTIVE_SESSIONS,
         totpPeriodSeconds: parsed.ADMIN_TOTP_PERIOD_SECONDS,

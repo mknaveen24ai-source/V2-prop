@@ -80,11 +80,11 @@ export function configureKycUploadTransport(
   app.useBodyParser("json", {
     limit: KYC_UPLOAD_MAX_TRANSPORT_BYTES,
     inflate: false,
-    type: (request) => isKycSubmission(request) && isJson(request),
+    type: (request: TransportRequest) => isKycSubmission(request) && isJson(request),
   });
   app.useBodyParser("json", {
     limit: "100kb",
-    type: (request) => !isKycSubmission(request) && isJson(request),
+    type: (request: TransportRequest) => !isKycSubmission(request) && isJson(request),
   });
   app.useBodyParser("urlencoded", { limit: "100kb", extended: true });
   app.use(

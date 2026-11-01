@@ -196,7 +196,7 @@ export function checkReport(record, report) {
 export async function run(group, directory) {
   assert.ok(Object.hasOwn(groups, group), `Unknown group: ${group}`);
   const { BaseSequencer, version } = await import("vitest/node");
-  assert.equal(version, "4.1.12", "Revalidate shard planning when Vitest changes");
+  assert.equal(version, "5.0.5", "Revalidate shard planning when Vitest changes");
   mkdirSync(directory, { recursive: true });
   for (const [name, shard] of groups[group]) {
     const suite = suites[name];
@@ -209,7 +209,7 @@ export async function run(group, directory) {
     const reportPath = resolve(directory, `${key}.report.json`);
     const list = script.replace(/^vitest run/, "vitest list --filesOnly");
     execute(`${list} --json=${quote(fullPath)}`, cwd);
-    // In 4.1.11 and 4.1.12, list --filesOnly ignores --shard. Use the installed public
+    // In 4.1.11 through 5.0.5, list --filesOnly ignores --shard. Use the installed public
     // sequencer, then independently compare its prediction with executed files.
     const discovered = readJson(fullPath);
     const planned = suite.shards

@@ -28,9 +28,8 @@ allowBuilds:
 minimumReleaseAgeExclude:
   - tailwind-merge@3.7.0
 overrides:
-  "@nestjs/swagger@11.4.7>js-yaml": 5.4.1
   qs: 6.16.1
-  # Patched releases of express 5.2.1's body parser and @nestjs/platform-express 11.2.6's exact
+  # Patched releases of express 5.3.0's body parser and @nestjs/platform-express 12.2.0's exact
   # multer pin (D-28); drop each override once its dependent requires the patched version.
   body-parser: 2.4.0
   multer: 2.5.0

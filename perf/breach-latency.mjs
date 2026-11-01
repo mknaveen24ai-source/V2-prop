@@ -1,19 +1,45 @@
-// Breach latency: open a losing-side EURUSD position on ACCOUNTS seeded ACTIVE accounts through the
-// real order API, then post one harness tick that moves price ~1 % against them and time
-// tick (Engine stamp) → risk_breaches.detected_at → account no longer ACTIVE.
+// Breach latency (FI-03): open a losing-side EURUSD position on ACCOUNTS seeded ACTIVE accounts
+// through the real order API, then post one harness tick that moves price ~1 % against them.
+//
+// Two independent measurements are reported:
+//  - `metric`: the Engine's own histograms, scraped before and after the adverse tick (so only
+//    this run's observations count): prop_venturas_engine_breach_latency_seconds{stage="detected"}
+//    (tick received -> decision), {stage="disabled"} (tick received -> the breach claim has
+//    COMMITTED and the account refuses orders) and prop_venturas_engine_breach_liquidation_seconds
+//    (durable detected_at -> account flat). Percentiles are bucket-interpolated (error <= the
+//    bucket width, 0.25 s around 1-2 s). `disabled` is the stage the BreachDisableLatencyHigh
+//    alert watches (p95 > 2 s).
+//  - `db`: exact figures read from PostgreSQL. `detectedMs` = risk_breaches.detected_at minus the
+//    tick stamp. `statusStampMs` = trading_accounts.updated_at minus the tick stamp; the claim
+//    writes the DECISION stamp there, so it is NOT the commit time (Phase 02 reported it as
+//    "disabled" and so missed the claim transaction). It is kept only as a cross-check.
+//
 // Needs MARKET_DATA_HARNESS_INGEST on the Engine and a weekday stack clock (orders are refused
-// while the stack clock is in the weekend). SEED_PASSWORD=… node perf/breach-latency.mjs [--accounts 2000]
+// while the stack clock is in the weekend).
+// SEED_PASSWORD=… node perf/breach-latency.mjs [--accounts 2000] [--liquidation-timeout 300]
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { parseArgs } from "node:util";
+import {
+  deltaHistogram,
+  maxBucketSeconds,
+  parseHistogram,
+  summarizeMilliseconds,
+} from "./lib/histogram.mjs";
 
 const { values } = parseArgs({
   options: {
     accounts: { type: "string", default: "2000" },
     concurrency: { type: "string", default: "32" },
     stack: { type: "string", default: "security-tests/.state/stack.json" },
+    // Seconds to wait for the 2 s recovery poll to flatten every breached account.
+    "liquidation-timeout": { type: "string", default: "300" },
   },
 });
+const ALERT_THRESHOLD_MS = 2_000;
+const NEAR_THRESHOLD_MS = 1_600;
+const LATENCY_METRIC = "prop_venturas_engine_breach_latency_seconds";
+const LIQUIDATION_METRIC = "prop_venturas_engine_breach_liquidation_seconds";
 const password = process.env.SEED_PASSWORD;
 if (!password) throw new Error("Set SEED_PASSWORD to the password the seed used");
 const stack = JSON.parse(readFileSync(values.stack, "utf8"));
@@ -59,6 +85,18 @@ async function tick(bid) {
   });
   if (response.status !== 200) throw new Error(`harness tick → ${response.status}`);
   return (await response.json()).data.receivedAt;
+}
+
+/** The three FI-03 histograms from the Engine's internal metrics listener (null = not exposed). */
+async function scrapeMetrics() {
+  const response = await fetch(`${stack.urls.engineMetrics}/metrics`);
+  if (response.status !== 200) throw new Error(`engine /metrics → ${response.status}`);
+  const text = await response.text();
+  return {
+    detected: parseHistogram(text, LATENCY_METRIC, { stage: "detected" }),
+    disabled: parseHistogram(text, LATENCY_METRIC, { stage: "disabled" }),
+    liquidation: parseHistogram(text, LIQUIDATION_METRIC),
+  };
 }
 
 class Session {
@@ -162,7 +200,21 @@ while (Date.now() < fillDeadline) {
   if (filled === opened.length) break;
   await new Promise((resolve) => setTimeout(resolve, 1_000));
 }
-console.log(JSON.stringify({ filled }));
+const openPositions = Number(
+  psql(`SELECT count(*) FROM positions
+         WHERE status='OPEN' AND trading_account_id IN (${placed})`),
+);
+console.log(JSON.stringify({ filled, openPositions }));
+
+// The Engine histograms are process-local and cumulative: take the baseline right before the move.
+const metricsBefore = await scrapeMetrics();
+if (metricsBefore.disabled === null || metricsBefore.detected === null) {
+  process.exitCode = 1;
+  throw new Error(
+    `${LATENCY_METRIC} is not exposed by ${stack.urls.engineMetrics}/metrics; ` +
+      "is the Engine built from a tree with the FI-03 recorder wired in main.ts?",
+  );
+}
 
 // One adverse tick (~-102 bps, inside the Engine's 1000 bps jump limit).
 await tick(BASE_BID);
@@ -200,23 +252,78 @@ const percentile = (list, p) => {
   );
 };
 const detected = result.map((row) => row.detectedMs).filter((value) => value !== null);
-const disabled = result.map((row) => row.disabledMs).filter((value) => value !== null);
+const statusStamped = result.map((row) => row.disabledMs).filter((value) => value !== null);
+const dbFigures = (list) => ({
+  p50: percentile(list, 50),
+  p95: percentile(list, 95),
+  p99: percentile(list, 99),
+  max: percentile(list, 100),
+});
+
+// Engine histograms: the harness tick returned after the whole pipeline ran, so every claim has
+// committed and been observed; poll briefly anyway for the scrape to agree with the database.
+const breached = detected.length;
+const sinceBefore = async () => {
+  const after = await scrapeMetrics();
+  return {
+    detected: deltaHistogram(metricsBefore.detected, after.detected),
+    disabled: deltaHistogram(metricsBefore.disabled, after.disabled),
+    liquidation: deltaHistogram(metricsBefore.liquidation, after.liquidation),
+  };
+};
+let metric = await sinceBefore();
+const disabledDeadline = Date.now() + 60_000;
+while ((metric.disabled?.count ?? 0) < breached && Date.now() < disabledDeadline) {
+  await new Promise((resolve) => setTimeout(resolve, 1_000));
+  metric = await sinceBefore();
+}
+// Breach -> flat: the Engine's 2 s recovery poll cancels orders, closes each position and
+// finalizes the account. Wait (bounded) until every breached account is flat.
+const liquidationStarted = Date.now();
+const liquidationDeadline = liquidationStarted + Number(values["liquidation-timeout"]) * 1_000;
+while ((metric.liquidation?.count ?? 0) < breached && Date.now() < liquidationDeadline) {
+  await new Promise((resolve) => setTimeout(resolve, 2_000));
+  metric = await sinceBefore();
+}
+const disabledStage = summarizeMilliseconds(metric.disabled);
+const slowestBucket = maxBucketSeconds(metric.disabled);
+const exactlyOnce = metric.disabled?.count === breached && metric.detected?.count === breached;
 const summary = {
-  positions: opened.length,
-  breached: detected.length,
-  disabled: disabled.length,
-  detectedMs: {
-    p50: percentile(detected, 50),
-    p95: percentile(detected, 95),
-    p99: percentile(detected, 99),
-    max: percentile(detected, 100),
+  accounts: opened.length,
+  positions: openPositions,
+  breachedAccounts: breached,
+  metric: {
+    detected: summarizeMilliseconds(metric.detected),
+    disabled: {
+      ...disabledStage,
+      slowestBucketUpperBoundMs: slowestBucket === null ? null : slowestBucket * 1_000,
+    },
+    liquidation: summarizeMilliseconds(metric.liquidation),
+    liquidationComplete: (metric.liquidation?.count ?? 0) >= breached,
+    // One observation per breached account per stage, none for anything else (D4 exactly-once).
+    observedExactlyOncePerBreachedAccount: exactlyOnce,
   },
-  disabledMs: {
-    p50: percentile(disabled, 50),
-    p95: percentile(disabled, 95),
-    p99: percentile(disabled, 99),
-    max: percentile(disabled, 100),
+  db: {
+    detectedMs: dbFigures(detected),
+    statusStampMs: { count: statusStamped.length, ...dbFigures(statusStamped) },
+    note: "statusStamp = trading_accounts.updated_at = the decision stamp, not the claim commit time",
+  },
+  alert: {
+    thresholdMs: ALERT_THRESHOLD_MS,
+    disabledP95Ms: disabledStage.p95Ms ?? null,
+    wouldFire: (disabledStage.p95Ms ?? 0) > ALERT_THRESHOLD_MS,
+    nearThreshold: (disabledStage.p95Ms ?? 0) >= NEAR_THRESHOLD_MS,
   },
 };
 console.log(JSON.stringify(summary, null, 2));
-process.exitCode = disabled.length === opened.length ? 0 : 1;
+if (summary.alert.nearThreshold)
+  console.error(
+    `WARNING: tick -> disabled p95 ${summary.alert.disabledP95Ms} ms is within 20 % of the ` +
+      `${ALERT_THRESHOLD_MS} ms alert threshold (D-64: report to the lead before relying on it)`,
+  );
+if (!exactlyOnce)
+  console.error(
+    `metric count mismatch: ${breached} breached accounts, detected=${metric.detected?.count}, ` +
+      `disabled=${metric.disabled?.count}`,
+  );
+process.exitCode = statusStamped.length === opened.length && exactlyOnce ? 0 : 1;

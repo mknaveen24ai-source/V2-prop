@@ -28,9 +28,16 @@ export class PostgresSingleEngineOwnership {
   constructor(
     private readonly database: DatabaseClient,
     private readonly heartbeatMilliseconds = 1_000,
+    /** A heartbeat that has not answered by then counts as ownership loss: a half-open TCP
+     * session (partition, host power loss) never errors, and PG only reaps the dead backend
+     * (and its advisory lock) once the connection is actually closed. */
+    private readonly heartbeatTimeoutMilliseconds = 5_000,
   ) {
     if (!Number.isSafeInteger(heartbeatMilliseconds) || heartbeatMilliseconds < 250) {
       throw new RangeError("Engine ownership heartbeat must be at least 250 milliseconds");
+    }
+    if (!Number.isSafeInteger(heartbeatTimeoutMilliseconds) || heartbeatTimeoutMilliseconds < 250) {
+      throw new RangeError("Engine ownership heartbeat timeout must be at least 250 milliseconds");
     }
   }
 
@@ -106,8 +113,17 @@ export class PostgresSingleEngineOwnership {
   async #heartbeat(connection: AdvisoryConnection): Promise<void> {
     if (this.#connection !== connection || this.#heartbeatInFlight) return;
     this.#heartbeatInFlight = true;
+    let deadline: ReturnType<typeof setTimeout> | undefined;
     try {
-      await connection.query("SELECT 1", []);
+      await Promise.race([
+        connection.query("SELECT 1", []),
+        new Promise<never>((_resolve, reject) => {
+          deadline = setTimeout(
+            () => reject(new Error("Engine ownership heartbeat timed out")),
+            this.heartbeatTimeoutMilliseconds,
+          );
+        }),
+      ]);
     } catch (error: unknown) {
       if (this.#connection !== connection) return;
       this.#connection = null;
@@ -119,6 +135,7 @@ export class PostgresSingleEngineOwnership {
       for (const lossHandler of this.#lossHandlers) lossHandler(error);
       connection.release(error instanceof Error ? error : new Error("Engine ownership was lost"));
     } finally {
+      if (deadline !== undefined) clearTimeout(deadline);
       this.#heartbeatInFlight = false;
     }
   }

@@ -1,10 +1,17 @@
 import type { ExecutionRecoveryServiceDependencies } from "./ports.js";
 import type { HydratedExecutableOrder } from "../../runtime/domain/index.js";
+import type { StaleAcceptedOrderRejector } from "./stale-accepted-order-rejection-service.js";
 
 export interface ExecutionRecoveryResult {
   readonly attempted: number;
   readonly completed: number;
   readonly retryable: number;
+}
+
+/** D-69: when present, hydrated ACCEPTED market orders older than 30 s are rejected instead of
+ * executed; see `stale-accepted-order-policy.ts`. */
+export interface StaleOrderRecoveryDependencies {
+  readonly staleOrders?: StaleAcceptedOrderRejector;
 }
 
 export class ExecutionRecoveryService {
@@ -13,7 +20,10 @@ export class ExecutionRecoveryService {
   readonly #concurrency: number;
   readonly #activeOrders = new Set<string>();
 
-  constructor(private readonly dependencies: ExecutionRecoveryServiceDependencies) {
+  constructor(
+    private readonly dependencies: ExecutionRecoveryServiceDependencies &
+      StaleOrderRecoveryDependencies,
+  ) {
     // Production pool has eight connections; ownership holds one for its lifetime.
     this.#concurrency = dependencies.concurrency ?? 7;
     if (
@@ -98,6 +108,21 @@ export class ExecutionRecoveryService {
         }
         this.#activeOrders.add(order.id);
         try {
+          if (order.orderType === "MARKET" && this.dependencies.staleOrders !== undefined) {
+            const disposition = await this.dependencies.staleOrders.rejectIfStale(
+              order,
+              capability,
+            );
+            if (disposition === "REJECTED" || disposition === "GONE") {
+              completed += 1;
+              continue;
+            }
+            if (disposition === "DEFERRED") {
+              // A stale order is never executed; it stays durable and is retried.
+              retryable += 1;
+              continue;
+            }
+          }
           await this.dependencies.executionService.execute(
             {
               accountId: order.tradingAccountId,

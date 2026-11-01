@@ -135,19 +135,23 @@ CMD ["/opt/prop-venturas/backup/service.sh"]
 # DV-05: the released Caddy 2.11.7 binary is built with Go 1.26.8 and golang.org/x/net 0.59.0
 # (HIGH: HTTP/2 SETTINGS and Range-header DoS, TLS ECH DoS, x509 intermediates). Rebuild the same
 # Caddy version with the patched toolchain until a Caddy release ships them; drop this stage then.
-FROM golang:1.27.2-alpine3.24@sha256:f92b6ef800e499660581efdabdf25d9d817a9d124eaf900924f0504e7e27e12d AS caddy-build
+# Go 1.27.2 lacks the crypto/x509 intermediate fix (CVE-2026-111943, fixed in 1.26.10 and 1.27.3);
+# stay on 1.26.10 until 1.27.3 clears the seven-day cooldown (Dependabot proposes it after 2026-11-03).
+FROM golang:1.26.10-alpine3.24@sha256:27f2d3b83cfc5803c8078f8e730af0f7c431bf067afaec8f60a36fb763187cba AS caddy-build
 ENV CGO_ENABLED=0 \
     GOFLAGS=-trimpath
 RUN go install github.com/caddyserver/xcaddy/cmd/xcaddy@v0.4.5 \
-    && xcaddy build v2.11.7 --replace golang.org/x/net=golang.org/x/net@v0.60.0 --output /out/caddy
+    && xcaddy build v2.11.7 --replace golang.org/x/net=golang.org/x/net@v0.60.0 \
+      --replace github.com/go-jose/go-jose/v4=github.com/go-jose/go-jose/v4@v4.1.6 --output /out/caddy
 
 FROM caddy:2.11.7-alpine@sha256:eb4d35b7452d1ab6171fbdbe8d9275b2301dad6dad92115d91e19fb9b24d510f AS edge
 # Non-root. The rebuilt binary carries no file capability (no-new-privileges would ignore it);
 # compose lets the container bind 80/443 with net.ipv4.ip_unprivileged_port_start=0.
 COPY --from=caddy-build /out/caddy /usr/bin/caddy
-# The base (alpine 3.23.7) ships brotli-libs 1.2.0-r0 (CVE-2026-111497, HIGH, via libcurl); drop the
-# pin once the pinned caddy digest carries 1.2.1-r0 or newer.
-RUN apk add --no-cache brotli-libs=1.2.1-r0 \
+# The base (alpine 3.23.7) ships brotli-libs 1.2.0-r0 (CVE-2026-111497, HIGH, via libcurl) and
+# curl/libcurl 8.22.0-r0 (CVE-2026-92392, HIGH, HTTP/2 upload use-after-free); drop each pin once
+# the pinned caddy digest carries brotli-libs 1.2.1-r0 and curl 8.23.0-r0 or newer.
+RUN apk add --no-cache brotli-libs=1.2.1-r0 curl=8.23.0-r0 libcurl=8.23.0-r0 \
     && addgroup -S -g 10001 caddy \
     && adduser -S -D -H -u 10001 -G caddy -s /sbin/nologin caddy
 COPY deploy/Caddyfile /etc/caddy/Caddyfile

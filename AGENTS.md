@@ -94,13 +94,15 @@ Prop Venturas uses multiple independent Git worktrees.
 
 ### Refresh policy
 
-After relevant source modifications or when the graph is stale:
+After every completed repository change, including code, tests, documentation, configuration and discovery instructions, refresh the current worktree's graph before reporting the change as complete. This is a standing founder instruction. Also refresh whenever the provenance check reports a stale graph:
 
 ```bash
 GRAPHIFY_BACKEND=none graphify update .
 ```
 
-Inspect command compatibility with the installed version.
+Inspect command compatibility with the installed version. After a successful refresh, validate the graph against the changed implementation, renew provenance with `graph_state.py record`, and run `graph_state.py check`; report `CURRENT` only when that check passes. If files change during extraction, refresh again before recording provenance. Generated ignored Graphify output does not trigger another refresh.
+
+If refresh fails, report the failure and use direct source inspection; do not describe the graph as current or silently skip the refresh. A strict read-only task still prohibits writes: report stale state instead of refreshing under that constraint.
 
 Do not install automatic Git hooks or background watchers unless separately authorized.
 

@@ -16,7 +16,7 @@
     "@propfirm/shared": "workspace:*",
     "@propfirm/ui": "workspace:*",
     "@sentry/browser": "10.76.2",
-    "lucide-react": "1.59.0",
+    "lucide-react": "1.61.0",
     "react": "19.3.1",
     "react-dom": "19.3.1",
     "react-router-dom": "7.18.4"

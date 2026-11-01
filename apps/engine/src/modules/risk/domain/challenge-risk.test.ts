@@ -76,8 +76,13 @@ describe("Challenge risk domain", () => {
     },
   );
 
-  it("selects the exact maximum EOD value", () => {
-    expect(dailyReference("104000")).toBe("104000");
-    expect(dailyReference("103000")).toBe("103000");
+  it("selects the exact maximum of closed balance and equity (D-01)", () => {
+    expect(dailyReference("104000", "103000", "EOD_MAX_BALANCE_EQUITY")).toBe("104000");
+    expect(dailyReference("104000", "105000", "EOD_MAX_BALANCE_EQUITY")).toBe("105000");
+    expect(dailyReference("103000", "103000", "EOD_MAX_BALANCE_EQUITY")).toBe("103000");
+  });
+
+  it("keeps the closed balance for the legacy closed-balance basis", () => {
+    expect(dailyReference("104000", "105000", "EOD_CLOSED_BALANCE")).toBe("104000");
   });
 });

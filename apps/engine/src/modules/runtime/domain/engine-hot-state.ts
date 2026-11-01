@@ -45,6 +45,9 @@ export interface HydratedAcceptedOrder {
   readonly stopLoss: string | null;
   readonly takeProfit: string | null;
   readonly version: bigint;
+  /** Durable accepted time (`orders.created_at`), set only by hydration. Absent for an order
+   * placed in this tenure. D-69 measures stale-at-recovery age from it. */
+  readonly acceptedAt?: Date;
 }
 
 export type HydratedTriggeredOrder = HydratedPendingOrder;

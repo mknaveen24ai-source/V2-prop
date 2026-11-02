@@ -1,7 +1,9 @@
 import { createHash, randomUUID } from "node:crypto";
 import {
   assertAccountDayWrite,
+  gateLifecycleForCommand,
   readInstrumentSchedule,
+  recordQualifyingAccountActivity,
   instrumentSessionStatus,
   beginAccountTerminalReduction,
   setBalanceMutationSource,
@@ -381,6 +383,9 @@ export class PostgresPositionClosePersistence {
         ) {
           throw new PositionClosePersistenceError("ACCOUNT_NOT_ACTIVE", "Account is not active");
         }
+        // A close is a reduction and is never refused by the lifecycle: the CLOSE gate only
+        // applies a due terminalization or expiry materialization in this transaction.
+        const gate = await gateLifecycleForCommand(transaction, input.accountId, "CLOSE");
         const selected = await transaction.query<PositionRow>(
           `SELECT id,trading_account_id,symbol,side,initial_volume,open_volume,entry_price,
                   stop_loss,take_profit,opened_at,status,version
@@ -602,6 +607,27 @@ export class PostgresPositionClosePersistence {
                 AND instance.status='ACTIVE'
                 AND funded.mode='UNIVERSAL' AND funded.status='ACTIVE'`,
             [input.accountId, input.executedAt],
+          );
+        }
+        // Rolling-lifecycle activity. The funded 30-day update above stays with its old owner.
+        // The classifier is the authority; this is a cheap pre-filter. The outcome never alters
+        // the close: BLOCKED / DUPLICATE / NO_LIFECYCLE change nothing here.
+        if (!systemLiquidation && gate.kind === "CLEAR") {
+          await recordQualifyingAccountActivity(
+            transaction,
+            gate.lifecycle,
+            {
+              tradingAccountId: input.accountId,
+              source: {
+                type: "TRADE_EXECUTION",
+                executionId: input.executionId,
+                executionType,
+                closeReason: reason,
+                viaPendingOrder: false,
+              },
+              sourceVersion: 0n,
+            },
+            { coverage: gate.coverage },
           );
         }
         const sequenceResult = await transaction.query<{ next_sequence: string } & QueryResultRow>(

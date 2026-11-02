@@ -1339,4 +1339,268 @@ describe("opening execution persistence against PostgreSQL", () => {
       outbox: "0",
     });
   });
+
+  // PV-ROLLING-MODEL-002 Phase 3 (U3): lifecycle hooks of opening fills.
+  const HOUR = 3_600_000;
+  const LIFECYCLE_TABLES = [
+    "account_lifecycles",
+    "account_lifecycle_accounts",
+    "account_lifecycle_holds",
+    "account_activity_events",
+    "account_liquidation_intents",
+  ] as const;
+
+  async function lifecycleTableCounts() {
+    const counts: Record<string, string> = {};
+    for (const table of LIFECYCLE_TABLES) {
+      const result = await testDatabase.client.query<{ count: string }>(
+        `SELECT COUNT(*)::text AS count FROM ${table}`,
+        [],
+      );
+      counts[table] = result.rows[0]?.count ?? "?";
+    }
+    return counts;
+  }
+
+  /** Maps the account to an OPEN evaluation lifecycle activated `hoursBeforeNow` hours ago. */
+  async function openLifecycle(forAccount: string, hoursBeforeNow: number): Promise<string> {
+    const lifecycleId = randomUUID();
+    const activatedAt = new Date(NOW.getTime() - hoursBeforeNow * HOUR);
+    const journey = await testDatabase.client.query<{ challenge_id: string }>(
+      `SELECT p.challenge_id FROM challenge_phases p
+         JOIN challenge_phase_attempts a ON a.challenge_phase_id = p.id
+        WHERE a.trading_account_id = $1`,
+      [forAccount],
+    );
+    await testDatabase.client.query(
+      `INSERT INTO account_lifecycles (id, scope, challenge_id, state, version)
+       VALUES ($1, 'EVALUATION', $2, 'PENDING_ACTIVATION', 0)`,
+      [lifecycleId, journey.rows[0]?.challenge_id],
+    );
+    await testDatabase.client.query(
+      `INSERT INTO account_lifecycle_accounts (trading_account_id, lifecycle_id, ordinal)
+       VALUES ($1, $2, 1)`,
+      [forAccount, lifecycleId],
+    );
+    await testDatabase.client.query(
+      `UPDATE account_lifecycles
+          SET state = 'OPEN', activated_at = $2::timestamptz,
+              inactivity_deadline_at = $2::timestamptz + interval '240 hours', version = version + 1
+        WHERE id = $1`,
+      [lifecycleId, activatedAt],
+    );
+    return lifecycleId;
+  }
+
+  async function lifecycleRow(id: string) {
+    const result = await testDatabase.client.query<{
+      state: string;
+      version: string;
+      last_qualifying_activity_at: Date | null;
+      inactivity_deadline_at: Date | null;
+      terminal_reasons: string[] | null;
+      terminal_effective_at: Date | null;
+    }>(
+      `SELECT state, version::text AS version, last_qualifying_activity_at,
+              inactivity_deadline_at, terminal_reasons, terminal_effective_at
+         FROM account_lifecycles WHERE id = $1`,
+      [id],
+    );
+    return result.rows[0]!;
+  }
+
+  async function activityEvents() {
+    const result = await testDatabase.client.query<{
+      event_kind: string;
+      actor_class: string;
+      reason_code: string;
+      effective_at: Date;
+    }>(
+      `SELECT event_kind, actor_class, reason_code, effective_at
+         FROM account_activity_events ORDER BY effective_at, id`,
+      [],
+    );
+    return result.rows;
+  }
+
+  // A BUY LIMIT at 20000 may only fill at or below its price.
+  const BUY_LIMIT_PRICES = {
+    rawProviderBid: "19999.5",
+    rawProviderAsk: "19999.7",
+    effectiveBid: "19999.45",
+    effectiveAsk: "19999.75",
+    baseExecutionPrice: "19999.75",
+    executionPrice: "19999.8",
+  } as const;
+
+  async function fillTables() {
+    const result = await testDatabase.client.query<{ positions: string; executions: string }>(
+      `SELECT (SELECT COUNT(*) FROM positions)::text AS positions,
+              (SELECT COUNT(*) FROM trade_executions)::text AS executions`,
+      [],
+    );
+    return result.rows[0];
+  }
+
+  it("ENG-INERT-fill fills market and triggered orders without touching any lifecycle table", async () => {
+    const market = await insertOrder();
+    await expect(persistence.persistOpeningExecution(execution(market))).resolves.toMatchObject({
+      outcome: "FILLED",
+      order: { id: market, status: "FILLED", version: 1n },
+    });
+    const limit = await insertOrder({ type: "LIMIT", status: "TRIGGERED" });
+    await expect(
+      persistence.persistOpeningExecution(
+        execution(limit, { expectedOrderStatus: "TRIGGERED", ...BUY_LIMIT_PRICES }),
+      ),
+    ).resolves.toMatchObject({ outcome: "FILLED", order: { id: limit, status: "FILLED" } });
+    expect(await fillTables()).toEqual({ positions: "2", executions: "2" });
+    expect(await lifecycleTableCounts()).toEqual({
+      account_lifecycles: "0",
+      account_lifecycle_accounts: "0",
+      account_lifecycle_holds: "0",
+      account_activity_events: "0",
+      account_liquidation_intents: "0",
+    });
+  });
+
+  it("ENG-FILL-activity records TRADE_OPENED for market (TRADER) and pending (TRADER_AUTOMATION) fills", async () => {
+    const lifecycleId = await openLifecycle(accountId, 48);
+    const market = await insertOrder();
+    const marketInput = execution(market);
+    await expect(persistence.persistOpeningExecution(marketInput)).resolves.toMatchObject({
+      outcome: "FILLED",
+    });
+    expect(await activityEvents()).toEqual([
+      { event_kind: "TRADE_OPENED", actor_class: "TRADER", reason_code: "OPEN", effective_at: NOW },
+    ]);
+    expect(await lifecycleRow(lifecycleId)).toMatchObject({
+      version: "2",
+      last_qualifying_activity_at: NOW,
+      inactivity_deadline_at: new Date(NOW.getTime() + 240 * HOUR),
+    });
+
+    const later = new Date(NOW.getTime() + HOUR);
+    await setDatabaseRiskClock(testDatabase, later);
+    const limit = await insertOrder({ type: "LIMIT", status: "TRIGGERED" });
+    await expect(
+      persistence.persistOpeningExecution(
+        execution(limit, {
+          expectedOrderStatus: "TRIGGERED",
+          executedAt: later,
+          ...BUY_LIMIT_PRICES,
+        }),
+      ),
+    ).resolves.toMatchObject({ outcome: "FILLED" });
+    expect(
+      (await activityEvents()).map((event) => [event.actor_class, event.effective_at]),
+    ).toEqual([
+      ["TRADER", NOW],
+      ["TRADER_AUTOMATION", later],
+    ]);
+    expect(await lifecycleRow(lifecycleId)).toMatchObject({
+      version: "3",
+      last_qualifying_activity_at: later,
+      inactivity_deadline_at: new Date(later.getTime() + 240 * HOUR),
+    });
+    const outbox = await testDatabase.client.query<{ count: string }>(
+      "SELECT COUNT(*)::text AS count FROM outbox_messages WHERE event_type = 'AccountQualifyingActivityRecorded'",
+      [],
+    );
+    expect(outbox.rows[0]?.count).toBe("2");
+  });
+
+  it("ENG-FILL-replay records nothing and an ALREADY_FILLED replay takes no lifecycle lock", async () => {
+    const lifecycleId = await openLifecycle(accountId, 48);
+    const orderId = await insertOrder();
+    const input = execution(orderId);
+    await persistence.persistOpeningExecution(input);
+    const before = await lifecycleRow(lifecycleId);
+    const holder = await testDatabase.client.pool.connect();
+    try {
+      await holder.query("BEGIN");
+      await holder.query("SELECT id FROM account_lifecycles WHERE id = $1 FOR UPDATE", [
+        lifecycleId,
+      ]);
+      // The replay finishes while another session holds the lifecycle row: it never asks for it.
+      await expect(
+        persistence.persistOpeningExecution({
+          ...input,
+          executionId: randomUUID(),
+          positionId: randomUUID(),
+        }),
+      ).resolves.toMatchObject({ outcome: "ALREADY_FILLED" });
+      // Control: a first fill on the same lifecycle does wait for that row.
+      const second = await insertOrder();
+      const blocked = persistence.persistOpeningExecution(execution(second));
+      await expect
+        .poll(
+          async () => {
+            const result = await testDatabase.client.query<{ count: string }>(
+              `SELECT count(*)::text AS count FROM pg_stat_activity
+                WHERE datname = current_database() AND wait_event_type = 'Lock'`,
+              [],
+            );
+            return Number(result.rows[0]?.count);
+          },
+          { timeout: 3000, interval: 10 },
+        )
+        .toBeGreaterThanOrEqual(1);
+      await holder.query("ROLLBACK");
+      await expect(blocked).resolves.toMatchObject({ outcome: "FILLED" });
+    } finally {
+      holder.release();
+    }
+    expect(await activityEvents()).toHaveLength(2);
+    expect(before).toMatchObject({ version: "2" });
+  });
+
+  it("ENG-FILL-rollback removes position, execution, event and deadline move together", async () => {
+    const lifecycleId = await openLifecycle(accountId, 48);
+    const before = await lifecycleRow(lifecycleId);
+    const orderId = await insertOrder();
+    await testDatabase.client.query(
+      `CREATE FUNCTION public.eng_fill_forced_failure() RETURNS trigger LANGUAGE plpgsql AS $$
+       BEGIN RAISE EXCEPTION 'ENG_FILL_FORCED_FAILURE'; END $$`,
+      [],
+    );
+    await testDatabase.client.query(
+      `CREATE TRIGGER eng_fill_forced_failure AFTER UPDATE ON account_lifecycles
+         FOR EACH ROW WHEN (NEW.last_qualifying_activity_at IS DISTINCT FROM OLD.last_qualifying_activity_at)
+         EXECUTE FUNCTION public.eng_fill_forced_failure()`,
+      [],
+    );
+    try {
+      await expect(persistence.persistOpeningExecution(execution(orderId))).rejects.toMatchObject({
+        name: "OrderPersistenceFailure",
+      });
+    } finally {
+      await testDatabase.client.query(
+        "DROP TRIGGER eng_fill_forced_failure ON account_lifecycles",
+        [],
+      );
+      await testDatabase.client.query("DROP FUNCTION public.eng_fill_forced_failure()", []);
+    }
+    expect(await fillTables()).toEqual({ positions: "0", executions: "0" });
+    expect(await activityEvents()).toEqual([]);
+    expect(await lifecycleRow(lifecycleId)).toEqual(before);
+    await expectOrderState(orderId, "ACCEPTED", "0");
+  });
+
+  it("ENG-FILL-deadline refuses the fill at the deadline: no position, no execution, order stays ACCEPTED", async () => {
+    const lifecycleId = await openLifecycle(accountId, 240);
+    const orderId = await insertOrder();
+    await expect(persistence.persistOpeningExecution(execution(orderId))).rejects.toMatchObject({
+      name: "TradingEntitlementError",
+      code: "ACCOUNT_NOT_ACTIVE",
+    });
+    expect(await fillTables()).toEqual({ positions: "0", executions: "0" });
+    await expectOrderState(orderId, "ACCEPTED", "0");
+    expect(await activityEvents()).toEqual([]);
+    expect(await lifecycleRow(lifecycleId)).toMatchObject({
+      state: "PERMANENTLY_CLOSED",
+      terminal_reasons: ["INACTIVITY"],
+      terminal_effective_at: NOW,
+    });
+  });
 });

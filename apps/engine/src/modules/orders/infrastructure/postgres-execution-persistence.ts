@@ -3,7 +3,10 @@ import {
   assertAccountDayWrite,
   assertExposureEntitlement,
   fundedNewsTriggerError,
+  gateLifecycleForCommand,
+  recordQualifyingAccountActivity,
   TradingEntitlementError,
+  withLifecycleSavepoint,
   withSettlementTransaction as withTransaction,
   type DatabaseClient,
   type QueryResultRow,
@@ -196,7 +199,7 @@ export class PostgresExecutionPersistence implements OpeningExecutionPersistence
   ): Promise<PersistOpeningExecutionResult> {
     const values = validated(input);
     try {
-      return await withTransaction(this.database.pool, async (transaction) => {
+      const persisted = await withTransaction(this.database.pool, async (transaction) => {
         // Account -> order. READ COMMITTED sees preceding fills after waiting for the account lock.
         await transaction.query("SET TRANSACTION ISOLATION LEVEL READ COMMITTED", []);
         const selectedAccount = await transaction.query<AccountRow>(
@@ -213,6 +216,15 @@ export class PostgresExecutionPersistence implements OpeningExecutionPersistence
         );
         if (replayOrder.rows[0]?.status !== "FILLED")
           await assertAccountDayWrite(transaction, input.accountId, input.executedAt);
+        // Account -> lifecycle -> order. A filled replay never takes the lifecycle lock. A blocked
+        // entry returns (committing any terminalization or expiry) and is refused after commit.
+        const gate =
+          replayOrder.rows[0]?.status === "FILLED"
+            ? ({ kind: "NO_LIFECYCLE" } as const)
+            : await gateLifecycleForCommand(transaction, input.accountId, "ENTRY");
+        if (gate.kind === "BLOCKED") {
+          return Object.freeze({ outcome: "LIFECYCLE_BLOCKED" as const, code: gate.code });
+        }
         const selected = await transaction.query<OrderRow>(
           `SELECT ${ORDER_COLUMNS} FROM orders WHERE id = $1 FOR UPDATE`,
           [input.orderId],
@@ -367,157 +379,207 @@ export class PostgresExecutionPersistence implements OpeningExecutionPersistence
         } catch {
           throw new TradingEntitlementError("FEED_UNAVAILABLE");
         }
-        const insertedPosition = await transaction.query<PositionRow>(
-          `INSERT INTO positions
-             (id, trading_account_id, symbol, side, initial_volume, open_volume, entry_price,
-              stop_loss, take_profit, opened_at, status, version)
-           VALUES ($1, $2, $3, $4, $5, $5, $6, $7, $8, $9, 'OPEN', 0)
-           RETURNING id, trading_account_id, symbol, side, initial_volume, open_volume, entry_price,
-                     stop_loss, take_profit, opened_at, status, version`,
-          [
-            input.positionId,
-            input.accountId,
-            order.symbol,
-            order.side,
-            order.requested_volume,
-            values.executionPrice,
-            order.stop_loss,
-            order.take_profit,
-            input.executedAt,
-          ],
-        );
-        const position = insertedPosition.rows[0];
-        if (position === undefined) throw new Error("Position insert returned no row");
+        const writeFill = async (): Promise<
+          | {
+              done: true;
+              value: { filled: OrderRow; position: PositionRow; requiredMargin: string };
+            }
+          | { done: false }
+        > => {
+          const insertedPosition = await transaction.query<PositionRow>(
+            `INSERT INTO positions
+               (id, trading_account_id, symbol, side, initial_volume, open_volume, entry_price,
+                stop_loss, take_profit, opened_at, status, version)
+             VALUES ($1, $2, $3, $4, $5, $5, $6, $7, $8, $9, 'OPEN', 0)
+             RETURNING id, trading_account_id, symbol, side, initial_volume, open_volume, entry_price,
+                       stop_loss, take_profit, opened_at, status, version`,
+            [
+              input.positionId,
+              input.accountId,
+              order.symbol,
+              order.side,
+              order.requested_volume,
+              values.executionPrice,
+              order.stop_loss,
+              order.take_profit,
+              input.executedAt,
+            ],
+          );
+          const position = insertedPosition.rows[0];
+          if (position === undefined) throw new Error("Position insert returned no row");
 
-        if (
-          specialRule !== undefined &&
-          specialRule.special_rule_type !== "NONE" &&
-          input.plannedRiskEvidence !== undefined &&
-          combinedPlannedLoss !== undefined &&
-          combinedPlannedRiskPercent !== undefined
-        ) {
-          const ideaId = activeIdea?.id ?? randomUUID();
-          if (activeIdea === undefined) {
-            const sequenceResult = await transaction.query<
-              { next_lifecycle: number } & QueryResultRow
-            >(
-              `SELECT COALESCE(MAX(lifecycle_number),0)::int + 1 AS next_lifecycle
-                 FROM challenge_trading_ideas
-                WHERE trading_account_id=$1 AND symbol=$2 AND direction=$3`,
-              [input.accountId, order.symbol, order.side],
-            );
+          if (
+            specialRule !== undefined &&
+            specialRule.special_rule_type !== "NONE" &&
+            input.plannedRiskEvidence !== undefined &&
+            combinedPlannedLoss !== undefined &&
+            combinedPlannedRiskPercent !== undefined
+          ) {
+            const ideaId = activeIdea?.id ?? randomUUID();
+            if (activeIdea === undefined) {
+              const sequenceResult = await transaction.query<
+                { next_lifecycle: number } & QueryResultRow
+              >(
+                `SELECT COALESCE(MAX(lifecycle_number),0)::int + 1 AS next_lifecycle
+                   FROM challenge_trading_ideas
+                  WHERE trading_account_id=$1 AND symbol=$2 AND direction=$3`,
+                [input.accountId, order.symbol, order.side],
+              );
+              await transaction.query(
+                `INSERT INTO challenge_trading_ideas
+                   (id,challenge_phase_attempt_id,trading_account_id,symbol,direction,
+                    lifecycle_number,status,planned_loss,planned_risk_percent,valid_stop_loss,
+                    open_exposure,opened_at,closed_at,created_at,updated_at)
+                 VALUES ($1,$2,$3,$4,$5,$6,'ACTIVE',$7,$8,$9,$10,$11,NULL,$11,$11)`,
+                [
+                  ideaId,
+                  specialRule.attempt_id,
+                  input.accountId,
+                  order.symbol,
+                  order.side,
+                  sequenceResult.rows[0]?.next_lifecycle ?? 1,
+                  combinedPlannedLoss,
+                  combinedPlannedRiskPercent,
+                  input.plannedRiskEvidence.validStopLoss,
+                  order.requested_volume,
+                  input.executedAt,
+                ],
+              );
+            } else {
+              await transaction.query(
+                `UPDATE challenge_trading_ideas
+                    SET planned_loss=$2,planned_risk_percent=$3,
+                        valid_stop_loss=valid_stop_loss AND $4,
+                        open_exposure=open_exposure+$5,updated_at=$6
+                  WHERE id=$1 AND status='ACTIVE'`,
+                [
+                  ideaId,
+                  combinedPlannedLoss,
+                  combinedPlannedRiskPercent,
+                  input.plannedRiskEvidence.validStopLoss,
+                  order.requested_volume,
+                  input.executedAt,
+                ],
+              );
+            }
             await transaction.query(
-              `INSERT INTO challenge_trading_ideas
-                 (id,challenge_phase_attempt_id,trading_account_id,symbol,direction,
-                  lifecycle_number,status,planned_loss,planned_risk_percent,valid_stop_loss,
-                  open_exposure,opened_at,closed_at,created_at,updated_at)
-               VALUES ($1,$2,$3,$4,$5,$6,'ACTIVE',$7,$8,$9,$10,$11,NULL,$11,$11)`,
+              `INSERT INTO challenge_idea_position_evidence
+                 (id,trading_idea_id,position_id,entry_price,stop_loss,initial_volume,
+                  planned_loss,captured_at)
+               VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`,
               [
+                randomUUID(),
                 ideaId,
-                specialRule.attempt_id,
-                input.accountId,
-                order.symbol,
-                order.side,
-                sequenceResult.rows[0]?.next_lifecycle ?? 1,
-                combinedPlannedLoss,
-                combinedPlannedRiskPercent,
-                input.plannedRiskEvidence.validStopLoss,
+                input.positionId,
+                values.executionPrice,
+                order.stop_loss,
                 order.requested_volume,
-                input.executedAt,
-              ],
-            );
-          } else {
-            await transaction.query(
-              `UPDATE challenge_trading_ideas
-                  SET planned_loss=$2,planned_risk_percent=$3,
-                      valid_stop_loss=valid_stop_loss AND $4,
-                      open_exposure=open_exposure+$5,updated_at=$6
-                WHERE id=$1 AND status='ACTIVE'`,
-              [
-                ideaId,
-                combinedPlannedLoss,
-                combinedPlannedRiskPercent,
-                input.plannedRiskEvidence.validStopLoss,
-                order.requested_volume,
+                input.plannedRiskEvidence.plannedLoss,
                 input.executedAt,
               ],
             );
           }
-          await transaction.query(
-            `INSERT INTO challenge_idea_position_evidence
-               (id,trading_idea_id,position_id,entry_price,stop_loss,initial_volume,
-                planned_loss,captured_at)
-             VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`,
+
+          const insertedExecution = await transaction.query<RequiredMarginRow>(
+            `INSERT INTO trade_executions
+               (id, trading_account_id, order_id, position_id, execution_type, symbol, side, volume,
+                raw_provider_bid, raw_provider_ask, effective_bid, effective_ask, spread_markup_points,
+                slippage_category, slippage_points, base_execution_price, execution_price, commission,
+                swap, provider, provider_timestamp, executed_at, created_at, rule_snapshot_version, required_margin)
+             VALUES
+               ($1, $2, $3, $4, 'OPEN', $5, $6, $7, $8, $9, $10, $11, $12, $13, $14,
+                $15, $16, $17, $18, $19, $20, $21, $21, $22, $23)
+             RETURNING required_margin`,
             [
-              randomUUID(),
-              ideaId,
+              input.executionId,
+              input.accountId,
+              order.id,
               input.positionId,
-              values.executionPrice,
-              order.stop_loss,
+              order.symbol,
+              order.side,
               order.requested_volume,
-              input.plannedRiskEvidence.plannedLoss,
+              values.rawProviderBid,
+              values.rawProviderAsk,
+              values.effectiveBid,
+              values.effectiveAsk,
+              values.spreadMarkupPoints,
+              input.slippageCategory,
+              values.slippagePoints,
+              values.baseExecutionPrice,
+              values.executionPrice,
+              values.commission,
+              values.swap,
+              input.provider,
+              input.providerTimestamp,
               input.executedAt,
+              account.rule_snapshot_version,
+              values.requiredMargin,
             ],
           );
-        }
+          const persistedRequiredMargin = insertedExecution.rows[0]?.required_margin;
+          if (persistedRequiredMargin === undefined) {
+            throw new Error("Opening execution insert returned no required margin");
+          }
 
-        const insertedExecution = await transaction.query<RequiredMarginRow>(
-          `INSERT INTO trade_executions
-             (id, trading_account_id, order_id, position_id, execution_type, symbol, side, volume,
-              raw_provider_bid, raw_provider_ask, effective_bid, effective_ask, spread_markup_points,
-              slippage_category, slippage_points, base_execution_price, execution_price, commission,
-              swap, provider, provider_timestamp, executed_at, created_at, rule_snapshot_version, required_margin)
-           VALUES
-             ($1, $2, $3, $4, 'OPEN', $5, $6, $7, $8, $9, $10, $11, $12, $13, $14,
-              $15, $16, $17, $18, $19, $20, $21, $21, $22, $23)
-           RETURNING required_margin`,
-          [
-            input.executionId,
-            input.accountId,
-            order.id,
-            input.positionId,
-            order.symbol,
-            order.side,
-            order.requested_volume,
-            values.rawProviderBid,
-            values.rawProviderAsk,
-            values.effectiveBid,
-            values.effectiveAsk,
-            values.spreadMarkupPoints,
-            input.slippageCategory,
-            values.slippagePoints,
-            values.baseExecutionPrice,
-            values.executionPrice,
-            values.commission,
-            values.swap,
-            input.provider,
-            input.providerTimestamp,
-            input.executedAt,
-            account.rule_snapshot_version,
-            values.requiredMargin,
-          ],
-        );
-        const persistedRequiredMargin = insertedExecution.rows[0]?.required_margin;
-        if (persistedRequiredMargin === undefined) {
-          throw new Error("Opening execution insert returned no required margin");
+          const updated = await transaction.query<OrderRow>(
+            `UPDATE orders
+                SET status = 'FILLED', filled_at = $2, version = version + 1
+              WHERE id = $1 AND status = $3 AND version = $4
+              RETURNING ${ORDER_COLUMNS}`,
+            [order.id, input.executedAt, input.expectedOrderStatus, order.version],
+          );
+          const filled = updated.rows[0];
+          if (filled === undefined)
+            throw new Error("Locked order could not be filled at its current version");
+          if (gate.kind === "CLEAR") {
+            const activity = await recordQualifyingAccountActivity(
+              transaction,
+              gate.lifecycle,
+              {
+                tradingAccountId: input.accountId,
+                source: {
+                  type: "TRADE_EXECUTION",
+                  executionId: input.executionId,
+                  executionType: "OPEN",
+                  closeReason: null,
+                  viaPendingOrder: order.order_type !== "MARKET",
+                },
+                sourceVersion: 0n,
+              },
+              { coverage: gate.coverage },
+            );
+            if (activity.kind === "BLOCKED") return { done: false };
+          }
+          return {
+            done: true,
+            value: { filled, position, requiredMargin: persistedRequiredMargin },
+          };
+        };
+        let fill: { filled: OrderRow; position: PositionRow; requiredMargin: string };
+        if (gate.kind === "CLEAR") {
+          const guarded = await withLifecycleSavepoint(transaction, input.accountId, writeFill);
+          if (guarded.kind === "BLOCKED") {
+            return Object.freeze({
+              outcome: "LIFECYCLE_BLOCKED" as const,
+              code: guarded.gate.code,
+            });
+          }
+          fill = guarded.value;
+        } else {
+          const direct = await writeFill();
+          if (!direct.done) throw new Error("Lifecycle-free fill unexpectedly blocked");
+          fill = direct.value;
         }
-
-        const updated = await transaction.query<OrderRow>(
-          `UPDATE orders
-              SET status = 'FILLED', filled_at = $2, version = version + 1
-            WHERE id = $1 AND status = $3 AND version = $4
-            RETURNING ${ORDER_COLUMNS}`,
-          [order.id, input.executedAt, input.expectedOrderStatus, order.version],
-        );
-        const filled = updated.rows[0];
-        if (filled === undefined)
-          throw new Error("Locked order could not be filled at its current version");
         return Object.freeze({
           outcome: "FILLED" as const,
-          order: mapOrder(filled),
-          position: mapPosition(position, persistedRequiredMargin),
+          order: mapOrder(fill.filled),
+          position: mapPosition(fill.position, fill.requiredMargin),
         });
       });
+      if (persisted.outcome === "LIFECYCLE_BLOCKED") {
+        throw new TradingEntitlementError(persisted.code);
+      }
+      return persisted;
     } catch (error: unknown) {
       const newsError = fundedNewsTriggerError(error);
       if (newsError) throw newsError;

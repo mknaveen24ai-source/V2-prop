@@ -1,4 +1,4 @@
-import { setDatabaseRiskClock } from "@propfirm/database/test-utils";
+import { plantFundedAccount, setDatabaseRiskClock } from "@propfirm/database/test-utils";
 import { randomUUID } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { loadDatabaseToolingConfig } from "@propfirm/config/database-tooling";
@@ -64,7 +64,7 @@ describe("position close provenance against PostgreSQL", () => {
 
   async function seedPosition(
     overrides: Partial<{
-      purpose: "CHALLENGE" | "COMPETITION";
+      purpose: "CHALLENGE" | "COMPETITION" | "FUNDED";
       status: "ACTIVE" | "BREACH_PROCESSING";
     }> = {},
   ): Promise<PositionCloseInput> {
@@ -441,5 +441,213 @@ describe("position close provenance against PostgreSQL", () => {
       [historicalInput.executionId],
     );
     expect(historicalAfter.rows).toEqual(historicalBefore.rows);
+  });
+
+  // PV-ROLLING-MODEL-002 Phase 3 (U3): lifecycle hooks of position close.
+  const HOUR = 3_600_000;
+  const LIFECYCLE_TABLES = [
+    "account_lifecycles",
+    "account_lifecycle_accounts",
+    "account_lifecycle_holds",
+    "account_activity_events",
+    "account_liquidation_intents",
+  ] as const;
+
+  async function lifecycleTableCounts() {
+    const counts: Record<string, string> = {};
+    for (const table of LIFECYCLE_TABLES) {
+      const result = await testDatabase.client.query<{ count: string }>(
+        `SELECT COUNT(*)::text AS count FROM ${table}`,
+        [],
+      );
+      counts[table] = result.rows[0]?.count ?? "?";
+    }
+    return counts;
+  }
+
+  /** A funded account (instance 1) holding one OPEN position, optionally in BREACH_PROCESSING. */
+  async function seedFunded(status: "ACTIVE" | "BREACH_PROCESSING" = "ACTIVE") {
+    const input = await seedPosition({ purpose: "FUNDED", status });
+    const fundedId = await plantFundedAccount(
+      testDatabase.client,
+      { userId, size: "100000.00000000" },
+      OPENED_AT,
+    );
+    await testDatabase.client.query(
+      `INSERT INTO funded_account_instances
+         (id,funded_account_id,trading_account_id,instance_number,status,started_at)
+       VALUES ($1,$2,$3,1,'ACTIVE',$4)`,
+      [randomUUID(), fundedId, input.accountId, OPENED_AT],
+    );
+    return { input, fundedId };
+  }
+
+  /** Maps the funded account to an OPEN FUNDED lifecycle activated `hoursBeforeNow` ago. */
+  async function openLifecycle(
+    fundedId: string,
+    tradingAccountId: string,
+    hoursBeforeNow: number,
+  ): Promise<string> {
+    const lifecycleId = randomUUID();
+    const activatedAt = new Date(EXECUTED_AT.getTime() - hoursBeforeNow * HOUR);
+    await testDatabase.client.query(
+      `INSERT INTO account_lifecycles (id, scope, funded_account_id, state, version)
+       VALUES ($1, 'FUNDED', $2, 'PENDING_ACTIVATION', 0)`,
+      [lifecycleId, fundedId],
+    );
+    await testDatabase.client.query(
+      `INSERT INTO account_lifecycle_accounts (trading_account_id, lifecycle_id, ordinal)
+       VALUES ($1, $2, 1)`,
+      [tradingAccountId, lifecycleId],
+    );
+    await testDatabase.client.query(
+      `UPDATE account_lifecycles
+          SET state = 'OPEN', activated_at = $2::timestamptz,
+              inactivity_deadline_at = $2::timestamptz + interval '240 hours', version = version + 1
+        WHERE id = $1`,
+      [lifecycleId, activatedAt],
+    );
+    return lifecycleId;
+  }
+
+  async function lifecycleRow(id: string) {
+    const result = await testDatabase.client.query<{
+      state: string;
+      version: string;
+      last_qualifying_activity_at: Date | null;
+      inactivity_deadline_at: Date | null;
+      terminal_reasons: string[] | null;
+      terminal_effective_at: Date | null;
+    }>(
+      `SELECT state, version::text AS version, last_qualifying_activity_at,
+              inactivity_deadline_at, terminal_reasons, terminal_effective_at
+         FROM account_lifecycles WHERE id = $1`,
+      [id],
+    );
+    return result.rows[0]!;
+  }
+
+  async function activityEvents() {
+    const result = await testDatabase.client.query<{
+      source_type: string;
+      source_id: string;
+      event_kind: string;
+      actor_class: string;
+      reason_code: string;
+      effective_at: Date;
+    }>(
+      `SELECT source_type, source_id, event_kind, actor_class, reason_code, effective_at
+         FROM account_activity_events ORDER BY effective_at, id`,
+      [],
+    );
+    return result.rows;
+  }
+
+  async function fundedOldOwnerState(fundedId: string) {
+    const result = await testDatabase.client.query<{
+      last_closed_trade_at: Date | null;
+      inactivity_deadline_at: Date | null;
+    }>("SELECT last_closed_trade_at, inactivity_deadline_at FROM funded_accounts WHERE id = $1", [
+      fundedId,
+    ]);
+    return result.rows[0]!;
+  }
+
+  const THIRTY_DAYS = new Date(EXECUTED_AT.getTime() + 30 * 24 * HOUR);
+
+  it("ENG-INERT-close settles an unmapped funded account and keeps the old 30-day update", async () => {
+    const { input, fundedId } = await seedFunded();
+    await persistence.close({ ...input, reason: "MANUAL" });
+    expect(await financialState(input)).toMatchObject({ position_status: "CLOSED" });
+    expect(await fundedOldOwnerState(fundedId)).toEqual({
+      last_closed_trade_at: EXECUTED_AT,
+      inactivity_deadline_at: THIRTY_DAYS,
+    });
+    expect(await lifecycleTableCounts()).toEqual({
+      account_lifecycles: "0",
+      account_lifecycle_accounts: "0",
+      account_lifecycle_holds: "0",
+      account_activity_events: "0",
+      account_liquidation_intents: "0",
+    });
+  });
+
+  it.each([
+    ["MANUAL", "1", "TRADER", "MANUAL"],
+    ["MANUAL", "0.4", "TRADER", "MANUAL"],
+    ["STOP_LOSS", "1", "TRADER_AUTOMATION", "STOP_LOSS"],
+    ["TAKE_PROFIT", "1", "TRADER_AUTOMATION", "TAKE_PROFIT"],
+  ] as const)(
+    "ENG-CLOSE-activity records one TRADE_CLOSED for %s closing volume %s",
+    async (reason, volume, actorClass, reasonCode) => {
+      const { input: seeded, fundedId } = await seedFunded();
+      const lifecycleId = await openLifecycle(fundedId, seeded.accountId, 48);
+      const input = {
+        ...seeded,
+        reason,
+        volume,
+        grossRealizedPnl: volume === "1" ? "50" : "20",
+      };
+      await persistence.close(input);
+      await persistence.close(input); // identical replay returns before any lifecycle work
+      expect(await activityEvents()).toEqual([
+        {
+          source_type: "TRADE_EXECUTION",
+          source_id: input.executionId,
+          event_kind: "TRADE_CLOSED",
+          actor_class: actorClass,
+          reason_code: reasonCode,
+          effective_at: EXECUTED_AT,
+        },
+      ]);
+      expect(await lifecycleRow(lifecycleId)).toMatchObject({
+        state: "OPEN",
+        version: "2",
+        last_qualifying_activity_at: EXECUTED_AT,
+        inactivity_deadline_at: new Date(EXECUTED_AT.getTime() + 240 * HOUR),
+      });
+      // The old owner still writes its own 30-day deadline on a full close, and only then.
+      const old = await fundedOldOwnerState(fundedId);
+      expect(old.inactivity_deadline_at?.getTime() === THIRTY_DAYS.getTime()).toBe(volume === "1");
+    },
+  );
+
+  it.each([
+    ["COMPETITION_END", "ACTIVE"],
+    ["BREACH_LIQUIDATION", "BREACH_PROCESSING"],
+  ] as const)(
+    "ENG-CLOSE-system %s records no activity and leaves the deadline",
+    async (reason, status) => {
+      const { input: seeded, fundedId } = await seedFunded(status);
+      const lifecycleId = await openLifecycle(fundedId, seeded.accountId, 48);
+      const before = await lifecycleRow(lifecycleId);
+      await persistence.close({ ...seeded, reason });
+      expect(await financialState(seeded)).toMatchObject({ position_status: "CLOSED" });
+      expect(await activityEvents()).toEqual([]);
+      expect(await lifecycleRow(lifecycleId)).toEqual(before);
+    },
+  );
+
+  it("ENG-CLOSE-terminal persists the settlement at the deadline, records no activity and terminalizes", async () => {
+    const { input: seeded, fundedId } = await seedFunded();
+    const lifecycleId = await openLifecycle(fundedId, seeded.accountId, 240);
+    const input = { ...seeded, reason: "MANUAL" as const, grossRealizedPnl: "50" };
+    await persistence.close(input);
+    expect(await financialState(input)).toMatchObject({
+      position_status: "CLOSED",
+      open_volume: "0.00000000",
+    });
+    expect((await executionEvidence(input.executionId))?.["close_reason"]).toBe("MANUAL");
+    const journal = await testDatabase.client.query(
+      "SELECT 1 FROM balance_mutations WHERE trading_account_id=$1 AND source_event_id=$2",
+      [input.accountId, input.executionId],
+    );
+    expect(journal.rows).toHaveLength(1);
+    expect(await activityEvents()).toEqual([]);
+    expect(await lifecycleRow(lifecycleId)).toMatchObject({
+      state: "PERMANENTLY_CLOSED",
+      terminal_reasons: ["INACTIVITY"],
+      terminal_effective_at: EXECUTED_AT,
+    });
   });
 });

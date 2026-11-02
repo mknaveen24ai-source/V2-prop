@@ -1,5 +1,6 @@
 import type { DatabaseTransaction } from "../transactions/index.js";
 import type { QueryResultRow } from "pg";
+import { lockAccountLifecycleForBilling } from "./account-lifecycle-authority.js";
 
 export interface SubscriptionAuthority extends QueryResultRow {
   id: string;
@@ -43,6 +44,10 @@ export async function lockBillingSubscription(
       discovered.instance_id,
     ]);
   await tx.query("SELECT id FROM users WHERE id=$1 FOR UPDATE", [discovered.user_id]);
+  // PV-ROLLING-MODEL-002: the lifecycle row sits between users and the subscription in the lock
+  // order. Without a mapping this is one primary-key read and takes no lock.
+  if (discovered.trading_account_id)
+    await lockAccountLifecycleForBilling(tx, discovered.trading_account_id);
   await tx.query("SELECT id FROM weekly_subscriptions WHERE id=$1 FOR UPDATE", [id]);
   const current = (await tx.query<SubscriptionAuthority>(SELECT, [id])).rows[0];
   if (

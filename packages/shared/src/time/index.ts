@@ -10,3 +10,19 @@ export class SystemClock implements Clock {
 }
 
 export { WeeklyBillingCalendar, UTC_WEEK } from "./weekly-billing.js";
+export {
+  SUBSCRIPTION_WEEK_HOURS,
+  SUBSCRIPTION_WEEK_MS,
+  TERMINAL_WINDOW_HOURS,
+  TERMINAL_WINDOW_MS,
+  subscriptionDurationMs,
+  subscriptionDurationHours,
+  addSubscriptionWeeks,
+  extendCoverage,
+  coverageState,
+  unpaidTerminalInstant,
+  isUnpaidTerminal,
+  inactivityDeadline,
+  isInactivityDue,
+} from "./rolling-subscription.js";
+export type { CoverageKind, CoverageState, CoverageExtension } from "./rolling-subscription.js";

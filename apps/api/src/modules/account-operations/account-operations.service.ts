@@ -2,6 +2,7 @@ import { randomUUID, createHash } from "node:crypto";
 import { Inject, Injectable } from "@nestjs/common";
 import {
   assertNoPendingAccountRiskHold,
+  gateLifecycleForCommand,
   withTransaction,
   type DatabaseTransaction,
   type QueryResultRow,
@@ -56,6 +57,7 @@ export interface AccountDependencyCounts extends QueryResultRow {
   readonly account_events: string;
   readonly challenge_attempts: string;
   readonly funded_instances: string;
+  readonly lifecycle_records: string;
   readonly competition_entries: string;
   readonly balance_adjustments: string;
   readonly ledger_entries: string;
@@ -236,6 +238,7 @@ const DEPENDENCIES = Object.freeze([
   { key: "account_events", label: "Account events", category: "AUDIT_HISTORY" },
   { key: "challenge_attempts", label: "Challenge attempts", category: "LIFECYCLE_HISTORY" },
   { key: "funded_instances", label: "Funded instances", category: "LIFECYCLE_HISTORY" },
+  { key: "lifecycle_records", label: "Account lifecycle records", category: "LIFECYCLE_HISTORY" },
   { key: "competition_entries", label: "Competition entries", category: "LIFECYCLE_HISTORY" },
   { key: "balance_adjustments", label: "Balance adjustments", category: "FINANCIAL_HISTORY" },
   { key: "ledger_entries", label: "Ledger entries", category: "FINANCIAL_HISTORY" },
@@ -289,6 +292,7 @@ const ACCOUNT_COUNTS = `
     (SELECT COUNT(*)::text FROM account_events WHERE trading_account_id=$1) AS account_events,
     (SELECT COUNT(*)::text FROM challenge_phase_attempts WHERE trading_account_id=$1) AS challenge_attempts,
     (SELECT COUNT(*)::text FROM funded_account_instances WHERE trading_account_id=$1) AS funded_instances,
+    (SELECT COUNT(*)::text FROM account_lifecycle_accounts WHERE trading_account_id=$1) AS lifecycle_records,
     (SELECT COUNT(*)::text FROM competition_entries WHERE trading_account_id=$1) AS competition_entries,
     (SELECT COUNT(*)::text FROM balance_adjustments WHERE trading_account_id=$1) AS balance_adjustments,
     (SELECT COUNT(*)::text FROM ledger_entries WHERE ledger_scope='TRADING_ACCOUNT'
@@ -451,7 +455,7 @@ export class AccountOperationsService {
     const fingerprint = createHash("sha256")
       .update(JSON.stringify({ accountId, action, reason }))
       .digest("hex");
-    return withTransaction(this.clients.database.pool, async (transaction) => {
+    const outcome = await withTransaction(this.clients.database.pool, async (transaction) => {
       const selected = await transaction.query<
         { status: string; lock_reason: string | null; version: string } & QueryResultRow
       >("SELECT status,lock_reason,version::text FROM trading_accounts WHERE id=$1 FOR UPDATE", [
@@ -481,6 +485,20 @@ export class AccountOperationsService {
         });
         return previous.rows[0].response_snapshot;
       }
+      // PV-ROLLING-MODEL-002: apply any due lifecycle deadline first. A refusal is returned as a
+      // sentinel (not thrown) so the terminalization this gate commits survives the refusal.
+      const gate = await gateLifecycleForCommand(
+        transaction,
+        accountId,
+        action === "LOCK" ? "ADMIN_LOCK" : "ADMIN_UNLOCK",
+      );
+      if (gate.kind === "BLOCKED")
+        return new AccountOperationsError(
+          "STATE_CONFLICT",
+          gate.reason === "ACTIVE_HOLD"
+            ? "An account lifecycle hold prevents unlock"
+            : "The account lifecycle does not permit this operation",
+        );
       if (
         action === "LOCK"
           ? account.status !== "ACTIVE"
@@ -548,6 +566,9 @@ export class AccountOperationsService {
       );
       return Object.freeze(response);
     });
+    // Thrown only after the transaction committed, so a due terminalization is never rolled back.
+    if (outcome instanceof AccountOperationsError) throw outcome;
+    return outcome;
   }
 
   async list(filters: AccountListFilters) {

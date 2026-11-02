@@ -1,5 +1,6 @@
 import { AccountRiskHoldError, assertNoPendingAccountRiskHold } from "./account-risk-holds.js";
 import { fundedNewsEntryCode } from "./funded-news-authority.js";
+import { gateLifecycleForCommand } from "./account-lifecycle-authority.js";
 import type { QueryResultRow } from "pg";
 import type { DatabaseTransaction } from "../transactions/index.js";
 
@@ -267,6 +268,10 @@ export async function assertExposureEntitlement(
   if (!account || (userId !== undefined && account.user_id !== userId))
     throw new TradingEntitlementError("TRADING_ACCOUNT_NOT_FOUND");
   if (account.status !== "ACTIVE") throw new TradingEntitlementError("ACCOUNT_NOT_ACTIVE");
+  // PV-ROLLING-MODEL-002: lifecycle deadlines and terminal state. Without a mapping this is
+  // inert (NO_LIFECYCLE). Engine callers gate and commit-then-refuse before reaching this line.
+  const lifecycleGate = await gateLifecycleForCommand(tx, accountId, "ENTRY");
+  if (lifecycleGate.kind === "BLOCKED") throw new TradingEntitlementError(lifecycleGate.code);
   // Shared durable risk hold (migration 0048), under the account lock a hold writer must wait on.
   try {
     await assertNoPendingAccountRiskHold(tx, accountId);

@@ -1,9 +1,14 @@
 import { randomUUID } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { loadDatabaseToolingConfig } from "@propfirm/config/database-tooling";
+import { processDueLifecycle } from "@propfirm/database";
 import {
   authorizeDestructiveTestDatabase,
   createIsolatedTestDatabase,
+  plantFundedAccount,
+  plantTradingAccounts,
+  plantUsers,
+  setDatabaseRiskClock,
   type IsolatedTestDatabase,
 } from "@propfirm/database/test-utils";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -358,5 +363,160 @@ describe("Admin account operations against PostgreSQL", () => {
     await expect(
       service.changeStatus(activeAccountId, "LOCK", { ...input(), reason: "no" }, context),
     ).rejects.toMatchObject({ code: "VALIDATION_FAILED" });
+  });
+
+  describe("account lifecycle gate (PV-ROLLING-MODEL-002 V16 API twin)", () => {
+    const lifecycleContext = {
+      actorId,
+      actorRole: "SUPER_ADMIN" as const,
+      sessionId,
+      requestId: "lifecycle-gate",
+      correlationId: null,
+    };
+    const BEFORE_DEADLINE = new Date("2026-11-01T00:00:00.000Z");
+    const AFTER_DEADLINE = new Date("2026-11-03T00:00:00.000Z");
+    const ACTIVATED = "2026-10-23T12:00:00.000Z"; // deadline 2026-11-02T12:00:00Z
+    const command = () => ({ reason: "Account review requested", idempotencyKey: randomUUID() });
+
+    /** A funded account mapped to an OPEN lifecycle (the clock must precede the deadline). */
+    async function mappedFundedAccount(): Promise<{ accountId: string; lifecycleId: string }> {
+      await setDatabaseRiskClock(database, BEFORE_DEADLINE);
+      const owner = randomUUID();
+      const accountId = randomUUID();
+      const lifecycleId = randomUUID();
+      await plantUsers(database.client, [{ id: owner }], now);
+      const fundedId = await plantFundedAccount(
+        database.client,
+        { userId: owner, size: "10000.00000000" },
+        now,
+      );
+      await plantTradingAccounts(
+        database.client,
+        [{ id: accountId, userId: owner, purpose: "FUNDED" }],
+        now,
+      );
+      await database.client.query(
+        `INSERT INTO funded_account_instances(id,funded_account_id,trading_account_id,instance_number,status,started_at)
+         VALUES($1,$2,$3,1,'ACTIVE',$4)`,
+        [randomUUID(), fundedId, accountId, now],
+      );
+      await database.client.query(
+        "INSERT INTO account_lifecycles(id,scope,funded_account_id,state,version) VALUES($1,'FUNDED',$2,'PENDING_ACTIVATION',0)",
+        [lifecycleId, fundedId],
+      );
+      await database.client.query(
+        "INSERT INTO account_lifecycle_accounts(trading_account_id,lifecycle_id,ordinal) VALUES($1,$2,1)",
+        [accountId, lifecycleId],
+      );
+      await database.client.query(
+        `UPDATE account_lifecycles SET state='OPEN', activated_at=$2::timestamptz,
+           inactivity_deadline_at=$2::timestamptz + interval '240 hours', version=version+1
+          WHERE id=$1`,
+        [lifecycleId, ACTIVATED],
+      );
+      return { accountId, lifecycleId };
+    }
+    const lifecycleState = async (lifecycleId: string) =>
+      (
+        await database.client.query<{ state: string; version: string }>(
+          "SELECT state,version::text FROM account_lifecycles WHERE id=$1",
+          [lifecycleId],
+        )
+      ).rows[0];
+    const accountStatus = async (accountId: string) =>
+      (
+        await database.client.query<{ status: string }>(
+          "SELECT status FROM trading_accounts WHERE id=$1",
+          [accountId],
+        )
+      ).rows[0]?.status;
+
+    it("leaves LOCK and UNLOCK on a clear lifecycle unchanged, writes no lifecycle row, and replays an earlier unlock without the gate", async () => {
+      const { accountId, lifecycleId } = await mappedFundedAccount();
+      const before = await lifecycleState(lifecycleId);
+      const lockCommand = command();
+      const unlockCommand = command();
+      await expect(
+        service.changeStatus(accountId, "LOCK", lockCommand, lifecycleContext, now),
+      ).resolves.toMatchObject({ status: "LOCKED" });
+      const unlocked = await service.changeStatus(
+        accountId,
+        "UNLOCK",
+        unlockCommand,
+        lifecycleContext,
+        now,
+      );
+      expect(unlocked).toMatchObject({ status: "ACTIVE" });
+      expect(await lifecycleState(lifecycleId)).toEqual(before);
+
+      // The deadline passes. A replay returns the recorded response and does not even run the gate.
+      await setDatabaseRiskClock(database, AFTER_DEADLINE);
+      await expect(
+        service.changeStatus(accountId, "UNLOCK", unlockCommand, lifecycleContext, now),
+      ).resolves.toEqual(unlocked);
+      expect(await lifecycleState(lifecycleId)).toEqual(before);
+    });
+
+    it("refuses ADMIN_UNLOCK on a due-but-open lifecycle and commits the terminalization first", async () => {
+      const { accountId, lifecycleId } = await mappedFundedAccount();
+      await service.changeStatus(accountId, "LOCK", command(), lifecycleContext, now);
+      await setDatabaseRiskClock(database, AFTER_DEADLINE);
+      await expect(
+        service.changeStatus(accountId, "UNLOCK", command(), lifecycleContext, now),
+      ).rejects.toMatchObject({ code: "STATE_CONFLICT" });
+      // A fresh read (a different connection from the refused command) sees the committed terminal.
+      expect((await lifecycleState(lifecycleId))?.state).toBe("PERMANENTLY_CLOSED");
+      expect(await accountStatus(accountId)).toBe("LOCKED");
+    });
+
+    it("refuses ADMIN_UNLOCK on a terminal lifecycle and repeats the same refusal on replay", async () => {
+      const { accountId, lifecycleId } = await mappedFundedAccount();
+      await service.changeStatus(accountId, "LOCK", command(), lifecycleContext, now);
+      await setDatabaseRiskClock(database, AFTER_DEADLINE);
+      await expect(processDueLifecycle(database.client.pool, lifecycleId)).resolves.toMatchObject({
+        result: "TERMINALIZED",
+      });
+      const terminal = await lifecycleState(lifecycleId);
+      const unlockCommand = command();
+      const refusal = {
+        code: "STATE_CONFLICT",
+        message: "The account lifecycle does not permit this operation",
+      };
+      await expect(
+        service.changeStatus(accountId, "UNLOCK", unlockCommand, lifecycleContext, now),
+      ).rejects.toMatchObject(refusal);
+      await expect(
+        service.changeStatus(accountId, "UNLOCK", unlockCommand, lifecycleContext, now),
+      ).rejects.toMatchObject(refusal);
+      expect(await lifecycleState(lifecycleId)).toEqual(terminal);
+      expect(await accountStatus(accountId)).toBe("LOCKED");
+      expect(
+        (
+          await database.client.query(
+            "SELECT 1 FROM idempotency_records WHERE scope='ADMIN_ACCOUNT_STATUS' AND idempotency_key LIKE $1",
+            [`%:${unlockCommand.idempotencyKey}`],
+          )
+        ).rowCount,
+      ).toBe(0);
+    });
+
+    it("refuses ADMIN_LOCK once the lifecycle is terminal and counts the mapped account as lifecycle history", async () => {
+      const { accountId, lifecycleId } = await mappedFundedAccount();
+      await setDatabaseRiskClock(database, AFTER_DEADLINE);
+      await expect(
+        service.changeStatus(accountId, "LOCK", command(), lifecycleContext, now),
+      ).rejects.toMatchObject({ code: "STATE_CONFLICT" });
+      expect((await lifecycleState(lifecycleId))?.state).toBe("PERMANENTLY_CLOSED");
+      expect(await accountStatus(accountId)).toBe("ACTIVE");
+      const preview = await service.deletionPreview(
+        accountId,
+        lifecycleContext,
+        "Confirm lifecycle dependencies",
+      );
+      expect(preview.hardDeleteAllowed).toBe(false);
+      expect(preview.blockingDependencies).toContainEqual(
+        expect.objectContaining({ key: "lifecycle_records", count: "1" }),
+      );
+    });
   });
 });

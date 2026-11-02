@@ -3,7 +3,10 @@ import {
   assertAccountDayWrite,
   assertExposureEntitlement,
   fundedNewsTriggerError,
+  gateLifecycleForCommand,
+  recordQualifyingAccountActivity,
   TradingEntitlementError,
+  withLifecycleSavepoint,
   beginAccountTerminalReduction,
   withOrderTransaction as withTransaction,
   type DatabaseClient,
@@ -47,6 +50,16 @@ interface OrderRow extends QueryResultRow {
 const ORDER_COLUMNS = `id, trading_account_id, client_command_id, order_type, side, symbol,
   requested_volume, requested_price, stop_loss, take_profit, status, created_at, activated_at,
   triggered_at, filled_at, cancelled_at, rejected_at, rejection_code, version`;
+
+/** Returned from a transaction (so terminalization or expiry commits); the caller then refuses. */
+interface LifecycleBlocked {
+  readonly outcome: "LIFECYCLE_BLOCKED";
+  readonly code: "ACCOUNT_NOT_ACTIVE" | "BILLING_NOT_ENTITLED";
+}
+
+function lifecycleBlocked(code: LifecycleBlocked["code"]): LifecycleBlocked {
+  return Object.freeze({ outcome: "LIFECYCLE_BLOCKED" as const, code });
+}
 
 export class GlobalOrderHaltError extends Error {
   override readonly name = "GlobalOrderHaltError";
@@ -124,7 +137,7 @@ export class PostgresOrderPersistence
 
   async createOrReplay(input: PersistOrderInput): Promise<PersistOrderResult> {
     try {
-      return await withTransaction(this.database.pool, async (transaction) => {
+      const persisted = await withTransaction(this.database.pool, async (transaction) => {
         const previous = await selectByCommand(
           transaction,
           input.command.accountId,
@@ -156,6 +169,9 @@ export class PostgresOrderPersistence
         if (halt.rows[0] === undefined || halt.rows[0].halted) {
           throw new GlobalOrderHaltError("New orders are globally halted");
         }
+        // Lifecycle gate: commit any due terminalization or expiry, then refuse after commit.
+        const gate = await gateLifecycleForCommand(transaction, input.command.accountId, "ENTRY");
+        if (gate.kind === "BLOCKED") return lifecycleBlocked(gate.code);
         await assertExposureEntitlement(transaction, input.command.accountId, input.command.symbol);
         await assertAccountDayWrite(transaction, input.command.accountId);
         try {
@@ -163,29 +179,64 @@ export class PostgresOrderPersistence
         } catch {
           throw new TradingEntitlementError("FEED_UNAVAILABLE");
         }
-        const inserted = await transaction.query<OrderRow>(
-          `INSERT INTO orders
+        const insertOrder = async (): Promise<
+          { done: true; value: OrderRow | undefined } | { done: false }
+        > => {
+          const inserted = await transaction.query<OrderRow>(
+            `INSERT INTO orders
              (id, trading_account_id, client_command_id, order_type, side, symbol,
               requested_volume, requested_price, stop_loss, take_profit, status, created_at, version)
            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, 0)
            ON CONFLICT (trading_account_id, client_command_id) DO NOTHING
            RETURNING ${ORDER_COLUMNS}`,
-          [
-            input.id,
+            [
+              input.id,
+              input.command.accountId,
+              input.command.clientCommandId,
+              input.command.orderType,
+              input.command.side,
+              input.command.symbol,
+              input.command.requestedVolume,
+              input.command.requestedPrice,
+              input.command.stopLoss,
+              input.command.takeProfit,
+              input.status,
+              input.createdAt,
+            ],
+          );
+          const row = inserted.rows[0];
+          if (row === undefined) return { done: true, value: undefined };
+          if (gate.kind !== "CLEAR") return { done: true, value: row };
+          const activity = await recordQualifyingAccountActivity(
+            transaction,
+            gate.lifecycle,
+            {
+              tradingAccountId: input.command.accountId,
+              source: {
+                type: "ORDER",
+                orderId: row.id,
+                orderType: row.order_type,
+                status: row.status,
+              },
+              sourceVersion: BigInt(row.version),
+            },
+            { coverage: gate.coverage },
+          );
+          return activity.kind === "BLOCKED" ? { done: false } : { done: true, value: row };
+        };
+        let created: OrderRow | undefined;
+        if (gate.kind === "CLEAR") {
+          const guarded = await withLifecycleSavepoint(
+            transaction,
             input.command.accountId,
-            input.command.clientCommandId,
-            input.command.orderType,
-            input.command.side,
-            input.command.symbol,
-            input.command.requestedVolume,
-            input.command.requestedPrice,
-            input.command.stopLoss,
-            input.command.takeProfit,
-            input.status,
-            input.createdAt,
-          ],
-        );
-        const created = inserted.rows[0];
+            insertOrder,
+          );
+          if (guarded.kind === "BLOCKED") return lifecycleBlocked(guarded.gate.code);
+          created = guarded.value;
+        } else {
+          const direct = await insertOrder();
+          created = direct.done ? direct.value : undefined;
+        }
         if (created !== undefined) {
           return Object.freeze({ outcome: "CREATED", order: mapOrder(created) });
         }
@@ -200,6 +251,9 @@ export class PostgresOrderPersistence
         }
         return Object.freeze({ outcome: "REPLAY", order: replay });
       });
+      if (persisted.outcome === "LIFECYCLE_BLOCKED")
+        throw new TradingEntitlementError(persisted.code);
+      return persisted;
     } catch (error: unknown) {
       const newsError = fundedNewsTriggerError(error);
       if (newsError) throw newsError;
@@ -377,7 +431,7 @@ export class PostgresOrderPersistence
       throw new OrderPersistenceFailure("triggeredAt must be a valid Date");
     }
     try {
-      return await withTransaction(this.database.pool, async (transaction) => {
+      const settled = await withTransaction(this.database.pool, async (transaction) => {
         const authority = await transaction.query<
           { status: string; version: string } & QueryResultRow
         >(
@@ -422,6 +476,8 @@ export class PostgresOrderPersistence
           return Object.freeze({ outcome: "VERSION_MISMATCH" as const, order: mapOrder(row) });
         }
 
+        const gate = await gateLifecycleForCommand(transaction, input.accountId, "ENTRY");
+        if (gate.kind === "BLOCKED") return lifecycleBlocked(gate.code);
         await assertExposureEntitlement(transaction, input.accountId, row.symbol);
         try {
           input.validateQuote?.();
@@ -441,6 +497,8 @@ export class PostgresOrderPersistence
         }
         return Object.freeze({ outcome: "TRIGGERED" as const, order: mapOrder(triggered) });
       });
+      if (settled.outcome === "LIFECYCLE_BLOCKED") throw new TradingEntitlementError(settled.code);
+      return settled;
     } catch (error: unknown) {
       const newsError = fundedNewsTriggerError(error);
       if (newsError) throw newsError;

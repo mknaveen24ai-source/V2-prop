@@ -1360,4 +1360,347 @@ describe("Day 31 order persistence against PostgreSQL", () => {
     );
     expect(await terminalizationEvents()).toEqual([]);
   });
+
+  // PV-ROLLING-MODEL-002 Phase 3 (U3): lifecycle hooks of order placement and trigger.
+  const HOUR = 3_600_000;
+  const LIFECYCLE_TABLES = [
+    "account_lifecycles",
+    "account_lifecycle_accounts",
+    "account_lifecycle_holds",
+    "account_activity_events",
+    "account_liquidation_intents",
+  ] as const;
+
+  async function lifecycleTableCounts() {
+    const counts: Record<string, string> = {};
+    for (const table of LIFECYCLE_TABLES) {
+      const result = await testDatabase.client.query<{ count: string }>(
+        `SELECT COUNT(*)::text AS count FROM ${table}`,
+        [],
+      );
+      counts[table] = result.rows[0]?.count ?? "?";
+    }
+    return counts;
+  }
+
+  /** Maps the account to an OPEN evaluation lifecycle activated `hoursBeforeNow` hours ago. */
+  async function openLifecycle(forAccount: string, hoursBeforeNow: number): Promise<string> {
+    const lifecycleId = randomUUID();
+    const activatedAt = new Date(NOW.getTime() - hoursBeforeNow * HOUR);
+    const journey = await testDatabase.client.query<{ challenge_id: string }>(
+      `SELECT p.challenge_id FROM challenge_phases p
+         JOIN challenge_phase_attempts a ON a.challenge_phase_id = p.id
+        WHERE a.trading_account_id = $1`,
+      [forAccount],
+    );
+    await testDatabase.client.query(
+      `INSERT INTO account_lifecycles (id, scope, challenge_id, state, version)
+       VALUES ($1, 'EVALUATION', $2, 'PENDING_ACTIVATION', 0)`,
+      [lifecycleId, journey.rows[0]?.challenge_id],
+    );
+    await testDatabase.client.query(
+      `INSERT INTO account_lifecycle_accounts (trading_account_id, lifecycle_id, ordinal)
+       VALUES ($1, $2, 1)`,
+      [forAccount, lifecycleId],
+    );
+    await testDatabase.client.query(
+      `UPDATE account_lifecycles
+          SET state = 'OPEN', activated_at = $2::timestamptz,
+              inactivity_deadline_at = $2::timestamptz + interval '240 hours', version = version + 1
+        WHERE id = $1`,
+      [lifecycleId, activatedAt],
+    );
+    return lifecycleId;
+  }
+
+  async function lifecycleRow(id: string) {
+    const result = await testDatabase.client.query<{
+      state: string;
+      version: string;
+      last_qualifying_activity_at: Date | null;
+      inactivity_deadline_at: Date | null;
+      terminal_reasons: string[] | null;
+      terminal_effective_at: Date | null;
+    }>(
+      `SELECT state, version::text AS version, last_qualifying_activity_at,
+              inactivity_deadline_at, terminal_reasons, terminal_effective_at
+         FROM account_lifecycles WHERE id = $1`,
+      [id],
+    );
+    return result.rows[0]!;
+  }
+
+  async function activityEvents() {
+    const result = await testDatabase.client.query<{
+      event_kind: string;
+      actor_class: string;
+      reason_code: string;
+      effective_at: Date;
+    }>(
+      `SELECT event_kind, actor_class, reason_code, effective_at
+         FROM account_activity_events ORDER BY effective_at, id`,
+      [],
+    );
+    return result.rows;
+  }
+
+  async function orderCount(): Promise<string> {
+    const result = await testDatabase.client.query<{ count: string }>(
+      "SELECT COUNT(*)::text AS count FROM orders",
+      [],
+    );
+    return result.rows[0]!.count;
+  }
+
+  function placement(
+    overrides: Partial<PlaceOrderCommand> = {},
+    status: "ACCEPTED" | "PENDING" = "ACCEPTED",
+    createdAt: Date = NOW,
+  ) {
+    const orderType = overrides.orderType ?? "MARKET";
+    return {
+      id: randomUUID(),
+      command: {
+        accountId,
+        clientCommandId: randomUUID(),
+        orderType,
+        side: "BUY" as const,
+        symbol: "NAS100",
+        requestedVolume: "1",
+        requestedPrice: orderType === "MARKET" ? null : "20500",
+        stopLoss: null,
+        takeProfit: null,
+        ...overrides,
+      },
+      expectedAccountVersion: 0n,
+      status,
+      createdAt,
+    };
+  }
+
+  it("ENG-INERT-order leaves every lifecycle table empty and keeps placement and replay unchanged", async () => {
+    const persistence = new PostgresOrderPersistence(testDatabase.client);
+    const input = placement({ clientCommandId: "inert-order" });
+    const created = await persistence.createOrReplay(input);
+    expect(created).toMatchObject({
+      outcome: "CREATED",
+      order: { id: input.id, status: "ACCEPTED", version: 0n, orderType: "MARKET" },
+    });
+    await expect(persistence.createOrReplay({ ...input, id: randomUUID() })).resolves.toMatchObject(
+      { outcome: "REPLAY", order: { id: input.id } },
+    );
+    const limit = await persistence.createOrReplay(
+      placement({ clientCommandId: "inert-limit", orderType: "LIMIT" }, "PENDING"),
+    );
+    await expect(
+      persistence.triggerPending({
+        accountId,
+        orderId: limit.order.id,
+        expectedVersion: 0n,
+        expectedAccountVersion: 0n,
+        triggeredAt: NOW,
+      }),
+    ).resolves.toMatchObject({ outcome: "TRIGGERED", order: { version: 1n } });
+    expect(await orderCount()).toBe("2");
+    expect(await lifecycleTableCounts()).toEqual({
+      account_lifecycles: "0",
+      account_lifecycle_accounts: "0",
+      account_lifecycle_holds: "0",
+      account_activity_events: "0",
+      account_liquidation_intents: "0",
+    });
+    const outbox = await testDatabase.client.query<{ count: string }>(
+      "SELECT COUNT(*)::text AS count FROM outbox_messages WHERE event_type = 'AccountQualifyingActivityRecorded'",
+      [],
+    );
+    expect(outbox.rows[0]?.count).toBe("0");
+  });
+
+  it("ENG-ORDER-activity records accepted market and LIMIT placement in the order transaction", async () => {
+    const lifecycleId = await openLifecycle(accountId, 48);
+    const persistence = new PostgresOrderPersistence(testDatabase.client);
+    const first = await persistence.createOrReplay(placement({ clientCommandId: "act-market" }));
+    expect(first.outcome).toBe("CREATED");
+    expect(await activityEvents()).toEqual([
+      {
+        event_kind: "ORDER_ACCEPTED",
+        actor_class: "TRADER",
+        reason_code: "MARKET",
+        effective_at: NOW,
+      },
+    ]);
+    let row = await lifecycleRow(lifecycleId);
+    expect(row).toMatchObject({
+      state: "OPEN",
+      version: "2",
+      last_qualifying_activity_at: NOW,
+      inactivity_deadline_at: new Date(NOW.getTime() + 240 * HOUR),
+    });
+
+    const later = new Date(NOW.getTime() + HOUR);
+    await setDatabaseRiskClock(testDatabase, later);
+    const second = await persistence.createOrReplay(
+      placement({ clientCommandId: "act-limit", orderType: "LIMIT" }, "PENDING", later),
+    );
+    expect(second.outcome).toBe("CREATED");
+    expect(
+      (await activityEvents()).map((event) => [event.reason_code, event.effective_at]),
+    ).toEqual([
+      ["MARKET", NOW],
+      ["LIMIT", later],
+    ]);
+    row = await lifecycleRow(lifecycleId);
+    expect(row).toMatchObject({
+      version: "3",
+      last_qualifying_activity_at: later,
+      inactivity_deadline_at: new Date(later.getTime() + 240 * HOUR),
+    });
+    const outbox = await testDatabase.client.query<{ count: string }>(
+      "SELECT COUNT(*)::text AS count FROM outbox_messages WHERE event_type = 'AccountQualifyingActivityRecorded'",
+      [],
+    );
+    expect(outbox.rows[0]?.count).toBe("2");
+  });
+
+  it("ENG-ORDER-replay adds no activity and a trigger is not activity", async () => {
+    const lifecycleId = await openLifecycle(accountId, 48);
+    const persistence = new PostgresOrderPersistence(testDatabase.client);
+    const input = placement({ clientCommandId: "act-replay", orderType: "STOP" }, "PENDING");
+    const created = await persistence.createOrReplay(input);
+    expect(created.outcome).toBe("CREATED");
+    const before = await lifecycleRow(lifecycleId);
+    await expect(persistence.createOrReplay({ ...input, id: randomUUID() })).resolves.toMatchObject(
+      { outcome: "REPLAY" },
+    );
+    await setDatabaseRiskClock(testDatabase, new Date(NOW.getTime() + HOUR));
+    await expect(
+      persistence.triggerPending({
+        accountId,
+        orderId: created.order.id,
+        expectedVersion: 0n,
+        expectedAccountVersion: 0n,
+        triggeredAt: new Date(NOW.getTime() + HOUR),
+      }),
+    ).resolves.toMatchObject({ outcome: "TRIGGERED" });
+    expect(await activityEvents()).toHaveLength(1);
+    expect(await lifecycleRow(lifecycleId)).toEqual(before);
+  });
+
+  it("ENG-ORDER-rollback removes the order, event and deadline move together", async () => {
+    const lifecycleId = await openLifecycle(accountId, 48);
+    const before = await lifecycleRow(lifecycleId);
+    await testDatabase.client.query(
+      `CREATE FUNCTION public.eng_order_forced_failure() RETURNS trigger LANGUAGE plpgsql AS $$
+       BEGIN RAISE EXCEPTION 'ENG_ORDER_FORCED_FAILURE'; END $$`,
+      [],
+    );
+    await testDatabase.client.query(
+      `CREATE TRIGGER eng_order_forced_failure AFTER UPDATE ON account_lifecycles
+         FOR EACH ROW WHEN (NEW.last_qualifying_activity_at IS DISTINCT FROM OLD.last_qualifying_activity_at)
+         EXECUTE FUNCTION public.eng_order_forced_failure()`,
+      [],
+    );
+    try {
+      await expect(
+        new PostgresOrderPersistence(testDatabase.client).createOrReplay(
+          placement({ clientCommandId: "act-rollback" }),
+        ),
+      ).rejects.toMatchObject({ name: "OrderPersistenceFailure" });
+    } finally {
+      await testDatabase.client.query(
+        "DROP TRIGGER eng_order_forced_failure ON account_lifecycles",
+        [],
+      );
+      await testDatabase.client.query("DROP FUNCTION public.eng_order_forced_failure()", []);
+    }
+    expect(await orderCount()).toBe("0");
+    expect(await activityEvents()).toEqual([]);
+    expect(await lifecycleRow(lifecycleId)).toEqual(before);
+  });
+
+  it("ENG-ORDER-deadline refuses placement at the inactivity deadline and commits the terminalization", async () => {
+    const lifecycleId = await openLifecycle(accountId, 240);
+    const persistence = new PostgresOrderPersistence(testDatabase.client);
+    await expect(
+      persistence.createOrReplay(placement({ clientCommandId: "deadline-order" })),
+    ).rejects.toMatchObject({ name: "TradingEntitlementError", code: "ACCOUNT_NOT_ACTIVE" });
+    expect(await orderCount()).toBe("0");
+    expect(await activityEvents()).toEqual([]);
+    const fresh = await lifecycleRow(lifecycleId);
+    expect(fresh).toMatchObject({
+      state: "PERMANENTLY_CLOSED",
+      terminal_reasons: ["INACTIVITY"],
+      terminal_effective_at: NOW,
+    });
+    // The account status is not projected (OI-1) and a later command is refused the same way.
+    const status = await testDatabase.client.query<{ status: string }>(
+      "SELECT status FROM trading_accounts WHERE id = $1",
+      [accountId],
+    );
+    expect(status.rows[0]?.status).toBe("ACTIVE");
+    await expect(
+      persistence.createOrReplay(placement({ clientCommandId: "deadline-order-2" })),
+    ).rejects.toMatchObject({ code: "ACCOUNT_NOT_ACTIVE" });
+    expect(await orderCount()).toBe("0");
+  });
+
+  it("ENG-ORDER-expired refuses placement after committing one expiry hold and intent", async () => {
+    const lifecycleId = await openLifecycle(accountId, 24);
+    // The fixture is paid through Monday 2026-09-14T00:00Z. At 2026-09-15T12:00Z coverage expired
+    // 36 hours ago, inactivity is due on 2026-09-16 and unpaid termination on 2026-09-24.
+    await setDatabaseRiskClock(testDatabase, new Date("2026-09-15T12:00:00.000Z"));
+    const persistence = new PostgresOrderPersistence(testDatabase.client);
+    await expect(
+      persistence.createOrReplay(placement({ clientCommandId: "expired-order" })),
+    ).rejects.toMatchObject({ name: "TradingEntitlementError", code: "BILLING_NOT_ENTITLED" });
+    expect(await orderCount()).toBe("0");
+    expect(await lifecycleRow(lifecycleId)).toMatchObject({ state: "OPEN" });
+    const counts = await lifecycleTableCounts();
+    expect(counts["account_lifecycle_holds"]).toBe("1");
+    expect(counts["account_liquidation_intents"]).toBe("1");
+    expect(counts["account_activity_events"]).toBe("0");
+    const hold = await testDatabase.client.query<{ reason: string; status: string }>(
+      "SELECT reason, status FROM account_lifecycle_holds",
+      [],
+    );
+    expect(hold.rows).toEqual([{ reason: "SUBSCRIPTION_EXPIRY", status: "ACTIVE" }]);
+    // Refusal is repeatable and materializes nothing twice.
+    await expect(
+      persistence.createOrReplay(placement({ clientCommandId: "expired-order-2" })),
+    ).rejects.toMatchObject({ code: "BILLING_NOT_ENTITLED" });
+    expect(await lifecycleTableCounts()).toEqual(counts);
+  });
+
+  it("ENG-ORDER-trigger-deadline refuses a trigger at the deadline and leaves the order pending", async () => {
+    // Activated exactly 240 hours ago: the deadline is now. The pending order pre-dates the gate.
+    const lifecycleId = await openLifecycle(accountId, 240);
+    const orderId = randomUUID();
+    await testDatabase.client.query(
+      `INSERT INTO orders
+         (id, trading_account_id, client_command_id, order_type, side, symbol, requested_volume,
+          requested_price, status, created_at, version)
+       VALUES ($1, $2, 'trigger-deadline', 'LIMIT', 'BUY', 'NAS100', '1', '20500', 'PENDING', $3, 0)`,
+      [orderId, accountId, new Date(NOW.getTime() - 100 * HOUR)],
+    );
+    const deadline = NOW;
+    await expect(
+      new PostgresOrderPersistence(testDatabase.client).triggerPending({
+        accountId,
+        orderId,
+        expectedVersion: 0n,
+        expectedAccountVersion: 0n,
+        triggeredAt: deadline,
+      }),
+    ).rejects.toMatchObject({ name: "TradingEntitlementError", code: "ACCOUNT_NOT_ACTIVE" });
+    const stored = await testDatabase.client.query<{ status: string; version: string }>(
+      "SELECT status, version FROM orders WHERE id = $1",
+      [orderId],
+    );
+    expect(stored.rows[0]).toEqual({ status: "PENDING", version: "0" });
+    expect(await lifecycleRow(lifecycleId)).toMatchObject({
+      state: "PERMANENTLY_CLOSED",
+      terminal_reasons: ["INACTIVITY"],
+      terminal_effective_at: deadline,
+    });
+  });
 });

@@ -4,7 +4,7 @@ import "../../apps/api/node_modules/reflect-metadata/Reflect.js";
 import { randomUUID } from "node:crypto";
 import { createServer, type Server } from "node:http";
 import { fileURLToPath } from "node:url";
-import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 // This repository-level harness composes built applications through HTTP.
 // No application imports another application's source or reimplements qualification.
 import { loadDatabaseToolingConfig } from "../../packages/config/dist/database-tooling.js";
@@ -52,6 +52,12 @@ vi.mock("../../packages/config/dist/server.js", () => ({
 const createdAt = new Date("2026-10-06T08:00:00Z");
 const executedAt = new Date("2026-10-07T12:00:00Z");
 const now = new Date("2026-10-20T12:00:00Z");
+// D-04/D-61 (FI-02): completion reads durable floors of the CURRENT UTC day and defers (typed
+// CHALLENGE_COMPLETION_EVIDENCE_INCOMPLETE) when the latest daily row is another day. The
+// factory account clock is advanced to executedAt's day, so the API-side evaluation instant is
+// pinned to that same UTC day (after the settled close, inside the 30-day deadline).
+const defaultEvaluatedAt = new Date("2026-10-07T18:00:00Z");
+let evaluatedAt = defaultEvaluatedAt;
 const migrationsFolder = fileURLToPath(
   new URL("../../packages/database/src/migrations", import.meta.url),
 );
@@ -83,7 +89,7 @@ describe("P0-004B settlement, authenticated command, lifecycle, and migration ag
     });
     completion = new RequestChallengeCompletionReviewUseCase(
       new DrizzleChallengeLifecyclePersistence(database.client),
-      { now: () => now },
+      { now: () => evaluatedAt },
     );
     const controller = new InternalChallengeCompletionController(completion);
     server = createServer((request, response) => {
@@ -120,6 +126,9 @@ describe("P0-004B settlement, authenticated command, lifecycle, and migration ag
     );
     worker = new ChallengeCompletionWorker(database.client, client);
   }, 30_000);
+  afterEach(() => {
+    evaluatedAt = defaultEvaluatedAt;
+  });
   afterAll(async () => {
     if (server !== undefined)
       await new Promise<void>((resolve, reject) =>
@@ -721,6 +730,7 @@ describe("P0-004B settlement, authenticated command, lifecycle, and migration ag
       const settlement = await settle(account, pnl!, new Date(at!));
       await settlement.persistence.close(settlement.input);
     }
+    evaluatedAt = new Date("2026-10-09T18:00:00Z");
     await worker.runOnce(now);
     expect(await state(account)).toEqual(active);
     const readings = new DrizzleChallengeReadPersistence(database.client);
@@ -739,6 +749,7 @@ describe("P0-004B settlement, authenticated command, lifecycle, and migration ag
       const settlement = await settle(account, pnl!, new Date(at!));
       await settlement.persistence.close(settlement.input);
     }
+    evaluatedAt = new Date("2026-10-11T18:00:00Z");
     await Promise.all([
       new ChallengeCompletionWorker(database.client, client).runOnce(now),
       new ChallengeCompletionWorker(database.client, client).runOnce(now),
@@ -888,7 +899,7 @@ describe("P0-004B settlement, authenticated command, lifecycle, and migration ag
     expect(await state(account)).toEqual(active);
   });
 
-  it("publishes five weekly products with unlimited v3 purchased rules at 35%", async () => {
+  it("publishes five weekly products with unlimited v4 purchased rules at 35%", async () => {
     const rows = await database.client.query<{ id: string }>(
       `SELECT id FROM challenge_products WHERE status='ACTIVE' AND model_id=(SELECT id FROM challenge_models WHERE model_code='PROP_VENTURAS_ONE_STEP') ORDER BY account_size`,
       [],
@@ -898,14 +909,15 @@ describe("P0-004B settlement, authenticated command, lifecycle, and migration ag
       expect(
         await new DrizzleActiveChallengeRuleResolver(database.client).current(product.id),
       ).toMatchObject({
-        ruleSnapshotVersion: 3,
-        ruleSnapshot: { consistencyPercent: "35.00000000", ruleVersion: 3, durationDays: null },
+        // P2-R1/D-62: the unshipped migration 0059 publishes rule version 4 (replaced in Phase 6).
+        ruleSnapshotVersion: 4,
+        ruleSnapshot: { consistencyPercent: "35.00000000", ruleVersion: 4, durationDays: null },
       });
       expect(
         await new DrizzleCommerceReadPersistence(database.client).getProduct(product.id),
       ).toMatchObject({
-        productVersion: 3,
-        modelRuleVersionId: (await ruleFor(database.client, "ONE_STEP", 3)).id,
+        productVersion: 4,
+        modelRuleVersionId: (await ruleFor(database.client, "ONE_STEP", 4)).id,
       });
     }
   });

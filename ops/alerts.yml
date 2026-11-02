@@ -124,6 +124,20 @@ groups:
           summary: "The trading Engine is not ready"
           description: "The Engine is not the authoritative command service with recovery complete: traders cannot place orders and risk is not enforced live."
 
+      - alert: BreachDisableLatencyHigh
+        # FI-03, D-64: p95 of "accepted tick -> durable breach claim committed, account refuses orders"
+        # over 5 minutes above 2 s (apps/engine/src/engine-metrics.ts). No `for:`: breaches are rare, so
+        # one slow breach must alert on its own. The Engine pre-zeroes every series, so increase() sees the
+        # first breach (0 -> 1); with no breach in the window every bucket increase is 0, the quantile is
+        # NaN and the comparison drops it, so silence stays quiet. Only the `disabled` stage is watched.
+        expr: |
+          histogram_quantile(0.95, sum by (le) (increase(prop_venturas_engine_breach_latency_seconds_bucket{stage="disabled"}[5m]))) > 2
+        labels:
+          severity: critical
+        annotations:
+          summary: "Breach tick-to-disabled p95 is {{ $value | humanizeDuration }}"
+          description: "In the last 5 minutes the 95th percentile of the time from an accepted tick to the account refusing new orders (the durable breach claim committed) was above 2 s. A breached account kept accepting orders for that long. Check Engine event-loop lag, the database pool and slow breach claim transactions."
+
       - alert: WorkerHeartbeatStale
         expr: |
           max(prop_venturas_worker_heartbeat_age_seconds{name="WORKER_PROCESS"}) > 120

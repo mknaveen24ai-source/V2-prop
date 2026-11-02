@@ -73,7 +73,7 @@ describe("freshly initialised database", () => {
       "SELECT tablename FROM pg_catalog.pg_tables WHERE schemaname='public' ORDER BY tablename",
       [],
     );
-    expect(tables.rows).toHaveLength(154);
+    expect(tables.rows).toHaveLength(165);
     for (const table of [
       "users",
       "challenges",
@@ -88,7 +88,7 @@ describe("freshly initialised database", () => {
     }
   });
 
-  it("sells only the unlimited version-3 rule at the approved risk limits", async () => {
+  it("sells only the unlimited version-4 rule at the approved risk limits", async () => {
     expect(
       (
         await db.client.query(
@@ -99,7 +99,7 @@ describe("freshly initialised database", () => {
           [],
         )
       ).rows,
-    ).toEqual([{ rule_version: 3, duration_days: null, products: 5 }]);
+    ).toEqual([{ rule_version: 4, duration_days: null, products: 5 }]);
     expect(
       (
         await db.client.query(
@@ -150,7 +150,7 @@ describe("freshly initialised database", () => {
     expect(
       (await db.client.query("SELECT count(*)::int AS n FROM drizzle.__drizzle_migrations", []))
         .rows,
-    ).toEqual([{ n: 59 }]);
+    ).toEqual([{ n: 62 }]);
   });
 });
 

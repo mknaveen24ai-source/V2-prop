@@ -7,10 +7,19 @@ import {
   setBalanceMutationSource,
   withSettlementTransaction as withTransaction,
   type DatabaseClient,
+  type DatabaseTransaction,
   type QueryResultRow,
 } from "@propfirm/database";
+import { challengeFloorBreach } from "@propfirm/shared/challenge-outcome";
 import { decimalFromString, decimalToString } from "@propfirm/shared/decimal";
 import type { DrizzleChallengeSettledExecutionMetrics } from "../../challenge-rules/infrastructure/drizzle-settled-execution-metrics.js";
+import type { ChallengeRiskBreachEvidence } from "../../risk/application/index.js";
+import {
+  CHALLENGE_DAILY_LOSS_RULE_ID,
+  CHALLENGE_MAX_DRAWDOWN_RULE_ID,
+  type ChallengeBreachEvaluation,
+} from "../../risk/domain/index.js";
+import { claimChallengeTerminalBreachInTransaction } from "../../risk/infrastructure/index.js";
 
 interface AccountRow extends QueryResultRow {
   readonly status: string;
@@ -106,6 +115,16 @@ export interface PositionCloseResult {
     readonly dailyFloor: string;
     readonly ruleSnapshotVersion: number;
   } | null;
+  /**
+   * FI-02 / D-61: set when this settlement left the CHALLENGE account flat at or below a drawdown
+   * floor and the terminal breach was claimed inside the same transaction (breach wins). The
+   * caller reconciles hot state to BREACH_PROCESSING at `accountVersion`.
+   */
+  readonly terminalBreach?: {
+    readonly riskBreachId: string;
+    readonly accountVersion: string;
+    readonly claimed: boolean;
+  } | null;
   readonly replayed: boolean;
 }
 
@@ -136,6 +155,112 @@ export class PositionClosePersistenceError extends Error {
 }
 
 const SCOPE = "TRADING_POSITION_CLOSE";
+
+interface TrailingFloorRow extends QueryResultRow {
+  readonly highest_balance: string;
+  readonly current_floor: string;
+}
+
+/**
+ * FI-02 / D-04 / D-61 (B): a close that leaves the CHALLENGE account flat (equity is exactly the
+ * settled balance) at or below the daily or trailing floor claims the terminal breach in the same
+ * transaction, using the one shared floor rule and the one transaction-bound claim primitive.
+ * Breach wins: the qualification trigger of this settlement can then never find an ACTIVE account.
+ *
+ * Floors are the stored 8-dp values read after the settled-metrics step (D-65). The claim is
+ * additive to the Engine's post-commit evaluation and idempotent with it (same breach key, a later
+ * claim returns the existing row). A refused claim (lifecycle not claimable) is rolled back to a
+ * savepoint so it can never poison the settlement; the post-commit path then behaves as before.
+ */
+async function claimFlatFloorBreachInTransaction(
+  transaction: DatabaseTransaction,
+  input: {
+    readonly accountId: string;
+    readonly balance: string;
+    readonly ruleSnapshotVersion: number;
+    readonly daily: DailyRow;
+    readonly executedAt: Date;
+    readonly providerTimestamp: Date;
+  },
+): Promise<NonNullable<PositionCloseResult["terminalBreach"]> | null> {
+  const exposure = await transaction.query<{ open_positions: string } & QueryResultRow>(
+    `SELECT COUNT(*)::text AS open_positions FROM positions
+      WHERE trading_account_id=$1 AND (status<>'CLOSED' OR open_volume<>0)`,
+    [input.accountId],
+  );
+  if (exposure.rows[0]?.open_positions !== "0") return null;
+  const drawdown = await transaction.query<TrailingFloorRow>(
+    `SELECT highest_balance,current_floor FROM drawdown_states
+      WHERE trading_account_id=$1 AND drawdown_type='TRAILING_BALANCE'`,
+    [input.accountId],
+  );
+  const trailing = drawdown.rows[0];
+  // Without a durable trailing floor nothing can be decided here; the live path fails closed.
+  if (trailing === undefined) return null;
+  const floors = challengeFloorBreach({
+    equity: input.balance,
+    dailyFloor: input.daily.daily_floor,
+    trailingFloor: trailing.current_floor,
+  });
+  if (!floors.breached) return null;
+  const evaluation: ChallengeBreachEvaluation =
+    floors.dailyBreached && floors.trailingBreached
+      ? {
+          type: "MULTIPLE",
+          triggeredRuleIds: [CHALLENGE_DAILY_LOSS_RULE_ID, CHALLENGE_MAX_DRAWDOWN_RULE_ID],
+        }
+      : floors.dailyBreached
+        ? { type: "DAILY_LOSS", triggeredRuleIds: [CHALLENGE_DAILY_LOSS_RULE_ID] }
+        : { type: "MAX_DRAWDOWN", triggeredRuleIds: [CHALLENGE_MAX_DRAWDOWN_RULE_ID] };
+  const evidence: ChallengeRiskBreachEvidence = {
+    triggeredRuleIds: evaluation.triggeredRuleIds,
+    ruleSnapshotVersion: input.ruleSnapshotVersion,
+    brokerTradingDay: input.daily.broker_trading_day,
+    observedBalance: input.balance,
+    observedEquity: input.balance,
+    daily: {
+      dailyReference: input.daily.daily_reference,
+      dailyFloor: input.daily.daily_floor,
+    },
+    drawdown: {
+      highestBalance: trailing.highest_balance,
+      trailingFloor: trailing.current_floor,
+    },
+    evaluationTimestamp: input.executedAt.toISOString(),
+    quoteTimestamp: input.providerTimestamp.toISOString(),
+  };
+  const versionOf = async (): Promise<string> =>
+    (
+      await transaction.query<{ version: string } & QueryResultRow>(
+        "SELECT version::text AS version FROM trading_accounts WHERE id=$1",
+        [input.accountId],
+      )
+    ).rows[0]!.version;
+
+  await transaction.query("SAVEPOINT flat_floor_breach_claim", []);
+  try {
+    const claim = await claimChallengeTerminalBreachInTransaction(transaction, {
+      kind: "RISK_FLOOR",
+      riskBreachId: randomUUID(),
+      tradingAccountId: input.accountId,
+      lifecycleVersion: BigInt(await versionOf()),
+      evaluation,
+      evidence,
+      detectedAt: input.executedAt,
+    });
+    await transaction.query("RELEASE SAVEPOINT flat_floor_breach_claim", []);
+    return {
+      riskBreachId: claim.breach.riskBreachId,
+      accountVersion: await versionOf(),
+      claimed: claim.claimed,
+    };
+  } catch (error: unknown) {
+    const code = error instanceof Error && "code" in error ? error.code : undefined;
+    if (code !== "CHALLENGE_RISK_NOT_ELIGIBLE") throw error;
+    await transaction.query("ROLLBACK TO SAVEPOINT flat_floor_breach_claim", []);
+    return null;
+  }
+}
 
 function money(value: string): string {
   const parsed = decimalFromString(value);
@@ -532,6 +657,22 @@ export class PostgresPositionClosePersistence {
             { invariant: true },
           );
         }
+        // D-04 / D-61: breach wins. A flat close at or below a floor claims the terminal breach
+        // here, atomically with the settlement and before any qualification can read the account.
+        const terminalBreach =
+          account.purpose === "CHALLENGE" &&
+          !terminalChallengeLiquidation &&
+          daily !== undefined &&
+          remaining.equals(0)
+            ? await claimFlatFloorBreachInTransaction(transaction, {
+                accountId: input.accountId,
+                balance,
+                ruleSnapshotVersion: account.rule_snapshot_version,
+                daily,
+                executedAt: input.executedAt,
+                providerTimestamp: input.providerTimestamp,
+              })
+            : null;
         const result: PositionCloseResult = {
           executionId: input.executionId,
           positionId: position.id,
@@ -553,6 +694,7 @@ export class PostgresPositionClosePersistence {
                   dailyFloor: daily.daily_floor,
                   ruleSnapshotVersion: daily.rule_snapshot_version,
                 },
+          ...(terminalBreach === null ? {} : { terminalBreach }),
           replayed: false,
         };
         await transaction.query(

@@ -25,6 +25,7 @@ import {
   RiskEvidencePersistenceError,
 } from "./live-risk-service.js";
 import { InMemoryRiskObligations } from "./risk-obligation.fixture.js";
+import type { BreachLatencySample } from "./breach-latency.js";
 
 const NOW = new Date("2026-09-07T12:00:00.000Z");
 
@@ -207,6 +208,7 @@ function harness(
   concurrency = 4,
   maximumPendingRiskObligations?: number,
   fundedBreachClaim?: FundedStaticBreachPort,
+  extraDependencies: Partial<ConstructorParameters<typeof LiveRiskService>[0]> = {},
 ) {
   const hotState = new EngineHotState({ accounts, hydratedAt: NOW });
   const runtime = new SerializedRuntimeStub(hotState);
@@ -233,6 +235,7 @@ function harness(
     clock: { now: () => new Date(NOW) },
     createId: randomUUID,
     marketData: quoteAuthority(currentQuotes),
+    ...extraDependencies,
   });
   return {
     breachClaim,
@@ -1119,5 +1122,162 @@ describe("LiveRiskService shared durable risk holds (C3)", () => {
     test.runtime.available = false;
     await expect(test.service.recover()).rejects.toBeInstanceOf(EngineRuntimeUnavailableError);
     expect(test.holds.recordAttempt).not.toHaveBeenCalled();
+  });
+});
+
+describe("LiveRiskService breach latency (FI-03)", () => {
+  const START = NOW.getTime();
+
+  /** A movable Engine clock; every claim takes `claimMilliseconds` of it. */
+  function latencyHarness(
+    accounts: readonly HydratedTradingAccount[],
+    options: { concurrency?: number; claimMilliseconds?: number; failSink?: boolean } = {},
+  ) {
+    const clock = { nowMs: START };
+    const samples: BreachLatencySample[] = [];
+    const hotStatuses: string[][] = [];
+    const holder: { test: ReturnType<typeof harness> | undefined } = { test: undefined };
+    const test = harness(accounts, options.concurrency ?? 4, undefined, undefined, {
+      clock: { now: () => new Date(clock.nowMs) },
+      onBreachLatency: (sample) => {
+        samples.push(sample);
+        hotStatuses.push(
+          accounts.map((candidate) => holder.test!.hotState.requireAccount(candidate.id).status),
+        );
+        if (options.failSink === true) throw new Error("metrics sink exploded");
+      },
+    });
+    holder.test = test;
+    const execute = test.breachClaim.execute.bind(test.breachClaim);
+    test.breachClaim.execute = async (input) => {
+      clock.nowMs += options.claimMilliseconds ?? 750;
+      return execute(input);
+    };
+    return { test, clock, samples, hotStatuses };
+  }
+
+  it("reports the claim's committed time against the accepted tick's receive time", async () => {
+    const { test, samples } = latencyHarness([account("account-1")], { claimMilliseconds: 750 });
+
+    const result = await test.service.onAcceptedTick(quote("EURUSD", "1.04", "1.041"), {});
+
+    expect(result.updates[0]?.breach).toBeDefined();
+    // Detected before the claim; disabled only after the (750 ms) claim committed.
+    expect(samples).toEqual([
+      { tickReceivedAtMs: START, detectedAtMs: START, disabledAtMs: START + 750 },
+    ]);
+  });
+
+  it("reports only after the account is BREACH_PROCESSING and the claim is durable", async () => {
+    const { test, samples, hotStatuses } = latencyHarness([account("account-1")]);
+
+    await test.service.onAcceptedTick(quote("EURUSD", "1.04", "1.041"), {});
+
+    expect(samples).toHaveLength(1);
+    expect(hotStatuses).toEqual([["BREACH_PROCESSING"]]);
+    expect(test.breachClaim.inputs).toHaveLength(1);
+  });
+
+  it("reports each breached account with its own commit time, not one end-of-tick value", async () => {
+    const accounts = [account("account-1"), account("account-2"), account("account-3")];
+    const { test, samples, hotStatuses } = latencyHarness(accounts, {
+      concurrency: 1,
+      claimMilliseconds: 100,
+    });
+
+    await test.service.onAcceptedTick(quote("EURUSD", "1.04", "1.041"), {});
+
+    expect(test.breachClaim.inputs).toHaveLength(3);
+    expect(samples.map((sample) => sample.disabledAtMs)).toEqual([
+      START + 100,
+      START + 200,
+      START + 300,
+    ]);
+    // Queue wait behind earlier accounts is inside detected and disabled (t0 stays the tick).
+    expect(samples.map((sample) => sample.detectedAtMs)).toEqual([START, START + 100, START + 200]);
+    expect(new Set(samples.map((sample) => sample.tickReceivedAtMs))).toEqual(new Set([START]));
+    // Each report sees only its own account flipped so far.
+    expect(hotStatuses).toEqual([
+      ["BREACH_PROCESSING", "ACTIVE", "ACTIVE"],
+      ["BREACH_PROCESSING", "BREACH_PROCESSING", "ACTIVE"],
+      ["BREACH_PROCESSING", "BREACH_PROCESSING", "BREACH_PROCESSING"],
+    ]);
+  });
+
+  it("reports nothing when the claim fails or when no breach occurs", async () => {
+    const failing = latencyHarness([account("account-1")]);
+    failing.test.breachClaim.failure = new Error("database unavailable");
+    await expect(
+      failing.test.service.onAcceptedTick(quote("EURUSD", "1.04", "1.041"), {}),
+    ).rejects.toThrow("database unavailable");
+    expect(failing.samples).toEqual([]);
+
+    const healthy = latencyHarness([account("account-1")]);
+    await healthy.test.service.onAcceptedTick(quote("EURUSD", "1.11", "1.12"), {});
+    expect(healthy.samples).toEqual([]);
+  });
+
+  it("does not report breaches claimed outside the tick path", async () => {
+    const settled = latencyHarness([account("account-1")]);
+    settled.test.currentQuotes.set("EURUSD", quote("EURUSD", "1.04", "1.041"));
+    const settledUpdate = await settled.test.service.evaluateSettledAccount("account-1", null);
+    expect(settledUpdate?.breach).toBeDefined();
+    expect(settled.samples).toEqual([]);
+
+    const reevaluated = latencyHarness([account("account-1")]);
+    reevaluated.test.currentQuotes.set("EURUSD", quote("EURUSD", "1.0495", "1.05"));
+    const update = await reevaluated.test.service.reevaluateAccountForPublishedRule("account-1", {
+      ruleVersion: 2,
+      dailyLossPercent: "4",
+      overallLossPercent: "10",
+    });
+    expect(update.status).toBe("BREACH_PROCESSING");
+    expect(reevaluated.samples).toEqual([]);
+  });
+
+  it("measures a retained breach from when it was first known, on the tick that claims it", async () => {
+    const { test, clock, samples } = latencyHarness([account("account-1")], {
+      claimMilliseconds: 50,
+    });
+    test.runtime.available = false;
+    await test.service.onAcceptedTick(quote("EURUSD", "1.04", "1.041"), {});
+    expect(samples).toEqual([]);
+
+    clock.nowMs = START + 3_000;
+    test.runtime.available = true;
+    const recoveryTick = {
+      ...quote("EURUSD", "1.1", "1.101"),
+      receivedTimestamp: new Date(clock.nowMs).toISOString(),
+    };
+    await test.service.onAcceptedTick(recoveryTick, {});
+
+    expect(samples).toEqual([
+      {
+        tickReceivedAtMs: START + 3_000,
+        detectedAtMs: START,
+        disabledAtMs: START + 3_050,
+      },
+    ]);
+  });
+
+  it("never lets a failing metrics sink fail the tick or undo the durable claim", async () => {
+    const { test, samples } = latencyHarness([account("account-1")], { failSink: true });
+
+    const result = await test.service.onAcceptedTick(quote("EURUSD", "1.04", "1.041"), {});
+
+    expect(result.updates[0]?.breach).toBeDefined();
+    expect(samples).toHaveLength(1);
+    expect(test.breachClaim.inputs).toHaveLength(1);
+    expect(test.hotState.requireAccount("account-1").status).toBe("BREACH_PROCESSING");
+    expect(test.diagnostics).toContainEqual(
+      expect.objectContaining({ event: "BREACH_LATENCY_REPORT_FAILED" }),
+    );
+  });
+
+  it("is optional: without a sink a breach is claimed exactly as before", async () => {
+    const test = harness([account("account-1")]);
+    const result = await test.service.onAcceptedTick(quote("EURUSD", "1.04", "1.041"), {});
+    expect(result.updates[0]?.breach).toBeDefined();
+    expect(test.hotState.requireAccount("account-1").status).toBe("BREACH_PROCESSING");
   });
 });

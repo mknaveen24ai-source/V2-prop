@@ -53,7 +53,7 @@ describe("current weekly tier analytics against isolated PostgreSQL", () => {
     });
     const active = (
       await db.client.query<{ effective_at: Date }>(
-        "SELECT effective_at FROM challenge_model_rule_versions WHERE status='ACTIVE' AND rule_version=3",
+        "SELECT effective_at FROM challenge_model_rule_versions WHERE status='ACTIVE' AND rule_version=4",
         [],
       )
     ).rows[0]!;

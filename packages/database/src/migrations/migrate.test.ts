@@ -1,7 +1,14 @@
 import { createHash } from "node:crypto";
-import { readFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { describe, expect, it, vi } from "vitest";
-import { runMigrationCommand } from "./migrate.js";
+import {
+  runMigrationCommand,
+  UNSHIPPED_DRAFT_MIGRATION_TAGS,
+  UnshippedDraftMigrationError,
+} from "./migrate.js";
 import type { DatabaseToolingConfig } from "@propfirm/config/database-tooling";
 
 interface HistoricalMigrationArtifact {
@@ -218,12 +225,18 @@ const BASE_CONFIG = {
   migrationLockTimeoutSeconds: 120,
 } satisfies Omit<DatabaseToolingConfig, "migrationMode">;
 
+const REAL_MIGRATIONS_FOLDER = fileURLToPath(new URL(".", import.meta.url));
+
 describe("migration command mode", () => {
   it("does not invoke migration application in check mode", async () => {
     const apply = vi.fn<() => Promise<void>>();
 
     await expect(
-      runMigrationCommand({ ...BASE_CONFIG, migrationMode: "check" }, apply),
+      runMigrationCommand(
+        { ...BASE_CONFIG, migrationMode: "check" },
+        apply,
+        REAL_MIGRATIONS_FOLDER,
+      ),
     ).resolves.toBe("checked");
     expect(apply).not.toHaveBeenCalled();
   });
@@ -232,9 +245,261 @@ describe("migration command mode", () => {
     const apply = vi.fn<() => Promise<void>>().mockResolvedValue(undefined);
 
     await expect(
-      runMigrationCommand({ ...BASE_CONFIG, migrationMode: "apply" }, apply),
+      runMigrationCommand(
+        { ...BASE_CONFIG, migrationMode: "apply" },
+        apply,
+        REAL_MIGRATIONS_FOLDER,
+      ),
     ).resolves.toBe("applied");
     expect(apply).toHaveBeenCalledOnce();
+  });
+});
+
+const DRAFT_TAGS = [
+  "0059_daily_reference_max_balance_equity",
+  "0060_boundary_day_admin_release",
+] as const;
+
+async function withJournalFolder<T>(
+  tags: readonly string[],
+  run: (folder: string) => Promise<T>,
+): Promise<T> {
+  const folder = await mkdtemp(join(tmpdir(), "pv-journal-"));
+  try {
+    await mkdir(join(folder, "meta"));
+    await writeFile(
+      join(folder, "meta", "_journal.json"),
+      JSON.stringify({
+        version: "7",
+        dialect: "postgresql",
+        entries: tags.map((tag, idx) => ({
+          idx,
+          version: "7",
+          when: 1_700_000_000_000 + idx,
+          tag,
+          breakpoints: true,
+        })),
+      }),
+    );
+    return await run(folder);
+  } finally {
+    await rm(folder, { recursive: true, force: true });
+  }
+}
+
+async function captureRejection(promise: Promise<unknown>): Promise<unknown> {
+  try {
+    await promise;
+  } catch (error) {
+    return error;
+  }
+  throw new Error("expected the command to reject");
+}
+
+describe("unshipped draft migration guard", () => {
+  it.each(["local", "staging", "production"] as const)(
+    "refuses apply outside test (%s) while the journal lists a draft",
+    async (appEnv) => {
+      const apply = vi.fn<() => Promise<void>>().mockResolvedValue(undefined);
+
+      await withJournalFolder(["0058_one_step_only", ...DRAFT_TAGS], async (folder) => {
+        const error = await captureRejection(
+          runMigrationCommand(
+            { ...BASE_CONFIG, appEnv, migrationDeploymentContext: appEnv, migrationMode: "apply" },
+            apply,
+            folder,
+          ),
+        );
+        expect(error).toBeInstanceOf(UnshippedDraftMigrationError);
+        const refusal = error as UnshippedDraftMigrationError;
+        expect(refusal.code).toBe("UNSHIPPED_DRAFT_MIGRATION");
+        expect(refusal.reason).toBe("APP_ENV_NOT_TEST");
+        expect(refusal.tags).toEqual([...DRAFT_TAGS]);
+        expect(refusal.message.startsWith("UNSHIPPED_DRAFT_MIGRATION")).toBe(true);
+      });
+      expect(apply).not.toHaveBeenCalled();
+    },
+  );
+
+  it("applies in the test environment against a _test database", async () => {
+    const apply = vi.fn<() => Promise<void>>().mockResolvedValue(undefined);
+
+    await withJournalFolder([...DRAFT_TAGS], async (folder) => {
+      await expect(
+        runMigrationCommand({ ...BASE_CONFIG, migrationMode: "apply" }, apply, folder),
+      ).resolves.toBe("applied");
+    });
+    expect(apply).toHaveBeenCalledOnce();
+  });
+
+  it("never reads the journal in check mode", async () => {
+    const apply = vi.fn<() => Promise<void>>();
+
+    await expect(
+      runMigrationCommand(
+        {
+          ...BASE_CONFIG,
+          appEnv: "local",
+          migrationDeploymentContext: "local",
+          migrationMode: "check",
+        },
+        apply,
+        join(tmpdir(), "pv-journal-folder-that-does-not-exist"),
+      ),
+    ).resolves.toBe("checked");
+    expect(apply).not.toHaveBeenCalled();
+  });
+
+  it("names tags, not environments: a journal without drafts applies in production", async () => {
+    const apply = vi.fn<() => Promise<void>>().mockResolvedValue(undefined);
+
+    await withJournalFolder(["0057_prop_venturas_rename", "0058_one_step_only"], async (folder) => {
+      await expect(
+        runMigrationCommand(
+          {
+            ...BASE_CONFIG,
+            appEnv: "production",
+            migrationDeploymentContext: "production",
+            migrationMode: "apply",
+          },
+          apply,
+          folder,
+        ),
+      ).resolves.toBe("applied");
+    });
+    expect(apply).toHaveBeenCalledOnce();
+  });
+
+  it("reports only the draft tags that the journal actually contains", async () => {
+    const apply = vi.fn<() => Promise<void>>().mockResolvedValue(undefined);
+
+    await withJournalFolder(
+      ["0058_one_step_only", "0060_boundary_day_admin_release"],
+      async (folder) => {
+        const error = await captureRejection(
+          runMigrationCommand(
+            {
+              ...BASE_CONFIG,
+              appEnv: "staging",
+              migrationDeploymentContext: "staging",
+              migrationMode: "apply",
+            },
+            apply,
+            folder,
+          ),
+        );
+        expect((error as UnshippedDraftMigrationError).tags).toEqual([
+          "0060_boundary_day_admin_release",
+        ]);
+      },
+    );
+    expect(apply).not.toHaveBeenCalled();
+  });
+
+  it("refuses the real journal outside the test environment", async () => {
+    const apply = vi.fn<() => Promise<void>>().mockResolvedValue(undefined);
+
+    const error = await captureRejection(
+      runMigrationCommand(
+        {
+          ...BASE_CONFIG,
+          appEnv: "local",
+          migrationDeploymentContext: "local",
+          migrationMode: "apply",
+        },
+        apply,
+        REAL_MIGRATIONS_FOLDER,
+      ),
+    );
+    expect((error as UnshippedDraftMigrationError).code).toBe("UNSHIPPED_DRAFT_MIGRATION");
+    expect(apply).not.toHaveBeenCalled();
+  });
+
+  it("keeps the draft list in step with the real journal and files", async () => {
+    const journal = JSON.parse(
+      await readFile(new URL("meta/_journal.json", import.meta.url), "utf8"),
+    ) as { entries: { tag: string }[] };
+    const tags = journal.entries.map((entry) => entry.tag);
+
+    expect(UNSHIPPED_DRAFT_MIGRATION_TAGS).toHaveLength(2);
+    for (const tag of UNSHIPPED_DRAFT_MIGRATION_TAGS) {
+      expect(tags).toContain(tag);
+      await expect(readFile(new URL(`${tag}.sql`, import.meta.url), "utf8")).resolves.toBeTruthy();
+    }
+  });
+
+  it("is not bypassed by a test deployment context on a non-test APP_ENV", async () => {
+    const apply = vi.fn<() => Promise<void>>().mockResolvedValue(undefined);
+
+    await withJournalFolder([...DRAFT_TAGS], async (folder) => {
+      await expect(
+        runMigrationCommand(
+          {
+            ...BASE_CONFIG,
+            appEnv: "local",
+            migrationDeploymentContext: "test",
+            migrationMode: "apply",
+          },
+          apply,
+          folder,
+        ),
+      ).rejects.toMatchObject({ code: "UNSHIPPED_DRAFT_MIGRATION" });
+    });
+    expect(apply).not.toHaveBeenCalled();
+  });
+
+  it("refuses APP_ENV=test against a database whose name does not end with _test", async () => {
+    const apply = vi.fn<() => Promise<void>>().mockResolvedValue(undefined);
+
+    await withJournalFolder([...DRAFT_TAGS], async (folder) => {
+      const error = await captureRejection(
+        runMigrationCommand(
+          {
+            ...BASE_CONFIG,
+            databaseUrl: "postgresql://propfirm_v2:test-only@localhost:5433/propfirm_v2",
+            migrationMode: "apply",
+          },
+          apply,
+          folder,
+        ),
+      );
+      expect(error).toBeInstanceOf(UnshippedDraftMigrationError);
+      expect((error as UnshippedDraftMigrationError).code).toBe("UNSHIPPED_DRAFT_MIGRATION");
+      expect((error as UnshippedDraftMigrationError).reason).toBe("TEST_DATABASE_NAME_REQUIRED");
+    });
+    expect(apply).not.toHaveBeenCalled();
+  });
+
+  it("applies APP_ENV=test against a database whose name ends with _test", async () => {
+    const apply = vi.fn<() => Promise<void>>().mockResolvedValue(undefined);
+
+    await withJournalFolder([...DRAFT_TAGS], async (folder) => {
+      await expect(
+        runMigrationCommand(
+          {
+            ...BASE_CONFIG,
+            databaseUrl: "postgresql://propfirm_v2:test-only@localhost:5433/propfirm_v2_test",
+            migrationMode: "apply",
+          },
+          apply,
+          folder,
+        ),
+      ).resolves.toBe("applied");
+    });
+    expect(apply).toHaveBeenCalledOnce();
+  });
+
+  it("fails closed on an unreadable journal", async () => {
+    const apply = vi.fn<() => Promise<void>>().mockResolvedValue(undefined);
+
+    await expect(
+      runMigrationCommand(
+        { ...BASE_CONFIG, migrationMode: "apply" },
+        apply,
+        join(tmpdir(), "pv-journal-folder-that-does-not-exist"),
+      ),
+    ).rejects.toThrow();
+    expect(apply).not.toHaveBeenCalled();
   });
 });
 
@@ -499,5 +764,200 @@ describe("Day 17 migration scope", () => {
     ]);
     expect(migration.match(/FOREIGN KEY/g)).toHaveLength(17);
     expect(migration).not.toContain("ON DELETE cascade");
+  });
+});
+
+const LIFECYCLE_TABLES = [
+  "account_activity_events",
+  "account_lifecycle_accounts",
+  "account_lifecycle_adoptions",
+  "account_lifecycle_holds",
+  "account_lifecycles",
+  "account_liquidation_attempts",
+  "account_liquidation_intents",
+  "evaluation_qualification_reconciliations",
+  "evaluation_qualifications",
+  "payout_proceed_authorizations",
+  "payout_settlement_evidence",
+] as const;
+
+function leadingKeyword(statement: string): string {
+  const text = statement.replace(/\s+/g, " ").trim();
+  const keywords = [
+    "CREATE CONSTRAINT TRIGGER",
+    "CREATE UNIQUE INDEX",
+    "CREATE INDEX",
+    "CREATE TABLE",
+    "CREATE FUNCTION",
+    "CREATE TRIGGER",
+    "ALTER TABLE",
+    "REVOKE",
+  ];
+  return keywords.find((keyword) => text.startsWith(keyword)) ?? text.split(" ")[0] ?? "";
+}
+
+describe("account lifecycle foundation migration scope", () => {
+  async function loadStatements(): Promise<{ text: string; statements: string[] }> {
+    const text = await readFile(
+      new URL("0061_account_lifecycle_foundation.sql", import.meta.url),
+      "utf8",
+    );
+    const statements = text.split("--> statement-breakpoint").map((chunk) =>
+      chunk
+        .split("\n")
+        .filter((line) => !line.trimStart().startsWith("--"))
+        .join("\n")
+        .trim(),
+    );
+    return { text, statements };
+  }
+
+  it("has exactly the 105 designed statements and nothing else", async () => {
+    const { statements } = await loadStatements();
+    const counts = new Map<string, number>();
+    for (const statement of statements) {
+      const keyword = leadingKeyword(statement);
+      counts.set(keyword, (counts.get(keyword) ?? 0) + 1);
+    }
+
+    expect(statements).toHaveLength(105);
+    expect(statements.every((statement) => statement.length > 0)).toBe(true);
+    expect(Object.fromEntries([...counts].sort())).toEqual({
+      "ALTER TABLE": 29,
+      "CREATE CONSTRAINT TRIGGER": 1,
+      "CREATE FUNCTION": 16,
+      "CREATE INDEX": 6,
+      "CREATE TABLE": 11,
+      "CREATE TRIGGER": 22,
+      "CREATE UNIQUE INDEX": 2,
+      REVOKE: 18,
+    });
+  });
+
+  it("creates exactly the eleven lifecycle tables", async () => {
+    const { text } = await loadStatements();
+
+    expect([...text.matchAll(/CREATE TABLE "([^"]+)"/g)].map((match) => match[1]).sort()).toEqual([
+      ...LIFECYCLE_TABLES,
+    ]);
+  });
+
+  it("only adds foreign keys to the new tables, with no cascading actions", async () => {
+    const { text, statements } = await loadStatements();
+    const alters = statements.filter((statement) => statement.startsWith("ALTER TABLE"));
+
+    expect(alters).toHaveLength(29);
+    for (const alter of alters) {
+      const target = /^ALTER TABLE "([^"]+)" ADD CONSTRAINT "[^"]+" FOREIGN KEY/.exec(alter);
+      expect(target, alter).not.toBeNull();
+      expect(LIFECYCLE_TABLES).toContain(target?.[1]);
+    }
+    const references = text.match(/REFERENCES [^;]*;/g) ?? [];
+    expect(references).toHaveLength(29);
+    for (const reference of references) {
+      expect(reference.endsWith("ON DELETE no action ON UPDATE no action;")).toBe(true);
+    }
+    expect(text.toLowerCase()).not.toContain("cascade");
+    expect(text.toLowerCase()).not.toContain("set null");
+    expect(text.toLowerCase()).not.toContain("set default");
+  });
+
+  it("stays additive: no destructive statements, no truncate trigger, no naive timestamps", async () => {
+    const { text, statements } = await loadStatements();
+    const forbidden = [
+      "DROP",
+      "INSERT",
+      "UPDATE",
+      "DELETE",
+      "TRUNCATE",
+      "CREATE OR REPLACE",
+      "DO",
+      "DISABLE",
+      "ENABLE",
+    ];
+
+    for (const statement of statements) {
+      const keyword = leadingKeyword(statement);
+      expect(forbidden).not.toContain(keyword);
+    }
+    expect(text).not.toContain("BEFORE TRUNCATE");
+    expect(text).not.toContain("timestamp without time zone");
+    expect(text.endsWith("\n")).toBe(true);
+  });
+
+  it("mirrors no subscription expiry on any table", async () => {
+    const { statements } = await loadStatements();
+
+    for (const statement of statements.filter((item) => item.startsWith("CREATE TABLE"))) {
+      const columns = [...statement.matchAll(/^\t"([a-z_]+)" /gm)].map((match) => match[1]);
+      for (const column of columns) {
+        expect(column).not.toMatch(/paid_through|expires_at|expiry|unpaid_deadline/);
+      }
+    }
+  });
+
+  it("pins the search path and revokes execute for every new function", async () => {
+    const { statements } = await loadStatements();
+    const functions = statements.filter((statement) => statement.startsWith("CREATE FUNCTION"));
+
+    expect(functions).toHaveLength(16);
+    for (const statement of functions) {
+      const name = /^CREATE FUNCTION public\.([a-z_]+)\(\)/.exec(statement)?.[1];
+      expect(name).toBeDefined();
+      expect(statement).toContain("SET search_path = pg_catalog, public");
+      const position = statements.indexOf(statement);
+      expect(statements[position + 1]).toBe(`REVOKE ALL ON FUNCTION public.${name}() FROM PUBLIC;`);
+    }
+  });
+
+  it("attaches the shared append-only guard seven times with unique trigger names", async () => {
+    const { text, statements } = await loadStatements();
+    const triggers = statements.filter((statement) =>
+      /^CREATE (CONSTRAINT )?TRIGGER/.test(statement),
+    );
+    const names = triggers.map(
+      (statement) => /^CREATE (?:CONSTRAINT )?TRIGGER ([a-z_]+)/.exec(statement)?.[1],
+    );
+
+    expect(triggers).toHaveLength(23);
+    expect(new Set(names).size).toBe(23);
+    expect(text.match(/EXECUTE FUNCTION public\.guard_append_only_audit\(\)/g)).toHaveLength(7);
+  });
+
+  it("revokes table privileges once for the guarded and once for the insert-only tables", async () => {
+    const { statements } = await loadStatements();
+    const tableRevokes = statements.filter((statement) =>
+      /^REVOKE (DELETE|UPDATE)/.test(statement),
+    );
+
+    expect(tableRevokes).toHaveLength(2);
+    expect(tableRevokes.map((statement) => statement.match(/public\.[a-z_]+/g)?.length)).toEqual([
+      4, 7,
+    ]);
+  });
+
+  it("is journaled as the contiguous, strictly increasing final entry", async () => {
+    const journal = JSON.parse(
+      await readFile(new URL("meta/_journal.json", import.meta.url), "utf8"),
+    ) as {
+      entries: { idx: number; version: string; when: number; tag: string; breakpoints: boolean }[];
+    };
+    const entries = journal.entries;
+
+    expect(entries).toHaveLength(62);
+    entries.forEach((entry, index) => {
+      expect(entry.idx).toBe(index);
+      if (index > 0) expect(entry.when).toBeGreaterThan(entries[index - 1]?.when ?? 0);
+    });
+    expect(entries[61]).toEqual({
+      idx: 61,
+      version: "7",
+      when: 1793611200000,
+      tag: "0061_account_lifecycle_foundation",
+      breakpoints: true,
+    });
+    await expect(
+      readFile(new URL("0061_account_lifecycle_foundation.sql", import.meta.url), "utf8"),
+    ).resolves.toBeTruthy();
   });
 });

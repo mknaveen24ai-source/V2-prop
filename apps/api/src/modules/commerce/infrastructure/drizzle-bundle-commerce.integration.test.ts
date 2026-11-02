@@ -171,8 +171,8 @@ describe("Persisted mixed bundle replay on the fully migrated database", () => {
     await expect(
       new DrizzleActiveChallengeRuleResolver(database.client).current(publicCatalog[0]!.id),
     ).resolves.toMatchObject({
-      ruleSnapshotVersion: 3,
-      ruleSnapshot: { ruleVersion: 3, durationDays: null },
+      ruleSnapshotVersion: 4,
+      ruleSnapshot: { ruleVersion: 4, durationDays: null },
     });
     expect(
       (
@@ -181,7 +181,7 @@ describe("Persisted mixed bundle replay on the fully migrated database", () => {
           [],
         )
       ).rows,
-    ).toEqual([{ n: 59 }]);
+    ).toEqual([{ n: 62 }]);
     const first = products.rows.find((product) => Number(product.account_size) === 10000);
     const second = products.rows.find((product) => Number(product.account_size) === 25000);
     if (first === undefined || second === undefined) throw new Error("Canonical products missing");

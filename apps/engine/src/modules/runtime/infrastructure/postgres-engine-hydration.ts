@@ -65,6 +65,7 @@ interface OrderRow extends QueryResultRow {
   readonly stop_loss: string | null;
   readonly take_profit: string | null;
   readonly status: "PENDING" | "ACCEPTED" | "TRIGGERED";
+  readonly created_at: Date;
   readonly version: string;
 }
 
@@ -183,7 +184,7 @@ export class PostgresEngineHydrationRepository implements EngineHydrationReposit
       );
       const ordersResult = await transaction.query<OrderRow>(
         `SELECT id, trading_account_id, order_type, side, symbol, requested_volume,
-                    requested_price, stop_loss, take_profit, status, version
+                    requested_price, stop_loss, take_profit, status, created_at, version
                FROM orders
               WHERE trading_account_id = ANY($1::uuid[])
                 AND (status = 'PENDING' OR (status = 'ACCEPTED' AND order_type = 'MARKET')
@@ -365,6 +366,8 @@ export class PostgresEngineHydrationRepository implements EngineHydrationReposit
                   stopLoss: order.stop_loss,
                   takeProfit: order.take_profit,
                   version: BigInt(order.version),
+                  // D-69: the durable accepted time, the only clock for stale-at-recovery age.
+                  acceptedAt: new Date(order.created_at),
                 });
               }),
           ),

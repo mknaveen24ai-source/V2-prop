@@ -6,6 +6,8 @@ import {
   completionRequiredProfit,
   completionConsistencyPct,
   completionTargetEquity,
+  completionTargetReached,
+  consistencyWithinLimit,
   evaluateChallengeCompletion,
   precisionScore,
   completionSettlementAt,
@@ -98,7 +100,10 @@ function phaseDto(row: PhaseRow) {
 }
 
 export class DrizzleChallengeReadPersistence implements ChallengeReadPort {
-  constructor(private readonly database: DatabaseClient) {}
+  constructor(
+    private readonly database: DatabaseClient,
+    private readonly clock: { now(): Date } = { now: () => new Date() },
+  ) {}
 
   async list(input: ChallengeListInput) {
     const result = await this.database.query<ChallengeRow>(
@@ -371,7 +376,7 @@ export class DrizzleChallengeReadPersistence implements ChallengeReadPort {
                 WHERE pos.trading_account_id=account.id AND pos.status<>'CLOSED') AS open_position_count,
               (SELECT COUNT(*)::text FROM orders o
                 WHERE o.trading_account_id=account.id AND o.status IN ('PENDING','ACCEPTED','TRIGGERED')) AS pending_order_count,
-              CASE WHEN challenge.model_rule_version_id IS NULL THEN COALESCE(phase.rule_snapshot->>'consistencyPercent','20.00000000')
+              CASE WHEN challenge.model_rule_version_id IS NULL THEN NULLIF(phase.rule_snapshot->>'consistencyPercent','')
                    ELSE rule.consistency_percent::text END AS consistency_limit_percent,
               rule.id AS purchased_rule_id,
               challenge.model_rule_version_id IS NOT NULL AS canonical_model,
@@ -459,11 +464,16 @@ export class DrizzleChallengeReadPersistence implements ChallengeReadPort {
     const requiredProfit = decimalFromString(exactRequiredProfit).toFixed(8);
     const targetEquity = completionTargetEquity(row.starting_balance, exactRequiredProfit);
     const equity = decimalFromString(row.equity);
-    const targetReached = equity.greaterThanOrEqualTo(targetEquity);
-    const limit =
-      row.consistency_limit_percent === null
-        ? null
-        : decimalFromString(row.consistency_limit_percent);
+    const targetReached = completionTargetReached(row.equity, targetEquity);
+    const limitPercent = row.consistency_limit_percent;
+    // D-04 / D-61: the same durable current-UTC-day floors as the completion request. A latest
+    // daily row from another day means the floors are unknown (fail closed, never "eligible").
+    const riskFloors =
+      row.broker_trading_day === this.clock.now().toISOString().slice(0, 10) &&
+      row.daily_floor !== null &&
+      row.drawdown_floor !== null
+        ? { dailyFloor: row.daily_floor, trailingFloor: row.drawdown_floor }
+        : null;
     const realizations = await this.database.query<
       { net_realized_pnl: string; executed_at: Date } & QueryResultRow
     >(
@@ -482,31 +492,33 @@ export class DrizzleChallengeReadPersistence implements ChallengeReadPort {
       })),
       exactRequiredProfit,
     );
-    const qualification =
-      row.canonical_model && row.purchased_rule_id !== null
-        ? ({
-            consistencyLimitPercent: row.consistency_limit_percent,
-            tradingDays: row.trading_days,
-            profitableDays: row.profitable_days,
-            greenDays: row.qualifying_days,
-            qualifyingDays: row.qualifying_days,
-            profitableWeeks: row.profitable_weeks,
-            journeyTradingDays: row.journey_trading_days,
-            minimumTradingDays: row.minimum_trading_days,
-            requiredProfitableDays: row.required_profitable_days,
-            requiredGreenDays: row.required_green_days,
-            qualifyingDayPercent: row.qualifying_day_percent,
-            requiredProfitableWeeks: row.required_profitable_weeks,
-            journeyMinimumTradingDays: row.journey_minimum_trading_days,
-            specialRuleType: row.special_rule_type,
-            averagePlannedRiskPercent: row.average_planned_risk_percent,
-            allIdeasHaveValidStopLoss: row.all_ideas_have_valid_stop_loss,
-            worstDayPercent: row.worst_day_percent,
-            precisionAveragePlannedRiskPercentLimit: row.precision_average_planned_risk_percent,
-            precisionMaxBestDayPercent: row.precision_max_best_day_percent,
-            precisionMaxSingleDayLossPercent: row.precision_max_single_day_loss_percent,
-          } as const)
-        : undefined;
+    // The policy always receives the full qualification input (omitting it would drop the
+    // consistency and day-count checks). Legacy rows without a purchased rule carry zero day
+    // counts and the snapshot consistency limit; a snapshot without one fails closed (no default %).
+    const qualification = {
+      consistencyLimitPercent: row.consistency_limit_percent,
+      tradingDays: row.trading_days,
+      profitableDays: row.profitable_days,
+      greenDays: row.qualifying_days,
+      qualifyingDays: row.qualifying_days,
+      profitableWeeks: row.profitable_weeks,
+      journeyTradingDays: row.journey_trading_days,
+      minimumTradingDays: row.minimum_trading_days,
+      requiredProfitableDays: row.required_profitable_days,
+      requiredGreenDays: row.required_green_days,
+      qualifyingDayPercent: row.qualifying_day_percent,
+      requiredProfitableWeeks: row.required_profitable_weeks,
+      journeyMinimumTradingDays: row.journey_minimum_trading_days,
+      specialRuleType: row.special_rule_type,
+      averagePlannedRiskPercent: row.average_planned_risk_percent,
+      allIdeasHaveValidStopLoss: row.all_ideas_have_valid_stop_loss,
+      worstDayPercent: row.worst_day_percent,
+      precisionAveragePlannedRiskPercentLimit: row.precision_average_planned_risk_percent,
+      precisionMaxBestDayPercent: row.precision_max_best_day_percent,
+      precisionMaxSingleDayLossPercent: row.precision_max_single_day_loss_percent,
+    } as const;
+    const publishedQualification =
+      row.canonical_model && row.purchased_rule_id !== null ? qualification : undefined;
     const completionPolicy =
       row.started_at === null
         ? null
@@ -523,8 +535,9 @@ export class DrizzleChallengeReadPersistence implements ChallengeReadPort {
             pendingOrderCount: row.pending_order_count,
             totalNetProfit,
             consistencyPct,
-            ...(qualification === undefined ? {} : { qualification }),
+            qualification,
             terminalBreachExists: row.terminal_breach_exists,
+            riskFloors,
             deadlineAt: row.deadline_at,
             qualifyingExecutionAt: qualifiedAt,
           });
@@ -548,29 +561,29 @@ export class DrizzleChallengeReadPersistence implements ChallengeReadPort {
         currentPercent: row.consistency_pct,
         requiredMaximumPercent: row.consistency_limit_percent,
         compliant:
-          consistencyPct === null || limit === null
+          consistencyPct === null || limitPercent === null
             ? null
-            : decimalFromString(consistencyPct).lessThanOrEqualTo(limit),
+            : consistencyWithinLimit(consistencyPct, limitPercent),
       }),
       qualification:
-        qualification === undefined
+        publishedQualification === undefined
           ? null
           : Object.freeze({
-              tradingDays: qualification.tradingDays,
-              minimumTradingDays: qualification.minimumTradingDays,
-              profitableDays: qualification.profitableDays,
-              requiredProfitableDays: qualification.requiredProfitableDays,
-              greenDays: qualification.greenDays,
-              requiredGreenDays: qualification.requiredGreenDays,
-              profitableWeeks: qualification.profitableWeeks,
-              requiredProfitableWeeks: qualification.requiredProfitableWeeks,
-              journeyTradingDays: qualification.journeyTradingDays,
-              journeyMinimumTradingDays: qualification.journeyMinimumTradingDays,
-              specialRuleType: qualification.specialRuleType,
+              tradingDays: publishedQualification.tradingDays,
+              minimumTradingDays: publishedQualification.minimumTradingDays,
+              profitableDays: publishedQualification.profitableDays,
+              requiredProfitableDays: publishedQualification.requiredProfitableDays,
+              greenDays: publishedQualification.greenDays,
+              requiredGreenDays: publishedQualification.requiredGreenDays,
+              profitableWeeks: publishedQualification.profitableWeeks,
+              requiredProfitableWeeks: publishedQualification.requiredProfitableWeeks,
+              journeyTradingDays: publishedQualification.journeyTradingDays,
+              journeyMinimumTradingDays: publishedQualification.journeyMinimumTradingDays,
+              specialRuleType: publishedQualification.specialRuleType,
               precisionScore:
-                qualification.specialRuleType === "PRECISION_SCORE"
+                publishedQualification.specialRuleType === "PRECISION_SCORE"
                   ? precisionScore({
-                      ...qualification,
+                      ...publishedQualification,
                       reachedProfitTarget: targetReached,
                       consistencyPct,
                     })
@@ -610,9 +623,9 @@ export class DrizzleChallengeReadPersistence implements ChallengeReadPort {
           (!row.canonical_model || row.purchased_rule_id !== null) &&
           (row.canonical_model || row.completion_hold !== true) &&
           (row.canonical_model ||
-            consistencyPct === null ||
-            limit === null ||
-            decimalFromString(consistencyPct).lessThanOrEqualTo(limit)),
+            (consistencyPct !== null &&
+              limitPercent !== null &&
+              consistencyWithinLimit(consistencyPct, limitPercent))),
         holdReasons: Object.freeze([
           ...(row.canonical_model && row.purchased_rule_id === null
             ? ["PURCHASED_RULE_UNAVAILABLE"]
@@ -620,13 +633,22 @@ export class DrizzleChallengeReadPersistence implements ChallengeReadPort {
           ...(row.canonical_model && completionPolicy?.type === "NOT_ELIGIBLE"
             ? completionPolicy.reasons
             : []),
+          // Breach wins applies to every row, including legacy rows without a purchased rule.
+          ...(!row.canonical_model && completionPolicy?.type === "NOT_ELIGIBLE"
+            ? completionPolicy.reasons.filter(
+                (reason) =>
+                  reason === "BREACH_WINS" ||
+                  reason === "RISK_STATE_UNAVAILABLE" ||
+                  reason === "CONSISTENCY_LIMIT_EVIDENCE_INCOMPLETE",
+              )
+            : []),
           ...(!row.canonical_model && row.completion_hold === true
             ? ["SCALPING_CONTRIBUTION_ABOVE_LIMIT"]
             : []),
           ...(!row.canonical_model &&
           consistencyPct !== null &&
-          limit !== null &&
-          decimalFromString(consistencyPct).greaterThan(limit)
+          limitPercent !== null &&
+          !consistencyWithinLimit(consistencyPct, limitPercent)
             ? ["CONSISTENCY_ABOVE_LIMIT"]
             : []),
         ]),

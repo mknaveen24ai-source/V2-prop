@@ -306,6 +306,70 @@ tests:
         alertname: EngineNotReady
         exp_alerts: []
 
+  # ---- BreachDisableLatencyHigh ----------------------------------------------------------------
+  # The Engine pre-zeroes the histogram, so every series starts at 0 and the first breach is a 0 -> 1
+  # step. Buckets are the ones around the 2 s threshold (the Engine also has edges below 1 s and at 5 s).
+  - name: BreachDisableLatencyHigh fires at once for one breach slower than 2 s, and resolves when the window passes
+    interval: 1m
+    input_series:
+      # One breach disabled the account in 3 s, seen at minute 2 (the 2 s bucket stays at 0).
+      - series: 'prop_venturas_engine_breach_latency_seconds_bucket{service="engine",stage="disabled",le="1"}'
+        values: "0x12"
+      - series: 'prop_venturas_engine_breach_latency_seconds_bucket{service="engine",stage="disabled",le="2"}'
+        values: "0x12"
+      - series: 'prop_venturas_engine_breach_latency_seconds_bucket{service="engine",stage="disabled",le="3"}'
+        values: "0 0 1x10"
+      - series: 'prop_venturas_engine_breach_latency_seconds_bucket{service="engine",stage="disabled",le="10"}'
+        values: "0 0 1x10"
+      - series: 'prop_venturas_engine_breach_latency_seconds_bucket{service="engine",stage="disabled",le="+Inf"}'
+        values: "0 0 1x10"
+    alert_rule_test:
+      # No `for:`: it is firing at the first evaluation that sees the breach.
+      - eval_time: 2m
+        alertname: BreachDisableLatencyHigh
+        exp_alerts:
+          - exp_labels: { severity: critical }
+            exp_annotations:
+              summary: "Breach tick-to-disabled p95 is 2.95s"
+              description: "In the last 5 minutes the 95th percentile of the time from an accepted tick to the account refusing new orders (the durable breach claim committed) was above 2 s. A breached account kept accepting orders for that long. Check Engine event-loop lag, the database pool and slow breach claim transactions."
+      # Five minutes after the step the increase is 0 again: silence is quiet.
+      - eval_time: 10m
+        alertname: BreachDisableLatencyHigh
+        exp_alerts: []
+  - name: BreachDisableLatencyHigh stays quiet with no breach, for a fast breach, and for a slow detection stage
+    interval: 1m
+    input_series:
+      # Pre-zeroed `disabled` series: no breach has happened, so every bucket stays 0.
+      # A 0.4 s breach at minute 3 (every bucket from 1 s up counts it).
+      - series: 'prop_venturas_engine_breach_latency_seconds_bucket{service="engine",stage="disabled",le="1"}'
+        values: "0 0 0 1x8"
+      - series: 'prop_venturas_engine_breach_latency_seconds_bucket{service="engine",stage="disabled",le="2"}'
+        values: "0 0 0 1x8"
+      - series: 'prop_venturas_engine_breach_latency_seconds_bucket{service="engine",stage="disabled",le="3"}'
+        values: "0 0 0 1x8"
+      - series: 'prop_venturas_engine_breach_latency_seconds_bucket{service="engine",stage="disabled",le="10"}'
+        values: "0 0 0 1x8"
+      - series: 'prop_venturas_engine_breach_latency_seconds_bucket{service="engine",stage="disabled",le="+Inf"}'
+        values: "0 0 0 1x8"
+      # A 3 s `detected` sample is queue wait, not the disable latency this alert watches.
+      - series: 'prop_venturas_engine_breach_latency_seconds_bucket{service="engine",stage="detected",le="1"}'
+        values: "0x10"
+      - series: 'prop_venturas_engine_breach_latency_seconds_bucket{service="engine",stage="detected",le="2"}'
+        values: "0x10"
+      - series: 'prop_venturas_engine_breach_latency_seconds_bucket{service="engine",stage="detected",le="3"}'
+        values: "0 0 0 1x8"
+      - series: 'prop_venturas_engine_breach_latency_seconds_bucket{service="engine",stage="detected",le="10"}'
+        values: "0 0 0 1x8"
+      - series: 'prop_venturas_engine_breach_latency_seconds_bucket{service="engine",stage="detected",le="+Inf"}'
+        values: "0 0 0 1x8"
+    alert_rule_test:
+      - eval_time: 1m
+        alertname: BreachDisableLatencyHigh
+        exp_alerts: []
+      - eval_time: 4m
+        alertname: BreachDisableLatencyHigh
+        exp_alerts: []
+
   # ---- WorkerHeartbeatStale ------------------------------------------------------------------
   - name: WorkerHeartbeatStale fires when the heartbeat is old, and when the row is missing
     interval: 1m

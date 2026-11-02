@@ -250,6 +250,16 @@ export class PositionCloseService {
         version: settled.positionVersion,
       });
     }
+    // D-04 / D-61: this settlement already claimed the terminal breach (flat at or below a floor).
+    // Mirror the durable BREACH_PROCESSING state so nothing trades on the account and the
+    // post-commit evaluation below is a no-op instead of a second claim.
+    if (settled.terminalBreach !== undefined && settled.terminalBreach !== null) {
+      hotState.updateAccountStatus(
+        account.id,
+        "BREACH_PROCESSING",
+        BigInt(settled.terminalBreach.accountVersion),
+      );
+    }
     this.runtime.synchronizeMarketDataRequirements();
     if (quote !== undefined) await this.liveRisk.evaluateSettledAccount(account.id, quote);
   }

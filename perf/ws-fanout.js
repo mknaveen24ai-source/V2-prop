@@ -24,6 +24,9 @@ const quotes = new Counter("ws_quotes_received");
 const ticksSent = new Counter("ws_ticks_sent");
 const authenticated = new Counter("ws_authenticated");
 const failedSockets = new Counter("ws_failed_sockets");
+// R-08: a socket the Engine/API closes before the script's own scheduled close (for example the
+// 4401 session re-validation failure that once ended every socket at ~7.5 s).
+const unexpectedCloses = new Counter("ws_unexpected_closes");
 
 export const options = {
   scenarios: {
@@ -45,6 +48,7 @@ export const options = {
   thresholds: {
     ws_quote_delivery_ms: ["p(95)<250", "p(99)<1000"],
     ws_failed_sockets: ["count<1"],
+    ws_unexpected_closes: ["count<1"],
   },
   summaryTrendStats: ["avg", "med", "p(90)", "p(95)", "p(99)", "max"],
 };
@@ -59,6 +63,7 @@ export function socket() {
   const token = ticket.status === 200 ? ticket.json("data.ticket") : undefined;
   if (!token) return failedSockets.add(1);
   const closeAt = (CONNECT_SECONDS + HOLD_SECONDS) * 1000 - (Date.now() - exec.scenario.startTime);
+  let scriptedClose = false;
   const response = ws.connect(WS_URL, { headers: { Origin: ORIGIN } }, (s) => {
     s.on("open", () => s.send(JSON.stringify({ v: 1, type: "AUTH", token })));
     s.on("message", (raw) => {
@@ -72,7 +77,16 @@ export function socket() {
       }
     });
     s.on("error", () => failedSockets.add(1));
-    s.setTimeout(() => s.close(), Math.max(1000, closeAt));
+    s.on("close", () => {
+      if (!scriptedClose) unexpectedCloses.add(1);
+    });
+    s.setTimeout(
+      () => {
+        scriptedClose = true;
+        s.close();
+      },
+      Math.max(1000, closeAt),
+    );
   });
   check(response, { "upgraded 101": (r) => r && r.status === 101 }) || failedSockets.add(1);
 }

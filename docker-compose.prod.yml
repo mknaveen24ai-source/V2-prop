@@ -118,9 +118,38 @@ services:
       context: .
       target: engine
     image: prop-venturas/engine:${PROP_VENTURAS_IMAGE_TAG:-local}
+    # R-01 (b) / D-14: ONE Engine under this supervisor. Docker only acts when the process exits,
+    # so the Engine exits non-zero by itself on ownership loss, on a lock it cannot take within
+    # 120 s, and on a boot that has not settled in 300 s (process-supervision.ts). Docker's
+    # restart delay starts at 100 ms, doubles per fast failure up to 1 min, and resets after the
+    # container ran 10 s.
     restart: unless-stopped
-    # The Engine secures in-flight state on SIGTERM before exiting.
+    # The Engine secures in-flight state on SIGTERM before exiting. A self-exit bounds its own
+    # graceful stop at 45 s (ENGINE_SUPERVISION_DEFAULTS.exitGraceMilliseconds), so this must stay
+    # at least 10 s above that; engine-compose-supervision.test.ts pins the relationship.
     stop_grace_period: 60s
+    # Engine boot is O(accounts): measured 61-80 s of UTC-boundary recovery at 18,039 accounts
+    # plus two full hydrations (output/phase07-handoff/discovery/D1-r01.md F20). start_period 240 s
+    # is about 2x the 20k-account estimate and stays below the 300 s boot deadline, so a healthy
+    # slow boot is never reported unhealthy and a wedged one is. start_interval probes every 2 s
+    # during the boot window (Docker >= 25) so the container turns healthy as soon as /ready
+    # answers, not up to a whole interval later. After that, 10 s x 3 retries flags a stuck
+    # Engine within about 30 s. Docker does not restart an unhealthy container; the restart is
+    # the Engine's own exit. The test repeats the image HEALTHCHECK command because Compose
+    # merges per field and an inherited test is easy to lose.
+    healthcheck:
+      test:
+        - CMD
+        - node
+        - /usr/local/lib/prop-venturas/http-healthcheck.mjs
+        - /ready
+        - ENGINE_PORT
+        - "4100"
+      interval: 10s
+      timeout: 5s
+      retries: 3
+      start_period: 240s
+      start_interval: 2s
     env_file:
       - .env
     environment:

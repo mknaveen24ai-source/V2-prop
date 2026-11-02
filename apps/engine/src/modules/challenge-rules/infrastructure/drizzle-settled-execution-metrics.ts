@@ -1,4 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
+import { isEndOfDayDailyReferenceMode } from "@propfirm/shared/challenge-products";
 import { decimalFromString, decimalToString } from "@propfirm/shared/decimal";
 import { withTransaction, type DatabaseClient, type DatabaseTransaction } from "@propfirm/database";
 import type { BrokerCalendarPort } from "../../risk/application/index.js";
@@ -226,9 +227,10 @@ export class DrizzleChallengeSettledExecutionMetrics implements ChallengeSettled
       [execution.attempt_id, execution.executed_at, execution.duration_days],
     );
 
-    // New EOD contracts retain their captured reference throughout the broker day.
-    // Legacy models keep their intraday closed-balance ratchet.
-    if (execution.daily_reference_mode !== "EOD_CLOSED_BALANCE") {
+    // End-of-day contracts (closed balance, or max(closed balance, equity) from rule version 4 /
+    // migration 0059) retain the reference captured at 00:00 UTC throughout the broker day.
+    // Only legacy models with no end-of-day mode keep their intraday closed-balance ratchet.
+    if (!isEndOfDayDailyReferenceMode(execution.daily_reference_mode)) {
       const dailyFloor = decimalToString(
         decimalFromString(execution.settled_balance)
           .times(decimalFromString("100").minus(execution.daily_loss_percent))

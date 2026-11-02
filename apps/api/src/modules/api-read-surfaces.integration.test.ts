@@ -40,7 +40,9 @@ describe("Commerce and Challenge owned read surfaces", () => {
       migrationsFolder,
     });
     commerce = new DrizzleCommerceReadPersistence(testDatabase.client);
-    challenges = new DrizzleChallengeReadPersistence(testDatabase.client);
+    // D-04/D-61 (FI-02): the progress view reads the current-UTC-day floors, so the clock is
+    // pinned to the day of the seeded daily_risk_states row.
+    challenges = new DrizzleChallengeReadPersistence(testDatabase.client, { now: () => NOW });
   }, 30_000);
 
   afterEach(async () => {
@@ -200,8 +202,8 @@ describe("Commerce and Challenge owned read surfaces", () => {
 
     const activeRules = new DrizzleActiveChallengeRuleResolver(testDatabase.client);
     expect(await activeRules.current(productId)).toMatchObject({
-      ruleSnapshotVersion: 3,
-      ruleSnapshot: { ruleVersion: 3, durationDays: null },
+      ruleSnapshotVersion: 4,
+      ruleSnapshot: { ruleVersion: 4, durationDays: null },
     });
     const originalRule = (await commerce.getProduct(productId)).modelRuleVersionId;
     const nextRule = randomUUID();
@@ -253,7 +255,7 @@ describe("Commerce and Challenge owned read surfaces", () => {
       [originalRule],
     );
     expect(await activeRules.current(productId)).toMatchObject({
-      ruleSnapshotVersion: 3,
+      ruleSnapshotVersion: 4,
       ruleSnapshot: {
         durationDays: null,
         dailyLossPercent: "2.00000000",
@@ -329,10 +331,12 @@ describe("Commerce and Challenge owned read surfaces", () => {
        VALUES ($1,$2,$3,'ONE_STEP',100000,1,1,'ACTIVE',$4,0)`,
       [challengeId, ownerId, order.orderId, NOW],
     );
+    // FI-02 (commit 28cb4b2) fails closed without a snapshot consistency limit (no default %), so
+    // the legacy snapshot carries the approved inclusive 35% limit (DECISIONS.md D-73/D-74 plan values).
     await testDatabase.client.query(
       `INSERT INTO challenge_phases
          (id,challenge_id,phase_number,rule_snapshot,profit_target_pct,status,created_at)
-       VALUES ($1,$2,1,'{"internal":"not-public"}'::jsonb,7.5,'ACTIVE',$3)`,
+       VALUES ($1,$2,1,'{"internal":"not-public","consistencyPercent":"35.00000000"}'::jsonb,7.5,'ACTIVE',$3)`,
       [phaseId, challengeId, NOW],
     );
     await testDatabase.client.query(
@@ -427,11 +431,11 @@ describe("Commerce and Challenge owned read surfaces", () => {
     );
 
     await testDatabase.client.query(
-      "UPDATE challenge_profit_aggregates SET consistency_pct=25,highest_profitable_day=2000 WHERE challenge_phase_attempt_id=$1",
+      "UPDATE challenge_profit_aggregates SET consistency_pct=40,highest_profitable_day=3200 WHERE challenge_phase_attempt_id=$1",
       [attemptId],
     );
     await expect(challenges.progress(ownerId, phaseId)).resolves.toMatchObject({
-      consistency: { currentPercent: "25.00000000", compliant: false },
+      consistency: { currentPercent: "40.00000000", compliant: false },
       completion: {
         eligibleForAdminReview: false,
         holdReasons: ["CONSISTENCY_ABOVE_LIMIT"],

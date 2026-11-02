@@ -39,3 +39,17 @@ export {
   type NewPayoutStatusEvent,
   type PayoutStatusEvent,
 } from "./payout-status-events.js";
+export {
+  PAYOUT_SETTLEMENT_MODES,
+  payoutSettlementEvidence,
+  type NewPayoutSettlementEvidence,
+  type PayoutSettlementEvidence,
+  type PayoutSettlementMode,
+} from "./payout-settlement-evidence.js";
+export {
+  PAYOUT_PROCEED_PAYOUT_STATUSES,
+  payoutProceedAuthorizations,
+  type NewPayoutProceedAuthorization,
+  type PayoutProceedAuthorization,
+  type PayoutProceedPayoutStatus,
+} from "./payout-proceed-authorizations.js";

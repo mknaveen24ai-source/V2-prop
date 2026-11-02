@@ -41,7 +41,7 @@ const stop = startMonitor({
   pids: stack.pids,
   pgContainer: "pf-sec-pg",
   pgUser: "pf_sec",
-  pgDatabase: "pf_sec",
+  pgDatabase: "pf_sec_test",
   redisContainer: "pf-sec-redis",
 });
 const started = Date.now();

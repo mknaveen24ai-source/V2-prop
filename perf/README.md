@@ -6,14 +6,14 @@ Run against the disposable security stack in production mode (`NODE_ENV=producti
 pnpm build
 SEC_PERF_PROBE_DIR=$PWD/perf/results SEC_HARNESS_INGEST=true node security-tests/stack.mjs up
 export SEED_PASSWORD='<12+ chars, your choice>'
-(cd tools/test-harness && APP_ENV=test SEED_ALLOW_DATABASE=pf_sec \
+(cd tools/test-harness && APP_ENV=test SEED_ALLOW_DATABASE=pf_sec_test \
   pnpm seed --stack ../../security-tests/.state/stack.json --concurrency 32)   # ~22 min
 
 node perf/run.mjs api-load.js PROFILE=load      # 500 VUs, 10 min
 node perf/run.mjs api-load.js PROFILE=stress    # ramps until >5 % errors, then aborts
 node perf/run.mjs api-load.js PROFILE=spike     # 0 → 5× peak in 30 s, then recovery
 node perf/run.mjs api-load.js PROFILE=soak SOAK_MINUTES=30
-node perf/run.mjs ws-fanout.js SOCKETS=100      # also 1000, 5000
+node perf/run.mjs ws-fanout.js SOCKETS=100      # also 1000, 5000; fails on any unexpected close (R-08)
 # Orders are refused while the stack clock is in the weekend payment window:
 SEC_PERF_PROBE_DIR=$PWD/perf/results SEC_HARNESS_INGEST=true SEC_CLOCK_ADVANCE_HOURS=48 \
   node security-tests/stack.mjs restart

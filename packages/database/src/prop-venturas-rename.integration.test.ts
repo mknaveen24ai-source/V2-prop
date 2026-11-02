@@ -22,6 +22,7 @@ const OLD_BRAND = "pipzora";
 const migrationsFolder = fileURLToPath(new URL("./migrations", import.meta.url));
 const NOW = new Date("2026-10-12T08:00:00Z");
 let checkpointFolder: string;
+let renameFolder: string;
 
 const databases: IsolatedTestDatabase[] = [];
 async function create(folder: string): Promise<IsolatedTestDatabase> {
@@ -33,14 +34,14 @@ async function create(folder: string): Promise<IsolatedTestDatabase> {
   return database;
 }
 
-/** The chain exactly as it stood before 0057 (journal entries 0000-0056). */
-async function createCheckpointFolder(): Promise<string> {
-  const folder = await mkdtemp(join(tmpdir(), "prop-venturas-rename-pre57-"));
+/** The chain cut after the first `count` journal entries (idx below `count`). */
+async function createCheckpointFolder(count: number): Promise<string> {
+  const folder = await mkdtemp(join(tmpdir(), `prop-venturas-rename-pre${count}-`));
   await mkdir(join(folder, "meta"));
   const journal = JSON.parse(
     await readFile(join(migrationsFolder, "meta/_journal.json"), "utf8"),
   ) as { entries: { idx: number; tag: string }[] };
-  const entries = journal.entries.filter(({ idx }) => idx < 57);
+  const entries = journal.entries.filter(({ idx }) => idx < count);
   await writeFile(join(folder, "meta/_journal.json"), JSON.stringify({ ...journal, entries }));
   await Promise.all(
     entries.map(({ tag }) =>
@@ -51,7 +52,10 @@ async function createCheckpointFolder(): Promise<string> {
 }
 
 beforeAll(async () => {
-  checkpointFolder = await createCheckpointFolder();
+  // 0000-0056: the chain exactly as it stood before 0057. 0000-0057: the chain that ends at the
+  // rename, so later migrations that legitimately redefine a function do not enter the comparison.
+  checkpointFolder = await createCheckpointFolder(57);
+  renameFolder = await createCheckpointFolder(58);
 }, 30_000);
 afterAll(async () => {
   for (const database of databases) {
@@ -59,6 +63,7 @@ afterAll(async () => {
     await database.destroy();
   }
   await rm(checkpointFolder, { recursive: true, force: true });
+  await rm(renameFolder, { recursive: true, force: true });
 });
 
 /** Every catalog place a database object can carry a name or source text, case-insensitively. */
@@ -166,7 +171,7 @@ describe("migration 0057 retires the previous product name from the database", (
           [],
         )
       ).rows,
-    ).toEqual([{ n: 59 }]);
+    ).toEqual([{ n: 62 }]);
     expect(
       (
         await database.client.query(
@@ -320,7 +325,10 @@ describe("migration 0057 retires the previous product name from the database", (
     expect(modelBefore).toHaveLength(1);
     expect(await previousBrandInCatalog(database)).not.toEqual([]);
 
-    await applyMigrations({ database: database.client.db, migrationsFolder });
+    await applyMigrations({
+      database: database.client.db,
+      migrationsFolder: renameFolder,
+    });
 
     // Identical logic: every recreated source differs from the installed one only by the two
     // documented token substitutions, and every renamed function keeps its source untouched.
@@ -419,7 +427,9 @@ describe("migration 0057 retires the previous product name from the database", (
       ).rows,
     ).toEqual([{ rule_snapshot: purchasedSnapshot }]);
 
-    // Replaying the runner is a no-op.
+    // The rest of the chain applies on top of the renamed database; replaying it is a no-op.
+    await applyMigrations({ database: database.client.db, migrationsFolder });
+    const afterFullChain = await functionSources(database);
     await applyMigrations({ database: database.client.db, migrationsFolder });
     expect(
       (
@@ -428,8 +438,8 @@ describe("migration 0057 retires the previous product name from the database", (
           [],
         )
       ).rows,
-    ).toEqual([{ n: 59 }]);
-    expect(await functionSources(database)).toEqual(after);
+    ).toEqual([{ n: 62 }]);
+    expect(await functionSources(database)).toEqual(afterFullChain);
   }, 90_000);
 
   it.each([

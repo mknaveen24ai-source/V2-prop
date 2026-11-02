@@ -53,17 +53,26 @@ function address(server: Server): string {
   return `http://127.0.0.1:${bound.port}`;
 }
 
-async function waitUntil(check: () => boolean): Promise<void> {
-  const deadline = Date.now() + 2_000;
+async function waitUntil(check: () => boolean, timeoutMilliseconds = 2_000): Promise<void> {
+  const deadline = Date.now() + timeoutMilliseconds;
   while (!check()) {
     if (Date.now() >= deadline) throw new Error("Security transition did not complete");
     await new Promise<void>((resolve) => setTimeout(resolve, 5));
   }
 }
 
+/** One Engine -> API internal realtime call, as seen on the wire by the real verifier. */
+interface InternalCall {
+  readonly action: "consume" | "validate";
+  readonly status: number;
+  readonly bodyKeys: readonly string[];
+}
+
 describe("Phase 1 durable session invalidation across API and Engine sockets", () => {
   let database: IsolatedTestDatabase;
-  const redis = createClient({ url: "redis://127.0.0.1:6380" });
+  // CI sets REDIS_URL=redis://localhost:6380; local runs point it at a disposable container
+  // (output/phase06-handoff/test-env.sh) so no developer Redis is written to.
+  const redis = createClient({ url: process.env["REDIS_URL"] ?? "redis://127.0.0.1:6380" });
   let clients: RuntimeClients;
   let tickets: RealtimeTicketService;
   let api: INestApplication;
@@ -165,11 +174,29 @@ describe("Phase 1 durable session invalidation across API and Engine sockets", (
         maximumLossyFrames: 32,
       },
     );
-    const verifier = new ApiRealtimeTicketVerifier({
-      apiBaseUrl: apiUrl,
-      authSecret: SECRET,
-      requestTimeoutMilliseconds: 250,
-    });
+    // Records what the REAL verifier sends and what the REAL strict API route answers, so a
+    // test can tell a 401 session rejection from a 400 schema rejection.
+    const internalCalls: InternalCall[] = [];
+    const recordingFetch: typeof fetch = async (input, init) => {
+      const response = await fetch(input, init);
+      const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+      const action = url.endsWith("/validate") ? "validate" : "consume";
+      const body: unknown = typeof init?.body === "string" ? JSON.parse(init.body) : {};
+      internalCalls.push({
+        action,
+        status: response.status,
+        bodyKeys: Object.keys(body as Record<string, unknown>).sort(),
+      });
+      return response;
+    };
+    const verifier = new ApiRealtimeTicketVerifier(
+      {
+        apiBaseUrl: apiUrl,
+        authSecret: SECRET,
+        requestTimeoutMilliseconds: 250,
+      },
+      recordingFetch,
+    );
     const realtime = new TraderRealtimeServer({
       server,
       authenticator: {
@@ -196,6 +223,7 @@ describe("Phase 1 durable session invalidation across API and Engine sockets", (
       realtime,
       broadcaster,
       url: address(server).replace("http:", "ws:") + "/realtime",
+      validations: () => internalCalls.filter((call) => call.action === "validate"),
     };
   }
 
@@ -207,9 +235,13 @@ describe("Phase 1 durable session invalidation across API and Engine sockets", (
     const { ticket } = await tickets.issue(principal);
     const socket = new WebSocket(engineUrl, { origin: "http://localhost:3000" });
     const frames: { type: string }[] = [];
+    const closed: { code: number | undefined } = { code: undefined };
     socket.on("message", (body: Buffer) =>
       frames.push(JSON.parse(body.toString()) as { type: string }),
     );
+    socket.on("close", (code: number) => {
+      closed.code = code;
+    });
     sockets.push(socket);
     await once(socket, "open");
     socket.send(JSON.stringify({ v: 1, type: "AUTH", token: ticket }));
@@ -218,7 +250,7 @@ describe("Phase 1 durable session invalidation across API and Engine sockets", (
     );
     if (expectAccepted)
       socket.send(JSON.stringify({ v: 1, type: "SUBSCRIBE", symbols: ["EURUSD"] }));
-    return { socket, frames };
+    return { socket, frames, closed };
   }
 
   it("logout and owned revoke disconnect only the intended session, and reject its reconnect", async () => {
@@ -288,12 +320,21 @@ describe("Phase 1 durable session invalidation across API and Engine sockets", (
     const principal = await session(owner);
     const host = await engine(200);
     const connection = await connect(host.url, principal);
+    // [R-08] Positive control first: the session is healthy and stays connected through
+    // real re-validation cycles. Only then is the durable revoke applied.
+    await waitUntil(() => host.validations().length >= 2, 4_000);
+    expect(connection.socket.readyState).toBe(1);
+    expect(host.validations().every((call) => call.status === 200)).toBe(true);
     await database.client.query(
       "UPDATE trader_sessions SET revoked_at=CURRENT_TIMESTAMP WHERE id=$1",
       [principal.sessionId],
     );
     await waitUntil(() => connection.socket.readyState === 3);
     expect(host.broadcaster.clientCount).toBe(0);
+    // [R-08] The close must be the API's 401 session rejection, not a 400 schema rejection.
+    expect(host.validations().at(-1)?.status).toBe(401);
+    expect(host.validations().some((call) => call.status === 400)).toBe(false);
+    expect(connection.closed.code).toBe(4401);
     await expect(
       tickets.validate({ userId: owner, sessionId: principal.sessionId, tokenVersion: "1" }),
     ).rejects.toMatchObject({ code: "REALTIME_TICKET_SESSION_INVALID" });
@@ -302,6 +343,66 @@ describe("Phase 1 durable session invalidation across API and Engine sockets", (
     const wrongVersion = await session(owner);
     await database.client.query("UPDATE users SET token_version=2 WHERE id=$1", [owner]);
     await connect(host.url, wrongVersion, false);
+  });
+
+  it("[R-08] a healthy session stays connected across 3+ re-validation cycles; every /validate is a 200 with exactly the contract body", async () => {
+    const owner = await user();
+    const principal = await session(owner);
+    const host = await engine(300); // validation every 150 ms
+    const connection = await connect(host.url, principal);
+    await waitUntil(() => host.validations().length >= 3, 4_000);
+    const validations = host.validations();
+    expect(validations.every((call) => call.status === 200)).toBe(true);
+    expect(
+      validations.every((call) => call.bodyKeys.join(",") === "sessionId,tokenVersion,userId"),
+    ).toBe(true);
+    expect(connection.socket.readyState).toBe(1);
+    expect(connection.closed.code).toBeUndefined();
+    expect(host.broadcaster.clientCount).toBe(1);
+    expect(host.realtime.connectionCount).toBe(1);
+    // AUTH_OK, the initial SNAPSHOT, the SUBSCRIBE SNAPSHOT and one reconciliation SNAPSHOT per cycle.
+    expect(
+      connection.frames.filter((frame) => frame.type === "SNAPSHOT").length,
+    ).toBeGreaterThanOrEqual(3);
+    expect(connection.frames.some((frame) => frame.type === "ERROR")).toBe(false);
+  });
+
+  it("[R-08] a token_version bump closes an already-connected socket via fallback validation with a 401", async () => {
+    const owner = await user();
+    const principal = await session(owner);
+    const host = await engine(200);
+    const connection = await connect(host.url, principal);
+    await waitUntil(() => host.validations().length >= 1, 4_000);
+    expect(connection.socket.readyState).toBe(1);
+    expect(host.validations().every((call) => call.status === 200)).toBe(true);
+    await database.client.query("UPDATE users SET token_version=2 WHERE id=$1", [owner]);
+    await waitUntil(() => connection.socket.readyState === 3);
+    expect(host.broadcaster.clientCount).toBe(0);
+    expect(host.validations().at(-1)?.status).toBe(401);
+    expect(host.validations().some((call) => call.status === 400)).toBe(false);
+    expect(connection.closed.code).toBe(4401);
+  });
+
+  it("[R-08] the internal validate route stays strict: extra keys are a 400, the 3-field body is a 200", async () => {
+    // Pins the contract the Engine verifier must meet. The fix for R-08 is on the Engine side;
+    // relaxing this schema to accept unknown keys would hide a repeat of the regression.
+    const owner = await user();
+    const principal = await session(owner);
+    const post = (body: Record<string, unknown>) =>
+      fetch(`${apiUrl}/internal/realtime/tickets/validate`, {
+        method: "POST",
+        headers: { "content-type": "application/json", authorization: `Bearer ${SECRET}` },
+        body: JSON.stringify(body),
+      });
+    const reference = { userId: owner, sessionId: principal.sessionId, tokenVersion: "1" };
+    expect((await post(reference)).status).toBe(200);
+    const wide = await post({
+      ...reference,
+      sessionExpiresAt: new Date(Date.now() + 60_000).toISOString(),
+      accountIds: [],
+    });
+    expect(wide.status).toBe(400);
+    expect(JSON.stringify(await wide.json())).toContain("VALIDATION_FAILED");
   });
 
   it("local authoritative expiry closes idle sockets and internal HTTP validation rejects browser callers", async () => {

@@ -50,8 +50,15 @@ describe("PostgreSQL database foundation", () => {
     );
 
     expect(tables.rows.map((row) => row.table_name)).toEqual([
+      "account_activity_events",
       "account_day_authorities",
       "account_events",
+      "account_lifecycle_accounts",
+      "account_lifecycle_adoptions",
+      "account_lifecycle_holds",
+      "account_lifecycles",
+      "account_liquidation_attempts",
+      "account_liquidation_intents",
       "account_risk_holds",
       "admin_audit_events",
       "admin_break_glass_sessions",
@@ -126,6 +133,8 @@ describe("PostgreSQL database foundation", () => {
       "economic_events",
       "email_verification_tokens",
       "engine_risk_continuity_epochs",
+      "evaluation_qualification_reconciliations",
+      "evaluation_qualifications",
       "fraud_scan_state",
       "friday_close_attempts",
       "friday_close_intents",
@@ -163,10 +172,12 @@ describe("PostgreSQL database foundation", () => {
       "payment_provider_invoices",
       "payment_reconciliation_attempts",
       "payments",
+      "payout_proceed_authorizations",
       "payout_provider_transfers",
       "payout_reconciliation_resolutions",
       "payout_requests",
       "payout_reviews",
+      "payout_settlement_evidence",
       "payout_status_events",
       "platform_limits",
       "policy_acceptances",
@@ -212,7 +223,7 @@ describe("PostgreSQL database foundation", () => {
       [],
     );
 
-    expect(appliedMigrations.rows[0]?.count).toBe("59");
+    expect(appliedMigrations.rows[0]?.count).toBe("62");
 
     const index = await testDatabase.client.query<{ indexdef: string }>(
       `SELECT indexdef

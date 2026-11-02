@@ -254,6 +254,8 @@ describe("Drizzle Challenge lifecycle persistence against PostgreSQL", () => {
   async function seedCompletedOrder(
     challengeType: ChallengeType,
     label: string,
+    // `null` omits the consistency limit from the purchased snapshot (there is no default %).
+    consistencyPercent: string | null = "35.00000000",
   ): Promise<AuthorizedChallengeCreationSpec> {
     const productId = randomUUID();
     const orderId = randomUUID();
@@ -262,6 +264,9 @@ describe("Drizzle Challenge lifecycle persistence against PostgreSQL", () => {
       accountSize: ACCOUNT_SIZE,
       dailyLossPercent: "2.00000000",
       maxDrawdownPercent: "4.00000000",
+      ...(consistencyPercent === null ? {} : { consistencyPercent }),
+      // There is no built-in default target: the purchased snapshot supplies it (fail closed).
+      phases: [{ phaseNumber: 1, profitTargetPercent: "15.00000000" }],
       productVersion: 1,
       ruleSnapshotVersion: 1,
     };
@@ -476,7 +481,11 @@ describe("Drizzle Challenge lifecycle persistence against PostgreSQL", () => {
     const spec = await seedCompletedOrder("ONE_STEP", "DAY15-INVALID-BOOTSTRAP");
     const invalid = {
       ...spec,
-      ruleSnapshot: { maxDrawdownPercent: "4.00000000" },
+      // Complete phase target, missing daily loss: the failure must come from the bootstrap.
+      ruleSnapshot: {
+        maxDrawdownPercent: "4.00000000",
+        phases: [{ phaseNumber: 1, profitTargetPercent: "15.00000000" }],
+      },
     };
 
     await expect(
@@ -1035,10 +1044,44 @@ describe("Drizzle Challenge lifecycle persistence against PostgreSQL", () => {
     ).toHaveLength(0);
   });
 
-  async function seedEligibleCompletion(label: string, executedAt: Date) {
-    const spec = await seedCompletedOrder("ONE_STEP", label);
+  /**
+   * `floors` positions the stored drawdown floors relative to the seeded 11500 equity (target
+   * reached). The completion check reads the CURRENT UTC day's daily row, so a row for the
+   * deadline day (09-29) is added next to the bootstrap row for the start day (08-30).
+   */
+  async function seedEligibleCompletion(
+    label: string,
+    executedAt: Date,
+    floors: {
+      readonly dailyFloor?: string;
+      readonly trailingFloor?: string;
+      readonly consistencyPercent?: string | null;
+    } = {},
+  ) {
+    const spec = await seedCompletedOrder("ONE_STEP", label, floors.consistencyPercent);
     const created = await createUseCase(new DrizzleChallengeRiskBootstrap()).execute(spec);
     await setFirstClosedTradeClock(created.attemptId);
+    await testDatabase.client.query(
+      `INSERT INTO daily_risk_states
+         (id, trading_account_id, broker_trading_day, reference_balance, reference_equity,
+          daily_reference, daily_floor, reference_source, captured_at, rule_snapshot_version)
+       VALUES ($1, $2, $3, $4, $4, $4, $5, 'STARTING_BALANCE', $6, 1)`,
+      [
+        randomUUID(),
+        created.tradingAccountId,
+        DEADLINE_AT.toISOString().slice(0, 10),
+        ACCOUNT_SIZE,
+        floors.dailyFloor ?? "9800.00000000",
+        DEADLINE_AT,
+      ],
+    );
+    if (floors.trailingFloor !== undefined) {
+      await testDatabase.client.query(
+        `UPDATE drawdown_states SET current_floor = $2
+          WHERE trading_account_id = $1 AND drawdown_type = 'TRAILING_BALANCE'`,
+        [created.tradingAccountId, floors.trailingFloor],
+      );
+    }
     await testDatabase.client.query(
       `UPDATE challenge_profit_aggregates
           SET total_net_profit = '1500', highest_profitable_day = '300',
@@ -1436,20 +1479,7 @@ describe("Drizzle Challenge lifecycle persistence against PostgreSQL", () => {
     });
   });
 
-  it("returns an authoritative completion/new-breach same-boundary tie without writes", async () => {
-    const boundary = new Date(DEADLINE_AT.getTime() - 1);
-    const created = await seedEligibleCompletion("BREACH-TIE", boundary);
-    const result = await new RequestChallengeCompletionReviewUseCase(
-      new DrizzleChallengeLifecyclePersistence(testDatabase.client),
-      new MutableClock(boundary),
-    ).execute(created.attemptId, { simultaneousNewTerminalBreachAt: boundary });
-    expect(result).toEqual({ type: "UNRESOLVED_TERMINAL_BREACH_TIE" });
-    expect((await lifecycleRows(created.challengeId))[0]).toMatchObject({
-      challenge_status: "ACTIVE",
-      phase_status: "ACTIVE",
-      attempt_status: "ACTIVE",
-      account_status: "ACTIVE",
-    });
+  async function reviewWrites(attemptId: string, challengeId: string) {
     const writes = await testDatabase.client.query<
       { review_requests: string; review_outbox: string } & Record<string, unknown>
     >(
@@ -1458,9 +1488,134 @@ describe("Drizzle Challenge lifecycle persistence against PostgreSQL", () => {
            WHERE challenge_phase_attempt_id = $1) AS review_requests,
          (SELECT COUNT(*)::text FROM outbox_messages
            WHERE aggregate_id = $2 AND event_type = 'ChallengePhaseReviewRequested') AS review_outbox`,
-      [created.attemptId, created.challengeId],
+      [attemptId, challengeId],
     );
-    expect(writes.rows[0]).toEqual({ review_requests: "0", review_outbox: "0" });
+    return writes.rows[0];
+  }
+
+  // D-04 / D-61 (A): equity 11500 is target-reached (15% of 10000). When it is also at or below a
+  // stored floor and the Engine has NOT recorded a breach, the API still refuses: breach wins.
+  it.each([
+    ["equity == daily floor", { dailyFloor: "11500.00000000" }, "NOT_ELIGIBLE"],
+    ["equity below daily floor", { dailyFloor: "11500.00000001" }, "NOT_ELIGIBLE"],
+    ["equity == trailing floor", { trailingFloor: "11500.00000000" }, "NOT_ELIGIBLE"],
+    ["equity below trailing floor", { trailingFloor: "11500.00000001" }, "NOT_ELIGIBLE"],
+    [
+      "equity == both floors",
+      { dailyFloor: "11500.00000000", trailingFloor: "11500.00000000" },
+      "NOT_ELIGIBLE",
+    ],
+    ["daily floor one minor unit below equity", { dailyFloor: "11499.99999999" }, "REQUESTED"],
+    [
+      "trailing floor one minor unit below equity",
+      { trailingFloor: "11499.99999999" },
+      "REQUESTED",
+    ],
+  ] as const)(
+    "same settlement: %s with no recorded breach -> %s",
+    async (label, floors, expected) => {
+      const boundary = new Date(DEADLINE_AT.getTime() - 1);
+      const created = await seedEligibleCompletion(
+        `BREACH-TIE-${label.replace(/\W+/g, "-")}`,
+        boundary,
+        floors,
+      );
+      const result = await new RequestChallengeCompletionReviewUseCase(
+        new DrizzleChallengeLifecyclePersistence(testDatabase.client),
+        new MutableClock(boundary),
+      ).execute(created.attemptId);
+      expect(result.type).toBe(expected);
+      const writes = await reviewWrites(created.attemptId, created.challengeId);
+      if (expected === "NOT_ELIGIBLE") {
+        const reasons = result.type === "NOT_ELIGIBLE" ? result.reasons : [];
+        expect(reasons).toContain("BREACH_WINS");
+        expect(reasons).not.toContain("TERMINAL_BREACH_EXISTS");
+        expect((await lifecycleRows(created.challengeId))[0]).toMatchObject({
+          challenge_status: "ACTIVE",
+          phase_status: "ACTIVE",
+          attempt_status: "ACTIVE",
+          account_status: "ACTIVE",
+        });
+        expect(writes).toEqual({ review_requests: "0", review_outbox: "0" });
+      } else {
+        expect(writes).toEqual({ review_requests: "1", review_outbox: "1" });
+      }
+    },
+  );
+
+  it("a snapshot without a consistency limit is never qualified (no default %)", async () => {
+    const boundary = new Date(DEADLINE_AT.getTime() - 1);
+    const created = await seedEligibleCompletion("NO-LIMIT", boundary, {
+      consistencyPercent: null,
+    });
+    const result = await new RequestChallengeCompletionReviewUseCase(
+      new DrizzleChallengeLifecyclePersistence(testDatabase.client),
+      new MutableClock(boundary),
+    ).execute(created.attemptId);
+    expect(result.type).toBe("NOT_ELIGIBLE");
+    expect(result.type === "NOT_ELIGIBLE" ? result.reasons : []).toContain(
+      "CONSISTENCY_LIMIT_EVIDENCE_INCOMPLETE",
+    );
+    expect(await reviewWrites(created.attemptId, created.challengeId)).toEqual({
+      review_requests: "0",
+      review_outbox: "0",
+    });
+    expect((await lifecycleRows(created.challengeId))[0]?.account_status).toBe("ACTIVE");
+  });
+
+  it("no current-day daily risk row: qualification is deferred, never granted", async () => {
+    // Latest daily row is the start day (08-30) while the clock is on 09-29: floors unknown.
+    const created = await seedEligibleCompletion("STALE-DAY", new Date(DEADLINE_AT.getTime() - 1));
+    await testDatabase.client.query(
+      "DELETE FROM daily_risk_states WHERE trading_account_id = $1 AND broker_trading_day = $2",
+      [created.tradingAccountId, DEADLINE_AT.toISOString().slice(0, 10)],
+    );
+    await expect(
+      new RequestChallengeCompletionReviewUseCase(
+        new DrizzleChallengeLifecyclePersistence(testDatabase.client),
+        new MutableClock(DEADLINE_AT),
+      ).execute(created.attemptId),
+    ).rejects.toMatchObject({ code: "CHALLENGE_COMPLETION_EVIDENCE_INCOMPLETE" });
+    expect(await reviewWrites(created.attemptId, created.challengeId)).toEqual({
+      review_requests: "0",
+      review_outbox: "0",
+    });
+  });
+
+  // Same batch: the Worker handles a batch of triggers one by one and each call re-reads durable
+  // state under the account lock, so neither the order of the batch nor a duplicate trigger can
+  // change the outcome: the breach-condition attempt never qualifies, the clean one qualifies once.
+  it.each([
+    ["breach-condition attempt first", ["BREACHING", "CLEAN"]],
+    ["clean attempt first", ["CLEAN", "BREACHING"]],
+    ["duplicate triggers around the clean attempt", ["BREACHING", "CLEAN", "BREACHING", "CLEAN"]],
+  ] as const)("same batch: %s", async (_label, order) => {
+    const boundary = new Date(DEADLINE_AT.getTime() - 1);
+    const breaching = await seedEligibleCompletion("BATCH-BREACHING", boundary, {
+      dailyFloor: "11500.00000000",
+    });
+    const clean = await seedEligibleCompletion("BATCH-CLEAN", boundary);
+    const useCase = new RequestChallengeCompletionReviewUseCase(
+      new DrizzleChallengeLifecyclePersistence(testDatabase.client),
+      new MutableClock(boundary),
+    );
+    const results: string[] = [];
+    for (const which of order) {
+      const target = which === "BREACHING" ? breaching : clean;
+      results.push(`${which}:${(await useCase.execute(target.attemptId)).type}`);
+    }
+    expect(results.filter((entry) => entry.startsWith("BREACHING:"))).toEqual(
+      order.filter((entry) => entry === "BREACHING").map(() => "BREACHING:NOT_ELIGIBLE"),
+    );
+    expect(results.filter((entry) => entry.startsWith("CLEAN:"))[0]).toBe("CLEAN:REQUESTED");
+    expect(await reviewWrites(breaching.attemptId, breaching.challengeId)).toEqual({
+      review_requests: "0",
+      review_outbox: "0",
+    });
+    expect(await reviewWrites(clean.attemptId, clean.challengeId)).toEqual({
+      review_requests: "1",
+      review_outbox: "1",
+    });
   });
 
   it.each(["daily risk", "trailing drawdown"] as const)(
@@ -1521,7 +1676,7 @@ describe("Drizzle Challenge lifecycle persistence against PostgreSQL", () => {
     const result = await new RequestChallengeCompletionReviewUseCase(
       new DrizzleChallengeLifecyclePersistence(testDatabase.client),
       new MutableClock(STARTED_AT),
-    ).execute(created.attemptId, { simultaneousNewTerminalBreachAt: qualifyingAt });
+    ).execute(created.attemptId);
     expect(result.type).toBe("NOT_ELIGIBLE");
     if (result.type === "NOT_ELIGIBLE") {
       expect(result.reasons).toEqual(
@@ -1531,7 +1686,65 @@ describe("Drizzle Challenge lifecycle persistence against PostgreSQL", () => {
     expect((await lifecycleRows(created.challengeId))[0]?.account_status).toBe("BREACH_PROCESSING");
   });
 
-  it("keeps an established-breach/completion race in one coherent terminal state", async () => {
+  // The breach condition holds (equity 11500 <= stored daily floor 11500) and the Engine claim races
+  // the completion request. D-04: breach wins in both interleavings, deterministically.
+  it.each([1, 2, 3])(
+    "breach wins the breach/completion race when the floor is reached (run %i)",
+    async (run) => {
+      const executedAt = new Date(DEADLINE_AT.getTime() - 1);
+      const created = await seedEligibleCompletion(`BREACH-WINS-RACE-${run}`, executedAt, {
+        dailyFloor: "11500.00000000",
+      });
+      const barrier = new TwoPartyBarrier();
+      const completion = new RequestChallengeCompletionReviewUseCase(
+        new DrizzleChallengeLifecyclePersistence(testDatabase.client),
+        new MutableClock(executedAt),
+      );
+      const [completionOutcome] = await Promise.allSettled([
+        (async () => {
+          await barrier.arrive();
+          return completion.execute(created.attemptId);
+        })(),
+        (async () => {
+          await barrier.arrive();
+          return claimTerminalBreachForRace(created.tradingAccountId, executedAt);
+        })(),
+      ]);
+      // Whichever side takes the account lock first, qualification is never granted.
+      expect(completionOutcome.status).toBe("fulfilled");
+      if (completionOutcome.status === "fulfilled") {
+        expect(completionOutcome.value.type).toBe("NOT_ELIGIBLE");
+      }
+      const row = (
+        await testDatabase.client.query<Record<string, unknown>>(
+          `SELECT t.status AS account_status, a.status AS attempt_status,
+                  p.status AS phase_status, c.status AS challenge_status,
+                  (SELECT COUNT(*)::text FROM challenge_review_requests
+                    WHERE challenge_phase_attempt_id = a.id) AS review_count,
+                  (SELECT COUNT(*)::text FROM risk_breaches
+                    WHERE trading_account_id = t.id) AS breach_count
+             FROM trading_accounts t
+             JOIN challenge_phase_attempts a ON a.trading_account_id = t.id
+             JOIN challenge_phases p ON p.id = a.challenge_phase_id
+             JOIN challenges c ON c.id = p.challenge_id
+            WHERE t.id = $1`,
+          [created.tradingAccountId],
+        )
+      ).rows[0];
+      expect(row).toEqual({
+        account_status: "BREACH_PROCESSING",
+        attempt_status: "ACTIVE",
+        phase_status: "ACTIVE",
+        challenge_status: "ACTIVE",
+        review_count: "0",
+        breach_count: "1",
+      });
+    },
+  );
+
+  // Not a tie: no floor is reached, so a durable breach claim (NEWS-010 here) and qualification are
+  // independent events and whichever commits first under the account lock is a coherent state.
+  it("keeps a non-floor breach claim racing completion in one coherent terminal state", async () => {
     const executedAt = new Date(DEADLINE_AT.getTime() - 1);
     const created = await seedEligibleCompletion("BREACH-COMPLETION-RACE", executedAt);
     const barrier = new TwoPartyBarrier();

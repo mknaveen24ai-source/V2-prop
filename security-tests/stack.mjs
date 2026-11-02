@@ -50,7 +50,7 @@ const psql = (sql) =>
     "-U",
     "pf_sec",
     "-d",
-    "pf_sec",
+    "pf_sec_test",
     "-v",
     "ON_ERROR_STOP=1",
     "-c",
@@ -252,7 +252,7 @@ async function up() {
 
   container(PG.name, [
     "-e",
-    "POSTGRES_DB=pf_sec",
+    "POSTGRES_DB=pf_sec_test",
     "-e",
     "POSTGRES_USER=pf_sec",
     "-e",
@@ -267,7 +267,7 @@ async function up() {
   container(REDIS.name, ["-p", `127.0.0.1:${REDIS.port}:6379`, "redis:7-alpine"]);
   await waitFor(
     () =>
-      run("docker", ["exec", PG.name, "pg_isready", "-U", "pf_sec", "-d", "pf_sec"], {
+      run("docker", ["exec", PG.name, "pg_isready", "-U", "pf_sec", "-d", "pf_sec_test"], {
         allowFailure: true,
       }).status === 0,
     "postgres",
@@ -275,7 +275,7 @@ async function up() {
   await sleep(1_000);
 
   const offset = clockOffset();
-  const databaseUrl = `postgresql://pf_sec:pf_sec_only@127.0.0.1:${PG.port}/pf_sec`;
+  const databaseUrl = `postgresql://pf_sec:pf_sec_only@127.0.0.1:${PG.port}/pf_sec_test`;
   const redisUrl = `redis://127.0.0.1:${REDIS.port}`;
   const secrets = {
     trader: key(),

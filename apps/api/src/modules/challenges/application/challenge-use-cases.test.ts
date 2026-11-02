@@ -70,6 +70,7 @@ class InMemoryPersistence implements ChallengeLifecyclePersistencePort {
     string,
     { fingerprint: string; result: ChallengeLifecycleResult }
   >();
+  readonly inputs: CreateChallengePersistenceInput[] = [];
   allocateCalls = 0;
   bootstrapCalls = 0;
   lifecycle: ChallengeLifecycleResult | undefined;
@@ -77,6 +78,7 @@ class InMemoryPersistence implements ChallengeLifecyclePersistencePort {
 
   async createChallenge(input: CreateChallengePersistenceInput): Promise<ChallengeLifecycleResult> {
     if (this.lifecycle !== undefined) return this.lifecycle;
+    this.inputs.push(input);
     this.allocateCalls += 1;
     const result: ChallengeLifecycleResult = {
       challengeId: input.challengeId,
@@ -300,7 +302,10 @@ function harness() {
       challengeType: "ONE_STEP",
       accountSize: "100000.00000000",
       productVersion: 4,
-      ruleSnapshot: { version: 7 },
+      ruleSnapshot: {
+        version: 7,
+        phases: [{ phaseNumber: 1, profitTargetPercent: "12.00000000" }],
+      },
       ruleSnapshotVersion: 7,
     } as const,
   };
@@ -325,6 +330,25 @@ describe("Challenge creation application flow", () => {
     expect(test.persistence.events).toEqual(["ChallengeCreated", "ChallengePhaseActivated"]);
     expect(test.bootstrapMock).toHaveBeenCalledOnce();
   });
+
+  it("takes the phase target from the snapshot, never from a built-in default", async () => {
+    const test = harness();
+    const result = await test.create.execute(test.spec);
+    expect(result.ruleSnapshot).toEqual(test.spec.ruleSnapshot);
+    expect(test.persistence.inputs[0]?.profitTargetPct).toBe("12.00000000");
+  });
+
+  it.each([{ version: 7 }, { version: 7, phases: "12" }, { version: 7, phases: [{}] }])(
+    "fails closed when the snapshot has no usable phase target %#",
+    async (ruleSnapshot) => {
+      const test = harness();
+      await expect(test.create.execute({ ...test.spec, ruleSnapshot })).rejects.toMatchObject({
+        code: "STATE_CONFLICT",
+      });
+      expect(test.persistence.allocateCalls).toBe(0);
+      expect(test.bootstrapMock).not.toHaveBeenCalled();
+    },
+  );
 
   it("creates the marked one-step contract with one 12% phase and one bootstrap", async () => {
     const test = harness();

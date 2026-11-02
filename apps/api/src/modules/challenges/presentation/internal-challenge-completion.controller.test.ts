@@ -65,21 +65,18 @@ describe("Internal completion evaluation HTTP boundary", () => {
     expect((await post("invalid")).status).toBe(400);
     expect(completion.execute).not.toHaveBeenCalled();
   });
-  it.each([
-    "NOT_ELIGIBLE",
-    "REQUESTED",
-    "REPLAYED",
-    "UNRESOLVED_DEADLINE_TIE",
-    "UNRESOLVED_TERMINAL_BREACH_TIE",
-  ])("delegates %s to the authoritative use case", async (type) => {
-    completion.execute.mockResolvedValue({
-      type,
-      eligibilitySnapshot: { privateEvidence: "not-returned" },
-    });
-    const response = await post();
-    expect(response.status).toBe(200);
-    expect(response.headers.get("cache-control")).toBe("no-store");
-    expect(await response.json()).toEqual({ data: { type } });
-    expect(completion.execute).toHaveBeenCalledExactlyOnceWith(attemptId);
-  });
+  it.each(["NOT_ELIGIBLE", "REQUESTED", "REPLAYED", "UNRESOLVED_DEADLINE_TIE"])(
+    "delegates %s to the authoritative use case",
+    async (type) => {
+      completion.execute.mockResolvedValue({
+        type,
+        eligibilitySnapshot: { privateEvidence: "not-returned" },
+      });
+      const response = await post();
+      expect(response.status).toBe(200);
+      expect(response.headers.get("cache-control")).toBe("no-store");
+      expect(await response.json()).toEqual({ data: { type } });
+      expect(completion.execute).toHaveBeenCalledExactlyOnceWith(attemptId);
+    },
+  );
 });

@@ -115,7 +115,7 @@ describe("fresh migration registration over the actual API", () => {
           [],
         )
       ).rows,
-    ).toEqual([{ n: "59" }]);
+    ).toEqual([{ n: "62" }]);
     const response = await register();
     expect(response.status).toBe(201);
     expect(await response.json()).toMatchObject({ data: { accepted: true } });

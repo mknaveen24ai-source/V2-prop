@@ -151,7 +151,7 @@ describe("Plisio payment persistence against PostgreSQL", () => {
     // Derive the next Saturday noon from the actual migrated rule authority.
     const active = (
       await database.client.query<{ effective_at: Date }>(
-        "SELECT effective_at FROM challenge_model_rule_versions WHERE status='ACTIVE' AND rule_version=3",
+        "SELECT effective_at FROM challenge_model_rule_versions WHERE status='ACTIVE' AND rule_version=4",
         [],
       )
     ).rows[0]!;

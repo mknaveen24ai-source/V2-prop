@@ -21,6 +21,9 @@ export type {
   PublicErrorMeta,
 } from "./errors/index.js";
 export type {
+  AccountLifecycleHoldId,
+  AccountLifecycleId,
+  AccountLiquidationIntentId,
   ChallengeId,
   ChallengeOrderId,
   ChallengePhaseAttemptId,
@@ -28,6 +31,7 @@ export type {
   ChallengeProductId,
   ChallengeReviewId,
   CorrelationId,
+  EvaluationQualificationId,
   PayoutId,
   RequestId,
   TradingAccountId,
@@ -35,3 +39,4 @@ export type {
 } from "./ids/index.js";
 export * from "./trading/index.js";
 export * from "./news-calendar.js";
+export * from "./account-lifecycle/index.js";

@@ -116,7 +116,7 @@ RUN apk add --no-cache \
       tar=1.35-r5 \
       postgresql17-client=17.11-r0 \
       age=1.3.2-r1 \
-      rclone=1.74.1-r3 \
+      rclone=1.75.2-r0 \
     && addgroup -g 1000 backup \
     && adduser -D -H -u 1000 -G backup -s /sbin/nologin backup \
     && mkdir -p /backups /opt/prop-venturas/backup \

@@ -82,7 +82,13 @@ describe("single-Engine ownership against PostgreSQL (R-01 b)", () => {
     const lost = new Promise<unknown>((resolve) => owner.onLoss(resolve));
     expect(await owner.acquire()).toBe(true);
 
-    await testDatabase.client.query(`SELECT pg_terminate_backend($1)`, [await ownerBackendPid()]);
+    // With a timeout, PostgreSQL returns only once the backend has exited (without it, only once
+    // the signal is sent, and the lock can still be listed for a moment).
+    const { rows: terminated } = await testDatabase.client.query<{ done: boolean }>(
+      `SELECT pg_terminate_backend($1, 3000) AS done`,
+      [await ownerBackendPid()],
+    );
+    expect(terminated[0]?.done).toBe(true);
 
     // The backend is gone: the lock is released by PostgreSQL itself, and the owner notices on
     // its own error event or within two heartbeats.

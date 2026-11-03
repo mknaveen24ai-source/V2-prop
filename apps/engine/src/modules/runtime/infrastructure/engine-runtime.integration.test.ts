@@ -1,4 +1,4 @@
-import { seedVerifiedCalendarFixture } from "@propfirm/database/test-utils";
+import { plantFundedAccount, seedVerifiedCalendarFixture } from "@propfirm/database/test-utils";
 import { setDatabaseRiskClock } from "@propfirm/database/test-utils";
 import { queryBalanceFixture } from "@propfirm/database/test-utils";
 import { randomUUID } from "node:crypto";
@@ -669,6 +669,125 @@ describe("Day 29 Engine runtime against PostgreSQL", () => {
       });
     } finally {
       await runtime.stop();
+    }
+  });
+
+  // PV-ROLLING-MODEL-002 Phase 4 (U2, OI-8): hydration must keep every account that has a
+  // lifecycle duty, because Phase 3 writes no trading_accounts.status projection.
+  async function seedLifecycleDuty(
+    ids: Awaited<ReturnType<typeof seedRuntimeState>>,
+    cause: "ACCOUNT_TERMINATION" | "SUBSCRIPTION_EXPIRY",
+  ) {
+    const fundedId = await plantFundedAccount(
+      testDatabase.client,
+      { userId: ids.userId, size: "100000.00000000" },
+      NOW,
+    );
+    await testDatabase.client.query(
+      `INSERT INTO funded_account_instances
+         (id,funded_account_id,trading_account_id,instance_number,status,started_at)
+       VALUES ($1,$2,$3,1,'ACTIVE',$4)`,
+      [randomUUID(), fundedId, ids.activeAccountId, NOW],
+    );
+    const lifecycleId = randomUUID();
+    await testDatabase.client.query(
+      `INSERT INTO account_lifecycles (id, scope, funded_account_id, state, version)
+       VALUES ($1, 'FUNDED', $2, 'PENDING_ACTIVATION', 0)`,
+      [lifecycleId, fundedId],
+    );
+    await testDatabase.client.query(
+      "INSERT INTO account_lifecycle_accounts (trading_account_id, lifecycle_id, ordinal) VALUES ($1, $2, 1)",
+      [ids.activeAccountId, lifecycleId],
+    );
+    await testDatabase.client.query(
+      `UPDATE account_lifecycles
+          SET state='OPEN', activated_at=$2::timestamptz,
+              inactivity_deadline_at=$2::timestamptz + interval '240 hours', version=version+1
+        WHERE id=$1`,
+      [lifecycleId, new Date(NOW.getTime() - 48 * 3_600_000)],
+    );
+    if (cause === "ACCOUNT_TERMINATION") {
+      await testDatabase.client.query(
+        `UPDATE account_lifecycles SET state='PERMANENTLY_CLOSED', terminal_effective_at=$2,
+                terminal_recorded_at=$3, terminal_reasons=ARRAY['RISK_BREACH']::text[],
+                version=version+1 WHERE id=$1`,
+        [lifecycleId, new Date(NOW.getTime() - 3_600_000), NOW],
+      );
+    }
+    const intentId = randomUUID();
+    await testDatabase.client.query(
+      `INSERT INTO account_liquidation_intents
+         (id,lifecycle_id,trading_account_id,cause,source_generation_key,required_at,available_at)
+       VALUES ($1,$2,$3,$4,$5,$6,$7)`,
+      [
+        intentId,
+        lifecycleId,
+        ids.activeAccountId,
+        cause,
+        `gen-${intentId}`,
+        new Date(NOW.getTime() - 60_000),
+        NOW,
+      ],
+    );
+    return { lifecycleId, intentId };
+  }
+
+  it.each([
+    [
+      "HYD-1 a PERMANENTLY_CLOSED lifecycle with an unreconciled ACCOUNT_TERMINATION intent",
+      "ACCOUNT_TERMINATION",
+    ],
+    [
+      "HYD-2 an expired-coverage account with an unreconciled SUBSCRIPTION_EXPIRY intent",
+      "SUBSCRIPTION_EXPIRY",
+    ],
+  ] as const)("%s rehydrates after a simulated restart with its exposure", async (_name, cause) => {
+    const ids = await seedRuntimeState(true);
+    const duty = await seedLifecycleDuty(ids, cause);
+    const startedWith: string[][] = [];
+    const market = () => ({
+      ...readyMarketData(),
+      start: (symbols: readonly string[]) => {
+        startedWith.push([...symbols].sort());
+        return Promise.resolve();
+      },
+    });
+    const first = new EngineRuntime(
+      "hydration-first",
+      new PostgresEngineHydrationRepository(testDatabase.client),
+      new PostgresSingleEngineOwnership(testDatabase.client),
+      market(),
+      { now: () => new Date(NOW) },
+    );
+    expect(await first.start()).toMatchObject({ accountCount: 1, positionCount: 1 });
+    await first.stop();
+    // Restart: a new runtime against the same database.
+    const second = new EngineRuntime(
+      "hydration-second",
+      new PostgresEngineHydrationRepository(testDatabase.client),
+      new PostgresSingleEngineOwnership(testDatabase.client),
+      market(),
+      { now: () => new Date(NOW) },
+    );
+    try {
+      expect(await second.start()).toMatchObject({
+        phase: "READY",
+        accountCount: 1,
+        positionCount: 1,
+        pendingOrderCount: 1,
+      });
+      const account = second.hotState!.requireAccount(ids.activeAccountId);
+      expect(account.positions.map((position) => position.id)).toEqual([ids.positionId]);
+      expect(account.pendingOrders.map((order) => order.id)).toEqual([ids.orderId]);
+      expect(startedWith.at(-1)).toEqual(["EURUSD", "GBPUSD"]);
+      // The duty itself is untouched by hydration.
+      const intent = await testDatabase.client.query<{ state: string }>(
+        "SELECT state FROM account_liquidation_intents WHERE id=$1",
+        [duty.intentId],
+      );
+      expect(intent.rows[0]!.state).toBe("REQUIRED");
+    } finally {
+      await second.stop();
     }
   });
 });

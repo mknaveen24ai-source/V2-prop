@@ -1,6 +1,7 @@
 import { seedVerifiedCalendarFixture } from "@propfirm/database/test-utils";
 import { setDatabaseRiskClock } from "@propfirm/database/test-utils";
 import { randomUUID } from "node:crypto";
+import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { loadDatabaseToolingConfig } from "@propfirm/config/database-tooling";
 import {
@@ -744,18 +745,313 @@ describe("Drizzle Challenge risk persistence against PostgreSQL", () => {
     ]);
     expect(claimed.breach.ruleType).toBe("CHALLENGE_MULTIPLE_TERMINAL_RISK");
   });
+  // PV-ROLLING-MODEL-002 Phase 4 (U4): live RISK_BREACH lifecycle termination (RB-*).
+  const LIFECYCLE_TABLES = [
+    "account_lifecycles",
+    "account_lifecycle_accounts",
+    "account_lifecycle_holds",
+    "account_activity_events",
+    "account_liquidation_intents",
+  ] as const;
+
+  async function lifecycleCounts(): Promise<Record<string, string>> {
+    const counts: Record<string, string> = {};
+    for (const table of LIFECYCLE_TABLES) {
+      const result = await testDatabase.client.query<{ count: string }>(
+        `SELECT COUNT(*)::text AS count FROM ${table}`,
+        [],
+      );
+      counts[table] = result.rows[0]?.count ?? "?";
+    }
+    const outbox = await testDatabase.client.query<{ count: string }>(
+      `SELECT COUNT(*)::text AS count FROM outbox_messages
+        WHERE event_type IN ('AccountPermanentlyClosed','AccountLiquidationRequired')`,
+      [],
+    );
+    counts["lifecycle_outbox"] = outbox.rows[0]?.count ?? "?";
+    return counts;
+  }
+
+  const NO_LIFECYCLE_ROWS = {
+    account_lifecycles: "0",
+    account_lifecycle_accounts: "0",
+    account_lifecycle_holds: "0",
+    account_activity_events: "0",
+    account_liquidation_intents: "0",
+    lifecycle_outbox: "0",
+  };
+
+  /** Maps the account (ordinal 1) to an OPEN lifecycle of the given scope. */
+  async function mapOpenLifecycle(
+    scope: { kind: "EVALUATION"; challengeId: string } | { kind: "FUNDED"; fundedId: string },
+    tradingAccountId: string,
+  ): Promise<string> {
+    const lifecycleId = randomUUID();
+    await testDatabase.client.query(
+      scope.kind === "EVALUATION"
+        ? `INSERT INTO account_lifecycles (id, scope, challenge_id, state, version)
+           VALUES ($1, 'EVALUATION', $2, 'PENDING_ACTIVATION', 0)`
+        : `INSERT INTO account_lifecycles (id, scope, funded_account_id, state, version)
+           VALUES ($1, 'FUNDED', $2, 'PENDING_ACTIVATION', 0)`,
+      [lifecycleId, scope.kind === "EVALUATION" ? scope.challengeId : scope.fundedId],
+    );
+    await testDatabase.client.query(
+      `INSERT INTO account_lifecycle_accounts (trading_account_id, lifecycle_id, ordinal)
+       VALUES ($1, $2, 1)`,
+      [tradingAccountId, lifecycleId],
+    );
+    await testDatabase.client.query(
+      `UPDATE account_lifecycles
+          SET state = 'OPEN', activated_at = $2::timestamptz,
+              inactivity_deadline_at = $2::timestamptz + interval '240 hours', version = version + 1
+        WHERE id = $1`,
+      [lifecycleId, STARTED_AT],
+    );
+    return lifecycleId;
+  }
+
+  async function lifecycleState(lifecycleId: string) {
+    return (
+      await testDatabase.client.query<{
+        state: string;
+        terminal_reasons: string[] | null;
+        version: string;
+        xmin: string;
+      }>(
+        `SELECT state, terminal_reasons, version::text AS version, xmin::text AS xmin
+           FROM account_lifecycles WHERE id=$1`,
+        [lifecycleId],
+      )
+    ).rows[0]!;
+  }
+
+  async function intentRows(lifecycleId: string) {
+    return (
+      await testDatabase.client.query<{ cause: string; state: string; xmin: string }>(
+        `SELECT cause, state, xmin::text AS xmin FROM account_liquidation_intents
+          WHERE lifecycle_id=$1`,
+        [lifecycleId],
+      )
+    ).rows;
+  }
+
+  async function breachXmin(accountId: string): Promise<string> {
+    return (
+      await testDatabase.client.query<{ xmin: string }>(
+        "SELECT xmin::text AS xmin FROM risk_breaches WHERE trading_account_id=$1",
+        [accountId],
+      )
+    ).rows[0]!.xmin;
+  }
+
+  /**
+   * The lifecycle write runs in a savepoint, i.e. in subtransactions of the claim transaction, so its
+   * rows carry subtransaction ids allocated right after the claim's own id. A separate transaction
+   * would have to commit before or after the claim, so it could not fall in this narrow window.
+   */
+  function expectSameClaimTransaction(claimTx: string, ...others: string[]) {
+    const parent = BigInt(claimTx);
+    for (const other of others) {
+      expect(BigInt(other) > parent).toBe(true);
+      expect(BigInt(other) - parent <= 8n).toBe(true);
+    }
+  }
+
+  async function claimChallenge(seeded: SeededLifecycle) {
+    const evaluation = breachEvaluation("MULTIPLE");
+    return new ClaimChallengeTerminalBreach(persistence).execute({
+      riskBreachId: randomUUID(),
+      tradingAccountId: seeded.tradingAccountId,
+      lifecycleVersion: seeded.lifecycleVersion,
+      evaluation,
+      evidence: evidence(evaluation),
+      detectedAt: DETECTED_AT,
+    });
+  }
+
+  function flatProof(seeded: SeededLifecycle, riskBreachId: string) {
+    return {
+      kind: "CHALLENGE_LIQUIDATION_SETTLEMENT_PROOF" as const,
+      riskBreachId,
+      tradingAccountId: seeded.tradingAccountId,
+      liquidationOperationId: `terminal:${riskBreachId}`,
+      finalBalance: "94900",
+      finalEquity: "94900",
+      finalizedAt: FINALIZED_AT,
+    };
+  }
+
+  describe("RB lifecycle termination on the live challenge claim", () => {
+    it("RB-INERT: an unmapped account claims and finalizes exactly as before, with no lifecycle rows", async () => {
+      const seeded = await seedLifecycle("RB-INERT");
+      const claimed = await claimChallenge(seeded);
+      expect(claimed.claimed).toBe(true);
+      expect(await lifecycleCounts()).toEqual(NO_LIFECYCLE_ROWS);
+      const finalizer = new FinalizeChallengeTerminalBreach(persistence);
+      expect(
+        (await finalizer.execute(flatProof(seeded, claimed.breach.riskBreachId))).finalized,
+      ).toBe(true);
+      expect(await lifecycleCounts()).toEqual(NO_LIFECYCLE_ROWS);
+    });
+
+    it("RB-CHAL: a mapped OPEN lifecycle is terminated with the intent and outbox in the claim transaction; a replay adds nothing", async () => {
+      const seeded = await seedLifecycle("RB-CHAL");
+      const lifecycleId = await mapOpenLifecycle(
+        { kind: "EVALUATION", challengeId: seeded.challengeId },
+        seeded.tradingAccountId,
+      );
+      const claimed = await claimChallenge(seeded);
+      expect(claimed.claimed).toBe(true);
+
+      const lifecycle = await lifecycleState(lifecycleId);
+      expect(lifecycle).toMatchObject({
+        state: "PERMANENTLY_CLOSED",
+        terminal_reasons: ["RISK_BREACH"],
+      });
+      const intents = await intentRows(lifecycleId);
+      expect(intents).toHaveLength(1);
+      expect(intents[0]).toMatchObject({ cause: "ACCOUNT_TERMINATION", state: "REQUIRED" });
+      // One transaction: the breach row, the lifecycle update and the intent share a transaction id.
+      const claimTx = await breachXmin(seeded.tradingAccountId);
+      expectSameClaimTransaction(claimTx, lifecycle.xmin, intents[0]!.xmin);
+      const outbox = await testDatabase.client.query<{ event_type: string; xmin: string }>(
+        `SELECT event_type, xmin::text AS xmin FROM outbox_messages
+          WHERE event_type IN ('AccountPermanentlyClosed','AccountLiquidationRequired')
+          ORDER BY event_type`,
+        [],
+      );
+      expect(outbox.rows.map((row) => row.event_type)).toEqual([
+        "AccountLiquidationRequired",
+        "AccountPermanentlyClosed",
+      ]);
+      expectSameClaimTransaction(claimTx, ...outbox.rows.map((row) => row.xmin));
+
+      const before = await lifecycleCounts();
+      const replay = await claimChallenge(seeded);
+      expect(replay.claimed).toBe(false);
+      expect(await lifecycleCounts()).toEqual(before);
+      expect(await lifecycleState(lifecycleId)).toEqual(lifecycle);
+    });
+
+    it("RB-FAILSOFT: a failing lifecycle write leaves the claim committed and the lifecycle OPEN (DEFERRED); finalize then terminates it (Hook B)", async () => {
+      const seeded = await seedLifecycle("RB-FAILSOFT");
+      const lifecycleId = await mapOpenLifecycle(
+        { kind: "EVALUATION", challengeId: seeded.challengeId },
+        seeded.tradingAccountId,
+      );
+      await testDatabase.client.query(
+        `CREATE FUNCTION rb_test_refuse_intent() RETURNS trigger LANGUAGE plpgsql AS
+         $$ BEGIN RAISE EXCEPTION 'RB_TEST_INTENT_REFUSED'; END $$`,
+        [],
+      );
+      await testDatabase.client.query(
+        `CREATE TRIGGER rb_test_refuse_intent BEFORE INSERT ON account_liquidation_intents
+           FOR EACH ROW EXECUTE FUNCTION rb_test_refuse_intent()`,
+        [],
+      );
+      let claimed;
+      try {
+        claimed = await claimChallenge(seeded);
+        expect(claimed.claimed).toBe(true);
+        // The savepoint rolled the lifecycle update back; the claim itself is durable.
+        expect(await lifecycleState(lifecycleId)).toMatchObject({
+          state: "OPEN",
+          terminal_reasons: null,
+        });
+        expect(await intentRows(lifecycleId)).toEqual([]);
+        expect((await lifecycleCounts())["lifecycle_outbox"]).toBe("0");
+        expect(
+          (
+            await testDatabase.client.query<{ status: string }>(
+              "SELECT status FROM trading_accounts WHERE id=$1",
+              [seeded.tradingAccountId],
+            )
+          ).rows[0]?.status,
+        ).toBe("BREACH_PROCESSING");
+      } finally {
+        await testDatabase.client.query(
+          "DROP TRIGGER rb_test_refuse_intent ON account_liquidation_intents",
+          [],
+        );
+        await testDatabase.client.query("DROP FUNCTION rb_test_refuse_intent()", []);
+      }
+
+      const finalizer = new FinalizeChallengeTerminalBreach(persistence);
+      expect(
+        (await finalizer.execute(flatProof(seeded, claimed.breach.riskBreachId))).finalized,
+      ).toBe(true);
+      expect(await lifecycleState(lifecycleId)).toMatchObject({
+        state: "PERMANENTLY_CLOSED",
+        terminal_reasons: ["RISK_BREACH"],
+      });
+      expect(await intentRows(lifecycleId)).toHaveLength(1);
+      // Replayed finalize adds nothing.
+      const after = await lifecycleCounts();
+      expect(
+        (await finalizer.execute(flatProof(seeded, claimed.breach.riskBreachId))).finalized,
+      ).toBe(false);
+      expect(await lifecycleCounts()).toEqual(after);
+    });
+
+    it("RB-ALREADY-HOOKB: finalize after a successful Hook A is idempotent (ALREADY_TERMINAL)", async () => {
+      const seeded = await seedLifecycle("RB-ALREADY-HOOKB");
+      const lifecycleId = await mapOpenLifecycle(
+        { kind: "EVALUATION", challengeId: seeded.challengeId },
+        seeded.tradingAccountId,
+      );
+      const claimed = await claimChallenge(seeded);
+      const terminal = await lifecycleState(lifecycleId);
+      const before = await lifecycleCounts();
+      await new FinalizeChallengeTerminalBreach(persistence).execute(
+        flatProof(seeded, claimed.breach.riskBreachId),
+      );
+      expect(await lifecycleState(lifecycleId)).toEqual(terminal);
+      expect(await lifecycleCounts()).toEqual(before);
+    });
+
+    it("RB-ALREADY: a lifecycle already PERMANENTLY_CLOSED keeps its reasons and the claim still succeeds", async () => {
+      const seeded = await seedLifecycle("RB-ALREADY");
+      const lifecycleId = await mapOpenLifecycle(
+        { kind: "EVALUATION", challengeId: seeded.challengeId },
+        seeded.tradingAccountId,
+      );
+      await testDatabase.client.query(
+        `UPDATE account_lifecycles
+            SET state='PERMANENTLY_CLOSED', terminal_effective_at=$2::timestamptz,
+                terminal_reasons=ARRAY['UNPAID_EXPIRY']::text[], version=version+1
+          WHERE id=$1`,
+        [lifecycleId, STARTED_AT],
+      );
+      const before = await lifecycleState(lifecycleId);
+      const intentsBefore = await lifecycleCounts();
+      const claimed = await claimChallenge(seeded);
+      expect(claimed.claimed).toBe(true);
+      expect(await lifecycleState(lifecycleId)).toEqual(before);
+      expect(before).toMatchObject({ terminal_reasons: ["UNPAID_EXPIRY"] });
+      expect(await lifecycleCounts()).toEqual(intentsBefore);
+    });
+
+    it("RB-COMP: the competition risk path never reaches the lifecycle helper", () => {
+      const source = readFileSync(
+        fileURLToPath(new URL("./drizzle-competition-risk-persistence.ts", import.meta.url)),
+        "utf8",
+      );
+      expect(source).not.toMatch(/lifecycle-risk-termination|terminateLifecycleForRiskBreach/u);
+      expect(source).not.toMatch(/account_lifecycle|account_liquidation/u);
+    });
+  });
   describe("one-step funded risk persistence", () => {
-    async function seedFunded() {
+    async function seedFunded(size = 100000) {
       await seedVerifiedCalendarFixture(testDatabase);
       const challenge = await seedLifecycle("FUNDED-SOURCE");
       const accountId = randomUUID(),
         fundedId = randomUUID();
       await testDatabase.client.query(
-        `INSERT INTO funded_accounts (id,user_id,source_challenge_id,public_account_id,public_number,mode,original_funded_size,current_funded_size,status,created_at,updated_at) VALUES ($1,$2,$3,$4,910001,'UNIVERSAL',100000,100000,'ACTIVE',$5,$5)`,
+        `INSERT INTO funded_accounts (id,user_id,source_challenge_id,public_account_id,public_number,mode,original_funded_size,current_funded_size,status,created_at,updated_at) VALUES ($1,$2,$3,$4,910001,'UNIVERSAL',${size},${size},'ACTIVE',$5,$5)`,
         [fundedId, USER_ID, challenge.challengeId, `FUNDED-${fundedId}`, STARTED_AT],
       );
       await testDatabase.client.query(
-        `INSERT INTO trading_accounts (id,user_id,public_account_id,purpose,currency,starting_balance,balance,equity_snapshot,floating_pnl_snapshot,realized_pnl_snapshot,used_margin_snapshot,status,rule_snapshot,rule_snapshot_version,created_at,updated_at,version) VALUES ($1,$2,$3,'FUNDED','USD',100000,100000,100000,0,0,0,'ACTIVE',$4::jsonb,1,$5,$5,0)`,
+        `INSERT INTO trading_accounts (id,user_id,public_account_id,purpose,currency,starting_balance,balance,equity_snapshot,floating_pnl_snapshot,realized_pnl_snapshot,used_margin_snapshot,status,rule_snapshot,rule_snapshot_version,created_at,updated_at,version) VALUES ($1,$2,$3,'FUNDED','USD',${size},${size},${size},0,0,0,'ACTIVE',$4::jsonb,1,$5,$5,0)`,
         [
           accountId,
           USER_ID,
@@ -773,7 +1069,7 @@ describe("Drizzle Challenge risk persistence against PostgreSQL", () => {
         [randomUUID(), fundedId, accountId, STARTED_AT],
       );
       await testDatabase.client.query(
-        `INSERT INTO drawdown_states (trading_account_id,drawdown_type,reference_balance,current_floor,rule_percent,updated_at,version) VALUES ($1,'STATIC',100000,98000,2,$2,0)`,
+        `INSERT INTO drawdown_states (trading_account_id,drawdown_type,reference_balance,current_floor,rule_percent,updated_at,version) VALUES ($1,'STATIC',${size},${(size * 98) / 100},2,$2,0)`,
         [accountId, STARTED_AT],
       );
       return {
@@ -1023,5 +1319,229 @@ describe("Drizzle Challenge risk persistence against PostgreSQL", () => {
         expect(outbox.rows[0]?.count).toBe(1);
       },
     );
+
+    // PV-ROLLING-MODEL-002 Phase 4 (U4): funded static claim, lifecycle wiring and V23.
+    function fundedProof(riskBreachId: string, accountId: string) {
+      return {
+        kind: "CHALLENGE_LIQUIDATION_SETTLEMENT_PROOF" as const,
+        riskBreachId,
+        tradingAccountId: accountId,
+        liquidationOperationId: `breach-liquidation:${riskBreachId}`,
+        finalBalance: "100000",
+        finalEquity: "100000",
+        finalizedAt: FINALIZED_AT,
+      };
+    }
+
+    it("RB-FUND-INERT: an unmapped funded account claims and finalizes with no lifecycle rows", async () => {
+      const seeded = await seedFunded();
+      const breach = await seeded.persistence.claim(fundedClaim(seeded.accountId));
+      expect(await lifecycleCounts()).toEqual(NO_LIFECYCLE_ROWS);
+      await testDatabase.client.query(
+        "UPDATE trading_accounts SET equity_snapshot=balance WHERE id=$1",
+        [seeded.accountId],
+      );
+      await seeded.persistence.finalize(fundedProof(breach.riskBreachId, seeded.accountId));
+      expect(await lifecycleCounts()).toEqual(NO_LIFECYCLE_ROWS);
+    });
+
+    it("RB-FUND: a mapped funded lifecycle is terminated in the claim transaction; replay and finalize add nothing", async () => {
+      const seeded = await seedFunded();
+      const lifecycleId = await mapOpenLifecycle(
+        { kind: "FUNDED", fundedId: seeded.fundedId },
+        seeded.accountId,
+      );
+      const input = fundedClaim(seeded.accountId);
+      const breach = await seeded.persistence.claim(input);
+      const lifecycle = await lifecycleState(lifecycleId);
+      expect(lifecycle).toMatchObject({
+        state: "PERMANENTLY_CLOSED",
+        terminal_reasons: ["RISK_BREACH"],
+      });
+      const intents = await intentRows(lifecycleId);
+      expect(intents).toHaveLength(1);
+      expect(intents[0]).toMatchObject({ cause: "ACCOUNT_TERMINATION", state: "REQUIRED" });
+      const claimTx = await breachXmin(seeded.accountId);
+      expectSameClaimTransaction(claimTx, lifecycle.xmin, intents[0]!.xmin);
+
+      const before = await lifecycleCounts();
+      expect(await seeded.persistence.claim({ ...input, riskBreachId: randomUUID() })).toEqual(
+        breach,
+      );
+      expect(await lifecycleCounts()).toEqual(before);
+
+      await testDatabase.client.query(
+        "UPDATE trading_accounts SET equity_snapshot=balance WHERE id=$1",
+        [seeded.accountId],
+      );
+      await seeded.persistence.finalize(fundedProof(breach.riskBreachId, seeded.accountId));
+      expect(await lifecycleState(lifecycleId)).toEqual(lifecycle);
+      expect(await lifecycleCounts()).toEqual(before);
+    });
+
+    it("RB-FUND-FAILSOFT: a failing lifecycle write leaves the funded claim committed; finalize terminates it", async () => {
+      const seeded = await seedFunded();
+      const lifecycleId = await mapOpenLifecycle(
+        { kind: "FUNDED", fundedId: seeded.fundedId },
+        seeded.accountId,
+      );
+      await testDatabase.client.query(
+        `CREATE FUNCTION rb_test_refuse_intent() RETURNS trigger LANGUAGE plpgsql AS
+         $$ BEGIN RAISE EXCEPTION 'RB_TEST_INTENT_REFUSED'; END $$`,
+        [],
+      );
+      await testDatabase.client.query(
+        `CREATE TRIGGER rb_test_refuse_intent BEFORE INSERT ON account_liquidation_intents
+           FOR EACH ROW EXECUTE FUNCTION rb_test_refuse_intent()`,
+        [],
+      );
+      let breach;
+      try {
+        breach = await seeded.persistence.claim(fundedClaim(seeded.accountId));
+        expect(breach).toMatchObject({ status: "PROCESSING" });
+        expect(await lifecycleState(lifecycleId)).toMatchObject({
+          state: "OPEN",
+          terminal_reasons: null,
+        });
+        expect(await intentRows(lifecycleId)).toEqual([]);
+      } finally {
+        await testDatabase.client.query(
+          "DROP TRIGGER rb_test_refuse_intent ON account_liquidation_intents",
+          [],
+        );
+        await testDatabase.client.query("DROP FUNCTION rb_test_refuse_intent()", []);
+      }
+      await testDatabase.client.query(
+        "UPDATE trading_accounts SET equity_snapshot=balance WHERE id=$1",
+        [seeded.accountId],
+      );
+      await seeded.persistence.finalize(fundedProof(breach.riskBreachId, seeded.accountId));
+      expect(await lifecycleState(lifecycleId)).toMatchObject({
+        state: "PERMANENTLY_CLOSED",
+        terminal_reasons: ["RISK_BREACH"],
+      });
+      expect(await intentRows(lifecycleId)).toHaveLength(1);
+    });
+
+    it("V23-a: funded $100,000 claims at equity exactly 98,000 and not above it; the floor never moves", async () => {
+      const seeded = await seedFunded();
+      await expect(
+        seeded.persistence.claim({
+          ...fundedClaim(seeded.accountId),
+          observedEquity: "98000.00000001",
+        }),
+      ).rejects.toThrow("FUNDED_BREACH_EVIDENCE_INVALID");
+      expect(await lifecycleCounts()).toEqual(NO_LIFECYCLE_ROWS);
+      const claimed = await seeded.persistence.claim(fundedClaim(seeded.accountId));
+      expect(claimed).toMatchObject({ status: "PROCESSING", ruleType: "FUNDED_STATIC_MAX_LOSS" });
+      const floor = await testDatabase.client.query<{ current_floor: string }>(
+        "SELECT current_floor::text FROM drawdown_states WHERE trading_account_id=$1",
+        [seeded.accountId],
+      );
+      expect(floor.rows[0]?.current_floor).toBe("98000.00000000");
+    });
+
+    it.each([
+      [5000, "4900"],
+      [10000, "9800"],
+      [25000, "24500"],
+      [50000, "49000"],
+      [100000, "98000"],
+      [200000, "196000"],
+    ] as const)(
+      "V23-b: funded $%i static floor is %s; equality claims and 1e-8 above does not",
+      async (size, floor) => {
+        const seeded = await seedFunded(size);
+        const claim = { ...fundedClaim(seeded.accountId), staticFloor: floor };
+        await expect(
+          seeded.persistence.claim({
+            ...claim,
+            observedEquity: `${floor}.00000001`,
+          }),
+        ).rejects.toThrow("FUNDED_BREACH_EVIDENCE_INVALID");
+        expect(await seeded.persistence.claim({ ...claim, observedEquity: floor })).toMatchObject({
+          status: "PROCESSING",
+        });
+      },
+    );
+
+    it("V23-c: a settled loss to exactly the floor yields one funded claim and one ACCOUNT_TERMINATION intent, concurrent claims included", async () => {
+      const seeded = await seedFunded();
+      const lifecycleId = await mapOpenLifecycle(
+        { kind: "FUNDED", fundedId: seeded.fundedId },
+        seeded.accountId,
+      );
+      const positionId = randomUUID();
+      await testDatabase.client.query(
+        `INSERT INTO positions (id,trading_account_id,symbol,side,initial_volume,open_volume,entry_price,opened_at,status,version) VALUES ($1,$2,'EURUSD','BUY',1,1,1.1,$3,'OPEN',0)`,
+        [positionId, seeded.accountId, STARTED_AT],
+      );
+      await testDatabase.client.query(
+        `INSERT INTO trade_executions (id,trading_account_id,position_id,execution_type,symbol,side,volume,spread_markup_points,slippage_points,execution_price,commission,swap,executed_at,created_at,required_margin) VALUES ($1,$2,$3,'OPEN','EURUSD','BUY',1,0,0,1.1,2,0,$4,$4,1000)`,
+        [randomUUID(), seeded.accountId, positionId, STARTED_AT],
+      );
+      const closes = new PostgresPositionClosePersistence(
+        testDatabase.client,
+        new DrizzleChallengeSettledExecutionMetrics(testDatabase.client, {
+          brokerTradingDay: (instant) => instant.toISOString().slice(0, 10),
+        }),
+      );
+      // 100000 - 1997 gross - 2 open commission - 1 close commission = 98000 exactly.
+      const settled = await closes.close({
+        accountId: seeded.accountId,
+        positionId,
+        clientCommandId: `v23c:${positionId}`,
+        executionId: randomUUID(),
+        volume: "1",
+        grossRealizedPnl: "-1997",
+        expectedPositionVersion: 0n,
+        expectedOpenVolume: "1",
+        rawProviderBid: "1.08",
+        rawProviderAsk: "1.0801",
+        effectiveBid: "1.08",
+        effectiveAsk: "1.0801",
+        spreadMarkupPoints: "0",
+        slippagePoints: "0",
+        baseExecutionPrice: "1.08",
+        executionPrice: "1.08",
+        closingCommission: "1",
+        provider: "TEST",
+        providerTimestamp: DETECTED_AT,
+        executedAt: DETECTED_AT,
+        reason: "MANUAL",
+      });
+      expect(settled.balance).toBe("98000.00000000");
+      const input = {
+        ...fundedClaim(seeded.accountId),
+        lifecycleVersion: BigInt(
+          (
+            await testDatabase.client.query<{ version: string }>(
+              "SELECT version::text FROM trading_accounts WHERE id=$1",
+              [seeded.accountId],
+            )
+          ).rows[0]!.version,
+        ),
+      };
+      const [first, second] = await Promise.all([
+        seeded.persistence.claim(input),
+        seeded.persistence.claim({ ...input, riskBreachId: randomUUID() }),
+      ]);
+      expect(first).toEqual(second);
+      expect(
+        (
+          await testDatabase.client.query<{ n: number }>(
+            "SELECT COUNT(*)::int AS n FROM risk_breaches WHERE trading_account_id=$1",
+            [seeded.accountId],
+          )
+        ).rows[0]?.n,
+      ).toBe(1);
+      const intents = await intentRows(lifecycleId);
+      expect(intents).toHaveLength(1);
+      expect(intents[0]).toMatchObject({ cause: "ACCOUNT_TERMINATION" });
+      expect(await lifecycleState(lifecycleId)).toMatchObject({
+        state: "PERMANENTLY_CLOSED",
+        terminal_reasons: ["RISK_BREACH"],
+      });
+    });
   });
 });

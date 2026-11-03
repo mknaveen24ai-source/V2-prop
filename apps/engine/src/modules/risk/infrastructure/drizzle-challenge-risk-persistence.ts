@@ -30,6 +30,7 @@ import {
   terminalRiskBreachKey,
   type ChallengeBreachEvaluation,
 } from "../domain/index.js";
+import { terminateLifecycleForRiskBreach } from "./lifecycle-risk-termination.js";
 
 interface DailyRow extends Record<string, unknown> {
   readonly id: string;
@@ -561,6 +562,8 @@ export async function claimChallengeTerminalBreachInTransaction(
     },
     occurredAt: input.detectedAt,
   });
+  // Lifecycle terminal claim (Hook A): inert without a mapping; never fails the breach claim.
+  await terminateLifecycleForRiskBreach(transaction, input.tradingAccountId);
   const inserted = await existingBreach(transaction, "id", input.riskBreachId);
   if (inserted === undefined) {
     throw new ChallengeRiskError("CHALLENGE_BREACH_NOT_FOUND", "Claimed breach is missing");
@@ -781,6 +784,8 @@ export class DrizzleChallengeRiskPersistence
           toBigInt(lifecycle.account_version).toString(),
         ],
       );
+      // Hook B: terminates the lifecycle only when Hook A deferred; otherwise ALREADY_TERMINAL.
+      await terminateLifecycleForRiskBreach(transaction, proof.tradingAccountId);
       const attempt = await transaction.query(
         `UPDATE challenge_phase_attempts
             SET status = 'FAILED', failed_at = $2, failure_reason = $3, version = version + 1

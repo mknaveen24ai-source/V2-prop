@@ -1,7 +1,13 @@
-import type { EngineHydrationSnapshot, EngineReconciliationIssue } from "../domain/index.js";
+import type {
+  EngineHydrationSnapshot,
+  EngineReconciliationIssue,
+  HydratedTradingAccount,
+} from "../domain/index.js";
 
 export interface EngineHydrationRepository {
   load(): Promise<EngineHydrationSnapshot>;
+  /** One account from durable truth; absent repositories fall back to `load()`. */
+  loadAccount?(accountId: string): Promise<HydratedTradingAccount | null>;
   ping(): Promise<boolean>;
 }
 

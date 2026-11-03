@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { withTransaction, type DatabaseClient, type QueryResultRow } from "@propfirm/database";
 import { decimalFromString } from "@propfirm/shared/decimal";
 import { riskFloor } from "../domain/index.js";
+import { terminateLifecycleForRiskBreach } from "./lifecycle-risk-termination.js";
 import type {
   ChallengeLiquidationSettlementProof,
   FundedStaticBreachPort,
@@ -118,6 +119,8 @@ export class DrizzleFundedStaticRiskPersistence implements FundedStaticBreachPor
         `UPDATE trading_accounts SET status='BREACH_PROCESSING',lock_reason=$2,equity_snapshot=$3,updated_at=$4,version=version+1 WHERE id=$1 AND status='ACTIVE'`,
         [input.tradingAccountId, ruleType, input.observedEquity, input.evaluationTimestamp],
       );
+      // Lifecycle terminal claim (Hook A): inert without a mapping; never fails the breach claim.
+      await terminateLifecycleForRiskBreach(transaction, input.tradingAccountId);
       return Object.freeze({
         riskBreachId: input.riskBreachId,
         tradingAccountId: input.tradingAccountId,
@@ -246,6 +249,8 @@ export class DrizzleFundedStaticRiskPersistence implements FundedStaticBreachPor
         `UPDATE trading_accounts SET status='FAILED',equity_snapshot=balance,floating_pnl_snapshot=0,used_margin_snapshot=0,closed_at=$2,updated_at=$2,version=version+1 WHERE id=$1 AND status='BREACH_PROCESSING'`,
         [proof.tradingAccountId, proof.finalizedAt],
       );
+      // Hook B: terminates the lifecycle only when Hook A deferred; otherwise ALREADY_TERMINAL.
+      await terminateLifecycleForRiskBreach(transaction, proof.tradingAccountId);
       const instanceUpdate = await transaction.query(
         `UPDATE funded_account_instances SET status='FAILED',ended_at=$2 WHERE trading_account_id=$1 AND status='ACTIVE'`,
         [proof.tradingAccountId, proof.finalizedAt],

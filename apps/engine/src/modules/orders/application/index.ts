@@ -6,3 +6,4 @@ export * from "./pending-trigger-service.js";
 export * from "./internal-execution-policy.js";
 export * from "./position-close-service.js";
 export * from "./position-protection-service.js";
+export * from "./account-lifecycle-recovery-service.js";

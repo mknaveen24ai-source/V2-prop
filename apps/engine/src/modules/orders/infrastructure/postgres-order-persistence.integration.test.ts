@@ -1703,4 +1703,51 @@ describe("Day 31 order persistence against PostgreSQL", () => {
       terminal_effective_at: deadline,
     });
   });
+
+  // PV-ROLLING-MODEL-002 Phase 4 (U3): an unreconciled liquidation duty blocks new exposure.
+  async function insertDutyIntent(lifecycleId: string, forAccount: string): Promise<string> {
+    const id = randomUUID();
+    await testDatabase.client.query(
+      `INSERT INTO account_liquidation_intents
+         (id, lifecycle_id, trading_account_id, cause, source_generation_key, required_at, available_at)
+       VALUES ($1, $2, $3, 'SUBSCRIPTION_EXPIRY', $4, $5, $5)`,
+      [id, lifecycleId, forAccount, `gen-${randomUUID()}`, new Date(NOW.getTime() - 60_000)],
+    );
+    return id;
+  }
+
+  it("ENG-GATE-order refuses placement with active coverage while a duty is unreconciled", async () => {
+    const lifecycleId = await openLifecycle(accountId, 48);
+    await insertDutyIntent(lifecycleId, accountId);
+    await expect(
+      new PostgresOrderPersistence(testDatabase.client).createOrReplay(
+        placement({ clientCommandId: "gate-order" }),
+      ),
+    ).rejects.toMatchObject({ name: "TradingEntitlementError", code: "ACCOUNT_NOT_ACTIVE" });
+    expect(await orderCount()).toBe("0");
+    expect(await lifecycleRow(lifecycleId)).toMatchObject({ state: "OPEN" });
+  });
+
+  it("ENG-GATE-trigger refuses a trigger while a duty is unreconciled and leaves the order pending", async () => {
+    const lifecycleId = await openLifecycle(accountId, 48);
+    const persistence = new PostgresOrderPersistence(testDatabase.client);
+    const created = await persistence.createOrReplay(
+      placement({ clientCommandId: "gate-trigger", orderType: "LIMIT" }, "PENDING"),
+    );
+    await insertDutyIntent(lifecycleId, accountId);
+    await expect(
+      persistence.triggerPending({
+        accountId,
+        orderId: created.order.id,
+        expectedVersion: 0n,
+        expectedAccountVersion: 0n,
+        triggeredAt: NOW,
+      }),
+    ).rejects.toMatchObject({ name: "TradingEntitlementError", code: "ACCOUNT_NOT_ACTIVE" });
+    const stored = await testDatabase.client.query<{ status: string; version: string }>(
+      "SELECT status, version::text AS version FROM orders WHERE id = $1",
+      [created.order.id],
+    );
+    expect(stored.rows[0]).toEqual({ status: "PENDING", version: "0" });
+  });
 });

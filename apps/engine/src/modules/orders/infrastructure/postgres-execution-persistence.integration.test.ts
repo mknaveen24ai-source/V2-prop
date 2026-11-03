@@ -1603,4 +1603,59 @@ describe("opening execution persistence against PostgreSQL", () => {
       terminal_effective_at: NOW,
     });
   });
+
+  // PV-ROLLING-MODEL-002 Phase 4 (U3): an unreconciled liquidation duty blocks fills.
+  async function insertDutyIntent(lifecycleId: string): Promise<void> {
+    await testDatabase.client.query(
+      `INSERT INTO account_liquidation_intents
+         (id, lifecycle_id, trading_account_id, cause, source_generation_key, required_at, available_at)
+       VALUES ($1, $2, $3, 'SUBSCRIPTION_EXPIRY', $4, $5, $5)`,
+      [
+        randomUUID(),
+        lifecycleId,
+        accountId,
+        `gen-${randomUUID()}`,
+        new Date(NOW.getTime() - 60_000),
+      ],
+    );
+  }
+
+  it("ENG-GATE-fill refuses an ACCEPTED fill while a duty is unreconciled, but a FILLED replay is unchanged", async () => {
+    const lifecycleId = await openLifecycle(accountId, 48);
+    const filled = await insertOrder();
+    const filledInput = execution(filled);
+    await persistence.persistOpeningExecution(filledInput);
+    const orderId = await insertOrder();
+    await insertDutyIntent(lifecycleId);
+    await expect(persistence.persistOpeningExecution(execution(orderId))).rejects.toMatchObject({
+      name: "TradingEntitlementError",
+      code: "ACCOUNT_NOT_ACTIVE",
+    });
+    expect(await fillTables()).toEqual({ positions: "1", executions: "1" });
+    await expectOrderState(orderId, "ACCEPTED", "0");
+    await expect(
+      persistence.persistOpeningExecution({
+        ...filledInput,
+        executionId: randomUUID(),
+        positionId: randomUUID(),
+      }),
+    ).resolves.toMatchObject({ outcome: "ALREADY_FILLED" });
+    expect(await fillTables()).toEqual({ positions: "1", executions: "1" });
+  });
+
+  it("ENG-GATE-restart does not fill an ACCEPTED order after restart while a duty is unreconciled", async () => {
+    const lifecycleId = await openLifecycle(accountId, 48);
+    const orderId = await insertOrder();
+    await insertDutyIntent(lifecycleId);
+    const test = await recoveryRuntime();
+    try {
+      await expect(test.runtime.start()).resolves.toMatchObject({ phase: "READY" });
+      await test.recovery.recover();
+      await test.recovery.recover();
+      expect(await fillTables()).toEqual({ positions: "0", executions: "0" });
+      await expectOrderState(orderId, "ACCEPTED", "0");
+    } finally {
+      await test.runtime.stop();
+    }
+  });
 });

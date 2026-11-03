@@ -11,3 +11,7 @@ export {
   PostgresRiskObligationPersistence,
   RISK_OBLIGATION_SCOPE,
 } from "./postgres-risk-obligation-persistence.js";
+export {
+  terminateLifecycleForRiskBreach,
+  type LifecycleRiskTerminationOutcome,
+} from "./lifecycle-risk-termination.js";

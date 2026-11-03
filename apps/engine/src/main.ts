@@ -33,11 +33,13 @@ import {
   QuoteStore,
 } from "./modules/market-data/index.js";
 import {
+  AccountLifecycleRecoveryService,
   ExecutionRecoveryService,
   InternalExecutionPolicy,
   MarketExecutionService,
   OrderService,
   PendingTriggerService,
+  PostgresAccountLifecycleRecoveryPersistence,
   PostgresExecutionPersistence,
   PostgresPositionClosePersistence,
   PositionCloseService,
@@ -338,6 +340,20 @@ const fundedBreachRecovery = new ChallengeBreachRecoveryService(
   undefined,
   (sample) => breachLatency.recordLiquidation(sample),
 );
+// PV-ROLLING-MODEL-002 Phase 4: durable cancellation and liquidation of expired, qualified and
+// terminated accounts. On an empty intent table a tick is one indexed read. It is not a
+// mandatory-recovery participant, so a closed market never keeps the Engine non-ready.
+const accountLifecycleRecovery = new AccountLifecycleRecoveryService({
+  runtime,
+  persistence: new PostgresAccountLifecycleRecoveryPersistence(database),
+  positions: positionCloseService,
+  clock,
+  ownerId: config.instanceId,
+  onEvent: (event) =>
+    console.error(
+      JSON.stringify({ event: "ACCOUNT_LIFECYCLE_RECOVERY", service: "engine", ...event }),
+    ),
+});
 const accountLifecycle = new EngineAccountLifecycleService(
   database,
   runtime,
@@ -359,6 +375,7 @@ newsWindowOnset.start();
 ruleReevaluation.start();
 breachRecovery.start();
 fundedBreachRecovery.start();
+accountLifecycleRecovery.start();
 accountLifecycle.start();
 competitionExecution.start();
 
@@ -575,6 +592,7 @@ function shutdown(): Promise<void> {
     ruleReevaluation.stop();
     breachRecovery.stop();
     fundedBreachRecovery.stop();
+    await accountLifecycleRecovery.stop();
     accountLifecycle.stop();
     competitionExecution.stop();
     executionRecovery.stop();

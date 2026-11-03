@@ -1053,4 +1053,45 @@ describe("weekly entitlement and Friday queue real PostgreSQL", () => {
         .rows[0]!["open_volume"],
     ).toBe("0.60000000");
   });
+
+  it("ENG-GATE-entitlement refuses new exposure while a liquidation duty is unreconciled, but a reduction stays allowed", async () => {
+    const challenge = (
+      await db.client.query<{ challenge_id: string }>(
+        `SELECT p.challenge_id FROM challenge_phases p
+           JOIN challenge_phase_attempts a ON a.challenge_phase_id = p.id
+          WHERE a.trading_account_id = $1`,
+        [account],
+      )
+    ).rows[0]!.challenge_id;
+    const lifecycle = randomUUID();
+    await db.client.query(
+      `INSERT INTO account_lifecycles (id, scope, challenge_id, state, version)
+       VALUES ($1, 'EVALUATION', $2, 'PENDING_ACTIVATION', 0)`,
+      [lifecycle, challenge],
+    );
+    await db.client.query(
+      "INSERT INTO account_lifecycle_accounts (trading_account_id, lifecycle_id, ordinal) VALUES ($1, $2, 1)",
+      [account, lifecycle],
+    );
+    await db.client.query(
+      `UPDATE account_lifecycles
+          SET state = 'OPEN', activated_at = $2::timestamptz,
+              inactivity_deadline_at = $2::timestamptz + interval '240 hours', version = version + 1
+        WHERE id = $1`,
+      [lifecycle, new Date(NOW.getTime() - 48 * 3_600_000)],
+    );
+    const p = await open();
+    await expect(eligible()).resolves.toBeUndefined();
+    await db.client.query(
+      `INSERT INTO account_liquidation_intents
+         (id, lifecycle_id, trading_account_id, cause, source_generation_key, required_at, available_at)
+       VALUES ($1, $2, $3, 'SUBSCRIPTION_EXPIRY', $4, $5, $5)`,
+      [randomUUID(), lifecycle, account, `gen-${randomUUID()}`, new Date(NOW.getTime() - 60_000)],
+    );
+    await expect(eligible()).rejects.toMatchObject({ code: "ACCOUNT_NOT_ACTIVE" });
+    await expect(order()).rejects.toMatchObject({ code: "ACCOUNT_NOT_ACTIVE" });
+    await expect(close(p.position, "gate-reduction")).resolves.toMatchObject({
+      remainingVolume: "0.00000000",
+    });
+  });
 });

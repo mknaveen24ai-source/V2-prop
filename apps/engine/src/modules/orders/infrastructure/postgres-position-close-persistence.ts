@@ -66,6 +66,37 @@ interface DailyRow extends QueryResultRow {
   readonly rule_snapshot_version: number;
 }
 
+type PositionCloseReason =
+  | "MANUAL"
+  | "STOP_LOSS"
+  | "TAKE_PROFIT"
+  | "NEWS_WINDOW"
+  | "BREACH_LIQUIDATION"
+  | "FRIDAY_SESSION_CLOSE"
+  | "COMPETITION_END"
+  | "SUBSCRIPTION_EXPIRY"
+  | "EVALUATION_QUALIFICATION"
+  | "ACCOUNT_TERMINATION";
+
+const LIFECYCLE_REASONS: ReadonlySet<string> = new Set([
+  "SUBSCRIPTION_EXPIRY",
+  "EVALUATION_QUALIFICATION",
+  "ACCOUNT_TERMINATION",
+]);
+
+interface LiquidationFenceRow extends QueryResultRow {
+  readonly intent_id: string;
+  readonly cause: string;
+  readonly state: string;
+  readonly lease_token: string | null;
+  readonly lease_live: boolean | null;
+  readonly attempt_id: string;
+  readonly outcome: string;
+  readonly position_id: string;
+  readonly position_version: string;
+  readonly requested_volume: string;
+}
+
 export interface PositionCloseInput {
   readonly validateQuote?: () => void;
   readonly quoteValidUntil?: Date;
@@ -89,14 +120,13 @@ export interface PositionCloseInput {
   readonly provider: string;
   readonly providerTimestamp: Date;
   readonly executedAt: Date;
-  readonly reason?:
-    | "MANUAL"
-    | "STOP_LOSS"
-    | "TAKE_PROFIT"
-    | "NEWS_WINDOW"
-    | "BREACH_LIQUIDATION"
-    | "FRIDAY_SESSION_CLOSE"
-    | "COMPETITION_END";
+  readonly reason?: PositionCloseReason;
+  /** Required for, and only for, the three lifecycle liquidation reasons (P4D 4.7). */
+  readonly lifecycleFence?: {
+    readonly intentId: string;
+    readonly leaseToken: string;
+    readonly attemptId: string;
+  };
 }
 
 export interface PositionCloseResult {
@@ -145,6 +175,7 @@ export class PositionClosePersistenceError extends Error {
       | "INVALID_CLOSE"
       | "IDEMPOTENCY_KEY_CONFLICT"
       | "ACCOUNT_NOT_ACTIVE"
+      | "LIFECYCLE_AUTHORITY_LOST"
       | "FEED_UNAVAILABLE"
       | "PERSISTENCE_FAILURE",
     message: string,
@@ -296,14 +327,7 @@ export class PostgresPositionClosePersistence {
     clientCommandId: string,
     positionId: string,
     volume: string,
-    reason:
-      | "MANUAL"
-      | "STOP_LOSS"
-      | "TAKE_PROFIT"
-      | "NEWS_WINDOW"
-      | "BREACH_LIQUIDATION"
-      | "FRIDAY_SESSION_CLOSE"
-      | "COMPETITION_END" = "MANUAL",
+    reason: PositionCloseReason = "MANUAL",
   ): Promise<PositionCloseResult | undefined> {
     const selected = await this.database.query<IdempotencyRow>(
       `SELECT request_fingerprint,status,response_snapshot FROM idempotency_records
@@ -367,6 +391,7 @@ export class PostgresPositionClosePersistence {
           reason === "NEWS_WINDOW" ||
           reason === "BREACH_LIQUIDATION" ||
           reason === "COMPETITION_END";
+        const lifecycleLiquidation = LIFECYCLE_REASONS.has(reason);
         let restrictedFriday = false;
         if (reason === "FRIDAY_SESSION_CLOSE") {
           const reduction = await transaction.query<{ restricted: boolean } & QueryResultRow>(
@@ -379,13 +404,60 @@ export class PostgresPositionClosePersistence {
         else await assertAccountDayWrite(transaction, input.accountId, input.executedAt);
         if (
           account.status !== "ACTIVE" &&
-          !(systemLiquidation && account.status === "BREACH_PROCESSING")
+          !(systemLiquidation && account.status === "BREACH_PROCESSING") &&
+          // DEV-1: the challenge settled-metrics step refuses a non-ACTIVE challenge account, so a
+          // LOCKED challenge account is refused up front (nothing written, duty preserved).
+          !(lifecycleLiquidation && account.status === "LOCKED" && account.purpose !== "CHALLENGE")
         ) {
           throw new PositionClosePersistenceError("ACCOUNT_NOT_ACTIVE", "Account is not active");
         }
         // A close is a reduction and is never refused by the lifecycle: the CLOSE gate only
         // applies a due terminalization or expiry materialization in this transaction.
         const gate = await gateLifecycleForCommand(transaction, input.accountId, "CLOSE");
+        if (lifecycleLiquidation) {
+          // P4D 4.7: settlement fence. Locks the intent and attempt rows, which serializes
+          // against the lease owner's own renew/release (they first need the account lock).
+          const fence = input.lifecycleFence;
+          if (fence === undefined) {
+            throw new PositionClosePersistenceError(
+              "PERSISTENCE_FAILURE",
+              "Lifecycle close is missing its settlement fence",
+              { invariant: true },
+            );
+          }
+          const fenced = await transaction.query<LiquidationFenceRow>(
+            `SELECT i.id AS intent_id, i.cause, i.state, i.lease_token::text AS lease_token,
+                    (i.lease_until > public.prop_venturas_risk_now()) AS lease_live,
+                    a.id AS attempt_id, a.outcome, a.position_id::text AS position_id,
+                    a.position_version::text AS position_version,
+                    a.requested_volume::text AS requested_volume
+               FROM account_liquidation_attempts a
+               JOIN account_liquidation_intents i ON i.id = a.intent_id
+              WHERE a.close_command_id = $1 AND i.trading_account_id = $2
+              FOR UPDATE OF i, a`,
+            [input.clientCommandId, input.accountId],
+          );
+          const row = fenced.rows[0];
+          if (
+            fenced.rows.length !== 1 ||
+            row === undefined ||
+            row.cause !== reason ||
+            row.state !== "CLOSING" ||
+            row.lease_token !== fence.leaseToken ||
+            row.lease_live !== true ||
+            row.intent_id !== fence.intentId ||
+            row.attempt_id !== fence.attemptId ||
+            row.outcome !== "PENDING" ||
+            row.position_id !== input.positionId ||
+            BigInt(row.position_version) !== input.expectedPositionVersion ||
+            !decimalFromString(row.requested_volume).equals(input.volume)
+          ) {
+            throw new PositionClosePersistenceError(
+              "LIFECYCLE_AUTHORITY_LOST",
+              "Lifecycle liquidation authority is no longer held for this close",
+            );
+          }
+        }
         const selected = await transaction.query<PositionRow>(
           `SELECT id,trading_account_id,symbol,side,initial_volume,open_volume,entry_price,
                   stop_loss,take_profit,opened_at,status,version
@@ -426,6 +498,24 @@ export class PostgresPositionClosePersistence {
             throw new PositionClosePersistenceError(
               "FEED_UNAVAILABLE",
               "Friday close is not executable in an authoritative session",
+            );
+        }
+        if (lifecycleLiquidation) {
+          // Spec C: revalidate the executable session at execution commit (as the Friday close).
+          await transaction.query("SELECT pg_advisory_xact_lock_shared(hashtext($1))", [
+            "session:" + position.symbol,
+          ]);
+          const schedule = await readInstrumentSchedule(transaction, position.symbol, true);
+          const now = (
+            await transaction.query<{ at: Date } & QueryResultRow>(
+              "SELECT public.prop_venturas_risk_now() AS at",
+              [],
+            )
+          ).rows[0]!.at;
+          if (!instrumentSessionStatus(schedule, now).executable)
+            throw new PositionClosePersistenceError(
+              "FEED_UNAVAILABLE",
+              "Lifecycle close requires an executable market session",
             );
         }
         if (reason === "NEWS_WINDOW" && account.purpose === "FUNDED") {
@@ -579,7 +669,10 @@ export class PostgresPositionClosePersistence {
         // Terminal snapshots become settled authority after genuine execution.
         // They commit atomically with its accounting events below. Until flat,
         // keep exposure restricted for the next quote/recovery pass.
-        if (account.purpose === "FUNDED" && account.status === "BREACH_PROCESSING") {
+        if (
+          account.purpose === "FUNDED" &&
+          (account.status === "BREACH_PROCESSING" || lifecycleLiquidation)
+        ) {
           await transaction.query(
             `UPDATE trading_accounts SET equity_snapshot=balance,
                     floating_pnl_snapshot=0,used_margin_snapshot=0
@@ -595,7 +688,12 @@ export class PostgresPositionClosePersistence {
         if (account.purpose === "CHALLENGE" && !terminalChallengeLiquidation) {
           await this.challengeMetrics.applyInTransaction(transaction, input.executionId);
         }
-        if (account.purpose === "FUNDED" && account.status === "ACTIVE" && remaining.equals(0)) {
+        if (
+          account.purpose === "FUNDED" &&
+          account.status === "ACTIVE" &&
+          remaining.equals(0) &&
+          !lifecycleLiquidation
+        ) {
           await transaction.query(
             `UPDATE funded_accounts funded
                 SET last_closed_trade_at=$2,
@@ -612,7 +710,7 @@ export class PostgresPositionClosePersistence {
         // Rolling-lifecycle activity. The funded 30-day update above stays with its old owner.
         // The classifier is the authority; this is a cheap pre-filter. The outcome never alters
         // the close: BLOCKED / DUPLICATE / NO_LIFECYCLE change nothing here.
-        if (!systemLiquidation && gate.kind === "CLEAR") {
+        if (!systemLiquidation && !lifecycleLiquidation && gate.kind === "CLEAR") {
           await recordQualifyingAccountActivity(
             transaction,
             gate.lifecycle,

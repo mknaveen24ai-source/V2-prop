@@ -347,6 +347,62 @@ export class EngineRuntime {
     });
   }
 
+  /** Lifecycle liquidation lane (P4D D6). Admits ACTIVE and LOCKED accounts only: a breach
+   * claim, a risk hold or BREACH_PROCESSING defers the duty to the existing breach recovery.
+   * Persistence requires the settlement fence and a verified executable session. */
+  executeLifecycleRecoveryAccountCommand<Result>(
+    accountId: string,
+    operation: (account: HydratedTradingAccount) => Promise<Result>,
+  ): Promise<Result> {
+    if (!this.terminalRecoveryAvailable)
+      throw new EngineRuntimeUnavailableError(
+        "Lifecycle recovery ownership is unavailable",
+        this.#globalUnavailableReason(),
+      );
+    this.#assertAccountCommandsAllowed(accountId);
+    return this.#executeSerializedAccountCommand(accountId, () => {
+      const account = this.#hotState!.requireAccount(accountId);
+      if (!this.terminalRecoveryAvailable || !["ACTIVE", "LOCKED"].includes(account.status))
+        throw new EngineRuntimeUnavailableError(
+          "Lifecycle recovery account is unavailable",
+          this.terminalRecoveryAvailable ? "ACCOUNT_RESTRICTED" : this.#globalUnavailableReason(),
+        );
+      this.#assertAccountCommandsAllowed(accountId);
+      return operation(account);
+    });
+  }
+
+  /** Reloads exactly one account from durable truth in its own lane so hot state equals the
+   * database for a lifecycle-liquidated account. Never marks READY and never changes the phase. */
+  async synchronizeLifecycleAccount(accountId: string): Promise<"SYNCED" | "ABSENT"> {
+    const assertOwnership = () => {
+      if (!this.terminalRecoveryAvailable)
+        throw new EngineRuntimeUnavailableError(
+          "Lifecycle recovery ownership is unavailable",
+          this.#globalUnavailableReason(),
+        );
+    };
+    assertOwnership();
+    return this.#trackCommand(
+      this.#commands.run(accountId, async () => {
+        assertOwnership();
+        const account =
+          this.repository.loadAccount !== undefined
+            ? await this.repository.loadAccount(accountId)
+            : ((await this.repository.load()).accounts.find((item) => item.id === accountId) ??
+              null);
+        assertOwnership();
+        if (account === null) return "ABSENT" as const;
+        this.#assertHydratedDailyRiskTradingDay(account);
+        if (this.#hotState!.getAccount(accountId) !== undefined)
+          this.#hotState!.removeAccount(accountId);
+        this.#hotState!.addAccount(account);
+        this.synchronizeMarketDataRequirements();
+        return "SYNCED" as const;
+      }),
+    );
+  }
+
   async synchronizeTerminalAccount(accountId: string): Promise<boolean> {
     if (!this.terminalRecoveryAvailable)
       throw new EngineRuntimeUnavailableError(

@@ -214,7 +214,7 @@ describe("migration 0058 makes the database One-Step only", () => {
           [],
         )
       ).rows,
-    ).toEqual([{ n: 62 }]);
+    ).toEqual([{ n: 63 }]);
   }, 90_000);
 
   it("refuses to run while a coupon is still restricted to a retired type, changing nothing", async () => {

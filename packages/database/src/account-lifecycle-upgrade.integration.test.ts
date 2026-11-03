@@ -289,16 +289,25 @@ describe("account lifecycle schema (migration 0061), populated upgrade from the 
   it("P3 applies the full folder to the same database and leaves the first 61 history rows untouched", async () => {
     await applyMigrations({ database: db.client.db, migrationsFolder });
     const after = await historyRows();
-    expect(after).toHaveLength(62);
+    expect(after).toHaveLength(63);
     expect(after.slice(0, 61)).toEqual(beforeHistory);
   });
 
-  it("P4 changes no existing object: the only new objects are the 11 tables, their constraints and indexes, 16 functions and 23 triggers", async () => {
+  it("P4 changes no existing object except the 0062 close-reason CHECK: the only new objects are the 11 tables, their constraints and indexes, 16 functions and 23 triggers", async () => {
     const after = await catalogSnapshot();
     const newTableSet = new Set(NEW_TABLES);
     const onNewTable = (line: string): boolean => newTableSet.has(line.split("|")[0] as string);
     for (const key of Object.keys(beforeCatalog)) {
-      const before = beforeCatalog[key] as string[];
+      const before = (beforeCatalog[key] as string[]).map((line) =>
+        // Migration 0062 (Phase 4) widens exactly this one CHECK; nothing else may differ.
+        key === "constraints" &&
+        line.startsWith("trade_executions|trade_executions_close_reason_check|")
+          ? line.replace(
+              "'FRIDAY_SESSION_CLOSE'::text]",
+              "'FRIDAY_SESSION_CLOSE'::text, 'SUBSCRIPTION_EXPIRY'::text, 'EVALUATION_QUALIFICATION'::text, 'ACCOUNT_TERMINATION'::text]",
+            )
+          : line,
+      );
       const now = after[key] as string[];
       if (key === "functions" || key === "functionAcl") {
         // Every pre-existing function keeps its exact definition and ACL.
@@ -356,7 +365,7 @@ describe("account lifecycle schema (migration 0061), populated upgrade from the 
     const history = await historyRows();
     await applyMigrations({ database: db.client.db, migrationsFolder });
     expect(await historyRows()).toEqual(history);
-    expect(history).toHaveLength(62);
+    expect(history).toHaveLength(63);
     expect(await dataSnapshot(oldTables)).toEqual(beforeData);
     for (const table of NEW_TABLES) {
       expect(

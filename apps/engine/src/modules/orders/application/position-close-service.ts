@@ -14,6 +14,23 @@ import type {
   PositionCloseResult,
 } from "../infrastructure/postgres-position-close-persistence.js";
 
+export type LifecycleLiquidationReason =
+  "SUBSCRIPTION_EXPIRY" | "EVALUATION_QUALIFICATION" | "ACCOUNT_TERMINATION";
+
+export const LIFECYCLE_LIQUIDATION_REASONS: ReadonlySet<string> =
+  new Set<LifecycleLiquidationReason>([
+    "SUBSCRIPTION_EXPIRY",
+    "EVALUATION_QUALIFICATION",
+    "ACCOUNT_TERMINATION",
+  ]);
+
+/** Server-internal settlement fence; only the lifecycle recovery service builds one. */
+export interface LifecycleCloseFence {
+  readonly intentId: string;
+  readonly leaseToken: string;
+  readonly attemptId: string;
+}
+
 export interface ClosePositionCommand {
   readonly accountId: string;
   readonly positionId: string;
@@ -26,7 +43,9 @@ export interface ClosePositionCommand {
     | "NEWS_WINDOW"
     | "BREACH_LIQUIDATION"
     | "FRIDAY_SESSION_CLOSE"
-    | "COMPETITION_END";
+    | "COMPETITION_END"
+    | LifecycleLiquidationReason;
+  readonly lifecycleFence?: LifecycleCloseFence;
   readonly occurredAt?: Date;
 }
 
@@ -38,6 +57,7 @@ export class PositionCloseError extends Error {
       | "INVALID_CLOSE"
       | "IDEMPOTENCY_KEY_CONFLICT"
       | "ACCOUNT_NOT_ACTIVE"
+      | "LIFECYCLE_AUTHORITY_LOST"
       | "ENGINE_UNAVAILABLE"
       | "FEED_UNAVAILABLE"
       | "PERSISTENCE_FAILURE",
@@ -74,15 +94,27 @@ export class PositionCloseService {
         "Close volume must be a positive numeric(24,8)",
       );
     }
+    const lifecycleLiquidation = LIFECYCLE_LIQUIDATION_REASONS.has(command.reason ?? "");
+    if (
+      lifecycleLiquidation !== (command.lifecycleFence !== undefined) ||
+      (lifecycleLiquidation && capability !== undefined)
+    ) {
+      throw new PositionCloseError(
+        "INVALID_CLOSE",
+        "Lifecycle liquidation closes are server-internal and require their fence",
+      );
+    }
     const execute =
       capability === undefined
-        ? command.reason === "NEWS_WINDOW"
-          ? this.runtime.executeNewsRecoveryAccountCommand.bind(this.runtime)
-          : command.reason === "FRIDAY_SESSION_CLOSE"
-            ? this.runtime.executeFridayRecoveryAccountCommand.bind(this.runtime)
-            : command.reason === "BREACH_LIQUIDATION"
-              ? this.runtime.executeTerminalRecoveryAccountCommand.bind(this.runtime)
-              : this.runtime.executeAccountCommand.bind(this.runtime)
+        ? lifecycleLiquidation
+          ? this.runtime.executeLifecycleRecoveryAccountCommand.bind(this.runtime)
+          : command.reason === "NEWS_WINDOW"
+            ? this.runtime.executeNewsRecoveryAccountCommand.bind(this.runtime)
+            : command.reason === "FRIDAY_SESSION_CLOSE"
+              ? this.runtime.executeFridayRecoveryAccountCommand.bind(this.runtime)
+              : command.reason === "BREACH_LIQUIDATION"
+                ? this.runtime.executeTerminalRecoveryAccountCommand.bind(this.runtime)
+                : this.runtime.executeAccountCommand.bind(this.runtime)
         : <Result>(
             accountId: string,
             operation: Parameters<EngineRuntime["executeAccountCommand"]>[1],
@@ -106,7 +138,7 @@ export class PositionCloseService {
             initialAccount,
             previous,
             undefined,
-            command.reason === "FRIDAY_SESSION_CLOSE",
+            command.reason === "FRIDAY_SESSION_CLOSE" || lifecycleLiquidation,
           );
           return previous;
         }
@@ -117,7 +149,8 @@ export class PositionCloseService {
           command.reason === "COMPETITION_END";
         if (
           initialAccount.status !== "ACTIVE" &&
-          !(systemLiquidation && initialAccount.status === "BREACH_PROCESSING")
+          !(systemLiquidation && initialAccount.status === "BREACH_PROCESSING") &&
+          !(lifecycleLiquidation && initialAccount.status === "LOCKED")
         ) {
           throw new PositionCloseError("ACCOUNT_NOT_ACTIVE", "Account is not active");
         }
@@ -189,6 +222,9 @@ export class PositionCloseService {
           providerTimestamp: new Date(quote.providerTimestamp),
           executedAt,
           reason: command.reason ?? "MANUAL",
+          ...(command.lifecycleFence === undefined
+            ? {}
+            : { lifecycleFence: command.lifecycleFence }),
         });
         await this.#reconcile(initialAccount, settled, quote);
         return settled;

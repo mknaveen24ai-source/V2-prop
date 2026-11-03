@@ -435,6 +435,13 @@
       "when": 1793611200000,
       "tag": "0061_account_lifecycle_foundation",
       "breakpoints": true
+    },
+    {
+      "idx": 62,
+      "version": "7",
+      "when": 1793697600000,
+      "tag": "0062_lifecycle_close_reasons",
+      "breakpoints": true
     }
   ]
 }

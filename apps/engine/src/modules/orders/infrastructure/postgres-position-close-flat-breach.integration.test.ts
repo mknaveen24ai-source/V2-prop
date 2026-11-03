@@ -475,4 +475,151 @@ describe("FI-02 breach wins inside the settlement transaction (PostgreSQL)", () 
     expect(settled.terminalBreach ?? null).toBeNull();
     expect((await state(seeded.accountId))["breaches"]).toBe(0);
   });
+
+  // PV-ROLLING-MODEL-002 Phase 4 (U4): the flat-floor claim also terminates a mapped lifecycle.
+  describe("RB lifecycle termination on the flat-floor claim", () => {
+    const FLOORS = { daily: "112000.00000000", trailing: "96000.00000000" } as const;
+    const LIFECYCLE_TABLES = [
+      "account_lifecycles",
+      "account_lifecycle_accounts",
+      "account_lifecycle_holds",
+      "account_activity_events",
+      "account_liquidation_intents",
+    ] as const;
+
+    async function lifecycleCounts(): Promise<Record<string, string>> {
+      const counts: Record<string, string> = {};
+      for (const table of LIFECYCLE_TABLES) {
+        const result = await testDatabase.client.query<{ count: string }>(
+          `SELECT COUNT(*)::text AS count FROM ${table}`,
+          [],
+        );
+        counts[table] = result.rows[0]?.count ?? "?";
+      }
+      const outbox = await testDatabase.client.query<{ count: string }>(
+        `SELECT COUNT(*)::text AS count FROM outbox_messages
+          WHERE event_type IN ('AccountPermanentlyClosed','AccountLiquidationRequired')`,
+        [],
+      );
+      counts["lifecycle_outbox"] = outbox.rows[0]?.count ?? "?";
+      return counts;
+    }
+
+    async function mapOpenLifecycle(seeded: Seeded): Promise<string> {
+      const lifecycleId = randomUUID();
+      const challenge = await testDatabase.client.query<{ challenge_id: string }>(
+        `SELECT p.challenge_id FROM challenge_phases p
+           JOIN challenge_phase_attempts a ON a.challenge_phase_id = p.id
+          WHERE a.trading_account_id = $1`,
+        [seeded.accountId],
+      );
+      await testDatabase.client.query(
+        `INSERT INTO account_lifecycles (id, scope, challenge_id, state, version)
+         VALUES ($1, 'EVALUATION', $2, 'PENDING_ACTIVATION', 0)`,
+        [lifecycleId, challenge.rows[0]?.challenge_id],
+      );
+      await testDatabase.client.query(
+        `INSERT INTO account_lifecycle_accounts (trading_account_id, lifecycle_id, ordinal)
+         VALUES ($1, $2, 1)`,
+        [seeded.accountId, lifecycleId],
+      );
+      await testDatabase.client.query(
+        `UPDATE account_lifecycles
+            SET state = 'OPEN', activated_at = $2::timestamptz,
+                inactivity_deadline_at = $2::timestamptz + interval '240 hours',
+                version = version + 1
+          WHERE id = $1`,
+        [lifecycleId, STARTED_AT],
+      );
+      return lifecycleId;
+    }
+
+    async function lifecycle(lifecycleId: string) {
+      return (
+        await testDatabase.client.query<{
+          state: string;
+          terminal_reasons: string[] | null;
+          intents: number;
+        }>(
+          `SELECT state, terminal_reasons,
+                  (SELECT COUNT(*)::int FROM account_liquidation_intents
+                    WHERE lifecycle_id = l.id AND cause = 'ACCOUNT_TERMINATION') AS intents
+             FROM account_lifecycles l WHERE id = $1`,
+          [lifecycleId],
+        )
+      ).rows[0]!;
+    }
+
+    it("RB-INERT-FLAT: an unmapped flat-floor claim writes no lifecycle rows", async () => {
+      const seeded = await seedChallenge("RB-INERT", FLOORS);
+      const settled = await persistence.close(closeInput(seeded, 0, "12000"));
+      expect(settled.terminalBreach).toMatchObject({ claimed: true });
+      expect(await lifecycleCounts()).toEqual({
+        account_lifecycles: "0",
+        account_lifecycle_accounts: "0",
+        account_lifecycle_holds: "0",
+        account_activity_events: "0",
+        account_liquidation_intents: "0",
+        lifecycle_outbox: "0",
+      });
+    });
+
+    it("RB-FLAT: the flat-floor claim terminates a mapped lifecycle with one intent; a replayed close adds nothing", async () => {
+      const seeded = await seedChallenge("RB-FLAT", FLOORS);
+      const lifecycleId = await mapOpenLifecycle(seeded);
+      const input = closeInput(seeded, 0, "12000");
+      const settled = await persistence.close(input);
+      expect(settled.terminalBreach).toMatchObject({ claimed: true });
+      expect(await state(seeded.accountId)).toMatchObject({
+        account_status: "BREACH_PROCESSING",
+        breaches: 1,
+        claim_outbox: 1,
+      });
+      expect(await lifecycle(lifecycleId)).toEqual({
+        state: "PERMANENTLY_CLOSED",
+        terminal_reasons: ["RISK_BREACH"],
+        intents: 1,
+      });
+      const before = await lifecycleCounts();
+      const replayed = await persistence.close({ ...input, executionId: randomUUID() });
+      expect(replayed).toMatchObject({ replayed: true, executionId: settled.executionId });
+      expect(await lifecycleCounts()).toEqual(before);
+      expect(await lifecycle(lifecycleId)).toMatchObject({ intents: 1 });
+    });
+
+    it("RB-FLAT-FAILSOFT: a failing lifecycle write never poisons the settlement or the claim", async () => {
+      const seeded = await seedChallenge("RB-FLAT-FAILSOFT", FLOORS);
+      const lifecycleId = await mapOpenLifecycle(seeded);
+      await testDatabase.client.query(
+        `CREATE FUNCTION rb_test_refuse_intent() RETURNS trigger LANGUAGE plpgsql AS
+         $$ BEGIN RAISE EXCEPTION 'RB_TEST_INTENT_REFUSED'; END $$`,
+        [],
+      );
+      await testDatabase.client.query(
+        `CREATE TRIGGER rb_test_refuse_intent BEFORE INSERT ON account_liquidation_intents
+           FOR EACH ROW EXECUTE FUNCTION rb_test_refuse_intent()`,
+        [],
+      );
+      try {
+        const settled = await persistence.close(closeInput(seeded, 0, "12000"));
+        expect(settled).toMatchObject({ balance: "112000.00000000", replayed: false });
+        expect(settled.terminalBreach).toMatchObject({ claimed: true });
+        expect(await state(seeded.accountId)).toMatchObject({
+          account_status: "BREACH_PROCESSING",
+          breaches: 1,
+        });
+        expect(await lifecycle(lifecycleId)).toEqual({
+          state: "OPEN",
+          terminal_reasons: null,
+          intents: 0,
+        });
+      } finally {
+        await testDatabase.client.query(
+          "DROP TRIGGER rb_test_refuse_intent ON account_liquidation_intents",
+          [],
+        );
+        await testDatabase.client.query("DROP FUNCTION rb_test_refuse_intent()", []);
+      }
+    });
+  });
 });

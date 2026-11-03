@@ -7,14 +7,9 @@
  * G-rules assert SQLSTATE 23514 and the `^TAG:` prefix of the message, never the wording.
  *
  * Fixtures that need a guard out of the way run inside a transaction that is always rolled back
- * (`sandbox`) on this disposable database: a trigger disabled there, or the `trade_executions`
- * close-reason CHECK dropped there, is restored by the rollback and never leaks to another case.
- *
- * Limitation (design 8.1, Q3): `trade_executions_close_reason_check` does not yet allow the three
- * liquidation causes (Phase 4), so the positive SETTLED / PARTIALLY_SETTLED path of G10.5 cannot be
- * produced in the committed schema. Plain cases therefore test every refusal branch and the FAILED
- * path; the positive path (G10.5 allow, G10.6, G10.7, G10.8 SETTLED) is additionally exercised only
- * inside a rolled-back sandbox that drops that one CHECK, which models the Phase 4 schema.
+ * (`sandbox`) on this disposable database: a trigger disabled there is restored by the rollback
+ * and never leaks to another case. Migration 0062 widened `trade_executions_close_reason_check`, so
+ * the positive SETTLED / PARTIALLY_SETTLED path (G10.5 to G10.8) runs on the real, committed schema.
  */
 import { randomUUID } from "node:crypto";
 import { fileURLToPath } from "node:url";
@@ -167,8 +162,6 @@ async function sandbox(prep: readonly string[], body: (r: Run) => Promise<void>)
 }
 const DISABLE = (table: string, trigger: string) =>
   `ALTER TABLE ${table} DISABLE TRIGGER ${trigger}`;
-const ALLOW_CAUSE_CLOSE_REASON =
-  "ALTER TABLE trade_executions DROP CONSTRAINT trade_executions_close_reason_check";
 
 interface Journey {
   readonly userId: string;
@@ -1762,42 +1755,38 @@ describe("table 6: update guard (G10)", () => {
     ).toEqual({ outcome: "PENDING" });
   });
 
-  it("G10.5 positive path: a matching execution settles the attempt (Phase 4 schema modelled in a rolled-back sandbox)", async () => {
+  it("G10.5 positive path: a matching execution settles the attempt on the real widened CHECK", async () => {
     const j = await journey();
     const { intentId, positionId } = await closing(j);
     const second = await newPosition(j.accountId);
     const settled = await newAttempt(intentId, positionId, { close_command_id: "cmd-ok" });
     const partial = await newAttempt(intentId, second, { close_command_id: "cmd-part" });
-    await sandbox([ALLOW_CAUSE_CLOSE_REASON], async (r) => {
-      const full = execStmt(j.accountId, positionId, {
-        reference: "cmd-ok",
-        reason: "SUBSCRIPTION_EXPIRY",
-      });
-      await r(...full[0]);
-      expect((await r(...RESOLVE_SETTLED(settled, full[1]))).error).toBeUndefined();
-      const half = execStmt(j.accountId, second, {
-        reference: "cmd-part",
-        volume: "0.4",
-        reason: "SUBSCRIPTION_EXPIRY",
-      });
-      await r(...half[0]);
-      const resolve = upd("account_liquidation_attempts", partial, {
+    const full = execStmt(j.accountId, positionId, {
+      reference: "cmd-ok",
+      reason: "SUBSCRIPTION_EXPIRY",
+    });
+    await run(full[0]);
+    await q(...RESOLVE_SETTLED(settled, full[1]));
+    const half = execStmt(j.accountId, second, {
+      reference: "cmd-part",
+      volume: "0.4",
+      reason: "SUBSCRIPTION_EXPIRY",
+    });
+    await run(half[0]);
+    await q(
+      ...upd("account_liquidation_attempts", partial, {
         outcome: "PARTIALLY_SETTLED",
         trade_execution_id: half[1],
         executed_volume: "0.4",
-      });
-      expect((await r(...resolve)).error).toBeUndefined();
-      const rows = (
-        await r(
-          "SELECT outcome FROM account_liquidation_attempts WHERE id = ANY($1::uuid[]) ORDER BY outcome",
-          [[settled, partial]],
-        )
-      ).rows;
-      expect(rows).toEqual([{ outcome: "PARTIALLY_SETTLED" }, { outcome: "SETTLED" }]);
-    });
-    expect(
-      (await q("SELECT outcome FROM account_liquidation_attempts WHERE id=$1", [settled])).rows[0],
-    ).toEqual({ outcome: "PENDING" }); // rolled back
+      }),
+    );
+    const rows = (
+      await q(
+        "SELECT outcome FROM account_liquidation_attempts WHERE id = ANY($1::uuid[]) ORDER BY outcome",
+        [[settled, partial]],
+      )
+    ).rows;
+    expect(rows).toEqual([{ outcome: "PARTIALLY_SETTLED" }, { outcome: "SETTLED" }]);
   });
 
   it("G10.6 SETTLED, PARTIALLY_SETTLED and FAILED shape violations are refused by CHECK K6.9 (untagged)", async () => {
@@ -1808,38 +1797,36 @@ describe("table 6: update guard (G10)", () => {
       await raised(q(...upd("account_liquidation_attempts", id, { outcome: "FAILED" }))),
       "account_liquidation_attempts_resolution_check",
     );
-    await sandbox([ALLOW_CAUSE_CLOSE_REASON], async (r) => {
-      const half = execStmt(j.accountId, positionId, {
-        reference: "cmd-shape",
-        volume: "0.5",
-        reason: "SUBSCRIPTION_EXPIRY",
-      });
-      const full = execStmt(j.accountId, positionId, {
-        reference: "cmd-shape",
-        volume: "1.00000000",
-        reason: "SUBSCRIPTION_EXPIRY",
-      });
-      await r(...half[0]);
-      await r(...full[0]);
-      const attempt = async (values: Record<string, unknown>) =>
-        (await r(...upd("account_liquidation_attempts", id, values))).error;
-      expectUntaggedCheck(
-        await attempt({ outcome: "SETTLED", trade_execution_id: half[1], executed_volume: "0.5" }),
-        "account_liquidation_attempts_resolution_check",
-      );
-      expectUntaggedCheck(
-        await attempt({
-          outcome: "PARTIALLY_SETTLED",
-          trade_execution_id: full[1],
-          executed_volume: "1.00000000",
-        }),
-        "account_liquidation_attempts_resolution_check",
-      );
-      expectUntaggedCheck(
-        await attempt({ outcome: "FAILED", trade_execution_id: full[1], error_code: "X" }),
-        "account_liquidation_attempts_resolution_check",
-      );
+    const half = execStmt(j.accountId, positionId, {
+      reference: "cmd-shape",
+      volume: "0.5",
+      reason: "SUBSCRIPTION_EXPIRY",
     });
+    const full = execStmt(j.accountId, positionId, {
+      reference: "cmd-shape",
+      volume: "1.00000000",
+      reason: "SUBSCRIPTION_EXPIRY",
+    });
+    await run(half[0]);
+    await run(full[0]);
+    const attempt = (values: Record<string, unknown>) =>
+      raised(q(...upd("account_liquidation_attempts", id, values)));
+    expectUntaggedCheck(
+      await attempt({ outcome: "SETTLED", trade_execution_id: half[1], executed_volume: "0.5" }),
+      "account_liquidation_attempts_resolution_check",
+    );
+    expectUntaggedCheck(
+      await attempt({
+        outcome: "PARTIALLY_SETTLED",
+        trade_execution_id: full[1],
+        executed_volume: "1.00000000",
+      }),
+      "account_liquidation_attempts_resolution_check",
+    );
+    expectUntaggedCheck(
+      await attempt({ outcome: "FAILED", trade_execution_id: full[1], error_code: "X" }),
+      "account_liquidation_attempts_resolution_check",
+    );
   });
 
   it("G10.7 the same execution on two attempts is refused by the partial unique index", async () => {
@@ -1849,7 +1836,7 @@ describe("table 6: update guard (G10)", () => {
     const second = await newAttempt(intentId, await newPosition(j.accountId), {
       close_command_id: "cmd-b",
     });
-    await sandbox([ALLOW_CAUSE_CLOSE_REASON], async (r) => {
+    await sandbox([], async (r) => {
       const exec = execStmt(j.accountId, positionId, {
         reference: "cmd-a",
         reason: "SUBSCRIPTION_EXPIRY",
@@ -1869,6 +1856,72 @@ describe("table 6: update guard (G10)", () => {
         "account_liquidation_attempts_execution_unique",
       );
     });
+  });
+
+  it("G10-widened-check: the three lifecycle reasons insert; any other text is refused by trade_executions_close_reason_check; the constraint lists ten values", async () => {
+    const j = await journey();
+    const positionId = await newPosition(j.accountId);
+    for (const reason of ["SUBSCRIPTION_EXPIRY", "EVALUATION_QUALIFICATION", "ACCOUNT_TERMINATION"])
+      await run(execStmt(j.accountId, positionId, { reason })[0]);
+    for (const reason of ["ACCOUNT_LIQUIDATION", "RISK_BREACH", "subscription_expiry", ""])
+      expectUntaggedCheck(
+        await raised(run(execStmt(j.accountId, positionId, { reason })[0])),
+        "trade_executions_close_reason_check",
+      );
+    const def = (
+      await q(
+        "SELECT pg_get_constraintdef(oid) AS def FROM pg_constraint WHERE conname='trade_executions_close_reason_check'",
+      )
+    ).rows;
+    expect(def).toHaveLength(1);
+    const listed = [...String((def[0] as { def: string }).def).matchAll(/'([A-Z_]+)'::text/g)]
+      .map((match) => match[1])
+      .sort();
+    expect(listed).toEqual(
+      [
+        "MANUAL",
+        "STOP_LOSS",
+        "TAKE_PROFIT",
+        "BREACH_LIQUIDATION",
+        "NEWS_WINDOW",
+        "COMPETITION_END",
+        "FRIDAY_SESSION_CLOSE",
+        "SUBSCRIPTION_EXPIRY",
+        "EVALUATION_QUALIFICATION",
+        "ACCOUNT_TERMINATION",
+      ].sort(),
+    );
+    expect(listed).toHaveLength(10);
+  });
+
+  it("G10-reason-mismatch: an execution with another lifecycle reason cannot settle the attempt of an ACCOUNT_TERMINATION intent", async () => {
+    const j = await journey("PERMANENTLY_CLOSED");
+    const intentId = randomUUID();
+    await run(intentStmt(j, { id: intentId, cause: "ACCOUNT_TERMINATION" }));
+    await moveTo(intentId, ...(PATH["CLOSING"] ?? []));
+    const positionId = await newPosition(j.accountId);
+    const id = await newAttempt(intentId, positionId, { close_command_id: "cmd-mismatch" });
+    const [wrong, wrongExec] = execStmt(j.accountId, positionId, {
+      reference: "cmd-mismatch",
+      reason: "SUBSCRIPTION_EXPIRY",
+    });
+    await run(wrong);
+    expectG(
+      await raised(q(...RESOLVE_SETTLED(id, wrongExec))),
+      "ACCOUNT_LIQUIDATION_ATTEMPT_EXECUTION",
+    );
+    expect(
+      (await q("SELECT outcome FROM account_liquidation_attempts WHERE id=$1", [id])).rows[0],
+    ).toEqual({ outcome: "PENDING" });
+    const [right, rightExec] = execStmt(j.accountId, positionId, {
+      reference: "cmd-mismatch",
+      reason: "ACCOUNT_TERMINATION",
+    });
+    await run(right);
+    await q(...RESOLVE_SETTLED(id, rightExec));
+    expect(
+      (await q("SELECT outcome FROM account_liquidation_attempts WHERE id=$1", [id])).rows[0],
+    ).toEqual({ outcome: "SETTLED" });
   });
 
   it("G10.8 FAILED resolves with a safe error code; resolved_at takes the DB clock", async () => {

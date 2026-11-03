@@ -1564,3 +1564,242 @@ describe("READY observers after mandatory recovery", () => {
     await runtime.stop();
   });
 });
+
+describe("Phase 4 lifecycle recovery lane and synchronization (P4D 5.3)", () => {
+  const instant = new Date("2026-09-02T12:00:00Z");
+  type Account = ReturnType<typeof createHydratedAccountFixture>;
+
+  class LoadAccountRepository extends RepositoryStub {
+    loadAccountCount = 0;
+    onLoadAccount: (() => void) | undefined;
+    constructor(private readonly store: Account[]) {
+      super(store);
+    }
+    loadAccount(accountId: string) {
+      this.loadAccountCount += 1;
+      this.onLoadAccount?.();
+      return Promise.resolve(this.store.find((item) => item.id === accountId) ?? null);
+    }
+  }
+
+  function market() {
+    const value = new MarketDataStub();
+    value.ready = true;
+    return value;
+  }
+
+  const account = (id: string, status: Account["status"] = "ACTIVE"): Account => ({
+    ...createHydratedAccountFixture(id),
+    status,
+  });
+
+  async function started(
+    accounts: Account[],
+    options: { repository?: RepositoryStub; ownership?: OwnershipStub } = {},
+  ) {
+    const ownership = options.ownership ?? new OwnershipStub();
+    const repository = options.repository ?? new LoadAccountRepository(accounts);
+    const runtime = new EngineRuntime("lifecycle-lane", repository, ownership, market(), {
+      now: () => instant,
+    });
+    await runtime.start();
+    return { runtime, ownership, repository };
+  }
+
+  it.each([
+    ["ACTIVE", true],
+    ["LOCKED", true],
+    ["BREACH_PROCESSING", false],
+  ] as const)("RT-1 status %s admitted=%s", async (status, admitted) => {
+    const { runtime } = await started([account("a")]);
+    try {
+      if (status !== "ACTIVE") runtime.hotState!.updateAccountStatus("a", status, 3n);
+      const result = runtime.executeLifecycleRecoveryAccountCommand("a", (item) =>
+        Promise.resolve(item.status),
+      );
+      if (admitted) await expect(result).resolves.toBe(status);
+      else
+        await expect(result).rejects.toMatchObject({
+          name: "EngineRuntimeUnavailableError",
+          reason: "ACCOUNT_RESTRICTED",
+        });
+    } finally {
+      await runtime.stop();
+    }
+  });
+
+  it("RT-2 refuses when ownership is lost", async () => {
+    const { runtime, ownership } = await started([account("a")]);
+    try {
+      ownership.lossHandler!(new Error("lost"));
+      expect(() =>
+        runtime.executeLifecycleRecoveryAccountCommand("a", () => Promise.resolve(1)),
+      ).toThrow(EngineRuntimeUnavailableError);
+    } finally {
+      await runtime.stop();
+    }
+  });
+
+  it("RT-2 refuses when a breach claim is pending, and rechecks inside the lane", async () => {
+    const { runtime } = await started([account("a")]);
+    let pending = true;
+    runtime.useAccountRiskFence({
+      pendingBreachClaim: () => pending,
+      newExposureRestriction: () => null,
+    });
+    try {
+      expect(() =>
+        runtime.executeLifecycleRecoveryAccountCommand("a", () => Promise.resolve(1)),
+      ).toThrow(expect.objectContaining({ reason: "RISK_OBLIGATION_PENDING" }));
+      pending = false;
+      const operation = vi.fn(() => Promise.resolve(1));
+      // A claim that appears while the command waits in the account queue is caught on entry.
+      let release!: () => void;
+      let entered!: () => void;
+      const hasEntered = new Promise<void>((resolve) => (entered = resolve));
+      const blocker = runtime.executeAccountCommand(
+        "a",
+        () =>
+          new Promise<void>((resolve) => {
+            release = resolve;
+            entered();
+          }),
+      );
+      await hasEntered;
+      const lane = runtime.executeLifecycleRecoveryAccountCommand("a", operation);
+      pending = true;
+      release();
+      await blocker;
+      await expect(lane).rejects.toMatchObject({ reason: "RISK_OBLIGATION_PENDING" });
+      expect(operation).not.toHaveBeenCalled();
+    } finally {
+      await runtime.stop();
+    }
+  });
+
+  it("RT-2 refuses a quarantined account", async () => {
+    const stale = {
+      ...createHydratedAccountFixture("stale", "2026-09-01"),
+      positions: [],
+      pendingOrders: [],
+    };
+    const runtime = new EngineRuntime(
+      "lifecycle-quarantine",
+      new RepositoryStub([account("healthy"), stale]),
+      new OwnershipStub(),
+      market(),
+      { now: () => instant },
+      { recover: () => Promise.resolve(), quarantine: () => Promise.resolve() },
+    );
+    try {
+      await runtime.start();
+      expect(runtime.isAccountQuarantined("stale")).toBe(true);
+      expect(() =>
+        runtime.executeLifecycleRecoveryAccountCommand("stale", () => Promise.resolve(1)),
+      ).toThrow(expect.objectContaining({ reason: "ACCOUNT_QUARANTINED" }));
+      await expect(
+        runtime.executeLifecycleRecoveryAccountCommand("healthy", () => Promise.resolve(1)),
+      ).resolves.toBe(1);
+    } finally {
+      await runtime.stop();
+    }
+  });
+
+  it("RT-3 serializes one account in order and interleaves two accounts", async () => {
+    const { runtime } = await started([account("a"), account("b")]);
+    const events: string[] = [];
+    const gates = new Map<string, () => void>();
+    const hold = (name: string) =>
+      new Promise<void>((resolve) => {
+        events.push(`start:${name}`);
+        gates.set(name, resolve);
+      });
+    try {
+      const first = runtime.executeLifecycleRecoveryAccountCommand("a", async () => {
+        await hold("a1");
+        events.push("end:a1");
+      });
+      const second = runtime.executeLifecycleRecoveryAccountCommand("a", async () => {
+        await hold("a2");
+        events.push("end:a2");
+      });
+      const other = runtime.executeLifecycleRecoveryAccountCommand("b", async () => {
+        await hold("b1");
+        events.push("end:b1");
+      });
+      await vi.waitFor(() => expect(events).toContain("start:b1"));
+      expect(events).toEqual(["start:a1", "start:b1"]);
+      gates.get("b1")!();
+      await other;
+      gates.get("a1")!();
+      await first;
+      await vi.waitFor(() => expect(events).toContain("start:a2"));
+      gates.get("a2")!();
+      await second;
+      expect(events).toEqual(["start:a1", "start:b1", "end:b1", "end:a1", "start:a2", "end:a2"]);
+    } finally {
+      await runtime.stop();
+    }
+  });
+
+  it("RT-4 synchronizeLifecycleAccount replaces hot state and never changes the phase", async () => {
+    const accounts = [account("a")];
+    const { runtime, repository } = await started(accounts);
+    try {
+      const phase = runtime.status().phase;
+      const before = runtime.hotState!.requireAccount("a");
+      accounts[0] = { ...accounts[0]!, version: 9n };
+      await expect(runtime.synchronizeLifecycleAccount("a")).resolves.toBe("SYNCED");
+      expect(runtime.hotState!.requireAccount("a")).toMatchObject({
+        version: 9n,
+      });
+      expect(runtime.hotState!.requireAccount("a")).not.toBe(before);
+      expect(runtime.status().phase).toBe(phase);
+      expect((repository as LoadAccountRepository).loadAccountCount).toBe(1);
+    } finally {
+      await runtime.stop();
+    }
+  });
+
+  it("RT-4 returns ABSENT for an unhydratable account and leaves hot state alone", async () => {
+    const { runtime } = await started([account("a")]);
+    try {
+      await expect(runtime.synchronizeLifecycleAccount("ghost")).resolves.toBe("ABSENT");
+      expect(runtime.hotState!.getAccount("a")).toBeDefined();
+    } finally {
+      await runtime.stop();
+    }
+  });
+
+  it("RT-4 throws on ownership loss before the load and after the load", async () => {
+    const { runtime, ownership, repository } = await started([account("a")]);
+    try {
+      (repository as LoadAccountRepository).onLoadAccount = () =>
+        ownership.lossHandler!(new Error("lost"));
+      await expect(runtime.synchronizeLifecycleAccount("a")).rejects.toBeInstanceOf(
+        EngineRuntimeUnavailableError,
+      );
+      expect(runtime.hotState!.requireAccount("a").version).toBe(2n);
+      await expect(runtime.synchronizeLifecycleAccount("a")).rejects.toBeInstanceOf(
+        EngineRuntimeUnavailableError,
+      );
+      expect((repository as LoadAccountRepository).loadAccountCount).toBe(1);
+    } finally {
+      await runtime.stop();
+    }
+  });
+
+  it("RT-5 falls back to load() when the repository has no loadAccount", async () => {
+    const accounts = [account("a")];
+    const repository = new RepositoryStub(accounts);
+    const { runtime } = await started(accounts, { repository });
+    try {
+      const before = repository.loadCount;
+      await expect(runtime.synchronizeLifecycleAccount("a")).resolves.toBe("SYNCED");
+      await expect(runtime.synchronizeLifecycleAccount("ghost")).resolves.toBe("ABSENT");
+      expect(repository.loadCount).toBe(before + 2);
+    } finally {
+      await runtime.stop();
+    }
+  });
+});

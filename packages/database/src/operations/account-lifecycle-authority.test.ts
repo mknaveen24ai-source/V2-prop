@@ -776,6 +776,50 @@ describe("gateLifecycleForCommand", () => {
     expect(queries.some((query) => /^INSERT/.test(query.text))).toBe(false);
   });
 
+  describe("liquidation duty entry block (Phase 4)", () => {
+    const dutyHandler: Handler = [
+      /FROM account_liquidation_intents WHERE trading_account_id=\$1 AND state<>'RECONCILED' LIMIT 1/,
+      () => [{ "?column?": 1 }],
+    ];
+
+    it("blocks ENTRY with LIQUIDATION_REQUIRED while an unreconciled intent exists, without writing", async () => {
+      const { tx, queries } = scriptedTx([clockHandler(NOW), dutyHandler]);
+      expect(await gateLifecycleForCommand(tx, "acct-1", "ENTRY", lifecycle())).toMatchObject({
+        kind: "BLOCKED",
+        code: "ACCOUNT_NOT_ACTIVE",
+        reason: "LIQUIDATION_REQUIRED",
+        committed: false,
+      });
+      const duty = queries.filter((query) => /FROM account_liquidation_intents/.test(query.text));
+      expect(duty).toHaveLength(1);
+      expect(duty[0]?.params).toEqual(["acct-1"]);
+      expect(queries.some((query) => /^(INSERT|UPDATE|DELETE)/.test(query.text))).toBe(false);
+    });
+
+    it("lets ENTRY through when no unreconciled intent exists", async () => {
+      const { tx, queries } = scriptedTx([clockHandler(NOW)]);
+      expect((await gateLifecycleForCommand(tx, "acct-1", "ENTRY", lifecycle())).kind).toBe(
+        "CLEAR",
+      );
+      expect(
+        queries.filter((query) => /FROM account_liquidation_intents/.test(query.text)),
+      ).toHaveLength(1);
+    });
+
+    it.each(["CLOSE", "RENEWAL", "ACTIVATION", "ADMIN_LOCK"] as const)(
+      "does not read the duty table for %s",
+      async (command) => {
+        const { tx, queries } = scriptedTx([clockHandler(NOW), dutyHandler]);
+        expect((await gateLifecycleForCommand(tx, "acct-1", command, lifecycle())).kind).toBe(
+          "CLEAR",
+        );
+        expect(queries.some((query) => /FROM account_liquidation_intents/.test(query.text))).toBe(
+          false,
+        );
+      },
+    );
+  });
+
   it("refuses ADMIN_UNLOCK and PROCEED while any hold is active", async () => {
     const { tx } = scriptedTx([
       clockHandler(NOW),

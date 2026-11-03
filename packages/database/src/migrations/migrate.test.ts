@@ -944,7 +944,7 @@ describe("account lifecycle foundation migration scope", () => {
     };
     const entries = journal.entries;
 
-    expect(entries).toHaveLength(62);
+    expect(entries).toHaveLength(63);
     entries.forEach((entry, index) => {
       expect(entry.idx).toBe(index);
       if (index > 0) expect(entry.when).toBeGreaterThan(entries[index - 1]?.when ?? 0);
@@ -958,6 +958,16 @@ describe("account lifecycle foundation migration scope", () => {
     });
     await expect(
       readFile(new URL("0061_account_lifecycle_foundation.sql", import.meta.url), "utf8"),
+    ).resolves.toBeTruthy();
+    expect(entries[62]).toEqual({
+      idx: 62,
+      version: "7",
+      when: 1793697600000,
+      tag: "0062_lifecycle_close_reasons",
+      breakpoints: true,
+    });
+    await expect(
+      readFile(new URL("0062_lifecycle_close_reasons.sql", import.meta.url), "utf8"),
     ).resolves.toBeTruthy();
   });
 });

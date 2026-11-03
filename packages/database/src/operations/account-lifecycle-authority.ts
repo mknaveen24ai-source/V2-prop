@@ -1006,7 +1006,8 @@ export type LifecycleGate =
         | "NOT_ACTIVATED"
         | "EXPIRED"
         | "ACTIVE_HOLD"
-        | "SUPERSEDED";
+        | "SUPERSEDED"
+        | "LIQUIDATION_REQUIRED";
       lifecycle: LockedAccountLifecycle;
       committed: boolean;
     };
@@ -1052,6 +1053,20 @@ export async function gateLifecycleForCommand(
             kind: "BLOCKED",
             code: "ACCOUNT_NOT_ACTIVE",
             reason: "ACTIVE_HOLD",
+            lifecycle,
+            committed: false,
+          };
+      }
+      if (command === "ENTRY") {
+        const duty = await tx.query(
+          "SELECT 1 FROM account_liquidation_intents WHERE trading_account_id=$1 AND state<>'RECONCILED' LIMIT 1",
+          [tradingAccountId],
+        );
+        if (duty.rowCount)
+          return {
+            kind: "BLOCKED",
+            code: "ACCOUNT_NOT_ACTIVE",
+            reason: "LIQUIDATION_REQUIRED",
             lifecycle,
             committed: false,
           };

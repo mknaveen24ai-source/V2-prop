@@ -223,7 +223,7 @@ describe("PostgreSQL database foundation", () => {
       [],
     );
 
-    expect(appliedMigrations.rows[0]?.count).toBe("62");
+    expect(appliedMigrations.rows[0]?.count).toBe("63");
 
     const index = await testDatabase.client.query<{ indexdef: string }>(
       `SELECT indexdef

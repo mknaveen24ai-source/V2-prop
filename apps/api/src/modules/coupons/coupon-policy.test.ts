@@ -1,5 +1,11 @@
 import { describe, it, expect } from "vitest";
-import { campaignPricing, campaignState, type Campaign } from "./coupon-policy.js";
+import {
+  campaignPricing,
+  campaignState,
+  campaignWindowValid,
+  rollingCampaignWindowValid,
+  type Campaign,
+} from "./coupon-policy.js";
 import { couponWriteSchema } from "./coupon.schemas.js";
 const now = new Date("2026-10-17T12:00Z");
 const campaign = {
@@ -118,5 +124,59 @@ describe("COUPON001 policy", () => {
       couponWriteSchema.safeParse({ ...input, expiresAt: "2026-10-26T00:00:00Z" }).success,
     ).toBe(false);
     expect(couponWriteSchema.safeParse({ ...input, discountValue: "0.5" }).success).toBe(false);
+  });
+});
+
+describe("rolling campaign window (no Monday window, design 4.1)", () => {
+  const starts = new Date("2026-11-04T00:00:00.000Z");
+  const expires = new Date("2026-11-11T00:00:00.000Z");
+  it.each([
+    ["2026-11-04T00:00:00.000Z", true],
+    ["2026-11-04T00:00:00.001Z", true],
+    ["2026-11-07T13:14:15.000Z", true],
+    ["2026-11-10T23:59:59.999Z", true],
+    ["2026-11-03T23:59:59.999Z", false],
+    ["2026-11-11T00:00:00.000Z", false],
+    ["2026-11-12T00:00:00.000Z", false],
+  ])("redeems at %s: %s (half-open, any weekday)", (at, valid) => {
+    expect(rollingCampaignWindowValid(new Date(at), starts, expires)).toBe(valid);
+  });
+  it("needs a complete, finite window", () => {
+    expect(rollingCampaignWindowValid(starts, null, expires)).toBe(false);
+    expect(rollingCampaignWindowValid(starts, starts, null)).toBe(false);
+    expect(rollingCampaignWindowValid(new Date(Number.NaN), starts, expires)).toBe(false);
+    expect(rollingCampaignWindowValid(starts, new Date(Number.NaN), expires)).toBe(false);
+    expect(rollingCampaignWindowValid(starts, starts, new Date(Number.NaN))).toBe(false);
+    expect(rollingCampaignWindowValid(starts, starts, starts)).toBe(false);
+  });
+  it("leaves the legacy Monday window unchanged", () => {
+    const monday = new Date("2026-10-19T00:00:00Z");
+    expect(
+      campaignWindowValid(
+        monday,
+        new Date("2026-10-17T00:00:00Z"),
+        new Date("2026-10-19T00:00:00Z"),
+      ),
+    ).toBe(true);
+    expect(
+      campaignWindowValid(
+        new Date("2026-10-20T00:00:00Z"),
+        new Date("2026-10-17T00:00:00Z"),
+        new Date("2026-10-19T00:00:00Z"),
+      ),
+    ).toBe(false);
+  });
+  it("still needs explicit approval for a free grant (campaignPricing unchanged)", () => {
+    expect(() =>
+      campaignPricing(
+        {
+          ...campaign,
+          discount_type: "PERCENTAGE",
+          discount_value: "100",
+          free_grant_approved_by: null,
+        },
+        "14.99000000",
+      ),
+    ).toThrow("COUPON_FREE_GRANT_NOT_APPROVED");
   });
 });

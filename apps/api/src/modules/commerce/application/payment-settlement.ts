@@ -1,4 +1,4 @@
-import type { WeeklyBillingService } from "../../billing/weekly-billing-service.js";
+import type { BillingPort } from "../../billing/billing-port.js";
 import type { PaymentInvoice } from "@propfirm/providers";
 import type { Clock } from "@propfirm/shared/time";
 import {
@@ -15,7 +15,7 @@ export class PaymentSettlementService {
     private readonly fulfillment: FulfillPaidChallengeOrderUseCase,
     private readonly policy: PaymentPolicy,
     private readonly clock: Clock,
-    private readonly billing?: WeeklyBillingService,
+    private readonly billing?: BillingPort,
   ) {}
 
   async apply(input: {

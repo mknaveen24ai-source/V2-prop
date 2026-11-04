@@ -12,10 +12,15 @@ const migrationsFolder = fileURLToPath(new URL("./migrations", import.meta.url))
 // Money is NUMERIC(24,8). Every other numeric column is a reviewed exception: rates and
 // percentages, crypto asset quantities, and ranking scores. A new one must be added here.
 const NUMERIC_EXCEPTIONS: Readonly<Record<string, string>> = {
+  "affiliate_commission_events.default_rate": "12,8",
+  "affiliate_commission_events.effective_rate": "12,8",
+  "affiliate_commission_events.override_rate": "12,8",
+  "affiliate_commission_overrides.rate_pct": "12,8",
   "affiliate_commissions.applied_rate": "12,8",
   "affiliate_commissions.override_rate_snapshot": "12,8",
   "affiliate_commissions.tier_rate": "12,8",
   "affiliate_profiles.commission_override_pct": "12,8",
+  "billing_obligations.override_rate": "12,8",
   "challenge_inventory_windows.low_stock_threshold_percent": "5,2",
   "challenge_model_phase_rules.profit_target_percent": "12,8",
   "challenge_model_phase_rules.qualifying_day_percent": "12,8",

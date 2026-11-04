@@ -38,6 +38,11 @@ export const ADMIN_PERMISSIONS = [
   "POLICIES_MANAGE",
   "PRIVACY_READ",
   "PRIVACY_MANAGE",
+  // PV-ROLLING-MODEL-002 Phase 5: affiliate configuration, discounts, category policy, withdrawals.
+  "AFFILIATES_READ",
+  "AFFILIATE_COMMISSION_MANAGE",
+  "AFFILIATE_DISCOUNT_MANAGE",
+  "AFFILIATE_WITHDRAWALS_PROCESS",
 ] as const;
 
 export type AdminPermission = (typeof ADMIN_PERMISSIONS)[number];

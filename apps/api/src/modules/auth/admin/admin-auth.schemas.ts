@@ -22,6 +22,12 @@ export const ADMIN_REAUTH_SCOPES = [
   "COUPON_FUNDED_UNLOCK",
   // L-02: executing an approved data-subject erasure is irreversible.
   "PRIVACY_ERASURE",
+  // PV-ROLLING-MODEL-002 Phase 5: single-use proofs for money-affecting configuration and finance.
+  "AFFILIATE_COMMISSION_CHANGE",
+  "AFFILIATE_DISCOUNT_CHANGE",
+  "AFFILIATE_CATEGORY_POLICY_ACTIVATE",
+  "AFFILIATE_WITHDRAWAL_DECISION",
+  "BILLING_RECEIPT_RELEASE",
 ] as const;
 
 const email = z.string().trim().email().max(320);

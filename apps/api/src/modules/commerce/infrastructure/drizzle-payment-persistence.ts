@@ -1,5 +1,5 @@
 import { recordAdminAuditEvent } from "../../../platform/audit/index.js";
-import type { WeeklyBillingService } from "../../billing/weekly-billing-service.js";
+import type { BillingPort } from "../../billing/billing-port.js";
 import { randomUUID } from "node:crypto";
 import type { JsonObject } from "@propfirm/contracts/api";
 import { withTransaction, type DatabaseClient, type DatabaseTransaction } from "@propfirm/database";
@@ -18,7 +18,13 @@ import type {
   ReservePaymentIntentInput,
   ReservedPaymentIntent,
 } from "../application/payment-ports.js";
-import { commerceError, nextPaymentStatus, normalizePlisioStatus } from "../domain/index.js";
+import {
+  commerceError,
+  invoiceBindingMismatch,
+  nextPaymentStatus,
+  normalizePlisioStatus,
+  plisioSettlementDecision,
+} from "../domain/index.js";
 import { paymentSettlementTransactionForDatabaseTransaction } from "./payment-settlement-transaction.js";
 
 interface CheckoutRow extends Record<string, unknown> {
@@ -136,10 +142,56 @@ function numericOrNull(value: string | null, scale: number): string | null {
   return match !== null && (match[1]?.length ?? 0) <= scale ? value : null;
 }
 
+const STICKY_PAYMENT_STATUSES: ReadonlySet<string> = new Set([
+  "MANUAL_REVIEW",
+  "MISMATCH_REVIEW",
+  "REFUNDED",
+]);
+
+/**
+ * Rolling billing: the settlement decision from the locked payment row (design 4.5). A binding
+ * mismatch against the locked record wins; a payment already in a review state stays there (the
+ * status itself is kept by `nextPaymentStatus`; the target only has to be a non-confirming
+ * placeholder); a completed invoice of a billing payment is authoritative money (the independent
+ * invoice-validity decision is made by the settlement core); anything else is the provider status.
+ */
+function lockedRollingDecision(
+  row: PaymentRow,
+  input: ApplyProviderObservationInput,
+): {
+  readonly targetStatus: ApplyProviderObservationInput["targetStatus"];
+  readonly mismatchReason: string | null;
+  readonly authoritativeLateSettlement: boolean;
+} {
+  const mismatch = invoiceBindingMismatch(
+    {
+      publicPaymentId: row.public_payment_id,
+      expectedUsdAmount: row.total_final_amount,
+      currency: row.currency,
+    },
+    input.invoice,
+  );
+  if (mismatch !== null)
+    return {
+      targetStatus: "MISMATCH_REVIEW",
+      mismatchReason: mismatch,
+      authoritativeLateSettlement: false,
+    };
+  if (STICKY_PAYMENT_STATUSES.has(row.status))
+    return {
+      targetStatus: "MISMATCH_REVIEW",
+      mismatchReason: null,
+      authoritativeLateSettlement: false,
+    };
+  if (normalizePlisioStatus(input.invoice.status) === "completed")
+    return { targetStatus: "CONFIRMED", mismatchReason: null, authoritativeLateSettlement: true };
+  return plisioSettlementDecision(input.invoice, row.status);
+}
+
 export class DrizzlePaymentPersistence implements PaymentPersistencePort {
   constructor(
     private readonly database: DatabaseClient,
-    private readonly billing?: WeeklyBillingService,
+    private readonly billing?: BillingPort,
   ) {}
 
   reservePaymentIntent(input: ReservePaymentIntentInput): Promise<ReservedPaymentIntent> {
@@ -411,6 +463,20 @@ export class DrizzlePaymentPersistence implements PaymentPersistencePort {
         const row = await loadPayment(transaction, input.paymentId, true);
         if (row.billing_obligation_id && !this.billing)
           throw new Error("BILLING_FULFILLMENT_REQUIRED");
+        // Rolling billing only (design 4.5, V06): the decision is recomputed from the LOCKED row, so
+        // a payment moved to review or refunded after the pre-lock read can never be confirmed from
+        // a stale decision. Legacy rows keep the caller's decision untouched.
+        const rollingLocked =
+          row.billing_obligation_id !== null &&
+          this.billing?.isRollingPayment !== undefined &&
+          (await this.billing.isRollingPayment(transaction, row.id));
+        const observed = rollingLocked
+          ? lockedRollingDecision(row, input)
+          : {
+              targetStatus: input.targetStatus,
+              mismatchReason: input.mismatchReason,
+              authoritativeLateSettlement: input.authoritativeLateSettlement,
+            };
         if (row.provider !== "PLISIO") {
           throw commerceError("PAYMENT_PROVIDER_INVALID", "Historical providers are read-only");
         }
@@ -454,7 +520,7 @@ export class DrizzlePaymentPersistence implements PaymentPersistencePort {
           input.invoice.currency !== row.currency ||
           !decimalFromString(row.total_final_amount).equals(decimalFromString(input.invoice.amount))
         ) {
-          if (input.targetStatus === "CONFIRMED") {
+          if (observed.targetStatus === "CONFIRMED") {
             throw commerceError(
               "PAYMENT_SETTLEMENT_NOT_AUTHORITATIVE",
               "Completed Plisio payment identity is not authoritative",
@@ -462,7 +528,7 @@ export class DrizzlePaymentPersistence implements PaymentPersistencePort {
           }
         }
         if (
-          input.targetStatus === "CONFIRMED" &&
+          observed.targetStatus === "CONFIRMED" &&
           normalizePlisioStatus(input.invoice.status) !== "completed"
         ) {
           throw commerceError(
@@ -481,9 +547,13 @@ export class DrizzlePaymentPersistence implements PaymentPersistencePort {
           ? "MANUAL_REVIEW"
           : row.billing_obligation_id !== null &&
               (row.status === "EXPIRED" || row.status === "FAILED") &&
-              input.targetStatus === "CONFIRMED"
+              observed.targetStatus === "CONFIRMED"
             ? "CONFIRMED"
-            : nextPaymentStatus(row.status, input.targetStatus, input.authoritativeLateSettlement);
+            : nextPaymentStatus(
+                row.status,
+                observed.targetStatus,
+                observed.authoritativeLateSettlement,
+              );
         const shouldFulfill =
           status === "CONFIRMED" && (row.status !== "CONFIRMED" || input.trigger !== "CALLBACK");
         const expected = numericOrNull(input.invoice.cryptoAmount, 18);
@@ -496,7 +566,7 @@ export class DrizzlePaymentPersistence implements PaymentPersistencePort {
           childIds: input.invoice.childIds,
           switchId: input.invoice.switchId,
           confirmations: input.invoice.confirmations,
-          ...(input.mismatchReason === null ? {} : { mismatchReason: input.mismatchReason }),
+          ...(observed.mismatchReason === null ? {} : { mismatchReason: observed.mismatchReason }),
         };
         await transaction.query(
           `UPDATE payments
@@ -509,7 +579,7 @@ export class DrizzlePaymentPersistence implements PaymentPersistencePort {
                 reconciled_at=$8,last_provider_contact_at=$8,next_reconciliation_at=$9,
                 reconciliation_attempt_count=reconciliation_attempt_count +
                   CASE WHEN $10='CALLBACK' OR $11::uuid IS NOT NULL THEN 0 ELSE 1 END,
-                manual_review_reason=$12,provider_metadata=provider_metadata || $13::jsonb,
+                manual_review_reason=CASE WHEN $14::boolean AND $12::text IS NULL THEN manual_review_reason ELSE $12 END,provider_metadata=provider_metadata || $13::jsonb,
                 updated_at=$8,version=version+1
           WHERE id=$1`,
           [
@@ -524,8 +594,9 @@ export class DrizzlePaymentPersistence implements PaymentPersistencePort {
             input.nextReconciliationAt,
             input.trigger,
             input.claimId ?? null,
-            correction ? "BILLING_PROVIDER_CORRECTION_REVIEW_REQUIRED" : input.mismatchReason,
+            correction ? "BILLING_PROVIDER_CORRECTION_REVIEW_REQUIRED" : observed.mismatchReason,
             JSON.stringify(providerMetadata),
+            rollingLocked,
           ],
         );
         if (event !== null) {
@@ -562,7 +633,7 @@ export class DrizzlePaymentPersistence implements PaymentPersistencePort {
                 paymentId: row.public_payment_id,
                 oldStatus: row.status,
                 newStatus: "MISMATCH_REVIEW",
-                reason: input.mismatchReason,
+                reason: observed.mismatchReason,
               }),
               input.appliedAt,
             ],

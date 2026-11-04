@@ -44,6 +44,10 @@
       "types": "./dist/observability/node.d.ts",
       "default": "./dist/observability/node.js"
     },
+    "./pricing": {
+      "types": "./dist/pricing/index.d.ts",
+      "default": "./dist/pricing/index.js"
+    },
     "./results": {
       "types": "./dist/results/index.d.ts",
       "default": "./dist/results/index.js"

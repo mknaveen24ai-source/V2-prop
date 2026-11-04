@@ -73,7 +73,7 @@ describe("freshly initialised database", () => {
       "SELECT tablename FROM pg_catalog.pg_tables WHERE schemaname='public' ORDER BY tablename",
       [],
     );
-    expect(tables.rows).toHaveLength(165);
+    expect(tables.rows).toHaveLength(175);
     for (const table of [
       "users",
       "challenges",
@@ -150,7 +150,7 @@ describe("freshly initialised database", () => {
     expect(
       (await db.client.query("SELECT count(*)::int AS n FROM drizzle.__drizzle_migrations", []))
         .rows,
-    ).toEqual([{ n: 63 }]);
+    ).toEqual([{ n: 64 }]);
   });
 });
 

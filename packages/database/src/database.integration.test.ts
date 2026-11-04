@@ -70,11 +70,20 @@ describe("PostgreSQL database foundation", () => {
       "admin_permissions",
       "admin_sessions",
       "admin_totp_recovery_codes",
+      "affiliate_attribution_periods",
       "affiliate_attributions",
+      "affiliate_category_policy_versions",
       "affiliate_codes",
+      "affiliate_commission_events",
+      "affiliate_commission_overrides",
       "affiliate_commissions",
       "affiliate_customer_links",
+      "affiliate_discount_redemptions",
+      "affiliate_discount_versions",
       "affiliate_profiles",
+      "affiliate_renewal_progress",
+      "affiliate_withdrawal_attempts",
+      "affiliate_withdrawal_requests",
       "balance_adjustments",
       "balance_mutations",
       "billing_obligations",
@@ -196,6 +205,7 @@ describe("PostgreSQL database foundation", () => {
       "scaling_reviews",
       "scaling_target_operations",
       "security_events",
+      "subscription_price_versions",
       "support_agent_permissions",
       "support_agents",
       "support_credentials",
@@ -223,7 +233,7 @@ describe("PostgreSQL database foundation", () => {
       [],
     );
 
-    expect(appliedMigrations.rows[0]?.count).toBe("63");
+    expect(appliedMigrations.rows[0]?.count).toBe("64");
 
     const index = await testDatabase.client.query<{ indexdef: string }>(
       `SELECT indexdef

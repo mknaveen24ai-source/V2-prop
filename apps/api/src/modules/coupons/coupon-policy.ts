@@ -60,3 +60,25 @@ export function campaignWindowValid(period: Date, start: Date, end: Date): boole
     end <= period
   );
 }
+
+/**
+ * Rolling campaign redemption window (no Monday period): half-open `startsAt <= at < expiresAt`.
+ * An unset bound or a non-finite instant is never valid (a rolling campaign needs a complete row).
+ */
+export function rollingCampaignWindowValid(
+  at: Date,
+  startsAt: Date | null,
+  expiresAt: Date | null,
+): boolean {
+  if (startsAt === null || expiresAt === null) return false;
+  const instant = at.getTime();
+  const start = startsAt.getTime();
+  const end = expiresAt.getTime();
+  return (
+    Number.isFinite(instant) &&
+    Number.isFinite(start) &&
+    Number.isFinite(end) &&
+    start <= instant &&
+    instant < end
+  );
+}

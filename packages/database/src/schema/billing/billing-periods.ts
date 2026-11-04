@@ -1,5 +1,16 @@
 import { sql } from "drizzle-orm";
-import { check, numeric, pgTable, timestamp, uniqueIndex, uuid } from "drizzle-orm/pg-core";
+import {
+  bigint,
+  check,
+  integer,
+  numeric,
+  pgTable,
+  text,
+  timestamp,
+  uniqueIndex,
+  uuid,
+} from "drizzle-orm/pg-core";
+import { ledgerTransactions } from "../ledger/ledger-transactions.js";
 import { payments } from "../commerce/payments.js";
 import { affiliateProfiles } from "../commerce/affiliate-profiles.js";
 import { affiliateCodes } from "../commerce/affiliate-codes.js";
@@ -25,6 +36,13 @@ export const billingPeriods = pgTable(
       .references(() => payments.id),
     periodStart: timestamp("period_start", { withTimezone: true }).notNull(),
     periodEnd: timestamp("period_end", { withTimezone: true }).notNull(),
+    /** Migration 0063: NULL kind = legacy 168 h Monday period; INITIAL / ADVANCE / LATE = rolling grant. */
+    kind: text("kind").$type<"INITIAL" | "ADVANCE" | "LATE">(),
+    purchasedWeeks: integer("purchased_weeks"),
+    durationSeconds: bigint("duration_seconds", { mode: "bigint" }),
+    activatedAt: timestamp("activated_at", { withTimezone: true }),
+    previousPaidThrough: timestamp("previous_paid_through", { withTimezone: true }),
+    ledgerTransactionId: uuid("ledger_transaction_id").references(() => ledgerTransactions.id),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull(),
   },
   (t) => [
@@ -35,7 +53,7 @@ export const billingPeriods = pgTable(
     uniqueIndex("billing_periods_subscription_week_unique").on(t.subscriptionId, t.periodStart),
     check(
       "billing_periods_calendar_check",
-      sql`${t.periodEnd} = ${t.periodStart} + interval '168 hours'`,
+      sql`(${t.kind} IS NULL AND ${t.periodEnd} = ${t.periodStart} + interval '168 hours' AND ${t.purchasedWeeks} IS NULL AND ${t.durationSeconds} IS NULL AND ${t.activatedAt} IS NULL AND ${t.previousPaidThrough} IS NULL AND ${t.ledgerTransactionId} IS NULL) OR (${t.kind} IN ('INITIAL', 'ADVANCE', 'LATE') AND ${t.purchasedWeeks} IS NOT NULL AND ${t.purchasedWeeks} >= 1 AND ${t.durationSeconds} IS NOT NULL AND ${t.durationSeconds} = ${t.purchasedWeeks}::bigint * 604800 AND ${t.periodEnd} = ${t.periodStart} + (${t.durationSeconds} * interval '1 second') AND ${t.activatedAt} IS NOT NULL AND (${t.paymentId} IS NULL OR ${t.ledgerTransactionId} IS NOT NULL) AND ((${t.kind} = 'INITIAL' AND ${t.previousPaidThrough} IS NULL AND ${t.periodStart} = ${t.activatedAt}) OR (${t.kind} = 'ADVANCE' AND ${t.previousPaidThrough} IS NOT NULL AND ${t.previousPaidThrough} > ${t.activatedAt} AND ${t.periodStart} = ${t.previousPaidThrough}) OR (${t.kind} = 'LATE' AND ${t.previousPaidThrough} IS NOT NULL AND ${t.previousPaidThrough} <= ${t.activatedAt} AND ${t.periodStart} = ${t.activatedAt})))`,
     ),
   ],
 );

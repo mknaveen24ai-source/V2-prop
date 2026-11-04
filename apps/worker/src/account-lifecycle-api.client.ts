@@ -7,6 +7,7 @@ export interface AccountLifecycleSweepSummary {
   readonly expiryMaterialized: number;
   readonly expiryAlreadyRecorded: number;
   readonly extendedOrRenewed: number;
+  readonly holdReleased: number;
   readonly alreadyTerminal: number;
   readonly skippedLocked: number;
   readonly unresolvedCoverage: number;
@@ -25,6 +26,7 @@ const COUNT_KEYS = [
   "expiryMaterialized",
   "expiryAlreadyRecorded",
   "extendedOrRenewed",
+  "holdReleased",
   "alreadyTerminal",
   "skippedLocked",
   "unresolvedCoverage",

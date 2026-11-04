@@ -2,11 +2,11 @@ import type { PaymentProvider } from "@propfirm/providers";
 import { PaymentProviderError } from "@propfirm/providers";
 import type { PaymentPersistencePort } from "../commerce/application/payment-ports.js";
 import { invoiceBindingMismatch } from "../commerce/domain/payment-policy.js";
-import type { WeeklyBillingService } from "./weekly-billing-service.js";
+import type { BillingPort } from "./billing-port.js";
 
 export class InitiateBillingPayment {
   constructor(
-    private readonly billing: WeeklyBillingService,
+    private readonly billing: BillingPort,
     private readonly payments: PaymentPersistencePort,
     private readonly provider: PaymentProvider,
   ) {}
@@ -31,7 +31,7 @@ export class InitiateBillingPayment {
     if (payment.providerReference === null) {
       let invoice;
       if (reserved.created) {
-        this.billing.calendar.assertPaymentWindow();
+        this.billing.assertInvoiceCreatable(reserved);
         try {
           invoice = await this.provider.createInvoice({
             amount: payment.expectedUsdAmount,
@@ -46,22 +46,18 @@ export class InitiateBillingPayment {
             await this.payments.markCreateFailed(
               payment.id,
               "PAYMENT_PROVIDER_FAILURE",
-              this.billing.calendar.now(),
+              this.billing.now(),
             );
             throw error;
           }
-          await this.payments.markCreateUnknown(
-            payment.id,
-            error.code,
-            this.billing.calendar.now(),
-          );
+          await this.payments.markCreateUnknown(payment.id, error.code, this.billing.now());
           invoice = await this.provider.findInvoiceByOrderNumber(payment.publicPaymentId);
         }
       } else invoice = await this.provider.findInvoiceByOrderNumber(payment.publicPaymentId);
       if (!invoice) throw new Error("PAYMENT_PROVIDER_RETRYABLE");
       if (invoiceBindingMismatch(payment, invoice) !== null)
         throw new Error("PAYMENT_PROVIDER_BINDING_MISMATCH");
-      const at = this.billing.calendar.now();
+      const at = this.billing.now();
       payment = await this.payments.bindPaymentInvoice({
         paymentId: payment.id,
         invoice,

@@ -145,3 +145,11 @@ export {
 } from "./challenge-inventory-reservations.js";
 
 export * from "./coupon-promotions.js";
+export * from "./affiliate-renewal-progress.js";
+export * from "./affiliate-attribution-periods.js";
+export * from "./affiliate-commission-overrides.js";
+export * from "./affiliate-category-policy-versions.js";
+export * from "./affiliate-discount-versions.js";
+export * from "./affiliate-discount-redemptions.js";
+export * from "./affiliate-commission-events.js";
+export * from "./affiliate-withdrawals.js";

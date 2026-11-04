@@ -208,8 +208,8 @@ describe("PostgreSQL Day 12 funded account and scaling persistence", () => {
     );
     expect(tables.rows.map((row) => row.table_name)).toEqual(DAY_12_TABLES);
     expect(tables.rows).toHaveLength(8);
-    expect(applicationTables.rows[0]?.count).toBe("165");
-    expect(migrations.rows[0]?.count).toBe("63");
+    expect(applicationTables.rows[0]?.count).toBe("175");
+    expect(migrations.rows[0]?.count).toBe("64");
   });
 
   it("matches every Day 12 column type, precision, nullability, and default", async () => {

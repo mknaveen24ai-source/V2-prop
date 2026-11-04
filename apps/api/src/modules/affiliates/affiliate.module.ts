@@ -1,0 +1,64 @@
+/**
+ * Affiliate configuration and withdrawal module (PV-ROLLING-MODEL-002 Phase 5).
+ *
+ * NOT imported by `app.module.ts` or `commerce.module.ts` (OI-10, `RBS-INERT-1`): the Admin
+ * configuration routes are registered with the Phase 8 UI and the own-account routes in Phase 9.
+ * The module is exercised through its own test module until then.
+ */
+import { Module } from "@nestjs/common";
+import { loadApiConfig } from "@propfirm/config/server";
+import { RuntimeClients } from "../../platform/infrastructure/runtime-clients.js";
+import { AuthModule } from "../auth/auth.module.js";
+import { ComplianceCoreModule } from "../compliance/compliance-core.module.js";
+import { AdminAffiliateController } from "./admin-affiliate.controller.js";
+import { AdminAffiliateReadService } from "./admin-affiliate-read-service.js";
+import { AffiliateCategoryPolicyService } from "./affiliate-category-policy-service.js";
+import { AffiliateDiscountService } from "./affiliate-discount-service.js";
+import { AffiliateOverrideService } from "./affiliate-override-service.js";
+import { AffiliatePricingService } from "./affiliate-pricing-service.js";
+import { AffiliateWithdrawalController } from "./affiliate-withdrawal.controller.js";
+import { AffiliateWithdrawalService } from "./affiliate-withdrawal-service.js";
+
+@Module({
+  imports: [AuthModule, ComplianceCoreModule],
+  controllers: [AdminAffiliateController, AffiliateWithdrawalController],
+  providers: [
+    {
+      provide: AdminAffiliateReadService,
+      inject: [RuntimeClients],
+      useFactory: (clients: RuntimeClients) => new AdminAffiliateReadService(clients.database),
+    },
+    {
+      provide: AffiliateOverrideService,
+      inject: [RuntimeClients],
+      useFactory: (clients: RuntimeClients) => new AffiliateOverrideService(clients.database),
+    },
+    {
+      provide: AffiliateDiscountService,
+      inject: [RuntimeClients],
+      useFactory: (clients: RuntimeClients) => new AffiliateDiscountService(clients.database),
+    },
+    {
+      provide: AffiliateCategoryPolicyService,
+      inject: [RuntimeClients],
+      useFactory: (clients: RuntimeClients) => new AffiliateCategoryPolicyService(clients.database),
+    },
+    {
+      provide: AffiliatePricingService,
+      inject: [RuntimeClients],
+      useFactory: (clients: RuntimeClients) => new AffiliatePricingService(clients.database),
+    },
+    {
+      // The payout-destination keyring comes from the same config the payout service uses; the
+      // service's default constructor is never relied on.
+      provide: AffiliateWithdrawalService,
+      inject: [RuntimeClients],
+      useFactory: (clients: RuntimeClients) =>
+        new AffiliateWithdrawalService(
+          clients.database,
+          loadApiConfig().dataProtection.payoutDestination,
+        ),
+    },
+  ],
+})
+export class AffiliateModule {}

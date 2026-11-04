@@ -23,6 +23,7 @@ import {
   databaseTransactionForPaymentSettlement,
   paymentSettlementTransactionForDatabaseTransaction,
 } from "../commerce/infrastructure/payment-settlement-transaction.js";
+import type { BillingPort } from "./billing-port.js";
 
 interface Obligation extends QueryResultRow {
   id: string;
@@ -54,12 +55,31 @@ export const WEEKLY_AFFILIATE_RATES = {
   subsequent: "10.00000000",
 } as const;
 
-export class WeeklyBillingService {
+export class WeeklyBillingService implements BillingPort {
   constructor(
     private readonly database: DatabaseClient,
     readonly calendar: WeeklyBillingCalendar,
     private readonly orders: CreateChallengeOrderUseCase,
   ) {}
+
+  /** `BillingPort`: pure delegation to the calendar clock (no behaviour change). */
+  now(): Date {
+    return this.calendar.now();
+  }
+  /** `BillingPort`: the legacy Monday payment window, exactly as before. */
+  assertInvoiceCreatable(): void {
+    this.calendar.assertPaymentWindow();
+  }
+  /** `BillingPort` router support: a rolling obligation is one with `purchased_weeks IS NOT NULL`. */
+  async isRollingObligation(obligationId: string): Promise<boolean> {
+    const row = (
+      await this.database.query<{ rolling: boolean } & QueryResultRow>(
+        "SELECT (purchased_weeks IS NOT NULL) AS rolling FROM billing_obligations WHERE id=$1",
+        [obligationId],
+      )
+    ).rows[0];
+    return row?.rolling === true;
+  }
 
   private transaction<T>(operation: (tx: DatabaseTransaction) => Promise<T>): Promise<T> {
     return withTransaction(this.database.pool, operation, { maximumAttempts: 3 });

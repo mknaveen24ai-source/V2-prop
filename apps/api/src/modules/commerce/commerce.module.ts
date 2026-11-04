@@ -6,6 +6,8 @@ import { AdminBillingController } from "../billing/admin-billing.controller.js";
 import { WeeklyBillingCalendar } from "@propfirm/shared/time";
 import { WeeklyBillingService } from "../billing/weekly-billing-service.js";
 import { InitiateBillingPayment } from "../billing/initiate-billing-payment.js";
+import { BillingRouter } from "../billing/billing-router.js";
+import type { BillingPort } from "../billing/billing-port.js";
 import { BillingApiController } from "../billing/billing-api.controller.js";
 import { randomUUID } from "node:crypto";
 import { Module } from "@nestjs/common";
@@ -59,6 +61,7 @@ import { PaymentApiController } from "./presentation/payment-api.controller.js";
 
 const PAYMENT_PROVIDER = Symbol("PAYMENT_PROVIDER");
 const PAYMENT_PERSISTENCE = Symbol("PAYMENT_PERSISTENCE");
+const BILLING_PORT = Symbol("BILLING_PORT");
 const PAYMENT_POLICY = Symbol("PAYMENT_POLICY");
 
 function challengeCreation(clients: RuntimeClients) {
@@ -122,10 +125,17 @@ function challengeCreation(clients: RuntimeClients) {
         ),
     },
     {
+      // Sole-writer rule (Phase 5 design 1.2): the only live wiring. The second argument stays null
+      // until Phase 9 registers the new billing module, so no other obligation shape can settle.
+      provide: BILLING_PORT,
+      inject: [WeeklyBillingService],
+      useFactory: (billing: WeeklyBillingService): BillingPort => new BillingRouter(billing, null),
+    },
+    {
       provide: InitiateBillingPayment,
-      inject: [WeeklyBillingService, PAYMENT_PERSISTENCE, PAYMENT_PROVIDER],
+      inject: [BILLING_PORT, PAYMENT_PERSISTENCE, PAYMENT_PROVIDER],
       useFactory: (
-        billing: WeeklyBillingService,
+        billing: BillingPort,
         persistence: PaymentPersistencePort,
         provider: PaymentProvider,
       ) => new InitiateBillingPayment(billing, persistence, provider),
@@ -188,11 +198,9 @@ function challengeCreation(clients: RuntimeClients) {
     },
     {
       provide: PAYMENT_PERSISTENCE,
-      inject: [RuntimeClients, WeeklyBillingService],
-      useFactory: (
-        clients: RuntimeClients,
-        billing: WeeklyBillingService,
-      ): PaymentPersistencePort => new DrizzlePaymentPersistence(clients.database, billing),
+      inject: [RuntimeClients, BILLING_PORT],
+      useFactory: (clients: RuntimeClients, billing: BillingPort): PaymentPersistencePort =>
+        new DrizzlePaymentPersistence(clients.database, billing),
     },
     {
       provide: FulfillPaidChallengeOrderUseCase,
@@ -212,17 +220,12 @@ function challengeCreation(clients: RuntimeClients) {
     },
     {
       provide: PaymentSettlementService,
-      inject: [
-        PAYMENT_PERSISTENCE,
-        FulfillPaidChallengeOrderUseCase,
-        PAYMENT_POLICY,
-        WeeklyBillingService,
-      ],
+      inject: [PAYMENT_PERSISTENCE, FulfillPaidChallengeOrderUseCase, PAYMENT_POLICY, BILLING_PORT],
       useFactory: (
         persistence: PaymentPersistencePort,
         fulfillment: FulfillPaidChallengeOrderUseCase,
         policy: PaymentPolicy,
-        billing: WeeklyBillingService,
+        billing: BillingPort,
       ) =>
         new PaymentSettlementService(persistence, fulfillment, policy, new SystemClock(), billing),
     },

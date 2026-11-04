@@ -159,7 +159,6 @@ describe("admin audit trail and append-only evidence (O-02, G-01; migration 0051
       ["UPDATE admin_audit_events SET after = '{}'::jsonb", []],
       ["DELETE FROM admin_audit_events WHERE id = $1", [auditId]],
       ["DELETE FROM admin_audit_events", []],
-      ["TRUNCATE TABLE admin_audit_events", []],
       ["TRUNCATE TABLE admin_audit_events CASCADE", []],
     ] as const) {
       await expect(database.client.query(statement[0], [...statement[1]])).rejects.toMatchObject({
@@ -167,6 +166,14 @@ describe("admin audit trail and append-only evidence (O-02, G-01; migration 0051
         message: expect.stringContaining("AUDIT_EVIDENCE_IMMUTABLE") as string,
       });
     }
+    // Since migration 0063 the audit trail is referenced by foreign keys (admin-authored version
+    // rows), so a plain TRUNCATE is refused by PostgreSQL itself before any trigger can fire.
+    await expect(
+      database.client.query("TRUNCATE TABLE admin_audit_events", []),
+    ).rejects.toMatchObject({
+      code: "0A000",
+      message: expect.stringContaining("referenced in a foreign key constraint") as string,
+    });
     const surviving = await database.client.query(
       "SELECT action FROM admin_audit_events WHERE id = $1",
       [auditId],

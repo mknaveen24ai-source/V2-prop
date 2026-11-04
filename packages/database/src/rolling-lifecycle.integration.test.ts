@@ -5,6 +5,7 @@ import { loadDatabaseToolingConfig } from "@propfirm/config/database-tooling";
 import { ACCOUNT_INACTIVITY_DURATION_HOURS } from "@propfirm/contracts/account-lifecycle";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import {
+  createAccountLifecycleForActivation,
   enforceLifecycleDeadlines,
   gateLifecycleForCommand,
   listDueLifecycles,
@@ -14,6 +15,7 @@ import {
   processDueLifecycle,
   readDatabaseRiskNow,
   recordQualifyingAccountActivity,
+  releaseSatisfiedLifecycleHolds,
   terminateAccountLifecycle,
   withLifecycleSavepoint,
   type LifecycleCommand,
@@ -1710,5 +1712,377 @@ describe("V32 atomic, durable, replay-safe authority", () => {
     expect(await run(terminal.id)).toMatchObject({ kind: "ALREADY_TERMINAL" });
     expect(await intentsOf(terminal.id)).toEqual(closedIntents);
     expect(await footprint(terminal.id)).toEqual(closedFootprint);
+  });
+});
+
+// ---------------------------------------------------------------------------------------------
+// Phase 5 U3: hold release (Phase 4 OI-1), HOLD_RELEASABLE sweep and the activation primitive
+// ---------------------------------------------------------------------------------------------
+
+/** Polls pg_stat_activity for one backend pid until it waits on a lock (5 s, then fails). */
+async function waitForBackendLockWait(pid: number): Promise<void> {
+  const limit = Date.now() + 5000;
+  for (;;) {
+    const waiting = await q(
+      `SELECT 1 FROM pg_stat_activity
+        WHERE pid = $1 AND wait_event_type = 'Lock' AND state = 'active'`,
+      [pid],
+    );
+    if (waiting.rowCount) return;
+    if (Date.now() > limit) throw new Error("NO_LOCK_WAIT_OBSERVED");
+    await sleep(10);
+  }
+}
+const backendPid = async (tx: DatabaseTransaction): Promise<number> =>
+  Number((await tx.query("SELECT pg_backend_pid() AS pid", [])).rows[0]?.["pid"]);
+
+describe("P5-U3 releaseSatisfiedLifecycleHolds and the HOLD_RELEASABLE sweep", () => {
+  const RENEWED = new Date("2026-11-23T00:00:00.000Z");
+
+  /** OPEN lifecycle whose subscription expired at 2026-11-02 with the hold and duty materialized. */
+  async function expiredWithHold(scope: Scope) {
+    const w = await newWorld();
+    await setClock(new Date("2026-11-05T00:00:00.000Z"));
+    const lc = await openLifecycle(scope, w, "2026-11-05T00:00:00.000Z");
+    const subscription = await addSubscription(w, scope, new Date("2026-11-02T00:00:00.000Z"));
+    await setClockText("2026-11-11T23:59:59.999999Z");
+    expect((await sweep(lc.id)).result).toBe("EXPIRY_MATERIALIZED");
+    return { w, lc, subscription };
+  }
+  /** Fixture renewal; the user triggers are off because a legacy funded-only row fails the old snapshot guard. */
+  const renew = (subscription: string) =>
+    unguarded("weekly_subscriptions", () =>
+      q("UPDATE weekly_subscriptions SET paid_through=$2 WHERE id=$1", [subscription, RENEWED]),
+    );
+  /** The guarded path: lease (CANCELLING), then RECONCILED with the flat-account proof (G5.8). */
+  const reconcile = async (lifecycleId: string) => {
+    await q(
+      `UPDATE account_liquidation_intents SET state='CANCELLING', version=version+1, lease_owner='worker-1',
+         lease_token=$2::uuid, lease_until=$3::timestamptz
+       WHERE lifecycle_id=$1 AND cause='SUBSCRIPTION_EXPIRY'`,
+      [lifecycleId, randomUUID(), new Date("2026-12-31T00:00:00.000Z")],
+    );
+    await q(
+      `UPDATE account_liquidation_intents i SET state='RECONCILED', version=i.version+1, lease_owner=NULL,
+         lease_token=NULL, lease_until=NULL, completion_proof=p.p,
+         completion_proof_sha256=encode(sha256(convert_to(p.p::text,'UTF8')),'hex')
+         FROM (SELECT '{"flat":true}'::jsonb AS p) p
+        WHERE i.lifecycle_id=$1::uuid AND i.cause='SUBSCRIPTION_EXPIRY'`,
+      [lifecycleId],
+    );
+  };
+  const release = (lifecycleId: string, options?: { operationId?: string }) =>
+    inTx(async (tx) => {
+      const locked = must(
+        await lockLifecycleAuthority(tx, { by: "lifecycle", lifecycleId }, { subscription: true }),
+      );
+      return releaseSatisfiedLifecycleHolds(tx, locked.lifecycle, options);
+    });
+  const releasable = async () =>
+    (await listDueLifecycles(db.client.pool, 200)).filter((c) => c.reason === "HOLD_RELEASABLE");
+
+  it("P5-RH-1 a renewal before reconciliation leaves hold and intent exactly as they are and is not listed", async () => {
+    const { lc, subscription } = await expiredWithHold("EVALUATION");
+    await renew(subscription);
+    const before = await footprint(lc.id);
+    expect(await release(lc.id)).toEqual({ released: 0, heldBack: 1 });
+    expect(await footprint(lc.id)).toEqual(before);
+    expect((await holdsOf(lc.id))[0]).toMatchObject({ status: "ACTIVE" });
+    expect(await releasable()).toEqual([]);
+    expect((await sweep(lc.id)).result).toBe("EXTENDED_OR_RENEWED");
+    expect((await holdsOf(lc.id))[0]).toMatchObject({ status: "ACTIVE" });
+  });
+
+  it.each<Scope>(["EVALUATION", "FUNDED"])(
+    "P5-RH-2 (%s) renewal then reconciliation: the sweep lists, releases once as SYSTEM, then settles",
+    async (scope) => {
+      const { lc, subscription } = await expiredWithHold(scope);
+      await renew(subscription);
+      await reconcile(lc.id);
+      expect((await releasable()).map((c) => c.lifecycleId)).toEqual([lc.id]);
+      const before = await footprint(lc.id);
+
+      const first = await sweep(lc.id);
+      expect(first).toEqual({ result: "HOLD_RELEASED", lagMs: null });
+      const [hold] = await holdsOf(lc.id);
+      expect(hold).toMatchObject({ reason: "SUBSCRIPTION_EXPIRY", status: "RELEASED" });
+      const proof = must(
+        (
+          await q(
+            `SELECT release_actor_type, released_by_admin_id, release_audit_event_id,
+                    release_operation_id IS NOT NULL AS has_operation, released_at IS NOT NULL AS has_time,
+                    version::text AS version
+               FROM account_lifecycle_holds WHERE lifecycle_id=$1`,
+            [lc.id],
+          )
+        ).rows[0],
+      );
+      expect(proof).toMatchObject({
+        release_actor_type: "SYSTEM",
+        released_by_admin_id: null,
+        release_audit_event_id: null,
+        has_operation: true,
+        has_time: true,
+        version: "1",
+      });
+      // The hold row is the evidence: no outbox row, no new intent.
+      expect(await footprint(lc.id)).toEqual({ ...before, version: before.version });
+      expect((await intentsOf(lc.id))[0]).toMatchObject({ state: "RECONCILED" });
+      expect(await releasable()).toEqual([]);
+
+      const second = await sweep(lc.id);
+      expect(second.result).toBe("EXTENDED_OR_RENEWED");
+      expect((await holdsOf(lc.id))[0]).toMatchObject({ status: "RELEASED" });
+      expect(await footprint(lc.id)).toEqual(before);
+    },
+  );
+
+  it("P5-RH-3 the caller's operation id is recorded as the release operation", async () => {
+    const { lc, subscription } = await expiredWithHold("EVALUATION");
+    await renew(subscription);
+    await reconcile(lc.id);
+    const operationId = randomUUID();
+    expect(await release(lc.id, { operationId })).toEqual({ released: 1, heldBack: 0 });
+    expect(
+      (
+        await q(
+          "SELECT release_operation_id::text AS op FROM account_lifecycle_holds WHERE lifecycle_id=$1",
+          [lc.id],
+        )
+      ).rows[0]?.["op"],
+    ).toBe(operationId);
+    expect(await release(lc.id)).toEqual({ released: 0, heldBack: 0 });
+  });
+
+  it("P5-RH-4 reconciled but coverage expired: the hold is held back and never released", async () => {
+    const { lc } = await expiredWithHold("EVALUATION");
+    await reconcile(lc.id);
+    expect(await release(lc.id)).toEqual({ released: 0, heldBack: 1 });
+    expect((await holdsOf(lc.id))[0]).toMatchObject({ status: "ACTIVE" });
+    expect(await releasable()).toEqual([]);
+  });
+
+  it("P5-RH-5 coverage that is still in the future at the database clock releases; equality does not", async () => {
+    const { lc, subscription } = await expiredWithHold("EVALUATION");
+    await reconcile(lc.id);
+    await q("UPDATE weekly_subscriptions SET paid_through=$2 WHERE id=$1", [
+      subscription,
+      new Date("2026-11-16T00:00:00.000Z"),
+    ]);
+    await setClockText("2026-11-16T00:00:00.000000Z");
+    expect(await release(lc.id)).toEqual({ released: 0, heldBack: 1 });
+    await setClockText("2026-11-15T23:59:59.999999Z");
+    expect(await release(lc.id)).toEqual({ released: 1, heldBack: 0 });
+  });
+
+  it("P5-RH-6 PAYOUT_PROCEED_REQUIRED can never be requested and a closed lifecycle releases nothing", async () => {
+    const { lc, subscription } = await expiredWithHold("EVALUATION");
+    await renew(subscription);
+    await reconcile(lc.id);
+    await expect(
+      inTx(async (tx) => {
+        const locked = must(
+          await lockLifecycleAuthority(
+            tx,
+            { by: "lifecycle", lifecycleId: lc.id },
+            { subscription: true },
+          ),
+        );
+        return releaseSatisfiedLifecycleHolds(tx, locked.lifecycle, {
+          reasons: ["PAYOUT_PROCEED_REQUIRED"],
+        });
+      }),
+    ).rejects.toThrow("LIFECYCLE_HOLD_RELEASE_REASON_FORBIDDEN");
+    expect((await holdsOf(lc.id))[0]).toMatchObject({ status: "ACTIVE" });
+  });
+
+  it("P5-RH-7 race: a sweep waits behind the renewal commit and the release happens exactly once", async () => {
+    const { lc, subscription } = await expiredWithHold("EVALUATION");
+    await reconcile(lc.id);
+    const renewal = holder(
+      async (tx) => {
+        const locked = must(
+          await lockLifecycleAuthority(
+            tx,
+            { by: "lifecycle", lifecycleId: lc.id },
+            { subscription: true },
+          ),
+        );
+        await tx.query("UPDATE weekly_subscriptions SET paid_through=$2 WHERE id=$1", [
+          subscription,
+          RENEWED,
+        ]);
+        return locked;
+      },
+      {
+        finish: async (tx, locked) => {
+          // The renewal commit is the first releaser (Phase 5 settlement step 11).
+          const result = await releaseSatisfiedLifecycleHolds(tx, locked.lifecycle);
+          expect(result).toEqual({ released: 1, heldBack: 0 });
+        },
+      },
+    );
+    await renewal.acquired;
+    const sweeper = sweep(lc.id);
+    sweeper.catch(() => undefined);
+    await waitForLockWait();
+    renewal.release();
+    await renewal.done;
+    expect((await sweeper).result).toBe("EXTENDED_OR_RENEWED");
+    const holds = await holdsOf(lc.id);
+    expect(holds).toHaveLength(1);
+    expect(holds[0]).toMatchObject({ status: "RELEASED" });
+  });
+
+  it("P5-RH-8 race: two sweeps over one releasable hold release it exactly once", async () => {
+    const { lc, subscription } = await expiredWithHold("EVALUATION");
+    await renew(subscription);
+    await reconcile(lc.id);
+    const blocker = holder((tx) => lockAccountLifecycle(tx, lc.account));
+    await blocker.acquired;
+    const sweeps = [sweep(lc.id), sweep(lc.id)];
+    for (const pending of sweeps) pending.catch(() => undefined);
+    await waitForLockWait();
+    blocker.release();
+    await blocker.done;
+    const results = (await Promise.all(sweeps)).map((r) => r.result).sort();
+    expect(results).toEqual(["EXTENDED_OR_RENEWED", "HOLD_RELEASED"]);
+    expect((await holdsOf(lc.id))[0]).toMatchObject({ status: "RELEASED" });
+  });
+});
+
+describe("P5-U3 createAccountLifecycleForActivation (T01)", () => {
+  const create = (w: World, account: string = w.evalAccount) =>
+    inTx(async (tx) => {
+      await tx.query("SELECT id FROM trading_accounts WHERE id=$1 FOR UPDATE", [account]);
+      await tx.query("SELECT id FROM users WHERE id=$1 FOR UPDATE", [w.userId]);
+      return createAccountLifecycleForActivation(tx, {
+        scope: "EVALUATION",
+        challengeId: w.challengeId,
+        tradingAccountId: account,
+      });
+    });
+
+  it("P5-AC-1 inserts a PENDING_ACTIVATION lifecycle at version 0 with the ordinal-1 mapping, returned locked", async () => {
+    const w = await newWorld();
+    const lifecycle = await create(w);
+    expect(lifecycle).toMatchObject({
+      scope: "EVALUATION",
+      challengeId: w.challengeId,
+      fundedAccountId: null,
+      state: "PENDING_ACTIVATION",
+      version: 0n,
+      activatedAtText: null,
+      inactivityDeadlineText: null,
+      currentTradingAccountId: w.evalAccount,
+      currentOrdinal: 1,
+    });
+    expect(await view(lifecycle.id)).toMatchObject({ state: "PENDING_ACTIVATION", version: "0" });
+    expect(
+      (
+        await q("SELECT ordinal FROM account_lifecycle_accounts WHERE trading_account_id=$1", [
+          w.evalAccount,
+        ])
+      ).rows,
+    ).toEqual([{ ordinal: 1 }]);
+    // The activation instant is then set by openAccountLifecycle in the same transaction.
+    await setClock(new Date("2026-11-05T00:00:00.000Z"));
+    const opened = await inTx(async (tx) => {
+      const locked = must(await lockAccountLifecycle(tx, w.evalAccount));
+      return openAccountLifecycle(tx, locked);
+    });
+    expect(opened.version).toBe(1n);
+  });
+
+  it("P5-AC-2 a replay returns the same lifecycle without a second row or mapping", async () => {
+    const w = await newWorld();
+    const first = await create(w);
+    const second = await create(w);
+    expect(second.id).toBe(first.id);
+    expect(second.version).toBe(0n);
+    expect(
+      Number(
+        (
+          await q("SELECT count(*)::int AS n FROM account_lifecycles WHERE challenge_id=$1", [
+            w.challengeId,
+          ])
+        ).rows[0]?.["n"],
+      ),
+    ).toBe(1);
+    expect(
+      Number(
+        (
+          await q(
+            "SELECT count(*)::int AS n FROM account_lifecycle_accounts WHERE lifecycle_id=$1",
+            [first.id],
+          )
+        ).rows[0]?.["n"],
+      ),
+    ).toBe(1);
+  });
+
+  it("P5-AC-3 a replay naming a different trading account is refused and nothing changes", async () => {
+    const w = await newWorld();
+    const first = await create(w);
+    const other = await addAccount(w.userId, "CHALLENGE");
+    await addAttempt(w.phaseId, other, 2);
+    await expect(create(w, other)).rejects.toThrow("ACCOUNT_LIFECYCLE_ACTIVATION_MISMATCH");
+    expect(
+      (
+        await q("SELECT trading_account_id FROM account_lifecycle_accounts WHERE lifecycle_id=$1", [
+          first.id,
+        ])
+      ).rows,
+    ).toEqual([{ trading_account_id: w.evalAccount }]);
+  });
+
+  it("P5-AC-4 the mapping guard still refuses a funded-purpose account for an evaluation journey", async () => {
+    const w = await newWorld();
+    await expect(create(w, w.fundedAccount)).rejects.toThrow(/ACCOUNT_LIFECYCLE_MAPPING_SCOPE/);
+    expect(
+      Number(
+        (
+          await q("SELECT count(*)::int AS n FROM account_lifecycles WHERE challenge_id=$1", [
+            w.challengeId,
+          ])
+        ).rows[0]?.["n"],
+      ),
+    ).toBe(0);
+  });
+
+  it("P5-AC-5 race: a concurrent activation of the same journey waits for the creator and returns the same row", async () => {
+    const w = await newWorld();
+    const creator = holder(async (tx) => {
+      await tx.query("SELECT id FROM trading_accounts WHERE id=$1 FOR UPDATE", [w.evalAccount]);
+      return createAccountLifecycleForActivation(tx, {
+        scope: "EVALUATION",
+        challengeId: w.challengeId,
+        tradingAccountId: w.evalAccount,
+      });
+    });
+    const created = await creator.acquired;
+    const waiterPid = deferred<number>();
+    const waiter = inTx(async (tx) => {
+      waiterPid.resolve(await backendPid(tx));
+      return createAccountLifecycleForActivation(tx, {
+        scope: "EVALUATION",
+        challengeId: w.challengeId,
+        tradingAccountId: w.evalAccount,
+      });
+    });
+    waiter.catch(() => undefined);
+    await waitForBackendLockWait(await waiterPid.promise);
+    creator.release();
+    await creator.done;
+    expect((await waiter).id).toBe(created.id);
+    expect(
+      Number(
+        (
+          await q("SELECT count(*)::int AS n FROM account_lifecycles WHERE challenge_id=$1", [
+            w.challengeId,
+          ])
+        ).rows[0]?.["n"],
+      ),
+    ).toBe(1);
   });
 });

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   DAILY_REFERENCE_MODES,
-  MAX_BALANCE_EQUITY_FIRST_RULE_VERSION,
+  EQUITY_REFERENCE_FIRST_RULE_VERSION,
   PROP_VENTURAS_ACCOUNT_SIZES,
   PROP_VENTURAS_MODELS,
   dailyReferenceModeForRuleVersion,
@@ -10,15 +10,15 @@ import {
   weeklyProduct,
   validatePropVenturasCatalogue,
 } from "./index.js";
-describe("one-step catalog", () => {
-  it("offers one model and exactly one 12% evaluation", () => {
+describe("one-step and two-step catalog", () => {
+  it("offers two models: One-Step 12% and Two-Step 6% then 6%", () => {
     expect(() => validatePropVenturasCatalogue()).not.toThrow();
-    expect(PROP_VENTURAS_MODELS).toHaveLength(1);
+    expect(PROP_VENTURAS_MODELS).toHaveLength(2);
     expect(PROP_VENTURAS_MODELS[0]).toMatchObject({
       modelId: "PROP_VENTURAS_ONE_STEP",
       challengeType: "ONE_STEP",
       ruleVersion: 4,
-      dailyReferenceMode: "EOD_MAX_BALANCE_EQUITY",
+      dailyReferenceMode: "EOD_EQUITY",
       durationDays: null,
       dailyLossPercent: "2.00000000",
       overallLossPercent: "4.00000000",
@@ -26,6 +26,43 @@ describe("one-step catalog", () => {
     });
     expect(PROP_VENTURAS_MODELS[0]?.phases).toHaveLength(1);
     expect(PROP_VENTURAS_MODELS[0]?.phases[0]?.profitTargetPercent).toBe("12.00000000");
+    expect(PROP_VENTURAS_MODELS[1]).toMatchObject({
+      modelId: "PROP_VENTURAS_TWO_STEP",
+      challengeType: "TWO_STEP",
+      modelNumber: 26,
+      ruleVersion: 4,
+      dailyReferenceMode: "EOD_EQUITY",
+      durationDays: null,
+      dailyLossPercent: "2.00000000",
+      overallLossPercent: "4.00000000",
+      consistencyPercent: "35.00000000",
+    });
+    expect(PROP_VENTURAS_MODELS[1]?.phases.map((value) => value.profitTargetPercent)).toEqual([
+      "6.00000000",
+      "6.00000000",
+    ]);
+  });
+  it("rejects a catalogue with a wrong target, mode or model count", () => {
+    const [one, two] = PROP_VENTURAS_MODELS as [
+      (typeof PROP_VENTURAS_MODELS)[number],
+      (typeof PROP_VENTURAS_MODELS)[number],
+    ];
+    expect(() => validatePropVenturasCatalogue([one])).toThrow(RangeError);
+    expect(() =>
+      validatePropVenturasCatalogue([
+        one,
+        {
+          ...two,
+          phases: [two.phases[0]!, { ...two.phases[1]!, profitTargetPercent: "8.00000000" }],
+        },
+      ]),
+    ).toThrow(RangeError);
+    expect(() =>
+      validatePropVenturasCatalogue([
+        one,
+        { ...two, dailyReferenceMode: "EOD_CLOSED_BALANCE" } as never,
+      ]),
+    ).toThrow(RangeError);
   });
   it("current model has no minimum-day, green-day, profitable-day or weekly-profit requirement", () => {
     const model = PROP_VENTURAS_MODELS[0]!;
@@ -44,19 +81,17 @@ describe("one-step catalog", () => {
       },
     ]);
   });
-  it("publishes rule version 4 as the first max(closed balance, equity) daily reference", () => {
-    expect(MAX_BALANCE_EQUITY_FIRST_RULE_VERSION).toBe(4);
-    expect(PROP_VENTURAS_MODELS[0]!.ruleVersion).toBe(MAX_BALANCE_EQUITY_FIRST_RULE_VERSION);
-    expect(PROP_VENTURAS_MODELS[0]!.dailyReferenceMode).toBe(
-      DAILY_REFERENCE_MODES.MAX_BALANCE_EQUITY,
-    );
+  it("publishes rule version 4 as the first end-of-day equity daily reference", () => {
+    expect(EQUITY_REFERENCE_FIRST_RULE_VERSION).toBe(4);
+    expect(PROP_VENTURAS_MODELS[0]!.ruleVersion).toBe(EQUITY_REFERENCE_FIRST_RULE_VERSION);
+    expect(PROP_VENTURAS_MODELS[0]!.dailyReferenceMode).toBe(DAILY_REFERENCE_MODES.EQUITY);
   });
   it.each([
     [1, "EOD_CLOSED_BALANCE"],
     [2, "EOD_CLOSED_BALANCE"],
     [3, "EOD_CLOSED_BALANCE"],
-    [4, "EOD_MAX_BALANCE_EQUITY"],
-    [5, "EOD_MAX_BALANCE_EQUITY"],
+    [4, "EOD_EQUITY"],
+    [5, "EOD_EQUITY"],
   ] as const)(
     "rule version %i uses daily reference mode %s (history keeps its basis)",
     (version, mode) => {
@@ -68,7 +103,7 @@ describe("one-step catalog", () => {
   });
   it.each([
     ["EOD_CLOSED_BALANCE", true],
-    ["EOD_MAX_BALANCE_EQUITY", true],
+    ["EOD_EQUITY", true],
     ["EOD_MAX", false],
     ["", false],
     [null, false],

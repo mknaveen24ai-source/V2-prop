@@ -61,13 +61,17 @@ export interface BillingPort {
   isRollingPayment?(tx: DatabaseTransaction, paymentId: string): Promise<boolean>;
 }
 
+/** `FUNDED_ACTIVATION` (Phase 6, T11) is the paid first activation of a Funded shell (D5). */
+export type RollingObligationPurpose =
+  "SUBSCRIPTION_PURCHASE" | "SUBSCRIPTION_RENEWAL" | "FUNDED_ACTIVATION";
+
 /** Phase 6 plugs the D17 KYC/capacity check here without editing the rolling service. */
 export interface RollingEligibilityContext {
   readonly obligationId: string;
   readonly subscriptionId: string;
   readonly userId: string;
   readonly scope: "EVALUATION" | "FUNDED";
-  readonly purpose: "SUBSCRIPTION_PURCHASE" | "SUBSCRIPTION_RENEWAL";
+  readonly purpose: RollingObligationPurpose;
   readonly plan: string;
   readonly mode: "PAYMENT" | "GRANT" | "RELEASE";
   readonly nowText: string;
@@ -79,6 +83,23 @@ export interface RollingEligibilityPort {
     context: RollingEligibilityContext,
   ): Promise<RollingEligibilityResult>;
 }
+/**
+ * Phase 6 (design 7.3): activates the Funded shell of a paid FUNDED subscription inside the
+ * settlement transaction (trading account, instance, STATIC drawdown, ACTIVE). Default: throws, so
+ * a service built without the Funded module can never grant a Funded obligation.
+ */
+export interface FundedActivationPort {
+  activate(
+    tx: DatabaseTransaction,
+    input: { fundedAccountId: string; subscriptionId: string; now: Date },
+  ): Promise<{ tradingAccountId: string }>;
+}
+export const NO_FUNDED_ACTIVATION: FundedActivationPort = Object.freeze({
+  activate: () => {
+    throw new RollingBillingError("BILLING_PROVISIONING_INCOMPLETE", "no Funded activation port");
+  },
+});
+
 /** The evaluation path has no extra gate (design 4.4). */
 export const ALLOW_ALL_ELIGIBILITY: RollingEligibilityPort = Object.freeze({
   assertConfirmable: () => Promise.resolve({ ok: true as const }),
@@ -89,7 +110,6 @@ export type RollingBillingErrorCode =
   | "IDEMPOTENCY_CONFLICT"
   | "IDEMPOTENCY_KEY_REQUIRED"
   | "WEEKLY_PRODUCT_NOT_SALEABLE"
-  | "TWO_STEP_NOT_SALEABLE"
   | "SUBSCRIPTION_NOT_FOUND"
   | "SUBSCRIPTION_NOT_ROLLING"
   | "SUBSCRIPTION_NOT_ACTIVATED"
@@ -101,6 +121,10 @@ export type RollingBillingErrorCode =
   | "COUPON_RESERVATION_RELEASED"
   | "FREE_FUNDED_FORBIDDEN"
   | "ACCOUNT_TERMINAL"
+  | "ACCOUNT_COMPLETED"
+  | "FUNDED_KYC_NOT_APPROVED"
+  | "FUNDED_CAPACITY_EXCEEDED"
+  | "FUNDED_ACTIVATION_NOT_PENDING"
   | "ROLLING_BILLING_NOT_ENABLED"
   | "BILLING_INVOICE_BINDING_PENDING"
   | "BILLING_INVOICE_VALIDITY_CONFLICT"
@@ -124,7 +148,7 @@ export class RollingBillingError extends Error {
 export interface RollingObligationView {
   readonly subscriptionId: string;
   readonly obligationId: string;
-  readonly purpose: "SUBSCRIPTION_PURCHASE" | "SUBSCRIPTION_RENEWAL";
+  readonly purpose: RollingObligationPurpose;
   readonly purchasedWeeks: number;
   readonly durationSeconds: string;
   readonly unitPrice: string;

@@ -81,7 +81,7 @@ describe("Support workspace persistence foundation", () => {
     }
   });
 
-  it("applies exactly 64 migrations and 175 application tables with the six Support tables", async () => {
+  it("applies exactly 65 migrations and 177 application tables with the six Support tables", async () => {
     const migrations = await testDatabase.client.query<{ count: string }>(
       "SELECT COUNT(*) AS count FROM drizzle.__drizzle_migrations",
       [],
@@ -91,8 +91,8 @@ describe("Support workspace persistence foundation", () => {
         WHERE table_schema='public' AND table_type='BASE TABLE' ORDER BY table_name`,
       [],
     );
-    expect(migrations.rows[0]?.count).toBe("64");
-    expect(tables.rowCount).toBe(175);
+    expect(migrations.rows[0]?.count).toBe("65");
+    expect(tables.rowCount).toBe(177);
     expect(tables.rows.map((row) => row.table_name)).toEqual(
       expect.arrayContaining([...TICKET_TABLES]),
     );

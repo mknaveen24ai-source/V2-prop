@@ -308,6 +308,7 @@ describe("unshipped draft migration guard", () => {
             { ...BASE_CONFIG, appEnv, migrationDeploymentContext: appEnv, migrationMode: "apply" },
             apply,
             folder,
+            DRAFT_TAGS,
           ),
         );
         expect(error).toBeInstanceOf(UnshippedDraftMigrationError);
@@ -326,7 +327,7 @@ describe("unshipped draft migration guard", () => {
 
     await withJournalFolder([...DRAFT_TAGS], async (folder) => {
       await expect(
-        runMigrationCommand({ ...BASE_CONFIG, migrationMode: "apply" }, apply, folder),
+        runMigrationCommand({ ...BASE_CONFIG, migrationMode: "apply" }, apply, folder, DRAFT_TAGS),
       ).resolves.toBe("applied");
     });
     expect(apply).toHaveBeenCalledOnce();
@@ -364,6 +365,7 @@ describe("unshipped draft migration guard", () => {
           },
           apply,
           folder,
+          DRAFT_TAGS,
         ),
       ).resolves.toBe("applied");
     });
@@ -386,6 +388,7 @@ describe("unshipped draft migration guard", () => {
             },
             apply,
             folder,
+            DRAFT_TAGS,
           ),
         );
         expect((error as UnshippedDraftMigrationError).tags).toEqual([
@@ -409,22 +412,27 @@ describe("unshipped draft migration guard", () => {
         },
         apply,
         REAL_MIGRATIONS_FOLDER,
+        ["0063_rolling_billing_foundation"],
       ),
     );
     expect((error as UnshippedDraftMigrationError).code).toBe("UNSHIPPED_DRAFT_MIGRATION");
     expect(apply).not.toHaveBeenCalled();
   });
 
-  it("keeps the draft list in step with the real journal and files", async () => {
+  it("keeps the draft list empty and the former drafts journaled with their reviewed files", async () => {
     const journal = JSON.parse(
       await readFile(new URL("meta/_journal.json", import.meta.url), "utf8"),
     ) as { entries: { tag: string }[] };
     const tags = journal.entries.map((entry) => entry.tag);
 
-    expect(UNSHIPPED_DRAFT_MIGRATION_TAGS).toHaveLength(2);
-    for (const tag of UNSHIPPED_DRAFT_MIGRATION_TAGS) {
+    expect(UNSHIPPED_DRAFT_MIGRATION_TAGS).toHaveLength(0);
+    for (const tag of [
+      "0059_daily_reference_max_balance_equity",
+      "0060_boundary_day_admin_release",
+    ]) {
       expect(tags).toContain(tag);
-      await expect(readFile(new URL(`${tag}.sql`, import.meta.url), "utf8")).resolves.toBeTruthy();
+      const sql = await readFile(new URL(`${tag}.sql`, import.meta.url), "utf8");
+      expect(sql).not.toContain("SELECT 1;");
     }
   });
 
@@ -442,6 +450,7 @@ describe("unshipped draft migration guard", () => {
           },
           apply,
           folder,
+          DRAFT_TAGS,
         ),
       ).rejects.toMatchObject({ code: "UNSHIPPED_DRAFT_MIGRATION" });
     });
@@ -461,6 +470,7 @@ describe("unshipped draft migration guard", () => {
           },
           apply,
           folder,
+          DRAFT_TAGS,
         ),
       );
       expect(error).toBeInstanceOf(UnshippedDraftMigrationError);
@@ -483,6 +493,7 @@ describe("unshipped draft migration guard", () => {
           },
           apply,
           folder,
+          DRAFT_TAGS,
         ),
       ).resolves.toBe("applied");
     });
@@ -944,7 +955,7 @@ describe("account lifecycle foundation migration scope", () => {
     };
     const entries = journal.entries;
 
-    expect(entries).toHaveLength(64);
+    expect(entries).toHaveLength(65);
     entries.forEach((entry, index) => {
       expect(entry.idx).toBe(index);
       if (index > 0) expect(entry.when).toBeGreaterThan(entries[index - 1]?.when ?? 0);
@@ -978,6 +989,16 @@ describe("account lifecycle foundation migration scope", () => {
     });
     await expect(
       readFile(new URL("0063_rolling_billing_foundation.sql", import.meta.url), "utf8"),
+    ).resolves.toBeTruthy();
+    expect(entries[64]).toEqual({
+      idx: 64,
+      version: "7",
+      when: 1793870400000,
+      tag: "0064_two_step_funded_activation_witness",
+      breakpoints: true,
+    });
+    await expect(
+      readFile(new URL("0064_two_step_funded_activation_witness.sql", import.meta.url), "utf8"),
     ).resolves.toBeTruthy();
   });
 });

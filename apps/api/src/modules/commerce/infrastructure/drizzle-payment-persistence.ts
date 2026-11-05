@@ -373,7 +373,7 @@ export class DrizzlePaymentPersistence implements PaymentPersistencePort {
   ): Promise<PaymentIntentRecord | null> {
     const result = await this.database.query<PaymentRow>(
       `${PAYMENT_SELECT}
-        WHERE p.provider='PLISIO' AND p.purpose IN ('CHALLENGE_PURCHASE','SUBSCRIPTION_PURCHASE','SUBSCRIPTION_RENEWAL','FUNDED_UNLOCK')
+        WHERE p.provider='PLISIO' AND p.purpose IN ('CHALLENGE_PURCHASE','SUBSCRIPTION_PURCHASE','SUBSCRIPTION_RENEWAL','FUNDED_UNLOCK','FUNDED_ACTIVATION')
           AND (p.provider_reference=$1 OR p.public_payment_id=$2 OR EXISTS (
             SELECT 1 FROM payment_provider_invoices i
              WHERE i.payment_id=p.id AND i.provider='PLISIO' AND i.provider_transaction_id=$1

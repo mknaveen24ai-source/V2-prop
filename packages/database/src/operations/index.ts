@@ -25,3 +25,5 @@ export * from "./operational-snapshot.js";
 export * from "./risk-flags.js";
 export * from "./fraud/index.js";
 export * from "./account-lifecycle-authority.js";
+export * from "./funded-lifecycle-authority.js";
+export * from "./evaluation-lifecycle-authority.js";

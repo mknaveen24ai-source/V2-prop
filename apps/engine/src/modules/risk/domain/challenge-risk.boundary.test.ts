@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   dailyReference,
   evaluateChallengeRisk,
+  evaluationFloor,
   riskFloor,
   roundHalfUpToRiskScale,
   trailingHighWater,
@@ -119,21 +120,30 @@ describe("daily drawdown boundary at the stored 8 dp floor", () => {
   });
 
   it.each([
-    // D-01/D-65 end to end: reference = half-up 8 dp of max(balance, equity)
-    ["10000", "10150.123456785", "9947.12098765", "DAILY_LOSS"],
-    ["10000", "10150.123456785", "9947.12098766", "NO_BREACH"],
-    ["10000", "10150.123456785", "9947.12098764", "DAILY_LOSS"],
-    ["10000", "9990", "9800", "DAILY_LOSS"], // equity below balance: balance is the reference
-    ["10000", "9990", "9800.00000001", "NO_BREACH"],
+    // spec D1/D-65 end to end: reference = half-up 8 dp of the 00:00 UTC equity (balance ignored)
+    ["10000", "10150.123456785", "9950.12345679", "DAILY_LOSS"],
+    ["10000", "10150.123456785", "9950.1234568", "NO_BREACH"],
+    ["10000", "10150.123456785", "9950.12345678", "DAILY_LOSS"],
+    ["10000", "9990", "9790", "DAILY_LOSS"], // equity below balance: equity is the reference
+    ["10000", "9990", "9790.00000001", "NO_BREACH"],
     ["10000", "10000", "9800", "DAILY_LOSS"],
-    ["10000.00000001", "10000", "9800.00000001", "DAILY_LOSS"], // balance above equity by 1e-8
-    ["10000", "10000.00000001", "9800.00000001", "DAILY_LOSS"], // equity above balance by 1e-8
+    ["10000.00000001", "10000", "9800", "DAILY_LOSS"], // balance above equity: equity wins
+    ["10000.00000001", "10000", "9800.00000001", "NO_BREACH"],
+    ["10000", "10000.00000001", "9800.00000001", "DAILY_LOSS"],
     ["10000", "10000.00000001", "9800.00000002", "NO_BREACH"],
   ] as const)(
     "balance %s equity %s: live equity %s => %s",
     (balance, midnightEquity, liveEquity, expected) => {
-      const reference = dailyReference(balance, midnightEquity, "EOD_MAX_BALANCE_EQUITY");
-      expect(daily(reference, "2", liveEquity)).toBe(expected);
+      const reference = dailyReference(balance, midnightEquity, "EOD_EQUITY");
+      expect(
+        evaluateChallengeRisk({
+          accountStatus: "ACTIVE",
+          liveEquity,
+          dailyFloor: evaluationFloor(reference, "10000", "2"),
+          trailingFloor: "0",
+          eligibility: "ELIGIBLE",
+        }).type,
+      ).toBe(expected);
     },
   );
 });
@@ -231,27 +241,27 @@ describe("both floors", () => {
   });
 });
 
-describe("dailyReference: max(closed balance, equity) half-up 8 dp (D-01, D-65)", () => {
+describe("dailyReference: EOD equity half-up 8 dp (spec D1, D-65)", () => {
   it.each([
     // balance, equity, expected
     ["10000", "10000", "10000"],
     ["10000", "10000.00000001", "10000.00000001"],
-    ["10000", "9999.99999999", "10000"],
-    ["10000.00000001", "10000", "10000.00000001"],
+    ["10000", "9999.99999999", "9999.99999999"],
+    ["10000.00000001", "10000", "10000"],
     ["10000", "10150", "10150"],
-    ["10000", "9000", "10000"],
     // equity beyond 8 dp: half-up at the ninth decimal
     ["10000", "10000.000000004", "10000"],
     ["10000", "10000.000000005", "10000.00000001"],
     ["10000", "10000.000000006", "10000.00000001"],
     ["10000", "10150.123456785", "10150.12345679"],
     ["10000", "10150.123456784", "10150.12345678"],
-    // balance wins when the unrounded equity is below it
+    // equity is the reference even when it is below the closed balance
     ["10000.00000001", "10000.000000005", "10000.00000001"],
     ["10000.00000001", "10000.000000011", "10000.00000001"],
     ["10000.00000001", "10000.000000015", "10000.00000002"],
+    ["10000", "9000", "9000"],
   ] as const)("balance %s equity %s => %s", (balance, equity, expected) => {
-    expect(dailyReference(balance, equity, "EOD_MAX_BALANCE_EQUITY")).toBe(expected);
+    expect(dailyReference(balance, equity, "EOD_EQUITY")).toBe(expected);
   });
   it.each([
     ["10000", "10150", "10000"],

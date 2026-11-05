@@ -1,4 +1,9 @@
 import { expect } from "vitest";
+export {
+  createMappedEvaluation,
+  recordRealizedProfit,
+  reconcileQualificationDuty,
+} from "../../apps/api/dist/modules/challenges/infrastructure/evaluation-lifecycle-fixtures.js";
 import { PostgresUtcRiskBoundary } from "../../apps/engine/dist/modules/risk/infrastructure/postgres-utc-risk-boundary.js";
 import {
   setDatabaseRiskClock,

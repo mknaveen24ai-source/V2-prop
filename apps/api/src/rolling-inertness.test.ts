@@ -183,6 +183,29 @@ describe("staged rolling billing and affiliate modules (RBS-INERT-1; Phase 9 del
     expect(commerce).not.toMatch(/RollingBillingService/);
   });
 
+  it("Phase 6: the Funded purchase kind is issued only by the staged rolling billing code (S4)", () => {
+    expect(read("modules/billing/weekly-billing-service.ts")).not.toContain("FUNDED_ACTIVATION");
+    expect(read("modules/billing/billing-router.ts")).not.toContain("FUNDED_ACTIVATION");
+    const mentions = sourceFiles(SRC)
+      .filter((file) => readFileSync(file, "utf8").includes('"FUNDED_ACTIVATION"'))
+      .map((file) => relative(SRC, file))
+      .sort();
+    expect(mentions).toEqual([
+      "modules/billing/billing-port.ts",
+      "modules/billing/rolling-billing-service.ts",
+      "modules/billing/rolling-fulfillment.ts",
+      "modules/funded/infrastructure/funded-activation-eligibility.ts",
+    ]);
+    const wired = sourceFiles(SRC)
+      .filter((file) => /\bFundedActivationEligibility\b/.test(readFileSync(file, "utf8")))
+      .map((file) => relative(SRC, file))
+      .sort();
+    expect(wired).toEqual([
+      "modules/billing/rolling-billing.module.ts",
+      "modules/funded/infrastructure/funded-activation-eligibility.ts",
+    ]);
+  });
+
   it("stages both modules with exactly their controllers", () => {
     expect(Reflect.getMetadata(MODULE_METADATA.CONTROLLERS, AffiliateModule)).toEqual([
       AdminAffiliateController,

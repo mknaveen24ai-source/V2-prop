@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { DAILY_REFERENCE_MODES } from "@propfirm/shared/challenge-products";
-import { dailyReference, riskFloor } from "../domain/index.js";
+import { dailyFloorForMode, dailyReference } from "../domain/index.js";
 import type {
   ApplyChallengeDailyRolloverInput,
   AppendDailyRiskStateResult,
@@ -70,7 +70,12 @@ export class ApplyChallengeDailyRollover {
       referenceBalance: boundary.eodBalance,
       referenceEquity: boundary.eodEquity,
       dailyReference: reference,
-      dailyFloor: riskFloor(reference, input.dailyLossPercent),
+      dailyFloor: dailyFloorForMode(
+        DAILY_REFERENCE_MODES.CLOSED_BALANCE,
+        reference,
+        boundary.eodBalance,
+        input.dailyLossPercent,
+      ),
       referenceSource: "EOD_MAX",
       capturedAt: boundary.boundaryTimestamp,
       ruleSnapshotVersion: input.ruleSnapshotVersion,

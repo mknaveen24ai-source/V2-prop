@@ -440,10 +440,10 @@ describe("rolling billing HTTP surface", () => {
       const weeks = await billingCall("POST", "subscriptions", purchase);
       expect(weeks.status).toBe(400);
       expect(weeks.body.error.code).toBe("BILLING_WEEKS_NOT_OFFERED");
-      billing.issue.mockRejectedValueOnce(new RollingBillingError("TWO_STEP_NOT_SALEABLE"));
-      expect((await billingCall("POST", "subscriptions", purchase)).body.error.code).toBe(
-        "BILLING_TWO_STEP_NOT_SALEABLE",
-      );
+      billing.issue.mockRejectedValueOnce(new RollingBillingError("FUNDED_CAPACITY_EXCEEDED"));
+      const full = await billingCall("POST", "subscriptions", purchase);
+      expect(full.status).toBe(409);
+      expect(full.body.error.code).toBe("FUNDED_CAPACITY_EXCEEDED");
       billing.issue.mockRejectedValueOnce(new RollingBillingError("IDEMPOTENCY_CONFLICT"));
       const conflict = await billingCall("POST", "subscriptions", purchase);
       expect(conflict.status).toBe(409);

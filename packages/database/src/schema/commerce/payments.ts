@@ -24,6 +24,7 @@ export const PAYMENT_PURPOSES = [
   "SUBSCRIPTION_PURCHASE",
   "SUBSCRIPTION_RENEWAL",
   "FUNDED_UNLOCK",
+  "FUNDED_ACTIVATION",
 ] as const;
 export const PAYMENT_ASSETS = ["CRYPTO", "BTC", "USDT"] as const;
 export const PAYMENT_STATUSES = [
@@ -124,7 +125,7 @@ export const payments = pgTable(
     check("payments_asset_check", sql`${table.asset} IN ('CRYPTO', 'BTC', 'USDT')`),
     check(
       "payments_purpose_check",
-      sql`${table.purpose} IN ('CHALLENGE_PURCHASE', 'CHALLENGE_RESET', 'FUNDED_RESET', 'SUBSCRIPTION_PURCHASE', 'SUBSCRIPTION_RENEWAL', 'FUNDED_UNLOCK')`,
+      sql`${table.purpose} IN ('CHALLENGE_PURCHASE', 'CHALLENGE_RESET', 'FUNDED_RESET', 'SUBSCRIPTION_PURCHASE', 'SUBSCRIPTION_RENEWAL', 'FUNDED_UNLOCK', 'FUNDED_ACTIVATION')`,
     ),
     check(
       "payments_status_check",
@@ -149,7 +150,7 @@ export const payments = pgTable(
     ),
     check(
       "payments_purpose_relation_check",
-      sql`(${table.purpose} = 'CHALLENGE_PURCHASE' AND ${table.challengeCheckoutId} IS NOT NULL AND ${table.challengeResetOrderId} IS NULL AND ${table.fundedResetId} IS NULL AND ${table.billingObligationId} IS NULL) OR (${table.purpose} = 'CHALLENGE_RESET' AND ${table.challengeCheckoutId} IS NULL AND ${table.challengeResetOrderId} IS NOT NULL AND ${table.fundedResetId} IS NULL AND ${table.billingObligationId} IS NULL) OR (${table.purpose} = 'FUNDED_RESET' AND ${table.challengeCheckoutId} IS NULL AND ${table.challengeResetOrderId} IS NULL AND ${table.fundedResetId} IS NOT NULL AND ${table.billingObligationId} IS NULL) OR (${table.purpose} = 'SUBSCRIPTION_PURCHASE' AND ${table.challengeCheckoutId} IS NOT NULL AND ${table.billingObligationId} IS NOT NULL AND ${table.challengeResetOrderId} IS NULL AND ${table.fundedResetId} IS NULL) OR (${table.purpose} IN ('SUBSCRIPTION_RENEWAL','FUNDED_UNLOCK') AND ${table.challengeCheckoutId} IS NULL AND ${table.billingObligationId} IS NOT NULL AND ${table.challengeResetOrderId} IS NULL AND ${table.fundedResetId} IS NULL)`,
+      sql`(${table.purpose} = 'CHALLENGE_PURCHASE' AND ${table.challengeCheckoutId} IS NOT NULL AND ${table.challengeResetOrderId} IS NULL AND ${table.fundedResetId} IS NULL AND ${table.billingObligationId} IS NULL) OR (${table.purpose} = 'CHALLENGE_RESET' AND ${table.challengeCheckoutId} IS NULL AND ${table.challengeResetOrderId} IS NOT NULL AND ${table.fundedResetId} IS NULL AND ${table.billingObligationId} IS NULL) OR (${table.purpose} = 'FUNDED_RESET' AND ${table.challengeCheckoutId} IS NULL AND ${table.challengeResetOrderId} IS NULL AND ${table.fundedResetId} IS NOT NULL AND ${table.billingObligationId} IS NULL) OR (${table.purpose} = 'SUBSCRIPTION_PURCHASE' AND ${table.challengeCheckoutId} IS NOT NULL AND ${table.billingObligationId} IS NOT NULL AND ${table.challengeResetOrderId} IS NULL AND ${table.fundedResetId} IS NULL) OR (${table.purpose} IN ('SUBSCRIPTION_RENEWAL','FUNDED_UNLOCK','FUNDED_ACTIVATION') AND ${table.challengeCheckoutId} IS NULL AND ${table.billingObligationId} IS NOT NULL AND ${table.challengeResetOrderId} IS NULL AND ${table.fundedResetId} IS NULL)`,
     ),
   ],
 );

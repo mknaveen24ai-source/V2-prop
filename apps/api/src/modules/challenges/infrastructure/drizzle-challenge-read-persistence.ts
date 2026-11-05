@@ -25,6 +25,7 @@ interface ChallengeRow extends QueryResultRow {
   readonly completed_at: Date | null;
   readonly failed_at: Date | null;
   readonly public_account_id: string | null;
+  readonly qualification_status: string | null;
 }
 
 interface PhaseRow extends QueryResultRow {
@@ -67,6 +68,7 @@ function challengeDto(row: ChallengeRow) {
     status: row.status,
     currentPhase: row.current_phase_number,
     displayId: row.public_account_id,
+    qualificationStatus: row.qualification_status,
     createdAt: row.created_at.toISOString(),
     completedAt: row.completed_at?.toISOString() ?? null,
     failedAt: row.failed_at?.toISOString() ?? null,
@@ -110,10 +112,15 @@ export class DrizzleChallengeReadPersistence implements ChallengeReadPort {
       `SELECT challenge.id,challenge.challenge_order_id,challenge.challenge_type,
               challenge.original_account_size::text,challenge.product_version,
               challenge.current_phase_number,challenge.status,challenge.created_at,
-              challenge.completed_at,challenge.failed_at,current_attempt.public_account_id
+              challenge.completed_at,challenge.failed_at,current_attempt.public_account_id,
+              current_attempt.qualification_status
          FROM challenges challenge
          LEFT JOIN LATERAL (
-           SELECT attempt.public_account_id
+           SELECT attempt.public_account_id,
+                  (SELECT r.status FROM evaluation_qualifications q
+                     JOIN evaluation_qualification_reconciliations r ON r.qualification_id=q.id
+                    WHERE q.challenge_phase_attempt_id=attempt.id
+                    ORDER BY r.sequence DESC LIMIT 1) AS qualification_status
              FROM challenge_phases phase
              JOIN challenge_phase_attempts attempt ON attempt.challenge_phase_id=phase.id
             WHERE phase.challenge_id=challenge.id
@@ -123,6 +130,7 @@ export class DrizzleChallengeReadPersistence implements ChallengeReadPort {
         WHERE challenge.user_id=$1
           AND ($2::text IS NULL OR challenge.status=$2)
           AND ($3::text IS NULL OR challenge.challenge_type=$3)
+          AND ($7::int IS NULL OR challenge.current_phase_number=$7)
           AND ($4::timestamptz IS NULL OR challenge.created_at >= $4)
           AND ($5::timestamptz IS NULL OR challenge.created_at < $5)
           AND ($6::text IS NULL OR current_attempt.public_account_id=$6)
@@ -134,6 +142,7 @@ export class DrizzleChallengeReadPersistence implements ChallengeReadPort {
         input.from ?? null,
         input.to ?? null,
         input.displayId ?? null,
+        input.phase ?? null,
       ],
     );
     return Object.freeze(result.rows.map(challengeDto));
@@ -144,10 +153,15 @@ export class DrizzleChallengeReadPersistence implements ChallengeReadPort {
       `SELECT challenge.id,challenge.challenge_order_id,challenge.challenge_type,
               challenge.original_account_size::text,challenge.product_version,
               challenge.current_phase_number,challenge.status,challenge.created_at,
-              challenge.completed_at,challenge.failed_at,current_attempt.public_account_id
+              challenge.completed_at,challenge.failed_at,current_attempt.public_account_id,
+              current_attempt.qualification_status
          FROM challenges challenge
          LEFT JOIN LATERAL (
-           SELECT attempt.public_account_id
+           SELECT attempt.public_account_id,
+                  (SELECT r.status FROM evaluation_qualifications q
+                     JOIN evaluation_qualification_reconciliations r ON r.qualification_id=q.id
+                    WHERE q.challenge_phase_attempt_id=attempt.id
+                    ORDER BY r.sequence DESC LIMIT 1) AS qualification_status
              FROM challenge_phases phase
              JOIN challenge_phase_attempts attempt ON attempt.challenge_phase_id=phase.id
             WHERE phase.challenge_id=challenge.id

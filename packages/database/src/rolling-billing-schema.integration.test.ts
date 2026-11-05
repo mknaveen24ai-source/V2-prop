@@ -42,6 +42,16 @@ const first = (rows: readonly Row[]): Row => {
   return row;
 };
 
+// Scope this migration's historical preservation proof to 0063. Forward migration 0064 has its own
+// populated-upgrade proof and intentionally extends the catalog with an inert second model.
+let rollingMigrationsFolder: string;
+beforeAll(async () => {
+  rollingMigrationsFolder = await createThrough62(63);
+});
+afterAll(async () => {
+  await rm(rollingMigrationsFolder, { recursive: true, force: true });
+});
+
 const PRICES: Readonly<Record<string, Readonly<Record<string, string>>>> = {
   ONE_STEP: {
     "10000": "14.99000000",
@@ -398,7 +408,7 @@ describe("migration 0063 on the fresh chain (rolling billing and affiliate found
   beforeAll(async () => {
     db = await createIsolatedTestDatabase({
       authorization: authorizeDestructiveTestDatabase(loadDatabaseToolingConfig()),
-      migrationsFolder,
+      migrationsFolder: rollingMigrationsFolder,
     });
   }, 120_000);
   afterAll(async () => {
@@ -408,7 +418,7 @@ describe("migration 0063 on the fresh chain (rolling billing and affiliate found
     }
   });
 
-  it("RBS-S1 adds exactly ten tables and fifteen functions, revoked from PUBLIC, on 64 migrations", async () => {
+  it("RBS-S1 adds exactly ten tables and fifteen functions, revoked from PUBLIC, on the reviewed 64-migration prefix", async () => {
     expect(
       Number(
         first((await q("SELECT count(*)::int AS n FROM drizzle.__drizzle_migrations")).rows)["n"],
@@ -424,7 +434,7 @@ describe("migration 0063 on the fresh chain (rolling billing and affiliate found
           ).rows,
         )["n"],
       ),
-    ).toBe(175);
+    ).toBe(176);
     const tables = await q(
       `SELECT c.relname, (c.relacl IS NOT NULL AND NOT EXISTS (SELECT 1 FROM aclexplode(c.relacl) a WHERE a.grantee = 0)) AS revoked
          FROM pg_class c WHERE c.relnamespace = 'public'::regnamespace AND c.relname = ANY($1)`,
@@ -2687,7 +2697,7 @@ async function rejects40001(promise: Promise<unknown>): Promise<void> {
 // Part B: the populated upgrade (V35, RBS-UPG-1..3)
 // ---------------------------------------------------------------------------------------------
 
-async function createThrough62(): Promise<string> {
+async function createThrough62(lastIndex = 62): Promise<string> {
   const folder = await mkdtemp(join(tmpdir(), "rolling-billing-through62-"));
   await mkdir(join(folder, "meta"));
   const journal = JSON.parse(
@@ -2695,7 +2705,7 @@ async function createThrough62(): Promise<string> {
   ) as {
     entries: { idx: number; tag: string }[];
   };
-  const entries = journal.entries.filter(({ idx }) => idx <= 62);
+  const entries = journal.entries.filter(({ idx }) => idx <= lastIndex);
   await writeFile(join(folder, "meta/_journal.json"), JSON.stringify({ ...journal, entries }));
   await Promise.all(
     entries.map(({ tag }) =>
@@ -2935,10 +2945,10 @@ describe("migration 0063 upgrades a populated 0062 database without touching exi
 
   it("RBS-UPG-1 applying 0063 leaves every pre-existing table byte-identical on its existing columns, with ledger sums equal and history rows untouched", async () => {
     ledgerBefore = await stateBefore();
-    expect(Object.keys(beforeHash)).toHaveLength(165);
-    await applyMigrations({ database: db.client.db, migrationsFolder });
+    expect(Object.keys(beforeHash)).toHaveLength(166);
+    await applyMigrations({ database: db.client.db, migrationsFolder: rollingMigrationsFolder });
     const afterColumns = await columnsOf();
-    expect(Object.keys(afterColumns)).toHaveLength(175);
+    expect(Object.keys(afterColumns)).toHaveLength(176);
     // every pre-existing column still exists
     for (const [table, cols] of Object.entries(beforeColumns)) {
       expect(afterColumns[table], table).toEqual(expect.arrayContaining(cols));
@@ -3132,7 +3142,7 @@ describe("migration 0063 upgrades a populated 0062 database without touching exi
     const overrides = Number(
       first((await q("SELECT count(*)::int AS n FROM affiliate_commission_overrides")).rows)["n"],
     );
-    await applyMigrations({ database: db.client.db, migrationsFolder });
+    await applyMigrations({ database: db.client.db, migrationsFolder: rollingMigrationsFolder });
     expect(
       (await q("SELECT id, hash, created_at FROM drizzle.__drizzle_migrations ORDER BY id")).rows,
     ).toEqual(history);

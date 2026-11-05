@@ -48,9 +48,18 @@ export interface ChallengeEligibilitySnapshot extends JsonObject {
   readonly qualifyingExecutionAt: string;
   readonly evaluatedAt: string;
   readonly sourceVersions: ChallengeEligibilitySourceVersions;
+  /** Phase 6 (T09): present only for a lifecycle-mapped, qualified attempt. */
+  readonly qualification?: ChallengeEligibilityQualification;
+}
+
+export interface ChallengeEligibilityQualification extends JsonObject {
+  readonly id: string;
+  readonly status: string;
+  readonly snapshotSha256: string;
 }
 
 export interface ChallengeEligibilitySnapshotInput {
+  readonly qualification?: Readonly<{ id: string; status: string; snapshotSha256: string }>;
   readonly purchasedRule?: Readonly<{
     ruleVersionId: string;
     ruleVersion: number;
@@ -210,5 +219,17 @@ export function buildChallengeEligibilitySnapshot(
     qualifyingExecutionAt: isoTimestamp(input.qualifyingExecutionAt, "qualifyingExecutionAt"),
     evaluatedAt: isoTimestamp(input.evaluatedAt, "evaluatedAt"),
     sourceVersions,
+    ...(input.qualification === undefined
+      ? {}
+      : {
+          qualification: Object.freeze({
+            id: requiredText(input.qualification.id, "qualification.id"),
+            status: requiredText(input.qualification.status, "qualification.status"),
+            snapshotSha256: requiredText(
+              input.qualification.snapshotSha256,
+              "qualification.snapshotSha256",
+            ),
+          }),
+        }),
   });
 }

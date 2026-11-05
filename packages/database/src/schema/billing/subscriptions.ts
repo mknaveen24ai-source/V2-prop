@@ -154,7 +154,7 @@ export const billingObligations = pgTable(
     ),
     check(
       "billing_obligations_purpose_check",
-      sql`${t.purpose} IN ('SUBSCRIPTION_PURCHASE', 'SUBSCRIPTION_RENEWAL', 'FUNDED_UNLOCK')`,
+      sql`${t.purpose} IN ('SUBSCRIPTION_PURCHASE', 'SUBSCRIPTION_RENEWAL', 'FUNDED_UNLOCK', 'FUNDED_ACTIVATION')`,
     ),
     check(
       "billing_obligations_state_check",
@@ -170,11 +170,15 @@ export const billingObligations = pgTable(
     ),
     check(
       "billing_obligations_rolling_check",
-      sql`${t.purchasedWeeks} IS NULL OR (${t.purchasedWeeks} >= 1 AND ${t.durationSeconds} IS NOT NULL AND ${t.durationSeconds} = ${t.purchasedWeeks}::bigint * 604800 AND ${t.unitPrice} IS NOT NULL AND ${t.unitPrice} > 0 AND ${t.unitPrice} <> 'NaN'::numeric AND ${t.priceVersionId} IS NOT NULL AND COALESCE(${t.baseAmount}, ${t.amount}) = ${t.unitPrice} * ${t.purchasedWeeks} AND ${t.purpose} IN ('SUBSCRIPTION_PURCHASE', 'SUBSCRIPTION_RENEWAL') AND ${t.periodStart} IS NULL AND ${t.periodEnd} IS NULL AND ${t.deadline} IS NULL AND ${t.waivedFrom} IS NULL AND ${t.commissionCategory} IS NOT NULL AND ${t.commissionCategory} IN ('FIRST_PURCHASE', 'FIRST_PURCHASE_MULTIWEEK', 'ORDINARY_RENEWAL', 'REACTIVATION') AND ${t.overrideState} IS NOT NULL AND ${t.overrideState} IN ('NONE', 'APPLIED') AND ((${t.overrideState} = 'APPLIED') = (${t.overrideVersionId} IS NOT NULL AND ${t.overrideRate} IS NOT NULL)) AND (${t.overrideRate} IS NULL OR ${t.overrideRate} BETWEEN 0 AND 100) AND ${t.discountSource} IS NOT NULL AND ${t.discountSource} IN ('NONE', 'COUPON', 'AFFILIATE_GLOBAL', 'AFFILIATE_CODE') AND ((${t.discountSource} IN ('AFFILIATE_GLOBAL', 'AFFILIATE_CODE')) = (${t.affiliateDiscountVersionId} IS NOT NULL)) AND ((${t.discountSource} = 'NONE') = (${t.discountAmount} = 0)) AND (${t.affiliateCodeId} IS NULL) = (${t.attributionPeriodId} IS NULL) AND ${t.requestFingerprint} IS NOT NULL AND ${t.requestFingerprint} ~ '^[0-9a-f]{64}$')`,
+      sql`${t.purchasedWeeks} IS NULL OR (${t.purchasedWeeks} >= 1 AND ${t.durationSeconds} IS NOT NULL AND ${t.durationSeconds} = ${t.purchasedWeeks}::bigint * 604800 AND ${t.unitPrice} IS NOT NULL AND ${t.unitPrice} > 0 AND ${t.unitPrice} <> 'NaN'::numeric AND ${t.priceVersionId} IS NOT NULL AND COALESCE(${t.baseAmount}, ${t.amount}) = ${t.unitPrice} * ${t.purchasedWeeks} AND ${t.purpose} IN ('SUBSCRIPTION_PURCHASE', 'SUBSCRIPTION_RENEWAL', 'FUNDED_ACTIVATION') AND ${t.periodStart} IS NULL AND ${t.periodEnd} IS NULL AND ${t.deadline} IS NULL AND ${t.waivedFrom} IS NULL AND ${t.commissionCategory} IS NOT NULL AND ${t.commissionCategory} IN ('FIRST_PURCHASE', 'FIRST_PURCHASE_MULTIWEEK', 'ORDINARY_RENEWAL', 'REACTIVATION') AND ${t.overrideState} IS NOT NULL AND ${t.overrideState} IN ('NONE', 'APPLIED') AND ((${t.overrideState} = 'APPLIED') = (${t.overrideVersionId} IS NOT NULL AND ${t.overrideRate} IS NOT NULL)) AND (${t.overrideRate} IS NULL OR ${t.overrideRate} BETWEEN 0 AND 100) AND ${t.discountSource} IS NOT NULL AND ${t.discountSource} IN ('NONE', 'COUPON', 'AFFILIATE_GLOBAL', 'AFFILIATE_CODE') AND ((${t.discountSource} IN ('AFFILIATE_GLOBAL', 'AFFILIATE_CODE')) = (${t.affiliateDiscountVersionId} IS NOT NULL)) AND ((${t.discountSource} = 'NONE') = (${t.discountAmount} = 0)) AND (${t.affiliateCodeId} IS NULL) = (${t.attributionPeriodId} IS NULL) AND ${t.requestFingerprint} IS NOT NULL AND ${t.requestFingerprint} ~ '^[0-9a-f]{64}$')`,
     ),
     check(
       "billing_obligations_legacy_columns_check",
       sql`${t.purchasedWeeks} IS NOT NULL OR (${t.durationSeconds} IS NULL AND ${t.unitPrice} IS NULL AND ${t.priceVersionId} IS NULL AND ${t.discountSource} IS NULL AND ${t.affiliateDiscountVersionId} IS NULL AND ${t.attributionPeriodId} IS NULL AND ${t.commissionCategory} IS NULL AND ${t.overrideState} IS NULL AND ${t.overrideVersionId} IS NULL AND ${t.overrideRate} IS NULL AND ${t.categoryPolicyVersionId} IS NULL AND ${t.requestFingerprint} IS NULL AND ${t.reviewReason} IS NULL AND ${t.reviewReleaseAuditEventId} IS NULL)`,
+    ),
+    check(
+      "billing_obligations_funded_activation_rolling_check",
+      sql`${t.purpose} <> 'FUNDED_ACTIVATION' OR ${t.purchasedWeeks} IS NOT NULL`,
     ),
     check(
       "billing_obligations_settlement_check",

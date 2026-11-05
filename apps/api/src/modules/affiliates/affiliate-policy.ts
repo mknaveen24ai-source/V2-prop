@@ -105,7 +105,15 @@ export interface CommissionCategoryInput {
   /** True when the subscription's coverage had already expired at the instant of issuance. */
   readonly coverageExpired: boolean;
   readonly weeks: number;
+  /**
+   * G4 (D18): the ACTIVE category policy's `first_funded_activation_category`, read by the caller.
+   * Only a Funded-scope PURCHASE consults it; `null` or absent refuses (no default is invented).
+   */
+  readonly firstFundedActivationCategory?: FirstFundedActivationCategory | null;
 }
+
+/** The categories the policy column accepts for the first Funded activation (0063 CHECK). */
+export type FirstFundedActivationCategory = "FIRST_PURCHASE" | "ORDINARY_RENEWAL" | "REACTIVATION";
 
 /**
  * The single place the commission category of a new obligation is decided.
@@ -118,13 +126,22 @@ export interface CommissionCategoryInput {
  * while the coverage is expired; any other renewal is ORDINARY_RENEWAL. Whether a reactivation counts
  * toward lifetime renewals is gate G3 (`reactivation_counts_toward_renewals`), not decided here.
  *
- * A Funded-scope PURCHASE (first Funded activation) is gate G4: Phase 6 owns it, so this refuses.
+ * A Funded-scope PURCHASE (first Funded activation) is gate G4 (Phase 6): it takes the category the
+ * ACTIVE policy names (`firstFundedActivationCategory`); unset refuses with `CATEGORY_POLICY_REQUIRED`
+ * and nothing defaults. FIRST_PURCHASE with weeks above 1 follows the G2 multiweek rule.
  */
 export function classifyCommissionCategory(input: CommissionCategoryInput): CommissionCategory {
   const weeks = validWeeks(input.weeks);
   if (input.kind === "PURCHASE") {
-    if (input.scope !== "EVALUATION")
-      throw new AffiliatePolicyError("CATEGORY_POLICY_REQUIRED", "first Funded activation (G4)");
+    if (input.scope !== "EVALUATION") {
+      const configured = input.firstFundedActivationCategory;
+      if (configured === undefined || configured === null)
+        throw new AffiliatePolicyError("CATEGORY_POLICY_REQUIRED", "first Funded activation (G4)");
+      if (configured === "FIRST_PURCHASE")
+        return weeks === 1 ? "FIRST_PURCHASE" : "FIRST_PURCHASE_MULTIWEEK";
+      if (configured === "ORDINARY_RENEWAL" || configured === "REACTIVATION") return configured;
+      throw invalid("firstFundedActivationCategory is not a known category");
+    }
     return weeks === 1 ? "FIRST_PURCHASE" : "FIRST_PURCHASE_MULTIWEEK";
   }
   if (input.kind === "RENEWAL") {

@@ -19,7 +19,7 @@ import {
 } from "@propfirm/database";
 import type { ChallengeProductId, UserId } from "@propfirm/contracts/ids";
 import type { PaymentInvoice } from "@propfirm/providers";
-import { ROLLING_ACCOUNT_SIZES } from "@propfirm/shared/challenge-products";
+import { ROLLING_ACCOUNT_SIZES, approvedUnitPrice } from "@propfirm/shared/challenge-products";
 import {
   grossAmount,
   moneyFromString,
@@ -40,7 +40,9 @@ import type { AffiliateDiscountResolution } from "../affiliates/affiliate-discou
 import {
   classifyCommissionCategory,
   type CommissionCategory,
+  type FirstFundedActivationCategory,
 } from "../affiliates/affiliate-policy.js";
+import { checkFundedActivationEligibility } from "../funded/infrastructure/funded-activation-eligibility.js";
 import { CouponService } from "../coupons/coupon-service.js";
 import { publishedPrice } from "./subscription-price-service.js";
 import {
@@ -48,6 +50,7 @@ import {
   RollingBillingError,
   type BillingPort,
   type FulfillmentOutcome,
+  type FundedActivationPort,
   type IssueResult,
   type ReservedBillingPayment,
   type RollingEligibilityPort,
@@ -65,11 +68,13 @@ export const OFFERED_WEEKS: readonly number[] = Object.freeze([1, 2, 3, 4]);
 
 export interface IssueInput {
   readonly userId: string;
-  readonly kind: "PURCHASE" | "RENEWAL";
+  readonly kind: "PURCHASE" | "RENEWAL" | "FUNDED_ACTIVATION";
   /** PURCHASE: the weekly catalog product. */
   readonly productId?: string;
   /** RENEWAL: the subscription. */
   readonly subscriptionId?: string;
+  /** FUNDED_ACTIVATION (T11): the Funded shell being bought; priced by its origin plan and size (D5). */
+  readonly fundedAccountId?: string;
   readonly weeks: number;
   readonly idempotencyKey: string;
   readonly affiliateCode?: string;
@@ -93,6 +98,8 @@ export interface RollingBillingOptions {
   readonly fulfillment: FulfillPaidChallengeOrderUseCase;
   /** Phase 6 D17 hook; defaults to allow (evaluation path). */
   readonly eligibility?: RollingEligibilityPort;
+  /** Phase 6: activates the Funded shell when a FUNDED_ACTIVATION obligation is granted. */
+  readonly fundedActivation?: FundedActivationPort;
   /** OI-7: seconds an unpaid rolling coupon reservation is kept (default 3600). */
   readonly unpaidHoldSeconds?: number;
   /** Stateless collaborators; defaults are constructed from `database`. */
@@ -115,6 +122,17 @@ const SIZES: ReadonlySet<string> = new Set(ROLLING_ACCOUNT_SIZES);
 interface IssueTarget {
   readonly plan: "ONE_STEP" | "TWO_STEP";
   readonly size: string;
+}
+
+/** The fingerprint target of a request: the product, the subscription or the Funded shell. */
+function targetOf(input: IssueInput): string | null {
+  return (
+    (input.kind === "RENEWAL"
+      ? input.subscriptionId
+      : input.kind === "FUNDED_ACTIVATION"
+        ? input.fundedAccountId
+        : input.productId) ?? null
+  );
 }
 
 function normalizeCode(code: string | undefined): string | null {
@@ -148,6 +166,9 @@ export class RollingBillingService implements BillingPort {
       discounts: options.discounts ?? new AffiliateDiscountService(options.database),
       commissions: options.commission ?? new AffiliateCommissionService(),
       eligibility: options.eligibility ?? ALLOW_ALL_ELIGIBILITY,
+      ...(options.fundedActivation === undefined
+        ? {}
+        : { fundedActivation: options.fundedActivation }),
     };
   }
 
@@ -170,7 +191,13 @@ export class RollingBillingService implements BillingPort {
     const key = input.idempotencyKey.trim();
     if (key.length === 0 || key.length > 200)
       throw new RollingBillingError("IDEMPOTENCY_KEY_REQUIRED");
-    if (
+    if (input.kind === "FUNDED_ACTIVATION") {
+      if (input.fundedAccountId === undefined || !UUID.test(input.fundedAccountId))
+        throw new RollingBillingError("SUBSCRIPTION_NOT_FOUND");
+      // D5/D9: the Funded activation is never discounted by a coupon, and a free one is forbidden.
+      if (input.couponCode !== undefined)
+        throw new RollingBillingError("FREE_FUNDED_FORBIDDEN", "coupon");
+    } else if (
       input.kind === "PURCHASE" ? input.productId === undefined : input.subscriptionId === undefined
     )
       throw new RollingBillingError(
@@ -206,9 +233,35 @@ export class RollingBillingService implements BillingPort {
   ): Promise<IssueResult> {
     const key = `${input.userId}:${input.kind}:${input.idempotencyKey}`;
     const renewal = input.kind === "RENEWAL";
+    const funded = input.kind === "FUNDED_ACTIVATION";
     // 1. Locks.
     let authority: Awaited<ReturnType<typeof lockRollingBillingAuthority>> | null = null;
-    if (!renewal) {
+    let shellSubscriptionId: string | null = null;
+    if (funded) {
+      // Unlocked discovery of the owner, then the existing chain order (Funded shell, users,
+      // subscription authority): `lockBillingSubscription` and the Funded service take the Funded
+      // row before users, so a user-first order here would invert against them.
+      const owner = (
+        await tx.query<{ user_id: string } & QueryResultRow>(
+          "SELECT user_id FROM funded_accounts WHERE id=$1",
+          [input.fundedAccountId],
+        )
+      ).rows[0];
+      if (owner?.user_id !== input.userId) throw new RollingBillingError("SUBSCRIPTION_NOT_FOUND");
+      await tx.query("SELECT id FROM funded_accounts WHERE id=$1 FOR UPDATE", [
+        input.fundedAccountId,
+      ]);
+      await tx.query("SELECT id FROM users WHERE id=$1 FOR UPDATE", [input.userId]);
+      shellSubscriptionId =
+        (
+          await tx.query<{ id: string } & QueryResultRow>(
+            "SELECT id FROM weekly_subscriptions WHERE funded_account_id=$1",
+            [input.fundedAccountId],
+          )
+        ).rows[0]?.id ?? null;
+      if (shellSubscriptionId !== null)
+        authority = await lockRollingBillingAuthority(tx, shellSubscriptionId);
+    } else if (!renewal) {
       await tx.query("SELECT id FROM users WHERE id=$1 FOR UPDATE", [input.userId]);
     } else {
       const owner = (
@@ -246,7 +299,7 @@ export class RollingBillingService implements BillingPort {
           : quoteFingerprint({
               userId: input.userId,
               kind: input.kind,
-              targetId: (renewal ? input.subscriptionId : input.productId) ?? null,
+              targetId: targetOf(input),
               plan: prior.plan,
               size: prior.size,
               weeks: input.weeks,
@@ -273,11 +326,9 @@ export class RollingBillingService implements BillingPort {
         const outcome = await enforceLifecycleDeadlines(tx, authority!.lifecycle, {
           coverage: authority!.coverage,
         });
-        if (
-          outcome.kind === "TERMINAL_COMMITTED" ||
-          outcome.kind === "ALREADY_TERMINAL" ||
-          outcome.kind === "COMPLETED"
-        )
+        // A COMPLETED evaluation journey ended by qualification: no paid time is burned on it.
+        if (outcome.kind === "COMPLETED") throw new RollingBillingError("ACCOUNT_COMPLETED");
+        if (outcome.kind === "TERMINAL_COMMITTED" || outcome.kind === "ALREADY_TERMINAL")
           return { outcome: "REFUSED", reason: "ACCOUNT_TERMINAL" };
         if (outcome.kind === "NOT_ACTIVATED")
           throw new RollingBillingError("SUBSCRIPTION_NOT_ACTIVATED");
@@ -286,20 +337,23 @@ export class RollingBillingService implements BillingPort {
     }
 
     // 5. Plan, size and the one PUBLISHED unit price (D14: the version published now).
-    const product = renewal ? null : await this.purchaseProduct(tx, input.productId!);
-    const target: IssueTarget = renewal
-      ? {
-          plan: authority!.subscription.plan as "ONE_STEP" | "TWO_STEP",
-          size: authority!.subscription.account_size,
-        }
-      : { plan: product!.plan, size: product!.size };
+    const fundedTarget = funded ? await this.fundedTarget(tx, input, authority) : null;
+    const product = renewal || funded ? null : await this.purchaseProduct(tx, input.productId!);
+    const target: IssueTarget = fundedTarget
+      ? { plan: fundedTarget.plan, size: fundedTarget.size }
+      : renewal
+        ? {
+            plan: authority!.subscription.plan as "ONE_STEP" | "TWO_STEP",
+            size: authority!.subscription.account_size,
+          }
+        : { plan: product!.plan, size: product!.size };
     const price = await publishedPrice(tx, target.plan, target.size, { forShare: true });
     const unit = price.unitPrice;
     const gross = grossAmount(unit, input.weeks);
     const fingerprint = quoteFingerprint({
       userId: input.userId,
       kind: input.kind,
-      targetId: (renewal ? input.subscriptionId : input.productId) ?? null,
+      targetId: targetOf(input),
       plan: target.plan,
       size: price.accountSize,
       weeks: input.weeks,
@@ -320,7 +374,11 @@ export class RollingBillingService implements BillingPort {
 
     // 8. Classification (FD-1/FD-2 live in `classifyCommissionCategory`), then the captured
     // override and category-policy versions (gates G2/G3 refuse here when attributed).
-    const scope = renewal ? authority!.subscription.scope! : ("EVALUATION" as const);
+    const scope = funded
+      ? ("FUNDED" as const)
+      : renewal
+        ? authority!.subscription.scope!
+        : ("EVALUATION" as const);
     const coverageExpired = renewal
       ? (
           await tx.query<{ expired: boolean } & QueryResultRow>(
@@ -329,12 +387,23 @@ export class RollingBillingService implements BillingPort {
           )
         ).rows[0]?.expired === true
       : false;
-    const category: CommissionCategory = classifyCommissionCategory({
-      kind: input.kind,
-      scope,
-      coverageExpired,
-      weeks: input.weeks,
-    });
+    // G4 (D18): an attributed first Funded activation takes the ACTIVE policy's category and is
+    // refused while it is unset; an unattributed one sells (FD-3) and needs no policy.
+    let firstFundedCategory: FirstFundedActivationCategory | null = null;
+    if (funded && period !== null)
+      firstFundedCategory = await this.deps.commissions.firstFundedActivationCategory(tx);
+    const category: CommissionCategory =
+      funded && period === null
+        ? input.weeks === 1
+          ? "FIRST_PURCHASE"
+          : "FIRST_PURCHASE_MULTIWEEK"
+        : classifyCommissionCategory({
+            kind: renewal ? "RENEWAL" : "PURCHASE",
+            scope,
+            coverageExpired,
+            weeks: input.weeks,
+            ...(funded ? { firstFundedActivationCategory: firstFundedCategory } : {}),
+          });
     const captured = await this.deps.commissions.captureAtIssuance(tx, {
       attribution:
         period === null
@@ -348,6 +417,7 @@ export class RollingBillingService implements BillingPort {
       category,
       weeks: input.weeks,
       now,
+      ...(funded ? { firstFundedActivation: true } : {}),
     });
 
     // 7. Discount (D9): a coupon and an affiliate discount never combine. A coupon with only a
@@ -359,7 +429,9 @@ export class RollingBillingService implements BillingPort {
       discount: moneyToString(moneyFromString("0")),
       net: gross,
     };
-    if (input.couponCode === undefined && period !== null) {
+    // Funded activation: the discount vocabulary (plans, sizes, PURCHASE/RENEWAL/REACTIVATION) has no
+    // Funded scope, so no version can include it explicitly: none applies, nothing is refused (DEV-2).
+    if (input.couponCode === undefined && period !== null && !funded) {
       discount = await this.deps.discounts.resolveForIssuance(tx, {
         affiliateCodeId: period.affiliateCodeId,
         plan: target.plan,
@@ -377,9 +449,9 @@ export class RollingBillingService implements BillingPort {
     if (input.couponCode === undefined) this.assertFresh(input.expectedNetAmount, discount.net);
 
     // 9. PURCHASE only: the checkout through the same transaction (the existing coupon pattern).
-    const subscriptionId = renewal ? input.subscriptionId! : randomUUID();
+    const subscriptionId = renewal ? input.subscriptionId! : (shellSubscriptionId ?? randomUUID());
     let checkoutId: string | null = null;
-    if (!renewal) {
+    if (!renewal && !funded) {
       const created = await this.orders.execute(
         {
           userId: input.userId as UserId,
@@ -404,7 +476,26 @@ export class RollingBillingService implements BillingPort {
     }
 
     // 10. Subscription (purchase) and the immutable obligation with every rolling column.
-    if (!renewal)
+    if (funded && shellSubscriptionId === null)
+      await tx.query(
+        `INSERT INTO weekly_subscriptions
+           (id, user_id, initial_checkout_id, evaluation_challenge_id, funded_account_id, account_size,
+            weekly_fee, unlock_fee, renewal_anchor, billing_state, created_at, updated_at, scope, plan,
+            price_version_id)
+         VALUES ($1, $2, NULL, NULL, $3, $4::numeric, $5::numeric, NULL, NULL, 'PENDING',
+                 $6::timestamptz, $6::timestamptz, 'FUNDED', $7, $8)`,
+        [
+          subscriptionId,
+          input.userId,
+          input.fundedAccountId,
+          price.accountSize,
+          unit,
+          now.text,
+          target.plan,
+          price.id,
+        ],
+      );
+    if (!renewal && !funded)
       await tx.query(
         `INSERT INTO weekly_subscriptions
            (id, user_id, initial_checkout_id, account_size, weekly_fee, unlock_fee, renewal_anchor, billing_state,
@@ -438,7 +529,7 @@ export class RollingBillingService implements BillingPort {
       [
         obligationId,
         subscriptionId,
-        renewal ? "SUBSCRIPTION_RENEWAL" : "SUBSCRIPTION_PURCHASE",
+        funded ? "FUNDED_ACTIVATION" : renewal ? "SUBSCRIPTION_RENEWAL" : "SUBSCRIPTION_PURCHASE",
         amount,
         affiliateDiscounted ? gross : null,
         affiliateDiscounted ? discount.discount : "0.00000000",
@@ -527,6 +618,31 @@ export class RollingBillingService implements BillingPort {
       throw new StalePreviewSignal(moneyToString(moneyFromString(net)));
   }
 
+  /**
+   * T11 sale target (D5, D17): the shell must be unpaid, lifecycle-mapped, KYC-approved and within
+   * capacity (checked under the user lock; confirmation re-checks). An existing subscription of the
+   * shell is reused only while it has never been paid. The plan is the origin challenge type and
+   * the size the original Funded size; both must be one of the approved ten (else not saleable).
+   */
+  private async fundedTarget(
+    tx: DatabaseTransaction,
+    input: IssueInput,
+    authority: Awaited<ReturnType<typeof lockRollingBillingAuthority>> | null,
+  ): Promise<IssueTarget> {
+    const checked = await checkFundedActivationEligibility(tx, input.fundedAccountId!);
+    if (!checked.ok) throw new RollingBillingError(checked.reason);
+    if (authority !== null && authority.subscription.paid_through !== null)
+      throw new RollingBillingError("FUNDED_ACTIVATION_NOT_PENDING");
+    const size = moneyToString(moneyFromString(checked.size));
+    if (!SIZES.has(size)) throw new RollingBillingError("WEEKLY_PRODUCT_NOT_SALEABLE");
+    try {
+      approvedUnitPrice(checked.plan, size);
+    } catch {
+      throw new RollingBillingError("WEEKLY_PRODUCT_NOT_SALEABLE");
+    }
+    return { plan: checked.plan, size };
+  }
+
   private async purchaseProduct(
     tx: DatabaseTransaction,
     productId: string,
@@ -543,13 +659,12 @@ export class RollingBillingService implements BillingPort {
       )
     ).rows[0];
     if (row === undefined) throw new RollingBillingError("WEEKLY_PRODUCT_NOT_SALEABLE");
-    // A Two-Step weekly product does not exist before Phase 6; refuse instead of guessing.
-    if (row.challenge_type === "TWO_STEP") throw new RollingBillingError("TWO_STEP_NOT_SALEABLE");
-    if (row.challenge_type !== "ONE_STEP")
+    // OI-14: saleability is catalog status (the query above); Two-Step stays INACTIVE until Phase 9.
+    if (row.challenge_type !== "ONE_STEP" && row.challenge_type !== "TWO_STEP")
       throw new RollingBillingError("WEEKLY_PRODUCT_NOT_SALEABLE");
     const size = moneyToString(moneyFromString(row.account_size));
     if (!SIZES.has(size)) throw new RollingBillingError("WEEKLY_PRODUCT_NOT_SALEABLE");
-    return { plan: "ONE_STEP", size };
+    return { plan: row.challenge_type, size };
   }
 
   /** The catalog product of a subscription's first checkout; a Funded row has none (coupons fail closed). */
@@ -638,7 +753,7 @@ export class RollingBillingService implements BillingPort {
     idempotencyKey: string;
   }): Promise<ReservedBillingPayment> {
     const result = await this.transaction(
-      async (tx): Promise<ReservedBillingPayment | "ACCOUNT_TERMINAL"> => {
+      async (tx): Promise<ReservedBillingPayment | "ACCOUNT_TERMINAL" | "ACCOUNT_COMPLETED"> => {
         const discovered = (
           await tx.query<
             { subscription_id: string; purchased_weeks: number | null } & QueryResultRow
@@ -698,11 +813,8 @@ export class RollingBillingService implements BillingPort {
           const outcome = await enforceLifecycleDeadlines(tx, authority.lifecycle, {
             coverage: authority.coverage,
           });
-          if (
-            outcome.kind === "TERMINAL_COMMITTED" ||
-            outcome.kind === "ALREADY_TERMINAL" ||
-            outcome.kind === "COMPLETED"
-          )
+          if (outcome.kind === "COMPLETED") return "ACCOUNT_COMPLETED";
+          if (outcome.kind === "TERMINAL_COMMITTED" || outcome.kind === "ALREADY_TERMINAL")
             return "ACCOUNT_TERMINAL";
         }
         const id = randomUUID();
@@ -728,6 +840,7 @@ export class RollingBillingService implements BillingPort {
       },
     );
     if (result === "ACCOUNT_TERMINAL") throw new RollingBillingError("ACCOUNT_TERMINAL");
+    if (result === "ACCOUNT_COMPLETED") throw new RollingBillingError("ACCOUNT_COMPLETED");
     return result;
   }
 

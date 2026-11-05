@@ -187,6 +187,60 @@ describe("classifyCommissionCategory (FD-1 and FD-2 defaults, isolated)", () => 
     }
   });
 
+  it("G4 (Phase 6): a Funded PURCHASE takes the ACTIVE policy category and refuses while it is unset", () => {
+    const funded = (
+      firstFundedActivationCategory: "FIRST_PURCHASE" | "ORDINARY_RENEWAL" | "REACTIVATION" | null,
+      weeks = 1,
+    ) =>
+      classifyCommissionCategory({
+        kind: "PURCHASE",
+        scope: "FUNDED",
+        coverageExpired: false,
+        weeks,
+        firstFundedActivationCategory,
+      });
+    for (const unset of [null, undefined]) {
+      expect(() =>
+        classifyCommissionCategory({
+          kind: "PURCHASE",
+          scope: "FUNDED",
+          coverageExpired: false,
+          weeks: 1,
+          ...(unset === null ? { firstFundedActivationCategory: null } : {}),
+        }),
+      ).toThrowError(expect.objectContaining({ code: "CATEGORY_POLICY_REQUIRED" }));
+    }
+    expect(funded("FIRST_PURCHASE")).toBe("FIRST_PURCHASE");
+    // FIRST_PURCHASE with weeks above 1 follows the G2 multiweek rule.
+    expect(funded("FIRST_PURCHASE", 2)).toBe("FIRST_PURCHASE_MULTIWEEK");
+    expect(funded("ORDINARY_RENEWAL", 3)).toBe("ORDINARY_RENEWAL");
+    expect(funded("REACTIVATION", 2)).toBe("REACTIVATION");
+    expect(() => funded("FIRST_PURCHASE_MULTIWEEK" as never)).toThrowError(
+      expect.objectContaining({ code: "AFFILIATE_POLICY_INPUT_INVALID" }),
+    );
+  });
+
+  it("G4 never affects an Evaluation PURCHASE or any renewal", () => {
+    expect(
+      classifyCommissionCategory({
+        kind: "PURCHASE",
+        scope: "EVALUATION",
+        coverageExpired: false,
+        weeks: 1,
+        firstFundedActivationCategory: "REACTIVATION",
+      }),
+    ).toBe("FIRST_PURCHASE");
+    expect(
+      classifyCommissionCategory({
+        kind: "RENEWAL",
+        scope: "FUNDED",
+        coverageExpired: true,
+        weeks: 1,
+        firstFundedActivationCategory: "FIRST_PURCHASE",
+      }),
+    ).toBe("REACTIVATION");
+  });
+
   it.each([0, -1, 1.5, Number.NaN])("refuses weeks %s", (weeks) => {
     expect(() =>
       classifyCommissionCategory({

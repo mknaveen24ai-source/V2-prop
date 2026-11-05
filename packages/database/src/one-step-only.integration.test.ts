@@ -32,14 +32,14 @@ async function create(folder: string): Promise<IsolatedTestDatabase> {
   return database;
 }
 
-/** The chain as it stood before 0058 (journal entries 0000-0057). */
-async function createCheckpointFolder(): Promise<string> {
+/** A reviewed historical prefix: before 0058 by default; through 0063 before Two-Step restoration. */
+async function createCheckpointFolder(lastIndex = 57): Promise<string> {
   const folder = await mkdtemp(join(tmpdir(), "one-step-only-pre58-"));
   await mkdir(join(folder, "meta"));
   const journal = JSON.parse(
     await readFile(join(migrationsFolder, "meta/_journal.json"), "utf8"),
   ) as { entries: { idx: number; tag: string }[] };
-  const entries = journal.entries.filter(({ idx }) => idx < 58);
+  const entries = journal.entries.filter(({ idx }) => idx <= lastIndex);
   await writeFile(join(folder, "meta/_journal.json"), JSON.stringify({ ...journal, entries }));
   await Promise.all(
     entries.map(({ tag }) =>
@@ -50,8 +50,10 @@ async function createCheckpointFolder(): Promise<string> {
 }
 
 let checkpointFolder: string;
+let oneStepFolder: string;
 beforeAll(async () => {
   checkpointFolder = await createCheckpointFolder();
+  oneStepFolder = await createCheckpointFolder(63);
 }, 30_000);
 afterAll(async () => {
   for (const database of databases) {
@@ -59,6 +61,7 @@ afterAll(async () => {
     await database.destroy();
   }
   await rm(checkpointFolder, { recursive: true, force: true });
+  await rm(oneStepFolder, { recursive: true, force: true });
 });
 
 /** A retired non-One-Step model with its rule version, phase rule and product, as an older
@@ -118,7 +121,7 @@ async function catalogCounts(database: IsolatedTestDatabase) {
 
 describe("migration 0058 makes the database One-Step only", () => {
   it("allows only ONE_STEP in every challenge_type constraint and keeps no retired counters", async () => {
-    const database = await create(migrationsFolder);
+    const database = await create(oneStepFolder);
     expect(
       (
         await database.client.query(
@@ -189,7 +192,7 @@ describe("migration 0058 makes the database One-Step only", () => {
         [],
       )
     ).rows;
-    await applyMigrations({ database: database.client.db, migrationsFolder });
+    await applyMigrations({ database: database.client.db, migrationsFolder: oneStepFolder });
     expect(await catalogCounts(database)).toEqual({
       models: 1,
       rules: 4,
@@ -206,7 +209,7 @@ describe("migration 0058 makes the database One-Step only", () => {
       ).rows,
     ).toEqual(kept);
     // Replaying the runner is a no-op.
-    await applyMigrations({ database: database.client.db, migrationsFolder });
+    await applyMigrations({ database: database.client.db, migrationsFolder: oneStepFolder });
     expect(
       (
         await database.client.query(
@@ -238,7 +241,7 @@ describe("migration 0058 makes the database One-Step only", () => {
     );
     const before = await catalogCounts(database);
     await expect(
-      applyMigrations({ database: database.client.db, migrationsFolder }),
+      applyMigrations({ database: database.client.db, migrationsFolder: oneStepFolder }),
     ).rejects.toMatchObject({
       cause: { message: expect.stringContaining("ONE_STEP_ONLY_COUPON_TYPES_PRESENT") as string },
     });
@@ -267,7 +270,7 @@ describe("migration 0058 makes the database One-Step only", () => {
     );
     const before = await catalogCounts(database);
     await expect(
-      applyMigrations({ database: database.client.db, migrationsFolder }),
+      applyMigrations({ database: database.client.db, migrationsFolder: oneStepFolder }),
     ).rejects.toMatchObject({ cause: { code: "23503" } });
     expect(await catalogCounts(database)).toEqual(before);
     expect(

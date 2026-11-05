@@ -27,6 +27,10 @@ import {
   DrizzleActiveChallengeRuleResolver,
   DrizzleCommercePersistence,
 } from "../commerce/infrastructure/index.js";
+import {
+  FundedActivationEligibility,
+  activateFundedForPaidSubscription,
+} from "../funded/infrastructure/index.js";
 import { ComplianceCoreModule } from "../compliance/compliance-core.module.js";
 import { PoliciesModule } from "../policies/policies.module.js";
 import { CouponService } from "../coupons/coupon-service.js";
@@ -90,6 +94,9 @@ function challengeCreation(clients: RuntimeClients) {
           clock: new SystemClock(),
           orders,
           fulfillment,
+          // Phase 6 (T11): D17 KYC/capacity at confirmation and the paid Funded activation.
+          eligibility: new FundedActivationEligibility(),
+          fundedActivation: { activate: activateFundedForPaidSubscription },
         }),
     },
     {

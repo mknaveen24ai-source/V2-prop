@@ -15,6 +15,7 @@ import type {
   ClaimChallengeTerminalBreachResult,
   LiveRiskRuntimePort,
   FundedStaticBreachPort,
+  EquityTargetWitnessPort,
   AccountRiskHoldPort,
   PendingLateClaim,
   RiskBreachCandidate,
@@ -1279,5 +1280,122 @@ describe("LiveRiskService breach latency (FI-03)", () => {
     const result = await test.service.onAcceptedTick(quote("EURUSD", "1.04", "1.041"), {});
     expect(result.updates[0]?.breach).toBeDefined();
     expect(test.hotState.requireAccount("account-1").status).toBe("BREACH_PROCESSING");
+  });
+});
+
+describe("LiveRiskService EOD-equity floors and equity witness (spec D1 to D3, EF-WIT)", () => {
+  function equityAccount(highestBalance: string): HydratedTradingAccount {
+    const base = account("account-eq");
+    return {
+      ...base,
+      ruleSnapshot: {
+        dailyLossPercent: "2",
+        overallLossPercent: "4",
+        dailyReferenceMode: "EOD_EQUITY",
+      },
+      dailyRiskState: { ...base.dailyRiskState!, dailyReference: "90000", dailyFloor: "88000" },
+      drawdownState: { ...base.drawdownState!, highestBalance, rulePercent: "4" },
+    };
+  }
+
+  it("never lets a stale hot H make the maximum floor more permissive than the closed balance", async () => {
+    // Hot H 100000 is below the hot closed balance 100100: H_eff 100100 gives floor 96100.
+    const test = harness([equityAccount("100000")]);
+    await test.service.onAcceptedTick(quote("EURUSD", "1.06", "1.0601"), {});
+    expect(test.breachClaim.inputs).toHaveLength(1);
+    expect(test.breachClaim.inputs[0]?.evidence).toMatchObject({
+      observedEquity: "96100",
+      drawdown: { highestBalance: "100100", trailingFloor: "96100" },
+      daily: { dailyReference: "90000", dailyFloor: "88000" },
+    });
+  });
+
+  it("measures the EQUITY maximum floor from the original principal, not a percent of H", async () => {
+    const test = harness([equityAccount("110000")]);
+    // Floor 110000 - 4000 = 106000 is above this equity, so the account breaches immediately.
+    await test.service.onAcceptedTick(quote("EURUSD", "1.1", "1.1001"), {});
+    expect(test.breachClaim.inputs[0]?.evidence).toMatchObject({
+      drawdown: { highestBalance: "110000", trailingFloor: "106000" },
+    });
+  });
+
+  function witnessHarness(mode: string, validForMs = 60_000) {
+    const observed: Parameters<EquityTargetWitnessPort["observe"]>[0][] = [];
+    let now = new Date(NOW);
+    const base = equityAccount("100100");
+    const target = {
+      ...base,
+      ruleSnapshot: { ...(base.ruleSnapshot as object), dailyReferenceMode: mode },
+    };
+    const test = harness([target], 4, undefined, undefined, {
+      clock: { now: () => new Date(now) },
+      quoteExpiresAt: (value) => new Date(Date.parse(value.receivedTimestamp!) + validForMs),
+      equityWitness: {
+        observe: (input) => {
+          observed.push(input);
+          return Promise.resolve("EMITTED");
+        },
+      },
+    });
+    return { test, observed, advance: (ms: number) => (now = new Date(now.getTime() + ms)) };
+  }
+
+  it("EF-WIT-1: a mapped-style EOD-equity account at or above S is witnessed with quote evidence", async () => {
+    const { test, observed } = witnessHarness("EOD_EQUITY");
+    const valued = test.hotState.requireAccount("account-eq");
+    await test.service.onAcceptedTick(quote("EURUSD", "1.11", "1.12"), {});
+    expect(observed).toHaveLength(1);
+    expect(observed[0]).toMatchObject({
+      accountId: "account-eq",
+      accountVersion: valued.version.toString(),
+      positionVersions: valued.positions.map((position) => ({
+        id: position.id,
+        version: position.version.toString(),
+      })),
+      equity: "101100",
+      balance: "100100",
+      validUntil: new Date(NOW.getTime() + 60_000),
+    });
+    expect(observed[0]?.quotes[0]).toMatchObject({
+      symbol: "EURUSD",
+      providerId: "authoritative-feed",
+    });
+  });
+
+  it("EF-WIT-2: re-emits at most every 5 seconds", async () => {
+    const { test, observed, advance } = witnessHarness("EOD_EQUITY");
+    await test.service.onAcceptedTick(quote("EURUSD", "1.11", "1.12"), {});
+    advance(4_999);
+    await test.service.onAcceptedTick(
+      { ...quote("EURUSD", "1.11", "1.12"), normalizedSequence: 2n },
+      {},
+    );
+    expect(observed).toHaveLength(1);
+    advance(1);
+    await test.service.onAcceptedTick(
+      { ...quote("EURUSD", "1.11", "1.12"), normalizedSequence: 3n },
+      {},
+    );
+    expect(observed).toHaveLength(2);
+  });
+
+  it("EF-WIT-3: closed-balance accounts, equity below S, and failures never affect the tick", async () => {
+    const legacy = witnessHarness("EOD_CLOSED_BALANCE");
+    await legacy.test.service.onAcceptedTick(quote("EURUSD", "1.11", "1.12"), {});
+    expect(legacy.observed).toHaveLength(0);
+    const below = witnessHarness("EOD_EQUITY");
+    // Equity 99100 is below S = 100000 (and above both floors).
+    await below.test.service.onAcceptedTick(quote("EURUSD", "1.09", "1.0901"), {});
+    expect(below.observed).toHaveLength(0);
+    const equityWitness = {
+      observe: () => Promise.reject(new Error("db down")),
+    };
+    const test = harness([equityAccount("100100")], 4, undefined, undefined, {
+      quoteExpiresAt: (value) => new Date(Date.parse(value.receivedTimestamp!) + 60_000),
+      equityWitness,
+    });
+    const result = await test.service.onAcceptedTick(quote("EURUSD", "1.11", "1.12"), {});
+    expect(result.evaluatedAccounts).toBe(1);
+    expect(test.diagnostics.some((event) => event["event"] === "EQUITY_WITNESS_FAILED")).toBe(true);
   });
 });

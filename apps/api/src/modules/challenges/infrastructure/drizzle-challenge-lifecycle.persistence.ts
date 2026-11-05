@@ -11,7 +11,12 @@ import {
   allocateDisplayNumber,
   assertAccountRiskSettled,
   assertNoPendingAccountRiskHold,
+  completeAccountLifecycle,
+  enforceLifecycleDeadlines,
+  lockLifecycleAuthority,
+  readSubscriptionCoverage,
   withTransaction,
+  type LockedAccountLifecycle,
   type DatabaseClient,
   type DatabaseTransaction,
 } from "@propfirm/database";
@@ -48,8 +53,10 @@ import type {
   SubmitReviewPersistenceInput,
   TransactionBoundChallengeCreationPersistencePort,
 } from "../application/index.js";
+import { requestMappedCompletionReview } from "./evaluation-qualification-persistence.js";
+import { advanceEvaluationPhase } from "./evaluation-phase-advance.js";
 
-interface LifecycleRow extends Record<string, unknown> {
+export interface LifecycleRow extends Record<string, unknown> {
   readonly challenge_id: string;
   readonly phase_id: string;
   readonly attempt_id: string;
@@ -190,16 +197,16 @@ export function databaseTransactionForChallengeActivation(
   return transaction;
 }
 
-function toBigInt(value: string | bigint): bigint {
+export function toBigInt(value: string | bigint): bigint {
   return typeof value === "bigint" ? value : BigInt(value);
 }
 
 /** `YYYY-MM-DD` of an instant in UTC (D-02: all risk days are UTC days). */
-function utcDayOf(instant: Date): string {
+export function utcDayOf(instant: Date): string {
   return instant.toISOString().slice(0, 10);
 }
 
-function lifecycleResult(row: LifecycleRow): ChallengeLifecycleResult {
+export function lifecycleResult(row: LifecycleRow): ChallengeLifecycleResult {
   return {
     challengeId: row.challenge_id as ChallengeId,
     phaseId: row.phase_id as ChallengePhaseId,
@@ -222,7 +229,7 @@ function lifecycleResult(row: LifecycleRow): ChallengeLifecycleResult {
   };
 }
 
-function versions(row: LifecycleRow) {
+export function versions(row: LifecycleRow) {
   return {
     challenge: toBigInt(row.challenge_version),
     attempt: toBigInt(row.attempt_version),
@@ -257,7 +264,7 @@ SELECT c.id AS challenge_id,
   JOIN challenges c ON c.id = p.challenge_id
   JOIN trading_accounts t ON t.id = a.trading_account_id`;
 
-async function loadLifecycle(
+export async function loadLifecycle(
   transaction: DatabaseTransaction,
   attemptId: string,
   lock: boolean,
@@ -323,7 +330,7 @@ async function loadCurrentLifecycleForChallenge(
   return row;
 }
 
-async function appendOutbox(
+export async function appendOutbox(
   transaction: DatabaseTransaction,
   eventType: string,
   challengeId: string,
@@ -339,7 +346,7 @@ async function appendOutbox(
   );
 }
 
-async function insertPendingAttemptState(
+export async function insertPendingAttemptState(
   transaction: DatabaseTransaction,
   input: {
     readonly userId: string;
@@ -423,7 +430,7 @@ async function insertPendingAttemptState(
   );
 }
 
-async function activatePendingAttempt(
+export async function activatePendingAttempt(
   transaction: DatabaseTransaction,
   input: {
     readonly phaseId: string;
@@ -461,7 +468,7 @@ async function activatePendingAttempt(
   }
 }
 
-function jsonDate(date: Date): string {
+export function jsonDate(date: Date): string {
   return date.toISOString();
 }
 
@@ -469,7 +476,7 @@ function isUniqueViolation(error: unknown): error is { code: "23505" } {
   return typeof error === "object" && error !== null && "code" in error && error.code === "23505";
 }
 
-async function transitionToPendingAdminReview(
+export async function transitionToPendingAdminReview(
   transaction: DatabaseTransaction,
   row: LifecycleRow,
   eligibilitySnapshot: JsonObject,
@@ -528,6 +535,48 @@ async function transitionToPendingAdminReview(
     requestedAt,
   );
   return lifecycleResult(await loadLifecycle(transaction, row.attempt_id, false));
+}
+
+/** Mapped (rolling) accounts only: the lifecycle authority, taken before challenge rows. */
+async function lockMappedLifecycle(
+  transaction: DatabaseTransaction,
+  attemptId: string,
+): Promise<LockedAccountLifecycle | null> {
+  const discovered = await transaction.query<
+    { trading_account_id: string } & Record<string, unknown>
+  >(
+    `SELECT a.trading_account_id FROM challenge_phase_attempts a
+       JOIN account_lifecycle_accounts m ON m.trading_account_id = a.trading_account_id
+      WHERE a.id = $1`,
+    [attemptId],
+  );
+  const accountId = discovered.rows[0]?.trading_account_id;
+  if (accountId === undefined) return null;
+  const authority = await lockLifecycleAuthority(
+    transaction,
+    { by: "account", tradingAccountId: accountId },
+    { subscription: true },
+  );
+  if (authority === null)
+    throw challengeError("STATE_CONFLICT", "Account lifecycle authority is unavailable");
+  return authority.lifecycle;
+}
+
+async function assertQualificationReconciled(
+  transaction: DatabaseTransaction,
+  attemptId: string,
+): Promise<void> {
+  const latest = await transaction.query<{ status: string } & Record<string, unknown>>(
+    `SELECT r.status FROM evaluation_qualifications q
+       JOIN evaluation_qualification_reconciliations r ON r.qualification_id = q.id
+      WHERE q.challenge_phase_attempt_id = $1 ORDER BY r.sequence DESC LIMIT 1`,
+    [attemptId],
+  );
+  if (latest.rows[0]?.status !== "RECONCILED")
+    throw challengeError(
+      "STATE_CONFLICT",
+      "A rolling evaluation is approved only after its qualification is reconciled",
+    );
 }
 
 export class DrizzleChallengeLifecyclePersistence
@@ -734,6 +783,10 @@ export class DrizzleChallengeLifecyclePersistence
     input: RequestCompletionReviewPersistenceInput,
   ): Promise<CompletionReviewRequestResult> {
     return withTransaction(this.database.pool, async (transaction) => {
+      // Lifecycle-mapped accounts run the T08/T09 state machine (design 5.2); every other account
+      // continues into the legacy body below, unchanged.
+      const mapped = await requestMappedCompletionReview(transaction, input);
+      if (mapped !== null) return mapped;
       const row = await loadLifecycle(transaction, input.attemptId, true);
       await assertAccountRiskSettled(transaction, row.trading_account_id);
       const existing = await transaction.query<ReviewRequestRow>(
@@ -998,164 +1051,195 @@ export class DrizzleChallengeLifecyclePersistence
     });
   }
 
-  submitReview(input: SubmitReviewPersistenceInput): Promise<ChallengeReviewResult> {
-    return withTransaction(this.database.pool, async (transaction) => {
-      const claimed = await transaction.query(
-        `INSERT INTO idempotency_records
+  async submitReview(input: SubmitReviewPersistenceInput): Promise<ChallengeReviewResult> {
+    const outcome = await withTransaction<ChallengeReviewResult | { terminalRefusal: true }>(
+      this.database.pool,
+      async (transaction) => {
+        const claimed = await transaction.query(
+          `INSERT INTO idempotency_records
            (scope, idempotency_key, actor_type, actor_id, request_fingerprint, status,
             created_at, updated_at)
          VALUES ('CHALLENGE_ADMIN_REVIEW', $1, 'ADMIN', $2, $3, 'IN_PROGRESS', $4, $4)
          ON CONFLICT (scope, idempotency_key) DO NOTHING`,
-        [input.idempotencyKey, input.adminId, input.requestFingerprint, input.reviewedAt],
-      );
-      if (claimed.rowCount === 0) {
-        const existing = await transaction.query<IdempotencyRow>(
-          `SELECT request_fingerprint, status, result_reference_id, response_snapshot
+          [input.idempotencyKey, input.adminId, input.requestFingerprint, input.reviewedAt],
+        );
+        if (claimed.rowCount === 0) {
+          const existing = await transaction.query<IdempotencyRow>(
+            `SELECT request_fingerprint, status, result_reference_id, response_snapshot
              FROM idempotency_records
             WHERE scope = 'CHALLENGE_ADMIN_REVIEW' AND idempotency_key = $1
             FOR UPDATE`,
-          [input.idempotencyKey],
-        );
-        const record = existing.rows[0];
-        if (record === undefined || record.request_fingerprint !== input.requestFingerprint) {
-          throw challengeError("IDEMPOTENCY_CONFLICT", "Idempotency key payload differs");
-        }
-        if (record.status !== "COMPLETED" || record.result_reference_id === null) {
-          throw challengeError("STATE_CONFLICT", "Review idempotency operation is incomplete");
-        }
-        const review = await transaction.query<ReviewReplayRow>(
-          `SELECT decision, challenge_phase_attempt_id
+            [input.idempotencyKey],
+          );
+          const record = existing.rows[0];
+          if (record === undefined || record.request_fingerprint !== input.requestFingerprint) {
+            throw challengeError("IDEMPOTENCY_CONFLICT", "Idempotency key payload differs");
+          }
+          if (record.status !== "COMPLETED" || record.result_reference_id === null) {
+            throw challengeError("STATE_CONFLICT", "Review idempotency operation is incomplete");
+          }
+          if (record.response_snapshot?.["terminalRefusal"] === true)
+            return { terminalRefusal: true };
+          const review = await transaction.query<ReviewReplayRow>(
+            `SELECT decision, challenge_phase_attempt_id
              FROM challenge_reviews
             WHERE id = $1`,
-          [record.result_reference_id],
-        );
-        const replay = review.rows[0];
-        if (replay === undefined) {
-          throw challengeError("STATE_CONFLICT", "Review idempotency result is missing");
-        }
-        const responseAttemptId = record.response_snapshot?.["attemptId"];
-        await recordAdminAuditEvent(transaction, {
-          after: {
-            decision: replay.decision,
-            reviewId: record.result_reference_id,
-            idempotentReplay: true,
-          },
-        });
-        return {
-          reviewId: record.result_reference_id as ChallengeReviewId,
-          lifecycle: lifecycleResult(
-            await loadLifecycle(
-              transaction,
-              typeof responseAttemptId === "string"
-                ? responseAttemptId
-                : replay.challenge_phase_attempt_id,
-              false,
+            [record.result_reference_id],
+          );
+          const replay = review.rows[0];
+          if (replay === undefined) {
+            throw challengeError("STATE_CONFLICT", "Review idempotency result is missing");
+          }
+          const responseAttemptId = record.response_snapshot?.["attemptId"];
+          await recordAdminAuditEvent(transaction, {
+            after: {
+              decision: replay.decision,
+              reviewId: record.result_reference_id,
+              idempotentReplay: true,
+            },
+          });
+          return {
+            reviewId: record.result_reference_id as ChallengeReviewId,
+            lifecycle: lifecycleResult(
+              await loadLifecycle(
+                transaction,
+                typeof responseAttemptId === "string"
+                  ? responseAttemptId
+                  : replay.challenge_phase_attempt_id,
+                false,
+              ),
             ),
-          ),
-          decision: replay.decision,
-          replayed: true,
-        };
-      }
+            decision: replay.decision,
+            replayed: true,
+          };
+        }
 
-      const row = await loadLifecycle(transaction, input.attemptId, true);
-      assertReviewable(row.attempt_status as AttemptStatus);
-      // Approval passes the phase; HOLD and REJECT remain available while risk is unresolved.
-      if (input.decision === "APPROVE")
-        await assertAccountRiskSettled(transaction, row.trading_account_id);
-      const evidence = await transaction.query<ReviewRequestRow>(
-        `SELECT eligibility_snapshot
+        // Mapped accounts take the lifecycle authority first (canonical order, design 8).
+        const lifecycle = await lockMappedLifecycle(transaction, input.attemptId);
+        if (lifecycle !== null && input.decision === "APPROVE") {
+          const deadline = await enforceLifecycleDeadlines(transaction, lifecycle, {
+            coverage: await readSubscriptionCoverage(transaction, lifecycle, { lock: true }),
+          });
+          if (deadline.kind === "TERMINAL_COMMITTED" || deadline.kind === "ALREADY_TERMINAL") {
+            // Persist a replayable refusal; throwing in this transaction would undo terminality.
+            await transaction.query(
+              `UPDATE idempotency_records SET status='COMPLETED',
+                result_reference_type='AccountLifecycle', result_reference_id=$2,
+                response_snapshot=$3::jsonb, updated_at=$4
+              WHERE scope='CHALLENGE_ADMIN_REVIEW' AND idempotency_key=$1`,
+              [
+                input.idempotencyKey,
+                lifecycle.id,
+                JSON.stringify({ terminalRefusal: true }),
+                input.reviewedAt,
+              ],
+            );
+            return { terminalRefusal: true };
+          }
+        }
+        const row = await loadLifecycle(transaction, input.attemptId, true);
+        assertReviewable(row.attempt_status as AttemptStatus);
+        // Approval passes the phase; HOLD and REJECT remain available while risk is unresolved.
+        if (input.decision === "APPROVE")
+          await assertAccountRiskSettled(transaction, row.trading_account_id);
+        const evidence = await transaction.query<ReviewRequestRow>(
+          `SELECT eligibility_snapshot
            FROM challenge_review_requests
           WHERE challenge_phase_attempt_id = $1`,
-        [input.attemptId],
-      );
-      const request = evidence.rows[0];
-      if (request === undefined) {
-        throw challengeError(
-          "CHALLENGE_ATTEMPT_NOT_REVIEWABLE",
-          "Review request evidence is missing",
+          [input.attemptId],
         );
-      }
-      await transaction.query(
-        `INSERT INTO challenge_reviews
+        const request = evidence.rows[0];
+        if (request === undefined) {
+          throw challengeError(
+            "CHALLENGE_ATTEMPT_NOT_REVIEWABLE",
+            "Review request evidence is missing",
+          );
+        }
+        await transaction.query(
+          `INSERT INTO challenge_reviews
            (id, challenge_phase_attempt_id, admin_id, decision, reason, notes,
             eligibility_snapshot, created_at)
          VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb, $8)`,
-        [
-          input.reviewId,
-          input.attemptId,
-          input.adminId,
-          input.decision,
-          input.reason,
-          input.notes ?? null,
-          JSON.stringify(request.eligibility_snapshot),
-          input.reviewedAt,
-        ],
-      );
+          [
+            input.reviewId,
+            input.attemptId,
+            input.adminId,
+            input.decision,
+            input.reason,
+            input.notes ?? null,
+            JSON.stringify(request.eligibility_snapshot),
+            input.reviewedAt,
+          ],
+        );
 
-      if (input.decision === "HOLD") {
-        await this.applyReviewState(transaction, row, "HELD", input.reviewedAt, null);
-        await appendOutbox(
-          transaction,
-          "ChallengePhaseHeld",
-          row.challenge_id,
-          this.reviewEventPayload(row, input, false, "HELD"),
-          input.reviewedAt,
-        );
-      } else if (input.decision === "REJECT") {
-        await this.applyReviewState(
-          transaction,
-          row,
-          "FAILED",
-          input.reviewedAt,
-          ADMIN_REJECTION_REASON,
-        );
-        await appendOutbox(
-          transaction,
-          "ChallengePhaseRejected",
-          row.challenge_id,
-          this.reviewEventPayload(row, input, false, "FAILED"),
-          input.reviewedAt,
-        );
-      } else {
-        await this.applyApproval(transaction, row, input);
-      }
+        if (input.decision === "HOLD") {
+          await this.applyReviewState(transaction, row, "HELD", input.reviewedAt, null);
+          await appendOutbox(
+            transaction,
+            "ChallengePhaseHeld",
+            row.challenge_id,
+            this.reviewEventPayload(row, input, false, "HELD"),
+            input.reviewedAt,
+          );
+        } else if (input.decision === "REJECT") {
+          await this.applyReviewState(
+            transaction,
+            row,
+            "FAILED",
+            input.reviewedAt,
+            ADMIN_REJECTION_REASON,
+          );
+          await appendOutbox(
+            transaction,
+            "ChallengePhaseRejected",
+            row.challenge_id,
+            this.reviewEventPayload(row, input, false, "FAILED"),
+            input.reviewedAt,
+          );
+        } else {
+          await this.applyApproval(transaction, row, input, lifecycle);
+        }
 
-      const result = lifecycleResult(await loadLifecycle(transaction, row.attempt_id, false));
-      await transaction.query(
-        `UPDATE idempotency_records
+        const result = lifecycleResult(await loadLifecycle(transaction, row.attempt_id, false));
+        await transaction.query(
+          `UPDATE idempotency_records
             SET status = 'COMPLETED', result_reference_type = 'ChallengeReview',
                 result_reference_id = $2, response_snapshot = $3::jsonb, updated_at = $4
           WHERE scope = 'CHALLENGE_ADMIN_REVIEW' AND idempotency_key = $1
             AND status = 'IN_PROGRESS'`,
-        [
-          input.idempotencyKey,
-          input.reviewId,
-          JSON.stringify({
+          [
+            input.idempotencyKey,
+            input.reviewId,
+            JSON.stringify({
+              reviewId: input.reviewId,
+              challengeId: result.challengeId,
+              attemptId: result.attemptId,
+              decision: input.decision,
+            }),
+            input.reviewedAt,
+          ],
+        );
+        await recordAdminAuditEvent(transaction, {
+          before: { attemptStatus: row.attempt_status },
+          after: {
+            decision: input.decision,
+            reason: input.reason,
             reviewId: input.reviewId,
             challengeId: result.challengeId,
-            attemptId: result.attemptId,
-            decision: input.decision,
-          }),
-          input.reviewedAt,
-        ],
-      );
-      await recordAdminAuditEvent(transaction, {
-        before: { attemptStatus: row.attempt_status },
-        after: {
-          decision: input.decision,
-          reason: input.reason,
+            resultingAttemptId: result.attemptId,
+          },
+        });
+        return {
           reviewId: input.reviewId,
-          challengeId: result.challengeId,
-          resultingAttemptId: result.attemptId,
-        },
-      });
-      return {
-        reviewId: input.reviewId,
-        lifecycle: result,
-        decision: input.decision,
-        replayed: false,
-      };
-    });
+          lifecycle: result,
+          decision: input.decision,
+          replayed: false,
+        };
+      },
+    );
+    if ("terminalRefusal" in outcome)
+      throw challengeError("STATE_CONFLICT", "A terminal evaluation cannot be approved");
+    return outcome;
   }
 
   private reviewEventPayload(
@@ -1216,6 +1300,7 @@ export class DrizzleChallengeLifecyclePersistence
     transaction: DatabaseTransaction,
     row: LifecycleRow,
     input: SubmitReviewPersistenceInput,
+    lifecycle: LockedAccountLifecycle | null,
   ): Promise<void> {
     const currentVersions = versions(row);
     const attempt = await transaction.query(
@@ -1234,6 +1319,26 @@ export class DrizzleChallengeLifecyclePersistence
       throw challengeError("RESOURCE_VERSION_CONFLICT", "Approval state changed concurrently");
     }
 
+    // A mapped (rolling) challenge approves only an attempt whose qualification is RECONCILED:
+    // the Phase 6 phase advance hands over to the next phase; the final pass completes the lifecycle.
+    if (lifecycle !== null) {
+      await assertQualificationReconciled(transaction, row.attempt_id);
+      if (row.phase_number < phaseCount(row.challenge_type)) {
+        await appendOutbox(
+          transaction,
+          "ChallengePhaseApproved",
+          row.challenge_id,
+          this.reviewEventPayload(row, input, false, "ACTIVE"),
+          input.reviewedAt,
+        );
+        await advanceEvaluationPhase(transaction, row, lifecycle, {
+          reviewedAt: input.reviewedAt,
+          adminId: input.adminId,
+          helpers: { insertPendingAttemptState, activatePendingAttempt, appendOutbox },
+        });
+        return;
+      }
+    }
     // A One-Step challenge has exactly one phase; approving any other phase fails closed.
     if (row.phase_number !== phaseCount(row.challenge_type)) {
       throw challengeError("STATE_CONFLICT", "Final phase has no next activation plan");
@@ -1256,6 +1361,7 @@ export class DrizzleChallengeLifecyclePersistence
        ON CONFLICT (source_challenge_id) WHERE trigger_type='CHALLENGE' DO NOTHING`,
       [randomUUID(), input.reviewedAt, row.challenge_id],
     );
+    if (lifecycle !== null) await completeAccountLifecycle(transaction, lifecycle);
     await appendOutbox(
       transaction,
       "ChallengePhaseApproved",
@@ -1374,6 +1480,16 @@ export class DrizzleChallengeLifecyclePersistence
 
       const row = await loadLifecycle(transaction, input.failedAttemptId, true);
       assertResetEligible(row.attempt_status as AttemptStatus);
+      // OI-9 / FQ-4: resets are not part of the rolling model until decided; legacy is unchanged.
+      const rolling = await transaction.query(
+        "SELECT 1 FROM account_lifecycle_accounts WHERE trading_account_id = $1",
+        [row.trading_account_id],
+      );
+      if (rolling.rowCount !== 0)
+        throw challengeError(
+          "STATE_CONFLICT",
+          "Evaluation resets are not available for rolling accounts",
+        );
       // A replacement account is a lifecycle benefit of the failed account.
       await assertNoPendingAccountRiskHold(transaction, row.trading_account_id);
       if (row.challenge_status !== "FAILED" || row.phase_status !== "FAILED") {

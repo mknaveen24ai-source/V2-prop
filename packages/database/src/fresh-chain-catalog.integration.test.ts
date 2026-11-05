@@ -19,18 +19,28 @@ const migrationsFolder = fileURLToPath(new URL("./migrations", import.meta.url))
 /** The catalog, display counters and table inventory a freshly initialised database starts with. */
 async function assertCurrentCatalog(db: IsolatedTestDatabase) {
   expect(
-    (await db.client.query("SELECT model_code,model_name,status FROM challenge_models", [])).rows,
+    (
+      await db.client.query(
+        "SELECT model_code,model_name,status FROM challenge_models ORDER BY model_number",
+        [],
+      )
+    ).rows,
   ).toEqual([
     {
       model_code: "PROP_VENTURAS_ONE_STEP",
       model_name: "Prop Venturas One-Step",
       status: "ACTIVE",
     },
+    {
+      model_code: "PROP_VENTURAS_TWO_STEP",
+      model_name: "Prop Venturas Two-Step",
+      status: "INACTIVE",
+    },
   ]);
   expect(
     (
       await db.client.query(
-        "SELECT account_size::text,base_price::text,billing_kind,status FROM challenge_products ORDER BY challenge_products.account_size",
+        "SELECT account_size::text,base_price::text,billing_kind,status FROM challenge_products WHERE challenge_type='ONE_STEP' ORDER BY challenge_products.account_size",
         [],
       )
     ).rows,
@@ -46,6 +56,27 @@ async function assertCurrentCatalog(db: IsolatedTestDatabase) {
       base_price: `${fee}.00000000`,
       billing_kind: "WEEKLY",
       status: "ACTIVE",
+    })),
+  );
+  expect(
+    (
+      await db.client.query(
+        "SELECT account_size::text,base_price::text,billing_kind,status FROM challenge_products WHERE challenge_type='TWO_STEP' ORDER BY challenge_products.account_size",
+        [],
+      )
+    ).rows,
+  ).toEqual(
+    [
+      ["10000.00000000", "11.99000000"],
+      ["25000.00000000", "23.99000000"],
+      ["50000.00000000", "39.99000000"],
+      ["100000.00000000", "55.99000000"],
+      ["200000.00000000", "95.99000000"],
+    ].map(([account_size, base_price]) => ({
+      account_size,
+      base_price,
+      billing_kind: "WEEKLY",
+      status: "INACTIVE",
     })),
   );
 }
@@ -67,13 +98,13 @@ describe("freshly initialised database", () => {
     }
   });
 
-  it("holds exactly one model and the five approved weekly products, with no sold or trading records", async () => {
+  it("holds the active One-Step and inert Two-Step models and their five approved products each, with no sold or trading records", async () => {
     await assertCurrentCatalog(db);
     const tables = await db.client.query<{ tablename: string }>(
       "SELECT tablename FROM pg_catalog.pg_tables WHERE schemaname='public' ORDER BY tablename",
       [],
     );
-    expect(tables.rows).toHaveLength(175);
+    expect(tables.rows).toHaveLength(177);
     for (const table of [
       "users",
       "challenges",
@@ -150,7 +181,7 @@ describe("freshly initialised database", () => {
     expect(
       (await db.client.query("SELECT count(*)::int AS n FROM drizzle.__drizzle_migrations", []))
         .rows,
-    ).toEqual([{ n: 64 }]);
+    ).toEqual([{ n: 65 }]);
   });
 });
 

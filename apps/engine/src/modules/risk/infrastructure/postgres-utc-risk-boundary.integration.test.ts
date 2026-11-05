@@ -68,7 +68,7 @@ describe("P0-RISK-002D authoritative UTC fences and recovery against PostgreSQL"
   }
   async function seed(
     purpose: "CHALLENGE" | "FUNDED" | "COMPETITION" = "CHALLENGE",
-    dailyReferenceMode?: "EOD_CLOSED_BALANCE" | "EOD_MAX_BALANCE_EQUITY",
+    dailyReferenceMode?: "EOD_CLOSED_BALANCE" | "EOD_EQUITY",
   ) {
     const user = randomUUID(),
       id = randomUUID();
@@ -385,7 +385,7 @@ describe("P0-RISK-002D authoritative UTC fences and recovery against PostgreSQL"
       { provenance: "PROVISIONING_VERIFIED" },
       {
         reference_balance: "10150.00000000",
-        daily_floor: "9947.00000000",
+        daily_floor: "9950.00000000",
         balance_version: "1",
         equity_evidence: "VERIFIED_FLAT",
       },
@@ -1378,7 +1378,7 @@ describe("P0-RISK-002D authoritative UTC fences and recovery against PostgreSQL"
       ]);
     });
 
-    const MAX = "EOD_MAX_BALANCE_EQUITY" as const;
+    const MAX = "EOD_EQUITY" as const;
     const CLOSED = "EOD_CLOSED_BALANCE" as const;
     async function dailyRow(id: string, day = "2026-10-10") {
       return (
@@ -1408,7 +1408,7 @@ describe("P0-RISK-002D authoritative UTC fences and recovery against PostgreSQL"
       await service.recoverAccount(id);
     }
 
-    it("BR-D01 flat account under the new mode: daily_reference is the closed balance and the floor is 98%", async () => {
+    it("EF-BND-1 flat EQUITY account: the reference is the verified closed equity and the floor is R - 0.02S", async () => {
       const id = await seed("CHALLENGE", MAX);
       await withTransaction(db.client.pool, (tx) => mutate(tx, id, "150"));
       await freeze(id);
@@ -1425,14 +1425,14 @@ describe("P0-RISK-002D authoritative UTC fences and recovery against PostgreSQL"
       });
       expect(await counts(id)).toEqual({ captures: 1, states: 1, outbox: 1 });
     });
-    it("BR-D01 open position at midnight with equity above balance: the reference is the equity, the high-water stays the closed balance (D-03)", async () => {
+    it("EF-BND-2 open position at midnight with equity above balance: the reference is the market equity, H stays the closed balance", async () => {
       const id = await seed("CHALLENGE", MAX);
       await exposedBoundary(id, "1.11", "1.1101");
       expect(await dailyRow(id)).toEqual({
         reference_balance: "10000.00000000",
         reference_equity: "11000.00000000",
         daily_reference: "11000.00000000",
-        daily_floor: "10780.00000000",
+        daily_floor: "10800.00000000",
         reference_source: "EOD_MAX",
         equity_evidence: "VERIFIED_MARKET",
         provenance: "UTC_FENCE_VERIFIED",
@@ -1444,14 +1444,14 @@ describe("P0-RISK-002D authoritative UTC fences and recovery against PostgreSQL"
       expect(await counts(id)).toEqual({ captures: 1, states: 1, outbox: 1 });
       expect((await authority(id))["status"]).toBe("OPEN");
     });
-    it("BR-D01 open position at midnight with equity below balance: the reference stays the closed balance", async () => {
+    it("EF-BND-3 open position at midnight with equity below balance: the reference is the lower market equity", async () => {
       const id = await seed("CHALLENGE", MAX);
       await exposedBoundary(id, "1.099", "1.0991");
       expect(await dailyRow(id)).toMatchObject({
         reference_balance: "10000.00000000",
         reference_equity: "9900.00000000",
-        daily_reference: "10000.00000000",
-        daily_floor: "9800.00000000",
+        daily_reference: "9900.00000000",
+        daily_floor: "9700.00000000",
       });
       expect((await authority(id))["status"]).toBe("OPEN");
     });
@@ -1472,19 +1472,47 @@ describe("P0-RISK-002D authoritative UTC fences and recovery against PostgreSQL"
         daily_reference: "10000.00000000",
       });
     });
-    it("BR-D01 equity exactly at the daily floor stays contained (inclusive), also under the new mode", async () => {
+    it("EF-BND-8 the boundary ratchet backstop raises H with the principal-based floor under EQUITY", async () => {
       const id = await seed("CHALLENGE", MAX);
-      await exposedBoundary(id, "1.098", "1.0981");
+      await withTransaction(db.client.pool, (tx) => mutate(tx, id, "150"));
+      await freeze(id);
+      await clock(AFTER);
+      await service.recoverAccount(id);
+      expect(await drawdown(id)).toEqual({
+        highest_balance: "10150.00000000",
+        current_floor: "9750.00000000",
+      });
+    });
+    it("EF-BND-8 a stored trailing floor that is not H - 0.04S blocks the boundary under EQUITY", async () => {
+      const id = await seed("CHALLENGE", CLOSED);
+      // The closed-balance formula for H 11000 stores 10560; EQUITY requires 11000 - 400 = 10600.
+      await db.client.query(
+        "UPDATE drawdown_states SET highest_balance=11000,current_floor=10560 WHERE trading_account_id=$1",
+        [id],
+      );
+      await db.client.query(
+        `UPDATE trading_accounts SET rule_snapshot=rule_snapshot || '{"dailyReferenceMode":"EOD_EQUITY"}'::jsonb WHERE id=$1`,
+        [id],
+      );
+      await freeze(id);
+      await clock(AFTER);
+      await service.recoverAccount(id);
+      expect((await authority(id))["blocked_reason"]).toBe("BOUNDARY_DRAWDOWN_EVIDENCE_INVALID");
+      expect(await dailyRow(id)).toBeUndefined();
+    });
+    it("EF-BND-4 equity exactly at the maximum floor H - 0.04S stays contained (inclusive); the daily floor sits below R", async () => {
+      const id = await seed("CHALLENGE", MAX);
+      await exposedBoundary(id, "1.096", "1.0961");
       expect(await dailyRow(id)).toMatchObject({
-        reference_equity: "9800.00000000",
-        daily_reference: "10000.00000000",
-        daily_floor: "9800.00000000",
+        reference_equity: "9600.00000000",
+        daily_reference: "9600.00000000",
+        daily_floor: "9400.00000000",
       });
       expect((await authority(id))["blocked_reason"]).toBe(
         "BOUNDARY_BREACH_RECONCILIATION_REQUIRED",
       );
     });
-    it("BR-D01 eight-decimal balance and equity are rounded half-up to 8 dp and replay without conflict", async () => {
+    it("EF-BND-5 eight-decimal balance and equity are rounded half-up to 8 dp and replay without conflict", async () => {
       const id = await seed("CHALLENGE", MAX);
       await withTransaction(db.client.pool, (tx) => mutate(tx, id, "0.12345679"));
       await position(id);
@@ -1497,8 +1525,8 @@ describe("P0-RISK-002D authoritative UTC fences and recovery against PostgreSQL"
         reference_balance: "10000.12345679",
         reference_equity: "11000.12345679",
         daily_reference: "11000.12345679",
-        // 11000.12345679 * 0.98 = 10780.1209876542
-        daily_floor: "10780.12098765",
+        // 11000.12345679 - 10000 * 2 / 100
+        daily_floor: "10800.12345679",
       };
       expect(await dailyRow(id)).toMatchObject(committed);
       await new PostgresUtcRiskBoundary(db.client).recoverAccount(id);
@@ -1507,7 +1535,7 @@ describe("P0-RISK-002D authoritative UTC fences and recovery against PostgreSQL"
       expect(await dailyRow(id)).toMatchObject(committed);
       expect(await counts(id)).toEqual({ captures: 1, states: 1, outbox: 1 });
     });
-    it("BR-D01 a day committed under the closed-balance basis still replays after the snapshot switches to the new mode (D-56)", async () => {
+    it("EF-BND-6 a day committed under the closed-balance basis is a permanent replay conflict if the snapshot switches to EQUITY mid-replay (adoption is between days, D16)", async () => {
       const id = await seed("CHALLENGE", CLOSED);
       await position(id);
       await freeze(id);
@@ -1516,14 +1544,12 @@ describe("P0-RISK-002D authoritative UTC fences and recovery against PostgreSQL"
       await clock(AFTER);
       await crashAfterDailyStateCommit(id);
       expect(await dailyRow(id)).toMatchObject({ daily_reference: "10000.00000000" });
-      // Migration 0059 switches the snapshot between the commit and the replay.
       await db.client.query(
-        `UPDATE trading_accounts SET rule_snapshot=rule_snapshot || '{"dailyReferenceMode":"EOD_MAX_BALANCE_EQUITY"}'::jsonb WHERE id=$1`,
+        `UPDATE trading_accounts SET rule_snapshot=rule_snapshot || '{"dailyReferenceMode":"EOD_EQUITY"}'::jsonb WHERE id=$1`,
         [id],
       );
       await new PostgresUtcRiskBoundary(db.client).recoverAccount(id);
-      expect((await authority(id))["blocked_reason"]).toBeNull();
-      expect((await authority(id))["status"]).toBe("OPEN");
+      expect((await authority(id))["blocked_reason"]).toBe("DAILY_STATE_REPLAY_CONFLICT");
       expect(await dailyRow(id)).toMatchObject({ daily_reference: "10000.00000000" });
     });
     it("BR-D01 the next boundary after the switch uses the new basis and never rewrote earlier days", async () => {
@@ -1537,7 +1563,7 @@ describe("P0-RISK-002D authoritative UTC fences and recovery against PostgreSQL"
       const before = await dailyRow(id);
       expect(before).toMatchObject({ daily_reference: "10000.00000000" });
       await db.client.query(
-        `UPDATE trading_accounts SET rule_snapshot=rule_snapshot || '{"dailyReferenceMode":"EOD_MAX_BALANCE_EQUITY"}'::jsonb WHERE id=$1`,
+        `UPDATE trading_accounts SET rule_snapshot=rule_snapshot || '{"dailyReferenceMode":"EOD_EQUITY"}'::jsonb WHERE id=$1`,
         [id],
       );
       const nextMidnight = new Date("2026-10-11T00:00:00Z");
@@ -1557,7 +1583,7 @@ describe("P0-RISK-002D authoritative UTC fences and recovery against PostgreSQL"
         reference_balance: "10000.00000000",
         reference_equity: "12000.00000000",
         daily_reference: "12000.00000000",
-        daily_floor: "11760.00000000",
+        daily_floor: "11800.00000000",
       });
     });
 
@@ -1601,35 +1627,36 @@ describe("P0-RISK-002D authoritative UTC fences and recovery against PostgreSQL"
     it.each([
       // reference, floor, expected database error
       ["10000", "9800", "BOUNDARY_DAILY_EVIDENCE_CONFLICT"], // closed balance while equity is higher
-      ["11000.00000001", "10780.00000001", "BOUNDARY_DAILY_EVIDENCE_CONFLICT"], // above the maximum
-      ["10999.99999999", "10779.99999999", "BOUNDARY_DAILY_EVIDENCE_CONFLICT"], // below the maximum
+      ["11000.00000001", "10800.00000001", "BOUNDARY_DAILY_EVIDENCE_CONFLICT"], // above the equity
+      ["10999.99999999", "10799.99999999", "BOUNDARY_DAILY_EVIDENCE_CONFLICT"], // below the equity
       ["11000", "9800", "BOUNDARY_RULE_PERCENT_INVALID"], // floor of the wrong reference
-      ["11000", "10780.00000001", "BOUNDARY_RULE_PERCENT_INVALID"], // floor off by one minor unit
+      ["11000", "10800.00000001", "BOUNDARY_RULE_PERCENT_INVALID"], // floor off by one minor unit
+      ["11000", "10780", "BOUNDARY_RULE_PERCENT_INVALID"], // the superseded percent-of-reference floor
     ] as const)(
-      "BR-D01 trigger under the new mode rejects reference %s with floor %s (%s)",
+      "EF-BND-7 trigger under EQUITY rejects reference %s with floor %s (%s)",
       async (reference, floor, error) => {
         const id = await seed("CHALLENGE", MAX);
         await expect(forgedDay(id, { reference, floor })).rejects.toThrow(error);
         expect(await dailyRow(id)).toBeUndefined();
       },
     );
-    it("BR-D01 trigger under the new mode accepts exactly round(max(balance, equity), 8) and its half-up 8 dp floor", async () => {
+    it("EF-BND-7 trigger under EQUITY accepts exactly round(equity, 8) and its half-up 8 dp floor R - 0.02S", async () => {
       const id = await seed("CHALLENGE", MAX);
-      await forgedDay(id, { reference: "11000", floor: "10780" });
+      await forgedDay(id, { reference: "11000", floor: "10800" });
       expect(await dailyRow(id)).toMatchObject({
         daily_reference: "11000.00000000",
-        daily_floor: "10780.00000000",
+        daily_floor: "10800.00000000",
       });
     });
-    it("BR-D01 trigger under the new mode accepts the closed balance when equity is lower", async () => {
+    it("EF-BND-7 trigger under EQUITY accepts a reference below the closed balance when equity is lower", async () => {
       const id = await seed("CHALLENGE", MAX);
-      await forgedDay(id, { reference: "10000", floor: "9800", equity: "9900" });
-      expect(await dailyRow(id)).toMatchObject({ daily_reference: "10000.00000000" });
+      await forgedDay(id, { reference: "9900", floor: "9700", equity: "9900" });
+      expect(await dailyRow(id)).toMatchObject({ daily_reference: "9900.00000000" });
     });
-    it("BR-D01 trigger under the new mode rejects a reference below the closed balance", async () => {
+    it("EF-BND-7 trigger under EQUITY rejects the closed balance as the reference when equity is lower", async () => {
       const id = await seed("CHALLENGE", MAX);
       await expect(
-        forgedDay(id, { reference: "9900", floor: "9702", equity: "9900" }),
+        forgedDay(id, { reference: "10000", floor: "9800", equity: "9900" }),
       ).rejects.toThrow("BOUNDARY_DAILY_EVIDENCE_CONFLICT");
     });
     it.each([[undefined], [CLOSED]] as const)(
@@ -1647,7 +1674,7 @@ describe("P0-RISK-002D authoritative UTC fences and recovery against PostgreSQL"
       expect(await dailyRow(id)).toMatchObject({ daily_reference: "10000.00000000" });
     });
 
-    describe("FI-01 scheduled capture at 00:00 UTC (new mode)", () => {
+    describe("FI-01 scheduled capture at 00:00 UTC (EQUITY mode)", () => {
       it("normal boundary: a freeze committed before midnight is captured exactly once at the new day", async () => {
         const id = await seed("CHALLENGE", MAX);
         await withTransaction(db.client.pool, (tx) => mutate(tx, id, "75.5"));
@@ -1656,7 +1683,7 @@ describe("P0-RISK-002D authoritative UTC fences and recovery against PostgreSQL"
         await service.recoverAccount(id);
         expect(await dailyRow(id)).toMatchObject({
           daily_reference: "10075.50000000",
-          daily_floor: "9873.99000000",
+          daily_floor: "9875.50000000",
         });
         expect(await counts(id)).toEqual({ captures: 1, states: 1, outbox: 1 });
         expect((await authority(id))["status"]).toBe("OPEN");
@@ -1686,7 +1713,7 @@ describe("P0-RISK-002D authoritative UTC fences and recovery against PostgreSQL"
         expect(await dailyRow(id)).toMatchObject({
           reference_balance: "10042.00000000",
           daily_reference: "10042.00000000",
-          daily_floor: "9841.16000000",
+          daily_floor: "9842.00000000",
         });
         expect(await counts(id)).toEqual({ captures: 1, states: 1, outbox: 1 });
         const b = (

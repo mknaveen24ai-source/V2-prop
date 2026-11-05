@@ -203,6 +203,66 @@ describe("captureAtIssuance gates (G2, G3, G4, FD-3)", () => {
     ).resolves.toMatchObject({ categoryPolicyVersionId: "policy-3" });
   });
 
+  it("G4 (Phase 6): the first Funded activation flag gates whatever category the policy named", async () => {
+    const policy = (category: string | null) => ({
+      id: "policy-4",
+      multiweek_first_purchase_allocation: null,
+      first_funded_activation_category: category,
+      reactivation_counts_toward_renewals: null,
+    });
+    // Unset (or no ACTIVE policy): refused for an attributed sale, whatever the category label is.
+    await expect(
+      service.captureAtIssuance(
+        recorder([[], []]).tx,
+        input({ category: "ORDINARY_RENEWAL", scope: "FUNDED", firstFundedActivation: true }),
+      ),
+    ).rejects.toMatchObject({ code: "CATEGORY_POLICY_REQUIRED" });
+    await expect(
+      service.captureAtIssuance(
+        recorder([[], [policy(null)]]).tx,
+        input({ category: "ORDINARY_RENEWAL", scope: "FUNDED", firstFundedActivation: true }),
+      ),
+    ).rejects.toMatchObject({ code: "CATEGORY_POLICY_REQUIRED" });
+    // Set: the policy version is captured on the obligation even for an ORDINARY_RENEWAL label.
+    await expect(
+      service.captureAtIssuance(
+        recorder([[], [policy("ORDINARY_RENEWAL")], [], []]).tx,
+        input({ category: "ORDINARY_RENEWAL", scope: "FUNDED", firstFundedActivation: true }),
+      ),
+    ).resolves.toMatchObject({ categoryPolicyVersionId: "policy-4" });
+    // An unattributed sale runs no statement at all (FD-3).
+    const unattributed = recorder();
+    await expect(
+      service.captureAtIssuance(
+        unattributed.tx,
+        input({ attribution: null, scope: "FUNDED", firstFundedActivation: true }),
+      ),
+    ).resolves.toMatchObject({ categoryPolicyVersionId: null });
+    expect(unattributed.statements).toHaveLength(0);
+  });
+
+  it("G4 (Phase 6): firstFundedActivationCategory reads the ACTIVE policy and never defaults", async () => {
+    const policy = (category: string | null) => ({
+      id: "policy-5",
+      multiweek_first_purchase_allocation: null,
+      first_funded_activation_category: category,
+      reactivation_counts_toward_renewals: null,
+    });
+    await expect(service.firstFundedActivationCategory(recorder([[], []]).tx)).resolves.toBeNull();
+    await expect(
+      service.firstFundedActivationCategory(recorder([[], [policy(null)]]).tx),
+    ).resolves.toBeNull();
+    for (const category of ["FIRST_PURCHASE", "ORDINARY_RENEWAL", "REACTIVATION"] as const)
+      await expect(
+        service.firstFundedActivationCategory(recorder([[], [policy(category)]]).tx),
+      ).resolves.toBe(category);
+    await expect(
+      service.firstFundedActivationCategory(
+        recorder([[], [policy("FIRST_PURCHASE_MULTIWEEK")]]).tx,
+      ),
+    ).rejects.toMatchObject({ code: "CATEGORY_POLICY_REQUIRED" });
+  });
+
   it("only an ordinary renewal captures an override, and only an active one", async () => {
     const row = (active: boolean, rate: string | null) => [
       { id: "override-1", active, rate_pct: rate },

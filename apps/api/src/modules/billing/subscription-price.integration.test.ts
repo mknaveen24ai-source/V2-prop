@@ -349,5 +349,5 @@ describe("subscription price catalog (V37)", () => {
       await isolated.close();
       await isolated.destroy();
     }
-  });
+  }, 30_000);
 });

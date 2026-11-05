@@ -600,6 +600,7 @@ describe("position close provenance against PostgreSQL", () => {
         volume,
         grossRealizedPnl: volume === "1" ? "50" : "20",
       };
+      const oldBefore = await fundedOldOwnerState(fundedId);
       await persistence.close(input);
       await persistence.close(input); // identical replay returns before any lifecycle work
       expect(await activityEvents()).toEqual([
@@ -618,9 +619,10 @@ describe("position close provenance against PostgreSQL", () => {
         last_qualifying_activity_at: EXECUTED_AT,
         inactivity_deadline_at: new Date(EXECUTED_AT.getTime() + 240 * HOUR),
       });
-      // The old owner still writes its own 30-day deadline on a full close, and only then.
-      const old = await fundedOldOwnerState(fundedId);
-      expect(old.inactivity_deadline_at?.getTime() === THIRTY_DAYS.getTime()).toBe(volume === "1");
+      // EF-LEG-4 (OI-10): the legacy 30-day writer skips a lifecycle-mapped funded account, so
+      // the lifecycle is the only inactivity authority and the old columns never move.
+      expect(await fundedOldOwnerState(fundedId)).toEqual(oldBefore);
+      expect(oldBefore.inactivity_deadline_at?.getTime()).not.toBe(THIRTY_DAYS.getTime());
     },
   );
 

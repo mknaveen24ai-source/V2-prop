@@ -57,6 +57,8 @@ export class FundedInactivityWorker {
              ON instance.funded_account_id=funded.id AND instance.status='ACTIVE'
           WHERE funded.mode='UNIVERSAL' AND funded.status='ACTIVE'
             AND funded.inactivity_deadline_at <= $1
+            AND NOT EXISTS (SELECT 1 FROM account_lifecycle_accounts mapped
+                             WHERE mapped.trading_account_id=instance.trading_account_id)
           ORDER BY funded.inactivity_deadline_at,funded.id LIMIT $2`,
         [now, limit],
       );
@@ -93,7 +95,9 @@ export class FundedInactivityWorker {
               WHERE funded.id=$1 AND instance.id=$2 AND instance.trading_account_id=$3
                 AND instance.status='ACTIVE' AND funded.mode='UNIVERSAL' AND funded.status='ACTIVE'
                 AND funded.inactivity_deadline_at <= $4 AND trading.status='ACTIVE'
-                AND trading.purpose='FUNDED' AND trading.user_id=funded.user_id`,
+                AND trading.purpose='FUNDED' AND trading.user_id=funded.user_id
+                AND NOT EXISTS (SELECT 1 FROM account_lifecycle_accounts mapped
+                                 WHERE mapped.trading_account_id=instance.trading_account_id)`,
               [
                 candidate.funded_account_id,
                 candidate.instance_id,

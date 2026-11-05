@@ -2,6 +2,7 @@ export interface ChallengeListInput {
   readonly userId: string;
   readonly status?: string;
   readonly model?: string;
+  readonly phase?: number;
   readonly from?: Date;
   readonly to?: Date;
   readonly displayId?: string;

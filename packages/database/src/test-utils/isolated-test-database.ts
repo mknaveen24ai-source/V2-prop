@@ -642,9 +642,32 @@ export async function resetDatabaseTables(database: IsolatedTestDatabase): Promi
     ).rows[0]?.present
       ? "fraud_scan_state,"
       : "";
-    await client.query(
-      `TRUNCATE TABLE
+    // Phase 6 (0060): the boundary-day release trail refuses TRUNCATE and is reached through the
+    // CASCADE below, so its statement guard is paused for the reset of this disposable database.
+    const boundaryReleases =
+      (
+        await client.query<{ present: boolean }>(
+          "SELECT to_regclass('public.account_day_boundary_releases') IS NOT NULL AS present",
+        )
+      ).rows[0]?.present === true;
+    // Phase 6 (0064): equity witnesses are not reached by the CASCADE.
+    const witnessTables = (
+      await client.query<{ present: boolean }>(
+        "SELECT to_regclass('public.evaluation_equity_witnesses') IS NOT NULL AS present",
+      )
+    ).rows[0]?.present
+      ? "evaluation_equity_witnesses,"
+      : "";
+    if (boundaryReleases) {
+      await client.query(
+        "ALTER TABLE account_day_boundary_releases DISABLE TRIGGER account_day_boundary_releases_no_truncate",
+      );
+    }
+    try {
+      await client.query(
+        `TRUNCATE TABLE
          ${manualTables}
+         ${witnessTables}
          funded_news_attempts,
          funded_news_intents,
          funded_news_restrictions,
@@ -763,7 +786,14 @@ export async function resetDatabaseTables(database: IsolatedTestDatabase): Promi
          outbox_messages,
          ${fraudScanTables}
          platform_limits CASCADE`,
-    );
+      );
+    } finally {
+      if (boundaryReleases) {
+        await client.query(
+          "ALTER TABLE account_day_boundary_releases ENABLE TRIGGER account_day_boundary_releases_no_truncate",
+        );
+      }
+    }
     await client.query(
       `INSERT INTO platform_limits
          (id, max_active_challenges_per_user, max_funded_accounts_per_user,

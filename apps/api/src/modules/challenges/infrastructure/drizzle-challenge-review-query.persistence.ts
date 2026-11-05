@@ -13,6 +13,8 @@ interface ReviewRow extends Record<string, unknown> {
   challengeId: string;
   publicAccountId: string;
   challengeType: string;
+  phaseNumber: number;
+  qualificationStatus: string | null;
   accountSize: string;
   userId: string;
   traderName: string | null;
@@ -32,7 +34,11 @@ interface ReviewRow extends Record<string, unknown> {
 }
 
 const REVIEW_SELECT = `SELECT a.id AS "attemptId", c.id AS "challengeId",
-  a.public_account_id AS "publicAccountId", c.challenge_type AS "challengeType",
+  a.public_account_id AS "publicAccountId", c.challenge_type AS "challengeType", p.phase_number AS "phaseNumber",
+  (SELECT rr.status FROM evaluation_qualifications q
+     JOIN evaluation_qualification_reconciliations rr ON rr.qualification_id = q.id
+    WHERE q.challenge_phase_attempt_id = a.id
+    ORDER BY rr.sequence DESC LIMIT 1) AS "qualificationStatus",
   c.original_account_size::text AS "accountSize", u.id AS "userId",
   NULLIF(TRIM(CONCAT_WS(' ', profile.first_name, profile.last_name)), '') AS "traderName",
   u.email_original AS "traderEmail", a.status, a.version::text AS version,
@@ -52,6 +58,8 @@ function summary(row: ReviewRow) {
     challengeId: row.challengeId,
     publicAccountId: row.publicAccountId,
     challengeType: row.challengeType,
+    phaseNumber: row.phaseNumber,
+    qualificationStatus: row.qualificationStatus,
     accountSize: row.accountSize,
     userId: row.userId,
     traderName: row.traderName,

@@ -17,6 +17,15 @@ describe("Challenge domain", () => {
     expect(phaseCount("ONE_STEP")).toBe(1);
   });
 
+  it("restores two phases and the historical Two-Step account lineage", () => {
+    expect(phaseCount("TWO_STEP")).toBe(2);
+    expect(displayNumberNamespace("TWO_STEP")).toBe("CHALLENGE_2S");
+    expect(formatPublicAccountId("TWO_STEP", 1, 421n)).toBe("2S1P000421");
+    expect(formatPublicAccountId("TWO_STEP", 2, 421n)).toBe("2S2P000421");
+    expect(formatPublicAccountId("TWO_STEP", 2, 421n, 2)).toBe("2S2P000421-R1");
+    expect(() => formatPublicAccountId("TWO_STEP", 3, 421n)).toThrow(/Phase 3 is invalid/);
+  });
+
   it("carries no default profit target: the purchased snapshot is the only source", () => {
     // The stale 15% default is gone; targets come from the rule snapshot (12% today).
     expect(Object.keys(challengeDomain)).not.toContain("phaseTargets");

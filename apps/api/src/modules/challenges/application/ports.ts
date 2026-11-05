@@ -141,7 +141,12 @@ export type CompletionReviewRequestResult =
       readonly type: "NOT_ELIGIBLE";
       readonly reasons: readonly string[];
     }
-  | { readonly type: "UNRESOLVED_DEADLINE_TIE" };
+  | { readonly type: "UNRESOLVED_DEADLINE_TIE" }
+  /** Phase 6 (lifecycle-mapped accounts only): T08 snapshot committed, liquidation duty created. */
+  | { readonly type: "QUALIFIED"; readonly qualificationId: string }
+  | { readonly type: "LIQUIDATION_PENDING" }
+  | { readonly type: "RISK_BLOCKED"; readonly reasons: readonly string[] }
+  | { readonly type: "REVIEW_REQUIRED"; readonly reason: string };
 
 export interface SubmitReviewPersistenceInput {
   readonly attemptId: ChallengePhaseAttemptId;

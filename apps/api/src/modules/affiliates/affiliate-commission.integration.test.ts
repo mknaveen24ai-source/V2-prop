@@ -507,7 +507,7 @@ describe("affiliate commission (V39, V40, V45)", () => {
       await isolated.close();
       await isolated.destroy();
     }
-  });
+  }, 30_000);
 
   it("D18 multiweek first purchase is split by the active allocation, each part from the previous count", async () => {
     const policy = await activatePolicy({

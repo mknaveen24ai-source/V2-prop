@@ -1,4 +1,9 @@
-import { advanceQualificationClock } from "./qualification-fixtures.js";
+import {
+  advanceQualificationClock,
+  createMappedEvaluation,
+  recordRealizedProfit,
+  reconcileQualificationDuty,
+} from "./qualification-fixtures.js";
 import { queryBalanceFixture } from "../../packages/database/dist/test-utils/index.js";
 import "../../apps/api/node_modules/reflect-metadata/Reflect.js";
 import { randomUUID } from "node:crypto";
@@ -139,6 +144,84 @@ describe("P0-004B settlement, authenticated command, lifecycle, and migration ag
       await database.destroy();
     }
   }, 30_000);
+
+  it("EQ-LQ-4 the witness and reconciled-duty events recover mapped completion through authenticated HTTP", async () => {
+    const at = new Date("2026-11-02T10:00:00.000Z");
+    evaluatedAt = at;
+    const world = await createMappedEvaluation(database, {
+      label: "worker-mapped",
+      type: "ONE_STEP",
+      at,
+    });
+    await recordRealizedProfit(database, world, {
+      balance: "112000",
+      totalNetProfit: "12000",
+      highestProfitableDay: "4200",
+      at,
+    });
+    const witnessEventId = randomUUID();
+    await database.client.query(
+      `INSERT INTO outbox_messages(id,event_type,aggregate_type,aggregate_id,payload,created_at,available_at,attempt_count)
+       VALUES($1,'ChallengeEquityTargetWitnessed','ChallengePhaseAttempt',$2,$3::jsonb,$4,$4,0)`,
+      [witnessEventId, world.attemptId, JSON.stringify({ attemptId: world.attemptId }), at],
+    );
+    await worker.runOnce(at);
+    const qualification = (
+      await database.client.query<{ id: string }>(
+        "SELECT id FROM evaluation_qualifications WHERE challenge_phase_attempt_id=$1",
+        [world.attemptId],
+      )
+    ).rows[0]!;
+    expect(qualification).toBeDefined();
+    const { intentId } = await reconcileQualificationDuty(database, world, { at });
+    const reconciliationEventId = randomUUID();
+    const unrelatedEventId = randomUUID();
+    await database.client.query(
+      `INSERT INTO outbox_messages(id,event_type,aggregate_type,aggregate_id,payload,created_at,available_at,attempt_count)
+       VALUES($1,'AccountLiquidationReconciled','AccountLifecycle',$2,$3::jsonb,$4,$4,0),
+             ($5,'AccountLiquidationReconciled','AccountLifecycle',$2,$6::jsonb,$4,$4,0)`,
+      [
+        reconciliationEventId,
+        world.lifecycleId,
+        JSON.stringify({
+          cause: "EVALUATION_QUALIFICATION",
+          generationKey: qualification.id,
+          intentId,
+        }),
+        at,
+        unrelatedEventId,
+        JSON.stringify({ cause: "SUBSCRIPTION_EXPIRY", generationKey: qualification.id }),
+      ],
+    );
+    // No direct API evaluation: the durable reconciled event alone resumes the pass.
+    await worker.runOnce(at);
+    expect(
+      (
+        await database.client.query("SELECT status FROM challenge_phase_attempts WHERE id=$1", [
+          world.attemptId,
+        ])
+      ).rows[0],
+    ).toEqual({ status: "PENDING_ADMIN_REVIEW" });
+    const published = await database.client.query<{ id: string; published: boolean }>(
+      "SELECT id,published_at IS NOT NULL AS published FROM outbox_messages WHERE id=ANY($1::uuid[])",
+      [[witnessEventId, reconciliationEventId, unrelatedEventId]],
+    );
+    expect(new Map(published.rows.map((r) => [r.id, r.published]))).toEqual(
+      new Map([
+        [witnessEventId, true],
+        [reconciliationEventId, true],
+        [unrelatedEventId, false],
+      ]),
+    );
+    expect(
+      (
+        await database.client.query(
+          "SELECT 1 FROM challenge_review_requests WHERE challenge_phase_attempt_id=$1",
+          [world.attemptId],
+        )
+      ).rows,
+    ).toHaveLength(1);
+  });
 
   async function ruleFor(
     db: DatabaseClient,

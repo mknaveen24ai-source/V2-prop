@@ -389,7 +389,7 @@ beforeEach(async () => {
     [user, `${user}@alr.test`, T0],
   );
   await q(
-    `INSERT INTO trading_accounts(id,user_id,public_account_id,purpose,currency,starting_balance,balance,equity_snapshot,floating_pnl_snapshot,realized_pnl_snapshot,used_margin_snapshot,status,rule_snapshot,rule_snapshot_version,created_at,updated_at,activated_at) VALUES($1::uuid,$2,$1::text,'CHALLENGE','USD',100000,100000,100000,0,0,0,'ACTIVE','{"dailyLossPercent":"5","dailyReferenceMode":"EOD_MAX_BALANCE_EQUITY"}',1,$3,$3,$3)`,
+    `INSERT INTO trading_accounts(id,user_id,public_account_id,purpose,currency,starting_balance,balance,equity_snapshot,floating_pnl_snapshot,realized_pnl_snapshot,used_margin_snapshot,status,rule_snapshot,rule_snapshot_version,created_at,updated_at,activated_at) VALUES($1::uuid,$2,$1::text,'CHALLENGE','USD',100000,100000,100000,0,0,0,'ACTIVE','{"dailyLossPercent":"5","dailyReferenceMode":"EOD_EQUITY"}',1,$3,$3,$3)`,
     [account, user, T0],
   );
   await seedWeeklyTradingFixture(db, account, T0, ["EURUSD"]);

@@ -328,8 +328,14 @@ export class RollingBillingController {
       )
     ).rows[0];
     if (row === undefined) throw new RollingBillingError("WEEKLY_PRODUCT_NOT_SALEABLE");
-    if (row.challenge_type !== "ONE_STEP") throw new RollingBillingError("TWO_STEP_NOT_SALEABLE");
-    return { plan: "ONE_STEP", size: sizeText(row.account_size), purpose: "PURCHASE" as const };
+    // OI-14: saleability is catalog status (the query above), not a plan literal.
+    if (row.challenge_type !== "ONE_STEP" && row.challenge_type !== "TWO_STEP")
+      throw new RollingBillingError("WEEKLY_PRODUCT_NOT_SALEABLE");
+    return {
+      plan: row.challenge_type,
+      size: sizeText(row.account_size),
+      purpose: "PURCHASE" as const,
+    };
   }
 
   private async renewalTarget(userId: string, subscriptionId: string) {

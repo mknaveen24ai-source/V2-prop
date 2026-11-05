@@ -262,41 +262,145 @@ describe("Day 16 Challenge-rule persistence against PostgreSQL", () => {
     });
   });
 
-  it("BR-D01 keeps the max(balance, equity) daily reference fixed when profitable trades settle intraday", async () => {
-    const lifecycle = await seedLifecycle("ONE-STEP-EOD-MAX");
+  async function seedTrailing(
+    lifecycle: Lifecycle,
+    mode: "EOD_EQUITY" | "EOD_CLOSED_BALANCE",
+    highest = "100000",
+    floor = "96000",
+  ) {
+    await testDatabase.client.query(
+      `UPDATE trading_accounts SET rule_snapshot=rule_snapshot || $2::jsonb WHERE id=$1`,
+      [
+        lifecycle.tradingAccountId,
+        JSON.stringify({ dailyReferenceMode: mode, businessModel: "ONE_STEP_2026_10" }),
+      ],
+    );
+    await testDatabase.client.query(
+      `INSERT INTO drawdown_states
+         (trading_account_id,drawdown_type,highest_balance,reference_balance,current_floor,
+          rule_percent,updated_at,version)
+       VALUES ($1,'TRAILING_BALANCE',$2,NULL,$3,'4',$4,0)`,
+      [lifecycle.tradingAccountId, highest, floor, STARTED_AT],
+    );
+  }
+  async function setBalance(lifecycle: Lifecycle, balance: string) {
     await queryBalanceFixture(
       testDatabase,
       lifecycle.tradingAccountId,
-      `UPDATE trading_accounts SET rule_snapshot=rule_snapshot || '{"dailyReferenceMode":"EOD_MAX_BALANCE_EQUITY","businessModel":"ONE_STEP_2026_10"}'::jsonb,balance=101000 WHERE id=$1`,
-      [lifecycle.tradingAccountId],
+      "UPDATE trading_accounts SET balance=$2 WHERE id=$1",
+      [lifecycle.tradingAccountId, balance],
     );
+  }
+  async function trailing(lifecycle: Lifecycle) {
+    return (
+      await testDatabase.client.query<{
+        highest_balance: string;
+        current_floor: string;
+        version: string;
+      }>(
+        `SELECT highest_balance::text,current_floor::text,version::text FROM drawdown_states
+          WHERE trading_account_id=$1`,
+        [lifecycle.tradingAccountId],
+      )
+    ).rows[0];
+  }
+  const noon = (minute: number) => new Date(Date.UTC(2026, 7, 30, 12, minute));
+
+  it("EF-RAT-1 keeps the EOD-equity daily reference fixed intraday and raises H from the first realized peak", async () => {
+    const lifecycle = await seedLifecycle("ONE-STEP-EOD-EQ");
+    await seedTrailing(lifecycle, "EOD_EQUITY");
+    await setBalance(lifecycle, "101000");
     await testDatabase.client.query(
-      `INSERT INTO daily_risk_states (id,trading_account_id,broker_trading_day,reference_balance,reference_equity,daily_reference,daily_floor,reference_source,captured_at,rule_snapshot_version) VALUES ($1,$2,'2026-08-30',100000,100500,100500,98490,'EOD_MAX',$3,1)`,
+      `INSERT INTO daily_risk_states (id,trading_account_id,broker_trading_day,reference_balance,reference_equity,daily_reference,daily_floor,reference_source,captured_at,rule_snapshot_version) VALUES ($1,$2,'2026-08-30',100000,100500,100500,98500,'EOD_MAX',$3,1)`,
       [randomUUID(), lifecycle.tradingAccountId, STARTED_AT],
     );
-    const execution = await seedExecution(
-      lifecycle,
-      "1000",
-      new Date("2026-08-30T12:00:00Z"),
-      300000,
-    );
-    await metrics().execute(execution);
-    const daily = await testDatabase.client.query<{
-      daily_reference: string;
-      daily_floor: string;
-      reference_balance: string;
-    }>(
-      "SELECT daily_reference,daily_floor,reference_balance FROM daily_risk_states WHERE trading_account_id=$1",
+    await metrics().execute(await seedExecution(lifecycle, "1000", noon(0), 300000));
+    const daily = await testDatabase.client.query<{ daily_reference: string; daily_floor: string }>(
+      "SELECT daily_reference,daily_floor FROM daily_risk_states WHERE trading_account_id=$1",
       [lifecycle.tradingAccountId],
     );
-    // No intraday ratchet: neither the reference nor the floor follows the settled balance.
+    // No intraday daily ratchet: neither the reference nor the floor follows the settled balance.
     expect(daily.rows).toEqual([
-      {
-        daily_reference: "100500.00000000",
-        daily_floor: "98490.00000000",
-        reference_balance: "100000.00000000",
-      },
+      { daily_reference: "100500.00000000", daily_floor: "98500.00000000" },
     ]);
+    // D3: H is the first committed realized peak and the floor is H - 0.04S (S = 100000).
+    expect(await trailing(lifecycle)).toEqual({
+      highest_balance: "101000.00000000",
+      current_floor: "97000.00000000",
+      version: "1",
+    });
+  });
+
+  it("EF-RAT-2 a retracement keeps H and its floor; a later higher peak raises it again", async () => {
+    const lifecycle = await seedLifecycle("RAT-RETRACE");
+    await seedTrailing(lifecycle, "EOD_EQUITY");
+    await setBalance(lifecycle, "102000");
+    await metrics().execute(await seedExecution(lifecycle, "2000", noon(0), 300000));
+    await setBalance(lifecycle, "100500");
+    await metrics().execute(await seedExecution(lifecycle, "-1500", noon(1), 300000));
+    expect(await trailing(lifecycle)).toEqual({
+      highest_balance: "102000.00000000",
+      current_floor: "98000.00000000",
+      version: "1",
+    });
+    await setBalance(lifecycle, "103000.00000001");
+    await metrics().execute(await seedExecution(lifecycle, "2500", noon(2), 300000));
+    expect(await trailing(lifecycle)).toEqual({
+      highest_balance: "103000.00000001",
+      current_floor: "99000.00000001",
+      version: "2",
+    });
+  });
+
+  it("EF-RAT-3 an equal closed balance is not a strictly higher peak: no write, no version bump", async () => {
+    const lifecycle = await seedLifecycle("RAT-EQUAL");
+    await seedTrailing(lifecycle, "EOD_EQUITY", "101000", "97000");
+    await setBalance(lifecycle, "101000");
+    await metrics().execute(await seedExecution(lifecycle, "1", noon(0), 300000));
+    expect(await trailing(lifecycle)).toEqual({
+      highest_balance: "101000.00000000",
+      current_floor: "97000.00000000",
+      version: "0",
+    });
+  });
+
+  it("EF-RAT-4 H is durable: a new Engine instance never rebuilds it from today's lower balance", async () => {
+    const lifecycle = await seedLifecycle("RAT-RESTART");
+    await seedTrailing(lifecycle, "EOD_EQUITY");
+    await setBalance(lifecycle, "104000");
+    await metrics().execute(await seedExecution(lifecycle, "4000", noon(0), 300000));
+    await setBalance(lifecycle, "99000");
+    // A fresh persistence instance (restart) settles a loss: H and its floor are unchanged.
+    await metrics().execute(await seedExecution(lifecycle, "-5000", noon(1), 300000));
+    expect(await trailing(lifecycle)).toMatchObject({
+      highest_balance: "104000.00000000",
+      current_floor: "100000.00000000",
+    });
+  });
+
+  it("EF-RAT-5 an account on the closed-balance mode is never touched by the EQUITY ratchet", async () => {
+    const lifecycle = await seedLifecycle("RAT-CLOSED");
+    await seedTrailing(lifecycle, "EOD_CLOSED_BALANCE");
+    await setBalance(lifecycle, "105000");
+    await metrics().execute(await seedExecution(lifecycle, "5000", noon(0), 300000));
+    expect(await trailing(lifecycle)).toEqual({
+      highest_balance: "100000.00000000",
+      current_floor: "96000.00000000",
+      version: "0",
+    });
+  });
+
+  it("EF-RAT-6 an admin balance change does not ratchet, and a missing trailing row fails closed", async () => {
+    const lifecycle = await seedLifecycle("RAT-ADMIN");
+    await seedTrailing(lifecycle, "EOD_EQUITY");
+    await setBalance(lifecycle, "110000");
+    expect(await trailing(lifecycle)).toMatchObject({ highest_balance: "100000.00000000" });
+    await testDatabase.client.query("DELETE FROM drawdown_states WHERE trading_account_id=$1", [
+      lifecycle.tradingAccountId,
+    ]);
+    await expect(
+      metrics().execute(await seedExecution(lifecycle, "1", noon(0), 300000)),
+    ).rejects.toMatchObject({ code: "PROJECTION_STATE_MISSING" });
   });
 
   it("settles partial and full closes atomically, starts the clock, and retains the intraday closed-balance high", async () => {

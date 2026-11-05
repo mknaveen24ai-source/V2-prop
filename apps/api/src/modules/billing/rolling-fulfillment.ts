@@ -19,6 +19,7 @@ import {
 } from "@propfirm/contracts/account-lifecycle";
 import {
   createAccountLifecycleForActivation,
+  createFundedLifecycleForActivation,
   enforceLifecycleDeadlines,
   grantSubscriptionCoverage,
   lockAccountLifecycle,
@@ -44,9 +45,12 @@ import type { AffiliateCommissionService } from "../affiliates/affiliate-commiss
 import type { AffiliateDiscountService } from "../affiliates/affiliate-discount-service.js";
 import type { CouponService } from "../coupons/coupon-service.js";
 import {
+  NO_FUNDED_ACTIVATION,
   RollingBillingError,
   type FulfillmentOutcome,
+  type FundedActivationPort,
   type RollingEligibilityPort,
+  type RollingObligationPurpose,
 } from "./billing-port.js";
 
 export interface RollingFulfillmentDeps {
@@ -55,6 +59,8 @@ export interface RollingFulfillmentDeps {
   readonly discounts: AffiliateDiscountService;
   readonly commissions: AffiliateCommissionService;
   readonly eligibility: RollingEligibilityPort;
+  /** Phase 6: activates the Funded shell of a `FUNDED_ACTIVATION` grant; absent means it throws. */
+  readonly fundedActivation?: FundedActivationPort;
 }
 
 export type RollingFulfillmentContext =
@@ -84,7 +90,7 @@ export type RollingFulfillmentContext =
 interface ObligationRow extends QueryResultRow {
   id: string;
   subscription_id: string;
-  purpose: "SUBSCRIPTION_PURCHASE" | "SUBSCRIPTION_RENEWAL";
+  purpose: RollingObligationPurpose;
   idempotency_key: string;
   amount: string;
   commission_basis: string;
@@ -412,6 +418,29 @@ async function grant(
       scope: "EVALUATION",
       challengeId: challenge.challengeId,
       tradingAccountId: challenge.tradingAccountId,
+    });
+    await openAccountLifecycle(tx, lifecycle, { activatedAtText: now.text });
+    // The subscription now maps to a trading account: take the whole chain again (idempotent).
+    authority = await lockRollingBillingAuthority(tx, subscription.id);
+  }
+
+  // 7a'. FUNDED_ACTIVATION only (T11): the Funded account starts with its paid subscription. The
+  // shell is activated, its FUNDED lifecycle created (ordinal 1) and opened at the SAME instant as
+  // the grant below, so the 240 hour inactivity deadline starts with the paid time. One confirmed
+  // payment is one obligation settlement, hence one grant and one Funded instance (a duplicate
+  // callback replays before it reaches here; the unique mapping and instance rows are the backstop).
+  if (obligation.purpose === "FUNDED_ACTIVATION") {
+    const fundedAccountId = subscription.funded_account_id;
+    if (fundedAccountId === null) throw new RollingBillingError("BILLING_PROVISIONING_INCOMPLETE");
+    const activated = await (deps.fundedActivation ?? NO_FUNDED_ACTIVATION).activate(tx, {
+      fundedAccountId,
+      subscriptionId: subscription.id,
+      now: now.date,
+    });
+    const lifecycle = await createFundedLifecycleForActivation(tx, {
+      scope: "FUNDED",
+      fundedAccountId,
+      tradingAccountId: activated.tradingAccountId,
     });
     await openAccountLifecycle(tx, lifecycle, { activatedAtText: now.text });
     // The subscription now maps to a trading account: take the whole chain again (idempotent).

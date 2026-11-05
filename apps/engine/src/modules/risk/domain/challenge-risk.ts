@@ -136,8 +136,8 @@ export function riskFloor(reference: string, rulePercent: string): string {
 }
 
 /**
- * Daily reference captured at 00:00 UTC (D-01, D-65).
- * - `EOD_MAX_BALANCE_EQUITY`: round-half-up-8dp(max(closed balance, equity)).
+ * Daily reference captured at 00:00 UTC (spec D1, D-65).
+ * - `EOD_EQUITY`: round-half-up-8dp(verified equity at 00:00 UTC).
  * - `EOD_CLOSED_BALANCE`: the closed balance (rule versions 1-3; history keeps this basis).
  */
 export function dailyReference(
@@ -149,13 +149,91 @@ export function dailyReference(
 ): string {
   const balance = decimalFromString(closedBalance);
   if (mode === DAILY_REFERENCE_MODES.CLOSED_BALANCE) return decimalToString(balance);
-  if (mode !== DAILY_REFERENCE_MODES.MAX_BALANCE_EQUITY) {
+  if (mode !== DAILY_REFERENCE_MODES.EQUITY) {
     throw new RangeError("Unsupported daily reference mode.");
   }
-  const marketEquity = decimalFromString(equity);
-  return roundHalfUpToRiskScale(
-    decimalToString(marketEquity.greaterThan(balance) ? marketEquity : balance),
-  );
+  return roundHalfUpToRiskScale(decimalToString(decimalFromString(equity)));
+}
+
+/**
+ * Spec D1 to D3: `round_half_up_8dp(reference - principal * percent / 100)`, where `principal` is
+ * the original phase principal (S) and `reference` is the 00:00 UTC equity (daily) or the highest
+ * committed closed balance (maximum). Never clamped: a floor above S is legitimate.
+ */
+export function evaluationFloor(reference: string, principal: string, percent: string): string {
+  const rule = decimalFromString(percent);
+  if (!rule.greaterThan(0) || rule.greaterThan(ONE_HUNDRED)) {
+    throw new RangeError("Risk percentage must be greater than zero and at most 100.");
+  }
+  decimalFromString(reference);
+  decimalFromString(principal);
+  return new WideDecimal(reference)
+    .minus(new WideDecimal(principal).times(percent).dividedBy(100))
+    .toDecimalPlaces(RISK_VALUE_SCALE, ROUND_HALF_UP)
+    .toFixed();
+}
+
+export interface ChallengeFloorInput {
+  readonly mode: DailyReferenceMode;
+  readonly dailyReference: string;
+  readonly highestClosedBalance: string;
+  readonly principal: string;
+  readonly dailyLossPercent: string;
+  readonly overallLossPercent: string;
+}
+
+/** Daily floor for one reference under the account's mode (see `challengeFloors`). */
+export function dailyFloorForMode(
+  mode: DailyReferenceMode,
+  dailyReference: string,
+  principal: string,
+  dailyLossPercent: string,
+): string {
+  if (mode === DAILY_REFERENCE_MODES.EQUITY) {
+    return evaluationFloor(dailyReference, principal, dailyLossPercent);
+  }
+  if (mode !== DAILY_REFERENCE_MODES.CLOSED_BALANCE) {
+    throw new RangeError("Unsupported daily reference mode.");
+  }
+  return riskFloor(dailyReference, dailyLossPercent);
+}
+
+/**
+ * The single mode switch for every challenge floor pair. CLOSED_BALANCE keeps the percent-of-
+ * reference formula (the trailing reference is the highest closed balance); EQUITY uses
+ * `evaluationFloor` against the original principal.
+ */
+export function challengeFloors(input: ChallengeFloorInput): {
+  readonly dailyFloor: string;
+  readonly trailingFloor: string;
+} {
+  return Object.freeze({
+    dailyFloor: dailyFloorForMode(
+      input.mode,
+      input.dailyReference,
+      input.principal,
+      input.dailyLossPercent,
+    ),
+    trailingFloor: dailyFloorForMode(
+      input.mode,
+      input.highestClosedBalance,
+      input.principal,
+      input.overallLossPercent,
+    ),
+  });
+}
+
+/**
+ * Live trailing reference: the higher of the hot highest closed balance and the hot closed balance,
+ * so a stale hot drawdown state can never be more permissive than the durable state (D3).
+ */
+export function effectiveHighestClosedBalance(
+  hotHighest: string,
+  hotClosedBalance: string,
+): string {
+  const highest = decimalFromString(hotHighest);
+  const closed = decimalFromString(hotClosedBalance);
+  return decimalToString(closed.greaterThan(highest) ? closed : highest);
 }
 
 export interface TrailingHighWater {

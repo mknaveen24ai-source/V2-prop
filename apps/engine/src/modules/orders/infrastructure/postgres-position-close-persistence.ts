@@ -703,11 +703,14 @@ export class PostgresPositionClosePersistence {
               WHERE instance.funded_account_id=funded.id
                 AND instance.trading_account_id=$1
                 AND instance.status='ACTIVE'
-                AND funded.mode='UNIVERSAL' AND funded.status='ACTIVE'`,
+                AND funded.mode='UNIVERSAL' AND funded.status='ACTIVE'
+                AND NOT EXISTS (SELECT 1 FROM account_lifecycle_accounts mapped
+                                 WHERE mapped.trading_account_id=instance.trading_account_id)`,
             [input.accountId, input.executedAt],
           );
         }
-        // Rolling-lifecycle activity. The funded 30-day update above stays with its old owner.
+        // Rolling-lifecycle activity. The funded 30-day update above skips lifecycle-mapped accounts
+        // (OI-10: one inactivity authority) and stays with its old owner for unmapped ones.
         // The classifier is the authority; this is a cheap pre-filter. The outcome never alters
         // the close: BLOCKED / DUPLICATE / NO_LIFECYCLE change nothing here.
         if (!systemLiquidation && !lifecycleLiquidation && gate.kind === "CLEAR") {

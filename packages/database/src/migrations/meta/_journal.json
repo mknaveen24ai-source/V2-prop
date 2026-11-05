@@ -449,6 +449,13 @@
       "when": 1793784000000,
       "tag": "0063_rolling_billing_foundation",
       "breakpoints": true
+    },
+    {
+      "idx": 64,
+      "version": "7",
+      "when": 1793870400000,
+      "tag": "0064_two_step_funded_activation_witness",
+      "breakpoints": true
     }
   ]
 }

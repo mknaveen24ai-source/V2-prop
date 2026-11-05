@@ -79,6 +79,7 @@ import {
 } from "./modules/risk/index.js";
 import { CompetitionExecutionWorker } from "./modules/competitions/index.js";
 import { PostgresUtcRiskBoundary } from "./modules/risk/infrastructure/postgres-utc-risk-boundary.js";
+import { PostgresEquityWitnessPersistence } from "./modules/risk/infrastructure/postgres-equity-witness-persistence.js";
 import { PostgresRiskObligationPersistence } from "./modules/risk/infrastructure/postgres-risk-obligation-persistence.js";
 import { PostgresAccountRiskHoldPersistence } from "./modules/risk/infrastructure/postgres-account-risk-hold-persistence.js";
 import { PostgresRiskContinuityPersistence } from "./modules/risk/infrastructure/postgres-risk-continuity-persistence.js";
@@ -271,6 +272,8 @@ const liveRiskService: LiveRiskService = new LiveRiskService({
   createId: randomUUID,
   obligations: new PostgresRiskObligationPersistence(database),
   holds: new PostgresAccountRiskHoldPersistence(database),
+  equityWitness: new PostgresEquityWitnessPersistence(database),
+  quoteExpiresAt: (quote) => marketData.quoteExpiresAt(quote),
   onBreachLatency: (sample) => breachLatency.record(sample),
 });
 // CTO-PV1-004: the tenure's durable continuity epoch opens before hydration or market data, and

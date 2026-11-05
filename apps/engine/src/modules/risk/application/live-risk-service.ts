@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { TradableQuoteUnavailableError } from "../../market-data/application/engine-market-data.js";
 import type { AcceptedQuote } from "../../market-data/domain/index.js";
+import { DAILY_REFERENCE_MODES } from "@propfirm/shared/challenge-products";
 import { decimalFromString } from "@propfirm/shared/decimal";
 import {
   assertCompetitionRuleSnapshot,
@@ -21,6 +22,8 @@ import {
 import { ChallengeRiskError } from "./challenge-risk-use-cases.js";
 import {
   calculateLiveAccountRisk,
+  challengeFloors,
+  effectiveHighestClosedBalance,
   evaluateChallengeRisk,
   LiveRiskCalculationError,
   riskFloor,
@@ -208,6 +211,9 @@ export function liveRiskEpoch(account: HydratedTradingAccount): string {
     .digest("hex");
 }
 
+/** Minimum interval between equity-witness gate checks for one account (OI-5). */
+export const EQUITY_WITNESS_MINIMUM_INTERVAL_MS = 5_000;
+
 export class LiveRiskService implements EngineAccountRiskFence {
   readonly #concurrency: number;
   readonly #maximumPendingRiskObligations: number;
@@ -221,6 +227,8 @@ export class LiveRiskService implements EngineAccountRiskFence {
   #lateClaims = 0;
   /** Accounts with a pending durable hold, as last read from PostgreSQL. */
   #held: ReadonlySet<string> = new Set();
+  /** Last equity-witness gate check per account (design 4 item 6: at most one per 5 s). */
+  readonly #lastWitnessAt = new Map<string, number>();
 
   constructor(
     private readonly dependencies: LiveRiskServiceDependencies & BreachLatencyDependencies,
@@ -885,6 +893,7 @@ export class LiveRiskService implements EngineAccountRiskFence {
     const prepared = await this.#prepare(account, acceptedQuote, minimumRuleVersion);
     const current = prepared.account;
     if (prepared.decision === null) {
+      await this.#witnessEquityTarget(current, prepared);
       return Object.freeze({
         accountId: current.id,
         publicAccountId: current.publicAccountId,
@@ -931,6 +940,74 @@ export class LiveRiskService implements EngineAccountRiskFence {
       snapshot: prepared.snapshot,
       breach,
     });
+  }
+
+  /**
+   * T08 trigger (design 4 item 6): a complete, non-breaching snapshot of a mapped EOD-equity
+   * evaluation account whose equity is at or above its starting balance gets one SQL gate check.
+   * The gate (target, lifecycle mapping, no qualification) lives in the port. At most one check
+   * per account every 5 s; an unwitnessed account is simply re-observed. It never alters or
+   * fails the risk evaluation.
+   */
+  async #witnessEquityTarget(
+    account: HydratedTradingAccount,
+    prepared: PreparedEvaluation,
+  ): Promise<void> {
+    const witness = this.dependencies.equityWitness;
+    const expiresAt = this.dependencies.quoteExpiresAt;
+    if (
+      witness === undefined ||
+      expiresAt === undefined ||
+      account.purpose !== "CHALLENGE" ||
+      account.status !== "ACTIVE" ||
+      prepared.quotes.length === 0 ||
+      (account.ruleSnapshot as Record<string, unknown> | null)?.["dailyReferenceMode"] !==
+        DAILY_REFERENCE_MODES.EQUITY ||
+      decimalFromString(prepared.snapshot.equity).lessThan(account.startingBalance)
+    ) {
+      return;
+    }
+    const observedAt = this.dependencies.clock.now();
+    const last = this.#lastWitnessAt.get(account.id);
+    if (last !== undefined && observedAt.getTime() - last < EQUITY_WITNESS_MINIMUM_INTERVAL_MS) {
+      return;
+    }
+    this.#lastWitnessAt.set(account.id, observedAt.getTime());
+    try {
+      const expiries = prepared.quotes.map((quote) =>
+        expiresAt({
+          symbol: quote.symbol,
+          ...(quote.receivedTimestamp === null
+            ? {}
+            : { receivedTimestamp: quote.receivedTimestamp }),
+        }),
+      );
+      const validUntil = new Date(Math.min(...expiries.map((value) => value.getTime())));
+      if (!Number.isFinite(validUntil.getTime()) || validUntil.getTime() <= observedAt.getTime()) {
+        return;
+      }
+      await witness.observe({
+        accountId: account.id,
+        accountVersion: account.version.toString(),
+        positionVersions: account.positions.map((position) => ({
+          id: position.id,
+          version: position.version.toString(),
+        })),
+        equity: prepared.snapshot.equity,
+        balance: account.balance,
+        quotes: prepared.quotes,
+        observedAt,
+        validUntil,
+      });
+    } catch (error: unknown) {
+      // Fail open for the witness only: the next observation retries and the risk path is intact.
+      this.#lastWitnessAt.delete(account.id);
+      (this.dependencies.onDiagnostic ?? ((value) => console.warn(JSON.stringify(value))))({
+        event: "EQUITY_WITNESS_FAILED",
+        accountId: account.id,
+        reason: error instanceof Error ? error.name : "UNKNOWN",
+      });
+    }
   }
 
   async #prepare(
@@ -1074,11 +1151,29 @@ export class LiveRiskService implements EngineAccountRiskFence {
         `Challenge drawdown reference is unavailable for account ${currentAccount.id}`,
       );
     }
-    const dailyFloor = riskFloor(
-      currentAccount.dailyRiskState.dailyReference,
-      activeRule.dailyLossPercent,
-    );
-    const trailingFloor = riskFloor(drawdownReference, activeRule.overallLossPercent);
+    // Spec D1 to D3: an EOD-equity account measures the maximum floor from the effective highest
+    // closed balance, so a stale hot drawdown state is never more permissive than durable state.
+    const equityMode = activeRule.dailyReferenceMode === DAILY_REFERENCE_MODES.EQUITY;
+    const highestReference = equityMode
+      ? effectiveHighestClosedBalance(drawdownReference, currentAccount.balance)
+      : drawdownReference;
+    const floors = equityMode
+      ? challengeFloors({
+          mode: DAILY_REFERENCE_MODES.EQUITY,
+          dailyReference: currentAccount.dailyRiskState.dailyReference,
+          highestClosedBalance: highestReference,
+          principal: currentAccount.startingBalance,
+          dailyLossPercent: activeRule.dailyLossPercent,
+          overallLossPercent: activeRule.overallLossPercent,
+        })
+      : {
+          dailyFloor: riskFloor(
+            currentAccount.dailyRiskState.dailyReference,
+            activeRule.dailyLossPercent,
+          ),
+          trailingFloor: riskFloor(drawdownReference, activeRule.overallLossPercent),
+        };
+    const { dailyFloor, trailingFloor } = floors;
     const evaluation = evaluateChallengeRisk({
       accountStatus: currentAccount.status,
       liveEquity: snapshot.equity,
@@ -1107,7 +1202,7 @@ export class LiveRiskService implements EngineAccountRiskFence {
           dailyFloor,
         },
         drawdown: {
-          highestBalance: drawdownReference,
+          highestBalance: highestReference,
           trailingFloor,
         },
         previousEquity,
@@ -1257,6 +1352,7 @@ export class LiveRiskService implements EngineAccountRiskFence {
     decimalFromString(overall);
     return {
       ruleVersion: account.ruleSnapshotVersion,
+      dailyReferenceMode: values["dailyReferenceMode"],
       dailyLossPercent: daily,
       overallLossPercent: overall,
     };

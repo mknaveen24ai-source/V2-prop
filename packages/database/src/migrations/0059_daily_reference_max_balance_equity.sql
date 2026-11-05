@@ -1,27 +1,35 @@
--- BR-D01 (founder decisions D-01, D-56, D-62, D-65): the evaluation daily reference becomes
--- max(closed balance, equity) captured at 00:00 UTC, rounded half-up to 8 decimals.
+-- BR-D01 (founder decisions D-01, D-56, D-62, D-65; rolling-model decisions D1 to D3): the evaluation
+-- daily and trailing floors become equity-based with a fixed offset from the original principal.
+-- The mode is spelled EOD_EQUITY in an account's rule snapshot and applies to NEW sales only.
 --
--- Forward-only. Applied migrations are untouched and no daily_risk_states row is rewritten or
--- touched (D-56: the new basis applies from the NEXT 00:00 UTC capture; history keeps the basis it
--- was verified under). No trigger is disabled.
+--   DailyFloor   = round_half_up_8dp(R - S * dailyLossPercent / 100)   R = verified equity at 00:00 UTC
+--   TrailingFloor = round_half_up_8dp(H - S * overallLossPercent / 100) H = highest committed closed balance
+--   S = original phase principal (capture.rules.startingBalance / trading_accounts.starting_balance)
 --
---   1. guard_daily_risk_evidence(): for an account whose rule snapshot says
---      dailyReferenceMode = 'EOD_MAX_BALANCE_EQUITY', a UTC_FENCE_VERIFIED day must carry
---      daily_reference = round(max(closed_balance, reference_equity), 8) and
---      daily_floor = round(daily_reference * (1 - pct / 100), 8). Every other account keeps the
---      original closed-balance contract byte for byte. The mode is read from the account's own
---      rule snapshot (not account_day_rules(), so frozen_rules stay comparable across this
---      migration).
---   2. Rule version 4 (D-62): published for new sales exactly like 0047 published version 3.
---      Version 3 becomes SUPERSEDED and keeps its rows; existing challenges keep pointing at it.
---   3. Snapshot switch (D-56, D-62): every non-terminal evaluation account's rule snapshot moves
---      to EOD_MAX_BALANCE_EQUITY (0034 precedent). Terminal accounts are history.
+-- Forward-only. Applied migrations are untouched and no daily_risk_states row is rewritten (D-56: a
+-- day keeps the basis it was verified under). No trigger is disabled. Existing accounts keep
+-- EOD_CLOSED_BALANCE: this migration does NOT switch any account snapshot (design OI-1); adopting
+-- existing accounts is a separate, later, explicit step.
+--
+--   1. guard_daily_risk_evidence(): only the UTC_FENCE_VERIFIED branch changes, and only for an
+--      account whose rule snapshot says dailyReferenceMode = 'EOD_EQUITY': reference_equity must be
+--      present, daily_reference = round(reference_equity, 8) and
+--      daily_floor = round(daily_reference - S * pct / 100, 8). Every other account keeps the
+--      original closed-balance contract unchanged. The mode is read from the account's own rule
+--      snapshot (not account_day_rules(), so frozen_rules stay comparable across this migration).
+--      reference_source stays 'EOD_MAX' (it names the capture kind; no CHECK change).
+--   2. Rule version 4 (D-62): the EOD_EQUITY generation, published for new sales exactly like 0047
+--      published version 3. Version 3 becomes SUPERSEDED and keeps its rows; existing challenges keep
+--      pointing at it.
+--   3. guard_trailing_drawdown_state(): defense in depth for the settlement ratchet. For an EOD_EQUITY
+--      account the trailing high-water mark never decreases and current_floor must equal
+--      round(highest_balance - S * rule_percent / 100, 8).
 
 -- 1. Evidence trigger -------------------------------------------------------------------------
 CREATE OR REPLACE FUNCTION public.guard_daily_risk_evidence() RETURNS trigger
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, public AS $$
 DECLARE a public.account_day_authorities; capture public.risk_boundary_captures; rule jsonb; pct numeric;
-  reference_mode text; expected_reference numeric;
+  reference_mode text; expected_reference numeric; expected_floor numeric; principal numeric;
 BEGIN
   IF TG_OP <> 'INSERT' THEN
     IF OLD.provenance <> 'LEGACY_UNVERIFIED' THEN RAISE EXCEPTION 'Verified daily risk evidence is immutable' USING ERRCODE='23514'; END IF;
@@ -56,19 +64,27 @@ BEGIN
        OR capture.balance_version<>NEW.balance_version OR capture.closed_balance<>NEW.reference_balance
        OR NEW.reference_source<>'EOD_MAX'
        OR NEW.rule_snapshot_version<>(capture.rules->>'ruleSnapshotVersion')::int THEN RAISE EXCEPTION 'BOUNDARY_DAILY_EVIDENCE_CONFLICT'; END IF;
-    -- BR-D01: the basis is the account's own rule snapshot. Only the explicit new mode changes the
+    -- The basis is the account's own rule snapshot. Only the explicit EOD_EQUITY mode changes the
     -- contract; a missing or any other value keeps the closed-balance reference.
     SELECT t.rule_snapshot->>'dailyReferenceMode' INTO reference_mode
       FROM public.trading_accounts t WHERE t.id=NEW.trading_account_id;
-    IF reference_mode = 'EOD_MAX_BALANCE_EQUITY' THEN
+    IF reference_mode = 'EOD_EQUITY' THEN
       IF NEW.reference_equity IS NULL THEN RAISE EXCEPTION 'BOUNDARY_DAILY_EVIDENCE_CONFLICT'; END IF;
-      expected_reference := round(GREATEST(capture.closed_balance, NEW.reference_equity), 8);
+      expected_reference := round(NEW.reference_equity, 8);
     ELSE
       expected_reference := capture.closed_balance;
     END IF;
     IF NEW.daily_reference<>expected_reference THEN RAISE EXCEPTION 'BOUNDARY_DAILY_EVIDENCE_CONFLICT'; END IF;
     pct := (capture.rules->>'dailyLossPercent')::numeric;
-    IF pct IS NULL OR pct<=0 OR pct>100 OR NEW.daily_floor<>round(expected_reference*(1-pct/100),8) THEN RAISE EXCEPTION 'BOUNDARY_RULE_PERCENT_INVALID'; END IF;
+    IF pct IS NULL OR pct<=0 OR pct>100 THEN RAISE EXCEPTION 'BOUNDARY_RULE_PERCENT_INVALID'; END IF;
+    IF reference_mode = 'EOD_EQUITY' THEN
+      principal := (capture.rules->>'startingBalance')::numeric;
+      IF principal IS NULL OR principal<=0 THEN RAISE EXCEPTION 'BOUNDARY_RULE_PRINCIPAL_INVALID'; END IF;
+      expected_floor := round(expected_reference - principal*pct/100, 8);
+    ELSE
+      expected_floor := round(capture.closed_balance*(1-pct/100), 8);
+    END IF;
+    IF NEW.daily_floor<>expected_floor THEN RAISE EXCEPTION 'BOUNDARY_RULE_PERCENT_INVALID'; END IF;
     IF NEW.equity_evidence='VERIFIED_FLAT' AND jsonb_array_length(capture.exposure->'positions')<>0 THEN RAISE EXCEPTION 'BOUNDARY_NOT_FLAT'; END IF;
     IF NEW.equity_evidence='VERIFIED_MARKET' AND (jsonb_array_length(capture.exposure->'positions')=0
        OR jsonb_typeof(NEW.quote_evidence)<>'array' OR jsonb_array_length(NEW.quote_evidence)=0
@@ -162,24 +178,29 @@ BEGIN
 END $$;
 --> statement-breakpoint
 
--- 3. Snapshot switch for the active development accounts (D-56, D-62) ------------------------------
--- Takes effect at the next 00:00 UTC capture. daily_risk_states, drawdown_states, balances and
--- rule_snapshot_version are not touched, so every account keeps the version it was sold under.
--- Terminal accounts (FAILED, CLOSED, ARCHIVED) are history and keep their snapshot.
-DO $$
-DECLARE switched integer;
+-- 3. Trailing drawdown guard (design D3) ------------------------------------------------------------
+-- Only TRAILING_BALANCE rows of EOD_EQUITY accounts are constrained; legacy modes are untouched.
+CREATE OR REPLACE FUNCTION public.guard_trailing_drawdown_state() RETURNS trigger
+LANGUAGE plpgsql SET search_path = pg_catalog, public AS $$
+DECLARE principal numeric; reference_mode text;
 BEGIN
-  UPDATE public.trading_accounts t
-     SET rule_snapshot = t.rule_snapshot || jsonb_build_object('dailyReferenceMode','EOD_MAX_BALANCE_EQUITY'),
-         updated_at = CURRENT_TIMESTAMP
-   WHERE t.purpose='CHALLENGE'
-     AND t.status IN ('PENDING','ACTIVE','LOCKED','BREACH_PROCESSING')
-     AND t.rule_snapshot->>'dailyReferenceMode' IS DISTINCT FROM 'EOD_MAX_BALANCE_EQUITY';
-  GET DIAGNOSTICS switched = ROW_COUNT;
-  RAISE NOTICE 'BR-D01: % evaluation account(s) switched to EOD_MAX_BALANCE_EQUITY from the next 00:00 UTC capture', switched;
-  IF EXISTS(SELECT 1 FROM public.trading_accounts t
-     WHERE t.purpose='CHALLENGE' AND t.status IN ('PENDING','ACTIVE','LOCKED','BREACH_PROCESSING')
-       AND t.rule_snapshot->>'dailyReferenceMode' IS DISTINCT FROM 'EOD_MAX_BALANCE_EQUITY') THEN
-    RAISE EXCEPTION 'BRD01_SNAPSHOT_SWITCH_INCOMPLETE';
+  IF NEW.drawdown_type <> 'TRAILING_BALANCE' THEN RETURN NEW; END IF;
+  SELECT t.starting_balance, t.rule_snapshot->>'dailyReferenceMode' INTO principal, reference_mode
+    FROM public.trading_accounts t WHERE t.id = NEW.trading_account_id;
+  IF reference_mode IS DISTINCT FROM 'EOD_EQUITY' THEN RETURN NEW; END IF;
+  IF TG_OP = 'UPDATE' AND OLD.drawdown_type = 'TRAILING_BALANCE' AND NEW.highest_balance < OLD.highest_balance THEN
+    RAISE EXCEPTION 'TRAILING_HIGH_WATER_DECREASED' USING ERRCODE = '23514';
   END IF;
+  IF principal IS NULL OR principal <= 0 OR NEW.highest_balance IS NULL
+     OR NEW.current_floor IS DISTINCT FROM round(NEW.highest_balance - principal * NEW.rule_percent / 100, 8) THEN
+    RAISE EXCEPTION 'TRAILING_FLOOR_FORMULA_VIOLATED' USING ERRCODE = '23514';
+  END IF;
+  RETURN NEW;
 END $$;
+--> statement-breakpoint
+REVOKE ALL ON FUNCTION public.guard_trailing_drawdown_state() FROM PUBLIC;
+--> statement-breakpoint
+DROP TRIGGER IF EXISTS drawdown_states_trailing_guard ON public.drawdown_states;
+--> statement-breakpoint
+CREATE TRIGGER drawdown_states_trailing_guard BEFORE INSERT OR UPDATE ON public.drawdown_states
+FOR EACH ROW EXECUTE FUNCTION public.guard_trailing_drawdown_state();

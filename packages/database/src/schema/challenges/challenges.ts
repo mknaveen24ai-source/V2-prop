@@ -84,7 +84,10 @@ export const challenges = pgTable(
       .on(table.challengeOrderItemId)
       .where(sql`${table.challengeOrderItemId} IS NOT NULL`),
     index("challenges_user_status_idx").on(table.userId, table.status),
-    check("challenges_challenge_type_check", sql`${table.challengeType} = 'ONE_STEP'`),
+    check(
+      "challenges_challenge_type_check",
+      sql`${table.challengeType} IN ('ONE_STEP', 'TWO_STEP')`,
+    ),
     check("challenges_product_version_check", sql`${table.productVersion} >= 1`),
     check(
       "challenges_model_links_check",

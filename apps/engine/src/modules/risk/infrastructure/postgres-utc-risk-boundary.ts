@@ -15,6 +15,7 @@ import type { EngineReconciliationIssue } from "../../runtime/domain/index.js";
 import type { AcceptedQuote } from "../../market-data/domain/index.js";
 import {
   calculatePositionFloatingPnl,
+  dailyFloorForMode,
   dailyReference,
   riskFloor,
   roundHalfUpToRiskScale,
@@ -431,7 +432,7 @@ export class PostgresUtcRiskBoundary {
     );
     // The reference basis is the account's own rule snapshot (the account row is locked by the
     // caller). The evidence trigger reads the same field, so Engine and database agree on the mode.
-    // Anything but the explicit max(balance, equity) mode keeps the closed-balance basis.
+    // Anything but the explicit EOD-equity mode keeps the closed-balance basis.
     const snapshotMode = (
       await tx.query<{ mode: string | null } & QueryResultRow>(
         "SELECT rule_snapshot->>'dailyReferenceMode' AS mode FROM trading_accounts WHERE id=$1",
@@ -439,8 +440,8 @@ export class PostgresUtcRiskBoundary {
       )
     ).rows[0]?.mode;
     const mode: DailyReferenceMode =
-      snapshotMode === DAILY_REFERENCE_MODES.MAX_BALANCE_EQUITY
-        ? DAILY_REFERENCE_MODES.MAX_BALANCE_EQUITY
+      snapshotMode === DAILY_REFERENCE_MODES.EQUITY
+        ? DAILY_REFERENCE_MODES.EQUITY
         : DAILY_REFERENCE_MODES.CLOSED_BALANCE;
     // `exactEquity` is unrounded and is what the admission check compares; `equity` is the
     // half-up 8 dp value persisted as reference_equity and used for the reference (D-65).
@@ -516,21 +517,24 @@ export class PostgresUtcRiskBoundary {
       quoteEvidence = quotes.rows;
     }
     const reference = dailyReference(b.closed_balance, equity, mode);
-    const floor = riskFloor(reference, b.rules.dailyLossPercent);
+    // Spec D1: the EQUITY floor is R - 0.02S against the original principal S (starting balance).
+    const floor = dailyFloorForMode(
+      mode,
+      reference,
+      b.rules.startingBalance,
+      b.rules.dailyLossPercent,
+    );
     if (existing.rowCount !== 0) {
       const s = existing.rows[0]!;
-      // A day committed before an account's snapshot switched to max(balance, equity) (migration
-      // 0059, D-56) and replayed after it still carries the closed-balance basis it was verified
-      // under. Rows are immutable and trigger-verified at insert; accept that one prior basis.
-      const priorBasisReference =
-        mode === DAILY_REFERENCE_MODES.MAX_BALANCE_EQUITY
-          ? dailyReference(b.closed_balance, equity, DAILY_REFERENCE_MODES.CLOSED_BALANCE)
-          : reference;
+      // A day committed before an account's snapshot adopted EOD equity keeps the mode it was
+      // verified under, so a replay reads the account's current mode only (adoption is Phase 9).
       const storedReference = decimalFromString(s["daily_reference"] as string);
       const storedFloor = decimalFromString(s["daily_floor"] as string);
       const matchesBasis = (candidate: string) =>
         storedReference.equals(candidate) &&
-        storedFloor.equals(riskFloor(candidate, b.rules.dailyLossPercent!));
+        storedFloor.equals(
+          dailyFloorForMode(mode, candidate, b.rules.startingBalance, b.rules.dailyLossPercent!),
+        );
       if (
         s["provenance"] !== "UTC_FENCE_VERIFIED" ||
         s["boundary_capture_id"] !== b.id ||
@@ -538,7 +542,7 @@ export class PostgresUtcRiskBoundary {
         s["rule_snapshot_version"] !== b.rules.ruleSnapshotVersion ||
         !decimalFromString(s["reference_balance"] as string).equals(b.closed_balance) ||
         !decimalFromString(s["reference_equity"] as string).equals(equity) ||
-        !(matchesBasis(reference) || matchesBasis(priorBasisReference))
+        !matchesBasis(reference)
       ) {
         await this.#blockInTransaction(
           tx,
@@ -566,7 +570,12 @@ export class PostgresUtcRiskBoundary {
             b.rules.overallLossPercent,
           ) ||
           !decimalFromString(drawdown["current_floor"] as string).equals(
-            riskFloor(drawdown["highest_balance"], b.rules.overallLossPercent),
+            dailyFloorForMode(
+              mode,
+              drawdown["highest_balance"],
+              b.rules.startingBalance,
+              b.rules.overallLossPercent,
+            ),
           )))
     ) {
       await this.#blockInTransaction(
@@ -588,7 +597,12 @@ export class PostgresUtcRiskBoundary {
         [
           accountId,
           highWater.highWater,
-          riskFloor(highWater.highWater, b.rules.overallLossPercent!),
+          dailyFloorForMode(
+            mode,
+            highWater.highWater,
+            b.rules.startingBalance,
+            b.rules.overallLossPercent!,
+          ),
           b.captured_at,
         ],
       );

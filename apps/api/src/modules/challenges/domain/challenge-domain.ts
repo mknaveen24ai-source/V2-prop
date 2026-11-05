@@ -1,6 +1,6 @@
 import type { ErrorCode } from "@propfirm/contracts/errors";
 
-export const CHALLENGE_TYPES = ["ONE_STEP"] as const;
+export const CHALLENGE_TYPES = ["ONE_STEP", "TWO_STEP"] as const;
 export type ChallengeType = (typeof CHALLENGE_TYPES)[number];
 
 export const CHALLENGE_STATUSES = [
@@ -38,15 +38,17 @@ export const DEADLINE_EXPIRY_REASON = "CHALLENGE_PHASE_DEADLINE_EXPIRED";
 
 /**
  * Structure only. The profit target of a phase always comes from the purchased rule snapshot
- * (12% for the current One-Step model); there is deliberately no default target here, so an
+ * (12% for One-Step, 6% then 6% for Two-Step); there is deliberately no default target here, so an
  * incomplete snapshot fails closed instead of silently applying a stale value.
  */
 const PHASE_COUNTS = {
   ONE_STEP: 1,
+  TWO_STEP: 2,
 } as const satisfies Record<ChallengeType, number>;
 
 const DISPLAY_NUMBER_NAMESPACES = {
   ONE_STEP: "CHALLENGE_1S",
+  TWO_STEP: "CHALLENGE_2S",
 } as const satisfies Record<ChallengeType, string>;
 
 const CHALLENGE_TRANSITIONS: Readonly<Record<ChallengeStatus, readonly ChallengeStatus[]>> = {
@@ -153,7 +155,9 @@ export function formatPublicAccountId(
   }
   assertValidPhase(challengeType, phaseNumber);
 
-  const prefix = `1S${basePublicNumber.toString().padStart(6, "0")}`;
+  const numeric = basePublicNumber.toString().padStart(6, "0");
+  // OI-13: the historical Two-Step shape `2S{phase}P{number}` (restored from 28abd53^).
+  const prefix = challengeType === "TWO_STEP" ? `2S${phaseNumber}P${numeric}` : `1S${numeric}`;
   return attemptNumber === 1 ? prefix : `${prefix}-R${attemptNumber - 1}`;
 }
 

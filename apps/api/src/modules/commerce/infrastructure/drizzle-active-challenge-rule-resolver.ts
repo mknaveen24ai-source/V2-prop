@@ -13,7 +13,7 @@ interface RuleRow extends QueryResultRow {
   readonly model_code: string;
   readonly model_number: number;
   readonly model_name: string;
-  readonly challenge_type: "ONE_STEP";
+  readonly challenge_type: "ONE_STEP" | "TWO_STEP";
   readonly model_rule_version_id: string;
   readonly rule_version: number;
   readonly daily_loss_percent: string;
@@ -72,7 +72,9 @@ SELECT products.id AS product_id, models.id AS challenge_model_id, models.model_
          'qualifyingWeekPercent', phases.qualifying_week_percent::text
        ) ORDER BY phases.phase_number) AS phases
   FROM challenge_products products
-  JOIN challenge_models models ON models.id=products.model_id AND models.status='ACTIVE' AND models.model_code='PROP_VENTURAS_ONE_STEP' AND models.challenge_type='ONE_STEP'
+  JOIN challenge_models models ON models.id=products.model_id AND models.status='ACTIVE'
+    AND ((models.model_code='PROP_VENTURAS_ONE_STEP' AND models.challenge_type='ONE_STEP')
+      OR (models.model_code='PROP_VENTURAS_TWO_STEP' AND models.challenge_type='TWO_STEP'))
   JOIN challenge_model_rule_versions versions ON versions.model_id=models.id
     AND versions.status='ACTIVE' AND versions.effective_at <= clock_timestamp()
   JOIN challenge_model_phase_rules phases ON phases.rule_version_id=versions.id
@@ -87,23 +89,37 @@ function snapshot(row: RuleRow): ChallengeRuleSnapshotResult {
   if (!Array.isArray(row.phases)) {
     throw commerceError("CHALLENGE_RULE_CONFIGURATION_INVALID", "Challenge phases are invalid");
   }
-  const stepCount = 1;
+  // The product's model selects the approved shape (spec 4.4): One-Step 12%; Two-Step 6% then 6%.
+  const targets =
+    row.model_code === "PROP_VENTURAS_ONE_STEP" && row.challenge_type === "ONE_STEP"
+      ? ["12.00000000"]
+      : row.model_code === "PROP_VENTURAS_TWO_STEP" && row.challenge_type === "TWO_STEP"
+        ? ["6.00000000", "6.00000000"]
+        : undefined;
+  if (targets === undefined) {
+    throw commerceError("CHALLENGE_RULE_CONFIGURATION_INVALID", "Challenge model is not supported");
+  }
+  const stepCount = targets.length;
   if (row.phases.length !== stepCount) {
     throw commerceError("CHALLENGE_RULE_CONFIGURATION_INVALID", "Challenge phase count is invalid");
   }
-  const phase: unknown = row.phases[0];
+  const phasesValid = row.phases.every((value: unknown, index) => {
+    return (
+      isPhase(value) &&
+      value["phaseNumber"] === index + 1 &&
+      value["profitTargetPercent"] === targets[index]
+    );
+  });
   if (
     row.duration_days !== null ||
     row.daily_loss_percent !== "2.00000000" ||
     row.overall_loss_percent !== "4.00000000" ||
     row.consistency_percent !== "35.00000000" ||
-    !isPhase(phase) ||
-    phase["phaseNumber"] !== 1 ||
-    phase["profitTargetPercent"] !== "12.00000000"
+    !phasesValid
   ) {
     throw commerceError(
       "CHALLENGE_RULE_CONFIGURATION_INVALID",
-      "Current one-step rules contradict the approved business model",
+      "Current challenge rules contradict the approved business model",
     );
   }
   const qualification: JsonObject = Object.freeze({
@@ -116,9 +132,9 @@ function snapshot(row: RuleRow): ChallengeRuleSnapshotResult {
   });
   const ruleSnapshot: JsonObject = Object.freeze({
     schemaVersion: 2,
-    businessModel: "ONE_STEP_2026_10",
-    // BR-D01 (D-01, D-62): rule version 4 and later capture max(closed balance, equity) at
-    // 00:00 UTC; earlier versions keep the closed-balance reference they were sold with.
+    ...(row.challenge_type === "ONE_STEP" ? { businessModel: "ONE_STEP_2026_10" } : {}),
+    // Spec D1 to D3: rule version 4 and later capture verified equity at 00:00 UTC; earlier
+    // versions keep the closed-balance reference they were sold with.
     dailyReferenceMode: dailyReferenceModeForRuleVersion(row.rule_version),
     brokerTimeZone: "UTC",
     maxDrawdownType: "TRAILING_BALANCE_REFERENCE",

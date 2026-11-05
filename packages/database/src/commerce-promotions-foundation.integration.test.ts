@@ -37,7 +37,7 @@ describe("Day 17 Commerce promotions migration", () => {
     }
   });
 
-  it("retains the eight Day 17 tables within 64 migrations and 175 application tables", async () => {
+  it("retains the eight Day 17 tables within 65 migrations and 177 application tables", async () => {
     const tables = await testDatabase.client.query<{ table_name: string }>(
       `SELECT table_name FROM information_schema.tables
         WHERE table_schema = 'public' AND table_type = 'BASE TABLE'
@@ -49,8 +49,8 @@ describe("Day 17 Commerce promotions migration", () => {
       [],
     );
     const names = tables.rows.map((row) => row.table_name);
-    expect(names).toHaveLength(175);
-    expect(migrations.rows[0]?.count).toBe("64");
+    expect(names).toHaveLength(177);
+    expect(migrations.rows[0]?.count).toBe("65");
     expect(
       names.filter((name) => DAY_17_TABLES.includes(name as (typeof DAY_17_TABLES)[number])),
     ).toEqual(DAY_17_TABLES);

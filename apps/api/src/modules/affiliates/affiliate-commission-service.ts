@@ -23,6 +23,7 @@ import {
   startingTierSettlement,
   type CommissionCategory,
   type EventCategory,
+  type FirstFundedActivationCategory,
 } from "./affiliate-policy.js";
 import { instantText } from "./affiliate-attribution-service.js";
 import type { AttributionPeriod } from "./affiliate-attribution-service.js";
@@ -54,6 +55,8 @@ export interface CaptureAtIssuanceInput {
   readonly category: CommissionCategory;
   readonly weeks: number;
   readonly now: DbInstant | Date;
+  /** True for the first Funded activation PURCHASE (G4): the policy category must be set, whatever it is. */
+  readonly firstFundedActivation?: boolean;
 }
 
 export interface CaptureAtIssuanceResult {
@@ -164,6 +167,21 @@ async function activePolicy(tx: DatabaseTransaction): Promise<PolicyRow | undefi
 
 export class AffiliateCommissionService {
   /**
+   * G4 read: the ACTIVE policy's `first_funded_activation_category`, or `null` when no policy is
+   * ACTIVE or the value is unset (the caller then refuses an attributed sale). Same shared advisory
+   * lock as `captureAtIssuance`, so an activation either precedes this issuance or waits for it.
+   */
+  async firstFundedActivationCategory(
+    tx: DatabaseTransaction,
+  ): Promise<FirstFundedActivationCategory | null> {
+    const value = (await activePolicy(tx))?.first_funded_activation_category ?? null;
+    if (value === null) return null;
+    if (value !== "FIRST_PURCHASE" && value !== "ORDINARY_RENEWAL" && value !== "REACTIVATION")
+      throw new AffiliateCommissionError("CATEGORY_POLICY_REQUIRED", "first Funded category (G4)");
+    return value;
+  }
+
+  /**
    * Captures, on an attributed obligation, the versions that decide its commission later.
    *
    * - Override: only `ORDINARY_RENEWAL`; the current non-superseded override row of the code
@@ -195,7 +213,9 @@ export class AffiliateCommissionService {
     const multiweekFirst =
       input.category === "FIRST_PURCHASE_MULTIWEEK" ||
       (input.category === "FIRST_PURCHASE" && input.weeks >= 2);
-    const firstFundedActivation = input.scope === "FUNDED" && input.category === "FIRST_PURCHASE";
+    const firstFundedActivation =
+      input.firstFundedActivation === true ||
+      (input.scope === "FUNDED" && input.category === "FIRST_PURCHASE");
     if (multiweekFirst || input.category === "REACTIVATION" || firstFundedActivation) {
       const policy = await activePolicy(tx);
       if (multiweekFirst) {

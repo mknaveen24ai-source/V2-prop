@@ -27,3 +27,4 @@ export * from "./fraud/index.js";
 export * from "./account-lifecycle-authority.js";
 export * from "./funded-lifecycle-authority.js";
 export * from "./evaluation-lifecycle-authority.js";
+export * from "./payout-lifecycle-authority.js";

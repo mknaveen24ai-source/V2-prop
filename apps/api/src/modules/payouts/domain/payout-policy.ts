@@ -405,3 +405,108 @@ export function markPayoutPaid(status: PayoutStatus, providerAccepted: boolean):
   }
   return "PAID";
 }
+
+export const ROLLING_PAYOUT_BALANCE_PERCENT = "102.00000000";
+export const ROLLING_FULL_SETTLEMENT_COUNT = 5;
+export const ROLLING_PAYOUT_POLICY = "UNIVERSAL_ROLLING_DAILY";
+export const ROLLING_REQUEST_POLICY_VERSION = "payout-rolling/request/v1";
+export const ROLLING_APPROVAL_POLICY_VERSION = "payout-rolling/approval/v1";
+export type RollingSettlementMode = "FULL" | "PARTIAL";
+export interface RollingPayoutFacts {
+  fundedAccountStatus: string;
+  fundedMode: string;
+  kycStatus: string;
+  balance: string;
+  originalFundedSize: string;
+  requestedAmount: string;
+  openPositionCount: number;
+  undrainableOrderCount: number;
+  hasActivePayoutForFundedAccount: boolean;
+  passwordReentryVerified: boolean;
+  paidPayoutCount: number;
+}
+export interface RollingPayoutEligibility {
+  requestedGrossAmount: string;
+  eligibleGrossAmount: string;
+  minimumGrossAmount: string;
+  balanceThreshold: string;
+  traderNetAmount: string;
+  firmShare: string;
+  splitTraderPct: string;
+  splitFirmPct: string;
+  paidPayoutCountBefore: number;
+  payoutNumber: number;
+  settlementMode: RollingSettlementMode;
+  remainingBalance: string;
+  originalPrincipal: string;
+}
+export function rollingPayoutAvailability(input: {
+  balance: string;
+  originalFundedSize: string;
+  paidPayoutCount: number;
+}) {
+  const nextTraderSplitPct = universalTraderSplit(input.paidPayoutCount);
+  const principal = decimalFromString(input.originalFundedSize);
+  const minimumGrossAmount = universalMinimumGrossPayout(input.originalFundedSize);
+  const balance = decimalFromString(money(input.balance));
+  const profit = balance.minus(principal);
+  const threshold = principal.times(ROLLING_PAYOUT_BALANCE_PERCENT).div(100);
+  const requiresFullAmount = input.paidPayoutCount < ROLLING_FULL_SETTLEMENT_COUNT;
+  return Object.freeze({
+    balanceThreshold: threshold.toFixed(8),
+    minimumGrossAmount,
+    eligibleGrossAmount: profit.isPositive() ? profit.toFixed(8) : "0.00000000",
+    balanceEligible: balance.greaterThanOrEqualTo(threshold) && profit.isPositive(),
+    requiresFullAmount,
+    settlementMode: requiresFullAmount ? ("FULL" as const) : ("PARTIAL" as const),
+    nextTraderSplitPct,
+  });
+}
+export function assertRollingPayoutEligible(f: RollingPayoutFacts): RollingPayoutEligibility {
+  const guards: readonly [boolean, string][] = [
+    [f.fundedAccountStatus !== "ACTIVE", "PAYOUT_FUNDED_ACCOUNT_NOT_ACTIVE"],
+    [f.fundedMode !== "UNIVERSAL", "PAYOUT_MODE_INVALID"],
+    [f.kycStatus !== "APPROVED", "PAYOUT_KYC_REQUIRED"],
+    [f.openPositionCount !== 0, "PAYOUT_OPEN_POSITIONS"],
+    [f.undrainableOrderCount !== 0, "PAYOUT_ORDERS_DRAINING"],
+    [f.hasActivePayoutForFundedAccount, "PAYOUT_ACTIVE_EXISTS"],
+    [!f.passwordReentryVerified, "PAYOUT_PASSWORD_REENTRY_REQUIRED"],
+  ];
+  for (const [blocked, code] of guards) if (blocked) throw payoutError(code, code);
+  const available = rollingPayoutAvailability(f);
+  if (!available.balanceEligible)
+    throw payoutError(
+      "PAYOUT_BALANCE_BELOW_ELIGIBILITY",
+      "Balance is below rolling payout eligibility",
+    );
+  const requested = decimalFromString(money(f.requestedAmount));
+  const eligible = decimalFromString(available.eligibleGrossAmount);
+  if (available.requiresFullAmount && !requested.equals(eligible))
+    throw payoutError(
+      "PAYOUT_FULL_AMOUNT_REQUIRED",
+      "The first five payouts require all eligible profit",
+    );
+  if (!available.requiresFullAmount && requested.lessThan(available.minimumGrossAmount))
+    throw payoutError("PAYOUT_MINIMUM_NOT_MET", "The gross minimum is two percent of principal");
+  if (requested.greaterThan(eligible))
+    throw payoutError("PAYOUT_AMOUNT_EXCEEDS_ELIGIBLE", "Requested amount exceeds eligible profit");
+  const remaining = decimalFromString(f.balance).minus(requested);
+  if (remaining.lessThan(f.originalFundedSize))
+    throw payoutError("PAYOUT_PRINCIPAL_PROTECTED", "Original principal is protected");
+  const net = requested.times(available.nextTraderSplitPct).div(100).toDecimalPlaces(8);
+  return Object.freeze({
+    requestedGrossAmount: requested.toFixed(8),
+    eligibleGrossAmount: available.eligibleGrossAmount,
+    minimumGrossAmount: available.minimumGrossAmount,
+    balanceThreshold: available.balanceThreshold,
+    traderNetAmount: net.toFixed(8),
+    firmShare: requested.minus(net).toFixed(8),
+    splitTraderPct: available.nextTraderSplitPct,
+    splitFirmPct: decimalFromString("100").minus(available.nextTraderSplitPct).toFixed(8),
+    paidPayoutCountBefore: f.paidPayoutCount,
+    payoutNumber: f.paidPayoutCount + 1,
+    settlementMode: requested.equals(eligible) ? "FULL" : "PARTIAL",
+    remainingBalance: remaining.toFixed(8),
+    originalPrincipal: money(f.originalFundedSize),
+  });
+}

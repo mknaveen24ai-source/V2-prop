@@ -85,6 +85,21 @@ export async function recordAdminAuditEvent(
   return true;
 }
 
+/** Same-transaction audit with its durable identity for authorization evidence. */
+export async function recordAdminAuditEventWithId(
+  executor: AdminAuditExecutor,
+  input: AdminAuditEventInput = {},
+): Promise<string | null> {
+  const context = currentAdminAudit();
+  if (context === undefined) return null;
+  const actor = input.actor ?? context.actor;
+  if (actor === undefined) throw new AdminAuditError("ADMIN_AUDIT_ACTOR_MISSING");
+  const parameters = insertParameters(context, input, actor, true);
+  await executor.query(INSERT_SQL, parameters);
+  context.recorded += 1;
+  return String(parameters[0]);
+}
+
 /** Production fallback only: the handler succeeded but its service path recorded no event in its
  * own transaction. The row says so (`recorded_in_transaction = false`). */
 export async function recordFallbackAdminAuditEvent(

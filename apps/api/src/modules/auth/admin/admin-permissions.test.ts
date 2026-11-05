@@ -89,6 +89,7 @@ describe("Admin scoped permissions", () => {
         "AFFILIATE_COMMISSION_MANAGE",
         "AFFILIATE_DISCOUNT_MANAGE",
         "AFFILIATE_WITHDRAWALS_PROCESS",
+        "PAYOUTS_PROCEED",
       ]),
     );
     expect(new Set(ADMIN_REAUTH_SCOPES).size).toBe(ADMIN_REAUTH_SCOPES.length);
@@ -99,6 +100,7 @@ describe("Admin scoped permissions", () => {
         "AFFILIATE_CATEGORY_POLICY_ACTIVATE",
         "AFFILIATE_WITHDRAWAL_DECISION",
         "BILLING_RECEIPT_RELEASE",
+        "PAYOUT_PROCEED",
       ]),
     );
     expect(ADMIN_PERMISSIONS.filter((name) => /^ADMIN_(SUPER|FINANCE)/.test(name))).toEqual([]);

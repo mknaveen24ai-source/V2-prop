@@ -2,6 +2,9 @@ import { describe, expect, it } from "vitest";
 import { decimalFromString } from "@propfirm/shared/decimal";
 import {
   approvePayout,
+  assertRollingPayoutEligible,
+  rollingPayoutAvailability,
+  type RollingPayoutFacts,
   assertNonScalingPayoutEligible,
   assertUniversalPayoutEligible,
   confirmPayoutDestination,
@@ -247,4 +250,150 @@ describe("Universal Funded payout policy", () => {
       payout.requestedGrossAmount,
     );
   });
+});
+
+const rollingFacts: RollingPayoutFacts = {
+  fundedAccountStatus: "ACTIVE",
+  fundedMode: "UNIVERSAL",
+  kycStatus: "APPROVED",
+  balance: "105000.00000000",
+  originalFundedSize: "100000.00000000",
+  requestedAmount: "5000.00000000",
+  openPositionCount: 0,
+  undrainableOrderCount: 0,
+  hasActivePayoutForFundedAccount: false,
+  passwordReentryVerified: true,
+  paidPayoutCount: 0,
+};
+describe("rolling payout policy V24-V27", () => {
+  it("PS-1 accepts exactly 102 percent without calendar facts", () => {
+    expect(
+      assertRollingPayoutEligible({
+        ...rollingFacts,
+        balance: "102000.00000000",
+        requestedAmount: "2000.00000000",
+      }).remainingBalance,
+    ).toBe("100000.00000000");
+  });
+  it.each([
+    ["PS-2", { balance: "101999.99999999" }, "PAYOUT_BALANCE_BELOW_ELIGIBILITY"],
+    ["PS-3", { balance: "100000.00000000" }, "PAYOUT_BALANCE_BELOW_ELIGIBILITY"],
+    ["PS-4", { balance: "99999.99999999" }, "PAYOUT_BALANCE_BELOW_ELIGIBILITY"],
+    [
+      "PS-5",
+      { fundedAccountStatus: "PAYOUT_LOCKED", kycStatus: "PENDING" },
+      "PAYOUT_FUNDED_ACCOUNT_NOT_ACTIVE",
+    ],
+    ["PS-6", { fundedMode: "NON_SCALING", kycStatus: "PENDING" }, "PAYOUT_MODE_INVALID"],
+    ["PS-7", { kycStatus: "PENDING", openPositionCount: 1 }, "PAYOUT_KYC_REQUIRED"],
+    ["PS-8", { openPositionCount: 1, undrainableOrderCount: 1 }, "PAYOUT_OPEN_POSITIONS"],
+    [
+      "PS-9",
+      { undrainableOrderCount: 1, hasActivePayoutForFundedAccount: true },
+      "PAYOUT_ORDERS_DRAINING",
+    ],
+    [
+      "PS-10",
+      { hasActivePayoutForFundedAccount: true, passwordReentryVerified: false },
+      "PAYOUT_ACTIVE_EXISTS",
+    ],
+    ["PS-11", { passwordReentryVerified: false, balance: "0" }, "PAYOUT_PASSWORD_REENTRY_REQUIRED"],
+  ] as const)("%s fixed refusal order", (_, changes, code) => {
+    expect(() => assertRollingPayoutEligible({ ...rollingFacts, ...changes })).toThrowError(
+      expect.objectContaining({ code }),
+    );
+  });
+  it("PS-12 below-principal availability clamps profit", () =>
+    expect(
+      rollingPayoutAvailability({ ...rollingFacts, balance: "99999" }).eligibleGrossAmount,
+    ).toBe("0.00000000"));
+  it("PS-13 invalid negative N refuses", () =>
+    expect(() => rollingPayoutAvailability({ ...rollingFacts, paidPayoutCount: -1 })).toThrowError(
+      expect.objectContaining({ code: "PAYOUT_TIER_INVALID" }),
+    ));
+  it("PS-14 nonintegral N refuses", () =>
+    expect(() => rollingPayoutAvailability({ ...rollingFacts, paidPayoutCount: 0.5 })).toThrowError(
+      expect.objectContaining({ code: "PAYOUT_TIER_INVALID" }),
+    ));
+  it.each([0, 1, 2, 3, 4, 5])(
+    "PS-15..20 splits advance from paid count %s and preserve residual",
+    (n) => {
+      const result = assertRollingPayoutEligible({
+        ...rollingFacts,
+        paidPayoutCount: n,
+        balance: "105000.00000001",
+        requestedAmount: "5000.00000001",
+      });
+      expect(result.splitTraderPct).toBe(
+        [
+          "60.00000000",
+          "70.00000000",
+          "80.00000000",
+          "90.00000000",
+          "100.00000000",
+          "100.00000000",
+        ][n],
+      );
+      expect(decimalFromString(result.traderNetAmount).plus(result.firmShare).toFixed(8)).toBe(
+        result.requestedGrossAmount,
+      );
+    },
+  );
+  it.each([0, 1, 2, 3, 4])("PS-21..25 first five require exact eligible amount at N=%s", (n) => {
+    for (const requestedAmount of ["2000.00000000", "5000.00000001"]) {
+      expect(() =>
+        assertRollingPayoutEligible({ ...rollingFacts, paidPayoutCount: n, requestedAmount }),
+      ).toThrowError(expect.objectContaining({ code: "PAYOUT_FULL_AMOUNT_REQUIRED" }));
+    }
+  });
+  it("PS-26 exact first full settlement returns principal and 60/40", () =>
+    expect(assertRollingPayoutEligible(rollingFacts)).toMatchObject({
+      traderNetAmount: "3000.00000000",
+      firmShare: "2000.00000000",
+      remainingBalance: "100000.00000000",
+      settlementMode: "FULL",
+    }));
+  it("PS-27 sixth payout accepts minimum", () =>
+    expect(
+      assertRollingPayoutEligible({ ...rollingFacts, paidPayoutCount: 5, requestedAmount: "2000" })
+        .remainingBalance,
+    ).toBe("103000.00000000"));
+  it("PS-28 one unit below minimum refuses", () =>
+    expect(() =>
+      assertRollingPayoutEligible({
+        ...rollingFacts,
+        paidPayoutCount: 5,
+        requestedAmount: "1999.99999999",
+      }),
+    ).toThrowError(expect.objectContaining({ code: "PAYOUT_MINIMUM_NOT_MET" })));
+  it("PS-29 above profit refuses", () =>
+    expect(() =>
+      assertRollingPayoutEligible({
+        ...rollingFacts,
+        paidPayoutCount: 5,
+        requestedAmount: "5000.00000001",
+      }),
+    ).toThrowError(expect.objectContaining({ code: "PAYOUT_AMOUNT_EXCEEDS_ELIGIBLE" })));
+  it("PS-30 sixth full settlement leaves exactly principal", () =>
+    expect(
+      assertRollingPayoutEligible({ ...rollingFacts, paidPayoutCount: 5 }).remainingBalance,
+    ).toBe("100000.00000000"));
+  it("PS-31 partial settlement is labeled partial", () =>
+    expect(
+      assertRollingPayoutEligible({ ...rollingFacts, paidPayoutCount: 5, requestedAmount: "2000" })
+        .settlementMode,
+    ).toBe("PARTIAL"));
+  it("PS-32 partial leaves 101000 from 103000", () =>
+    expect(
+      assertRollingPayoutEligible({
+        ...rollingFacts,
+        paidPayoutCount: 5,
+        balance: "103000",
+        requestedAmount: "2000",
+      }).remainingBalance,
+    ).toBe("101000.00000000"));
+  it("PS-33 late paid counts retain 100 percent", () =>
+    expect(
+      assertRollingPayoutEligible({ ...rollingFacts, paidPayoutCount: 7 }).splitTraderPct,
+    ).toBe("100.00000000"));
 });

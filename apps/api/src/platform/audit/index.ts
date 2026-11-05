@@ -19,6 +19,7 @@ export { AdminAuditInterceptor, auditSurface } from "./admin-audit.interceptor.j
 export {
   AdminAuditError,
   recordAdminAuditEvent,
+  recordAdminAuditEventWithId,
   recordFallbackAdminAuditEvent,
   type AdminAuditEventInput,
   type AdminAuditExecutor,

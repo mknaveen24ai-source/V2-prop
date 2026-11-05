@@ -137,6 +137,7 @@ const PINNED_AUDITED_AND_EXEMPT = [
   "POST /admin/payments/:paymentId/reconcile | AdminPaymentApiController.reconcile | AUDITED PAYMENT_RECONCILE PAYMENT",
   "POST /admin/payments/:paymentId/retry-fulfillment | AdminPaymentApiController.retryFulfillment | AUDITED PAYMENT_RETRY_FULFILLMENT PAYMENT",
   "POST /admin/payouts/:payoutId/paid | AdminPayoutApiController.paid | AUDITED PAYOUT_MARK_PAID PAYOUT",
+  "POST /admin/payouts/:payoutId/proceed | AdminPayoutApiController.proceed | AUDITED PAYOUT_PROCEED PAYOUT",
   "POST /admin/payouts/:payoutId/reconciliation/resolve | AdminPayoutReconciliationController.resolve | AUDITED PAYOUT_RECONCILIATION_RESOLVE PAYOUT",
   "POST /admin/payouts/:payoutId/transition | AdminPayoutApiController.transition | AUDITED PAYOUT_TRANSITION PAYOUT",
   "POST /admin/payouts/competition-prizes/:payoutId/paid | AdminPayoutApiController.competitionPrizePaid | AUDITED COMPETITION_PRIZE_PAYOUT_MARK_PAID PAYOUT",

@@ -43,6 +43,7 @@ export interface PricingPreview {
   readonly net: string;
   /** D11: commission basis = net USD collected after the bound discount. */
   readonly commissionBasis: string;
+  readonly policyBlockedReason: "UNATTRIBUTED_MULTIWEEK_POLICY_REQUIRED" | null;
 }
 
 export class AffiliatePricingService {
@@ -76,6 +77,10 @@ export class AffiliatePricingService {
       discount,
       net,
       commissionBasis: net,
+      policyBlockedReason:
+        input.purpose === "PURCHASE" && input.weeks > 1 && input.affiliateCodeId === null
+          ? "UNATTRIBUTED_MULTIWEEK_POLICY_REQUIRED"
+          : null,
     });
   }
 }

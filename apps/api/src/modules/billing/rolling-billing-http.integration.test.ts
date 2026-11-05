@@ -574,6 +574,7 @@ describe("rolling billing HTTP surface", () => {
         gross: expected.gross,
         net: expected.gross,
         commissionBasis: expected.gross,
+        policyBlockedReason: "UNATTRIBUTED_MULTIWEEK_POLICY_REQUIRED",
       });
       const after = await db.client.query("SELECT count(*)::int n FROM billing_obligations", []);
       expect(after.rows[0]).toEqual(before.rows[0]);

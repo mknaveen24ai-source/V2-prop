@@ -88,7 +88,7 @@ describe("parseAllocationParts (D18 allocation shape, OI-15)", () => {
 describe("captureAtIssuance gates (G2, G3, G4, FD-3)", () => {
   const service = new AffiliateCommissionService();
 
-  it("an unattributed invoice captures nothing and runs no statement (FD-3: no gate without an attribution)", async () => {
+  it("FD-3 blocks unattributed multiweek first purchases before any statement; renewals remain unchanged", async () => {
     const { tx, statements } = recorder();
     for (const category of [
       "FIRST_PURCHASE_MULTIWEEK",
@@ -96,9 +96,15 @@ describe("captureAtIssuance gates (G2, G3, G4, FD-3)", () => {
       "FIRST_PURCHASE",
       "ORDINARY_RENEWAL",
     ] as const) {
-      await expect(
-        service.captureAtIssuance(tx, input({ attribution: null, category, weeks: 3 })),
-      ).resolves.toEqual({
+      const capture = service.captureAtIssuance(
+        tx,
+        input({ attribution: null, category, weeks: 3 }),
+      );
+      if (category === "FIRST_PURCHASE" || category === "FIRST_PURCHASE_MULTIWEEK") {
+        await expect(capture).rejects.toMatchObject({ code: "CATEGORY_POLICY_REQUIRED" });
+        continue;
+      }
+      await expect(capture).resolves.toEqual({
         overrideState: "NONE",
         overrideVersionId: null,
         overrideRate: null,

@@ -105,6 +105,8 @@ export interface CommissionCategoryInput {
   /** True when the subscription's coverage had already expired at the instant of issuance. */
   readonly coverageExpired: boolean;
   readonly weeks: number;
+  /** Optional proof when classifying a returning attributed purchase. */
+  readonly firstPurchaseEligibility?: "ELIGIBLE" | "CONSUMED" | "UNPROVEN";
   /**
    * G4 (D18): the ACTIVE category policy's `first_funded_activation_category`, read by the caller.
    * Only a Funded-scope PURCHASE consults it; `null` or absent refuses (no default is invented).
@@ -118,13 +120,9 @@ export type FirstFundedActivationCategory = "FIRST_PURCHASE" | "ORDINARY_RENEWAL
 /**
  * The single place the commission category of a new obligation is decided.
  *
- * FD-1 (default, pending founder confirmation): every rolling PURCHASE (the first purchase of a new
- * subscription) is a protected FIRST_PURCHASE; weeks >= 2 is FIRST_PURCHASE_MULTIWEEK, whose
- * allocation gate (G2) is enforced by `captureAtIssuance`. No per-customer counter is used.
- *
- * FD-2 (default, pending founder confirmation): Funded reactivation is a Funded-scope RENEWAL issued
- * while the coverage is expired; any other renewal is ORDINARY_RENEWAL. Whether a reactivation counts
- * toward lifetime renewals is gate G3 (`reactivation_counts_toward_renewals`), not decided here.
+ * FD-1: PURCHASE requires the caller's buyer/profile eligibility proof before classification.
+ * A returning attributed purchase has no approved category and must be refused, never reclassified.
+ * FD-2: expired Funded renewals stay blocked pending the founder's replacement definition.
  *
  * A Funded-scope PURCHASE (first Funded activation) is gate G4 (Phase 6): it takes the category the
  * ACTIVE policy names (`firstFundedActivationCategory`); unset refuses with `CATEGORY_POLICY_REQUIRED`
@@ -133,6 +131,14 @@ export type FirstFundedActivationCategory = "FIRST_PURCHASE" | "ORDINARY_RENEWAL
 export function classifyCommissionCategory(input: CommissionCategoryInput): CommissionCategory {
   const weeks = validWeeks(input.weeks);
   if (input.kind === "PURCHASE") {
+    if (
+      input.firstPurchaseEligibility !== undefined &&
+      input.firstPurchaseEligibility !== "ELIGIBLE"
+    )
+      throw new AffiliatePolicyError(
+        "CATEGORY_POLICY_REQUIRED",
+        "returning attributed purchase (FD-1)",
+      );
     if (input.scope !== "EVALUATION") {
       const configured = input.firstFundedActivationCategory;
       if (configured === undefined || configured === null)
@@ -145,7 +151,12 @@ export function classifyCommissionCategory(input: CommissionCategoryInput): Comm
     return weeks === 1 ? "FIRST_PURCHASE" : "FIRST_PURCHASE_MULTIWEEK";
   }
   if (input.kind === "RENEWAL") {
-    return input.scope === "FUNDED" && input.coverageExpired ? "REACTIVATION" : "ORDINARY_RENEWAL";
+    if (input.scope === "FUNDED" && input.coverageExpired)
+      throw new AffiliatePolicyError(
+        "CATEGORY_POLICY_REQUIRED",
+        "Funded reactivation definition (FD-2)",
+      );
+    return "ORDINARY_RENEWAL";
   }
   throw invalid("kind must be PURCHASE or RENEWAL");
 }

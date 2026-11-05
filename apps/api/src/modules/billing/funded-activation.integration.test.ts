@@ -509,19 +509,25 @@ describe("paid Funded activation on PostgreSQL (FA)", () => {
     "FA-2 (%s origin) prices by origin plan and size, with a FUNDED subscription and no checkout",
     async (plan) => {
       const j = await journey({ plan });
-      const three = issued(await sell(j, 3));
+      await expect(sell(j, 3)).rejects.toMatchObject({ code: "CATEGORY_POLICY_REQUIRED" });
+      expect(
+        await count("SELECT 1 FROM weekly_subscriptions WHERE funded_account_id=$1", [
+          j.fundedAccountId,
+        ]),
+      ).toBe(0);
+      const three = issued(await sell(j, 1));
       const unit = price(plan, "10000");
       expect(three).toMatchObject({
         purpose: "FUNDED_ACTIVATION",
-        purchasedWeeks: 3,
+        purchasedWeeks: 1,
         unitPrice: unit,
         discountSource: "NONE",
         discountAmount: "0.00000000",
-        commissionCategory: "FIRST_PURCHASE_MULTIWEEK",
+        commissionCategory: "FIRST_PURCHASE",
         state: "DUE",
         evaluationChallengeId: null,
       });
-      expect(Number(three.amount)).toBeCloseTo(Number(unit) * 3, 8);
+      expect(Number(three.amount)).toBeCloseTo(Number(unit), 8);
       expect(three.baseAmount).toBe(three.amount);
       const subscription = await subscriptionOf(j.fundedAccountId);
       expect(subscription).toMatchObject({
@@ -545,8 +551,8 @@ describe("paid Funded activation on PostgreSQL (FA)", () => {
         ]),
       ).toBe(1);
       const key = randomUUID();
-      const first = issued(await sell(j, 2, { idempotencyKey: key }));
-      expect(issued(await sell(j, 2, { idempotencyKey: key }))).toEqual(first);
+      const first = issued(await sell(j, 1, { idempotencyKey: key }));
+      expect(issued(await sell(j, 1, { idempotencyKey: key }))).toEqual(first);
       await expect(sell(j, 3, { idempotencyKey: key })).rejects.toMatchObject({
         code: "IDEMPOTENCY_CONFLICT",
       });
@@ -644,7 +650,7 @@ describe("paid Funded activation on PostgreSQL (FA)", () => {
         `SELECT ${TS("paid_through")} AS paid_through, version::text FROM weekly_subscriptions WHERE id=$1`,
         [j.evaluationSubscriptionId],
       );
-      const paid = await payFunded(j, 2);
+      const paid = await payFunded(j, 1);
       expect((await obligationRow(paid.obligation.obligationId)).state).toBe("SETTLED");
       const account = await shellRow(j.fundedAccountId);
       expect(account).toMatchObject({
@@ -680,8 +686,8 @@ describe("paid Funded activation on PostgreSQL (FA)", () => {
       );
       expect(period).toMatchObject({
         kind: "INITIAL",
-        weeks: 2,
-        seconds: String(2 * 604800),
+        weeks: 1,
+        seconds: String(604800),
         same_ms: true,
       });
       expect(period.start).toBe(period.activated);
@@ -737,7 +743,7 @@ describe("paid Funded activation on PostgreSQL (FA)", () => {
 
   it("FA-7 a blocked confirmation is held: money kept, no activation, no time; release starts the full interval then", async () => {
     const j = await journey();
-    const obligation = issued(await sell(j, 2));
+    const obligation = issued(await sell(j, 1));
     const due = await invoiceFor(j.userId, obligation.obligationId);
     await planted("kyc_cases", () =>
       q("UPDATE kyc_cases SET status='UNDER_REVIEW' WHERE source_challenge_id=$1", [j.challengeId]),
@@ -794,7 +800,7 @@ describe("paid Funded activation on PostgreSQL (FA)", () => {
          FROM billing_periods WHERE subscription_id=$1`,
       [obligation.subscriptionId, heldAt.at],
     );
-    expect(period).toMatchObject({ later: true, seconds: String(2 * 604800) });
+    expect(period).toMatchObject({ later: true, seconds: String(604800) });
     expect((await shellRow(j.fundedAccountId)).status).toBe("ACTIVE");
     expect(
       (

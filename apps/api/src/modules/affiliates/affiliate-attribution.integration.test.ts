@@ -88,28 +88,31 @@ describe("affiliate attribution (V41)", () => {
     expect((await tx((t) => service.currentPeriod(t, buyer, at(1000))))?.id).toBe(second.period.id);
   });
 
-  it("re-entering the same code does not restart a valid period (DEV-1) but does after expiry", async () => {
+  it("FD-4 refuses explicit same-code reentry while current, expired or superseded without mutations", async () => {
     await setDatabaseRiskClock(db, T0);
     const buyer = await seedUser(db, T0);
     const first = await tx((t) =>
       service.recordCode(t, { buyerUserId: buyer, code: "ALPHA24", source: "CHECKOUT" }),
     );
-    await setDatabaseRiskClock(db, at(500));
-    const again = await tx((t) =>
-      service.recordCode(t, { buyerUserId: buyer, code: "alpha24", source: "CODE_ENTRY" }),
+    for (const hours of [500, 2200]) {
+      await setDatabaseRiskClock(db, at(hours));
+      await expect(
+        tx((t) =>
+          service.recordCode(t, { buyerUserId: buyer, code: " alpha24 ", source: "CODE_ENTRY" }),
+        ),
+      ).rejects.toMatchObject({ code: "AFFILIATE_CODE_REENTRY_POLICY_REQUIRED" });
+      expect(await tx((t) => service.history(t, buyer))).toEqual([first.period]);
+    }
+    await tx((t) =>
+      service.recordCode(t, { buyerUserId: buyer, code: "BRAVO24", source: "CODE_ENTRY" }),
     );
-    expect(again.recorded).toBe(false);
-    expect(again.period.id).toBe(first.period.id);
-    expect(again.period.expiresAt.toISOString()).toBe(at(2160).toISOString());
-    await setDatabaseRiskClock(db, at(2200));
-    expect(await tx((t) => service.currentPeriod(t, buyer, at(2200)))).toBeNull();
-    const renewed = await tx((t) =>
-      service.recordCode(t, { buyerUserId: buyer, code: "ALPHA24", source: "CODE_ENTRY" }),
-    );
-    expect(renewed.recorded).toBe(true);
-    expect(renewed.supersededPeriodId).toBe(first.period.id);
-    expect(renewed.period.recordedAt.toISOString()).toBe(at(2200).toISOString());
-    expect((await tx((t) => service.history(t, buyer))).length).toBe(2);
+    const history = await tx((t) => service.history(t, buyer));
+    await expect(
+      tx((t) =>
+        service.recordCode(t, { buyerUserId: buyer, code: "ALPHA24", source: "CODE_ENTRY" }),
+      ),
+    ).rejects.toMatchObject({ code: "AFFILIATE_CODE_REENTRY_POLICY_REQUIRED" });
+    expect(await tx((t) => service.history(t, buyer))).toEqual(history);
   });
 
   it("dormant return, payment and login never restore an expired attribution", async () => {

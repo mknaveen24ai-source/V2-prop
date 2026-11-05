@@ -16,7 +16,8 @@ import type { DatabaseTransaction, DbInstant, QueryResultRow } from "@propfirm/d
 
 export type AttributionSource = "CHECKOUT" | "CODE_ENTRY";
 
-export type AffiliateAttributionErrorCode = "AFFILIATE_CODE_INVALID" | "AFFILIATE_SELF_REFERRAL";
+export type AffiliateAttributionErrorCode =
+  "AFFILIATE_CODE_INVALID" | "AFFILIATE_SELF_REFERRAL" | "AFFILIATE_CODE_REENTRY_POLICY_REQUIRED";
 
 export class AffiliateAttributionError extends Error {
   readonly code: AffiliateAttributionErrorCode;
@@ -46,7 +47,7 @@ export interface RecordCodeInput {
 
 export interface RecordCodeResult {
   readonly period: AttributionPeriod;
-  /** True when a new period row was written; false when the same code was already current. */
+  /** True when a new period row was written. Explicit same-code reuse is refused (FD-4). */
   readonly recorded: boolean;
   /** The period this one superseded, when a different code (or an expired period) was replaced. */
   readonly supersededPeriodId: string | null;
@@ -94,8 +95,7 @@ export class AffiliateAttributionService {
    *
    * Replacement rules (D13, design 4.3):
    * - a different valid code supersedes the current period and starts a fresh 2,160 h period;
-   * - the same code while its period is still valid is a no-op (no restart; DEV-1);
-   * - the same code after expiry starts a fresh period (expiry needs a newly entered valid code).
+   * - any explicit reentry of a historically used code is refused pending founder policy (FD-4).
    */
   async recordCode(tx: DatabaseTransaction, input: RecordCodeInput): Promise<RecordCodeResult> {
     const code = (
@@ -117,6 +117,18 @@ export class AffiliateAttributionService {
     if (code.user_id === input.buyerUserId)
       throw new AffiliateAttributionError("AFFILIATE_SELF_REFERRAL");
 
+    // FD-4: explicit reuse is blocked across current, expired and superseded periods.
+    // An already stored valid period can still be used without presenting the code again.
+    if (
+      (
+        await tx.query(
+          "SELECT id FROM affiliate_attribution_periods WHERE buyer_user_id=$1 AND affiliate_code_id=$2 LIMIT 1",
+          [input.buyerUserId, code.id],
+        )
+      ).rows.length > 0
+    )
+      throw new AffiliateAttributionError("AFFILIATE_CODE_REENTRY_POLICY_REQUIRED");
+
     const current = (
       await tx.query<PeriodRow & { still_valid: boolean }>(
         `SELECT ${PERIOD_COLUMNS},
@@ -127,14 +139,6 @@ export class AffiliateAttributionService {
         [input.buyerUserId],
       )
     ).rows[0];
-    if (current !== undefined && current.still_valid && current.affiliate_code_id === code.id) {
-      return Object.freeze({
-        period: toPeriod(current),
-        recorded: false,
-        supersededPeriodId: null,
-      });
-    }
-
     const id = randomUUID();
     if (current !== undefined) {
       // The deferred FK on superseded_by_id lets the old row point at the not-yet-inserted new row.

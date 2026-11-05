@@ -135,17 +135,32 @@ describe("classifyCommissionCategory (FD-1 and FD-2 defaults, isolated)", () => 
     ).toBe("FIRST_PURCHASE_MULTIWEEK");
   });
 
-  // FD-2: reactivation = Funded-scope renewal issued while expired.
-  it("FD-2: a Funded renewal issued while expired is REACTIVATION (any weeks)", () => {
+  it.each(["CONSUMED", "UNPROVEN"] as const)(
+    "FD-1 refuses a %s relationship instead of inventing a category",
+    (firstPurchaseEligibility) => {
+      expect(() =>
+        classifyCommissionCategory({
+          kind: "PURCHASE",
+          scope: "EVALUATION",
+          coverageExpired: false,
+          weeks: 1,
+          firstPurchaseEligibility,
+        }),
+      ).toThrow("CATEGORY_POLICY_REQUIRED");
+    },
+  );
+
+  // FD-2: founder kept the proposed reactivation definition blocked.
+  it("FD-2: an expired Funded renewal is blocked for any weeks", () => {
     for (const weeks of [1, 2, 4]) {
-      expect(
+      expect(() =>
         classifyCommissionCategory({
           kind: "RENEWAL",
           scope: "FUNDED",
           coverageExpired: true,
           weeks,
         }),
-      ).toBe("REACTIVATION");
+      ).toThrow("CATEGORY_POLICY_REQUIRED");
     }
   });
 
@@ -220,7 +235,7 @@ describe("classifyCommissionCategory (FD-1 and FD-2 defaults, isolated)", () => 
     );
   });
 
-  it("G4 never affects an Evaluation PURCHASE or any renewal", () => {
+  it("G4 never overrides Evaluation classification or the blocked Funded reactivation rule", () => {
     expect(
       classifyCommissionCategory({
         kind: "PURCHASE",
@@ -230,7 +245,7 @@ describe("classifyCommissionCategory (FD-1 and FD-2 defaults, isolated)", () => 
         firstFundedActivationCategory: "REACTIVATION",
       }),
     ).toBe("FIRST_PURCHASE");
-    expect(
+    expect(() =>
       classifyCommissionCategory({
         kind: "RENEWAL",
         scope: "FUNDED",
@@ -238,7 +253,7 @@ describe("classifyCommissionCategory (FD-1 and FD-2 defaults, isolated)", () => 
         weeks: 1,
         firstFundedActivationCategory: "FIRST_PURCHASE",
       }),
-    ).toBe("REACTIVATION");
+    ).toThrow("CATEGORY_POLICY_REQUIRED");
   });
 
   it.each([0, -1, 1.5, Number.NaN])("refuses weeks %s", (weeks) => {

@@ -146,6 +146,8 @@ export class RollingBillingError extends Error {
 
 /** The immutable quote of an issued rolling invoice (money as 8 dp text). */
 export interface RollingObligationView {
+  /** Current policy gate; never rewrites the immutable issued invoice. */
+  readonly policyBlockedReason?: string | null;
   readonly subscriptionId: string;
   readonly obligationId: string;
   readonly purpose: RollingObligationPurpose;

@@ -41,6 +41,7 @@ import { challengeCreationTransactionForDatabaseTransaction } from "../challenge
 import type { CreateChallengeOrderUseCase } from "../commerce/application/create-challenge-order.js";
 import type { FulfillPaidChallengeOrderUseCase } from "../commerce/application/fulfill-paid-challenge-order.js";
 import { paymentSettlementTransactionForDatabaseTransaction } from "../commerce/infrastructure/payment-settlement-transaction.js";
+import { rollingCommercialPolicyBlock } from "../affiliates/affiliate-first-purchase-authority.js";
 import type { AffiliateCommissionService } from "../affiliates/affiliate-commission-service.js";
 import type { AffiliateDiscountService } from "../affiliates/affiliate-discount-service.js";
 import type { CouponService } from "../coupons/coupon-service.js";
@@ -200,6 +201,11 @@ export async function decideRollingFulfillment(
     if (context.verifiedAt.getTime() > obligation.invoice_valid_until.getTime())
       return held("INVOICE_VALIDITY_UNPROVEN");
   }
+
+  // Founder correction gates also apply to existing provisional invoices and Admin RELEASE.
+  // Return HELD before grant so verified money retains its durable receipt instead of rolling back.
+  const policyBlock = await rollingCommercialPolicyBlock(tx, obligation.id, now.text);
+  if (policyBlock !== null) return held(policyBlock);
 
   // 4. Phase 6 hook (D17 KYC/capacity for Funded); the evaluation path allows.
   const eligible = await deps.eligibility.assertConfirmable(tx, {

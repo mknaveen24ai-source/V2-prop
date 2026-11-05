@@ -33,11 +33,16 @@ import type { CreateChallengeOrderUseCase } from "../commerce/application/create
 import type { FulfillPaidChallengeOrderUseCase } from "../commerce/application/fulfill-paid-challenge-order.js";
 import type { PaymentSettlementTransaction } from "../commerce/application/payment-settlement-transaction.js";
 import { databaseTransactionForPaymentSettlement } from "../commerce/infrastructure/payment-settlement-transaction.js";
+import {
+  readFirstPurchaseEligibility,
+  rollingCommercialPolicyBlock,
+} from "../affiliates/affiliate-first-purchase-authority.js";
 import { AffiliateAttributionService } from "../affiliates/affiliate-attribution-service.js";
 import { AffiliateCommissionService } from "../affiliates/affiliate-commission-service.js";
 import { AffiliateDiscountService } from "../affiliates/affiliate-discount-service.js";
 import type { AffiliateDiscountResolution } from "../affiliates/affiliate-discount-policy.js";
 import {
+  AffiliatePolicyError,
   classifyCommissionCategory,
   type CommissionCategory,
   type FirstFundedActivationCategory,
@@ -387,8 +392,28 @@ export class RollingBillingService implements BillingPort {
           )
         ).rows[0]?.expired === true
       : false;
+    if (!renewal && period === null && input.weeks > 1)
+      throw new AffiliatePolicyError(
+        "CATEGORY_POLICY_REQUIRED",
+        "unattributed multiweek purchase (FD-3)",
+      );
+    const firstPurchaseEligibility =
+      !renewal && period !== null
+        ? (
+            await readFirstPurchaseEligibility(tx, {
+              buyerUserId: input.userId,
+              affiliateId: period.affiliateId,
+            })
+          ).status
+        : "ELIGIBLE";
+    if (firstPurchaseEligibility !== "ELIGIBLE")
+      throw new AffiliatePolicyError(
+        "CATEGORY_POLICY_REQUIRED",
+        `first purchase relationship ${firstPurchaseEligibility}`,
+      );
+
     // G4 (D18): an attributed first Funded activation takes the ACTIVE policy's category and is
-    // refused while it is unset; an unattributed one sells (FD-3) and needs no policy.
+    // refused while it is unset; an unattributed single-week purchase needs no category policy (FD-3 blocks multiweek).
     let firstFundedCategory: FirstFundedActivationCategory | null = null;
     if (funded && period !== null)
       firstFundedCategory = await this.deps.commissions.firstFundedActivationCategory(tx);
@@ -401,6 +426,7 @@ export class RollingBillingService implements BillingPort {
             kind: renewal ? "RENEWAL" : "PURCHASE",
             scope,
             coverageExpired,
+            firstPurchaseEligibility,
             weeks: input.weeks,
             ...(funded ? { firstFundedActivationCategory: firstFundedCategory } : {}),
           });
@@ -732,6 +758,11 @@ export class RollingBillingService implements BillingPort {
       priceVersionId: row.price_version_id,
       evaluationChallengeId: row.evaluation_challenge_id,
       state: row.state,
+      policyBlockedReason: await rollingCommercialPolicyBlock(
+        tx,
+        row.id,
+        (await readDatabaseRiskNow(tx)).text,
+      ),
     });
   }
 
@@ -799,6 +830,11 @@ export class RollingBillingService implements BillingPort {
           ).rows[0]!;
           if (current.state !== "HELD" && o.state !== "SETTLED")
             throw new RollingBillingError("COUPON_RESERVATION_RELEASED");
+        }
+        if (o.state !== "SETTLED" && o.state !== "PROMOTED") {
+          const now = await readDatabaseRiskNow(tx);
+          const blocked = await rollingCommercialPolicyBlock(tx, o.id, now.text);
+          if (blocked !== null) throw new AffiliatePolicyError("CATEGORY_POLICY_REQUIRED", blocked);
         }
         const existing = (
           await tx.query<{ id: string; public_payment_id: string } & QueryResultRow>(

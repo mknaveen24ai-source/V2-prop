@@ -1389,4 +1389,77 @@ describe("rolling billing concurrency matrix (RACE-1..13)", () => {
     ]);
     expect(await outboxFor(due.obligationId, "SubscriptionExtended")).toHaveLength(1);
   });
+  it("S6 FD-1 two preissued purchases using different codes of one affiliate serialize: one grants, the other holds", async () => {
+    const userId = await seedUser(db, new Date());
+    const affiliate = await seedAffiliate(db, new Date(), `S6R${randomUUID().slice(0, 8)}`);
+    const otherCode = `S6ALT${randomUUID().slice(0, 8)}`.toUpperCase();
+    await q(
+      "INSERT INTO affiliate_codes(id,affiliate_id,code_normalized,code_display,code_source,status,created_at,updated_at) VALUES($1,$2,$3,$3,'CUSTOM','ACTIVE',now(),now())",
+      [randomUUID(), affiliate.affiliateId, otherCode],
+    );
+    const issue = async (affiliateCode: string) => {
+      const result = await rolling.issue({
+        userId,
+        kind: "PURCHASE",
+        productId,
+        weeks: 1,
+        idempotencyKey: randomUUID(),
+        affiliateCode,
+      });
+      if (result.outcome !== "ISSUED") throw new Error("S6_ISSUE_REFUSED");
+      return {
+        obligation: result.obligation,
+        due: await invoiceFor(userId, result.obligation.obligationId),
+      };
+    };
+    const a = await issue(affiliate.code);
+    const b = await issue(otherCode);
+    const blocker = await hold("SELECT id FROM users WHERE id=$1 FOR UPDATE", [userId]);
+    const results = await race(blocker, [
+      () => complete(a.due.invoice),
+      () => complete(b.due.invoice),
+    ]);
+    expect(results.every((r) => r.status === "fulfilled")).toBe(true);
+    const states = (
+      await q<{ state: string }>(
+        "SELECT state FROM billing_obligations WHERE id=ANY($1::uuid[]) ORDER BY state",
+        [[a.obligation.obligationId, b.obligation.obligationId]],
+      )
+    ).rows.map((r) => r.state);
+    expect(states).toEqual(["REVIEW", "SETTLED"]);
+    expect(
+      (
+        await row<{ n: string }>(
+          "SELECT count(*)::text n FROM billing_periods WHERE subscription_id=ANY($1::uuid[])",
+          [[a.obligation.subscriptionId, b.obligation.subscriptionId]],
+        )
+      ).n,
+    ).toBe("1");
+    expect(
+      (
+        await row<{ n: string }>(
+          "SELECT count(*)::text n FROM affiliate_commission_events WHERE affiliate_id=$1",
+          [affiliate.affiliateId],
+        )
+      ).n,
+    ).toBe("1");
+    expect(
+      (
+        await row<{ n: string }>(
+          "SELECT count(*)::text n FROM ledger_transactions WHERE source_id=ANY($1::uuid[]) AND transaction_type='WEEKLY_BILLING_RECEIPT_HELD'",
+          [[a.due.paymentId, b.due.paymentId]],
+        )
+      ).n,
+    ).toBe("1");
+    const held = await row<{ id: string }>(
+      "SELECT id FROM billing_obligations WHERE id=ANY($1::uuid[]) AND state='REVIEW'",
+      [[a.obligation.obligationId, b.obligation.obligationId]],
+    );
+    expect(
+      await rolling.releaseHeldReceipt(admin.adminId, held.id, {
+        reason: "No replacement policy",
+        auditEventId: (await audited("billing.release")).auditEventId,
+      }),
+    ).toEqual({ outcome: "STILL_HELD", reason: "FIRST_PURCHASE_RELATIONSHIP_CONSUMED" });
+  });
 });

@@ -457,10 +457,10 @@ describe("affiliate commission (V39, V40, V45)", () => {
       await expect(gate("FIRST_PURCHASE", 1, "FUNDED")).rejects.toMatchObject({
         code: "CATEGORY_POLICY_REQUIRED",
       });
-      // FD-3: an unattributed multiweek first purchase is not gated; ordinary and single-week cases never are.
-      await expect(gate("FIRST_PURCHASE_MULTIWEEK", 2, "EVALUATION", false)).resolves.toMatchObject(
-        { overrideState: "NONE" },
-      );
+      // FD-3: unattributed multiweek first purchases stay blocked.
+      await expect(gate("FIRST_PURCHASE_MULTIWEEK", 2, "EVALUATION", false)).rejects.toMatchObject({
+        code: "CATEGORY_POLICY_REQUIRED",
+      });
       await expect(gate("FIRST_PURCHASE", 1)).resolves.toMatchObject({
         overrideState: "NONE",
         categoryPolicyVersionId: null,

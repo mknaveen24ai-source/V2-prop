@@ -229,7 +229,7 @@ describe("migration 0064 Two-Step catalog (TS-CAT-1..5)", () => {
       (await q(database, "SELECT count(*)::int AS n FROM drizzle.__drizzle_migrations")).rows[0]![
         "n"
       ],
-    ).toBe(65);
+    ).toBe(66);
     // only rows that did not exist before were added: restrict the digest to the pre-existing model
     const after = (
       await q(

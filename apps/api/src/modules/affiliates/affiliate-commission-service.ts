@@ -25,6 +25,7 @@ import {
   type EventCategory,
   type FirstFundedActivationCategory,
 } from "./affiliate-policy.js";
+import { readFirstPurchaseEligibility } from "./affiliate-first-purchase-authority.js";
 import { instantText } from "./affiliate-attribution-service.js";
 import type { AttributionPeriod } from "./affiliate-attribution-service.js";
 
@@ -49,7 +50,7 @@ export type OverrideState = "NONE" | "APPLIED";
 export type CommissionScope = "EVALUATION" | "FUNDED";
 
 export interface CaptureAtIssuanceInput {
-  /** The buyer's current attribution; `null` when unattributed (nothing is captured, no gate runs). */
+  /** The buyer's current attribution; `null` when unattributed (FD-3 still blocks multiweek first purchases). */
   readonly attribution: Pick<AttributionPeriod, "id" | "affiliateId" | "affiliateCodeId"> | null;
   readonly scope: CommissionScope;
   readonly category: CommissionCategory;
@@ -188,7 +189,7 @@ export class AffiliateCommissionService {
    *   (`active` -> APPLIED with its rate, otherwise or absent -> NONE). The code row is locked
    *   `FOR SHARE` first so an override edit (which holds it `FOR UPDATE`) either precedes or follows
    *   this issuance entirely (RACE-8); the version is then read by a new statement.
-   * - G2 (FD-3 keeps unattributed multiweek first purchases unaffected): attributed multiweek first
+   * - G2 (FD-3 blocks unattributed multiweek first purchases): attributed multiweek first
    *   purchase needs a complete D18 allocation for `weeks`, else `CATEGORY_POLICY_REQUIRED`.
    * - G3 (FD-2): attributed REACTIVATION needs `reactivation_counts_toward_renewals` set.
    * - G4: attributed first Funded activation (FUNDED scope, FIRST_PURCHASE) needs
@@ -205,7 +206,19 @@ export class AffiliateCommissionService {
       overrideRate: null,
       categoryPolicyVersionId: null,
     });
-    if (input.attribution === null) return none;
+    if (input.attribution === null) {
+      if (
+        input.weeks > 1 &&
+        (input.firstFundedActivation === true ||
+          input.category === "FIRST_PURCHASE" ||
+          input.category === "FIRST_PURCHASE_MULTIWEEK")
+      )
+        throw new AffiliateCommissionError(
+          "CATEGORY_POLICY_REQUIRED",
+          "unattributed multiweek purchase (FD-3)",
+        );
+      return none;
+    }
     if (!Number.isSafeInteger(input.weeks) || input.weeks < 1)
       throw new AffiliateCommissionError("COMMISSION_ALLOCATION_INVALID", "weeks");
 
@@ -302,9 +315,10 @@ export class AffiliateCommissionService {
           affiliate_id: string;
           affiliate_code_id: string;
           affiliate_user_id: string;
+          buyer_user_id: string;
         } & QueryResultRow
       >(
-        `SELECT p.affiliate_id, p.affiliate_code_id, a.user_id AS affiliate_user_id
+        `SELECT p.affiliate_id, p.affiliate_code_id, p.buyer_user_id, a.user_id AS affiliate_user_id
            FROM affiliate_attribution_periods p JOIN affiliate_profiles a ON a.id = p.affiliate_id
           WHERE p.id = $1`,
         [obligation.attribution_period_id],
@@ -316,6 +330,21 @@ export class AffiliateCommissionService {
     const at = instantText(input.now);
     const basis = moneyFromString(obligation.commission_basis);
     if (!basis.gt(0)) throw new AffiliateCommissionError("COMMISSION_BASIS_NOT_POSITIVE");
+
+    const payment = (
+      await tx.query<{ user_id: string; billing_obligation_id: string | null } & QueryResultRow>(
+        "SELECT user_id,billing_obligation_id FROM payments WHERE id=$1",
+        [input.payment.id],
+      )
+    ).rows[0];
+    if (
+      payment === undefined ||
+      payment.user_id !== period.buyer_user_id ||
+      payment.billing_obligation_id !== obligation.id
+    )
+      throw new AffiliateCommissionError("COMMISSION_ATTRIBUTION_MISMATCH");
+    // Buyer before affiliate progress: different subscriptions/codes of the same pair serialize.
+    await tx.query("SELECT id FROM users WHERE id=$1 FOR UPDATE", [period.buyer_user_id]);
 
     // (1) + (2) the canonical per-affiliate serialization point.
     await tx.query(
@@ -347,6 +376,23 @@ export class AffiliateCommissionService {
         commissionTotal: moneyToString(total),
         replayed: true,
       };
+    }
+
+    if (
+      obligation.purpose === "SUBSCRIPTION_PURCHASE" ||
+      obligation.purpose === "FUNDED_ACTIVATION" ||
+      obligation.commission_category === "FIRST_PURCHASE" ||
+      obligation.commission_category === "FIRST_PURCHASE_MULTIWEEK"
+    ) {
+      const eligibility = await readFirstPurchaseEligibility(tx, {
+        buyerUserId: period.buyer_user_id,
+        affiliateId: period.affiliate_id,
+      });
+      if (eligibility.status !== "ELIGIBLE")
+        throw new AffiliateCommissionError(
+          "CATEGORY_POLICY_REQUIRED",
+          `first purchase relationship ${eligibility.status}`,
+        );
     }
 
     // The captured category policy (G2/G3) decides the allocation and the reactivation count rule.

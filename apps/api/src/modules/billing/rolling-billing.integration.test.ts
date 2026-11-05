@@ -395,25 +395,25 @@ describe("rolling billing service on PostgreSQL (RB)", () => {
   // Issuance
   // ---------------------------------------------------------------------------------------------
 
-  it("RB-ISSUE-1 quotes N weeks from the published unit price (not the catalog base price) with every rolling column", async () => {
+  it("RB-ISSUE-1 quotes one allowed week from the published unit price (not the catalog base price) with every rolling column", async () => {
     const userId = await newUser();
-    const result = issued(await purchase(userId, 3));
+    const result = issued(await purchase(userId, 1));
     expect(result).toMatchObject({
       purpose: "SUBSCRIPTION_PURCHASE",
-      purchasedWeeks: 3,
-      durationSeconds: String(3 * WEEK_SECONDS),
+      purchasedWeeks: 1,
+      durationSeconds: String(WEEK_SECONDS),
       unitPrice: "14.99000000",
-      baseAmount: "44.97000000",
+      baseAmount: "14.99000000",
       discountAmount: "0.00000000",
-      amount: "44.97000000",
+      amount: "14.99000000",
       discountSource: "NONE",
-      commissionCategory: "FIRST_PURCHASE_MULTIWEEK",
+      commissionCategory: "FIRST_PURCHASE",
       state: "DUE",
       currency: "USD",
     });
     const o = await obligation(result.obligationId);
     expect(o).toMatchObject({
-      commission_basis: "44.97000000",
+      commission_basis: "14.99000000",
       override_state: "NONE",
       period_start: null,
       period_end: null,
@@ -439,8 +439,8 @@ describe("rolling billing service on PostgreSQL (RB)", () => {
       [result.subscriptionId],
     );
     expect(checkout).toMatchObject({
-      unit_base_amount: "44.97000000",
-      total_final_amount: "44.97000000",
+      unit_base_amount: "14.99000000",
+      total_final_amount: "14.99000000",
     });
     // A single week classifies as FIRST_PURCHASE (FD-1).
     expect(issued(await purchase(await newUser(), 1)).commissionCategory).toBe("FIRST_PURCHASE");
@@ -449,7 +449,11 @@ describe("rolling billing service on PostgreSQL (RB)", () => {
   it("RB-ISSUE-2 offers weeks 1 to 4 only, even though the database accepts any positive integer", async () => {
     const userId = await newUser();
     await expect(purchase(userId, 5)).rejects.toMatchObject({ code: "WEEKS_NOT_OFFERED" });
-    for (const weeks of [1, 2, 3, 4]) {
+    for (const weeks of [2, 3, 4])
+      await expect(purchase(userId, weeks)).rejects.toMatchObject({
+        code: "CATEGORY_POLICY_REQUIRED",
+      });
+    for (const weeks of [1]) {
       const result = issued(await purchase(await newUser(), weeks));
       expect(result.purchasedWeeks).toBe(weeks);
       expect(result.durationSeconds).toBe(String(weeks * WEEK_SECONDS));
@@ -459,8 +463,8 @@ describe("rolling billing service on PostgreSQL (RB)", () => {
   it("RB-ISSUE-3 replays the same key and request untouched and rejects the same key with changed weeks", async () => {
     const userId = await newUser();
     const key = randomUUID();
-    const first = issued(await purchase(userId, 2, { idempotencyKey: key }));
-    const replay = issued(await purchase(userId, 2, { idempotencyKey: key }));
+    const first = issued(await purchase(userId, 1, { idempotencyKey: key }));
+    const replay = issued(await purchase(userId, 1, { idempotencyKey: key }));
     expect(replay).toEqual(first);
     await expect(purchase(userId, 3, { idempotencyKey: key })).rejects.toMatchObject({
       code: "IDEMPOTENCY_CONFLICT",
@@ -476,12 +480,12 @@ describe("rolling billing service on PostgreSQL (RB)", () => {
 
   it("RB-ISSUE-4 refuses a stale preview with the server net and writes nothing", async () => {
     const userId = await newUser();
-    const stale = await purchase(userId, 2, { expectedNetAmount: "20.00" });
-    expect(stale).toEqual({ outcome: "REFUSED", reason: "STALE_PREVIEW", net: "29.98000000" });
+    const stale = await purchase(userId, 1, { expectedNetAmount: "20.00" });
+    expect(stale).toEqual({ outcome: "REFUSED", reason: "STALE_PREVIEW", net: "14.99000000" });
     expect(await count("SELECT 1 FROM weekly_subscriptions WHERE user_id=$1", [userId])).toBe(0);
     expect(await count("SELECT 1 FROM challenge_checkouts WHERE user_id=$1", [userId])).toBe(0);
-    const ok = issued(await purchase(userId, 2, { expectedNetAmount: "29.98" }));
-    expect(ok.amount).toBe("29.98000000");
+    const ok = issued(await purchase(userId, 1, { expectedNetAmount: "14.99" }));
+    expect(ok.amount).toBe("14.99000000");
   });
 
   it("RB-ISSUE-5 a renewal belongs to its owner, needs an activated rolling subscription and is replay-safe", async () => {
@@ -676,8 +680,10 @@ describe("rolling billing service on PostgreSQL (RB)", () => {
         result.release();
       }
     }
-    const aged = await paidPurchase(await newUser(), 2);
-    const g = (await periods(aged.obligation.subscriptionId))[0]!;
+    const agedUser = await newUser();
+    const aged = await paidPurchase(agedUser, 1);
+    await pay(agedUser, issued(await renewal(agedUser, aged.obligation.subscriptionId, 2)));
+    const g = (await periods(aged.obligation.subscriptionId))[1]!;
     expect(g.seconds).toBe(String(2 * WEEK_SECONDS));
     expect(Date.parse(g.end) - Date.parse(g.start)).toBe(2 * WEEK_SECONDS * 1000);
   });
@@ -721,7 +727,7 @@ describe("rolling billing service on PostgreSQL (RB)", () => {
     expect(await outboxOf("SubscriptionRenewed", lifecycle.id)).toHaveLength(1);
   });
 
-  it("RB-V22 a Funded-scope renewal uses the origin plan's column, classifies reactivation when expired and never gets a free grant", async () => {
+  it("RB-V22 a Funded-scope renewal uses the origin plan's column, refuses expired reactivation and never gets a free grant", async () => {
     for (const plan of ["ONE_STEP", "TWO_STEP"] as const) {
       const userId = await newUser();
       const active = await fundedSubscription(userId, plan, new Date(Date.now() + 2 * DAY));
@@ -733,19 +739,12 @@ describe("rolling billing service on PostgreSQL (RB)", () => {
       });
       const expiredUser = await newUser();
       const expired = await fundedSubscription(expiredUser, plan, new Date(Date.now() - 2 * DAY));
-      const reactivation = issued(await renewal(expiredUser, expired, 1));
-      expect(reactivation).toMatchObject({
-        unitPrice: expected,
-        commissionCategory: "REACTIVATION",
+      await expect(renewal(expiredUser, expired, 1)).rejects.toMatchObject({
+        code: "CATEGORY_POLICY_REQUIRED",
       });
-      expect(reactivation.unitPrice).toBe(
-        (
-          await row<{ p: string }>(
-            "SELECT weekly_fee::text AS p FROM weekly_subscriptions WHERE id=$1",
-            [expired],
-          )
-        ).p,
-      );
+      expect(
+        await count("SELECT 1 FROM billing_obligations WHERE subscription_id=$1", [expired]),
+      ).toBe(0);
     }
     // Settling a Funded renewal (unmapped target) adds to the unexpired remainder.
     const userId = await newUser();
@@ -819,7 +818,7 @@ describe("rolling billing service on PostgreSQL (RB)", () => {
 
   it("RB-V02-c/d a port refusal keeps the money (held receipt, no entitlement); an Admin release starts the full interval at the release instant", async () => {
     const userId = await newUser();
-    const o = issued(await purchase(userId, 2));
+    const o = issued(await purchase(userId, 1));
     const due = await invoiceFor(userId, o.obligationId);
     gate.deny = true;
     await complete(due.invoice);
@@ -841,13 +840,13 @@ describe("rolling billing service on PostgreSQL (RB)", () => {
         transaction_type: "WEEKLY_BILLING_RECEIPT_HELD",
         scope: "SUBSCRIPTION_RECEIVED_UNALLOCATED",
         direction: "CREDIT",
-        amount: "29.98000000",
+        amount: "14.99000000",
       },
       {
         transaction_type: "WEEKLY_BILLING_RECEIPT_HELD",
         scope: "PROVIDER_CLEARING",
         direction: "DEBIT",
-        amount: "29.98000000",
+        amount: "14.99000000",
       },
     ]);
     // No entitlement, no commission, no lifecycle, no challenge: D17 time does not start.
@@ -884,8 +883,8 @@ describe("rolling billing service on PostgreSQL (RB)", () => {
     const grant = (await periods(o.subscriptionId))[0]!;
     expect(grant).toMatchObject({
       kind: "INITIAL",
-      purchased_weeks: 2,
-      seconds: String(2 * WEEK_SECONDS),
+      purchased_weeks: 1,
+      seconds: String(WEEK_SECONDS),
     });
     // The full purchased interval starts at the RELEASE instant (not the transfer time).
     expect(Date.parse(grant.start)).toBeGreaterThanOrEqual(before - 2000);
@@ -1180,7 +1179,7 @@ describe("rolling billing service on PostgreSQL (RB)", () => {
     }
   });
 
-  it("RB-AFF-2 an attributed multiweek first purchase is refused while the category policy is unset (G2); unattributed is sold", async () => {
+  it("RB-AFF-2 an attributed multiweek first purchase is refused while the category policy is unset (G2); unattributed remains blocked (FD-3)", async () => {
     const affiliate = await newAffiliate();
     const buyer = await newUser();
     await expect(purchase(buyer, 3, { affiliateCode: affiliate.code })).rejects.toMatchObject({
@@ -1191,7 +1190,7 @@ describe("rolling billing service on PostgreSQL (RB)", () => {
     expect(
       await count("SELECT 1 FROM affiliate_attribution_periods WHERE buyer_user_id=$1", [buyer]),
     ).toBe(0);
-    expect(issued(await purchase(buyer, 3)).commissionCategory).toBe("FIRST_PURCHASE_MULTIWEEK");
+    await expect(purchase(buyer, 3)).rejects.toMatchObject({ code: "CATEGORY_POLICY_REQUIRED" });
   });
 
   it("RB-AFF-3 a self referral and an unknown code are refused", async () => {
@@ -1202,6 +1201,152 @@ describe("rolling billing service on PostgreSQL (RB)", () => {
     await expect(
       purchase(await newUser(), 1, { affiliateCode: "NOSUCHCODE9" }),
     ).rejects.toMatchObject({ code: "AFFILIATE_CODE_INVALID" });
+  });
+
+  it.each([1, 2])(
+    "S6 legacy generic purchase provenance blocks another first purchase (snapshot count %i)",
+    async (countSnapshot) => {
+      const buyer = await newUser();
+      const affiliate = await newAffiliate("S6GEN");
+      const old = await paidPurchase(buyer);
+      const source = await row<{ order_id: string; challenge_id: string }>(
+        "SELECT o.id AS order_id,s.evaluation_challenge_id AS challenge_id FROM weekly_subscriptions s JOIN challenge_orders o ON o.checkout_id=s.initial_checkout_id WHERE s.id=$1",
+        [old.obligation.subscriptionId],
+      );
+      const attributionId = randomUUID();
+      await q(
+        "INSERT INTO affiliate_attributions(id,affiliate_id,affiliate_code_id,challenge_order_id,buyer_user_id,code_used,attributed_at) VALUES($1,$2,$3,$4,$5,$6,now())",
+        [
+          attributionId,
+          affiliate.affiliateId,
+          affiliate.codeId,
+          source.order_id,
+          buyer,
+          affiliate.code,
+        ],
+      );
+      const rate = countSnapshot === 1 ? "40" : "10";
+      await q(
+        `INSERT INTO affiliate_commissions(id,affiliate_id,challenge_order_id,attribution_id,source_payment_id,source_challenge_id,qualifying_purchase_count_snapshot,tier_rate,applied_rate,commission_basis,commission_amount,currency,recognized_at,created_at)
+      VALUES($1,$2,$3,$4,$5,$6,$7,$8::numeric,$8::numeric,14.99,round(14.99*$8::numeric/100,8),'USD',now(),now())`,
+        [
+          randomUUID(),
+          affiliate.affiliateId,
+          source.order_id,
+          attributionId,
+          old.paymentId,
+          source.challenge_id,
+          countSnapshot,
+          rate,
+        ],
+      );
+      expect(
+        (
+          await q<{ eligibility: string }>(
+            "SELECT eligibility FROM public.affiliate_first_purchase_evidence($1,$2,NULL)",
+            [buyer, affiliate.affiliateId],
+          )
+        ).rows.map((r) => r.eligibility),
+      ).toEqual([countSnapshot === 1 ? "CONSUMED" : "UNPROVEN"]);
+      const historyBefore = await row<{ hash: string }>(
+        "SELECT md5(row_to_json(c)::text) AS hash FROM affiliate_commissions c WHERE attribution_id=$1",
+        [attributionId],
+      );
+      await expect(purchase(buyer, 1, { affiliateCode: affiliate.code })).rejects.toMatchObject({
+        code: "CATEGORY_POLICY_REQUIRED",
+      });
+      expect(
+        await row<{ hash: string }>(
+          "SELECT md5(row_to_json(c)::text) AS hash FROM affiliate_commissions c WHERE attribution_id=$1",
+          [attributionId],
+        ),
+      ).toEqual(historyBefore);
+      expect(await count("SELECT 1 FROM weekly_subscriptions WHERE user_id=$1", [buyer])).toBe(1);
+    },
+  );
+
+  it("S6 FD-2 holds a Funded renewal paid after coverage expires and Admin release cannot bypass it", async () => {
+    const buyer = await newUser();
+    const subscriptionId = await fundedSubscription(
+      buyer,
+      "ONE_STEP",
+      new Date(Date.now() + 2 * DAY),
+    );
+    const issuedWhileActive = issued(await renewal(buyer, subscriptionId));
+    const due = await invoiceFor(buyer, issuedWhileActive.obligationId);
+    await plantPaidThrough(subscriptionId, new Date(Date.now() - DAY));
+    await complete(due.invoice);
+    expect(await obligation(issuedWhileActive.obligationId)).toMatchObject({
+      state: "REVIEW",
+      review_reason: "FUNDED_REACTIVATION_POLICY_REQUIRED",
+    });
+    expect(await periods(subscriptionId)).toHaveLength(0);
+    expect(await journal(due.paymentId)).toHaveLength(2);
+    expect(
+      await rolling.releaseHeldReceipt(admin.adminId, issuedWhileActive.obligationId, {
+        reason: "Definition remains blocked",
+        auditEventId: (await audited("billing.release")).auditEventId,
+      }),
+    ).toEqual({ outcome: "STILL_HELD", reason: "FUNDED_REACTIVATION_POLICY_REQUIRED" });
+  });
+
+  it("S6 FD-1 holds a second preissued receipt with immutable snapshots, refuses new sales, and cannot release it", async () => {
+    const buyer = await newUser();
+    const affiliate = await newAffiliate("S6");
+    const first = issued(await purchase(buyer, 1, { affiliateCode: affiliate.code }));
+    const key = randomUUID();
+    const second = issued(await purchase(buyer, 1, { idempotencyKey: key }));
+    const invoice1 = await invoiceFor(buyer, first.obligationId);
+    const invoice2 = await invoiceFor(buyer, second.obligationId);
+    const snapshot = () =>
+      row<{ snapshot: string }>(
+        "SELECT md5(jsonb_build_array(unit_price,price_version_id,purchased_weeks,commission_category,commission_basis,attribution_period_id,affiliate_code_id,invoice_issued_at,invoice_valid_until,request_fingerprint)::text) AS snapshot FROM billing_obligations WHERE id=$1",
+        [second.obligationId],
+      );
+    const before = await snapshot();
+    await complete(invoice1.invoice);
+    await expect(purchase(buyer)).rejects.toMatchObject({ code: "CATEGORY_POLICY_REQUIRED" });
+    const replay = issued(await purchase(buyer, 1, { idempotencyKey: key }));
+    expect(replay.obligationId).toBe(second.obligationId);
+    expect(replay.policyBlockedReason).toBe("FIRST_PURCHASE_RELATIONSHIP_CONSUMED");
+    await expect(invoiceFor(buyer, second.obligationId)).rejects.toMatchObject({
+      code: "CATEGORY_POLICY_REQUIRED",
+    });
+    await complete(invoice2.invoice);
+    await complete(invoice2.invoice);
+    expect(await snapshot()).toEqual(before);
+    expect(await obligation(second.obligationId)).toMatchObject({
+      state: "REVIEW",
+      review_reason: "FIRST_PURCHASE_RELATIONSHIP_CONSUMED",
+    });
+    expect(await periods(second.subscriptionId)).toHaveLength(0);
+    expect((await subscription(second.subscriptionId)).paid_through).toBeNull();
+    expect(
+      await count("SELECT 1 FROM affiliate_commission_events WHERE payment_id=$1", [
+        invoice2.paymentId,
+      ]),
+    ).toBe(0);
+    expect(await journal(invoice2.paymentId)).toEqual([
+      {
+        transaction_type: "WEEKLY_BILLING_RECEIPT_HELD",
+        scope: "SUBSCRIPTION_RECEIVED_UNALLOCATED",
+        direction: "CREDIT",
+        amount: "14.99000000",
+      },
+      {
+        transaction_type: "WEEKLY_BILLING_RECEIPT_HELD",
+        scope: "PROVIDER_CLEARING",
+        direction: "DEBIT",
+        amount: "14.99000000",
+      },
+    ]);
+    expect(
+      await rolling.releaseHeldReceipt(admin.adminId, second.obligationId, {
+        reason: "Policy remains blocked",
+        auditEventId: (await audited("billing.release")).auditEventId,
+      }),
+    ).toEqual({ outcome: "STILL_HELD", reason: "FIRST_PURCHASE_RELATIONSHIP_CONSUMED" });
+    expect(await journal(invoice2.paymentId)).toHaveLength(2);
   });
 
   // ---------------------------------------------------------------------------------------------
@@ -1216,15 +1361,15 @@ describe("rolling billing service on PostgreSQL (RB)", () => {
       purchase(buyer, 2, { couponCode: coupon.code_display, affiliateCode: affiliate.code }),
     ).rejects.toMatchObject({ code: "COUPON_AFFILIATE_MUTUALLY_EXCLUSIVE" });
 
-    const view = issued(await purchase(buyer, 2, { couponCode: coupon.code_display }));
+    const view = issued(await purchase(buyer, 1, { couponCode: coupon.code_display }));
     expect(view).toMatchObject({
-      baseAmount: "29.98000000",
-      discountAmount: "7.49500000",
-      amount: "22.48500000",
+      baseAmount: "14.99000000",
+      discountAmount: "3.74750000",
+      amount: "11.24250000",
       discountSource: "COUPON",
     });
     expect(await obligation(view.obligationId)).toMatchObject({
-      commission_basis: "22.48500000",
+      commission_basis: "11.24250000",
       state: "DUE",
     });
     expect(
@@ -1251,10 +1396,10 @@ describe("rolling billing service on PostgreSQL (RB)", () => {
            JOIN challenge_checkouts c ON c.id=s.initial_checkout_id WHERE s.id=$1`,
         [view.subscriptionId],
       ),
-    ).toEqual({ t: "22.48500000", c: "COUPON" });
+    ).toEqual({ t: "11.24250000", c: "COUPON" });
 
     const due = await invoiceFor(buyer, view.obligationId);
-    expect(due.invoice.amount).toBe("22.48500000");
+    expect(due.invoice.amount).toBe("11.24250000");
     await complete(due.invoice);
     expect(
       (
@@ -1273,7 +1418,7 @@ describe("rolling billing service on PostgreSQL (RB)", () => {
         ).n,
       ),
     ).toBe(1);
-    expect((await journal(due.paymentId))[0]).toMatchObject({ amount: "22.48500000" });
+    expect((await journal(due.paymentId))[0]).toMatchObject({ amount: "11.24250000" });
     // One use per customer: the same customer cannot use it again.
     await expect(purchase(buyer, 1, { couponCode: coupon.code_display })).rejects.toMatchObject({
       message: "COUPON_CUSTOMER_LIMIT",

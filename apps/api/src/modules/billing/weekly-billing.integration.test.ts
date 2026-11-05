@@ -1327,7 +1327,7 @@ describe("weekly billing real PostgreSQL financial backend", () => {
     try {
       await expect(
         new DrizzleActiveChallengeRuleResolver(db.client).current(product),
-      ).rejects.toThrow("Current one-step rules contradict the approved business model");
+      ).rejects.toThrow("Current challenge rules contradict the approved business model");
     } finally {
       await db.client.query(
         "UPDATE challenge_model_rule_versions SET duration_days=NULL WHERE status='ACTIVE'",

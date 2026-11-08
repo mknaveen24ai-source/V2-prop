@@ -10,6 +10,7 @@ import {
   createDatabaseClient,
   OperationalReporter,
   databaseOperationalMetrics,
+  assertAuthorityLive,
 } from "@propfirm/database";
 import {
   BiQuoteMarketDataProvider,
@@ -194,7 +195,11 @@ const hydrationRepository = new PostgresEngineHydrationRepository(database);
 // R-01 (b): ONE Engine under `restart: unless-stopped`. The supervisor turns every state in
 // which this process can never own the Engine again into a bounded graceful stop and exit 1.
 const supervision = resolveEngineSupervisionSettings();
-const ownership = new PostgresSingleEngineOwnership(database);
+// Phase 9: the Engine owns the advisory lock only while the database is LIVE at the rolling owner
+// generation (checked before the lock and on every 15 s heartbeat; a mismatch is ownership loss).
+const ownership = new PostgresSingleEngineOwnership(database, undefined, undefined, {
+  generationGate: () => assertAuthorityLive(database),
+});
 const runtime: EngineRuntime = new EngineRuntime(
   config.instanceId,
   hydrationRepository,

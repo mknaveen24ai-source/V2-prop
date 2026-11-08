@@ -1,10 +1,15 @@
 import { NewsCalendarModule } from "./modules/news-calendar/news-calendar.module.js";
 import { Module, type MiddlewareConsumer, type NestModule } from "@nestjs/common";
-import { APP_FILTER } from "@nestjs/core";
+import { APP_FILTER, APP_GUARD } from "@nestjs/core";
 import { AuthModule } from "./modules/auth/auth.module.js";
 import { CommerceModule } from "./modules/commerce/commerce.module.js";
 import { ChallengeModule } from "./modules/challenges/challenge.module.js";
 import { ApiErrorFilter } from "./platform/http/api-error.filter.js";
+import {
+  AuthorityBootGate,
+  AuthorityGenerationGuard,
+  AuthorityGenerationMonitor,
+} from "./platform/http/authority-generation.guard.js";
 import { RequestIdMiddleware } from "./platform/http/request-id.middleware.js";
 import { PlatformModule } from "./platform/platform.module.js";
 import { SupportModule } from "./modules/support/support.module.js";
@@ -24,7 +29,9 @@ import { HealthModule } from "./modules/health/health.module.js";
 import { PoliciesModule } from "./modules/policies/policies.module.js";
 import { FraudModule } from "./modules/fraud/fraud.module.js";
 import { PrivacyModule } from "./modules/privacy/privacy.module.js";
+import { AccountLifecycleModule } from "./modules/account-lifecycle/account-lifecycle.module.js";
 import { AdminAffiliateConfigModule } from "./modules/affiliates/admin-affiliate-config.module.js";
+import { AffiliateModule } from "./modules/affiliates/affiliate.module.js";
 import { AdminSubscriptionPriceModule } from "./modules/billing/admin-subscription-price.module.js";
 
 @Module({
@@ -51,10 +58,22 @@ import { AdminSubscriptionPriceModule } from "./modules/billing/admin-subscripti
     PoliciesModule,
     FraudModule,
     PrivacyModule,
+    // Route order matters: `AffiliateModule` (static `GET /admin/affiliates/withdrawals`) must be
+    // scanned before `AdminAffiliateConfigModule` (`GET /admin/affiliates/:id`); the cutover
+    // integration test proves the static route wins.
+    AffiliateModule,
     AdminAffiliateConfigModule,
     AdminSubscriptionPriceModule,
+    AccountLifecycleModule,
   ],
-  providers: [{ provide: APP_FILTER, useClass: ApiErrorFilter }],
+  providers: [
+    { provide: APP_FILTER, useClass: ApiErrorFilter },
+    // Phase 9 owner-generation fence (design 3): the process refuses to boot unless the database
+    // generation is LIVE, and a guarded mutation is refused with 503 once it is not.
+    AuthorityGenerationMonitor,
+    AuthorityBootGate,
+    { provide: APP_GUARD, useClass: AuthorityGenerationGuard },
+  ],
 })
 export class AppModule implements NestModule {
   configure(consumer: MiddlewareConsumer): void {

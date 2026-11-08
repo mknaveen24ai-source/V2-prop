@@ -140,6 +140,7 @@ export class AffiliateAdminCommandRunner {
       throw toHttpError(error, this.scopePrefix === "billing-admin" ? "BILLING" : "AFFILIATE");
     }
     const snapshot = JSON.parse(JSON.stringify(result ?? null)) as Result;
+    const context = currentAdminAudit();
     await withTransaction(
       pool,
       async (tx) => {
@@ -149,6 +150,15 @@ export class AffiliateAdminCommandRunner {
             WHERE scope = $1 AND idempotency_key = $2`,
           [scope, key, JSON.stringify(snapshot)],
         );
+        // RV5-2 (Phase 9): the write-ahead audit event says the command was attempted; this one, in
+        // the SAME transaction as the COMPLETED transition, says it finished, so the trail proves the
+        // outcome and a COMPLETED key never exists without it.
+        if (context !== undefined)
+          await recordAdminAuditEvent(tx, {
+            action: `${context.action}_COMPLETED`.slice(0, 120),
+            targetId: input.targetId,
+            after: { auditEventId: claim.auditEventId, idempotentReplay: false },
+          });
       },
       { maximumAttempts: 3 },
     );

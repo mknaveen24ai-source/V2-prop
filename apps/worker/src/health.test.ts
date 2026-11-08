@@ -68,6 +68,40 @@ describe("checkWorkerHealth (R-05)", () => {
   });
 });
 
+describe("checkWorkerHealth owner generation (Phase 9)", () => {
+  const fresh = { readHeartbeatAgeSeconds: () => Promise.resolve(5), maxHeartbeatAgeSeconds: 60 };
+
+  it("reports a LIVE generation without changing the healthy verdict", async () => {
+    const result = await checkWorkerHealth({ ...fresh, readAuthorityState: () => "LIVE" });
+    expect(result.httpStatus).toBe(200);
+    expect(result.body).toMatchObject({ status: "ok", authority: "LIVE" });
+  });
+
+  it.each(["MISMATCH", "UNKNOWN"] as const)(
+    "is unhealthy (AUTHORITY_GENERATION_MISMATCH) while the watchdog reports %s",
+    async (authority) => {
+      const result = await checkWorkerHealth({ ...fresh, readAuthorityState: () => authority });
+      expect(result.httpStatus).toBe(503);
+      expect(result.body).toMatchObject({
+        status: "unhealthy",
+        reason: "AUTHORITY_GENERATION_MISMATCH",
+        authority,
+        database: "up",
+      });
+    },
+  );
+
+  it("keeps the heartbeat reason when the heartbeat is also stale", async () => {
+    const result = await checkWorkerHealth({
+      readHeartbeatAgeSeconds: () => Promise.resolve(300),
+      maxHeartbeatAgeSeconds: 60,
+      readAuthorityState: () => "MISMATCH",
+    });
+    expect(result.httpStatus).toBe(503);
+    expect(result.body).toMatchObject({ reason: "HEARTBEAT_STALE", authority: "MISMATCH" });
+  });
+});
+
 describe("postgresHeartbeatAgeReader", () => {
   it("reads WORKER_PROCESS with the database clock and returns null for no row", async () => {
     const queries: { text: string; parameters: readonly unknown[] }[] = [];

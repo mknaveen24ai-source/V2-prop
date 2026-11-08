@@ -1,9 +1,11 @@
 /**
- * PV-ROLLING-MODEL-002 Phase 5 (design 4.5): selects the legacy or the rolling billing service from
- * data, per obligation (`purchased_weeks IS NOT NULL`). Live DI wires `new BillingRouter(legacy,
- * null)`: a legacy obligation delegates every call to `WeeklyBillingService`, a rolling obligation
- * with no rolling service throws `ROLLING_BILLING_NOT_ENABLED` BEFORE any write, so the provider
- * callback stays unprocessed and retryable (fail closed).
+ * PV-ROLLING-MODEL-002 Phase 5 (design 4.5), Phase 9 cutover (design R8): selects the legacy or the
+ * rolling billing port from data, per obligation (`purchased_weeks IS NOT NULL`). Live DI wires
+ * `new BillingRouter(new LegacyBillingRetirement(...), rollingBillingService)`: a legacy obligation
+ * goes to the retirement port (no new issuance, late money held for review), a rolling obligation to
+ * the rolling service. `rolling === null` (a rolling obligation with no rolling service throws
+ * `ROLLING_BILLING_NOT_ENABLED` BEFORE any write) exists only for isolated unit hosts and is
+ * unreachable in the production wiring, which `rolling-cutover-composition.test.ts` pins.
  */
 import type { DatabaseTransaction, QueryResultRow } from "@propfirm/database";
 import type { PaymentInvoice } from "@propfirm/providers";
@@ -16,13 +18,13 @@ import {
   type BillingPort,
   type ReservedBillingPayment,
 } from "./billing-port.js";
-import type { WeeklyBillingService } from "./weekly-billing-service.js";
+import type { LegacyBillingPort } from "./legacy-billing-retirement.js";
 
 type BillingKind = "LEGACY" | "ROLLING";
 
 export class BillingRouter implements BillingPort {
   constructor(
-    private readonly legacy: WeeklyBillingService,
+    private readonly legacy: LegacyBillingPort,
     private readonly rolling: BillingPort | null,
   ) {}
 

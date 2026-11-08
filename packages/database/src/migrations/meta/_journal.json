@@ -463,6 +463,13 @@
       "when": 1793956800000,
       "tag": "0065_affiliate_first_purchase_authority",
       "breakpoints": true
+    },
+    {
+      "idx": 66,
+      "version": "7",
+      "when": 1794043200000,
+      "tag": "0066_lifecycle_adoption_authority",
+      "breakpoints": true
     }
   ]
 }

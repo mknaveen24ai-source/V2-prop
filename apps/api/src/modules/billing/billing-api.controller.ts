@@ -1,3 +1,10 @@
+/**
+ * RETIRED (Phase 9): this controller is no longer registered by any module. The rolling controllers
+ * (`RollingBillingController`, `BillingPaymentController`) own every `/billing/*` write route, so the
+ * legacy issuance routes (`POST /billing/subscriptions`, `/subscriptions/:id/obligations`,
+ * `/subscriptions/:id/eligibility`, `/coupons/preview`) are unreachable. It stays, with its own-host
+ * HTTP tests, as documentation of the legacy contract until Phase 10 deletes it.
+ */
 import { postgresUuidSchema } from "../commerce/presentation/postgres-uuid.schema.js";
 import { couponPreviewSchema } from "../coupons/coupon.schemas.js";
 import { RuntimeClients } from "../../platform/infrastructure/runtime-clients.js";

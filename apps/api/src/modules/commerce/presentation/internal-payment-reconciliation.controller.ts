@@ -1,7 +1,8 @@
-import { WeeklyBillingService } from "../../billing/weekly-billing-service.js";
 import { Controller, Headers, HttpCode, Post } from "@nestjs/common";
 import { loadApiConfig } from "@propfirm/config/server";
 import { isInternalServiceAuthorized } from "@propfirm/shared/auth";
+import { SystemClock } from "@propfirm/shared/time";
+import { CouponService } from "../../coupons/coupon-service.js";
 import { ReconcilePaymentsUseCase } from "../application/index.js";
 
 @Controller("internal/payments")
@@ -10,7 +11,7 @@ export class InternalPaymentReconciliationController {
 
   constructor(
     private readonly reconciliation: ReconcilePaymentsUseCase,
-    private readonly billing: WeeklyBillingService,
+    private readonly coupons: CouponService,
   ) {}
 
   @Post("reconcile")
@@ -27,9 +28,10 @@ export class InternalPaymentReconciliationController {
       error.code = "INTERNAL_AUTHENTICATION_FAILED";
       throw error;
     }
-    await this.billing.expireDueSubscriptions();
+    // The lifecycle sweep (`POST /internal/account-lifecycle/sweep`) replaced the legacy calendar
+    // expiry that used to run first here (Phase 9).
     const result = await this.reconciliation.executeBatch();
-    await this.billing.recoverCouponReservations();
+    await this.coupons.recover(new SystemClock().now());
     return Object.freeze({ data: result });
   }
 }

@@ -567,14 +567,13 @@ describe("position close provenance against PostgreSQL", () => {
 
   const THIRTY_DAYS = new Date(EXECUTED_AT.getTime() + 30 * 24 * HOUR);
 
-  it("ENG-INERT-close settles an unmapped funded account and keeps the old 30-day update", async () => {
+  it("ENG-INERT-close settles an unmapped funded account and no longer writes the retired 30-day columns (Phase 9)", async () => {
     const { input, fundedId } = await seedFunded();
+    const oldBefore = await fundedOldOwnerState(fundedId);
     await persistence.close({ ...input, reason: "MANUAL" });
     expect(await financialState(input)).toMatchObject({ position_status: "CLOSED" });
-    expect(await fundedOldOwnerState(fundedId)).toEqual({
-      last_closed_trade_at: EXECUTED_AT,
-      inactivity_deadline_at: THIRTY_DAYS,
-    });
+    expect(await fundedOldOwnerState(fundedId)).toEqual(oldBefore);
+    expect(oldBefore.inactivity_deadline_at?.getTime()).not.toBe(THIRTY_DAYS.getTime());
     expect(await lifecycleTableCounts()).toEqual({
       account_lifecycles: "0",
       account_lifecycle_accounts: "0",
@@ -619,8 +618,8 @@ describe("position close provenance against PostgreSQL", () => {
         last_qualifying_activity_at: EXECUTED_AT,
         inactivity_deadline_at: new Date(EXECUTED_AT.getTime() + 240 * HOUR),
       });
-      // EF-LEG-4 (OI-10): the legacy 30-day writer skips a lifecycle-mapped funded account, so
-      // the lifecycle is the only inactivity authority and the old columns never move.
+      // EF-LEG-4 (OI-10): the lifecycle is the only inactivity authority (the legacy 30-day writer
+      // is retired in Phase 9), so the old columns never move.
       expect(await fundedOldOwnerState(fundedId)).toEqual(oldBefore);
       expect(oldBefore.inactivity_deadline_at?.getTime()).not.toBe(THIRTY_DAYS.getTime());
     },

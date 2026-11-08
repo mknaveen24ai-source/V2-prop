@@ -1,6 +1,7 @@
 import { mkdtemp, readFile, readdir, rm, stat } from "node:fs/promises";
 import { request as httpRequest, type IncomingMessage } from "node:http";
 import { createRequire } from "node:module";
+import { fileURLToPath } from "node:url";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -16,7 +17,14 @@ import {
 import { NestFactory } from "@nestjs/core";
 import { FileInterceptor } from "@nestjs/platform-express";
 import { ApiBody } from "@nestjs/swagger";
+import { loadDatabaseToolingConfig } from "@propfirm/config/database-tooling";
 import { loadApiConfig, type ApiConfig } from "@propfirm/config/server";
+import {
+  authorizeDestructiveTestDatabase,
+  createIsolatedTestDatabase,
+  setAuthorityStateForTest,
+  type IsolatedTestDatabase,
+} from "@propfirm/database/test-utils";
 import { PaymentProviderError } from "@propfirm/providers";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { AppModule } from "./app.module.js";
@@ -207,6 +215,9 @@ const EXPECTED_AUTH_ROUTES = [
   "/api/v1/admin/affiliates/codes/{codeId}/discount-settings/preview",
   "/api/v1/admin/affiliates/codes/{codeId}/discount-settings/{id}/activate",
   "/api/v1/admin/affiliates/codes/{codeId}/discount-settings/{id}/disable",
+  "/api/v1/admin/affiliates/withdrawals",
+  "/api/v1/admin/affiliates/withdrawals/{id}/attempts",
+  "/api/v1/admin/affiliates/withdrawals/{id}/decision",
   "/api/v1/admin/affiliates/{id}",
   "/api/v1/admin/affiliates/{id}/ledger",
   "/api/v1/admin/audit",
@@ -221,6 +232,8 @@ const EXPECTED_AUTH_ROUTES = [
   "/api/v1/admin/auth/sessions/{sessionId}",
   "/api/v1/admin/auth/verify-2fa",
   "/api/v1/admin/billing",
+  "/api/v1/admin/billing/capabilities",
+  "/api/v1/admin/billing/obligations/{id}/release-held-receipt",
   "/api/v1/admin/billing/prices",
   "/api/v1/admin/billing/prices/{plan}/{size}/history",
   "/api/v1/admin/billing/schedules",
@@ -251,6 +264,8 @@ const EXPECTED_AUTH_ROUTES = [
   "/api/v1/admin/coupons/analytics",
   "/api/v1/admin/coupons/catalog",
   "/api/v1/admin/coupons/estimate",
+  "/api/v1/admin/coupons/rolling",
+  "/api/v1/admin/coupons/rolling/{id}",
   "/api/v1/admin/coupons/{id}",
   "/api/v1/admin/coupons/{id}/activate",
   "/api/v1/admin/coupons/{id}/audit",
@@ -324,6 +339,8 @@ const EXPECTED_AUTH_ROUTES = [
   "/api/v1/admin/users/{id}/reactivate",
   "/api/v1/admin/users/{id}/sessions",
   "/api/v1/admin/users/{id}/suspend",
+  "/api/v1/affiliate/balance",
+  "/api/v1/affiliate/withdrawals",
   "/api/v1/auth/forgot-password",
   "/api/v1/auth/login",
   "/api/v1/auth/logout",
@@ -336,13 +353,14 @@ const EXPECTED_AUTH_ROUTES = [
   "/api/v1/auth/sessions/{sessionId}",
   "/api/v1/auth/verify-email",
   "/api/v1/billing/affiliate",
-  "/api/v1/billing/coupons/preview",
+  "/api/v1/billing/attribution",
+  "/api/v1/billing/capabilities",
   "/api/v1/billing/dashboard",
   "/api/v1/billing/obligations/{id}/payments",
   "/api/v1/billing/payments/{id}",
+  "/api/v1/billing/quotes",
   "/api/v1/billing/subscriptions",
-  "/api/v1/billing/subscriptions/{id}/eligibility",
-  "/api/v1/billing/subscriptions/{id}/obligations",
+  "/api/v1/billing/subscriptions/{id}/renewals",
   "/api/v1/challenge-checkouts/{checkoutId}/payment",
   "/api/v1/challenge-checkouts/{checkoutId}/payments",
   "/api/v1/challenge-orders",
@@ -369,6 +387,7 @@ const EXPECTED_AUTH_ROUTES = [
   "/api/v1/funded",
   "/api/v1/health/live",
   "/api/v1/health/ready",
+  "/api/v1/internal/account-lifecycle/sweep",
   "/api/v1/internal/challenges/attempts/{attemptId}/evaluate-completion",
   "/api/v1/internal/competitions/awards/{awardId}/fulfill-free-challenge",
   "/api/v1/internal/fraud/identity-scan",
@@ -438,8 +457,22 @@ describe("live API foundation", () => {
   let app: INestApplication;
   let openApi: OpenAPIObject;
   let origin: string;
+  let authorityDatabase: IsolatedTestDatabase | undefined;
 
   beforeAll(async () => {
+    // The live API refuses to boot unless the owner generation is LIVE (Phase 9 design 3), so the real
+    // application module is booted against a migrated disposable database moved to LIVE.
+    const config = loadDatabaseToolingConfig();
+    authorityDatabase = await createIsolatedTestDatabase({
+      authorization: authorizeDestructiveTestDatabase(config),
+      migrationsFolder: fileURLToPath(
+        new URL("../../../packages/database/src/migrations", import.meta.url),
+      ),
+    });
+    await setAuthorityStateForTest(authorityDatabase, "LIVE");
+    const databaseUrl = new URL(config.databaseUrl);
+    databaseUrl.pathname = "/" + authorityDatabase.databaseName;
+    vi.stubEnv("DATABASE_URL", databaseUrl.toString());
     app = await NestFactory.create(AppModule, {
       abortOnError: false,
       logger: false,
@@ -448,10 +481,15 @@ describe("live API foundation", () => {
     openApi = configureApiApplication(app);
     await app.listen(0, "127.0.0.1");
     origin = await app.getUrl();
-  });
+  }, 60_000);
 
   afterAll(async () => {
     if (app !== undefined) await app.close();
+    vi.unstubAllEnvs();
+    if (authorityDatabase !== undefined) {
+      await authorityDatabase.close();
+      await authorityDatabase.destroy();
+    }
   });
 
   it("uses only /api/v1 and publishes every implemented surface", async () => {

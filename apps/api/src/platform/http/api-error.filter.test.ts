@@ -15,7 +15,7 @@ import {
   TraderAuthError,
   TraderAuthService,
 } from "../../modules/auth/trader/trader-auth.service.js";
-import { ApiErrorFilter, publicException } from "./api-error.filter.js";
+import { ApiErrorFilter, PUBLIC_ROLLING_CODES, publicException } from "./api-error.filter.js";
 import { attachRequestId, type RequestWithId, type ResponseWithHeader } from "./request-id.js";
 
 function coded(code: string, message: string): Error & { code: string } {
@@ -89,6 +89,33 @@ describe("API error sanitization", () => {
     expect(JSON.stringify(result)).not.toMatch(
       /127\.0\.0\.1|5432|redis\.internal|10\.0\.0\.8|\/srv\/private|postgresql:|fake-password|fake-token|at internal/,
     );
+  });
+
+  it("DEV-3: exposes the rolling codes that have no public prefix, one by one, with stable statuses", () => {
+    expect([...PUBLIC_ROLLING_CODES].sort()).toEqual([
+      "AUTHORITY_GENERATION_MISMATCH",
+      "LEGACY_BILLING_RETIRED",
+      "LEGACY_PURCHASE_RETIRED",
+      "ROLLING_BILLING_NOT_ENABLED",
+      "STALE_PREVIEW",
+    ]);
+    expect(
+      publicException(coded("AUTHORITY_GENERATION_MISMATCH", "not at the owner generation")),
+    ).toMatchObject({ status: 503, code: "AUTHORITY_GENERATION_MISMATCH" });
+    for (const code of [
+      "LEGACY_BILLING_RETIRED",
+      "LEGACY_PURCHASE_RETIRED",
+      "ROLLING_BILLING_NOT_ENABLED",
+      "STALE_PREVIEW",
+    ])
+      expect(publicException(coded(code, code))).toMatchObject({ status: 409, code });
+    // An allowlist, not a prefix: a near miss stays an opaque internal error.
+    for (const code of ["LEGACY_ANYTHING", "AUTHORITY_STATE_UNREADABLE", "ROLLING_UNLISTED"])
+      expect(publicException(coded(code, "private detail at db.internal:5432"))).toEqual({
+        status: 500,
+        code: "INTERNAL_ERROR",
+        message: "An unexpected error occurred",
+      });
   });
 
   it("preserves the request ID in the public error envelope", () => {

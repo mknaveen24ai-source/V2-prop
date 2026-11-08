@@ -33,6 +33,9 @@ const COUNT_KEYS = [
   "failed",
 ] as const;
 
+/** RV5-1: counters the API may omit (absent means zero); a present value is still validated. */
+const OPTIONAL_COUNT_KEYS: ReadonlySet<string> = new Set(["holdReleased"]);
+
 const MAXIMUM_ATTEMPTS = 3;
 const BASE_DELAY_MILLISECONDS = 250;
 
@@ -48,7 +51,7 @@ function parseSummary(body: unknown): AccountLifecycleSweepSummary {
   const record = data as Record<string, unknown>;
   const counts: Record<string, number> = {};
   for (const key of COUNT_KEYS) {
-    const value = record[key];
+    const value = record[key] === undefined && OPTIONAL_COUNT_KEYS.has(key) ? 0 : record[key];
     if (typeof value !== "number" || !Number.isSafeInteger(value) || value < 0)
       throw new Error("ACCOUNT_LIFECYCLE_API_RESPONSE_INVALID");
     counts[key] = value;

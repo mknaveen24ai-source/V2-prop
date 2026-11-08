@@ -237,7 +237,7 @@ export async function decideRollingFulfillment(
   return { kind: "PROCEED", obligation, authority, now };
 }
 
-async function insertJournal(
+export async function insertJournal(
   tx: DatabaseTransaction,
   input: {
     transactionType: string;

@@ -76,7 +76,9 @@ export function RollingCheckoutPanel({
   readonly disabledReason?: string | null;
 }) {
   const navigate = useNavigate();
-  const capability = useRollingCapability();
+  const capability = useRollingCapability(
+    intent.kind === "funded-activation" ? "fundedActivation" : "rollingSale",
+  );
   const [weeks, setWeeks] = useState<number | null>(offeredWeeks[0] ?? null);
   const [affiliateCode, setAffiliateCode] = useState("");
   const [couponCode, setCouponCode] = useState("");
@@ -93,7 +95,8 @@ export function RollingCheckoutPanel({
   const target = intentTarget(intent);
   const offered = offeredWeeks.join(",");
   const needsQuote = intent.kind !== "funded-activation";
-  const unavailable = capability === "UNAVAILABLE";
+  // Fail closed: only an AVAILABLE server capability offers the action (UNKNOWN = still reading).
+  const unavailable = capability !== "AVAILABLE";
 
   // A different account, product or subscription is a different intent.
   useEffect(() => {
@@ -268,7 +271,9 @@ export function RollingCheckoutPanel({
       >
         <h3 className="font-semibold">{heading}</h3>
         <p role="status" className="mt-2">
-          Rolling weekly billing is not available yet. No payment can be created from this page.
+          {capability === "UNKNOWN"
+            ? "Checking whether weekly billing is available."
+            : "Rolling weekly billing is not available yet. No payment can be created from this page."}
         </p>
       </section>
     );
@@ -465,11 +470,6 @@ export function RollingCheckoutPanel({
           {busy ? "Creating invoice…" : "Create payment invoice"}
         </Button>
       )}
-      {capability === "UNKNOWN" && intent.kind === "funded-activation" ? (
-        <p className="text-xs text-muted-foreground">
-          If the server does not offer Funded activation yet, no invoice is created.
-        </p>
-      ) : null}
     </section>
   );
 }

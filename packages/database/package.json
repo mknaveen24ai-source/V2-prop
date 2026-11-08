@@ -18,6 +18,7 @@
     "db:check": "drizzle-kit check --config=drizzle.config.ts",
     "db:generate": "drizzle-kit generate --config=drizzle.config.ts",
     "db:migrate": "pnpm --filter @propfirm/config build && tsx scripts/migrate.ts",
+    "db:rolling-adoption": "pnpm --filter @propfirm/config build && tsx scripts/rolling-adoption.ts",
     "prelint": "pnpm --filter @propfirm/config build",
     "lint": "eslint src scripts drizzle.config.ts --max-warnings 0",
     "test": "vitest run --exclude 'src/*.integration.test.ts'",

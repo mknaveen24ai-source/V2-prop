@@ -658,9 +658,26 @@ export async function resetDatabaseTables(database: IsolatedTestDatabase): Promi
     ).rows[0]?.present
       ? "evaluation_equity_witnesses,"
       : "";
+    // Phase 9 (0066): the legacy billing disposition trail is append-only and is reached through the CASCADE
+    // below; the owner generation row has no foreign key, is final once LIVE, and is returned to its seeded
+    // PREPARING state. Both guards are paused only for this disposable-database reset.
+    const authorityTables =
+      (
+        await client.query<{ present: boolean }>(
+          "SELECT to_regclass('public.lifecycle_authority_state') IS NOT NULL AS present",
+        )
+      ).rows[0]?.present === true;
     if (boundaryReleases) {
       await client.query(
         "ALTER TABLE account_day_boundary_releases DISABLE TRIGGER account_day_boundary_releases_no_truncate",
+      );
+    }
+    if (authorityTables) {
+      await client.query(
+        "ALTER TABLE legacy_billing_dispositions DISABLE TRIGGER legacy_billing_dispositions_no_truncate",
+      );
+      await client.query(
+        "ALTER TABLE lifecycle_authority_state DISABLE TRIGGER lifecycle_authority_state_guard",
       );
     }
     try {
@@ -787,7 +804,23 @@ export async function resetDatabaseTables(database: IsolatedTestDatabase): Promi
          ${fraudScanTables}
          platform_limits CASCADE`,
       );
+      if (authorityTables) {
+        await client.query(
+          `UPDATE lifecycle_authority_state
+              SET generation = 0, phase = 'PREPARING', manifest_sha256 = NULL, watermark = NULL,
+                  frozen_at = NULL, switched_at = NULL, version = 0, updated_at = clock_timestamp()
+            WHERE singleton`,
+        );
+      }
     } finally {
+      if (authorityTables) {
+        await client.query(
+          "ALTER TABLE lifecycle_authority_state ENABLE TRIGGER lifecycle_authority_state_guard",
+        );
+        await client.query(
+          "ALTER TABLE legacy_billing_dispositions ENABLE TRIGGER legacy_billing_dispositions_no_truncate",
+        );
+      }
       if (boundaryReleases) {
         await client.query(
           "ALTER TABLE account_day_boundary_releases ENABLE TRIGGER account_day_boundary_releases_no_truncate",

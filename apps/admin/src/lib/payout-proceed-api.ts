@@ -7,6 +7,7 @@ import {
   type PayoutProceedRequest,
   type PayoutProceedResult,
 } from "@propfirm/contracts/rolling-billing";
+import { adminRollingActionLive } from "./billing-capabilities-api";
 import { adminClient, AdminApiError } from "./api-client";
 
 const API = "/api/v1/admin/payouts";
@@ -21,6 +22,10 @@ function parse<T>(
     throw new AdminApiError(200, "INVALID_RESPONSE", `The service returned invalid ${name} data.`);
   return result.data;
 }
+
+/** Shown when the server capability read does not say Proceed is live. Nothing was sent. */
+export const PROCEED_NOT_LIVE_TEXT =
+  "Proceed is available after rolling billing goes live. Nothing was authorized.";
 
 export async function getProceedPreview(
   payoutId: string,
@@ -46,6 +51,9 @@ export async function proceedPayout(
   const json = payoutProceedRequestSchema.safeParse(body);
   if (!json.success)
     throw new AdminApiError(0, "REQUEST_INVALID", "The Proceed request is incomplete or invalid.");
+  // Phase 9: Proceed is sent only while the server capability read says it is live (fail closed).
+  if (!(await adminRollingActionLive("payoutProceed")))
+    throw new AdminApiError(503, "PAYOUT_PROCEED_NOT_LIVE", PROCEED_NOT_LIVE_TEXT);
   return parse(
     payoutProceedResultSchema,
     await adminClient.request(`${API}/${encodeURIComponent(payoutId)}/proceed`, {

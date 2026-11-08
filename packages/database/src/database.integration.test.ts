@@ -169,6 +169,8 @@ describe("PostgreSQL database foundation", () => {
       "kyc_submissions",
       "ledger_entries",
       "ledger_transactions",
+      "legacy_billing_dispositions",
+      "lifecycle_authority_state",
       "manual_news_audit",
       "manual_news_control",
       "manual_news_publications",
@@ -235,7 +237,7 @@ describe("PostgreSQL database foundation", () => {
       [],
     );
 
-    expect(appliedMigrations.rows[0]?.count).toBe("66");
+    expect(appliedMigrations.rows[0]?.count).toBe("67");
 
     const index = await testDatabase.client.query<{ indexdef: string }>(
       `SELECT indexdef

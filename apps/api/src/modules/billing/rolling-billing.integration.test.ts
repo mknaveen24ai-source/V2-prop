@@ -1515,7 +1515,12 @@ describe("rolling billing service on PostgreSQL (RB)", () => {
     );
     const open = await rollingCoupon();
     // The legacy service refuses a campaign without a Monday period before reserving anything.
-    clock.fixed = new Date("2026-11-07T12:00:00.000Z");
+    // A Saturday noon inside the open campaign window (the legacy payment window is open on Saturday);
+    // derived from the real clock so the case does not age out of the campaign window.
+    const saturday = new Date(Date.now() + DAY);
+    saturday.setUTCDate(saturday.getUTCDate() + ((6 - saturday.getUTCDay() + 7) % 7));
+    saturday.setUTCHours(12, 0, 0, 0);
+    clock.fixed = saturday;
     await expect(
       legacy.purchase({
         userId: await newUser(),

@@ -18,7 +18,7 @@ import {
   type QueryResultRow,
 } from "@propfirm/database";
 import { PROTECTED, TIERS, defaultRate } from "../affiliates/affiliate-policy.js";
-import type { WeeklyBillingService } from "./weekly-billing-service.js";
+import type { LegacyBillingReadPort } from "./legacy-billing-reads.js";
 
 /**
  * Billing and affiliate read model (PV-ROLLING-MODEL-002 Phase 8, design 4.1).
@@ -304,7 +304,7 @@ function nextThreshold(lifetimeRenewals: string): string | null {
 export class BillingReadService {
   constructor(
     private readonly database: DatabaseClient,
-    private readonly billing: WeeklyBillingService,
+    private readonly billing: LegacyBillingReadPort,
   ) {}
 
   /** Trader dashboard: rolling records first, legacy calendar rows only as `historical`. */

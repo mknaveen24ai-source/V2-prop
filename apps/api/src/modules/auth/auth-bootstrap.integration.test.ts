@@ -8,6 +8,7 @@ import { loadDatabaseToolingConfig } from "@propfirm/config/database-tooling";
 import {
   authorizeDestructiveTestDatabase,
   createIsolatedTestDatabase,
+  setAuthorityStateForTest,
   type IsolatedTestDatabase,
 } from "@propfirm/database/test-utils";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -43,6 +44,8 @@ describe("fresh migration registration over the actual API", () => {
       authorization: authorizeDestructiveTestDatabase(config),
       migrationsFolder,
     });
+    // The API refuses to boot unless the owner generation is LIVE (Phase 9 design 3).
+    await setAuthorityStateForTest(database, "LIVE");
     const databaseUrl = new URL(config.databaseUrl);
     databaseUrl.pathname = "/" + database.databaseName;
     vi.stubEnv("DATABASE_URL", databaseUrl.toString());
@@ -115,7 +118,7 @@ describe("fresh migration registration over the actual API", () => {
           [],
         )
       ).rows,
-    ).toEqual([{ n: "66" }]);
+    ).toEqual([{ n: "67" }]);
     const response = await register();
     expect(response.status).toBe(201);
     expect(await response.json()).toMatchObject({ data: { accepted: true } });

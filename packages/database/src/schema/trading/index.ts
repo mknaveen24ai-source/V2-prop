@@ -13,3 +13,4 @@ export * from "./account-activity-events.js";
 export * from "./account-liquidation-intents.js";
 export * from "./account-liquidation-attempts.js";
 export * from "./account-lifecycle-adoptions.js";
+export * from "./lifecycle-authority-state.js";

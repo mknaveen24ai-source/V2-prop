@@ -1,0 +1,58 @@
+import { readFileSync } from "node:fs";
+import { describe, expect, it } from "vitest";
+
+/**
+ * PV-ROLLING-MODEL-002 Phase 9 cutover composition (replaces the Phase 3 staging guard): the
+ * Worker entrypoint runs the API-backed lifecycle worker, not the retired funded inactivity worker,
+ * and runs nothing before the owner-generation gate passes. Read as text; main.ts has top-level
+ * side effects and cannot be imported.
+ */
+describe("Worker entrypoint cutover composition (T6)", () => {
+  const main = readFileSync(new URL("./main.ts", import.meta.url), "utf8");
+
+  it("starts the account lifecycle Worker through the authenticated API client", () => {
+    expect(main).toContain("new AccountLifecycleWorker(");
+    expect(main).toContain("new HttpAccountLifecycleApiClient(");
+    expect(main).toContain("accountLifecycle.start()");
+    expect(main).toContain('{ name: "account-lifecycle", stop: () => accountLifecycle.stop() }');
+  });
+
+  it("no longer imports, starts or stops the funded inactivity Worker", () => {
+    expect(main).not.toContain("FundedInactivityWorker");
+    expect(main).not.toContain("funded-inactivity");
+    expect(main).not.toContain("fundedInactivity");
+  });
+
+  it("awaits the LIVE generation gate before the heartbeat and before any worker start", () => {
+    const gate = main.indexOf("await requireAuthorityLive(");
+    expect(gate).toBeGreaterThan(-1);
+    expect(main).toContain("assertAuthorityLive(database)");
+    expect(main).toContain("AUTHORITY_GENERATION_MISMATCH");
+    const firstStart = main.search(/\.start\(\)/);
+    expect(firstStart).toBeGreaterThan(gate);
+    expect(main.indexOf("recordWorkerHeartbeat(database")).toBeGreaterThan(gate);
+    expect(main.indexOf("new OperationalReporter(")).toBeGreaterThan(gate);
+  });
+
+  it("re-checks the generation with a watchdog that triggers the existing shutdown and reports it on /health", () => {
+    expect(main).toContain("startAuthorityWatchdog(");
+    expect(main).toMatch(/onFailure:[\s\S]*?shutdown\(\);/);
+    expect(main).toContain("readAuthorityState: () => authorityGate.state()");
+    expect(main).toContain("process.exitCode = clean && !authorityFailure ? 0 : 1;");
+  });
+
+  it("leaves the other workers registered", () => {
+    for (const name of [
+      "competitions",
+      "auth-email",
+      "payment-reconciliation",
+      "fraud-detection",
+      "payout-reconciliation",
+      "privacy-jobs",
+      "challenge-completion",
+      "friday-sessions",
+      "operational-reporter",
+    ])
+      expect(main).toContain(`name: "${name}"`);
+  });
+});

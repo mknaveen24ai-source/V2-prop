@@ -3,12 +3,14 @@ import { AdminCouponController } from "../coupons/admin-coupon.controller.js";
 import { BillingReadService } from "../billing/billing-read-service.js";
 import { BillingViewsController } from "../billing/billing-views.controller.js";
 import { AdminBillingController } from "../billing/admin-billing.controller.js";
-import { WeeklyBillingCalendar } from "@propfirm/shared/time";
-import { WeeklyBillingService } from "../billing/weekly-billing-service.js";
 import { InitiateBillingPayment } from "../billing/initiate-billing-payment.js";
 import { BillingRouter } from "../billing/billing-router.js";
 import type { BillingPort } from "../billing/billing-port.js";
-import { BillingApiController } from "../billing/billing-api.controller.js";
+import { BillingPaymentController } from "../billing/billing-payment.controller.js";
+import { LegacyBillingReads } from "../billing/legacy-billing-reads.js";
+import { LegacyBillingRetirement } from "../billing/legacy-billing-retirement.js";
+import { RollingBillingModule } from "../billing/rolling-billing.module.js";
+import { RollingBillingService } from "../billing/rolling-billing-service.js";
 import { randomUUID } from "node:crypto";
 import { Module } from "@nestjs/common";
 import { loadApiConfig } from "@propfirm/config/server";
@@ -75,10 +77,10 @@ function challengeCreation(clients: RuntimeClients) {
 }
 
 @Module({
-  imports: [AuthModule, ComplianceCoreModule, PoliciesModule],
+  imports: [AuthModule, ComplianceCoreModule, PoliciesModule, RollingBillingModule],
   controllers: [
     CommerceApiController,
-    BillingApiController,
+    BillingPaymentController,
     BillingViewsController,
     AdminBillingController,
     AdminCouponController,
@@ -96,10 +98,14 @@ function challengeCreation(clients: RuntimeClients) {
       useFactory: (clients: RuntimeClients) => new CouponService(clients.database),
     },
     {
+      // Legacy history is read-only after the cutover: no legacy service can write through a GET.
       provide: BillingReadService,
-      inject: [RuntimeClients, WeeklyBillingService],
-      useFactory: (clients: RuntimeClients, billing: WeeklyBillingService) =>
-        new BillingReadService(clients.database, billing),
+      inject: [RuntimeClients],
+      useFactory: (clients: RuntimeClients) =>
+        new BillingReadService(
+          clients.database,
+          new LegacyBillingReads(clients.database, new SystemClock()),
+        ),
     },
     ChallengeInventoryReservationReaper,
     {
@@ -115,21 +121,21 @@ function challengeCreation(clients: RuntimeClients) {
         ),
     },
     {
-      provide: WeeklyBillingService,
-      inject: [RuntimeClients, CreateChallengeOrderUseCase],
-      useFactory: (clients: RuntimeClients, orders: CreateChallengeOrderUseCase) =>
-        new WeeklyBillingService(
-          clients.database,
-          new WeeklyBillingCalendar(new SystemClock()),
-          orders,
-        ),
+      // Phase 9 (design R8): a legacy obligation can no longer be issued, and a late confirmation of
+      // an invoice issued before the cutover is held for review. It is also the S7-R1 gate for late
+      // confirmations of standalone purchases.
+      provide: LegacyBillingRetirement,
+      inject: [RuntimeClients],
+      useFactory: (clients: RuntimeClients) =>
+        new LegacyBillingRetirement(clients.database, new SystemClock()),
     },
     {
-      // Sole-writer rule (Phase 5 design 1.2): the only live wiring. The second argument stays null
-      // until Phase 9 registers the new billing module, so no other obligation shape can settle.
+      // Sole-writer rule (Phase 5 design 1.2, Phase 9 cutover): rolling billing is the only writer.
+      // The rolling side is the module's single RollingBillingService, never null in production.
       provide: BILLING_PORT,
-      inject: [WeeklyBillingService],
-      useFactory: (billing: WeeklyBillingService): BillingPort => new BillingRouter(billing, null),
+      inject: [LegacyBillingRetirement, RollingBillingService],
+      useFactory: (legacy: LegacyBillingRetirement, rolling: RollingBillingService): BillingPort =>
+        new BillingRouter(legacy, rolling),
     },
     {
       provide: InitiateBillingPayment,
@@ -220,14 +226,28 @@ function challengeCreation(clients: RuntimeClients) {
     },
     {
       provide: PaymentSettlementService,
-      inject: [PAYMENT_PERSISTENCE, FulfillPaidChallengeOrderUseCase, PAYMENT_POLICY, BILLING_PORT],
+      inject: [
+        PAYMENT_PERSISTENCE,
+        FulfillPaidChallengeOrderUseCase,
+        PAYMENT_POLICY,
+        BILLING_PORT,
+        LegacyBillingRetirement,
+      ],
       useFactory: (
         persistence: PaymentPersistencePort,
         fulfillment: FulfillPaidChallengeOrderUseCase,
         policy: PaymentPolicy,
         billing: BillingPort,
+        retirement: LegacyBillingRetirement,
       ) =>
-        new PaymentSettlementService(persistence, fulfillment, policy, new SystemClock(), billing),
+        new PaymentSettlementService(
+          persistence,
+          fulfillment,
+          policy,
+          new SystemClock(),
+          billing,
+          retirement,
+        ),
     },
     {
       provide: ReconcilePaymentsUseCase,

@@ -784,12 +784,21 @@ describe("rolling billing HTTP surface", () => {
       });
       expect(first.status).toBe(201);
       expect(first.body.data.outcome).toBe("GRANTED");
-      const rows = await auditRows(first.requestId);
-      expect(rows).toHaveLength(1);
+      const all = await auditRows(first.requestId);
+      // RV5-2: the write-ahead event plus the `_COMPLETED` event written in the transaction that completes the key.
+      expect(all.map((row) => row.action).sort()).toEqual([
+        "BILLING_HELD_RECEIPT_RELEASE",
+        "BILLING_HELD_RECEIPT_RELEASE_COMPLETED",
+      ]);
+      const rows = all.filter((row) => row.action === "BILLING_HELD_RECEIPT_RELEASE");
       expect(rows[0]).toMatchObject({
         action: "BILLING_HELD_RECEIPT_RELEASE",
         actor_id: manager.adminId,
         after: { reason: body.reason },
+      });
+      expect(all.find((row) => row.action.endsWith("_COMPLETED"))).toMatchObject({
+        actor_id: manager.adminId,
+        after: { auditEventId: rows[0]!.id, idempotentReplay: false },
       });
       expect(billing.releaseHeldReceipt).toHaveBeenCalledWith(manager.adminId, obligationId, {
         reason: body.reason,

@@ -53,12 +53,12 @@ function WithdrawalRow({ withdrawal }: { readonly withdrawal: AffiliateWithdrawa
 }
 
 function WithdrawalForm({ available }: { readonly available: string }) {
-  const capability = useRollingCapability();
+  const capability = useRollingCapability("affiliateWithdrawals");
   const [message, setMessage] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const guard = useRef(false);
   const key = useRef<string | null>(null);
-  if (capability === "UNAVAILABLE") {
+  if (capability !== "AVAILABLE") {
     return (
       <p role="status">
         Withdrawal requests are not available yet. Your balance is unchanged and nothing was

@@ -178,7 +178,7 @@ describe("migration 0057 retires the previous product name from the database", (
           [],
         )
       ).rows,
-    ).toEqual([{ n: 66 }]);
+    ).toEqual([{ n: 67 }]);
     expect(
       (
         await database.client.query(
@@ -445,7 +445,7 @@ describe("migration 0057 retires the previous product name from the database", (
           [],
         )
       ).rows,
-    ).toEqual([{ n: 66 }]);
+    ).toEqual([{ n: 67 }]);
     expect(await functionSources(database)).toEqual(afterFullChain);
   }, 90_000);
 

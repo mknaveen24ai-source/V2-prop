@@ -6,6 +6,7 @@ import { describe, expect, it } from "vitest";
 import { App } from "../app/app";
 import { adminSession, fail, installFetch, ok } from "./fixtures";
 import { bodyOf } from "./phase-history-fixtures";
+import { capabilitiesResponse, isCapabilitiesUrl } from "./rolling-capability-fixture";
 
 const payoutId = "85000000-0000-4000-8000-000000000001";
 const fundedAccountId = "85000000-0000-4000-8000-000000000002";
@@ -89,6 +90,7 @@ function serve(
   payouts: unknown[] = [payout()],
 ) {
   return installFetch((url) => {
+    if (isCapabilitiesUrl(url)) return capabilitiesResponse();
     if (url.pathname.endsWith("/auth/sessions")) return ok([adminSession]);
     if (url.pathname.endsWith("/auth/reauth"))
       return ok({ reauthenticated: true, scope: "PAYOUT_PROCEED", proof: "proof-1" });

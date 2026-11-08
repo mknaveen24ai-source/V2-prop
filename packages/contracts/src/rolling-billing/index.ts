@@ -868,3 +868,4 @@ export type AffiliateWithdrawalRequestResponse = z.infer<
 
 /** GET /affiliate/withdrawals (`listForUser`, newest first). */
 export const affiliateWithdrawalListSchema = z.array(affiliateWithdrawalViewSchema).max(1000);
+export * from "./capabilities.js";

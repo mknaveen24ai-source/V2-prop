@@ -1,9 +1,11 @@
 /**
- * Affiliate configuration and withdrawal module (PV-ROLLING-MODEL-002 Phase 5).
+ * Affiliate withdrawal module (PV-ROLLING-MODEL-002 Phase 5, registered in Phase 9).
  *
- * NOT imported by `app.module.ts` or `commerce.module.ts` (OI-10, `RBS-INERT-1`): the Admin
- * configuration routes are registered with the Phase 8 UI and the own-account routes in Phase 9.
- * The module is exercised through its own test module until then.
+ * Registers exactly two controllers: `AdminAffiliateController` (the Admin withdrawal queue,
+ * decisions and attempts) and `AffiliateWithdrawalController` (own balance and withdrawals). The
+ * Admin configuration controller stays in `AdminAffiliateConfigModule`, imported here so the static
+ * `GET /admin/affiliates/withdrawals` is registered BEFORE `GET /admin/affiliates/:id` (see
+ * `app.module.ts` for the order the cutover test pins).
  */
 import { Module } from "@nestjs/common";
 import { loadApiConfig } from "@propfirm/config/server";

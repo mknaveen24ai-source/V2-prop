@@ -28,3 +28,8 @@ export * from "./account-lifecycle-authority.js";
 export * from "./funded-lifecycle-authority.js";
 export * from "./evaluation-lifecycle-authority.js";
 export * from "./payout-lifecycle-authority.js";
+export * from "./authority-generation.js";
+export * from "./rolling-adoption-manifest.js";
+export * from "./rolling-adoption.js";
+export * from "./rolling-adoption-verify.js";
+export * from "./rolling-cutover.js";

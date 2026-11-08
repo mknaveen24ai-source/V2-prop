@@ -14,7 +14,10 @@ import { RollingBillingView } from "../components/rolling-billing-view";
 import { RollingAffiliateView } from "../components/rolling-affiliate-view";
 import { RollingCheckoutPanel } from "../components/rolling-checkout-panel";
 import { payoutRequestState } from "../lib/payout-request-state";
-import { resetRollingCapability } from "../lib/rolling-capability";
+import {
+  resetRollingCapability,
+  setRollingServerCapabilityForTest,
+} from "../lib/rolling-capability";
 import { rollingIntentScope, toExactUsdAmount } from "../lib/rolling-billing-api";
 
 const ID = (n: number) =>
@@ -129,6 +132,17 @@ function json(data: unknown, status = 200): Response {
     headers: { "content-type": "application/json" },
   });
 }
+const LIVE_CAPABILITY = {
+  model: "ROLLING",
+  phase: "LIVE",
+  generation: "1",
+  rollingSale: true,
+  fundedActivation: true,
+  affiliateWithdrawals: true,
+  payoutProceed: true,
+  twoStepSale: true,
+  asOf: "2026-11-08T12:00:00.000000Z",
+} as const;
 function failure(status: number, code?: string): Response {
   return new Response(JSON.stringify({ error: { ...(code ? { code } : {}), message: "x" } }), {
     status,
@@ -170,6 +184,8 @@ function mountPanel(node: React.ReactNode) {
 beforeEach(() => {
   sessionStorage.clear();
   resetRollingCapability();
+  // Phase 9: the server capability read says LIVE; the dedicated capability tests cover the rest.
+  setRollingServerCapabilityForTest(LIVE_CAPABILITY);
 });
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -576,6 +592,38 @@ describe("rolling checkout codes", () => {
       "aria-invalid",
       "true",
     );
+  });
+
+  it.each(["PREPARING", "FROZEN"] as const)(
+    "offers no checkout and sends nothing while the server capability is %s",
+    (phase) => {
+      setRollingServerCapabilityForTest({ ...LIVE_CAPABILITY, phase, generation: "0" });
+      const spy = stubFetch(() => failure(500));
+      mountPanel(
+        <RollingCheckoutPanel
+          intent={{ kind: "renewal", subscriptionId: SUB }}
+          offeredWeeks={[1]}
+        />,
+      );
+      expect(screen.getByText(/Rolling weekly billing is not available yet/)).toBeVisible();
+      expect(screen.queryByRole("button", { name: "Review price" })).not.toBeInTheDocument();
+      expect(
+        screen.queryByRole("button", { name: "Create payment invoice" }),
+      ).not.toBeInTheDocument();
+      expect(spy).not.toHaveBeenCalled();
+    },
+  );
+
+  it("gates Funded activation on its own capability boolean", () => {
+    setRollingServerCapabilityForTest({ ...LIVE_CAPABILITY, fundedActivation: false });
+    stubFetch(() => failure(500));
+    mountPanel(
+      <RollingCheckoutPanel
+        intent={{ kind: "funded-activation", fundedAccountId: ID(5) }}
+        offeredWeeks={[1]}
+      />,
+    );
+    expect(screen.getByText(/Rolling weekly billing is not available yet/)).toBeVisible();
   });
 
   it("keeps code entry behind the capability gate", async () => {

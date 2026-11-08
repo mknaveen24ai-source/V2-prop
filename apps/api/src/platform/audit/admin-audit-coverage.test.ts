@@ -81,8 +81,9 @@ function adminSupportMutations(): Handler[] {
 // support-agent/* that is neither @AdminAudit nor @AdminAuditExempt fails this test; the pinned
 // list below must then be updated deliberately in the same change. The 15 AdminAffiliateConfigController
 // mutations and the gated AdminSubscriptionPriceController.publish are pinned here since Phase 8
-// registered their modules; withdrawal decisions and rolling sale controllers stay unregistered
-// (rolling-inertness.test.ts).
+// registered their modules; the Phase 9 cutover merged the five mutations of the then-staged
+// controllers (Admin withdrawal decision and attempt, held-receipt release, rolling coupon create
+// and update; rolling-cutover-composition.test.ts also pins them).
 const PINNED_AUDITED_AND_EXEMPT = [
   "DELETE /admin/auth/sessions/:sessionId | AdminAuthController.revokeSession | AUDITED ADMIN_SESSION_REVOKE ADMIN_SESSION",
   "DELETE /admin/policies/:id | AdminPolicyApiController.discard | AUDITED POLICY_DRAFT_DISCARD POLICY_DOCUMENT",
@@ -187,6 +188,11 @@ const PINNED_AUDITED_AND_EXEMPT = [
   "POST /admin/affiliates/codes/:codeId/discount-settings/preview | AdminAffiliateConfigController.previewCodeDiscount | AUDITED AFFILIATE_CODE_DISCOUNT_PREVIEW AFFILIATE_DISCOUNT",
   "POST /admin/billing/prices | AdminSubscriptionPriceController.publish | AUDITED SUBSCRIPTION_PRICE_PUBLISH SUBSCRIPTION_PRICE",
   "PUT /admin/affiliates/codes/:codeId/commission-settings | AdminAffiliateConfigController.setCommission | AUDITED AFFILIATE_COMMISSION_OVERRIDE_SET AFFILIATE_CODE",
+  "POST /admin/affiliates/withdrawals/:id/attempts | AdminAffiliateController.recordWithdrawalAttempt | AUDITED AFFILIATE_WITHDRAWAL_ATTEMPT_RECORD AFFILIATE_WITHDRAWAL",
+  "POST /admin/affiliates/withdrawals/:id/decision | AdminAffiliateController.decideWithdrawal | AUDITED AFFILIATE_WITHDRAWAL_DECIDE AFFILIATE_WITHDRAWAL",
+  "POST /admin/billing/obligations/:id/release-held-receipt | AdminRollingBillingController.releaseHeldReceipt | AUDITED BILLING_HELD_RECEIPT_RELEASE BILLING_OBLIGATION",
+  "PATCH /admin/coupons/rolling/:id | AdminRollingCouponController.edit | AUDITED COUPON_ROLLING_UPDATE COUPON",
+  "POST /admin/coupons/rolling | AdminRollingCouponController.create | AUDITED COUPON_ROLLING_CREATE COUPON",
 ].sort();
 
 describe("admin/support mutation audit coverage (O-02)", () => {

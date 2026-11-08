@@ -26,6 +26,7 @@ import {
   plisioSettlementDecision,
 } from "../domain/index.js";
 import { paymentSettlementTransactionForDatabaseTransaction } from "./payment-settlement-transaction.js";
+import { assertStandalonePurchaseAllowed } from "./standalone-sale-gate.js";
 
 interface CheckoutRow extends Record<string, unknown> {
   readonly id: string;
@@ -219,6 +220,8 @@ export class DrizzlePaymentPersistence implements PaymentPersistencePort {
       const existing = prior.rows[0];
       if (existing !== undefined)
         return Object.freeze({ created: false, payment: paymentRecord(existing) });
+      // S7-R1: no new standalone invoice once rolling billing owns the system (zero writes yet).
+      await assertStandalonePurchaseAllowed(transaction);
       if (decimalFromString(checkout.total_final_amount).equals(0)) {
         throw commerceError(
           "CHALLENGE_CHECKOUT_NOT_PAYABLE",
@@ -579,7 +582,7 @@ export class DrizzlePaymentPersistence implements PaymentPersistencePort {
                 reconciled_at=$8,last_provider_contact_at=$8,next_reconciliation_at=$9,
                 reconciliation_attempt_count=reconciliation_attempt_count +
                   CASE WHEN $10='CALLBACK' OR $11::uuid IS NOT NULL THEN 0 ELSE 1 END,
-                manual_review_reason=CASE WHEN $14::boolean AND $12::text IS NULL THEN manual_review_reason ELSE $12 END,provider_metadata=provider_metadata || $13::jsonb,
+                manual_review_reason=CASE WHEN ($14::boolean OR $4='MANUAL_REVIEW') AND $12::text IS NULL THEN manual_review_reason ELSE $12 END,provider_metadata=provider_metadata || $13::jsonb,
                 updated_at=$8,version=version+1
           WHERE id=$1`,
           [

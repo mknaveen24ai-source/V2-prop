@@ -1,11 +1,13 @@
 /**
- * Rolling billing module (PV-ROLLING-MODEL-002 Phase 5, design 1.2, 4.4, 6).
+ * Rolling billing module (PV-ROLLING-MODEL-002 Phase 5, design 1.2, 4.4, 6; registered in Phase 9).
  *
- * NOT imported by `app.module.ts` or `commerce.module.ts` (`RBS-INERT-1`): until Phase 9 the only
- * live billing wiring is `BillingRouter(WeeklyBillingService, null)` in `CommerceModule`, so no
- * rolling obligation can be issued or settled in production. This module composes the rolling
- * service with its own order and fulfillment use cases (the same ones `CommerceModule` builds) so
- * its controllers can be exercised through their own test host.
+ * `CommerceModule` imports this module and injects its single `RollingBillingService` into
+ * `BillingRouter(LegacyBillingRetirement, RollingBillingService)`, so the payment pipeline settles a
+ * rolling obligation with exactly the service the HTTP controllers issue it with. It also serves the
+ * rolling trader and Admin controllers and the capability read (`GET /billing/capabilities`,
+ * `GET /admin/billing/capabilities`). The module composes the order and fulfillment use cases the
+ * rolling service needs (the same constructions `CommerceModule` uses, recorded as DEV-1 of Phase 9
+ * U3: sharing them would make `CommerceModule` and this module import each other).
  */
 import { randomUUID } from "node:crypto";
 import { Module } from "@nestjs/common";
@@ -39,6 +41,11 @@ import {
   AdminRollingCouponController,
   RollingBillingController,
 } from "./rolling-billing.controller.js";
+import {
+  AdminBillingCapabilityController,
+  BillingCapabilityController,
+} from "./billing-capability.controller.js";
+import { BillingCapabilityService } from "./billing-capability-service.js";
 import { RollingBillingService } from "./rolling-billing-service.js";
 
 function challengeCreation(clients: RuntimeClients) {
@@ -57,8 +64,15 @@ function challengeCreation(clients: RuntimeClients) {
     RollingBillingController,
     AdminRollingBillingController,
     AdminRollingCouponController,
+    BillingCapabilityController,
+    AdminBillingCapabilityController,
   ],
   providers: [
+    {
+      provide: BillingCapabilityService,
+      inject: [RuntimeClients],
+      useFactory: (clients: RuntimeClients) => new BillingCapabilityService(clients.database),
+    },
     {
       provide: CreateChallengeOrderUseCase,
       inject: [RuntimeClients],
@@ -110,5 +124,6 @@ function challengeCreation(clients: RuntimeClients) {
       useFactory: (clients: RuntimeClients) => new AffiliatePricingService(clients.database),
     },
   ],
+  exports: [RollingBillingService],
 })
 export class RollingBillingModule {}

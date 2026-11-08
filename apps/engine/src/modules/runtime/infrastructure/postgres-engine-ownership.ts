@@ -18,12 +18,34 @@ interface AdvisoryConnection {
   release(error?: Error): void;
 }
 
+export interface EngineOwnershipGenerationOptions {
+  /** Phase 9 owner-generation gate: resolves when the database is LIVE at the rolling generation
+   * and rejects otherwise (`AUTHORITY_GENERATION_MISMATCH`, or an unreadable row). */
+  readonly generationGate?: () => Promise<unknown>;
+  /** How often the heartbeat re-checks the gate (default 15 s). */
+  readonly generationCheckMilliseconds?: number;
+  /** Consecutive non-mismatch gate failures tolerated before ownership is declared lost. */
+  readonly unreadableGenerationLimit?: number;
+}
+
+export const ENGINE_GENERATION_CHECK_MILLISECONDS = 15_000;
+export const ENGINE_UNREADABLE_GENERATION_LIMIT = 3;
+
+const isGenerationMismatch = (error: unknown): boolean =>
+  typeof error === "object" &&
+  error !== null &&
+  (error as { code?: unknown }).code === "AUTHORITY_GENERATION_MISMATCH";
+
 export class PostgresSingleEngineOwnership {
   #connection: AdvisoryConnection | null = null;
   readonly #lossHandlers = new Set<(error: unknown) => void>();
   #connectionErrorHandler: ((error: Error) => void) | undefined;
   #heartbeatTimer: ReturnType<typeof setInterval> | undefined;
   #heartbeatInFlight = false;
+  #lastGenerationCheck = 0;
+  #unreadableGenerations = 0;
+  readonly #generationCheckMilliseconds: number;
+  readonly #unreadableGenerationLimit: number;
 
   constructor(
     private readonly database: DatabaseClient,
@@ -32,7 +54,22 @@ export class PostgresSingleEngineOwnership {
      * session (partition, host power loss) never errors, and PG only reaps the dead backend
      * (and its advisory lock) once the connection is actually closed. */
     private readonly heartbeatTimeoutMilliseconds = 5_000,
+    private readonly generation: EngineOwnershipGenerationOptions = {},
   ) {
+    this.#generationCheckMilliseconds =
+      generation.generationCheckMilliseconds ?? ENGINE_GENERATION_CHECK_MILLISECONDS;
+    this.#unreadableGenerationLimit =
+      generation.unreadableGenerationLimit ?? ENGINE_UNREADABLE_GENERATION_LIMIT;
+    if (
+      !Number.isSafeInteger(this.#generationCheckMilliseconds) ||
+      this.#generationCheckMilliseconds < 250
+    )
+      throw new RangeError("Engine ownership generation check must be at least 250 milliseconds");
+    if (
+      !Number.isSafeInteger(this.#unreadableGenerationLimit) ||
+      this.#unreadableGenerationLimit < 1
+    )
+      throw new RangeError("Engine ownership unreadable generation limit must be at least 1");
     if (!Number.isSafeInteger(heartbeatMilliseconds) || heartbeatMilliseconds < 250) {
       throw new RangeError("Engine ownership heartbeat must be at least 250 milliseconds");
     }
@@ -43,6 +80,12 @@ export class PostgresSingleEngineOwnership {
 
   async acquire(): Promise<boolean> {
     if (this.#connection !== null) return true;
+    // The gate runs before any lock is taken (and before a pool connection is checked out): a
+    // process that is not the LIVE rolling owner never holds the Engine advisory lock. A throw
+    // propagates to the runtime (acquire errors are fatal to the start).
+    await this.generation.generationGate?.();
+    this.#lastGenerationCheck = performance.now();
+    this.#unreadableGenerations = 0;
     const connection = await this.database.pool.connect();
     try {
       const result = await connection.query<AdvisoryLockRow>(
@@ -110,13 +153,31 @@ export class PostgresSingleEngineOwnership {
     }
   }
 
+  /** The lock session's liveness probe, then (every 15 s) the owner-generation re-check. A
+   * mismatch is an immediate loss; unreadable generations are tolerated a bounded number of times. */
+  async #probe(connection: AdvisoryConnection): Promise<void> {
+    await connection.query("SELECT 1", []);
+    const gate = this.generation.generationGate;
+    if (gate === undefined) return;
+    if (performance.now() - this.#lastGenerationCheck < this.#generationCheckMilliseconds) return;
+    try {
+      await gate();
+      this.#unreadableGenerations = 0;
+    } catch (error: unknown) {
+      if (isGenerationMismatch(error)) throw error;
+      this.#unreadableGenerations += 1;
+      if (this.#unreadableGenerations >= this.#unreadableGenerationLimit) throw error;
+    }
+    this.#lastGenerationCheck = performance.now();
+  }
+
   async #heartbeat(connection: AdvisoryConnection): Promise<void> {
     if (this.#connection !== connection || this.#heartbeatInFlight) return;
     this.#heartbeatInFlight = true;
     let deadline: ReturnType<typeof setTimeout> | undefined;
     try {
       await Promise.race([
-        connection.query("SELECT 1", []),
+        this.#probe(connection),
         new Promise<never>((_resolve, reject) => {
           deadline = setTimeout(
             () => reject(new Error("Engine ownership heartbeat timed out")),

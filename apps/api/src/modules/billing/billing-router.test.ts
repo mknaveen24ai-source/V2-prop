@@ -1,9 +1,11 @@
 /* eslint-disable @typescript-eslint/unbound-method -- vi.fn stubs are asserted by reference */
 /**
- * RBS-INERT-2 (design 7.2): the router delegates every legacy obligation to `WeeklyBillingService`
- * and, while the rolling service is not wired, fails closed on a rolling obligation BEFORE any write.
+ * Billing router (design 4.5, Phase 9 cutover): the router delegates every legacy obligation to its
+ * legacy port (live wiring: `LegacyBillingRetirement`, which refuses new issuance) and routes a
+ * rolling obligation to the rolling service. With no rolling service (isolated hosts only) it fails
+ * closed on a rolling obligation BEFORE any write.
  */
-import type { DatabaseTransaction } from "@propfirm/database";
+import type { DatabaseClient, DatabaseTransaction } from "@propfirm/database";
 import type { PaymentInvoice } from "@propfirm/providers";
 import { describe, expect, it, vi } from "vitest";
 import type { FulfillPaidChallengeOrderUseCase } from "../commerce/application/fulfill-paid-challenge-order.js";
@@ -11,7 +13,7 @@ import type { PreparedChallengeCreationContext } from "../challenges/application
 import { paymentSettlementTransactionForDatabaseTransaction } from "../commerce/infrastructure/payment-settlement-transaction.js";
 import { RollingBillingError, type BillingPort } from "./billing-port.js";
 import { BillingRouter } from "./billing-router.js";
-import type { WeeklyBillingService } from "./weekly-billing-service.js";
+import { LegacyBillingRetirement, type LegacyBillingPort } from "./legacy-billing-retirement.js";
 
 const AT = new Date("2026-11-03T12:00:00.000Z");
 const invoice = { id: "inv-1", status: "completed" } as unknown as PaymentInvoice;
@@ -44,10 +46,10 @@ function port(label: string): BillingPort & Record<string, ReturnType<typeof vi.
   };
 }
 
-const asLegacy = (p: unknown) => p as WeeklyBillingService;
+const asLegacy = (p: unknown) => p as LegacyBillingPort;
 const reservation = { userId: "u", obligationId: "o", idempotencyKey: "k" };
 
-describe("BillingRouter (RBS-INERT-2)", () => {
+describe("BillingRouter", () => {
   it("delegates every call of a legacy obligation to the legacy service", async () => {
     const legacy = port("legacy");
     const router = new BillingRouter(asLegacy(legacy), null);
@@ -145,6 +147,36 @@ describe("BillingRouter (RBS-INERT-2)", () => {
     router.assertInvoiceCreatable({ rolling: true });
     expect(legacy["assertInvoiceCreatable"]).toHaveBeenCalledTimes(2);
     expect(router.now()).toBe(AT);
+  });
+
+  it("with the retirement port a legacy obligation cannot be issued, reserved or invoiced; only reads happen", async () => {
+    const statements: string[] = [];
+    const database = {
+      query: vi.fn((sql: string) => {
+        statements.push(sql);
+        return Promise.resolve({ rows: [{ rolling: false }], rowCount: 1 });
+      }),
+    } as unknown as DatabaseClient;
+    const rolling = port("rolling");
+    const router = new BillingRouter(
+      new LegacyBillingRetirement(database, { now: () => AT }),
+      rolling,
+    );
+
+    await expect(router.reservePayment(reservation)).rejects.toMatchObject({
+      code: "LEGACY_BILLING_RETIRED",
+      message: "LEGACY_BILLING_RETIRED",
+    });
+    expect(() => router.assertInvoiceCreatable()).toThrow("LEGACY_BILLING_RETIRED");
+    expect(() => router.assertInvoiceCreatable({ rolling: false })).toThrow(
+      "LEGACY_BILLING_RETIRED",
+    );
+    // A rolling payment never meets the legacy gate.
+    expect(() => router.assertInvoiceCreatable({ rolling: true })).not.toThrow();
+    expect(router.now()).toBe(AT);
+    expect(rolling["reservePayment"]).not.toHaveBeenCalled();
+    expect(statements.length).toBe(1);
+    expect(statements.every((sql) => /^\s*SELECT\b/.test(sql))).toBe(true);
   });
 
   it("the refusal is a RollingBillingError with a stable code", () => {

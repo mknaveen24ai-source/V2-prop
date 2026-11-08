@@ -2,6 +2,7 @@ import { render, screen, fireEvent, waitFor } from "@testing-library/react";
 import { beforeEach, describe, it, expect, vi } from "vitest";
 import { CouponsRoute } from "../routes/coupons-route";
 import { installFetch, ok, fail } from "./fixtures";
+import { capabilitiesResponse, isCapabilitiesUrl } from "./rolling-capability-fixture";
 import type { Coupon } from "../lib/coupon-api";
 const id = "10000000-0000-4000-8000-000000000001";
 const c: Coupon = {
@@ -185,6 +186,7 @@ const rolling: Coupon = {
   state: "ACTIVE",
 };
 function rollingHandler(url: URL) {
+  if (isCapabilitiesUrl(url)) return capabilitiesResponse();
   if (url.pathname.endsWith("/coupons"))
     return ok({ items: [rolling], page: 0, total: 1, nextPage: null });
   if (url.pathname.endsWith("/catalog")) return ok(catalog);
@@ -318,6 +320,36 @@ describe("COUPON003 rolling campaigns use the rolling write routes", () => {
     // The form stays open so nothing typed is lost.
     expect(screen.getByLabelText("Campaign name")).toHaveValue("Rolling spring");
   });
+
+  it.each(["PREPARING", "FROZEN"] as const)(
+    "shows the not-live notice and sends nothing while the capability read says %s",
+    async (phase) => {
+      const { calls } = installFetch((url) =>
+        isCapabilitiesUrl(url)
+          ? capabilitiesResponse({ phase, generation: "0" })
+          : rollingHandler(url),
+      );
+      render(<CouponsRoute />);
+      await screen.findByRole("button", { name: "Rolling launch" });
+      fireEvent.click(screen.getByRole("button", { name: "Create rolling coupon" }));
+      fireEvent.change(screen.getByLabelText("Campaign name"), {
+        target: { value: "Rolling spring" },
+      });
+      fireEvent.change(screen.getByLabelText("Coupon code"), { target: { value: "ROLLSPRING" } });
+      fireEvent.change(screen.getByLabelText("Required audit reason"), {
+        target: { value: "Founder approved rolling campaign" },
+      });
+      fireEvent.click(screen.getByRole("button", { name: "Save campaign" }));
+      expect(
+        await screen.findByText(/available after rolling billing goes live\. Nothing was saved/),
+      ).toBeVisible();
+      expect(
+        calls.filter(
+          (call) => call.init.method === "POST" && call.url.pathname.endsWith("/coupons/rolling"),
+        ),
+      ).toHaveLength(0);
+    },
+  );
 
   it("keeps a coupon domain 404 as an ordinary failure, not the not-live notice", async () => {
     installFetch((url, init) =>

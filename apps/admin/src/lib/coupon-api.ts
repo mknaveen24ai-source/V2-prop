@@ -1,3 +1,4 @@
+import { adminRollingActionLive } from "./billing-capabilities-api";
 import { adminClient, AdminApiError } from "./api-client";
 export interface CouponTerms {
   productIds: string[];
@@ -85,6 +86,10 @@ async function rollingRequest<T>(
   json: unknown,
   proof?: string,
 ): Promise<T> {
+  // Phase 9: the server capability read must say rolling sales are LIVE; a failed read is "not live"
+  // (fail closed) and nothing is sent. The 404 mapping below stays for an unregistered route.
+  if (!(await adminRollingActionLive("rollingSale")))
+    throw new AdminApiError(404, "ROLLING_COUPONS_NOT_LIVE", ROLLING_COUPONS_NOT_LIVE);
   try {
     return await request<T>(suffix, method, json, proof);
   } catch (error) {

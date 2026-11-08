@@ -4,6 +4,7 @@ import { FridaySessionWorker } from "./friday-session-worker.js";
 import { loadWorkerConfig } from "@propfirm/config/server";
 import {
   OperationalReporter,
+  assertAuthorityLive,
   createDatabaseClient,
   databaseOperationalMetrics,
   recordWorkerHeartbeat,
@@ -18,7 +19,13 @@ import {
 } from "@propfirm/shared/observability/node";
 import { HttpCompetitionRewardApiClient } from "./competition-reward-api.client.js";
 import { CompetitionWorker } from "./competition-worker.js";
-import { FundedInactivityWorker } from "./funded-inactivity.js";
+import { AccountLifecycleWorker } from "./account-lifecycle-worker.js";
+import { HttpAccountLifecycleApiClient } from "./account-lifecycle-api.client.js";
+import {
+  AUTHORITY_GENERATION_MISMATCH,
+  requireAuthorityLive,
+  startAuthorityWatchdog,
+} from "./authority-generation-gate.js";
 import { AuthEmailWorker } from "./auth-email-worker.js";
 import { PaymentReconciliationWorker } from "./payment-reconciliation-worker.js";
 import {
@@ -62,14 +69,34 @@ const healthDatabase = createDatabaseClient({
     application_name: "prop-venturas-worker-health",
   },
 });
+// Phase 9: the Worker runs only against the LIVE rolling owner generation. The gate comes before
+// the first heartbeat and before every worker start; a mismatch exits 1 and runs nothing.
+await requireAuthorityLive({
+  assertLive: () => assertAuthorityLive(database),
+  onFailure: (reason) => {
+    console.error(AUTHORITY_GENERATION_MISMATCH, reason);
+    process.exitCode = 1;
+    void flushErrorReports(config.observability.crashFlushTimeoutMilliseconds).finally(() =>
+      process.exit(1),
+    );
+  },
+});
 const operationalReporter = new OperationalReporter(database, "worker");
 // The first heartbeat is written now rather than after the reporter's first 15 s interval, so
 // /health is healthy as soon as the listener is up.
 await recordWorkerHeartbeat(database, WORKER_HEARTBEAT_NAME, "PROCESSING");
 operationalReporter.start();
 // MANUAL-NEWS-001: calendar publication belongs exclusively to Admin.
-const fundedInactivity = new FundedInactivityWorker(database);
-fundedInactivity.start();
+// Phase 9: the account lifecycle (inactivity and unpaid-expiry terminals) is owned by the API
+// sweep; the legacy funded 30-day inactivity worker is retired and no longer started.
+const accountLifecycle = new AccountLifecycleWorker(
+  new HttpAccountLifecycleApiClient(
+    config.internal.apiBaseUrl,
+    config.internal.authSecret,
+    config.internal.requestTimeoutMilliseconds,
+  ),
+);
+accountLifecycle.start();
 const competitions = new CompetitionWorker(
   database,
   new HttpCompetitionRewardApiClient(
@@ -132,6 +159,15 @@ registerPoolMetrics(registry, {
   main: () => databaseOperationalMetrics(database.pool).pool,
   health: () => databaseOperationalMetrics(healthDatabase.pool).pool,
 });
+let authorityFailure = false;
+const authorityGate = startAuthorityWatchdog({
+  assertLive: () => assertAuthorityLive(healthDatabase),
+  onFailure: (reason) => {
+    authorityFailure = true;
+    console.error(AUTHORITY_GENERATION_MISMATCH, reason);
+    shutdown();
+  },
+});
 const internalListener = await startInternalListener({
   registry,
   port: config.health.port,
@@ -139,6 +175,7 @@ const internalListener = await startInternalListener({
     "/health": createWorkerHealthRoute({
       readHeartbeatAgeSeconds: postgresHeartbeatAgeReader(healthDatabase),
       maxHeartbeatAgeSeconds: config.health.heartbeatMaxAgeSeconds,
+      readAuthorityState: () => authorityGate.state(),
     }),
   },
 });
@@ -149,7 +186,7 @@ let shutdownPromise: Promise<void> | undefined;
 function shutdown(): void {
   shutdownPromise ??= shutdownWorker({
     workers: [
-      { name: "funded-inactivity", stop: () => fundedInactivity.stop() },
+      { name: "account-lifecycle", stop: () => accountLifecycle.stop() },
       { name: "competitions", stop: () => competitions.stop() },
       { name: "auth-email", stop: () => authEmail.stop() },
       { name: "payment-reconciliation", stop: () => paymentReconciliation.stop() },
@@ -163,12 +200,13 @@ function shutdown(): void {
     timeoutMilliseconds: config.shutdownTimeoutMilliseconds,
     closeResources: async () => {
       clearInterval(keepAlive);
+      authorityGate.stop();
       await internalListener.close();
       await Promise.all([database.close(), healthDatabase.close()]);
       await flushErrorReports(config.observability.crashFlushTimeoutMilliseconds);
     },
   }).then((clean) => {
-    process.exitCode = clean ? 0 : 1;
+    process.exitCode = clean && !authorityFailure ? 0 : 1;
     // Everything is closed; if a stray handle still keeps the loop alive, do not wait for the
     // supervisor's SIGKILL.
     setTimeout(() => process.exit(process.exitCode ?? 1), 3_000).unref();

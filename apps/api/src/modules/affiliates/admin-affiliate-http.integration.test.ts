@@ -169,7 +169,18 @@ describe("admin affiliate HTTP surface", () => {
         after: Record<string, unknown> | null;
       }>(
         `SELECT id,action,actor_id,target_type,target_id,before,after FROM admin_audit_events
-          WHERE request_id=$1 ORDER BY occurred_at,id`,
+          WHERE request_id=$1 AND right(action, 10) <> '_COMPLETED' ORDER BY occurred_at,id`,
+        [requestId],
+      )
+    ).rows;
+  }
+
+  /** RV5-2: the outcome event written in the transaction that completes the idempotency key. */
+  async function completedRows(requestId: string) {
+    return (
+      await db.client.query<{ action: string; after: Record<string, unknown> | null }>(
+        `SELECT action,after FROM admin_audit_events
+          WHERE request_id=$1 AND right(action, 10) = '_COMPLETED' ORDER BY occurred_at,id`,
         [requestId],
       )
     ).rows;
@@ -357,6 +368,13 @@ describe("admin affiliate HTTP surface", () => {
       });
       // The stored override references exactly this audit event.
       expect(v1.body.data.auditEventId).toBe(rows[0]!.id);
+      // RV5-2: exactly one completion event, linked to the write-ahead event.
+      expect(await completedRows(v1.requestId)).toEqual([
+        {
+          action: "AFFILIATE_COMMISSION_OVERRIDE_SET_COMPLETED",
+          after: { auditEventId: rows[0]!.id, idempotentReplay: false },
+        },
+      ]);
       expect((await put("100", 1)).body.data.ratePct).toBe("100.00000000");
       expect((await put("0", 2)).body.data.ratePct).toBe("0.00000000");
       const disabled = await put(null, 3);

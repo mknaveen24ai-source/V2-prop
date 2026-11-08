@@ -1,4 +1,5 @@
 import { Inject, Injectable, Optional, ServiceUnavailableException } from "@nestjs/common";
+import { assertAuthorityLive } from "@propfirm/database";
 import { RuntimeClients } from "../../platform/infrastructure/runtime-clients.js";
 
 function within<T>(operation: Promise<T>, timeoutMilliseconds: number): Promise<T> {
@@ -52,6 +53,9 @@ export class HealthService {
           this.timeoutMilliseconds,
         ),
         within(this.clients.redis.ping(), this.timeoutMilliseconds),
+        // Phase 9 (design 3): a process that is not at the LIVE owner generation is not ready. The
+        // read uses the dedicated readiness pool and never the cached verdict of the request guard.
+        within(assertAuthorityLive(this.clients.readinessDatabase), this.timeoutMilliseconds),
       ]);
       return Object.freeze({ status: "ready" as const });
     } catch {

@@ -8,6 +8,7 @@ import {
 } from "../domain/payment-policy.js";
 import type { FulfillPaidChallengeOrderUseCase } from "./fulfill-paid-challenge-order.js";
 import type { PaymentPersistencePort, PaymentReconciliationTrigger } from "./payment-ports.js";
+import type { StandalonePurchaseRetirementPort } from "./standalone-purchase-retirement.js";
 
 export class PaymentSettlementService {
   constructor(
@@ -16,6 +17,8 @@ export class PaymentSettlementService {
     private readonly policy: PaymentPolicy,
     private readonly clock: Clock,
     private readonly billing?: BillingPort,
+    /** S7-R1: holds a late confirmation of a standalone purchase at the rolling cutover. */
+    private readonly standaloneRetirement?: StandalonePurchaseRetirementPort,
   ) {}
 
   async apply(input: {
@@ -107,6 +110,15 @@ export class PaymentSettlementService {
                   verifiedAt,
                 );
               }
+              if (
+                this.standaloneRetirement !== undefined &&
+                (await this.standaloneRetirement.holdLateStandalone(
+                  transaction,
+                  paymentId,
+                  appliedAt,
+                ))
+              )
+                return true;
               return this.fulfillment.executeInTransaction(
                 transaction,
                 checkoutId,

@@ -955,7 +955,7 @@ describe("account lifecycle foundation migration scope", () => {
     };
     const entries = journal.entries;
 
-    expect(entries).toHaveLength(66);
+    expect(entries).toHaveLength(67);
     entries.forEach((entry, index) => {
       expect(entry.idx).toBe(index);
       if (index > 0) expect(entry.when).toBeGreaterThan(entries[index - 1]?.when ?? 0);
@@ -1009,6 +1009,16 @@ describe("account lifecycle foundation migration scope", () => {
     });
     await expect(
       readFile(new URL("0065_affiliate_first_purchase_authority.sql", import.meta.url), "utf8"),
+    ).resolves.toBeTruthy();
+    expect(entries[66]).toEqual({
+      idx: 66,
+      version: "7",
+      when: 1794043200000,
+      tag: "0066_lifecycle_adoption_authority",
+      breakpoints: true,
+    });
+    await expect(
+      readFile(new URL("0066_lifecycle_adoption_authority.sql", import.meta.url), "utf8"),
     ).resolves.toBeTruthy();
   });
 });

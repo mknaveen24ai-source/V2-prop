@@ -133,6 +133,80 @@ function priceLockKey(plan: string, normalizedSize: string): string {
   return `subscription-price:${plan}:${normalizedSize}`;
 }
 
+interface CheckedPublication {
+  readonly size: string;
+  readonly unit: ReturnType<typeof moneyFromString>;
+  readonly reason: string;
+}
+
+function validatePublication(
+  adminId: string,
+  input: {
+    readonly plan: string;
+    readonly size: string;
+    readonly unitPrice: string;
+    readonly reason: string;
+  },
+): CheckedPublication {
+  if (typeof adminId !== "string" || adminId.length === 0)
+    throw new SubscriptionPriceError("PRICE_PUBLICATION_ADMIN_REQUIRED");
+  if (!(ROLLING_PLANS as readonly string[]).includes(input.plan))
+    throw new SubscriptionPriceError("PRICE_INPUT_INVALID", "plan");
+  const size = normalizeSize(input.size);
+  let unit;
+  try {
+    unit = moneyFromString(input.unitPrice);
+  } catch {
+    throw new SubscriptionPriceError("PRICE_INPUT_INVALID", "unitPrice is not a finite decimal");
+  }
+  if (!unit.equals(roundMoney(unit)))
+    throw new SubscriptionPriceError("PRICE_INPUT_INVALID", "unitPrice has more than 8 decimals");
+  if (!unit.gt(0))
+    throw new SubscriptionPriceError("PRICE_INPUT_INVALID", "unitPrice must be positive");
+  const reason = input.reason.trim();
+  if (reason.length < 3 || reason.length > 1000)
+    throw new SubscriptionPriceError("PRICE_INPUT_INVALID", "reason must be 3..1000 characters");
+  return { size, unit, reason };
+}
+
+async function publishLocked(
+  tx: DatabaseTransaction,
+  adminId: string,
+  plan: string,
+  expectedVersion: number,
+  checked: CheckedPublication,
+): Promise<PublishedPrice> {
+  const { size, unit, reason } = checked;
+  await tx.query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", [
+    priceLockKey(plan, size),
+  ]);
+  const current = await tx.query<PriceRow>(
+    `SELECT ${COLUMNS} FROM subscription_price_versions
+      WHERE plan = $1 AND account_size = $2::numeric AND status = 'PUBLISHED' FOR UPDATE`,
+    [plan, size],
+  );
+  if (current.rows.length !== 1)
+    throw new SubscriptionPriceError("PRICE_CATALOG_CONTRADICTION", `${plan}/${size}`);
+  const row = current.rows[0] as PriceRow;
+  if (row.version !== expectedVersion) throw new SubscriptionPriceError("PRICE_VERSION_CONFLICT");
+  await tx.query(
+    "UPDATE subscription_price_versions SET status = 'RETIRED', retired_at = public.prop_venturas_risk_now() WHERE id = $1 AND status = 'PUBLISHED'",
+    [row.id],
+  );
+  const inserted = (
+    await tx.query<PriceRow>(
+      `INSERT INTO subscription_price_versions
+         (id, plan, account_size, version, unit_price, currency, status, effective_from, reason, created_by_admin_id, created_at)
+       VALUES ($1, $2, $3::numeric, $4, $5::numeric, 'USD', 'PUBLISHED', public.prop_venturas_risk_now(), $6, $7,
+               public.prop_venturas_risk_now())
+       RETURNING ${COLUMNS}`,
+      [randomUUID(), plan, size, row.version + 1, moneyToString(unit), reason, adminId],
+    )
+  ).rows[0];
+  if (inserted === undefined) throw new Error("PRICE_NOT_PUBLISHED");
+  return toPrice(inserted);
+}
+
 export class SubscriptionPriceService {
   constructor(private readonly database: DatabaseClient) {}
 
@@ -173,58 +247,37 @@ export class SubscriptionPriceService {
       readonly expectedVersion: number;
     },
   ): Promise<PublishedPrice> {
-    if (typeof adminId !== "string" || adminId.length === 0)
-      throw new SubscriptionPriceError("PRICE_PUBLICATION_ADMIN_REQUIRED");
-    if (!(ROLLING_PLANS as readonly string[]).includes(input.plan))
-      throw new SubscriptionPriceError("PRICE_INPUT_INVALID", "plan");
-    const size = normalizeSize(input.size);
-    let unit;
-    try {
-      unit = moneyFromString(input.unitPrice);
-    } catch {
-      throw new SubscriptionPriceError("PRICE_INPUT_INVALID", "unitPrice is not a finite decimal");
-    }
-    if (!unit.equals(roundMoney(unit)))
-      throw new SubscriptionPriceError("PRICE_INPUT_INVALID", "unitPrice has more than 8 decimals");
-    if (!unit.gt(0))
-      throw new SubscriptionPriceError("PRICE_INPUT_INVALID", "unitPrice must be positive");
-    const reason = input.reason.trim();
-    if (reason.length < 3 || reason.length > 1000)
-      throw new SubscriptionPriceError("PRICE_INPUT_INVALID", "reason must be 3..1000 characters");
+    const checked = validatePublication(adminId, input);
     return await withTransaction(
       this.database.pool,
-      async (tx: DatabaseTransaction) => {
-        await tx.query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", [
-          priceLockKey(input.plan, size),
-        ]);
-        const current = await tx.query<PriceRow>(
-          `SELECT ${COLUMNS} FROM subscription_price_versions
-            WHERE plan = $1 AND account_size = $2::numeric AND status = 'PUBLISHED' FOR UPDATE`,
-          [input.plan, size],
-        );
-        if (current.rows.length !== 1)
-          throw new SubscriptionPriceError("PRICE_CATALOG_CONTRADICTION", `${input.plan}/${size}`);
-        const row = current.rows[0] as PriceRow;
-        if (row.version !== input.expectedVersion)
-          throw new SubscriptionPriceError("PRICE_VERSION_CONFLICT");
-        await tx.query(
-          "UPDATE subscription_price_versions SET status = 'RETIRED', retired_at = public.prop_venturas_risk_now() WHERE id = $1 AND status = 'PUBLISHED'",
-          [row.id],
-        );
-        const inserted = (
-          await tx.query<PriceRow>(
-            `INSERT INTO subscription_price_versions
-               (id, plan, account_size, version, unit_price, currency, status, effective_from, reason, created_by_admin_id, created_at)
-             VALUES ($1, $2, $3::numeric, $4, $5::numeric, 'USD', 'PUBLISHED', public.prop_venturas_risk_now(), $6, $7,
-                     public.prop_venturas_risk_now())
-             RETURNING ${COLUMNS}`,
-            [randomUUID(), input.plan, size, row.version + 1, moneyToString(unit), reason, adminId],
-          )
-        ).rows[0];
-        if (inserted === undefined) throw new Error("PRICE_NOT_PUBLISHED");
-        return toPrice(inserted);
-      },
+      (tx: DatabaseTransaction) =>
+        publishLocked(tx, adminId, input.plan, input.expectedVersion, checked),
       { maximumAttempts: 3 },
+    );
+  }
+
+  /**
+   * Transaction-capable entry point (Phase 8, design 4.6): the caller owns the transaction, so its
+   * idempotency claim and audit event commit or roll back together with the publication. Same
+   * validation, catalog lock and retire-then-insert as `publish`; nothing is committed here.
+   */
+  async publishWithin(
+    tx: DatabaseTransaction,
+    adminId: string,
+    input: {
+      readonly plan: string;
+      readonly size: string;
+      readonly unitPrice: string;
+      readonly reason: string;
+      readonly expectedVersion: number;
+    },
+  ): Promise<PublishedPrice> {
+    return publishLocked(
+      tx,
+      adminId,
+      input.plan,
+      input.expectedVersion,
+      validatePublication(adminId, input),
     );
   }
 }

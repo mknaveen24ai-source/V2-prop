@@ -10,6 +10,7 @@ import { loadApiConfig } from "@propfirm/config/server";
 import { RuntimeClients } from "../../platform/infrastructure/runtime-clients.js";
 import { AuthModule } from "../auth/auth.module.js";
 import { ComplianceCoreModule } from "../compliance/compliance-core.module.js";
+import { AdminAffiliateConfigModule } from "./admin-affiliate-config.module.js";
 import { AdminAffiliateController } from "./admin-affiliate.controller.js";
 import { AdminAffiliateReadService } from "./admin-affiliate-read-service.js";
 import { AffiliateCategoryPolicyService } from "./affiliate-category-policy-service.js";
@@ -20,7 +21,7 @@ import { AffiliateWithdrawalController } from "./affiliate-withdrawal.controller
 import { AffiliateWithdrawalService } from "./affiliate-withdrawal-service.js";
 
 @Module({
-  imports: [AuthModule, ComplianceCoreModule],
+  imports: [AuthModule, ComplianceCoreModule, AdminAffiliateConfigModule],
   controllers: [AdminAffiliateController, AffiliateWithdrawalController],
   providers: [
     {

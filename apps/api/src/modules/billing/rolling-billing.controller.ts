@@ -11,7 +11,17 @@
  * `Idempotency-Key`, the checkout policy acceptance and the jurisdiction gate. The server prices
  * everything; the client sends no amount except `expectedNetAmount`, which the server compares.
  */
-import { Body, Controller, Headers, HttpException, Inject, Param, Post, Req } from "@nestjs/common";
+import {
+  Body,
+  Controller,
+  Headers,
+  HttpException,
+  Inject,
+  Param,
+  Patch,
+  Post,
+  Req,
+} from "@nestjs/common";
 import { loadApiConfig } from "@propfirm/config/server";
 import { withTransaction } from "@propfirm/database";
 import { z } from "zod";
@@ -486,10 +496,31 @@ export class AdminRollingCouponController {
 
   @Post("rolling")
   @AdminAudit({ action: "COUPON_ROLLING_CREATE", targetType: "COUPON" })
-  async create(
+  create(
     @Body(new ZodValidationPipe(rollingCouponWriteSchema)) input: RollingCouponWrite,
     @Headers("x-admin-reauth-proof") proof: string | undefined,
     @Req() request: HttpRequest,
+  ) {
+    return this.save(request, input, proof);
+  }
+
+  /** Saves an existing rolling campaign (code, kind and period are immutable; version-fenced). */
+  @Patch("rolling/:id")
+  @AdminAudit({ action: "COUPON_ROLLING_UPDATE", targetType: "COUPON", targetParam: "id" })
+  edit(
+    @Param("id", uuid) id: string,
+    @Body(new ZodValidationPipe(rollingCouponWriteSchema)) input: RollingCouponWrite,
+    @Headers("x-admin-reauth-proof") proof: string | undefined,
+    @Req() request: HttpRequest,
+  ) {
+    return this.save(request, input, proof, id);
+  }
+
+  private async save(
+    request: HttpRequest,
+    input: RollingCouponWrite,
+    proof: string | undefined,
+    id?: string,
   ) {
     const cookies = parseCookies(request.headers["cookie"]);
     assertCsrf({
@@ -504,7 +535,10 @@ export class AdminRollingCouponController {
     assertAdminPrincipal(principal);
     await this.auth.authorize(principal, "PRODUCTS_MANAGE");
     try {
-      return envelope(request, await this.coupons.writeRolling(input, principal.subjectId, false));
+      return envelope(
+        request,
+        await this.coupons.writeRolling(input, principal.subjectId, false, id),
+      );
     } catch (error: unknown) {
       if (!(error instanceof Error) || error.message !== "COUPON_FREE_GRANT_APPROVAL_REQUIRED")
         throw error;
@@ -513,6 +547,6 @@ export class AdminRollingCouponController {
     this.auth.authorizeSuperAdmin(principal);
     if (proof === undefined) throw new Error("ADMIN_REAUTH_PROOF_REQUIRED");
     await this.auth.consumeReauthProof(proof, principal, "COUPON_FREE_GRANT");
-    return envelope(request, await this.coupons.writeRolling(input, principal.subjectId, true));
+    return envelope(request, await this.coupons.writeRolling(input, principal.subjectId, true, id));
   }
 }

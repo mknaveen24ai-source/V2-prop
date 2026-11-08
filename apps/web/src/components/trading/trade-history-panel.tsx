@@ -45,6 +45,9 @@ const closeReasonLabels = {
   NEWS_WINDOW: "News restriction",
   FRIDAY_SESSION_CLOSE: "Friday mandatory close",
   COMPETITION_END: "Competition end",
+  SUBSCRIPTION_EXPIRY: "Subscription expiry",
+  EVALUATION_QUALIFICATION: "Evaluation qualification",
+  ACCOUNT_TERMINATION: "Account termination",
 } as const;
 
 function price(value: string | null, symbol: CanonicalTradingSymbol, catalog: Catalog): string {

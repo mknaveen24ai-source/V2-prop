@@ -31,6 +31,8 @@ import {
   type UniversalFundedAccount,
 } from "../lib/account-operations-api";
 import { formatCurrencyForDisplay, formatPercentDecimal } from "../lib/decimal-display";
+import { AccountLifecyclePanel } from "../components/account-lifecycle-panel";
+import { DEFAULT_PURCHASE_WEEKS, RollingCheckoutPanel } from "../components/rolling-checkout-panel";
 
 type State =
   | Readonly<{ status: "loading" }>
@@ -194,11 +196,28 @@ export function FundedRoute() {
                           <p className="text-muted-foreground">
                             {payout === undefined
                               ? "Available after activation"
-                              : `${formatPercentDecimal(payout.nextTraderSplitPct)} split · ${payout.cycleOpen ? "open" : `opens ${timestamp(payout.eligibleAt)}`}`}
+                              : payout.model === "ROLLING"
+                                ? `${formatPercentDecimal(payout.nextTraderSplitPct)} split · payout #${payout.nextPayoutNumber}${payout.proceedHold.held ? " · Proceed review required" : ""}`
+                                : `${formatPercentDecimal(payout.nextTraderSplitPct)} split · ${payout.cycleOpen ? "open" : `opens ${timestamp(payout.eligibleAt)}`}`}
                           </p>
                         </div>
                       </div>
                     </div>
+                    {account.status === "ACTIVE" ? (
+                      <AccountLifecyclePanel
+                        publicAccountId={account.publicAccountId}
+                        variant="compact"
+                      />
+                    ) : null}
+                    {account.status === "FUNDED_ACTIVATION_PENDING" ? (
+                      <RollingCheckoutPanel
+                        intent={{
+                          kind: "funded-activation",
+                          fundedAccountId: account.fundedAccountId,
+                        }}
+                        offeredWeeks={DEFAULT_PURCHASE_WEEKS}
+                      />
+                    ) : null}
                   </CardContent>
                   <CardFooter className="flex-wrap">
                     {account.status === "ACTIVE" ? (

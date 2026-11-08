@@ -29,6 +29,10 @@ export const ADMIN_REAUTH_SCOPES = [
   "AFFILIATE_CATEGORY_POLICY_ACTIVATE",
   "AFFILIATE_WITHDRAWAL_DECISION",
   "BILLING_RECEIPT_RELEASE",
+  // PV-ROLLING-MODEL-002 Phase 8: narrowly named single-use proofs for guarded Admin adapters.
+  "RISK_BOUNDARY_DAY_RELEASE",
+  "EVALUATION_RECONCILIATION_RESOLVE",
+  "SUBSCRIPTION_PRICE_PUBLISH",
 ] as const;
 
 const email = z.string().trim().email().max(320);

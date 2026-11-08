@@ -1,4 +1,4 @@
-import { TRADER_TRADING_API } from "@propfirm/contracts/trading";
+import { TRADER_TRADING_API, TRADER_TRADE_CLOSE_REASONS } from "@propfirm/contracts/trading";
 import type {
   CanonicalTradingSymbol,
   PlaceTraderOrderRequest,
@@ -400,15 +400,7 @@ const TRADE_EXECUTION_TYPES = new Set<TraderTradeExecutionType>([
   "TP",
   "LIQUIDATION",
 ]);
-const TRADE_CLOSE_REASONS = new Set<TraderTradeCloseReason>([
-  "MANUAL",
-  "STOP_LOSS",
-  "TAKE_PROFIT",
-  "BREACH_LIQUIDATION",
-  "NEWS_WINDOW",
-  "COMPETITION_END",
-  "FRIDAY_SESSION_CLOSE",
-]);
+const TRADE_CLOSE_REASONS = new Set<TraderTradeCloseReason>(TRADER_TRADE_CLOSE_REASONS);
 
 function historyRecord(value: unknown, keys: readonly string[]): Record<string, unknown> {
   const result = record(value);

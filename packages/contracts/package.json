@@ -12,9 +12,17 @@
       "types": "./dist/account-lifecycle/index.d.ts",
       "default": "./dist/account-lifecycle/index.js"
     },
+    "./admin-operations": {
+      "types": "./dist/admin-operations/index.d.ts",
+      "default": "./dist/admin-operations/index.js"
+    },
     "./api": {
       "types": "./dist/api/index.d.ts",
       "default": "./dist/api/index.js"
+    },
+    "./common": {
+      "types": "./dist/common/index.d.ts",
+      "default": "./dist/common/index.js"
     },
     "./errors": {
       "types": "./dist/errors/index.d.ts",
@@ -23,6 +31,10 @@
     "./ids": {
       "types": "./dist/ids/index.d.ts",
       "default": "./dist/ids/index.js"
+    },
+    "./rolling-billing": {
+      "types": "./dist/rolling-billing/index.d.ts",
+      "default": "./dist/rolling-billing/index.js"
     },
     "./trading": {
       "types": "./dist/trading/index.d.ts",

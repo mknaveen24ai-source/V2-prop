@@ -19,6 +19,8 @@ import {
   billingError,
 } from "../lib/billing-api";
 import { formatCurrencyForDisplay } from "../lib/decimal-display";
+import { DEFAULT_PURCHASE_WEEKS, RollingCheckoutPanel } from "../components/rolling-checkout-panel";
+import { isRollingBillingDashboard } from "../lib/rolling-billing-api";
 import { policyPath } from "../lib/policy-api";
 export function WeeklyCheckoutRoute() {
   useDocumentMeta(
@@ -35,6 +37,7 @@ export function WeeklyCheckoutRoute() {
   const applySequence = useRef(0);
   const [product, setProduct] = useState<ChallengeProduct | null>(null),
     [open, setOpen] = useState(false),
+    [rolling, setRolling] = useState(false),
     [code, setCode] = useState(""),
     [error, setError] = useState<string | null>(null),
     [busy, setBusy] = useState(false),
@@ -53,8 +56,13 @@ export function WeeklyCheckoutRoute() {
       .then(([p, b]) => {
         if (active) {
           setProduct(p);
-          setOpen(b.paymentWindowOpen);
-          setActivation(b.nextEligibleWeek);
+          if (isRollingBillingDashboard(b)) {
+            setRolling(true);
+          } else {
+            setRolling(false);
+            setOpen(b.paymentWindowOpen);
+            setActivation(b.nextEligibleWeek);
+          }
         }
       })
       .catch((e) => {
@@ -140,163 +148,175 @@ export function WeeklyCheckoutRoute() {
                   {formatCurrencyForDisplay(product.accountSize, "USD")} account ·{" "}
                   {formatCurrencyForDisplay(product.basePrice, "USD")} per week
                 </p>
-                <p>
-                  Purchases and renewals are open Saturday 00:00 through Monday 00:00 UTC exclusive.
-                  Your first subscription week begins next Monday at 00:00 UTC.
-                </p>
-                <p>
-                  Trading runs Monday–Friday during approved instrument sessions. Friday positions
-                  close 15 minutes before each instrument's market close.
-                </p>
-                <form
-                  onSubmit={(e) => {
-                    e.preventDefault();
-                    void applyCoupon();
-                  }}
-                  className="flex flex-col gap-2"
-                >
-                  <p>
-                    This coupon gives a discount for this week only. Future weeks require a new
-                    coupon.
-                  </p>
-                  <label htmlFor="coupon-code">Coupon code</label>
-                  <Input
-                    id="coupon-code"
-                    maxLength={64}
-                    value={couponInput}
-                    disabled={busy || !!grant}
-                    onChange={(e) => {
-                      applySequence.current++;
-                      setApplying(false);
-                      setCoupon(null);
-                      setCouponInput(e.target.value);
-                    }}
+                {rolling ? (
+                  <RollingCheckoutPanel
+                    intent={{ kind: "purchase", productId: product.id }}
+                    offeredWeeks={DEFAULT_PURCHASE_WEEKS}
                   />
-                  <div className="flex flex-wrap gap-2">
-                    <Button
-                      type="submit"
-                      variant="outline"
-                      disabled={busy || applying || !couponInput.trim() || !open || !!grant}
-                    >
-                      {applying ? "Checking coupon…" : "Apply coupon"}
-                    </Button>
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      disabled={busy || !!grant}
-                      onClick={() => {
-                        applySequence.current++;
-                        setApplying(false);
-                        setCoupon(null);
-                        setCouponInput("");
-                      }}
-                    >
-                      Remove coupon
-                    </Button>
-                  </div>
-                </form>
-                <div aria-live="polite" className="min-h-28">
-                  {coupon ? (
-                    <>
-                      <p>{coupon.free ? "100% DISCOUNT APPLIED" : coupon.campaignName}</p>
-                      <p>{coupon.description}</p>
-                      <dl>
-                        <div className="flex justify-between">
-                          <dt>Regular price</dt>
-                          <dd>{formatCurrencyForDisplay(coupon.baseAmount, "USD")}</dd>
-                        </div>
-                        <div className="flex justify-between">
-                          <dt>Coupon discount</dt>
-                          <dd>−{formatCurrencyForDisplay(coupon.discountAmount, "USD")}</dd>
-                        </div>
-                        <div className="flex justify-between">
-                          <dt>Total</dt>
-                          <dd>
-                            <strong>{formatCurrencyForDisplay(coupon.finalAmount, "USD")}</strong>
-                          </dd>
-                        </div>
-                      </dl>
-                    </>
-                  ) : (
-                    <p>Apply a coupon to see your confirmed price.</p>
-                  )}
-                </div>
-                {grant && (
-                  <div role="status">
-                    <p>Free evaluation created: {grant.evaluationChallengeId}</p>
+                ) : null}
+                {rolling ? null : (
+                  <>
                     <p>
-                      Trading begins {new Date(grant.periodStart).toUTCString()} (next Monday 00:00
-                      UTC).
+                      Purchases and renewals are open Saturday 00:00 through Monday 00:00 UTC
+                      exclusive. Your first subscription week begins next Monday at 00:00 UTC.
                     </p>
-                    <Button asChild>
-                      <Link to="/app">View Trader dashboard</Link>
-                    </Button>
-                  </div>
-                )}
-                <label htmlFor="affiliate-code" className="block">
-                  Affiliate code (optional)
-                </label>
-                <Input
-                  id="affiliate-code"
-                  value={code}
-                  disabled={busy || !!coupon || !!grant}
-                  onChange={(e) => setCode(e.target.value)}
-                  maxLength={100}
-                />
-                <p>
-                  Codes and product eligibility are validated by Prop Venturas before creating an
-                  obligation. Funded recovery uses the exact flat 3× weekly unlocking fee shown in
-                  subscriptions.
-                </p>
-                {!open && <p role="status">The payment window is closed.</p>}
-                <div className="flex items-start gap-2">
-                  <Checkbox
-                    id="accept-checkout-policies"
-                    checked={acceptedPolicies}
-                    disabled={busy || !!grant}
-                    onCheckedChange={(checked) => setAcceptedPolicies(checked === true)}
-                  />
-                  <label htmlFor="accept-checkout-policies">
-                    I agree to the{" "}
-                    <a href={policyPath("TERMS")} target="_blank" rel="noopener noreferrer">
-                      Terms
-                    </a>
-                    , the{" "}
-                    <a href={policyPath("REFUND")} target="_blank" rel="noopener noreferrer">
-                      Refund Policy
-                    </a>{" "}
-                    and the{" "}
-                    <a
-                      href={policyPath("RISK_DISCLOSURE")}
-                      target="_blank"
-                      rel="noopener noreferrer"
+                    <p>
+                      Trading runs Monday–Friday during approved instrument sessions. Friday
+                      positions close 15 minutes before each instrument's market close.
+                    </p>
+                    <form
+                      onSubmit={(e) => {
+                        e.preventDefault();
+                        void applyCoupon();
+                      }}
+                      className="flex flex-col gap-2"
                     >
-                      Risk Disclosure
-                    </a>
-                    .
-                  </label>
-                </div>
-                <Button
-                  disabled={
-                    !open ||
-                    !acceptedPolicies ||
-                    busy ||
-                    applying ||
-                    !!grant ||
-                    product.model !== "ONE_STEP" ||
-                    product.inventory.soldOut ||
-                    product.inventory.mode === "CONFIGURATION_ERROR"
-                  }
-                  onClick={() => void purchase()}
-                >
-                  {busy
-                    ? coupon?.free
-                      ? "Claiming evaluation…"
-                      : "Creating invoice…"
-                    : coupon?.free
-                      ? "Claim Free Evaluation"
-                      : "Create Payment Invoice"}
-                </Button>
+                      <p>
+                        This coupon gives a discount for this week only. Future weeks require a new
+                        coupon.
+                      </p>
+                      <label htmlFor="coupon-code">Coupon code</label>
+                      <Input
+                        id="coupon-code"
+                        maxLength={64}
+                        value={couponInput}
+                        disabled={busy || !!grant}
+                        onChange={(e) => {
+                          applySequence.current++;
+                          setApplying(false);
+                          setCoupon(null);
+                          setCouponInput(e.target.value);
+                        }}
+                      />
+                      <div className="flex flex-wrap gap-2">
+                        <Button
+                          type="submit"
+                          variant="outline"
+                          disabled={busy || applying || !couponInput.trim() || !open || !!grant}
+                        >
+                          {applying ? "Checking coupon…" : "Apply coupon"}
+                        </Button>
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          disabled={busy || !!grant}
+                          onClick={() => {
+                            applySequence.current++;
+                            setApplying(false);
+                            setCoupon(null);
+                            setCouponInput("");
+                          }}
+                        >
+                          Remove coupon
+                        </Button>
+                      </div>
+                    </form>
+                    <div aria-live="polite" className="min-h-28">
+                      {coupon ? (
+                        <>
+                          <p>{coupon.free ? "100% DISCOUNT APPLIED" : coupon.campaignName}</p>
+                          <p>{coupon.description}</p>
+                          <dl>
+                            <div className="flex justify-between">
+                              <dt>Regular price</dt>
+                              <dd>{formatCurrencyForDisplay(coupon.baseAmount, "USD")}</dd>
+                            </div>
+                            <div className="flex justify-between">
+                              <dt>Coupon discount</dt>
+                              <dd>−{formatCurrencyForDisplay(coupon.discountAmount, "USD")}</dd>
+                            </div>
+                            <div className="flex justify-between">
+                              <dt>Total</dt>
+                              <dd>
+                                <strong>
+                                  {formatCurrencyForDisplay(coupon.finalAmount, "USD")}
+                                </strong>
+                              </dd>
+                            </div>
+                          </dl>
+                        </>
+                      ) : (
+                        <p>Apply a coupon to see your confirmed price.</p>
+                      )}
+                    </div>
+                    {grant && (
+                      <div role="status">
+                        <p>Free evaluation created: {grant.evaluationChallengeId}</p>
+                        <p>
+                          Trading begins {new Date(grant.periodStart).toUTCString()} (next Monday
+                          00:00 UTC).
+                        </p>
+                        <Button asChild>
+                          <Link to="/app">View Trader dashboard</Link>
+                        </Button>
+                      </div>
+                    )}
+                    <label htmlFor="affiliate-code" className="block">
+                      Affiliate code (optional)
+                    </label>
+                    <Input
+                      id="affiliate-code"
+                      value={code}
+                      disabled={busy || !!coupon || !!grant}
+                      onChange={(e) => setCode(e.target.value)}
+                      maxLength={100}
+                    />
+                    <p>
+                      Codes and product eligibility are validated by Prop Venturas before creating
+                      an obligation. Funded recovery uses the exact flat 3× weekly unlocking fee
+                      shown in subscriptions.
+                    </p>
+                    {!open && <p role="status">The payment window is closed.</p>}
+                    <div className="flex items-start gap-2">
+                      <Checkbox
+                        id="accept-checkout-policies"
+                        checked={acceptedPolicies}
+                        disabled={busy || !!grant}
+                        onCheckedChange={(checked) => setAcceptedPolicies(checked === true)}
+                      />
+                      <label htmlFor="accept-checkout-policies">
+                        I agree to the{" "}
+                        <a href={policyPath("TERMS")} target="_blank" rel="noopener noreferrer">
+                          Terms
+                        </a>
+                        , the{" "}
+                        <a href={policyPath("REFUND")} target="_blank" rel="noopener noreferrer">
+                          Refund Policy
+                        </a>{" "}
+                        and the{" "}
+                        <a
+                          href={policyPath("RISK_DISCLOSURE")}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                        >
+                          Risk Disclosure
+                        </a>
+                        .
+                      </label>
+                    </div>
+                    <Button
+                      disabled={
+                        !open ||
+                        !acceptedPolicies ||
+                        busy ||
+                        applying ||
+                        !!grant ||
+                        product.model !== "ONE_STEP" ||
+                        product.inventory.soldOut ||
+                        product.inventory.mode === "CONFIGURATION_ERROR"
+                      }
+                      onClick={() => void purchase()}
+                    >
+                      {busy
+                        ? coupon?.free
+                          ? "Claiming evaluation…"
+                          : "Creating invoice…"
+                        : coupon?.free
+                          ? "Claim Free Evaluation"
+                          : "Create Payment Invoice"}
+                    </Button>
+                  </>
+                )}
               </>
             )}
             <Button variant="outline" disabled={busy} onClick={() => setVersion((v) => v + 1)}>

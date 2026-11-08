@@ -1,9 +1,15 @@
 /**
  * Read model of the affiliate Admin surface (design 6): directory with lifetime renewals, achieved
  * tier, next threshold and the recognized/reserved/paid/available money; code settings with the
- * effective rate and its source. It writes nothing and never returns a wallet address.
+ * effective rate and its source; the immutable net-basis commission ledger (keyset paged, newest
+ * first). It writes nothing and never returns a wallet address.
  */
-import type { DatabaseClient, QueryResultRow } from "@propfirm/database";
+import {
+  readDatabaseRiskNow,
+  withTransaction,
+  type DatabaseClient,
+  type QueryResultRow,
+} from "@propfirm/database";
 import { moneyFromString, moneyToString } from "@propfirm/shared/pricing";
 import { PROTECTED, TIERS, defaultRate } from "./affiliate-policy.js";
 import { AffiliateOverrideService, type OverrideVersion } from "./affiliate-override-service.js";
@@ -65,6 +71,103 @@ interface CodeRow extends QueryResultRow {
 }
 
 const ZERO = "0.00000000";
+
+interface LedgerCursor {
+  readonly at: string;
+  readonly id: string;
+}
+
+const CURSOR_AT = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{6}Z$/;
+const CURSOR_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+export function encodeLedgerCursor(cursor: LedgerCursor): string {
+  return Buffer.from(JSON.stringify({ v: 1, at: cursor.at, id: cursor.id }), "utf8").toString(
+    "base64url",
+  );
+}
+
+/** Returns `null` for anything that is not a cursor this service issued. */
+export function decodeLedgerCursor(value: string): LedgerCursor | null {
+  try {
+    const parsed = JSON.parse(Buffer.from(value, "base64url").toString("utf8")) as {
+      v?: unknown;
+      at?: unknown;
+      id?: unknown;
+    } | null;
+    if (
+      parsed !== null &&
+      typeof parsed === "object" &&
+      parsed.v === 1 &&
+      typeof parsed.at === "string" &&
+      typeof parsed.id === "string" &&
+      CURSOR_AT.test(parsed.at) &&
+      CURSOR_ID.test(parsed.id)
+    )
+      return { at: parsed.at, id: parsed.id };
+  } catch {
+    // not a cursor
+  }
+  return null;
+}
+
+/** One immutable recognition event with the rates snapshotted when it was recognized. */
+export interface AffiliateLedgerEntry {
+  readonly id: string;
+  readonly paymentId: string;
+  readonly category: "FIRST_PURCHASE" | "ORDINARY_RENEWAL" | "REACTIVATION";
+  readonly allocatedWeeks: number;
+  readonly countedWeeks: number;
+  readonly countBefore: string;
+  readonly countAfter: string;
+  readonly tierBefore: number;
+  readonly tierAfter: number;
+  readonly defaultRate: string;
+  readonly overrideRate: string | null;
+  readonly effectiveRate: string;
+  readonly netBasis: string;
+  readonly commissionAmount: string;
+  readonly recognizedAt: string;
+  readonly obligationId: string;
+  readonly affiliateCodeId: string;
+  readonly ledgerTransactionId: string | null;
+}
+
+export interface AffiliateLedgerView {
+  readonly affiliateId: string;
+  readonly asOf: string;
+  readonly currency: "USD";
+  readonly totals: {
+    readonly recognized: string;
+    readonly available: string;
+    readonly reserved: string;
+    readonly paid: string;
+  };
+  readonly entries: readonly AffiliateLedgerEntry[];
+  readonly nextCursor: string | null;
+}
+
+interface LedgerRow extends QueryResultRow {
+  readonly id: string;
+  readonly payment_id: string;
+  readonly category: AffiliateLedgerEntry["category"];
+  readonly allocated_weeks: number;
+  readonly counted_weeks: number;
+  readonly count_before: string;
+  readonly count_after: string;
+  readonly tier_before: number;
+  readonly tier_after: number;
+  readonly default_rate: string;
+  readonly override_rate: string | null;
+  readonly effective_rate: string;
+  readonly net_basis: string;
+  readonly commission_amount: string;
+  readonly recognized_at: string;
+  readonly obligation_id: string;
+  readonly affiliate_code_id: string;
+  readonly ledger_transaction_id: string | null;
+}
+
+const MICROS_ISO = `'YYYY-MM-DD"T"HH24:MI:SS.US"Z"'`;
 
 function nextThreshold(tier: number): string | null {
   const next = TIERS[tier + 1];
@@ -186,6 +289,104 @@ export class AdminAffiliateReadService {
         firstPurchase: PROTECTED.FIRST_PURCHASE,
         reactivation: PROTECTED.REACTIVATION,
       }),
+    });
+  }
+
+  /**
+   * Immutable net-basis commission ledger of one affiliate, newest first, keyset-paged by
+   * (recognizedAt, id). Totals and entries come from one repeatable-read snapshot; every amount is
+   * PostgreSQL `NUMERIC(24,8)` text. Returns `null` for an unknown affiliate. Writes nothing.
+   */
+  async ledger(
+    affiliateId: string,
+    limit: number,
+    cursor: string | undefined,
+  ): Promise<AffiliateLedgerView | null> {
+    const after = cursor === undefined ? null : decodeLedgerCursor(cursor);
+    if (cursor !== undefined && after === null)
+      throw Object.assign(new Error("invalid ledger cursor"), { code: "VALIDATION_FAILED" });
+    return withTransaction(this.database.pool, async (tx) => {
+      await tx.query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY", []);
+      const asOf = (await readDatabaseRiskNow(tx)).text;
+      const progress = (
+        await tx.query<
+          {
+            recognized: string;
+            reserved: string;
+            paid: string;
+            available: string;
+          } & QueryResultRow
+        >(
+          `SELECT COALESCE(g.commission_recognized, 0)::text AS recognized,
+                  COALESCE(g.withdrawal_reserved, 0)::text AS reserved,
+                  COALESCE(g.withdrawal_paid, 0)::text AS paid,
+                  (COALESCE(g.commission_recognized, 0) - COALESCE(g.withdrawal_reserved, 0)
+                   - COALESCE(g.withdrawal_paid, 0))::text AS available
+             FROM affiliate_profiles p
+             LEFT JOIN affiliate_renewal_progress g ON g.affiliate_id = p.id
+            WHERE p.id = $1`,
+          [affiliateId],
+        )
+      ).rows[0];
+      if (progress === undefined) return null;
+      const rows = (
+        await tx.query<LedgerRow>(
+          `SELECT e.id, p.public_payment_id AS payment_id, e.category, e.allocated_weeks,
+                  e.counted_weeks, e.count_before::text AS count_before,
+                  e.count_after::text AS count_after, e.tier_before, e.tier_after,
+                  e.default_rate::text AS default_rate, e.override_rate::text AS override_rate,
+                  e.effective_rate::text AS effective_rate, e.basis::text AS net_basis,
+                  e.commission_amount::text AS commission_amount,
+                  to_char(e.recognized_at AT TIME ZONE 'UTC', ${MICROS_ISO}) AS recognized_at,
+                  e.obligation_id, e.affiliate_code_id, e.ledger_transaction_id
+             FROM affiliate_commission_events e
+             JOIN payments p ON p.id = e.payment_id
+            WHERE e.affiliate_id = $1
+              AND ($2::timestamptz IS NULL OR (e.recognized_at, e.id) < ($2::timestamptz, $3::uuid))
+            ORDER BY e.recognized_at DESC, e.id DESC
+            LIMIT $4`,
+          [affiliateId, after?.at ?? null, after?.id ?? null, limit + 1],
+        )
+      ).rows;
+      const page = rows.slice(0, limit);
+      const last = page[page.length - 1];
+      return Object.freeze({
+        affiliateId,
+        asOf,
+        currency: "USD" as const,
+        totals: Object.freeze({
+          recognized: moneyToString(moneyFromString(progress.recognized)),
+          available: moneyToString(moneyFromString(progress.available)),
+          reserved: moneyToString(moneyFromString(progress.reserved)),
+          paid: moneyToString(moneyFromString(progress.paid)),
+        }),
+        entries: page.map((row) =>
+          Object.freeze({
+            id: row.id,
+            paymentId: row.payment_id,
+            category: row.category,
+            allocatedWeeks: row.allocated_weeks,
+            countedWeeks: row.counted_weeks,
+            countBefore: row.count_before,
+            countAfter: row.count_after,
+            tierBefore: row.tier_before,
+            tierAfter: row.tier_after,
+            defaultRate: row.default_rate,
+            overrideRate: row.override_rate,
+            effectiveRate: row.effective_rate,
+            netBasis: row.net_basis,
+            commissionAmount: row.commission_amount,
+            recognizedAt: row.recognized_at,
+            obligationId: row.obligation_id,
+            affiliateCodeId: row.affiliate_code_id,
+            ledgerTransactionId: row.ledger_transaction_id,
+          }),
+        ),
+        nextCursor:
+          rows.length > limit && last !== undefined
+            ? encodeLedgerCursor({ at: last.recognized_at, id: last.id })
+            : null,
+      });
     });
   }
 }

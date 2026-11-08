@@ -79,7 +79,10 @@ function adminSupportMutations(): Handler[] {
 
 // O-02: every administrative/support mutation is classified. A new handler under admin/* or
 // support-agent/* that is neither @AdminAudit nor @AdminAuditExempt fails this test; the pinned
-// list below must then be updated deliberately in the same change.
+// list below must then be updated deliberately in the same change. The 15 AdminAffiliateConfigController
+// mutations and the gated AdminSubscriptionPriceController.publish are pinned here since Phase 8
+// registered their modules; withdrawal decisions and rolling sale controllers stay unregistered
+// (rolling-inertness.test.ts).
 const PINNED_AUDITED_AND_EXEMPT = [
   "DELETE /admin/auth/sessions/:sessionId | AdminAuthController.revokeSession | AUDITED ADMIN_SESSION_REVOKE ADMIN_SESSION",
   "DELETE /admin/policies/:id | AdminPolicyApiController.discard | AUDITED POLICY_DRAFT_DISCARD POLICY_DOCUMENT",
@@ -88,6 +91,7 @@ const PINNED_AUDITED_AND_EXEMPT = [
   "PATCH /admin/competitions/:competitionId | AdminCompetitionsController.update | AUDITED COMPETITION_UPDATE COMPETITION",
   "PATCH /admin/coupons/:id | AdminCouponController.edit | AUDITED COUPON_UPDATE COUPON",
   "PATCH /admin/inventory/windows/:id | AdminInventoryApiController.update | AUDITED INVENTORY_WINDOW_UPDATE INVENTORY_WINDOW",
+  "POST /admin/accounts/:id/boundary-days/:day/release | BoundaryDayReleaseController.release | AUDITED RISK_BOUNDARY_DAY_RELEASE TRADING_ACCOUNT",
   "POST /admin/accounts/:id/deletion-preview | AccountOperationsController.deletionPreview | AUDITED ACCOUNT_DELETION_PREVIEW TRADING_ACCOUNT",
   "POST /admin/accounts/:id/lock | AccountOperationsController.lock | AUDITED ACCOUNT_LOCK TRADING_ACCOUNT",
   "POST /admin/accounts/:id/unlock | AccountOperationsController.unlock | AUDITED ACCOUNT_UNLOCK TRADING_ACCOUNT",
@@ -108,6 +112,7 @@ const PINNED_AUDITED_AND_EXEMPT = [
   "POST /admin/break-glass/order-halt | AdminGovernanceController.changeGlobalOrderHalt | AUDITED GLOBAL_ORDER_HALT_CHANGE GLOBAL_ORDER_HALT",
   "POST /admin/break-glass/revoke | AdminGovernanceController.revokeBreakGlass | AUDITED BREAK_GLASS_REVOKE BREAK_GLASS_SESSION",
   "POST /admin/challenge-reviews/:attemptId/decision | AdminChallengeReviewController.decide | AUDITED CHALLENGE_REVIEW_DECIDE CHALLENGE_PHASE_ATTEMPT",
+  "POST /admin/challenge-reviews/:attemptId/reconciliation/resolve | AdminQualificationResolveController.resolve | AUDITED EVALUATION_RECONCILIATION_RESOLVE CHALLENGE_PHASE_ATTEMPT",
   "POST /admin/competitions | AdminCompetitionsController.create | AUDITED COMPETITION_CREATE COMPETITION",
   "POST /admin/competitions/:competitionId/actions/:action | AdminCompetitionsController.action | AUDITED COMPETITION_ACTION COMPETITION",
   "POST /admin/competitions/:competitionId/cancel | AdminCompetitionsController.cancel | AUDITED COMPETITION_CANCEL COMPETITION",
@@ -166,6 +171,22 @@ const PINNED_AUDITED_AND_EXEMPT = [
   "POST /support-agent/tickets/:id/resolve | SupportAgentController.resolve | AUDITED SUPPORT_TICKET_RESOLVE SUPPORT_TICKET",
   "POST /support-agent/tickets/:id/transfer | SupportAgentController.transfer | AUDITED SUPPORT_TICKET_CHANGE_OWNER SUPPORT_TICKET",
   "POST /support-agent/tickets/search | SupportAgentController.search | EXEMPT",
+  "PATCH /admin/affiliate-discounts/drafts/:id | AdminAffiliateConfigController.updateGlobalDiscountDraft | AUDITED AFFILIATE_DISCOUNT_DRAFT_UPDATE AFFILIATE_DISCOUNT",
+  "PATCH /admin/affiliates/category-policy/drafts/:id | AdminAffiliateConfigController.updateCategoryPolicyDraft | AUDITED AFFILIATE_CATEGORY_POLICY_DRAFT_UPDATE CATEGORY_POLICY",
+  "PATCH /admin/affiliates/codes/:codeId/discount-settings/drafts/:id | AdminAffiliateConfigController.updateCodeDiscountDraft | AUDITED AFFILIATE_CODE_DISCOUNT_DRAFT_UPDATE AFFILIATE_DISCOUNT",
+  "POST /admin/affiliate-discounts/:id/activate | AdminAffiliateConfigController.activateGlobalDiscount | AUDITED AFFILIATE_DISCOUNT_ACTIVATE AFFILIATE_DISCOUNT",
+  "POST /admin/affiliate-discounts/:id/disable | AdminAffiliateConfigController.disableGlobalDiscount | AUDITED AFFILIATE_DISCOUNT_DISABLE AFFILIATE_DISCOUNT",
+  "POST /admin/affiliate-discounts/drafts | AdminAffiliateConfigController.createGlobalDiscountDraft | AUDITED AFFILIATE_DISCOUNT_DRAFT_CREATE AFFILIATE_DISCOUNT",
+  "POST /admin/affiliate-discounts/preview | AdminAffiliateConfigController.previewGlobalDiscount | AUDITED AFFILIATE_DISCOUNT_PREVIEW AFFILIATE_DISCOUNT",
+  "POST /admin/affiliates/category-policy/:id/activate | AdminAffiliateConfigController.activateCategoryPolicy | AUDITED AFFILIATE_CATEGORY_POLICY_ACTIVATE CATEGORY_POLICY",
+  "POST /admin/affiliates/category-policy/drafts | AdminAffiliateConfigController.createCategoryPolicyDraft | AUDITED AFFILIATE_CATEGORY_POLICY_DRAFT_CREATE CATEGORY_POLICY",
+  "POST /admin/affiliates/category-policy/preview | AdminAffiliateConfigController.previewCategoryPolicy | AUDITED AFFILIATE_CATEGORY_POLICY_PREVIEW CATEGORY_POLICY",
+  "POST /admin/affiliates/codes/:codeId/discount-settings/:id/activate | AdminAffiliateConfigController.activateCodeDiscount | AUDITED AFFILIATE_CODE_DISCOUNT_ACTIVATE AFFILIATE_DISCOUNT",
+  "POST /admin/affiliates/codes/:codeId/discount-settings/:id/disable | AdminAffiliateConfigController.disableCodeDiscount | AUDITED AFFILIATE_CODE_DISCOUNT_DISABLE AFFILIATE_DISCOUNT",
+  "POST /admin/affiliates/codes/:codeId/discount-settings/drafts | AdminAffiliateConfigController.createCodeDiscountDraft | AUDITED AFFILIATE_CODE_DISCOUNT_DRAFT_CREATE AFFILIATE_DISCOUNT",
+  "POST /admin/affiliates/codes/:codeId/discount-settings/preview | AdminAffiliateConfigController.previewCodeDiscount | AUDITED AFFILIATE_CODE_DISCOUNT_PREVIEW AFFILIATE_DISCOUNT",
+  "POST /admin/billing/prices | AdminSubscriptionPriceController.publish | AUDITED SUBSCRIPTION_PRICE_PUBLISH SUBSCRIPTION_PRICE",
+  "PUT /admin/affiliates/codes/:codeId/commission-settings | AdminAffiliateConfigController.setCommission | AUDITED AFFILIATE_COMMISSION_OVERRIDE_SET AFFILIATE_CODE",
 ].sort();
 
 describe("admin/support mutation audit coverage (O-02)", () => {

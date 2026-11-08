@@ -17,7 +17,8 @@ export interface Coupon {
   discount_value: string;
   active: boolean;
   draft: boolean;
-  weekly_period_start: string;
+  /** `null` for a rolling campaign: it has no Monday period, only a redemption window. */
+  weekly_period_start: string | null;
   starts_at: string;
   expires_at: string;
   global_usage_limit: string | null;
@@ -41,7 +42,8 @@ export interface CouponDraft {
   discountValue: string;
   active: boolean;
   draft: boolean;
-  weeklyPeriodStart: string;
+  /** `null` for a rolling campaign (the field is omitted from the request). */
+  weeklyPeriodStart: string | null;
   startsAt: string;
   expiresAt: string;
   globalUsageLimit: number | null;
@@ -68,6 +70,34 @@ export interface CouponCatalog {
   base_price: string;
   model_name: string;
 }
+/** Shown when the rolling coupon routes answer 404: the controller is registered only in Phase 9. */
+export const ROLLING_COUPONS_NOT_LIVE =
+  "Rolling coupon campaigns are available after rolling billing goes live. Nothing was saved.";
+
+/**
+ * The rolling write routes live in the rolling billing controller, which is not registered yet. A 404
+ * from the route itself (any code that is not a coupon domain code) is therefore "not live yet",
+ * while a `COUPON_*` 404 (for example an unknown campaign) is an ordinary failure.
+ */
+async function rollingRequest<T>(
+  suffix: string,
+  method: "POST" | "PATCH",
+  json: unknown,
+  proof?: string,
+): Promise<T> {
+  try {
+    return await request<T>(suffix, method, json, proof);
+  } catch (error) {
+    if (
+      error instanceof AdminApiError &&
+      error.status === 404 &&
+      !error.code?.startsWith("COUPON_")
+    )
+      throw new AdminApiError(404, "ROLLING_COUPONS_NOT_LIVE", ROLLING_COUPONS_NOT_LIVE);
+    throw error;
+  }
+}
+
 async function request<T>(
   suffix: string,
   method: "GET" | "POST" | "PATCH" = "GET",
@@ -132,20 +162,64 @@ export const couponHistory = (
     undefined,
     signal,
   );
-export const saveCoupon = (input: CouponDraft, id?: string, proof?: string) =>
-  request<Coupon>(id ? `/${encodeURIComponent(id)}` : "", id ? "PATCH" : "POST", input, proof);
+/** A rolling campaign carries no calendar period, so the key is dropped rather than sent as null. */
+export const isRollingCoupon = (c: { weekly_period_start: string | null }) =>
+  c.weekly_period_start === null;
+/**
+ * Rolling campaigns (no calendar period) are written through the rolling routes
+ * (`POST /admin/coupons/rolling`, `PATCH /admin/coupons/rolling/:id`); legacy weekly campaigns keep
+ * the legacy routes.
+ */
+export const saveCoupon = (input: CouponDraft, id?: string, proof?: string) => {
+  const { weeklyPeriodStart, ...rest } = input;
+  if (weeklyPeriodStart === null)
+    return rollingRequest<Coupon>(
+      id ? `/rolling/${encodeURIComponent(id)}` : "/rolling",
+      id ? "PATCH" : "POST",
+      rest,
+      proof,
+    );
+  return request<Coupon>(
+    id ? `/${encodeURIComponent(id)}` : "",
+    id ? "PATCH" : "POST",
+    input,
+    proof,
+  );
+};
+const randomCode = () =>
+  Array.from(crypto.getRandomValues(new Uint8Array(12)), (byte) =>
+    byte.toString(16).padStart(2, "0"),
+  )
+    .join("")
+    .toUpperCase();
 export const couponAction = (
   c: Coupon,
   action: "activate" | "deactivate" | "duplicate",
   reason: string,
   proof?: string,
-) =>
-  request<Coupon>(
-    `/${encodeURIComponent(c.id)}/${action}`,
-    "POST",
-    { version: c.version, reason },
-    proof,
-  );
+) => {
+  if (!isRollingCoupon(c))
+    return request<Coupon>(
+      `/${encodeURIComponent(c.id)}/${action}`,
+      "POST",
+      { version: c.version, reason },
+      proof,
+    );
+  // A rolling campaign has no activate/deactivate/duplicate route: each is a full rolling write.
+  const draft = couponDraft(c);
+  draft.reason = reason;
+  if (action === "duplicate") {
+    draft.code = randomCode();
+    draft.campaignName = `${c.campaign_name} copy`;
+    draft.active = false;
+    draft.draft = true;
+    delete draft.version;
+    return saveCoupon(draft, undefined, proof);
+  }
+  draft.active = action === "activate";
+  draft.draft = false;
+  return saveCoupon(draft, c.id, proof);
+};
 export function couponDraft(c: Coupon): CouponDraft {
   return {
     code: c.code_display,
@@ -191,6 +265,26 @@ export function emptyCoupon(): CouponDraft {
       customerIds: [],
     },
     reason: "",
+  };
+}
+
+/** A new rolling campaign: a redemption window on any weekday, no Monday period. */
+export function emptyRollingCoupon(): CouponDraft {
+  const now = new Date();
+  now.setUTCSeconds(0, 0);
+  return {
+    ...emptyCoupon(),
+    weeklyPeriodStart: null,
+    startsAt: now.toISOString(),
+    expiresAt: new Date(now.getTime() + 7 * 86400000).toISOString(),
+    terms: {
+      productIds: [],
+      accountSizes: [],
+      allActiveProducts: true,
+      purposes: ["SUBSCRIPTION_PURCHASE", "SUBSCRIPTION_RENEWAL"],
+      firstPurchaseOnly: false,
+      customerIds: [],
+    },
   };
 }
 

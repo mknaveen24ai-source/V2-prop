@@ -15,9 +15,11 @@ import {
   createBillingInvoice,
   billingRetryKey,
   billingError,
-  type BillingDashboard,
+  type BillingDashboardResponse,
   type SubscriptionView,
 } from "../lib/billing-api";
+import { RollingBillingView } from "../components/rolling-billing-view";
+import { isRollingBillingDashboard } from "../lib/rolling-billing-api";
 import { formatCurrencyForDisplay } from "../lib/decimal-display";
 import { formatUtcBillingTime as utc } from "../lib/date-display";
 function SubscriptionCoupon({
@@ -127,7 +129,7 @@ export function SubscriptionsRoute() {
     "Weekly Subscriptions — Prop Venturas",
     "Review authoritative weekly subscription and payment information.",
   );
-  const [data, setData] = useState<BillingDashboard | null>(null),
+  const [data, setData] = useState<BillingDashboardResponse | null>(null),
     [error, setError] = useState<string | null>(null),
     [refresh, setRefresh] = useState(0),
     [busy, setBusy] = useState<string | null>(null);
@@ -158,7 +160,7 @@ export function SubscriptionsRoute() {
     return () => c.abort();
   }, [refresh, page]);
   async function pay(s: SubscriptionView, purpose: "SUBSCRIPTION_RENEWAL" | "FUNDED_UNLOCK") {
-    if (guard.current || checkingCoupons) return;
+    if (guard.current || checkingCoupons || !data || isRollingBillingDashboard(data)) return;
     const promotion = coupons[`${s.subscriptionId}:${purpose}`];
     const amount =
       promotion?.finalAmount ?? (purpose === "FUNDED_UNLOCK" ? s.fundedUnlockFee : s.weeklyFee);
@@ -175,7 +177,7 @@ export function SubscriptionsRoute() {
     setError(null);
     try {
       const key = billingRetryKey(
-        `${s.subscriptionId}:${purpose}:${data!.nextEligibleWeek}:${promotion?.couponCode ?? ""}`,
+        `${s.subscriptionId}:${purpose}:${data.nextEligibleWeek}:${promotion?.couponCode ?? ""}`,
       );
       const o = promotion
         ? await createBillingObligation(s.subscriptionId, purpose, key, promotion)
@@ -226,7 +228,10 @@ export function SubscriptionsRoute() {
           </Alert>
         )}
         {!data && !error && <p role="status">Loading subscriptions…</p>}
-        {data && (
+        {data && isRollingBillingDashboard(data) && (
+          <RollingBillingView data={data} page={page} loading={loading} onPage={setPage} />
+        )}
+        {data && !isRollingBillingDashboard(data) && (
           <>
             <p>
               Billing snapshot: {utc(data.asOf)} · History page {page + 1}.

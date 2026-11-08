@@ -1,4 +1,6 @@
+import type { RollingPayoutEligibility } from "@propfirm/contracts/rolling-billing";
 import { ApiClientError, createPublicApiClient, type ApiClient } from "./api-client";
+import { parseRollingPayoutEligibility } from "./rolling-billing-api";
 
 type Data = Record<string, unknown>;
 
@@ -153,7 +155,9 @@ export async function listFundedAccounts(
   return Object.freeze(value.map(funded));
 }
 
-export interface PayoutEligibility {
+/** Legacy calendar eligibility (no `model` key): historical until Phase 9/10. */
+export interface LegacyPayoutEligibility {
+  readonly model?: undefined;
   readonly paymentWindowOpen: boolean;
   readonly billingAllowed: boolean;
   readonly payoutProgression: readonly string[];
@@ -174,8 +178,12 @@ export interface PayoutEligibility {
   readonly cycleOpen: boolean;
 }
 
+/** Payout eligibility: the rolling branch (`model: "ROLLING"`) or the legacy calendar branch. */
+export type PayoutEligibility = RollingPayoutEligibility | LegacyPayoutEligibility;
+
 function payoutEligibility(value: unknown): PayoutEligibility {
   const item = record(value);
+  if (item["model"] === "ROLLING") return Object.freeze(parseRollingPayoutEligibility(item));
   const progression = item["payoutProgression"];
   if (
     !Array.isArray(progression) ||

@@ -206,6 +206,7 @@ describe("Day 27 User/Admin/Support persistence", () => {
     const supportDetail = await support.supportTicket(firstAgentId, ticket.id, true);
     expect(Object.keys(supportDetail).sort()).toEqual(
       [
+        "accountLifecycles",
         "assignedAgentId",
         "assignments",
         "category",

@@ -492,6 +492,7 @@ describe("L-02 / G-02 privacy service", () => {
         "kyc.json",
         "orders-and-payments.json",
         "accounts.json",
+        "lifecycle-evidence.json",
         "trades.json",
         "payouts.json",
         "support.json",

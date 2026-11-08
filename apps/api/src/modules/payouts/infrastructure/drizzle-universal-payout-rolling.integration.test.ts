@@ -3,6 +3,8 @@ import type { RuntimeClients } from "../../../platform/infrastructure/runtime-cl
 import { PayoutChainReconciliationService } from "./payout-chain-reconciliation.service.js";
 import type { ChainAdapters } from "./chain/index.js";
 import { loadApiConfig } from "@propfirm/config/server";
+import { adminPayoutSettlementFactsSchema } from "@propfirm/contracts/admin-operations";
+import { rollingPayoutEligibilitySchema } from "@propfirm/contracts/rolling-billing";
 import {
   withTransaction,
   lockAccountLifecycle,
@@ -226,15 +228,42 @@ describe("Rolling mapped Funded payout persistence", () => {
     });
     await assertHeld();
   });
-  it("RP-11 mapped eligibility exposes coverage and daily neutral compatibility keys", async () => {
-    expect(await payouts.eligibility(USER_ID, fundedAccountId, new Date())).toMatchObject({
+  it("RP-11 mapped eligibility is the strict ROLLING contract with no calendar compatibility keys", async () => {
+    const view = await payouts.eligibility(USER_ID, fundedAccountId, new Date());
+    expect(view).toMatchObject({
       model: "ROLLING",
-      cycleOpen: true,
-      paymentWindowOpen: true,
       entitled: true,
       requiresFullAmount: true,
       minimumMet: true,
+      proceedHold: { held: false, payoutId: null, payoutStatus: null, since: null },
     });
+    for (const key of [
+      "paymentWindowOpen",
+      "cycleOpen",
+      "billingAllowed",
+      "cycleStartedAt",
+      "eligibleAt",
+    ])
+      expect(view).not.toHaveProperty(key);
+    expect(rollingPayoutEligibilitySchema.safeParse(JSON.parse(JSON.stringify(view))).success).toBe(
+      true,
+    );
+  });
+  it("RP-11b a terminal payout leaves the Proceed hold visible in eligibility", async () => {
+    const p = await request();
+    await transition(p, "START_REVIEW").then((reviewed) => transition(reviewed, "REJECT"));
+    const view = (await payouts.eligibility(USER_ID, fundedAccountId, new Date())) as {
+      readonly proceedHold: { readonly since: string | null };
+    };
+    expect(view.proceedHold).toMatchObject({
+      held: true,
+      payoutId: p.id,
+      payoutStatus: "REJECTED",
+    });
+    expect(view.proceedHold.since).toEqual(expect.stringMatching(/^\d{4}-\d{2}-\d{2}T/));
+    expect(rollingPayoutEligibilitySchema.safeParse(JSON.parse(JSON.stringify(view))).success).toBe(
+      true,
+    );
   });
   it("RP-12 request replay returns same payout and single hold", async () => {
     const key = randomUUID();
@@ -516,7 +545,21 @@ describe("Rolling mapped Funded payout persistence", () => {
     );
     expect((await reconciler.runBatch()).claimed).toBe(1);
     await assertHeld();
-    expect((await payouts.adminQueue())[0]?.status).toBe("PAID");
+    const queued = (await payouts.adminQueue())[0]!;
+    expect(queued.status).toBe("PAID");
+    // Server settlement facts: the authoritative PAID count and the Phase 7 mode (FULL before five).
+    expect(queued).toMatchObject({
+      paidPayoutCount: 1,
+      settlementMode: "FULL",
+      requestSettlementMode: "FULL",
+    });
+    expect(
+      adminPayoutSettlementFactsSchema.safeParse({
+        paidPayoutCount: queued.paidPayoutCount,
+        settlementMode: queued.settlementMode,
+        requestSettlementMode: queued.requestSettlementMode,
+      }).error?.issues,
+    ).toBeUndefined();
   });
   it("RP-7 accepted order with execution refuses draining and preserves other pending orders", async () => {
     const cancellable = await order();

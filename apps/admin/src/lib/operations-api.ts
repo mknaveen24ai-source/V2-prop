@@ -1,3 +1,7 @@
+import {
+  adminPayoutSettlementFactsSchema,
+  type AdminPayoutSettlementFacts,
+} from "@propfirm/contracts/admin-operations";
 import { adminClient, AdminApiError, normalizeBaseUrl } from "./api-client";
 
 const API = "/api/v1/admin";
@@ -399,6 +403,21 @@ export interface AdminPayout {
   network: string;
   /** What the trader is owed after the split; a USDT payout must send exactly this (D-48). */
   traderNetAmount: string | null;
+  /**
+   * Server settlement facts of the payout's funded account (authoritative PAID count and mode);
+   * null when the API did not provide them. Never derived from the loaded page.
+   */
+  settlement: AdminPayoutSettlementFacts | null;
+}
+function settlementFacts(row: RecordValue): AdminPayoutSettlementFacts | null {
+  if (!("paidPayoutCount" in row)) return null;
+  const parsed = adminPayoutSettlementFactsSchema.safeParse({
+    paidPayoutCount: row["paidPayoutCount"],
+    settlementMode: row["settlementMode"],
+    requestSettlementMode: row["requestSettlementMode"],
+  });
+  if (!parsed.success) throw invalid();
+  return parsed.data;
 }
 export async function payoutQueue(signal?: AbortSignal): Promise<AdminPayout[]> {
   return list(
@@ -418,6 +437,7 @@ export async function payoutQueue(signal?: AbortSignal): Promise<AdminPayout[]> 
         asset: text(row["asset"]),
         network: text(row["network"]),
         traderNetAmount: optionalText(row["traderNetAmount"]),
+        settlement: settlementFacts(row),
       };
     },
   );

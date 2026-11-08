@@ -1,4 +1,14 @@
+import type {
+  AffiliateOwnRead,
+  RollingBillingDashboard,
+} from "@propfirm/contracts/rolling-billing";
 import { ApiClientError, createPublicApiClient } from "./api-client";
+import {
+  isAffiliateOwnRead,
+  isRollingBillingDashboard,
+  parseAffiliateOwnRead,
+  parseRollingBillingDashboard,
+} from "./rolling-billing-api";
 export interface SubscriptionView {
   nextRenewalDeadline?: string | null;
   nextPaymentWindow?: { start: string; end: string } | null;
@@ -99,10 +109,26 @@ async function write<T>(path: string, input: unknown, key: string): Promise<T> {
     })
   ).data;
 }
-export const billingDashboard = (signal?: AbortSignal, page = 0) =>
-  read<BillingDashboard>(`billing/dashboard${page ? "?page=" + page : ""}`, signal);
-export const affiliateDashboard = (signal?: AbortSignal, page = 0) =>
-  read<AffiliateDashboard>(`billing/affiliate${page ? "?page=" + page : ""}`, signal);
+/** The dashboard is rolling-aware (has `rolling`) or the legacy calendar dashboard. */
+export type BillingDashboardResponse = BillingDashboard | RollingBillingDashboard;
+/** The affiliate read is the rolling own read (tier, balance) or the legacy flat-rate read. */
+export type AffiliateDashboardResponse = AffiliateDashboard | AffiliateOwnRead;
+export const billingDashboard = async (
+  signal?: AbortSignal,
+  page = 0,
+): Promise<BillingDashboardResponse> => {
+  const value = await read<unknown>(`billing/dashboard${page ? "?page=" + page : ""}`, signal);
+  return isRollingBillingDashboard(value)
+    ? parseRollingBillingDashboard(value)
+    : (value as BillingDashboard);
+};
+export const affiliateDashboard = async (
+  signal?: AbortSignal,
+  page = 0,
+): Promise<AffiliateDashboardResponse> => {
+  const value = await read<unknown>(`billing/affiliate${page ? "?page=" + page : ""}`, signal);
+  return isAffiliateOwnRead(value) ? parseAffiliateOwnRead(value) : (value as AffiliateDashboard);
+};
 export const billingPayment = (id: string, signal?: AbortSignal) =>
   read<BillingInvoice>(`billing/payments/${encodeURIComponent(id)}`, signal);
 export const tradingEntitlement = (id: string, symbol: string, signal?: AbortSignal) =>
@@ -184,6 +210,10 @@ export function billingRetryKey(scope: string): string {
     sessionStorage.setItem(name, key);
   }
   return key;
+}
+/** Forget an uncertain mutation key once its outcome is definitive (success or a definitive refusal). */
+export function clearBillingRetryKey(scope: string): void {
+  sessionStorage.removeItem(`prop-venturas:billing:${scope}`);
 }
 export function billingError(e: unknown): string {
   const messages: Record<string, string> = {

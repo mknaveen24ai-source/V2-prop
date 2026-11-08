@@ -19,6 +19,7 @@ const mocks = vi.hoisted(() => ({
   tickets: vi.fn(),
   searchTickets: vi.fn(),
   ticketDetail: vi.fn(),
+  accountLifecyclesPage: vi.fn(),
   lifecycle: vi.fn(),
   sendMessage:
     vi.fn<

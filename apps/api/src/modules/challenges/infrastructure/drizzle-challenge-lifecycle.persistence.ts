@@ -50,6 +50,7 @@ import type {
   RequestPhaseReviewPersistenceInput,
   RequestCompletionReviewPersistenceInput,
   CompletionReviewRequestResult,
+  ReviewDecisionExpectation,
   SubmitReviewPersistenceInput,
   TransactionBoundChallengeCreationPersistencePort,
 } from "../application/index.js";
@@ -560,6 +561,33 @@ async function lockMappedLifecycle(
   if (authority === null)
     throw challengeError("STATE_CONFLICT", "Account lifecycle authority is unavailable");
   return authority.lifecycle;
+}
+
+/** The reviewed lifecycle version must still be current; legacy attempts carry none. */
+function assertExpectedLifecycleVersion(
+  lifecycle: LockedAccountLifecycle | null,
+  expected: ReviewDecisionExpectation,
+): void {
+  if (lifecycle === null) {
+    if (expected.lifecycleVersion !== undefined)
+      throw challengeError("STATE_CONFLICT", "A legacy attempt has no lifecycle version to fence");
+    return;
+  }
+  if (expected.lifecycleVersion === undefined)
+    throw challengeError(
+      "STATE_CONFLICT",
+      "A lifecycle-mapped attempt needs the expected lifecycle version",
+    );
+  if (lifecycle.version.toString() !== expected.lifecycleVersion)
+    throw challengeError("STATE_CONFLICT", "Lifecycle version changed; refresh and review again");
+}
+
+/** Attempt version and exact phase fence: a phase-1 decision can never advance phase 2. */
+function assertExpectedAttempt(row: LifecycleRow, expected: ReviewDecisionExpectation): void {
+  if (row.phase_number !== expected.phaseNumber)
+    throw challengeError("STATE_CONFLICT", "The reviewed phase does not match this attempt");
+  if (row.attempt_version.toString() !== expected.attemptVersion)
+    throw challengeError("STATE_CONFLICT", "Attempt version changed; refresh and review again");
 }
 
 async function assertQualificationReconciled(
@@ -1116,6 +1144,13 @@ export class DrizzleChallengeLifecyclePersistence
 
         // Mapped accounts take the lifecycle authority first (canonical order, design 8).
         const lifecycle = await lockMappedLifecycle(transaction, input.attemptId);
+        // Phase 8 fence: a stale lifecycle version is refused before any deadline or state effect.
+        if (input.expected !== undefined) assertExpectedLifecycleVersion(lifecycle, input.expected);
+        else if (lifecycle !== null && input.requireFenceForMapped === true)
+          throw challengeError(
+            "STATE_CONFLICT",
+            "A lifecycle-mapped attempt needs the reviewed attempt, phase and lifecycle versions",
+          );
         if (lifecycle !== null && input.decision === "APPROVE") {
           const deadline = await enforceLifecycleDeadlines(transaction, lifecycle, {
             coverage: await readSubscriptionCoverage(transaction, lifecycle, { lock: true }),
@@ -1138,6 +1173,7 @@ export class DrizzleChallengeLifecyclePersistence
           }
         }
         const row = await loadLifecycle(transaction, input.attemptId, true);
+        if (input.expected !== undefined) assertExpectedAttempt(row, input.expected);
         assertReviewable(row.attempt_status as AttemptStatus);
         // Approval passes the phase; HOLD and REJECT remain available while risk is unresolved.
         if (input.decision === "APPROVE")

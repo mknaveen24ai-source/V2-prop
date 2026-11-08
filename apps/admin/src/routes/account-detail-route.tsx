@@ -8,8 +8,11 @@ import {
   CardHeader,
   CardTitle,
 } from "@propfirm/ui/components/card";
+import { BoundaryReleaseCard } from "../components/boundary-release-card";
 import { DateValue, FactGrid, Notice, ReasonDialog, ResourcePanel, Status } from "../components/ui";
+import { useDetailedResource } from "../hooks/use-detailed-resource";
 import { useResource } from "../hooks/use-resource";
+import { getAdminAccountLifecycle } from "../lib/phase-history-api";
 import {
   adminAccountDetail,
   changeAccountStatus,
@@ -256,6 +259,10 @@ export function AccountDetailRoute() {
   const resource = useResource(
     useCallback((signal: AbortSignal) => adminAccountDetail(id, signal), [id]),
   );
+  const lifecycle = useDetailedResource(
+    useCallback((signal: AbortSignal) => getAdminAccountLifecycle(id, signal), [id]),
+  );
+  const [releaseNotice, setReleaseNotice] = useState<string | null>(null);
   const [previewOpen, setPreviewOpen] = useState(false);
   const [preview, setPreview] = useState<AccountDeletionPreview | null>(null);
   const previewButton = useRef<HTMLButtonElement | null>(null);
@@ -328,6 +335,12 @@ export function AccountDetailRoute() {
         An Admin lock blocks new orders. Open positions and pending orders remain recorded. Unlock
         requires an eligible Admin lock and an audited reason.
       </Notice>
+
+      {releaseNotice && (
+        <Notice title="Boundary-day release" variant="success">
+          {releaseNotice}
+        </Notice>
+      )}
 
       <ResourcePanel loading={resource.loading} error={resource.error} onRetry={resource.reload}>
         {detail ? (
@@ -610,6 +623,62 @@ export function AccountDetailRoute() {
                 ]}
               />
             </section>
+
+            <section aria-labelledby="evidence-heading" className="space-y-3">
+              <h2 id="evidence-heading" className="text-lg font-semibold">
+                Evaluation evidence (review only)
+              </h2>
+              <p className="text-sm text-muted-foreground">
+                Read-only navigation to the exact lineage of this account. Decisions and
+                qualification resolution are made on the attempt&apos;s review, never from here, and
+                nothing here unlocks a terminal account.
+              </p>
+              <ul className="space-y-1 text-sm">
+                {detail.relations.challenge ? (
+                  <li>
+                    <Link
+                      className="underline-offset-4 hover:underline"
+                      to={`/traders/${detail.account.owner.id}/evaluations/${detail.relations.challenge.challengeId}`}
+                    >
+                      Evaluation journey (phase {detail.relations.challenge.phaseNumber}, attempt{" "}
+                      {detail.relations.challenge.attemptNumber})
+                    </Link>
+                  </li>
+                ) : (
+                  <li className="text-muted-foreground">This account has no evaluation lineage.</li>
+                )}
+                <li>
+                  <Link
+                    className="underline-offset-4 hover:underline"
+                    to={`/traders/${detail.account.owner.id}/trades?accountId=${detail.account.id}`}
+                  >
+                    Trade history of this account
+                  </Link>
+                </li>
+                <li>
+                  <Link
+                    className="underline-offset-4 hover:underline"
+                    to="/operations/break-glass/balance"
+                  >
+                    Reviewed balance adjustment (governance approval required; no principal or clock
+                    change)
+                  </Link>
+                </li>
+              </ul>
+            </section>
+
+            <BoundaryReleaseCard
+              accountId={id}
+              lifecycle={lifecycle.data}
+              lifecycleError={lifecycle.loading ? null : lifecycle.error}
+              onReleased={(released) => {
+                setReleaseNotice(
+                  `Boundary day ${released.brokerTradingDay} released (release ${released.releaseId}, audit ${released.auditEventId}). Account record refreshed.`,
+                );
+                resource.reload();
+                lifecycle.refresh();
+              }}
+            />
 
             <div className="grid gap-6 xl:grid-cols-2">
               <PositionsTable positions={detail.positions} />

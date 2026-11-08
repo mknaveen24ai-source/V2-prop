@@ -43,6 +43,8 @@ const items = [
   { label: "Payments", path: "/payment-reviews", icon: WalletCards },
   { label: "Billing & Friday", path: "/billing", icon: WalletCards },
   { label: "Coupons", path: "/coupons", icon: Package },
+  { label: "Affiliates", path: "/affiliates", icon: Users },
+  { label: "Subscription prices", path: "/subscription-prices", icon: WalletCards },
   { label: "Inventory", path: "/inventory", icon: Boxes },
   { label: "Bundle orders", path: "/bundles", icon: Boxes },
   { label: "Analytics", path: "/analytics", icon: Activity },

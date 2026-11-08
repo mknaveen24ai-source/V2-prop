@@ -2,6 +2,7 @@ import { recordAdminAuditEvent } from "../../../platform/audit/index.js";
 import {
   assertRollingPayoutEligible,
   rollingPayoutAvailability,
+  ROLLING_FULL_SETTLEMENT_COUNT,
   ROLLING_REQUEST_POLICY_VERSION,
   ROLLING_APPROVAL_POLICY_VERSION,
   UNIVERSAL_TRADER_SPLITS,
@@ -310,6 +311,33 @@ export class DrizzleUniversalPayoutService {
         )
       ).rows[0];
       if (!state) throw new Error("PAYOUT_ACCOUNT_AUTHORITY_CHANGED");
+      // Phase 8: the Proceed hold is derived from the ACTIVE PAYOUT_PROCEED_REQUIRED hold whose
+      // source_operation_key is the payout id; PAID, REJECTED and CANCELLED each stay held. An
+      // in-flight payout (REQUESTED..PROCESSING) is reported by hasActivePayout, not as a hold.
+      const proceed = (
+        await this.database.query<{
+          payout_id: string;
+          payout_status: string;
+          since: Date;
+        }>(
+          `SELECT p.id AS payout_id, p.status AS payout_status, h.created_at AS since
+             FROM account_lifecycle_holds h
+             JOIN payout_requests p ON p.id::text = h.source_operation_key
+            WHERE h.lifecycle_id=$1 AND h.reason='PAYOUT_PROCEED_REQUIRED' AND h.status='ACTIVE'
+              AND p.status IN ('PAID','REJECTED','CANCELLED')
+            ORDER BY h.created_at ASC, h.id ASC LIMIT 1`,
+          [mapping.lifecycleId],
+        )
+      ).rows[0];
+      const proceedHold =
+        proceed === undefined
+          ? { held: false, payoutId: null, payoutStatus: null, since: null }
+          : {
+              held: true,
+              payoutId: proceed.payout_id,
+              payoutStatus: proceed.payout_status,
+              since: proceed.since.toISOString(),
+            };
       const rolling = rollingPayoutAvailability({
         balance: account.balance,
         originalFundedSize: account.original_funded_size,
@@ -330,11 +358,6 @@ export class DrizzleUniversalPayoutService {
       ];
       return Object.freeze({
         model: "ROLLING" as const,
-        paymentWindowOpen: true,
-        cycleOpen: true,
-        billingAllowed: state.entitled,
-        cycleStartedAt: account.activated_at.toISOString(),
-        eligibleAt: account.activated_at.toISOString(),
         payoutProgression: UNIVERSAL_TRADER_SPLITS,
         fundedAccountId,
         fundedAccountStatus: account.funded_status,
@@ -351,6 +374,7 @@ export class DrizzleUniversalPayoutService {
         activeHoldReasons: state.holds,
         blockers: [...new Set(blockers)],
         ...rolling,
+        proceedHold,
       });
     }
     const availability = universalPayoutAvailability({
@@ -697,7 +721,46 @@ export class DrizzleUniversalPayoutService {
         ORDER BY requested_at DESC`,
       [],
     );
-    return Object.freeze(selected.rows.map(payoutResult));
+    // Phase 8: server settlement facts per funded account, so the Admin never counts PAID rows in a
+    // page. The mode is the Phase 7 rule (`ROLLING_FULL_SETTLEMENT_COUNT`) applied to the live count
+    // for a lifecycle-mapped account; an unmapped (legacy) account has none.
+    const accountIds = [...new Set(selected.rows.map((row) => row.funded_account_id))];
+    const facts = new Map<string, { paid: number; mapped: boolean }>();
+    if (accountIds.length > 0) {
+      const counted = await this.database.query<{
+        funded_account_id: string;
+        paid: number;
+        mapped: boolean;
+      }>(
+        `SELECT f.id AS funded_account_id,
+                (SELECT COUNT(*)::int FROM payout_requests p
+                  WHERE p.funded_account_id = f.id AND p.status = 'PAID') AS paid,
+                EXISTS (SELECT 1 FROM funded_account_instances fi
+                          JOIN account_lifecycle_accounts m ON m.trading_account_id = fi.trading_account_id
+                         WHERE fi.funded_account_id = f.id) AS mapped
+           FROM funded_accounts f WHERE f.id = ANY($1::uuid[])`,
+        [accountIds],
+      );
+      for (const row of counted.rows)
+        facts.set(row.funded_account_id, { paid: row.paid, mapped: row.mapped });
+    }
+    return Object.freeze(
+      selected.rows.map((row) => {
+        const fact = facts.get(row.funded_account_id) ?? { paid: 0, mapped: false };
+        const recorded = (row.eligibility_snapshot as { settlementMode?: unknown } | null)
+          ?.settlementMode;
+        return Object.freeze({
+          ...payoutResult(row),
+          paidPayoutCount: fact.paid,
+          settlementMode: fact.mapped
+            ? fact.paid < ROLLING_FULL_SETTLEMENT_COUNT
+              ? ("FULL" as const)
+              : ("PARTIAL" as const)
+            : null,
+          requestSettlementMode: recorded === "FULL" || recorded === "PARTIAL" ? recorded : null,
+        });
+      }),
+    );
   }
 
   transition(input: {

@@ -158,6 +158,22 @@ export interface SubmitReviewPersistenceInput {
   readonly idempotencyKey: string;
   readonly requestFingerprint: string;
   readonly reviewedAt: Date;
+  /**
+   * Phase 8 version fence of a versioned (Admin UI) decision. Rechecked under the authority locks
+   * before any progression. Absent only for legacy callers; then the pre-Phase 8 behavior applies.
+   */
+  readonly expected?: ReviewDecisionExpectation;
+  /** HTTP callers set this: a lifecycle-mapped attempt is refused without `expected`. */
+  readonly requireFenceForMapped?: boolean;
+}
+
+export interface ReviewDecisionExpectation {
+  /** Attempt `version` the reviewer saw (decimal string). */
+  readonly attemptVersion: string;
+  /** Phase the reviewer approved; a phase-1 decision can never advance phase 2. */
+  readonly phaseNumber: number;
+  /** Account lifecycle version; required for a lifecycle-mapped (rolling) attempt only. */
+  readonly lifecycleVersion?: string;
 }
 
 export interface ChallengeReviewResult {

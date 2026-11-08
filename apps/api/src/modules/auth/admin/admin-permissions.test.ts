@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import type { SessionPrincipal } from "../../../platform/security/auth-surface.js";
-import { ADMIN_REAUTH_SCOPES } from "./admin-auth.schemas.js";
+import { ADMIN_REAUTH_SCOPES, adminReauthSchema } from "./admin-auth.schemas.js";
 import {
   ADMIN_PERMISSIONS,
   authorizeAdminPermission,
@@ -104,6 +104,28 @@ describe("Admin scoped permissions", () => {
       ]),
     );
     expect(ADMIN_PERMISSIONS.filter((name) => /^ADMIN_(SUPER|FINANCE)/.test(name))).toEqual([]);
+  });
+
+  it("adds exactly the three Phase 8 guarded-adapter reauth scopes and no permission", () => {
+    expect(ADMIN_REAUTH_SCOPES).toEqual(
+      expect.arrayContaining([
+        "RISK_BOUNDARY_DAY_RELEASE",
+        "EVALUATION_RECONCILIATION_RESOLVE",
+        "SUBSCRIPTION_PRICE_PUBLISH",
+      ]),
+    );
+    expect(ADMIN_REAUTH_SCOPES.slice(-3)).toEqual([
+      "RISK_BOUNDARY_DAY_RELEASE",
+      "EVALUATION_RECONCILIATION_RESOLVE",
+      "SUBSCRIPTION_PRICE_PUBLISH",
+    ]);
+    expect(
+      adminReauthSchema.safeParse({
+        password: "x",
+        totpCode: "123456",
+        scope: "SUBSCRIPTION_PRICE_PUBLISH",
+      }).success,
+    ).toBe(true);
   });
 
   it("denies a Phase 5 permission to an Admin without the row and allows the scoped Admin", async () => {

@@ -5,18 +5,35 @@ import { TooltipProvider } from "@propfirm/ui/components/tooltip";
 import { describe, expect, it } from "vitest";
 import { App } from "../app/app";
 import { adminSession, fail, installFetch, ok } from "./fixtures";
+import { bodyOf } from "./phase-history-fixtures";
 
 const attemptId = "81000000-0000-4000-8000-000000000001";
+const challengeId = "81000000-0000-4000-8000-0000000000c1";
+const userId = "81000000-0000-4000-8000-0000000000a1";
+const accountId = "81000000-0000-4000-8000-0000000000b1";
+const phaseId = "81000000-0000-4000-8000-0000000000d1";
+const adminId = "81000000-0000-4000-8000-0000000000e1";
+const reviewId = "81000000-0000-4000-8000-0000000000f1";
+const qualificationId = "81000000-0000-4000-8000-0000000000a2";
 const row = {
   attemptId,
-  challengeId: "challenge-1",
+  challengeId,
   publicAccountId: "1S-00421",
   challengeType: "ONE_STEP",
+  phaseId,
+  phaseNumber: 1,
+  attemptNumber: 1,
+  tradingAccountId: accountId,
+  qualificationId: null,
+  qualificationStatus: null,
+  latestReconciliationSequence: null,
   accountSize: "10000.00000000",
-  userId: "trader-1",
+  userId,
   traderName: "Ava Patel",
   traderEmail: "ava@example.test",
   status: "PENDING_ADMIN_REVIEW",
+  version: "2",
+  lifecycleVersion: null,
   requestedAt: "2026-09-20T10:00:00.000Z",
   totalNetProfit: "1500.12345678",
   profitTargetPct: "12.00000000",
@@ -44,19 +61,43 @@ const snapshot = {
 };
 const detail = {
   ...row,
-  version: "2",
   trader: { userId: row.userId, name: row.traderName, email: row.traderEmail },
   eligibilitySnapshot: snapshot,
   reviewHistory: [
     {
-      reviewId: "review-1",
+      reviewId,
       decision: "HOLD",
-      adminId: "admin-1",
+      adminId,
       reason: "Check documents",
       notes: "Internal history note",
       createdAt: row.requestedAt,
     },
   ],
+};
+const decisionResult = {
+  reviewId,
+  decision: "APPROVE",
+  replayed: false,
+  lifecycle: {
+    challengeId,
+    phaseId,
+    attemptId,
+    tradingAccountId: accountId,
+    challengeStatus: "PASSED",
+    phaseStatus: "PASSED",
+    attemptStatus: "PASSED",
+    tradingAccountStatus: "CLOSED",
+    challengeType: "ONE_STEP",
+    accountSize: "10000.00000000",
+    ruleSnapshot: {},
+    ruleSnapshotVersion: null,
+    phaseNumber: 1,
+    attemptNumber: 1,
+    basePublicNumber: "421",
+    publicAccountId: "1S-00421",
+    startedAt: null,
+    deadlineAt: null,
+  },
 };
 const page = { items: [row], pagination: { limit: 25, offset: 0, hasMore: true } };
 function open(path = "/challenge-reviews") {
@@ -164,7 +205,9 @@ describe("Admin challenge reviews", () => {
         ...snapshot,
         challengeType: "ONE_STEP",
         deadlineAt: null,
-        purchasedRule: { ruleVersionId: "purchased-v3", ruleVersion: 3, durationDays: null },
+        "purchasedRule.ruleVersionId": "purchased-v3",
+        "purchasedRule.ruleVersion": 3,
+        "purchasedRule.durationDays": null,
       },
     });
     open(`/challenge-reviews/${attemptId}`);
@@ -177,9 +220,11 @@ describe("Admin challenge reviews", () => {
     { startedAt: null, deadlineAt: null },
     {
       deadlineAt: null,
-      purchasedRule: { ruleVersionId: "v2", ruleVersion: 2, durationDays: null },
+      "purchasedRule.ruleVersionId": "v2",
+      "purchasedRule.ruleVersion": 2,
+      "purchasedRule.durationDays": null,
     },
-    { deadlineAt: null, purchasedRule: { ruleVersion: 3, durationDays: null } },
+    { deadlineAt: null, "purchasedRule.ruleVersion": 3, "purchasedRule.durationDays": null },
   ])(
     "does not invent unlimited from missing or incomplete captured evidence %j",
     async (captured) => {
@@ -197,7 +242,9 @@ describe("Admin challenge reviews", () => {
         ...snapshot,
         startedAt: null,
         deadlineAt: null,
-        purchasedRule: { ruleVersionId: "purchased-v2", ruleVersion: 2, durationDays: 30 },
+        "purchasedRule.ruleVersionId": "purchased-v2",
+        "purchasedRule.ruleVersion": 2,
+        "purchasedRule.durationDays": 30,
       },
     });
     open(`/challenge-reviews/${attemptId}`);
@@ -213,11 +260,9 @@ describe("Admin challenge reviews", () => {
           ...snapshot,
           challengeType: "ONE_STEP",
           deadlineAt: "2026-10-20T12:00:00.000Z",
-          purchasedRule: {
-            ruleVersionId: "captured-rule",
-            ruleVersion: version,
-            durationDays: version === 3 ? null : 30,
-          },
+          "purchasedRule.ruleVersionId": "captured-rule",
+          "purchasedRule.ruleVersion": version,
+          "purchasedRule.durationDays": version === 3 ? null : 30,
         },
       });
       open(`/challenge-reviews/${attemptId}`);
@@ -234,7 +279,7 @@ describe("Admin challenge reviews", () => {
     expect(screen.getByText(snapshot.highestProfitableDay)).toBeInTheDocument();
     expect(screen.getByText("Check documents")).toBeInTheDocument();
     expect(screen.getByText("Internal history note")).toBeInTheDocument();
-    expect(screen.getByText(/Admin admin-1/)).toBeInTheDocument();
+    expect(screen.getByText(new RegExp(`Admin ${adminId}`))).toBeInTheDocument();
     expect(screen.getAllByText("—").length).toBeGreaterThan(0);
     expect(screen.queryByText(/minimum trading days/i)).not.toBeInTheDocument();
   });
@@ -246,7 +291,7 @@ describe("Admin challenge reviews", () => {
       if (auth) return auth;
       if (init.method === "POST") {
         decided = true;
-        return ok({ decision: "APPROVE" });
+        return ok(decisionResult);
       }
       return ok(decided ? { ...detail, status: "PASSED" } : detail);
     });
@@ -257,7 +302,8 @@ describe("Admin challenge reviews", () => {
     });
     fireEvent.click(screen.getByRole("button", { name: "Approve" }));
     const dialog = screen.getByRole("alertdialog");
-    expect(dialog).toHaveTextContent(/creates a KYC requirement/);
+    expect(dialog).toHaveTextContent(/FINAL approval/);
+    expect(dialog).toHaveTextContent(/separate paid Funded activation/);
     expect(calls.filter((x) => x.init.method === "POST")).toHaveLength(0);
     expect(within(dialog).getByLabelText(/Reason/)).toHaveValue(
       "Qualification requirements verified",
@@ -278,6 +324,8 @@ describe("Admin challenge reviews", () => {
       notes: "Verified by operator",
     });
     expect(request["idempotencyKey"]).toMatch(/^[a-f0-9-]{36}$/);
+    expect(request).toMatchObject({ expectedAttemptVersion: "2", expectedPhaseNumber: 1 });
+    expect(request).not.toHaveProperty("expectedLifecycleVersion");
     expect(request).not.toHaveProperty("adminId");
     expect(new Headers(mutations[0]?.init.headers).get("x-csrf-token")).toBe("review-proof");
   });
@@ -313,8 +361,8 @@ describe("Admin challenge reviews", () => {
     expect(screen.getByText("Hold").closest("button")).toBeDisabled();
     expect(screen.getByText("Reject").closest("button")).toBeDisabled();
     expect(calls.filter((x) => x.init.method === "POST")).toHaveLength(1);
-    resolve(ok({ decision: "APPROVE" }));
-    await screen.findByText("Decision confirmed. Review evidence refreshed.");
+    resolve(ok(decisionResult));
+    await screen.findByText("Decision confirmed");
   });
   it.each([409, 403])("shows %s mutation errors and reloads evidence", async (status) => {
     const { calls } = installFetch(
@@ -340,7 +388,176 @@ describe("Admin challenge reviews", () => {
     setup({ ...detail, eligibilitySnapshot: { ...snapshot, totalNetProfit: 1500 } });
     open(`/challenge-reviews/${attemptId}`);
     expect(
-      await screen.findByText("The service returned invalid operations data."),
+      await screen.findByText("The service returned invalid review detail data."),
     ).toBeInTheDocument();
+  });
+  it("sends plan, phase, trader and challenge filters from the URL and keeps them in it", async () => {
+    const { calls } = setup();
+    open(
+      `/challenge-reviews?plan=TWO_STEP&phaseNumber=2&traderId=${userId}&challengeId=${challengeId}`,
+    );
+    await screen.findByText(row.totalNetProfit);
+    const first = calls.find((x) => x.url.pathname.endsWith("/challenge-reviews"));
+    expect(first?.url.searchParams.get("plan")).toBe("TWO_STEP");
+    expect(first?.url.searchParams.get("phaseNumber")).toBe("2");
+    expect(first?.url.searchParams.get("traderId")).toBe(userId);
+    expect(first?.url.searchParams.get("challengeId")).toBe(challengeId);
+    expect(screen.getByLabelText("Plan")).toHaveValue("TWO_STEP");
+    expect(screen.getByLabelText("Phase")).toHaveValue("2");
+    expect(screen.getByText(/phase 1 · attempt 1/)).toBeInTheDocument();
+  });
+  it("names the exact phase, sends the versions and a lifecycle fence, and a TWO_STEP phase 1 cannot approve phase 2", async () => {
+    document.cookie = "pf_csrf=review-proof";
+    const rolling = {
+      ...detail,
+      challengeType: "TWO_STEP",
+      lifecycleVersion: "7",
+      qualificationId,
+      qualificationStatus: "RECONCILED",
+      latestReconciliationSequence: 3,
+    };
+    const { calls } = installFetch(
+      (url, init) => session(url) ?? (init.method === "POST" ? ok(decisionResult) : ok(rolling)),
+    );
+    open(`/challenge-reviews/${attemptId}`);
+    expect(await screen.findByText(/advances the evaluation to phase 2/)).toBeVisible();
+    expect(screen.getByText(/cannot approve phase 2/)).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: "Approve" }));
+    const dialog = screen.getByRole("alertdialog");
+    expect(dialog).toHaveTextContent("attempt 2, lifecycle 7");
+    fireEvent.click(within(dialog).getByRole("button", { name: "Confirm approval" }));
+    await screen.findByText("Decision confirmed");
+    const body = bodyOf(calls.find((x) => x.init.method === "POST")?.init);
+    expect(body).toMatchObject({
+      expectedAttemptVersion: "2",
+      expectedPhaseNumber: 1,
+      expectedLifecycleVersion: "7",
+    });
+  });
+  it("blocks approval while the qualification is REVIEW_REQUIRED and offers the proof re-run", async () => {
+    setup({
+      ...detail,
+      lifecycleVersion: "7",
+      qualificationId,
+      qualificationStatus: "REVIEW_REQUIRED",
+      latestReconciliationSequence: 3,
+    });
+    open(`/challenge-reviews/${attemptId}`);
+    expect(await screen.findByText("Approval unavailable")).toBeVisible();
+    expect(screen.getByRole("button", { name: "Approve" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Hold" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Re-run qualification proof" })).toBeVisible();
+  });
+  it("re-runs the qualification proof with reauth, scoped proof header, version fence and append-only wording", async () => {
+    document.cookie = "pf_csrf=resolve-proof";
+    const reviewRequired = {
+      ...detail,
+      lifecycleVersion: "7",
+      qualificationId,
+      qualificationStatus: "REVIEW_REQUIRED",
+      latestReconciliationSequence: 3,
+    };
+    const { calls } = installFetch((url) => {
+      const auth = session(url);
+      if (auth) return auth;
+      if (url.pathname.endsWith("/auth/reauth"))
+        return ok({
+          reauthenticated: true,
+          scope: "EVALUATION_RECONCILIATION_RESOLVE",
+          proof: "proof-1",
+        });
+      if (url.pathname.endsWith("/reconciliation/resolve"))
+        return ok({
+          qualificationId,
+          attemptId,
+          appended: true,
+          status: "RECONCILED",
+          sequence: 4,
+          reasonCode: null,
+          preLiquidationBalance: "10100.00000000",
+          postLiquidationBalance: "10100.00000000",
+          lifecycleVersion: "8",
+          recordedAt: "2026-09-20T11:00:00.000Z",
+          investigationPath: null,
+          replayed: false,
+        });
+      return ok(reviewRequired);
+    });
+    open(`/challenge-reviews/${attemptId}`);
+    fireEvent.click(await screen.findByRole("button", { name: "Re-run qualification proof" }));
+    const dialog = screen.getByRole("alertdialog");
+    expect(dialog).toHaveTextContent(/does not approve, advance or grant a Funded account/);
+    fireEvent.change(within(dialog).getByLabelText("Reason"), {
+      target: { value: "Evidence now complete" },
+    });
+    fireEvent.change(within(dialog).getByLabelText("Admin password"), {
+      target: { value: "secret-pass" },
+    });
+    fireEvent.change(within(dialog).getByLabelText("Authenticator code"), {
+      target: { value: "123456" },
+    });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Re-run proof" }));
+    expect(await screen.findByText(/record 4 is RECONCILED/)).toBeVisible();
+    const post = calls.find((x) => x.url.pathname.endsWith("/reconciliation/resolve"));
+    const headers = new Headers(post?.init.headers);
+    expect(headers.get("x-admin-reauth-proof")).toBe("proof-1");
+    expect(headers.get("idempotency-key")).toMatch(/^[a-f0-9-]{36}$/);
+    expect(headers.get("x-csrf-token")).toBe("resolve-proof");
+    expect(bodyOf(post?.init)).toMatchObject({
+      qualificationId,
+      expectedLifecycleVersion: "7",
+      expectedReconciliationSequence: 3,
+      reason: "Evidence now complete",
+    });
+    expect(bodyOf(post?.init)).not.toHaveProperty("balance");
+  });
+  it("reuses the same idempotency key to retry an unknown outcome and shows stale versions as a distinct state", async () => {
+    document.cookie = "pf_csrf=retry-proof";
+    let attempt = 0;
+    const { calls } = installFetch((url, init) => {
+      const auth = session(url);
+      if (auth) return auth;
+      if (init.method === "POST") {
+        attempt += 1;
+        if (attempt === 1) return Promise.reject(new TypeError("network down"));
+        if (attempt === 2) return ok(decisionResult);
+      }
+      return ok(detail);
+    });
+    open(`/challenge-reviews/${attemptId}`);
+    fireEvent.click(await screen.findByRole("button", { name: "Approve" }));
+    fireEvent.click(screen.getByRole("button", { name: "Confirm approval" }));
+    expect(await screen.findByText(/outcome is unknown/)).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: "Confirm approval" }));
+    await screen.findByText("Decision confirmed");
+    const keys = calls
+      .filter((x) => x.init.method === "POST")
+      .map((x) => (bodyOf(x.init) as { idempotencyKey: string }).idempotencyKey);
+    expect(keys).toHaveLength(2);
+    expect(keys[0]).toBe(keys[1]);
+  });
+  it("labels a version conflict as a stale version and refreshes the evidence", async () => {
+    const { calls } = installFetch(
+      (url, init) =>
+        session(url) ??
+        (init.method === "POST"
+          ? fail(409, "CHALLENGE_ATTEMPT_STALE_VERSION", "Attempt version moved")
+          : ok(detail)),
+    );
+    open(`/challenge-reviews/${attemptId}`);
+    fireEvent.click(await screen.findByRole("button", { name: "Hold" }));
+    fireEvent.change(screen.getByLabelText(/Reason/), { target: { value: "Check again" } });
+    fireEvent.click(screen.getByRole("button", { name: "Confirm hold" }));
+    expect(await screen.findByText("Stale version")).toBeVisible();
+    await waitFor(() =>
+      expect(calls.filter((x) => x.url.pathname.endsWith(attemptId))).toHaveLength(2),
+    );
+  });
+  it("distinguishes forbidden from other load failures", async () => {
+    installFetch(
+      (url) => session(url) ?? fail(403, "ADMIN_PERMISSION_DENIED", "Read permission denied"),
+    );
+    open(`/challenge-reviews/${attemptId}`);
+    expect(await screen.findByText("Not permitted")).toBeVisible();
   });
 });

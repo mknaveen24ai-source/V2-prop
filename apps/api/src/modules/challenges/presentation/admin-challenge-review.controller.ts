@@ -96,6 +96,18 @@ export class AdminChallengeReviewController {
       ...(input.notes === undefined ? {} : { notes: input.notes }),
       attemptId: attemptId as ChallengePhaseAttemptId,
       adminId: principal.subjectId,
+      requireFenceForMapped: true,
+      ...(input.expectedAttemptVersion === undefined || input.expectedPhaseNumber === undefined
+        ? {}
+        : {
+            expected: {
+              attemptVersion: input.expectedAttemptVersion,
+              phaseNumber: input.expectedPhaseNumber,
+              ...(input.expectedLifecycleVersion === undefined
+                ? {}
+                : { lifecycleVersion: input.expectedLifecycleVersion }),
+            },
+          }),
     });
     return {
       data: {

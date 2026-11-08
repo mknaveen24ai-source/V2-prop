@@ -1,4 +1,5 @@
 import { queryBalanceFixture } from "@propfirm/database/test-utils";
+import { flattenAdminEvidence } from "../application/admin-evidence-flatten.js";
 import { randomUUID } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { loadDatabaseToolingConfig } from "@propfirm/config/database-tooling";
@@ -1343,7 +1344,8 @@ describe("Drizzle Challenge lifecycle persistence against PostgreSQL", () => {
       code: "CHALLENGE_REVIEW_NOT_FOUND",
     });
     const detail = await reads.getAdminChallengeReviewDetail(first.created.attemptId);
-    expect(detail.eligibilitySnapshot).toEqual(first.snapshot);
+    // Phase 8: the Admin contract is scalar-only, so nested evidence is projected to dotted keys.
+    expect(detail.eligibilitySnapshot).toEqual(flattenAdminEvidence(first.snapshot));
     expect(detail.reviewHistory).toEqual([
       expect.objectContaining({
         decision: "HOLD",
@@ -1396,7 +1398,7 @@ describe("Drizzle Challenge lifecycle persistence against PostgreSQL", () => {
     const detail = await new DrizzleChallengeReviewQueryPersistence(
       testDatabase.client,
     ).getAdminChallengeReviewDetail(fixture.created.attemptId);
-    expect(detail.eligibilitySnapshot).toEqual(fixture.snapshot);
+    expect(detail.eligibilitySnapshot).toEqual(flattenAdminEvidence(fixture.snapshot));
     expect(detail.reviewHistory).toHaveLength(2);
     expect(detail.reviewHistory[0]).toMatchObject({ decision: "APPROVE", notes: "Internal" });
     expect(

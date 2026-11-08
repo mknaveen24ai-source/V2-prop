@@ -4,7 +4,13 @@ import { Button } from "@propfirm/ui/components/button";
 import { Card, CardHeader, CardTitle, CardContent } from "@propfirm/ui/components/card";
 import { CommerceShell } from "../components/commerce-shell";
 import { ContentContainer } from "../components/content-container";
-import { affiliateDashboard, billingError, type AffiliateDashboard } from "../lib/billing-api";
+import {
+  affiliateDashboard,
+  billingError,
+  type AffiliateDashboardResponse,
+} from "../lib/billing-api";
+import { RollingAffiliateView } from "../components/rolling-affiliate-view";
+import { isAffiliateOwnRead } from "../lib/rolling-billing-api";
 import { formatCurrencyForDisplay, formatPercentDecimal } from "../lib/decimal-display";
 import { formatUtcBillingTime as utc } from "../lib/date-display";
 export function AffiliateRoute() {
@@ -12,7 +18,7 @@ export function AffiliateRoute() {
     "Affiliates — Prop Venturas",
     "Review authoritative weekly subscription and payment information.",
   );
-  const [data, setData] = useState<AffiliateDashboard | null>(null),
+  const [data, setData] = useState<AffiliateDashboardResponse | null>(null),
     [error, setError] = useState<string | null>(null),
     [version, setVersion] = useState(0),
     [page, setPage] = useState(0);
@@ -38,7 +44,10 @@ export function AffiliateRoute() {
         <h1 className="text-2xl font-semibold">Affiliates</h1>
         {error && <p role="alert">{error}</p>}
         {!data && !error && <p role="status">Loading recorded commissions…</p>}
-        {data && (
+        {data && isAffiliateOwnRead(data) && (
+          <RollingAffiliateView data={data} page={page} onPage={setPage} />
+        )}
+        {data && !isAffiliateOwnRead(data) && (
           <>
             <Card>
               <CardHeader>

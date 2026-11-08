@@ -1,8 +1,16 @@
 import type { JsonObject } from "@propfirm/contracts/api";
 import type { DatabaseClient } from "@propfirm/database";
+import {
+  boundedContractDecimal,
+  flattenAdminEvidence,
+} from "../application/admin-evidence-flatten.js";
 import { challengeError } from "../domain/index.js";
 interface AdminChallengeReviewQueueInput {
-  readonly status?: "PENDING_ADMIN_REVIEW" | "HELD" | undefined;
+  readonly status?: "PENDING_ADMIN_REVIEW" | "HELD" | "PASSED" | "FAILED" | "EXPIRED" | undefined;
+  readonly plan?: "ONE_STEP" | "TWO_STEP" | undefined;
+  readonly phaseNumber?: number | undefined;
+  readonly traderId?: string | undefined;
+  readonly challengeId?: string | undefined;
   readonly search?: string | undefined;
   readonly limit: number;
   readonly offset: number;
@@ -13,8 +21,14 @@ interface ReviewRow extends Record<string, unknown> {
   challengeId: string;
   publicAccountId: string;
   challengeType: string;
+  phaseId: string;
   phaseNumber: number;
+  attemptNumber: number;
+  tradingAccountId: string;
+  qualificationId: string | null;
   qualificationStatus: string | null;
+  latestReconciliationSequence: number | null;
+  lifecycleVersion: string | null;
   accountSize: string;
   userId: string;
   traderName: string | null;
@@ -34,11 +48,22 @@ interface ReviewRow extends Record<string, unknown> {
 }
 
 const REVIEW_SELECT = `SELECT a.id AS "attemptId", c.id AS "challengeId",
-  a.public_account_id AS "publicAccountId", c.challenge_type AS "challengeType", p.phase_number AS "phaseNumber",
+  a.public_account_id AS "publicAccountId", c.challenge_type AS "challengeType",
+  p.id AS "phaseId", p.phase_number AS "phaseNumber", a.attempt_number AS "attemptNumber",
+  a.trading_account_id AS "tradingAccountId",
+  (SELECT q.id FROM evaluation_qualifications q
+    WHERE q.challenge_phase_attempt_id = a.id) AS "qualificationId",
   (SELECT rr.status FROM evaluation_qualifications q
      JOIN evaluation_qualification_reconciliations rr ON rr.qualification_id = q.id
     WHERE q.challenge_phase_attempt_id = a.id
     ORDER BY rr.sequence DESC LIMIT 1) AS "qualificationStatus",
+  (SELECT rr.sequence FROM evaluation_qualifications q
+     JOIN evaluation_qualification_reconciliations rr ON rr.qualification_id = q.id
+    WHERE q.challenge_phase_attempt_id = a.id
+    ORDER BY rr.sequence DESC LIMIT 1) AS "latestReconciliationSequence",
+  (SELECT l.version::text FROM account_lifecycle_accounts m
+     JOIN account_lifecycles l ON l.id = m.lifecycle_id
+    WHERE m.trading_account_id = a.trading_account_id) AS "lifecycleVersion",
   c.original_account_size::text AS "accountSize", u.id AS "userId",
   NULLIF(TRIM(CONCAT_WS(' ', profile.first_name, profile.last_name)), '') AS "traderName",
   u.email_original AS "traderEmail", a.status, a.version::text AS version,
@@ -52,19 +77,28 @@ const REVIEW_FROM = `FROM challenge_review_requests r
 
 function summary(row: ReviewRow) {
   const decimal = (key: string) =>
-    typeof row.eligibilitySnapshot[key] === "string" ? row.eligibilitySnapshot[key] : null;
+    typeof row.eligibilitySnapshot[key] === "string"
+      ? boundedContractDecimal(row.eligibilitySnapshot[key])
+      : null;
   return {
     attemptId: row.attemptId,
     challengeId: row.challengeId,
     publicAccountId: row.publicAccountId,
     challengeType: row.challengeType,
+    phaseId: row.phaseId,
     phaseNumber: row.phaseNumber,
+    attemptNumber: row.attemptNumber,
+    tradingAccountId: row.tradingAccountId,
+    qualificationId: row.qualificationId,
     qualificationStatus: row.qualificationStatus,
+    latestReconciliationSequence: row.latestReconciliationSequence,
+    lifecycleVersion: row.lifecycleVersion,
     accountSize: row.accountSize,
     userId: row.userId,
     traderName: row.traderName,
     traderEmail: row.traderEmail,
     status: row.status,
+    version: row.version,
     requestedAt: row.requestedAt.toISOString(),
     totalNetProfit: decimal("totalNetProfit"),
     profitTargetPct: decimal("profitTargetPct"),
@@ -84,6 +118,10 @@ export class DrizzleChallengeReviewQueryPersistence {
       WHERE a.status = ANY($1::text[])
         AND ($2 = '' OR u.email_normalized ILIKE $3 ESCAPE '\\'
           OR a.public_account_id ILIKE $3 ESCAPE '\\')
+        AND ($6::text IS NULL OR c.challenge_type = $6)
+        AND ($7::int IS NULL OR p.phase_number = $7)
+        AND ($8::uuid IS NULL OR u.id = $8)
+        AND ($9::uuid IS NULL OR c.id = $9)
       ORDER BY r.requested_at ASC, a.id ASC LIMIT $4 OFFSET $5`,
       [
         input.status ? [input.status] : ["PENDING_ADMIN_REVIEW", "HELD"],
@@ -91,6 +129,10 @@ export class DrizzleChallengeReviewQueryPersistence {
         `%${search.replace(/[\\%_]/g, "\\$&")}%`,
         input.limit + 1,
         input.offset,
+        input.plan ?? null,
+        input.phaseNumber ?? null,
+        input.traderId ?? null,
+        input.challengeId ?? null,
       ],
     );
     return {
@@ -122,7 +164,8 @@ export class DrizzleChallengeReviewQueryPersistence {
       ...summary(row),
       version: row.version,
       trader: { userId: row.userId, name: row.traderName, email: row.traderEmail },
-      eligibilitySnapshot: row.eligibilitySnapshot,
+      // The contract is scalar-only; nested evidence is projected to dotted keys, never reinterpreted.
+      eligibilitySnapshot: flattenAdminEvidence(row.eligibilitySnapshot),
       reviewHistory: row.reviewHistory,
     };
   }

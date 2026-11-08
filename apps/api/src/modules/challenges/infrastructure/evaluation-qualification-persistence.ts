@@ -458,6 +458,82 @@ async function qualify(
   return { type: "QUALIFIED", qualificationId: outcome.qualificationId };
 }
 
+/**
+ * The Phase 6 reconciliation proof, shared by the Worker finalization and the Admin REVIEW_REQUIRED
+ * resolution (design 5.2): one function, one set of rules. It reads durable evidence only and never
+ * writes; the caller appends the outcome under its own locks.
+ */
+async function proveQualificationFinalization(
+  transaction: DatabaseTransaction,
+  row: LifecycleRow,
+  qualification: QualificationRow,
+  ev: EvidenceRow,
+  now: { readonly text: string; readonly date: Date },
+) {
+  const floors = currentDayFloors(ev, utcDayOf(now.date));
+  if (floors === null)
+    throw evidenceIncomplete("Current-day risk floors are unavailable; finalization is deferred");
+  const proofs = (
+    await transaction.query<ProofRow>(
+      `SELECT i.id, i.completion_proof
+         FROM account_liquidation_intents i
+         JOIN evaluation_qualifications q ON q.id = $1
+        WHERE i.trading_account_id = q.trading_account_id AND i.state = 'RECONCILED'
+          AND (i.id = $2 OR i.reconciled_at >= q.qualified_at)
+        ORDER BY i.required_at, i.id`,
+      [qualification.id, qualification.intent_id],
+    )
+  ).rows;
+  const executions = (
+    await transaction.query<ExecutionRow>(
+      `SELECT id, net_realized_pnl::text, close_reason FROM trade_executions
+        WHERE trading_account_id = $1 AND (executed_at, id) > ($2::timestamptz, $3::uuid)
+        ORDER BY executed_at, id`,
+      [
+        row.trading_account_id,
+        qualification.execution_watermark_at,
+        qualification.execution_watermark_id,
+      ],
+    )
+  ).rows;
+  const decision = evaluateQualificationFinalization({
+    intentState: qualification.intent_state,
+    openPositionCount: ev.open_position_count,
+    workingOrderCount: ev.pending_order_count,
+    preLiquidationBalance: qualification.realized_balance,
+    postLiquidationBalance: ev.settled_balance,
+    postEquity: ev.settled_balance,
+    floors,
+    recordedBreach: BigInt(ev.terminal_breach_count) > 0n,
+    proofs: proofs.map((proof) => {
+      const attempts = proof.completion_proof?.attempts;
+      const valid =
+        proof.completion_proof?.kind === "ACCOUNT_LIQUIDATION_RECONCILIATION_PROOF" &&
+        Array.isArray(attempts);
+      return {
+        intentId: proof.id,
+        proofValid: valid,
+        attempts: valid
+          ? (attempts as readonly { outcome?: unknown; tradeExecutionId?: unknown }[]).map(
+              (attempt) => ({
+                outcome: String(attempt.outcome),
+                tradeExecutionId:
+                  typeof attempt.tradeExecutionId === "string" ? attempt.tradeExecutionId : null,
+              }),
+            )
+          : [],
+      };
+    }),
+    executionsSinceQualification: executions.map((execution) => ({
+      id: execution.id,
+      netRealizedPnl: execution.net_realized_pnl,
+      closeReason: execution.close_reason,
+    })),
+    accountSnapshotsAgree: ev.snapshots_agree,
+  });
+  return decision;
+}
+
 async function finalize(
   transaction: DatabaseTransaction,
   input: RequestCompletionReviewPersistenceInput,
@@ -476,67 +552,7 @@ async function finalize(
 
   const ev = await loadEvidence(transaction, input.attemptId);
   if (qualification.status === "QUALIFIED_PENDING_LIQUIDATION") {
-    const floors = currentDayFloors(ev, utcDayOf(now.date));
-    if (floors === null)
-      throw evidenceIncomplete("Current-day risk floors are unavailable; finalization is deferred");
-    const proofs = (
-      await transaction.query<ProofRow>(
-        `SELECT i.id, i.completion_proof
-           FROM account_liquidation_intents i
-           JOIN evaluation_qualifications q ON q.id = $1
-          WHERE i.trading_account_id = q.trading_account_id AND i.state = 'RECONCILED'
-            AND (i.id = $2 OR i.reconciled_at >= q.qualified_at)
-          ORDER BY i.required_at, i.id`,
-        [qualification.id, qualification.intent_id],
-      )
-    ).rows;
-    const executions = (
-      await transaction.query<ExecutionRow>(
-        `SELECT id, net_realized_pnl::text, close_reason FROM trade_executions
-          WHERE trading_account_id = $1 AND (executed_at, id) > ($2::timestamptz, $3::uuid)
-          ORDER BY executed_at, id`,
-        [
-          row.trading_account_id,
-          qualification.execution_watermark_at,
-          qualification.execution_watermark_id,
-        ],
-      )
-    ).rows;
-    const decision = evaluateQualificationFinalization({
-      intentState: qualification.intent_state,
-      openPositionCount: ev.open_position_count,
-      workingOrderCount: ev.pending_order_count,
-      preLiquidationBalance: qualification.realized_balance,
-      postLiquidationBalance: ev.settled_balance,
-      postEquity: ev.settled_balance,
-      floors,
-      recordedBreach: BigInt(ev.terminal_breach_count) > 0n,
-      proofs: proofs.map((proof) => {
-        const attempts = proof.completion_proof?.attempts;
-        const valid =
-          proof.completion_proof?.kind === "ACCOUNT_LIQUIDATION_RECONCILIATION_PROOF" &&
-          Array.isArray(attempts);
-        return {
-          intentId: proof.id,
-          proofValid: valid,
-          attempts: valid
-            ? (attempts as readonly { outcome?: unknown; tradeExecutionId?: unknown }[]).map(
-                (attempt) => ({
-                  outcome: String(attempt.outcome),
-                  tradeExecutionId:
-                    typeof attempt.tradeExecutionId === "string" ? attempt.tradeExecutionId : null,
-                }),
-              )
-            : [],
-        };
-      }),
-      executionsSinceQualification: executions.map((execution) => ({
-        id: execution.id,
-        netRealizedPnl: execution.net_realized_pnl,
-        closeReason: execution.close_reason,
-      })),
-      accountSnapshotsAgree: ev.snapshots_agree,
-    });
+    const decision = await proveQualificationFinalization(transaction, row, qualification, ev, now);
     if (decision.type === "LIQUIDATION_PENDING") return { type: "LIQUIDATION_PENDING" };
     if (decision.type === "RISK_BLOCKED") {
       await appendQualificationReconciliation(transaction, lifecycle, {
@@ -638,4 +654,183 @@ async function finalize(
     input.evaluatedAt,
   );
   return { type: "REQUESTED", lifecycle: lifecycleAfter, eligibilitySnapshot: snapshot };
+}
+
+// ---------------------------------------------------------------------------------------------
+// Phase 8 (design 5.2): Admin resolution of a REVIEW_REQUIRED qualification
+// ---------------------------------------------------------------------------------------------
+
+export interface ResolveQualificationInput {
+  readonly attemptId: string;
+  readonly qualificationId: string;
+  readonly expectedLifecycleVersion: string;
+  readonly expectedReconciliationSequence: number;
+}
+
+export interface QualificationResolution {
+  readonly qualificationId: string;
+  readonly attemptId: string;
+  /** False when the proof still cannot be reconstructed; the row is unchanged. */
+  readonly appended: boolean;
+  readonly status:
+    "QUALIFIED_PENDING_LIQUIDATION" | "RECONCILED" | "REVIEW_REQUIRED" | "RISK_BLOCKED";
+  readonly sequence: number;
+  readonly reasonCode: string | null;
+  readonly preLiquidationBalance: string | null;
+  readonly postLiquidationBalance: string | null;
+  readonly lifecycleVersion: string;
+  readonly recordedAt: string;
+  readonly investigationPath: string | null;
+}
+
+interface ResolveRow extends QualificationRow {
+  readonly sequence: number;
+}
+
+/**
+ * Re-runs the Phase 6 proof (`proveQualificationFinalization`, the same function the Worker uses)
+ * for a REVIEW_REQUIRED qualification and appends exactly one new reconciliation row when the proof
+ * now holds or an active breach is found. It never updates a prior row, never edits money, targets
+ * or liquidation facts, never approves, advances or grants Funded, and has no manual bypass: when
+ * the proof cannot be reconstructed it returns `appended: false` with an investigation link.
+ * Caller owns the transaction, idempotency and audit; the lock order is the Worker's (lifecycle
+ * authority, then challenge, phase and attempt).
+ */
+export async function resolveQualificationReview(
+  transaction: DatabaseTransaction,
+  input: ResolveQualificationInput,
+): Promise<QualificationResolution> {
+  const discovered = await transaction.query<
+    { trading_account_id: string } & Record<string, unknown>
+  >(
+    `SELECT a.trading_account_id FROM challenge_phase_attempts a
+       JOIN account_lifecycle_accounts m ON m.trading_account_id = a.trading_account_id
+      WHERE a.id = $1`,
+    [input.attemptId],
+  );
+  const accountId = discovered.rows[0]?.trading_account_id;
+  if (accountId === undefined)
+    throw challengeError("CHALLENGE_QUALIFICATION_NOT_FOUND", "Qualification was not found");
+  const authority = await lockLifecycleAuthority(
+    transaction,
+    { by: "account", tradingAccountId: accountId },
+    { subscription: true },
+  );
+  if (authority === null)
+    throw challengeError("STATE_CONFLICT", "Account lifecycle authority is unavailable");
+  const lifecycle = authority.lifecycle;
+  if (lifecycle.version.toString() !== input.expectedLifecycleVersion)
+    throw challengeError("STATE_CONFLICT", "Lifecycle version changed; refresh and review again");
+  const row = await loadLifecycle(transaction, input.attemptId, true);
+  const qualification = (
+    await transaction.query<ResolveRow>(
+      `SELECT q.id, q.provenance_sha256, q.realized_balance::text,
+              to_char(q.execution_watermark_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS execution_watermark_at,
+              q.execution_watermark_execution_id AS execution_watermark_id,
+              r.status, r.reason_code, r.sequence, r.liquidation_intent_id AS intent_id,
+              i.state AS intent_state
+         FROM evaluation_qualifications q
+         JOIN LATERAL (SELECT status, reason_code, sequence, liquidation_intent_id
+                         FROM evaluation_qualification_reconciliations
+                        WHERE qualification_id = q.id ORDER BY sequence DESC LIMIT 1) r ON true
+         JOIN account_liquidation_intents i ON i.id = r.liquidation_intent_id
+        WHERE q.challenge_phase_attempt_id = $1 AND q.id = $2`,
+      [input.attemptId, input.qualificationId],
+    )
+  ).rows[0];
+  if (qualification === undefined)
+    throw challengeError("CHALLENGE_QUALIFICATION_NOT_FOUND", "Qualification was not found");
+  if (qualification.sequence !== input.expectedReconciliationSequence)
+    throw challengeError(
+      "STATE_CONFLICT",
+      "Reconciliation sequence changed; refresh and review again",
+    );
+  if (qualification.status !== "REVIEW_REQUIRED")
+    throw challengeError(
+      "CHALLENGE_QUALIFICATION_NOT_REVIEW_REQUIRED",
+      `Only a REVIEW_REQUIRED qualification can be resolved; received ${qualification.status}`,
+    );
+
+  const owner = (
+    await transaction.query<{ user_id: string } & Record<string, unknown>>(
+      "SELECT user_id FROM challenges WHERE id = $1",
+      [row.challenge_id],
+    )
+  ).rows[0];
+  const investigationPath = `/traders/${owner?.user_id ?? ""}/evaluations/${row.challenge_id}/phases/${row.phase_number}/attempts/${row.attempt_id}`;
+  const snapshot = async (
+    appended: boolean,
+    reasonOverride?: string | null,
+  ): Promise<QualificationResolution> => {
+    const latest = (
+      await transaction.query<
+        {
+          status: QualificationResolution["status"];
+          sequence: number;
+          reason_code: string | null;
+          pre: string | null;
+          post: string | null;
+          recorded_at: Date;
+          version: string;
+        } & Record<string, unknown>
+      >(
+        `SELECT r.status, r.sequence, r.reason_code, r.pre_liquidation_balance::text AS pre,
+                r.post_liquidation_balance::text AS post, r.recorded_at, l.version::text AS version
+           FROM evaluation_qualification_reconciliations r
+           JOIN evaluation_qualifications q ON q.id = r.qualification_id
+           JOIN account_lifecycles l ON l.id = q.lifecycle_id
+          WHERE r.qualification_id = $1 ORDER BY r.sequence DESC LIMIT 1`,
+        [input.qualificationId],
+      )
+    ).rows[0]!;
+    return {
+      qualificationId: input.qualificationId,
+      attemptId: input.attemptId,
+      appended,
+      status: latest.status,
+      sequence: latest.sequence,
+      reasonCode: reasonOverride === undefined ? latest.reason_code : reasonOverride,
+      preLiquidationBalance: latest.pre,
+      postLiquidationBalance: latest.post,
+      lifecycleVersion: latest.version,
+      recordedAt: latest.recorded_at.toISOString(),
+      investigationPath: appended && latest.status === "RECONCILED" ? null : investigationPath,
+    };
+  };
+
+  // Liquidation still running: nothing to prove yet, nothing appended.
+  if (qualification.intent_state !== "RECONCILED") return snapshot(false);
+  const now = await readDatabaseRiskNow(transaction);
+  const deadline = await enforceLifecycleDeadlines(transaction, lifecycle, {
+    coverage: authority.coverage,
+  });
+  if (deadline.kind === "TERMINAL_COMMITTED" || deadline.kind === "ALREADY_TERMINAL") {
+    await appendQualificationReconciliation(transaction, lifecycle, {
+      qualificationId: qualification.id,
+      status: "RISK_BLOCKED",
+      reasonCode: "LIFECYCLE_TERMINAL",
+    });
+    return snapshot(true);
+  }
+  await assertAccountRiskSettled(transaction, row.trading_account_id);
+  const ev = await loadEvidence(transaction, input.attemptId);
+  const decision = await proveQualificationFinalization(transaction, row, qualification, ev, now);
+  if (decision.type === "LIQUIDATION_PENDING") return snapshot(false);
+  if (decision.type === "REVIEW_REQUIRED") return snapshot(false, decision.reason);
+  if (decision.type === "RISK_BLOCKED") {
+    await appendQualificationReconciliation(transaction, lifecycle, {
+      qualificationId: qualification.id,
+      status: "RISK_BLOCKED",
+      reasonCode: decision.reasons[0] ?? "RISK_BLOCKED",
+    });
+    return snapshot(true);
+  }
+  await appendQualificationReconciliation(transaction, lifecycle, {
+    qualificationId: qualification.id,
+    status: "RECONCILED",
+    preLiquidationBalance: qualification.realized_balance,
+    postLiquidationBalance: ev.settled_balance,
+    attributionEvidence: decision.attribution as unknown as Record<string, unknown>,
+  });
+  return snapshot(true);
 }

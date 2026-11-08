@@ -172,3 +172,215 @@ describe("COUPON001 Admin campaign UI", () => {
     expect(screen.getByLabelText("Campaign name")).toBeVisible();
   });
 });
+
+const rolling: Coupon = {
+  ...c,
+  id: "10000000-0000-4000-8000-000000000009",
+  code_display: "ROLL10",
+  campaign_name: "Rolling launch",
+  discount_value: "10.00000000",
+  weekly_period_start: null,
+  starts_at: "2026-11-11T09:30:00Z",
+  expires_at: "2026-11-18T09:30:00Z",
+  state: "ACTIVE",
+};
+function rollingHandler(url: URL) {
+  if (url.pathname.endsWith("/coupons"))
+    return ok({ items: [rolling], page: 0, total: 1, nextPage: null });
+  if (url.pathname.endsWith("/catalog")) return ok(catalog);
+  if (url.pathname.endsWith("/estimate")) return ok(prices);
+  if (url.pathname.endsWith("/redemptions") || url.pathname.endsWith("/audit")) return ok([]);
+  return ok({
+    campaign: rolling,
+    state: "ACTIVE",
+    stats: {
+      pending: "0",
+      released: "0",
+      redeemed: "0",
+      discounted: "0.00000000",
+      cash: "0.00000000",
+      free_grants: "0",
+    },
+  });
+}
+describe("COUPON002 rolling campaign rows drop calendar fields", () => {
+  it("shows no weekly period or Monday wording on the detail of a rolling row", async () => {
+    installFetch(rollingHandler);
+    render(<CouponsRoute />);
+    fireEvent.click(await screen.findByRole("button", { name: "Rolling launch" }));
+    expect(
+      await screen.findByText(
+        /Applies to one subscription invoice\. One redemption per customer\./,
+      ),
+    ).toBeVisible();
+    expect(screen.queryByText(/Weekly period starts/)).toBeNull();
+    expect(screen.getByText(/Campaign window:/)).toBeVisible();
+  });
+  it("edits a rolling row without a Monday period field or a calendar field in the request", async () => {
+    const { calls } = installFetch((url, init) =>
+      init.method === "PATCH" ? ok(rolling) : rollingHandler(url),
+    );
+    render(<CouponsRoute />);
+    await screen.findByRole("button", { name: "Rolling launch" });
+    fireEvent.click(screen.getByRole("button", { name: "Edit" }));
+    expect(screen.queryByLabelText("Weekly period starts (Monday UTC)")).toBeNull();
+    expect(screen.getByText("Redemption window")).toBeVisible();
+    expect(screen.queryByText(/Saturday/)).toBeNull();
+    expect(screen.queryByLabelText(/Funded unlock/)).toBeNull();
+    fireEvent.change(screen.getByLabelText("Required audit reason"), {
+      target: { value: "Founder approved window" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Save campaign" }));
+    await waitFor(() => expect(calls.some((call) => call.init.method === "PATCH")).toBe(true));
+    const patch = calls.find((call) => call.init.method === "PATCH")!;
+    const body = JSON.parse(typeof patch.init.body === "string" ? patch.init.body : "") as Record<
+      string,
+      unknown
+    >;
+    expect(body).not.toHaveProperty("weeklyPeriodStart");
+    expect(body["startsAt"]).toBe("2026-11-11T09:30:00Z");
+    // A rolling row is saved through the rolling route, not the legacy `PATCH /coupons/:id`.
+    expect(patch.url.pathname).toBe(`/api/v1/admin/coupons/rolling/${rolling.id}`);
+  });
+});
+
+describe("COUPON003 rolling campaigns use the rolling write routes", () => {
+  interface Sent {
+    terms: { purposes: string[] };
+    startsAt: string;
+    expiresAt: string;
+    [key: string]: unknown;
+  }
+  const body = (call: { init: RequestInit }) =>
+    JSON.parse(typeof call.init.body === "string" ? call.init.body : "") as Sent;
+
+  it("creates a rolling campaign through POST /coupons/rolling with a window and no Monday period", async () => {
+    const { calls } = installFetch((url, init) =>
+      init.method === "POST" && url.pathname.endsWith("/coupons/rolling")
+        ? ok(rolling)
+        : rollingHandler(url),
+    );
+    render(<CouponsRoute />);
+    await screen.findByRole("button", { name: "Rolling launch" });
+    fireEvent.click(screen.getByRole("button", { name: "Create rolling coupon" }));
+    expect(screen.queryByLabelText("Weekly period starts (Monday UTC)")).toBeNull();
+    expect(screen.getByText("Redemption window")).toBeVisible();
+    expect(screen.queryByLabelText(/Funded unlock/)).toBeNull();
+    fireEvent.change(screen.getByLabelText("Campaign name"), {
+      target: { value: "Rolling spring" },
+    });
+    fireEvent.change(screen.getByLabelText("Coupon code"), { target: { value: "ROLLSPRING" } });
+    fireEvent.change(screen.getByLabelText("Required audit reason"), {
+      target: { value: "Founder approved rolling campaign" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Save campaign" }));
+    await waitFor(() =>
+      expect(
+        calls.some(
+          (call) => call.init.method === "POST" && call.url.pathname.endsWith("/coupons/rolling"),
+        ),
+      ).toBe(true),
+    );
+    const post = calls.find(
+      (call) => call.init.method === "POST" && call.url.pathname.endsWith("/coupons/rolling"),
+    )!;
+    expect(post.url.pathname).toBe("/api/v1/admin/coupons/rolling");
+    const sent = body(post);
+    expect(sent).toMatchObject({ code: "ROLLSPRING", draft: true, active: false });
+    expect(sent).not.toHaveProperty("weeklyPeriodStart");
+    expect(sent.terms.purposes).toEqual(["SUBSCRIPTION_PURCHASE", "SUBSCRIPTION_RENEWAL"]);
+    expect(new Date(sent.startsAt).getTime()).toBeLessThan(new Date(sent.expiresAt).getTime());
+    expect(
+      calls.some((call) => call.init.method === "POST" && /\/coupons$/.test(call.url.pathname)),
+    ).toBe(false);
+  });
+
+  it("says rolling campaigns are available after rolling billing goes live when the route answers 404", async () => {
+    installFetch((url, init) =>
+      init.method === "POST" && url.pathname.endsWith("/coupons/rolling")
+        ? fail(404, "NOT_FOUND", "Cannot POST /api/v1/admin/coupons/rolling")
+        : rollingHandler(url),
+    );
+    render(<CouponsRoute />);
+    await screen.findByRole("button", { name: "Rolling launch" });
+    fireEvent.click(screen.getByRole("button", { name: "Create rolling coupon" }));
+    fireEvent.change(screen.getByLabelText("Campaign name"), {
+      target: { value: "Rolling spring" },
+    });
+    fireEvent.change(screen.getByLabelText("Coupon code"), { target: { value: "ROLLSPRING" } });
+    fireEvent.change(screen.getByLabelText("Required audit reason"), {
+      target: { value: "Founder approved rolling campaign" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Save campaign" }));
+    expect(
+      await screen.findByText(/available after rolling billing goes live\. Nothing was saved/),
+    ).toBeVisible();
+    // The form stays open so nothing typed is lost.
+    expect(screen.getByLabelText("Campaign name")).toHaveValue("Rolling spring");
+  });
+
+  it("keeps a coupon domain 404 as an ordinary failure, not the not-live notice", async () => {
+    installFetch((url, init) =>
+      init.method === "PATCH"
+        ? fail(404, "COUPON_NOT_FOUND", "Coupon was not found")
+        : rollingHandler(url),
+    );
+    render(<CouponsRoute />);
+    await screen.findByRole("button", { name: "Rolling launch" });
+    fireEvent.click(screen.getByRole("button", { name: "Edit" }));
+    fireEvent.change(screen.getByLabelText("Required audit reason"), {
+      target: { value: "Founder approved window" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Save campaign" }));
+    expect(await screen.findByText("Coupon was not found")).toBeVisible();
+    expect(screen.queryByText(/rolling billing goes live/)).toBeNull();
+  });
+
+  it("deactivates a rolling row with a full rolling write, never the legacy action route", async () => {
+    vi.spyOn(window, "prompt").mockReturnValue("Pausing for review");
+    const { calls } = installFetch((url, init) =>
+      init.method === "PATCH" ? ok({ ...rolling, active: false }) : rollingHandler(url),
+    );
+    render(<CouponsRoute />);
+    await screen.findByRole("button", { name: "Rolling launch" });
+    fireEvent.click(screen.getByRole("button", { name: "Deactivate" }));
+    await waitFor(() => expect(calls.some((call) => call.init.method === "PATCH")).toBe(true));
+    const patch = calls.find((call) => call.init.method === "PATCH")!;
+    expect(patch.url.pathname).toBe(`/api/v1/admin/coupons/rolling/${rolling.id}`);
+    expect(body(patch)).toMatchObject({
+      code: "ROLL10",
+      active: false,
+      draft: false,
+      reason: "Pausing for review",
+      version: "0",
+    });
+    expect(body(patch)).not.toHaveProperty("weeklyPeriodStart");
+    expect(calls.some((call) => call.url.pathname.endsWith("/deactivate"))).toBe(false);
+  });
+
+  it("keeps legacy rows on the legacy action route", async () => {
+    vi.spyOn(window, "prompt").mockReturnValue("Pausing for review");
+    const legacy: Coupon = {
+      ...c,
+      campaign_name: "Legacy ten",
+      discount_value: "10.00000000",
+      state: "ACTIVE",
+    };
+    const { calls } = installFetch((url, init) => {
+      if (init.method === "POST" && url.pathname.endsWith("/deactivate"))
+        return ok({ ...legacy, active: false });
+      if (url.pathname.endsWith("/coupons"))
+        return ok({ items: [legacy], page: 0, total: 1, nextPage: null });
+      return handler(url);
+    });
+    render(<CouponsRoute />);
+    await screen.findByRole("button", { name: "Legacy ten" });
+    fireEvent.click(screen.getByRole("button", { name: "Deactivate" }));
+    await waitFor(() =>
+      expect(calls.some((call) => call.url.pathname.endsWith("/deactivate"))).toBe(true),
+    );
+    const post = calls.find((call) => call.url.pathname.endsWith("/deactivate"))!;
+    expect(post.url.pathname).toBe(`/api/v1/admin/coupons/${legacy.id}/deactivate`);
+    expect(calls.some((call) => call.url.pathname.includes("/rolling"))).toBe(false);
+  });
+});

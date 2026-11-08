@@ -160,7 +160,7 @@ describe("rolling billing HTTP surface", () => {
   }
 
   async function admin(
-    method: "POST" | "GET",
+    method: "POST" | "GET" | "PATCH",
     path: string,
     options: { who: Seeded; body?: unknown; key?: string; proof?: string; csrfHeader?: boolean },
   ) {
@@ -930,6 +930,66 @@ describe("rolling billing HTTP surface", () => {
       });
       expect(duplicate.status).toBe(409);
       expect(duplicate.body.error.code).toBe("COUPON_CODE_EXISTS");
+    });
+
+    it("saves an existing rolling campaign through PATCH rolling/:id: version-fenced, audited, code and kind immutable", async () => {
+      const created = await admin("POST", "coupons/rolling", {
+        who: manager,
+        body: campaign("ROLLEDIT", { active: false, draft: true }),
+      });
+      expect(created.status).toBe(201);
+      const id = created.body.data.id as string;
+      const saved = await admin("PATCH", `coupons/rolling/${id}`, {
+        who: manager,
+        body: campaign("ROLLEDIT", {
+          active: true,
+          draft: false,
+          campaignName: "Rolling launch v2",
+          version: created.body.data.version,
+        }),
+      });
+      expect(saved.status).toBe(200);
+      expect(saved.body.data).toMatchObject({
+        id,
+        campaign_name: "Rolling launch v2",
+        active: true,
+        weekly_period_start: null,
+      });
+      const rows = await auditRows(saved.requestId);
+      expect(rows).toHaveLength(1);
+      expect(rows[0]!.action).toBe("COUPON_ROLLING_UPDATE");
+      const stale = await admin("PATCH", `coupons/rolling/${id}`, {
+        who: manager,
+        body: campaign("ROLLEDIT", { version: created.body.data.version }),
+      });
+      expect(stale.status).toBe(409);
+      expect(stale.body.error.code).toBe("COUPON_VERSION_CONFLICT");
+      const renamed = await admin("PATCH", `coupons/rolling/${id}`, {
+        who: manager,
+        body: campaign("ROLLOTHER", { version: saved.body.data.version }),
+      });
+      expect(renamed.body.error.code).toBe("COUPON_CODE_IMMUTABLE");
+      const noVersion = await admin("PATCH", `coupons/rolling/${id}`, {
+        who: manager,
+        body: campaign("ROLLEDIT"),
+      });
+      expect(noVersion.status).toBe(409);
+      expect(
+        (
+          await admin("PATCH", `coupons/rolling/${id}`, {
+            who: nobody,
+            body: campaign("ROLLEDIT", { version: saved.body.data.version }),
+          })
+        ).body.error.code,
+      ).toBe("ADMIN_PERMISSION_DENIED");
+      expect(
+        (
+          await admin("PATCH", `coupons/rolling/${randomUUID()}`, {
+            who: manager,
+            body: campaign("ROLLEDIT", { version: "1" }),
+          })
+        ).status,
+      ).toBe(404);
     });
 
     it("requires PRODUCTS_MANAGE, and a Super Admin with a COUPON_FREE_GRANT proof for a free campaign", async () => {

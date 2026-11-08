@@ -36,6 +36,8 @@ import {
   couponHistory,
   couponDraft,
   emptyCoupon,
+  emptyRollingCoupon,
+  isRollingCoupon,
   saveCoupon,
   couponAction,
   type Coupon,
@@ -129,6 +131,8 @@ function CouponForm({
     [busy, setBusy] = useState(false),
     [error, setError] = useState<string | null>(null);
   const guard = useRef(false);
+  /** A rolling campaign has no Monday period: calendar fields and wording are not shown for it. */
+  const rolling = form.weeklyPeriodStart === null;
   const set = <K extends keyof CouponDraft>(k: K, v: CouponDraft[K]) => {
     setEstimates([]);
     setForm((f) => ({ ...f, [k]: v }));
@@ -213,7 +217,9 @@ function CouponForm({
           <h2>{id ? "Edit campaign" : "Create campaign"}</h2>
         </CardTitle>
         <CardDescription>
-          Applies to one weekly payment only. One redemption per customer.
+          {rolling
+            ? "Applies to one subscription invoice. One redemption per customer."
+            : "Applies to one weekly payment only. One redemption per customer."}
         </CardDescription>
       </CardHeader>
       <CardContent>
@@ -304,8 +310,8 @@ function CouponForm({
                 {/^100(?:\.0+)?$/.test(form.discountValue) &&
                   form.discountType === "PERCENTAGE" && (
                     <Notice title="Free evaluation">
-                      Eligible initial purchases require no cryptocurrency payment. Trading starts
-                      next Monday 00:00 UTC.
+                      Eligible initial purchases require no cryptocurrency payment.
+                      {rolling ? "" : " Trading starts next Monday 00:00 UTC."}
                     </Notice>
                   )}
                 <p className="text-sm text-muted-foreground">
@@ -369,17 +375,19 @@ function CouponForm({
                         ["SUBSCRIPTION_PURCHASE", "Initial evaluation"],
                         ["SUBSCRIPTION_RENEWAL", "Evaluation or funded renewal"],
                         ["FUNDED_UNLOCK", "Funded unlock (3× base retained)"],
-                      ].map(([purpose, label]) => (
-                        <Check
-                          key={purpose}
-                          id={`purpose-${purpose}`}
-                          label={label!}
-                          checked={form.terms.purposes.includes(purpose!)}
-                          onChange={(v) =>
-                            terms("purposes", choices(form.terms.purposes, purpose!, v))
-                          }
-                        />
-                      ))}
+                      ]
+                        .filter(([purpose]) => !rolling || purpose !== "FUNDED_UNLOCK")
+                        .map(([purpose, label]) => (
+                          <Check
+                            key={purpose}
+                            id={`purpose-${purpose}`}
+                            label={label!}
+                            checked={form.terms.purposes.includes(purpose!)}
+                            onChange={(v) =>
+                              terms("purposes", choices(form.terms.purposes, purpose!, v))
+                            }
+                          />
+                        ))}
                     </FieldGroup>
                   </FieldSet>
                   <FieldGroup className="md:grid md:grid-cols-2">
@@ -394,30 +402,34 @@ function CouponForm({
                 </FieldGroup>
               </FieldSet>
               <FieldSet>
-                <FieldLegend>Weekly period and redemption window</FieldLegend>
+                <FieldLegend>
+                  {rolling ? "Redemption window" : "Weekly period and redemption window"}
+                </FieldLegend>
                 <FieldGroup className="md:grid md:grid-cols-2">
-                  <Field>
-                    <FieldLabel htmlFor="weekly-period">
-                      Weekly period starts (Monday UTC)
-                    </FieldLabel>
-                    <Input
-                      id="weekly-period"
-                      type="date"
-                      required
-                      disabled={!!id}
-                      value={form.weeklyPeriodStart.slice(0, 10)}
-                      onChange={(e) => {
-                        if (!e.target.value) return;
-                        const period = new Date(`${e.target.value}T00:00:00Z`);
-                        setForm((f) => ({
-                          ...f,
-                          weeklyPeriodStart: period.toISOString(),
-                          startsAt: new Date(period.getTime() - 2 * 86400000).toISOString(),
-                          expiresAt: period.toISOString(),
-                        }));
-                      }}
-                    />
-                  </Field>
+                  {form.weeklyPeriodStart !== null && (
+                    <Field>
+                      <FieldLabel htmlFor="weekly-period">
+                        Weekly period starts (Monday UTC)
+                      </FieldLabel>
+                      <Input
+                        id="weekly-period"
+                        type="date"
+                        required
+                        disabled={!!id}
+                        value={form.weeklyPeriodStart.slice(0, 10)}
+                        onChange={(e) => {
+                          if (!e.target.value) return;
+                          const period = new Date(`${e.target.value}T00:00:00Z`);
+                          setForm((f) => ({
+                            ...f,
+                            weeklyPeriodStart: period.toISOString(),
+                            startsAt: new Date(period.getTime() - 2 * 86400000).toISOString(),
+                            expiresAt: period.toISOString(),
+                          }));
+                        }}
+                      />
+                    </Field>
+                  )}
                   <TextField
                     id="starts"
                     label="Campaign starts UTC"
@@ -438,10 +450,9 @@ function CouponForm({
                   />
                 </FieldGroup>
                 <p className="text-sm text-muted-foreground">
-                  Choose a Monday UTC period. Start and end must fall within its preceding Saturday
-                  00:00–Monday 00:00 UTC payment window. The end is exclusive. Create a new coupon
-                  for a different week. Already-issued invoices keep their price and provider
-                  validity.
+                  {rolling
+                    ? "The campaign redeems on any weekday between its start and its exclusive end. Already-issued invoices keep their price and provider validity."
+                    : "Choose a Monday UTC period. Start and end must fall within its preceding Saturday 00:00–Monday 00:00 UTC payment window. The end is exclusive. Create a new coupon for a different week. Already-issued invoices keep their price and provider validity."}
                 </p>
               </FieldSet>
               <details>
@@ -614,9 +625,15 @@ function CampaignDetails({
                     : usd(r.data.detail.campaign.discount_value)}
                 </p>
                 <p>
-                  Purposes: {r.data.detail.campaign.terms.purposes.join(", ")} · Applies to one
-                  weekly payment only. One redemption per customer. Weekly period starts:{" "}
-                  <CouponUtcDate value={r.data.detail.campaign.weekly_period_start} />.
+                  Purposes: {r.data.detail.campaign.terms.purposes.join(", ")} ·{" "}
+                  {isRollingCoupon(r.data.detail.campaign) ? (
+                    "Applies to one subscription invoice. One redemption per customer."
+                  ) : (
+                    <>
+                      Applies to one weekly payment only. One redemption per customer. Weekly period
+                      starts: <CouponUtcDate value={r.data.detail.campaign.weekly_period_start} />.
+                    </>
+                  )}
                 </p>
                 <p>
                   Campaign window: <CouponUtcDate value={r.data.detail.campaign.starts_at} />{" "}
@@ -769,15 +786,27 @@ export function CouponsRoute() {
             Manage weekly promotions, free evaluations, and immutable campaign evidence.
           </p>
         </div>
-        <Button
-          onClick={() => {
-            setEditing(emptyCoupon());
-            setEditId(undefined);
-            setSelected(null);
-          }}
-        >
-          Create coupon
-        </Button>
+        <div className="flex flex-wrap gap-2">
+          <Button
+            onClick={() => {
+              setEditing(emptyRollingCoupon());
+              setEditId(undefined);
+              setSelected(null);
+            }}
+          >
+            Create rolling coupon
+          </Button>
+          <Button
+            variant="outline"
+            onClick={() => {
+              setEditing(emptyCoupon());
+              setEditId(undefined);
+              setSelected(null);
+            }}
+          >
+            Create coupon
+          </Button>
+        </div>
       </div>
       {error && (
         <Notice title="Action failed" variant="destructive">

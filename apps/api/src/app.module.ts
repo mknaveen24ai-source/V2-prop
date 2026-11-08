@@ -24,6 +24,8 @@ import { HealthModule } from "./modules/health/health.module.js";
 import { PoliciesModule } from "./modules/policies/policies.module.js";
 import { FraudModule } from "./modules/fraud/fraud.module.js";
 import { PrivacyModule } from "./modules/privacy/privacy.module.js";
+import { AdminAffiliateConfigModule } from "./modules/affiliates/admin-affiliate-config.module.js";
+import { AdminSubscriptionPriceModule } from "./modules/billing/admin-subscription-price.module.js";
 
 @Module({
   imports: [
@@ -49,6 +51,8 @@ import { PrivacyModule } from "./modules/privacy/privacy.module.js";
     PoliciesModule,
     FraudModule,
     PrivacyModule,
+    AdminAffiliateConfigModule,
+    AdminSubscriptionPriceModule,
   ],
   providers: [{ provide: APP_FILTER, useClass: ApiErrorFilter }],
 })

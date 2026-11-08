@@ -24,6 +24,7 @@ import {
 import { SupportApiError } from "../lib/api-client";
 import { useResource } from "../hooks/use-resource";
 import { DateValue, Notice, PageTitle, ResourcePanel, StatusBadge } from "../components/ui";
+import { AccountLifecycleContext } from "../components/account-lifecycle-context";
 
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 type DialogAction = Exclude<LifecycleAction, "claim">;
@@ -418,6 +419,12 @@ export function TicketDetailRoute() {
                     </div>
                   )}
                 </section>
+                <AccountLifecycleContext
+                  key={id}
+                  ticketId={id}
+                  initial={ticket.accountLifecycles ?? null}
+                  contextAvailable={ticket.customer !== null}
+                />
               </aside>
             </div>
             <ActionDialog

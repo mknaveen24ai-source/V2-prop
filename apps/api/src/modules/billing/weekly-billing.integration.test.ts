@@ -922,28 +922,31 @@ describe("weekly billing real PostgreSQL financial backend", () => {
       o = await paid(a.value),
       reads = new BillingReadService(db.client, billing);
     const dashboard = await reads.dashboard(user);
-    expect(dashboard.subscriptions).toHaveLength(1);
-    expect(dashboard.subscriptions[0]).toMatchObject({
+    expect(dashboard.rolling).toEqual({ subscriptions: [], obligations: [] });
+    expect(dashboard.historical.legacySubscriptions).toHaveLength(1);
+    expect(dashboard.historical.legacySubscriptions[0]).toMatchObject({
+      historical: true,
       subscriptionId: o.subscriptionId,
       weeklyFee: "9.00000000",
       fundedUnlockFee: "27.00000000",
-      billingEntitled: false,
-      independentRiskStatus: "ACTIVE",
     });
-    expect(dashboard.payments[0]).toMatchObject({
+    expect(dashboard.historical.legacyPayments[0]).toMatchObject({
+      historical: true,
       purpose: "SUBSCRIPTION_PURCHASE",
       amount: "9.00000000",
       payment_status: "CONFIRMED",
     });
     expect(await reads.dashboard(await newUser())).toMatchObject({
-      subscriptions: [],
-      payments: [],
+      rolling: { subscriptions: [], obligations: [] },
+      historical: { legacySubscriptions: [], legacyPayments: [] },
     });
+    // The rolling own read carries no flat-rate or unlock key (legacy history stays Admin-only).
     expect(await reads.affiliate(user)).toMatchObject({
-      attribution: { code: a.value },
-      firstPurchaseRate: "40.00000000",
-      subsequentRate: "10.00000000",
+      attribution: null,
+      tier: { achievedTier: 0, currentOrdinaryRate: "5.00000000" },
+      protectedRates: { firstPurchase: "40.00000000", reactivation: "10.00000000" },
     });
+    expect(await reads.affiliate(user)).not.toHaveProperty("subsequentRate");
     const owner = (
       await db.client.query<{ user_id: string }>(
         "SELECT user_id FROM affiliate_profiles WHERE id=$1",
@@ -952,7 +955,8 @@ describe("weekly billing real PostgreSQL financial backend", () => {
     ).rows[0]!.user_id;
     expect(await reads.affiliate(owner)).toMatchObject({
       codes: [{ code: a.value, status: "ACTIVE" }],
-      commissions: [{ rate: "40.00000000", basis: "9.00000000", amount: "3.60000000" }],
+      commissions: [],
+      balance: { recognized: "0.00000000", available: "0.00000000" },
     });
     const operations = await reads.admin();
     expect(operations.products).toHaveLength(5);

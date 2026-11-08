@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
+  accountLifecyclesPage,
   lifecycle,
   login,
   logout,
@@ -213,5 +214,131 @@ describe("support API contracts", () => {
     await logoutAll();
     expect(called().url).toBe("/api/v1/support-agent/auth/logout-all");
     expect(called().headers.get("x-csrf-token")).toBe("csrf-123");
+  });
+});
+
+const safeLifecycle = {
+  state: "OPEN",
+  coverage: "ACTIVE",
+  paidThrough: "2026-11-20T00:00:00Z",
+  unpaidTerminationAt: null,
+  inactivityDeadlineAt: "2026-11-25T00:00:00Z",
+  lastQualifyingActivityAt: "2026-11-10T00:00:00Z",
+  holdReasons: [],
+  liquidation: { required: false, state: null, reason: null },
+  terminal: null,
+  nextAssistance: "NONE",
+};
+const lifecyclePage = (over: Record<string, unknown> = {}) => ({
+  asOf: "2026-11-12T00:00:00Z",
+  items: [
+    {
+      publicAccountId: "ACC-1",
+      accountLabel: "Evaluation ACC-1",
+      result: { model: "ROLLING", lifecycle: safeLifecycle },
+    },
+    {
+      publicAccountId: "ACC-2",
+      accountLabel: "Funded ACC-2",
+      result: { model: "UNAVAILABLE", lifecycle: null },
+    },
+  ],
+  nextCursor: null,
+  ...over,
+});
+describe("support safe lifecycle context", () => {
+  it("parses accountLifecycles on the ticket and treats a missing key as unavailable", async () => {
+    const base = {
+      ...ticket,
+      customer: null,
+      messages: [],
+      assignments: [],
+      statusEvents: [],
+      escalations: [],
+    };
+    fetcher.mockResolvedValue(envelope({ ...base, accountLifecycles: lifecyclePage() }));
+    const detail = await ticketDetail(id);
+    expect(detail.accountLifecycles?.items[0]?.lifecycle?.state).toBe("OPEN");
+    expect(detail.accountLifecycles?.items[1]).toMatchObject({
+      model: "UNAVAILABLE",
+      lifecycle: null,
+    });
+    fetcher.mockResolvedValue(envelope(base));
+    expect((await ticketDetail(id)).accountLifecycles).toBeNull();
+    fetcher.mockResolvedValue(envelope({ ...base, accountLifecycles: null }));
+    expect((await ticketDetail(id)).accountLifecycles).toBeNull();
+  });
+  it("drops any key outside the safe set instead of carrying it", async () => {
+    fetcher.mockResolvedValue(
+      envelope(
+        lifecyclePage({
+          items: [
+            {
+              publicAccountId: "ACC-1",
+              accountLabel: "Evaluation ACC-1",
+              internalAccountId: "secret-id",
+              result: {
+                model: "ROLLING",
+                lifecycle: {
+                  ...safeLifecycle,
+                  permissions: { release: true },
+                  holdSourceId: "h-1",
+                },
+              },
+            },
+          ],
+        }),
+      ),
+    );
+    const page = await accountLifecyclesPage(id, null);
+    const text = JSON.stringify(page);
+    expect(text).not.toContain("secret-id");
+    expect(text).not.toContain("permissions");
+    expect(text).not.toContain("holdSourceId");
+  });
+  it("refuses an unknown assistance value and an unknown model", async () => {
+    fetcher.mockResolvedValue(
+      envelope(
+        lifecyclePage({
+          items: [
+            {
+              publicAccountId: "A",
+              accountLabel: "A",
+              result: {
+                model: "ROLLING",
+                lifecycle: { ...safeLifecycle, nextAssistance: "RELEASE_HOLD" },
+              },
+            },
+          ],
+        }),
+      ),
+    );
+    await expect(accountLifecyclesPage(id, null)).rejects.toMatchObject({
+      code: "INVALID_RESPONSE",
+    });
+    fetcher.mockResolvedValue(
+      envelope(
+        lifecyclePage({
+          items: [
+            {
+              publicAccountId: "A",
+              accountLabel: "A",
+              result: { model: "OTHER", lifecycle: null },
+            },
+          ],
+        }),
+      ),
+    );
+    await expect(accountLifecyclesPage(id, null)).rejects.toMatchObject({
+      code: "INVALID_RESPONSE",
+    });
+  });
+  it("reads the page route with a cursor and returns null for no context access", async () => {
+    fetcher.mockResolvedValue(envelope(null));
+    expect(await accountLifecyclesPage(id, "cur 1")).toBeNull();
+    expect(called()).toMatchObject({
+      url: `/api/v1/support-agent/tickets/${id}/account-lifecycles?limit=25&cursor=cur+1`,
+    });
+    expect(called().method).toBe("GET");
   });
 });

@@ -321,6 +321,33 @@ describe("NP-A1 create classification table", () => {
     expect(error.message).not.toContain("synthetic");
   });
 
+  it.each([
+    "http://nowpayments.io/payment/?iid=1",
+    "https://evil.example/payment/?iid=1",
+    "https://nowpayments.io.evil.example/payment/?iid=1",
+    "https://user:pass@nowpayments.io/payment/?iid=1",
+    "ftp://nowpayments.io/payment/?iid=1",
+  ])("NP-FIX M2: refuses invoice_url %s as an ambiguous bad response", async (invoiceUrl) => {
+    const { baseUrl } = await start((_request, response) =>
+      json(response, 201, invoiceBody({ invoice_url: invoiceUrl })),
+    );
+    const error = await failure(client(baseUrl).createInvoice(input()));
+    expect(error.code).toBe("PAYMENT_PROVIDER_BAD_RESPONSE");
+    expect(error.ambiguousCreate).toBe(true);
+  });
+
+  it("NP-FIX M2: accepts an https subdomain of the provider host", async () => {
+    const { baseUrl } = await start((_request, response) =>
+      json(
+        response,
+        201,
+        invoiceBody({ invoice_url: "https://sandbox.nowpayments.io/payment/?iid=1" }),
+      ),
+    );
+    const invoice = await client(baseUrl).createInvoice(input());
+    expect(invoice.checkoutLink).toBe("https://sandbox.nowpayments.io/payment/?iid=1");
+  });
+
   it("classifies a connection failure as ambiguous and retryable without retaining the cause", async () => {
     const { baseUrl } = await start((_request, response) => response.destroy());
     const error = await failure(client(baseUrl).createInvoice(input()));

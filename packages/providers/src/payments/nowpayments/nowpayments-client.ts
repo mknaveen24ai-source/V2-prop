@@ -26,6 +26,7 @@ import {
 
 export const NOWPAYMENTS_PRODUCTION_BASE_URL = "https://api.nowpayments.io";
 export const DEFAULT_MAX_RESPONSE_BYTES = 1_048_576;
+const NOWPAYMENTS_CHECKOUT_HOST = "nowpayments.io";
 const JWT_CACHE_MILLISECONDS = 240_000;
 const LIST_PAGE_LIMIT = 500;
 const LIST_MAX_PAGES = 20;
@@ -157,8 +158,19 @@ export class NowPaymentsClient {
     } catch {
       throw badResponse("NOWPayments invoice URL is invalid", true);
     }
-    if (checkoutHost.protocol !== "https:" && checkoutHost.protocol !== "http:") {
-      throw badResponse("NOWPayments invoice URL is invalid", true);
+    // NP-FIX M2: the hosted checkout link must be https on NOWPayments' own host, never an
+    // arbitrary origin. The invoice may already exist remotely, so this is an ambiguous create.
+    const checkoutName = checkoutHost.hostname.toLowerCase();
+    if (
+      checkoutHost.protocol !== "https:" ||
+      checkoutHost.username !== "" ||
+      checkoutHost.password !== "" ||
+      !(
+        checkoutName === NOWPAYMENTS_CHECKOUT_HOST ||
+        checkoutName.endsWith(`.${NOWPAYMENTS_CHECKOUT_HOST}`)
+      )
+    ) {
+      throw badResponse("NOWPayments invoice URL is not an https NOWPayments host", true);
     }
     return Object.freeze({
       id: invoice.id,
@@ -332,7 +344,8 @@ export class NowPaymentsClient {
     if (exchange.status !== 200) throw this.classifyFailure("list merchant coins", exchange, false);
     const parsed = nowPaymentsCoinsSchema.safeParse(this.parse(exchange.text, false));
     if (!parsed.success) throw badResponse("NOWPayments merchant coins response is invalid");
-    return Object.freeze([...parsed.data.currencies]);
+    // Case-normalized so the lower-case allowlist comparison cannot fail on provider casing (R1 L2).
+    return Object.freeze(parsed.data.currencies.map((coin) => coin.trim().toLowerCase()));
   }
 
   private bearer(): Promise<string> {

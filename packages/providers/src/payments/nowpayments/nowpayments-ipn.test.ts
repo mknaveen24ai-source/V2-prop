@@ -4,6 +4,7 @@ import { describe, expect, it } from "vitest";
 import { PaymentProviderError } from "../payment-provider.js";
 import {
   NOWPAYMENTS_IPN_SIGNATURE_PROFILES,
+  NowPaymentsIpnUnusableError,
   verifyNowPaymentsIpn,
   type NowPaymentsIpnSignatureProfile,
 } from "./nowpayments-ipn.js";
@@ -186,12 +187,35 @@ describe("NP-A2 IPN signature verification", () => {
     ).toBe("PAYMENT_CALLBACK_INVALID");
   });
 
-  it("requires identity and status in an authenticated body", () => {
+  it("requires identity and status in an authenticated body, as unusable claims not a bad signature", () => {
     const text = '{"payment_status":"finished"}';
     const signature = sign("SORTED_RECURSIVE_JS_NUMBERS", text);
-    expect(
-      errorOf(() => verifyNowPaymentsIpn(Buffer.from(text), signature, { secret: SECRET })).code,
-    ).toBe("PAYMENT_CALLBACK_INVALID");
+    const error = errorOf(() =>
+      verifyNowPaymentsIpn(Buffer.from(text), signature, { secret: SECRET }),
+    );
+    expect(error).toBeInstanceOf(NowPaymentsIpnUnusableError);
+    expect(error.code).toBe("PAYMENT_PROVIDER_BAD_RESPONSE");
+    // No payment id can be read, so there is no trigger to store.
+    expect((error as NowPaymentsIpnUnusableError).trigger).toBeNull();
+  });
+
+  it("keeps the authenticated payment id of an unusable body as the only trigger (M1)", () => {
+    const text = '{"payment_id":5077125051,"payment_status":123}';
+    const raw = Buffer.from(text);
+    const error = errorOf(() =>
+      verifyNowPaymentsIpn(raw, sign("SORTED_RECURSIVE_JS_NUMBERS", text), { secret: SECRET }),
+    ) as NowPaymentsIpnUnusableError;
+    expect(error).toBeInstanceOf(NowPaymentsIpnUnusableError);
+    expect(error.reason).toBe("CLAIMS_SCHEMA_INVALID");
+    expect(error.trigger).toEqual({
+      providerPaymentId: "5077125051",
+      signatureProfile: "SORTED_RECURSIVE_JS_NUMBERS",
+      fingerprint: createHash("sha256").update(raw).digest("hex"),
+    });
+    // A wrong signature stays a signature failure with no trigger.
+    const bad = errorOf(() => verifyNowPaymentsIpn(raw, "0".repeat(128), { secret: SECRET }));
+    expect(bad).not.toBeInstanceOf(NowPaymentsIpnUnusableError);
+    expect(bad.code).toBe("PAYMENT_CALLBACK_INVALID");
   });
 
   it("keeps exact tokens and string identities in the normalized event", () => {
@@ -247,5 +271,7 @@ describe("NP-A2 IPN signature verification", () => {
       }),
     );
     expect(error.code).toBe("PAYMENT_PROVIDER_PRECISION_UNSUPPORTED");
+    expect(error).toBeInstanceOf(NowPaymentsIpnUnusableError);
+    expect((error as NowPaymentsIpnUnusableError).trigger?.providerPaymentId).toBe("1");
   });
 });

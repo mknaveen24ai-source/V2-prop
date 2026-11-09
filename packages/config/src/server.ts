@@ -1045,6 +1045,18 @@ const workerEnvironmentSchema = infrastructureEnvironmentSchema
       .min(5_000)
       .max(3_600_000)
       .default(60_000),
+    // XR1-M3: deadline for the Worker's `POST /internal/payments/reconcile` call. That endpoint
+    // drains the IPN inbox and then reconciles payments, each a sequential batch (API
+    // PAYMENT_RECONCILIATION_BATCH_SIZE, default 25, max 100) whose rows each make one NOWPayments
+    // GET bounded by NOWPAYMENTS_REQUEST_TIMEOUT_MS (default 8 s, max 10 s). Default derivation:
+    // 2 steps x 25 rows x 8000 ms = 400000 ms, plus a 20000 ms margin for claims, settlement
+    // transactions and coupon recovery = 420000 ms. The generic INTERNAL_REQUEST_TIMEOUT_MS
+    // (2 s) is far too short for it. Raise this value if the API batch size or provider timeout
+    // are raised (worst case 2 x 100 x 10000 ms = 2000000 ms, still below the 3600000 ms cap).
+    PAYMENT_RECONCILE_REQUEST_TIMEOUT_MS: positiveMilliseconds
+      .min(5_000)
+      .max(3_600_000)
+      .default(420_000),
     // P-02: how often the Worker asks the API to check paid payouts against the chain.
     PAYOUT_RECONCILIATION_INTERVAL_MS: positiveMilliseconds
       .min(5_000)
@@ -1339,7 +1351,11 @@ export interface WorkerConfig extends RuntimeConfig, InfrastructureConfig {
     authSecret: string;
     requestTimeoutMilliseconds: number;
   }>;
-  readonly paymentReconciliation: Readonly<{ intervalMilliseconds: number }>;
+  readonly paymentReconciliation: Readonly<{
+    intervalMilliseconds: number;
+    /** Deadline for the internal reconcile call (XR1-M3), not the generic internal timeout. */
+    requestTimeoutMilliseconds: number;
+  }>;
   readonly payoutReconciliation: Readonly<{ intervalMilliseconds: number }>;
   readonly privacyJobs: Readonly<{ intervalMilliseconds: number }>;
 }
@@ -1691,6 +1707,7 @@ export function loadWorkerConfig(environment?: RawEnvironment): WorkerConfig {
     }),
     paymentReconciliation: Object.freeze({
       intervalMilliseconds: parsed.PAYMENT_RECONCILIATION_INTERVAL_MS,
+      requestTimeoutMilliseconds: parsed.PAYMENT_RECONCILE_REQUEST_TIMEOUT_MS,
     }),
     payoutReconciliation: Object.freeze({
       intervalMilliseconds: parsed.PAYOUT_RECONCILIATION_INTERVAL_MS,

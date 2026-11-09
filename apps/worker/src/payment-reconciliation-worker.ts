@@ -14,6 +14,7 @@ export class PaymentReconciliationWorker {
   constructor(
     private readonly apiBaseUrl: string,
     private readonly authSecret: string,
+    /** Dedicated reconcile deadline (XR1-M3), not the generic internal request timeout. */
     private readonly timeoutMilliseconds: number,
     private readonly intervalMilliseconds: number,
     private readonly fetchImplementation: typeof fetch = fetch,
@@ -27,7 +28,7 @@ export class PaymentReconciliationWorker {
   }
 
   /** R-03: stops scheduling and resolves once an in-progress API call has finished (bounded by
-   * the request timeout, which also aborts it). */
+   * the request timeout, which also aborts it, and by the Worker shutdown timeout). */
   async stop(): Promise<void> {
     this.stopping = true;
     if (this.timer !== null) clearInterval(this.timer);

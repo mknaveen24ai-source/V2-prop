@@ -14,27 +14,27 @@ import { fileURLToPath } from "node:url";
 export const root = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 export const suites = {
   boundaries: { dir: ".", count: 7 },
-  web: { dir: "apps/web", count: 563, shards: 2 },
-  engine: { dir: "apps/engine", count: 887, shards: 2 },
-  api: { dir: "apps/api", count: 1138, shards: 2 },
-  admin: { dir: "apps/admin", count: 197 },
-  marketing: { dir: "apps/marketing", count: 101 },
-  support: { dir: "apps/support", count: 46 },
-  worker: { dir: "apps/worker", count: 95 },
-  database: { dir: "packages/database", count: 315 },
-  config: { dir: "packages/config", count: 236 },
-  shared: { dir: "packages/shared", count: 404 },
-  providers: { dir: "packages/providers", count: 71 },
-  contracts: { dir: "packages/contracts", count: 50 },
-  "test-harness": { dir: "tools/test-harness", count: 28 },
+  web: { dir: "apps/web", count: 634, shards: 2 },
+  engine: { dir: "apps/engine", count: 913, shards: 2 },
+  api: { dir: "apps/api", count: 1353, shards: 2 },
+  admin: { dir: "apps/admin", count: 286 },
+  marketing: { dir: "apps/marketing", count: 102 },
+  support: { dir: "apps/support", count: 54 },
+  worker: { dir: "apps/worker", count: 120 },
+  database: { dir: "packages/database", count: 380 },
+  config: { dir: "packages/config", count: 259 },
+  shared: { dir: "packages/shared", count: 397 },
+  providers: { dir: "packages/providers", count: 154 },
+  contracts: { dir: "packages/contracts", count: 133 },
+  "test-harness": { dir: "tools/test-harness", count: 29 },
   "news-recovery-integration": { dir: ".", count: 26, integration: true },
-  "database-integration": { dir: "packages/database", count: 834, integration: true },
-  "api-integration": { dir: "apps/api", count: 918, integration: true, shards: 2 },
-  "engine-integration": { dir: "apps/engine", count: 530, integration: true },
+  "database-integration": { dir: "packages/database", count: 1016, integration: true },
+  "api-integration": { dir: "apps/api", count: 1122, integration: true, shards: 2 },
+  "engine-integration": { dir: "apps/engine", count: 552, integration: true },
   "worker-integration": { dir: "apps/worker", count: 12, integration: true },
   "qualification-integration": {
     dir: ".",
-    count: 38,
+    count: 39,
     integration: true,
     script: "test:qualification:integration",
   },
@@ -315,8 +315,8 @@ export function aggregate(directory, expectedIdentity = identity(), publish = tr
     result[suite.integration ? "integration" : "units"] += count;
   }
   checkFileCoverage(inventories, discoverApplicationTests());
-  assert.equal(result.units, 4138);
-  assert.equal(result.integration, 2358);
+  assert.equal(result.units, 4821);
+  assert.equal(result.integration, 2767);
   writeJson(resolve(directory, "summary.json"), result);
   const summary = `Verified ${result.units}/${result.units} units and ${result.integration}/${result.integration} integration tests. All shard files are present exactly once.\n\n${Object.entries(
     result.shards,

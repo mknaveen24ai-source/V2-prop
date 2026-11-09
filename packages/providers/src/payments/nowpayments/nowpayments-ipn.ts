@@ -3,6 +3,7 @@ import {
   PaymentProviderError,
   type PaymentCallbackClaims,
   type PaymentCallbackEvent,
+  type PaymentProviderErrorCode,
 } from "../payment-provider.js";
 import {
   CRYPTO_INTEGER_DIGITS,
@@ -11,6 +12,7 @@ import {
   USD_INTEGER_DIGITS,
   USD_SCALE,
   exactNumeric,
+  idToken,
   parseLosslessJson,
   type LosslessValue,
 } from "./lossless-json.js";
@@ -40,6 +42,45 @@ export interface NowPaymentsIpnOptions {
 
 function invalid(message: string): PaymentProviderError {
   return new PaymentProviderError("PAYMENT_CALLBACK_INVALID", message, false);
+}
+
+/** The minimum a signed but unusable callback still proves: which provider payment to look up. */
+export interface NowPaymentsIpnUnusableTrigger {
+  readonly providerPaymentId: string;
+  readonly signatureProfile: NowPaymentsIpnSignatureProfile;
+  /** SHA-256 hex of the exact raw body. */
+  readonly fingerprint: string;
+}
+
+/**
+ * NP-FIX M1: the HMAC matched (the sender is authentic) but the claims could not be normalized
+ * (schema failure, unsupported precision, a negative amount). This is NOT a signature failure.
+ * `trigger` is the authenticated payment id when one can be read safely, else null. The claims are
+ * never trusted: a trigger only starts an authenticated retrieval.
+ */
+export class NowPaymentsIpnUnusableError extends PaymentProviderError {
+  constructor(
+    code: PaymentProviderErrorCode,
+    readonly reason: string,
+    readonly trigger: NowPaymentsIpnUnusableTrigger | null,
+    cause: unknown,
+  ) {
+    super(code, "NOWPayments callback claims are unusable", false, false, { cause });
+  }
+}
+
+function unusableTrigger(
+  tree: { readonly [key: string]: LosslessValue },
+  profile: NowPaymentsIpnSignatureProfile,
+  rawBody: Buffer,
+): NowPaymentsIpnUnusableTrigger | null {
+  const id = idToken.safeParse(tree["payment_id"]);
+  if (!id.success) return null;
+  return Object.freeze({
+    providerPaymentId: id.data,
+    signatureProfile: profile,
+    fingerprint: createHash("sha256").update(rawBody).digest("hex"),
+  });
 }
 
 function emitSortedRecursive(value: LosslessValue, rawTokens: boolean): string {
@@ -116,7 +157,9 @@ function decodeStrict(rawBody: Buffer): string {
 /**
  * Verifies the HMAC-SHA512 signature over the exact raw body (single header, 128 hex characters,
  * constant-time compare over equal-length buffers) and returns the normalized claims. Throws
- * `PAYMENT_CALLBACK_INVALID` for any structural or signature failure.
+ * `PAYMENT_CALLBACK_INVALID` for any structural or signature failure, and
+ * `NowPaymentsIpnUnusableError` (not a signature failure) when the HMAC matched but the claims
+ * cannot be normalized.
  */
 export function verifyNowPaymentsIpn(
   rawBody: Buffer,
@@ -155,30 +198,48 @@ export function verifyNowPaymentsIpn(
   }
   if (matched === null) throw invalid("NOWPayments callback signature is invalid");
 
+  const tree = parsedTree as { readonly [key: string]: LosslessValue };
   const claims = nowPaymentsIpnSchema.safeParse(parsedTree);
-  if (!claims.success) throw invalid("NOWPayments callback payload is invalid");
+  if (!claims.success) {
+    throw new NowPaymentsIpnUnusableError(
+      "PAYMENT_PROVIDER_BAD_RESPONSE",
+      "CLAIMS_SCHEMA_INVALID",
+      unusableTrigger(tree, matched, rawBody),
+      claims.error,
+    );
+  }
   const body = claims.data;
   const usd = (token: string | null): string | null =>
     token === null ? null : exactNumeric(token, USD_SCALE, USD_INTEGER_DIGITS);
   const crypto = (token: string | null): string | null =>
     token === null ? null : exactNumeric(token, CRYPTO_SCALE, CRYPTO_INTEGER_DIGITS);
 
-  const normalized: PaymentCallbackClaims = Object.freeze({
-    providerPaymentId: body.payment_id,
-    providerInvoiceId: body.invoice_id,
-    parentPaymentId: body.parent_payment_id,
-    orderId: body.order_id,
-    status: body.payment_status,
-    priceAmount: usd(body.price_amount),
-    priceCurrency: body.price_currency,
-    payCurrency: body.pay_currency,
-    payAmount: crypto(body.pay_amount),
-    actuallyPaid: crypto(body.actually_paid),
-    outcomeAmount: crypto(body.outcome_amount),
-    outcomeCurrency: body.outcome_currency,
-    network: body.network,
-    updatedAt: body.updated_at,
-  });
+  let normalized: PaymentCallbackClaims;
+  try {
+    normalized = Object.freeze({
+      providerPaymentId: body.payment_id,
+      providerInvoiceId: body.invoice_id,
+      parentPaymentId: body.parent_payment_id,
+      orderId: body.order_id,
+      status: body.payment_status,
+      priceAmount: usd(body.price_amount),
+      priceCurrency: body.price_currency,
+      payCurrency: body.pay_currency,
+      payAmount: crypto(body.pay_amount),
+      actuallyPaid: crypto(body.actually_paid),
+      outcomeAmount: crypto(body.outcome_amount),
+      outcomeCurrency: body.outcome_currency,
+      network: body.network,
+      updatedAt: body.updated_at,
+    });
+  } catch (error: unknown) {
+    throw new NowPaymentsIpnUnusableError(
+      error instanceof PaymentProviderError ? error.code : "PAYMENT_PROVIDER_BAD_RESPONSE",
+      error instanceof PaymentProviderError ? error.code : "CLAIMS_NORMALIZATION_FAILED",
+      unusableTrigger(tree, matched, rawBody),
+      error,
+    );
+  }
   const financialIdentityInputs = Object.freeze([
     normalized.providerPaymentId,
     normalized.parentPaymentId,

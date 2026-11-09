@@ -15,7 +15,7 @@
 #
 # Networks: `public` holds only the edge. `internal` holds the edge's upstreams, Redis and the
 # local-db PostgreSQL; nothing on it publishes a port. It keeps outbound access because the
-# services reach the managed PostgreSQL, Plisio, Resend and BiQuote.
+# services reach the managed PostgreSQL, NOWPayments, Resend and BiQuote.
 
 # The project name prefixes the container, network and volume names (for example
 # prop-venturas_kyc-data); image names use the same prop-venturas/<service> prefix.

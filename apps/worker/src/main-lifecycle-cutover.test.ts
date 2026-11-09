@@ -55,4 +55,15 @@ describe("Worker entrypoint cutover composition (T6)", () => {
     ])
       expect(main).toContain(`name: "${name}"`);
   });
+
+  it("XR1-M3: gives the payment reconcile call its own timeout and keeps the generic one elsewhere", () => {
+    const block = /new PaymentReconciliationWorker\(([\s\S]*?)\);/.exec(main)?.[1] ?? "";
+    expect(block).toContain("config.paymentReconciliation.requestTimeoutMilliseconds");
+    expect(block).not.toContain("config.internal.requestTimeoutMilliseconds");
+    for (const worker of ["PayoutReconciliationWorker", "PrivacyWorker"]) {
+      const other = new RegExp(`new ${worker}\\(([\\s\\S]*?)\\);`).exec(main)?.[1] ?? "";
+      expect(other, worker).toContain("config.internal.requestTimeoutMilliseconds");
+      expect(other, worker).not.toContain("paymentReconciliation");
+    }
+  });
 });

@@ -823,7 +823,7 @@ export async function buildAdoptionManifest(pool: Pool): Promise<AdoptionManifes
 // ---------------------------------------------------------------------------------------------
 
 export type AdoptionRunnerCommand =
-  "manifest" | "freeze" | "adopt" | "verify" | "activate" | "abort";
+  "manifest" | "freeze" | "adopt" | "verify" | "activate" | "abort" | "bootstrap-empty";
 
 export class AdoptionRunnerRefusedError extends Error {
   constructor(
@@ -832,7 +832,8 @@ export class AdoptionRunnerRefusedError extends Error {
       | "ADOPTION_DATABASE_MISMATCH"
       | "ADOPTION_MIGRATION_COUNT_MISMATCH"
       | "ADOPTION_MANIFEST_SHA_REQUIRED"
-      | "ADOPTION_EXPECTATION_REQUIRED",
+      | "ADOPTION_EXPECTATION_REQUIRED"
+      | "ADOPTION_BOOTSTRAP_NOT_EMPTY",
     detail: string,
   ) {
     super(`${code}: ${detail}`);
@@ -848,16 +849,38 @@ export interface AdoptionRunnerGuardInput {
   readonly expectDatabase: string | undefined;
   readonly expectMigrations: number | undefined;
   readonly manifestSha256: string | undefined;
+  /** The operator's typed confirmation of the environment (`--confirm-environment`); only staging and production read it. */
+  readonly confirmEnvironment?: string | undefined;
 }
 
 const SHA256 = /^[0-9a-f]{64}$/;
+const KNOWN_ENVIRONMENTS: ReadonlySet<string> = new Set(["local", "test", "staging", "production"]);
 
-/** Refuses anything but the local development (`APP_ENV=local`) or test environment, a named database and a counted chain. No override exists. */
+/**
+ * Environment rule (DEPLOY-BOOT design B):
+ *   - `bootstrap-empty` is allowed in every environment: it refuses by itself unless the database holds nothing to adopt;
+ *   - every other command runs in local and test as before;
+ *   - in staging and production every other command also needs `--confirm-environment <APP_ENV>` equal to the configured APP_ENV;
+ *   - anything else (an unset or unknown APP_ENV) is refused.
+ * The database name, migration count and (adopt, activate) reviewed manifest sha256 guards below apply to every environment.
+ */
 export function assertAdoptionRunnerGuards(input: AdoptionRunnerGuardInput): void {
-  if (input.appEnv !== "local" && input.appEnv !== "test")
+  if (input.command !== "bootstrap-empty" && input.appEnv !== "local" && input.appEnv !== "test") {
+    if (input.appEnv !== "staging" && input.appEnv !== "production")
+      throw new AdoptionRunnerRefusedError(
+        "ADOPTION_ENVIRONMENT_REFUSED",
+        "the adoption runner needs APP_ENV local, test, staging or production",
+      );
+    if (input.confirmEnvironment !== input.appEnv)
+      throw new AdoptionRunnerRefusedError(
+        "ADOPTION_ENVIRONMENT_REFUSED",
+        `APP_ENV is ${input.appEnv}: pass --confirm-environment ${input.appEnv} (equal to APP_ENV) to run ${input.command} on a reviewed cutover`,
+      );
+  }
+  if (input.command === "bootstrap-empty" && !KNOWN_ENVIRONMENTS.has(input.appEnv ?? ""))
     throw new AdoptionRunnerRefusedError(
       "ADOPTION_ENVIRONMENT_REFUSED",
-      "the adoption runner runs only with APP_ENV local or test; production and staging cutover is a separate authorized operation",
+      "APP_ENV must be local, test, staging or production",
     );
   if (input.expectDatabase === undefined || input.expectMigrations === undefined)
     throw new AdoptionRunnerRefusedError(
@@ -907,6 +930,7 @@ export interface RollingAdoptionCliArguments {
   readonly expectMigrations: number | undefined;
   readonly manifestSha256: string | undefined;
   readonly out: string | undefined;
+  readonly confirmEnvironment: string | undefined;
 }
 
 const CLI_COMMANDS: readonly AdoptionRunnerCommand[] = [
@@ -916,6 +940,7 @@ const CLI_COMMANDS: readonly AdoptionRunnerCommand[] = [
   "verify",
   "activate",
   "abort",
+  "bootstrap-empty",
 ];
 
 export function parseRollingAdoptionArguments(
@@ -924,7 +949,7 @@ export function parseRollingAdoptionArguments(
   const [command, ...rest] = argv;
   if (command === undefined || !(CLI_COMMANDS as readonly string[]).includes(command))
     throw new Error(
-      `usage: rolling-adoption <${CLI_COMMANDS.join("|")}> --expect-database <name> --expect-migrations <n> [--manifest-sha256 <hex>] [--out <file>]`,
+      `usage: rolling-adoption <${CLI_COMMANDS.join("|")}> --expect-database <name> --expect-migrations <n> [--manifest-sha256 <hex>] [--out <file>] [--confirm-environment <APP_ENV>]`,
     );
   const values = new Map<string, string>();
   for (let index = 0; index < rest.length; index += 2) {
@@ -940,7 +965,13 @@ export function parseRollingAdoptionArguments(
     if (values.has(flag)) throw new Error(`argument ${flag} was given twice`);
     values.set(flag, value);
   }
-  const known = new Set(["--expect-database", "--expect-migrations", "--manifest-sha256", "--out"]);
+  const known = new Set([
+    "--expect-database",
+    "--expect-migrations",
+    "--manifest-sha256",
+    "--out",
+    "--confirm-environment",
+  ]);
   for (const flag of values.keys())
     if (!known.has(flag)) throw new Error(`unknown argument ${flag}`);
   const migrations = values.get("--expect-migrations");
@@ -952,5 +983,6 @@ export function parseRollingAdoptionArguments(
     expectMigrations: migrations === undefined ? undefined : Number(migrations),
     manifestSha256: values.get("--manifest-sha256"),
     out: values.get("--out"),
+    confirmEnvironment: values.get("--confirm-environment"),
   };
 }

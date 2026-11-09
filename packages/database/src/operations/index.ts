@@ -32,4 +32,5 @@ export * from "./authority-generation.js";
 export * from "./rolling-adoption-manifest.js";
 export * from "./rolling-adoption.js";
 export * from "./rolling-adoption-verify.js";
+export * from "./rolling-bootstrap.js";
 export * from "./rolling-cutover.js";

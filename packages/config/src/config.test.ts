@@ -293,6 +293,31 @@ describe("typed runtime configuration", () => {
     ).toThrow("Invalid api configuration: NOWPAYMENTS_REQUEST_TIMEOUT_MS");
   });
 
+  it("XR1-M3: the Worker payment reconcile call has its own validated timeout", () => {
+    // Default = 2 steps x 25 rows x 8000 ms provider timeout + 20000 ms margin.
+    expect(2 * 25 * 8_000 + 20_000).toBe(420_000);
+    const loaded = loadWorkerConfig(BASE_ENVIRONMENT);
+    expect(loaded.paymentReconciliation.requestTimeoutMilliseconds).toBe(420_000);
+    // Independent of the generic internal timeout.
+    expect(loaded.internal.requestTimeoutMilliseconds).toBe(2_000);
+    expect(
+      loadWorkerConfig({ ...BASE_ENVIRONMENT, PAYMENT_RECONCILE_REQUEST_TIMEOUT_MS: "5000" })
+        .paymentReconciliation.requestTimeoutMilliseconds,
+    ).toBe(5_000);
+    expect(
+      loadWorkerConfig({ ...BASE_ENVIRONMENT, PAYMENT_RECONCILE_REQUEST_TIMEOUT_MS: "3600000" })
+        .paymentReconciliation.requestTimeoutMilliseconds,
+    ).toBe(3_600_000);
+    // The worst case of the API bounds (2 x 100 rows x 10 s) fits under the cap.
+    expect(2 * 100 * 10_000).toBeLessThanOrEqual(3_600_000);
+    for (const value of ["4999", "3600001", "0", "-1", "2.5", "NaN", "abc"])
+      expect(
+        () =>
+          loadWorkerConfig({ ...BASE_ENVIRONMENT, PAYMENT_RECONCILE_REQUEST_TIMEOUT_MS: value }),
+        value,
+      ).toThrow("Invalid worker configuration: PAYMENT_RECONCILE_REQUEST_TIMEOUT_MS");
+  });
+
   it("replaces reconciliation attempts with consecutive failures and a pending poll cadence", () => {
     const loaded = loadApiConfig({
       ...BASE_ENVIRONMENT,

@@ -20,7 +20,7 @@ Authoritative source entry points:
 - [apps/api/src/modules/auth/](../../../apps/api/src/modules/auth/)
 - [apps/api/src/modules/compliance/](../../../apps/api/src/modules/compliance/)
 - [apps/api/src/modules/payouts/](../../../apps/api/src/modules/payouts/)
-- [packages/providers/src/payments/plisio/plisio-callback.ts](../../../packages/providers/src/payments/plisio/plisio-callback.ts)
+- [packages/providers/src/payments/nowpayments/nowpayments-ipn.ts](../../../packages/providers/src/payments/nowpayments/nowpayments-ipn.ts)
 
 ## Invariants
 

@@ -351,6 +351,26 @@ body {
   font-size: 0.75rem;
 }
 
+.rule-grid dd.rule-text {
+  font-size: clamp(1rem, 1.4vw, 1.25rem);
+  letter-spacing: -0.02em;
+}
+
+.evaluation-groups {
+  display: grid;
+  gap: 3rem;
+}
+
+.evaluation-group-title {
+  font-size: 1.5rem;
+  letter-spacing: -0.03em;
+}
+
+.evaluation-group-summary {
+  margin-block: 0.5rem 1.25rem;
+  color: var(--marketing-muted);
+}
+
 .section {
   padding-block: clamp(4rem, 7.5vw, 7.5rem);
 }

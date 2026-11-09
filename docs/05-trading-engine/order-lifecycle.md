@@ -1,6 +1,6 @@
 # Orders, positions and settlement
 
-**Status:** market, limit/stop, cancellation, opening execution, full/partial close, automatic SL/TP, and protection modification paths exist. This is simulated execution, not exchange/broker routing.
+**Status:** market, limit/stop, cancellation, opening execution, full/partial close, automatic SL/TP, protection modification and lifecycle liquidation paths exist, updated for PV-ROLLING-MODEL-002 on 2026-11-09 (HEAD `bbac167` plus uncommitted Phase 10 work). This is simulated execution, not exchange/broker routing.
 
 ## Command and state flow
 
@@ -31,7 +31,16 @@ Protection changes support set/modify/remove under durable command replay and im
 
 Manual PENDING → CANCELLED may enqueue `ChallengeOrderTerminalized` when no ACCEPTED/PENDING/TRIGGERED orders remain. That trigger does not itself qualify the account. Generic REJECTED/EXPIRED enum values do not demonstrate an active scheduler.
 
-New close records store MANUAL, STOP_LOSS, TAKE_PROFIT, BREACH_LIQUIDATION, NEWS_WINDOW or COMPETITION_END provenance. Execution classification and business reason are different fields; historical null reasons use read-side fallback rather than an invented backfill.
+New close records store MANUAL, STOP_LOSS, TAKE_PROFIT, BREACH_LIQUIDATION, NEWS_WINDOW, COMPETITION_END, FRIDAY_SESSION_CLOSE, SUBSCRIPTION_EXPIRY, EVALUATION_QUALIFICATION or ACCOUNT_TERMINATION provenance (the last three are server-internal lifecycle liquidation reasons, migration 0062). Execution classification and business reason are different fields; historical null reasons use read-side fallback rather than an invented backfill.
+
+## Rolling-model activity and liquidation
+
+- **What counts as trading activity (W3).** An accepted order (a MARKET order becomes ACCEPTED, a LIMIT or STOP order becomes PENDING) counts when it is accepted, **not** when it later fills: ACCEPTED is not FILLED, and the accepted event is recorded in the acceptance transaction. A trade opening and a trade close (including a genuine partial close) count. Rejected or duplicate commands, protection changes or cancellation alone, system liquidation or cancellation, login, viewing, holding positions and payments do not. A fill that arrives through a pending order is recorded with actor class `TRADER_AUTOMATION`, a direct trader command as `TRADER`. Each activity row is written in the same transaction as the order or execution it describes (`account_activity_events`, migration 0061).
+- **Expiry and liquidation.** When the subscription expires the API blocks new entries and pending triggers at the command boundary and creates a durable liquidation intent; the Engine cancels working orders and closes positions through the same close path at genuine executable prices, with the intent cause as the close reason. Stops, takes and manual closes that reduce exposure stay allowed during liquidation. Renewal does not cancel the liquidation. If no executable price exists the intent stays pending and retries (never a fabricated price).
+- **Qualification close.** After immediate qualification the same intent mechanism cancels orders and closes positions (cause `EVALUATION_QUALIFICATION`) before the final phase result is recorded; attributable close slippage alone does not revoke established target attainment.
+- **Payout hold.** A payout acceptance locks trading through a lifecycle hold; PAID, REJECTED and CANCELLED do not unlock it, only an authorized Admin Proceed.
+
+Sources: [account lifecycle recovery](../../apps/engine/src/modules/orders/application/account-lifecycle-recovery-service.ts), [activity and lifecycle authority](../../packages/database/src/operations/account-lifecycle-authority.ts), [migration 0061](../../packages/database/src/migrations/0061_account_lifecycle_foundation.sql), [0062](../../packages/database/src/migrations/0062_lifecycle_close_reasons.sql). Local tests exist in `apps/engine/src/modules/orders/**/account-lifecycle-recovery*.test.ts`; results are in the phase reports, not asserted here.
 
 ## Sources and validation
 

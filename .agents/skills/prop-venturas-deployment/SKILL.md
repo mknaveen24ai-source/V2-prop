@@ -25,6 +25,7 @@ Authoritative source entry points:
 ## Invariants
 
 - Pages can host the static marketing artifact when configured; current hosting is externally unverified after the founder reported removing it while retaining the domain. Local Compose defines PostgreSQL 17 and Redis 7 data services only.
+- PV-ROLLING-MODEL-002 has a plan-only [release runbook](../../../docs/08-infrastructure/rolling-model-release-runbook.md) and an [operator runbook](../../../docs/08-infrastructure/rolling-model-operator-runbook.md). The new API, Worker and Engine refuse to start until the database owner generation is `LIVE`; a fresh empty database is activated by the `migrate` job itself, while a database with data logs `ROLLING_CUTOVER_REQUIRED` and needs the reviewed cutover (`--confirm-environment <APP_ENV>` on staging and production; founder go-ahead needed; staging host unknown, founder input needed). Apply 0068 under a short session `lock_timeout` and retry. No rolling-model environment variable was added (one optional Worker key, `PAYMENT_RECONCILE_REQUEST_TIMEOUT_MS`, exists); NOWPayments variables are required for paid checkout and `NOWPAYMENTS_CREATE_ENABLED` defaults to `false`. Nothing was deployed; a live NOWPayments merchant, outgoing payout rail, hosting and DNS are NOT VERIFIED.
 - A main push/merge can trigger production even for docs; task pushes may trigger previews. Source settings do not prove dashboard ownership or deployed readiness.
 
 ## Working procedure

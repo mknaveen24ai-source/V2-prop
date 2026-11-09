@@ -4,10 +4,10 @@ import { EvaluationCards, EvaluationRules } from "../components/evaluation-cards
 export function EvaluationRoute() {
   return (
     <>
-      <PageIntro category="One-step evaluation" title="One objective. Published parameters.">
+      <PageIntro category="Evaluation plans" title="Two plans. Published parameters.">
         <p>
-          Five virtual account sizes. One evaluation phase. A clear set of rules for the current
-          new-sale configuration.
+          Five virtual account sizes on two plans: One-Step and Two-Step. A clear set of rules for
+          the approved product configuration, billed per 168-hour week.
         </p>
       </PageIntro>
       <div className="container">
@@ -23,28 +23,53 @@ export function EvaluationRoute() {
           <EvaluationRules />
           <div className="evaluation-explanation">
             <p>
-              <strong>Daily drawdown:</strong> the documented model uses a closed-balance end-of-day
-              reference at 00:00 UTC. Day-boundary rollover behavior still requires launch
-              verification.
+              <strong>Plans:</strong> One-Step has one phase with a 12% profit target. Two-Step has
+              two phases, each with a 6% profit target. The second phase restarts from the original
+              starting balance and carries the remaining paid time.
             </p>
             <p>
-              <strong>Trailing maximum drawdown:</strong> the documented 4% maximum drawdown trails
-              the evaluation high-water mark, with no lock.
+              <strong>Daily drawdown:</strong> the 2% daily limit is referenced to verified
+              end-of-day equity at 00:00 UTC, with no intraday daily high-water mark. Day-boundary
+              rollover behavior still requires launch verification.
+            </p>
+            <p>
+              <strong>Trailing maximum drawdown:</strong> the 4% maximum drawdown trails the
+              evaluation high-water mark, with no lock.
             </p>
             <p>
               <strong>Consistency:</strong> the highest profitable day's share of total realized net
-              profit must be at or below 35% at completion. Qualification also requires settled
-              trades and no open positions or pending orders.
+              profit must be at or below 35%, inclusive.
             </p>
             <p>
-              <strong>Development policy:</strong> all development One-Step accounts use these
-              current rules. Above-limit consistency keeps the account active for further trading.
+              <strong>Qualification:</strong> when a phase target is met and the applicable checks
+              pass, the platform records the result, cancels pending orders and closes open
+              positions at genuine executable prices.
             </p>
             <p>
-              <strong>Universal funded payouts:</strong> trader shares progress through 60%, 70%,
-              80%, 90% and 100%, then 100% for subsequent payouts, advancing only after a payout is
-              paid. Eligible and requested gross profit must each reach 2% of the original funded
-              size. Seven-day payout cycles and funded risk, KYC and review requirements apply.
+              <strong>Time and closure:</strong> subscription expiry blocks new trading and
+              liquidates open positions at genuine prices. An account unpaid for 240 hours after
+              expiry closes permanently, as does an account with no qualifying order or trade for
+              240 hours. Unused prepaid time is forfeited when an account closes, subject to the
+              published terms.
+            </p>
+            <p>
+              <strong>Funded accounts:</strong> evaluation time does not transfer. Funded requires a
+              separately purchased subscription and approval, KYC and capacity checks. Funded
+              maximum drawdown is a static 98% floor of the original starting balance, with no
+              Funded daily or trailing drawdown.
+            </p>
+            <p>
+              <strong>Funded payouts:</strong> eligible requests are available any day with an
+              active subscription and a realized balance of at least 102% of the starting balance.
+              Trader shares progress through 60%, 70%, 80%, 90% and 100%, advancing only after a
+              payout is paid. The first five payouts settle all eligible profit; later partial
+              requests must be at least 2% of the original principal. An accepted payout locks
+              trading until an authorized Admin proceeds, and risk, KYC and review requirements
+              apply.
+            </p>
+            <p>
+              This page describes the approved product configuration for a platform that is not
+              publicly available; the published Terms govern any purchase.
             </p>
           </div>
         </div>
@@ -63,14 +88,14 @@ export function EvaluationRoute() {
             </p>
           </div>
           <p>
-            Weekly-only subscriptions: purchase or renew Saturday–Sunday UTC. New evaluations begin
-            next Monday at 00:00 UTC. Funded billing recovery costs a flat 3× weekly fee and waives
-            missed weeks. Payment cannot clear risk restrictions.
+            Prices are per 168-hour week. Purchase or renew any day, one to four weeks at a time.
+            Renewing early adds time to your existing expiry; an eligible late renewal starts at
+            confirmed activation without charging missed days. Payment cannot clear risk
+            restrictions.
           </p>
           <p>
-            Trade Monday–Friday in approved CFD sessions. All positions must close 15 minutes before
-            the instrument's Friday close. Cryptocurrency is a payment method only. New eligible
-            payout requests are available Saturday–Sunday UTC.
+            Trading follows approved CFD sessions. New exposure is blocked 15 minutes before an
+            instrument's verified Friday close. Cryptocurrency payment is a payment method only.
           </p>
           <EvaluationCards />
           <p className="catalog-footnote">

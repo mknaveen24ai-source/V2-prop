@@ -15,8 +15,8 @@ const questions = [
     "No. The platform is designed for simulated trading with virtual account balances. Hypothetical results are not a promise of results in real markets.",
   ],
   [
-    "What does a one-step evaluation mean?",
-    "One evaluation phase with a 12% profit target, a 2% daily drawdown limit, a 4% trailing maximum drawdown without a lock, and an inclusive 35% consistency completion gate. These are the current documented rules for new sales.",
+    "What are the One-Step and Two-Step evaluations?",
+    "One-Step has one phase with a 12% profit target. Two-Step has two phases, each with a 6% profit target. Both use a 2% daily drawdown limit referenced to verified end-of-day equity, a 4% trailing maximum drawdown without a lock, and an inclusive 35% consistency completion gate. Subscriptions run in 168-hour weeks. This describes the approved product configuration for a platform that is not publicly available; the published Terms govern any purchase.",
   ],
   [
     "How can I request early access?",
@@ -65,10 +65,10 @@ export function HomeRoute() {
       </section>
       <section className="hero-rule-band container" aria-label="Evaluation introduction">
         <div>
-          <p className="section-label">One step. Clear parameters.</p>
+          <p className="section-label">Two plans. Clear parameters.</p>
           <TextLink to="/evaluation">Explore evaluation rules</TextLink>
         </div>
-        <EvaluationRules />
+        <EvaluationRules summary />
       </section>
       <section className="section">
         <div className="container editorial-grid">
@@ -112,10 +112,10 @@ export function HomeRoute() {
               path forward.
             </h2>
             <p>
-              One evaluation phase. Published objectives and risk limits. Progress reviewed against
+              One-Step or Two-Step. Published objectives and risk limits. Progress reviewed against
               the rules attached to the account.
             </p>
-            <TextLink to="/evaluation">Understand the one-step model</TextLink>
+            <TextLink to="/evaluation">Understand the evaluation plans</TextLink>
           </div>
           <ol className="process-list">
             <li>
@@ -214,7 +214,7 @@ export function HomeRoute() {
         <div className="container">
           <div className="section-heading">
             <div>
-              <p className="section-label">Five evaluation sizes</p>
+              <p className="section-label">Five sizes, two plans</p>
               <h2>
                 Find your
                 <br />
@@ -222,16 +222,16 @@ export function HomeRoute() {
               </h2>
             </div>
             <p>
-              Virtual account balances for the current one-step model. Every tier shares the same
-              evaluation parameters.
+              Virtual account balances for the One-Step and Two-Step plans. Every tier shares the
+              same risk parameters; the profit target depends on the plan.
               <br />
               <strong>Pre-launch — not publicly available.</strong>
             </p>
           </div>
           <EvaluationCards />
           <p className="catalog-footnote">
-            Current new-sale configuration. Historical purchases keep their original terms. Email
-            requests do not reserve or purchase an evaluation.
+            Approved product configuration; availability is pre-launch. Email requests do not
+            reserve or purchase an evaluation.
           </p>
         </div>
       </section>

@@ -1,5 +1,7 @@
 # 44 — Prop Venturas product contract
 
+> 2026-11-08: Historical implementation evidence: business policy and runtime claims below describe the recorded earlier revision. PV-ROLLING-MODEL-002 supersedes current-policy use of calendar billing, 3× fees, 30-day trading inactivity, old payout gates/splits, flatness-before-qualification and evaluation-to-Funded subscription transfer. Historical financial, purchased-rule, migration and test evidence remains unchanged. Current policy: [rolling model policy](../../01-product/rolling-model-policy.md). Specification: [implementation spec](../../engineering/PV-ROLLING-MODEL-002-IMPLEMENTATION-SPEC.md).
+
 > Retained historical contract text. Source and the immutable purchased rule/snapshot govern each account. For current new sales and permissions read [evaluation rules](../../01-product/evaluation-rules.md), [funded rules](../../01-product/funded-rules.md) and [payout policy by mode](../../07-commerce/payout-processing.md). Old proposals or checkpoints below are not current production proof.
 
 Current qualification: [P0-004B](P0-004B-AUTO-QUALIFICATION.md). New One-Step v2 purchases use inclusive 40%; purchased v1 remains 50%. Historical Two/Three-Step rules remain captured. The equity target is evaluated only after authoritative settlement, with no open positions or pending orders.

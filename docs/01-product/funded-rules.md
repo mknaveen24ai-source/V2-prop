@@ -1,24 +1,27 @@
 # Funded account rules
 
-**Status:** universal funded activation, static-risk enforcement and recovery, inactivity processing, and payout workflows are implemented in source. Production operation and complete financial integration gates were not verified for DOCS-001.
+**Status:** current approved policy for the rolling model (PV-ROLLING-MODEL-002), written against HEAD `7a9456b` plus uncommitted Phase 8–10 work on 2026-11-08. Funded risk, paid activation, lifecycle deadlines and rolling payouts are implemented in source; the paid Funded activation and Admin Proceed paths are live only after the cutover reads `LIVE` **[RV]**. Rationale and wording: [rolling model policy](rolling-model-policy.md) (W2, W3, W5 to W8). No production operation, live payment-provider merchant operation or outgoing payout-rail operation is claimed.
 
 ## Universal account contract
 
-New passed current evaluations use `UNIVERSAL` mode after approved KYC and an authorized activation. Capacity is checked against durable platform limits; do not assume activation is guaranteed because a challenge passed. Historical `NON_SCALING` and `SCALING` modes retain their commercial payout compatibility paths. A legacy scaling target is a payout eligibility trigger; it is not a funded risk or account-passing rule. Every mode uses the same permanent original-principal static loss floor.
+A Funded account is created only after the final evaluation phase passes review and the trader separately buys a Funded subscription (purpose `FUNDED_ACTIVATION`, priced from the origin plan column per D5). Evaluation prepaid time does not transfer. Approved KYC and platform capacity are checked when the activation is sold and again when payment is confirmed (D17); a payment that arrives without eligibility is held for Admin review, consumes no time and activates nothing. A passed evaluation therefore never guarantees activation. Historical `NON_SCALING` and `SCALING` modes keep their purchased payout compatibility paths; every mode uses the same permanent original-principal static floor. Reactivating an expired Funded account (FD-2) stays blocked.
 
-| Rule                                                      | Universal funded snapshot                       |
-| --------------------------------------------------------- | ----------------------------------------------- |
-| Daily loss                                                | None                                            |
-| Maximum loss                                              | 2% static from original funded starting balance |
-| Profit target / evaluation consistency / maximum duration | None                                            |
-| Minimum trading days                                      | Zero                                            |
-| EA/bots                                                   | Disallowed by snapshot policy                   |
-| Overnight / weekend holding                               | Allowed by snapshot policy                      |
-| Paid resets                                               | Disallowed                                      |
-| Inactivity                                                | 30 days without a fully closed trade            |
-| Minimum eligible and requested gross payout               | 2% of authoritative original funded size        |
-| Payout timing                                             | Activation-anchored 7-day cycles                |
-| Trader split                                              | 50%, 60%, 70%, 80%, 90%, then 100%              |
+| Rule                                                      | Universal funded snapshot                                      |
+| --------------------------------------------------------- | -------------------------------------------------------------- |
+| Daily loss                                                | None                                                           |
+| Maximum loss                                              | Static floor at 98% of original funded starting balance        |
+| Profit target / evaluation consistency / maximum duration | None                                                           |
+| Minimum trading days                                      | Zero                                                           |
+| EA/bots                                                   | Disallowed by snapshot policy                                  |
+| Overnight / weekend holding                               | Allowed by snapshot policy                                     |
+| Paid resets                                               | Disallowed                                                     |
+| Subscription                                              | Rolling 168-hour weeks, 1 to 4 weeks, any day; normal fee      |
+| Inactivity                                                | 240 continuous hours without a qualifying order or trade event |
+| Unpaid after expiry                                       | 240 continuous hours, then permanent closure                   |
+| Payout eligibility                                        | Any day; realized balance at least 102% of original principal  |
+| Trader split                                              | 60%, 70%, 80%, 90%, then 100% by PAID payout count             |
+| Payouts 1 to 5                                            | All eligible realized profit; balance restored to principal    |
+| Payout 6 and later                                        | Partial gross of at least 2% of original principal             |
 
 These permission settings are policy metadata; enforcement against all external trading behaviors is not proven by their presence.
 
@@ -26,25 +29,30 @@ Hedging across your own accounts, hedging or opposite trading with other users, 
 
 ## Risk authority
 
-Static floor = `original funded starting balance × 0.98`. A $5,000 account therefore has a $4,900 static floor. The floor never moves after profits, payouts, admin adjustments, scaling, or UTC rollover. Breach occurs at or below this floor. There is no funded daily drawdown, trailing rule, profit target, or evaluation consistency rule.
+Static floor = `original funded starting balance × 0.98`. A $100,000 account therefore has a $98,000 floor, tested against equity; touching the floor breaches. The floor never moves after profit, payout, renewal, hold, admin adjustment or UTC rollover. There is no Funded daily drawdown, trailing rule, profit target or evaluation consistency rule. Source: [`funded-static-risk-policy.ts`](../../apps/api/src/modules/funded/domain/funded-static-risk-policy.ts).
 
-Historical purchased snapshots, daily-risk rows, and breach evidence remain immutable. The Phase 2 adoption audit records the superseded rules and old drawdown state before reconciling active mutable static state against original funded principal. Accounts with inconsistent original-principal authority are quarantined. Historical daily settings no longer create funded daily breaches or require daily-loss recovery evidence; UTC physical write and exposure fencing remains authoritative.
+Historical purchased snapshots, daily-risk rows and breach evidence remain immutable. The Phase 2 adoption audit records the superseded rules and old drawdown state before reconciling active mutable static state against original funded principal; accounts with inconsistent original-principal authority are quarantined. The Engine uses live executable equity with inclusive breach checks. Funded terminal risk has durable claim, liquidation settlement and finalization/recovery code. Finalization checks balance proof, zero positions and zero working orders before marking failure. Existence of this code is not production recovery evidence.
 
-The Engine uses live executable equity with inclusive breach checks. Funded terminal risk has durable claim, liquidation settlement and finalization/recovery code. Finalization checks balance proof, zero positions and zero working orders before marking failure. Existence of this code is not production recovery evidence.
+## Subscription, expiry and inactivity
 
-## Inactivity and payout behavior
+Funded trading needs active coverage. At expiry new entries stop, executable entry intents are cancelled and positions are closed at genuine executable prices; renewal does not cancel that liquidation. An account unpaid 240 continuous hours after expiry closes permanently. Separately, 240 continuous hours without an accepted market or pending order, a trade opening or a trade closing (a genuine partial close counts) closes the account permanently; the deadline starts at first activation and continues through expiry, payout processing, freezes, weekends and market closures. System liquidation, login, payment and holding do not reset it. Unused prepaid time is forfeited without refund or credit. Closing uses the durable claim, cancellation and genuine-price liquidation described under Risk authority; a liquidation does not refresh the inactivity deadline. The retired 30-day fully-closed-trade inactivity rule survives only in historical records.
 
-Activation starts an inactivity deadline. A fully closed funded position refreshes `last_closed_trade_at` and the 30-day deadline; partial closes alone do not refresh this path. The Worker durably claims `BREACH_PROCESSING` with `FUNDED_INACTIVITY` evidence. The Engine cancels every working order and liquidates positions using genuine executable prices. Closed markets or unavailable prices keep the account restricted for retry. Finalization requires PostgreSQL proof of zero active orders, zero open/closing positions, released margin, settled balance/equity, and matching execution, settlement-event and balance-journal evidence. A liquidation does not refresh the inactivity deadline.
+## Payouts and Proceed
 
-Payout tier and clock are computed per funded account from its PAID payout count. For activation time `A` and count `n`, next eligibility time is `A + (n + 1) × 7 days`. It is not seven days from the actual last transfer date. Gross eligible profit is positive settled balance minus original starting balance.
+Requests are available every day. Eligibility needs an ACTIVE Universal Funded account, approved KYC, no open or closing position (closed manually by the trader), no active payout, password re-entry, and a realized balance of at least 102% of original principal (`102.00000000` in `payout-policy.ts`). The system cancels pending orders when it accepts the request.
 
-Approved KYC, ACTIVE funded status, flat positions/orders, no active payout, password re-entry, minimum amount and eligible-profit limits also apply. Both eligible gross profit and requested gross amount must reach `funded_accounts.original_funded_size × 0.02`. For $5K/$10K/$25K/$50K/$100K/$200K accounts, minimums are $100/$200/$500/$1,000/$2,000/$4,000. The first $100 gross payout on a $5K account yields $50 trader net and $50 firm share. The sixth and every later payout use 100% trader share. Only PAID payouts advance tiers; requests, approvals, cancellations and rejections do not. Payout submission locks funding and active trading. See [payout processing](../07-commerce/payout-processing.md).
+- Trader share follows the PAID count: 60%, 70%, 80%, 90%, then 100% for the fifth and every later payout. Rejected and cancelled payouts never count; historical PAID payouts count on adoption (FQ-P2).
+- Payouts 1 to 5 settle all eligible realized profit. The gross debit restores the balance exactly to original principal. Example: on a $10,000 account with a $10,500 realized balance, the first payout is $500 gross, $300 to the trader and $200 firm share, leaving $10,000.
+- From payout 6 a partial gross request of at least 2% of original principal is allowed ($200, $500, $1,000, $2,000 and $4,000 for $10K, $25K, $50K, $100K and $200K). The remaining balance may fall below 102% but never below original principal, and the 98% floor stays unchanged.
+- Accepting a request locks trading while the subscription and inactivity clocks keep running. PAID, REJECTED and CANCELLED do not unlock trading. Only an authorized Admin Proceed (permission `PAYOUTS_PROCEED`, re-authentication, reason and version fences) after the subscription, nonterminal, risk, liquidation and reconciliation guards releases the hold. Permanent closure keeps an already approved payable obligation. An approved payout not covered by the account balance stays PROCESSING with no debit until a reviewed resolution (FQ-P1).
+
+Amounts, destination handling, Admin transitions and the manual transfer evidence workflow are in [payout processing](../07-commerce/payout-processing.md). The outgoing transfer rail is NOT VERIFIED.
 
 ## Sources and validation
 
-Read [snapshot/static-risk policy](../../apps/api/src/modules/funded/domain/funded-static-risk-policy.ts), [universal funded service](../../apps/api/src/modules/funded/infrastructure/drizzle-universal-funded-service.ts), [funded risk persistence](../../apps/engine/src/modules/risk/infrastructure/drizzle-funded-static-risk-persistence.ts), [inactivity Worker](../../apps/worker/src/funded-inactivity.ts), and [payout policy](../../apps/api/src/modules/payouts/domain/payout-policy.ts).
+Read [static-risk policy](../../apps/api/src/modules/funded/domain/funded-static-risk-policy.ts), [universal funded service](../../apps/api/src/modules/funded/infrastructure/drizzle-universal-funded-service.ts), [funded risk persistence](../../apps/engine/src/modules/risk/infrastructure/drizzle-funded-static-risk-persistence.ts), [payout policy](../../apps/api/src/modules/payouts/domain/payout-policy.ts), [Proceed policy](../../apps/api/src/modules/payouts/domain/payout-proceed-policy.ts), [account lifecycle authority](../../packages/database/src/operations/account-lifecycle-authority.ts) and [funded lifecycle authority](../../packages/database/src/operations/funded-lifecycle-authority.ts). The Worker `apps/worker/src/funded-inactivity.ts` (the earlier 30-day inactivity path) was deleted in Phase 10; the lifecycle owner is the only inactivity authority.
 
-Executed P0-BR-002 checks are in the [implementation report](../10-reference/p0-br-002-implementation-report.md). Related: [evaluation rules](evaluation-rules.md), [historical notes](../10-reference/historical-design-notes.md).
+Historical evidence in the P0-BR-002 report describes the earlier revision (see its notice). Related: [rolling model policy](rolling-model-policy.md), [evaluation rules](evaluation-rules.md), [historical notes](../10-reference/historical-design-notes.md).
 
 ## MANUAL-NEWS-001 global operational blackout
 

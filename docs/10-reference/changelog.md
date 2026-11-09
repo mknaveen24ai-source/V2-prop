@@ -1,5 +1,27 @@
 # Changelog and migration history
 
+## 2026-11-09 — PV-ROLLING-MODEL-002, rolling 168-hour subscription model (implemented in source; not deployed)
+
+Program branch `feature/pv-rolling-model-002`; the final merge SHA is recorded at merge by the coordinator. Founder-approved policy W1 to W11 (spec section 23) replaces calendar billing and the earlier payout and risk rules; the single policy page is [rolling model policy](../01-product/rolling-model-policy.md), the release notes are [rolling model release notes](rolling-model-release-notes.md), the plan is the [release runbook](../08-infrastructure/rolling-model-release-runbook.md) and operator procedures are in the [operator runbook](../08-infrastructure/rolling-model-operator-runbook.md).
+
+- **Subscriptions (W1, W2):** continuous 168-hour weeks, purchases and renewals every day for 1 to 4 weeks; activation at confirmed payment; advance renewal adds to the expiry, late renewal starts at activation. Expiry blocks trading and liquidates at genuine executable prices; an account unpaid 240 hours after expiry closes permanently. The 3x Funded unlock fee is retired.
+- **Inactivity (W3):** one 240-hour trading-inactivity clock for evaluation and Funded accounts, replacing the Funded-only 30-day clock; unused prepaid time is forfeited with no refund or credit promised.
+- **Plans and risk (W4 to W6):** One-Step (12% target) and Two-Step (6% then 6%); 2% daily floor from verified EOD equity at 00:00 UTC without an intraday ratchet, 4% trailing maximum without lock, inclusive 35% consistency; ten approved weekly prices (migration 0063 seed); immediate qualification then a separately purchased Funded subscription; Funded static 98% floor.
+- **Payouts (W7, W8):** requests every day at 102% of original principal, trader shares 60/70/80/90/100% by PAID count, payouts 1 to 5 settle all eligible profit and restore principal, partial gross of at least 2% from payout 6, Admin Proceed after acceptance.
+- **Affiliates (W11, FD-1):** first purchase 40% once per customer-affiliate relationship, eight lifetime renewal tiers, withdrawals of at least $100.
+- **Schema:** forward-only migrations 0059 to 0067 (0068, the legacy-write seal, is in the working tree and was uncommitted when checked); see [database](../04-backend/database.md#rolling-model-schema-migrations-0059-to-0068).
+- **Cutover:** the API, Worker and Engine refuse to run until the database owner generation is `LIVE`; the `migrate` job activates an empty database automatically; a database with data needs the reviewed cutover (`--confirm-environment <APP_ENV>` on staging and production).
+- **Retired (source):** calendar billing, weekend purchase window, next-Monday start, 3x unlock fee, Funded 30-day inactivity, seven-day payout cycle and 50% first tier, flat 10% renewal, purchase-count tiers, evaluation-to-Funded transfer, flatness before qualification, auto-unlock.
+- **Not verified:** live NOWPayments merchant, outgoing payout rail, legal review, hosting and DNS, any production deployment, CI state of the final SHA.
+
+## 2026-11-09 — PV-ROLLING-MODEL-002, NOWPayments replaces Plisio (founder decision X15)
+
+Founder decision X15 (2026-11-08) made NOWPayments the incoming crypto payment provider and retired Plisio. Implemented in source and tested locally with synthetic fixtures: hosted invoice creation behind `NOWPAYMENTS_CREATE_ENABLED` (default `false`), a lossless provider JSON parser and client, the IPN route `POST /api/v1/webhooks/payments/nowpayments` with HMAC-SHA512 verification over every known canonicalization profile and an optional `NOWPAYMENTS_IPN_SIGNATURE_PROFILE` pin (NP-R1), a durable `payment_provider_inbox` processed by authenticated retrieval, a pure fail-closed settlement evidence policy, reconciliation with consecutive-failure counters and optional JWT payment listing for missed-IPN recovery, a fake NOWPayments (`MOCK`) for local and test, and an Admin health component `payment-provider`. The IPN is a trigger only and never evidence. A merchant account, the exact signed byte string, the live payment-status shape and a real-money checkout are **NOT VERIFIED**; see [NOWPayments integration](../07-commerce/nowpayments-integration.md) and [payment security](../09-security/payment-security.md).
+
+Forward migration 0067 (additive, no DML, no earlier migration edited) adds the payment deadline columns (`checkout_deadline_at`, `provider_expires_at`, `quote_expires_at`), `intent_fingerprint` with a per-provider partial unique index, reconciliation success and failure counters, evidence columns on `payment_provider_invoices`, provider checks widened to `PLISIO`, `NOWPAYMENTS` and `MOCK`, identity and fingerprint guard triggers, and the `payment_provider_inbox` table. The fresh chain has 68 migrations and 180 application tables (NP-U1 report, `output/pv-rolling-model-002/nowpayments/reports/U1.md`).
+
+Plisio retirement: `PAYMENT_PROVIDER=plisio` is refused at configuration with a message naming NOWPayments, the Plisio callback route and controller are gone, leftover `PLISIO_*` variables are ignored, and historical `PLISIO` rows, identifiers and the 0030 migration stay readable and are never polled. The retired adapter files under `packages/providers/src/payments/plisio/` still exist at the time of writing and are pending deletion. History: [Plisio integration (retired)](../07-commerce/plisio-integration.md), [provider history](../07-commerce/payment-provider-history.md). Earlier entries below describe the Plisio-era baseline and are kept unchanged.
+
 ## 2026-10-18 — LEGACY-PURGE-002, weekly catalog correction and delivery
 
 Removed obsolete Admin product management and model-rule publication, retired-model analytics and current-sale fallbacks. Current sales expose exactly one `PROP_VENTURAS_ONE_STEP` model and five weekly USD tiers: 10K/$9, 25K/$19, 50K/$29, 100K/$49 and 200K/$99. Admin inventory uses current model authority; weekly-tier analytics counts confirmed settled initial purchases and coupon grants with exact revenue. Competition award replay uses the actual attempt phase key. Historical purchased-rule parsing, two/three-step account reads, ownership, CSRF, permissions, financial immutability, affiliate accounting, funded fixed 2% drawdown and 60/70/80/90/100% payout progression remain protected.
@@ -48,7 +70,7 @@ This is a source/migration history, not a list of deployed releases. Date labels
 
 ## 2026-10-11 — DOCS-002 local implementation, awaiting review
 
-Reused integrated DOCS-001 from clean local main `5a1dfa07c7db5eee4e2f29d2f1410cbfa389f187`, preserving its consolidated ancestry. Added canonical Plisio, payment-security, order-fulfillment and provider-history specifications plus the payment integration skill. Reconciled exact callback serialization, normal versus manual settlement transactions, Universal seven-day gross/net payouts, evaluation/funded permissions, PostgreSQL 17 and founder-reported hosting removal.
+Reused integrated DOCS-001 from clean local main `5a1dfa07c7db5eee4e2f29d2f1410cbfa389f187`, preserving its consolidated ancestry. Added canonical Plisio, payment-security, order-fulfillment and provider-history specifications plus the payment integration skill. Reconciled exact callback serialization, normal versus manual settlement transactions, Universal seven-day gross/net payouts, evaluation/funded permissions, PostgreSQL 17 and founder-reported hosting removal. (Historical record: superseded for current policy by PV-ROLLING-MODEL-002, see the 2026-11-09 entry.)
 
 Migrated all 54 obsolete documents through the [complete disposition matrix](documentation-inventory.md), retaining required marketing paths, historical contract knowledge, protected hashes and the blocked rollover archive. Only Markdown changes are authorized. Results/manifests and NOT RUN operational checks are in the [DOCS-002 handoff](docs-002-implementation-report.md). No staging, commit, push, merge, provider setting or deployment is part of this handoff.
 
@@ -85,24 +107,27 @@ This list records source presence. It does not retroactively turn old acceptance
 
 ## Durable migration sequence
 
-| Migrations | Retained rationale                                                                                                          |
-| ---------- | --------------------------------------------------------------------------------------------------------------------------- |
-| 0000–0003  | Database, identity, commerce/challenge and trading foundation                                                               |
-| 0004–0007  | Challenge attempt/core risk, breach evidence, Admin identity and internal review identity                                   |
-| 0008–0012  | Manual KYC, historical funded/scaling, financial closure, review evidence and promotions                                    |
-| 0013       | Multi-account checkout/capacity; preserve historical timestamps/evidence and checkout payment binding                       |
-| 0014–0017  | Hashed auth tokens, Support refresh concurrency, historical reset orders, Support workspace                                 |
-| 0018–0019  | Opening required-margin storage and nullable manual payment review evidence                                                 |
-| 0020–0021  | Product/challenge model-rule/inventory/bundle/universal funded runtime and qualification evidence                           |
-| 0022–0028  | Incremental schema expansion, governance and break-glass; inspect SQL/journal rather than infer intent from generated names |
-| 0029       | Competition tables/lifecycle/governance/rewards foundation                                                                  |
-| 0030       | Plisio invoice families, callback/reconciliation runtime; old BTCPay identities retained                                    |
-| 0031       | Separate model 25/current six sizes, base prices and One-Step v1 (50%); retire sale eligibility only                        |
-| 0032       | Copy v1 rules/phases to v2 with 40%, supersede sale v1, update active product version pointers                              |
-| 0033       | Nullable immutable close reason with allowed reason constraint                                                              |
-| 0034       | Current development One-Step and Universal payout purchased policy                                                          |
-| 0035       | Immutable closed-balance mutation journal and dedicated balance version                                                     |
-| 0036       | Authoritative UTC account-day fencing, capture/quote evidence and explicit daily provenance                                 |
+| Migrations | Retained rationale                                                                                                            |
+| ---------- | ----------------------------------------------------------------------------------------------------------------------------- |
+| 0000–0003  | Database, identity, commerce/challenge and trading foundation                                                                 |
+| 0004–0007  | Challenge attempt/core risk, breach evidence, Admin identity and internal review identity                                     |
+| 0008–0012  | Manual KYC, historical funded/scaling, financial closure, review evidence and promotions                                      |
+| 0013       | Multi-account checkout/capacity; preserve historical timestamps/evidence and checkout payment binding                         |
+| 0014–0017  | Hashed auth tokens, Support refresh concurrency, historical reset orders, Support workspace                                   |
+| 0018–0019  | Opening required-margin storage and nullable manual payment review evidence                                                   |
+| 0020–0021  | Product/challenge model-rule/inventory/bundle/universal funded runtime and qualification evidence                             |
+| 0022–0028  | Incremental schema expansion, governance and break-glass; inspect SQL/journal rather than infer intent from generated names   |
+| 0029       | Competition tables/lifecycle/governance/rewards foundation                                                                    |
+| 0030       | Plisio invoice families, callback/reconciliation runtime; old BTCPay identities retained                                      |
+| 0031       | Separate model 25/current six sizes, base prices and One-Step v1 (50%); retire sale eligibility only (historical, superseded) |
+| 0032       | Copy v1 rules/phases to v2 with 40%, supersede sale v1, update active product version pointers                                |
+| 0033       | Nullable immutable close reason with allowed reason constraint                                                                |
+| 0034       | Current development One-Step and Universal payout purchased policy                                                            |
+| 0035       | Immutable closed-balance mutation journal and dedicated balance version                                                       |
+| 0036       | Authoritative UTC account-day fencing, capture/quote evidence and explicit daily provenance                                   |
+| 0067       | NOWPayments incoming provider: payment deadlines, intent fingerprint, inbox, widened provider checks; Plisio rows kept        |
+
+Migrations 0037–0066 are not itemized in this table; use the migration source and journal below.
 
 [Migration source](../../packages/database/src/migrations/) and [journal](../../packages/database/src/migrations/meta/_journal.json) are authoritative.
 

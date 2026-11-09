@@ -1,6 +1,6 @@
 # Checkout, bundles and fulfillment
 
-**Status:** durable checkout/order/item/inventory reservation flows and trader bundle UI exist. The catalog contains exactly one evaluation model, `PROP_VENTURAS_ONE_STEP` ("Prop Venturas One-Step"); mixed-model examples in historical reports are not offerings.
+**Status:** durable checkout/order/item/inventory reservation flows and trader bundle UI exist, written against HEAD `7a9456b` plus uncommitted Phase 8–10 work on 2026-11-08. The catalog has two evaluation models, One-Step and Two-Step (`PROP_VENTURAS_ONE_STEP`, `PROP_VENTURAS_TWO_STEP`), sold as weekly rolling subscriptions at the ten prices in the [product catalog](product-catalog.md); Two-Step sale starts only after the cutover **[RV]**. Mixed-model examples in historical reports are not offerings. Rolling purchase, quote and renewal behavior is described under "Rolling purchase and renewal" below. See the [rolling model policy](../01-product/rolling-model-policy.md).
 
 ## Capacity and reservation
 
@@ -14,9 +14,15 @@ Reservation expiry releases available inventory through the implemented persiste
 
 A durable CONFIRMED payment with purpose CHALLENGE_PURCHASE and the correct checkout identity authorizes paid fulfillment. One checkout/payment may cover multiple independent items; order/items and challenge/account lineage must remain attributable.
 
-For current One-Step items, each provisioned account has its own purchased balance, one phase, attempt, target, risk and review. Never aggregate bundle accounts into one trading challenge.
+For current items, each provisioned account has its own purchased balance, attempt, target, risk and review (one phase for One-Step, two for Two-Step). Never aggregate bundle accounts into one trading challenge. A purchase pays for subscription time, not for a transfer of time to a later Funded account: the Funded subscription is a separate paid purchase after qualification ([order fulfillment](order-fulfillment.md)).
 
 Late provider confirmation after expired/released inventory goes to explicit review/allocation policy; it must not silently oversell or reclaim another buyer's stock. Admin retry/manual inventory fulfillment preserves actor/reason, replay and allocation guards.
+
+## Rolling purchase and renewal
+
+The rolling controller (`apps/api/src/modules/billing/rolling-billing.controller.ts`) serves these trader routes under `/api/v1`: `POST /billing/funded-activations` (paid Funded activation, `fundedActivation` handler: the trader names only their own Funded shell, same gates as a purchase including Idempotency-Key and the D-49 acceptance, no coupon field, optional affiliate code), `POST /billing/quotes` (priced preview for a product or a subscription renewal, including the affiliate code resolution), `POST /billing/subscriptions` (new purchase), `POST /billing/subscriptions/:id/renewals` (advance or late renewal) and `POST /billing/attribution` (record an affiliate code). Purchase and renewal need an `Idempotency-Key` header (at most 200 characters) and send the number of weeks (1 to 4), optional affiliate or coupon code and the net amount the client last confirmed (`expectedNetAmount`); a different server net answers `BILLING_STALE_PREVIEW`. The server decides every amount, discount and price version; the browser never calculates them. The rolling quote does not price coupons, so a coupon is priced when the invoice is issued. Coupons and affiliate codes are mutually exclusive.
+
+Purchases and renewals are open every day with no weekend window and no next-Monday start; coverage starts when the confirmed payment is committed. Free Funded activation is refused (`FREE_FUNDED_FORBIDDEN`). Clients show a rolling purchase surface only when the capability read answers phase `LIVE` with `rollingSale: true` (`GET /api/v1/billing/capabilities`, trader session; Admin `GET /api/v1/admin/billing/capabilities`); the read is computed from the owner generation row and never stored. The earlier calendar-billing issuance and weekly payment window are retired: an obligation without rolling columns goes to a retirement port that issues nothing new and holds late money for review, and Phase 10 (migration 0068) seals the remaining legacy writes.
 
 ## Checkout consent and country check (L-03, F-03)
 
@@ -30,4 +36,4 @@ Use isolated PostgreSQL tests for competing last stock, atomic mixed-size reserv
 
 The [canonical fulfillment specification](order-fulfillment.md) distinguishes normal atomic payment settlement from the separate reservation, review-clearance and fulfillment transactions used by manual bundle recovery. It also documents zero-dollar orders and the SINGLE versus BUNDLE persisted shapes.
 
-Related: [catalog](product-catalog.md), [Plisio](plisio-integration.md), [payment processing](payment-processing.md), [database](../04-backend/database.md).
+Related: [catalog](product-catalog.md), [NOWPayments integration](nowpayments-integration.md), [payment processing](payment-processing.md), [database](../04-backend/database.md), [rolling model policy](../01-product/rolling-model-policy.md).

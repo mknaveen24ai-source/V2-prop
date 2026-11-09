@@ -1,5 +1,7 @@
 # P2-006 daily rollover source preservation
 
+> 2026-11-08: Historical implementation evidence: business policy and runtime claims below describe the recorded earlier revision. PV-ROLLING-MODEL-002 supersedes current-policy use of calendar billing, 3× fees, 30-day trading inactivity, old payout gates/splits, flatness-before-qualification and evaluation-to-Funded subscription transfer. Historical financial, purchased-rule, migration and test evidence remains unchanged. Current policy: [rolling model policy](../../../01-product/rolling-model-policy.md). Specification: [implementation spec](../../../engineering/PV-ROLLING-MODEL-002-IMPLEMENTATION-SPEC.md). This archive remains PRESERVED BUT BLOCKED and non-executable; the notice changes no blocker or evidence below.
+
 **Status: PRESERVED BUT BLOCKED.** The `.txt` files below contain the original uncommitted Worker source bytes. They are outside application compilation and are not imported, started or tested as executable rollover functionality. Current Worker startup remains the approved main implementation.
 
 - [Original Worker implementation](apps/worker/src/daily-risk-rollover-worker.ts.txt)

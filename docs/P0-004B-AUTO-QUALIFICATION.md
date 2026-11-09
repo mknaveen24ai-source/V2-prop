@@ -1,11 +1,12 @@
-# Automatic qualification compatibility record
+# Qualification compatibility pointer
 
-This path remains for the unchanged marketing catalog source reference. Current authority is [evaluation rules](01-product/evaluation-rules.md), [risk management](05-trading-engine/risk-management.md) and [background jobs](04-backend/background-jobs.md).
+**Status:** compatibility pointer, 2026-11-08. This path is retained only because `scripts/ci/classify.test.mjs` names it as a fixture and older documents link to it. It is not a specification.
 
-**IMPLEMENTED in source:** settlement and final pending-order cancellation emit transactional triggers; the Worker calls the authenticated internal completion API, which locks/rereads exact purchased rules, durable settled equity/profit, flatness, breach and deadline evidence. It creates one frozen review request, locks trading and enters PENDING_ADMIN_REVIEW when all gates pass. It does not automatically approve funding.
+Current qualification and lifecycle authority:
 
-P0-BR-002 and migration 0034 replace the earlier development policy with inclusive 35% consistency for all One-Step development accounts. Exact target/consistency decisions must not use rounded UI telemetry. Above-limit accounts stay active for continued trading. Unresolved deadline/breach ties retain explicit handling. See the [current implementation report](10-reference/p0-br-002-implementation-report.md).
+- [Rolling model policy](01-product/rolling-model-policy.md) section 5 (qualification and Funded activation) and the [evaluation rules](01-product/evaluation-rules.md): qualification runs immediately when realized balance and equity meet the phase target with consistency and risk checks, records an immutable snapshot, closes positions at genuine executable prices and reconciles before the phase passes; the retired evaluation-to-Funded transfer was removed.
+- [Risk management](05-trading-engine/risk-management.md) and [background jobs](04-backend/background-jobs.md) for the Worker and Engine paths.
 
-Sources: [completion policy](../apps/api/src/modules/challenges/domain/completion-policy.ts), [lifecycle persistence](../apps/api/src/modules/challenges/infrastructure/drizzle-challenge-lifecycle.persistence.ts), [completion Worker](../apps/worker/src/challenge-completion-worker.ts), [integration harness](../tests/integration/p0-004b-auto-qualification.integration.test.ts).
+The earlier automatic-qualification contract (flat-before-qualification, `PENDING_ADMIN_REVIEW` as the first gate, 35% hold while trading continues) is preserved as a dated historical record in [retained contracts](10-reference/retained-contracts/README.md) and the [historical design notes](10-reference/historical-design-notes.md). Coverage in `tests/integration/p0-004b-auto-qualification.integration.test.ts` is test presence, not a current passing run or production proof.
 
-Old report/test/upgrade rationale is preserved in [changelog](10-reference/changelog.md) and [historical design notes](10-reference/historical-design-notes.md). Coverage is not a current passing run or production proof. This task did not rerun qualification integration. Do not remove this compatibility path without reviewing its caller.
+The only remaining caller of this path is the CI classification fixture `scripts/ci/classify.test.mjs`; do not delete this path without authorized updates to that fixture.

@@ -24,6 +24,7 @@ Authoritative source entry points:
 
 - Keep financial NUMERIC as strings and preserve UUID/public-ID separation. Uniqueness does not replace an atomic multi-record transaction.
 - Purchased rules, snapshots, executions, provider identities and historical evidence remain immutable. Generic multi-phase/scaling/refund storage can remain historical even when new sales do not select it.
+- PV-ROLLING-MODEL-002 migrations 0059 to 0067 are committed and 0068 (`retire_legacy_billing_write_paths`, a seal that refuses new legacy-shaped rows, and coupon updates that turn a row legacy, without dropping anything) was uncommitted when last checked; apply it under a short session `lock_timeout` and retry. All are forward-only; 0000-0066 are byte-pinned and never edited. Lifecycle authority lives in `lifecycle_authority_state` (PREPARING, FROZEN, LIVE generation); applying migrations is not going live, a fresh empty database is activated by the `migrate` job itself, and a database with data needs the reviewed adoption runner (on `staging` and `production` with `--confirm-environment <APP_ENV>`, founder go-ahead needed). Legacy billing history stays readable; do not drop it. Migrations were applied only to disposable and development databases, never production. See [database](../../../docs/04-backend/database.md) and [migrations](../../../docs/08-infrastructure/migrations.md).
 
 ## Working procedure
 

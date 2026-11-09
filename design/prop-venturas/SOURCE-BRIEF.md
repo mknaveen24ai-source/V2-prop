@@ -1,5 +1,7 @@
 # PROP VENTURAS — COMPLETE PLATFORM UI/UX MASTER DESIGN BRIEF
 
+> **2026-11-08: historical prototype brief; current policy: [rolling model policy](../../docs/01-product/rolling-model-policy.md), [evaluation rules](../../docs/01-product/evaluation-rules.md), [funded rules](../../docs/01-product/funded-rules.md) and [business model](../../docs/01-product/business-model.md).** This brief records design intent for a prototype. Where it names the earlier calendar-billing window, the $9 to $99 prices, flat unlock charges, the 30-day inactivity rule or the unlimited-duration label, that text is retired and the current documents govern. No prototype value is a product, price or policy claim.
+
 ## 1. Your role and mission
 
 Act as a world-class fintech product designer, trading-platform UX architect, design-system engineer, and Figma prototyping expert.
@@ -53,6 +55,7 @@ Design style:
 ### Themes
 
 **Dark theme**
+
 - Deep black and graphite surfaces.
 - Electric green brand accents.
 - Soft grey borders.
@@ -60,6 +63,7 @@ Design style:
 - White and muted grey typography.
 
 **Light theme**
+
 - Clean off-white surfaces.
 - Subtle neutral backgrounds.
 - Dark typography.
@@ -150,6 +154,7 @@ Do not show the same balance for every account.
 **Purpose:** Give the trader an immediate understanding of their current account and what they should do next.
 
 ### Header
+
 - Welcome message.
 - Selected challenge/account.
 - Account ID.
@@ -158,6 +163,7 @@ Do not show the same balance for every account.
 - Shortcut to trading.
 
 ### Financial summary
+
 Display:
 
 - Starting account balance.
@@ -173,6 +179,7 @@ Display:
 - Remaining risk buffer.
 
 ### Progress
+
 - Profit target progress bar.
 - Consistency percentage.
 - Trading eligibility status.
@@ -180,6 +187,7 @@ Display:
 - Review state.
 
 ### Additional widgets
+
 - Equity history graph.
 - Daily P&L bars.
 - Recent trading activity.
@@ -192,6 +200,7 @@ Display:
 If a trader has multiple accounts, show a compact account overview and selectable account tiles.
 
 ### Important screen states
+
 - No account purchased.
 - Active evaluation.
 - Target reached but still trading.
@@ -209,6 +218,7 @@ Each state should change the dashboard's primary message and available CTA appro
 **This page must be highly polished and fully interactive.**
 
 ### Main heading
+
 "Choose Your Challenge"
 
 Subtitle:
@@ -216,17 +226,9 @@ Subtitle:
 
 ### Current evaluation product
 
-Model: ONE-STEP WEEKLY EVALUATION.
+Model: weekly rolling evaluation, One-Step or Two-Step (see the current policy documents above).
 
-Create five large, beautiful, selectable challenge cards:
-
-| Account size | Weekly price |
-|---|---|
-| $10,000 | $9 |
-| $25,000 | $19 |
-| $50,000 | $29 |
-| $100,000 | $49 |
-| $200,000 | $99 |
+Create five large, beautiful, selectable challenge cards per plan (account sizes $10,000, $25,000, $50,000, $100,000 and $200,000). Weekly prices come from the exact ten-price table in the [business model](../../docs/01-product/business-model.md); the prototype must not invent prices.
 
 Each card contains:
 
@@ -237,7 +239,7 @@ Each card contains:
 - Daily maximum loss.
 - Maximum trailing drawdown.
 - Consistency requirement.
-- Evaluation duration.
+- Subscription coverage and deadlines.
 - Availability status.
 - Select button.
 
@@ -245,16 +247,16 @@ Each card contains:
 
 For the current evaluation model, display:
 
-- Profit target: 12%.
+- Profit target: 12% (One-Step); 6% then 6% (Two-Step).
 - Daily loss allowance: 2%.
 - Maximum drawdown: 4% trailing.
 - Consistency: maximum 35%, inclusive.
 - Minimum trading days: 0.
-- Evaluation duration: Unlimited while subscription remains valid.
+- Duration: continuous while the subscription is active (no maximum duration).
 - News trading during evaluation: Allowed.
-- One evaluation phase.
+- One phase for One-Step; two phases for Two-Step.
 
-Clearly explain that unlimited evaluation duration does not remove weekly billing, risk rules or account restrictions.
+Clearly explain that there is no maximum duration but weekly billing, risk rules, the 240-hour inactivity and unpaid windows and account restrictions still apply.
 
 ### Interactive behavior
 
@@ -301,6 +303,7 @@ The purchase button is active only when the mock scenario satisfies the applicab
 Create a two-column checkout layout.
 
 **Left column**
+
 - Selected challenge.
 - Account size.
 - Weekly subscription model.
@@ -311,6 +314,7 @@ Create a two-column checkout layout.
 - Billing schedule.
 
 **Right column**
+
 - Order summary.
 - Base weekly price.
 - Discount.
@@ -324,6 +328,7 @@ Display weekend purchase and renewal rules clearly.
 Do not invent refundable terms or payment methods.
 
 Add coupon validation states:
+
 - Valid coupon.
 - Invalid coupon.
 - Expired coupon.
@@ -389,6 +394,7 @@ Information per account:
 - Relevant payment history.
 
 Actions:
+
 - Renew subscription.
 - Unlock funded account when eligible.
 - Apply coupon.
@@ -396,9 +402,9 @@ Actions:
 - View payment status.
 - View previous transactions.
 
-Explain that purchases/renewals use the Saturday–Sunday UTC payment window and are subject to server eligibility.
+Explain that purchases and renewals are available every day in one- to four-week selections and are subject to server eligibility.
 
-Show funded unlock charges separately from ordinary weekly renewal charges.
+Show the separately purchased Funded subscription separately from ordinary evaluation renewal charges.
 
 Design locked, active, expired, ineligible and payment-pending states.
 
@@ -409,6 +415,7 @@ Create a sophisticated, realistic multi-panel trading workspace inspired by prof
 ### Desktop structure
 
 **Left: Market Watch**
+
 - Symbol search.
 - Symbol list.
 - Bid.
@@ -418,6 +425,7 @@ Create a sophisticated, realistic multi-panel trading workspace inspired by prof
 - Session availability indicator.
 
 **Center: Trading Chart**
+
 - Candlestick chart.
 - Symbol and timeframe selectors.
 - Price scale.
@@ -431,6 +439,7 @@ Create a sophisticated, realistic multi-panel trading workspace inspired by prof
 - Fullscreen chart control.
 
 **Right: Order Entry**
+
 - Current symbol.
 - Buy/Sell selection.
 - Order type.
@@ -442,6 +451,7 @@ Create a sophisticated, realistic multi-panel trading workspace inspired by prof
 - Place order button.
 
 **Bottom: Trading workspace tabs**
+
 - Open Positions.
 - Pending Orders.
 - Trade History.
@@ -450,6 +460,7 @@ Create a sophisticated, realistic multi-panel trading workspace inspired by prof
 ### Open positions table
 
 Columns:
+
 - Symbol.
 - Direction.
 - Volume.
@@ -462,11 +473,13 @@ Columns:
 - Actions.
 
 Actions:
+
 - Full close.
 - Partial close.
 - Modify protection.
 
 ### Pending orders
+
 - Order ID.
 - Symbol.
 - Order type.
@@ -476,6 +489,7 @@ Actions:
 - Cancel action.
 
 ### Critical terminal states
+
 - Live connection.
 - Connecting.
 - Reconnecting.
@@ -499,6 +513,7 @@ Execution and risk outcomes must not be presented as guaranteed just because a b
 Do not squeeze the desktop layout onto a phone.
 
 Create:
+
 - Compact market header.
 - Large trading chart.
 - Buy/Sell action bar.
@@ -535,6 +550,7 @@ Include filtering, pagination and empty states.
 Create an analytics workspace with beautiful but accurate charts.
 
 ### Summary metrics
+
 - Total closed trades.
 - Win rate.
 - Average winning trade.
@@ -547,6 +563,7 @@ Create an analytics workspace with beautiful but accurate charts.
 - Long/short performance.
 
 ### Charts
+
 - Equity curve.
 - Cumulative realized P&L.
 - Daily performance bars.
@@ -557,6 +574,7 @@ Create an analytics workspace with beautiful but accurate charts.
 - Win/loss breakdown.
 
 ### Interactions
+
 - Account selector.
 - Time-period selector.
 - Symbol filter.
@@ -589,13 +607,15 @@ Show:
 - Trading restrictions.
 
 Current funded risk policy:
+
 - No daily funded drawdown.
 - 2% static maximum loss floor from original funded principal.
 - No trailing funded drawdown.
 - No funded profit target.
-- Inactivity rule: 30 days without a fully closed trade.
+- Inactivity rule: 240 continuous hours without a qualifying order or trade event; unpaid 240 hours after expiry also closes the account.
 
 Actions:
+
 - Open Terminal.
 - View Payouts.
 - View Subscription.
@@ -608,6 +628,7 @@ Show activated, pending activation, billing locked, payout locked, restricted an
 Create a premium payout workspace.
 
 ### Payout summary
+
 - Selected funded account.
 - Account balance.
 - Eligible gross profit.
@@ -619,6 +640,7 @@ Create a premium payout workspace.
 - Billing lock state.
 
 ### Request form
+
 - Requested gross amount.
 - Estimated trader net.
 - Captured applicable share.
@@ -634,6 +656,7 @@ Use server-supplied eligibility, payout percentages, and minimums.
 Do not hardcode a payout-share sequence where source specifications conflict.
 
 ### Payout history
+
 - Payout ID.
 - Date.
 - Gross amount.
@@ -644,6 +667,7 @@ Do not hardcode a payout-share sequence where source specifications conflict.
 - Payment evidence/reference when available.
 
 Status examples:
+
 - Requested.
 - Under review.
 - Approved.
@@ -671,6 +695,7 @@ Steps:
 Use fields consistent with the existing app rather than inventing unsupported document categories.
 
 Show:
+
 - Not submitted.
 - Draft/incomplete.
 - Submitted.
@@ -686,6 +711,7 @@ Include clear upload rules, validation, privacy explanation, and visible reviewe
 Create a competition discovery dashboard.
 
 For each competition card:
+
 - Competition name.
 - Competition status.
 - Registration period.
@@ -697,6 +723,7 @@ For each competition card:
 - Join Competition when eligible.
 
 ### Competition detail
+
 - Competition overview.
 - Rules.
 - Allowed markets.
@@ -708,6 +735,7 @@ For each competition card:
 - Start/end information.
 
 ### Leaderboard
+
 - Rank.
 - Trader alias.
 - Score.
@@ -720,11 +748,13 @@ For each competition card:
 Design live and finalized standings distinctly.
 
 ### Prize request
+
 Where eligibility exists, create the supported reward/payout destination flow with KYC gating.
 
 ## A14. Affiliate Dashboard
 
 Show:
+
 - Affiliate codes.
 - Copy/share code action.
 - Referral attribution information when exposed.
@@ -738,6 +768,7 @@ Do not invent an affiliate withdrawal mechanism or public leaderboard that is no
 ## A15. Trader Support Center
 
 ### Ticket list
+
 - Open tickets.
 - Resolved tickets.
 - Ticket ID.
@@ -748,6 +779,7 @@ Do not invent an affiliate withdrawal mechanism or public leaderboard that is no
 - Create Ticket button.
 
 ### New ticket
+
 - Category selector.
 - Subject.
 - Description.
@@ -755,6 +787,7 @@ Do not invent an affiliate withdrawal mechanism or public leaderboard that is no
 - Submit button.
 
 ### Ticket conversation
+
 - Customer-visible messages.
 - Agent responses.
 - Timestamps.
@@ -767,6 +800,7 @@ Do not expose internal agent notes in trader-facing screens.
 ## A16. Trader Profile
 
 Show:
+
 - Name.
 - Email.
 - Trader ID.
@@ -779,6 +813,7 @@ Show:
 ## A17. Trader Security
 
 Design:
+
 - Security overview.
 - Active sessions/devices.
 - Login/security activity.
@@ -792,6 +827,7 @@ Use confirmation dialogs for destructive session actions.
 ## A18. Authentication
 
 Create complete standalone screens for:
+
 - Login.
 - Registration.
 - Email verification.
@@ -813,11 +849,13 @@ Use a denser, more functional UI than the trader portal.
 Admin navigation groups:
 
 **Overview**
+
 - Dashboard.
 - Analytics.
 - System Health.
 
 **Customers & Accounts**
+
 - Traders.
 - Trading Accounts.
 - Challenge Reviews.
@@ -825,6 +863,7 @@ Admin navigation groups:
 - Funded Accounts.
 
 **Financial Operations**
+
 - Payments.
 - Weekly Billing.
 - Payouts.
@@ -834,10 +873,12 @@ Admin navigation groups:
 - Weekly Tier Analytics.
 
 **Trading Operations**
+
 - News Calendar.
 - Competitions.
 
 **Administration & Security**
+
 - Admin Users.
 - Governance.
 - Audit Logs.
@@ -849,6 +890,7 @@ Enforce clear visual distinction between read-only views and privileged actions.
 ## B1. Admin Dashboard
 
 Create:
+
 - Total traders.
 - Active trading accounts.
 - Active evaluations.
@@ -871,6 +913,7 @@ Add date filters, search and links to detailed pages.
 Design a searchable trader table.
 
 Columns:
+
 - Trader display ID.
 - Name.
 - Email.
@@ -880,12 +923,14 @@ Columns:
 - Registration date.
 
 Filters:
+
 - Search.
 - Country.
 - Verification status.
 - Account status.
 
 Actions:
+
 - View trader.
 - Inspect related accounts.
 - Navigate to relevant authorized account operations.
@@ -895,6 +940,7 @@ Actions:
 Create a comprehensive trader profile screen.
 
 Sections:
+
 - Identity summary.
 - Contact/verification status.
 - Account status.
@@ -916,6 +962,7 @@ Do not collapse all trader history into one giant unstructured table.
 ## B4. Trading Account Register
 
 Display:
+
 - Account ID.
 - Trader.
 - Purpose.
@@ -944,6 +991,7 @@ Create detailed tabs:
 9. Deletion Safety Preview.
 
 Include authorized Lock and Unlock controls with:
+
 - Reason.
 - Confirmation.
 - Permission checks.
@@ -955,6 +1003,7 @@ Deletion safety is a preview only, not an unrestricted deletion action.
 ## B6. Payment Ledger
 
 Show:
+
 - Payment ID.
 - Trader ID.
 - Provider.
@@ -971,6 +1020,7 @@ Filters, search and pagination.
 Create an investigation workspace.
 
 Sections:
+
 - Authoritative payment record.
 - Invoice details.
 - Transaction identifiers.
@@ -983,6 +1033,7 @@ Sections:
 - Audit trail.
 
 Authorized actions:
+
 - Reconcile.
 - Request/manual review.
 - Retry fulfillment if eligible.
@@ -993,6 +1044,7 @@ Use confirmation dialogs, permission gates and evidence panels.
 ## B8. Challenge Review Queue
 
 Display:
+
 - Challenge attempt ID.
 - Trader.
 - Account size.
@@ -1003,6 +1055,7 @@ Display:
 - Review timestamp.
 
 Review detail must include:
+
 - Purchased rules.
 - Qualification snapshot.
 - Flat-position/order evidence.
@@ -1017,6 +1070,7 @@ A profit target alone must never be shown as automatic Admin approval.
 ## B9. KYC Review Queue
 
 Display:
+
 - Case ID.
 - Trader.
 - Submission number.
@@ -1025,6 +1079,7 @@ Display:
 - Assigned/reviewer information when available.
 
 ### KYC detail
+
 - Applicant information.
 - Submitted document previews.
 - Verification checklist.
@@ -1038,6 +1093,7 @@ Use protected document-view interactions rather than exposing downloadable docum
 ## B10. Funded Account Operations
 
 Show:
+
 - Pending funded activations.
 - Active funded accounts.
 - Restricted accounts.
@@ -1056,12 +1112,15 @@ Create funded activation dialogue with reason and relevant prerequisite evidence
 Create a payout operations console.
 
 Left:
+
 - Filterable payout request list.
 
 Right:
+
 - Selected payout detail.
 
 Detail includes:
+
 - Trader.
 - Funded account.
 - Gross amount.
@@ -1077,6 +1136,7 @@ Detail includes:
 Actions should represent supported request-state transitions and PAID evidence recording.
 
 Include:
+
 - Approval or rejection where supported.
 - Required reason.
 - Reauthentication.
@@ -1111,6 +1171,7 @@ Show dangerous or unresolved trading conditions visibly.
 ## B13. Inventory and Sales Windows
 
 Include:
+
 - Product inventory summary.
 - Sale windows.
 - Create/edit sale window.
@@ -1123,6 +1184,7 @@ Include:
 ## B14. Coupon Management
 
 Create:
+
 - Campaign list.
 - Create coupon.
 - Edit coupon.
@@ -1139,6 +1201,7 @@ Separate free grants, discounts and actual settled revenue.
 ## B15. Bundle Orders
 
 Show:
+
 - Order ID.
 - Trader.
 - Purchased items.
@@ -1162,6 +1225,7 @@ Provide comprehensive business analytics across:
 - Coupon performance.
 
 Add:
+
 - Date filters.
 - Metric summary.
 - Daily series.
@@ -1173,7 +1237,9 @@ Add:
 - Missing-data indicators.
 
 ### Metric drilldown screen
+
 Create a separate detail page for each selected metric with:
+
 - Exact authoritative value.
 - Date range.
 - Definition.
@@ -1190,6 +1256,7 @@ Create a separate detail page for each selected metric with:
 Create a dedicated comparison table for the five current weekly challenge sizes.
 
 Display:
+
 - Account tier.
 - Current weekly price.
 - Sales activity.
@@ -1204,6 +1271,7 @@ Do not mix historical retired products into the live-sale catalog.
 Create an operational monitoring dashboard.
 
 Sections:
+
 - Overall system readiness evidence.
 - API dependencies.
 - Database dependency.
@@ -1223,6 +1291,7 @@ Do not label a system healthy from missing evidence.
 Design a UTC calendar management workspace.
 
 Include:
+
 - Week selector.
 - Monday-to-Monday schedule.
 - Create weekly draft.
@@ -1242,6 +1311,7 @@ Funded news restrictions must be visually distinguished from evaluation news per
 ## B20. Competition Administration
 
 Create:
+
 - Competition list.
 - Create competition draft.
 - Competition detail.
@@ -1259,6 +1329,7 @@ Dangerous lifecycle actions require confirmation and audited reasons.
 ## B21. Admin Users
 
 Create:
+
 - Admin list.
 - Roles.
 - Permissions.
@@ -1274,6 +1345,7 @@ Require visible fresh authorization for privileged changes.
 ## B22. Governance
 
 Create:
+
 - Access-review request form.
 - Requested permission/role change.
 - Requester.
@@ -1287,6 +1359,7 @@ Create:
 ## B23. Audit Logs
 
 Searchable audit table:
+
 - Timestamp.
 - Actor.
 - Action.
@@ -1296,6 +1369,7 @@ Searchable audit table:
 - Detail.
 
 Filters:
+
 - Actor.
 - Action.
 - Entity type.
@@ -1310,6 +1384,7 @@ Create a side panel showing an individual audit record.
 Create a visually distinctive emergency-control workspace.
 
 Features:
+
 - Break-glass status.
 - Activation/revocation workflow.
 - Global new-order halt control.
@@ -1326,6 +1401,7 @@ Never make this look like an ordinary toggle.
 ## B25. Balance Adjustment
 
 Create:
+
 - Account selector.
 - Current balance.
 - Requested target balance.
@@ -1343,6 +1419,7 @@ The UI must prominently show that this is a privileged audited financial operati
 ## B26. Admin Security, Login and Invitation
 
 Create:
+
 - Admin login.
 - Additional authentication steps where required.
 - Admin invitation acceptance.
@@ -1363,6 +1440,7 @@ Support users must not be given Admin-only financial or trading controls.
 ## C1. Support Overview
 
 Create queue-summary cards:
+
 - Open tickets.
 - Unassigned tickets.
 - Tickets assigned to me.
@@ -1379,6 +1457,7 @@ Use actual supported queue information; do not invent SLA metrics as real.
 Design a powerful searchable table.
 
 Columns:
+
 - Ticket ID.
 - Subject.
 - Customer.
@@ -1389,6 +1468,7 @@ Columns:
 - Last update.
 
 Filters:
+
 - Search.
 - Status.
 - Priority.
@@ -1403,6 +1483,7 @@ Support pagination and empty states.
 Create a three-column desktop layout.
 
 ### Left column — Ticket information
+
 - Ticket ID.
 - Subject.
 - Status.
@@ -1413,6 +1494,7 @@ Create a three-column desktop layout.
 - Relevant account/payment reference when available.
 
 ### Center column — Conversation
+
 - Customer messages.
 - Support replies.
 - Timestamps.
@@ -1424,6 +1506,7 @@ Create a three-column desktop layout.
 Internal notes must have a visibly different treatment and must never appear on the customer side of the prototype.
 
 ### Right column — Customer context
+
 - Customer name.
 - Trader ID.
 - Verified contact context.
@@ -1433,6 +1516,7 @@ Internal notes must have a visibly different treatment and must never appear on 
 - Relevant history.
 
 ### Available actions
+
 - Claim ticket.
 - Release ticket.
 - Transfer assignment.
@@ -1462,6 +1546,7 @@ Use confirmation dialogs where appropriate.
 Provide a restricted, read-only competition investigation interface.
 
 Show:
+
 - Competition lookup.
 - Participant entry.
 - Rank and score.
@@ -1480,6 +1565,7 @@ Do not add rank editing or prize-payment actions.
 ## C6. Support Security
 
 Create:
+
 - Active support sessions.
 - Session metadata.
 - Session revocation.
@@ -1499,6 +1585,7 @@ Build a coherent component system shared across the three portals.
 Include:
 
 ### Navigation
+
 - Sidebar.
 - Collapsed sidebar.
 - Header.
@@ -1510,6 +1597,7 @@ Include:
 - Pagination.
 
 ### Data components
+
 - Metric card.
 - Equity chart.
 - Candlestick chart area.
@@ -1524,6 +1612,7 @@ Include:
 - Empty state.
 
 ### Forms
+
 - Text input.
 - Numeric input.
 - Password field.
@@ -1537,6 +1626,7 @@ Include:
 - Action confirmation.
 
 ### Dialogs
+
 - Order submission confirmation.
 - Position close.
 - Partial close.
@@ -1552,6 +1642,7 @@ Include:
 ### State variants
 
 Every important component should demonstrate:
+
 - Default.
 - Hover.
 - Focus.
@@ -1631,6 +1722,7 @@ Create prototype connections for all ten flows.
 Every important page must work on mobile and tablet.
 
 Use:
+
 - Collapsible navigation.
 - Mobile cards instead of unreadable wide tables where appropriate.
 - Horizontal table scrolling when necessary.
@@ -1641,6 +1733,7 @@ Use:
 ### Feedback
 
 Show informative feedback for:
+
 - Loading.
 - Validation.
 - Success.
@@ -1710,6 +1803,7 @@ Produce the following:
 Do not reduce complex pages to a title and three generic cards.
 
 For every route, show:
+
 - Actual purpose.
 - Essential content.
 - Information hierarchy.

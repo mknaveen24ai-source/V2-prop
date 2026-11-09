@@ -1,5 +1,7 @@
 # P0-RISK-002 implementation report
 
+> 2026-11-08: Historical implementation evidence: business policy and runtime claims below describe the recorded earlier revision. PV-ROLLING-MODEL-002 supersedes current-policy use of calendar billing, 3× fees, 30-day trading inactivity, old payout gates/splits, flatness-before-qualification and evaluation-to-Funded subscription transfer. Historical financial, purchased-rule, migration and test evidence remains unchanged. Current policy: [rolling model policy](../01-product/rolling-model-policy.md). Specification: [implementation spec](../engineering/PV-ROLLING-MODEL-002-IMPLEMENTATION-SPEC.md).
+
 Date: 2026-10-11. Repository: `/home/prime24/prop firm`. Base branch: `main`. Base HEAD and preflight remote main: `199788752086eb06a7ed8b15502165e95707c06d`.
 
 ## A. Implementation status — BLOCKED

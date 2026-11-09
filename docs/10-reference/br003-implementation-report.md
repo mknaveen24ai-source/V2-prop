@@ -1,5 +1,7 @@
 # Prop Venturas BR003 RC1 correction report
 
+> 2026-11-08: Historical implementation evidence: business policy and runtime claims below describe the recorded earlier revision. PV-ROLLING-MODEL-002 supersedes current-policy use of calendar billing, 3× fees, 30-day trading inactivity, old payout gates/splits, flatness-before-qualification and evaluation-to-Funded subscription transfer. Historical financial, purchased-rule, migration and test evidence remains unchanged. Current policy: [rolling model policy](../01-product/rolling-model-policy.md). Specification: [implementation spec](../engineering/PV-ROLLING-MODEL-002-IMPLEMENTATION-SPEC.md).
+
 Date: 2026-10-19 (Asia/Kolkata). Current status: **BR003_RC1_LOCAL_VALIDATION_PASS_REVIEW_PENDING**.
 
 Checkout `/home/prime24/prop firm`, branch `main`, unchanged HEAD `a1d88da1166cf692d23c7f33f9c8c2a72a5102cc`. This is Codex local correction and validation evidence, not independent Antigravity acceptance, CTO acceptance, remote CI, publication or deployment.

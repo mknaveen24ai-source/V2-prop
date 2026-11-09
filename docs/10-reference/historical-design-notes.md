@@ -1,5 +1,7 @@
 # Historical contracts and design knowledge
 
+> 2026-11-08: Historical implementation evidence: business policy and runtime claims below describe the recorded earlier revision. PV-ROLLING-MODEL-002 supersedes current-policy use of calendar billing, 3× fees, 30-day trading inactivity, old payout gates/splits, flatness-before-qualification and evaluation-to-Funded subscription transfer. Historical financial, purchased-rule, migration and test evidence remains unchanged. Current policy: [rolling model policy](../01-product/rolling-model-policy.md). Specification: [implementation spec](../engineering/PV-ROLLING-MODEL-002-IMPLEMENTATION-SPEC.md). Current implemented rules: [evaluation rules](../01-product/evaluation-rules.md) and [funded rules](../01-product/funded-rules.md).
+
 **Status:** HISTORICAL / PLANNED where stated. This consolidates unique relevant knowledge from superseded numbered design specifications. It is not a second current product specification.
 
 DOCS-002 exact originals remain in preserved local Git at `5a1dfa07c7db5eee4e2f29d2f1410cbfa389f187`; DOCS-001 also recorded its earlier `27ea7d8466d40cf6207bb75cc9687e4ee891eead` snapshot. The [migration matrix](documentation-inventory.md) records each old path, purpose, accuracy, unique knowledge, source/reference dependency and destination. Use `git show <base>:<old-path>` for an original draft; do not treat it as current authority.

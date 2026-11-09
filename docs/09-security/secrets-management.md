@@ -4,7 +4,7 @@
 
 ## Classification and storage
 
-Private values include database credentials, JWT signing keys, Admin TOTP encryption key, internal service secret, Resend/Plisio API keys, auth-email/KYC/payout encryption keys and authenticated provider settings. Use approved private environment injection; never put actual values in docs, Git, screenshots, issues, API errors or commands that will be logged.
+Private values include database credentials, JWT signing keys, Admin TOTP encryption key, internal service secret, Resend API key, NOWPayments API key and IPN secret, auth-email/KYC/payout encryption keys and authenticated provider settings. Use approved private environment injection; never put actual values in docs, Git, screenshots, issues, API errors or commands that will be logged.
 
 Local/example material is deliberately unsuitable for nonlocal use. Do not copy it into staging/production. Public Vite prefixes `VITE_` and `NEXT_PUBLIC_` expose values to a browser; only reviewed public URLs/display settings belong there.
 

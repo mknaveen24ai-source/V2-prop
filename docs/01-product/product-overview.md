@@ -1,25 +1,27 @@
 # Product overview
 
-Prop Venturas sells evaluation access to simulated trading accounts. Account balances, order fills, positions, equity, and trading results belong to a simulation. Challenge purchase payments and approved payout records are distinct commercial workflows; a simulated account balance is not a customer deposit or withdrawable principal.
+Prop Venturas sells evaluation access to simulated trading accounts. Account balances, order fills, positions, equity and trading results belong to a simulation. Challenge purchase payments and approved payout records are distinct commercial workflows; a simulated account balance is not a customer deposit or withdrawable principal.
 
-**Status:** evaluation, trading, account review, funded activation, payments, payouts, competitions, and support have source implementations. Public availability and backend production operation are **UNKNOWN** in this source review. The public marketing copy identifies the platform as pre-launch.
+**Status:** current approved policy for the rolling model (PV-ROLLING-MODEL-002), written against HEAD `7a9456b` plus uncommitted Phase 8–10 work on 2026-11-08. Evaluation, trading, qualification, funded activation, rolling payments, payouts, affiliates, competitions and support have source implementations. Public availability and backend production operation are **UNKNOWN** in this source review; the public marketing copy identifies the platform as pre-launch. See the [rolling model policy](rolling-model-policy.md) for numbers and wording.
 
 ## Account journey
 
-A confirmed paid checkout creates independent purchased challenge items. Each current One-Step item provisions one challenge, one phase, one attempt, and one trading account. Trading starts under captured rules. Qualifying settled, flat accounts enter `PENDING_ADMIN_REVIEW`; the trading account locks while an authorized reviewer decides. Passing leads to a funded activation workflow gated by approved KYC and funded capacity.
+A trader buys a weekly rolling subscription (1 to 4 weeks, any day) for One-Step or Two-Step at one of five sizes. A confirmed paid checkout creates independent purchased challenge items; each provisions one challenge, one attempt per phase and one trading account under captured rules. Coverage runs in continuous 168-hour weeks from the committed payment, and renewals add time. If coverage lapses, new trading stops and positions are closed at genuine prices; 240 unpaid hours or 240 hours without a qualifying trade event close the account permanently.
 
-`HOLD` and `REJECT` are review outcomes, not browser-derived pass/fail calculations. Breach handling uses a separate durable liquidation workflow. `ONE_STEP` is the only challenge type and `PROP_VENTURAS_ONE_STEP` ("Prop Venturas One-Step") the only model, so every account has exactly one phase. The database rejects any other challenge type from migration 0058.
+Qualification happens immediately when realized balance and equity both reach the phase target and consistency and risk checks pass: the system snapshots, blocks conflicting trading, closes positions at genuine executable prices and reconciles before the phase passes. Two-Step phase 2 resets to the original principal and carries paid time and inactivity. After the final phase, Funded needs a separately purchased Funded subscription plus approval, KYC and capacity checks; evaluation time does not transfer. `HOLD` and `REJECT` are review outcomes, not browser-derived results. Breach handling uses a separate durable liquidation workflow.
 
-The trader app offers account progress, terminal, closed-trade history, analytics, KYC, funded accounts, payout requests, competition views, and support tickets. Admin manages authorized operations; Support handles assigned tickets with a restricted credential surface.
+Funded accounts have a static 98% floor, and trader payouts can be requested every day once the realized balance reaches 102% of principal, with a 60/70/80/90/100% share by PAID count and an Admin Proceed step to release the post-request trading hold.
+
+The trader app shows account progress, server-UTC subscription and inactivity timers, the terminal, closed-trade history, analytics, KYC, funded accounts, payout requests, affiliate tiers and withdrawals, competition views and support tickets. Admin manages authorized operations; Support handles assigned tickets with a restricted, read-only lifecycle context.
 
 ## Boundaries
 
-Only the current catalog defines new-sale products. Inventory and account capacity can prevent checkout even when a price exists. Profit target alone never guarantees passing. A public marketing page, a schema table, or a polished screen does not prove a released feature.
+Only the current catalog defines new-sale products. Inventory and account capacity can prevent checkout even when a price exists. Profit target alone never guarantees passing. A public marketing page, a schema table or a polished screen does not prove a released feature, and rolling surfaces stay unavailable until the server capability read reports `LIVE` **[RV]**.
 
-AI explanations and coaching are planned. Order execution, settlement, risk breaches, qualification, and payouts remain deterministic and authorized.
+AI explanations and coaching are planned. Order execution, settlement, risk breaches, qualification and payouts remain deterministic and authorized.
 
 ## Sources and validation
 
-Read the [shared catalog](../../packages/shared/src/challenge-products/index.ts), [challenge lifecycle](../../apps/api/src/modules/challenges/infrastructure/drizzle-challenge-lifecycle.persistence.ts), [funded activation](../../apps/api/src/modules/funded/infrastructure/drizzle-universal-funded-service.ts), and [marketing catalog](../../apps/marketing/src/data/evaluation-catalog.ts). Lifecycle integration coverage exists under the API challenges module; it was not executed for DOCS-001.
+Read the [approved prices](../../packages/shared/src/challenge-products/rolling-prices.ts), [shared catalog](../../packages/shared/src/challenge-products/index.ts), [challenge lifecycle](../../apps/api/src/modules/challenges/infrastructure/drizzle-challenge-lifecycle.persistence.ts), [funded activation](../../apps/api/src/modules/funded/infrastructure/drizzle-universal-funded-service.ts) and [marketing catalog](../../apps/marketing/src/data/evaluation-catalog.ts). Integration coverage exists in the owning modules; this documentation task did not execute it.
 
-Related: [business model](business-model.md), [evaluation rules](evaluation-rules.md), [funded rules](funded-rules.md), [competitions](competitions.md).
+Related: [rolling model policy](rolling-model-policy.md), [business model](business-model.md), [evaluation rules](evaluation-rules.md), [funded rules](funded-rules.md), [competitions](competitions.md).

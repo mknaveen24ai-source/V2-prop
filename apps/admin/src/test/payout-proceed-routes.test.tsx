@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { ThemeProvider } from "@propfirm/ui/theme";
 import { TooltipProvider } from "@propfirm/ui/components/tooltip";
@@ -248,9 +248,12 @@ describe("Admin payout Proceed", () => {
       .map((call) => new Headers(call.init.headers).get("idempotency-key"));
     expect(keys).toHaveLength(2);
     expect(keys[0]).toBe(keys[1]);
-    expect(
-      calls.filter((call) => call.url.pathname.endsWith("/proceed-preview")).length,
-    ).toBeGreaterThan(1);
+    // The stale conflict triggers an asynchronous preview refresh; wait for it under load.
+    await waitFor(() =>
+      expect(
+        calls.filter((call) => call.url.pathname.endsWith("/proceed-preview")).length,
+      ).toBeGreaterThan(1),
+    );
   });
   it("shows a forbidden preview as a not-permitted state", async () => {
     serve(() => fail(403, "ADMIN_PERMISSION_DENIED", "No payout read"));

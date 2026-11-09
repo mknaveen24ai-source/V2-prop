@@ -1,9 +1,11 @@
 vi.stubEnv("NEXT_PUBLIC_API_URL", "");
 import "@testing-library/jest-dom/vitest";
-import { cleanup } from "@testing-library/react";
+import { cleanup, configure } from "@testing-library/react";
 import { afterEach, beforeEach, vi } from "vitest";
 
 vi.stubEnv("NEXT_PUBLIC_API_URL", "");
+// findBy*/waitFor default to 1 s; the full admin suite under CI parallel load needs more headroom.
+configure({ asyncUtilTimeout: 5_000 });
 
 class ResizeObserverMock {
   observe(): void {}

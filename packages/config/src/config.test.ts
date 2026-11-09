@@ -3,7 +3,12 @@ import { describe, expect, it } from "vitest";
 import { loadDatabaseToolingConfig } from "./database-tooling.js";
 import { ConfigurationError, LOCAL_PORTS } from "./environment.js";
 import { loadPublicRealtimeConfig, loadWebConfig } from "./public.js";
-import { loadApiConfig, loadEngineConfig, loadWorkerConfig } from "./server.js";
+import {
+  SERVICE_ENVIRONMENT_KEYS,
+  loadApiConfig,
+  loadEngineConfig,
+  loadWorkerConfig,
+} from "./server.js";
 import type { RawEnvironment } from "./raw-environment.js";
 
 const BASE_ENVIRONMENT = {
@@ -38,12 +43,12 @@ const PRODUCTION_ENVIRONMENT = {
   KYC_PRIVATE_STORAGE_ROOT: "/srv/prop-venturas/private/kyc",
   MARKET_DATA_PROVIDER: "biquote",
   BIQUOTE_BASE_URL: "https://biquote.example.test",
-  PAYMENT_PROVIDER: "plisio",
-  PLISIO_API_KEY: "production-api-key",
-  PLISIO_CALLBACK_URL: "https://api.example.test/api/v1/webhooks/payments/plisio",
-  PLISIO_SUCCESS_URL: "https://trader.example.test/checkout/success",
-  PLISIO_FAILURE_URL: "https://trader.example.test/checkout/failure",
-  PLISIO_ALLOWED_PSYS_CIDS: "BTC,USDT_TRX",
+  PAYMENT_PROVIDER: "nowpayments",
+  NOWPAYMENTS_API_KEY: "synthetic-np-api-key-0001",
+  NOWPAYMENTS_IPN_SECRET: "synthetic-np-ipn-secret-0001",
+  NOWPAYMENTS_IPN_CALLBACK_URL: "https://api.example.test/api/v1/webhooks/payments/nowpayments",
+  NOWPAYMENTS_SUCCESS_URL: "https://trader.example.test/checkout/success",
+  NOWPAYMENTS_CANCEL_URL: "https://trader.example.test/checkout/cancel",
   AUTH_EMAIL_PROVIDER: "resend",
   AUTH_EMAIL_FROM: "security@example.test",
   RESEND_API_KEY: "re_fixture_only",
@@ -162,40 +167,67 @@ describe("typed runtime configuration", () => {
     });
   });
 
-  it("loads production Plisio configuration without exposing an API key to clients", () => {
+  it("loads production NOWPayments configuration with documented defaults", () => {
     expect(loadApiConfig(PRODUCTION_ENVIRONMENT).payment).toEqual({
-      provider: "plisio",
+      provider: "nowpayments",
       mockCallbackSecret: null,
       sourceCurrency: "USD",
-      requestTimeoutMilliseconds: 10_000,
+      requestTimeoutMilliseconds: 8_000,
       webhookMaximumBodyBytes: 65_536,
-      plisio: {
-        baseUrl: "https://api.plisio.net/api/v1",
-        apiKey: "production-api-key",
-        callbackUrl: "https://api.example.test/api/v1/webhooks/payments/plisio",
+      nowpayments: {
+        baseUrl: "https://api.nowpayments.io",
+        apiKey: "synthetic-np-api-key-0001",
+        ipnSecret: "synthetic-np-ipn-secret-0001",
+        ipnSignatureProfile: null,
+        authEmail: null,
+        authPassword: null,
+        ipnCallbackUrl: "https://api.example.test/api/v1/webhooks/payments/nowpayments",
         successUrl: "https://trader.example.test/checkout/success",
-        failureUrl: "https://trader.example.test/checkout/failure",
-        expireMinutes: 60,
-        allowedPsysCids: ["BTC", "USDT_TRX"],
+        cancelUrl: "https://trader.example.test/checkout/cancel",
+        partiallyPaidUrl: null,
+        createEnabled: false,
+        payCurrencies: [],
+        checkoutTtlMinutes: 60,
+        requestTimeoutMilliseconds: 8_000,
+        maxResponseBytes: 1_048_576,
+        fixedRate: true,
+        feePaidByUser: false,
+        lateWatchHours: 168,
       },
       reconciliation: {
         batchSize: 25,
         staleAfterSeconds: 120,
         claimTtlSeconds: 300,
-        maximumAttempts: 12,
+        maximumConsecutiveFailures: 12,
+        pendingPollSeconds: 60,
         baseBackoffSeconds: 60,
       },
     });
   });
 
-  it.each(["PLISIO_API_KEY", "PLISIO_CALLBACK_URL", "PLISIO_SUCCESS_URL", "PLISIO_FAILURE_URL"])(
-    "requires %s whenever Plisio mode is selected",
-    (field) => {
-      expect(() => loadApiConfig({ ...PRODUCTION_ENVIRONMENT, [field]: undefined })).toThrow(
-        `Invalid api configuration: ${field}`,
-      );
-    },
-  );
+  it("lets an operator pin one IPN signature profile and rejects unknown profiles", () => {
+    expect(
+      loadApiConfig({
+        ...PRODUCTION_ENVIRONMENT,
+        NOWPAYMENTS_IPN_SIGNATURE_PROFILE: "SORTED_RECURSIVE_RAW_TOKENS",
+      }).payment.nowpayments.ipnSignatureProfile,
+    ).toBe("SORTED_RECURSIVE_RAW_TOKENS");
+    expect(() =>
+      loadApiConfig({ ...PRODUCTION_ENVIRONMENT, NOWPAYMENTS_IPN_SIGNATURE_PROFILE: "MD5" }),
+    ).toThrow("Invalid api configuration: NOWPAYMENTS_IPN_SIGNATURE_PROFILE");
+  });
+
+  it.each([
+    "NOWPAYMENTS_API_KEY",
+    "NOWPAYMENTS_IPN_SECRET",
+    "NOWPAYMENTS_IPN_CALLBACK_URL",
+    "NOWPAYMENTS_SUCCESS_URL",
+    "NOWPAYMENTS_CANCEL_URL",
+  ])("requires %s whenever NOWPayments mode is selected", (field) => {
+    expect(() => loadApiConfig({ ...PRODUCTION_ENVIRONMENT, [field]: undefined })).toThrow(
+      `Invalid api configuration: ${field}`,
+    );
+  });
 
   it("allows deterministic mock payments in test and rejects mock in production", () => {
     expect(
@@ -206,22 +238,71 @@ describe("typed runtime configuration", () => {
     );
   });
 
-  it("validates an optional unique Plisio currency allowlist", () => {
-    for (const currencies of ["BTC,BTC", "BTC,USDT TRX", ""]) {
-      expect(() =>
-        loadApiConfig({ ...BASE_ENVIRONMENT, PLISIO_ALLOWED_PSYS_CIDS: currencies }),
-      ).toThrow("Invalid api configuration: PLISIO_ALLOWED_PSYS_CIDS");
+  it("rejects the retired plisio provider with a message that names NOWPayments", () => {
+    for (const environment of [PRODUCTION_ENVIRONMENT, BASE_ENVIRONMENT]) {
+      let caught: unknown;
+      try {
+        loadApiConfig({ ...environment, PAYMENT_PROVIDER: "plisio" });
+      } catch (error) {
+        caught = error;
+      }
+      expect(caught).toBeInstanceOf(ConfigurationError);
+      const configurationError = caught as ConfigurationError;
+      expect(configurationError.message).toBe("Invalid api configuration: PAYMENT_PROVIDER");
+      expect(configurationError.issueMessages.join(" ")).toContain("NOWPayments");
+      expect(configurationError.issueMessages.join(" ")).toContain("retired");
     }
   });
 
-  it("bounds the Plisio request timeout at ten seconds", () => {
+  it("accepts a documented accepted-coin allowlist and rejects malformed ones", () => {
+    const parsed = loadApiConfig({
+      ...BASE_ENVIRONMENT,
+      NOWPAYMENTS_PAY_CURRENCIES: " btc:BTC:BITCOIN_MAINNET , usdttrc20:USDT:TRON_TRC20 ",
+    }).payment.nowpayments.payCurrencies;
+    expect(parsed).toEqual([
+      { code: "btc", asset: "BTC", network: "BITCOIN_MAINNET" },
+      { code: "usdttrc20", asset: "USDT", network: "TRON_TRC20" },
+    ]);
+    for (const value of [
+      "btc",
+      "btc:BTC",
+      "BTC:BTC:BITCOIN_MAINNET",
+      "btc:BTC:TRON_TRC20",
+      "usdt:USDT:BITCOIN_MAINNET",
+      "usdt:USDT:ETHEREUM",
+      "eth:ETH:ETHEREUM",
+      "btc:BTC:BITCOIN_MAINNET,btc:BTC:BITCOIN_MAINNET",
+      "usdttrc20:USDT:TRON_TRC20,usdttrx:USDT:TRON_TRC20",
+      "btc:BTC:BITCOIN_MAINNET,",
+      "btc:BTC:BITCOIN_MAINNET:extra",
+    ]) {
+      expect(
+        () => loadApiConfig({ ...BASE_ENVIRONMENT, NOWPAYMENTS_PAY_CURRENCIES: value }),
+        value,
+      ).toThrow("Invalid api configuration: NOWPAYMENTS_PAY_CURRENCIES");
+    }
+  });
+
+  it("bounds the NOWPayments request timeout at ten seconds", () => {
     expect(
-      loadApiConfig({ ...BASE_ENVIRONMENT, PLISIO_REQUEST_TIMEOUT_MS: "2500" }).payment
+      loadApiConfig({ ...BASE_ENVIRONMENT, NOWPAYMENTS_REQUEST_TIMEOUT_MS: "2500" }).payment
         .requestTimeoutMilliseconds,
     ).toBe(2_500);
     expect(() =>
-      loadApiConfig({ ...BASE_ENVIRONMENT, PLISIO_REQUEST_TIMEOUT_MS: "10001" }),
-    ).toThrow("Invalid api configuration: PLISIO_REQUEST_TIMEOUT_MS");
+      loadApiConfig({ ...BASE_ENVIRONMENT, NOWPAYMENTS_REQUEST_TIMEOUT_MS: "10001" }),
+    ).toThrow("Invalid api configuration: NOWPAYMENTS_REQUEST_TIMEOUT_MS");
+  });
+
+  it("replaces reconciliation attempts with consecutive failures and a pending poll cadence", () => {
+    const loaded = loadApiConfig({
+      ...BASE_ENVIRONMENT,
+      PAYMENT_RECONCILIATION_MAX_CONSECUTIVE_FAILURES: "20",
+      PAYMENT_RECONCILIATION_PENDING_POLL_SECONDS: "30",
+    }).payment.reconciliation;
+    expect(loaded).toMatchObject({ maximumConsecutiveFailures: 20, pendingPollSeconds: 30 });
+    expect(Object.hasOwn(loaded, "maximumAttempts")).toBe(false);
+    expect(SERVICE_ENVIRONMENT_KEYS.api).not.toContain("PAYMENT_RECONCILIATION_MAX_ATTEMPTS");
+    expect(SERVICE_ENVIRONMENT_KEYS.api.some((key) => key.startsWith("PLISIO_"))).toBe(false);
   });
 
   it("loads explicit execution cost configuration without Number conversion of prices", () => {

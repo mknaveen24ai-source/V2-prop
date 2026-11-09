@@ -32,6 +32,10 @@
       "types": "./dist/ids/index.d.ts",
       "default": "./dist/ids/index.js"
     },
+    "./payments": {
+      "types": "./dist/payments/index.d.ts",
+      "default": "./dist/payments/index.js"
+    },
     "./rolling-billing": {
       "types": "./dist/rolling-billing/index.d.ts",
       "default": "./dist/rolling-billing/index.js"

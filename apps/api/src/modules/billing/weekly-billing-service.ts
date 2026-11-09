@@ -23,7 +23,7 @@ import {
   databaseTransactionForPaymentSettlement,
   paymentSettlementTransactionForDatabaseTransaction,
 } from "../commerce/infrastructure/payment-settlement-transaction.js";
-import type { BillingPort } from "./billing-port.js";
+import type { BillingPort, ReservePaymentInput } from "./billing-port.js";
 
 interface Obligation extends QueryResultRow {
   id: string;
@@ -588,7 +588,7 @@ export class WeeklyBillingService implements BillingPort {
     });
   }
 
-  async reservePayment(input: { userId: string; obligationId: string; idempotencyKey: string }) {
+  async reservePayment(input: ReservePaymentInput) {
     return this.transaction(async (tx) => {
       let o = (
         await tx.query<Obligation>("SELECT * FROM billing_obligations WHERE id=$1", [
@@ -649,7 +649,7 @@ export class WeeklyBillingService implements BillingPort {
       const id = randomUUID(),
         publicId = randomUUID();
       await tx.query(
-        `INSERT INTO payments(id,public_payment_id,idempotency_key,user_id,purpose,challenge_checkout_id,billing_obligation_id,asset,network,status,provider,created_at,updated_at) VALUES($1,$2,$3,$4,$5,$6,$7,'CRYPTO','PLISIO_HOSTED','CREATED','PLISIO',$8,$8)`,
+        `INSERT INTO payments(id,public_payment_id,idempotency_key,user_id,purpose,challenge_checkout_id,billing_obligation_id,asset,network,status,provider,created_at,updated_at) VALUES($1,$2,$3,$4,$5,$6,$7,'CRYPTO',$9,'CREATED',$10,$8,$8)`,
         [
           id,
           publicId,
@@ -659,6 +659,8 @@ export class WeeklyBillingService implements BillingPort {
           o.purpose === "SUBSCRIPTION_PURCHASE" ? s.initial_checkout_id : null,
           o.id,
           now,
+          input.network ?? "NOWPAYMENTS_HOSTED",
+          input.provider ?? "NOWPAYMENTS",
         ],
       );
       return { id, public_payment_id: publicId, created: true };
@@ -807,9 +809,16 @@ export class WeeklyBillingService implements BillingPort {
       [randomUUID(), s.id, row.id, paymentId, row.period_start, row.period_end, at],
     );
     await this.recognizeAffiliate(tx, s.user_id, row, paymentId, at);
+    const settledProvider = (
+      await tx.query<{ provider: string } & QueryResultRow>(
+        "SELECT provider FROM payments WHERE id=$1",
+        [paymentId],
+      )
+    ).rows[0]?.provider;
+    if (settledProvider === undefined) throw new Error("PAYMENT_NOT_FOUND");
     await tx.query(
       "UPDATE billing_obligations SET state='SETTLED',settlement_identifier=$2,settled_at=$3,updated_at=$3,version=version+1 WHERE id=$1",
-      [row.id, `PLISIO:${invoice.id}`, at],
+      [row.id, `${settledProvider}:${invoice.id}`, at],
     );
     if (row.purpose === "FUNDED_UNLOCK")
       await tx.query(

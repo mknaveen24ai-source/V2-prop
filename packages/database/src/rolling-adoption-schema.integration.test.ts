@@ -511,7 +511,7 @@ describe("T1 fresh chain: migration 0066 objects and the Phase 3 guards for non-
     await setClock(T0);
   });
 
-  it("applies the journaled chain with 0066 as the final entry", async () => {
+  it("applies the journaled chain with 0066 at index 66 (0067 follows)", async () => {
     const journal = JSON.parse(
       readFileSync(
         fileURLToPath(new URL("./migrations/meta/_journal.json", import.meta.url)),
@@ -520,7 +520,7 @@ describe("T1 fresh chain: migration 0066 objects and the Phase 3 guards for non-
     ) as {
       entries: { idx: number; version: string; when: number; tag: string; breakpoints: boolean }[];
     };
-    const last = must(journal.entries[journal.entries.length - 1]);
+    const last = must(journal.entries[66]);
     expect(last).toEqual({
       idx: 66,
       version: "7",
@@ -534,7 +534,7 @@ describe("T1 fresh chain: migration 0066 objects and the Phase 3 guards for non-
       must((await q("SELECT count(*)::int AS n FROM drizzle.__drizzle_migrations")).rows[0])["n"],
     );
     expect(applied).toBe(journal.entries.length);
-    expect(applied).toBe(67);
+    expect(applied).toBe(68);
     const tables = Number(
       must(
         (
@@ -545,7 +545,7 @@ describe("T1 fresh chain: migration 0066 objects and the Phase 3 guards for non-
         ).rows[0],
       )["n"],
     );
-    expect(tables).toBe(179);
+    expect(tables).toBe(180);
   });
 
   it("creates exactly the two tables, the functions and the uniquely named lifecycle_authority triggers", async () => {

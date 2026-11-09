@@ -182,6 +182,7 @@ describe("PostgreSQL database foundation", () => {
       "password_reset_tokens",
       "payment_events",
       "payment_mismatch_reviews",
+      "payment_provider_inbox",
       "payment_provider_invoices",
       "payment_reconciliation_attempts",
       "payments",
@@ -237,7 +238,7 @@ describe("PostgreSQL database foundation", () => {
       [],
     );
 
-    expect(appliedMigrations.rows[0]?.count).toBe("67");
+    expect(appliedMigrations.rows[0]?.count).toBe("68");
 
     const index = await testDatabase.client.query<{ indexdef: string }>(
       `SELECT indexdef

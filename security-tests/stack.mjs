@@ -1,6 +1,6 @@
 // Disposable local stack for the security suite. Never touches docker-compose.yml containers.
 //   node security-tests/stack.mjs up       # PG/Redis containers, fresh DB, API + Engine + Caddy
-//   node security-tests/stack.mjs restart  # restart API/Engine/fake Plisio only; keeps the seeded DB
+//   node security-tests/stack.mjs restart  # restart API/Engine/fake NOWPayments only; keeps the seeded DB
 //   node security-tests/stack.mjs down
 // Writes the run state (ports, generated secrets) to security-tests/.state/stack.json (git-ignored).
 // SEC_PERF_PROBE_DIR=<dir> preloads perf/lib/event-loop-probe.mjs into each service.
@@ -29,9 +29,11 @@ const CADDY = {
   support: 18082,
   marketing: 18083,
 };
-const PORTS = { api: 14000, apiPlisio: 14010, engine: 14100, fakePlisio: 14200 };
+const PORTS = { api: 14000, apiNowpayments: 14010, engine: 14100, fakeNowpayments: 14200 };
 // O-01: every service exposes an internal metrics (Worker: health) listener beside its public port.
-const METRICS_PORTS = { api: 14001, apiPlisio: 14011, engine: 14101, worker: 14201 };
+const METRICS_PORTS = { api: 14001, apiNowpayments: 14011, engine: 14101, worker: 14201 };
+const FAKE_NOWPAYMENTS_API_KEY = "fake-nowpayments-key-for-local-security-tests";
+const FAKE_NOWPAYMENTS_AUTH_EMAIL = "listing@nowpayments.example.test";
 const PROTECTED = new Set(["propfirm-v2-postgres", "propfirm-v2-redis"]);
 
 const key = (bytes = 32) => randomBytes(bytes).toString("base64");
@@ -118,7 +120,7 @@ function startService(name, script, env, offset) {
   return child.pid;
 }
 
-/** Starts API (mock + Plisio paths), Engine and fake Plisio from a saved or fresh state. */
+/** Starts API (mock + NOWPayments paths), Engine and fake NOWPayments from a saved or fresh state. */
 function startServices(state) {
   const { secrets, origins } = state;
   const allowed = [origins.trader, origins.admin, origins.support].join(",");
@@ -135,7 +137,7 @@ function startServices(state) {
     ...common,
     REALTIME_TICKET_TTL_SECONDS: "5",
     API_PORT: String(port),
-    API_METRICS_PORT: String(port === PORTS.api ? METRICS_PORTS.api : METRICS_PORTS.apiPlisio),
+    API_METRICS_PORT: String(port === PORTS.api ? METRICS_PORTS.api : METRICS_PORTS.apiNowpayments),
     ENGINE_INTERNAL_URL: `http://127.0.0.1:${PORTS.engine}`,
     TRADER_JWT_SECRET: secrets.trader,
     ADMIN_JWT_SECRET: secrets.admin,
@@ -157,20 +159,30 @@ function startServices(state) {
     TRUSTED_PROXY_HOPS: "1",
     ...payment,
   });
-  const plisio = {
-    PAYMENT_PROVIDER: "plisio",
-    PLISIO_BASE_URL: `http://127.0.0.1:${PORTS.fakePlisio}/api/v1`,
-    PLISIO_API_KEY: "fake-plisio-key-for-local-security-tests",
-    PLISIO_CALLBACK_URL: `http://127.0.0.1:${PORTS.apiPlisio}/api/v1/payments/plisio/callback`,
-    PLISIO_SUCCESS_URL: `${origins.trader}/checkout/success`,
-    PLISIO_FAILURE_URL: `${origins.trader}/checkout/failure`,
+  const nowpayments = {
+    PAYMENT_PROVIDER: "nowpayments",
+    NOWPAYMENTS_API_BASE_URL: `http://127.0.0.1:${PORTS.fakeNowpayments}`,
+    NOWPAYMENTS_API_KEY: FAKE_NOWPAYMENTS_API_KEY,
+    NOWPAYMENTS_IPN_SECRET: secrets.nowpaymentsIpn,
+    NOWPAYMENTS_AUTH_EMAIL: FAKE_NOWPAYMENTS_AUTH_EMAIL,
+    NOWPAYMENTS_AUTH_PASSWORD: secrets.nowpaymentsAuth,
+    NOWPAYMENTS_IPN_CALLBACK_URL: `http://127.0.0.1:${PORTS.apiNowpayments}/api/v1/webhooks/payments/nowpayments`,
+    NOWPAYMENTS_SUCCESS_URL: `${origins.trader}/checkout/success`,
+    NOWPAYMENTS_CANCEL_URL: `${origins.trader}/checkout/failure`,
+    NOWPAYMENTS_CREATE_ENABLED: "true",
+    NOWPAYMENTS_PAY_CURRENCIES: "btc:BTC:BITCOIN_MAINNET,usdttrc20:USDT:TRON_TRC20",
   };
   const offset = state.clockOffsetMs;
   return {
-    fakePlisio: startService(
-      "fake-plisio",
-      resolve(here, "lib/fake-plisio.mjs"),
-      { FAKE_PLISIO_PORT: String(PORTS.fakePlisio), FAKE_PLISIO_API_KEY: plisio.PLISIO_API_KEY },
+    fakeNowpayments: startService(
+      "fake-nowpayments",
+      resolve(here, "lib/fake-nowpayments.mjs"),
+      {
+        FAKE_NOWPAYMENTS_PORT: String(PORTS.fakeNowpayments),
+        FAKE_NOWPAYMENTS_API_KEY: nowpayments.NOWPAYMENTS_API_KEY,
+        FAKE_NOWPAYMENTS_AUTH_EMAIL: nowpayments.NOWPAYMENTS_AUTH_EMAIL,
+        FAKE_NOWPAYMENTS_AUTH_PASSWORD: nowpayments.NOWPAYMENTS_AUTH_PASSWORD,
+      },
       offset,
     ),
     engine: startService(
@@ -201,10 +213,10 @@ function startServices(state) {
       }),
       offset,
     ),
-    apiPlisio: startService(
-      "api-plisio",
+    apiNowpayments: startService(
+      "api-nowpayments",
       "apps/api/dist/main.js",
-      apiEnv(PORTS.apiPlisio, plisio),
+      apiEnv(PORTS.apiNowpayments, nowpayments),
       offset,
     ),
     // Opt-in so the security suite keeps the environment it was validated against.
@@ -230,8 +242,8 @@ async function waitForServices(state) {
   await waitFor(async () => (await fetch(`${state.urls.api}/health/ready`)).ok, "API", 90_000);
   // /health/ready also opens the Redis client; a fresh API connects only lazily (see FIX_PROGRESS).
   await waitFor(
-    async () => (await fetch(`${state.urls.apiPlisio}/health/ready`)).ok,
-    "API (Plisio)",
+    async () => (await fetch(`${state.urls.apiNowpayments}/health/ready`)).ok,
+    "API (NOWPayments)",
   );
   await waitFor(async () => (await fetch(`${state.urls.engine}/live`)).ok, "Engine");
 }
@@ -288,6 +300,9 @@ async function up() {
     payout: key(),
     // S-03: the mock provider's callback secret is run-scoped, never the public constant.
     mockCallback: key(),
+    // Run-scoped NOWPayments IPN secret and fake listing password (never the API key).
+    nowpaymentsIpn: key(),
+    nowpaymentsAuth: key(),
   };
   const origins = {
     trader: `http://trader.localhost:${CADDY.trader}`,
@@ -370,11 +385,11 @@ async function up() {
     pids: {},
     urls: {
       api: `http://127.0.0.1:${PORTS.api}/api/v1`,
-      apiPlisio: `http://127.0.0.1:${PORTS.apiPlisio}/api/v1`,
+      apiNowpayments: `http://127.0.0.1:${PORTS.apiNowpayments}/api/v1`,
       engine: `http://127.0.0.1:${PORTS.engine}`,
       apiMetrics: `http://127.0.0.1:${METRICS_PORTS.api}`,
       engineMetrics: `http://127.0.0.1:${METRICS_PORTS.engine}`,
-      fakePlisio: `http://127.0.0.1:${PORTS.fakePlisio}`,
+      fakeNowpayments: `http://127.0.0.1:${PORTS.fakeNowpayments}`,
       caddyTrader: `http://127.0.0.1:${CADDY.trader}`,
       caddyAdmin: `http://127.0.0.1:${CADDY.admin}`,
       caddySupport: `http://127.0.0.1:${CADDY.support}`,

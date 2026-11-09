@@ -95,11 +95,11 @@ export function payment(status = "AWAITING_PAYMENT") {
     paymentId: PAYMENT_ID,
     checkoutId: CHECKOUT_ID,
     status,
-    provider: "PLISIO",
+    provider: "NOWPAYMENTS",
     asset: "CRYPTO",
-    network: "PLISIO_HOSTED",
+    network: "NOWPAYMENTS_HOSTED",
     providerStatus: status === "CONFIRMED" ? "completed" : "new",
-    checkoutLink: "https://plisio.net/invoice/secure-payment",
+    checkoutLink: "https://nowpayments.io/payment/?iid=4000000001",
     expiresAt: "2026-09-15T13:00:00.000Z",
   };
 }

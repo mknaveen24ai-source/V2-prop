@@ -2,16 +2,41 @@ import { randomUUID } from "node:crypto";
 import type { PaymentProvider } from "@propfirm/providers";
 import { PaymentProviderError } from "@propfirm/providers";
 import type { Clock } from "@propfirm/shared/time";
-import type { PaymentPersistencePort } from "./payment-ports.js";
+import type { PaymentIntentRecord, PaymentPersistencePort } from "./payment-ports.js";
+import { backoffSeconds } from "./process-payment-inbox.js";
 import type { PaymentSettlementService } from "./payment-settlement.js";
 
 export interface PaymentReconciliationConfig {
   readonly batchSize: number;
   readonly claimTtlSeconds: number;
-  readonly maximumAttempts: number;
+  /** F3: this many CONSECUTIVE failures escalate a payment to MANUAL_REVIEW. */
+  readonly maximumConsecutiveFailures: number;
+  readonly pendingPollSeconds: number;
   readonly baseBackoffSeconds: number;
+  /** How long past the checkout deadline an unpaid payment keeps being watched. */
+  readonly lateWatchSeconds: number;
 }
 
+export interface PaymentReconciliationCounts {
+  readonly claimed: number;
+  readonly succeeded: number;
+  readonly failed: number;
+  readonly createUnknown: number;
+  readonly expired: number;
+}
+
+const CLAIM_LOST_CODES: ReadonlySet<string> = new Set([
+  "PAYMENT_INBOX_CLAIM_LOST",
+  "PAYMENT_RECONCILIATION_CLAIM_LOST",
+]);
+
+/**
+ * Pending-payment reconciliation (design section 10). Claims due payments of the active provider
+ * only (retired PLISIO rows are never polled) with no cumulative cap, retrieves authenticated
+ * evidence for every provider payment of the invoice, and applies it through the same locked
+ * settlement transaction as the inbox. A successful observation, pending or not, resets the
+ * consecutive failures and reschedules; only consecutive failures can escalate (F3).
+ */
 export class ReconcilePaymentsUseCase {
   constructor(
     private readonly persistence: PaymentPersistencePort,
@@ -21,101 +46,132 @@ export class ReconcilePaymentsUseCase {
     private readonly config: PaymentReconciliationConfig,
   ) {}
 
-  async executeBatch(): Promise<Readonly<{ claimed: number; succeeded: number; failed: number }>> {
+  async executeBatch(): Promise<PaymentReconciliationCounts> {
     const now = this.clock.now();
+    const swept = await this.persistence.sweepPaymentLifecycle({
+      provider: this.provider.id,
+      now,
+      staleCreatedBefore: new Date(now.getTime() - this.config.claimTtlSeconds * 1_000),
+      lateWatchSeconds: this.config.lateWatchSeconds,
+    });
     const claimId = randomUUID();
     const payments = await this.persistence.claimReconciliationBatch({
+      provider: this.provider.id,
       claimId,
       now,
       claimExpiredBefore: new Date(now.getTime() - this.config.claimTtlSeconds * 1_000),
       batchSize: this.config.batchSize,
-      maximumAttempts: this.config.maximumAttempts,
     });
     let succeeded = 0;
     let failed = 0;
     for (const payment of payments) {
       try {
-        const discovered =
-          payment.providerReference === null
-            ? await this.provider.findInvoiceByOrderNumber(payment.publicPaymentId)
-            : await this.provider.getInvoice(payment.providerReference);
-        if (discovered === null) {
-          throw new PaymentProviderError(
-            "PAYMENT_PROVIDER_NOT_FOUND",
-            "Plisio reconciliation could not find the invoice",
-            true,
-          );
-        }
-        const invoice = await this.resolveInvoiceFamily(discovered);
-        const applied = await this.settlement.apply({
-          invoice,
-          trigger: payment.status === "CREATE_UNKNOWN" ? "CREATE_RECOVERY" : "SCHEDULED",
+        const providerStatus = await this.poll(payment, "SCHEDULED", claimId);
+        await this.persistence.recordReconciliationSuccess({
+          paymentId: payment.id,
+          provider: this.provider.id,
           claimId,
+          at: this.clock.now(),
+          pendingPollSeconds: this.config.pendingPollSeconds,
+          providerStatus,
         });
-        if (!applied) {
-          throw new PaymentProviderError(
-            "PAYMENT_PROVIDER_BAD_RESPONSE",
-            "Plisio reconciliation returned an unbound invoice",
-            false,
-          );
-        }
         succeeded += 1;
       } catch (error: unknown) {
+        const code =
+          error instanceof PaymentProviderError
+            ? error.code
+            : typeof (error as { code?: unknown })?.code === "string"
+              ? String((error as { code: string }).code)
+              : "RECONCILIATION_FAILED";
+        if (CLAIM_LOST_CODES.has(code)) continue;
         failed += 1;
-        const attempts = Math.max(1, payment.reconciliationAttemptCount + 1);
-        const delay = Math.min(3_600, this.config.baseBackoffSeconds * 2 ** Math.min(attempts, 6));
+        const at = this.clock.now();
+        const delay = backoffSeconds(
+          this.config.baseBackoffSeconds,
+          payment.reconciliationConsecutiveFailures + 1,
+        );
         await this.persistence.recordReconciliationFailure({
           paymentId: payment.id,
+          provider: this.provider.id,
           claimId,
-          trigger: payment.status === "CREATE_UNKNOWN" ? "CREATE_RECOVERY" : "SCHEDULED",
-          errorCode: error instanceof PaymentProviderError ? error.code : "RECONCILIATION_FAILED",
-          attemptedAt: this.clock.now(),
-          retryAt: new Date(this.clock.now().getTime() + delay * 1_000),
+          trigger: "SCHEDULED",
+          errorCode: code,
+          attemptedAt: at,
+          retryAt: new Date(at.getTime() + delay * 1_000),
+          maximumConsecutiveFailures: this.config.maximumConsecutiveFailures,
         });
       }
     }
-    return Object.freeze({ claimed: payments.length, succeeded, failed });
+    return Object.freeze({
+      claimed: payments.length,
+      succeeded,
+      failed,
+      createUnknown: swept.createUnknown,
+      expired: swept.expired,
+    });
   }
 
+  /** Admin "Reconcile with provider": same evidence path, no polling claim, resets the failures. */
   async executeOne(publicPaymentId: string): Promise<void> {
     const payment = await this.persistence.getPaymentByPublicId(publicPaymentId);
-    if (payment.provider !== "PLISIO") return;
-    const discovered =
-      payment.providerReference === null
-        ? await this.provider.findInvoiceByOrderNumber(payment.publicPaymentId)
-        : await this.provider.getInvoice(payment.providerReference);
-    if (discovered === null) {
+    if (payment.provider !== this.provider.id) return;
+    const observed = await this.poll(payment, "ADMIN", undefined);
+    if (observed === "NONE" && payment.providerReference === null) {
+      // A CREATE_UNKNOWN payment has no invoice id and there is no verified lookup by order id:
+      // the operator must act from the provider dashboard. Never create a second invoice.
       throw new PaymentProviderError(
         "PAYMENT_PROVIDER_NOT_FOUND",
-        "Plisio reconciliation could not find the invoice",
-        true,
-      );
-    }
-    const invoice = await this.resolveInvoiceFamily(discovered);
-    const applied = await this.settlement.apply({ invoice, trigger: "ADMIN" });
-    if (!applied) {
-      throw new PaymentProviderError(
-        "PAYMENT_PROVIDER_BAD_RESPONSE",
-        "Plisio reconciliation returned an unbound invoice",
+        "No provider payment is known for this intent",
         false,
       );
     }
   }
 
-  private async resolveInvoiceFamily(invoice: Awaited<ReturnType<PaymentProvider["getInvoice"]>>) {
-    if (this.provider.normalizeStatus(invoice.status) === "completed") return invoice;
-    const childIds = [...new Set(invoice.childIds)].filter((id) => id !== invoice.id).slice(0, 10);
-    let preferred = invoice;
-    for (const childId of childIds) {
-      const child = await this.provider.getInvoice(childId);
-      if (this.provider.normalizeStatus(child.status) === "completed") return child;
-      if (
-        this.provider.normalizeStatus(preferred.status) === "cancelled duplicate" &&
-        this.provider.normalizeStatus(child.status) !== "cancelled duplicate"
-      ) {
-        preferred = child;
-      }
+  /** Returns the last observed raw provider status, or null when nothing was observed. */
+  private async poll(
+    payment: PaymentIntentRecord,
+    trigger: "SCHEDULED" | "ADMIN",
+    claimId: string | undefined,
+  ): Promise<string | null> {
+    const known = await this.persistence.listKnownProviderPaymentIds(payment.id);
+    const listingAvailable =
+      payment.providerReference !== null && this.provider.capabilities.listPaymentsByInvoice;
+    const listed =
+      listingAvailable && payment.providerReference !== null
+        ? await this.provider.listPaymentsByInvoice(payment.providerReference)
+        : [];
+    const ids = [...new Set([...known, ...listed.map((row) => row.providerPaymentId)])];
+    let last: string | null = null;
+    for (const id of ids) {
+      const evidence = await this.provider.getPaymentEvidence(id);
+      const retrievedAt = this.clock.now();
+      // Without the JWT listing nothing can prove membership or other payments (fail closed in
+      // the policy); stored evidence still supplies the known siblings under the lock.
+      const discovery = listingAvailable
+        ? {
+            membership: listed.some((row) => row.providerPaymentId === id)
+              ? ("MEMBER" as const)
+              : ("NOT_MEMBER" as const),
+            siblings: listed
+              .filter((row) => row.providerPaymentId !== id)
+              .map((row) => ({
+                providerPaymentId: row.providerPaymentId,
+                status: row.status,
+                actuallyPaid: row.actuallyPaid,
+              })),
+          }
+        : { membership: "UNAVAILABLE" as const, siblings: [] };
+      await this.settlement.applyEvidence({
+        payment,
+        evidence,
+        trigger,
+        listedSiblings: discovery.siblings,
+        invoiceMembership: discovery.membership,
+        retrievedAt,
+        ...(claimId === undefined ? {} : { claimId }),
+      });
+      last = evidence.status;
     }
-    return preferred;
+    return last ?? (trigger === "ADMIN" ? "NONE" : null);
   }
 }

@@ -16,7 +16,7 @@ import { Module } from "@nestjs/common";
 import { loadApiConfig } from "@propfirm/config/server";
 import {
   MockPaymentProvider,
-  PlisioPaymentProvider,
+  NowPaymentsPaymentProvider,
   type PaymentProvider,
 } from "@propfirm/providers";
 import { SystemClock } from "@propfirm/shared/time";
@@ -38,7 +38,8 @@ import {
   GetChallengePaymentStatusUseCase,
   InitiateChallengePaymentUseCase,
   PaymentSettlementService,
-  ProcessPlisioCallbackUseCase,
+  ProcessPaymentInboxUseCase,
+  ReceivePaymentIpnUseCase,
   ReconcilePaymentsUseCase,
   ManualBundleFulfillmentUseCase,
   type PaymentPersistencePort,
@@ -57,9 +58,15 @@ import { AdminPaymentApiController } from "./presentation/admin-payment-api.cont
 import { AdminInventoryApiController } from "./presentation/admin-inventory-api.controller.js";
 import { AdminBundleApiController } from "./presentation/admin-bundle-api.controller.js";
 import { InternalPaymentReconciliationController } from "./presentation/internal-payment-reconciliation.controller.js";
-import { PlisioCallbackController } from "./presentation/plisio-callback.controller.js";
+import { NowPaymentsIpnController } from "./presentation/nowpayments-ipn.controller.js";
 import { CommerceApiController } from "./presentation/commerce-api.controller.js";
 import { PaymentApiController } from "./presentation/payment-api.controller.js";
+
+/** The local mock offers these coins (the NP-R3 template); real providers require explicit config. */
+const MOCK_ACCEPTED_COINS = Object.freeze([
+  Object.freeze({ code: "btc", asset: "BTC", network: "BITCOIN_MAINNET" }),
+  Object.freeze({ code: "usdttrc20", asset: "USDT", network: "TRON_TRC20" }),
+] as const);
 
 const PAYMENT_PROVIDER = Symbol("PAYMENT_PROVIDER");
 const PAYMENT_PERSISTENCE = Symbol("PAYMENT_PERSISTENCE");
@@ -88,7 +95,7 @@ function challengeCreation(clients: RuntimeClients) {
     AdminBundleApiController,
     PaymentApiController,
     AdminPaymentApiController,
-    PlisioCallbackController,
+    NowPaymentsIpnController,
     InternalPaymentReconciliationController,
   ],
   providers: [
@@ -139,12 +146,13 @@ function challengeCreation(clients: RuntimeClients) {
     },
     {
       provide: InitiateBillingPayment,
-      inject: [BILLING_PORT, PAYMENT_PERSISTENCE, PAYMENT_PROVIDER],
+      inject: [BILLING_PORT, PAYMENT_PERSISTENCE, PAYMENT_PROVIDER, PAYMENT_POLICY],
       useFactory: (
         billing: BillingPort,
         persistence: PaymentPersistencePort,
         provider: PaymentProvider,
-      ) => new InitiateBillingPayment(billing, persistence, provider),
+        policy: PaymentPolicy,
+      ) => new InitiateBillingPayment(billing, persistence, provider, policy),
     },
     {
       provide: DrizzleInventoryAdministration,
@@ -168,37 +176,69 @@ function challengeCreation(clients: RuntimeClients) {
               : { apiKey: config.payment.mockCallbackSecret }),
           });
         }
+        const nowpayments = config.payment.nowpayments;
         const {
-          baseUrl,
           apiKey,
-          callbackUrl,
+          ipnSecret,
+          ipnCallbackUrl,
           successUrl,
-          failureUrl,
-          expireMinutes,
-          allowedPsysCids,
-        } = config.payment.plisio;
-        if (apiKey === null || callbackUrl === null || successUrl === null || failureUrl === null) {
-          throw new Error("PLISIO_CONFIGURATION_INVALID");
+          cancelUrl,
+          partiallyPaidUrl,
+          authEmail,
+          authPassword,
+        } = nowpayments;
+        if (
+          apiKey === null ||
+          ipnSecret === null ||
+          ipnCallbackUrl === null ||
+          successUrl === null ||
+          cancelUrl === null
+        ) {
+          throw new Error("NOWPAYMENTS_CONFIGURATION_INVALID");
         }
-        return new PlisioPaymentProvider({
-          baseUrl,
+        return new NowPaymentsPaymentProvider({
+          baseUrl: nowpayments.baseUrl,
           apiKey,
-          callbackUrl,
+          ipnSecret,
+          ipnSignatureProfile: nowpayments.ipnSignatureProfile ?? undefined,
+          ipnMaxBodyBytes: config.payment.webhookMaximumBodyBytes,
+          authEmail: authEmail ?? undefined,
+          authPassword: authPassword ?? undefined,
+          ipnCallbackUrl,
           successUrl,
-          failureUrl,
-          expireMinutes,
-          allowedPsysCids,
-          timeoutMilliseconds: config.payment.requestTimeoutMilliseconds,
+          cancelUrl,
+          partiallyPaidUrl: partiallyPaidUrl ?? undefined,
+          isFixedRate: nowpayments.fixedRate,
+          isFeePaidByUser: nowpayments.feePaidByUser,
+          timeoutMilliseconds: nowpayments.requestTimeoutMilliseconds,
+          maxResponseBytes: nowpayments.maxResponseBytes,
+          createEnabled: nowpayments.createEnabled,
         });
       },
     },
     {
       provide: PAYMENT_POLICY,
-      useFactory: (): PaymentPolicy => {
+      inject: [PAYMENT_PROVIDER],
+      useFactory: (provider: PaymentProvider): PaymentPolicy => {
         const config = loadApiConfig();
+        const nowpayments = config.payment.nowpayments;
         return Object.freeze({
           sourceCurrency: config.payment.sourceCurrency,
-          reconciliationStaleSeconds: config.payment.reconciliation.staleAfterSeconds,
+          // The stored provider identity is the active port's id (NOWPAYMENTS or MOCK).
+          providerId: provider.id,
+          acceptedCoins: Object.freeze(
+            (nowpayments.payCurrencies.length === 0 && config.payment.provider === "mock"
+              ? MOCK_ACCEPTED_COINS
+              : nowpayments.payCurrencies
+            ).map((coin) =>
+              Object.freeze({ code: coin.code, asset: coin.asset, network: coin.network }),
+            ),
+          ),
+          checkoutTtlMinutes: nowpayments.checkoutTtlMinutes,
+          // The mock is local/test only and is always allowed to create.
+          createEnabled: config.payment.provider === "mock" ? true : nowpayments.createEnabled,
+          pendingPollSeconds: config.payment.reconciliation.pendingPollSeconds,
+          lateWatchSeconds: nowpayments.lateWatchHours * 3_600,
         });
       },
     },
@@ -251,20 +291,18 @@ function challengeCreation(clients: RuntimeClients) {
     },
     {
       provide: ReconcilePaymentsUseCase,
-      inject: [PAYMENT_PERSISTENCE, PAYMENT_PROVIDER, PaymentSettlementService],
+      inject: [PAYMENT_PERSISTENCE, PAYMENT_PROVIDER, PaymentSettlementService, PAYMENT_POLICY],
       useFactory: (
         persistence: PaymentPersistencePort,
         provider: PaymentProvider,
         settlement: PaymentSettlementService,
+        policy: PaymentPolicy,
       ) => {
         const config = loadApiConfig();
-        return new ReconcilePaymentsUseCase(
-          persistence,
-          provider,
-          settlement,
-          new SystemClock(),
-          config.payment.reconciliation,
-        );
+        return new ReconcilePaymentsUseCase(persistence, provider, settlement, new SystemClock(), {
+          ...config.payment.reconciliation,
+          lateWatchSeconds: policy.lateWatchSeconds,
+        });
       },
     },
     {
@@ -301,7 +339,20 @@ function challengeCreation(clients: RuntimeClients) {
         new GetChallengePaymentStatusUseCase(persistence),
     },
     {
-      provide: ProcessPlisioCallbackUseCase,
+      provide: ReceivePaymentIpnUseCase,
+      inject: [PAYMENT_PERSISTENCE, PAYMENT_PROVIDER],
+      useFactory: (persistence: PaymentPersistencePort, provider: PaymentProvider) => {
+        const config = loadApiConfig();
+        return new ReceivePaymentIpnUseCase(
+          persistence,
+          provider,
+          new SystemClock(),
+          config.payment.webhookMaximumBodyBytes,
+        );
+      },
+    },
+    {
+      provide: ProcessPaymentInboxUseCase,
       inject: [PAYMENT_PERSISTENCE, PAYMENT_PROVIDER, PaymentSettlementService],
       useFactory: (
         persistence: PaymentPersistencePort,
@@ -309,12 +360,17 @@ function challengeCreation(clients: RuntimeClients) {
         settlement: PaymentSettlementService,
       ) => {
         const config = loadApiConfig();
-        return new ProcessPlisioCallbackUseCase(
+        return new ProcessPaymentInboxUseCase(
           persistence,
           provider,
           settlement,
           new SystemClock(),
-          config.payment.webhookMaximumBodyBytes,
+          {
+            batchSize: config.payment.reconciliation.batchSize,
+            claimTtlSeconds: config.payment.reconciliation.claimTtlSeconds,
+            maximumConsecutiveFailures: config.payment.reconciliation.maximumConsecutiveFailures,
+            baseBackoffSeconds: config.payment.reconciliation.baseBackoffSeconds,
+          },
         );
       },
     },

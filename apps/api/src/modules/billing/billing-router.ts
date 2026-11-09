@@ -16,6 +16,7 @@ import { databaseTransactionForPaymentSettlement } from "../commerce/infrastruct
 import {
   RollingBillingError,
   type BillingPort,
+  type ReservePaymentInput,
   type ReservedBillingPayment,
 } from "./billing-port.js";
 import type { LegacyBillingPort } from "./legacy-billing-retirement.js";
@@ -104,11 +105,7 @@ export class BillingRouter implements BillingPort {
     );
   }
 
-  async reservePayment(input: {
-    userId: string;
-    obligationId: string;
-    idempotencyKey: string;
-  }): Promise<ReservedBillingPayment> {
+  async reservePayment(input: ReservePaymentInput): Promise<ReservedBillingPayment> {
     const kind: BillingKind = (await this.legacy.isRollingObligation(input.obligationId))
       ? "ROLLING"
       : "LEGACY";

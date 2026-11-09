@@ -48,7 +48,7 @@ describe("authoritative challenge payment status", () => {
     vi.useRealTimers();
   });
 
-  it("initiates payment through Prop Venturas and renders the safe Plisio handoff", async () => {
+  it("initiates payment through Prop Venturas and renders the safe hosted checkout handoff", async () => {
     const fetchSpy = installCommerceFetch({
       ["POST " + PAYMENT_START_PATH]: success(payment()),
     });
@@ -60,11 +60,11 @@ describe("authoritative challenge payment status", () => {
     );
 
     expect(await screen.findByRole("heading", { name: "Awaiting payment" })).toBeVisible();
-    expect(screen.getByRole("link", { name: "Open Plisio checkout" })).toHaveAttribute(
+    expect(screen.getByRole("link", { name: "Open crypto checkout" })).toHaveAttribute(
       "href",
-      "https://plisio.net/invoice/secure-payment",
+      "https://nowpayments.io/payment/?iid=4000000001",
     );
-    expect(screen.getByRole("link", { name: "Open Plisio checkout" })).toHaveAttribute(
+    expect(screen.getByRole("link", { name: "Open crypto checkout" })).toHaveAttribute(
       "rel",
       "noopener noreferrer",
     );
@@ -131,6 +131,45 @@ describe("authoritative challenge payment status", () => {
 
     expect(await screen.findByRole("heading", { name: heading })).toBeVisible();
     expect(screen.getAllByText(/Prop Venturas/).length).toBeGreaterThan(0);
+  });
+
+  it("shows an interrupted create as a do-not-pay-twice confirmation without a checkout link", async () => {
+    const fetchSpy = installCommerceFetch({
+      ["GET " + PAYMENT_PATH]: success({ ...payment("CREATE_UNKNOWN"), checkoutLink: null }),
+    });
+    renderCommerceRoute(PAYMENT_ROUTE);
+
+    expect(await screen.findByRole("heading", { name: "Confirming your checkout" })).toBeVisible();
+    expect(screen.getByText(/Do not pay twice/)).toBeVisible();
+    expect(screen.queryByRole("link", { name: "Open crypto checkout" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Pay with crypto" })).not.toBeInTheDocument();
+    expect(callsFor(fetchSpy, "POST", PAYMENT_START_PATH)).toHaveLength(0);
+    expect(document.body.textContent).not.toMatch(/Plisio/i);
+  });
+
+  it("states that a payment under manual review is received and grants no access", async () => {
+    installCommerceFetch({ ["GET " + PAYMENT_PATH]: success(payment("MANUAL_REVIEW")) });
+    renderCommerceRoute(PAYMENT_ROUTE);
+
+    expect(
+      await screen.findByRole("heading", { name: "Payment received — under review" }),
+    ).toBeVisible();
+    expect(screen.getByText(/No access has been granted yet/)).toBeVisible();
+    expect(screen.queryByRole("link", { name: "Open crypto checkout" })).not.toBeInTheDocument();
+  });
+
+  it("refuses to start a payment answered by a different provider than the active one", async () => {
+    installCommerceFetch({
+      ["POST " + PAYMENT_START_PATH]: success({ ...payment(), provider: "PLISIO" }),
+    });
+    const user = userEvent.setup();
+    renderCommerceRoute(PAYMENT_ROUTE);
+
+    await user.click(
+      await screen.findByRole("button", { name: "Pay with crypto" }, { timeout: 5_000 }),
+    );
+    expect(await screen.findByText("Payment not started")).toBeVisible();
+    expect(screen.queryByRole("link", { name: "Open crypto checkout" })).not.toBeInTheDocument();
   });
 
   it("shows confirmed payment and a real challenge destination after fulfillment", async () => {
@@ -217,7 +256,7 @@ describe("authoritative challenge payment status", () => {
     expect(
       screen.queryByRole("heading", { name: "Payment status temporarily unavailable" }),
     ).not.toBeInTheDocument();
-    expect(screen.queryByRole("link", { name: "Open Plisio checkout" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: "Open crypto checkout" })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /refund/i })).not.toBeInTheDocument();
     expect(screen.queryByRole("link", { name: /refund/i })).not.toBeInTheDocument();
     expect(fetchSpy.mock.calls.every(([, init]) => (init?.method ?? "GET") === "GET")).toBe(true);
@@ -240,7 +279,7 @@ describe("authoritative challenge payment status", () => {
 
     expect(await screen.findByRole("heading", { name: "Challenge activated" })).toBeVisible();
     expect(screen.getByText(/No additional payment handoff is required/)).toBeVisible();
-    expect(screen.queryByRole("link", { name: "Open Plisio checkout" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: "Open crypto checkout" })).not.toBeInTheDocument();
   });
 
   it("retains the last pending state through a transient polling network failure", async () => {
@@ -333,7 +372,7 @@ describe("authoritative challenge payment status", () => {
     expect(await screen.findByText(PUBLIC_ORDER_ID)).toBeVisible();
     expect((await screen.findAllByText(PAYMENT_ID))[0]).toBeVisible();
     expect(document.body).not.toHaveTextContent(/api key|webhook secret|store secret/i);
-    expect(screen.getByText("Plisio hosted crypto checkout")).toBeVisible();
+    expect(screen.getByText("Hosted crypto checkout")).toBeVisible();
     expect(PRODUCT_ID).toMatch(/[0-9a-f-]{36}/);
   });
 

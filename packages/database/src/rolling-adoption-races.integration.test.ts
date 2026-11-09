@@ -13,7 +13,10 @@ import {
   type AdoptionAccountEntry,
   type AdoptionManifest,
 } from "./operations/rolling-adoption-manifest.js";
-import { freezeRollingAuthority } from "./operations/rolling-cutover.js";
+import {
+  ROLLING_ADOPTION_RUNNER_APPLICATION_NAME,
+  freezeRollingAuthority,
+} from "./operations/rolling-cutover.js";
 import {
   ADOPTION_NOW,
   authorizeDestructiveTestDatabase,
@@ -36,6 +39,9 @@ import {
  */
 
 vi.setConfig({ testTimeout: 120_000, hookTimeout: 120_000 });
+// Every pool of this file plays the adoption runner (pg reads PGAPPNAME for connections without a name), because the
+// freeze and activation session fence refuses any other client session of the database (review R1 H1).
+process.env["PGAPPNAME"] = ROLLING_ADOPTION_RUNNER_APPLICATION_NAME;
 
 const migrationsFolder = fileURLToPath(new URL("./migrations", import.meta.url));
 type Row = Record<string, unknown>;

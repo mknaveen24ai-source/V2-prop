@@ -33,9 +33,14 @@ export const urlSchema = z.string().url();
 
 export class ConfigurationError extends Error {
   override readonly name = "ConfigurationError";
+  /** Issue messages (never values) keyed `field: message`, for operators and tests. */
+  readonly issueMessages: readonly string[];
 
   constructor(serviceName: string, issues: readonly z.ZodIssue[]) {
     const fields = [...new Set(issues.map((issue) => issue.path.join(".") || "environment"))];
     super(`Invalid ${serviceName} configuration: ${fields.join(", ")}`);
+    this.issueMessages = issues.map(
+      (issue) => `${issue.path.join(".") || "environment"}: ${issue.message}`,
+    );
   }
 }

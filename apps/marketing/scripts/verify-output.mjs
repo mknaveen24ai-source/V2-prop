@@ -8,7 +8,7 @@ export async function verifyOutput(directory, paths, origin) {
     .filter((file) => file.isFile())
     .map((file) => resolve(file.parentPath, file.name));
   const forbidden =
-    /(?:@propfirm\/(?:api|engine|worker|database|providers|config)|\/api\/v1|\/realtime|(?:wss?|postgres(?:ql)?|redis):\/\/|DATABASE_URL|REDIS_URL|INTERNAL_SERVICE_AUTH_SECRET|BIQUOTE_BASE_URL|PLISIO_API_KEY|RESEND_API_KEY|(?:sk-ant-api|sk-proj)-[A-Za-z0-9_-]+|-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----)/;
+    /(?:@propfirm\/(?:api|engine|worker|database|providers|config)|\/api\/v1|\/realtime|(?:wss?|postgres(?:ql)?|redis):\/\/|DATABASE_URL|REDIS_URL|INTERNAL_SERVICE_AUTH_SECRET|BIQUOTE_BASE_URL|PLISIO_API_KEY|NOWPAYMENTS_[A-Z_]+|RESEND_API_KEY|(?:sk-ant-api|sk-proj)-[A-Za-z0-9_-]+|-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----)/;
   let jsBytes = 0;
   let jsGzipBytes = 0;
   let cssBytes = 0;

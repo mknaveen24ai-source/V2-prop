@@ -536,12 +536,12 @@ const compact = (c: Row): string =>
     : `${String(c["tbl"])}|${String(c["conname"])}|${String(c["kind"])}`;
 
 describe("account lifecycle schema (migration 0061), clean upgrade", () => {
-  it("S1 applies all 67 migrations on an empty database and creates the 11 tables", async () => {
+  it("S1 applies all 68 migrations on an empty database and creates the 11 tables", async () => {
     expect(
       Number(
         (await q("SELECT count(*)::int AS n FROM drizzle.__drizzle_migrations")).rows[0]?.["n"],
       ),
-    ).toBe(67);
+    ).toBe(68);
     expect(
       Number(
         (
@@ -551,7 +551,7 @@ describe("account lifecycle schema (migration 0061), clean upgrade", () => {
           )
         ).rows[0]?.["n"],
       ),
-    ).toBe(179);
+    ).toBe(180);
     const present = await q(
       "SELECT relname FROM pg_class WHERE relnamespace = 'public'::regnamespace AND relkind = 'r' AND relname = ANY($1)",
       [TABLES],
@@ -838,7 +838,7 @@ describe("account lifecycle schema (migration 0061), clean upgrade", () => {
     const history = async () =>
       (await q("SELECT id, hash, created_at FROM drizzle.__drizzle_migrations ORDER BY id")).rows;
     const before = await history();
-    expect(before).toHaveLength(67);
+    expect(before).toHaveLength(68);
     await applyMigrations({ database: db.client.db, migrationsFolder });
     expect(await history()).toEqual(before);
   });

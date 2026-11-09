@@ -16,11 +16,11 @@ function paymentPayload(overrides: Readonly<Record<string, unknown>> = {}) {
     paymentId: "payment-public-1042",
     checkoutId: CHECKOUT_ID,
     status: "AWAITING_PAYMENT",
-    provider: "PLISIO",
+    provider: "NOWPAYMENTS",
     asset: "CRYPTO",
-    network: "PLISIO_HOSTED",
+    network: "NOWPAYMENTS_HOSTED",
     providerStatus: "new",
-    checkoutLink: "https://plisio.net/invoice/secure-payment",
+    checkoutLink: "https://nowpayments.io/payment/?iid=4000000001",
     expiresAt: "2026-09-15T13:00:00.000Z",
     ...overrides,
   };
@@ -46,6 +46,22 @@ describe("challenge commerce response boundaries", () => {
     await expect(
       initiateChallengePayment(CHECKOUT_ID, "payment-idempotency-key", client),
     ).resolves.toMatchObject({ checkoutLink });
+  });
+
+  it.each(["NOWPAYMENTS", "MOCK", "PLISIO"])("reads the %s provider id", async (provider) => {
+    const client = clientReturning(paymentPayload({ provider }));
+
+    await expect(getChallengePaymentStatus(CHECKOUT_ID, {}, client)).resolves.toMatchObject({
+      provider,
+    });
+  });
+
+  it("fails closed on an unknown provider id", async () => {
+    const client = clientReturning(paymentPayload({ provider: "OTHER_PROVIDER" }));
+
+    await expect(getChallengePaymentStatus(CHECKOUT_ID, {}, client)).rejects.toMatchObject({
+      code: "INVALID_RESPONSE",
+    });
   });
 
   it("fails closed when payment status returns an unsupported network", async () => {

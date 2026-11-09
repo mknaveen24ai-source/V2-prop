@@ -57,6 +57,7 @@ import {
   type FulfillmentOutcome,
   type FundedActivationPort,
   type IssueResult,
+  type ReservePaymentInput,
   type ReservedBillingPayment,
   type RollingEligibilityPort,
   type RollingObligationView,
@@ -778,11 +779,7 @@ export class RollingBillingService implements BillingPort {
   // Payment initiation, locks and invoice binding
   // ------------------------------------------------------------------------------------------
 
-  async reservePayment(input: {
-    userId: string;
-    obligationId: string;
-    idempotencyKey: string;
-  }): Promise<ReservedBillingPayment> {
+  async reservePayment(input: ReservePaymentInput): Promise<ReservedBillingPayment> {
     const result = await this.transaction(
       async (tx): Promise<ReservedBillingPayment | "ACCOUNT_TERMINAL" | "ACCOUNT_COMPLETED"> => {
         const discovered = (
@@ -860,7 +857,7 @@ export class RollingBillingService implements BillingPort {
           `INSERT INTO payments
              (id, public_payment_id, idempotency_key, user_id, purpose, challenge_checkout_id, billing_obligation_id,
               asset, network, status, provider, created_at, updated_at)
-           VALUES ($1, $2, $3, $4, $5, $6, $7, 'CRYPTO', 'PLISIO_HOSTED', 'CREATED', 'PLISIO', $8, $8)`,
+           VALUES ($1, $2, $3, $4, $5, $6, $7, 'CRYPTO', $9, 'CREATED', $10, $8, $8)`,
           [
             id,
             publicId,
@@ -870,6 +867,8 @@ export class RollingBillingService implements BillingPort {
             o.purpose === "SUBSCRIPTION_PURCHASE" ? subscription.initial_checkout_id : null,
             o.id,
             at,
+            input.network ?? "NOWPAYMENTS_HOSTED",
+            input.provider ?? "NOWPAYMENTS",
           ],
         );
         return { id, public_payment_id: publicId, created: true, rolling: true };

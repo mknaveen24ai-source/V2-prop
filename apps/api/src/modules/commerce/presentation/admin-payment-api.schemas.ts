@@ -7,7 +7,7 @@ export type ManualInventoryFulfillmentRequest = z.infer<typeof manualInventoryFu
 
 export const adminPaymentFiltersSchema = z
   .object({
-    provider: z.enum(["PLISIO", "BTCPAY_SERVER"]).optional(),
+    provider: z.enum(["PLISIO", "BTCPAY_SERVER", "NOWPAYMENTS", "MOCK"]).optional(),
     status: z
       .enum([
         "CREATED",

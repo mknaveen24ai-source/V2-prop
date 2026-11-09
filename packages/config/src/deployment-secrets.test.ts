@@ -34,12 +34,12 @@ const DEPLOYED_ENVIRONMENT = {
   TRUSTED_PROXY_HOPS: "1",
   MARKET_DATA_PROVIDER: "biquote",
   BIQUOTE_BASE_URL: "https://biquote.example.test",
-  PAYMENT_PROVIDER: "plisio",
-  PLISIO_API_KEY: "fixture-api-key",
-  PLISIO_CALLBACK_URL: "https://api.example.test/api/v1/webhooks/payments/plisio",
-  PLISIO_SUCCESS_URL: "https://trader.example.test/checkout/success",
-  PLISIO_FAILURE_URL: "https://trader.example.test/checkout/failure",
-  PLISIO_ALLOWED_PSYS_CIDS: "BTC,USDT_TRX",
+  PAYMENT_PROVIDER: "nowpayments",
+  NOWPAYMENTS_API_KEY: "fixture-nowpayments-api-key",
+  NOWPAYMENTS_IPN_SECRET: "fixture-nowpayments-ipn-secret",
+  NOWPAYMENTS_IPN_CALLBACK_URL: "https://api.example.test/api/v1/webhooks/payments/nowpayments",
+  NOWPAYMENTS_SUCCESS_URL: "https://trader.example.test/checkout/success",
+  NOWPAYMENTS_CANCEL_URL: "https://trader.example.test/checkout/cancel",
   AUTH_EMAIL_PROVIDER: "resend",
   AUTH_EMAIL_FROM: "security@example.test",
   RESEND_API_KEY: "re_fixture_only",
@@ -338,6 +338,16 @@ describe("S-01 deployment secret refusal", () => {
       index === 2 ? { ...environment, PAYMENT_PROVIDER: "mock" } : environment,
     )) {
       expect(() => loadApiConfig(environment)).toThrow("PAYMENT_PROVIDER");
+    }
+    // The retired provider is refused in every deployed environment, with an explicit message.
+    for (const appEnv of ["staging", "production"]) {
+      try {
+        loadApiConfig({ ...environmentFor(appEnv), PAYMENT_PROVIDER: "plisio" });
+        expect.unreachable("plisio must be refused");
+      } catch (error) {
+        expect(error).toBeInstanceOf(ConfigurationError);
+        expect((error as ConfigurationError).issueMessages.join(" ")).toContain("NOWPayments");
+      }
     }
     expect(() =>
       loadApiConfig({ ...staging, MOCK_PAYMENT_CALLBACK_SECRET: "x".repeat(40) }),

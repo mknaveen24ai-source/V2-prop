@@ -1,5 +1,17 @@
-import type { PaymentAsset, PaymentInvoice, PaymentNetwork } from "@propfirm/providers";
-import type { PaymentTargetStatus } from "../domain/payment-policy.js";
+import type { JsonObject } from "@propfirm/contracts/api";
+import type {
+  PaymentAsset,
+  PaymentInvoice,
+  PaymentNetwork,
+  PaymentProviderId,
+  ProviderPaymentEvidence,
+} from "@propfirm/providers";
+import type {
+  InvoiceMembershipProof,
+  NowPaymentsAllowedCoin,
+  NowPaymentsDecisionKind,
+  NowPaymentsSiblingEvidence,
+} from "../domain/nowpayments-policy.js";
 import type { PaymentSettlementTransaction } from "./payment-settlement-transaction.js";
 
 export interface PaymentIdGenerator {
@@ -24,7 +36,14 @@ export interface PaymentIntentRecord {
   readonly providerStatus: string | null;
   readonly checkoutLink: string | null;
   readonly expiresAt: Date | null;
+  /** Legacy cumulative counter (history only); the F3 counters below drive scheduling. */
   readonly reconciliationAttemptCount: number;
+  /** Local checkout deadline written before the provider call (NOWPayments), else null. */
+  readonly checkoutDeadlineAt: Date | null;
+  /** Immutable intent fingerprint claimed before the provider call, else null. */
+  readonly intentFingerprint: string | null;
+  readonly reconciliationConsecutiveFailures: number;
+  readonly manualReviewReason: string | null;
 }
 
 export interface ReservedPaymentIntent {
@@ -39,6 +58,9 @@ export interface ReservePaymentIntentInput {
   readonly userId: string;
   readonly idempotencyKey: string;
   readonly createdAt: Date;
+  /** The active provider port id (never a hard-coded literal). */
+  readonly provider: PaymentProviderId;
+  readonly network: PaymentNetwork;
 }
 
 export interface BindPaymentInvoiceInput {
@@ -49,69 +71,171 @@ export interface BindPaymentInvoiceInput {
   readonly nextReconciliationAt: Date;
 }
 
-export interface PaymentCallbackInput {
-  readonly fingerprint: string;
-  readonly transactionId: string;
-  readonly orderId: string;
-  readonly providerStatus: string;
-  readonly parentId: string | null;
-  readonly switchId: string | null;
-  readonly receivedAt: Date;
-}
+export type PaymentReconciliationTrigger =
+  "CREATE_RECOVERY" | "CALLBACK" | "SCHEDULED" | "ADMIN" | "INBOX";
 
-export interface PaymentDeliveryRecord {
-  readonly id: string;
-  readonly processed: boolean;
-}
-
-export type PaymentReconciliationTrigger = "CREATE_RECOVERY" | "CALLBACK" | "SCHEDULED" | "ADMIN";
-
-export interface ApplyProviderObservationInput {
-  readonly eventId: string | null;
+export interface ClaimIntentCreationInput {
   readonly paymentId: string;
-  readonly invoice: PaymentInvoice;
-  readonly targetStatus: PaymentTargetStatus;
-  readonly mismatchReason: string | null;
-  readonly authoritativeLateSettlement: boolean;
-  readonly trigger: PaymentReconciliationTrigger;
-  readonly claimId?: string;
-  readonly appliedAt: Date;
-  readonly nextReconciliationAt: Date | null;
-  readonly fulfill?: (
+  /** sha256 hex over the obligation or checkout, exact USD total, sorted allowlist and deadline. */
+  readonly fingerprintOf: (context: {
+    readonly deadlineAt: Date;
+    readonly expectedUsdAmount: string;
+    readonly obligationOrCheckoutId: string;
+  }) => string;
+  readonly ttlMinutes: number;
+  /**
+   * Application clock instant the deadline is measured from. The binder compares this deadline with
+   * the application-clock verification time, so both sides of that comparison use one clock.
+   */
+  readonly now: Date;
+}
+
+export interface ClaimedIntentCreation {
+  /** True only for the one caller that may now contact the provider. */
+  readonly claimed: boolean;
+  readonly payment: PaymentIntentRecord;
+}
+
+export interface FulfillInTransaction {
+  (
     transaction: PaymentSettlementTransaction,
     checkoutId: string,
     paymentId: string,
-    verifiedAt?: Date,
-  ) => Promise<unknown>;
+    verifiedAt: Date,
+    invoice: PaymentInvoice,
+  ): Promise<unknown>;
 }
 
-export interface AppliedPaymentEvent {
+export interface ApplyProviderEvidenceInput {
+  readonly provider: PaymentProviderId;
+  readonly paymentId: string;
+  /** Authenticated `GET /v1/payment/{id}` evidence. Exact strings, never JS numbers. */
+  readonly evidence: ProviderPaymentEvidence;
+  readonly trigger: PaymentReconciliationTrigger;
+  readonly acceptedCoins: readonly NowPaymentsAllowedCoin[];
+  /** Other payments listed under the bound invoice (JWT listing), when the listing was available. */
+  readonly listedSiblings: readonly NowPaymentsSiblingEvidence[];
+  readonly invoiceMembership: InvoiceMembershipProof;
+  /** When the authenticated evidence was observed: the binder's `verifiedAt`. */
+  readonly retrievedAt: Date;
+  readonly appliedAt: Date;
+  readonly pendingPollSeconds: number;
+  /** Polling claim fence (payments.reconciliation_claim_id). */
+  readonly claimId?: string;
+  /** Inbox claim fence; completed in the same transaction as the settlement. */
+  readonly inbox?: {
+    readonly id: string;
+    readonly claimId: string;
+    readonly claimGeneration: number;
+  };
+  readonly fulfill?: FulfillInTransaction;
+}
+
+export interface AppliedProviderEvidence {
   readonly paymentId: string;
   readonly checkoutId: string;
   readonly status: string;
+  readonly decision: NowPaymentsDecisionKind;
+  readonly reason: string | null;
   readonly shouldFulfill: boolean;
-  readonly alreadyProcessed: boolean;
 }
 
-export interface ReconciliationClaimInput {
+export interface InsertInboxInput {
+  readonly provider: Extract<PaymentProviderId, "NOWPAYMENTS" | "MOCK">;
+  readonly rawBodySha256: string;
+  readonly financialIdentity: string;
+  readonly signatureProfile: string | null;
+  readonly providerPaymentId: string;
+  readonly providerOrderId: string | null;
+  readonly providerStatus: string;
+  /** Normalized claims with exact string tokens; never the raw body or a signature. */
+  readonly evidence: JsonObject;
+  readonly bodyBytes: number;
+  /** Application clock instant of receipt (also the first due time of the row). */
+  readonly receivedAt: Date;
+}
+
+export interface InsertedInboxRow {
+  readonly id: string;
+  /** False when either unique key recognised a replay (still a normal 200). */
+  readonly inserted: boolean;
+}
+
+export interface InboxClaimInput {
+  readonly provider: PaymentProviderId;
   readonly claimId: string;
   readonly now: Date;
   readonly claimExpiredBefore: Date;
   readonly batchSize: number;
-  readonly maximumAttempts: number;
+}
+
+export interface ClaimedInboxEntry {
+  readonly id: string;
+  readonly provider: PaymentProviderId;
+  readonly providerPaymentId: string;
+  readonly providerOrderId: string | null;
+  readonly providerStatus: string | null;
+  readonly state: string;
+  readonly consecutiveFailures: number;
+  readonly claimId: string;
+  readonly claimGeneration: number;
+  readonly receivedAt: Date;
+}
+
+export type InboxDisposition =
+  | {
+      readonly kind: "UNBOUND";
+      readonly dueAt: Date;
+      readonly reason: string;
+      readonly give: boolean;
+    }
+  | {
+      readonly kind: "FAILED";
+      readonly errorCode: string;
+      readonly retryAt: Date;
+      readonly escalate: boolean;
+    }
+  | { readonly kind: "COMPLETED"; readonly completion: string };
+
+export interface ReconciliationClaimInput {
+  readonly provider: PaymentProviderId;
+  readonly claimId: string;
+  readonly now: Date;
+  readonly claimExpiredBefore: Date;
+  readonly batchSize: number;
 }
 
 export interface ReconciliationFailureInput {
   readonly paymentId: string;
+  readonly provider: PaymentProviderId;
   readonly claimId: string;
   readonly trigger: "SCHEDULED" | "ADMIN" | "CREATE_RECOVERY";
   readonly errorCode: string;
   readonly attemptedAt: Date;
   readonly retryAt: Date;
+  /** F3: reaching this many consecutive failures escalates the payment to MANUAL_REVIEW. */
+  readonly maximumConsecutiveFailures: number;
+}
+
+export interface ReconciliationSuccessInput {
+  readonly paymentId: string;
+  readonly provider: PaymentProviderId;
+  readonly claimId: string;
+  readonly at: Date;
+  readonly pendingPollSeconds: number;
+  readonly providerStatus: string | null;
+}
+
+export interface LifecycleSweepInput {
+  readonly provider: PaymentProviderId;
+  readonly now: Date;
+  /** A CREATED row with a claimed fingerprint older than this is an unknown creation outcome. */
+  readonly staleCreatedBefore: Date;
+  readonly lateWatchSeconds: number;
 }
 
 export interface AdminPaymentFilters {
-  readonly provider: "PLISIO" | "BTCPAY_SERVER" | null;
+  readonly provider: "PLISIO" | "BTCPAY_SERVER" | "NOWPAYMENTS" | "MOCK" | null;
   readonly status: string | null;
   readonly search: string | null;
   readonly createdFrom: Date | null;
@@ -122,24 +246,42 @@ export interface AdminPaymentFilters {
 
 export interface PaymentPersistencePort {
   reservePaymentIntent(input: ReservePaymentIntentInput): Promise<ReservedPaymentIntent>;
+  /**
+   * Durable intent before any provider call: exactly one caller wins the right to create the
+   * invoice (the row's fingerprint is claimed with a conditional UPDATE). The checkout deadline
+   * is `now + ttl` on the application clock, committed in the same statement.
+   */
+  claimIntentCreation(input: ClaimIntentCreationInput): Promise<ClaimedIntentCreation>;
   bindPaymentInvoice(input: BindPaymentInvoiceInput): Promise<PaymentIntentRecord>;
   markCreateUnknown(paymentId: string, errorCode: string, at: Date): Promise<void>;
   markCreateFailed(paymentId: string, errorCode: string, at: Date): Promise<void>;
   getOwnPayment(userId: string, publicCheckoutId: string): Promise<PaymentIntentRecord>;
   getPaymentByPublicId(publicPaymentId: string): Promise<PaymentIntentRecord>;
-  findPaymentForInvoice(
-    providerReference: string,
-    orderId: string,
-  ): Promise<PaymentIntentRecord | null>;
-  recordCallback(input: PaymentCallbackInput): Promise<PaymentDeliveryRecord>;
-  applyProviderObservation(input: ApplyProviderObservationInput): Promise<AppliedPaymentEvent>;
-  markDeliveryProcessed(eventId: string, processedAt: Date): Promise<void>;
-  markUnknownDeliveryProcessed(eventId: string, processedAt: Date): Promise<void>;
-  recordInvalidCallback(fingerprint: string, receivedAt: Date): Promise<void>;
+  /** Provider payment binding by the UUID `order_id` only; null when no local intent matches. */
+  findPaymentForOrder(orderId: string): Promise<PaymentIntentRecord | null>;
+  /** Provider payment ids already stored as evidence for one local payment. */
+  listKnownProviderPaymentIds(paymentId: string): Promise<readonly string[]>;
+  insertInboxRow(input: InsertInboxInput): Promise<InsertedInboxRow>;
+  recordInvalidSignature(input: {
+    readonly fingerprint: string;
+    readonly bodyBytes: number;
+    readonly receivedAt: Date;
+  }): Promise<void>;
+  claimInboxBatch(input: InboxClaimInput): Promise<readonly ClaimedInboxEntry[]>;
+  settleInboxEntry(
+    entry: ClaimedInboxEntry,
+    disposition: InboxDisposition,
+    at: Date,
+  ): Promise<boolean>;
+  applyProviderEvidence(input: ApplyProviderEvidenceInput): Promise<AppliedProviderEvidence>;
+  sweepPaymentLifecycle(
+    input: LifecycleSweepInput,
+  ): Promise<Readonly<{ createUnknown: number; expired: number }>>;
   claimReconciliationBatch(
     input: ReconciliationClaimInput,
   ): Promise<readonly PaymentIntentRecord[]>;
   recordReconciliationFailure(input: ReconciliationFailureInput): Promise<void>;
+  recordReconciliationSuccess(input: ReconciliationSuccessInput): Promise<void>;
   listAdminPayments(filters: AdminPaymentFilters): Promise<unknown>;
   getAdminPaymentDetail(publicPaymentId: string): Promise<unknown>;
   keepInManualReview(input: {

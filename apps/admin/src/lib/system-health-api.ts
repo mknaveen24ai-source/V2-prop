@@ -3,7 +3,7 @@ import { adminClient, AdminApiError } from "./api-client";
 export type SystemHealthStatus = "HEALTHY" | "DEGRADED" | "UNAVAILABLE" | "UNKNOWN";
 
 export interface SystemDependencyCheck {
-  id: "api" | "database" | "engine" | "outbox-publisher" | "plisio";
+  id: "api" | "database" | "engine" | "outbox-publisher" | "payment-provider";
   label: string;
   status: SystemHealthStatus;
   critical: boolean;
@@ -13,6 +13,23 @@ export interface SystemDependencyCheck {
   detail: string;
   phase: string | null;
 }
+
+export const PAYMENT_HEALTH_SOURCE =
+  "payments + payment_events + payment_provider_invoices + payment_reconciliation_attempts + payment_provider_inbox + security_events" as const;
+export const PAYMENT_INBOX_STATES = [
+  "PENDING",
+  "PROCESSING",
+  "COMPLETED",
+  "UNBOUND",
+  "FAILED_REVIEW",
+] as const;
+export type PaymentInboxState = (typeof PAYMENT_INBOX_STATES)[number];
+export const PAYMENT_IPN_PROFILES = [
+  "SORTED_RECURSIVE_JS_NUMBERS",
+  "SORTED_RECURSIVE_RAW_TOKENS",
+  "SORTED_TOP_LEVEL_JS_NUMBERS",
+] as const;
+export type PaymentIpnProfile = (typeof PAYMENT_IPN_PROFILES)[number];
 
 export interface SystemHealthSnapshot {
   schemaVersion: 1;
@@ -45,15 +62,28 @@ export interface SystemHealthSnapshot {
   paymentProvider:
     | {
         status: "OBSERVED";
-        source: "payments + payment_events + payment_provider_invoices + payment_reconciliation_attempts";
+        source: typeof PAYMENT_HEALTH_SOURCE;
         observedAt: string;
-        activeProvider: "PLISIO" | "MOCK";
+        activeProvider: "NOWPAYMENTS" | "MOCK";
         configurationValid: boolean;
         providerHealth: SystemHealthStatus;
+        createEnabled: boolean;
+        signatureProfileState: "PINNED" | "NOT_CONFIGURED";
+        pinnedSignatureProfile: PaymentIpnProfile | null;
+        listingCredentialsConfigured: boolean;
         activePaymentCount: string;
         reconciliationBacklogCount: string;
         reconciliationFailures24Hours: string;
-        callbackVerificationFailures24Hours: string;
+        ipnSignatureFailures24Hours: string;
+        inbox: { state: PaymentInboxState; count: string; oldestAgeSeconds: string | null }[];
+        unboundCount: string;
+        failedReviewCount: string;
+        ipnMatchesByProfile: { profile: PaymentIpnProfile; count: string }[];
+        maximumConsecutiveFailures: number;
+        maxConsecutiveFailuresObserved: string;
+        lastSuccessAgeSeconds: string | null;
+        merchantCoinCheck: { state: "NOT_REPORTED"; detail: string };
+        retiredProviderOpenPaymentCount: string;
         lastSuccessfulProviderObservationAt: string | null;
         lastInvoiceCreatedAt: string | null;
         lastVerifiedCallbackAt: string | null;
@@ -61,7 +91,7 @@ export interface SystemHealthSnapshot {
       }
     | {
         status: "UNAVAILABLE";
-        source: "payments + payment_events + payment_provider_invoices + payment_reconciliation_attempts";
+        source: typeof PAYMENT_HEALTH_SOURCE;
         observedAt: string;
         detail: string;
       };
@@ -124,6 +154,12 @@ function exactDecimal(value: unknown): string {
   return result;
 }
 
+function enumeration<const T extends readonly string[]>(value: unknown, allowed: T): T[number] {
+  const found = allowed.find((candidate) => candidate === value);
+  if (found === undefined) throw invalid();
+  return found;
+}
+
 function status(value: unknown): SystemHealthStatus {
   if (
     value !== "HEALTHY" &&
@@ -142,7 +178,7 @@ function dependencyId(value: unknown): SystemDependencyCheck["id"] {
     value !== "database" &&
     value !== "engine" &&
     value !== "outbox-publisher" &&
-    value !== "plisio"
+    value !== "payment-provider"
   ) {
     throw invalid();
   }
@@ -236,24 +272,71 @@ export function parseSystemHealth(value: unknown): SystemHealthSnapshot {
   }
   const paymentProvider = record(root["paymentProvider"]);
   let parsedPaymentProvider: SystemHealthSnapshot["paymentProvider"];
-  const paymentSource =
-    "payments + payment_events + payment_provider_invoices + payment_reconciliation_attempts";
-  if (paymentProvider["source"] !== paymentSource) throw invalid();
+  if (paymentProvider["source"] !== PAYMENT_HEALTH_SOURCE) throw invalid();
   if (paymentProvider["status"] === "OBSERVED") {
     const activeProvider = paymentProvider["activeProvider"];
-    if (activeProvider !== "PLISIO" && activeProvider !== "MOCK") throw invalid();
+    if (activeProvider !== "NOWPAYMENTS" && activeProvider !== "MOCK") throw invalid();
+    const signatureProfileState = paymentProvider["signatureProfileState"];
+    if (signatureProfileState !== "PINNED" && signatureProfileState !== "NOT_CONFIGURED") {
+      throw invalid();
+    }
+    const pinned =
+      paymentProvider["pinnedSignatureProfile"] === null
+        ? null
+        : enumeration(paymentProvider["pinnedSignatureProfile"], PAYMENT_IPN_PROFILES);
+    if ((signatureProfileState === "PINNED") !== (pinned !== null)) throw invalid();
+    if (!Array.isArray(paymentProvider["inbox"])) throw invalid();
+    if (!Array.isArray(paymentProvider["ipnMatchesByProfile"])) throw invalid();
+    const maximum = paymentProvider["maximumConsecutiveFailures"];
+    if (typeof maximum !== "number" || !Number.isSafeInteger(maximum) || maximum < 1) {
+      throw invalid();
+    }
+    const coin = record(paymentProvider["merchantCoinCheck"]);
+    if (coin["state"] !== "NOT_REPORTED") throw invalid();
     parsedPaymentProvider = {
       status: "OBSERVED",
-      source: paymentSource,
+      source: PAYMENT_HEALTH_SOURCE,
       observedAt: isoDate(paymentProvider["observedAt"]),
       activeProvider,
       configurationValid: boolean(paymentProvider["configurationValid"]),
       providerHealth: status(paymentProvider["providerHealth"]),
+      createEnabled: boolean(paymentProvider["createEnabled"]),
+      signatureProfileState,
+      pinnedSignatureProfile: pinned,
+      listingCredentialsConfigured: boolean(paymentProvider["listingCredentialsConfigured"]),
       activePaymentCount: exactInteger(paymentProvider["activePaymentCount"]),
       reconciliationBacklogCount: exactInteger(paymentProvider["reconciliationBacklogCount"]),
       reconciliationFailures24Hours: exactInteger(paymentProvider["reconciliationFailures24Hours"]),
-      callbackVerificationFailures24Hours: exactInteger(
-        paymentProvider["callbackVerificationFailures24Hours"],
+      ipnSignatureFailures24Hours: exactInteger(paymentProvider["ipnSignatureFailures24Hours"]),
+      inbox: paymentProvider["inbox"].map((item) => {
+        const row = record(item);
+        return {
+          state: enumeration(row["state"], PAYMENT_INBOX_STATES),
+          count: exactInteger(row["count"]),
+          oldestAgeSeconds:
+            row["oldestAgeSeconds"] === null ? null : exactDecimal(row["oldestAgeSeconds"]),
+        };
+      }),
+      unboundCount: exactInteger(paymentProvider["unboundCount"]),
+      failedReviewCount: exactInteger(paymentProvider["failedReviewCount"]),
+      ipnMatchesByProfile: paymentProvider["ipnMatchesByProfile"].map((item) => {
+        const row = record(item);
+        return {
+          profile: enumeration(row["profile"], PAYMENT_IPN_PROFILES),
+          count: exactInteger(row["count"]),
+        };
+      }),
+      maximumConsecutiveFailures: maximum,
+      maxConsecutiveFailuresObserved: exactInteger(
+        paymentProvider["maxConsecutiveFailuresObserved"],
+      ),
+      lastSuccessAgeSeconds:
+        paymentProvider["lastSuccessAgeSeconds"] === null
+          ? null
+          : exactDecimal(paymentProvider["lastSuccessAgeSeconds"]),
+      merchantCoinCheck: { state: "NOT_REPORTED", detail: text(coin["detail"]) },
+      retiredProviderOpenPaymentCount: exactInteger(
+        paymentProvider["retiredProviderOpenPaymentCount"],
       ),
       lastSuccessfulProviderObservationAt: nullableIsoDate(
         paymentProvider["lastSuccessfulProviderObservationAt"],
@@ -265,7 +348,7 @@ export function parseSystemHealth(value: unknown): SystemHealthSnapshot {
   } else if (paymentProvider["status"] === "UNAVAILABLE") {
     parsedPaymentProvider = {
       status: "UNAVAILABLE",
-      source: paymentSource,
+      source: PAYMENT_HEALTH_SOURCE,
       observedAt: isoDate(paymentProvider["observedAt"]),
       detail: text(paymentProvider["detail"]),
     };

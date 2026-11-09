@@ -18,6 +18,19 @@ type Db = pg.Pool;
 const rows = async <T extends pg.QueryResultRow>(db: Db, text: string, params: unknown[] = []) =>
   (await db.query<T>(text, params)).rows;
 
+/** Recursively key-sorted JSON, the documented NOWPayments IPN signing input. */
+function sortedJson(value: unknown): string {
+  if (Array.isArray(value)) return `[${value.map(sortedJson).join(",")}]`;
+  if (value !== null && typeof value === "object") {
+    const record = value as Record<string, unknown>;
+    return `{${Object.keys(record)
+      .sort()
+      .map((key) => `${JSON.stringify(key)}:${sortedJson(record[key])}`)
+      .join(",")}}`;
+  }
+  return JSON.stringify(value);
+}
+
 function envelopeData(json: unknown): Record<string, string> {
   return (json as { data?: Record<string, string> } | undefined)?.data ?? {};
 }
@@ -141,33 +154,52 @@ async function settle(
   if (payment.status !== 201)
     throw new Error(`payment ${obligationId} → ${payment.status} ${JSON.stringify(payment.json)}`);
   const { paymentId, amount } = envelopeData(payment.json);
-  const unsigned = {
-    ipn_type: "invoice",
-    txn_id: `mock-${paymentId}`,
-    order_number: paymentId,
-    status: "completed",
-    source_amount: amount,
-    source_currency: "USD",
-    amount: "0.00100000",
-    invoice_total_sum: "0.00100000",
-    psys_cid: "BTC",
-    currency: "BTC",
-    received_amount: "0.00100000",
-    confirmations: 6,
+  const userAgent = `prop-venturas-seed/${tag}`;
+  const nowpayments = config.nowpayments;
+  // The IPN only triggers an authenticated provider retrieval, so a settlement needs provider
+  // evidence: the fake NOWPayments record is registered first, then the signed IPN is delivered.
+  const record = nowpayments
+    ? ((await (
+        await fetch(`${nowpayments.fakeUrl}/__payments`, {
+          method: "POST",
+          body: JSON.stringify({ order_id: paymentId, price_amount: amount }),
+        })
+      ).json()) as Record<string, string | null>)
+    : undefined;
+  const claims = {
+    payment_id: record?.["payment_id"] ?? `mock-${paymentId}`,
+    payment_status: "finished",
+    order_id: paymentId,
+    invoice_id: record?.["invoice_id"] ?? null,
+    parent_payment_id: null,
+    price_amount: amount,
+    price_currency: "usd",
+    pay_currency: "btc",
+    pay_amount: "0.00100000",
+    actually_paid: "0.00100000",
+    outcome_amount: "0.00099000",
+    outcome_currency: "btc",
+    network: "btc",
+    updated_at: new Date().toISOString(),
   };
-  const verify_hash = createHmac("sha1", config.mockCallbackSecret)
-    .update(JSON.stringify(unsigned))
+  const body = JSON.stringify(claims);
+  const signature = createHmac("sha512", nowpayments?.ipnSecret ?? config.mockCallbackSecret)
+    .update(sortedJson(claims))
     .digest("hex");
   // Each seeded settlement is an independent provider delivery.
-  const status = await postRaw(
-    config.apiUrl,
-    "/api/v1/webhooks/payments/plisio?json=true",
-    JSON.stringify({ ...unsigned, verify_hash }),
-    {
-      "user-agent": `prop-venturas-seed/${tag}`,
-    },
-  );
+  const status = await postRaw(config.apiUrl, "/api/v1/webhooks/payments/nowpayments", body, {
+    "user-agent": userAgent,
+    "x-nowpayments-sig": signature,
+  });
   if (status !== 200) throw new Error(`settle ${paymentId} → ${status}`);
+  if (nowpayments) {
+    // One inbox pass (what the Worker runs) fulfils the delivery.
+    const reconcile = await postRaw(config.apiUrl, "/api/v1/internal/payments/reconcile", "{}", {
+      authorization: `Bearer ${nowpayments.internalSecret}`,
+    });
+    if (reconcile !== 200 && reconcile !== 201)
+      throw new Error(`reconcile ${paymentId} → ${reconcile}`);
+  }
   return true;
 }
 

@@ -26,10 +26,13 @@ export const paymentReconciliationAttempts = pgTable(
       table.startedAt.desc(),
     ),
     index("payment_reconciliation_attempts_outcome_idx").on(table.outcome, table.startedAt),
-    check("payment_reconciliation_attempts_provider_check", sql`${table.provider} = 'PLISIO'`),
+    check(
+      "payment_reconciliation_attempts_provider_check",
+      sql`${table.provider} IN ('PLISIO', 'NOWPAYMENTS', 'MOCK')`,
+    ),
     check(
       "payment_reconciliation_attempts_trigger_check",
-      sql`${table.trigger} IN ('CREATE_RECOVERY', 'CALLBACK', 'SCHEDULED', 'ADMIN')`,
+      sql`${table.trigger} IN ('CREATE_RECOVERY', 'CALLBACK', 'SCHEDULED', 'ADMIN', 'INBOX')`,
     ),
     check(
       "payment_reconciliation_attempts_outcome_check",

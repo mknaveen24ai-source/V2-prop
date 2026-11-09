@@ -1,3 +1,4 @@
+import { NowPaymentsTestRig, testPaymentPolicy } from "../commerce/testing/nowpayments-test-rig.js";
 /**
  * PV-ROLLING-MODEL-002 Phase 5 concurrency matrix (RACE-1 .. RACE-13, design section 7.1).
  *
@@ -43,8 +44,6 @@ import {
 } from "../challenges/infrastructure/index.js";
 import { CreateChallengeOrderUseCase } from "../commerce/application/create-challenge-order.js";
 import { FulfillPaidChallengeOrderUseCase } from "../commerce/application/fulfill-paid-challenge-order.js";
-import { PaymentSettlementService } from "../commerce/application/payment-settlement.js";
-import { ProcessPlisioCallbackUseCase } from "../commerce/application/process-plisio-callback.js";
 import { DrizzleActiveChallengeRuleResolver } from "../commerce/infrastructure/drizzle-active-challenge-rule-resolver.js";
 import { DrizzleCommercePersistence } from "../commerce/infrastructure/drizzle-commerce-persistence.js";
 import { DrizzlePaymentPersistence } from "../commerce/infrastructure/drizzle-payment-persistence.js";
@@ -98,8 +97,7 @@ describe("rolling billing concurrency matrix (RACE-1..13)", () => {
   let rolling: RollingBillingService;
   let payments: DrizzlePaymentPersistence;
   let initiation: InitiateBillingPayment;
-  let settlement: PaymentSettlementService;
-  let callback: ProcessPlisioCallbackUseCase;
+  let settlement: NowPaymentsTestRig;
   let productId: string;
   const attribution = new AffiliateAttributionService();
   const commission = new AffiliateCommissionService();
@@ -165,15 +163,14 @@ describe("rolling billing concurrency matrix (RACE-1..13)", () => {
     const router = new BillingRouter(legacy, rolling);
     payments = new DrizzlePaymentPersistence(db.client, router);
     provider = new MockPaymentProvider({ clock });
-    initiation = new InitiateBillingPayment(router, payments, provider);
-    settlement = new PaymentSettlementService(
-      payments,
-      fulfillment,
-      { sourceCurrency: "USD", reconciliationStaleSeconds: 60 },
-      clock,
-      router,
-    );
-    callback = new ProcessPlisioCallbackUseCase(payments, provider, settlement, clock, 65536);
+    initiation = new InitiateBillingPayment(router, payments, provider, testPaymentPolicy());
+    settlement = new NowPaymentsTestRig({
+      persistence: payments,
+      provider,
+      fulfillment: fulfillment,
+      clock: clock,
+      billing: router,
+    });
     productId = (
       await row<{ id: string }>(
         "SELECT id FROM challenge_products WHERE billing_kind='WEEKLY' AND account_size=10000 AND status='ACTIVE'",
@@ -303,26 +300,20 @@ describe("rolling billing concurrency matrix (RACE-1..13)", () => {
     };
   }
 
-  const complete = (
+  /** True when the evidence was applied to its known payment (whatever the locked decision was). */
+  const complete = async (
     invoice: PaymentInvoice,
     trigger: "SCHEDULED" | "CALLBACK" | "ADMIN" = "SCHEDULED",
-  ) =>
-    settlement.apply({
+  ) => {
+    const applied = await settlement.apply({
       invoice: { ...invoice, status: "completed", receivedAmount: "0.001" },
       trigger,
     });
+    return applied.paymentId.length > 0;
+  };
 
   const callbackFor = (invoice: PaymentInvoice) =>
-    callback.execute(
-      provider.callbackBody({
-        ipn_type: "invoice",
-        txn_id: invoice.id,
-        order_number: invoice.orderId,
-        status: "completed",
-        source_amount: invoice.amount,
-        source_currency: "USD",
-      }),
-    );
+    settlement.deliver({ ...invoice, status: "completed", receivedAmount: "0.001" });
 
   async function obligationByKey(userId: string, kind: string, key: string) {
     return row<{ id: string; subscription_id: string; state: string }>(
@@ -883,7 +874,7 @@ describe("rolling billing concurrency matrix (RACE-1..13)", () => {
     const before = await paidThrough(account.subscriptionId);
     const bound = await obligationRow(due.obligationId);
     expect(bound.invoice_valid_until).not.toBeNull();
-    clock.offsetMs = 20 * 60_000; // the provider invoice is valid for 15 minutes
+    clock.offsetMs = 70 * 60_000; // the checkout deadline (invoice validity) is 60 minutes
 
     const blocker = await lockSubscription(account.subscriptionId);
     const results = await race(blocker, [
@@ -927,7 +918,7 @@ describe("rolling billing concurrency matrix (RACE-1..13)", () => {
     expect(obligation.amount).toBe(obligation.commission_basis);
   });
 
-  it("RACE-6b ambiguous create recovery keeps the order number and binds the invoice validity once", async () => {
+  it("RACE-6b an ambiguous create stays CREATE_UNKNOWN: concurrent retries never recreate, adopt or bind an invoice", async () => {
     const account = await newAccount(1);
     const key = randomUUID();
     const issued = await rolling.issue({
@@ -940,62 +931,44 @@ describe("rolling billing concurrency matrix (RACE-1..13)", () => {
     expect(issued.outcome).toBe("ISSUED");
     const obligation = await obligationByKey(account.userId, "RENEWAL", key);
     const request = { userId: account.userId, obligationId: obligation.id, idempotencyKey: key };
+    const inputsBefore = provider.createInputs.length;
 
     provider.failNextCreate(
       new PaymentProviderError("PAYMENT_PROVIDER_TIMEOUT", "response lost", true, true),
     );
-    await expect(initiation.execute(request)).rejects.toThrow();
+    // The outcome is unknown: the caller sees the held state, never a thrown error or a new invoice.
+    const first = await initiation.execute(request);
+    expect(first).toMatchObject({ status: "CREATE_UNKNOWN", checkoutLink: null });
     const created = await row<{
       id: string;
       public_payment_id: string;
       provider_reference: string | null;
+      status: string;
     }>(
-      "SELECT id, public_payment_id, provider_reference FROM payments WHERE billing_obligation_id=$1",
+      "SELECT id, public_payment_id, provider_reference, status FROM payments WHERE billing_obligation_id=$1",
       [obligation.id],
     );
-    expect(created.provider_reference).toBeNull();
-    // The provider did create the invoice; only the response was lost.
-    const recovered = await provider.createInvoice({
-      amount: (await obligationRow(obligation.id)).amount,
-      currency: "USD",
-      orderId: created.public_payment_id,
-      publicCheckoutId: created.public_payment_id,
-      publicPaymentId: created.public_payment_id,
-      orderName: "Prop Venturas race recovery",
-    });
+    expect(created).toMatchObject({ provider_reference: null, status: "CREATE_UNKNOWN" });
 
     const blocker = await lockSubscription(account.subscriptionId);
     const results = await race(blocker, [
       () => initiation.execute(request),
       () => initiation.execute(request),
     ]);
-    results.forEach((result) => fulfilled(result));
+    results.forEach((result) =>
+      expect(fulfilled(result)).toMatchObject({ status: "CREATE_UNKNOWN", checkoutLink: null }),
+    );
 
-    const payment = await q<{
-      id: string;
-      public_payment_id: string;
-      provider_reference: string | null;
-    }>(
-      "SELECT id, public_payment_id, provider_reference FROM payments WHERE billing_obligation_id=$1",
+    const payment = await q<{ id: string; provider_reference: string | null }>(
+      "SELECT id, provider_reference FROM payments WHERE billing_obligation_id=$1",
       [obligation.id],
     );
-    expect(payment.rows).toHaveLength(1);
-    expect(payment.rows[0]).toMatchObject({
-      id: created.id,
-      public_payment_id: created.public_payment_id,
-      provider_reference: recovered.id,
-    });
+    expect(payment.rows).toEqual([{ id: created.id, provider_reference: null }]);
+    // No second provider call, and the invoice validity was never bound.
+    expect(provider.createInputs).toHaveLength(inputsBefore);
     const bound = await obligationRow(obligation.id);
-    expect(bound.invoice_issued_at).not.toBeNull();
-    expect(bound.invoice_valid_until).not.toBeNull();
-    expect(
-      (
-        await row<{ ok: boolean }>(
-          "SELECT invoice_valid_until = $2::timestamptz AND invoice_issued_at = $3::timestamptz AS ok FROM billing_obligations WHERE id=$1",
-          [obligation.id, recovered.expiresAt, recovered.createdAt],
-        )
-      ).ok,
-    ).toBe(true);
+    expect(bound.invoice_issued_at).toBeNull();
+    expect(bound.invoice_valid_until).toBeNull();
   });
 
   // =============================================================================================
@@ -1358,7 +1331,7 @@ describe("rolling billing concurrency matrix (RACE-1..13)", () => {
   it("RACE-13b a duplicated held-receipt release grants once and posts one reclassification", async () => {
     const account = await newAccount(1);
     const due = await dueRenewal(account, 1);
-    clock.offsetMs = 20 * 60_000;
+    clock.offsetMs = 70 * 60_000;
     await complete(due.invoice);
     clock.offsetMs = 0;
     expect((await obligationRow(due.obligationId)).state).toBe("REVIEW");

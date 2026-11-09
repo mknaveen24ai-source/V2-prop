@@ -3,6 +3,7 @@ import {
   bigint,
   check,
   index,
+  integer,
   jsonb,
   numeric,
   pgTable,
@@ -99,6 +100,19 @@ export const payments = pgTable(
     reconciliationClaimId: uuid("reconciliation_claim_id"),
     reconciliationClaimedAt: timestamp("reconciliation_claimed_at", { withTimezone: true }),
     manualReviewReason: text("manual_review_reason"),
+    checkoutDeadlineAt: timestamp("checkout_deadline_at", { withTimezone: true }),
+    providerExpiresAt: timestamp("provider_expires_at", { withTimezone: true }),
+    quoteExpiresAt: timestamp("quote_expires_at", { withTimezone: true }),
+    intentFingerprint: text("intent_fingerprint"),
+    reconciliationConsecutiveFailures: integer("reconciliation_consecutive_failures")
+      .default(0)
+      .notNull(),
+    reconciliationSuccessCount: bigint("reconciliation_success_count", { mode: "number" })
+      .default(0)
+      .notNull(),
+    lastReconciliationSuccessAt: timestamp("last_reconciliation_success_at", {
+      withTimezone: true,
+    }),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull(),
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull(),
     version: bigint("version", { mode: "bigint" })
@@ -122,6 +136,9 @@ export const payments = pgTable(
       .on(table.billingObligationId)
       .where(sql`${table.billingObligationId} IS NOT NULL`),
     index("payments_funded_reset_idx").on(table.fundedResetId),
+    uniqueIndex("payments_provider_intent_fingerprint_unique")
+      .on(table.provider, table.intentFingerprint)
+      .where(sql`${table.intentFingerprint} IS NOT NULL`),
     check("payments_asset_check", sql`${table.asset} IN ('CRYPTO', 'BTC', 'USDT')`),
     check(
       "payments_purpose_check",
@@ -143,6 +160,18 @@ export const payments = pgTable(
     check(
       "payments_reconciliation_attempt_count_check",
       sql`${table.reconciliationAttemptCount} >= 0`,
+    ),
+    check(
+      "payments_reconciliation_consecutive_failures_check",
+      sql`${table.reconciliationConsecutiveFailures} >= 0`,
+    ),
+    check(
+      "payments_reconciliation_success_count_check",
+      sql`${table.reconciliationSuccessCount} >= 0`,
+    ),
+    check(
+      "payments_intent_fingerprint_check",
+      sql`${table.intentFingerprint} IS NULL OR ${table.intentFingerprint} ~ '^[0-9a-f]{64}$'`,
     ),
     check(
       "payments_reconciliation_claim_check",

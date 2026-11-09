@@ -10,7 +10,7 @@
  */
 import "reflect-metadata";
 import { readdirSync, readFileSync, statSync } from "node:fs";
-import { dirname, join, relative } from "node:path";
+import { dirname, join, relative, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { RequestMethod } from "@nestjs/common";
 import { METHOD_METADATA, MODULE_METADATA, PATH_METADATA } from "@nestjs/common/constants.js";
@@ -400,7 +400,9 @@ describe("Phase 9 cutover composition", () => {
       /weekly-billing-service|WeeklyBillingService/,
     );
     // No production source other than the retired controller and the legacy service itself imports it.
+    // (`testing/` folders hold test-only fixtures wired over the real services, never loaded at runtime.)
     const importers = sourceFiles(SRC)
+      .filter((file) => !file.includes(`${sep}testing${sep}`))
       .filter((file) => /weekly-billing-service\.js/.test(readFileSync(file, "utf8")))
       .map((file) => relative(SRC, file))
       .sort();

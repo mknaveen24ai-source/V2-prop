@@ -6,7 +6,7 @@
  * (`billing_obligations.purchased_weeks IS NOT NULL`). Nothing here performs I/O.
  */
 import type { DatabaseTransaction } from "@propfirm/database";
-import type { PaymentInvoice } from "@propfirm/providers";
+import type { PaymentInvoice, PaymentNetwork, PaymentProviderId } from "@propfirm/providers";
 import type { PreparedChallengeCreationContext } from "../challenges/application/index.js";
 import type { FulfillPaidChallengeOrderUseCase } from "../commerce/application/fulfill-paid-challenge-order.js";
 import type { PaymentSettlementTransaction } from "../commerce/application/payment-settlement-transaction.js";
@@ -17,6 +17,18 @@ export interface ReservedBillingPayment {
   readonly created: boolean;
   /** Set by the rolling service only; the legacy Monday payment window never applies to it. */
   readonly rolling?: boolean;
+}
+
+/**
+ * `provider`/`network` come from the active payment port (never a literal). They are optional so a
+ * caller that has no port (the isolated billing tests) gets the NOWPayments hosted default.
+ */
+export interface ReservePaymentInput {
+  readonly userId: string;
+  readonly obligationId: string;
+  readonly idempotencyKey: string;
+  readonly provider?: PaymentProviderId;
+  readonly network?: PaymentNetwork;
 }
 
 export interface BillingPort {
@@ -43,11 +55,7 @@ export interface BillingPort {
     invoice: PaymentInvoice,
     at: Date,
   ): Promise<boolean>;
-  reservePayment(input: {
-    userId: string;
-    obligationId: string;
-    idempotencyKey: string;
-  }): Promise<ReservedBillingPayment>;
+  reservePayment(input: ReservePaymentInput): Promise<ReservedBillingPayment>;
   now(): Date;
   /**
    * The legacy Monday payment window. A rolling payment (`reserved.rolling`) has no window: its

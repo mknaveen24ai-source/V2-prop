@@ -1,3 +1,4 @@
+import { NowPaymentsTestRig, testPaymentPolicy } from "../commerce/testing/nowpayments-test-rig.js";
 /**
  * PV-ROLLING-MODEL-002 Phase 5 (design 7.1): rolling billing service, router and settlement on a real
  * PostgreSQL schema (0063 chain). RB-V01..V04, V22, V37 (D14) and the coupon, discount, commission,
@@ -30,8 +31,6 @@ import {
 } from "../challenges/infrastructure/index.js";
 import { CreateChallengeOrderUseCase } from "../commerce/application/create-challenge-order.js";
 import { FulfillPaidChallengeOrderUseCase } from "../commerce/application/fulfill-paid-challenge-order.js";
-import { PaymentSettlementService } from "../commerce/application/payment-settlement.js";
-import { ProcessPlisioCallbackUseCase } from "../commerce/application/process-plisio-callback.js";
 import { DrizzleActiveChallengeRuleResolver } from "../commerce/infrastructure/drizzle-active-challenge-rule-resolver.js";
 import { DrizzleCommercePersistence } from "../commerce/infrastructure/drizzle-commerce-persistence.js";
 import { DrizzlePaymentPersistence } from "../commerce/infrastructure/drizzle-payment-persistence.js";
@@ -71,8 +70,7 @@ describe("rolling billing service on PostgreSQL (RB)", () => {
   let legacy: WeeklyBillingService;
   let payments: DrizzlePaymentPersistence;
   let initiation: InitiateBillingPayment;
-  let settlement: PaymentSettlementService;
-  let callback: ProcessPlisioCallbackUseCase;
+  let settlement: NowPaymentsTestRig;
   let discounts: AffiliateDiscountService;
   let productId: string;
   let serial = 0;
@@ -138,15 +136,14 @@ describe("rolling billing service on PostgreSQL (RB)", () => {
     const router = new BillingRouter(legacy, rolling);
     payments = new DrizzlePaymentPersistence(db.client, router);
     provider = new MockPaymentProvider({ clock });
-    initiation = new InitiateBillingPayment(router, payments, provider);
-    settlement = new PaymentSettlementService(
-      payments,
-      fulfillment,
-      { sourceCurrency: "USD", reconciliationStaleSeconds: 60 },
-      clock,
-      router,
-    );
-    callback = new ProcessPlisioCallbackUseCase(payments, provider, settlement, clock, 65536);
+    initiation = new InitiateBillingPayment(router, payments, provider, testPaymentPolicy());
+    settlement = new NowPaymentsTestRig({
+      persistence: payments,
+      provider,
+      fulfillment: fulfillment,
+      clock: clock,
+      billing: router,
+    });
     productId = (
       await row<{ id: string }>(
         "SELECT id FROM challenge_products WHERE billing_kind='WEEKLY' AND account_size=10000 AND status='ACTIVE'",
@@ -548,16 +545,7 @@ describe("rolling billing service on PostgreSQL (RB)", () => {
     await new Promise((resolve) => setTimeout(resolve, 25));
     const before = Date.now();
     await Promise.all([complete(due.invoice), complete(due.invoice)]);
-    await callback.execute(
-      provider.callbackBody({
-        ipn_type: "invoice",
-        txn_id: due.invoice.id,
-        order_number: due.invoice.orderId,
-        status: "completed",
-        source_amount: due.invoice.amount,
-        source_currency: "USD",
-      }),
-    );
+    await settlement.deliver({ ...due.invoice, status: "completed", receivedAmount: "0.001" });
     const after = Date.now();
     const grants = await periods(o.subscriptionId);
     expect(grants).toHaveLength(1);
@@ -582,7 +570,7 @@ describe("rolling billing service on PostgreSQL (RB)", () => {
     });
     expect(await obligation(o.obligationId)).toMatchObject({
       state: "SETTLED",
-      settlement_identifier: `PLISIO:${due.invoice.id}`,
+      settlement_identifier: `MOCK:${due.invoice.id}`,
     });
     // Challenge, trading account and lifecycle exist exactly once; the lifecycle opens at activation.
     expect(await count("SELECT 1 FROM challenges WHERE user_id=$1", [userId])).toBe(1);
@@ -891,7 +879,7 @@ describe("rolling billing service on PostgreSQL (RB)", () => {
     expect(await obligation(o.obligationId)).toMatchObject({
       state: "SETTLED",
       review_release_audit_event_id: audit,
-      settlement_identifier: `PLISIO:${due.invoice.id}`,
+      settlement_identifier: `MOCK:${due.invoice.id}`,
     });
     expect(
       (await row<{ status: string }>("SELECT status FROM payments WHERE id=$1", [due.paymentId]))
@@ -924,7 +912,7 @@ describe("rolling billing service on PostgreSQL (RB)", () => {
     const userId = await newUser();
     const o = issued(await purchase(userId, 1));
     const due = await invoiceFor(userId, o.obligationId);
-    clock.offsetMs = 20 * 60_000; // beyond the mock invoice's 15 minutes
+    clock.offsetMs = 70 * 60_000; // beyond the 60 minute local checkout deadline
     await complete(due.invoice);
     expect(await obligation(o.obligationId)).toMatchObject({
       state: "REVIEW",

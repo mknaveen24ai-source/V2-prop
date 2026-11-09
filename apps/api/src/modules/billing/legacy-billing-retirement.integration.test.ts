@@ -1,3 +1,4 @@
+import { NowPaymentsTestRig, testPaymentPolicy } from "../commerce/testing/nowpayments-test-rig.js";
 /**
  * PV-ROLLING-MODEL-002 Phase 9 (design R8, S7-R1; T5) on a real PostgreSQL schema.
  *
@@ -27,7 +28,6 @@ import {
 } from "../challenges/infrastructure/index.js";
 import { CreateChallengeOrderUseCase } from "../commerce/application/create-challenge-order.js";
 import { FulfillPaidChallengeOrderUseCase } from "../commerce/application/fulfill-paid-challenge-order.js";
-import { PaymentSettlementService } from "../commerce/application/payment-settlement.js";
 import { DrizzleActiveChallengeRuleResolver } from "../commerce/infrastructure/drizzle-active-challenge-rule-resolver.js";
 import { DrizzleCommercePersistence } from "../commerce/infrastructure/drizzle-commerce-persistence.js";
 import { DrizzlePaymentPersistence } from "../commerce/infrastructure/drizzle-payment-persistence.js";
@@ -51,7 +51,7 @@ describe("legacy billing retirement against PostgreSQL (T5)", () => {
   let router: BillingRouter;
   let retiredPayments: DrizzlePaymentPersistence;
   let retiredInitiation: InitiateBillingPayment;
-  let retiredSettlement: PaymentSettlementService;
+  let retiredSettlement: NowPaymentsTestRig;
   let productId: string;
   let display = 940000;
 
@@ -89,15 +89,20 @@ describe("legacy billing retirement against PostgreSQL (T5)", () => {
     retirement = new LegacyBillingRetirement(db.client, clock);
     router = new BillingRouter(retirement, null);
     retiredPayments = new DrizzlePaymentPersistence(db.client, router);
-    retiredInitiation = new InitiateBillingPayment(router, retiredPayments, provider);
-    retiredSettlement = new PaymentSettlementService(
-      retiredPayments,
-      fulfillment,
-      { sourceCurrency: "USD", reconciliationStaleSeconds: 60 },
-      clock,
+    retiredInitiation = new InitiateBillingPayment(
       router,
-      retirement,
+      retiredPayments,
+      provider,
+      testPaymentPolicy(),
     );
+    retiredSettlement = new NowPaymentsTestRig({
+      persistence: retiredPayments,
+      provider,
+      fulfillment,
+      clock,
+      billing: router,
+      standaloneRetirement: retirement,
+    });
     productId = (
       await db.client.query<{ id: string }>(
         "SELECT id FROM challenge_products WHERE billing_kind='WEEKLY' AND account_size=10000 AND status='ACTIVE'",
@@ -129,7 +134,12 @@ describe("legacy billing retirement against PostgreSQL (T5)", () => {
 
   /** The invoice of a legacy obligation exactly as the pre-cutover stack issued it. */
   async function preCutoverInvoice(userId: string, obligationId: string): Promise<PaymentInvoice> {
-    const issued = await new InitiateBillingPayment(weekly, weeklyPayments, provider).execute({
+    const issued = await new InitiateBillingPayment(
+      weekly,
+      weeklyPayments,
+      provider,
+      testPaymentPolicy(),
+    ).execute({
       userId,
       obligationId,
       idempotencyKey: randomUUID(),
@@ -317,6 +327,8 @@ describe("legacy billing retirement against PostgreSQL (T5)", () => {
         userId: standalone.userId,
         idempotencyKey: randomUUID(),
         createdAt: AT,
+        provider: "MOCK",
+        network: "NOWPAYMENTS_HOSTED",
       }),
     ).rejects.toMatchObject({ code: "LEGACY_PURCHASE_RETIRED" });
     expect(
@@ -377,11 +389,14 @@ describe("legacy billing retirement against PostgreSQL (T5)", () => {
       `INSERT INTO payments
          (id,public_payment_id,idempotency_key,user_id,purpose,challenge_checkout_id,asset,network,status,provider,
           provider_reference,provider_status,provider_metadata,created_at,updated_at,version)
-       VALUES ($1,$2,$3,$4,'CHALLENGE_PURCHASE',$5,'CRYPTO','PLISIO_HOSTED','AWAITING_PAYMENT','PLISIO','late-standalone','new','{}'::jsonb,$6,$6,0)`,
+       VALUES ($1,$2,$3,$4,'CHALLENGE_PURCHASE',$5,'CRYPTO','NOWPAYMENTS_HOSTED','AWAITING_PAYMENT','MOCK','late-standalone','new','{}'::jsonb,$6,$6,0)`,
       [paymentId, publicPaymentId, randomUUID(), standalone.userId, standalone.checkoutId, AT],
     );
     const invoice: PaymentInvoice = {
       id: "late-standalone",
+      providerInvoiceId: "late-standalone",
+      validUntil: null,
+      validUntilSource: "LOCAL_CHECKOUT",
       orderId: publicPaymentId,
       amount: standalone.amount,
       currency: "USD",

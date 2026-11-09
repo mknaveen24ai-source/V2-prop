@@ -523,16 +523,17 @@ async function grant(
     if (promoted.rowCount !== 1)
       throw new RollingBillingError("BILLING_OBLIGATION_SETTLEMENT_INVALID");
   } else {
+    // The identifier carries the provider that took the money, read from the payment itself (old
+    // `PLISIO:` rows stay valid and unique; new rows are `NOWPAYMENTS:<invoice id>` or `MOCK:<id>`).
+    const payment = (
+      await tx.query<{ provider: string; provider_reference: string | null } & QueryResultRow>(
+        "SELECT provider, provider_reference FROM payments WHERE id = $1",
+        [context.paymentId],
+      )
+    ).rows[0];
     const providerReference =
-      context.mode === "PAYMENT"
-        ? context.invoice.id
-        : (
-            await tx.query<{ provider_reference: string | null } & QueryResultRow>(
-              "SELECT provider_reference FROM payments WHERE id = $1",
-              [context.paymentId],
-            )
-          ).rows[0]?.provider_reference;
-    if (!providerReference)
+      context.mode === "PAYMENT" ? context.invoice.id : payment?.provider_reference;
+    if (!providerReference || payment === undefined)
       throw new RollingBillingError(
         "BILLING_OBLIGATION_SETTLEMENT_INVALID",
         "no provider reference",
@@ -542,7 +543,7 @@ async function grant(
           SET state = 'SETTLED', settlement_identifier = $2, settled_at = $3::timestamptz,
               updated_at = $3::timestamptz, version = version + 1
         WHERE id = $1 AND state = 'DUE'`,
-      [obligation.id, `PLISIO:${providerReference}`, now.text],
+      [obligation.id, `${payment.provider}:${providerReference}`, now.text],
     );
     if (settled.rowCount !== 1)
       throw new RollingBillingError("BILLING_OBLIGATION_SETTLEMENT_INVALID");

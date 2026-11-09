@@ -86,10 +86,11 @@ const OPERATOR_VALUES: Readonly<Record<string, string>> = {
   REDIS_PASSWORD: "fixture",
   AUTH_EMAIL_FROM: "security@example.com",
   RESEND_API_KEY: "re_fixture",
-  PLISIO_API_KEY: "fixture",
-  PLISIO_CALLBACK_URL: "https://app.example.com/api/v1/webhooks/payments/plisio",
-  PLISIO_SUCCESS_URL: "https://app.example.com/checkout/success",
-  PLISIO_FAILURE_URL: "https://app.example.com/checkout/failure",
+  NOWPAYMENTS_API_KEY: "fixture-nowpayments-api-key",
+  NOWPAYMENTS_IPN_SECRET: "fixture-nowpayments-ipn-secret",
+  NOWPAYMENTS_IPN_CALLBACK_URL: "https://app.example.com/api/v1/webhooks/payments/nowpayments",
+  NOWPAYMENTS_SUCCESS_URL: "https://app.example.com/checkout/success",
+  NOWPAYMENTS_CANCEL_URL: "https://app.example.com/checkout/cancel",
   ENGINE_INSTANCE_ID: "engine-1",
   BROKER_TIME_ZONE: "UTC",
 };
@@ -146,7 +147,13 @@ describe(".env.example deployment template (L-06)", () => {
   });
 
   it("leaves every secret and credential empty", () => {
-    for (const name of [...SECRETS, "RESEND_API_KEY", "PLISIO_API_KEY", "REDIS_PASSWORD"]) {
+    for (const name of [
+      ...SECRETS,
+      "RESEND_API_KEY",
+      "NOWPAYMENTS_API_KEY",
+      "NOWPAYMENTS_IPN_SECRET",
+      "REDIS_PASSWORD",
+    ]) {
       const entry = template.find((candidate) => candidate.name === name);
       expect(entry, name).toMatchObject({ active: true, value: "" });
     }
@@ -154,6 +161,21 @@ describe(".env.example deployment template (L-06)", () => {
     expect(template.find((entry) => entry.name === "MOCK_PAYMENT_CALLBACK_SECRET")?.active).toBe(
       false,
     );
+  });
+
+  it("ships NOWPayments with creation off, the NP-R3 coin template and no pinned signature profile", () => {
+    const entry = (name: string) => template.find((candidate) => candidate.name === name);
+    expect(entry("PAYMENT_PROVIDER")).toMatchObject({ active: true, value: "nowpayments" });
+    expect(entry("NOWPAYMENTS_CREATE_ENABLED")).toMatchObject({ active: false, value: "false" });
+    expect(entry("NOWPAYMENTS_PAY_CURRENCIES")).toMatchObject({
+      active: false,
+      value: "btc:BTC:BITCOIN_MAINNET,usdttrc20:USDT:TRON_TRC20",
+    });
+    expect(entry("NOWPAYMENTS_IPN_SIGNATURE_PROFILE")?.active).toBe(false);
+    for (const name of ["NOWPAYMENTS_AUTH_EMAIL", "NOWPAYMENTS_AUTH_PASSWORD"]) {
+      expect(entry(name), name).toMatchObject({ active: false });
+    }
+    expect(template.some((candidate) => candidate.name.startsWith("PLISIO_"))).toBe(false);
   });
 
   it.each(["staging", "production"])(

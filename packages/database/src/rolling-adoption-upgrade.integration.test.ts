@@ -207,13 +207,13 @@ describe("rolling adoption populated upgrade 0058 to latest (P1, P12)", () => {
       expect(Number(String(before[table]).split(":")[0]), table).toBeGreaterThan(0);
   });
 
-  it("P1 upgrades with the full folder: 67 history rows, 0059 to 0066 present, populated rows unchanged", async () => {
+  it("P1 upgrades with the full folder: 68 history rows, 0059 to 0067 present, populated rows unchanged", async () => {
     await applyMigrations({ database: db.client.db, migrationsFolder });
     expect(
       Number(
         (await q("SELECT count(*)::int AS n FROM drizzle.__drizzle_migrations")).rows[0]?.["n"],
       ),
-    ).toBe(67);
+    ).toBe(68);
     for (const relation of [
       "account_day_boundary_releases",
       "account_lifecycles",

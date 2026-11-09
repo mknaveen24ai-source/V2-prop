@@ -1,6 +1,7 @@
-import type { PaymentInvoice } from "@propfirm/providers";
+import type { PaymentInvoice, PaymentProviderId } from "@propfirm/providers";
 import { decimalFromString } from "@propfirm/shared/decimal";
 import { commerceError } from "./commerce-domain.js";
+import type { NowPaymentsAllowedCoin } from "./nowpayments-policy.js";
 
 export type PaymentTargetStatus =
   | "AWAITING_PAYMENT"
@@ -13,13 +14,18 @@ export type PaymentTargetStatus =
 
 export interface PaymentPolicy {
   readonly sourceCurrency: "USD";
-  readonly reconciliationStaleSeconds: number;
-}
-
-export interface PaymentSettlementDecision {
-  readonly targetStatus: PaymentTargetStatus;
-  readonly mismatchReason: string | null;
-  readonly authoritativeLateSettlement: boolean;
+  /** The active provider id written to every new payment row (never a hard-coded literal). */
+  readonly providerId: PaymentProviderId;
+  /** Exact accepted coin allowlist (`NOWPAYMENTS_PAY_CURRENCIES`); empty refuses creation. */
+  readonly acceptedCoins: readonly NowPaymentsAllowedCoin[];
+  /** Local checkout TTL (`NOWPAYMENTS_CHECKOUT_TTL_MINUTES`). */
+  readonly checkoutTtlMinutes: number;
+  /** New-invoice gate only; ingestion and reconciliation never depend on it. */
+  readonly createEnabled: boolean;
+  /** Re-poll spacing of a pending payment (`PAYMENT_RECONCILIATION_PENDING_POLL_SECONDS`). */
+  readonly pendingPollSeconds: number;
+  /** How long past the checkout deadline an unpaid payment keeps being polled. */
+  readonly lateWatchSeconds: number;
 }
 
 const progress = new Map<string, number>([
@@ -30,10 +36,6 @@ const progress = new Map<string, number>([
   ["CONFIRMING", 3],
   ["CONFIRMED", 4],
 ]);
-
-export function normalizePlisioStatus(status: string): string {
-  return status.trim().toLowerCase().replaceAll("_", " ");
-}
 
 export function nextPaymentStatus(
   current: string,
@@ -87,98 +89,4 @@ export function invoiceBindingMismatch(
     return "INVALID_USD_AMOUNT";
   }
   return null;
-}
-
-export function plisioSettlementDecision(
-  invoice: PaymentInvoice,
-  currentStatus: string,
-): PaymentSettlementDecision {
-  const status = normalizePlisioStatus(invoice.status);
-  const received = positiveAmount(invoice.receivedAmount);
-  switch (status) {
-    case "new":
-      return {
-        targetStatus: "AWAITING_PAYMENT",
-        mismatchReason: null,
-        authoritativeLateSettlement: false,
-      };
-    case "pending":
-      return { targetStatus: "DETECTED", mismatchReason: null, authoritativeLateSettlement: false };
-    case "pending internal":
-      return {
-        targetStatus: "CONFIRMING",
-        mismatchReason: null,
-        authoritativeLateSettlement: false,
-      };
-    case "completed":
-      if (currentStatus === "EXPIRED" || currentStatus === "FAILED") {
-        return {
-          targetStatus: "MISMATCH_REVIEW",
-          mismatchReason: "LATE_PAYMENT",
-          authoritativeLateSettlement: true,
-        };
-      }
-      return {
-        targetStatus: "CONFIRMED",
-        mismatchReason: null,
-        authoritativeLateSettlement: false,
-      };
-    case "expired":
-      return received
-        ? {
-            targetStatus: "MISMATCH_REVIEW",
-            mismatchReason: "LATE_OR_PARTIAL_PAYMENT",
-            authoritativeLateSettlement: true,
-          }
-        : { targetStatus: "EXPIRED", mismatchReason: null, authoritativeLateSettlement: false };
-    case "cancelled":
-      return received
-        ? {
-            targetStatus: "MISMATCH_REVIEW",
-            mismatchReason: "CANCELLED_WITH_FUNDS",
-            authoritativeLateSettlement: true,
-          }
-        : { targetStatus: "EXPIRED", mismatchReason: null, authoritativeLateSettlement: false };
-    case "cancelled duplicate":
-      return {
-        targetStatus: "CONFIRMING",
-        mismatchReason: null,
-        authoritativeLateSettlement: false,
-      };
-    case "mismatch":
-      return {
-        targetStatus: "MISMATCH_REVIEW",
-        mismatchReason: "AMOUNT_MISMATCH",
-        authoritativeLateSettlement: received,
-      };
-    case "error":
-      return received
-        ? {
-            targetStatus: "MISMATCH_REVIEW",
-            mismatchReason: "PROVIDER_ERROR_WITH_FUNDS",
-            authoritativeLateSettlement: true,
-          }
-        : { targetStatus: "FAILED", mismatchReason: null, authoritativeLateSettlement: false };
-    default:
-      return {
-        targetStatus: "MISMATCH_REVIEW",
-        mismatchReason: "UNSUPPORTED_PROVIDER_STATUS",
-        authoritativeLateSettlement: received,
-      };
-  }
-}
-
-export function safeCryptoQuantity(value: string | null): string | null {
-  if (value === null) return null;
-  const match = /^(?:0|[1-9]\d*)(?:\.(\d+))?$/.exec(value);
-  return match !== null && (match[1]?.length ?? 0) <= 18 ? value : null;
-}
-
-function positiveAmount(value: string | null): boolean {
-  if (value === null) return false;
-  try {
-    return decimalFromString(value).greaterThan(0);
-  } catch {
-    throw commerceError("PAYMENT_PROVIDER_BAD_RESPONSE", "Plisio amount is invalid");
-  }
 }

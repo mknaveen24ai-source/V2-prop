@@ -145,10 +145,11 @@ export function SystemHealthRoute() {
               <div className="flex flex-wrap items-end justify-between gap-3">
                 <div>
                   <h2 id="payment-health-heading" className="text-lg font-semibold">
-                    Plisio payment operations
+                    Payment provider operations
                   </h2>
                   <p className="mt-1 text-sm text-muted-foreground">
-                    Durable provider observations, callback security, and reconciliation evidence.
+                    Durable provider observations, callback (IPN) security, inbox, and
+                    reconciliation evidence.
                   </p>
                 </div>
                 <Badge
@@ -194,7 +195,23 @@ export function SystemHealthRoute() {
                     />
                     <QueueMetric
                       label="Invalid callbacks · 24h"
-                      value={health.data.paymentProvider.callbackVerificationFailures24Hours}
+                      value={health.data.paymentProvider.ipnSignatureFailures24Hours}
+                    />
+                    <QueueMetric
+                      label="Unbound callbacks"
+                      value={health.data.paymentProvider.unboundCount}
+                    />
+                    <QueueMetric
+                      label="Callbacks in failed review"
+                      value={health.data.paymentProvider.failedReviewCount}
+                    />
+                    <QueueMetric
+                      label="Max consecutive failures"
+                      value={`${health.data.paymentProvider.maxConsecutiveFailuresObserved} of ${health.data.paymentProvider.maximumConsecutiveFailures}`}
+                    />
+                    <QueueMetric
+                      label="Open retired-provider payments"
+                      value={health.data.paymentProvider.retiredProviderOpenPaymentCount}
                     />
                   </dl>
                   <dl className="grid gap-4 p-4 text-sm sm:grid-cols-3">
@@ -225,6 +242,106 @@ export function SystemHealthRoute() {
                       </dd>
                     </div>
                   </dl>
+                  <dl className="grid gap-4 border-t border-border p-4 text-sm sm:grid-cols-2 xl:grid-cols-4">
+                    <div>
+                      <dt className="text-xs font-medium text-muted-foreground">
+                        Checkout creation
+                      </dt>
+                      <dd className="mt-1">
+                        {health.data.paymentProvider.createEnabled ? "Enabled" : "Disabled"}
+                      </dd>
+                    </div>
+                    <div>
+                      <dt className="text-xs font-medium text-muted-foreground">
+                        Callback signature profile
+                      </dt>
+                      <dd className="admin-break mt-1 font-mono text-xs">
+                        {health.data.paymentProvider.signatureProfileState === "PINNED"
+                          ? `PINNED · ${health.data.paymentProvider.pinnedSignatureProfile}`
+                          : "NOT_CONFIGURED · every known profile is tried"}
+                      </dd>
+                    </div>
+                    <div>
+                      <dt className="text-xs font-medium text-muted-foreground">
+                        Missed-callback recovery credentials
+                      </dt>
+                      <dd className="mt-1">
+                        {health.data.paymentProvider.listingCredentialsConfigured
+                          ? "Configured"
+                          : "Not configured"}
+                      </dd>
+                    </div>
+                    <div>
+                      <dt className="text-xs font-medium text-muted-foreground">
+                        Merchant coin check
+                      </dt>
+                      <dd className="mt-1">
+                        <span className="font-mono text-xs">
+                          {health.data.paymentProvider.merchantCoinCheck.state}
+                        </span>
+                        <span className="mt-1 block text-xs text-muted-foreground">
+                          {health.data.paymentProvider.merchantCoinCheck.detail}
+                        </span>
+                      </dd>
+                    </div>
+                    <div>
+                      <dt className="text-xs font-medium text-muted-foreground">
+                        Last success age
+                      </dt>
+                      <dd className="mt-1 font-mono text-xs">
+                        {health.data.paymentProvider.lastSuccessAgeSeconds === null
+                          ? "No observation"
+                          : `${health.data.paymentProvider.lastSuccessAgeSeconds} seconds`}
+                      </dd>
+                    </div>
+                  </dl>
+                  <div className="grid gap-px border-t border-border bg-border lg:grid-cols-2">
+                    <div className="admin-table-wrap bg-card">
+                      <table className="admin-table" aria-label="Provider callback inbox by state">
+                        <thead>
+                          <tr>
+                            <th scope="col">Inbox state</th>
+                            <th scope="col">Rows</th>
+                            <th scope="col">Oldest age</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {health.data.paymentProvider.inbox.map((entry) => (
+                            <tr key={entry.state}>
+                              <td className="font-mono text-xs">{entry.state}</td>
+                              <td className="font-mono text-xs tabular-nums">{entry.count}</td>
+                              <td className="font-mono text-xs tabular-nums">
+                                {entry.oldestAgeSeconds === null
+                                  ? "—"
+                                  : `${entry.oldestAgeSeconds} seconds`}
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                    <div className="admin-table-wrap bg-card">
+                      <table
+                        className="admin-table"
+                        aria-label="Callback signature matches by profile"
+                      >
+                        <thead>
+                          <tr>
+                            <th scope="col">Signature profile matched</th>
+                            <th scope="col">Callbacks</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {health.data.paymentProvider.ipnMatchesByProfile.map((entry) => (
+                            <tr key={entry.profile}>
+                              <td className="admin-break font-mono text-xs">{entry.profile}</td>
+                              <td className="font-mono text-xs tabular-nums">{entry.count}</td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  </div>
                 </div>
               )}
             </section>

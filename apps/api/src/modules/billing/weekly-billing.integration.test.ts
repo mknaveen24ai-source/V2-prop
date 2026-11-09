@@ -1,3 +1,4 @@
+import { NowPaymentsTestRig, testPaymentPolicy } from "../commerce/testing/nowpayments-test-rig.js";
 import { seedVerifiedCalendarFixture } from "@propfirm/database/test-utils";
 import type { UserId, ChallengeProductId } from "@propfirm/contracts/ids";
 import { CouponService } from "../coupons/coupon-service.js";
@@ -24,9 +25,6 @@ import {
 } from "../challenges/infrastructure/index.js";
 import { CreateChallengeOrderUseCase } from "../commerce/application/create-challenge-order.js";
 import { FulfillPaidChallengeOrderUseCase } from "../commerce/application/fulfill-paid-challenge-order.js";
-import { PaymentSettlementService } from "../commerce/application/payment-settlement.js";
-import { ReconcilePaymentsUseCase } from "../commerce/application/reconcile-payments.js";
-import { ProcessPlisioCallbackUseCase } from "../commerce/application/process-plisio-callback.js";
 import { DrizzleCommercePersistence } from "../commerce/infrastructure/drizzle-commerce-persistence.js";
 import { DrizzleActiveChallengeRuleResolver } from "../commerce/infrastructure/drizzle-active-challenge-rule-resolver.js";
 import { DrizzlePaymentPersistence } from "../commerce/infrastructure/drizzle-payment-persistence.js";
@@ -62,8 +60,7 @@ describe("weekly billing real PostgreSQL financial backend", () => {
     payments: DrizzlePaymentPersistence,
     provider: MockPaymentProvider,
     initiation: InitiateBillingPayment,
-    settlement: PaymentSettlementService,
-    callback: ProcessPlisioCallbackUseCase;
+    settlement: NowPaymentsTestRig;
   let user: string,
     product: string,
     display = 900000;
@@ -108,15 +105,14 @@ describe("weekly billing real PostgreSQL financial backend", () => {
     billing = new WeeklyBillingService(db.client, new WeeklyBillingCalendar(clock), orders);
     payments = new DrizzlePaymentPersistence(db.client, billing);
     provider = new MockPaymentProvider({ clock });
-    initiation = new InitiateBillingPayment(billing, payments, provider);
-    settlement = new PaymentSettlementService(
-      payments,
-      fulfillment,
-      { sourceCurrency: "USD", reconciliationStaleSeconds: 60 },
-      clock,
-      billing,
-    );
-    callback = new ProcessPlisioCallbackUseCase(payments, provider, settlement, clock, 65536);
+    initiation = new InitiateBillingPayment(billing, payments, provider, testPaymentPolicy());
+    settlement = new NowPaymentsTestRig({
+      persistence: payments,
+      provider,
+      fulfillment: fulfillment,
+      clock: clock,
+      billing: billing,
+    });
     user = await newUser();
     product = (
       await db.client.query<{ id: string }>(
@@ -1094,16 +1090,9 @@ describe("weekly billing real PostgreSQL financial backend", () => {
     const o = await purchase();
     const i = await invoice(o.obligationId);
     await Promise.all([complete(i), complete(i)]);
-    const body = provider.callbackBody({
-      ipn_type: "invoice",
-      txn_id: i.id,
-      order_number: i.orderId,
-      status: "completed",
-      source_amount: i.amount,
-      source_currency: "USD",
-    });
-    await callback.execute(body);
-    await callback.execute(body);
+    const completed = { ...i, status: "completed", receivedAmount: "0.001" };
+    await settlement.deliver(completed);
+    await settlement.deliver(completed);
     expect((await evidence(o.subscriptionId))?.periods).toBe(1);
     expect(await billing.eligibility(user, o.subscriptionId)).toMatchObject({
       billingEntitled: false,
@@ -1126,12 +1115,14 @@ describe("weekly billing real PostgreSQL financial backend", () => {
       { direction: "DEBIT", amount: "9.00000000" },
     ]);
   });
-  it("retries a signed completion arriving before invoice binding and preserves its timely receipt", async () => {
+  it("holds a signed completion arriving before invoice binding for review and grants nothing", async () => {
     const o = await purchase();
     const reserved = await billing.reservePayment({
       userId: user,
       obligationId: o.obligationId,
       idempotencyKey: "early-callback",
+      provider: "MOCK",
+      network: "NOWPAYMENTS_HOSTED",
     });
     const i = await provider.createInvoice({
       amount: "9.00000000",
@@ -1140,46 +1131,28 @@ describe("weekly billing real PostgreSQL financial backend", () => {
       publicPaymentId: reserved.public_payment_id,
       publicCheckoutId: o.obligationId,
       orderName: "early completion",
+      checkoutDeadline: new Date(clock.now().getTime() + 3_600_000),
+      payCurrencies: ["btc"],
+      intentFingerprint: "0".repeat(64),
     });
-    const body = provider.callbackBody({
-      ipn_type: "invoice",
-      txn_id: i.id,
-      order_number: i.orderId,
-      status: "completed",
-      source_amount: i.amount,
-      source_currency: "USD",
+    const counts = await settlement.deliver({ ...i, status: "completed", receivedAmount: "0.001" });
+    expect(counts).toMatchObject({ claimed: 1, completed: 1, failed: 0 });
+    // No invoice id was ever bound, so the evidence cannot be tied to this intent: held for an operator.
+    const held = await payments.getPaymentByPublicId(reserved.public_payment_id);
+    expect(held).toMatchObject({
+      status: "MISMATCH_REVIEW",
+      manualReviewReason: "INVOICE_BINDING_UNPROVEN",
     });
-    await expect(callback.execute(body)).rejects.toThrow("BILLING_INVOICE_BINDING_PENDING");
-    await expect(
-      db.client.query(
-        "UPDATE payment_events SET received_at=received_at-interval '1 day' WHERE safe_metadata->>'orderId'=$1",
-        [reserved.public_payment_id],
-      ),
-    ).rejects.toMatchObject({ code: "23514" });
-    await expect(
-      db.client.query("DELETE FROM payment_events WHERE safe_metadata->>'orderId'=$1", [
-        reserved.public_payment_id,
-      ]),
-    ).rejects.toMatchObject({ code: "23514" });
-    expect((await payments.getPaymentByPublicId(reserved.public_payment_id)).status).toBe(
-      "CREATED",
-    );
-    clock.instant = new Date("2026-10-17T12:20Z");
-    await payments.bindPaymentInvoice({
-      paymentId: reserved.id,
-      invoice: i,
-      boundAt: clock.now(),
-      nextReconciliationAt: clock.now(),
-    });
-    await callback.execute(body);
-    expect((await evidence(o.subscriptionId))?.periods).toBe(1);
+    expect((await evidence(o.subscriptionId))?.periods).toBe(0);
   });
-  it("recovers a lost invoice-create response through the existing scheduled reconciliation claim", async () => {
+  it("never recovers a lost invoice-create response by polling: the unbound payment is not reconciled", async () => {
     const o = await purchase();
     const reserved = await billing.reservePayment({
       userId: user,
       obligationId: o.obligationId,
       idempotencyKey: "lost-invoice",
+      provider: "MOCK",
+      network: "NOWPAYMENTS_HOSTED",
     });
     const i = await provider.createInvoice({
       amount: "9.00000000",
@@ -1188,23 +1161,21 @@ describe("weekly billing real PostgreSQL financial backend", () => {
       publicPaymentId: reserved.public_payment_id,
       publicCheckoutId: o.obligationId,
       orderName: "lost creation response",
+      checkoutDeadline: new Date(clock.now().getTime() + 3_600_000),
+      payCurrencies: ["btc"],
+      intentFingerprint: "0".repeat(64),
     });
-    provider.putInvoice({ ...i, status: "completed" });
-    const reconciliation = new ReconcilePaymentsUseCase(payments, provider, settlement, clock, {
-      batchSize: 1000,
-      claimTtlSeconds: 60,
-      maximumAttempts: 10,
-      baseBackoffSeconds: 1,
+    provider.putPaymentEvidence(
+      settlement.evidenceForInvoice({ ...i, status: "completed", receivedAmount: "0.001" }),
+    );
+    expect(await settlement.reconciliation.executeBatch()).toMatchObject({
+      claimed: 0,
+      failed: 0,
     });
-    expect(await reconciliation.executeBatch()).toMatchObject({ failed: 0 });
-    expect((await evidence(o.subscriptionId))?.periods).toBe(1);
-    expect(
-      (
-        await db.client.query("SELECT reconciliation_claim_id FROM payments WHERE id=$1", [
-          reserved.id,
-        ])
-      ).rows[0]?.["reconciliation_claim_id"],
-    ).toBe(null);
+    expect((await payments.getPaymentByPublicId(reserved.public_payment_id)).status).toBe(
+      "CREATED",
+    );
+    expect((await evidence(o.subscriptionId))?.periods).toBe(0);
     expect(provider.createInputs).toHaveLength(1);
   });
   it("rejects unavailable and one-time products and weekday purchases", async () => {
@@ -1426,7 +1397,8 @@ describe("weekly billing real PostgreSQL financial backend", () => {
       idempotencyKey: "too-late",
     });
     const i = await invoice(renewal.obligationId);
-    clock.instant = new Date("2026-10-26T00:20Z");
+    // The checkout deadline (60 minutes) was fixed at creation; a later invoice claiming 2027 cannot extend it.
+    clock.instant = new Date("2026-10-26T01:20Z");
     await complete({ ...i, expiresAt: new Date("2027-01-01") });
     expect(await billing.eligibility(user, o.subscriptionId)).toMatchObject({
       billingState: "PAYMENT_REVIEW",
@@ -1574,6 +1546,8 @@ describe("weekly billing real PostgreSQL financial backend", () => {
         userId: user,
         idempotencyKey: randomUUID(),
         createdAt: clock.now(),
+        provider: "MOCK",
+        network: "NOWPAYMENTS_HOSTED",
       }),
     ).rejects.toThrow("BILLING_PAYMENT_PURPOSE_REQUIRED");
     await expect(

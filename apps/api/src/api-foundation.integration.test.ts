@@ -25,12 +25,14 @@ import {
   setAuthorityStateForTest,
   type IsolatedTestDatabase,
 } from "@propfirm/database/test-utils";
-import { PaymentProviderError } from "@propfirm/providers";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { AppModule } from "./app.module.js";
 import { API_PREFIX, configureApiApplication } from "./application.js";
-import { ProcessPlisioCallbackUseCase } from "./modules/commerce/application/index.js";
-import { PlisioCallbackController } from "./modules/commerce/presentation/plisio-callback.controller.js";
+import {
+  PaymentIpnSignatureError,
+  ReceivePaymentIpnUseCase,
+} from "./modules/commerce/application/index.js";
+import { NowPaymentsIpnController } from "./modules/commerce/presentation/nowpayments-ipn.controller.js";
 import { RuntimeClients } from "./platform/infrastructure/runtime-clients.js";
 import { AdminAuthService } from "./modules/auth/admin/admin-auth.service.js";
 import { AdminAuthController } from "./modules/auth/admin/admin-auth.controller.js";
@@ -170,8 +172,8 @@ function multipart(field: string, contents: string) {
 // Vitest's source transform does not emit TypeScript constructor metadata.
 Reflect.defineMetadata(
   "design:paramtypes",
-  [ProcessPlisioCallbackUseCase, RuntimeClients],
-  PlisioCallbackController,
+  [ReceivePaymentIpnUseCase, RuntimeClients],
+  NowPaymentsIpnController,
 );
 Reflect.defineMetadata("design:paramtypes", [AdminAuthService], AdminAuthController);
 Reflect.defineMetadata("design:paramtypes", [SupportAuthService], SupportAuthController);
@@ -450,7 +452,7 @@ const EXPECTED_AUTH_ROUTES = [
   "/api/v1/trading/accounts/{accountId}/trade-history",
   "/api/v1/trading/symbols",
   "/api/v1/trading/symbols/{symbol}/bars",
-  "/api/v1/webhooks/payments/plisio",
+  "/api/v1/webhooks/payments/nowpayments",
 ];
 
 describe("live API foundation", () => {
@@ -644,25 +646,22 @@ describe("live API foundation", () => {
 
     const clients = app.get(RuntimeClients);
     const rateLimit = vi.spyOn(clients.redis, "eval").mockResolvedValue([1, 60]);
-    const callback = app.get(ProcessPlisioCallbackUseCase);
-    const execute = vi.spyOn(callback, "execute").mockImplementation((rawBody) => {
-      expect(Buffer.isBuffer(rawBody)).toBe(true);
-      expect(rawBody.toString("utf8")).toBe("{}");
-      throw new PaymentProviderError(
-        "PAYMENT_CALLBACK_INVALID",
-        "Test callback signature is invalid",
-        false,
-      );
+    const receiver = app.get(ReceivePaymentIpnUseCase);
+    const execute = vi.spyOn(receiver, "execute").mockImplementation((input) => {
+      expect(Buffer.isBuffer(input.rawBody)).toBe(true);
+      expect(input.rawBody.toString("utf8")).toBe("{}");
+      return Promise.reject(new PaymentIpnSignatureError());
     });
     try {
-      const webhook = await fetch(`${origin}/api/v1/webhooks/payments/plisio`, {
+      const webhook = await fetch(`${origin}/api/v1/webhooks/payments/nowpayments`, {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({}),
       });
-      expect(webhook.status).not.toBe(401);
+      // The only authentication on the route is the provider signature (never a session).
+      expect(webhook.status).toBe(401);
       await expect(webhook.json()).resolves.toMatchObject({
-        error: { code: "PAYMENT_CALLBACK_INVALID" },
+        error: { code: "PAYMENT_CALLBACK_SIGNATURE_INVALID" },
       });
     } finally {
       execute.mockRestore();

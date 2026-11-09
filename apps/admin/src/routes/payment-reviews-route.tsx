@@ -4,6 +4,7 @@ import { Button } from "@propfirm/ui/components/button";
 import { paymentReviews } from "../lib/admin-api";
 import { DateValue, ResourcePanel, Status } from "../components/ui";
 import { useResource } from "../hooks/use-resource";
+import { PAYMENT_PROVIDER_FILTERS, paymentProviderLabel } from "../lib/payment-provider";
 
 export function PaymentReviewsRoute() {
   const [limit, setLimit] = useState(50);
@@ -71,8 +72,11 @@ export function PaymentReviewsRoute() {
             onChange={(event) => setProvider(event.target.value)}
           >
             <option value="">All providers</option>
-            <option value="PLISIO">Plisio</option>
-            <option value="BTCPAY_SERVER">BTCPay (historical)</option>
+            {PAYMENT_PROVIDER_FILTERS.map((entry) => (
+              <option key={entry.value} value={entry.value}>
+                {entry.label}
+              </option>
+            ))}
           </select>
         </label>
         <label className="space-y-2 text-sm font-medium">
@@ -133,7 +137,7 @@ export function PaymentReviewsRoute() {
                     </td>
                     <td className="admin-break max-w-48 font-mono text-xs">{item.userId}</td>
                     <td>
-                      <div className="font-medium">{item.provider}</div>
+                      <div className="font-medium">{paymentProviderLabel(item.provider)}</div>
                       <div className="admin-break max-w-44 font-mono text-xs text-muted-foreground">
                         {item.providerReference ?? "Not bound"}
                       </div>
@@ -141,7 +145,9 @@ export function PaymentReviewsRoute() {
                     <td className="font-mono text-xs">
                       {item.expectedUsdAmount} {item.currency}
                     </td>
-                    <td>{item.reviewReason ?? "—"}</td>
+                    <td>
+                      <div className="font-mono text-xs">{item.reviewReason ?? "—"}</div>
+                    </td>
                     <td>
                       <Status value={item.status} />
                     </td>

@@ -1,3 +1,4 @@
+import { NowPaymentsTestRig, testPaymentPolicy } from "../commerce/testing/nowpayments-test-rig.js";
 import { randomUUID } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { loadDatabaseToolingConfig } from "@propfirm/config/database-tooling";
@@ -19,7 +20,6 @@ import {
 } from "../challenges/infrastructure/index.js";
 import { CreateChallengeOrderUseCase } from "../commerce/application/create-challenge-order.js";
 import { FulfillPaidChallengeOrderUseCase } from "../commerce/application/fulfill-paid-challenge-order.js";
-import { PaymentSettlementService } from "../commerce/application/payment-settlement.js";
 import { DrizzleCommercePersistence } from "../commerce/infrastructure/drizzle-commerce-persistence.js";
 import { DrizzleActiveChallengeRuleResolver } from "../commerce/infrastructure/drizzle-active-challenge-rule-resolver.js";
 import { DrizzlePaymentPersistence } from "../commerce/infrastructure/drizzle-payment-persistence.js";
@@ -42,7 +42,7 @@ describe("current weekly tier analytics against isolated PostgreSQL", () => {
   let payments: DrizzlePaymentPersistence;
   let provider: MockPaymentProvider;
   let initiation: InitiateBillingPayment;
-  let settlement: PaymentSettlementService;
+  let settlement: NowPaymentsTestRig;
   let productId: string;
   let display = 920000;
 
@@ -84,14 +84,14 @@ describe("current weekly tier analytics against isolated PostgreSQL", () => {
     billing = new WeeklyBillingService(db.client, new WeeklyBillingCalendar(clock), orders);
     payments = new DrizzlePaymentPersistence(db.client, billing);
     provider = new MockPaymentProvider({ clock });
-    initiation = new InitiateBillingPayment(billing, payments, provider);
-    settlement = new PaymentSettlementService(
-      payments,
-      new FulfillPaidChallengeOrderUseCase(commerce, creation, clock),
-      { sourceCurrency: "USD", reconciliationStaleSeconds: 60 },
-      clock,
-      billing,
-    );
+    initiation = new InitiateBillingPayment(billing, payments, provider, testPaymentPolicy());
+    settlement = new NowPaymentsTestRig({
+      persistence: payments,
+      provider,
+      fulfillment: new FulfillPaidChallengeOrderUseCase(commerce, creation, clock),
+      clock: clock,
+      billing: billing,
+    });
     insights = new AdminInsightsService({ database: db.client } as unknown as RuntimeClients);
     productId = (
       await db.client.query<{ id: string }>(
@@ -195,15 +195,30 @@ describe("current weekly tier analytics against isolated PostgreSQL", () => {
     ]);
     expect(result.items.every((item) => item.modelCode === "PROP_VENTURAS_ONE_STEP")).toBe(true);
     expect(result.items.every((item) => item.purchases === 0 && item.revenue === "0")).toBe(true);
+    // Migration 0064 stages an inert Two-Step catalog (INACTIVE model, five INACTIVE products). It is not
+    // a retired model: the current catalog is exactly one ACTIVE model with five ACTIVE weekly products.
     const inventory = (
-      await db.client.query<{ models: string; products: string; legacy: string }>(
-        `SELECT (SELECT COUNT(*)::text FROM challenge_models) AS models,
-                (SELECT COUNT(*)::text FROM challenge_products) AS products,
-                (SELECT COUNT(*)::text FROM challenge_products WHERE billing_kind<>'WEEKLY' OR status<>'ACTIVE') AS legacy`,
+      await db.client.query<{
+        active_models: string;
+        active_products: string;
+        legacy: string;
+        inert_two_step: string;
+      }>(
+        `SELECT (SELECT COUNT(*)::text FROM challenge_models WHERE status='ACTIVE') AS active_models,
+                (SELECT COUNT(*)::text FROM challenge_products WHERE status='ACTIVE' AND billing_kind='WEEKLY') AS active_products,
+                (SELECT COUNT(*)::text FROM challenge_products
+                  WHERE billing_kind<>'WEEKLY' OR (status<>'ACTIVE' AND challenge_type<>'TWO_STEP')) AS legacy,
+                (SELECT COUNT(*)::text FROM challenge_products
+                  WHERE status='INACTIVE' AND challenge_type='TWO_STEP') AS inert_two_step`,
         [],
       )
     ).rows[0];
-    expect(inventory).toEqual({ models: "1", products: "5", legacy: "0" });
+    expect(inventory).toEqual({
+      active_models: "1",
+      active_products: "5",
+      legacy: "0",
+      inert_two_step: "5",
+    });
     const analytics = await new AdminAnalyticsService({
       database: db.client,
     } as unknown as RuntimeClients).read({}, clock.now());

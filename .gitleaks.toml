@@ -23,3 +23,8 @@ paths = [
   '''^apps/(web|admin|support)/src/lib/error-tracking\.test\.ts$''',
   '''^apps/marketing/src/test/error-tracking\.test\.ts$''',
 ]
+
+[[allowlists]]
+description = "NOWPayments config tests: literal 'synthetic-np-api-key-NNNN' / 'synthetic-np-ipn-secret-NNNN' fixture values (never real credentials; real keys exist only in the server environment)"
+regexTarget = "secret"
+regexes = ['''^synthetic-np-(api-key|ipn-secret)-[0-9]{4}$''']

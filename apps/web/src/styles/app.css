@@ -6,18 +6,18 @@
 @source "../../../../packages/ui/src";
 
 :root {
-  --trader-dark-canvas: #050608;
-  --trader-dark-shell: #0a0c0f;
-  --trader-dark-panel: #111418;
-  --trader-dark-elevated: #171b20;
-  --trader-dark-border: #232830;
-  --trader-accent: #16a34a;
-  --trader-accent-hover: #22c55e;
-  --trader-accent-deep: #15803d;
-  --trader-accent-soft: #86efac;
-  --trader-text-primary: #f5f7fa;
-  --trader-text-secondary: #b5bdc8;
-  --trader-text-muted: #7c8796;
+  --trader-dark-canvas: #090909;
+  --trader-dark-shell: #111111;
+  --trader-dark-panel: #171717;
+  --trader-dark-elevated: #202020;
+  --trader-dark-border: #292929;
+  --trader-accent: #d94a00;
+  --trader-accent-hover: #f05a12;
+  --trader-accent-deep: #b83e00;
+  --trader-accent-soft: #f05a12;
+  --trader-text-primary: #ffffff;
+  --trader-text-secondary: #a3a3a3;
+  --trader-text-muted: #8a8a8a;
   --landing-grid-line: color-mix(in srgb, var(--border) 58%, transparent);
   --landing-metal-wash: color-mix(in srgb, var(--metallic) 9%, transparent);
   --dashboard-rule: color-mix(in srgb, var(--metallic) 14%, transparent);
@@ -356,19 +356,19 @@ html[data-theme="dark"][data-prop-venturas-theme-scope="trader"]
 
 /* Landing art direction is local to the public home route. */
 .landing-page {
-  --lp-paper: #080a09;
-  --lp-paper-2: #0d100e;
-  --lp-surface: #121512;
+  --lp-paper: #090909;
+  --lp-paper-2: #111111;
+  --lp-surface: #171717;
   --lp-ink: #f3f1eb;
   --lp-secondary: #a8ada7;
   --lp-muted: #929b92;
   --lp-line: rgba(243, 241, 235, 0.16);
-  --lp-signal: #21e27d;
+  --lp-signal: #f05a12;
   --lp-focus: var(--lp-signal);
   --lp-gutter: clamp(20px, 4vw, 64px);
   background: var(--lp-paper);
   color: var(--lp-ink);
-  font-family: "Helvetica Neue", Inter, Arial, sans-serif;
+  font-family: var(--font-family-sans);
   overflow: clip;
 }
 
@@ -380,7 +380,7 @@ html[data-theme="dark"][data-prop-venturas-theme-scope="trader"]
   --lp-secondary: #474d47;
   --lp-muted: #5d625c;
   --lp-line: rgba(10, 12, 11, 0.16);
-  --lp-focus: #137445;
+  --lp-focus: #b83e00;
 }
 
 /* Always-dark bands keep the bright signal colour for focus rings. */
@@ -528,7 +528,7 @@ html[data-theme="dark"][data-prop-venturas-theme-scope="trader"]
   color: var(--lp-signal);
 }
 [data-theme="light"] .landing-page .landing-kicker span:first-child {
-  color: #176e42;
+  color: #b83e00;
 }
 /* Always-dark bands: restore the bright numeral in light theme. */
 [data-theme="light"]
@@ -580,7 +580,7 @@ html[data-theme="dark"][data-prop-venturas-theme-scope="trader"]
   font-style: normal;
 }
 [data-theme="light"] .landing-hero-title em {
-  color: #137445;
+  color: #b83e00;
 }
 .landing-lead {
   max-width: 440px;
@@ -629,7 +629,7 @@ html[data-theme="dark"][data-prop-venturas-theme-scope="trader"]
   right: 16px;
   bottom: 16px;
   padding: 7px 9px;
-  background: rgba(8, 10, 9, 0.8);
+  background: rgba(9, 9, 9, 0.8);
   color: #f3f1eb;
   font-size: 10px;
   font-weight: 600;
@@ -951,7 +951,7 @@ html[data-theme="dark"][data-prop-venturas-theme-scope="trader"]
   position: relative;
   min-height: clamp(380px, 40vw, 540px);
   overflow: hidden;
-  background: #080a09;
+  background: #090909;
   color: #f3f1eb;
 }
 .landing-final > img {

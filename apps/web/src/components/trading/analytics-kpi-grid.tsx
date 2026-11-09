@@ -9,9 +9,7 @@ import {
 
 export function analyticsPnlClassName(value: string | null): string {
   if (value === null || !/[1-9]/.test(value)) return "text-foreground";
-  return value.startsWith("-")
-    ? "text-danger"
-    : "text-success [[data-theme=light]_&]:text-primary-hover";
+  return value.startsWith("-") ? "text-danger" : "text-success";
 }
 
 export function AnalyticsPnl({

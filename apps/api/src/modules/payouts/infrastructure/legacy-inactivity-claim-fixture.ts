@@ -1,6 +1,5 @@
 import { randomUUID } from "node:crypto";
 import { withTransaction, type DatabaseClient, type QueryResultRow } from "@propfirm/database";
-import { InFlightTracker } from "./in-flight.js";
 
 interface ExpiredAccountRow extends QueryResultRow {
   readonly funded_account_id: string;
@@ -10,37 +9,20 @@ interface ExpiredAccountRow extends QueryResultRow {
   readonly inactivity_deadline_at: Date;
 }
 
-export class FundedInactivityWorker {
-  #timer: ReturnType<typeof setInterval> | undefined;
+/**
+ * TEST FIXTURE ONLY. Phase 10 removed the production funded-inactivity claim worker (the lifecycle owns
+ * funded inactivity). This is a verbatim copy of the claim creator it used, so a claim made BEFORE
+ * the cutover can still be created in tests and the Engine's recovery (the claim finishes its
+ * liquidation) and the lock-order proofs stay covered. It is not exported by any production module
+ * and starts no timer. It only ever claims accounts that have no lifecycle mapping, as the worker did.
+ */
+export class LegacyFundedInactivityClaimFixture {
   #running = false;
-  #stopping = false;
-  readonly #inFlight = new InFlightTracker();
 
-  constructor(
-    private readonly database: DatabaseClient,
-    private readonly intervalMilliseconds = 60_000,
-  ) {}
-
-  start(): void {
-    if (this.#timer !== undefined) return;
-    this.#stopping = false;
-    this.#timer = setInterval(
-      () =>
-        void this.runOnce(new Date()).catch(() => console.error("FUNDED_INACTIVITY_WORKER_FAILED")),
-      this.intervalMilliseconds,
-    );
-  }
-
-  /** R-03: stops scheduling, starts no further account claim, and resolves once the batch ends. */
-  async stop(): Promise<void> {
-    this.#stopping = true;
-    if (this.#timer !== undefined) clearInterval(this.#timer);
-    this.#timer = undefined;
-    await this.#inFlight.drain();
-  }
+  constructor(private readonly database: DatabaseClient) {}
 
   runOnce(now: Date, limit = 100): Promise<number> {
-    return this.#inFlight.track(this.#runOnce(now, limit));
+    return this.#runOnce(now, limit);
   }
 
   async #runOnce(now: Date, limit: number): Promise<number> {
@@ -64,8 +46,6 @@ export class FundedInactivityWorker {
       );
       let claimed = 0;
       for (const candidate of selected.rows) {
-        // Each candidate is its own transaction: stopping between two is clean.
-        if (this.#stopping) break;
         claimed += await withTransaction(
           this.database.pool,
           async (transaction) => {

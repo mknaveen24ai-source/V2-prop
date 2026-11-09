@@ -25,7 +25,7 @@ async function awaitingPayment(base = "api") {
   const subscription = (
     await client.post(
       "/api/v1/billing/subscriptions",
-      { productId: product.id, acceptCheckoutPolicies: true },
+      { productId: product.id, weeks: 1, acceptCheckoutPolicies: true },
       idem(),
     )
   ).json.data;

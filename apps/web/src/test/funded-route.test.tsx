@@ -1,6 +1,11 @@
 import { screen } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
-import { installCommerceFetch, renderCommerceRoute, success } from "./commerce-test-fixtures";
+import {
+  failure,
+  installCommerceFetch,
+  renderCommerceRoute,
+  success,
+} from "./commerce-test-fixtures";
 
 const closedFundedAccount = Object.freeze({
   fundedAccountId: "66000000-0000-4000-8000-000000000001",
@@ -23,24 +28,30 @@ const activeFundedAccount = Object.freeze({
 });
 
 const payoutEligibility = Object.freeze({
+  model: "ROLLING",
   fundedAccountId: activeFundedAccount.fundedAccountId,
   fundedAccountStatus: "ACTIVE",
-  paymentWindowOpen: true,
-  billingAllowed: true,
-  payoutProgression: ["60", "70", "80", "90", "100"],
+  tradingAccountStatus: "ACTIVE",
   kycApproved: true,
   hasActivePayout: false,
   openPositionCount: 0,
   pendingOrderCount: 0,
-  paidPayoutCount: 0,
-  nextPayoutNumber: 1,
-  nextTraderSplitPct: "60.00000000",
-  eligibleGrossAmount: "200.00000000",
-  minimumGrossAmount: "200.00000000",
+  paidPayoutCount: 5,
+  nextPayoutNumber: 6,
   minimumMet: true,
-  cycleStartedAt: "2026-09-01T08:00:00.000Z",
-  eligibleAt: "2026-09-15T08:00:00.000Z",
-  cycleOpen: true,
+  lifecycleState: "OPEN",
+  entitled: true,
+  activeHoldReasons: [],
+  blockers: [],
+  payoutProgression: ["60.00000000", "70.00000000", "80.00000000", "90.00000000", "100.00000000"],
+  balanceThreshold: "100.00000000",
+  minimumGrossAmount: "200.00000000",
+  eligibleGrossAmount: "200.00000000",
+  balanceEligible: true,
+  requiresFullAmount: false,
+  settlementMode: "PARTIAL",
+  nextTraderSplitPct: "60.00000000",
+  proceedHold: { held: false, payoutId: null, payoutStatus: null, since: null },
 });
 
 describe("funded account workspace", () => {
@@ -76,6 +87,35 @@ describe("funded account workspace", () => {
     expect(
       screen.queryByText("Payout workspace becomes available when this account is eligible."),
     ).not.toBeInTheDocument();
+  });
+
+  it("keeps rendering other accounts when one account's payout eligibility is refused", async () => {
+    const refused = {
+      ...activeFundedAccount,
+      fundedAccountId: "66000000-0000-4000-8000-000000000002",
+      publicAccountId: "UF-2001",
+    };
+    installCommerceFetch({
+      "GET /api/v1/funded": success([activeFundedAccount, refused]),
+      "GET /api/v1/payouts/eligibility": (input) => {
+        const url = new URL(
+          typeof input === "string" ? input : input instanceof URL ? input.href : input.url,
+          "https://web.example.test",
+        );
+        return Promise.resolve(
+          url.searchParams.get("fundedAccountId") === refused.fundedAccountId
+            ? failure(409, "PAYOUT_LIFECYCLE_UNMAPPED", "Payout lifecycle is not mapped")
+            : success(payoutEligibility),
+        );
+      },
+    });
+
+    renderCommerceRoute("/app/funded");
+
+    expect(await screen.findByText("Payout cycle unavailable for this account")).toBeVisible();
+    expect(screen.getByText("UF-1042")).toBeVisible();
+    expect(screen.getByText("UF-2001")).toBeVisible();
+    expect(screen.getByText(/60% split · payout #6/)).toBeVisible();
   });
 });
 

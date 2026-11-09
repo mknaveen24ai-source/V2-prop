@@ -8,6 +8,7 @@ import { withTransaction } from "@propfirm/database";
 import {
   authorizeDestructiveTestDatabase,
   createIsolatedTestDatabase,
+  withLegacyHistoryFixture,
   insertChallengeCheckoutFixture,
   setDatabaseRiskClock,
   type IsolatedTestDatabase,
@@ -42,6 +43,15 @@ describe("FD-1 buyer/profile first purchase authority (0065)", () => {
   const attribution = new AffiliateAttributionService();
   const tx = <T>(operation: Parameters<typeof withTransaction<T>>[1]) =>
     withTransaction(db.client.pool, operation);
+  // 0068 seals weekly_affiliate_commissions; the 0065 identity guards are still exercised through the
+  // seal's test-only history seam (factory test database + propfirm.legacy_history_fixture).
+  const legacyWeeklyCommission = (params: unknown[]) =>
+    withLegacyHistoryFixture(db, (t) =>
+      t.query(
+        "INSERT INTO weekly_affiliate_commissions(id,payment_id,obligation_id,affiliate_id,affiliate_code_id,rate,basis,amount,created_at) VALUES(gen_random_uuid(),$1,$2,$3,$4,40,14.99,5.996,$5)",
+        params,
+      ),
+    );
   const eligibility = (buyerUserId: string, affiliateId: string, excludePaymentId?: string) =>
     tx(async (t) => {
       await t.query("SELECT id FROM users WHERE id=$1 FOR UPDATE", [buyerUserId]);
@@ -239,10 +249,19 @@ describe("FD-1 buyer/profile first purchase authority (0065)", () => {
   it("legacy weekly first recognition blocks rolling and rolling blocks legacy protected inserts", async () => {
     const s = await scenario();
     const old = await s.issue();
-    await db.client.query(
-      "INSERT INTO weekly_affiliate_commissions(id,payment_id,obligation_id,affiliate_id,affiliate_code_id,rate,basis,amount,created_at) VALUES(gen_random_uuid(),$1,$2,$3,$4,40,14.99,5.996,$5)",
-      [old.paymentId, old.obligationId, s.affiliate.affiliateId, s.affiliate.codeId, at],
-    );
+    await expect(
+      db.client.query(
+        "INSERT INTO weekly_affiliate_commissions(id,payment_id,obligation_id,affiliate_id,affiliate_code_id,rate,basis,amount,created_at) VALUES(gen_random_uuid(),$1,$2,$3,$4,40,14.99,5.996,$5)",
+        [old.paymentId, old.obligationId, s.affiliate.affiliateId, s.affiliate.codeId, at],
+      ),
+    ).rejects.toThrow("LEGACY_BILLING_WRITE_RETIRED");
+    await legacyWeeklyCommission([
+      old.paymentId,
+      old.obligationId,
+      s.affiliate.affiliateId,
+      s.affiliate.codeId,
+      at,
+    ]);
     expect((await eligibility(s.buyer, s.affiliate.affiliateId)).status).toBe("CONSUMED");
     await expect(recognize(await s.issue())).rejects.toMatchObject({
       code: "CATEGORY_POLICY_REQUIRED",
@@ -251,10 +270,13 @@ describe("FD-1 buyer/profile first purchase authority (0065)", () => {
     await recognize(await r.issue());
     const legacy = await r.issue();
     await expect(
-      db.client.query(
-        "INSERT INTO weekly_affiliate_commissions(id,payment_id,obligation_id,affiliate_id,affiliate_code_id,rate,basis,amount,created_at) VALUES(gen_random_uuid(),$1,$2,$3,$4,40,14.99,5.996,$5)",
-        [legacy.paymentId, legacy.obligationId, r.affiliate.affiliateId, r.affiliate.codeId, at],
-      ),
+      legacyWeeklyCommission([
+        legacy.paymentId,
+        legacy.obligationId,
+        r.affiliate.affiliateId,
+        r.affiliate.codeId,
+        at,
+      ]),
     ).rejects.toThrow("FIRST_PURCHASE_RELATIONSHIP_POLICY_REQUIRED");
   });
 
@@ -263,10 +285,13 @@ describe("FD-1 buyer/profile first purchase authority (0065)", () => {
     const sale = await s.issue();
     const other = await seedAffiliate(db, at, `WRONG${randomUUID().slice(0, 8)}`);
     await expect(
-      db.client.query(
-        "INSERT INTO weekly_affiliate_commissions(id,payment_id,obligation_id,affiliate_id,affiliate_code_id,rate,basis,amount,created_at) VALUES(gen_random_uuid(),$1,$2,$3,$4,40,14.99,5.996,$5)",
-        [sale.paymentId, sale.obligationId, other.affiliateId, other.codeId, at],
-      ),
+      legacyWeeklyCommission([
+        sale.paymentId,
+        sale.obligationId,
+        other.affiliateId,
+        other.codeId,
+        at,
+      ]),
     ).rejects.toThrow("FIRST_PURCHASE_IDENTITY_MISMATCH");
     expect((await eligibility(s.buyer, other.affiliateId)).status).toBe("ELIGIBLE");
   });
@@ -281,10 +306,13 @@ describe("FD-1 buyer/profile first purchase authority (0065)", () => {
       [otherCodeId, s.affiliate.affiliateId, code, at],
     );
     await expect(
-      db.client.query(
-        "INSERT INTO weekly_affiliate_commissions(id,payment_id,obligation_id,affiliate_id,affiliate_code_id,rate,basis,amount,created_at) VALUES(gen_random_uuid(),$1,$2,$3,$4,40,14.99,5.996,$5)",
-        [sale.paymentId, sale.obligationId, s.affiliate.affiliateId, otherCodeId, at],
-      ),
+      legacyWeeklyCommission([
+        sale.paymentId,
+        sale.obligationId,
+        s.affiliate.affiliateId,
+        otherCodeId,
+        at,
+      ]),
     ).rejects.toThrow("FIRST_PURCHASE_IDENTITY_MISMATCH");
   });
 
@@ -302,10 +330,13 @@ describe("FD-1 buyer/profile first purchase authority (0065)", () => {
       await db.client.query("ALTER TABLE weekly_subscriptions ENABLE TRIGGER USER", []);
     }
     await expect(
-      db.client.query(
-        "INSERT INTO weekly_affiliate_commissions(id,payment_id,obligation_id,affiliate_id,affiliate_code_id,rate,basis,amount,created_at) VALUES(gen_random_uuid(),$1,$2,$3,$4,40,14.99,5.996,$5)",
-        [sale.paymentId, sale.obligationId, s.affiliate.affiliateId, s.affiliate.codeId, at],
-      ),
+      legacyWeeklyCommission([
+        sale.paymentId,
+        sale.obligationId,
+        s.affiliate.affiliateId,
+        s.affiliate.codeId,
+        at,
+      ]),
     ).rejects.toThrow("FIRST_PURCHASE_IDENTITY_MISMATCH");
   });
 
@@ -322,10 +353,13 @@ describe("FD-1 buyer/profile first purchase authority (0065)", () => {
       [s.buyer, s.affiliate.affiliateId, s.affiliate.codeId, at],
     );
     await expect(
-      db.client.query(
-        "INSERT INTO weekly_affiliate_commissions(id,payment_id,obligation_id,affiliate_id,affiliate_code_id,rate,basis,amount,created_at) VALUES(gen_random_uuid(),$1,$2,$3,$4,40,14.99,5.996,$5)",
-        [sale.paymentId, sale.obligationId, s.affiliate.affiliateId, s.affiliate.codeId, at],
-      ),
+      legacyWeeklyCommission([
+        sale.paymentId,
+        sale.obligationId,
+        s.affiliate.affiliateId,
+        s.affiliate.codeId,
+        at,
+      ]),
     ).rejects.toThrow("FIRST_PURCHASE_IDENTITY_UNPROVEN");
   });
 

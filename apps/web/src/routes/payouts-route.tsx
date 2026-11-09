@@ -186,17 +186,14 @@ export function PayoutsRoute() {
     eligibilityLoading,
   );
   const canRequest = requestState.canRequest;
-  const legacy = eligibility !== null && eligibility.model === undefined ? eligibility : null;
 
   return (
     <CommerceShell sectionLabel="Payout workspace">
       <ContentContainer className="flex flex-col gap-6 py-6 sm:gap-8 sm:py-8">
         <p>
-          {legacy === null
-            ? "Payout requests are available whenever your account is eligible. "
-            : "New eligible payout requests open Saturday–Sunday UTC. "}
-          Trader shares: 60%, 70%, 80%, 90%, then 100% for the fifth and all subsequent payouts.
-          Historical and pending requests remain visible.
+          Payout requests are available whenever your account is eligible. Trader shares: 60%, 70%,
+          80%, 90%, then 100% for the fifth and all subsequent payouts. Historical and pending
+          requests remain visible.
         </p>
         {requestState.proceedNotice === null ? null : (
           <Alert>
@@ -204,17 +201,10 @@ export function PayoutsRoute() {
             <AlertDescription>{requestState.proceedNotice}</AlertDescription>
           </Alert>
         )}
-        {legacy && !legacy.billingAllowed && (
-          <p role="alert">Payouts are billing locked. Review subscriptions and funded recovery.</p>
-        )}
         <PageHeader
           title="Weekly funded payouts"
           description="Eligibility is per funded account. Starting principal is never withdrawable."
-          aside={
-            <Badge variant="outline">
-              {legacy === null ? "Rolling payouts" : "7-day rolling cycle"}
-            </Badge>
-          }
+          aside={<Badge variant="outline">Rolling payouts</Badge>}
         />
         {state.status === "loading" ? (
           <div className="flex min-h-48 items-center justify-center" role="status">
@@ -302,15 +292,9 @@ export function PayoutsRoute() {
                         </p>
                       </div>
                       <div className="rounded-md border border-border bg-background-secondary p-4">
-                        <p className="text-caption text-muted-foreground">
-                          {legacy === null ? "Payout number" : "Cycle"}
-                        </p>
+                        <p className="text-caption text-muted-foreground">Payout number</p>
                         <p className="mt-2 text-sm font-semibold">
-                          {legacy === null && eligibility.model === "ROLLING"
-                            ? `#${eligibility.nextPayoutNumber}`
-                            : legacy?.cycleOpen
-                              ? "Open now"
-                              : `Opens ${legacy === null ? "" : date(legacy.eligibleAt)}`}
+                          #{eligibility.nextPayoutNumber}
                         </p>
                       </div>
                     </div>

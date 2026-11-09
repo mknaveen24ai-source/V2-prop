@@ -4,10 +4,10 @@ import {
   EQUITY_REFERENCE_FIRST_RULE_VERSION,
   PROP_VENTURAS_ACCOUNT_SIZES,
   PROP_VENTURAS_MODELS,
+  PROP_VENTURAS_PRICES,
   dailyReferenceModeForRuleVersion,
   isEndOfDayDailyReferenceMode,
   propVenturasPrice,
-  weeklyProduct,
   validatePropVenturasCatalogue,
 } from "./index.js";
 describe("one-step and two-step catalog", () => {
@@ -130,15 +130,9 @@ describe("one-step and two-step catalog", () => {
       "99.00000000",
     ]);
   });
-  it("rejects 5K and obsolete models and fixes every unlock at 3x", () => {
-    expect(() => weeklyProduct("5000")).toThrow("WEEKLY_PRODUCT_NOT_SALEABLE");
-    expect(() => weeklyProduct("10000", "PROP_VENTURAS_UNSUPPORTED")).toThrow();
-    expect(PROP_VENTURAS_ACCOUNT_SIZES.map((size) => weeklyProduct(size).unlockFee)).toEqual([
-      "27.00000000",
-      "57.00000000",
-      "87.00000000",
-      "147.00000000",
-      "297.00000000",
-    ]);
+  it("offers no 5K size and no unlock-fee surface (the 3x unlock fee is retired)", () => {
+    expect(PROP_VENTURAS_ACCOUNT_SIZES).not.toContain("5000.00000000");
+    expect(Object.keys(PROP_VENTURAS_PRICES)).toEqual([...PROP_VENTURAS_ACCOUNT_SIZES]);
+    expect(JSON.stringify(PROP_VENTURAS_MODELS)).not.toMatch(/unlock/i);
   });
 });

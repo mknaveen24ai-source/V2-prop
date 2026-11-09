@@ -43,6 +43,7 @@ import {
   type IsolatedTestDatabase,
   type LegacyAccountFixture,
   type LegacyPopulation,
+  withLegacyHistoryFixture,
 } from "./test-utils/index.js";
 import { withTransaction } from "./transactions/index.js";
 
@@ -916,8 +917,17 @@ describe("populated adoption rehearsal (main database)", () => {
       "SELECT id::text AS id, subscription_id::text AS subscription FROM billing_obligations WHERE purchased_weeks IS NULL AND state = 'DUE' LIMIT 1",
     );
     const obligations = await countOf(db, "billing_obligations");
+    // Migration 0068 seals the calendar shape first; the seam lets the same insert reach the 0066 LIVE barrier beneath it.
+    const viaSeam = (sql: string, params: readonly unknown[]) =>
+      withLegacyHistoryFixture(db, (tx) => tx.query(sql, params));
     await expect(
       db.client.query(
+        "INSERT INTO billing_obligations(id,subscription_id,purchased_weeks) VALUES(gen_random_uuid(),$1,NULL)",
+        [legacyObligation["subscription"]],
+      ),
+    ).rejects.toThrow(/LEGACY_BILLING_WRITE_RETIRED: billing_obligations/);
+    await expect(
+      viaSeam(
         "INSERT INTO billing_obligations(id,subscription_id,purchased_weeks) VALUES(gen_random_uuid(),$1,NULL)",
         [legacyObligation["subscription"]],
       ),
@@ -944,12 +954,13 @@ describe("populated adoption rehearsal (main database)", () => {
     ).rejects.toThrow(/LEGACY_BILLING_RETIRED: payments/);
     expect(await countOf(db, "payments")).toBe(payments);
     const periods = await countOf(db, "billing_periods");
+    const periodInsert = `INSERT INTO billing_periods(id,subscription_id,obligation_id,payment_id,period_start,period_end,created_at)
+         SELECT gen_random_uuid(), $1, o.id, (SELECT id FROM payments LIMIT 1), now(), now() + interval '7 days', now() FROM billing_obligations o WHERE o.id = $2`;
     await expect(
-      db.client.query(
-        `INSERT INTO billing_periods(id,subscription_id,obligation_id,payment_id,period_start,period_end,created_at)
-         SELECT gen_random_uuid(), $1, o.id, (SELECT id FROM payments LIMIT 1), now(), now() + interval '7 days', now() FROM billing_obligations o WHERE o.id = $2`,
-        [legacyObligation["subscription"], legacyObligation["id"]],
-      ),
+      db.client.query(periodInsert, [legacyObligation["subscription"], legacyObligation["id"]]),
+    ).rejects.toThrow(/LEGACY_BILLING_WRITE_RETIRED: billing_periods/);
+    await expect(
+      viaSeam(periodInsert, [legacyObligation["subscription"], legacyObligation["id"]]),
     ).rejects.toThrow(
       /LEGACY_BILLING_RETIRED: billing_periods|BILLING_PERIOD_AUTHORITY_MISMATCH|violates|duplicate/,
     );
@@ -1071,11 +1082,14 @@ describe("adoption resume, drift and residue refusals (drift database)", () => {
 
   it("P10 a new legacy obligation after the review changes the manifest and activation refuses", async () => {
     const target = population.accounts["activeNoActivity"] as LegacyAccountFixture;
-    await db.client.query(
-      `INSERT INTO billing_obligations(id,subscription_id,purpose,period_start,period_end,deadline,amount,commission_basis,state,idempotency_key,created_at,updated_at)
+    // A calendar obligation can only appear through the migration 0068 seam (the seal refuses it otherwise).
+    await withLegacyHistoryFixture(db, (tx) =>
+      tx.query(
+        `INSERT INTO billing_obligations(id,subscription_id,purpose,period_start,period_end,deadline,amount,commission_basis,state,idempotency_key,created_at,updated_at)
        SELECT gen_random_uuid(), $1, 'SUBSCRIPTION_RENEWAL', s.paid_through + interval '14 days', s.paid_through + interval '21 days', s.paid_through + interval '14 days', 9, 9, 'DUE', 'late-' || gen_random_uuid()::text, now(), now()
          FROM weekly_subscriptions s WHERE s.id = $1`,
-      [target.subscriptionId],
+        [target.subscriptionId],
+      ),
     );
     const error = await refused<RollingAuthorityRefusedError>(
       activateRollingAuthority(db.client.pool, { expectedManifestSha256: manifest.manifestSha256 }),
@@ -1133,10 +1147,15 @@ describe("P8 manifest drift (drift detection database)", () => {
 
   it("aborts with ADOPTION_MANIFEST_DRIFT when an account changes after the review and writes nothing for it", async () => {
     const manifest = await buildAdoptionManifest(db.client.pool);
-    const [first] = manifest.manifest.accounts
-      .filter((entry) => entry.class === "ADOPT_OPEN")
+    // applyAdoption walks the non-excluded entries in account-id order and each account commits on its own,
+    // so the entries ahead of the drifted one are legitimately written: derive that exact prefix.
+    const ordered = manifest.manifest.accounts
+      .filter((entry) => entry.class !== "EXCLUDED")
       .sort((x, y) => (x.tradingAccountId < y.tradingAccountId ? -1 : 1));
+    const first = ordered.find((entry) => entry.class === "ADOPT_OPEN");
     expect(first).toBeDefined();
+    const ahead = ordered.slice(0, ordered.indexOf(first as AdoptionAccountEntry));
+    const adoptedAhead = ahead.filter((entry) => entry.class === "ADOPT_OPEN").length;
     await plantLegacyActivityEvent(db, (first as AdoptionAccountEntry).tradingAccountId, {
       kind: "ORDER",
       at: new Date("2026-11-10T11:00:00.000Z"),
@@ -1147,17 +1166,25 @@ describe("P8 manifest drift (drift detection database)", () => {
     );
     expect(error).toBeInstanceOf(AdoptionManifestDriftError);
     expect(error.code).toBe("ADOPTION_MANIFEST_DRIFT");
-    expect(await countOf(db, "account_lifecycle_adoptions")).toBe(0);
-    expect(await countOf(db, "account_lifecycles")).toBe(0);
-    expect(await countOf(db, "weekly_subscriptions", "scope IS NOT NULL")).toBe(0);
+    expect(await countOf(db, "account_lifecycle_adoptions")).toBe(ahead.length);
+    expect(
+      await countOf(
+        db,
+        "account_lifecycle_adoptions",
+        `trading_account_id = '${(first as AdoptionAccountEntry).tradingAccountId}'`,
+      ),
+    ).toBe(0);
+    expect(await countOf(db, "account_lifecycles")).toBe(adoptedAhead);
+    expect(await countOf(db, "weekly_subscriptions", "scope IS NOT NULL")).toBe(adoptedAhead);
     // A fresh review sees the new order and adopts with it.
     const fresh = await buildAdoptionManifest(db.client.pool);
     expect(fresh.manifestSha256).not.toBe(manifest.manifestSha256);
     const result = await applyAdoption(db.client.pool, fresh, {
       expectedSha: fresh.manifestSha256,
     });
-    expect(result.adopted).toHaveLength(2);
-    expect(result.quarantined).toHaveLength(1);
+    expect(result.adopted).toHaveLength(2 - adoptedAhead);
+    expect(result.quarantined).toHaveLength(1 - (ahead.length - adoptedAhead));
+    expect(result.already).toHaveLength(ahead.length);
     const adopted = await one(
       db,
       "SELECT to_char(derived_last_qualifying_activity_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"') AS l FROM account_lifecycle_adoptions WHERE trading_account_id = $1",

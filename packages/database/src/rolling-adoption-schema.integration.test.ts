@@ -19,6 +19,7 @@ import {
   setAuthorityStateForTest,
   setDatabaseRiskClock,
   UnsafeTestDatabaseError,
+  withLegacyHistoryFixture,
   type IsolatedTestDatabase,
 } from "./test-utils/index.js";
 import { withTransaction, type DatabaseTransaction } from "./transactions/index.js";
@@ -56,6 +57,9 @@ let gen: IsolatedTestDatabase;
 let db: IsolatedTestDatabase;
 type Row = Record<string, unknown>;
 const q = (sql: string, params: readonly unknown[] = []) => db.client.query<Row>(sql, params);
+/** Migration 0068 seam: legacy-shaped (calendar) history rows may only be seeded through it. */
+const legacyQ = (sql: string, params: readonly unknown[] = []) =>
+  withLegacyHistoryFixture(db, (tx) => tx.query<Row>(sql, params));
 const inTx = <T>(work: (tx: DatabaseTransaction) => Promise<T>): Promise<T> =>
   withTransaction(db.client.pool, work);
 const must = <T>(value: T | null | undefined): T => {
@@ -69,7 +73,7 @@ const plus = (date: Date, hours: number): Date => new Date(date.getTime() + hour
 
 async function insert(table: string, row: Row): Promise<void> {
   const keys = Object.keys(row);
-  await q(
+  await legacyQ(
     `INSERT INTO ${table}(${keys.join(",")}) VALUES(${keys.map((_, i) => `$${i + 1}`).join(",")})`,
     keys.map((key) => row[key]),
   );
@@ -462,7 +466,7 @@ const legacyPeriod = (
   weeksBack: number,
 ) => {
   const start = new Date(MONDAY0 - weeksBack * WEEK_MS);
-  return q(
+  return legacyQ(
     `INSERT INTO billing_periods(id,subscription_id,obligation_id,payment_id,period_start,period_end,created_at)
      VALUES(gen_random_uuid(),$1,$2,$3,$4,$5,$6)`,
     [subscriptionId, obligationId, paymentId, start, new Date(start.getTime() + WEEK_MS), T0],
@@ -511,7 +515,7 @@ describe("T1 fresh chain: migration 0066 objects and the Phase 3 guards for non-
     await setClock(T0);
   });
 
-  it("applies the journaled chain with 0066 at index 66 (0067 follows)", async () => {
+  it("applies the journaled chain with 0066 at index 66 (0067 and 0068 follow)", async () => {
     const journal = JSON.parse(
       readFileSync(
         fileURLToPath(new URL("./migrations/meta/_journal.json", import.meta.url)),
@@ -534,7 +538,7 @@ describe("T1 fresh chain: migration 0066 objects and the Phase 3 guards for non-
       must((await q("SELECT count(*)::int AS n FROM drizzle.__drizzle_migrations")).rows[0])["n"],
     );
     expect(applied).toBe(journal.entries.length);
-    expect(applied).toBe(68);
+    expect(applied).toBe(69);
     const tables = Number(
       must(
         (
@@ -809,12 +813,12 @@ describe("T2 owner generation machine and legacy billing barriers", () => {
       [world.fundedAccount, `u1-${randomUUID()}`, ruleType, T0],
     );
   const garbagePeriod = (kind: string | null) =>
-    q("INSERT INTO billing_periods(id,subscription_id,kind) VALUES(gen_random_uuid(),$1,$2)", [
-      legacySubscription,
-      kind,
-    ]);
+    legacyQ(
+      "INSERT INTO billing_periods(id,subscription_id,kind) VALUES(gen_random_uuid(),$1,$2)",
+      [legacySubscription, kind],
+    );
   const garbageObligation = (weeks: number | null) =>
-    q(
+    legacyQ(
       "INSERT INTO billing_obligations(id,subscription_id,purchased_weeks) VALUES(gen_random_uuid(),$1,$2)",
       [legacySubscription, weeks],
     );

@@ -2,11 +2,10 @@ import { describe, it, expect } from "vitest";
 import {
   campaignPricing,
   campaignState,
-  campaignWindowValid,
   rollingCampaignWindowValid,
   type Campaign,
 } from "./coupon-policy.js";
-import { couponWriteSchema } from "./coupon.schemas.js";
+import { rollingCouponWriteSchema } from "./coupon-service.js";
 const now = new Date("2026-10-17T12:00Z");
 const campaign = {
   id: "id",
@@ -70,7 +69,6 @@ describe("COUPON001 policy", () => {
     discountValue: "25",
     active: true,
     draft: false,
-    weeklyPeriodStart: "2026-10-19T00:00:00Z",
     startsAt: "2026-10-17T00:00:00Z",
     expiresAt: "2026-10-19T00:00:00Z",
     globalUsageLimit: null,
@@ -85,45 +83,36 @@ describe("COUPON001 policy", () => {
     },
     reason: "Synthetic test",
   };
+  it("accepts the rolling base campaign", () =>
+    expect(rollingCouponWriteSchema.safeParse(input).success).toBe(true));
   it.each(["0", "101", "NaN", "Infinity", "1.000000001", "-1"])(
     "rejects invalid percentage %s",
     (value) =>
-      expect(couponWriteSchema.safeParse({ ...input, discountValue: value }).success).toBe(false),
+      expect(rollingCouponWriteSchema.safeParse({ ...input, discountValue: value }).success).toBe(
+        false,
+      ),
   );
   it("requires explicit all-active policy for empty product restrictions", () =>
     expect(
-      couponWriteSchema.safeParse({ ...input, terms: { ...input.terms, allActiveProducts: false } })
-        .success,
+      rollingCouponWriteSchema.safeParse({
+        ...input,
+        terms: { ...input.terms, allActiveProducts: false },
+      }).success,
     ).toBe(false));
-  it.each([
-    ["2026-10-17T00:00:00Z", "2026-10-19T00:00:00Z", true],
-    ["2026-10-17T12:00:00.123Z", "2026-10-18T12:00:00.456Z", true],
-    ["2026-10-16T23:59:59.999Z", "2026-10-19T00:00:00Z", false],
-    ["2026-10-17T00:00:00Z", "2026-10-19T00:00:00.001Z", false],
-    ["2026-10-18T12:00:00Z", "2026-10-18T12:00:00Z", false],
-  ])("confines the redemption window %s to %s", (startsAt, expiresAt, valid) => {
-    expect(couponWriteSchema.safeParse({ ...input, startsAt, expiresAt }).success).toBe(valid);
-  });
-  it.each(["2026-10-18T00:00:00Z", "2026-10-19T00:00:00.001Z", "2026-10-20T00:00:00Z"])(
-    "rejects non-Monday-midnight period %s",
-    (weeklyPeriodStart) => {
-      expect(couponWriteSchema.safeParse({ ...input, weeklyPeriodStart }).success).toBe(false);
-    },
-  );
   it.each(["eligiblePeriods", "durationEndsAt", "perCustomerLimit"])(
     "rejects removed term %s",
     (key) => {
       expect(
-        couponWriteSchema.safeParse({ ...input, terms: { ...input.terms, [key]: 2 } }).success,
+        rollingCouponWriteSchema.safeParse({ ...input, terms: { ...input.terms, [key]: 2 } })
+          .success,
       ).toBe(false);
     },
   );
-  it("rejects an unset or cross-week redemption window and sub-one percentages", () => {
-    expect(couponWriteSchema.safeParse({ ...input, startsAt: null }).success).toBe(false);
-    expect(
-      couponWriteSchema.safeParse({ ...input, expiresAt: "2026-10-26T00:00:00Z" }).success,
-    ).toBe(false);
-    expect(couponWriteSchema.safeParse({ ...input, discountValue: "0.5" }).success).toBe(false);
+  it("rejects an unset window and sub-one percentages", () => {
+    expect(rollingCouponWriteSchema.safeParse({ ...input, startsAt: null }).success).toBe(false);
+    expect(rollingCouponWriteSchema.safeParse({ ...input, discountValue: "0.5" }).success).toBe(
+      false,
+    );
   });
 });
 
@@ -148,23 +137,6 @@ describe("rolling campaign window (no Monday window, design 4.1)", () => {
     expect(rollingCampaignWindowValid(starts, new Date(Number.NaN), expires)).toBe(false);
     expect(rollingCampaignWindowValid(starts, starts, new Date(Number.NaN))).toBe(false);
     expect(rollingCampaignWindowValid(starts, starts, starts)).toBe(false);
-  });
-  it("leaves the legacy Monday window unchanged", () => {
-    const monday = new Date("2026-10-19T00:00:00Z");
-    expect(
-      campaignWindowValid(
-        monday,
-        new Date("2026-10-17T00:00:00Z"),
-        new Date("2026-10-19T00:00:00Z"),
-      ),
-    ).toBe(true);
-    expect(
-      campaignWindowValid(
-        new Date("2026-10-20T00:00:00Z"),
-        new Date("2026-10-17T00:00:00Z"),
-        new Date("2026-10-19T00:00:00Z"),
-      ),
-    ).toBe(false);
   });
   it("still needs explicit approval for a free grant (campaignPricing unchanged)", () => {
     expect(() =>

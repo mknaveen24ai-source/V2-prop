@@ -153,7 +153,7 @@ describe("LegacyBillingRetirement", () => {
     expect(statements).toHaveLength(0);
   });
 
-  it("does not import or call the legacy writer (Phase 10 deletes it)", () => {
+  it("does not import or call a legacy writer (the legacy service is deleted)", () => {
     const source = readFileSync(
       fileURLToPath(new URL("./legacy-billing-retirement.ts", import.meta.url)),
       "utf8",

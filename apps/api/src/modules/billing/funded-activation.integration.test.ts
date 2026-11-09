@@ -1,7 +1,8 @@
+import { NowPaymentsTestRig, testPaymentPolicy } from "../commerce/testing/nowpayments-test-rig.js";
 /**
  * PV-ROLLING-MODEL-002 Phase 6 (design 7.2, 7.3, 9): paid Funded activation on a real PostgreSQL
  * schema. FA-1..FA-14 and races R6/R7 (V22), FA-23-1..3 (V23: the static 2% floor), FAL-LEG-1 (the
- * unmapped legacy activation is unchanged).
+ * unmapped legacy activation is retired in Phase 10: shell only).
  *
  * Journeys are bought through the real rolling pipeline (purchase, invoice, confirmation), so every
  * evaluation account is lifecycle-mapped. Only facts the Phase 6 trader flow produces elsewhere
@@ -14,7 +15,7 @@ import { withTransaction } from "@propfirm/database";
 import type { IsolatedTestDatabase } from "@propfirm/database/test-utils";
 import { MockPaymentProvider, type PaymentInvoice } from "@propfirm/providers";
 import { APPROVED_EVALUATION_PRICES } from "@propfirm/shared/challenge-products";
-import { SystemClock, WeeklyBillingCalendar } from "@propfirm/shared/time";
+import { SystemClock } from "@propfirm/shared/time";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import {
   openFactoryDatabase,
@@ -32,7 +33,6 @@ import {
 } from "../challenges/infrastructure/index.js";
 import { CreateChallengeOrderUseCase } from "../commerce/application/create-challenge-order.js";
 import { FulfillPaidChallengeOrderUseCase } from "../commerce/application/fulfill-paid-challenge-order.js";
-import { PaymentSettlementService } from "../commerce/application/payment-settlement.js";
 import { DrizzleActiveChallengeRuleResolver } from "../commerce/infrastructure/drizzle-active-challenge-rule-resolver.js";
 import { DrizzleCommercePersistence } from "../commerce/infrastructure/drizzle-commerce-persistence.js";
 import { DrizzlePaymentPersistence } from "../commerce/infrastructure/drizzle-payment-persistence.js";
@@ -45,9 +45,8 @@ import { type IssueResult, type RollingObligationView } from "./billing-port.js"
 import { BillingRouter } from "./billing-router.js";
 import { InitiateBillingPayment } from "./initiate-billing-payment.js";
 import { RollingBillingService } from "./rolling-billing-service.js";
-import { WeeklyBillingService } from "./weekly-billing-service.js";
+import { LegacyBillingRetirement } from "./legacy-billing-retirement.js";
 
-const HOUR = 3_600_000;
 const TS = (column: string) =>
   `to_char(${column} AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')`;
 const SIZES = ["10000", "25000", "50000", "100000", "200000"] as const;
@@ -70,7 +69,7 @@ describe("paid Funded activation on PostgreSQL (FA)", () => {
   let funded: DrizzleUniversalFundedService;
   let payments: DrizzlePaymentPersistence;
   let initiation: InitiateBillingPayment;
-  let settlement: PaymentSettlementService;
+  let settlement: NowPaymentsTestRig;
   const productBySize = new Map<string, string>();
 
   const q = <T extends Record<string, unknown> = Record<string, unknown>>(
@@ -131,18 +130,17 @@ describe("paid Funded activation on PostgreSQL (FA)", () => {
       eligibility: new FundedActivationEligibility(),
       fundedActivation: { activate: activateFundedForPaidSubscription },
     });
-    const legacy = new WeeklyBillingService(db.client, new WeeklyBillingCalendar(clock), orders);
-    const router = new BillingRouter(legacy, rolling);
+    const router = new BillingRouter(new LegacyBillingRetirement(db.client, clock), rolling);
     payments = new DrizzlePaymentPersistence(db.client, router);
     provider = new MockPaymentProvider({ clock });
-    initiation = new InitiateBillingPayment(router, payments, provider);
-    settlement = new PaymentSettlementService(
-      payments,
-      fulfillment,
-      { sourceCurrency: "USD", reconciliationStaleSeconds: 60 },
-      clock,
-      router,
-    );
+    initiation = new InitiateBillingPayment(router, payments, provider, testPaymentPolicy());
+    settlement = new NowPaymentsTestRig({
+      persistence: payments,
+      provider,
+      fulfillment: fulfillment,
+      clock: clock,
+      billing: router,
+    });
     for (const found of (
       await q<{ id: string; size: string }>(
         `SELECT p.id, trunc(p.account_size)::text AS size FROM challenge_products p
@@ -450,7 +448,7 @@ describe("paid Funded activation on PostgreSQL (FA)", () => {
     },
   );
 
-  it("FAL-LEG-1 an unmapped passed challenge still activates immediately with the 30-day legacy deadline", async () => {
+  it("FAL-LEG-1 an unmapped passed challenge gets only a shell: no immediate activation, no 30-day deadline", async () => {
     const userId = await seedUser(db, new Date());
     const challengeId = randomUUID();
     const now = new Date();
@@ -488,12 +486,17 @@ describe("paid Funded activation on PostgreSQL (FA)", () => {
       [randomUUID(), userId, challengeId, now],
     );
     const result = await funded.ensureForApprovedChallenge(challengeId, now);
-    expect(result.status).toBe("ACTIVE");
-    expect(result.tradingAccountId).not.toBeNull();
+    // Phase 10 (DESIGN 3.2): the unmapped immediate activation, its 30 day deadline and the
+    // subscription carry are retired. An unmapped passed challenge gets only a shell.
+    expect(result.status).not.toBe("ACTIVE");
+    expect(result.tradingAccountId).toBeNull();
     const legacy = await shellRow(result.fundedAccountId);
-    expect(legacy.inactivity_deadline_at?.getTime()).toBe(now.getTime() + 30 * 24 * HOUR);
-    expect(await outbox("UniversalFundedActivated", result.fundedAccountId)).toBe(1);
+    expect(legacy.inactivity_deadline_at).toBeNull();
+    expect(await outbox("UniversalFundedActivated", result.fundedAccountId)).toBe(0);
     expect(await outbox("FundedSubscriptionActivationRequired", result.fundedAccountId)).toBe(0);
+    await expect(funded.activatePending(result.fundedAccountId, now)).rejects.toMatchObject({
+      code: "FUNDED_ACTIVATION_NOT_ALLOWED",
+    });
     expect(
       await count("SELECT 1 FROM account_lifecycles WHERE funded_account_id=$1", [
         result.fundedAccountId,

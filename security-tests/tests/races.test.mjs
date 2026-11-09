@@ -19,7 +19,7 @@ describe("[Races] concurrent money-path requests", () => {
     const subscription = (
       await trader.client.post(
         "/api/v1/billing/subscriptions",
-        { productId: product.id, acceptCheckoutPolicies: true },
+        { productId: product.id, weeks: 1, acceptCheckoutPolicies: true },
         idem(),
       )
     ).json.data;
@@ -46,7 +46,7 @@ describe("[Races] concurrent money-path requests", () => {
       Array.from({ length: PARALLEL }, () =>
         trader.client.post(
           "/api/v1/billing/subscriptions",
-          { productId: product.id, acceptCheckoutPolicies: true },
+          { productId: product.id, weeks: 1, acceptCheckoutPolicies: true },
           idem(),
         ),
       ),
@@ -74,7 +74,7 @@ describe("[Races] concurrent money-path requests", () => {
     const subscription = (
       await direct.post(
         "/api/v1/billing/subscriptions",
-        { productId: product.id, acceptCheckoutPolicies: true },
+        { productId: product.id, weeks: 1, acceptCheckoutPolicies: true },
         idem(),
       )
     ).json.data;

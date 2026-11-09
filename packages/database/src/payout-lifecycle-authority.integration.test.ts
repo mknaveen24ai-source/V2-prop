@@ -9,6 +9,7 @@ import {
   plantTradingAccounts,
   plantFundedAccount,
   setDatabaseRiskClock,
+  withLegacyHistoryFixture,
   type IsolatedTestDatabase,
 } from "./test-utils/index.js";
 import { withTransaction, type DatabaseTransaction } from "./transactions/index.js";
@@ -148,10 +149,13 @@ it("PLA-6 reads durable versions and exact coverage boundary", async () => {
       [f.funded],
     )
   ).rows[0]!["checkout_id"];
-  await q(
-    `INSERT INTO weekly_subscriptions(id,user_id,funded_account_id,initial_checkout_id,account_size,weekly_fee,unlock_fee,renewal_anchor,paid_through,billing_state,created_at,updated_at)
+  // Legacy Monday-calendar coverage is history; it is seeded through the migration 0068 seam.
+  await withLegacyHistoryFixture(db, (tx) =>
+    tx.query(
+      `INSERT INTO weekly_subscriptions(id,user_id,funded_account_id,initial_checkout_id,account_size,weekly_fee,unlock_fee,renewal_anchor,paid_through,billing_state,created_at,updated_at)
     VALUES($1,$2,$3,$4,10000,49,147,$5,'2026-11-09T00:00:00Z','PAID',$5,$5)`,
-    [randomUUID(), f.user, f.funded, checkout, at],
+      [randomUUID(), f.user, f.funded, checkout, at],
+    ),
   );
   expect((await facts(f)).coverageActive).toBe(true);
   await run(async (tx) => {

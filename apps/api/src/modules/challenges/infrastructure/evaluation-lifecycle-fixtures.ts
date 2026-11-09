@@ -174,6 +174,10 @@ export async function createMappedEvaluation(
       challengeId: created.challengeId,
       tradingAccountId: created.tradingAccountId,
     });
+    // An adopted pre-cutover subscription is history: its calendar-shaped row is planted through the
+    // isolated-database seam (the Phase 10 seal refuses such inserts everywhere else). A rolling
+    // grant cannot stand in, because it needs the real database clock while these suites pin it.
+    await tx.query("SELECT set_config('propfirm.legacy_history_fixture','on',true)", []);
     await tx.query(
       `INSERT INTO weekly_subscriptions
          (id,user_id,initial_checkout_id,evaluation_challenge_id,funded_account_id,account_size,

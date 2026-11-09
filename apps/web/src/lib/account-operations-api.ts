@@ -35,18 +35,6 @@ function nullableString(value: Data, key: string): string | null {
   return field;
 }
 
-function integer(value: Data, key: string): number {
-  const field = value[key];
-  if (typeof field !== "number" || !Number.isSafeInteger(field) || field < 0) throw invalid();
-  return field;
-}
-
-function boolean(value: Data, key: string): boolean {
-  const field = value[key];
-  if (typeof field !== "boolean") throw invalid();
-  return field;
-}
-
 export interface TraderKycStatus {
   readonly caseId: string | null;
   readonly status: string;
@@ -155,61 +143,11 @@ export async function listFundedAccounts(
   return Object.freeze(value.map(funded));
 }
 
-/** Legacy calendar eligibility (no `model` key): historical until Phase 9/10. */
-export interface LegacyPayoutEligibility {
-  readonly model?: undefined;
-  readonly paymentWindowOpen: boolean;
-  readonly billingAllowed: boolean;
-  readonly payoutProgression: readonly string[];
-  readonly fundedAccountId: string;
-  readonly fundedAccountStatus: string;
-  readonly kycApproved: boolean;
-  readonly hasActivePayout: boolean;
-  readonly openPositionCount: number;
-  readonly pendingOrderCount: number;
-  readonly paidPayoutCount: number;
-  readonly nextPayoutNumber: number;
-  readonly nextTraderSplitPct: string;
-  readonly eligibleGrossAmount: string;
-  readonly minimumGrossAmount: string;
-  readonly minimumMet: boolean;
-  readonly cycleStartedAt: string;
-  readonly eligibleAt: string;
-  readonly cycleOpen: boolean;
-}
-
-/** Payout eligibility: the rolling branch (`model: "ROLLING"`) or the legacy calendar branch. */
-export type PayoutEligibility = RollingPayoutEligibility | LegacyPayoutEligibility;
+/** Payout eligibility is the rolling answer only (an unmapped account is refused server-side). */
+export type PayoutEligibility = RollingPayoutEligibility;
 
 function payoutEligibility(value: unknown): PayoutEligibility {
-  const item = record(value);
-  if (item["model"] === "ROLLING") return Object.freeze(parseRollingPayoutEligibility(item));
-  const progression = item["payoutProgression"];
-  if (
-    !Array.isArray(progression) ||
-    !progression.every((v) => typeof v === "string" && /^\d+(\.\d+)?$/.test(v))
-  )
-    throw invalid();
-  return Object.freeze({
-    fundedAccountId: string(item, "fundedAccountId"),
-    paymentWindowOpen: boolean(item, "paymentWindowOpen"),
-    billingAllowed: boolean(item, "billingAllowed"),
-    payoutProgression: progression as string[],
-    fundedAccountStatus: string(item, "fundedAccountStatus"),
-    kycApproved: boolean(item, "kycApproved"),
-    hasActivePayout: boolean(item, "hasActivePayout"),
-    openPositionCount: integer(item, "openPositionCount"),
-    pendingOrderCount: integer(item, "pendingOrderCount"),
-    paidPayoutCount: integer(item, "paidPayoutCount"),
-    nextPayoutNumber: integer(item, "nextPayoutNumber"),
-    nextTraderSplitPct: string(item, "nextTraderSplitPct"),
-    eligibleGrossAmount: string(item, "eligibleGrossAmount"),
-    minimumGrossAmount: string(item, "minimumGrossAmount"),
-    minimumMet: boolean(item, "minimumMet"),
-    cycleStartedAt: string(item, "cycleStartedAt"),
-    eligibleAt: string(item, "eligibleAt"),
-    cycleOpen: boolean(item, "cycleOpen"),
-  });
+  return Object.freeze(parseRollingPayoutEligibility(record(value)));
 }
 
 export async function getPayoutEligibility(

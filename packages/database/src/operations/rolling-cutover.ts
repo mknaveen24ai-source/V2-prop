@@ -23,14 +23,62 @@ import {
  *
  *   PREPARING --freeze--> FROZEN --activate--> LIVE        (FROZEN --abort--> PREPARING; LIVE is final)
  *
- * Every transition runs with the generation row locked FOR UPDATE as the transaction's first statement. Activation
- * is one transaction: all preconditions, the catalog flip (R12) and the LIVE transition commit together or not at
- * all, so a refusal leaves the database FROZEN with nothing changed.
+ * Freeze and activation run in this statement order, which is load bearing (review R1 M1):
+ *
+ *   1. `SET LOCAL lock_timeout` and `LOCK TABLE ... IN SHARE ROW EXCLUSIVE MODE` on the legacy money and trading
+ *      tables. Neither statement takes the REPEATABLE READ snapshot (utility statements that need no snapshot:
+ *      the snapshot starts at the first query), so the snapshot is taken only after every writer that was in
+ *      flight has committed or aborted and no new writer can start until this transaction ends.
+ *   2. the generation row `FOR UPDATE` (first snapshot-taking statement), then every snapshot-dependent read.
+ *
+ * Activation is one transaction: all preconditions, the catalog flip (R12) and the LIVE transition commit together
+ * or not at all, so a refusal leaves the database FROZEN with nothing changed.
+ *
+ * Session fence (review R1 H1). Freeze and activation refuse while ANY other client session is connected to this
+ * database, whatever its application name, except sessions of the runner itself:
+ *   - the runner is identified by `application_name = ROLLING_ADOPTION_RUNNER_APPLICATION_NAME` (the adoption CLI
+ *     sets it on its pool; its transaction connection is also excluded by pid);
+ *   - every runtime pool (API `prop-venturas-api`, Worker `prop-venturas-worker`, Engine `prop-venturas-engine`,
+ *     plus their readiness/health pools) is named, but the fence does not depend on the name: an unnamed session,
+ *     a differently named session and a session of another role (whose name PostgreSQL hides) all refuse;
+ *   - maintenance tooling (psql, pgAdmin, pg_dump, a migrator) is a client session like any other and must be
+ *     disconnected first, or named explicitly through `allowedApplicationNames` by the operator who vouches for it;
+ *   - background workers (autovacuum, WAL sender, logical replication) are not client backends and do not count;
+ *   - a held Engine single-owner advisory lock refuses independently of the session rule.
  */
+
+/** Application name of the adoption runner (the CLI pool); the only session class the fence always allows. */
+export const ROLLING_ADOPTION_RUNNER_APPLICATION_NAME = "rolling-adoption-cli";
+
+/** Tables whose writers are blocked (SHARE ROW EXCLUSIVE) for the duration of a freeze or activation transaction. */
+export const ROLLING_CUTOVER_LOCKED_TABLES = Object.freeze([
+  "billing_obligations",
+  "payments",
+  "weekly_subscriptions",
+  "billing_periods",
+  "risk_breaches",
+  "orders",
+  "trade_executions",
+  "payout_requests",
+] as const);
+
+/** Default bound on waiting for in-flight writers; a timeout is a refusal, never a retry loop. */
+export const ROLLING_CUTOVER_LOCK_TIMEOUT_MILLISECONDS = 5_000;
+
+/** The Engine advisory lock key (apps/engine postgres-engine-ownership.ts): (hashtext(database), hashtext(name)). */
+const ENGINE_OWNERSHIP_LOCK_NAME = "propfirm-v2-single-engine-owner";
+
+export interface RollingCutoverOptions {
+  /** Extra application names the operator vouches for (for example a maintenance tool). Default none. */
+  readonly allowedApplicationNames?: readonly string[];
+  /** Bound on waiting for the table locks. Default ROLLING_CUTOVER_LOCK_TIMEOUT_MILLISECONDS. */
+  readonly lockTimeoutMilliseconds?: number;
+}
 
 export type RollingAuthorityRefusalCode =
   | "FREEZE_NOT_PREPARING"
   | "FREEZE_ACTIVE_SESSIONS"
+  | "FREEZE_LOCK_TIMEOUT"
   | "FREEZE_DRAIN_PRECONDITION"
   | "ABORT_NOT_FROZEN"
   | "ACTIVATION_NOT_FROZEN"
@@ -42,8 +90,22 @@ export type RollingAuthorityRefusalCode =
   | "ACTIVATION_PENDING_REVIEW"
   | "ACTIVATION_DRAIN_PRECONDITION"
   | "ACTIVATION_ACTIVE_SESSIONS"
+  | "ACTIVATION_LOCK_TIMEOUT"
   | "ACTIVATION_ALREADY_LIVE_OTHER_MANIFEST"
   | "ACTIVATION_CATALOG_PRECONDITION";
+
+/** Exact equality of two PostgreSQL numeric texts ("10000.00000000" equals "10000"); never converts to a JS float. */
+export function numericTextEquals(left: string, right: string): boolean {
+  const canonical = (value: string): string => {
+    const match = /^(-?)(\d+)(?:\.(\d+))?$/.exec(value.trim());
+    if (match === null) throw new RangeError(`not a numeric text: ${value}`);
+    const integer = match[2]!.replace(/^0+(?=\d)/, "");
+    const fraction = (match[3] ?? "").replace(/0+$/, "");
+    const magnitude = fraction.length > 0 ? `${integer}.${fraction}` : integer;
+    return magnitude === "0" ? "0" : `${match[1]}${magnitude}`;
+  };
+  return canonical(left) === canonical(right);
+}
 
 export class RollingAuthorityRefusedError extends Error {
   constructor(
@@ -63,16 +125,103 @@ async function lockState(q: Queryable): Promise<LifecycleAuthoritySnapshot> {
   return readAuthorityState(q);
 }
 
-/** Sessions of the old (or new) binaries: any non-self backend named prop-venturas-*. */
-export async function readForeignApplicationSessions(q: Queryable): Promise<string[]> {
+/**
+ * Client sessions of this database that are not the caller and not the runner (see the fence rule above). Returns one
+ * entry per distinct application name; an unnamed or hidden name is reported as "(unnamed)".
+ */
+export async function readForeignApplicationSessions(
+  q: Queryable,
+  options: Pick<RollingCutoverOptions, "allowedApplicationNames"> = {},
+): Promise<string[]> {
+  const allowed = [
+    ROLLING_ADOPTION_RUNNER_APPLICATION_NAME,
+    ...(options.allowedApplicationNames ?? []),
+  ];
+  if (allowed.some((name) => name.length === 0))
+    throw new Error("an allowed application name must not be empty");
   return (
-    await q.query<{ application_name: string } & QueryResultRow>(
-      `SELECT DISTINCT application_name FROM pg_stat_activity
-        WHERE datname = current_database() AND pid <> pg_backend_pid()
-          AND application_name LIKE 'prop-venturas-%' ORDER BY 1`,
+    await q.query<{ name: string } & QueryResultRow>(
+      `SELECT DISTINCT COALESCE(NULLIF(application_name, ''), '(unnamed)') AS name FROM pg_stat_activity
+        WHERE datname = current_database() AND pid <> pg_backend_pid() AND backend_type = 'client backend'
+          AND COALESCE(application_name, '') <> ALL ($1::text[])`,
+      [allowed],
+    )
+  ).rows
+    .map((row) => row.name)
+    .sort(); // code-unit order: independent of the database collation
+}
+
+/** True while a session of this database holds the Engine single-owner advisory lock. */
+export async function isEngineOwnershipLockHeld(q: Queryable): Promise<boolean> {
+  return (
+    ((
+      await q.query(
+        `SELECT 1 FROM pg_locks l JOIN pg_database d ON d.oid = l.database
+          WHERE l.locktype = 'advisory' AND l.granted AND d.datname = current_database()
+            AND l.classid = hashtext(current_database())::oid AND l.objid = hashtext($1::text)::oid
+            AND l.pid <> pg_backend_pid()`,
+        [ENGINE_OWNERSHIP_LOCK_NAME],
+      )
+    ).rowCount ?? 0) > 0
+  );
+}
+
+/**
+ * LIVE is final (a trigger refuses any update), so an unlocked read of it is safe. Once LIVE, a repeated freeze or
+ * activation must answer from the generation row alone: the legacy tables belong to the running system and are not
+ * locked by a no-op or a refusal.
+ */
+async function isLive(pool: Pool): Promise<boolean> {
+  return (await readAuthorityState(pool)).phase === "LIVE";
+}
+
+/** Every reason the "no old process" fence refuses (empty when the database is quiet). */
+async function fenceFailures(q: Queryable, options: RollingCutoverOptions): Promise<string[]> {
+  const failures = (await readForeignApplicationSessions(q, options)).map(
+    (name) => `session ${name}`,
+  );
+  if (await isEngineOwnershipLockHeld(q)) failures.push("the Engine single-owner lock is held");
+  return failures;
+}
+
+/**
+ * Statement 1 and 2 of a cutover transaction: bound the lock wait, then take SHARE ROW EXCLUSIVE on the legacy
+ * tables. Writers (ROW EXCLUSIVE) queue behind it and in-flight writers must finish first. A timeout is refused.
+ */
+async function lockCutoverTables(
+  q: Queryable,
+  refusal: "FREEZE_LOCK_TIMEOUT" | "ACTIVATION_LOCK_TIMEOUT",
+  options: RollingCutoverOptions,
+): Promise<void> {
+  const timeout = options.lockTimeoutMilliseconds ?? ROLLING_CUTOVER_LOCK_TIMEOUT_MILLISECONDS;
+  if (!Number.isSafeInteger(timeout) || timeout <= 0)
+    throw new Error("lockTimeoutMilliseconds must be a positive safe integer");
+  // SET LOCAL and LOCK TABLE take no snapshot; a SELECT (even set_config) would start the REPEATABLE READ snapshot.
+  await q.query(`SET LOCAL lock_timeout = '${timeout}ms'`, []);
+  try {
+    await q.query(
+      `LOCK TABLE ${ROLLING_CUTOVER_LOCKED_TABLES.join(", ")} IN SHARE ROW EXCLUSIVE MODE`,
+      [],
+    );
+  } catch (error: unknown) {
+    if ((error as { code?: string }).code === "55P03")
+      throw new RollingAuthorityRefusedError(refusal, [
+        `an in-flight writer held ${ROLLING_CUTOVER_LOCKED_TABLES.join(", ")} longer than ${timeout} ms`,
+      ]);
+    throw error;
+  }
+}
+
+/** Legacy obligations still DUE or in REVIEW that have no disposition row (design 5.3); empty when all are disposed. */
+export async function listUndisposedLegacyObligations(q: Queryable): Promise<string[]> {
+  return (
+    await q.query<{ id: string } & QueryResultRow>(
+      `SELECT o.id::text FROM billing_obligations o
+        WHERE o.purchased_weeks IS NULL AND o.state IN ('DUE', 'REVIEW')
+          AND NOT EXISTS (SELECT 1 FROM legacy_billing_dispositions d WHERE d.obligation_id = o.id) ORDER BY 1`,
       [],
     )
-  ).rows.map((row) => row.application_name);
+  ).rows.map((row) => row.id);
 }
 
 async function drainFailures(q: Queryable): Promise<string[]> {
@@ -96,18 +245,22 @@ export interface FreezeResult {
   readonly watermark: AdoptionWatermark;
 }
 
-/** PREPARING -> FROZEN: no foreign session, drain preconditions hold, the immutable-table watermark is stored. */
-export async function freezeRollingAuthority(pool: Pool): Promise<FreezeResult> {
+/**
+ * PREPARING -> FROZEN: legacy writers locked out for the transaction, no foreign session, drain preconditions hold,
+ * the immutable-table watermark is stored.
+ */
+export async function freezeRollingAuthority(
+  pool: Pool,
+  options: RollingCutoverOptions = {},
+): Promise<FreezeResult> {
+  const live = await isLive(pool);
   return inPoolTransaction(pool, { isolation: "REPEATABLE READ" }, async (q) => {
+    if (!live) await lockCutoverTables(q, "FREEZE_LOCK_TIMEOUT", options);
     const state = await lockState(q);
     if (state.phase !== "PREPARING")
       throw new RollingAuthorityRefusedError("FREEZE_NOT_PREPARING", [`phase is ${state.phase}`]);
-    const sessions = await readForeignApplicationSessions(q);
-    if (sessions.length > 0)
-      throw new RollingAuthorityRefusedError(
-        "FREEZE_ACTIVE_SESSIONS",
-        sessions.map((name) => `session ${name}`),
-      );
+    const fence = await fenceFailures(q, options);
+    if (fence.length > 0) throw new RollingAuthorityRefusedError("FREEZE_ACTIVE_SESSIONS", fence);
     const drain = await drainFailures(q);
     if (drain.length > 0)
       throw new RollingAuthorityRefusedError("FREEZE_DRAIN_PRECONDITION", drain);
@@ -197,7 +350,7 @@ export async function flipRollingCatalog(q: Queryable): Promise<CatalogFlipResul
     )
   ).rows;
   const priceOf = (plan: string, size: string): string | undefined =>
-    prices.find((row) => row.plan === plan && Number(row.account_size) === Number(size))
+    prices.find((row) => row.plan === plan && numericTextEquals(row.account_size, size))
       ?.unit_price;
 
   // One-Step: one ACTIVE WEEKLY product per approved size, each moved to the approved price as version + 1.
@@ -218,12 +371,12 @@ export async function flipRollingCatalog(q: Queryable): Promise<CatalogFlipResul
   let published = 0;
   let retired = 0;
   for (const price of oneStepPrices) {
-    const current = active.find((row) => Number(row.account_size) === Number(price.account_size));
+    const current = active.find((row) => numericTextEquals(row.account_size, price.account_size));
     if (!current) {
       refuse(`no active One-Step product for size ${price.account_size}`);
       continue;
     }
-    if (Number(current.base_price) === Number(price.unit_price)) continue;
+    if (numericTextEquals(current.base_price, price.unit_price)) continue;
     const next = current.product_version + 1;
     await q.query(
       `INSERT INTO challenge_products
@@ -286,7 +439,7 @@ export async function flipRollingCatalog(q: Queryable): Promise<CatalogFlipResul
           row.status !== "INACTIVE" ||
           row.model_rule_version_id !== rule.id ||
           priceOf("TWO_STEP", row.account_size) === undefined ||
-          Number(row.base_price) !== Number(priceOf("TWO_STEP", row.account_size)),
+          !numericTextEquals(row.base_price, priceOf("TWO_STEP", row.account_size)!),
       )
     )
       refuse("the Two-Step products do not equal the approved Two-Step prices");
@@ -320,13 +473,15 @@ export interface ActivationResult {
 /** FROZEN -> LIVE in one transaction (design 5.4). A second call with the same manifest is a no-op. */
 export async function activateRollingAuthority(
   pool: Pool,
-  options: { expectedManifestSha256: string },
+  options: { expectedManifestSha256: string } & RollingCutoverOptions,
 ): Promise<ActivationResult> {
   if (!SHA256.test(options.expectedManifestSha256))
     throw new RollingAuthorityRefusedError("ACTIVATION_MANIFEST_MISMATCH", [
       "a reviewed manifest sha256 is required",
     ]);
+  const alreadyLive = await isLive(pool);
   return inPoolTransaction(pool, { isolation: "REPEATABLE READ" }, async (q) => {
+    if (!alreadyLive) await lockCutoverTables(q, "ACTIVATION_LOCK_TIMEOUT", options);
     const state = await lockState(q);
     if (state.phase === "LIVE") {
       if (state.manifestSha256 === options.expectedManifestSha256)
@@ -338,17 +493,22 @@ export async function activateRollingAuthority(
     if (state.phase !== "FROZEN")
       throw new RollingAuthorityRefusedError("ACTIVATION_NOT_FROZEN", [`phase is ${state.phase}`]);
 
-    const sessions = await readForeignApplicationSessions(q);
-    if (sessions.length > 0)
-      throw new RollingAuthorityRefusedError(
-        "ACTIVATION_ACTIVE_SESSIONS",
-        sessions.map((name) => `session ${name}`),
-      );
+    const fence = await fenceFailures(q, options);
+    if (fence.length > 0)
+      throw new RollingAuthorityRefusedError("ACTIVATION_ACTIVE_SESSIONS", fence);
     const fresh = await buildAdoptionManifestFrom(q);
     if (fresh.manifestSha256 !== options.expectedManifestSha256)
       throw new RollingAuthorityRefusedError("ACTIVATION_MANIFEST_MISMATCH", [
         `reviewed ${options.expectedManifestSha256}, recomputed ${fresh.manifestSha256}`,
       ]);
+    // Before verification on purpose: an obligation without a disposition row is the most specific refusal, and
+    // verification would otherwise report it only as the generic OBLIGATION_DISPOSITIONS check.
+    const undisposed = await listUndisposedLegacyObligations(q);
+    if (undisposed.length > 0)
+      throw new RollingAuthorityRefusedError(
+        "ACTIVATION_OBLIGATION_UNDISPOSED",
+        undisposed.map((id) => `obligation ${id}`),
+      );
     const verification = await verifyAdoption(q, { manifest: fresh });
     if (!verification.ok)
       throw new RollingAuthorityRefusedError("ACTIVATION_VERIFY_FAILED", verification.failures);
@@ -369,19 +529,6 @@ export async function activateRollingAuthority(
           (row) =>
             `account ${row.id} is ${row.status} and quarantined; lock it through the Admin lock service`,
         ),
-      );
-    const undisposed = (
-      await q.query<{ id: string } & QueryResultRow>(
-        `SELECT o.id::text FROM billing_obligations o
-          WHERE o.purchased_weeks IS NULL AND o.state IN ('DUE', 'REVIEW')
-            AND NOT EXISTS (SELECT 1 FROM legacy_billing_dispositions d WHERE d.obligation_id = o.id) ORDER BY 1`,
-        [],
-      )
-    ).rows;
-    if (undisposed.length > 0)
-      throw new RollingAuthorityRefusedError(
-        "ACTIVATION_OBLIGATION_UNDISPOSED",
-        undisposed.map((row) => `obligation ${row.id}`),
       );
     const due = await listPendingDueLifecycles(q);
     if (due.length > 0)

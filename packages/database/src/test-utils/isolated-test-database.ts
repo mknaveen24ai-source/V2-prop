@@ -4,6 +4,7 @@ import { createDatabaseClient } from "../client/index.js";
 import { applyMigrations } from "../migrations/migrate.js";
 import { setBalanceMutationSource } from "../operations/balance-mutation-source.js";
 import { withTransaction } from "../transactions/index.js";
+import type { DatabaseTransaction } from "../transactions/index.js";
 import type { DatabaseToolingConfig } from "@propfirm/config/database-tooling";
 import type { DatabaseClient } from "../client/index.js";
 import type { QueryResult, QueryResultRow } from "pg";
@@ -397,6 +398,28 @@ export async function queryBalanceFixture<Row extends QueryResultRow>(
   });
 }
 
+/** Migration 0068 fixture seam: runs `operation` in one transaction with
+ * `propfirm.legacy_history_fixture = 'on'` (transaction-local `set_config`), so a test may seed a
+ * legacy-shaped (Monday-calendar) billing row that the seal otherwise refuses. Only a database
+ * created by the isolated factory (name ending `_test_vitest_<16 hex>`) honours the setting; the
+ * database function also re-checks the name. Use it only for history, adoption and legacy-shape
+ * tests; every other test seeds the rolling shape. Pass a factory database to open the transaction,
+ * or an already open transaction (the setting then lasts until that transaction ends). */
+export async function withLegacyHistoryFixture<Result>(
+  target: IsolatedTestDatabase | DatabaseTransaction,
+  operation: (transaction: DatabaseTransaction) => Promise<Result>,
+): Promise<Result> {
+  const run = async (transaction: DatabaseTransaction): Promise<Result> => {
+    await transaction.query("SELECT set_config('propfirm.legacy_history_fixture','on',true)", []);
+    return operation(transaction);
+  };
+  if ("client" in target) {
+    assertFactoryCreatedDatabase(target);
+    return withTransaction(target.client.pool, run);
+  }
+  return run(target);
+}
+
 /** DDL-controlled fake database wall clock, only on factory-created test databases.
  * Production SQL never reads a caller-set GUC or application timestamp as its clock.
  */
@@ -514,37 +537,40 @@ export async function seedWeeklyTradingFixture(
   const id = randomUUID(),
     obligation = randomUUID(),
     payment = randomUUID();
-  await database.client.query(
-    `INSERT INTO weekly_subscriptions(id,user_id,initial_checkout_id,evaluation_challenge_id,funded_account_id,account_size,weekly_fee,unlock_fee,renewal_anchor,paid_through,billing_state,created_at,updated_at) VALUES($1::uuid,$2,$3,$4,$5,$6,$7,$7::numeric*3,$8,$9,'PAID',$10,$10)`,
-    [
-      id,
-      account.user_id,
-      checkout,
-      challenge ?? null,
-      funded ?? null,
-      product.account_size,
-      product.base_price,
-      start,
-      end,
-      at,
-    ],
-  );
-  await database.client.query(
-    `INSERT INTO billing_obligations(id,subscription_id,purpose,period_start,period_end,deadline,amount,commission_basis,state,idempotency_key,created_at,updated_at) VALUES($1::uuid,$2,'SUBSCRIPTION_PURCHASE',$3,$4,$3,$5,$5,'DUE',$1::text,$6,$6)`,
-    [obligation, id, start, end, product.base_price, at],
-  );
-  await database.client.query(
-    `INSERT INTO payments(id,public_payment_id,idempotency_key,user_id,purpose,challenge_checkout_id,billing_obligation_id,asset,network,status,provider,created_at,updated_at) VALUES($1::uuid,$1::text,$1::text,$2,'SUBSCRIPTION_PURCHASE',$3,$4,'CRYPTO','PLISIO_HOSTED','CONFIRMED','PLISIO',$5,$5)`,
-    [payment, account.user_id, checkout, obligation, at],
-  );
-  await database.client.query(
-    `INSERT INTO billing_periods(id,subscription_id,obligation_id,payment_id,period_start,period_end,created_at) VALUES($1::uuid,$2,$3,$4,$5,$6,$7)`,
-    [randomUUID(), id, obligation, payment, start, end, at],
-  );
-  await database.client.query(
-    "UPDATE billing_obligations SET state='SETTLED',settled_at=$2,settlement_identifier=$1::text WHERE id=$1",
-    [obligation, at],
-  );
+  // Explicitly legacy-shaped (Monday-calendar) history: seeded through the migration 0068 seam.
+  await withLegacyHistoryFixture(database, async (tx) => {
+    await tx.query(
+      `INSERT INTO weekly_subscriptions(id,user_id,initial_checkout_id,evaluation_challenge_id,funded_account_id,account_size,weekly_fee,unlock_fee,renewal_anchor,paid_through,billing_state,created_at,updated_at) VALUES($1::uuid,$2,$3,$4,$5,$6,$7,$7::numeric*3,$8,$9,'PAID',$10,$10)`,
+      [
+        id,
+        account.user_id,
+        checkout,
+        challenge ?? null,
+        funded ?? null,
+        product.account_size,
+        product.base_price,
+        start,
+        end,
+        at,
+      ],
+    );
+    await tx.query(
+      `INSERT INTO billing_obligations(id,subscription_id,purpose,period_start,period_end,deadline,amount,commission_basis,state,idempotency_key,created_at,updated_at) VALUES($1::uuid,$2,'SUBSCRIPTION_PURCHASE',$3,$4,$3,$5,$5,'DUE',$1::text,$6,$6)`,
+      [obligation, id, start, end, product.base_price, at],
+    );
+    await tx.query(
+      `INSERT INTO payments(id,public_payment_id,idempotency_key,user_id,purpose,challenge_checkout_id,billing_obligation_id,asset,network,status,provider,created_at,updated_at) VALUES($1::uuid,$1::text,$1::text,$2,'SUBSCRIPTION_PURCHASE',$3,$4,'CRYPTO','PLISIO_HOSTED','CONFIRMED','PLISIO',$5,$5)`,
+      [payment, account.user_id, checkout, obligation, at],
+    );
+    await tx.query(
+      `INSERT INTO billing_periods(id,subscription_id,obligation_id,payment_id,period_start,period_end,created_at) VALUES($1::uuid,$2,$3,$4,$5,$6,$7)`,
+      [randomUUID(), id, obligation, payment, start, end, at],
+    );
+    await tx.query(
+      "UPDATE billing_obligations SET state='SETTLED',settled_at=$2,settlement_identifier=$1::text WHERE id=$1",
+      [obligation, at],
+    );
+  });
   for (const symbol of symbols) {
     const close = new Date(start.getTime() + 5 * 86400000 - 3600000);
     const document = {

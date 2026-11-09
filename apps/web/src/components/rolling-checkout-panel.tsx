@@ -224,7 +224,11 @@ export function RollingCheckoutPanel({
                 key,
               )
             : await issueRollingFundedActivation(
-                { fundedAccountId: intent.fundedAccountId, weeks },
+                {
+                  fundedAccountId: intent.fundedAccountId,
+                  weeks,
+                  acceptCheckoutPolicies: true,
+                },
                 key,
               );
       if (net !== undefined && obligation.amount !== net) {
@@ -261,7 +265,7 @@ export function RollingCheckoutPanel({
     !disabledReason &&
     blockedByPolicy === null &&
     (!needsQuote || quoteIsCurrent) &&
-    (intent.kind !== "purchase" || accepted);
+    (intent.kind === "renewal" || accepted);
 
   if (unavailable) {
     return (
@@ -429,7 +433,7 @@ export function RollingCheckoutPanel({
         ) : null}
         {message ? <p role="alert">{message}</p> : null}
       </div>
-      {intent.kind === "purchase" ? (
+      {intent.kind !== "renewal" ? (
         <div className="flex items-start gap-2">
           <Checkbox
             id={`accept-policies-${target}`}

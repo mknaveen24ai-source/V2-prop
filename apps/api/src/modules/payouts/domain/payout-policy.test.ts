@@ -6,13 +6,12 @@ import {
   rollingPayoutAvailability,
   type RollingPayoutFacts,
   assertNonScalingPayoutEligible,
-  assertUniversalPayoutEligible,
   confirmPayoutDestination,
   markPayoutPaid,
   markPayoutProcessing,
   rejectPayout,
   startPayoutReview,
-  universalPayoutAvailability,
+  universalMinimumGrossPayout,
   universalTraderSplit,
 } from "./payout-policy.js";
 
@@ -115,26 +114,7 @@ describe("Funded payout policy", () => {
   });
 });
 
-describe("Universal Funded payout policy", () => {
-  const activatedAt = new Date("2026-01-01T00:00:00.000Z");
-  const now = new Date("2026-01-08T00:00:00.000Z");
-  const facts = {
-    fundedAccountStatus: "ACTIVE",
-    fundedMode: "UNIVERSAL",
-    kycStatus: "APPROVED",
-    currentBalance: "5200.00000000",
-    startingBalance: "5000.00000000",
-    originalFundedSize: "5000.00000000",
-    requestedAmount: "100.00000000",
-    openPositionCount: 0,
-    pendingOrderCount: 0,
-    hasActivePayoutForFundedAccount: false,
-    passwordReentryVerified: true,
-    activatedAt,
-    paidPayoutCount: 0,
-    now,
-  } as const;
-
+describe("Universal Funded payout policy (rolling members only)", () => {
   it.each([
     [0, "60.00000000"],
     [1, "70.00000000"],
@@ -148,107 +128,72 @@ describe("Universal Funded payout policy", () => {
     expect(universalTraderSplit(count)).toBe(split);
   });
 
-  it("opens exactly seven days after activation and never exposes principal", () => {
-    expect(universalPayoutAvailability(facts)).toEqual({
-      minimumGrossAmount: "100.00000000",
-      minimumMet: true,
-      eligibleGrossAmount: "200.00000000",
-      cycleStartedAt: activatedAt.toISOString(),
-      eligibleAt: now.toISOString(),
-      cycleOpen: true,
-    });
-    expect(
-      universalPayoutAvailability({
-        ...facts,
-        currentBalance: "4999.00000000",
-      }).eligibleGrossAmount,
-    ).toBe("0.00000000");
-  });
-
-  it("keeps later cycles anchored to activation when a payout is paid late", () => {
-    expect(
-      universalPayoutAvailability({
-        ...facts,
-        paidPayoutCount: 1,
-        now: new Date("2026-01-18T00:00:00.000Z"),
-      }),
-    ).toMatchObject({
-      cycleStartedAt: "2026-01-08T00:00:00.000Z",
-      eligibleAt: "2026-01-15T00:00:00.000Z",
-      cycleOpen: true,
-    });
-  });
-
-  it("snapshots the gross, net, firm share, and tier", () => {
-    expect(assertUniversalPayoutEligible(facts)).toMatchObject({
-      requestedGrossAmount: "100.00000000",
-      eligibleGrossAmount: "200.00000000",
-      traderNetAmount: "60.00000000",
-      firmShare: "40.00000000",
-      splitTraderPct: "60.00000000",
-      splitFirmPct: "40.00000000",
-      payoutNumber: 1,
-    });
-  });
-
   it.each([
-    [{ now: new Date("2026-01-07T23:59:59.999Z") }, "PAYOUT_CYCLE_NOT_OPEN"],
-    [{ requestedAmount: "99.99999999" }, "PAYOUT_MINIMUM_NOT_MET"],
-    [{ requestedAmount: "200.00000001" }, "PAYOUT_AMOUNT_EXCEEDS_ELIGIBLE"],
-    [{ openPositionCount: 1 }, "PAYOUT_OPEN_POSITIONS"],
-    [{ pendingOrderCount: 1 }, "PAYOUT_PENDING_ORDERS"],
-    [{ hasActivePayoutForFundedAccount: true }, "PAYOUT_ACTIVE_EXISTS"],
-  ])("fails closed for %j", (change, code) => {
-    let captured: unknown;
-    try {
-      assertUniversalPayoutEligible({ ...facts, ...change });
-    } catch (error: unknown) {
-      captured = error;
-    }
-    expect(captured).toMatchObject({ code });
+    ["5000", "100.00000000"],
+    ["10000", "200.00000000"],
+    ["25000", "500.00000000"],
+    ["50000", "1000.00000000"],
+    ["100000", "2000.00000000"],
+    ["200000", "4000.00000000"],
+  ])("derives the two percent gross minimum from original size %s", (size, minimum) => {
+    expect(universalMinimumGrossPayout(size)).toBe(minimum);
+    expect(
+      rollingPayoutAvailability({
+        balance: decimalFromString(size).plus(minimum).toFixed(8),
+        originalFundedSize: size,
+        paidPayoutCount: 5,
+      }).minimumGrossAmount,
+    ).toBe(minimum);
   });
 
-  it.each([
-    ["5000", "100"],
-    ["10000", "200"],
-    ["25000", "500"],
-    ["50000", "1000"],
-    ["100000", "2000"],
-    ["200000", "4000"],
-  ])("enforces both gross minimums from original size %s", (size, minimum) => {
-    const exact = {
-      ...facts,
-      originalFundedSize: size,
-      currentBalance: decimalFromString(facts.startingBalance).plus(minimum).toFixed(8),
-      requestedAmount: minimum,
-    };
-    expect(assertUniversalPayoutEligible(exact).minimumGrossAmount).toBe(
-      decimalFromString(minimum).toFixed(8),
+  it("refuses a non-positive original size", () => {
+    expect(() => universalMinimumGrossPayout("0")).toThrowError(
+      expect.objectContaining({ code: "PAYOUT_AMOUNT_INVALID" }),
     );
-    expect(() =>
-      assertUniversalPayoutEligible({
-        ...exact,
-        requestedAmount: decimalFromString(minimum).minus("0.00000001").toFixed(8),
-      }),
-    ).toThrow("Minimum gross payout");
-    expect(() =>
-      assertUniversalPayoutEligible({
-        ...exact,
-        currentBalance: decimalFromString(exact.currentBalance).minus("0.00000001").toFixed(8),
-      }),
-    ).toThrow("Minimum gross payout");
   });
 
-  it.each([0, 1, 2, 3, 4, 5, 6, 20])("reconciles accounting after %i paid payouts", (count) => {
-    const payout = assertUniversalPayoutEligible({
-      ...facts,
-      requestedAmount: "100.00000001",
+  it("no longer exports the retired seven-day cycle policy", async () => {
+    const policy: Record<string, unknown> = await import("./payout-policy.js");
+    for (const retired of [
+      "assertUniversalPayoutEligible",
+      "universalPayoutAvailability",
+      "UNIVERSAL_PAYOUT_CYCLE_DAYS",
+    ])
+      expect(policy[retired]).toBeUndefined();
+  });
+
+  // PAID-count boundary 4, 5, 6: the fifth paid payout is the last full-amount one; from the
+  // sixth request on a partial of at least two percent is accepted. Accounting always reconciles.
+  it.each([
+    [4, "FULL", true],
+    [5, "PARTIAL", false],
+    [6, "PARTIAL", false],
+  ] as const)("boundary at %i paid payouts is %s", (count, mode, fullRequired) => {
+    const facts = {
+      fundedAccountStatus: "ACTIVE",
+      fundedMode: "UNIVERSAL",
+      kycStatus: "APPROVED",
+      balance: "105000.00000000",
+      originalFundedSize: "100000.00000000",
+      requestedAmount: "2000.00000000",
+      openPositionCount: 0,
+      undrainableOrderCount: 0,
+      hasActivePayoutForFundedAccount: false,
+      passwordReentryVerified: true,
       paidPayoutCount: count,
-      now: new Date(activatedAt.getTime() + (count + 1) * 7 * 86400000),
-    });
-    expect(decimalFromString(payout.traderNetAmount).plus(payout.firmShare).toFixed(8)).toBe(
-      payout.requestedGrossAmount,
-    );
+    } satisfies RollingPayoutFacts;
+    expect(rollingPayoutAvailability(facts).requiresFullAmount).toBe(fullRequired);
+    if (fullRequired) {
+      expect(() => assertRollingPayoutEligible(facts)).toThrowError(
+        expect.objectContaining({ code: "PAYOUT_FULL_AMOUNT_REQUIRED" }),
+      );
+    } else {
+      const payout = assertRollingPayoutEligible(facts);
+      expect(payout.settlementMode).toBe(mode);
+      expect(decimalFromString(payout.traderNetAmount).plus(payout.firmShare).toFixed(8)).toBe(
+        payout.requestedGrossAmount,
+      );
+    }
   });
 });
 

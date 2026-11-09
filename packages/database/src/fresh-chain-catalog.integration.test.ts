@@ -181,7 +181,7 @@ describe("freshly initialised database", () => {
     expect(
       (await db.client.query("SELECT count(*)::int AS n FROM drizzle.__drizzle_migrations", []))
         .rows,
-    ).toEqual([{ n: 68 }]);
+    ).toEqual([{ n: 69 }]);
   });
 });
 
@@ -234,5 +234,7 @@ describe("initialisation does not depend on the connection's environment setting
         await db.destroy();
       }
     },
+    // Each case builds a database and applies the whole chain; a loaded full-suite run needs more than the 5 s default.
+    60_000,
   );
 });

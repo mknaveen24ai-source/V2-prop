@@ -5,7 +5,6 @@ import {
   RollingPriceError,
   approvedUnitPrice,
   assertPriceRowMatchesApproved,
-  weeklyProduct,
 } from "./index.js";
 
 const ONE_STEP = ["14.99", "29.99", "49.99", "69.99", "119.99"];
@@ -61,14 +60,6 @@ describe("rolling evaluation prices (spec 9.1, V37)", () => {
       const two = Number(approvedUnitPrice("TWO_STEP", size));
       expect(two).not.toBeCloseTo(one * 0.8, 6);
     }
-  });
-
-  it("leaves the legacy weekly product reader untouched", () => {
-    expect(weeklyProduct("10000.00000000")).toMatchObject({
-      weeklyFee: "9.00000000",
-      unlockFee: "27.00000000",
-    });
-    expect(weeklyProduct("200000.00000000").weeklyFee).toBe("99.00000000");
   });
 });
 

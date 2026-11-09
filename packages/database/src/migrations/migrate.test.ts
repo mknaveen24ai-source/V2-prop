@@ -955,7 +955,7 @@ describe("account lifecycle foundation migration scope", () => {
     };
     const entries = journal.entries;
 
-    expect(entries).toHaveLength(68);
+    expect(entries).toHaveLength(69);
     entries.forEach((entry, index) => {
       expect(entry.idx).toBe(index);
       if (index > 0) expect(entry.when).toBeGreaterThan(entries[index - 1]?.when ?? 0);
@@ -1030,5 +1030,52 @@ describe("account lifecycle foundation migration scope", () => {
     await expect(
       readFile(new URL("0067_nowpayments_incoming_provider.sql", import.meta.url), "utf8"),
     ).resolves.toBeTruthy();
+    expect(entries[68]).toEqual({
+      idx: 68,
+      version: "7",
+      when: 1794216000000,
+      tag: "0068_retire_legacy_billing_write_paths",
+      breakpoints: true,
+    });
+    expect(entries[68]!.when - entries[67]!.when).toBe(86_400_000);
+    await expect(
+      readFile(new URL("0068_retire_legacy_billing_write_paths.sql", import.meta.url), "utf8"),
+    ).resolves.toBeTruthy();
+  });
+});
+
+describe("legacy billing seal migration scope (0068)", () => {
+  async function loadStatements(): Promise<string[]> {
+    const text = await readFile(
+      new URL("0068_retire_legacy_billing_write_paths.sql", import.meta.url),
+      "utf8",
+    );
+    return text.split("--> statement-breakpoint").map((chunk) =>
+      chunk
+        .split("\n")
+        .filter((line) => !line.trimStart().startsWith("--"))
+        .join("\n")
+        .trim(),
+    );
+  }
+
+  it("is a forward-only seal: functions, triggers and comments, no DML, DROP or trigger disabling", async () => {
+    const statements = await loadStatements();
+    const keywords = new Map<string, number>();
+    for (const statement of statements) {
+      const keyword = statement.split(/\s+/).slice(0, 2).join(" ").toUpperCase();
+      keywords.set(keyword, (keywords.get(keyword) ?? 0) + 1);
+    }
+    expect(Object.fromEntries(keywords)).toEqual({
+      "CREATE FUNCTION": 3,
+      "REVOKE ALL": 3,
+      "CREATE TRIGGER": 7,
+      "COMMENT ON": 11,
+    });
+    const text = statements.join("\n");
+    expect(text).not.toMatch(/INSERT INTO|DELETE FROM|DROP |TRUNCATE|DISABLE TRIGGER|ALTER TABLE/i);
+    expect(text).toContain("LEGACY_BILLING_WRITE_RETIRED");
+    expect(text).toContain("propfirm.legacy_history_fixture");
+    expect(text).toContain("_test_vitest_[a-f0-9]{16}$");
   });
 });

@@ -477,6 +477,13 @@
       "when": 1794129600000,
       "tag": "0067_nowpayments_incoming_provider",
       "breakpoints": true
+    },
+    {
+      "idx": 68,
+      "version": "7",
+      "when": 1794216000000,
+      "tag": "0068_retire_legacy_billing_write_paths",
+      "breakpoints": true
     }
   ]
 }

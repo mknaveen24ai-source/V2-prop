@@ -115,7 +115,7 @@ export const issueRollingRenewal = (
     key,
   );
 
-/** Paid Funded activation. PROPOSED route: absent until the server registers it (then 404). */
+/** Paid Funded activation (`POST billing/funded-activations`): own Funded shell only, no coupon. */
 export const issueRollingFundedActivation = (
   request: RollingFundedActivationRequest,
   key: string,
@@ -127,17 +127,8 @@ export const issueRollingFundedActivation = (
     key,
   );
 
-/** The two dashboard shapes: rolling-aware (has `rolling`) and the legacy calendar dashboard. */
-export function isRollingBillingDashboard(value: unknown): value is RollingBillingDashboard {
-  return typeof value === "object" && value !== null && "rolling" in value;
-}
-
 export function parseRollingBillingDashboard(value: unknown): RollingBillingDashboard {
   return rollingBillingDashboardSchema.parse(value);
-}
-
-export function isAffiliateOwnRead(value: unknown): value is AffiliateOwnRead {
-  return typeof value === "object" && value !== null && "tier" in value && "balance" in value;
 }
 
 export function parseAffiliateOwnRead(value: unknown): AffiliateOwnRead {

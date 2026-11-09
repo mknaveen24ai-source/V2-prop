@@ -3,56 +3,7 @@ import type {
   RollingBillingDashboard,
 } from "@propfirm/contracts/rolling-billing";
 import { ApiClientError, createPublicApiClient } from "./api-client";
-import {
-  isAffiliateOwnRead,
-  isRollingBillingDashboard,
-  parseAffiliateOwnRead,
-  parseRollingBillingDashboard,
-} from "./rolling-billing-api";
-export interface SubscriptionView {
-  nextRenewalDeadline?: string | null;
-  nextPaymentWindow?: { start: string; end: string } | null;
-  subscriptionId: string;
-  productId?: string;
-  accountSize: string;
-  weeklyFee: string;
-  fundedUnlockFee: string;
-  billingState: string;
-  paidThrough: string | null;
-  renewalAnchor: string;
-  billingEntitled: boolean;
-  independentRiskStatus: string | null;
-  renewalEligible: boolean;
-  fundedUnlockEligible: boolean;
-  evaluationChallengeId: string | null;
-  fundedAccountId: string | null;
-}
-export interface BillingPayment {
-  obligation_id: string;
-  subscription_id: string;
-  purpose: string;
-  amount: string;
-  period_start: string;
-  period_end: string;
-  deadline: string;
-  obligation_state: string;
-  invoice_issued_at: string | null;
-  invoice_valid_until: string | null;
-  settled_at: string | null;
-  payment_id: string | null;
-  payment_status: string | null;
-  checkout_link: string | null;
-}
-export interface BillingDashboard {
-  page?: number;
-  nextPage?: number | null;
-  asOf: string;
-  paymentWindowOpen: boolean;
-  nextPaymentWindow: { start: string; end: string };
-  nextEligibleWeek: string;
-  subscriptions: SubscriptionView[];
-  payments: BillingPayment[];
-}
+import { parseAffiliateOwnRead, parseRollingBillingDashboard } from "./rolling-billing-api";
 export interface BillingInvoice {
   paymentId: string;
   status: string;
@@ -75,24 +26,6 @@ export interface TradingEntitlement {
   };
   unresolvedClosures: { position_id: string; state: string; last_error: string | null }[];
 }
-export interface AffiliateDashboard {
-  page?: number;
-  nextPage?: number | null;
-  codes: { code: string; status: string }[];
-  attribution: { code: string | null; qualifying_purchase_count: string } | null;
-  commissions: {
-    id: string;
-    rate: string;
-    basis: string;
-    amount: string;
-    purpose: string;
-    created_at: string;
-    payment_id: string;
-  }[];
-  firstPurchaseRate: string;
-  subsequentRate: string;
-  unlockBasis: string;
-}
 async function read<T>(path: string, signal?: AbortSignal): Promise<T> {
   return (
     await createPublicApiClient().request<{ data: T }>(`/api/v1/${path}`, {
@@ -109,92 +42,29 @@ async function write<T>(path: string, input: unknown, key: string): Promise<T> {
     })
   ).data;
 }
-/** The dashboard is rolling-aware (has `rolling`) or the legacy calendar dashboard. */
-export type BillingDashboardResponse = BillingDashboard | RollingBillingDashboard;
-/** The affiliate read is the rolling own read (tier, balance) or the legacy flat-rate read. */
-export type AffiliateDashboardResponse = AffiliateDashboard | AffiliateOwnRead;
+/** The trader dashboard is the rolling read model; legacy calendar rows arrive only as `historical`. */
 export const billingDashboard = async (
   signal?: AbortSignal,
   page = 0,
-): Promise<BillingDashboardResponse> => {
-  const value = await read<unknown>(`billing/dashboard${page ? "?page=" + page : ""}`, signal);
-  return isRollingBillingDashboard(value)
-    ? parseRollingBillingDashboard(value)
-    : (value as BillingDashboard);
-};
+): Promise<RollingBillingDashboard> =>
+  parseRollingBillingDashboard(
+    await read<unknown>(`billing/dashboard${page ? "?page=" + page : ""}`, signal),
+  );
+
+/** The affiliate read is the rolling own read (tier, balance, commissions). */
 export const affiliateDashboard = async (
   signal?: AbortSignal,
   page = 0,
-): Promise<AffiliateDashboardResponse> => {
-  const value = await read<unknown>(`billing/affiliate${page ? "?page=" + page : ""}`, signal);
-  return isAffiliateOwnRead(value) ? parseAffiliateOwnRead(value) : (value as AffiliateDashboard);
-};
+): Promise<AffiliateOwnRead> =>
+  parseAffiliateOwnRead(
+    await read<unknown>(`billing/affiliate${page ? "?page=" + page : ""}`, signal),
+  );
 export const billingPayment = (id: string, signal?: AbortSignal) =>
   read<BillingInvoice>(`billing/payments/${encodeURIComponent(id)}`, signal);
 export const tradingEntitlement = (id: string, symbol: string, signal?: AbortSignal) =>
   read<TradingEntitlement>(
     `trading/accounts/${encodeURIComponent(id)}/entitlement?symbol=${encodeURIComponent(symbol)}`,
     signal,
-  );
-export interface CouponPreview {
-  couponCode: string;
-  campaignName: string;
-  description: string;
-  couponVersion: string;
-  baseAmount: string;
-  discountAmount: string;
-  finalAmount: string;
-  free: boolean;
-}
-export interface PromotionalObligation {
-  obligationId: string;
-  subscriptionId: string;
-  amount: string;
-  baseAmount: string;
-  discountAmount: string;
-  state: string;
-  periodStart: string;
-  evaluationChallengeId: string | null;
-}
-export const previewBillingCoupon = (input: {
-  productId: string;
-  couponCode: string;
-  purpose: string;
-  subscriptionId?: string;
-}) => write<CouponPreview>("billing/coupons/preview", input, crypto.randomUUID());
-export const previewWeeklyCoupon = (productId: string, couponCode: string) =>
-  previewBillingCoupon({ productId, couponCode, purpose: "SUBSCRIPTION_PURCHASE" });
-/** Call only after the trader ticked the checkout confirmation (D-49): the server records that
- * acceptance of the current Terms, Refund Policy and Risk Disclosure before the purchase. */
-export const purchaseSubscription = (
-  productId: string,
-  affiliateCode: string,
-  key: string,
-  coupon?: CouponPreview,
-) =>
-  write<PromotionalObligation>(
-    "billing/subscriptions",
-    {
-      productId,
-      acceptCheckoutPolicies: true,
-      ...(affiliateCode ? { affiliateCode } : {}),
-      ...(coupon ? { couponCode: coupon.couponCode, couponVersion: coupon.couponVersion } : {}),
-    },
-    key,
-  );
-export const createBillingObligation = (
-  id: string,
-  purpose: "SUBSCRIPTION_RENEWAL" | "FUNDED_UNLOCK",
-  key: string,
-  coupon?: CouponPreview,
-) =>
-  write<{ obligationId: string; amount: string; state?: string }>(
-    `billing/subscriptions/${encodeURIComponent(id)}/obligations`,
-    {
-      purpose,
-      ...(coupon ? { couponCode: coupon.couponCode, couponVersion: coupon.couponVersion } : {}),
-    },
-    key,
   );
 export const createBillingInvoice = (id: string, key: string) =>
   write<BillingInvoice>(`billing/obligations/${encodeURIComponent(id)}/payments`, {}, key);

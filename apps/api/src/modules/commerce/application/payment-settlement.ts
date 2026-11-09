@@ -20,7 +20,10 @@ export interface ApplyEvidenceCommand {
   readonly trigger: PaymentReconciliationTrigger;
   readonly listedSiblings: readonly NowPaymentsSiblingEvidence[];
   readonly invoiceMembership: InvoiceMembershipProof;
-  /** When the evidence was retrieved: the binder's `verifiedAt` (an IPN delay proves nothing). */
+  /**
+   * When the evidence was retrieved. The binder's `verifiedAt` is the earlier of this and the first
+   * authenticated funds observation (`payments.detected_at`); an IPN delay proves nothing.
+   */
   readonly retrievedAt: Date;
   readonly claimId?: string;
   readonly inbox?: {

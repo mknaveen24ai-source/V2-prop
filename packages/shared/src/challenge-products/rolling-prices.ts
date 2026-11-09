@@ -1,7 +1,8 @@
 /**
  * Founder-approved rolling evaluation unit prices (PV-ROLLING-MODEL-002 spec 9.1, design section 2).
  * Price per subscription week, USD, 8 decimal places. The Funded fee uses the origin plan's column (D5).
- * `weeklyProduct` and the 3x unlock fee in `index.ts` stay untouched (legacy reader until Phase 10).
+ * The legacy flat weekly product reader and its 3x unlock fee were deleted in Phase 10; `PROP_VENTURAS_PRICES`
+ * (catalog base prices, OI-3) stays for checkout product validation.
  */
 import { decimalFromString } from "../decimal/index.js";
 

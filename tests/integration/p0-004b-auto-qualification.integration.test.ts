@@ -1,6 +1,8 @@
 import {
   advanceQualificationClock,
   createMappedEvaluation,
+  mondayOf,
+  plantSettledLegacyWeek,
   recordRealizedProfit,
   reconcileQualificationDuty,
 } from "./qualification-fixtures.js";
@@ -15,8 +17,6 @@ import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest
 import { loadDatabaseToolingConfig } from "../../packages/config/dist/database-tooling.js";
 import type { DatabaseClient } from "../../packages/database/dist/index.js";
 import { assertExposureEntitlement, withTransaction } from "../../packages/database/dist/index.js";
-import { WeeklyBillingCalendar } from "../../packages/shared/dist/time/index.js";
-import { MockPaymentProvider } from "../../packages/providers/dist/index.js";
 import {
   authorizeDestructiveTestDatabase,
   createIsolatedTestDatabase,
@@ -42,13 +42,6 @@ import { DrizzleChallengeSettledExecutionMetrics } from "../../apps/engine/dist/
 import { PostgresPositionClosePersistence } from "../../apps/engine/dist/modules/orders/infrastructure/postgres-position-close-persistence.js";
 import { ChallengeCompletionWorker } from "../../apps/worker/dist/challenge-completion-worker.js";
 import { HttpChallengeCompletionApiClient } from "../../apps/worker/dist/challenge-completion-api.client.js";
-import { WeeklyBillingService } from "../../apps/api/dist/modules/billing/weekly-billing-service.js";
-import { InitiateBillingPayment } from "../../apps/api/dist/modules/billing/initiate-billing-payment.js";
-import { CreateChallengeOrderUseCase } from "../../apps/api/dist/modules/commerce/application/create-challenge-order.js";
-import { FulfillPaidChallengeOrderUseCase } from "../../apps/api/dist/modules/commerce/application/fulfill-paid-challenge-order.js";
-import { PaymentSettlementService } from "../../apps/api/dist/modules/commerce/application/payment-settlement.js";
-import { DrizzleCommercePersistence } from "../../apps/api/dist/modules/commerce/infrastructure/drizzle-commerce-persistence.js";
-import { DrizzlePaymentPersistence } from "../../apps/api/dist/modules/commerce/infrastructure/drizzle-payment-persistence.js";
 
 const authSecret = "qualification-integration-auth-secret";
 vi.mock("../../packages/config/dist/server.js", () => ({
@@ -435,42 +428,11 @@ describe("P0-004B settlement, authenticated command, lifecycle, and migration ag
     );
     let instant = createdAt;
     const clock = { now: () => instant };
-    const creation = new CreateChallengeUseCase(
-      new DrizzleChallengeLifecyclePersistence(database.client),
-      new DrizzleChallengeRiskBootstrap(),
-      { forInstant: async (at) => at.toISOString().slice(0, 10) },
-      clock,
-      { generate: randomUUID },
-    );
-    const commerce = new DrizzleCommercePersistence(database.client);
-    const orders = new CreateChallengeOrderUseCase(
-      commerce,
-      creation,
-      new DrizzleActiveChallengeRuleResolver(database.client),
-      clock,
-      { generate: randomUUID },
-    );
-    const billing = new WeeklyBillingService(
-      database.client,
-      new WeeklyBillingCalendar(clock),
-      orders,
-    );
-    const payments = new DrizzlePaymentPersistence(database.client, billing);
-    const provider = new MockPaymentProvider({ clock });
-    const initiation = new InitiateBillingPayment(billing, payments, provider);
-    const fulfillment = new FulfillPaidChallengeOrderUseCase(commerce, creation, clock);
-    const settlement = new PaymentSettlementService(
-      payments,
-      fulfillment,
-      { sourceCurrency: "USD", reconciliationStaleSeconds: 60 },
-      clock,
-      billing,
-    );
     async function close(pnl: string, at: Date) {
       instant = at;
       await advanceQualificationClock(database, account.tradingAccountId, at);
       // Supporting schedules stay within the production maximum coverage window.
-      const monday = billing.calendar.weekStart(at);
+      const monday = mondayOf(at);
       const end = new Date(monday.getTime() + 7 * 86400000);
       await database.client.query(
         "INSERT INTO instrument_session_schedules(id,symbol,document,verified_at) VALUES($1,'EURUSD',$2::jsonb,$3)",
@@ -497,10 +459,16 @@ describe("P0-004B settlement, authenticated command, lifecycle, and migration ag
           at,
         ],
       );
-      expect(await billing.eligibility(account.userId, subscriptionId)).toMatchObject({
-        billingEntitled: true,
-        billingAndRiskStatusAllow: true,
-      });
+      // The billing entitlement the retired legacy service reported as `billingEntitled` is the stored
+      // coverage: the subscription is PAID and its paid-through instant covers this close.
+      expect(
+        (
+          await database.client.query<{ billing_state: string; covered: boolean }>(
+            "SELECT billing_state, paid_through > $2::timestamptz AS covered FROM weekly_subscriptions WHERE id=$1",
+            [subscriptionId, at],
+          )
+        ).rows[0],
+      ).toEqual({ billing_state: "PAID", covered: true });
       await withTransaction(database.client.pool, (tx) =>
         assertExposureEntitlement(tx, account.tradingAccountId, "EURUSD", account.userId),
       );
@@ -529,23 +497,13 @@ describe("P0-004B settlement, authenticated command, lifecycle, and migration ag
     ) {
       instant = new Date(day);
       await advanceQualificationClock(database, account.tradingAccountId, instant);
-      const obligation = await billing.createPaymentObligation({
-        userId: account.userId,
+      // The week the trader renewed before the cutover: settled legacy history on the subscription.
+      await plantSettledLegacyWeek(
+        database,
         subscriptionId,
-        purpose: "SUBSCRIPTION_RENEWAL",
-        idempotencyKey: randomUUID(),
-      });
-      const issued = await initiation.execute({
-        userId: account.userId,
-        obligationId: obligation.obligationId,
-        idempotencyKey: randomUUID(),
-      });
-      const payment = await payments.getPaymentByPublicId(issued.paymentId);
-      const invoice = await provider.getInvoice(payment.providerReference!);
-      await settlement.apply({
-        invoice: { ...invoice, status: "completed", receivedAmount: "0.001" },
-        trigger: "SCHEDULED",
-      });
+        new Date(day + 2 * 86400000 - 12 * 3600000),
+        instant,
+      );
     }
     await close("3900", new Date("2026-11-09T12:00:00Z"));
     await close("3900", new Date("2026-11-10T12:00:00Z"));

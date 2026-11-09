@@ -50,8 +50,7 @@ import { DrizzlePaymentPersistence } from "../commerce/infrastructure/drizzle-pa
 import { BillingRouter } from "./billing-router.js";
 import { InitiateBillingPayment } from "./initiate-billing-payment.js";
 import { RollingBillingService } from "./rolling-billing-service.js";
-import { WeeklyBillingService } from "./weekly-billing-service.js";
-import { WeeklyBillingCalendar } from "@propfirm/shared/time";
+import { LegacyBillingRetirement } from "./legacy-billing-retirement.js";
 
 const WEEK_HOURS = 168;
 const WALLET = "TXraceMatrixWalletAddress00000001";
@@ -150,7 +149,6 @@ describe("rolling billing concurrency matrix (RACE-1..13)", () => {
     discounts = new AffiliateDiscountService(db.client);
     overrides = new AffiliateOverrideService(db.client);
     withdrawals = new AffiliateWithdrawalService(db.client);
-    const legacy = new WeeklyBillingService(db.client, new WeeklyBillingCalendar(clock), orders);
     rolling = new RollingBillingService({
       database: db.client,
       clock,
@@ -160,7 +158,7 @@ describe("rolling billing concurrency matrix (RACE-1..13)", () => {
       commission,
       discounts,
     });
-    const router = new BillingRouter(legacy, rolling);
+    const router = new BillingRouter(new LegacyBillingRetirement(db.client, clock), rolling);
     payments = new DrizzlePaymentPersistence(db.client, router);
     provider = new MockPaymentProvider({ clock });
     initiation = new InitiateBillingPayment(router, payments, provider, testPaymentPolicy());
@@ -608,6 +606,33 @@ describe("rolling billing concurrency matrix (RACE-1..13)", () => {
         `CREDIT:SUBSCRIPTION_REVENUE:${obligation.amount},DEBIT:PROVIDER_CLEARING:${obligation.amount}`,
       );
     }
+  });
+
+  it("RACE-14 settlement takes the parent and lifecycle locks before the subscription and the obligation", async () => {
+    // Replaces the retired calendar lock-order cases: while another transaction holds the lifecycle,
+    // a settling renewal waits on it and holds neither the subscription nor its obligation.
+    const account = await newAccount(1);
+    const due = await dueRenewal(account, 1);
+    const blocker = await lockLifecycle(account.lifecycleId);
+    const results = await race(blocker, [() => complete(due.invoice)], {
+      whileHeld: async () => {
+        const probe = await db.client.pool.connect();
+        try {
+          await probe.query("BEGIN");
+          await probe.query("SELECT id FROM weekly_subscriptions WHERE id=$1 FOR UPDATE NOWAIT", [
+            account.subscriptionId,
+          ]);
+          await probe.query("SELECT id FROM billing_obligations WHERE id=$1 FOR UPDATE NOWAIT", [
+            due.obligationId,
+          ]);
+        } finally {
+          await probe.query("ROLLBACK").catch(() => undefined);
+          probe.release();
+        }
+      },
+    });
+    results.forEach((result) => expect(fulfilled(result)).toBe(true));
+    expect((await obligationRow(due.obligationId)).state).toBe("SETTLED");
   });
 
   // =============================================================================================

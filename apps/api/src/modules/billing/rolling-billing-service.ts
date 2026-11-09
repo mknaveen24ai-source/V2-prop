@@ -1,7 +1,7 @@
 /**
  * PV-ROLLING-MODEL-002 Phase 5 (design 4.4/4.5): rolling incoming billing for evaluation (and, by
- * data, Funded) subscriptions. Registered nowhere until Phase 9: the live wiring is
- * `BillingRouter(WeeklyBillingService, null)`, and a rolling obligation can only be created here.
+ * data, Funded) subscriptions. The live wiring is `BillingRouter(LegacyBillingRetirement,
+ * RollingBillingService)`, and a rolling obligation can only be created here.
  *
  * Nothing in this file calls an external service inside a transaction (the payment provider is
  * called by `InitiateBillingPayment` outside any lock), and nothing sends funds.
@@ -123,6 +123,16 @@ class StalePreviewSignal extends Error {
 }
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/** The review reason the payment persistence stores when a provider correction arrives. */
+const CORRECTION_REVIEW_REASON = "BILLING_PROVIDER_CORRECTION_REVIEW_REQUIRED";
+/** Provider statuses that mean the money was returned or taken back; a held receipt never releases. */
+const RELEASE_BLOCKING_PROVIDER_STATUSES: ReadonlySet<string> = new Set([
+  "refunded",
+  "partially_refunded",
+  "reversed",
+  "chargeback",
+]);
 const SIZES: ReadonlySet<string> = new Set(ROLLING_ACCOUNT_SIZES);
 
 interface IssueTarget {
@@ -1076,6 +1086,26 @@ export class RollingBillingService implements BillingPort {
       if (state.state === "SETTLED" && state.release_audit === options.auditEventId)
         return { outcome: "REPLAYED" };
       if (state.state !== "REVIEW") throw new RollingBillingError("BILLING_RELEASE_NOT_HELD");
+      // M1: re-read the payment under its row lock. Money the provider has since refunded, reversed
+      // or charged back is never released into entitlement (the correction observer overwrote the
+      // review reason and stored the provider status); Finance resolves it, not this path.
+      const payment = (
+        await tx.query<
+          { provider_status: string | null; manual_review_reason: string | null } & QueryResultRow
+        >("SELECT provider_status, manual_review_reason FROM payments WHERE id=$1 FOR UPDATE", [
+          discovered.payment_id,
+        ])
+      ).rows[0]!;
+      if (
+        payment.manual_review_reason === CORRECTION_REVIEW_REASON ||
+        RELEASE_BLOCKING_PROVIDER_STATUSES.has(
+          (payment.provider_status ?? "")
+            .trim()
+            .toLowerCase()
+            .replace(/[\s-]+/g, "_"),
+        )
+      )
+        throw new RollingBillingError("BILLING_RELEASE_PAYMENT_REFUNDED");
       const context = {
         mode: "RELEASE" as const,
         paymentId: discovered.payment_id,

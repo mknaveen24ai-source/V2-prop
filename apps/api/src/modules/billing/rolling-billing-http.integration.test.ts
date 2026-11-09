@@ -27,6 +27,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vites
 import { AdminAuditInterceptor } from "../../platform/audit/admin-audit.interceptor.js";
 import { ApiErrorFilter } from "../../platform/http/api-error.filter.js";
 import { RequestIdMiddleware } from "../../platform/http/request-id.middleware.js";
+import { classifyRoute, routeKeyOf } from "../../platform/http/authority-route-classification.js";
 import { RuntimeClients } from "../../platform/infrastructure/runtime-clients.js";
 import { AUTH_COOKIES } from "../../platform/security/auth-surface.js";
 import {
@@ -488,6 +489,125 @@ describe("rolling billing HTTP surface", () => {
     });
   });
 
+  describe("paid Funded activation", () => {
+    const shell = randomUUID();
+    const activation = { fundedAccountId: shell, weeks: 1, acceptCheckoutPolicies: true };
+    const fundedView = { ...obligationView, purpose: "FUNDED_ACTIVATION", purchasedWeeks: 1 };
+
+    it("applies the checkout gates in order and never reaches the service when one fails", async () => {
+      expect(
+        (await billingCall("POST", "funded-activations", activation, { cookie: "" })).status,
+      ).toBe(403);
+      expect(
+        (
+          await billingCall("POST", "funded-activations", activation, {
+            cookie: `${config.cookies.csrfCookieName}=${csrf}`,
+          })
+        ).status,
+      ).toBe(401);
+      const noKey = await billingCall("POST", "funded-activations", activation, {
+        "idempotency-key": null,
+      });
+      expect(noKey.status).toBe(400);
+      expect(noKey.body.error.code).toBe("IDEMPOTENCY_KEY_REQUIRED");
+      const noAcceptance = await billingCall("POST", "funded-activations", {
+        ...activation,
+        acceptCheckoutPolicies: false,
+      });
+      expect(noAcceptance.body.error.code).toBe("POLICY_CHECKOUT_ACCEPTANCE_REQUIRED");
+      gates.assertCheckoutAllowed.mockRejectedValueOnce(jurisdictionRestricted(["DECLARED"]));
+      expect((await billingCall("POST", "funded-activations", activation)).status).toBe(403);
+      expect(policies.recordCheckoutAcceptances).not.toHaveBeenCalled();
+      expect(billing.issue).not.toHaveBeenCalled();
+    });
+
+    it("rejects a coupon, client prices, plan, size, owner and unknown fields at validation (D5)", async () => {
+      for (const extra of [
+        { couponCode: "SAVE10" },
+        { couponVersion: "1" },
+        { amount: "0.01000000" },
+        { plan: "TWO_STEP" },
+        { size: "100000" },
+        { userId: randomUUID() },
+        { subscriptionId: randomUUID() },
+      ]) {
+        const reply = await billingCall("POST", "funded-activations", { ...activation, ...extra });
+        expect(reply.status).toBe(400);
+        expect(reply.body.error.code).toBe("VALIDATION_FAILED");
+      }
+      for (const bad of [{ fundedAccountId: "not-a-uuid" }, { weeks: 0 }, { weeks: "1" }]) {
+        expect(
+          (await billingCall("POST", "funded-activations", { ...activation, ...bad })).status,
+        ).toBe(400);
+      }
+      expect(billing.issue).not.toHaveBeenCalled();
+    });
+
+    it("issues for the session owner with the key and the confirmed net, recording the acceptance", async () => {
+      billing.issue.mockResolvedValueOnce({ outcome: "ISSUED", obligation: fundedView });
+      const reply = await billingCall("POST", "funded-activations", {
+        ...activation,
+        affiliateCode: "PARTNER1",
+        expectedNetAmount: "29.98000000",
+      });
+      expect(reply.status).toBe(201);
+      expect(reply.body.data).toEqual(fundedView);
+      expect(billing.issue).toHaveBeenCalledWith({
+        userId: trader,
+        kind: "FUNDED_ACTIVATION",
+        fundedAccountId: shell,
+        weeks: 1,
+        idempotencyKey: "rolling-http-key",
+        affiliateCode: "PARTNER1",
+        expectedNetAmount: "29.98000000",
+      });
+      expect(traderAuth.rateLimitRequest).toHaveBeenCalledWith(
+        "checkout",
+        expect.any(String),
+        trader,
+      );
+      expect(policies.recordCheckoutAcceptances).toHaveBeenCalledWith(
+        trader,
+        true,
+        expect.anything(),
+      );
+    });
+
+    it("answers another user's shell with 404 and the funded refusals with their public codes", async () => {
+      billing.issue.mockRejectedValueOnce(new RollingBillingError("SUBSCRIPTION_NOT_FOUND"));
+      const foreign = await billingCall("POST", "funded-activations", activation);
+      expect(foreign.status).toBe(404);
+      expect(foreign.body.error.code).toBe("SUBSCRIPTION_NOT_FOUND");
+      billing.issue.mockRejectedValueOnce(new RollingBillingError("FUNDED_ACTIVATION_NOT_PENDING"));
+      const notPending = await billingCall("POST", "funded-activations", activation);
+      expect(notPending.status).toBe(409);
+      expect(notPending.body.error.code).toBe("FUNDED_ACTIVATION_NOT_PENDING");
+      billing.issue.mockRejectedValueOnce(new RollingBillingError("FREE_FUNDED_FORBIDDEN"));
+      expect((await billingCall("POST", "funded-activations", activation)).body.error.code).toBe(
+        "BILLING_FREE_FUNDED_FORBIDDEN",
+      );
+      billing.issue.mockRejectedValueOnce(new RollingBillingError("IDEMPOTENCY_CONFLICT"));
+      expect((await billingCall("POST", "funded-activations", activation)).status).toBe(409);
+      billing.issue.mockResolvedValueOnce({
+        outcome: "REFUSED",
+        reason: "STALE_PREVIEW",
+        net: "31.00000000",
+      });
+      const stale = await billingCall("POST", "funded-activations", activation);
+      expect(stale.body.error).toMatchObject({
+        code: "BILLING_STALE_PREVIEW",
+        details: { net: "31.00000000" },
+      });
+    });
+
+    it("is a guarded route for the authority generation (never exempt)", () => {
+      const handlers = RollingBillingController.prototype as unknown as Record<string, unknown>;
+      const key = routeKeyOf(RollingBillingController, handlers["fundedActivation"]);
+      expect(key).toBe("POST /billing/funded-activations");
+      expect(classifyRoute(key!)).toBe("GUARDED");
+    });
+  });
+
   // ------------------------------------------------------------------ attribution entry
 
   describe("affiliate code entry", () => {
@@ -846,6 +966,17 @@ describe("rolling billing HTTP surface", () => {
         "BILLING_HELD_RECEIPT_RELEASE",
         "BILLING_HELD_RECEIPT_RELEASE_FAILED",
       ]);
+      billing.releaseHeldReceipt.mockRejectedValueOnce(
+        new RollingBillingError("BILLING_RELEASE_PAYMENT_REFUNDED"),
+      );
+      const refunded = await admin("POST", path, {
+        who: manager,
+        body,
+        key: `release-${randomUUID()}`,
+        proof: await proof(manager, "BILLING_RECEIPT_RELEASE"),
+      });
+      expect(refunded.status).toBe(409);
+      expect(refunded.body.error.code).toBe("BILLING_RELEASE_PAYMENT_REFUNDED");
       billing.releaseHeldReceipt.mockRejectedValueOnce(
         new RollingBillingError("BILLING_OBLIGATION_NOT_FOUND"),
       );

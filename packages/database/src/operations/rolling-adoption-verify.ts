@@ -92,6 +92,8 @@ export const ROLLING_ADOPTION_IMMUTABLE_EXCLUSIONS: Readonly<Record<string, stri
       "0061 rolling-only table: empty on a legacy database and never written by adoption",
     payout_proceed_authorizations:
       "0061 rolling-only table: empty on a legacy database and never written by adoption",
+    payment_provider_inbox:
+      "0067 NOWPayments rolling-only table: empty on a legacy (Plisio-era) database, never written by adoption, and an operational notification queue whose state and claim columns mutate by design (the money evidence it points to is pinned in payments and payment_provider_invoices)",
     risk_flags: "operational fraud-scanner output, mutable by design and not a financial record",
   });
 

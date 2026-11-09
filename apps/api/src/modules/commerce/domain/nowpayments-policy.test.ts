@@ -138,6 +138,57 @@ describe("nowPaymentsSettlementDecision", () => {
     });
   });
 
+  describe("NP-FIX M3 zero-fund observations never enter sticky review", () => {
+    it("keeps a first waiting payment pending when the invoice cannot yet be proven", () => {
+      expect(
+        nowPaymentsSettlementDecision(
+          input({ status: "waiting", actuallyPaid: "0", providerInvoiceId: null }),
+        ),
+      ).toMatchObject({
+        kind: "PENDING",
+        targetStatus: "AWAITING_PAYMENT",
+        reason: "INVOICE_BINDING_UNPROVEN",
+        rule: 2,
+        authoritativeLateSettlement: false,
+      });
+    });
+
+    it.each([
+      ["rule 1", { orderId: "other" }, 1],
+      ["rule 2", { providerInvoiceId: "999" }, 2],
+      ["rule 3", { priceAmount: "24" }, 3],
+      ["rule 4", { network: "eth" }, 4],
+      ["rule 5", { parentPaymentId: "1" }, 5],
+    ] as const)("stays pending on a %s hit without funds", (_name, evidence, rule) => {
+      for (const status of ["waiting", "confirming", "confirmed", "sending"]) {
+        expect(
+          nowPaymentsSettlementDecision(input({ ...evidence, status, actuallyPaid: "0" })),
+        ).toMatchObject({ kind: "PENDING", rule });
+      }
+    });
+
+    it("still reviews when funds exist, or when the status is final, partial, refunded or unknown", () => {
+      expect(
+        nowPaymentsSettlementDecision(
+          input({ providerInvoiceId: null, status: "confirming", actuallyPaid: "0.1" }),
+        ),
+      ).toMatchObject({ kind: "REVIEW", reason: "INVOICE_BINDING_UNPROVEN" });
+      for (const status of ["finished", "partially_paid", "refunded", "overpaid", "failed"]) {
+        expect(
+          nowPaymentsSettlementDecision(input({ orderId: "other", status, actuallyPaid: "0" })),
+        ).toMatchObject({ kind: "REVIEW", reason: "WRONG_ORDER_ID" });
+      }
+    });
+
+    it("an unbound intent (CREATED or CREATE_UNKNOWN) still goes to operator review", () => {
+      expect(
+        nowPaymentsSettlementDecision(
+          input({ status: "waiting", actuallyPaid: "0" }, { payment: { boundInvoiceId: null } }),
+        ),
+      ).toMatchObject({ kind: "REVIEW", reason: "INVOICE_BINDING_UNPROVEN" });
+    });
+  });
+
   describe("rule 5 siblings", () => {
     it("holds when another payment carries funds or may still collect them", () => {
       for (const sibling of [

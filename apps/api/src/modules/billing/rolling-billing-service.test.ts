@@ -237,12 +237,9 @@ describe("RBS-LOCK-1 every paid_through writer is a known, lock-holding writer (
       return path.endsWith(".ts") && !/\.(test|d)\.ts$/.test(path) ? [path] : [];
     });
   }
-  // The grant writer (rolling, takes the lifecycle chain) and the two legacy writers (through
-  // `lockBillingSubscription`, which already holds the lifecycle lock).
-  const allowed = [
-    "packages/database/src/operations/subscription-authority.ts",
-    "apps/api/src/modules/billing/weekly-billing-service.ts",
-  ];
+  // The grant writer (rolling, takes the lifecycle chain). The legacy calendar writer was deleted in
+  // Phase 10, so no other SQL assigns `paid_through`.
+  const allowed = ["packages/database/src/operations/subscription-authority.ts"];
 
   it("finds no unlisted SQL assignment of paid_through", () => {
     const writers = roots

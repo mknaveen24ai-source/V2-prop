@@ -32,6 +32,7 @@ import {
 } from "../../modules/auth/shared/index.js";
 import { SupportAuthService } from "../../modules/auth/support/index.js";
 import { AdminCouponController } from "../../modules/coupons/admin-coupon.controller.js";
+import { AdminRollingCouponController } from "../../modules/billing/rolling-billing.controller.js";
 import { CouponService } from "../../modules/coupons/coupon-service.js";
 import { RiskHoldsController } from "../../modules/risk-holds/risk-holds.controller.js";
 import { RiskHoldsService } from "../../modules/risk-holds/risk-holds.service.js";
@@ -157,6 +158,7 @@ describe("admin audit trail written in the action transaction (O-02)", () => {
         AdminUsersController,
         RiskHoldsController,
         AdminCouponController,
+        AdminRollingCouponController,
         SupportAgentController,
       ],
       providers: [
@@ -373,9 +375,8 @@ describe("admin audit trail written in the action transaction (O-02)", () => {
 
   it("records a coupon creation with the resulting campaign as the after-state", async () => {
     const seeded = await seedAdmin();
-    const monday = new Date();
-    monday.setUTCHours(0, 0, 0, 0);
-    monday.setUTCDate(monday.getUTCDate() + ((8 - monday.getUTCDay()) % 7 || 7) + 7);
+    // Phase 10: campaigns are created only on the rolling route (no Monday period).
+    const startsAt = new Date(Date.now() + 86_400_000);
     const body = {
       code: `AUDIT${Date.now()}`,
       campaignName: "Audit coverage campaign",
@@ -384,9 +385,8 @@ describe("admin audit trail written in the action transaction (O-02)", () => {
       discountValue: "10",
       active: false,
       draft: true,
-      weeklyPeriodStart: monday.toISOString(),
-      startsAt: new Date(monday.getTime() - 2 * 86_400_000).toISOString(),
-      expiresAt: monday.toISOString(),
+      startsAt: startsAt.toISOString(),
+      expiresAt: new Date(startsAt.getTime() + 7 * 86_400_000).toISOString(),
       globalUsageLimit: 100,
       budget: null,
       terms: {
@@ -399,14 +399,18 @@ describe("admin audit trail written in the action transaction (O-02)", () => {
       },
       reason: "Launch campaign for the audit test",
     };
-    const { response, requestId } = await post("admin/coupons", adminHeaders(seeded.token), body);
+    const { response, requestId } = await post(
+      "admin/coupons/rolling",
+      adminHeaders(seeded.token),
+      body,
+    );
     expect(await response.clone().text()).toContain(body.code.toUpperCase());
     expect(response.status).toBe(201);
     const rows = await auditRows(requestId);
     expect(rows).toHaveLength(1);
     expect(rows[0]).toMatchObject({
       actor_id: seeded.adminId,
-      action: "COUPON_CREATE",
+      action: "COUPON_ROLLING_CREATE",
       target_type: "COUPON",
       before: null,
       after: { campaign_name: "Audit coverage campaign", reason: body.reason },

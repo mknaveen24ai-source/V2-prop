@@ -103,6 +103,7 @@ export const ROLLING_BILLING_ERROR_CODES = [
   "BILLING_INVOICE_VALIDITY_UNAVAILABLE",
   "BILLING_PROVISIONING_INCOMPLETE",
   "BILLING_RELEASE_NOT_HELD",
+  "BILLING_RELEASE_PAYMENT_REFUNDED",
   "BILLING_RELEASE_INPUT_INVALID",
   "BILLING_OBLIGATION_SETTLEMENT_INVALID",
   "BILLING_STALE_PREVIEW",
@@ -148,17 +149,19 @@ export const rollingRenewalRequestSchema = z
 export type RollingRenewalRequest = z.infer<typeof rollingRenewalRequestSchema>;
 
 /**
- * Paid Funded activation (T11). PROPOSED route: the rolling controller has no HTTP entry for the
- * `FUNDED_ACTIVATION` issue kind yet (`RollingBillingService.issue({kind:'FUNDED_ACTIVATION'})`
- * exists). Shape mirrors `IssueInput`; no price, plan or size is client supplied (D5 origin price).
+ * Paid Funded activation (T11): `POST /billing/funded-activations`
+ * (`RollingBillingService.issue({kind:'FUNDED_ACTIVATION'})`). No price, plan or size is client
+ * supplied (D5 origin price) and there is no coupon field (a Funded activation is never discounted
+ * or free, D5/D9). The server refuses another user's Funded shell.
  */
 export const rollingFundedActivationRequestSchema = z
   .object({
     fundedAccountId: postgresUuidSchema,
     weeks: weeksSchema,
-    couponCode: couponCode.optional(),
-    couponVersion: couponVersion.optional(),
+    affiliateCode: affiliateCode.optional(),
     expectedNetAmount: usdAmountSchema.optional(),
+    /** D-49: the single policy checkbox, exactly true. */
+    acceptCheckoutPolicies: z.boolean().optional(),
   })
   .strict();
 export type RollingFundedActivationRequest = z.infer<typeof rollingFundedActivationRequestSchema>;
@@ -226,7 +229,7 @@ export type RollingQuoteResponse = z.infer<typeof rollingQuoteResponseSchema>;
 
 /**
  * `RollingObligationView`: the immutable quote of an issued rolling invoice (response of
- * POST /billing/subscriptions, /subscriptions/:id/renewals and the proposed funded activation).
+ * POST /billing/subscriptions, /subscriptions/:id/renewals and /funded-activations).
  */
 export const rollingObligationViewSchema = z
   .object({
@@ -385,8 +388,9 @@ export const rollingSubscriptionSchema = z
 export type RollingSubscription = z.infer<typeof rollingSubscriptionSchema>;
 
 /**
- * Legacy calendar subscription, explicitly historical (kept until Phase 9/10; mirrors the current
- * `SubscriptionView` parsed by apps/web `billing-api.ts`). Never produced for a rolling row.
+ * Legacy calendar subscription, explicitly historical read evidence of a settled contract (Phase 10).
+ * It carries no unlock fee, renewal deadline or payment window: nothing here can be acted on. Never
+ * produced for a rolling row. `renewalAnchor`, `paidThrough` and `billingState` are the paid-contract record.
  */
 export const legacyHistoricalSubscriptionSchema = z
   .object({
@@ -395,18 +399,11 @@ export const legacyHistoricalSubscriptionSchema = z
     productId: postgresUuidSchema.optional(),
     accountSize: decimalStringSchema,
     weeklyFee: decimalStringSchema,
-    fundedUnlockFee: decimalStringSchema.nullable(),
     billingState: z.string().min(1).max(40),
     paidThrough: isoInstantSchema.nullable(),
     renewalAnchor: isoInstantSchema.nullable(),
     evaluationChallengeId: postgresUuidSchema.nullable(),
     fundedAccountId: postgresUuidSchema.nullable(),
-    nextRenewalDeadline: isoInstantSchema.nullable().optional(),
-    nextPaymentWindow: z
-      .object({ start: isoInstantSchema, end: isoInstantSchema })
-      .strict()
-      .nullable()
-      .optional(),
   })
   .strict();
 export type LegacyHistoricalSubscription = z.infer<typeof legacyHistoricalSubscriptionSchema>;
@@ -573,18 +570,12 @@ export const rollingPayoutEligibilitySchema = z
   });
 export type RollingPayoutEligibility = z.infer<typeof rollingPayoutEligibilitySchema>;
 
-/** Legacy calendar eligibility (no `model` key); historical until Phase 9/10. */
-export const legacyPayoutEligibilitySchema = z.looseObject({
-  fundedAccountId: postgresUuidSchema,
-  paymentWindowOpen: z.boolean(),
-  billingAllowed: z.boolean(),
-});
-export type LegacyPayoutEligibility = z.infer<typeof legacyPayoutEligibilitySchema>;
-
-export const payoutEligibilitySchema = z.union([
-  rollingPayoutEligibilitySchema,
-  legacyPayoutEligibilitySchema,
-]);
+/**
+ * GET /payouts/eligibility. The legacy calendar arm is retired (Phase 10): an account without a
+ * lifecycle mapping is refused (`PAYOUT_LIFECYCLE_UNMAPPED`) instead of answered, so only the
+ * ROLLING branch exists.
+ */
+export const payoutEligibilitySchema = rollingPayoutEligibilitySchema;
 export type PayoutEligibility = z.infer<typeof payoutEligibilitySchema>;
 
 /** POST /payouts (`requestUniversalPayoutSchema`): password re-entry and wallet are never echoed. */

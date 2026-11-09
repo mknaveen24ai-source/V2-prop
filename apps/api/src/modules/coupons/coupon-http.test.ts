@@ -33,11 +33,23 @@ const auth = {
     proof === "valid" ? Promise.resolve() : Promise.reject(new Error("ADMIN_REAUTH_PROOF_INVALID")),
   ),
 };
+const campaign = {
+  discount_type: "PERCENTAGE",
+  discount_value: "100",
+  terms: {
+    productIds: [],
+    accountSizes: [],
+    allActiveProducts: true,
+    purposes: ["SUBSCRIPTION_PURCHASE"],
+    firstPurchaseOnly: false,
+    customerIds: [],
+  },
+};
 const service = {
-  write: vi.fn(() => Promise.resolve({ id })),
+  deactivateCalendarCampaign: vi.fn(() => Promise.resolve({ id })),
   estimate: vi.fn(() => Promise.resolve([{ free: true }])),
   list: vi.fn(() => Promise.resolve({ items: [], total: 0 })),
-  detail: vi.fn(),
+  detail: vi.fn(() => Promise.resolve({ campaign })),
   history: vi.fn(),
 };
 @Module({
@@ -48,29 +60,7 @@ const service = {
   ],
 })
 class Fixture {}
-const input = {
-  code: "FREE100",
-  campaignName: "Synthetic test",
-  description: "",
-  discountType: "PERCENTAGE",
-  discountValue: "100",
-  active: true,
-  draft: false,
-  weeklyPeriodStart: "2026-10-19T00:00:00Z",
-  startsAt: "2026-10-17T00:00:00Z",
-  expiresAt: "2026-10-19T00:00:00Z",
-  globalUsageLimit: 1,
-  budget: null,
-  terms: {
-    productIds: [],
-    accountSizes: [],
-    allActiveProducts: true,
-    purposes: ["SUBSCRIPTION_PURCHASE"],
-    firstPurchaseOnly: false,
-    customerIds: [],
-  },
-  reason: "Synthetic HTTP test",
-};
+const input = { version: "3", reason: "Synthetic HTTP test" };
 const csrf = "a".repeat(32),
   headers = {
     "content-type": "application/json",
@@ -95,50 +85,107 @@ describe("COUPON001 Admin HTTP security", () => {
     vi.clearAllMocks();
     role = "SUPER_ADMIN";
     auth.authorize.mockResolvedValue(undefined);
+    service.detail.mockResolvedValue({ campaign });
     service.estimate.mockResolvedValue([{ free: true }]);
   });
-  const post = (body: unknown = input, h = headers) =>
-    fetch(`${url}/api/v1/admin/coupons`, {
+  const post = (
+    body: unknown = input,
+    h: Record<string, string> = headers,
+    path = `/${id}/deactivate`,
+  ) =>
+    fetch(`${url}/api/v1/admin/coupons${path}`, {
       method: "POST",
       headers: h,
       body: JSON.stringify(body),
     });
-  it("binds free approval to the authenticated Super Admin and consumes the correct proof", async () => {
+  it("deactivates a calendar campaign as the authenticated admin, version-fenced", async () => {
     expect((await post()).status).toBe(201);
+    expect(service.deactivateCalendarCampaign).toHaveBeenCalledWith(id, input, actor);
+    expect(auth.authorize).toHaveBeenCalledWith(expect.anything(), "PRODUCTS_MANAGE");
+  });
+  it("binds a free campaign's deactivation to the Super Admin and consumes the COUPON_FREE_GRANT proof", async () => {
+    expect((await post()).status).toBe(201);
+    expect(auth.authorizeSuperAdmin).toHaveBeenCalledTimes(1);
     expect(auth.consumeReauthProof).toHaveBeenCalledWith(
       "valid",
       expect.objectContaining({ subjectId: actor }),
       "COUPON_FREE_GRANT",
     );
-    expect(service.write).toHaveBeenCalledWith(input, actor, true, undefined);
+    expect(service.deactivateCalendarCampaign).toHaveBeenCalledWith(id, input, actor);
   });
-  it("uses a distinct privileged scope for free funded unlock", async () => {
-    expect(
-      (await post({ ...input, terms: { ...input.terms, purposes: ["FUNDED_UNLOCK"] } })).status,
-    ).toBe(201);
+  it("treats a campaign whose estimate prices a product at zero as free, and a stored FUNDED_UNLOCK one too", async () => {
+    service.detail.mockResolvedValue({
+      campaign: {
+        discount_type: "FIXED",
+        discount_value: "999.00000000",
+        terms: { ...campaign.terms, purposes: ["FUNDED_UNLOCK"] },
+      },
+    });
+    role = "ADMIN";
+    expect((await post()).status).toBe(403);
+    expect(service.estimate).toHaveBeenCalledWith(
+      expect.objectContaining({ terms: expect.objectContaining({ purposes: [] }) as unknown }),
+    );
+    role = "SUPER_ADMIN";
+    expect((await post()).status).toBe(201);
     expect(auth.consumeReauthProof).toHaveBeenCalledWith(
       "valid",
       expect.anything(),
-      "COUPON_FUNDED_UNLOCK",
+      "COUPON_FREE_GRANT",
     );
   });
-  it("rejects role spoofing and performs no write", async () => {
+  it("refuses a free campaign's deactivation for PRODUCTS_MANAGE without Super Admin, with no write and no proof spent", async () => {
     role = "ADMIN";
-    expect((await post({ ...input, role: "SUPER_ADMIN" })).status).toBe(400);
-    expect(service.write).not.toHaveBeenCalled();
     expect((await post()).status).toBe(403);
-    expect(service.write).not.toHaveBeenCalled();
+    expect(auth.consumeReauthProof).not.toHaveBeenCalled();
+    expect(service.deactivateCalendarCampaign).not.toHaveBeenCalled();
   });
-  it("rejects missing/invalid proof", async () => {
+  it("refuses a free campaign's deactivation without or with an invalid proof, with no write", async () => {
+    const noProof: Record<string, string> = { ...headers };
+    delete noProof["x-admin-reauth-proof"];
+    const missing = await post(input, noProof);
+    expect(missing.status).toBeGreaterThanOrEqual(400);
+    expect(((await missing.json()) as { error: { code: string } }).error.code).toBe(
+      "ADMIN_REAUTH_PROOF_REQUIRED",
+    );
     expect((await post(input, { ...headers, "x-admin-reauth-proof": "invalid" })).status).toBe(401);
-    expect(service.write).not.toHaveBeenCalled();
+    expect(service.deactivateCalendarCampaign).not.toHaveBeenCalled();
+  });
+  it("lets PRODUCTS_MANAGE alone deactivate a non-free campaign without a proof", async () => {
+    service.detail.mockResolvedValue({
+      campaign: { ...campaign, discount_value: "10" },
+    });
+    service.estimate.mockResolvedValue([{ free: false }]);
+    role = "ADMIN";
+    const noProof: Record<string, string> = { ...headers };
+    delete noProof["x-admin-reauth-proof"];
+    expect((await post(input, noProof)).status).toBe(201);
+    expect(auth.authorizeSuperAdmin).not.toHaveBeenCalled();
+    expect(auth.consumeReauthProof).not.toHaveBeenCalled();
+    expect(service.deactivateCalendarCampaign).toHaveBeenCalledWith(id, input, actor);
+  });
+  it("registers no create, edit, activate or duplicate route (Phase 10 retirement)", async () => {
+    expect((await post(input, headers, "")).status).toBe(404);
+    expect((await post(input, headers, `/${id}/activate`)).status).toBe(404);
+    expect((await post(input, headers, `/${id}/duplicate`)).status).toBe(404);
+    const patch = await fetch(`${url}/api/v1/admin/coupons/${id}`, {
+      method: "PATCH",
+      headers,
+      body: JSON.stringify(input),
+    });
+    expect(patch.status).toBe(404);
+    expect(service.deactivateCalendarCampaign).not.toHaveBeenCalled();
+  });
+  it("rejects a spoofed body and performs no write", async () => {
+    expect((await post({ ...input, role: "SUPER_ADMIN" })).status).toBe(400);
+    expect(service.deactivateCalendarCampaign).not.toHaveBeenCalled();
   });
   it.each([
     { ...headers, origin: "https://untrusted.test" },
     { ...headers, "x-csrf-token": "wrong" },
   ])("rejects Origin or CSRF violations", async (h) => {
     expect((await post(input, h)).status).toBe(403);
-    expect(service.write).not.toHaveBeenCalled();
+    expect(service.deactivateCalendarCampaign).not.toHaveBeenCalled();
   });
   it("rejects foreign credentials before reading campaign data", async () => {
     const r = await fetch(`${url}/api/v1/admin/coupons`, {
@@ -150,14 +197,6 @@ describe("COUPON001 Admin HTTP security", () => {
   it("enforces permissions before reads or writes", async () => {
     auth.authorize.mockRejectedValue(new AdminAuthorizationError("Denied"));
     expect((await post()).status).toBe(403);
-    expect(service.write).not.toHaveBeenCalled();
-  });
-  it("allows ordinary partial campaigns through existing PRODUCTS_MANAGE permission", async () => {
-    role = "ADMIN";
-    service.estimate.mockResolvedValue([{ free: false }]);
-    const body = { ...input, discountValue: "25" };
-    expect((await post(body)).status).toBe(201);
-    expect(auth.consumeReauthProof).not.toHaveBeenCalled();
-    expect(auth.authorize).toHaveBeenCalledWith(expect.anything(), "PRODUCTS_MANAGE");
+    expect(service.deactivateCalendarCampaign).not.toHaveBeenCalled();
   });
 });

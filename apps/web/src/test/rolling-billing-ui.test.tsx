@@ -236,7 +236,6 @@ describe("rolling billing view", () => {
             subscriptionId: ID(8),
             accountSize: "10000.00000000",
             weeklyFee: "9.00000000",
-            fundedUnlockFee: "27.00000000",
             billingState: "ACTIVE",
             paidThrough: "2026-10-12T00:00:00.000Z",
             renewalAnchor: "2026-10-05T00:00:00.000Z",
@@ -418,15 +417,18 @@ describe("rolling checkout panel", () => {
         offeredWeeks={[1, 2]}
       />,
     );
+    expect(screen.getByRole("button", { name: "Create payment invoice" })).toBeDisabled();
+    await user.click(screen.getByRole("checkbox"));
     await user.click(screen.getByRole("button", { name: "Create payment invoice" }));
     expect(await screen.findByText("Invoice status route")).toBeVisible();
     expect(bodies(spy, "/billing/funded-activations")[0]?.body).toEqual({
       fundedAccountId: ID(5),
       weeks: 1,
+      acceptCheckoutPolicies: true,
     });
   });
 
-  it("shows the unavailable state for Funded activation when the route is not registered", async () => {
+  it("shows the unavailable state for Funded activation when the server does not offer it", async () => {
     const user = userEvent.setup();
     stubFetch(() => failure(404));
     mountPanel(
@@ -435,6 +437,7 @@ describe("rolling checkout panel", () => {
         offeredWeeks={[1]}
       />,
     );
+    await user.click(screen.getByRole("checkbox"));
     await user.click(screen.getByRole("button", { name: "Create payment invoice" }));
     expect(await screen.findByText(/not available yet. No payment can be created/)).toBeVisible();
   });

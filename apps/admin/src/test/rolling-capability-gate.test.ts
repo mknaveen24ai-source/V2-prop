@@ -3,7 +3,13 @@ import {
   adminRollingActionLive,
   readAdminBillingCapabilities,
 } from "../lib/billing-capabilities-api";
-import { ROLLING_COUPONS_NOT_LIVE, saveCoupon, type CouponDraft } from "../lib/coupon-api";
+import {
+  ROLLING_COUPONS_NOT_LIVE,
+  couponAction,
+  saveCoupon,
+  type Coupon,
+  type CouponDraft,
+} from "../lib/coupon-api";
 import { PROCEED_NOT_LIVE_TEXT, proceedPayout } from "../lib/payout-proceed-api";
 import { fail, installFetch, ok } from "./fixtures";
 import {
@@ -22,7 +28,6 @@ const draft: CouponDraft = {
   discountValue: "10.00000000",
   active: true,
   draft: false,
-  weeklyPeriodStart: null,
   startsAt: "2026-11-09T00:00:00Z",
   expiresAt: "2026-12-09T00:00:00Z",
   globalUsageLimit: null,
@@ -110,14 +115,21 @@ describe("Admin rolling coupon write gate", () => {
     expect(sent(calls, "/coupons/rolling")).toHaveLength(1);
   });
 
-  it("leaves the legacy weekly coupon route ungated", async () => {
+  it("leaves the history-only calendar deactivation ungated and refuses every other calendar write", async () => {
+    const calendar = {
+      id: "10000000-0000-4000-8000-000000000001",
+      version: "3",
+      weekly_period_start: "2026-10-19T00:00:00Z",
+    } as Coupon;
     const { calls } = serve(
       () => fail(503, "UNAVAILABLE", "down"),
-      (url) => (url.pathname.endsWith("/admin/coupons") ? ok({ id: "legacy" }) : ok({})),
+      (url) => (url.pathname.endsWith("/deactivate") ? ok({ id: "legacy" }) : ok({})),
     );
-    await expect(
-      saveCoupon({ ...draft, weeklyPeriodStart: "2026-11-09T00:00:00Z" }),
-    ).resolves.toMatchObject({ id: "legacy" });
+    await expect(couponAction(calendar, "deactivate", "Pausing")).resolves.toMatchObject({
+      id: "legacy",
+    });
+    await expect(couponAction(calendar, "activate", "Resume")).rejects.toThrow(/history/);
+    await expect(couponAction(calendar, "duplicate", "Copy")).rejects.toThrow(/history/);
     expect(calls.some((call) => isCapabilitiesUrl(call.url))).toBe(false);
   });
 });

@@ -16,23 +16,6 @@ export const PROP_VENTURAS_PRICES = {
   "100000.00000000": "49.00000000",
   "200000.00000000": "99.00000000",
 } as const;
-export function weeklyProduct(accountSize: string, modelId = "PROP_VENTURAS_ONE_STEP") {
-  const parsed = decimalFromString(accountSize);
-  const size = parsed.toFixed(8);
-  if (!parsed.equals(size)) throw new Error("WEEKLY_PRODUCT_NOT_SALEABLE");
-  if (
-    modelId !== "PROP_VENTURAS_ONE_STEP" ||
-    !PROP_VENTURAS_ACCOUNT_SIZES.includes(size as PropVenturasAccountSize)
-  ) {
-    throw new Error("WEEKLY_PRODUCT_NOT_SALEABLE");
-  }
-  const weeklyFee = PROP_VENTURAS_PRICES[size as PropVenturasAccountSize];
-  return Object.freeze({
-    accountSize: size,
-    weeklyFee,
-    unlockFee: decimalFromString(weeklyFee).times(3).toFixed(8),
-  });
-}
 /**
  * How an evaluation account's daily reference is captured at 00:00 UTC. The mode is stored in the
  * account's rule snapshot (`dailyReferenceMode`) and read by the Engine boundary and the database

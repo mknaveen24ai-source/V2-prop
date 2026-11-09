@@ -74,21 +74,6 @@ export async function lockBillingSubscription(
   return current;
 }
 
-/** Called only after the existing funded financial authority has been acquired. */
-export async function assertFundedBillingAllowsPayout(
-  tx: Pick<DatabaseTransaction, "query">,
-  fundedId: string,
-  at: Date,
-): Promise<void> {
-  const result = await tx.query<{ allowed: boolean } & QueryResultRow>(
-    `SELECT s.billing_state='PAID' AND EXISTS(SELECT 1 FROM billing_periods p WHERE p.subscription_id=s.id AND p.period_start <= $2 AND p.period_end > $2) AS allowed
-     FROM weekly_subscriptions s WHERE s.funded_account_id=$1`,
-    [fundedId, at],
-  );
-  // Preserved historical accounts have no invented subscription or paid entitlement.
-  if (result.rows[0]?.allowed === false) throw new Error("PAYOUT_BILLING_LOCKED");
-}
-
 // ---------------------------------------------------------------------------------------------
 // PV-ROLLING-MODEL-002 Phase 5: lock chain and the single paid_through grant writer
 // ---------------------------------------------------------------------------------------------

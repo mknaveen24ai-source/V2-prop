@@ -91,7 +91,7 @@ export function FundedRoute() {
                     <th scope="col">Size</th>
                     <th scope="col">Balance / equity</th>
                     <th scope="col">Static floor</th>
-                    <th scope="col">Inactivity deadline</th>
+                    <th scope="col">Legacy inactivity deadline (history)</th>
                     <th scope="col">Action</th>
                   </tr>
                 </thead>

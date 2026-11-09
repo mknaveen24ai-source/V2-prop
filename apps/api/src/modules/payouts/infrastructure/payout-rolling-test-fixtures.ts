@@ -14,13 +14,28 @@ import {
   type IsolatedTestDatabase,
 } from "@propfirm/database/test-utils";
 import { DrizzleUniversalFundedService } from "../../funded/infrastructure/index.js";
+import { activateFundedShellForTest } from "../../funded/infrastructure/funded-activation-fixture.js";
 import { seedKycEvidence } from "../../compliance/infrastructure/kyc-evidence-fixture.js";
 export const USER_ID = "55000000-0000-4000-8000-000000000001";
 export const ADMIN_ID = "55000000-0000-4000-8000-000000000002";
 export const APPROVER_ID = "55000000-0000-4000-8000-000000000003";
 export const PAYER_ID = "55000000-0000-4000-8000-000000000004";
 const ACTIVATED_AT = new Date();
+/** A lifecycle-mapped, paid, flat funded account with a 300 balance profit (the rolling shape). */
 export async function seedRollingPayoutFixture(database: IsolatedTestDatabase, size = "10000") {
+  const seeded = await seedPayoutFixture(database, size, true);
+  return { ...seeded, lifecycleId: seeded.lifecycleId as string };
+}
+
+/**
+ * A funded account that never joined a lifecycle (a pre-cutover shape): activated, flat, with the
+ * same balance, but no `account_lifecycle_accounts` row. Phase 10 payout authority refuses it.
+ */
+export async function seedUnmappedPayoutFixture(database: IsolatedTestDatabase, size = "10000") {
+  return seedPayoutFixture(database, size, false);
+}
+
+async function seedPayoutFixture(database: IsolatedTestDatabase, size: string, mapped: boolean) {
   // Each policy scenario has a fresh authority; capital containment from a
   // previous paid test cannot authorize synthetic trading profit in this one.
   await database.client.query(
@@ -98,14 +113,66 @@ export async function seedRollingPayoutFixture(database: IsolatedTestDatabase, s
   );
   // F-03: an approved case carries the identity evidence (allowed country, adult DOB) the gates read.
   await seedKycEvidence(database.client, { kycCaseId, submittedAt: ACTIVATED_AT });
-  const funded = await new DrizzleUniversalFundedService(
+  const shell = await new DrizzleUniversalFundedService(database.client).ensureForApprovedChallenge(
+    challengeId,
+    ACTIVATED_AT,
+  );
+  const fundedAccountId = shell.fundedAccountId;
+  const { tradingAccountId } = await activateFundedShellForTest(
     database.client,
-  ).ensureForApprovedChallenge(challengeId, ACTIVATED_AT);
-  const fundedAccountId = funded.fundedAccountId;
-  const tradingAccountId = funded.tradingAccountId;
-  if (!tradingAccountId) throw new Error("ROLLING_FIXTURE_ACCOUNT_MISSING");
+    fundedAccountId,
+    ACTIVATED_AT,
+  );
   await seedVerifiedCalendarFixture(database);
-  const lifecycleId = await withTransaction(database.client.pool, async (tx) => {
+  const lifecycleId = mapped
+    ? await mapFundedAccountToLifecycle(database, {
+        userId: USER_ID,
+        adminId: ADMIN_ID,
+        checkoutId,
+        fundedAccountId,
+        tradingAccountId,
+        size,
+      })
+    : null;
+  await queryBalanceFixture(
+    database,
+    tradingAccountId,
+    `UPDATE trading_accounts SET balance='10300.00000000',equity_snapshot='10300.00000000',
+              realized_pnl_snapshot='300.00000000' WHERE id=$1`,
+    [tradingAccountId],
+  );
+  return {
+    fundedAccountId,
+    tradingAccountId,
+    lifecycleId,
+    kycCaseId,
+    userId: USER_ID,
+    reviewerId: ADMIN_ID,
+    approverId: APPROVER_ID,
+    payerId: PAYER_ID,
+  };
+}
+
+/**
+ * Joins an activated funded account to an OPEN FUNDED lifecycle with one paid week of rolling
+ * coverage (price version, subscription, obligation, payment, receipt journal and the grant itself).
+ * Used by every payout suite that needs the mapped shape. Runs under the real database clock
+ * (the billing period guard requires it); a suite that pins the risk clock does so afterwards.
+ * Returns the lifecycle id.
+ */
+export async function mapFundedAccountToLifecycle(
+  database: IsolatedTestDatabase,
+  input: {
+    readonly userId: string;
+    readonly adminId: string;
+    readonly checkoutId: string;
+    readonly fundedAccountId: string;
+    readonly tradingAccountId: string;
+    readonly size: string;
+  },
+): Promise<string> {
+  const { userId, adminId, checkoutId, fundedAccountId, tradingAccountId, size } = input;
+  return withTransaction(database.client.pool, async (tx) => {
     const lifecycle = await createFundedLifecycleForActivation(tx, {
       scope: "FUNDED",
       fundedAccountId,
@@ -116,16 +183,24 @@ export async function seedRollingPayoutFixture(database: IsolatedTestDatabase, s
       obligationId = randomUUID(),
       paymentId = randomUUID(),
       ledgerId = randomUUID();
-    const priceVersionId = randomUUID();
+    // A suite that maps several accounts without resetting tables reuses the published version.
     await tx.query(
       `INSERT INTO subscription_price_versions (id,plan,account_size,version,unit_price,currency,status,effective_from,reason,created_by_admin_id,created_at)
-        VALUES ($1,'ONE_STEP',$2,1,9,'USD','PUBLISHED',clock_timestamp(),'Rolling payout fixture',$3,clock_timestamp())`,
-      [priceVersionId, size, ADMIN_ID],
+        VALUES ($1,'ONE_STEP',$2,1,9,'USD','PUBLISHED',clock_timestamp(),'Rolling payout fixture',$3,clock_timestamp())
+        ON CONFLICT (plan,account_size,version) DO NOTHING`,
+      [randomUUID(), size, adminId],
     );
+    const priceVersionId = (
+      await tx.query<{ id: string }>(
+        "SELECT id FROM subscription_price_versions WHERE plan='ONE_STEP' AND account_size=$1 AND version=1",
+        [size],
+      )
+    ).rows[0]?.id;
+    if (priceVersionId === undefined) throw new Error("ROLLING_FIXTURE_PRICE_VERSION_MISSING");
     await tx.query(
       `INSERT INTO weekly_subscriptions (id,user_id,initial_checkout_id,funded_account_id,account_size,weekly_fee,scope,plan,price_version_id,billing_state,created_at,updated_at,version)
         VALUES ($1,$2,$3,$4,$5,9,'FUNDED','ONE_STEP',$6,'PENDING',clock_timestamp(),clock_timestamp(),0)`,
-      [subscriptionId, USER_ID, checkoutId, fundedAccountId, size, priceVersionId],
+      [subscriptionId, userId, checkoutId, fundedAccountId, size, priceVersionId],
     );
     await tx.query(
       `INSERT INTO billing_obligations (id,subscription_id,purpose,amount,commission_basis,discount_amount,state,idempotency_key,created_at,updated_at,version,purchased_weeks,duration_seconds,unit_price,price_version_id,discount_source,commission_category,override_state,request_fingerprint)
@@ -135,7 +210,7 @@ export async function seedRollingPayoutFixture(database: IsolatedTestDatabase, s
     await tx.query(
       `INSERT INTO payments (id,public_payment_id,idempotency_key,user_id,purpose,billing_obligation_id,asset,status,provider,created_at,updated_at)
         VALUES ($1::uuid,$1::text,$1::text,$2,'FUNDED_ACTIVATION',$3,'USDT','CONFIRMED','plisio',clock_timestamp(),clock_timestamp())`,
-      [paymentId, USER_ID, obligationId],
+      [paymentId, userId, obligationId],
     );
     await tx.query(
       `INSERT INTO ledger_transactions (id,transaction_type,source_type,source_id,idempotency_key,status,occurred_at,posted_at,created_at)
@@ -155,21 +230,4 @@ export async function seedRollingPayoutFixture(database: IsolatedTestDatabase, s
     });
     return lifecycle.id;
   });
-  await queryBalanceFixture(
-    database,
-    tradingAccountId,
-    `UPDATE trading_accounts SET balance='10300.00000000',equity_snapshot='10300.00000000',
-              realized_pnl_snapshot='300.00000000' WHERE id=$1`,
-    [tradingAccountId],
-  );
-  return {
-    fundedAccountId,
-    tradingAccountId,
-    lifecycleId,
-    kycCaseId,
-    userId: USER_ID,
-    reviewerId: ADMIN_ID,
-    approverId: APPROVER_ID,
-    payerId: PAYER_ID,
-  };
 }

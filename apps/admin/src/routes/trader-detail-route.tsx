@@ -320,7 +320,8 @@ export function TraderDetailRoute() {
                       </span>
                       {item.inactivityDeadlineAt && (
                         <span className="mt-1 block text-xs text-muted-foreground">
-                          Inactivity deadline <DateValue value={item.inactivityDeadlineAt} />
+                          Legacy inactivity deadline (history){" "}
+                          <DateValue value={item.inactivityDeadlineAt} />
                         </span>
                       )}
                     </span>

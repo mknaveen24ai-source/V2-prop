@@ -1,4 +1,3 @@
-import { weeklyProduct } from "@propfirm/shared/challenge-products";
 import type { ChallengeRuleSnapshotProvider, CommerceReadPort } from "./ports.js";
 import type { CreateChallengeOrderUseCase } from "./create-challenge-order.js";
 
@@ -44,7 +43,6 @@ export class CommerceApiUseCases {
       accountSize: product.accountSize,
       basePrice: product.basePrice,
       billingFrequency: "WEEKLY",
-      fundedUnlockFee: weeklyProduct(product.accountSize).unlockFee,
       currency: product.currency,
       inventory: product.inventory,
       dailyLossPercent: rules["dailyLossPercent"],

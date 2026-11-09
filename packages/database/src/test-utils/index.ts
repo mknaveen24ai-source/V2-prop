@@ -10,6 +10,7 @@ export {
   promoteWeeklyTradingFixtureToFunded,
   UnsafeTestDatabaseError,
   verifyCurrentDatabase,
+  withLegacyHistoryFixture,
 } from "./isolated-test-database.js";
 export type {
   DestructiveTestDatabaseAuthorization,

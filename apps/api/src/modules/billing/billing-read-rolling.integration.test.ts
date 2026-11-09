@@ -19,7 +19,7 @@ import {
 } from "../affiliates/affiliate-test-fixtures.js";
 import { seedRollingPayoutFixture } from "../payouts/infrastructure/payout-rolling-test-fixtures.js";
 import { BillingReadService } from "./billing-read-service.js";
-import type { WeeklyBillingService } from "./weekly-billing-service.js";
+import type { LegacyBillingReadPort } from "./legacy-billing-reads.js";
 
 const CALENDAR_KEYS = [
   "renewalAnchor",
@@ -48,16 +48,12 @@ describe("rolling billing and affiliate own reads (PostgreSQL)", () => {
 
   beforeAll(async () => {
     db = await openFactoryDatabase();
-    // Rolling rows never touch the legacy calendar service: a throwing double proves it.
-    const legacyOnly = {
-      calendar: {
-        now: () => new Date(),
-        weekStart: (at: Date) => at,
-      },
+    // Rolling rows never touch the legacy history reader: a throwing double proves it.
+    const legacyOnly: LegacyBillingReadPort = {
       eligibility: () => {
-        throw new Error("legacy calendar service must not be used for a rolling row");
+        throw new Error("legacy history reader must not be used for a rolling row");
       },
-    } as unknown as WeeklyBillingService;
+    };
     reads = new BillingReadService(db.client, legacyOnly);
   }, 60_000);
   beforeEach(async () => {
@@ -84,6 +80,32 @@ describe("rolling billing and affiliate own reads (PostgreSQL)", () => {
       )
     ).rows[0];
   }
+
+  it("NP-FIX M2 exposes a stored checkout link only when https on the provider's own host", async () => {
+    const linkOf = async (provider: string, link: string | null) => {
+      await db.client.query(
+        `UPDATE payments SET provider=$2, provider_metadata=COALESCE(provider_metadata,'{}'::jsonb) || $3::jsonb
+          WHERE billing_obligation_id IN (
+            SELECT o.id FROM billing_obligations o JOIN weekly_subscriptions s ON s.id=o.subscription_id WHERE s.user_id=$1)`,
+        [fixture.userId, provider, JSON.stringify(link === null ? {} : { checkoutLink: link })],
+      );
+      const dashboard = await reads.dashboard(fixture.userId);
+      return dashboard.rolling.obligations[0]!.payment!.checkoutLink;
+    };
+    const good = "https://nowpayments.io/payment/?iid=1";
+    expect(await linkOf("NOWPAYMENTS", good)).toBe(good);
+    expect(await linkOf("NOWPAYMENTS", "https://sandbox.nowpayments.io/payment/?iid=1")).toBe(
+      "https://sandbox.nowpayments.io/payment/?iid=1",
+    );
+    for (const bad of [
+      "https://evil.example/payment/?iid=1",
+      "https://nowpayments.io.evil.example/x",
+      "http://nowpayments.io/payment/?iid=1",
+      "javascript:alert(1)",
+    ]) {
+      expect(await linkOf("NOWPAYMENTS", bad)).toBeNull();
+    }
+  });
 
   it("serves the rolling subscription, invoice, payment and committed grant with no calendar key and no write", async () => {
     const before = await writes();

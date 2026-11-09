@@ -125,7 +125,7 @@ export async function seedPurchases(db: Db, config: SeedConfig): Promise<number>
       const purchase = await session.send(
         "POST",
         "/api/v1/billing/subscriptions",
-        { productId: product.id, acceptCheckoutPolicies: true },
+        { productId: product.id, weeks: 1, acceptCheckoutPolicies: true },
         { "idempotency-key": randomUUID() },
       );
       if (purchase.status !== 201)
@@ -433,7 +433,7 @@ export async function seedPayouts(db: Db, config: SeedConfig): Promise<number> {
             `seed-${id}`,
             account.user_id,
             account.id,
-            JSON.stringify({ version: 1, policy: "UNIVERSAL_ROLLING_7_DAY", seeded: true }),
+            JSON.stringify({ version: 2, policy: "UNIVERSAL_ROLLING_DAILY", seeded: true }),
             ["REJECTED", "CANCELLED", "PAID"].includes(status) ? 0 : 250,
             approved ? 250 : null,
             encryptWallet(config.payoutKeyBase64, wallet),

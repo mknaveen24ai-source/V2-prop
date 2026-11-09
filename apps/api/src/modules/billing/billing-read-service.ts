@@ -19,6 +19,7 @@ import {
 } from "@propfirm/database";
 import { PROTECTED, TIERS, defaultRate } from "../affiliates/affiliate-policy.js";
 import type { LegacyBillingReadPort } from "./legacy-billing-reads.js";
+import { safeCheckoutLink } from "../commerce/application/safe-checkout-link.js";
 
 /**
  * Billing and affiliate read model (PV-ROLLING-MODEL-002 Phase 8, design 4.1).
@@ -84,6 +85,7 @@ interface ObligationRow extends QueryResultRow {
   public_payment_id: string | null;
   payment_status: string | null;
   checkout_link: string | null;
+  payment_provider: string | null;
   payment_expires_at: string | null;
   grant_id: string | null;
   grant_kind: string | null;
@@ -133,7 +135,7 @@ SELECT o.id, o.subscription_id, o.purpose, o.state, o.purchased_weeks,
             THEN ${iso("GREATEST(COALESCE(s.paid_through, $1::timestamptz), $1::timestamptz) + o.duration_seconds * interval '1 second'")}
        END AS estimated_end_at,
        o.review_reason, o.affiliate_code_id,
-       p.public_payment_id, p.status AS payment_status, p.provider_metadata->>'checkoutLink' AS checkout_link,
+       p.public_payment_id, p.status AS payment_status, p.provider_metadata->>'checkoutLink' AS checkout_link, p.provider AS payment_provider,
        ${iso("p.expires_at")} AS payment_expires_at,
        g.id AS grant_id, g.kind AS grant_kind, g.purchased_weeks AS grant_weeks,
        g.duration_seconds::text AS grant_duration_seconds,
@@ -173,7 +175,11 @@ function obligationRecord(row: ObligationRow): RollingObligationRecord {
         : {
             paymentId: row.public_payment_id,
             status: row.payment_status,
-            checkoutLink: row.checkout_link,
+            // NP-FIX M2: a stored link is exposed only when https on the provider's own host.
+            checkoutLink:
+              row.payment_provider === null
+                ? null
+                : safeCheckoutLink(row.payment_provider, row.checkout_link),
             expiresAt: row.payment_expires_at,
           },
     coverageGrant:
@@ -348,7 +354,7 @@ export class BillingReadService {
                 ${iso("o.invoice_issued_at")} AS invoice_issued_at,
                 ${iso("o.invoice_valid_until")} AS invoice_valid_until, ${iso("o.settled_at")} AS settled_at,
                 p.public_payment_id AS payment_id, p.status AS payment_status,
-                p.provider_metadata->>'checkoutLink' AS checkout_link
+                p.provider_metadata->>'checkoutLink' AS checkout_link, p.provider AS payment_provider
            FROM billing_obligations o JOIN weekly_subscriptions s ON s.id = o.subscription_id
            LEFT JOIN LATERAL (SELECT p.* FROM payments p WHERE p.billing_obligation_id = o.id
                                ORDER BY p.created_at DESC, p.id DESC LIMIT 1) p ON true
@@ -379,7 +385,14 @@ export class BillingReadService {
         legacySubscriptions,
         legacyPayments: snapshot.legacyPayments
           .slice(0, 200)
-          .map((row) => ({ historical: true, ...row })),
+          .map(({ payment_provider: provider, ...row }) => ({
+            historical: true,
+            ...row,
+            checkout_link:
+              typeof provider === "string" && typeof row["checkout_link"] === "string"
+                ? safeCheckoutLink(provider, row["checkout_link"])
+                : null,
+          })),
       },
       page,
       nextPage:
@@ -392,7 +405,10 @@ export class BillingReadService {
     });
   }
 
-  /** Legacy calendar subscriptions keep their historical shape (Phase 9/10 retire them). */
+  /**
+   * Legacy calendar subscriptions are read-only history (Phase 10): the stored paid-contract facts,
+   * flagged `historical`, with no unlock fee, renewal deadline or payment window to act on.
+   */
   private async legacySubscriptions(
     ids: readonly {
       id: string;
@@ -401,37 +417,20 @@ export class BillingReadService {
       product_id: string | null;
     }[],
   ) {
-    const at = this.billing.calendar.now();
-    const week = this.billing.calendar.weekStart(at);
-    const windowEnd = new Date(week.getTime() + 7 * 86400000);
     return Promise.all(
       ids.map(async (s) => {
         const eligibility = await this.billing.eligibility(s.user_id, s.id);
-        const deadline =
-          eligibility.paidThrough && new Date(eligibility.paidThrough) > at
-            ? eligibility.paidThrough
-            : eligibility.fundedAccountId
-              ? windowEnd.toISOString()
-              : null;
         return {
           historical: true as const,
           subscriptionId: s.id,
           ...(s.product_id === null ? {} : { productId: s.product_id }),
           accountSize: s.account_size,
           weeklyFee: eligibility.weeklyFee,
-          fundedUnlockFee: eligibility.fundedUnlockFee,
           billingState: eligibility.billingState,
           paidThrough: eligibility.paidThrough,
           renewalAnchor: eligibility.renewalAnchor,
           evaluationChallengeId: eligibility.evaluationChallengeId,
           fundedAccountId: eligibility.fundedAccountId,
-          nextRenewalDeadline: deadline,
-          nextPaymentWindow: deadline
-            ? {
-                start: new Date(new Date(deadline).getTime() - 2 * 86400000).toISOString(),
-                end: deadline,
-              }
-            : null,
         };
       }),
     );

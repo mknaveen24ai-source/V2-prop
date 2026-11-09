@@ -11,9 +11,13 @@ import {
   readDatabaseRiskNow,
   terminateAccountLifecycle,
 } from "@propfirm/database";
-import { seedRollingPayoutFixture } from "./payout-rolling-test-fixtures.js";
+import {
+  seedRollingPayoutFixture,
+  seedUnmappedPayoutFixture,
+} from "./payout-rolling-test-fixtures.js";
 import { queryBalanceFixture } from "@propfirm/database/test-utils";
 import { createHash, randomUUID } from "node:crypto";
+import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { loadDatabaseToolingConfig } from "@propfirm/config/database-tooling";
 import {
@@ -598,5 +602,197 @@ describe("Rolling mapped Funded payout persistence", () => {
     );
     expect((await state())?.balance).toBe("10300.00000000");
     expect((await payouts.adminQueue()).find((row) => row.id === p.id)?.status).toBe("PROCESSING");
+  });
+
+  // Phase 10 (PAY-LEG): payout authority exists only for a lifecycle-mapped funded account. The
+  // calendar branch, the seven day cycle and the automatic unlock are gone.
+  describe("PAY-LEG unmapped funded accounts fail closed", () => {
+    type PlantedStatus = "REQUESTED" | "UNDER_REVIEW" | "APPROVED" | "PROCESSING";
+
+    /** An in-flight payout of the pre-cutover shape (no lifecycle, no Proceed hold). */
+    async function plantLegacyPayout(status: PlantedStatus) {
+      const id = randomUUID();
+      const reviewed = status !== "REQUESTED";
+      const approved = status === "APPROVED" || status === "PROCESSING";
+      // The duty-evidence triggers cannot be satisfied by a row that predates them, so the plant
+      // skips user triggers for this one insert in a disposable database.
+      await withTransaction(database.client.pool, async (transaction) => {
+        await transaction.query("SET LOCAL session_replication_role = replica", []);
+        await transaction.query(
+          `INSERT INTO payout_requests
+           (id,public_payout_id,idempotency_key,user_id,payout_type,funded_account_id,
+            scaling_cycle_id,requested_gross_amount,eligible_gross_amount_snapshot,
+            eligibility_snapshot,reserved_gross_amount,approved_gross_amount,trader_net_amount,
+            firm_share,forfeited_amount,amount_currency,split_trader_pct,split_firm_pct,asset,
+            network,wallet_address_encrypted,wallet_normalized_hash,status,requested_at,
+            review_started_at,approved_at,processing_at,version)
+         VALUES ($1,$2,$3,$4,'FUNDED_UNIVERSAL',$5,NULL,300,300,
+                 '{"version":1,"policy":"PLANTED_PRE_CUTOVER","paidPayoutCountBefore":0}'::jsonb,
+                 300,$6,180,120,0,'USD',60,40,'USDT','TRON_TRC20','enc','hash',$7,now(),
+                 $8,$9,$10,0)`,
+          [
+            id,
+            `PAYOUT-${Math.floor(Math.random() * 90000000 + 10000000)}`,
+            randomUUID(),
+            USER_ID,
+            fundedAccountId,
+            approved ? 300 : null,
+            status,
+            reviewed ? new Date() : null,
+            approved ? new Date() : null,
+            status === "PROCESSING" ? new Date() : null,
+          ],
+        );
+      });
+      await database.client.query(
+        "UPDATE trading_accounts SET status='LOCKED',lock_reason='PAYOUT_ACTIVE' WHERE id=$1",
+        [tradingAccountId],
+      );
+      await database.client.query("UPDATE funded_accounts SET status='PAYOUT_LOCKED' WHERE id=$1", [
+        fundedAccountId,
+      ]);
+      return id;
+    }
+    const unmappedState = async () =>
+      (
+        await database.client.query<{
+          trading: string;
+          lock_reason: string | null;
+          funded: string;
+          balance: string;
+          payouts: number;
+          ledger: number;
+          transfers: number;
+        }>(
+          `SELECT t.status AS trading,t.lock_reason,f.status AS funded,t.balance::text,
+                  (SELECT count(*)::int FROM payout_requests) AS payouts,
+                  (SELECT count(*)::int FROM ledger_transactions WHERE transaction_type='PAYOUT_DEBIT') AS ledger,
+                  (SELECT count(*)::int FROM payout_provider_transfers) AS transfers
+             FROM trading_accounts t JOIN funded_accounts f ON f.id=$2 WHERE t.id=$1`,
+          [tradingAccountId, fundedAccountId],
+        )
+      ).rows[0]!;
+    async function seedUnmapped() {
+      const fixture = await seedUnmappedPayoutFixture(database);
+      fundedAccountId = fixture.fundedAccountId;
+      tradingAccountId = fixture.tradingAccountId;
+    }
+    const payoutRow = async (id: string) =>
+      (
+        await database.client.query<{ status: string; version: string }>(
+          "SELECT status,version::text FROM payout_requests WHERE id=$1",
+          [id],
+        )
+      ).rows[0]!;
+    const act = (
+      id: string,
+      version: string,
+      action: "START_REVIEW" | "APPROVE" | "MARK_PROCESSING" | "REJECT" | "CANCEL",
+    ) =>
+      payouts.transition({
+        payoutId: id,
+        expectedVersion: BigInt(version),
+        adminId: dutyAdmin(action),
+        action,
+        reason: "Pre-cutover payout handling",
+        at: new Date(),
+      });
+
+    it("PAY-LEG-1 a request on an unmapped account fails closed and writes nothing", async () => {
+      await seedUnmapped();
+      const before = await unmappedState();
+      await expect(request()).rejects.toThrow("PAYOUT_LIFECYCLE_UNMAPPED");
+      expect(await unmappedState()).toEqual(before);
+      expect(before).toMatchObject({ trading: "ACTIVE", funded: "ACTIVE", payouts: 0 });
+      expect(
+        (
+          await database.client.query(
+            "SELECT 1 FROM outbox_messages WHERE event_type LIKE 'UniversalPayout%'",
+            [],
+          )
+        ).rowCount,
+      ).toBe(0);
+    });
+
+    it("PAY-LEG-2 approval and processing of an unmapped in-flight payout fail closed; no path reaches ACTIVE", async () => {
+      await seedUnmapped();
+      const reviewing = await plantLegacyPayout("UNDER_REVIEW");
+      const before = await unmappedState();
+      const row = await payoutRow(reviewing);
+      await expect(act(reviewing, row.version, "APPROVE")).rejects.toThrow(
+        "PAYOUT_LIFECYCLE_UNMAPPED",
+      );
+      expect(await payoutRow(reviewing)).toEqual(row);
+      expect(await unmappedState()).toEqual(before);
+      // Rejecting needs no authority and never revives the account.
+      await act(reviewing, row.version, "REJECT");
+      expect((await payoutRow(reviewing)).status).toBe("REJECTED");
+      expect(await unmappedState()).toMatchObject({
+        trading: "LOCKED",
+        lock_reason: "PAYOUT_ACTIVE",
+        funded: "PAYOUT_LOCKED",
+      });
+      const approved = await plantLegacyPayout("APPROVED");
+      const approvedRow = await payoutRow(approved);
+      await expect(act(approved, approvedRow.version, "MARK_PROCESSING")).rejects.toThrow(
+        "PAYOUT_LIFECYCLE_UNMAPPED",
+      );
+      await act(approved, approvedRow.version, "CANCEL");
+      expect((await payoutRow(approved)).status).toBe("CANCELLED");
+      expect(await unmappedState()).toMatchObject({ trading: "LOCKED", funded: "PAYOUT_LOCKED" });
+    });
+
+    it("PAY-LEG-3 payment of an unmapped PROCESSING payout fails closed with no debit, ledger or transfer", async () => {
+      await seedUnmapped();
+      const id = await plantLegacyPayout("PROCESSING");
+      const before = await unmappedState();
+      const row = await payoutRow(id);
+      await expect(
+        payouts.markPaid({
+          payoutId: id,
+          expectedVersion: BigInt(row.version),
+          adminId: PAYER_ID,
+          provider: "MANUAL_FIRM_WALLET",
+          providerReference: txRef(id),
+          providerIdempotencyKey: `paid:${id}`,
+          assetQuantity: "180.00000000",
+          at: new Date(),
+        }),
+      ).rejects.toThrow("PAYOUT_LIFECYCLE_UNMAPPED");
+      expect(await payoutRow(id)).toEqual(row);
+      expect(await unmappedState()).toEqual(before);
+      expect(before).toMatchObject({ balance: "10300.00000000", ledger: 0, transfers: 0 });
+    });
+
+    it("PAY-LEG-4 eligibility of an unmapped account is refused, mapped paths are unchanged and no retired policy is reachable", async () => {
+      await seedUnmapped();
+      await expect(payouts.eligibility(USER_ID, fundedAccountId)).rejects.toThrow(
+        "PAYOUT_LIFECYCLE_UNMAPPED",
+      );
+      await seed();
+      const view = rollingPayoutEligibilitySchema.parse(
+        await payouts.eligibility(USER_ID, fundedAccountId),
+      );
+      expect(view).toMatchObject({ model: "ROLLING", entitled: true, balanceEligible: true });
+      const paid = await payouts.markPaid(payment(await processing(await request())));
+      expect(paid.status).toBe("PAID");
+      expect((await state())?.holds).toBe(1);
+      expect(await state()).toMatchObject({
+        funded_status: "PAYOUT_LOCKED",
+        trading_status: "LOCKED",
+      });
+      const service = readFileSync(
+        fileURLToPath(new URL("./drizzle-universal-payout-service.ts", import.meta.url)),
+        "utf8",
+      );
+      for (const retired of [
+        "WeeklyBillingCalendar",
+        "UNIVERSAL_ROLLING_7_DAY",
+        "unlockAccount",
+        "assertFundedBillingAllowsPayout",
+        "assertUniversalPayoutEligible",
+      ])
+        expect(service).not.toContain(retired);
+    });
   });
 });

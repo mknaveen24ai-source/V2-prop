@@ -7,8 +7,7 @@ import {
   ROLLING_APPROVAL_POLICY_VERSION,
   UNIVERSAL_TRADER_SPLITS,
 } from "../domain/payout-policy.js";
-import { assertAccountRiskSettled, assertFundedBillingAllowsPayout } from "@propfirm/database";
-import { SystemClock, WeeklyBillingCalendar } from "@propfirm/shared/time";
+import { assertAccountRiskSettled } from "@propfirm/database";
 import { createHash, randomUUID } from "node:crypto";
 import {
   allocateDisplayNumber,
@@ -41,14 +40,19 @@ import { loadApiConfig, type ApiConfig } from "@propfirm/config/server";
 import { FieldCipher } from "../../../platform/security/field-encryption.js";
 import { decimalFromString } from "@propfirm/shared/decimal";
 import {
-  assertUniversalPayoutEligible,
   confirmPayoutDestination,
-  universalPayoutAvailability,
   universalTraderSplit,
   type PayoutDestinationInput,
 } from "../domain/index.js";
 
 const ACTIVE_PAYOUT_STATUSES = ["REQUESTED", "UNDER_REVIEW", "APPROVED", "PROCESSING"];
+
+/**
+ * Phase 10: payout authority exists only for a lifecycle-mapped Funded account. A request, review
+ * transition or payment for an unmapped account fails closed with this code and writes nothing; it
+ * never reaches an old calendar policy and never writes the trading account ACTIVE.
+ */
+const UNMAPPED_REFUSAL = "PAYOUT_LIFECYCLE_UNMAPPED";
 
 interface AuthorityRow extends QueryResultRow {
   readonly funded_account_id: string;
@@ -266,7 +270,9 @@ export class DrizzleUniversalPayoutService {
     this.#cipher = new FieldCipher(protection.keyring, "base64url");
   }
 
-  async eligibility(userId: string, fundedAccountId: string, now: Date) {
+  /** `_now` is kept for the privacy erasure caller; rolling eligibility reads the database clock. */
+  async eligibility(userId: string, fundedAccountId: string, _now?: Date) {
+    void _now;
     const account = await authority(this.database, fundedAccountId, false);
     if (account.user_id !== userId || account.mode !== "UNIVERSAL") {
       throw new Error("PAYOUT_FUNDED_ACCOUNT_NOT_FOUND");
@@ -300,102 +306,66 @@ export class DrizzleUniversalPayoutService {
     if (account.activated_at === null) throw new Error("PAYOUT_FUNDED_ACCOUNT_NOT_ACTIVE");
     const paidRow = paid.rows[0];
     const mapping = await readPayoutLifecycleMapping(this.database, account.trading_account_id);
-    if (mapping) {
-      const state = (
-        await this.database.query<{ state: string; entitled: boolean; holds: string[] }>(
-          `SELECT l.state,
+    // Phase 10: the calendar payout branch is retired. An account without a lifecycle mapping has
+    // no payout authority; it is refused, never evaluated by an old policy.
+    if (!mapping) throw new Error(UNMAPPED_REFUSAL);
+    const state = (
+      await this.database.query<{ state: string; entitled: boolean; holds: string[] }>(
+        `SELECT l.state,
         EXISTS (SELECT 1 FROM weekly_subscriptions s WHERE s.funded_account_id=l.funded_account_id AND s.evaluation_challenge_id IS NULL AND s.paid_through>public.prop_venturas_risk_now()) AS entitled,
         ARRAY(SELECT reason FROM account_lifecycle_holds WHERE lifecycle_id=l.id AND status='ACTIVE' ORDER BY reason) AS holds
         FROM account_lifecycles l WHERE l.id=$1`,
-          [mapping.lifecycleId],
-        )
-      ).rows[0];
-      if (!state) throw new Error("PAYOUT_ACCOUNT_AUTHORITY_CHANGED");
-      // Phase 8: the Proceed hold is derived from the ACTIVE PAYOUT_PROCEED_REQUIRED hold whose
-      // source_operation_key is the payout id; PAID, REJECTED and CANCELLED each stay held. An
-      // in-flight payout (REQUESTED..PROCESSING) is reported by hasActivePayout, not as a hold.
-      const proceed = (
-        await this.database.query<{
-          payout_id: string;
-          payout_status: string;
-          since: Date;
-        }>(
-          `SELECT p.id AS payout_id, p.status AS payout_status, h.created_at AS since
+        [mapping.lifecycleId],
+      )
+    ).rows[0];
+    if (!state) throw new Error("PAYOUT_ACCOUNT_AUTHORITY_CHANGED");
+    // Phase 8: the Proceed hold is derived from the ACTIVE PAYOUT_PROCEED_REQUIRED hold whose
+    // source_operation_key is the payout id; PAID, REJECTED and CANCELLED each stay held. An
+    // in-flight payout (REQUESTED..PROCESSING) is reported by hasActivePayout, not as a hold.
+    const proceed = (
+      await this.database.query<{
+        payout_id: string;
+        payout_status: string;
+        since: Date;
+      }>(
+        `SELECT p.id AS payout_id, p.status AS payout_status, h.created_at AS since
              FROM account_lifecycle_holds h
              JOIN payout_requests p ON p.id::text = h.source_operation_key
             WHERE h.lifecycle_id=$1 AND h.reason='PAYOUT_PROCEED_REQUIRED' AND h.status='ACTIVE'
               AND p.status IN ('PAID','REJECTED','CANCELLED')
             ORDER BY h.created_at ASC, h.id ASC LIMIT 1`,
-          [mapping.lifecycleId],
-        )
-      ).rows[0];
-      const proceedHold =
-        proceed === undefined
-          ? { held: false, payoutId: null, payoutStatus: null, since: null }
-          : {
-              held: true,
-              payoutId: proceed.payout_id,
-              payoutStatus: proceed.payout_status,
-              since: proceed.since.toISOString(),
-            };
-      const rolling = rollingPayoutAvailability({
-        balance: account.balance,
-        originalFundedSize: account.original_funded_size,
-        paidPayoutCount: paidRow?.count ?? 0,
-      });
-      const blockers = [
-        ...(state.state !== "OPEN" ? ["PAYOUT_ACCOUNT_NOT_ACTIVE"] : []),
-        ...(!state.entitled ? ["PAYOUT_SUBSCRIPTION_NOT_ACTIVE"] : []),
-        ...(!rolling.balanceEligible ? ["PAYOUT_BALANCE_BELOW_ELIGIBILITY"] : []),
-        ...(account.funded_status !== "ACTIVE" ||
-        account.trading_status !== "ACTIVE" ||
-        state.holds.length > 0
-          ? ["PAYOUT_ACCOUNT_NOT_ACTIVE"]
-          : []),
-        ...((kyc.rows[0]?.count ?? 0) !== 1 ? ["PAYOUT_KYC_REQUIRED"] : []),
-        ...((active.rows[0]?.count ?? 0) > 0 ? ["PAYOUT_ACTIVE_EXISTS"] : []),
-        ...((openPositions.rows[0]?.count ?? 0) > 0 ? ["PAYOUT_OPEN_POSITIONS"] : []),
-      ];
-      return Object.freeze({
-        model: "ROLLING" as const,
-        payoutProgression: UNIVERSAL_TRADER_SPLITS,
-        fundedAccountId,
-        fundedAccountStatus: account.funded_status,
-        tradingAccountStatus: account.trading_status,
-        kycApproved: (kyc.rows[0]?.count ?? 0) === 1,
-        hasActivePayout: (active.rows[0]?.count ?? 0) > 0,
-        openPositionCount: openPositions.rows[0]?.count ?? 0,
-        pendingOrderCount: pendingOrders.rows[0]?.count ?? 0,
-        paidPayoutCount: paidRow?.count ?? 0,
-        nextPayoutNumber: (paidRow?.count ?? 0) + 1,
-        minimumMet: rolling.balanceEligible,
-        lifecycleState: state.state,
-        entitled: state.entitled,
-        activeHoldReasons: state.holds,
-        blockers: [...new Set(blockers)],
-        ...rolling,
-        proceedHold,
-      });
-    }
-    const availability = universalPayoutAvailability({
-      currentBalance: account.balance,
-      startingBalance: account.starting_balance,
+        [mapping.lifecycleId],
+      )
+    ).rows[0];
+    const proceedHold =
+      proceed === undefined
+        ? { held: false, payoutId: null, payoutStatus: null, since: null }
+        : {
+            held: true,
+            payoutId: proceed.payout_id,
+            payoutStatus: proceed.payout_status,
+            since: proceed.since.toISOString(),
+          };
+    const rolling = rollingPayoutAvailability({
+      balance: account.balance,
       originalFundedSize: account.original_funded_size,
-      activatedAt: account.activated_at,
       paidPayoutCount: paidRow?.count ?? 0,
-      now,
     });
-    const paidCount = paidRow?.count ?? 0;
-    let billingAllowed = true;
-    try {
-      await assertFundedBillingAllowsPayout(this.database, fundedAccountId, now);
-    } catch (e: unknown) {
-      if (e instanceof Error && e.message === "PAYOUT_BILLING_LOCKED") billingAllowed = false;
-      else throw e;
-    }
+    const blockers = [
+      ...(state.state !== "OPEN" ? ["PAYOUT_ACCOUNT_NOT_ACTIVE"] : []),
+      ...(!state.entitled ? ["PAYOUT_SUBSCRIPTION_NOT_ACTIVE"] : []),
+      ...(!rolling.balanceEligible ? ["PAYOUT_BALANCE_BELOW_ELIGIBILITY"] : []),
+      ...(account.funded_status !== "ACTIVE" ||
+      account.trading_status !== "ACTIVE" ||
+      state.holds.length > 0
+        ? ["PAYOUT_ACCOUNT_NOT_ACTIVE"]
+        : []),
+      ...((kyc.rows[0]?.count ?? 0) !== 1 ? ["PAYOUT_KYC_REQUIRED"] : []),
+      ...((active.rows[0]?.count ?? 0) > 0 ? ["PAYOUT_ACTIVE_EXISTS"] : []),
+      ...((openPositions.rows[0]?.count ?? 0) > 0 ? ["PAYOUT_OPEN_POSITIONS"] : []),
+    ];
     return Object.freeze({
-      paymentWindowOpen: new WeeklyBillingCalendar(new SystemClock()).paymentWindowOpen(now),
-      billingAllowed,
+      model: "ROLLING" as const,
       payoutProgression: UNIVERSAL_TRADER_SPLITS,
       fundedAccountId,
       fundedAccountStatus: account.funded_status,
@@ -404,10 +374,15 @@ export class DrizzleUniversalPayoutService {
       hasActivePayout: (active.rows[0]?.count ?? 0) > 0,
       openPositionCount: openPositions.rows[0]?.count ?? 0,
       pendingOrderCount: pendingOrders.rows[0]?.count ?? 0,
-      paidPayoutCount: paidCount,
-      nextPayoutNumber: paidCount + 1,
-      nextTraderSplitPct: universalTraderSplit(paidCount),
-      ...availability,
+      paidPayoutCount: paidRow?.count ?? 0,
+      nextPayoutNumber: (paidRow?.count ?? 0) + 1,
+      minimumMet: rolling.balanceEligible,
+      lifecycleState: state.state,
+      entitled: state.entitled,
+      activeHoldReasons: state.holds,
+      blockers: [...new Set(blockers)],
+      ...rolling,
+      proceedHold,
     });
   }
 
@@ -455,10 +430,9 @@ export class DrizzleUniversalPayoutService {
         { by: "account", tradingAccountId: account.trading_account_id },
         { subscription: true },
       );
-      if (
-        lifecycleAuthority &&
-        lifecycleAuthority.lifecycle.fundedAccountId !== input.fundedAccountId
-      )
+      if (account.user_id !== input.userId) throw new Error("PAYOUT_FUNDED_ACCOUNT_NOT_FOUND");
+      if (!lifecycleAuthority) throw new Error(UNMAPPED_REFUSAL);
+      if (lifecycleAuthority.lifecycle.fundedAccountId !== input.fundedAccountId)
         throw new Error("PAYOUT_ACCOUNT_AUTHORITY_CHANGED");
       // Shared risk hold and continuity proof, under the canonical account lock (C3).
       await assertAccountRiskSettled(transaction, account.trading_account_id);
@@ -467,7 +441,6 @@ export class DrizzleUniversalPayoutService {
       await transaction.query("SELECT public.assert_account_day_write($1)", [
         account.trading_account_id,
       ]);
-      if (account.user_id !== input.userId) throw new Error("PAYOUT_FUNDED_ACCOUNT_NOT_FOUND");
       const concurrentReplay = await transaction.query<PayoutRow>(
         `SELECT id,public_payout_id,idempotency_key,user_id,funded_account_id,
                 requested_gross_amount::text,eligible_gross_amount_snapshot::text,
@@ -488,48 +461,38 @@ export class DrizzleUniversalPayoutService {
         }
         return payoutResult(concurrentReplayRow);
       }
-      if (lifecycleAuthority) {
-        const gate = await gateLifecycleForCommand(
-          transaction,
-          account.trading_account_id,
-          "ENTRY",
-          lifecycleAuthority.lifecycle,
-        );
-        if (gate.kind === "BLOCKED")
-          return {
-            blocked:
-              gate.reason === "EXPIRED"
-                ? "PAYOUT_SUBSCRIPTION_NOT_ACTIVE"
-                : "PAYOUT_ACCOUNT_NOT_ACTIVE",
-          };
-        if (
-          gate.kind !== "CLEAR" ||
-          gate.coverage.kind !== "RESOLVED" ||
-          gate.coverage.paidThroughText === null ||
-          gate.coverage.paidThroughText <= gate.now.text
-        )
-          return { blocked: "PAYOUT_SUBSCRIPTION_NOT_ACTIVE" };
-        const held = await transaction.query(
-          "SELECT 1 FROM account_lifecycle_holds WHERE lifecycle_id=$1 AND status='ACTIVE' LIMIT 1",
-          [lifecycleAuthority.lifecycle.id],
-        );
-        if (account.trading_status !== "ACTIVE" || held.rowCount)
-          return { blocked: "PAYOUT_ACCOUNT_NOT_ACTIVE" };
-      } else {
-        new WeeklyBillingCalendar(new SystemClock()).assertPaymentWindow(input.requestedAt);
-        await assertFundedBillingAllowsPayout(
-          transaction,
-          input.fundedAccountId,
-          input.requestedAt,
-        );
-      }
+      const gate = await gateLifecycleForCommand(
+        transaction,
+        account.trading_account_id,
+        "ENTRY",
+        lifecycleAuthority.lifecycle,
+      );
+      if (gate.kind === "BLOCKED")
+        return {
+          blocked:
+            gate.reason === "EXPIRED"
+              ? "PAYOUT_SUBSCRIPTION_NOT_ACTIVE"
+              : "PAYOUT_ACCOUNT_NOT_ACTIVE",
+        };
+      if (
+        gate.kind !== "CLEAR" ||
+        gate.coverage.kind !== "RESOLVED" ||
+        gate.coverage.paidThroughText === null ||
+        gate.coverage.paidThroughText <= gate.now.text
+      )
+        return { blocked: "PAYOUT_SUBSCRIPTION_NOT_ACTIVE" };
+      const held = await transaction.query(
+        "SELECT 1 FROM account_lifecycle_holds WHERE lifecycle_id=$1 AND status='ACTIVE' LIMIT 1",
+        [lifecycleAuthority.lifecycle.id],
+      );
+      if (account.trading_status !== "ACTIVE" || held.rowCount)
+        return { blocked: "PAYOUT_ACCOUNT_NOT_ACTIVE" };
       const facts = await transaction.query<
         {
           paid_count: number;
           active_count: number;
           kyc_count: number;
           open_count: number;
-          pending_count: number;
           undrainable_count: number;
         } & QueryResultRow
       >(
@@ -543,8 +506,6 @@ export class DrizzleUniversalPayoutService {
              WHERE funded.id=$1 AND kyc.user_id=$2 AND kyc.status='APPROVED') AS kyc_count,
            (SELECT COUNT(*)::int FROM positions WHERE trading_account_id=$4
              AND status IN ('OPEN','CLOSING')) AS open_count,
-           (SELECT COUNT(*)::int FROM orders WHERE trading_account_id=$4
-             AND status IN ('PENDING','ACCEPTED','TRIGGERED')) AS pending_count,
            (SELECT COUNT(*)::int FROM orders o WHERE trading_account_id=$4 AND status IN ('PENDING','ACCEPTED','TRIGGERED') AND EXISTS (SELECT 1 FROM trade_executions e WHERE e.order_id=o.id)) AS undrainable_count`,
         [input.fundedAccountId, input.userId, ACTIVE_PAYOUT_STATUSES, account.trading_account_id],
       );
@@ -552,71 +513,47 @@ export class DrizzleUniversalPayoutService {
       if (fact === undefined || account.activated_at === null) {
         throw new Error("PAYOUT_FUNDED_ACCOUNT_NOT_ACTIVE");
       }
-      const eligibility = lifecycleAuthority
-        ? assertRollingPayoutEligible({
-            fundedAccountStatus: account.funded_status,
-            fundedMode: account.mode ?? "",
-            kycStatus: fact.kyc_count === 1 ? "APPROVED" : "REQUIRED",
-            balance: account.balance,
-            originalFundedSize: account.original_funded_size,
-            requestedAmount: input.requestedAmount,
-            openPositionCount: fact.open_count,
-            undrainableOrderCount: fact.undrainable_count,
-            hasActivePayoutForFundedAccount: fact.active_count > 0,
-            passwordReentryVerified: input.passwordReentryVerified,
-            paidPayoutCount: fact.paid_count,
-          })
-        : assertUniversalPayoutEligible({
-            fundedAccountStatus: account.funded_status,
-            fundedMode: account.mode ?? "",
-            kycStatus: fact.kyc_count === 1 ? "APPROVED" : "REQUIRED",
-            currentBalance: account.balance,
-            startingBalance: account.starting_balance,
-            originalFundedSize: account.original_funded_size,
-            requestedAmount: input.requestedAmount,
-            openPositionCount: fact.open_count,
-            pendingOrderCount: fact.pending_count,
-            hasActivePayoutForFundedAccount: fact.active_count > 0,
-            passwordReentryVerified: input.passwordReentryVerified,
-            activatedAt: account.activated_at,
-            paidPayoutCount: fact.paid_count,
-            now: input.requestedAt,
-          });
+      const eligibility = assertRollingPayoutEligible({
+        fundedAccountStatus: account.funded_status,
+        fundedMode: account.mode ?? "",
+        kycStatus: fact.kyc_count === 1 ? "APPROVED" : "REQUIRED",
+        balance: account.balance,
+        originalFundedSize: account.original_funded_size,
+        requestedAmount: input.requestedAmount,
+        openPositionCount: fact.open_count,
+        undrainableOrderCount: fact.undrainable_count,
+        hasActivePayoutForFundedAccount: fact.active_count > 0,
+        passwordReentryVerified: input.passwordReentryVerified,
+        paidPayoutCount: fact.paid_count,
+      });
       // F-03: restricted country (KYC, profile, IP) and age, under the same lock as the request.
       await this.requestCompliance.assertRequestCompliant(transaction, {
         userId: input.userId,
         fundedAccountId: input.fundedAccountId,
         clientIp: input.clientIp,
       });
-      let cancelledOrderIds: string[] = [];
-      if (lifecycleAuthority) {
-        const cancelled = await transaction.query<{ id: string }>(
-          `WITH cancellable AS (
+      const cancelled = await transaction.query<{ id: string }>(
+        `WITH cancellable AS (
           SELECT o.id FROM orders o WHERE o.trading_account_id=$1 AND o.status IN ('PENDING','ACCEPTED','TRIGGERED')
           AND NOT EXISTS (SELECT 1 FROM trade_executions e WHERE e.order_id=o.id) ORDER BY o.id FOR UPDATE)
           UPDATE orders SET status='CANCELLED',cancelled_at=public.prop_venturas_risk_now(),version=version+1
           WHERE id IN (SELECT id FROM cancellable) RETURNING id`,
-          [account.trading_account_id],
-        );
-        cancelledOrderIds = cancelled.rows.map((row) => row.id);
-        await this.assertAccountFlat(transaction, account);
-      }
+        [account.trading_account_id],
+      );
+      const cancelledOrderIds = cancelled.rows.map((row) => row.id);
+      await this.assertAccountFlat(transaction, account);
       const payoutId = randomUUID();
       const publicNumber = await allocateDisplayNumber(transaction, "PAYOUT");
       const eligibilitySnapshot = Object.freeze({
-        version: lifecycleAuthority ? 2 : 1,
-        policy: lifecycleAuthority ? "UNIVERSAL_ROLLING_DAILY" : "UNIVERSAL_ROLLING_7_DAY",
+        version: 2,
+        policy: "UNIVERSAL_ROLLING_DAILY",
         requestFingerprint,
         ...eligibility,
         startingPrincipal: account.starting_balance,
         currentBalanceAtRequest: account.balance,
-        ...(lifecycleAuthority
-          ? {
-              balanceAtRequest: account.balance,
-              originalPrincipal: account.original_funded_size,
-              cancelledOrderIds,
-            }
-          : {}),
+        balanceAtRequest: account.balance,
+        originalPrincipal: account.original_funded_size,
+        cancelledOrderIds,
       });
       await transaction.query(
         `INSERT INTO payout_requests
@@ -647,8 +584,7 @@ export class DrizzleUniversalPayoutService {
           input.requestedAt,
         ],
       );
-      if (lifecycleAuthority)
-        await openPayoutProceedHold(transaction, lifecycleAuthority.lifecycle, payoutId);
+      await openPayoutProceedHold(transaction, lifecycleAuthority.lifecycle, payoutId);
       await transaction.query(
         "UPDATE funded_accounts SET status='PAYOUT_LOCKED',updated_at=$2,version=version+1 WHERE id=$1 AND status='ACTIVE'",
         [input.fundedAccountId, input.requestedAt],
@@ -676,14 +612,9 @@ export class DrizzleUniversalPayoutService {
           userId: input.userId,
           requestedGrossAmount: eligibility.requestedGrossAmount,
           payoutNumber: eligibility.payoutNumber,
-          ...(lifecycleAuthority
-            ? {
-                lifecycleId: lifecycleAuthority.lifecycle.id,
-                settlementMode:
-                  eligibilitySnapshot["settlementMode" as keyof typeof eligibilitySnapshot],
-                cancelledOrderIds,
-              }
-            : {}),
+          lifecycleId: lifecycleAuthority.lifecycle.id,
+          settlementMode: eligibilitySnapshot.settlementMode,
+          cancelledOrderIds,
         },
         input.requestedAt,
       );
@@ -774,6 +705,10 @@ export class DrizzleUniversalPayoutService {
     return withTransaction(this.database.pool, async (transaction) => {
       const { payout, account } = await lockedPayout(transaction, input.payoutId);
       const mapping = await readPayoutLifecycleMapping(transaction, account.trading_account_id);
+      // Progress toward money needs lifecycle authority. Review start, rejection and cancellation of
+      // an unmapped (pre-cutover) payout stay possible but never touch the account (no unlock).
+      if (!mapping && (input.action === "APPROVE" || input.action === "MARK_PROCESSING"))
+        throw new Error(UNMAPPED_REFUSAL);
       if (BigInt(payout.version) !== input.expectedVersion) throw new Error("PAYOUT_STALE_REVIEW");
       const transitions: Record<typeof input.action, readonly [string[], string]> = {
         START_REVIEW: [["REQUESTED"], "UNDER_REVIEW"],
@@ -887,9 +822,6 @@ export class DrizzleUniversalPayoutService {
           ],
         );
       }
-      if (!mapping && (resultingStatus === "REJECTED" || resultingStatus === "CANCELLED")) {
-        await this.unlockAccount(transaction, account, input.at);
-      }
       await appendStatusEvent(transaction, {
         payoutId: payout.id,
         fromStatus: payout.status,
@@ -974,6 +906,7 @@ export class DrizzleUniversalPayoutService {
         }
         throw new Error("PAYOUT_PROVIDER_EVIDENCE_CONFLICT");
       }
+      if (!mapping) throw new Error(UNMAPPED_REFUSAL);
       if (BigInt(payout.version) !== input.expectedVersion || payout.status !== "PROCESSING") {
         throw new Error("PAYOUT_STALE_REVIEW");
       }
@@ -997,28 +930,26 @@ export class DrizzleUniversalPayoutService {
       // Request-time flatness is insufficient: revalidate under canonical account locks
       // immediately before committing the provider evidence and gross debit.
       await this.assertAccountFlat(transaction, account);
-      if (mapping) {
-        const evidence = (
-          await transaction.query<{
-            gross_amount: string;
-            trader_net_amount: string;
-            firm_share_amount: string;
-          }>(
-            "SELECT gross_amount::text,trader_net_amount::text,firm_share_amount::text FROM payout_settlement_evidence WHERE payout_request_id=$1",
-            [payout.id],
-          )
-        ).rows[0];
-        if (!evidence) throw new Error("PAYOUT_SETTLEMENT_EVIDENCE_MISSING");
-        if (
-          payout.approved_gross_amount === null ||
-          payout.trader_net_amount === null ||
-          payout.firm_share === null ||
-          !decimalFromString(evidence.gross_amount).equals(payout.approved_gross_amount) ||
-          !decimalFromString(evidence.trader_net_amount).equals(payout.trader_net_amount) ||
-          !decimalFromString(evidence.firm_share_amount).equals(payout.firm_share)
+      const evidence = (
+        await transaction.query<{
+          gross_amount: string;
+          trader_net_amount: string;
+          firm_share_amount: string;
+        }>(
+          "SELECT gross_amount::text,trader_net_amount::text,firm_share_amount::text FROM payout_settlement_evidence WHERE payout_request_id=$1",
+          [payout.id],
         )
-          throw new Error("PAYOUT_SETTLEMENT_EVIDENCE_MISMATCH");
-      }
+      ).rows[0];
+      if (!evidence) throw new Error("PAYOUT_SETTLEMENT_EVIDENCE_MISSING");
+      if (
+        payout.approved_gross_amount === null ||
+        payout.trader_net_amount === null ||
+        payout.firm_share === null ||
+        !decimalFromString(evidence.gross_amount).equals(payout.approved_gross_amount) ||
+        !decimalFromString(evidence.trader_net_amount).equals(payout.trader_net_amount) ||
+        !decimalFromString(evidence.firm_share_amount).equals(payout.firm_share)
+      )
+        throw new Error("PAYOUT_SETTLEMENT_EVIDENCE_MISMATCH");
       if (!decimalFromString(account.starting_balance).equals(account.original_funded_size))
         throw new Error("PAYOUT_STATIC_FLOOR_AUTHORITY_CONFLICT");
       const snapshotPaidCount = Number(payout.eligibility_snapshot["paidPayoutCountBefore"]);
@@ -1166,7 +1097,6 @@ export class DrizzleUniversalPayoutService {
         [payout.id, input.at, input.expectedVersion.toString()],
       );
       if (updated.rowCount !== 1) throw new Error("PAYOUT_STALE_REVIEW");
-      if (!mapping) await this.unlockAccount(transaction, account, input.at);
       await appendStatusEvent(transaction, {
         payoutId: payout.id,
         fromStatus: "PROCESSING",
@@ -1218,28 +1148,5 @@ export class DrizzleUniversalPayoutService {
       !decimalFromString(account.equity_snapshot).equals(account.balance)
     )
       throw new Error("PAYOUT_FLATNESS_UNPROVEN");
-  }
-
-  private async unlockAccount(transaction: DatabaseTransaction, account: AuthorityRow, at: Date) {
-    // Authority is already locked. Never revive an account claimed by breach processing.
-    if (
-      account.funded_status !== "PAYOUT_LOCKED" ||
-      account.instance_status !== "ACTIVE" ||
-      account.trading_status !== "LOCKED" ||
-      account.lock_reason !== "PAYOUT_ACTIVE"
-    )
-      return;
-    await transaction.query("SELECT public.assert_account_day_write($1)", [
-      account.trading_account_id,
-    ]);
-    await transaction.query(
-      `UPDATE trading_accounts SET status='ACTIVE',lock_reason=NULL,updated_at=$2,version=version+1
-        WHERE id=$1 AND status='LOCKED' AND lock_reason='PAYOUT_ACTIVE'`,
-      [account.trading_account_id, at],
-    );
-    await transaction.query(
-      "UPDATE funded_accounts SET status='ACTIVE',updated_at=$2,version=version+1 WHERE id=$1 AND status='PAYOUT_LOCKED'",
-      [account.funded_account_id, at],
-    );
   }
 }

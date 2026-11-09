@@ -116,7 +116,10 @@ export interface ApplyProviderEvidenceInput {
   /** Other payments listed under the bound invoice (JWT listing), when the listing was available. */
   readonly listedSiblings: readonly NowPaymentsSiblingEvidence[];
   readonly invoiceMembership: InvoiceMembershipProof;
-  /** When the authenticated evidence was observed: the binder's `verifiedAt`. */
+  /**
+   * When the authenticated evidence was retrieved. The binder's `verifiedAt` is the earlier of this
+   * and the first authenticated funds observation stored as `payments.detected_at` (NP-FIX H1).
+   */
   readonly retrievedAt: Date;
   readonly appliedAt: Date;
   readonly pendingPollSeconds: number;
@@ -147,7 +150,8 @@ export interface InsertInboxInput {
   readonly signatureProfile: string | null;
   readonly providerPaymentId: string;
   readonly providerOrderId: string | null;
-  readonly providerStatus: string;
+  /** Null for an authentic callback whose claims were unusable (M1): only a trigger is stored. */
+  readonly providerStatus: string | null;
   /** Normalized claims with exact string tokens; never the raw body or a signature. */
   readonly evidence: JsonObject;
   readonly bodyBytes: number;
@@ -264,6 +268,13 @@ export interface PaymentPersistencePort {
   insertInboxRow(input: InsertInboxInput): Promise<InsertedInboxRow>;
   recordInvalidSignature(input: {
     readonly fingerprint: string;
+    readonly bodyBytes: number;
+    readonly receivedAt: Date;
+  }): Promise<void>;
+  /** Security event for an authentically signed callback whose claims were unusable (payment id only). */
+  recordUnparseableIpn(input: {
+    readonly providerPaymentId: string | null;
+    readonly reason: string;
     readonly bodyBytes: number;
     readonly receivedAt: Date;
   }): Promise<void>;

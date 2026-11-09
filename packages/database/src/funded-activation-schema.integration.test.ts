@@ -5,6 +5,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
   authorizeDestructiveTestDatabase,
   createIsolatedTestDatabase,
+  withLegacyHistoryFixture,
   type IsolatedTestDatabase,
 } from "./test-utils/index.js";
 
@@ -35,6 +36,9 @@ afterAll(async () => {
 type Row = Record<string, unknown>;
 type Run = (text: string, params?: readonly unknown[]) => Promise<{ rows: Row[] }>;
 const q: Run = (text, params = []) => db.client.query<Row>(text, [...params]);
+/** Migration 0068 seam: the legacy-shape case keeps exercising the older guards beneath the seal. */
+const legacyRun: Run = (text, params = []) =>
+  withLegacyHistoryFixture(db, (tx) => tx.query<Row>(text, params));
 let displayNumber = 840000;
 
 /** An evaluation challenge (the source of a Funded shell). */
@@ -283,19 +287,25 @@ describe("migration 0064 FUNDED_ACTIVATION (FA-SCHEMA-1..6)", () => {
   it("FA-SCHEMA-2 refuses the purpose on a legacy-shaped obligation, an evaluation subscription and an activated subscription", async () => {
     const w = await fundedWorld();
     await expect(
-      obligation(w, "FUNDED_ACTIVATION", 1, {
-        purchased_weeks: null,
-        duration_seconds: null,
-        unit_price: null,
-        price_version_id: null,
-        discount_source: null,
-        commission_category: null,
-        override_state: null,
-        request_fingerprint: null,
-        period_start: T0,
-        period_end: new Date(T0.getTime() + WEEK * 1000),
-        deadline: T0,
-      }),
+      obligation(
+        w,
+        "FUNDED_ACTIVATION",
+        1,
+        {
+          purchased_weeks: null,
+          duration_seconds: null,
+          unit_price: null,
+          price_version_id: null,
+          discount_source: null,
+          commission_category: null,
+          override_state: null,
+          request_fingerprint: null,
+          period_start: T0,
+          period_end: new Date(T0.getTime() + WEEK * 1000),
+          deadline: T0,
+        },
+        legacyRun,
+      ),
     ).rejects.toThrow(
       /billing_obligations_funded_activation_rolling_check|billing_obligations_calendar_check|FUNDED_ACTIVATION_SUBSCRIPTION_INVALID/,
     );

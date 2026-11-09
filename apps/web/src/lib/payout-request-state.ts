@@ -37,49 +37,25 @@ export function payoutRequestState(
     proceedNotice: null,
   };
   if (eligibility === null || loading) return none;
-  if (eligibility.model === "ROLLING") {
-    const hold = eligibility.proceedHold;
-    const proceedNotice = hold.held
-      ? `Your payout is ${(hold.payoutStatus ?? "settled").toLowerCase()}, and trading access is held until an Admin Proceed review. Payout status and trading access are separate, and a paid payout alone does not release the hold.`
-      : null;
-    const blocker = eligibility.blockers[0];
-    let reason: string | null = null;
-    if (hold.held) reason = "A payout Proceed review is required before another request.";
-    else if (blocker !== undefined) reason = BLOCKER_TEXT[blocker];
-    else if (!eligibility.entitled || !accountActive)
-      reason = "This account is not currently eligible.";
-    else if (!eligibility.balanceEligible || !eligibility.minimumMet) {
-      reason = `Eligible gross profit must reach ${formatCurrencyForDisplay(eligibility.minimumGrossAmount, "USD")}.`;
-    }
-    const canRequest = reason === null;
-    return {
-      canRequest,
-      reason,
-      prefilledAmount: eligibility.requiresFullAmount ? eligibility.eligibleGrossAmount : null,
-      amountReadOnly: eligibility.requiresFullAmount,
-      proceedNotice,
-    };
+  const hold = eligibility.proceedHold;
+  const proceedNotice = hold.held
+    ? `Your payout is ${(hold.payoutStatus ?? "settled").toLowerCase()}, and trading access is held until an Admin Proceed review. Payout status and trading access are separate, and a paid payout alone does not release the hold.`
+    : null;
+  const blocker = eligibility.blockers[0];
+  let reason: string | null = null;
+  if (hold.held) reason = "A payout Proceed review is required before another request.";
+  else if (blocker !== undefined) reason = BLOCKER_TEXT[blocker];
+  else if (!eligibility.entitled || !accountActive)
+    reason = "This account is not currently eligible.";
+  else if (!eligibility.balanceEligible || !eligibility.minimumMet) {
+    reason = `Eligible gross profit must reach ${formatCurrencyForDisplay(eligibility.minimumGrossAmount, "USD")}.`;
   }
-  const canRequest =
-    eligibility.paymentWindowOpen &&
-    eligibility.billingAllowed &&
-    eligibility.minimumMet &&
-    eligibility.cycleOpen &&
-    eligibility.kycApproved &&
-    !eligibility.hasActivePayout &&
-    eligibility.openPositionCount === 0 &&
-    eligibility.pendingOrderCount === 0 &&
-    accountActive;
-  let legacyReason: string | null = null;
-  if (!canRequest) {
-    if (eligibility.hasActivePayout)
-      legacyReason = "An active payout already exists for this account.";
-    else if (eligibility.openPositionCount > 0 || eligibility.pendingOrderCount > 0) {
-      legacyReason = "Close positions and remove pending orders before requesting.";
-    } else if (!eligibility.minimumMet) {
-      legacyReason = `Eligible gross profit must reach ${formatCurrencyForDisplay(eligibility.minimumGrossAmount, "USD")}.`;
-    } else if (!eligibility.cycleOpen) legacyReason = "The next payout cycle has not opened yet.";
-    else legacyReason = "This account is not currently eligible.";
-  }
-  return { ...none, canRequest, reason: legacyReason };
+  const canRequest = reason === null;
+  return {
+    canRequest,
+    reason,
+    prefilledAmount: eligibility.requiresFullAmount ? eligibility.eligibleGrossAmount : null,
+    amountReadOnly: eligibility.requiresFullAmount,
+    proceedNotice,
+  };
 }

@@ -54,7 +54,8 @@ await initErrorReporting({
 });
 const database = createDatabaseClient({
   databaseUrl: config.database.url,
-  pool: { max: config.database.poolMax },
+  // Phase 9 R1 H1: a stable name so the cutover session fence can see this pool.
+  pool: { max: config.database.poolMax, application_name: "prop-venturas-worker" },
 });
 // R-05: /health reads the heartbeat through its own one-connection pool with short timeouts, so
 // a probe never queues behind (or starves) the jobs on the working pool.
@@ -111,7 +112,8 @@ authEmail.start();
 const paymentReconciliation = new PaymentReconciliationWorker(
   config.internal.apiBaseUrl,
   config.internal.authSecret,
-  config.internal.requestTimeoutMilliseconds,
+  // XR1-M3: the reconcile endpoint makes sequential provider calls, so it gets its own deadline.
+  config.paymentReconciliation.requestTimeoutMilliseconds,
   config.paymentReconciliation.intervalMilliseconds,
 );
 paymentReconciliation.start();

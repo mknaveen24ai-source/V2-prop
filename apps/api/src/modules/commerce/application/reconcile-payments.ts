@@ -114,7 +114,14 @@ export class ReconcilePaymentsUseCase {
   /** Admin "Reconcile with provider": same evidence path, no polling claim, resets the failures. */
   async executeOne(publicPaymentId: string): Promise<void> {
     const payment = await this.persistence.getPaymentByPublicId(publicPaymentId);
-    if (payment.provider !== this.provider.id) return;
+    if (payment.provider !== this.provider.id) {
+      // R1 L6: a historical (retired provider) payment is refused, never reported as reconciled.
+      throw new PaymentProviderError(
+        "PAYMENT_PROVIDER_CAPABILITY_UNSUPPORTED",
+        "Payment belongs to a provider that is not active",
+        false,
+      );
+    }
     const observed = await this.poll(payment, "ADMIN", undefined);
     if (observed === "NONE" && payment.providerReference === null) {
       // A CREATE_UNKNOWN payment has no invoice id and there is no verified lookup by order id:

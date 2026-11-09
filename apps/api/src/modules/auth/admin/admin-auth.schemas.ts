@@ -20,7 +20,6 @@ export const ADMIN_REAUTH_SCOPES = [
   "COMPETITION_GOVERNANCE",
   "NEWS_CALENDAR_PUBLISH",
   "COUPON_FREE_GRANT",
-  "COUPON_FUNDED_UNLOCK",
   // L-02: executing an approved data-subject erasure is irreversible.
   "PRIVACY_ERASURE",
   // PV-ROLLING-MODEL-002 Phase 5: single-use proofs for money-affecting configuration and finance.

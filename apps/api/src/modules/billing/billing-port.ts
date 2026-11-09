@@ -1,9 +1,10 @@
 /**
  * PV-ROLLING-MODEL-002 Phase 5 (design 4.4/4.5): the billing contract the payment pipeline uses.
  *
- * `WeeklyBillingService` (the only live financial writer) implements `BillingPort` unchanged apart
- * from two delegating methods; `BillingRouter` selects the legacy or the rolling service from data
- * (`billing_obligations.purchased_weeks IS NOT NULL`). Nothing here performs I/O.
+ * `RollingBillingService` is the only financial writer and implements `BillingPort`;
+ * `LegacyBillingRetirement` is the legacy side (refuses issuance, holds late money for review);
+ * `BillingRouter` selects between them from data (`billing_obligations.purchased_weeks IS NOT NULL`).
+ * Nothing here performs I/O.
  */
 import type { DatabaseTransaction } from "@propfirm/database";
 import type { PaymentInvoice, PaymentNetwork, PaymentProviderId } from "@propfirm/providers";
@@ -139,6 +140,7 @@ export type RollingBillingErrorCode =
   | "BILLING_INVOICE_VALIDITY_UNAVAILABLE"
   | "BILLING_PROVISIONING_INCOMPLETE"
   | "BILLING_RELEASE_NOT_HELD"
+  | "BILLING_RELEASE_PAYMENT_REFUNDED"
   | "BILLING_RELEASE_INPUT_INVALID"
   | "BILLING_OBLIGATION_SETTLEMENT_INVALID";
 

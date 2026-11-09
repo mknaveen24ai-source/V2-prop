@@ -28,12 +28,16 @@ function setup(
 ) {
   const inserts: InsertInboxInput[] = [];
   const invalid = vi.fn(() => Promise.resolve());
+  const unparseable = vi.fn<PaymentPersistencePort["recordUnparseableIpn"]>(() =>
+    Promise.resolve(),
+  );
   const persistence = {
     insertInboxRow: vi.fn(async (input: InsertInboxInput) => {
       inserts.push(input);
       return options.insert === undefined ? { id: "inbox-1", inserted: true } : options.insert();
     }),
     recordInvalidSignature: invalid,
+    recordUnparseableIpn: unparseable,
   } as unknown as PaymentPersistencePort;
   const provider = {
     id: "NOWPAYMENTS",
@@ -48,7 +52,7 @@ function setup(
     redis: { eval: vi.fn(options.rateEval ?? (() => Promise.resolve([1, 60]))) },
   } as unknown as RuntimeClients;
   const controller = new NowPaymentsIpnController(receiver, clients);
-  return { controller, inserts, invalid, persistence };
+  return { controller, inserts, invalid, unparseable, persistence };
 }
 
 interface FakeRequest {
@@ -234,6 +238,52 @@ describe("NowPaymentsIpnController (NP-R1 signature profiles, NP-A2 route side)"
     await expect(replay.controller.receive(request(BODY, valid) as never)).resolves.toEqual({
       received: true,
     });
+  });
+
+  it("NP-FIX M1: stores a trigger and answers 200 for a signed body whose claims are unusable", async () => {
+    const text =
+      '{"payment_id":5077125051,"payment_status":"waiting","pay_amount":0.0000000000000000001}';
+    const { controller, inserts, invalid, unparseable } = setup();
+    const signature = computeIpnSignature(SECRET, "SORTED_RECURSIVE_JS_NUMBERS", text);
+    await expect(controller.receive(request(text, signature) as never)).resolves.toEqual({
+      received: true,
+    });
+    expect(invalid).not.toHaveBeenCalled();
+    expect(unparseable).toHaveBeenCalledWith(
+      expect.objectContaining({
+        providerPaymentId: "5077125051",
+        reason: "PAYMENT_PROVIDER_PRECISION_UNSUPPORTED",
+      }),
+    );
+    expect(inserts).toHaveLength(1);
+    expect(inserts[0]).toMatchObject({
+      provider: "NOWPAYMENTS",
+      signatureProfile: "SORTED_RECURSIVE_JS_NUMBERS",
+      providerPaymentId: "5077125051",
+      providerOrderId: null,
+      providerStatus: null,
+      evidence: { unusableClaims: true, reason: "PAYMENT_PROVIDER_PRECISION_UNSUPPORTED" },
+    });
+    const stored = JSON.stringify(inserts[0]);
+    expect(stored).not.toContain(SECRET);
+    expect(inserts[0]?.rawBodySha256).toMatch(/^[0-9a-f]{64}$/);
+    expect(inserts[0]?.financialIdentity).toMatch(/^[0-9a-f]{64}$/);
+    // A replay of the same bytes is the normal 200 path (the durable row already exists).
+  });
+
+  it("NP-FIX M1: a signed body without a readable payment id is a 400 event, never a 401 signature failure", async () => {
+    const text = '{"payment_status":"waiting"}';
+    const { controller, inserts, invalid, unparseable } = setup();
+    const signature = computeIpnSignature(SECRET, "SORTED_RECURSIVE_JS_NUMBERS", text);
+    expect(await refusal(controller.receive(request(text, signature) as never))).toEqual({
+      status: 400,
+      code: "PAYMENT_CALLBACK_REJECTED",
+    });
+    expect(invalid).not.toHaveBeenCalled();
+    expect(unparseable).toHaveBeenCalledWith(
+      expect.objectContaining({ providerPaymentId: null, reason: "CLAIMS_SCHEMA_INVALID" }),
+    );
+    expect(inserts).toHaveLength(0);
   });
 
   it("applies the rate limit before verification", async () => {

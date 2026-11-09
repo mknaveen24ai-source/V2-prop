@@ -15,10 +15,11 @@ import {
   createIsolatedTestDatabase,
   setAuthorityStateForTest,
   setDatabaseRiskClock,
+  withLegacyHistoryFixture,
   type IsolatedTestDatabase,
 } from "@propfirm/database/test-utils";
 import { MockPaymentProvider, type PaymentInvoice } from "@propfirm/providers";
-import { WeeklyBillingCalendar, type Clock } from "@propfirm/shared/time";
+import type { Clock } from "@propfirm/shared/time";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { CreateChallengeUseCase } from "../challenges/application/index.js";
 import {
@@ -34,7 +35,6 @@ import { DrizzlePaymentPersistence } from "../commerce/infrastructure/drizzle-pa
 import { BillingRouter } from "./billing-router.js";
 import { InitiateBillingPayment } from "./initiate-billing-payment.js";
 import { LegacyBillingRetirement } from "./legacy-billing-retirement.js";
-import { WeeklyBillingService } from "./weekly-billing-service.js";
 
 const migrationsFolder = fileURLToPath(
   new URL("../../../../../packages/database/src/migrations", import.meta.url),
@@ -45,8 +45,7 @@ const clock: Clock = { now: () => new Date(AT) };
 describe("legacy billing retirement against PostgreSQL (T5)", () => {
   let db: IsolatedTestDatabase;
   let provider: MockPaymentProvider;
-  let weekly: WeeklyBillingService;
-  let weeklyPayments: DrizzlePaymentPersistence;
+  let orders: CreateChallengeOrderUseCase;
   let retirement: LegacyBillingRetirement;
   let router: BillingRouter;
   let retiredPayments: DrizzlePaymentPersistence;
@@ -75,7 +74,7 @@ describe("legacy billing retirement against PostgreSQL (T5)", () => {
       { generate: randomUUID },
     );
     const commerce = new DrizzleCommercePersistence(db.client);
-    const orders = new CreateChallengeOrderUseCase(
+    orders = new CreateChallengeOrderUseCase(
       commerce,
       creation,
       new DrizzleActiveChallengeRuleResolver(db.client),
@@ -83,8 +82,6 @@ describe("legacy billing retirement against PostgreSQL (T5)", () => {
       { generate: randomUUID },
     );
     const fulfillment = new FulfillPaidChallengeOrderUseCase(commerce, creation, clock);
-    weekly = new WeeklyBillingService(db.client, new WeeklyBillingCalendar(clock), orders);
-    weeklyPayments = new DrizzlePaymentPersistence(db.client, weekly);
     provider = new MockPaymentProvider({ clock });
     retirement = new LegacyBillingRetirement(db.client, clock);
     router = new BillingRouter(retirement, null);
@@ -128,24 +125,85 @@ describe("legacy billing retirement against PostgreSQL (T5)", () => {
     return id;
   }
 
+  /**
+   * A calendar-shaped (pre-cutover) obligation planted as history through the migration 0068 seam:
+   * no code can create one any more. The checkout is a real order, as the old purchase made it.
+   */
   async function legacyObligation(userId: string) {
-    return weekly.purchase({ userId, productId, idempotencyKey: randomUUID() });
-  }
-
-  /** The invoice of a legacy obligation exactly as the pre-cutover stack issued it. */
-  async function preCutoverInvoice(userId: string, obligationId: string): Promise<PaymentInvoice> {
-    const issued = await new InitiateBillingPayment(
-      weekly,
-      weeklyPayments,
-      provider,
-      testPaymentPolicy(),
-    ).execute({
-      userId,
-      obligationId,
+    const checkout = await orders.execute({
+      userId: userId as never,
+      challengeProductId: productId as never,
+      quantity: 1,
       idempotencyKey: randomUUID(),
     });
-    const payment = await weeklyPayments.getPaymentByPublicId(issued.paymentId);
-    return provider.getInvoice(payment.providerReference!);
+    const subscriptionId = randomUUID();
+    const obligationId = randomUUID();
+    const start = new Date("2026-10-19T00:00:00.000Z");
+    const end = new Date("2026-10-26T00:00:00.000Z");
+    await withLegacyHistoryFixture(db, async (tx) => {
+      await tx.query(
+        `INSERT INTO weekly_subscriptions(id,user_id,initial_checkout_id,account_size,weekly_fee,unlock_fee,renewal_anchor,billing_state,created_at,updated_at)
+         VALUES($1,$2,$3,10000,9,27,$4,'PENDING',$5,$5)`,
+        [subscriptionId, userId, checkout.checkoutId, start, AT],
+      );
+      await tx.query(
+        `INSERT INTO billing_obligations(id,subscription_id,purpose,period_start,period_end,deadline,amount,commission_basis,state,idempotency_key,created_at,updated_at)
+         VALUES($1,$2,'SUBSCRIPTION_PURCHASE',$3,$4,$3,9,9,'DUE',$5,$6,$6)`,
+        [obligationId, subscriptionId, start, end, `${userId}:purchase:${randomUUID()}`, AT],
+      );
+    });
+    return { subscriptionId, obligationId };
+  }
+
+  /** The invoice of a legacy obligation as the pre-cutover stack had issued it (bound and open). */
+  async function preCutoverInvoice(userId: string, obligationId: string): Promise<PaymentInvoice> {
+    const paymentId = randomUUID();
+    const publicPaymentId = randomUUID();
+    const invoiceId = `pre-cutover-${paymentId}`;
+    const validUntil = new Date(AT.getTime() + 3_600_000);
+    await db.client.query(
+      `INSERT INTO payments
+         (id,public_payment_id,idempotency_key,user_id,purpose,challenge_checkout_id,billing_obligation_id,asset,network,status,provider,
+          provider_reference,provider_status,provider_metadata,created_at,updated_at,version)
+       VALUES ($1,$2,$3,$4,'SUBSCRIPTION_PURCHASE',
+               (SELECT s.initial_checkout_id FROM billing_obligations o JOIN weekly_subscriptions s ON s.id=o.subscription_id WHERE o.id=$5),
+               $5,'CRYPTO','NOWPAYMENTS_HOSTED','AWAITING_PAYMENT','MOCK',$6,'new','{}'::jsonb,$7,$7,0)`,
+      [
+        paymentId,
+        publicPaymentId,
+        `${userId}:billing:${randomUUID()}`,
+        userId,
+        obligationId,
+        invoiceId,
+        AT,
+      ],
+    );
+    await db.client.query(
+      "UPDATE billing_obligations SET invoice_issued_at=$2, invoice_valid_until=$3, updated_at=$2, version=version+1 WHERE id=$1",
+      [obligationId, AT, validUntil],
+    );
+    const invoice: PaymentInvoice = Object.freeze({
+      id: invoiceId,
+      providerInvoiceId: invoiceId,
+      validUntil: null,
+      validUntilSource: "LOCAL_CHECKOUT",
+      orderId: publicPaymentId,
+      amount: "9.00000000",
+      currency: "USD",
+      status: "new",
+      checkoutLink: `https://example.test/invoice/${invoiceId}`,
+      expiresAt: validUntil,
+      createdAt: AT,
+      cryptoAmount: "0.000250000000000000",
+      cryptoCurrency: "BTC",
+      receivedAmount: null,
+      confirmations: 0,
+      parentId: null,
+      childIds: Object.freeze([]),
+      switchId: null,
+    });
+    provider.putInvoice(invoice);
+    return invoice;
   }
 
   /** Every table a legacy settlement could touch, as counts. */

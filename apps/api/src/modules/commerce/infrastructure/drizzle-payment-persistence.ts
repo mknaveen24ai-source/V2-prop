@@ -577,6 +577,28 @@ export class DrizzlePaymentPersistence implements PaymentPersistencePort {
     );
   }
 
+  async recordUnparseableIpn(input: {
+    readonly providerPaymentId: string | null;
+    readonly reason: string;
+    readonly bodyBytes: number;
+    readonly receivedAt: Date;
+  }): Promise<void> {
+    await this.database.query(
+      `INSERT INTO security_events
+         (id,principal_type,principal_id,event_type,success,metadata,created_at)
+       VALUES ($1,'ADMIN',NULL,'NOWPAYMENTS_IPN_UNPARSEABLE',false,$2::jsonb,$3)`,
+      [
+        randomUUID(),
+        JSON.stringify({
+          providerPaymentId: input.providerPaymentId,
+          reason: input.reason,
+          bodyBytes: input.bodyBytes,
+        }),
+        input.receivedAt,
+      ],
+    );
+  }
+
   claimInboxBatch(input: InboxClaimInput): Promise<readonly ClaimedInboxEntry[]> {
     return withTransaction(this.database.pool, async (transaction) => {
       const candidates = await transaction.query<{ id: string } & Record<string, unknown>>(
@@ -827,7 +849,7 @@ export class DrizzlePaymentPersistence implements PaymentPersistencePort {
                   expected_asset_quantity=COALESCE(NULLIF($4::numeric,0),expected_asset_quantity),
                   received_asset_quantity=COALESCE($5::numeric,received_asset_quantity),
                   provider_expires_at=COALESCE($6,provider_expires_at),
-                  detected_at=CASE WHEN $3 IN ('DETECTED','CONFIRMING','CONFIRMED') THEN COALESCE(detected_at,$7) ELSE detected_at END,
+                  detected_at=CASE WHEN $3 IN ('DETECTED','CONFIRMING','CONFIRMED') AND COALESCE($5::numeric,0)>0 THEN COALESCE(detected_at,$7) ELSE detected_at END,
                   confirmed_at=CASE WHEN $3='CONFIRMED' THEN COALESCE(confirmed_at,$7) ELSE confirmed_at END,
                   reconciled_at=$7,last_provider_contact_at=$7,
                   next_reconciliation_at=CASE WHEN $8::boolean THEN COALESCE(CASE WHEN $9='INBOX' THEN next_reconciliation_at END,$10) ELSE NULL END,
@@ -896,12 +918,26 @@ export class DrizzlePaymentPersistence implements PaymentPersistencePort {
               "Confirmed payment requires transaction-bound fulfillment",
             );
           }
+          // NP-FIX H1: the binder's invoice-validity gate compares the EARLIEST authenticated funds
+          // observation with the checkout deadline, not the (possibly much later) retrieval of the
+          // `finished` evidence. `detected_at` is written only by this transaction from an
+          // authenticated retrieval that showed funds (our clock, never an IPN-body or provider
+          // timestamp), so it is the first such observation; a first observation that is already
+          // `finished` falls back to this retrieval time.
+          const detected = await transaction.query<
+            { detected_at: Date | null } & Record<string, unknown>
+          >("SELECT detected_at FROM payments WHERE id=$1", [row.id]);
+          const detectedAt = detected.rows[0]?.detected_at ?? null;
+          const verifiedAt =
+            detectedAt !== null && detectedAt.getTime() < input.retrievedAt.getTime()
+              ? detectedAt
+              : input.retrievedAt;
           const capability = paymentSettlementTransactionForDatabaseTransaction(transaction);
           await input.fulfill(
             capability,
             row.challenge_checkout_id,
             row.id,
-            input.retrievedAt,
+            verifiedAt,
             invoiceView,
           );
         }

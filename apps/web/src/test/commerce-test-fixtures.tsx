@@ -136,14 +136,6 @@ function cloneRoute(route: Response): Response {
 export function installCommerceFetch(overrides: Readonly<Record<string, MockRoute>> = {}) {
   const routes: Record<string, MockRoute> = {
     "GET /api/v1/me": success(trader),
-    "GET /api/v1/billing/dashboard": success({
-      asOf: "2026-10-17T12:00:00Z",
-      paymentWindowOpen: true,
-      nextPaymentWindow: { start: "2026-10-17T00:00:00Z", end: "2026-10-19T00:00:00Z" },
-      nextEligibleWeek: "2026-10-19T00:00:00Z",
-      subscriptions: [],
-      payments: [],
-    }),
     "GET /api/v1/challenge-products": success([product]),
     ["GET /api/v1/challenge-products/" + PRODUCT_ID]: success(product),
     ["GET /api/v1/challenge-orders/" + PUBLIC_ORDER_ID]: success(order),

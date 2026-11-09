@@ -182,7 +182,7 @@ describe("Persisted mixed bundle replay on the fully migrated database", () => {
           [],
         )
       ).rows,
-    ).toEqual([{ n: 68 }]);
+    ).toEqual([{ n: 69 }]);
     const first = products.rows.find((product) => Number(product.account_size) === 10000);
     const second = products.rows.find((product) => Number(product.account_size) === 25000);
     if (first === undefined || second === undefined) throw new Error("Canonical products missing");

@@ -5,6 +5,7 @@ import {
 } from "@propfirm/database/test-utils";
 import type { InstrumentSessionSchedule } from "@propfirm/database";
 import { randomUUID } from "node:crypto";
+import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { loadDatabaseToolingConfig } from "@propfirm/config/database-tooling";
 import {
@@ -580,6 +581,33 @@ describe("position close provenance against PostgreSQL", () => {
       account_lifecycle_holds: "0",
       account_activity_events: "0",
       account_liquidation_intents: "0",
+    });
+  });
+
+  it("ENG-LEG-1 close persistence leaves the funded deadline pair untouched for an unmapped account and holds no 30-day writer", async () => {
+    const { input, fundedId } = await seedFunded();
+    const before = await fundedOldOwnerState(fundedId);
+    await persistence.close({ ...input, reason: "STOP_LOSS" });
+    expect(await financialState(input)).toMatchObject({ position_status: "CLOSED" });
+    expect(await fundedOldOwnerState(fundedId)).toEqual(before);
+    // No production statement may write the retired columns again.
+    const source = readFileSync(
+      fileURLToPath(new URL("./postgres-position-close-persistence.ts", import.meta.url)),
+      "utf8",
+    );
+    expect(source).not.toMatch(/INTERVAL\s+'30 days'/i);
+    expect(source).not.toMatch(/SET[^;`]*inactivity_deadline_at/i);
+  });
+
+  it("ENG-LEG-2 close persistence leaves the funded deadline pair untouched for a mapped account while the lifecycle moves", async () => {
+    const { input: seeded, fundedId } = await seedFunded();
+    const lifecycleId = await openLifecycle(fundedId, seeded.accountId, 48);
+    const before = await fundedOldOwnerState(fundedId);
+    await persistence.close({ ...seeded, reason: "MANUAL", grossRealizedPnl: "50" });
+    expect(await fundedOldOwnerState(fundedId)).toEqual(before);
+    expect(await lifecycleRow(lifecycleId)).toMatchObject({
+      last_qualifying_activity_at: EXECUTED_AT,
+      inactivity_deadline_at: new Date(EXECUTED_AT.getTime() + 240 * HOUR),
     });
   });
 

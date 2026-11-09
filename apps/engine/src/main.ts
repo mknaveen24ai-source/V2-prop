@@ -105,7 +105,8 @@ await initErrorReporting({
 });
 const database = createDatabaseClient({
   databaseUrl: config.database.url,
-  pool: { max: config.database.poolMax },
+  // Phase 9 R1 H1: a stable name so the cutover session fence can see this pool.
+  pool: { max: config.database.poolMax, application_name: "prop-venturas-engine" },
 });
 const clock = new SystemClock();
 const utcRiskBoundary: PostgresUtcRiskBoundary = new PostgresUtcRiskBoundary(

@@ -3,7 +3,11 @@
  * real PostgreSQL schema (design 4.3, 7.1). Recognition is upfront at settlement on the net basis.
  */
 import { withTransaction } from "@propfirm/database";
-import { setDatabaseRiskClock, type IsolatedTestDatabase } from "@propfirm/database/test-utils";
+import {
+  setDatabaseRiskClock,
+  withLegacyHistoryFixture,
+  type IsolatedTestDatabase,
+} from "@propfirm/database/test-utils";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { moneyFromString, moneyToString } from "@propfirm/shared/pricing";
 import { AffiliateAttributionService } from "./affiliate-attribution-service.js";
@@ -677,20 +681,25 @@ describe("affiliate commission (V39, V40, V45)", () => {
   it("one recognition owner per payment: the legacy table and the rolling table exclude each other", async () => {
     const s = await scenario();
     const rolling = await issue(s, { weeks: 1, category: "ORDINARY_RENEWAL", net: "10.00000000" });
-    await db.client.query(
-      `INSERT INTO weekly_affiliate_commissions(id,payment_id,obligation_id,affiliate_id,affiliate_code_id,rate,basis,amount,created_at)
-       VALUES (gen_random_uuid(),$1,$2,$3,$4,10,10,1,$5)`,
-      [rolling.paymentId, rolling.obligationId, s.affiliate.affiliateId, s.affiliate.codeId, T0],
+    // 0068 seals the legacy table; the single-owner guard is exercised through the test-only seam.
+    await withLegacyHistoryFixture(db, (t) =>
+      t.query(
+        `INSERT INTO weekly_affiliate_commissions(id,payment_id,obligation_id,affiliate_id,affiliate_code_id,rate,basis,amount,created_at)
+         VALUES (gen_random_uuid(),$1,$2,$3,$4,10,10,1,$5)`,
+        [rolling.paymentId, rolling.obligationId, s.affiliate.affiliateId, s.affiliate.codeId, T0],
+      ),
     );
     await expect(settle(s, rolling)).rejects.toThrow(/COMMISSION_SINGLE_OWNER/);
 
     const second = await issue(s, { weeks: 1, category: "ORDINARY_RENEWAL", net: "10.00000000" });
     await settle(s, second);
     await expect(
-      db.client.query(
-        `INSERT INTO weekly_affiliate_commissions(id,payment_id,obligation_id,affiliate_id,affiliate_code_id,rate,basis,amount,created_at)
-         VALUES (gen_random_uuid(),$1,$2,$3,$4,10,10,1,$5)`,
-        [second.paymentId, second.obligationId, s.affiliate.affiliateId, s.affiliate.codeId, T0],
+      withLegacyHistoryFixture(db, (t) =>
+        t.query(
+          `INSERT INTO weekly_affiliate_commissions(id,payment_id,obligation_id,affiliate_id,affiliate_code_id,rate,basis,amount,created_at)
+           VALUES (gen_random_uuid(),$1,$2,$3,$4,10,10,1,$5)`,
+          [second.paymentId, second.obligationId, s.affiliate.affiliateId, s.affiliate.codeId, T0],
+        ),
       ),
     ).rejects.toThrow(/COMMISSION_SINGLE_OWNER/);
   });

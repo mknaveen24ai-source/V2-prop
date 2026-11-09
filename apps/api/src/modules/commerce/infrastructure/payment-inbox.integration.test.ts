@@ -89,6 +89,55 @@ describe("provider payment inbox against PostgreSQL", () => {
     expect(await inboxRows(evidence.providerPaymentId)).toHaveLength(2);
   });
 
+  it("NP-FIX M1 a signed IPN with unusable claims is stored as a trigger and still settles by retrieval", async () => {
+    const fixture = await world.freshPayment();
+    const evidence = finished(fixture);
+    world.provider.putPaymentEvidence(evidence);
+    await onlyDue(evidence.providerPaymentId);
+    // An authentic body whose amount token exceeds the supported precision cannot be normalized.
+    const unusable = world.provider.callbackRequest({
+      payment_id: evidence.providerPaymentId,
+      payment_status: "finished",
+      pay_amount: "0.0000000000000000001",
+    });
+    const received = await world.rig.receiver.execute({
+      rawBody: unusable.body,
+      signatureHeader: unusable.signature,
+      sourceFingerprint: "test-source",
+    });
+    expect(received.inserted).toBe(true);
+    const events = await query<{ event_type: string; metadata: Record<string, unknown> }>(
+      "SELECT event_type, metadata FROM security_events WHERE event_type='NOWPAYMENTS_IPN_UNPARSEABLE' ORDER BY created_at DESC LIMIT 1",
+    );
+    expect(events.rows[0]?.metadata).toMatchObject({
+      providerPaymentId: evidence.providerPaymentId,
+      reason: "PAYMENT_PROVIDER_PRECISION_UNSUPPORTED",
+    });
+    expect(
+      (
+        await query(
+          "SELECT 1 FROM security_events WHERE event_type='NOWPAYMENTS_IPN_SIGNATURE_INVALID'",
+        )
+      ).rowCount,
+    ).toBe(0);
+    // Replays of the same bytes are acknowledged without a second row.
+    expect(
+      await world.rig.receiver.execute({
+        rawBody: unusable.body,
+        signatureHeader: unusable.signature,
+        sourceFingerprint: "test-source",
+      }),
+    ).toEqual({ id: received.id, inserted: false });
+    const counts = await world.rig.inbox.executeBatch();
+    expect(counts).toMatchObject({ claimed: 1, completed: 1, failed: 0 });
+    const [row] = await inboxRows(evidence.providerPaymentId);
+    expect(row).toMatchObject({
+      state: "COMPLETED",
+      payment_id: fixture.payment.id,
+      completion: "CONFIRMED:CONFIRMED",
+    });
+  });
+
   it("NP-A3 drains a received IPN through authenticated retrieval and completes it with the settlement", async () => {
     const fixture = await world.freshPayment();
     await onlyDue(`pay-${fixture.invoice.id}`);

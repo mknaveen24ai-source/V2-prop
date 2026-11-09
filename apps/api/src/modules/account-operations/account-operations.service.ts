@@ -509,6 +509,19 @@ export class AccountOperationsService {
           "Account is not eligible for this Admin lock operation",
         );
       if (action === "UNLOCK") {
+        // PV-ROLLING-MODEL-002 M2: a quarantined legacy account has no lifecycle, so an unlock
+        // would leave an ACTIVE account with no inactivity, expiry or billing authority. The
+        // adoption row is immutable and the schema has no reviewed disposition that lifts a
+        // quarantine, so the refusal is unconditional and writes nothing.
+        const quarantined = await transaction.query(
+          "SELECT 1 FROM account_lifecycle_adoptions WHERE trading_account_id=$1 AND disposition='QUARANTINED'",
+          [accountId],
+        );
+        if (quarantined.rowCount !== 0)
+          throw new AccountOperationsError(
+            "ACCOUNT_LIFECYCLE_QUARANTINED",
+            "A quarantined legacy account cannot be unlocked",
+          );
         // Reactivation is refused while a shared risk hold is unresolved (C3).
         await assertNoPendingAccountRiskHold(transaction, accountId);
         const blocked = await transaction.query<{ blocked: boolean } & QueryResultRow>(

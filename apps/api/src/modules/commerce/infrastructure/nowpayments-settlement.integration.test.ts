@@ -200,6 +200,101 @@ describe("NOWPayments settlement against PostgreSQL", () => {
     expect(await paymentRow(fixture)).toMatchObject({ status: "CONFIRMED", settlement: "SETTLED" });
   });
 
+  describe("NP-FIX H1 the binder gate uses the earliest authenticated funds observation", () => {
+    const FUNDED = { actuallyPaid: "0.001000000000000000" };
+    const obligationState = async (fixture: BoundTestPayment) =>
+      (
+        await query<{ state: string; review_reason: string | null }>(
+          "SELECT state, review_reason FROM billing_obligations WHERE id=$1",
+          [fixture.obligationId],
+        )
+      ).rows[0]!;
+
+    it("settles when funds were authenticated before the deadline and finished is retrieved after it", async () => {
+      const fixture = await world.freshPayment();
+      expect(await apply(fixture, "pending", FUNDED)).toMatchObject({ decision: "PENDING" });
+      const detected = await query<{ detected_at: Date | null }>(
+        "SELECT detected_at FROM payments WHERE id=$1",
+        [fixture.payment.id],
+      );
+      expect(detected.rows[0]?.detected_at).not.toBeNull();
+      world.clock.advanceSeconds(70 * 60); // far beyond the 60 minute checkout deadline
+      expect(await apply(fixture, "completed", FUNDED)).toMatchObject({
+        decision: "CONFIRMED",
+        shouldFulfill: true,
+      });
+      expect(await obligationState(fixture)).toMatchObject({ state: "SETTLED" });
+      expect(await grants(fixture)).toMatchObject({ periods: 1, challenges: 1 });
+      // A replay of the same finished evidence changes nothing.
+      const before = await grants(fixture);
+      await apply(fixture, "completed", FUNDED);
+      expect(await grants(fixture)).toEqual(before);
+      expect(await obligationState(fixture)).toMatchObject({ state: "SETTLED" });
+    });
+
+    it("holds when the first authenticated funds observation is already after the deadline", async () => {
+      const fixture = await world.freshPayment();
+      world.clock.advanceSeconds(70 * 60);
+      await apply(fixture, "pending", FUNDED);
+      await apply(fixture, "completed", FUNDED);
+      expect(await obligationState(fixture)).toMatchObject({
+        state: "REVIEW",
+        review_reason: "INVOICE_VALIDITY_UNPROVEN",
+      });
+      expect(await grants(fixture)).toMatchObject({ periods: 0, challenges: 0 });
+    });
+
+    it("uses the retrieval time when no authenticated detection preceded a late finished", async () => {
+      const fixture = await world.freshPayment();
+      world.clock.advanceSeconds(70 * 60);
+      await apply(fixture, "completed", FUNDED);
+      expect(await obligationState(fixture)).toMatchObject({
+        state: "REVIEW",
+        review_reason: "INVOICE_VALIDITY_UNPROVEN",
+      });
+      expect(await grants(fixture)).toMatchObject({ periods: 0, challenges: 0 });
+    });
+
+    it("never counts a zero-fund observation as detection", async () => {
+      const fixture = await world.freshPayment();
+      await apply(fixture, "pending", { actuallyPaid: "0" });
+      const detected = await query<{ detected_at: Date | null }>(
+        "SELECT detected_at FROM payments WHERE id=$1",
+        [fixture.payment.id],
+      );
+      expect(detected.rows[0]?.detected_at).toBeNull();
+      world.clock.advanceSeconds(70 * 60);
+      await apply(fixture, "completed", FUNDED);
+      expect(await obligationState(fixture)).toMatchObject({
+        state: "REVIEW",
+        review_reason: "INVOICE_VALIDITY_UNPROVEN",
+      });
+    });
+  });
+
+  describe("NP-FIX M3 zero-fund observations never enter sticky review", () => {
+    it("keeps a first waiting payment pending when the status payload carries no invoice id", async () => {
+      const fixture = await world.freshPayment();
+      const applied = await apply(fixture, "new", { providerInvoiceId: null });
+      expect(applied).toMatchObject({
+        decision: "PENDING",
+        reason: "INVOICE_BINDING_UNPROVEN",
+        shouldFulfill: false,
+      });
+      const row = await paymentRow(fixture);
+      expect(row).toMatchObject({ status: "AWAITING_PAYMENT", manual_review_reason: null });
+      expect(row.next_at).not.toBeNull();
+      expect(await grants(fixture)).toEqual(NO_GRANT);
+      // With funds the same unproven binding is a review (fail closed).
+      const funded = await apply(fixture, "pending", {
+        providerInvoiceId: null,
+        actuallyPaid: "0.001000000000000000",
+      });
+      expect(funded).toMatchObject({ decision: "REVIEW", reason: "INVOICE_BINDING_UNPROVEN" });
+      expect((await paymentRow(fixture)).status).toBe("MISMATCH_REVIEW");
+    });
+  });
+
   it("NP-A7 rolls the whole settlement back when a later step fails, then settles on retry", async () => {
     const fixture = await world.freshPayment();
     // The fulfillment runs inside the settlement transaction; fail it AFTER the real grant step.

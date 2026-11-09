@@ -9,8 +9,8 @@
  * only rolling code issues `FUNDED_ACTIVATION` are carried over from the staging guard.
  */
 import "reflect-metadata";
-import { readdirSync, readFileSync, statSync } from "node:fs";
-import { dirname, join, relative, sep } from "node:path";
+import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { dirname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 import { RequestMethod } from "@nestjs/common";
 import { METHOD_METADATA, MODULE_METADATA, PATH_METADATA } from "@nestjs/common/constants.js";
@@ -28,7 +28,6 @@ import {
   AdminBillingCapabilityController,
   BillingCapabilityController,
 } from "./modules/billing/billing-capability.controller.js";
-import { BillingApiController } from "./modules/billing/billing-api.controller.js";
 import { BillingPaymentController } from "./modules/billing/billing-payment.controller.js";
 import {
   AdminRollingBillingController,
@@ -331,7 +330,8 @@ describe("Phase 9 cutover composition", () => {
   });
 
   it("the legacy billing controller is unregistered and its issuance routes serve no handler", () => {
-    expect(reachableControllers(AppModule).has(BillingApiController)).toBe(false);
+    // Phase 10 deleted the controller file itself; the routes must still serve no handler.
+    expect(existsSync(join(SRC, "modules/billing/billing-api.controller.ts"))).toBe(false);
     const keys = allRoutesInRegistrationOrder().map((route) => route.key);
     for (const legacy of [
       "POST /billing/subscriptions/:id/obligations",
@@ -399,14 +399,14 @@ describe("Phase 9 cutover composition", () => {
     expect(retirement.replace(/\/\*[\s\S]*?\*\//g, "")).not.toMatch(
       /weekly-billing-service|WeeklyBillingService/,
     );
-    // No production source other than the retired controller and the legacy service itself imports it.
-    // (`testing/` folders hold test-only fixtures wired over the real services, never loaded at runtime.)
+    // Phase 10 deleted the legacy service: no source (test fixtures included) imports it.
     const importers = sourceFiles(SRC)
-      .filter((file) => !file.includes(`${sep}testing${sep}`))
       .filter((file) => /weekly-billing-service\.js/.test(readFileSync(file, "utf8")))
       .map((file) => relative(SRC, file))
+      .filter((file) => file !== "rolling-cutover-composition.test.ts")
       .sort();
-    expect(importers).toEqual(["modules/billing/billing-api.controller.ts"]);
+    expect(importers).toEqual([]);
+    expect(existsSync(join(SRC, "modules/billing/weekly-billing-service.ts"))).toBe(false);
   });
 
   it("S7-R1: the standalone purchase gate guards payment initiation, fulfillment and manual bundles", () => {
@@ -502,7 +502,6 @@ describe("Phase 9 cutover composition", () => {
   });
 
   it("Phase 6: the Funded purchase kind is issued only by rolling billing code (S4)", () => {
-    expect(read("modules/billing/weekly-billing-service.ts")).not.toContain("FUNDED_ACTIVATION");
     expect(read("modules/billing/billing-router.ts")).not.toContain("FUNDED_ACTIVATION");
     expect(read("modules/billing/legacy-billing-retirement.ts")).not.toContain("FUNDED_ACTIVATION");
     const mentions = sourceFiles(SRC)
@@ -515,6 +514,8 @@ describe("Phase 9 cutover composition", () => {
       "modules/affiliates/affiliate-first-purchase-authority.ts",
       "modules/billing/billing-port.ts",
       "modules/billing/rolling-billing-service.ts",
+      // XR1-FIX B1: paid Funded activation route (POST billing/funded-activations).
+      "modules/billing/rolling-billing.controller.ts",
       "modules/billing/rolling-fulfillment.ts",
       "modules/funded/infrastructure/funded-activation-eligibility.ts",
     ]);

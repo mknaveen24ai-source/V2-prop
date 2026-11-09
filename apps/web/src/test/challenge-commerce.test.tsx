@@ -89,17 +89,24 @@ describe("authenticated challenge catalog and checkout", () => {
     expect(document.title).toBe("Weekly Checkout — Prop Venturas");
   }, 10_000);
 
-  it("keeps weekday payment entry disabled", async () => {
-    installCommerceFetch({
-      "GET /api/v1/billing/dashboard": success({
-        paymentWindowOpen: false,
-        subscriptions: [],
-        payments: [],
-      }),
-    });
+  it("renders only the rolling checkout and sends no retired billing request", async () => {
+    const fetchSpy = installCommerceFetch();
     renderCommerceRoute(`/app/challenges/${PRODUCT_ID}/checkout`);
-    expect(await screen.findByRole("button", { name: "Create Payment Invoice" })).toBeDisabled();
-    expect(screen.getByLabelText("Coupon code")).toBeVisible();
-    expect(screen.getByRole("button", { name: "Apply coupon" })).toBeDisabled();
+    expect(
+      await screen.findByRole("heading", { name: "Start a weekly One-Step evaluation" }),
+    ).toBeVisible();
+    // The capability read is not mocked here, so the rolling action stays unavailable (fail closed).
+    expect(await screen.findByText(/No payment can be created from this page/)).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Create Payment Invoice" })).toBeNull();
+    expect(screen.queryByLabelText("Coupon code")).toBeNull();
+    const paths = fetchSpy.mock.calls.map(
+      ([input]) =>
+        new URL(
+          typeof input === "string" ? input : input instanceof URL ? input.href : input.url,
+          "https://web.example.test",
+        ).pathname,
+    );
+    expect(paths).not.toContain("/api/v1/billing/dashboard");
+    expect(paths).not.toContain("/api/v1/billing/coupons/preview");
   });
 });

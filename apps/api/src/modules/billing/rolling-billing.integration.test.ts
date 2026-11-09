@@ -10,9 +10,10 @@ import { NowPaymentsTestRig, testPaymentPolicy } from "../commerce/testing/nowpa
  * and release itself runs through the real services, writers and guards.
  */
 import { randomUUID } from "node:crypto";
-import type { IsolatedTestDatabase } from "@propfirm/database/test-utils";
+import { withTransaction } from "@propfirm/database";
+import { withLegacyHistoryFixture, type IsolatedTestDatabase } from "@propfirm/database/test-utils";
 import { MockPaymentProvider, type PaymentInvoice } from "@propfirm/providers";
-import { WeeklyBillingCalendar, type Clock } from "@propfirm/shared/time";
+import type { Clock } from "@propfirm/shared/time";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { AffiliateDiscountService } from "../affiliates/affiliate-discount-service.js";
 import {
@@ -45,7 +46,7 @@ import {
 import { BillingRouter } from "./billing-router.js";
 import { InitiateBillingPayment } from "./initiate-billing-payment.js";
 import { RollingBillingService } from "./rolling-billing-service.js";
-import { WeeklyBillingService } from "./weekly-billing-service.js";
+import { LegacyBillingRetirement } from "./legacy-billing-retirement.js";
 
 const WEEK_SECONDS = 604_800;
 const HOUR = 3_600_000;
@@ -67,7 +68,8 @@ describe("rolling billing service on PostgreSQL (RB)", () => {
   const clock = new OffsetClock();
   let provider: MockPaymentProvider;
   let rolling: RollingBillingService;
-  let legacy: WeeklyBillingService;
+  let commercePersistence: DrizzleCommercePersistence;
+  let fulfillmentUseCase: FulfillPaidChallengeOrderUseCase;
   let payments: DrizzlePaymentPersistence;
   let initiation: InitiateBillingPayment;
   let settlement: NowPaymentsTestRig;
@@ -124,8 +126,9 @@ describe("rolling billing service on PostgreSQL (RB)", () => {
       { generate: randomUUID },
     );
     const fulfillment = new FulfillPaidChallengeOrderUseCase(commerce, creation, clock);
+    commercePersistence = commerce;
+    fulfillmentUseCase = fulfillment;
     discounts = new AffiliateDiscountService(db.client);
-    legacy = new WeeklyBillingService(db.client, new WeeklyBillingCalendar(clock), orders);
     rolling = new RollingBillingService({
       database: db.client,
       clock,
@@ -133,7 +136,7 @@ describe("rolling billing service on PostgreSQL (RB)", () => {
       fulfillment,
       eligibility: port,
     });
-    const router = new BillingRouter(legacy, rolling);
+    const router = new BillingRouter(new LegacyBillingRetirement(db.client, clock), rolling);
     payments = new DrizzlePaymentPersistence(db.client, router);
     provider = new MockPaymentProvider({ clock });
     initiation = new InitiateBillingPayment(router, payments, provider, testPaymentPolicy());
@@ -908,6 +911,50 @@ describe("rolling billing service on PostgreSQL (RB)", () => {
     ).rejects.toMatchObject({ code: "BILLING_RELEASE_NOT_HELD" });
   });
 
+  it("RB-RELEASE-REFUND a held receipt whose payment the provider later refunded is never released into entitlement", async () => {
+    const userId = await newUser();
+    const o = issued(await purchase(userId, 1));
+    const due = await invoiceFor(userId, o.obligationId);
+    gate.deny = true;
+    await complete(due.invoice);
+    expect(await obligation(o.obligationId)).toMatchObject({
+      state: "REVIEW",
+      review_reason: "D17_TEST_BLOCK",
+    });
+    // The provider reports a refund on the held payment: the correction observer takes the review reason.
+    await settlement.apply({
+      invoice: { ...due.invoice, status: "refunded" },
+      trigger: "SCHEDULED",
+    });
+    expect(
+      await row<{ status: string; reason: string; provider: string }>(
+        "SELECT status, manual_review_reason AS reason, provider_status AS provider FROM payments WHERE id=$1",
+        [due.paymentId],
+      ),
+    ).toMatchObject({
+      status: "MANUAL_REVIEW",
+      reason: "BILLING_PROVIDER_CORRECTION_REVIEW_REQUIRED",
+    });
+    gate.deny = false;
+    const journalBefore = await journal(due.paymentId);
+    await expect(
+      rolling.releaseHeldReceipt(admin.adminId, o.obligationId, {
+        reason: "Attempt to release refunded money",
+        auditEventId: (await audited("billing.release")).auditEventId,
+      }),
+    ).rejects.toMatchObject({ code: "BILLING_RELEASE_PAYMENT_REFUNDED" });
+    // Nothing moved: still held, no entitlement, no challenge, no new journal, payment untouched.
+    expect((await obligation(o.obligationId))["state"]).toBe("REVIEW");
+    expect(await periods(o.subscriptionId)).toHaveLength(0);
+    expect((await subscription(o.subscriptionId)).paid_through).toBeNull();
+    expect(await count("SELECT 1 FROM challenges WHERE user_id=$1", [userId])).toBe(0);
+    expect(await journal(due.paymentId)).toEqual(journalBefore);
+    expect(
+      (await row<{ status: string }>("SELECT status FROM payments WHERE id=$1", [due.paymentId]))
+        .status,
+    ).toBe("MANUAL_REVIEW");
+  });
+
   it("RB-INVOICE a transfer verified after the invoice validity is held; the coverage state is never consulted", async () => {
     const userId = await newUser();
     const o = issued(await purchase(userId, 1));
@@ -935,6 +982,28 @@ describe("rolling billing service on PostgreSQL (RB)", () => {
     expect(bound.issued).not.toBeNull();
     expect(bound.until).not.toBeNull();
     expect(bound.deadline).toBeNull();
+  });
+
+  it("RB-INVOICE-2 (R1-U2 L3) a provider invoice claiming a later expiry cannot extend the stored invoice validity", async () => {
+    const userId = await newUser();
+    const o = issued(await purchase(userId, 1));
+    const due = await invoiceFor(userId, o.obligationId);
+    const stored = () =>
+      row<{ until: string | null; payment_expires: string | null }>(
+        `SELECT o.invoice_valid_until::text AS until, p.expires_at::text AS payment_expires
+           FROM billing_obligations o JOIN payments p ON p.billing_obligation_id=o.id WHERE o.id=$1`,
+        [o.obligationId],
+      );
+    const before = await stored();
+    expect(before.until).not.toBeNull();
+    clock.offsetMs = 70 * 60_000; // beyond the 60 minute local checkout deadline
+    await complete({ ...due.invoice, expiresAt: new Date("2027-01-01T00:00:00.000Z") });
+    expect(await stored()).toEqual(before);
+    expect(await obligation(o.obligationId)).toMatchObject({
+      state: "REVIEW",
+      review_reason: "INVOICE_VALIDITY_UNPROVEN",
+    });
+    expect(await periods(o.subscriptionId)).toHaveLength(0);
   });
 
   it("RB-TERMINAL a terminal target refuses new money, holds a payment that reaches it and stays held on release", async () => {
@@ -1033,6 +1102,31 @@ describe("rolling billing service on PostgreSQL (RB)", () => {
     );
     expect(types).toContain("WEEKLY_BILLING_CORRECTION:SUBSCRIPTION_REVENUE:DEBIT");
     expect(types).toContain("WEEKLY_BILLING_CORRECTION:PROVIDER_CLEARING:CREDIT");
+    // R1-U2 M3: replaying the same provider reversal writes exactly one correction transaction
+    // (two entries) and never a second event, with exact decimal amounts.
+    const corrections = () =>
+      count(
+        "SELECT 1 FROM ledger_transactions WHERE source_id=$1 AND transaction_type='WEEKLY_BILLING_CORRECTION'",
+        [paid.paymentId],
+      );
+    expect(await corrections()).toBe(1);
+    const journalBeforeReplay = await journal(paid.paymentId);
+    await settlement.apply({
+      invoice: { ...paid.invoice, status: "refunded" },
+      trigger: "SCHEDULED",
+    });
+    expect(await corrections()).toBe(1);
+    expect(
+      await count("SELECT 1 FROM ledger_transactions WHERE idempotency_key=$1", [
+        `weekly-correction:${paid.paymentId}`,
+      ]),
+    ).toBe(1);
+    expect(await journal(paid.paymentId)).toEqual(journalBeforeReplay);
+    const correctionAmounts = journalBeforeReplay
+      .filter((r) => r.transaction_type === "WEEKLY_BILLING_CORRECTION")
+      .map((r) => r.amount);
+    expect(correctionAmounts).toEqual(["14.99000000", "14.99000000"]);
+    expect(await outboxOf("WeeklyBillingCorrectionReviewRequired", subscriptionId)).toHaveLength(1);
     const after = await subscription(subscriptionId);
     expect(after.paid_through).toBe(before.paid_through);
     expect(after.billing_state).toBe("PAID");
@@ -1493,7 +1587,7 @@ describe("rolling billing service on PostgreSQL (RB)", () => {
     });
   });
 
-  it("RB-COUPON-4 a rolling campaign works on any weekday only inside its window and is unusable by the legacy checkout", async () => {
+  it("RB-COUPON-4 a rolling campaign works on any weekday only inside its window and a calendar campaign is unusable", async () => {
     const future = await rollingCoupon({
       startsAt: new Date(Date.now() + DAY).toISOString(),
       expiresAt: new Date(Date.now() + 8 * DAY).toISOString(),
@@ -1502,23 +1596,56 @@ describe("rolling billing service on PostgreSQL (RB)", () => {
       "COUPON_SCHEDULED",
     );
     const open = await rollingCoupon();
-    // The legacy service refuses a campaign without a Monday period before reserving anything.
-    // A Saturday noon inside the open campaign window (the legacy payment window is open on Saturday);
-    // derived from the real clock so the case does not age out of the campaign window.
-    const saturday = new Date(Date.now() + DAY);
-    saturday.setUTCDate(saturday.getUTCDate() + ((6 - saturday.getUTCDay() + 7) % 7));
-    saturday.setUTCHours(12, 0, 0, 0);
-    clock.fixed = saturday;
-    await expect(
-      legacy.purchase({
-        userId: await newUser(),
-        productId,
-        couponCode: open.code_display,
-        idempotencyKey: randomUUID(),
-      }),
-    ).rejects.toThrow("COUPON_PERIOD_NOT_ELIGIBLE");
-    clock.fixed = null;
     expect(await count("SELECT 1 FROM coupon_reservations WHERE coupon_id=$1", [open.id])).toBe(0);
+    // A pre-cutover calendar campaign (Monday period, planted through the history seam) is unusable
+    // by a rolling invoice even inside its own window: refused before any reservation exists.
+    const calendarId = randomUUID();
+    const calendarCode = `CAL${Date.now() % 100000000}`;
+    const period = new Date(Date.now() + 14 * DAY);
+    period.setUTCDate(period.getUTCDate() - ((period.getUTCDay() + 6) % 7));
+    period.setUTCHours(0, 0, 0, 0);
+    const windowStart = new Date(period.getTime() - 40 * HOUR);
+    const windowEnd = new Date(period.getTime() - HOUR);
+    await withLegacyHistoryFixture(db, (tx) =>
+      tx.query(
+        `INSERT INTO coupons(id,code_normalized,code_display,discount_type,discount_value,active,starts_at,expires_at,
+                             global_usage_limit,created_by_admin_id,updated_by_admin_id,created_at,updated_at,campaign_name,
+                             description,draft,terms,weekly_period_start,reuse_policy)
+         VALUES($1,$2,$2,'PERCENTAGE','25',true,$5,$6,5,$3,$3,now(),now(),'Calendar history','history',false,
+                $4::jsonb,$7,'ONE_TIME_PER_USER')`,
+        [
+          calendarId,
+          calendarCode,
+          admin.adminId,
+          JSON.stringify({
+            productIds: [productId],
+            accountSizes: [],
+            allActiveProducts: false,
+            purposes: ["SUBSCRIPTION_PURCHASE", "SUBSCRIPTION_RENEWAL"],
+            firstPurchaseOnly: false,
+            customerIds: [],
+          }),
+          windowStart,
+          windowEnd,
+          period,
+        ],
+      ),
+    );
+    await expect(
+      withTransaction(db.client.pool, (tx) =>
+        new CouponService(db.client).eligible(tx, {
+          userId: randomUUID(),
+          productId,
+          purpose: "SUBSCRIPTION_PURCHASE",
+          couponCode: calendarCode,
+          baseAmount: "14.99000000",
+          at: new Date(period.getTime() - 24 * HOUR),
+        }),
+      ),
+    ).rejects.toThrow("COUPON_PERIOD_NOT_ELIGIBLE");
+    expect(await count("SELECT 1 FROM coupon_reservations WHERE coupon_id=$1", [calendarId])).toBe(
+      0,
+    );
     // Funded unlock is never a rolling purpose.
     await expect(
       rollingCoupon({
@@ -1526,7 +1653,7 @@ describe("rolling billing service on PostgreSQL (RB)", () => {
           productIds: [productId],
           accountSizes: [],
           allActiveProducts: false,
-          purposes: ["FUNDED_UNLOCK"],
+          purposes: ["FUNDED_UNLOCK"] as never,
           firstPurchaseOnly: false,
           customerIds: [],
         },
@@ -1572,38 +1699,456 @@ describe("rolling billing service on PostgreSQL (RB)", () => {
   });
 
   // ---------------------------------------------------------------------------------------------
-  // Inertness: the legacy obligation shape still settles through the same router
+  // Phase 10: financial invariants of the retired calendar suite, re-proved on the rolling model
   // ---------------------------------------------------------------------------------------------
 
-  it("RB-INERT-4 a legacy weekly obligation is issued, paid and settled by the legacy service through the router, with no rolling row written", async () => {
-    clock.fixed = new Date("2026-11-07T12:00:00.000Z"); // Saturday: the legacy payment window is open
-    const userId = await newUser();
-    const o = await legacy.purchase({ userId, productId, idempotencyKey: randomUUID() });
-    expect(o).toMatchObject({ amount: "9.00000000", periodStart: "2026-11-09T00:00:00.000Z" });
-    const due = await invoiceFor(userId, o.obligationId);
-    await complete(due.invoice);
-    const legacyRow = await row<{
-      state: string;
-      purchased_weeks: number | null;
-      kind: string | null;
-    }>(
-      `SELECT o.state, o.purchased_weeks, b.kind FROM billing_obligations o JOIN billing_periods b ON b.obligation_id=o.id WHERE o.id=$1`,
-      [o.obligationId],
+  it("RB-COUPON-6 capacity and budget hold under a race, one use per customer, scope and code collisions are refused", async () => {
+    // Capacity 1: two simultaneous buyers, whatever the interleaving, exactly one reservation wins.
+    const single = await rollingCoupon({ globalUsageLimit: 1 });
+    const racers = [await newUser(), await newUser()];
+    const outcomes = await Promise.allSettled(
+      racers.map((userId) => purchase(userId, 1, { couponCode: single.code_display })),
     );
-    expect(legacyRow).toEqual({ state: "SETTLED", purchased_weeks: null, kind: null });
+    expect(outcomes.filter((o) => o.status === "fulfilled")).toHaveLength(1);
+    const lost = outcomes.find((o) => o.status === "rejected") as PromiseRejectedResult;
+    expect((lost.reason as Error).message).toBe("COUPON_EXHAUSTED");
     expect(
-      await row<{ scope: string | null; plan: string | null; activated: string | null }>(
-        "SELECT scope, plan, activated_at::text AS activated FROM weekly_subscriptions WHERE id=$1",
-        [o.subscriptionId],
+      await count("SELECT 1 FROM coupon_reservations WHERE coupon_id=$1 AND state<>'RELEASED'", [
+        single.id,
+      ]),
+    ).toBe(1);
+
+    // Budget: a fixed 6.00 discount against a 10.00 budget admits one use only (exact decimals).
+    const budgeted = await rollingCoupon({
+      discountType: "FIXED",
+      discountValue: "6",
+      budget: "10",
+      globalUsageLimit: 5,
+    });
+    issued(await purchase(await newUser(), 1, { couponCode: budgeted.code_display }));
+    await expect(
+      purchase(await newUser(), 1, { couponCode: budgeted.code_display }),
+    ).rejects.toThrow("COUPON_BUDGET_EXHAUSTED");
+
+    // Customer scope and first-purchase scope.
+    const target = await newUser();
+    const scoped = await rollingCoupon({
+      terms: {
+        productIds: [productId],
+        accountSizes: [],
+        allActiveProducts: false,
+        purposes: ["SUBSCRIPTION_PURCHASE"],
+        firstPurchaseOnly: false,
+        customerIds: [target],
+      },
+    });
+    await expect(purchase(await newUser(), 1, { couponCode: scoped.code_display })).rejects.toThrow(
+      "COUPON_CUSTOMER_NOT_ELIGIBLE",
+    );
+    issued(await purchase(target, 1, { couponCode: scoped.code_display }));
+    const firstOnly = await rollingCoupon({
+      terms: {
+        productIds: [productId],
+        accountSizes: [],
+        allActiveProducts: false,
+        purposes: ["SUBSCRIPTION_PURCHASE"],
+        firstPurchaseOnly: true,
+        customerIds: [],
+      },
+    });
+    const returning = await newUser();
+    await paidPurchase(returning, 1);
+    await expect(purchase(returning, 1, { couponCode: firstOnly.code_display })).rejects.toThrow(
+      "COUPON_FIRST_PURCHASE_ONLY",
+    );
+
+    // A changed campaign version is refused (COUPON_CHANGED); an unknown code is not found.
+    const versioned = await rollingCoupon();
+    await expect(
+      purchase(await newUser(), 1, {
+        couponCode: versioned.code_display,
+        couponVersion: String(Number(versioned.version) + 1),
+      }),
+    ).rejects.toThrow("COUPON_CHANGED");
+    await expect(purchase(await newUser(), 1, { couponCode: "NO-SUCH-CODE" })).rejects.toThrow(
+      "COUPON_NOT_FOUND",
+    );
+
+    // Code collisions are case-insensitive; an elapsed window cannot be created.
+    await expect(rollingCoupon({ code: single.code_display.toLowerCase() })).rejects.toThrow(
+      "COUPON_CODE_EXISTS",
+    );
+    await expect(
+      rollingCoupon({
+        startsAt: new Date(Date.now() - 3 * DAY).toISOString(),
+        expiresAt: new Date(Date.now() - DAY).toISOString(),
+      }),
+    ).rejects.toThrow("COUPON_WINDOW_ELAPSED");
+  });
+
+  it("RB-COUPON-7 an issued discounted invoice is honored after the campaign is deactivated", async () => {
+    const coupon = await rollingCoupon({ discountValue: "25" });
+    const buyer = await newUser();
+    const view = issued(await purchase(buyer, 1, { couponCode: coupon.code_display }));
+    const due = await invoiceFor(buyer, view.obligationId);
+    await q("UPDATE coupons SET active=false, version=version+1 WHERE id=$1", [coupon.id]);
+    await complete(due.invoice);
+    expect((await obligation(view.obligationId))["state"]).toBe("SETTLED");
+    expect(
+      (
+        await row<{ state: string }>(
+          "SELECT state FROM coupon_reservations WHERE obligation_id=$1",
+          [view.obligationId],
+        )
+      ).state,
+    ).toBe("REDEEMED");
+    expect((await journal(due.paymentId))[0]).toMatchObject({ amount: "11.24250000" });
+    // The deactivated campaign admits no further reservation.
+    await expect(purchase(await newUser(), 1, { couponCode: coupon.code_display })).rejects.toThrow(
+      "COUPON_INACTIVE",
+    );
+  });
+
+  it("RB-COUPON-8 a proven failed create releases the reservation, an ambiguous create never does", async () => {
+    const service = new CouponService(db.client);
+    const ambiguous = await rollingCoupon({ discountValue: "25", globalUsageLimit: 1 });
+    const first = issued(
+      await purchase(await newUser(), 1, { couponCode: ambiguous.code_display }),
+    );
+    const owner = (
+      await row<{ user_id: string }>("SELECT s.user_id FROM weekly_subscriptions s WHERE s.id=$1", [
+        first.subscriptionId,
+      ])
+    ).user_id;
+    const reserved = await rolling.reservePayment({
+      userId: owner,
+      obligationId: first.obligationId,
+      idempotencyKey: randomUUID(),
+    });
+    await payments.markCreateUnknown(reserved.id, "SYNTHETIC_AMBIGUOUS_CREATE", clock.now());
+    await service.recover(clock.now());
+    await expect(
+      purchase(await newUser(), 1, { couponCode: ambiguous.code_display }),
+    ).rejects.toThrow("COUPON_EXHAUSTED");
+
+    const proven = await rollingCoupon({ discountValue: "25", globalUsageLimit: 1 });
+    const second = issued(await purchase(await newUser(), 1, { couponCode: proven.code_display }));
+    const secondOwner = (
+      await row<{ user_id: string }>("SELECT s.user_id FROM weekly_subscriptions s WHERE s.id=$1", [
+        second.subscriptionId,
+      ])
+    ).user_id;
+    const created = await rolling.reservePayment({
+      userId: secondOwner,
+      obligationId: second.obligationId,
+      idempotencyKey: randomUUID(),
+    });
+    await payments.markCreateFailed(created.id, "SYNTHETIC_NONAMBIGUOUS_FAILURE", clock.now());
+    await service.recover(clock.now());
+    expect(
+      issued(await purchase(await newUser(), 1, { couponCode: proven.code_display }))
+        .discountSource,
+    ).toBe("COUPON");
+  });
+
+  it("RB-COUPON-9 an expired invoice releases its reservation only after provider validity, and late money is held for review", async () => {
+    const service = new CouponService(db.client);
+    const coupon = await rollingCoupon({ discountValue: "25", globalUsageLimit: 1 });
+    const buyer = await newUser();
+    const view = issued(await purchase(buyer, 1, { couponCode: coupon.code_display }));
+    const due = await invoiceFor(buyer, view.obligationId);
+    await settlement.apply({
+      invoice: { ...due.invoice, status: "expired" },
+      trigger: "SCHEDULED",
+    });
+    const state = async () =>
+      (
+        await row<{ state: string }>(
+          "SELECT state FROM coupon_reservations WHERE obligation_id=$1",
+          [view.obligationId],
+        )
+      ).state;
+    // Inside the invoice's provider validity the capacity stays held.
+    await service.recover(clock.now());
+    expect(await state()).toBe("HELD");
+    await service.recover(new Date(due.invoice.expiresAt!.getTime() + 1000));
+    expect(await state()).toBe("RELEASED");
+    expect(
+      issued(await purchase(await newUser(), 1, { couponCode: coupon.code_display }))
+        .discountSource,
+    ).toBe("COUPON");
+    // Money that arrives after the provider validity (the reservation is already released) is held
+    // for review and redeems nothing.
+    clock.offsetMs = due.invoice.expiresAt!.getTime() - Date.now() + 2000;
+    await complete(due.invoice);
+    expect((await obligation(view.obligationId))["state"]).toBe("REVIEW");
+    expect(
+      Number(
+        (
+          await row<{ n: string }>("SELECT usage_count::text n FROM coupons WHERE id=$1", [
+            coupon.id,
+          ])
+        ).n,
       ),
-    ).toEqual({ scope: null, plan: null, activated: null });
+    ).toBe(0);
+  });
+
+  it("RB-COUPON-10 a free grant whose account creation fails rolls back every row it wrote", async () => {
+    const coupon = await rollingCoupon({ discountValue: "100", globalUsageLimit: 1 });
+    const failingCreation = new CreateChallengeUseCase(
+      new DrizzleChallengeLifecyclePersistence(db.client),
+      {
+        bootstrap: () => Promise.reject(new Error("Synthetic grant bootstrap failure")),
+      },
+      new UtcEvaluationTradingDay(),
+      clock,
+      { generate: randomUUID },
+    );
+    const failing = new RollingBillingService({
+      database: db.client,
+      clock,
+      orders: new CreateChallengeOrderUseCase(
+        commercePersistence,
+        failingCreation,
+        new DrizzleActiveChallengeRuleResolver(db.client),
+        clock,
+        { generate: randomUUID },
+      ),
+      fulfillment: fulfillmentUseCase,
+      eligibility: port,
+    });
+    const buyer = await newUser();
+    await expect(
+      failing.issue({
+        userId: buyer,
+        kind: "PURCHASE",
+        productId,
+        weeks: 1,
+        idempotencyKey: randomUUID(),
+        couponCode: coupon.code_display,
+      }),
+    ).rejects.toThrow("Synthetic grant bootstrap failure");
+    expect(await count("SELECT 1 FROM weekly_subscriptions WHERE user_id=$1", [buyer])).toBe(0);
+    expect(await count("SELECT 1 FROM coupon_reservations WHERE coupon_id=$1", [coupon.id])).toBe(
+      0,
+    );
+    expect(await count("SELECT 1 FROM trading_accounts WHERE user_id=$1", [buyer])).toBe(0);
+    expect(await count("SELECT 1 FROM coupon_grants WHERE user_id=$1", [buyer])).toBe(0);
+    expect(
+      (await row<{ n: string }>("SELECT usage_count::text n FROM coupons WHERE id=$1", [coupon.id]))
+        .n,
+    ).toBe("0");
+    // The coupon capacity is intact: a healthy service can still grant it.
+    expect(
+      issued(await purchase(await newUser(), 1, { couponCode: coupon.code_display })).state,
+    ).toBe("PROMOTED");
+  });
+
+  it("RB-COUPON-11 (R1-U2 M1) renewalStages restricts a renewal coupon to the stage of the subscription, never a purchase", async () => {
+    const terms = (renewalStages: ("EVALUATION" | "FUNDED")[]) => ({
+      productIds: [productId],
+      accountSizes: [],
+      allActiveProducts: false,
+      purposes: ["SUBSCRIPTION_PURCHASE", "SUBSCRIPTION_RENEWAL"] as (
+        "SUBSCRIPTION_PURCHASE" | "SUBSCRIPTION_RENEWAL"
+      )[],
+      renewalStages,
+      firstPurchaseOnly: false,
+      customerIds: [],
+    });
+    const owner = await newUser();
+    const paid = await paidPurchase(owner, 1);
+    const subscriptionId = paid.obligation.subscriptionId;
+    const fundedOnly = await rollingCoupon({ terms: terms(["FUNDED"]) });
+    await expect(
+      renewal(owner, subscriptionId, 1, { couponCode: fundedOnly.code_display }),
+    ).rejects.toThrow("COUPON_PURPOSE_NOT_ELIGIBLE");
+    // Nothing was reserved or issued by the refused renewal.
+    expect(
+      await count("SELECT 1 FROM coupon_reservations WHERE coupon_id=$1", [fundedOnly.id]),
+    ).toBe(0);
+    expect(
+      await count(
+        "SELECT 1 FROM billing_obligations WHERE subscription_id=$1 AND purpose='SUBSCRIPTION_RENEWAL'",
+        [subscriptionId],
+      ),
+    ).toBe(0);
+    // The restriction does not touch a purchase.
+    issued(await purchase(await newUser(), 1, { couponCode: fundedOnly.code_display }));
+    // The matching stage is accepted and prices the discount.
+    const evaluationOnly = await rollingCoupon({
+      terms: terms(["EVALUATION"]),
+      discountValue: "20",
+    });
+    const accepted = issued(
+      await renewal(owner, subscriptionId, 1, { couponCode: evaluationOnly.code_display }),
+    );
+    expect(accepted).toMatchObject({
+      baseAmount: "14.99000000",
+      discountAmount: "2.99800000",
+      amount: "11.99200000",
+      discountSource: "COUPON",
+    });
+  });
+
+  it("RB-COUPON-12 (R1-U2 M2) a same-customer race admits exactly one claim, and a replayed free grant after exhaustion returns the identical grant", async () => {
+    for (let round = 0; round < 3; round += 1) {
+      const coupon = await rollingCoupon({ globalUsageLimit: 5 });
+      const customer = await newUser();
+      const outcomes = await Promise.allSettled([
+        purchase(customer, 1, { couponCode: coupon.code_display }),
+        purchase(customer, 1, { couponCode: coupon.code_display }),
+      ]);
+      expect(outcomes.filter((o) => o.status === "fulfilled")).toHaveLength(1);
+      const lost = outcomes.find((o) => o.status === "rejected") as PromiseRejectedResult;
+      expect((lost.reason as Error).message).toBe("COUPON_CUSTOMER_LIMIT");
+      expect(
+        await count(
+          "SELECT 1 FROM coupon_reservations WHERE coupon_id=$1 AND user_id=$2 AND state<>'RELEASED'",
+          [coupon.id, customer],
+        ),
+      ).toBe(1);
+    }
+
+    // A free grant on a single-use campaign: the same key replayed after exhaustion is the same grant.
+    const free = await rollingCoupon({ discountValue: "100", globalUsageLimit: 1 });
+    const buyer = await newUser();
+    const key = randomUUID();
+    const first = issued(
+      await purchase(buyer, 1, { couponCode: free.code_display, idempotencyKey: key }),
+    );
+    expect(first).toMatchObject({ amount: "0.00000000", state: "PROMOTED" });
+    const grantsBefore = await q<{ id: string }>(
+      "SELECT id FROM coupon_grants WHERE obligation_id=$1 ORDER BY id",
+      [first.obligationId],
+    );
+    expect(grantsBefore.rows).toHaveLength(1);
+    // The campaign is now exhausted: a different customer is refused ...
+    await expect(purchase(await newUser(), 1, { couponCode: free.code_display })).rejects.toThrow(
+      "COUPON_EXHAUSTED",
+    );
+    // ... but the replay of the original request returns the identical obligation and grant.
+    const replay = issued(
+      await purchase(buyer, 1, { couponCode: free.code_display, idempotencyKey: key }),
+    );
+    expect(replay.obligationId).toBe(first.obligationId);
+    expect(replay).toMatchObject({ amount: "0.00000000", state: "PROMOTED" });
+    expect(
+      (
+        await q<{ id: string }>("SELECT id FROM coupon_grants WHERE obligation_id=$1 ORDER BY id", [
+          first.obligationId,
+        ])
+      ).rows,
+    ).toEqual(grantsBefore.rows);
+    expect(await periods(first.subscriptionId)).toHaveLength(1);
+    expect(
+      Number(
+        (await row<{ n: string }>("SELECT usage_count::text n FROM coupons WHERE id=$1", [free.id]))
+          .n,
+      ),
+    ).toBe(1);
+    // A free grant creates no affiliate qualifying link for the customer.
+    expect(await count("SELECT 1 FROM affiliate_customer_links WHERE user_id=$1", [buyer])).toBe(0);
+  });
+
+  it("RB-COUPON-13 (R1-U2 M2) coupon grant and campaign audit evidence is immutable", async () => {
+    const free = await rollingCoupon({ discountValue: "100", globalUsageLimit: 2 });
+    const view = issued(await purchase(await newUser(), 1, { couponCode: free.code_display }));
+    const grant = await row<{ id: string }>("SELECT id FROM coupon_grants WHERE obligation_id=$1", [
+      view.obligationId,
+    ]);
+    await expect(
+      q("UPDATE coupon_grants SET created_at=created_at + interval '1 second' WHERE id=$1", [
+        grant.id,
+      ]),
+    ).rejects.toMatchObject({ code: "23514", message: "BILLING_EVIDENCE_IMMUTABLE" });
+    await expect(q("DELETE FROM coupon_grants WHERE id=$1", [grant.id])).rejects.toMatchObject({
+      code: "23514",
+    });
+    expect(
+      await count("SELECT 1 FROM coupon_campaign_audit WHERE coupon_id=$1", [free.id]),
+    ).toBeGreaterThan(0);
+    await expect(
+      q("DELETE FROM coupon_campaign_audit WHERE coupon_id=$1", [free.id]),
+    ).rejects.toMatchObject({ code: "23514", message: "BILLING_EVIDENCE_IMMUTABLE" });
+    await expect(
+      q("UPDATE coupon_campaign_audit SET reason='tampered' WHERE coupon_id=$1", [free.id]),
+    ).rejects.toMatchObject({ code: "23514" });
+    expect(await count("SELECT 1 FROM coupon_grants WHERE id=$1", [grant.id])).toBe(1);
+  });
+
+  it("RB-BR003-1 the sale fails closed if the active rule still has a finite duration", async () => {
+    await q("UPDATE challenge_model_rule_versions SET duration_days=30 WHERE status='ACTIVE'");
+    try {
+      await expect(
+        new DrizzleActiveChallengeRuleResolver(db.client).current(productId),
+      ).rejects.toThrow("Current challenge rules contradict the approved business model");
+    } finally {
+      await q("UPDATE challenge_model_rule_versions SET duration_days=NULL WHERE status='ACTIVE'");
+    }
+  });
+
+  it("RB-BR003-2 a paid rolling purchase provisions unlimited rules and no operational deadline", async () => {
+    const paid = await paidPurchase(await newUser(), 1);
+    const sub = await row<{ evaluation_challenge_id: string }>(
+      "SELECT evaluation_challenge_id FROM weekly_subscriptions WHERE id=$1",
+      [paid.obligation.subscriptionId],
+    );
+    const result = await q(
+      `SELECT a.deadline_at, rv.duration_days, t.rule_snapshot->'durationDays' AS snapshot_duration
+         FROM challenges c JOIN challenge_phases p ON p.challenge_id=c.id
+         JOIN challenge_phase_attempts a ON a.challenge_phase_id=p.id
+         JOIN trading_accounts t ON t.id=a.trading_account_id
+         JOIN challenge_model_rule_versions rv ON rv.id=c.model_rule_version_id
+        WHERE c.id=$1`,
+      [sub.evaluation_challenge_id],
+    );
+    expect(result.rows).toEqual([
+      { deadline_at: null, duration_days: null, snapshot_duration: null },
+    ]);
+  });
+
+  it("RB-IMM-1 invoice validity and paid evidence are immutable once settled", async () => {
+    const paid = await paidPurchase(await newUser(), 1);
+    const subscriptionId = paid.obligation.subscriptionId;
+    await expect(
+      q("UPDATE weekly_subscriptions SET paid_through=NULL WHERE id=$1", [subscriptionId]),
+    ).rejects.toMatchObject({ code: "23514" });
+    await expect(
+      q("UPDATE billing_obligations SET amount=1 WHERE id=$1", [paid.obligation.obligationId]),
+    ).rejects.toMatchObject({ code: "23514" });
+    await expect(
+      q("DELETE FROM billing_periods WHERE subscription_id=$1", [subscriptionId]),
+    ).rejects.toMatchObject({ code: "23514" });
+    await expect(
+      q(
+        "UPDATE billing_periods SET period_end=period_end + interval '1 hour' WHERE subscription_id=$1",
+        [subscriptionId],
+      ),
+    ).rejects.toMatchObject({ code: "23514" });
+    await expect(
+      q("UPDATE weekly_subscriptions SET weekly_fee=1 WHERE id=$1", [subscriptionId]),
+    ).rejects.toMatchObject({ code: "23514" });
+    // Nothing moved: one grant, the obligation still SETTLED.
+    expect(await periods(subscriptionId)).toHaveLength(1);
+    expect((await obligation(paid.obligation.obligationId))["state"]).toBe("SETTLED");
+  });
+
+  it("RB-NOCOMM-1 a purchase without an affiliate writes no commission and a replay writes none either", async () => {
+    const paid = await paidPurchase(await newUser(), 1);
     expect(
       await count("SELECT 1 FROM affiliate_commission_events WHERE obligation_id=$1", [
-        o.obligationId,
+        paid.obligation.obligationId,
       ]),
     ).toBe(0);
+    await complete(paid.invoice);
+    expect(
+      await count("SELECT 1 FROM affiliate_commission_events WHERE obligation_id=$1", [
+        paid.obligation.obligationId,
+      ]),
+    ).toBe(0);
+    expect(await periods(paid.obligation.subscriptionId)).toHaveLength(1);
   });
 });
 
 export type { SeededAffiliate };
-export { WeeklyBillingCalendar };

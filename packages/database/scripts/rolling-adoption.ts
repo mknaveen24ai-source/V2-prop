@@ -4,33 +4,41 @@ import { createDatabaseClient } from "../src/client/index.js";
 import {
   abortFreeze,
   activateRollingAuthority,
+  AdoptionRunnerRefusedError,
   applyAdoption,
   assertAdoptionRunnerGuards,
+  bootstrapEmptyRollingAuthority,
   buildAdoptionManifest,
   freezeRollingAuthority,
   parseRollingAdoptionArguments,
   readAuthorityState,
   readRunnerFacts,
+  ROLLING_ADOPTION_RUNNER_APPLICATION_NAME,
   verifyAdoption,
 } from "../src/operations/index.js";
 
 /**
  * PV-ROLLING-MODEL-002 Phase 9: guarded adoption runner (design 5, ruling R11).
  *
- *   pnpm --filter @propfirm/database db:rolling-adoption <manifest|freeze|adopt|verify|activate|abort>
+ *   pnpm --filter @propfirm/database db:rolling-adoption <manifest|freeze|adopt|verify|activate|abort|bootstrap-empty>
  *     --expect-database <name> --expect-migrations <n> [--manifest-sha256 <hex>] [--out <file>]
+ *     [--confirm-environment <APP_ENV>]
  *
- * It refuses unless APP_ENV is local (development) or test, the connected database is the named one, the applied migration
- * count is the expected one and (adopt, activate) the reviewed manifest sha256 is given. It prints the database
- * name, the migration count and class counts only: never a connection string, a secret or a row.
+ * It refuses unless the connected database is the named one, the applied migration count is the expected one and
+ * (adopt, activate) the reviewed manifest sha256 is given. APP_ENV local and test run every command; staging and
+ * production run every command except `bootstrap-empty` only with `--confirm-environment <APP_ENV>` equal to the
+ * configured APP_ENV (DEPLOY-BOOT design B). `bootstrap-empty` (design A) is allowed in every environment because it
+ * refuses, with no write, unless the database holds nothing to adopt; the production migrate job runs the same
+ * function after every apply. It prints the database name, the migration count and class counts only: never a
+ * connection string, a secret or a row.
  */
 
 const args = parseRollingAdoptionArguments(process.argv.slice(2));
 const config = loadDatabaseToolingConfig();
-// A distinct application name: the freeze refuses any other backend named prop-venturas-*.
+// The runner's own sessions carry this name; freeze and activation refuse every other client session (R1 H1).
 const client = createDatabaseClient({
   databaseUrl: config.databaseUrl,
-  pool: { application_name: "rolling-adoption-cli", max: 2 },
+  pool: { application_name: ROLLING_ADOPTION_RUNNER_APPLICATION_NAME, max: 3 },
 });
 
 const print = (value: Record<string, unknown>): void => {
@@ -47,6 +55,7 @@ try {
     expectDatabase: args.expectDatabase,
     expectMigrations: args.expectMigrations,
     manifestSha256: args.manifestSha256,
+    confirmEnvironment: args.confirmEnvironment,
   });
   const header = {
     command: args.command,
@@ -73,6 +82,19 @@ try {
         inFlightPayouts: built.review.inFlightPayouts.length,
         breachProcessing: built.review.breachProcessingAccounts.length,
       },
+    });
+  } else if (args.command === "bootstrap-empty") {
+    const result = await bootstrapEmptyRollingAuthority(client.pool);
+    if (result.kind === "CUTOVER_REQUIRED")
+      throw new AdoptionRunnerRefusedError(
+        "ADOPTION_BOOTSTRAP_NOT_EMPTY",
+        `the database holds data (${result.reasons.slice(0, 5).join(", ")}); nothing was written; use the reviewed cutover sequence`,
+      );
+    print({
+      ...header,
+      result: result.kind,
+      phase: result.state.phase,
+      generation: result.state.generation,
     });
   } else if (args.command === "freeze") {
     const result = await freezeRollingAuthority(client.pool);

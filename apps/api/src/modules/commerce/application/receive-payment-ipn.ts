@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import type { JsonObject } from "@propfirm/contracts/api";
 import type { PaymentCallbackEvent, PaymentProvider } from "@propfirm/providers";
-import { PaymentProviderError } from "@propfirm/providers";
+import { NowPaymentsIpnUnusableError, PaymentProviderError } from "@propfirm/providers";
 import type { Clock } from "@propfirm/shared/time";
 import { commerceError } from "../domain/commerce-domain.js";
 import type { PaymentPersistencePort } from "./payment-ports.js";
@@ -90,6 +90,9 @@ export class ReceivePaymentIpnUseCase {
         }
         throw new PaymentIpnSignatureError();
       }
+      if (error instanceof NowPaymentsIpnUnusableError) {
+        return this.receiveUnusable(error, input.rawBody.length);
+      }
       if (error instanceof PaymentProviderError) {
         throw new PaymentIpnRejectedError(error.code);
       }
@@ -116,6 +119,50 @@ export class ReceivePaymentIpnUseCase {
       evidence: claimsEvidence(event),
       bodyBytes: input.rawBody.length,
       receivedAt: this.clock.now(),
+    });
+  }
+
+  /**
+   * NP-FIX M1: the HMAC matched but the claims are unusable (schema or precision). The sender is
+   * authentic, so this is never answered as a signature failure and never silently dropped: when a
+   * payment id is readable, a minimal trigger row (no claims, no raw body) is stored so the inbox
+   * processor retrieves authenticated evidence (a failure there ends in FAILED_REVIEW), and a
+   * distinct ops event records the payment id only. Without a readable id nothing can be looked
+   * up, so the event is recorded and the request is refused 400 (the provider's own retries stop).
+   */
+  private async receiveUnusable(
+    error: NowPaymentsIpnUnusableError,
+    bodyBytes: number,
+  ): Promise<ReceivedPaymentIpn> {
+    const receivedAt = this.clock.now();
+    const trigger = error.trigger;
+    try {
+      await this.persistence.recordUnparseableIpn({
+        providerPaymentId: trigger?.providerPaymentId ?? null,
+        reason: error.reason,
+        bodyBytes,
+        receivedAt,
+      });
+    } catch {
+      // The durable trigger below (or the refusal) does not depend on the ops event.
+    }
+    const provider = this.provider.id;
+    if (trigger === null || (provider !== "NOWPAYMENTS" && provider !== "MOCK")) {
+      throw new PaymentIpnRejectedError("callback claims are unusable and carry no payment id");
+    }
+    return this.persistence.insertInboxRow({
+      provider,
+      rawBodySha256: trigger.fingerprint,
+      financialIdentity: createHash("sha256")
+        .update(`unusable-claims:${trigger.fingerprint}`)
+        .digest("hex"),
+      signatureProfile: provider === "NOWPAYMENTS" ? trigger.signatureProfile : null,
+      providerPaymentId: trigger.providerPaymentId,
+      providerOrderId: null,
+      providerStatus: null,
+      evidence: { unusableClaims: true, reason: error.reason },
+      bodyBytes,
+      receivedAt,
     });
   }
 }

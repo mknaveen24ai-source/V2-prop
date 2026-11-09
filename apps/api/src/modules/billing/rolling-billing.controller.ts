@@ -2,10 +2,8 @@
  * Rolling billing HTTP surface (PV-ROLLING-MODEL-002 design 4.4, 6): trader purchase, renewal,
  * quote and code-entry routes, and the Admin release of a held receipt.
  *
- * NOT registered by `app.module.ts` or `commerce.module.ts` until Phase 9 (`RBS-INERT-1`): these
- * controllers live in `RollingBillingModule`, which only its own test host composes. The legacy
- * `BillingApiController` keeps the live `/billing/*` routes; Phase 9 removes it in the same change
- * that registers this module, so the two never share a route.
+ * Registered at the Phase 9 cutover through `RollingBillingModule`; the legacy billing controller
+ * was unregistered then and deleted in Phase 10, so no route is shared with a legacy handler.
  *
  * Trader routes keep the legacy gates: trader cookie, CSRF/Origin, checkout and coupon rate limits,
  * `Idempotency-Key`, the checkout policy acceptance and the jurisdiction gate. The server prices
@@ -98,6 +96,24 @@ export const rollingPurchaseSchema = z
   .strict();
 export type RollingPurchaseInput = z.infer<typeof rollingPurchaseSchema>;
 
+/**
+ * Paid Funded activation (T11, D5): the trader names only their own Funded shell. There is no
+ * `couponCode` (a Funded activation is never discounted by a coupon and never free, D5/D9), so a
+ * coupon field fails validation; the plan, size and origin price come from the server.
+ */
+export const rollingFundedActivationSchema = z
+  .object({
+    fundedAccountId: postgresUuidSchema,
+    weeks,
+    affiliateCode: affiliateCode.optional(),
+    /** The net the client last confirmed; a different server net answers `BILLING_STALE_PREVIEW`. */
+    expectedNetAmount: netAmount.optional(),
+    // D-49: the single "Terms, Refund Policy and Risk Disclosure" checkbox, exactly true.
+    acceptCheckoutPolicies: z.boolean().optional(),
+  })
+  .strict();
+export type RollingFundedActivationInput = z.infer<typeof rollingFundedActivationSchema>;
+
 export const rollingRenewalSchema = z
   .object({
     weeks,
@@ -160,7 +176,7 @@ export class RollingBillingController {
     @Inject(RollingBillingService) private readonly billing: RollingBillingService,
     @Inject(AffiliatePricingService) private readonly pricing: AffiliatePricingService,
     @Inject(TraderAuthService) private readonly auth: TraderAuthService,
-    // Required on purpose (as in `BillingApiController`): a module that composes this controller
+    // Required on purpose (as in `BillingPaymentController`): a module that composes this controller
     // without them fails at boot instead of silently skipping the checkout country gate or the
     // acceptance record.
     @Inject(RuntimeClients) private readonly clients: RuntimeClients,
@@ -230,6 +246,50 @@ export class RollingBillingController {
           ...(input.affiliateCode === undefined ? {} : { affiliateCode: input.affiliateCode }),
           ...(input.couponCode === undefined ? {} : { couponCode: input.couponCode }),
           ...(input.couponVersion === undefined ? {} : { couponVersion: input.couponVersion }),
+          ...(input.expectedNetAmount === undefined
+            ? {}
+            : { expectedNetAmount: input.expectedNetAmount }),
+        }),
+      );
+    } catch (error: unknown) {
+      throw toHttpError(error, "BILLING");
+    }
+  }
+
+  /**
+   * Paid Funded activation (T11). Same checkout gates as `purchase` (rate limit, Idempotency-Key,
+   * D-49 acceptance, jurisdiction gate, acceptance evidence). The service resolves the Funded
+   * shell's owner and refuses another user's shell with `SUBSCRIPTION_NOT_FOUND` (404), so the
+   * trader can only pay for their own account.
+   */
+  @Post("funded-activations")
+  async fundedActivation(
+    @Body(new ZodValidationPipe(rollingFundedActivationSchema)) input: RollingFundedActivationInput,
+    @Headers("idempotency-key") key: string | undefined,
+    @Req() request: HttpRequest,
+  ) {
+    const principal = await this.principal(request);
+    await this.auth.rateLimitRequest("checkout", request.ip, principal.subjectId);
+    const idempotencyKey = this.idempotencyKey(key);
+    if (input.acceptCheckoutPolicies !== true) throw checkoutAcceptanceRequired();
+    await this.gates.assertCheckoutAllowed(this.clients.database, {
+      userId: principal.subjectId,
+      ip: request.ip,
+    });
+    await this.policies.recordCheckoutAcceptances(principal.subjectId, true, {
+      ip: request.ip,
+      userAgent: headerValue(request.headers["user-agent"]),
+    });
+    try {
+      return issued(
+        request,
+        await this.billing.issue({
+          userId: principal.subjectId,
+          kind: "FUNDED_ACTIVATION",
+          fundedAccountId: input.fundedAccountId,
+          weeks: input.weeks,
+          idempotencyKey,
+          ...(input.affiliateCode === undefined ? {} : { affiliateCode: input.affiliateCode }),
           ...(input.expectedNetAmount === undefined
             ? {}
             : { expectedNetAmount: input.expectedNetAmount }),

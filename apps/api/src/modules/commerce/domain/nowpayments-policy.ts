@@ -10,7 +10,8 @@ import type { PaymentTargetStatus } from "./payment-policy.js";
  * Decision order, first match wins (reason codes are stable and shown in Admin):
  *  1. order identity   2. invoice binding   3. USD price   4. asset and network
  *  5. single payment   6. status map        7. independent full-amount proof
- * Rule 8 (invoice validity against the verification time) is the unchanged rolling binder gate,
+ * Rule 8 (invoice validity against the earliest authenticated funds observation, never an IPN
+ * body or provider date) is the unchanged rolling binder gate,
  * and rule 9 (eligibility, KYC, capacity, policy blocks) is the locked settlement pipeline.
  */
 
@@ -133,6 +134,25 @@ function review(rule: number, reason: string, funds: boolean): NowPaymentsDecisi
   });
 }
 
+/**
+ * NP-FIX M3: the local status a known NON-FINAL provider status maps to, or null when the status is
+ * final, partial, refunded or unknown. A zero-fund observation of a non-final status is never
+ * enough to enter the sticky review state: nothing can have been paid yet.
+ */
+function nonFinalTarget(status: string): PaymentTargetStatus | null {
+  switch (status) {
+    case "waiting":
+      return "AWAITING_PAYMENT";
+    case "confirming":
+      return "DETECTED";
+    case "confirmed":
+    case "sending":
+      return "CONFIRMING";
+    default:
+      return null;
+  }
+}
+
 function decimalOrNull(value: string | null) {
   if (value === null) return null;
   try {
@@ -174,32 +194,53 @@ function blockingSibling(sibling: NowPaymentsSiblingEvidence): boolean {
 export function nowPaymentsSettlementDecision(input: NowPaymentsPolicyInput): NowPaymentsDecision {
   const { payment, evidence } = input;
   const funds = positive(evidence.actuallyPaid);
+  const status = normalizeNowPaymentsStatus(evidence.status);
+  const earlyTarget = funds ? null : nonFinalTarget(status);
+  /**
+   * Rules 1-5 (identity, binding, price, asset, single payment). With funds, or with a final or
+   * unknown status, a hit is a review. A zero-fund non-final observation (typically the first
+   * `waiting`, or a status payload that cannot yet prove the invoice) is "not yet provable": the
+   * reason is recorded on the decision, the payment stays pending and keeps being polled, and the
+   * same rules re-run, with funds, on the observation that could actually confirm.
+   */
+  const gate = (rule: number, reason: string): NowPaymentsDecision =>
+    earlyTarget === null
+      ? review(rule, reason, funds)
+      : Object.freeze({
+          kind: "PENDING",
+          targetStatus: earlyTarget,
+          reason,
+          authoritativeLateSettlement: false,
+          rule,
+        });
 
   // 1. The provider payment must carry this local intent's public id.
-  if (evidence.orderId !== payment.publicPaymentId) return review(1, "WRONG_ORDER_ID", funds);
+  if (evidence.orderId !== payment.publicPaymentId) return gate(1, "WRONG_ORDER_ID");
 
   // 2. The provider payment must belong to the bound hosted invoice.
+  // No bound invoice means the intent is CREATED or CREATE_UNKNOWN: an operator must bind it, so
+  // this stays a review even without funds (a pending status here would hide the unknown create).
   if (payment.boundInvoiceId === null) return review(2, "INVOICE_BINDING_UNPROVEN", funds);
   if (evidence.providerInvoiceId !== null) {
     if (evidence.providerInvoiceId !== payment.boundInvoiceId) {
-      return review(2, "WRONG_INVOICE", funds);
+      return gate(2, "WRONG_INVOICE");
     }
   } else if (input.invoiceMembership !== "MEMBER") {
-    return review(2, "INVOICE_BINDING_UNPROVEN", funds);
+    return gate(2, "INVOICE_BINDING_UNPROVEN");
   }
 
   // 3. The original USD price, by exact decimal equality (never an outcome amount).
   if (evidence.priceCurrency.trim().toLowerCase() !== payment.currency.trim().toLowerCase()) {
-    return review(3, "WRONG_CURRENCY", funds);
+    return gate(3, "WRONG_CURRENCY");
   }
   const price = decimalOrNull(evidence.priceAmount);
   const expected = decimalOrNull(payment.expectedUsdAmount);
-  if (price === null || expected === null) return review(3, "INVALID_AMOUNT", funds);
-  if (!price.equals(expected)) return review(3, "WRONG_USD_AMOUNT", funds);
+  if (price === null || expected === null) return gate(3, "INVALID_AMOUNT");
+  if (!price.equals(expected)) return gate(3, "WRONG_USD_AMOUNT");
 
   // 4. Only an exact configured coin (and network when the provider reports one).
   if (matchedCoin(evidence, input.allowlist) === null) {
-    return review(4, "ASSET_NOT_APPROVED", funds);
+    return gate(4, "ASSET_NOT_APPROVED");
   }
 
   // 5. One payment per invoice: a parent, a repeated deposit or a funded sibling is never summed.
@@ -211,11 +252,10 @@ export function nowPaymentsSettlementDecision(input: NowPaymentsPolicyInput): No
         sibling.providerPaymentId !== evidence.providerPaymentId && blockingSibling(sibling),
     )
   ) {
-    return review(5, "MULTI_PAYMENT", funds);
+    return gate(5, "MULTI_PAYMENT");
   }
 
   // 6. Status map. Anything unknown fails closed.
-  const status = normalizeNowPaymentsStatus(evidence.status);
   switch (status) {
     case "waiting":
       return pending("AWAITING_PAYMENT");

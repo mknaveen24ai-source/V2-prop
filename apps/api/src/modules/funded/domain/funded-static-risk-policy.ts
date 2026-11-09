@@ -95,13 +95,11 @@ export function buildFundedRuleSnapshot(facts: FundedRuleSnapshotFacts): JsonObj
       ...common,
       ...(facts.mode === "UNIVERSAL"
         ? {
-            payoutSchedule: "ROLLING_7_DAY",
             payoutSplitSequence: Object.freeze([...UNIVERSAL_TRADER_SPLITS]),
             minimumPayoutPercent: "2.00000000",
             minimumPayout: universalMinimumGrossPayout(
               facts.originalFundedSize ?? referenceBaseline,
             ),
-            inactivityDays: 30,
             eaBotsAllowed: false,
             overnightAllowed: true,
             weekendAllowed: true,

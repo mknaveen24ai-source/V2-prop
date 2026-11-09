@@ -68,7 +68,7 @@ describe("[Mass assignment] privileged fields in mutation bodies", () => {
       (
         await t.client.post(
           "/api/v1/billing/subscriptions",
-          { productId: product.id, acceptCheckoutPolicies: true, [field]: value },
+          { productId: product.id, weeks: 1, acceptCheckoutPolicies: true, [field]: value },
           idem(),
         )
       ).status,
@@ -163,7 +163,7 @@ describe("[Commerce tampering]", () => {
     const product = await firstProduct(t.client);
     const response = await t.client.post(
       "/api/v1/billing/subscriptions",
-      { productId: product.id, acceptCheckoutPolicies: true, ...change },
+      { productId: product.id, weeks: 1, acceptCheckoutPolicies: true, ...change },
       idem(),
     );
     expect(response.status).toBeGreaterThanOrEqual(400);
@@ -177,7 +177,7 @@ describe("[Commerce tampering]", () => {
     const product = await firstProduct(t.client);
     const response = await t.client.post(
       "/api/v1/billing/subscriptions",
-      { productId: product.id, acceptCheckoutPolicies: true, couponCode },
+      { productId: product.id, weeks: 1, acceptCheckoutPolicies: true, couponCode },
       idem(),
     );
     expect(response.status).toBeGreaterThanOrEqual(400);
@@ -198,7 +198,7 @@ describe("[Commerce tampering]", () => {
     const subscription = (
       await t.client.post(
         "/api/v1/billing/subscriptions",
-        { productId: product.id, acceptCheckoutPolicies: true },
+        { productId: product.id, weeks: 1, acceptCheckoutPolicies: true },
         idem(),
       )
     ).json.data;

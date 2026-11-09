@@ -7,8 +7,11 @@ import {
   type IsolatedTestDatabase,
 } from "@propfirm/database/test-utils";
 import { MockPaymentProvider, type PaymentInvoice } from "@propfirm/providers";
-import { WeeklyBillingCalendar, type Clock } from "@propfirm/shared/time";
-import { WeeklyBillingService } from "../../billing/weekly-billing-service.js";
+import type { Clock } from "@propfirm/shared/time";
+import { ALLOW_ALL_ELIGIBILITY, type BillingPort } from "../../billing/billing-port.js";
+import { BillingRouter } from "../../billing/billing-router.js";
+import { LegacyBillingRetirement } from "../../billing/legacy-billing-retirement.js";
+import { RollingBillingService } from "../../billing/rolling-billing-service.js";
 import { CreateChallengeUseCase } from "../../challenges/application/index.js";
 import {
   DrizzleChallengeLifecyclePersistence,
@@ -27,7 +30,7 @@ const migrationsFolder = fileURLToPath(
   new URL("../../../../../../packages/database/src/migrations", import.meta.url),
 );
 
-/** Settable clock; defaults to a Saturday noon inside the weekly payment window. */
+/** Settable clock; starts at the real instant (rolling grants use the database clock). */
 export class MutableClock implements Clock {
   constructor(public instant: Date) {}
   now(): Date {
@@ -41,12 +44,13 @@ export class MutableClock implements Clock {
 export interface PaymentTestWorld {
   readonly database: IsolatedTestDatabase;
   readonly clock: MutableClock;
-  readonly billing: WeeklyBillingService;
+  /** The production wiring: `BillingRouter(LegacyBillingRetirement, RollingBillingService)`. */
+  readonly billing: BillingPort;
   readonly persistence: DrizzlePaymentPersistence;
   readonly fulfillment: FulfillPaidChallengeOrderUseCase;
   readonly provider: MockPaymentProvider;
   readonly rig: NowPaymentsTestRig;
-  /** A fresh user, weekly obligation and bound hosted invoice (AWAITING_PAYMENT). */
+  /** A fresh user, rolling one-week obligation and bound hosted invoice (AWAITING_PAYMENT). */
   freshPayment(options?: {
     readonly invoiceId?: string;
     /** False leaves the payment CREATED with the provider invoice issued but not bound. */
@@ -59,33 +63,29 @@ export interface BoundTestPayment {
   readonly userId: string;
   readonly obligationId: string;
   readonly subscriptionId: string;
+  /** The exact net payable amount of the obligation (USD, 8 decimals). */
+  readonly amount: string;
   readonly payment: PaymentIntentRecord;
   readonly invoice: PaymentInvoice;
 }
 
 /**
- * Opens one disposable database with the legacy weekly billing fixture the settlement tests drive
- * (a Saturday noon clock inside the payment window), wired to the real persistence and application
- * services over the fake provider.
+ * Opens one disposable database with the rolling billing fixture the settlement tests drive (one
+ * purchased week through the real `RollingBillingService`, the router with the legacy retirement
+ * port as in production), wired to the real persistence and application services over the fake
+ * provider.
  */
 export async function openPaymentTestWorld(): Promise<PaymentTestWorld> {
   const database = await createIsolatedTestDatabase({
     authorization: authorizeDestructiveTestDatabase(loadDatabaseToolingConfig()),
     migrationsFolder,
   });
-  const active = (
-    await database.client.query<{ effective_at: Date }>(
-      "SELECT effective_at FROM challenge_model_rule_versions WHERE status='ACTIVE' AND rule_version=4",
-      [],
-    )
-  ).rows[0]!;
-  const start = new Date(active.effective_at);
-  start.setUTCDate(start.getUTCDate() + ((6 - start.getUTCDay() + 7) % 7 || 7));
-  start.setUTCHours(12, 0, 0, 0);
+  await database.client.query(
+    "UPDATE challenge_model_rule_versions SET effective_at=$1 WHERE status='ACTIVE'",
+    [new Date("2026-01-01T00:00:00Z")],
+  );
+  const start = new Date();
   const clock = new MutableClock(start);
-  if (!new WeeklyBillingCalendar(clock).paymentWindowOpen(start)) {
-    throw new Error("TEST_CLOCK_OUTSIDE_PAYMENT_WINDOW");
-  }
   const creation = new CreateChallengeUseCase(
     new DrizzleChallengeLifecyclePersistence(database.client),
     new DrizzleChallengeRiskBootstrap(),
@@ -101,12 +101,18 @@ export async function openPaymentTestWorld(): Promise<PaymentTestWorld> {
     clock,
     { generate: randomUUID },
   );
-  const billing = new WeeklyBillingService(
-    database.client,
-    new WeeklyBillingCalendar(clock),
-    orders,
-  );
   const fulfillment = new FulfillPaidChallengeOrderUseCase(commerce, creation, clock);
+  const rolling = new RollingBillingService({
+    database: database.client,
+    clock,
+    orders,
+    fulfillment,
+    eligibility: ALLOW_ALL_ELIGIBILITY,
+  });
+  const billing: BillingPort = new BillingRouter(
+    new LegacyBillingRetirement(database.client, clock),
+    rolling,
+  );
   const persistence = new DrizzlePaymentPersistence(database.client, billing);
   const provider = new MockPaymentProvider({ clock });
   const rig = new NowPaymentsTestRig({ persistence, provider, fulfillment, clock, billing });
@@ -116,7 +122,7 @@ export async function openPaymentTestWorld(): Promise<PaymentTestWorld> {
   );
   const product = (
     await database.client.query<{ id: string }>(
-      "SELECT id FROM challenge_products WHERE billing_kind='WEEKLY' AND status='ACTIVE' AND account_size=10000",
+      "SELECT id FROM challenge_products WHERE billing_kind='WEEKLY' AND status='ACTIVE' AND account_size=10000 AND challenge_type='ONE_STEP'",
       [],
     )
   ).rows[0]!;
@@ -138,11 +144,15 @@ export async function openPaymentTestWorld(): Promise<PaymentTestWorld> {
          VALUES ($1,$2,$3,$3,'ACTIVE',$4,$4)`,
         [userId, display++, `np-${userId}@example.test`, clock.now()],
       );
-      const purchased = await billing.purchase({
+      const issuedResult = await rolling.issue({
         userId,
+        kind: "PURCHASE",
         productId: product.id,
+        weeks: 1,
         idempotencyKey: randomUUID(),
       });
+      if (issuedResult.outcome !== "ISSUED") throw new Error("TEST_PURCHASE_NOT_ISSUED");
+      const purchased = issuedResult.obligation;
       const reserved = await billing.reservePayment({
         userId,
         obligationId: purchased.obligationId,
@@ -152,7 +162,7 @@ export async function openPaymentTestWorld(): Promise<PaymentTestWorld> {
       });
       const invoiceId = options.invoiceId ?? `np-${reserved.public_payment_id}`;
       const created = await provider.createInvoice({
-        amount: "9.00000000",
+        amount: purchased.amount,
         currency: "USD",
         orderId: reserved.public_payment_id,
         publicCheckoutId: purchased.obligationId,
@@ -181,6 +191,7 @@ export async function openPaymentTestWorld(): Promise<PaymentTestWorld> {
         userId,
         obligationId: purchased.obligationId,
         subscriptionId: purchased.subscriptionId,
+        amount: purchased.amount,
         payment,
         invoice,
       });

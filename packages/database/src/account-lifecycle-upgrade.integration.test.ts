@@ -21,8 +21,7 @@ import {
 
 /**
  * PV-ROLLING-MODEL-002 Phase 2, design 8.2 file 2 (P1 to P7): the populated upgrade. A database is
- * built from the journal entries idx 0 to 60 (the 0000-0060 checkpoint, which already contains the
- * 0059 and 0060 placeholders), filled with old-model rows through the real triggers, and then
+ * built from the journal entries idx 0 to 60 (the 0000-0060 checkpoint), filled with old-model rows through the real triggers, and then
  * upgraded with the full folder. Every claim is relative to that checkpoint.
  *
  * The cases share one database and run in file order. P7 (replay) is declared before P6 (old
@@ -178,11 +177,11 @@ describe("account lifecycle schema (migration 0061), populated upgrade from the 
   let beforeHistory: Row[];
   let evalAccount: string;
 
-  it("P1 builds the checkpoint: 61 history rows, 154 public tables, none of the new ones", async () => {
+  it("P1 builds the checkpoint: 61 history rows, 155 public tables, none of the new ones", async () => {
     beforeHistory = await historyRows();
     expect(beforeHistory).toHaveLength(61);
     oldTables = await publicTables();
-    expect(oldTables).toHaveLength(154);
+    expect(oldTables).toHaveLength(155);
     for (const table of NEW_TABLES) expect(oldTables).not.toContain(table);
   });
 

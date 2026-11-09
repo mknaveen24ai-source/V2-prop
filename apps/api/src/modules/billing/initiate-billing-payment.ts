@@ -4,6 +4,7 @@ import {
   PaymentIntentCreator,
 } from "../commerce/application/payment-intent-creator.js";
 import type { PaymentPersistencePort } from "../commerce/application/payment-ports.js";
+import { safeCheckoutLink } from "../commerce/application/safe-checkout-link.js";
 import type { PaymentPolicy } from "../commerce/domain/payment-policy.js";
 import type { BillingPort } from "./billing-port.js";
 
@@ -28,7 +29,7 @@ export class InitiateBillingPayment {
       paymentId: payment.publicPaymentId,
       status: payment.status,
       obligationId: payment.billingObligationId,
-      checkoutLink: payment.checkoutLink,
+      checkoutLink: safeCheckoutLink(payment.provider, payment.checkoutLink),
       amount: payment.expectedUsdAmount,
       expiresAt: payment.expiresAt?.toISOString() ?? null,
     });
@@ -55,7 +56,7 @@ export class InitiateBillingPayment {
       status: payment.status,
       amount: payment.expectedUsdAmount,
       currency: "USD",
-      checkoutLink: payment.checkoutLink,
+      checkoutLink: safeCheckoutLink(payment.provider, payment.checkoutLink),
       expiresAt: payment.expiresAt?.toISOString() ?? null,
     });
   }

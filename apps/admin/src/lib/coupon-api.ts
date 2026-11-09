@@ -18,7 +18,7 @@ export interface Coupon {
   discount_value: string;
   active: boolean;
   draft: boolean;
-  /** `null` for a rolling campaign: it has no Monday period, only a redemption window. */
+  /** `null` for a rolling campaign; a pre-cutover calendar campaign (history) carries its Monday. */
   weekly_period_start: string | null;
   starts_at: string;
   expires_at: string;
@@ -43,8 +43,6 @@ export interface CouponDraft {
   discountValue: string;
   active: boolean;
   draft: boolean;
-  /** `null` for a rolling campaign (the field is omitted from the request). */
-  weeklyPeriodStart: string | null;
   startsAt: string;
   expiresAt: string;
   globalUsageLimit: number | null;
@@ -119,9 +117,6 @@ async function request<T>(
     })
     .catch((error: unknown) => {
       const messages: Record<string, string> = {
-        COUPON_PERIOD_IMMUTABLE:
-          "A campaign's weekly period cannot change. Create a new coupon for another week.",
-        COUPON_PERIOD_NOT_UPCOMING: "Choose an upcoming Monday UTC period.",
         COUPON_VERSION_CONFLICT: "This campaign changed. Reload before editing it again.",
         COUPON_CODE_IMMUTABLE:
           "A campaign code cannot change. Create a new coupon with a different code.",
@@ -167,30 +162,20 @@ export const couponHistory = (
     undefined,
     signal,
   );
-/** A rolling campaign carries no calendar period, so the key is dropped rather than sent as null. */
+/** A pre-cutover calendar campaign (it has a Monday period) is history: it can only be deactivated. */
 export const isRollingCoupon = (c: { weekly_period_start: string | null }) =>
   c.weekly_period_start === null;
 /**
- * Rolling campaigns (no calendar period) are written through the rolling routes
- * (`POST /admin/coupons/rolling`, `PATCH /admin/coupons/rolling/:id`); legacy weekly campaigns keep
- * the legacy routes.
+ * Campaigns are written only through the rolling routes (`POST /admin/coupons/rolling`,
+ * `PATCH /admin/coupons/rolling/:id`).
  */
-export const saveCoupon = (input: CouponDraft, id?: string, proof?: string) => {
-  const { weeklyPeriodStart, ...rest } = input;
-  if (weeklyPeriodStart === null)
-    return rollingRequest<Coupon>(
-      id ? `/rolling/${encodeURIComponent(id)}` : "/rolling",
-      id ? "PATCH" : "POST",
-      rest,
-      proof,
-    );
-  return request<Coupon>(
-    id ? `/${encodeURIComponent(id)}` : "",
+export const saveCoupon = (input: CouponDraft, id?: string, proof?: string) =>
+  rollingRequest<Coupon>(
+    id ? `/rolling/${encodeURIComponent(id)}` : "/rolling",
     id ? "PATCH" : "POST",
     input,
     proof,
   );
-};
 const randomCode = () =>
   Array.from(crypto.getRandomValues(new Uint8Array(12)), (byte) =>
     byte.toString(16).padStart(2, "0"),
@@ -203,13 +188,19 @@ export const couponAction = (
   reason: string,
   proof?: string,
 ) => {
-  if (!isRollingCoupon(c))
+  if (!isRollingCoupon(c)) {
+    // History: the calendar campaign can be deactivated; no other write exists for it.
+    if (action !== "deactivate")
+      return Promise.reject(
+        new Error("A calendar campaign is history and can only be deactivated."),
+      );
     return request<Coupon>(
-      `/${encodeURIComponent(c.id)}/${action}`,
+      `/${encodeURIComponent(c.id)}/deactivate`,
       "POST",
       { version: c.version, reason },
       proof,
     );
+  }
   // A rolling campaign has no activate/deactivate/duplicate route: each is a full rolling write.
   const draft = couponDraft(c);
   draft.reason = reason;
@@ -234,7 +225,6 @@ export function couponDraft(c: Coupon): CouponDraft {
     discountValue: c.discount_value,
     active: c.active,
     draft: c.draft,
-    weeklyPeriodStart: c.weekly_period_start,
     startsAt: c.starts_at,
     expiresAt: c.expires_at,
     globalUsageLimit: c.global_usage_limit === null ? null : Number(c.global_usage_limit),
@@ -244,10 +234,10 @@ export function couponDraft(c: Coupon): CouponDraft {
     reason: "",
   };
 }
-export function emptyCoupon(): CouponDraft {
+/** A new rolling campaign: a redemption window on any weekday. */
+export function emptyRollingCoupon(): CouponDraft {
   const now = new Date();
-  const days = (8 - now.getUTCDay()) % 7 || 7;
-  const monday = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() + days);
+  now.setUTCSeconds(0, 0);
   return {
     code: "",
     campaignName: "",
@@ -256,32 +246,10 @@ export function emptyCoupon(): CouponDraft {
     discountValue: "10",
     active: false,
     draft: true,
-    weeklyPeriodStart: new Date(monday).toISOString(),
-    startsAt: new Date(monday - 2 * 86400000).toISOString(),
-    expiresAt: new Date(monday).toISOString(),
-    globalUsageLimit: null,
-    budget: null,
-    terms: {
-      productIds: [],
-      accountSizes: [],
-      allActiveProducts: true,
-      purposes: ["SUBSCRIPTION_PURCHASE"],
-      firstPurchaseOnly: false,
-      customerIds: [],
-    },
-    reason: "",
-  };
-}
-
-/** A new rolling campaign: a redemption window on any weekday, no Monday period. */
-export function emptyRollingCoupon(): CouponDraft {
-  const now = new Date();
-  now.setUTCSeconds(0, 0);
-  return {
-    ...emptyCoupon(),
-    weeklyPeriodStart: null,
     startsAt: now.toISOString(),
     expiresAt: new Date(now.getTime() + 7 * 86400000).toISOString(),
+    globalUsageLimit: null,
+    budget: null,
     terms: {
       productIds: [],
       accountSizes: [],
@@ -290,6 +258,7 @@ export function emptyRollingCoupon(): CouponDraft {
       firstPurchaseOnly: false,
       customerIds: [],
     },
+    reason: "",
   };
 }
 

@@ -1,8 +1,8 @@
 /**
  * PV-ROLLING-MODEL-002 Phase 9 (design R8, R13): the legacy calendar billing port after the cutover.
  *
- * `BillingRouter(LegacyBillingRetirement, RollingBillingService)` replaces
- * `BillingRouter(WeeklyBillingService, null)`. A legacy obligation (`purchased_weeks IS NULL`) can no
+ * `BillingRouter(LegacyBillingRetirement, RollingBillingService)` replaced the pre-cutover
+ * legacy-only wiring (the legacy weekly service is deleted in Phase 10). A legacy obligation (`purchased_weeks IS NULL`) can no
  * longer be issued, reserved, invoiced or paid into an entitlement:
  *
  * - NEW issuance (`reservePayment`, `assertInvoiceCreatable`, a new `bindInvoice`) is refused with
@@ -17,7 +17,7 @@
  *   obligation already in `REVIEW` and returns without a write. No refund, credit or relabel is
  *   invented: Finance resolves the held receipt.
  *
- * This file deliberately imports nothing from `weekly-billing-service.ts` (Phase 10 deletes it). It
+ * This file imports nothing of the retired legacy writer. It
  * also holds the S7-R1 late-confirmation gate for standalone `CHALLENGE_PURCHASE` payments.
  */
 import { randomUUID } from "node:crypto";

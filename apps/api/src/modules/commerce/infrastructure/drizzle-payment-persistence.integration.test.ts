@@ -62,7 +62,7 @@ describe("payment persistence against PostgreSQL", () => {
          FROM payment_provider_invoices WHERE payment_id=$1`,
       [issued.payment.id],
     );
-    expect(observed.rows[0]).toEqual({ invoices: 1, source_amount: "9.00000000" });
+    expect(observed.rows[0]).toEqual({ invoices: 1, source_amount: issued.amount });
   });
 
   it("refuses an invoice whose binding differs from the intent and a retired provider's payment", async () => {

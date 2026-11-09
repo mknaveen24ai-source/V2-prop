@@ -316,3 +316,124 @@ describe("immutable table pinning", () => {
       expect(table in ROLLING_ADOPTION_IMMUTABLE_TABLES).toBe(false);
   });
 });
+
+describe("DEPLOY-BOOT guard matrix (environment x flag x command)", () => {
+  const base: AdoptionRunnerGuardInput = {
+    command: "freeze",
+    appEnv: "local",
+    currentDatabase: "propfirm_v2",
+    appliedMigrations: 69,
+    expectDatabase: "propfirm_v2",
+    expectMigrations: 69,
+    manifestSha256: SHA,
+  };
+  const outcome = (input: AdoptionRunnerGuardInput): string => {
+    try {
+      assertAdoptionRunnerGuards(input);
+    } catch (error) {
+      expect(error).toBeInstanceOf(AdoptionRunnerRefusedError);
+      return (error as AdoptionRunnerRefusedError).code;
+    }
+    return "ACCEPTED";
+  };
+  const reviewed = ["manifest", "freeze", "adopt", "verify", "activate", "abort"] as const;
+
+  it("local and test run every reviewed command with or without the flag (behaviour unchanged)", () => {
+    for (const appEnv of ["local", "test"])
+      for (const command of reviewed)
+        for (const confirmEnvironment of [undefined, appEnv, "production", "nonsense"])
+          expect(outcome({ ...base, appEnv, command, confirmEnvironment })).toBe("ACCEPTED");
+  });
+
+  it("staging and production refuse every reviewed command without the flag or with a different value", () => {
+    for (const appEnv of ["staging", "production"])
+      for (const command of reviewed)
+        for (const confirmEnvironment of [
+          undefined,
+          "",
+          "local",
+          "test",
+          appEnv === "staging" ? "production" : "staging",
+          appEnv.toUpperCase(),
+          ` ${appEnv}`,
+        ])
+          expect(outcome({ ...base, appEnv, command, confirmEnvironment })).toBe(
+            "ADOPTION_ENVIRONMENT_REFUSED",
+          );
+  });
+
+  it("staging and production accept every reviewed command with the exact environment name", () => {
+    for (const appEnv of ["staging", "production"])
+      for (const command of reviewed)
+        expect(outcome({ ...base, appEnv, command, confirmEnvironment: appEnv })).toBe("ACCEPTED");
+  });
+
+  it("an unset or unknown environment is refused even with a matching flag", () => {
+    for (const appEnv of [undefined, "", "development", "Local", "prod"])
+      for (const command of reviewed)
+        expect(outcome({ ...base, appEnv, command, confirmEnvironment: appEnv })).toBe(
+          "ADOPTION_ENVIRONMENT_REFUSED",
+        );
+  });
+
+  it("the flag never bypasses the database, count and manifest guards", () => {
+    const prod = { ...base, appEnv: "production", confirmEnvironment: "production" };
+    expect(outcome({ ...prod, expectDatabase: undefined })).toBe("ADOPTION_EXPECTATION_REQUIRED");
+    expect(outcome({ ...prod, expectMigrations: undefined })).toBe("ADOPTION_EXPECTATION_REQUIRED");
+    expect(outcome({ ...prod, expectDatabase: "other" })).toBe("ADOPTION_DATABASE_MISMATCH");
+    expect(outcome({ ...prod, expectMigrations: 68 })).toBe("ADOPTION_MIGRATION_COUNT_MISMATCH");
+    for (const command of ["adopt", "activate"] as const)
+      expect(outcome({ ...prod, command, manifestSha256: undefined })).toBe(
+        "ADOPTION_MANIFEST_SHA_REQUIRED",
+      );
+  });
+
+  it("bootstrap-empty needs no flag and no manifest sha in any known environment, but keeps the other guards", () => {
+    for (const appEnv of ["local", "test", "staging", "production"]) {
+      const input = {
+        ...base,
+        appEnv,
+        command: "bootstrap-empty" as const,
+        manifestSha256: undefined,
+      };
+      expect(outcome(input)).toBe("ACCEPTED");
+      expect(outcome({ ...input, confirmEnvironment: "staging" })).toBe("ACCEPTED");
+      expect(outcome({ ...input, expectDatabase: undefined })).toBe(
+        "ADOPTION_EXPECTATION_REQUIRED",
+      );
+      expect(outcome({ ...input, expectDatabase: "other" })).toBe("ADOPTION_DATABASE_MISMATCH");
+      expect(outcome({ ...input, expectMigrations: 1 })).toBe("ADOPTION_MIGRATION_COUNT_MISMATCH");
+    }
+    for (const appEnv of [undefined, "", "development", "Production"])
+      expect(outcome({ ...base, appEnv, command: "bootstrap-empty" })).toBe(
+        "ADOPTION_ENVIRONMENT_REFUSED",
+      );
+  });
+
+  it("parses --confirm-environment and bootstrap-empty, and rejects a repeated or valueless flag", () => {
+    expect(
+      parseRollingAdoptionArguments([
+        "bootstrap-empty",
+        "--expect-database",
+        "d",
+        "--expect-migrations",
+        "69",
+      ]),
+    ).toMatchObject({ command: "bootstrap-empty", confirmEnvironment: undefined });
+    expect(
+      parseRollingAdoptionArguments(["freeze", "--confirm-environment", "production"]),
+    ).toMatchObject({ command: "freeze", confirmEnvironment: "production" });
+    expect(() => parseRollingAdoptionArguments(["freeze", "--confirm-environment"])).toThrow(
+      /needs a value/,
+    );
+    expect(() =>
+      parseRollingAdoptionArguments([
+        "freeze",
+        "--confirm-environment",
+        "staging",
+        "--confirm-environment",
+        "staging",
+      ]),
+    ).toThrow(/twice/);
+  });
+});

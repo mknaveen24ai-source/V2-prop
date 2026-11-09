@@ -17,7 +17,7 @@ const empty = z.object({}).strict();
  * The two payment routes every billing obligation shares (PV-ROLLING-MODEL-002 Phase 9, R13):
  * `POST /billing/obligations/:id/payments` starts or resumes the provider invoice of a DUE
  * obligation and `GET /billing/payments/:id` reads its status. They were part of the legacy
- * `BillingApiController`, which is unregistered at the cutover; the rolling issuance routes live in
+ * the legacy billing controller (deleted in Phase 10); the rolling issuance routes live in
  * `RollingBillingController`. The billing port behind `InitiateBillingPayment` refuses a legacy
  * obligation with `LEGACY_BILLING_RETIRED` before any write.
  */

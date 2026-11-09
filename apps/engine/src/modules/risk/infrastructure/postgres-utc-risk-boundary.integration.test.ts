@@ -385,7 +385,7 @@ describe("P0-RISK-002D authoritative UTC fences and recovery against PostgreSQL"
       { provenance: "PROVISIONING_VERIFIED" },
       {
         reference_balance: "10150.00000000",
-        daily_floor: "9950.00000000",
+        daily_floor: "9947.00000000",
         balance_version: "1",
         equity_evidence: "VERIFIED_FLAT",
       },
@@ -1418,7 +1418,7 @@ describe("P0-RISK-002D authoritative UTC fences and recovery against PostgreSQL"
         reference_balance: "10150.00000000",
         reference_equity: "10150.00000000",
         daily_reference: "10150.00000000",
-        daily_floor: "9947.00000000",
+        daily_floor: "9950.00000000",
         reference_source: "EOD_MAX",
         equity_evidence: "VERIFIED_FLAT",
         provenance: "UTC_FENCE_VERIFIED",

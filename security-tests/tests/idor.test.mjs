@@ -75,8 +75,8 @@ describe("[IDOR] trader A against trader B's resources", () => {
     );
     denied(
       await a.client.post(
-        `/api/v1/billing/subscriptions/${b.subscription.subscriptionId}/obligations`,
-        { purpose: "FUNDED_UNLOCK" },
+        `/api/v1/billing/subscriptions/${b.subscription.subscriptionId}/renewals`,
+        { weeks: 1 },
         idem(),
       ),
     );

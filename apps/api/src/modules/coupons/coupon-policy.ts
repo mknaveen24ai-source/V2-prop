@@ -11,7 +11,8 @@ export interface Campaign extends Record<string, unknown> {
   discount_value: string;
   active: boolean;
   draft: boolean;
-  weekly_period_start: Date;
+  /** `null` for a rolling campaign; a legacy calendar campaign keeps its Monday period (history). */
+  weekly_period_start: Date | null;
   starts_at: Date | null;
   expires_at: Date | null;
   global_usage_limit: string | null;
@@ -44,21 +45,6 @@ export function campaignPricing(c: Campaign, base: string) {
   if (p.finalAmount === "0.00000000" && !c.free_grant_approved_by)
     throw new Error("COUPON_FREE_GRANT_NOT_APPROVED");
   return p;
-}
-
-/** One authoritative Monday period; redemption is half-open within the prior UTC weekend. */
-export function campaignWindowValid(period: Date, start: Date, end: Date): boolean {
-  const monday = Date.UTC(period.getUTCFullYear(), period.getUTCMonth(), period.getUTCDate());
-  return (
-    Number.isFinite(period.getTime()) &&
-    period.getUTCDay() === 1 &&
-    period.getTime() === monday &&
-    Number.isFinite(start.getTime()) &&
-    Number.isFinite(end.getTime()) &&
-    start.getTime() >= monday - 2 * 86400000 &&
-    start < end &&
-    end <= period
-  );
 }
 
 /**

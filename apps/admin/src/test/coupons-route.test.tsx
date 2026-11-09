@@ -81,15 +81,15 @@ describe("COUPON001 Admin campaign UI", () => {
     expect(screen.getByText("cash")).toBeVisible();
     expect(screen.getByText("0 remaining")).toBeVisible();
   });
-  it("submits ordinary settings with CSRF and a required reason", async () => {
-    const { calls } = installFetch((url, init) => {
-      if (url.pathname.endsWith("/coupons") && init.method === "POST")
-        return ok({ ...c, discount_value: "10" });
-      return handler(url);
-    });
+  it("submits ordinary settings with CSRF and a required reason through the rolling route", async () => {
+    const { calls } = installFetch((url, init) =>
+      url.pathname.endsWith("/coupons/rolling") && init.method === "POST"
+        ? ok({ ...rolling, discount_value: "10" })
+        : rollingHandler(url),
+    );
     render(<CouponsRoute />);
-    await screen.findByRole("button", { name: "Synthetic launch" });
-    fireEvent.click(screen.getByRole("button", { name: "Create coupon" }));
+    await screen.findByRole("button", { name: "Rolling launch" });
+    fireEvent.click(screen.getByRole("button", { name: "Create rolling coupon" }));
     fireEvent.change(screen.getByLabelText("Campaign name"), { target: { value: "Spring" } });
     fireEvent.change(screen.getByLabelText("Coupon code"), { target: { value: "SPRING10" } });
     fireEvent.change(screen.getByLabelText("Required audit reason"), {
@@ -104,19 +104,24 @@ describe("COUPON001 Admin campaign UI", () => {
       target: { value: id + ", 10000000-0000-4000-8000-000000000002" },
     });
     expect(
-      screen.getByText("Applies to one weekly payment only. One redemption per customer."),
+      screen.getByText("Applies to one subscription invoice. One redemption per customer."),
     ).toBeVisible();
     expect(screen.queryByLabelText("Consecutive eligible weekly periods")).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Save campaign" }));
     await waitFor(() =>
       expect(
-        calls.some((call) => call.url.pathname.endsWith("/coupons") && call.init.method === "POST"),
+        calls.some(
+          (call) => call.url.pathname.endsWith("/coupons/rolling") && call.init.method === "POST",
+        ),
       ).toBe(true),
     );
     const call = calls.find(
-      (call) => call.url.pathname.endsWith("/coupons") && call.init.method === "POST",
+      (call) => call.url.pathname.endsWith("/coupons/rolling") && call.init.method === "POST",
     )!;
-    expect(JSON.parse(typeof call.init.body === "string" ? call.init.body : "")).toMatchObject({
+    const sent = JSON.parse(typeof call.init.body === "string" ? call.init.body : "") as {
+      terms: Record<string, unknown>;
+    };
+    expect(sent).toMatchObject({
       code: "SPRING10",
       discountValue: "10",
       draft: true,
@@ -124,23 +129,18 @@ describe("COUPON001 Admin campaign UI", () => {
       reason: "Founder approved campaign",
       terms: { allActiveProducts: true },
     });
-    const body = JSON.parse(typeof call.init.body === "string" ? call.init.body : "") as {
-      terms: Record<string, unknown>;
-      weeklyPeriodStart: string;
-    };
-    expect(new Date(body.weeklyPeriodStart).getUTCDay()).toBe(1);
-    expect(body.terms).not.toHaveProperty("eligiblePeriods");
-    expect(body.terms).not.toHaveProperty("perCustomerLimit");
+    expect(sent).not.toHaveProperty("weeklyPeriodStart");
+    expect(sent.terms).not.toHaveProperty("eligiblePeriods");
+    expect(sent.terms).not.toHaveProperty("perCustomerLimit");
     expect(new Headers(call.init.headers).get("x-csrf-token")).toBe("synthetic-csrf");
   });
   it("shows the privileged free indicator and requires credentials before issuing free terms", async () => {
-    installFetch(handler);
+    installFetch((url) => rollingHandlerFor(url, { ...rolling, discount_value: "100.00000000" }));
     render(<CouponsRoute />);
-    await screen.findByRole("button", { name: "Synthetic launch" });
+    await screen.findByRole("button", { name: "Rolling launch" });
     fireEvent.click(screen.getByRole("button", { name: "Edit" }));
     expect(screen.getByText("Privileged promotion approval required")).toBeVisible();
     expect(screen.getByLabelText("Coupon code")).toHaveAttribute("readonly");
-    expect(screen.getByLabelText("Weekly period starts (Monday UTC)")).toBeDisabled();
     expect(screen.getByLabelText("Super Admin password")).toHaveAttribute("required");
     expect(screen.getByLabelText("Authenticator code")).toHaveAttribute("required");
   });
@@ -154,7 +154,7 @@ describe("COUPON001 Admin campaign UI", () => {
     const { calls } = installFetch(handler);
     render(<CouponsRoute />);
     await screen.findByRole("button", { name: "Synthetic launch" });
-    fireEvent.click(screen.getByRole("button", { name: "Create coupon" }));
+    fireEvent.click(screen.getByRole("button", { name: "Create rolling coupon" }));
     fireEvent.click(screen.getByRole("button", { name: "Generate secure code" }));
     expect(screen.getByLabelText<HTMLInputElement>("Coupon code").value).toMatch(/^[A-F0-9]{24}$/);
     expect(
@@ -167,7 +167,7 @@ describe("COUPON001 Admin campaign UI", () => {
     );
     render(<CouponsRoute />);
     await screen.findByRole("button", { name: "Synthetic launch" });
-    fireEvent.click(screen.getByRole("button", { name: "Create coupon" }));
+    fireEvent.click(screen.getByRole("button", { name: "Create rolling coupon" }));
     fireEvent.click(screen.getByRole("button", { name: "Preview prices" }));
     expect(await screen.findByText(/invalid coupon price preview/)).toBeVisible();
     expect(screen.getByLabelText("Campaign name")).toBeVisible();
@@ -185,15 +185,16 @@ const rolling: Coupon = {
   expires_at: "2026-11-18T09:30:00Z",
   state: "ACTIVE",
 };
-function rollingHandler(url: URL) {
+const rollingHandler = (url: URL) => rollingHandlerFor(url, rolling);
+function rollingHandlerFor(url: URL, campaign: Coupon) {
   if (isCapabilitiesUrl(url)) return capabilitiesResponse();
   if (url.pathname.endsWith("/coupons"))
-    return ok({ items: [rolling], page: 0, total: 1, nextPage: null });
+    return ok({ items: [campaign], page: 0, total: 1, nextPage: null });
   if (url.pathname.endsWith("/catalog")) return ok(catalog);
   if (url.pathname.endsWith("/estimate")) return ok(prices);
   if (url.pathname.endsWith("/redemptions") || url.pathname.endsWith("/audit")) return ok([]);
   return ok({
-    campaign: rolling,
+    campaign,
     state: "ACTIVE",
     stats: {
       pending: "0",
@@ -390,7 +391,7 @@ describe("COUPON003 rolling campaigns use the rolling write routes", () => {
     expect(calls.some((call) => call.url.pathname.endsWith("/deactivate"))).toBe(false);
   });
 
-  it("keeps legacy rows on the legacy action route", async () => {
+  it("keeps a calendar row as read-only history: deactivation only, on the history route", async () => {
     vi.spyOn(window, "prompt").mockReturnValue("Pausing for review");
     const legacy: Coupon = {
       ...c,
@@ -407,6 +408,9 @@ describe("COUPON003 rolling campaigns use the rolling write routes", () => {
     });
     render(<CouponsRoute />);
     await screen.findByRole("button", { name: "Legacy ten" });
+    expect(screen.queryByRole("button", { name: "Edit" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Duplicate" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Activate" })).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Deactivate" }));
     await waitFor(() =>
       expect(calls.some((call) => call.url.pathname.endsWith("/deactivate"))).toBe(true),

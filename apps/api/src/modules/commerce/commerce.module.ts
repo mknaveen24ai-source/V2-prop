@@ -109,10 +109,7 @@ function challengeCreation(clients: RuntimeClients) {
       provide: BillingReadService,
       inject: [RuntimeClients],
       useFactory: (clients: RuntimeClients) =>
-        new BillingReadService(
-          clients.database,
-          new LegacyBillingReads(clients.database, new SystemClock()),
-        ),
+        new BillingReadService(clients.database, new LegacyBillingReads(clients.database)),
     },
     ChallengeInventoryReservationReaper,
     {

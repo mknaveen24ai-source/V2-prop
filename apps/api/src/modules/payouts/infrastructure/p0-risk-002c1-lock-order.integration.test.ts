@@ -10,9 +10,12 @@ import {
   type IsolatedTestDatabase,
 } from "@propfirm/database/test-utils";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
-import { type DatabaseClient, type QueryResultRow } from "@propfirm/database";
+import { withTransaction, type DatabaseClient, type QueryResultRow } from "@propfirm/database";
 import { DrizzleUniversalPayoutService } from "./drizzle-universal-payout-service.js";
 import { DrizzleUniversalFundedService } from "../../funded/infrastructure/index.js";
+import { activateFundedShellForTest } from "../../funded/infrastructure/funded-activation-fixture.js";
+import { LegacyFundedInactivityClaimFixture } from "./legacy-inactivity-claim-fixture.js";
+import { mapFundedAccountToLifecycle } from "./payout-rolling-test-fixtures.js";
 import { seedKycEvidence } from "../../compliance/infrastructure/kyc-evidence-fixture.js";
 
 /** P-02: a 64-hex transaction reference (TRC20) derived from a seed. */
@@ -107,11 +110,15 @@ describe("P0-RISK-002C1 legacy blocker evidence and canonical lock-order regress
     );
     // F-03: an approved case carries the identity evidence (allowed country, adult DOB) the gates read.
     await seedKycEvidence(database.client, { kycCaseId, submittedAt: ACTIVATED_AT });
-    const funded = await new DrizzleUniversalFundedService(
+    const shell = await new DrizzleUniversalFundedService(
       database.client,
     ).ensureForApprovedChallenge(challengeId, ACTIVATED_AT);
-    fundedAccountId = funded.fundedAccountId;
-    tradingAccountId = funded.tradingAccountId ?? "";
+    fundedAccountId = shell.fundedAccountId;
+    ({ tradingAccountId } = await activateFundedShellForTest(
+      database.client,
+      fundedAccountId,
+      ACTIVATED_AT,
+    ));
   }, 30_000);
 
   afterAll(async () => {
@@ -178,13 +185,13 @@ describe("P0-RISK-002C1 legacy blocker evidence and canonical lock-order regress
         ]),
       ).rejects.toMatchObject({ code: "55P03" });
       await probe.query("ROLLBACK");
-      // Exact full-close funded inactivity update from close(): account -> funded.
+      // A full-close write of the funded row after the trading-account lock (account -> funded).
+      // Phase 10 removed the 30 day inactivity columns from this write; the lock order it
+      // reproduces is the same one the pre-fix payout authority query inverted.
       const settlementAttempt = settlement
         .query(
           `UPDATE funded_accounts funded
-            SET last_closed_trade_at=$2,
-                inactivity_deadline_at=$2::timestamptz + INTERVAL '30 days',
-                updated_at=$2,version=version+1
+            SET updated_at=$2,version=version+1
            FROM funded_account_instances instance
           WHERE instance.funded_account_id=funded.id AND instance.trading_account_id=$1
             AND instance.status='ACTIVE' AND funded.mode='UNIVERSAL' AND funded.status='ACTIVE'`,
@@ -236,14 +243,14 @@ describe("P0-RISK-002C1 legacy blocker evidence and canonical lock-order regress
     ]);
   }, 15_000);
   describe("canonical protocol using actual business methods", () => {
-    const NOW = new Date("2026-10-11T09:00:00Z");
+    /**
+     * The pinned risk instant. Rolling coverage is granted under the real database clock (the
+     * billing period guard requires it), so each seed re-pins this to "now" after the grant and
+     * the paid week is active for it.
+     */
+    let NOW = new Date();
     let payouts: DrizzleUniversalPayoutService;
     let originalFundedId: string;
-    let workerModule: {
-      FundedInactivityWorker: new (client: DatabaseClient) => {
-        runOnce(now: Date): Promise<number>;
-      };
-    };
     let closeModule: {
       PostgresPositionClosePersistence: new (
         client: DatabaseClient,
@@ -276,9 +283,6 @@ describe("P0-RISK-002C1 legacy blocker evidence and canonical lock-order regress
       ).toString("base64");
       // Compose built applications without adding a production cross-application dependency.
       const built = (path: string) => new URL(`../../../../../${path}`, import.meta.url).href;
-      workerModule = (await import(
-        built("worker/dist/funded-inactivity.js")
-      )) as typeof workerModule;
       closeModule = (await import(
         built("engine/dist/modules/orders/infrastructure/postgres-position-close-persistence.js")
       )) as typeof closeModule;
@@ -299,8 +303,16 @@ describe("P0-RISK-002C1 legacy blocker evidence and canonical lock-order regress
       delete process.env["PAYOUT_DESTINATION_ENCRYPTION_KEY_BASE64"];
     });
 
-    async function seedFundedFixture(dailyRule = false) {
-      await setDatabaseRiskClock(database, NOW);
+    /**
+     * A funded account on the rolling shape (an open FUNDED lifecycle with one paid week) by
+     * default; `mapped=false` is the pre-cutover shape (activated, no lifecycle) used only to
+     * prove the Engine still finishes a claim created before the cutover.
+     */
+    async function seedFundedFixture(dailyRule = false, mapped = true) {
+      await database.client.query(
+        "CREATE OR REPLACE FUNCTION public.prop_venturas_risk_now() RETURNS timestamptz LANGUAGE sql VOLATILE SET search_path=pg_catalog,public AS $$ SELECT clock_timestamp() $$",
+        [],
+      );
       const checkoutId = randomUUID(),
         orderId = randomUUID(),
         challengeId = randomUUID();
@@ -351,19 +363,48 @@ describe("P0-RISK-002C1 legacy blocker evidence and canonical lock-order regress
       await database.client.query("UPDATE funded_accounts SET status='FAILED' WHERE user_id=$1", [
         USER_ID,
       ]);
-      const funded = await new DrizzleUniversalFundedService(
+      const shell = await new DrizzleUniversalFundedService(
         database.client,
       ).ensureForApprovedChallenge(challengeId, ACTIVATED_AT);
-      fundedAccountId = funded.fundedAccountId;
-      tradingAccountId = funded.tradingAccountId ?? "";
-      expect(tradingAccountId).not.toBe("");
+      fundedAccountId = shell.fundedAccountId;
+      ({ tradingAccountId } = await activateFundedShellForTest(
+        database.client,
+        fundedAccountId,
+        ACTIVATED_AT,
+      ));
+      await seedVerifiedCalendarFixture(database);
+      if (mapped)
+        await mapFundedAccountToLifecycle(database, {
+          userId: USER_ID,
+          adminId: ADMIN_ID,
+          checkoutId,
+          fundedAccountId,
+          tradingAccountId,
+          size: "10000",
+        });
       await queryBalanceFixture(
         database,
         tradingAccountId,
         "UPDATE trading_accounts SET balance=5300,equity_snapshot=5300 WHERE id=$1",
         [tradingAccountId],
       );
+      NOW = new Date();
+      await setDatabaseRiskClock(database, NOW);
       payouts = new DrizzleUniversalPayoutService(database.client);
+    }
+
+    /** Pre-cutover evidence: the legacy deadline pair is planted through the isolated-database seam. */
+    async function plantLegacyInactivityDeadline(at: Date) {
+      await withTransaction(database.client.pool, async (transaction) => {
+        await transaction.query(
+          "SELECT set_config('propfirm.legacy_history_fixture','on',true)",
+          [],
+        );
+        await transaction.query(
+          "UPDATE funded_accounts SET inactivity_deadline_at=$2 WHERE id=$1",
+          [fundedAccountId, at],
+        );
+      });
     }
     beforeEach(async () => {
       await seedFundedFixture();
@@ -420,11 +461,12 @@ describe("P0-RISK-002C1 legacy blocker evidence and canonical lock-order regress
       throw new Error("Expected PostgreSQL lock wait was not observed");
     }
 
-    function request(service = payouts, key = randomUUID()) {
+    /** The first five rolling payouts request all eligible profit: 300 at the 5300 seed balance. */
+    function request(service = payouts, key = randomUUID(), requestedAmount = "300.00000000") {
       return service.request({
         userId: USER_ID,
         fundedAccountId,
-        requestedAmount: "100.00000000",
+        requestedAmount,
         destination: {
           asset: "USDT",
           network: "TRON_TRC20",
@@ -511,7 +553,8 @@ describe("P0-RISK-002C1 legacy blocker evidence and canonical lock-order regress
       });
       const close = closes(client).close(input);
       await locked.opened;
-      const payout = request();
+      // The request waits for the account lock, then sees the settled 350 profit in full.
+      const payout = request(payouts, randomUUID(), "350.00000000");
       try {
         await waitBlocked();
       } finally {
@@ -531,7 +574,9 @@ describe("P0-RISK-002C1 legacy blocker evidence and canonical lock-order regress
       });
     }, 15000);
 
-    it("inactivity skips in-flight settlement and rechecks its extended deadline", async () => {
+    it("a pre-cutover inactivity claim skips an in-flight settlement and leaves the legacy deadline untouched", async () => {
+      await seedFundedFixture(false, false);
+      await plantLegacyInactivityDeadline(NOW);
       const input = await position(),
         locked = barrier(),
         resume = barrier();
@@ -544,29 +589,34 @@ describe("P0-RISK-002C1 legacy blocker evidence and canonical lock-order regress
       const close = closes(client).close(input);
       await locked.opened;
       try {
-        expect(await new workerModule.FundedInactivityWorker(database.client).runOnce(NOW)).toBe(0);
+        expect(await new LegacyFundedInactivityClaimFixture(database.client).runOnce(NOW)).toBe(0);
       } finally {
         resume.release();
       }
       await close;
-      expect(await new workerModule.FundedInactivityWorker(database.client).runOnce(NOW)).toBe(0);
+      // Phase 10: settlement no longer extends the legacy deadline, so the expired pre-cutover
+      // account is claimable once the settlement has released its locks.
       expect(await state()).toMatchObject({
         balance: "5350.00000000",
         funded_status: "ACTIVE",
         trading_status: "ACTIVE",
         failures: 0,
-        inactivity_deadline_at: new Date("2026-11-10T09:00:00Z"),
+        inactivity_deadline_at: NOW,
       });
+      expect(await new LegacyFundedInactivityClaimFixture(database.client).runOnce(NOW)).toBe(1);
+      expect(await state()).toMatchObject({ trading_status: "BREACH_PROCESSING", failures: 1 });
     }, 15000);
 
-    it("concurrent Workers durably claim an actually expired account exactly once", async () => {
-      const workers = [
-        new workerModule.FundedInactivityWorker(database.client),
-        new workerModule.FundedInactivityWorker(database.client),
+    it("concurrent pre-cutover claims durably claim an expired account exactly once", async () => {
+      await seedFundedFixture(false, false);
+      await plantLegacyInactivityDeadline(NOW);
+      const claimers = [
+        new LegacyFundedInactivityClaimFixture(database.client),
+        new LegacyFundedInactivityClaimFixture(database.client),
       ];
-      const results = await Promise.all(workers.map((worker) => worker.runOnce(NOW)));
+      const results = await Promise.all(claimers.map((claimer) => claimer.runOnce(NOW)));
       expect(results.reduce((a, b) => a + b, 0)).toBe(1);
-      expect(await workers[0]?.runOnce(NOW)).toBe(0);
+      expect(await claimers[0]?.runOnce(NOW)).toBe(0);
       expect(await state()).toMatchObject({
         balance: "5300.00000000",
         trading_status: "BREACH_PROCESSING",
@@ -574,6 +624,13 @@ describe("P0-RISK-002C1 legacy blocker evidence and canonical lock-order regress
         instance_status: "ACTIVE",
         failures: 1,
       });
+    }, 15000);
+
+    it("a lifecycle-mapped account is never claimed by the pre-cutover creator", async () => {
+      // The fixture keeps the old creator's mapping guard; mapped accounts have lifecycle authority.
+      await plantLegacyInactivityDeadline(NOW);
+      expect(await new LegacyFundedInactivityClaimFixture(database.client).runOnce(NOW)).toBe(0);
+      expect(await state()).toMatchObject({ trading_status: "ACTIVE", failures: 0 });
     }, 15000);
 
     it("concurrent identical requests create one payout and one request event", async () => {
@@ -593,7 +650,8 @@ describe("P0-RISK-002C1 legacy blocker evidence and canonical lock-order regress
       async (action) => {
         const input = await position();
         await closes().close(input);
-        let payout = await request();
+        // 350 profit after the settled close: the request takes all of it.
+        let payout = await request(payouts, randomUUID(), "350.00000000");
         for (const step of action === "CANCEL"
           ? []
           : action === "REJECT"
@@ -649,10 +707,11 @@ describe("P0-RISK-002C1 legacy blocker evidence and canonical lock-order regress
           action === "PAID" ? "PAID" : action === "CANCEL" ? "CANCELLED" : "REJECTED",
         );
         if (action === "PAID") expect((await payouts.markPaid(paidInput)).status).toBe("PAID");
+        // Rolling: a settled payout keeps the account held until the admin Proceed.
         expect(await state()).toMatchObject({
-          balance: action === "PAID" ? "5250.00000000" : "5350.00000000",
-          trading_status: "ACTIVE",
-          funded_status: "ACTIVE",
+          balance: action === "PAID" ? "5000.00000000" : "5350.00000000",
+          trading_status: "LOCKED",
+          funded_status: "PAYOUT_LOCKED",
           ledgers: action === "PAID" ? 1 : 0,
         });
       },
@@ -688,8 +747,10 @@ describe("P0-RISK-002C1 legacy blocker evidence and canonical lock-order regress
       const boundary = new boundaryModule.PostgresUtcRiskBoundary(database.client);
       await boundary.recoverAccount(tradingAccountId);
       const freezer = await database.client.pool.connect(),
-        before = new Date("2026-10-11T23:58:01Z"),
-        after = new Date("2026-10-12T00:00:05Z");
+        midnight = Date.UTC(NOW.getUTCFullYear(), NOW.getUTCMonth(), NOW.getUTCDate() + 1),
+        before = new Date(Math.max(midnight - 119_000, NOW.getTime() + 1_000)),
+        after = new Date(midnight + 5_000),
+        nextDay = after.toISOString().slice(0, 10);
       const paidInput = {
         payoutId: payout.id,
         expectedVersion: BigInt(payout.version),
@@ -738,14 +799,14 @@ describe("P0-RISK-002C1 legacy blocker evidence and canonical lock-order regress
         expect(await state()).toMatchObject({
           balance: "5000.00000000",
           ledgers: 1,
-          funded_status: "ACTIVE",
-          trading_status: "ACTIVE",
+          funded_status: "PAYOUT_LOCKED",
+          trading_status: "LOCKED",
         });
         expect(
           (
             await database.client.query(
-              "SELECT closed_balance::text FROM risk_boundary_captures WHERE trading_account_id=$1 AND trading_day='2026-10-12'",
-              [tradingAccountId],
+              "SELECT closed_balance::text FROM risk_boundary_captures WHERE trading_account_id=$1 AND trading_day=$2",
+              [tradingAccountId, nextDay],
             )
           ).rows[0],
         ).toEqual({
@@ -785,8 +846,8 @@ describe("P0-RISK-002C1 legacy blocker evidence and canonical lock-order regress
         expect(
           (
             await database.client.query(
-              "SELECT count(*)::int AS count FROM daily_risk_states WHERE trading_account_id=$1 AND broker_trading_day='2026-10-12'",
-              [tradingAccountId],
+              "SELECT count(*)::int AS count FROM daily_risk_states WHERE trading_account_id=$1 AND broker_trading_day=$2",
+              [tradingAccountId, nextDay],
             )
           ).rows[0],
         ).toEqual({ count: 0 });
@@ -800,7 +861,7 @@ describe("P0-RISK-002C1 legacy blocker evidence and canonical lock-order regress
       }
     }, 15_000);
 
-    it("rejects stale active-instance discovery then safely retries on the replacement", async () => {
+    it("rejects stale active-instance discovery then refuses the unmapped replacement without writing", async () => {
       const discovered = barrier(),
         resume = barrier();
       let paused = false;
@@ -841,7 +902,10 @@ describe("P0-RISK-002C1 legacy blocker evidence and canonical lock-order regress
       });
       tradingAccountId = newTradingId;
       expect(await state()).toMatchObject({ payouts: 0, trading_status: "ACTIVE" });
-      expect((await request(payouts, key)).status).toBe("REQUESTED");
+      // The raw replacement instance has no lifecycle mapping (the lifecycle reset maps real ones),
+      // so Phase 10 payout authority refuses it instead of evaluating any old policy.
+      await expect(request(payouts, key)).rejects.toThrow("PAYOUT_LIFECYCLE_UNMAPPED");
+      expect(await state()).toMatchObject({ payouts: 0, trading_status: "ACTIVE" });
       const old = await database.client.query("SELECT status FROM trading_accounts WHERE id=$1", [
         oldTradingId,
       ]);
@@ -906,37 +970,6 @@ describe("P0-RISK-002C1 legacy blocker evidence and canonical lock-order regress
         await new breachModule.DrizzleFundedStaticRiskPersistence(database.client).finalize(proof),
       ).toMatchObject({ status: "FINALIZED" });
     }, 15000);
-    it("revalidates a deadline extended after Worker candidate discovery", async () => {
-      const input = await position(),
-        discovered = barrier(),
-        resume = barrier();
-      const client: DatabaseClient = {
-        ...database.client,
-        async query<Row extends QueryResultRow>(sql: string, parameters: readonly unknown[]) {
-          const result = await database.client.query<Row>(sql, parameters);
-          if (sql.includes("ORDER BY funded.inactivity_deadline_at,funded.id LIMIT")) {
-            discovered.release();
-            await resume.opened;
-          }
-          return result;
-        },
-      };
-      const run = new workerModule.FundedInactivityWorker(client).runOnce(NOW);
-      await discovered.opened;
-      try {
-        await closes().close(input);
-      } finally {
-        resume.release();
-      }
-      expect(await run).toBe(0);
-      expect(await state()).toMatchObject({
-        funded_status: "ACTIVE",
-        trading_status: "ACTIVE",
-        failures: 0,
-        balance: "5350.00000000",
-      });
-    }, 15000);
-
     it("an actual PostgreSQL deadlock rolls payout effects back and permits idempotent retry", async () => {
       const blocker = await database.client.pool.connect();
       const inserted = barrier(),

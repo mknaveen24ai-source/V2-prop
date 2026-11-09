@@ -8,6 +8,7 @@ import { createDatabaseClient, recordWorkerHeartbeat } from "@propfirm/database"
 import {
   authorizeDestructiveTestDatabase,
   createIsolatedTestDatabase,
+  setAuthorityStateForTest,
   type IsolatedTestDatabase,
 } from "@propfirm/database/test-utils";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
@@ -51,6 +52,8 @@ describe("Worker process lifecycle against PostgreSQL", () => {
       authorization: authorizeDestructiveTestDatabase(tooling),
       migrationsFolder,
     });
+    // Phase 9: the Worker starts only against the LIVE rolling authority generation.
+    await setAuthorityStateForTest(database, "LIVE");
     const url = new URL(tooling.databaseUrl);
     url.pathname = `/${database.databaseName}`;
     isolatedUrl = url.toString();

@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import {
   insertChallengeCheckoutFixture,
   setDatabaseRiskClock,
+  withLegacyHistoryFixture,
   type IsolatedTestDatabase,
 } from "./isolated-test-database.js";
 import { plantFundedAccount, plantTradingAccounts, plantUsers } from "./fraud-fixtures.js";
@@ -71,6 +72,11 @@ export interface LegacyAccountFixture {
 }
 
 let attemptCounter = 900_000;
+
+/** Legacy-shaped (Monday-calendar) history rows go through the migration 0068 fixture seam. */
+function legacyQuery(db: IsolatedTestDatabase, text: string, parameters: readonly unknown[]) {
+  return withLegacyHistoryFixture(db, (transaction) => transaction.query(text, parameters));
+}
 
 async function rollAccountDay(
   db: IsolatedTestDatabase,
@@ -153,7 +159,8 @@ async function insertObligation(
   },
 ): Promise<string> {
   const id = randomUUID();
-  await db.client.query(
+  await legacyQuery(
+    db,
     `INSERT INTO billing_obligations(id,subscription_id,purpose,period_start,period_end,deadline,amount,commission_basis,state,
        idempotency_key,invoice_issued_at,created_at,updated_at)
      VALUES($1::uuid,$2,$3,$4,$5,$4,$6,$6,$7,$1::text,$8,$9,$9)`,
@@ -337,7 +344,8 @@ export async function plantLegacyAccount(
       });
     }
     subscriptionId = randomUUID();
-    await db.client.query(
+    await legacyQuery(
+      db,
       `INSERT INTO weekly_subscriptions(id,user_id,initial_checkout_id,evaluation_challenge_id,funded_account_id,account_size,weekly_fee,unlock_fee,renewal_anchor,paid_through,billing_state,created_at,updated_at)
        VALUES($1::uuid,$2,$3,$4,$5,10000,$6,$6::numeric*3,$7,$8,'PAID',$9,$9)`,
       [
@@ -372,7 +380,8 @@ export async function plantLegacyAccount(
           status: "CONFIRMED",
           createdAt: spec.createdAt,
         });
-        await db.client.query(
+        await legacyQuery(
+          db,
           `INSERT INTO billing_periods(id,subscription_id,obligation_id,payment_id,period_start,period_end,created_at) VALUES($1::uuid,$2,$3,$4,$5,$6,$7)`,
           [
             randomUUID(),

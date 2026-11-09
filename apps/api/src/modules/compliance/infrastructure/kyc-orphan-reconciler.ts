@@ -22,6 +22,7 @@ export function createKycReconciliationDatabase(databaseUrl: string): DatabaseCl
   return createDatabaseClient({
     databaseUrl,
     pool: {
+      application_name: "prop-venturas-api-kyc-reconciler",
       max: 1,
       connectionTimeoutMillis: 1_000,
       query_timeout: 2_000,

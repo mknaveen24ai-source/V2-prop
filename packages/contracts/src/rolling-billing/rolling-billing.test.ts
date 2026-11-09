@@ -4,6 +4,7 @@ import {
   affiliateWithdrawalViewSchema,
   isAffiliateWithdrawalSendUnknown,
   legacyHistoricalPaymentSchema,
+  legacyHistoricalSubscriptionSchema,
   payoutEligibilitySchema,
   payoutProceedPreviewSchema,
   rollingBillingDashboardSchema,
@@ -287,6 +288,31 @@ describe("rolling subscription read DTO", () => {
       }).success,
     ).toBe(false);
   });
+  it("strips the actionable calendar fields from the historical subscription (Phase 10)", () => {
+    const historical = {
+      historical: true,
+      subscriptionId: U1,
+      accountSize: "10000.00000000",
+      weeklyFee: "29.00000000",
+      billingState: "PAID",
+      paidThrough: "2026-10-12T00:00:00+00:00",
+      renewalAnchor: "2026-10-05T00:00:00+00:00",
+      evaluationChallengeId: null,
+      fundedAccountId: null,
+    };
+    expect(legacyHistoricalSubscriptionSchema.safeParse(historical).success).toBe(true);
+    for (const extra of [
+      { fundedUnlockFee: "87.00000000" },
+      { nextRenewalDeadline: NOW },
+      { nextPaymentWindow: { start: NOW, end: NOW } },
+    ])
+      expect(
+        legacyHistoricalSubscriptionSchema.safeParse({ ...historical, ...extra }).success,
+      ).toBe(false);
+    expect(
+      legacyHistoricalSubscriptionSchema.safeParse({ ...historical, historical: false }).success,
+    ).toBe(false);
+  });
 });
 
 describe("payout eligibility view", () => {
@@ -322,6 +348,14 @@ describe("payout eligibility view", () => {
     expect(parsed.requiresFullAmount).toBe(true);
     expect(parsed.paidPayoutCount).toBe(2);
     expect(payoutEligibilitySchema.safeParse(eligibility).success).toBe(true);
+    // The legacy calendar arm is gone: a calendar-shaped answer no longer parses.
+    expect(
+      payoutEligibilitySchema.safeParse({
+        fundedAccountId: U1,
+        paymentWindowOpen: true,
+        billingAllowed: true,
+      }).success,
+    ).toBe(false);
   });
   it("keeps partial mode consistent with requiresFullAmount", () => {
     const partial = {

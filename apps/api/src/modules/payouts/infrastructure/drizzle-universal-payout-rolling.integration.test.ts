@@ -46,7 +46,8 @@ const migrationsFolder = fileURLToPath(
   new URL("../../../../../../packages/database/src/migrations", import.meta.url),
 );
 
-describe("Rolling mapped Funded payout persistence", () => {
+// Each case seeds a full mapped lifecycle; under CI load several exceed the 5 s default.
+describe("Rolling mapped Funded payout persistence", { timeout: 30_000 }, () => {
   let database: IsolatedTestDatabase;
   let payouts: DrizzleUniversalPayoutService;
   let fundedAccountId: string;

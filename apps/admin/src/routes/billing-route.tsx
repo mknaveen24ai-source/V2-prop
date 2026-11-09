@@ -129,7 +129,7 @@ export function BillingRoute() {
   }
   return (
     <div className="flex flex-col gap-6">
-      <h1 className="text-2xl font-semibold">Weekly billing and Friday operations</h1>
+      <h1 className="text-2xl font-semibold">Subscription billing</h1>
       <ResourcePanel loading={resource.loading} error={resource.error} onRetry={resource.reload}>
         {resource.data && (
           <div className="flex flex-col gap-5">

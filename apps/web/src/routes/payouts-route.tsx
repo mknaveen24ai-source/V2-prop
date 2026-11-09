@@ -202,7 +202,7 @@ export function PayoutsRoute() {
           </Alert>
         )}
         <PageHeader
-          title="Weekly funded payouts"
+          title="Funded payouts"
           description="Eligibility is per funded account. Starting principal is never withdrawable."
           aside={<Badge variant="outline">Rolling payouts</Badge>}
         />

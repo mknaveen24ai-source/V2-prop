@@ -68,7 +68,7 @@ function Pnl({ value, currency }: { readonly value: string | null; readonly curr
       ? "text-foreground"
       : value.startsWith("-")
         ? "text-danger"
-        : "text-success [[data-theme=light]_&]:text-primary-hover";
+        : "text-success";
   return <span className={cn("numeric font-semibold", color)}>{money(value, currency)}</span>;
 }
 

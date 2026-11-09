@@ -44,7 +44,7 @@ export function LoginRoute() {
           className="w-full max-w-md rounded-xl border border-border bg-card p-6 shadow-card sm:p-8"
           aria-labelledby="login-title"
         >
-          <p className="text-sm font-medium text-brand">Support Operations</p>
+          <p className="text-sm font-medium text-brand-text">Support Operations</p>
           <h1 id="login-title" className="mt-2 text-2xl font-semibold">
             Sign in
           </h1>

@@ -250,10 +250,10 @@ describe("authenticated trader dashboard", () => {
     });
     renderDashboard();
     expect(await screen.findByText("Deadline")).toBeVisible();
-    expect(screen.queryByText("Unlimited")).not.toBeInTheDocument();
+    expect(screen.queryByText("No maximum")).not.toBeInTheDocument();
   });
 
-  it("shows unlimited duration without an evaluation countdown", async () => {
+  it("shows no maximum duration without an evaluation countdown", async () => {
     installFetch({
       [`/api/v1/challenges/${CHALLENGE_A}`]: success(
         challengeDetail(summaryA, {
@@ -266,7 +266,7 @@ describe("authenticated trader dashboard", () => {
       ),
     });
     renderDashboard();
-    expect(await screen.findByText("Unlimited")).toBeVisible();
+    expect(await screen.findByText("No maximum")).toBeVisible();
     expect(screen.getByText("Evaluation Duration")).toBeVisible();
     expect(screen.queryByText("Deadline")).not.toBeInTheDocument();
     expect(

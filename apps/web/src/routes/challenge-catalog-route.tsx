@@ -83,7 +83,7 @@ function ProductCard({ product }: { readonly product: ChallengeProduct }) {
           <CardDescription>Product version {product.productVersion}</CardDescription>
         </div>
         <CardAction>
-          <div className="flex flex-col items-end gap-2">
+          <div className="flex flex-wrap items-center gap-2 sm:flex-col sm:items-end">
             <Badge variant="secondary">One evaluation</Badge>
             <Badge
               variant={
@@ -132,7 +132,7 @@ function ProductCard({ product }: { readonly product: ChallengeProduct }) {
             <dt className="text-caption text-muted-foreground">Evaluation Duration</dt>
             <dd className="numeric text-sm font-semibold">
               {product.phaseDurationDays === null
-                ? "Unlimited"
+                ? "No maximum"
                 : `${product.phaseDurationDays} days`}
             </dd>
           </div>
@@ -331,7 +331,7 @@ function ChallengeCatalog() {
               <section key={group} className="space-y-4" aria-labelledby={`catalog-${group}`}>
                 <div className="flex flex-wrap items-end justify-between gap-2 border-b border-border pb-3">
                   <div>
-                    <p className="text-caption font-semibold uppercase tracking-[0.16em] text-brand">
+                    <p className="text-caption font-semibold uppercase tracking-[0.16em] text-brand-text">
                       One-step weekly evaluation
                     </p>
                     <h2 id={`catalog-${group}`} className="mt-1 text-xl font-semibold">

@@ -203,7 +203,7 @@ describe("public landing", () => {
     expect(screen.getByText("2%", { selector: "dd" })).toBeVisible();
     expect(screen.getByText("4% trailing · no lock", { selector: "dd" })).toBeVisible();
     expect(screen.getByText("≤ 35%", { selector: "dd" })).toBeVisible();
-    expect(screen.getAllByText("Unlimited")).toHaveLength(2);
+    expect(screen.getAllByText("No maximum")).toHaveLength(2);
     expect(
       screen.getByText(
         "No maximum time limit. Keep your weekly subscription active to continue trading.",

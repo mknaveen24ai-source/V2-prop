@@ -11,3 +11,10 @@ https://www.tradingview.com/.
 
 The package README also identifies incorporated `tslib` code as licensed under
 the BSD Zero Clause License, copyright Microsoft Corporation.
+
+## Space Grotesk, Inter and IBM Plex Mono fonts
+
+Bundled unmodified in `packages/ui/src/fonts/` (from the Google Fonts repository; hashes in
+`provenance.json`) and served with the apps. Each family is licensed under the SIL Open Font
+License, Version 1.1; the full license texts are `SpaceGrotesk-OFL.txt`, `Inter-OFL.txt` and
+`IBMPlexMono-OFL.txt` in the same directory.

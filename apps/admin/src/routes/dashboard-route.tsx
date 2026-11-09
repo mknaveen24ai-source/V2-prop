@@ -157,7 +157,7 @@ export function DashboardRoute() {
                     </div>
                     <Link
                       to="/analytics"
-                      className="inline-flex min-h-10 w-fit items-center gap-2 text-xs font-semibold text-primary underline-offset-4 hover:underline focus-visible:ring-2 focus-visible:ring-ring"
+                      className="inline-flex min-h-10 w-fit items-center gap-2 text-xs font-semibold text-brand-text underline-offset-4 hover:underline focus-visible:ring-2 focus-visible:ring-ring"
                     >
                       Explore business analytics <ArrowRight size={14} aria-hidden="true" />
                     </Link>

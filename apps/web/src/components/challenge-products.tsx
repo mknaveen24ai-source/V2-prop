@@ -101,7 +101,7 @@ function dayCount(value: number): string {
 }
 
 function phaseTime(product: ChallengeProduct): string {
-  return product.phaseDurationDays === null ? "Unlimited" : dayCount(product.phaseDurationDays);
+  return product.phaseDurationDays === null ? "No maximum" : dayCount(product.phaseDurationDays);
 }
 
 function consistencyRule(product: ChallengeProduct): string {
@@ -326,16 +326,16 @@ function ChallengeProductCard({ product }: { readonly product: ChallengeProduct 
             </dd>
           </div>
           <div className="flex items-baseline justify-between gap-2">
+            <dt className="text-caption text-muted-foreground">Consistency</dt>
+            <dd className="numeric shrink-0 text-sm font-semibold">{consistencyRule(product)}</dd>
+          </div>
+          <div className="col-span-2 flex items-baseline justify-between gap-2">
             <dt className="text-caption text-muted-foreground">Max drawdown</dt>
             <dd className="numeric shrink-0 text-sm font-semibold">
               {formatPercentDecimal(product.maxDrawdownPercent)} trailing · no lock
             </dd>
           </div>
-          <div className="flex items-baseline justify-between gap-2">
-            <dt className="text-caption text-muted-foreground">Consistency</dt>
-            <dd className="numeric shrink-0 text-sm font-semibold">{consistencyRule(product)}</dd>
-          </div>
-          <div className="flex items-baseline justify-between gap-2">
+          <div className="col-span-2 flex items-baseline justify-between gap-2">
             <dt className="text-caption text-muted-foreground">Evaluation Duration</dt>
             <dd className="numeric shrink-0 text-sm font-semibold">{phaseTime(product)}</dd>
           </div>

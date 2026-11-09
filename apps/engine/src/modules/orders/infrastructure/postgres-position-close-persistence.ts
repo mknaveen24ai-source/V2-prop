@@ -688,26 +688,8 @@ export class PostgresPositionClosePersistence {
         if (account.purpose === "CHALLENGE" && !terminalChallengeLiquidation) {
           await this.challengeMetrics.applyInTransaction(transaction, input.executionId);
         }
-        if (
-          account.purpose === "FUNDED" &&
-          account.status === "ACTIVE" &&
-          remaining.equals(0) &&
-          !lifecycleLiquidation
-        ) {
-          await transaction.query(
-            `UPDATE funded_accounts funded
-                SET last_closed_trade_at=$2,
-                    inactivity_deadline_at=$2::timestamptz + INTERVAL '30 days',
-                    updated_at=$2,version=version+1
-               FROM funded_account_instances instance
-              WHERE instance.funded_account_id=funded.id
-                AND instance.trading_account_id=$1
-                AND instance.status='ACTIVE'
-                AND funded.mode='UNIVERSAL' AND funded.status='ACTIVE'`,
-            [input.accountId, input.executedAt],
-          );
-        }
-        // Rolling-lifecycle activity. The funded 30-day update above stays with its old owner.
+        // Rolling-lifecycle activity (Phase 9: the only inactivity authority; the legacy funded
+        // 30-day column writer is retired, so a funded close never touches funded_accounts).
         // The classifier is the authority; this is a cheap pre-filter. The outcome never alters
         // the close: BLOCKED / DUPLICATE / NO_LIFECYCLE change nothing here.
         if (!systemLiquidation && !lifecycleLiquidation && gate.kind === "CLEAR") {

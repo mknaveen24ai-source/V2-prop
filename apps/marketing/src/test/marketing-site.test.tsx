@@ -18,7 +18,7 @@ const routeHeadings = [
   ["/", /Simulated trading.*Built around.*clarity/],
   ["/about", /A clearer way to approach trading/],
   ["/platform", /A workspace with a clear point of view/],
-  ["/evaluation", /One objective. Published parameters/],
+  ["/evaluation", /Two plans. Published parameters/],
   ["/analytics", /A better view of your process/],
   ["/ai-roadmap", /Assistance with a considered role/],
   ["/contact", /A conversation starts here/],
@@ -89,7 +89,7 @@ describe("public routes and metadata", () => {
       }),
     );
     expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent(
-      "One objective. Published parameters.",
+      "Two plans. Published parameters.",
     );
     expect(document.title).toBe(publicPages[3].title);
     expect(document.querySelectorAll('meta[name="description"]')).toHaveLength(1);
@@ -147,38 +147,67 @@ describe("public routes and metadata", () => {
 });
 
 describe("evaluation and claim safety", () => {
-  it("shows exactly five current virtual-balance tiers and reviewed rules", () => {
+  it("shows ten virtual-balance tiers in two named plan groups and reviewed rules", () => {
     visit("/evaluation");
+    const sizes = ["$10,000", "$25,000", "$50,000", "$100,000", "$200,000"];
+    const prices = {
+      "One-Step": ["$14.99", "$29.99", "$49.99", "$69.99", "$119.99"],
+      "Two-Step": ["$11.99", "$23.99", "$39.99", "$55.99", "$95.99"],
+    } as const;
+    const targets = { "One-Step": "12%", "Two-Step": "6% + 6%" } as const;
     const tiers = screen.getAllByRole("region", { name: /simulated evaluation$/ });
-    expect(tiers).toHaveLength(5);
-    expect(
-      tiers.map((tier) => within(tier).getByRole("heading", { level: 3 }).textContent),
-    ).toEqual(["$10,000", "$25,000", "$50,000", "$100,000", "$200,000"]);
-    for (const tier of tiers) {
-      const area = within(tier);
-      expect(area.getByText("Pre-launch")).toBeInTheDocument();
-      for (const value of ["12%", "2%", "4% trailing", "35%"])
-        expect(area.getByText(value)).toBeInTheDocument();
-      expect(area.getByRole("link")).toHaveAttribute("href", EARLY_ACCESS_URL);
+    expect(tiers).toHaveLength(10);
+    for (const plan of ["One-Step", "Two-Step"] as const) {
+      const group = screen.getByRole("region", { name: plan });
+      expect(within(group).getByRole("heading", { level: 3, name: plan })).toBeInTheDocument();
+      const planTiers = within(group).getAllByRole("region", { name: /simulated evaluation$/ });
+      expect(planTiers).toHaveLength(5);
+      expect(
+        planTiers.map((tier) => within(tier).getByRole("heading", { level: 4 }).textContent),
+      ).toEqual(sizes);
+      planTiers.forEach((tier, index) => {
+        const area = within(tier);
+        expect(area.getByText("Pre-launch")).toBeInTheDocument();
+        expect(area.getByText(`${prices[plan][index]} per week`)).toBeInTheDocument();
+        for (const value of [targets[plan], "2%", "4% trailing", "35%", "168-hour weeks"])
+          expect(area.getByText(value)).toBeInTheDocument();
+        expect(area.getByRole("link")).toHaveAttribute("href", EARLY_ACCESS_URL);
+      });
     }
-    expect(evaluationCatalog.ruleVersion).toBe(3);
+    expect(evaluationCatalog.ruleVersion).toBe(4);
     expect(evaluationCatalog.rules).toContainEqual(
-      expect.objectContaining({ label: "Evaluation Duration", value: "Unlimited" }),
+      expect.objectContaining({
+        label: "Duration",
+        value: "Continuous while subscribed and active",
+      }),
     );
-    expect(
-      screen.getByText(/all development One-Step accounts use these current rules/),
-    ).toBeInTheDocument();
     expect(
       screen.getByText(/Day-boundary rollover behavior still requires launch verification/),
     ).toBeInTheDocument();
     expect(screen.getByText("No trailing lock")).toBeInTheDocument();
-    expect(screen.queryByText(/two.step|three.step/i)).not.toBeInTheDocument();
     expect(
-      screen.getByText(/trader shares progress through 60%, 70%, 80%, 90% and 100%/),
+      screen.getByText(/Trader shares progress through 60%, 70%, 80%, 90% and 100%/),
     ).toBeInTheDocument();
     expect(
-      screen.getByText(/gross profit must each reach 2% of the original funded size/),
+      screen.getByText(/later partial\s+requests must be at least 2% of the original principal/),
     ).toBeInTheDocument();
+    expect(screen.getByText(/the published Terms govern any purchase/)).toBeInTheDocument();
+  });
+
+  it("carries no retired calendar-billing or unlock wording on the evaluation page", () => {
+    visit("/evaluation");
+    const text = document.body.textContent ?? "";
+    for (const stale of [
+      /Saturday/,
+      /Sunday/,
+      /next Monday/i,
+      /3×/,
+      /seven-day/i,
+      /closed-balance/i,
+      /Unlimited/,
+      /three.step/i,
+    ])
+      expect(text).not.toMatch(stale);
   });
 
   it("clearly labels the conceptual platform preview without fabricated trading data", () => {

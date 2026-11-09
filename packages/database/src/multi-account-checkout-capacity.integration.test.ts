@@ -32,7 +32,7 @@ describe("multi-account checkout and platform limits foundation", () => {
     }
   });
 
-  it("applies 63 migrations with 165 application tables and launch limits of ten", async () => {
+  it("applies 69 migrations with 180 application tables and launch limits of ten", async () => {
     const tables = await testDatabase.client.query<{ count: string }>(
       "SELECT COUNT(*) AS count FROM information_schema.tables WHERE table_schema = 'public' AND table_type = 'BASE TABLE'",
       [],
@@ -52,8 +52,8 @@ describe("multi-account checkout and platform limits foundation", () => {
       [],
     );
 
-    expect(tables.rows[0]?.count).toBe("165");
-    expect(migrations.rows[0]?.count).toBe("63");
+    expect(tables.rows[0]?.count).toBe("180");
+    expect(migrations.rows[0]?.count).toBe("69");
     expect(limits.rows).toEqual([
       { id: 1, max_active_challenges_per_user: 10, max_funded_accounts_per_user: 10 },
     ]);
@@ -126,8 +126,11 @@ describe("multi-account checkout and platform limits foundation", () => {
     );
     expect(legacyColumn.rows[0]?.exists).toBe(false);
     expect(triggers.rows).toEqual([
+      { trigger_name: "a0_legacy_seal_payments" },
       { trigger_name: "challenge_orders_competition_reward_authority" },
+      { trigger_name: "lifecycle_authority_b4_payments" },
       { trigger_name: "payments_billing_guard" },
+      { trigger_name: "payments_intent_fingerprint_guard" },
       { trigger_name: "payments_weekly_checkout_guard" },
     ]);
   });

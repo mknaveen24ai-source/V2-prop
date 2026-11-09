@@ -5,7 +5,8 @@ import { InFlightTracker } from "./in-flight.js";
 
 interface SettlementTrigger extends QueryResultRow {
   readonly id: string;
-  readonly payload: { readonly attemptId?: unknown };
+  /** The attempt to evaluate: the payload's attempt, or (reconciled duty) the qualification's. */
+  readonly attempt_id: string | null;
   readonly attempt_count: number;
 }
 
@@ -56,10 +57,10 @@ export class ChallengeCompletionWorker {
         const row = await this.claim(now);
         if (row === undefined) break;
         try {
-          if (typeof row.payload.attemptId !== "string") {
+          if (typeof row.attempt_id !== "string") {
             throw new Error("CHALLENGE_COMPLETION_PAYLOAD_INVALID");
           }
-          const result = await this.completion.evaluate(row.payload.attemptId);
+          const result = await this.completion.evaluate(row.attempt_id);
           // Breach-vs-qualification ties do not exist (D-04: breach wins, decided by the API).
           // Only the historical finite-deadline tie stays unresolved and is retried.
           if (result === "UNRESOLVED_DEADLINE_TIE") {
@@ -90,8 +91,20 @@ export class ChallengeCompletionWorker {
   private claim(now: Date): Promise<SettlementTrigger | undefined> {
     return withTransaction(this.database.pool, async (transaction) => {
       const selected = await transaction.query<SettlementTrigger>(
-        `SELECT id,payload,attempt_count FROM outbox_messages
-          WHERE event_type IN ('ChallengeSettlementEvaluated','ChallengeOrderTerminalized')
+        // PV-ROLLING-MODEL-002 Phase 6 (design 5.3): one owner for every completion trigger. The
+        // two settlement events and the Engine equity witness carry the attempt id; a reconciled
+        // EVALUATION_QUALIFICATION duty names its qualification (generationKey), which names the
+        // attempt. Other liquidation causes are not claimed here.
+        `SELECT id,attempt_count,
+                CASE WHEN event_type='AccountLiquidationReconciled'
+                     THEN (SELECT q.challenge_phase_attempt_id::text FROM evaluation_qualifications q
+                            WHERE q.id::text = payload->>'generationKey')
+                     ELSE payload->>'attemptId' END AS attempt_id
+           FROM outbox_messages
+          WHERE (event_type IN ('ChallengeSettlementEvaluated','ChallengeOrderTerminalized',
+                                'ChallengeEquityTargetWitnessed')
+                 OR (event_type='AccountLiquidationReconciled'
+                     AND payload->>'cause'='EVALUATION_QUALIFICATION'))
             AND published_at IS NULL
             AND available_at <= $1
             AND (locked_at IS NULL OR locked_at < $1::timestamptz - interval '2 minutes')

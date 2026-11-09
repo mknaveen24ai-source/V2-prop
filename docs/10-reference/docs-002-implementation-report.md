@@ -1,5 +1,7 @@
 # Prop Venturas DOCS-002 implementation handoff
 
+> 2026-11-08: Historical implementation evidence: business policy and runtime claims below describe the recorded earlier revision. PV-ROLLING-MODEL-002 supersedes current-policy use of calendar billing, 3× fees, 30-day trading inactivity, old payout gates/splits, flatness-before-qualification and evaluation-to-Funded subscription transfer. Historical financial, purchased-rule, migration and test evidence remains unchanged. Current policy: [rolling model policy](../01-product/rolling-model-policy.md). Specification: [implementation spec](../engineering/PV-ROLLING-MODEL-002-IMPLEMENTATION-SPEC.md).
+
 **Status: AWAITING ANTIGRAVITY POST-IMPLEMENTATION REVIEW.** Local documentation implementation and scoped checks are complete. CTO acceptance is pending. Changes are unstaged and uncommitted; Git publication and deployment remain unauthorized.
 
 ## A. Executive summary
@@ -56,7 +58,7 @@ Protected and unchanged: `THIRD_PARTY_NOTICES.md`, `deploy/SAME-ORIGIN-API.md` a
 
 ## J. Plisio source evidence
 
-[Plisio adapter/client/verifier/schemas](../../packages/providers/src/payments/plisio/), [CommerceModule](../../apps/api/src/modules/commerce/commerce.module.ts), [payment policy](../../apps/api/src/modules/commerce/domain/payment-policy.ts), [payment persistence](../../apps/api/src/modules/commerce/infrastructure/drizzle-payment-persistence.ts), [Worker](../../apps/worker/src/payment-reconciliation-worker.ts) and [0030](../../packages/database/src/migrations/0030_plisio_payment_runtime.sql) are the inspected authority. The canonical specification includes sequence/state diagrams, initiation/idempotency, exact USD binding, ambiguous creation, invoice families, provider mappings and all configuration names/defaults.
+Plisio adapter/client/verifier/schemas (deleted source file `packages/providers/src/payments/plisio/`), [CommerceModule](../../apps/api/src/modules/commerce/commerce.module.ts), [payment policy](../../apps/api/src/modules/commerce/domain/payment-policy.ts), [payment persistence](../../apps/api/src/modules/commerce/infrastructure/drizzle-payment-persistence.ts), [Worker](../../apps/worker/src/payment-reconciliation-worker.ts) and [0030](../../packages/database/src/migrations/0030_plisio_payment_runtime.sql) are the inspected authority. The canonical specification includes sequence/state diagrams, initiation/idempotency, exact USD binding, ambiguous creation, invoice families, provider mappings and all configuration names/defaults.
 
 **PLISIO — ACTIVE SOURCE IMPLEMENTATION / PRODUCTION OPERATION NOT VERIFIED.** No merchant dashboard, live key or real-money checkout was accessed.
 

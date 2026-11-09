@@ -14,7 +14,7 @@ API-to-Engine/internal Worker commands use configured service authentication and
 
 Keep exact Decimal/NUMERIC values, stable command replay, resource/version/lock checks, immutable settlement/purchase/risk evidence and transactional lifecycle effects. Admin mutation reasons, reauth and four-eyes controls apply where the selected source requires them.
 
-The canonical [payment security specification](payment-security.md) defines Plisio raw-buffer parsing/reserialization/HMAC verification, Redis callback limits, financial binding, replay and transaction controls. KYC selected fields and payout destinations use AES-256-GCM; private document access checks remain separate. Marketing forbids operational network/package/secret imports and emits static CSP/security headers.
+The canonical [payment security specification](payment-security.md) defines NOWPayments IPN raw-body parsing, sorted-JSON HMAC-SHA512 verification, inbox deduplication, callback limits, financial binding, replay and transaction controls. KYC selected fields and payout destinations use AES-256-GCM; private document access checks remain separate. Marketing forbids operational network/package/secret imports and emits static CSP/security headers.
 
 ## Known limits
 
@@ -22,6 +22,6 @@ Source guards do not prove runtime TLS/private networking, secret rotation, intr
 
 ## Sources and validation
 
-[Auth/security](../../apps/api/src/platform/security/), [auth modules](../../apps/api/src/modules/auth/), [internal auth](../../packages/shared/src/auth/internal-service-auth.ts), [Plisio verifier](../../packages/providers/src/payments/plisio/plisio-callback.ts), [KYC](../../apps/api/src/modules/compliance/), [payouts](../../apps/api/src/modules/payouts/) and [marketing build](../../apps/marketing/scripts/build.mjs).
+[Auth/security](../../apps/api/src/platform/security/), [auth modules](../../apps/api/src/modules/auth/), [internal auth](../../packages/shared/src/auth/internal-service-auth.ts), [NOWPayments IPN verifier](../../packages/providers/src/payments/nowpayments/nowpayments-ipn.ts), [KYC](../../apps/api/src/modules/compliance/), [payouts](../../apps/api/src/modules/payouts/) and [marketing build](../../apps/marketing/scripts/build.mjs).
 
 Validate allow/deny and replay paths in focused HTTP/PostgreSQL tests, plus configured deployment checks. DOCS-001 ran a documentation secret-pattern scan, not a security assessment. Related: [secrets](secrets-management.md), [data protection](data-protection.md), [authorization](../04-backend/authorization.md).

@@ -137,6 +137,18 @@ export class AdminBalanceAdjustmentService {
             "ACCOUNT_NOT_ACTIVE",
             "Only active accounts can be adjusted",
           );
+        // PV-ROLLING-MODEL-002 M2: a quarantined legacy account has no lifecycle and the schema
+        // has no reviewed disposition that lifts a quarantine. This path locks the account and
+        // restores ACTIVE at its end, so it must never run for one.
+        const quarantined = await transaction.query(
+          "SELECT 1 FROM account_lifecycle_adoptions WHERE trading_account_id=$1 AND disposition='QUARANTINED'",
+          [command.accountId],
+        );
+        if (quarantined.rowCount !== 0)
+          throw new AdminBalanceAdjustmentError(
+            "ACCOUNT_LIFECYCLE_QUARANTINED",
+            "A quarantined legacy account cannot be adjusted",
+          );
         // No cashflow-offset policy was approved for evaluation or competition risk.
         // A flat funded account has only its original immutable static loss floor.
         if (row.purpose !== "FUNDED")

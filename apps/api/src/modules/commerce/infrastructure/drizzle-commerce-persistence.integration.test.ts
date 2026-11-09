@@ -6,6 +6,7 @@ import {
   authorizeDestructiveTestDatabase,
   createIsolatedTestDatabase,
   type IsolatedTestDatabase,
+  withLegacyHistoryFixture,
 } from "@propfirm/database/test-utils";
 import type { Clock } from "@propfirm/shared/time";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -232,26 +233,29 @@ describe("Day 17 Commerce persistence against PostgreSQL", () => {
   }
 
   async function seedWeeklyPaymentObligation(checkoutId: string) {
-    // Synthetic current billing authority for persistence-level handoff tests.
-    // End-to-end price/calendar/entitlement policy is covered by weekly-billing.
-    await testDatabase.client.query(
-      `INSERT INTO weekly_subscriptions
+    // Synthetic billing authority for persistence-level handoff tests. These rows are legacy-shaped
+    // (calendar) fixtures, so they go through the migration 0068 history seam; end-to-end rolling
+    // billing is covered by the rolling billing suites.
+    await withLegacyHistoryFixture(testDatabase, async (tx) => {
+      await tx.query(
+        `INSERT INTO weekly_subscriptions
         (id,user_id,initial_checkout_id,account_size,weekly_fee,unlock_fee,renewal_anchor,billing_state,created_at,updated_at)
        SELECT md5('fixture-subscription:' || c.id::text)::uuid,c.user_id,c.id,p.account_size,p.base_price,p.base_price*3,
          '2026-09-07T00:00:00Z','PENDING',$2,$2
        FROM challenge_checkouts c JOIN challenge_products p ON p.id=c.challenge_product_id
        WHERE c.id=$1 ON CONFLICT DO NOTHING`,
-      [checkoutId, NOW],
-    );
-    await testDatabase.client.query(
-      `INSERT INTO billing_obligations
+        [checkoutId, NOW],
+      );
+      await tx.query(
+        `INSERT INTO billing_obligations
         (id,subscription_id,purpose,period_start,period_end,deadline,amount,base_amount,discount_amount,commission_basis,state,idempotency_key,created_at,updated_at)
        SELECT md5('fixture-obligation:' || c.id::text)::uuid,md5('fixture-subscription:' || c.id::text)::uuid,
          'SUBSCRIPTION_PURCHASE','2026-09-07T00:00:00Z','2026-09-14T00:00:00Z','2026-09-07T00:00:00Z',
          c.total_final_amount,c.total_base_amount,c.total_discount_amount,c.total_base_amount,'DUE','fixture-obligation:' || c.id::text,$2,$2
        FROM challenge_checkouts c WHERE c.id=$1 ON CONFLICT DO NOTHING`,
-      [checkoutId, NOW],
-    );
+        [checkoutId, NOW],
+      );
+    });
   }
 
   async function insertConfirmedPayment(checkoutId: string, paymentId = randomUUID()) {

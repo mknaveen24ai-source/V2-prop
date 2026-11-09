@@ -70,8 +70,8 @@ export function TermsRoute() {
             Product information
           </h2>
           <p>
-            The evaluation figures describe current documented new-sale configuration. Existing
-            purchases retain their original rules. Future product availability and participation
+            The evaluation figures describe the approved rolling-subscription product configuration
+            for One-Step and Two-Step evaluations. Future product availability and participation
             will depend on verified operations and separately confirmed terms.
           </p>
           <p>

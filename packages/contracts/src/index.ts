@@ -40,3 +40,7 @@ export type {
 export * from "./trading/index.js";
 export * from "./news-calendar.js";
 export * from "./account-lifecycle/index.js";
+export * from "./common/index.js";
+export * from "./rolling-billing/index.js";
+export * from "./admin-operations/index.js";
+export * from "./payments/index.js";

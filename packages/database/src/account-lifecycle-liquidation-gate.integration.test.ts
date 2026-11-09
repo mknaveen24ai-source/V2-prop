@@ -15,6 +15,7 @@ import {
   plantTradingAccounts,
   plantUsers,
   setDatabaseRiskClock,
+  withLegacyHistoryFixture,
   type IsolatedTestDatabase,
 } from "./test-utils/index.js";
 import { withTransaction, type DatabaseTransaction } from "./transactions/index.js";
@@ -50,6 +51,17 @@ async function insert(table: string, row: Row): Promise<void> {
     `INSERT INTO ${table}(${keys.join(",")}) VALUES(${keys.map((_, i) => `$${i + 1}`).join(",")})`,
     keys.map((key) => row[key]),
   );
+}
+
+/** Monday-calendar subscription history row: refused by the migration 0068 seal outside the fixture seam. */
+async function insertLegacySubscription(row: Row): Promise<void> {
+  const keys = Object.keys(row);
+  await withLegacyHistoryFixture(db, async (tx) => {
+    await tx.query(
+      `INSERT INTO weekly_subscriptions(${keys.join(",")}) VALUES(${keys.map((_, i) => `$${i + 1}`).join(",")})`,
+      keys.map((key) => row[key]),
+    );
+  });
 }
 
 interface World {
@@ -151,7 +163,7 @@ async function addSubscription(w: World, paidThrough: Date): Promise<string> {
     unitFinalAmount: "49.00000000",
     createdAt: T0,
   });
-  await insert("weekly_subscriptions", {
+  await insertLegacySubscription({
     id,
     user_id: w.userId,
     initial_checkout_id: checkout,

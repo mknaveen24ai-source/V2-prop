@@ -9,6 +9,11 @@ import {
 } from "../lib/admin-api";
 import { DateValue, FactGrid, Notice, ReasonDialog, ResourcePanel, Status } from "../components/ui";
 import { useResource } from "../hooks/use-resource";
+import {
+  isActivePaymentProvider,
+  paymentProviderLabel,
+  paymentReviewReasonExplanation,
+} from "../lib/payment-provider";
 
 export function PaymentDetailRoute() {
   const { paymentId = "" } = useParams();
@@ -90,9 +95,9 @@ export function PaymentDetailRoute() {
         >
           Refresh evidence
         </Button>
-        {payment?.provider === "PLISIO" ? (
+        {payment && isActivePaymentProvider(payment.provider) ? (
           <Button variant="outline" onClick={() => void run("reconcile")} disabled={busy !== null}>
-            Reconcile with Plisio
+            Reconcile with provider
           </Button>
         ) : null}
         {payment?.status === "CONFIRMED" ? (
@@ -120,14 +125,27 @@ export function PaymentDetailRoute() {
               <FactGrid
                 facts={[
                   { label: "Payment status", value: <Status value={payment.status} /> },
-                  { label: "Provider", value: payment.provider },
+                  { label: "Provider", value: paymentProviderLabel(payment.provider) },
                   { label: "Provider status", value: payment.providerStatus ?? "Not available" },
                   { label: "Checkout status", value: <Status value={payment.checkoutStatus} /> },
                   {
                     label: "Expected USD",
                     value: `${payment.expectedUsdAmount} ${payment.currency}`,
                   },
-                  { label: "Review reason", value: payment.reviewReason ?? "None" },
+                  {
+                    label: "Review reason",
+                    value:
+                      payment.reviewReason === null ? (
+                        "None"
+                      ) : (
+                        <span className="admin-break">
+                          <span className="font-mono">{payment.reviewReason}</span>
+                          {paymentReviewReasonExplanation(payment.reviewReason) === null
+                            ? null
+                            : ` — ${paymentReviewReasonExplanation(payment.reviewReason)}`}
+                        </span>
+                      ),
+                  },
                   { label: "Created", value: <DateValue value={payment.createdAt} /> },
                   { label: "Updated", value: <DateValue value={payment.updatedAt} /> },
                 ]}
@@ -207,7 +225,8 @@ export function PaymentDetailRoute() {
                 </div>
               ) : (
                 <p className="rounded-lg border border-border bg-card p-4 text-sm text-muted-foreground">
-                  No Plisio invoice-family evidence. Historical providers remain read-only.
+                  No provider invoice-family evidence is recorded. Retired providers remain
+                  read-only.
                 </p>
               )}
             </section>

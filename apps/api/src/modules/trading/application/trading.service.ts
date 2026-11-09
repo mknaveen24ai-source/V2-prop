@@ -1,4 +1,4 @@
-import { Inject, Injectable } from "@nestjs/common";
+import { Inject, Injectable, Optional } from "@nestjs/common";
 import {
   TradingEntitlementError,
   readInstrumentSchedule,
@@ -15,7 +15,9 @@ import type {
 } from "@propfirm/contracts/trading";
 import { symbolSpecification } from "@propfirm/shared/trading";
 import { createLaunchSymbolRegistry } from "@propfirm/providers";
+import type { AccountLifecycleResult } from "@propfirm/contracts/account-lifecycle";
 import { RuntimeClients } from "../../../platform/infrastructure/runtime-clients.js";
+import { AccountLifecycleReadService } from "../../account-lifecycle/account-lifecycle-read.service.js";
 import { readTraderTradeHistory } from "../infrastructure/trade-history-read.persistence.js";
 import { readTraderAnalytics } from "../infrastructure/trader-analytics-read.persistence.js";
 import {
@@ -123,14 +125,26 @@ SELECT account.id, account.public_account_id, account.purpose, account.status, a
     ON funded_instance.trading_account_id = account.id
   LEFT JOIN funded_accounts funded ON funded.id = funded_instance.funded_account_id`;
 
+const UNAVAILABLE_LIFECYCLE: AccountLifecycleResult = Object.freeze({
+  model: "UNAVAILABLE",
+  lifecycle: null,
+});
+
 @Injectable()
 export class TradingService {
   private readonly symbols = createLaunchSymbolRegistry();
 
+  readonly #lifecycle: AccountLifecycleReadService;
+
   constructor(
     @Inject(RuntimeClients) private readonly clients: RuntimeClients,
     @Inject(EngineTradingClient) private readonly engine: EngineTradingClient,
-  ) {}
+    @Optional()
+    @Inject(AccountLifecycleReadService)
+    lifecycle?: AccountLifecycleReadService,
+  ) {
+    this.#lifecycle = lifecycle ?? new AccountLifecycleReadService(clients);
+  }
 
   async listAccounts(userId: string): Promise<readonly Readonly<Record<string, unknown>>[]> {
     const result = await this.clients.database.query<AccountRow>(
@@ -139,7 +153,41 @@ export class TradingService {
         ORDER BY account.created_at DESC, account.public_account_id`,
       [userId],
     );
-    return Object.freeze(result.rows.map((row) => this.#accountContext(row)));
+    const lifecycles = await this.#lifecycles(
+      userId,
+      result.rows.map((row) => row.public_account_id),
+    );
+    return Object.freeze(
+      result.rows.map((row) =>
+        Object.freeze({
+          ...this.#accountContext(row),
+          lifecycle: lifecycles.get(row.public_account_id) ?? UNAVAILABLE_LIFECYCLE,
+        }),
+      ),
+    );
+  }
+
+  /**
+   * One bounded snapshot per 100 accounts. A lifecycle read failure never hides the accounts page:
+   * the affected accounts report an explicit UNAVAILABLE result (never a synthetic OPEN lifecycle).
+   */
+  async #lifecycles(
+    userId: string,
+    publicIds: readonly string[],
+  ): Promise<ReadonlyMap<string, AccountLifecycleResult>> {
+    const out = new Map<string, AccountLifecycleResult>();
+    for (let index = 0; index < publicIds.length; index += 100) {
+      try {
+        const batch = await this.#lifecycle.readOwnedMany(
+          userId,
+          publicIds.slice(index, index + 100),
+        );
+        for (const item of batch.accounts) out.set(item.publicAccountId, item.result);
+      } catch {
+        // Leave the chunk absent; the caller substitutes UNAVAILABLE.
+      }
+    }
+    return out;
   }
 
   listSymbols(): readonly Readonly<Record<string, unknown>>[] {

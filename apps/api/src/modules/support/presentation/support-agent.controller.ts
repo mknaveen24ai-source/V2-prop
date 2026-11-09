@@ -26,6 +26,14 @@ import {
   type TransferRequest,
 } from "./support.schemas.js";
 
+const accountLifecyclePageSchema = z
+  .object({
+    limit: z.coerce.number().int().min(1).max(100).default(25),
+    cursor: z.string().min(1).max(512).optional(),
+  })
+  .strict();
+type AccountLifecyclePage = z.infer<typeof accountLifecyclePageSchema>;
+
 interface HttpRequest extends BrowserRequest {
   readonly requestId?: string;
 }
@@ -145,6 +153,24 @@ export class SupportAgentController {
     return envelope(
       request,
       await this.support.supportTicket(principal.subjectId, id, canReadUserContext),
+    );
+  }
+
+  /** Safe lifecycle context page (read-only); `null` without `context.user.read`. */
+  @Get("tickets/:id/account-lifecycles")
+  async accountLifecycles(
+    @Param("id", new ZodValidationPipe(z.string().uuid())) id: string,
+    @Query(new ZodValidationPipe(accountLifecyclePageSchema)) query: AccountLifecyclePage,
+    @Req() request: HttpRequest,
+  ) {
+    const principal = await this.authorize(request, "ticket.read");
+    const canReadUserContext = await this.supportAuth.hasPermission(principal, "context.user.read");
+    return envelope(
+      request,
+      await this.support.supportAccountLifecycles(principal.subjectId, id, canReadUserContext, {
+        limit: query.limit,
+        cursor: query.cursor ?? null,
+      }),
     );
   }
 

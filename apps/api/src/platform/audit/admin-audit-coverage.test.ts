@@ -79,15 +79,19 @@ function adminSupportMutations(): Handler[] {
 
 // O-02: every administrative/support mutation is classified. A new handler under admin/* or
 // support-agent/* that is neither @AdminAudit nor @AdminAuditExempt fails this test; the pinned
-// list below must then be updated deliberately in the same change.
+// list below must then be updated deliberately in the same change. The 15 AdminAffiliateConfigController
+// mutations and the gated AdminSubscriptionPriceController.publish are pinned here since Phase 8
+// registered their modules; the Phase 9 cutover merged the five mutations of the then-staged
+// controllers (Admin withdrawal decision and attempt, held-receipt release, rolling coupon create
+// and update; rolling-cutover-composition.test.ts also pins them).
 const PINNED_AUDITED_AND_EXEMPT = [
   "DELETE /admin/auth/sessions/:sessionId | AdminAuthController.revokeSession | AUDITED ADMIN_SESSION_REVOKE ADMIN_SESSION",
   "DELETE /admin/policies/:id | AdminPolicyApiController.discard | AUDITED POLICY_DRAFT_DISCARD POLICY_DOCUMENT",
   "DELETE /support-agent/auth/sessions/:sessionId | SupportAuthController.revokeSession | AUDITED SUPPORT_SESSION_REVOKE SUPPORT_SESSION",
   "PATCH /admin/admin-users/:id/access | AdminGovernanceController.changeAccess | AUDITED ADMIN_USER_CHANGE_ACCESS ADMIN_IDENTITY",
   "PATCH /admin/competitions/:competitionId | AdminCompetitionsController.update | AUDITED COMPETITION_UPDATE COMPETITION",
-  "PATCH /admin/coupons/:id | AdminCouponController.edit | AUDITED COUPON_UPDATE COUPON",
   "PATCH /admin/inventory/windows/:id | AdminInventoryApiController.update | AUDITED INVENTORY_WINDOW_UPDATE INVENTORY_WINDOW",
+  "POST /admin/accounts/:id/boundary-days/:day/release | BoundaryDayReleaseController.release | AUDITED RISK_BOUNDARY_DAY_RELEASE TRADING_ACCOUNT",
   "POST /admin/accounts/:id/deletion-preview | AccountOperationsController.deletionPreview | AUDITED ACCOUNT_DELETION_PREVIEW TRADING_ACCOUNT",
   "POST /admin/accounts/:id/lock | AccountOperationsController.lock | AUDITED ACCOUNT_LOCK TRADING_ACCOUNT",
   "POST /admin/accounts/:id/unlock | AccountOperationsController.unlock | AUDITED ACCOUNT_UNLOCK TRADING_ACCOUNT",
@@ -108,6 +112,7 @@ const PINNED_AUDITED_AND_EXEMPT = [
   "POST /admin/break-glass/order-halt | AdminGovernanceController.changeGlobalOrderHalt | AUDITED GLOBAL_ORDER_HALT_CHANGE GLOBAL_ORDER_HALT",
   "POST /admin/break-glass/revoke | AdminGovernanceController.revokeBreakGlass | AUDITED BREAK_GLASS_REVOKE BREAK_GLASS_SESSION",
   "POST /admin/challenge-reviews/:attemptId/decision | AdminChallengeReviewController.decide | AUDITED CHALLENGE_REVIEW_DECIDE CHALLENGE_PHASE_ATTEMPT",
+  "POST /admin/challenge-reviews/:attemptId/reconciliation/resolve | AdminQualificationResolveController.resolve | AUDITED EVALUATION_RECONCILIATION_RESOLVE CHALLENGE_PHASE_ATTEMPT",
   "POST /admin/competitions | AdminCompetitionsController.create | AUDITED COMPETITION_CREATE COMPETITION",
   "POST /admin/competitions/:competitionId/actions/:action | AdminCompetitionsController.action | AUDITED COMPETITION_ACTION COMPETITION",
   "POST /admin/competitions/:competitionId/cancel | AdminCompetitionsController.cancel | AUDITED COMPETITION_CANCEL COMPETITION",
@@ -115,10 +120,7 @@ const PINNED_AUDITED_AND_EXEMPT = [
   "POST /admin/competitions/:competitionId/entries/:entryId/disqualify | AdminCompetitionsController.disqualify | AUDITED COMPETITION_ENTRY_DISQUALIFY COMPETITION_ENTRY",
   "POST /admin/competitions/:competitionId/open-registration | AdminCompetitionsController.openRegistration | AUDITED COMPETITION_OPEN_REGISTRATION COMPETITION",
   "POST /admin/competitions/:competitionId/test-participants | AdminCompetitionsController.createTestParticipant | AUDITED COMPETITION_TEST_PARTICIPANT_CREATE COMPETITION",
-  "POST /admin/coupons | AdminCouponController.create | AUDITED COUPON_CREATE COUPON",
-  "POST /admin/coupons/:id/activate | AdminCouponController.activate | AUDITED COUPON_ACTIVATE COUPON",
   "POST /admin/coupons/:id/deactivate | AdminCouponController.deactivate | AUDITED COUPON_DEACTIVATE COUPON",
-  "POST /admin/coupons/:id/duplicate | AdminCouponController.duplicate | AUDITED COUPON_DUPLICATE COUPON",
   "POST /admin/coupons/estimate | AdminCouponController.estimate | EXEMPT",
   "POST /admin/funded/:id/activate | AdminUniversalFundedController.activate | AUDITED FUNDED_ACCOUNT_ACTIVATE FUNDED_ACCOUNT",
   "POST /admin/governance | AdminGovernanceController.requestGovernance | AUDITED GOVERNANCE_REQUEST GOVERNANCE_REQUEST",
@@ -137,6 +139,7 @@ const PINNED_AUDITED_AND_EXEMPT = [
   "POST /admin/payments/:paymentId/reconcile | AdminPaymentApiController.reconcile | AUDITED PAYMENT_RECONCILE PAYMENT",
   "POST /admin/payments/:paymentId/retry-fulfillment | AdminPaymentApiController.retryFulfillment | AUDITED PAYMENT_RETRY_FULFILLMENT PAYMENT",
   "POST /admin/payouts/:payoutId/paid | AdminPayoutApiController.paid | AUDITED PAYOUT_MARK_PAID PAYOUT",
+  "POST /admin/payouts/:payoutId/proceed | AdminPayoutApiController.proceed | AUDITED PAYOUT_PROCEED PAYOUT",
   "POST /admin/payouts/:payoutId/reconciliation/resolve | AdminPayoutReconciliationController.resolve | AUDITED PAYOUT_RECONCILIATION_RESOLVE PAYOUT",
   "POST /admin/payouts/:payoutId/transition | AdminPayoutApiController.transition | AUDITED PAYOUT_TRANSITION PAYOUT",
   "POST /admin/payouts/competition-prizes/:payoutId/paid | AdminPayoutApiController.competitionPrizePaid | AUDITED COMPETITION_PRIZE_PAYOUT_MARK_PAID PAYOUT",
@@ -165,6 +168,27 @@ const PINNED_AUDITED_AND_EXEMPT = [
   "POST /support-agent/tickets/:id/resolve | SupportAgentController.resolve | AUDITED SUPPORT_TICKET_RESOLVE SUPPORT_TICKET",
   "POST /support-agent/tickets/:id/transfer | SupportAgentController.transfer | AUDITED SUPPORT_TICKET_CHANGE_OWNER SUPPORT_TICKET",
   "POST /support-agent/tickets/search | SupportAgentController.search | EXEMPT",
+  "PATCH /admin/affiliate-discounts/drafts/:id | AdminAffiliateConfigController.updateGlobalDiscountDraft | AUDITED AFFILIATE_DISCOUNT_DRAFT_UPDATE AFFILIATE_DISCOUNT",
+  "PATCH /admin/affiliates/category-policy/drafts/:id | AdminAffiliateConfigController.updateCategoryPolicyDraft | AUDITED AFFILIATE_CATEGORY_POLICY_DRAFT_UPDATE CATEGORY_POLICY",
+  "PATCH /admin/affiliates/codes/:codeId/discount-settings/drafts/:id | AdminAffiliateConfigController.updateCodeDiscountDraft | AUDITED AFFILIATE_CODE_DISCOUNT_DRAFT_UPDATE AFFILIATE_DISCOUNT",
+  "POST /admin/affiliate-discounts/:id/activate | AdminAffiliateConfigController.activateGlobalDiscount | AUDITED AFFILIATE_DISCOUNT_ACTIVATE AFFILIATE_DISCOUNT",
+  "POST /admin/affiliate-discounts/:id/disable | AdminAffiliateConfigController.disableGlobalDiscount | AUDITED AFFILIATE_DISCOUNT_DISABLE AFFILIATE_DISCOUNT",
+  "POST /admin/affiliate-discounts/drafts | AdminAffiliateConfigController.createGlobalDiscountDraft | AUDITED AFFILIATE_DISCOUNT_DRAFT_CREATE AFFILIATE_DISCOUNT",
+  "POST /admin/affiliate-discounts/preview | AdminAffiliateConfigController.previewGlobalDiscount | AUDITED AFFILIATE_DISCOUNT_PREVIEW AFFILIATE_DISCOUNT",
+  "POST /admin/affiliates/category-policy/:id/activate | AdminAffiliateConfigController.activateCategoryPolicy | AUDITED AFFILIATE_CATEGORY_POLICY_ACTIVATE CATEGORY_POLICY",
+  "POST /admin/affiliates/category-policy/drafts | AdminAffiliateConfigController.createCategoryPolicyDraft | AUDITED AFFILIATE_CATEGORY_POLICY_DRAFT_CREATE CATEGORY_POLICY",
+  "POST /admin/affiliates/category-policy/preview | AdminAffiliateConfigController.previewCategoryPolicy | AUDITED AFFILIATE_CATEGORY_POLICY_PREVIEW CATEGORY_POLICY",
+  "POST /admin/affiliates/codes/:codeId/discount-settings/:id/activate | AdminAffiliateConfigController.activateCodeDiscount | AUDITED AFFILIATE_CODE_DISCOUNT_ACTIVATE AFFILIATE_DISCOUNT",
+  "POST /admin/affiliates/codes/:codeId/discount-settings/:id/disable | AdminAffiliateConfigController.disableCodeDiscount | AUDITED AFFILIATE_CODE_DISCOUNT_DISABLE AFFILIATE_DISCOUNT",
+  "POST /admin/affiliates/codes/:codeId/discount-settings/drafts | AdminAffiliateConfigController.createCodeDiscountDraft | AUDITED AFFILIATE_CODE_DISCOUNT_DRAFT_CREATE AFFILIATE_DISCOUNT",
+  "POST /admin/affiliates/codes/:codeId/discount-settings/preview | AdminAffiliateConfigController.previewCodeDiscount | AUDITED AFFILIATE_CODE_DISCOUNT_PREVIEW AFFILIATE_DISCOUNT",
+  "POST /admin/billing/prices | AdminSubscriptionPriceController.publish | AUDITED SUBSCRIPTION_PRICE_PUBLISH SUBSCRIPTION_PRICE",
+  "PUT /admin/affiliates/codes/:codeId/commission-settings | AdminAffiliateConfigController.setCommission | AUDITED AFFILIATE_COMMISSION_OVERRIDE_SET AFFILIATE_CODE",
+  "POST /admin/affiliates/withdrawals/:id/attempts | AdminAffiliateController.recordWithdrawalAttempt | AUDITED AFFILIATE_WITHDRAWAL_ATTEMPT_RECORD AFFILIATE_WITHDRAWAL",
+  "POST /admin/affiliates/withdrawals/:id/decision | AdminAffiliateController.decideWithdrawal | AUDITED AFFILIATE_WITHDRAWAL_DECIDE AFFILIATE_WITHDRAWAL",
+  "POST /admin/billing/obligations/:id/release-held-receipt | AdminRollingBillingController.releaseHeldReceipt | AUDITED BILLING_HELD_RECEIPT_RELEASE BILLING_OBLIGATION",
+  "PATCH /admin/coupons/rolling/:id | AdminRollingCouponController.edit | AUDITED COUPON_ROLLING_UPDATE COUPON",
+  "POST /admin/coupons/rolling | AdminRollingCouponController.create | AUDITED COUPON_ROLLING_CREATE COUPON",
 ].sort();
 
 describe("admin/support mutation audit coverage (O-02)", () => {

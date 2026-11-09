@@ -151,7 +151,7 @@ describe("migration 0057 retires the previous product name from the database", (
     expect(
       (
         await database.client.query(
-          "SELECT model_code,model_name,model_number,challenge_type,status FROM challenge_models",
+          "SELECT model_code,model_name,model_number,challenge_type,status FROM challenge_models ORDER BY model_number",
           [],
         )
       ).rows,
@@ -163,6 +163,13 @@ describe("migration 0057 retires the previous product name from the database", (
         challenge_type: "ONE_STEP",
         status: "ACTIVE",
       },
+      {
+        model_code: "PROP_VENTURAS_TWO_STEP",
+        model_name: "Prop Venturas Two-Step",
+        model_number: 26,
+        challenge_type: "TWO_STEP",
+        status: "INACTIVE",
+      },
     ]);
     expect(
       (
@@ -171,7 +178,7 @@ describe("migration 0057 retires the previous product name from the database", (
           [],
         )
       ).rows,
-    ).toEqual([{ n: 63 }]);
+    ).toEqual([{ n: 69 }]);
     expect(
       (
         await database.client.query(
@@ -438,7 +445,7 @@ describe("migration 0057 retires the previous product name from the database", (
           [],
         )
       ).rows,
-    ).toEqual([{ n: 63 }]);
+    ).toEqual([{ n: 69 }]);
     expect(await functionSources(database)).toEqual(afterFullChain);
   }, 90_000);
 

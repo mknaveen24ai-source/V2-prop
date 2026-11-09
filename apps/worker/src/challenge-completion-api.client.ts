@@ -1,7 +1,26 @@
 import { internalServiceAuthorization } from "@propfirm/shared/auth";
 
 export type CompletionEvaluationResult =
-  "REQUESTED" | "REPLAYED" | "NOT_ELIGIBLE" | "UNRESOLVED_DEADLINE_TIE";
+  | "REQUESTED"
+  | "REPLAYED"
+  | "NOT_ELIGIBLE"
+  | "UNRESOLVED_DEADLINE_TIE"
+  // Phase 6 (lifecycle-mapped accounts): all acknowledged by the Worker.
+  | "QUALIFIED"
+  | "LIQUIDATION_PENDING"
+  | "RISK_BLOCKED"
+  | "REVIEW_REQUIRED";
+
+const COMPLETION_RESULTS: readonly string[] = [
+  "REQUESTED",
+  "REPLAYED",
+  "NOT_ELIGIBLE",
+  "UNRESOLVED_DEADLINE_TIE",
+  "QUALIFIED",
+  "LIQUIDATION_PENDING",
+  "RISK_BLOCKED",
+  "REVIEW_REQUIRED",
+];
 
 export interface ChallengeCompletionApiClient {
   evaluate(attemptId: string): Promise<CompletionEvaluationResult>;
@@ -35,13 +54,8 @@ export class HttpChallengeCompletionApiClient implements ChallengeCompletionApiC
     )
       throw new Error("CHALLENGE_COMPLETION_API_RESPONSE_INVALID");
     const result = body.data.type;
-    if (
-      result !== "REQUESTED" &&
-      result !== "REPLAYED" &&
-      result !== "NOT_ELIGIBLE" &&
-      result !== "UNRESOLVED_DEADLINE_TIE"
-    )
+    if (typeof result !== "string" || !COMPLETION_RESULTS.includes(result))
       throw new Error("CHALLENGE_COMPLETION_API_RESPONSE_INVALID");
-    return result;
+    return result as CompletionEvaluationResult;
   }
 }

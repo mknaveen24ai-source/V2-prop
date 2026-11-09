@@ -36,6 +36,21 @@ describe("seed target guard", () => {
     });
   });
 
+  it("settles through the fake NOWPayments provider only when its stack values are supplied", () => {
+    expect(loadSeedConfig([], env).nowpayments).toBeUndefined();
+    const config = loadSeedConfig([], {
+      ...env,
+      SEED_NOWPAYMENTS_FAKE_URL: "http://127.0.0.1:14200",
+      SEED_NOWPAYMENTS_IPN_SECRET: "ipn-secret-for-seed-test",
+      SEED_INTERNAL_SECRET: "internal-secret-for-seed-test",
+    });
+    expect(config.nowpayments).toEqual({
+      fakeUrl: "http://127.0.0.1:14200",
+      ipnSecret: "ipn-secret-for-seed-test",
+      internalSecret: "internal-secret-for-seed-test",
+    });
+  });
+
   it("S-03: requires the run-scoped mock callback secret instead of a public default", () => {
     const { SEED_MOCK_CALLBACK_SECRET: _secret, ...withoutSecret } = env;
     void _secret;

@@ -1,3 +1,10 @@
+import { fileURLToPath } from "node:url";
+import { loadDatabaseToolingConfig } from "@propfirm/config/database-tooling";
+import {
+  authorizeDestructiveTestDatabase,
+  createIsolatedTestDatabase,
+  setAuthorityStateForTest,
+} from "@propfirm/database/test-utils";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { RuntimeClients } from "../../platform/infrastructure/runtime-clients.js";
 import { HealthService } from "./health.service.js";
@@ -6,6 +13,7 @@ import { HealthService } from "./health.service.js";
 // fail because the request pool is busy ejects healthy instances and cascades the outage.
 describe("readiness connection isolation (R-04, PostgreSQL + Redis)", () => {
   const created: RuntimeClients[] = [];
+  const cleanup: (() => Promise<void>)[] = [];
 
   function clients(poolMax = 2): RuntimeClients {
     vi.stubEnv("API_DATABASE_POOL_MAX", String(poolMax));
@@ -17,9 +25,27 @@ describe("readiness connection isolation (R-04, PostgreSQL + Redis)", () => {
   afterEach(async () => {
     vi.unstubAllEnvs();
     for (const instance of created.splice(0)) await instance.onApplicationShutdown();
+    for (const step of cleanup.splice(0)) await step();
   });
 
   it("stays ready within the timeout while the request pool is fully checked out and queueing", async () => {
+    // Readiness includes the LIVE owner generation check (Phase 9 design 3), so the pool under test
+    // points at a migrated disposable database moved to LIVE.
+    const config = loadDatabaseToolingConfig();
+    const database = await createIsolatedTestDatabase({
+      authorization: authorizeDestructiveTestDatabase(config),
+      migrationsFolder: fileURLToPath(
+        new URL("../../../../../packages/database/src/migrations", import.meta.url),
+      ),
+    });
+    cleanup.push(async () => {
+      await database.close();
+      await database.destroy();
+    });
+    await setAuthorityStateForTest(database, "LIVE");
+    const databaseUrl = new URL(config.databaseUrl);
+    databaseUrl.pathname = "/" + database.databaseName;
+    vi.stubEnv("DATABASE_URL", databaseUrl.toString());
     const runtime = clients(2);
     const held: { release(): void }[] = [];
     // Saturate the request pool, then queue more work behind it exactly like a load spike.
@@ -38,7 +64,7 @@ describe("readiness connection isolation (R-04, PostgreSQL + Redis)", () => {
       for (const client of held) client.release();
       await Promise.all(queued);
     }
-  }, 15_000);
+  }, 60_000);
 
   it("uses a dedicated pool of at most two short-lived connections", () => {
     const runtime = clients(10);

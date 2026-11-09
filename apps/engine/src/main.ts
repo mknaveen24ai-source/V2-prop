@@ -10,6 +10,7 @@ import {
   createDatabaseClient,
   OperationalReporter,
   databaseOperationalMetrics,
+  assertAuthorityLive,
 } from "@propfirm/database";
 import {
   BiQuoteMarketDataProvider,
@@ -79,6 +80,7 @@ import {
 } from "./modules/risk/index.js";
 import { CompetitionExecutionWorker } from "./modules/competitions/index.js";
 import { PostgresUtcRiskBoundary } from "./modules/risk/infrastructure/postgres-utc-risk-boundary.js";
+import { PostgresEquityWitnessPersistence } from "./modules/risk/infrastructure/postgres-equity-witness-persistence.js";
 import { PostgresRiskObligationPersistence } from "./modules/risk/infrastructure/postgres-risk-obligation-persistence.js";
 import { PostgresAccountRiskHoldPersistence } from "./modules/risk/infrastructure/postgres-account-risk-hold-persistence.js";
 import { PostgresRiskContinuityPersistence } from "./modules/risk/infrastructure/postgres-risk-continuity-persistence.js";
@@ -103,7 +105,8 @@ await initErrorReporting({
 });
 const database = createDatabaseClient({
   databaseUrl: config.database.url,
-  pool: { max: config.database.poolMax },
+  // Phase 9 R1 H1: a stable name so the cutover session fence can see this pool.
+  pool: { max: config.database.poolMax, application_name: "prop-venturas-engine" },
 });
 const clock = new SystemClock();
 const utcRiskBoundary: PostgresUtcRiskBoundary = new PostgresUtcRiskBoundary(
@@ -193,7 +196,11 @@ const hydrationRepository = new PostgresEngineHydrationRepository(database);
 // R-01 (b): ONE Engine under `restart: unless-stopped`. The supervisor turns every state in
 // which this process can never own the Engine again into a bounded graceful stop and exit 1.
 const supervision = resolveEngineSupervisionSettings();
-const ownership = new PostgresSingleEngineOwnership(database);
+// Phase 9: the Engine owns the advisory lock only while the database is LIVE at the rolling owner
+// generation (checked before the lock and on every 15 s heartbeat; a mismatch is ownership loss).
+const ownership = new PostgresSingleEngineOwnership(database, undefined, undefined, {
+  generationGate: () => assertAuthorityLive(database),
+});
 const runtime: EngineRuntime = new EngineRuntime(
   config.instanceId,
   hydrationRepository,
@@ -271,6 +278,8 @@ const liveRiskService: LiveRiskService = new LiveRiskService({
   createId: randomUUID,
   obligations: new PostgresRiskObligationPersistence(database),
   holds: new PostgresAccountRiskHoldPersistence(database),
+  equityWitness: new PostgresEquityWitnessPersistence(database),
+  quoteExpiresAt: (quote) => marketData.quoteExpiresAt(quote),
   onBreachLatency: (sample) => breachLatency.record(sample),
 });
 // CTO-PV1-004: the tenure's durable continuity epoch opens before hydration or market data, and

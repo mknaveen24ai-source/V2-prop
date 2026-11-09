@@ -1,65 +1,62 @@
 # Evaluation rules
 
-**Status:** current development policy under P0-BR-002 and BR003: `PROP_VENTURAS_ONE_STEP`, model 25, rule version 3, one phase. The platform is unlaunched. `ONE_STEP` is the only challenge type and `PROP_VENTURAS_ONE_STEP` ("Prop Venturas One-Step") the only model; the database enforces `ONE_STEP` from migration 0058. Migration 0034 applies the 35% consistency policy to existing One-Step development accounts. BR003 changes duration prospectively; historical version 2 retains 30 days. No historical 40%/50% policy branch is maintained.
+**Status:** current approved policy for the rolling model (PV-ROLLING-MODEL-002), written against HEAD `7a9456b` plus uncommitted Phase 8–10 work on 2026-11-08. Two plans exist in source: `PROP_VENTURAS_ONE_STEP` (model 25) and `PROP_VENTURAS_TWO_STEP` (model 26), both at rule version 4 with the `EOD_EQUITY` daily-reference mode. The Two-Step catalog is created INACTIVE by migration 0064 and becomes saleable only through the cutover **[RV]**. Rationale and wording: [rolling model policy](rolling-model-policy.md) (W4, W5). The platform is unlaunched; nothing here claims production operation.
+
+Earlier purchased accounts keep their captured rule version (versions 1 to 3 used a closed-balance daily reference, a 30-day or unlimited duration and a single phase). Those records are history, not current policy: see [historical design notes](../10-reference/historical-design-notes.md) and the notices on the dated implementation reports.
 
 ## Current rule values
 
-| Rule                                                      | New One-Step v3                                                                               |
-| --------------------------------------------------------- | --------------------------------------------------------------------------------------------- |
-| Profit target                                             | 12%                                                                                           |
-| Daily loss allowance                                      | 2% of the daily closed-balance reference                                                      |
-| Daily boundary                                            | 00:00 UTC                                                                                     |
-| Maximum loss allowance                                    | 4% of the trailing balance high-water reference                                               |
-| Trailing lock                                             | None                                                                                          |
-| Consistency                                               | At most 35%, inclusive                                                                        |
-| Minimum trading/profitable/green days or profitable weeks | All required counts zero                                                                      |
-| Duration                                                  | Unlimited (`durationDays = null`); no operational duration deadline                           |
-| Evaluation styles                                         | EA/bots, scalping, swing, overnight, weekend and copy trading allowed by captured permissions |
-| Fixed open-position cap                                   | None in this model                                                                            |
+| Rule                                      | One-Step                                                                                      | Two-Step phase 1 | Two-Step phase 2             |
+| ----------------------------------------- | --------------------------------------------------------------------------------------------- | ---------------- | ---------------------------- |
+| Account sizes                             | $10,000, $25,000, $50,000, $100,000, $200,000                                                 | same             | same                         |
+| Profit target                             | 12%                                                                                           | 6%               | 6% of the original principal |
+| Consistency                               | at most 35%, inclusive                                                                        | same             | same                         |
+| Daily loss allowance                      | 2% of original phase principal                                                                | same             | same                         |
+| Daily reference                           | verified equity at 00:00 UTC                                                                  | same             | same                         |
+| Daily floor                               | reference − 0.02 × principal                                                                  | same             | same                         |
+| Intraday daily high-water mark            | none (prohibited)                                                                             | none             | none                         |
+| Maximum loss allowance                    | 4% trailing                                                                                   | same             | same                         |
+| Maximum floor                             | highest committed closed balance − 0.04 × principal                                           | same             | same                         |
+| Trailing lock                             | none                                                                                          | none             | none                         |
+| Minimum trading, profitable or green days | zero                                                                                          | zero             | zero                         |
+| Duration                                  | continuous while subscribed and active (`durationDays = null`)                                | same             | same                         |
+| Evaluation styles                         | EA/bots, scalping, swing, overnight, weekend and copy trading allowed by captured permissions | same             | same                         |
+| Fixed open-position cap                   | none                                                                                          | none             | none                         |
 
-Permission flags are not proof of a released external bot integration or automatic abuse detection.
+Weekly prices for the ten plan and size combinations are in the [business model](business-model.md) and the [product catalog](../07-commerce/product-catalog.md). Permission flags are not proof of a released external bot integration or automatic abuse detection.
 
-"Copy trading" here means copying an outside signal, strategy or EA into your own account (D-40). Mirroring or opposing another Prop Venturas trader's account is not allowed: hedging across your own accounts, hedging or opposite trading with other users, and copying between different people's accounts are banned (D-07). Detection flags these patterns and holds the payout for manual review; it never auto-fails an account. Thresholds and the review flow: [fraud detection](../09-security/fraud-detection.md).
+"Copy trading" here means copying an outside signal, strategy or EA into your own account (D-40). Mirroring or opposing another Prop Venturas trader's account is not allowed: hedging across your own accounts, hedging or opposite trading with other users, and copying between different people's accounts are banned (D-07). Detection flags these patterns and holds the payout for manual review; it never auto-fails an account. See [fraud detection](../09-security/fraud-detection.md).
 
-## Drawdown formulas and actual path
+## Subscription and inactivity
 
-For daily reference `D`, the floor is `D × (1 − 0.02)`. Day one initializes from starting balance. Subsequent daily states use closed balance, not `max(balance, equity)`. The persisted source label `EOD_MAX` is legacy terminology; its name does not change the formula.
+Trading needs active rolling coverage. A subscription week is 168 hours; one to four weeks may be bought on any day, and renewals add time. At expiry new entries stop, executable entry intents are cancelled and positions are closed at genuine executable prices; an account unpaid for 240 continuous hours after expiry closes permanently. Separately, an account with no qualifying accepted order, trade opening or trade closing for 240 continuous hours from first activation closes permanently, and unused prepaid time is forfeited without refund or credit. Phase transition does not reset either clock. See [rolling model policy](rolling-model-policy.md) sections 1 to 3.
 
-The trailing reference `H` is the highest captured closed-balance reference. The rollover transaction advances it when the new closed balance exceeds the prior high water. The maximum-loss floor is `H × (1 − 0.04)`; it never locks at starting balance. This is not an intratick equity high-water formula.
+## Drawdown formulas
 
-Live risk compares executable-side equity to both floors. Equality breaches: `equity <= daily floor` or `equity <= trailing floor`. Stale or unreconciled price evidence suspends risk evaluation rather than certifying an account safe.
+Let S be the original phase starting principal, R the verified equity at 00:00 UTC and H the highest committed closed balance in the phase. The daily floor is `round_half_up_8dp(R − 0.02 × S)`; the maximum floor is `round_half_up_8dp(H − 0.04 × S)`. Current equity at or below either applicable stored floor breaches. No intraday quote moves the daily reference. H rises only when a genuine committed realized balance sets a new peak; it never decreases and never locks at the starting balance. For S = $100,000 and R = $105,000 the daily floor is $103,000; for H = $110,000 the maximum floor is $106,000.
 
-Current main performs rollover on live-risk paths using hydrated balance/equity with a constructed midnight timestamp. That is not proof of an independently captured end-of-day record for silent accounts or arbitrary downtime. The unfinished scheduled P2-006 Worker is preserved as [non-executable blocked source](../10-reference/blocked-development/p2-006/README.md); see [risk limitations](../05-trading-engine/risk-management.md).
+If authoritative evidence for the 00:00 UTC boundary is unavailable, the affected account is restricted and recovered or reviewed with genuine evidence. A stale or synthetic price is never used, and the restriction does not pause the 240-hour deadlines. An Admin can release a blocked boundary day only when the account is flat and with genuine evidence (see [admin dashboard](../06-frontend/admin-dashboard.md)).
 
-## Completion and consistency
+Implemented in source: `dailyReferenceMode` and the rule constants in [`challenge-products/index.ts`](../../packages/shared/src/challenge-products/index.ts), migrations 0059 and 0060, Engine risk under [`apps/engine/src/modules/risk/`](../../apps/engine/src/modules/risk/). The superseded formulas (reference × 0.98 from a closed-balance reference, peak × 0.96) apply only to purchased rule versions 1 to 3 **[RV]**. Live risk compares executable-side equity to both floors; stale or unreconciled price evidence suspends risk evaluation rather than certifying an account safe.
 
-Required profit is `starting balance × 12 / 100`; target equity is starting balance plus required profit. The API compares durable equity inclusively against target equity. Flat-state settlement also requires equity to equal settled balance.
+## Qualification, phases and Funded activation
 
-Consistency is `highest profitable UTC day / total net realized profit × 100`, calculated from settled executions and compared without rounding for the decision. Nonpositive total net profit cannot qualify. A profitable day has positive aggregated net realized profit; losses contribute to total net profit. Current required day counts are zero, but historical models retain their own counts, qualifying thresholds, week rules, and special policies.
+Qualification runs immediately when realized balance and current equity both reach `principal × (1 + target / 100)`, consistency is within 35% (highest profitable UTC day divided by total net realized profit, compared without rounding; nonpositive total profit cannot qualify) and the independent risk and evidence checks pass. A risk breach wins over qualification. The system then records an immutable qualification snapshot, blocks conflicting trading, cancels orders, closes positions at genuine executable prices and reconciles before the phase passes. Slippage attributable to that mandatory close does not alone revoke established target attainment, and no independent risk breach or deadline is waived. Flatness is no longer a precondition for qualification.
 
-The API also requires ACTIVE challenge/phase/attempt/account, no open positions, no orders in working states, no terminal breach, settlement provenance, and applicable special-rule compliance. Above-limit consistency holds qualification while trading remains active. Historical finite deadlines retain their explicit unresolved tie behavior; simultaneous breach ties remain unresolved.
+Two-Step phase 2 starts as a new auditable attempt with balance, principal and risk initialization reset to the original account size and a fresh 6% target; phase 1 realized profit and peak do not carry. Remaining paid time and the inactivity deadline carry unchanged. Rolling evaluation resets stay disabled (FQ).
 
-Settlement and final pending-order cancellation enqueue triggers. The Worker calls the internal API, which rereads and locks durable authority. An event never carries a binding eligibility result. Successful qualification creates one frozen review request, locks trading, and enters Admin review; it does not approve funding.
+Passing the last phase makes the account eligible for Funded. Evaluation prepaid time does not transfer: Funded needs a separately purchased subscription plus approval, KYC and capacity checks (see [funded rules](funded-rules.md)). The Admin challenge review shows the exact phase, attempt and versions, and a final approval is a separate paid Funded activation. `HOLD` and `REJECT` remain review outcomes. Reviewing an unresolved qualification is evidence-only: a recheck reruns proof; there is no generic approve override.
 
-## News and historical differences
+Implemented in source: [`evaluation-qualifications.ts`](../../apps/api/src/modules/challenges/domain/evaluation-qualifications.ts), [`evaluation-lifecycle-authority.ts`](../../packages/database/src/operations/evaluation-lifecycle-authority.ts) and the completion Worker. The Phase 6 report records the owning unit's executed tests (`output/pv-rolling-model-002/phase6/reports/U3.md`); this documentation task did not rerun them.
 
-NEWS-RULES-001 applies to existing and future development evaluation accounts: high-impact news trading, including speeches, is allowed. Opening, closing, pending execution and holding through news create no news warning, strike, failure, forced closure or qualification disqualification. Other risk, billing, session, quote, margin and account checks remain enforced. Historical purchased news terms and disciplinary evidence remain immutable; they are not current evaluation restrictions. See [risk management](../05-trading-engine/risk-management.md).
+## News and operational differences
 
-One-Step development accounts use inclusive 35% consistency regardless of their previous rule version. The generic phase storage stays in the schema, but only the one-phase `ONE_STEP` type exists. Legacy scalping helpers do not create a new scalping cap for the current model. Evaluation `eaBotsAllowed: true` is separate from the Universal [funded snapshot](funded-rules.md), which captures `eaBotsAllowed: false`.
+NEWS-RULES-001 applies to evaluation accounts: high-impact news trading, including speeches, is allowed. Opening, closing, pending execution and holding through news create no news warning, strike, failure, forced closure or disqualification. Other risk, billing, session, quote, margin and account checks remain enforced. Historical purchased news terms and disciplinary evidence remain immutable and are not current restrictions. See [risk management](../05-trading-engine/risk-management.md). Evaluation `eaBotsAllowed: true` is separate from the Universal [funded snapshot](funded-rules.md), which captures `eaBotsAllowed: false`.
 
 ## Sources and validation
 
-- [Shared rule definition](../../packages/shared/src/challenge-products/index.ts)
-- [Current policy migration 0034](../../packages/database/src/migrations/0034_development_business_rules.sql); earlier migrations remain unchanged for checksum integrity.
-- [Risk formulas](../../apps/engine/src/modules/risk/domain/challenge-risk.ts) and [rollover persistence](../../apps/engine/src/modules/risk/infrastructure/drizzle-challenge-risk-persistence.ts)
-- [Completion policy](../../apps/api/src/modules/challenges/domain/completion-policy.ts), [qualification policy](../../apps/api/src/modules/challenges/domain/challenge-qualification.ts), and [lifecycle persistence](../../apps/api/src/modules/challenges/infrastructure/drizzle-challenge-lifecycle.persistence.ts)
+- [Shared rule definition](../../packages/shared/src/challenge-products/index.ts) and [approved prices](../../packages/shared/src/challenge-products/rolling-prices.ts)
+- Migrations [0059](../../packages/database/src/migrations/0059_daily_reference_max_balance_equity.sql), [0060](../../packages/database/src/migrations/0060_boundary_day_admin_release.sql), [0063](../../packages/database/src/migrations/0063_rolling_billing_foundation.sql) and [0064](../../packages/database/src/migrations/0064_two_step_funded_activation_witness.sql); earlier migrations stay unchanged for checksum integrity.
+- [Completion policy](../../apps/api/src/modules/challenges/domain/completion-policy.ts), [qualification](../../apps/api/src/modules/challenges/domain/evaluation-qualifications.ts) and [lifecycle persistence](../../apps/api/src/modules/challenges/infrastructure/drizzle-challenge-lifecycle.persistence.ts)
 
-Executed P0-BR-002 validation and limitations are in the [implementation report](../10-reference/p0-br-002-implementation-report.md). Related: [funded rules](funded-rules.md), [current state](../11-roadmap/current-state.md).
-
-## BR003 duration policy
-
-Evaluation Duration: **Unlimited**. No maximum time limit. Keep your weekly subscription active to continue trading. Weekly billing, the Saturday/Sunday UTC renewal window, missed-renewal expiration, payment review, subscription locks and risk breaches still apply. Funded inactivity and payout rules are unchanged.
-
-[Migration 0047](../../packages/database/src/migrations/0047_unlimited_evaluation_duration.sql) creates prospective rule version 3 with null duration and links active weekly products to it. Historical version 2 retains its 30-day rule. Existing evaluation accounts, deadlines, purchased snapshots and UTC daily-risk evidence are unchanged; there is no account conversion or duration override flag. New provisioning and first settlement consume the purchased version-3 null duration directly.
-
-The platform is unlaunched. Old evaluation data may be removed only after positively verifying a disposable development/test database and its exact dependencies; mixed or shared persistent data must be preserved. See the [BR003 handoff](../10-reference/br003-implementation-report.md) for validation and cleanup evidence.
+Historical evidence: the P0-BR-002 and BR003 reports describe the earlier revision and are unchanged ([P0-BR-002](../10-reference/p0-br-002-implementation-report.md), [BR003](../10-reference/br003-implementation-report.md)). Related: [rolling model policy](rolling-model-policy.md), [funded rules](funded-rules.md), [current state](../11-roadmap/current-state.md).

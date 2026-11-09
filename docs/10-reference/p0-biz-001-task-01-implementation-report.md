@@ -1,5 +1,7 @@
 # P0-BIZ-001 TASK 01 implementation report
 
+> 2026-11-08: Historical implementation evidence: business policy and runtime claims below describe the recorded earlier revision. PV-ROLLING-MODEL-002 supersedes current-policy use of calendar billing, 3× fees, 30-day trading inactivity, old payout gates/splits, flatness-before-qualification and evaluation-to-Funded subscription transfer. Historical financial, purchased-rule, migration and test evidence remains unchanged. Current policy: [rolling model policy](../01-product/rolling-model-policy.md). Specification: [implementation spec](../engineering/PV-ROLLING-MODEL-002-IMPLEMENTATION-SPEC.md).
+
 Date: 2026-10-13. Repository: `mknaveen24ai-source/V2-prop`.
 
 Worktree: `/home/prime24/prop-venturas-p0-biz-001`. Task branch: `task/p0-biz-001-weekly-subscriptions`. Base and unchanged HEAD: `0ed2eda3a701a76a122bd271b1c28d01d70d6856`.
@@ -26,7 +28,7 @@ The original main worktree and separate documentation worktree are preserved. No
 
 Only the active One-Step weekly products are saleable. The migration retires old one-time catalog rows without deleting them, then inserts five new weekly product versions. Public catalog reads select weekly entries. New-sale 5K, obsolete models, arbitrary client prices/sizes, coupons, quantities and provider settlement fields cannot enter the weekly purchase command. The old public order command rejects new purchases with `WEEKLY_SUBSCRIPTION_PURCHASE_REQUIRED`. Legacy fulfillment machinery and historical prices remain for already purchased records and regression evidence; they are not another selectable new-sale catalog. Weekly checkout payments also have a SQL guard preventing the old challenge-purchase purpose, including a crash between checkout creation and subscription registration.
 
-[WeeklyBillingCalendar](../../packages/shared/src/time/weekly-billing.ts) owns UTC calendar calculations with an injectable clock. The payment window is Saturday 00:00 UTC inclusive to Monday 00:00 UTC exclusive. A new subscription covers the next Monday 00:00 through the following Monday 00:00, with no billing entitlement before activation. Normal renewal selects that subscription's next unpaid week. SQL checks use 168 hours, so UTC weeks remain exact even when a PostgreSQL session uses a timezone crossing DST.
+WeeklyBillingCalendar (deleted source file `packages/shared/src/time/weekly-billing.ts`) owns UTC calendar calculations with an injectable clock. The payment window is Saturday 00:00 UTC inclusive to Monday 00:00 UTC exclusive. A new subscription covers the next Monday 00:00 through the following Monday 00:00, with no billing entitlement before activation. Normal renewal selects that subscription's next unpaid week. SQL checks use 168 hours, so UTC weeks remain exact even when a PostgreSQL session uses a timezone crossing DST.
 
 ## 3. Schema and forward-only migration
 
@@ -46,7 +48,7 @@ The new populated 0036→0037 upgrade test compares complete account, mutation j
 
 ## 4. Evaluation subscription lifecycle
 
-[WeeklyBillingService](../../apps/api/src/modules/billing/weekly-billing-service.ts) validates the weekly product and weekend, reserves the existing checkout/order lineage, then registers the subscription and original purchase obligation. Replays reuse that lineage; confirmed settlement calls the existing transaction-bound challenge creation and risk bootstrap exactly once.
+WeeklyBillingService (deleted source file `apps/api/src/modules/billing/weekly-billing-service.ts`) validates the weekly product and weekend, reserves the existing checkout/order lineage, then registers the subscription and original purchase obligation. Replays reuse that lineage; confirmed settlement calls the existing transaction-bound challenge creation and risk bootstrap exactly once.
 
 Renewal creates a durable obligation for the intended next Monday week at the subscription's snapshotted 1× fee. Deadline processing persists `EVALUATION_EXPIRED` separately from challenge/trading status. The existing internal payment reconciliation entry point invokes expiration, and eligibility/renewal commands also reconcile the billing projection. Expired evaluations cannot use funded unlocking or a newly created late ordinary renewal.
 

@@ -30,6 +30,7 @@ import type {
   CreateChallengePersistenceInput,
   IdGenerator,
   RequestPhaseReviewPersistenceInput,
+  ReviewDecisionExpectation,
 } from "./ports.js";
 
 function asId<Id extends string>(value: string): Id {
@@ -236,6 +237,8 @@ export interface SubmitChallengeReviewInput {
   readonly reason: string;
   readonly notes?: string;
   readonly idempotencyKey: string;
+  readonly expected?: ReviewDecisionExpectation;
+  readonly requireFenceForMapped?: boolean;
 }
 
 export class SubmitChallengeReviewUseCase {
@@ -257,6 +260,16 @@ export class SubmitChallengeReviewUseCase {
       decision: input.decision,
       reason: input.reason,
       ...(input.notes === undefined ? {} : { notes: input.notes }),
+      // A different expectation is a different request body (a new fingerprint).
+      ...(input.expected === undefined
+        ? {}
+        : {
+            expectedAttemptVersion: input.expected.attemptVersion,
+            expectedPhaseNumber: input.expected.phaseNumber,
+            ...(input.expected.lifecycleVersion === undefined
+              ? {}
+              : { expectedLifecycleVersion: input.expected.lifecycleVersion }),
+          }),
     };
 
     return this.persistence.submitReview({

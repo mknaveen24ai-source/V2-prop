@@ -9,45 +9,57 @@ const app = process.cwd();
 const root = resolve(app, "../..");
 
 describe("static public contracts", () => {
-  it("shows the five approved weekly prices", () => {
-    expect(evaluationCatalog.tiers.map((t) => t.weeklyFee)).toEqual([
-      "9.00000000",
-      "19.00000000",
-      "29.00000000",
-      "49.00000000",
-      "99.00000000",
-    ]);
+  it("shows the ten approved weekly prices for both plans", () => {
+    const authority = readFileSync(
+      resolve(root, "packages/shared/src/challenge-products/rolling-prices.ts"),
+      "utf8",
+    );
+    const expected = {
+      ONE_STEP: ["14.99000000", "29.99000000", "49.99000000", "69.99000000", "119.99000000"],
+      TWO_STEP: ["11.99000000", "23.99000000", "39.99000000", "55.99000000", "95.99000000"],
+    } as const;
+    const sizes = ["10000", "25000", "50000", "100000", "200000"];
+    for (const plan of ["ONE_STEP", "TWO_STEP"] as const) {
+      expect(evaluationCatalog.tiers[plan].map((tier) => tier.weeklyFee)).toEqual(expected[plan]);
+      expect(evaluationCatalog.tiers[plan].map((tier) => tier.accountSize)).toEqual(sizes);
+      expect(evaluationCatalog.tiers[plan].map((tier) => tier.displaySize)).toEqual([
+        "$10,000",
+        "$25,000",
+        "$50,000",
+        "$100,000",
+        "$200,000",
+      ]);
+      sizes.forEach((size, index) => {
+        expect(authority).toContain(`"${size}.00000000": "${expected[plan][index]}"`);
+      });
+    }
+    const serialized = JSON.stringify(evaluationCatalog.tiers);
+    for (const retired of ["9.00000000", "19.00000000", "29.00000000", "99.00000000"])
+      expect(serialized).not.toContain(`"${retired}"`);
   });
-  it("matches the documented six-size current one-step contract and new-sale migration", () => {
-    const doc = readFileSync(
-      resolve(root, "docs/44-PROP-VENTURAS-LABS-PRODUCT-CONTRACT.md"),
-      "utf8",
-    );
-    const oldMigration = readFileSync(
-      resolve(root, "packages/database/src/migrations/0031_one_step_business_model.sql"),
-      "utf8",
-    );
-    const currentMigration = readFileSync(
-      resolve(root, "packages/database/src/migrations/0034_development_business_rules.sql"),
-      "utf8",
-    );
-    const sizes = [...doc.matchAll(/^\| (\$[\d,]+) \| \$\d+ \|$/gm)].map((match) => match[1]);
-    expect(evaluationCatalog.tiers.map((tier) => tier.displaySize)).toEqual(
-      sizes.filter((size) => size !== "$5,000"),
-    );
-    for (const tier of evaluationCatalog.tiers)
-      expect(oldMigration).toContain(`${tier.accountSize}.00000000`);
-    expect(doc).toContain("12% profit target, 2% daily DD");
-    expect(doc).toContain("4% TRAILING maximum DD with NO LOCK");
-    expect(doc).toContain("35% consistency completion gate for all development One-Step accounts");
-    expect(currentMigration).toContain("SET consistency_percent=35.00000000");
-    expect(evaluationCatalog.rules.map((rule) => rule.value)).toEqual([
-      "12%",
-      "2%",
-      "4% trailing",
-      "35%",
-      "Unlimited",
+
+  it("publishes the approved rolling rule values and rule version", () => {
+    expect(evaluationCatalog.ruleVersion).toBe(4);
+    expect(evaluationCatalog.plans.map((plan) => [plan.name, plan.target])).toEqual([
+      ["One-Step", "12%"],
+      ["Two-Step", "6% + 6%"],
     ]);
+    expect(evaluationCatalog.rules.map((rule) => [rule.label, rule.value])).toEqual([
+      ["Profit target", "12% or 6% + 6%"],
+      ["Daily drawdown", "2%"],
+      ["Maximum drawdown", "4% trailing"],
+      ["Consistency", "35%"],
+      ["Subscription", "168-hour weeks"],
+      ["Inactivity", "240 hours"],
+      ["Duration", "Continuous while subscribed and active"],
+    ]);
+    const descriptions = evaluationCatalog.rules.map((rule) => rule.description).join(" ");
+    expect(descriptions).toContain("verified end-of-day equity at 00:00 UTC");
+    expect(descriptions).toContain("No trailing lock");
+    expect(descriptions).toContain("Inclusive");
+    expect(descriptions).toContain("1 to 4 per purchase, any day");
+    expect(descriptions).toContain("240 hours without a qualifying order or trade");
+    expect(evaluationCatalog.availability).toBe("Pre-launch — not publicly available");
   });
 
   it("includes exactly the public routes in the sitemap and correct robots origin", () => {

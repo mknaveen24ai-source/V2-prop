@@ -8,6 +8,7 @@ import {
   type DatabaseTransaction,
   type QueryResultRow,
 } from "@propfirm/database";
+import { ACCOUNT_LIFECYCLE_SCHEMA_VERSION } from "@propfirm/contracts/account-lifecycle";
 import { recordAdminAuditEvent } from "../../../platform/audit/index.js";
 import {
   buildFundedRuleSnapshot,
@@ -16,8 +17,6 @@ import {
   fundedStaticFloor,
   normalizeFundedDecimal,
 } from "../domain/index.js";
-
-const INACTIVITY_MILLISECONDS = 30 * 24 * 60 * 60_000;
 
 interface UniversalAuthorityRow extends QueryResultRow {
   readonly id: string;
@@ -108,11 +107,17 @@ async function appendOutbox(
   );
 }
 
+/**
+ * Activation of a Funded shell for a paid, lifecycle-mapped journey (Phase 6; the only activation
+ * since Phase 10). The 240 hour inactivity deadline belongs to `account_lifecycles`, so the legacy
+ * `last_closed_trade_at`/`inactivity_deadline_at` columns stay NULL here and the outbox event is the
+ * contract's `FundedActivated`. The static floor math is the same call.
+ */
 async function activate(
   transaction: DatabaseTransaction,
   account: UniversalAuthorityRow,
   activatedAt: Date,
-): Promise<void> {
+): Promise<string> {
   if (account.mode !== "UNIVERSAL") {
     throw fundedError("FUNDED_MODE_INVALID", "Universal activation requires UNIVERSAL mode");
   }
@@ -148,7 +153,6 @@ async function activate(
   });
   const tradingAccountId = randomUUID();
   const instanceId = randomUUID();
-  const inactivityDeadline = new Date(activatedAt.getTime() + INACTIVITY_MILLISECONDS);
   await transaction.query(
     `INSERT INTO trading_accounts
        (id,user_id,public_account_id,purpose,currency,starting_balance,balance,equity_snapshot,
@@ -180,25 +184,98 @@ async function activate(
   );
   const updated = await transaction.query(
     `UPDATE funded_accounts SET status='ACTIVE',activated_at=$2,last_closed_trade_at=NULL,
-            inactivity_deadline_at=$3,updated_at=$2,version=version+1
+            inactivity_deadline_at=NULL,updated_at=$2,version=version+1
       WHERE id=$1 AND status IN ('PENDING_ACTIVATION','FUNDED_ACTIVATION_PENDING')`,
-    [account.id, activatedAt, inactivityDeadline],
+    [account.id, activatedAt],
   );
   if (updated.rowCount !== 1) throw fundedError("FUNDED_ACTIVATION_CONFLICT", "Activation raced");
   await appendOutbox(
     transaction,
-    "UniversalFundedActivated",
+    "FundedActivated",
     account.id,
     {
+      ...envelope("FundedActivated", account.id, BigInt(account.version) + 1n, activatedAt),
       fundedAccountId: account.id,
       userId: account.user_id,
       tradingAccountId,
       staticFloor: fundedStaticFloor(balance),
-      inactivityDeadlineAt: inactivityDeadline.toISOString(),
+      inactivityDeadlineAt: null,
       activatedAt: activatedAt.toISOString(),
     },
     activatedAt,
   );
+  return tradingAccountId;
+}
+
+/** The lifecycle contract envelope (Q12) for the two Funded events this file emits. */
+function envelope(
+  eventType: "FundedSubscriptionActivationRequired" | "FundedActivated",
+  fundedAccountId: string,
+  version: string | bigint,
+  at: Date,
+) {
+  return {
+    eventType,
+    schemaVersion: ACCOUNT_LIFECYCLE_SCHEMA_VERSION,
+    operationId: randomUUID(),
+    aggregateId: fundedAccountId,
+    aggregateVersion: version.toString(),
+    correlationId: `funded:${fundedAccountId}`,
+    occurredAt: at.toISOString(),
+  };
+}
+
+/**
+ * PV-ROLLING-MODEL-002 Phase 6 (T11, design 7.2): activates a Funded shell for a paid FUNDED
+ * subscription inside the caller's transaction (the rolling fulfillment, after the receipt is
+ * accepted). Creates the trading account, instance and STATIC drawdown (static floor math
+ * untouched) and marks the Funded account ACTIVE with the legacy inactivity columns NULL (the
+ * lifecycle owns the 240 hour deadline). Returns the new trading account id.
+ *
+ * The caller holds the users and subscription locks; this takes the Funded row lock. A shell that
+ * is not unpaid, a subscription that is not this account's FUNDED subscription, or a source
+ * challenge that is not lifecycle-mapped is refused, so no path activates a rolling Funded account
+ * without the paid subscription.
+ */
+export async function activateFundedForPaidSubscription(
+  transaction: DatabaseTransaction,
+  input: { readonly fundedAccountId: string; readonly subscriptionId: string; readonly now: Date },
+): Promise<{ readonly tradingAccountId: string }> {
+  const selected = await transaction.query<UniversalAuthorityRow>(
+    `${UNIVERSAL_SELECT} WHERE funded.id=$1 FOR UPDATE OF funded`,
+    [input.fundedAccountId],
+  );
+  const account = selected.rows[0];
+  if (account === undefined) throw fundedError("FUNDED_NOT_FOUND", "Funded account not found");
+  const subscription = await transaction.query(
+    `SELECT id FROM weekly_subscriptions
+      WHERE id=$1 AND funded_account_id=$2 AND user_id=$3 AND scope='FUNDED'`,
+    [input.subscriptionId, account.id, account.user_id],
+  );
+  if (subscription.rowCount !== 1) {
+    throw fundedError("FUNDED_ACTIVATION_NOT_ALLOWED", "Subscription does not fund this account");
+  }
+  if (!(await sourceIsLifecycleMapped(transaction, account.source_challenge_id))) {
+    throw fundedError("FUNDED_ACTIVATION_NOT_ALLOWED", "Source challenge is not lifecycle mapped");
+  }
+  const tradingAccountId = await activate(transaction, account, input.now);
+  return { tradingAccountId };
+}
+
+/** True when the source challenge's last attempt account has an `account_lifecycle_accounts` row. */
+async function sourceIsLifecycleMapped(
+  transaction: DatabaseTransaction,
+  sourceChallengeId: string,
+): Promise<boolean> {
+  const mapped = await transaction.query(
+    `SELECT 1 FROM (
+       SELECT a.trading_account_id FROM challenge_phases p
+         JOIN challenge_phase_attempts a ON a.challenge_phase_id=p.id
+        WHERE p.challenge_id=$1 ORDER BY a.started_at DESC,a.id DESC LIMIT 1) last
+      JOIN account_lifecycle_accounts m ON m.trading_account_id=last.trading_account_id`,
+    [sourceChallengeId],
+  );
+  return mapped.rowCount === 1;
 }
 
 export class DrizzleUniversalFundedService {
@@ -226,6 +303,15 @@ export class DrizzleUniversalFundedService {
           // The funded account is a benefit of this evaluation's risk outcome (C3).
           await assertAccountRiskSettled(transaction, discovered.trading_account_id);
         }
+        // Selector S1 (design 1.2): a lifecycle-mapped journey only ever gets the shell here.
+        const lifecycleMapped =
+          discovered?.trading_account_id != null &&
+          (
+            await transaction.query(
+              "SELECT 1 FROM account_lifecycle_accounts WHERE trading_account_id=$1",
+              [discovered.trading_account_id],
+            )
+          ).rowCount === 1;
         const existingAuthority = await transaction.query<
           {
             trading_account_id: string;
@@ -320,6 +406,20 @@ export class DrizzleUniversalFundedService {
               at,
             ],
           );
+          if (lifecycleMapped)
+            await appendOutbox(
+              transaction,
+              "FundedSubscriptionActivationRequired",
+              fundedAccountId,
+              {
+                ...envelope("FundedSubscriptionActivationRequired", fundedAccountId, 0n, at),
+                fundedAccountId,
+                sourceChallengeId: challenge.id,
+                userId: challenge.user_id,
+                status,
+              },
+              at,
+            );
           await appendOutbox(
             transaction,
             "UniversalFundedCreated",
@@ -343,24 +443,11 @@ export class DrizzleUniversalFundedService {
         if (account.mode !== "UNIVERSAL") {
           return result(account);
         }
-        // Carry the same subscription and original Monday anchor; no second fee or account.
-        await transaction.query(
-          `UPDATE weekly_subscriptions SET funded_account_id=$2,
-          billing_state=CASE WHEN billing_state='PAYMENT_REVIEW' THEN billing_state WHEN paid_through > $3 THEN 'PAID' ELSE 'FUNDED_LOCKED' END,
-          updated_at=$3,version=version+1
-         WHERE evaluation_challenge_id=$1 AND funded_account_id IS NULL`,
-          [sourceChallengeId, account.id, at],
-        );
-        if (account.status === "ACTIVE") return result(account);
-        if (
-          account.status === "PENDING_ACTIVATION" ||
-          account.status === "FUNDED_ACTIVATION_PENDING"
-        ) {
-          const cap = await fundedCap(transaction);
-          if ((await activeCount(transaction, account.user_id)) < cap) {
-            await activate(transaction, account, at);
-          }
-        }
+        // The shell only, whatever the journey. No trading account, no activation and no change to
+        // `weekly_subscriptions`: the Funded account starts with its own paid FUNDED subscription
+        // (`activateFundedForPaidSubscription`). A journey that is not lifecycle-mapped has no
+        // activation path at all (Phase 10: the 30 day activation and the subscription carry are
+        // retired); `sourceIsLifecycleMapped` refuses it at sale and activation time.
         const current = await transaction.query<UniversalAuthorityRow>(
           `${UNIVERSAL_SELECT} WHERE funded.id=$1`,
           [account.id],
@@ -375,7 +462,7 @@ export class DrizzleUniversalFundedService {
 
   activatePending(
     fundedAccountId: string,
-    at: Date,
+    _at: Date,
     audit?: { readonly adminId: string; readonly reason: string },
   ) {
     return withTransaction(this.database.pool, async (transaction) => {
@@ -396,40 +483,13 @@ export class DrizzleUniversalFundedService {
       if (account.status !== "FUNDED_ACTIVATION_PENDING") {
         throw fundedError("FUNDED_ACTIVATION_NOT_ALLOWED", "Account is not activation pending");
       }
-      if ((await activeCount(transaction, account.user_id)) >= (await fundedCap(transaction))) {
-        throw fundedError("FUNDED_ACCOUNT_CAPACITY_EXCEEDED", "Funded account capacity is full");
-      }
-      await activate(transaction, account, at);
-      if (audit !== undefined) {
-        await transaction.query(
-          `INSERT INTO rule_audit_history
-             (id,admin_id,target_entity,attribute_name,old_value,new_value,reason,
-              effective_timestamp,affected_scope,rule_version,created_at)
-           VALUES ($1,$2,$3,'funded_activation', $4::jsonb,$5::jsonb,$6,$7,
-                   'SPECIFIC_ACCOUNTS',$8,$7)`,
-          [
-            randomUUID(),
-            audit.adminId,
-            `funded_account:${account.id}`,
-            JSON.stringify({ status: account.status }),
-            JSON.stringify({ status: "ACTIVE" }),
-            audit.reason,
-            at,
-            Number(BigInt(account.version) + 1n),
-          ],
-        );
-        await recordAdminAuditEvent(transaction, {
-          before: { status: account.status },
-          after: { status: "ACTIVE", reason: audit.reason },
-        });
-      }
-      const current = await transaction.query<UniversalAuthorityRow>(
-        `${UNIVERSAL_SELECT} WHERE funded.id=$1`,
-        [account.id],
+      // Phase 10: there is no free or admin activation. A Funded account starts only through its
+      // paid FUNDED subscription (`activateFundedForPaidSubscription`); the 30 day capacity-release
+      // activation of an unmapped account is retired.
+      throw fundedError(
+        "FUNDED_ACTIVATION_NOT_ALLOWED",
+        "A Funded account activates only through its paid subscription",
       );
-      const row = current.rows[0];
-      if (row === undefined) throw new Error("Universal Funded account disappeared");
-      return result(row);
     });
   }
 

@@ -15,3 +15,4 @@ export {
   terminateLifecycleForRiskBreach,
   type LifecycleRiskTerminationOutcome,
 } from "./lifecycle-risk-termination.js";
+export { PostgresEquityWitnessPersistence } from "./postgres-equity-witness-persistence.js";

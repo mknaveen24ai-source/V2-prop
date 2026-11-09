@@ -1,3 +1,5 @@
+import { MockPaymentProvider } from "@propfirm/providers";
+import { NowPaymentsTestRig } from "../testing/nowpayments-test-rig.js";
 import { randomUUID } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { loadDatabaseToolingConfig } from "@propfirm/config/database-tooling";
@@ -26,7 +28,6 @@ import {
 import {
   FulfillPaidChallengeOrderUseCase,
   ManualBundleFulfillmentUseCase,
-  PaymentSettlementService,
 } from "../application/index.js";
 import { DrizzleActiveChallengeRuleResolver } from "./drizzle-active-challenge-rule-resolver.js";
 import { DrizzleBundleAdministration } from "./drizzle-bundle-administration.js";
@@ -181,7 +182,7 @@ describe("Persisted mixed bundle replay on the fully migrated database", () => {
           [],
         )
       ).rows,
-    ).toEqual([{ n: 63 }]);
+    ).toEqual([{ n: 69 }]);
     const first = products.rows.find((product) => Number(product.account_size) === 10000);
     const second = products.rows.find((product) => Number(product.account_size) === 25000);
     if (first === undefined || second === undefined) throw new Error("Canonical products missing");
@@ -237,6 +238,8 @@ describe("Persisted mixed bundle replay on the fully migrated database", () => {
         userId: USER_ID,
         idempotencyKey: randomUUID(),
         createdAt: NOW,
+        provider: "MOCK",
+        network: "NOWPAYMENTS_HOSTED",
       }),
     ).rejects.toThrow("BILLING_PAYMENT_PURPOSE_REQUIRED");
     expect(
@@ -439,15 +442,20 @@ describe("Persisted mixed bundle replay on the fully migrated database", () => {
       userId: USER_ID,
       idempotencyKey: `${USER_ID}:atomic-bundle-payment`,
       createdAt: NOW,
+      provider: "MOCK",
+      network: "NOWPAYMENTS_HOSTED",
     });
     const paymentId = reservedPayment.payment.id;
     const providerInvoice = Object.freeze({
-      id: "plisio-bundle-root",
+      id: "np-bundle-root",
+      providerInvoiceId: "np-bundle-root",
+      validUntil: null,
+      validUntilSource: "LOCAL_CHECKOUT" as const,
       orderId: reservedPayment.payment.publicPaymentId,
       amount: created.totalFinalAmount,
       currency: "USD",
       status: "new",
-      checkoutLink: "https://plisio.net/invoice/plisio-bundle-root",
+      checkoutLink: "https://nowpayments.io/payment/?iid=np-bundle-root",
       expiresAt: new Date(NOW.getTime() + 60 * 60_000),
       createdAt: NOW,
       cryptoAmount: "0.000350000000000000",
@@ -464,24 +472,33 @@ describe("Persisted mixed bundle replay on the fully migrated database", () => {
       boundAt: NOW,
       nextReconciliationAt: new Date(NOW.getTime() + 60_000),
     });
-    const settlement = new PaymentSettlementService(
-      paymentPersistence,
+    const provider = new MockPaymentProvider({ clock: new FixedClock(NOW) });
+    const settlement = new NowPaymentsTestRig({
+      persistence: paymentPersistence,
+      provider,
       fulfillment,
-      { sourceCurrency: "USD", reconciliationStaleSeconds: 60 },
-      new FixedClock(NOW),
-    );
+      clock: new FixedClock(NOW),
+    });
     const completedInvoice = Object.freeze({
       ...providerInvoice,
       status: "completed",
       receivedAmount: "0.000350000000000000",
       confirmations: 2,
     });
-    await expect(settlement.apply({ invoice: completedInvoice, trigger: "ADMIN" })).resolves.toBe(
-      true,
-    );
-    await expect(settlement.apply({ invoice: completedInvoice, trigger: "ADMIN" })).resolves.toBe(
-      true,
-    );
+    await expect(
+      settlement.apply({ invoice: completedInvoice, trigger: "ADMIN" }),
+    ).resolves.toMatchObject({
+      status: "CONFIRMED",
+      decision: "CONFIRMED",
+      shouldFulfill: true,
+    });
+    await expect(
+      settlement.apply({ invoice: completedInvoice, trigger: "ADMIN" }),
+    ).resolves.toMatchObject({
+      status: "CONFIRMED",
+      decision: "CONFIRMED",
+      shouldFulfill: true,
+    });
     const fulfilled = await database.client.query<
       { challenges: number; fulfilled_items: number; sold: number; reserved: number } & Record<
         string,

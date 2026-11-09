@@ -108,11 +108,14 @@ export const coupons = pgTable(
       AND (${table.budget} IS NULL OR (${table.budget} > 0 AND ${table.budget} <> 'NaN'::numeric))
       AND NOT (${table.terms} ?| ARRAY['perCustomerLimit','eligiblePeriods','durationEndsAt'])
       AND ${table.reusePolicy}='ONE_TIME_PER_USER'
-      AND ${table.weeklyPeriodStart} IS NOT NULL
-      AND date_trunc('week',${table.weeklyPeriodStart} AT TIME ZONE 'UTC')=${table.weeklyPeriodStart} AT TIME ZONE 'UTC'
-      AND ${table.startsAt} IS NOT NULL AND ${table.expiresAt} IS NOT NULL
-      AND ${table.startsAt} >= ${table.weeklyPeriodStart} - interval '48 hours'
-      AND ${table.startsAt} < ${table.expiresAt} AND ${table.expiresAt} <= ${table.weeklyPeriodStart}
+      AND ${table.startsAt} IS NOT NULL AND ${table.expiresAt} IS NOT NULL AND ${table.startsAt} < ${table.expiresAt}
+      AND (
+        (${table.weeklyPeriodStart} IS NOT NULL
+          AND date_trunc('week',${table.weeklyPeriodStart} AT TIME ZONE 'UTC')=${table.weeklyPeriodStart} AT TIME ZONE 'UTC'
+          AND ${table.startsAt} >= ${table.weeklyPeriodStart} - interval '48 hours' AND ${table.expiresAt} <= ${table.weeklyPeriodStart})
+        OR (${table.weeklyPeriodStart} IS NULL AND NOT ((${table.terms}->'purposes') ? 'FUNDED_UNLOCK')
+          AND (${table.terms}->'purposes') <@ '["SUBSCRIPTION_PURCHASE","SUBSCRIPTION_RENEWAL"]'::jsonb)
+      )
     )`,
     ),
     check("coupons_version_check", sql`${table.version} >= 0`),

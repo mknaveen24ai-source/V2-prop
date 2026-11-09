@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import type { DatabaseTransaction } from "../transactions/index.js";
 import {
   classifyQualifyingActivity,
+  createAccountLifecycleForActivation,
   decideLifecycleDeadlines,
   gateLifecycleForCommand,
   lockAccountLifecycle,
@@ -11,6 +12,7 @@ import {
   openAccountLifecycle,
   readDatabaseRiskNow,
   recordQualifyingAccountActivity,
+  releaseSatisfiedLifecycleHolds,
   terminateAccountLifecycle,
   withLifecycleSavepoint,
   type DbInstant,
@@ -883,5 +885,261 @@ describe("withLifecycleSavepoint", () => {
       "ROLLBACK TO SAVEPOINT lifecycle_entry",
       "RELEASE SAVEPOINT lifecycle_entry",
     ]);
+  });
+});
+
+describe("releaseSatisfiedLifecycleHolds (Phase 5, Phase 4 OI-1)", () => {
+  const OPERATION = "11111111-2222-4333-8444-555555555555";
+  const holdsHandler = (rows: { id: string; version: string; reconciled: boolean }[]): Handler => [
+    /FROM account_lifecycle_holds h/,
+    () => rows,
+  ];
+  const coverageHandler = (paidThroughText: string | null, shared = false): Handler => [
+    /FROM weekly_subscriptions s/,
+    () => [{ id: "sub-1", shared, paid_through_text: paidThroughText, unpaid_deadline_text: null }],
+  ];
+  const updateHandler = (rowCount = 1): Handler => [
+    /^UPDATE account_lifecycle_holds/,
+    () => (rowCount === 1 ? [{}] : []),
+  ];
+  const FUTURE = "2026-11-20T00:00:00.000000Z";
+  const updates = (queries: Recorded[]) =>
+    queries.filter((query) => /^UPDATE account_lifecycle_holds/.test(query.text));
+
+  it("refuses PAYOUT_PROCEED_REQUIRED, an empty reason list and a malformed operation id before any query", async () => {
+    const { tx, queries } = scriptedTx([]);
+    await expect(
+      releaseSatisfiedLifecycleHolds(tx, lifecycle(), {
+        reasons: ["SUBSCRIPTION_EXPIRY", "PAYOUT_PROCEED_REQUIRED"],
+      }),
+    ).rejects.toThrow("LIFECYCLE_HOLD_RELEASE_REASON_FORBIDDEN");
+    await expect(releaseSatisfiedLifecycleHolds(tx, lifecycle(), { reasons: [] })).rejects.toThrow(
+      "LIFECYCLE_HOLD_RELEASE_REASONS_REQUIRED",
+    );
+    await expect(
+      releaseSatisfiedLifecycleHolds(tx, lifecycle(), { operationId: "not-a-uuid" }),
+    ).rejects.toThrow("LIFECYCLE_HOLD_OPERATION_ID_INVALID");
+    expect(queries).toHaveLength(0);
+  });
+
+  it("reads the holds ordered by created_at, id with the default SUBSCRIPTION_EXPIRY reason and stops when there are none", async () => {
+    const { tx, queries } = scriptedTx([holdsHandler([])]);
+    expect(await releaseSatisfiedLifecycleHolds(tx, lifecycle())).toEqual({
+      released: 0,
+      heldBack: 0,
+    });
+    expect(queries).toHaveLength(1);
+    expect(queries[0]?.text).toMatch(/ORDER BY h\.created_at, h\.id/);
+    expect(queries[0]?.text).toMatch(/i\.state='RECONCILED'/);
+    expect(queries[0]?.params).toEqual(["life-1", ["SUBSCRIPTION_EXPIRY"]]);
+  });
+
+  it("releases a reconciled hold as SYSTEM when coverage is active, with the given operation id and the read version", async () => {
+    const { tx, queries } = scriptedTx([
+      holdsHandler([{ id: "hold-1", version: "0", reconciled: true }]),
+      clockHandler(NOW),
+      coverageHandler(FUTURE),
+      updateHandler(),
+    ]);
+    expect(
+      await releaseSatisfiedLifecycleHolds(tx, lifecycle(), { operationId: OPERATION }),
+    ).toEqual({ released: 1, heldBack: 0 });
+    const [update] = updates(queries);
+    expect(update?.params).toEqual(["hold-1", "0", OPERATION]);
+    expect(update?.text).toMatch(/release_actor_type='SYSTEM'/);
+    expect(update?.text).toMatch(/WHERE id=\$1 AND status='ACTIVE' AND version=\$2::bigint/);
+    expect(update?.text).not.toMatch(/released_by_admin_id|release_audit_event_id|released_at/);
+    expect(queries.some((query) => /outbox_messages/.test(query.text))).toBe(false);
+  });
+
+  it("generates a fresh operation id when none is given and passes custom reasons through", async () => {
+    const { tx, queries } = scriptedTx([
+      holdsHandler([{ id: "hold-1", version: "2", reconciled: true }]),
+      clockHandler(NOW),
+      coverageHandler(FUTURE),
+      updateHandler(),
+    ]);
+    await releaseSatisfiedLifecycleHolds(tx, lifecycle(), {
+      reasons: ["EVALUATION_QUALIFICATION"],
+    });
+    expect(queries[0]?.params[1]).toEqual(["EVALUATION_QUALIFICATION"]);
+    expect(String(updates(queries)[0]?.params[2])).toMatch(
+      /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/,
+    );
+  });
+
+  it("holds back a hold whose intent is not reconciled and never attempts the update", async () => {
+    const { tx, queries } = scriptedTx([
+      holdsHandler([
+        { id: "hold-1", version: "0", reconciled: false },
+        { id: "hold-2", version: "0", reconciled: true },
+      ]),
+      clockHandler(NOW),
+      coverageHandler(FUTURE),
+      updateHandler(),
+    ]);
+    expect(await releaseSatisfiedLifecycleHolds(tx, lifecycle())).toEqual({
+      released: 1,
+      heldBack: 1,
+    });
+    expect(updates(queries)).toHaveLength(1);
+    expect(updates(queries)[0]?.params[0]).toBe("hold-2");
+  });
+
+  it.each([
+    ["coverage expired (paid_through equals now)", coverageHandler(NOW)],
+    ["coverage expired (paid_through before now)", coverageHandler("2026-11-01T00:00:00.000000Z")],
+    ["no paid_through yet", coverageHandler(null)],
+    ["a shared legacy row", coverageHandler(FUTURE, true)],
+  ])("holds everything back when %s", async (_label, coverage) => {
+    const { tx, queries } = scriptedTx([
+      holdsHandler([{ id: "hold-1", version: "0", reconciled: true }]),
+      clockHandler(NOW),
+      coverage,
+      updateHandler(),
+    ]);
+    expect(await releaseSatisfiedLifecycleHolds(tx, lifecycle())).toEqual({
+      released: 0,
+      heldBack: 1,
+    });
+    expect(updates(queries)).toHaveLength(0);
+  });
+
+  it("holds back when the lifecycle has no subscription row", async () => {
+    const { tx, queries } = scriptedTx([
+      holdsHandler([{ id: "hold-1", version: "0", reconciled: true }]),
+      clockHandler(NOW),
+    ]);
+    expect(await releaseSatisfiedLifecycleHolds(tx, lifecycle())).toEqual({
+      released: 0,
+      heldBack: 1,
+    });
+    expect(updates(queries)).toHaveLength(0);
+  });
+
+  it("holds back everything on a lifecycle that is not OPEN without reading the clock or coverage", async () => {
+    const { tx, queries } = scriptedTx([
+      holdsHandler([{ id: "hold-1", version: "0", reconciled: true }]),
+    ]);
+    expect(
+      await releaseSatisfiedLifecycleHolds(tx, lifecycle({ state: "PERMANENTLY_CLOSED" })),
+    ).toEqual({ released: 0, heldBack: 1 });
+    expect(queries).toHaveLength(1);
+  });
+
+  it("surfaces a stale hold version as a retryable conflict", async () => {
+    const { tx } = scriptedTx([
+      holdsHandler([{ id: "hold-1", version: "0", reconciled: true }]),
+      clockHandler(NOW),
+      coverageHandler(FUTURE),
+      updateHandler(0),
+    ]);
+    await expect(releaseSatisfiedLifecycleHolds(tx, lifecycle())).rejects.toMatchObject({
+      message: "LIFECYCLE_HOLD_VERSION_CONFLICT",
+      code: "40001",
+    });
+  });
+
+  it("reads coverage under the subscription lock, after the lifecycle was locked by the caller", async () => {
+    const { tx, queries } = scriptedTx([
+      holdsHandler([{ id: "hold-1", version: "0", reconciled: true }]),
+      clockHandler(NOW),
+      coverageHandler(FUTURE),
+      updateHandler(),
+    ]);
+    await releaseSatisfiedLifecycleHolds(tx, lifecycle());
+    const coverage = queries.find((query) => /FROM weekly_subscriptions s/.test(query.text));
+    expect(coverage?.text).toMatch(/FOR UPDATE$/);
+    expect(
+      queries.some((query) => /account_lifecycles WHERE id=\$1 FOR UPDATE/.test(query.text)),
+    ).toBe(false);
+  });
+});
+
+describe("createAccountLifecycleForActivation (Phase 5, T01)", () => {
+  const INPUT = { scope: "EVALUATION", challengeId: "chal-1", tradingAccountId: "acct-1" } as const;
+  const insertLifecycle = (created: boolean): Handler => [
+    /^INSERT INTO account_lifecycles/,
+    () => (created ? [{ id: "life-1" }] : []),
+  ];
+  const mapping = (account: string): Handler => [
+    /FROM account_lifecycle_accounts WHERE lifecycle_id=\$1 AND ordinal=1/,
+    () => [{ trading_account_id: account }],
+  ];
+  const lockedRow: Handler[] = [
+    [
+      /FROM account_lifecycles WHERE id=\$1 FOR UPDATE/,
+      () => [
+        lifecycleRow({ scope: "EVALUATION", challenge_id: "chal-1", state: "PENDING_ACTIVATION" }),
+      ],
+    ],
+    [/ORDER BY ordinal DESC LIMIT 1/, () => [{ trading_account_id: "acct-1", ordinal: 1 }]],
+  ];
+
+  it("inserts the pending lifecycle at version 0, then the ordinal-1 mapping, and returns it locked", async () => {
+    const { tx, queries } = scriptedTx([insertLifecycle(true), mapping("acct-1"), ...lockedRow]);
+    const result = await createAccountLifecycleForActivation(tx, INPUT);
+    expect(result).toMatchObject({
+      id: "life-1",
+      currentTradingAccountId: "acct-1",
+      currentOrdinal: 1,
+    });
+    const order = queries.map((query) => query.text.split(" ").slice(0, 3).join(" "));
+    expect(order).toEqual([
+      "INSERT INTO account_lifecycles",
+      "INSERT INTO account_lifecycle_accounts",
+      "SELECT trading_account_id FROM",
+      "SELECT id, scope,",
+      "SELECT trading_account_id, ordinal",
+    ]);
+    expect(queries[0]?.text).toMatch(
+      /VALUES \(\$1, 'EVALUATION', \$2, 'PENDING_ACTIVATION', 0\) ON CONFLICT \(challenge_id\) DO NOTHING/,
+    );
+    expect(queries[0]?.params[1]).toBe("chal-1");
+    expect(queries[1]?.params).toEqual(["acct-1", "life-1"]);
+    expect(queries[1]?.text).toMatch(/\$1, \$2, 1\)/);
+  });
+
+  it("is idempotent: a replay locks the existing lifecycle first and returns it when the mapping matches", async () => {
+    const { tx, queries } = scriptedTx([
+      insertLifecycle(false),
+      [
+        /^SELECT id FROM account_lifecycles WHERE challenge_id=\$1 FOR UPDATE/,
+        () => [{ id: "life-1" }],
+      ],
+      mapping("acct-1"),
+      ...lockedRow,
+    ]);
+    expect((await createAccountLifecycleForActivation(tx, INPUT)).id).toBe("life-1");
+    expect(queries[1]?.text).toMatch(/FOR UPDATE/);
+  });
+
+  it("refuses a replay whose first mapping names another trading account", async () => {
+    const { tx } = scriptedTx([
+      insertLifecycle(false),
+      [
+        /^SELECT id FROM account_lifecycles WHERE challenge_id=\$1 FOR UPDATE/,
+        () => [{ id: "life-1" }],
+      ],
+      mapping("acct-other"),
+    ]);
+    await expect(createAccountLifecycleForActivation(tx, INPUT)).rejects.toThrow(
+      "ACCOUNT_LIFECYCLE_ACTIVATION_MISMATCH",
+    );
+  });
+
+  it("reports a conflict when the existing row cannot be read after the insert conflicted", async () => {
+    const { tx } = scriptedTx([insertLifecycle(false)]);
+    await expect(createAccountLifecycleForActivation(tx, INPUT)).rejects.toMatchObject({
+      code: "40001",
+    });
+  });
+
+  it("refuses any scope other than EVALUATION before touching the database", async () => {
+    const { tx, queries } = scriptedTx([]);
+    await expect(
+      createAccountLifecycleForActivation(tx, { ...INPUT, scope: "FUNDED" } as never),
+    ).rejects.toThrow("ACCOUNT_LIFECYCLE_ACTIVATION_SCOPE_INVALID");
+    expect(queries).toHaveLength(0);
   });
 });

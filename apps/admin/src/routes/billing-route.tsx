@@ -153,7 +153,7 @@ export function BillingRoute() {
             <Records title="Active weekly products" rows={resource.data.products} />
             <Records title="Subscriptions and billing locks" rows={resource.data.subscriptions} />
             <Records
-              title="Payments, renewals, unlocking and settlement evidence"
+              title="Payments, renewals and settlement evidence"
               rows={resource.data.obligations}
             />
             <Records title="Worker processing and completion" rows={resource.data.workers} />

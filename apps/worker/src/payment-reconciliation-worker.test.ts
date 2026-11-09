@@ -120,4 +120,40 @@ describe("PaymentReconciliationWorker", () => {
     await vi.advanceTimersByTimeAsync(180_000);
     expect(fetchImplementation).toHaveBeenCalledOnce();
   });
+
+  it("XR1-M3: a slow reconcile call is not aborted at the generic 2 s internal timeout", async () => {
+    vi.useFakeTimers();
+    vi.spyOn(console, "info").mockImplementation(() => undefined);
+    const error = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    let signal: AbortSignal | undefined;
+    let finish: (response: Response) => void = () => undefined;
+    const fetchImplementation = vi.fn<typeof fetch>((_input, init) => {
+      signal = init?.signal ?? undefined;
+      return new Promise<Response>((resolve) => {
+        finish = resolve;
+      });
+    });
+    const worker = new PaymentReconciliationWorker(
+      "http://api.test/api/v1",
+      "internal-secret",
+      420_000,
+      60_000,
+      fetchImplementation,
+    );
+    worker.start();
+    await vi.advanceTimersByTimeAsync(2_000);
+    expect(signal?.aborted).toBe(false);
+    // Sequential provider calls for a batch: still running well past the generic timeout.
+    await vi.advanceTimersByTimeAsync(300_000);
+    expect(signal?.aborted).toBe(false);
+    // Single flight: five further ticks fired meanwhile, none started a second call.
+    expect(fetchImplementation).toHaveBeenCalledOnce();
+    finish(
+      new Response(JSON.stringify({ data: { claimed: 25, succeeded: 25, failed: 0 } }), {
+        status: 200,
+      }),
+    );
+    await worker.stop();
+    expect(error).not.toHaveBeenCalled();
+  });
 });

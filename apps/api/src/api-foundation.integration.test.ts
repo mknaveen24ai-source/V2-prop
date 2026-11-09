@@ -1,6 +1,7 @@
 import { mkdtemp, readFile, readdir, rm, stat } from "node:fs/promises";
 import { request as httpRequest, type IncomingMessage } from "node:http";
 import { createRequire } from "node:module";
+import { fileURLToPath } from "node:url";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -16,13 +17,22 @@ import {
 import { NestFactory } from "@nestjs/core";
 import { FileInterceptor } from "@nestjs/platform-express";
 import { ApiBody } from "@nestjs/swagger";
+import { loadDatabaseToolingConfig } from "@propfirm/config/database-tooling";
 import { loadApiConfig, type ApiConfig } from "@propfirm/config/server";
-import { PaymentProviderError } from "@propfirm/providers";
+import {
+  authorizeDestructiveTestDatabase,
+  createIsolatedTestDatabase,
+  setAuthorityStateForTest,
+  type IsolatedTestDatabase,
+} from "@propfirm/database/test-utils";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { AppModule } from "./app.module.js";
 import { API_PREFIX, configureApiApplication } from "./application.js";
-import { ProcessPlisioCallbackUseCase } from "./modules/commerce/application/index.js";
-import { PlisioCallbackController } from "./modules/commerce/presentation/plisio-callback.controller.js";
+import {
+  PaymentIpnSignatureError,
+  ReceivePaymentIpnUseCase,
+} from "./modules/commerce/application/index.js";
+import { NowPaymentsIpnController } from "./modules/commerce/presentation/nowpayments-ipn.controller.js";
 import { RuntimeClients } from "./platform/infrastructure/runtime-clients.js";
 import { AdminAuthService } from "./modules/auth/admin/admin-auth.service.js";
 import { AdminAuthController } from "./modules/auth/admin/admin-auth.controller.js";
@@ -162,8 +172,8 @@ function multipart(field: string, contents: string) {
 // Vitest's source transform does not emit TypeScript constructor metadata.
 Reflect.defineMetadata(
   "design:paramtypes",
-  [ProcessPlisioCallbackUseCase, RuntimeClients],
-  PlisioCallbackController,
+  [ReceivePaymentIpnUseCase, RuntimeClients],
+  NowPaymentsIpnController,
 );
 Reflect.defineMetadata("design:paramtypes", [AdminAuthService], AdminAuthController);
 Reflect.defineMetadata("design:paramtypes", [SupportAuthService], SupportAuthController);
@@ -171,8 +181,12 @@ Reflect.defineMetadata("design:paramtypes", [HealthService], HealthController);
 
 const EXPECTED_AUTH_ROUTES = [
   "/api/v1/admin/accounts",
+  "/api/v1/admin/accounts/{accountId}/trade-history",
   "/api/v1/admin/accounts/{id}",
+  "/api/v1/admin/accounts/{id}/boundary-days",
+  "/api/v1/admin/accounts/{id}/boundary-days/{day}/release",
   "/api/v1/admin/accounts/{id}/deletion-preview",
+  "/api/v1/admin/accounts/{id}/lifecycle",
   "/api/v1/admin/accounts/{id}/lock",
   "/api/v1/admin/accounts/{id}/unlock",
   "/api/v1/admin/admin-users",
@@ -181,6 +195,33 @@ const EXPECTED_AUTH_ROUTES = [
   "/api/v1/admin/admin-users/{id}/disable",
   "/api/v1/admin/admin-users/{id}/enable",
   "/api/v1/admin/admin-users/{id}/revoke-sessions",
+  "/api/v1/admin/affiliate-discounts",
+  "/api/v1/admin/affiliate-discounts/drafts",
+  "/api/v1/admin/affiliate-discounts/drafts/{id}",
+  "/api/v1/admin/affiliate-discounts/preview",
+  "/api/v1/admin/affiliate-discounts/{id}/activate",
+  "/api/v1/admin/affiliate-discounts/{id}/disable",
+  "/api/v1/admin/affiliate-pricing/preview",
+  "/api/v1/admin/affiliates",
+  "/api/v1/admin/affiliates/category-policy",
+  "/api/v1/admin/affiliates/category-policy/drafts",
+  "/api/v1/admin/affiliates/category-policy/drafts/{id}",
+  "/api/v1/admin/affiliates/category-policy/history",
+  "/api/v1/admin/affiliates/category-policy/preview",
+  "/api/v1/admin/affiliates/category-policy/{id}/activate",
+  "/api/v1/admin/affiliates/codes",
+  "/api/v1/admin/affiliates/codes/{codeId}/commission-settings",
+  "/api/v1/admin/affiliates/codes/{codeId}/discount-settings",
+  "/api/v1/admin/affiliates/codes/{codeId}/discount-settings/drafts",
+  "/api/v1/admin/affiliates/codes/{codeId}/discount-settings/drafts/{id}",
+  "/api/v1/admin/affiliates/codes/{codeId}/discount-settings/preview",
+  "/api/v1/admin/affiliates/codes/{codeId}/discount-settings/{id}/activate",
+  "/api/v1/admin/affiliates/codes/{codeId}/discount-settings/{id}/disable",
+  "/api/v1/admin/affiliates/withdrawals",
+  "/api/v1/admin/affiliates/withdrawals/{id}/attempts",
+  "/api/v1/admin/affiliates/withdrawals/{id}/decision",
+  "/api/v1/admin/affiliates/{id}",
+  "/api/v1/admin/affiliates/{id}/ledger",
   "/api/v1/admin/audit",
   "/api/v1/admin/audit-events",
   "/api/v1/admin/audit/{id}",
@@ -193,6 +234,10 @@ const EXPECTED_AUTH_ROUTES = [
   "/api/v1/admin/auth/sessions/{sessionId}",
   "/api/v1/admin/auth/verify-2fa",
   "/api/v1/admin/billing",
+  "/api/v1/admin/billing/capabilities",
+  "/api/v1/admin/billing/obligations/{id}/release-held-receipt",
+  "/api/v1/admin/billing/prices",
+  "/api/v1/admin/billing/prices/{plan}/{size}/history",
   "/api/v1/admin/billing/schedules",
   "/api/v1/admin/break-glass",
   "/api/v1/admin/break-glass/accounts/{id}/balance-preview",
@@ -204,6 +249,7 @@ const EXPECTED_AUTH_ROUTES = [
   "/api/v1/admin/challenge-reviews",
   "/api/v1/admin/challenge-reviews/{attemptId}",
   "/api/v1/admin/challenge-reviews/{attemptId}/decision",
+  "/api/v1/admin/challenge-reviews/{attemptId}/reconciliation/resolve",
   "/api/v1/admin/competitions",
   "/api/v1/admin/competitions/{competitionId}",
   "/api/v1/admin/competitions/{competitionId}/actions/{action}",
@@ -220,11 +266,11 @@ const EXPECTED_AUTH_ROUTES = [
   "/api/v1/admin/coupons/analytics",
   "/api/v1/admin/coupons/catalog",
   "/api/v1/admin/coupons/estimate",
+  "/api/v1/admin/coupons/rolling",
+  "/api/v1/admin/coupons/rolling/{id}",
   "/api/v1/admin/coupons/{id}",
-  "/api/v1/admin/coupons/{id}/activate",
   "/api/v1/admin/coupons/{id}/audit",
   "/api/v1/admin/coupons/{id}/deactivate",
-  "/api/v1/admin/coupons/{id}/duplicate",
   "/api/v1/admin/coupons/{id}/redemptions",
   "/api/v1/admin/funded",
   "/api/v1/admin/funded/{id}/activate",
@@ -263,6 +309,8 @@ const EXPECTED_AUTH_ROUTES = [
   "/api/v1/admin/payouts/competition-prizes/{payoutId}/transition",
   "/api/v1/admin/payouts/reconciliation",
   "/api/v1/admin/payouts/{payoutId}/paid",
+  "/api/v1/admin/payouts/{payoutId}/proceed",
+  "/api/v1/admin/payouts/{payoutId}/proceed-preview",
   "/api/v1/admin/payouts/{payoutId}/reconciliation/resolve",
   "/api/v1/admin/payouts/{payoutId}/risk-flags",
   "/api/v1/admin/payouts/{payoutId}/transition",
@@ -280,6 +328,9 @@ const EXPECTED_AUTH_ROUTES = [
   "/api/v1/admin/risk-holds/{id}",
   "/api/v1/admin/risk-holds/{id}/resolve",
   "/api/v1/admin/system-health",
+  "/api/v1/admin/traders/{traderId}/evaluations/{challengeId}",
+  "/api/v1/admin/traders/{traderId}/evaluations/{challengeId}/phases/{phaseNumber}/attempts/{attemptId}",
+  "/api/v1/admin/traders/{traderId}/trade-history",
   "/api/v1/admin/users",
   "/api/v1/admin/users/search",
   "/api/v1/admin/users/{id}",
@@ -288,6 +339,8 @@ const EXPECTED_AUTH_ROUTES = [
   "/api/v1/admin/users/{id}/reactivate",
   "/api/v1/admin/users/{id}/sessions",
   "/api/v1/admin/users/{id}/suspend",
+  "/api/v1/affiliate/balance",
+  "/api/v1/affiliate/withdrawals",
   "/api/v1/auth/forgot-password",
   "/api/v1/auth/login",
   "/api/v1/auth/logout",
@@ -300,13 +353,15 @@ const EXPECTED_AUTH_ROUTES = [
   "/api/v1/auth/sessions/{sessionId}",
   "/api/v1/auth/verify-email",
   "/api/v1/billing/affiliate",
-  "/api/v1/billing/coupons/preview",
+  "/api/v1/billing/attribution",
+  "/api/v1/billing/capabilities",
   "/api/v1/billing/dashboard",
+  "/api/v1/billing/funded-activations",
   "/api/v1/billing/obligations/{id}/payments",
   "/api/v1/billing/payments/{id}",
+  "/api/v1/billing/quotes",
   "/api/v1/billing/subscriptions",
-  "/api/v1/billing/subscriptions/{id}/eligibility",
-  "/api/v1/billing/subscriptions/{id}/obligations",
+  "/api/v1/billing/subscriptions/{id}/renewals",
   "/api/v1/challenge-checkouts/{checkoutId}/payment",
   "/api/v1/challenge-checkouts/{checkoutId}/payments",
   "/api/v1/challenge-orders",
@@ -333,6 +388,7 @@ const EXPECTED_AUTH_ROUTES = [
   "/api/v1/funded",
   "/api/v1/health/live",
   "/api/v1/health/ready",
+  "/api/v1/internal/account-lifecycle/sweep",
   "/api/v1/internal/challenges/attempts/{attemptId}/evaluate-completion",
   "/api/v1/internal/competitions/awards/{awardId}/fulfill-free-challenge",
   "/api/v1/internal/fraud/identity-scan",
@@ -368,6 +424,7 @@ const EXPECTED_AUTH_ROUTES = [
   "/api/v1/support-agent/tickets",
   "/api/v1/support-agent/tickets/search",
   "/api/v1/support-agent/tickets/{id}",
+  "/api/v1/support-agent/tickets/{id}/account-lifecycles",
   "/api/v1/support-agent/tickets/{id}/claim",
   "/api/v1/support-agent/tickets/{id}/escalate",
   "/api/v1/support-agent/tickets/{id}/internal-notes",
@@ -380,9 +437,11 @@ const EXPECTED_AUTH_ROUTES = [
   "/api/v1/support/tickets/{id}",
   "/api/v1/support/tickets/{id}/messages",
   "/api/v1/support/tickets/{id}/reopen",
+  "/api/v1/trading/account-lifecycles",
   "/api/v1/trading/accounts",
   "/api/v1/trading/accounts/{accountId}/analytics",
   "/api/v1/trading/accounts/{accountId}/entitlement",
+  "/api/v1/trading/accounts/{accountId}/lifecycle",
   "/api/v1/trading/accounts/{accountId}/orders",
   "/api/v1/trading/accounts/{accountId}/orders/{orderId}/cancel",
   "/api/v1/trading/accounts/{accountId}/positions",
@@ -392,15 +451,29 @@ const EXPECTED_AUTH_ROUTES = [
   "/api/v1/trading/accounts/{accountId}/trade-history",
   "/api/v1/trading/symbols",
   "/api/v1/trading/symbols/{symbol}/bars",
-  "/api/v1/webhooks/payments/plisio",
+  "/api/v1/webhooks/payments/nowpayments",
 ];
 
 describe("live API foundation", () => {
   let app: INestApplication;
   let openApi: OpenAPIObject;
   let origin: string;
+  let authorityDatabase: IsolatedTestDatabase | undefined;
 
   beforeAll(async () => {
+    // The live API refuses to boot unless the owner generation is LIVE (Phase 9 design 3), so the real
+    // application module is booted against a migrated disposable database moved to LIVE.
+    const config = loadDatabaseToolingConfig();
+    authorityDatabase = await createIsolatedTestDatabase({
+      authorization: authorizeDestructiveTestDatabase(config),
+      migrationsFolder: fileURLToPath(
+        new URL("../../../packages/database/src/migrations", import.meta.url),
+      ),
+    });
+    await setAuthorityStateForTest(authorityDatabase, "LIVE");
+    const databaseUrl = new URL(config.databaseUrl);
+    databaseUrl.pathname = "/" + authorityDatabase.databaseName;
+    vi.stubEnv("DATABASE_URL", databaseUrl.toString());
     app = await NestFactory.create(AppModule, {
       abortOnError: false,
       logger: false,
@@ -409,10 +482,15 @@ describe("live API foundation", () => {
     openApi = configureApiApplication(app);
     await app.listen(0, "127.0.0.1");
     origin = await app.getUrl();
-  });
+  }, 60_000);
 
   afterAll(async () => {
     if (app !== undefined) await app.close();
+    vi.unstubAllEnvs();
+    if (authorityDatabase !== undefined) {
+      await authorityDatabase.close();
+      await authorityDatabase.destroy();
+    }
   });
 
   it("uses only /api/v1 and publishes every implemented surface", async () => {
@@ -567,25 +645,22 @@ describe("live API foundation", () => {
 
     const clients = app.get(RuntimeClients);
     const rateLimit = vi.spyOn(clients.redis, "eval").mockResolvedValue([1, 60]);
-    const callback = app.get(ProcessPlisioCallbackUseCase);
-    const execute = vi.spyOn(callback, "execute").mockImplementation((rawBody) => {
-      expect(Buffer.isBuffer(rawBody)).toBe(true);
-      expect(rawBody.toString("utf8")).toBe("{}");
-      throw new PaymentProviderError(
-        "PAYMENT_CALLBACK_INVALID",
-        "Test callback signature is invalid",
-        false,
-      );
+    const receiver = app.get(ReceivePaymentIpnUseCase);
+    const execute = vi.spyOn(receiver, "execute").mockImplementation((input) => {
+      expect(Buffer.isBuffer(input.rawBody)).toBe(true);
+      expect(input.rawBody.toString("utf8")).toBe("{}");
+      return Promise.reject(new PaymentIpnSignatureError());
     });
     try {
-      const webhook = await fetch(`${origin}/api/v1/webhooks/payments/plisio`, {
+      const webhook = await fetch(`${origin}/api/v1/webhooks/payments/nowpayments`, {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({}),
       });
-      expect(webhook.status).not.toBe(401);
+      // The only authentication on the route is the provider signature (never a session).
+      expect(webhook.status).toBe(401);
       await expect(webhook.json()).resolves.toMatchObject({
-        error: { code: "PAYMENT_CALLBACK_INVALID" },
+        error: { code: "PAYMENT_CALLBACK_SIGNATURE_INVALID" },
       });
     } finally {
       execute.mockRestore();

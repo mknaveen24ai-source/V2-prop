@@ -1,8 +1,12 @@
 import { createHash, randomUUID } from "node:crypto";
-import { isEndOfDayDailyReferenceMode } from "@propfirm/shared/challenge-products";
+import {
+  DAILY_REFERENCE_MODES,
+  isEndOfDayDailyReferenceMode,
+} from "@propfirm/shared/challenge-products";
 import { decimalFromString, decimalToString } from "@propfirm/shared/decimal";
 import { withTransaction, type DatabaseClient, type DatabaseTransaction } from "@propfirm/database";
 import type { BrokerCalendarPort } from "../../risk/application/index.js";
+import { evaluationFloor } from "../../risk/domain/index.js";
 import type {
   ChallengeSettledExecutionMetricsPersistencePort,
   SettledExecutionMetricsResult,
@@ -52,6 +56,11 @@ interface DailyRow extends Record<string, unknown> {
   readonly realized_net_pnl: string;
   readonly trade_count: string | bigint;
   readonly version: string | bigint;
+}
+
+interface TrailingRow extends Record<string, unknown> {
+  readonly highest_balance: string;
+  readonly rule_percent: string;
 }
 
 interface ScalpingRow extends Record<string, unknown> {
@@ -227,8 +236,8 @@ export class DrizzleChallengeSettledExecutionMetrics implements ChallengeSettled
       [execution.attempt_id, execution.executed_at, execution.duration_days],
     );
 
-    // End-of-day contracts (closed balance, or max(closed balance, equity) from rule version 4 /
-    // migration 0059) retain the reference captured at 00:00 UTC throughout the broker day.
+    // End-of-day contracts (closed balance, or verified EOD equity from rule version 4) retain
+    // the reference captured at 00:00 UTC throughout the broker day.
     // Only legacy models with no end-of-day mode keep their intraday closed-balance ratchet.
     if (!isEndOfDayDailyReferenceMode(execution.daily_reference_mode)) {
       const dailyFloor = decimalToString(
@@ -257,6 +266,42 @@ export class DrizzleChallengeSettledExecutionMetrics implements ChallengeSettled
           execution.executed_at,
         ],
       );
+    }
+    if (execution.daily_reference_mode === DAILY_REFERENCE_MODES.EQUITY) {
+      // Spec D3: H is the highest committed closed balance, raised at every committed realized
+      // close (liquidation closes included), intraday, never lowered, no lock at S. The account
+      // row is already locked above; the trailing row is locked after it, like the boundary.
+      const trailing = await transaction.query<TrailingRow>(
+        `SELECT highest_balance::text, rule_percent::text
+           FROM drawdown_states
+          WHERE trading_account_id = $1 AND drawdown_type = 'TRAILING_BALANCE'
+          FOR UPDATE`,
+        [execution.trading_account_id],
+      );
+      const state = trailing.rows[0];
+      if (state === undefined) {
+        throw new ChallengeSettledMetricsError(
+          "PROJECTION_STATE_MISSING",
+          "Trailing drawdown state is unavailable",
+        );
+      }
+      if (decimalFromString(execution.settled_balance).greaterThan(state.highest_balance)) {
+        await transaction.query(
+          `UPDATE drawdown_states
+              SET highest_balance = $2, current_floor = $3, updated_at = $4, version = version + 1
+            WHERE trading_account_id = $1 AND drawdown_type = 'TRAILING_BALANCE'`,
+          [
+            execution.trading_account_id,
+            execution.settled_balance,
+            evaluationFloor(
+              execution.settled_balance,
+              execution.starting_balance,
+              state.rule_percent,
+            ),
+            execution.executed_at,
+          ],
+        );
+      }
     }
     await transaction.query(
       `UPDATE challenge_trading_ideas idea

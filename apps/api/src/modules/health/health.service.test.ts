@@ -4,10 +4,26 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { RuntimeClients } from "../../platform/infrastructure/runtime-clients.js";
 import { HealthService } from "./health.service.js";
 
-function harness(input?: { database?: unknown; redis?: unknown }) {
+/** One row answers both the liveness probe and the owner-generation read (design 3). */
+const generationRow = (phase: string, generation: number) => ({
+  healthy: 1,
+  phase,
+  generation,
+  version: "7",
+});
+
+function harness(input?: {
+  database?: unknown;
+  redis?: unknown;
+  phase?: string;
+  generation?: number;
+}) {
   const database = {
     query: !Object.hasOwn(input ?? {}, "database")
-      ? vi.fn().mockResolvedValue({ rows: [{ healthy: 1 }], rowCount: 1 })
+      ? vi.fn().mockResolvedValue({
+          rows: [generationRow(input?.phase ?? "LIVE", input?.generation ?? 1)],
+          rowCount: 1,
+        })
       : vi.fn().mockRejectedValue(input?.database),
   } as unknown as DatabaseClient;
   const redis = {
@@ -28,6 +44,17 @@ describe("HealthService", () => {
 
   it("reports readiness only when PostgreSQL and Redis respond", async () => {
     await expect(harness().ready()).resolves.toEqual({ status: "ready" });
+  });
+
+  it.each([
+    ["PREPARING", { phase: "PREPARING", generation: 0 }],
+    ["FROZEN", { phase: "FROZEN", generation: 0 }],
+    ["an unrecognised phase", { phase: "STALE", generation: 1 }],
+  ] as const)("is not ready while the owner generation is %s", async (_name, state) => {
+    await expect(harness(state).ready()).rejects.toMatchObject({
+      response: { code: "SERVICE_NOT_READY", message: "Service is not ready" },
+      status: 503,
+    });
   });
 
   it.each([

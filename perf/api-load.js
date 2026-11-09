@@ -82,7 +82,7 @@ export const options = {
 
 // Business refusals are correct answers, not failures.
 const REFUSALS = expect(400, 403, 404, 409, 422);
-const FORGED_WEBHOOK = expect(409);
+const FORGED_WEBHOOK = expect(401);
 const state = {};
 
 function data(response) {
@@ -143,28 +143,34 @@ export default function () {
     });
   if (state.iteration % 10 === 0 && state.product)
     check(
-      post("/api/v1/billing/subscriptions", { productId: state.product }, "checkout", {
-        headers: { "idempotency-key": uuid() },
-        responseCallback: REFUSALS,
-      }),
+      post(
+        "/api/v1/billing/subscriptions",
+        { productId: state.product, weeks: 1, acceptCheckoutPolicies: true },
+        "checkout",
+        {
+          headers: { "idempotency-key": uuid() },
+          responseCallback: REFUSALS,
+        },
+      ),
       { "checkout answered": (r) => r.status < 500 },
     );
   if (state.iteration % 10 === 5)
-    // A forged callback walks the full signature path and is refused (409); one User-Agent per VU.
+    // A forged NOWPayments IPN walks the full signature path and is refused (401); one User-Agent per VU.
     check(
       http.post(
-        `${API}/api/v1/webhooks/payments/plisio?json=true`,
-        JSON.stringify({ txn_id: uuid(), status: "completed", verify_hash: "0".repeat(40) }),
+        `${API}/api/v1/webhooks/payments/nowpayments`,
+        JSON.stringify({ payment_id: 1, order_id: uuid(), payment_status: "finished" }),
         {
           headers: {
             "content-type": "application/json",
+            "x-nowpayments-sig": "0".repeat(128),
             "user-agent": `k6-perf/${exec.vu.idInTest}`,
           },
           tags: { name: "webhook" },
           responseCallback: FORGED_WEBHOOK,
         },
       ),
-      { "webhook refused": (r) => r.status === 409 },
+      { "webhook refused": (r) => r.status === 401 },
     );
   if (state.iteration % 20 === 0 && state.funded)
     // Password re-entry (Argon2id) then policy checks; refusals are expected for most accounts.

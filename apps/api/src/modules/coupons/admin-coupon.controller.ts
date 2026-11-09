@@ -1,19 +1,6 @@
 import { AdminAudit, AdminAuditExempt } from "../../platform/audit/index.js";
 import { postgresUuidSchema } from "../commerce/presentation/postgres-uuid.schema.js";
-import { WeeklyBillingCalendar } from "@propfirm/shared/time";
-import { randomBytes } from "node:crypto";
-import {
-  Body,
-  Controller,
-  Get,
-  Headers,
-  Inject,
-  Param,
-  Patch,
-  Post,
-  Query,
-  Req,
-} from "@nestjs/common";
+import { Body, Controller, Get, Headers, Inject, Param, Post, Query, Req } from "@nestjs/common";
 import { z } from "zod";
 import { loadApiConfig } from "@propfirm/config/server";
 import { decimalFromString } from "@propfirm/shared/decimal";
@@ -23,12 +10,7 @@ import { assertCsrf } from "../../platform/security/origin-csrf.js";
 import { AdminAuthService, assertAdminPrincipal } from "../auth/admin/index.js";
 import { headerValue, parseCookies, type BrowserRequest } from "../auth/shared/index.js";
 import { CouponService } from "./coupon-service.js";
-import {
-  couponEstimateSchema,
-  couponListSchema,
-  couponWriteSchema,
-  type CouponWrite,
-} from "./coupon.schemas.js";
+import { couponEstimateSchema, couponListSchema } from "./coupon.schemas.js";
 const uuid = new ZodValidationPipe(postgresUuidSchema);
 const action = z
   .object({ version: z.string().regex(/^\d+$/), reason: z.string().trim().min(3).max(1000) })
@@ -55,29 +37,6 @@ export class AdminCouponController {
     assertAdminPrincipal(p);
     await this.auth.authorize(p, mutation ? "PRODUCTS_MANAGE" : "PRODUCTS_READ");
     return p;
-  }
-  private async save(
-    request: BrowserRequest,
-    input: CouponWrite,
-    proof: string | undefined,
-    id?: string,
-  ) {
-    const p = await this.principal(request, true);
-    const free =
-      (decimalFromString(input.discountValue).eq(100) && input.discountType === "PERCENTAGE") ||
-      (await this.coupons.estimate(input)).some((p) => p.free);
-    if (free) {
-      this.auth.authorizeSuperAdmin(p);
-      if (!proof) throw new Error("ADMIN_REAUTH_PROOF_REQUIRED");
-      await this.auth.consumeReauthProof(
-        proof,
-        p,
-        input.terms.purposes.includes("FUNDED_UNLOCK")
-          ? "COUPON_FUNDED_UNLOCK"
-          : "COUPON_FREE_GRANT",
-      );
-    }
-    return { data: await this.coupons.write(input, p.subjectId, free, id) };
   }
   @Get()
   async list(
@@ -152,90 +111,47 @@ export class AdminCouponController {
     await this.principal(req);
     return { data: await this.coupons.history(id, "redemptions", page) };
   }
-  @Post()
-  @AdminAudit({ action: "COUPON_CREATE", targetType: "COUPON" })
-  create(
-    @Body(new ZodValidationPipe(couponWriteSchema)) input: CouponWrite,
-    @Headers("x-admin-reauth-proof") proof: string | undefined,
-    @Req() req: BrowserRequest,
-  ) {
-    return this.save(req, input, proof);
-  }
-  @Patch(":id")
-  @AdminAudit({ action: "COUPON_UPDATE", targetType: "COUPON", targetParam: "id" })
-  edit(
-    @Param("id", uuid) id: string,
-    @Body(new ZodValidationPipe(couponWriteSchema)) input: CouponWrite,
-    @Headers("x-admin-reauth-proof") proof: string | undefined,
-    @Req() req: BrowserRequest,
-  ) {
-    return this.save(req, input, proof, id);
-  }
-  private async change(
-    id: string,
-    input: z.infer<typeof action>,
-    req: BrowserRequest,
-    proof: string | undefined,
-    kind: "activate" | "deactivate" | "duplicate",
-  ) {
-    await this.principal(req, true);
-    const { campaign: c } = await this.coupons.detail(id);
-    const now = new Date();
-    const nextMonday = new Date(
-      new WeeklyBillingCalendar({ now: () => now }).weekStart(now).getTime() + 7 * 86400000,
-    );
-    const write: CouponWrite = {
-      code: kind === "duplicate" ? randomBytes(12).toString("hex").toUpperCase() : c.code_display,
-      campaignName: kind === "duplicate" ? `${c.campaign_name} copy` : c.campaign_name,
-      description: c.description,
-      discountType: c.discount_type,
-      discountValue: c.discount_value,
-      active: kind === "activate",
-      draft: kind === "duplicate",
-      weeklyPeriodStart:
-        kind === "duplicate" ? nextMonday.toISOString() : c.weekly_period_start.toISOString(),
-      startsAt:
-        kind === "duplicate"
-          ? new Date(nextMonday.getTime() - 2 * 86400000).toISOString()
-          : c.starts_at!.toISOString(),
-      expiresAt: kind === "duplicate" ? nextMonday.toISOString() : c.expires_at!.toISOString(),
-      globalUsageLimit: c.global_usage_limit === null ? null : Number(c.global_usage_limit),
-      budget: c.budget,
-      terms: c.terms!,
-      version: input.version,
-      reason: input.reason,
-    };
-    if (c.version !== input.version) throw new Error("COUPON_VERSION_CONFLICT");
-    return this.save(req, write, proof, kind === "duplicate" ? undefined : id);
-  }
-  @Post(":id/activate")
-  @AdminAudit({ action: "COUPON_ACTIVATE", targetType: "COUPON", targetParam: "id" })
-  activate(
-    @Param("id", uuid) id: string,
-    @Body(new ZodValidationPipe(action)) input: z.infer<typeof action>,
-    @Headers("x-admin-reauth-proof") proof: string | undefined,
-    @Req() req: BrowserRequest,
-  ) {
-    return this.change(id, input, req, proof, "activate");
-  }
+  /**
+   * Phase 10: campaigns are created and edited only on `admin/coupons/rolling`. A pre-cutover
+   * calendar campaign is history; deactivating it is the only write left on this controller.
+   * The privilege gate is the one the retired `save()` applied: a campaign that was free (100%
+   * percentage, or an estimate that prices any product at zero) still needs a Super Admin and a
+   * single-use `COUPON_FREE_GRANT` re-authentication proof before it can be changed. The retired
+   * `COUPON_FUNDED_UNLOCK` proof scope no longer exists, so a stored FUNDED_UNLOCK campaign uses
+   * the same `COUPON_FREE_GRANT` scope.
+   */
   @Post(":id/deactivate")
   @AdminAudit({ action: "COUPON_DEACTIVATE", targetType: "COUPON", targetParam: "id" })
-  deactivate(
+  async deactivate(
     @Param("id", uuid) id: string,
     @Body(new ZodValidationPipe(action)) input: z.infer<typeof action>,
     @Headers("x-admin-reauth-proof") proof: string | undefined,
     @Req() req: BrowserRequest,
   ) {
-    return this.change(id, input, req, proof, "deactivate");
-  }
-  @Post(":id/duplicate")
-  @AdminAudit({ action: "COUPON_DUPLICATE", targetType: "COUPON", targetParam: "id" })
-  duplicate(
-    @Param("id", uuid) id: string,
-    @Body(new ZodValidationPipe(action)) input: z.infer<typeof action>,
-    @Headers("x-admin-reauth-proof") proof: string | undefined,
-    @Req() req: BrowserRequest,
-  ) {
-    return this.change(id, input, req, proof, "duplicate");
+    const p = await this.principal(req, true);
+    const { campaign: c } = await this.coupons.detail(id);
+    const free =
+      (c.discount_type === "PERCENTAGE" && decimalFromString(c.discount_value).eq(100)) ||
+      (c.terms !== null &&
+        (
+          await this.coupons.estimate({
+            discountType: c.discount_type,
+            discountValue: c.discount_value,
+            // A stored calendar campaign may carry the retired FUNDED_UNLOCK purpose; pricing only
+            // reads the product scope, so the purposes are narrowed to the rolling shape.
+            terms: {
+              ...c.terms,
+              purposes: c.terms.purposes.filter(
+                (v): v is "SUBSCRIPTION_PURCHASE" | "SUBSCRIPTION_RENEWAL" => v !== "FUNDED_UNLOCK",
+              ),
+            },
+          })
+        ).some((row) => row.free));
+    if (free) {
+      this.auth.authorizeSuperAdmin(p);
+      if (!proof) throw new Error("ADMIN_REAUTH_PROOF_REQUIRED");
+      await this.auth.consumeReauthProof(proof, p, "COUPON_FREE_GRANT");
+    }
+    return { data: await this.coupons.deactivateCalendarCampaign(id, input, p.subjectId) };
   }
 }

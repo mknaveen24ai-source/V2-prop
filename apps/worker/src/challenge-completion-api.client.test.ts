@@ -25,20 +25,24 @@ describe("Challenge completion API client", () => {
     expect(request?.headers).toEqual({ authorization: "Bearer internal-secret" });
     expect(request?.signal).toBeInstanceOf(AbortSignal);
   });
-  it.each(["REQUESTED", "REPLAYED", "NOT_ELIGIBLE", "UNRESOLVED_DEADLINE_TIE"])(
-    "accepts the %s result",
-    async (type) => {
-      vi.stubGlobal(
-        "fetch",
-        vi
-          .fn()
-          .mockResolvedValue(new Response(JSON.stringify({ data: { type } }), { status: 200 })),
-      );
-      await expect(
-        new HttpChallengeCompletionApiClient("http://api.test", "secret", 1000).evaluate("attempt"),
-      ).resolves.toBe(type);
-    },
-  );
+  it.each([
+    "REQUESTED",
+    "REPLAYED",
+    "NOT_ELIGIBLE",
+    "UNRESOLVED_DEADLINE_TIE",
+    "QUALIFIED",
+    "LIQUIDATION_PENDING",
+    "RISK_BLOCKED",
+    "REVIEW_REQUIRED",
+  ])("accepts the %s result", async (type) => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(new Response(JSON.stringify({ data: { type } }), { status: 200 })),
+    );
+    await expect(
+      new HttpChallengeCompletionApiClient("http://api.test", "secret", 1000).evaluate("attempt"),
+    ).resolves.toBe(type);
+  });
   it.each([
     { data: { type: "ELIGIBLE" } },
     { data: { type: "UNRESOLVED_TERMINAL_BREACH_TIE" } },

@@ -7,7 +7,7 @@ import { AdminSystemHealthDatabaseProbe } from "./admin-system-health-database-p
 export type SystemHealthStatus = "HEALTHY" | "DEGRADED" | "UNAVAILABLE" | "UNKNOWN";
 
 export interface SystemDependencyCheck {
-  readonly id: "api" | "database" | "engine" | "outbox-publisher" | "plisio";
+  readonly id: "api" | "database" | "engine" | "outbox-publisher" | "payment-provider";
   readonly label: string;
   readonly status: SystemHealthStatus;
   readonly critical: boolean;
@@ -49,18 +49,66 @@ export type OutboxHealthSnapshot =
       detail: string;
     }>;
 
+export const PAYMENT_HEALTH_SOURCE =
+  "payments + payment_events + payment_provider_invoices + payment_reconciliation_attempts + payment_provider_inbox + security_events" as const;
+
+/** Inbox states in the order the health view lists them (every state is always reported). */
+export const PAYMENT_INBOX_HEALTH_STATES = [
+  "PENDING",
+  "PROCESSING",
+  "COMPLETED",
+  "UNBOUND",
+  "FAILED_REVIEW",
+] as const;
+export type PaymentInboxHealthState = (typeof PAYMENT_INBOX_HEALTH_STATES)[number];
+
+/** NP-R1 IPN canonicalization profiles; health reports how many inbox rows each one matched. */
+export const PAYMENT_IPN_HEALTH_PROFILES = [
+  "SORTED_RECURSIVE_JS_NUMBERS",
+  "SORTED_RECURSIVE_RAW_TOKENS",
+  "SORTED_TOP_LEVEL_JS_NUMBERS",
+] as const;
+export type PaymentIpnHealthProfile = (typeof PAYMENT_IPN_HEALTH_PROFILES)[number];
+
+export interface PaymentInboxStateHealth {
+  readonly state: PaymentInboxHealthState;
+  readonly count: string;
+  /** Exact seconds since the oldest row of this state was received; null when none or COMPLETED. */
+  readonly oldestAgeSeconds: string | null;
+}
+
+export interface PaymentIpnProfileHealth {
+  readonly profile: PaymentIpnHealthProfile;
+  readonly count: string;
+}
+
 export type PaymentProviderHealthSnapshot =
   | Readonly<{
       status: "OBSERVED";
-      source: "payments + payment_events + payment_provider_invoices + payment_reconciliation_attempts";
+      source: typeof PAYMENT_HEALTH_SOURCE;
       observedAt: string;
-      activeProvider: "PLISIO" | "MOCK";
+      activeProvider: "NOWPAYMENTS" | "MOCK";
       configurationValid: boolean;
       providerHealth: SystemHealthStatus;
+      createEnabled: boolean;
+      /** NP-R1: PINNED when NOWPAYMENTS_IPN_SIGNATURE_PROFILE restricts verification, else every profile is tried. */
+      signatureProfileState: "PINNED" | "NOT_CONFIGURED";
+      pinnedSignatureProfile: PaymentIpnHealthProfile | null;
+      listingCredentialsConfigured: boolean;
       activePaymentCount: string;
       reconciliationBacklogCount: string;
       reconciliationFailures24Hours: string;
-      callbackVerificationFailures24Hours: string;
+      ipnSignatureFailures24Hours: string;
+      inbox: readonly PaymentInboxStateHealth[];
+      unboundCount: string;
+      failedReviewCount: string;
+      ipnMatchesByProfile: readonly PaymentIpnProfileHealth[];
+      maximumConsecutiveFailures: number;
+      maxConsecutiveFailuresObserved: string;
+      lastSuccessAgeSeconds: string | null;
+      /** Read from a state the commerce module would expose; none exists yet, so it is not reported. */
+      merchantCoinCheck: Readonly<{ state: "NOT_REPORTED"; detail: string }>;
+      retiredProviderOpenPaymentCount: string;
       lastSuccessfulProviderObservationAt: string | null;
       lastInvoiceCreatedAt: string | null;
       lastVerifiedCallbackAt: string | null;
@@ -68,7 +116,7 @@ export type PaymentProviderHealthSnapshot =
     }>
   | Readonly<{
       status: "UNAVAILABLE";
-      source: "payments + payment_events + payment_provider_invoices + payment_reconciliation_attempts";
+      source: typeof PAYMENT_HEALTH_SOURCE;
       observedAt: string;
       detail: string;
     }>;
@@ -99,7 +147,11 @@ interface OperationalProbeRow extends QueryResultRow {
   readonly active_payment_count: string;
   readonly reconciliation_backlog_count: string;
   readonly reconciliation_failures_24_hours: string;
-  readonly callback_verification_failures_24_hours: string;
+  readonly ipn_signature_failures_24_hours: string;
+  readonly inbox_state_counts: unknown;
+  readonly ipn_matches_by_profile: unknown;
+  readonly max_consecutive_failures_observed: string;
+  readonly retired_provider_open_payment_count: string;
   readonly last_successful_provider_observation_at: Date | string | null;
   readonly last_invoice_created_at: Date | string | null;
   readonly last_verified_callback_at: Date | string | null;
@@ -151,6 +203,57 @@ function exactDecimal(value: unknown): string {
 function exactBoolean(value: unknown): boolean {
   if (typeof value !== "boolean") throw new Error("Invalid boolean returned by the database");
   return value;
+}
+
+/** Exact seconds with millisecond precision from an integer millisecond difference (no floats). */
+function exactSeconds(milliseconds: number): string {
+  const whole = Math.max(0, Math.trunc(milliseconds));
+  return `${Math.floor(whole / 1000)}.${String(whole % 1000).padStart(3, "0")}`;
+}
+
+function parseInboxStates(value: unknown): readonly PaymentInboxStateHealth[] {
+  if (!Array.isArray(value)) throw new Error("Invalid payment inbox state counts");
+  const byState = new Map<string, PaymentInboxStateHealth>();
+  for (const item of value as readonly unknown[]) {
+    if (typeof item !== "object" || item === null) throw new Error("Invalid payment inbox row");
+    const entry = item as Record<string, unknown>;
+    const state = PAYMENT_INBOX_HEALTH_STATES.find((candidate) => candidate === entry["state"]);
+    if (state === undefined) throw new Error("Unknown payment inbox state");
+    byState.set(
+      state,
+      Object.freeze({
+        state,
+        count: exactInteger(entry["count"]),
+        oldestAgeSeconds:
+          entry["oldestAgeSeconds"] === null || entry["oldestAgeSeconds"] === undefined
+            ? null
+            : exactDecimal(entry["oldestAgeSeconds"]),
+      }),
+    );
+  }
+  // Every state is always listed so an absent state reads as an explicit zero.
+  return Object.freeze(
+    PAYMENT_INBOX_HEALTH_STATES.map(
+      (state) => byState.get(state) ?? Object.freeze({ state, count: "0", oldestAgeSeconds: null }),
+    ),
+  );
+}
+
+function parseProfileMatches(value: unknown): readonly PaymentIpnProfileHealth[] {
+  if (!Array.isArray(value)) throw new Error("Invalid IPN profile counts");
+  const byProfile = new Map<string, string>();
+  for (const item of value as readonly unknown[]) {
+    if (typeof item !== "object" || item === null) throw new Error("Invalid IPN profile row");
+    const entry = item as Record<string, unknown>;
+    const profile = PAYMENT_IPN_HEALTH_PROFILES.find((candidate) => candidate === entry["profile"]);
+    if (profile === undefined) throw new Error("Unknown IPN signature profile");
+    byProfile.set(profile, exactInteger(entry["count"]));
+  }
+  return Object.freeze(
+    PAYMENT_IPN_HEALTH_PROFILES.map((profile) =>
+      Object.freeze({ profile, count: byProfile.get(profile) ?? "0" }),
+    ),
+  );
 }
 
 function parseEventBacklog(value: unknown): readonly OutboxEventBacklog[] {
@@ -434,35 +537,73 @@ export class AdminSystemHealthService {
                 ) AS event_backlog,
                 (SELECT COUNT(*)::text
                    FROM payments payment
-                  WHERE payment.provider='PLISIO'
-                    AND payment.status IN ('CREATED','CREATE_UNKNOWN','AWAITING_PAYMENT','DETECTED','CONFIRMING'))
+                  WHERE payment.provider=$1
+                    AND payment.status IN ('CREATED','CREATE_UNKNOWN','AWAITING_PAYMENT','DETECTED','CONFIRMING','CONFIRMED'))
                   AS active_payment_count,
                 (SELECT COUNT(*)::text
                    FROM payments payment
-                  WHERE payment.provider='PLISIO'
-                    AND payment.status IN ('CREATED','CREATE_UNKNOWN','AWAITING_PAYMENT','DETECTED','CONFIRMING')
+                  WHERE payment.provider=$1
+                    AND payment.status IN ('AWAITING_PAYMENT','DETECTED','CONFIRMING','CONFIRMED')
                     AND COALESCE(payment.next_reconciliation_at,payment.updated_at) <= observation.database_time)
                   AS reconciliation_backlog_count,
                 (SELECT COUNT(*)::text
                    FROM payment_reconciliation_attempts attempt
-                  WHERE attempt.provider='PLISIO' AND attempt.outcome='FAILED'
+                  WHERE attempt.provider=$1 AND attempt.outcome='FAILED'
                     AND attempt.completed_at >= observation.database_time-INTERVAL '24 hours')
                   AS reconciliation_failures_24_hours,
                 (SELECT COUNT(*)::text
                    FROM security_events event
-                  WHERE event.event_type='PLISIO_CALLBACK_SIGNATURE_INVALID'
+                  WHERE event.event_type='NOWPAYMENTS_IPN_SIGNATURE_INVALID'
                     AND event.created_at >= observation.database_time-INTERVAL '24 hours')
-                  AS callback_verification_failures_24_hours,
+                  AS ipn_signature_failures_24_hours,
+                COALESCE(
+                  (SELECT jsonb_agg(jsonb_build_object(
+                            'state', grouped.state,
+                            'count', grouped.row_count::text,
+                            'oldestAgeSeconds', CASE
+                              WHEN grouped.state='COMPLETED' OR grouped.oldest_received_at IS NULL THEN NULL
+                              ELSE ROUND(EXTRACT(EPOCH FROM (
+                                observation.database_time-grouped.oldest_received_at))::numeric,3)::text
+                            END) ORDER BY grouped.state)
+                     FROM (SELECT inbox.state, COUNT(*) AS row_count, MIN(inbox.received_at) AS oldest_received_at
+                             FROM payment_provider_inbox inbox
+                            WHERE inbox.provider=$1
+                            GROUP BY inbox.state) grouped),
+                  '[]'::jsonb) AS inbox_state_counts,
+                COALESCE(
+                  (SELECT jsonb_agg(jsonb_build_object(
+                            'profile', matched.signature_profile,
+                            'count', matched.row_count::text) ORDER BY matched.signature_profile)
+                     FROM (SELECT inbox.signature_profile, COUNT(*) AS row_count
+                             FROM payment_provider_inbox inbox
+                            WHERE inbox.provider=$1 AND inbox.signature_profile IS NOT NULL
+                            GROUP BY inbox.signature_profile) matched),
+                  '[]'::jsonb) AS ipn_matches_by_profile,
                 GREATEST(
-                  (SELECT MAX(invoice.last_seen_at) FROM payment_provider_invoices invoice WHERE invoice.provider='PLISIO'),
-                  (SELECT MAX(attempt.completed_at) FROM payment_reconciliation_attempts attempt WHERE attempt.provider='PLISIO' AND attempt.outcome='SUCCEEDED')
+                  COALESCE((SELECT MAX(payment.reconciliation_consecutive_failures)
+                              FROM payments payment
+                             WHERE payment.provider=$1
+                               AND payment.status IN ('AWAITING_PAYMENT','DETECTED','CONFIRMING','CONFIRMED','MANUAL_REVIEW')), 0),
+                  COALESCE((SELECT MAX(inbox.consecutive_failures)
+                              FROM payment_provider_inbox inbox
+                             WHERE inbox.provider=$1 AND inbox.state IN ('PENDING','PROCESSING','UNBOUND','FAILED_REVIEW')), 0)
+                )::text AS max_consecutive_failures_observed,
+                (SELECT COUNT(*)::text
+                   FROM payments payment
+                  WHERE payment.provider='PLISIO'
+                    AND payment.status IN ('CREATED','CREATE_UNKNOWN','AWAITING_PAYMENT','DETECTED','CONFIRMING','CONFIRMED','MISMATCH_REVIEW','MANUAL_REVIEW'))
+                  AS retired_provider_open_payment_count,
+                GREATEST(
+                  (SELECT MAX(invoice.last_seen_at) FROM payment_provider_invoices invoice WHERE invoice.provider=$1),
+                  (SELECT MAX(attempt.completed_at) FROM payment_reconciliation_attempts attempt WHERE attempt.provider=$1 AND attempt.outcome='SUCCEEDED'),
+                  (SELECT MAX(payment.last_reconciliation_success_at) FROM payments payment WHERE payment.provider=$1)
                 ) AS last_successful_provider_observation_at,
-                (SELECT MAX(invoice.first_seen_at) FROM payment_provider_invoices invoice WHERE invoice.provider='PLISIO')
+                (SELECT MAX(invoice.first_seen_at) FROM payment_provider_invoices invoice WHERE invoice.provider=$1)
                   AS last_invoice_created_at,
-                (SELECT MAX(event.received_at) FROM payment_events event WHERE event.provider='PLISIO' AND event.payment_id IS NOT NULL)
+                (SELECT MAX(event.received_at) FROM payment_events event WHERE event.provider=$1 AND event.payment_id IS NOT NULL)
                   AS last_verified_callback_at
            FROM observation CROSS JOIN summary`,
-        [],
+        [this.activeProviderId()],
       );
       const row = result.rows[0];
       if (row === undefined) throw new Error("Database health probe returned no row");
@@ -504,15 +645,15 @@ export class AdminSystemHealthService {
         }),
         outbox,
         paymentProviderCheck: Object.freeze({
-          id: "plisio",
-          label: "Plisio payment collection",
+          id: "payment-provider",
+          label: "Crypto payment collection",
           status: paymentProvider.providerHealth,
           critical: false,
           observedAt,
           latencyMilliseconds: null,
           source: paymentProvider.source,
           detail: paymentProvider.interpretation,
-          phase: this.config.payment.provider === "plisio" ? "PLISIO" : "MOCK",
+          phase: this.activeProviderId(),
         }),
         paymentProvider,
       });
@@ -537,44 +678,54 @@ export class AdminSystemHealthService {
           detail: "Outbox evidence is unavailable because its durable database query failed.",
         }),
         paymentProviderCheck: Object.freeze({
-          id: "plisio",
-          label: "Plisio payment collection",
+          id: "payment-provider",
+          label: "Crypto payment collection",
           status: "UNKNOWN",
           critical: false,
           observedAt,
           latencyMilliseconds: null,
           source: "Durable payment operations query",
-          detail: "Plisio health evidence is unavailable because its database query failed.",
-          phase: this.config.payment.provider === "plisio" ? "PLISIO" : "MOCK",
+          detail:
+            "Payment provider health evidence is unavailable because its database query failed.",
+          phase: this.activeProviderId(),
         }),
         paymentProvider: Object.freeze({
           status: "UNAVAILABLE",
-          source:
-            "payments + payment_events + payment_provider_invoices + payment_reconciliation_attempts",
+          source: PAYMENT_HEALTH_SOURCE,
           observedAt,
           detail:
-            "Plisio health evidence is unavailable because its durable database query failed.",
+            "Payment provider health evidence is unavailable because its durable database query failed.",
         }),
       });
     }
+  }
+
+  private activeProviderId(): "NOWPAYMENTS" | "MOCK" {
+    return this.config.payment.provider === "nowpayments" ? "NOWPAYMENTS" : "MOCK";
   }
 
   private paymentProviderSnapshot(
     row: OperationalProbeRow,
     observedAt: string,
   ): Extract<PaymentProviderHealthSnapshot, { status: "OBSERVED" }> {
+    const { payment } = this.config;
+    const provider = payment.nowpayments;
     const configurationValid =
-      this.config.payment.provider === "plisio" &&
-      this.config.payment.plisio.apiKey !== null &&
-      this.config.payment.plisio.callbackUrl !== null &&
-      this.config.payment.plisio.successUrl !== null &&
-      this.config.payment.plisio.failureUrl !== null;
+      payment.provider === "nowpayments" &&
+      provider.apiKey !== null &&
+      provider.ipnSecret !== null &&
+      provider.ipnCallbackUrl !== null &&
+      provider.successUrl !== null &&
+      provider.cancelUrl !== null;
     const activePaymentCount = exactInteger(row.active_payment_count);
     const reconciliationBacklogCount = exactInteger(row.reconciliation_backlog_count);
     const reconciliationFailures24Hours = exactInteger(row.reconciliation_failures_24_hours);
-    const callbackVerificationFailures24Hours = exactInteger(
-      row.callback_verification_failures_24_hours,
-    );
+    const ipnSignatureFailures24Hours = exactInteger(row.ipn_signature_failures_24_hours);
+    const inbox = parseInboxStates(row.inbox_state_counts);
+    const countOf = (state: PaymentInboxHealthState): string =>
+      inbox.find((entry) => entry.state === state)?.count ?? "0";
+    const unboundCount = countOf("UNBOUND");
+    const failedReviewCount = countOf("FAILED_REVIEW");
     const lastSuccessfulProviderObservationAt =
       row.last_successful_provider_observation_at === null
         ? null
@@ -585,47 +736,73 @@ export class AdminSystemHealthService {
       row.last_verified_callback_at === null ? null : asIsoDate(row.last_verified_callback_at);
     const staleAfterMilliseconds = Math.max(
       900_000,
-      this.config.payment.reconciliation.staleAfterSeconds * 5_000,
+      payment.reconciliation.staleAfterSeconds * 5_000,
     );
+    const lastSuccessAgeMilliseconds =
+      lastSuccessfulProviderObservationAt === null
+        ? null
+        : Date.parse(observedAt) - Date.parse(lastSuccessfulProviderObservationAt);
     const observationIsRecent =
-      lastSuccessfulProviderObservationAt !== null &&
-      Date.parse(observedAt) - Date.parse(lastSuccessfulProviderObservationAt) <=
-        staleAfterMilliseconds;
+      lastSuccessAgeMilliseconds !== null && lastSuccessAgeMilliseconds <= staleAfterMilliseconds;
+    const name = payment.provider === "nowpayments" ? "NOWPayments" : "The mock payment provider";
     let providerHealth: SystemHealthStatus;
     let interpretation: string;
     if (!configurationValid) {
       providerHealth = "UNKNOWN";
       interpretation =
-        "Plisio is not the configured active provider with complete server-side credentials. Configuration alone is never reported healthy.";
-    } else if (reconciliationBacklogCount !== "0" || reconciliationFailures24Hours !== "0") {
+        payment.provider === "nowpayments"
+          ? "NOWPayments is selected but server-side credentials or callback URLs are incomplete. Configuration alone is never reported healthy."
+          : "The mock payment provider is active; it is for local and test use and is never reported healthy.";
+    } else if (
+      reconciliationBacklogCount !== "0" ||
+      reconciliationFailures24Hours !== "0" ||
+      failedReviewCount !== "0"
+    ) {
       providerHealth = "DEGRADED";
-      interpretation =
-        "Plisio is configured, but durable payment evidence shows due reconciliation work or a failed reconciliation in the last 24 hours.";
+      interpretation = `${name} is configured, but durable payment evidence shows due reconciliation work, a failed reconciliation in the last 24 hours, or inbox events that need operator review.`;
+    } else if (!provider.createEnabled) {
+      providerHealth = "DEGRADED";
+      interpretation = `${name} is configured but new checkout creation is disabled (NOWPAYMENTS_CREATE_ENABLED is false). Existing payments are still reconciled.`;
     } else if (observationIsRecent) {
       providerHealth = "HEALTHY";
-      interpretation =
-        "Plisio is configured and a recent successful invoice or reconciliation observation is durable, with no due reconciliation backlog.";
+      interpretation = `${name} is configured and a recent successful invoice or reconciliation observation is durable, with no due reconciliation backlog.`;
     } else if (activePaymentCount !== "0") {
       providerHealth = "DEGRADED";
-      interpretation =
-        "Active Plisio payments exist without a recent successful provider observation.";
+      interpretation = `Active ${name} payments exist without a recent successful provider observation.`;
     } else {
       providerHealth = "UNKNOWN";
-      interpretation =
-        "Plisio is configured, but no recent successful provider observation exists. Environment variables alone are not health evidence.";
+      interpretation = `${name} is configured, but no recent successful provider observation exists. Environment variables alone are not health evidence.`;
     }
+    const pinned = provider.ipnSignatureProfile;
     return Object.freeze({
       status: "OBSERVED",
-      source:
-        "payments + payment_events + payment_provider_invoices + payment_reconciliation_attempts",
+      source: PAYMENT_HEALTH_SOURCE,
       observedAt,
-      activeProvider: this.config.payment.provider === "plisio" ? "PLISIO" : "MOCK",
+      activeProvider: this.activeProviderId(),
       configurationValid,
       providerHealth,
+      createEnabled: provider.createEnabled,
+      signatureProfileState: pinned === null ? ("NOT_CONFIGURED" as const) : ("PINNED" as const),
+      pinnedSignatureProfile: pinned,
+      listingCredentialsConfigured: provider.authEmail !== null && provider.authPassword !== null,
       activePaymentCount,
       reconciliationBacklogCount,
       reconciliationFailures24Hours,
-      callbackVerificationFailures24Hours,
+      ipnSignatureFailures24Hours,
+      inbox,
+      unboundCount,
+      failedReviewCount,
+      ipnMatchesByProfile: parseProfileMatches(row.ipn_matches_by_profile),
+      maximumConsecutiveFailures: payment.reconciliation.maximumConsecutiveFailures,
+      maxConsecutiveFailuresObserved: exactInteger(row.max_consecutive_failures_observed),
+      lastSuccessAgeSeconds:
+        lastSuccessAgeMilliseconds === null ? null : exactSeconds(lastSuccessAgeMilliseconds),
+      merchantCoinCheck: Object.freeze({
+        state: "NOT_REPORTED" as const,
+        detail:
+          "The merchant coin preflight result is held in the provider process and is not exposed to this service.",
+      }),
+      retiredProviderOpenPaymentCount: exactInteger(row.retired_provider_open_payment_count),
       lastSuccessfulProviderObservationAt,
       lastInvoiceCreatedAt,
       lastVerifiedCallbackAt,

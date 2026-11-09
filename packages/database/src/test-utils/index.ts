@@ -10,6 +10,7 @@ export {
   promoteWeeklyTradingFixtureToFunded,
   UnsafeTestDatabaseError,
   verifyCurrentDatabase,
+  withLegacyHistoryFixture,
 } from "./isolated-test-database.js";
 export type {
   DestructiveTestDatabaseAuthorization,
@@ -32,3 +33,17 @@ export type {
   FixtureUser,
   FraudFixtureDatabase,
 } from "./fraud-fixtures.js";
+export { setAuthorityStateForTest } from "./authority-generation-fixture.js";
+export {
+  ADOPTION_NOW,
+  plantLegacyAccount,
+  plantLegacyActivityEvent,
+  plantLegacyPopulation,
+} from "./rolling-adoption-fixtures.js";
+export type {
+  LegacyAccountFixture,
+  LegacyAccountSpec,
+  LegacyActivity,
+  LegacyPopulation,
+  LegacyPopulationOptions,
+} from "./rolling-adoption-fixtures.js";

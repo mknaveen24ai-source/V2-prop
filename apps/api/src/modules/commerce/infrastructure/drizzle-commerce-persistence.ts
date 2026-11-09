@@ -38,6 +38,7 @@ import {
   type CheckoutPricing,
 } from "../domain/index.js";
 import { databaseTransactionForPaymentSettlement } from "./payment-settlement-transaction.js";
+import { assertStandalonePurchaseAllowed } from "./standalone-sale-gate.js";
 
 interface IdempotencyRow extends Record<string, unknown> {
   readonly request_fingerprint: string;
@@ -1337,6 +1338,10 @@ export class DrizzleCommercePersistence
       [input.paymentId],
     );
     const payment = paymentResult.rows[0];
+    // S7-R1: a standalone purchase never grants an evaluation once rolling billing owns the system
+    // (a rolling initial checkout is paid by a SUBSCRIPTION_PURCHASE payment and is unaffected).
+    if (payment?.purpose === "CHALLENGE_PURCHASE")
+      await assertStandalonePurchaseAllowed(transaction);
     if (owner.checkout_kind === "BUNDLE" && payment?.status === "MANUAL_REVIEW") {
       if (
         payment.purpose !== "CHALLENGE_PURCHASE" ||

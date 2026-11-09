@@ -3,16 +3,20 @@ import { AdminCouponController } from "../coupons/admin-coupon.controller.js";
 import { BillingReadService } from "../billing/billing-read-service.js";
 import { BillingViewsController } from "../billing/billing-views.controller.js";
 import { AdminBillingController } from "../billing/admin-billing.controller.js";
-import { WeeklyBillingCalendar } from "@propfirm/shared/time";
-import { WeeklyBillingService } from "../billing/weekly-billing-service.js";
 import { InitiateBillingPayment } from "../billing/initiate-billing-payment.js";
-import { BillingApiController } from "../billing/billing-api.controller.js";
+import { BillingRouter } from "../billing/billing-router.js";
+import type { BillingPort } from "../billing/billing-port.js";
+import { BillingPaymentController } from "../billing/billing-payment.controller.js";
+import { LegacyBillingReads } from "../billing/legacy-billing-reads.js";
+import { LegacyBillingRetirement } from "../billing/legacy-billing-retirement.js";
+import { RollingBillingModule } from "../billing/rolling-billing.module.js";
+import { RollingBillingService } from "../billing/rolling-billing-service.js";
 import { randomUUID } from "node:crypto";
 import { Module } from "@nestjs/common";
 import { loadApiConfig } from "@propfirm/config/server";
 import {
   MockPaymentProvider,
-  PlisioPaymentProvider,
+  NowPaymentsPaymentProvider,
   type PaymentProvider,
 } from "@propfirm/providers";
 import { SystemClock } from "@propfirm/shared/time";
@@ -34,7 +38,8 @@ import {
   GetChallengePaymentStatusUseCase,
   InitiateChallengePaymentUseCase,
   PaymentSettlementService,
-  ProcessPlisioCallbackUseCase,
+  ProcessPaymentInboxUseCase,
+  ReceivePaymentIpnUseCase,
   ReconcilePaymentsUseCase,
   ManualBundleFulfillmentUseCase,
   type PaymentPersistencePort,
@@ -53,12 +58,19 @@ import { AdminPaymentApiController } from "./presentation/admin-payment-api.cont
 import { AdminInventoryApiController } from "./presentation/admin-inventory-api.controller.js";
 import { AdminBundleApiController } from "./presentation/admin-bundle-api.controller.js";
 import { InternalPaymentReconciliationController } from "./presentation/internal-payment-reconciliation.controller.js";
-import { PlisioCallbackController } from "./presentation/plisio-callback.controller.js";
+import { NowPaymentsIpnController } from "./presentation/nowpayments-ipn.controller.js";
 import { CommerceApiController } from "./presentation/commerce-api.controller.js";
 import { PaymentApiController } from "./presentation/payment-api.controller.js";
 
+/** The local mock offers these coins (the NP-R3 template); real providers require explicit config. */
+const MOCK_ACCEPTED_COINS = Object.freeze([
+  Object.freeze({ code: "btc", asset: "BTC", network: "BITCOIN_MAINNET" }),
+  Object.freeze({ code: "usdttrc20", asset: "USDT", network: "TRON_TRC20" }),
+] as const);
+
 const PAYMENT_PROVIDER = Symbol("PAYMENT_PROVIDER");
 const PAYMENT_PERSISTENCE = Symbol("PAYMENT_PERSISTENCE");
+const BILLING_PORT = Symbol("BILLING_PORT");
 const PAYMENT_POLICY = Symbol("PAYMENT_POLICY");
 
 function challengeCreation(clients: RuntimeClients) {
@@ -72,10 +84,10 @@ function challengeCreation(clients: RuntimeClients) {
 }
 
 @Module({
-  imports: [AuthModule, ComplianceCoreModule, PoliciesModule],
+  imports: [AuthModule, ComplianceCoreModule, PoliciesModule, RollingBillingModule],
   controllers: [
     CommerceApiController,
-    BillingApiController,
+    BillingPaymentController,
     BillingViewsController,
     AdminBillingController,
     AdminCouponController,
@@ -83,7 +95,7 @@ function challengeCreation(clients: RuntimeClients) {
     AdminBundleApiController,
     PaymentApiController,
     AdminPaymentApiController,
-    PlisioCallbackController,
+    NowPaymentsIpnController,
     InternalPaymentReconciliationController,
   ],
   providers: [
@@ -93,10 +105,11 @@ function challengeCreation(clients: RuntimeClients) {
       useFactory: (clients: RuntimeClients) => new CouponService(clients.database),
     },
     {
+      // Legacy history is read-only after the cutover: no legacy service can write through a GET.
       provide: BillingReadService,
-      inject: [RuntimeClients, WeeklyBillingService],
-      useFactory: (clients: RuntimeClients, billing: WeeklyBillingService) =>
-        new BillingReadService(clients.database, billing),
+      inject: [RuntimeClients],
+      useFactory: (clients: RuntimeClients) =>
+        new BillingReadService(clients.database, new LegacyBillingReads(clients.database)),
     },
     ChallengeInventoryReservationReaper,
     {
@@ -112,23 +125,31 @@ function challengeCreation(clients: RuntimeClients) {
         ),
     },
     {
-      provide: WeeklyBillingService,
-      inject: [RuntimeClients, CreateChallengeOrderUseCase],
-      useFactory: (clients: RuntimeClients, orders: CreateChallengeOrderUseCase) =>
-        new WeeklyBillingService(
-          clients.database,
-          new WeeklyBillingCalendar(new SystemClock()),
-          orders,
-        ),
+      // Phase 9 (design R8): a legacy obligation can no longer be issued, and a late confirmation of
+      // an invoice issued before the cutover is held for review. It is also the S7-R1 gate for late
+      // confirmations of standalone purchases.
+      provide: LegacyBillingRetirement,
+      inject: [RuntimeClients],
+      useFactory: (clients: RuntimeClients) =>
+        new LegacyBillingRetirement(clients.database, new SystemClock()),
+    },
+    {
+      // Sole-writer rule (Phase 5 design 1.2, Phase 9 cutover): rolling billing is the only writer.
+      // The rolling side is the module's single RollingBillingService, never null in production.
+      provide: BILLING_PORT,
+      inject: [LegacyBillingRetirement, RollingBillingService],
+      useFactory: (legacy: LegacyBillingRetirement, rolling: RollingBillingService): BillingPort =>
+        new BillingRouter(legacy, rolling),
     },
     {
       provide: InitiateBillingPayment,
-      inject: [WeeklyBillingService, PAYMENT_PERSISTENCE, PAYMENT_PROVIDER],
+      inject: [BILLING_PORT, PAYMENT_PERSISTENCE, PAYMENT_PROVIDER, PAYMENT_POLICY],
       useFactory: (
-        billing: WeeklyBillingService,
+        billing: BillingPort,
         persistence: PaymentPersistencePort,
         provider: PaymentProvider,
-      ) => new InitiateBillingPayment(billing, persistence, provider),
+        policy: PaymentPolicy,
+      ) => new InitiateBillingPayment(billing, persistence, provider, policy),
     },
     {
       provide: DrizzleInventoryAdministration,
@@ -152,47 +173,77 @@ function challengeCreation(clients: RuntimeClients) {
               : { apiKey: config.payment.mockCallbackSecret }),
           });
         }
+        const nowpayments = config.payment.nowpayments;
         const {
-          baseUrl,
           apiKey,
-          callbackUrl,
+          ipnSecret,
+          ipnCallbackUrl,
           successUrl,
-          failureUrl,
-          expireMinutes,
-          allowedPsysCids,
-        } = config.payment.plisio;
-        if (apiKey === null || callbackUrl === null || successUrl === null || failureUrl === null) {
-          throw new Error("PLISIO_CONFIGURATION_INVALID");
+          cancelUrl,
+          partiallyPaidUrl,
+          authEmail,
+          authPassword,
+        } = nowpayments;
+        if (
+          apiKey === null ||
+          ipnSecret === null ||
+          ipnCallbackUrl === null ||
+          successUrl === null ||
+          cancelUrl === null
+        ) {
+          throw new Error("NOWPAYMENTS_CONFIGURATION_INVALID");
         }
-        return new PlisioPaymentProvider({
-          baseUrl,
+        return new NowPaymentsPaymentProvider({
+          baseUrl: nowpayments.baseUrl,
           apiKey,
-          callbackUrl,
+          ipnSecret,
+          ipnSignatureProfile: nowpayments.ipnSignatureProfile ?? undefined,
+          ipnMaxBodyBytes: config.payment.webhookMaximumBodyBytes,
+          authEmail: authEmail ?? undefined,
+          authPassword: authPassword ?? undefined,
+          ipnCallbackUrl,
           successUrl,
-          failureUrl,
-          expireMinutes,
-          allowedPsysCids,
-          timeoutMilliseconds: config.payment.requestTimeoutMilliseconds,
+          cancelUrl,
+          partiallyPaidUrl: partiallyPaidUrl ?? undefined,
+          isFixedRate: nowpayments.fixedRate,
+          isFeePaidByUser: nowpayments.feePaidByUser,
+          timeoutMilliseconds: nowpayments.requestTimeoutMilliseconds,
+          maxResponseBytes: nowpayments.maxResponseBytes,
+          createEnabled: nowpayments.createEnabled,
         });
       },
     },
     {
       provide: PAYMENT_POLICY,
-      useFactory: (): PaymentPolicy => {
+      inject: [PAYMENT_PROVIDER],
+      useFactory: (provider: PaymentProvider): PaymentPolicy => {
         const config = loadApiConfig();
+        const nowpayments = config.payment.nowpayments;
         return Object.freeze({
           sourceCurrency: config.payment.sourceCurrency,
-          reconciliationStaleSeconds: config.payment.reconciliation.staleAfterSeconds,
+          // The stored provider identity is the active port's id (NOWPAYMENTS or MOCK).
+          providerId: provider.id,
+          acceptedCoins: Object.freeze(
+            (nowpayments.payCurrencies.length === 0 && config.payment.provider === "mock"
+              ? MOCK_ACCEPTED_COINS
+              : nowpayments.payCurrencies
+            ).map((coin) =>
+              Object.freeze({ code: coin.code, asset: coin.asset, network: coin.network }),
+            ),
+          ),
+          checkoutTtlMinutes: nowpayments.checkoutTtlMinutes,
+          // The mock is local/test only and is always allowed to create.
+          createEnabled: config.payment.provider === "mock" ? true : nowpayments.createEnabled,
+          pendingPollSeconds: config.payment.reconciliation.pendingPollSeconds,
+          lateWatchSeconds: nowpayments.lateWatchHours * 3_600,
         });
       },
     },
     {
       provide: PAYMENT_PERSISTENCE,
-      inject: [RuntimeClients, WeeklyBillingService],
-      useFactory: (
-        clients: RuntimeClients,
-        billing: WeeklyBillingService,
-      ): PaymentPersistencePort => new DrizzlePaymentPersistence(clients.database, billing),
+      inject: [RuntimeClients, BILLING_PORT],
+      useFactory: (clients: RuntimeClients, billing: BillingPort): PaymentPersistencePort =>
+        new DrizzlePaymentPersistence(clients.database, billing),
     },
     {
       provide: FulfillPaidChallengeOrderUseCase,
@@ -216,32 +267,39 @@ function challengeCreation(clients: RuntimeClients) {
         PAYMENT_PERSISTENCE,
         FulfillPaidChallengeOrderUseCase,
         PAYMENT_POLICY,
-        WeeklyBillingService,
+        BILLING_PORT,
+        LegacyBillingRetirement,
       ],
       useFactory: (
         persistence: PaymentPersistencePort,
         fulfillment: FulfillPaidChallengeOrderUseCase,
         policy: PaymentPolicy,
-        billing: WeeklyBillingService,
+        billing: BillingPort,
+        retirement: LegacyBillingRetirement,
       ) =>
-        new PaymentSettlementService(persistence, fulfillment, policy, new SystemClock(), billing),
+        new PaymentSettlementService(
+          persistence,
+          fulfillment,
+          policy,
+          new SystemClock(),
+          billing,
+          retirement,
+        ),
     },
     {
       provide: ReconcilePaymentsUseCase,
-      inject: [PAYMENT_PERSISTENCE, PAYMENT_PROVIDER, PaymentSettlementService],
+      inject: [PAYMENT_PERSISTENCE, PAYMENT_PROVIDER, PaymentSettlementService, PAYMENT_POLICY],
       useFactory: (
         persistence: PaymentPersistencePort,
         provider: PaymentProvider,
         settlement: PaymentSettlementService,
+        policy: PaymentPolicy,
       ) => {
         const config = loadApiConfig();
-        return new ReconcilePaymentsUseCase(
-          persistence,
-          provider,
-          settlement,
-          new SystemClock(),
-          config.payment.reconciliation,
-        );
+        return new ReconcilePaymentsUseCase(persistence, provider, settlement, new SystemClock(), {
+          ...config.payment.reconciliation,
+          lateWatchSeconds: policy.lateWatchSeconds,
+        });
       },
     },
     {
@@ -278,7 +336,20 @@ function challengeCreation(clients: RuntimeClients) {
         new GetChallengePaymentStatusUseCase(persistence),
     },
     {
-      provide: ProcessPlisioCallbackUseCase,
+      provide: ReceivePaymentIpnUseCase,
+      inject: [PAYMENT_PERSISTENCE, PAYMENT_PROVIDER],
+      useFactory: (persistence: PaymentPersistencePort, provider: PaymentProvider) => {
+        const config = loadApiConfig();
+        return new ReceivePaymentIpnUseCase(
+          persistence,
+          provider,
+          new SystemClock(),
+          config.payment.webhookMaximumBodyBytes,
+        );
+      },
+    },
+    {
+      provide: ProcessPaymentInboxUseCase,
       inject: [PAYMENT_PERSISTENCE, PAYMENT_PROVIDER, PaymentSettlementService],
       useFactory: (
         persistence: PaymentPersistencePort,
@@ -286,12 +357,17 @@ function challengeCreation(clients: RuntimeClients) {
         settlement: PaymentSettlementService,
       ) => {
         const config = loadApiConfig();
-        return new ProcessPlisioCallbackUseCase(
+        return new ProcessPaymentInboxUseCase(
           persistence,
           provider,
           settlement,
           new SystemClock(),
-          config.payment.webhookMaximumBodyBytes,
+          {
+            batchSize: config.payment.reconciliation.batchSize,
+            claimTtlSeconds: config.payment.reconciliation.claimTtlSeconds,
+            maximumConsecutiveFailures: config.payment.reconciliation.maximumConsecutiveFailures,
+            baseBackoffSeconds: config.payment.reconciliation.baseBackoffSeconds,
+          },
         );
       },
     },

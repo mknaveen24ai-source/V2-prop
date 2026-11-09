@@ -101,4 +101,130 @@ describe("PostgresSingleEngineOwnership", () => {
     expect(() => new PostgresSingleEngineOwnership(database, 1_000, 249)).toThrow(RangeError);
     expect(() => new PostgresSingleEngineOwnership(database, 1_000, 2_000.5)).toThrow(RangeError);
   });
+  describe("Phase 9 owner-generation gate", () => {
+    const mismatch = () =>
+      Object.assign(new Error("AUTHORITY_GENERATION_MISMATCH"), {
+        code: "AUTHORITY_GENERATION_MISMATCH",
+      });
+
+    function lockedSession() {
+      const release = vi.fn();
+      const on = vi.fn();
+      const off = vi.fn();
+      const query = vi.fn().mockImplementation((text: string) => {
+        if (text.includes("pg_try_advisory_lock"))
+          return Promise.resolve({ rows: [{ acquired: true }] });
+        if (text.includes("pg_advisory_unlock"))
+          return Promise.resolve({ rows: [{ released: true }] });
+        return Promise.resolve({ rows: [] });
+      });
+      const connect = vi.fn().mockResolvedValue({ query, on, off, release });
+      return {
+        database: { pool: { connect } } as unknown as DatabaseClient,
+        connect,
+        query,
+        release,
+      };
+    }
+
+    it("refuses to take the lock when the gate rejects, without checking out a connection", async () => {
+      const { database, connect, query } = lockedSession();
+      const gate = vi.fn().mockRejectedValue(mismatch());
+      const ownership = new PostgresSingleEngineOwnership(database, 250, 2_000, {
+        generationGate: gate,
+      });
+      await expect(ownership.acquire()).rejects.toMatchObject({
+        code: "AUTHORITY_GENERATION_MISMATCH",
+      });
+      expect(gate).toHaveBeenCalledTimes(1);
+      expect(connect).not.toHaveBeenCalled();
+      expect(query).not.toHaveBeenCalled();
+      await expect(ownership.release()).resolves.toBeUndefined();
+    });
+
+    it("takes the lock after a passing gate and re-checks it every 15 seconds, not every heartbeat", async () => {
+      vi.useFakeTimers();
+      const { database } = lockedSession();
+      const gate = vi.fn().mockResolvedValue({});
+      const ownership = new PostgresSingleEngineOwnership(database, 1_000, 2_000, {
+        generationGate: gate,
+      });
+      const loss = vi.fn();
+      ownership.onLoss(loss);
+      await expect(ownership.acquire()).resolves.toBe(true);
+      expect(gate).toHaveBeenCalledTimes(1);
+      await vi.advanceTimersByTimeAsync(14_000);
+      expect(gate).toHaveBeenCalledTimes(1);
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(gate).toHaveBeenCalledTimes(2);
+      await vi.advanceTimersByTimeAsync(15_000);
+      expect(gate).toHaveBeenCalledTimes(3);
+      expect(loss).not.toHaveBeenCalled();
+      await ownership.release();
+    });
+
+    it("treats a generation mismatch at a heartbeat as ownership loss and destroys the session", async () => {
+      vi.useFakeTimers();
+      const { database, release } = lockedSession();
+      const gate = vi.fn().mockResolvedValueOnce({}).mockRejectedValueOnce(mismatch());
+      const ownership = new PostgresSingleEngineOwnership(database, 1_000, 2_000, {
+        generationGate: gate,
+        generationCheckMilliseconds: 5_000,
+      });
+      const loss = vi.fn();
+      ownership.onLoss(loss);
+      await ownership.acquire();
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect(loss).toHaveBeenCalledTimes(1);
+      expect(loss).toHaveBeenCalledWith(
+        expect.objectContaining({ code: "AUTHORITY_GENERATION_MISMATCH" }),
+      );
+      expect(release).toHaveBeenCalledWith(
+        expect.objectContaining({ code: "AUTHORITY_GENERATION_MISMATCH" }),
+      );
+    });
+
+    it("tolerates isolated unreadable generations but declares loss after three in a row", async () => {
+      vi.useFakeTimers();
+      const { database } = lockedSession();
+      const unreadable = () => new Error("AUTHORITY_STATE_UNREADABLE");
+      const gate = vi
+        .fn()
+        .mockResolvedValueOnce({})
+        .mockRejectedValueOnce(unreadable())
+        .mockResolvedValueOnce({})
+        .mockRejectedValueOnce(unreadable())
+        .mockRejectedValueOnce(unreadable())
+        .mockRejectedValueOnce(unreadable());
+      const ownership = new PostgresSingleEngineOwnership(database, 1_000, 2_000, {
+        generationGate: gate,
+        generationCheckMilliseconds: 1_000,
+      });
+      const loss = vi.fn();
+      ownership.onLoss(loss);
+      await ownership.acquire();
+      await vi.advanceTimersByTimeAsync(4_000);
+      expect(loss).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(2_000);
+      expect(gate).toHaveBeenCalledTimes(6);
+      expect(loss).toHaveBeenCalledTimes(1);
+    });
+
+    it("runs no gate when none is injected (existing behavior) and validates the options", () => {
+      const { database } = lockedSession();
+      expect(() => new PostgresSingleEngineOwnership(database, 1_000, 2_000)).not.toThrow();
+      expect(
+        () =>
+          new PostgresSingleEngineOwnership(database, 1_000, 2_000, {
+            generationCheckMilliseconds: 100,
+          }),
+      ).toThrow(RangeError);
+      expect(
+        () =>
+          new PostgresSingleEngineOwnership(database, 1_000, 2_000, {
+            unreadableGenerationLimit: 0,
+          }),
+      ).toThrow(RangeError);
+    });
+  });
 });

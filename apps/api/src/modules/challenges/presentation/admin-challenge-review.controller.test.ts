@@ -160,9 +160,50 @@ describe("Admin challenge review HTTP boundary", () => {
         notes: "Internal note",
         attemptId,
         adminId,
+        requireFenceForMapped: true,
       });
     },
   );
+  it("passes the versioned fence to the use case and keeps filters typed", async () => {
+    const fenced = {
+      ...payload,
+      expectedAttemptVersion: "7",
+      expectedPhaseNumber: 1,
+      expectedLifecycleVersion: "12",
+    };
+    expect((await post(fenced)).status).toBe(201);
+    expect(reviews.execute).toHaveBeenCalledWith({
+      ...payload,
+      attemptId,
+      adminId,
+      requireFenceForMapped: true,
+      expected: { attemptVersion: "7", phaseNumber: 1, lifecycleVersion: "12" },
+    });
+  });
+  it.each([
+    { ...payload, expectedAttemptVersion: "7" },
+    { ...payload, expectedPhaseNumber: 1 },
+    { ...payload, expectedLifecycleVersion: "12" },
+    { ...payload, expectedAttemptVersion: "07", expectedPhaseNumber: 1 },
+    { ...payload, expectedAttemptVersion: "7", expectedPhaseNumber: 5 },
+  ])("refuses a malformed version fence %#", async (body) => {
+    expect((await post(body)).status).toBe(400);
+    expect(reviews.execute).not.toHaveBeenCalled();
+  });
+  it("accepts the Phase 8 queue filters", async () => {
+    const challengeId = "81000000-0000-4000-8000-000000000009";
+    expect(
+      (await get(`?status=PASSED&plan=TWO_STEP&phaseNumber=2&challengeId=${challengeId}`)).status,
+    ).toBe(200);
+    expect(reads.listAdminChallengeReviews).toHaveBeenCalledWith({
+      status: "PASSED",
+      plan: "TWO_STEP",
+      phaseNumber: 2,
+      challengeId,
+      limit: 25,
+      offset: 0,
+    });
+  });
   it.each([
     { ...payload, adminId: "spoofed" },
     { ...payload, status: "PASSED" },
@@ -173,12 +214,16 @@ describe("Admin challenge review HTTP boundary", () => {
     expect((await post(body)).status).toBe(400);
     expect(reviews.execute).not.toHaveBeenCalled();
   });
-  it.each(["status=PASSED", "limit=101", "offset=-1", "unexpected=value"])(
-    "rejects query %s",
-    async (query) => {
-      expect((await get(`?${query}`)).status).toBe(400);
-    },
-  );
+  it.each([
+    "status=ACTIVE",
+    "plan=THREE_STEP",
+    "phaseNumber=5",
+    "limit=101",
+    "offset=-1",
+    "unexpected=value",
+  ])("rejects query %s", async (query) => {
+    expect((await get(`?${query}`)).status).toBe(400);
+  });
   it.each(["CHALLENGE_ATTEMPT_NOT_REVIEWABLE", "STATE_CONFLICT", "IDEMPOTENCY_CONFLICT"])(
     "preserves conflict %s",
     async (code) => {

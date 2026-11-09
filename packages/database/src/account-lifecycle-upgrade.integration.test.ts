@@ -21,8 +21,7 @@ import {
 
 /**
  * PV-ROLLING-MODEL-002 Phase 2, design 8.2 file 2 (P1 to P7): the populated upgrade. A database is
- * built from the journal entries idx 0 to 60 (the 0000-0060 checkpoint, which already contains the
- * 0059 and 0060 placeholders), filled with old-model rows through the real triggers, and then
+ * built from the journal entries idx 0 to 60 (the 0000-0060 checkpoint), filled with old-model rows through the real triggers, and then
  * upgraded with the full folder. Every claim is relative to that checkpoint.
  *
  * The cases share one database and run in file order. P7 (replay) is declared before P6 (old
@@ -66,17 +65,19 @@ const NEW_FUNCTIONS = [
 type Row = Record<string, unknown>;
 let db: IsolatedTestDatabase;
 let checkpointFolder: string;
+/** The chain through 0062: this file proves the 0061 and 0062 upgrade; 0063 is proven by rolling-billing-schema.integration.test.ts. */
+let upgradeFolder: string;
 const q = (text: string, params: readonly unknown[] = []) => db.client.query<Row>(text, params);
 const sorted = (values: readonly string[]): string[] => [...values].sort();
 
-/** The chain as it stood before 0061 (journal entries idx 0 to 60). */
-async function createCheckpointFolder(): Promise<string> {
-  const folder = await mkdtemp(join(tmpdir(), "account-lifecycle-pre61-"));
+/** The journal entries idx 0 to `lastIdx`: 60 is the 0061 checkpoint, 62 the chain this file upgrades to. */
+async function createChainFolder(lastIdx: number, prefix: string): Promise<string> {
+  const folder = await mkdtemp(join(tmpdir(), prefix));
   await mkdir(join(folder, "meta"));
   const journal = JSON.parse(
     await readFile(join(migrationsFolder, "meta/_journal.json"), "utf8"),
   ) as { entries: { idx: number; tag: string }[] };
-  const entries = journal.entries.filter(({ idx }) => idx < 61);
+  const entries = journal.entries.filter(({ idx }) => idx <= lastIdx);
   await writeFile(join(folder, "meta/_journal.json"), JSON.stringify({ ...journal, entries }));
   await Promise.all(
     entries.map(({ tag }) =>
@@ -87,7 +88,8 @@ async function createCheckpointFolder(): Promise<string> {
 }
 
 beforeAll(async () => {
-  checkpointFolder = await createCheckpointFolder();
+  checkpointFolder = await createChainFolder(60, "account-lifecycle-pre61-");
+  upgradeFolder = await createChainFolder(62, "account-lifecycle-through62-");
   db = await createIsolatedTestDatabase({
     authorization: authorizeDestructiveTestDatabase(loadDatabaseToolingConfig()),
     migrationsFolder: checkpointFolder,
@@ -100,6 +102,7 @@ afterAll(async () => {
     await db.destroy();
   }
   await rm(checkpointFolder, { recursive: true, force: true });
+  await rm(upgradeFolder, { recursive: true, force: true });
 });
 
 const publicTables = async (): Promise<string[]> =>
@@ -174,11 +177,11 @@ describe("account lifecycle schema (migration 0061), populated upgrade from the 
   let beforeHistory: Row[];
   let evalAccount: string;
 
-  it("P1 builds the checkpoint: 61 history rows, 154 public tables, none of the new ones", async () => {
+  it("P1 builds the checkpoint: 61 history rows, 155 public tables, none of the new ones", async () => {
     beforeHistory = await historyRows();
     expect(beforeHistory).toHaveLength(61);
     oldTables = await publicTables();
-    expect(oldTables).toHaveLength(154);
+    expect(oldTables).toHaveLength(155);
     for (const table of NEW_TABLES) expect(oldTables).not.toContain(table);
   });
 
@@ -286,8 +289,8 @@ describe("account lifecycle schema (migration 0061), populated upgrade from the 
     }
   });
 
-  it("P3 applies the full folder to the same database and leaves the first 61 history rows untouched", async () => {
-    await applyMigrations({ database: db.client.db, migrationsFolder });
+  it("P3 applies the chain through 0062 to the same database and leaves the first 61 history rows untouched", async () => {
+    await applyMigrations({ database: db.client.db, migrationsFolder: upgradeFolder });
     const after = await historyRows();
     expect(after).toHaveLength(63);
     expect(after.slice(0, 61)).toEqual(beforeHistory);
@@ -363,7 +366,7 @@ describe("account lifecycle schema (migration 0061), populated upgrade from the 
 
   it("P7 replaying applyMigrations on the upgraded database is a no-op", async () => {
     const history = await historyRows();
-    await applyMigrations({ database: db.client.db, migrationsFolder });
+    await applyMigrations({ database: db.client.db, migrationsFolder: upgradeFolder });
     expect(await historyRows()).toEqual(history);
     expect(history).toHaveLength(63);
     expect(await dataSnapshot(oldTables)).toEqual(beforeData);

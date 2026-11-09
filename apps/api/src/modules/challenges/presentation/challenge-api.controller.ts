@@ -43,6 +43,7 @@ export class ChallengeApiController {
         userId: principal.subjectId,
         ...(filters.status === undefined ? {} : { status: filters.status }),
         ...(filters.model === undefined ? {} : { model: filters.model }),
+        ...(filters.phase === undefined ? {} : { phase: filters.phase }),
         ...(filters.from === undefined ? {} : { from: filters.from }),
         ...(filters.to === undefined ? {} : { to: filters.to }),
         ...(filters.displayId === undefined ? {} : { displayId: filters.displayId }),

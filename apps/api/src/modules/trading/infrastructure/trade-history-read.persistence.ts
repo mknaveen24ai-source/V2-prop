@@ -1,3 +1,4 @@
+import { TRADER_TRADE_CLOSE_REASONS } from "@propfirm/contracts/trading";
 import type {
   TraderCompletedTrade,
   TraderTradeHistory,
@@ -41,17 +42,7 @@ const tradeSchema = z
     swap: decimal.nullable(),
     openedAt: z.string().datetime(),
     closedAt: z.string().datetime(),
-    closeReason: z
-      .enum([
-        "MANUAL",
-        "STOP_LOSS",
-        "TAKE_PROFIT",
-        "BREACH_LIQUIDATION",
-        "NEWS_WINDOW",
-        "COMPETITION_END",
-        "FRIDAY_SESSION_CLOSE",
-      ])
-      .nullable(),
+    closeReason: z.enum(TRADER_TRADE_CLOSE_REASONS).nullable(),
     executionCount: z.number().int().nonnegative(),
     executions: z.array(executionSchema),
   })

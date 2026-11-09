@@ -5,6 +5,7 @@ import {
 } from "@propfirm/database/test-utils";
 import type { InstrumentSessionSchedule } from "@propfirm/database";
 import { randomUUID } from "node:crypto";
+import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { loadDatabaseToolingConfig } from "@propfirm/config/database-tooling";
 import {
@@ -567,20 +568,46 @@ describe("position close provenance against PostgreSQL", () => {
 
   const THIRTY_DAYS = new Date(EXECUTED_AT.getTime() + 30 * 24 * HOUR);
 
-  it("ENG-INERT-close settles an unmapped funded account and keeps the old 30-day update", async () => {
+  it("ENG-INERT-close settles an unmapped funded account and no longer writes the retired 30-day columns (Phase 9)", async () => {
     const { input, fundedId } = await seedFunded();
+    const oldBefore = await fundedOldOwnerState(fundedId);
     await persistence.close({ ...input, reason: "MANUAL" });
     expect(await financialState(input)).toMatchObject({ position_status: "CLOSED" });
-    expect(await fundedOldOwnerState(fundedId)).toEqual({
-      last_closed_trade_at: EXECUTED_AT,
-      inactivity_deadline_at: THIRTY_DAYS,
-    });
+    expect(await fundedOldOwnerState(fundedId)).toEqual(oldBefore);
+    expect(oldBefore.inactivity_deadline_at?.getTime()).not.toBe(THIRTY_DAYS.getTime());
     expect(await lifecycleTableCounts()).toEqual({
       account_lifecycles: "0",
       account_lifecycle_accounts: "0",
       account_lifecycle_holds: "0",
       account_activity_events: "0",
       account_liquidation_intents: "0",
+    });
+  });
+
+  it("ENG-LEG-1 close persistence leaves the funded deadline pair untouched for an unmapped account and holds no 30-day writer", async () => {
+    const { input, fundedId } = await seedFunded();
+    const before = await fundedOldOwnerState(fundedId);
+    await persistence.close({ ...input, reason: "STOP_LOSS" });
+    expect(await financialState(input)).toMatchObject({ position_status: "CLOSED" });
+    expect(await fundedOldOwnerState(fundedId)).toEqual(before);
+    // No production statement may write the retired columns again.
+    const source = readFileSync(
+      fileURLToPath(new URL("./postgres-position-close-persistence.ts", import.meta.url)),
+      "utf8",
+    );
+    expect(source).not.toMatch(/INTERVAL\s+'30 days'/i);
+    expect(source).not.toMatch(/SET[^;`]*inactivity_deadline_at/i);
+  });
+
+  it("ENG-LEG-2 close persistence leaves the funded deadline pair untouched for a mapped account while the lifecycle moves", async () => {
+    const { input: seeded, fundedId } = await seedFunded();
+    const lifecycleId = await openLifecycle(fundedId, seeded.accountId, 48);
+    const before = await fundedOldOwnerState(fundedId);
+    await persistence.close({ ...seeded, reason: "MANUAL", grossRealizedPnl: "50" });
+    expect(await fundedOldOwnerState(fundedId)).toEqual(before);
+    expect(await lifecycleRow(lifecycleId)).toMatchObject({
+      last_qualifying_activity_at: EXECUTED_AT,
+      inactivity_deadline_at: new Date(EXECUTED_AT.getTime() + 240 * HOUR),
     });
   });
 
@@ -600,6 +627,7 @@ describe("position close provenance against PostgreSQL", () => {
         volume,
         grossRealizedPnl: volume === "1" ? "50" : "20",
       };
+      const oldBefore = await fundedOldOwnerState(fundedId);
       await persistence.close(input);
       await persistence.close(input); // identical replay returns before any lifecycle work
       expect(await activityEvents()).toEqual([
@@ -618,9 +646,10 @@ describe("position close provenance against PostgreSQL", () => {
         last_qualifying_activity_at: EXECUTED_AT,
         inactivity_deadline_at: new Date(EXECUTED_AT.getTime() + 240 * HOUR),
       });
-      // The old owner still writes its own 30-day deadline on a full close, and only then.
-      const old = await fundedOldOwnerState(fundedId);
-      expect(old.inactivity_deadline_at?.getTime() === THIRTY_DAYS.getTime()).toBe(volume === "1");
+      // EF-LEG-4 (OI-10): the lifecycle is the only inactivity authority (the legacy 30-day writer
+      // is retired in Phase 9), so the old columns never move.
+      expect(await fundedOldOwnerState(fundedId)).toEqual(oldBefore);
+      expect(oldBefore.inactivity_deadline_at?.getTime()).not.toBe(THIRTY_DAYS.getTime());
     },
   );
 

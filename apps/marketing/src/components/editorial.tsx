@@ -138,8 +138,8 @@ export function DevelopmentStatus() {
             <Badge variant="outline">Launch verification pending</Badge>
             <h3>Evaluation operations</h3>
             <p>
-              Current one-step rules are documented. Daily drawdown rollover, news-data coverage and
-              operational readiness still require launch verification.
+              Current One-Step and Two-Step rules are documented. Daily drawdown rollover, news-data
+              coverage and operational readiness still require launch verification.
             </p>
           </div>
           <div>

@@ -7,6 +7,7 @@ const summary = {
   expiryMaterialized: 1,
   expiryAlreadyRecorded: 0,
   extendedOrRenewed: 1,
+  holdReleased: 0,
   alreadyTerminal: 0,
   skippedLocked: 0,
   unresolvedCoverage: 0,
@@ -51,6 +52,23 @@ describe("Account lifecycle API client", () => {
     });
     expect(request?.body).toBe('{"limit":25}');
     expect(request?.signal).toBeInstanceOf(AbortSignal);
+  });
+
+  it("RV5-1: treats an omitted holdReleased counter as zero", async () => {
+    const withoutHoldReleased: Record<string, unknown> = { ...summary };
+    delete withoutHoldReleased["holdReleased"];
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(ok(withoutHoldReleased)));
+    expect(await settle(client().sweep(1))).toEqual({ ...summary, holdReleased: 0 });
+  });
+
+  it("RV5-1: still requires every other counter", async () => {
+    const withoutExamined: Record<string, unknown> = { ...summary };
+    delete withoutExamined["examined"];
+    const fetcher = vi.fn().mockResolvedValue(ok(withoutExamined));
+    vi.stubGlobal("fetch", fetcher);
+    await expect(settle(client().sweep(1))).rejects.toThrow(
+      "ACCOUNT_LIFECYCLE_API_RESPONSE_INVALID",
+    );
   });
 
   it("accepts a null lag", async () => {
@@ -121,6 +139,10 @@ describe("Account lifecycle API client", () => {
     { data: { ...summary, examined: -1 } },
     { data: { ...summary, terminalized: 1.5 } },
     { data: { ...summary, failed: "0" } },
+    { data: { ...summary, holdReleased: -1 } },
+    { data: { ...summary, holdReleased: "1" } },
+    { data: { ...summary, holdReleased: null } },
+    { data: { ...summary, holdReleased: 1.5 } },
     { data: { ...summary, failed: Number.MAX_SAFE_INTEGER + 2 } },
     { data: { ...summary, maxLagSeconds: -1 } },
     { data: { ...summary, maxLagSeconds: "3" } },

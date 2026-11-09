@@ -17,6 +17,7 @@ interface LifecycleJobRow extends QueryResultRow {
     | "UniversalPayoutREJECTED"
     | "UniversalPayoutCANCELLED"
     | "UniversalPayoutPaid"
+    | "PayoutProceedAuthorized"
     | "AdminAccountLocked"
     | "AdminAccountUnlocked"
     | "FridayWorkingOrderCancelled"
@@ -68,6 +69,7 @@ const ACCOUNT_REHYDRATION_EVENTS = new Set<LifecycleJobRow["event_type"]>([
   "UniversalPayoutREJECTED",
   "UniversalPayoutCANCELLED",
   "UniversalPayoutPaid",
+  "PayoutProceedAuthorized",
 ]);
 
 /** Synchronizes durable activation/removal events without waiting for an Engine restart. */
@@ -127,7 +129,7 @@ export class EngineAccountLifecycleService {
             'ChallengePhaseActivated','FundedAccountActivated','ChallengeFailed','FundedFailed',
             'UniversalFundedFailed','UniversalFundedInactivityFailed',
             'ChallengePhaseReviewRequested','UniversalPayoutRequested','UniversalPayoutREJECTED',
-            'UniversalPayoutCANCELLED','UniversalPayoutPaid','AdminAccountLocked','AdminAccountUnlocked','DailyRiskRolledOver','FridayWorkingOrderCancelled'
+            'UniversalPayoutCANCELLED','UniversalPayoutPaid','PayoutProceedAuthorized','AdminAccountLocked','AdminAccountUnlocked','DailyRiskRolledOver','FridayWorkingOrderCancelled'
           )
             AND published_at IS NULL AND available_at <= $1
             AND (locked_at IS NULL OR locked_at < $1::timestamptz - interval '1 minute')

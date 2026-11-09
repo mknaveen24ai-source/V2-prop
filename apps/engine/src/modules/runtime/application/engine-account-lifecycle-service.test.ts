@@ -147,6 +147,7 @@ describe("EngineAccountLifecycleService", () => {
 
   it.each([
     ["UniversalPayoutPaid", "UniversalPayoutRequested"],
+    ["PayoutProceedAuthorized", "UniversalPayoutRequested"],
     ["AdminAccountLocked", "AdminAccountUnlocked"],
     ["DailyRiskRolledOver", "DailyRiskRolledOver"],
   ])("rehydrates %s and treats duplicate or late events as idempotent", async (first, second) => {

@@ -14,7 +14,8 @@ export const challengeFiltersSchema = z
         "EXPIRED",
       ])
       .optional(),
-    model: z.literal("ONE_STEP").optional(),
+    model: z.enum(["ONE_STEP", "TWO_STEP"]).optional(),
+    phase: z.coerce.number().int().min(1).max(2).optional(),
     from: z.coerce.date().optional(),
     to: z.coerce.date().optional(),
     displayId: z.string().trim().min(1).max(64).optional(),

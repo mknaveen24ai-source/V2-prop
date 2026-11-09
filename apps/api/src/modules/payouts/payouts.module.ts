@@ -1,6 +1,7 @@
 import { Module } from "@nestjs/common";
 import { RuntimeClients } from "../../platform/infrastructure/runtime-clients.js";
 import { AuthModule } from "../auth/auth.module.js";
+import { PayoutProceedService } from "./application/payout-proceed-service.js";
 import { ComplianceCoreModule } from "../compliance/compliance-core.module.js";
 import { COMPLIANCE_GATES, type ComplianceGates } from "../compliance/infrastructure/index.js";
 import { FraudModule } from "../fraud/fraud.module.js";
@@ -26,6 +27,12 @@ import {
     InternalPayoutReconciliationController,
   ],
   providers: [
+    {
+      provide: PayoutProceedService,
+      inject: [RuntimeClients, COMPLIANCE_GATES],
+      useFactory: (clients: RuntimeClients, gates: ComplianceGates) =>
+        new PayoutProceedService(clients.database, createPayoutReleaseGate(gates)),
+    },
     {
       provide: DrizzleUniversalPayoutService,
       inject: [RuntimeClients, COMPLIANCE_GATES],

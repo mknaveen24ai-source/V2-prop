@@ -14,6 +14,7 @@ import {
 import { headerValue, parseCookies, type BrowserRequest } from "../../auth/shared/index.js";
 import { TraderAuthService } from "../../auth/trader/index.js";
 import { FraudScanService } from "../../fraud/index.js";
+import { PayoutProceedService } from "../application/payout-proceed-service.js";
 import {
   DrizzleCompetitionPrizePayoutService,
   DrizzleUniversalPayoutService,
@@ -22,11 +23,13 @@ import {
   markPayoutPaidSchema,
   payoutEligibilityQuerySchema,
   payoutTransitionSchema,
+  payoutProceedSchema,
   requestCompetitionPrizePayoutSchema,
   requestUniversalPayoutSchema,
   type MarkPayoutPaidRequest,
   type PayoutEligibilityQuery,
   type PayoutTransitionRequest,
+  type PayoutProceedRequest,
   type RequestCompetitionPrizePayout,
   type RequestUniversalPayout,
 } from "./payout-api.schemas.js";
@@ -165,6 +168,7 @@ export class AdminPayoutApiController {
     private readonly competitionPrizes: DrizzleCompetitionPrizePayoutService,
     @Inject(AdminAuthService) private readonly adminAuth: AdminAuthService,
     @Inject(FraudScanService) private readonly fraudScan: FraudScanService,
+    @Inject(PayoutProceedService) private readonly payoutProceed: PayoutProceedService,
   ) {}
 
   private async principal(request: HttpRequest, permission: AdminPermission) {
@@ -196,6 +200,43 @@ export class AdminPayoutApiController {
   async competitionPrizeQueue(@Req() request: HttpRequest) {
     await this.principal(request, "PAYOUTS_READ");
     return envelope(request, await this.competitionPrizes.adminQueue());
+  }
+
+  @Get(":payoutId/proceed-preview")
+  async proceedPreview(
+    @Param("payoutId", new ZodValidationPipe(z.string().uuid())) payoutId: string,
+    @Req() request: HttpRequest,
+  ) {
+    await this.principal(request, "PAYOUTS_READ");
+    return envelope(request, await this.payoutProceed.preview(payoutId));
+  }
+
+  @Post(":payoutId/proceed")
+  @AdminAudit({ action: "PAYOUT_PROCEED", targetType: "PAYOUT", targetParam: "payoutId" })
+  async proceed(
+    @Param("payoutId", new ZodValidationPipe(z.string().uuid())) payoutId: string,
+    @Body(new ZodValidationPipe(payoutProceedSchema)) input: PayoutProceedRequest,
+    @Headers("idempotency-key") key: string | undefined,
+    @Headers("x-admin-reauth-proof") proof: string | undefined,
+    @Req() request: HttpRequest,
+  ) {
+    this.assertMutation(request);
+    const principal = await this.principal(request, "PAYOUTS_PROCEED");
+    await this.adminAuth.rateLimit("payout-proceed", principal.subjectId);
+    const idempotencyKey = assertIdempotencyKey(key);
+    if (proof === undefined) throw new Error("ADMIN_REAUTH_PROOF_REQUIRED");
+    await this.adminAuth.consumeReauthProof(proof, principal, "PAYOUT_PROCEED");
+    return envelope(
+      request,
+      await this.payoutProceed.proceed({
+        payoutId,
+        adminId: principal.subjectId,
+        idempotencyKey,
+        expectedPayoutVersion: BigInt(input.expectedPayoutVersion),
+        expectedLifecycleVersion: BigInt(input.expectedLifecycleVersion),
+        reason: input.reason,
+      }),
+    );
   }
 
   @Post("competition-prizes/:payoutId/transition")

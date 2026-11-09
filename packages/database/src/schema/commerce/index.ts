@@ -53,6 +53,17 @@ export {
   type PaymentProviderInvoice,
 } from "./payment-provider-invoices.js";
 export {
+  PAYMENT_INBOX_PROVIDERS,
+  PAYMENT_INBOX_SIGNATURE_PROFILES,
+  PAYMENT_INBOX_STATES,
+  paymentProviderInbox,
+  type NewPaymentProviderInboxRow,
+  type PaymentInboxProvider,
+  type PaymentInboxSignatureProfile,
+  type PaymentInboxState,
+  type PaymentProviderInboxRow,
+} from "./payment-provider-inbox.js";
+export {
   paymentReconciliationAttempts,
   type NewPaymentReconciliationAttempt,
   type PaymentReconciliationAttempt,
@@ -145,3 +156,11 @@ export {
 } from "./challenge-inventory-reservations.js";
 
 export * from "./coupon-promotions.js";
+export * from "./affiliate-renewal-progress.js";
+export * from "./affiliate-attribution-periods.js";
+export * from "./affiliate-commission-overrides.js";
+export * from "./affiliate-category-policy-versions.js";
+export * from "./affiliate-discount-versions.js";
+export * from "./affiliate-discount-redemptions.js";
+export * from "./affiliate-commission-events.js";
+export * from "./affiliate-withdrawals.js";

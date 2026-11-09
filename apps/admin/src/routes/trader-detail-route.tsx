@@ -214,9 +214,14 @@ export function TraderDetailRoute() {
               records.
             </p>
           </div>
-          <Button variant="outline" onClick={journey.reload} disabled={journey.loading}>
-            Refresh activity
-          </Button>
+          <div className="flex flex-wrap gap-2">
+            <Button asChild variant="outline">
+              <Link to={`/traders/${id}/trades`}>Trade history</Link>
+            </Button>
+            <Button variant="outline" onClick={journey.reload} disabled={journey.loading}>
+              Refresh activity
+            </Button>
+          </div>
         </div>
         <ResourcePanel loading={journey.loading} error={journey.error} onRetry={journey.reload}>
           {journey.data && (
@@ -228,6 +233,12 @@ export function TraderDetailRoute() {
                       <span className="block font-medium">
                         {item.modelName ?? "Legacy challenge"} · {item.accountSize} USD
                       </span>
+                      <Link
+                        to={`/traders/${id}/evaluations/${item.id}`}
+                        className="mt-1 block text-xs underline-offset-4 hover:underline"
+                      >
+                        Open evaluation journey
+                      </Link>
                       <span className="mt-1 block text-xs text-muted-foreground">
                         Phase {item.phase} · <DateValue value={item.createdAt} />
                       </span>
@@ -309,7 +320,8 @@ export function TraderDetailRoute() {
                       </span>
                       {item.inactivityDeadlineAt && (
                         <span className="mt-1 block text-xs text-muted-foreground">
-                          Inactivity deadline <DateValue value={item.inactivityDeadlineAt} />
+                          Legacy inactivity deadline (history){" "}
+                          <DateValue value={item.inactivityDeadlineAt} />
                         </span>
                       )}
                     </span>

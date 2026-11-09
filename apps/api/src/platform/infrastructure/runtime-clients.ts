@@ -25,7 +25,7 @@ export class RuntimeClients implements OnApplicationShutdown {
     const config = loadApiConfig();
     this.database = createDatabaseClient({
       databaseUrl: config.database.url,
-      pool: { max: config.database.poolMax },
+      pool: { max: config.database.poolMax, application_name: "prop-venturas-api" },
     });
     this.readinessDatabase = createDatabaseClient({
       databaseUrl: config.database.url,

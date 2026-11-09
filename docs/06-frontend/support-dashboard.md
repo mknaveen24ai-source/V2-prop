@@ -1,6 +1,6 @@
 # Support workspace
 
-**Status:** source-backed Support application and separate Support-agent API/authentication. No live queue or mailbox was operated by DOCS-001.
+**Status:** source-backed Support application and separate Support-agent API/authentication, described against HEAD `7a9456b` plus uncommitted Phase 8–10 work on 2026-11-08. No live queue or mailbox was operated.
 
 ## Routes and workflow
 
@@ -9,6 +9,12 @@
 Agent routes support search, claim/release/transfer, customer messages, internal notes, escalation, resolve and reopen. Queue/team membership and assignment controls apply in the [Support module](../../apps/api/src/modules/support/). Internal notes and internal review reasons must not leak into customer-safe responses.
 
 Support sessions use their own cookies, audience, durable refresh/revocation and CSRF handling. A Support credential cannot authorize Admin, Engine, payout or KYC-review operations.
+
+## Account lifecycle context (rolling model)
+
+The ticket detail aside shows a read-only account lifecycle context ([`account-lifecycle-context.tsx`](../../apps/support/src/components/account-lifecycle-context.tsx)) from `GET /api/v1/support-agent/tickets/:id/account-lifecycles` (cursor paging, load more). It carries only safe facts: the lifecycle state, the server UTC subscription and inactivity deadlines, and an assistance code that tells the agent what to explain: renewal (coverage must be renewed by the customer), liquidation (positions are being closed because the account is being closed out), termination (support cannot reopen it; an Admin decides), a hold (support cannot release holds), or escalate to Admin. The field is `null` without customer-context permission or when the lifecycle read is unavailable, and unknown keys are dropped. Support cannot Proceed a payout, release a hold, reopen a terminal account, approve, refund, change prices or change an account. Deadlines are explanations of server state, never browser authority (W9).
+
+Implemented in source with UI-fixture tests (`apps/support/src/test/account-lifecycle-context.test.tsx`, `support-api.test.ts`); not exercised against a live API. The Support app has no `@propfirm/contracts` dependency, so the parser hand-validates the shape. Report: `output/pv-rolling-model-002/phase8/reports/ADMIN-AFF.md`.
 
 ## Interaction and limitations
 

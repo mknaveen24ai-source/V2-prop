@@ -20,7 +20,9 @@ import { FieldCipher } from "../../platform/security/field-encryption.js";
 import type { RuntimeClients } from "../../platform/infrastructure/runtime-clients.js";
 import { authorizeAdminPermission, type AdminAuthService } from "../auth/admin/index.js";
 import { DrizzleUniversalFundedService } from "../funded/infrastructure/index.js";
+import { activateFundedShellForTest } from "../funded/infrastructure/funded-activation-fixture.js";
 import { DrizzleUniversalPayoutService } from "../payouts/infrastructure/drizzle-universal-payout-service.js";
+import { mapFundedAccountToLifecycle } from "../payouts/infrastructure/payout-rolling-test-fixtures.js";
 import { createPayoutReleaseGate } from "../payouts/infrastructure/payout-release-gate.js";
 import { FraudScanService } from "./fraud-scan.service.js";
 import { IdentitySignalSync } from "./identity-signal-sync.js";
@@ -179,12 +181,27 @@ describe("F-01 / F-02 API: signal sync, scans, payout hold and Admin review (D-1
       ACTIVATED_AT,
     );
     fundedAccountId = funded.fundedAccountId;
+    // Phase 10: the service creates the shell only; the fixture plants the ACTIVE Funded account.
+    const { tradingAccountId } = await activateFundedShellForTest(
+      db,
+      fundedAccountId,
+      ACTIVATED_AT,
+    );
+    // Phase 10: payout authority needs a lifecycle-mapped, paid account.
+    await mapFundedAccountToLifecycle(database, {
+      userId: USER_ID,
+      adminId: ADMIN_ID,
+      checkoutId,
+      fundedAccountId,
+      tradingAccountId,
+      size: "10000",
+    });
     await queryBalanceFixture(
       database,
-      funded.tradingAccountId ?? "",
+      tradingAccountId,
       `UPDATE trading_accounts SET balance='5300.00000000',equity_snapshot='5300.00000000',
               realized_pnl_snapshot='300.00000000' WHERE id=$1`,
-      [funded.tradingAccountId],
+      [tradingAccountId],
     );
   }
   beforeEach(() => seed(), 30_000);
@@ -193,7 +210,7 @@ describe("F-01 / F-02 API: signal sync, scans, payout hold and Admin review (D-1
     payouts.request({
       userId: USER_ID,
       fundedAccountId,
-      requestedAmount: "100.00000000",
+      requestedAmount: "300.00000000",
       destination: {
         asset: "USDT",
         network: "TRON_TRC20",

@@ -9,6 +9,7 @@ export interface AccountLifecycleSweepSummary {
   readonly expiryMaterialized: number;
   readonly expiryAlreadyRecorded: number;
   readonly extendedOrRenewed: number;
+  readonly holdReleased: number;
   readonly alreadyTerminal: number;
   readonly skippedLocked: number;
   readonly unresolvedCoverage: number;
@@ -44,6 +45,7 @@ export class AccountLifecycleService {
       expiryMaterialized: 0,
       expiryAlreadyRecorded: 0,
       extendedOrRenewed: 0,
+      holdReleased: 0,
       alreadyTerminal: 0,
       skippedLocked: 0,
       unresolvedCoverage: 0,
@@ -86,6 +88,7 @@ const COUNTER_BY_RESULT: Readonly<
     | "expiryMaterialized"
     | "expiryAlreadyRecorded"
     | "extendedOrRenewed"
+    | "holdReleased"
     | "alreadyTerminal"
     | "skippedLocked"
     | "unresolvedCoverage"
@@ -95,6 +98,7 @@ const COUNTER_BY_RESULT: Readonly<
   EXPIRY_MATERIALIZED: "expiryMaterialized",
   EXPIRY_ALREADY_RECORDED: "expiryAlreadyRecorded",
   EXTENDED_OR_RENEWED: "extendedOrRenewed",
+  HOLD_RELEASED: "holdReleased",
   ALREADY_TERMINAL: "alreadyTerminal",
   SKIPPED_LOCKED: "skippedLocked",
   UNRESOLVED_COVERAGE: "unresolvedCoverage",

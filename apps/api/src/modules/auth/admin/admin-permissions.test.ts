@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import type { SessionPrincipal } from "../../../platform/security/auth-surface.js";
+import { ADMIN_REAUTH_SCOPES, adminReauthSchema } from "./admin-auth.schemas.js";
 import {
   ADMIN_PERMISSIONS,
   authorizeAdminPermission,
@@ -79,5 +80,66 @@ describe("Admin scoped permissions", () => {
       authorizeAdminPermission(test.database, { ...admin, role: "SUPER_ADMIN" }, "TRADER_360_READ"),
     ).resolves.toBeUndefined();
     expect(test.query).toHaveBeenCalledOnce();
+  });
+
+  it("adds exactly the Phase 5 affiliate and receipt-release names, with no new role", () => {
+    expect(ADMIN_PERMISSIONS).toEqual(
+      expect.arrayContaining([
+        "AFFILIATES_READ",
+        "AFFILIATE_COMMISSION_MANAGE",
+        "AFFILIATE_DISCOUNT_MANAGE",
+        "AFFILIATE_WITHDRAWALS_PROCESS",
+        "PAYOUTS_PROCEED",
+      ]),
+    );
+    expect(new Set(ADMIN_REAUTH_SCOPES).size).toBe(ADMIN_REAUTH_SCOPES.length);
+    expect(ADMIN_REAUTH_SCOPES).toEqual(
+      expect.arrayContaining([
+        "AFFILIATE_COMMISSION_CHANGE",
+        "AFFILIATE_DISCOUNT_CHANGE",
+        "AFFILIATE_CATEGORY_POLICY_ACTIVATE",
+        "AFFILIATE_WITHDRAWAL_DECISION",
+        "BILLING_RECEIPT_RELEASE",
+        "PAYOUT_PROCEED",
+      ]),
+    );
+    expect(ADMIN_PERMISSIONS.filter((name) => /^ADMIN_(SUPER|FINANCE)/.test(name))).toEqual([]);
+  });
+
+  it("adds exactly the three Phase 8 guarded-adapter reauth scopes and no permission", () => {
+    expect(ADMIN_REAUTH_SCOPES).toEqual(
+      expect.arrayContaining([
+        "RISK_BOUNDARY_DAY_RELEASE",
+        "EVALUATION_RECONCILIATION_RESOLVE",
+        "SUBSCRIPTION_PRICE_PUBLISH",
+      ]),
+    );
+    expect(ADMIN_REAUTH_SCOPES.slice(-3)).toEqual([
+      "RISK_BOUNDARY_DAY_RELEASE",
+      "EVALUATION_RECONCILIATION_RESOLVE",
+      "SUBSCRIPTION_PRICE_PUBLISH",
+    ]);
+    expect(
+      adminReauthSchema.safeParse({
+        password: "x",
+        totpCode: "123456",
+        scope: "SUBSCRIPTION_PRICE_PUBLISH",
+      }).success,
+    ).toBe(true);
+  });
+
+  it("denies a Phase 5 permission to an Admin without the row and allows the scoped Admin", async () => {
+    const denied = service(0);
+    await expect(
+      authorizeAdminPermission(denied.database, admin, "AFFILIATE_WITHDRAWALS_PROCESS"),
+    ).rejects.toMatchObject({ code: "ADMIN_PERMISSION_DENIED" });
+    const allowed = service(1);
+    await expect(
+      authorizeAdminPermission(allowed.database, admin, "AFFILIATE_COMMISSION_MANAGE"),
+    ).resolves.toBeUndefined();
+    expect(allowed.query).toHaveBeenCalledWith(expect.stringContaining("admin_permissions"), [
+      admin.subjectId,
+      "AFFILIATE_COMMISSION_MANAGE",
+    ]);
   });
 });

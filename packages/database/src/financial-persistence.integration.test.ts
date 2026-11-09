@@ -455,7 +455,7 @@ describe("PostgreSQL Day 13 financial persistence closure", () => {
     );
   }
 
-  it("retains exactly 12 Day 13 tables within 165 application tables and 63 migrations", async () => {
+  it("retains exactly 12 Day 13 tables within 180 application tables and 69 migrations", async () => {
     const dayTables = await testDatabase.client.query<{ table_name: string }>(
       `SELECT table_name FROM information_schema.tables
         WHERE table_schema = 'public' AND table_name = ANY($1::text[])
@@ -485,8 +485,8 @@ describe("PostgreSQL Day 13 financial persistence closure", () => {
     );
 
     expect(dayTables.rows.map((row) => row.table_name)).toEqual(DAY_13_TABLES);
-    expect(allTables.rows[0]?.count).toBe("165");
-    expect(migrations.rows[0]?.count).toBe("63");
+    expect(allTables.rows[0]?.count).toBe("180");
+    expect(migrations.rows[0]?.count).toBe("69");
     expect(excluded.rows).toHaveLength(0);
   });
 
@@ -535,6 +535,13 @@ describe("PostgreSQL Day 13 financial persistence closure", () => {
       "reconciliation_claimed_at",
       "manual_review_reason",
       "billing_obligation_id",
+      "checkout_deadline_at",
+      "provider_expires_at",
+      "quote_expires_at",
+      "intent_fingerprint",
+      "reconciliation_consecutive_failures",
+      "reconciliation_success_count",
+      "last_reconciliation_success_at",
     ]);
     expect(
       columns.rows
@@ -1313,7 +1320,7 @@ describe("PostgreSQL Day 13 financial persistence closure", () => {
     ).toBe(true);
   });
 
-  it("has exactly the 53 current physical BTREE indexes with exact key ordering", async () => {
+  it("has exactly the 54 current physical BTREE indexes with exact key ordering", async () => {
     const indexes = await testDatabase.client.query<{
       columns: string[];
       expressions: string | null;
@@ -1379,6 +1386,7 @@ describe("PostgreSQL Day 13 financial persistence closure", () => {
         "payments.UNIQUE:challenge_checkout_id",
         "payments.UNIQUE:challenge_reset_order_id",
         "payments.UNIQUE:idempotency_key",
+        "payments.UNIQUE:provider,intent_fingerprint",
         "payments.UNIQUE:provider,provider_reference",
         "payments.UNIQUE:public_payment_id",
         "payments.payments_funded_reset_idx:funded_reset_id",
@@ -1411,7 +1419,7 @@ describe("PostgreSQL Day 13 financial persistence closure", () => {
         "refunds.refunds_payment_created_idx:payment_id,created_at DESC",
       ].sort(),
     );
-    expect(indexes.rows).toHaveLength(53);
+    expect(indexes.rows).toHaveLength(54);
     expect(indexes.rows.every((row) => row.method === "btree")).toBe(true);
     // P-02 review M-2: the only expression index is the per-network, case-insensitive uniqueness
     // of an on-chain transaction reference.
@@ -1423,6 +1431,7 @@ describe("PostgreSQL Day 13 financial persistence closure", () => {
       "payments_billing_obligation_unique",
       "payments_challenge_checkout_unique",
       "payments_challenge_reset_order_unique",
+      "payments_provider_intent_fingerprint_unique",
       "payments_provider_reference_unique",
       "payout_provider_transfers_network_reference_unique",
       "payout_requests_active_funded_account_unique",

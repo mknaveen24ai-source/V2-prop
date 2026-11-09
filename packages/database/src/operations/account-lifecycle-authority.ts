@@ -8,6 +8,7 @@ import {
   type AccountActivityEventKind,
   type AccountActivitySourceType,
   type AccountLifecycleEventName,
+  type AccountLifecycleHoldReason,
   type AccountLifecycleState,
   type AccountLifecycleTerminalReason,
 } from "@propfirm/contracts/account-lifecycle";
@@ -981,6 +982,134 @@ export async function openAccountLifecycle(
   };
 }
 
+/**
+ * PV-ROLLING-MODEL-002 Phase 5 (T01): activation primitive for a NEW evaluation account. The
+ * caller already holds `trading_accounts` (the new account) and `users`; this inserts the lifecycle
+ * (PENDING_ACTIVATION, version 0, guard G1) and the ordinal-1 mapping (guard G3) and returns it
+ * locked by construction (the creating transaction owns the row). Idempotent on (scope, target)
+ * through the unique target column: a replay locks the existing row and returns it, provided its
+ * ordinal-1 mapping names the same trading account.
+ */
+export async function createAccountLifecycleForActivation(
+  tx: DatabaseTransaction,
+  input: { scope: "EVALUATION"; challengeId: string; tradingAccountId: string },
+): Promise<LockedAccountLifecycle> {
+  if (input.scope !== "EVALUATION") throw new Error("ACCOUNT_LIFECYCLE_ACTIVATION_SCOPE_INVALID");
+  const created = (
+    await tx.query<{ id: string } & QueryResultRow>(
+      `INSERT INTO account_lifecycles (id, scope, challenge_id, state, version)
+       VALUES ($1, 'EVALUATION', $2, 'PENDING_ACTIVATION', 0)
+       ON CONFLICT (challenge_id) DO NOTHING
+       RETURNING id`,
+      [randomUUID(), input.challengeId],
+    )
+  ).rows[0];
+  const firstMapping = (id: string) =>
+    tx.query<{ trading_account_id: string } & QueryResultRow>(
+      "SELECT trading_account_id FROM account_lifecycle_accounts WHERE lifecycle_id=$1 AND ordinal=1",
+      [id],
+    );
+  const mapFirst = (id: string) =>
+    tx.query(
+      `INSERT INTO account_lifecycle_accounts (trading_account_id, lifecycle_id, ordinal)
+       VALUES ($1, $2, 1)
+       ON CONFLICT (trading_account_id) DO NOTHING`,
+      [input.tradingAccountId, id],
+    );
+  let lifecycleId: string;
+  if (created) {
+    lifecycleId = created.id;
+    await mapFirst(lifecycleId);
+  } else {
+    const existing = (
+      await tx.query<{ id: string } & QueryResultRow>(
+        "SELECT id FROM account_lifecycles WHERE challenge_id=$1 FOR UPDATE",
+        [input.challengeId],
+      )
+    ).rows[0];
+    if (!existing) throw conflict("ACCOUNT_LIFECYCLE_ACTIVATION_RACE");
+    lifecycleId = existing.id;
+    const current = (await firstMapping(lifecycleId)).rows[0];
+    if (current && current.trading_account_id !== input.tradingAccountId)
+      throw new Error("ACCOUNT_LIFECYCLE_ACTIVATION_MISMATCH");
+    if (!current) await mapFirst(lifecycleId);
+  }
+  const first = (await firstMapping(lifecycleId)).rows[0];
+  if (!first || first.trading_account_id !== input.tradingAccountId)
+    throw new Error("ACCOUNT_LIFECYCLE_ACTIVATION_MISMATCH");
+  const locked = await lockLifecycleRow(tx, lifecycleId);
+  if (!locked) throw new Error("ACCOUNT_LIFECYCLE_UNMAPPED");
+  return locked;
+}
+
+const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/**
+ * Phase 4 OI-1, the single releaser of lifecycle holds. Releases, as SYSTEM, every ACTIVE hold of
+ * `lifecycle` whose reason is in `reasons` (default SUBSCRIPTION_EXPIRY) when BOTH hold: (a) an
+ * intent with the same cause and generation key is RECONCILED (guard G5.8) and (b) coverage is
+ * active now (paid_through > database now, read from the subscription row that the caller has
+ * locked). A hold that does not qualify is counted in `heldBack` and left untouched; the update is
+ * never attempted for it, so G5.8 never raises. PAYOUT_PROCEED_REQUIRED is never releasable here
+ * (Phase 7, Admin proof) and asking for it is refused. A lifecycle that is not OPEN releases
+ * nothing. The caller holds the lifecycle lock (and the subscription lock).
+ */
+export async function releaseSatisfiedLifecycleHolds(
+  tx: DatabaseTransaction,
+  lifecycle: LockedAccountLifecycle,
+  options?: { reasons?: readonly AccountLifecycleHoldReason[]; operationId?: string },
+): Promise<{ released: number; heldBack: number }> {
+  const reasons = options?.reasons ?? (["SUBSCRIPTION_EXPIRY"] as const);
+  if (reasons.length === 0) throw new Error("LIFECYCLE_HOLD_RELEASE_REASONS_REQUIRED");
+  if (reasons.includes("PAYOUT_PROCEED_REQUIRED"))
+    throw new Error("LIFECYCLE_HOLD_RELEASE_REASON_FORBIDDEN");
+  const operationId = options?.operationId ?? randomUUID();
+  if (!UUID_PATTERN.test(operationId)) throw new Error("LIFECYCLE_HOLD_OPERATION_ID_INVALID");
+
+  const holds = (
+    await tx.query<{ id: string; version: string; reconciled: boolean } & QueryResultRow>(
+      `SELECT h.id, h.version::text AS version,
+              EXISTS (SELECT 1 FROM account_liquidation_intents i
+                       WHERE i.lifecycle_id=h.lifecycle_id AND i.cause=h.reason
+                         AND i.source_generation_key=h.source_operation_key
+                         AND i.state='RECONCILED') AS reconciled
+         FROM account_lifecycle_holds h
+        WHERE h.lifecycle_id=$1 AND h.status='ACTIVE' AND h.reason = ANY($2::text[])
+        ORDER BY h.created_at, h.id`,
+      [lifecycle.id, [...reasons]],
+    )
+  ).rows;
+  if (holds.length === 0) return { released: 0, heldBack: 0 };
+
+  let coverageActive = false;
+  if (lifecycle.state === "OPEN") {
+    const now = await readDatabaseRiskNow(tx);
+    const coverage = await readSubscriptionCoverage(tx, lifecycle, { lock: true });
+    coverageActive =
+      coverage.kind === "RESOLVED" &&
+      coverage.paidThroughText !== null &&
+      coverage.paidThroughText > now.text;
+  }
+  let released = 0;
+  let heldBack = 0;
+  for (const hold of holds) {
+    if (!coverageActive || !hold.reconciled) {
+      heldBack += 1;
+      continue;
+    }
+    const updated = await tx.query(
+      `UPDATE account_lifecycle_holds
+          SET status='RELEASED', release_actor_type='SYSTEM', release_operation_id=$3::uuid,
+              version=version+1
+        WHERE id=$1 AND status='ACTIVE' AND version=$2::bigint`,
+      [hold.id, hold.version, operationId],
+    );
+    if (updated.rowCount !== 1) throw conflict("LIFECYCLE_HOLD_VERSION_CONFLICT");
+    released += 1;
+  }
+  return { released, heldBack };
+}
+
 // ---------------------------------------------------------------------------------------------
 // 3.10 Command-side gate
 // ---------------------------------------------------------------------------------------------
@@ -1126,7 +1255,7 @@ export async function gateLifecycleForCommand(
 
 export interface DueLifecycleCandidate {
   lifecycleId: string;
-  reason: "INACTIVITY_DUE" | "SUBSCRIPTION_EXPIRED" | "UNPAID_TERMINAL_DUE";
+  reason: "INACTIVITY_DUE" | "SUBSCRIPTION_EXPIRED" | "UNPAID_TERMINAL_DUE" | "HOLD_RELEASABLE";
 }
 
 /** No row locks. Ordered by due instant then id. Advisory only: the decision is remade under locks. */
@@ -1156,6 +1285,25 @@ export async function listDueLifecycles(
       LIMIT $1`,
     [limit],
   );
+  // Phase 5: an OPEN lifecycle whose SUBSCRIPTION_EXPIRY hold can now be released (a RECONCILED
+  // intent with the same generation key and active coverage). Advisory like the others.
+  const releasable = await db.query<{ id: string; due: string } & QueryResultRow>(
+    `SELECT l.id, ${instantSql("MIN(h.created_at)")} AS due
+       FROM account_lifecycles l
+       JOIN account_lifecycle_holds h
+         ON h.lifecycle_id=l.id AND h.reason='SUBSCRIPTION_EXPIRY' AND h.status='ACTIVE'
+       JOIN account_liquidation_intents i
+         ON i.lifecycle_id=l.id AND i.cause='SUBSCRIPTION_EXPIRY'
+        AND i.source_generation_key=h.source_operation_key AND i.state='RECONCILED'
+       JOIN weekly_subscriptions s
+         ON (l.scope='EVALUATION' AND s.evaluation_challenge_id=l.challenge_id AND s.funded_account_id IS NULL)
+         OR (l.scope='FUNDED' AND s.funded_account_id=l.funded_account_id AND s.evaluation_challenge_id IS NULL)
+      WHERE l.state='OPEN' AND s.paid_through > public.prop_venturas_risk_now()
+      GROUP BY l.id
+      ORDER BY MIN(h.created_at), l.id
+      LIMIT $1`,
+    [limit],
+  );
   const merged = new Map<string, { due: string; candidate: DueLifecycleCandidate }>();
   for (const row of inactivity.rows)
     merged.set(row.id, {
@@ -1170,6 +1318,12 @@ export async function listDueLifecycles(
           lifecycleId: row.id,
           reason: row.unpaid ? "UNPAID_TERMINAL_DUE" : "SUBSCRIPTION_EXPIRED",
         },
+      });
+  for (const row of releasable.rows)
+    if (!merged.has(row.id))
+      merged.set(row.id, {
+        due: row.due,
+        candidate: { lifecycleId: row.id, reason: "HOLD_RELEASABLE" },
       });
   return [...merged.values()]
     .sort((left, right) =>
@@ -1190,6 +1344,7 @@ export type SweepItemResult =
   | "EXPIRY_MATERIALIZED"
   | "EXPIRY_ALREADY_RECORDED"
   | "EXTENDED_OR_RENEWED"
+  | "HOLD_RELEASED"
   | "ALREADY_TERMINAL"
   | "SKIPPED_LOCKED"
   | "UNRESOLVED_COVERAGE";
@@ -1247,14 +1402,17 @@ export async function processDueLifecycle(
           return { result: "ALREADY_TERMINAL" as const, lagMs: null };
         case "NOT_ACTIVATED":
           return { result: "EXTENDED_OR_RENEWED" as const, lagMs: null };
-        case "CLEAR":
+        case "CLEAR": {
+          if (locked.coverage.kind === "UNRESOLVED_LEGACY_SHARED")
+            return { result: "UNRESOLVED_COVERAGE" as const, lagMs: null };
+          // Phase 5: the Engine reconciled after the renewal; release the hold exactly once.
+          const release = await releaseSatisfiedLifecycleHolds(tx, outcome.lifecycle);
           return {
             result:
-              locked.coverage.kind === "UNRESOLVED_LEGACY_SHARED"
-                ? ("UNRESOLVED_COVERAGE" as const)
-                : ("EXTENDED_OR_RENEWED" as const),
+              release.released > 0 ? ("HOLD_RELEASED" as const) : ("EXTENDED_OR_RENEWED" as const),
             lagMs: null,
           };
+        }
       }
     },
     {

@@ -23,6 +23,7 @@ import {
 import { Skeleton } from "@propfirm/ui/components/skeleton";
 import { cn } from "@propfirm/ui/lib/utils";
 import { AccountStrip } from "../components/trading/account-strip";
+import { AccountLifecyclePanel } from "../components/account-lifecycle-panel";
 import { LiveMarketWorkspace } from "../components/trading/live-market-workspace";
 import { OrderTicket } from "../components/trading/order-ticket";
 import { PositionsOrdersPanel } from "../components/trading/positions-orders-panel";
@@ -366,6 +367,10 @@ export function TradingTerminalRoute() {
                   publicAccountId={account.publicAccountId}
                   resource={snapshot}
                   store={realtimeStore}
+                />
+                <AccountLifecyclePanel
+                  publicAccountId={account.publicAccountId}
+                  variant="compact"
                 />
               </>
             )}

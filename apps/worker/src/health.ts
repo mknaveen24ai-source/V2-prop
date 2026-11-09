@@ -4,7 +4,14 @@ import type { DatabaseClient } from "@propfirm/database";
 /** R-05: the heartbeat the Worker's operational reporter writes every 15 s. */
 export const WORKER_HEARTBEAT_NAME = "WORKER_PROCESS";
 
-export type WorkerHealthReason = "HEARTBEAT_STALE" | "HEARTBEAT_MISSING" | "DATABASE_UNAVAILABLE";
+export type WorkerHealthReason =
+  | "HEARTBEAT_STALE"
+  | "HEARTBEAT_MISSING"
+  | "DATABASE_UNAVAILABLE"
+  | "AUTHORITY_GENERATION_MISMATCH";
+
+/** The last owner-generation observation of the Worker's watchdog (reported only when wired). */
+export type WorkerAuthorityState = "LIVE" | "MISMATCH" | "UNKNOWN";
 
 export interface WorkerHealthBody {
   readonly status: "ok" | "unhealthy";
@@ -15,6 +22,8 @@ export interface WorkerHealthBody {
     maxAgeSeconds: number;
   }>;
   readonly database: "up" | "down";
+  /** Present only when the Worker wires the generation watchdog. */
+  readonly authority?: WorkerAuthorityState;
 }
 
 export interface WorkerHealthDependencies {
@@ -22,11 +31,33 @@ export interface WorkerHealthDependencies {
    * the database cannot be read. */
   readonly readHeartbeatAgeSeconds: () => Promise<number | null>;
   readonly maxHeartbeatAgeSeconds: number;
+  /** Phase 9: the watchdog's last observation; anything but LIVE makes the Worker unhealthy. */
+  readonly readAuthorityState?: () => WorkerAuthorityState;
 }
 
 /** Healthy only while the database answers and the heartbeat row is fresh: a worker that is up
  * but wedged (or cannot reach its database) must be reported, not just a live process. */
 export async function checkWorkerHealth(
+  dependencies: WorkerHealthDependencies,
+): Promise<{ readonly httpStatus: 200 | 503; readonly body: WorkerHealthBody }> {
+  const result = await checkHeartbeat(dependencies);
+  const authority = dependencies.readAuthorityState?.();
+  if (authority === undefined) return result;
+  if (authority !== "LIVE" && result.httpStatus === 200) {
+    return {
+      httpStatus: 503,
+      body: {
+        ...result.body,
+        status: "unhealthy",
+        reason: "AUTHORITY_GENERATION_MISMATCH",
+        authority,
+      },
+    };
+  }
+  return { httpStatus: result.httpStatus, body: { ...result.body, authority } };
+}
+
+async function checkHeartbeat(
   dependencies: WorkerHealthDependencies,
 ): Promise<{ readonly httpStatus: 200 | 503; readonly body: WorkerHealthBody }> {
   const { maxHeartbeatAgeSeconds } = dependencies;

@@ -3,6 +3,7 @@ import { withTransaction, type DatabaseClient, type QueryResultRow } from "@prop
 import { recordAdminAuditEvent } from "../../../platform/audit/index.js";
 import { commerceError } from "../domain/index.js";
 import { DrizzleChallengeInventory } from "../infrastructure/drizzle-challenge-inventory.js";
+import { assertStandalonePurchaseAllowed } from "../infrastructure/standalone-sale-gate.js";
 import type { FulfillPaidChallengeOrderUseCase } from "./fulfill-paid-challenge-order.js";
 
 interface ManualReviewAuthority extends QueryResultRow {
@@ -33,6 +34,8 @@ export class ManualBundleFulfillmentUseCase {
     readonly reason: string;
     readonly allocatedAt: Date;
   }) {
+    // S7-R1: refused before the inventory reservation or any other write once rolling billing owns the system.
+    await assertStandalonePurchaseAllowed(this.database);
     const selected = await this.database.query<ManualReviewAuthority>(
       `SELECT payment.id AS payment_id,payment.status AS payment_status,
               checkout.id AS checkout_id,checkout.status AS checkout_status,

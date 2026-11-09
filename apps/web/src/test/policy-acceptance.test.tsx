@@ -3,7 +3,7 @@ import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { PolicyAcceptanceGate } from "../components/policy-acceptance-gate";
 import { createPublicApiClient } from "../lib/api-client";
-import { purchaseSubscription } from "../lib/billing-api";
+import { issueRollingPurchase } from "../lib/rolling-billing-api";
 import type { PolicyPageView, PolicyVersionContent, TraderPolicyStatus } from "../lib/policy-api";
 import { PolicyRoute } from "../routes/policy-route";
 
@@ -90,12 +90,34 @@ afterEach(() => {
 });
 
 describe("D-49 checkout confirmation", () => {
-  it("sends the checkout policy acceptance with the purchase", async () => {
-    respond("/api/v1/billing/subscriptions", () => json(201, { data: { obligationId: "o" } }));
-    await purchaseSubscription("product-1", "", "key-1");
+  it("sends the checkout policy acceptance with the rolling purchase", async () => {
+    const id = "0b1b4f3e-8f4e-4a53-9b0b-1c5b6f0a1001";
+    respond("/api/v1/billing/subscriptions", () =>
+      json(201, {
+        data: {
+          subscriptionId: id,
+          obligationId: id,
+          purpose: "SUBSCRIPTION_PURCHASE",
+          purchasedWeeks: 1,
+          durationSeconds: "604800",
+          unitPrice: "14.99000000",
+          baseAmount: "14.99000000",
+          discountAmount: "0.00000000",
+          amount: "14.99000000",
+          currency: "USD",
+          discountSource: "NONE",
+          commissionCategory: "FIRST_PURCHASE",
+          priceVersionId: id,
+          evaluationChallengeId: null,
+          state: "DUE",
+        },
+      }),
+    );
+    await issueRollingPurchase({ productId: id, weeks: 1, acceptCheckoutPolicies: true }, "key-1");
     const [init] = calls("/api/v1/billing/subscriptions");
     expect(JSON.parse(init?.body as string)).toEqual({
-      productId: "product-1",
+      productId: id,
+      weeks: 1,
       acceptCheckoutPolicies: true,
     });
     expect(new Headers(init?.headers).get("idempotency-key")).toBe("key-1");

@@ -1,6 +1,8 @@
 # Prop Venturas trader, admin and support blueprint
 
-Created: 2026-10-23, Asia/Kolkata. Status: **PLANNED — implementation not started**.
+Created: 2026-10-23, Asia/Kolkata. Status: **PLANNED — implementation not started** (original plan; see the 2026-11-08 note below).
+
+**2026-11-08 note (PV-ROLLING-MODEL-002):** commercial assumptions in this plan follow the [rolling model policy](../docs/01-product/rolling-model-policy.md): rolling 168-hour subscriptions bought any day for one to four weeks (W1), expiry liquidation without a 3× fee (W2), 240-hour inactivity (W3) and approved rolling campaigns with no calendar period or free Funded activation. The plan describes no new commercial expansion. Where the text below names the earlier Monday period, a 48-hour campaign window, weekend payment window or funded unlock purpose, that text is retired.
 
 ## Objective and interpretation
 
@@ -152,7 +154,7 @@ This is a responsibility diagram; verify exact Worker transport per event. It do
 4. Proposed admin-close command uses dedicated authorization and the existing Engine close logic; never call trader routes with a forged trader identity. Engine authenticates the internal caller and validates durable operator authority/command scope. API returns command identity/status; financial effect completes only with Engine/ledger evidence.
 5. Flatten semantics must be decided before implementation: proposed default is a temporary account entry restriction, cancel working entries, close the explicitly scoped live exposure with genuine executable quotes, reconcile until flat, then retain/remove the restriction according to the approved command policy. New exposure cannot race past the restriction. Quote unavailability produces a visible pending/failed state, never fabricated fills. Preserve other risk/news/breach locks. Do not auto-unlock or auto-adjust balance after closing.
 6. Commands have server-bound account/actor/payload, stable retry identity, concurrency/version guards and durable result lookup. A timeout is unknown, not failure or permission to resubmit under a new key. Audit and financial effects commit consistently; replay cannot duplicate fills, credits, rewards or payouts. Bulk closes are recoverable per-item jobs, not an all-or-nothing promise.
-7. Existing coupon rules include weekly Monday UTC period alignment and a campaign window within the preceding Saturday/Sunday payment window, purposes (purchase/renewal/funded unlock), product/size/customer eligibility, budget and usage caps. Checkout preview is not a reservation or settlement. Preserve redemption concurrency, immutable invoice terms and settled-history semantics; do not expand to arbitrary campaign dates casually.
+7. Coupon rules were tied to a weekly Monday UTC period, a campaign window within a 48-hour weekend payment window and a funded-unlock purpose; those calendar and unlock assumptions are retired. Rolling campaigns (spec §9) carry no calendar period, purposes are purchase, renewal and Funded reactivation, and free Funded activation is prohibited (W1, W2). Preserve product/size/customer eligibility, budget and usage caps. Checkout preview is not a reservation or settlement. Preserve redemption concurrency, immutable invoice terms and settled-history semantics; a coupon and an affiliate code never combine, and arbitrary campaign dates are not added.
 8. Challenge/funded/payout/competition changes follow their actual state machines. Preserve current 35% One-Step consistency and Universal PAID-count tiers/2% original-size gross payout minimum. This design does not redefine founder policies.
 9. Expose safe error codes and reason text. No secrets, private KYC, wallet destinations or raw provider bodies in logs, client bundles, support notes or planning evidence. State-changing access is never inferred from visible buttons.
 
@@ -407,7 +409,7 @@ No financial operation is implicitly sequenced by this development DAG: completi
 
 **Cold-start context and ownership:** Own apps/admin/src/routes/coupons-route.tsx, lib/coupon-api.ts and coupon route tests. API coupon schemas/controllers already cover write, estimate, activate/deactivate, duplicate, analytics, audit and redemptions.
 
-**Tasks:** Build a clear form for code/name, fixed/percentage discount, products/sizes, purposes/renewal stage/customer scope, caps/budget and weekly campaign window. Show server estimate, draft/active state and exact validation. Preserve PRODUCTS_READ/PRODUCTS_MANAGE and route-specific Super Admin/reauth behavior. Expose version conflicts and immutable redemption evidence.
+**Tasks:** Build a clear form for code/name, fixed/percentage discount, products/sizes, purposes/renewal stage/customer scope, caps/budget and the rolling campaign validity window. Show server estimate, draft/active state and exact validation. Preserve PRODUCTS_READ/PRODUCTS_MANAGE and route-specific Super Admin/reauth behavior. Expose version conflicts and immutable redemption evidence.
 
 **Verification:** ADMIN; coupon route/parser tests plus existing API coupon-policy and coupon-http tests. If changing redemption semantics, split a backend unit with API + DB first. Apply the global per-unit CI and evidence rules.
 

@@ -60,15 +60,15 @@ const snapshot = {
       phase: null,
     },
     {
-      id: "plisio",
-      label: "Plisio payment collection",
+      id: "payment-provider",
+      label: "Crypto payment collection",
       status: "UNKNOWN",
       critical: false,
       observedAt: "2026-09-23T10:00:00.000Z",
       latencyMilliseconds: null,
       source: "Durable payment operations query",
       detail: "No recent successful provider observation exists.",
-      phase: "PLISIO",
+      phase: "NOWPAYMENTS",
     },
   ],
   outbox: {
@@ -96,15 +96,41 @@ const snapshot = {
   paymentProvider: {
     status: "OBSERVED",
     source:
-      "payments + payment_events + payment_provider_invoices + payment_reconciliation_attempts",
+      "payments + payment_events + payment_provider_invoices + payment_reconciliation_attempts + payment_provider_inbox + security_events",
     observedAt: "2026-09-23T10:00:00.000Z",
-    activeProvider: "PLISIO",
+    activeProvider: "NOWPAYMENTS",
     configurationValid: true,
     providerHealth: "UNKNOWN",
+    createEnabled: false,
+    signatureProfileState: "NOT_CONFIGURED",
+    pinnedSignatureProfile: null,
+    listingCredentialsConfigured: false,
     activePaymentCount: "2",
     reconciliationBacklogCount: "1",
     reconciliationFailures24Hours: "0",
-    callbackVerificationFailures24Hours: "3",
+    ipnSignatureFailures24Hours: "3",
+    inbox: [
+      { state: "PENDING", count: "4", oldestAgeSeconds: "12.500" },
+      { state: "PROCESSING", count: "0", oldestAgeSeconds: null },
+      { state: "COMPLETED", count: "9007199254740995", oldestAgeSeconds: null },
+      { state: "UNBOUND", count: "2", oldestAgeSeconds: "3600.000" },
+      { state: "FAILED_REVIEW", count: "1", oldestAgeSeconds: "7200.000" },
+    ],
+    unboundCount: "2",
+    failedReviewCount: "1",
+    ipnMatchesByProfile: [
+      { profile: "SORTED_RECURSIVE_JS_NUMBERS", count: "7" },
+      { profile: "SORTED_RECURSIVE_RAW_TOKENS", count: "0" },
+      { profile: "SORTED_TOP_LEVEL_JS_NUMBERS", count: "1" },
+    ],
+    maximumConsecutiveFailures: 12,
+    maxConsecutiveFailuresObserved: "5",
+    lastSuccessAgeSeconds: null,
+    merchantCoinCheck: {
+      state: "NOT_REPORTED",
+      detail: "The merchant coin preflight result is not exposed to this service.",
+    },
+    retiredProviderOpenPaymentCount: "6",
     lastSuccessfulProviderObservationAt: null,
     lastInvoiceCreatedAt: null,
     lastVerifiedCallbackAt: "2026-09-23T09:58:00.000Z",
@@ -139,9 +165,20 @@ describe("SystemHealthRoute", () => {
     expect(screen.getByText("ChallengeActivated")).toBeInTheDocument();
     expect(screen.getByText("300.000 seconds")).toBeInTheDocument();
     expect(screen.getByText("Top 10 pending event types")).toBeInTheDocument();
-    expect(screen.getByText("Plisio payment operations")).toBeInTheDocument();
+    expect(screen.getByText("Payment provider operations")).toBeInTheDocument();
     expect(screen.getByText("Reconciliation due")).toBeInTheDocument();
     expect(screen.getByText("Invalid callbacks · 24h")).toBeInTheDocument();
+    expect(screen.getByText("Active provider: NOWPAYMENTS")).toBeInTheDocument();
+    expect(screen.getByText("Max consecutive failures")).toBeInTheDocument();
+    expect(screen.getByText("5 of 12")).toBeInTheDocument();
+    expect(screen.getByText("Disabled")).toBeInTheDocument();
+    expect(screen.getByText(/NOT_CONFIGURED/)).toBeInTheDocument();
+    expect(screen.getByText("NOT_REPORTED")).toBeInTheDocument();
+    expect(screen.getByRole("table", { name: "Provider callback inbox by state" })).toBeVisible();
+    expect(screen.getByText("12.500 seconds")).toBeInTheDocument();
+    expect(screen.getByText("9007199254740995")).toBeInTheDocument();
+    expect(screen.getByText("FAILED_REVIEW")).toBeInTheDocument();
+    expect(screen.getByText("SORTED_TOP_LEVEL_JS_NUMBERS")).toBeInTheDocument();
     expect(
       screen.getByText("Additional pending event types are omitted from this ranked view."),
     ).toBeInTheDocument();
@@ -159,6 +196,27 @@ describe("SystemHealthRoute", () => {
 
     await waitFor(() => expect(calls).toHaveLength(2));
     expect(await screen.findByText("ChallengeActivated")).toBeInTheDocument();
+  });
+
+  it("rejects a payment health payload with an unknown inbox state or a retired dependency id", () => {
+    const provider = snapshot.paymentProvider;
+    expect(() =>
+      parseSystemHealth({
+        ...snapshot,
+        paymentProvider: {
+          ...provider,
+          inbox: [{ state: "ELSEWHERE", count: "1", oldestAgeSeconds: null }],
+        },
+      }),
+    ).toThrow("invalid system health data");
+    expect(() =>
+      parseSystemHealth({
+        ...snapshot,
+        dependencies: snapshot.dependencies.map((dependency) =>
+          dependency.id === "payment-provider" ? { ...dependency, id: "plisio" } : dependency,
+        ),
+      }),
+    ).toThrow("invalid system health data");
   });
 
   it("rejects a synthetic green response when a named dependency is unknown", () => {

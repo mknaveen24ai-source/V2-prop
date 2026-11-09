@@ -12,6 +12,7 @@ const summary = (overrides: Partial<AccountLifecycleSweepSummary> = {}) => ({
   expiryMaterialized: 0,
   expiryAlreadyRecorded: 0,
   extendedOrRenewed: 1,
+  holdReleased: 0,
   alreadyTerminal: 0,
   skippedLocked: 0,
   unresolvedCoverage: 0,

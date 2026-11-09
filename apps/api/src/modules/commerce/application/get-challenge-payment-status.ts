@@ -1,4 +1,5 @@
 import type { PaymentPersistencePort } from "./payment-ports.js";
+import { safeCheckoutLink } from "./safe-checkout-link.js";
 
 export class GetChallengePaymentStatusUseCase {
   constructor(private readonly persistence: PaymentPersistencePort) {}
@@ -13,7 +14,7 @@ export class GetChallengePaymentStatusUseCase {
       asset: payment.asset,
       network: payment.network,
       providerStatus: payment.providerStatus,
-      checkoutLink: payment.checkoutLink,
+      checkoutLink: safeCheckoutLink(payment.provider, payment.checkoutLink),
       expiresAt: payment.expiresAt?.toISOString() ?? null,
     });
   }

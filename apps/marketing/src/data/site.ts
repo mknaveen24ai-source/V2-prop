@@ -3,7 +3,7 @@ export const EARLY_ACCESS_URL = `mailto:${CONTACT_EMAIL}?subject=${encodeURIComp
 export const SITE_ORIGIN = "https://propventuras.com";
 export const SOCIAL_IMAGE = `${SITE_ORIGIN}/images/og-prop-venturas.png`;
 export const SOCIAL_IMAGE_ALT =
-  "Prop Venturas — Simulated trading. Built around clarity. Pre-launch One-Step evaluations with virtual balances.";
+  "Prop Venturas — Simulated trading. Built around clarity. Pre-launch evaluations with virtual balances.";
 export const WEBSITE_JSON_LD = JSON.stringify({
   "@context": "https://schema.org",
   "@type": "WebSite",
@@ -18,7 +18,7 @@ export const publicPages = [
     label: "Home",
     title: "Prop Venturas — Simulated Trading Evaluations Built Around Clarity",
     description:
-      "Explore Prop Venturas's pre-launch simulated trading platform, one-step evaluations, published risk limits and trader analytics.",
+      "Explore Prop Venturas's pre-launch simulated trading platform, One-Step and Two-Step evaluations, published risk limits and trader analytics.",
   },
   {
     path: "/about",
@@ -37,9 +37,9 @@ export const publicPages = [
   {
     path: "/evaluation",
     label: "Evaluation",
-    title: "One-Step Evaluation & Risk Rules — Prop Venturas",
+    title: "One-Step & Two-Step Evaluation Rules — Prop Venturas",
     description:
-      "Review five weekly pre-launch evaluation sizes and current one-step rules: 12% target, 2% daily drawdown, 4% trailing drawdown and 35% consistency.",
+      "Review five pre-launch evaluation sizes on two plans: One-Step 12% target, Two-Step 6% + 6% targets, 2% daily drawdown, 4% trailing drawdown and 35% consistency.",
   },
   {
     path: "/analytics",

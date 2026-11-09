@@ -1,3 +1,5 @@
+import type { AccountLifecycleResult } from "../account-lifecycle/index.js";
+
 export type CanonicalTradingSymbol =
   | "EURUSD"
   | "GBPUSD"
@@ -102,14 +104,20 @@ export interface TraderPosition {
 
 export type TraderTradeExecutionType =
   "OPEN" | "CLOSE" | "PARTIAL_CLOSE" | "SL" | "TP" | "LIQUIDATION";
-export type TraderTradeCloseReason =
-  | "MANUAL"
-  | "STOP_LOSS"
-  | "TAKE_PROFIT"
-  | "BREACH_LIQUIDATION"
-  | "NEWS_WINDOW"
-  | "COMPETITION_END"
-  | "FRIDAY_SESSION_CLOSE";
+/** Equal to the 0062 `trade_executions_close_reason_check` set (parity-tested). */
+export const TRADER_TRADE_CLOSE_REASONS = [
+  "MANUAL",
+  "STOP_LOSS",
+  "TAKE_PROFIT",
+  "BREACH_LIQUIDATION",
+  "NEWS_WINDOW",
+  "COMPETITION_END",
+  "FRIDAY_SESSION_CLOSE",
+  "SUBSCRIPTION_EXPIRY",
+  "EVALUATION_QUALIFICATION",
+  "ACCOUNT_TERMINATION",
+] as const;
+export type TraderTradeCloseReason = (typeof TRADER_TRADE_CLOSE_REASONS)[number];
 
 export interface TraderTradeHistoryQuery {
   readonly limit: number;
@@ -260,6 +268,11 @@ export type TraderAccountContext =
   | Readonly<{ kind: "COMPETITION" }>;
 
 export interface TraderTradingAccount {
+  /**
+   * Optional lifecycle projection of the accounts page (`GET /trading/accounts`). Absent on
+   * servers that do not compose it; a client must then fetch `TRADER_TRADING_API.lifecycle`.
+   */
+  readonly lifecycle?: AccountLifecycleResult;
   readonly publicAccountId: string;
   readonly purpose: "CHALLENGE" | "FUNDED" | "COMPETITION";
   readonly status: string;
@@ -376,6 +389,10 @@ export const TRADER_TRADING_API = Object.freeze({
     `/api/v1/trading/accounts/${encodeURIComponent(publicAccountId)}/positions`,
   tradeHistory: (publicAccountId: string) =>
     `/api/v1/trading/accounts/${encodeURIComponent(publicAccountId)}/trade-history`,
+  lifecycle: (publicAccountId: string) =>
+    `/api/v1/trading/accounts/${encodeURIComponent(publicAccountId)}/lifecycle`,
+  /** Batched lifecycle read: repeat `accountId` per account (at most 100). */
+  accountLifecycles: "/api/v1/trading/account-lifecycles",
   analytics: (publicAccountId: string) =>
     `/api/v1/trading/accounts/${encodeURIComponent(publicAccountId)}/analytics`,
   modifyProtection: (publicAccountId: string, positionId: string) =>

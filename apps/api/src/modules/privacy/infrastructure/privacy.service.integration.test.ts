@@ -24,7 +24,10 @@ import { FieldCipher } from "../../../platform/security/field-encryption.js";
 import { hashPassword } from "../../auth/shared/index.js";
 import { TraderAuthService } from "../../auth/trader/index.js";
 import { DrizzleUniversalFundedService } from "../../funded/infrastructure/index.js";
+import { activateFundedShellForTest } from "../../funded/infrastructure/funded-activation-fixture.js";
 import { DrizzleUniversalPayoutService } from "../../payouts/infrastructure/drizzle-universal-payout-service.js";
+import { PayoutProceedService } from "../../payouts/application/payout-proceed-service.js";
+import { mapFundedAccountToLifecycle } from "../../payouts/infrastructure/payout-rolling-test-fixtures.js";
 import { createPayoutReleaseGate } from "../../payouts/infrastructure/payout-release-gate.js";
 import { PrivacyService } from "./privacy.service.js";
 
@@ -303,7 +306,19 @@ describe("L-02 / G-02 privacy service", () => {
       database.client,
     ).ensureForApprovedChallenge(challengeId, ACTIVATED_AT);
     fundedAccountId = funded.fundedAccountId;
-    tradingAccountId = funded.tradingAccountId ?? "";
+    // Phase 10: the service creates the shell only; the fixture plants the ACTIVE Funded account.
+    tradingAccountId = (
+      await activateFundedShellForTest(database.client, fundedAccountId, ACTIVATED_AT)
+    ).tradingAccountId;
+    // Phase 10: payout authority needs a lifecycle-mapped, paid account.
+    await mapFundedAccountToLifecycle(database, {
+      userId: SUBJECT_ID,
+      adminId: ADMIN_ID,
+      checkoutId,
+      fundedAccountId,
+      tradingAccountId,
+      size: "10000",
+    });
     // D-55: the funded account starts settled (no unpaid profit); a payout fixture adds profit.
     await settleProfit();
     // Trades on a second account of the subject and one of the control person.
@@ -385,12 +400,52 @@ describe("L-02 / G-02 privacy service", () => {
   }
   beforeEach(() => seed(), 30_000);
 
+  /** The Admin Proceed that releases the account hold a settled payout leaves behind (Phase 8). */
+  async function proceedPayout(payoutId: string) {
+    const versions = (
+      await query<{ payout_version: string; lifecycle_version: string }>(
+        `SELECT p.version::text AS payout_version,l.version::text AS lifecycle_version
+           FROM payout_requests p JOIN account_lifecycles l ON l.funded_account_id=p.funded_account_id
+          WHERE p.id=$1`,
+        [payoutId],
+      )
+    ).rows[0];
+    if (versions === undefined) throw new Error("PROCEED_FIXTURE_MISSING");
+    const service = new PayoutProceedService(
+      database.client,
+      createPayoutReleaseGate({ assertPayoutCompliant: () => Promise.resolve() }),
+    );
+    return runWithAdminAudit(
+      {
+        handler: "AdminPayoutApiController.proceed",
+        surface: "ADMIN",
+        action: "PAYOUT_PROCEED",
+        targetType: "PAYOUT",
+        routeTargetId: payoutId,
+        ip: null,
+        userAgent: null,
+        requestId: randomUUID(),
+        actor: { id: ADMIN_ID, role: "SUPER_ADMIN" },
+        recorded: 0,
+      },
+      () =>
+        service.proceed({
+          payoutId,
+          adminId: ADMIN_ID,
+          expectedPayoutVersion: BigInt(versions.payout_version),
+          expectedLifecycleVersion: BigInt(versions.lifecycle_version),
+          reason: "Reviewed before the next payout",
+          idempotencyKey: randomUUID(),
+        }),
+    );
+  }
+
   async function paidPayout() {
     await addProfit();
     const requested = await payouts.request({
       userId: SUBJECT_ID,
       fundedAccountId,
-      requestedAmount: "100.00000000",
+      requestedAmount: "300.00000000",
       destination: {
         asset: "USDT",
         network: "TRC20",
@@ -492,6 +547,7 @@ describe("L-02 / G-02 privacy service", () => {
         "kyc.json",
         "orders-and-payments.json",
         "accounts.json",
+        "lifecycle-evidence.json",
         "trades.json",
         "payouts.json",
         "support.json",
@@ -543,13 +599,13 @@ describe("L-02 / G-02 privacy service", () => {
       expect(payoutsFile.payouts).toHaveLength(1);
       expect(payoutsFile.payouts[0]).toMatchObject({
         id: payout.id,
-        requested_gross_amount: "100.00000000",
-        trader_net_amount: "60.00000000",
+        requested_gross_amount: "300.00000000",
+        trader_net_amount: "180.00000000",
         status: "PAID",
         network: "TRON_TRC20",
         walletAddress: "TXprivacyFixtureWalletAddress123456",
       });
-      expect(payoutsFile.transfers[0]).toMatchObject({ asset_quantity: "60.00000000" });
+      expect(payoutsFile.transfers[0]).toMatchObject({ asset_quantity: "180.00000000" });
       expect(payoutsFile.statusHistory.length).toBeGreaterThan(3);
       // Review L-4: the reasons admins typed on each step are staff notes, not exported.
       for (const internal of ["Evidence review started", "Evidence verified", "Transfer accepted"])
@@ -637,11 +693,13 @@ describe("L-02 / G-02 privacy service", () => {
     });
 
     it("review L-4: exports the message written for the trader on a rejection, never the staff step notes", async () => {
-      await paidPayout();
+      // A settled rolling payout holds the account until an Admin Proceed, so the rejected request
+      // is released by Proceed before the paid one.
+      await addProfit();
       const second = await payouts.request({
         userId: SUBJECT_ID,
         fundedAccountId,
-        requestedAmount: "100.00000000",
+        requestedAmount: "300.00000000",
         destination: {
           asset: "USDT",
           network: "TRC20",
@@ -668,6 +726,8 @@ describe("L-02 / G-02 privacy service", () => {
         reason: "Please resubmit with a wallet on the TRON network.",
         at: new Date("2026-09-19T11:00:00.000Z"),
       });
+      await proceedPayout(second.id);
+      await paidPayout();
       const { requested } = await exportReady();
       const download = await privacy.downloadExport(SUBJECT_ID, requested.id, {});
       const file = readZip(download.bytes).get("payouts.json")!;
@@ -1123,12 +1183,12 @@ describe("L-02 / G-02 privacy service", () => {
     });
 
     it("refuses while a payout is open, and tells the admin what blocks it", async () => {
-      await paidPayout();
-      // A new request after the first payout is open (REQUESTED).
+      // One payout is open (REQUESTED). A second request cannot exist: the account is held.
+      await addProfit();
       await payouts.request({
         userId: SUBJECT_ID,
         fundedAccountId,
-        requestedAmount: "100.00000000",
+        requestedAmount: "300.00000000",
         destination: {
           asset: "USDT",
           network: "TRC20",

@@ -7,10 +7,13 @@ import {
   createIsolatedTestDatabase,
   queryBalanceFixture,
   resetDatabaseTables,
+  seedVerifiedCalendarFixture,
   type IsolatedTestDatabase,
 } from "@propfirm/database/test-utils";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { DrizzleUniversalFundedService } from "../../funded/infrastructure/index.js";
+import { activateFundedShellForTest } from "../../funded/infrastructure/funded-activation-fixture.js";
+import { mapFundedAccountToLifecycle } from "./payout-rolling-test-fixtures.js";
 import type { GeoIpResolver } from "../../compliance/domain/index.js";
 import { seedKycEvidence } from "../../compliance/infrastructure/kyc-evidence-fixture.js";
 import { createPayoutComplianceCheck } from "../../compliance/infrastructure/payout-compliance-check.js";
@@ -123,7 +126,7 @@ describe("F-03 payout compliance gates", () => {
       `INSERT INTO challenges
          (id,user_id,challenge_order_id,challenge_type,challenge_model_id,model_rule_version_id,
           original_account_size,product_version,current_phase_number,status,created_at,completed_at,version)
-       VALUES ($1,$2,$3,'ONE_STEP',NULL,NULL,5000,1,1,'PASSED',$4,$4,1)`,
+       VALUES ($1,$2,$3,'ONE_STEP',NULL,NULL,10000,1,1,'PASSED',$4,$4,1)`,
       [challengeId, USER_ID, orderId, ACTIVATED_AT],
     );
     kycCaseId = randomUUID();
@@ -137,16 +140,30 @@ describe("F-03 payout compliance gates", () => {
       kycCaseId,
       submittedAt: ACTIVATED_AT,
     });
-    const funded = await new DrizzleUniversalFundedService(
+    const shell = await new DrizzleUniversalFundedService(
       database.client,
     ).ensureForApprovedChallenge(challengeId, ACTIVATED_AT);
-    fundedAccountId = funded.fundedAccountId;
+    fundedAccountId = shell.fundedAccountId;
+    const { tradingAccountId } = await activateFundedShellForTest(
+      database.client,
+      fundedAccountId,
+      ACTIVATED_AT,
+    );
+    await seedVerifiedCalendarFixture(database);
+    await mapFundedAccountToLifecycle(database, {
+      userId: USER_ID,
+      adminId: ADMIN_ID,
+      checkoutId,
+      fundedAccountId,
+      tradingAccountId,
+      size: "10000",
+    });
     await queryBalanceFixture(
       database,
-      funded.tradingAccountId ?? "",
-      `UPDATE trading_accounts SET balance='5300.00000000',equity_snapshot='5300.00000000',
+      tradingAccountId,
+      `UPDATE trading_accounts SET balance='10300.00000000',equity_snapshot='10300.00000000',
               realized_pnl_snapshot='300.00000000' WHERE id=$1`,
-      [funded.tradingAccountId ?? ""],
+      [tradingAccountId],
     );
   }, 30_000);
 
@@ -184,7 +201,7 @@ describe("F-03 payout compliance gates", () => {
     return service.request({
       userId: USER_ID,
       fundedAccountId,
-      requestedAmount: "100.00000000",
+      requestedAmount: "300.00000000",
       destination: {
         asset: "USDT",
         network: "TRON_TRC20",

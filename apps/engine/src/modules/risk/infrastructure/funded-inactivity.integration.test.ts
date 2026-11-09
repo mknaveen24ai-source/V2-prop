@@ -2,7 +2,7 @@ import { seedVerifiedCalendarFixture } from "@propfirm/database/test-utils";
 import { randomUUID } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { loadDatabaseToolingConfig } from "@propfirm/config/database-tooling";
-import { withTransaction, type DatabaseClient } from "@propfirm/database";
+import { withTransaction } from "@propfirm/database";
 import {
   authorizeDestructiveTestDatabase,
   createIsolatedTestDatabase,
@@ -31,6 +31,7 @@ import {
 } from "../application/challenge-risk-use-cases.js";
 import { DrizzleChallengeRiskPersistence } from "./drizzle-challenge-risk-persistence.js";
 import { DrizzleFundedStaticRiskPersistence } from "./drizzle-funded-static-risk-persistence.js";
+import { LegacyFundedInactivityClaimFixture } from "./legacy-inactivity-claim-fixture.js";
 
 const NOW = new Date("2026-10-07T12:00:00Z");
 const REOPENED = new Date("2026-10-07T12:00:01Z");
@@ -41,7 +42,9 @@ const migrationsFolder = fileURLToPath(
 
 describe("funded inactivity durable Engine draining against PostgreSQL", () => {
   let database: IsolatedTestDatabase;
-  let Worker: new (database: DatabaseClient) => { runOnce(now: Date): Promise<number> };
+  // The pre-cutover claim creator (Phase 10 removed the production worker): a fixture issues the
+  // claim with the same SQL, then the Engine recovery under test finishes the liquidation.
+  const Worker = LegacyFundedInactivityClaimFixture;
   let accountId: string;
   let positionId: string;
   let fundedId: string;
@@ -50,10 +53,6 @@ describe("funded inactivity durable Engine draining against PostgreSQL", () => {
       authorization: authorizeDestructiveTestDatabase(loadDatabaseToolingConfig()),
       migrationsFolder,
     });
-    // Compose the actual Worker without introducing a production application dependency.
-    const path = new URL("../../../../../worker/dist/funded-inactivity.js", import.meta.url).href;
-    const workerModule = (await import(path)) as { FundedInactivityWorker: typeof Worker };
-    Worker = workerModule.FundedInactivityWorker;
   }, 30_000);
   beforeEach(async () => {
     await resetDatabaseTables(database);
@@ -87,10 +86,15 @@ describe("funded inactivity durable Engine draining against PostgreSQL", () => {
         [accountId],
       )
     ).rows[0]!.funded_account_id;
-    await database.client.query(
-      "UPDATE funded_accounts SET inactivity_deadline_at=$2 WHERE id=$1",
-      [fundedId, NOW],
-    );
+    // Pre-cutover evidence: the legacy deadline pair is immutable after Phase 10, so it is planted
+    // through the isolated-database fixture seam (a no-op setting before the seal migration).
+    await withTransaction(database.client.pool, async (transaction) => {
+      await transaction.query("SELECT set_config('propfirm.legacy_history_fixture','on',true)", []);
+      await transaction.query("UPDATE funded_accounts SET inactivity_deadline_at=$2 WHERE id=$1", [
+        fundedId,
+        NOW,
+      ]);
+    });
     await database.client.query(
       `INSERT INTO drawdown_states(trading_account_id,drawdown_type,reference_balance,current_floor,rule_percent,updated_at)
        VALUES($1,'STATIC',5000,4900,2,$2)`,
@@ -234,7 +238,7 @@ describe("funded inactivity durable Engine draining against PostgreSQL", () => {
     });
   });
 
-  it("cancels orders, waits through closed markets, settles accepted bid and resumes after a crash", async () => {
+  it("ENG-LEG-3 a pre-cutover claim (fixture-created) cancels orders, waits through closed markets, settles accepted bid and resumes after a crash", async () => {
     const first = engine();
     try {
       await first.runtime.start();

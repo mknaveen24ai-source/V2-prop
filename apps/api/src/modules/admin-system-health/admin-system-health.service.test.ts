@@ -1,21 +1,42 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+const configured = vi.hoisted(() => ({
+  payment: {},
+}));
+
+function mockPaymentConfig(overrides: {
+  provider?: "mock" | "nowpayments";
+  pinned?: string | null;
+  createEnabled?: boolean;
+  credentials?: boolean;
+  listing?: boolean;
+}) {
+  const credentials = overrides.credentials ?? false;
+  configured.payment = {
+    provider: overrides.provider ?? "mock",
+    nowpayments: {
+      apiKey: credentials ? "api-key-for-health-test" : null,
+      ipnSecret: credentials ? "ipn-secret-for-health-test" : null,
+      ipnSignatureProfile: overrides.pinned ?? null,
+      authEmail: overrides.listing === true ? "listing@example.test" : null,
+      authPassword: overrides.listing === true ? "listing-password" : null,
+      ipnCallbackUrl: credentials ? "https://api.example.test/ipn" : null,
+      successUrl: credentials ? "https://app.example.test/ok" : null,
+      cancelUrl: credentials ? "https://app.example.test/cancel" : null,
+      createEnabled: overrides.createEnabled ?? false,
+    },
+    reconciliation: { staleAfterSeconds: 120, maximumConsecutiveFailures: 12 },
+  };
+}
+mockPaymentConfig({});
+
 vi.mock("@propfirm/config/server", () => ({
   loadApiConfig: () => ({
     internal: {
       engineBaseUrl: "http://engine.internal.test",
       requestTimeoutMilliseconds: 100,
     },
-    payment: {
-      provider: "mock",
-      plisio: {
-        apiKey: null,
-        callbackUrl: null,
-        successUrl: null,
-        failureUrl: null,
-      },
-      reconciliation: { staleAfterSeconds: 120 },
-    },
+    payment: configured.payment,
   }),
 }));
 
@@ -42,7 +63,11 @@ function databaseRow() {
     active_payment_count: "0",
     reconciliation_backlog_count: "0",
     reconciliation_failures_24_hours: "0",
-    callback_verification_failures_24_hours: "0",
+    ipn_signature_failures_24_hours: "0",
+    inbox_state_counts: [],
+    ipn_matches_by_profile: [],
+    max_consecutive_failures_observed: "0",
+    retired_provider_open_payment_count: "0",
     last_successful_provider_observation_at: null,
     last_invoice_created_at: null,
     last_verified_callback_at: null,
@@ -138,7 +163,7 @@ describe("AdminSystemHealthService", () => {
         expect.objectContaining({ id: "database", status: "HEALTHY" }),
         expect.objectContaining({ id: "engine", status: "HEALTHY", phase: "READY" }),
         expect.objectContaining({ id: "outbox-publisher", status: "UNKNOWN" }),
-        expect.objectContaining({ id: "plisio", status: "UNKNOWN", phase: "MOCK" }),
+        expect.objectContaining({ id: "payment-provider", status: "UNKNOWN", phase: "MOCK" }),
       ]),
     );
     expect(result.paymentProvider).toMatchObject({
@@ -147,6 +172,14 @@ describe("AdminSystemHealthService", () => {
       configurationValid: false,
       providerHealth: "UNKNOWN",
       reconciliationBacklogCount: "0",
+      createEnabled: false,
+      signatureProfileState: "NOT_CONFIGURED",
+      pinnedSignatureProfile: null,
+      unboundCount: "0",
+      failedReviewCount: "0",
+      lastSuccessAgeSeconds: null,
+      merchantCoinCheck: { state: "NOT_REPORTED" },
+      retiredProviderOpenPaymentCount: "0",
     });
     expect(request).toHaveBeenCalledWith(
       "http://engine.internal.test/ready",
@@ -322,5 +355,143 @@ describe("AdminSystemHealthService", () => {
       status: "UNAVAILABLE",
       phase: null,
     });
+  });
+});
+
+describe("AdminSystemHealthService payment provider evidence", () => {
+  const readyEngine = () =>
+    vi.fn().mockResolvedValue(new Response(JSON.stringify(engineReady()), { status: 200 }));
+
+  async function paymentHealth(
+    row: Record<string, unknown>,
+    config: Parameters<typeof mockPaymentConfig>[0],
+  ) {
+    vi.stubGlobal("fetch", readyEngine());
+    mockPaymentConfig(config);
+    const test = service(vi.fn().mockResolvedValue({ rows: [{ ...databaseRow(), ...row }] }));
+    const result = await test.health.read();
+    return { result, query: test.query };
+  }
+
+  afterEach(() => mockPaymentConfig({}));
+
+  it("parameterizes the active provider and keeps PLISIO only for the retired-row count", async () => {
+    const { query } = await paymentHealth(
+      {},
+      { provider: "nowpayments", credentials: true, createEnabled: true },
+    );
+    const [text, parameters] = query.mock.calls[0] as [string, unknown[]];
+    expect(parameters).toEqual(["NOWPAYMENTS"]);
+    expect(text.match(/'PLISIO'/g)).toHaveLength(1);
+    expect(text).toContain("payment.provider='PLISIO'");
+    expect(text).not.toMatch(/PLISIO_CALLBACK/);
+  });
+
+  it("reports inbox states, exact ages, profile matches and an exact last-success age", async () => {
+    const { result } = await paymentHealth(
+      {
+        inbox_state_counts: [
+          { state: "PENDING", count: "3", oldestAgeSeconds: "12.500" },
+          { state: "UNBOUND", count: "2", oldestAgeSeconds: "3600.000" },
+          { state: "COMPLETED", count: "9007199254740993", oldestAgeSeconds: null },
+        ],
+        ipn_matches_by_profile: [
+          { profile: "SORTED_RECURSIVE_JS_NUMBERS", count: "7" },
+          { profile: "SORTED_TOP_LEVEL_JS_NUMBERS", count: "1" },
+        ],
+        ipn_signature_failures_24_hours: "4",
+        max_consecutive_failures_observed: "5",
+        retired_provider_open_payment_count: "6",
+        last_successful_provider_observation_at: new Date("2026-09-23T09:59:00.250Z"),
+      },
+      { provider: "nowpayments", credentials: true, createEnabled: true, listing: true },
+    );
+    expect(result.paymentProvider).toMatchObject({
+      status: "OBSERVED",
+      activeProvider: "NOWPAYMENTS",
+      configurationValid: true,
+      providerHealth: "HEALTHY",
+      listingCredentialsConfigured: true,
+      ipnSignatureFailures24Hours: "4",
+      unboundCount: "2",
+      failedReviewCount: "0",
+      maximumConsecutiveFailures: 12,
+      maxConsecutiveFailuresObserved: "5",
+      lastSuccessAgeSeconds: "59.750",
+      retiredProviderOpenPaymentCount: "6",
+    });
+    if (result.paymentProvider.status !== "OBSERVED") throw new Error("Expected observed");
+    expect(result.paymentProvider.inbox.map((entry) => [entry.state, entry.count])).toEqual([
+      ["PENDING", "3"],
+      ["PROCESSING", "0"],
+      ["COMPLETED", "9007199254740993"],
+      ["UNBOUND", "2"],
+      ["FAILED_REVIEW", "0"],
+    ]);
+    expect(result.paymentProvider.inbox[0]?.oldestAgeSeconds).toBe("12.500");
+    expect(result.paymentProvider.ipnMatchesByProfile).toEqual([
+      { profile: "SORTED_RECURSIVE_JS_NUMBERS", count: "7" },
+      { profile: "SORTED_RECURSIVE_RAW_TOKENS", count: "0" },
+      { profile: "SORTED_TOP_LEVEL_JS_NUMBERS", count: "1" },
+    ]);
+    expect(result.dependencies).toContainEqual(
+      expect.objectContaining({ id: "payment-provider", status: "HEALTHY", phase: "NOWPAYMENTS" }),
+    );
+  });
+
+  it("degrades for failed-review inbox rows, due backlog, or disabled creation", async () => {
+    const config = { provider: "nowpayments", credentials: true, createEnabled: true } as const;
+    const failedReview = await paymentHealth(
+      { inbox_state_counts: [{ state: "FAILED_REVIEW", count: "1", oldestAgeSeconds: "5.000" }] },
+      config,
+    );
+    expect(failedReview.result.paymentProvider).toMatchObject({
+      providerHealth: "DEGRADED",
+      failedReviewCount: "1",
+    });
+    const backlog = await paymentHealth({ reconciliation_backlog_count: "2" }, config);
+    expect(backlog.result.paymentProvider).toMatchObject({ providerHealth: "DEGRADED" });
+    const disabled = await paymentHealth(
+      {
+        last_successful_provider_observation_at: new Date("2026-09-23T09:59:00.000Z"),
+      },
+      { ...config, createEnabled: false },
+    );
+    expect(disabled.result.paymentProvider).toMatchObject({
+      providerHealth: "DEGRADED",
+      createEnabled: false,
+    });
+  });
+
+  it("reports a pinned signature profile and incomplete credentials as unknown", async () => {
+    const pinned = await paymentHealth(
+      {},
+      {
+        provider: "nowpayments",
+        credentials: true,
+        createEnabled: true,
+        pinned: "SORTED_RECURSIVE_RAW_TOKENS",
+      },
+    );
+    expect(pinned.result.paymentProvider).toMatchObject({
+      signatureProfileState: "PINNED",
+      pinnedSignatureProfile: "SORTED_RECURSIVE_RAW_TOKENS",
+    });
+    const incomplete = await paymentHealth({}, { provider: "nowpayments", credentials: false });
+    expect(incomplete.result.paymentProvider).toMatchObject({
+      configurationValid: false,
+      providerHealth: "UNKNOWN",
+    });
+  });
+
+  it("fails closed to UNAVAILABLE when the inbox payload is malformed", async () => {
+    const { result } = await paymentHealth(
+      { inbox_state_counts: [{ state: "ELSEWHERE", count: "1" }] },
+      { provider: "nowpayments", credentials: true, createEnabled: true },
+    );
+    expect(result.paymentProvider.status).toBe("UNAVAILABLE");
+    expect(result.dependencies).toContainEqual(
+      expect.objectContaining({ id: "payment-provider", status: "UNKNOWN" }),
+    );
   });
 });

@@ -52,6 +52,7 @@ import {
 } from "../lib/account-operations-api";
 import { formatCurrencyForDisplay, formatPercentDecimal } from "../lib/decimal-display";
 import { formText } from "../lib/form-data";
+import { payoutRequestState } from "../lib/payout-request-state";
 
 type State =
   | Readonly<{ status: "loading" }>
@@ -86,7 +87,7 @@ export function PayoutsRoute() {
   const [submitting, setSubmitting] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
   const submitGuard = React.useRef(false);
-  const idempotency = React.useRef<string | null>(null);
+  const idempotency = React.useRef<{ scope: string; key: string } | null>(null);
   const fundedAccountId = params.get("fundedAccountId");
 
   React.useEffect(() => {
@@ -144,11 +145,16 @@ export function PayoutsRoute() {
     setError(null);
     const form = new FormData(event.currentTarget);
     try {
-      idempotency.current ??= crypto.randomUUID();
+      const amount = formText(form, "amount");
+      // One retry identity per exact account and amount; a different intent gets a new key.
+      const scope = `${fundedAccountId}:${amount}`;
+      if (idempotency.current?.scope !== scope) {
+        idempotency.current = { scope, key: crypto.randomUUID() };
+      }
       await requestPayout(
         {
           fundedAccountId,
-          requestedAmount: formText(form, "amount"),
+          requestedAmount: amount,
           password: formText(form, "password"),
           destination: {
             asset: "USDT",
@@ -157,7 +163,7 @@ export function PayoutsRoute() {
             confirmWallet: formText(form, "confirmWallet"),
           },
         },
-        idempotency.current,
+        idempotency.current.key,
       );
       idempotency.current = null;
       event.currentTarget.reset();
@@ -174,35 +180,31 @@ export function PayoutsRoute() {
 
   const accounts = state.status === "ready" ? state.accounts : [];
   const selected = accounts.find((account) => account.fundedAccountId === fundedAccountId);
-  const canRequest =
-    eligibility !== null &&
-    eligibility.fundedAccountId === fundedAccountId &&
-    !eligibilityLoading &&
-    eligibility.paymentWindowOpen &&
-    eligibility.billingAllowed &&
-    eligibility.minimumMet &&
-    eligibility.cycleOpen &&
-    eligibility.kycApproved &&
-    !eligibility.hasActivePayout &&
-    eligibility.openPositionCount === 0 &&
-    eligibility.pendingOrderCount === 0 &&
-    selected?.status === "ACTIVE";
+  const requestState = payoutRequestState(
+    eligibility !== null && eligibility.fundedAccountId === fundedAccountId ? eligibility : null,
+    selected?.status === "ACTIVE",
+    eligibilityLoading,
+  );
+  const canRequest = requestState.canRequest;
 
   return (
     <CommerceShell sectionLabel="Payout workspace">
       <ContentContainer className="flex flex-col gap-6 py-6 sm:gap-8 sm:py-8">
         <p>
-          New eligible payout requests open Saturday–Sunday UTC. Trader shares: 60%, 70%, 80%, 90%,
-          then 100% for the fifth and all subsequent payouts. A billing lock prevents new requests;
-          historical and pending requests remain visible.
+          Payout requests are available whenever your account is eligible. Trader shares: 60%, 70%,
+          80%, 90%, then 100% for the fifth and all subsequent payouts. Historical and pending
+          requests remain visible.
         </p>
-        {eligibility && !eligibility.billingAllowed && (
-          <p role="alert">Payouts are billing locked. Review subscriptions and funded recovery.</p>
+        {requestState.proceedNotice === null ? null : (
+          <Alert>
+            <AlertTitle>Trading access is held</AlertTitle>
+            <AlertDescription>{requestState.proceedNotice}</AlertDescription>
+          </Alert>
         )}
         <PageHeader
           title="Weekly funded payouts"
           description="Eligibility is per funded account. Starting principal is never withdrawable."
-          aside={<Badge variant="outline">7-day rolling cycle</Badge>}
+          aside={<Badge variant="outline">Rolling payouts</Badge>}
         />
         {state.status === "loading" ? (
           <div className="flex min-h-48 items-center justify-center" role="status">
@@ -290,28 +292,18 @@ export function PayoutsRoute() {
                         </p>
                       </div>
                       <div className="rounded-md border border-border bg-background-secondary p-4">
-                        <p className="text-caption text-muted-foreground">Cycle</p>
+                        <p className="text-caption text-muted-foreground">Payout number</p>
                         <p className="mt-2 text-sm font-semibold">
-                          {eligibility.cycleOpen
-                            ? "Open now"
-                            : `Opens ${date(eligibility.eligibleAt)}`}
+                          #{eligibility.nextPayoutNumber}
                         </p>
                       </div>
                     </div>
                   )}
-                  {eligibility !== null && !canRequest ? (
+                  {eligibility !== null && !eligibilityLoading && !canRequest ? (
                     <Alert>
                       <AlertTitle>Request not available</AlertTitle>
                       <AlertDescription>
-                        {eligibility.hasActivePayout
-                          ? "An active payout already exists for this account."
-                          : eligibility.openPositionCount > 0 || eligibility.pendingOrderCount > 0
-                            ? "Close positions and remove pending orders before requesting."
-                            : !eligibility.minimumMet
-                              ? `Eligible gross profit must reach ${formatCurrencyForDisplay(eligibility.minimumGrossAmount, "USD")}.`
-                              : !eligibility.cycleOpen
-                                ? `The next cycle opens ${date(eligibility.eligibleAt)}.`
-                                : "This account is not currently eligible."}
+                        {requestState.reason ?? "This account is not currently eligible."}
                       </AlertDescription>
                     </Alert>
                   ) : null}
@@ -376,18 +368,25 @@ export function PayoutsRoute() {
                     <Field>
                       <FieldLabel htmlFor="payout-amount">Gross profit amount</FieldLabel>
                       <Input
+                        key={requestState.prefilledAmount ?? "partial"}
                         id="payout-amount"
                         name="amount"
                         required
+                        {...(requestState.prefilledAmount === null
+                          ? {}
+                          : { defaultValue: requestState.prefilledAmount })}
+                        readOnly={requestState.amountReadOnly}
                         inputMode="decimal"
                         pattern="(?:0|[1-9][0-9]*)\.[0-9]{8}"
                         placeholder={eligibility?.minimumGrossAmount}
                         disabled={!canRequest}
                       />
                       <FieldDescription>
-                        {eligibility === null
-                          ? "Minimum gross payout: 2% of original funded size."
-                          : `Minimum gross payout: ${formatCurrencyForDisplay(eligibility.minimumGrossAmount, "USD")} (2% of original funded size).`}
+                        {requestState.amountReadOnly
+                          ? "Your first five payouts must be the full eligible amount shown, so this amount cannot be edited."
+                          : eligibility === null
+                            ? "Minimum gross payout: 2% of original funded size."
+                            : `Minimum gross payout: ${formatCurrencyForDisplay(eligibility.minimumGrossAmount, "USD")} (2% of original funded size).`}
                       </FieldDescription>
                     </Field>
                     <Field>

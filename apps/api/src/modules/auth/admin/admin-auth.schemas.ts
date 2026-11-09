@@ -8,6 +8,7 @@ export const ADMIN_REAUTH_SCOPES = [
   "RISK_HOLD_RESOLUTION",
   "PAYOUT_PROVIDER_SEND",
   "PAYOUT_MARK_PAID",
+  "PAYOUT_PROCEED",
   "CERTIFICATE_REVOKE",
   "SECURITY_CONFIG_CHANGE",
   "PROVIDER_CREDENTIAL_CHANGE",
@@ -19,9 +20,18 @@ export const ADMIN_REAUTH_SCOPES = [
   "COMPETITION_GOVERNANCE",
   "NEWS_CALENDAR_PUBLISH",
   "COUPON_FREE_GRANT",
-  "COUPON_FUNDED_UNLOCK",
   // L-02: executing an approved data-subject erasure is irreversible.
   "PRIVACY_ERASURE",
+  // PV-ROLLING-MODEL-002 Phase 5: single-use proofs for money-affecting configuration and finance.
+  "AFFILIATE_COMMISSION_CHANGE",
+  "AFFILIATE_DISCOUNT_CHANGE",
+  "AFFILIATE_CATEGORY_POLICY_ACTIVATE",
+  "AFFILIATE_WITHDRAWAL_DECISION",
+  "BILLING_RECEIPT_RELEASE",
+  // PV-ROLLING-MODEL-002 Phase 8: narrowly named single-use proofs for guarded Admin adapters.
+  "RISK_BOUNDARY_DAY_RELEASE",
+  "EVALUATION_RECONCILIATION_RESOLVE",
+  "SUBSCRIPTION_PRICE_PUBLISH",
 ] as const;
 
 const email = z.string().trim().email().max(320);

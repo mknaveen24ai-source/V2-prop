@@ -98,13 +98,10 @@ export async function applyMigrations<Schema extends Record<string, unknown>>(
 export type MigrationCommandResult = "checked" | "applied";
 
 /**
- * X8 / P2-R3: journaled migrations that were never shipped and may still be replaced. Phase 6
- * removes an entry when that migration's reviewed content lands.
+ * X8 / P2-R3: journaled migrations that were never shipped and may still be replaced. The mechanism is
+ * kept for future drafts; Phase 6 landed the reviewed content of 0059 and 0060, so the list is empty.
  */
-export const UNSHIPPED_DRAFT_MIGRATION_TAGS = [
-  "0059_daily_reference_max_balance_equity",
-  "0060_boundary_day_admin_release",
-] as const;
+export const UNSHIPPED_DRAFT_MIGRATION_TAGS: readonly string[] = [];
 
 export type UnshippedDraftMigrationReason = "APP_ENV_NOT_TEST" | "TEST_DATABASE_NAME_REQUIRED";
 
@@ -134,25 +131,28 @@ function databaseNameOf(databaseUrl: string): string {
   }
 }
 
-async function listPresentDraftTags(migrationsFolder: string): Promise<string[]> {
+async function listPresentDraftTags(
+  migrationsFolder: string,
+  draftTags: readonly string[],
+): Promise<string[]> {
   const journal = JSON.parse(
     await readFile(join(migrationsFolder, "meta", "_journal.json"), "utf8"),
   ) as { readonly entries: readonly { readonly tag: string }[] };
-  const drafts: readonly string[] = UNSHIPPED_DRAFT_MIGRATION_TAGS;
-  return journal.entries.map((entry) => entry.tag).filter((tag) => drafts.includes(tag));
+  return journal.entries.map((entry) => entry.tag).filter((tag) => draftTags.includes(tag));
 }
 
 export async function runMigrationCommand(
   config: DatabaseToolingConfig,
   apply: () => Promise<void>,
   migrationsFolder: string,
+  draftTags: readonly string[] = UNSHIPPED_DRAFT_MIGRATION_TAGS,
 ): Promise<MigrationCommandResult> {
   if (config.migrationMode === "check") {
     return "checked";
   }
 
   // A malformed or unreadable journal throws here, before apply(): the guard fails closed.
-  const drafts = await listPresentDraftTags(migrationsFolder);
+  const drafts = await listPresentDraftTags(migrationsFolder, draftTags);
   if (drafts.length > 0) {
     if (config.appEnv !== "test") {
       throw new UnshippedDraftMigrationError(drafts, config.appEnv, "APP_ENV_NOT_TEST");

@@ -52,6 +52,7 @@ describe("PostgreSQL database foundation", () => {
     expect(tables.rows.map((row) => row.table_name)).toEqual([
       "account_activity_events",
       "account_day_authorities",
+      "account_day_boundary_releases",
       "account_events",
       "account_lifecycle_accounts",
       "account_lifecycle_adoptions",
@@ -70,11 +71,20 @@ describe("PostgreSQL database foundation", () => {
       "admin_permissions",
       "admin_sessions",
       "admin_totp_recovery_codes",
+      "affiliate_attribution_periods",
       "affiliate_attributions",
+      "affiliate_category_policy_versions",
       "affiliate_codes",
+      "affiliate_commission_events",
+      "affiliate_commission_overrides",
       "affiliate_commissions",
       "affiliate_customer_links",
+      "affiliate_discount_redemptions",
+      "affiliate_discount_versions",
       "affiliate_profiles",
+      "affiliate_renewal_progress",
+      "affiliate_withdrawal_attempts",
+      "affiliate_withdrawal_requests",
       "balance_adjustments",
       "balance_mutations",
       "billing_obligations",
@@ -133,6 +143,7 @@ describe("PostgreSQL database foundation", () => {
       "economic_events",
       "email_verification_tokens",
       "engine_risk_continuity_epochs",
+      "evaluation_equity_witnesses",
       "evaluation_qualification_reconciliations",
       "evaluation_qualifications",
       "fraud_scan_state",
@@ -158,6 +169,8 @@ describe("PostgreSQL database foundation", () => {
       "kyc_submissions",
       "ledger_entries",
       "ledger_transactions",
+      "legacy_billing_dispositions",
+      "lifecycle_authority_state",
       "manual_news_audit",
       "manual_news_control",
       "manual_news_publications",
@@ -169,6 +182,7 @@ describe("PostgreSQL database foundation", () => {
       "password_reset_tokens",
       "payment_events",
       "payment_mismatch_reviews",
+      "payment_provider_inbox",
       "payment_provider_invoices",
       "payment_reconciliation_attempts",
       "payments",
@@ -196,6 +210,7 @@ describe("PostgreSQL database foundation", () => {
       "scaling_reviews",
       "scaling_target_operations",
       "security_events",
+      "subscription_price_versions",
       "support_agent_permissions",
       "support_agents",
       "support_credentials",
@@ -223,7 +238,7 @@ describe("PostgreSQL database foundation", () => {
       [],
     );
 
-    expect(appliedMigrations.rows[0]?.count).toBe("63");
+    expect(appliedMigrations.rows[0]?.count).toBe("69");
 
     const index = await testDatabase.client.query<{ indexdef: string }>(
       `SELECT indexdef

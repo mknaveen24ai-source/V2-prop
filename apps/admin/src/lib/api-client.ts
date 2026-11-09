@@ -147,8 +147,12 @@ export function createAdminApiClient({
     const method = options.method ?? "GET";
     const headers = new Headers();
     for (const [name, value] of Object.entries(options.headers ?? {})) {
-      if (name.toLowerCase() !== "x-admin-reauth-proof") {
+      const header = name.toLowerCase();
+      if (header !== "x-admin-reauth-proof" && header !== "idempotency-key") {
         throw new Error("Unsupported Admin API header");
+      }
+      if (header === "idempotency-key" && !/^[A-Za-z0-9._:-]{1,128}$/.test(value)) {
+        throw new Error("Invalid idempotency key");
       }
       headers.set(name, value);
     }

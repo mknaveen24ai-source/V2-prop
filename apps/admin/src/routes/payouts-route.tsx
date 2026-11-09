@@ -11,6 +11,7 @@ import {
 import { Input } from "@propfirm/ui/components/input";
 import { Textarea } from "@propfirm/ui/components/textarea";
 import { PayoutReconciliationStatus } from "../components/payout-reconciliation-status";
+import { PayoutProceedPanel } from "../components/payout-proceed-panel";
 import { PayoutRiskFlags } from "../components/payout-risk-flags";
 import { DateValue, Notice, ResourcePanel, Status } from "../components/ui";
 import { errorMessage, useResource } from "../hooks/use-resource";
@@ -208,6 +209,16 @@ export function PayoutsRoute() {
                   >
                     Open trader {selected.userId}
                   </Link>
+                  {(selected.status === "PAID" ||
+                    selected.status === "REJECTED" ||
+                    selected.status === "CANCELLED") && (
+                    <PayoutProceedPanel
+                      key={selected.id}
+                      payoutId={selected.id}
+                      fundedAccountId={selected.fundedAccountId}
+                      settlement={selected.settlement}
+                    />
+                  )}
                   <PayoutRiskFlags payoutId={selected.id} />
                   <PayoutReconciliationStatus transfer={reconciliationByPayout.get(selected.id)} />
                   {selected.status === "PAID" &&

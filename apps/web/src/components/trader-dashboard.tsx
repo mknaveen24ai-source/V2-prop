@@ -41,6 +41,7 @@ import type {
   TraderChallengeDetail,
   TraderChallengeSummary,
 } from "../lib/trader-api";
+import { AccountLifecyclePanel } from "./account-lifecycle-panel";
 import { ContentContainer } from "./content-container";
 import { PageHeader } from "./page-header";
 import { ChallengeTargetGauge } from "./challenge-target-gauge";
@@ -430,6 +431,13 @@ function AccountOverview({ challenge }: { readonly challenge: TraderChallengeDet
       </CardContent>
     </Card>
   );
+}
+
+/** Dashboard strip: both account clocks for the selected challenge's account. */
+function LifecycleStrip({ challenge }: { readonly challenge: TraderChallengeDetail }) {
+  const progress = challenge.progressSummary;
+  if (progress === null) return null;
+  return <AccountLifecyclePanel publicAccountId={progress.displayId} variant="compact" />;
 }
 
 function RiskFact({
@@ -867,6 +875,7 @@ export function TraderDashboard({
             <ChallengeOverview challenge={detail.data} />
             <AccountOverview challenge={detail.data} />
           </div>
+          <LifecycleStrip challenge={detail.data} />
           <RiskSummary challenge={detail.data} />
           <QualificationSummary challenge={detail.data} />
           <ChallengeCollection

@@ -4,6 +4,7 @@ import { createDatabaseClient } from "../client/index.js";
 import { applyMigrations } from "../migrations/migrate.js";
 import { setBalanceMutationSource } from "../operations/balance-mutation-source.js";
 import { withTransaction } from "../transactions/index.js";
+import type { DatabaseTransaction } from "../transactions/index.js";
 import type { DatabaseToolingConfig } from "@propfirm/config/database-tooling";
 import type { DatabaseClient } from "../client/index.js";
 import type { QueryResult, QueryResultRow } from "pg";
@@ -397,6 +398,28 @@ export async function queryBalanceFixture<Row extends QueryResultRow>(
   });
 }
 
+/** Migration 0068 fixture seam: runs `operation` in one transaction with
+ * `propfirm.legacy_history_fixture = 'on'` (transaction-local `set_config`), so a test may seed a
+ * legacy-shaped (Monday-calendar) billing row that the seal otherwise refuses. Only a database
+ * created by the isolated factory (name ending `_test_vitest_<16 hex>`) honours the setting; the
+ * database function also re-checks the name. Use it only for history, adoption and legacy-shape
+ * tests; every other test seeds the rolling shape. Pass a factory database to open the transaction,
+ * or an already open transaction (the setting then lasts until that transaction ends). */
+export async function withLegacyHistoryFixture<Result>(
+  target: IsolatedTestDatabase | DatabaseTransaction,
+  operation: (transaction: DatabaseTransaction) => Promise<Result>,
+): Promise<Result> {
+  const run = async (transaction: DatabaseTransaction): Promise<Result> => {
+    await transaction.query("SELECT set_config('propfirm.legacy_history_fixture','on',true)", []);
+    return operation(transaction);
+  };
+  if ("client" in target) {
+    assertFactoryCreatedDatabase(target);
+    return withTransaction(target.client.pool, run);
+  }
+  return run(target);
+}
+
 /** DDL-controlled fake database wall clock, only on factory-created test databases.
  * Production SQL never reads a caller-set GUC or application timestamp as its clock.
  */
@@ -514,37 +537,40 @@ export async function seedWeeklyTradingFixture(
   const id = randomUUID(),
     obligation = randomUUID(),
     payment = randomUUID();
-  await database.client.query(
-    `INSERT INTO weekly_subscriptions(id,user_id,initial_checkout_id,evaluation_challenge_id,funded_account_id,account_size,weekly_fee,unlock_fee,renewal_anchor,paid_through,billing_state,created_at,updated_at) VALUES($1::uuid,$2,$3,$4,$5,$6,$7,$7::numeric*3,$8,$9,'PAID',$10,$10)`,
-    [
-      id,
-      account.user_id,
-      checkout,
-      challenge ?? null,
-      funded ?? null,
-      product.account_size,
-      product.base_price,
-      start,
-      end,
-      at,
-    ],
-  );
-  await database.client.query(
-    `INSERT INTO billing_obligations(id,subscription_id,purpose,period_start,period_end,deadline,amount,commission_basis,state,idempotency_key,created_at,updated_at) VALUES($1::uuid,$2,'SUBSCRIPTION_PURCHASE',$3,$4,$3,$5,$5,'DUE',$1::text,$6,$6)`,
-    [obligation, id, start, end, product.base_price, at],
-  );
-  await database.client.query(
-    `INSERT INTO payments(id,public_payment_id,idempotency_key,user_id,purpose,challenge_checkout_id,billing_obligation_id,asset,network,status,provider,created_at,updated_at) VALUES($1::uuid,$1::text,$1::text,$2,'SUBSCRIPTION_PURCHASE',$3,$4,'CRYPTO','PLISIO_HOSTED','CONFIRMED','PLISIO',$5,$5)`,
-    [payment, account.user_id, checkout, obligation, at],
-  );
-  await database.client.query(
-    `INSERT INTO billing_periods(id,subscription_id,obligation_id,payment_id,period_start,period_end,created_at) VALUES($1::uuid,$2,$3,$4,$5,$6,$7)`,
-    [randomUUID(), id, obligation, payment, start, end, at],
-  );
-  await database.client.query(
-    "UPDATE billing_obligations SET state='SETTLED',settled_at=$2,settlement_identifier=$1::text WHERE id=$1",
-    [obligation, at],
-  );
+  // Explicitly legacy-shaped (Monday-calendar) history: seeded through the migration 0068 seam.
+  await withLegacyHistoryFixture(database, async (tx) => {
+    await tx.query(
+      `INSERT INTO weekly_subscriptions(id,user_id,initial_checkout_id,evaluation_challenge_id,funded_account_id,account_size,weekly_fee,unlock_fee,renewal_anchor,paid_through,billing_state,created_at,updated_at) VALUES($1::uuid,$2,$3,$4,$5,$6,$7,$7::numeric*3,$8,$9,'PAID',$10,$10)`,
+      [
+        id,
+        account.user_id,
+        checkout,
+        challenge ?? null,
+        funded ?? null,
+        product.account_size,
+        product.base_price,
+        start,
+        end,
+        at,
+      ],
+    );
+    await tx.query(
+      `INSERT INTO billing_obligations(id,subscription_id,purpose,period_start,period_end,deadline,amount,commission_basis,state,idempotency_key,created_at,updated_at) VALUES($1::uuid,$2,'SUBSCRIPTION_PURCHASE',$3,$4,$3,$5,$5,'DUE',$1::text,$6,$6)`,
+      [obligation, id, start, end, product.base_price, at],
+    );
+    await tx.query(
+      `INSERT INTO payments(id,public_payment_id,idempotency_key,user_id,purpose,challenge_checkout_id,billing_obligation_id,asset,network,status,provider,created_at,updated_at) VALUES($1::uuid,$1::text,$1::text,$2,'SUBSCRIPTION_PURCHASE',$3,$4,'CRYPTO','PLISIO_HOSTED','CONFIRMED','PLISIO',$5,$5)`,
+      [payment, account.user_id, checkout, obligation, at],
+    );
+    await tx.query(
+      `INSERT INTO billing_periods(id,subscription_id,obligation_id,payment_id,period_start,period_end,created_at) VALUES($1::uuid,$2,$3,$4,$5,$6,$7)`,
+      [randomUUID(), id, obligation, payment, start, end, at],
+    );
+    await tx.query(
+      "UPDATE billing_obligations SET state='SETTLED',settled_at=$2,settlement_identifier=$1::text WHERE id=$1",
+      [obligation, at],
+    );
+  });
   for (const symbol of symbols) {
     const close = new Date(start.getTime() + 5 * 86400000 - 3600000);
     const document = {
@@ -642,9 +668,49 @@ export async function resetDatabaseTables(database: IsolatedTestDatabase): Promi
     ).rows[0]?.present
       ? "fraud_scan_state,"
       : "";
-    await client.query(
-      `TRUNCATE TABLE
+    // Phase 6 (0060): the boundary-day release trail refuses TRUNCATE and is reached through the
+    // CASCADE below, so its statement guard is paused for the reset of this disposable database.
+    const boundaryReleases =
+      (
+        await client.query<{ present: boolean }>(
+          "SELECT to_regclass('public.account_day_boundary_releases') IS NOT NULL AS present",
+        )
+      ).rows[0]?.present === true;
+    // Phase 6 (0064): equity witnesses are not reached by the CASCADE.
+    const witnessTables = (
+      await client.query<{ present: boolean }>(
+        "SELECT to_regclass('public.evaluation_equity_witnesses') IS NOT NULL AS present",
+      )
+    ).rows[0]?.present
+      ? "evaluation_equity_witnesses,"
+      : "";
+    // Phase 9 (0066): the legacy billing disposition trail is append-only and is reached through the CASCADE
+    // below; the owner generation row has no foreign key, is final once LIVE, and is returned to its seeded
+    // PREPARING state. Both guards are paused only for this disposable-database reset.
+    const authorityTables =
+      (
+        await client.query<{ present: boolean }>(
+          "SELECT to_regclass('public.lifecycle_authority_state') IS NOT NULL AS present",
+        )
+      ).rows[0]?.present === true;
+    if (boundaryReleases) {
+      await client.query(
+        "ALTER TABLE account_day_boundary_releases DISABLE TRIGGER account_day_boundary_releases_no_truncate",
+      );
+    }
+    if (authorityTables) {
+      await client.query(
+        "ALTER TABLE legacy_billing_dispositions DISABLE TRIGGER legacy_billing_dispositions_no_truncate",
+      );
+      await client.query(
+        "ALTER TABLE lifecycle_authority_state DISABLE TRIGGER lifecycle_authority_state_guard",
+      );
+    }
+    try {
+      await client.query(
+        `TRUNCATE TABLE
          ${manualTables}
+         ${witnessTables}
          funded_news_attempts,
          funded_news_intents,
          funded_news_restrictions,
@@ -763,7 +829,30 @@ export async function resetDatabaseTables(database: IsolatedTestDatabase): Promi
          outbox_messages,
          ${fraudScanTables}
          platform_limits CASCADE`,
-    );
+      );
+      if (authorityTables) {
+        await client.query(
+          `UPDATE lifecycle_authority_state
+              SET generation = 0, phase = 'PREPARING', manifest_sha256 = NULL, watermark = NULL,
+                  frozen_at = NULL, switched_at = NULL, version = 0, updated_at = clock_timestamp()
+            WHERE singleton`,
+        );
+      }
+    } finally {
+      if (authorityTables) {
+        await client.query(
+          "ALTER TABLE lifecycle_authority_state ENABLE TRIGGER lifecycle_authority_state_guard",
+        );
+        await client.query(
+          "ALTER TABLE legacy_billing_dispositions ENABLE TRIGGER legacy_billing_dispositions_no_truncate",
+        );
+      }
+      if (boundaryReleases) {
+        await client.query(
+          "ALTER TABLE account_day_boundary_releases ENABLE TRIGGER account_day_boundary_releases_no_truncate",
+        );
+      }
+    }
     await client.query(
       `INSERT INTO platform_limits
          (id, max_active_challenges_per_user, max_funded_accounts_per_user,

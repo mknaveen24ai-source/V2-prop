@@ -76,3 +76,8 @@ export {
   type NewEvaluationQualification,
   type NewEvaluationQualificationReconciliation,
 } from "./evaluation-qualifications.js";
+export {
+  evaluationEquityWitnesses,
+  type EvaluationEquityWitness,
+  type NewEvaluationEquityWitness,
+} from "./evaluation-equity-witnesses.js";

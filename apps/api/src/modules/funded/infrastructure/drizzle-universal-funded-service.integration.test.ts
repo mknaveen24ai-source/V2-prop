@@ -113,116 +113,79 @@ describe("Days 53-54 Universal Funded runtime", () => {
     return challengeId;
   }
 
-  it("activates once with static 2% floor and queues overflow without discarding it", async () => {
+  async function runtimeCounts() {
+    return (
+      await database.client.query<
+        { accounts: number; instances: number; drawdowns: number; daily: number } & Record<
+          string,
+          unknown
+        >
+      >(
+        `SELECT
+           (SELECT COUNT(*)::int FROM trading_accounts WHERE purpose='FUNDED') AS accounts,
+           (SELECT COUNT(*)::int FROM funded_account_instances) AS instances,
+           (SELECT COUNT(*)::int FROM drawdown_states d JOIN trading_accounts t ON t.id=d.trading_account_id WHERE t.purpose='FUNDED') AS drawdowns,
+           (SELECT COUNT(*)::int FROM daily_risk_states d JOIN trading_accounts t ON t.id=d.trading_account_id WHERE t.purpose='FUNDED') AS daily`,
+        [],
+      )
+    ).rows[0];
+  }
+
+  // Phase 10: approval creates the Funded shell only. The trading account, instance and the static
+  // 2% floor appear when the paid FUNDED subscription activates it (billing `FA-1..FA-23`).
+  it("creates only the Funded shell, replays it, and gives every approved source its own shell with no free activation", async () => {
     const firstChallenge = await seedPassedChallenge();
     const first = await service.ensureForApprovedChallenge(firstChallenge, NOW);
     const replay = await service.ensureForApprovedChallenge(firstChallenge, NOW);
     expect(first).toMatchObject({
       mode: "UNIVERSAL",
-      status: "ACTIVE",
       originalFundedSize: "5000.00000000",
-    });
-    expect(replay).toEqual(first);
-    const firstRuntime = await database.client.query<
-      {
-        accounts: number;
-        instances: number;
-        floor: string;
-        rule_snapshot: Record<string, unknown>;
-      } & Record<string, unknown>
-    >(
-      `SELECT
-         (SELECT COUNT(*)::int FROM trading_accounts WHERE purpose='FUNDED') AS accounts,
-         (SELECT COUNT(*)::int FROM funded_account_instances) AS instances,
-         (SELECT current_floor::text FROM drawdown_states WHERE trading_account_id=$1) AS floor,
-         (SELECT rule_snapshot FROM trading_accounts WHERE id=$1) AS rule_snapshot`,
-      [first.tradingAccountId],
-    );
-    expect(firstRuntime.rows[0]).toMatchObject({
-      accounts: 1,
-      instances: 1,
-      floor: "4900.00000000",
-    });
-    expect(firstRuntime.rows[0]?.rule_snapshot).toMatchObject({
-      fundedMode: "UNIVERSAL",
-      staticDrawdownPct: "2.00000000",
-      eaBotsAllowed: false,
-      inactivityDays: 30,
-      payoutSchedule: "ROLLING_7_DAY",
-    });
-
-    const secondChallenge = await seedPassedChallenge();
-    const second = await service.ensureForApprovedChallenge(secondChallenge, NOW);
-    expect(second).toMatchObject({
-      mode: "UNIVERSAL",
-      status: "FUNDED_ACTIVATION_PENDING",
       tradingAccountId: null,
     });
-    await database.client.query("UPDATE funded_accounts SET status='CLOSED' WHERE id=$1", [
-      first.fundedAccountId,
-    ]);
-    await database.client.query(
-      "UPDATE funded_account_instances SET status='CLOSED',ended_at=$2 WHERE funded_account_id=$1",
-      [first.fundedAccountId, NOW],
-    );
-    await database.client.query(
-      "UPDATE trading_accounts SET status='CLOSED',closed_at=$2 WHERE id=$1",
-      [first.tradingAccountId, NOW],
-    );
-    const activated = await service.activatePending(second.fundedAccountId, NOW);
-    expect(activated.status).toBe("ACTIVE");
-    expect(typeof activated.tradingAccountId).toBe("string");
-    const count = await database.client.query<{ count: number } & Record<string, unknown>>(
-      "SELECT COUNT(*)::int AS count FROM funded_accounts WHERE status='ACTIVE'",
-      [],
-    );
-    expect(count.rows[0]?.count).toBe(1);
+    expect(first.status).not.toBe("ACTIVE");
+    expect(replay).toEqual(first);
+    expect(await runtimeCounts()).toEqual({ accounts: 0, instances: 0, drawdowns: 0, daily: 0 });
+    // The retired 30 day columns are never written.
+    expect(
+      (
+        await database.client.query(
+          "SELECT last_closed_trade_at,inactivity_deadline_at FROM funded_accounts WHERE id=$1",
+          [first.fundedAccountId],
+        )
+      ).rows[0],
+    ).toEqual({ last_closed_trade_at: null, inactivity_deadline_at: null });
+
+    // A second approved source is not queued behind the first and is not activated either: the
+    // per-user capacity release that `activatePending` used to perform is retired.
+    const secondChallenge = await seedPassedChallenge();
+    const second = await service.ensureForApprovedChallenge(secondChallenge, NOW);
+    expect(second).toMatchObject({ mode: "UNIVERSAL", tradingAccountId: null });
+    expect(second.fundedAccountId).not.toBe(first.fundedAccountId);
+    for (const shell of [first, second])
+      await expect(service.activatePending(shell.fundedAccountId, NOW)).rejects.toMatchObject({
+        code: "FUNDED_ACTIVATION_NOT_ALLOWED",
+      });
+    expect(await runtimeCounts()).toEqual({ accounts: 0, instances: 0, drawdowns: 0, daily: 0 });
+    expect(
+      (
+        await database.client.query<{ active: number } & Record<string, unknown>>(
+          "SELECT COUNT(*)::int AS active FROM funded_accounts WHERE status='ACTIVE'",
+          [],
+        )
+      ).rows[0]?.active,
+    ).toBe(0);
   });
-  it("activates a new one-step source with only permanent static 2% and no funded target", async () => {
+
+  it("an unmapped one-step source still gets only a shell, with no funded target or risk state", async () => {
     await database.client.query(
       "UPDATE platform_limits SET max_funded_accounts_per_user=10 WHERE id=1",
       [],
     );
-    const challengeId = await seedPassedChallenge(),
-      phaseId = randomUUID(),
-      tradeId = randomUUID();
-    const rule = {
-      businessModel: "ONE_STEP_2026_10",
-      dailyLossPercent: "2.00000000",
-      maxDrawdownPercent: "4.00000000",
-    };
-    await database.client.query(
-      `INSERT INTO challenge_phases (id,challenge_id,phase_number,rule_snapshot,profit_target_pct,status,created_at) VALUES ($1,$2,1,$3::jsonb,12,'PASSED',$4)`,
-      [phaseId, challengeId, JSON.stringify(rule), NOW],
-    );
-    await database.client.query(
-      `INSERT INTO trading_accounts (id,user_id,public_account_id,purpose,currency,starting_balance,balance,equity_snapshot,floating_pnl_snapshot,realized_pnl_snapshot,used_margin_snapshot,status,rule_snapshot,rule_snapshot_version,created_at,updated_at,version) VALUES ($1,$2,$3,'CHALLENGE','USD',5000,5600,5600,0,600,0,'CLOSED',$4::jsonb,1,$5,$5,1)`,
-      [tradeId, USER_ID, `SOURCE-${tradeId}`, JSON.stringify(rule), NOW],
-    );
-    await database.client.query(
-      `INSERT INTO challenge_phase_attempts (id,challenge_phase_id,attempt_number,trading_account_id,public_account_id,base_public_number,status,created_at,version) VALUES ($1,$2,1,$3,$4,999001,'PASSED',$5,1)`,
-      [randomUUID(), phaseId, tradeId, `SOURCE-${tradeId}`, NOW],
-    );
+    const { challengeId } = await seedPassedSource();
     const funded = await service.ensureForApprovedChallenge(challengeId, NOW);
-    const state = await database.client.query<{
-      rule_snapshot: Record<string, unknown>;
-      daily_count: number;
-      current_floor: string;
-    }>(
-      `SELECT trading.rule_snapshot,drawdown.current_floor,(SELECT count(*)::int FROM daily_risk_states WHERE trading_account_id=trading.id) AS daily_count FROM trading_accounts trading JOIN drawdown_states drawdown ON drawdown.trading_account_id=trading.id WHERE trading.id=$1`,
-      [funded.tradingAccountId],
-    );
-    expect(state.rows[0]).toMatchObject({
-      daily_count: 0,
-      current_floor: "4900.00000000",
-      rule_snapshot: {
-        dailyLossRule: null,
-        profitTarget: null,
-        consistencyRule: null,
-        trailingLossRule: null,
-      },
-    });
-    expect(state.rows[0]?.rule_snapshot).not.toHaveProperty("dailyLossPercent");
+    expect(funded).toMatchObject({ mode: "UNIVERSAL", tradingAccountId: null });
+    expect(await fundedCount(challengeId)).toBe(1);
+    expect(await runtimeCounts()).toEqual({ accounts: 0, instances: 0, drawdowns: 0, daily: 0 });
   });
 
   async function seedPassedSource() {

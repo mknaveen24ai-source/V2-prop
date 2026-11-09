@@ -8,7 +8,9 @@ The API exposes trader-owned KYC read/submission routes and separate Admin revie
 
 A submission includes identity/contact fields and government ID, selfie and proof of address. Policy requires complete evidence and exactly the expected document kinds. Review requires internal reasons; non-approval results require customer-safe reasons, and resubmission includes correction instructions. Duplicate identity signals are review evidence, not automatic denial.
 
-Approved KYC is checked before universal funded activation and payout eligibility. A browser status display does not grant either action.
+Approved KYC is checked before Funded activation and payout eligibility. A browser status display does not grant either action.
+
+**Funded activation (PV-ROLLING-MODEL-002).** Funded activation needs a separately purchased Funded subscription (purpose `FUNDED_ACTIVATION`); evaluation prepaid time never transfers. The shell must be unpaid, lifecycle-mapped, KYC-approved and within capacity at sale (`rolling-billing-service.ts` T11 target check) and the checks run again at payment confirmation (D17). If KYC or capacity is unavailable at confirmation the receipt is held without entitlement and routed to review; held money consumes no time. KYC approval of a legacy challenge that is not mapped into the lifecycle creates a Funded shell only (R1-FIX-B), and the legacy Admin activation route always refuses with `FUNDED_ACTIVATION_NOT_ALLOWED`. See the [rolling model policy](../01-product/rolling-model-policy.md).
 
 ## Storage and access
 
@@ -24,14 +26,14 @@ Founder decisions: D-08 (blocked countries, minimum age, where enforced), D-41 (
 
 **Restricted countries.** The list is one constant, [`restricted-jurisdictions.ts`](../../apps/api/src/modules/compliance/domain/restricted-jurisdictions.ts): US, CU, IR, KP, SY, MM, RU and BY. Ukraine is not blocked, because occupied regions share its country code; the Admin KYC page shows a "check the region" warning for it (D-41). Every available country source is checked on its own, so a clean declared country never hides a restricted KYC or IP country. A refusal is `JURISDICTION_RESTRICTED` (HTTP 403) with the generic message "This service is not available for your location."; the response never names the country or the source.
 
-| Gate | Country sources checked | Also checked |
-| ---- | ----------------------- | ------------ |
-| Sign-up (`POST /auth/register`) | declared country, IP country | — |
-| Profile change (`PATCH /me/profile`) | the new country | — |
-| Checkout and payment (`POST /billing/subscriptions`, `POST /billing/obligations/:id/payments`) | profile, the user's latest KYC submission, IP country | — |
-| KYC approval | submission country, profile country | age from the decrypted date of birth, recorded screening |
-| Payout request (funded and prize) | profile, latest KYC submission, approved-case submission, IP country | age; the case must have a submission (`COMPLIANCE_KYC_EVIDENCE_MISSING` otherwise) |
-| Payout release (APPROVE, MARK_PROCESSING, PAID) | profile, latest KYC submission, approved-case submission | age, then sanctions/PEP screening |
+| Gate                                                                                                                                       | Country sources checked                                              | Also checked                                                                       |
+| ------------------------------------------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------- | ---------------------------------------------------------------------------------- |
+| Sign-up (`POST /auth/register`)                                                                                                            | declared country, IP country                                         | —                                                                                  |
+| Profile change (`PATCH /me/profile`)                                                                                                       | the new country                                                      | —                                                                                  |
+| Purchase and payment (`POST /billing/subscriptions`, `POST /billing/funded-activations`, `POST /billing/subscriptions/:id/renewals`, `POST /billing/obligations/:id/payments`) | profile, the user's latest KYC submission, IP country                | —                                                                                  |
+| KYC approval                                                                                                                               | submission country, profile country                                  | age from the decrypted date of birth, recorded screening                           |
+| Payout request (funded and prize)                                                                                                          | profile, latest KYC submission, approved-case submission, IP country | age; the case must have a submission (`COMPLIANCE_KYC_EVIDENCE_MISSING` otherwise) |
+| Payout release (APPROVE, MARK_PROCESSING, PAID)                                                                                            | profile, latest KYC submission, approved-case submission             | age, then sanctions/PEP screening                                                  |
 
 KYC timing is unchanged (D-08): KYC is still required before funding and payout, not before purchase. Rejecting or cancelling a payout is never blocked by these gates.
 
@@ -46,7 +48,7 @@ KYC timing is unchanged (D-08): KYC is still required before funding and payout,
 
 A vendor (ComplyAdvantage, Sumsub, ...) is a further implementation of the same interface.
 
-**Tests.** `payout-compliance-gates.integration.test.ts` and the prize-payout suite (request and release), `compliance-gates.integration.test.ts` (sign-up and checkout), `drizzle-kyc-service.compliance.integration.test.ts` and `kyc-api.schemas.test.ts` (age, attestation, flags), `auth-persistence.integration.test.ts` (register), `billing-http.integration.test.ts`, the Admin `kyc-screening-route.test.tsx` and the domain unit tests next to the code.
+**Tests.** `payout-compliance-gates.integration.test.ts` and the prize-payout suite (request and release), `compliance-gates.integration.test.ts` (sign-up and checkout), `drizzle-kyc-service.compliance.integration.test.ts` and `kyc-api.schemas.test.ts` (age, attestation, flags), `auth-persistence.integration.test.ts` (register), `rolling-billing-http.integration.test.ts` and `billing-payment-http.integration.test.ts` (the earlier `billing-http.integration.test.ts` was removed with the legacy billing controller), the Admin `kyc-screening-route.test.tsx` and the domain unit tests next to the code.
 
 ## Sources, configuration and validation
 

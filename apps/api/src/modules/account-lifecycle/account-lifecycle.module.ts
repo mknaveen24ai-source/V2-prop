@@ -3,8 +3,9 @@ import { AccountLifecycleService } from "./account-lifecycle-service.js";
 import { InternalAccountLifecycleController } from "./internal-account-lifecycle.controller.js";
 
 /**
- * Staged and NOT imported by app.module.ts: Phase 9 registers it in one change (design 5.1).
- * Phase 9 deletes the app-module-staged-lifecycle.test.ts guard when it registers this module.
+ * Account lifecycle sweep module (Phase 3, registered by `app.module.ts` in Phase 9): serves
+ * `POST /internal/account-lifecycle/sweep`, the durable expiry and terminal-marker sweep that replaced
+ * the legacy calendar expiry in the internal reconciliation.
  */
 @Module({
   controllers: [InternalAccountLifecycleController],

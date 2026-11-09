@@ -3,11 +3,98 @@ import { calculateCouponPricing } from "../commerce/domain/order-pricing.js";
 import { randomUUID } from "node:crypto";
 import { withTransaction, type DatabaseClient, type DatabaseTransaction } from "@propfirm/database";
 import { decimalFromString } from "@propfirm/shared/decimal";
-import { campaignPricing, campaignState, type Campaign } from "./coupon-policy.js";
-import { couponWriteSchema, type CouponWrite } from "./coupon.schemas.js";
+import { approvedUnitPrice } from "@propfirm/shared/challenge-products";
+import { z } from "zod";
+import {
+  campaignPricing,
+  campaignState,
+  rollingCampaignWindowValid,
+  type Campaign,
+} from "./coupon-policy.js";
+import { couponTermsSchema } from "./coupon.schemas.js";
+
+const rollingMoney = z
+  .string()
+  .regex(/^(?:0|[1-9]\d{0,15})(?:\.\d{1,8})?$/)
+  .refine(
+    (v) => /^(?:0|[1-9]\d{0,15})(?:\.\d{1,8})?$/.test(v) && decimalFromString(v).gt(0),
+    "Must be positive",
+  );
+const rollingInstant = z.string().datetime({ offset: true });
+
+/**
+ * A rolling campaign (Phase 5, design 4.6): no Monday period, a half-open `startsAt < expiresAt`
+ * redemption window on any weekday, and only the two rolling purposes (the database CHECK is the
+ * backstop). Phase 10: this is the only campaign shape that can be created; a calendar campaign
+ * (Monday period, Funded unlock purpose) is history and can only be deactivated.
+ */
+export const rollingCouponWriteSchema = z
+  .object({
+    code: z
+      .string()
+      .trim()
+      .min(3)
+      .max(64)
+      .regex(/^[A-Za-z0-9_-]+$/),
+    campaignName: z.string().trim().min(1).max(160),
+    description: z.string().trim().max(1000),
+    discountType: z.enum(["PERCENTAGE", "FIXED"]),
+    discountValue: rollingMoney,
+    active: z.boolean(),
+    draft: z.boolean(),
+    startsAt: rollingInstant,
+    expiresAt: rollingInstant,
+    globalUsageLimit: z.number().int().min(1).max(1000000000).nullable(),
+    budget: rollingMoney.nullable(),
+    terms: couponTermsSchema,
+    version: z.string().regex(/^\d+$/).optional(),
+    reason: z.string().trim().min(3).max(1000),
+  })
+  .strict()
+  .superRefine((v, ctx) => {
+    if (
+      v.discountType === "PERCENTAGE" &&
+      /^(?:0|[1-9]\d{0,15})(?:\.\d{1,8})?$/.test(v.discountValue) &&
+      (decimalFromString(v.discountValue).gt(100) || decimalFromString(v.discountValue).lt(1))
+    )
+      ctx.addIssue({
+        code: "custom",
+        path: ["discountValue"],
+        message: "Percentage must be between 1 and 100",
+      });
+    if (!(new Date(v.startsAt).getTime() < new Date(v.expiresAt).getTime()))
+      ctx.addIssue({
+        code: "custom",
+        path: ["startsAt"],
+        message: "startsAt must precede expiresAt",
+      });
+    if (
+      !v.terms.purposes.every((p) => p === "SUBSCRIPTION_PURCHASE" || p === "SUBSCRIPTION_RENEWAL")
+    )
+      ctx.addIssue({
+        code: "custom",
+        path: ["terms", "purposes"],
+        message: "A rolling campaign applies to purchases and renewals only",
+      });
+    if (v.draft && v.active)
+      ctx.addIssue({ code: "custom", path: ["active"], message: "A draft cannot be active" });
+  });
+export type RollingCouponWrite = z.infer<typeof rollingCouponWriteSchema>;
+type PersistInput = RollingCouponWrite & { weeklyPeriodStart: null };
 
 export class CouponService {
-  constructor(readonly database: DatabaseClient) {}
+  /**
+   * `unpaidHoldSeconds` (Phase 5 OI-7, engineering default 3600): how long a reservation on a rolling
+   * obligation that never got a payment is held before it is released. A pre-cutover obligation keeps
+   * its stored deadline rule (history cleanup only).
+   */
+  constructor(
+    readonly database: DatabaseClient,
+    private readonly options: { readonly unpaidHoldSeconds?: number } = {},
+  ) {}
+  private get unpaidHoldSeconds() {
+    return this.options.unpaidHoldSeconds ?? 3600;
+  }
   async releaseSafeReservations(tx: DatabaseTransaction, couponId: string, at: Date) {
     // No invoice may subsequently be created for a released obligation. reservePayment checks
     // the reservation under the same campaign lock. Ambiguous/provider-bound creates stay held.
@@ -16,6 +103,8 @@ export class CouponService {
       FROM billing_obligations o WHERE r.obligation_id=o.id AND r.coupon_id=$1 AND r.state='HELD'
       AND (
         (o.deadline <= $2 AND NOT EXISTS(SELECT 1 FROM payments p WHERE p.billing_obligation_id=o.id))
+        OR (o.purchased_weeks IS NOT NULL AND o.created_at <= $2::timestamptz - make_interval(secs => $3::double precision)
+            AND NOT EXISTS(SELECT 1 FROM payments p WHERE p.billing_obligation_id=o.id))
         OR EXISTS(SELECT 1 FROM payments p WHERE p.billing_obligation_id=o.id AND (
           (p.status='FAILED' AND p.provider_status='create_failed' AND p.provider_reference IS NULL)
           OR (p.status='EXPIRED' AND o.invoice_valid_until<$2 AND NOT EXISTS(
@@ -23,14 +112,14 @@ export class CouponService {
             AND e.received_at<=o.invoice_valid_until AND lower(e.safe_metadata->>'providerStatus')='completed'))
         ))
       )`,
-      [couponId, at],
+      [couponId, at, this.unpaidHoldSeconds],
     );
   }
   async recover(at: Date) {
     const rows = (
       await this.database.query<{ coupon_id: string }>(
-        "SELECT DISTINCT r.coupon_id FROM coupon_reservations r JOIN billing_obligations o ON o.id=r.obligation_id LEFT JOIN payments p ON p.billing_obligation_id=o.id WHERE r.state='HELD' AND ((p.id IS NULL AND o.deadline<= $1) OR (p.status='FAILED' AND p.provider_status='create_failed') OR (p.status='EXPIRED' AND o.invoice_valid_until<$1)) ORDER BY r.coupon_id LIMIT 100",
-        [at],
+        "SELECT DISTINCT r.coupon_id FROM coupon_reservations r JOIN billing_obligations o ON o.id=r.obligation_id LEFT JOIN payments p ON p.billing_obligation_id=o.id WHERE r.state='HELD' AND ((p.id IS NULL AND o.deadline<= $1) OR (p.id IS NULL AND o.purchased_weeks IS NOT NULL AND o.created_at <= $1::timestamptz - make_interval(secs => $2::double precision)) OR (p.status='FAILED' AND p.provider_status='create_failed') OR (p.status='EXPIRED' AND o.invoice_valid_until<$1)) ORDER BY r.coupon_id LIMIT 100",
+        [at, this.unpaidHoldSeconds],
       )
     ).rows;
     for (const row of rows)
@@ -43,12 +132,12 @@ export class CouponService {
     tx: DatabaseTransaction,
     input: {
       userId: string;
-      productId: string;
+      /** `null` only for a rolling invoice without a catalog product (fails closed below). */
+      productId: string | null;
       purpose: string;
       couponCode: string;
       baseAmount: string;
       at: Date;
-      periodStart: Date;
       subscriptionId?: string | undefined;
       expectedVersion?: string;
     },
@@ -76,11 +165,18 @@ export class CouponService {
       totals.discount,
     );
     if (state !== "ACTIVE") throw new Error(`COUPON_${state}`);
-    if (c.weekly_period_start.getTime() !== input.periodStart.getTime())
+    // A rolling invoice can only use a rolling campaign (no Monday period), inside its window.
+    if (
+      c.weekly_period_start !== null ||
+      !rollingCampaignWindowValid(input.at, c.starts_at, c.expires_at)
+    )
       throw new Error("COUPON_PERIOD_NOT_ELIGIBLE");
     const t = c.terms!;
     if (!t.purposes.includes(input.purpose as never))
       throw new Error("COUPON_PURPOSE_NOT_ELIGIBLE");
+    if (input.purpose !== "SUBSCRIPTION_PURCHASE" && input.purpose !== "SUBSCRIPTION_RENEWAL")
+      throw new Error("COUPON_PURPOSE_NOT_ELIGIBLE");
+    if (input.productId === null) throw new Error("COUPON_PRODUCT_NOT_ELIGIBLE");
     const p = (
       await tx.query<{ account_size: string }>(
         `SELECT p.account_size FROM challenge_products p JOIN challenge_models m ON m.id=p.model_id WHERE p.id=$1 AND p.status='ACTIVE' AND m.status='ACTIVE' AND p.billing_kind='WEEKLY' AND p.challenge_type='ONE_STEP' FOR SHARE OF p,m`,
@@ -129,19 +225,8 @@ export class CouponService {
       decimalFromString(totals.discount).plus(pricing.discountAmount).gt(c.budget)
     )
       throw new Error("COUPON_BUDGET_EXHAUSTED");
-    if (pricing.finalAmount !== "0.00000000") await this.assertAffiliatePolicy(tx, input.userId);
+    // D9 (rolling): a coupon with a stored attribution still applies; no affiliate-link refusal exists.
     return { campaign: c, pricing };
-  }
-  async assertAffiliatePolicy(tx: DatabaseTransaction, userId: string) {
-    if (
-      (
-        await tx.query(
-          `SELECT 1 FROM affiliate_customer_links WHERE user_id=$1 AND affiliate_id IS NOT NULL UNION ALL SELECT 1 FROM affiliate_attributions WHERE buyer_user_id=$1 LIMIT 1`,
-          [userId],
-        )
-      ).rowCount
-    )
-      throw new Error("COUPON_AFFILIATE_POLICY_REQUIRED");
   }
   async reserve(
     tx: DatabaseTransaction,
@@ -165,7 +250,12 @@ export class CouponService {
       ],
     );
     await tx.query(
-      "UPDATE billing_obligations SET base_amount=$2,discount_amount=$3,amount=$4 WHERE id=$1 AND state='DUE'",
+      // A rolling obligation also moves its discount source and commission basis (the net) in the
+      // same statement, as its price guard requires; a legacy row keeps both columns untouched.
+      `UPDATE billing_obligations SET base_amount=$2,discount_amount=$3,amount=$4,
+         discount_source=CASE WHEN purchased_weeks IS NOT NULL THEN 'COUPON' ELSE discount_source END,
+         commission_basis=CASE WHEN purchased_weeks IS NOT NULL THEN $4::numeric ELSE commission_basis END
+       WHERE id=$1 AND state='DUE'`,
       [
         input.obligationId,
         selected.pricing.baseAmount,
@@ -207,7 +297,7 @@ export class CouponService {
     );
     await tx.query("UPDATE coupons SET usage_count=usage_count+1 WHERE id=$1", [r.coupon_id]);
   }
-  async estimate(input: Pick<CouponWrite, "discountType" | "discountValue" | "terms">) {
+  async estimate(input: Pick<RollingCouponWrite, "discountType" | "discountValue" | "terms">) {
     const products = (
       await this.database.query<{ id: string; account_size: string; base_price: string }>(
         `SELECT p.id,p.account_size,p.base_price FROM challenge_products p JOIN challenge_models m ON m.id=p.model_id WHERE p.status='ACTIVE' AND m.status='ACTIVE' AND p.billing_kind='WEEKLY' AND p.challenge_type='ONE_STEP' ORDER BY p.account_size`,
@@ -222,10 +312,11 @@ export class CouponService {
             input.terms.accountSizes.some((v) => decimalFromString(v).eq(p.account_size))),
       )
       .map((p) => {
-        const base = input.terms.purposes.every((v) => v === "FUNDED_UNLOCK")
-          ? decimalFromString(p.base_price).times(3).toFixed(8)
-          : p.base_price;
-        const pricing = calculateCouponPricing(base, input.discountType, input.discountValue);
+        const pricing = calculateCouponPricing(
+          p.base_price,
+          input.discountType,
+          input.discountValue,
+        );
         return {
           productId: p.id,
           accountSize: p.account_size,
@@ -234,8 +325,62 @@ export class CouponService {
         };
       });
   }
-  async write(raw: CouponWrite, actorId: string, freeApproved: boolean, id?: string) {
-    const input = couponWriteSchema.parse(raw);
+  /** Writes a rolling campaign (`weekly_period_start` NULL): the only campaign shape that can be created. */
+  async writeRolling(raw: RollingCouponWrite, actorId: string, freeApproved: boolean, id?: string) {
+    return this.persist(
+      { ...rollingCouponWriteSchema.parse(raw), weeklyPeriodStart: null },
+      actorId,
+      freeApproved,
+      id,
+    );
+  }
+  /**
+   * Deactivates a pre-cutover calendar campaign (Monday period): the only write that remains for one,
+   * because nothing can redeem it after the cutover. Version-fenced and audited like any change; it
+   * never creates, re-activates or re-prices a campaign.
+   */
+  async deactivateCalendarCampaign(
+    id: string,
+    input: { readonly version: string; readonly reason: string },
+    actorId: string,
+  ) {
+    return withTransaction(this.database.pool, async (tx) => {
+      const previous = (
+        await tx.query<Campaign>(
+          "SELECT * FROM coupons WHERE id=$1 AND terms IS NOT NULL FOR UPDATE",
+          [id],
+        )
+      ).rows[0];
+      if (!previous) throw new Error("COUPON_NOT_FOUND");
+      if (previous.weekly_period_start === null) throw new Error("COUPON_NOT_CALENDAR_CAMPAIGN");
+      if (previous.version !== input.version) throw new Error("COUPON_VERSION_CONFLICT");
+      const at = new Date();
+      await tx.query(
+        "UPDATE coupons SET active=false,updated_by_admin_id=$2,updated_at=$3,version=version+1 WHERE id=$1",
+        [id, actorId, at],
+      );
+      const after = (await tx.query<Campaign>("SELECT * FROM coupons WHERE id=$1", [id])).rows[0]!;
+      await tx.query(
+        `INSERT INTO coupon_campaign_audit(id,coupon_id,admin_id,reason,"before","after",created_at) VALUES($1,$2,$3,$4,$5::jsonb,$6::jsonb,$7)`,
+        [
+          randomUUID(),
+          id,
+          actorId,
+          input.reason,
+          JSON.stringify(previous),
+          JSON.stringify(after),
+          at,
+        ],
+      );
+      await recordAdminAuditEvent(tx, {
+        targetId: id,
+        before: previous,
+        after: { ...after, reason: input.reason },
+      });
+      return after;
+    });
+  }
+  private async persist(input: PersistInput, actorId: string, freeApproved: boolean, id?: string) {
     return withTransaction(this.database.pool, async (tx) => {
       const previous = id
         ? (await tx.query<Campaign>("SELECT * FROM coupons WHERE id=$1 FOR UPDATE", [id])).rows[0]
@@ -243,13 +388,11 @@ export class CouponService {
       if (id && !previous) throw new Error("COUPON_NOT_FOUND");
       if (previous && previous.code_normalized !== input.code.toUpperCase())
         throw new Error("COUPON_CODE_IMMUTABLE");
-      if (
-        previous &&
-        previous.weekly_period_start?.getTime() !== new Date(input.weeklyPeriodStart).getTime()
-      )
+      // A calendar campaign is history: a rolling write can neither edit nor convert it.
+      if (previous && previous.weekly_period_start !== null)
         throw new Error("COUPON_PERIOD_IMMUTABLE");
-      if (!previous && new Date(input.weeklyPeriodStart) <= new Date())
-        throw new Error("COUPON_PERIOD_NOT_UPCOMING");
+      if (!previous && new Date(input.expiresAt) <= new Date())
+        throw new Error("COUPON_WINDOW_ELAPSED");
       if (previous && input.version !== previous.version)
         throw new Error("COUPON_VERSION_CONFLICT");
       if (
@@ -297,9 +440,8 @@ export class CouponService {
       const couldBeFree = selected.some(
         (p) =>
           calculateCouponPricing(
-            input.terms.purposes.every((v) => v === "FUNDED_UNLOCK")
-              ? decimalFromString(p.base_price).times(3).toFixed(8)
-              : p.base_price,
+            // A rolling invoice is priced from the approved catalog (one week is the smallest invoice).
+            approvedUnitPrice("ONE_STEP", p.account_size),
             input.discountType,
             input.discountValue,
           ).finalAmount === "0.00000000",

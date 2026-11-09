@@ -1,10 +1,6 @@
 import type { PaymentInvoice } from "@propfirm/providers";
 import { describe, expect, it } from "vitest";
-import {
-  invoiceBindingMismatch,
-  nextPaymentStatus,
-  plisioSettlementDecision,
-} from "./payment-policy.js";
+import { invoiceBindingMismatch, nextPaymentStatus } from "./payment-policy.js";
 
 function invoice(overrides: Partial<PaymentInvoice> = {}): PaymentInvoice {
   return Object.freeze({
@@ -13,7 +9,7 @@ function invoice(overrides: Partial<PaymentInvoice> = {}): PaymentInvoice {
     amount: "25.00000000",
     currency: "USD",
     status: "new",
-    checkoutLink: "https://plisio.net/invoice/txn-1",
+    checkoutLink: "https://nowpayments.io/payment/?iid=txn-1",
     expiresAt: null,
     createdAt: null,
     cryptoAmount: "0.001",
@@ -23,47 +19,14 @@ function invoice(overrides: Partial<PaymentInvoice> = {}): PaymentInvoice {
     parentId: null,
     childIds: [],
     switchId: null,
+    providerInvoiceId: "txn-1",
+    validUntil: null,
+    validUntilSource: "LOCAL_CHECKOUT",
     ...overrides,
   });
 }
 
-describe("Plisio payment policy", () => {
-  it.each([
-    ["new", "AWAITING_PAYMENT"],
-    ["pending", "DETECTED"],
-    ["pending internal", "CONFIRMING"],
-    ["completed", "CONFIRMED"],
-    ["expired", "EXPIRED"],
-    ["cancelled", "EXPIRED"],
-    ["error", "FAILED"],
-  ] as const)("maps %s to %s", (providerStatus, targetStatus) => {
-    expect(
-      plisioSettlementDecision(invoice({ status: providerStatus }), "AWAITING_PAYMENT"),
-    ).toMatchObject({
-      targetStatus,
-    });
-  });
-
-  it("routes mismatch, duplicate and late funds to review rather than confirming", () => {
-    expect(plisioSettlementDecision(invoice({ status: "mismatch" }), "CONFIRMING")).toMatchObject({
-      targetStatus: "MISMATCH_REVIEW",
-      mismatchReason: "AMOUNT_MISMATCH",
-    });
-    expect(
-      plisioSettlementDecision(invoice({ status: "cancelled duplicate" }), "AWAITING_PAYMENT"),
-    ).toMatchObject({ targetStatus: "CONFIRMING", mismatchReason: null });
-    expect(
-      plisioSettlementDecision(
-        invoice({ status: "completed", receivedAmount: "0.001" }),
-        "EXPIRED",
-      ),
-    ).toMatchObject({
-      targetStatus: "MISMATCH_REVIEW",
-      mismatchReason: "LATE_PAYMENT",
-      authoritativeLateSettlement: true,
-    });
-  });
-
+describe("payment policy", () => {
   it("requires exact order/currency/source-amount binding using decimal equality", () => {
     const expected = {
       publicPaymentId: "payment-1",

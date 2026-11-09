@@ -35,7 +35,8 @@ import {
   couponDetail,
   couponHistory,
   couponDraft,
-  emptyCoupon,
+  emptyRollingCoupon,
+  isRollingCoupon,
   saveCoupon,
   couponAction,
   type Coupon,
@@ -187,13 +188,7 @@ function CouponForm({
           "Super Admin password and authenticator code are required for a free grant.",
         );
       const proof = needsApproval
-        ? await reauthenticateAdmin(
-            form.terms.purposes.includes("FUNDED_UNLOCK")
-              ? "COUPON_FUNDED_UNLOCK"
-              : "COUPON_FREE_GRANT",
-            password,
-            totp,
-          )
+        ? await reauthenticateAdmin("COUPON_FREE_GRANT", password, totp)
         : undefined;
       setPassword("");
       setTotp("");
@@ -213,7 +208,7 @@ function CouponForm({
           <h2>{id ? "Edit campaign" : "Create campaign"}</h2>
         </CardTitle>
         <CardDescription>
-          Applies to one weekly payment only. One redemption per customer.
+          Applies to one subscription invoice. One redemption per customer.
         </CardDescription>
       </CardHeader>
       <CardContent>
@@ -304,8 +299,7 @@ function CouponForm({
                 {/^100(?:\.0+)?$/.test(form.discountValue) &&
                   form.discountType === "PERCENTAGE" && (
                     <Notice title="Free evaluation">
-                      Eligible initial purchases require no cryptocurrency payment. Trading starts
-                      next Monday 00:00 UTC.
+                      Eligible initial purchases require no cryptocurrency payment.
                     </Notice>
                   )}
                 <p className="text-sm text-muted-foreground">
@@ -368,7 +362,6 @@ function CouponForm({
                       {[
                         ["SUBSCRIPTION_PURCHASE", "Initial evaluation"],
                         ["SUBSCRIPTION_RENEWAL", "Evaluation or funded renewal"],
-                        ["FUNDED_UNLOCK", "Funded unlock (3× base retained)"],
                       ].map(([purpose, label]) => (
                         <Check
                           key={purpose}
@@ -394,30 +387,8 @@ function CouponForm({
                 </FieldGroup>
               </FieldSet>
               <FieldSet>
-                <FieldLegend>Weekly period and redemption window</FieldLegend>
+                <FieldLegend>Redemption window</FieldLegend>
                 <FieldGroup className="md:grid md:grid-cols-2">
-                  <Field>
-                    <FieldLabel htmlFor="weekly-period">
-                      Weekly period starts (Monday UTC)
-                    </FieldLabel>
-                    <Input
-                      id="weekly-period"
-                      type="date"
-                      required
-                      disabled={!!id}
-                      value={form.weeklyPeriodStart.slice(0, 10)}
-                      onChange={(e) => {
-                        if (!e.target.value) return;
-                        const period = new Date(`${e.target.value}T00:00:00Z`);
-                        setForm((f) => ({
-                          ...f,
-                          weeklyPeriodStart: period.toISOString(),
-                          startsAt: new Date(period.getTime() - 2 * 86400000).toISOString(),
-                          expiresAt: period.toISOString(),
-                        }));
-                      }}
-                    />
-                  </Field>
                   <TextField
                     id="starts"
                     label="Campaign starts UTC"
@@ -438,10 +409,8 @@ function CouponForm({
                   />
                 </FieldGroup>
                 <p className="text-sm text-muted-foreground">
-                  Choose a Monday UTC period. Start and end must fall within its preceding Saturday
-                  00:00–Monday 00:00 UTC payment window. The end is exclusive. Create a new coupon
-                  for a different week. Already-issued invoices keep their price and provider
-                  validity.
+                  The campaign redeems on any weekday between its start and its exclusive end.
+                  Already-issued invoices keep their price and provider validity.
                 </p>
               </FieldSet>
               <details>
@@ -534,7 +503,7 @@ function CouponForm({
                   {privileged && (
                     <>
                       <Notice title="Privileged promotion approval required">
-                        A Super Admin must approve these terms. Free funded unlock uses its own
+                        A Super Admin must approve these terms. A free grant uses its own
                         reauthentication scope and preserves independent risk and compliance checks.
                       </Notice>
                       <TextField
@@ -614,9 +583,16 @@ function CampaignDetails({
                     : usd(r.data.detail.campaign.discount_value)}
                 </p>
                 <p>
-                  Purposes: {r.data.detail.campaign.terms.purposes.join(", ")} · Applies to one
-                  weekly payment only. One redemption per customer. Weekly period starts:{" "}
-                  <CouponUtcDate value={r.data.detail.campaign.weekly_period_start} />.
+                  Purposes: {r.data.detail.campaign.terms.purposes.join(", ")} ·{" "}
+                  {isRollingCoupon(r.data.detail.campaign) ? (
+                    "Applies to one subscription invoice. One redemption per customer."
+                  ) : (
+                    <>
+                      Historical calendar campaign (read-only; it can only be deactivated). Weekly
+                      period started:{" "}
+                      <CouponUtcDate value={r.data.detail.campaign.weekly_period_start} />.
+                    </>
+                  )}
                 </p>
                 <p>
                   Campaign window: <CouponUtcDate value={r.data.detail.campaign.starts_at} />{" "}
@@ -695,7 +671,9 @@ function CampaignDetails({
           )}
         </ResourcePanel>
         <div className="flex gap-2">
-          <Button onClick={() => onEdit(campaign)}>Edit campaign</Button>
+          {isRollingCoupon(campaign) && (
+            <Button onClick={() => onEdit(campaign)}>Edit campaign</Button>
+          )}
           <Button variant="outline" onClick={onClose}>
             Close details
           </Button>
@@ -731,8 +709,11 @@ export function CouponsRoute() {
     setSelected(null);
   }
   async function action(c: Coupon, kind: "activate" | "deactivate" | "duplicate") {
-    // Privileged campaigns use the full edit form so secrets are never collected by prompt().
-    if (c.discount_type === "FIXED" || /^100(?:\.0+)?$/.test(c.discount_value)) {
+    // Privileged rolling campaigns use the full edit form so secrets are never collected by prompt().
+    if (
+      isRollingCoupon(c) &&
+      (c.discount_type === "FIXED" || /^100(?:\.0+)?$/.test(c.discount_value))
+    ) {
       const draft = couponDraft(c);
       draft.active = kind === "activate";
       draft.draft = kind === "duplicate";
@@ -769,15 +750,17 @@ export function CouponsRoute() {
             Manage weekly promotions, free evaluations, and immutable campaign evidence.
           </p>
         </div>
-        <Button
-          onClick={() => {
-            setEditing(emptyCoupon());
-            setEditId(undefined);
-            setSelected(null);
-          }}
-        >
-          Create coupon
-        </Button>
+        <div className="flex flex-wrap gap-2">
+          <Button
+            onClick={() => {
+              setEditing(emptyRollingCoupon());
+              setEditId(undefined);
+              setSelected(null);
+            }}
+          >
+            Create rolling coupon
+          </Button>
+        </div>
       </div>
       {error && (
         <Notice title="Action failed" variant="destructive">
@@ -914,25 +897,33 @@ export function CouponsRoute() {
                           </td>
                           <td className="p-3">
                             <div className="flex flex-wrap gap-1">
-                              <Button variant="outline" size="sm" onClick={() => edit(c)}>
-                                Edit
-                              </Button>
-                              <Button
-                                variant="outline"
-                                size="sm"
-                                disabled={busy}
-                                onClick={() => void action(c, "duplicate")}
-                              >
-                                Duplicate
-                              </Button>
-                              <Button
-                                variant="outline"
-                                size="sm"
-                                disabled={busy}
-                                onClick={() => void action(c, c.active ? "deactivate" : "activate")}
-                              >
-                                {c.active ? "Deactivate" : "Activate"}
-                              </Button>
+                              {isRollingCoupon(c) && (
+                                <>
+                                  <Button variant="outline" size="sm" onClick={() => edit(c)}>
+                                    Edit
+                                  </Button>
+                                  <Button
+                                    variant="outline"
+                                    size="sm"
+                                    disabled={busy}
+                                    onClick={() => void action(c, "duplicate")}
+                                  >
+                                    Duplicate
+                                  </Button>
+                                </>
+                              )}
+                              {(isRollingCoupon(c) || c.active) && (
+                                <Button
+                                  variant="outline"
+                                  size="sm"
+                                  disabled={busy}
+                                  onClick={() =>
+                                    void action(c, c.active ? "deactivate" : "activate")
+                                  }
+                                >
+                                  {c.active ? "Deactivate" : "Activate"}
+                                </Button>
+                              )}
                             </div>
                           </td>
                         </tr>

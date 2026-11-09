@@ -15,6 +15,9 @@ import { InvitationRoute } from "../routes/invitation-route";
 import { DashboardRoute } from "../routes/dashboard-route";
 import { TradersRoute } from "../routes/traders-route";
 import { TraderDetailRoute } from "../routes/trader-detail-route";
+import { EvaluationJourneyRoute } from "../routes/evaluation-journey-route";
+import { PhaseWorkspaceRoute } from "../routes/phase-workspace-route";
+import { TraderTradesRoute } from "../routes/trader-trades-route";
 import { PaymentReviewsRoute } from "../routes/payment-reviews-route";
 import { PaymentDetailRoute } from "../routes/payment-detail-route";
 import { SecurityRoute } from "../routes/security-route";
@@ -35,6 +38,10 @@ import { BreakGlassRoute } from "../routes/break-glass-route";
 import { BalanceAdjustmentRoute } from "../routes/balance-adjustment-route";
 import { CompetitionsRoute } from "../routes/competitions-route";
 import { CompetitionDetailRoute } from "../routes/competition-detail-route";
+import { AffiliateManagementRoute } from "../routes/affiliate-management-route";
+import { AffiliateProfileRoute } from "../routes/affiliate-profile-route";
+import { AffiliateCodeRoute } from "../routes/affiliate-code-route";
+import { SubscriptionPricesRoute } from "../routes/subscription-prices-route";
 import { AnalyticsRoute } from "../routes/analytics-route";
 import { AnalyticsMetricRoute } from "../routes/analytics-metric-route";
 import { SystemHealthRoute } from "../routes/system-health-route";
@@ -88,6 +95,15 @@ export function App() {
         <Route path="/" element={<DashboardRoute />} />
         <Route path="/traders" element={<TradersRoute />} />
         <Route path="/traders/:id" element={<TraderDetailRoute />} />
+        <Route path="/traders/:traderId/trades" element={<TraderTradesRoute />} />
+        <Route
+          path="/traders/:traderId/evaluations/:challengeId"
+          element={<EvaluationJourneyRoute />}
+        />
+        <Route
+          path="/traders/:traderId/evaluations/:challengeId/phases/:phaseNumber/attempts/:attemptId"
+          element={<PhaseWorkspaceRoute />}
+        />
         <Route path="/accounts" element={<AccountsRoute />} />
         <Route path="/accounts/:id" element={<AccountDetailRoute />} />
         <Route path="/payment-reviews" element={<PaymentReviewsRoute />} />
@@ -119,6 +135,10 @@ export function App() {
         <Route path="/operations/break-glass/balance" element={<BalanceAdjustmentRoute />} />
         <Route path="/competitions" element={<CompetitionsRoute />} />
         <Route path="/competitions/:competitionId" element={<CompetitionDetailRoute />} />
+        <Route path="/affiliates" element={<AffiliateManagementRoute />} />
+        <Route path="/affiliates/codes/:codeId" element={<AffiliateCodeRoute />} />
+        <Route path="/affiliates/:affiliateId" element={<AffiliateProfileRoute />} />
+        <Route path="/subscription-prices" element={<SubscriptionPricesRoute />} />
       </Route>
       <Route
         path="*"

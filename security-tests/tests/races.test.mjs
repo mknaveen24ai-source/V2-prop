@@ -1,6 +1,13 @@
 import { describe, expect, it } from "vitest";
 import { firstProduct, idem } from "../lib/fixtures.mjs";
-import { completedPayload, postCallback, mockSecret, signedCallback } from "../lib/payments.mjs";
+import {
+  fakeScenarios,
+  ipnPayload,
+  nowpaymentsClient,
+  postIpn,
+  reconcileNow,
+  signedIpn,
+} from "../lib/payments.mjs";
 import { loginTrader, sql, state } from "../lib/stack.mjs";
 
 const PARALLEL = 20;
@@ -12,7 +19,7 @@ describe("[Races] concurrent money-path requests", () => {
     const subscription = (
       await trader.client.post(
         "/api/v1/billing/subscriptions",
-        { productId: product.id, acceptCheckoutPolicies: true },
+        { productId: product.id, weeks: 1, acceptCheckoutPolicies: true },
         idem(),
       )
     ).json.data;
@@ -39,7 +46,7 @@ describe("[Races] concurrent money-path requests", () => {
       Array.from({ length: PARALLEL }, () =>
         trader.client.post(
           "/api/v1/billing/subscriptions",
-          { productId: product.id, acceptCheckoutPolicies: true },
+          { productId: product.id, weeks: 1, acceptCheckoutPolicies: true },
           idem(),
         ),
       ),
@@ -60,36 +67,41 @@ describe("[Races] concurrent money-path requests", () => {
     expect(row.n).toBe(accepted.length);
   });
 
-  it("20 parallel completed callbacks for one payment fulfil exactly once", async () => {
+  it("20 parallel completed IPNs and reconciliation passes for one payment fulfil exactly once", async () => {
     const trader = await loginTrader();
-    const product = await firstProduct(trader.client);
+    const direct = nowpaymentsClient(trader);
+    const product = await firstProduct(direct);
     const subscription = (
-      await trader.client.post(
+      await direct.post(
         "/api/v1/billing/subscriptions",
-        { productId: product.id, acceptCheckoutPolicies: true },
+        { productId: product.id, weeks: 1, acceptCheckoutPolicies: true },
         idem(),
       )
     ).json.data;
     const payment = (
-      await trader.client.post(
+      await direct.post(
         `/api/v1/billing/obligations/${subscription.obligationId}/payments`,
         {},
         idem(),
       )
     ).json.data;
-    const base = completedPayload({
-      txnId: `mock-${payment.paymentId}`,
-      orderNumber: payment.paymentId,
-      amount: payment.amount,
+    const record = await fakeScenarios.finished(payment.paymentId);
+    const deliveries = Array.from({ length: PARALLEL }, (_, i) => {
+      // Differently serialized deliveries of the same provider payment (distinct raw bodies).
+      const { body, signature } = signedIpn({
+        ...ipnPayload({
+          paymentId: record.payment_id,
+          orderId: payment.paymentId,
+          invoiceId: record.invoice_id,
+          priceAmount: record.price_amount,
+        }),
+        delivery_sequence: i,
+      });
+      return postIpn(state.urls.apiNowpayments, body, signature);
     });
-    await Promise.all(
-      Array.from({ length: PARALLEL }, (_, i) =>
-        postCallback(
-          state.urls.api,
-          signedCallback({ ...base, confirmations: 6 + i }, mockSecret()),
-        ),
-      ),
-    );
+    const responses = await Promise.all(deliveries);
+    expect(responses.every((r) => r.status === 200)).toBe(true);
+    await Promise.all(Array.from({ length: PARALLEL }, () => reconcileNow()));
     const [row] = await sql("SELECT count(*)::int n FROM challenges WHERE user_id=$1", [
       trader.userId,
     ]);

@@ -4,7 +4,20 @@ const DECIMAL_STRING_PATTERN = /^(?:0|[1-9]\d*)(?:\.\d+)?$/;
 
 export type PaymentAsset = "CRYPTO" | "BTC" | "USDT";
 export type PaymentNetwork =
-  "PLISIO_HOSTED" | "BITCOIN_MAINNET" | "TRON_TRC20" | "POLYGON_POS" | "BSC_BEP20";
+  | "NOWPAYMENTS_HOSTED"
+  | "PLISIO_HOSTED"
+  | "BITCOIN_MAINNET"
+  | "TRON_TRC20"
+  | "POLYGON_POS"
+  | "BSC_BEP20";
+/** `PLISIO` and `BTCPAY_SERVER` stay readable for historical payments; new payments use the others. */
+export type PaymentProvider = "NOWPAYMENTS" | "MOCK" | "PLISIO" | "BTCPAY_SERVER";
+const PAYMENT_PROVIDERS: readonly PaymentProvider[] = [
+  "NOWPAYMENTS",
+  "MOCK",
+  "PLISIO",
+  "BTCPAY_SERVER",
+];
 export type PaymentStatusValue =
   | "CREATED"
   | "CREATE_UNKNOWN"
@@ -84,7 +97,7 @@ export interface PaymentInitiation {
   readonly paymentId: string;
   readonly checkoutId: string;
   readonly status: PaymentStatusValue;
-  readonly provider: "PLISIO" | "BTCPAY_SERVER";
+  readonly provider: PaymentProvider;
   readonly asset: PaymentAsset;
   readonly network: PaymentNetwork | null;
   readonly checkoutLink: string | null;
@@ -258,6 +271,7 @@ function paymentAsset(value: unknown): PaymentAsset {
 function paymentNetwork(value: unknown): PaymentNetwork | null {
   if (value === null) return null;
   if (
+    value !== "NOWPAYMENTS_HOSTED" &&
     value !== "PLISIO_HOSTED" &&
     value !== "BITCOIN_MAINNET" &&
     value !== "TRON_TRC20" &&
@@ -267,6 +281,12 @@ function paymentNetwork(value: unknown): PaymentNetwork | null {
     throw invalidResponse();
   }
   return value;
+}
+
+function paymentProvider(value: unknown): PaymentProvider {
+  const provider = PAYMENT_PROVIDERS.find((candidate) => candidate === value);
+  if (provider === undefined) throw invalidResponse();
+  return provider;
 }
 
 function checkoutLink(value: Record<string, unknown>): string | null {
@@ -298,14 +318,7 @@ function parsePaymentInitiation(value: unknown): PaymentInitiation {
     paymentId: stringField(item, "paymentId"),
     checkoutId: stringField(item, "checkoutId"),
     status: paymentStatus(item["status"]),
-    provider:
-      item["provider"] === "PLISIO"
-        ? "PLISIO"
-        : item["provider"] === "BTCPAY_SERVER"
-          ? "BTCPAY_SERVER"
-          : (() => {
-              throw invalidResponse();
-            })(),
+    provider: paymentProvider(item["provider"]),
     asset: paymentAsset(item["asset"]),
     network: paymentNetwork(item["network"]),
     checkoutLink: checkoutLink(item),

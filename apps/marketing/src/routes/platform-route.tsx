@@ -80,7 +80,7 @@ export function PlatformRoute() {
                 <dl>
                   <div>
                     <dt>Evaluation</dt>
-                    <dd>One step</dd>
+                    <dd>One-Step or Two-Step</dd>
                   </div>
                   <div>
                     <dt>Risk limits</dt>

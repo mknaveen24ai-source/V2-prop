@@ -308,6 +308,7 @@ describe("unshipped draft migration guard", () => {
             { ...BASE_CONFIG, appEnv, migrationDeploymentContext: appEnv, migrationMode: "apply" },
             apply,
             folder,
+            DRAFT_TAGS,
           ),
         );
         expect(error).toBeInstanceOf(UnshippedDraftMigrationError);
@@ -326,7 +327,7 @@ describe("unshipped draft migration guard", () => {
 
     await withJournalFolder([...DRAFT_TAGS], async (folder) => {
       await expect(
-        runMigrationCommand({ ...BASE_CONFIG, migrationMode: "apply" }, apply, folder),
+        runMigrationCommand({ ...BASE_CONFIG, migrationMode: "apply" }, apply, folder, DRAFT_TAGS),
       ).resolves.toBe("applied");
     });
     expect(apply).toHaveBeenCalledOnce();
@@ -364,6 +365,7 @@ describe("unshipped draft migration guard", () => {
           },
           apply,
           folder,
+          DRAFT_TAGS,
         ),
       ).resolves.toBe("applied");
     });
@@ -386,6 +388,7 @@ describe("unshipped draft migration guard", () => {
             },
             apply,
             folder,
+            DRAFT_TAGS,
           ),
         );
         expect((error as UnshippedDraftMigrationError).tags).toEqual([
@@ -409,22 +412,27 @@ describe("unshipped draft migration guard", () => {
         },
         apply,
         REAL_MIGRATIONS_FOLDER,
+        ["0063_rolling_billing_foundation"],
       ),
     );
     expect((error as UnshippedDraftMigrationError).code).toBe("UNSHIPPED_DRAFT_MIGRATION");
     expect(apply).not.toHaveBeenCalled();
   });
 
-  it("keeps the draft list in step with the real journal and files", async () => {
+  it("keeps the draft list empty and the former drafts journaled with their reviewed files", async () => {
     const journal = JSON.parse(
       await readFile(new URL("meta/_journal.json", import.meta.url), "utf8"),
     ) as { entries: { tag: string }[] };
     const tags = journal.entries.map((entry) => entry.tag);
 
-    expect(UNSHIPPED_DRAFT_MIGRATION_TAGS).toHaveLength(2);
-    for (const tag of UNSHIPPED_DRAFT_MIGRATION_TAGS) {
+    expect(UNSHIPPED_DRAFT_MIGRATION_TAGS).toHaveLength(0);
+    for (const tag of [
+      "0059_daily_reference_max_balance_equity",
+      "0060_boundary_day_admin_release",
+    ]) {
       expect(tags).toContain(tag);
-      await expect(readFile(new URL(`${tag}.sql`, import.meta.url), "utf8")).resolves.toBeTruthy();
+      const sql = await readFile(new URL(`${tag}.sql`, import.meta.url), "utf8");
+      expect(sql).not.toContain("SELECT 1;");
     }
   });
 
@@ -442,6 +450,7 @@ describe("unshipped draft migration guard", () => {
           },
           apply,
           folder,
+          DRAFT_TAGS,
         ),
       ).rejects.toMatchObject({ code: "UNSHIPPED_DRAFT_MIGRATION" });
     });
@@ -461,6 +470,7 @@ describe("unshipped draft migration guard", () => {
           },
           apply,
           folder,
+          DRAFT_TAGS,
         ),
       );
       expect(error).toBeInstanceOf(UnshippedDraftMigrationError);
@@ -483,6 +493,7 @@ describe("unshipped draft migration guard", () => {
           },
           apply,
           folder,
+          DRAFT_TAGS,
         ),
       ).resolves.toBe("applied");
     });
@@ -944,7 +955,7 @@ describe("account lifecycle foundation migration scope", () => {
     };
     const entries = journal.entries;
 
-    expect(entries).toHaveLength(63);
+    expect(entries).toHaveLength(69);
     entries.forEach((entry, index) => {
       expect(entry.idx).toBe(index);
       if (index > 0) expect(entry.when).toBeGreaterThan(entries[index - 1]?.when ?? 0);
@@ -969,5 +980,102 @@ describe("account lifecycle foundation migration scope", () => {
     await expect(
       readFile(new URL("0062_lifecycle_close_reasons.sql", import.meta.url), "utf8"),
     ).resolves.toBeTruthy();
+    expect(entries[63]).toEqual({
+      idx: 63,
+      version: "7",
+      when: 1793784000000,
+      tag: "0063_rolling_billing_foundation",
+      breakpoints: true,
+    });
+    await expect(
+      readFile(new URL("0063_rolling_billing_foundation.sql", import.meta.url), "utf8"),
+    ).resolves.toBeTruthy();
+    expect(entries[64]).toEqual({
+      idx: 64,
+      version: "7",
+      when: 1793870400000,
+      tag: "0064_two_step_funded_activation_witness",
+      breakpoints: true,
+    });
+    await expect(
+      readFile(new URL("0064_two_step_funded_activation_witness.sql", import.meta.url), "utf8"),
+    ).resolves.toBeTruthy();
+    expect(entries[65]).toEqual({
+      idx: 65,
+      version: "7",
+      when: 1793956800000,
+      tag: "0065_affiliate_first_purchase_authority",
+      breakpoints: true,
+    });
+    await expect(
+      readFile(new URL("0065_affiliate_first_purchase_authority.sql", import.meta.url), "utf8"),
+    ).resolves.toBeTruthy();
+    expect(entries[66]).toEqual({
+      idx: 66,
+      version: "7",
+      when: 1794043200000,
+      tag: "0066_lifecycle_adoption_authority",
+      breakpoints: true,
+    });
+    await expect(
+      readFile(new URL("0066_lifecycle_adoption_authority.sql", import.meta.url), "utf8"),
+    ).resolves.toBeTruthy();
+    expect(entries[67]).toEqual({
+      idx: 67,
+      version: "7",
+      when: 1794129600000,
+      tag: "0067_nowpayments_incoming_provider",
+      breakpoints: true,
+    });
+    await expect(
+      readFile(new URL("0067_nowpayments_incoming_provider.sql", import.meta.url), "utf8"),
+    ).resolves.toBeTruthy();
+    expect(entries[68]).toEqual({
+      idx: 68,
+      version: "7",
+      when: 1794216000000,
+      tag: "0068_retire_legacy_billing_write_paths",
+      breakpoints: true,
+    });
+    expect(entries[68]!.when - entries[67]!.when).toBe(86_400_000);
+    await expect(
+      readFile(new URL("0068_retire_legacy_billing_write_paths.sql", import.meta.url), "utf8"),
+    ).resolves.toBeTruthy();
+  });
+});
+
+describe("legacy billing seal migration scope (0068)", () => {
+  async function loadStatements(): Promise<string[]> {
+    const text = await readFile(
+      new URL("0068_retire_legacy_billing_write_paths.sql", import.meta.url),
+      "utf8",
+    );
+    return text.split("--> statement-breakpoint").map((chunk) =>
+      chunk
+        .split("\n")
+        .filter((line) => !line.trimStart().startsWith("--"))
+        .join("\n")
+        .trim(),
+    );
+  }
+
+  it("is a forward-only seal: functions, triggers and comments, no DML, DROP or trigger disabling", async () => {
+    const statements = await loadStatements();
+    const keywords = new Map<string, number>();
+    for (const statement of statements) {
+      const keyword = statement.split(/\s+/).slice(0, 2).join(" ").toUpperCase();
+      keywords.set(keyword, (keywords.get(keyword) ?? 0) + 1);
+    }
+    expect(Object.fromEntries(keywords)).toEqual({
+      "CREATE FUNCTION": 3,
+      "REVOKE ALL": 3,
+      "CREATE TRIGGER": 7,
+      "COMMENT ON": 11,
+    });
+    const text = statements.join("\n");
+    expect(text).not.toMatch(/INSERT INTO|DELETE FROM|DROP |TRUNCATE|DISABLE TRIGGER|ALTER TABLE/i);
+    expect(text).toContain("LEGACY_BILLING_WRITE_RETIRED");
+    expect(text).toContain("propfirm.legacy_history_fixture");
+    expect(text).toContain("_test_vitest_[a-f0-9]{16}$");
   });
 });

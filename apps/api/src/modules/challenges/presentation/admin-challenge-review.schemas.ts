@@ -1,22 +1,26 @@
-import { z } from "zod";
+import type { z } from "zod";
+import {
+  adminReviewDecisionRequestSchema,
+  adminReviewQueueQuerySchema,
+} from "@propfirm/contracts/admin-operations";
 
-export const adminChallengeReviewQueueSchema = z
-  .object({
-    status: z.enum(["PENDING_ADMIN_REVIEW", "HELD"]).optional(),
-    search: z.string().trim().max(200).optional(),
-    limit: z.coerce.number().int().min(1).max(100).default(25),
-    offset: z.coerce.number().int().min(0).max(1_000_000).default(0),
-  })
-  .strict();
+/** Queue filters (Phase 8): plan, phase, trader, challenge and status history; offset paging kept. */
+export const adminChallengeReviewQueueSchema = adminReviewQueueQuerySchema;
 
-export const adminChallengeReviewDecisionSchema = z
-  .object({
-    decision: z.enum(["APPROVE", "HOLD", "REJECT"]),
-    reason: z.string().trim().min(1).max(2000),
-    notes: z.string().trim().max(2000).optional(),
-    idempotencyKey: z.string().uuid(),
-  })
-  .strict();
+/**
+ * Versioned decision. The frozen contract carries `expectedAttemptVersion`, `expectedPhaseNumber`
+ * and (rolling) `expectedLifecycleVersion`. A pre-Phase 8 client that sends none of the three keeps
+ * the legacy body; sending only some is a malformed fence and is refused. A lifecycle-mapped
+ * attempt additionally refuses an unversioned body in the persistence (STATE_CONFLICT).
+ */
+export const adminChallengeReviewDecisionSchema = adminReviewDecisionRequestSchema
+  .partial({ expectedAttemptVersion: true, expectedPhaseNumber: true })
+  .refine(
+    (body) =>
+      (body.expectedAttemptVersion === undefined) === (body.expectedPhaseNumber === undefined) &&
+      (body.expectedLifecycleVersion === undefined || body.expectedAttemptVersion !== undefined),
+    { message: "expectedAttemptVersion and expectedPhaseNumber are sent together" },
+  );
 
 export type AdminChallengeReviewQueueInput = z.infer<typeof adminChallengeReviewQueueSchema>;
 export type AdminChallengeReviewDecisionInput = z.infer<typeof adminChallengeReviewDecisionSchema>;

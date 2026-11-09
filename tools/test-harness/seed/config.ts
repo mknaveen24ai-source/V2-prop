@@ -7,6 +7,14 @@ export interface SeedConfig {
   readonly apiUrl: string;
   readonly origin: string;
   readonly mockCallbackSecret: string;
+  /**
+   * Fake-NOWPayments settlement: present when the target stack runs the NOWPayments-provider API
+   * (`apiUrl` is then that instance). Without it the seed can only sign mock IPNs, and the mock
+   * provider has no settlement evidence to retrieve, so nothing is fulfilled.
+   */
+  readonly nowpayments?:
+    | { readonly fakeUrl: string; readonly ipnSecret: string; readonly internalSecret: string }
+    | undefined;
   readonly password: string;
   readonly payoutKeyBase64: string;
   readonly users: number;
@@ -54,13 +62,24 @@ export function loadSeedConfig(argv: readonly string[], env: NodeJS.ProcessEnv):
   const stack = values.stack
     ? (JSON.parse(readFileSync(values.stack, "utf8")) as {
         databaseUrl: string;
-        urls: { api: string };
+        urls: { api: string; apiNowpayments?: string; fakeNowpayments?: string };
         origins: { trader: string };
-        secrets: { payout: string; mockCallback: string };
+        secrets: {
+          payout: string;
+          mockCallback: string;
+          internal?: string;
+          nowpaymentsIpn?: string;
+        };
       })
     : undefined;
   const databaseUrl = stack?.databaseUrl ?? env["DATABASE_URL"];
-  const apiUrl = stack?.urls.api ?? env["SEED_API_URL"];
+  const fakeUrl = stack?.urls.fakeNowpayments ?? env["SEED_NOWPAYMENTS_FAKE_URL"];
+  const ipnSecret = stack?.secrets.nowpaymentsIpn ?? env["SEED_NOWPAYMENTS_IPN_SECRET"];
+  const internalSecret = stack?.secrets.internal ?? env["SEED_INTERNAL_SECRET"];
+  const nowpayments =
+    fakeUrl && ipnSecret && internalSecret ? { fakeUrl, ipnSecret, internalSecret } : undefined;
+  const apiUrl =
+    (nowpayments && stack?.urls.apiNowpayments) || (stack?.urls.api ?? env["SEED_API_URL"]);
   const origin = stack?.origins.trader ?? env["SEED_ORIGIN"];
   const payoutKeyBase64 = stack?.secrets.payout ?? env["PAYOUT_DESTINATION_ENCRYPTION_KEY_BASE64"];
   // S-03: the API's mock provider no longer uses a public secret; the seed must sign with the
@@ -86,6 +105,7 @@ export function loadSeedConfig(argv: readonly string[], env: NodeJS.ProcessEnv):
     apiUrl: apiUrl.replace(/\/+$/, "").replace(/\/api\/v1$/, ""),
     origin,
     mockCallbackSecret,
+    nowpayments,
     password,
     payoutKeyBase64,
     users,

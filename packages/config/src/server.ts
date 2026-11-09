@@ -7,6 +7,14 @@ import {
   portSchema,
   urlSchema,
 } from "./environment.js";
+import {
+  NOWPAYMENTS_IPN_SIGNATURE_PROFILES,
+  NOWPAYMENTS_PRODUCTION_API_URL,
+  checkNowPayments,
+  parseNowPaymentsPayCurrencies,
+  type NowPaymentsIpnSignatureProfile,
+  type NowPaymentsPayCurrency,
+} from "./nowpayments.js";
 import { readRawEnvironment } from "./raw-environment.js";
 import {
   LOCAL_ONLY_SECRETS,
@@ -18,6 +26,21 @@ import {
   isObviousWeakKey,
 } from "./secrets.js";
 import type { AppEnvironment, LogLevel, NodeEnvironment } from "./environment.js";
+
+export {
+  NOWPAYMENTS_ASSET_NETWORKS,
+  NOWPAYMENTS_IPN_PATH,
+  NOWPAYMENTS_IPN_SIGNATURE_PROFILES,
+  NOWPAYMENTS_PRODUCTION_API_URL,
+  NOWPAYMENTS_SANDBOX_API_URL,
+  parseNowPaymentsPayCurrencies,
+} from "./nowpayments.js";
+export type {
+  NowPaymentsAsset,
+  NowPaymentsIpnSignatureProfile,
+  NowPaymentsNetwork,
+  NowPaymentsPayCurrency,
+} from "./nowpayments.js";
 import type { RawEnvironment } from "./raw-environment.js";
 
 /** O-01: `https://<public key>@<host>/<project>`. Blank means error tracking is off. */
@@ -336,21 +359,52 @@ const apiEnvironmentSchema = infrastructureEnvironmentSchema
     TRADING_HISTORY_RATE_LIMIT_WINDOW_SECONDS: positiveSeconds.default(60),
     TRADING_HISTORY_RATE_LIMIT_MAX_ATTEMPTS: z.coerce.number().int().positive().default(60),
     // S-03: no default outside local/test; deployments name their provider explicitly.
-    PAYMENT_PROVIDER: z.enum(["mock", "plisio"]).optional(),
+    PAYMENT_PROVIDER: z
+      .enum(["mock", "nowpayments"], {
+        error: (issue) =>
+          issue.input === "plisio"
+            ? "PAYMENT_PROVIDER=plisio is retired; NOWPayments replaced it, use nowpayments"
+            : "PAYMENT_PROVIDER must be mock or nowpayments",
+      })
+      .optional(),
     MOCK_PAYMENT_CALLBACK_SECRET: z.string().optional(),
-    PLISIO_BASE_URL: urlSchema.default("https://api.plisio.net/api/v1"),
-    PLISIO_API_KEY: z.string().trim().min(1).optional(),
-    PLISIO_CALLBACK_URL: urlSchema.optional(),
-    PLISIO_SUCCESS_URL: urlSchema.optional(),
-    PLISIO_FAILURE_URL: urlSchema.optional(),
-    PLISIO_SOURCE_CURRENCY: z.literal("USD").default("USD"),
-    PLISIO_EXPIRE_MINUTES: z.coerce.number().int().min(15).max(10_080).default(60),
-    PLISIO_ALLOWED_PSYS_CIDS: z.string().optional(),
-    PLISIO_REQUEST_TIMEOUT_MS: positiveMilliseconds.max(10_000).default(10_000),
+    NOWPAYMENTS_API_BASE_URL: urlSchema.default(NOWPAYMENTS_PRODUCTION_API_URL),
+    NOWPAYMENTS_API_KEY: z.string().trim().min(16).optional(),
+    NOWPAYMENTS_IPN_SECRET: z.string().trim().min(16).optional(),
+    // Optional pin. Unset verifies every known canonicalization profile (NP-R1).
+    NOWPAYMENTS_IPN_SIGNATURE_PROFILE: z.enum(NOWPAYMENTS_IPN_SIGNATURE_PROFILES).optional(),
+    // Optional JWT credentials for missed-IPN recovery (payment listing). Both or neither.
+    NOWPAYMENTS_AUTH_EMAIL: z.string().trim().min(3).optional(),
+    NOWPAYMENTS_AUTH_PASSWORD: z.string().min(1).optional(),
+    NOWPAYMENTS_IPN_CALLBACK_URL: urlSchema.optional(),
+    NOWPAYMENTS_SUCCESS_URL: urlSchema.optional(),
+    NOWPAYMENTS_CANCEL_URL: urlSchema.optional(),
+    NOWPAYMENTS_PARTIALLY_PAID_URL: urlSchema.optional(),
+    // The only gate on new invoices; ingestion and reconciliation never depend on it.
+    NOWPAYMENTS_CREATE_ENABLED: z.enum(["true", "false"]).default("false"),
+    NOWPAYMENTS_PAY_CURRENCIES: z.string().optional(),
+    NOWPAYMENTS_CHECKOUT_TTL_MINUTES: z.coerce.number().int().min(15).max(10_080).default(60),
+    NOWPAYMENTS_REQUEST_TIMEOUT_MS: positiveMilliseconds.max(10_000).default(8_000),
+    NOWPAYMENTS_MAX_RESPONSE_BYTES: z.coerce
+      .number()
+      .int()
+      .min(1_024)
+      .max(8_388_608)
+      .default(1_048_576),
+    NOWPAYMENTS_FIXED_RATE: z.enum(["true", "false"]).default("true"),
+    NOWPAYMENTS_FEE_PAID_BY_USER: z.enum(["true", "false"]).default("false"),
+    NOWPAYMENTS_LATE_WATCH_HOURS: z.coerce.number().int().min(1).max(8_760).default(168),
     PAYMENT_RECONCILIATION_BATCH_SIZE: z.coerce.number().int().positive().max(100).default(25),
     PAYMENT_RECONCILIATION_STALE_SECONDS: positiveSeconds.default(120),
     PAYMENT_RECONCILIATION_CLAIM_TTL_SECONDS: positiveSeconds.default(300),
-    PAYMENT_RECONCILIATION_MAX_ATTEMPTS: z.coerce.number().int().positive().max(100).default(12),
+    // Consecutive failures per payment (a successful observation resets the count).
+    PAYMENT_RECONCILIATION_MAX_CONSECUTIVE_FAILURES: z.coerce
+      .number()
+      .int()
+      .positive()
+      .max(100)
+      .default(12),
+    PAYMENT_RECONCILIATION_PENDING_POLL_SECONDS: positiveSeconds.default(60),
     PAYMENT_RECONCILIATION_BASE_BACKOFF_SECONDS: positiveSeconds.default(60),
     KYC_DATA_ENCRYPTION_KEY_BASE64: z
       .string()
@@ -654,58 +708,7 @@ const apiEnvironmentSchema = infrastructureEnvironmentSchema
         message: "A mock callback secret must be a private value of at least 32 characters",
       });
     }
-    if (
-      value.PAYMENT_PROVIDER === "plisio" &&
-      (value.PLISIO_API_KEY === undefined ||
-        value.PLISIO_CALLBACK_URL === undefined ||
-        value.PLISIO_SUCCESS_URL === undefined ||
-        value.PLISIO_FAILURE_URL === undefined)
-    ) {
-      for (const field of [
-        ["PLISIO_API_KEY", value.PLISIO_API_KEY],
-        ["PLISIO_CALLBACK_URL", value.PLISIO_CALLBACK_URL],
-        ["PLISIO_SUCCESS_URL", value.PLISIO_SUCCESS_URL],
-        ["PLISIO_FAILURE_URL", value.PLISIO_FAILURE_URL],
-      ] as const) {
-        if (field[1] === undefined) {
-          context.addIssue({
-            code: "custom",
-            path: [field[0]],
-            message: "Plisio configuration is required",
-          });
-        }
-      }
-    }
-    if (value.APP_ENV === "production" && value.PAYMENT_PROVIDER === "plisio") {
-      for (const field of [
-        ["PLISIO_BASE_URL", value.PLISIO_BASE_URL],
-        ["PLISIO_CALLBACK_URL", value.PLISIO_CALLBACK_URL],
-        ["PLISIO_SUCCESS_URL", value.PLISIO_SUCCESS_URL],
-        ["PLISIO_FAILURE_URL", value.PLISIO_FAILURE_URL],
-      ] as const) {
-        if (!field[1]?.startsWith("https://")) {
-          context.addIssue({
-            code: "custom",
-            path: [field[0]],
-            message: "Production Plisio URLs must use HTTPS",
-          });
-        }
-      }
-    }
-    if (value.PLISIO_ALLOWED_PSYS_CIDS !== undefined) {
-      const currencies = value.PLISIO_ALLOWED_PSYS_CIDS.split(",").map((entry) => entry.trim());
-      if (
-        currencies.length === 0 ||
-        currencies.some((entry) => !/^[A-Za-z0-9._-]+$/.test(entry)) ||
-        new Set(currencies).size !== currencies.length
-      ) {
-        context.addIssue({
-          code: "custom",
-          path: ["PLISIO_ALLOWED_PSYS_CIDS"],
-          message: "Plisio currency IDs must be a unique comma-separated list",
-        });
-      }
-    }
+    checkNowPayments(context, value);
     checkDataKeyring(
       context,
       value.APP_ENV,
@@ -1042,6 +1045,18 @@ const workerEnvironmentSchema = infrastructureEnvironmentSchema
       .min(5_000)
       .max(3_600_000)
       .default(60_000),
+    // XR1-M3: deadline for the Worker's `POST /internal/payments/reconcile` call. That endpoint
+    // drains the IPN inbox and then reconciles payments, each a sequential batch (API
+    // PAYMENT_RECONCILIATION_BATCH_SIZE, default 25, max 100) whose rows each make one NOWPayments
+    // GET bounded by NOWPAYMENTS_REQUEST_TIMEOUT_MS (default 8 s, max 10 s). Default derivation:
+    // 2 steps x 25 rows x 8000 ms = 400000 ms, plus a 20000 ms margin for claims, settlement
+    // transactions and coupon recovery = 420000 ms. The generic INTERNAL_REQUEST_TIMEOUT_MS
+    // (2 s) is far too short for it. Raise this value if the API batch size or provider timeout
+    // are raised (worst case 2 x 100 x 10000 ms = 2000000 ms, still below the 3600000 ms cap).
+    PAYMENT_RECONCILE_REQUEST_TIMEOUT_MS: positiveMilliseconds
+      .min(5_000)
+      .max(3_600_000)
+      .default(420_000),
     // P-02: how often the Worker asks the API to check paid payouts against the chain.
     PAYOUT_RECONCILIATION_INTERVAL_MS: positiveMilliseconds
       .min(5_000)
@@ -1233,26 +1248,39 @@ export interface ApiConfig extends RuntimeConfig, InfrastructureConfig {
     >;
   }>;
   readonly payment: Readonly<{
-    provider: "mock" | "plisio";
+    provider: "mock" | "nowpayments";
     /** Local/test harness override; null means the mock draws a random secret per process. */
     mockCallbackSecret: string | null;
     sourceCurrency: "USD";
     requestTimeoutMilliseconds: number;
     webhookMaximumBodyBytes: number;
-    plisio: Readonly<{
+    nowpayments: Readonly<{
       baseUrl: string;
       apiKey: string | null;
-      callbackUrl: string | null;
+      ipnSecret: string | null;
+      /** Null means every known profile is tried (NP-R1). */
+      ipnSignatureProfile: NowPaymentsIpnSignatureProfile | null;
+      authEmail: string | null;
+      authPassword: string | null;
+      ipnCallbackUrl: string | null;
       successUrl: string | null;
-      failureUrl: string | null;
-      expireMinutes: number;
-      allowedPsysCids: readonly string[];
+      cancelUrl: string | null;
+      partiallyPaidUrl: string | null;
+      createEnabled: boolean;
+      payCurrencies: readonly NowPaymentsPayCurrency[];
+      checkoutTtlMinutes: number;
+      requestTimeoutMilliseconds: number;
+      maxResponseBytes: number;
+      fixedRate: boolean;
+      feePaidByUser: boolean;
+      lateWatchHours: number;
     }>;
     reconciliation: Readonly<{
       batchSize: number;
       staleAfterSeconds: number;
       claimTtlSeconds: number;
-      maximumAttempts: number;
+      maximumConsecutiveFailures: number;
+      pendingPollSeconds: number;
       baseBackoffSeconds: number;
     }>;
   }>;
@@ -1323,7 +1351,11 @@ export interface WorkerConfig extends RuntimeConfig, InfrastructureConfig {
     authSecret: string;
     requestTimeoutMilliseconds: number;
   }>;
-  readonly paymentReconciliation: Readonly<{ intervalMilliseconds: number }>;
+  readonly paymentReconciliation: Readonly<{
+    intervalMilliseconds: number;
+    /** Deadline for the internal reconcile call (XR1-M3), not the generic internal timeout. */
+    requestTimeoutMilliseconds: number;
+  }>;
   readonly payoutReconciliation: Readonly<{ intervalMilliseconds: number }>;
   readonly privacyJobs: Readonly<{ intervalMilliseconds: number }>;
 }
@@ -1356,10 +1388,10 @@ export function loadApiConfig(environment?: RawEnvironment): ApiConfig {
   }
 
   const parsed = result.data;
-  const allowedPsysCids = (parsed.PLISIO_ALLOWED_PSYS_CIDS ?? "")
-    .split(",")
-    .map((entry) => entry.trim())
-    .filter((entry) => entry.length > 0);
+  const payCurrencyResult = parseNowPaymentsPayCurrencies(parsed.NOWPAYMENTS_PAY_CURRENCIES);
+  const payCurrencies: readonly NowPaymentsPayCurrency[] = payCurrencyResult.ok
+    ? payCurrencyResult.value
+    : [];
   return Object.freeze({
     ...infrastructureConfig(parsed, parsed.API_DATABASE_POOL_MAX),
     serviceName: "api",
@@ -1528,23 +1560,35 @@ export function loadApiConfig(environment?: RawEnvironment): ApiConfig {
     payment: Object.freeze({
       provider: parsed.PAYMENT_PROVIDER ?? "mock",
       mockCallbackSecret: parsed.MOCK_PAYMENT_CALLBACK_SECRET ?? null,
-      sourceCurrency: parsed.PLISIO_SOURCE_CURRENCY,
-      requestTimeoutMilliseconds: parsed.PLISIO_REQUEST_TIMEOUT_MS,
+      sourceCurrency: "USD",
+      requestTimeoutMilliseconds: parsed.NOWPAYMENTS_REQUEST_TIMEOUT_MS,
       webhookMaximumBodyBytes: 65_536,
-      plisio: Object.freeze({
-        baseUrl: parsed.PLISIO_BASE_URL,
-        apiKey: parsed.PLISIO_API_KEY ?? null,
-        callbackUrl: parsed.PLISIO_CALLBACK_URL ?? null,
-        successUrl: parsed.PLISIO_SUCCESS_URL ?? null,
-        failureUrl: parsed.PLISIO_FAILURE_URL ?? null,
-        expireMinutes: parsed.PLISIO_EXPIRE_MINUTES,
-        allowedPsysCids: Object.freeze(allowedPsysCids),
+      nowpayments: Object.freeze({
+        baseUrl: parsed.NOWPAYMENTS_API_BASE_URL.replace(/\/+$/, ""),
+        apiKey: parsed.NOWPAYMENTS_API_KEY ?? null,
+        ipnSecret: parsed.NOWPAYMENTS_IPN_SECRET ?? null,
+        ipnSignatureProfile: parsed.NOWPAYMENTS_IPN_SIGNATURE_PROFILE ?? null,
+        authEmail: parsed.NOWPAYMENTS_AUTH_EMAIL ?? null,
+        authPassword: parsed.NOWPAYMENTS_AUTH_PASSWORD ?? null,
+        ipnCallbackUrl: parsed.NOWPAYMENTS_IPN_CALLBACK_URL ?? null,
+        successUrl: parsed.NOWPAYMENTS_SUCCESS_URL ?? null,
+        cancelUrl: parsed.NOWPAYMENTS_CANCEL_URL ?? null,
+        partiallyPaidUrl: parsed.NOWPAYMENTS_PARTIALLY_PAID_URL ?? null,
+        createEnabled: parsed.NOWPAYMENTS_CREATE_ENABLED === "true",
+        payCurrencies: Object.freeze(payCurrencies),
+        checkoutTtlMinutes: parsed.NOWPAYMENTS_CHECKOUT_TTL_MINUTES,
+        requestTimeoutMilliseconds: parsed.NOWPAYMENTS_REQUEST_TIMEOUT_MS,
+        maxResponseBytes: parsed.NOWPAYMENTS_MAX_RESPONSE_BYTES,
+        fixedRate: parsed.NOWPAYMENTS_FIXED_RATE === "true",
+        feePaidByUser: parsed.NOWPAYMENTS_FEE_PAID_BY_USER === "true",
+        lateWatchHours: parsed.NOWPAYMENTS_LATE_WATCH_HOURS,
       }),
       reconciliation: Object.freeze({
         batchSize: parsed.PAYMENT_RECONCILIATION_BATCH_SIZE,
         staleAfterSeconds: parsed.PAYMENT_RECONCILIATION_STALE_SECONDS,
         claimTtlSeconds: parsed.PAYMENT_RECONCILIATION_CLAIM_TTL_SECONDS,
-        maximumAttempts: parsed.PAYMENT_RECONCILIATION_MAX_ATTEMPTS,
+        maximumConsecutiveFailures: parsed.PAYMENT_RECONCILIATION_MAX_CONSECUTIVE_FAILURES,
+        pendingPollSeconds: parsed.PAYMENT_RECONCILIATION_PENDING_POLL_SECONDS,
         baseBackoffSeconds: parsed.PAYMENT_RECONCILIATION_BASE_BACKOFF_SECONDS,
       }),
     }),
@@ -1663,6 +1707,7 @@ export function loadWorkerConfig(environment?: RawEnvironment): WorkerConfig {
     }),
     paymentReconciliation: Object.freeze({
       intervalMilliseconds: parsed.PAYMENT_RECONCILIATION_INTERVAL_MS,
+      requestTimeoutMilliseconds: parsed.PAYMENT_RECONCILE_REQUEST_TIMEOUT_MS,
     }),
     payoutReconciliation: Object.freeze({
       intervalMilliseconds: parsed.PAYOUT_RECONCILIATION_INTERVAL_MS,

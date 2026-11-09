@@ -129,8 +129,44 @@ export interface Escalation {
   resolvedAt: string | null;
   resolution: string | null;
 }
+export const SUPPORT_LIFECYCLE_ASSISTANCE = [
+  "NONE",
+  "EXPLAIN_RENEWAL",
+  "EXPLAIN_LIQUIDATION",
+  "EXPLAIN_TERMINATION",
+  "EXPLAIN_HOLD",
+  "ESCALATE_TO_ADMIN",
+] as const;
+export type SupportLifecycleAssistance = (typeof SUPPORT_LIFECYCLE_ASSISTANCE)[number];
+export type SupportLifecycleModel = "ROLLING" | "LEGACY" | "NOT_APPLICABLE" | "UNAVAILABLE";
+/** Safe lifecycle facts only: no permissions, hold source IDs, internal IDs or financial evidence. */
+export interface SupportLifecycle {
+  state: string;
+  coverage: string;
+  paidThrough: string | null;
+  unpaidTerminationAt: string | null;
+  inactivityDeadlineAt: string | null;
+  lastQualifyingActivityAt: string | null;
+  holdReasons: string[];
+  liquidation: { required: boolean; state: string | null; reason: string | null };
+  terminal: { effectiveAt: string; reasons: string[] } | null;
+  nextAssistance: SupportLifecycleAssistance;
+}
+export interface SupportLifecycleItem {
+  publicAccountId: string;
+  accountLabel: string;
+  model: SupportLifecycleModel;
+  lifecycle: SupportLifecycle | null;
+}
+export interface SupportLifecyclePage {
+  asOf: string;
+  items: SupportLifecycleItem[];
+  nextCursor: string | null;
+}
 export interface TicketDetail extends Ticket {
   customer: Customer | null;
+  /** `null` without customer-context permission or when the lifecycle read is unavailable. */
+  accountLifecycles: SupportLifecyclePage | null;
   messages: TicketMessage[];
   assignments: Assignment[];
   statusEvents: StatusEvent[];
@@ -217,6 +253,85 @@ function ticket(value: unknown): Ticket {
   };
 }
 const path = (id: string) => `${API}/tickets/${encodeURIComponent(id)}`;
+
+const MODELS: readonly SupportLifecycleModel[] = [
+  "ROLLING",
+  "LEGACY",
+  "NOT_APPLICABLE",
+  "UNAVAILABLE",
+];
+
+function stringList(value: unknown, name: string): string[] {
+  return list(value, name, (item) => string(item, name));
+}
+
+function supportLifecycle(value: unknown): SupportLifecycle {
+  const v = obj(value, "lifecycle");
+  const liquidation = obj(v["liquidation"], "liquidation");
+  const terminal = v["terminal"] === null ? null : obj(v["terminal"], "terminal");
+  const assistance = string(v["nextAssistance"], "assistance");
+  if (!(SUPPORT_LIFECYCLE_ASSISTANCE as readonly string[]).includes(assistance))
+    throw new SupportApiError(200, "INVALID_RESPONSE", "Invalid assistance response.");
+  return {
+    state: string(v["state"], "lifecycle state"),
+    coverage: string(v["coverage"], "coverage"),
+    paidThrough: nullable(v["paidThrough"], "paid through"),
+    unpaidTerminationAt: nullable(v["unpaidTerminationAt"], "unpaid termination"),
+    inactivityDeadlineAt: nullable(v["inactivityDeadlineAt"], "inactivity deadline"),
+    lastQualifyingActivityAt: nullable(v["lastQualifyingActivityAt"], "last activity"),
+    holdReasons: stringList(v["holdReasons"], "hold reasons"),
+    liquidation: {
+      required: boolean(liquidation["required"], "liquidation required"),
+      state: nullable(liquidation["state"], "liquidation state"),
+      reason: nullable(liquidation["reason"], "liquidation reason"),
+    },
+    terminal:
+      terminal === null
+        ? null
+        : {
+            effectiveAt: string(terminal["effectiveAt"], "terminal date"),
+            reasons: stringList(terminal["reasons"], "terminal reasons"),
+          },
+    nextAssistance: assistance as SupportLifecycleAssistance,
+  };
+}
+
+/** Parses one safe lifecycle page. Only known safe keys are read; anything else is dropped. */
+export function supportLifecyclePage(value: unknown): SupportLifecyclePage {
+  const v = obj(value, "account lifecycles");
+  return {
+    asOf: string(v["asOf"], "lifecycle date"),
+    items: list(v["items"], "account lifecycles", (item) => {
+      const row = obj(item, "account lifecycle");
+      const result = obj(row["result"], "lifecycle result");
+      const model = string(result["model"], "lifecycle model") as SupportLifecycleModel;
+      if (!MODELS.includes(model))
+        throw new SupportApiError(200, "INVALID_RESPONSE", "Invalid lifecycle model response.");
+      return {
+        publicAccountId: string(row["publicAccountId"], "account ID"),
+        accountLabel: string(row["accountLabel"], "account label"),
+        model,
+        lifecycle: model === "ROLLING" ? supportLifecycle(result["lifecycle"]) : null,
+      };
+    }),
+    nextCursor: nullable(v["nextCursor"], "lifecycle cursor"),
+  };
+}
+
+/** GET /support-agent/tickets/:id/account-lifecycles. `null` data means no customer-context access. */
+export async function accountLifecyclesPage(
+  id: string,
+  cursor: string | null,
+  signal?: AbortSignal,
+): Promise<SupportLifecyclePage | null> {
+  const params = new URLSearchParams({ limit: "25" });
+  if (cursor !== null) params.set("cursor", cursor);
+  const data = await supportClient.request(`${path(id)}/account-lifecycles?${params}`, {
+    authenticated: true,
+    signal,
+  });
+  return data === null ? null : supportLifecyclePage(data);
+}
 
 export async function login(email: string, password: string): Promise<void> {
   const v = obj(
@@ -354,6 +469,10 @@ export async function ticketDetail(id: string, signal?: AbortSignal): Promise<Ti
   const customer = v["customer"] === null ? null : obj(v["customer"], "customer");
   return {
     ...ticket(v),
+    accountLifecycles:
+      v["accountLifecycles"] === null || v["accountLifecycles"] === undefined
+        ? null
+        : supportLifecyclePage(v["accountLifecycles"]),
     customer:
       customer === null
         ? null

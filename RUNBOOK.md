@@ -116,6 +116,21 @@ dc logs migrate | tail -20                             # failure reason
 
 **Escalate:** any PITR decision, or any migration touching `balance_mutations`, payouts or payments → founder.
 
+## PV-ROLLING-MODEL-002 release
+
+**Symptom / trigger:** a release that contains the rolling-model migrations (0059 onward) is being prepared, or an Admin needs a rolling-model procedure (Proceed, boundary-day release, held-receipt release, price versions).
+
+This release changes the deploy in three ways the generic [Deploy](#deploy) section does not cover: the new API, Engine and Worker refuse to start until the database owner generation is `LIVE` (the one-time "cutover"), the cutover differs for an empty and a populated database, and the previous release cannot run after the cutover.
+
+- **Fresh install (empty database): automatic.** The `migrate` job in `dc up -d` applies the migrations and then switches the database to `LIVE` by itself. Check `dc logs migrate | tail -3` for `"event":"ROLLING_BOOTSTRAP"` with `"result":"ACTIVATED"`. Nothing else to run.
+- **Existing data: reviewed cutover.** `migrate` still exits 0 but logs one line, `ROLLING_CUTOVER_REQUIRED`, and the API, Worker and Engine refuse to start on purpose. Do the reviewed manifest, freeze, adopt, verify, activate sequence from [Step 5 of the release runbook](docs/08-infrastructure/rolling-model-release-runbook.md); on `staging` and `production` each command also takes `--confirm-environment <APP_ENV>` (the same word as `APP_ENV`), and running it on a real database needs the founder's go-ahead, a restore point and a reviewed manifest.
+- **Migration 0068 locks.** On a database that already has traffic, apply under a short session `lock_timeout` (about 5 seconds is suggested in the migration file) and rerun the `migrate` job if it stops on a lock timeout; the run is one transaction, so a timeout changes nothing. The job sets no `lock_timeout` itself and none is configured in this repository (how to set it: founder input needed).
+- **One optional setting.** `PAYMENT_RECONCILE_REQUEST_TIMEOUT_MS` (Worker, default 420000 ms) needs no action unless the payment reconciliation batch size or the NOWPayments request timeout is raised; see [docs/03-development/environment-variables.md](docs/03-development/environment-variables.md).
+
+Do not deploy this release from this file; follow the plan in [docs/08-infrastructure/rolling-model-release-runbook.md](docs/08-infrastructure/rolling-model-release-runbook.md) (plan only, not a deployment authorization) and the Admin procedures in [docs/08-infrastructure/rolling-model-operator-runbook.md](docs/08-infrastructure/rolling-model-operator-runbook.md). Release summary: [docs/10-reference/rolling-model-release-notes.md](docs/10-reference/rolling-model-release-notes.md).
+
+**Escalate:** anything about the cutover (a populated database), a quarantined legacy Funded account or enabling `NOWPAYMENTS_CREATE_ENABLED` → founder.
+
 ## Restore the database
 
 **Symptom:** data loss or corruption, a bad migration that cannot be fixed forward, provider failure, or the quarterly restore drill.
@@ -176,7 +191,7 @@ Generate values with `openssl rand -base64 32` (`openssl rand -hex 32` for `REDI
 | `AUTH_EMAIL_ENCRYPTION_KEY_BASE64`                                                            | api, worker (after draining)         | `dc up -d --no-deps api worker`                              | Outbox email backlog 0 before; a test verification email sends after                                         |
 | `REDIS_PASSWORD`                                                                              | redis, api, engine, worker           | `dc up -d redis api engine worker`                           | All healthy; rate limits work (Redis reachable)                                                              |
 | `DATABASE_URL` credentials                                                                    | migrate, api, engine, worker, backup | rotate at the provider, then `dc up -d`                      | All healthy; a backup now succeeds                                                                           |
-| `RESEND_API_KEY`, `PLISIO_API_KEY`                                                            | api, worker                          | rotate at the provider, then `dc up -d --no-deps api worker` | Test email sends; a test invoice is created in Plisio's dashboard                                            |
+| `RESEND_API_KEY`, `NOWPAYMENTS_API_KEY`, `NOWPAYMENTS_IPN_SECRET`, `NOWPAYMENTS_AUTH_*`       | api, worker                          | rotate at the provider, then `dc up -d --no-deps api worker` | Test email sends; a test invoice appears in NOWPayments' dashboard; no new IPN signature failures            |
 | `ADMIN_TOTP_ENCRYPTION_KEY`                                                                   | —                                    | **do not rotate** (no keyring, no re-enrolment)              | See [Leaked secret](#leaked-secret)                                                                          |
 
 **KYC / payout key rotation (key ids):**
@@ -275,26 +290,27 @@ dc exec engine wget -qO- http://127.0.0.1:4100/ready
 
 ## Payment provider down
 
-**Symptom:** checkout errors for traders, Plisio errors in the API logs, `PaymentReconciliationFailures` firing.
+**Symptom:** checkout errors for traders, NOWPayments errors in the API logs, `PaymentReconciliationFailures` firing, a growing IPN inbox backlog, or IPN signature failures in Admin → System health (component `payment-provider`).
 
 **Check**
 
 ```bash
-dc logs --since 30m api worker | grep -i -E 'plisio|PAYMENT_' | tail -50
+dc logs --since 30m api worker | grep -i -E 'nowpayments|PAYMENT_' | tail -50
 ```
 
-Plisio's status page and merchant dashboard; Grafana `prop_venturas_payment_reconciliation_failures_24h`.
+NOWPayments' status page and merchant dashboard; Admin → System health (inbox states, `UNBOUND` and `FAILED_REVIEW` counts, IPN signature failures, reconciliation backlog); Grafana `prop_venturas_payment_reconciliation_failures_24h`. Design and limits: [NOWPayments integration](docs/07-commerce/nowpayments-integration.md), [payment security](docs/09-security/payment-security.md).
 
 **Action**
 
-1. Confirm it is the provider, not us (our egress/DNS: `dc exec api wget -qS --spider https://api.plisio.net 2>&1 | head -3`).
-2. There is no checkout pause switch (new finding, see FIX_PROGRESS): tell traders on the status page / social channels that checkout is degraded.
-3. Let the worker reconcile: it retries each payment (`PAYMENT_RECONCILIATION_MAX_ATTEMPTS`, backoff `PAYMENT_RECONCILIATION_BASE_BACKOFF_SECONDS`). Do not create duplicate invoices for the same order.
-4. After recovery, work through Admin → **Payment reviews** (manual-review and unknown-creation cases) with provider evidence. Never mark a payment paid without the provider's record.
+1. Confirm it is the provider, not us (our egress/DNS: `dc exec api wget -qS --spider https://api.nowpayments.io 2>&1 | head -3`).
+2. To stop new invoices while the incident lasts, set `NOWPAYMENTS_CREATE_ENABLED=false` in `.env` and run `dc up -d --no-deps api worker`. New checkouts are then refused with `PAYMENT_CREATION_DISABLED`; IPN ingestion, retrieval, reconciliation and Admin reviews keep running. Tell traders on the status page / social channels that checkout is degraded. Set it back to `true` only after a test checkout succeeds.
+3. Let the worker reconcile: it retries each payment with backoff (`PAYMENT_RECONCILIATION_BASE_BACKOFF_SECONDS`) and sends a payment to manual review after `PAYMENT_RECONCILIATION_MAX_CONSECUTIVE_FAILURES` consecutive failures. Do not create duplicate invoices for the same order; a checkout in `CREATE_UNKNOWN` is never recreated automatically.
+4. Many `401 PAYMENT_CALLBACK_SIGNATURE_INVALID` responses mean the IPN secret in the dashboard and in `.env` differ, or the signed format is not yet verified: do not disable verification. Missed IPNs are recovered by polling (and by listing when `NOWPAYMENTS_AUTH_EMAIL`/`NOWPAYMENTS_AUTH_PASSWORD` are set).
+5. After recovery, work through Admin → **Payment reviews** (manual-review, unbound IPN and unknown-creation cases) with provider evidence from the NOWPayments dashboard. Never mark a payment paid without the provider's record.
 
-**Verify:** a new checkout completes; reconciliation failures stop growing; no orders stuck in pending beyond expiry.
+**Verify:** a new checkout completes; reconciliation failures stop growing; the inbox backlog drains (no `PENDING` rows older than a few minutes); no orders stuck in pending beyond expiry.
 
-**Escalate:** money received but not fulfilled, or fulfilled but not received → founder.
+**Escalate:** money received but not fulfilled, or fulfilled but not received → founder. Enabling creation in production, pinning `NOWPAYMENTS_IPN_SIGNATURE_PROFILE` or any change to the IPN secret after go-live also needs the founder.
 
 ## Market feed down
 
@@ -339,7 +355,7 @@ dc exec engine sh -c 'wget -qS --spider "${BIQUOTE_BASE_URL:-https://biquote.io}
 
 **Symptom:** a secret appears in Git (gitleaks alert), a log, a ticket, chat or a screenshot, or a machine holding `.env` is compromised.
 
-**Check:** which key class (see [Rotate secrets and keys](#rotate-secrets-and-keys)); where it leaked and since when; whether it was used (Audit log, `security_events` on Admin → Security, provider dashboards for Plisio/Resend, managed-database connection logs).
+**Check:** which key class (see [Rotate secrets and keys](#rotate-secrets-and-keys)); where it leaked and since when; whether it was used (Audit log, `security_events` on Admin → Security, provider dashboards for NOWPayments/Resend, managed-database connection logs).
 
 **Action**
 

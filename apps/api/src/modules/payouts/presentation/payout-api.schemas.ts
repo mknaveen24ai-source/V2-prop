@@ -62,3 +62,12 @@ export type RequestCompetitionPrizePayout = z.infer<typeof requestCompetitionPri
 export type PayoutEligibilityQuery = z.infer<typeof payoutEligibilityQuerySchema>;
 export type PayoutTransitionRequest = z.infer<typeof payoutTransitionSchema>;
 export type MarkPayoutPaidRequest = z.infer<typeof markPayoutPaidSchema>;
+
+export const payoutProceedSchema = z
+  .object({
+    expectedPayoutVersion: z.string().regex(/^\d+$/),
+    expectedLifecycleVersion: z.string().regex(/^\d+$/),
+    reason: z.string().trim().min(3).max(1000),
+  })
+  .strict();
+export type PayoutProceedRequest = z.infer<typeof payoutProceedSchema>;

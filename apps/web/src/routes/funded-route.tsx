@@ -31,6 +31,8 @@ import {
   type UniversalFundedAccount,
 } from "../lib/account-operations-api";
 import { formatCurrencyForDisplay, formatPercentDecimal } from "../lib/decimal-display";
+import { AccountLifecyclePanel } from "../components/account-lifecycle-panel";
+import { DEFAULT_PURCHASE_WEEKS, RollingCheckoutPanel } from "../components/rolling-checkout-panel";
 
 type State =
   | Readonly<{ status: "loading" }>
@@ -38,7 +40,8 @@ type State =
   | Readonly<{
       status: "ready";
       accounts: readonly UniversalFundedAccount[];
-      eligibility: Readonly<Record<string, PayoutEligibility>>;
+      /** `null` = this account's eligibility could not be read (for example a quarantined legacy account). */
+      eligibility: Readonly<Record<string, PayoutEligibility | null>>;
     }>;
 
 const DATE = new Intl.DateTimeFormat("en", {
@@ -73,7 +76,8 @@ export function FundedRoute() {
               async (account) =>
                 [
                   account.fundedAccountId,
-                  await getPayoutEligibility(account.fundedAccountId),
+                  // One account the API refuses (409 PAYOUT_LIFECYCLE_UNMAPPED) must not hide the others.
+                  await getPayoutEligibility(account.fundedAccountId).catch(() => null),
                 ] as const,
             ),
         );
@@ -194,11 +198,28 @@ export function FundedRoute() {
                           <p className="text-muted-foreground">
                             {payout === undefined
                               ? "Available after activation"
-                              : `${formatPercentDecimal(payout.nextTraderSplitPct)} split · ${payout.cycleOpen ? "open" : `opens ${timestamp(payout.eligibleAt)}`}`}
+                              : payout === null
+                                ? "Payout cycle unavailable for this account"
+                                : `${formatPercentDecimal(payout.nextTraderSplitPct)} split · payout #${payout.nextPayoutNumber}${payout.proceedHold.held ? " · Proceed review required" : ""}`}
                           </p>
                         </div>
                       </div>
                     </div>
+                    {account.status === "ACTIVE" ? (
+                      <AccountLifecyclePanel
+                        publicAccountId={account.publicAccountId}
+                        variant="compact"
+                      />
+                    ) : null}
+                    {account.status === "FUNDED_ACTIVATION_PENDING" ? (
+                      <RollingCheckoutPanel
+                        intent={{
+                          kind: "funded-activation",
+                          fundedAccountId: account.fundedAccountId,
+                        }}
+                        offeredWeeks={DEFAULT_PURCHASE_WEEKS}
+                      />
+                    ) : null}
                   </CardContent>
                   <CardFooter className="flex-wrap">
                     {account.status === "ACTIVE" ? (

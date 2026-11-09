@@ -14,7 +14,8 @@ node perf/run.mjs api-load.js PROFILE=stress    # ramps until >5 % errors, then 
 node perf/run.mjs api-load.js PROFILE=spike     # 0 → 5× peak in 30 s, then recovery
 node perf/run.mjs api-load.js PROFILE=soak SOAK_MINUTES=30
 node perf/run.mjs ws-fanout.js SOCKETS=100      # also 1000, 5000; fails on any unexpected close (R-08)
-# Orders are refused while the stack clock is in the weekend payment window:
+# Order permission depends on active rolling coverage, account/risk authority and verified executable
+# market sessions. Weekend market closure remains an independent trading restriction.
 SEC_PERF_PROBE_DIR=$PWD/perf/results SEC_HARNESS_INGEST=true SEC_CLOCK_ADVANCE_HOURS=48 \
   node security-tests/stack.mjs restart
 node perf/breach-latency.mjs --accounts 2000

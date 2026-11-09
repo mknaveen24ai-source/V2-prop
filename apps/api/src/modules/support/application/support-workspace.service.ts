@@ -1,8 +1,9 @@
 import { randomUUID } from "node:crypto";
-import { Inject, Injectable } from "@nestjs/common";
+import { Inject, Injectable, Optional } from "@nestjs/common";
 import { withTransaction, type DatabaseTransaction, type QueryResultRow } from "@propfirm/database";
 import { recordAdminAuditEvent } from "../../../platform/audit/index.js";
 import { RuntimeClients } from "../../../platform/infrastructure/runtime-clients.js";
+import { AccountLifecycleReadService } from "../../account-lifecycle/account-lifecycle-read.service.js";
 
 export const TICKET_STATUSES = [
   "NEW",
@@ -238,7 +239,38 @@ function isExplicitEmailSearch(value: string | undefined): boolean {
 
 @Injectable()
 export class SupportWorkspaceService {
-  constructor(@Inject(RuntimeClients) private readonly clients: RuntimeClients) {}
+  readonly #lifecycle: AccountLifecycleReadService;
+
+  constructor(
+    @Inject(RuntimeClients) private readonly clients: RuntimeClients,
+    @Optional()
+    @Inject(AccountLifecycleReadService)
+    lifecycle?: AccountLifecycleReadService,
+  ) {
+    this.#lifecycle = lifecycle ?? new AccountLifecycleReadService(clients);
+  }
+
+  /**
+   * Safe, read-only lifecycle context of the ticket customer's accounts. Gated exactly like the
+   * customer context: without `context.user.read` there is no lookup and the result is `null`.
+   * Visibility of the ticket (queue/team/assignment) is checked first. A read failure is `null`,
+   * never a synthetic lifecycle.
+   */
+  async supportAccountLifecycles(
+    agentId: string,
+    ticketId: string,
+    canReadUserContext: boolean,
+    page: { readonly limit?: number; readonly cursor?: string | null } = {},
+  ) {
+    const ticket = await this.visibleSupportTicket(agentId, ticketId);
+    if (!canReadUserContext) return null;
+    try {
+      return await this.#lifecycle.readSupport(ticket.user_id, page);
+    } catch (error) {
+      if ((error as { code?: unknown }).code === "VALIDATION_ERROR") throw error;
+      return null;
+    }
+  }
 
   async createTraderTicket(input: {
     readonly userId: string;
@@ -488,9 +520,19 @@ export class SupportWorkspaceService {
         )
       : null;
     const customer = user?.rows[0];
+    let accountLifecycles: Awaited<ReturnType<AccountLifecycleReadService["readSupport"]>> | null =
+      null;
+    if (canReadUserContext) {
+      try {
+        accountLifecycles = await this.#lifecycle.readSupport(ticket.user_id, { limit: 25 });
+      } catch {
+        accountLifecycles = null;
+      }
+    }
     return Object.freeze({
       ...supportTicketDto(ticket, canReadUserContext),
       customer: customer === undefined ? null : customerContextDto(customer),
+      accountLifecycles,
       messages: Object.freeze(messages.rows.map((row) => messageDto(row, canReadUserContext))),
       assignments: Object.freeze(assignments.rows.map(assignmentDto)),
       statusEvents: Object.freeze(

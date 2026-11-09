@@ -1,6 +1,6 @@
 # Incident and backup/recovery runbooks
 
-**Status:** procedures grounded in available state/workflows; they were not exercised in production by DOCS-001. Use only the actual approved operator topology and preserve durable evidence.
+**Status:** procedures grounded in available state/workflows; they were not exercised in production by DOCS-001. Rolling-model incident sections were added 2026-11-09 from source (HEAD `bbac167` plus the uncommitted Phase 10 working tree, re-checked against source after Phase 10) and were not exercised either. Use only the actual approved operator topology and preserve durable evidence.
 
 ## Feed or Engine unavailable
 
@@ -14,9 +14,21 @@ Read risk_breaches, account/attempt state, working orders, positions and immutab
 
 Lifecycle consumer failures require checking event type, owner/lease, hydration and persistent lock reason. Unpublished event does not justify manually acknowledging unrelated events or unlocking a terminal account.
 
+## Rolling model: lifecycle sweep, liquidation and cutover incidents
+
+Operators use [RUNBOOK.md](../../RUNBOOK.md) for container actions and the [operator runbook](rolling-model-operator-runbook.md) for Admin procedures. Never edit lifecycle, subscription or adoption rows, clear terminality, or use Lock/Unlock to bypass a Proceed blocker.
+
+1. **A service never becomes ready after a deploy (owner generation).** API `GET /api/v1/health/ready` answers 503, the API refuses to boot, or the Worker or Engine exits with `AUTHORITY_GENERATION_MISMATCH`. Check the generation state read-only (`lifecycle_authority_state`: PREPARING, FROZEN or LIVE). `PREPARING` or `FROZEN` means the cutover was not completed: follow the [release runbook](rolling-model-release-runbook.md), do not restart in a loop and never write the state by hand. Two processes at different generations must not both serve traffic.
+2. **Lifecycle sweep stalled.** Symptom: subscriptions past expiry are not liquidated, no `ACCOUNT_LIFECYCLE_LAG_SECONDS` lines, `ACCOUNT_LIFECYCLE_WORKER_FAILED` in the Worker log, or a stale Worker heartbeat. Check the Worker health, the internal service secret and API reachability (`POST /api/v1/internal/account-lifecycle/sweep` is service-authenticated and rejects a browser Origin). Fix the dependency and let the next 60-second tick run; the sweep is idempotent. Time comes from the database after locks, so a late sweep never gives an account extra trading time retroactively.
+3. **Liquidation waiting or stuck.** An intent in `WAITING_EXECUTABLE_MARKET` or `RETRY_REQUIRED` means no genuine executable price or a close failed. Check Engine ready, symbol freshness and market session. Never synthesize a quote or close by editing positions; restore the feed and let the Engine drain the intent. Renewal does not cancel a liquidation that has begun; a trader who renews still waits for the close. Escalate if the intent does not progress after the feed is healthy.
+4. **Paid renewal for a terminal or closed account.** The receipt is kept and routed to review with no entitlement and no time. Do not reactivate the account or edit the subscription. Follow the held-receipt procedure; no refund or credit is promised (see [no-refund policy](../07-commerce/no-refund-policy.md)).
+5. **Payout accepted but trading stays locked.** Expected: acceptance locks trading and only an authorized Admin Proceed unlocks it. Use the Proceed preview blockers; a subscription that has expired needs the trader's paid Funded renewal first. Quarantined legacy Funded accounts have no supported payout or unlock path (founder decision needed).
+6. **IPN or payment-provider trouble.** Use RUNBOOK "Payment provider down". New invoices can be paused with `NOWPAYMENTS_CREATE_ENABLED=false`; IPN intake, retrieval and reconciliation keep running.
+7. **Legacy invoice paid after cutover.** The payment goes to manual review (`LEGACY_INVOICE_PAID_AFTER_CUTOVER`), grants nothing, and stays retained evidence (`legacy-billing-retirement.ts:170`).
+
 ## Payment or Worker incident
 
-For CREATE_UNKNOWN, query the existing provider/payment identity through reconciliation before another invoice attempt. For late confirmed money, inspect expired reservation and manual inventory-review state; do not silently oversell.
+For CREATE_UNKNOWN, query the existing provider/payment identity through reconciliation before another invoice attempt (a `CREATE_UNKNOWN` checkout is never recreated automatically). For late confirmed money, inspect expired reservation and manual inventory-review state; do not silently oversell.
 
 For jobs, inspect unpublished age, locked owner/time, attempts and safe error codes. Confirm internal API auth/reachability and intended consumer. Avoid new token-email keys while old encrypted jobs remain unreadable.
 

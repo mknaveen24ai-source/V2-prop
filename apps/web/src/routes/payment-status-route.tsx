@@ -470,7 +470,10 @@ function PaymentMethodForm({
         operation.current = { signature, key: idempotencyKey };
       }
       const payment = await initiateChallengePayment(checkoutId, idempotencyKey);
-      if (payment.checkoutId !== checkoutId || payment.provider !== "PLISIO") {
+      if (
+        payment.checkoutId !== checkoutId ||
+        (payment.provider !== "NOWPAYMENTS" && payment.provider !== "MOCK")
+      ) {
         throw new Error("Payment response did not match the requested checkout.");
       }
       onInitiated(payment);
@@ -494,8 +497,8 @@ function PaymentMethodForm({
           <h2>Pay with crypto</h2>
         </CardTitle>
         <CardDescription>
-          Prop Venturas creates a secure Plisio checkout. Choose the supported coin and network on
-          the hosted payment page; provider credentials never enter this browser.
+          Prop Venturas creates a secure hosted crypto checkout. Choose the supported coin and
+          network on the hosted payment page; provider credentials never enter this browser.
         </CardDescription>
       </CardHeader>
       <CardContent className="flex flex-col gap-4">
@@ -503,8 +506,8 @@ function PaymentMethodForm({
           <div className="rounded-md border border-border bg-background-secondary p-4 text-sm">
             <p className="font-semibold">Secure hosted checkout</p>
             <p className="mt-1 text-muted-foreground">
-              Your order amount is fixed in USD. Plisio displays the currently available crypto
-              options and payment instructions.
+              Your order amount is fixed in USD. The hosted page displays the currently available
+              crypto options and payment instructions.
             </p>
           </div>
         </form>
@@ -557,9 +560,9 @@ function statusPresentation(
       };
     case "CREATE_UNKNOWN":
       return {
-        title: "Payment setup is being reconciled",
+        title: "Confirming your checkout",
         description:
-          "The checkout creation result was interrupted. Prop Venturas is checking Plisio before allowing any retry, so a duplicate invoice is not created.",
+          "The checkout creation result was interrupted. Prop Venturas is confirming it with the payment provider before allowing any retry. Do not pay twice: no new checkout is created while this is checked.",
         variant: "warning",
         icon: RefreshCwIcon,
       };
@@ -567,7 +570,7 @@ function statusPresentation(
       return {
         title: "Payment detected",
         description:
-          "Prop Venturas has durable evidence of incoming funds and is waiting for provider confirmation.",
+          "Prop Venturas has durable evidence of incoming funds and is waiting for the network and provider to confirm them.",
         variant: "info",
         icon: WalletCardsIcon,
       };
@@ -593,7 +596,7 @@ function statusPresentation(
       return {
         title: "Payment received — under review",
         description:
-          "Prop Venturas received payment evidence that requires manual review. Do not submit another payment for this order.",
+          "Prop Venturas received payment evidence that requires manual review. No access has been granted yet. Do not submit another payment for this order.",
         variant: "warning",
         icon: ShieldAlertIcon,
       };
@@ -685,8 +688,8 @@ function PaymentStatusCard({
             <div>
               <dt className="text-caption text-muted-foreground">Checkout</dt>
               <dd className="mt-1 text-sm font-semibold">
-                {payment.provider === "PLISIO"
-                  ? "Plisio hosted crypto checkout"
+                {payment.provider === "NOWPAYMENTS" || payment.provider === "MOCK"
+                  ? "Hosted crypto checkout"
                   : `${payment.asset} · historical provider record`}
               </dd>
             </div>
@@ -736,7 +739,7 @@ function PaymentStatusCard({
               rel="noopener noreferrer"
               referrerPolicy="no-referrer"
             >
-              Open Plisio checkout
+              Open crypto checkout
               <ArrowUpRightIcon data-icon="inline-end" aria-hidden="true" />
             </a>
           </Button>
@@ -989,7 +992,7 @@ export function PaymentStatusRoute() {
   const publicOrderId = searchParams.get("order");
   useDocumentMeta(
     "Payment Status — Prop Venturas",
-    "Follow an authoritative Prop Venturas challenge order and Plisio payment status.",
+    "Follow an authoritative Prop Venturas challenge order and crypto payment status.",
   );
   return (
     <CommerceShell sectionLabel="Payment status">

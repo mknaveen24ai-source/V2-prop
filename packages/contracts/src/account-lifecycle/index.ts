@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { isoInstantSchema } from "../common/index.js";
 
 /** Contract version of the lifecycle read DTO and of every lifecycle outbox envelope. */
 export const ACCOUNT_LIFECYCLE_SCHEMA_VERSION = 1 as const;
@@ -134,7 +135,7 @@ export const accountLifecycleEventNameSchema = z.enum(ACCOUNT_LIFECYCLE_EVENT_NA
 export const accountLifecycleErrorCodeSchema = z.enum(ACCOUNT_LIFECYCLE_ERROR_CODES);
 
 const uuidSchema = z.string().uuid();
-const instantSchema = z.string().datetime({ offset: true });
+const instantSchema = isoInstantSchema;
 /** bigint versions travel as decimal strings (never a JavaScript unsafe integer). */
 const versionSchema = z.string().regex(/^(0|[1-9]\d{0,17})$/);
 /** Exact USD amount with eight decimals. */
@@ -240,6 +241,136 @@ export const accountLifecycleViewSchema = z
     }
   });
 export type AccountLifecycleView = z.infer<typeof accountLifecycleViewSchema>;
+
+/** The four applicability branches of a lifecycle read (design 4). */
+export const ACCOUNT_LIFECYCLE_MODELS = [
+  "ROLLING",
+  "LEGACY",
+  "NOT_APPLICABLE",
+  "UNAVAILABLE",
+] as const;
+export type AccountLifecycleModel = (typeof ACCOUNT_LIFECYCLE_MODELS)[number];
+
+/**
+ * Mapping and ownership determine applicability; absent evidence never becomes legacy.
+ * `UNAVAILABLE` is a server decision (quarantine, incomplete mapping, missing evidence), not a
+ * transport error, so the rest of a dashboard keeps rendering.
+ * Maps to: GET /trading/accounts/:accountId/lifecycle, GET /admin/accounts/:id/lifecycle.
+ */
+export const accountLifecycleResultSchema = z.discriminatedUnion("model", [
+  z.object({ model: z.literal("ROLLING"), lifecycle: accountLifecycleViewSchema }).strict(),
+  z.object({ model: z.literal("LEGACY"), lifecycle: z.null() }).strict(),
+  z.object({ model: z.literal("NOT_APPLICABLE"), lifecycle: z.null() }).strict(),
+  z.object({ model: z.literal("UNAVAILABLE"), lifecycle: z.null() }).strict(),
+]);
+export type AccountLifecycleResult = z.infer<typeof accountLifecycleResultSchema>;
+/** Alias with the design's name (`LifecycleResult`). */
+export const lifecycleResultSchema = accountLifecycleResultSchema;
+export type LifecycleResult = AccountLifecycleResult;
+
+/** Maps to: GET /trading/account-lifecycles?accountId=... (one snapshot, at most 100 accounts). */
+export const accountLifecycleBatchSchema = z
+  .object({
+    asOf: instantSchema,
+    accounts: z
+      .array(
+        z
+          .object({
+            publicAccountId: z.string().min(1).max(64),
+            result: accountLifecycleResultSchema,
+          })
+          .strict(),
+      )
+      .max(100),
+  })
+  .strict();
+export type AccountLifecycleBatch = z.infer<typeof accountLifecycleBatchSchema>;
+export const lifecycleBatchResponseSchema = accountLifecycleBatchSchema;
+export type LifecycleBatchResponse = AccountLifecycleBatch;
+
+/** Maps to: GET /admin/accounts/:id/lifecycle (ACCOUNT_OPERATIONS_READ); same projection as the trader. */
+export const adminAccountLifecycleReadSchema = accountLifecycleResultSchema;
+export type AdminAccountLifecycleRead = AccountLifecycleResult;
+
+/**
+ * Support vocabulary: what a support agent may do next. These are explanations and hand-offs only;
+ * no value grants an account mutation (approve, release, Proceed, price, discount, reopen).
+ */
+export const SUPPORT_LIFECYCLE_ASSISTANCE = [
+  "NONE",
+  "EXPLAIN_RENEWAL",
+  "EXPLAIN_LIQUIDATION",
+  "EXPLAIN_TERMINATION",
+  "EXPLAIN_HOLD",
+  "ESCALATE_TO_ADMIN",
+] as const;
+export type SupportLifecycleAssistance = (typeof SUPPORT_LIFECYCLE_ASSISTANCE)[number];
+
+/**
+ * Support-safe lifecycle: reason, coverage and deadlines, liquidation state and the next permitted
+ * assistance. No mutation permission, no hold `sourceId`, no payout, KYC, quote, wallet or
+ * provider evidence, and no internal lifecycle or subscription identifiers.
+ */
+export const supportSafeLifecycleSchema = z
+  .object({
+    state: accountLifecycleStateSchema,
+    coverage: z.enum(ACCOUNT_SUBSCRIPTION_COVERAGES),
+    paidThrough: instantSchema.nullable(),
+    unpaidTerminationAt: instantSchema.nullable(),
+    inactivityDeadlineAt: instantSchema.nullable(),
+    lastQualifyingActivityAt: instantSchema.nullable(),
+    holdReasons: z.array(accountLifecycleHoldReasonSchema).max(8),
+    liquidation: z
+      .object({
+        required: z.boolean(),
+        state: accountLiquidationIntentStateSchema.nullable(),
+        reason: accountLiquidationCauseSchema.nullable(),
+      })
+      .strict(),
+    terminal: z
+      .object({
+        effectiveAt: instantSchema,
+        reasons: z.array(accountLifecycleTerminalReasonSchema).min(1).max(3),
+      })
+      .strict()
+      .nullable(),
+    nextAssistance: z.enum(SUPPORT_LIFECYCLE_ASSISTANCE),
+  })
+  .strict();
+export type SupportSafeLifecycle = z.infer<typeof supportSafeLifecycleSchema>;
+
+export const supportSafeLifecycleResultSchema = z.discriminatedUnion("model", [
+  z.object({ model: z.literal("ROLLING"), lifecycle: supportSafeLifecycleSchema }).strict(),
+  z.object({ model: z.literal("LEGACY"), lifecycle: z.null() }).strict(),
+  z.object({ model: z.literal("NOT_APPLICABLE"), lifecycle: z.null() }).strict(),
+  z.object({ model: z.literal("UNAVAILABLE"), lifecycle: z.null() }).strict(),
+]);
+export type SupportSafeLifecycleResult = z.infer<typeof supportSafeLifecycleResultSchema>;
+
+/**
+ * One page of a ticket customer's accounts (support context). Pagination is forward by opaque
+ * cursor; absent `customer lookup` permission means the whole context is null upstream, never an
+ * empty page of this shape.
+ * Maps to: support-agent ticket context (apps/api support-workspace.service.ts).
+ */
+export const supportSafeLifecycleListSchema = z
+  .object({
+    asOf: instantSchema,
+    items: z
+      .array(
+        z
+          .object({
+            publicAccountId: z.string().min(1).max(64),
+            accountLabel: z.string().min(1).max(120),
+            result: supportSafeLifecycleResultSchema,
+          })
+          .strict(),
+      )
+      .max(100),
+    nextCursor: z.string().min(1).max(512).nullable(),
+  })
+  .strict();
+export type SupportSafeLifecycleList = z.infer<typeof supportSafeLifecycleListSchema>;
 
 /** Envelope carried in `outbox_messages.payload` for every lifecycle event (Q12, spec 8.1, 20).
  * Event-specific fields are added by the owning phase with `.extend(...)`. */

@@ -1,5 +1,7 @@
 # Prop Venturas — P0-BIZ-001-TASK-02 implementation report
 
+> 2026-11-08: Historical implementation evidence: business policy and runtime claims below describe the recorded earlier revision. PV-ROLLING-MODEL-002 supersedes current-policy use of calendar billing, 3× fees, 30-day trading inactivity, old payout gates/splits, flatness-before-qualification and evaluation-to-Funded subscription transfer. Historical financial, purchased-rule, migration and test evidence remains unchanged. Current policy: [rolling model policy](../01-product/rolling-model-policy.md). Specification: [implementation spec](../engineering/PV-ROLLING-MODEL-002-IMPLEMENTATION-SPEC.md).
+
 Date: 2026-10-13. Scope: Trading entitlement, instrument sessions, Friday closing, workers and complete weekly billing interfaces. Review-only work; CTO-accepted Task 01 remains uncommitted.
 
 ## 1. Task summary
@@ -220,7 +222,7 @@ Changes are limited to integration needs:
 
 The original subscription authority, financial settlement, immutable obligations, paid-period guards, carryover, fees, commission basis and payout progression are reused. No second payment or billing writer was introduced. The exact accepted migration 0037, snapshot 0037, Task 01 report and legacy deletion inventory remain byte-identical.
 
-Source: [apps/api/src/modules/billing/weekly-billing-service.ts:47](../../apps/api/src/modules/billing/weekly-billing-service.ts#L47); [apps/api/src/modules/billing/weekly-billing-service.ts:671](../../apps/api/src/modules/billing/weekly-billing-service.ts#L671); [apps/api/src/modules/billing/weekly-billing-service.ts:688](../../apps/api/src/modules/billing/weekly-billing-service.ts#L688); [apps/api/src/modules/payouts/infrastructure/drizzle-universal-payout-service.ts:283](../../apps/api/src/modules/payouts/infrastructure/drizzle-universal-payout-service.ts#L283).
+Source: apps/api/src/modules/billing/weekly-billing-service.ts:47 (deleted source file `apps/api/src/modules/billing/weekly-billing-service.ts`); apps/api/src/modules/billing/weekly-billing-service.ts:671 (deleted source file `apps/api/src/modules/billing/weekly-billing-service.ts`); apps/api/src/modules/billing/weekly-billing-service.ts:688 (deleted source file `apps/api/src/modules/billing/weekly-billing-service.ts`); [apps/api/src/modules/payouts/infrastructure/drizzle-universal-payout-service.ts:283](../../apps/api/src/modules/payouts/infrastructure/drizzle-universal-payout-service.ts#L283).
 
 ## 6. Trading API entitlement implementation
 

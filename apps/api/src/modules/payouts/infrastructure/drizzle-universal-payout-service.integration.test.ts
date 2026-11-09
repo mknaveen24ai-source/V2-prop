@@ -12,15 +12,13 @@ import { loadDatabaseToolingConfig } from "@propfirm/config/database-tooling";
 import {
   authorizeDestructiveTestDatabase,
   createIsolatedTestDatabase,
-  resetDatabaseTables,
   type IsolatedTestDatabase,
 } from "@propfirm/database/test-utils";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { decimalFromString } from "@propfirm/shared/decimal";
 import { runWithAdminAudit } from "../../../platform/audit/index.js";
-import { DrizzleUniversalFundedService } from "../../funded/infrastructure/index.js";
-import { seedKycEvidence } from "../../compliance/infrastructure/kyc-evidence-fixture.js";
 import { DrizzleUniversalPayoutService } from "./drizzle-universal-payout-service.js";
+import { seedRollingPayoutFixture } from "./payout-rolling-test-fixtures.js";
 
 const USER_ID = "55000000-0000-4000-8000-000000000001";
 const ADMIN_ID = "55000000-0000-4000-8000-000000000002";
@@ -34,7 +32,6 @@ function dutyAdmin(action: string): string {
 }
 /** P-02: a 64-hex transaction reference (TRC20) derived from a seed, so every paid payout has its own. */
 const txRef = (seed: string) => createHash("sha256").update(seed).digest("hex");
-const ACTIVATED_AT = new Date("2026-09-01T09:00:00.000Z");
 const FIRST_REQUEST_AT = new Date("2026-09-12T09:00:00.000Z");
 const migrationsFolder = fileURLToPath(
   new URL("../../../../../../packages/database/src/migrations", import.meta.url),
@@ -45,7 +42,6 @@ describe("Day 55 Universal Funded payout persistence", () => {
   let payouts: DrizzleUniversalPayoutService;
   let fundedAccountId: string;
   let tradingAccountId: string;
-  let kycCaseId: string;
   let minimumScenarios: Promise<void> | undefined;
 
   beforeAll(async () => {
@@ -59,91 +55,32 @@ describe("Day 55 Universal Funded payout persistence", () => {
     payouts = new DrizzleUniversalPayoutService(database.client);
   }, 30_000);
 
-  async function seed(size = "5000") {
-    // Each policy scenario has a fresh authority; capital containment from a
-    // previous paid test cannot authorize synthetic trading profit in this one.
-    await resetDatabaseTables(database);
-    await database.client.query(
-      `INSERT INTO users
-         (id,display_number,email_normalized,email_original,status,created_at,updated_at)
-       VALUES ($1,550001,'payout@example.test','payout@example.test','ACTIVE',$2,$2)`,
-      [USER_ID, ACTIVATED_AT],
-    );
-    await database.client.query(
-      `INSERT INTO admin_identities
-         (id,email_normalized,email_original,display_name,role,status,created_at,updated_at)
-       VALUES ($1,'payout-admin@example.test','payout-admin@example.test','Payout Admin',
-               'SUPER_ADMIN','ACTIVE',$2,$2),
-              ($3,'payout-approver@example.test','payout-approver@example.test','Payout Approver',
-               'SUPER_ADMIN','ACTIVE',$2,$2),
-              ($4,'payout-payer@example.test','payout-payer@example.test','Payout Payer',
-               'SUPER_ADMIN','ACTIVE',$2,$2)`,
-      [ADMIN_ID, ACTIVATED_AT, APPROVER_ID, PAYER_ID],
-    );
-    await database.client.query(
-      `INSERT INTO display_id_counters(namespace,next_value,updated_at)
-       VALUES ('FUNDED',5501,$1),('PAYOUT',5501,$1)
-       ON CONFLICT(namespace) DO UPDATE SET next_value=EXCLUDED.next_value,updated_at=EXCLUDED.updated_at`,
-      [ACTIVATED_AT],
-    );
-    await database.client.query(
-      `INSERT INTO challenge_products(id,product_version,challenge_type,account_size,base_price,currency,status,billing_kind,created_at,updated_at)
-      VALUES($1,1,'ONE_STEP',10000,9,'USD','ACTIVE','WEEKLY',$2,$2)`,
-      [randomUUID(), ACTIVATED_AT],
-    );
-    const product = await database.client.query<{ id: string } & Record<string, unknown>>(
-      "SELECT id FROM challenge_products WHERE account_size=10000 AND billing_kind='WEEKLY' ORDER BY id LIMIT 1",
-      [],
-    );
-    const productId = product.rows[0]?.id;
-    if (productId === undefined) throw new Error("Current weekly 10K fixture missing");
-    const checkoutId = randomUUID();
-    const orderId = randomUUID();
-    const challengeId = randomUUID();
-    await database.client.query(
-      `INSERT INTO challenge_checkouts
-         (id,public_checkout_id,user_id,challenge_product_id,product_snapshot,quantity,
-          unit_base_amount,unit_discount_amount,unit_final_amount,total_base_amount,
-          total_discount_amount,total_final_amount,currency,code_application_type,status,
-          idempotency_key,request_fingerprint,created_at,updated_at,completed_at,version)
-       VALUES ($1,$2,$3,$4,'{}',1,10,0,10,10,0,10,'USD','NONE','COMPLETED',$5,$6,$7,$7,$7,0)`,
-      [checkoutId, randomUUID(), USER_ID, productId, randomUUID(), randomUUID(), ACTIVATED_AT],
-    );
-    await database.client.query(
-      `INSERT INTO challenge_orders
-         (id,public_order_id,checkout_id,user_id,challenge_product_id,product_snapshot,
-          base_amount,discount_amount,final_amount,currency,code_application_type,status,
-          created_at,updated_at,completed_at,version)
-       VALUES ($1,$2,$3,$4,$5,'{}',10,0,10,'USD','NONE','COMPLETED',$6,$6,$6,0)`,
-      [orderId, randomUUID(), checkoutId, USER_ID, productId, ACTIVATED_AT],
-    );
-    await database.client.query(
-      `INSERT INTO challenges
-         (id,user_id,challenge_order_id,challenge_type,challenge_model_id,model_rule_version_id,
-          original_account_size,product_version,current_phase_number,status,created_at,completed_at,version)
-       VALUES ($1,$2,$3,'ONE_STEP',NULL,NULL,$5,1,1,'PASSED',$4,$4,1)`,
-      [challengeId, USER_ID, orderId, ACTIVATED_AT, size],
-    );
-    kycCaseId = randomUUID();
-    await database.client.query(
-      `INSERT INTO kyc_cases
-         (id,user_id,trigger_type,source_challenge_id,status,created_at,submitted_at,reviewed_at,version)
-       VALUES ($1,$2,'CHALLENGE',$3,'APPROVED',$4,$4,$4,3)`,
-      [kycCaseId, USER_ID, challengeId, ACTIVATED_AT],
-    );
-    // F-03: an approved case carries the identity evidence (allowed country, adult DOB) the gates read.
-    await seedKycEvidence(database.client, { kycCaseId, submittedAt: ACTIVATED_AT });
-    const funded = await new DrizzleUniversalFundedService(
-      database.client,
-    ).ensureForApprovedChallenge(challengeId, ACTIVATED_AT);
-    fundedAccountId = funded.fundedAccountId;
-    tradingAccountId = funded.tradingAccountId ?? "";
+  /**
+   * Phase 10: every payout scenario runs on a lifecycle-mapped, paid Funded account (the rolling
+   * shape). The balance sits at exactly 102 percent of the original size, so the whole profit is
+   * the full amount the first five payouts must request (2 percent of the size).
+   */
+  async function seed(size = "10000") {
+    const fixture = await seedRollingPayoutFixture(database, size);
+    fundedAccountId = fixture.fundedAccountId;
+    tradingAccountId = fixture.tradingAccountId;
+    await setProfit(decimalFromString(size).times("0.02").toFixed(8));
+  }
+  /** Sets balance = original size + profit (equity and realized snapshot follow). */
+  async function setProfit(profit: string) {
+    const size = (
+      await database.client.query<{ size: string }>(
+        "SELECT original_funded_size::text AS size FROM funded_accounts WHERE id=$1",
+        [fundedAccountId],
+      )
+    ).rows[0]?.size;
+    if (size === undefined) throw new Error("PAYOUT_FIXTURE_FUNDED_MISSING");
+    const balance = decimalFromString(size).plus(profit).toFixed(8);
     await queryBalanceFixture(
       database,
       tradingAccountId,
-      `UPDATE trading_accounts SET balance='5300.00000000',equity_snapshot='5300.00000000',
-              realized_pnl_snapshot='300.00000000' WHERE id=$1`,
-      [tradingAccountId],
+      `UPDATE trading_accounts SET balance=$2,equity_snapshot=$2,realized_pnl_snapshot=$3 WHERE id=$1`,
+      [tradingAccountId, balance, profit],
     );
   }
   beforeEach(() => seed(), 30_000);
@@ -169,7 +106,7 @@ describe("Day 55 Universal Funded payout persistence", () => {
   function request(
     idempotencyKey: string,
     requestedAt = FIRST_REQUEST_AT,
-    requestedAmount = "100.00000000",
+    requestedAmount = "200.00000000",
   ) {
     return payouts.request({
       userId: USER_ID,
@@ -317,7 +254,7 @@ describe("Day 55 Universal Funded payout persistence", () => {
     });
   });
 
-  it("coalesces duplicate creation and advances the paid tier exactly once", async () => {
+  it("coalesces duplicate creation and records the paid tier exactly once", async () => {
     const [first, replay] = await Promise.all([
       request("payout-request-1"),
       request("payout-request-1"),
@@ -326,8 +263,8 @@ describe("Day 55 Universal Funded payout persistence", () => {
     expect(first).toMatchObject({
       status: "REQUESTED",
       splitTraderPct: "60.00000000",
-      traderNetAmount: "60.00000000",
-      firmShare: "40.00000000",
+      traderNetAmount: "120.00000000",
+      firmShare: "80.00000000",
     });
     const paid = await pay(first, new Date("2026-09-16T09:00:00.000Z"));
     expect(paid.status).toBe("PAID");
@@ -351,7 +288,7 @@ describe("Day 55 Universal Funded payout persistence", () => {
         "PAYOUT_PROVIDER_EVIDENCE_CONFLICT",
       ],
       [{ providerIdempotencyKey: "other-provider-key" }, "PAYOUT_PROVIDER_EVIDENCE_CONFLICT"],
-      [{ assetQuantity: "59.00000000" }, "PAYOUT_PROVIDER_EVIDENCE_CONFLICT"],
+      [{ assetQuantity: "119.00000000" }, "PAYOUT_PROVIDER_EVIDENCE_CONFLICT"],
     ];
     for (const [conflict, error] of conflictingReplays) {
       await expect(
@@ -387,101 +324,75 @@ describe("Day 55 Universal Funded payout persistence", () => {
       ).rows,
     ).toEqual([
       {
-        before_balance: "5300.00000000",
-        delta: "-100.00000000",
-        after_balance: "5200.00000000",
+        before_balance: "10200.00000000",
+        delta: "-200.00000000",
+        after_balance: "10000.00000000",
         source_event_id: first.id,
       },
     ]);
     expect(settled.rows[0]).toMatchObject({
-      balance: "5200.00000000",
+      balance: "10000.00000000",
       paid_count: 1,
       debit_count: 1,
     });
   });
 
-  it("keeps the next cycle anchored to activation after a late payout", async () => {
-    await pay(await request("late-payout-anchor"), new Date("2026-09-19T09:00:00.000Z"));
+  it("reports the next tier from the paid count with no 7-day cycle after a late payout", async () => {
+    await pay(await request("late-payout-tier"), new Date("2026-09-19T09:00:00.000Z"));
     const eligible = await payouts.eligibility(
       USER_ID,
       fundedAccountId,
       new Date("2026-09-19T09:00:00.000Z"),
     );
     expect(eligible).toMatchObject({
-      cycleOpen: true,
-      cycleStartedAt: "2026-09-08T09:00:00.000Z",
-      eligibleAt: "2026-09-15T09:00:00.000Z",
+      model: "ROLLING",
+      paidPayoutCount: 1,
+      nextPayoutNumber: 2,
       nextTraderSplitPct: "70.00000000",
     });
-    const second = await request("payout-request-2", new Date("2026-09-19T09:00:00.000Z"));
-    expect(second).toMatchObject({
-      splitTraderPct: "70.00000000",
-      traderNetAmount: "70.00000000",
-      firmShare: "30.00000000",
-    });
+    // The retired 7-day cycle keys are gone from the contract.
+    for (const retired of ["cycleOpen", "cycleStartedAt", "eligibleAt", "paymentWindowOpen"])
+      expect(eligible).not.toHaveProperty(retired);
   });
 
   // Six serial full-database fixtures took >5s in four-worker CI. Keep this
   // budget local; afterEach also drains the body before any subsequent reset.
-  it("enforces all six original-size minimums under the account lock", () => {
+  it("enforces the 102 percent eligibility boundary for all five rolling original sizes under the account lock", () => {
     minimumScenarios = (async () => {
       const now = new Date("2026-11-01T00:00:00Z");
       for (const [size, minimum] of [
-        ["5000", "100"],
         ["10000", "200"],
         ["25000", "500"],
         ["50000", "1000"],
         ["100000", "2000"],
         ["200000", "4000"],
       ] as const) {
-        // The hook already provisioned 5K; every later size gets fresh immutable
+        // The hook already provisioned 10K; every later size gets fresh immutable
         // original capital without redundantly resetting the first fixture.
-        if (size !== "5000") await seed(size);
-        await queryBalanceFixture(
-          database,
-          tradingAccountId,
-          "UPDATE trading_accounts SET balance=$2,equity_snapshot=$2 WHERE id=$1",
-          [tradingAccountId, decimalFromString(size).plus(minimum).toFixed(8)],
-        );
-        const eligible = await payouts.eligibility(USER_ID, fundedAccountId, now);
-        expect(eligible.minimumGrossAmount).toBe(decimalFromString(minimum).toFixed(8));
-        expect(eligible.minimumMet).toBe(true);
-        await expect(
-          request(`below-${size}`, now, decimalFromString(minimum).minus("0.00000001").toFixed(8)),
-        ).rejects.toThrow("Minimum gross payout");
-        const exact = await request(`exact-${size}`, now, decimalFromString(minimum).toFixed(8));
-        expect(exact.eligibility["minimumGrossAmount"]).toBe(eligible.minimumGrossAmount);
-        await payouts.transition({
-          payoutId: exact.id,
-          expectedVersion: BigInt(exact.version),
-          adminId: dutyAdmin("CANCEL"),
-          action: "CANCEL",
-          reason: "Minimum boundary test",
-          at: now,
+        if (size !== "10000") await seed(size);
+        const exactMinimum = decimalFromString(minimum).toFixed(8);
+        await setProfit(decimalFromString(minimum).minus("0.00000001").toFixed(8));
+        const below = await payouts.eligibility(USER_ID, fundedAccountId, now);
+        expect(below.minimumGrossAmount).toBe(exactMinimum);
+        expect(below.balanceEligible).toBe(false);
+        await expect(request(`below-${size}`, now, exactMinimum)).rejects.toMatchObject({
+          code: "PAYOUT_BALANCE_BELOW_ELIGIBILITY",
         });
-        await queryBalanceFixture(
-          database,
-          tradingAccountId,
-          "UPDATE trading_accounts SET balance=balance-0.00000001,equity_snapshot=balance-0.00000001 WHERE id=$1",
-          [tradingAccountId],
-        );
-        expect((await payouts.eligibility(USER_ID, fundedAccountId, now)).minimumMet).toBe(false);
-        await expect(request(`profit-below-${size}`, now, minimum)).rejects.toThrow(
-          "Minimum gross payout",
+        await setProfit(exactMinimum);
+        const eligible = await payouts.eligibility(USER_ID, fundedAccountId, now);
+        expect(eligible.balanceEligible).toBe(true);
+        expect(eligible.eligibleGrossAmount).toBe(exactMinimum);
+        const exact = await request(`exact-${size}`, now, exactMinimum);
+        expect(exact.eligibility["minimumGrossAmount"]).toBe(exactMinimum);
+        expect(exact.eligibility["balanceThreshold"]).toBe(
+          decimalFromString(size).times("1.02").toFixed(8),
         );
       }
     })();
     return minimumScenarios;
   }, 30_000);
 
-  it("protects concurrent requests, advances approved PAID tiers, and preserves static risk", async () => {
-    await queryBalanceFixture(
-      database,
-      tradingAccountId,
-      "UPDATE trading_accounts SET balance=6000,equity_snapshot=6000 WHERE id=$1",
-      [tradingAccountId],
-    );
-    await pay(await request("paid-tier-anchor"), FIRST_REQUEST_AT);
+  it("protects concurrent requests and preserves static risk through a paid settlement", async () => {
     const now = new Date("2026-11-01T00:00:00Z");
     const competing = await Promise.allSettled([
       request("competing-a", now),
@@ -491,60 +402,67 @@ describe("Day 55 Universal Funded payout persistence", () => {
     expect(competing.filter((result) => result.status === "rejected")).toHaveLength(1);
     const first = competing.find((result) => result.status === "fulfilled");
     if (first?.status !== "fulfilled") throw new Error("Expected one successful request");
-    let current = first.value;
-    for (const split of ["70", "80", "90", "100", "100", "100"]) {
-      expect(current.splitTraderPct).toBe(decimalFromString(split).toFixed(8));
-      const beforePaid = await payouts.eligibility(USER_ID, fundedAccountId, now);
-      expect(beforePaid.nextTraderSplitPct).toBe(current.splitTraderPct);
-      await pay(current, now);
-      const accounting = await database.client.query<{
-        debit: string;
-        credit: string;
-        baseline: string;
-        floor: string;
-      }>(
-        `SELECT SUM(e.amount) FILTER (WHERE e.direction='DEBIT')::text AS debit,
-                SUM(e.amount) FILTER (WHERE e.direction='CREDIT')::text AS credit,
-                t.starting_balance::text AS baseline,d.current_floor::text AS floor
-         FROM ledger_entries e JOIN ledger_transactions l ON l.id=e.ledger_transaction_id
-         JOIN trading_accounts t ON t.id=$2 JOIN drawdown_states d ON d.trading_account_id=t.id
-         WHERE l.source_id=$1 GROUP BY t.starting_balance,d.current_floor`,
-        [current.id, tradingAccountId],
-      );
-      expect(accounting.rows[0]).toEqual({
-        debit: "100.00000000",
-        credit: "100.00000000",
-        baseline: "5000.00000000",
-        floor: "4900.00000000",
-      });
-      if (split !== "100" || beforePaid.paidPayoutCount < 6)
-        current = await request(`tier-${beforePaid.paidPayoutCount + 2}`, now);
-    }
+    const current = first.value;
+    expect(current.splitTraderPct).toBe("60.00000000");
+    const beforePaid = await payouts.eligibility(USER_ID, fundedAccountId, now);
+    expect(beforePaid.nextTraderSplitPct).toBe(current.splitTraderPct);
+    await pay(current, now);
+    const accounting = await database.client.query<{
+      debit: string;
+      credit: string;
+      baseline: string;
+      floor: string;
+    }>(
+      `SELECT SUM(e.amount) FILTER (WHERE e.direction='DEBIT')::text AS debit,
+              SUM(e.amount) FILTER (WHERE e.direction='CREDIT')::text AS credit,
+              t.starting_balance::text AS baseline,d.current_floor::text AS floor
+       FROM ledger_entries e JOIN ledger_transactions l ON l.id=e.ledger_transaction_id
+       JOIN trading_accounts t ON t.id=$2 JOIN drawdown_states d ON d.trading_account_id=t.id
+       WHERE l.source_id=$1 GROUP BY t.starting_balance,d.current_floor`,
+      [current.id, tradingAccountId],
+    );
+    expect(accounting.rows[0]).toEqual({
+      debit: "200.00000000",
+      credit: "200.00000000",
+      baseline: "10000.00000000",
+      floor: "9800.00000000",
+    });
+    // The paid count, not a calendar cycle, drives the next tier (full tier ladder: RP-15..21).
+    expect((await payouts.eligibility(USER_ID, fundedAccountId, now)).nextTraderSplitPct).toBe(
+      "70.00000000",
+    );
   });
   it.each([
     [
       "margin",
       "UPDATE trading_accounts SET used_margin_snapshot=1 WHERE id=$1",
       "PAYOUT_FLATNESS_UNPROVEN",
+      "PROCESSING",
     ],
     [
       "equity",
-      "UPDATE trading_accounts SET equity_snapshot=5200 WHERE id=$1",
+      "UPDATE trading_accounts SET equity_snapshot=10300 WHERE id=$1",
       "PAYOUT_FLATNESS_UNPROVEN",
+      "PROCESSING",
     ],
     [
       "floating",
       "UPDATE trading_accounts SET floating_pnl_snapshot=1 WHERE id=$1",
       "PAYOUT_FLATNESS_UNPROVEN",
+      "PROCESSING",
     ],
     [
       "principal",
-      "UPDATE trading_accounts SET balance=5050,equity_snapshot=5050 WHERE id=$1",
-      "PAYOUT_PRINCIPAL_PROTECTED",
+      "UPDATE trading_accounts SET balance=10050,equity_snapshot=10050 WHERE id=$1",
+      // Rolling approval binds the settlement evidence to the approved balance, so a principal
+      // erosion after approval fails at the balance binding (the request-time principal rule is
+      // proven by RP-15..23 and the PAYOUT_PRINCIPAL_PROTECTED cases there).
+      "PAYOUT_BALANCE_CHANGED",
+      "UNDER_REVIEW",
     ],
   ])(
     "rejects stale %s settlement facts without provider or ledger effects",
-    async (_scenario, sql, error) => {
+    async (_scenario, sql, error, status) => {
       const payout = await request(`stale-${_scenario}`);
       await queryBalanceFixture(database, tradingAccountId, sql, [tradingAccountId]);
       await expect(pay(payout, FIRST_REQUEST_AT)).rejects.toThrow(error);
@@ -558,7 +476,7 @@ describe("Day 55 Universal Funded payout persistence", () => {
             [payout.id],
           )
         ).rows[0],
-      ).toEqual({ transfers: 0, ledgers: 0, status: "PROCESSING" });
+      ).toEqual({ transfers: 0, ledgers: 0, status });
     },
   );
 
@@ -581,10 +499,12 @@ describe("Day 55 Universal Funded payout persistence", () => {
           [tradingAccountId, payout.id],
         )
       ).rows[0],
-    ).toEqual({ balance: "5300.00000000", ledgers: 0 });
+    ).toEqual({ balance: "10200.00000000", ledgers: 0 });
   });
 
   it("atomically audits a funded admin adjustment, reopens authority, and replays without stale hot balances", async () => {
+    // This test exercises balance adjustment arithmetic from a 300 profit, not payout eligibility.
+    await setProfit("300.00000000");
     const adminModule = (await import(
       new URL(
         "../../../../../engine/dist/modules/orders/application/admin-balance-adjustment-service.js",
@@ -618,8 +538,8 @@ describe("Day 55 Universal Funded payout persistence", () => {
       [elevation, ADMIN_ID, session],
     );
     const hot = {
-      balance: "5300.00000000",
-      equitySnapshot: "5300.00000000",
+      balance: "10300.00000000",
+      equitySnapshot: "10300.00000000",
       floatingPnlSnapshot: "0.00000000",
       usedMarginSnapshot: "0.00000000",
       realizedPnlSnapshot: "300.00000000",
@@ -698,31 +618,31 @@ describe("Day 55 Universal Funded payout persistence", () => {
         auditUserAgent: "force-balance-audit-test",
       };
     }
-    const firstCommand = await command("5200.00000000", "5300.00000000");
+    const firstCommand = await command("10200.00000000", "10300.00000000");
     const first = await service.setBalance(firstCommand);
     expect(first).toMatchObject({
-      before: "5300.00000000",
-      after: "5200",
+      before: "10300.00000000",
+      after: "10200",
       replay: false,
       riskStatus: "VERIFIED_FLAT",
     });
     expect(hot).toMatchObject({
-      balance: "5200.00000000",
-      equitySnapshot: "5200.00000000",
+      balance: "10200.00000000",
+      equitySnapshot: "10200.00000000",
       floatingPnlSnapshot: "0.00000000",
       usedMarginSnapshot: "0.00000000",
       status: "ACTIVE",
       lockReason: null,
       riskAsOf: null,
     });
-    await service.setBalance(await command("5100.00000000", "5200.00000000"));
+    await service.setBalance(await command("10100.00000000", "10200.00000000"));
     expect(await service.setBalance(firstCommand)).toMatchObject({
-      after: "5200.00000000",
+      after: "10200.00000000",
       replay: true,
     });
     expect(hot).toMatchObject({
-      balance: "5100.00000000",
-      equitySnapshot: "5100.00000000",
+      balance: "10100.00000000",
+      equitySnapshot: "10100.00000000",
       floatingPnlSnapshot: "0.00000000",
       usedMarginSnapshot: "0.00000000",
       status: "ACTIVE",
@@ -733,10 +653,10 @@ describe("Day 55 Universal Funded payout persistence", () => {
       service.setBalance({ ...firstCommand, reason: "Conflicting reason" }),
     ).rejects.toMatchObject({ code: "IDEMPOTENCY_KEY_CONFLICT" });
     await expect(
-      service.setBalance(await command("5100.00000000", "5100.00000000")),
+      service.setBalance(await command("10100.00000000", "10100.00000000")),
     ).rejects.toMatchObject({ code: "BALANCE_UNCHANGED" });
     await expect(
-      service.setBalance(await command("4900.00000000", "5100.00000000")),
+      service.setBalance(await command("9800.00000000", "10100.00000000")),
     ).rejects.toMatchObject({ code: "STATIC_FLOOR_BREACH" });
     const state = (
       await database.client.query(
@@ -751,9 +671,9 @@ describe("Day 55 Universal Funded payout persistence", () => {
     expect(state).toEqual({
       status: "ACTIVE",
       lock_reason: null,
-      balance: "5100.00000000",
+      balance: "10100.00000000",
       authority_status: "OPEN",
-      current_floor: "4900.00000000",
+      current_floor: "9800.00000000",
       adjustments: 2,
       outbox: 2,
     });
@@ -792,10 +712,10 @@ describe("Day 55 Universal Funded payout persistence", () => {
       user_agent: "force-balance-audit-test",
       request_id: "fixture",
       recorded_in_transaction: true,
-      before: { balance: "5300.00000000" },
-      after: { balance: "5200", delta: "-100", reason: "Financial proof" },
+      before: { balance: "10300.00000000" },
+      after: { balance: "10200", delta: "-100", reason: "Financial proof" },
     });
-    expect(audited[1]?.before).toEqual({ balance: "5200.00000000" });
+    expect(audited[1]?.before).toEqual({ balance: "10200.00000000" });
     // A failure after the audit insert rolls the audit row back with the adjustment.
     await database.client.query(
       `CREATE FUNCTION public.test_fail_adjustment_outbox() RETURNS trigger LANGUAGE plpgsql AS $$
@@ -810,7 +730,7 @@ describe("Day 55 Universal Funded payout persistence", () => {
     );
     try {
       await expect(
-        service.setBalance(await command("5000.00000000", "5100.00000000")),
+        service.setBalance(await command("10000.00000000", "10100.00000000")),
       ).rejects.toThrow("FORCED_AFTER_AUDIT");
     } finally {
       await database.client.query(
@@ -827,7 +747,7 @@ describe("Day 55 Universal Funded payout persistence", () => {
           [tradingAccountId],
         )
       ).rows[0],
-    ).toEqual({ balance: "5100.00000000", adjustments: 2 });
+    ).toEqual({ balance: "10100.00000000", adjustments: 2 });
     expect(
       (
         await database.client.query(
@@ -855,16 +775,16 @@ describe("Day 55 Universal Funded payout persistence", () => {
     await queryBalanceFixture(
       database,
       tradingAccountId,
-      "UPDATE trading_accounts SET balance=5150,equity_snapshot=5140,floating_pnl_snapshot=-10,used_margin_snapshot=100,realized_pnl_snapshot=350,version=version+1 WHERE id=$1",
+      "UPDATE trading_accounts SET balance=10150,equity_snapshot=10140,floating_pnl_snapshot=-10,used_margin_snapshot=100,realized_pnl_snapshot=350,version=version+1 WHERE id=$1",
       [tradingAccountId],
     );
     expect(await service.setBalance(firstCommand)).toMatchObject({
-      after: "5200.00000000",
+      after: "10200.00000000",
       replay: true,
     });
     expect(hot).toMatchObject({
-      balance: "5150.00000000",
-      equitySnapshot: "5140.00000000",
+      balance: "10150.00000000",
+      equitySnapshot: "10140.00000000",
       floatingPnlSnapshot: "-10.00000000",
       usedMarginSnapshot: "100.00000000",
       realizedPnlSnapshot: "350.00000000",
@@ -1178,6 +1098,10 @@ describe("Day 55 Universal Funded payout persistence", () => {
         at: FIRST_REQUEST_AT,
       }),
     ).resolves.toMatchObject({ status: "REJECTED" });
+    // A rejected payout keeps the account's Proceed hold, so cancellation is proven on a fresh
+    // account under the same kind of holding flag.
+    await seed();
+    await holdingFlag("cancel");
     const cancelled = await request("flag-cancel", new Date(FIRST_REQUEST_AT.getTime() + 1_000));
     await expect(
       payouts.transition({

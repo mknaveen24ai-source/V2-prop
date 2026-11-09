@@ -29,6 +29,7 @@ const PUBLIC_CODE_PREFIXES = [
   "AUTHENTICATION_",
   "BREAK_GLASS_",
   "BILLING_",
+  "BOUNDARY_",
   "MARKET_",
   "FRIDAY_",
   "SUBSCRIPTION_",
@@ -81,11 +82,25 @@ const PUBLIC_CODE_PREFIXES = [
   "VALIDATION_",
 ] as const;
 
+/**
+ * PV-ROLLING-MODEL-002 Phase 9 (DEV-3): the public codes of the rolling model that have no public
+ * prefix are listed one by one, never admitted by a new prefix. Anything else without a public
+ * prefix stays `INTERNAL_ERROR`.
+ */
+export const PUBLIC_ROLLING_CODES: ReadonlySet<string> = new Set([
+  "AUTHORITY_GENERATION_MISMATCH",
+  "LEGACY_BILLING_RETIRED",
+  "LEGACY_PURCHASE_RETIRED",
+  "ROLLING_BILLING_NOT_ENABLED",
+  "STALE_PREVIEW",
+]);
+
 function isKnownPublicCode(code: string): boolean {
   return (
     code === "STATE_CONFLICT" ||
     code === "INVALID_PROTECTION" ||
     code === "INVALID_CREDENTIALS" ||
+    PUBLIC_ROLLING_CODES.has(code) ||
     PUBLIC_CODE_PREFIXES.some((prefix) => code.startsWith(prefix))
   );
 }
@@ -110,6 +125,8 @@ function systemException(code: string) {
 
 function statusForCode(code: string): number {
   if (code === "RATE_LIMITED") return HttpStatus.TOO_MANY_REQUESTS;
+  // The owner generation is not LIVE: retryable, nothing was written (provider callbacks stay unprocessed).
+  if (code === "AUTHORITY_GENERATION_MISMATCH") return HttpStatus.SERVICE_UNAVAILABLE;
   if (code === "PROVIDER_TIMEOUT") return HttpStatus.GATEWAY_TIMEOUT;
   if (code === "PROVIDER_UNAVAILABLE") return HttpStatus.BAD_GATEWAY;
   if (code === "VALIDATION_FAILED") return HttpStatus.BAD_REQUEST;

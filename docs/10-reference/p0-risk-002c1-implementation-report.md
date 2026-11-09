@@ -1,5 +1,7 @@
 # P0-RISK-002C1 implementation report
 
+> 2026-11-08: Historical implementation evidence: business policy and runtime claims below describe the recorded earlier revision. PV-ROLLING-MODEL-002 supersedes current-policy use of calendar billing, 3× fees, 30-day trading inactivity, old payout gates/splits, flatness-before-qualification and evaluation-to-Funded subscription transfer. Historical financial, purchased-rule, migration and test evidence remains unchanged. Current policy: [rolling model policy](../01-product/rolling-model-policy.md). Specification: [implementation spec](../engineering/PV-ROLLING-MODEL-002-IMPLEMENTATION-SPEC.md).
+
 Date: 2026-10-12. Repository: `/home/prime24/prop firm`. Branch: `main`. Base HEAD and verified remote main: `0d24c346ed1cc7df684900f22168680036764c4b`.
 
 ## Resumed C1 — transactional balance-evidence foundation
@@ -197,7 +199,7 @@ No automatic payout retry is added. A failed transaction can be retried with its
 
 ### E. Funded inactivity Worker
 
-[FundedInactivityWorker.runOnce()](../../apps/worker/src/funded-inactivity.ts) discovers a bounded candidate list without funded/instance row locks, then processes each candidate in its own transaction. It obtains trading → funded → instance with `SKIP LOCKED`; a skipped candidate returns zero and emits no event. A fresh locked read checks the same active instance, owner/purpose, ACTIVE trading/funded statuses, Universal mode and latest deadline.
+FundedInactivityWorker.runOnce() (deleted source file `apps/worker/src/funded-inactivity.ts`) discovers a bounded candidate list without funded/instance row locks, then processes each candidate in its own transaction. It obtains trading → funded → instance with `SKIP LOCKED`; a skipped candidate returns zero and emits no event. A fresh locked read checks the same active instance, owner/purpose, ACTIVE trading/funded statuses, Universal mode and latest deadline.
 
 All three conditional state changes must return one affected row or the candidate transaction rolls back. The failure outbox record follows those successful changes. The return value counts committed failures rather than discovered candidates. Candidate transactions use a 1-second lock timeout and 5-second statement timeout. Previously committed candidates remain committed if a later candidate errors; the next run rediscovers only eligible state and does not repeat their failure events. No batch transaction holds one account's child locks while acquiring another account's trading authority.
 

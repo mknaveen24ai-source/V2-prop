@@ -1,5 +1,5 @@
 import { createCipheriv, randomBytes, randomUUID } from "node:crypto";
-import { completedPayload, postCallback, mockSecret, signedCallback } from "./payments.mjs";
+import { nowpaymentsClient, reconcileNow, settleViaFake } from "./payments.mjs";
 import { loginTrader, sql, state } from "./stack.mjs";
 
 export const idem = (extra = {}) => ({ headers: { "idempotency-key": randomUUID(), ...extra } });
@@ -37,36 +37,32 @@ async function insertKycEvidence(kycCaseId) {
   );
 }
 
-/** Buys a weekly evaluation through the real HTTP flow; settles it with a mock callback. */
+/** Buys a weekly evaluation through the real HTTP flow; settles it with a signed IPN backed by the fake provider. */
 export async function purchasedTrader() {
   const trader = await loginTrader();
-  const product = await firstProduct(trader.client);
+  // The NOWPayments-provider API instance (not behind Caddy) shares the trader's session.
+  const direct = nowpaymentsClient(trader);
+  const product = await firstProduct(direct);
   const subscription = (
-    await trader.client.post(
+    await direct.post(
       "/api/v1/billing/subscriptions",
-      { productId: product.id, acceptCheckoutPolicies: true },
+      { productId: product.id, weeks: 1, acceptCheckoutPolicies: true },
       idem(),
     )
   ).json.data;
   const payment = (
-    await trader.client.post(
+    await direct.post(
       `/api/v1/billing/obligations/${subscription.obligationId}/payments`,
       {},
       idem(),
     )
   ).json.data;
-  const settled = await postCallback(
-    state.urls.api,
-    signedCallback(
-      completedPayload({
-        txnId: `mock-${payment.paymentId}`,
-        orderNumber: payment.paymentId,
-        amount: payment.amount,
-      }),
-      mockSecret(),
-    ),
-  );
+  const { response: settled } = await settleViaFake(payment);
   if (settled.status !== 200) throw new Error(`settle ${settled.status} ${settled.text}`);
+  // The IPN only enqueues; one reconciliation pass (what the Worker runs) fulfils it.
+  const reconciled = await reconcileNow();
+  if (reconciled.status >= 300)
+    throw new Error(`reconcile ${reconciled.status} ${reconciled.text}`);
   const [challenge] = await sql("SELECT id::text FROM challenges WHERE user_id=$1", [
     trader.userId,
   ]);

@@ -1,4 +1,8 @@
 import { randomUUID } from "node:crypto";
+import {
+  DAILY_REFERENCE_MODES,
+  type DailyReferenceMode,
+} from "@propfirm/shared/challenge-products";
 import { decimalFromString } from "@propfirm/shared/decimal";
 import {
   assertAccountDayWrite,
@@ -6,6 +10,7 @@ import {
   withTransaction,
   type DatabaseClient,
   type DatabaseTransaction,
+  type QueryResultRow,
 } from "@propfirm/database";
 import {
   ChallengeRiskError,
@@ -26,7 +31,7 @@ import {
 import {
   CHALLENGE_NEWS_RULE_ID,
   failureClassification,
-  riskFloor,
+  dailyFloorForMode,
   terminalRiskBreachKey,
   type ChallengeBreachEvaluation,
 } from "../domain/index.js";
@@ -578,10 +583,17 @@ export class DrizzleChallengeRiskPersistence
 
   appendCanonicalState(state: DailyRiskStateRecord): Promise<AppendDailyRiskStateResult> {
     return withTransaction(this.database.pool, async (transaction) => {
-      await transaction.query(
-        "SELECT id FROM trading_accounts WHERE id=$1 AND purpose='CHALLENGE' FOR UPDATE",
+      const account = await transaction.query<
+        { mode: string | null; starting_balance: string } & QueryResultRow
+      >(
+        `SELECT rule_snapshot->>'dailyReferenceMode' AS mode, starting_balance::text
+           FROM trading_accounts WHERE id=$1 AND purpose='CHALLENGE' FOR UPDATE`,
         [state.tradingAccountId],
       );
+      const mode: DailyReferenceMode =
+        account.rows[0]?.mode === DAILY_REFERENCE_MODES.EQUITY
+          ? DAILY_REFERENCE_MODES.EQUITY
+          : DAILY_REFERENCE_MODES.CLOSED_BALANCE;
       const drawdownResult = await transaction.query<DrawdownRow>(
         `SELECT trading_account_id,highest_balance,current_floor,rule_percent,updated_at,version
            FROM drawdown_states
@@ -601,7 +613,12 @@ export class DrizzleChallengeRiskPersistence
           [
             state.tradingAccountId,
             state.referenceBalance,
-            riskFloor(state.referenceBalance, drawdown.rule_percent),
+            dailyFloorForMode(
+              mode,
+              state.referenceBalance,
+              account.rows[0]?.starting_balance ?? state.referenceBalance,
+              drawdown.rule_percent,
+            ),
             state.capturedAt,
           ],
         );

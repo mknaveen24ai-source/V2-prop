@@ -8,12 +8,16 @@ import {
   createIsolatedTestDatabase,
   queryBalanceFixture,
   resetDatabaseTables,
+  seedVerifiedCalendarFixture,
   type IsolatedTestDatabase,
 } from "@propfirm/database/test-utils";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import type { PayoutAsset } from "../domain/index.js";
 import { runWithAdminAudit } from "../../../platform/audit/index.js";
+import { PayoutProceedService } from "../application/payout-proceed-service.js";
 import { FieldCipher } from "../../../platform/security/field-encryption.js";
+import { activateFundedShellForTest } from "../../funded/infrastructure/funded-activation-fixture.js";
+import { mapFundedAccountToLifecycle } from "./payout-rolling-test-fixtures.js";
 import { DrizzleUniversalFundedService } from "../../funded/infrastructure/index.js";
 import { ChainSourceError, type ChainAdapters, type ChainLookup } from "./chain/index.js";
 import {
@@ -38,7 +42,7 @@ import { createPayoutReleaseGate } from "./payout-release-gate.js";
 /**
  * P-02 (D-44, D-45, D-48): the reconciliation against a real migrated database with mocked chain
  * data. The F-03 compliance checks are stubbed (they have their own suites); the risk-flag hold in
- * the real release gate is NOT, because the hold on the next payout is part of what is proven.
+ * the real release gate is NOT, because the Proceed refusal for a contradicted transfer is part of what is proven.
  */
 
 const USER_ID = "56000000-0000-4000-8000-000000000001";
@@ -47,7 +51,7 @@ const APPROVER_ID = "56000000-0000-4000-8000-000000000003";
 const PAYER_ID = "56000000-0000-4000-8000-000000000004";
 const RESOLVER_ID = "56000000-0000-4000-8000-000000000005";
 const ACTIVATED_AT = new Date("2026-09-01T09:00:00.000Z");
-/** Payout requests are accepted only in the Saturday/Sunday window; everything else happens later. */
+/** Rolling payout requests have no weekday window; these are fixed timestamps for the audit trail. */
 const REQUEST_AT = new Date("2026-09-12T09:00:00.000Z");
 const SECOND_REQUEST_AT = new Date("2026-09-19T09:00:00.000Z");
 const PAID_AT = new Date("2026-09-16T09:00:00.000Z");
@@ -77,6 +81,7 @@ describe("P-02 payout chain reconciliation", () => {
   let config: ApiConfig;
   let fundedAccountId: string;
   let tradingAccountId: string;
+  let lifecycleId: string;
   let clock = PAID_AT;
   const lookups = new Map<string, () => ChainLookup>();
   const lookupCalls: string[] = [];
@@ -222,17 +227,38 @@ describe("P-02 payout chain reconciliation", () => {
        VALUES ($1,$2,'CHALLENGE',$3,'APPROVED',$4,$4,$4,3)`,
       [randomUUID(), USER_ID, challengeId, ACTIVATED_AT],
     );
-    const funded = await new DrizzleUniversalFundedService(
+    const shell = await new DrizzleUniversalFundedService(
       database.client,
     ).ensureForApprovedChallenge(challengeId, ACTIVATED_AT);
-    fundedAccountId = funded.fundedAccountId;
-    tradingAccountId = funded.tradingAccountId ?? "";
+    fundedAccountId = shell.fundedAccountId;
+    ({ tradingAccountId } = await activateFundedShellForTest(
+      database.client,
+      fundedAccountId,
+      ACTIVATED_AT,
+    ));
+    await seedVerifiedCalendarFixture(database);
+    lifecycleId = await mapFundedAccountToLifecycle(database, {
+      userId: USER_ID,
+      adminId: ADMIN_ID,
+      checkoutId,
+      fundedAccountId,
+      tradingAccountId,
+      size: "10000",
+    });
+    await setFlatProfit("100.00000000");
+  }
+
+  /**
+   * Rolling eligibility: a 5000 funded account at exactly 102 percent holds a profit of exactly
+   * 100, which is the full amount the first five payouts must request.
+   */
+  async function setFlatProfit(profit: string) {
     await queryBalanceFixture(
       database,
       tradingAccountId,
-      `UPDATE trading_accounts SET balance='5300.00000000',equity_snapshot='5300.00000000',
-              realized_pnl_snapshot='300.00000000' WHERE id=$1`,
-      [tradingAccountId],
+      `UPDATE trading_accounts SET balance=5000+$2::numeric,equity_snapshot=5000+$2::numeric,
+              realized_pnl_snapshot=$2::numeric WHERE id=$1`,
+      [tradingAccountId, profit],
     );
   }
   beforeEach(() => seed(), 30_000);
@@ -308,6 +334,65 @@ describe("P-02 payout chain reconciliation", () => {
     const payout = await request(key);
     const paid = await markPaid(await toProcessing(payout));
     return { paid, reference: txRef(`transfer-${paid.id}`) };
+  }
+
+  /** The admin Proceed that releases the account hold a PAID payout leaves behind (Phase 8). */
+  async function proceedPayout(payout: { id: string }) {
+    const lifecycle = (
+      await database.client.query<{ version: string }>(
+        "SELECT version::text FROM account_lifecycles WHERE id=$1",
+        [lifecycleId],
+      )
+    ).rows[0];
+    const current = (
+      await database.client.query<{ version: string }>(
+        "SELECT version::text FROM payout_requests WHERE id=$1",
+        [payout.id],
+      )
+    ).rows[0];
+    if (lifecycle === undefined || current === undefined)
+      throw new Error("PROCEED_FIXTURE_MISSING");
+    const service = new PayoutProceedService(
+      database.client,
+      createPayoutReleaseGate({ assertPayoutCompliant: () => Promise.resolve() }),
+    );
+    return runWithAdminAudit(
+      {
+        handler: "AdminPayoutApiController.proceed",
+        surface: "ADMIN",
+        action: "PAYOUT_PROCEED",
+        targetType: "PAYOUT",
+        routeTargetId: payout.id,
+        ip: null,
+        userAgent: null,
+        requestId: randomUUID(),
+        actor: { id: RESOLVER_ID, role: "SUPER_ADMIN" },
+        recorded: 0,
+      },
+      () =>
+        service.proceed({
+          payoutId: payout.id,
+          adminId: RESOLVER_ID,
+          expectedPayoutVersion: BigInt(current.version),
+          expectedLifecycleVersion: BigInt(lifecycle.version),
+          reason: "Reconciled and reviewed before the next payout",
+          idempotencyKey: randomUUID(),
+        }),
+    );
+  }
+
+  /**
+   * A PAID TRC20 payout whose transfer the chain confirms, then the Proceed that releases the
+   * account, then a fresh 100 profit: the rolling way to have a trader with a second payout.
+   */
+  async function payTrc20AndProceed(key = "chain-payout-1") {
+    const { paid, reference } = await payTrc20(key);
+    lookups.set(reference, () => exactTrc20());
+    clock = new Date(PAID_AT.getTime() + minutes(5));
+    expect(await reconciliation.runBatch()).toMatchObject({ matched: 1 });
+    await proceedPayout(paid);
+    await setFlatProfit("100.00000000");
+    return { paid, reference };
   }
 
   /** What the chain shows when the operator really sent 60 USDT (the trader net) to the wallet. */
@@ -523,27 +608,13 @@ describe("P-02 payout chain reconciliation", () => {
         });
         expect(await financialDigest()).toBe(digest);
 
-        // The user's NEXT payout cannot be approved while the flag is open.
-        const next = await request("next-payout", SECOND_REQUEST_AT);
-        const reviewing = await payouts.transition({
-          payoutId: next.id,
-          expectedVersion: BigInt(next.version),
-          adminId: dutyAdmin("START_REVIEW"),
-          action: "START_REVIEW",
-          reason: "Evidence review started",
-          at: SECOND_REQUEST_AT,
-        });
-        await expect(
-          payouts.transition({
-            payoutId: next.id,
-            expectedVersion: BigInt(reviewing.version),
-            adminId: dutyAdmin("APPROVE"),
-            action: "APPROVE",
-            reason: "Evidence verified",
-            at: SECOND_REQUEST_AT,
-          }),
-        ).rejects.toMatchObject({ code: "PAYOUT_RISK_FLAG_HOLD" });
-        expect(await payoutStatus(next.id)).toBe("UNDER_REVIEW");
+        // Rolling: the PAID payout keeps the account held until Proceed, and Proceed refuses a
+        // transfer the chain contradicted, so the trader cannot start a next payout at all.
+        await expect(request("next-payout", SECOND_REQUEST_AT)).rejects.toThrow(
+          "PAYOUT_ACCOUNT_NOT_ACTIVE",
+        );
+        await expect(proceedPayout(paid)).rejects.toThrow("PAYOUT_PROCEED_RECONCILIATION_PENDING");
+        expect((await database.client.query("SELECT 1 FROM payout_requests", [])).rowCount).toBe(1);
       },
     );
 
@@ -894,6 +965,7 @@ describe("P-02 payout chain reconciliation", () => {
   describe("USDT amount on 6-decimal chains (D-53)", () => {
     /** A request whose net has more than 6 decimals: 100.00000001 x 60% = 60.00000001. */
     async function oddNetProcessing(destination: Destination) {
+      await setFlatProfit("100.00000001");
       const payout = await request("odd-net", REQUEST_AT, destination, "100.00000001");
       expect(payout.traderNetAmount).toBe("60.00000001");
       return toProcessing(payout);
@@ -988,7 +1060,7 @@ describe("P-02 payout chain reconciliation", () => {
     }
 
     it("refuses a transaction reference that already settled another payout, whatever its letter case", async () => {
-      const { reference } = await payTrc20();
+      const { reference } = await payTrc20AndProceed();
       const processing = await secondProcessing();
       for (const candidate of [reference, reference.toUpperCase()]) {
         await expect(
@@ -1009,7 +1081,7 @@ describe("P-02 payout chain reconciliation", () => {
     });
 
     it("keeps the uniqueness per network: the same hash text on another chain is another transaction", async () => {
-      const { reference } = await payTrc20();
+      const { reference } = await payTrc20AndProceed();
       const btc = await toProcessing(
         await request("btc-second", SECOND_REQUEST_AT, {
           asset: "BTC",
@@ -1028,7 +1100,7 @@ describe("P-02 payout chain reconciliation", () => {
     });
 
     it("is also enforced by the database, whichever code writes the transfer", async () => {
-      const { reference } = await payTrc20();
+      const { reference } = await payTrc20AndProceed();
       const processing = await secondProcessing();
       await expect(
         database.client.query(
@@ -1335,25 +1407,27 @@ describe("P-02 payout chain reconciliation", () => {
     });
 
     it("refuses to correct a reference to one that already settled another payout (review M-2)", async () => {
-      const { paid: first, reference: firstReference } = await payTrc20();
-      // A second payout owns another transaction (paid before the first one is flagged).
-      const second = await toProcessing(
+      // A first payout owns one transaction (reconciled and released by Proceed). The second
+      // payout is paid on another transaction and then flagged; correcting it to the first
+      // payout's transaction is refused.
+      const { reference: ownedReference } = await payTrc20AndProceed("owner-payout");
+      const secondProcessing = await toProcessing(
         await request("second-owner", SECOND_REQUEST_AT),
         SECOND_REQUEST_AT,
       );
-      const ownedReference = txRef("the-other-transaction");
-      await markPaid(second, { reference: ownedReference, at: SECOND_REQUEST_AT });
-      lookups.set(firstReference, () => exactTrc20(59_000_000n));
-      clock = new Date(PAID_AT.getTime() + minutes(5));
+      const second = await markPaid(secondProcessing, { at: SECOND_REQUEST_AT });
+      const secondReference = txRef(`transfer-${second.id}`);
+      lookups.set(secondReference, () => exactTrc20(59_000_000n));
+      clock = new Date(SECOND_REQUEST_AT.getTime() + minutes(5));
       await reconciliation.runBatch();
-      expect((await transferRow(first.id))["reconciliation_status"]).toBe(
+      expect((await transferRow(second.id))["reconciliation_status"]).toBe(
         "RECONCILIATION_MISMATCH",
       );
       for (const candidate of [ownedReference, ownedReference.toUpperCase()]) {
         await expect(
-          asResolver(first.id, () =>
+          asResolver(second.id, () =>
             reconciliation.resolve({
-              payoutId: first.id,
+              payoutId: second.id,
               adminId: RESOLVER_ID,
               action: "CORRECT_REFERENCE",
               providerReference: candidate,
@@ -1364,9 +1438,9 @@ describe("P-02 payout chain reconciliation", () => {
         ).rejects.toThrow("PAYOUT_TX_REFERENCE_ALREADY_USED");
       }
       // Refused: still the original final result and reference, no resolution row.
-      expect(await transferRow(first.id)).toMatchObject({
+      expect(await transferRow(second.id)).toMatchObject({
         reconciliation_status: "RECONCILIATION_MISMATCH",
-        provider_reference: firstReference,
+        provider_reference: secondReference,
       });
       expect(
         (await database.client.query("SELECT 1 FROM payout_reconciliation_resolutions", []))

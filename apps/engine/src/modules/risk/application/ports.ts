@@ -461,6 +461,27 @@ export interface LiveRiskDailyRolloverPort {
   execute(input: ApplyChallengeDailyRolloverInput): Promise<AppendDailyRiskStateResult>;
 }
 
+/** Evidence that a mapped EOD-equity evaluation account is at or above its profit target. */
+export interface EquityTargetWitnessInput {
+  readonly accountId: string;
+  /** Version of the hot account actually valued; never stamped from a later durable read. */
+  readonly accountVersion: string;
+  /** Complete position set used by that valuation, including positions being closed. */
+  readonly positionVersions: readonly { readonly id: string; readonly version: string }[];
+  /** Exact live equity (8 dp) of the complete risk snapshot. */
+  readonly equity: string;
+  /** The hot closed balance the equity was computed from. */
+  readonly balance: string;
+  readonly quotes: readonly RiskQuoteEvidence[];
+  readonly observedAt: Date;
+  /** Earliest executable-quote staleness expiry across the quotes. */
+  readonly validUntil: Date;
+}
+
+export interface EquityTargetWitnessPort {
+  observe(input: EquityTargetWitnessInput): Promise<"EMITTED" | "NOT_APPLICABLE">;
+}
+
 export interface LiveRiskServiceDependencies {
   readonly runtime: LiveRiskRuntimePort;
   readonly marketData: LiveRiskMarketDataPort;
@@ -474,6 +495,10 @@ export interface LiveRiskServiceDependencies {
   readonly concurrency?: number;
   readonly obligations?: RiskObligationPersistencePort;
   readonly holds?: AccountRiskHoldPort;
+  /** Optional T08 trigger: witnesses target-reaching equity of mapped EOD-equity accounts. */
+  readonly equityWitness?: EquityTargetWitnessPort;
+  /** Executable-quote staleness expiry (the Engine's existing limit); required with a witness. */
+  readonly quoteExpiresAt?: (quote: { symbol: string; receivedTimestamp?: string }) => Date;
   /** Accounts with an unclaimed breach candidate before all new-risk admission closes. */
   readonly maximumPendingRiskObligations?: number;
   readonly onDiagnostic?: (event: Readonly<Record<string, string>>) => void;

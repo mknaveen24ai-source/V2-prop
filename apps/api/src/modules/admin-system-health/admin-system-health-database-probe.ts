@@ -14,7 +14,7 @@ export class AdminSystemHealthDatabaseProbe implements OnApplicationShutdown {
     this.database = createDatabaseClient({
       databaseUrl,
       pool: {
-        application_name: "api-admin-system-health",
+        application_name: "prop-venturas-api-admin-system-health",
         // Acquisition is bounded; PostgreSQL cancels active work first, and the
         // driver timeout tears down an unresponsive connection after a short grace.
         connectionTimeoutMillis: timeoutMilliseconds,

@@ -1,27 +1,56 @@
-[
-  {
-    "accountSize": "10000",
-    "displaySize": "$10,000",
-    "weeklyFee": "9.00000000"
-  },
-  {
-    "accountSize": "25000",
-    "displaySize": "$25,000",
-    "weeklyFee": "19.00000000"
-  },
-  {
-    "accountSize": "50000",
-    "displaySize": "$50,000",
-    "weeklyFee": "29.00000000"
-  },
-  {
-    "accountSize": "100000",
-    "displaySize": "$100,000",
-    "weeklyFee": "49.00000000"
-  },
-  {
-    "accountSize": "200000",
-    "displaySize": "$200,000",
-    "weeklyFee": "99.00000000"
-  }
-]
+{
+  "ONE_STEP": [
+    {
+      "accountSize": "10000",
+      "displaySize": "$10,000",
+      "weeklyFee": "14.99000000"
+    },
+    {
+      "accountSize": "25000",
+      "displaySize": "$25,000",
+      "weeklyFee": "29.99000000"
+    },
+    {
+      "accountSize": "50000",
+      "displaySize": "$50,000",
+      "weeklyFee": "49.99000000"
+    },
+    {
+      "accountSize": "100000",
+      "displaySize": "$100,000",
+      "weeklyFee": "69.99000000"
+    },
+    {
+      "accountSize": "200000",
+      "displaySize": "$200,000",
+      "weeklyFee": "119.99000000"
+    }
+  ],
+  "TWO_STEP": [
+    {
+      "accountSize": "10000",
+      "displaySize": "$10,000",
+      "weeklyFee": "11.99000000"
+    },
+    {
+      "accountSize": "25000",
+      "displaySize": "$25,000",
+      "weeklyFee": "23.99000000"
+    },
+    {
+      "accountSize": "50000",
+      "displaySize": "$50,000",
+      "weeklyFee": "39.99000000"
+    },
+    {
+      "accountSize": "100000",
+      "displaySize": "$100,000",
+      "weeklyFee": "55.99000000"
+    },
+    {
+      "accountSize": "200000",
+      "displaySize": "$200,000",
+      "weeklyFee": "95.99000000"
+    }
+  ]
+}

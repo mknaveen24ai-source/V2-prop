@@ -292,7 +292,7 @@ internal_health
 
 echo
 echo "#### Payment provider down / Market feed down › egress checks"
-rb dc exec -T api sh -c 'wget -qS --spider https://api.plisio.net 2>&1 | head -3' || true
+rb dc exec -T api sh -c 'wget -qS --spider "${NOWPAYMENTS_API_BASE_URL:-https://api.nowpayments.io}" 2>&1 | head -3' || true
 rb dc exec -T engine sh -c 'wget -qS --spider "${BIQUOTE_BASE_URL:-https://biquote.io}" 2>&1 | head -3' || true
 
 echo

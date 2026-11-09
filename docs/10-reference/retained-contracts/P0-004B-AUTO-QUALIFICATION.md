@@ -1,5 +1,7 @@
 # P0-004B — Automatic equity qualification to Admin Review
 
+> 2026-11-08: Historical implementation evidence: business policy and runtime claims below describe the recorded earlier revision. PV-ROLLING-MODEL-002 supersedes current-policy use of calendar billing, 3× fees, 30-day trading inactivity, old payout gates/splits, flatness-before-qualification and evaluation-to-Funded subscription transfer. Historical financial, purchased-rule, migration and test evidence remains unchanged. Current policy: [rolling model policy](../../01-product/rolling-model-policy.md). Specification: [implementation spec](../../engineering/PV-ROLLING-MODEL-002-IMPLEMENTATION-SPEC.md).
+
 > Retained historical contract text. Source and the immutable purchased rule/snapshot govern each account. For current new sales and permissions read [evaluation rules](../../01-product/evaluation-rules.md), [funded rules](../../01-product/funded-rules.md) and [payout policy by mode](../../07-commerce/payout-processing.md). Old proposals or checkpoints below are not current production proof.
 
 Current new One-Step sales use rule version 2 from migration `0032_one_step_consistency_40.sql`:

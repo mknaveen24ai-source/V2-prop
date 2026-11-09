@@ -43,11 +43,12 @@ const rehearsal = {
   // Never called during the rehearsal: no account email is queued on an empty database.
   RESEND_API_KEY: `re_rehearsal_${hex()}`,
   AUTH_EMAIL_ENCRYPTION_KEY_BASE64: key(),
-  // Never called during the rehearsal: no checkout is created.
-  PLISIO_API_KEY: `rehearsal-${hex()}`,
-  PLISIO_CALLBACK_URL: `${origin(hosts.trader)}/api/v1/webhooks/payments/plisio`,
-  PLISIO_SUCCESS_URL: `${origin(hosts.trader)}/checkout/success`,
-  PLISIO_FAILURE_URL: `${origin(hosts.trader)}/checkout/failure`,
+  // Never called during the rehearsal: NOWPAYMENTS_CREATE_ENABLED stays false, no checkout is created.
+  NOWPAYMENTS_API_KEY: `rehearsal-api-${hex()}`,
+  NOWPAYMENTS_IPN_SECRET: `rehearsal-ipn-${hex()}`,
+  NOWPAYMENTS_IPN_CALLBACK_URL: `${origin(hosts.trader)}/api/v1/webhooks/payments/nowpayments`,
+  NOWPAYMENTS_SUCCESS_URL: `${origin(hosts.trader)}/checkout/success`,
+  NOWPAYMENTS_CANCEL_URL: `${origin(hosts.trader)}/checkout/cancel`,
   KYC_DATA_ENCRYPTION_KEY_BASE64: key(),
   PAYOUT_DESTINATION_ENCRYPTION_KEY_BASE64: key(),
   IDENTITY_LINKAGE_HMAC_KEY_BASE64: key(),

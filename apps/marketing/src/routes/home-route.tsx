@@ -1,14 +1,28 @@
+import { useState } from "react";
 import { Link } from "react-router-dom";
+import { BRAND_LOADER_REVEAL_DELAY_MS, BrandLoader, TradingHero } from "@propfirm/ui/landing";
 import { Badge } from "@propfirm/ui/components/badge";
 import { Button } from "@propfirm/ui/components/button";
-import { Photo, TextLink, DevelopmentStatus } from "../components/editorial";
-import { EarlyAccessDialog } from "../components/early-access-dialog";
-import { EvaluationCards, EvaluationRules } from "../components/evaluation-cards";
+import { Photo, TextLink } from "../components/editorial";
+import { EvaluationRules, EvaluationSelector } from "../components/evaluation-cards";
+import { TRADER_REGISTER_URL } from "../data/site";
+
+const TOWERS = {
+  src: "/images/hero-towers-1280.webp",
+  srcSet: [640, 960, 1280, 1600].map((w) => `/images/hero-towers-${w}.webp ${w}w`).join(", "),
+  sizes: "(min-width: 960px) 38vw, 100vw",
+} as const;
+const KING = {
+  src: "/images/hero-king-960.webp",
+  srcSet: "/images/hero-king-480.webp 480w, /images/hero-king-960.webp 960w",
+  sizes: "(min-width: 960px) 20vw, 60vw",
+  objectPosition: "50% 50%",
+} as const;
 
 const questions = [
   [
-    "Is Prop Venturas live?",
-    "Prop Venturas is in development. This public website introduces the product; evaluations, account access and checkout are not publicly available here.",
+    "How do I get started?",
+    "Choose Buy an Account or Create account to open the trader app and register. Plans and weekly fees are listed on this page. Read the Risk disclosure, Website terms and Refund policy before you buy.",
   ],
   [
     "Is this real-money trading?",
@@ -16,11 +30,11 @@ const questions = [
   ],
   [
     "What are the One-Step and Two-Step evaluations?",
-    "One-Step has one phase with a 12% profit target. Two-Step has two phases, each with a 6% profit target. Both use a 2% daily drawdown limit referenced to verified end-of-day equity, a 4% trailing maximum drawdown without a lock, and an inclusive 35% consistency completion gate. Subscriptions run in 168-hour weeks. This describes the approved product configuration for a platform that is not publicly available; the published Terms govern any purchase.",
+    "One-Step has one phase with a 12% profit target. Two-Step has two phases, each with a 6% profit target. Both use a 2% daily drawdown limit referenced to verified end-of-day equity, a 4% trailing maximum drawdown without a lock, and an inclusive 35% consistency completion gate. Subscriptions run in 168-hour weeks. This describes the approved product configuration; read the Website terms and Refund policy before you buy.",
   ],
   [
-    "How can I request early access?",
-    "Choose Request Early Access and open the email draft to founder@propventuras.com. You review and send it in your email app. This site does not save requests or confirm membership of a waitlist.",
+    "Can I ask a question before I buy?",
+    "Yes. Use the Contact page to email founder@propventuras.com. You review and send the message in your email app; this site does not store messages or confirm a reply time.",
   ],
   [
     "Are the AI features available?",
@@ -29,40 +43,55 @@ const questions = [
 ] as const;
 
 export function HomeRoute() {
+  // The prerendered page always includes the loader and the delayed reveal. The loader removes
+  // itself before first paint when it already played this session or reduced motion is set; in
+  // that case it reports done almost immediately and the reveal delay is dropped too.
+  const [revealDelay, setRevealDelay] = useState(BRAND_LOADER_REVEAL_DELAY_MS);
+  const [mountedAt] = useState(() => Date.now());
   return (
     <>
-      <section className="hero container">
-        <div className="hero-copy">
-          <Badge variant="outline">Pre-launch · Simulated trading</Badge>
-          <h1>
-            Simulated trading.
-            <br />
-            Built around
-            <br />
-            clarity.
-          </h1>
-          <p className="hero-lead">
-            Clear objectives. Visible risk. A focused workspace for traders who take their process
-            seriously.
-          </p>
-          <div className="hero-actions">
-            <EarlyAccessDialog />
-            <TextLink to="/platform">Explore the platform</TextLink>
-          </div>
-          <p className="hero-note">Under development. Public evaluations are not yet available.</p>
-        </div>
-        <figure className="hero-figure">
-          <Photo
-            name="hero"
-            alt="Brutalist concrete architecture overlooking an alpine mountain range"
-            hero
-          />
-          <figcaption>A considered perspective.</figcaption>
-          <span className="photo-index" aria-hidden="true">
-            PV / Perspective
-          </span>
-        </figure>
-      </section>
+      <BrandLoader
+        onDone={() => {
+          if (Date.now() - mountedAt < 250) setRevealDelay(0);
+        }}
+      />
+      <TradingHero
+        revealDelayMs={revealDelay}
+        headline={{ lines: ["To be exceptional,", "you have to be the"], accent: "exception." }}
+        description={
+          <>
+            <p>
+              Most traders follow the crowd. The funded few follow a process — patience, precision,
+              and respect for risk.
+            </p>
+            <p className="hero-note">
+              Simulated trading with virtual balances. Hypothetical results; no guarantee of
+              success. <Link to="/risk-disclosure">Risk disclosure</Link> ·{" "}
+              <Link to="/terms">Website terms</Link> · <Link to="/refund">Refund policy</Link>
+            </p>
+          </>
+        }
+        primaryAction={{
+          label: "Buy an Account",
+          render: ({ className, children }) => (
+            <a className={className} href={TRADER_REGISTER_URL}>
+              {children}
+            </a>
+          ),
+        }}
+        secondaryAction={{
+          label: "View challenges",
+          render: ({ className, children }) => (
+            <Link className={className} to="/evaluation">
+              {children}
+            </Link>
+          ),
+        }}
+        ticker={["Forex", "Gold", "Indices", "Crypto"]}
+        towers={TOWERS}
+        king={{ ...KING, alt: "" }}
+        card={{ tagline: ["Trade like", "a king"] }}
+      />
       <section className="hero-rule-band container" aria-label="Evaluation introduction">
         <div>
           <p className="section-label">Two plans. Clear parameters.</p>
@@ -92,7 +121,7 @@ export function HomeRoute() {
             />
             <div className="caption-row">
               <span>Structure in every view.</span>
-              <span>Platform in development</span>
+              <span>Simulated trading platform</span>
             </div>
             <ul className="feature-strip">
               <li>Simulated execution</li>
@@ -143,8 +172,8 @@ export function HomeRoute() {
               <div>
                 <h3>Review the outcome</h3>
                 <p>
-                  Meeting an objective is part of a wider account review. Future participation will
-                  depend on published terms and availability.
+                  Meeting an objective is part of a wider account review. Participation and any
+                  funded stage follow the published terms.
                 </p>
               </div>
             </li>
@@ -204,38 +233,22 @@ export function HomeRoute() {
                 <dd>Long / short · Trading history</dd>
               </div>
             </dl>
-            <p className="preview-caption">
-              Conceptual overview — under development. No customer results shown.
-            </p>
+            <p className="preview-caption">Conceptual overview. No customer results shown.</p>
           </div>
         </div>
       </section>
-      <section className="section" id="evaluations">
-        <div className="container">
-          <div className="section-heading">
-            <div>
-              <p className="section-label">Five sizes, two plans</p>
-              <h2>
-                Find your
-                <br />
-                starting point.
-              </h2>
-            </div>
+      <div id="evaluations">
+        <EvaluationSelector
+          eyebrow="Five sizes, two plans"
+          heading="Find your starting point."
+          description={
             <p>
-              Virtual account balances for the One-Step and Two-Step plans. Every tier shares the
+              Virtual account balances for the One-Step and Two-Step plans. Every size shares the
               same risk parameters; the profit target depends on the plan.
-              <br />
-              <strong>Pre-launch — not publicly available.</strong>
             </p>
-          </div>
-          <EvaluationCards />
-          <p className="catalog-footnote">
-            Approved product configuration; availability is pre-launch. Email requests do not
-            reserve or purchase an evaluation.
-          </p>
-        </div>
-      </section>
-      <DevelopmentStatus />
+          }
+        />
+      </div>
       <section className="section">
         <div className="container editorial-grid">
           <div>
@@ -260,7 +273,7 @@ export function HomeRoute() {
           </div>
         </div>
       </section>
-      <section className="section muted-section">
+      <section className="section muted-section" id="faq" tabIndex={-1}>
         <div className="container editorial-grid">
           <div>
             <p className="section-label">Questions, answered</p>

@@ -1,5 +1,6 @@
 @import "tailwindcss" source(none);
 @import "@propfirm/ui/globals.css";
+@import "../../../../packages/ui/src/styles/glass.css";
 @source "../";
 @source "../../../../packages/ui/src";
 

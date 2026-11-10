@@ -2,6 +2,7 @@ import { Link } from "react-router-dom";
 import { PropVenturasBrand } from "@propfirm/ui/brand";
 import { Separator } from "@propfirm/ui/components/separator";
 import { CONTACT_EMAIL, publicPages } from "../data/site";
+import { ThemeControl } from "./theme-control";
 
 export function MarketingFooter() {
   return (
@@ -14,7 +15,7 @@ export function MarketingFooter() {
               Clear objectives.
               <br />A considered trading experience.
             </p>
-            <p className="secondary-copy">Pre-launch. Simulated trading only.</p>
+            <p className="secondary-copy">Simulated trading only. Virtual balances.</p>
           </div>
           <nav aria-label="Product footer navigation">
             <h2>Explore</h2>
@@ -47,7 +48,10 @@ export function MarketingFooter() {
         <div className="footer-bottom">
           <span>© 2026 Prop Venturas</span>
           <p>Virtual balances. Hypothetical results. No guarantee of trading success.</p>
-          <a href="#main-content">Back to top</a>
+          <div className="footer-tools">
+            <ThemeControl />
+            <a href="#main-content">Back to top</a>
+          </div>
         </div>
       </div>
     </footer>

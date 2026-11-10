@@ -1,0 +1,183 @@
+/*
+ * Glassmorphism layer for the authenticated workspaces (trader /app, admin, support).
+ * Visual only: no layout, behaviour or copy changes. Tokens live in globals.css (--glass-*).
+ *
+ * Scope: html[data-prop-venturas-theme-scope="trader"] (set by the trader AppShell) or
+ * html[data-glass="workspace"] (set by the admin and support shells). Both sit on <html>, so
+ * Radix portals (dialogs, selects, tooltips) inherit the scope. Marketing, landing and the public
+ * auth pages never set either attribute and keep their existing look.
+ *
+ * Surface policy
+ *   - Blur (backdrop-filter): chrome and discrete surfaces only (sidebar, top bar, plain cards,
+ *     dialogs, sheets, select menus, tooltips).
+ *   - Translucent solid, no blur: any card that holds a table, chart or recharts SVG, nested
+ *     `.bg-card` panels, and inner bands. Dense data stays crisp and never multiplies blurs.
+ *   - Opaque: when backdrop-filter is unsupported or prefers-reduced-transparency is set, the
+ *     --glass-a-* alphas collapse to 1 and the filters to none (see globals.css).
+ * Text colours are never changed here; contrast is preserved by keeping surface alphas high enough
+ * (see the verification table in the task report).
+ */
+
+:is(html[data-prop-venturas-theme-scope="trader"], html[data-glass="workspace"]) {
+  background: var(--glass-canvas);
+
+  & body {
+    background: transparent;
+  }
+
+  /* Fixed Signal-orange ambient glows: composited once, no repaint on scroll. */
+  & body::before {
+    position: fixed;
+    inset: 0;
+    z-index: -1;
+    pointer-events: none;
+    content: "";
+    background:
+      radial-gradient(
+        56rem 38rem at 90% -10%,
+        rgb(var(--glass-glow) / var(--glass-glow-a)),
+        transparent 62%
+      ),
+      radial-gradient(
+        46rem 34rem at -8% 108%,
+        rgb(var(--glass-glow) / var(--glass-glow-b)),
+        transparent 62%
+      ),
+      radial-gradient(
+        34rem 26rem at 52% 42%,
+        rgb(var(--glass-glow) / calc(var(--glass-glow-b) * 0.4)),
+        transparent 70%
+      );
+  }
+
+  /* Shell roots keep their own layout; only the opaque page fill is lifted. */
+  & .glass-shell {
+    background: transparent;
+  }
+
+  /* Chrome: sidebar and top bar. */
+  & .glass-sidebar,
+  & .glass-topbar {
+    border-color: var(--glass-border);
+    background: var(--glass-sheen), var(--glass-bg-strong);
+    box-shadow: var(--glass-highlight);
+    -webkit-backdrop-filter: var(--glass-filter-strong);
+    backdrop-filter: var(--glass-filter-strong);
+  }
+
+  & .glass-sidebar {
+    box-shadow: var(--glass-highlight), var(--glass-shadow);
+  }
+
+  /* Cards with default fill (custom fills from className/twMerge are left alone). */
+  & [data-slot="card"].bg-card:not(.workspace-feature-card) {
+    background: var(--glass-sheen), var(--glass-bg);
+    box-shadow: var(--glass-highlight), var(--glass-shadow);
+    -webkit-backdrop-filter: var(--glass-filter);
+    backdrop-filter: var(--glass-filter);
+  }
+
+  /* Dense data and charts: translucent solid, no blur (readability and scroll cost). */
+  &
+    [data-slot="card"].bg-card:not(.workspace-feature-card):has(
+      table,
+      [data-slot="table-container"],
+      canvas,
+      svg.recharts-surface,
+      .terminal-market-chart,
+      .recharts-wrapper
+    ) {
+    background: var(--glass-bg-solid);
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+
+  /*
+   * Plain bg-card panels that are not Card components (nested panels, table wrappers). Cells,
+   * inline labels (span, e.g. the FieldSeparator label that masks a rule) and interactive elements
+   * (including state-driven bg-* utilities) keep their own fill so sticky cells stay opaque and
+   * hover:bg-* / data-[state=...]:bg-* utilities win.
+   * Border colours are never overridden in this layer: unlayered border-color would beat semantic
+   * utilities (border-danger/45, border-success/45, border-border-strong) and the brand stripe.
+   */
+  &
+    .bg-card:not(
+      [data-slot="card"],
+      td,
+      th,
+      span,
+      button,
+      a,
+      [role="button"],
+      [class*="hover:bg-"],
+      [class*="data-[state"]
+    ) {
+    background: var(--glass-bg-solid);
+  }
+
+  /*
+   * Inner bands and rails. The mix percentage follows --glass-a-solid (0.9 -> 55%) so the opaque
+   * fallbacks (--glass-a-solid: 1) reach 100%. border-color is left alone to keep the 2px brand
+   * border-inline-start stripe on the context and account bands.
+   */
+  & :is(.dashboard-context-band, .commerce-account-band, .settlement-rail, .risk-fact) {
+    background: color-mix(
+      in srgb,
+      var(--background-secondary) calc(55% + (var(--glass-a-solid) - 0.9) * 450%),
+      transparent
+    );
+  }
+
+  /* Overlays: dialogs, alert dialogs, sheets, select menus, tooltips. */
+  &
+    :is(
+      [data-slot="dialog-content"],
+      [data-slot="alert-dialog-content"],
+      [data-slot="sheet-content"],
+      [data-slot="select-content"],
+      [data-slot="tooltip-content"]
+    ) {
+    border-color: var(--glass-border-strong);
+    background: var(--glass-sheen), var(--glass-bg-strong);
+    box-shadow: var(--glass-highlight), var(--glass-shadow-elevated);
+    -webkit-backdrop-filter: var(--glass-filter-strong);
+    backdrop-filter: var(--glass-filter-strong);
+  }
+
+  /* Dialog has no border (only ring-1, a box-shadow replaced above): restore a 1px edge. */
+  & [data-slot="dialog-content"] {
+    box-shadow:
+      0 0 0 1px var(--glass-border-strong),
+      var(--glass-highlight),
+      var(--glass-shadow-elevated);
+  }
+
+  & [data-slot="tooltip-content"] {
+    -webkit-backdrop-filter: var(--glass-filter);
+    backdrop-filter: var(--glass-filter);
+  }
+}
+
+/* Windows high-contrast and forced colours: drop decoration, keep system colours. */
+@media (forced-colors: active) {
+  :is(html[data-prop-venturas-theme-scope="trader"], html[data-glass="workspace"]) {
+    & body::before {
+      display: none;
+    }
+
+    & * {
+      -webkit-backdrop-filter: none !important;
+      backdrop-filter: none !important;
+    }
+
+    /* Drop the sheen gradient so system Canvas colours show through. */
+    & :is(.glass-sidebar, .glass-topbar, [data-slot="card"], [data-slot$="-content"]) {
+      background-image: none !important;
+    }
+
+    /* The dialog edge is a box-shadow, which forced colours removes: give it a real outline. */
+    & [data-slot="dialog-content"] {
+      outline: 1px solid CanvasText;
+    }
+  }
+}

@@ -1,106 +1,72 @@
-import { useState, useSyncExternalStore } from "react";
-import { NavLink, Link } from "react-router-dom";
-import { MenuIcon } from "lucide-react";
-import { PropVenturasBrand } from "@propfirm/ui/brand";
-import { Button } from "@propfirm/ui/components/button";
-import {
-  Sheet,
-  SheetClose,
-  SheetContent,
-  SheetDescription,
-  SheetFooter,
-  SheetHeader,
-  SheetTitle,
-  SheetTrigger,
-} from "@propfirm/ui/components/sheet";
-import { ThemeToggle } from "@propfirm/ui/theme-toggle";
-import { cn } from "@propfirm/ui/lib/utils";
-import { EARLY_ACCESS_URL, primaryPages } from "../data/site";
-import { EarlyAccessDialog } from "./early-access-dialog";
+import { useSyncExternalStore } from "react";
+import { Link, useLocation } from "react-router-dom";
+import { PropVenturasMark, PropVenturasWordmark } from "@propfirm/ui/brand";
+import { LandingNav, type LandingNavItem } from "@propfirm/ui/landing";
+import { TRADER_REGISTER_URL } from "../data/site";
 
 const subscribeToHydration = () => () => undefined;
-// The shared provider reads a local preference on the client. Render a stable
-// control until hydration completes so a saved light theme never mismatches HTML.
-function ThemeControl() {
-  const hydrated = useSyncExternalStore(
+
+/**
+ * False for the prerender and for the hydrating client render, true afterwards. Prerendered HTML
+ * has no URL fragment and React does not patch attribute mismatches while hydrating, so the
+ * fragment may only refine the active link once the client has taken over.
+ */
+function useHydrated() {
+  return useSyncExternalStore(
     subscribeToHydration,
     () => true,
     () => false,
   );
-  return hydrated ? (
-    <ThemeToggle />
-  ) : (
-    <Button disabled variant="ghost" size="icon" aria-label="Loading theme control" />
-  );
 }
 
+/**
+ * Site-wide header. Every item maps to an existing public marketing route or an in-page anchor
+ * (Rules and FAQ), so the five links stay visible on narrow screens as a second row rather than
+ * hiding behind a menu. On the home route the header floats over the hero.
+ */
 export function MarketingHeader() {
-  const [open, setOpen] = useState(false);
+  const location = useLocation();
+  const pathname = location.pathname.replace(/\/+$/, "") || "/";
+  const hash = useHydrated() ? location.hash : "";
+  const items: readonly LandingNavItem[] = [
+    { label: "Home", href: "/", active: pathname === "/" && hash !== "#faq" },
+    {
+      label: "Challenges",
+      href: "/evaluation",
+      active: pathname === "/evaluation" && hash !== "#rules",
+    },
+    { label: "Payouts", href: "/payout-terms", active: pathname === "/payout-terms" },
+    {
+      label: "Rules",
+      href: "/evaluation#rules",
+      active: pathname === "/evaluation" && hash === "#rules",
+    },
+    { label: "FAQ", href: "/#faq", active: pathname === "/" && hash === "#faq" },
+  ];
   return (
-    <header className="site-header">
-      <div className="container header-row">
-        <Link to="/" aria-label="Prop Venturas home" className="brand-link">
-          <PropVenturasBrand variant="wordmark" size="md" />
+    <LandingNav
+      ariaLabel="Primary navigation"
+      className={pathname === "/" ? "site-header site-header--overlay" : "site-header"}
+      items={items}
+      logo={
+        <Link aria-label="Prop Venturas home" className="brand-link" to="/">
+          <PropVenturasMark decorative size="md" />
+          <PropVenturasWordmark decorative size="md" />
         </Link>
-        <nav className="desktop-nav" aria-label="Primary navigation">
-          {primaryPages.map((page) => (
-            <NavLink
-              key={page.path}
-              to={page.path}
-              className={({ isActive }) => cn("nav-link", isActive && "nav-active")}
-            >
-              {page.label}
-            </NavLink>
-          ))}
-        </nav>
-        <div className="header-actions">
-          <ThemeControl />
-          <div className="header-cta">
-            <EarlyAccessDialog compact />
-          </div>
-          <Sheet open={open} onOpenChange={setOpen}>
-            <SheetTrigger asChild>
-              <Button
-                variant="outline"
-                size="icon"
-                className="mobile-menu"
-                aria-label="Open navigation"
-              >
-                <MenuIcon aria-hidden="true" />
-              </Button>
-            </SheetTrigger>
-            <SheetContent
-              onCloseAutoFocus={(event) => {
-                // RouteFocus has already moved focus to the destination content.
-                // Keep ordinary Escape/dismissal focus restoration on the menu trigger.
-                if (document.activeElement?.id === "main-content") event.preventDefault();
-              }}
-            >
-              <SheetHeader>
-                <SheetTitle>Explore Prop Venturas</SheetTitle>
-                <SheetDescription>Simulated trading, with clarity.</SheetDescription>
-              </SheetHeader>
-              <nav className="mobile-nav" aria-label="Mobile navigation">
-                {[{ path: "/", label: "Home" }, ...primaryPages].map((page) => (
-                  <SheetClose asChild key={page.path}>
-                    <NavLink end to={page.path} className="nav-link">
-                      {page.label}
-                    </NavLink>
-                  </SheetClose>
-                ))}
-              </nav>
-              <SheetFooter>
-                <Button asChild>
-                  <a href={EARLY_ACCESS_URL}>Request Early Access</a>
-                </Button>
-                <p className="secondary-copy">
-                  Opens your email app. Pre-launch; access is not guaranteed.
-                </p>
-              </SheetFooter>
-            </SheetContent>
-          </Sheet>
-        </div>
-      </div>
-    </header>
+      }
+      renderLink={(item, props) => (
+        <Link {...props} to={item.href}>
+          {props.children}
+        </Link>
+      )}
+      action={{
+        label: "Create account",
+        render: ({ className, children }) => (
+          <a className={className} href={TRADER_REGISTER_URL}>
+            {children}
+          </a>
+        ),
+      }}
+    />
   );
 }

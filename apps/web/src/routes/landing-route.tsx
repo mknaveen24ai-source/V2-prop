@@ -1,10 +1,18 @@
 import { useState } from "react";
 import { ArrowRightIcon, PlusIcon } from "lucide-react";
-import { ChallengeProducts } from "../components/challenge-products";
-import { LandingImage } from "../components/marketing/landing-image";
+import { Link } from "react-router-dom";
+import {
+  BRAND_LOADER_REVEAL_DELAY_MS,
+  BRAND_LOADER_SESSION_KEY,
+  BrandLoader,
+  TradingHero,
+} from "@propfirm/ui/landing";
+import { LandingCatalog } from "../components/marketing/landing-catalog";
+import { useVisitorSession } from "../components/marketing/use-visitor-session";
 import { PublicFooter } from "../components/public-footer";
 import { PublicHeader } from "../components/public-header";
 import { useDocumentMeta } from "../hooks/use-document-meta";
+import { policyPath } from "../lib/policy-api";
 
 const steps = [
   ["Choose a program", "Compare the available evaluations and their published rules."],
@@ -30,17 +38,47 @@ const questions = [
   ],
   [
     "Where can I see the loss limits?",
-    "Each available program below shows its daily loss and maximum drawdown limits as returned by the live catalog.",
+    "Each account size in the challenge selector shows its daily loss and maximum drawdown limits as returned by the live catalog.",
   ],
   [
     "How do I begin?",
-    "Review the live programs and their rules, then create a trader account to continue to the challenge catalog.",
+    "Choose an account size, then create a trader account to continue to checkout.",
   ],
   [
     "Where can I review my account progress?",
     "Sign in to the trader workspace to view your challenge, account, and risk context.",
   ],
 ] as const;
+
+const heroImages = {
+  towers: {
+    src: "/images/hero-towers-1280.webp",
+    srcSet:
+      "/images/hero-towers-640.webp 640w, /images/hero-towers-960.webp 960w, /images/hero-towers-1280.webp 1280w, /images/hero-towers-1600.webp 1600w",
+    sizes: "(min-width: 960px) 38vw, 100vw",
+    alt: "",
+    objectPosition: "46% 50%",
+  },
+  king: {
+    src: "/images/hero-king-960.webp",
+    srcSet: "/images/hero-king-480.webp 480w, /images/hero-king-960.webp 960w",
+    sizes: "(min-width: 960px) 20vw, 60vw",
+    alt: "",
+  },
+} as const;
+
+/**
+ * The loader plays once per browser session (kit default). The hero reveal waits for it only when
+ * it will actually play, so a skipped loader (reduced motion, already played) never delays content.
+ */
+function loaderWillPlay(): boolean {
+  try {
+    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return false;
+    return window.sessionStorage.getItem(BRAND_LOADER_SESSION_KEY) !== "1";
+  } catch {
+    return true;
+  }
+}
 
 function SectionLabel({
   number,
@@ -54,15 +92,6 @@ function SectionLabel({
       <span>{number}</span>
       <span>{children}</span>
     </p>
-  );
-}
-
-function ArrowLink({ href, children }: { readonly href: string; readonly children: string }) {
-  return (
-    <a className="landing-text-link" href={href}>
-      {children}
-      <ArrowRightIcon aria-hidden="true" />
-    </a>
   );
 }
 
@@ -98,207 +127,92 @@ function FaqPreview() {
 
 export function LandingRoute() {
   useDocumentMeta(
-    "Prop Venturas — A Higher Standard for Traders",
-    "Explore Prop Venturas trading programs with clear objectives, published risk limits, and a focused trader workspace.",
+    "Prop Venturas — Fund Traders Further",
+    "Choose a weekly Prop Venturas evaluation account with published objectives, clear risk limits, and a focused trader workspace.",
   );
+  const signedIn = useVisitorSession();
+  const [revealDelayMs] = useState(() => (loaderWillPlay() ? BRAND_LOADER_REVEAL_DELAY_MS : 0));
+  const buyTarget = signedIn ? "/app/challenges" : "/register";
+
   return (
     <div className="landing-page">
       <a className="landing-skip" href="#main-content">
         Skip to content
       </a>
-      <PublicHeader />
+      <BrandLoader />
       <main id="main-content">
-        <section className="landing-hero" aria-labelledby="landing-hero-title">
-          <div className="landing-container landing-hero-grid">
-            <div className="landing-hero-copy">
-              <SectionLabel number="01 / 10">Prop Venturas trading programs</SectionLabel>
-              <h1 id="landing-hero-title" className="landing-hero-title">
-                <span>A HIGHER</span>
-                <span>STANDARD</span>
-                <span>
-                  FOR <em>TRADERS.</em>
-                </span>
-              </h1>
-              <p className="landing-lead">
-                A trading program designed for disciplined traders who want clear objectives,
-                professional tools and a structured path to progress.
-              </p>
-              <div className="landing-hero-actions">
-                <a className="landing-primary-cta" href="#programs">
-                  View Programs <ArrowRightIcon aria-hidden="true" />
-                </a>
-                <ArrowLink href="#platform">Explore Platform</ArrowLink>
-              </div>
-              <p className="landing-hero-meta">DISCIPLINE / EXECUTION / PROGRESS</p>
-            </div>
-            <figure className="landing-hero-photo">
-              <LandingImage
-                name="hero"
-                alt="Brutalist concrete architecture overlooking an alpine mountain range"
-                sizes="(max-width: 767px) 100vw, (max-width: 1199px) 54vw, 58vw"
-                loading="eager"
-                fetchPriority="high"
-              />
-              <figcaption>ARCHITECTURE / ALTITUDE / FOCUS</figcaption>
-            </figure>
-          </div>
-        </section>
+        <TradingHero
+          header={<PublicHeader signedIn={signedIn} />}
+          headline={{
+            lines: ["To be exceptional,", "you have to be the"],
+            accent: "exception.",
+          }}
+          description={
+            <p>
+              Most traders follow the crowd. The funded few follow a process — patience, precision,
+              and respect for risk.
+            </p>
+          }
+          primaryAction={{
+            label: "Buy an Account",
+            render: ({ className, children }) => (
+              <Link className={className} to={buyTarget}>
+                {children}
+              </Link>
+            ),
+          }}
+          secondaryAction={{
+            label: "View challenges",
+            render: ({ className, children }) => (
+              <a className={className} href="#challenges">
+                {children}
+              </a>
+            ),
+          }}
+          ticker={["Forex", "Gold", "Indices", "Crypto"]}
+          towers={heroImages.towers}
+          king={heroImages.king}
+          revealDelayMs={revealDelayMs}
+        />
 
-        <section
-          className="landing-section landing-positioning"
-          aria-labelledby="positioning-title"
-        >
-          <div className="landing-container landing-positioning-grid">
-            <SectionLabel number="02 / 10">Our point of view</SectionLabel>
-            <div>
-              <h2 id="positioning-title" className="landing-display">
-                BUILT AROUND
-                <br />
-                CLARITY.
-                <br />
-                <span>NOT NOISE.</span>
-              </h2>
-              <p className="landing-section-lead">
-                Rules should be understandable. Progress should be visible. The product should stay
-                out of the trader&apos;s way.
-              </p>
-            </div>
-          </div>
-        </section>
+        <LandingCatalog signedIn={signedIn} />
 
         <section
           id="how-it-works"
           className="landing-section landing-process"
           aria-labelledby="process-title"
         >
-          <div className="landing-container">
-            <div className="landing-heading-row">
-              <SectionLabel number="03 / 10">The path</SectionLabel>
+          <div className="landing-container landing-split">
+            <div>
+              <SectionLabel number="01">The path</SectionLabel>
               <h2 id="process-title" className="landing-heading">
-                A STRUCTURED
-                <br />
-                WAY FORWARD.
+                A structured way forward.
               </h2>
             </div>
-            <div className="landing-process-grid">
-              <div className="landing-process-image">
-                <LandingImage
-                  name="stairs"
-                  alt="Angular concrete stairs rising through a brutalist building"
-                  sizes="(max-width: 767px) 100vw, 43vw"
-                />
-              </div>
-              <ol className="landing-step-list">
-                {steps.map(([title, description], index) => (
-                  <li key={title}>
-                    <span className="landing-row-number">{String(index + 1).padStart(2, "0")}</span>
-                    <div>
-                      <h3>{title}</h3>
-                      <p>{description}</p>
-                    </div>
-                  </li>
-                ))}
-              </ol>
-            </div>
+            <ol className="landing-step-list">
+              {steps.map(([title, description], index) => (
+                <li key={title}>
+                  <span className="landing-row-number">{String(index + 1).padStart(2, "0")}</span>
+                  <div>
+                    <h3>{title}</h3>
+                    <p>{description}</p>
+                  </div>
+                </li>
+              ))}
+            </ol>
           </div>
         </section>
 
         <section
-          id="platform"
-          className="landing-section landing-platform"
-          aria-labelledby="platform-title"
-        >
-          <div className="landing-container">
-            <div className="landing-platform-intro">
-              <SectionLabel number="04 / 10">Trading experience</SectionLabel>
-              <h2 id="platform-title" className="landing-display">
-                TRADING,
-                <br />
-                WITHOUT THE
-                <br />
-                DISTRACTION.
-              </h2>
-              <p className="landing-section-lead">
-                A focused workspace for markets, execution, account objectives and performance
-                context.
-              </p>
-            </div>
-            <div className="landing-platform-image">
-              <LandingImage
-                name="workspace"
-                alt="Dark trading workspace with multiple monitors"
-                sizes="(max-width: 767px) 100vw, 90vw"
-              />
-              <p>ATMOSPHERE / TRADING WORKSPACE</p>
-            </div>
-            <ul className="landing-feature-list" aria-label="Workspace areas">
-              {["Market view", "Execution", "Account objectives", "Performance context"].map(
-                (feature, index) => (
-                  <li key={feature}>
-                    <span>{String(index + 1).padStart(2, "0")}</span>
-                    {feature}
-                  </li>
-                ),
-              )}
-            </ul>
-          </div>
-        </section>
-
-        <section
-          id="programs"
-          className="landing-section landing-programs"
-          aria-labelledby="programs-title"
-        >
-          <div className="landing-container">
-            <div className="landing-heading-row">
-              <SectionLabel number="05 / 10">Programs</SectionLabel>
-              <div>
-                <h2
-                  id="programs-title"
-                  aria-label="Find your starting point."
-                  className="landing-heading"
-                >
-                  FIND YOUR
-                  <br />
-                  STARTING POINT.
-                </h2>
-                <p className="landing-section-lead">
-                  Compare current evaluation options and the rules attached to each program.
-                </p>
-              </div>
-            </div>
-            <ChallengeProducts />
-          </div>
-        </section>
-
-        <section className="landing-alpine" aria-labelledby="alpine-title">
-          <LandingImage
-            name="alpine"
-            alt="Snow-covered alpine mountain peaks under a dark sky"
-            sizes="100vw"
-          />
-          <div className="landing-container landing-alpine-content">
-            <SectionLabel number="06 / 10">The long view</SectionLabel>
-            <h2 id="alpine-title" className="landing-display">
-              DISCIPLINE
-              <br />
-              COMPOUNDS.
-            </h2>
-          </div>
-        </section>
-
-        <section
-          id="about"
+          id="principles"
           className="landing-section landing-principles"
           aria-labelledby="principles-title"
         >
           <div className="landing-container">
-            <div className="landing-heading-row">
-              <SectionLabel number="07 / 10">Principles</SectionLabel>
+            <div className="landing-section-head">
+              <SectionLabel number="02">Principles</SectionLabel>
               <h2 id="principles-title" className="landing-heading">
-                WHAT WE
-                <br />
-                BUILD AROUND.
+                What we build around.
               </h2>
             </div>
             <div className="landing-principle-grid">
@@ -314,34 +228,38 @@ export function LandingRoute() {
         </section>
 
         <section id="rules" className="landing-section landing-trust" aria-labelledby="trust-title">
-          <div className="landing-container landing-trust-grid">
-            <div className="landing-trust-copy">
-              <SectionLabel number="08 / 10">Transparency</SectionLabel>
+          <div className="landing-container landing-split">
+            <div>
+              <SectionLabel number="03">Transparency</SectionLabel>
               <h2 id="trust-title" className="landing-heading">
-                KNOW THE RULES
-                <br />
-                BEFORE YOU TRADE.
+                Know the rules before you trade.
               </h2>
-              <p className="landing-section-lead">
-                Evaluation targets and loss limits are shown alongside each available evaluation.
-                Review them before choosing a program.
-              </p>
-              <ArrowLink href="#programs">Review program rules</ArrowLink>
             </div>
-            <LandingImage
-              name="district"
-              alt="Geometric facades of modern financial district buildings"
-              sizes="(max-width: 767px) 100vw, 48vw"
-            />
+            <div>
+              <p className="landing-section-lead">
+                Evaluation targets and loss limits are shown alongside each available account size.
+                Review them, and the policies that govern the program, before you buy.
+              </p>
+              <div className="landing-link-row">
+                <a className="landing-text-link" href="#challenges">
+                  Review account rules
+                  <ArrowRightIcon aria-hidden="true" />
+                </a>
+                <Link className="landing-text-link" to={policyPath("RISK_DISCLOSURE")}>
+                  Risk Disclosure
+                  <ArrowRightIcon aria-hidden="true" />
+                </Link>
+              </div>
+            </div>
           </div>
         </section>
 
         <section id="faq" className="landing-section landing-faq" aria-labelledby="faq-title">
-          <div className="landing-container landing-faq-grid">
+          <div className="landing-container landing-split">
             <div>
-              <SectionLabel number="09 / 10">Questions</SectionLabel>
+              <SectionLabel number="04">Questions</SectionLabel>
               <h2 id="faq-title" className="landing-heading">
-                THE ESSENTIALS.
+                The essentials.
               </h2>
             </div>
             <FaqPreview />
@@ -349,17 +267,16 @@ export function LandingRoute() {
         </section>
 
         <section className="landing-final" aria-labelledby="final-title">
-          <LandingImage name="water" alt="" sizes="100vw" />
           <div className="landing-container landing-final-content">
-            <SectionLabel number="10 / 10">Begin with purpose</SectionLabel>
-            <h2 id="final-title" className="landing-display">
-              TRADE WITH
-              <br />
-              INTENTION.
+            <h2 id="final-title" className="landing-heading">
+              Trade with intention.
             </h2>
-            <a className="landing-primary-cta" href="#programs">
-              View Programs <ArrowRightIcon aria-hidden="true" />
-            </a>
+            <Link className="pv-cta pv-cta--primary" to={buyTarget}>
+              <span className="pv-cta__label">Buy an Account</span>
+              <span aria-hidden="true" className="pv-cta__chip">
+                <ArrowRightIcon className="pv-cta__arrow" strokeWidth={2} />
+              </span>
+            </Link>
           </div>
         </section>
       </main>

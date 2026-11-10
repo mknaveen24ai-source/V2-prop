@@ -267,7 +267,7 @@ export function AppShell({
     <Sheet open={mobileNavigationOpen} onOpenChange={setMobileNavigationOpen}>
       <div
         className={cn(
-          "min-h-screen bg-background lg:grid",
+          "glass-shell min-h-screen bg-background lg:grid",
           desktopNavigationVisible
             ? "lg:grid-cols-[var(--sidebar-width)_minmax(0,1fr)]"
             : "lg:grid-cols-[0_minmax(0,1fr)]",
@@ -280,7 +280,7 @@ export function AppShell({
           aria-hidden={!desktopNavigationVisible}
           inert={!desktopNavigationVisible}
           className={cn(
-            "hidden h-dvh min-w-0 overflow-hidden bg-background dark:bg-background-secondary lg:sticky lg:top-0 lg:flex lg:flex-col",
+            "glass-sidebar hidden h-dvh min-w-0 overflow-hidden bg-background dark:bg-background-secondary lg:sticky lg:top-0 lg:flex lg:flex-col",
             desktopNavigationVisible ? "border-r border-border" : "pointer-events-none border-r-0",
           )}
         >
@@ -318,7 +318,7 @@ export function AppShell({
             Skip to main content
           </a>
 
-          <header className="sticky top-0 z-30 flex min-h-16 flex-wrap items-center justify-between gap-3 border-b border-border bg-background px-4 py-2 dark:bg-background-secondary sm:flex-nowrap sm:px-6 lg:px-8">
+          <header className="glass-topbar sticky top-0 z-30 flex min-h-16 flex-wrap items-center justify-between gap-3 border-b border-border bg-background px-4 py-2 dark:bg-background-secondary sm:flex-nowrap sm:px-6 lg:px-8">
             <div className="flex min-w-0 items-center gap-2">
               <SheetTrigger asChild>
                 <Button

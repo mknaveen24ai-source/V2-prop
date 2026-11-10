@@ -1,5 +1,5 @@
-import { PageIntro, PrelaunchNotice, TextLink } from "../components/editorial";
-import { EvaluationCards, EvaluationRules } from "../components/evaluation-cards";
+import { PageIntro, TextLink } from "../components/editorial";
+import { EvaluationRules, EvaluationSelector } from "../components/evaluation-cards";
 
 export function EvaluationRoute() {
   return (
@@ -10,10 +10,17 @@ export function EvaluationRoute() {
           the approved product configuration, billed per 168-hour week.
         </p>
       </PageIntro>
-      <div className="container">
-        <PrelaunchNotice />
-      </div>
-      <section className="section">
+      <EvaluationSelector
+        eyebrow="Challenges"
+        heading="Choose your account size."
+        description={
+          <p>
+            Pick a plan and a virtual balance. Weekly fees come from the published price table and
+            every size shares the same risk parameters; only the profit target depends on the plan.
+          </p>
+        }
+      />
+      <section className="section" id="rules" tabIndex={-1}>
         <div className="container">
           <h2>
             The current
@@ -68,8 +75,8 @@ export function EvaluationRoute() {
               apply.
             </p>
             <p>
-              This page describes the approved product configuration for a platform that is not
-              publicly available; the published Terms govern any purchase.
+              This page describes the approved product configuration. Read the Website terms and
+              Refund policy before you buy.
             </p>
           </div>
         </div>
@@ -78,13 +85,13 @@ export function EvaluationRoute() {
         <div className="container">
           <div className="section-heading">
             <h2>
-              Choose a scale
+              Weekly pricing,
               <br />
-              for your process.
+              renewal and sessions.
             </h2>
             <p>
-              These are virtual balances in a simulated environment. No purchase or checkout is
-              available on this website.
+              These are virtual balances in a simulated environment. Buy an Account opens the trader
+              app, where you create your account.
             </p>
           </div>
           <p>
@@ -97,10 +104,9 @@ export function EvaluationRoute() {
             Trading follows approved CFD sessions. New exposure is blocked 15 minutes before an
             instrument's verified Friday close. Cryptocurrency payment is a payment method only.
           </p>
-          <EvaluationCards />
           <p className="catalog-footnote">
-            All tiers are pre-launch. Requesting information by email does not reserve an account or
-            guarantee access.
+            Fees are approved product configuration. Read the Risk disclosure, Website terms and
+            Refund policy before you buy.
           </p>
         </div>
       </section>
@@ -112,15 +118,15 @@ export function EvaluationRoute() {
           </div>
           <div className="body-stack">
             <p>
-              The platform remains in development. Economic-calendar coverage, daily rollover and
-              full operational readiness must be verified before a public launch.
+              Economic-calendar coverage and daily rollover handling remain subject to launch
+              verification, as noted above.
             </p>
             <p>
-              Any future participation, review, funded-stage eligibility or commercial arrangement
-              will require confirmed terms. This page does not make a payout or funding guarantee.
+              Funded-stage eligibility, review and payouts follow the published terms and approval
+              checks. This page does not make a payout or funding guarantee.
             </p>
             <TextLink to="/risk-disclosure">Read the simulated trading risk disclosure</TextLink>
-            <TextLink to="/terms">Read the pre-launch website terms</TextLink>
+            <TextLink to="/terms">Read the website terms</TextLink>
           </div>
         </div>
       </section>

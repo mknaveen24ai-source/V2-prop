@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { Link, NavLink, useLocation, useNavigate } from "react-router-dom";
 import {
   Boxes,
@@ -107,6 +107,15 @@ export function AdminShell({ children }: { children: ReactNode }) {
   const navigate = useNavigate();
   const { pathname } = useLocation();
   const mainContent = useRef<HTMLElement>(null);
+  useLayoutEffect(() => {
+    // Opt this workspace into the glass layer (packages/ui/src/styles/glass.css) on <html> so
+    // Radix portals inherit it.
+    const root = document.documentElement;
+    root.dataset["glass"] = "workspace";
+    return () => {
+      if (root.dataset["glass"] === "workspace") delete root.dataset["glass"];
+    };
+  }, []);
   useEffect(() => {
     mainContent.current?.focus({ preventScroll: true });
   }, [pathname]);
@@ -124,14 +133,14 @@ export function AdminShell({ children }: { children: ReactNode }) {
     }
   }
   return (
-    <div className="workspace-ui workspace-frame min-h-dvh bg-background text-foreground">
+    <div className="workspace-ui workspace-frame glass-shell min-h-dvh bg-background text-foreground">
       <a
         href="#admin-main-content"
         className="sr-only fixed left-3 top-3 z-[60] rounded-md bg-primary px-4 py-3 font-semibold text-primary-foreground focus:not-sr-only"
       >
         Skip to main content
       </a>
-      <aside className="workspace-sidebar hidden border-r border-border bg-background-secondary px-3 lg:flex lg:flex-col">
+      <aside className="workspace-sidebar glass-sidebar hidden border-r border-border bg-background-secondary px-3 lg:flex lg:flex-col">
         <Link
           to="/"
           aria-label="Prop Venturas Admin home"
@@ -159,7 +168,7 @@ export function AdminShell({ children }: { children: ReactNode }) {
         </div>
       </aside>
       <div className="workspace-main min-w-0">
-        <header className="workspace-topbar sticky top-0 z-30 flex min-h-16 items-center justify-between gap-3 border-b border-border bg-background-secondary px-4 sm:px-6 lg:px-8">
+        <header className="workspace-topbar glass-topbar sticky top-0 z-30 flex min-h-16 items-center justify-between gap-3 border-b border-border bg-background-secondary px-4 sm:px-6 lg:px-8">
           <div className="flex min-w-0 items-center gap-3 lg:hidden">
             <Sheet open={mobileOpen} onOpenChange={setMobileOpen}>
               <SheetTrigger asChild>

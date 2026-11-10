@@ -45,7 +45,7 @@ function applyTheme(theme: Theme, suppressTransitions: boolean): void {
 
   root.dataset["theme"] = theme;
   const themeColor = document.querySelector<HTMLMetaElement>('meta[name="theme-color"]');
-  themeColor?.setAttribute("content", theme === "dark" ? "#090909" : "#fafafa");
+  themeColor?.setAttribute("content", theme === "dark" ? "#0B0B0C" : "#fafafa");
 
   if (transitionBlocker !== undefined) {
     void root.offsetHeight;

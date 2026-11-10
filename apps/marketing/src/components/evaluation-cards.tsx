@@ -1,21 +1,8 @@
-import { Badge } from "@propfirm/ui/components/badge";
-import { Button } from "@propfirm/ui/components/button";
-import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardFooter,
-  CardHeader,
-  CardTitle,
-} from "@propfirm/ui/components/card";
+import type { ReactNode } from "react";
+import { Link } from "react-router-dom";
+import { AccountSizeSelector } from "@propfirm/ui/landing";
 import { evaluationCatalog } from "../data/evaluation-catalog";
-import { EARLY_ACCESS_URL } from "../data/site";
-
-/** Formats an exact `NNN.NNNNNNNN` fee string as dollars with two decimals, without number conversion. */
-function formatWeeklyFee(fee: string) {
-  const [whole, fraction = ""] = fee.split(".");
-  return `$${BigInt(whole!).toString()}.${fraction.slice(0, 2).padEnd(2, "0")}`;
-}
+import { TRADER_REGISTER_URL } from "../data/site";
 
 export function EvaluationRules({ summary = false }: { summary?: boolean }) {
   return (
@@ -33,66 +20,55 @@ export function EvaluationRules({ summary = false }: { summary?: boolean }) {
   );
 }
 
-export function EvaluationCards() {
+/** Simulation and legal context that stays beside every purchase call to action. */
+export function PurchaseDisclosure() {
   return (
-    <div className="evaluation-groups">
-      {evaluationCatalog.plans.map((plan) => (
-        <section key={plan.id} aria-labelledby={`plan-${plan.id}`} className="evaluation-group">
-          <h3 id={`plan-${plan.id}`} className="evaluation-group-title">
-            {plan.name}
-          </h3>
-          <p className="evaluation-group-summary">{plan.summary}</p>
-          <div
-            className="evaluation-grid"
-            aria-label={`Five weekly pre-launch ${plan.name} evaluation tiers`}
-          >
-            {evaluationCatalog.tiers[plan.id].map((tier) => (
-              <Card
-                key={`${plan.id}-${tier.accountSize}`}
-                className="evaluation-card"
-                aria-label={`${plan.name} ${tier.displaySize} simulated evaluation`}
-              >
-                <CardHeader>
-                  <Badge variant="outline">Pre-launch</Badge>
-                  <CardTitle asChild>
-                    <h4>{tier.displaySize}</h4>
-                  </CardTitle>
-                  <CardDescription>
-                    Virtual account balance · {plan.name} · {plan.phases}
-                  </CardDescription>
-                </CardHeader>
-                <CardContent>
-                  <p>{formatWeeklyFee(tier.weeklyFee)} per week</p>
-                  <dl className="tier-rules">
-                    <div>
-                      <dt>Profit target</dt>
-                      <dd>{plan.target}</dd>
-                    </div>
-                    {evaluationCatalog.rules
-                      .filter((rule) => rule.card)
-                      .map((rule) => (
-                        <div key={rule.label}>
-                          <dt>{rule.label}</dt>
-                          <dd>{rule.value}</dd>
-                        </div>
-                      ))}
-                  </dl>
-                </CardContent>
-                <CardFooter>
-                  <Button asChild variant="outline" className="w-full">
-                    <a
-                      href={EARLY_ACCESS_URL}
-                      aria-label={`Request early access information for the ${plan.name} ${tier.displaySize} evaluation`}
-                    >
-                      Request Early Access
-                    </a>
-                  </Button>
-                </CardFooter>
-              </Card>
-            ))}
-          </div>
-        </section>
-      ))}
-    </div>
+    <p className="purchase-disclosure">
+      Simulated trading with virtual balances. Hypothetical results; no guarantee of trading
+      success. Weekly fees are charged per 168-hour week. Read the{" "}
+      <Link to="/risk-disclosure">Risk disclosure</Link>, <Link to="/terms">Website terms</Link> and{" "}
+      <Link to="/refund">Refund policy</Link> before you buy.
+    </p>
+  );
+}
+
+/**
+ * Plan toggle, account-size cards and purchase summary. Plans, sizes, weekly fees and card rules
+ * all come from the generated evaluation catalog; fees stay exact decimal strings until the
+ * shared formatter renders them. The CTA opens the trader app sign-up route.
+ */
+export function EvaluationSelector({
+  eyebrow,
+  heading,
+  description,
+}: {
+  readonly eyebrow?: string;
+  readonly heading?: ReactNode;
+  readonly description?: ReactNode;
+}) {
+  return (
+    <AccountSizeSelector
+      className="marketing-selector"
+      plans={evaluationCatalog.plans}
+      tiers={evaluationCatalog.tiers}
+      rules={evaluationCatalog.rules
+        .filter((rule) => rule.card)
+        .map((rule) => ({ label: rule.label, value: rule.value }))}
+      ctaLabel="Buy an Account"
+      {...(eyebrow ? { eyebrow } : {})}
+      {...(heading ? { heading } : {})}
+      {...(description ? { description } : {})}
+      disclosure={<PurchaseDisclosure />}
+      renderCta={({ className, children, selection }) => (
+        <a
+          className={className}
+          data-account-size={selection.accountSize}
+          data-plan={selection.planId}
+          href={TRADER_REGISTER_URL}
+        >
+          {children}
+        </a>
+      )}
+    />
   );
 }

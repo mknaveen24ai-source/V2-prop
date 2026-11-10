@@ -8,6 +8,10 @@ import { ThemeProvider } from "@propfirm/ui/theme";
 import { AppShell } from "../components/app-shell";
 
 const webStyles = readFileSync(resolve(process.cwd(), "src/styles/app.css"), "utf8");
+const glassStyles = readFileSync(
+  resolve(process.cwd(), "../../packages/ui/src/styles/glass.css"),
+  "utf8",
+);
 
 describe("authenticated trader dark theme", () => {
   it("activates the trader theme scope for the shell and restores the previous scope", () => {
@@ -66,8 +70,10 @@ describe("authenticated trader dark theme", () => {
     expect(webStyles).toContain("--primary: var(--trader-accent);");
     expect(webStyles).toContain("--primary-foreground: var(--trader-dark-canvas);");
     expect(webStyles).toContain("--ring: var(--trader-accent-soft);");
-    expect(webStyles).toContain(
-      'html[data-theme="dark"][data-prop-venturas-theme-scope="trader"] [data-slot="sheet-content"]',
+    expect(webStyles).toContain('@import "../../../../packages/ui/src/styles/glass.css";');
+    expect(glassStyles).toContain('html[data-prop-venturas-theme-scope="trader"]');
+    expect(glassStyles).toMatch(
+      /\[data-slot="sheet-content"\][^{]*\{[^}]*background:\s*var\(--glass-sheen\),\s*var\(--glass-bg-strong\)/u,
     );
     expect(webStyles).toMatch(
       /\[data-slot="button"\]\[data-variant="default"\]:active:not\(:disabled\)\s*\{[^}]*color:\s*var\(--trader-text-primary\);/u,

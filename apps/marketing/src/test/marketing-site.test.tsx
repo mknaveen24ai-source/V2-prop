@@ -1,9 +1,18 @@
-import { render, screen, within, waitFor } from "@testing-library/react";
+import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router-dom";
 import { describe, it, expect, vi } from "vitest";
 import { App } from "../app";
-import { CONTACT_EMAIL, EARLY_ACCESS_URL, publicPages, SITE_ORIGIN, THEME_KEY } from "../data/site";
+import { render as renderPrerender } from "../entry-server";
+import { formatWeeklyFee } from "@propfirm/ui/landing";
+import {
+  CONTACT_EMAIL,
+  EARLY_ACCESS_URL,
+  publicPages,
+  SITE_ORIGIN,
+  THEME_KEY,
+  TRADER_REGISTER_URL,
+} from "../data/site";
 import { evaluationCatalog } from "../data/evaluation-catalog";
 
 function visit(path = "/") {
@@ -15,7 +24,7 @@ function visit(path = "/") {
 }
 
 const routeHeadings = [
-  ["/", /Simulated trading.*Built around.*clarity/],
+  ["/", /To be exceptional,\s*you have to be the\s*exception\./],
   ["/about", /A clearer way to approach trading/],
   ["/platform", /A workspace with a clear point of view/],
   ["/evaluation", /Two plans. Published parameters/],
@@ -56,10 +65,9 @@ describe("public routes and metadata", () => {
         "content",
         page?.title,
       );
-      expect(screen.getByRole("link", { name: "Risk disclosure" })).toHaveAttribute(
-        "href",
-        "/risk-disclosure",
-      );
+      expect(
+        within(screen.getByRole("contentinfo")).getByRole("link", { name: "Risk disclosure" }),
+      ).toHaveAttribute("href", "/risk-disclosure");
     },
   );
 
@@ -74,7 +82,7 @@ describe("public routes and metadata", () => {
     expect(screen.getByRole("main")).not.toHaveFocus();
     await userEvent.setup().click(
       within(screen.getByRole("navigation", { name: "Primary navigation" })).getByRole("link", {
-        name: "About",
+        name: "Payouts",
       }),
     );
     expect(screen.getByRole("main")).toHaveFocus();
@@ -85,7 +93,7 @@ describe("public routes and metadata", () => {
     visit();
     await user.click(
       within(screen.getByRole("navigation", { name: "Primary navigation" })).getByRole("link", {
-        name: "Evaluation",
+        name: "Challenges",
       }),
     );
     expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent(
@@ -96,28 +104,54 @@ describe("public routes and metadata", () => {
     expect(document.querySelectorAll('link[rel="canonical"]')).toHaveLength(1);
   });
 
-  it("opens mobile navigation, navigates, and closes the sheet", async () => {
-    const user = userEvent.setup();
+  it("maps the header navigation to existing routes and anchors with an active page marker", () => {
     visit();
-    await user.click(screen.getByRole("button", { name: "Open navigation" }));
-    const menu = screen.getByRole("dialog", { name: "Explore Prop Venturas" });
-    expect(within(menu).getByRole("navigation", { name: "Mobile navigation" })).toBeInTheDocument();
-    await user.click(within(menu).getByRole("link", { name: "Analytics" }));
-    expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent(
-      "A better view of your process.",
+    const nav = within(screen.getByRole("navigation", { name: "Primary navigation" }));
+    expect(
+      nav.getAllByRole("link").map((link) => [link.textContent, link.getAttribute("href")]),
+    ).toEqual([
+      ["Home", "/"],
+      ["Challenges", "/evaluation"],
+      ["Payouts", "/payout-terms"],
+      ["Rules", "/evaluation#rules"],
+      ["FAQ", "/#faq"],
+    ]);
+    expect(nav.getByRole("link", { name: "Home" })).toHaveAttribute("aria-current", "page");
+    expect(nav.getByRole("link", { name: "Challenges" })).not.toHaveAttribute("aria-current");
+    // The same five links stay visible on narrow screens; there is no hidden menu to operate.
+    expect(screen.queryByRole("button", { name: "Open navigation" })).not.toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Create account" })).toHaveAttribute(
+      "href",
+      TRADER_REGISTER_URL,
     );
-    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
-    expect(screen.getByRole("main")).toHaveFocus();
   });
 
-  it("restores menu-trigger focus when mobile navigation is dismissed without routing", async () => {
+  it("marks the current route in the header and keeps anchor targets on the page", async () => {
     const user = userEvent.setup();
     visit();
-    const trigger = screen.getByRole("button", { name: "Open navigation" });
-    await user.click(trigger);
-    await user.keyboard("{Escape}");
-    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
-    expect(trigger).toHaveFocus();
+    expect(document.getElementById("faq")).toBeInTheDocument();
+    const nav = within(screen.getByRole("navigation", { name: "Primary navigation" }));
+    await user.click(nav.getByRole("link", { name: "Rules" }));
+    expect(document.getElementById("rules")).toBeInTheDocument();
+    expect(nav.getByRole("link", { name: "Rules" })).toHaveAttribute("aria-current", "page");
+    expect(nav.getByRole("link", { name: "Challenges" })).not.toHaveAttribute("aria-current");
+  });
+
+  it("applies the URL fragment to the active header link after mount, not in prerendered HTML", () => {
+    const prerendered = renderPrerender("/");
+    expect(prerendered.content).toMatch(/aria-current="page"[^>]*>Home</);
+    visit("/#faq");
+    const nav = within(screen.getByRole("navigation", { name: "Primary navigation" }));
+    expect(nav.getByRole("link", { name: "FAQ" })).toHaveAttribute("aria-current", "page");
+    expect(nav.getByRole("link", { name: "Home" })).not.toHaveAttribute("aria-current");
+  });
+
+  it("marks the same link in prerendered HTML for a fragment URL as for the bare path", () => {
+    const withFragment = renderPrerender("/#faq").content;
+    expect(withFragment).toBe(renderPrerender("/").content);
+    expect(renderPrerender("/evaluation#rules").content).toMatch(
+      /aria-current="page"[^>]*>Challenges</,
+    );
   });
 
   it("makes all legal pages reachable from the footer", () => {
@@ -147,33 +181,57 @@ describe("public routes and metadata", () => {
 });
 
 describe("evaluation and claim safety", () => {
-  it("shows ten virtual-balance tiers in two named plan groups and reviewed rules", () => {
+  it("renders the selector from the catalog with exact fees, rules and the Buy an Account link", async () => {
+    const user = userEvent.setup();
     visit("/evaluation");
     const sizes = ["$10,000", "$25,000", "$50,000", "$100,000", "$200,000"];
     const prices = {
-      "One-Step": ["$14.99", "$29.99", "$49.99", "$69.99", "$119.99"],
-      "Two-Step": ["$11.99", "$23.99", "$39.99", "$55.99", "$95.99"],
+      ONE_STEP: ["$14.99", "$29.99", "$49.99", "$69.99", "$119.99"],
+      TWO_STEP: ["$11.99", "$23.99", "$39.99", "$55.99", "$95.99"],
     } as const;
-    const targets = { "One-Step": "12%", "Two-Step": "6% + 6%" } as const;
-    const tiers = screen.getAllByRole("region", { name: /simulated evaluation$/ });
-    expect(tiers).toHaveLength(10);
-    for (const plan of ["One-Step", "Two-Step"] as const) {
-      const group = screen.getByRole("region", { name: plan });
-      expect(within(group).getByRole("heading", { level: 3, name: plan })).toBeInTheDocument();
-      const planTiers = within(group).getAllByRole("region", { name: /simulated evaluation$/ });
-      expect(planTiers).toHaveLength(5);
-      expect(
-        planTiers.map((tier) => within(tier).getByRole("heading", { level: 4 }).textContent),
-      ).toEqual(sizes);
-      planTiers.forEach((tier, index) => {
-        const area = within(tier);
-        expect(area.getByText("Pre-launch")).toBeInTheDocument();
-        expect(area.getByText(`${prices[plan][index]} per week`)).toBeInTheDocument();
+    const names = { ONE_STEP: "One-Step", TWO_STEP: "Two-Step" } as const;
+    const targets = { ONE_STEP: "12%", TWO_STEP: "6% + 6%" } as const;
+    // Two plan radios and five size radios, native radio semantics.
+    expect(screen.getAllByRole("radio")).toHaveLength(7);
+    for (const plan of ["ONE_STEP", "TWO_STEP"] as const) {
+      await user.click(screen.getByRole("radio", { name: new RegExp(names[plan]) }));
+      const group = within(screen.getByRole("group", { name: `${names[plan]} account size` }));
+      const radios = group.getAllByRole("radio");
+      expect(radios).toHaveLength(5);
+      radios.forEach((radio, index) => {
+        const label = radio.closest("label")!;
+        const area = within(label);
+        // Rendered fee equals the catalog value and the approved table.
+        const fee = formatWeeklyFee(evaluationCatalog.tiers[plan][index]!.weeklyFee);
+        expect(fee).toBe(prices[plan][index]);
+        expect(area.getByText(sizes[index]!)).toBeInTheDocument();
+        expect(area.getByText(prices[plan][index]!)).toBeInTheDocument();
         for (const value of [targets[plan], "2%", "4% trailing", "35%", "168-hour weeks"])
           expect(area.getByText(value)).toBeInTheDocument();
-        expect(area.getByRole("link")).toHaveAttribute("href", EARLY_ACCESS_URL);
+        expect(area.queryByText("Pre-launch")).not.toBeInTheDocument();
       });
     }
+    // Selecting a size updates the summary and keeps the CTA on the sign-up route.
+    await user.click(screen.getByRole("radio", { name: /\$200,000/ }));
+    expect(screen.getByText("$200,000 account")).toBeInTheDocument();
+    expect(screen.getAllByText("$95.99").length).toBeGreaterThanOrEqual(2);
+    const ctas = screen.getAllByRole("link", { name: "Buy an Account" });
+    expect(ctas.length).toBeGreaterThanOrEqual(1);
+    for (const cta of ctas) expect(cta).toHaveAttribute("href", TRADER_REGISTER_URL);
+    expect(screen.queryByRole("link", { name: /early access/i })).not.toBeInTheDocument();
+    expect(screen.queryByText("Pre-launch — not publicly available")).not.toBeInTheDocument();
+    // Risk and legal context stays beside the call to action.
+    const disclosure = document.querySelector(".pv-selector__disclosure");
+    expect(disclosure).toHaveTextContent(/Simulated trading with virtual balances/);
+    for (const [name, href] of [
+      ["Risk disclosure", "/risk-disclosure"],
+      ["Website terms", "/terms"],
+      ["Refund policy", "/refund"],
+    ] as const)
+      expect(within(disclosure as HTMLElement).getByRole("link", { name })).toHaveAttribute(
+        "href",
+        href,
+      );
     expect(evaluationCatalog.ruleVersion).toBe(4);
     expect(evaluationCatalog.rules).toContainEqual(
       expect.objectContaining({
@@ -191,7 +249,11 @@ describe("evaluation and claim safety", () => {
     expect(
       screen.getByText(/later partial\s+requests must be at least 2% of the original principal/),
     ).toBeInTheDocument();
-    expect(screen.getByText(/the published Terms govern any purchase/)).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        /This page describes the approved product configuration\.\s+Read the Website terms/,
+      ),
+    ).toBeInTheDocument();
   });
 
   it("carries no retired calendar-billing or unlock wording on the evaluation page", () => {
@@ -289,31 +351,63 @@ describe("honest email CTA and theme", () => {
     );
   });
 
-  it("opens an honest early-access dialog without submissions or false success", async () => {
-    const user = userEvent.setup();
-    visit();
-    await user.click(screen.getAllByRole("button", { name: "Request Early Access" })[0]!);
-    const dialog = screen.getByRole("dialog", { name: "Request Early Access" });
-    expect(within(dialog).getByRole("link", { name: "Open email draft" })).toHaveAttribute(
-      "href",
-      EARLY_ACCESS_URL,
-    );
-    expect(
-      within(dialog).getByText(/does not submit or save an access request/),
-    ).toBeInTheDocument();
-    expect(screen.queryByRole("textbox")).not.toBeInTheDocument();
-    expect(
-      screen.queryByText(/successfully|joined the waitlist|request received/i),
-    ).not.toBeInTheDocument();
-    expect(window.localStorage.length).toBe(0);
-    await user.keyboard("{Escape}");
-    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  it("keeps the early-access mailto on the contact page only", () => {
+    for (const path of ["/", "/evaluation", "/platform"]) {
+      const view = visit(path);
+      expect(
+        screen.queryByRole("button", { name: "Request Early Access" }),
+      ).not.toBeInTheDocument();
+      expect(screen.queryByRole("link", { name: "Request Early Access" })).not.toBeInTheDocument();
+      for (const link of screen.getAllByRole("link"))
+        expect(link.getAttribute("href")).not.toBe(EARLY_ACCESS_URL);
+      view.unmount();
+    }
   });
 
-  it("has no login, signup, checkout or purchase destinations", () => {
+  it("sends Buy an Account and Create account on the home page to the trader app sign-up", () => {
     visit();
-    for (const link of screen.getAllByRole("link"))
-      expect(link.getAttribute("href")).not.toMatch(/login|register|signup|checkout|payment/);
+    for (const name of ["Buy an Account", "Create account"])
+      for (const link of screen.getAllByRole("link", { name }))
+        expect(link).toHaveAttribute("href", TRADER_REGISTER_URL);
+    expect(screen.getAllByRole("link", { name: "Buy an Account" }).length).toBeGreaterThanOrEqual(
+      2,
+    );
+    expect(screen.getByRole("link", { name: "View challenges" })).toHaveAttribute(
+      "href",
+      "/evaluation",
+    );
+    expect(screen.queryByText(/Under development\. Public evaluations/)).not.toBeInTheDocument();
+    expect(screen.queryByText("Pre-launch · Simulated trading")).not.toBeInTheDocument();
+    // Simulation and legal language stays beside the primary action.
+    expect(screen.getAllByText(/Simulated trading with virtual balances/).length).toBeGreaterThan(
+      0,
+    );
+    expect(screen.getAllByRole("link", { name: "Refund policy" }).length).toBeGreaterThan(0);
+  });
+
+  it("renders the hero headline, ticker and brand loader without blocking content", () => {
+    visit();
+    expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent(
+      "To be exceptional, you have to be the exception.",
+    );
+    const markets = within(screen.getByRole("list", { name: "Markets" }));
+    expect(markets.getAllByRole("listitem").map((item) => item.textContent)).toEqual([
+      "Forex",
+      "Gold",
+      "Indices",
+      "Crypto",
+    ]);
+    expect(document.querySelector("[data-pv-loader]")).toHaveAttribute("aria-hidden", "true");
+    expect(document.getElementById("evaluations")).toBeInTheDocument();
+  });
+
+  it("links to the trader app only for sign-up and nowhere else operational", () => {
+    visit();
+    for (const link of screen.getAllByRole("link")) {
+      const href = link.getAttribute("href") ?? "";
+      if (/login|register|signup|checkout|payment/.test(href))
+        expect(href).toBe(TRADER_REGISTER_URL);
+    }
     expect(
       screen.queryByRole("button", { name: /login|sign.?up|buy|purchase/i }),
     ).not.toBeInTheDocument();
@@ -328,7 +422,7 @@ describe("honest email CTA and theme", () => {
     expect(window.localStorage.length).toBe(1);
     await user.click(
       within(screen.getByRole("navigation", { name: "Primary navigation" })).getByRole("link", {
-        name: "About",
+        name: "Challenges",
       }),
     );
     expect(screen.getByRole("button", { name: "Switch to dark theme" })).toBeInTheDocument();

@@ -211,7 +211,7 @@ describe("Admin challenge reviews", () => {
       },
     });
     open(`/challenge-reviews/${attemptId}`);
-    expect(await screen.findByText("Unlimited")).toBeVisible();
+    expect(await screen.findByText("No maximum")).toBeVisible();
     expect(screen.getByText("Evaluation Duration")).toBeVisible();
   });
   it.each([
@@ -231,7 +231,7 @@ describe("Admin challenge reviews", () => {
       setup({ ...detail, eligibilitySnapshot: { ...snapshot, ...captured } });
       open(`/challenge-reviews/${attemptId}`);
       expect(await screen.findByText("Qualification evidence")).toBeVisible();
-      expect(screen.queryByText("Unlimited")).not.toBeInTheDocument();
+      expect(screen.queryByText("No maximum")).not.toBeInTheDocument();
       expect(screen.getByText("Deadline")).toBeVisible();
     },
   );
@@ -249,7 +249,7 @@ describe("Admin challenge reviews", () => {
     });
     open(`/challenge-reviews/${attemptId}`);
     expect(await screen.findByText("30 days")).toBeVisible();
-    expect(screen.queryByText("Unlimited")).not.toBeInTheDocument();
+    expect(screen.queryByText("No maximum")).not.toBeInTheDocument();
   });
   it.each([2, 3])(
     "retains a captured deadline when rule version %i evidence is present",
@@ -267,7 +267,7 @@ describe("Admin challenge reviews", () => {
       });
       open(`/challenge-reviews/${attemptId}`);
       expect(await screen.findByText("Deadline")).toBeVisible();
-      expect(screen.queryByText("Unlimited")).not.toBeInTheDocument();
+      expect(screen.queryByText("No maximum")).not.toBeInTheDocument();
     },
   );
   it("shows authoritative evidence, history and missing optional evidence safely", async () => {

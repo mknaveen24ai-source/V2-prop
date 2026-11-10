@@ -1,10 +1,10 @@
 import type { ReactNode } from "react";
 import { Link } from "react-router-dom";
-import { ArrowUpRightIcon } from "lucide-react";
+import { ArrowRightIcon, ArrowUpRightIcon } from "lucide-react";
 import { Badge } from "@propfirm/ui/components/badge";
 import { Alert, AlertDescription, AlertTitle } from "@propfirm/ui/components/alert";
 import { cn } from "@propfirm/ui/lib/utils";
-import { EarlyAccessDialog } from "./early-access-dialog";
+import { TRADER_REGISTER_URL } from "../data/site";
 
 export function PageIntro({
   category,
@@ -67,19 +67,25 @@ export function ContactCta() {
     <section className="contact-cta">
       <div className="container cta-grid">
         <div>
-          <p className="section-label">Keep in touch</p>
+          <p className="section-label">Ready when you are</p>
           <h2>
-            Be part of what
+            Take the next
             <br />
-            comes next.
+            step with a plan.
           </h2>
-          <p>Ask a question or express your interest in early access.</p>
+          <p>Choose an evaluation size, review the published rules and open your account.</p>
         </div>
         <div className="cta-action">
-          <EarlyAccessDialog />
+          <a className="pv-cta pv-cta--primary" href={TRADER_REGISTER_URL}>
+            <span className="pv-cta__label">Buy an Account</span>
+            <span aria-hidden="true" className="pv-cta__chip">
+              <ArrowRightIcon className="pv-cta__arrow" strokeWidth={2} />
+            </span>
+          </a>
           <TextLink to="/contact">Contact Prop Venturas</TextLink>
           <p className="secondary-copy">
-            Pre-launch. Your email app opens when you choose to send a request.
+            Simulated trading with virtual balances. Hypothetical results are not a promise of
+            results in real markets.
           </p>
         </div>
       </div>

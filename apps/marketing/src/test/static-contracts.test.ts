@@ -3,7 +3,7 @@ import { readFileSync, readdirSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, it, expect } from "vitest";
 import { evaluationCatalog } from "../data/evaluation-catalog";
-import { publicPages, SITE_ORIGIN } from "../data/site";
+import { publicPages, SITE_ORIGIN, TRADER_APP_ORIGIN, TRADER_REGISTER_URL } from "../data/site";
 
 const app = process.cwd();
 const root = resolve(app, "../..");
@@ -62,6 +62,12 @@ describe("static public contracts", () => {
     expect(evaluationCatalog.availability).toBe("Pre-launch — not publicly available");
   });
 
+  it("sends every purchase call to action to the trader app sign-up route", () => {
+    expect(TRADER_APP_ORIGIN).toBe("https://app.propventuras.com");
+    expect(TRADER_REGISTER_URL).toBe(`${TRADER_APP_ORIGIN}/register`);
+    expect(new URL(TRADER_REGISTER_URL).search).toBe("");
+  });
+
   it("includes exactly the public routes in the sitemap and correct robots origin", () => {
     const sitemap = readFileSync(resolve(app, "public/sitemap.xml"), "utf8");
     expect([...sitemap.matchAll(/<loc>([^<]+)<\/loc>/g)].map((match) => match[1])).toEqual(
@@ -77,8 +83,11 @@ describe("static public contracts", () => {
     const files = readdirSync(resolve(app, "public/images"));
     for (const name of ["hero", "alpine", "stairs", "district", "water"])
       for (const width of [640, 960, 1280, 1600]) expect(files).toContain(`${name}-${width}.webp`);
-    expect(files.filter((file) => file.endsWith(".webp"))).toHaveLength(20);
-    expect(files).toHaveLength(21);
+    for (const width of [640, 960, 1280, 1600])
+      expect(files).toContain(`hero-towers-${width}.webp`);
+    for (const width of [480, 960]) expect(files).toContain(`hero-king-${width}.webp`);
+    expect(files.filter((file) => file.endsWith(".webp"))).toHaveLength(26);
+    expect(files).toHaveLength(27);
     expect(files).toContain("og-prop-venturas.png");
     expect(readFileSync(resolve(app, "public/favicon.svg"), "utf8")).toBe(
       readFileSync(resolve(root, "apps/web/public/favicon.svg"), "utf8"),

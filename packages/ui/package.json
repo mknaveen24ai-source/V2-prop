@@ -9,12 +9,16 @@
     "#lib/*": "./src/lib/*.ts"
   },
   "sideEffects": [
-    "./src/styles/globals.css"
+    "./src/styles/globals.css",
+    "./src/styles/landing.css"
   ],
   "exports": {
     ".": "./src/index.ts",
     "./brand": "./src/brand/prop-venturas-brand.tsx",
     "./globals.css": "./src/styles/globals.css",
+    "./landing": "./src/landing/index.ts",
+    "./landing.css": "./src/styles/landing.css",
+    "./styles/landing.css": "./src/styles/landing.css",
     "./lib/utils": "./src/lib/utils.ts",
     "./theme": "./src/theme/theme-provider.tsx",
     "./theme-toggle": "./src/theme/theme-toggle.tsx",
@@ -44,8 +48,9 @@
     "./components/dialog": "./src/components/dialog.tsx"
   },
   "scripts": {
-    "build": "tsc -p tsconfig.json",
+    "build": "tsc -p tsconfig.build.json",
     "lint": "eslint src --max-warnings 0",
+    "test": "vitest run",
     "typecheck": "tsc -p tsconfig.json --noEmit"
   },
   "dependencies": {
@@ -60,7 +65,8 @@
     "@types/react": "19.3.0",
     "@types/react-dom": "19.3.0",
     "react": "19.3.1",
-    "react-dom": "19.3.1"
+    "react-dom": "19.3.1",
+    "vitest": "5.0.5"
   },
   "peerDependencies": {
     "react": ">=19.0.0 <20.0.0",

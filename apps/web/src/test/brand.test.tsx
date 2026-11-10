@@ -25,10 +25,12 @@ describe("Prop Venturas shared brand", () => {
   });
 
   it("keeps the brand and functional success colors semantically distinct in both themes", () => {
-    expect(sharedStyles).toMatch(/--prop-venturas-brand:\s*#00c853;/u);
-    expect(sharedStyles).toMatch(/--status-success:\s*#22c77a;/u);
+    // Official design system: Signal Orange brand; profit/success teal per theme.
+    expect(sharedStyles).toMatch(/--prop-venturas-brand:\s*#d94a00;/u);
+    expect(sharedStyles).toMatch(/--status-success:\s*#68d4ba;/u);
+    expect(sharedStyles).toMatch(/--status-light-success:\s*#14735e;/u);
     expect(sharedStyles.match(/--brand:\s*var\(--prop-venturas-brand\);/gu)).toHaveLength(2);
-    expect(sharedStyles.match(/--success:\s*var\(--status-success\);/gu)).toHaveLength(2);
-    expect("#00c853").not.toBe("#22c77a");
+    expect(sharedStyles.match(/--success:\s*var\(--status-success\);/gu)).toHaveLength(1);
+    expect(sharedStyles.match(/--success:\s*var\(--status-light-success\);/gu)).toHaveLength(1);
   });
 });

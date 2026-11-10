@@ -332,7 +332,7 @@ function capturedDuration(snapshot: Readonly<Record<string, unknown>>) {
       ruleVersion === 3 &&
       durationDays === null
     )
-      return { label: "Evaluation Duration", value: "Unlimited" };
+      return { label: "Evaluation Duration", value: "No maximum" };
     if (
       snapshot["deadlineAt"] === null &&
       typeof durationDays === "number" &&

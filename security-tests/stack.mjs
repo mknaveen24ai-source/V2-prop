@@ -37,6 +37,22 @@ const FAKE_NOWPAYMENTS_AUTH_EMAIL = "listing@nowpayments.example.test";
 const PROTECTED = new Set(["propfirm-v2-postgres", "propfirm-v2-redis"]);
 
 const key = (bytes = 32) => randomBytes(bytes).toString("base64");
+const marketingCspFile = () => {
+  const out = resolve(stateDir, "marketing-csp.caddy");
+  mkdirSync(stateDir, { recursive: true });
+  const generated = spawnSync(
+    process.execPath,
+    [
+      resolve(root, "deploy/caddy/marketing-csp.mjs"),
+      resolve(root, "apps/marketing/dist/_headers"),
+    ],
+    { encoding: "utf8" },
+  );
+  if (generated.status !== 0)
+    throw new Error(`marketing CSP generation failed: ${generated.stderr}`);
+  writeFileSync(out, generated.stdout);
+  return out;
+};
 const run = (command, args, options = {}) => {
   const result = spawnSync(command, args, { encoding: "utf8", ...options });
   if (result.status !== 0 && !options.allowFailure)
@@ -340,10 +356,16 @@ async function up() {
   const spaMounts = edgeImage
     ? []
     : realSpa
-      ? ["web", "admin", "support", "marketing"].flatMap((app) => [
+      ? [
+          ...["web", "admin", "support", "marketing"].flatMap((app) => [
+            "-v",
+            `${resolve(root, `apps/${app}/dist`)}:/srv/${app}:ro`,
+          ]),
+          // The Caddyfile imports the marketing CSP generated from the built pages, as the
+          // Dockerfile edge stage does; without it stock Caddy refuses to start.
           "-v",
-          `${resolve(root, `apps/${app}/dist`)}:/srv/${app}:ro`,
-        ])
+          `${marketingCspFile()}:/etc/caddy/marketing-csp.caddy:ro`,
+        ]
       : [
           "-v",
           `${resolve(here, "fixtures/spa")}:/srv/spa:ro`,

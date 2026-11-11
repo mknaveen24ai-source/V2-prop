@@ -15,7 +15,7 @@
 | [packages/contracts](../../packages/contracts/) | Public API/trading DTOs, schemas and error catalog                          |
 | [packages/config](../../packages/config/)       | Runtime/public/database-tooling configuration validation                    |
 | [packages/database](../../packages/database/)   | Drizzle schemas, SQL migrations, transactions and test utilities            |
-| [packages/providers](../../packages/providers/) | BiQuote/mock market data and Plisio/mock incoming payment adapters          |
+| [packages/providers](../../packages/providers/) | BiQuote/mock market data and NOWPayments/mock incoming payment adapters          |
 | [packages/ui](../../packages/ui/)               | Shared shadcn-style primitives, tokens, theme and brand                     |
 | [tests](../../tests/)                           | Import boundaries and cross-application qualification integration harnesses |
 | [deploy](../../deploy/)                         | Same-origin guide, Caddy configuration and realtime environment example     |

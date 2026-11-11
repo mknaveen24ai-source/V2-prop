@@ -111,7 +111,7 @@ Terminal closure, then independent risk and compliance restrictions, then unreso
 
 ## 11. Payment provider
 
-NOWPayments replaces Plisio as the incoming payment provider (program step NP, in progress on this branch); Plisio documentation is historical. The mechanics above are provider-neutral: a confirmed, exact-amount-bound payment produces a receipt, entitlement and source lineage. See [NOWPayments integration](../07-commerce/nowpayments-integration.md) and [provider history](../07-commerce/payment-provider-history.md).
+NOWPayments replaced Plisio as the incoming payment provider (program step NP, merged in PR #90); Plisio documentation is historical. The mechanics above are provider-neutral: a confirmed, exact-amount-bound payment produces a receipt, entitlement and source lineage. See [NOWPayments integration](../07-commerce/nowpayments-integration.md) and [provider history](../07-commerce/payment-provider-history.md).
 
 ## 12. What is not claimed
 

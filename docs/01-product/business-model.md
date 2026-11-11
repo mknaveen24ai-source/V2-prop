@@ -30,7 +30,7 @@ There are two plans: One-Step (`PROP_VENTURAS_ONE_STEP`, 12% target) and Two-Ste
 
 ## Commercial separation
 
-A bundle pays for multiple independent challenge items. It does not combine balances, profit targets, risk floors or qualification decisions. Confirmed payment authority precedes paid provisioning, and pending or ambiguous provider events cannot fabricate sales or accounts. Funded accounts have their own rules, KYC and capacity gates and per-account payout progression. Incoming payments do not implement outgoing payout transfers; NOWPayments replaces Plisio as the incoming provider (step NP in progress) and Plisio material is historical. Refund tables and historical statuses remain for compatibility; the incoming-payment runtime has no refund execution flow.
+A bundle pays for multiple independent challenge items. It does not combine balances, profit targets, risk floors or qualification decisions. Confirmed payment authority precedes paid provisioning, and pending or ambiguous provider events cannot fabricate sales or accounts. Funded accounts have their own rules, KYC and capacity gates and per-account payout progression. Incoming payments do not implement outgoing payout transfers; NOWPayments replaced Plisio as the incoming provider (step NP, merged in PR #90) and Plisio material is historical. Refund tables and historical statuses remain for compatibility; the incoming-payment runtime has no refund execution flow.
 
 Affiliate attribution lasts 90 days, a commission is available when settlement completes, and withdrawals need at least $100.00. Coupon applicability and affiliate policy exist in source; a public affiliate page and certificate generation are not established.
 

@@ -4,6 +4,8 @@ Single authoritative execution record for implementing [PV-ROLLING-MODEL-002-IMP
 
 ## Current state
 
+**PROGRAM COMPLETE (recorded 2026-11-11 by PV-PROD-READY-001 P0-4).** All phases 1 to 12 and the NOWPayments (NP) phase are merged to `main` through PR #90, merge commit `4d0e5de` (2026-11-09). NOWPayments is the incoming payment provider; Plisio is retired history. Open work continues in [PV-PROD-READY-001-PLAN.md](PV-PROD-READY-001-PLAN.md). The table below and every RESUME POINT section are the historical record of the last cutoff, not current instructions.
+
 | Field           | Value                                                                                                                                                                                                                                                                                                                 |
 | --------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Current phase   | S11 cutoff: NP committed bbac167; Phase 10/11 + final fixes uncommitted; see RESUME POINT — S11 cutoff                                                                                                                                                                                                         |
@@ -322,14 +324,16 @@ Global configuration changed in S0 to make X1 possible (founder approved):
 | 2     | Additive schema and immutable authority contracts            | **verified; merged** (PR #87 → `4b55cf7`, CI green) | `c976f57` + F2 `be41ef8`                  | S3/S4. Fast gates pass: typecheck, lint, format, boundaries, `db:check`. 0061 sha256 `763c33f3…870d` = RV2-reviewed |
 | 3     | Shared deadlines, activity and lifecycle transition owner    | **verified; merged** (PR #88 → `5635df7`, CI green) | `43e38d6`                                 | RV3 ACCEPT (0 material). Fast gates pass                                                                            |
 | 4     | Durable Engine cancellation/liquidation recovery             | **verified; merged** (PR #89 → `f492e13`, CI green) | `24d6fb4` + CI fixes `f8cc71e`, `fd21189` | S4/S5. RV4 ACCEPT WITH FIXES (RV4-1/2 fixed; RV4-3 → 12, RV4-4 → 9)                                                 |
-| 5     | Rolling incoming billing, coupons and accounting             | **verified**; X12 in progress                       | Phase 5 commit                            | S5. RV5 ACCEPT (3 minor deferred: RV5-1/2 → 9, RV5-3 → 12). Ruling R5-1; FD-1..FD-4 pending founder before Phase 9  |
-| 6     | Immediate qualification, Two-Step and paid Funded activation | pending                                             | —                                         |                                                                                                                     |
-| 7     | Daily payout, full/partial settlement and Admin Proceed      | pending                                             | —                                         |                                                                                                                     |
-| 8     | Trader/Admin/Support contracts and dual timer interfaces     | pending                                             | —                                         | D10 + D18 Admin editors                                                                                             |
-| 9     | Populated adoption rehearsal and sole-owner cutover          | pending                                             | —                                         | D16 dev migration                                                                                                   |
-| 10    | Remove obsolete executable code and contract schema          | pending                                             | —                                         |                                                                                                                     |
-| 11    | Replace policy documentation and operational handoff         | pending                                             | —                                         |                                                                                                                     |
-| 12    | Final integrated verification and review-only delivery       | pending                                             | —                                         | Plus fresh integrated cross-phase review                                                                            |
+| 5 | Rolling incoming billing, coupons and accounting | **verified; merged** (PR #90 → `4d0e5de`) | `e8472ba` | S5. RV5 ACCEPT (3 minor deferred: RV5-1/2 → 9, RV5-3 → 12). Ruling R5-1; FD-1..FD-4 pending founder before Phase 9 |
+| 6 | Immediate qualification, Two-Step and paid Funded activation | **verified; merged** (PR #90 → `4d0e5de`) | `b98de69` |  |
+| 7 | Daily payout, full/partial settlement and Admin Proceed | **verified; merged** (PR #90 → `4d0e5de`) | `5dbb9c0` |  |
+| 8 | Trader/Admin/Support contracts and dual timer interfaces | **verified; merged** (PR #90 → `4d0e5de`) | `7a9456b` | D10 + D18 Admin editors |
+| 9 | Populated adoption rehearsal and sole-owner cutover | **verified; merged** (PR #90 → `4d0e5de`) | `dca5159` | D16 dev migration |
+| 10 | Remove obsolete executable code and contract schema | **verified; merged** (PR #90 → `4d0e5de`) | `f281ed3` |  |
+| 11 | Replace policy documentation and operational handoff | **verified; merged** (PR #90 → `4d0e5de`) | `25d8dc3` |  |
+| 12 | Final integrated verification and review-only delivery | **verified; merged** (PR #90 → `4d0e5de`) | `3a84a10` | Plus fresh integrated cross-phase review |
+
+NOWPayments (NP) phase, between 9 and 10: **verified; merged** (PR #90 → `4d0e5de`), commit `bbac167`. Register updated 2026-11-11 (PV-PROD-READY-001 P0-4).
 
 Status vocabulary: pending → implementing → reviewing → fixing → verified, or blocked.
 

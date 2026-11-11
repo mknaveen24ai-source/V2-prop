@@ -1,6 +1,6 @@
 # Payout requests and settlement
 
-**Status:** source-backed Universal funded and competition-prize requests, Admin transitions, Admin Proceed, paid-evidence recording and on-chain reconciliation of recorded transfers (checked against mocked chain data only). Written against HEAD `7a9456b` plus uncommitted Phase 8–10 work on 2026-11-08. External outgoing transfer operation is **NOT VERIFIED**. Incoming payment-provider invoices (NOWPayments replaces Plisio, step NP in progress) do not send these payouts. Approved policy: [rolling model policy](../01-product/rolling-model-policy.md) (W7, W8).
+**Status:** source-backed Universal funded and competition-prize requests, Admin transitions, Admin Proceed, paid-evidence recording and on-chain reconciliation of recorded transfers (checked against mocked chain data only). Written against HEAD `7a9456b` plus uncommitted Phase 8–10 work on 2026-11-08. External outgoing transfer operation is **NOT VERIFIED**. Incoming payment-provider invoices (NOWPayments replaced Plisio, step NP, merged in PR #90) do not send these payouts. Approved policy: [rolling model policy](../01-product/rolling-model-policy.md) (W7, W8).
 
 ## Mode selection and authority
 

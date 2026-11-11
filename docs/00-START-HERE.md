@@ -8,7 +8,7 @@ The founder reported removing website hosting while retaining the domain of the 
 
 **PAYMENTS — PRODUCTION OPERATION NOT VERIFIED.** The payment entry path is [processing overview](07-commerce/payment-processing.md) → [NOWPayments integration](07-commerce/nowpayments-integration.md) → [security](09-security/payment-security.md) / [fulfillment](07-commerce/order-fulfillment.md). [Provider history](07-commerce/payment-provider-history.md) separates deprecated BTCPay and Plisio from current incoming payments and outgoing payouts.
 
-NOWPayments replaces Plisio as the incoming payment provider (PV-ROLLING-MODEL-002 step NP, in progress on `feature/pv-rolling-model-002`), and the [Plisio specification](07-commerce/plisio-integration.md) is historical.
+NOWPayments is the incoming payment provider; it replaced Plisio (decision X15, merged in PR #90, `4d0e5de`), and the [Plisio specification](07-commerce/plisio-integration.md) is historical.
 
 **Current policy (PV-ROLLING-MODEL-002):** [rolling model policy](01-product/rolling-model-policy.md) is the single current-policy page (two plans, ten weekly prices, 168-hour subscriptions, daily payouts), implemented in source on branch `feature/pv-rolling-model-002` and not yet merged, cut over or verified in production. Dated reports and plans that describe the earlier revision carry a historical notice.
 

@@ -10,6 +10,8 @@ import {
 import { MockPaymentProvider } from "@propfirm/providers";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { RuntimeClients } from "../../platform/infrastructure/runtime-clients.js";
+import { SubscriptionPriceService } from "../billing/subscription-price-service.js";
+import { deployRollingCatalog } from "../commerce/testing/payment-test-database.js";
 import { CreateChallengeUseCase } from "../challenges/application/index.js";
 import {
   DrizzleChallengeLifecyclePersistence,
@@ -44,6 +46,7 @@ describe("current weekly tier analytics against isolated PostgreSQL", () => {
   let initiation: InitiateBillingPayment;
   let settlement: NowPaymentsTestRig;
   let productId: string;
+  let twoStepProductId: string;
   let display = 920000;
 
   beforeAll(async () => {
@@ -51,6 +54,8 @@ describe("current weekly tier analytics against isolated PostgreSQL", () => {
       authorization: authorizeDestructiveTestDatabase(loadDatabaseToolingConfig()),
       migrationsFolder,
     });
+    // The catalog a normal deploy produces (P0-8): the bootstrap retires 9..99 and sells the rolling prices.
+    await deployRollingCatalog(db);
     await db.client.query(
       "UPDATE challenge_model_rule_versions SET effective_at=$1 WHERE status='ACTIVE'",
       [new Date("2026-01-01T00:00:00Z")],
@@ -94,12 +99,15 @@ describe("current weekly tier analytics against isolated PostgreSQL", () => {
       billing: router,
     });
     insights = new AdminInsightsService({ database: db.client } as unknown as RuntimeClients);
-    productId = (
-      await db.client.query<{ id: string }>(
-        "SELECT id FROM challenge_products WHERE billing_kind='WEEKLY' AND account_size=10000 AND status='ACTIVE'",
-        [],
-      )
-    ).rows[0]!.id;
+    const find = async (plan: string) =>
+      (
+        await db.client.query<{ id: string }>(
+          "SELECT id FROM challenge_products WHERE billing_kind='WEEKLY' AND challenge_type=$1 AND account_size=10000 AND status='ACTIVE'",
+          [plan],
+        )
+      ).rows[0]!.id;
+    productId = await find("ONE_STEP");
+    twoStepProductId = await find("TWO_STEP");
   }, 30000);
 
   // Retain this factory-created database in the disposable task container for review.
@@ -116,7 +124,7 @@ describe("current weekly tier analytics against isolated PostgreSQL", () => {
     return id;
   }
 
-  async function purchase(discount?: string) {
+  async function purchase(discount?: string, targetProductId = productId) {
     const userId = await customer();
     let couponCode: string | undefined;
     if (discount !== undefined) {
@@ -138,7 +146,7 @@ describe("current weekly tier analytics against isolated PostgreSQL", () => {
         globalUsageLimit: 1,
         budget: null,
         terms: {
-          productIds: [productId],
+          productIds: [targetProductId],
           accountSizes: [],
           allActiveProducts: false,
           purposes: ["SUBSCRIPTION_PURCHASE"],
@@ -153,7 +161,7 @@ describe("current weekly tier analytics against isolated PostgreSQL", () => {
     const result = await billing.issue({
       userId,
       kind: "PURCHASE",
-      productId,
+      productId: targetProductId,
       weeks: 1,
       idempotencyKey: randomUUID(),
       ...(couponCode === undefined ? {} : { couponCode }),
@@ -177,41 +185,48 @@ describe("current weekly tier analytics against isolated PostgreSQL", () => {
     });
   }
 
-  it("returns exactly five current weekly tiers with no retired models or SKUs after fresh initialization", async () => {
+  const APPROVED = {
+    ONE_STEP: ["14.99", "29.99", "49.99", "69.99", "119.99"],
+    TWO_STEP: ["11.99", "23.99", "39.99", "55.99", "95.99"],
+  } as const;
+  const SIZES = ["10000", "25000", "50000", "100000", "200000"];
+
+  it("lists every ACTIVE weekly product of both plans at the published price on a deployed catalog", async () => {
     const result = await insights.weeklyTiers();
-    expect(result.items.map((item) => [item.accountSize, item.basePrice])).toEqual([
-      ["10000.00000000", "9.00000000"],
-      ["25000.00000000", "19.00000000"],
-      ["50000.00000000", "29.00000000"],
-      ["100000.00000000", "49.00000000"],
-      ["200000.00000000", "99.00000000"],
-    ]);
-    expect(result.items.every((item) => item.modelCode === "PROP_VENTURAS_ONE_STEP")).toBe(true);
-    expect(result.items.every((item) => item.purchases === 0 && item.revenue === "0")).toBe(true);
-    // Migration 0064 stages an inert Two-Step catalog (INACTIVE model, five INACTIVE products). It is not
-    // a retired model: the current catalog is exactly one ACTIVE model with five ACTIVE weekly products.
+    expect(result.items).toHaveLength(10);
+    expect(result.items.map((item) => [item.stepType, item.accountSize, item.weeklyPrice])).toEqual(
+      (["ONE_STEP", "TWO_STEP"] as const).flatMap((plan) =>
+        SIZES.map((size, index) => [plan, `${size}.00000000`, `${APPROVED[plan][index]}000000`]),
+      ),
+    );
+    expect(
+      result.items.every(
+        (item) => item.purchases === 0 && item.revenue === "0" && item.status === "ACTIVE",
+      ),
+    ).toBe(true);
+    expect(result.items.slice(0, 5).every((i) => i.modelCode === "PROP_VENTURAS_ONE_STEP")).toBe(
+      true,
+    );
+    expect(result.items.slice(5).every((i) => i.modelCode === "PROP_VENTURAS_TWO_STEP")).toBe(true);
+    // E: the retired 9..99 One-Step rows exist but are not listed.
+    const retired = await db.client.query<{ n: string }>(
+      "SELECT COUNT(*)::text AS n FROM challenge_products WHERE billing_kind='WEEKLY' AND status='RETIRED' AND base_price IN (9,19,29,49,99)",
+      [],
+    );
+    expect(Number(retired.rows[0]!.n)).toBeGreaterThan(0);
+    expect(
+      result.items.some((item) => ["9.00000000", "99.00000000"].includes(item.basePrice)),
+    ).toBe(false);
     const inventory = (
-      await db.client.query<{
-        active_models: string;
-        active_products: string;
-        legacy: string;
-        inert_two_step: string;
-      }>(
+      await db.client.query<{ active_models: string; active_products: string; legacy: string }>(
         `SELECT (SELECT COUNT(*)::text FROM challenge_models WHERE status='ACTIVE') AS active_models,
                 (SELECT COUNT(*)::text FROM challenge_products WHERE status='ACTIVE' AND billing_kind='WEEKLY') AS active_products,
                 (SELECT COUNT(*)::text FROM challenge_products
-                  WHERE billing_kind<>'WEEKLY' OR (status<>'ACTIVE' AND challenge_type<>'TWO_STEP')) AS legacy,
-                (SELECT COUNT(*)::text FROM challenge_products
-                  WHERE status='INACTIVE' AND challenge_type='TWO_STEP') AS inert_two_step`,
+                  WHERE billing_kind<>'WEEKLY' OR (status='ACTIVE' AND base_price IN (9,19,29,49,99))) AS legacy`,
         [],
       )
     ).rows[0];
-    expect(inventory).toEqual({
-      active_models: "1",
-      active_products: "5",
-      legacy: "0",
-      inert_two_step: "5",
-    });
+    expect(inventory).toEqual({ active_models: "2", active_products: "10", legacy: "0" });
     const analytics = await new AdminAnalyticsService({
       database: db.client,
     } as unknown as RuntimeClients).read({}, clock.now());
@@ -244,5 +259,41 @@ describe("current weekly tier analytics against isolated PostgreSQL", () => {
         ])
       ).rows,
     ).toHaveLength(0);
+  });
+
+  it("counts a Two-Step purchase on the Two-Step row only", async () => {
+    const two = await purchase(undefined, twoStepProductId);
+    await pay(two);
+    const items = (await insights.weeklyTiers()).items;
+    const one = items.find((i) => i.stepType === "ONE_STEP" && i.accountSize === "10000.00000000")!;
+    const twoRow = items.find(
+      (i) => i.stepType === "TWO_STEP" && i.accountSize === "10000.00000000",
+    )!;
+    expect(twoRow).toMatchObject({ purchases: 1, revenue: "11.99000000", active: 1 });
+    expect(one).toMatchObject({ purchases: 3, revenue: "26.23250000" });
+  });
+
+  it("shows the published version 2 price for a plan and size and still lists the row", async () => {
+    const adminId = randomUUID();
+    await db.client.query(
+      "INSERT INTO admin_identities(id,email_normalized,email_original,display_name,role,status,created_at,updated_at) VALUES($1,$2,$2,'Weekly analytics fixture','SUPER_ADMIN','ACTIVE',$3,$3)",
+      [adminId, `${adminId}@weekly-analytics.test`, clock.now()],
+    );
+    await new SubscriptionPriceService(db.client).publish(adminId, {
+      plan: "TWO_STEP",
+      size: "25000",
+      unitPrice: "21.50000000",
+      reason: "P0-8 weekly tier price version 2",
+      expectedVersion: 1,
+    });
+    const items = (await insights.weeklyTiers()).items;
+    expect(items).toHaveLength(10);
+    const row = items.find((i) => i.stepType === "TWO_STEP" && i.accountSize === "25000.00000000")!;
+    expect(row.weeklyPrice).toBe("21.50000000");
+    expect(row.basePrice).toBe("23.99000000");
+    expect(
+      items.find((i) => i.stepType === "ONE_STEP" && i.accountSize === "25000.00000000")!
+        .weeklyPrice,
+    ).toBe("29.99000000");
   });
 });

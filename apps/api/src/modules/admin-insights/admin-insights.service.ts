@@ -34,6 +34,7 @@ interface WeeklyTierRow extends QueryResultRow {
   status: string;
   account_size: string;
   base_price: string;
+  weekly_price: string;
   purchases: string;
   revenue: string;
   active: string;
@@ -159,20 +160,23 @@ export class AdminInsightsService {
        )
        SELECT product.id,model.model_code,model.model_name,model.challenge_type,product.status,
               product.account_size::text,product.base_price::text,
+              COALESCE(price.unit_price,product.base_price)::text AS weekly_price,
               COALESCE(purchases.purchases,'0') AS purchases,COALESCE(purchases.revenue,'0') AS revenue,
               COALESCE(challenge_counts.active,'0') AS active,COALESCE(challenge_counts.pending,'0') AS pending,
               COALESCE(challenge_counts.passed,'0') AS passed,COALESCE(challenge_counts.failed,'0') AS failed,
               COALESCE(challenge_counts.expired,'0') AS expired,COALESCE(funded_counts.funded,'0') AS funded
          FROM challenge_products product
          JOIN challenge_models model ON model.id=product.model_id
-           AND model.model_code='PROP_VENTURAS_ONE_STEP' AND model.challenge_type='ONE_STEP' AND model.status='ACTIVE'
-         JOIN (VALUES (10000::numeric,9::numeric),(25000,19),(50000,29),(100000,49),(200000,99)) AS tier(size,fee)
-           ON product.account_size=tier.size AND product.base_price=tier.fee
+           AND model.challenge_type IN ('ONE_STEP','TWO_STEP') AND model.status='ACTIVE'
+         LEFT JOIN subscription_price_versions price ON price.plan=model.challenge_type
+           AND price.account_size=product.account_size AND price.status='PUBLISHED'
          LEFT JOIN purchases ON purchases.product_id=product.id
          LEFT JOIN challenge_counts ON challenge_counts.product_id=product.id
          LEFT JOIN funded_counts ON funded_counts.product_id=product.id
         WHERE product.billing_kind='WEEKLY' AND product.status='ACTIVE' AND product.currency='USD'
-        ORDER BY product.account_size`,
+          AND product.challenge_type=model.challenge_type
+          AND product.account_size IN (10000,25000,50000,100000,200000)
+        ORDER BY CASE model.challenge_type WHEN 'ONE_STEP' THEN 0 ELSE 1 END,product.account_size`,
       [],
     );
     return Object.freeze({
@@ -199,6 +203,7 @@ export class AdminInsightsService {
             status: row.status,
             accountSize: row.account_size,
             basePrice: row.base_price,
+            weeklyPrice: row.weekly_price,
             purchases: Number(row.purchases),
             revenue: row.revenue,
             active: Number(row.active),

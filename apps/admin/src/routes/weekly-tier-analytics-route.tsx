@@ -18,8 +18,8 @@ export function WeeklyTierAnalyticsRoute() {
             Weekly account tiers
           </h1>
           <p className="mt-2 max-w-3xl text-sm text-muted-foreground">
-            Purchases and outcomes for the five current weekly account tiers. Rates use completed
-            pass or fail outcomes only.
+            Purchases and outcomes for every current weekly account tier of both plans. Rates use
+            completed pass or fail outcomes only.
           </p>
         </div>
         <Button variant="outline" onClick={resource.reload} disabled={resource.loading}>
@@ -37,7 +37,7 @@ export function WeeklyTierAnalyticsRoute() {
                 onChange={(event) => setSize(event.target.value)}
                 className="min-h-11 w-full rounded-md border border-border bg-background px-3 text-sm"
               >
-                <option value="">All five tiers</option>
+                <option value="">All account sizes</option>
                 {["10000", "25000", "50000", "100000", "200000"].map((value) => (
                   <option key={value} value={value}>
                     {value} USD
@@ -58,6 +58,7 @@ export function WeeklyTierAnalyticsRoute() {
                 <thead className="bg-background-secondary text-xs text-muted-foreground">
                   <tr>
                     {[
+                      "Plan",
                       "Account size USD",
                       "Weekly price USD",
                       "Purchases",
@@ -78,11 +79,12 @@ export function WeeklyTierAnalyticsRoute() {
                 </thead>
                 <tbody className="divide-y divide-border">
                   {rows.map((row) => (
-                    <tr key={`${row.id}-${row.accountSize}`}>
+                    <tr key={row.id}>
                       <th scope="row" className="px-3 py-3 font-medium">
-                        {row.accountSize}
+                        {row.stepType === "TWO_STEP" ? "Two-Step" : "One-Step"}
                       </th>
-                      <td className="px-3 py-3 font-mono tabular-nums">{row.basePrice} / week</td>
+                      <td className="px-3 py-3 font-mono tabular-nums">{row.accountSize}</td>
+                      <td className="px-3 py-3 font-mono tabular-nums">{row.weeklyPrice} / week</td>
                       {[
                         row.purchases,
                         row.revenue,

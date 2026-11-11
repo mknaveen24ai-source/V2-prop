@@ -99,8 +99,17 @@ describe("NOWPayments settlement against PostgreSQL", () => {
     expect(row.next_at).not.toBeNull();
   });
 
-  it("NP-A5 holds a finished payment whose received amount does not prove the full amount", async () => {
+  it("NP-A5 holds a finished payment whose received amount does not prove the full amount [P-03]", async () => {
     const fixture = await world.freshPayment();
+    // P-03: the fixture payment is a weekly billing-obligation payment, so this is the obligation path.
+    expect(
+      (
+        await query<{ billing_obligation_id: string | null }>(
+          "SELECT billing_obligation_id FROM payments WHERE id=$1",
+          [fixture.payment.id],
+        )
+      ).rows[0]?.billing_obligation_id,
+    ).toBe(fixture.obligationId);
     // The provider says finished but the customer paid less than the required quantity.
     const applied = await apply(fixture, "completed", {
       payAmount: "0.001000000000000000",
@@ -119,7 +128,7 @@ describe("NOWPayments settlement against PostgreSQL", () => {
     });
   });
 
-  it("NP-A5 holds partially paid, unapproved coin and wrong-invoice evidence for review", async () => {
+  it("NP-A5 holds partially paid, unapproved coin and wrong-invoice evidence for review [P-03]", async () => {
     const partial = await world.freshPayment();
     expect(await apply(partial, "mismatch", { actuallyPaid: "0.0004" })).toMatchObject({
       decision: "REVIEW",

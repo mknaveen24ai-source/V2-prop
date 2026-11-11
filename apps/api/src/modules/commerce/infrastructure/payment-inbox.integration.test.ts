@@ -89,7 +89,7 @@ describe("provider payment inbox against PostgreSQL", () => {
     expect(await inboxRows(evidence.providerPaymentId)).toHaveLength(2);
   });
 
-  it("NP-FIX M1 a signed IPN with unusable claims is stored as a trigger and still settles by retrieval", async () => {
+  it("NP-FIX M1 a signed IPN with unusable claims is stored as a trigger and still settles by retrieval [P-04]", async () => {
     const fixture = await world.freshPayment();
     const evidence = finished(fixture);
     world.provider.putPaymentEvidence(evidence);

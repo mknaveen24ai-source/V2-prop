@@ -1,4 +1,5 @@
 import { NowPaymentsTestRig, testPaymentPolicy } from "../commerce/testing/nowpayments-test-rig.js";
+import { deployRollingCatalog } from "../commerce/testing/payment-test-database.js";
 /**
  * PV-ROLLING-MODEL-002 Phase 6 (design 7.2, 7.3, 9): paid Funded activation on a real PostgreSQL
  * schema. FA-1..FA-14 and races R6/R7 (V22), FA-23-1..3 (V23: the static 2% floor), FAL-LEG-1 (the
@@ -101,6 +102,8 @@ describe("paid Funded activation on PostgreSQL (FA)", () => {
 
   beforeAll(async () => {
     db = await openFactoryDatabase();
+    // The deployed catalog (P0-7): production never sells from the pre-flip 9..99 rows.
+    await deployRollingCatalog(db);
     admin = await seedAdmin(db, new Date());
     await q("UPDATE challenge_model_rule_versions SET effective_at=$1 WHERE status='ACTIVE'", [
       new Date("2026-01-01T00:00:00Z"),
@@ -145,7 +148,8 @@ describe("paid Funded activation on PostgreSQL (FA)", () => {
       await q<{ id: string; size: string }>(
         `SELECT p.id, trunc(p.account_size)::text AS size FROM challenge_products p
            JOIN challenge_models m ON m.id=p.model_id
-          WHERE p.billing_kind='WEEKLY' AND p.status='ACTIVE' AND m.status='ACTIVE'`,
+          WHERE p.billing_kind='WEEKLY' AND p.challenge_type='ONE_STEP' AND p.status='ACTIVE'
+            AND m.status='ACTIVE'`,
       )
     ).rows)
       productBySize.set(found.size, found.id);

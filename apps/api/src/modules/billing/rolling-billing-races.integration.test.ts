@@ -1,4 +1,5 @@
 import { NowPaymentsTestRig, testPaymentPolicy } from "../commerce/testing/nowpayments-test-rig.js";
+import { deployRollingCatalog } from "../commerce/testing/payment-test-database.js";
 /**
  * PV-ROLLING-MODEL-002 Phase 5 concurrency matrix (RACE-1 .. RACE-13, design section 7.1).
  *
@@ -126,6 +127,8 @@ describe("rolling billing concurrency matrix (RACE-1..13)", () => {
 
   beforeAll(async () => {
     db = await openFactoryDatabase();
+    // The deployed catalog (P0-7): production never sells from the pre-flip 9..99 rows.
+    await deployRollingCatalog(db);
     admin = await seedAdmin(db, new Date());
     await q("UPDATE challenge_model_rule_versions SET effective_at=$1 WHERE status='ACTIVE'", [
       new Date("2026-01-01T00:00:00Z"),
@@ -171,7 +174,7 @@ describe("rolling billing concurrency matrix (RACE-1..13)", () => {
     });
     productId = (
       await row<{ id: string }>(
-        "SELECT id FROM challenge_products WHERE billing_kind='WEEKLY' AND account_size=10000 AND status='ACTIVE'",
+        "SELECT id FROM challenge_products WHERE billing_kind='WEEKLY' AND challenge_type='ONE_STEP' AND account_size=10000 AND status='ACTIVE'",
       )
     ).id;
   }, 120_000);

@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
+import { ROLLING_ACCOUNT_SIZES } from "@propfirm/shared/challenge-products";
 import {
+  CANONICAL_ACCOUNT_SIZES,
   affiliateRatePolicy,
   affiliateTierRate,
   assertPaymentAuthorizesPaidOrder,
@@ -16,6 +18,12 @@ const NOW = new Date("2026-08-31T10:00:00.000Z");
 const RULES = { dailyLossPercent: "2.00000000", maxDrawdownPercent: "4.00000000" };
 
 describe("Commerce code and Decimal pricing policies", () => {
+  it("keeps the checkout size list equal to the approved rolling size list", () => {
+    // buildProductSnapshot validates the size against the first list, then reads the approved price
+    // from the second; if they drift apart a valid row would fail with an unhandled price error.
+    expect([...CANONICAL_ACCOUNT_SIZES]).toEqual([...ROLLING_ACCOUNT_SIZES]);
+  });
+
   it("normalizes promotion codes with trim plus uppercase", () => {
     expect(normalizePromotionCode(" welcome25 ")).toBe("WELCOME25");
     expect(normalizePromotionCode("WELCOME25")).toBe("WELCOME25");
@@ -40,36 +48,79 @@ describe("Commerce code and Decimal pricing policies", () => {
 });
 
 describe("Challenge product authority", () => {
+  // Spec 9.1 / D-73: the catalog row carries the founder-approved rolling unit price of its plan
+  // and size (the version 1 price that the rolling catalog flip writes). The superseded 9..99
+  // table is no longer an accepted catalog price.
+  const MODEL_CODE = {
+    ONE_STEP: "PROP_VENTURAS_ONE_STEP",
+    TWO_STEP: "PROP_VENTURAS_TWO_STEP",
+  } as const;
+  const snapshotOf = (
+    challengeType: "ONE_STEP" | "TWO_STEP",
+    accountSize: string,
+    basePrice: string,
+    modelCode: string = MODEL_CODE[challengeType],
+  ) =>
+    buildProductSnapshot(
+      {
+        id: "10000000-0000-4000-8000-000000000001",
+        productVersion: 1,
+        challengeType,
+        accountSize,
+        basePrice,
+        currency: "USD",
+        status: "ACTIVE",
+        billingKind: "WEEKLY",
+        modelId: "20000000-0000-4000-8000-000000000001",
+        modelRuleVersionId: "30000000-0000-4000-8000-000000000001",
+      },
+      {
+        challengeModelId: "20000000-0000-4000-8000-000000000001",
+        modelRuleVersionId: "30000000-0000-4000-8000-000000000001",
+        modelId: modelCode,
+      },
+      1,
+    );
+
   it.each([
-    ["10000.00000000", "9.00000000"],
-    ["25000.00000000", "19.00000000"],
-    ["50000.00000000", "29.00000000"],
-    ["100000.00000000", "49.00000000"],
-    ["200000.00000000", "99.00000000"],
-  ])("accepts Prop Venturas %s at %s", (accountSize, basePrice) => {
-    expect(
-      buildProductSnapshot(
-        {
-          id: "10000000-0000-4000-8000-000000000001",
-          productVersion: 1,
-          challengeType: "ONE_STEP",
-          accountSize,
-          basePrice,
-          currency: "USD",
-          status: "ACTIVE",
-          billingKind: "WEEKLY",
-          modelId: "20000000-0000-4000-8000-000000000001",
-          modelRuleVersionId: "30000000-0000-4000-8000-000000000001",
-        },
-        {
-          challengeModelId: "20000000-0000-4000-8000-000000000001",
-          modelRuleVersionId: "30000000-0000-4000-8000-000000000001",
-          modelId: "PROP_VENTURAS_ONE_STEP",
-        },
-        1,
-      ).basePrice,
-    ).toBe(basePrice);
+    ["ONE_STEP", "10000.00000000", "14.99000000"],
+    ["ONE_STEP", "25000.00000000", "29.99000000"],
+    ["ONE_STEP", "50000.00000000", "49.99000000"],
+    ["ONE_STEP", "100000.00000000", "69.99000000"],
+    ["ONE_STEP", "200000.00000000", "119.99000000"],
+    ["TWO_STEP", "10000.00000000", "11.99000000"],
+    ["TWO_STEP", "25000.00000000", "23.99000000"],
+    ["TWO_STEP", "50000.00000000", "39.99000000"],
+    ["TWO_STEP", "100000.00000000", "55.99000000"],
+    ["TWO_STEP", "200000.00000000", "95.99000000"],
+  ] as const)("accepts %s %s at the approved rolling price %s", (plan, accountSize, basePrice) => {
+    const snapshot = snapshotOf(plan, accountSize, basePrice);
+    expect(snapshot.basePrice).toBe(basePrice);
+    expect(snapshot.challengeType).toBe(plan);
+    expect(snapshot.modelId).toBe(MODEL_CODE[plan]);
   });
+
+  it.each([
+    // The superseded 9..99 catalog prices.
+    ["ONE_STEP", "10000", "9.00000000", MODEL_CODE.ONE_STEP],
+    ["ONE_STEP", "200000", "99.00000000", MODEL_CODE.ONE_STEP],
+    ["TWO_STEP", "50000", "29.00000000", MODEL_CODE.TWO_STEP],
+    // The other plan's approved price on this plan's row.
+    ["ONE_STEP", "10000", "11.99000000", MODEL_CODE.ONE_STEP],
+    ["TWO_STEP", "10000", "14.99000000", MODEL_CODE.TWO_STEP],
+    // A price that differs from the approved catalog price by one unit of the eighth decimal.
+    ["ONE_STEP", "50000", "49.98999999", MODEL_CODE.ONE_STEP],
+    // A plan sold under the other plan's model code.
+    ["ONE_STEP", "10000", "14.99000000", MODEL_CODE.TWO_STEP],
+    ["TWO_STEP", "10000", "11.99000000", MODEL_CODE.ONE_STEP],
+  ] as const)(
+    "rejects %s %s at %s under %s as a configuration contradiction",
+    (plan, accountSize, basePrice, modelCode) => {
+      expect(() => snapshotOf(plan, accountSize, basePrice, modelCode)).toThrow(
+        expect.objectContaining({ code: "CHALLENGE_PRODUCT_CONFIGURATION_INVALID" }),
+      );
+    },
+  );
 
   it.each([
     { billingKind: "ONE_TIME" as const },
@@ -78,6 +129,8 @@ describe("Challenge product authority", () => {
     { modelId: null },
     { modelRuleVersionId: null },
     { modelId: "retired-model" },
+    // A plan the catalog does not sell is refused as configuration, never as an unhandled error.
+    { challengeType: "INSTANT" },
   ])("rejects obsolete purchase authority %#", (change) => {
     expect(() =>
       buildProductSnapshot(
@@ -86,7 +139,7 @@ describe("Challenge product authority", () => {
           productVersion: 1,
           challengeType: "ONE_STEP",
           accountSize: "10000",
-          basePrice: "9",
+          basePrice: "14.99",
           currency: "USD",
           status: "ACTIVE",
           billingKind: "WEEKLY",
@@ -112,7 +165,7 @@ describe("Challenge product authority", () => {
           productVersion: 1,
           challengeType: "ONE_STEP",
           accountSize: "10000",
-          basePrice: "9",
+          basePrice: "14.99",
           currency: "USD",
           status: "ACTIVE",
         },

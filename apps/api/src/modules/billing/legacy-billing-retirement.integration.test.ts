@@ -13,6 +13,7 @@ import { loadDatabaseToolingConfig } from "@propfirm/config/database-tooling";
 import {
   authorizeDestructiveTestDatabase,
   createIsolatedTestDatabase,
+  insertChallengeCheckoutFixture,
   setAuthorityStateForTest,
   setDatabaseRiskClock,
   withLegacyHistoryFixture,
@@ -27,9 +28,7 @@ import {
   DrizzleChallengeRiskBootstrap,
   UtcEvaluationTradingDay,
 } from "../challenges/infrastructure/index.js";
-import { CreateChallengeOrderUseCase } from "../commerce/application/create-challenge-order.js";
 import { FulfillPaidChallengeOrderUseCase } from "../commerce/application/fulfill-paid-challenge-order.js";
-import { DrizzleActiveChallengeRuleResolver } from "../commerce/infrastructure/drizzle-active-challenge-rule-resolver.js";
 import { DrizzleCommercePersistence } from "../commerce/infrastructure/drizzle-commerce-persistence.js";
 import { DrizzlePaymentPersistence } from "../commerce/infrastructure/drizzle-payment-persistence.js";
 import { BillingRouter } from "./billing-router.js";
@@ -45,7 +44,6 @@ const clock: Clock = { now: () => new Date(AT) };
 describe("legacy billing retirement against PostgreSQL (T5)", () => {
   let db: IsolatedTestDatabase;
   let provider: MockPaymentProvider;
-  let orders: CreateChallengeOrderUseCase;
   let retirement: LegacyBillingRetirement;
   let router: BillingRouter;
   let retiredPayments: DrizzlePaymentPersistence;
@@ -74,13 +72,6 @@ describe("legacy billing retirement against PostgreSQL (T5)", () => {
       { generate: randomUUID },
     );
     const commerce = new DrizzleCommercePersistence(db.client);
-    orders = new CreateChallengeOrderUseCase(
-      commerce,
-      creation,
-      new DrizzleActiveChallengeRuleResolver(db.client),
-      clock,
-      { generate: randomUUID },
-    );
     const fulfillment = new FulfillPaidChallengeOrderUseCase(commerce, creation, clock);
     provider = new MockPaymentProvider({ clock });
     retirement = new LegacyBillingRetirement(db.client, clock);
@@ -102,7 +93,7 @@ describe("legacy billing retirement against PostgreSQL (T5)", () => {
     });
     productId = (
       await db.client.query<{ id: string }>(
-        "SELECT id FROM challenge_products WHERE billing_kind='WEEKLY' AND account_size=10000 AND status='ACTIVE'",
+        "SELECT id FROM challenge_products WHERE billing_kind='WEEKLY' AND challenge_type='ONE_STEP' AND account_size=10000 AND status='ACTIVE'",
         [],
       )
     ).rows[0]!.id;
@@ -127,15 +118,34 @@ describe("legacy billing retirement against PostgreSQL (T5)", () => {
 
   /**
    * A calendar-shaped (pre-cutover) obligation planted as history through the migration 0068 seam:
-   * no code can create one any more. The checkout is a real order, as the old purchase made it.
+   * no code can create one any more. The database stays on the pre-cutover catalog (the 9..99 rows),
+   * and the checkout with its one unpaid order is planted as that history too, as the old purchase
+   * left it: today's checkout refuses the superseded 9..99 catalog price (P0-7, spec 9.1).
    */
   async function legacyObligation(userId: string) {
-    const checkout = await orders.execute({
-      userId: userId as never,
-      challengeProductId: productId as never,
-      quantity: 1,
-      idempotencyKey: randomUUID(),
-    });
+    const checkout = {
+      checkoutId: await insertChallengeCheckoutFixture(db, {
+        userId,
+        challengeProductId: productId,
+        productSnapshot: {
+          schemaVersion: 2,
+          challengeProductId: productId,
+          basePrice: "9.00000000",
+        },
+        unitBaseAmount: "9.00000000",
+        unitFinalAmount: "9.00000000",
+        status: "AWAITING_PAYMENT",
+        createdAt: AT,
+      }),
+    };
+    await db.client.query(
+      `INSERT INTO challenge_orders
+         (id,public_order_id,checkout_id,user_id,challenge_product_id,product_snapshot,
+          base_amount,discount_amount,final_amount,currency,code_application_type,status,
+          created_at,updated_at,completed_at,version)
+       VALUES ($1,$2,$3,$4,$5,'{}'::jsonb,9,0,9,'USD','NONE','AWAITING_PAYMENT',$6,$6,NULL,0)`,
+      [randomUUID(), randomUUID(), checkout.checkoutId, userId, productId, AT],
+    );
     const subscriptionId = randomUUID();
     const obligationId = randomUUID();
     const start = new Date("2026-10-19T00:00:00.000Z");

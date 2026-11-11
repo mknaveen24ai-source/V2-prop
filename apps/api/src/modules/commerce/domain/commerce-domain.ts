@@ -1,6 +1,6 @@
 import type { ErrorCode } from "@propfirm/contracts/errors";
 
-export const COMMERCE_CHALLENGE_TYPES = ["ONE_STEP"] as const;
+export const COMMERCE_CHALLENGE_TYPES = ["ONE_STEP", "TWO_STEP"] as const;
 export const CANONICAL_ACCOUNT_SIZES = [
   "10000.00000000",
   "25000.00000000",

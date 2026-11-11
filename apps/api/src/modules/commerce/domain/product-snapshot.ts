@@ -1,8 +1,5 @@
 import type { JsonObject } from "@propfirm/contracts/api";
-import {
-  PROP_VENTURAS_PRICES,
-  type PropVenturasAccountSize,
-} from "@propfirm/shared/challenge-products";
+import { approvedUnitPrice } from "@propfirm/shared/challenge-products";
 import {
   CANONICAL_ACCOUNT_SIZES,
   COMMERCE_CHALLENGE_TYPES,
@@ -39,6 +36,14 @@ export interface ChallengeProductSnapshot extends JsonObject {
   readonly modelRuleVersionId?: string;
 }
 
+/** The model each plan is sold under (spec 4.4; the rule resolver applies the same pairing). */
+const MODEL_CODE_BY_CHALLENGE_TYPE: Readonly<Record<CommerceChallengeType, string>> = Object.freeze(
+  {
+    ONE_STEP: "PROP_VENTURAS_ONE_STEP",
+    TWO_STEP: "PROP_VENTURAS_TWO_STEP",
+  },
+);
+
 export function buildProductSnapshot(
   product: PersistedChallengeProduct,
   ruleSnapshot: JsonObject,
@@ -49,7 +54,6 @@ export function buildProductSnapshot(
   }
   if (
     !COMMERCE_CHALLENGE_TYPES.includes(product.challengeType as CommerceChallengeType) ||
-    product.challengeType !== "ONE_STEP" ||
     product.billingKind !== "WEEKLY"
   ) {
     throw commerceError(
@@ -57,6 +61,7 @@ export function buildProductSnapshot(
       "Challenge product type is not supported",
     );
   }
+  const challengeType = product.challengeType as CommerceChallengeType;
   const accountSize = monetaryAmount(product.accountSize);
   if (!CANONICAL_ACCOUNT_SIZES.includes(accountSize as (typeof CANONICAL_ACCOUNT_SIZES)[number])) {
     throw commerceError(
@@ -92,7 +97,7 @@ export function buildProductSnapshot(
     typeof canonicalModelId !== "string" ||
     typeof canonicalRuleVersionId !== "string" ||
     typeof canonicalModelCode !== "string" ||
-    canonicalModelCode !== "PROP_VENTURAS_ONE_STEP" ||
+    canonicalModelCode !== MODEL_CODE_BY_CHALLENGE_TYPE[challengeType] ||
     canonicalModelId !== product.modelId ||
     canonicalRuleVersionId !== product.modelRuleVersionId
   ) {
@@ -101,7 +106,11 @@ export function buildProductSnapshot(
       "Challenge product and active model rule authority do not match",
     );
   }
-  const expectedPrice = PROP_VENTURAS_PRICES[accountSize as PropVenturasAccountSize];
+  // Spec 9.1 / D-73: the catalog row carries the founder-approved rolling unit price of its plan and
+  // size, the version 1 price that `flipRollingCatalog` writes once at activation. An Admin price
+  // publication (D14) changes only `subscription_price_versions`; the amount charged is always the
+  // PUBLISHED version read by rolling billing, never this catalog value.
+  const expectedPrice = approvedUnitPrice(challengeType, accountSize);
   const basePrice = monetaryAmount(product.basePrice);
   if (basePrice !== expectedPrice) {
     throw commerceError(
@@ -113,7 +122,7 @@ export function buildProductSnapshot(
   return Object.freeze({
     schemaVersion: 2,
     challengeProductId: product.id,
-    challengeType: product.challengeType,
+    challengeType,
     accountSize,
     basePrice,
     currency: "USD" as const,

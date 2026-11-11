@@ -128,9 +128,9 @@ Status values: `todo`, `doing`, `done`, `blocked`, `escalated`. Dependencies are
 
 | ID | Tier | Work | Needs | Status |
 |---|---|---|---|---|
-| P0-1 | C | Create branch `feature/pv-prod-ready-001` from main. Write the section 5 verdicts into `FIX_PROGRESS.md` rows and replace its "Next step" with a pointer here | — | doing — handoff: branch created and pointer added to `FIX_PROGRESS.md` (2026-11-11); remaining: write the section 5 verdicts into the table rows |
-| P0-2 | B | Add one confirming test each for O-03, P-05, P-04, P-03 and close them. Mark P-03 and S-16 obsolete only if the legacy route is proven unreachable | P0-1 | todo |
-| P0-3 | B | Verify the four `wip` findings (R-08, FI-01, FI-02, FI-03): run their tests, run `security-tests/stack.mjs` for R-08, close or reopen each | P0-1 | todo |
+| P0-1 | C | Create branch `feature/pv-prod-ready-001` from main. Write the section 5 verdicts into `FIX_PROGRESS.md` rows and replace its "Next step" with a pointer here | — | done 2026-11-11 — `e44c0a4`. Evidence: `git diff --numstat FIX_PROGRESS.md` → 41 added, 41 removed (the 41 section 5 findings, each found once); `pnpm exec prettier --check FIX_PROGRESS.md` → "All matched files use Prettier code style!"; fresh reviewer: ACCEPT, no findings above Low. Note: DV-03 (no staging) has no board row; it waits on the founder input "Staging host" |
+| P0-2 | B | Add one confirming test each for O-03, P-05, P-04, P-03 and close them. Mark P-03 and S-16 obsolete only if the legacy route is proven unreachable | P0-1 | done 2026-11-11 — `531cddb`. Closed with a confirming test that fails when the fix is removed: P-05, P-04, P-03. **O-03 not closed**: the test proves the error-tracking report, but with no Sentry DSN nothing is logged locally (`error-reporter.ts:55`), so it moves to the new O-03 row in Phase 2. P-03 is fixed, not obsolete. S-16 is not obsolete: the legacy route is refused for WEEKLY checkouts but not proven unreachable for a legacy non-WEEKLY row. Evidence: 4 test files, 36/36 passed (throwaway PostgreSQL 17 container); mutation runs failed as expected (O-03 "called once, but got 0 times"; P-05 "promise resolved instead of rejecting"; P-04 1 failed; P-03 2 failed "decision: 'REVIEW'"); api typecheck, lint and Prettier pass; fresh reviewer: ACCEPT WITH FIXES, fixes applied (one unproven tag removed) |
+| P0-3 | B | Verify the four `wip` findings (R-08, FI-01, FI-02, FI-03): run their tests, run `security-tests/stack.mjs` for R-08, close or reopen each | P0-1 | doing 2026-11-11 |
 | P0-4 | C | Docs: replace "Plisio active" with NOWPayments in `docs/00-START-HERE.md` and the other docs; keep Plisio only as history. Fix the stale "Current state" and phase register in `PV-ROLLING-MODEL-002-PROGRESS.md` | P0-1 | todo |
 | P0-5 | B | Bring the UI redesign `7ab5608` onto the branch (cherry-pick), run web, marketing, admin and support builds and tests | P0-1 | todo |
 
@@ -159,6 +159,7 @@ Exit gate: ENG-GATE green; no order refused in the PF-07 run; full local CI gree
 | DR-ENGINE | A | Test Engine restart against a restored database: positions, daily references and pending liquidations recover without manual steps | DR-DRILL | todo |
 | DB-02 | A | Check which personal data columns are plaintext (date of birth, address, names). Encrypt what the KYC key already covers; write the decision for the rest | — | todo |
 | R-09 | B | Worker health per replica: one heartbeat row per instance, health covers every job loop | — | todo |
+| O-03 | B | Found in P0-2: write a local log line for every unexpected 5xx in `api-error.filter.ts` (request id, route template, error name and stack; no body, headers or user data), so the cause is visible when error tracking is off. Test with the reporter disabled | — | todo |
 | O-04 | C | Add a Prometheus alert for API database pool saturation in `ops/alerts.yml` with a test in `ops/alerts.test.yml` | — | todo |
 
 Exit gate: DR-DRILL and DR-ENGINE pass with timings recorded; full local CI green.
@@ -215,7 +216,7 @@ Exit gate: NOTIF-11 green; security review of NOTIF-4 and NOTIF-7 by an Opus rev
 | P-08 | A | Check the BTC amount against trader net and the recorded rate within a stated tolerance | — | todo |
 | F-04 | A | A recorded sanctions or PEP match is never silently overridden by a later NO_MATCH; clearing needs an explicit audited admin decision | — | todo |
 | S-15 | A | TOTP encryption key ring with key id and a re-encryption job | — | todo |
-| S-16 | B | Remove the legacy challenge-checkout payment route or add the country gate and acceptance check | P0-2 | todo |
+| S-16 | B | Remove the legacy challenge-checkout payment route or add the country gate and acceptance check. P0-2 found it is not obsolete (still reachable for a legacy non-WEEKLY checkout row) | P0-2 | todo |
 
 Exit gate: `security-tests` suite green; no route without an auth marker; full local CI green.
 

@@ -4,6 +4,8 @@ Written 2026-11-11 against `main` `4d0e5de` (level with `origin/main`). This is 
 
 Any model may pick this file up at any time. Read sections 1 to 4 once, then go to the status board in section 6 and take the first row that is not `done`.
 
+There is one plan, one status board (section 6) and one start prompt (section 9), all in this file. `PV-PROD-READY-001-PERF-ARCH-EVIDENCE.md` is supporting evidence for the `PERF-`, `SYS-` and `ARCH-` rows only: it has no status and no prompt, and it is read one section at a time when such a row is taken.
+
 This plan grants no authority to deploy, change infrastructure, or change a founder-approved business rule. `AGENTS.md`, `.agents/rules/prop-venturas-standards.md` and `DECISIONS.md` stay authoritative.
 
 ## 1. Facts verified on 2026-11-11
@@ -18,6 +20,7 @@ This plan grants no authority to deploy, change infrastructure, or change a foun
 - Trader notifications do not exist: no table, no API, no bell. The only trader socket is the Engine realtime channel (`TraderRealtimeBroadcaster`), which carries quotes, account status and risk messages. Admins have no way to message traders except support tickets.
 - The latest migration is `0068`. The next free number is `0069`.
 - The Graphify graph was refreshed and recorded CURRENT at `4d0e5de`.
+- A read-only system-design, performance and structure audit was done on 2026-11-11 at `d7b5627`. It ran no load test; its numbers are from the October runs. Its work is on the board as the `PERF-`, `SYS-` and `ARCH-` rows (Phase 5 and Phase 8). Stop-loss and take-profit triggers run in the Engine on every accepted tick (`position-protection-service.ts:190`), not in the browser.
 
 ## 2. Models, effort and cost
 
@@ -60,6 +63,7 @@ Cost rules:
 8. If a fix would change a founder-approved rule in `DECISIONS.md`, stop and escalate. Do not work around it.
 9. Nothing is `done` without evidence: the command that was run and its result, written into the row.
 10. A package that turns out to be already fixed is closed with a confirming test, not re-implemented.
+11. `PERF-`, `SYS-` and `ARCH-` rows: the brief takes the files allowed and the proof from that row's entry in section 6 of the evidence file. No optimization is `done` without a before and an after number measured the same way. Balances, equity, drawdown, risk state, payout eligibility, payment status and sessions are never served from a cache. A row with a condition ("only if") whose condition is not met is closed as `done — not needed` with the number that shows it. `ARCH-` rows change structure only: the same tests pass before and after, and only for a module the founder has named.
 
 ## 4. Step-by-step process for every work package
 
@@ -90,6 +94,8 @@ No new skills need installing; the installed set covers every package. Load only
 | Tests | `/prop-venturas-testing`, `test-driven-development`, `e2e-testing` |
 | Security review | `security-review`, `threat-model` |
 | Backup, restore, deploy preparation | `/prop-venturas-deployment`, `deployment-patterns`, `operations:runbook` |
+| Performance rows (`PERF-`, `SYS-`) | `postgres-patterns`, `react-performance` |
+| Structure rows (`ARCH-`) | `/prop-venturas-api-development`, `codebase-design` |
 | Before marking anything done | `verification-before-completion` |
 | Docs | `/prop-venturas-documentation` |
 
@@ -138,7 +144,7 @@ Exit gate: `FIX_PROGRESS.md` matches the code; full local CI green.
 | PF-03 | A | Make UTC boundary recovery scale: batch or set-based instead of per-account round trips. Target: 20k accounts under 15 s | R-07 | todo |
 | PF-07 | A | Find why 60% of market orders return `503 ENGINE_UNAVAILABLE` at concurrency 32 (`perf/breach-latency.mjs`). Fix the queueing or timeout; a valid order must never be refused for load at this level | R-07 | todo |
 | PF-05 | B | Stop running the funded-news discovery function per account each second; cache per news window or run one set-based query | — | todo |
-| ENG-GATE | A | Rule-boundary tests for every breach rule at exactly the limit, one tick over and one tick under; crash-and-restart recovery test with open positions; breach latency p99 recorded from the FI-03 histogram | all above | todo |
+| ENG-GATE | A | Rule-boundary tests for every breach rule at exactly the limit, one tick over and one tick under; crash-and-restart recovery test with open positions; breach latency p99 recorded from the FI-03 histogram; stop-loss and take-profit latency recorded the same way (triggering tick to closed position, p50, p95, p99), measurement only | all above | todo |
 
 Exit gate: ENG-GATE green; no order refused in the PF-07 run; full local CI green.
 
@@ -217,7 +223,18 @@ Exit gate: `security-tests` suite green; no route without an auth marker; full l
 
 | ID | Tier | Work | Needs | Status |
 |---|---|---|---|---|
-| PF-04, PF-01 | B | Re-run `perf/api-load.js`. Fix the slowest three queries and the pool sizing. Target p95 under 300 ms at 150 virtual users | Phase 1 | todo |
+| PERF-0 | B | Measure again (first half of audit findings PF-04 and PF-01): run the load profile and the 150-user soak from `perf/README.md`. Record per-endpoint p95, requests per second, the ten statements with the most total time, statements per request for dashboard, trade history, competitions and login, `EXPLAIN` of trade history at offset 0 and at a deep offset, and the CPU and RAM of the machine used. Write the numbers into the Baseline section of the evidence file. No product code | Phase 1 gate | todo |
+| PERF-1 | B | Billing dashboard: at most 3 database round trips per request (about 8 today), same read-only snapshot, identical response | PERF-0 | todo |
+| PERF-2 | B | Admin billing read: never more than 3 queries at once per request (11 today on a pool of 10). Same check in `admin-insights`, `admin-system-health` and `support` | PERF-0 | todo |
+| PERF-3 | B | Trading terminal: refresh from the live socket, with a 30-second safety poll while connected and the current 5-second poll while disconnected. Escalate if the account frame cannot show a change. Does not touch stop-loss or take-profit triggering | — | todo |
+| PERF-4 | C | Caddy: long-lived cache header for hashed app files, `no-cache` for `index.html`. File change only | — | todo |
+| SYS-1 | B | Re-run the PERF-0 measurement after PERF-1 to PERF-3. Write the database connection budget in `docs/08-infrastructure/` and set the pool values to match (no pooler). Close PF-04 and PF-01 in `FIX_PROGRESS.md` with the before and after numbers. Target p95 under 300 ms at 150 virtual users | PERF-1, PERF-2, PERF-3 | todo |
+| SYS-2 | B | Only if the catalog read is still above 300 ms p95 in SYS-1: 15-second in-process cache for the public challenge catalog, cleared on admin edit. Checkout keeps reading the database | SYS-1 | todo |
+| SYS-3 | B | Only if SYS-1 shows deep trade-history pages are slow: optional `cursor` paging next to `offset` (additive) | SYS-1 | todo |
+| PERF-5 | B | Only if a profiler recording shows more than one render pass per frame under live ticks: batch quote notifications per frame in the browser store. Account and breach notifications stay immediate | NOTIF-9 | todo |
+| PERF-6 | B | Only if a network log of the dashboard load shows the same GET sent more than once: in-flight de-duplication in the shared client. No new library | — | todo |
+| ARCH-1 | B | Lint rule and boundary tests for layering inside API modules, with today's violations as a fixed allow-list that may not grow. No product code | founder | blocked |
+| ARCH-2 | B | Split `packages/config/src/server.ts` into one file per service behind the same exports. Pure move | founder, Phase 4 gate | blocked |
 | PF-06 | B | Drain the challenge-completion outbox concurrently with a bounded pool | — | todo |
 | FI-04 | A | Set an explicit `Decimal` precision and rounding policy in `packages/shared/src/decimal` and prove no existing money test changes result | — | todo |
 | T-02 | C | Install coverage for Vitest; record the baseline; set the threshold at the baseline for money and risk packages | — | todo |
@@ -244,6 +261,16 @@ Exit gate: no open Critical or High. Remaining Medium and Low listed for the fou
 
 Deployment itself needs a separate, explicit founder authorization.
 
+### Phase 8 — Structure cleanup after launch (not needed for go-live)
+
+These rows are not part of production readiness and do not count toward it. They stay `blocked` until the founder names the module, and each gets its own review.
+
+| ID | Tier | Work | Needs | Status |
+|---|---|---|---|---|
+| ARCH-3 | A | Bring the `competitions` module to the layered shape: SQL out of `competition.service.ts` into an adapter behind a port, in small steps. Behaviour unchanged. Handles prize money | founder, CERT-9 | blocked |
+| ARCH-4 | B | One shared browser API client (session refresh, CSRF, error mapping) used by web, admin and support | founder | blocked |
+| ARCH-5 | B | Split the four largest route components into a data hook plus presentational parts, one file per package | founder | blocked |
+
 ### Founder inputs (cannot be done by a model)
 
 | Item | Blocks |
@@ -256,6 +283,8 @@ Deployment itself needs a separate, explicit founder authorization.
 | Resend sending domain verified for certificate emails | CERT-6 in production |
 | Confirm the certificate rules in section 7.1 | Phase 3 start |
 | Confirm the notification events and who may send admin messages (section 8.1) | Phase 3B start |
+| Name the modules approved for structure work. Recommended: ARCH-1 and ARCH-2 now; ARCH-3 to ARCH-5 after launch | ARCH-1 to ARCH-5 |
+| Production server size (vCPU and RAM) and PostgreSQL `max_connections` | The capacity figure and final pool values in SYS-1 (the row can still close with the test machine's numbers) |
 
 ## 7. Certificates: fixed design
 
@@ -380,10 +409,14 @@ package code yourself. Take the first work package that is
 not done, blocked or escalated and whose dependencies are done. Follow the
 nine-step process in section 4 exactly, using the agent for the package's tier
 (pv-implementer, pv-critical, pv-reviewer, pv-mechanic) and the effort level in
-section 2. Use Graphify first with the smallest sufficient budget. Do at most
+section 2. Use Graphify first with the smallest sufficient budget. For a PERF-,
+SYS- or ARCH- row, also read that row's entry in section 6 of
+docs/engineering/PV-PROD-READY-001-PERF-ARCH-EVIDENCE.md and follow rule 11;
+that file is evidence only, its status and prompt live here. Do at most
 three work packages, update the status board with commit hash and evidence after
-each, then stop and tell me the percentage of the board that is done and what
-you need from me. Do not deploy and do not change any founder-approved rule.
+each, then stop and tell me the percentage of the board that is done (Phases 0
+to 7; Phase 8 is not counted) and what you need from me. Do not deploy and do
+not change any founder-approved rule.
 ```
 
 To resume after a cutoff, paste the same prompt; the board and any `doing — handoff:` line tell the session where to continue.

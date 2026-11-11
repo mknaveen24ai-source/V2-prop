@@ -37,26 +37,40 @@ async function insertKycEvidence(kycCaseId) {
   );
 }
 
+/** Returns `json.data` of a 2xx response; otherwise throws with the status and error code only (no body). */
+function dataOrThrow(step, res) {
+  if (res.status < 200 || res.status >= 300 || res.json?.data === undefined) {
+    const code = res.json?.error?.code ?? res.json?.code ?? "unknown";
+    const message = res.json?.error?.message ?? res.json?.message ?? "";
+    throw new Error(
+      `${step} failed: HTTP ${res.status} code=${code} ${String(message).slice(0, 200)}`,
+    );
+  }
+  return res.json.data;
+}
+
 /** Buys a weekly evaluation through the real HTTP flow; settles it with a signed IPN backed by the fake provider. */
 export async function purchasedTrader() {
   const trader = await loginTrader();
   // The NOWPayments-provider API instance (not behind Caddy) shares the trader's session.
   const direct = nowpaymentsClient(trader);
   const product = await firstProduct(direct);
-  const subscription = (
+  const subscription = dataOrThrow(
+    "purchase",
     await direct.post(
       "/api/v1/billing/subscriptions",
       { productId: product.id, weeks: 1, acceptCheckoutPolicies: true },
       idem(),
-    )
-  ).json.data;
-  const payment = (
+    ),
+  );
+  const payment = dataOrThrow(
+    "payment",
     await direct.post(
       `/api/v1/billing/obligations/${subscription.obligationId}/payments`,
       {},
       idem(),
-    )
-  ).json.data;
+    ),
+  );
   const { response: settled } = await settleViaFake(payment);
   if (settled.status !== 200) throw new Error(`settle ${settled.status} ${settled.text}`);
   // The IPN only enqueues; one reconciliation pass (what the Worker runs) fulfils it.

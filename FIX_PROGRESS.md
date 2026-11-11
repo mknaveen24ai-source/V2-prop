@@ -423,6 +423,8 @@ Skills (rule 10, installed): `engineering:system-design`, `engineering:architect
 
 ## Next step
 
+**2026-11-11: superseded by `docs/engineering/PV-PROD-READY-001-PLAN.md`.** That file holds the verdict for every open row at `4d0e5de` (section 5) and the status board (section 6). Work package P0-1 writes those verdicts into the table above. The text below is the 2026-10-26 state, kept as history.
+
 **Phase 07 🔧 in progress (paused 2026-10-26).** Resume with `prop-venturas-fix-prompts/fix/07-batch4-engine.md`: read "Phase 07 state" above and `output/phase07-handoff/TASKS.md` "Resume after a cutoff".
 
 **Phase 06 ✅ closed 2026-10-26 (L-01 ⏸ until counsel signs off).** Next phase: `prop-venturas-fix-prompts/fix/07-batch4-engine.md`.

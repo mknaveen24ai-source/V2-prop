@@ -1,0 +1,305 @@
+# PV-PROD-READY-001 — Production-readiness plan
+
+Written 2026-11-11 against `main` `4d0e5de` (level with `origin/main`). This is the single plan and status board for finishing Prop Venturas: close the open audit findings, add trader certificates, prove database recovery, pass an independent re-audit, and prepare (not execute) deployment.
+
+Any model may pick this file up at any time. Read sections 1 to 4 once, then go to the status board in section 6 and take the first row that is not `done`.
+
+This plan grants no authority to deploy, change infrastructure, or change a founder-approved business rule. `AGENTS.md`, `.agents/rules/prop-venturas-standards.md` and `DECISIONS.md` stay authoritative.
+
+## 1. Facts verified on 2026-11-11
+
+- PV-ROLLING-MODEL-002 (the 12 rolling-model phases) is merged: PR #90, `4d0e5de`. Its progress file on main still shows phases 6 to 12 as pending; that text is stale, the code is merged.
+- The payment provider is NOWPayments. Plisio and BTCPay remain only as read-only labels for historical rows. About 20 docs still describe Plisio as active, including `docs/00-START-HERE.md`.
+- `FIX_PROGRESS.md` lists 40 open audit rows. It was paused on 2026-10-26, before the rolling-model merge, so each row was re-checked by reading source (no tests run). Section 5 holds the verdicts.
+- The UI redesign commit `7ab5608` is on `feature/pv-rolling-model-002` only, not on main.
+- Trader certificates do not exist in source. `apps/api/dist/modules/certificates` and `packages/database/dist/schema/certificates.d.ts` are stale build output from the first scaffold. Only competition certificates exist, as a database row with an id and a hash: no PDF, no download, no email.
+- Email goes through Resend and is used for auth emails only (`packages/shared/src/auth-email`). There is no email for passing, funding or payouts.
+- No PDF library is installed.
+- The latest migration is `0068`. The next free number is `0069`.
+- The Graphify graph was refreshed and recorded CURRENT at `4d0e5de`.
+
+## 2. Models, effort and cost
+
+The founder is on the 20-dollar plan. Opus 5.5 coordinates (founder decision, 2026-11-11) and delegates the work: Sonnet 5.5 subagents implement, Opus subagents are spent only where a mistake costs money or data. Fable 5.2 is used once, for the final re-audit.
+
+| Role | Agent name | Model | Effort | Used for |
+|---|---|---|---|---|
+| Coordinator | main session | Opus 5.5 | high | Picks the work package, writes the brief, edits shared files, integrates, updates this board. Delegates implementation; does not write package code itself |
+| Standard implementer | `pv-implementer` | Sonnet 5.5 | medium | Tier B work packages, one fresh agent per package |
+| Critical implementer | `pv-critical` | Opus 5.5 | high | Tier A work packages only |
+| Reviewer | `pv-reviewer` | Sonnet 5.5 (Tier B), Opus 5.5 (Tier A) | high | Fresh agent, read-only, never reviews its own work |
+| Mechanic | `pv-mechanic` | Haiku 5.5 | low | Tier C: test-count pins, formatting, doc sync, tracker rows, graph refresh |
+| Final auditor | fresh session | Fable 5.2 | medium | Phase 6 only |
+
+Tiers:
+
+- **Tier A (critical):** engine risk and liquidation, ledger and payouts, payment settlement, migrations, backup and restore, authentication and authorization.
+- **Tier B (standard):** API features, tests, frontend, performance, CI, observability.
+- **Tier C (mechanical):** no judgement needed.
+
+Cost rules:
+
+1. At most 2 subagents run at once. Tier A packages run alone.
+2. One session handles 1 to 3 work packages, then writes the handoff (section 4, step 9) and stops. Do not start a package that cannot finish in the session.
+3. A Tier C task under about 10 lines is done by the coordinator directly; spawning an agent costs more than the edit.
+4. Graphify first, with the smallest budget that answers the question (1,200 to 4,000). Open only the files the graph points to.
+5. Targeted tests per package. The full local CI runs once per phase. GitHub CI runs once per phase (about 40 billed minutes each run). Never use `gh run rerun --failed`.
+6. Do not re-read this whole file or `FIX_PROGRESS.md` in a session. Read the board and the one package you take.
+7. The coordinator keeps its own Opus use small: short briefs, no file dumps, delegate reading and editing to subagents. If the Opus limit is reached, stop the session after writing the handoff; a Sonnet 5.5 session may continue as coordinator for Tier B and C packages only. Never downgrade a Tier A package to Sonnet.
+
+## 3. Rules that prevent loops and breakage
+
+1. One work package, one brief, one commit. The brief names the files the agent may edit. Editing outside that list is a failed package.
+2. Before any edit, list what calls or depends on the code (Graphify `explain` or `path`, then source) and name the tests that prove those callers still work.
+3. Reproduce first with a failing test, then fix, then run the targeted tests.
+4. At most two fix-and-review rounds per package. After the second, stop, mark the row `escalated`, and write the question and a recommended answer for the founder in the row.
+5. Only the coordinator edits shared wiring (`apps/api/src/app.module.ts`, module files shared by two packages, `scripts/ci/tests.mjs` count pins) and assigns migration numbers.
+6. Migrations are forward-only and additive. Never edit an applied migration. Every migration is tested on a fresh database and on a populated copy before its package closes.
+7. Money is `Decimal` in code and `NUMERIC` in PostgreSQL. No floating-point arithmetic on money, ever.
+8. If a fix would change a founder-approved rule in `DECISIONS.md`, stop and escalate. Do not work around it.
+9. Nothing is `done` without evidence: the command that was run and its result, written into the row.
+10. A package that turns out to be already fixed is closed with a confirming test, not re-implemented.
+
+## 4. Step-by-step process for every work package
+
+1. **Take** the first row in section 6 that is not `done`, `blocked` or `escalated` and whose dependencies are `done`. Set it to `doing` with the date.
+2. **Check the graph:** run the provenance check in `AGENTS.md`. If stale, refresh and record.
+3. **Discover:** one or two focused Graphify queries, then open the named files and tests.
+4. **Brief:** write 10 to 20 lines: goal, files allowed, callers to protect, acceptance tests, what must not change. Tier A briefs also state the failure mode being removed.
+5. **Implement:** spawn the agent for the package's tier with the brief (or do it directly for small Tier C work). Test first.
+6. **Verify:** the coordinator runs the targeted tests itself and reads the diff. Typecheck and lint for the touched packages.
+7. **Review:** spawn a fresh `pv-reviewer` on the diff. Tier A uses Opus. Fix accepted points once; a second failed review escalates (rule 4).
+8. **Commit:** one commit on `feature/pv-prod-ready-001`, conventional message with the package id, for example `fix(engine): reconcile only affected accounts [R-07]`.
+9. **Record:** set the row to `done` with the commit hash and the evidence line. Update the matching row in `FIX_PROGRESS.md` if it is an audit finding. Refresh Graphify, record provenance, confirm CURRENT. If the session ends mid-package, write `doing — handoff:` with what is finished and the exact next command.
+
+At the end of a phase: run the full local CI (`node scripts/ci/tests.mjs run <group> <dir>` per group in two waves, then `aggregate <dir>`), push the branch, open one PR to `main`, wait for green CI, merge with a merge commit, keep the branch.
+
+### Skills to load, by kind of work
+
+No new skills need installing; the installed set covers every package. Load only the one or two that match the package.
+
+| Work | Skills |
+|---|---|
+| Any discovery | `graphify` (project skill) |
+| Engine and risk | `/prop-venturas-trading-engine`, `/prop-venturas-risk-management`, `systematic-debugging` |
+| Migrations and schema | `/prop-venturas-database`, `database-migrations`, `postgres-patterns` |
+| Payments and payouts | `/prop-venturas-payment-integration`, `/prop-venturas-security` |
+| API work | `/prop-venturas-api-development`, `api-design` |
+| Frontend and certificates page | `/prop-venturas-frontend`, `/prop-venturas-design-system`, `accessibility` |
+| Tests | `/prop-venturas-testing`, `test-driven-development`, `e2e-testing` |
+| Security review | `security-review`, `threat-model` |
+| Backup, restore, deploy preparation | `/prop-venturas-deployment`, `deployment-patterns`, `operations:runbook` |
+| Before marking anything done | `verification-before-completion` |
+| Docs | `/prop-venturas-documentation` |
+
+The `prop-venturas-*` skills are user-invoked only; the coordinator reads their `SKILL.md` under `.agents/skills/` when a slash command is not available.
+
+## 5. Audit findings: verdicts at `4d0e5de`
+
+Read from source on 2026-11-11. "Fixed in code" still needs a confirming test before the row closes.
+
+| Verdict | Findings | Evidence |
+|---|---|---|
+| Fixed in code, tracker not updated | O-03, P-05, P-04, P-03 | `api-error.filter.ts` calls `reportError`; `NOWPAYMENTS_CREATE_ENABLED` is the checkout switch; NOWPayments evidence is re-fetched by the reconciler; the weekly-billing shortcut is gone from `payment-settlement.ts` |
+| In main as `wip` commits, never verified | R-08 (`f8b0328`), FI-01 (`3573fe5`), FI-02 (`28cb4b2`), FI-03 (`db7f3eb`) | Code present; R-08 still needs the live security suite |
+| Partly done | S-05, S-06, FE-02 | Caddy `deny_internal` blocks internal paths on public hosts, but the routes share the public listener; routes are lazy-loaded, bundle size not re-measured |
+| Open, confirmed | R-07, R-06, S-13, S-15, A-01, P-06, D-02, R-09, O-04, T-02, FI-04, DV-11, DV-08 | See section 6 rows |
+| Not yet checked (needs a running stack or deeper reading) | PF-01, PF-03, PF-04, PF-05, PF-06, PF-07, P-07, P-08, P-09, P-10, F-04, S-16, DB-02, A-03, FE-03, DV-03 | Checked inside their own package |
+| Blocked on counsel | L-01 | `LEGAL_REVIEW.md` |
+
+Three confirmed defects worth knowing before starting:
+
+- **R-07:** `apps/engine/src/main.ts:548-552` re-runs the full daily reconciliation every 5 seconds while any account has an issue. One bad account keeps trading unavailable for all.
+- **R-06:** the Plisio bug moved to the new provider. `nowpayments-ipn.controller.ts:65` calls `assertRateLimit` on `this.clients.redis` without `clients.connect()`. On a fresh API process the first webhook can fail.
+- **Brand leftover:** `apps/worker/src/competition-worker.ts:1053` still issues ids with the old `PZ-CERT-` prefix.
+
+## 6. Status board
+
+Status values: `todo`, `doing`, `done`, `blocked`, `escalated`. Dependencies are in the Needs column.
+
+### Phase 0 — Re-baseline (no product behavior change)
+
+| ID | Tier | Work | Needs | Status |
+|---|---|---|---|---|
+| P0-1 | C | Create branch `feature/pv-prod-ready-001` from main. Write the section 5 verdicts into `FIX_PROGRESS.md` rows and replace its "Next step" with a pointer here | — | doing — handoff: branch created and pointer added to `FIX_PROGRESS.md` (2026-11-11); remaining: write the section 5 verdicts into the table rows |
+| P0-2 | B | Add one confirming test each for O-03, P-05, P-04, P-03 and close them. Mark P-03 and S-16 obsolete only if the legacy route is proven unreachable | P0-1 | todo |
+| P0-3 | B | Verify the four `wip` findings (R-08, FI-01, FI-02, FI-03): run their tests, run `security-tests/stack.mjs` for R-08, close or reopen each | P0-1 | todo |
+| P0-4 | C | Docs: replace "Plisio active" with NOWPayments in `docs/00-START-HERE.md` and the other docs; keep Plisio only as history. Fix the stale "Current state" and phase register in `PV-ROLLING-MODEL-002-PROGRESS.md` | P0-1 | todo |
+| P0-5 | B | Bring the UI redesign `7ab5608` onto the branch (cherry-pick), run web, marketing, admin and support builds and tests | P0-1 | todo |
+
+Exit gate: `FIX_PROGRESS.md` matches the code; full local CI green.
+
+### Phase 1 — Trading engine
+
+| ID | Tier | Work | Needs | Status |
+|---|---|---|---|---|
+| R-07 | A | Reconcile only the accounts that have an issue; a quarantined account must not hold the Engine in RECONCILING or block other traders. Keep the full pass at the UTC boundary | P0-3 | todo |
+| PF-03 | A | Make UTC boundary recovery scale: batch or set-based instead of per-account round trips. Target: 20k accounts under 15 s | R-07 | todo |
+| PF-07 | A | Find why 60% of market orders return `503 ENGINE_UNAVAILABLE` at concurrency 32 (`perf/breach-latency.mjs`). Fix the queueing or timeout; a valid order must never be refused for load at this level | R-07 | todo |
+| PF-05 | B | Stop running the funded-news discovery function per account each second; cache per news window or run one set-based query | — | todo |
+| ENG-GATE | A | Rule-boundary tests for every breach rule at exactly the limit, one tick over and one tick under; crash-and-restart recovery test with open positions; breach latency p99 recorded from the FI-03 histogram | all above | todo |
+
+Exit gate: ENG-GATE green; no order refused in the PF-07 run; full local CI green.
+
+### Phase 2 — Database and disaster recovery
+
+| ID | Tier | Work | Needs | Status |
+|---|---|---|---|---|
+| R-06 | A | Connect Redis before the rate limiter in the NOWPayments webhook (and any other controller with the same pattern; search for `assertRateLimit` without `clients.connect()`). Test on a cold process | — | todo |
+| DB-MIG | A | Apply `0067` and `0068` to the dev database `propfirm_v2` after a `pg_dump` backup. Needs founder approval first | founder | blocked |
+| D-02 | A | Sign every backup set (detached signature with a key that is not on the server) and make `restore.sh` refuse an unsigned or wrongly signed set | — | todo |
+| DR-DRILL | A | Timed restore drill on a clean copy: full restore from a backup set, then point-in-time restore. Record measured recovery point and recovery time against the targets in `docs/08-infrastructure/backup-restore.md` (5-minute data loss, 4-hour recovery). Verify ledger balances and open positions after restore | D-02 | todo |
+| DR-ENGINE | A | Test Engine restart against a restored database: positions, daily references and pending liquidations recover without manual steps | DR-DRILL | todo |
+| DB-02 | A | Check which personal data columns are plaintext (date of birth, address, names). Encrypt what the KYC key already covers; write the decision for the rest | — | todo |
+| R-09 | B | Worker health per replica: one heartbeat row per instance, health covers every job loop | — | todo |
+| O-04 | C | Add a Prometheus alert for API database pool saturation in `ops/alerts.yml` with a test in `ops/alerts.test.yml` | — | todo |
+
+Exit gate: DR-DRILL and DR-ENGINE pass with timings recorded; full local CI green.
+
+### Phase 3 — Trader certificates (new feature)
+
+Design decisions are fixed in section 7. Do not redesign; escalate if something there cannot work.
+
+| ID | Tier | Work | Needs | Status |
+|---|---|---|---|---|
+| CERT-1 | A | Migration `0069_trader_certificates.sql`: table, unique keys, immutability trigger, revoke columns (section 7.2) | Phase 2 gate | todo |
+| CERT-2 | A | Issuance service: writes the certificate row in the same transaction as the lifecycle event that earns it (section 7.1), plus one outbox event `TraderCertificateIssued` | CERT-1 | todo |
+| CERT-3 | B | PDF renderer in `packages/shared` or a new `packages/certificates`: `pdf-lib`, brand kit from `packages/ui/src/brand`, deterministic output from the stored snapshot | CERT-1 | todo |
+| CERT-4 | B | Trader API: list my certificates, download one PDF. Owner check on every call; rate limited | CERT-2, CERT-3 | todo |
+| CERT-5 | B | Public verification endpoint and page `/verify/:publicId`: shows type, date, account size or payout amount, and status. No email, no full name unless the trader opted in | CERT-2 | todo |
+| CERT-6 | B | Email: Worker consumes `TraderCertificateIssued`, sends through Resend with the PDF attached and a link to the trader tab. Retries with backoff; failure never affects the lifecycle | CERT-3 | todo |
+| CERT-7 | B | Trader app: route `/app/certificates`, sidebar entry, cards with preview, download and copy-verification-link. Loading, empty and error states. Mobile layout | CERT-4 | todo |
+| CERT-8 | B | Admin: list, resend email, revoke with reason (audited). Support: read-only list | CERT-4 | todo |
+| CERT-9 | C | Rename the competition certificate prefix `PZ-CERT-` to `PV-CERT-` for new rows only; old ids stay valid | — | todo |
+| CERT-10 | B | End-to-end test: One-Step pass, funded activation and a paid payout each produce exactly one certificate, one email and a working download. Two-Step path covered at service level | CERT-2..8 | todo |
+
+Exit gate: CERT-10 green; security review of CERT-4 and CERT-5 by an Opus reviewer; full local CI green.
+
+### Phase 4 — Security and payout hardening
+
+| ID | Tier | Work | Needs | Status |
+|---|---|---|---|---|
+| A-01 | A | Global default-deny guard: every route needs an explicit `@Public()`, trader, admin, support or internal marker. A test fails when a route has none | — | todo |
+| S-13 | B | Internal routes authenticate before validating the body (guard, not in-handler check) | A-01 | todo |
+| S-05, S-06 | A | Move internal service routes off the public listener in API and Engine (separate internal port, as metrics already have). Keep the Caddy deny as a second layer | A-01 | todo |
+| P-06 | A | Production config refuses to start without the firm wallet address for every enabled payout rail | — | todo |
+| P-09 | B | Validate the payout wallet address for its network when the trader submits it | — | todo |
+| P-07, P-10 | A | Reconciliation: re-check the reference before persisting a verdict; a resolution id may be used once | — | todo |
+| P-08 | A | Check the BTC amount against trader net and the recorded rate within a stated tolerance | — | todo |
+| F-04 | A | A recorded sanctions or PEP match is never silently overridden by a later NO_MATCH; clearing needs an explicit audited admin decision | — | todo |
+| S-15 | A | TOTP encryption key ring with key id and a re-encryption job | — | todo |
+| S-16 | B | Remove the legacy challenge-checkout payment route or add the country gate and acceptance check | P0-2 | todo |
+
+Exit gate: `security-tests` suite green; no route without an auth marker; full local CI green.
+
+### Phase 5 — Performance and quality
+
+| ID | Tier | Work | Needs | Status |
+|---|---|---|---|---|
+| PF-04, PF-01 | B | Re-run `perf/api-load.js`. Fix the slowest three queries and the pool sizing. Target p95 under 300 ms at 150 virtual users | Phase 1 | todo |
+| PF-06 | B | Drain the challenge-completion outbox concurrently with a bounded pool | — | todo |
+| FI-04 | A | Set an explicit `Decimal` precision and rounding policy in `packages/shared/src/decimal` and prove no existing money test changes result | — | todo |
+| T-02 | C | Install coverage for Vitest; record the baseline; set the threshold at the baseline for money and risk packages | — | todo |
+| FE-02, FE-03 | B | Measure web bundle size; fix the failing contrast ratio | — | todo |
+| DV-11, DV-08, A-03 | C | Replace deprecated `prom-client`; add the pnpm supply-chain policy to the devtools workspace; fix the two files semgrep cannot parse | — | todo |
+
+Exit gate: performance targets met or the gap recorded for founder acceptance; full local CI green.
+
+### Phase 6 — Independent re-audit
+
+| ID | Tier | Work | Needs | Status |
+|---|---|---|---|---|
+| AUDIT-1 | — | Fresh Fable 5.2 session, read-only, runs `prop-venturas-fix-prompts/fix/10-reaudit-and-gate.md` part 10A against the branch. Codex and Antigravity review in parallel, read-only | Phases 0–5 | todo |
+| AUDIT-2 | A/B | Fix every Critical and High from AUDIT-1 as normal work packages | AUDIT-1 | todo |
+
+Exit gate: no open Critical or High. Remaining Medium and Low listed for the founder to accept or reject.
+
+### Phase 7 — Deployment preparation (no deployment)
+
+| ID | Tier | Work | Needs | Status |
+|---|---|---|---|---|
+| DEP-1 | B | `deploy/rehearsal/clean-copy-proof.sh` on the final tree; smoke checklist; rollback steps | Phase 6 | todo |
+| DEP-2 | C | One-page go-live checklist listing every founder input still missing | DEP-1 | todo |
+
+Deployment itself needs a separate, explicit founder authorization.
+
+### Founder inputs (cannot be done by a model)
+
+| Item | Blocks |
+|---|---|
+| Approve applying `0067` and `0068` to the dev database | DB-MIG |
+| Counsel sign-off (L-01) and updated legal pages that still say pre-launch | Go-live |
+| Staging host, NOWPayments API key and IPN secret | Phase 7 |
+| Offsite backup bucket and a backup-signing key kept off the server | D-02 in production |
+| Telegram bot token and numeric chat id for alerts | Alerts |
+| Resend sending domain verified for certificate emails | CERT-6 in production |
+| Confirm the certificate rules in section 7.1 | Phase 3 start |
+
+## 7. Certificates: fixed design
+
+### 7.1 When a certificate is issued
+
+These are the defaults; the founder confirms them before Phase 3 starts.
+
+| Certificate type | One-Step account | Two-Step account |
+|---|---|---|
+| `EVALUATION_PASSED` | When Phase 1 is passed (status `QUALIFIED`) | When Step 1 is passed, and again when Step 2 is passed |
+| `FUNDED_TRADER` | When the funded account is activated (`FundedAccountActivated`) | When the funded account is activated after Step 2 |
+| `PAYOUT` | Each time a payout reaches `PAID` with verified transfer evidence | Same |
+
+Funded activation is a paid step in the rolling model, so `FUNDED_TRADER` is issued on activation, not on qualification. The live catalog sells One-Step only today; the Two-Step path is built and tested at service level so it works the day Two-Step goes on sale.
+
+Each certificate is emailed automatically once and is always downloadable from the trader's Certificates tab.
+
+### 7.2 Data
+
+Table `trader_certificates` (migration `0069`):
+
+- `id` uuid; `public_id` text, unique, random (not sequential, not derived from another id), format `PV-CERT-` plus 16 base32 characters.
+- `user_id`, `account_id`, `type`, `source_type`, `source_id`.
+- Unique on (`type`, `source_type`, `source_id`): one lifecycle event can never produce two certificates.
+- `snapshot` jsonb, written once: display name, account size, product name, phase or step, profit or payout amount as decimal strings, currency, issue date.
+- `verification_hash` sha256 of the canonical snapshot.
+- `issued_at`; `revoked_at`, `revoked_by`, `revoke_reason` (null when valid).
+- `email_status` (`PENDING`, `SENT`, `FAILED`), `email_attempts`, `emailed_at`.
+- A trigger blocks any update to the snapshot, hash, type, source or owner after insert.
+
+PDFs are rendered on demand from the snapshot and never stored, so there is nothing extra to back up or restore.
+
+### 7.3 Loopholes this design must close
+
+Each is an acceptance test in CERT-2, CERT-4, CERT-5 or CERT-10.
+
+1. **Fake or self-issued certificates:** no API accepts a request to create one. Rows are written only by the server inside the lifecycle transaction.
+2. **Duplicates on retry or race:** the unique key plus `ON CONFLICT DO NOTHING`; the outbox event is written in the same transaction.
+3. **Downloading someone else's certificate:** every trader endpoint filters by the session user id; a wrong id returns 404, not 403.
+4. **Guessing ids on the public page:** random 80-bit public id, rate limit per address, identical response for unknown and malformed ids.
+5. **Privacy on the public page:** shows type, date, size or amount and status only. Name appears only if the trader opted in.
+6. **Pass later reversed** (breach wins a tie under FI-02, fraud finding, admin reversal): the certificate is revoked, the public page says revoked, download is refused. Revocation is audited.
+7. **Payout certificate before money moved:** issued only at `PAID` with verified transfer evidence, never at approval.
+8. **Wrong name:** the name comes from the KYC-verified legal name when KYC is approved, otherwise the profile name; captured once in the snapshot.
+9. **Injection through the name or product title:** PDF text is drawn as text, HTML email values are escaped, length capped.
+10. **Money formatting:** amounts are stored and printed from decimal strings; no number conversion.
+11. **Email outage:** sending is retried by the Worker with backoff and a cap; it never blocks or rolls back qualification, activation or payout.
+12. **Email to the wrong person:** the address is read from the verified account email at send time; a certificate is never emailed to an address supplied in a request.
+13. **Expensive PDF requests:** per-user rate limit and a size-bounded render.
+14. **Existing traders:** a one-off, idempotent backfill script issues certificates for past passes, activations and paid payouts with emails off by default.
+
+## 8. Start prompt
+
+Paste this into a new Claude Code session with the model set to Opus 5.5 (`/model opus`):
+
+```text
+Read docs/engineering/PV-PROD-READY-001-PLAN.md sections 2, 3, 4 and the status
+board in section 6. You are the Opus coordinator: delegate, do not implement
+package code yourself. Take the first work package that is
+not done, blocked or escalated and whose dependencies are done. Follow the
+nine-step process in section 4 exactly, using the agent for the package's tier
+(pv-implementer, pv-critical, pv-reviewer, pv-mechanic) and the effort level in
+section 2. Use Graphify first with the smallest sufficient budget. Do at most
+three work packages, update the status board with commit hash and evidence after
+each, then stop and tell me the percentage of the board that is done and what
+you need from me. Do not deploy and do not change any founder-approved rule.
+```
+
+To resume after a cutoff, paste the same prompt; the board and any `doing — handoff:` line tell the session where to continue.

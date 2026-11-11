@@ -15,6 +15,7 @@ This plan grants no authority to deploy, change infrastructure, or change a foun
 - Trader certificates do not exist in source. `apps/api/dist/modules/certificates` and `packages/database/dist/schema/certificates.d.ts` are stale build output from the first scaffold. Only competition certificates exist, as a database row with an id and a hash: no PDF, no download, no email.
 - Email goes through Resend and is used for auth emails only (`packages/shared/src/auth-email`). There is no email for passing, funding or payouts.
 - No PDF library is installed.
+- Trader notifications do not exist: no table, no API, no bell. The only trader socket is the Engine realtime channel (`TraderRealtimeBroadcaster`), which carries quotes, account status and risk messages. Admins have no way to message traders except support tickets.
 - The latest migration is `0068`. The next free number is `0069`.
 - The Graphify graph was refreshed and recorded CURRENT at `4d0e5de`.
 
@@ -85,7 +86,7 @@ No new skills need installing; the installed set covers every package. Load only
 | Migrations and schema | `/prop-venturas-database`, `database-migrations`, `postgres-patterns` |
 | Payments and payouts | `/prop-venturas-payment-integration`, `/prop-venturas-security` |
 | API work | `/prop-venturas-api-development`, `api-design` |
-| Frontend and certificates page | `/prop-venturas-frontend`, `/prop-venturas-design-system`, `accessibility` |
+| Frontend, certificates page, notification bell and admin compose page | `/prop-venturas-frontend`, `/prop-venturas-design-system`, `accessibility` |
 | Tests | `/prop-venturas-testing`, `test-driven-development`, `e2e-testing` |
 | Security review | `security-review`, `threat-model` |
 | Backup, restore, deploy preparation | `/prop-venturas-deployment`, `deployment-patterns`, `operations:runbook` |
@@ -175,6 +176,26 @@ Design decisions are fixed in section 7. Do not redesign; escalate if something 
 
 Exit gate: CERT-10 green; security review of CERT-4 and CERT-5 by an Opus reviewer; full local CI green.
 
+### Phase 3B — Trader notifications and admin messages (new feature)
+
+Design decisions are fixed in section 8. Do not redesign; escalate if something there cannot work.
+
+| ID | Tier | Work | Needs | Status |
+|---|---|---|---|---|
+| NOTIF-1 | A | Migration `0070_trader_notifications.sql`: `notifications` and `admin_broadcasts` tables, unique keys, partial unread index (section 8.2) | CERT-1 | todo |
+| NOTIF-2 | A | Notification writer: one function that inserts inside the caller's transaction, idempotent on (`user_id`, `source_type`, `source_id`). No other code writes the table | NOTIF-1 | todo |
+| NOTIF-3 | B | Wire the automatic events in section 8.1 to the writer, each inside the transaction that already records the event | NOTIF-2, CERT-2 | todo |
+| NOTIF-4 | B | Trader API: list (cursor paged), unread count, mark one read, mark all read. Owner check on every call; rate limited | NOTIF-2 | todo |
+| NOTIF-5 | B | Trader app: bell in the header of `apps/web/src/components/app-shell.tsx` with unread badge, dropdown of the latest 10, mark all read, and a full page at `/app/notifications` with category filter. Loading, empty and error states; keyboard and screen-reader support; mobile layout | NOTIF-4 | todo |
+| NOTIF-6 | B | Delivery by polling: unread count every 45 seconds while the tab is visible and on window focus; paused when hidden. This is the baseline connection and must work with the socket down | NOTIF-5 | todo |
+| NOTIF-7 | A | Admin messages, server side: new permission `NOTIFICATION_SEND`; create draft, preview recipient count, send, cancel, history. Worker fans out in batches of 1,000, idempotent per recipient. Every send is in the admin audit log | NOTIF-2 | todo |
+| NOTIF-8 | B | Admin app: Notifications page with compose form (title, body, optional internal link, audience), recipient-count preview, confirmation through the existing guarded-action dialog, and history with sent and read counts. "Send message" action on the trader detail page for one trader | NOTIF-7 | todo |
+| NOTIF-9 | A | Live push: after a notification is written, the API publishes the user id on a Redis channel; the Engine realtime gateway relays a content-free `NOTIFICATION_HINT` to that user's sockets; the app then fetches through the API. Prove quote latency and the order path are unchanged | NOTIF-6, Phase 1 gate | todo |
+| NOTIF-10 | B | Retention job in the Worker (delete read notifications after 90 days, all after 180); include notifications in the privacy export and deletion flows | NOTIF-2 | todo |
+| NOTIF-11 | B | End-to-end test: a payout paid produces one notification and the bell count rises; an admin message to all traders reaches each active trader exactly once; a trader cannot read or mark another trader's notification | NOTIF-3..8 | todo |
+
+Exit gate: NOTIF-11 green; security review of NOTIF-4 and NOTIF-7 by an Opus reviewer; full local CI green.
+
 ### Phase 4 — Security and payout hardening
 
 | ID | Tier | Work | Needs | Status |
@@ -209,7 +230,7 @@ Exit gate: performance targets met or the gap recorded for founder acceptance; f
 
 | ID | Tier | Work | Needs | Status |
 |---|---|---|---|---|
-| AUDIT-1 | — | Fresh Fable 5.2 session, read-only, runs `prop-venturas-fix-prompts/fix/10-reaudit-and-gate.md` part 10A against the branch. Codex and Antigravity review in parallel, read-only | Phases 0–5 | todo |
+| AUDIT-1 | — | Fresh Fable 5.2 session, read-only, runs `prop-venturas-fix-prompts/fix/10-reaudit-and-gate.md` part 10A against the branch. Codex and Antigravity review in parallel, read-only | Phases 0–5 including 3B | todo |
 | AUDIT-2 | A/B | Fix every Critical and High from AUDIT-1 as normal work packages | AUDIT-1 | todo |
 
 Exit gate: no open Critical or High. Remaining Medium and Low listed for the founder to accept or reject.
@@ -234,6 +255,7 @@ Deployment itself needs a separate, explicit founder authorization.
 | Telegram bot token and numeric chat id for alerts | Alerts |
 | Resend sending domain verified for certificate emails | CERT-6 in production |
 | Confirm the certificate rules in section 7.1 | Phase 3 start |
+| Confirm the notification events and who may send admin messages (section 8.1) | Phase 3B start |
 
 ## 7. Certificates: fixed design
 
@@ -285,7 +307,69 @@ Each is an acceptance test in CERT-2, CERT-4, CERT-5 or CERT-10.
 13. **Expensive PDF requests:** per-user rate limit and a size-bounded render.
 14. **Existing traders:** a one-off, idempotent backfill script issues certificates for past passes, activations and paid payouts with emails off by default.
 
-## 8. Start prompt
+## 8. Notifications: fixed design
+
+### 8.1 What creates a notification
+
+These are the defaults; the founder confirms them before Phase 3B starts.
+
+| Category | Automatic events |
+|---|---|
+| `ACCOUNT` | Evaluation phase or step passed; funded account activated; account breached or failed; account expired |
+| `PAYOUT` | Payout requested, approved, rejected, paid |
+| `BILLING` | Payment confirmed; renewal due soon; renewal failed |
+| `CERTIFICATE` | Certificate issued (links to the Certificates tab) |
+| `COMPLIANCE` | KYC approved, KYC rejected or more information needed |
+| `SUPPORT` | Support replied to a ticket |
+| `SECURITY` | Password changed; two-factor changed; sign-in from a new device |
+| `ADMIN_MESSAGE` | A message an admin sends by hand |
+
+Admin messages can go to one trader, to all active traders, or to a segment (traders with an evaluation account, traders with a funded account). Only admins with the `NOTIFICATION_SEND` permission can send. Support staff cannot send.
+
+A notification is information only. It never decides anything: account status, payout status and billing status are always read from their own records.
+
+### 8.2 Data
+
+Table `notifications` (migration `0070`):
+
+- `id` uuid, `user_id`, `category`, `title` (max 120 characters), `body` (plain text, max 1,000 characters).
+- `link_path`: optional, internal path only, must start with `/app/`.
+- `source_type`, `source_id`; unique on (`user_id`, `source_type`, `source_id`) so a retried event cannot notify twice.
+- `created_at`, `read_at`, `expires_at`.
+- Partial index on `user_id` where `read_at` is null, so the unread count stays fast.
+
+Table `admin_broadcasts`:
+
+- `id`, `created_by`, `audience_type` (`ONE_TRADER`, `ALL_ACTIVE`, `EVALUATION`, `FUNDED`), `audience_user_id` (for one trader).
+- `title`, `body`, `link_path` with the same limits.
+- `status` (`DRAFT`, `SENDING`, `SENT`, `CANCELLED`), `recipient_count`, `sent_at`.
+- Each recipient row in `notifications` carries source (`ADMIN_BROADCAST`, broadcast id).
+
+### 8.3 Connection: how the bell stays current
+
+1. **Polling is the baseline.** The app asks the API for the unread count every 45 seconds while the tab is visible, and immediately on window focus. Nothing else is required for the feature to work.
+2. **Live push is an addition** (NOTIF-9). The API publishes only the user id on Redis; the Engine realtime gateway sends a `NOTIFICATION_HINT` message with no content to that user's open sockets; the app then fetches through the API. If the socket or Redis is down, polling still delivers.
+3. Notification content never travels over the trading socket, and nothing in the order or risk path waits on notifications.
+
+### 8.4 Loopholes this design must close
+
+Each is an acceptance test in NOTIF-2, NOTIF-4, NOTIF-7 or NOTIF-11.
+
+1. **Script injection through an admin message:** title and body are plain text, stored as text and rendered as text. No HTML and no markdown.
+2. **Phishing through links:** only internal `/app/` paths are accepted; external addresses are refused at the API.
+3. **Reading or marking another trader's notifications:** every query filters by the session user id; a wrong id returns 404.
+4. **Mass-send by mistake or abuse:** dedicated permission, recipient-count preview, typed confirmation in the guarded-action dialog, per-admin rate limit, and an audit log entry for every draft, send and cancel.
+5. **Admin message pretending to be a system event:** admin messages always use the `ADMIN_MESSAGE` category and are labelled as a message from the Prop Venturas team; an admin cannot choose another category.
+6. **Duplicates on retry or Worker restart:** the unique key plus `ON CONFLICT DO NOTHING`; fan-out resumes from where it stopped.
+7. **Fan-out locking the database:** the Worker inserts in batches of 1,000 with short transactions, never one statement for all traders.
+8. **Sensitive data in a notification:** bodies carry no wallet address, identity document detail, password or token. Amounts are printed from decimal strings.
+9. **Messaging closed or banned accounts:** broadcasts go to active traders only.
+10. **Slowing trading:** the hint is content-free and best-effort; a test shows quote latency and order acceptance are unchanged with hints flowing.
+11. **Unbounded growth:** the retention job removes old rows; list endpoints are cursor paged with a size cap.
+12. **Privacy requests:** notifications are included in the trader's data export and removed on deletion.
+13. **Polling load:** the unread-count endpoint is one indexed query, rate limited per user, and stops while the tab is hidden.
+
+## 9. Start prompt
 
 Paste this into a new Claude Code session with the model set to Opus 5.5 (`/model opus`):
 

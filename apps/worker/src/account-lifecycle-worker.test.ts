@@ -121,4 +121,17 @@ describe("AccountLifecycleWorker", () => {
     expect(source).not.toMatch(/@propfirm\/database|DatabaseClient|\.query\(/);
     expect(source).not.toMatch(/\b(?:SELECT|INSERT|UPDATE|DELETE)\b/);
   });
+
+  it("R-09: ticks after a completed sweep and does not tick when the client throws", async () => {
+    const ok = new AccountLifecycleWorker(clientWith(() => Promise.resolve(summary())));
+    const okTick = vi.fn();
+    ok.onTick = okTick;
+    await ok.runOnce();
+    expect(okTick).toHaveBeenCalledTimes(1);
+    const failing = new AccountLifecycleWorker(clientWith(() => Promise.reject(new Error("api"))));
+    const failTick = vi.fn();
+    failing.onTick = failTick;
+    await expect(failing.runOnce()).rejects.toThrow("api");
+    expect(failTick).not.toHaveBeenCalled();
+  });
 });

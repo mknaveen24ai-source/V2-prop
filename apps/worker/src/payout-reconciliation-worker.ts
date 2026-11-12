@@ -32,6 +32,9 @@ export class PayoutReconciliationWorker {
     private readonly fetchImplementation: typeof fetch = fetch,
   ) {}
 
+  /** R-09: set by `startLoop`; called after each completed run. */
+  onTick: () => void = () => undefined;
+
   start(): void {
     if (this.timer !== null) return;
     this.stopping = false;
@@ -76,6 +79,7 @@ export class PayoutReconciliationWorker {
           ...result.data,
         }),
       );
+      this.onTick();
     } catch (error: unknown) {
       console.error(
         JSON.stringify({

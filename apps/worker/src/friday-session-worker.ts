@@ -4,6 +4,8 @@ export class FridaySessionWorker {
   private stopping = false;
   private active: Promise<void> | undefined;
   constructor(private readonly database: DatabaseClient) {}
+  /** R-09: set by `startLoop`; called after each completed run. */
+  onTick: () => void = () => undefined;
   start(): void {
     this.stopping = false;
     this.schedule();
@@ -23,6 +25,7 @@ export class FridaySessionWorker {
             created: count,
           });
           console.info(JSON.stringify({ event: "FRIDAY_CLOSE_RECONCILED", created: count }));
+          this.onTick();
         })
         .catch(() => {
           console.error(JSON.stringify({ event: "FRIDAY_CLOSE_RECONCILIATION_FAILED" }));

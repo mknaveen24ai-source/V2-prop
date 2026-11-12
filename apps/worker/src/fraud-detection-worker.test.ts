@@ -219,4 +219,46 @@ describe("FraudDetectionWorker", () => {
     await vi.advanceTimersByTimeAsync(180_000);
     expect(fetchImplementation).toHaveBeenCalledOnce();
   });
+
+  it("R-09: ticks when the trade correlation succeeds, even if the identity scan fails", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    vi.spyOn(console, "info").mockImplementation(() => undefined);
+    const fetchImplementation = vi.fn<typeof fetch>().mockRejectedValue(new Error("api down"));
+    const correlate = vi.fn().mockResolvedValue(CORRELATION_OK);
+    const worker = new FraudDetectionWorker(
+      POOL,
+      "http://api",
+      "s",
+      1_000,
+      60_000,
+      fetchImplementation,
+      correlate,
+    );
+    const onTick = vi.fn();
+    worker.onTick = onTick;
+    await worker.runOnce();
+    expect(onTick).toHaveBeenCalledTimes(1);
+  });
+
+  it("R-09: does not tick when the trade correlation throws", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    vi.spyOn(console, "info").mockImplementation(() => undefined);
+    const fetchImplementation = vi
+      .fn<typeof fetch>()
+      .mockImplementation(() => Promise.resolve(IDENTITY_OK.clone()));
+    const correlate = vi.fn().mockRejectedValue(new Error("db down"));
+    const worker = new FraudDetectionWorker(
+      POOL,
+      "http://api",
+      "s",
+      1_000,
+      60_000,
+      fetchImplementation,
+      correlate,
+    );
+    const onTick = vi.fn();
+    worker.onTick = onTick;
+    await worker.runOnce();
+    expect(onTick).not.toHaveBeenCalled();
+  });
 });

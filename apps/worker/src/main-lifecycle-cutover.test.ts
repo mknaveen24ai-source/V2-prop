@@ -13,7 +13,9 @@ describe("Worker entrypoint cutover composition (T6)", () => {
   it("starts the account lifecycle Worker through the authenticated API client", () => {
     expect(main).toContain("new AccountLifecycleWorker(");
     expect(main).toContain("new HttpAccountLifecycleApiClient(");
-    expect(main).toContain("accountLifecycle.start()");
+    expect(main).toMatch(
+      /const accountLifecycle = startLoop\(loopHealth,[\s\S]*?new AccountLifecycleWorker/,
+    );
     expect(main).toContain('{ name: "account-lifecycle", stop: () => accountLifecycle.stop() }');
   });
 

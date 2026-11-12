@@ -123,6 +123,9 @@ export class CompetitionWorker {
     private readonly intervalMilliseconds = 1_000,
   ) {}
 
+  /** R-09: set by `startLoop`; called after each completed run. */
+  onTick: () => void = () => undefined;
+
   start(): void {
     if (this.#timer !== undefined) return;
     this.#stopping = false;
@@ -169,6 +172,7 @@ export class CompetitionWorker {
         }
         processed += 1;
       }
+      this.onTick();
       return processed;
     } finally {
       this.#running = false;

@@ -38,6 +38,9 @@ export class AuthEmailWorker {
     private readonly intervalMilliseconds = 5_000,
   ) {}
 
+  /** R-09: set by `startLoop`; called after each completed run. */
+  onTick: () => void = () => undefined;
+
   start(): void {
     if (this.#timer !== undefined) return;
     this.#stopping = false;
@@ -60,7 +63,11 @@ export class AuthEmailWorker {
   }
 
   async #runOnce(now: Date, limit: number): Promise<number> {
-    if (this.#running || this.config.provider === "disabled") return 0;
+    if (this.#running) return 0;
+    if (this.config.provider === "disabled") {
+      this.onTick();
+      return 0;
+    }
     this.#running = true;
     let handled = 0;
     try {
@@ -69,6 +76,7 @@ export class AuthEmailWorker {
         if (row === undefined) break;
         await this.process(row, now);
       }
+      this.onTick();
       return handled;
     } finally {
       this.#running = false;

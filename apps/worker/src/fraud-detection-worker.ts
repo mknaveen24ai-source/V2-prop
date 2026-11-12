@@ -53,6 +53,9 @@ export class FraudDetectionWorker {
     private readonly correlate: TradeCorrelation = (pool) => runIncrementalTradeCorrelation(pool),
   ) {}
 
+  /** R-09: set by `startLoop`; called after each completed run. */
+  onTick: () => void = () => undefined;
+
   start(): void {
     if (this.#timer !== undefined) return;
     this.#stopping = false;
@@ -78,13 +81,15 @@ export class FraudDetectionWorker {
     try {
       await this.#identityScan();
       if (this.#stopping) return;
-      await this.#tradeCorrelation();
+      // R-09: the loop ticks only when the database-local correlation succeeded; the identity
+      // scan is a remote API call and may fail without making this replica unhealthy.
+      if (await this.#tradeCorrelation()) this.onTick();
     } finally {
       this.#running = false;
     }
   }
 
-  async #identityScan(): Promise<void> {
+  async #identityScan(): Promise<boolean> {
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), this.timeoutMilliseconds);
     try {
@@ -108,6 +113,7 @@ export class FraudDetectionWorker {
             : { decryptFailures: result.data.sync["decryptFailures"] ?? 0 }),
         }),
       );
+      return true;
     } catch (error: unknown) {
       console.error(
         JSON.stringify({
@@ -115,12 +121,13 @@ export class FraudDetectionWorker {
           error: error instanceof Error ? error.name : "UnknownError",
         }),
       );
+      return false;
     } finally {
       clearTimeout(timeout);
     }
   }
 
-  async #tradeCorrelation(): Promise<void> {
+  async #tradeCorrelation(): Promise<boolean> {
     try {
       const outcome = await this.correlate(this.database.pool);
       console.info(
@@ -137,6 +144,7 @@ export class FraudDetectionWorker {
               }),
         }),
       );
+      return true;
     } catch (error: unknown) {
       console.error(
         JSON.stringify({
@@ -144,6 +152,7 @@ export class FraudDetectionWorker {
           error: error instanceof Error ? error.name : "UnknownError",
         }),
       );
+      return false;
     }
   }
 }

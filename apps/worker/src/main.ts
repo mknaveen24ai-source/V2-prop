@@ -9,6 +9,7 @@ import {
   databaseOperationalMetrics,
   recordWorkerHeartbeat,
 } from "@propfirm/database";
+import { randomUUID } from "node:crypto";
 import {
   configureCrashFlushTimeout,
   createMetricsRegistry,
@@ -29,6 +30,7 @@ import {
 import { AuthEmailWorker } from "./auth-email-worker.js";
 import { PaymentReconciliationWorker } from "./payment-reconciliation-worker.js";
 import {
+  FRAUD_DETECTION_INTERVAL_MILLISECONDS,
   FRAUD_IDENTITY_SCAN_TIMEOUT_MILLISECONDS,
   FraudDetectionWorker,
 } from "./fraud-detection-worker.js";
@@ -41,9 +43,14 @@ import {
   createWorkerHealthRoute,
   postgresHeartbeatAgeReader,
 } from "./health.js";
+import { LoopHealth, startLoop } from "./loop-health.js";
 import { shutdownWorker } from "./shutdown.js";
 
 const config = loadWorkerConfig();
+// R-09: one id per replica, and one registry the job loops report to; /health serves both.
+const instanceId = `worker-${randomUUID()}`;
+const loopHealth = new LoopHealth();
+const requestTimeout = config.internal.requestTimeoutMilliseconds;
 configureCrashFlushTimeout(config.observability.crashFlushTimeoutMilliseconds);
 // O-01: error tracking is off (no SDK load, no network) unless SENTRY_DSN is set.
 await initErrorReporting({
@@ -90,68 +97,105 @@ operationalReporter.start();
 // MANUAL-NEWS-001: calendar publication belongs exclusively to Admin.
 // Phase 9: the account lifecycle (inactivity and unpaid-expiry terminals) is owned by the API
 // sweep; the legacy funded 30-day inactivity worker is retired and no longer started.
-const accountLifecycle = new AccountLifecycleWorker(
-  new HttpAccountLifecycleApiClient(
+const accountLifecycle = startLoop(loopHealth, {
+  name: "account-lifecycle",
+  intervalMilliseconds: 60_000,
+  graceMilliseconds: requestTimeout * 5,
+  worker: new AccountLifecycleWorker(
+    new HttpAccountLifecycleApiClient(
+      config.internal.apiBaseUrl,
+      config.internal.authSecret,
+      config.internal.requestTimeoutMilliseconds,
+    ),
+  ),
+});
+const competitions = startLoop(loopHealth, {
+  name: "competitions",
+  intervalMilliseconds: 1_000,
+  // One run can make up to 25 API calls (operation limit), each bounded by the request timeout.
+  graceMilliseconds: requestTimeout * 25,
+  worker: new CompetitionWorker(
+    database,
+    new HttpCompetitionRewardApiClient(
+      config.internal.apiBaseUrl,
+      config.internal.authSecret,
+      config.internal.requestTimeoutMilliseconds,
+    ),
+  ),
+});
+const authEmail = startLoop(loopHealth, {
+  name: "auth-email",
+  intervalMilliseconds: 5_000,
+  // One run sends up to 25 emails, each bounded by the auth email request timeout.
+  graceMilliseconds: config.authEmail.requestTimeoutMilliseconds * 25,
+  worker: new AuthEmailWorker(database, config.authEmail),
+});
+const paymentReconciliation = startLoop(loopHealth, {
+  name: "payment-reconciliation",
+  intervalMilliseconds: config.paymentReconciliation.intervalMilliseconds,
+  graceMilliseconds: config.paymentReconciliation.requestTimeoutMilliseconds,
+  worker: new PaymentReconciliationWorker(
     config.internal.apiBaseUrl,
     config.internal.authSecret,
-    config.internal.requestTimeoutMilliseconds,
+    // XR1-M3: the reconcile endpoint makes sequential provider calls, so it gets its own deadline.
+    config.paymentReconciliation.requestTimeoutMilliseconds,
+    config.paymentReconciliation.intervalMilliseconds,
   ),
-);
-accountLifecycle.start();
-const competitions = new CompetitionWorker(
-  database,
-  new HttpCompetitionRewardApiClient(
-    config.internal.apiBaseUrl,
-    config.internal.authSecret,
-    config.internal.requestTimeoutMilliseconds,
-  ),
-);
-competitions.start();
-const authEmail = new AuthEmailWorker(database, config.authEmail);
-authEmail.start();
-const paymentReconciliation = new PaymentReconciliationWorker(
-  config.internal.apiBaseUrl,
-  config.internal.authSecret,
-  // XR1-M3: the reconcile endpoint makes sequential provider calls, so it gets its own deadline.
-  config.paymentReconciliation.requestTimeoutMilliseconds,
-  config.paymentReconciliation.intervalMilliseconds,
-);
-paymentReconciliation.start();
+});
 // F-01/F-02: identity linkage (through the API, which holds the decryption keys) and trade
 // correlation; flags hold payouts through the release gate, nothing here moves money.
-const fraudDetection = new FraudDetectionWorker(
-  database,
-  config.internal.apiBaseUrl,
-  config.internal.authSecret,
-  Math.max(config.internal.requestTimeoutMilliseconds, FRAUD_IDENTITY_SCAN_TIMEOUT_MILLISECONDS),
-);
-fraudDetection.start();
-const payoutReconciliation = new PayoutReconciliationWorker(
-  config.internal.apiBaseUrl,
-  config.internal.authSecret,
-  config.internal.requestTimeoutMilliseconds,
-  config.payoutReconciliation.intervalMilliseconds,
-);
-payoutReconciliation.start();
-const privacyJobs = new PrivacyWorker(
-  config.internal.apiBaseUrl,
-  config.internal.authSecret,
-  config.internal.requestTimeoutMilliseconds,
-  config.privacyJobs.intervalMilliseconds,
-);
-privacyJobs.start();
-const challengeCompletion = new ChallengeCompletionWorker(
-  database,
-  new HttpChallengeCompletionApiClient(
+const fraudDetection = startLoop(loopHealth, {
+  name: "fraud-detection",
+  intervalMilliseconds: FRAUD_DETECTION_INTERVAL_MILLISECONDS,
+  graceMilliseconds: Math.max(requestTimeout, FRAUD_IDENTITY_SCAN_TIMEOUT_MILLISECONDS) * 2,
+  worker: new FraudDetectionWorker(
+    database,
+    config.internal.apiBaseUrl,
+    config.internal.authSecret,
+    Math.max(config.internal.requestTimeoutMilliseconds, FRAUD_IDENTITY_SCAN_TIMEOUT_MILLISECONDS),
+  ),
+});
+const payoutReconciliation = startLoop(loopHealth, {
+  name: "payout-reconciliation",
+  intervalMilliseconds: config.payoutReconciliation.intervalMilliseconds,
+  graceMilliseconds: requestTimeout,
+  worker: new PayoutReconciliationWorker(
     config.internal.apiBaseUrl,
     config.internal.authSecret,
     config.internal.requestTimeoutMilliseconds,
+    config.payoutReconciliation.intervalMilliseconds,
   ),
-);
-challengeCompletion.start();
+});
+const privacyJobs = startLoop(loopHealth, {
+  name: "privacy-jobs",
+  intervalMilliseconds: config.privacyJobs.intervalMilliseconds,
+  graceMilliseconds: requestTimeout,
+  worker: new PrivacyWorker(
+    config.internal.apiBaseUrl,
+    config.internal.authSecret,
+    config.internal.requestTimeoutMilliseconds,
+    config.privacyJobs.intervalMilliseconds,
+  ),
+});
+const challengeCompletion = startLoop(loopHealth, {
+  name: "challenge-completion",
+  intervalMilliseconds: 1_000,
+  graceMilliseconds: requestTimeout * 25,
+  worker: new ChallengeCompletionWorker(
+    database,
+    new HttpChallengeCompletionApiClient(
+      config.internal.apiBaseUrl,
+      config.internal.authSecret,
+      config.internal.requestTimeoutMilliseconds,
+    ),
+  ),
+});
 
-const fridaySessions = new FridaySessionWorker(database);
-fridaySessions.start();
+const fridaySessions = startLoop(loopHealth, {
+  name: "friday-sessions",
+  intervalMilliseconds: 5_000,
+  worker: new FridaySessionWorker(database),
+});
 const keepAlive = setInterval(() => undefined, 60_000);
 
 // Internal-only listener for the container health check and Prometheus: published nowhere,
@@ -178,6 +222,8 @@ const internalListener = await startInternalListener({
       readHeartbeatAgeSeconds: postgresHeartbeatAgeReader(healthDatabase),
       maxHeartbeatAgeSeconds: config.health.heartbeatMaxAgeSeconds,
       readAuthorityState: () => authorityGate.state(),
+      instanceId,
+      readLoops: () => loopHealth.snapshot(),
     }),
   },
 });

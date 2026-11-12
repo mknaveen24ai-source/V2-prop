@@ -19,6 +19,9 @@ export class AccountLifecycleWorker {
     private readonly intervalMilliseconds = 60_000,
   ) {}
 
+  /** R-09: set by `startLoop`; called after each completed run. */
+  onTick: () => void = () => undefined;
+
   start(): void {
     if (this.#timer !== undefined) return;
     this.#stopping = false;
@@ -53,6 +56,7 @@ export class AccountLifecycleWorker {
           console.info("ACCOUNT_LIFECYCLE_LAG_SECONDS", summary.maxLagSeconds);
         if (!summary.more) break;
       }
+      this.onTick();
       return summaries;
     } finally {
       this.#running = false;

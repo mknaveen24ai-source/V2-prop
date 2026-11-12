@@ -24,6 +24,9 @@ export class ChallengeCompletionWorker {
     private readonly intervalMilliseconds = 1_000,
   ) {}
 
+  /** R-09: set by `startLoop`; called after each completed run. */
+  onTick: () => void = () => undefined;
+
   start(): void {
     if (this.#timer !== undefined) return;
     this.#stopping = false;
@@ -82,6 +85,7 @@ export class ChallengeCompletionWorker {
           );
         }
       }
+      this.onTick();
       return handled;
     } finally {
       this.#running = false;

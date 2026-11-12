@@ -107,6 +107,32 @@
 		import spa_csp
 		encode zstd gzip
 		root * {args[0]}
+		# PERF-4: Vite names every file under assets/ by content hash, so existing /assets/ files can be
+		# cached forever. index.html, the SPA fallback (try_files) and a missing /assets/ file (which
+		# falls back to index.html) are always revalidated.
+		@hashed {
+			path /assets/*
+			file {
+				root {args[0]}
+			}
+		}
+		@unhashed not {
+			path /assets/*
+			file {
+				root {args[0]}
+			}
+		}
+		@miss {
+			path /assets/*
+			not {
+				file {
+					root {args[0]}
+				}
+			}
+		}
+		header @hashed Cache-Control "public, max-age=31536000, immutable"
+		header @unhashed Cache-Control "no-cache"
+		header @miss Cache-Control "no-cache"
 		try_files {path} /index.html
 		file_server
 	}

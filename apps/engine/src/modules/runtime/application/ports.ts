@@ -19,6 +19,8 @@ export interface EngineOwnershipPort {
 
 export interface EngineDailyRiskRecoveryPort {
   recover(): Promise<void>;
+  /** Boundary recovery for one account (R-07 per-account re-check between full passes). */
+  recoverAccount?(accountId: string): Promise<void>;
   quarantine?(issues: readonly EngineReconciliationIssue[]): Promise<void>;
 }
 

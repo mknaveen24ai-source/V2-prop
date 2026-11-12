@@ -52,6 +52,55 @@ export interface EngineRuntimeStatus {
 
 export const ENGINE_READINESS_CONTRACT = "engine-readiness/v2";
 
+/** What the 5 s daily-boundary tick should do (R-07). */
+export type DailyBoundaryWork = "FULL" | "ACCOUNTS" | "NONE";
+
+/** Every tick this close before 00:00 UTC runs the full pass. */
+export const DAILY_BOUNDARY_FULL_PASS_WINDOW_MILLISECONDS = 120_000;
+
+/** At most this many quarantined accounts are re-checked by one per-account pass. */
+export const ACCOUNT_RECONCILIATION_BATCH_SIZE = 16;
+
+/** Phases that own their first pass themselves (startup, a running pass) or have no authority. */
+const PHASES_WITHOUT_DAILY_PASS_DUTY: ReadonlySet<EngineRuntimePhase> = new Set([
+  "STARTING",
+  "ACQUIRING_OWNERSHIP",
+  "OWNERSHIP_UNRESOLVED",
+  "HYDRATING",
+  "RECONCILING",
+  "STOPPING",
+  "STOPPED",
+  "FAILED",
+]);
+
+/** True from 120 s before the next 00:00 UTC until that boundary. */
+function withinDailyBoundaryFullPassWindow(now: Date): boolean {
+  const nextBoundary = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() + 1);
+  return nextBoundary - now.getTime() <= DAILY_BOUNDARY_FULL_PASS_WINDOW_MILLISECONDS;
+}
+
+/** FULL near 00:00 UTC, on RECONCILIATION_FAILED, or while today's UTC day has no successful
+ * full pass (including one invalidated by a failed quarantine write); ACCOUNTS when a serving
+ * Engine has quarantined accounts; otherwise NONE. A quarantined account alone never asks for
+ * the full pass, so it can never hold every other trader behind RECONCILING. */
+export function selectDailyBoundaryWork(input: {
+  readonly now: Date;
+  readonly phase: EngineRuntimePhase;
+  readonly issueCount: number;
+  readonly lastFullPassDay: string | undefined;
+}): DailyBoundaryWork {
+  const { now, phase, issueCount, lastFullPassDay } = input;
+  if (withinDailyBoundaryFullPassWindow(now) || phase === "RECONCILIATION_FAILED") return "FULL";
+  if (
+    !PHASES_WITHOUT_DAILY_PASS_DUTY.has(phase) &&
+    lastFullPassDay !== now.toISOString().slice(0, 10)
+  )
+    return "FULL";
+  if ((phase === "READY" || phase === "WAITING_FOR_MARKET_DATA") && issueCount > 0)
+    return "ACCOUNTS";
+  return "NONE";
+}
+
 /** Separated readiness dimensions (CTO-PV1-002). Process liveness is `/live`. `serviceReady`
  * is `/ready`: authoritative command service with mandatory recovery complete. Trading
  * admission is reported per dimension and never coupled to every symbol being fresh: one
@@ -206,6 +255,14 @@ export class EngineRuntime {
   #riskContinuity: EngineRiskContinuityPort | undefined;
   #stopPromise: Promise<EngineRuntimeStatus> | undefined;
   #dailyRecoveryPromise: Promise<EngineRuntimeStatus> | undefined;
+  /** UTC day of the last full pass whose quarantine write succeeded; cleared when one fails. */
+  #lastFullPassDay: string | undefined;
+  /** Bumped by every full pass; a per-account result from an older generation is discarded. */
+  #boundaryGeneration = 0;
+  #accountReconciliationPromise: Promise<void> | undefined;
+  #accountReconciliationCursor: string | undefined;
+  /** Per account, the sorted issue codes whose quarantine the per-account pass last wrote. */
+  readonly #accountQuarantineWritten = new Map<string, string>();
 
   constructor(
     readonly instanceId: string,
@@ -247,6 +304,11 @@ export class EngineRuntime {
 
   get hotState(): EngineHotState | null {
     return this.#hotState;
+  }
+
+  /** UTC day of the last successful full pass, or undefined when none is trusted for today. */
+  get lastFullPassDay(): string | undefined {
+    return this.#lastFullPassDay;
   }
 
   get terminalRecoveryAvailable(): boolean {
@@ -907,6 +969,9 @@ export class EngineRuntime {
       this.#hotState = new EngineHotState(snapshot);
 
       this.#phase = "RECONCILING";
+      this.#boundaryGeneration += 1;
+      this.#lastFullPassDay = undefined;
+      this.#accountQuarantineWritten.clear();
       let boundaryRecoveryFailed = false;
       if (this.dailyRiskRecovery !== undefined) {
         try {
@@ -930,8 +995,10 @@ export class EngineRuntime {
           reason: "UTC_BOUNDARY_BATCH_INCOMPLETE",
         }));
       }
-      if (!boundaryRecoveryFailed)
-        await this.dailyRiskRecovery?.quarantine?.(this.#reconciliationIssues);
+      if (!boundaryRecoveryFailed && this.dailyRiskRecovery !== undefined) {
+        await this.dailyRiskRecovery.quarantine?.(this.#reconciliationIssues);
+        this.#lastFullPassDay = this.#validatedDailyRiskTradingDay;
+      }
       for (const participant of this.#recoveryParticipants) await participant.load();
       if (!this.#ownershipAcquired || this.status().phase === "STOPPING") return this.status();
       if (boundaryRecoveryFailed || !this.#hasIndependentAccounts()) {
@@ -1026,7 +1093,11 @@ export class EngineRuntime {
   }
 
   async #recoverDailyBoundary(): Promise<EngineRuntimeStatus> {
+    this.#boundaryGeneration += 1;
+    this.#accountQuarantineWritten.clear();
     this.#phase = "RECONCILING";
+    // A running per-account re-check finishes (and discards its result) before this pass reads.
+    await this.#accountReconciliationPromise?.catch(() => undefined);
     await Promise.all([...this.#inFlightAccountCommands]);
     if (!this.#ownershipAcquired || this.status().phase === "STOPPING") return this.status();
     try {
@@ -1041,6 +1112,7 @@ export class EngineRuntime {
         this.#validatedDailyRiskTradingDay,
       );
       await this.dailyRiskRecovery?.quarantine?.(this.#reconciliationIssues);
+      this.#lastFullPassDay = this.#validatedDailyRiskTradingDay;
       if (!this.#hasIndependentAccounts()) {
         this.#phase = "RECONCILIATION_FAILED";
         this.marketData.updateRequiredSymbols(this.#verifiedSymbols());
@@ -1055,11 +1127,156 @@ export class EngineRuntime {
       else this.#phase = "WAITING_FOR_MARKET_DATA";
       return this.status();
     } catch (error: unknown) {
+      this.#lastFullPassDay = undefined;
       if (!this.#ownershipAcquired || this.status().phase === "STOPPING") return this.status();
       this.#databaseHealthy = false;
       this.#phase = "RECONCILIATION_FAILED";
       throw error;
     }
+  }
+
+  /** R-07: re-checks up to 16 quarantined accounts, round-robin, between full passes. Never
+   * changes the phase and never runs beside a full pass. Each account runs in its own lane:
+   * account boundary recovery, a durable reload, reconciliation of that account alone, then
+   * its hot state and only its issues are replaced and any remaining issue is quarantined
+   * again. A recover or load failure keeps only that account quarantined. A failed quarantine
+   * write clears today's full pass, so the next decision is FULL (fail closed), and rejects.
+   * An account is released only after market data accepts its requirements; an unchanged
+   * quarantine is not re-written; no account re-check starts inside the pre-midnight window. */
+  reconcileAccountIssues(): Promise<void> {
+    this.#accountReconciliationPromise ??= this.#reconcileAccountIssues().finally(() => {
+      this.#accountReconciliationPromise = undefined;
+    });
+    return this.#accountReconciliationPromise;
+  }
+
+  async #reconcileAccountIssues(): Promise<void> {
+    if (
+      this.dailyRiskRecovery?.recoverAccount === undefined ||
+      this.#dailyRecoveryPromise !== undefined ||
+      (this.#phase !== "READY" && this.#phase !== "WAITING_FOR_MARKET_DATA") ||
+      !this.#databaseHealthy
+    )
+      return;
+    const generation = this.#boundaryGeneration;
+    for (const accountId of this.#nextAccountReconciliationBatch()) {
+      // The pre-midnight window belongs to the full pass: no new account re-check starts in it.
+      if (
+        !this.#accountReconciliationCurrent(generation) ||
+        withinDailyBoundaryFullPassWindow(this.clock.now())
+      )
+        return;
+      this.#accountReconciliationCursor = accountId;
+      try {
+        await this.#trackCommand(
+          this.#commands.run(accountId, () => this.#reconcileOneAccount(accountId, generation)),
+        );
+      } catch (error: unknown) {
+        // The account stays quarantined in memory; durable evidence of it is now unproven.
+        this.#lastFullPassDay = undefined;
+        throw error;
+      }
+    }
+  }
+
+  /** Quarantined accounts after the cursor first, wrapping, at most one batch. */
+  #nextAccountReconciliationBatch(): readonly string[] {
+    const accountIds = [
+      ...new Set(this.#reconciliationIssues.map((issue) => issue.tradingAccountId)),
+    ].sort();
+    const cursor = this.#accountReconciliationCursor;
+    const start = cursor === undefined ? 0 : accountIds.findIndex((id) => id > cursor);
+    const ordered =
+      start <= 0 ? accountIds : [...accountIds.slice(start), ...accountIds.slice(0, start)];
+    return ordered.slice(0, ACCOUNT_RECONCILIATION_BATCH_SIZE);
+  }
+
+  /** Same full-pass generation, today's full pass still trusted, authority still held. */
+  #accountReconciliationCurrent(generation: number): boolean {
+    return (
+      generation === this.#boundaryGeneration &&
+      this.#lastFullPassDay === this.clock.now().toISOString().slice(0, 10) &&
+      this.#ownershipAcquired &&
+      this.#hotState !== null &&
+      this.#phase !== "STOPPING" &&
+      this.#phase !== "STOPPED" &&
+      this.#phase !== "FAILED"
+    );
+  }
+
+  async #reconcileOneAccount(accountId: string, generation: number): Promise<void> {
+    if (!this.#accountReconciliationCurrent(generation)) return;
+    let account: HydratedTradingAccount | null;
+    try {
+      await this.dailyRiskRecovery!.recoverAccount!(accountId);
+      if (!this.#accountReconciliationCurrent(generation)) return;
+      account =
+        this.repository.loadAccount !== undefined
+          ? await this.repository.loadAccount(accountId)
+          : ((await this.repository.load()).accounts.find((item) => item.id === accountId) ?? null);
+    } catch (error: unknown) {
+      try {
+        console.error(
+          JSON.stringify({
+            event: "ENGINE_ACCOUNT_RECONCILIATION_FAILED",
+            tradingAccountId: accountId,
+            reason: error instanceof Error ? error.message : "UNKNOWN_FAILURE",
+          }),
+        );
+      } catch {
+        // Diagnostics never change containment.
+      }
+      return;
+    }
+    if (!this.#accountReconciliationCurrent(generation)) return;
+    const issues =
+      account === null
+        ? []
+        : reconcileHydratedState(
+            { accounts: [account], hydratedAt: this.clock.now() },
+            this.clock.now().toISOString().slice(0, 10),
+          );
+    // An account the database no longer gives to the Engine leaves hot state, as a full pass does.
+    const hotState = this.#hotState!;
+    if (hotState.getAccount(accountId) !== undefined) hotState.removeAccount(accountId);
+    if (account !== null) hotState.addAccount(account);
+    const otherIssues = this.#reconciliationIssues.filter(
+      (issue) => issue.tradingAccountId !== accountId,
+    );
+    const nextIssues = Object.freeze([...otherIssues, ...issues]);
+    // Requirements only; provider readiness keeps its own path and this pass writes no phase.
+    // The account is released only after market data accepts the requirements it would add.
+    try {
+      this.marketData.updateRequiredSymbols(this.#verifiedSymbols(nextIssues));
+    } catch (error: unknown) {
+      this.#reconciliationIssues = Object.freeze([
+        ...otherIssues,
+        ...issues,
+        {
+          code: "ACCOUNT_SNAPSHOT_INCONSISTENT" as const,
+          tradingAccountId: accountId,
+          reason: "MARKET_DATA_REQUIREMENT_REJECTED",
+        },
+      ]);
+      this.#accountQuarantineWritten.delete(accountId);
+      throw error;
+    }
+    this.#reconciliationIssues = nextIssues;
+    if (issues.length === 0) {
+      this.#accountQuarantineWritten.delete(accountId);
+      return;
+    }
+    // An unchanged quarantine is already durable; rewriting it only adds lock pressure.
+    const codes = issues
+      .map((issue) => issue.code)
+      .sort()
+      .join(",");
+    if (this.#accountQuarantineWritten.get(accountId) === codes) return;
+    this.#accountQuarantineWritten.delete(accountId);
+    await this.dailyRiskRecovery!.quarantine?.(issues);
+    // A full pass that started during the write cleared the map; never re-insert a stale entry.
+    if (generation === this.#boundaryGeneration)
+      this.#accountQuarantineWritten.set(accountId, codes);
   }
 
   beginStopping(): EngineRuntimeStatus {
@@ -1385,9 +1602,11 @@ export class EngineRuntime {
     );
   }
 
-  #verifiedSymbols(): readonly string[] {
+  #verifiedSymbols(
+    issues: readonly EngineReconciliationIssue[] = this.#reconciliationIssues,
+  ): readonly string[] {
     if (this.#hotState === null) return [];
-    const quarantined = new Set(this.#reconciliationIssues.map((issue) => issue.tradingAccountId));
+    const quarantined = new Set(issues.map((issue) => issue.tradingAccountId));
     return [
       ...new Set(
         this.#hotState.accountIds.flatMap((id) => {

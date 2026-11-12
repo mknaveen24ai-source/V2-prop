@@ -65,6 +65,7 @@ import {
   PostgresEngineHydrationRepository,
   PostgresSingleEngineOwnership,
   resolveEngineSupervisionSettings,
+  selectDailyBoundaryWork,
 } from "./modules/runtime/index.js";
 import {
   ApplyChallengeDailyRollover,
@@ -538,24 +539,31 @@ function reconcileRiskHolds(): void {
 function scheduleDailyBoundary(): void {
   dailyBoundaryTimer = setTimeout(() => {
     const now = clock.now();
-    const boundary = new Date(
-      Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() + 1),
-    );
     const status = runtime.status();
     // Mandatory recovery retries on its own backoff even when no probe or tick arrives.
     if (status.phase === "RECOVERY_FAILED") void runtime.refreshReadiness().catch(() => undefined);
     reconcileRiskHolds();
-    const required =
-      boundary.getTime() - now.getTime() <= 120_000 ||
-      status.phase === "RECONCILIATION_FAILED" ||
-      status.reconciliationIssues.length > 0;
-    const operation = required ? runtime.reconcileDailyBoundary() : Promise.resolve(status);
+    // R-07: quarantined accounts are re-checked one by one; only the UTC boundary, a failed
+    // pass or a missing full pass for today runs the Engine-wide pass.
+    const work = selectDailyBoundaryWork({
+      now,
+      phase: status.phase,
+      issueCount: status.reconciliationIssues.length,
+      lastFullPassDay: runtime.lastFullPassDay,
+    });
+    const operation: Promise<unknown> =
+      work === "FULL"
+        ? runtime.reconcileDailyBoundary()
+        : work === "ACCOUNTS"
+          ? runtime.reconcileAccountIssues()
+          : Promise.resolve();
     void operation
       .catch((error: unknown) => {
         reportDailyRiskBlock(error);
         console.error(
           JSON.stringify({
             event: "UTC_RISK_BOUNDARY_RETRY_REQUIRED",
+            work,
             reason: error instanceof Error ? error.message : "DATABASE_FAILURE",
           }),
         );

@@ -157,7 +157,11 @@ class InMemoryPositionCloses {
 
 function harness(
   templates: readonly HydratedTradingAccount[],
-  dailyRiskRecovery?: { recover(): Promise<void>; quarantine(issues: unknown): Promise<void> },
+  dailyRiskRecovery?: {
+    recover(): Promise<void>;
+    quarantine(issues: unknown): Promise<void>;
+    recoverAccount?(accountId: string): Promise<void>;
+  },
   maximumPendingRiskObligations?: number,
 ) {
   let now = new Date(START);
@@ -1002,26 +1006,26 @@ describe("Account risk fence semantics", () => {
   });
 });
 
-describe("Truthful readiness contracts (PV-FINAL-P1-002 regressions)", () => {
-  async function probe(runtime: EngineRuntime) {
-    const server = createServer(
-      createEngineHealthHandler(runtime, { serviceName: "engine", appVersion: "test" }),
-    );
-    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-    try {
-      const { port } = server.address() as AddressInfo;
-      const response = await fetch(`http://127.0.0.1:${port.toString()}/ready`);
-      const live = await fetch(`http://127.0.0.1:${port.toString()}/live`);
-      return {
-        status: response.status,
-        body: (await response.json()) as Record<string, unknown>,
-        live: live.status,
-      };
-    } finally {
-      await new Promise<void>((resolve) => server.close(() => resolve()));
-    }
+async function probe(runtime: EngineRuntime) {
+  const server = createServer(
+    createEngineHealthHandler(runtime, { serviceName: "engine", appVersion: "test" }),
+  );
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  try {
+    const { port } = server.address() as AddressInfo;
+    const response = await fetch(`http://127.0.0.1:${port.toString()}/ready`);
+    const live = await fetch(`http://127.0.0.1:${port.toString()}/live`);
+    return {
+      status: response.status,
+      body: (await response.json()) as Record<string, unknown>,
+      live: live.status,
+    };
+  } finally {
+    await new Promise<void>((resolve) => server.close(() => resolve()));
   }
+}
 
+describe("Truthful readiness contracts (PV-FINAL-P1-002 regressions)", () => {
   function pair() {
     return harness([
       account("eur", [{ id: "p-eur", symbol: "EURUSD", entry: "1.10000" }]),
@@ -1145,5 +1149,99 @@ describe("Truthful readiness contracts (PV-FINAL-P1-002 regressions)", () => {
       tradingAdmission: "PARTIAL",
     });
     expect(() => test.runtime.assertAccountReadyForNewExposure("eur")).not.toThrow();
+  });
+});
+
+describe("Per-account reconciliation in the real composition (R-07)", () => {
+  function quarantinedPair() {
+    const templates: HydratedTradingAccount[] = [
+      account("healthy", [{ id: "p-h", symbol: "EURUSD", entry: "1.10000" }]),
+      account(
+        "quarantined",
+        [{ id: "p-q", symbol: "EURUSD", entry: "1.10000", stopLoss: "1.09900" }],
+        true,
+      ),
+    ];
+    const calls = { recover: 0, recoverAccount: [] as string[], quarantine: 0 };
+    let repair = false;
+    const test = harness(templates, {
+      recover: () => {
+        calls.recover += 1;
+        return Promise.resolve();
+      },
+      quarantine: () => {
+        calls.quarantine += 1;
+        return Promise.resolve();
+      },
+      // The port repairs durable day authority only when the test says the evidence exists.
+      recoverAccount: (accountId) => {
+        calls.recoverAccount.push(accountId);
+        if (repair && accountId === "quarantined")
+          templates[1] = {
+            ...templates[1]!,
+            dailyRiskAuthority: {
+              startingDay: DAY,
+              effectiveDay: DAY,
+              status: "OPEN",
+              historyIssue: null,
+            },
+          };
+        return Promise.resolve();
+      },
+    });
+    return {
+      test,
+      calls,
+      allowRepair: () => {
+        repair = true;
+      },
+    };
+  }
+
+  it("T4 a still-bad account stays refused while /ready stays 200 with PARTIAL admission", async () => {
+    const { test, calls } = quarantinedPair();
+    await startReady(test, [["EURUSD", "1.10000", "1.10010"]]);
+    await test.runtime.reconcileAccountIssues();
+    expect(calls).toMatchObject({ recover: 1, recoverAccount: ["quarantined"] });
+    expect(test.runtime.isAccountQuarantined("quarantined")).toBe(true);
+    expect(await probe(test.runtime)).toMatchObject({
+      status: 200,
+      body: {
+        status: "ready",
+        phase: "READY",
+        readiness: { tradingAdmission: "PARTIAL", quarantinedAccounts: 1 },
+      },
+    });
+    await expect(
+      test.runtime.executeAccountCommand("healthy", () => Promise.resolve("accepted")),
+    ).resolves.toBe("accepted");
+    expect(() =>
+      test.runtime.executeAccountCommand("quarantined", () => Promise.resolve("accepted")),
+    ).toThrow(accountRefusal("ACCOUNT_QUARANTINED"));
+  });
+
+  it("T8 a deferred SL on a quarantined account settles exactly once after its repair", async () => {
+    const { test, calls, allowRepair } = quarantinedPair();
+    await startReady(test, [["EURUSD", "1.10000", "1.10010"]]);
+    test.advance(1_000);
+    expect(await test.emit("EURUSD", "1.09850", "1.09860")).toBeUndefined();
+    test.healthy();
+    expect(test.triggers.pending()).toEqual(["quarantined:p-q"]);
+    expect(test.closes.executionsFor("p-q")).toEqual([]);
+
+    allowRepair();
+    await test.runtime.reconcileAccountIssues();
+    expect(test.runtime.isAccountQuarantined("quarantined")).toBe(false);
+    expect(test.runtime.status()).toMatchObject({ phase: "READY", ready: true });
+    expect(calls.recover).toBe(1);
+
+    for (let tick = 0; tick < 3; tick += 1) {
+      test.advance(1_000);
+      expect(await test.emit("EURUSD", "1.09850", "1.09860")).toBeUndefined();
+    }
+    test.healthy();
+    expect(test.closes.executionsFor("p-q")).toHaveLength(1);
+    expect(test.triggers.pending()).toEqual([]);
+    expect(test.runtime.status()).toMatchObject({ phase: "READY", ready: true });
   });
 });

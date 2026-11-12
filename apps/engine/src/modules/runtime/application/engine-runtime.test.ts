@@ -3,7 +3,12 @@ import { createLaunchSymbolRegistry, MockMarketDataProvider } from "@propfirm/pr
 import { SystemClock } from "@propfirm/shared/time";
 import { EngineMarketData, QuoteStore } from "../../market-data/index.js";
 import { createHydratedAccountFixture } from "../domain/engine-hot-state.fixture.js";
-import { EngineRuntime, EngineRuntimeUnavailableError } from "./engine-runtime.js";
+import type { EngineReconciliationIssue, HydratedTradingAccount } from "../domain/index.js";
+import {
+  EngineRuntime,
+  EngineRuntimeUnavailableError,
+  selectDailyBoundaryWork,
+} from "./engine-runtime.js";
 import type {
   EngineHydrationRepository,
   EngineMarketDataPort,
@@ -1800,6 +1805,652 @@ describe("Phase 4 lifecycle recovery lane and synchronization (P4D 5.3)", () => 
       expect(repository.loadCount).toBe(before + 2);
     } finally {
       await runtime.stop();
+    }
+  });
+});
+
+describe("R-07 per-account reconciliation: one quarantined account never halts the Engine", () => {
+  const noon = new Date("2026-09-02T12:00:00.000Z");
+  // The live 2026-11-12 case: a hand-built funded account with a wrong static drawdown state.
+  const invalidFunded = (id: string): HydratedTradingAccount => ({
+    ...createHydratedAccountFixture(id),
+    purpose: "FUNDED",
+    dailyRiskState: null,
+    ruleSnapshot: { dailyLossPercent: "2.00000000" },
+    drawdownState: {
+      drawdownType: "STATIC",
+      highestBalance: null,
+      referenceBalance: "110000",
+      currentFloor: "107800",
+      rulePercent: "2",
+      version: 0n,
+    },
+  });
+  const repairedFunded = (id: string): HydratedTradingAccount => ({
+    ...invalidFunded(id),
+    drawdownState: {
+      drawdownType: "STATIC",
+      highestBalance: null,
+      referenceBalance: "100000",
+      currentFloor: "98000",
+      rulePercent: "2",
+      version: 1n,
+    },
+  });
+
+  function perAccount(accounts: readonly HydratedTradingAccount[]) {
+    let now = noon;
+    const durable = new Map(accounts.map((item) => [item.id, item]));
+    const phases: string[] = [];
+    const repository = {
+      load: vi.fn(() => Promise.resolve({ accounts: [...durable.values()], hydratedAt: now })),
+      loadAccount: vi.fn((accountId: string) => {
+        phases.push(runtime.status().phase);
+        return Promise.resolve(durable.get(accountId) ?? null);
+      }),
+      ping: () => Promise.resolve(true),
+    };
+    const recovery = {
+      recover: vi.fn(() => Promise.resolve()),
+      quarantine: vi.fn<(issues: readonly EngineReconciliationIssue[]) => Promise<void>>(() =>
+        Promise.resolve(),
+      ),
+      recoverAccount: vi.fn<(accountId: string) => Promise<void>>(() => {
+        phases.push(runtime.status().phase);
+        return Promise.resolve();
+      }),
+    };
+    // One executable symbol, so readiness reports admission from accounts alone.
+    const marketData = Object.assign(new MarketDataStub(), {
+      availability: () => ({
+        configuredSymbols: 1,
+        executableSymbols: 1,
+        unavailableRequiredSymbols: [] as string[],
+      }),
+    });
+    marketData.ready = true;
+    const runtime = new EngineRuntime(
+      "per-account",
+      repository,
+      new OwnershipStub(),
+      marketData,
+      { now: () => now },
+      recovery,
+    );
+    const decision = () => {
+      const status = runtime.status();
+      return selectDailyBoundaryWork({
+        now,
+        phase: status.phase,
+        issueCount: status.reconciliationIssues.length,
+        lastFullPassDay: runtime.lastFullPassDay,
+      });
+    };
+    return {
+      runtime,
+      durable,
+      repository,
+      recovery,
+      marketData,
+      phases,
+      decision,
+      setNow: (value: Date) => {
+        now = value;
+      },
+    };
+  }
+
+  const quarantinedRefusal = expect.objectContaining({
+    reason: "ACCOUNT_QUARANTINED",
+    scope: "ACCOUNT",
+  }) as unknown as Error;
+
+  it("T1 midday READY with one issue selects the per-account pass, not the full pass", () => {
+    expect(
+      selectDailyBoundaryWork({
+        now: noon,
+        phase: "READY",
+        issueCount: 1,
+        lastFullPassDay: "2026-09-02",
+      }),
+    ).toBe("ACCOUNTS");
+    expect(
+      selectDailyBoundaryWork({
+        now: noon,
+        phase: "WAITING_FOR_MARKET_DATA",
+        issueCount: 3,
+        lastFullPassDay: "2026-09-02",
+      }),
+    ).toBe("ACCOUNTS");
+  });
+
+  it.each([
+    ["inside 120 s before 00:00 UTC", "2026-09-02T23:58:30.000Z", "READY", 0, "2026-09-02", "FULL"],
+    [
+      "exactly 120 s before 00:00 UTC",
+      "2026-09-02T23:58:00.000Z",
+      "READY",
+      1,
+      "2026-09-02",
+      "FULL",
+    ],
+    [
+      "on RECONCILIATION_FAILED",
+      "2026-09-02T12:00:00.000Z",
+      "RECONCILIATION_FAILED",
+      1,
+      "2026-09-02",
+      "FULL",
+    ],
+    ["first tick after midnight", "2026-09-03T00:00:05.000Z", "READY", 0, "2026-09-02", "FULL"],
+    [
+      "READY after a full pass was invalidated",
+      "2026-09-02T12:00:00.000Z",
+      "READY",
+      1,
+      undefined,
+      "FULL",
+    ],
+    ["midday without issues", "2026-09-02T12:00:00.000Z", "READY", 0, "2026-09-02", "NONE"],
+    [
+      "121 s before 00:00 UTC without issues",
+      "2026-09-02T23:57:59.000Z",
+      "READY",
+      0,
+      "2026-09-02",
+      "NONE",
+    ],
+    [
+      "RECOVERY_FAILED with an issue",
+      "2026-09-02T12:00:00.000Z",
+      "RECOVERY_FAILED",
+      1,
+      "2026-09-02",
+      "NONE",
+    ],
+    [
+      "startup still owns its first pass",
+      "2026-09-02T12:00:00.000Z",
+      "HYDRATING",
+      0,
+      undefined,
+      "NONE",
+    ],
+    [
+      "startup reconciling its first pass",
+      "2026-09-02T12:00:00.000Z",
+      "RECONCILING",
+      1,
+      undefined,
+      "NONE",
+    ],
+  ] as const)(
+    "T2 %s (%s, %s, %i issues, last full pass %s) selects %s",
+    (_name, instant, phase, issueCount, lastFullPassDay, expected) => {
+      expect(
+        selectDailyBoundaryWork({ now: new Date(instant), phase, issueCount, lastFullPassDay }),
+      ).toBe(expected);
+    },
+  );
+
+  it("T2 a successful start records today's full pass, so midday with an issue is ACCOUNTS", async () => {
+    const test = perAccount([createHydratedAccountFixture("healthy"), invalidFunded("funded")]);
+    try {
+      await test.runtime.start();
+      expect(test.runtime.lastFullPassDay).toBe("2026-09-02");
+      expect(test.decision()).toBe("ACCOUNTS");
+      test.setNow(new Date("2026-09-03T00:00:05.000Z"));
+      expect(test.decision()).toBe("FULL");
+    } finally {
+      await test.runtime.stop();
+    }
+  });
+
+  it("T3 the per-account pass keeps READY, never runs the full pass and leaves healthy accounts trading", async () => {
+    const test = perAccount([createHydratedAccountFixture("healthy"), invalidFunded("funded")]);
+    let release!: () => void;
+    test.recovery.recoverAccount.mockImplementationOnce(
+      () => new Promise<void>((resolve) => (release = resolve)),
+    );
+    try {
+      expect(await test.runtime.start()).toMatchObject({ phase: "READY", ready: true });
+      expect(test.recovery.recover).toHaveBeenCalledTimes(1);
+      const loadsAfterStart = test.repository.load.mock.calls.length;
+      const pass = test.runtime.reconcileAccountIssues();
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      expect(test.recovery.recoverAccount).toHaveBeenCalledWith("funded");
+      expect(test.runtime.status()).toMatchObject({ phase: "READY", ready: true });
+      await expect(
+        test.runtime.executeAccountCommand("healthy", () => Promise.resolve("accepted")),
+      ).resolves.toBe("accepted");
+      expect(() =>
+        test.runtime.executeAccountCommand("funded", () => Promise.resolve("accepted")),
+      ).toThrow(quarantinedRefusal);
+      release();
+      await pass;
+      expect(test.recovery.recover).toHaveBeenCalledTimes(1);
+      expect(test.repository.load).toHaveBeenCalledTimes(loadsAfterStart);
+      expect(test.recovery.recoverAccount.mock.calls).toEqual([["funded"]]);
+      expect(test.repository.loadAccount.mock.calls).toEqual([["funded"]]);
+      expect(test.runtime.status().phase).toBe("READY");
+    } finally {
+      release?.();
+      await test.runtime.stop();
+    }
+  });
+
+  it("T4 a still-bad account stays refused and quarantined again while readiness stays PARTIAL", async () => {
+    const test = perAccount([createHydratedAccountFixture("healthy"), invalidFunded("funded")]);
+    try {
+      await test.runtime.start();
+      test.recovery.quarantine.mockClear();
+      await test.runtime.reconcileAccountIssues();
+      expect(test.recovery.quarantine).toHaveBeenCalledWith([
+        expect.objectContaining({
+          code: "FUNDED_STATIC_STATE_INVALID",
+          tradingAccountId: "funded",
+        }),
+      ]);
+      expect(test.runtime.status()).toMatchObject({
+        phase: "READY",
+        ready: true,
+        reconciliationIssues: [
+          expect.objectContaining({
+            code: "FUNDED_STATIC_STATE_INVALID",
+            tradingAccountId: "funded",
+          }),
+        ],
+      });
+      expect(() => test.runtime.executeAccountCommand("funded", () => Promise.resolve())).toThrow(
+        quarantinedRefusal,
+      );
+      expect(test.runtime.readiness()).toMatchObject({
+        serviceReady: true,
+        quarantinedAccounts: 1,
+        tradingAdmission: "PARTIAL",
+      });
+      expect(test.decision()).toBe("ACCOUNTS");
+    } finally {
+      await test.runtime.stop();
+    }
+  });
+
+  it("T5 a repaired account clears and trades without the phase ever visiting RECONCILING", async () => {
+    const test = perAccount([createHydratedAccountFixture("healthy"), invalidFunded("funded")]);
+    try {
+      await test.runtime.start();
+      test.phases.length = 0;
+      test.recovery.quarantine.mockClear();
+      test.durable.set("funded", repairedFunded("funded"));
+      await test.runtime.reconcileAccountIssues();
+      expect(test.phases).toEqual(["READY", "READY"]);
+      expect(test.recovery.quarantine).not.toHaveBeenCalled();
+      expect(test.runtime.isAccountQuarantined("funded")).toBe(false);
+      expect(test.runtime.status()).toMatchObject({
+        phase: "READY",
+        ready: true,
+        reconciliationIssues: [],
+      });
+      expect(test.runtime.hotState!.requireAccount("funded").drawdownState).toMatchObject({
+        referenceBalance: "100000",
+        currentFloor: "98000",
+      });
+      await expect(
+        test.runtime.executeAccountCommand("funded", (account) => Promise.resolve(account.id)),
+      ).resolves.toBe("funded");
+      expect(test.runtime.readiness()).toMatchObject({
+        quarantinedAccounts: 0,
+        tradingAdmission: "AVAILABLE",
+      });
+      expect(test.decision()).toBe("NONE");
+      expect(test.recovery.recover).toHaveBeenCalledTimes(1);
+    } finally {
+      await test.runtime.stop();
+    }
+  });
+
+  it("T6 a recover or load failure keeps only that account quarantined", async () => {
+    const test = perAccount([
+      createHydratedAccountFixture("healthy"),
+      invalidFunded("recover-fails"),
+      invalidFunded("load-fails"),
+      invalidFunded("repaired"),
+    ]);
+    try {
+      await test.runtime.start();
+      for (const id of ["recover-fails", "load-fails", "repaired"])
+        test.durable.set(id, repairedFunded(id));
+      test.recovery.recoverAccount.mockImplementation((accountId: string) =>
+        accountId === "recover-fails"
+          ? Promise.reject(new Error("boundary transaction failed"))
+          : Promise.resolve(),
+      );
+      const load = test.repository.loadAccount.getMockImplementation()!;
+      test.repository.loadAccount.mockImplementation((accountId: string) =>
+        accountId === "load-fails" ? Promise.reject(new Error("load failed")) : load(accountId),
+      );
+      await test.runtime.reconcileAccountIssues();
+      expect(test.runtime.isAccountQuarantined("recover-fails")).toBe(true);
+      expect(test.runtime.isAccountQuarantined("load-fails")).toBe(true);
+      expect(test.runtime.isAccountQuarantined("repaired")).toBe(false);
+      expect(test.runtime.isAccountQuarantined("healthy")).toBe(false);
+      expect(test.runtime.status()).toMatchObject({ phase: "READY", ready: true });
+      expect(test.decision()).toBe("ACCOUNTS");
+    } finally {
+      await test.runtime.stop();
+    }
+  });
+
+  it("T6 a failed quarantine write fails closed: the next decision is FULL", async () => {
+    const test = perAccount([createHydratedAccountFixture("healthy"), invalidFunded("funded")]);
+    try {
+      await test.runtime.start();
+      test.recovery.quarantine.mockRejectedValueOnce(new Error("quarantine unavailable"));
+      await expect(test.runtime.reconcileAccountIssues()).rejects.toThrow("quarantine unavailable");
+      expect(test.runtime.isAccountQuarantined("funded")).toBe(true);
+      expect(test.runtime.status().phase).toBe("READY");
+      expect(test.decision()).toBe("FULL");
+      // The full pass then re-establishes today's evidence and the per-account cadence resumes.
+      await test.runtime.reconcileDailyBoundary();
+      expect(test.runtime.lastFullPassDay).toBe("2026-09-02");
+      expect(test.decision()).toBe("ACCOUNTS");
+    } finally {
+      await test.runtime.stop();
+    }
+  });
+
+  it("T7 is a no-op on RECONCILIATION_FAILED", async () => {
+    const test = perAccount([invalidFunded("funded")]);
+    try {
+      expect(await test.runtime.start()).toMatchObject({ phase: "RECONCILIATION_FAILED" });
+      test.durable.set("funded", repairedFunded("funded"));
+      await test.runtime.reconcileAccountIssues();
+      expect(test.recovery.recoverAccount).not.toHaveBeenCalled();
+      expect(test.repository.loadAccount).not.toHaveBeenCalled();
+      expect(test.runtime.status().phase).toBe("RECONCILIATION_FAILED");
+      expect(test.decision()).toBe("FULL");
+    } finally {
+      await test.runtime.stop();
+    }
+  });
+
+  it("T6 a failed full pass trusts no full pass for today", async () => {
+    const test = perAccount([createHydratedAccountFixture("healthy"), invalidFunded("funded")]);
+    try {
+      await test.runtime.start();
+      test.recovery.recover.mockRejectedValueOnce(new Error("shared DB outage"));
+      await expect(test.runtime.reconcileDailyBoundary()).rejects.toThrow("shared DB outage");
+      expect(test.runtime.status().phase).toBe("RECONCILIATION_FAILED");
+      expect(test.runtime.lastFullPassDay).toBeUndefined();
+      expect(test.decision()).toBe("FULL");
+    } finally {
+      await test.runtime.stop();
+    }
+  });
+
+  it("T7 is a no-op after a failed batch until a full pass succeeds", async () => {
+    const test = perAccount([createHydratedAccountFixture("healthy"), invalidFunded("funded")]);
+    try {
+      await test.runtime.start();
+      test.recovery.quarantine.mockRejectedValueOnce(new Error("quarantine unavailable"));
+      await expect(test.runtime.reconcileAccountIssues()).rejects.toThrow();
+      expect(test.recovery.recoverAccount).toHaveBeenCalledTimes(1);
+      await test.runtime.reconcileAccountIssues();
+      expect(test.recovery.recoverAccount).toHaveBeenCalledTimes(1);
+      expect(test.runtime.isAccountQuarantined("funded")).toBe(true);
+    } finally {
+      await test.runtime.stop();
+    }
+  });
+
+  it("T7 single-flight: a second call joins the running per-account pass", async () => {
+    const test = perAccount([createHydratedAccountFixture("healthy"), invalidFunded("funded")]);
+    let release!: () => void;
+    test.recovery.recoverAccount.mockImplementationOnce(
+      () => new Promise<void>((resolve) => (release = resolve)),
+    );
+    try {
+      await test.runtime.start();
+      const first = test.runtime.reconcileAccountIssues();
+      const second = test.runtime.reconcileAccountIssues();
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      release();
+      await Promise.all([first, second]);
+      expect(test.recovery.recoverAccount).toHaveBeenCalledTimes(1);
+    } finally {
+      release?.();
+      await test.runtime.stop();
+    }
+  });
+
+  it("T7 a full pass waits for a running per-account re-check and discards its overtaken result", async () => {
+    const test = perAccount([createHydratedAccountFixture("healthy"), invalidFunded("funded")]);
+    let releaseAccount!: () => void;
+    let releaseFull!: () => void;
+    try {
+      await test.runtime.start();
+      test.recovery.quarantine.mockClear();
+      test.recovery.recoverAccount.mockImplementationOnce(
+        () => new Promise<void>((resolve) => (releaseAccount = resolve)),
+      );
+      test.recovery.recover.mockImplementationOnce(
+        () => new Promise<void>((resolve) => (releaseFull = resolve)),
+      );
+      test.durable.set("funded", repairedFunded("funded"));
+      const perAccountPass = test.runtime.reconcileAccountIssues();
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      const full = test.runtime.reconcileDailyBoundary();
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      expect(test.runtime.status().phase).toBe("RECONCILING");
+      // The full pass has not started its recovery while the account re-check still runs.
+      expect(test.recovery.recover).toHaveBeenCalledTimes(1);
+      releaseAccount();
+      await perAccountPass;
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      expect(test.recovery.recover).toHaveBeenCalledTimes(2);
+      // A per-account pass never starts beside a running full pass.
+      await test.runtime.reconcileAccountIssues();
+      expect(test.recovery.recoverAccount).toHaveBeenCalledTimes(1);
+      // The overtaken per-account result was discarded: nothing applied, nothing written.
+      expect(test.repository.loadAccount).not.toHaveBeenCalled();
+      expect(test.recovery.quarantine).not.toHaveBeenCalled();
+      expect(test.runtime.isAccountQuarantined("funded")).toBe(true);
+      releaseFull();
+      await full;
+      expect(test.runtime.status()).toMatchObject({ phase: "READY", reconciliationIssues: [] });
+    } finally {
+      releaseAccount?.();
+      releaseFull?.();
+      await test.runtime.stop();
+    }
+  });
+
+  it("T7 bounds each pass to 16 accounts and rotates round-robin", async () => {
+    const bad = Array.from({ length: 20 }, (_, index) =>
+      invalidFunded(`bad-${index.toString().padStart(2, "0")}`),
+    );
+    const test = perAccount([createHydratedAccountFixture("healthy"), ...bad]);
+    try {
+      await test.runtime.start();
+      await test.runtime.reconcileAccountIssues();
+      const first = test.recovery.recoverAccount.mock.calls.map(([id]) => id);
+      expect(first).toEqual(bad.slice(0, 16).map((item) => item.id));
+      test.recovery.recoverAccount.mockClear();
+      await test.runtime.reconcileAccountIssues();
+      const second = test.recovery.recoverAccount.mock.calls.map(([id]) => id);
+      expect(second).toEqual([...bad.slice(16), ...bad.slice(0, 12)].map((item) => item.id));
+      expect(test.runtime.status().phase).toBe("READY");
+    } finally {
+      await test.runtime.stop();
+    }
+  });
+
+  it("T8 a quarantined BREACH_PROCESSING account keeps terminal reduction through the re-check", async () => {
+    const breach: HydratedTradingAccount = {
+      ...createHydratedAccountFixture("breach"),
+      status: "BREACH_PROCESSING",
+    };
+    const test = perAccount([createHydratedAccountFixture("healthy"), breach]);
+    let release!: () => void;
+    test.recovery.recoverAccount.mockImplementationOnce(
+      () => new Promise<void>((resolve) => (release = resolve)),
+    );
+    try {
+      expect(await test.runtime.start()).toMatchObject({ phase: "READY" });
+      expect(test.runtime.isAccountQuarantined("breach")).toBe(true);
+      const pass = test.runtime.reconcileAccountIssues();
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      // Terminal reduction queues behind the re-check in the same account lane; it is never refused.
+      const reduction = test.runtime.executeTerminalRecoveryAccountCommand("breach", (account) =>
+        Promise.resolve(account.status),
+      );
+      release();
+      await pass;
+      await expect(reduction).resolves.toBe("BREACH_PROCESSING");
+      expect(test.runtime.isAccountQuarantined("breach")).toBe(true);
+      expect(test.marketData.requiredSymbols).toContain("EURUSD");
+      await expect(
+        test.runtime.executeTerminalRecoveryAccountCommand("breach", (account) =>
+          Promise.resolve(account.id),
+        ),
+      ).resolves.toBe("breach");
+      expect(test.runtime.status().phase).toBe("READY");
+    } finally {
+      release?.();
+      await test.runtime.stop();
+    }
+  });
+
+  it("T6 a clean reload whose symbols market data rejects is never released and asks for FULL", async () => {
+    const test = perAccount([createHydratedAccountFixture("healthy"), invalidFunded("funded")]);
+    try {
+      await test.runtime.start();
+      test.durable.set("funded", repairedFunded("funded"));
+      const quarantinedWhileValidating: boolean[] = [];
+      test.marketData.updateRequiredSymbols = () => {
+        quarantinedWhileValidating.push(test.runtime.isAccountQuarantined("funded"));
+        throw new Error("Unknown required market-data symbol: XAUUSD");
+      };
+      await expect(test.runtime.reconcileAccountIssues()).rejects.toThrow(
+        "Unknown required market-data symbol",
+      );
+      // Still refused while market data validated the requirements, and refused afterwards.
+      expect(quarantinedWhileValidating).toEqual([true]);
+      expect(test.runtime.status()).toMatchObject({
+        phase: "READY",
+        reconciliationIssues: [
+          {
+            code: "ACCOUNT_SNAPSHOT_INCONSISTENT",
+            tradingAccountId: "funded",
+            reason: "MARKET_DATA_REQUIREMENT_REJECTED",
+          },
+        ],
+      });
+      expect(() => test.runtime.executeAccountCommand("funded", () => Promise.resolve())).toThrow(
+        quarantinedRefusal,
+      );
+      expect(test.decision()).toBe("FULL");
+    } finally {
+      await test.runtime.stop();
+    }
+  });
+
+  it("T4 an unchanged still-bad account is not re-written; a changed issue writes again", async () => {
+    const test = perAccount([createHydratedAccountFixture("healthy"), invalidFunded("funded")]);
+    try {
+      await test.runtime.start();
+      test.recovery.quarantine.mockClear();
+      await test.runtime.reconcileAccountIssues();
+      await test.runtime.reconcileAccountIssues();
+      expect(test.recovery.quarantine).toHaveBeenCalledTimes(1);
+      expect(test.runtime.isAccountQuarantined("funded")).toBe(true);
+      test.durable.set("funded", { ...invalidFunded("funded"), drawdownState: null });
+      await test.runtime.reconcileAccountIssues();
+      expect(test.recovery.quarantine).toHaveBeenCalledTimes(2);
+      expect(test.recovery.quarantine).toHaveBeenLastCalledWith([
+        expect.objectContaining({ code: "DRAWDOWN_STATE_MISSING", tradingAccountId: "funded" }),
+      ]);
+      await test.runtime.reconcileAccountIssues();
+      expect(test.recovery.quarantine).toHaveBeenCalledTimes(2);
+      // A full pass forgets what the per-account pass wrote, so the next re-check writes again.
+      await test.runtime.reconcileDailyBoundary();
+      test.recovery.quarantine.mockClear();
+      await test.runtime.reconcileAccountIssues();
+      expect(test.recovery.quarantine).toHaveBeenCalledTimes(1);
+      expect(test.runtime.status().phase).toBe("READY");
+    } finally {
+      await test.runtime.stop();
+    }
+  });
+
+  it("T4 a quarantine write overtaken by a full pass is not remembered, so the next re-check writes again", async () => {
+    const test = perAccount([createHydratedAccountFixture("healthy"), invalidFunded("funded")]);
+    let release!: () => void;
+    try {
+      await test.runtime.start();
+      test.recovery.quarantine.mockClear();
+      test.recovery.quarantine.mockImplementationOnce(
+        () => new Promise<void>((resolve) => (release = resolve)),
+      );
+      const perAccountPass = test.runtime.reconcileAccountIssues();
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      expect(test.recovery.quarantine).toHaveBeenCalledTimes(1);
+      // The full pass starts while the per-account write is still in flight.
+      const full = test.runtime.reconcileDailyBoundary();
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      release();
+      await Promise.all([perAccountPass, full]);
+      expect(test.runtime.status().phase).toBe("READY");
+      test.recovery.quarantine.mockClear();
+      await test.runtime.reconcileAccountIssues();
+      expect(test.recovery.quarantine).toHaveBeenCalledTimes(1);
+      expect(test.recovery.quarantine).toHaveBeenCalledWith([
+        expect.objectContaining({
+          code: "FUNDED_STATIC_STATE_INVALID",
+          tradingAccountId: "funded",
+        }),
+      ]);
+    } finally {
+      release?.();
+      await test.runtime.stop();
+    }
+  });
+
+  it("T7 starts no account re-check inside the pre-midnight window and stops a batch that reaches it", async () => {
+    const bad = ["bad-a", "bad-b", "bad-c"].map((id) => invalidFunded(id));
+    const test = perAccount([createHydratedAccountFixture("healthy"), ...bad]);
+    try {
+      await test.runtime.start();
+      test.setNow(new Date("2026-09-02T23:58:10.000Z"));
+      await test.runtime.reconcileAccountIssues();
+      expect(test.recovery.recoverAccount).not.toHaveBeenCalled();
+      expect(test.decision()).toBe("FULL");
+      // A batch started before the window finishes the account it is on and starts no other.
+      test.setNow(new Date("2026-09-02T23:57:00.000Z"));
+      expect(test.decision()).toBe("ACCOUNTS");
+      test.recovery.recoverAccount.mockImplementationOnce(() => {
+        test.setNow(new Date("2026-09-02T23:58:10.000Z"));
+        return Promise.resolve();
+      });
+      await test.runtime.reconcileAccountIssues();
+      expect(test.recovery.recoverAccount.mock.calls).toEqual([["bad-a"]]);
+      expect(test.decision()).toBe("FULL");
+      expect(test.runtime.status().phase).toBe("READY");
+    } finally {
+      await test.runtime.stop();
+    }
+  });
+
+  it("T8 drops an account the database no longer gives to the Engine", async () => {
+    const test = perAccount([createHydratedAccountFixture("healthy"), invalidFunded("funded")]);
+    try {
+      await test.runtime.start();
+      test.durable.delete("funded");
+      await test.runtime.reconcileAccountIssues();
+      expect(test.runtime.hotState!.getAccount("funded")).toBeUndefined();
+      expect(test.runtime.status()).toMatchObject({ phase: "READY", reconciliationIssues: [] });
+    } finally {
+      await test.runtime.stop();
     }
   });
 });

@@ -1,5 +1,6 @@
 import type { ArgumentsHost } from "@nestjs/common";
 import { HttpException, ServiceUnavailableException } from "@nestjs/common";
+import { REDACTED } from "@propfirm/shared/observability";
 import {
   initErrorReporting,
   resetErrorReportingForTests,
@@ -84,5 +85,89 @@ describe("ApiErrorFilter error reporting (O-01)", () => {
       host({ requestId: "req-2", route: { path: "/api/v1/orders" } }),
     );
     expect(captureException).not.toHaveBeenCalled();
+  });
+});
+
+// O-03: with no Sentry DSN an unexpected 5xx still leaves one local structured log line, with the
+// request id, route template, method, error name and scrubbed stack, and never the request data.
+describe("ApiErrorFilter local 5xx log (O-03)", () => {
+  let lines: string[];
+
+  beforeEach(() => {
+    resetErrorReportingForTests();
+    lines = [];
+    vi.spyOn(console, "error").mockImplementation((line: unknown) => {
+      lines.push(String(line));
+    });
+  });
+  afterEach(() => vi.restoreAllMocks());
+
+  it("logs one structured line for an unexpected 5xx without any request data", () => {
+    const failure = new TypeError("boom");
+    new ApiErrorFilter().catch(
+      failure,
+      host({
+        requestId: "req-9",
+        method: "POST",
+        url: "/api/v1/payouts/7d1c?token=query-secret",
+        baseUrl: "",
+        route: { path: "/api/v1/payouts/:id" },
+        headers: { authorization: "Bearer header-secret" },
+        body: { password: "body-secret" },
+        query: { token: "query-secret" },
+      }),
+    );
+    expect(lines).toHaveLength(1);
+    const entry = JSON.parse(lines[0] ?? "") as Record<string, unknown>;
+    expect(entry).toMatchObject({
+      event: "api_unexpected_error",
+      requestId: "req-9",
+      method: "POST",
+      route: "/api/v1/payouts/:id",
+      status: 500,
+      error: { name: "TypeError" },
+    });
+    expect((entry["error"] as { stack: string }).stack).toContain("boom");
+    for (const secret of ["header-secret", "body-secret", "query-secret", "7d1c"]) {
+      expect(lines[0]).not.toContain(secret);
+    }
+  });
+
+  it("writes no line for client errors or deliberate 5xx answers", () => {
+    const filter = new ApiErrorFilter();
+    filter.catch(
+      new HttpException({ code: "VALIDATION_FAILED", message: "bad" }, 400),
+      host({ requestId: "req-a", route: { path: "/api/v1/orders" } }),
+    );
+    filter.catch(
+      new ServiceUnavailableException({ code: "SERVICE_NOT_READY", message: "not ready" }),
+      host({ requestId: "req-b", route: { path: "/api/v1/health/ready" } }),
+    );
+    expect(lines).toEqual([]);
+  });
+
+  it("scrubs secrets that appear in the error message or stack", () => {
+    new ApiErrorFilter().catch(
+      new Error(
+        "connect failed postgres://app:pw-secret@db/prod for jane@example.com token=abcd1234secret",
+      ),
+      host({ requestId: "req-c", method: "GET", route: { path: "/api/v1/x" } }),
+    );
+    expect(lines).toHaveLength(1);
+    for (const secret of ["pw-secret", "jane@example.com", "abcd1234secret"]) {
+      expect(lines[0]).not.toContain(secret);
+    }
+    expect(lines[0]).toContain(REDACTED);
+  });
+
+  it("logs only the name for a non-Error throw", () => {
+    new ApiErrorFilter().catch(
+      "x",
+      host({ requestId: "req-d", method: "GET", route: { path: "/api/v1/x" } }),
+    );
+    expect(lines).toHaveLength(1);
+    expect((JSON.parse(lines[0] ?? "") as Record<string, unknown>)["error"]).toEqual({
+      name: "NonErrorThrown",
+    });
   });
 });

@@ -10,6 +10,7 @@ import {
   routeTemplate,
   type RoutedRequestLike,
 } from "@propfirm/shared/observability/node";
+import { scrubString } from "@propfirm/shared/observability";
 import type { RequestWithId } from "./request-id.js";
 
 interface ErrorResponse {
@@ -260,11 +261,42 @@ function publicException(
   };
 }
 
+function logUnexpectedError(
+  exception: unknown,
+  context: { requestId: string; method: string | undefined; route: string; status: number },
+): void {
+  try {
+    const error =
+      exception instanceof Error
+        ? {
+            name: scrubString(exception.name).slice(0, 100),
+            ...(exception.stack === undefined
+              ? {}
+              : { stack: scrubString(exception.stack).slice(0, 4_000) }),
+          }
+        : { name: "NonErrorThrown" };
+    console.error(
+      JSON.stringify({
+        event: "api_unexpected_error",
+        requestId: context.requestId,
+        method: context.method ?? "unknown",
+        route: context.route,
+        status: context.status,
+        error,
+      }),
+    );
+  } catch {
+    // Logging must never change the response.
+  }
+}
+
 @Catch()
 export class ApiErrorFilter implements ExceptionFilter {
   catch(exception: unknown, host: ArgumentsHost): void {
     const http = host.switchToHttp();
-    const request = http.getRequest<RequestWithId & RoutedRequestLike>();
+    const request = http.getRequest<
+      RequestWithId & RoutedRequestLike & { readonly method?: string }
+    >();
     const response = http.getResponse<ErrorResponse>();
     const mapped = publicException(exception);
     // O-01: unexpected server failures go to error tracking with the route template and request
@@ -276,10 +308,16 @@ export class ApiErrorFilter implements ExceptionFilter {
       mapped.status >= 500 &&
       (mapped.code === "INTERNAL_ERROR" || mapped.code === "REQUEST_FAILED")
     ) {
-      reportError(exception, {
-        route: routeTemplate(request),
-        requestId: request.requestId ?? "unknown",
-        status: String(mapped.status),
+      const route = routeTemplate(request);
+      const requestId = request.requestId ?? "unknown";
+      reportError(exception, { route, requestId, status: String(mapped.status) });
+      // O-03: one local line for every unexpected 5xx, so a deployment without a Sentry DSN still
+      // leaves a trace. Only the request id, route template, method and the (scrubbed) error.
+      logUnexpectedError(exception, {
+        requestId,
+        method: request.method,
+        route,
+        status: mapped.status,
       });
     }
     response.status(mapped.status).json({

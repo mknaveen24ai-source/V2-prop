@@ -310,15 +310,18 @@ export class EngineMarketData {
     return quote;
   }
 
+  /** PF-03: the requirement predicate of `updateRequiredSymbols`, with no side effect. */
+  acceptsRequiredSymbol(symbol: string): boolean {
+    const entry = this.options.registry.getByCanonical(symbol);
+    return (
+      entry !== undefined && entry.enabled && this.#configuredCanonicalSymbols.includes(symbol)
+    );
+  }
+
   updateRequiredSymbols(requiredCanonicalSymbols: readonly string[]): void {
     const required = [...new Set(requiredCanonicalSymbols)].sort();
     for (const symbol of required) {
-      const entry = this.options.registry.getByCanonical(symbol);
-      if (
-        entry === undefined ||
-        !entry.enabled ||
-        !this.#configuredCanonicalSymbols.includes(symbol)
-      ) {
+      if (!this.acceptsRequiredSymbol(symbol)) {
         throw new Error(`Unknown required market-data symbol: ${symbol}`);
       }
     }

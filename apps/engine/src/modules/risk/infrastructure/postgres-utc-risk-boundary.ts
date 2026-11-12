@@ -12,6 +12,11 @@ import {
 import { decimalFromString, decimalToString } from "@propfirm/shared/decimal";
 import { pnlDependencySymbols } from "@propfirm/shared/trading";
 import type { EngineReconciliationIssue } from "../../runtime/domain/index.js";
+import {
+  planUtcBoundaryWork,
+  UTC_CAPTURE_BATCH_SIZE,
+  type UtcBoundaryPlanRow,
+} from "./utc-boundary-batch-plan.js";
 import type { AcceptedQuote } from "../../market-data/domain/index.js";
 import {
   calculatePositionFloatingPnl,
@@ -72,8 +77,31 @@ interface QuoteRow extends QueryResultRow {
   conflicted: boolean;
 }
 
+interface PlanRow extends QueryResultRow {
+  observed: Date;
+  id: string | null;
+  starting_day: string | null;
+  effective_day: string | null;
+  status: string | null;
+  fence_id: string | null;
+  permanent: boolean;
+  provisioning_applicable: boolean;
+  provisioning_missing: boolean;
+  provisioning_balance: string | null;
+  provisioning_daily_loss_percent: string | null;
+}
+
 function nextDay(day: string): string {
   return new Date(Date.parse(`${day}T00:00:00.000Z`) + 86_400_000).toISOString().slice(0, 10);
+}
+
+/** PF-03: accounts per set-based step. 1 is the pre-PF-03 per-account path exactly. */
+export const DEFAULT_UTC_RECOVERY_BATCH_SIZE = 200;
+/** A batched statement covers many accounts; on timeout the batch falls back per account. */
+const BATCH_TIMEOUTS = { lockTimeoutMilliseconds: 1000, statementTimeoutMilliseconds: 10_000 };
+
+function sqlCode(error: unknown): string {
+  return typeof error === "object" && error !== null && "code" in error ? String(error.code) : "";
 }
 
 /** Timers call this service; only PostgreSQL committed visibility and the durable
@@ -82,15 +110,35 @@ function nextDay(day: string): string {
 export class PostgresUtcRiskBoundary {
   #running: Promise<void> | undefined;
   readonly concurrency: number;
-  #lastRecovery = { accounts: 0, isolatedFailures: 0, durationMilliseconds: 0, failed: false };
+  readonly batchSize: number;
+  #lastRecovery = {
+    accounts: 0,
+    isolatedFailures: 0,
+    durationMilliseconds: 0,
+    failed: false,
+    /** Proven by the batch plan to need no write. */
+    skippedAccounts: 0,
+    /** Finished by a batched freeze/witness or capture/release. */
+    batchedAccounts: 0,
+    /** Sent back through recoverAccount after their batch step failed. */
+    fallbackAccounts: 0,
+  };
   get diagnostics() {
-    return Object.freeze({ ...this.#lastRecovery, concurrency: this.concurrency });
+    return Object.freeze({
+      ...this.#lastRecovery,
+      concurrency: this.concurrency,
+      batchSize: this.batchSize,
+    });
   }
   constructor(
     private readonly database: DatabaseClient,
     private readonly ownsRecoveryAuthority: () => boolean = () => true,
     concurrency = 4,
+    batchSize = DEFAULT_UTC_RECOVERY_BATCH_SIZE,
   ) {
+    if (!Number.isSafeInteger(batchSize) || batchSize < 1 || batchSize > 1000)
+      throw new RangeError("UTC recovery batch size must be an integer from 1 to 1000");
+    this.batchSize = batchSize;
     if (!Number.isSafeInteger(concurrency) || concurrency < 1 || concurrency > 32)
       throw new RangeError("UTC recovery concurrency must be an integer from 1 to 32");
     if ((database.pool.options.max ?? 10) < 3)
@@ -151,13 +199,27 @@ export class PostgresUtcRiskBoundary {
       "SELECT id FROM trading_accounts WHERE status IN ('ACTIVE','LOCKED','BREACH_PROCESSING') ORDER BY id",
       [],
     );
+    await this.recoverAccounts(inventory.rows.map((row) => row.id));
+  }
+
+  /** PF-03: the full pass over these accounts (recover() passes the whole inventory). Lanes take
+   * batches; each batch is planned in one statement and its freezes, witnesses, captures and
+   * releases run as set-based transactions. Anything a batch cannot prove or finish goes through
+   * recoverAccount, one account at a time, exactly as before PF-03. */
+  async recoverAccounts(accountIds: readonly string[]): Promise<void> {
     const started = performance.now();
     this.#lastRecovery = {
-      accounts: inventory.rows.length,
+      accounts: accountIds.length,
       isolatedFailures: 0,
       durationMilliseconds: 0,
       failed: false,
+      skippedAccounts: 0,
+      batchedAccounts: 0,
+      fallbackAccounts: 0,
     };
+    const batches: (readonly string[])[] = [];
+    for (let start = 0; start < accountIds.length; start += this.batchSize)
+      batches.push(accountIds.slice(start, start + this.batchSize));
     const failures: unknown[] = [];
     let cursor = 0,
       stopped = false;
@@ -167,43 +229,270 @@ export class PostgresUtcRiskBoundary {
           stopped = true;
           throw new Error("UTC_RECOVERY_OWNERSHIP_LOST");
         }
-        const account = inventory.rows[cursor++];
-        if (!account) return;
+        const batch = batches[cursor++];
+        if (!batch) return;
         try {
-          await this.recoverAccount(account.id);
+          await this.#recoverBatch(batch, () => stopped);
         } catch (error: unknown) {
-          const code =
-            typeof error === "object" && error !== null && "code" in error
-              ? String(error.code)
-              : "";
-          if (!this.ownsRecoveryAuthority() || /^(08|53|57P)/.test(code)) {
-            stopped = true;
-            throw new Error("UTC_RECOVERY_SHARED_AUTHORITY_FAILED", { cause: error });
-          }
-          try {
-            await this.#quarantineAccount(account.id, "BOUNDARY_TRANSACTION_FAILED", {
-              attemptId: randomUUID(),
-              reason: error instanceof Error ? error.message : "DATABASE_FAILURE",
-            });
-            this.#lastRecovery.isolatedFailures++;
-          } catch (isolationError: unknown) {
-            stopped = true;
-            throw new AggregateError([error, isolationError], "UTC_ACCOUNT_ISOLATION_FAILED", {
-              cause: isolationError,
-            });
-          }
+          stopped = true;
+          throw error;
         }
       }
     };
     // Await every lane even on failure: shutdown/reconciliation must not leave detached writers.
     const results = await Promise.allSettled(
-      Array.from({ length: Math.min(this.concurrency, inventory.rows.length) }, lane),
+      Array.from({ length: Math.min(this.concurrency, batches.length) }, lane),
     );
     for (const result of results) if (result.status === "rejected") failures.push(result.reason);
     this.#lastRecovery.durationMilliseconds = performance.now() - started;
     this.#lastRecovery.failed = failures.length !== 0;
     console.info(JSON.stringify({ event: "UTC_BOUNDARY_RECOVERY", ...this.diagnostics }));
     if (failures.length) throw new AggregateError(failures, "UTC_BOUNDARY_BATCH_INCOMPLETE");
+  }
+
+  /** A failure of shared authority stops the whole pass; anything else isolates accounts. */
+  #isShared(error: unknown): boolean {
+    return !this.ownsRecoveryAuthority() || /^(08|53|57P)/.test(sqlCode(error));
+  }
+
+  #throwIfShared(error: unknown): void {
+    if (this.#isShared(error))
+      throw new Error("UTC_RECOVERY_SHARED_AUTHORITY_FAILED", { cause: error });
+  }
+
+  async #recoverBatch(accountIds: readonly string[], stopped: () => boolean): Promise<void> {
+    if (this.batchSize === 1) return this.#recoverEach(accountIds, stopped);
+    let plan: { observed: Date; rows: Map<string, UtcBoundaryPlanRow> };
+    try {
+      plan = await this.#plan(accountIds);
+    } catch (error: unknown) {
+      this.#throwIfShared(error);
+      this.#lastRecovery.fallbackAccounts += accountIds.length;
+      return this.#recoverEach(accountIds, stopped);
+    }
+    const freeze: string[] = [],
+      capture: string[] = [],
+      single: string[] = [];
+    for (const accountId of accountIds) {
+      const work = planUtcBoundaryWork(plan.rows.get(accountId), plan.observed);
+      if (work === "NONE") this.#lastRecovery.skippedAccounts++;
+      else if (work === "FREEZE") freeze.push(accountId);
+      else if (work === "CAPTURE") capture.push(accountId);
+      else single.push(accountId);
+    }
+    const fallback: string[] = [];
+    if (freeze.length !== 0 && !stopped()) fallback.push(...(await this.#freezeBatch(freeze)));
+    // Capture transactions stay within PostgreSQL's 64 cached subtransaction ids.
+    for (let start = 0; start < capture.length && !stopped(); start += UTC_CAPTURE_BATCH_SIZE)
+      fallback.push(
+        ...(await this.#captureBatch(
+          capture.slice(start, start + UTC_CAPTURE_BATCH_SIZE),
+          plan.rows,
+          plan.observed.toISOString().slice(0, 10),
+        )),
+      );
+    this.#lastRecovery.fallbackAccounts += fallback.length;
+    await this.#recoverEach([...single, ...fallback], stopped);
+  }
+
+  async #recoverEach(accountIds: readonly string[], stopped: () => boolean): Promise<void> {
+    for (const accountId of accountIds) {
+      if (stopped()) return;
+      if (!this.ownsRecoveryAuthority()) throw new Error("UTC_RECOVERY_OWNERSHIP_LOST");
+      await this.#recoverIsolated(accountId);
+    }
+  }
+
+  /** The pre-PF-03 lane step: recoverAccount; a failure that is not shared quarantines only
+   * this account, and a failed quarantine contains the whole pass. */
+  async #recoverIsolated(accountId: string): Promise<void> {
+    try {
+      await this.recoverAccount(accountId);
+    } catch (error: unknown) {
+      this.#throwIfShared(error);
+      try {
+        await this.#quarantineAccount(accountId, "BOUNDARY_TRANSACTION_FAILED", {
+          attemptId: randomUUID(),
+          reason: error instanceof Error ? error.message : "DATABASE_FAILURE",
+        });
+        this.#lastRecovery.isolatedFailures++;
+      } catch (isolationError: unknown) {
+        throw new AggregateError([error, isolationError], "UTC_ACCOUNT_ISOLATION_FAILED", {
+          cause: isolationError,
+        });
+      }
+    }
+  }
+
+  /** One statement: each account's authority facts and one risk-clock reading. Mirrors the
+   * reads recoverAccount and #ensureProvisioningState make before their first write. */
+  async #plan(
+    accountIds: readonly string[],
+  ): Promise<{ observed: Date; rows: Map<string, UtcBoundaryPlanRow> }> {
+    if (!this.ownsRecoveryAuthority()) throw new Error("UTC_RECOVERY_OWNERSHIP_LOST");
+    const result = await this.database.query<PlanRow>(
+      `/* pf03-plan */ WITH clock AS MATERIALIZED (SELECT public.prop_venturas_risk_now() AS observed)
+       SELECT clock.observed,p.* FROM clock LEFT JOIN (
+         SELECT a.trading_account_id::text AS id,a.starting_day::text AS starting_day,
+           a.effective_day::text AS effective_day,a.status,a.fence_id::text AS fence_id,
+           COALESCE(a.diagnostic->'permanent'='true'::jsonb,false) AS permanent,
+           COALESCE(t.purpose='CHALLENGE' AND a.provisioning_balance IS NOT NULL AND a.provisioned_at IS NOT NULL
+             AND jsonb_typeof(a.diagnostic->'provisioningRules'->'dailyLossPercent')='string'
+             AND jsonb_typeof(a.diagnostic->'provisioningRuleSnapshotVersion')='number',false)
+             AS provisioning_applicable,
+           NOT EXISTS (SELECT 1 FROM daily_risk_states s
+             WHERE s.trading_account_id=a.trading_account_id AND s.broker_trading_day=a.starting_day)
+             AS provisioning_missing,
+           a.provisioning_balance::text AS provisioning_balance,
+           a.diagnostic->'provisioningRules'->>'dailyLossPercent' AS provisioning_daily_loss_percent
+           FROM account_day_authorities a JOIN trading_accounts t ON t.id=a.trading_account_id
+          WHERE a.trading_account_id=ANY($1::uuid[])) p ON true`,
+      [accountIds],
+    );
+    const rows = new Map<string, UtcBoundaryPlanRow>();
+    for (const row of result.rows) {
+      if (row.id === null) continue;
+      rows.set(row.id, {
+        startingDay: row.starting_day,
+        effectiveDay: row.effective_day,
+        status: row.status ?? "",
+        fenceId: row.fence_id,
+        permanent: row.permanent,
+        provisioningPending: row.provisioning_applicable && row.provisioning_missing,
+        provisioningFloorInputs:
+          row.provisioning_applicable &&
+          row.provisioning_balance !== null &&
+          row.provisioning_daily_loss_percent !== null
+            ? {
+                balance: row.provisioning_balance,
+                percent: row.provisioning_daily_loss_percent,
+              }
+            : null,
+      });
+    }
+    return { observed: result.rows[0]!.observed, rows };
+  }
+
+  /** Accounts, then their day authorities, locked in id order: the order every account-day
+   * function uses for one account, so a batch cannot deadlock against single-account writers. */
+  async #lockAccountDays(tx: DatabaseTransaction, accountIds: readonly string[]): Promise<void> {
+    await tx.query(
+      "SELECT id FROM trading_accounts WHERE id=ANY($1::uuid[]) ORDER BY id FOR UPDATE",
+      [accountIds],
+    );
+    await tx.query(
+      "SELECT trading_account_id FROM account_day_authorities WHERE trading_account_id=ANY($1::uuid[]) ORDER BY trading_account_id FOR UPDATE",
+      [accountIds],
+    );
+  }
+
+  /** Freeze in one transaction, then witness in a second one (a different XID, as 0036
+   * requires). Returns the accounts that must go through recoverAccount instead. */
+  async #freezeBatch(accountIds: readonly string[]): Promise<readonly string[]> {
+    const ordered = [...accountIds].sort();
+    let fences: { id: string; fence: string }[];
+    try {
+      fences = await this.#transaction(async (tx) => {
+        await this.#lockAccountDays(tx, ordered);
+        const frozen = await tx.query<{ id: string; fence: string | null } & QueryResultRow>(
+          `SELECT f.id::text AS id,public.freeze_account_day(f.id)::text AS fence
+             FROM unnest($1::uuid[]) WITH ORDINALITY AS f(id,n) ORDER BY f.n`,
+          [ordered],
+        );
+        return frozen.rows.flatMap((row) =>
+          row.fence === null ? [] : [{ id: row.id, fence: row.fence }],
+        );
+      }, BATCH_TIMEOUTS);
+    } catch (error: unknown) {
+      this.#throwIfShared(error);
+      return ordered;
+    }
+    if (fences.length !== 0) {
+      if (!this.ownsRecoveryAuthority())
+        this.#throwIfShared(new Error("UTC_RECOVERY_OWNERSHIP_LOST"));
+      try {
+        // The freeze transaction has returned from COMMIT; this independent transaction
+        // rejects observing its own creating XID as historical proof.
+        await this.#transaction(async (tx) => {
+          await this.#lockAccountDays(
+            tx,
+            fences.map((item) => item.id),
+          );
+          await tx.query(
+            `SELECT public.witness_account_day_fence(f.id,f.fence)
+               FROM unnest($1::uuid[],$2::uuid[]) WITH ORDINALITY AS f(id,fence,n) ORDER BY f.n`,
+            [fences.map((item) => item.id), fences.map((item) => item.fence)],
+          );
+        }, BATCH_TIMEOUTS);
+      } catch (error: unknown) {
+        this.#throwIfShared(error);
+        this.#lastRecovery.batchedAccounts += ordered.length - fences.length;
+        return fences.map((item) => item.id);
+      }
+    }
+    this.#lastRecovery.batchedAccounts += ordered.length;
+    return [];
+  }
+
+  /** One elapsed day for each account: one transaction with a savepoint per account around the
+   * unchanged capture and #applyBoundary, then one release transaction. An account whose
+   * savepoint fails, or every account of a failed transaction, goes back through recoverAccount. */
+  async #captureBatch(
+    accountIds: readonly string[],
+    plan: ReadonlyMap<string, UtcBoundaryPlanRow>,
+    day: string,
+  ): Promise<readonly string[]> {
+    const ordered = [...accountIds].sort();
+    const completed: string[] = [],
+      retry: string[] = [];
+    try {
+      await this.#transaction(
+        async (tx) => {
+          await tx.query(
+            "SELECT id FROM trading_accounts WHERE id=ANY($1::uuid[]) ORDER BY id FOR UPDATE",
+            [ordered],
+          );
+          for (const accountId of ordered) {
+            if (!this.ownsRecoveryAuthority()) throw new Error("UTC_RECOVERY_OWNERSHIP_LOST");
+            await tx.query("SAVEPOINT pf03_boundary_account", []);
+            try {
+              const complete = await this.#captureDay(tx, accountId, day);
+              await tx.query("RELEASE SAVEPOINT pf03_boundary_account", []);
+              if (complete) completed.push(accountId);
+            } catch (error: unknown) {
+              if (this.#isShared(error)) throw error;
+              await tx.query("ROLLBACK TO SAVEPOINT pf03_boundary_account", []);
+              await tx.query("RELEASE SAVEPOINT pf03_boundary_account", []);
+              retry.push(accountId);
+            }
+          }
+        },
+        { lockTimeoutMilliseconds: 1000, statementTimeoutMilliseconds: 5000 },
+      );
+    } catch (error: unknown) {
+      this.#throwIfShared(error);
+      return ordered;
+    }
+    if (completed.length !== 0) {
+      if (!this.ownsRecoveryAuthority())
+        this.#throwIfShared(new Error("UTC_RECOVERY_OWNERSHIP_LOST"));
+      try {
+        await this.#transaction(async (tx) => {
+          await this.#lockAccountDays(tx, completed);
+          await tx.query(
+            `SELECT public.release_account_day(f.id,f.fence,$3::date)
+               FROM unnest($1::uuid[],$2::uuid[]) WITH ORDINALITY AS f(id,fence,n) ORDER BY f.n`,
+            [completed, completed.map((accountId) => plan.get(accountId)?.fenceId ?? null), day],
+          );
+        }, BATCH_TIMEOUTS);
+      } catch (error: unknown) {
+        this.#throwIfShared(error);
+        this.#lastRecovery.batchedAccounts += ordered.length - retry.length - completed.length;
+        return [...retry, ...completed];
+      }
+    }
+    this.#lastRecovery.batchedAccounts += ordered.length - retry.length;
+    return retry;
   }
 
   async #transaction<Result>(
@@ -222,7 +511,61 @@ export class PostgresUtcRiskBoundary {
     );
   }
 
+  /** PF-03: batches of issues in one transaction each; the first issue per account is the one
+   * written, as block_account_day keeps the first diagnostic. A failed batch reruns its issues
+   * one by one, which writes the same rows and fails at the same issue as before PF-03. */
   async quarantine(issues: readonly EngineReconciliationIssue[]): Promise<void> {
+    if (this.batchSize === 1) return this.#quarantineEach(issues);
+    for (let start = 0; start < issues.length; start += this.batchSize) {
+      const chunk = issues.slice(start, start + this.batchSize);
+      if (!this.ownsRecoveryAuthority()) throw new Error("UTC_RECOVERY_OWNERSHIP_LOST");
+      try {
+        await this.#quarantineBatch(chunk);
+      } catch (error: unknown) {
+        // A shared failure is not retried issue by issue.
+        if (this.#isShared(error)) throw error;
+        await this.#quarantineEach(chunk);
+      }
+    }
+  }
+
+  async #quarantineBatch(issues: readonly EngineReconciliationIssue[]): Promise<void> {
+    const first = new Map<string, EngineReconciliationIssue>();
+    for (const issue of issues)
+      if (!first.has(issue.tradingAccountId)) first.set(issue.tradingAccountId, issue);
+    const accountIds = [...first.keys()];
+    await this.#transaction(async (tx) => {
+      await tx.query(
+        "SELECT id FROM trading_accounts WHERE id=ANY($1::uuid[]) ORDER BY id FOR UPDATE",
+        [accountIds],
+      );
+      const authorities = await tx.query<{ id: string; status: string } & QueryResultRow>(
+        "SELECT trading_account_id::text AS id,status FROM account_day_authorities WHERE trading_account_id=ANY($1::uuid[]) ORDER BY trading_account_id FOR UPDATE",
+        [accountIds],
+      );
+      const status = new Map(authorities.rows.map((row) => [row.id, row.status]));
+      const block: EngineReconciliationIssue[] = [];
+      for (const accountId of accountIds) {
+        const current = status.get(accountId);
+        if (current === undefined) throw new Error("ACCOUNT_DAY_AUTHORITY_MISSING");
+        // Retain the first diagnostic, including permanent conflict/legacy evidence.
+        if (current !== "BLOCKED") block.push(first.get(accountId)!);
+      }
+      if (block.length !== 0)
+        await tx.query(
+          `SELECT public.block_account_day(f.id,f.reason,(public.prop_venturas_risk_now() AT TIME ZONE 'UTC')::date,f.detail::jsonb)
+             FROM unnest($1::uuid[],$2::text[],$3::text[]) WITH ORDINALITY AS f(id,reason,detail,n) ORDER BY f.n`,
+          [
+            block.map((issue) => issue.tradingAccountId),
+            block.map((issue) => issue.reason ?? issue.code),
+            block.map((issue) => JSON.stringify({ reconciliationIssue: issue })),
+          ],
+        );
+      if (!this.ownsRecoveryAuthority()) throw new Error("UTC_RECOVERY_OWNERSHIP_LOST");
+    }, BATCH_TIMEOUTS);
+  }
+
+  async #quarantineEach(issues: readonly EngineReconciliationIssue[]): Promise<void> {
     for (const issue of issues) {
       if (!this.ownsRecoveryAuthority()) throw new Error("UTC_RECOVERY_OWNERSHIP_LOST");
       await this.#quarantineAccount(issue.tradingAccountId, issue.reason ?? issue.code, {
@@ -314,16 +657,7 @@ export class PostgresUtcRiskBoundary {
       const complete = await this.#transaction(
         async (tx) => {
           await tx.query("SELECT id FROM trading_accounts WHERE id=$1 FOR UPDATE", [accountId]);
-          const captured = await tx.query<{ id: string | null } & QueryResultRow>(
-            "SELECT public.capture_account_day_boundary($1,$2) AS id",
-            [accountId, day],
-          );
-          if (captured.rows[0]!.id === null) return false;
-          const rows = await tx.query<BoundaryRow>(
-            "SELECT *,trading_day::text FROM risk_boundary_captures WHERE id=$1",
-            [captured.rows[0]!.id],
-          );
-          return this.#applyBoundary(tx, accountId, rows.rows[0]!);
+          return this.#captureDay(tx, accountId, day);
         },
         { lockTimeoutMilliseconds: 1000, statementTimeoutMilliseconds: 5000 },
       );
@@ -332,6 +666,20 @@ export class PostgresUtcRiskBoundary {
     await this.#transaction(async (tx) => {
       await tx.query("SELECT public.release_account_day($1,$2,$3)", [accountId, a.fence_id, today]);
     });
+  }
+
+  /** Capture one day and apply it, inside the caller's transaction with the account locked. */
+  async #captureDay(tx: DatabaseTransaction, accountId: string, day: string): Promise<boolean> {
+    const captured = await tx.query<{ id: string | null } & QueryResultRow>(
+      "SELECT public.capture_account_day_boundary($1,$2) AS id",
+      [accountId, day],
+    );
+    if (captured.rows[0]!.id === null) return false;
+    const rows = await tx.query<BoundaryRow>(
+      "SELECT *,trading_day::text FROM risk_boundary_captures WHERE id=$1",
+      [captured.rows[0]!.id],
+    );
+    return this.#applyBoundary(tx, accountId, rows.rows[0]!);
   }
 
   async #ensureProvisioningState(a: AuthorityRow): Promise<void> {

@@ -27,6 +27,8 @@ export interface EngineDailyRiskRecoveryPort {
 export interface EngineMarketDataPort {
   start(requiredCanonicalSymbols: readonly string[]): Promise<void>;
   updateRequiredSymbols(requiredCanonicalSymbols: readonly string[]): void;
+  /** PF-03: true when `updateRequiredSymbols` would accept this symbol. Pure, no side effect. */
+  acceptsRequiredSymbol?(symbol: string): boolean;
   isReady(): boolean;
   isReadyForAcceptedTick?(capability: unknown): boolean;
   /** Typed per-symbol executable availability; null when a genuine current quote is usable. */

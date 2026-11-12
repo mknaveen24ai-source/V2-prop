@@ -11,7 +11,7 @@ import {
   resetDatabaseTables,
   type IsolatedTestDatabase,
 } from "@propfirm/database/test-utils";
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { EngineAccountLifecycleService } from "../application/engine-account-lifecycle-service.js";
 import { EngineRuntime, EngineRuntimeUnavailableError } from "../application/index.js";
 import { DrizzleChallengeSettledExecutionMetrics } from "../../challenge-rules/infrastructure/drizzle-settled-execution-metrics.js";
@@ -26,6 +26,10 @@ import {
 } from "../../risk/application/challenge-risk-use-cases.js";
 import { DrizzleChallengeRiskPersistence } from "../../risk/infrastructure/drizzle-challenge-risk-persistence.js";
 import { DrizzleFundedStaticRiskPersistence } from "../../risk/infrastructure/drizzle-funded-static-risk-persistence.js";
+import { PostgresUtcRiskBoundary } from "../../risk/infrastructure/postgres-utc-risk-boundary.js";
+import { createLaunchSymbolRegistry, MockMarketDataProvider } from "@propfirm/providers";
+import { SystemClock } from "@propfirm/shared/time";
+import { EngineMarketData, QuoteStore } from "../../market-data/index.js";
 import { PostgresEngineHydrationRepository } from "./postgres-engine-hydration.js";
 import { PostgresSingleEngineOwnership } from "./postgres-engine-ownership.js";
 
@@ -788,6 +792,101 @@ describe("Day 29 Engine runtime against PostgreSQL", () => {
       expect(intent.rows[0]!.state).toBe("REQUIRED");
     } finally {
       await second.stop();
+    }
+  });
+
+  it("PF-03 a clean account whose symbol the market-data registry rejects is quarantined alone, durably", async () => {
+    const ids = await seedRuntimeState();
+    const healthyId = randomUUID();
+    await testDatabase.client.query(
+      `INSERT INTO trading_accounts
+         (id, user_id, public_account_id, purpose, currency, starting_balance, balance,
+          equity_snapshot, floating_pnl_snapshot, realized_pnl_snapshot, used_margin_snapshot,
+          status, rule_snapshot, rule_snapshot_version, created_at, updated_at, activated_at, version)
+       VALUES ($1, $2, 'PF-D29-HEALTHY', 'CHALLENGE', 'USD', '100000', '100000', '100000', '0',
+               '0', '0', 'ACTIVE', '{"dailyLossPercent":"5"}'::jsonb, 2, $3, $3, $3, 1)`,
+      [healthyId, ids.userId, NOW],
+    );
+    await testDatabase.client.query(
+      `INSERT INTO daily_risk_states
+         (id, trading_account_id, broker_trading_day, reference_balance, reference_equity,
+          daily_reference, daily_floor, reference_source, captured_at, rule_snapshot_version)
+       VALUES ($1, $2, '2026-09-02', '100000', '100000', '100000', '95000', 'STARTING_BALANCE', $3, 2)`,
+      [randomUUID(), healthyId, NOW],
+    );
+    await testDatabase.client.query(
+      `INSERT INTO drawdown_states
+         (trading_account_id, drawdown_type, highest_balance, reference_balance,
+          current_floor, rule_percent, updated_at, version)
+       VALUES ($1, 'TRAILING_BALANCE', '100000', NULL, '90000', '10', $2, 1)`,
+      [healthyId, NOW],
+    );
+    // The real registry predicate: this Engine is configured without GBPUSD (the STOP order).
+    const registry = createLaunchSymbolRegistry();
+    const real = new EngineMarketData({
+      provider: new MockMarketDataProvider(),
+      registry,
+      configuredCanonicalSymbols: ["EURUSD"],
+      quoteStore: new QuoteStore({
+        canonicalSymbols: ["EURUSD"],
+        staleAfterMillisecondsBySymbol: { EURUSD: 30_000 },
+        futureToleranceMilliseconds: 5_000,
+        maximumSpreadBasisPoints: "100",
+        maximumJumpBasisPoints: "1000",
+      }),
+      clock: new SystemClock(),
+      initialRetryMilliseconds: 1_000,
+      maximumRetryMilliseconds: 8_000,
+    });
+    const marketData = {
+      ...readyMarketData(),
+      acceptsRequiredSymbol: (symbol: string) => real.acceptsRequiredSymbol(symbol),
+      updateRequiredSymbols: (symbols: readonly string[]) => real.updateRequiredSymbols(symbols),
+    };
+    const rejection = {
+      code: "ACCOUNT_SNAPSHOT_INCONSISTENT",
+      tradingAccountId: ids.activeAccountId,
+      reason: "MARKET_DATA_REQUIREMENT_REJECTED",
+    };
+    const runtime = new EngineRuntime(
+      "engine-integration",
+      new PostgresEngineHydrationRepository(testDatabase.client),
+      new PostgresSingleEngineOwnership(testDatabase.client),
+      marketData,
+      { now: () => new Date(NOW) },
+      new PostgresUtcRiskBoundary(testDatabase.client),
+    );
+    const errors = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    try {
+      expect(await runtime.start()).toMatchObject({ phase: "READY", ready: true });
+      expect(runtime.status().reconciliationIssues).toEqual([rejection]);
+      expect(runtime.isAccountQuarantined(ids.activeAccountId)).toBe(true);
+      expect(runtime.isAccountQuarantined(healthyId)).toBe(false);
+      const authority = async (id: string) =>
+        (
+          await testDatabase.client.query<{ status: string; blocked_reason: string | null }>(
+            "SELECT status,blocked_reason FROM account_day_authorities WHERE trading_account_id=$1",
+            [id],
+          )
+        ).rows[0];
+      expect(await authority(ids.activeAccountId)).toEqual({
+        status: "BLOCKED",
+        blocked_reason: "MARKET_DATA_REQUIREMENT_REJECTED",
+      });
+      expect((await authority(healthyId))?.status).toBe("OPEN");
+      // The next UTC full pass completes too; the durable block now keeps the account
+      // quarantined with the same reason, and only that account.
+      await expect(runtime.reconcileDailyBoundary()).resolves.toMatchObject({ phase: "READY" });
+      expect(runtime.status().reconciliationIssues).toEqual([
+        expect.objectContaining({
+          tradingAccountId: ids.activeAccountId,
+          reason: "MARKET_DATA_REQUIREMENT_REJECTED",
+        }),
+      ]);
+      expect(runtime.isAccountQuarantined(healthyId)).toBe(false);
+    } finally {
+      errors.mockRestore();
+      await runtime.stop();
     }
   });
 });

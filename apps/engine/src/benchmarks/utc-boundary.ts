@@ -11,11 +11,13 @@ import {
 } from "@propfirm/database/test-utils";
 import { PostgresUtcRiskBoundary } from "../modules/risk/infrastructure/postgres-utc-risk-boundary.js";
 import { PostgresOrderPersistence } from "../modules/orders/infrastructure/postgres-order-persistence.js";
+import { PostgresEngineHydrationRepository } from "../modules/runtime/infrastructure/postgres-engine-hydration.js";
 
 const config = loadDatabaseToolingConfig();
 const count = Number(process.env["BENCHMARK_ACCOUNTS"] ?? 2000);
-if (!Number.isInteger(count) || count < 10 || count > 10000)
-  throw new Error("BENCHMARK_ACCOUNTS must be 10..10000");
+// PF-03: the scale target is 20,000 accounts.
+if (!Number.isInteger(count) || count < 10 || count > 20000)
+  throw new Error("BENCHMARK_ACCOUNTS must be 10..20000");
 const percentile = (values: number[], p: number) =>
   [...values].sort((a, b) => a - b)[Math.min(values.length - 1, Math.floor(values.length * p))] ??
   null;
@@ -88,7 +90,16 @@ for (const concurrency of concurrencies) {
       [randomUUID(), JSON.stringify(schedule), schedule.verifiedAt],
     );
     const service = new PostgresUtcRiskBoundary(client, () => true, concurrency);
+    const provisioningStart = performance.now();
     await service.recover();
+    const provisioningMs = performance.now() - provisioningStart;
+    // PF-03: a steady mid-day full pass (first tick of a day, restart, failed-pass retry).
+    const middayStart = performance.now();
+    await service.recover();
+    const middayMs = performance.now() - middayStart;
+    const hydrationStart = performance.now();
+    const hydrated = await new PostgresEngineHydrationRepository(client).load();
+    const hydrationMs = performance.now() - hydrationStart;
     await setDatabaseRiskClock(db, new Date("2026-10-15T23:58:01Z"));
     const freezeStart = performance.now();
     await service.recover();
@@ -158,6 +169,10 @@ for (const concurrency of concurrencies) {
         accounts: count,
         concurrency: service.concurrency,
         poolMax: 8,
+        provisioningMs,
+        middayMs,
+        hydrationMs,
+        hydratedAccounts: hydrated.accounts.length,
         freezeMs,
         recoverMs,
         evidence: evidence.rows[0],

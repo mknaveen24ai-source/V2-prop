@@ -69,6 +69,7 @@ describe("P0-RISK-002D authoritative UTC fences and recovery against PostgreSQL"
   async function seed(
     purpose: "CHALLENGE" | "FUNDED" | "COMPETITION" = "CHALLENGE",
     dailyReferenceMode?: "EOD_CLOSED_BALANCE" | "EOD_EQUITY",
+    options: { recover?: boolean } = {},
   ) {
     const user = randomUUID(),
       id = randomUUID();
@@ -151,13 +152,14 @@ describe("P0-RISK-002D authoritative UTC fences and recovery against PostgreSQL"
         [randomUUID(), funded, id, now],
       );
     }
-    await service.recoverAccount(id);
+    if (options.recover !== false) await service.recoverAccount(id);
     return id;
   }
+  // PF-03: these four tests pin the per-account lane scheduler; batch size 1 is that path exactly.
   it("reconciles bounded concurrent accounts with independent committed witnesses and no duplicate captures", async () => {
     const ids = [];
     for (let n = 0; n < 8; n++) ids.push(await seed());
-    service = new PostgresUtcRiskBoundary(db.client, () => true, 2);
+    service = new PostgresUtcRiskBoundary(db.client, () => true, 2, 1);
     const recover = service.recoverAccount.bind(service);
     let active = 0,
       peak = 0,
@@ -200,7 +202,7 @@ describe("P0-RISK-002D authoritative UTC fences and recovery against PostgreSQL"
   it("durably quarantines an individual lane failure while healthy concurrent accounts finish", async () => {
     const affected = await seed(),
       healthy = await seed();
-    service = new PostgresUtcRiskBoundary(db.client, () => true, 2);
+    service = new PostgresUtcRiskBoundary(db.client, () => true, 2, 1);
     const recover = service.recoverAccount.bind(service);
     service.recoverAccount = async (id) => {
       if (id === affected) throw new Error("ISOLATED_FIXTURE_FAILURE");
@@ -213,7 +215,7 @@ describe("P0-RISK-002D authoritative UTC fences and recovery against PostgreSQL"
   });
   it("stops scheduling on a shared connection failure and drains all started lanes", async () => {
     for (let n = 0; n < 6; n++) await seed();
-    service = new PostgresUtcRiskBoundary(db.client, () => true, 2);
+    service = new PostgresUtcRiskBoundary(db.client, () => true, 2, 1);
     let started = 0,
       active = 0;
     service.recoverAccount = () => {
@@ -232,7 +234,7 @@ describe("P0-RISK-002D authoritative UTC fences and recovery against PostgreSQL"
     for (let n = 0; n < 5; n++) await seed();
     let owned = true,
       started = 0;
-    service = new PostgresUtcRiskBoundary(db.client, () => owned, 2);
+    service = new PostgresUtcRiskBoundary(db.client, () => owned, 2, 1);
     service.recoverAccount = () => {
       started++;
       owned = false;
@@ -2331,5 +2333,359 @@ describe("P0-RISK-002D authoritative UTC fences and recovery against PostgreSQL"
     }
     expect(await states(id)).toEqual(original);
     expect((await counts(id))!.captures).toBe(1);
+  });
+
+  describe("PF-03 batched boundary recovery equals the per-account path", () => {
+    const UUID = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/g;
+    type Kind =
+      | "flat"
+      | "equity"
+      | "position-breach"
+      | "position-profit"
+      | "position-unquoted"
+      | "position-unproven"
+      | "funded"
+      | "funded-breach"
+      | "competition"
+      | "permanent"
+      | "blocked-midday"
+      | "provisioning";
+    const KINDS: readonly Kind[] = [
+      "flat",
+      "equity",
+      "position-breach",
+      "position-profit",
+      "position-unquoted",
+      "position-unproven",
+      "funded",
+      "funded-breach",
+      "competition",
+      "permanent",
+      "blocked-midday",
+      "provisioning",
+    ];
+    /** The pre-PF-03 path: one account per lane step through recoverAccount. */
+    const oracle = () => new PostgresUtcRiskBoundary(db.client, () => true, 2, 1);
+    /** Small batches so every stage crosses several batch boundaries. */
+    const batched = () => new PostgresUtcRiskBoundary(db.client, () => true, 2, 4);
+
+    async function openPosition(id: string, symbol: string, price: string, evidence = true) {
+      const pid = randomUUID();
+      await db.client.query(
+        `INSERT INTO positions(id,trading_account_id,symbol,side,initial_volume,open_volume,entry_price,opened_at,status,version)
+        VALUES($1,$2,$3,'BUY',1,1,$4,$5,'OPEN',0)`,
+        [pid, id, symbol, price, now],
+      );
+      if (evidence)
+        await db.client.query(
+          `INSERT INTO trade_executions(id,trading_account_id,position_id,execution_type,symbol,side,volume,execution_price,required_margin,executed_at,created_at)
+          VALUES($1,$2,$3,'OPEN',$4,'BUY',1,$5,1000,$6,$6)`,
+          [randomUUID(), id, pid, symbol, price, now],
+        );
+    }
+    async function build(kind: Kind, quarantine: PostgresUtcRiskBoundary): Promise<string> {
+      switch (kind) {
+        case "flat": {
+          const id = await seed();
+          await withTransaction(db.client.pool, (tx) => mutate(tx, id, "150"));
+          return id;
+        }
+        case "equity": {
+          const id = await seed("CHALLENGE", "EOD_EQUITY");
+          await withTransaction(db.client.pool, (tx) => mutate(tx, id, "-50.12345678"));
+          return id;
+        }
+        case "position-breach": {
+          const id = await seed();
+          await openPosition(id, "EURUSD", "1.1");
+          return id;
+        }
+        case "position-profit": {
+          const id = await seed();
+          await openPosition(id, "GBPUSD", "1.25");
+          return id;
+        }
+        case "position-unquoted": {
+          const id = await seed();
+          await openPosition(id, "AUDUSD", "0.66");
+          return id;
+        }
+        case "position-unproven": {
+          const id = await seed();
+          await openPosition(id, "EURUSD", "1.1", false);
+          return id;
+        }
+        case "funded":
+          return seed("FUNDED");
+        case "funded-breach": {
+          const id = await seed("FUNDED");
+          await withTransaction(db.client.pool, (tx) => mutate(tx, id, "-250"));
+          return id;
+        }
+        case "competition":
+          return seed("COMPETITION");
+        case "permanent": {
+          const id = await seed();
+          await db.client.query(
+            "SELECT public.block_account_day($1,'PF03_PERMANENT_FIXTURE','2026-10-09',$2::jsonb)",
+            [id, JSON.stringify({ permanent: true })],
+          );
+          return id;
+        }
+        case "blocked-midday": {
+          const id = await seed();
+          await quarantine.quarantine([
+            { code: "DAILY_RISK_HISTORY_UNPROVEN", tradingAccountId: id, reason: "PF03_FIRST" },
+            { code: "DRAWDOWN_STATE_MISSING", tradingAccountId: id, reason: "PF03_SECOND" },
+          ]);
+          return id;
+        }
+        case "provisioning":
+          return seed("CHALLENGE", undefined, { recover: false });
+      }
+    }
+    async function snapshot(id: string) {
+      const row = (
+        await db.client.query(
+          `SELECT
+          (SELECT to_jsonb(x) FROM (SELECT status,effective_day::text,starting_day::text,blocked_reason,diagnostic,
+            fence_id IS NOT NULL AS fenced,fence_boundary,witnessed_at,frozen_balance::text,frozen_balance_version::text,
+            frozen_exposure,frozen_rules FROM account_day_authorities WHERE trading_account_id=$1) x) AS authority,
+          (SELECT jsonb_agg(to_jsonb(s) ORDER BY s.broker_trading_day) FROM (SELECT broker_trading_day::text,
+            reference_balance::text,reference_equity::text,daily_reference::text,daily_floor::text,reference_source,
+            provenance,balance_version::text,equity_evidence,quote_evidence,rule_snapshot_version,captured_at
+            FROM daily_risk_states WHERE trading_account_id=$1) s) AS states,
+          (SELECT to_jsonb(d) FROM (SELECT drawdown_type,highest_balance::text,reference_balance::text,
+            current_floor::text,version FROM drawdown_states WHERE trading_account_id=$1) d) AS drawdown,
+          (SELECT to_jsonb(t) FROM (SELECT status,balance::text,version FROM trading_accounts WHERE id=$1) t) AS account,
+          (SELECT jsonb_agg(to_jsonb(c) ORDER BY c.trading_day) FROM (SELECT trading_day::text,closed_balance::text,
+            balance_version::text,exposure,rules FROM risk_boundary_captures WHERE trading_account_id=$1) c) AS captures,
+          (SELECT jsonb_agg(jsonb_build_object('type',event_type,'payload',payload) ORDER BY event_type,created_at)
+            FROM outbox_messages WHERE aggregate_id=$1) AS outbox`,
+          [id],
+        )
+      ).rows[0]!;
+      return JSON.parse(JSON.stringify(row).replace(UUID, "<uuid>")) as unknown;
+    }
+    async function expectTwinsEqual(pairs: readonly (readonly [string, string, string])[]) {
+      for (const [kind, a, b] of pairs) {
+        expect({ kind, batched: await snapshot(b) }).toEqual({ kind, batched: await snapshot(a) });
+      }
+    }
+    async function quotesAtMidnight() {
+      await clock(MIDNIGHT);
+      // Shared by both twins: one boundary quote per symbol.
+      await quote({ symbol: "EURUSD", rawSymbol: "EURUSD", bid: "1.098", ask: "1.0981" });
+      await quote({ symbol: "GBPUSD", rawSymbol: "GBPUSD", bid: "1.26", ask: "1.2601" });
+    }
+
+    it("PF03-EQ1 every stage of a mixed night writes the same per-account results as the per-account path", async () => {
+      const old = oracle(),
+        next = batched();
+      const pairs: [Kind, string, string][] = [];
+      for (const kind of KINDS) pairs.push([kind, await build(kind, old), await build(kind, next)]);
+      const a = pairs.map(([, id]) => id),
+        b = pairs.map(([, , id]) => id);
+      await expectTwinsEqual(pairs);
+
+      // Mid-day: provisioning only; everything else is proven a no-op by the plan.
+      await old.recoverAccounts(a);
+      await next.recoverAccounts(b);
+      await expectTwinsEqual(pairs);
+      expect(next.diagnostics).toMatchObject({
+        accounts: KINDS.length,
+        fallbackAccounts: 0,
+        isolatedFailures: 0,
+      });
+      expect(next.diagnostics.skippedAccounts).toBeGreaterThan(0);
+
+      // Inside the 120 s window: freeze, then an independent witness, in batches.
+      await clock(FREEZE);
+      await old.recoverAccounts(a);
+      await next.recoverAccounts(b);
+      await expectTwinsEqual(pairs);
+      expect(next.diagnostics).toMatchObject({ fallbackAccounts: 0, isolatedFailures: 0 });
+      expect(next.diagnostics.batchedAccounts).toBeGreaterThan(0);
+
+      await quotesAtMidnight();
+      await clock(AFTER);
+      await old.recoverAccounts(a);
+      await next.recoverAccounts(b);
+      await expectTwinsEqual(pairs);
+      expect(next.diagnostics).toMatchObject({ fallbackAccounts: 0, isolatedFailures: 0 });
+      expect(next.diagnostics.batchedAccounts).toBeGreaterThan(0);
+      // The fixture really covers the outcomes it names.
+      const outcome = async (id: string) => (await authority(id))["blocked_reason"] as unknown;
+      const ids = Object.fromEntries(pairs.map(([kind, , id]) => [kind, id]));
+      expect(await outcome(ids["position-breach"]!)).toBe(
+        "BOUNDARY_BREACH_RECONCILIATION_REQUIRED",
+      );
+      expect(await outcome(ids["position-unquoted"]!)).toBe("BOUNDARY_EQUITY_QUOTES_UNAVAILABLE");
+      expect(await outcome(ids["position-unproven"]!)).toBe("BOUNDARY_POSITION_EVIDENCE_INVALID");
+      expect(await outcome(ids["funded-breach"]!)).toBe(
+        "FUNDED_STATIC_BREACH_RECONCILIATION_REQUIRED",
+      );
+      expect(await outcome(ids["permanent"]!)).toBe("PF03_PERMANENT_FIXTURE");
+      for (const kind of ["flat", "equity", "position-profit", "funded", "competition"] as const)
+        expect((await authority(ids[kind]!))["status"]).toBe("OPEN");
+      expect((await authority(ids["blocked-midday"]!))["status"]).toBe("OPEN");
+      expect((await authority(ids["provisioning"]!))["status"]).toBe("OPEN");
+
+      // A replay of the same boundary changes nothing on either path.
+      await old.recoverAccounts(a);
+      await next.recoverAccounts(b);
+      await expectTwinsEqual(pairs);
+    });
+
+    it("PF03-EQ6 inside the 130 s guard band but before the 120 s window, freeze writes nothing on either path", async () => {
+      const old = oracle(),
+        next = batched();
+      const pairs: [Kind, string, string][] = [];
+      for (const kind of ["flat", "equity", "position-profit", "funded", "competition"] as const)
+        pairs.push([kind, await build(kind, old), await build(kind, next)]);
+      const before = await Promise.all(pairs.map(([, , id]) => snapshot(id)));
+      await clock(new Date(MIDNIGHT.getTime() - 125_000));
+      await old.recoverAccounts(pairs.map(([, id]) => id));
+      await next.recoverAccounts(pairs.map(([, , id]) => id));
+      await expectTwinsEqual(pairs);
+      // The plan routed every account to the batched freeze, and freeze_account_day returned NULL.
+      expect(next.diagnostics).toMatchObject({
+        accounts: pairs.length,
+        skippedAccounts: 0,
+        batchedAccounts: pairs.length,
+        fallbackAccounts: 0,
+      });
+      expect(await Promise.all(pairs.map(([, , id]) => snapshot(id)))).toEqual(before);
+      for (const [, , id] of pairs) expect((await authority(id))["status"]).toBe("OPEN");
+    });
+
+    it("PF03-EQ2 one account failing inside a capture batch is retried alone and quarantined; its batch commits", async () => {
+      const old = oracle(),
+        next = batched();
+      const pairs: [string, string, string][] = [];
+      for (let n = 0; n < 5; n++) pairs.push([`flat-${n}`, await seed(), await seed()]);
+      const faulty = pairs[2]!;
+      await clock(FREEZE);
+      await old.recoverAccounts(pairs.map(([, id]) => id));
+      await next.recoverAccounts(pairs.map(([, , id]) => id));
+      await clock(AFTER);
+      await db.client.query(
+        `CREATE FUNCTION pf03_fail_daily_state() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN
+          IF NEW.trading_account_id IN ('${faulty[1]}'::uuid,'${faulty[2]}'::uuid) THEN RAISE EXCEPTION 'PF03_ACCOUNT_FAILURE'; END IF;
+          RETURN NEW; END $$`,
+        [],
+      );
+      await db.client.query(
+        "CREATE TRIGGER pf03_fail_daily_state BEFORE INSERT ON daily_risk_states FOR EACH ROW EXECUTE FUNCTION pf03_fail_daily_state()",
+        [],
+      );
+      try {
+        await old.recoverAccounts(pairs.map(([, id]) => id));
+        await next.recoverAccounts(pairs.map(([, , id]) => id));
+      } finally {
+        await db.client.query("DROP TRIGGER pf03_fail_daily_state ON daily_risk_states", []);
+        await db.client.query("DROP FUNCTION pf03_fail_daily_state()", []);
+      }
+      await expectTwinsEqual(pairs);
+      expect((await authority(faulty[2]))["blocked_reason"]).toBe("BOUNDARY_TRANSACTION_FAILED");
+      for (const [, , id] of pairs.filter((pair) => pair !== faulty))
+        expect((await authority(id))["status"]).toBe("OPEN");
+      // Only the failing account left the batch (savepoint), and it was quarantined alone.
+      expect(next.diagnostics).toMatchObject({
+        accounts: 5,
+        batchedAccounts: 4,
+        fallbackAccounts: 1,
+        isolatedFailures: 1,
+      });
+    });
+
+    it("PF03-EQ3 a failed release batch falls back to the per-account path for every account in it", async () => {
+      const old = oracle(),
+        next = batched();
+      const pairs: [string, string, string][] = [];
+      for (let n = 0; n < 4; n++) pairs.push([`flat-${n}`, await seed(), await seed()]);
+      const faulty = pairs[1]!;
+      await clock(FREEZE);
+      await old.recoverAccounts(pairs.map(([, id]) => id));
+      await next.recoverAccounts(pairs.map(([, , id]) => id));
+      await clock(AFTER);
+      await db.client.query(
+        `CREATE FUNCTION pf03_fail_release() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN
+          IF NEW.status='OPEN' AND NEW.trading_account_id IN ('${faulty[1]}'::uuid,'${faulty[2]}'::uuid) THEN RAISE EXCEPTION 'PF03_RELEASE_FAILURE'; END IF;
+          RETURN NEW; END $$`,
+        [],
+      );
+      await db.client.query(
+        "CREATE TRIGGER pf03_fail_release BEFORE UPDATE ON account_day_authorities FOR EACH ROW EXECUTE FUNCTION pf03_fail_release()",
+        [],
+      );
+      try {
+        await old.recoverAccounts(pairs.map(([, id]) => id));
+        await next.recoverAccounts(pairs.map(([, , id]) => id));
+      } finally {
+        await db.client.query("DROP TRIGGER pf03_fail_release ON account_day_authorities", []);
+        await db.client.query("DROP FUNCTION pf03_fail_release()", []);
+      }
+      await expectTwinsEqual(pairs);
+      expect((await authority(faulty[2]))["blocked_reason"]).toBe("BOUNDARY_TRANSACTION_FAILED");
+      expect(next.diagnostics).toMatchObject({ fallbackAccounts: 4, isolatedFailures: 1 });
+    });
+
+    it("PF03-EQ4 batched quarantine keeps the first diagnostic and fails at the same issue as before", async () => {
+      const old = oracle(),
+        next = batched();
+      const a = await seed(),
+        b = await seed();
+      const missing = randomUUID();
+      const issues = (id: string) => [
+        { code: "DAILY_RISK_HISTORY_UNPROVEN" as const, tradingAccountId: id, reason: "FIRST" },
+        { code: "DRAWDOWN_STATE_MISSING" as const, tradingAccountId: id },
+        { code: "DAILY_RISK_STATE_MISSING" as const, tradingAccountId: missing },
+      ];
+      await expect(old.quarantine(issues(a))).rejects.toThrow("ACCOUNT_DAY_AUTHORITY_MISSING");
+      await expect(next.quarantine(issues(b))).rejects.toThrow("ACCOUNT_DAY_AUTHORITY_MISSING");
+      await expectTwinsEqual([["quarantine", a, b]]);
+      expect((await authority(b))["blocked_reason"]).toBe("FIRST");
+    });
+
+    it("PF03-EQ5 batch mode stops on a shared connection failure and after ownership loss", async () => {
+      for (let n = 0; n < 9; n++) await seed();
+      const sharedFailure = Object.create(db.client, {
+        query: {
+          value: (sql: string, params: unknown[]) =>
+            sql.includes("pf03-plan")
+              ? Promise.reject(Object.assign(new Error("DB unavailable"), { code: "08006" }))
+              : db.client.query(sql, params),
+        },
+      }) as typeof db.client;
+      const failing = new PostgresUtcRiskBoundary(sharedFailure, () => true, 2, 4);
+      await expect(failing.recover()).rejects.toThrow("UTC_BOUNDARY_BATCH_INCOMPLETE");
+      expect(failing.diagnostics).toMatchObject({ failed: true, fallbackAccounts: 0 });
+
+      let owned = true,
+        plans = 0;
+      const losing = Object.create(db.client, {
+        query: {
+          value: (sql: string, params: unknown[]) => {
+            if (sql.includes("pf03-plan")) {
+              plans++;
+              owned = false;
+            }
+            return db.client.query(sql, params);
+          },
+        },
+      }) as typeof db.client;
+      await clock(FREEZE);
+      await expect(
+        new PostgresUtcRiskBoundary(losing, () => owned, 1, 4).recover(),
+      ).rejects.toThrow("UTC_BOUNDARY_BATCH_INCOMPLETE");
+      expect(plans).toBe(1);
+      // Nothing was frozen after ownership was lost.
+      const frozen = await db.client.query<{ n: number }>(
+        "SELECT count(*)::int AS n FROM account_day_authorities WHERE status='FROZEN'",
+        [],
+      );
+      expect(frozen.rows[0]!.n).toBe(0);
+    });
   });
 });

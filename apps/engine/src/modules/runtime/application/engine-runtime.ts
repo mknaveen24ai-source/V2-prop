@@ -79,6 +79,16 @@ function withinDailyBoundaryFullPassWindow(now: Date): boolean {
   return nextBoundary - now.getTime() <= DAILY_BOUNDARY_FULL_PASS_WINDOW_MILLISECONDS;
 }
 
+/** Every symbol an account's exposure needs quotes for. */
+function accountRequiredSymbols(account: HydratedTradingAccount): string[] {
+  return [
+    ...account.positions.flatMap((position) => pnlDependencySymbols(position.symbol)),
+    ...account.pendingOrders.map((order) => order.symbol),
+    ...account.acceptedOrders.map((order) => order.symbol),
+    ...(account.triggeredOrders ?? []).map((order) => order.symbol),
+  ];
+}
+
 /** FULL near 00:00 UTC, on RECONCILIATION_FAILED, or while today's UTC day has no successful
  * full pass (including one invalidated by a failed quarantine write); ACCOUNTS when a serving
  * Engine has quarantined accounts; otherwise NONE. A quarantined account alone never asks for
@@ -995,6 +1005,8 @@ export class EngineRuntime {
           reason: "UTC_BOUNDARY_BATCH_INCOMPLETE",
         }));
       }
+      // PF-03: an account whose symbols market data rejects is quarantined alone (R-07 issue).
+      this.#reconciliationIssues = this.#withMarketDataRejections(this.#reconciliationIssues);
       if (!boundaryRecoveryFailed && this.dailyRiskRecovery !== undefined) {
         await this.dailyRiskRecovery.quarantine?.(this.#reconciliationIssues);
         this.#lastFullPassDay = this.#validatedDailyRiskTradingDay;
@@ -1107,9 +1119,9 @@ export class EngineRuntime {
       this.#hotState = new EngineHotState(snapshot);
       this.#databaseHealthy = true;
       this.#validatedDailyRiskTradingDay = this.clock.now().toISOString().slice(0, 10);
-      this.#reconciliationIssues = reconcileHydratedState(
-        snapshot,
-        this.#validatedDailyRiskTradingDay,
+      // PF-03: a symbol market data rejects quarantines only that account; the pass completes.
+      this.#reconciliationIssues = this.#withMarketDataRejections(
+        reconcileHydratedState(snapshot, this.#validatedDailyRiskTradingDay),
       );
       await this.dailyRiskRecovery?.quarantine?.(this.#reconciliationIssues);
       this.#lastFullPassDay = this.#validatedDailyRiskTradingDay;
@@ -1229,13 +1241,18 @@ export class EngineRuntime {
       return;
     }
     if (!this.#accountReconciliationCurrent(generation)) return;
-    const issues =
+    const reconciled =
       account === null
         ? []
         : reconcileHydratedState(
             { accounts: [account], hydratedAt: this.clock.now() },
             this.clock.now().toISOString().slice(0, 10),
           );
+    // PF-03: a symbol market data rejects keeps this account quarantined without a full pass.
+    const issues =
+      account === null
+        ? reconciled
+        : [...reconciled, ...this.#marketDataRejections([account], reconciled)];
     // An account the database no longer gives to the Engine leaves hot state, as a full pass does.
     const hotState = this.#hotState!;
     if (hotState.getAccount(accountId) !== undefined) hotState.removeAccount(accountId);
@@ -1607,21 +1624,71 @@ export class EngineRuntime {
   ): readonly string[] {
     if (this.#hotState === null) return [];
     const quarantined = new Set(issues.map((issue) => issue.tradingAccountId));
+    const accepts = this.marketData.acceptsRequiredSymbol?.bind(this.marketData);
     return [
       ...new Set(
         this.#hotState.accountIds.flatMap((id) => {
           const account = this.#hotState!.requireAccount(id);
+          if (!quarantined.has(id)) return accountRequiredSymbols(account);
           // Terminal reduction still needs genuine quotes while regular admission is quarantined.
-          if (quarantined.has(id) && account.status !== "BREACH_PROCESSING") return [];
-          return [
-            ...account.positions.flatMap((position) => pnlDependencySymbols(position.symbol)),
-            ...account.pendingOrders.map((order) => order.symbol),
-            ...account.acceptedOrders.map((order) => order.symbol),
-            ...(account.triggeredOrders ?? []).map((order) => order.symbol),
-          ];
+          if (account.status !== "BREACH_PROCESSING") return [];
+          // PF-03: a symbol market data rejects can never be quoted, so it is never required;
+          // the account stays quarantined and reported (#marketDataRejections).
+          return accountRequiredSymbols(account).filter(
+            (symbol) => accepts === undefined || accepts(symbol),
+          );
         }),
       ),
     ].sort();
+  }
+
+  /** PF-03: the R-07 issue for each account whose required symbols market data rejects. Only
+   * accounts whose symbols would be required are checked: not quarantined, or BREACH_PROCESSING. */
+  #marketDataRejections(
+    accounts: readonly HydratedTradingAccount[],
+    issues: readonly EngineReconciliationIssue[],
+  ): EngineReconciliationIssue[] {
+    const accepts = this.marketData.acceptsRequiredSymbol?.bind(this.marketData);
+    if (accepts === undefined) return [];
+    const quarantined = new Set(issues.map((issue) => issue.tradingAccountId));
+    const rejections: EngineReconciliationIssue[] = [];
+    for (const account of accounts) {
+      if (quarantined.has(account.id) && account.status !== "BREACH_PROCESSING") continue;
+      const rejectedSymbols = [...new Set(accountRequiredSymbols(account))]
+        .filter((symbol) => !accepts(symbol))
+        .sort();
+      if (rejectedSymbols.length === 0) continue;
+      try {
+        console.error(
+          JSON.stringify({
+            event: "ENGINE_MARKET_DATA_REQUIREMENT_REJECTED",
+            tradingAccountId: account.id,
+            accountStatus: account.status,
+            rejectedSymbols,
+          }),
+        );
+      } catch {
+        // Diagnostics never change containment.
+      }
+      rejections.push({
+        code: "ACCOUNT_SNAPSHOT_INCONSISTENT",
+        tradingAccountId: account.id,
+        reason: "MARKET_DATA_REQUIREMENT_REJECTED",
+      });
+    }
+    return rejections;
+  }
+
+  #withMarketDataRejections(
+    issues: readonly EngineReconciliationIssue[],
+  ): readonly EngineReconciliationIssue[] {
+    const hotState = this.#hotState;
+    if (hotState === null) return issues;
+    const rejections = this.#marketDataRejections(
+      hotState.accountIds.map((id) => hotState.requireAccount(id)),
+      issues,
+    );
+    return rejections.length === 0 ? issues : Object.freeze([...issues, ...rejections]);
   }
 
   #blockDailyRisk(issues: readonly EngineReconciliationIssue[]): void {

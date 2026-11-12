@@ -2454,3 +2454,191 @@ describe("R-07 per-account reconciliation: one quarantined account never halts t
     }
   });
 });
+
+describe("PF-03 a symbol market data rejects quarantines only that account", () => {
+  const noon = new Date("2026-09-02T12:00:00.000Z");
+  const REJECTED = "XAGUSD";
+  const withRejectedOrder = (id: string): HydratedTradingAccount => {
+    const account = createHydratedAccountFixture(id);
+    return {
+      ...account,
+      pendingOrders: [{ ...account.pendingOrders[0]!, symbol: REJECTED }],
+    };
+  };
+  const rejectionIssue = (id: string) => ({
+    code: "ACCOUNT_SNAPSHOT_INCONSISTENT",
+    tradingAccountId: id,
+    reason: "MARKET_DATA_REQUIREMENT_REJECTED",
+  });
+
+  /** Market data that, like EngineMarketData, throws on a requirement its registry rejects. */
+  function rejecting(accounts: readonly HydratedTradingAccount[]) {
+    const durable = new Map(accounts.map((item) => [item.id, item]));
+    const repository = {
+      load: vi.fn(() => Promise.resolve({ accounts: [...durable.values()], hydratedAt: noon })),
+      loadAccount: vi.fn((accountId: string) => Promise.resolve(durable.get(accountId) ?? null)),
+      ping: () => Promise.resolve(true),
+    };
+    const recovery = {
+      recover: vi.fn(() => Promise.resolve()),
+      quarantine: vi.fn<(issues: readonly EngineReconciliationIssue[]) => Promise<void>>(() =>
+        Promise.resolve(),
+      ),
+      recoverAccount: vi.fn<(accountId: string) => Promise<void>>(() => Promise.resolve()),
+    };
+    const marketData = Object.assign(new MarketDataStub(), {
+      acceptsRequiredSymbol: (symbol: string) => symbol !== REJECTED,
+      updateRequiredSymbols(this: MarketDataStub, symbols: readonly string[]) {
+        if (symbols.includes(REJECTED))
+          throw new Error(`Unknown required market-data symbol: ${REJECTED}`);
+        this.requiredSymbols.splice(0, this.requiredSymbols.length, ...symbols);
+      },
+      availability: () => ({
+        configuredSymbols: 1,
+        executableSymbols: 1,
+        unavailableRequiredSymbols: [] as string[],
+      }),
+    });
+    marketData.ready = true;
+    const runtime = new EngineRuntime(
+      "pf-03",
+      repository,
+      new OwnershipStub(),
+      marketData,
+      { now: () => noon },
+      recovery,
+    );
+    const decision = () => {
+      const status = runtime.status();
+      return selectDailyBoundaryWork({
+        now: noon,
+        phase: status.phase,
+        issueCount: status.reconciliationIssues.length,
+        lastFullPassDay: runtime.lastFullPassDay,
+      });
+    };
+    return { runtime, durable, recovery, marketData, decision };
+  }
+
+  it("PF03-1 start quarantines the account with the rejected symbol and serves the others", async () => {
+    const test = rejecting([createHydratedAccountFixture("healthy"), withRejectedOrder("bad")]);
+    const errors = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    try {
+      await expect(test.runtime.start()).resolves.toMatchObject({ phase: "READY" });
+      expect(test.runtime.status().reconciliationIssues).toEqual([rejectionIssue("bad")]);
+      expect(test.recovery.quarantine).toHaveBeenCalledWith([rejectionIssue("bad")]);
+      expect(test.runtime.isAccountQuarantined("bad")).toBe(true);
+      expect(test.runtime.isAccountQuarantined("healthy")).toBe(false);
+      expect(test.marketData.requiredSymbols).toEqual(["EURUSD", "GBPUSD"]);
+      expect(test.runtime.lastFullPassDay).toBe("2026-09-02");
+      // Visible in diagnostics with the rejected symbol.
+      expect(errors.mock.calls.map(([line]) => String(line)).join("\n")).toContain(
+        `"event":"ENGINE_MARKET_DATA_REQUIREMENT_REJECTED","tradingAccountId":"bad","accountStatus":"ACTIVE","rejectedSymbols":["${REJECTED}"]`,
+      );
+    } finally {
+      errors.mockRestore();
+      await test.runtime.stop();
+    }
+  });
+
+  it("PF03-2 the UTC full pass completes; the Engine is not RECONCILIATION_FAILED", async () => {
+    const test = rejecting([createHydratedAccountFixture("healthy")]);
+    const errors = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    try {
+      await test.runtime.start();
+      test.durable.set("bad", withRejectedOrder("bad"));
+      test.recovery.quarantine.mockClear();
+      await expect(test.runtime.reconcileDailyBoundary()).resolves.toMatchObject({
+        phase: "READY",
+      });
+      expect(test.runtime.status().reconciliationIssues).toEqual([rejectionIssue("bad")]);
+      expect(test.recovery.quarantine).toHaveBeenCalledTimes(1);
+      expect(test.recovery.quarantine).toHaveBeenCalledWith([rejectionIssue("bad")]);
+      expect(test.marketData.requiredSymbols).not.toContain(REJECTED);
+      expect(test.runtime.lastFullPassDay).toBe("2026-09-02");
+      expect(test.decision()).toBe("ACCOUNTS");
+    } finally {
+      errors.mockRestore();
+      await test.runtime.stop();
+    }
+  });
+
+  it("PF03-3 the per-account re-check keeps it quarantined without forcing a full pass", async () => {
+    const test = rejecting([createHydratedAccountFixture("healthy"), withRejectedOrder("bad")]);
+    const errors = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    try {
+      await test.runtime.start();
+      test.recovery.quarantine.mockClear();
+      await expect(test.runtime.reconcileAccountIssues()).resolves.toBeUndefined();
+      expect(test.recovery.recoverAccount).toHaveBeenCalledWith("bad");
+      expect(test.runtime.isAccountQuarantined("bad")).toBe(true);
+      expect(test.runtime.status()).toMatchObject({
+        phase: "READY",
+        reconciliationIssues: [rejectionIssue("bad")],
+      });
+      // As R-07 T4: the first re-check after a full pass writes once, an unchanged one never again.
+      expect(test.recovery.quarantine).toHaveBeenCalledTimes(1);
+      expect(test.recovery.quarantine).toHaveBeenCalledWith([rejectionIssue("bad")]);
+      await test.runtime.reconcileAccountIssues();
+      expect(test.recovery.quarantine).toHaveBeenCalledTimes(1);
+      expect(test.runtime.isAccountQuarantined("bad")).toBe(true);
+      expect(test.runtime.lastFullPassDay).toBe("2026-09-02");
+      expect(test.decision()).toBe("ACCOUNTS");
+    } finally {
+      errors.mockRestore();
+      await test.runtime.stop();
+    }
+  });
+
+  it("PF03-4 a repaired account is released by the re-check once market data accepts it", async () => {
+    const test = rejecting([createHydratedAccountFixture("healthy"), withRejectedOrder("bad")]);
+    const errors = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    try {
+      await test.runtime.start();
+      test.durable.set("bad", createHydratedAccountFixture("bad"));
+      await test.runtime.reconcileAccountIssues();
+      expect(test.runtime.isAccountQuarantined("bad")).toBe(false);
+      expect(test.runtime.status().reconciliationIssues).toEqual([]);
+    } finally {
+      errors.mockRestore();
+      await test.runtime.stop();
+    }
+  });
+
+  it("PF03-5 a BREACH_PROCESSING account keeps its other quotes, stays quarantined and is reported", async () => {
+    const breach: HydratedTradingAccount = {
+      ...withRejectedOrder("breach"),
+      status: "BREACH_PROCESSING",
+    };
+    const test = rejecting([createHydratedAccountFixture("healthy"), breach]);
+    const errors = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    try {
+      await expect(test.runtime.start()).resolves.toMatchObject({ phase: "READY" });
+      expect(test.runtime.isAccountQuarantined("breach")).toBe(true);
+      expect(test.runtime.status().reconciliationIssues).toContainEqual(rejectionIssue("breach"));
+      // Terminal reduction keeps the quotes market data can serve; the rejected one is never required.
+      expect(test.marketData.requiredSymbols).toContain("EURUSD");
+      expect(test.marketData.requiredSymbols).not.toContain(REJECTED);
+      expect(errors.mock.calls.map(([line]) => String(line)).join("\n")).toContain(
+        `"tradingAccountId":"breach","accountStatus":"BREACH_PROCESSING"`,
+      );
+    } finally {
+      errors.mockRestore();
+      await test.runtime.stop();
+    }
+  });
+
+  it("PF03-6 only rejected accounts: no independent account, so RECONCILIATION_FAILED as before", async () => {
+    const test = rejecting([withRejectedOrder("bad")]);
+    const errors = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    try {
+      await expect(test.runtime.start()).resolves.toMatchObject({
+        phase: "RECONCILIATION_FAILED",
+      });
+      expect(test.runtime.status().reconciliationIssues).toEqual([rejectionIssue("bad")]);
+    } finally {
+      errors.mockRestore();
+      await test.runtime.stop();
+    }
+  });
+});

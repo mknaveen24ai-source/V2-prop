@@ -1223,3 +1223,40 @@ describe("Engine market-data lifecycle", () => {
     expect(marketData.status().provider.connectionState).toBe("DISCONNECTED");
   });
 });
+
+describe("PF-03 acceptsRequiredSymbol", () => {
+  it("is exactly the requirement predicate of updateRequiredSymbols, with no side effect", () => {
+    const registry = createLaunchSymbolRegistry();
+    const marketData = new EngineMarketData({
+      provider: new MockMarketDataProvider(),
+      registry,
+      quoteStore: new QuoteStore({
+        canonicalSymbols: ["EURUSD", "USDJPY"],
+        staleAfterMillisecondsBySymbol: { EURUSD: 30000, USDJPY: 30000 },
+        futureToleranceMilliseconds: 5000,
+        maximumSpreadBasisPoints: "100",
+        maximumJumpBasisPoints: "1000",
+      }),
+      clock: new MutableClock(),
+      configuredCanonicalSymbols: ["EURUSD", "USDJPY"],
+      initialRetryMilliseconds: 1000,
+      maximumRetryMilliseconds: 8000,
+      scheduler: new FakeScheduler(),
+    });
+    // Registered and enabled, but not configured for this Engine.
+    expect(registry.getByCanonical("US30")?.enabled).toBe(true);
+    for (const symbol of ["EURUSD", "USDJPY", "US30", "NOT_A_SYMBOL"]) {
+      const accepted = marketData.acceptsRequiredSymbol(symbol);
+      let threw = false;
+      try {
+        marketData.updateRequiredSymbols([symbol]);
+      } catch {
+        threw = true;
+      }
+      expect({ symbol, accepted }).toEqual({ symbol, accepted: !threw });
+    }
+    expect(marketData.acceptsRequiredSymbol("EURUSD")).toBe(true);
+    expect(marketData.acceptsRequiredSymbol("US30")).toBe(false);
+    expect(marketData.acceptsRequiredSymbol("NOT_A_SYMBOL")).toBe(false);
+  });
+});

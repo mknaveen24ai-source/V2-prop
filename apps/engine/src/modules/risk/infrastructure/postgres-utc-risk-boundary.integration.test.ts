@@ -1764,6 +1764,254 @@ describe("P0-RISK-002D authoritative UTC fences and recovery against PostgreSQL"
         expect((await authority(id))["blocked_reason"]).toBe("BOUNDARY_EQUITY_QUOTES_UNAVAILABLE");
       });
     });
+
+    describe("FI-01 once per account and day under D1 and D2 (EQUITY mode)", () => {
+      async function boundaryQuoteIds() {
+        return (
+          await db.client.query<{ id: string }>(
+            "SELECT id::text FROM risk_boundary_quotes ORDER BY symbol,provider_timestamp",
+            [],
+          )
+        ).rows.map((row) => row.id);
+      }
+      function evidenceIds(row: { quote_evidence: unknown } | undefined) {
+        return ((row?.quote_evidence ?? []) as { id: string }[]).map((q) => q.id);
+      }
+
+      // Polls until `expected` sessions wait on a lock, well inside the 1 s boundary lock timeout.
+      async function waitForLockWaiters(expected: number) {
+        const deadline = Date.now() + 800;
+        for (;;) {
+          const waiting = (
+            await db.client.query<{ waiting: number }>(
+              `SELECT count(*)::int AS waiting FROM pg_stat_activity
+              WHERE datname=current_database() AND wait_event_type='Lock'`,
+              [],
+            )
+          ).rows[0]!.waiting;
+          if (waiting >= expected) return;
+          if (Date.now() >= deadline)
+            throw new Error(
+              `FI-01-1 fixture: only ${waiting} of ${expected} sessions waited on the account lock within 800 ms`,
+            );
+          await new Promise((resolve) => setTimeout(resolve, 10));
+        }
+      }
+
+      it("FI-01-1 a full pass and a per-account recovery on another instance, released together, capture once through the replay path with the original quotes", async () => {
+        const id = await seed("CHALLENGE", MAX);
+        await position(id);
+        await freeze(id);
+        await clock(MIDNIGHT);
+        await quote();
+        await clock(AFTER);
+        // Deterministic interleaving: both callers read the previous effective day and then wait
+        // on the account row lock, so the second capture transaction must take the replay path.
+        const holder = await db.client.pool.connect();
+        let race: Promise<PromiseSettledResult<void>[]> | undefined;
+        try {
+          await holder.query("BEGIN");
+          await holder.query("SELECT 1 FROM trading_accounts WHERE id=$1 FOR UPDATE", [id]);
+          race = Promise.allSettled([
+            new PostgresUtcRiskBoundary(db.client).recover(),
+            new PostgresUtcRiskBoundary(db.client).recoverAccount(id),
+          ]);
+          await waitForLockWaiters(2);
+          await holder.query("COMMIT");
+        } catch (error: unknown) {
+          await holder.query("ROLLBACK").catch(() => undefined);
+          await race;
+          throw error;
+        } finally {
+          holder.release();
+        }
+        expect((await race).map((result) => result.status)).toEqual(["fulfilled", "fulfilled"]);
+        const quoteIds = await boundaryQuoteIds();
+        expect(quoteIds).toHaveLength(1);
+        const first = (await states(id)).find((row) => row.broker_trading_day === "2026-10-10");
+        expect(evidenceIds(first)).toEqual(quoteIds);
+        expect(await counts(id)).toEqual({ captures: 1, states: 1, outbox: 1 });
+        // A later call on the same day takes the freeze branch (outside the window) and is a no-op.
+        await new PostgresUtcRiskBoundary(db.client).recoverAccount(id);
+        expect(await counts(id)).toEqual({ captures: 1, states: 1, outbox: 1 });
+        const replayed = (await states(id)).find((row) => row.broker_trading_day === "2026-10-10");
+        expect(replayed).toEqual(first);
+        expect(evidenceIds(replayed)).toEqual(quoteIds);
+        expect(await dailyRow(id)).toMatchObject({
+          reference_equity: "11000.00000000",
+          daily_reference: "11000.00000000",
+          daily_floor: "10800.00000000",
+          equity_evidence: "VERIFIED_MARKET",
+        });
+        const after = await authority(id);
+        expect(after["status"]).toBe("OPEN");
+        expect(after["blocked_reason"]).toBeNull();
+        expect(after["effective_day"]).toBe("2026-10-10");
+      });
+
+      it("FI-01-2 a full night through EngineRuntime ends READY with one capture, state and event and a non-permanent OPEN day", async () => {
+        const id = await seed("CHALLENGE", MAX);
+        await withTransaction(db.client.pool, (tx) => mutate(tx, id, "150"));
+        const engine = runtime();
+        try {
+          expect((await engine.start()).phase).toBe("READY");
+          await clock(FREEZE);
+          expect(engine.status().phase).toBe("READY");
+          // The pre-midnight pass fences the account; a FROZEN day is not an OPEN day, so the
+          // account is quarantined (non-permanently) until the boundary is captured.
+          const firstPass = await engine.reconcileDailyBoundary();
+          expect(firstPass.phase).toBe("RECONCILIATION_FAILED");
+          const fenced = await authority(id);
+          expect(fenced["status"]).toBe("BLOCKED");
+          expect(fenced["witnessed_at"]).toEqual(FREEZE);
+          expect(fenced["fence_id"]).not.toBeNull();
+          expect(fenced["diagnostic"]).not.toHaveProperty("permanent", true);
+          await clock(AFTER);
+          expect(engine.status()).toMatchObject({ phase: "RECONCILIATION_FAILED", ready: false });
+          const status = await engine.reconcileDailyBoundary();
+          expect(status.phase).toBe("READY");
+          expect(status.ready).toBe(true);
+          expect(status.reconciliationIssues).toEqual([]);
+          expect(await counts(id)).toEqual({ captures: 1, states: 1, outbox: 1 });
+          expect(await dailyRow(id)).toMatchObject({
+            daily_reference: "10150.00000000",
+            daily_floor: "9950.00000000",
+          });
+          const open = await authority(id);
+          expect(open["status"]).toBe("OPEN");
+          expect(open["effective_day"]).toBe("2026-10-10");
+          expect(open["blocked_reason"]).toBeNull();
+          expect(open["diagnostic"]).not.toHaveProperty("permanent", true);
+          // A further pass on the same day adds nothing.
+          expect((await engine.reconcileDailyBoundary()).phase).toBe("READY");
+          expect(await counts(id)).toEqual({ captures: 1, states: 1, outbox: 1 });
+        } finally {
+          await engine.stop();
+        }
+      });
+
+      it("FI-01-3 a mid-day quarantine reopens inside the window and after midnight; a permanent quarantine never freezes", async () => {
+        const id = await seed("CHALLENGE", MAX);
+        const permanent = await seed("CHALLENGE", MAX);
+        await clock(new Date("2026-10-09T12:05:00.000Z"));
+        await service.quarantine([
+          { code: "DAILY_RISK_HISTORY_UNPROVEN", tradingAccountId: id, reason: "MIDDAY_FIRST" },
+        ]);
+        await service.quarantine([
+          { code: "DAILY_RISK_HISTORY_UNPROVEN", tradingAccountId: id, reason: "MIDDAY_SECOND" },
+        ]);
+        await db.client.query(
+          "SELECT public.block_account_day($1,'DAILY_STATE_REPLAY_CONFLICT','2026-10-09',$2::jsonb)",
+          [permanent, JSON.stringify({ permanent: true })],
+        );
+        const blocked = await authority(id);
+        expect(blocked["status"]).toBe("BLOCKED");
+        expect(blocked["blocked_reason"]).toBe("MIDDAY_FIRST");
+        expect(blocked["fence_id"]).toBeNull();
+        expect(blocked["diagnostic"]).toMatchObject({
+          reconciliationIssue: { reason: "MIDDAY_FIRST" },
+        });
+        // Outside the window a blocked day stays blocked.
+        await service.recoverAccount(id);
+        expect((await authority(id))["status"]).toBe("BLOCKED");
+
+        await clock(FREEZE);
+        await service.recoverAccount(id);
+        await service.recoverAccount(permanent);
+        const frozen = await authority(id);
+        expect(frozen["status"]).toBe("FROZEN");
+        expect(frozen["witnessed_at"]).toEqual(FREEZE);
+        expect(frozen["diagnostic"]).toMatchObject({
+          reconciliationIssue: { reason: "MIDDAY_FIRST" },
+        });
+        const stillBlocked = await authority(permanent);
+        expect(stillBlocked["status"]).toBe("BLOCKED");
+        expect(stillBlocked["blocked_reason"]).toBe("DAILY_STATE_REPLAY_CONFLICT");
+        expect(stillBlocked["fence_id"]).toBeNull();
+        expect(stillBlocked["diagnostic"]).toMatchObject({ permanent: true });
+
+        await clock(AFTER);
+        await service.recover();
+        const open = await authority(id);
+        expect(open["status"]).toBe("OPEN");
+        expect(open["effective_day"]).toBe("2026-10-10");
+        expect(await counts(id)).toEqual({ captures: 1, states: 1, outbox: 1 });
+        expect((await authority(permanent))["status"]).toBe("BLOCKED");
+        expect(await counts(permanent)).toEqual({ captures: 0, states: 0, outbox: 0 });
+      });
+
+      it("FI-01-4 quotes for the first midnight only: day one at market equity, day two blocked with one state; a flat account gets both days", async () => {
+        const exposed = await seed("CHALLENGE", MAX);
+        const flat = await seed("CHALLENGE", MAX);
+        await position(exposed);
+        await clock(FREEZE);
+        await service.recoverAccount(exposed);
+        await service.recoverAccount(flat);
+        await clock(MIDNIGHT);
+        await quote();
+        // No Engine runs again until five seconds after the second midnight; no quote exists for it.
+        await clock(new Date("2026-10-11T00:00:05.000Z"));
+        await new PostgresUtcRiskBoundary(db.client).recover();
+
+        expect(await counts(exposed)).toEqual({ captures: 2, states: 1, outbox: 1 });
+        expect(await dailyRow(exposed)).toMatchObject({
+          reference_balance: "10000.00000000",
+          reference_equity: "11000.00000000",
+          daily_reference: "11000.00000000",
+          daily_floor: "10800.00000000",
+          equity_evidence: "VERIFIED_MARKET",
+        });
+        expect(await dailyRow(exposed, "2026-10-11")).toBeUndefined();
+        const blocked = await authority(exposed);
+        expect(blocked["status"]).toBe("BLOCKED");
+        expect(blocked["blocked_reason"]).toBe("BOUNDARY_EQUITY_QUOTES_UNAVAILABLE");
+        expect(blocked["diagnostic"]).toMatchObject({ day: "2026-10-11", equity: null });
+
+        expect(await counts(flat)).toEqual({ captures: 2, states: 2, outbox: 2 });
+        for (const day of ["2026-10-10", "2026-10-11"])
+          expect(await dailyRow(flat, day)).toMatchObject({
+            daily_reference: "10000.00000000",
+            daily_floor: "9800.00000000",
+            equity_evidence: "VERIFIED_FLAT",
+          });
+        expect((await authority(flat))["status"]).toBe("OPEN");
+      });
+
+      it.each([0, 4, 48, 72])(
+        "FI-01-5 restart after %i hours in EQUITY mode floors every day at R - 0.02 S, not R x 0.98",
+        async (hours) => {
+          const id = await seed("CHALLENGE", MAX);
+          // R = 10150, S = 10000: R - 0.02S = 9950, whereas R x 0.98 = 9947.
+          await withTransaction(db.client.pool, (tx) => mutate(tx, id, "150"));
+          await freeze(id);
+          await clock(new Date(AFTER.getTime() + hours * 3_600_000));
+          await new PostgresUtcRiskBoundary(db.client).recover();
+          const n = Math.floor(hours / 24) + 1;
+          expect(await counts(id)).toEqual({ captures: n, states: n, outbox: n });
+          const verified = (await states(id)).filter(
+            (row) => row.provenance === "UTC_FENCE_VERIFIED",
+          );
+          expect(verified).toHaveLength(n);
+          for (const row of verified)
+            expect(row).toMatchObject({
+              reference_balance: "10150.00000000",
+              reference_equity: "10150.00000000",
+              daily_floor: "9950.00000000",
+            });
+          expect(await drawdown(id)).toEqual({
+            highest_balance: "10150.00000000",
+            current_floor: "9750.00000000",
+          });
+          expect((await authority(id))["status"]).toBe("OPEN");
+          const engine = runtime();
+          try {
+            expect((await engine.start()).ready).toBe(true);
+          } finally {
+            await engine.stop();
+          }
+        },
+      );
+    });
   });
   it("a failed account transaction does not hide partial batch completion, and retry creates no duplicates", async () => {
     const ids = [await seed(), await seed()].sort();

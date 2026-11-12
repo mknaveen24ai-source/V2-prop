@@ -131,6 +131,85 @@ tests:
         alertname: ApiLatencyP95High
         exp_alerts: []
 
+  # ---- ApiDbPoolWaiting ----------------------------------------------------------------------
+  - name: ApiDbPoolWaiting fires when callers wait for a connection for 2 minutes
+    interval: 1m
+    input_series:
+      - series: 'prop_venturas_db_pool_connections{service="api",pool="main",state="waiting"}'
+        values: "0 0 2 2 2 2 2 2 2 2"
+    alert_rule_test:
+      - eval_time: 6m
+        alertname: ApiDbPoolWaiting
+        exp_alerts:
+          - exp_labels: { severity: warning, pool: main }
+            exp_annotations:
+              summary: "API database pool main has callers waiting for a connection"
+              description: "Requests have been queued for a database connection for 2 minutes. Check for slow queries, long transactions and connections that are not released."
+      - eval_time: 3m
+        alertname: ApiDbPoolWaiting
+        exp_alerts: []
+  - name: ApiDbPoolWaiting stays quiet for a queue that clears within a minute
+    interval: 1m
+    input_series:
+      - series: 'prop_venturas_db_pool_connections{service="api",pool="main",state="waiting"}'
+        values: "0 0 0 1 0 0 0 0 0 0"
+    alert_rule_test:
+      - eval_time: 9m
+        alertname: ApiDbPoolWaiting
+        exp_alerts: []
+
+  # ---- ApiDbPoolNearMax ----------------------------------------------------------------------
+  - name: ApiDbPoolNearMax fires when 90% of the pool is in use for 2 minutes
+    interval: 1m
+    input_series:
+      - series: 'prop_venturas_db_pool_connections{service="api",pool="main",state="total"}'
+        values: "10x10"
+      - series: 'prop_venturas_db_pool_connections{service="api",pool="main",state="idle"}'
+        values: "1x10"
+      - series: 'prop_venturas_db_pool_max_connections{service="api",pool="main"}'
+        values: "10x10"
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: ApiDbPoolNearMax
+        exp_alerts:
+          - exp_labels: { severity: warning, pool: main }
+            exp_annotations:
+              summary: "API database pool main is at 90% of its connections"
+              description: "At least 90% of the API database pool's connections have been in use for 2 minutes. The next burst will queue. Check for slow queries and long transactions."
+  - name: ApiDbPoolNearMax stays quiet at 70% in use
+    interval: 1m
+    input_series:
+      - series: 'prop_venturas_db_pool_connections{service="api",pool="main",state="total"}'
+        values: "8x10"
+      - series: 'prop_venturas_db_pool_connections{service="api",pool="main",state="idle"}'
+        values: "1x10"
+      - series: 'prop_venturas_db_pool_max_connections{service="api",pool="main"}'
+        values: "10x10"
+    alert_rule_test:
+      - eval_time: 9m
+        alertname: ApiDbPoolNearMax
+        exp_alerts: []
+
+  - name: ApiDbPoolNearMax stays quiet with two API instances each at 50% in use
+    interval: 1m
+    input_series:
+      - series: 'prop_venturas_db_pool_connections{service="api",pool="main",state="total",instance="api-1:4001"}'
+        values: "10x10"
+      - series: 'prop_venturas_db_pool_connections{service="api",pool="main",state="idle",instance="api-1:4001"}'
+        values: "5x10"
+      - series: 'prop_venturas_db_pool_max_connections{service="api",pool="main",instance="api-1:4001"}'
+        values: "10x10"
+      - series: 'prop_venturas_db_pool_connections{service="api",pool="main",state="total",instance="api-2:4001"}'
+        values: "10x10"
+      - series: 'prop_venturas_db_pool_connections{service="api",pool="main",state="idle",instance="api-2:4001"}'
+        values: "5x10"
+      - series: 'prop_venturas_db_pool_max_connections{service="api",pool="main",instance="api-2:4001"}'
+        values: "10x10"
+    alert_rule_test:
+      - eval_time: 9m
+        alertname: ApiDbPoolNearMax
+        exp_alerts: []
+
   # ---- OutboxBacklogOld ----------------------------------------------------------------------
   - name: OutboxBacklogOld fires for a 20 minute old message, not for a 2 minute old one
     interval: 1m

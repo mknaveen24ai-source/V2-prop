@@ -54,6 +54,32 @@ groups:
           summary: "API p95 latency is {{ $value | humanizeDuration }}"
           description: 'The 95th percentile of API request latency stayed above 1 s for 10 minutes. Check the DB pool (prop_venturas_db_pool_connections{state="waiting"}) and event-loop lag.'
 
+      - alert: ApiDbPoolWaiting
+        # O-04: requests queue for a database connection. A short queue during a burst is normal; a queue
+        # held for 2 minutes means the API pool (prop_venturas_db_pool_connections, apps/api) is saturated.
+        expr: max by (pool) (prop_venturas_db_pool_connections{service="api",state="waiting"}) > 0
+        for: 2m
+        labels:
+          severity: warning
+        annotations:
+          summary: "API database pool {{ $labels.pool }} has callers waiting for a connection"
+          description: "Requests have been queued for a database connection for 2 minutes. Check for slow queries, long transactions and connections that are not released."
+
+      - alert: ApiDbPoolNearMax
+        # O-04: connections in use (total minus idle) at 90% or more of the configured pool size.
+        expr: |
+          (
+            sum by (pool) (prop_venturas_db_pool_connections{service="api",state="total"})
+              - sum by (pool) (prop_venturas_db_pool_connections{service="api",state="idle"})
+          )
+            / on (pool) sum by (pool) (prop_venturas_db_pool_max_connections{service="api"}) >= 0.9
+        for: 2m
+        labels:
+          severity: warning
+        annotations:
+          summary: "API database pool {{ $labels.pool }} is at 90% of its connections"
+          description: "At least 90% of the API database pool's connections have been in use for 2 minutes. The next burst will queue. Check for slow queries and long transactions."
+
   - name: prop-venturas-operations
     rules:
       - alert: OutboxBacklogOld

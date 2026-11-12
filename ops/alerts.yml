@@ -100,6 +100,7 @@ groups:
           summary: "{{ $value }} failed payment reconciliations in 24 h"
           description: "Payment reconciliation attempts against the provider keep failing. Check the provider status and the Worker logs."
 
+      # ENG-WINDOW: the planned UTC boundary freeze keeps the Engine not ready for about 2 to 4 minutes nightly; `for:` must stay longer than that (pinned in alerts.test.yml).
       - alert: EngineReconciliationIssues
         expr: max(prop_venturas_engine_reconciliation_issues) > 0
         for: 10m
@@ -141,6 +142,7 @@ groups:
           summary: "{{ $value }} paid payout(s) cannot be checked against the blockchain"
           description: "The chain data source has been failing for over 2 hours. Check the PAYOUT_*_API_URL / RPC settings and the provider status; checks retry with backoff."
 
+      # ENG-WINDOW: the planned UTC boundary freeze keeps the Engine not ready for about 2 to 4 minutes nightly; `for:` must stay longer than that (pinned in alerts.test.yml).
       - alert: EngineNotReady
         expr: max(prop_venturas_engine_ready) < 1
         for: 5m

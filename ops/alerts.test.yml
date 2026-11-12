@@ -375,6 +375,47 @@ tests:
       - eval_time: 5m
         alertname: EngineNotReady
         exp_alerts: []
+  # ENG-WINDOW: the nightly planned boundary freeze (about 2 to 4 minutes not ready) must stay quiet.
+  - name: ENG-WINDOW EngineNotReady and EngineReconciliationIssues stay quiet during a 4-minute planned freeze
+    interval: 1m
+    input_series:
+      - series: 'prop_venturas_engine_ready{service="engine"}'
+        values: "1 1 1 0 0 0 0 1 1 1"
+      - series: 'prop_venturas_engine_reconciliation_issues{service="engine"}'
+        values: "0 0 0 1 1 1 1 0 0 0"
+    alert_rule_test:
+      - eval_time: 3m
+        alertname: EngineNotReady
+        exp_alerts: []
+      - eval_time: 5m
+        alertname: EngineNotReady
+        exp_alerts: []
+      - eval_time: 8m
+        alertname: EngineNotReady
+        exp_alerts: []
+      - eval_time: 3m
+        alertname: EngineReconciliationIssues
+        exp_alerts: []
+      - eval_time: 5m
+        alertname: EngineReconciliationIssues
+        exp_alerts: []
+      - eval_time: 8m
+        alertname: EngineReconciliationIssues
+        exp_alerts: []
+  # ENG-WINDOW: a real outage longer than the freeze must still page.
+  - name: ENG-WINDOW EngineNotReady still fires for a 7-minute outage
+    interval: 1m
+    input_series:
+      - series: 'prop_venturas_engine_ready{service="engine"}'
+        values: "0 0 0 0 0 0 0 0"
+    alert_rule_test:
+      - eval_time: 6m
+        alertname: EngineNotReady
+        exp_alerts:
+          - exp_labels: { severity: critical }
+            exp_annotations:
+              summary: "The trading Engine is not ready"
+              description: "The Engine is not the authoritative command service with recovery complete: traders cannot place orders and risk is not enforced live."
   - name: EngineNotReady stays quiet while ready
     interval: 1m
     input_series:

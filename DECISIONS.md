@@ -688,3 +688,16 @@ Founder decision (2026-11-12, multi-select answer): three blocked rows of [the p
 - ARCH-1: the layering lint rule and boundary tests inside API modules, with today's violations as a fixed allow-list. No product code.
 - ARCH-2: split `packages/config/src/server.ts` into one file per service behind the same exports, a pure move, after the Phase 4 gate.
 - ARCH-3 to ARCH-5 stay after launch. None of this grants deployment authority.
+
+## D-83 Backups, staging and legal wording (2026-11-12)
+
+Founder decision (2026-11-12, question dialog), for [the production-readiness plan](docs/engineering/PV-PROD-READY-001-PLAN.md):
+
+- Backup signing (D-02): two key holders, the founder and one trusted person. Each key lives in a password manager that acts as an SSH agent (protected by two-factor login), never on the server. The founder's laptop stamps the daily backup once a day with `scripts/backup/sign-set.sh`.
+- Offsite backup storage: Backblaze B2, with object lock so backups cannot be deleted early.
+- Staging: none. Every change goes straight to production; audit item DV-03 is accepted as a known risk. The release checklist (DEP-1) must make up for it with the local rehearsal stack and a backup taken just before each deployment.
+- Production server size: not chosen yet. SYS-1 closes with the test machine's numbers; final pool values wait for this choice.
+- Legal pages: draft launch wording now for counsel to review. Nothing goes live until counsel signs off (L-01) and the founder says so.
+- Not done yet, founder to do soon: NOWPayments API key and IPN secret, Telegram bot token and chat id, Resend domain verification, counsel sign-off. Secret values go only into `.env` on the founder's machine, never into chat, docs or commits.
+
+None of this grants deployment authority.

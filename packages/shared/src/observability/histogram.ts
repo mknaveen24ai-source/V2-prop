@@ -1,8 +1,8 @@
 // FI-03: generic histogram registration.
 //
-// D-35: this file and `metrics.ts` are the only places that import `prom-client`, so the Phase 08
-// swap to `@prometheus-io/client` stays a two-file change. Services never import `prom-client`.
-import { Histogram, type Registry } from "prom-client";
+// D-35: this file and `metrics.ts` are the only places that import `@prometheus-io/client`; services
+// never import the client directly.
+import { Histogram, type Registry } from "@prometheus-io/client";
 
 export interface HistogramSpec<Label extends string = never> {
   readonly name: string;
@@ -46,7 +46,7 @@ export function registerHistogram<Label extends string = never>(
   spec: HistogramSpec<Label>,
 ): HistogramHandle<Label> {
   assertBuckets(spec.name, spec.buckets);
-  const histogram = new Histogram<Label>({
+  const histogram = new Histogram<string>({
     name: spec.name,
     help: spec.help,
     labelNames: [...(spec.labelNames ?? [])],

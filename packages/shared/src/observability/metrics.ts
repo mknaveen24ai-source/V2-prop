@@ -1,5 +1,5 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
-import { Gauge, Histogram, Registry, collectDefaultMetrics } from "prom-client";
+import { Gauge, Histogram, Registry, collectDefaultMetrics } from "@prometheus-io/client";
 
 /** Never a label value: unmatched routes, aborted requests and exotic methods share one bucket
  * each, so a scanner cannot grow the label set (bounded cardinality). */
@@ -97,7 +97,7 @@ export function registerGauges(registry: Registry, specs: readonly GaugeSpec[]):
         const result = await spec.collect();
         const samples: readonly GaugeSample[] =
           typeof result === "number" ? [{ value: result }] : result;
-        // prom-client reports 0 for an unlabelled gauge with no sample; "unknown" is NaN.
+        // the client reports 0 for an unlabelled gauge with no sample; "unknown" is NaN.
         if (samples.length === 0 && (spec.labelNames ?? []).length === 0) this.set(Number.NaN);
         for (const sample of samples) {
           if (!Number.isFinite(sample.value)) continue;

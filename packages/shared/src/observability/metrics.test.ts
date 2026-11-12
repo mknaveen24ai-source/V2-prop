@@ -181,7 +181,7 @@ describe("database-backed operational gauges", () => {
     });
     const text = await registry.metrics();
     expect(text).toContain('prop_venturas_operational_snapshot_up{service="api"} 0');
-    // Unknown, not zero: prom-client prints NaN as `Nan`, which Prometheus parses as NaN.
+    // Unknown, not zero: the client prints NaN as `Nan`, which Prometheus parses as NaN.
     expect(text).toMatch(/^prop_venturas_outbox_pending_messages\{service="api"\} nan$/im);
     expect(text).toMatch(
       /^prop_venturas_outbox_oldest_pending_age_seconds\{service="api"\} nan$/im,

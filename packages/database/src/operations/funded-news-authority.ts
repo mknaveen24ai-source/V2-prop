@@ -22,9 +22,19 @@ export async function discoverFundedNewsAccounts(
   database: DatabaseClient,
 ): Promise<readonly string[]> {
   const rows = await database.query<{ id: string }>(
-    `SELECT t.id FROM trading_accounts t WHERE t.purpose='FUNDED' AND (
+    // Set-based (PF-05): read the clock once and materialize the due revisions once, then probe
+    // accounts. The predicates are those of funded_news_account_obligations, evaluated per
+    // account against the shared set instead of re-running funded_news_due_revisions per account.
+    `WITH observed AS MATERIALIZED (SELECT public.prop_venturas_risk_now() AS at),
+    due AS MATERIALIZED (SELECT r.* FROM observed o, public.funded_news_due_revisions(o.at) r)
+    SELECT t.id FROM trading_accounts t WHERE t.purpose='FUNDED' AND (
     EXISTS(SELECT 1 FROM funded_news_restrictions n WHERE n.trading_account_id=t.id AND n.state='LOCKED') OR
-    EXISTS(SELECT 1 FROM public.funded_news_account_obligations(t.id,public.prop_venturas_risk_now()))) ORDER BY t.id`,
+    EXISTS(SELECT 1 FROM due r WHERE
+      EXISTS(SELECT 1 FROM public.positions p WHERE p.trading_account_id=t.id
+        AND public.funded_news_revision_position_due(p.id,t.id,r.id))
+      OR EXISTS(SELECT 1 FROM public.orders o WHERE o.trading_account_id=t.id
+        AND o.status IN ('PENDING','ACCEPTED','TRIGGERED') AND public.funded_news_order_due(o.id,r.id)))
+    ) ORDER BY t.id`,
     [],
   );
   return rows.rows.map((r) => r.id);

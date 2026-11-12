@@ -37,6 +37,8 @@ import {
 import { EngineMarketData, QuoteStore } from "../../apps/engine/dist/modules/market-data/index.js";
 import { PositionCloseService } from "../../apps/engine/dist/modules/orders/application/position-close-service.js";
 import type { LiveRiskService } from "../../apps/engine/dist/modules/risk/application/live-risk-service.js";
+// PF-05 one-call guard reads pg_stat_user_functions; every pooled connection must track functions.
+process.env["PGOPTIONS"] = `${process.env["PGOPTIONS"] ?? ""} -c track_functions=all`.trim();
 const BEFORE = new Date("2026-10-14T11:59:59Z"),
   END = new Date("2026-10-14T12:06:00Z");
 const folder = fileURLToPath(new URL("../../packages/database/src/migrations", import.meta.url));
@@ -742,5 +744,133 @@ describe("MANUAL-NEWS-001 retains RC1 publication and Engine recovery", () => {
     } finally {
       await h.runtime.stop();
     }
+  });
+  it("PF-05: set-based discovery returns exactly the rows of the per-account SQL at every clock offset", async () => {
+    // Oracle: the pre-PF-05 statement, one function evaluation per FUNDED account.
+    const oracleSql = `SELECT t.id FROM trading_accounts t WHERE t.purpose='FUNDED' AND (
+    EXISTS(SELECT 1 FROM funded_news_restrictions n WHERE n.trading_account_id=t.id AND n.state='LOCKED') OR
+    EXISTS(SELECT 1 FROM public.funded_news_account_obligations(t.id,public.prop_venturas_risk_now()))) ORDER BY t.id`;
+    const oracle = async () =>
+      (await db.client.query<{ id: string }>(oracleSql, [])).rows.map((r) => r.id);
+    const exposed: string[] = [account];
+    await open(); // funded account with an open position
+    await seedAccount();
+    exposed.push(account);
+    await order("STOP"); // funded account with a pending order
+    await seedAccount(); // funded account without exposure
+    const idle = account;
+    // Negatives that must appear in neither result: closed position, cancelled order, and a
+    // CHALLENGE account that holds an open position.
+    await seedAccount();
+    const closed = account;
+    const closedPosition = await open();
+    await db.client.query(
+      "UPDATE positions SET status='CLOSED',open_volume=0,closed_at=$2 WHERE id=$1",
+      [closedPosition.positionId, at],
+    );
+    await seedAccount();
+    const cancelledOrderAccount = account;
+    const cancelledOrder = await order("STOP");
+    await db.client.query("UPDATE orders SET status='CANCELLED' WHERE id=$1", [
+      cancelledOrder.order.id,
+    ]);
+    const challenge = randomUUID();
+    const challengeUser = randomUUID();
+    await db.client.query(
+      "INSERT INTO users(id,display_number,email_normalized,email_original,status,created_at,updated_at) VALUES($1,(SELECT COALESCE(max(display_number),0)+1 FROM users),$2,$2,'ACTIVE',$3,$3)",
+      [challengeUser, challengeUser + "@news.test", at],
+    );
+    await db.client.query(
+      `INSERT INTO trading_accounts(id,user_id,public_account_id,purpose,currency,starting_balance,balance,equity_snapshot,floating_pnl_snapshot,realized_pnl_snapshot,used_margin_snapshot,status,rule_snapshot,rule_snapshot_version,created_at,updated_at,activated_at,version) VALUES($1::uuid,$2,$1::text,'CHALLENGE','USD',100000,100000,100000,0,0,0,'ACTIVE','{"dailyLossPercent":"2","overallLossPercent":"4","drawdownType":"TRAILING_BALANCE"}',1,$3,$3,$3,0)`,
+      [challenge, challengeUser, at],
+    );
+    await seedWeeklyTradingFixture(db, challenge, at, ["EURUSD", "EURGBP"]);
+    const challengeWithPosition = challenge;
+    account = challenge;
+    await open(); // CHALLENGE account that holds an open position
+    await seedAccount();
+    const locked = account;
+    const lockedOrder = await order("STOP"); // orders cannot be created inside the blackout
+    await publish();
+    const offsets = [
+      "2026-10-14T11:59:59Z", // before the window
+      "2026-10-14T12:03:00Z", // at the event time
+      "2026-10-14T12:04:30Z", // inside the window
+      "2026-10-14T12:07:00Z", // after the window
+    ];
+    const seen: string[][] = [];
+    for (const offset of offsets) {
+      await clock(new Date(offset));
+      const expected = await oracle();
+      expect(await discoverFundedNewsAccounts(db.client)).toEqual(expected);
+      seen.push(expected);
+    }
+    // LOCKED branch in isolation: plan while exposed, then cancel the order, leaving a FUNDED
+    // account with a LOCKED restriction and neither position nor order.
+    await clock(new Date("2026-10-14T12:04:30Z"));
+    await planFundedNewsAccount(db.client, locked);
+    expect((await orders.cancelPending(locked, lockedOrder.order.id, at, true)).outcome).toBe(
+      "CANCELLED",
+    );
+    expect(
+      (
+        await db.client.query(
+          "SELECT state FROM funded_news_restrictions WHERE trading_account_id=$1",
+          [locked],
+        )
+      ).rows,
+    ).toEqual([{ state: "LOCKED" }]);
+    expect(
+      (
+        await db.client.query(
+          "SELECT 1 FROM orders WHERE trading_account_id=$1 AND status IN ('PENDING','ACCEPTED','TRIGGERED')",
+          [locked],
+        )
+      ).rows,
+    ).toHaveLength(0);
+    // Reschedule after the missed window and persist a LOCKED restriction: both branches.
+    await publish([{ ...initial, scheduledAt: "2026-10-14T13:03:00Z" }]);
+    await planFundedNewsAccount(db.client, exposed[0]!);
+    for (const offset of [...offsets, "2026-10-14T13:04:00Z"]) {
+      await clock(new Date(offset));
+      const expected = await oracle();
+      expect(await discoverFundedNewsAccounts(db.client)).toEqual(expected);
+      seen.push(expected);
+    }
+    const everything = new Set(seen.flat());
+    expect(everything.has(idle)).toBe(false);
+    expect(everything.has(challenge)).toBe(false);
+    expect(everything.has(closed)).toBe(false);
+    expect(everything.has(cancelledOrderAccount)).toBe(false);
+    expect(everything.has(challengeWithPosition)).toBe(false);
+    expect(seen.at(-1)).toContain(locked);
+    // One-call guard: one discovery pass evaluates funded_news_due_revisions exactly once.
+    const calls = async () => {
+      await db.client.query("SELECT pg_stat_clear_snapshot()", []);
+      return Number(
+        (
+          await db.client.query<{ c: string }>(
+            "SELECT COALESCE((SELECT calls FROM pg_stat_user_functions WHERE funcname='funded_news_due_revisions'),0)::text AS c",
+            [],
+          )
+        ).rows[0]!.c,
+      );
+    };
+    const funded = Number(
+      (
+        await db.client.query<{ c: string }>(
+          "SELECT count(*)::text AS c FROM trading_accounts WHERE purpose='FUNDED'",
+          [],
+        )
+      ).rows[0]!.c,
+    );
+    expect(funded).toBeGreaterThanOrEqual(3);
+    await db.client.query("SELECT pg_stat_force_next_flush()", []);
+    const callsBefore = await calls();
+    await discoverFundedNewsAccounts(db.client);
+    await db.client.query("SELECT pg_stat_force_next_flush()", []);
+    expect((await calls()) - callsBefore).toBe(1);
+    expect(everything.size).toBeGreaterThan(0);
+    expect(seen.some((rows) => rows.length === 0)).toBe(true);
   });
 });

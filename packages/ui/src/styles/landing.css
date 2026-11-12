@@ -118,22 +118,21 @@
 @keyframes pv-blur-in {
   from {
     opacity: 0;
-    filter: blur(12px);
-    transform: translate3d(0, 14px, 0);
+    transform: translate3d(0, 14px, 0) scale(0.98);
   }
   to {
     opacity: 1;
-    filter: blur(0);
     transform: none;
   }
 }
 
+/* Cover layer (page ink) shrinks toward the left edge, revealing the panel from the right. */
 @keyframes pv-panel-wipe {
   from {
-    clip-path: inset(0 0 0 100%);
+    transform: scaleX(1);
   }
   to {
-    clip-path: inset(0 0 0 0);
+    transform: scaleX(0);
   }
 }
 
@@ -520,7 +519,18 @@
   padding: 72px var(--pv-gutter);
   overflow: hidden;
   background: var(--pv-signal);
-  animation: pv-panel-wipe 900ms var(--pv-ease) backwards;
+}
+
+.pv-hero__panel::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  background: var(--pv-ink);
+  transform: scaleX(0);
+  transform-origin: left center;
+  pointer-events: none;
+  animation: pv-panel-wipe 900ms var(--pv-ease) both;
   animation-delay: calc(var(--pv-reveal-delay, 0ms) + 120ms);
 }
 
@@ -1095,9 +1105,12 @@
 
 @media (prefers-reduced-motion: reduce) {
   .pv-reveal,
-  .pv-hero__panel,
   .pv-hero__stage {
     animation: none;
+  }
+
+  .pv-hero__panel::before {
+    display: none;
   }
 
   .pv-cta--primary,

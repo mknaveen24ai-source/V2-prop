@@ -482,21 +482,24 @@ html[data-theme="dark"][data-prop-venturas-theme-scope="trader"]
   gap: 12px;
 }
 .landing-skeleton__card {
+  position: relative;
+  overflow: hidden;
   min-height: 11rem;
   border: 1px solid var(--pv-line);
   border-radius: 14px;
-  background: linear-gradient(
-    110deg,
-    rgb(245 243 238 / 0.04) 30%,
-    rgb(245 243 238 / 0.09),
-    rgb(245 243 238 / 0.04) 70%
-  );
-  background-size: 200% 100%;
+  background: rgb(245 243 238 / 0.04);
+}
+.landing-skeleton__card::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(110deg, transparent 30%, rgb(245 243 238 / 0.05), transparent 70%);
+  transform: translateX(-100%);
   animation: landing-shimmer 1.6s linear infinite;
 }
 @keyframes landing-shimmer {
   to {
-    background-position: -200% 0;
+    transform: translateX(100%);
   }
 }
 .pv-selector__disclosure a {
@@ -822,7 +825,7 @@ html[data-theme="dark"][data-prop-venturas-theme-scope="trader"]
   .landing-page :is(a, button, svg) {
     transition-duration: 0ms !important;
   }
-  .landing-skeleton__card {
-    animation: none;
+  .landing-skeleton__card::after {
+    display: none;
   }
 }

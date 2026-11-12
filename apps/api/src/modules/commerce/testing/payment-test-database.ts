@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { loadDatabaseToolingConfig } from "@propfirm/config/database-tooling";
+import { flipRollingCatalog, withTransaction } from "@propfirm/database";
 import {
   authorizeDestructiveTestDatabase,
   createIsolatedTestDatabase,
@@ -29,6 +30,17 @@ import { NowPaymentsTestRig } from "./nowpayments-test-rig.js";
 const migrationsFolder = fileURLToPath(
   new URL("../../../../../../packages/database/src/migrations", import.meta.url),
 );
+
+/**
+ * Puts a freshly migrated test database on the catalog a deploy produces: the real
+ * `flipRollingCatalog` (the step the migrate-job bootstrap runs at activation) retires the 9..99
+ * One-Step rows, writes One-Step rows at the PUBLISHED rolling prices and activates Two-Step
+ * (spec 9.1, D-73). The authority phase is not changed. Production never sells from the pre-flip
+ * catalog, so a test that buys must not either (PV-PROD-READY-001 P0-7).
+ */
+export async function deployRollingCatalog(database: IsolatedTestDatabase): Promise<void> {
+  await withTransaction(database.client.pool, (transaction) => flipRollingCatalog(transaction));
+}
 
 /** Settable clock; starts at the real instant (rolling grants use the database clock). */
 export class MutableClock implements Clock {
@@ -80,6 +92,7 @@ export async function openPaymentTestWorld(): Promise<PaymentTestWorld> {
     authorization: authorizeDestructiveTestDatabase(loadDatabaseToolingConfig()),
     migrationsFolder,
   });
+  await deployRollingCatalog(database);
   await database.client.query(
     "UPDATE challenge_model_rule_versions SET effective_at=$1 WHERE status='ACTIVE'",
     [new Date("2026-01-01T00:00:00Z")],

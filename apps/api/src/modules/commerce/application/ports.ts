@@ -16,7 +16,16 @@ export interface ChallengeRuleSnapshotResult {
 }
 
 export interface ChallengeRuleSnapshotProvider {
-  current(challengeProductId: string): Promise<ChallengeRuleSnapshotResult>;
+  /**
+   * The product's active rule snapshot. A caller that already holds an open transaction passes it,
+   * and the read then runs on that transaction instead of taking a second pool connection (P0-9:
+   * waiting for a connection while holding row locks froze the pool). Without one, the provider
+   * reads through the pool.
+   */
+  current(
+    challengeProductId: string,
+    transaction?: ChallengeCreationTransaction,
+  ): Promise<ChallengeRuleSnapshotResult>;
 }
 
 export interface ChallengeCreationResultSnapshot {

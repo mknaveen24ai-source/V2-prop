@@ -1,6 +1,10 @@
 export const CONTACT_EMAIL = "founder@propventuras.com";
 export const EARLY_ACCESS_URL = `mailto:${CONTACT_EMAIL}?subject=${encodeURIComponent("Prop Venturas early access request")}&body=${encodeURIComponent("Hello Prop Venturas,\n\nI would like to hear about early access to the simulated trading platform.\n\nThank you.")}`;
 export const SITE_ORIGIN = "https://propventuras.com";
+/** Trader web app. The marketing site links out only; it never calls the app (CSP connect-src none). */
+export const TRADER_APP_ORIGIN = "https://app.propventuras.com";
+/** Sign-up route of the trader app; it takes no return or selection parameters. */
+export const TRADER_REGISTER_URL = `${TRADER_APP_ORIGIN}/register`;
 export const SOCIAL_IMAGE = `${SITE_ORIGIN}/images/og-prop-venturas.png`;
 export const SOCIAL_IMAGE_ALT =
   "Prop Venturas — Simulated trading. Built around clarity. Pre-launch evaluations with virtual balances.";
@@ -18,7 +22,7 @@ export const publicPages = [
     label: "Home",
     title: "Prop Venturas — Simulated Trading Evaluations Built Around Clarity",
     description:
-      "Explore Prop Venturas's pre-launch simulated trading platform, One-Step and Two-Step evaluations, published risk limits and trader analytics.",
+      "Buy a One-Step or Two-Step simulated trading evaluation from Prop Venturas, with weekly pricing, published risk limits and trader analytics.",
   },
   {
     path: "/about",
@@ -39,7 +43,7 @@ export const publicPages = [
     label: "Evaluation",
     title: "One-Step & Two-Step Evaluation Rules — Prop Venturas",
     description:
-      "Review five pre-launch evaluation sizes on two plans: One-Step 12% target, Two-Step 6% + 6% targets, 2% daily drawdown, 4% trailing drawdown and 35% consistency.",
+      "Choose from five evaluation sizes on two plans: One-Step 12% target, Two-Step 6% + 6% targets, 2% daily drawdown, 4% trailing drawdown and 35% consistency.",
   },
   {
     path: "/analytics",

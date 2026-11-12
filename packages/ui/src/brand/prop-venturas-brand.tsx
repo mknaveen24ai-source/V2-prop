@@ -1,6 +1,19 @@
+import { useId } from "react";
 import { cn } from "../lib/utils.js";
+import {
+  MONOGRAM_ASPECT,
+  MONOGRAM_CUT,
+  MONOGRAM_PATH,
+  MONOGRAM_VIEW_BOX,
+  WORDMARK_ASPECT,
+  WORDMARK_CUT,
+  WORDMARK_GLYPHS,
+  WORDMARK_S,
+  WORDMARK_VIEW_BOX,
+} from "./wordmark-glyphs.js";
 
 export type PropVenturasBrandSize = "xs" | "sm" | "md" | "lg" | "xl" | "2xl";
+export type PropVenturasMarkTone = "foreground" | "signal";
 
 interface PropVenturasBrandElementProps {
   readonly className?: string;
@@ -8,27 +21,56 @@ interface PropVenturasBrandElementProps {
   readonly size?: PropVenturasBrandSize;
 }
 
-interface PropVenturasBrandProps extends PropVenturasBrandElementProps {
-  readonly variant?: "mark" | "wordmark" | "lockup";
+interface PropVenturasMarkProps extends PropVenturasBrandElementProps {
+  /** `foreground` (default) paints with currentColor; `signal` paints the brand Signal orange. */
+  readonly tone?: PropVenturasMarkTone;
 }
 
-const markSizeClasses: Record<PropVenturasBrandSize, string> = {
-  xs: "h-4",
-  sm: "h-5",
-  md: "h-6",
-  lg: "h-8",
-  xl: "h-10",
-  "2xl": "h-12",
+interface PropVenturasWordmarkProps extends PropVenturasBrandElementProps {
+  /**
+   * Force the compact master (no horizon cut) regardless of size. The cut is otherwise used from
+   * `lg` (24 px cap height) upward, but apps that scale the wordmark with CSS (for example a
+   * larger `size` on desktop that is shrunk by a container query) can end up rendering the cut
+   * version below 24 px cap height. Below 640px viewports, use `size="md"` or `compact`.
+   */
+  readonly compact?: boolean;
+}
+
+interface PropVenturasBrandProps extends PropVenturasMarkProps {
+  readonly variant?: "mark" | "wordmark" | "lockup";
+  /** Wordmark and lockup only: force the compact (no-cut) master. See `PropVenturasWordmark`. */
+  readonly compact?: boolean;
+}
+
+/** Monogram heights in rem. */
+const markHeightRem: Record<PropVenturasBrandSize, number> = {
+  xs: 1,
+  sm: 1.25,
+  md: 1.5,
+  lg: 2,
+  xl: 2.5,
+  "2xl": 3,
 };
 
-const wordmarkSizeClasses: Record<PropVenturasBrandSize, string> = {
-  xs: "text-sm",
-  sm: "text-lg",
-  md: "text-[1.375rem]",
-  lg: "text-[2rem]",
-  xl: "text-[2.75rem]",
-  "2xl": "text-[3.5rem]",
+/**
+ * Wordmark SVG heights in rem. The viewBox is 115 units tall for a 100-unit cap height, so the
+ * cap height is svgHeight / 1.15. The brand kit allows the horizon cut from 24 px cap height
+ * (lg and up); below that the compact master (no cut) is used.
+ */
+const wordmarkHeightRem: Record<PropVenturasBrandSize, number> = {
+  xs: 0.875,
+  sm: 1.125,
+  md: 1.375,
+  lg: 2.125,
+  xl: 2.75,
+  "2xl": 3.5,
 };
+
+const CUT_MIN_CAP_PX = 24;
+
+function usesHorizonCut(size: PropVenturasBrandSize): boolean {
+  return (wordmarkHeightRem[size] * 16) / 1.15 >= CUT_MIN_CAP_PX;
+}
 
 const taglineSizeClasses: Record<PropVenturasBrandSize, string> = {
   xs: "text-[0.4375rem]",
@@ -45,67 +87,164 @@ function accessibilityProps(decorative: boolean, label: string) {
     : ({ "aria-label": label, role: "img" } as const);
 }
 
+/** useId output contains colons, which are awkward inside url(#...) references. */
+function useMaskId(prefix: string): string {
+  return `${prefix}-${useId().replace(/[^a-zA-Z0-9_-]/g, "")}`;
+}
+
 export function PropVenturasMark({
   className,
   decorative = false,
   size = "md",
-}: PropVenturasBrandElementProps) {
+  tone = "foreground",
+}: PropVenturasMarkProps) {
+  const maskId = useMaskId("pv-mark");
+  const heightRem = markHeightRem[size];
   return (
     <svg
       {...accessibilityProps(decorative, "Prop Venturas mark")}
-      className={cn("w-auto shrink-0 text-foreground", markSizeClasses[size], className)}
+      className={cn("shrink-0", tone === "foreground" && "text-foreground", className)}
       data-prop-venturas-brand="mark"
       focusable="false"
-      height="40"
-      viewBox="0 0 56 40"
-      width="56"
+      height={heightRem * 16}
+      style={{ height: `${heightRem}rem`, width: "auto" }}
+      viewBox={MONOGRAM_VIEW_BOX}
+      width={Math.round(heightRem * 16 * MONOGRAM_ASPECT)}
       xmlns="http://www.w3.org/2000/svg"
     >
+      <defs>
+        <mask
+          height="120"
+          id={maskId}
+          maskUnits="userSpaceOnUse"
+          width="120"
+          x={MONOGRAM_CUT.x}
+          y={-10}
+        >
+          <rect fill="#fff" height="120" width="120" x={MONOGRAM_CUT.x} y={-10} />
+          <rect
+            fill="#000"
+            height={MONOGRAM_CUT.height}
+            width={MONOGRAM_CUT.width}
+            x={MONOGRAM_CUT.x}
+            y={MONOGRAM_CUT.y}
+          />
+        </mask>
+      </defs>
       <path
-        d="M3 4h13c8 0 12.5 4.2 12.5 11.5S24 27 16 27h-5v9H3V4Zm8 8v7h4.5c3 0 4.5-1.2 4.5-3.5S18.5 12 15.5 12H11Z"
-        fill="currentColor"
+        d={MONOGRAM_PATH}
+        fill={tone === "signal" ? "var(--pv-signal, #FF4D1A)" : "currentColor"}
+        mask={`url(#${maskId})`}
       />
-      <path d="M28 4h8l5 21 5-21h8L45 36h-8L28 4Z" fill="var(--brand)" />
     </svg>
   );
 }
 
 export function PropVenturasWordmark({
   className,
+  compact = false,
   decorative = false,
   size = "md",
-}: PropVenturasBrandElementProps) {
+}: PropVenturasWordmarkProps) {
+  const maskId = useMaskId("pv-word");
+  const heightRem = wordmarkHeightRem[size];
+  const cut = !compact && usesHorizonCut(size);
+  const glyphs = (
+    <>
+      {WORDMARK_GLYPHS.map((glyph) => (
+        <path
+          d={cut ? glyph.d : (glyph.compactD ?? glyph.d)}
+          fill="currentColor"
+          key={glyph.x}
+          transform={`translate(${glyph.x} 0)`}
+        />
+      ))}
+      <path
+        d={WORDMARK_S.d}
+        fill="none"
+        stroke="currentColor"
+        strokeWidth={WORDMARK_S.strokeWidth}
+        transform={`translate(${WORDMARK_S.x} 0)`}
+      />
+    </>
+  );
   return (
     <span
       {...accessibilityProps(decorative, "Prop Venturas")}
-      className={cn(
-        "inline-flex items-baseline whitespace-nowrap font-sans font-black tracking-[-0.075em] text-foreground",
-        wordmarkSizeClasses[size],
-        "leading-none",
-        className,
-      )}
+      className={cn("inline-flex items-center whitespace-nowrap text-foreground", className)}
       data-prop-venturas-brand="wordmark"
     >
-      <span aria-hidden="true">Prop&nbsp;</span>
-      <span aria-hidden="true" className="text-brand">
-        Venturas
-      </span>
+      {/* Brand name as text for search/readers of the DOM; the visible letters are vector paths. */}
+      <span className="sr-only">Prop Venturas</span>
+      <svg
+        aria-hidden="true"
+        focusable="false"
+        height={heightRem * 16}
+        style={{ height: `${heightRem}rem`, width: "auto" }}
+        viewBox={WORDMARK_VIEW_BOX}
+        width={Math.round(heightRem * 16 * WORDMARK_ASPECT)}
+        xmlns="http://www.w3.org/2000/svg"
+      >
+        {cut ? (
+          <>
+            <defs>
+              <mask
+                height="115"
+                id={maskId}
+                maskUnits="userSpaceOnUse"
+                width={WORDMARK_CUT.width}
+                x={WORDMARK_CUT.x}
+                y="-7.5"
+              >
+                <rect
+                  fill="#fff"
+                  height="115"
+                  width={WORDMARK_CUT.width}
+                  x={WORDMARK_CUT.x}
+                  y="-7.5"
+                />
+                <rect
+                  fill="#000"
+                  height={WORDMARK_CUT.height}
+                  width={WORDMARK_CUT.width}
+                  x={WORDMARK_CUT.x}
+                  y={WORDMARK_CUT.y}
+                />
+              </mask>
+            </defs>
+            <g mask={`url(#${maskId})`}>{glyphs}</g>
+          </>
+        ) : (
+          <g>{glyphs}</g>
+        )}
+      </svg>
     </span>
   );
 }
 
 export function PropVenturasBrand({
   className = "",
+  compact = false,
   decorative = false,
   size = "md",
+  tone = "foreground",
   variant = "wordmark",
 }: PropVenturasBrandProps) {
   if (variant === "mark") {
-    return <PropVenturasMark className={className} decorative={decorative} size={size} />;
+    return (
+      <PropVenturasMark className={className} decorative={decorative} size={size} tone={tone} />
+    );
   }
 
   if (variant === "wordmark") {
-    return <PropVenturasWordmark className={className} decorative={decorative} size={size} />;
+    return (
+      <PropVenturasWordmark
+        className={className}
+        compact={compact}
+        decorative={decorative}
+        size={size}
+      />
+    );
   }
 
   return (
@@ -114,7 +253,7 @@ export function PropVenturasBrand({
       className={cn("inline-flex flex-col items-start gap-1.5 text-foreground", className)}
       data-prop-venturas-brand="lockup"
     >
-      <PropVenturasWordmark decorative size={size} />
+      <PropVenturasWordmark compact={compact} decorative size={size} />
       <span
         aria-hidden="true"
         className={cn(

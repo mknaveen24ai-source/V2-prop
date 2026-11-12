@@ -1,5 +1,17 @@
-import type { DatabaseClient } from "@propfirm/database";
+import type { ChallengeProductId, UserId } from "@propfirm/contracts/ids";
+import type { DatabaseClient, DatabaseTransaction } from "@propfirm/database";
 import { describe, expect, it } from "vitest";
+import type {
+  ChallengeCreationTransaction,
+  CreateChallengeUseCase,
+} from "../../challenges/application/index.js";
+import { challengeCreationTransactionForDatabaseTransaction } from "../../challenges/infrastructure/index.js";
+import { CreateChallengeOrderUseCase } from "../application/create-challenge-order.js";
+import type {
+  ChallengeOrderCreationResult,
+  ChallengeRuleSnapshotProvider,
+  CommerceOrderPersistencePort,
+} from "../application/index.js";
 import { DrizzleActiveChallengeRuleResolver } from "./drizzle-active-challenge-rule-resolver.js";
 
 const ONE_PHASE = {
@@ -122,5 +134,92 @@ describe("DrizzleActiveChallengeRuleResolver plan selection (spec 4.4)", () => {
     await expect(resolverFor(4, model).current("product-1")).rejects.toMatchObject({
       code: "CHALLENGE_RULE_CONFIGURATION_INVALID",
     });
+  });
+});
+
+describe("transaction-bound rule read (P0-9)", () => {
+  it("queries through the caller's transaction and never through the pool", async () => {
+    const poolCalls: unknown[] = [];
+    const database = {
+      query: (...args: unknown[]) => {
+        poolCalls.push(args);
+        return Promise.reject(new Error("POOL_MUST_NOT_BE_USED"));
+      },
+    } as unknown as DatabaseClient;
+    const transactionCalls: { text: string; parameters: readonly unknown[] }[] = [];
+    const transaction = {
+      query: (text: string, parameters: readonly unknown[]) => {
+        transactionCalls.push({ text, parameters });
+        return Promise.resolve({ rows: [row(4)], rowCount: 1 });
+      },
+    } as unknown as DatabaseTransaction;
+    const resolver = new DrizzleActiveChallengeRuleResolver(database);
+
+    const result = await resolver.current(
+      "product-1",
+      challengeCreationTransactionForDatabaseTransaction(transaction),
+    );
+
+    expect(result.ruleSnapshotVersion).toBe(4);
+    expect(poolCalls).toEqual([]);
+    expect(transactionCalls).toHaveLength(1);
+    expect(transactionCalls[0]?.text).toContain("FROM challenge_products products");
+    expect(transactionCalls[0]?.parameters).toEqual(["product-1"]);
+    // Without a transaction the pool is used, as before.
+    await expect(resolver.current("product-1")).rejects.toThrow("POOL_MUST_NOT_BE_USED");
+    expect(poolCalls).toHaveLength(1);
+  });
+
+  it("the order use case passes its transaction to the rule provider, and none without one", async () => {
+    const seen: { productId: string; transaction: ChallengeCreationTransaction | undefined }[] = [];
+    const rules: ChallengeRuleSnapshotProvider = {
+      current: (productId, transaction) => {
+        seen.push({ productId, transaction });
+        return Promise.resolve({
+          ruleSnapshot: { schemaVersion: 2 },
+          ruleSnapshotVersion: 4,
+        });
+      },
+    };
+    const created = { checkoutId: "checkout-1" } as unknown as ChallengeOrderCreationResult;
+    const inTransaction: ChallengeCreationTransaction[] = [];
+    const persistence = {
+      createChallengeOrder: () => Promise.resolve(created),
+      createChallengeOrderInTransaction: (context: ChallengeCreationTransaction) => {
+        inTransaction.push(context);
+        return Promise.resolve(created);
+      },
+    } as unknown as CommerceOrderPersistencePort;
+    const challengeCreation = {
+      prepareCreationContext: (startedAt: Date) =>
+        Promise.resolve({ startedAt, brokerTradingDay: "2026-11-12" }),
+    } as unknown as CreateChallengeUseCase;
+    let id = 0;
+    const orders = new CreateChallengeOrderUseCase(
+      persistence,
+      challengeCreation,
+      rules,
+      { now: () => new Date("2026-11-12T00:00:00Z") },
+      { generate: () => `id-${(id += 1).toString()}` },
+    );
+    const transaction = challengeCreationTransactionForDatabaseTransaction(
+      {} as unknown as DatabaseTransaction,
+    );
+    const input = {
+      userId: "user-1" as UserId,
+      challengeProductId: "product-1" as ChallengeProductId,
+      quantity: 1,
+      idempotencyKey: "key-1",
+    };
+
+    await orders.execute(input, transaction);
+    await orders.execute(input);
+
+    expect(seen).toEqual([
+      { productId: "product-1", transaction },
+      { productId: "product-1", transaction: undefined },
+    ]);
+    expect(seen[0]?.transaction).toBe(transaction);
+    expect(inTransaction).toEqual([transaction]);
   });
 });

@@ -96,7 +96,9 @@ export class CreateChallengeOrderUseCase {
       couponCodeNormalized,
       affiliateCodeNormalized,
     });
-    const rules = await this.ruleSnapshots.current(input.challengeProductId);
+    // P0-9: inside the caller's transaction (which may hold the buyer's row lock) the read must
+    // not wait for a second pool connection.
+    const rules = await this.ruleSnapshots.current(input.challengeProductId, transaction);
     const checkoutId = this.ids.generate();
     let publicCheckoutId = this.ids.generate();
     if (publicCheckoutId === checkoutId) publicCheckoutId = this.ids.generate();

@@ -75,6 +75,57 @@ const product = {
   active: true,
 } as const;
 
+const SIZE_25K = {
+  ...product,
+  id: "77d335d7-2502-43e7-9df9-cba98779e631",
+  modelName: "Prop Venturas One-Step 25K",
+  accountSize: "25000.00000000",
+  basePrice: "19.00000000",
+  phases: [{ phaseNumber: 1, profitTargetPercent: "12.00000000" }],
+} as const;
+
+const currentTrader = {
+  displayNumber: "PV-000001",
+  email: "trader@example.test",
+  status: "ACTIVE",
+  profile: { firstName: "Ada", lastName: null, countryCode: "GB" },
+  accountSummary: {
+    tradingAccounts: 0,
+    activeChallenges: 0,
+    fundedAccounts: 0,
+    openSupportTickets: 0,
+  },
+};
+
+function urlOf(input: Parameters<typeof fetch>[0]): string {
+  if (typeof input === "string") return input;
+  return input instanceof URL ? input.href : input.url;
+}
+
+interface ApiMock {
+  readonly products?: readonly unknown[] | Error | "pending";
+  readonly signedIn?: boolean;
+}
+
+/** Routes the landing's two public calls: the live catalog and the session probe. */
+function mockApi({ products = [], signedIn = false }: ApiMock = {}) {
+  const spy = vi.fn<typeof fetch>((input) => {
+    const url = urlOf(input);
+    if (url.endsWith("/api/v1/me")) {
+      return Promise.resolve(
+        signedIn
+          ? jsonResponse({ data: currentTrader, meta: { requestId: "me" } })
+          : jsonResponse({ error: { code: "UNAUTHORIZED" } }, { status: 401 }),
+      );
+    }
+    if (products === "pending") return new Promise<Response>(() => undefined);
+    if (products instanceof Error) return Promise.reject(products);
+    return Promise.resolve(jsonResponse({ data: products, meta: { requestId: "catalog" } }));
+  });
+  vi.stubGlobal("fetch", spy);
+  return spy;
+}
+
 function renderLanding() {
   return render(
     <ThemeProvider>
@@ -92,254 +143,154 @@ describe("public landing", () => {
     vi.stubEnv("NEXT_PUBLIC_API_URL", "https://api.example.test");
   });
 
-  it("renders the complete public page and its primary navigation", async () => {
-    vi.stubGlobal(
-      "fetch",
-      vi.fn<typeof fetch>().mockResolvedValue(jsonResponse({ data: [], meta: { requestId: "1" } })),
-    );
-
+  it("renders the hero, Ink navigation and anonymous CTAs into the registration flow", async () => {
+    mockApi({ products: [] });
     renderLanding();
 
     expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent(
-      "A HIGHERSTANDARDFOR TRADERS.",
+      "To be exceptional, you have to be the exception.",
     );
-    expect(screen.getByRole("navigation", { name: "Public navigation" })).toBeInTheDocument();
+    expect(screen.getByText(/the funded few follow a process/i)).toBeInTheDocument();
     expect(
-      within(screen.getByRole("banner")).getByRole("link", { name: "Prop Venturas home" }),
-    ).toHaveTextContent("Prop Venturas");
-    expect(
-      within(screen.getByRole("banner")).getByRole("link", { name: "View Programs" }),
-    ).toHaveAttribute("href", "#programs");
-    expect(
-      screen.getByRole("heading", { level: 2, name: /find your starting point/i }),
-    ).toBeInTheDocument();
-    const footer = screen.getByRole("contentinfo");
-    expect(within(footer).getByRole("link", { name: "Prop Venturas home" })).toHaveTextContent(
-      "Prop Venturas",
+      within(screen.getByRole("list", { name: "Markets" })).getAllByRole("listitem"),
+    ).toHaveLength(4);
+
+    const banner = screen.getByRole("banner");
+    expect(within(banner).getByRole("link", { name: "Prop Venturas home" })).toHaveAttribute(
+      "href",
+      "/",
     );
-    expect(footer).toHaveTextContent("Clear objectives.");
-    expect(document.title).toBe("Prop Venturas — A Higher Standard for Traders");
+    expect(within(banner).getByRole("link", { name: "Create account" })).toHaveAttribute(
+      "href",
+      "/register",
+    );
+    const nav = within(screen.getByRole("navigation", { name: "Public navigation" }));
+    expect(nav.getByRole("link", { name: "Home" })).toHaveAttribute("aria-current", "page");
+    expect(nav.getByRole("link", { name: "Challenges" })).toHaveAttribute("href", "#challenges");
+    expect(nav.getByRole("link", { name: "Payouts" })).toHaveAttribute("href", "/legal/payout");
+    expect(nav.getByRole("link", { name: "Rules" })).toHaveAttribute("href", "#rules");
+    expect(nav.getByRole("link", { name: "FAQ" })).toHaveAttribute("href", "#faq");
+    expect(nav.getByRole("link", { name: "Sign in" })).toHaveAttribute("href", "/login");
+
+    const hero = screen.getByRole("heading", { level: 1 }).closest("section") as HTMLElement;
+    expect(within(hero).getByRole("link", { name: "Buy an Account" })).toHaveAttribute(
+      "href",
+      "/register",
+    );
+    expect(within(hero).getByRole("link", { name: "View challenges" })).toHaveAttribute(
+      "href",
+      "#challenges",
+    );
+    expect(document.title).toBe("Prop Venturas — Fund Traders Further");
     expect(document.body).not.toHaveTextContent(/[®™]/);
     await screen.findByText("No challenges are currently available");
   });
 
-  it("opens accessible mobile navigation", async () => {
-    const user = userEvent.setup();
-    vi.stubGlobal(
-      "fetch",
-      vi.fn<typeof fetch>().mockResolvedValue(jsonResponse({ data: [], meta: { requestId: "2" } })),
+  it("keeps every in-page anchor target and the risk and policy links on the page", async () => {
+    mockApi({ products: [product] });
+    renderLanding();
+    await screen.findByRole("radio", { name: /\$10,000/ });
+
+    for (const id of ["challenges", "how-it-works", "principles", "rules", "faq"]) {
+      expect(document.getElementById(id), id).not.toBeNull();
+    }
+    const footer = screen.getByRole("contentinfo");
+    expect(within(footer).getByRole("link", { name: "Risk Disclosure" })).toHaveAttribute(
+      "href",
+      "/legal/risk-disclosure",
     );
-    renderLanding();
-
-    await user.click(screen.getByRole("button", { name: "Open navigation" }));
-
-    expect(screen.getByRole("dialog")).toBeInTheDocument();
-    expect(
-      screen.getByRole("navigation", { name: "Mobile public navigation" }),
-    ).toBeInTheDocument();
-    expect(screen.getByRole("heading", { name: "Navigate Prop Venturas" })).toBeInTheDocument();
-  });
-
-  it("expands a factual FAQ answer and exposes its state", async () => {
-    const user = userEvent.setup();
-    vi.stubGlobal(
-      "fetch",
-      vi
-        .fn<typeof fetch>()
-        .mockResolvedValue(jsonResponse({ data: [], meta: { requestId: "faq" } })),
+    expect(within(footer).getByRole("link", { name: "Terms" })).toHaveAttribute(
+      "href",
+      "/legal/terms",
     );
-    renderLanding();
-
-    const question = screen.getByRole("button", { name: "Where can I see the loss limits?" });
-    expect(question).toHaveAttribute("aria-expanded", "false");
-    await user.click(question);
-    expect(question).toHaveAttribute("aria-expanded", "true");
-    expect(screen.getByText(/daily loss and maximum drawdown limits/i)).toBeVisible();
-  });
-
-  it("keeps the landing compatible with dark and light themes", async () => {
-    const user = userEvent.setup();
-    vi.stubGlobal(
-      "fetch",
-      vi
-        .fn<typeof fetch>()
-        .mockResolvedValue(jsonResponse({ data: [product], meta: { requestId: "3" } })),
+    expect(footer).toHaveTextContent(/simulated trading accounts/i);
+    expect(screen.getByRole("region", { name: "Choose your account size" })).toHaveTextContent(
+      /simulated trading accounts/i,
     );
-    renderLanding();
-
-    expect(document.documentElement).toHaveAttribute("data-theme", "dark");
-    expect(await screen.findByRole("heading", { name: "Prop Venturas One-Step" })).toBeVisible();
-    await user.click(screen.getByRole("button", { name: "Switch to light theme" }));
-    expect(document.documentElement).toHaveAttribute("data-theme", "light");
-    expect(screen.getByRole("heading", { level: 1 })).toBeVisible();
-    expect(
-      within(screen.getByRole("banner")).getByRole("link", { name: "Prop Venturas home" }),
-    ).toBeVisible();
-    expect(screen.getByRole("heading", { name: "Prop Venturas One-Step" })).toBeVisible();
   });
 
-  it("shows challenge-product loading state", () => {
-    vi.stubGlobal("fetch", vi.fn<typeof fetch>().mockReturnValue(new Promise(() => undefined)));
-    renderLanding();
-
-    expect(screen.getByRole("status")).toHaveTextContent("Loading challenge products");
-  });
-
-  it("renders only challenge-product fields returned by the API", async () => {
+  it("renders the account-size selector from the live catalog with exact weekly fees", async () => {
     const user = userEvent.setup();
-    const fetchSpy = vi
-      .fn<typeof fetch>()
-      .mockResolvedValue(jsonResponse({ data: [product], meta: { requestId: "4" } }));
-    vi.stubGlobal("fetch", fetchSpy);
+    const fetchSpy = mockApi({ products: [SIZE_25K, product] });
     renderLanding();
 
-    expect(
-      await screen.findByRole("heading", { level: 3, name: "Prop Venturas One-Step" }),
-    ).toBeVisible();
-    expect(screen.getByText("USD 10,000.00")).toBeVisible();
-    expect(screen.getByText("USD 9.00")).toBeVisible();
-    expect(screen.getByText("Accounts available")).toBeVisible();
-    expect(screen.getByText("10-minute checkout hold.")).toBeVisible();
-    expect(screen.getByText("2%", { selector: "dd" })).toBeVisible();
-    expect(screen.getByText("4% trailing · no lock", { selector: "dd" })).toBeVisible();
-    expect(screen.getByText("≤ 35%", { selector: "dd" })).toBeVisible();
-    expect(screen.getAllByText("Unlimited")).toHaveLength(2);
-    expect(
-      screen.getByText(
-        "No maximum time limit. Keep your weekly subscription active to continue trading.",
-      ),
-    ).toBeVisible();
-    expect(screen.getAllByText("12%")).toHaveLength(1);
-    expect(screen.getByText("Day-count gate")).toBeVisible();
-    await user.click(screen.getByText("All trading conditions"));
-    expect(
-      screen.getByText("EA / bots, Scalping, Swing trading, Overnight holding, Copy trading"),
-    ).toBeVisible();
-    expect(
-      screen.getByText(
-        /Evaluation news trading is allowed, including speeches. No news restrictions or strikes/i,
-      ),
-    ).toBeVisible();
+    const first = await screen.findByRole("radio", { name: /\$10,000/ });
+    expect(first).toBeChecked();
+    expect(screen.getByRole("radio", { name: /\$25,000/ })).not.toBeChecked();
+    expect(screen.getAllByRole("radio", { name: /\$\d/ })).toHaveLength(2);
+    // Fees come from the catalog decimal strings: "9.00000000" -> $9.00, never typed.
+    expect(screen.getAllByText("$9.00").length).toBeGreaterThan(0);
+    expect(screen.getAllByText("$19.00").length).toBeGreaterThan(0);
+    // Rules come from the catalog too.
+    expect(screen.getAllByText("2%").length).toBeGreaterThan(0);
+    expect(screen.getAllByText("4% trailing").length).toBeGreaterThan(0);
+    expect(screen.getAllByText("≤ 35%").length).toBeGreaterThan(0);
+    expect(screen.getAllByText("12%").length).toBeGreaterThan(0);
+    expect(screen.getAllByText("Weekly").length).toBeGreaterThan(0);
+
+    // Anonymous visitors continue to registration with whichever size is selected.
+    const selector = within(screen.getByRole("region", { name: "Choose your account size" }));
+    expect(selector.getByRole("link", { name: "Buy an Account" })).toHaveAttribute(
+      "href",
+      "/register",
+    );
+    await user.click(screen.getByRole("radio", { name: /\$25,000/ }));
+    expect(selector.getByText("$25,000 account")).toBeVisible();
+    expect(selector.getByRole("link", { name: "Buy an Account" })).toHaveAttribute(
+      "href",
+      "/register",
+    );
     expect(fetchSpy).toHaveBeenCalledWith(
       "https://api.example.test/api/v1/challenge-products",
       expect.objectContaining({ credentials: "include", method: "GET" }),
     );
   });
 
-  it("shows the single 12% evaluation and 35% consistency threshold", async () => {
-    vi.stubGlobal(
-      "fetch",
-      vi.fn<typeof fetch>().mockResolvedValue(jsonResponse({ data: [product] })),
-    );
-    renderLanding();
-    const heading = await screen.findByRole("heading", { name: "Prop Venturas One-Step" });
-    const card = within(heading.closest('[data-slot="card"]') as HTMLElement);
-    expect(card.getByText("≤ 35%", { selector: "dd" })).toBeVisible();
-    expect(card.getByText("12%")).toBeVisible();
-    expect(card.queryByText(/Phase [23]/)).not.toBeInTheDocument();
-  });
-
   it("preserves monetary decimal strings beyond JavaScript's safe integer range", async () => {
-    vi.stubGlobal(
-      "fetch",
-      vi.fn<typeof fetch>().mockResolvedValue(
-        jsonResponse({
-          data: [
-            {
-              ...product,
-              basePrice: "9007199254740993.10",
-            },
-          ],
-          meta: { requestId: "exact-decimals" },
-        }),
-      ),
-    );
+    mockApi({ products: [{ ...product, basePrice: "9007199254740993.10" }] });
     renderLanding();
 
-    expect(await screen.findByText("USD 10,000.00")).toBeVisible();
-    expect(screen.getByText("USD 9,007,199,254,740,993.10")).toBeVisible();
+    expect((await screen.findAllByText("$9,007,199,254,740,993.10")).length).toBeGreaterThan(0);
   });
 
-  it("filters current weekly tiers by canonical account size", async () => {
+  it("sends a signed-in visitor to checkout for the selected live product", async () => {
     const user = userEvent.setup();
-    const pulse = {
-      ...product,
-      id: "77d335d7-2502-43e7-9df9-cba98779e631",
-      model: "PROP_VENTURAS_ONE_STEP",
-      modelId: "PROP_VENTURAS_ONE_STEP",
-      modelName: "Prop Venturas One-Step 25K",
-      modelNumber: 25,
-      structuralType: "ONE_STEP",
-      stepCount: 1,
-      accountSize: "25000.00000000",
-      basePrice: "19.00000000",
-      phases: [{ phaseNumber: 1, profitTargetPercent: "12.00000000" }],
-    } as const;
-    const unsupported = {
-      ...product,
-      id: "77d335d7-2502-43e7-9df9-cba98779e633",
-      model: "PROP_VENTURAS_UNSUPPORTED",
-      modelId: "PROP_VENTURAS_UNSUPPORTED",
-      modelName: "Prop Venturas Unsupported",
-      modelNumber: 257,
-      structuralType: "UNSUPPORTED",
-    } as const;
-    vi.stubGlobal(
-      "fetch",
-      vi.fn<typeof fetch>().mockResolvedValue(
-        jsonResponse({
-          data: [
-            pulse,
-            product,
-            unsupported,
-            {
-              ...product,
-              id: "obsolete-one-time",
-              modelName: "Obsolete one-time product",
-              billingFrequency: "ONE_TIME",
-            },
-          ],
-          meta: { requestId: "filters" },
-        }),
-      ),
-    );
+    mockApi({ products: [SIZE_25K, product], signedIn: true });
     renderLanding();
 
-    expect(await screen.findByText("2 of 2 challenge options shown")).toBeVisible();
-    expect(
-      screen.queryByRole("heading", { name: "Prop Venturas Unsupported" }),
-    ).not.toBeInTheDocument();
-    expect(
-      screen.queryByRole("heading", { name: "Obsolete one-time product" }),
-    ).not.toBeInTheDocument();
-    await user.click(screen.getByRole("radio", { name: "$25K" }));
-    expect(screen.getByRole("heading", { name: "Prop Venturas One-Step 25K" })).toBeVisible();
-    expect(screen.getByText("1 of 2 challenge options shown")).toBeVisible();
-    await user.click(screen.getByRole("radio", { name: "$10K" }));
-    expect(screen.getByRole("heading", { name: "Prop Venturas One-Step" })).toBeVisible();
-    expect(
-      screen.queryByRole("heading", { name: "Prop Venturas One-Step 25K" }),
-    ).not.toBeInTheDocument();
-    expect(screen.getByText("1 of 2 challenge options shown")).toBeVisible();
+    const banner = screen.getByRole("banner");
+    await waitFor(() =>
+      expect(within(banner).getByRole("link", { name: "Dashboard" })).toHaveAttribute(
+        "href",
+        "/app",
+      ),
+    );
+    expect(within(banner).queryByRole("link", { name: "Create account" })).not.toBeInTheDocument();
+    const hero = screen.getByRole("heading", { level: 1 }).closest("section") as HTMLElement;
+    expect(within(hero).getByRole("link", { name: "Buy an Account" })).toHaveAttribute(
+      "href",
+      "/app/challenges",
+    );
+
+    const selector = within(
+      await screen.findByRole("region", { name: "Choose your account size" }),
+    );
+    expect(selector.getByRole("link", { name: "Buy an Account" })).toHaveAttribute(
+      "href",
+      `/app/challenges/${product.id}/checkout`,
+    );
+    await user.click(screen.getByRole("radio", { name: /\$25,000/ }));
+    expect(selector.getByRole("link", { name: "Buy an Account" })).toHaveAttribute(
+      "href",
+      `/app/challenges/${SIZE_25K.id}/checkout`,
+    );
   });
 
-  it("renders backend inventory states and disables unavailable cards", async () => {
-    const limited = {
-      ...product,
-      id: "77d335d7-2502-43e7-9df9-cba98779e634",
-      modelName: "Prop Venturas One-Step Limited",
-      inventory: {
-        mode: "LIMITED",
-        availableQuantity: 3,
-        lowStock: true,
-        soldOut: false,
-        reservationDurationMinutes: 10,
-      },
-    } as const;
+  it("offers only purchasable, current weekly tiers", async () => {
     const soldOut = {
-      ...product,
+      ...SIZE_25K,
       id: "77d335d7-2502-43e7-9df9-cba98779e635",
-      modelName: "Prop Venturas One-Step Sold Out",
+      accountSize: "50000.00000000",
       inventory: {
         mode: "LIMITED",
         availableQuantity: 0,
@@ -348,50 +299,70 @@ describe("public landing", () => {
         reservationDurationMinutes: 10,
       },
     } as const;
-    vi.stubGlobal(
-      "fetch",
-      vi
-        .fn<typeof fetch>()
-        .mockResolvedValue(
-          jsonResponse({ data: [limited, soldOut], meta: { requestId: "inventory" } }),
-        ),
-    );
+    const oneTime = {
+      ...product,
+      id: "obsolete-one-time",
+      accountSize: "100000.00000000",
+      billingFrequency: "ONE_TIME",
+    } as const;
+    mockApi({ products: [soldOut, oneTime, product] });
     renderLanding();
 
-    expect(await screen.findByText("Only 3 left")).toBeVisible();
-    const soldOutHeading = screen.getByRole("heading", { name: "Prop Venturas One-Step Sold Out" });
-    const soldOutCard = soldOutHeading.closest('[data-slot="card"]');
-    expect(soldOutCard).not.toBeNull();
-    expect(within(soldOutCard as HTMLElement).getByText("Sold out")).toBeVisible();
-    expect(
-      within(soldOutCard as HTMLElement).getByRole("button", { name: "Not available" }),
-    ).toBeDisabled();
+    await screen.findByRole("radio", { name: /\$10,000/ });
+    expect(screen.queryByRole("radio", { name: /\$50,000/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole("radio", { name: /\$100,000/ })).not.toBeInTheDocument();
+    expect(screen.getByText(/some account sizes are currently unavailable/i)).toBeVisible();
+  });
+
+  it("shows an accessible loading state while the hero stays usable", () => {
+    mockApi({ products: "pending" });
+    renderLanding();
+
+    expect(screen.getByRole("status")).toHaveTextContent("Loading challenge accounts");
+    expect(screen.getByRole("heading", { level: 1 })).toBeVisible();
+    expect(screen.queryByRole("radio")).not.toBeInTheDocument();
   });
 
   it("renders a neutral empty catalog", async () => {
-    vi.stubGlobal(
-      "fetch",
-      vi.fn<typeof fetch>().mockResolvedValue(jsonResponse({ data: [], meta: { requestId: "5" } })),
-    );
+    mockApi({ products: [] });
     renderLanding();
 
     expect(await screen.findByText("No challenges are currently available")).toBeVisible();
-    expect(screen.queryByText("$25K")).not.toBeInTheDocument();
+    expect(screen.queryByRole("radio")).not.toBeInTheDocument();
   });
 
-  it("keeps the page usable on challenge network failure and retries", async () => {
+  it("keeps the page usable on catalog network failure and retries", async () => {
     const user = userEvent.setup();
-    const fetchSpy = vi
-      .fn<typeof fetch>()
-      .mockRejectedValueOnce(new TypeError("offline"))
-      .mockResolvedValueOnce(jsonResponse({ data: [], meta: { requestId: "6" } }));
+    let catalogCalls = 0;
+    const fetchSpy = vi.fn<typeof fetch>((input) => {
+      if (urlOf(input).endsWith("/api/v1/me")) {
+        return Promise.resolve(jsonResponse({ error: {} }, { status: 401 }));
+      }
+      catalogCalls += 1;
+      return catalogCalls === 1
+        ? Promise.reject(new TypeError("offline"))
+        : Promise.resolve(jsonResponse({ data: [product], meta: { requestId: "retry" } }));
+    });
     vi.stubGlobal("fetch", fetchSpy);
     renderLanding();
 
     expect(await screen.findByText("Challenge catalog unavailable")).toBeVisible();
+    expect(screen.getByRole("alert")).toHaveTextContent("The rest of the page remains available.");
     expect(screen.getByRole("heading", { level: 1 })).toBeVisible();
     await user.click(screen.getByRole("button", { name: "Retry" }));
-    await waitFor(() => expect(fetchSpy).toHaveBeenCalledTimes(2));
-    expect(await screen.findByText("No challenges are currently available")).toBeVisible();
+    expect(await screen.findByRole("radio", { name: /\$10,000/ })).toBeChecked();
+    expect(catalogCalls).toBe(2);
+  });
+
+  it("expands a factual FAQ answer and exposes its state", async () => {
+    const user = userEvent.setup();
+    mockApi({ products: [] });
+    renderLanding();
+
+    const question = screen.getByRole("button", { name: "Where can I see the loss limits?" });
+    expect(question).toHaveAttribute("aria-expanded", "false");
+    await user.click(question);
+    expect(question).toHaveAttribute("aria-expanded", "true");
+    expect(screen.getByText(/daily loss and maximum drawdown limits/i)).toBeVisible();
   });
 });

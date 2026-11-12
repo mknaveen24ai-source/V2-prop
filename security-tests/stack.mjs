@@ -37,6 +37,22 @@ const FAKE_NOWPAYMENTS_AUTH_EMAIL = "listing@nowpayments.example.test";
 const PROTECTED = new Set(["propfirm-v2-postgres", "propfirm-v2-redis"]);
 
 const key = (bytes = 32) => randomBytes(bytes).toString("base64");
+const marketingCspFile = () => {
+  const out = resolve(stateDir, "marketing-csp.caddy");
+  mkdirSync(stateDir, { recursive: true });
+  const generated = spawnSync(
+    process.execPath,
+    [
+      resolve(root, "deploy/caddy/marketing-csp.mjs"),
+      resolve(root, "apps/marketing/dist/_headers"),
+    ],
+    { encoding: "utf8" },
+  );
+  if (generated.status !== 0)
+    throw new Error(`marketing CSP generation failed: ${generated.stderr}`);
+  writeFileSync(out, generated.stdout);
+  return out;
+};
 const run = (command, args, options = {}) => {
   const result = spawnSync(command, args, { encoding: "utf8", ...options });
   if (result.status !== 0 && !options.allowFailure)
@@ -79,24 +95,18 @@ function container(name, args) {
   docker("run", "-d", "--rm", "--name", name, ...args);
 }
 
-// Saturday 12:00 UTC of the current billing week when the payment window (Sat-Sun UTC) is closed.
-// SEC_CLOCK_AT (ISO instant) starts the stack clock elsewhere, e.g. late Sunday so a running Engine
-// carries the day authorities across midnight into Monday trading.
+// The stack runs on the real clock by default. Rolling billing has no payment window (the legacy
+// Sat-Sun window this used to jump to is retired), and settlement writes billing_periods.activated_at
+// from prop_venturas_risk_now(), which the 0063/0064 guard checks against the real database clock
+// (transaction_timestamp() .. clock_timestamp()). Any shift therefore makes every paid fulfilment
+// fail with BILLING_PERIOD_ACTIVATION_CLOCK. SEC_CLOCK_AT (ISO instant) still starts the stack clock
+// elsewhere for tools that need it, e.g. late Sunday so a running Engine carries the day
+// authorities across midnight; with a shift, payment settlement cannot fulfil.
 function clockOffset() {
-  const now = Date.now();
-  if (process.env.SEC_CLOCK_AT !== undefined) {
-    const at = Date.parse(process.env.SEC_CLOCK_AT);
-    if (!Number.isFinite(at)) throw new Error("SEC_CLOCK_AT must be an ISO instant");
-    return at - now;
-  }
-  const day = new Date(now).getUTCDay();
-  if (day === 6 || day === 0) return 0;
-  const midnight = Date.UTC(
-    new Date(now).getUTCFullYear(),
-    new Date(now).getUTCMonth(),
-    new Date(now).getUTCDate(),
-  );
-  return midnight + (6 - day) * 86_400_000 + 12 * 3_600_000 - now;
+  if (process.env.SEC_CLOCK_AT === undefined) return 0;
+  const at = Date.parse(process.env.SEC_CLOCK_AT);
+  if (!Number.isFinite(at)) throw new Error("SEC_CLOCK_AT must be an ISO instant");
+  return at - Date.now();
 }
 
 function startService(name, script, env, offset) {
@@ -327,10 +337,12 @@ async function up() {
       MIGRATION_DEPLOYMENT_CONTEXT: "test",
     },
   });
-  // Keep the database risk clock consistent with the shifted process clock.
-  psql(
-    `CREATE OR REPLACE FUNCTION public.prop_venturas_risk_now() RETURNS timestamptz LANGUAGE sql VOLATILE SET search_path=pg_catalog,public AS $$ SELECT now() + interval '${offset} milliseconds' $$`,
-  );
+  // Keep the database risk clock consistent with a shifted process clock. Unshifted, the
+  // production definition (clock_timestamp()) stays in place.
+  if (offset !== 0)
+    psql(
+      `CREATE OR REPLACE FUNCTION public.prop_venturas_risk_now() RETURNS timestamptz LANGUAGE sql VOLATILE SET search_path=pg_catalog,public AS $$ SELECT now() + interval '${offset} milliseconds' $$`,
+    );
 
   // The real deploy/Caddyfile; plain-http site addresses keep TLS out of a local run.
   // SEC_REAL_SPA=true serves the built apps (pnpm build) instead of the fixture page, for the
@@ -340,10 +352,16 @@ async function up() {
   const spaMounts = edgeImage
     ? []
     : realSpa
-      ? ["web", "admin", "support", "marketing"].flatMap((app) => [
+      ? [
+          ...["web", "admin", "support", "marketing"].flatMap((app) => [
+            "-v",
+            `${resolve(root, `apps/${app}/dist`)}:/srv/${app}:ro`,
+          ]),
+          // The Caddyfile imports the marketing CSP generated from the built pages, as the
+          // Dockerfile edge stage does; without it stock Caddy refuses to start.
           "-v",
-          `${resolve(root, `apps/${app}/dist`)}:/srv/${app}:ro`,
-        ])
+          `${marketingCspFile()}:/etc/caddy/marketing-csp.caddy:ro`,
+        ]
       : [
           "-v",
           `${resolve(here, "fixtures/spa")}:/srv/spa:ro`,
@@ -415,8 +433,9 @@ async function up() {
 
 /** Restarts only the Node services with the saved secrets and the original clock offset, so the
  * risk clock keeps moving forward relative to day authorities already written to the database.
- * SEC_CLOCK_ADVANCE_HOURS moves the stack clock forward only (e.g. from the Saturday payment
- * window to a weekday for order tests); UTC recovery then rolls the day authorities. */
+ * SEC_CLOCK_ADVANCE_HOURS moves the stack clock forward only (e.g. across a UTC day for order
+ * tests); UTC recovery then rolls the day authorities. Payments settled after an advance cannot
+ * fulfil (see clockOffset). */
 async function restart() {
   const state = JSON.parse(readFileSync(statePath, "utf8"));
   stopServices(state);

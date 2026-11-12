@@ -1,6 +1,8 @@
 import type { JsonObject, JsonValue } from "@propfirm/contracts/api";
 import type { DatabaseClient, QueryResultRow } from "@propfirm/database";
 import { dailyReferenceModeForRuleVersion } from "@propfirm/shared/challenge-products";
+import type { ChallengeCreationTransaction } from "../../challenges/application/index.js";
+import { databaseTransactionForChallengeCreation } from "../../challenges/infrastructure/index.js";
 import type {
   ChallengeRuleSnapshotProvider,
   ChallengeRuleSnapshotResult,
@@ -186,11 +188,19 @@ export class DrizzleActiveChallengeRuleResolver implements ChallengeRuleSnapshot
     }
   }
 
-  async current(challengeProductId: string): Promise<ChallengeRuleSnapshotResult> {
+  async current(
+    challengeProductId: string,
+    transaction?: ChallengeCreationTransaction,
+  ): Promise<ChallengeRuleSnapshotResult> {
     const now = Date.now();
     const cached = this.#cache.get(challengeProductId);
     if (cached !== undefined && cached.expiresAt > now) return cached.value;
-    const result = await this.database.query<RuleRow>(RULE_SELECT, [challengeProductId]);
+    // P0-9: a caller's open transaction is used as is; only a caller without one uses the pool.
+    const executor =
+      transaction === undefined
+        ? this.database
+        : databaseTransactionForChallengeCreation(transaction);
+    const result = await executor.query<RuleRow>(RULE_SELECT, [challengeProductId]);
     const row = result.rows[0];
     if (row === undefined || result.rows.length !== 1) {
       throw commerceError(

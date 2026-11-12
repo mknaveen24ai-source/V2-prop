@@ -18,7 +18,7 @@ flowchart LR
   Engine --> Feed[BiQuote or mock]
   Worker[Worker] --> PG
   Worker -->|Internal commands| API
-  API --> Plisio[Plisio incoming payments]
+  API --> NOWPayments[NOWPayments incoming payments]
   Worker --> Resend[Resend auth email]
 ```
 

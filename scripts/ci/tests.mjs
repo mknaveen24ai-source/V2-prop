@@ -14,12 +14,13 @@ import { fileURLToPath } from "node:url";
 export const root = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 export const suites = {
   boundaries: { dir: ".", count: 7 },
-  web: { dir: "apps/web", count: 634, shards: 2 },
+  web: { dir: "apps/web", count: 656, shards: 2 },
   engine: { dir: "apps/engine", count: 913, shards: 2 },
-  api: { dir: "apps/api", count: 1353, shards: 2 },
-  admin: { dir: "apps/admin", count: 286 },
-  marketing: { dir: "apps/marketing", count: 102 },
+  api: { dir: "apps/api", count: 1370, shards: 2 },
+  admin: { dir: "apps/admin", count: 287 },
+  marketing: { dir: "apps/marketing", count: 107 },
   support: { dir: "apps/support", count: 54 },
+  ui: { dir: "packages/ui", count: 16 },
   worker: { dir: "apps/worker", count: 120 },
   database: { dir: "packages/database", count: 380 },
   config: { dir: "packages/config", count: 259 },
@@ -29,7 +30,7 @@ export const suites = {
   "test-harness": { dir: "tools/test-harness", count: 29 },
   "news-recovery-integration": { dir: ".", count: 26, integration: true },
   "database-integration": { dir: "packages/database", count: 1016, integration: true },
-  "api-integration": { dir: "apps/api", count: 1122, integration: true, shards: 2 },
+  "api-integration": { dir: "apps/api", count: 1130, integration: true, shards: 2 },
   "engine-integration": { dir: "apps/engine", count: 552, integration: true },
   "worker-integration": { dir: "apps/worker", count: 12, integration: true },
   "qualification-integration": {
@@ -53,6 +54,7 @@ export const groups = {
     "admin",
     "marketing",
     "support",
+    "ui",
     "boundaries",
     "config",
     "shared",
@@ -315,8 +317,8 @@ export function aggregate(directory, expectedIdentity = identity(), publish = tr
     result[suite.integration ? "integration" : "units"] += count;
   }
   checkFileCoverage(inventories, discoverApplicationTests());
-  assert.equal(result.units, 4821);
-  assert.equal(result.integration, 2767);
+  assert.equal(result.units, 4882);
+  assert.equal(result.integration, 2775);
   writeJson(resolve(directory, "summary.json"), result);
   const summary = `Verified ${result.units}/${result.units} units and ${result.integration}/${result.integration} integration tests. All shard files are present exactly once.\n\n${Object.entries(
     result.shards,

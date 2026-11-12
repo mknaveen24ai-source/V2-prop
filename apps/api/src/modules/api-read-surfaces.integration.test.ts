@@ -22,6 +22,7 @@ import {
   DrizzleCommercePersistence,
   DrizzleCommerceReadPersistence,
 } from "./commerce/infrastructure/index.js";
+import { deployRollingCatalog } from "./commerce/testing/payment-test-database.js";
 
 const migrationsFolder = fileURLToPath(
   new URL("../../../../packages/database/src/migrations", import.meta.url),
@@ -39,6 +40,8 @@ describe("Commerce and Challenge owned read surfaces", () => {
       authorization: authorizeDestructiveTestDatabase(config),
       migrationsFolder,
     });
+    // The deployed catalog (P0-7): production never sells from the pre-flip 9..99 rows.
+    await deployRollingCatalog(testDatabase);
     commerce = new DrizzleCommerceReadPersistence(testDatabase.client);
     // D-04/D-61 (FI-02): the progress view reads the current-UTC-day floors, so the clock is
     // pinned to the day of the seeded daily_risk_states row.
@@ -173,7 +176,7 @@ describe("Commerce and Challenge owned read surfaces", () => {
       expect.objectContaining({
         id: productId,
         accountSize: "10000.00000000",
-        basePrice: "9.00000000",
+        basePrice: "14.99000000",
       }),
     );
     await expect(
@@ -186,9 +189,9 @@ describe("Commerce and Challenge owned read surfaces", () => {
     ).resolves.toEqual({
       valid: true,
       code: "SAVE25",
-      baseAmount: "9.00000000",
-      discountAmount: "2.25000000",
-      finalAmount: "6.75000000",
+      baseAmount: "14.99000000",
+      discountAmount: "3.74750000",
+      finalAmount: "11.24250000",
     });
     await expect(
       commerce.validateAffiliate({ productId, affiliateCode: " alpha " }),

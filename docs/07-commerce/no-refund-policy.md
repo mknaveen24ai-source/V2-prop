@@ -4,7 +4,7 @@
 
 ## Implemented behavior
 
-The incoming payment provider (NOWPayments replaces Plisio, step NP in progress; Plisio is historical) creates/reads incoming hosted invoices, verifies callbacks and reconciles settlement. No incoming-provider path sends outgoing crypto, refunds customers or reuses funded/competition payouts to refund subscription fees.
+The incoming payment provider (NOWPayments replaced Plisio, step NP, merged in PR #90; Plisio is historical) creates/reads incoming hosted invoices, verifies callbacks and reconciles settlement. No incoming-provider path sends outgoing crypto, refunds customers or reuses funded/competition payouts to refund subscription fees.
 
 ## Rolling model forfeiture (W3)
 

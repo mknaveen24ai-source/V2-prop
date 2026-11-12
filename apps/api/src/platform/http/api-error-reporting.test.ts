@@ -36,7 +36,7 @@ describe("ApiErrorFilter error reporting (O-01)", () => {
   });
   afterEach(() => resetErrorReportingForTests());
 
-  it("reports an unexpected exception with the route template and request id only", () => {
+  it("reports an unexpected exception with the route template and request id only [O-03]", () => {
     const failure = new Error("connection reset for jane@example.com");
     new ApiErrorFilter().catch(
       failure,

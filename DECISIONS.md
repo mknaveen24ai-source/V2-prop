@@ -652,3 +652,39 @@ Scope: this program only. Business decisions D-73 stay as recorded; execution ru
 - **S7-R1 and S7-R2 (coordinator, PROGRESS S7):** at generation LIVE, new standalone `CHALLENGE_PURCHASE` and manual evaluation bundle checkouts are refused with zero writes, and late confirmations of pre-cutover standalone invoices follow the held-review, no-grant pattern; the ten approved prices and Two-Step sale activation are approved policy, and production activation is a deployment runbook step.
 - **Founder-visible limit (R1-FIX-B, `output/pv-rolling-model-002/phase9/reports/R1-FIX-B.md`):** quarantined legacy Funded accounts have no supported payout path. Unmapped payouts are refused (`PAYOUT_LIFECYCLE_UNMAPPED`), and a quarantined account cannot be unlocked or balance-adjusted back to ACTIVE (`ACCOUNT_LIFECYCLE_QUARANTINED`). Resolving it needs a founder decision and a reviewed split design; none is invented here.
 - **Open founder item (Phase 9 runner, `packages/database/src/operations/rolling-adoption-manifest.ts:856-861`):** the guarded adoption runner refuses every environment except `local` and `test`; staging and production cutover is "a separate authorized operation" that has not been defined or approved. Until it is, no production or staging database can reach generation LIVE through the shipped tooling (see the release runbook). Update (2026-11-09, DEPLOY-BOOT, `output/pv-rolling-model-002/final/reports/DEPLOY-BOOT.md`; the text above is kept as the record of the earlier state): the runner now works in every environment. A fresh empty database is activated by the `migrate` job itself; a database with data logs `ROLLING_CUTOVER_REQUIRED`, and on staging and production every command except `bootstrap-empty` needs `--confirm-environment <APP_ENV>`. The founder go-ahead for a cutover of a database that holds data stays required; no staging or production database was touched.
+
+## D-79 Official design system adopted in the apps: Signal Orange replaces brand green (2026-11-09)
+
+Founder decision (2026-11-09, answer to "Which palette should the UI use?"): "Move to orange (Recommended)". [design/prop-venturas/OFFICIAL-DESIGN-SYSTEM.md](design/prop-venturas/OFFICIAL-DESIGN-SYSTEM.md) and `design-tokens.json` v2 are the visual authority for the trader, Admin, Support and marketing apps, superseding the earlier green palette.
+
+- Accent and primary action `#D94A00` with `#090909` text; hover `#F05A12` (dark, `#090909` text) and `#B83E00` (light, `#FFFFFF` text). Small orange labels use `#F05A12` (dark) and `#B83E00` (light) through the `brand-text` token.
+- Neutral surfaces: dark `#090909` / `#111111` / `#171717` / `#202020`, border `#292929`; light `#FAFAFA` / `#FFFFFF` / `#F2F2F2`, border `#E5E5E5`.
+- Profit/success teal and loss/error rose stay semantic and distinct from orange; an orange control never signals profit, approval or eligibility.
+- Typography: Space Grotesk headings, Inter body, IBM Plex Mono figures, bundled locally under the SIL OFL (`packages/ui/src/fonts/`), no runtime external requests.
+- Implemented through shared tokens (`packages/ui/src/styles/globals.css`, `workspace.css`) and the trader app tokens (`apps/web/src/styles/app.css`). Presentation only: no API, payment, trading or authentication behaviour changes.
+
+## D-80 One baseline migration before the first deployment (2026-11-12)
+
+Founder decision (2026-11-12): nothing has been deployed, so the founder does not want a chain of about seventy migration files at go-live; "just make it one". Asked when to collapse them, the founder chose "Once, before deploy prep (Recommended)".
+
+- The remaining schema work (certificates `0069`, notifications `0070`) is built first with normal forward-only migrations. Then, once, the whole chain is collapsed into a single baseline migration. Board row: DB-BASELINE in Phase 7 of [the production-readiness plan](docs/engineering/PV-PROD-READY-001-PLAN.md), Tier A.
+- It closes only with proof that a database built from the single file equals a database built from the old chain: an empty `pg_dump --schema-only` diff and identical seeded rows. The migration runner, journal, checksums, test-count pins and tests that name a migration number must keep working. The old files remain in git history.
+- This is a one-time exception to "never edit an applied migration". The rule holds without exception before DB-BASELINE is taken and again after it.
+- The dev database `propfirm_v2` has the old chain recorded. Backing it up and rebuilding it from the baseline needs a separate founder go-ahead when the row is taken. No production database exists.
+
+## D-81 Certificate rules and notification events confirmed (2026-11-12)
+
+Founder decision (2026-11-12, answers "Confirm as written (Recommended)" and "Admins with permission only (Recommended)"): sections 7.1 and 8.1 of [the production-readiness plan](docs/engineering/PV-PROD-READY-001-PLAN.md) are approved as written. This unblocks the certificate rows (CERT-1 to CERT-10) and the notification rows (NOTIF-1 to NOTIF-11).
+
+- Certificates: `EVALUATION_PASSED` on every passed phase or step; `FUNDED_TRADER` when the paid funded account is activated, not on qualification; `PAYOUT` each time a payout reaches `PAID` with verified transfer evidence. Each certificate is emailed once and stays downloadable from the trader's Certificates tab.
+- Notifications: the automatic events listed in section 8.1 (account, payout, billing, certificate, compliance, support reply, security). Admin messages go to one trader, all active traders or a segment. Only admins holding the new `NOTIFICATION_SEND` permission can send; support staff cannot.
+- A notification is information only and never decides an account, payout or billing status.
+
+## D-82 Approvals for the dev database migrations and structure work (2026-11-12)
+
+Founder decision (2026-11-12, multi-select answer): three blocked rows of [the production-readiness plan](docs/engineering/PV-PROD-READY-001-PLAN.md) are approved.
+
+- DB-MIG: apply `0067` and `0068` to the dev database `propfirm_v2`, after a `pg_dump` backup and after confirming the checksum recorded for `0059`. Dev database only.
+- ARCH-1: the layering lint rule and boundary tests inside API modules, with today's violations as a fixed allow-list. No product code.
+- ARCH-2: split `packages/config/src/server.ts` into one file per service behind the same exports, a pure move, after the Phase 4 gate.
+- ARCH-3 to ARCH-5 stay after launch. None of this grants deployment authority.

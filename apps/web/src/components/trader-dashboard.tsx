@@ -417,7 +417,7 @@ function AccountOverview({ challenge }: { readonly challenge: TraderChallengeDet
               <Metric label="Started" value={dateLabel(progress.startedAt)} />
               {progress.evaluationDurationUnlimited === true ? (
                 <>
-                  <Metric label="Evaluation Duration" value="Unlimited" />
+                  <Metric label="Evaluation Duration" value="No maximum" />
                   <p className="text-caption text-muted-foreground">
                     No maximum time limit. Keep your weekly subscription active to continue trading.
                   </p>

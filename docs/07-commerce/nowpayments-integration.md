@@ -103,4 +103,4 @@ Rollback sets `NOWPAYMENTS_CREATE_ENABLED=false`: new invoices stop while ingest
 - The sandbox may differ from production; a small production-value test is the real pin.
 - Outgoing findings F2 (stale reconciliation), F4 (required sender identity) and F5 (network, checksum, memo validation) remain separate mandatory work before real manual payouts, as in [payout processing](payout-processing.md).
 
-Related: [payment processing](payment-processing.md), [payment security](../09-security/payment-security.md) (still describes the Plisio-era intake, **[RV]** pending its owner), [order fulfillment](order-fulfillment.md), [rolling progress](../engineering/PV-ROLLING-MODEL-002-PROGRESS.md).
+Related: [payment processing](payment-processing.md), [payment security](../09-security/payment-security.md), [order fulfillment](order-fulfillment.md), [rolling progress](../engineering/PV-ROLLING-MODEL-002-PROGRESS.md).

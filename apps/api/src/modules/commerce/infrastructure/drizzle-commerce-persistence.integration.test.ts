@@ -25,12 +25,14 @@ import {
   FulfillPaidChallengeOrderUseCase,
 } from "../application/index.js";
 import { DrizzleActiveChallengeRuleResolver } from "./drizzle-active-challenge-rule-resolver.js";
+import { deployRollingCatalog } from "../testing/payment-test-database.js";
 import { DrizzleCommercePersistence } from "./drizzle-commerce-persistence.js";
 
 const USER_ID = "50000000-0000-4000-8000-000000000001" as UserId;
 const SECOND_USER_ID = "50000000-0000-4000-8000-000000000002" as UserId;
 const ADMIN_ID = "50000000-0000-4000-8000-000000000003";
-const PRODUCT_ID = "849efa6c-3238-e60e-ddbb-363b02a71922" as ChallengeProductId;
+/** The deployed ACTIVE One-Step 10000 product (P0-7), read after the catalog flip in `beforeEach`. */
+let PRODUCT_ID: ChallengeProductId;
 const NOW = new Date("2026-08-31T10:00:00.000Z");
 const migrationsFolder = fileURLToPath(
   new URL("../../../../../../packages/database/src/migrations", import.meta.url),
@@ -96,6 +98,14 @@ describe("Day 17 Commerce persistence against PostgreSQL", () => {
       authorization: authorizeDestructiveTestDatabase(loadDatabaseToolingConfig()),
       migrationsFolder,
     });
+    // The deployed catalog (P0-7): production never sells from the pre-flip 9..99 rows.
+    await deployRollingCatalog(testDatabase);
+    PRODUCT_ID = (
+      await testDatabase.client.query<{ id: string }>(
+        "SELECT id FROM challenge_products WHERE billing_kind='WEEKLY' AND challenge_type='ONE_STEP' AND account_size=10000 AND status='ACTIVE'",
+        [],
+      )
+    ).rows[0]!.id as ChallengeProductId;
     // A fresh factory database per scenario preserves immutable evidence without
     // TRUNCATE, trigger bypasses or deleting unrelated fixtures.
     await testDatabase.client.query(
@@ -281,9 +291,9 @@ describe("Day 17 Commerce persistence against PostgreSQL", () => {
     expect(second).toEqual(first);
     expect(first).toMatchObject({
       status: "AWAITING_PAYMENT",
-      baseAmount: "9.00000000",
+      baseAmount: "14.99000000",
       discountAmount: "0.00000000",
-      finalAmount: "9.00000000",
+      finalAmount: "14.99000000",
       promotionType: "NONE",
     });
     expect(await counts()).toMatchObject({
@@ -558,9 +568,9 @@ describe("Day 17 Commerce persistence against PostgreSQL", () => {
     expect(result).toMatchObject({
       status: "AWAITING_PAYMENT",
       quantity: 3,
-      unitBaseAmount: "9.00000000",
-      totalBaseAmount: "27.00000000",
-      totalFinalAmount: "27.00000000",
+      unitBaseAmount: "14.99000000",
+      totalBaseAmount: "44.97000000",
+      totalFinalAmount: "44.97000000",
     });
     expect(result.orders).toHaveLength(3);
     expect(new Set(result.orders.map((order) => order.publicOrderId)).size).toBe(3);
@@ -801,7 +811,7 @@ describe("Day 17 Commerce persistence against PostgreSQL", () => {
       status: "AWAITING_PAYMENT",
       promotionType: "AFFILIATE",
       discountAmount: "0.00000000",
-      finalAmount: "9.00000000",
+      finalAmount: "14.99000000",
     });
     expect(profile.rows[0]?.qualifying_purchase_count_projection).toBe("0");
     expect(await counts()).toMatchObject({

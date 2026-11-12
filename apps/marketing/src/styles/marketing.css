@@ -1,10 +1,10 @@
 @import "tailwindcss" source(none);
 @import "@propfirm/ui/globals.css";
+@import "@propfirm/ui/landing.css";
 @source "../";
 @source "../../../../packages/ui/src";
 
 :root {
-  --font-family-sans: "Helvetica Neue", Arial, ui-sans-serif, sans-serif;
   --radius-small: 0.125rem;
   --radius-control: 0.25rem;
   --radius-card: 0.5rem;
@@ -78,7 +78,6 @@ body {
 }
 
 .secondary-copy,
-.hero-note,
 .catalog-footnote,
 .preview-caption {
   color: var(--marketing-muted);
@@ -99,67 +98,6 @@ body {
 
 .skip-link:focus {
   transform: translateY(0);
-}
-
-.site-header {
-  position: sticky;
-  top: 0;
-  z-index: 40;
-  border-bottom: 1px solid var(--marketing-line);
-  background: var(--background);
-}
-
-.header-row {
-  display: flex;
-  min-height: var(--header-height);
-  align-items: center;
-  justify-content: space-between;
-  gap: 1.5rem;
-}
-
-.brand-link,
-.desktop-nav,
-.header-actions {
-  display: flex;
-  align-items: center;
-}
-
-.brand-link {
-  flex-shrink: 0;
-  text-decoration: none;
-}
-
-.desktop-nav {
-  gap: clamp(0.875rem, 1.7vw, 1.75rem);
-}
-
-.nav-link {
-  display: inline-flex;
-  min-height: 44px;
-  align-items: center;
-  color: var(--marketing-muted);
-  font-size: 0.875rem;
-  text-decoration: none;
-  transition: color 150ms;
-}
-
-.nav-link:hover,
-.nav-link[aria-current="page"] {
-  color: var(--foreground);
-  text-decoration: underline;
-  text-underline-offset: 0.5rem;
-}
-
-.header-actions {
-  gap: 0.5rem;
-}
-
-.early-access-label-short {
-  display: none;
-}
-
-.header-early-access {
-  min-height: 44px;
 }
 
 .early-access-dialog {
@@ -196,63 +134,113 @@ body {
   color: var(--foreground);
 }
 
-.mobile-menu {
-  display: none;
+/* ---------------------------------------------------------------- Landing */
+
+/* The shared kit scopes its tokens to its own roots; mirror them where kit CTAs sit on page chrome. */
+.contact-cta,
+.site-footer {
+  --pv-ink: #0b0b0c;
+  --pv-bone: #f5f3ee;
+  --pv-signal: #ff4d1a;
+  --pv-line: rgb(245 243 238 / 0.12);
+  --pv-ease: cubic-bezier(0.2, 0.7, 0.2, 1);
 }
 
-.mobile-nav {
-  display: flex;
-  flex-direction: column;
-  padding: 0.5rem 1.25rem;
-  overflow-y: auto;
+/* Header: always Ink, in either theme, so the bone logo and nav stay legible. */
+.marketing-site .site-header {
+  z-index: 40;
+  padding-bottom: 8px;
+  border-bottom: 1px solid rgb(245 243 238 / 0.1);
+  background: #0b0b0c;
 }
 
-.mobile-nav .nav-link {
-  min-height: 3.5rem;
-  border-bottom: 1px solid var(--marketing-line);
-  font-size: 1.125rem;
-}
-
-.hero {
-  display: grid;
-  grid-template-columns: 6fr 7fr;
+.site-header .brand-link {
+  display: inline-flex;
   align-items: center;
-  gap: 3rem;
-  padding-block: 4.5rem 4rem;
+  gap: 0.5rem;
+  color: #f5f3ee;
+  text-decoration: none;
 }
 
-.hero h1 {
-  margin-top: 2rem;
-  font-size: clamp(3.5rem, 5.8vw, 5.5rem);
-  line-height: 1.01;
-  letter-spacing: -0.065em;
+.site-header .brand-link [data-prop-venturas-brand] {
+  color: #f5f3ee;
 }
 
-.hero-lead {
-  max-width: 33ch !important;
-  margin-top: 2rem !important;
-  color: var(--marketing-muted);
-  font-size: 1.125rem;
+.site-header .brand-link svg {
+  width: auto;
 }
 
-.hero-actions {
-  display: flex;
+.site-header .brand-link svg:first-child,
+.site-header .brand-link > svg:first-child {
+  height: 1rem !important;
+}
+
+.site-header .brand-link [data-prop-venturas-brand="wordmark"] svg {
+  height: 0.875rem !important;
+}
+
+.marketing-site .site-header--overlay {
+  position: absolute;
+  inset: 0 0 auto;
+  border-bottom: 0;
+  background: transparent;
+}
+
+/* The overlay header sits above the hero copy; reserve its height. */
+.site-header--overlay ~ main .pv-hero__copy {
+  padding-top: 9.25rem;
+}
+
+.pv-hero .hero-note {
+  max-width: 34rem;
+  margin-top: 1rem;
+  color: rgb(245 243 238 / 0.5);
+  font-size: 0.8125rem;
+  line-height: 1.55;
+}
+
+.pv-hero .hero-note a,
+.purchase-disclosure a {
+  color: var(--pv-bone);
+  text-decoration: underline;
+  text-decoration-color: rgb(245 243 238 / 0.35);
+  text-underline-offset: 0.2rem;
+}
+
+.pv-hero .hero-note a:hover,
+.purchase-disclosure a:hover {
+  text-decoration-color: var(--pv-signal);
+}
+
+.purchase-disclosure {
+  max-width: 62ch;
+}
+
+.marketing-selector {
+  /* Align the full-bleed selector with the page container. */
+  padding-inline: max(1.25rem, calc((100% - 1280px) / 2));
+}
+
+.marketing-selector .pv-selector__inner {
+  max-width: none;
+}
+
+.footer-tools {
+  display: inline-flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 1rem 1.5rem;
-  margin-top: 2rem;
+  gap: 0.5rem 1rem;
 }
 
-.hero-note {
-  margin-top: 1.25rem !important;
-  max-width: 42ch !important;
+[id="rules"],
+[id="faq"],
+[id="evaluations"] {
+  scroll-margin-top: var(--header-height);
 }
 
-.hero-figure {
-  position: relative;
-  align-self: stretch;
-  min-height: 550px;
-  overflow: hidden;
+[id="rules"]:focus,
+[id="faq"]:focus {
+  outline: none;
 }
 
 .editorial-photo {
@@ -261,33 +249,6 @@ body {
   height: auto;
   aspect-ratio: 16 / 10;
   object-fit: cover;
-}
-
-.hero-figure .editorial-photo {
-  height: 100%;
-  min-height: 550px;
-  aspect-ratio: auto;
-  object-position: 54% center;
-}
-
-.hero-figure figcaption,
-.photo-index {
-  position: absolute;
-  padding: 0.5rem 0.75rem;
-  background: rgb(6 7 8 / 82%);
-  color: var(--marketing-photo-caption);
-  font-size: 0.75rem;
-  line-height: 1.4;
-}
-
-.hero-figure figcaption {
-  bottom: 1.25rem;
-  left: 1.25rem;
-}
-
-.photo-index {
-  top: 1.25rem;
-  right: 1.25rem;
 }
 
 .text-link {
@@ -349,6 +310,10 @@ body {
 .rule-grid p {
   color: var(--marketing-muted);
   font-size: 0.75rem;
+}
+
+.rule-grid dd {
+  text-wrap: balance;
 }
 
 .rule-grid dd.rule-text {
@@ -1010,31 +975,8 @@ body {
     width: calc(100% - 4rem);
   }
 
-  .desktop-nav,
-  .early-access-label-full {
-    display: none;
-  }
-
-  .early-access-label-short {
-    display: inline;
-  }
-
-  .mobile-menu {
-    display: inline-flex;
-  }
-
-  .hero {
-    gap: 2rem;
-    padding-block: 3.5rem;
-  }
-
-  .hero h1 {
-    font-size: clamp(3rem, 6vw, 4.5rem);
-  }
-
-  .hero-figure,
-  .hero-figure .editorial-photo {
-    min-height: 520px;
+  .marketing-selector {
+    padding-inline: 2rem;
   }
 
   .hero-rule-band {
@@ -1060,54 +1002,20 @@ body {
     --header-height: 4.75rem;
   }
 
+  .marketing-selector {
+    padding-inline: 1.25rem;
+  }
+
   .container {
     width: calc(100% - 2.5rem);
   }
 
-  .header-row {
-    gap: 0.5rem;
-  }
-
-  .header-actions {
-    gap: 0.25rem;
-  }
-
-  .header-early-access {
-    padding-inline: 0.5rem;
-    font-size: 0.75rem;
-  }
-
-  .hero,
   .editorial-grid,
   .photo-editorial,
   .section-heading,
   .cta-grid {
     grid-template-columns: 1fr;
     gap: 2.5rem;
-  }
-
-  .hero {
-    padding-block: 2.75rem;
-  }
-
-  .hero h1 {
-    font-size: clamp(2.75rem, 11.8vw, 4.5rem);
-    margin-top: 1.5rem;
-  }
-
-  .hero-lead {
-    margin-top: 1.5rem !important;
-    font-size: 1rem;
-  }
-
-  .hero-figure,
-  .hero-figure .editorial-photo {
-    min-height: 0;
-    height: 310px;
-  }
-
-  .hero-actions {
-    gap: 0.75rem;
   }
 
   .rule-grid {
@@ -1218,5 +1126,37 @@ body {
 
   [data-motion="press"]:active {
     transform: none !important;
+  }
+}
+
+@media (min-width: 960px) {
+  :root {
+    --header-height: 5rem;
+  }
+
+  .marketing-site .site-header {
+    position: sticky;
+    top: 0;
+    padding-bottom: 12px;
+    /* Align the logo with the page container on wide screens (kit pads the logo itself). */
+    --pv-pad-x: max(clamp(24px, 5.5vw, 96px), calc((100vw - 1280px) / 2));
+  }
+
+  .marketing-site .site-header--overlay {
+    position: absolute;
+    --pv-pad-x: clamp(24px, 5.5vw, 96px);
+  }
+
+  .site-header--overlay ~ main .pv-hero__copy {
+    padding-top: 6rem;
+  }
+
+  .site-header .brand-link svg:first-child,
+  .site-header .brand-link > svg:first-child {
+    height: 1.5rem !important;
+  }
+
+  .site-header .brand-link [data-prop-venturas-brand="wordmark"] svg {
+    height: 1.25rem !important;
   }
 }

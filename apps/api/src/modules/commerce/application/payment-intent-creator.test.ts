@@ -167,7 +167,7 @@ describe("PaymentIntentCreator (NP-A1 durable intent, NP-B3 disabled, NP-B4 ambi
     }
   });
 
-  it("NP-B3 refuses before any row or provider call when creation is disabled or the allowlist is empty", async () => {
+  it("NP-B3 refuses before any row or provider call when creation is disabled or the allowlist is empty [P-05]", async () => {
     for (const policy of [{ createEnabled: false }, { acceptedCoins: [] }]) {
       const { persistence, provider, creator } = build({ policy });
       await expect(creator.assertCreationAllowed()).rejects.toMatchObject({

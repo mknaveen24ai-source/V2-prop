@@ -8,6 +8,7 @@ import {
 } from "@propfirm/database/test-utils";
 import { afterEach, afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { RuntimeClients } from "../../platform/infrastructure/runtime-clients.js";
+import { deployRollingCatalog } from "../commerce/testing/payment-test-database.js";
 import { createCompetitionSchema } from "./competition.schemas.js";
 import { CompetitionFreeChallengeService } from "./competition-free-challenge.service.js";
 import { CompetitionService } from "./competition.service.js";
@@ -30,6 +31,8 @@ describe("Competition registration authority", () => {
       authorization: authorizeDestructiveTestDatabase(config),
       migrationsFolder,
     });
+    // The deployed catalog (P0-7): production never sells or awards from the pre-flip 9..99 rows.
+    await deployRollingCatalog(database);
     service = new CompetitionService({ database: database.client } as RuntimeClients);
     adminId = randomUUID();
     scopedAdminId = randomUUID();
@@ -510,7 +513,7 @@ describe("Competition registration authority", () => {
   it("provisions and replays a free competition award using the canonical current weekly product", async () => {
     const current = (
       await database.client.query<{ id: string }>(
-        "SELECT id FROM challenge_products WHERE billing_kind='WEEKLY' AND status='ACTIVE' AND account_size=10000",
+        "SELECT id FROM challenge_products WHERE billing_kind='WEEKLY' AND challenge_type='ONE_STEP' AND status='ACTIVE' AND account_size=10000",
         [],
       )
     ).rows[0]!;
@@ -595,7 +598,7 @@ describe("Competition registration authority", () => {
       modelId: "PROP_VENTURAS_ONE_STEP",
       challengeType: "ONE_STEP",
       accountSize: "10000.00000000",
-      basePrice: "9.00000000",
+      basePrice: "14.99000000",
     });
     expect(
       (await database.client.query("SELECT id FROM payments WHERE user_id=$1", [winner])).rows,

@@ -128,6 +128,7 @@ export interface WeeklyTierInsight {
   status: string;
   accountSize: string;
   basePrice: string;
+  weeklyPrice: string;
   purchases: number;
   revenue: string;
   active: number;
@@ -160,8 +161,10 @@ export async function adminWeeklyTiers(signal?: AbortSignal): Promise<WeeklyTier
     items: items.map((item: unknown) => {
       const row = record(item);
       if (
-        row["modelCode"] !== "PROP_VENTURAS_ONE_STEP" ||
-        row["stepType"] !== "ONE_STEP" ||
+        !(
+          (row["modelCode"] === "PROP_VENTURAS_ONE_STEP" && row["stepType"] === "ONE_STEP") ||
+          (row["modelCode"] === "PROP_VENTURAS_TWO_STEP" && row["stepType"] === "TWO_STEP")
+        ) ||
         row["status"] !== "ACTIVE" ||
         !/^(10000|25000|50000|100000|200000)(?:\.0+)?$/.test(string(row["accountSize"]))
       ) {
@@ -175,6 +178,7 @@ export async function adminWeeklyTiers(signal?: AbortSignal): Promise<WeeklyTier
         status: string(row["status"]),
         accountSize: string(row["accountSize"]),
         basePrice: string(row["basePrice"]),
+        weeklyPrice: string(row["weeklyPrice"] ?? row["basePrice"]),
         purchases: count(row["purchases"]),
         revenue: string(row["revenue"]),
         active: count(row["active"]),

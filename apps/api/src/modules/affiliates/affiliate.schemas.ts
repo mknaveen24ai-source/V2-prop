@@ -5,6 +5,7 @@
  * activation gate names what is missing.
  */
 import { z } from "zod";
+import { payoutDestinationSchema } from "../payouts/presentation/payout-api.schemas.js";
 import { postgresUuidSchema } from "../commerce/presentation/postgres-uuid.schema.js";
 
 export const adminReason = z.string().trim().min(3).max(1000);
@@ -196,14 +197,7 @@ export const ownWithdrawalSchema = z
     amount: withdrawalAmount,
     /** Password re-entry, as for every other payout request. */
     password: z.string().min(1).max(256),
-    destination: z
-      .object({
-        asset: z.enum(["BTC", "USDT"]),
-        network: z.string().trim().min(1).max(64),
-        wallet: z.string().trim().min(8).max(256),
-        confirmWallet: z.string().trim().min(8).max(256),
-      })
-      .strict(),
+    destination: payoutDestinationSchema,
   })
   .strict();
 export type OwnWithdrawalInput = z.infer<typeof ownWithdrawalSchema>;

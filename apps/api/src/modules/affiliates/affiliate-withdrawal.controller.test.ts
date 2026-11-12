@@ -21,7 +21,7 @@ import {
 } from "./affiliate-withdrawal-service.js";
 
 const user = randomUUID();
-const WALLET = "TXcontrollerWalletAddress00000001";
+const WALLET = "TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t";
 const view = {
   id: randomUUID(),
   amount: "100.00000000",

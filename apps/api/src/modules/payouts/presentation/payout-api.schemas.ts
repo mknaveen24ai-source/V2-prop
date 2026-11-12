@@ -1,20 +1,43 @@
 import { z } from "zod";
+import { resolvePayoutRail } from "../domain/payout-rail.js";
+import { isValidPayoutWalletAddress } from "../domain/payout-wallet-address.js";
 
 const amount = z.string().regex(/^(?:0|[1-9]\d*)\.\d{8}$/);
+
+/** P-09: the wallet must be a valid address for the named network (unknown network is refused). */
+export const payoutDestinationSchema = z
+  .object({
+    asset: z.enum(["BTC", "USDT"]),
+    network: z.string().trim().min(1).max(64),
+    wallet: z.string().trim().min(8).max(256),
+    confirmWallet: z.string().trim().min(8).max(256),
+  })
+  .strict()
+  .superRefine((destination, ctx) => {
+    if (resolvePayoutRail(destination.asset, destination.network) === null) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["network"],
+        message: "Unsupported network for this asset",
+      });
+      return;
+    }
+    if (destination.wallet.length < 8) return; // the field's own length issue already covers it
+    if (!isValidPayoutWalletAddress(destination.asset, destination.network, destination.wallet)) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["wallet"],
+        message: "Wallet address is not valid for this network",
+      });
+    }
+  });
 
 export const requestUniversalPayoutSchema = z
   .object({
     fundedAccountId: z.string().uuid(),
     requestedAmount: amount,
     password: z.string().min(1).max(256),
-    destination: z
-      .object({
-        asset: z.enum(["BTC", "USDT"]),
-        network: z.string().trim().min(1).max(64),
-        wallet: z.string().trim().min(8).max(256),
-        confirmWallet: z.string().trim().min(8).max(256),
-      })
-      .strict(),
+    destination: payoutDestinationSchema,
   })
   .strict();
 
@@ -22,14 +45,7 @@ export const requestCompetitionPrizePayoutSchema = z
   .object({
     awardId: z.string().uuid(),
     password: z.string().min(1).max(256),
-    destination: z
-      .object({
-        asset: z.enum(["BTC", "USDT"]),
-        network: z.string().trim().min(1).max(64),
-        wallet: z.string().trim().min(8).max(256),
-        confirmWallet: z.string().trim().min(8).max(256),
-      })
-      .strict(),
+    destination: payoutDestinationSchema,
   })
   .strict();
 

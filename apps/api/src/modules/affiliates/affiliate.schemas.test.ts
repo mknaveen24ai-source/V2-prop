@@ -122,13 +122,27 @@ describe("affiliate request schemas", () => {
     const destination = {
       asset: "USDT",
       network: "TRC20",
-      wallet: "TXwalletAddress0001",
-      confirmWallet: "TXwalletAddress0001",
+      wallet: "TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t",
+      confirmWallet: "TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t",
     };
     expect(
       ownWithdrawalSchema.safeParse({ amount: "100.00000000", password: "pw", destination })
         .success,
     ).toBe(true);
+    const bad = ownWithdrawalSchema.safeParse({
+      amount: "100.00000000",
+      password: "pw",
+      destination: {
+        asset: "USDT",
+        network: "TRON_TRC20",
+        wallet: "aaaaaaaa",
+        confirmWallet: "aaaaaaaa",
+      },
+    });
+    expect(bad.success).toBe(false);
+    if (!bad.success) {
+      expect(bad.error.issues.map((i) => i.path.join("."))).toEqual(["destination.wallet"]);
+    }
     for (const amount of ["100", "100.0", "0100.00000000", "-1.00000000", "100.000000001"])
       expect(ownWithdrawalSchema.safeParse({ amount, password: "pw", destination }).success).toBe(
         false,

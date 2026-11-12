@@ -35,6 +35,9 @@ async function awaitingPayment(base = "api") {
     idem(),
   );
   if (response.status !== 201) throw new Error(`payment ${response.status} ${response.text}`);
+  // An unbound intent can never fulfil, so a negative test on it would pass for the wrong reason.
+  if (response.json.data.status !== "AWAITING_PAYMENT")
+    throw new Error(`payment not bound to a provider invoice: status=${response.json.data.status}`);
   return { trader, client, payment: response.json.data };
 }
 

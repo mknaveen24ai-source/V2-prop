@@ -105,7 +105,11 @@ describe("[S-07] per-account rate limits on abuse-prone mutations", () => {
               { challengeProductId: productId, quantity: 1 },
               idem(),
             )
-          : trader.client.post("/api/v1/billing/subscriptions", { productId }, idem()),
+          : trader.client.post(
+              "/api/v1/billing/subscriptions",
+              { productId, weeks: 1, acceptCheckoutPolicies: true },
+              idem(),
+            ),
       ),
     );
   });

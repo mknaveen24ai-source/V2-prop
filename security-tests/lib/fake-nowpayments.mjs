@@ -151,7 +151,9 @@ createServer(async (req, res) => {
       ipn_callback_url: body.ipn_callback_url ?? null,
       success_url: body.success_url ?? null,
       cancel_url: body.cancel_url ?? null,
-      invoice_url: `https://nowpayments.invalid/invoice/?iid=${id}`,
+      // The real provider's hosted page shape. The client accepts only https on nowpayments.io or
+      // a subdomain (NP-FIX M2); any other host leaves the intent CREATE_UNKNOWN and unbound.
+      invoice_url: `https://nowpayments.io/payment/?iid=${id}`,
       created_at: new Date().toISOString(),
       updated_at: new Date().toISOString(),
     };

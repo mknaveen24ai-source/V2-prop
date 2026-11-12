@@ -14,6 +14,9 @@ import {
   type IsolatedTestDatabase,
 } from "./test-utils/index.js";
 const migrationsFolder = fileURLToPath(new URL("./migrations", import.meta.url));
+// pg-pool applies connectionTimeoutMillis to opening a new connection as well as to waiting for a
+// free slot, so it must be well above connect+auth time on a slow CI runner or setup itself fails.
+const ACQUISITION_TIMEOUT_MILLISECONDS = 1000;
 describe("Phase 3 pool recovery and aggregate operational evidence", () => {
   let fixture: IsolatedTestDatabase;
   beforeAll(async () => {
@@ -34,7 +37,7 @@ describe("Phase 3 pool recovery and aggregate operational evidence", () => {
     url.pathname = "/" + fixture.databaseName;
     const client = createDatabaseClient({
       databaseUrl: url.toString(),
-      pool: { max: 2, connectionTimeoutMillis: 50 },
+      pool: { max: 2, connectionTimeoutMillis: ACQUISITION_TIMEOUT_MILLISECONDS },
     });
     const held = await Promise.all([client.pool.connect(), client.pool.connect()]);
     try {
@@ -73,7 +76,7 @@ describe("Phase 3 pool recovery and aggregate operational evidence", () => {
         JSON.stringify({
           event: "POOL_SATURATION_MEASUREMENT",
           maximum: 2,
-          acquisitionTimeoutMilliseconds: 50,
+          acquisitionTimeoutMilliseconds: ACQUISITION_TIMEOUT_MILLISECONDS,
           observedFailureMilliseconds: acquisitionFailureMilliseconds,
           recovered: true,
         }),
@@ -82,5 +85,5 @@ describe("Phase 3 pool recovery and aggregate operational evidence", () => {
       for (const connection of held) connection.release();
       await client.close();
     }
-  });
+  }, 15_000);
 });

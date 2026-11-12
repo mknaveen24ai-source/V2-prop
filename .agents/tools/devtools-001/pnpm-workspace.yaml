@@ -2,3 +2,14 @@ packages: []
 allowBuilds: {}
 overrides:
   katex: 0.18.2
+# DV-08: the same supply-chain policy as the root pnpm-workspace.yaml, copied for this workspace.
+# Wait seven days before installing a newly published version, refuse a version whose publish trust
+# is weaker than an earlier version's, and refuse transitive dependencies from git or tarball URLs.
+minimumReleaseAge: 10080
+trustPolicy: no-downgrade
+trustPolicyExclude:
+  - semver@6.3.1
+  # Founder-approved 2026-11-12: published by Google's chrome-devtools-npm account without the GitHub
+  # trusted publisher that earlier versions used (npm view, 2026-11-12); dev-only Playwright dependency.
+  - chromium-bidi@157.0.8090-0
+blockExoticSubdeps: true

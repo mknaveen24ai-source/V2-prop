@@ -752,16 +752,30 @@ describe("rolling billing concurrency matrix (RACE-1..13)", () => {
     expect(late[0]).toMatchObject({ kind: "LATE", purchased_weeks: 1 });
     expect(late[0]!.period_start).toBe(late[0]!.activated_at);
     expect(late[0]!.period_end).toBe(await hoursAfter(late[0]!.period_start, WEEK_HOURS));
-    expect(
-      (
-        await row<{ ok: boolean }>(
-          `SELECT h.created_at <= p.created_at AS ok
-             FROM account_lifecycle_holds h, billing_periods p
-            WHERE h.lifecycle_id=$1 AND h.reason='SUBSCRIPTION_EXPIRY' AND p.id=$2`,
-          [account.lifecycleId, late[0]!.id],
-        )
-      ).ok,
-    ).toBe(true);
+    // "Hold before the LATE grant", proved per interleaving. created_at is not comparable across
+    // the two rows: the period carries the settlement's decision instant, read before the hold
+    // insert stamps its own clock, so the hold looks later even when it was written first.
+    // Sweep won: the hold was committed by an earlier transaction, before the settlement's clock.
+    // Settlement won: one transaction wrote both, and the hold's command id (cmin) is lower. cmin
+    // is stable here: period rows are never updated and the hold is not updated in that transaction.
+    const order = await row<{
+      same_tx: boolean;
+      earlier: boolean;
+      hold_first: boolean;
+      same_generation: boolean;
+    }>(
+      `SELECT h.xmin = p.xmin AS same_tx,
+              h.created_at < p.created_at AS earlier,
+              h.cmin::text::bigint < p.cmin::text::bigint AS hold_first,
+              h.source_operation_key::timestamptz = p.previous_paid_through AS same_generation
+         FROM account_lifecycle_holds h, billing_periods p
+        WHERE h.lifecycle_id=$1 AND h.reason='SUBSCRIPTION_EXPIRY' AND p.id=$2`,
+      [account.lifecycleId, late[0]!.id],
+    );
+    expect(order.same_generation).toBe(true);
+    if ((fulfilled(results[1]!) as { result: string }).result === "EXPIRY_MATERIALIZED")
+      expect(order).toMatchObject({ same_tx: false, earlier: true });
+    else expect(order).toMatchObject({ same_tx: true, hold_first: true });
     expect(await lifecycleState(account.lifecycleId)).toBe("OPEN");
     expect((await obligationRow(due.obligationId)).state).toBe("SETTLED");
   });

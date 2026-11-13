@@ -138,7 +138,7 @@ CMD ["/opt/prop-venturas/backup/service.sh"]
 # x/net 0.62.0: CVE-2026-78661 (x/net/html DoS, HIGH, fixed in 0.62.0).
 # Go 1.27.2 lacks the crypto/x509 intermediate fix (CVE-2026-111943, fixed in 1.26.10 and 1.27.3);
 # stay on 1.26.10 until 1.27.3 clears the seven-day cooldown (Dependabot proposes it after 2026-11-03).
-FROM golang:1.26.10-alpine3.24@sha256:27f2d3b83cfc5803c8078f8e730af0f7c431bf067afaec8f60a36fb763187cba AS caddy-build
+FROM golang:1.27.0-alpine3.24@sha256:4c9fe60190a2a3350ddc51de80d0224b8a6698d12bdfc999fee45ea9d6c46dbc AS caddy-build
 ENV CGO_ENABLED=0 \
     GOFLAGS=-trimpath
 RUN go install github.com/caddyserver/xcaddy/cmd/xcaddy@v0.4.5 \

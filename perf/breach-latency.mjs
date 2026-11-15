@@ -153,6 +153,18 @@ await tick(BASE_BID);
 const keepFresh = setInterval(() => void tick(BASE_BID).catch(() => undefined), 1_000);
 const refused = {};
 const opened = [];
+// PF-07: API round trip of every order request (accepted or refused), in milliseconds.
+const orderMs = [];
+const exactPercentiles = (list) => {
+  const sorted = [...list].sort((a, b) => a - b);
+  const at = (p) =>
+    sorted.length === 0
+      ? null
+      : Number(
+          sorted[Math.min(sorted.length - 1, Math.ceil((p / 100) * sorted.length) - 1)].toFixed(1),
+        );
+  return { count: sorted.length, p50: at(50), p95: at(95), p99: at(99), max: at(100) };
+};
 try {
   await pool([...owners], Number(values.concurrency), async ([email, accounts]) => {
     const session = new Session();
@@ -164,12 +176,14 @@ try {
     for (const account of accounts) {
       // ~1 lot per 10k balance: a 1 % adverse move costs ~10 % of balance.
       const volume = Math.max(0.01, Math.floor(account.balance / 100) / 100).toFixed(2);
+      const sentAt = performance.now();
       const order = await session.send(
         "POST",
         `/api/v1/trading/accounts/${account.publicId}/orders`,
         { orderType: "MARKET", side: "BUY", symbol: "EURUSD", requestedVolume: volume },
         { "idempotency-key": crypto.randomUUID() },
       );
+      orderMs.push(performance.now() - sentAt);
       // Market orders are accepted (202) and filled asynchronously by the Engine.
       if (order.status >= 200 && order.status < 300) opened.push(account);
       else {
@@ -181,7 +195,8 @@ try {
 } finally {
   clearInterval(keepFresh);
 }
-console.log(JSON.stringify({ opened: opened.length, refused }));
+const orderLatencyMs = exactPercentiles(orderMs);
+console.log(JSON.stringify({ opened: opened.length, refused, orderLatencyMs }));
 if (opened.length === 0) {
   process.exitCode = 1;
   throw new Error("No positions opened; see refusal codes above");
@@ -289,6 +304,7 @@ const disabledStage = summarizeMilliseconds(metric.disabled);
 const slowestBucket = maxBucketSeconds(metric.disabled);
 const exactlyOnce = metric.disabled?.count === breached && metric.detected?.count === breached;
 const summary = {
+  orders: { concurrency: Number(values.concurrency), refused, latencyMs: orderLatencyMs },
   accounts: opened.length,
   positions: openPositions,
   breachedAccounts: breached,

@@ -154,6 +154,8 @@ export class EngineMarketData {
   #overflowRecoveryOperationActive = false;
   #shutdownRequested = false;
   #lastEmittedStateKey: string | undefined;
+  /** PF-07: callers waiting, outside any account lane, for the accepted-tick queue to drain. */
+  readonly #drainWaiters = new Set<(drained: boolean) => void>();
 
   constructor(private readonly options: EngineMarketDataOptions) {
     this.#scheduler = options.scheduler ?? systemMarketDataScheduler;
@@ -326,17 +328,47 @@ export class EngineMarketData {
       }
     }
     this.#requiredSymbols = Object.freeze(required);
-    if (this.#reconciled && !this.#canReconcile()) this.#reconciled = false;
+    // PF-07: a tick in flight (for example a fill re-publishing its symbols) is transient and
+    // never revokes reconciled authority; only a genuine loss does.
+    if (this.#reconciled && !this.#hasHealthyProcessAuthority()) this.#reconciled = false;
     this.#scheduleFreshnessCheck();
     this.#emitState();
   }
 
   /** Shared process authority only: accepting, healthy accepted-tick processing, a connected
    * current feed and a drained queue. One stale or closed symbol never makes the process
-   * unready; every operation checks the symbols it actually depends on. */
+   * unready; every operation checks the symbols it actually depends on. A busy queue makes this
+   * false only while it is busy (admission must see every received tick first); it never
+   * revokes the reconciled authority, so no reconcile() is needed after the drain (PF-07). */
   isReady(): boolean {
-    if (!this.#canReconcile()) this.#reconciled = false;
+    return this.hasProcessAuthority() && this.#acceptedTickQueueDepth() === 0;
+  }
+
+  /** PF-07: reconciled process authority, ignoring a transient accepted-tick backlog. A genuine
+   * loss (not accepting, unhealthy processing, lost feed) clears it until reconcile(). */
+  hasProcessAuthority(): boolean {
+    if (!this.#hasHealthyProcessAuthority()) this.#reconciled = false;
     return this.#reconciled;
+  }
+
+  /** PF-07: true once no accepted tick is queued or in flight; false after the timeout or as
+   * soon as process authority is lost with work still queued. Holds no account lane. */
+  whenAcceptedTicksDrained(timeoutMilliseconds: number): Promise<boolean> {
+    if (this.#acceptedTickQueueDepth() === 0) return Promise.resolve(true);
+    if (!this.#hasHealthyProcessAuthority() || !(timeoutMilliseconds > 0))
+      return Promise.resolve(false);
+    return new Promise<boolean>((resolve) => {
+      // Assigned after `settle` is registered so a scheduler that fires at once still settles.
+      // eslint-disable-next-line prefer-const
+      let timer: ScheduledTask | undefined;
+      const settle = (drained: boolean) => {
+        if (!this.#drainWaiters.delete(settle)) return;
+        timer?.cancel();
+        resolve(drained);
+      };
+      this.#drainWaiters.add(settle);
+      timer = this.#scheduler.schedule(timeoutMilliseconds, () => settle(false));
+    });
   }
 
   isReadyForAcceptedTick(capability: unknown): boolean {
@@ -737,7 +769,8 @@ export class EngineMarketData {
     if (delay === undefined) return;
     this.#freshnessTask = this.#scheduler.schedule(delay, () => {
       this.#freshnessTask = undefined;
-      if (!this.#canReconcile()) {
+      // PF-07: a busy accepted-tick queue at this moment is not a loss of authority.
+      if (!this.#hasHealthyProcessAuthority()) {
         this.#reconciled = false;
         this.#emitState();
       } else {
@@ -760,10 +793,23 @@ export class EngineMarketData {
   }
 
   #emitState(): void {
+    this.#settleDrainWaiters();
     const stateKey = this.#stateKey();
     if (stateKey === this.#lastEmittedStateKey) return;
     this.#lastEmittedStateKey = stateKey;
     for (const handler of this.#stateHandlers) handler();
+  }
+
+  #settleDrainWaiters(): void {
+    if (this.#drainWaiters.size === 0) return;
+    const outcome =
+      this.#acceptedTickQueueDepth() === 0
+        ? true
+        : this.#hasHealthyProcessAuthority()
+          ? undefined
+          : false;
+    if (outcome === undefined) return;
+    for (const settle of [...this.#drainWaiters]) settle(outcome);
   }
 
   #stateKey(): string {

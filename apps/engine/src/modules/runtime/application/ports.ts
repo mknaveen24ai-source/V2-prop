@@ -30,6 +30,12 @@ export interface EngineMarketDataPort {
   /** PF-03: true when `updateRequiredSymbols` would accept this symbol. Pure, no side effect. */
   acceptsRequiredSymbol?(symbol: string): boolean;
   isReady(): boolean;
+  /** PF-07: reconciled process authority, ignoring a transient accepted-tick backlog. Absent
+   * ports fall back to `isReady()`. */
+  hasProcessAuthority?(): boolean;
+  /** PF-07: true once no accepted tick is queued or in flight; false on timeout or lost
+   * authority. Never called inside an account lane. */
+  whenAcceptedTicksDrained?(timeoutMilliseconds: number): Promise<boolean>;
   isReadyForAcceptedTick?(capability: unknown): boolean;
   /** Typed per-symbol executable availability; null when a genuine current quote is usable. */
   symbolAvailability?(symbol: string): string | null;

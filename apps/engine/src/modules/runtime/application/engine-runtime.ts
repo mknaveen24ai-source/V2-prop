@@ -157,6 +157,9 @@ export type EngineRuntimeUnavailableReason =
   | "HOT_STATE_UNAVAILABLE"
   | "DAILY_RISK_AUTHORITY_UNAVAILABLE"
   | "MARKET_DATA_UNAVAILABLE"
+  /** PF-07: transient; shared authority is held but an accepted tick is queued or in flight.
+   * Admission waits for the drain (outside the account lane) before it re-checks everything. */
+  | "ACCEPTED_TICK_IN_FLIGHT"
   | "ACCOUNT_QUARANTINED"
   | "ACCOUNT_RESTRICTED"
   | "ACCOUNT_NOT_OWNED"
@@ -847,9 +850,24 @@ export class EngineRuntime {
         "HOT_STATE_UNAVAILABLE",
       );
     this.marketData.updateRequiredSymbols(this.#verifiedSymbols());
-    if (this.#phase === "READY" && !this.marketData.isReady()) {
+    if (this.#phase === "READY" && !this.#marketDataAuthority()) {
       this.#phase = "WAITING_FOR_MARKET_DATA";
     }
+  }
+
+  /** PF-07: resolves true once no accepted tick is queued or in flight; false on timeout, on
+   * lost market-data authority, or when the port cannot wait. Holds no account lane. */
+  awaitAcceptedTickDrain(timeoutMilliseconds: number): Promise<boolean> {
+    return (
+      this.marketData.whenAcceptedTicksDrained?.(timeoutMilliseconds) ?? Promise.resolve(false)
+    );
+  }
+
+  /** PF-07: READY is left only on a genuine market-data authority loss. A tick in flight is
+   * transient: it blocks admission (`isReady()`) but never costs READY and a full mandatory
+   * recovery pass. */
+  #marketDataAuthority(): boolean {
+    return this.marketData.hasProcessAuthority?.() ?? this.marketData.isReady();
   }
 
   /** Owner recovery for a durable obligation: PostgreSQL proves an ACTIVE account with open
@@ -1073,7 +1091,7 @@ export class EngineRuntime {
       this.marketData.reconcile()
     ) {
       await this.#enterReady();
-    } else if (this.#phase === "READY" && !this.marketData.isReady()) {
+    } else if (this.#phase === "READY" && !this.#marketDataAuthority()) {
       this.#phase = "WAITING_FOR_MARKET_DATA";
     }
     return this.status();
@@ -1347,7 +1365,9 @@ export class EngineRuntime {
     if (!this.marketData.isReady()) {
       throw new EngineRuntimeUnavailableError(
         "Engine is not ready to accept account commands",
-        "MARKET_DATA_UNAVAILABLE",
+        this.marketData.hasProcessAuthority?.() === true
+          ? "ACCEPTED_TICK_IN_FLIGHT"
+          : "MARKET_DATA_UNAVAILABLE",
       );
     }
   }

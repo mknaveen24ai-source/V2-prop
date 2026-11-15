@@ -168,6 +168,9 @@ export interface OrderRuntimePort {
     ) => Promise<Result>,
   ): Promise<Result>;
   synchronizeMarketDataRequirements(): void;
+  /** PF-07: waits, outside any account lane, until no accepted tick is queued or in flight;
+   * false on timeout or lost market-data authority. */
+  awaitAcceptedTickDrain?(timeoutMilliseconds: number): Promise<boolean>;
   /** Account-scoped risk-increasing admission; throws EngineRuntimeUnavailableError. */
   assertAccountReadyForNewExposure?(accountId: string, instrument?: string): void;
 }
@@ -315,6 +318,10 @@ export interface OrderServiceDependencies {
   readonly clock: Clock;
   readonly createId: () => string;
   readonly newsWindow?: NewsWindowGuardPort;
+  /** PF-07: how long a new order may wait for an in-flight accepted tick to drain before it is
+   * refused as ENGINE_UNAVAILABLE. 0 or absent refuses at once. Keep it well below the API's
+   * internal request timeout. */
+  readonly admissionWaitMilliseconds?: number;
 }
 
 export class OrderPersistenceFailure extends Error {

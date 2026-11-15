@@ -236,6 +236,12 @@ const orderService = new OrderService({
   clock,
   createId: randomUUID,
   newsWindow,
+  // PF-07: a new order waits for an in-flight accepted tick instead of being refused; bounded
+  // well inside the API's internal request timeout (the same INTERNAL_REQUEST_TIMEOUT_MS).
+  admissionWaitMilliseconds: Math.min(
+    1_000,
+    Math.floor(config.internal.requestTimeoutMilliseconds / 2),
+  ),
 });
 // D-69: an ACCEPTED market order that outlived an Engine restart by more than 30 s is rejected
 // (trader-visible code on the order) instead of filling at the first post-restart quote.

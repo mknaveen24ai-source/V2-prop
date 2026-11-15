@@ -16,6 +16,7 @@ import {
   type CancelPendingOrderCommand,
   type OrderRecord,
   type PlaceOrderCommand,
+  type ValidatedPlaceOrderCommand,
 } from "../domain/index.js";
 import { OrderPersistenceFailure, type OrderServiceDependencies } from "./ports.js";
 import {
@@ -57,6 +58,9 @@ export class OrderCommandError extends Error {
   }
 }
 
+/** PF-07: a busy accepted-tick queue is retried at most this many times within the wait. */
+const MAXIMUM_ADMISSION_ATTEMPTS = 8;
+
 export interface OrderCommandStatistics {
   readonly ordersCreated: number;
   readonly ordersRejected: number;
@@ -87,127 +91,159 @@ export class OrderService {
   async place(command: PlaceOrderCommand): Promise<OrderRecord> {
     try {
       const validated = validatePlaceOrderCommand(command);
-      return await this.dependencies.runtime.executeReplaySafeAccountCommand(
-        validated.accountId,
-        async (account, assertReadyForNewCommand) => {
-          const existing = await this.dependencies.persistence.findByCommand(
-            validated.accountId,
-            validated.clientCommandId,
-          );
-          if (existing !== undefined) {
-            this.#duplicateCommands += 1;
-            if (!orderSemanticallyMatches(existing, validated)) {
-              throw new OrderCommandError(
-                "IDEMPOTENCY_KEY_CONFLICT",
-                "This clientCommandId was already used for a different order command",
-              );
-            }
-            this.#reconcileOperationalOrder(existing);
-            return existing;
-          }
+      const deadline =
+        this.dependencies.clock.now().getTime() +
+        (this.dependencies.admissionWaitMilliseconds ?? 0);
+      for (let attempt = 1; ; attempt += 1) {
+        try {
+          return await this.#placeOnce(validated);
+        } catch (error: unknown) {
+          if (!(await this.#waitedForAcceptedTick(error, deadline, attempt))) throw error;
+        }
+      }
+    } catch (error: unknown) {
+      this.#ordersRejected += 1;
+      throw this.#normalizeFailure(error);
+    }
+  }
 
-          assertReadyForNewCommand();
-          this.#requireActiveAccount(account.status);
-          if (account.purpose === "COMPETITION") {
-            let rules: CompetitionRuleSnapshot;
-            try {
-              rules = assertCompetitionRuleSnapshot(
-                account.ruleSnapshot as CompetitionRuleSnapshot,
-              );
-            } catch {
-              throw new OrderCommandError(
-                "ENGINE_UNAVAILABLE",
-                "Competition execution rules are unavailable",
-              );
-            }
-            if (!rules.allowedSymbols.includes(validated.symbol)) {
-              throw new OrderCommandError(
-                "SYMBOL_NOT_TRADABLE",
-                "Symbol is not enabled for this competition",
-              );
-            }
-            if (
-              decimalFromString(validated.requestedVolume).greaterThan(
-                decimalFromString(rules.maxLotSize),
-              )
-            ) {
-              throw new OrderCommandError(
-                "INVALID_ORDER",
-                "Order volume exceeds the competition limit",
-              );
-            }
-          }
-          const symbol = this.dependencies.symbolRegistry.getByCanonical(validated.symbol);
-          if (symbol === undefined || !symbol.enabled) {
-            throw new OrderCommandError(
-              "SYMBOL_NOT_TRADABLE",
-              "The requested symbol is not a canonical enabled launch symbol",
-            );
-          }
-          this.dependencies.marketData.requireTradableQuote(validated.symbol);
-          // A MARKET order fills next: its conversion dependencies must be as authoritative as
-          // its quote. Pending orders are rechecked at activation and fill.
-          if (validated.orderType === "MARKET")
-            this.dependencies.runtime.assertAccountReadyForNewExposure?.(
-              validated.accountId,
-              validated.symbol,
-            );
-          try {
-            if (account.purpose !== "CHALLENGE")
-              await this.dependencies.newsWindow?.enforce({
-                accountId: validated.accountId,
-                symbol: validated.symbol,
-                actionType: validated.orderType === "MARKET" ? "OPEN_TRADE" : "PLACE_PENDING",
-                logicalActionId: validated.clientCommandId,
-                occurredAt: this.dependencies.clock.now(),
-              });
-          } catch (error: unknown) {
-            if (
-              error instanceof Error &&
-              "code" in error &&
-              error.code === "NEWS_RESTRICTED" &&
-              "disposition" in error &&
-              error.disposition === "BREACH"
-            ) {
-              this.dependencies.runtime.hotState?.updateAccountStatus?.(
-                validated.accountId,
-                "BREACH_PROCESSING",
-              );
-            }
-            throw error;
-          }
+  /** PF-07: a tick in flight blocks admission only until it drains. The wait runs after the
+   * account lane was released (nothing durable is written before admission), so the tick's own
+   * account work is never queued behind it; the whole command then re-checks every gate.
+   * Anything else, the deadline, or a lost feed refuses as before. */
+  async #waitedForAcceptedTick(
+    error: unknown,
+    deadline: number,
+    attempt: number,
+  ): Promise<boolean> {
+    if (
+      !(error instanceof EngineRuntimeUnavailableError) ||
+      error.reason !== "ACCEPTED_TICK_IN_FLIGHT" ||
+      attempt >= MAXIMUM_ADMISSION_ATTEMPTS ||
+      this.dependencies.runtime.awaitAcceptedTickDrain === undefined
+    )
+      return false;
+    const remaining = deadline - this.dependencies.clock.now().getTime();
+    if (remaining <= 0) return false;
+    return this.dependencies.runtime.awaitAcceptedTickDrain(remaining);
+  }
 
-          const persisted = await this.dependencies.persistence.createOrReplay({
-            validateQuote: () => {
-              this.dependencies.marketData.requireTradableQuote(validated.symbol);
-            },
-            id: this.dependencies.createId(),
-            command: validated,
-            expectedAccountVersion: account.version,
-            status: initialOrderStatus(validated.orderType),
-            createdAt: this.dependencies.clock.now(),
-          });
-          if (persisted.outcome === "REPLAY") this.#duplicateCommands += 1;
-          if (!orderSemanticallyMatches(persisted.order, validated)) {
+  #placeOnce(validated: ValidatedPlaceOrderCommand): Promise<OrderRecord> {
+    return this.dependencies.runtime.executeReplaySafeAccountCommand(
+      validated.accountId,
+      async (account, assertReadyForNewCommand) => {
+        const existing = await this.dependencies.persistence.findByCommand(
+          validated.accountId,
+          validated.clientCommandId,
+        );
+        if (existing !== undefined) {
+          this.#duplicateCommands += 1;
+          if (!orderSemanticallyMatches(existing, validated)) {
             throw new OrderCommandError(
               "IDEMPOTENCY_KEY_CONFLICT",
               "This clientCommandId was already used for a different order command",
             );
           }
+          this.#reconcileOperationalOrder(existing);
+          return existing;
+        }
 
-          this.#reconcileOperationalOrder(persisted.order);
-
-          if (persisted.outcome === "CREATED") {
-            this.#ordersCreated += 1;
-            if (persisted.order.status === "PENDING") this.#pendingOrdersCreated += 1;
+        assertReadyForNewCommand();
+        this.#requireActiveAccount(account.status);
+        if (account.purpose === "COMPETITION") {
+          let rules: CompetitionRuleSnapshot;
+          try {
+            rules = assertCompetitionRuleSnapshot(account.ruleSnapshot as CompetitionRuleSnapshot);
+          } catch {
+            throw new OrderCommandError(
+              "ENGINE_UNAVAILABLE",
+              "Competition execution rules are unavailable",
+            );
           }
-          return persisted.order;
-        },
-      );
-    } catch (error: unknown) {
-      this.#ordersRejected += 1;
-      throw this.#normalizeFailure(error);
-    }
+          if (!rules.allowedSymbols.includes(validated.symbol)) {
+            throw new OrderCommandError(
+              "SYMBOL_NOT_TRADABLE",
+              "Symbol is not enabled for this competition",
+            );
+          }
+          if (
+            decimalFromString(validated.requestedVolume).greaterThan(
+              decimalFromString(rules.maxLotSize),
+            )
+          ) {
+            throw new OrderCommandError(
+              "INVALID_ORDER",
+              "Order volume exceeds the competition limit",
+            );
+          }
+        }
+        const symbol = this.dependencies.symbolRegistry.getByCanonical(validated.symbol);
+        if (symbol === undefined || !symbol.enabled) {
+          throw new OrderCommandError(
+            "SYMBOL_NOT_TRADABLE",
+            "The requested symbol is not a canonical enabled launch symbol",
+          );
+        }
+        this.dependencies.marketData.requireTradableQuote(validated.symbol);
+        // A MARKET order fills next: its conversion dependencies must be as authoritative as
+        // its quote. Pending orders are rechecked at activation and fill.
+        if (validated.orderType === "MARKET")
+          this.dependencies.runtime.assertAccountReadyForNewExposure?.(
+            validated.accountId,
+            validated.symbol,
+          );
+        try {
+          if (account.purpose !== "CHALLENGE")
+            await this.dependencies.newsWindow?.enforce({
+              accountId: validated.accountId,
+              symbol: validated.symbol,
+              actionType: validated.orderType === "MARKET" ? "OPEN_TRADE" : "PLACE_PENDING",
+              logicalActionId: validated.clientCommandId,
+              occurredAt: this.dependencies.clock.now(),
+            });
+        } catch (error: unknown) {
+          if (
+            error instanceof Error &&
+            "code" in error &&
+            error.code === "NEWS_RESTRICTED" &&
+            "disposition" in error &&
+            error.disposition === "BREACH"
+          ) {
+            this.dependencies.runtime.hotState?.updateAccountStatus?.(
+              validated.accountId,
+              "BREACH_PROCESSING",
+            );
+          }
+          throw error;
+        }
+
+        const persisted = await this.dependencies.persistence.createOrReplay({
+          validateQuote: () => {
+            this.dependencies.marketData.requireTradableQuote(validated.symbol);
+          },
+          id: this.dependencies.createId(),
+          command: validated,
+          expectedAccountVersion: account.version,
+          status: initialOrderStatus(validated.orderType),
+          createdAt: this.dependencies.clock.now(),
+        });
+        if (persisted.outcome === "REPLAY") this.#duplicateCommands += 1;
+        if (!orderSemanticallyMatches(persisted.order, validated)) {
+          throw new OrderCommandError(
+            "IDEMPOTENCY_KEY_CONFLICT",
+            "This clientCommandId was already used for a different order command",
+          );
+        }
+
+        this.#reconcileOperationalOrder(persisted.order);
+
+        if (persisted.outcome === "CREATED") {
+          this.#ordersCreated += 1;
+          if (persisted.order.status === "PENDING") this.#pendingOrdersCreated += 1;
+        }
+        return persisted.order;
+      },
+    );
   }
 
   async cancel(command: CancelPendingOrderCommand): Promise<OrderRecord> {

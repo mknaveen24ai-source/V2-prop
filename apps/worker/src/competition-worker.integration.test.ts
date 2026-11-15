@@ -182,6 +182,11 @@ describe("Competition worker integration", () => {
       [awardId, competitionId],
     );
     expect(effects.rows[0]).toEqual({ certificates: 1, events: 1 });
+    const certificate = await database.client.query<{ public_certificate_id: string }>(
+      `SELECT public_certificate_id FROM competition_certificates WHERE award_id=$1`,
+      [awardId],
+    );
+    expect(certificate.rows[0]?.public_certificate_id).toMatch(/^PV-CERT-[0-9A-F]{20}$/);
     await database.client.query(
       `INSERT INTO kyc_cases (id,user_id,trigger_type,source_challenge_id,status,created_at,version)
        VALUES ($1,$2,'COMPETITION',NULL,'APPROVED',$3,0)`,

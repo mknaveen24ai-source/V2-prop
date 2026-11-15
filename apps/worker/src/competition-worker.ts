@@ -1054,7 +1054,7 @@ export class CompetitionWorker {
     if (typeof config["title"] !== "string" || config["title"].trim().length < 3) {
       throw new Error("COMPETITION_CERTIFICATE_CONFIGURATION_INVALID");
     }
-    const publicCertificateId = `PZ-CERT-${reward.id.replaceAll("-", "").slice(0, 20).toUpperCase()}`;
+    const publicCertificateId = `PV-CERT-${reward.id.replaceAll("-", "").slice(0, 20).toUpperCase()}`;
     const verificationHash = createHash("sha256")
       .update(
         JSON.stringify({

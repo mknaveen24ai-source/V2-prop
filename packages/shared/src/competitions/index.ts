@@ -153,6 +153,32 @@ function normalized(value: Decimal): string {
   return result === "-0" ? "0" : result;
 }
 
+/** Exact integer value of `value * 10^scale`; `scale` must be at least its decimal places. */
+function scaledInteger(value: Decimal, scale: number): bigint {
+  return BigInt(value.toFixed(scale).replace(".", ""));
+}
+
+/**
+ * Exact inclusive breach test for `max(0, (reference - equity) / reference * 100) >= threshold`.
+ * decimal.js rounds every division and multiplication result to its configured precision, so the
+ * decision is made with integers instead: all three values are scaled by 10^s (s = the largest
+ * number of decimal places among them), and for reference > 0 the inequality
+ * (R - E) * 100 >= T * R is equivalent to (r - e) * 100 * 10^s >= t * r. BigInt has no precision
+ * limit, so no digit is ever dropped. `reference` must be positive.
+ */
+function lossReachesThreshold(reference: Decimal, equity: Decimal, threshold: Decimal): boolean {
+  if (threshold.lte(0)) return true;
+  const scale = Math.max(
+    reference.decimalPlaces(),
+    equity.decimalPlaces(),
+    threshold.decimalPlaces(),
+  );
+  const r = scaledInteger(reference, scale);
+  const e = scaledInteger(equity, scale);
+  const t = scaledInteger(threshold, scale);
+  return (r - e) * 100n * 10n ** BigInt(scale) >= t * r;
+}
+
 function requirePercent(value: string | null, field: string): void {
   if (value === null) return;
   const parsed = exact(value, field);
@@ -385,10 +411,11 @@ export function evaluateCompetitionRisk(input: CompetitionRiskInput): Competitio
     input.rule.maxDrawdownPercent === null
       ? null
       : exact(input.rule.maxDrawdownPercent, "maxDrawdownPercent");
+  // The percentages above are reported figures only; the breach decision is exact.
   const breachCode =
-    dailyThreshold !== null && dailyLossPercent.gte(dailyThreshold)
+    dailyThreshold !== null && lossReachesThreshold(dayStart, equity, dailyThreshold)
       ? "DAILY_LOSS"
-      : maximumThreshold !== null && maximumDrawdownPercent.gte(maximumThreshold)
+      : maximumThreshold !== null && lossReachesThreshold(starting, equity, maximumThreshold)
         ? "MAXIMUM_DRAWDOWN"
         : null;
   return Object.freeze({

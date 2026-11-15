@@ -24,7 +24,7 @@ export const suites = {
   worker: { dir: "apps/worker", count: 140 },
   database: { dir: "packages/database", count: 380 },
   config: { dir: "packages/config", count: 259 },
-  shared: { dir: "packages/shared", count: 397 },
+  shared: { dir: "packages/shared", count: 440 },
   providers: { dir: "packages/providers", count: 154 },
   contracts: { dir: "packages/contracts", count: 133 },
   "test-harness": { dir: "tools/test-harness", count: 29 },
@@ -317,7 +317,7 @@ export function aggregate(directory, expectedIdentity = identity(), publish = tr
     result[suite.integration ? "integration" : "units"] += count;
   }
   checkFileCoverage(inventories, discoverApplicationTests());
-  assert.equal(result.units, 5019);
+  assert.equal(result.units, 5062);
   assert.equal(result.integration, 2792);
   writeJson(resolve(directory, "summary.json"), result);
   const summary = `Verified ${result.units}/${result.units} units and ${result.integration}/${result.integration} integration tests. All shard files are present exactly once.\n\n${Object.entries(

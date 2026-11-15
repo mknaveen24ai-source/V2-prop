@@ -1,0 +1,214 @@
+{
+  "innerLayer": [
+    {
+      "file": "apps/api/src/modules/challenges/application/admin-phase-history-read.service.ts",
+      "import": "@propfirm/database"
+    },
+    {
+      "file": "apps/api/src/modules/commerce/application/manual-bundle-fulfillment.ts",
+      "import": "../infrastructure/drizzle-challenge-inventory.js"
+    },
+    {
+      "file": "apps/api/src/modules/commerce/application/manual-bundle-fulfillment.ts",
+      "import": "../infrastructure/standalone-sale-gate.js"
+    },
+    {
+      "file": "apps/api/src/modules/commerce/application/manual-bundle-fulfillment.ts",
+      "import": "@propfirm/database"
+    },
+    {
+      "file": "apps/api/src/modules/payouts/application/payout-proceed-service.ts",
+      "import": "../infrastructure/payout-release-gate.js"
+    },
+    {
+      "file": "apps/api/src/modules/payouts/application/payout-proceed-service.ts",
+      "import": "@propfirm/database"
+    },
+    {
+      "file": "apps/api/src/modules/payouts/domain/payout-proceed-policy.ts",
+      "import": "@propfirm/database"
+    },
+    {
+      "file": "apps/api/src/modules/policies/application/policy.service.ts",
+      "import": "../infrastructure/policy-store.js"
+    },
+    {
+      "file": "apps/api/src/modules/policies/application/policy.service.ts",
+      "import": "@propfirm/database"
+    },
+    {
+      "file": "apps/api/src/modules/policies/domain/policy-types.ts",
+      "import": "@propfirm/database"
+    },
+    {
+      "file": "apps/api/src/modules/realtime/application/realtime-ticket.service.ts",
+      "import": "@propfirm/database"
+    },
+    {
+      "file": "apps/api/src/modules/support/application/support-workspace.service.ts",
+      "import": "@propfirm/database"
+    },
+    {
+      "file": "apps/api/src/modules/trading/application/trading.service.ts",
+      "import": "../infrastructure/engine-trading.client.js"
+    },
+    {
+      "file": "apps/api/src/modules/trading/application/trading.service.ts",
+      "import": "../infrastructure/trade-history-read.persistence.js"
+    },
+    {
+      "file": "apps/api/src/modules/trading/application/trading.service.ts",
+      "import": "../infrastructure/trader-analytics-read.persistence.js"
+    },
+    {
+      "file": "apps/api/src/modules/trading/application/trading.service.ts",
+      "import": "@propfirm/database"
+    },
+    {
+      "file": "apps/api/src/modules/users/application/admin-trader-journey.service.ts",
+      "import": "@propfirm/database"
+    },
+    {
+      "file": "apps/api/src/modules/users/application/user-api.service.ts",
+      "import": "@propfirm/database"
+    }
+  ],
+  "crossModule": [
+    {
+      "file": "apps/api/src/modules/admin-governance/admin-balance.service.ts",
+      "import": "../trading/infrastructure/engine-trading.client.js"
+    },
+    {
+      "file": "apps/api/src/modules/admin-governance/admin-governance.module.ts",
+      "import": "../trading/infrastructure/engine-trading.client.js"
+    },
+    {
+      "file": "apps/api/src/modules/affiliates/affiliate-withdrawal-service.ts",
+      "import": "../payouts/infrastructure/payout-transfer-evidence.js"
+    },
+    {
+      "file": "apps/api/src/modules/affiliates/affiliate-withdrawal.controller.ts",
+      "import": "../compliance/infrastructure/index.js"
+    },
+    {
+      "file": "apps/api/src/modules/auth/trader/trader-auth.service.ts",
+      "import": "../../policies/infrastructure/policy-store.js"
+    },
+    {
+      "file": "apps/api/src/modules/billing/billing-payment.controller.ts",
+      "import": "../compliance/infrastructure/index.js"
+    },
+    {
+      "file": "apps/api/src/modules/billing/billing-router.ts",
+      "import": "../commerce/infrastructure/payment-settlement-transaction.js"
+    },
+    {
+      "file": "apps/api/src/modules/billing/legacy-billing-retirement.ts",
+      "import": "../commerce/infrastructure/payment-settlement-transaction.js"
+    },
+    {
+      "file": "apps/api/src/modules/billing/rolling-billing-service.ts",
+      "import": "../challenges/infrastructure/index.js"
+    },
+    {
+      "file": "apps/api/src/modules/billing/rolling-billing-service.ts",
+      "import": "../commerce/infrastructure/payment-settlement-transaction.js"
+    },
+    {
+      "file": "apps/api/src/modules/billing/rolling-billing-service.ts",
+      "import": "../funded/infrastructure/funded-activation-eligibility.js"
+    },
+    {
+      "file": "apps/api/src/modules/billing/rolling-billing.controller.ts",
+      "import": "../compliance/infrastructure/index.js"
+    },
+    {
+      "file": "apps/api/src/modules/billing/rolling-billing.module.ts",
+      "import": "../challenges/infrastructure/index.js"
+    },
+    {
+      "file": "apps/api/src/modules/billing/rolling-billing.module.ts",
+      "import": "../commerce/infrastructure/index.js"
+    },
+    {
+      "file": "apps/api/src/modules/billing/rolling-billing.module.ts",
+      "import": "../funded/infrastructure/index.js"
+    },
+    {
+      "file": "apps/api/src/modules/billing/rolling-fulfillment.ts",
+      "import": "../challenges/infrastructure/index.js"
+    },
+    {
+      "file": "apps/api/src/modules/billing/rolling-fulfillment.ts",
+      "import": "../commerce/infrastructure/payment-settlement-transaction.js"
+    },
+    {
+      "file": "apps/api/src/modules/commerce/commerce.module.ts",
+      "import": "../challenges/infrastructure/index.js"
+    },
+    {
+      "file": "apps/api/src/modules/commerce/infrastructure/drizzle-active-challenge-rule-resolver.ts",
+      "import": "../../challenges/infrastructure/index.js"
+    },
+    {
+      "file": "apps/api/src/modules/commerce/infrastructure/drizzle-commerce-persistence.ts",
+      "import": "../../challenges/infrastructure/index.js"
+    },
+    {
+      "file": "apps/api/src/modules/commerce/presentation/payment-api.controller.ts",
+      "import": "../../compliance/infrastructure/index.js"
+    },
+    {
+      "file": "apps/api/src/modules/commerce/testing/payment-test-database.ts",
+      "import": "../../challenges/infrastructure/index.js"
+    },
+    {
+      "file": "apps/api/src/modules/competitions/competition-free-challenge.service.ts",
+      "import": "../challenges/infrastructure/index.js"
+    },
+    {
+      "file": "apps/api/src/modules/competitions/competition-free-challenge.service.ts",
+      "import": "../commerce/infrastructure/index.js"
+    },
+    {
+      "file": "apps/api/src/modules/compliance/infrastructure/drizzle-kyc-service.ts",
+      "import": "../../funded/infrastructure/index.js"
+    },
+    {
+      "file": "apps/api/src/modules/payouts/infrastructure/drizzle-competition-prize-payout-service.ts",
+      "import": "../../compliance/infrastructure/payout-compliance-check.js"
+    },
+    {
+      "file": "apps/api/src/modules/payouts/infrastructure/drizzle-universal-payout-service.ts",
+      "import": "../../compliance/infrastructure/payout-compliance-check.js"
+    },
+    {
+      "file": "apps/api/src/modules/payouts/infrastructure/payout-release-gate.ts",
+      "import": "../../compliance/infrastructure/payout-compliance-check.js"
+    },
+    {
+      "file": "apps/api/src/modules/payouts/infrastructure/payout-rolling-test-fixtures.ts",
+      "import": "../../compliance/infrastructure/kyc-evidence-fixture.js"
+    },
+    {
+      "file": "apps/api/src/modules/payouts/infrastructure/payout-rolling-test-fixtures.ts",
+      "import": "../../funded/infrastructure/funded-activation-fixture.js"
+    },
+    {
+      "file": "apps/api/src/modules/payouts/infrastructure/payout-rolling-test-fixtures.ts",
+      "import": "../../funded/infrastructure/index.js"
+    },
+    {
+      "file": "apps/api/src/modules/payouts/payouts.module.ts",
+      "import": "../compliance/infrastructure/index.js"
+    },
+    {
+      "file": "apps/api/src/modules/privacy/privacy.module.ts",
+      "import": "../payouts/infrastructure/index.js"
+    },
+    {
+      "file": "apps/api/src/modules/risk-holds/risk-holds.service.ts",
+      "import": "../funded/infrastructure/index.js"
+    }
+  ]
+}

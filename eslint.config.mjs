@@ -1,5 +1,6 @@
 import eslint from "@eslint/js";
 import tseslint from "typescript-eslint";
+import apiLayeringAllowList from "./tests/boundaries/api-layering-allowlist.json" with { type: "json" };
 
 const frontendFiles = [
   "apps/web/src/**/*.ts",
@@ -38,6 +39,86 @@ const applicationPackageNames = [
   "@propfirm/engine",
   "@propfirm/worker",
 ];
+
+// ARCH-1: layering inside apps/api/src/modules/<module>/<layer>. The scan in
+// tests/boundaries/api-layering-scan.ts is the reference; its allow-list is today's violations and
+// may only shrink. Each allow-listed file gets its own block that exempts exactly the listed import
+// specifiers (a negative look-ahead in the pattern), so this config is generated from the JSON.
+// Test files are not linted by these rules, as in the scan. The scan is the wider gate: it also sees
+// dynamic import(), import() types, unusual relative paths and files deeper than two folders.
+const apiModules = "apps/api/src/modules";
+const apiTestFiles = [`${apiModules}/**/*.test.ts`];
+const escapeRegex = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+const exempt = (specifiers) =>
+  specifiers.length === 0 ? "" : `(?!(?:${specifiers.map(escapeRegex).join("|")})$)`;
+const up = (count) => `(?:\\.\\./){${count}}`;
+const apiLayeringPatterns = ({ crossDepth, innerDepth, allowed = [] }) => [
+  {
+    group: privateWorkspaceSourcePatterns,
+    message: "Import from a workspace package's public exports, not private source.",
+  },
+  {
+    regex: `^${exempt(allowed)}${up(crossDepth)}[^./][^/]*/infrastructure(/|$)`,
+    message: "Do not import another module's infrastructure; use that module's public index.",
+  },
+  ...(innerDepth === undefined
+    ? []
+    : [
+        {
+          regex: `^${exempt(allowed)}${up(innerDepth)}infrastructure(/|$)`,
+          message: "A domain or application file must not import its module's infrastructure.",
+        },
+        {
+          regex: `^${exempt(allowed)}@propfirm/database(/|$)`,
+          message: "A domain or application file must not import the database package directly.",
+        },
+      ]),
+];
+const apiLayeringRule = (options) => ["error", { patterns: apiLayeringPatterns(options) }];
+const apiDepthOf = (file) => file.slice(apiModules.length + 1).split("/").length - 2;
+const apiLayeringConfigs = () => {
+  const blocks = [];
+  // depth = folders between the module folder and the file.
+  for (const depth of [0, 1, 2]) {
+    const middle = "*/".repeat(depth);
+    blocks.push({
+      files: [`${apiModules}/*/${middle}*.ts`],
+      ignores: apiTestFiles,
+      rules: { "no-restricted-imports": apiLayeringRule({ crossDepth: depth + 1 }) },
+    });
+    if (depth >= 1) {
+      blocks.push({
+        files: ["domain", "application"].map(
+          (layer) => `${apiModules}/*/${layer}/${"*/".repeat(depth - 1)}*.ts`,
+        ),
+        ignores: apiTestFiles,
+        rules: {
+          "no-restricted-imports": apiLayeringRule({ crossDepth: depth + 1, innerDepth: depth }),
+        },
+      });
+    }
+  }
+  const allowedByFile = new Map();
+  for (const entry of [...apiLayeringAllowList.innerLayer, ...apiLayeringAllowList.crossModule]) {
+    allowedByFile.set(entry.file, [...(allowedByFile.get(entry.file) ?? []), entry.import]);
+  }
+  for (const [file, allowed] of allowedByFile) {
+    const depth = apiDepthOf(file);
+    const layer = file.split("/")[5];
+    const inner = layer === "domain" || layer === "application";
+    blocks.push({
+      files: [file],
+      rules: {
+        "no-restricted-imports": apiLayeringRule({
+          crossDepth: depth + 1,
+          innerDepth: inner ? depth : undefined,
+          allowed,
+        }),
+      },
+    });
+  }
+  return blocks;
+};
 
 export default tseslint.config(
   {
@@ -169,4 +250,5 @@ export default tseslint.config(
       ],
     },
   },
+  ...apiLayeringConfigs(),
 );

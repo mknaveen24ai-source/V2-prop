@@ -258,6 +258,92 @@ export async function seedTrades(db: Db, config: SeedConfig): Promise<number> {
   return inserted;
 }
 
+/**
+ * Promotes one seeded challenge account to a funded account in one transaction. Under the rolling
+ * model (migration 0063, `weekly_subscriptions_rolling_check`) an EVALUATION subscription never
+ * carries a funded account: funding adds a separate FUNDED-scope subscription for the funded
+ * account (no evaluation challenge, no checkout), which starts unpaid. Returns false when the
+ * account has no evaluation subscription to promote from.
+ */
+export async function promoteSeedAccountToFunded(db: Db, accountId: string): Promise<boolean> {
+  const client = await db.connect();
+  try {
+    await client.query("BEGIN");
+    const source = (
+      await client.query<{
+        id: string;
+        user_id: string;
+        challenge_id: string;
+        account_size: string;
+        weekly_fee: string;
+        plan: string;
+        price_version_id: string;
+      }>(
+        `SELECT s.id::text, s.user_id::text, s.evaluation_challenge_id::text challenge_id,
+                s.account_size::text, s.weekly_fee::text, s.plan, s.price_version_id::text FROM weekly_subscriptions s
+          JOIN challenge_phases p ON p.challenge_id=s.evaluation_challenge_id
+          JOIN challenge_phase_attempts a ON a.challenge_phase_id=p.id
+         WHERE a.trading_account_id=$1 AND s.scope='EVALUATION'`,
+        [accountId],
+      )
+    ).rows[0];
+    if (!source) {
+      await client.query("ROLLBACK");
+      return false;
+    }
+    const funded = randomUUID();
+    await client.query(
+      `INSERT INTO funded_accounts(id,user_id,source_challenge_id,public_account_id,public_number,mode,original_funded_size,current_funded_size,status,activated_at,created_at,updated_at)
+       SELECT $1::uuid,$2::uuid,$3::uuid,$1::text,(SELECT COALESCE(max(public_number),0)+1 FROM funded_accounts),'UNIVERSAL',starting_balance,starting_balance,'ACTIVE',public.prop_venturas_risk_now(),public.prop_venturas_risk_now(),public.prop_venturas_risk_now() FROM trading_accounts WHERE id=$4`,
+      [funded, source.user_id, source.challenge_id, accountId],
+    );
+    await client.query(
+      "INSERT INTO funded_account_instances(id,funded_account_id,trading_account_id,instance_number,status,started_at) VALUES($1,$2,$3,1,'ACTIVE',public.prop_venturas_risk_now())",
+      [randomUUID(), funded, accountId],
+    );
+    await client.query("UPDATE trading_accounts SET purpose='FUNDED' WHERE id=$1", [accountId]);
+    // Funded accounts carry the static 2 % drawdown real activation writes; the Engine
+    // quarantines a FUNDED account still holding its challenge drawdown.
+    await client.query(
+      `UPDATE drawdown_states d SET drawdown_type='STATIC',highest_balance=NULL,
+              reference_balance=t.starting_balance,current_floor=t.starting_balance*0.98,
+              rule_percent=2,updated_at=public.prop_venturas_risk_now(),version=d.version+1
+         FROM trading_accounts t WHERE t.id=d.trading_account_id AND t.id=$1`,
+      [accountId],
+    );
+    // Known limit: the funded subscription is unpaid, so API payout requests for seeded funded accounts are
+    // refused with PAYOUT_SUBSCRIPTION_NOT_ACTIVE until row SEED-FUNDED-PAID is done.
+    // The EVALUATION row keeps funded_account_id NULL (rolling_check); the funded account gets its own
+    // FUNDED-scope row with the same plan, size and price lineage. It starts unpaid, as the insert guard requires.
+    await client.query(
+      `INSERT INTO weekly_subscriptions(id,user_id,funded_account_id,account_size,weekly_fee,scope,plan,price_version_id,billing_state,created_at,updated_at,version)
+       VALUES($1::uuid,$2::uuid,$3::uuid,$4::numeric,$5::numeric,'FUNDED',$6,$7::uuid,'PENDING',public.prop_venturas_risk_now(),public.prop_venturas_risk_now(),0)`,
+      [
+        randomUUID(),
+        source.user_id,
+        funded,
+        source.account_size,
+        source.weekly_fee,
+        source.plan,
+        source.price_version_id,
+      ],
+    );
+    await client.query(
+      `INSERT INTO kyc_cases(id,user_id,trigger_type,source_challenge_id,status,created_at,submitted_at,reviewed_at,version)
+       VALUES($1,$2,'CHALLENGE',$3,'APPROVED',public.prop_venturas_risk_now(),public.prop_venturas_risk_now(),public.prop_venturas_risk_now(),3)
+       ON CONFLICT DO NOTHING`,
+      [randomUUID(), source.user_id, source.challenge_id],
+    );
+    await client.query("COMMIT");
+    return true;
+  } catch (error) {
+    await client.query("ROLLBACK");
+    throw error;
+  } finally {
+    client.release();
+  }
+}
+
 /** Spreads accounts across lifecycle states; the bucket is a hash of the account id, so re-runs agree. */
 export async function seedVariants(db: Db): Promise<Record<string, number>> {
   const candidates = await rows<{ id: string; user_id: string }>(
@@ -271,60 +357,9 @@ export async function seedVariants(db: Db): Promise<Record<string, number>> {
     const variant = variantFor(account.id);
     if (variant !== "ACTIVE") by[variant].push(account.id);
   }
-  // Same statements as @propfirm/database test-utils promoteWeeklyTradingFixtureToFunded.
+  let funded = 0;
   for (const accountId of by.FUNDED) {
-    const client = await db.connect();
-    try {
-      await client.query("BEGIN");
-      const source = (
-        await client.query<{ id: string; user_id: string; challenge_id: string }>(
-          `SELECT s.id::text, s.user_id::text, s.evaluation_challenge_id::text challenge_id FROM weekly_subscriptions s
-            JOIN challenge_phases p ON p.challenge_id=s.evaluation_challenge_id
-            JOIN challenge_phase_attempts a ON a.challenge_phase_id=p.id WHERE a.trading_account_id=$1`,
-          [accountId],
-        )
-      ).rows[0];
-      if (!source) {
-        await client.query("ROLLBACK");
-        continue;
-      }
-      const funded = randomUUID();
-      await client.query(
-        `INSERT INTO funded_accounts(id,user_id,source_challenge_id,public_account_id,public_number,mode,original_funded_size,current_funded_size,status,activated_at,created_at,updated_at)
-         SELECT $1::uuid,$2::uuid,$3::uuid,$1::text,(SELECT COALESCE(max(public_number),0)+1 FROM funded_accounts),'UNIVERSAL',starting_balance,starting_balance,'ACTIVE',public.prop_venturas_risk_now(),public.prop_venturas_risk_now(),public.prop_venturas_risk_now() FROM trading_accounts WHERE id=$4`,
-        [funded, source.user_id, source.challenge_id, accountId],
-      );
-      await client.query(
-        "INSERT INTO funded_account_instances(id,funded_account_id,trading_account_id,instance_number,status,started_at) VALUES($1,$2,$3,1,'ACTIVE',public.prop_venturas_risk_now())",
-        [randomUUID(), funded, accountId],
-      );
-      await client.query("UPDATE trading_accounts SET purpose='FUNDED' WHERE id=$1", [accountId]);
-      // Funded accounts carry the static 2 % drawdown real activation writes; the Engine
-      // quarantines a FUNDED account still holding its challenge drawdown.
-      await client.query(
-        `UPDATE drawdown_states d SET drawdown_type='STATIC',highest_balance=NULL,
-                reference_balance=t.starting_balance,current_floor=t.starting_balance*0.98,
-                rule_percent=2,updated_at=public.prop_venturas_risk_now(),version=d.version+1
-           FROM trading_accounts t WHERE t.id=d.trading_account_id AND t.id=$1`,
-        [accountId],
-      );
-      await client.query("UPDATE weekly_subscriptions SET funded_account_id=$2 WHERE id=$1", [
-        source.id,
-        funded,
-      ]);
-      await client.query(
-        `INSERT INTO kyc_cases(id,user_id,trigger_type,source_challenge_id,status,created_at,submitted_at,reviewed_at,version)
-         VALUES($1,$2,'CHALLENGE',$3,'APPROVED',public.prop_venturas_risk_now(),public.prop_venturas_risk_now(),public.prop_venturas_risk_now(),3)
-         ON CONFLICT DO NOTHING`,
-        [randomUUID(), source.user_id, source.challenge_id],
-      );
-      await client.query("COMMIT");
-    } catch (error) {
-      await client.query("ROLLBACK");
-      throw error;
-    } finally {
-      client.release();
-    }
+    if (await promoteSeedAccountToFunded(db, accountId)) funded += 1;
   }
   const lifecycle = async (ids: string[], status: string, accountStatus: string) => {
     if (ids.length === 0) return;
@@ -344,7 +379,7 @@ export async function seedVariants(db: Db): Promise<Record<string, number>> {
   await lifecycle(by.FAILED, "FAILED", "FAILED");
   await lifecycle(by.PENDING_REVIEW, "PENDING_ADMIN_REVIEW", "LOCKED");
   return {
-    funded: by.FUNDED.length,
+    funded,
     failed: by.FAILED.length,
     pendingReview: by.PENDING_REVIEW.length,
   };

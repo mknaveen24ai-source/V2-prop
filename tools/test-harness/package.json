@@ -8,7 +8,8 @@
   },
   "scripts": {
     "lint": "eslint ticks seed fraud --max-warnings 0",
-    "test": "vitest run ticks seed fraud",
+    "test": "vitest run ticks seed fraud --exclude 'seed/**/*.integration.test.ts'",
+    "test:integration": "vitest run seed/funded-promotion.integration.test.ts --hookTimeout=30000",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "ticks": "tsx ticks/cli.ts",
     "seed": "tsx seed/cli.ts",

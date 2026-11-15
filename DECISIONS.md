@@ -701,3 +701,18 @@ Founder decision (2026-11-12, question dialog), for [the production-readiness pl
 - Not done yet, founder to do soon: NOWPayments API key and IPN secret, Telegram bot token and chat id, Resend domain verification, counsel sign-off. Secret values go only into `.env` on the founder's machine, never into chat, docs or commits.
 
 None of this grants deployment authority.
+
+## D-84 Personal data at rest, competition percent input, GitHub minutes (2026-11-15)
+
+Founder decision (2026-11-15, question dialog), for [the production-readiness plan](docs/engineering/PV-PROD-READY-001-PLAN.md), rows DB-02, DB-02B, KYC-FILES, IP-RETENTION, CERT-1 and COMP-PCT:
+
+- Trader first and last names are encrypted at rest with the existing KYC key. Admin search by name becomes an exact match on the full first name or the full last name through a keyed hash; partial-name search ends. Search by email is unchanged.
+- Email stays plaintext (login, the unique-email rule and fraud linkage search by it).
+- Session IP address, device id and user agent stay plaintext for fraud linkage (D-37) and are cleared on trader sessions 12 months after the session ends. Security, policy and audit events keep theirs.
+- Support ticket subjects and message text stay plaintext.
+- After an erasure request an issued certificate stays valid and shows "[name withheld]". The certificate name is stored encrypted and erasable, outside the hashed snapshot.
+- KYC identity-document files are encrypted on disk before launch (row KYC-FILES).
+- Admin competition daily-loss and maximum-drawdown percents accept at most 2 decimals (row COMP-PCT). The breach limit itself is decided exactly (COMP-EXACT) and does not change.
+- GitHub Actions minutes are used up as of 2026-11-15. Until the founder says they are back: the feature branch may be pushed (no run starts for a branch without a pull request), but no pull request is opened and nothing is merged. The full local CI is the gate in the meantime.
+
+None of this grants deployment authority.

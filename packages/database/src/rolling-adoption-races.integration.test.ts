@@ -320,11 +320,22 @@ describe("P9 adoption barrier races", () => {
   });
 
   it("no deadlock was recorded and every backend finished", async () => {
-    const idle = await rows(
-      `SELECT count(*)::int AS n FROM pg_stat_activity
-        WHERE datname = current_database() AND pid <> pg_backend_pid() AND state IN ('active', 'idle in transaction')`,
-    );
-    expect(idle[0]?.["n"]).toBe(0);
+    // Only client backends count: PostgreSQL's own workers (autovacuum, parallel workers) carry this datname and may be
+    // active for a moment, but they hold no test transaction. A client backend that is still finishing a statement
+    // settles within milliseconds, so poll to a bounded deadline; a transaction that is really stuck still fails.
+    const openBackends = async (): Promise<Row[]> =>
+      rows(
+        `SELECT pid, state, wait_event_type, wait_event, xact_start, left(query, 200) AS query FROM pg_stat_activity
+          WHERE datname = current_database() AND pid <> pg_backend_pid() AND backend_type = 'client backend'
+            AND state IN ('active', 'idle in transaction')`,
+      );
+    const deadline = Date.now() + 2_000;
+    let open = await openBackends();
+    while (open.length > 0 && Date.now() < deadline) {
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      open = await openBackends();
+    }
+    expect(open).toEqual([]);
     const deadlocks = await rows(
       "SELECT deadlocks FROM pg_stat_database WHERE datname = current_database()",
     );

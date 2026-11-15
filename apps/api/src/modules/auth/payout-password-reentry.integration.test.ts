@@ -336,8 +336,8 @@ describe("payout password re-entry security", () => {
           destination: {
             asset: "BTC",
             network: "bitcoin",
-            wallet: "fixture-wallet",
-            confirmWallet: "fixture-wallet",
+            wallet: "bc1qar0srrr7xfkvy5l643lydnw9re59gtzzwf5mdq",
+            confirmWallet: "bc1qar0srrr7xfkvy5l643lydnw9re59gtzzwf5mdq",
           },
         }),
       });

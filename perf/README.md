@@ -16,12 +16,15 @@ node perf/run.mjs api-load.js PROFILE=soak SOAK_MINUTES=30
 node perf/run.mjs ws-fanout.js SOCKETS=100      # also 1000, 5000; fails on any unexpected close (R-08)
 # Order permission depends on active rolling coverage, account/risk authority and verified executable
 # market sessions. Weekend market closure remains an independent trading restriction.
-# The stack runs on the real clock. On a weekday restart without an advance. Only on a weekend add
-# SEC_CLOCK_ADVANCE_HOURS (48 on a Saturday, 24 on a Sunday) to leave the market closure; seed and
-# settle purchases before the advance, because payments settled under a shifted clock cannot fulfil.
+# The stack runs on the real clock. On a weekday restart without an advance. On a weekend, seed and
+# settle purchases on the real clock, restart with SEC_CLOCK_ADVANCE_HOURS reaching only 23:57:20 UTC
+# (Sunday; Saturday plus 24 h), wait 200 s for the running Engine to witness midnight, then poll the
+# Engine's /ready (not only /live). Never advance a stopped stack past midnight: every account is then
+# BLOCKED (BOUNDARY_EVIDENCE_UNPROVEN, by design). SEC_CLOCK_AT at `up` makes the seed create no accounts.
 SEC_PERF_PROBE_DIR=$PWD/perf/results SEC_HARNESS_INGEST=true \
   node security-tests/stack.mjs restart
 node perf/breach-latency.mjs --accounts 2000
+node perf/protection-latency.mjs --accounts 400  # SL/TP tick-to-close; uses SEED_PASSWORD above
 node perf/outbox-drain.mjs --jobs 10000         # last: completion evaluation mutates attempts
 ```
 

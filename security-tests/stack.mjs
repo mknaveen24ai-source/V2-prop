@@ -433,9 +433,10 @@ async function up() {
 
 /** Restarts only the Node services with the saved secrets and the original clock offset, so the
  * risk clock keeps moving forward relative to day authorities already written to the database.
- * SEC_CLOCK_ADVANCE_HOURS moves the stack clock forward only (e.g. across a UTC day for order
- * tests); UTC recovery then rolls the day authorities. Payments settled after an advance cannot
- * fulfil (see clockOffset). */
+ * SEC_CLOCK_ADVANCE_HOURS moves the stack clock forward only. Never advance the stopped stack across
+ * a UTC midnight: no Engine witnessed that boundary, so every account is BLOCKED by design
+ * (BOUNDARY_EVIDENCE_UNPROVEN, migration 0036). Advance to just before midnight (23:57:20 UTC) and let
+ * the running Engine cross it. Payments settled after an advance cannot fulfil (see clockOffset). */
 async function restart() {
   const state = JSON.parse(readFileSync(statePath, "utf8"));
   stopServices(state);

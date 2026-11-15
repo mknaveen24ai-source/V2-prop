@@ -123,6 +123,8 @@ export function TradingTerminalRoute() {
   const { session, retry: retrySession } = useTraderSession();
   const [bootstrapVersion, retryBootstrap] = React.useReducer((value: number) => value + 1, 0);
   const revalidateSelectedRef = React.useRef<() => void>(() => undefined);
+  const pollSelectedRef = React.useRef<() => void>(() => undefined);
+  const socketRefreshSelectedRef = React.useRef<() => void>(() => undefined);
   const selectedRequestGenerationRef = React.useRef(0);
   const [bootstrap, setBootstrap] = React.useState<RouteResource<TerminalBootstrap>>({
     status: "loading",
@@ -179,11 +181,17 @@ export function TradingTerminalRoute() {
     let activeRequest: Readonly<{
       controller: AbortController;
       generation: number;
-      reason: "initial" | "poll" | "revalidate";
+      reason: "initial" | "poll" | "revalidate" | "socket";
     }> | null = null;
+    let socketRefreshQueued = false;
 
-    const refresh = async (reason: "initial" | "poll" | "revalidate") => {
+    const refresh = async (reason: "initial" | "poll" | "revalidate" | "socket") => {
       if (!active) return;
+      if (reason === "socket" && activeRequest !== null) {
+        // At most one request in flight: remember that the data changed again.
+        socketRefreshQueued = true;
+        return;
+      }
       if (reason === "poll" && activeRequest?.reason === "poll") return;
       if (reason === "poll" && activeRequest?.reason === "revalidate") return;
 
@@ -193,7 +201,7 @@ export function TradingTerminalRoute() {
       selectedRequestGenerationRef.current = generation;
       activeRequest = Object.freeze({ controller, generation, reason });
 
-      if (reason !== "poll") {
+      if (reason === "initial" || reason === "revalidate") {
         setSnapshot({ status: "loading" });
         setOrders({ status: "loading" });
         setPositions({ status: "loading" });
@@ -226,6 +234,10 @@ export function TradingTerminalRoute() {
       }
 
       if (activeRequest?.generation === generation) activeRequest = null;
+      if (socketRefreshQueued) {
+        socketRefreshQueued = false;
+        void refresh("socket");
+      }
     };
 
     const revalidate = () => void refresh("revalidate");
@@ -236,7 +248,8 @@ export function TradingTerminalRoute() {
       if (document.visibilityState === "visible") void refresh("poll");
     };
 
-    const timer = window.setInterval(poll, 5000);
+    pollSelectedRef.current = poll;
+    socketRefreshSelectedRef.current = () => void refresh("socket");
     const onVisibilityChange = poll;
     document.addEventListener("visibilitychange", onVisibilityChange);
     return () => {
@@ -245,7 +258,8 @@ export function TradingTerminalRoute() {
       if (revalidateSelectedRef.current === revalidate) {
         revalidateSelectedRef.current = () => undefined;
       }
-      window.clearInterval(timer);
+      pollSelectedRef.current = () => undefined;
+      socketRefreshSelectedRef.current = () => undefined;
       activeRequest?.controller.abort();
       document.removeEventListener("visibilitychange", onVisibilityChange);
     };
@@ -270,6 +284,47 @@ export function TradingTerminalRoute() {
     onReady: onRealtimeReady,
   });
   const connection = useTradingConnection(realtimeStore);
+
+  // Socket live: the frame is the signal and the poll is the safety net. The Engine sends no
+  // frame when a stop-loss or take-profit closes the only position or when a pending order
+  // is cancelled or expires, so the poll runs every 10 seconds while the loaded lists show
+  // an open position or a live order, and every 30 seconds when both are known to be empty.
+  // Socket not live: keep the original 5-second poll. Data always comes from the API.
+  const socketLive = connection.state === "live";
+  const listsKnownEmpty =
+    positions.status === "ready" &&
+    positions.data.length === 0 &&
+    orders.status === "ready" &&
+    !orders.data.some(
+      (order) =>
+        order.status === "PENDING" || order.status === "ACCEPTED" || order.status === "TRIGGERED",
+    );
+  const pollMilliseconds = !socketLive ? 5_000 : listsKnownEmpty ? 30_000 : 10_000;
+  React.useEffect(() => {
+    if (session.status !== "ready" || selectedAccountId === null) return;
+    const timer = window.setInterval(() => pollSelectedRef.current(), pollMilliseconds);
+    return () => window.clearInterval(timer);
+  }, [selectedAccountId, session.status, pollMilliseconds]);
+
+  // An account frame that shows a balance, margin or status change triggers one refresh.
+  // Equity and floating profit move with every quote and do not trigger a refresh.
+  React.useEffect(() => {
+    if (selectedAccountId === null) return;
+    const accountId = selectedAccountId;
+    const marker = () => {
+      const account = realtimeStore.getAccount(accountId);
+      return account === undefined
+        ? undefined
+        : [account.balance, account.usedMargin, account.status, account.riskAvailability].join("|");
+    };
+    let previous = marker();
+    return realtimeStore.subscribeAccount(accountId, () => {
+      const next = marker();
+      const changed = previous !== undefined && next !== undefined && next !== previous;
+      previous = next;
+      if (changed) socketRefreshSelectedRef.current();
+    });
+  }, [realtimeStore, selectedAccountId]);
 
   async function handlePlace(
     publicAccountId: string,

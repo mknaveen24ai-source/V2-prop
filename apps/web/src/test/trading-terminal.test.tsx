@@ -6,7 +6,7 @@ import { TooltipProvider } from "@propfirm/ui/components/tooltip";
 import { ThemeProvider } from "@propfirm/ui/theme";
 import { TradingTerminalRoute } from "../routes/trading-terminal-route";
 import { installDesktopMediaQuery } from "./match-media";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("lightweight-charts", () => ({
   CandlestickSeries: {},
@@ -1259,5 +1259,208 @@ describe("Day 44 trading terminal", () => {
     installFetch({ "GET /api/v1/me": failure(401, "AUTHENTICATION_REQUIRED") });
     renderTerminal();
     expect(await screen.findByRole("heading", { name: "Login destination" })).toBeVisible();
+  });
+});
+
+describe("PERF-3 terminal refresh cadence", () => {
+  const accountBase = "/api/v1/trading/accounts/" + ACCOUNT_ID;
+
+  function orderRequests(fetchSpy: ReturnType<typeof installFetch>): number {
+    return fetchSpy.mock.calls.filter(
+      ([input, init]) =>
+        (init?.method ?? "GET") === "GET" && requestPath(input) === accountBase + "/orders",
+    ).length;
+  }
+
+  async function advance(milliseconds: number): Promise<void> {
+    await act(async () => {
+      vi.advanceTimersByTime(milliseconds);
+      for (let turn = 0; turn < 10; turn += 1) await Promise.resolve();
+    });
+  }
+
+  function useFakeIntervals(): void {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
+  }
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("polls every 5 seconds while the socket is not connected (12 requests per minute)", async () => {
+    useFakeIntervals();
+    const fetchSpy = installFetch();
+    renderTerminal();
+    await screen.findByText("PENDING");
+    const baseline = orderRequests(fetchSpy);
+
+    for (let step = 0; step < 12; step += 1) await advance(5_000);
+    expect(orderRequests(fetchSpy) - baseline).toBe(12);
+  });
+
+  const emptyLists = {
+    ["GET " + accountBase + "/orders"]: () => success([]),
+    ["GET " + accountBase + "/positions"]: () => success([]),
+  };
+
+  async function perMinute(
+    overrides: Parameters<typeof installFetch>[0],
+    waitFor_: () => Promise<unknown>,
+    step: number,
+  ): Promise<number> {
+    useFakeIntervals();
+    const fetchSpy = installFetch(overrides);
+    renderTerminal();
+    await waitFor_();
+    await connectRealtime();
+    const baseline = orderRequests(fetchSpy);
+    for (let elapsed = 0; elapsed < 60_000; elapsed += step) await advance(step);
+    return orderRequests(fetchSpy) - baseline;
+  }
+
+  it("polls every 30 seconds while the socket is live and nothing is open (2 per minute)", async () => {
+    useFakeIntervals();
+    const fetchSpy = installFetch(emptyLists);
+    renderTerminal();
+    await screen.findByText("No orders");
+    await connectRealtime();
+    const baseline = orderRequests(fetchSpy);
+
+    await advance(29_000);
+    expect(orderRequests(fetchSpy) - baseline).toBe(0);
+    await advance(1_000);
+    expect(orderRequests(fetchSpy) - baseline).toBe(1);
+    await advance(30_000);
+    expect(orderRequests(fetchSpy) - baseline).toBe(2);
+  });
+
+  it("polls every 10 seconds while live with an open position (6 per minute)", async () => {
+    const count = await perMinute(
+      { ["GET " + accountBase + "/orders"]: () => success([]) },
+      () => screen.findByText("No orders"),
+      10_000,
+    );
+    expect(count).toBe(6);
+  });
+
+  it("polls every 10 seconds while live with a pending order only (6 per minute)", async () => {
+    const count = await perMinute(
+      { ["GET " + accountBase + "/positions"]: () => success([]) },
+      () => screen.findByText("PENDING"),
+      10_000,
+    );
+    expect(count).toBe(6);
+  });
+
+  it("switches between 10 and 30 seconds with the loaded lists, with one interval", async () => {
+    useFakeIntervals();
+    let open = false;
+    const fetchSpy = installFetch({
+      ["GET " + accountBase + "/orders"]: () => success([]),
+      ["GET " + accountBase + "/positions"]: () => success(open ? [position] : []),
+    });
+    renderTerminal();
+    await screen.findByText("No orders");
+    await connectRealtime();
+    const timers = vi.getTimerCount();
+    const baseline = orderRequests(fetchSpy);
+
+    open = true;
+    await advance(30_000);
+    expect(orderRequests(fetchSpy) - baseline).toBe(1);
+    expect(vi.getTimerCount()).toBe(timers);
+    await advance(10_000);
+    expect(orderRequests(fetchSpy) - baseline).toBe(2);
+
+    open = false;
+    await advance(10_000);
+    expect(orderRequests(fetchSpy) - baseline).toBe(3);
+    await advance(10_000);
+    await advance(10_000);
+    expect(orderRequests(fetchSpy) - baseline).toBe(3);
+    await advance(10_000);
+    expect(orderRequests(fetchSpy) - baseline).toBe(4);
+    expect(vi.getTimerCount()).toBe(timers);
+  });
+
+  it("returns to the 5-second poll when the socket drops", async () => {
+    useFakeIntervals();
+    const fetchSpy = installFetch();
+    renderTerminal();
+    await screen.findByText("PENDING");
+    const socket = await connectRealtime();
+    const baseline = orderRequests(fetchSpy);
+
+    act(() => {
+      socket.onclose?.(new CloseEvent("close"));
+    });
+    for (let step = 0; step < 3; step += 1) await advance(5_000);
+    expect(orderRequests(fetchSpy) - baseline).toBe(3);
+  });
+
+  it("refreshes once when an account frame shows a balance or margin change", async () => {
+    useFakeIntervals();
+    const fetchSpy = installFetch();
+    renderTerminal();
+    await screen.findByText("PENDING");
+    const socket = await connectRealtime();
+    const baseline = orderRequests(fetchSpy);
+
+    act(() => {
+      socket.message({
+        v: 1,
+        type: "ACCOUNT_RISK",
+        account: { ...realtimeAccount, floatingPnl: "11.00000000", equity: "100011.00000000" },
+      });
+    });
+    await advance(0);
+    expect(orderRequests(fetchSpy) - baseline).toBe(0);
+
+    act(() => {
+      socket.message({
+        v: 1,
+        type: "ACCOUNT_RISK",
+        account: { ...realtimeAccount, usedMargin: "0.00000000", freeMargin: "100010.00000000" },
+      });
+    });
+    await waitFor(() => expect(orderRequests(fetchSpy) - baseline).toBe(1));
+  });
+
+  it("coalesces a burst of account frames into one in-flight refresh and one follow-up", async () => {
+    useFakeIntervals();
+    let calls = 0;
+    let release: ((response: Response) => void) | undefined;
+    const fetchSpy = installFetch({
+      ["GET " + accountBase + "/orders"]: () => {
+        calls += 1;
+        if (calls !== 2) return success([pendingOrder]);
+        return new Promise<Response>((resolve) => {
+          release = resolve;
+        });
+      },
+    });
+    renderTerminal();
+    await screen.findByText("PENDING");
+    const socket = await connectRealtime();
+    const baseline = orderRequests(fetchSpy);
+
+    act(() => {
+      for (let step = 1; step <= 8; step += 1) {
+        socket.message({
+          v: 1,
+          type: "ACCOUNT_RISK",
+          account: { ...realtimeAccount, balance: String(100000 + step) + ".00000000" },
+        });
+      }
+    });
+    await advance(0);
+    expect(orderRequests(fetchSpy) - baseline).toBe(1);
+
+    release?.(success([pendingOrder]));
+    await advance(0);
+    await waitFor(() => expect(orderRequests(fetchSpy) - baseline).toBe(2));
+    await advance(0);
+    expect(orderRequests(fetchSpy) - baseline).toBe(2);
   });
 });

@@ -373,6 +373,11 @@ html[data-theme="dark"][data-prop-venturas-theme-scope="trader"]
   --pv-signal: #ff4d1a;
   --pv-line: rgb(245 243 238 / 0.12);
   --pv-muted: rgb(245 243 238 / 0.62);
+  /* The whole landing page is always dark, so shared components inside it (nav wordmark, footer
+     lockup) must use the dark-theme text tokens even when the app theme is light (FE-03).
+     Nothing under .landing-page uses these two tokens for a light surface. */
+  --foreground: var(--midnight-foreground);
+  --foreground-secondary: var(--midnight-foreground-secondary);
   --pv-ease: cubic-bezier(0.2, 0.7, 0.2, 1);
   background: var(--lp-paper);
   color: var(--lp-ink);

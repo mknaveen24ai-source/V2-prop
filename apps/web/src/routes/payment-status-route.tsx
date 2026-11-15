@@ -28,6 +28,7 @@ import { Separator } from "@propfirm/ui/components/separator";
 import { Skeleton } from "@propfirm/ui/components/skeleton";
 import { Spinner } from "@propfirm/ui/components/spinner";
 import { cn } from "@propfirm/ui/lib/utils";
+import { CheckoutPolicyAcceptance } from "../components/checkout-policy-acceptance";
 import { CommerceShell } from "../components/commerce-shell";
 import { ContentContainer } from "../components/content-container";
 import { PageHeader } from "../components/page-header";
@@ -451,12 +452,13 @@ function PaymentMethodForm({
 }) {
   const [submitting, setSubmitting] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
+  const [accepted, setAccepted] = React.useState(false);
   const submitGuard = React.useRef(false);
   const operation = React.useRef<Readonly<{ signature: string; key: string }> | null>(null);
 
   async function handleSubmit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (submitGuard.current) return;
+    if (submitGuard.current || !accepted) return;
     submitGuard.current = true;
     setSubmitting(true);
     setError(null);
@@ -469,7 +471,12 @@ function PaymentMethodForm({
         idempotencyKey = createCommerceIdempotencyKey("payment");
         operation.current = { signature, key: idempotencyKey };
       }
-      const payment = await initiateChallengePayment(checkoutId, idempotencyKey);
+      const payment = await initiateChallengePayment(
+        checkoutId,
+        idempotencyKey,
+        undefined,
+        accepted,
+      );
       if (
         payment.checkoutId !== checkoutId ||
         (payment.provider !== "NOWPAYMENTS" && payment.provider !== "MOCK")
@@ -510,6 +517,14 @@ function PaymentMethodForm({
               crypto options and payment instructions.
             </p>
           </div>
+          <div className="mt-4">
+            <CheckoutPolicyAcceptance
+              id="accept-checkout-policies"
+              checked={accepted}
+              disabled={submitting}
+              onCheckedChange={setAccepted}
+            />
+          </div>
         </form>
         {error === null ? null : (
           <Alert>
@@ -525,7 +540,7 @@ function PaymentMethodForm({
           form="payment-method-form"
           size="lg"
           className="w-full"
-          disabled={submitting}
+          disabled={submitting || !accepted}
         >
           {submitting ? (
             <Spinner data-icon="inline-start" />

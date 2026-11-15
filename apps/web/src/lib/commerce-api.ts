@@ -432,13 +432,14 @@ export async function initiateChallengePayment(
   checkoutId: string,
   idempotencyKey: string,
   client: ApiClient = createPublicApiClient(),
+  acceptCheckoutPolicies = false,
 ): Promise<PaymentInitiation> {
   const response = await client.request<unknown>(
     `/api/v1/challenge-checkouts/${encodeURIComponent(checkoutId)}/payments`,
     {
       method: "POST",
       headers: { "idempotency-key": idempotencyKey },
-      json: {},
+      json: acceptCheckoutPolicies ? { acceptCheckoutPolicies: true } : {},
     },
   );
   return parsePaymentInitiation(envelopeData(response));

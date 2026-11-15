@@ -48,6 +48,15 @@ describe("challenge commerce response boundaries", () => {
     ).resolves.toMatchObject({ checkoutLink });
   });
 
+  it("sends an empty body by default and acceptCheckoutPolicies true only when asked", async () => {
+    const client = clientReturning(paymentPayload());
+    await initiateChallengePayment(CHECKOUT_ID, "payment-idempotency-key", client);
+    await initiateChallengePayment(CHECKOUT_ID, "payment-idempotency-key", client, true);
+    const calls = vi.mocked(client.request).mock.calls;
+    expect(calls[0]?.[1]).toMatchObject({ json: {} });
+    expect(calls[1]?.[1]).toMatchObject({ json: { acceptCheckoutPolicies: true } });
+  });
+
   it.each(["NOWPAYMENTS", "MOCK", "PLISIO"])("reads the %s provider id", async (provider) => {
     const client = clientReturning(paymentPayload({ provider }));
 

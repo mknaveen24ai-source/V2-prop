@@ -56,6 +56,9 @@ describe("authoritative challenge payment status", () => {
     renderCommerceRoute(PAYMENT_ROUTE);
 
     await user.click(
+      await screen.findByRole("checkbox", { name: /I agree to the/ }, { timeout: 5_000 }),
+    );
+    await user.click(
       await screen.findByRole("button", { name: "Pay with crypto" }, { timeout: 5_000 }),
     );
 
@@ -70,7 +73,7 @@ describe("authoritative challenge payment status", () => {
     );
     const startCalls = callsFor(fetchSpy, "POST", PAYMENT_START_PATH);
     expect(startCalls).toHaveLength(1);
-    expect(startCalls[0]?.[1]?.body).toBe(JSON.stringify({}));
+    expect(startCalls[0]?.[1]?.body).toBe(JSON.stringify({ acceptCheckoutPolicies: true }));
     const headers = new Headers(startCalls[0]?.[1]?.headers);
     expect(headers.get("x-csrf-token")).toBe("payment-csrf-proof");
     expect(headers.get("idempotency-key")).toMatch(/^payment-[0-9a-f-]{36}$/);
@@ -85,10 +88,13 @@ describe("authoritative challenge payment status", () => {
 
     expect(await screen.findByText("Secure hosted checkout")).toBeVisible();
     expect(screen.queryByRole("radio")).not.toBeInTheDocument();
+    await user.click(
+      await screen.findByRole("checkbox", { name: /I agree to the/ }, { timeout: 5_000 }),
+    );
     await user.click(screen.getByRole("button", { name: "Pay with crypto" }));
 
     const startCall = callsFor(fetchSpy, "POST", PAYMENT_START_PATH)[0];
-    expect(startCall?.[1]?.body).toBe(JSON.stringify({}));
+    expect(startCall?.[1]?.body).toBe(JSON.stringify({ acceptCheckoutPolicies: true }));
   });
 
   it("reuses the same payment idempotency key after an initiation network failure", async () => {
@@ -100,7 +106,8 @@ describe("authoritative challenge payment status", () => {
     const user = userEvent.setup();
     renderCommerceRoute(PAYMENT_ROUTE);
 
-    const button = await screen.findByRole("button", { name: "Pay with crypto" });
+    await user.click(await screen.findByRole("checkbox", { name: /I agree to the/ }));
+    const button = screen.getByRole("button", { name: "Pay with crypto" });
     await user.click(button);
     expect(await screen.findByText(/Retry will safely reuse this request/)).toBeVisible();
     await user.click(button);
@@ -165,6 +172,9 @@ describe("authoritative challenge payment status", () => {
     const user = userEvent.setup();
     renderCommerceRoute(PAYMENT_ROUTE);
 
+    await user.click(
+      await screen.findByRole("checkbox", { name: /I agree to the/ }, { timeout: 5_000 }),
+    );
     await user.click(
       await screen.findByRole("button", { name: "Pay with crypto" }, { timeout: 5_000 }),
     );

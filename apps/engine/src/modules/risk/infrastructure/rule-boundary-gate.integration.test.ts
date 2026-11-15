@@ -33,6 +33,7 @@ import {
 import { LiveRiskService } from "../application/live-risk-service.js";
 import { UtcEvaluationCalendar } from "./configured-broker-calendar.js";
 import { DrizzleChallengeRiskPersistence } from "./drizzle-challenge-risk-persistence.js";
+import { DrizzleCompetitionRiskPersistence } from "./drizzle-competition-risk-persistence.js";
 import { DrizzleFundedStaticRiskPersistence } from "./drizzle-funded-static-risk-persistence.js";
 import { PostgresRiskObligationPersistence } from "./postgres-risk-obligation-persistence.js";
 
@@ -114,6 +115,7 @@ describe("ENG-GATE rule boundaries on the real tick path", () => {
       dailyRollover: new ApplyChallengeDailyRollover(challengeRisk),
       breachClaim: new ClaimChallengeTerminalBreach(challengeRisk),
       fundedBreachClaim: new DrizzleFundedStaticRiskPersistence(db.client),
+      competitionRisk: new DrizzleCompetitionRiskPersistence(db.client),
       clock,
       createId: randomUUID,
       obligations: new PostgresRiskObligationPersistence(db.client),
@@ -454,6 +456,213 @@ describe("ENG-GATE rule boundaries on the real tick path", () => {
         await test.runtime.stop();
       }
     });
+  });
+
+  describe("competition risk (5% daily loss of the day-start balance, 10% maximum of S = 100000)", () => {
+    let accountId: string;
+
+    const RULES = {
+      schema: "PROP_VENTURAS_COMPETITION_RULES",
+      version: 1,
+      startingBalance: "100000",
+      currency: "USD",
+      leverageByAssetClass: { FOREX: "30", METAL: "10", INDEX: "10" },
+      allowedSymbols: ["EURUSD"],
+      maxOpenPositions: 5,
+      maxLotSize: "2",
+      hedgingAllowed: false,
+      ranking: {
+        method: "PROFIT_PERCENT",
+        version: 1,
+        liveBasis: "EQUITY",
+        finalBasis: "SETTLED_BALANCE",
+        tieBreakers: ["LOWER_MAX_DRAWDOWN", "EARLIER_REGISTRATION", "ENTRY_PUBLIC_ID"],
+      },
+      risk: {
+        maxDailyLossPercent: "5",
+        maxDrawdownPercent: "10",
+        dailyReference: "BROKER_DAY_START_BALANCE",
+        maximumDrawdownReference: "STARTING_BALANCE",
+        consequence: "DISQUALIFY",
+      },
+      endPolicy: { positionHandling: "FORCE_CLOSE", stalePricePolicy: "HOLD_FINALIZATION" },
+    };
+
+    /** An ACTIVE competition, entry and account as the start worker leaves them, today's
+     * broker-day reference row, the static drawdown row and one open BUY lot of EURUSD from 1.1. */
+    async function seedCompetition(input: { dailyReference: string; dailyFloor: string }) {
+      const adminId = randomUUID();
+      const userId = randomUUID();
+      const competitionId = randomUUID();
+      const entryId = randomUUID();
+      const positionId = randomUUID();
+      accountId = randomUUID();
+      await db.client.query(
+        "INSERT INTO admin_identities(id,email_normalized,email_original,display_name,role,status,created_at,updated_at) VALUES($1,$2,$2,'Rule boundary fixture','SUPER_ADMIN','ACTIVE',$3,$3)",
+        [adminId, `${adminId}@rule-boundary.test`, NOW],
+      );
+      await db.client.query(
+        "INSERT INTO users(id,display_number,email_normalized,email_original,status,created_at,updated_at) VALUES($1,996104,$2,$2,'ACTIVE',$3,$3)",
+        [userId, `${userId}@rule-boundary.test`, NOW],
+      );
+      await db.client.query(
+        `INSERT INTO competitions
+           (id,public_competition_id,slug,title,description,status,visibility,start_mode,
+            registration_opens_at,registration_closes_at,scheduled_start_at,duration_seconds,
+            real_participant_count,real_entries_per_user,eligibility_config,current_rule_version,
+            rank_version,final_rank_validated,created_by_admin_id,created_at,updated_at,version)
+         VALUES($1,$2,$3,'Rule boundary','Tick-path competition fixture','ACTIVE','PUBLIC',
+                'FIXED_SCHEDULE',$4,$5,$6,3600,1,1,'{}',1,0,false,$7,$6,$6,0)`,
+        [
+          competitionId,
+          `PZ-COMP-${competitionId}`,
+          `rule-boundary-${competitionId}`,
+          new Date(NOW.getTime() - 2 * 86_400_000),
+          new Date(NOW.getTime() - 86_400_000),
+          NOW,
+          adminId,
+        ],
+      );
+      await db.client.query(
+        `INSERT INTO trading_accounts(id,user_id,public_account_id,purpose,currency,starting_balance,balance,equity_snapshot,floating_pnl_snapshot,realized_pnl_snapshot,used_margin_snapshot,status,rule_snapshot,rule_snapshot_version,created_at,updated_at,activated_at,version)
+         VALUES($1::uuid,$2,$1::text,'COMPETITION','USD',100000,100000,100000,0,0,0,'ACTIVE',$3::jsonb,1,$4,$4,$4,1)`,
+        [accountId, userId, JSON.stringify(RULES), NOW],
+      );
+      await db.client.query(
+        `INSERT INTO competition_entries
+           (id,public_entry_id,competition_id,user_id,trading_account_id,participant_type,status,
+            registration_sequence,public_alias,rule_version,registered_at,maximum_drawdown_percent,created_at,updated_at)
+         VALUES($1,$2,$3,$4,$5,'REAL','ACTIVE',1,'Rule boundary',1,$6,0,$6,$6)`,
+        [entryId, `PZ-CE-${entryId}`, competitionId, userId, accountId, NOW],
+      );
+      await db.client.query(
+        `INSERT INTO daily_risk_states(id,trading_account_id,broker_trading_day,reference_balance,reference_equity,daily_reference,daily_floor,reference_source,captured_at,rule_snapshot_version)
+         VALUES($1,$2,$3,$4,$4,$4,$5,'BROKER_DAY_START_BALANCE',$6,1)`,
+        [randomUUID(), accountId, DAY, input.dailyReference, input.dailyFloor, NOW],
+      );
+      await db.client.query(
+        "INSERT INTO drawdown_states(trading_account_id,drawdown_type,highest_balance,reference_balance,current_floor,rule_percent,updated_at) VALUES($1,'STATIC',NULL,100000,90000,10,$2)",
+        [accountId, NOW],
+      );
+      await db.client.query(
+        "INSERT INTO positions(id,trading_account_id,symbol,side,initial_volume,open_volume,entry_price,opened_at,status,version) VALUES($1,$2,'EURUSD','BUY',1,1,1.1,$3,'OPEN',0)",
+        [positionId, accountId, NOW],
+      );
+      await db.client.query(
+        "INSERT INTO trade_executions(id,trading_account_id,position_id,execution_type,symbol,side,volume,execution_price,required_margin,executed_at,created_at) VALUES($1,$2,$3,'OPEN','EURUSD','BUY',1,1.1,1000,$4,$4)",
+        [randomUUID(), accountId, positionId, NOW],
+      );
+    }
+
+    async function breaches() {
+      return (
+        await db.client.query<{
+          rule_type: string;
+          status: string;
+          profile_type: string;
+          equity: string;
+          threshold: string;
+          reference_value: string;
+        }>(
+          "SELECT rule_type,status,profile_type,evidence->>'observedEquity' AS equity,threshold::text,reference_value::text FROM risk_breaches WHERE trading_account_id=$1",
+          [accountId],
+        )
+      ).rows;
+    }
+
+    async function accountStatus() {
+      return (
+        await db.client.query<{ status: string }>(
+          "SELECT status FROM trading_accounts WHERE id=$1",
+          [accountId],
+        )
+      ).rows[0]!.status;
+    }
+
+    async function entryStatus() {
+      return (
+        await db.client.query<{ status: string }>(
+          "SELECT status FROM competition_entries WHERE trading_account_id=$1",
+          [accountId],
+        )
+      ).rows[0]!.status;
+    }
+
+    // Equity = 100000 + (bid - 1.1) x 100000. Floor = reference x (1 - percent / 100).
+    // Daily: reference 100000, 5% -> floor 95000 at bid 1.05000 (inside 1.05001 = 95001, past
+    //   1.04999 = 94999); the 10% maximum floor 90000 is far below.
+    // Maximum: the day started at 94000 (daily floor 94000 x 0.95 = 89300), so the daily rule is
+    //   not reached; maximum 10% of S = 100000 -> floor 90000 at bid 1.00000 (inside 1.00001 =
+    //   90001, past 0.99999 = 89999).
+    it.each([
+      [
+        "daily loss",
+        { dailyReference: "100000", dailyFloor: "95000" },
+        "1.05001",
+        "1.05000",
+        "1.04999",
+        "COMPETITION_DAILY_LOSS",
+        "95000",
+        "95000.00000000",
+        "100000.00000000",
+      ],
+      [
+        "maximum drawdown",
+        { dailyReference: "94000", dailyFloor: "89300" },
+        "1.00001",
+        "1.00000",
+        "0.99999",
+        "COMPETITION_MAXIMUM_DRAWDOWN",
+        "90000",
+        "90000.00000000",
+        "100000.00000000",
+      ],
+    ] as const)(
+      "%s: one tick inside does nothing, at the limit breaches once, one tick past adds nothing",
+      async (_name, states, inside, atLimit, past, ruleType, limitEquity, threshold, reference) => {
+        await seedCompetition(states);
+        const test = engine();
+        try {
+          await test.start();
+          expect(test.runtime.hotState!.requireAccount(accountId)).toMatchObject({
+            purpose: "COMPETITION",
+            status: "ACTIVE",
+          });
+
+          const acceptedBeforeInside = test.accepted();
+          await test.emit(tick(inside));
+          expect(test.accepted()).toBe(acceptedBeforeInside + 1);
+          expect(await breaches()).toEqual([]);
+          expect(await accountStatus()).toBe("ACTIVE");
+          expect(await entryStatus()).toBe("ACTIVE");
+          expect(test.runtime.hotState!.requireAccount(accountId).status).toBe("ACTIVE");
+
+          await test.emit(tick(atLimit));
+          expect(await breaches()).toEqual([
+            {
+              rule_type: ruleType,
+              status: "PROCESSING",
+              profile_type: "COMPETITION",
+              equity: limitEquity,
+              threshold,
+              reference_value: reference,
+            },
+          ]);
+          expect(await accountStatus()).toBe("BREACH_PROCESSING");
+          expect(await entryStatus()).toBe("DISQUALIFIED");
+          expect(test.runtime.hotState!.requireAccount(accountId).status).toBe("BREACH_PROCESSING");
+
+          const acceptedBeforeRedelivery = test.accepted();
+          await test.emit(tick(past));
+          await test.emit(tick(atLimit));
+          expect(test.accepted()).toBe(acceptedBeforeRedelivery + 2);
+          expect(await breaches()).toHaveLength(1);
+          expect(test.marketData.status().statistics.processingFailures).toBe(0);
+        } finally {
+          await test.runtime.stop();
+        }
+      },
+    );
   });
 
   describe("protective exits (SL/TP on the executable close side)", () => {

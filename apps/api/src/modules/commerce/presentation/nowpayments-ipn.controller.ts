@@ -62,6 +62,8 @@ export class NowPaymentsIpnController {
       request.ip ?? "unknown",
       Array.isArray(userAgent) ? userAgent.join(",") : (userAgent ?? "unknown"),
     );
+    // R-06: on a cold process the Redis client is not open yet; connect before the rate limit.
+    await this.clients.connect();
     await assertRateLimit(
       new RedisSecurityCoordinator(this.clients.redis),
       "nowpayments-ipn",

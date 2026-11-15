@@ -105,7 +105,7 @@ export class TradingHistoryService {
   private readonly cache: HistoricalBarsCache;
   private readonly coordinator: SecurityCoordinator;
 
-  constructor(@Inject(RuntimeClients) clients: RuntimeClients) {
+  constructor(@Inject(RuntimeClients) private readonly clients: RuntimeClients) {
     this.cache = new HistoricalBarsCache(
       new BiQuoteHistoricalMarketDataProvider({
         baseUrl: this.config.history.baseUrl,
@@ -117,6 +117,8 @@ export class TradingHistoryService {
   }
 
   async getBars(userId: string, query: HistoricalBarsQuery): Promise<TraderHistoricalBars> {
+    // R-06: on a cold process the Redis client is not open yet; connect before the rate limit.
+    await this.clients.connect();
     await assertRateLimit(
       this.coordinator,
       "trading-history",

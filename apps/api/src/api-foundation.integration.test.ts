@@ -644,6 +644,7 @@ describe("live API foundation", () => {
     expect(ordinary.status).toBe(400);
 
     const clients = app.get(RuntimeClients);
+    const connect = vi.spyOn(clients, "connect").mockResolvedValue(undefined);
     const rateLimit = vi.spyOn(clients.redis, "eval").mockResolvedValue([1, 60]);
     const receiver = app.get(ReceivePaymentIpnUseCase);
     const execute = vi.spyOn(receiver, "execute").mockImplementation((input) => {
@@ -665,6 +666,7 @@ describe("live API foundation", () => {
     } finally {
       execute.mockRestore();
       rateLimit.mockRestore();
+      connect.mockRestore();
     }
   });
 

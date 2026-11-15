@@ -27,6 +27,7 @@ describe("historical chart Redis rate limit", () => {
     });
     const service = new TradingHistoryService({
       redis: { eval: evalMock },
+      connect: vi.fn().mockResolvedValue(undefined),
     } as unknown as RuntimeClients);
     await service.getBars("trader-1", query);
     await service.getBars("trader-1", query);
@@ -42,10 +43,57 @@ describe("historical chart Redis rate limit", () => {
   it("fails closed when Redis coordination fails", async () => {
     const service = new TradingHistoryService({
       redis: { eval: vi.fn().mockRejectedValue(new Error("Redis down")) },
+      connect: vi.fn().mockResolvedValue(undefined),
     } as unknown as RuntimeClients);
     await expect(service.getBars("trader-1", query)).rejects.toMatchObject({
       code: "SECURITY_COORDINATION_UNAVAILABLE",
     });
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it("R-06: serves the first request on a cold process by connecting Redis before the rate limit", async () => {
+    let open = false;
+    // Like node-redis, a command on a client that is not open fails instead of running.
+    const evalMock = vi.fn(() =>
+      open ? Promise.resolve([1, 60]) : Promise.reject(new Error("The client is closed")),
+    );
+    const connect = vi.fn(() => {
+      open = true;
+      return Promise.resolve();
+    });
+    const service = new TradingHistoryService({
+      redis: {
+        get isOpen() {
+          return open;
+        },
+        eval: evalMock,
+      },
+      connect,
+    } as unknown as RuntimeClients);
+    await expect(service.getBars("trader-cold", query)).resolves.toMatchObject({
+      symbol: "EURUSD",
+    });
+    expect(connect).toHaveBeenCalledOnce();
+    expect(evalMock).toHaveBeenCalledOnce();
+    expect(connect.mock.invocationCallOrder[0]).toBeLessThan(
+      evalMock.mock.invocationCallOrder[0] ?? 0,
+    );
+  });
+
+  it("R-06: stays fail closed when Redis cannot be connected", async () => {
+    const evalMock = vi.fn(() => Promise.reject(new Error("The client is closed")));
+    const service = new TradingHistoryService({
+      redis: { isOpen: false, eval: evalMock },
+      connect: vi
+        .fn()
+        .mockRejectedValue(
+          Object.assign(new Error("connect ECONNREFUSED"), { code: "ECONNREFUSED" }),
+        ),
+    } as unknown as RuntimeClients);
+    await expect(service.getBars("trader-down", query)).rejects.toMatchObject({
+      code: "ECONNREFUSED",
+    });
+    expect(evalMock).not.toHaveBeenCalled();
     expect(fetch).not.toHaveBeenCalled();
   });
 });

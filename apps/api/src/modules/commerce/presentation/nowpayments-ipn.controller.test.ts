@@ -24,6 +24,9 @@ function setup(
     pinned?: NowPaymentsIpnSignatureProfile;
     insert?: () => Promise<{ id: string; inserted: boolean }>;
     rateEval?: () => Promise<unknown>;
+    /** Cold process: the Redis client is not open until `clients.connect()` runs. */
+    cold?: boolean;
+    connect?: () => Promise<void>;
   } = {},
 ) {
   const inserts: InsertInboxInput[] = [];
@@ -48,11 +51,30 @@ function setup(
       }),
   } as unknown as PaymentProvider;
   const receiver = new ReceivePaymentIpnUseCase(persistence, provider, { now: () => NOW }, 65_536);
+  let open = options.cold !== true;
+  const rateEval = options.rateEval ?? (() => Promise.resolve([1, 60]));
+  // Like node-redis, a command on a client that is not open fails instead of running.
+  const evalMock = vi.fn(() =>
+    open ? rateEval() : Promise.reject(new Error("The client is closed")),
+  );
+  const connect = vi.fn(
+    options.connect ??
+      (() => {
+        open = true;
+        return Promise.resolve();
+      }),
+  );
   const clients = {
-    redis: { eval: vi.fn(options.rateEval ?? (() => Promise.resolve([1, 60]))) },
+    redis: {
+      get isOpen() {
+        return open;
+      },
+      eval: evalMock,
+    },
+    connect,
   } as unknown as RuntimeClients;
   const controller = new NowPaymentsIpnController(receiver, clients);
-  return { controller, inserts, invalid, unparseable, persistence };
+  return { controller, inserts, invalid, unparseable, persistence, connect, evalMock };
 }
 
 interface FakeRequest {
@@ -293,5 +315,33 @@ describe("NowPaymentsIpnController (NP-R1 signature profiles, NP-A2 route side)"
       code: "RATE_LIMITED",
     });
     expect(limited.inserts).toHaveLength(0);
+  });
+
+  it("R-06: accepts the first callback on a cold process by connecting Redis before the rate limit", async () => {
+    const cold = setup({ cold: true });
+    const valid = computeIpnSignature(SECRET, "SORTED_RECURSIVE_JS_NUMBERS", BODY);
+    await expect(cold.controller.receive(request(BODY, valid) as never)).resolves.toEqual({
+      received: true,
+    });
+    expect(cold.inserts).toHaveLength(1);
+    expect(cold.connect).toHaveBeenCalledOnce();
+    expect(cold.evalMock).toHaveBeenCalledOnce();
+    expect(cold.connect.mock.invocationCallOrder[0]).toBeLessThan(
+      cold.evalMock.mock.invocationCallOrder[0] ?? 0,
+    );
+  });
+
+  it("R-06: stays fail closed when Redis cannot be connected: nothing is stored and no 200 is sent", async () => {
+    const down = setup({
+      cold: true,
+      connect: () =>
+        Promise.reject(Object.assign(new Error("connect ECONNREFUSED"), { code: "ECONNREFUSED" })),
+    });
+    const valid = computeIpnSignature(SECRET, "SORTED_RECURSIVE_JS_NUMBERS", BODY);
+    await expect(down.controller.receive(request(BODY, valid) as never)).rejects.toMatchObject({
+      code: "ECONNREFUSED",
+    });
+    expect(down.evalMock).not.toHaveBeenCalled();
+    expect(down.inserts).toHaveLength(0);
   });
 });

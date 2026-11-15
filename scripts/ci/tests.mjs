@@ -21,7 +21,7 @@ export const suites = {
   marketing: { dir: "apps/marketing", count: 107 },
   support: { dir: "apps/support", count: 54 },
   ui: { dir: "packages/ui", count: 20 },
-  worker: { dir: "apps/worker", count: 133 },
+  worker: { dir: "apps/worker", count: 140 },
   database: { dir: "packages/database", count: 380 },
   config: { dir: "packages/config", count: 259 },
   shared: { dir: "packages/shared", count: 397 },
@@ -32,7 +32,7 @@ export const suites = {
   "database-integration": { dir: "packages/database", count: 1016, integration: true },
   "api-integration": { dir: "apps/api", count: 1130, integration: true, shards: 2 },
   "engine-integration": { dir: "apps/engine", count: 567, integration: true },
-  "worker-integration": { dir: "apps/worker", count: 12, integration: true },
+  "worker-integration": { dir: "apps/worker", count: 13, integration: true },
   "qualification-integration": {
     dir: ".",
     count: 39,
@@ -317,8 +317,8 @@ export function aggregate(directory, expectedIdentity = identity(), publish = tr
     result[suite.integration ? "integration" : "units"] += count;
   }
   checkFileCoverage(inventories, discoverApplicationTests());
-  assert.equal(result.units, 4990);
-  assert.equal(result.integration, 2791);
+  assert.equal(result.units, 4997);
+  assert.equal(result.integration, 2792);
   writeJson(resolve(directory, "summary.json"), result);
   const summary = `Verified ${result.units}/${result.units} units and ${result.integration}/${result.integration} integration tests. All shard files are present exactly once.\n\n${Object.entries(
     result.shards,

@@ -527,6 +527,54 @@ tests:
         alertname: WorkerHeartbeatStale
         exp_alerts: []
 
+  # ---- WorkerInstanceHeartbeatStale ----------------------------------------------------------
+  - name: WorkerInstanceHeartbeatStale fires for a dead replica row and ignores the shared row
+    interval: 1m
+    input_series:
+      - series: 'prop_venturas_worker_heartbeat_age_seconds{service="api",name="WORKER_PROCESS:worker-dead"}'
+        values: "5 5 300 300 300 300"
+      - series: 'prop_venturas_worker_heartbeat_age_seconds{service="api",name="WORKER_PROCESS:worker-live"}'
+        values: "5x6"
+      - series: 'prop_venturas_worker_heartbeat_age_seconds{service="api",name="WORKER_PROCESS"}'
+        values: "300x6"
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: WorkerInstanceHeartbeatStale
+        exp_alerts:
+          - exp_labels: { severity: warning, name: "WORKER_PROCESS:worker-dead" }
+            exp_annotations:
+              summary: "A Worker replica stopped writing its heartbeat"
+              description: "One Worker replica missed its per-instance heartbeat for over 2 minutes. It crashed or is stalled while another replica may keep the shared heartbeat fresh. A clean stop removes its own row, so this fires only for a crash. It clears when the row is pruned after 10 minutes."
+  - name: WorkerInstanceHeartbeatStale stays quiet when only the shared row is old
+    interval: 1m
+    input_series:
+      - series: 'prop_venturas_worker_heartbeat_age_seconds{service="api",name="WORKER_PROCESS"}'
+        values: "300x6"
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: WorkerInstanceHeartbeatStale
+        exp_alerts: []
+
+  # ---- WorkerJobLoopStale --------------------------------------------------------------------
+  - name: WorkerJobLoopStale fires for a stale loop and is silent at 0
+    interval: 1m
+    input_series:
+      - series: 'prop_venturas_worker_job_loop_stale{job="worker",instance="worker:4200",loop="fraud-detection"}'
+        values: "0 0 1 1 1 1"
+      - series: 'prop_venturas_worker_job_loop_stale{job="worker",instance="worker:4200",loop="competitions"}'
+        values: "0x6"
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: WorkerJobLoopStale
+        exp_alerts:
+          - exp_labels: { severity: warning, instance: "worker:4200", loop: fraud-detection }
+            exp_annotations:
+              summary: "Worker job loop fraud-detection is stale"
+              description: "A Worker job loop has not completed a run within its limit (JOB_LOOP_STALE). The replica's /health is unhealthy and the supervisor should restart it."
+      - eval_time: 1m
+        alertname: WorkerJobLoopStale
+        exp_alerts: []
+
   # ---- BackupNotRun26h -----------------------------------------------------------------------
   - name: BackupNotRun26h fires 27 hours after the last good backup
     interval: 1m

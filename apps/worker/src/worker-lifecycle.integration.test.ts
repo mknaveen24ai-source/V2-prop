@@ -12,6 +12,7 @@ import {
   type IsolatedTestDatabase,
 } from "@propfirm/database/test-utils";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
+import { InstanceHeartbeat } from "./instance-heartbeat.js";
 import { checkWorkerHealth, postgresHeartbeatAgeReader } from "./health.js";
 
 // R-03 / R-05 against a disposable PostgreSQL: the real Worker entry (src/main.ts) runs as a child
@@ -225,5 +226,40 @@ describe("Worker process lifecycle against PostgreSQL", () => {
       httpStatus: 503,
       body: { reason: "DATABASE_UNAVAILABLE", database: "down" },
     });
+  }, 60_000);
+
+  it("the instance heartbeat prunes only old instance rows and removes its own row on stop", async () => {
+    const own = createDatabaseClient({
+      databaseUrl: isolatedUrl,
+      pool: { max: 1, connectionTimeoutMillis: 1_000 },
+    });
+    try {
+      await own.query("DELETE FROM worker_heartbeats WHERE starts_with(name,'WORKER_PROCESS')", []);
+      await recordWorkerHeartbeat(own, "WORKER_PROCESS", "COMPLETED");
+      await recordWorkerHeartbeat(own, "WORKER_PROCESS:x", "COMPLETED");
+      await recordWorkerHeartbeat(own, "WORKER_PROCESS:y", "COMPLETED");
+      await own.query(
+        "UPDATE worker_heartbeats SET last_seen_at = public.prop_venturas_risk_now() - interval '700 seconds' WHERE name IN ('WORKER_PROCESS:x')",
+        [],
+      );
+      const names = async () =>
+        (
+          await own.query<{ name: string }>(
+            "SELECT name FROM worker_heartbeats WHERE starts_with(name,'WORKER_PROCESS') ORDER BY name",
+            [],
+          )
+        ).rows.map((row) => row.name);
+      const heartbeat = new InstanceHeartbeat({
+        database: own,
+        instanceId: "me",
+        readLoops: () => [],
+      });
+      await heartbeat.beat();
+      expect(await names()).toEqual(["WORKER_PROCESS", "WORKER_PROCESS:me", "WORKER_PROCESS:y"]);
+      await heartbeat.stop();
+      expect(await names()).toEqual(["WORKER_PROCESS", "WORKER_PROCESS:y"]);
+    } finally {
+      await own.close();
+    }
   }, 60_000);
 });

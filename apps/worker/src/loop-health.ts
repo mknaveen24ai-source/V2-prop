@@ -4,6 +4,7 @@
  * fails when any registered loop has not ticked within its own interval times a margin, so a
  * wedged or dead loop is visible even while the shared database heartbeat is fresh.
  */
+import { registerGauges, type MetricsRegistry } from "@propfirm/shared/observability/node";
 
 /** Stale after this many intervals without a tick. */
 export const LOOP_STALE_INTERVAL_MARGIN = 5;
@@ -82,4 +83,19 @@ export function startLoop<T extends TickingLoop>(
   );
   options.worker.start();
   return options.worker;
+}
+
+/** R-09B: 1 for each loop past its limit, 0 otherwise, read when Prometheus scrapes. */
+export function registerLoopHealthGauges(registry: MetricsRegistry, health: LoopHealth): void {
+  registerGauges(registry, [
+    {
+      name: "prop_venturas_worker_job_loop_stale",
+      help: "1 when a Worker job loop has not completed a run within its limit (the JOB_LOOP_STALE health reason), else 0.",
+      labelNames: ["loop"],
+      collect: () =>
+        health
+          .snapshot()
+          .map((loop) => ({ value: loop.stale ? 1 : 0, labels: { loop: loop.name } })),
+    },
+  ]);
 }

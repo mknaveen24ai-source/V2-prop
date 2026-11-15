@@ -177,6 +177,28 @@ groups:
           summary: "The Worker heartbeat is missing or older than 2 minutes"
           description: "The Worker writes its WORKER_PROCESS heartbeat every 15 seconds. It is stalled, down, or the database cannot be read."
 
+      - alert: WorkerInstanceHeartbeatStale
+        # R-09B: each Worker replica writes WORKER_PROCESS:<instanceId>; the shared WORKER_PROCESS row
+        # (WorkerHeartbeatStale) can stay fresh while one replica is dead.
+        expr: |
+          max by (name) (prop_venturas_worker_heartbeat_age_seconds{name=~"WORKER_PROCESS:.+"}) > 120
+        for: 1m
+        labels:
+          severity: warning
+        annotations:
+          summary: "A Worker replica stopped writing its heartbeat"
+          description: "One Worker replica missed its per-instance heartbeat for over 2 minutes. It crashed or is stalled while another replica may keep the shared heartbeat fresh. A clean stop removes its own row, so this fires only for a crash. It clears when the row is pruned after 10 minutes."
+
+      - alert: WorkerJobLoopStale
+        expr: |
+          max by (instance, loop) (prop_venturas_worker_job_loop_stale) == 1
+        for: 2m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Worker job loop {{ $labels.loop }} is stale"
+          description: "A Worker job loop has not completed a run within its limit (JOB_LOOP_STALE). The replica's /health is unhealthy and the supervisor should restart it."
+
       - alert: BackupNotRun26h
         # DATABASE_BACKUP is the worker_heartbeats row the backup job writes on each good backup.
         # Absent means no backup has ever been recorded.

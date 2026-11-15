@@ -124,7 +124,7 @@ describe("every job loop is tracked (R-09)", () => {
     for (const name of loops) expect(main).toContain(`name: "${name}"`);
     const startLoopCalls = main.match(/startLoop\(/g) ?? [];
     expect(startLoopCalls).toHaveLength(loops.length);
-    const direct = main.match(/\b(?!operationalReporter)\w+\.start\(\)/g) ?? [];
+    const direct = main.match(/\b(?!operationalReporter|instanceHeartbeat)\w+\.start\(\)/g) ?? [];
     expect(direct).toEqual([]);
   });
 

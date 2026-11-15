@@ -43,7 +43,8 @@ import {
   createWorkerHealthRoute,
   postgresHeartbeatAgeReader,
 } from "./health.js";
-import { LoopHealth, startLoop } from "./loop-health.js";
+import { InstanceHeartbeat } from "./instance-heartbeat.js";
+import { LoopHealth, registerLoopHealthGauges, startLoop } from "./loop-health.js";
 import { shutdownWorker } from "./shutdown.js";
 
 const config = loadWorkerConfig();
@@ -94,6 +95,12 @@ const operationalReporter = new OperationalReporter(database, "worker");
 // /health is healthy as soon as the listener is up.
 await recordWorkerHeartbeat(database, WORKER_HEARTBEAT_NAME, "PROCESSING");
 operationalReporter.start();
+const instanceHeartbeat = new InstanceHeartbeat({
+  database,
+  instanceId,
+  readLoops: () => loopHealth.snapshot(),
+});
+instanceHeartbeat.start();
 // MANUAL-NEWS-001: calendar publication belongs exclusively to Admin.
 // Phase 9: the account lifecycle (inactivity and unpaid-expiry terminals) is owned by the API
 // sweep; the legacy funded 30-day inactivity worker is retired and no longer started.
@@ -201,6 +208,7 @@ const keepAlive = setInterval(() => undefined, 60_000);
 // Internal-only listener for the container health check and Prometheus: published nowhere,
 // proxied by nothing (compose keeps it on the internal network).
 const registry = createMetricsRegistry("worker");
+registerLoopHealthGauges(registry, loopHealth);
 registerPoolMetrics(registry, {
   main: () => databaseOperationalMetrics(database.pool).pool,
   health: () => databaseOperationalMetrics(healthDatabase.pool).pool,
@@ -244,6 +252,7 @@ function shutdown(): void {
       { name: "challenge-completion", stop: () => challengeCompletion.stop() },
       { name: "friday-sessions", stop: () => fridaySessions.stop() },
       { name: "operational-reporter", stop: () => operationalReporter.stop() },
+      { name: "instance-heartbeat", stop: () => instanceHeartbeat.stop() },
     ],
     timeoutMilliseconds: config.shutdownTimeoutMilliseconds,
     closeResources: async () => {

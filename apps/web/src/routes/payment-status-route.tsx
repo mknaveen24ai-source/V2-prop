@@ -453,8 +453,17 @@ function PaymentMethodForm({
   const [submitting, setSubmitting] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
   const [accepted, setAccepted] = React.useState(false);
+  const [failureCount, setFailureCount] = React.useState(0);
   const submitGuard = React.useRef(false);
+  const submitButton = React.useRef<HTMLButtonElement>(null);
   const operation = React.useRef<Readonly<{ signature: string; key: string }> | null>(null);
+
+  // After a failed start the button is disabled while submitting, which drops keyboard focus.
+  // Return it to the button (the error alert is announced by its own role) so the retry is one key
+  // press away. failureCount stays 0 on first render and on success, so focus is never stolen then.
+  React.useEffect(() => {
+    if (failureCount > 0 && !submitting) submitButton.current?.focus();
+  }, [failureCount, submitting]);
 
   async function handleSubmit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -491,6 +500,7 @@ function PaymentMethodForm({
           ? "The payment service could not be reached. Retry will safely reuse this request."
           : "Payment could not be started. The order remains available for a safe retry.",
       );
+      setFailureCount((count) => count + 1);
     } finally {
       submitGuard.current = false;
       setSubmitting(false);
@@ -536,6 +546,7 @@ function PaymentMethodForm({
       </CardContent>
       <CardFooter>
         <Button
+          ref={submitButton}
           type="submit"
           form="payment-method-form"
           size="lg"

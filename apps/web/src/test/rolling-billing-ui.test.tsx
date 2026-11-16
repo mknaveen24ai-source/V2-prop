@@ -1,4 +1,4 @@
-import { render, screen, waitFor, fireEvent } from "@testing-library/react";
+import { cleanup, render, screen, waitFor, fireEvent } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -353,6 +353,29 @@ describe("rolling checkout panel", () => {
     );
   });
 
+  it("shows no policy acceptance block for a renewal, and the shared one with the same id for a purchase", () => {
+    mountPanel(
+      <RollingCheckoutPanel
+        intent={{ kind: "renewal", subscriptionId: SUB }}
+        offeredWeeks={[1, 2]}
+      />,
+    );
+    expect(screen.queryByRole("checkbox")).not.toBeInTheDocument();
+    cleanup();
+    mountPanel(
+      <RollingCheckoutPanel
+        intent={{ kind: "purchase", productId: ID(9) }}
+        offeredWeeks={[1, 2]}
+      />,
+    );
+    const box = screen.getByRole("checkbox", {
+      name: "I agree to the Terms, the Refund Policy and the Risk Disclosure.",
+    });
+    expect(box.id).toMatch(/^accept-policies-/);
+    expect(screen.getByRole("link", { name: "Terms" })).toHaveClass("underline");
+    expect(screen.getByRole("link", { name: "Risk Disclosure" })).toHaveClass("underline");
+  });
+
   it("shows the unavailable state when the server does not offer rolling billing", async () => {
     const user = userEvent.setup();
     const spy = stubFetch(() => failure(404));
@@ -368,6 +391,27 @@ describe("rolling checkout panel", () => {
       screen.queryByRole("button", { name: "Create payment invoice" }),
     ).not.toBeInTheDocument();
     expect(bodies(spy, "/renewals")).toHaveLength(0);
+  });
+
+  it("enables the purchase invoice button only while the policy box is ticked", async () => {
+    const user = userEvent.setup();
+    stubFetch((url) => (url.endsWith("/billing/quotes") ? json(QUOTE) : failure(404)));
+    mountPanel(
+      <RollingCheckoutPanel
+        intent={{ kind: "purchase", productId: ID(9) }}
+        offeredWeeks={[1, 2, 3, 4]}
+      />,
+    );
+    await user.click(screen.getByLabelText("2 weeks"));
+    await user.click(screen.getByRole("button", { name: "Review price" }));
+    await screen.findByText("USD 29.98", { selector: "dd.font-semibold" });
+    const submit = screen.getByRole("button", { name: "Create payment invoice" });
+    const box = screen.getByRole("checkbox");
+    expect(submit).toBeDisabled();
+    await user.click(box);
+    expect(submit).toBeEnabled();
+    await user.click(box);
+    expect(submit).toBeDisabled();
   });
 
   it("requires the policy checkbox for a purchase and blocks an unattributed multi-week policy", async () => {

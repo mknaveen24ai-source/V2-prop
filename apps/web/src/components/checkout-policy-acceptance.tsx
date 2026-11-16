@@ -23,15 +23,30 @@ export function CheckoutPolicyAcceptance({
       />
       <label htmlFor={id}>
         I agree to the{" "}
-        <a href={policyPath("TERMS")} target="_blank" rel="noopener noreferrer">
+        <a
+          className="underline focus-visible:outline-2 focus-visible:outline-offset-2"
+          href={policyPath("TERMS")}
+          target="_blank"
+          rel="noopener noreferrer"
+        >
           Terms
         </a>
         , the{" "}
-        <a href={policyPath("REFUND")} target="_blank" rel="noopener noreferrer">
+        <a
+          className="underline focus-visible:outline-2 focus-visible:outline-offset-2"
+          href={policyPath("REFUND")}
+          target="_blank"
+          rel="noopener noreferrer"
+        >
           Refund Policy
         </a>{" "}
         and the{" "}
-        <a href={policyPath("RISK_DISCLOSURE")} target="_blank" rel="noopener noreferrer">
+        <a
+          className="underline focus-visible:outline-2 focus-visible:outline-offset-2"
+          href={policyPath("RISK_DISCLOSURE")}
+          target="_blank"
+          rel="noopener noreferrer"
+        >
           Risk Disclosure
         </a>
         .

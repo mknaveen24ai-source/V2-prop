@@ -1,4 +1,4 @@
-import { act, screen } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { PAYMENT_POLL_INTERVAL_MS } from "../routes/payment-status-route";
@@ -180,6 +180,27 @@ describe("authoritative challenge payment status", () => {
     );
     expect(await screen.findByText("Payment not started")).toBeVisible();
     expect(screen.queryByRole("link", { name: "Open crypto checkout" })).not.toBeInTheDocument();
+  });
+
+  it("returns keyboard focus to the pay button after a failed payment start, not on first render", async () => {
+    installCommerceFetch({
+      ["POST " + PAYMENT_START_PATH]: failure(500, "PAYMENT_UNAVAILABLE"),
+    });
+    const user = userEvent.setup();
+    renderCommerceRoute(PAYMENT_ROUTE);
+
+    const box = await screen.findByRole("checkbox", { name: /I agree to the/ }, { timeout: 5_000 });
+    const button = await screen.findByRole("button", { name: "Pay with crypto" });
+    expect(button).not.toHaveFocus();
+    await user.click(box);
+    expect(box).toHaveFocus();
+    // Submit from the checkbox (Enter key): focus is not on the button when the start fails.
+    fireEvent.submit(document.getElementById("payment-method-form")!);
+    expect(await screen.findByText("Payment not started")).toBeVisible();
+    expect(screen.getByRole("alert")).toHaveTextContent("Payment could not be started");
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: "Pay with crypto" })).toHaveFocus(),
+    );
   });
 
   it("shows confirmed payment and a real challenge destination after fulfillment", async () => {

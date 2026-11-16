@@ -14,7 +14,7 @@ import { fileURLToPath } from "node:url";
 export const root = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 export const suites = {
   boundaries: { dir: ".", count: 15 },
-  web: { dir: "apps/web", count: 670, shards: 2 },
+  web: { dir: "apps/web", count: 675, shards: 2 },
   engine: { dir: "apps/engine", count: 1066, shards: 2 },
   api: { dir: "apps/api", count: 1417, shards: 2 },
   admin: { dir: "apps/admin", count: 291 },
@@ -319,7 +319,7 @@ export function aggregate(directory, expectedIdentity = identity(), publish = tr
     result[suite.integration ? "integration" : "units"] += count;
   }
   checkFileCoverage(inventories, discoverApplicationTests());
-  assert.equal(result.units, 5175);
+  assert.equal(result.units, 5180);
   assert.equal(result.integration, 2842);
   writeJson(resolve(directory, "summary.json"), result);
   const summary = `Verified ${result.units}/${result.units} units and ${result.integration}/${result.integration} integration tests. All shard files are present exactly once.\n\n${Object.entries(

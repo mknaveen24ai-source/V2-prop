@@ -5,12 +5,11 @@ import type {
   RollingQuoteResponse,
 } from "@propfirm/contracts/rolling-billing";
 import { Button } from "@propfirm/ui/components/button";
-import { Checkbox } from "@propfirm/ui/components/checkbox";
 import { Input } from "@propfirm/ui/components/input";
+import { CheckoutPolicyAcceptance } from "./checkout-policy-acceptance";
 import { ApiClientError } from "../lib/api-client";
 import { billingRetryKey, clearBillingRetryKey, createBillingInvoice } from "../lib/billing-api";
 import { formatCurrencyForDisplay } from "../lib/decimal-display";
-import { policyPath } from "../lib/policy-api";
 import {
   issueRollingFundedActivation,
   issueRollingPurchase,
@@ -434,29 +433,12 @@ export function RollingCheckoutPanel({
         {message ? <p role="alert">{message}</p> : null}
       </div>
       {intent.kind !== "renewal" ? (
-        <div className="flex items-start gap-2">
-          <Checkbox
-            id={`accept-policies-${target}`}
-            checked={accepted}
-            disabled={busy}
-            onCheckedChange={(checked) => setAccepted(checked === true)}
-          />
-          <label htmlFor={`accept-policies-${target}`}>
-            I agree to the{" "}
-            <a href={policyPath("TERMS")} target="_blank" rel="noopener noreferrer">
-              Terms
-            </a>
-            , the{" "}
-            <a href={policyPath("REFUND")} target="_blank" rel="noopener noreferrer">
-              Refund Policy
-            </a>{" "}
-            and the{" "}
-            <a href={policyPath("RISK_DISCLOSURE")} target="_blank" rel="noopener noreferrer">
-              Risk Disclosure
-            </a>
-            .
-          </label>
-        </div>
+        <CheckoutPolicyAcceptance
+          id={`accept-policies-${target}`}
+          checked={accepted}
+          disabled={busy}
+          onCheckedChange={setAccepted}
+        />
       ) : null}
       {issued !== null ? (
         issued.state === "DUE" ? (

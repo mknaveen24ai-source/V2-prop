@@ -22,8 +22,16 @@ const encoded = (value: string): string => Buffer.from(value, "utf8").toString("
 /** Deterministic 32-byte fixture key with full-byte entropy (never a real secret). */
 const fixtureKey = (label: string): string =>
   createHash("sha256").update(`prop-venturas-config-fixture:${label}`).digest("base64");
+/** P-06: valid-format, unspendable placeholder addresses (zero/burn), never a real firm wallet. */
+const FIRM_WALLET_FIXTURES = {
+  PAYOUT_FIRM_WALLET_BTC: "1111111111111111111114oLvT2",
+  PAYOUT_FIRM_WALLET_TRON: "T9yD14Nj9j7xAB4dbGeiX9h8unkKHxuWwb",
+  PAYOUT_FIRM_WALLET_ETHEREUM: "0x000000000000000000000000000000000000dEaD",
+  PAYOUT_FIRM_WALLET_BSC: "0x000000000000000000000000000000000000dEaD",
+} as const;
 const PRODUCTION_ENVIRONMENT = {
   ...BASE_ENVIRONMENT,
+  ...FIRM_WALLET_FIXTURES,
   APP_ENV: "production",
   NODE_ENV: "production",
   COOKIE_SECURE: "true",
@@ -893,6 +901,55 @@ describe("P-02 payout chain reconciliation configuration (D-45)", () => {
       firmWallet: "TFirmWalletFixture",
     });
     expect(config.payoutReconciliation.chains.BSC.apiKey).toBeNull();
+  });
+  it("P-06: refuses production without the firm wallet of every payout rail, naming only the missing keys", () => {
+    const keys = Object.keys(FIRM_WALLET_FIXTURES);
+    const withoutWallets = Object.fromEntries(
+      Object.entries(PRODUCTION_ENVIRONMENT).filter(([name]) => !keys.includes(name)),
+    );
+    expect(() => loadApiConfig(withoutWallets)).toThrow(
+      `Invalid api configuration: ${keys.join(", ")}`,
+    );
+    for (const missing of keys) {
+      for (const empty of [undefined, "", "   "]) {
+        let caught: unknown;
+        try {
+          loadApiConfig({ ...PRODUCTION_ENVIRONMENT, [missing]: empty });
+        } catch (error) {
+          caught = error;
+        }
+        expect(caught, missing).toBeInstanceOf(ConfigurationError);
+        const error = caught as ConfigurationError;
+        expect(error.message).toBe(`Invalid api configuration: ${missing}`);
+        expect(error.issueMessages).toEqual([
+          `${missing}: Production requires the firm wallet of every payout rail`,
+        ]);
+        for (const value of Object.values(FIRM_WALLET_FIXTURES)) {
+          expect(error.message).not.toContain(value);
+          expect(error.issueMessages.join("\n")).not.toContain(value);
+        }
+      }
+    }
+    expect(loadApiConfig(PRODUCTION_ENVIRONMENT).payoutReconciliation.chains).toMatchObject({
+      BTC: { firmWallet: FIRM_WALLET_FIXTURES.PAYOUT_FIRM_WALLET_BTC },
+      TRON: { firmWallet: FIRM_WALLET_FIXTURES.PAYOUT_FIRM_WALLET_TRON },
+      ETHEREUM: { firmWallet: FIRM_WALLET_FIXTURES.PAYOUT_FIRM_WALLET_ETHEREUM },
+      BSC: { firmWallet: FIRM_WALLET_FIXTURES.PAYOUT_FIRM_WALLET_BSC },
+    });
+  });
+  it("P-06: leaves staging, local and test free to run without firm wallets (unchanged)", () => {
+    const keys = Object.keys(FIRM_WALLET_FIXTURES);
+    const withoutWallets = Object.fromEntries(
+      Object.entries(PRODUCTION_ENVIRONMENT).filter(([name]) => !keys.includes(name)),
+    );
+    expect(
+      loadApiConfig({ ...withoutWallets, APP_ENV: "staging" }).payoutReconciliation.chains.BTC
+        .firmWallet,
+    ).toBeNull();
+    for (const APP_ENV of ["local", "test"])
+      expect(
+        loadApiConfig({ ...BASE_ENVIRONMENT, APP_ENV }).payoutReconciliation.chains.TRON.firmWallet,
+      ).toBeNull();
   });
   it.each([
     ["PAYOUT_BTC_CONFIRMATIONS", "0"],

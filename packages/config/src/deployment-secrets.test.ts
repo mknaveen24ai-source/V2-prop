@@ -33,6 +33,11 @@ const DEPLOYED_ENVIRONMENT = {
   ENGINE_INSTANCE_ID: "engine-deployed-1",
   TRUSTED_PROXY_HOPS: "1",
   MARKET_DATA_PROVIDER: "biquote",
+  // P-06: valid-format, unspendable placeholder firm wallets (zero/burn), never real ones.
+  PAYOUT_FIRM_WALLET_BTC: "1111111111111111111114oLvT2",
+  PAYOUT_FIRM_WALLET_TRON: "T9yD14Nj9j7xAB4dbGeiX9h8unkKHxuWwb",
+  PAYOUT_FIRM_WALLET_ETHEREUM: "0x000000000000000000000000000000000000dEaD",
+  PAYOUT_FIRM_WALLET_BSC: "0x000000000000000000000000000000000000dEaD",
   BIQUOTE_BASE_URL: "https://biquote.example.test",
   PAYMENT_PROVIDER: "nowpayments",
   NOWPAYMENTS_API_KEY: "fixture-nowpayments-api-key",

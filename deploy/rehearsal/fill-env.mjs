@@ -53,6 +53,11 @@ const rehearsal = {
   PAYOUT_DESTINATION_ENCRYPTION_KEY_BASE64: key(),
   IDENTITY_LINKAGE_HMAC_KEY_BASE64: key(),
   DSAR_EXPORT_ENCRYPTION_KEY_BASE64: key(),
+  // P-06: valid-format, unspendable placeholder wallets (zero/burn addresses); no payout is made.
+  PAYOUT_FIRM_WALLET_BTC: "1111111111111111111114oLvT2",
+  PAYOUT_FIRM_WALLET_TRON: "T9yD14Nj9j7xAB4dbGeiX9h8unkKHxuWwb",
+  PAYOUT_FIRM_WALLET_ETHEREUM: "0x000000000000000000000000000000000000dEaD",
+  PAYOUT_FIRM_WALLET_BSC: "0x000000000000000000000000000000000000dEaD",
   ENGINE_INSTANCE_ID: "engine-rehearsal",
   BROKER_TIME_ZONE: "UTC",
   // Staging allows the deterministic mock feed; the rehearsal makes no outbound calls.

@@ -260,7 +260,7 @@ function isDedicatedAuthEmailKey(encoded: string | undefined): boolean {
  * P-02 (D-45): chain data sources for the payout reconciliation. The defaults are free public
  * endpoints (mempool.space, TronGrid, public Ethereum/BSC JSON-RPC); each chain's URL and optional
  * API key are env settings so a paid provider can be swapped in without a code change. The
- * optional firm wallets pin the sender of a payout transfer.
+ * firm wallets pin the sender of a payout transfer; production requires all four (P-06).
  */
 const optionalSecretText = z
   .string()
@@ -297,6 +297,12 @@ const PAYOUT_CHAIN_URL_FIELDS = [
   "PAYOUT_TRON_API_URL",
   "PAYOUT_ETHEREUM_RPC_URL",
   "PAYOUT_BSC_RPC_URL",
+] as const;
+const PAYOUT_FIRM_WALLET_FIELDS = [
+  "PAYOUT_FIRM_WALLET_BTC",
+  "PAYOUT_FIRM_WALLET_TRON",
+  "PAYOUT_FIRM_WALLET_ETHEREUM",
+  "PAYOUT_FIRM_WALLET_BSC",
 ] as const;
 
 const apiEnvironmentSchema = infrastructureEnvironmentSchema
@@ -817,6 +823,19 @@ const apiEnvironmentSchema = infrastructureEnvironmentSchema
             code: "custom",
             path: [field],
             message: "Staging and production chain data sources must use HTTPS",
+          });
+      }
+    }
+    // P-06: without a firm wallet the chain verifier skips the sender test, so a transfer from any
+    // address to the trader could prove a payout. Every rail is always offered (D-05), so production
+    // needs all four. The address format is checked at API start (PayoutFirmWalletStartupCheck).
+    if (value.APP_ENV === "production") {
+      for (const field of PAYOUT_FIRM_WALLET_FIELDS) {
+        if (value[field] === undefined)
+          context.addIssue({
+            code: "custom",
+            path: [field],
+            message: "Production requires the firm wallet of every payout rail",
           });
       }
     }

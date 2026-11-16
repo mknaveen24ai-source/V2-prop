@@ -93,6 +93,11 @@ const OPERATOR_VALUES: Readonly<Record<string, string>> = {
   NOWPAYMENTS_CANCEL_URL: "https://app.example.com/checkout/cancel",
   ENGINE_INSTANCE_ID: "engine-1",
   BROKER_TIME_ZONE: "UTC",
+  // P-06: valid-format, unspendable placeholder firm wallets (zero/burn), never real ones.
+  PAYOUT_FIRM_WALLET_BTC: "1111111111111111111114oLvT2",
+  PAYOUT_FIRM_WALLET_TRON: "T9yD14Nj9j7xAB4dbGeiX9h8unkKHxuWwb",
+  PAYOUT_FIRM_WALLET_ETHEREUM: "0x000000000000000000000000000000000000dEaD",
+  PAYOUT_FIRM_WALLET_BSC: "0x000000000000000000000000000000000000dEaD",
 };
 
 /** The services' environment under compose: active template lines plus the compose overrides. */
@@ -137,6 +142,14 @@ describe(".env.example deployment template (L-06)", () => {
     for (const entry of template) {
       expect(entry.marker, entry.name).toMatch(/^# (REQUIRED|OPTIONAL \(default: [^)]+\))(:| in)/);
       expect(entry.marker.replace(/^# [^:]*:/, "").trim().length, entry.name).toBeGreaterThan(5);
+    }
+  });
+
+  it("marks every value the operator must fill in as REQUIRED, payout firm wallets included (P-06)", () => {
+    for (const name of Object.keys(OPERATOR_VALUES)) {
+      const entry = template.find((candidate) => candidate.name === name);
+      expect(entry, name).toMatchObject({ active: true, value: "" });
+      expect(entry?.marker, name).toMatch(/^# REQUIRED/);
     }
   });
 

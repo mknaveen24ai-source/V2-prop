@@ -1,4 +1,5 @@
 import { Module } from "@nestjs/common";
+import { loadApiConfig } from "@propfirm/config/server";
 import { RuntimeClients } from "../../platform/infrastructure/runtime-clients.js";
 import { AuthModule } from "../auth/auth.module.js";
 import { PayoutProceedService } from "./application/payout-proceed-service.js";
@@ -11,6 +12,7 @@ import {
   DrizzleUniversalPayoutService,
 } from "./infrastructure/index.js";
 import { PayoutChainReconciliationService } from "./infrastructure/payout-chain-reconciliation.service.js";
+import { PayoutFirmWalletStartupCheck } from "./infrastructure/payout-firm-wallet-startup-check.js";
 import { AdminPayoutReconciliationController } from "./presentation/admin-payout-reconciliation.controller.js";
 import { InternalPayoutReconciliationController } from "./presentation/internal-payout-reconciliation.controller.js";
 import {
@@ -27,6 +29,11 @@ import {
     InternalPayoutReconciliationController,
   ],
   providers: [
+    // P-06: production refuses to start without a valid firm wallet for every payout rail.
+    {
+      provide: PayoutFirmWalletStartupCheck,
+      useFactory: () => new PayoutFirmWalletStartupCheck(loadApiConfig()),
+    },
     {
       provide: PayoutProceedService,
       inject: [RuntimeClients, COMPLIANCE_GATES],

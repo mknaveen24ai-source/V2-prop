@@ -1,6 +1,7 @@
-import { randomUUID } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { loadDatabaseToolingConfig } from "@propfirm/config/database-tooling";
+import { loadApiConfig } from "@propfirm/config/server";
 import {
   authorizeDestructiveTestDatabase,
   createIsolatedTestDatabase,
@@ -11,6 +12,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from
 import type { RuntimeClients } from "../../platform/infrastructure/runtime-clients.js";
 import { SupportWorkspaceService } from "./application/support-workspace.service.js";
 import { UserApiService } from "../users/application/user-api.service.js";
+import { ProfileNameCodec } from "../users/application/profile-name.js";
 
 const migrationsFolder = fileURLToPath(
   new URL("../../../../../packages/database/src/migrations", import.meta.url),
@@ -496,6 +498,166 @@ describe("Day 27 User/Admin/Support persistence", () => {
     expect(JSON.stringify(await users.me(userId))).not.toMatch(
       /password|refresh_secret|token_version/i,
     );
+  });
+
+  describe("DB-02 encrypted profile names", () => {
+    const names = () => new ProfileNameCodec(loadApiConfig().dataProtection);
+    interface StoredNames extends Record<string, unknown> {
+      first_name: string;
+      last_name: string;
+      first_name_encrypted: string | null;
+      last_name_encrypted: string | null;
+      first_name_search_hmac: string | null;
+      last_name_search_hmac: string | null;
+    }
+    async function stored(id = userId): Promise<StoredNames> {
+      const result = await testDatabase.client.query<StoredNames>(
+        `SELECT first_name,last_name,first_name_encrypted,last_name_encrypted,
+                first_name_search_hmac,last_name_search_hmac FROM trader_profiles WHERE user_id=$1`,
+        [id],
+      );
+      return result.rows[0]!;
+    }
+    async function encryptStored(id: string, first: string, last: string, codec = names()) {
+      const encoded = codec.encode(first, last);
+      await testDatabase.client.query(
+        `UPDATE trader_profiles SET first_name_encrypted=$2,last_name_encrypted=$3,
+                first_name_search_hmac=$4,last_name_search_hmac=$5 WHERE user_id=$1`,
+        [
+          id,
+          encoded.firstNameEncrypted,
+          encoded.lastNameEncrypted,
+          encoded.firstNameSearchHmac,
+          encoded.lastNameSearchHmac,
+        ],
+      );
+      return encoded;
+    }
+    async function plantTrader(displayNumber: number, first: string, last: string) {
+      const id = randomUUID();
+      await testDatabase.client.query(
+        `INSERT INTO users
+           (id,display_number,email_normalized,email_original,email_verified_at,status,token_version,
+            created_at,updated_at,version)
+         VALUES ($1,$2,$3,$3,$4,'ACTIVE',1,$4,$4,0)`,
+        [
+          id,
+          displayNumber,
+          `t${displayNumber}@names.example.test`,
+          new Date(NOW.getTime() + displayNumber),
+        ],
+      );
+      await testDatabase.client.query(
+        `INSERT INTO trader_profiles
+           (user_id,first_name,last_name,country_code,marketing_consent,terms_accepted_at,
+            privacy_accepted_at,risk_disclosure_accepted_at,created_at,updated_at)
+         VALUES ($1,$2,$3,'IN',false,$4,$4,$4,$4,$4)`,
+        [id, first, last, NOW],
+      );
+      await encryptStored(id, first, last);
+      return id;
+    }
+
+    it("a profile update re-encrypts and re-hashes, and a one-name change keeps the pair", async () => {
+      // The fixture row predates the backfill (plaintext only): changing only the first name must
+      // still write both ciphertexts, or the pair CHECK would refuse the update.
+      expect(await stored()).toMatchObject({
+        first_name_encrypted: null,
+        last_name_encrypted: null,
+      });
+      await expect(users.updateProfile(userId, { firstName: "Grace" })).resolves.toMatchObject({
+        profile: { firstName: "Grace", lastName: "Trader" },
+      });
+      const afterFirst = await stored();
+      expect(afterFirst).toMatchObject({ first_name: "Grace", last_name: "Trader" });
+      expect(names().decrypt(afterFirst.first_name_encrypted!)).toBe("Grace");
+      expect(names().decrypt(afterFirst.last_name_encrypted!)).toBe("Trader");
+      expect(afterFirst.first_name_search_hmac).toBe(names().searchHash("grace"));
+      expect(afterFirst.last_name_search_hmac).toBe(names().searchHash("trader"));
+
+      // Changing only the last name re-encrypts it and keeps the stored first-name values as they are.
+      await users.updateProfile(userId, { lastName: "Hopper" });
+      const afterLast = await stored();
+      expect(afterLast.first_name_encrypted).toBe(afterFirst.first_name_encrypted);
+      expect(afterLast.first_name_search_hmac).toBe(afterFirst.first_name_search_hmac);
+      expect(afterLast.last_name_encrypted).not.toBe(afterFirst.last_name_encrypted);
+      expect(names().decrypt(afterLast.last_name_encrypted!)).toBe("Hopper");
+      expect(afterLast.last_name_search_hmac).toBe(names().searchHash("Hopper"));
+      expect(afterLast).toMatchObject({ first_name: "Grace", last_name: "Hopper" });
+
+      // A country-only change keeps both names exactly as stored.
+      await users.updateProfile(userId, { countryCode: "GB" });
+      expect(await stored()).toEqual(afterLast);
+      expect((await users.me(userId)).profile).toMatchObject({
+        firstName: "Grace",
+        lastName: "Hopper",
+        countryCode: "GB",
+      });
+    });
+
+    it("reads the decrypted ciphertext in the user, Admin and Support views", async () => {
+      // Distinct ciphertext proves the read path decrypts instead of reading the plaintext copy.
+      await encryptStored(userId, "Adaline", "Byron");
+      expect((await users.profile(userId)).profile).toMatchObject({
+        firstName: "Adaline",
+        lastName: "Byron",
+      });
+      expect((await users.adminUser(userId)).profile).toMatchObject({ firstName: "Adaline" });
+      const ticket = await createTicket();
+      const withContext = await support.supportTicket(firstAgentId, ticket.id, true);
+      expect(withContext.customer).toMatchObject({ firstName: "Adaline", lastName: "Byron" });
+      // The Support role without the user-context permission still sees no name at all.
+      const without = await support.supportTicket(firstAgentId, ticket.id);
+      expect(without.customer).toBeNull();
+      const text = JSON.stringify(without);
+      for (const hidden of ["Adaline", "Byron", "Ada", "v1:"]) expect(text).not.toContain(hidden);
+    });
+
+    it("Admin search matches the exact first or last name only, through the keyed hash", async () => {
+      const lovelace = await plantTrader(270101, "Ada", "Lovelace");
+      const hopper = await plantTrader(270102, "Grace", "Hopper");
+      const found = async (query: string) =>
+        (await users.listAdminUsers({ query, limit: 50 })).map((user) => user.id);
+
+      expect(await found("Lovelace")).toEqual([lovelace]);
+      expect(await found("  LOVELACE ")).toEqual([lovelace]);
+      expect(await found("grace")).toEqual([hopper]);
+      expect(await found("Hopper")).toEqual([hopper]);
+      // The fixture trader `Ada Trader` has no hash yet (not backfilled): no name match.
+      expect(await found("Trader")).toEqual([]);
+      // Partial-name search ended (D-84).
+      for (const partial of ["Love", "ovel", "Grac", "opper", "Grace Hopper"]) {
+        expect(await found(partial)).toEqual([]);
+      }
+      // Email and display number search are unchanged.
+      expect(await found("t270102@names")).toEqual([hopper]);
+      expect(await found("270101")).toEqual([lovelace]);
+      expect(await found("names.example.test")).toEqual([hopper, lovelace]);
+    });
+
+    it("an unreadable name gives a null profile for that row and never fails the list", async () => {
+      const readable = await plantTrader(270201, "Ada", "Lovelace");
+      const foreignKey = new ProfileNameCodec({
+        kyc: {
+          keyring: {
+            current: {
+              id: loadApiConfig().dataProtection.kyc.keyring.current.id,
+              keyBase64: randomBytes(32).toString("base64"),
+            },
+            previous: [],
+          },
+        },
+        identityLinkage: loadApiConfig().dataProtection.identityLinkage,
+      });
+      const broken = await plantTrader(270202, "Bad", "Key");
+      await encryptStored(broken, "Bad", "Key", foreignKey);
+      const list = await users.listAdminUsers({ limit: 50 });
+      const byId = new Map(list.map((user) => [user.id, user]));
+      expect(byId.get(readable)?.profile).toMatchObject({ firstName: "Ada", lastName: "Lovelace" });
+      expect(byId.get(broken)?.profile).toBeNull();
+      expect(byId.get(broken)?.email).toBe("t270202@names.example.test");
+      expect(JSON.stringify(list)).not.toContain("v1:");
+    });
   });
 
   it("F-03: refuses to move the profile country into a restricted jurisdiction and keeps the old one", async () => {

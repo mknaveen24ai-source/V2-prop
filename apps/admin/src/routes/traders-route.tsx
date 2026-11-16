@@ -69,7 +69,7 @@ export function TradersRoute() {
             label="Search traders"
             value={query}
             onChange={setQuery}
-            placeholder="Email, display number, first or last name"
+            placeholder="Email, display number, exact first or last name"
           />
         </div>
         <div className="space-y-2">

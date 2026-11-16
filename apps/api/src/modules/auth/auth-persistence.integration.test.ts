@@ -26,6 +26,7 @@ import {
   type AuthTokenDeliveryPort,
 } from "./shared/index.js";
 import { TraderAuthService, type RegisterInput } from "./trader/index.js";
+import { ProfileNameCodec } from "../users/application/profile-name.js";
 import { SupportAuthService } from "./support/index.js";
 
 const migrationsFolder = fileURLToPath(
@@ -288,6 +289,37 @@ describe("Trader, Admin and Support authentication persistence", () => {
     });
     expect(secretHash(deliveredTokens[0]?.secret ?? "")).toBe(row?.token_hash);
     expect(JSON.stringify(row?.payload)).not.toContain(deliveredTokens[0]?.secret ?? "missing");
+  });
+
+  it("DB-02: sign-up stores the names as KYC-keyring ciphertext, both search hashes, and plaintext", async () => {
+    await seedDisplayCounter();
+    await trader.register({ ...REGISTER_INPUT, firstName: "Zoë", lastName: "Ünal" });
+    const saved = await testDatabase.client.query<{
+      first_name: string;
+      last_name: string;
+      first_name_encrypted: string | null;
+      last_name_encrypted: string | null;
+      first_name_search_hmac: string | null;
+      last_name_search_hmac: string | null;
+    }>(
+      `SELECT first_name,last_name,first_name_encrypted,last_name_encrypted,
+              first_name_search_hmac,last_name_search_hmac FROM trader_profiles`,
+      [],
+    );
+    expect(saved.rows).toHaveLength(1);
+    const row = saved.rows[0]!;
+    const names = new ProfileNameCodec(loadApiConfig().dataProtection);
+    const kid = loadApiConfig().dataProtection.kyc.keyring.current.id;
+    // Plaintext (still written for rollback) and ciphertext hold the same value.
+    expect(row.first_name).toBe("Zoë");
+    expect(row.last_name).toBe("Ünal");
+    expect(row.first_name_encrypted).toMatch(new RegExp(`^v1:${kid}:`));
+    expect(row.last_name_encrypted).toMatch(new RegExp(`^v1:${kid}:`));
+    expect(row.first_name_encrypted).not.toContain("Zo");
+    expect(names.decrypt(row.first_name_encrypted!)).toBe(row.first_name);
+    expect(names.decrypt(row.last_name_encrypted!)).toBe(row.last_name);
+    expect(row.first_name_search_hmac).toBe(names.searchHash("zoë"));
+    expect(row.last_name_search_hmac).toBe(names.searchHash("ÜNAL"));
   });
 
   async function publishDocument(type: string, version: string, content: string): Promise<string> {

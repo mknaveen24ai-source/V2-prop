@@ -220,14 +220,14 @@ describe("NOWPayments schema on a clean chain (NP-A11)", () => {
     }
   });
 
-  it("applies exactly 69 migrations (0068 last, 0067 at index 67) and 180 application tables including the inbox", async () => {
+  it("applies exactly 70 migrations (0069 last, 0067 at index 67) and 180 application tables including the inbox", async () => {
     const history = await q("SELECT count(*)::int AS n FROM drizzle.__drizzle_migrations");
-    expect(history.rows[0]?.["n"]).toBe(69);
+    expect(history.rows[0]?.["n"]).toBe(70);
     const journal = JSON.parse(
       await readFile(join(migrationsFolder, "meta/_journal.json"), "utf8"),
     ) as { entries: { tag: string }[] };
     expect(journal.entries[67]?.tag).toBe(MIGRATION_TAG);
-    expect(journal.entries.at(-1)?.tag).toBe("0068_retire_legacy_billing_write_paths");
+    expect(journal.entries.at(-1)?.tag).toBe("0069_trader_profile_name_encryption");
     const tables = await q(
       `SELECT count(*)::int AS n FROM information_schema.tables
         WHERE table_schema='public' AND table_type='BASE TABLE' AND table_name <> '__drizzle_migrations'`,
@@ -863,11 +863,11 @@ describe("NOWPAYMENTS populated upgrade from 0066 (NP-A11)", () => {
     expect(await snapshot()).toEqual(beforeSnapshot);
   });
 
-  it("upgrades with the full folder: 69 history rows and every Plisio-era row and identifier intact", async () => {
+  it("upgrades with the full folder: 70 history rows and every Plisio-era row and identifier intact", async () => {
     await applyMigrations({ database: db.client.db, migrationsFolder });
     expect(
       (await q("SELECT count(*)::int AS n FROM drizzle.__drizzle_migrations")).rows[0]?.["n"],
-    ).toBe(69);
+    ).toBe(70);
     expect(await snapshot()).toEqual(beforeSnapshot);
     expect(
       (

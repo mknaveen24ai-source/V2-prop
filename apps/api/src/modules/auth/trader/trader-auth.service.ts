@@ -37,6 +37,7 @@ import {
 } from "../../compliance/domain/index.js";
 import { REQUIRED_ACCEPTANCE_TYPES } from "../../policies/domain/index.js";
 import { recordCurrentAcceptances } from "../../policies/infrastructure/policy-store.js";
+import { lazyProfileNameCodec } from "../../users/application/profile-name.js";
 import type { LoginInput, RegisterInput, ResetPasswordInput } from "./trader-auth.schemas.js";
 
 // S-11: existing-account notices are throttled per account and never sent once stale.
@@ -174,6 +175,7 @@ export class TraderAuthService {
     "dummy-password-never-valid",
     this.config.auth.argon2,
   );
+  readonly #names = lazyProfileNameCodec();
 
   constructor(
     @Inject(RuntimeClients) private readonly clients: RuntimeClients,
@@ -308,6 +310,9 @@ export class TraderAuthService {
     const verificationSecret = randomSecret();
     const verificationExpiresAt = expiresAt(now, this.config.auth.emailVerificationTtlSeconds);
     const passwordHash = await hashPassword(input.password, this.config.auth.argon2);
+    // DB-02: names at rest as KYC-keyring ciphertext plus exact-search hashes; the plaintext copy is
+    // still written until DB-02B so an older image keeps working.
+    const names = this.#names().encode(input.firstName, input.lastName);
     try {
       await withTransaction(this.clients.database.pool, async (transaction) => {
         const displayNumber = await allocateDisplayNumber(transaction, "USER");
@@ -320,8 +325,9 @@ export class TraderAuthService {
         await transaction.query(
           `INSERT INTO trader_profiles
              (user_id,first_name,last_name,country_code,marketing_consent,terms_accepted_at,
-              privacy_accepted_at,risk_disclosure_accepted_at,created_at,updated_at)
-           VALUES ($1,$2,$3,$4,$5,$6,$6,$6,$6,$6)`,
+              privacy_accepted_at,risk_disclosure_accepted_at,created_at,updated_at,
+              first_name_encrypted,last_name_encrypted,first_name_search_hmac,last_name_search_hmac)
+           VALUES ($1,$2,$3,$4,$5,$6,$6,$6,$6,$6,$7,$8,$9,$10)`,
           [
             userId,
             input.firstName,
@@ -329,6 +335,10 @@ export class TraderAuthService {
             input.country.toUpperCase(),
             input.acceptMarketing,
             now,
+            names.firstNameEncrypted,
+            names.lastNameEncrypted,
+            names.firstNameSearchHmac,
+            names.lastNameSearchHmac,
           ],
         );
         // L-03: evidence of exactly which version of each document was current when accepted.

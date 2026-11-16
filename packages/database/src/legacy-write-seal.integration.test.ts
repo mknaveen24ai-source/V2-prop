@@ -24,7 +24,7 @@ import { withTransaction, type DatabaseTransaction } from "./transactions/index.
 
 /**
  * PV-ROLLING-MODEL-002 Phase 10 unit U1: migration 0068 seals the legacy calendar billing write paths.
- * SEAL-1..12 run on a fresh chain (69 migrations); SEAL-UPG-1 (V35) plants legacy history on a chain
+ * SEAL-1..12 run on a fresh chain (70 migrations); SEAL-UPG-1 (V35) plants legacy history on a chain
  * stopped at 0067, applies 0068 and proves counts and row digests unchanged. The seam
  * (`propfirm.legacy_history_fixture`) is only ever set through `withLegacyHistoryFixture`.
  */
@@ -1290,7 +1290,7 @@ describe("SEAL-UPG-1 populated upgrade (V35)", () => {
 
     expect(
       first((await uq("SELECT count(*)::int AS n FROM drizzle.__drizzle_migrations")).rows)["n"],
-    ).toBe(69);
+    ).toBe(70);
     expect(await snapshot()).toEqual(before);
     expect(await tableNames()).toEqual(tablesBefore);
     // the applied history rows 1..68 are byte-identical
@@ -1308,7 +1308,7 @@ describe("SEAL-UPG-1 populated upgrade (V35)", () => {
     const journal = JSON.parse(
       await readFile(join(migrationsFolder, "meta/_journal.json"), "utf8"),
     ) as { entries: { tag: string }[] };
-    expect(journal.entries.at(-1)?.tag).toBe("0068_retire_legacy_billing_write_paths");
+    expect(journal.entries.at(-1)?.tag).toBe("0069_trader_profile_name_encryption");
 
     // no orphan relationships after the upgrade
     const orphans = first(

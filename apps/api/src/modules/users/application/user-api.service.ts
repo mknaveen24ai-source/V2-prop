@@ -5,6 +5,12 @@ import { recordAdminAuditEvent } from "../../../platform/audit/index.js";
 import { RuntimeClients } from "../../../platform/infrastructure/runtime-clients.js";
 import { RealtimeRevocationService } from "../../../platform/security/realtime-revocation.service.js";
 import { assertCountriesAllowed } from "../../compliance/domain/index.js";
+import {
+  lazyProfileNameCodec,
+  profileName,
+  type NameDecryptor,
+  type ProfileNameCodec,
+} from "./profile-name.js";
 
 interface UserRow extends QueryResultRow {
   readonly id: string;
@@ -18,8 +24,19 @@ interface UserRow extends QueryResultRow {
   readonly version: string | bigint;
   readonly first_name: string | null;
   readonly last_name: string | null;
+  readonly first_name_encrypted: string | null;
+  readonly last_name_encrypted: string | null;
   readonly country_code: string | null;
   readonly marketing_consent: boolean | null;
+}
+
+interface StoredProfileNameRow extends QueryResultRow {
+  readonly first_name: string;
+  readonly last_name: string;
+  readonly first_name_encrypted: string | null;
+  readonly last_name_encrypted: string | null;
+  readonly first_name_search_hmac: string | null;
+  readonly last_name_search_hmac: string | null;
 }
 
 interface SecurityEventRow extends QueryResultRow {
@@ -66,7 +83,12 @@ export class UserApiError extends Error {
   }
 }
 
-function userDto(row: UserRow) {
+/**
+ * DB-02: names come from `profileName`. A name that cannot be decrypted gives `profile: null` (the
+ * contract already allows it, and every client renders it), so `firstName` stays a non-empty string.
+ */
+function userDto(row: UserRow, names: NameDecryptor | (() => NameDecryptor)) {
+  const name = profileName(row, names);
   return Object.freeze({
     id: row.id,
     displayNumber: row.display_number.toString(),
@@ -74,11 +96,11 @@ function userDto(row: UserRow) {
     emailVerifiedAt: row.email_verified_at?.toISOString() ?? null,
     status: row.status,
     profile:
-      row.first_name === null
+      name.firstName === null
         ? null
         : Object.freeze({
-            firstName: row.first_name,
-            lastName: row.last_name,
+            firstName: name.firstName,
+            lastName: name.lastName,
             countryCode: row.country_code,
             marketingConsent: row.marketing_consent,
           }),
@@ -129,11 +151,14 @@ function adminUserSessionDto(row: AdminUserSessionRow) {
 
 const USER_SELECT = `SELECT users.id,users.display_number,users.email_normalized,users.email_original,
   users.email_verified_at,users.status,users.created_at,users.updated_at,users.version,
-  profile.first_name,profile.last_name,profile.country_code,profile.marketing_consent
+  profile.first_name,profile.last_name,profile.first_name_encrypted,profile.last_name_encrypted,
+  profile.country_code,profile.marketing_consent
  FROM users LEFT JOIN trader_profiles profile ON profile.user_id=users.id`;
 
 @Injectable()
 export class UserApiService {
+  readonly #names: () => ProfileNameCodec = lazyProfileNameCodec();
+
   constructor(
     @Inject(RuntimeClients) private readonly clients: RuntimeClients,
     @Optional()
@@ -160,7 +185,7 @@ export class UserApiService {
     );
     const summary = counts.rows[0];
     return Object.freeze({
-      ...userDto(user),
+      ...userDto(user, this.#names),
       accountSummary: Object.freeze({
         tradingAccounts: Number(summary?.trading_accounts ?? 0),
         activeChallenges: Number(summary?.active_challenges ?? 0),
@@ -171,7 +196,7 @@ export class UserApiService {
   }
 
   async profile(userId: string) {
-    return userDto(await this.user(userId));
+    return userDto(await this.user(userId), this.#names);
   }
 
   async updateProfile(
@@ -185,30 +210,77 @@ export class UserApiService {
   ) {
     // F-03: a trader cannot move the profile country into a restricted jurisdiction.
     assertCountriesAllowed([["PROFILE", input.countryCode]]);
-    const result = await this.clients.database.query<UserRow>(
-      `UPDATE trader_profiles profile SET
-          first_name=COALESCE($2,first_name),
-          last_name=COALESCE($3,last_name),
-          country_code=COALESCE($4,country_code),
-          marketing_consent=COALESCE($5,marketing_consent),
-          updated_at=$6
-        FROM users
-       WHERE profile.user_id=$1 AND users.id=profile.user_id
-       RETURNING users.id,users.display_number,users.email_normalized,users.email_original,
-                 users.email_verified_at,users.status,users.created_at,users.updated_at,users.version,
-                 profile.first_name,profile.last_name,profile.country_code,profile.marketing_consent`,
-      [
-        userId,
-        input.firstName ?? null,
-        input.lastName ?? null,
-        input.countryCode ?? null,
-        input.marketingConsent ?? null,
-        new Date(),
-      ],
-    );
-    const row = result.rows[0];
+    const row = await withTransaction(this.clients.database.pool, async (transaction) => {
+      const current = (
+        await transaction.query<StoredProfileNameRow>(
+          `SELECT first_name,last_name,first_name_encrypted,last_name_encrypted,
+                  first_name_search_hmac,last_name_search_hmac
+             FROM trader_profiles WHERE user_id=$1 FOR UPDATE`,
+          [userId],
+        )
+      ).rows[0];
+      if (current === undefined) return undefined;
+      // DB-02: a given name is encrypted and hashed; an unchanged name keeps its stored ciphertext
+      // and hash, or is encrypted from the plaintext when the row predates the backfill. Both
+      // names are therefore always written as a pair (CHECK trader_profiles_name_encrypted_pair_check).
+      const side = (
+        given: string | undefined,
+        plaintext: string,
+        encrypted: string | null,
+        searchHmac: string | null,
+      ) =>
+        given === undefined && encrypted !== null
+          ? { encrypted, searchHmac }
+          : {
+              encrypted: this.#names().encrypt(given ?? plaintext),
+              searchHmac: this.#names().searchHash(given ?? plaintext),
+            };
+      const first = side(
+        input.firstName,
+        current.first_name,
+        current.first_name_encrypted,
+        current.first_name_search_hmac,
+      );
+      const last = side(
+        input.lastName,
+        current.last_name,
+        current.last_name_encrypted,
+        current.last_name_search_hmac,
+      );
+      const updated = await transaction.query<UserRow>(
+        `UPDATE trader_profiles profile SET
+            first_name=COALESCE($2,first_name),
+            last_name=COALESCE($3,last_name),
+            country_code=COALESCE($4,country_code),
+            marketing_consent=COALESCE($5,marketing_consent),
+            updated_at=$6,
+            first_name_encrypted=$7,
+            last_name_encrypted=$8,
+            first_name_search_hmac=$9,
+            last_name_search_hmac=$10
+          FROM users
+         WHERE profile.user_id=$1 AND users.id=profile.user_id
+         RETURNING users.id,users.display_number,users.email_normalized,users.email_original,
+                   users.email_verified_at,users.status,users.created_at,users.updated_at,users.version,
+                   profile.first_name,profile.last_name,profile.first_name_encrypted,
+                   profile.last_name_encrypted,profile.country_code,profile.marketing_consent`,
+        [
+          userId,
+          input.firstName ?? null,
+          input.lastName ?? null,
+          input.countryCode ?? null,
+          input.marketingConsent ?? null,
+          new Date(),
+          first.encrypted,
+          last.encrypted,
+          first.searchHmac,
+          last.searchHmac,
+        ],
+      );
+      return updated.rows[0];
+    });
     if (row === undefined) throw new UserApiError("USER_NOT_FOUND", "User was not found");
-    return userDto(row);
+    return userDto(row, this.#names);
   }
 
   async security(userId: string) {
@@ -255,8 +327,8 @@ export class UserApiService {
             AND ticket.status NOT IN ('RESOLVED','CLOSED'))=$7)
          AND ($8::text IS NULL OR users.email_normalized ILIKE '%' || $8 || '%'
               OR users.display_number::text=$8
-              OR profile.first_name ILIKE '%' || $8 || '%'
-              OR profile.last_name ILIKE '%' || $8 || '%')
+              OR profile.first_name_search_hmac=$10
+              OR profile.last_name_search_hmac=$10)
        ORDER BY users.created_at DESC,users.id DESC LIMIT $9`,
       [
         input.statuses ?? null,
@@ -268,13 +340,15 @@ export class UserApiService {
         input.openSupportTicket ?? null,
         input.query ?? null,
         input.limit,
+        // D-84: exact full first or last name through the keyed hash; partial-name search ended.
+        input.query === undefined ? null : this.#names().searchHash(input.query),
       ],
     );
-    return Object.freeze(result.rows.map(userDto));
+    return Object.freeze(result.rows.map((row) => userDto(row, this.#names)));
   }
 
   async adminUser(userId: string) {
-    const base = userDto(await this.user(userId));
+    const base = userDto(await this.user(userId), this.#names);
     const counts = await this.clients.database.query<AdminUserCountsRow>(
       `SELECT
         (SELECT COUNT(*) FROM trading_accounts WHERE user_id=$1)::text AS accounts,

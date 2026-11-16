@@ -277,7 +277,7 @@ export function DashboardRoute() {
             id="quick-search"
             value={search}
             onChange={(event) => setSearch(event.target.value)}
-            placeholder="Email, display number, first or last name"
+            placeholder="Email, display number, exact first or last name"
           />
         </div>
         <Button type="submit" disabled={!search.trim()}>

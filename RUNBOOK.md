@@ -131,6 +131,23 @@ Do not deploy this release from this file; follow the plan in [docs/08-infrastru
 
 **Escalate:** anything about the cutover (a populated database), a quarantined legacy Funded account or enabling `NOWPAYMENTS_CREATE_ENABLED` → founder.
 
+## Trader name backfill (migration 0069)
+
+**Symptom / trigger:** the first deploy that contains migration `0069` (DB-02, trader names encrypted at rest) on a database that already has traders, or a roll forward after a code-only rollback of that release.
+
+Admin name search matches only the encrypted names' search hashes, so until this backfill runs it does not find existing traders by name (email and display number still work; nothing is lost). After `dc up -d` is healthy on the new release:
+
+```bash
+dc exec api node dist/scripts/backfill-profile-names.js
+# one JSON line, counts only: {"event":"PROFILE_NAME_BACKFILL","mode":"encrypt","scanned":…,"encrypted":…,"skippedConcurrent":…,"skippedErased":…,…}
+```
+
+**Verify:** `encrypted` equals `scanned`. If `skippedConcurrent` is above 0 (a trader changed their name during the run), run the same command again until it reports `"scanned":0`. `skippedErased` counts erased traders, which stay unencrypted on purpose.
+
+After a code-only rollback and a roll forward, run the backfill again: a rename made by the older release clears that trader's encrypted name, so the trader shows the new name at once but is found by name only after the next backfill. After rotating `IDENTITY_LINKAGE_HMAC_KEY_BASE64`, run it with `--rehash` ([backup-restore.md › Encryption and key escrow](docs/08-infrastructure/backup-restore.md#encryption-and-key-escrow)).
+
+**Escalate:** a non-zero exit, or `encrypted` still below `scanned` after a rerun → founder.
+
 ## Restore the database
 
 **Symptom:** data loss or corruption, a bad migration that cannot be fixed forward, provider failure, or the quarterly restore drill.

@@ -7,6 +7,11 @@ export const traderProfiles = pgTable("trader_profiles", {
     .references(() => users.id),
   firstName: text("first_name").notNull(),
   lastName: text("last_name").notNull(),
+  // DB-02 (0069): KYC-keyring ciphertext (`v1:<kid>:...`) and keyed search hashes of the names.
+  firstNameEncrypted: text("first_name_encrypted"),
+  lastNameEncrypted: text("last_name_encrypted"),
+  firstNameSearchHmac: text("first_name_search_hmac"),
+  lastNameSearchHmac: text("last_name_search_hmac"),
   countryCode: text("country_code").notNull(),
   phoneEncrypted: text("phone_encrypted"),
   marketingConsent: boolean("marketing_consent").default(false).notNull(),

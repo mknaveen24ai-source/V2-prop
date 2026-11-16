@@ -4,6 +4,11 @@ import { withTransaction, type DatabaseTransaction, type QueryResultRow } from "
 import { recordAdminAuditEvent } from "../../../platform/audit/index.js";
 import { RuntimeClients } from "../../../platform/infrastructure/runtime-clients.js";
 import { AccountLifecycleReadService } from "../../account-lifecycle/account-lifecycle-read.service.js";
+import {
+  lazyProfileNameCodec,
+  profileName,
+  type NameDecryptor,
+} from "../../users/application/profile-name.js";
 
 export const TICKET_STATUSES = [
   "NEW",
@@ -114,6 +119,8 @@ interface CustomerContextRow extends QueryResultRow {
   readonly status: string;
   readonly first_name: string | null;
   readonly last_name: string | null;
+  readonly first_name_encrypted: string | null;
+  readonly last_name_encrypted: string | null;
   readonly country_code: string | null;
 }
 
@@ -217,14 +224,16 @@ function escalationDto(row: EscalationRow) {
   });
 }
 
-function customerContextDto(row: CustomerContextRow) {
+/** DB-02: a name that cannot be decrypted is `null` here (both fields are already nullable). */
+function customerContextDto(row: CustomerContextRow, names: () => NameDecryptor) {
+  const name = profileName(row, names);
   return Object.freeze({
     id: row.id,
     displayNumber: row.display_number,
     email: row.email_original,
     status: row.status,
-    firstName: row.first_name,
-    lastName: row.last_name,
+    firstName: name.firstName,
+    lastName: name.lastName,
     countryCode: row.country_code,
   });
 }
@@ -240,6 +249,7 @@ function isExplicitEmailSearch(value: string | undefined): boolean {
 @Injectable()
 export class SupportWorkspaceService {
   readonly #lifecycle: AccountLifecycleReadService;
+  readonly #names = lazyProfileNameCodec();
 
   constructor(
     @Inject(RuntimeClients) private readonly clients: RuntimeClients,
@@ -513,7 +523,8 @@ export class SupportWorkspaceService {
     const user = canReadUserContext
       ? await this.clients.database.query<CustomerContextRow>(
           `SELECT users.id,users.display_number::text,users.email_original,users.status,
-                profile.first_name,profile.last_name,profile.country_code
+                profile.first_name,profile.last_name,profile.first_name_encrypted,
+                profile.last_name_encrypted,profile.country_code
            FROM users LEFT JOIN trader_profiles profile ON profile.user_id=users.id
           WHERE users.id=$1`,
           [ticket.user_id],
@@ -531,7 +542,7 @@ export class SupportWorkspaceService {
     }
     return Object.freeze({
       ...supportTicketDto(ticket, canReadUserContext),
-      customer: customer === undefined ? null : customerContextDto(customer),
+      customer: customer === undefined ? null : customerContextDto(customer, this.#names),
       accountLifecycles,
       messages: Object.freeze(messages.rows.map((row) => messageDto(row, canReadUserContext))),
       assignments: Object.freeze(assignments.rows.map(assignmentDto)),

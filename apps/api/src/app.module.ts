@@ -11,6 +11,7 @@ import {
   AuthorityGenerationMonitor,
 } from "./platform/http/authority-generation.guard.js";
 import { RequestIdMiddleware } from "./platform/http/request-id.middleware.js";
+import { DataKeySelfTestBootGate } from "./platform/security/data-key-self-test.js";
 import { PlatformModule } from "./platform/platform.module.js";
 import { SupportModule } from "./modules/support/support.module.js";
 import { UsersModule } from "./modules/users/users.module.js";
@@ -72,6 +73,8 @@ import { AdminSubscriptionPriceModule } from "./modules/billing/admin-subscripti
     // generation is LIVE, and a guarded mutation is refused with 503 once it is not.
     AuthorityGenerationMonitor,
     AuthorityBootGate,
+    // DB-02: the process refuses to boot when the configured KYC key cannot read its own data.
+    DataKeySelfTestBootGate,
     { provide: APP_GUARD, useClass: AuthorityGenerationGuard },
   ],
 })

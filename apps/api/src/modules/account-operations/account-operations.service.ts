@@ -10,6 +10,11 @@ import {
 import { recordAdminAuditEvent } from "../../platform/audit/index.js";
 import { RuntimeClients } from "../../platform/infrastructure/runtime-clients.js";
 import { audit, type AdminActionContext } from "../admin-governance/admin-governance.service.js";
+import {
+  lazyProfileNameCodec,
+  profileName,
+  type NameDecryptor,
+} from "../users/application/profile-name.js";
 import type {
   AccountListFilters,
   AccountStatusMutationInput,
@@ -39,6 +44,8 @@ interface AccountRow extends QueryResultRow {
   readonly email_original: string;
   readonly first_name: string | null;
   readonly last_name: string | null;
+  readonly first_name_encrypted: string | null;
+  readonly last_name_encrypted: string | null;
   readonly country_code: string | null;
 }
 
@@ -275,7 +282,8 @@ const ACCOUNT_SELECT = `
          account.used_margin_snapshot,account.status,account.lock_reason,
          account.rule_snapshot,account.rule_snapshot_version,account.created_at,account.updated_at,
          account.activated_at,account.closed_at,account.version,
-         owner.email_original,profile.first_name,profile.last_name,profile.country_code
+         owner.email_original,profile.first_name,profile.last_name,
+         profile.first_name_encrypted,profile.last_name_encrypted,profile.country_code
     FROM trading_accounts account
     JOIN users owner ON owner.id=account.user_id
     LEFT JOIN trader_profiles profile ON profile.user_id=account.user_id`;
@@ -336,7 +344,9 @@ function iso(value: Date | null): string | null {
   return value?.toISOString() ?? null;
 }
 
-function accountDto(row: AccountRow) {
+/** DB-02: a name that cannot be decrypted is `null` here (both owner fields are already nullable). */
+function accountDto(row: AccountRow, names: () => NameDecryptor) {
+  const name = profileName(row, names);
   return Object.freeze({
     id: row.id,
     publicAccountId: row.public_account_id,
@@ -354,8 +364,8 @@ function accountDto(row: AccountRow) {
     owner: Object.freeze({
       id: row.user_id,
       email: row.email_original,
-      firstName: row.first_name,
-      lastName: row.last_name,
+      firstName: name.firstName,
+      lastName: name.lastName,
       countryCode: row.country_code,
     }),
     createdAt: row.created_at.toISOString(),
@@ -436,6 +446,8 @@ export function classifyDeletionPreview(
 
 @Injectable()
 export class AccountOperationsService {
+  readonly #names = lazyProfileNameCodec();
+
   constructor(@Inject(RuntimeClients) private readonly clients: RuntimeClients) {}
 
   async changeStatus(
@@ -622,7 +634,7 @@ export class AccountOperationsService {
       items: Object.freeze(
         result.rows.slice(0, filters.limit).map((row) =>
           Object.freeze({
-            ...accountDto(row),
+            ...accountDto(row, this.#names),
             activity: Object.freeze({
               openPositions: row.open_positions,
               pendingOrders: row.pending_orders,
@@ -812,7 +824,7 @@ export class AccountOperationsService {
     const challengeRelation = challenge.rows[0];
     const fundedRelation = funded.rows[0];
     return Object.freeze({
-      account: accountDto(account),
+      account: accountDto(account, this.#names),
       purchasedRules,
       counts: countRow(counts.rows[0]),
       relations: Object.freeze({

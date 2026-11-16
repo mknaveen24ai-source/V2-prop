@@ -3,6 +3,7 @@ import { flattenAdminEvidence } from "../application/admin-evidence-flatten.js";
 import { randomUUID } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { loadDatabaseToolingConfig } from "@propfirm/config/database-tooling";
+import { loadApiConfig } from "@propfirm/config/server";
 import type { ChallengeOrderId, UserId } from "@propfirm/contracts/ids";
 import { insertAccountRiskHold, withTransaction } from "@propfirm/database";
 import {
@@ -36,6 +37,7 @@ import {
   DrizzleChallengeLifecyclePersistence,
 } from "./drizzle-challenge-lifecycle.persistence.js";
 import { DrizzleChallengeReviewQueryPersistence } from "./drizzle-challenge-review-query.persistence.js";
+import { ProfileNameCodec } from "../../users/application/profile-name.js";
 import { DrizzleChallengeRiskBootstrap } from "./drizzle-challenge-risk-bootstrap.js";
 
 const USER_ID = "40000000-0000-4000-8000-000000000001";
@@ -1273,6 +1275,43 @@ describe("Drizzle Challenge lifecycle persistence against PostgreSQL", () => {
       new RandomIdGenerator(),
     );
   }
+
+  it("DB-02: the review queue and detail build the trader name from the decrypted profile names", async () => {
+    const fixture = await reviewableFixture("NAME-READ", DEADLINE_AT);
+    const names = new ProfileNameCodec(loadApiConfig().dataProtection);
+    const encoded = names.encode("Rhea", "Reviewer");
+    await testDatabase.client.query(
+      `INSERT INTO trader_profiles
+         (user_id,first_name,last_name,country_code,marketing_consent,terms_accepted_at,
+          privacy_accepted_at,risk_disclosure_accepted_at,created_at,updated_at,
+          first_name_encrypted,last_name_encrypted,first_name_search_hmac,last_name_search_hmac)
+       VALUES ($1,'Stale','Copy','IN',false,$2,$2,$2,$2,$2,$3,$4,$5,$6)`,
+      [
+        USER_ID,
+        STARTED_AT,
+        encoded.firstNameEncrypted,
+        encoded.lastNameEncrypted,
+        encoded.firstNameSearchHmac,
+        encoded.lastNameSearchHmac,
+      ],
+    );
+    const reads = new DrizzleChallengeReviewQueryPersistence(testDatabase.client);
+    const page = await reads.listAdminChallengeReviews({ limit: 10, offset: 0 });
+    expect(page.items.map((item) => item.traderName)).toEqual(["Rhea Reviewer"]);
+    const detail = await reads.getAdminChallengeReviewDetail(fixture.created.attemptId);
+    expect(detail.traderName).toBe("Rhea Reviewer");
+    expect(detail.trader.name).toBe("Rhea Reviewer");
+    expect(JSON.stringify([page, detail])).not.toMatch(/v1:|Stale/);
+
+    // Before the backfill the plaintext copy is still shown, joined as before.
+    await testDatabase.client.query(
+      `UPDATE trader_profiles SET first_name_encrypted=NULL,last_name_encrypted=NULL WHERE user_id=$1`,
+      [USER_ID],
+    );
+    expect((await reads.getAdminChallengeReviewDetail(fixture.created.attemptId)).trader.name).toBe(
+      "Stale Copy",
+    );
+  });
 
   it("projects Pending/Held FIFO evidence, literal searches, filters and pagination", async () => {
     const first = await reviewableFixture("QUEUE-FIRST", DEADLINE_AT);

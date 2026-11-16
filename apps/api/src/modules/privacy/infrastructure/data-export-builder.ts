@@ -1,5 +1,6 @@
 import type { DatabaseTransaction } from "@propfirm/database";
 import type { FieldCipher } from "../../../platform/security/field-encryption.js";
+import { profileName } from "../../users/application/profile-name.js";
 import type { ZipEntry } from "./zip-writer.js";
 
 /**
@@ -96,6 +97,25 @@ export async function buildExportEntries(
     modifiedAt: generatedAt,
   });
 
+  // DB-02: the names are decrypted here (KYC keyring) and passed back in so PostgreSQL still
+  // serialises the row with the same keys; an unreadable name is exported as null.
+  const storedName = (
+    await transaction.query<{
+      first_name: string;
+      last_name: string;
+      first_name_encrypted: string | null;
+      last_name_encrypted: string | null;
+    }>(
+      `SELECT first_name, last_name, first_name_encrypted, last_name_encrypted
+         FROM trader_profiles WHERE user_id = $1`,
+      [userId],
+    )
+  ).rows[0];
+  const name =
+    storedName === undefined
+      ? { firstName: null, lastName: null }
+      : profileName(storedName, ciphers.kyc);
+
   const profile = jsonObject({
     account: await jsonRows(
       transaction,
@@ -107,10 +127,11 @@ export async function buildExportEntries(
     profile: await jsonRows(
       transaction,
       budget,
-      `SELECT first_name, last_name, country_code, phone_encrypted IS NOT NULL AS has_phone_on_file,
+      `SELECT $2::text AS first_name, $3::text AS last_name, country_code,
+              phone_encrypted IS NOT NULL AS has_phone_on_file,
               marketing_consent, terms_accepted_at, privacy_accepted_at, risk_disclosure_accepted_at,
               created_at, updated_at FROM trader_profiles WHERE user_id = $1`,
-      [userId],
+      [userId, name.firstName, name.lastName],
     ),
   });
 

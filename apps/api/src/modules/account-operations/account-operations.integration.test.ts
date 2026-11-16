@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { loadDatabaseToolingConfig } from "@propfirm/config/database-tooling";
+import { loadApiConfig } from "@propfirm/config/server";
 import { processDueLifecycle } from "@propfirm/database";
 import {
   authorizeDestructiveTestDatabase,
@@ -14,6 +15,7 @@ import {
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { RuntimeClients } from "../../platform/infrastructure/runtime-clients.js";
 import { AccountOperationsService } from "./account-operations.service.js";
+import { ProfileNameCodec } from "../users/application/profile-name.js";
 
 const userId = "82000000-0000-4000-8000-000000000001";
 const pendingAccountId = "82000000-0000-4000-8000-000000000002";
@@ -156,6 +158,40 @@ describe("Admin account operations against PostgreSQL", () => {
     expect(serialized).not.toContain("must-not-leak");
     expect(serialized).not.toContain("privateEvidence");
     expect(serialized).not.toContain('"ruleSnapshot":');
+  });
+
+  it("DB-02: shows the owner's decrypted profile names in list and detail", async () => {
+    const names = new ProfileNameCodec(loadApiConfig().dataProtection);
+    const encoded = names.encode("Olive", "Owner");
+    // Distinct plaintext proves the service reads the ciphertext.
+    await database.client.query(
+      `INSERT INTO trader_profiles
+         (user_id,first_name,last_name,country_code,marketing_consent,terms_accepted_at,
+          privacy_accepted_at,risk_disclosure_accepted_at,created_at,updated_at,
+          first_name_encrypted,last_name_encrypted,first_name_search_hmac,last_name_search_hmac)
+       VALUES ($1,'Stale','Copy','IN',false,$2,$2,$2,$2,$2,$3,$4,$5,$6)`,
+      [
+        userId,
+        now,
+        encoded.firstNameEncrypted,
+        encoded.lastNameEncrypted,
+        encoded.firstNameSearchHmac,
+        encoded.lastNameSearchHmac,
+      ],
+    );
+    try {
+      const owner = { firstName: "Olive", lastName: "Owner", countryCode: "IN" };
+      const detail = await service.detail(activeAccountId);
+      expect(detail.account.owner).toMatchObject(owner);
+      const page = await service.list({ query: "account.owner", limit: 25, offset: 0 });
+      expect(page.items.map((item) => item.owner)).toEqual([
+        expect.objectContaining(owner),
+        expect.objectContaining(owner),
+      ]);
+      expect(JSON.stringify([detail, page])).not.toMatch(/v1:|Stale/);
+    } finally {
+      await database.client.query("DELETE FROM trader_profiles WHERE user_id=$1", [userId]);
+    }
   });
 
   it("audits previews and never turns a stale preview into a delete command", async () => {

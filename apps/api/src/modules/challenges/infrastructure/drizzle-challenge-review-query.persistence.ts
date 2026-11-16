@@ -5,6 +5,12 @@ import {
   flattenAdminEvidence,
 } from "../application/admin-evidence-flatten.js";
 import { challengeError } from "../domain/index.js";
+import {
+  lazyProfileNameCodec,
+  profileDisplayName,
+  profileName,
+  type NameDecryptor,
+} from "../../users/application/profile-name.js";
 interface AdminChallengeReviewQueueInput {
   readonly status?: "PENDING_ADMIN_REVIEW" | "HELD" | "PASSED" | "FAILED" | "EXPIRED" | undefined;
   readonly plan?: "ONE_STEP" | "TWO_STEP" | undefined;
@@ -31,7 +37,10 @@ interface ReviewRow extends Record<string, unknown> {
   lifecycleVersion: string | null;
   accountSize: string;
   userId: string;
-  traderName: string | null;
+  first_name: string | null;
+  last_name: string | null;
+  first_name_encrypted: string | null;
+  last_name_encrypted: string | null;
   traderEmail: string;
   status: string;
   version: string;
@@ -65,7 +74,7 @@ const REVIEW_SELECT = `SELECT a.id AS "attemptId", c.id AS "challengeId",
      JOIN account_lifecycles l ON l.id = m.lifecycle_id
     WHERE m.trading_account_id = a.trading_account_id) AS "lifecycleVersion",
   c.original_account_size::text AS "accountSize", u.id AS "userId",
-  NULLIF(TRIM(CONCAT_WS(' ', profile.first_name, profile.last_name)), '') AS "traderName",
+  profile.first_name, profile.last_name, profile.first_name_encrypted, profile.last_name_encrypted,
   u.email_original AS "traderEmail", a.status, a.version::text AS version,
   r.requested_at AS "requestedAt", r.eligibility_snapshot AS "eligibilitySnapshot"`;
 const REVIEW_FROM = `FROM challenge_review_requests r
@@ -75,7 +84,12 @@ const REVIEW_FROM = `FROM challenge_review_requests r
   JOIN users u ON u.id = c.user_id
   LEFT JOIN trader_profiles profile ON profile.user_id = u.id`;
 
-function summary(row: ReviewRow) {
+/** DB-02: `first last` from the decrypted names (the CONCAT moved out of SQL); unreadable gives null. */
+function traderNameOf(row: ReviewRow, names: () => NameDecryptor): string | null {
+  return profileDisplayName(profileName(row, names));
+}
+
+function summary(row: ReviewRow, names: () => NameDecryptor) {
   const decimal = (key: string) =>
     typeof row.eligibilitySnapshot[key] === "string"
       ? boundedContractDecimal(row.eligibilitySnapshot[key])
@@ -95,7 +109,7 @@ function summary(row: ReviewRow) {
     lifecycleVersion: row.lifecycleVersion,
     accountSize: row.accountSize,
     userId: row.userId,
-    traderName: row.traderName,
+    traderName: traderNameOf(row, names),
     traderEmail: row.traderEmail,
     status: row.status,
     version: row.version,
@@ -109,6 +123,8 @@ function summary(row: ReviewRow) {
 
 /** Read-only projection of immutable review evidence; lifecycle writes remain in their use case. */
 export class DrizzleChallengeReviewQueryPersistence {
+  readonly #names = lazyProfileNameCodec();
+
   constructor(private readonly database: DatabaseClient) {}
 
   async listAdminChallengeReviews(input: AdminChallengeReviewQueueInput) {
@@ -136,7 +152,7 @@ export class DrizzleChallengeReviewQueryPersistence {
       ],
     );
     return {
-      items: result.rows.slice(0, input.limit).map(summary),
+      items: result.rows.slice(0, input.limit).map((row) => summary(row, this.#names)),
       pagination: {
         limit: input.limit,
         offset: input.offset,
@@ -160,10 +176,11 @@ export class DrizzleChallengeReviewQueryPersistence {
     );
     const row = result.rows[0];
     if (!row) throw challengeError("CHALLENGE_REVIEW_NOT_FOUND", "Challenge review was not found");
+    const traderSummary = summary(row, this.#names);
     return {
-      ...summary(row),
+      ...traderSummary,
       version: row.version,
-      trader: { userId: row.userId, name: row.traderName, email: row.traderEmail },
+      trader: { userId: row.userId, name: traderSummary.traderName, email: row.traderEmail },
       // The contract is scalar-only; nested evidence is projected to dotted keys, never reinterpreted.
       eligibilitySnapshot: flattenAdminEvidence(row.eligibilitySnapshot),
       reviewHistory: row.reviewHistory,

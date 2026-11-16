@@ -692,6 +692,45 @@ describe("L-02 / G-02 privacy service", () => {
       expect((await privacy.listExports(SUBJECT_ID))[0]?.downloadCount).toBe(1);
     });
 
+    it("DB-02: exports the decrypted profile names in the same profile.json fields", async () => {
+      // Ciphertext that differs from the plaintext copy proves the export decrypts.
+      await query(
+        `UPDATE trader_profiles SET first_name_encrypted=$2,last_name_encrypted=$3 WHERE user_id=$1`,
+        [SUBJECT_ID, kycCipher.encrypt("Sascha"), kycCipher.encrypt("Subjektson")],
+      );
+      const { requested } = await exportReady();
+      const download = await privacy.downloadExport(SUBJECT_ID, requested.id, {
+        ip: "203.0.113.77",
+        userAgent: "UA",
+        sessionId: randomUUID(),
+      });
+      const text = readZip(download.bytes).get("profile.json")!;
+      const profile = JSON.parse(text) as { profile: Record<string, unknown>[] };
+      expect(profile.profile).toHaveLength(1);
+      expect(Object.keys(profile.profile[0]!).sort()).toEqual(
+        [
+          "country_code",
+          "created_at",
+          "first_name",
+          "has_phone_on_file",
+          "last_name",
+          "marketing_consent",
+          "privacy_accepted_at",
+          "risk_disclosure_accepted_at",
+          "terms_accepted_at",
+          "updated_at",
+        ].sort(),
+      );
+      expect(profile.profile[0]).toMatchObject({
+        first_name: "Sascha",
+        last_name: "Subjektson",
+        country_code: "IN",
+        has_phone_on_file: false,
+        marketing_consent: true,
+      });
+      expect(text).not.toContain("v1:");
+    });
+
     it("review L-4: exports the message written for the trader on a rejection, never the staff step notes", async () => {
       // A settled rolling payout holds the account until an Admin Proceed, so the rejected request
       // is released by Proceed before the paid one.

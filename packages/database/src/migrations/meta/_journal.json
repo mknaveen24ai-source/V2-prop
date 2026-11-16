@@ -484,6 +484,13 @@
       "when": 1794216000000,
       "tag": "0068_retire_legacy_billing_write_paths",
       "breakpoints": true
+    },
+    {
+      "idx": 69,
+      "version": "7",
+      "when": 1794302400000,
+      "tag": "0069_trader_profile_name_encryption",
+      "breakpoints": true
     }
   ]
 }

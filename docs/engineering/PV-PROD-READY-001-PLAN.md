@@ -43,7 +43,7 @@ Tiers:
 
 Cost rules:
 
-1. Up to 3 to 4 subagents may run at once when their files do not overlap (founder instruction 2026-11-12; the first limit was 2). At most one agent edits any area, every brief names the files it may touch, and only one agent at a time runs tests. A Tier A implementer is the only agent editing product code while it works; read-only analyses and reviews may run beside it. Nobody runs tests or edits product code while the security suite, the full integration suite or the full local CI is running.
+1. Up to 3 to 4 subagents may run at once when their files do not overlap (founder instruction 2026-11-12; the first limit was 2). At most one agent edits any area, every brief names the files it may touch, and only one agent at a time runs tests. Only one Tier A implementer works at a time; read-only analyses and reviews may run beside it, and so may a Tier B implementer whose files do not overlap with it (founder decision D-86, 2026-11-16; before that a Tier B package could start only during a Tier A review). Nobody runs tests or edits product code while the security suite, the full integration suite or the full local CI is running.
 2. No fixed number of work packages per session (founder instruction 2026-11-12: work through the whole board; the first limit was 3). Keep going while the session has room, record each package on the board as it closes, and write the handoff (section 4, step 9) before the session runs out. Do not start a package that cannot finish in the session.
 3. A Tier C task under about 10 lines is done by the coordinator directly; spawning an agent costs more than the edit.
 4. Graphify first, with the smallest budget that answers the question (1,200 to 4,000). Open only the files the graph points to.

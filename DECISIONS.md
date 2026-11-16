@@ -726,3 +726,13 @@ Founder decision (2026-11-16, question dialog), for [the production-readiness pl
 - GitHub Actions minutes are still used up on 2026-11-16: no pull request and no push to main (D-84 continues).
 
 None of this grants deployment authority.
+
+## D-86 Standard packages may run beside a critical package; GitHub minutes still out (2026-11-16)
+
+Founder decision (2026-11-16, question dialog, ninth session), for [the production-readiness plan](docs/engineering/PV-PROD-READY-001-PLAN.md), section 2, cost rule 1:
+
+- A Tier B (standard) implementer may work at the same time as a Tier A (critical) implementer when their files do not overlap. Before this, a Tier B package could start only while a Tier A package was under its read-only review.
+- Unchanged: only one Tier A implementer at a time; at most 3 to 4 agents; every brief names its files; only one agent at a time runs tests; nobody runs tests or edits product code while the security suite, the full integration suite or the full local CI runs; each package keeps its own review and its own commit.
+- GitHub Actions minutes are still used up (asked again on 2026-11-16): no pull request and no push to main (D-84 and D-85 continue).
+
+None of this grants deployment authority.

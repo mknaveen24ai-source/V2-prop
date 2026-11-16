@@ -14,6 +14,7 @@ import { recordAdminAuditEvent } from "../../../platform/audit/index.js";
 import { FieldCipher } from "../../../platform/security/field-encryption.js";
 import { buildExportEntries } from "./data-export-builder.js";
 import { ExportCipher } from "./export-encryption.js";
+import { clearEndedSessionNetworkData } from "./session-network-retention.js";
 import { createZip } from "./zip-writer.js";
 
 /** L-02 (D-46): an export link lives at most this long after the file is ready. */
@@ -51,6 +52,10 @@ export interface PrivacyBatchResult {
   readonly exportsExpired: number;
   readonly kycPurged: number;
   readonly kycPurgeFailed: number;
+  /** D-84: ended trader sessions whose address, device id and user agent were cleared. */
+  readonly sessionNetworkDataCleared: number;
+  /** 1 when that step failed in this run (the error name is logged, no personal data). */
+  readonly sessionNetworkClearFailed: number;
 }
 
 interface ExportRow extends QueryResultRow {
@@ -582,7 +587,7 @@ export class PrivacyService {
 
   // ---- Worker-triggered jobs -------------------------------------------------------------------
 
-  /** One scheduled run: build queued exports, expire old ones, delete KYC files past retention. */
+  /** One scheduled run: build queued exports, expire old ones, delete KYC files past retention, clear old session network data (D-84). */
   async processBatch(): Promise<PrivacyBatchResult> {
     const result = {
       exportsBuilt: 0,
@@ -591,6 +596,8 @@ export class PrivacyService {
       exportsExpired: 0,
       kycPurged: 0,
       kycPurgeFailed: 0,
+      sessionNetworkDataCleared: 0,
+      sessionNetworkClearFailed: 0,
     };
     await this.recoverStaleExports();
     for (const job of await this.claimExports()) {
@@ -603,6 +610,20 @@ export class PrivacyService {
     const purge = await this.purgeKycPastRetention();
     result.kycPurged = purge.purged;
     result.kycPurgeFailed = purge.failed;
+    try {
+      result.sessionNetworkDataCleared = await clearEndedSessionNetworkData(
+        this.database,
+        this.now(),
+      );
+    } catch (error: unknown) {
+      result.sessionNetworkClearFailed = 1;
+      console.error(
+        JSON.stringify({
+          event: "privacy_session_network_clear_failed",
+          error: error instanceof Error ? error.name : "UnknownError",
+        }),
+      );
+    }
     return Object.freeze(result);
   }
 

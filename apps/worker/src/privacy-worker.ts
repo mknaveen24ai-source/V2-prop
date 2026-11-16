@@ -9,6 +9,8 @@ interface PrivacyJobResult {
     exportsExpired: number;
     kycPurged: number;
     kycPurgeFailed: number;
+    sessionNetworkDataCleared?: number;
+    sessionNetworkClearFailed?: number;
   }>;
 }
 

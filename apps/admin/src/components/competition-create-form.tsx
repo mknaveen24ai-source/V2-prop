@@ -143,6 +143,12 @@ function positiveInteger(value: string, label: string): number {
   return parsed;
 }
 
+function riskPercent(value: string): string | null {
+  const trimmed = value.trim();
+  if (/\.\d{3,}/.test(trimmed)) throw new Error("Use at most 2 decimal places.");
+  return trimmed || null;
+}
+
 function rewardConfig(reward: RewardDraft): Record<string, unknown> {
   const configured = reward.value.trim();
   if (!configured)
@@ -247,8 +253,8 @@ export function CompetitionCreateForm({
             ],
           },
           risk: {
-            maxDailyLossPercent: form.maxDailyLossPercent.trim() || null,
-            maxDrawdownPercent: form.maxDrawdownPercent.trim() || null,
+            maxDailyLossPercent: riskPercent(form.maxDailyLossPercent),
+            maxDrawdownPercent: riskPercent(form.maxDrawdownPercent),
             dailyReference: "BROKER_DAY_START_BALANCE",
             maximumDrawdownReference: "STARTING_BALANCE",
             consequence: "DISQUALIFY",
@@ -543,14 +549,20 @@ export function CompetitionCreateForm({
             </CardTitle>
           </CardHeader>
           <CardContent className="grid gap-3 sm:grid-cols-2">
-            <Field label="Daily loss limit (%)" hint="Leave blank to disable.">
+            <Field
+              label="Daily loss limit (%)"
+              hint="Up to 2 decimal places. Leave blank to disable."
+            >
               <Input
                 inputMode="decimal"
                 value={form.maxDailyLossPercent}
                 onChange={(event) => set("maxDailyLossPercent", event.target.value)}
               />
             </Field>
-            <Field label="Maximum drawdown (%)" hint="Leave blank to disable.">
+            <Field
+              label="Maximum drawdown (%)"
+              hint="Up to 2 decimal places. Leave blank to disable."
+            >
               <Input
                 inputMode="decimal"
                 value={form.maxDrawdownPercent}

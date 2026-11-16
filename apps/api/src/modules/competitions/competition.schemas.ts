@@ -7,6 +7,9 @@ const canonicalDecimal = z
 const positiveDecimal = canonicalDecimal.refine((value) => Number(value) > 0, {
   message: "Must be greater than zero",
 });
+const riskPercent = positiveDecimal.refine((value) => /^\d+(?:\.\d{1,2})?$/.test(value), {
+  message: "Use at most 2 decimal places",
+});
 const country = z
   .string()
   .trim()
@@ -49,8 +52,8 @@ export const competitionRuleSnapshotSchema = z
       .strict(),
     risk: z
       .object({
-        maxDailyLossPercent: positiveDecimal.nullable(),
-        maxDrawdownPercent: positiveDecimal.nullable(),
+        maxDailyLossPercent: riskPercent.nullable(),
+        maxDrawdownPercent: riskPercent.nullable(),
         dailyReference: z.literal("BROKER_DAY_START_BALANCE"),
         maximumDrawdownReference: z.literal("STARTING_BALANCE"),
         consequence: z.literal("DISQUALIFY"),

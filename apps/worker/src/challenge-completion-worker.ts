@@ -22,7 +22,16 @@ export class ChallengeCompletionWorker {
     private readonly database: DatabaseClient,
     private readonly completion: ChallengeCompletionApiClient,
     private readonly intervalMilliseconds = 1_000,
-  ) {}
+    /**
+     * PF-06: triggers handled at once. Each one holds no database connection while the API call
+     * runs, and the API serializes work per account, so a small fixed bound is safe.
+     */
+    private readonly concurrency = 4,
+  ) {
+    if (!Number.isSafeInteger(concurrency) || concurrency < 1) {
+      throw new RangeError("Challenge completion concurrency must be a positive safe integer");
+    }
+  }
 
   /** R-09: set by `startLoop`; called after each completed run. */
   onTick: () => void = () => undefined;
@@ -54,41 +63,70 @@ export class ChallengeCompletionWorker {
   async #runOnce(now: Date, limit: number): Promise<number> {
     if (this.#running) return 0;
     this.#running = true;
-    let handled = 0;
     try {
-      for (; handled < limit && !this.#stopping; handled += 1) {
-        const row = await this.claim(now);
-        if (row === undefined) break;
+      // PF-06: up to `concurrency` lanes drain the outbox at once. A trigger is reserved before
+      // its claim so that no more than `limit` are claimed in total, and a lane that finds the
+      // outbox empty, or that meets a database failure, ends the run for every lane.
+      let reserved = 0;
+      let handled = 0;
+      let finished = false;
+      const lane = async (): Promise<void> => {
         try {
-          if (typeof row.attempt_id !== "string") {
-            throw new Error("CHALLENGE_COMPLETION_PAYLOAD_INVALID");
+          while (!finished && reserved < limit && !this.#stopping) {
+            reserved += 1;
+            const row = await this.claim(now);
+            if (row === undefined) {
+              reserved -= 1;
+              finished = true;
+              return;
+            }
+            handled += 1;
+            await this.deliver(row, now);
           }
-          const result = await this.completion.evaluate(row.attempt_id);
-          // Breach-vs-qualification ties do not exist (D-04: breach wins, decided by the API).
-          // Only the historical finite-deadline tie stays unresolved and is retried.
-          if (result === "UNRESOLVED_DEADLINE_TIE") {
-            throw new Error("CHALLENGE_COMPLETION_BOUNDARY_UNRESOLVED");
-          }
-          await this.database.query(
-            `UPDATE outbox_messages SET published_at=$3,last_error_code=NULL,locked_by=NULL,locked_at=NULL
-              WHERE id=$1 AND locked_by=$2 AND published_at IS NULL`,
-            [row.id, this.#instanceId, now],
-          );
-        } catch {
-          // Outbox retry plus stale-lease recovery covers crashes and lost HTTP responses.
-          const delaySeconds = Math.min(3_600, 5 * 2 ** Math.min(row.attempt_count, 10));
-          await this.database.query(
-            `UPDATE outbox_messages SET available_at=$3,last_error_code='CHALLENGE_COMPLETION_RETRY',
-                locked_by=NULL,locked_at=NULL
-              WHERE id=$1 AND locked_by=$2 AND published_at IS NULL`,
-            [row.id, this.#instanceId, new Date(now.getTime() + delaySeconds * 1_000)],
-          );
+        } catch (error) {
+          finished = true;
+          throw error;
         }
+      };
+      const lanes = Array.from({ length: Math.min(this.concurrency, Math.max(1, limit)) }, () =>
+        lane(),
+      );
+      const settled = await Promise.allSettled(lanes);
+      for (const outcome of settled) {
+        if (outcome.status === "rejected") throw outcome.reason;
       }
       this.onTick();
       return handled;
     } finally {
       this.#running = false;
+    }
+  }
+
+  private async deliver(row: SettlementTrigger, now: Date): Promise<void> {
+    try {
+      if (typeof row.attempt_id !== "string") {
+        throw new Error("CHALLENGE_COMPLETION_PAYLOAD_INVALID");
+      }
+      const result = await this.completion.evaluate(row.attempt_id);
+      // Breach-vs-qualification ties do not exist (D-04: breach wins, decided by the API).
+      // Only the historical finite-deadline tie stays unresolved and is retried.
+      if (result === "UNRESOLVED_DEADLINE_TIE") {
+        throw new Error("CHALLENGE_COMPLETION_BOUNDARY_UNRESOLVED");
+      }
+      await this.database.query(
+        `UPDATE outbox_messages SET published_at=$3,last_error_code=NULL,locked_by=NULL,locked_at=NULL
+          WHERE id=$1 AND locked_by=$2 AND published_at IS NULL`,
+        [row.id, this.#instanceId, now],
+      );
+    } catch {
+      // Outbox retry plus stale-lease recovery covers crashes and lost HTTP responses.
+      const delaySeconds = Math.min(3_600, 5 * 2 ** Math.min(row.attempt_count, 10));
+      await this.database.query(
+        `UPDATE outbox_messages SET available_at=$3,last_error_code='CHALLENGE_COMPLETION_RETRY',
+            locked_by=NULL,locked_at=NULL
+          WHERE id=$1 AND locked_by=$2 AND published_at IS NULL`,
+        [row.id, this.#instanceId, new Date(now.getTime() + delaySeconds * 1_000)],
+      );
     }
   }
 

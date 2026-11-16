@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Shared helpers for backup.sh, restore.sh, sign-set.sh and service.sh (D-01, D-02). Source it;
-# never run it.
+# Shared helpers for backup.sh, restore.sh, sign-set.sh, service.sh and prune-remote.sh (D-01,
+# D-02, D-85). Source it; never run it.
 # Everything here is plain bash + awk + coreutils so the same code runs in the Alpine backup image
 # and on an operator's machine. No function prints a secret: database URLs are never logged.
 
@@ -17,6 +17,13 @@ log() {
 die() {
   log ERROR "$1" "${@:2}" >&2
   exit "${EXIT_CODE:-1}"
+}
+
+# Flag parsers: a flag that takes a value must be followed by one. Without this check, `shift 2`
+# on the last argument ends the script with exit 1 instead of the usage code 64.
+#   --backup-dir) require_value "$#" "$1" restore.usage; backup_dir=$2; shift 2 ;;
+require_value() { # argc flag event
+  [ "$1" -ge 2 ] || EXIT_CODE=64 die "$3" reason="$2 needs a value"
 }
 
 # Backup identifiers are UTC timestamps: YYYYMMDDTHHMMSSZ. They sort lexically and parse exactly.

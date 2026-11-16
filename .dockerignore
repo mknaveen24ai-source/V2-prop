@@ -35,3 +35,4 @@ prop-venturas-fix-prompts
 *.docx
 PROP-VENTURAS-*.json
 docker-compose*.yml
+scripts/backup/prune-remote.sh

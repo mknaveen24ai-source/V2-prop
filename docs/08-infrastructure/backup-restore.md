@@ -21,7 +21,7 @@ The daily dumps are the second line, not the first: the provider's PITR is what 
 - **Refusal rule:** with `APP_ENV=production` and no valid `BACKUP_AGE_RECIPIENTS`, the service logs `backup.refused`, does nothing and stays **unhealthy**. Outside production it idles healthy with a `backup.disabled` warning, so rehearsals boot without backup configuration. It never writes an unencrypted backup.
 - **Health:** the container is healthy while the newest success (or, before the first one, the service start) is younger than `BACKUP_MAX_AGE_SECONDS` (default 93600 s = 26 h, the alert threshold).
 - **Heartbeat:** every run upserts `worker_heartbeats` row `DATABASE_BACKUP` (`COMPLETED` or `FAILED`, `last_completed_at`), which the monitoring alert "backup not run in 26 h" reads.
-- **Logs:** one JSON object per line (`backup.started`, `backup.dump_started`, `backup.staged`, `backup.uploaded`, `backup.rotated`, `backup.completed`, `backup.failed`, …). No line contains a credential or a database URL.
+- **Logs:** one JSON object per line (`backup.started`, `backup.dump_started`, `backup.staged`, `backup.rotated` (staging volume only), `backup.uploaded`, `backup.remote_retention_off`, `backup.completed`, `backup.failed`, …). No line contains a credential or a database URL.
 
 ### One backup set
 
@@ -42,11 +42,48 @@ Each run writes `<id>/` (`id` = UTC `YYYYMMDDTHHMMSSZ`) to the `backup-data` vol
 
 ### Retention (D-27: 7 daily + 4 weekly + 12 monthly)
 
-Applied locally on the volume and on the remote after every successful run. A set is kept if it is the latest of one of the newest 7 UTC days, or of one of the newest 4 weeks (Monday start), or of one of the newest 12 calendar months; a set serving several roles counts once. At most about 23 sets exist at a time. Names that are not backup ids are never deleted. The selection logic is tested (`scripts/ci/backup.test.mjs`).
+A set is kept if it is the latest of one of the newest 7 UTC days, or of one of the newest 4 weeks (Monday start), or of one of the newest 12 calendar months; a set serving several roles counts once. On the staging volume at most about 23 sets exist at a time; offsite about 45 or more, because nothing is removed before its 35-day lock ends (D-85). Names that are not backup ids are never deleted. The selection logic is tested (`scripts/ci/backup.test.mjs`).
+
+- **On the staging volume:** the server applies the rule after every successful run.
+- **Offsite (D-85):** the server never deletes offsite sets. Every offsite set is locked for 35 days, and the server's key cannot delete. A key holder prunes offsite sets from their laptop with `scripts/backup/prune-remote.sh`, by the same rule, after the lock has ended (see Pruning offsite sets). Every run logs `backup.remote_retention_off` to say so. Between two pruning runs the bucket holds more sets than the rule keeps; that is expected.
 
 ### Remote store
 
-Any S3-compatible store through `rclone`, configured only by environment: `BACKUP_REMOTE=backup:<bucket>/<path>` plus `RCLONE_CONFIG_BACKUP_TYPE`, `_PROVIDER`, `_ENDPOINT`, `_REGION`, `_ACCESS_KEY_ID`, `_SECRET_ACCESS_KEY`, `_NO_CHECK_BUCKET` (see `.env.example`). Use a **dedicated backup credential** that can write and list but, where the provider allows it, cannot delete outside the retention job, ideally with bucket object-lock/versioning. Unset, sets stay on the local volume only and every run logs `backup.remote_unset` — a single VPS volume is not a backup.
+Any S3-compatible store through `rclone`, configured only by environment: `BACKUP_REMOTE=backup:<bucket>/<path>` plus `RCLONE_CONFIG_BACKUP_TYPE`, `_PROVIDER`, `_ENDPOINT`, `_REGION`, `_ACCESS_KEY_ID`, `_SECRET_ACCESS_KEY`, `_NO_CHECK_BUCKET` (see `.env.example`). The store is Backblaze B2 (D-83). The server's key can upload, list and read, and cannot delete (see the credentials below). Unset, sets stay on the local volume only and every run logs `backup.remote_unset` — a single VPS volume is not a backup.
+
+**Bucket setup (D-85, D-87).** One private B2 bucket for the sets:
+
+1. **Object Lock on**, with a **default retention of 35 days** in **Compliance mode** (D-87). Every file version uploaded to the bucket, `SHA256SUMS.sig` included, is then locked for 35 days from its own upload, and B2 refuses to delete a locked version. In Compliance mode nobody can shorten or remove a lock before it ends: no application key, and not the Backblaze account owner's own login. Accepted cost (D-87): a set uploaded by mistake also stays, and is paid for, for 35 days.
+2. **No lifecycle rule** (D-87). Do not add `daysFromHidingToDeleting` or `daysFromUploadingToHiding`. B2 then keeps every file version, and a hidden or overwritten file stays recoverable until a key holder deletes it for good. Reason: with a rule that deletes hidden files, a stolen server key could hide every file and so destroy every set older than the lock. The cost is that hidden versions pile up; that is small, and the laptop's prune removes the versions of the sets it deletes.
+3. Uploading a file under an existing name creates a new current version and keeps the old one. So a forged `SHA256SUMS` uploaded over the real one is caught only by the D-02 signature: a restore reads the current versions and `restore.sh` verifies them, and the prune script treats such a set as unverified (see Pruning offsite sets).
+4. **A throwaway drill bucket** (row DR-DRILL) uses the same settings but a **1-day** default retention. In Compliance mode a test upload cannot be removed before its lock ends, so a 35-day drill bucket would keep every test file for 35 days.
+
+**Three B2 application keys**, each limited to this bucket:
+
+| Key | Who holds it | Capabilities | Must NOT have |
+| --- | --- | --- | --- |
+| Server | the `backup` service (`RCLONE_CONFIG_BACKUP_*`) | `listFiles`, `readFiles`, `writeFiles` | `deleteFiles`, `bypassGovernance`, `writeFileRetentions`, `writeBucketRetentions`, `writeBuckets` |
+| Restore operator | whoever downloads a set to restore or check it | `listFiles`, `readFiles` | everything else |
+| Laptop (key holder) | the founder's laptop: signs sets, uploads `SHA256SUMS.sig`, prunes | `listFiles`, `readFiles`, `writeFiles`, `deleteFiles` | `bypassGovernance`, `writeFileRetentions`, `writeBucketRetentions`, `writeBuckets` |
+
+The server key has no delete capability. It can still hide files (`writeFiles` allows a hide), and it can upload files under any name. A hide destroys nothing: the bucket has no lifecycle rule, so every hidden version stays and can be restored. A planted folder, or an overwritten `SET_ID`, `SHA256SUMS` or signature, never verifies, so the laptop's prune never trusts it (see below). An overwritten artifact is caught at restore by its hash, and its genuine older version stays in the bucket. `bypassGovernance` has no effect in Compliance mode; it stays on the "must not have" list so that no key could shorten a lock if the bucket mode were ever set wrong.
+
+**Pruning offsite sets (key holder, laptop, D-85).** Once a month, with the laptop key in the rclone configuration. The remote must be set up on the laptop with `rclone config` as rclone's **native `b2` backend** (type `b2`, D-87): on that backend a purge deletes every version of a file, so a deleted set is really gone. The script reads the type with `rclone listremotes --long` and refuses (exit 64) any other type, for example `s3` through B2's S3 endpoint, where a purge would only hide the files, which the bucket keeps.
+
+```bash
+scripts/backup/prune-remote.sh --remote b2prune:<bucket>/<path>            # dry run: deletes nothing
+scripts/backup/prune-remote.sh --remote b2prune:<bucket>/<path> --delete   # after checking the list
+```
+
+- **Only verified sets count.** For every listed set the script downloads `SET_ID`, `SHA256SUMS` and `SHA256SUMS.sig` (nothing larger), checks the signature against `allowed_signers` (the D-02 check that `restore.sh` uses; `--allowed-signers <file>` replaces it as for a restore), and checks that `SET_ID` equals the folder name and matches its line in the signed `SHA256SUMS`. An unverified set is never deleted and never counts as the kept set of a day, week or month, so a planted folder (stolen server key) or a partial upload cannot push a real set out of the rule. Each unverified set is logged (`prune.unverified`). One younger than `BACKUP_LOCK_DAYS` is `status=not_yet_signed` and ignored (the newest set is usually in this state). One older than that stops the run (`prune.unverified_sets`, exit 5, the ids named): either the server key was misused or a set was never signed, and a human must look before any prune. While the committed `allowed_signers` holds no key, every prune stops this way.
+- The dry run lists every set it would delete (`prune.would_delete`) and the rule-selected sets it keeps because they are too young (`prune.kept reason=locked`). Read the list, then run the same command with `--delete`. When the run stops for an unverified old set, it still prints the plan and the unverified list first.
+- It applies the 7 / 4 / 12 rule (`BACKUP_RETENTION_DAILY/WEEKLY/MONTHLY`, as on the server) to the verified sets. A value below 7 / 4 / 12 is refused (exit 64); a larger one keeps more sets. It never deletes a set whose id is younger than `BACKUP_LOCK_DAYS` plus one day (default 35 + 1; a lock below 35 is refused): the lock starts when a file is uploaded, which is after the id time, so the extra day keeps a delete from meeting a lock that has not quite ended. It never deletes the newest verified set. Ages come from the set id against the laptop's UTC clock.
+- It refuses, and deletes nothing (exit 5), when the remote looks wrong: `rclone` fails to list, the listing is empty, an entry is not a set id, a set is listed twice, an id is more than one hour in the future, fewer sets than `--min-sets` (default 7, lowest allowed 7) are listed, an unverified set is older than the lock, no set is verified, the newest verified set is more than 3 days older than the laptop's clock (backups or signing have stopped, or the laptop clock is ahead), or the listing changed between the plan and the delete. A missing remote, a remote that is not `name:bucket/path` or not of type `b2`, `rclone` not installed or an invalid setting exits 64. If the plan itself cannot be built, it stops with `prune.plan_failed` and exit 1.
+- It logs every deleted id (`prune.deleted`) and ends with `prune.completed` and the counts. The first delete that fails (for example a version that is still locked) stops the run with `prune.delete_failed`, the set id and exit 1; no success line is written.
+- **What a delete is:** `rclone purge <remote>/<id>`. On rclone's native `b2` backend it deletes every version of every file of the set, so the set is really gone, and B2 refuses a version that is still locked. That refusal is what stops the run. A hide (`rclone delete` without `--b2-hard-delete`) would succeed even on locked files and remove nothing, so the script does not use it.
+- **A signature uploaded later is locked later:** `SHA256SUMS.sig` stays locked for 35 days from its own upload. If a set was signed more than a day after it was made, the purge of that set stops with `prune.delete_failed` (its other files may already be gone). Run the prune again after the signature's lock ends, or set `BACKUP_LOCK_DAYS` to 35 plus the usual signing delay.
+
+**Not proven yet:** these behaviours are tested only against a stub `rclone` (`scripts/ci/backup.test.mjs`). How a real Compliance-locked B2 bucket answers a purge and a hide, what a real `rclone purge` on the native `b2` backend removes, and the exact output of `rclone listremotes --long` are proven only at row DR-DRILL of the production-readiness plan, on a throwaway locked bucket with a 1-day retention.
 
 Use a dedicated database role for `BACKUP_DATABASE_URL`: `SELECT` on every table (and sequences), `INSERT/UPDATE` on `worker_heartbeats`, nothing else.
 
@@ -62,7 +99,7 @@ Whoever holds the server's remote credential could otherwise upload a self-consi
   ```bash
   rclone copy backup:<bucket>/<path>/<id> ~/prop-venturas-sets/<id>   # the directory name must be the id
   scripts/backup/sign-set.sh --backup-dir ~/prop-venturas-sets/<id> --key ~/.ssh/prop-venturas-backup-signing.pub
-  rclone copy ~/prop-venturas-sets/<id>/SHA256SUMS.sig backup:<bucket>/<path>/<id>/   # signer-only credential
+  rclone copy ~/prop-venturas-sets/<id>/SHA256SUMS.sig backup:<bucket>/<path>/<id>/   # the laptop key (see Remote store)
   ```
 
   With the key in the agent, `--key` is the **public** key file. Before signing, `sign-set.sh` refuses (exit 5) a set that is already signed, a set directory that is a symlink or cannot be listed, a malformed `SHA256SUMS`, files that differ from the list, a `SET_ID` that differs from the directory name, an id more than one hour ahead of the signer's UTC clock (`sign.id_in_future`: signing such an id would block every real set), and an id that is not newer than the newest id in its signing log (default `~/.local/state/prop-venturas/backup-signing.log`). This stops a replayed or back-dated set. A hash mismatch exits 3. It signs the copy of `SHA256SUMS` it checked, writes `SHA256SUMS.sig` without overwriting anything, and is all or nothing: if the log line cannot be written, the new signature is removed again (`sign.failed`, exit 1), so the set can be signed once the log is fixed. It needs bash 4.4 or newer, coreutils, jq and OpenSSH 8.9 or newer.
@@ -71,12 +108,12 @@ Whoever holds the server's remote credential could otherwise upload a self-consi
 
 - **Signing log, one per key holder:** each key holder keeps their own signing log on their own machine, so the "newer than the newest signed id" block works per holder, not across both. Because of that block, a day that was skipped cannot be signed later with the same log once a newer set is signed. That is acceptable: the newer set is the one to restore. Signing an older set with a fresh `--log` file is allowed only when that exact set is needed (for example a restore to a point before a bad change). It is a deliberate act: the key holder first checks the set id and its `SHA256SUMS` against the remote copy, records who signed which id with which fresh log and why (date, id, reason) in the incident record, and keeps that log file. Never start a fresh log to get past `sign.not_newer` on a set you have not checked.
 
-- **What it proves, and what it does not:** a restore accepts only a set whose list a trusted key signed, with exactly the listed files, matching hashes and one id (directory = `SET_ID` = manifest). The remote credential can still delete sets or hold back the newest one. Backblaze B2 object lock (D-83) is the control for that.
+- **What it proves, and what it does not:** a restore accepts only a set whose list a trusted key signed, with exactly the listed files, matching hashes and one id (directory = `SET_ID` = manifest). The server's credential cannot delete sets, but it can hold back the newest one or hide files. The 35-day B2 object lock (D-83, D-85) keeps every set for at least 35 days whatever a credential does.
 - **Window:** a set is unsigned until the signer runs. In an emergency, a key holder signs the needed set first, on their own machine. Never bypass the check.
 - **Rotation:** add the new public key line, rebuild and redeploy the backup image (the server-side restore reads `allowed_signers` from the image), sign with the new key, then remove the old line. To restore an old set signed only by a removed key, pass an `--allowed-signers` file that still lists it. A dated `valid-before="YYYYMMDD"` on a line also retires a key.
 - **`--allowed-signers <file>`** replaces the committed file for one run. It has exactly three uses: a drill with throwaway keys, restoring an old set signed only by a retired key (the file holds that retired public key, taken from the repository history), and a new key holder's key before the rebuilt image is deployed. On the server, mount the file read-only into the container and pass its path. Never use it to trust a key that is not one of the D-83 key holders' keys.
-- **Retention is unchanged:** it deletes whole set directories, signatures included.
-- **Still needed before production (D-83):** the two public keys in `allowed_signers` (update the test that asserts the file is empty in the same change), and a signer-only B2 credential that can upload `SHA256SUMS.sig` but cannot delete.
+- **Retention:** pruning (on the staging volume, and offsite with `prune-remote.sh`) deletes whole set directories, signatures included.
+- **Still needed before production (D-83, D-85):** the two public keys in `allowed_signers` (update the test that asserts the file is empty in the same change), and the laptop B2 key (see Remote store) that uploads `SHA256SUMS.sig` and prunes.
 
 ## Encryption and key escrow
 
@@ -149,6 +186,7 @@ PITR meets the 5-minute RPO; it is provider-specific in its console steps but id
 | List sets                  | `docker compose -f docker-compose.prod.yml exec backup ls /backups`; `rclone lsf --dirs-only <remote>`    |
 | Sign the daily set         | off the server, once a day: `scripts/backup/sign-set.sh` (see Signing)                                    |
 | Check a set without restoring | `scripts/backup/restore.sh --backup-dir ./sets/<id> --verify-only`                                     |
+| Prune offsite sets         | off the server, once a month: `scripts/backup/prune-remote.sh` (dry run), then `--delete` (see Remote store) |
 | Alert                      | `DATABASE_BACKUP` heartbeat older than 26 h (see monitoring), or the `backup` container unhealthy         |
 | Prove restorability        | quarterly decrypt test, and after any change to these scripts, the restore drill (below)                  |
 

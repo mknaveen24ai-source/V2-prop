@@ -28,9 +28,9 @@ source "$here/lib/common.sh"
 backup_dir="" key="" signing_log="${XDG_STATE_HOME:-${HOME:-}/.local/state}/prop-venturas/backup-signing.log"
 while [ $# -gt 0 ]; do
   case $1 in
-    --backup-dir) backup_dir=${2:-}; shift 2 ;;
-    --key) key=${2:-}; shift 2 ;;
-    --log) signing_log=${2:-}; shift 2 ;;
+    --backup-dir) require_value "$#" "$1" sign.usage; backup_dir=$2; shift 2 ;;
+    --key) require_value "$#" "$1" sign.usage; key=$2; shift 2 ;;
+    --log) require_value "$#" "$1" sign.usage; signing_log=$2; shift 2 ;;
     -h | --help) sed -n '2,22p' "$0"; exit 0 ;;
     *) EXIT_CODE=64 die sign.usage reason="unknown argument $1" ;;
   esac

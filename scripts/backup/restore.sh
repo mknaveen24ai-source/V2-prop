@@ -30,11 +30,11 @@ source "$here/lib/common.sh"
 backup_dir="" identity="" target_url="" kyc_dir="" allowed_signers="$here/allowed_signers" verify_only=false
 while [ $# -gt 0 ]; do
   case $1 in
-    --backup-dir) backup_dir=${2:-}; shift 2 ;;
-    --identity) identity=${2:-}; shift 2 ;;
-    --target-url) target_url=${2:-}; shift 2 ;;
-    --kyc-dir) kyc_dir=${2:-}; shift 2 ;;
-    --allowed-signers) allowed_signers=${2:-}; shift 2 ;;
+    --backup-dir) require_value "$#" "$1" restore.usage; backup_dir=$2; shift 2 ;;
+    --identity) require_value "$#" "$1" restore.usage; identity=$2; shift 2 ;;
+    --target-url) require_value "$#" "$1" restore.usage; target_url=$2; shift 2 ;;
+    --kyc-dir) require_value "$#" "$1" restore.usage; kyc_dir=$2; shift 2 ;;
+    --allowed-signers) require_value "$#" "$1" restore.usage; allowed_signers=$2; shift 2 ;;
     --verify-only) verify_only=true; shift ;;
     -h | --help) sed -n '2,24p' "$0"; exit 0 ;;
     *) EXIT_CODE=64 die restore.usage reason="unknown argument $1" ;;

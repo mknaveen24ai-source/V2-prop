@@ -8,7 +8,8 @@
 #                            missing directory = no KYC tarball, logged)
 #   BACKUP_REMOTE            rclone destination `name:bucket/path`, the remote configured through
 #                            RCLONE_CONFIG_<NAME>_* environment variables; unset = local only
-#   BACKUP_RETENTION_DAILY/WEEKLY/MONTHLY   D-27 Standard 7 / 4 / 12
+#   BACKUP_RETENTION_DAILY/WEEKLY/MONTHLY   D-27 Standard 7 / 4 / 12, applied to the staging volume
+#                            only; offsite sets are pruned off the server (D-85, prune-remote.sh)
 #   BACKUP_CHECKSUM_TABLES   tables checksummed against the restore (default: money tables)
 #   BACKUP_HEARTBEAT         write worker_heartbeats DATABASE_BACKUP (default true)
 #   BACKUP_QUERY_TIMEOUT_SECONDS  longest wait for one answer in the snapshot session, e.g. the
@@ -164,7 +165,7 @@ work=""
 bytes=$(du -sb "$staging/$id" | cut -f1)
 log INFO backup.staged id="$id" bytes="$bytes" tables="$(jq '.tables | length' <<<"$verification")"
 
-# --- 6. Local retention, upload, remote retention ---------------------------------------------
+# --- 6. Local retention, then upload (no offsite deletes, D-85) -------------------------------
 local_ids() {
   local entry
   for entry in "$staging"/*/; do
@@ -187,11 +188,12 @@ if [ -n "$remote" ]; then
   rclone copy --checksum --quiet "$staging/$id" "$remote/$id"
   rclone check --one-way --quiet "$staging/$id" "$remote/$id"
   log INFO backup.uploaded id="$id"
-  while IFS= read -r stale; do
-    [ -n "$stale" ] || continue
-    rclone purge --quiet "$remote/$stale"
-    log INFO backup.rotated where=remote id="$stale"
-  done < <(rclone lsf --dirs-only "$remote" | sed 's#/$##' | retention_delete_list "$daily" "$weekly" "$monthly")
+  # D-85: the server never deletes offsite sets. Every offsite set is locked for 35 days (B2 object
+  # lock) and the server's key has no deleteFiles; a key holder prunes offsite sets off the server
+  # with prune-remote.sh once the lock has ended. A delete here would fail on locked objects and
+  # turn every good run into a failed one.
+  log INFO backup.remote_retention_off id="$id" \
+    reason="offsite retention is not done by the server (D-85); a key holder prunes offsite sets with prune-remote.sh"
 else
   log WARN backup.remote_unset id="$id" reason="BACKUP_REMOTE is not set; this set exists only on the staging volume"
 fi

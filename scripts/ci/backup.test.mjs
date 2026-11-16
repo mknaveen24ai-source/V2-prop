@@ -17,7 +17,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve, dirname } from "node:path";
-import test from "node:test";
+import test, { after } from "node:test";
 import { fileURLToPath } from "node:url";
 
 // D-01: the backup scripts' pure logic and refusals. The end-to-end drill (backup, restore,
@@ -94,11 +94,11 @@ test("retention honours stricter counts (Strict profile 30/12/24)", () => {
   assert.equal(kept(ids, retention(ids, 1, 1, 1)).length >= 1, true);
 });
 
-function run(file, args, env) {
+function run(file, args, env, timeout = 20_000) {
   return spawnSync("bash", [script(file), ...args], {
     env: { PATH: process.env.PATH, HOME: tmpdir(), ...env },
     encoding: "utf8",
-    timeout: 20_000,
+    timeout,
   });
 }
 const lastLog = (result) => JSON.parse(result.stderr.trim().split("\n").at(-1));
@@ -965,6 +965,827 @@ test("D-02: without flock, sign-set.sh falls back to an atomic mkdir lock", () =
     const signed = sign(lab.makeSet(SET));
     assert.equal(signed.status, 0, signed.stderr);
     assert.ok(!existsSync(`${log}.lock.d`), "the lock directory is removed after the run");
+  } finally {
+    rmSync(lab.base, { recursive: true, force: true });
+  }
+});
+
+// ---------------------------------------------------------------------------------------------
+// BACKUP-LOCK-RETENTION (D-85): every offsite set is locked for 35 days (B2 object lock), the
+// server never deletes an offsite set, and a key holder prunes offsite sets OFF the server with
+// prune-remote.sh (7 daily / 4 weekly / 12 monthly, never younger than the lock, never the newest
+// set, dry run unless --delete). `rclone`, `psql`, `pg_dump`, `age` and `date -u +%s` are stubs on
+// PATH: no bucket, no database and no credential is used. The behaviour of a real locked bucket is
+// proven at row DR-DRILL, not here.
+const DAY = 86_400;
+const NOW = Date.UTC(2026, 10, 16, 12, 0, 0) / 1000; // what the stubbed `date -u +%s` prints
+const REMOTE = "b2:prop-venturas-backups/sets";
+const DESTRUCTIVE = /^rclone (purge|delete|deletefile|rmdir|rmdirs|cleanup)\b/m;
+const idAt = (epochSeconds) => id(new Date(epochSeconds * 1000));
+const epochOf = (value) =>
+  Date.parse(
+    value.replace(/^(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})(\d{2})Z$/, "$1-$2-$3T$4:$5:$6Z"),
+  ) / 1000;
+const events = (text) =>
+  text
+    .split("\n")
+    .filter((line) => line.startsWith("{"))
+    .map((line) => JSON.parse(line));
+const dirs = (ids) => ids.map((value) => `${value}/`);
+// 90 daily sets (three month ends), the newest on 2026-11-15 02:30, the day before NOW. Every
+// prune run downloads and verifies each listed set, so the fleet is kept small.
+const FLEET = dailySets(90, Date.UTC(2026, 7, 18, 2, 30));
+
+// Review finding 1: only sets that a trusted key signed take part in the 7/4/12 rule. One
+// throwaway key pair ("founder" trusted, "stranger" not) signs the stub remote's sets; the three
+// small files of a signed set are cached per id. Only SET_ID, SHA256SUMS and SHA256SUMS.sig exist
+// on the stub remote: the prune script downloads nothing else.
+let pruneSigning = null;
+function pruneSigner() {
+  if (pruneSigning) return pruneSigning;
+  const base = mkdtempSync(join(tmpdir(), "backup-prune-keys-"));
+  for (const name of ["founder", "stranger"]) {
+    ok("ssh-keygen", [
+      "-q",
+      "-t",
+      "ed25519",
+      "-N",
+      "",
+      "-C",
+      `throwaway-${name}`,
+      "-f",
+      join(base, name),
+    ]);
+  }
+  const publicKey = readFileSync(join(base, "founder.pub"), "utf8")
+    .split(" ")
+    .slice(0, 2)
+    .join(" ");
+  const allowed = join(base, "allowed_signers");
+  writeFileSync(allowed, `founder@test namespaces="${NAMESPACE}" ${publicKey}\n`);
+  pruneSigning = { base, allowed, key: (name) => join(base, name), cache: new Map() };
+  return pruneSigning;
+}
+after(() => {
+  if (pruneSigning) rmSync(pruneSigning.base, { recursive: true, force: true });
+});
+// The three files of a set as seal_backup_set and sign-set.sh write them. `listedId` is the id
+// whose SET_ID hash the list carries (another id = a signed list that does not match SET_ID).
+function setFiles(setId, { key = "founder", listedId = setId } = {}) {
+  const signer = pruneSigner();
+  const cacheable = key === "founder" && listedId === setId;
+  if (cacheable && signer.cache.has(setId)) return signer.cache.get(setId);
+  const sums =
+    `${sha256(`encrypted dump ${setId}\n`)}  db.dump.age\n` +
+    `${sha256(`encrypted manifest ${setId}\n`)}  manifest.json.age\n` +
+    `${sha256(`${listedId}\n`)}  SET_ID\n`;
+  const sig = ok("ssh-keygen", ["-Y", "sign", "-f", signer.key(key), "-n", NAMESPACE], {
+    input: sums,
+  }).stdout;
+  const files = { SET_ID: `${setId}\n`, SHA256SUMS: sums, "SHA256SUMS.sig": sig };
+  if (cacheable) signer.cache.set(setId, files);
+  return files;
+}
+// What a folder on the stub remote holds. "signed" = a real signed set; the others are what a
+// stolen server key or a partial upload can leave behind (none of them verifies):
+//   empty    a partial upload: one artifact, no SET_ID, no list
+//   unsigned SET_ID and SHA256SUMS without SHA256SUMS.sig
+//   stranger signed by a key that allowed_signers does not list
+//   replay   a real signed set's three files copied under another id (SET_ID differs from the name)
+//   badsum   signed by the trusted key, but the list's SET_ID line is for another id
+function setFolder(setId, kind) {
+  switch (kind) {
+    case "signed":
+      return setFiles(setId);
+    case "empty":
+      return { "db.dump.age": "partial upload\n" };
+    case "unsigned": {
+      const { SET_ID, SHA256SUMS } = setFiles(setId);
+      return { SET_ID, SHA256SUMS };
+    }
+    case "stranger":
+      return setFiles(setId, { key: "stranger" });
+    case "replay":
+      return setFiles(FLEET[0]);
+    case "badsum":
+      return setFiles(setId, { listedId: FLEET[0] });
+    default:
+      throw new Error(`unknown set folder kind ${kind}`);
+  }
+}
+
+function remoteLab({ listing = dirs(FLEET), after = null, kinds = {} } = {}) {
+  const base = mkdtempSync(join(tmpdir(), "backup-remote-"));
+  const stubs = join(base, "stubs");
+  mkdirSync(stubs);
+  const calls = join(base, "calls.log");
+  const write = (name, lines) =>
+    writeFileSync(join(stubs, name), [...lines, ""].join("\n"), { mode: 0o755 });
+  const listingFile = join(base, "listing");
+  writeFileSync(listingFile, listing.map((line) => `${line}\n`).join(""));
+  let afterFile = "";
+  if (after) {
+    afterFile = join(base, "listing-after");
+    writeFileSync(afterFile, after.map((line) => `${line}\n`).join(""));
+  }
+  // The remote's set folders: every well-formed id in the listing is a signed set unless `kinds`
+  // names another kind for it.
+  const sets = join(base, "remote-sets");
+  for (const entry of new Set([...listing, ...(after ?? [])])) {
+    const setId = entry.replace(/\/$/, "");
+    if (!/^\d{8}T\d{6}Z$/.test(setId)) continue;
+    mkdirSync(join(sets, setId), { recursive: true });
+    for (const [name, content] of Object.entries(setFolder(setId, kinds[setId] ?? "signed"))) {
+      writeFileSync(join(sets, setId, name), content);
+    }
+  }
+  // rclone: every call is recorded. `lsf` prints the listing (the second and later listings print
+  // STUB_LISTING_AFTER when set); `copy --include ...` copies the named files of one remote set
+  // folder (STUB_SETS/<id>); `listremotes --long` prints "name: type" lines (STUB_REMOTES, default
+  // the b2 remote of REMOTE); a destructive call fails like a locked object when its arguments
+  // contain STUB_LOCKED, or always with STUB_LOCKED=all.
+  write("rclone", [
+    "#!/usr/bin/env bash",
+    `printf 'rclone %s\\n' "$*" >>"${calls}"`,
+    "case $1 in",
+    "  lsf)",
+    '    [ -z "${STUB_LSF_FAIL:-}" ] || { echo "ERROR : listing failed" >&2; exit 3; }',
+    `    if [ "$(grep -c '^rclone lsf' "${calls}")" -gt 1 ] && [ -n "\${STUB_LISTING_AFTER:-}" ]; then`,
+    '      cat "$STUB_LISTING_AFTER"',
+    "    else",
+    '      cat "$STUB_LISTING"',
+    "    fi ;;",
+    "  listremotes)",
+    '    [ -z "${STUB_LISTREMOTES_FAIL:-}" ] || { echo "ERROR : config failed" >&2; exit 1; }',
+    "    printf '%s\\n' \"${STUB_REMOTES:-b2:      b2}\" ;;",
+    "  copy)",
+    '    [[ " $* " == *" --include "* ]] || exit 0',
+    "    positional=() skip=0",
+    '    for arg in "${@:2}"; do',
+    '      if [ "$skip" = 1 ]; then skip=0; continue; fi',
+    '      case $arg in --include) skip=1 ;; --*) ;; *) positional+=("$arg") ;; esac',
+    "    done",
+    "    set_id=${positional[0]##*/}",
+    '    [ "${STUB_COPY_FAIL:-}" != "$set_id" ] || { echo "ERROR : copy failed" >&2; exit 1; }',
+    '    mkdir -p "${positional[1]}"',
+    "    for name in SET_ID SHA256SUMS SHA256SUMS.sig; do",
+    '      [ ! -e "$STUB_SETS/$set_id/$name" ] || cp "$STUB_SETS/$set_id/$name" "${positional[1]}/$name"',
+    "    done ;;",
+    "  check) ;;",
+    "  purge | delete | deletefile | rmdir | rmdirs | cleanup)",
+    '    if [ "${STUB_LOCKED:-}" = all ] || { [ -n "${STUB_LOCKED:-}" ] && [[ $* == *"$STUB_LOCKED"* ]]; }; then',
+    '      echo "ERROR : $*: access_denied: file is locked by object lock" >&2',
+    "      exit 1",
+    "    fi ;;",
+    '  *) echo "unexpected rclone call: $*" >&2; exit 2 ;;',
+    "esac",
+  ]);
+  write("date", [
+    "#!/usr/bin/env bash",
+    `if [ "$*" = "-u +%s" ]; then echo ${NOW}; exit 0; fi`,
+    `exec ${realTool("date")} "$@"`,
+  ]);
+  return { base, stubs, calls, write, listingFile, afterFile, sets };
+}
+function prune(lab, args = [], env = {}) {
+  rmSync(lab.calls, { force: true });
+  const signers = args.includes("--allowed-signers")
+    ? []
+    : ["--allowed-signers", pruneSigner().allowed];
+  const result = run(
+    "prune-remote.sh",
+    [...signers, ...args],
+    {
+      PATH: `${lab.stubs}:${process.env.PATH}`,
+      BACKUP_REMOTE: REMOTE,
+      RCLONE_CONFIG_B2_KEY: "secret-application-key",
+      STUB_LISTING: lab.listingFile,
+      STUB_SETS: lab.sets,
+      ...(lab.afterFile ? { STUB_LISTING_AFTER: lab.afterFile } : {}),
+      ...env,
+    },
+    120_000,
+  );
+  const calls = existsSync(lab.calls) ? readFileSync(lab.calls, "utf8") : "";
+  const output = `${result.stdout}${result.stderr}`;
+  assert.ok(!output.includes("secret"), "no credential is ever logged");
+  return { result, calls, logs: events(result.stdout), purged: purgedIds(calls) };
+}
+const purgedIds = (calls) =>
+  [...calls.matchAll(/^rclone purge (?:--quiet )?b2:prop-venturas-backups\/sets\/(\S+)$/gm)].map(
+    (match) => match[1],
+  );
+// The 7/4/12 rule, minus every set younger than the 35-day lock plus one day of margin (the lock
+// starts at upload time, review finding 6), minus the newest set.
+function expectedDeletions(ids) {
+  const newest = [...ids].sort().at(-1);
+  return retention(ids, 7, 4, 12)
+    .filter((value) => value !== newest && NOW - epochOf(value) >= 36 * DAY)
+    .sort();
+}
+function refusedPrune(outcome, code, event, label) {
+  assert.equal(outcome.result.status, code, `${label}: ${outcome.result.stderr}`);
+  assert.equal(lastLog(outcome.result).event, event, label);
+  assert.doesNotMatch(outcome.calls, DESTRUCTIVE, `${label}: nothing may be deleted`);
+}
+
+test("D-85: the server run uploads and checks but never deletes offsite sets, and still completes", () => {
+  const stale = dailySets(40, Date.UTC(2025, 0, 1, 2, 30));
+  const lab = remoteLab({ listing: dirs(stale) });
+  try {
+    // A database session that answers the snapshot protocol of backup.sh; the heartbeat insert and
+    // catalog lookups succeed.
+    lab.write("psql", [
+      "#!/usr/bin/env bash",
+      `printf 'psql %s\\n' "$*" >>"${lab.calls}"`,
+      'case " $* " in',
+      '  *" status="*) cat >/dev/null; exit 0 ;;',
+      '  *" -c "*) echo 1; exit 0 ;;',
+      "esac",
+      'buffer=""',
+      "while IFS= read -r line; do",
+      "  if [ \"$line\" = '\\echo __END__' ]; then",
+      "    case $buffer in",
+      "      *pg_export_snapshot*) echo 00000003-0000001B-1 ;;",
+      "      *server_version*) echo 17.2 ;;",
+      "      *current_database*) echo app ;;",
+      `      *jsonb_build_object*) echo '{"tables":{"public.orders":3},"checksums":{"public.orders":"abc"}}' ;;`,
+      "    esac",
+      '    echo __END__; buffer=""',
+      "  else",
+      "    buffer+=\"$line\"$'\\n'",
+      "  fi",
+      "done",
+    ]);
+    lab.write("pg_dump", ["#!/usr/bin/env bash", "echo dump"]);
+    lab.write("age", ["#!/usr/bin/env bash", "cat"]);
+    const staging = join(lab.base, "staging");
+    mkdirSync(staging);
+    // Nine old local sets: local (staging volume) retention must still rotate them as before.
+    for (const value of dailySets(9, Date.UTC(2025, 0, 1, 2, 30))) mkdirSync(join(staging, value));
+    const result = run("backup.sh", [], {
+      PATH: `${lab.stubs}:${process.env.PATH}`,
+      BACKUP_DATABASE_URL: "postgresql://backup:secret@db-host/app",
+      BACKUP_AGE_RECIPIENTS: PUBLIC_KEY,
+      BACKUP_STAGING_DIR: staging,
+      KYC_SOURCE_DIR: join(lab.base, "no-kyc"),
+      BACKUP_REMOTE: REMOTE,
+      RCLONE_CONFIG: join(lab.base, "rclone.conf"),
+      STUB_LISTING: lab.listingFile,
+      STUB_LOCKED: "all", // every offsite object is locked: a delete would fail the run
+    });
+    const calls = existsSync(lab.calls) ? readFileSync(lab.calls, "utf8") : "";
+    assert.equal(result.status, 0, result.stderr);
+    assert.doesNotMatch(
+      calls,
+      DESTRUCTIVE,
+      "the server never deletes, purges or cleans the remote",
+    );
+    assert.match(calls, /^rclone copy --checksum --quiet /m);
+    assert.match(calls, /^rclone check --one-way --quiet /m);
+    const logs = events(result.stdout);
+    const names = logs.map((entry) => entry.event);
+    assert.ok(
+      names.includes("backup.uploaded") && names.includes("backup.completed"),
+      names.join(),
+    );
+    const notice = logs.find((entry) => entry.event === "backup.remote_retention_off");
+    assert.ok(notice, "one line says offsite retention is not done by the server");
+    assert.match(notice.reason, /not done by the server/);
+    assert.ok(!logs.some((entry) => entry.event === "backup.rotated" && entry.where === "remote"));
+    assert.ok(
+      logs.some((entry) => entry.event === "backup.rotated" && entry.where === "local"),
+      "local retention still rotates the staging volume",
+    );
+    assert.match(calls, /^psql .*status=COMPLETED/m, "the COMPLETED heartbeat is written");
+    assert.doesNotMatch(calls, /status=FAILED/);
+    assert.ok(existsSync(join(staging, ".last-success")));
+    assert.ok(!`${result.stdout}${result.stderr}`.includes("secret"));
+  } finally {
+    rmSync(lab.base, { recursive: true, force: true });
+  }
+});
+
+test("D-85: prune-remote.sh is a dry run by default: it lists what it would delete and deletes nothing", () => {
+  const lab = remoteLab();
+  try {
+    const outcome = prune(lab);
+    assert.equal(outcome.result.status, 0, outcome.result.stderr);
+    assert.doesNotMatch(outcome.calls, DESTRUCTIVE);
+    const would = outcome.logs.filter((entry) => entry.event === "prune.would_delete");
+    const expected = expectedDeletions(FLEET);
+    assert.ok(expected.length > 0);
+    assert.deepEqual(would.map((entry) => entry.id).sort(), expected);
+    const summary = outcome.logs.at(-1);
+    assert.equal(summary.event, "prune.completed");
+    assert.equal(summary.mode, "dry_run");
+    assert.equal(summary.would_delete, String(expected.length));
+    assert.equal(summary.deleted, "0");
+  } finally {
+    rmSync(lab.base, { recursive: true, force: true });
+  }
+});
+
+test("D-85: prune-remote.sh --delete removes exactly the 7/4/12 rule minus sets younger than 35 + 1 days minus the newest", () => {
+  const lab = remoteLab();
+  try {
+    const outcome = prune(lab, ["--delete"]);
+    assert.equal(outcome.result.status, 0, outcome.result.stderr);
+    const expected = expectedDeletions(FLEET);
+    assert.deepEqual([...outcome.purged].sort(), expected);
+    // The rule alone would also delete sets that are still locked; the guard keeps them.
+    const locked = retention(FLEET, 7, 4, 12).filter((value) => !expected.includes(value));
+    assert.ok(locked.length > 0, "some rule-selected sets are younger than the lock");
+    for (const value of locked) assert.ok(NOW - epochOf(value) < 36 * DAY, value);
+    // Only the three small files of each set were downloaded, never an artifact.
+    const copies = outcome.calls.split("\n").filter((line) => line.startsWith("rclone copy"));
+    assert.equal(copies.length, FLEET.length, "one download per listed set");
+    for (const line of copies) {
+      assert.match(line, / --include \/SET_ID --include \/SHA256SUMS --include \/SHA256SUMS\.sig$/);
+    }
+    const deleted = outcome.logs.filter((entry) => entry.event === "prune.deleted");
+    assert.deepEqual(
+      deleted.map((entry) => entry.id).sort(),
+      expected,
+      "every deleted id is logged",
+    );
+    const summary = outcome.logs.at(-1);
+    assert.equal(summary.event, "prune.completed");
+    assert.equal(summary.mode, "delete");
+    assert.equal(summary.deleted, String(expected.length));
+    assert.equal(summary.kept_locked, String(locked.length));
+    assert.equal(summary.listed, String(FLEET.length));
+  } finally {
+    rmSync(lab.base, { recursive: true, force: true });
+  }
+});
+
+test("D-85: boundary: a set exactly 35 + 1 days old may be deleted, one a second younger may not (one day of margin)", () => {
+  const exact = idAt(NOW - 36 * DAY);
+  const younger = idAt(NOW - 36 * DAY + 1);
+  const later = idAt(NOW - 36 * DAY + 3600); // the same day's latest set, so the rule drops both
+  const recent = dailySets(10, Date.UTC(2026, 10, 6, 2, 30));
+  const listing = [exact, younger, later, ...recent];
+  const lab = remoteLab({ listing: dirs(listing) });
+  try {
+    assert.ok(retention(listing, 7, 4, 12).includes(exact));
+    assert.ok(retention(listing, 7, 4, 12).includes(younger));
+    const outcome = prune(lab, ["--delete"]);
+    assert.equal(outcome.result.status, 0, outcome.result.stderr);
+    assert.ok(
+      outcome.purged.includes(exact),
+      "35 + 1 days old: the lock and the margin have ended",
+    );
+    assert.ok(!outcome.purged.includes(younger), "one second younger: inside the margin day");
+    assert.ok(
+      outcome.logs.some(
+        (entry) =>
+          entry.event === "prune.kept" && entry.id === younger && entry.reason === "locked",
+      ),
+    );
+  } finally {
+    rmSync(lab.base, { recursive: true, force: true });
+  }
+});
+
+test("D-85: the newest set is never deleted, whatever the rule says (guard checked directly)", () => {
+  const newest = "20261115T023000Z";
+  const old = "20260101T023000Z";
+  const result = ok("bash", [
+    "-c",
+    'source "$1"; printf "%s\\n" "$2" "$3" | prune_guard "$3" "$4" "$5"',
+    "guard",
+    script("prune-remote.sh"),
+    old,
+    newest,
+    String(NOW + 400 * DAY), // both sets are far older than the lock at this "now"
+    String(35 * DAY),
+  ]);
+  assert.deepEqual(result.stdout.trim().split("\n"), [`delete ${old}`, `newest ${newest}`]);
+});
+
+test("D-85: prune-remote.sh refuses an empty listing (nothing deleted)", () => {
+  const lab = remoteLab({ listing: [] });
+  try {
+    const outcome = prune(lab, ["--delete"]);
+    refusedPrune(outcome, 5, "prune.listing_refused", "empty");
+    assert.match(lastLog(outcome.result).reason, /lists no sets/);
+  } finally {
+    rmSync(lab.base, { recursive: true, force: true });
+  }
+});
+
+test("D-85: prune-remote.sh refuses a listing with an entry that is not a well-formed set id", () => {
+  for (const bad of ["lost+found/", "2026111T023000Z/", "20261115T023000Z.partial/", "x"]) {
+    const lab = remoteLab({ listing: [...dirs(FLEET), bad] });
+    try {
+      refusedPrune(prune(lab, ["--delete"]), 5, "prune.listing_refused", bad);
+    } finally {
+      rmSync(lab.base, { recursive: true, force: true });
+    }
+  }
+});
+
+test("D-85: prune-remote.sh refuses a listing with a set id from the future", () => {
+  const lab = remoteLab({ listing: dirs([...FLEET, idAt(NOW + 2 * 3600)]) });
+  try {
+    refusedPrune(prune(lab, ["--delete"]), 5, "prune.listing_refused", "future id");
+  } finally {
+    rmSync(lab.base, { recursive: true, force: true });
+  }
+});
+
+test("D-85: prune-remote.sh refuses fewer sets than the stated minimum, and a minimum below 7", () => {
+  const seven = FLEET.slice(-7);
+  let lab = remoteLab({ listing: dirs(FLEET.slice(-5)) });
+  try {
+    refusedPrune(prune(lab, ["--delete"]), 5, "prune.listing_refused", "default minimum 7");
+  } finally {
+    rmSync(lab.base, { recursive: true, force: true });
+  }
+  lab = remoteLab({ listing: dirs(seven) });
+  try {
+    refusedPrune(
+      prune(lab, ["--delete", "--min-sets", "8"]),
+      5,
+      "prune.listing_refused",
+      "stated minimum 8",
+    );
+    // Review finding 4: --min-sets cannot switch the short-listing check off.
+    for (const low of ["6", "1"]) {
+      const outcome = prune(lab, ["--delete", "--min-sets", low]);
+      refusedPrune(outcome, 64, "prune.usage", `--min-sets ${low}`);
+      assert.equal(outcome.calls, "", `--min-sets ${low}: rclone is not called`);
+    }
+    const enough = prune(lab, ["--delete"]);
+    assert.equal(enough.result.status, 0, enough.result.stderr);
+  } finally {
+    rmSync(lab.base, { recursive: true, force: true });
+  }
+});
+
+test("D-85: prune-remote.sh refuses when the remote is not set", () => {
+  const lab = remoteLab();
+  try {
+    const outcome = prune(lab, ["--delete"], { BACKUP_REMOTE: undefined });
+    refusedPrune(outcome, 64, "prune.usage", "no remote");
+    assert.equal(outcome.calls, "", "rclone is not even called");
+  } finally {
+    rmSync(lab.base, { recursive: true, force: true });
+  }
+});
+
+test("D-85: prune-remote.sh refuses when rclone is missing", () => {
+  const lab = remoteLab();
+  try {
+    const bin = join(lab.base, "no-rclone-bin");
+    mkdirSync(bin);
+    for (const name of readdirSync("/usr/bin")) {
+      if (name !== "rclone") symlinkSync(join("/usr/bin", name), join(bin, name));
+    }
+    refusedPrune(prune(lab, ["--delete"], { PATH: bin }), 64, "prune.usage", "no rclone");
+  } finally {
+    rmSync(lab.base, { recursive: true, force: true });
+  }
+});
+
+test("D-85: prune-remote.sh refuses when rclone cannot list the remote", () => {
+  const lab = remoteLab();
+  try {
+    refusedPrune(
+      prune(lab, ["--delete"], { STUB_LSF_FAIL: "1" }),
+      5,
+      "prune.listing_refused",
+      "lsf fails",
+    );
+  } finally {
+    rmSync(lab.base, { recursive: true, force: true });
+  }
+});
+
+test("D-85: prune-remote.sh refuses when the listing changes between the plan and the delete", () => {
+  const lab = remoteLab({ after: dirs(FLEET.slice(1)) });
+  try {
+    refusedPrune(prune(lab, ["--delete"]), 5, "prune.listing_changed", "changed listing");
+  } finally {
+    rmSync(lab.base, { recursive: true, force: true });
+  }
+});
+
+test("D-85: a failing delete (a still-locked object) stops with a non-zero exit that names the id", () => {
+  const expected = expectedDeletions(FLEET);
+  const lab = remoteLab();
+  try {
+    const outcome = prune(lab, ["--delete"], { STUB_LOCKED: `/${expected[1]}` });
+    assert.equal(outcome.result.status, 1, outcome.result.stderr);
+    const failure = lastLog(outcome.result);
+    assert.equal(failure.event, "prune.delete_failed");
+    assert.equal(failure.id, expected[1]);
+    assert.equal(failure.deleted_before, "1");
+    assert.ok(!outcome.logs.some((entry) => entry.event === "prune.completed"), "no success line");
+    assert.deepEqual(
+      outcome.logs.filter((entry) => entry.event === "prune.deleted").map((entry) => entry.id),
+      [expected[0]],
+      "the run stops at the failing id",
+    );
+  } finally {
+    rmSync(lab.base, { recursive: true, force: true });
+  }
+});
+
+test("D-85: prune-remote.sh refuses a lock period below 35 days and invalid retention counts", () => {
+  const lab = remoteLab();
+  try {
+    for (const env of [
+      { BACKUP_LOCK_DAYS: "34" },
+      { BACKUP_LOCK_DAYS: "0" },
+      { BACKUP_LOCK_DAYS: "035" },
+      { BACKUP_LOCK_DAYS: "35d" },
+      { BACKUP_RETENTION_DAILY: "0" },
+      { BACKUP_RETENTION_MONTHLY: "x" },
+      // Review finding 4: the laptop cannot loosen the founder's 7/4/12 rule.
+      { BACKUP_RETENTION_DAILY: "6" },
+      { BACKUP_RETENTION_WEEKLY: "3" },
+      { BACKUP_RETENTION_MONTHLY: "11" },
+      { BACKUP_RETENTION_MONTHLY: "1" },
+    ]) {
+      const outcome = prune(lab, ["--delete"], env);
+      refusedPrune(outcome, 64, "prune.usage", JSON.stringify(env));
+      assert.equal(outcome.calls, "", `${JSON.stringify(env)}: rclone is not called`);
+    }
+    // A longer lock is allowed and keeps more sets (still with one day of margin).
+    const longer = prune(lab, ["--delete"], { BACKUP_LOCK_DAYS: "60" });
+    assert.equal(longer.result.status, 0, longer.result.stderr);
+    assert.ok(longer.purged.length < expectedDeletions(FLEET).length);
+    for (const value of longer.purged) assert.ok(NOW - epochOf(value) >= 61 * DAY, value);
+    // Larger retention counts are allowed and keep more sets.
+    const stricter = prune(lab, ["--delete"], {
+      BACKUP_RETENTION_DAILY: "30",
+      BACKUP_RETENTION_WEEKLY: "12",
+      BACKUP_RETENTION_MONTHLY: "24",
+    });
+    assert.equal(stricter.result.status, 0, stricter.result.stderr);
+    assert.ok(stricter.purged.length < expectedDeletions(FLEET).length);
+    for (const value of stricter.purged) {
+      assert.ok(retention(FLEET, 30, 12, 24).includes(value), value);
+    }
+  } finally {
+    rmSync(lab.base, { recursive: true, force: true });
+  }
+});
+
+// Review finding 1: the server key can write, so it (or a partial upload) can plant folders under
+// any well-formed past id. One fake at 23:59:59 on every day of the fleet sorts after that day's
+// real 02:30 set; if fakes counted, each would be the kept set of its day, week and month and the
+// rule would select the real history for deletion.
+// 50 daily sets (2026-09-27 to 2026-11-15): enough history past the lock for these tests.
+const SHORT = FLEET.slice(-50);
+const FAKE_KINDS = ["empty", "unsigned", "stranger", "replay", "badsum"];
+const fakesFor = (ids) => ids.map((value) => `${value.slice(0, 8)}T235959Z`);
+const fakeKinds = (fakes) =>
+  Object.fromEntries(fakes.map((value, index) => [value, FAKE_KINDS[index % FAKE_KINDS.length]]));
+
+test("D-85: forged set ids beside the real sets never displace a real set, and nothing real is deleted", () => {
+  const fakes = fakesFor(SHORT);
+  const kinds = fakeKinds(fakes);
+  // Control: trusted blindly, the fakes would make the rule select real kept sets that are past
+  // the lock (the attack of review finding 1).
+  const realKept = kept(SHORT, retention(SHORT, 7, 4, 12)).filter(
+    (value) => NOW - epochOf(value) >= 36 * DAY,
+  );
+  const naive = retention([...SHORT, ...fakes], 7, 4, 12);
+  assert.ok(
+    realKept.some((value) => naive.includes(value)),
+    "the control shows the attack",
+  );
+  const lab = remoteLab({ listing: dirs([...SHORT, ...fakes]), kinds });
+  try {
+    for (const args of [[], ["--delete"]]) {
+      const outcome = prune(lab, args);
+      const label = args.join(" ") || "dry run";
+      refusedPrune(outcome, 5, "prune.unverified_sets", label);
+      assert.deepEqual(outcome.purged, [], `${label}: nothing is deleted`);
+      // The plan (printed even though the run refuses) is the real fleet's plan, unchanged.
+      const would = outcome.logs.filter((entry) => entry.event === "prune.would_delete");
+      assert.deepEqual(would.map((entry) => entry.id).sort(), expectedDeletions(SHORT), label);
+      for (const value of realKept) assert.ok(!would.some((entry) => entry.id === value), value);
+      // Every fake is listed as unverified, the old ones as "old"; the refusal names them.
+      const unverified = outcome.logs.filter((entry) => entry.event === "prune.unverified");
+      assert.deepEqual(unverified.map((entry) => entry.id).sort(), [...fakes].sort(), label);
+      for (const entry of unverified) {
+        const old = NOW - epochOf(entry.id) >= 35 * DAY;
+        assert.equal(entry.status, old ? "old" : "not_yet_signed", entry.id);
+        if (["replay", "badsum"].includes(kinds[entry.id])) assert.match(entry.reason, /SET_ID/);
+        if (kinds[entry.id] === "stranger") assert.match(entry.reason, /not a valid signature/);
+        if (kinds[entry.id] === "unsigned")
+          assert.match(entry.reason, /SHA256SUMS\.sig is missing/);
+      }
+      const refusal = lastLog(outcome.result);
+      const oldFakes = fakes.filter((value) => NOW - epochOf(value) >= 35 * DAY);
+      for (const value of oldFakes) assert.ok(refusal.ids.split(" ").includes(value), value);
+      assert.equal(refusal.count, String(oldFakes.length));
+    }
+  } finally {
+    rmSync(lab.base, { recursive: true, force: true });
+  }
+});
+
+test("D-85: forged or unsigned sets younger than the lock are listed as not yet signed and ignored", () => {
+  const fakes = fakesFor(SHORT.slice(-10));
+  const lab = remoteLab({ listing: dirs([...SHORT, ...fakes]), kinds: fakeKinds(fakes) });
+  try {
+    const outcome = prune(lab, ["--delete"]);
+    assert.equal(outcome.result.status, 0, outcome.result.stderr);
+    assert.deepEqual([...outcome.purged].sort(), expectedDeletions(SHORT));
+    const unverified = outcome.logs.filter((entry) => entry.event === "prune.unverified");
+    assert.deepEqual(unverified.map((entry) => entry.id).sort(), [...fakes].sort());
+    for (const entry of unverified) assert.equal(entry.status, "not_yet_signed", entry.id);
+    const summary = outcome.logs.at(-1);
+    assert.equal(summary.event, "prune.completed");
+    assert.equal(summary.not_yet_signed, "10");
+    assert.equal(summary.verified, String(SHORT.length));
+  } finally {
+    rmSync(lab.base, { recursive: true, force: true });
+  }
+  // The usual case: the newest set is not signed yet. It is ignored; the newest VERIFIED set is
+  // the one the newest-set guard keeps.
+  const newestUnsigned = remoteLab({ listing: dirs(SHORT), kinds: { [SHORT.at(-1)]: "unsigned" } });
+  try {
+    const outcome = prune(newestUnsigned, ["--delete"]);
+    assert.equal(outcome.result.status, 0, outcome.result.stderr);
+    assert.deepEqual([...outcome.purged].sort(), expectedDeletions(SHORT.slice(0, -1)));
+    assert.ok(!outcome.purged.includes(SHORT.at(-1)));
+  } finally {
+    rmSync(newestUnsigned.base, { recursive: true, force: true });
+  }
+});
+
+test("D-85: an unverified set older than the lock is refused (exit 5, named); the dry run still prints the plan", () => {
+  const unsigned = SHORT[5];
+  const lab = remoteLab({ listing: dirs(SHORT), kinds: { [unsigned]: "unsigned" } });
+  try {
+    assert.ok(NOW - epochOf(unsigned) > 35 * DAY);
+    for (const args of [[], ["--delete"]]) {
+      const label = args.join(" ") || "dry run";
+      const outcome = prune(lab, args);
+      refusedPrune(outcome, 5, "prune.unverified_sets", label);
+      assert.equal(lastLog(outcome.result).ids, unsigned);
+      assert.match(lastLog(outcome.result).reason, /a human must look/);
+      const would = outcome.logs.filter((entry) => entry.event === "prune.would_delete");
+      assert.deepEqual(
+        would.map((entry) => entry.id).sort(),
+        expectedDeletions(SHORT.filter((value) => value !== unsigned)),
+        label,
+      );
+      assert.ok(
+        outcome.logs.some(
+          (entry) =>
+            entry.event === "prune.unverified" && entry.id === unsigned && entry.status === "old",
+        ),
+        label,
+      );
+    }
+    // A set whose list download fails is unverified too.
+    const failed = prune(lab, ["--delete"], { STUB_COPY_FAIL: SHORT[8] });
+    refusedPrune(failed, 5, "prune.unverified_sets", "download fails");
+    assert.ok(lastLog(failed.result).ids.split(" ").includes(SHORT[8]));
+    // The committed allowed_signers holds no key yet (D-02): every set is unverified, so every
+    // prune refuses until the founder adds the key holders' public keys.
+    const committed = prune(lab, ["--delete", "--allowed-signers", script("allowed_signers")]);
+    refusedPrune(committed, 5, "prune.unverified_sets", "committed allowed_signers");
+  } finally {
+    rmSync(lab.base, { recursive: true, force: true });
+  }
+});
+
+test("D-85: prune-remote.sh refuses when the newest verified set is more than 3 days older than this clock", () => {
+  const edge = NOW - 3 * DAY;
+  const older = SHORT.filter((value) => epochOf(value) < edge - 1);
+  let lab = remoteLab({ listing: dirs([...older, idAt(edge)]) });
+  try {
+    const exact = prune(lab, ["--delete"]);
+    assert.equal(exact.result.status, 0, `exactly 3 days: ${exact.result.stderr}`);
+  } finally {
+    rmSync(lab.base, { recursive: true, force: true });
+  }
+  lab = remoteLab({ listing: dirs([...older, idAt(edge - 1)]) });
+  try {
+    for (const args of [[], ["--delete"]]) {
+      const outcome = prune(lab, args);
+      refusedPrune(outcome, 5, "prune.newest_too_old", args.join(" ") || "dry run");
+      assert.equal(lastLog(outcome.result).newest, idAt(edge - 1));
+      assert.deepEqual(outcome.purged, []);
+    }
+  } finally {
+    rmSync(lab.base, { recursive: true, force: true });
+  }
+  // A newer set that is not signed yet does not count: the newest VERIFIED set is too old.
+  const young = idAt(NOW - DAY);
+  lab = remoteLab({ listing: dirs([...older, young]), kinds: { [young]: "unsigned" } });
+  try {
+    refusedPrune(prune(lab, ["--delete"]), 5, "prune.newest_too_old", "newest unsigned");
+  } finally {
+    rmSync(lab.base, { recursive: true, force: true });
+  }
+});
+
+test("D-85: a failure while building the plan stops the run (non-zero, no success line, nothing deleted)", () => {
+  const lab = remoteLab({ listing: dirs(FLEET.slice(-10)) });
+  try {
+    // awk fails only inside the 7/4/12 rule (its -v D=... call); every other awk call works.
+    lab.write("awk", [
+      "#!/usr/bin/env bash",
+      'for arg; do case $arg in D=*) echo "awk: stub failure" >&2; exit 2 ;; esac; done',
+      `exec ${realTool("awk")} "$@"`,
+    ]);
+    for (const args of [[], ["--delete"]]) {
+      const outcome = prune(lab, args);
+      refusedPrune(outcome, 1, "prune.plan_failed", args.join(" ") || "dry run");
+      assert.ok(!outcome.logs.some((entry) => entry.event === "prune.completed"));
+      assert.ok(!outcome.logs.some((entry) => entry.event === "prune.would_delete"));
+    }
+  } finally {
+    rmSync(lab.base, { recursive: true, force: true });
+  }
+});
+
+test("D-85: prune-remote.sh refuses a listing that names a set twice", () => {
+  const lab = remoteLab({ listing: dirs([...FLEET, FLEET[10]]) });
+  try {
+    const outcome = prune(lab, ["--delete"]);
+    refusedPrune(outcome, 5, "prune.listing_refused", "listed twice");
+    assert.match(lastLog(outcome.result).reason, new RegExp(`${FLEET[10]} is listed twice`));
+  } finally {
+    rmSync(lab.base, { recursive: true, force: true });
+  }
+});
+
+test("D-85: prune-remote.sh refuses a remote that does not look like name:bucket/path", () => {
+  const lab = remoteLab();
+  try {
+    for (const bad of ["no-colon", "b2:", "b2:/", "bad name:x/y", "-b2:x", ":x", "b2:x y"]) {
+      const outcome = prune(lab, ["--delete", "--remote", bad]);
+      refusedPrune(outcome, 64, "prune.usage", bad);
+      assert.equal(outcome.calls, "", `${bad}: rclone is not called`);
+    }
+  } finally {
+    rmSync(lab.base, { recursive: true, force: true });
+  }
+});
+
+test("D-87: prune-remote.sh refuses a remote that is not rclone's native b2 backend", () => {
+  const lab = remoteLab();
+  try {
+    for (const [env, label] of [
+      [{ STUB_REMOTES: "b2:      s3" }, "type s3"],
+      [{ STUB_REMOTES: "other:   b2" }, "no such remote"],
+      [{ STUB_REMOTES: "b2-old:  b2\nb2:      crypt" }, "only the exact name counts"],
+      [{ STUB_LISTREMOTES_FAIL: "1" }, "rclone cannot list its remotes"],
+    ]) {
+      const outcome = prune(lab, ["--delete"], env);
+      refusedPrune(outcome, 64, "prune.usage", label);
+      assert.match(lastLog(outcome.result).reason, /b2/, label);
+      assert.doesNotMatch(outcome.calls, /^rclone (lsf|copy)/m, `${label}: nothing is listed`);
+    }
+    const native = prune(lab, ["--delete"], { STUB_REMOTES: "local:   local\nb2:      b2" });
+    assert.equal(native.result.status, 0, native.result.stderr);
+  } finally {
+    rmSync(lab.base, { recursive: true, force: true });
+  }
+});
+
+test("D-85: the laptop-only prune script is kept out of the server image", () => {
+  const ignored = readFileSync(join(root, ".dockerignore"), "utf8").split("\n");
+  assert.ok(ignored.includes("scripts/backup/prune-remote.sh"));
+  // Only that file: the server scripts and their shared library still reach the image.
+  assert.deepEqual(
+    ignored.filter((line) => line.startsWith("scripts")),
+    ["scripts/backup/prune-remote.sh"],
+  );
+  assert.match(
+    readFileSync(join(root, "Dockerfile"), "utf8"),
+    /^COPY --chmod=0755 scripts\/backup\/ /m,
+  );
+});
+
+test("a flag given without a value exits 64 (usage) in restore.sh, sign-set.sh and prune-remote.sh", () => {
+  const lab = remoteLab();
+  try {
+    for (const [file, args, event] of [
+      ["restore.sh", ["--backup-dir"], "restore.usage"],
+      ["restore.sh", ["--verify-only", "--allowed-signers"], "restore.usage"],
+      ["sign-set.sh", ["--backup-dir", lab.base, "--key"], "sign.usage"],
+      ["sign-set.sh", ["--log"], "sign.usage"],
+      ["prune-remote.sh", ["--remote"], "prune.usage"],
+      ["prune-remote.sh", ["--delete", "--min-sets"], "prune.usage"],
+      ["prune-remote.sh", ["--allowed-signers"], "prune.usage"],
+    ]) {
+      const result = run(file, args, { PATH: `${lab.stubs}:${process.env.PATH}` });
+      assert.equal(result.status, 64, `${file} ${args.join(" ")}: ${result.stderr}`);
+      assert.equal(lastLog(result).event, event);
+      assert.match(lastLog(result).reason, /needs a value/);
+    }
+    assert.equal(existsSync(lab.calls), false, "nothing was called");
   } finally {
     rmSync(lab.base, { recursive: true, force: true });
   }

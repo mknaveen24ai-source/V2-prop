@@ -617,10 +617,13 @@ export class PrivacyService {
       );
     } catch (error: unknown) {
       result.sessionNetworkClearFailed = 1;
+      const code = (error as { code?: unknown } | null)?.code;
+      const sqlState = typeof code === "string" && /^[0-9A-Z]{5}$/.test(code) ? code : undefined;
       console.error(
         JSON.stringify({
           event: "privacy_session_network_clear_failed",
           error: error instanceof Error ? error.name : "UnknownError",
+          ...(sqlState === undefined ? {} : { sqlstate: sqlState }),
         }),
       );
     }

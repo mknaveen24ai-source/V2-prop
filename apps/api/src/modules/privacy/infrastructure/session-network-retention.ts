@@ -14,7 +14,8 @@ export const SESSION_NETWORK_RETENTION_BATCH = 5_000;
  *
  * Admin sessions, support sessions and `security_events` are separate tables and are not touched.
  * Only rows with a value still set are selected, so a second run clears nothing. `SKIP LOCKED`
- * leaves a row that a login or refresh holds for the next run. Returns the rows cleared.
+ * leaves a row that a login or refresh holds for the next run. The 12 months are counted on the
+ * UTC calendar, so the connection time zone cannot move the cut-off. Returns the rows cleared.
  */
 export async function clearEndedSessionNetworkData(
   database: DatabaseClient,
@@ -26,7 +27,8 @@ export async function clearEndedSessionNetworkData(
        SELECT id FROM trader_sessions
         WHERE (created_ip IS NOT NULL OR last_ip IS NOT NULL OR device_id IS NOT NULL
                OR user_agent IS NOT NULL)
-          AND LEAST(revoked_at, expires_at) < $1::timestamptz - interval '12 months'
+          AND LEAST(revoked_at, expires_at)
+              < ($1::timestamptz AT TIME ZONE 'UTC' - interval '12 months') AT TIME ZONE 'UTC'
         ORDER BY id
         LIMIT $2
         FOR UPDATE SKIP LOCKED

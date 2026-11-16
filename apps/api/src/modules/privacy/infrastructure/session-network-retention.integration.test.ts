@@ -9,7 +9,7 @@ import {
   resetDatabaseTables,
   type IsolatedTestDatabase,
 } from "@propfirm/database/test-utils";
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { clearEndedSessionNetworkData } from "./session-network-retention.js";
 import { PrivacyService } from "./privacy.service.js";
 
@@ -25,6 +25,11 @@ const USER_ID = "84000000-0000-4000-8000-000000000001";
 const ADMIN_ID = "84000000-0000-4000-8000-000000000002";
 const AGENT_ID = "84000000-0000-4000-8000-000000000003";
 const NOW = new Date("2026-11-16T12:00:00.000Z");
+/** The part of a pooled connection these tests use (the `pg` types are not a direct dependency). */
+interface PoolClient {
+  query(text: string, parameters?: unknown[]): Promise<{ rows: Record<string, unknown>[] }>;
+  release(): void;
+}
 const DAY = 86_400_000;
 /** Calendar months, as the database counts them: 2025-11-16 12:00 is exactly 12 months back. */
 const TWELVE_MONTHS_AGO = new Date("2025-11-16T12:00:00.000Z");
@@ -268,14 +273,140 @@ describe("IP-RETENTION trader session network data", () => {
     });
   });
 
-  it("uses an index scan or a bounded sort for the due-row query (plan is recorded in the report)", async () => {
-    const plan = await query(
-      `EXPLAIN SELECT id FROM trader_sessions
-        WHERE (created_ip IS NOT NULL OR last_ip IS NOT NULL OR device_id IS NOT NULL OR user_agent IS NOT NULL)
-          AND LEAST(revoked_at, expires_at) < $1::timestamptz - interval '12 months'
-        ORDER BY id LIMIT 5000`,
-      [NOW],
-    );
-    expect(plan.rows.length).toBeGreaterThan(0);
+  /** Runs the query text on one dedicated connection so session settings hold for the run. */
+  async function onOneConnection<T>(
+    work: (client: typeof database.client, connection: PoolClient) => Promise<T>,
+  ): Promise<T> {
+    const connection = (await database.client.pool.connect()) as unknown as PoolClient;
+    try {
+      const pinned = {
+        ...database.client,
+        query: (text: string, parameters: readonly unknown[]) =>
+          connection.query(text, parameters as unknown[]),
+      } as typeof database.client;
+      return await work(pinned, connection);
+    } finally {
+      try {
+        await connection.query("RESET TIME ZONE");
+      } catch {
+        // the connection is released either way
+      }
+      connection.release();
+    }
+  }
+
+  it("runs the real clearing query through the primary-key index in id order, with no sort step, when a full scan is not allowed", async () => {
+    let plan = "";
+    await onOneConnection(async (_client, connection) => {
+      await connection.query("BEGIN");
+      try {
+        await connection.query("SET LOCAL enable_seqscan = off");
+        const explaining = {
+          ...database.client,
+          query: async (text: string, parameters: readonly unknown[]) => {
+            const result = await connection.query(
+              `EXPLAIN (COSTS OFF) ${text}`,
+              parameters as unknown[],
+            );
+            plan = result.rows.map((planRow) => String(Object.values(planRow)[0])).join("\n");
+            return { rowCount: 0, rows: [] };
+          },
+        } as unknown as typeof database.client;
+        await clearEndedSessionNetworkData(explaining, NOW);
+      } finally {
+        await connection.query("ROLLBACK");
+      }
+    });
+    expect(plan).toMatch(/Index Scan using trader_sessions_pkey on trader_sessions/);
+    expect(plan).not.toMatch(/Seq Scan/);
+    expect(plan).not.toMatch(/\bSort\b/);
+  });
+
+  it("holds the 12-month boundary in UTC whatever the connection time zone (zone with a daylight saving change inside the year)", async () => {
+    // Local calendar months differ from UTC months here: New York changed its clock on 2026-03-08,
+    // but its clock was still on winter time on 2025-03-08.
+    const now = new Date("2026-03-08T12:00:00.000Z");
+    const boundary = new Date("2025-03-08T12:00:00.000Z");
+    const due = await session({ expiresAt: new Date(boundary.getTime() - 30 * 60_000) });
+    const notDue = await session({ expiresAt: new Date(boundary.getTime() + 30 * 60_000) });
+    const cleared = await onOneConnection(async (client, connection) => {
+      await connection.query("SET TIME ZONE 'America/New_York'");
+      expect((await connection.query("SHOW TIME ZONE")).rows[0]).toEqual({
+        TimeZone: "America/New_York",
+      });
+      return clearEndedSessionNetworkData(client, now);
+    });
+    expect(cleared).toBe(1);
+    expect((await row(due))["device_id"]).toBeNull();
+    expect((await row(notDue))["device_id"]).toBe("device-1");
+  });
+
+  it("holds the same boundary on a connection at UTC+14", async () => {
+    const boundary = TWELVE_MONTHS_AGO;
+    const due = await session({ expiresAt: new Date(boundary.getTime() - 30 * 60_000) });
+    const notDue = await session({ expiresAt: new Date(boundary.getTime() + 30 * 60_000) });
+    const cleared = await onOneConnection(async (client, connection) => {
+      await connection.query("SET TIME ZONE 'Pacific/Kiritimati'");
+      return clearEndedSessionNetworkData(client, NOW);
+    });
+    expect(cleared).toBe(1);
+    expect((await row(due))["device_id"]).toBeNull();
+    expect((await row(notDue))["device_id"]).toBe("device-1");
+  });
+
+  it("skips a row that another connection holds locked and clears it on the next run", async () => {
+    const locked = await session({ expiresAt: before(TWELVE_MONTHS_AGO, 5) });
+    const free = await session({ expiresAt: before(TWELVE_MONTHS_AGO, 6) });
+    const holder = (await database.client.pool.connect()) as unknown as PoolClient;
+    try {
+      await holder.query("BEGIN");
+      await holder.query("SELECT id FROM trader_sessions WHERE id=$1 FOR UPDATE", [locked]);
+      expect(await clearEndedSessionNetworkData(database.client, NOW)).toBe(1);
+      expect((await row(locked))["device_id"]).toBe("device-1");
+      expect((await row(free))["device_id"]).toBeNull();
+      await holder.query("ROLLBACK");
+    } finally {
+      try {
+        await holder.query("ROLLBACK");
+      } catch {
+        // already rolled back or connection gone
+      }
+      holder.release();
+    }
+    expect(await clearEndedSessionNetworkData(database.client, NOW)).toBe(1);
+    expect((await row(locked))["device_id"]).toBeNull();
+  });
+
+  it("logs a failed step with the error name and SQLSTATE only: no address, no message text", async () => {
+    await session({ expiresAt: before(TWELVE_MONTHS_AGO, 4) });
+    const logged: string[] = [];
+    const spy = vi.spyOn(console, "error").mockImplementation((...args: unknown[]) => {
+      logged.push(args.map(String).join(" "));
+    });
+    try {
+      const failing = {
+        ...database.client,
+        query: (text: string, parameters?: readonly unknown[]) =>
+          text.includes("UPDATE trader_sessions")
+            ? Promise.reject(
+                Object.assign(new Error("could not write 203.0.113.5 for 198.51.100.7"), {
+                  code: "40001",
+                }),
+              )
+            : database.client.query(text, parameters ?? []),
+      } as typeof database.client;
+      const privacy = new PrivacyService(failing, loadApiConfig(), () => NOW);
+      expect(await privacy.processBatch()).toMatchObject({ sessionNetworkClearFailed: 1 });
+    } finally {
+      spy.mockRestore();
+    }
+    const line = logged.find((entry) => entry.includes("privacy_session_network_clear_failed"));
+    expect(line).toBeDefined();
+    expect(JSON.parse(line as string)).toEqual({
+      event: "privacy_session_network_clear_failed",
+      error: "Error",
+      sqlstate: "40001",
+    });
+    expect(logged.join("\n")).not.toMatch(/\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}/);
   });
 });

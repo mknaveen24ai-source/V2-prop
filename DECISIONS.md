@@ -746,3 +746,13 @@ Founder decision (2026-11-16, question dialog, tenth session), for [the producti
 - GitHub Actions minutes are still used up (asked again on 2026-11-16): no pull request and no push to main (D-84 to D-86 continue).
 
 None of this grants deployment authority.
+
+## D-88 Two offsite backup keys; country and region kept on old sessions; GitHub minutes still out (2026-11-16)
+
+Founder decision (2026-11-16, question dialog, eleventh session), for [the production-readiness plan](docs/engineering/PV-PROD-READY-001-PLAN.md):
+
+- Row BACKUP-PRUNE-B, item 2: the laptop uses two Backblaze B2 keys. A daily signing key may write files but never delete them. A separate prune key may delete and is loaded only for the monthly prune run. Reason: a stolen daily key cannot erase backups. The runbook must say this before the founder creates the keys.
+- Row IP-RETENTION-B: approximate country and region stay on trader sessions after the IP address, device id and user agent are cleared at 12 months (confirms the IP-RETENTION design, D-84).
+- GitHub Actions minutes are still used up (asked again on 2026-11-16): no pull request and no push to main (D-84 to D-87 continue). The feature branch may be pushed when no pull request is open for it.
+
+None of this grants deployment authority.

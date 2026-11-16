@@ -1,5 +1,6 @@
 import { randomBytes, randomUUID } from "node:crypto";
 import {
+  chmod,
   link,
   mkdir,
   mkdtemp,
@@ -516,6 +517,31 @@ describe("KYC-FILES backfill and start-up check", () => {
       expect(line).not.toContain('"k1"');
       for (const row of rows) expect(line).not.toContain(row.storage_object_ref);
     }
+  });
+
+  it("prints a code-only line, never a path or id, when the filesystem fails, and exits 1", async () => {
+    const rows = await legacyCase();
+    const caseDirectory = path.dirname(filePath(rows[0]!));
+    const lines: string[] = [];
+    const warnings: string[] = [];
+    const dependencies = {
+      database: database.client,
+      keyring: RING_K1,
+      storageRoot: root,
+      write: (line: string) => lines.push(line),
+      warn: (line: string) => warnings.push(line),
+    };
+    await chmod(caseDirectory, 0o000);
+    try {
+      expect(await runKycFilesBackfillCommand([], dependencies)).toBe(1);
+    } finally {
+      await chmod(caseDirectory, 0o700);
+    }
+    expect(lines).toEqual([]);
+    expect(warnings).toEqual(["KYC_FILES_BACKFILL_FAILED: EACCES"]);
+    for (const row of rows) expect(warnings.join("\n")).not.toContain(row.storage_object_ref);
+    expect(warnings.join("\n")).not.toContain(root);
+    expect(warnings.join("\n")).not.toMatch(UUID);
   });
 
   describe("start-up check on the newest files", () => {

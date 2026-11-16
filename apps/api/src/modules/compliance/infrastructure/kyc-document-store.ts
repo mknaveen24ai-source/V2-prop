@@ -163,7 +163,9 @@ export class KycDocumentStore {
     if (
       !documentSignatureMatches(stored, record.contentType, record.documentType) ||
       stored.length.toString() !== expectedSize ||
-      (record.checksum !== null && sha256(stored) !== record.checksum)
+      // A raw file is trusted only against the recorded checksum; no checksum means no serving.
+      record.checksum === null ||
+      sha256(stored) !== record.checksum
     )
       throw rejected("LEGACY_MISMATCH", false);
     return { plaintext: stored, format: "LEGACY_RAW" };

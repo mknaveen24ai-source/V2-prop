@@ -16,7 +16,7 @@ export const suites = {
   boundaries: { dir: ".", count: 15 },
   web: { dir: "apps/web", count: 686, shards: 2 },
   engine: { dir: "apps/engine", count: 1066, shards: 2 },
-  api: { dir: "apps/api", count: 1445, shards: 2 },
+  api: { dir: "apps/api", count: 1447, shards: 2 },
   admin: { dir: "apps/admin", count: 291 },
   marketing: { dir: "apps/marketing", count: 107 },
   support: { dir: "apps/support", count: 54 },
@@ -30,7 +30,7 @@ export const suites = {
   "test-harness": { dir: "tools/test-harness", count: 29 },
   "news-recovery-integration": { dir: ".", count: 27, integration: true },
   "database-integration": { dir: "packages/database", count: 1025, integration: true },
-  "api-integration": { dir: "apps/api", count: 1191, integration: true, shards: 2 },
+  "api-integration": { dir: "apps/api", count: 1194, integration: true, shards: 2 },
   "engine-integration": { dir: "apps/engine", count: 585, integration: true },
   "worker-integration": { dir: "apps/worker", count: 14, integration: true },
   "test-harness-integration": { dir: "tools/test-harness", count: 4, integration: true },
@@ -319,8 +319,8 @@ export function aggregate(directory, expectedIdentity = identity(), publish = tr
     result[suite.integration ? "integration" : "units"] += count;
   }
   checkFileCoverage(inventories, discoverApplicationTests());
-  assert.equal(result.units, 5229);
-  assert.equal(result.integration, 2885);
+  assert.equal(result.units, 5231);
+  assert.equal(result.integration, 2888);
   writeJson(resolve(directory, "summary.json"), result);
   const summary = `Verified ${result.units}/${result.units} units and ${result.integration}/${result.integration} integration tests. All shard files are present exactly once.\n\n${Object.entries(
     result.shards,

@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Param, Post, Req, StreamableFile } from "@nestjs/common";
+import { Body, Controller, Get, Header, Param, Post, Req, StreamableFile } from "@nestjs/common";
 import { loadApiConfig } from "@propfirm/config/server";
 import { z } from "zod";
 import { AdminAudit } from "../../../platform/audit/index.js";
@@ -159,6 +159,7 @@ export class AdminKycApiController {
   }
 
   @Get("document-access/:token")
+  @Header("cache-control", "no-store")
   async readAccess(@Param("token") token: string, @Req() request: HttpRequest) {
     const principal = await this.principal(request, "KYC_REVIEW");
     const document = await this.kyc.readAuthorizedDocument({

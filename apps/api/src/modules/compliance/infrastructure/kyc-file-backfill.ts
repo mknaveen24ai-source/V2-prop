@@ -105,6 +105,14 @@ function filesystemCode(error: unknown): string | undefined {
     : undefined;
 }
 
+/** A short, path-free label for a failure: the system error code, else the error class name. */
+export function failureCode(error: unknown): string {
+  const code = filesystemCode(error);
+  if (code !== undefined && /^[A-Z][A-Z0-9_]{1,31}$/u.test(code)) return code;
+  const name = error instanceof Error ? error.name : "";
+  return /^[A-Za-z][A-Za-z0-9_]{0,63}$/u.test(name) ? name : "UNKNOWN";
+}
+
 const sha256 = (bytes: Buffer) => createHash("sha256").update(bytes).digest("hex");
 
 async function unlinkQuietly(target: string): Promise<void> {
@@ -462,13 +470,20 @@ export async function runKycFilesBackfillCommand(
   },
 ): Promise<number> {
   const { check, rewrap } = parseKycFilesBackfillArguments(argv);
-  const result = await backfillKycFiles({
-    database: dependencies.database,
-    keyring: dependencies.keyring,
-    storageRoot: dependencies.storageRoot,
-    mode: check ? "check" : "apply",
-    rewrap,
-  });
+  let result: Awaited<ReturnType<typeof backfillKycFiles>>;
+  try {
+    result = await backfillKycFiles({
+      database: dependencies.database,
+      keyring: dependencies.keyring,
+      storageRoot: dependencies.storageRoot,
+      mode: check ? "check" : "apply",
+      rewrap,
+    });
+  } catch (error) {
+    // A filesystem error message names the absolute path (case and document ids): print a code only.
+    dependencies.warn?.(`KYC_FILES_BACKFILL_FAILED: ${failureCode(error)}`);
+    return 1;
+  }
   if (result.status === "busy") {
     dependencies.warn?.("KYC_FILES_BACKFILL_BUSY: another run holds the lock");
     return result.exitCode;

@@ -108,7 +108,16 @@ describe("KYC-FILES document store", () => {
     const opened = store.open(record, PDF);
     expect(opened.format).toBe("LEGACY_RAW");
     expect(opened.plaintext.equals(PDF)).toBe(true);
-    expect(store.open({ ...record, checksum: null }, PDF).format).toBe("LEGACY_RAW");
+  });
+
+  it("refuses a legacy raw file whose row has no checksum", () => {
+    const record = recordFor(PDF, { contentType: "application/pdf", checksum: null });
+    const error = rejection(() => store.open(record, PDF));
+    expect([error.message, error.reason, error.sealed]).toEqual([
+      "DOCUMENT_FILE_REJECTED",
+      "LEGACY_MISMATCH",
+      false,
+    ]);
   });
 
   it("refuses a legacy raw file with a wrong checksum, length or signature", () => {

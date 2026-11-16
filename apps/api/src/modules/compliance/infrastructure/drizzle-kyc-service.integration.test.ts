@@ -577,6 +577,49 @@ describe("Days 51-52 private manual KYC runtime", () => {
     await expectNoRecords(caseId);
   });
 
+  it("makes a newly created case directory entry durable by syncing the storage root", async () => {
+    const caseId = await newCase();
+    const actual = await realFilesystem();
+    const synced: string[] = [];
+    vi.mocked(filesystem.open).mockImplementation(async (...args) => {
+      const handle = await actual.open(...args);
+      const target = String(args[0]);
+      const sync = handle.sync.bind(handle);
+      vi.spyOn(handle, "sync").mockImplementation(async () => {
+        synced.push(target);
+        return sync();
+      });
+      return handle;
+    });
+    await service.submit(USER_ID, caseId, submission(), NOW);
+    const directory = path.join(storageRoot, caseId);
+    expect(synced.filter((target) => target === directory)).toHaveLength(1);
+    expect(synced.at(-1)).toBe(storageRoot);
+    expect(synced.indexOf(storageRoot)).toBeGreaterThan(synced.indexOf(directory));
+  });
+
+  it("removes the owned files and writes no rows when the case directory fsync fails", async () => {
+    const caseId = await newCase();
+    const directory = path.join(storageRoot, caseId);
+    const actual = await realFilesystem();
+    const initiating = Object.assign(new Error("Injected directory fsync failure"), {
+      code: "EIO",
+    });
+    vi.mocked(filesystem.open).mockImplementation(async (...args) => {
+      const handle = await actual.open(...args);
+      if (String(args[0]) === directory) {
+        vi.spyOn(handle, "sync").mockImplementationOnce(() => {
+          throw initiating;
+        });
+      }
+      return handle;
+    });
+    await expect(service.submit(USER_ID, caseId, submission(), NOW)).rejects.toBe(initiating);
+    expect(filesystem.unlink).toHaveBeenCalledTimes(3);
+    await expect(stat(directory)).rejects.toMatchObject({ code: "ENOENT" });
+    await expectNoRecords(caseId);
+  });
+
   it("handles case directory creation failure without touching existing directories", async () => {
     const caseId = await newCase();
     const actual = await realFilesystem();

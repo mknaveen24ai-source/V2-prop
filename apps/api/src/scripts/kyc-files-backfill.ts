@@ -3,6 +3,7 @@ import { loadApiConfig } from "@propfirm/config/server";
 import { createDatabaseClient } from "@propfirm/database";
 import {
   KYC_FILES_BACKFILL_USAGE,
+  failureCode,
   parseKycFilesBackfillArguments,
   runKycFilesBackfillCommand,
 } from "../modules/compliance/infrastructure/kyc-file-backfill.js";
@@ -42,5 +43,11 @@ async function main(): Promise<void> {
 }
 
 if (process.argv[1] !== undefined && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  await main();
+  try {
+    await main();
+  } catch (error) {
+    // No stack and no message: they can name absolute paths (case and document ids).
+    process.stderr.write(`KYC_FILES_BACKFILL_FAILED: ${failureCode(error)}\n`);
+    process.exitCode = 1;
+  }
 }

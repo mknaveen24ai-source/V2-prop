@@ -319,6 +319,15 @@ export class DrizzleKycService {
       } finally {
         await directoryHandle.close();
       }
+      if (directoryCreated) {
+        // A new case directory entry lives in the storage root: make that entry durable too.
+        const rootHandle = await open(root, constants.O_RDONLY | constants.O_DIRECTORY);
+        try {
+          await rootHandle.sync();
+        } finally {
+          await rootHandle.close();
+        }
+      }
       const client = await this.database.pool.connect();
       let discardConnection = false;
       try {

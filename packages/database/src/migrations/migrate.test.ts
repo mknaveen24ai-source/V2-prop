@@ -955,7 +955,7 @@ describe("account lifecycle foundation migration scope", () => {
     };
     const entries = journal.entries;
 
-    expect(entries).toHaveLength(69);
+    expect(entries).toHaveLength(70);
     entries.forEach((entry, index) => {
       expect(entry.idx).toBe(index);
       if (index > 0) expect(entry.when).toBeGreaterThan(entries[index - 1]?.when ?? 0);
@@ -1040,6 +1040,16 @@ describe("account lifecycle foundation migration scope", () => {
     expect(entries[68]!.when - entries[67]!.when).toBe(86_400_000);
     await expect(
       readFile(new URL("0068_retire_legacy_billing_write_paths.sql", import.meta.url), "utf8"),
+    ).resolves.toBeTruthy();
+    expect(entries[69]).toEqual({
+      idx: 69,
+      version: "7",
+      when: 1794302400000,
+      tag: "0069_trader_profile_name_encryption",
+      breakpoints: true,
+    });
+    await expect(
+      readFile(new URL("0069_trader_profile_name_encryption.sql", import.meta.url), "utf8"),
     ).resolves.toBeTruthy();
   });
 });

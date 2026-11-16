@@ -152,4 +152,151 @@ describe("browser API client", () => {
     });
     expect(error).not.toHaveProperty("stack", "hidden");
   });
+
+  describe("in-flight GET de-duplication", () => {
+    function deferredFetch() {
+      const resolvers: Array<(response: Response) => void> = [];
+      const rejecters: Array<(error: unknown) => void> = [];
+      const fetchSpy = vi.fn<typeof fetch>(
+        () =>
+          new Promise<Response>((resolve, reject) => {
+            resolvers.push(resolve);
+            rejecters.push(reject);
+          }),
+      );
+      return { fetchSpy, resolvers, rejecters };
+    }
+    const make = (fetchImplementation: typeof fetch) =>
+      createApiClient({ baseUrl: "", fetchImplementation, readCookies: () => "" });
+
+    it("sends one network call for two simultaneous identical GETs, even from two client instances", async () => {
+      const { fetchSpy, resolvers } = deferredFetch();
+      const first = make(fetchSpy).request<{ data: number }>("/api/v1/me?x=1");
+      const second = make(fetchSpy).request<{ data: number }>("/api/v1/me?x=1");
+      expect(fetchSpy).toHaveBeenCalledTimes(1);
+      resolvers[0]?.(jsonResponse({ data: 7 }));
+      await expect(first).resolves.toEqual({ data: 7 });
+      await expect(second).resolves.toEqual({ data: 7 });
+    });
+
+    it("shares one call between separate clients that use the default window.fetch", async () => {
+      const { fetchSpy, resolvers } = deferredFetch();
+      const windowFetch = vi.spyOn(window, "fetch").mockImplementation(fetchSpy);
+      try {
+        const first = createApiClient({ baseUrl: "", readCookies: () => "" });
+        const second = createApiClient({ baseUrl: "", readCookies: () => "" });
+        const a = first.request("/api/v1/default-fetch");
+        const b = second.request("/api/v1/default-fetch");
+        expect(fetchSpy).toHaveBeenCalledTimes(1);
+        resolvers[0]?.(jsonResponse({ data: 1 }));
+        await Promise.all([a, b]);
+      } finally {
+        windowFetch.mockRestore();
+      }
+    });
+
+    it("does not share GETs that differ in query or headers", () => {
+      const { fetchSpy } = deferredFetch();
+      const client = make(fetchSpy);
+      void client.request("/api/v1/me?x=1");
+      void client.request("/api/v1/me?x=2");
+      void client.request("/api/v1/me?x=1", { headers: { "x-account-id": "a" } });
+      expect(fetchSpy).toHaveBeenCalledTimes(3);
+    });
+
+    it("sends a new call for a GET made after the first one settled (no cache)", async () => {
+      const fetchSpy = vi.fn<typeof fetch>();
+      fetchSpy
+        .mockResolvedValueOnce(jsonResponse({ data: 1 }))
+        .mockResolvedValueOnce(jsonResponse({ data: 2 }));
+      const client = make(fetchSpy);
+      await expect(client.request("/api/v1/me")).resolves.toEqual({ data: 1 });
+      await expect(client.request("/api/v1/me")).resolves.toEqual({ data: 2 });
+      expect(fetchSpy).toHaveBeenCalledTimes(2);
+    });
+
+    it("does not remember a failed GET", async () => {
+      const fetchSpy = vi.fn<typeof fetch>();
+      fetchSpy
+        .mockResolvedValueOnce(jsonResponse({ error: { code: "BOOM" } }, { status: 500 }))
+        .mockResolvedValueOnce(jsonResponse({ data: 2 }));
+      const client = make(fetchSpy);
+      await expect(client.request("/api/v1/me")).rejects.toBeInstanceOf(ApiClientError);
+      await expect(client.request("/api/v1/me")).resolves.toEqual({ data: 2 });
+      expect(fetchSpy).toHaveBeenCalledTimes(2);
+    });
+
+    it("removes the entry when the request settles, even if the end-of-turn cleanup never runs", async () => {
+      const original = globalThis.queueMicrotask.bind(globalThis);
+      let suppress = false;
+      globalThis.queueMicrotask = (callback) => {
+        if (!suppress) original(callback);
+      };
+      try {
+        const { fetchSpy, resolvers } = deferredFetch();
+        const client = make(fetchSpy);
+        suppress = true;
+        const first = client.request("/api/v1/settle");
+        suppress = false;
+        resolvers[0]?.(jsonResponse({ data: 1 }));
+        await first;
+        void client.request("/api/v1/settle");
+        expect(fetchSpy).toHaveBeenCalledTimes(2);
+      } finally {
+        suppress = false;
+        globalThis.queueMicrotask = original;
+      }
+    });
+
+    it("returns a rejected promise, not a synchronous throw, for an unusable header", async () => {
+      const { fetchSpy } = deferredFetch();
+      const client = make(fetchSpy);
+      let result: Promise<unknown> | undefined;
+      expect(() => {
+        result = client.request("/api/v1/me", { headers: { "bad header": "x" } });
+      }).not.toThrow();
+      await expect(result).rejects.toBeInstanceOf(Error);
+    });
+
+    it("never shares POST requests", () => {
+      const { fetchSpy } = deferredFetch();
+      const client = make(fetchSpy);
+      void client.request("/api/v1/x", { method: "POST", json: { a: 1 } });
+      void client.request("/api/v1/x", { method: "POST", json: { a: 1 } });
+      expect(fetchSpy).toHaveBeenCalledTimes(2);
+    });
+
+    it("never shares a request that carries an abort signal, so one abort cannot fail another", async () => {
+      const { fetchSpy, resolvers } = deferredFetch();
+      const client = make(fetchSpy);
+      const controller = new AbortController();
+      const withSignal = client.request("/api/v1/me", { signal: controller.signal });
+      const without = client.request<{ data: number }>("/api/v1/me");
+      expect(fetchSpy).toHaveBeenCalledTimes(2);
+      expect(fetchSpy.mock.calls[0]?.[1]?.signal).toBe(controller.signal);
+      controller.abort();
+      resolvers[1]?.(jsonResponse({ data: 9 }));
+      await expect(without).resolves.toEqual({ data: 9 });
+      resolvers[0]?.(jsonResponse({ data: 1 }));
+      await withSignal;
+    });
+
+    it("does not let a GET sent in a later turn join one that is still in flight", async () => {
+      const { fetchSpy } = deferredFetch();
+      const client = make(fetchSpy);
+      void client.request("/api/v1/me");
+      await Promise.resolve();
+      void client.request("/api/v1/me");
+      expect(fetchSpy).toHaveBeenCalledTimes(2);
+    });
+
+    it("does not let a GET sent after a mutation join an earlier GET", () => {
+      const { fetchSpy } = deferredFetch();
+      const client = make(fetchSpy);
+      void client.request("/api/v1/orders");
+      void client.request("/api/v1/orders", { method: "POST", json: {} });
+      void client.request("/api/v1/orders");
+      expect(fetchSpy).toHaveBeenCalledTimes(3);
+    });
+  });
 });

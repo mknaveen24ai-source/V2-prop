@@ -150,74 +150,138 @@ export function getPublicApiBaseUrl(
 
 export function createApiClient({
   baseUrl,
-  fetchImplementation = window.fetch.bind(window),
+  fetchImplementation: customFetch,
   readCookies = () => document.cookie,
 }: ApiClientOptions): ApiClient {
   const normalizedBaseUrl = normalizeBaseUrl(baseUrl);
+  // Callers create a new client per call, so the default fetch must not be a fresh function each
+  // time: the in-flight table is shared per fetch implementation (one table per underlying fetch, looked up at call time).
+  const fetchImplementation: typeof fetch = customFetch ?? ((...args) => window.fetch(...args));
+
+  async function perform<ResponseBody>(path: string, options: ApiRequestOptions) {
+    const { method = "GET", headers: initialHeaders, json, ...requestOptions } = options;
+    const headers = new Headers(initialHeaders);
+    let body: BodyInit | undefined;
+
+    if (json !== undefined) {
+      headers.set("content-type", "application/json");
+      body = JSON.stringify(json);
+    }
+
+    if (MUTATION_METHODS.has(method)) {
+      const csrfToken = readCookie(TRADER_CSRF_COOKIE, readCookies());
+      if (csrfToken !== undefined) headers.set(CSRF_HEADER, csrfToken);
+    }
+
+    let response: Response;
+    try {
+      response = await fetchImplementation(`${normalizedBaseUrl}${path}`, {
+        ...requestOptions,
+        ...(body === undefined ? {} : { body }),
+        credentials: "include",
+        headers,
+        method,
+      });
+    } catch {
+      throw new ApiClientError({
+        status: 0,
+        code: "NETWORK_ERROR",
+        message: "Unable to reach the service.",
+        validation: undefined,
+      });
+    }
+
+    if (!response.ok) {
+      const error = await normalizeApiError(response);
+      if (error.code === "POLICY_ACCEPTANCE_REQUIRED" && typeof window !== "undefined") {
+        window.dispatchEvent(new Event(POLICY_ACCEPTANCE_REQUIRED_EVENT));
+      }
+      throw new ApiClientError(error);
+    }
+
+    if (response.status === 204) return undefined as ResponseBody;
+
+    const contentType = response.headers.get("content-type") ?? "";
+    if (!contentType.includes("application/json")) return undefined as ResponseBody;
+
+    try {
+      return (await response.json()) as ResponseBody;
+    } catch {
+      throw new ApiClientError({
+        status: response.status,
+        code: "INVALID_RESPONSE",
+        message: "The service returned an invalid response.",
+        validation: undefined,
+      });
+    }
+  }
 
   return {
-    async request<ResponseBody>(path: string, options: ApiRequestOptions = {}) {
+    request<ResponseBody>(path: string, options: ApiRequestOptions = {}): Promise<ResponseBody> {
       if (!path.startsWith("/") || path.startsWith("//")) {
-        throw new Error("API paths must be root-relative");
+        return Promise.reject(new Error("API paths must be root-relative"));
       }
 
-      const { method = "GET", headers: initialHeaders, json, ...requestOptions } = options;
-      const headers = new Headers(initialHeaders);
-      let body: BodyInit | undefined;
-
-      if (json !== undefined) {
-        headers.set("content-type", "application/json");
-        body = JSON.stringify(json);
-      }
-
-      if (MUTATION_METHODS.has(method)) {
-        const csrfToken = readCookie(TRADER_CSRF_COOKIE, readCookies());
-        if (csrfToken !== undefined) headers.set(CSRF_HEADER, csrfToken);
-      }
-
-      let response: Response;
+      let inflight: Map<string, Promise<unknown>>;
       try {
-        response = await fetchImplementation(`${normalizedBaseUrl}${path}`, {
-          ...requestOptions,
-          ...(body === undefined ? {} : { body }),
-          credentials: "include",
-          headers,
-          method,
-        });
+        inflight = inflightFor(customFetch ?? (window as { fetch: typeof fetch }).fetch);
       } catch {
-        throw new ApiClientError({
-          status: 0,
-          code: "NETWORK_ERROR",
-          message: "Unable to reach the service.",
-          validation: undefined,
-        });
+        return perform<ResponseBody>(path, options);
+      }
+      const isPlainGet =
+        (options.method ?? "GET") === "GET" &&
+        options.json === undefined &&
+        Object.keys(options).every((key) => key === "method" || key === "headers");
+      if (!isPlainGet) {
+        // Anything that can change server state ends sharing, so a GET sent after a
+        // mutation can never join a GET that started before it.
+        if ((options.method ?? "GET") !== "GET") inflight.clear();
+        return perform<ResponseBody>(path, options);
       }
 
-      if (!response.ok) {
-        const error = await normalizeApiError(response);
-        if (error.code === "POLICY_ACCEPTANCE_REQUIRED" && typeof window !== "undefined") {
-          window.dispatchEvent(new Event(POLICY_ACCEPTANCE_REQUIRED_EVENT));
-        }
-        throw new ApiClientError(error);
-      }
-
-      if (response.status === 204) return undefined as ResponseBody;
-
-      const contentType = response.headers.get("content-type") ?? "";
-      if (!contentType.includes("application/json")) return undefined as ResponseBody;
-
+      // In-flight de-duplication only, not a cache. A GET joins an identical GET only if that
+      // one was sent in the same turn of the event loop (several components asking for the same
+      // data while one screen mounts) and has not settled. The entry is removed when the turn
+      // ends or the request settles, whichever is first, so no response is ever reused.
+      // A request with an AbortSignal (or any other fetch option) is never shared, so one
+      // caller's abort cannot cancel another caller's request.
+      let key: string;
       try {
-        return (await response.json()) as ResponseBody;
+        key = inflightKey(`${normalizedBaseUrl}${path}`, options.headers);
       } catch {
-        throw new ApiClientError({
-          status: response.status,
-          code: "INVALID_RESPONSE",
-          message: "The service returned an invalid response.",
-          validation: undefined,
-        });
+        // Fail safe: an unusable key means no sharing, and the failure reaches the caller as a
+        // rejection from perform, as it did before de-duplication existed.
+        return perform<ResponseBody>(path, options);
       }
+      const existing = inflight.get(key) as Promise<ResponseBody> | undefined;
+      if (existing !== undefined) return existing;
+
+      const created: Promise<ResponseBody> = perform<ResponseBody>(path, options).finally(() => {
+        if (inflight.get(key) === created) inflight.delete(key);
+      });
+      inflight.set(key, created);
+      queueMicrotask(() => {
+        if (inflight.get(key) === created) inflight.delete(key);
+      });
+      return created;
     },
   };
+}
+
+const inflightByFetch = new WeakMap<object, Map<string, Promise<unknown>>>();
+
+function inflightFor(fetchImplementation: typeof fetch): Map<string, Promise<unknown>> {
+  let map = inflightByFetch.get(fetchImplementation);
+  if (map === undefined) {
+    map = new Map();
+    inflightByFetch.set(fetchImplementation, map);
+  }
+  return map;
+}
+
+function inflightKey(url: string, headers: HeadersInit | undefined): string {
+  const entries = [...new Headers(headers).entries()].sort(([a], [b]) => (a < b ? -1 : 1));
+  return `GET ${url} ${JSON.stringify(entries)}`;
 }
 
 export function createPublicApiClient(): ApiClient {
